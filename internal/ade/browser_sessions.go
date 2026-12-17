@@ -221,12 +221,12 @@ func (b *browserSessions) pair(w http.ResponseWriter, r *http.Request) {
 	// scripts/dev pair uses the same lock while replacing an unused code.
 	lock, err := os.OpenFile(filepath.Join(b.root, "pair.lock"), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
-		http.Error(w, "페어링을 열 수 없습니다.", 503)
+		http.Error(w, "페어링을 열 수 없습니다.", http.StatusServiceUnavailable)
 		return
 	}
 	defer lock.Close()
 	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-		http.Error(w, "페어링을 열 수 없습니다.", 503)
+		http.Error(w, "페어링을 열 수 없습니다.", http.StatusServiceUnavailable)
 		return
 	}
 	path := filepath.Join(b.root, "pair-code")
@@ -246,19 +246,19 @@ func (b *browserSessions) pair(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case !usable:
 			// Waiting does not help here; only a new code does.
-			http.Error(w, "유효한 코드가 없습니다. 새 코드를 발급하세요.", 401)
+			http.Error(w, "유효한 코드가 없습니다. 새 코드를 발급하세요.", http.StatusUnauthorized)
 		case b.countPairFailure(browserDigest(string(code)) + info.ModTime().String()):
 			_ = os.Remove(path)
-			http.Error(w, "실패한 시도가 많아 코드를 폐기했습니다. 새 코드를 발급하세요.", 401)
+			http.Error(w, "실패한 시도가 많아 코드를 폐기했습니다. 새 코드를 발급하세요.", http.StatusUnauthorized)
 		case limited:
 			http.Error(w, "페어링 시도가 너무 많습니다. 잠시 후 다시 시도하세요.", http.StatusTooManyRequests)
 		default:
-			http.Error(w, "10분 안에 발급한 일회용 코드를 확인하세요.", 401)
+			http.Error(w, "10분 안에 발급한 일회용 코드를 확인하세요.", http.StatusUnauthorized)
 		}
 		return
 	}
 	if err = os.Remove(path); err != nil {
-		http.Error(w, "새 코드를 발급해 다시 시도하세요.", 409)
+		http.Error(w, "새 코드를 발급해 다시 시도하세요.", http.StatusConflict)
 		return
 	}
 	secret := token()
@@ -268,7 +268,7 @@ func (b *browserSessions) pair(w http.ResponseWriter, r *http.Request) {
 			token()[:24], browserDigest(secret), browserName(in.Name, r.UserAgent()), now.Unix(), now.Add(browserLifetime).Unix())
 	}
 	if err != nil {
-		http.Error(w, "페어링을 저장할 수 없습니다. 새 코드를 발급하세요.", 503)
+		http.Error(w, "페어링을 저장할 수 없습니다. 새 코드를 발급하세요.", http.StatusServiceUnavailable)
 		return
 	}
 	setBrowserCookie(w, secret, int(browserLifetime.Seconds()))
@@ -282,7 +282,7 @@ func setBrowserCookie(w http.ResponseWriter, secret string, age int) {
 func (b *browserSessions) authorize(w http.ResponseWriter, r *http.Request) (string, *http.Request, func(), bool) {
 	cookie, err := r.Cookie("ez_session")
 	if err != nil || len(cookie.Value) > 256 {
-		http.Error(w, "로그인이 필요합니다.", 401)
+		http.Error(w, "로그인이 필요합니다.", http.StatusUnauthorized)
 		return "", nil, nil, false
 	}
 	digest := browserDigest(cookie.Value)
@@ -297,11 +297,11 @@ func (b *browserSessions) authorize(w http.ResponseWriter, r *http.Request) (str
 		delete(b.cache, digest)
 		err = b.db.QueryRowContext(r.Context(), "SELECT id,expires FROM browser_sessions WHERE digest=? AND expires>?", digest, now).Scan(&id, &expires)
 		if errors.Is(err, sql.ErrNoRows) {
-			http.Error(w, "로그인이 필요합니다.", 401)
+			http.Error(w, "로그인이 필요합니다.", http.StatusUnauthorized)
 			return "", nil, nil, false
 		}
 		if err != nil {
-			http.Error(w, "브라우저 권한을 확인할 수 없습니다.", 503)
+			http.Error(w, "브라우저 권한을 확인할 수 없습니다.", http.StatusServiceUnavailable)
 			return "", nil, nil, false
 		}
 		b.cache[digest] = cachedBrowserSession{id: id, expires: expires}
@@ -347,7 +347,7 @@ func (b *browserSessions) handle(w http.ResponseWriter, r *http.Request, current
 	case r.Method == http.MethodGet && r.URL.Path == browsers:
 		list, err := b.list(r.Context())
 		if err != nil {
-			http.Error(w, "브라우저 목록을 읽을 수 없습니다.", 503)
+			http.Error(w, "브라우저 목록을 읽을 수 없습니다.", http.StatusServiceUnavailable)
 			return
 		}
 		writeJSON(w, obj{"current": current, "browsers": list})
@@ -355,7 +355,7 @@ func (b *browserSessions) handle(w http.ResponseWriter, r *http.Request, current
 		writeJSON(w, obj{"current": current})
 	case r.Method == http.MethodPost && r.URL.Path == "/auth/logout" && current != "":
 		if err := b.revoke(r.Context(), current); err != nil {
-			http.Error(w, "로그아웃을 저장할 수 없습니다.", 503)
+			http.Error(w, "로그아웃을 저장할 수 없습니다.", http.StatusServiceUnavailable)
 			return
 		}
 		setBrowserCookie(w, "", -1)
@@ -371,7 +371,7 @@ func (b *browserSessions) handle(w http.ResponseWriter, r *http.Request, current
 			return
 		}
 		if err := b.revoke(r.Context(), id); err != nil {
-			http.Error(w, "연결을 해제할 수 없습니다.", 503)
+			http.Error(w, "연결을 해제할 수 없습니다.", http.StatusServiceUnavailable)
 			return
 		}
 		if id == current {

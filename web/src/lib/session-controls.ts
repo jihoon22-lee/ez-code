@@ -1,7 +1,7 @@
 // Native session controls: compacting a conversation on request and moving
-// the tool that blocks a run to the background. The Daemon announces each
-// with a feature token; an older Daemon has neither route, and then neither
-// control is shown at all. Whether a Provider can do them is its capability
+// the tool that blocks a run to the background. The Gateway requires both
+// routes of its Daemon (session-compact-v1, session-background-v1), so they
+// are not checked for. Whether a Provider can do them is its capability
 // (`compaction`, `backgroundTools`), with the reason when it cannot.
 
 import { create } from "zustand";
@@ -9,17 +9,11 @@ import { useAppStore } from "../store/app-store";
 import { toast } from "../store/toast-store";
 import { api, ApiError } from "./api";
 import { buildSessionControlBody } from "./contracts";
-import { hasBackground, hasCompaction, SESSION_CONTROL_TERMS } from "./session-control-features";
+import { SESSION_CONTROL_TERMS } from "./session-control-features";
 import type { Provider, Session } from "./types";
 import { isRunningStatus } from "./utils";
 
-export {
-  BACKGROUND_FEATURE,
-  COMPACT_FEATURE,
-  hasBackground,
-  hasCompaction,
-  SESSION_CONTROL_TERMS,
-} from "./session-control-features";
+export { SESSION_CONTROL_TERMS } from "./session-control-features";
 
 /**
  * Why the session's conversation cannot be compacted now, or undefined when
@@ -37,7 +31,7 @@ export function compactionBlock(session: Session, provider: Provider | undefined
 
 /** The "대화 압축" entry of a session menu. */
 export interface CompactionMenuState {
-  /** The Daemon has the route; without it the menus have no entry. */
+  /** The session is known; without it the menus have no entry. */
   offered: boolean;
   /** Why the entry is disabled. */
   reason?: string;
@@ -45,18 +39,18 @@ export interface CompactionMenuState {
 
 /** State of the "대화 압축" entry, read from the store when a menu opens. */
 export function compactionMenuState(sessionKey: string): CompactionMenuState {
-  const { features, providers, sessionsByKey } = useAppStore.getState();
+  const { providers, sessionsByKey } = useAppStore.getState();
   const session = sessionsByKey[sessionKey];
-  if (!hasCompaction(features) || !session) return { offered: false };
+  if (!session) return { offered: false };
   return { offered: true, reason: compactionBlock(session, providers.find((p) => p.id === session.provider)) };
 }
 
 /**
  * Whether the running shell tools of the session offer "백그라운드로 전환":
- * the Daemon has the route, the Provider can, and the session runs.
+ * the Provider can, and the session runs.
  */
-export function backgroundOffered(features: readonly string[], provider: Provider | undefined, session: Session): boolean {
-  return hasBackground(features) && provider?.capabilities?.backgroundTools === true && isRunningStatus(session.status);
+export function backgroundOffered(provider: Provider | undefined, session: Session): boolean {
+  return provider?.capabilities?.backgroundTools === true && isRunningStatus(session.status);
 }
 
 function controlBody(session: Session) {

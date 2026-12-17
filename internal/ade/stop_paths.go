@@ -22,7 +22,7 @@ func (s *State) stopRoutes(ctx context.Context, mux *http.ServeMux, lookup func(
 			return
 		}
 		if row.Project != owner.Project || row.Workspace != owner.Workspace || owner.Generation != s.generation || !nativeID(r.PathValue("job")) {
-			http.Error(w, "작업 소유 범위가 변경됐습니다.", 409)
+			http.Error(w, "작업 소유 범위가 변경됐습니다.", http.StatusConflict)
 			return
 		}
 		lock := s.projectLock(row.Project)
@@ -41,11 +41,11 @@ func (s *State) stopRoutes(ctx context.Context, mux *http.ServeMux, lookup func(
 		latest, found := s.sessions[row.Key]
 		s.mu.Unlock()
 		if !found || latest.Workspace != owner.Workspace || latest.Project != owner.Project {
-			http.Error(w, "작업 경로가 변경됐습니다.", 409)
+			http.Error(w, "작업 경로가 변경됐습니다.", http.StatusConflict)
 			return
 		}
 		if current.epoch != p.epoch || current.epoch != owner.Epoch || current.nativeCapabilities()["jobCancellation"] != true {
-			http.Error(w, "Job 취소를 사용할 수 없습니다.", 409)
+			http.Error(w, "Job 취소를 사용할 수 없습니다.", http.StatusConflict)
 			return
 		}
 		value, err := p.call(r.Context(), "GET", "/api/experimental/job?sessionID="+url.QueryEscape(row.Native), nil)
@@ -58,7 +58,7 @@ func (s *State) stopRoutes(ctx context.Context, mux *http.ServeMux, lookup func(
 			job := object(raw)
 			return job["id"] == jobID && job["sessionID"] == row.Native && job["status"] == "running"
 		}) {
-			http.Error(w, "실행 중인 세션 Job을 찾을 수 없습니다.", 409)
+			http.Error(w, "실행 중인 세션 Job을 찾을 수 없습니다.", http.StatusConflict)
 			return
 		}
 		if _, err = p.call(r.Context(), "POST", "/api/experimental/job/"+url.PathEscape(jobID)+"/cancel", nil); err != nil {
@@ -82,7 +82,7 @@ func (s *State) stopRoutes(ctx context.Context, mux *http.ServeMux, lookup func(
 		}
 		defer release()
 		if current.epoch != p.epoch || in.Epoch != "" && in.Epoch != current.epoch || in.Generation != "" && in.Generation != s.generation {
-			http.Error(w, "Provider 상태가 변경되었습니다.", 409)
+			http.Error(w, "Provider 상태가 변경되었습니다.", http.StatusConflict)
 			return
 		}
 		_, err := p.call(ctx, "POST", p.sessionPath(row.Native)+"/interrupt", obj{})

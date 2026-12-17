@@ -59,6 +59,8 @@ def instance(supervised=True):
             ISOLATED=True,
             owned=roles.owned,
             start=roles.start,
+            # The stand-in roles take no port: nothing is there to check.
+            occupied=lambda role, cfg: None,
             access=lambda: {"Local": 1, "Public": 0},
             supervised_release=lambda: supervised,
         ):
@@ -252,7 +254,7 @@ for ended, record, expected in (
 with tempfile.TemporaryDirectory(prefix="ez-supervise-") as directory:
     root = Path(directory)
     roles = Roles()
-    with patch.dict(scope, root=root, ISOLATED=True, start=roles.start, access=lambda: {"Local": 1, "Public": 0}, supervised_release=lambda: True):
+    with patch.dict(scope, root=root, ISOLATED=True, start=roles.start, occupied=lambda role, cfg: None, access=lambda: {"Local": 1, "Public": 0}, supervised_release=lambda: True):
         scope["intend"](daemon=True, gateway=False)
         # PID 1 is alive, but it is not this instance's Daemon.
         (root / "daemon.pid").write_text(json.dumps({"pid": 1, "start": "0", "exe": str(scope["exe"])}))

@@ -7,17 +7,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// A static render reads a zustand store's initial state; read the current one instead.
-vi.mock("../../store/app-store", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../store/app-store")>();
-  type State = ReturnType<typeof actual.useAppStore.getState>;
-  const useAppStore = Object.assign(<T,>(selector: (s: State) => T) => selector(actual.useAppStore.getState()), actual.useAppStore);
-  return { ...actual, useAppStore };
-});
-
 import { base64urlDecode, deviceId, type PushDevice, type PushUnavailable } from "../../lib/push";
 import { PushController, type PushBrowser, type PushSubscriptionLike } from "../../lib/push-controller";
-import { useAppStore } from "../../store/app-store";
 import { CONTACT_HELP, PUSH_DESCRIPTION, PUSH_SECTION_TITLE, PUSH_SWITCH_LABEL, PushSection } from "./PushSection";
 
 const KEY = "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8";
@@ -66,8 +57,7 @@ function controller(key: string | null, unavailable: PushUnavailable | null = nu
   return { c: new PushController(browser), subscription };
 }
 
-function render(c: PushController, features = ["push-v1"]) {
-  useAppStore.setState({ features });
+function render(c: PushController) {
   return renderToStaticMarkup(<PushSection controller={c} />);
 }
 
@@ -102,17 +92,9 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
-  useAppStore.setState({ features: [] });
 });
 
 describe("PushSection", () => {
-  it("is not there on a Daemon without push-v1", async () => {
-    const { c } = controller(null);
-    expect(render(c, [])).toBe("");
-    expect(render(c, ["diagnostics-v1", "telemetry-otlp-v1"])).toBe("");
-    expect(calls).toEqual([]);
-  });
-
   it("shows only why push cannot work in this browser", async () => {
     const { c } = controller(null, { reason: "ios-home-screen", message: "iPhone·iPad에서는 홈 화면에 추가한 ez-code에서만 받을 수 있습니다." });
     await c.load();

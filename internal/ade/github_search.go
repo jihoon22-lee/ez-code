@@ -26,7 +26,7 @@ func searchRepositories(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !inputBody.UseGitHubLogin {
-		http.Error(w, "호스트의 GitHub 로그인을 사용하도록 선택하세요.", 403)
+		http.Error(w, "호스트의 GitHub 로그인을 사용하도록 선택하세요.", http.StatusForbidden)
 		return
 	}
 	query := strings.TrimSpace(inputBody.Query)
@@ -42,12 +42,12 @@ func searchRepositories(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	cmd, err := hostGitHubCommand(ctx, args...)
 	if err != nil {
-		http.Error(w, "GitHub CLI 홈 디렉터리를 찾을 수 없습니다.", 503)
+		http.Error(w, "GitHub CLI 홈 디렉터리를 찾을 수 없습니다.", http.StatusServiceUnavailable)
 		return
 	}
 	raw, err := cmd.Output()
 	if err != nil {
-		http.Error(w, "GitHub 저장소를 조회하지 못했습니다. 호스트의 GitHub CLI 설치와 로그인을 확인하세요.", 502)
+		http.Error(w, "GitHub 저장소를 조회하지 못했습니다. 호스트의 GitHub CLI 설치와 로그인을 확인하세요.", http.StatusBadGateway)
 		return
 	}
 	var matches []struct {
@@ -55,7 +55,7 @@ func searchRepositories(w http.ResponseWriter, r *http.Request) {
 		IsPrivate                            bool
 	}
 	if json.Unmarshal(raw, &matches) != nil {
-		http.Error(w, "GitHub 저장소 목록을 읽을 수 없습니다.", 502)
+		http.Error(w, "GitHub 저장소 목록을 읽을 수 없습니다.", http.StatusBadGateway)
 		return
 	}
 	result := make([]repositoryMatch, 0, len(matches))

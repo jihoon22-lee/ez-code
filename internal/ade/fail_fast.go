@@ -240,6 +240,7 @@ func watchLock(ctx context.Context, mu *sync.Mutex, name string) {
 			waiting, since = make(chan struct{}), now
 			go func(got chan<- struct{}) {
 				mu.Lock()
+				//lint:ignore SA2001 taking the lock is the liveness check; nothing runs under it
 				mu.Unlock() // taking it was the check
 				close(got)
 			}(waiting)
@@ -260,6 +261,7 @@ func watchLock(ctx context.Context, mu *sync.Mutex, name string) {
 // GET /ipc cannot.
 func (s *State) ipcHealth(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
+	//lint:ignore SA2001 taking the lock is the health check; nothing runs under it
 	s.mu.Unlock() // taking it was the check
 	writeJSON(w, obj{"ok": true, "pid": os.Getpid()})
 }

@@ -902,7 +902,7 @@ export function ChatPane({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [selecting, focused, endSelection]);
-  const exportReady = exportCapability(features, Boolean(provider?.health.api));
+  const exportReady = exportCapability(Boolean(provider?.health.api));
   const exportBusy = useConversationBusy((s) => Boolean(s.busy[session.key]));
 
   // Map checkpoints to user turns by label/timestamp proximity so users can restore before any turn
@@ -940,7 +940,7 @@ export function ChatPane({
 
   // "백그라운드로 전환" on running shell tools: one object while nothing
   // changes, so the memoized turns keep their cards.
-  const canBackground = backgroundOffered(features, provider, session);
+  const canBackground = backgroundOffered(provider, session);
   const backgroundPending = useSessionControls((s) => Boolean(s.background[session.key]));
   const background = useMemo<ShellBackground | undefined>(
     () => (canBackground ? { pending: backgroundPending, run: () => void requestBackground(session.key) } : undefined),

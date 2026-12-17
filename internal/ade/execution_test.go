@@ -1,6 +1,7 @@
 package ade
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -205,5 +206,29 @@ func TestTheSessionRowSaysItsRunWasCut(t *testing.T) {
 	save("running")
 	if got := row(); got.Cut {
 		t.Fatalf("a later run did not end it: %+v", got)
+	}
+
+	// The next run is heard of on the stream before any list read: the row
+	// changes there, and takes the mark off as well.
+	s.mu.Lock()
+	s.executions[key].tracker.advance("three")
+	p.epoch = "three"
+	s.mu.Unlock()
+	save("interrupted")
+	if got := row(); !got.Cut {
+		t.Fatalf("the row of a second run cut with its Provider: %+v", got)
+	}
+	for _, typ := range []string{"session.execution.started", "session.execution.succeeded"} {
+		s.nativeEvent(context.Background(), p, obj{"type": typ, "data": obj{"sessionID": "ses_1"}})
+		got := row()
+		if got.Cut {
+			t.Fatalf("after %s the row still says its run was cut: %+v", typ, got)
+		}
+		if raw, _ := json.Marshal(got); strings.Contains(string(raw), `"cut"`) {
+			t.Fatalf("after %s the row carries the field: %s", typ, raw)
+		}
+	}
+	if got := row(); got.Status != "succeeded" {
+		t.Fatalf("the run on the stream: %+v", got)
 	}
 }

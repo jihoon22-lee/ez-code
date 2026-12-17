@@ -515,8 +515,8 @@ func TestExportFeatureDeclared(t *testing.T) {
 	if !slices.Contains(daemonFeatures, "conversation-export") {
 		t.Fatal("conversation-export missing from daemonFeatures")
 	}
-	if slices.Contains(gatewayFeatures, "conversation-export") {
-		t.Fatal("the Gateway must keep working with a Daemon without conversation-export")
+	if !slices.Contains(gatewayFeatures, "conversation-export") {
+		t.Fatal("the Gateway must require conversation-export: the web no longer checks it")
 	}
 }
 

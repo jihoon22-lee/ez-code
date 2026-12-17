@@ -426,7 +426,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	mux.HandleFunc("POST /ipc/check", func(w http.ResponseWriter, r *http.Request) {
 		if err := s.checkNative(ctx); err != nil {
 			if errors.Is(err, errNoProvider) {
-				http.Error(w, err.Error(), 409)
+				http.Error(w, err.Error(), http.StatusConflict)
 				return
 			}
 			nativeError(w, err)
@@ -459,7 +459,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		online := s.health[p.ID].API
 		s.mu.Unlock()
 		if !current {
-			http.Error(w, "Provider 상태가 변경되었습니다.", 409)
+			http.Error(w, "Provider 상태가 변경되었습니다.", http.StatusConflict)
 			return
 		}
 		if !online {
@@ -478,7 +478,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		rev := s.revision
 		s.mu.Unlock()
 		if !current {
-			http.Error(w, "Provider 상태가 변경되었습니다.", 409)
+			http.Error(w, "Provider 상태가 변경되었습니다.", http.StatusConflict)
 			return
 		}
 		if err != nil {
@@ -875,7 +875,7 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 		}
 		defer release()
 		if current.epoch != p.epoch || in.Epoch != "" && in.Epoch != current.epoch || in.Generation != "" && in.Generation != s.generation {
-			http.Error(w, "Provider 상태가 변경되었습니다.", 409)
+			http.Error(w, "Provider 상태가 변경되었습니다.", http.StatusConflict)
 			return
 		}
 		if in.RequestID != "" && !validPromptID(in.RequestID) {
@@ -904,7 +904,7 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 		}
 		if in.Queued && (executing(row.Status) || s.submitting[row.Key] || !row.Attention.Known || row.Attention.Permissions+row.Attention.Questions != 0) {
 			s.mu.Unlock()
-			http.Error(w, "세션 실행 상태가 바뀌었습니다.", 409)
+			http.Error(w, "세션 실행 상태가 바뀌었습니다.", http.StatusConflict)
 			return
 		}
 		// The check and submitNativePrompt's reservation leave a run that
@@ -912,7 +912,7 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 		running := in.Native.Delivery != "steer" && executing(row.Status)
 		if !sessionChoicesAvailable(p, row) {
 			s.mu.Unlock()
-			http.Error(w, "저장된 모델 또는 Agent 모드를 사용할 수 없습니다. 설정을 확인하거나 새 세션을 만드세요.", 409)
+			http.Error(w, "저장된 모델 또는 Agent 모드를 사용할 수 없습니다. 설정을 확인하거나 새 세션을 만드세요.", http.StatusConflict)
 			return
 		}
 		if in.RequestID != "" {
@@ -941,7 +941,7 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 				return
 			}
 			if errors.Is(err, errReadOnlyReview) {
-				http.Error(w, err.Error(), 409)
+				http.Error(w, err.Error(), http.StatusConflict)
 				return
 			}
 			if errors.Is(err, errNativeInput) {
@@ -953,11 +953,11 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 				return
 			}
 			if errors.Is(err, errPromptConflict) || errors.Is(err, errSteerIdle) {
-				http.Error(w, err.Error(), 409)
+				http.Error(w, err.Error(), http.StatusConflict)
 				return
 			}
 			if err != nil {
-				http.Error(w, "전송 상태를 저장하거나 확인할 수 없습니다.", 503)
+				http.Error(w, "전송 상태를 저장하거나 확인할 수 없습니다.", http.StatusServiceUnavailable)
 				return
 			}
 			if untitled && rec.Status == "accepted" {
@@ -1027,7 +1027,7 @@ func nativeError(w http.ResponseWriter, err error) {
 		http.Error(w, "Provider 오류: "+detail, code)
 		return
 	}
-	http.Error(w, "Provider 요청에 실패했습니다.", 502)
+	http.Error(w, "Provider 요청에 실패했습니다.", http.StatusBadGateway)
 }
 
 // sessionChoicesAvailable reports whether a session can be sent to with its

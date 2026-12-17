@@ -80,22 +80,22 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if len(workspaces) == 1 {
-			http.Error(w, "마지막 작업 경로는 프로젝트 등록 해제를 사용하세요.", 409)
+			http.Error(w, "마지막 작업 경로는 프로젝트 등록 해제를 사용하세요.", http.StatusConflict)
 			return
 		}
 		workspaces = []Workspace{work}
 	}
 	for _, workspace := range workspaces {
 		if s.managedTrees.busy(workspace.ID) {
-			http.Error(w, "관리 Worktree를 회수한 뒤 등록을 해제하세요.", 409)
+			http.Error(w, "관리 Worktree를 회수한 뒤 등록을 해제하세요.", http.StatusConflict)
 			return
 		}
 		if queued, err := s.queueBlockers(r.Context(), project.ID, workspace.ID); err != nil || len(queued) != 0 {
-			http.Error(w, strings.TrimSpace("프롬프트 대기열을 확인한 뒤 등록을 해제하세요. "+strings.Join(queued, ", ")), 409)
+			http.Error(w, strings.TrimSpace("프롬프트 대기열을 확인한 뒤 등록을 해제하세요. "+strings.Join(queued, ", ")), http.StatusConflict)
 			return
 		}
 		if s.surfaces.hasPending(project.ID, workspace.ID) {
-			http.Error(w, "화면 입력 요청에 응답하거나 작업을 종료한 후 등록을 해제하세요.", 409)
+			http.Error(w, "화면 입력 요청에 응답하거나 작업을 종료한 후 등록을 해제하세요.", http.StatusConflict)
 			return
 		}
 		if active := s.terminals.active(workspace.ID); len(active) > 0 {
@@ -116,7 +116,7 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 	for _, p := range s.providerList() {
 		if c := s.control(p.ID); c != nil {
 			if !c.admission.TryRLock() {
-				http.Error(w, p.Name+" 상태 변경 후 다시 시도하세요.", 409)
+				http.Error(w, p.Name+" 상태 변경 후 다시 시도하세요.", http.StatusConflict)
 				return
 			}
 			defer c.admission.RUnlock()
@@ -125,7 +125,7 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 			ready := c.lifecycle == "running" && cur != nil && cur.epoch == p.epoch && s.health[p.ID].API
 			s.mu.Unlock()
 			if !ready {
-				http.Error(w, p.Name+"의 작업 상태를 확인한 후 다시 시도하세요.", 409)
+				http.Error(w, p.Name+"의 작업 상태를 확인한 후 다시 시도하세요.", http.StatusConflict)
 				return
 			}
 		}
@@ -134,14 +134,14 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 			if err := scope.untrusted(); heldAbove(err) {
 				// The Project had the answer, so the Provider may run
 				// something there, and it cannot be asked now.
-				http.Error(w, p.Name+"의 작업 상태를 확인할 수 없습니다. "+trustSentence(err), 409)
+				http.Error(w, p.Name+"의 작업 상태를 확인할 수 없습니다. "+trustSentence(err), http.StatusConflict)
 				return
 			} else if err != nil {
 				// Nothing of this Provider runs there (see configTrust).
 				continue
 			}
 			if err := s.refreshScope(r.Context(), scope, true); err != nil {
-				http.Error(w, p.Name+"의 작업 상태를 확인한 후 다시 시도하세요.", 409)
+				http.Error(w, p.Name+"의 작업 상태를 확인한 후 다시 시도하세요.", http.StatusConflict)
 				return
 			}
 			// A tool moved to the background runs on after its session's run.
@@ -150,7 +150,7 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 			}
 			running, err := scope.runningShells(r.Context())
 			if err != nil {
-				http.Error(w, p.Name+"의 작업 상태를 확인한 후 다시 시도하세요.", 409)
+				http.Error(w, p.Name+"의 작업 상태를 확인한 후 다시 시도하세요.", http.StatusConflict)
 				return
 			}
 			for _, info := range running {
@@ -194,7 +194,7 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	if len(blockers) > 0 {
 		slices.Sort(blockers)
-		http.Error(w, "작업 종료 또는 응답 후 등록을 해제하세요. "+strings.Join(blockers, ", "), 409)
+		http.Error(w, "작업 종료 또는 응답 후 등록을 해제하세요. "+strings.Join(blockers, ", "), http.StatusConflict)
 		return
 	}
 	// Run SQLite unlink/detach outside State.mu; projectLock(id).Lock() already serializes mutations for this project.
@@ -208,7 +208,7 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 		var err error
 		updated, err = s.registry.detachWorkspace(id, target)
 		if err != nil {
-			http.Error(w, "작업 경로를 해제할 수 없습니다.", 409)
+			http.Error(w, "작업 경로를 해제할 수 없습니다.", http.StatusConflict)
 			return
 		}
 	}

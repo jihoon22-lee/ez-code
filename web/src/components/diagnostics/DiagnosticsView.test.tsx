@@ -45,7 +45,7 @@ import { useAppStore } from "../../store/app-store";
 import { LeftSidebar } from "../LeftSidebar";
 import { DiagnosticsView } from "./DiagnosticsView";
 import telemetrySource from "../../lib/diagnostics-fixture/telemetry.json?raw";
-import { EXPORT_DESCRIPTION, EXPORT_DESCRIPTION_V1 } from "./TelemetrySection";
+import { EXPORT_DESCRIPTION } from "./TelemetrySection";
 import { STORE_DAMAGED_ADVICE, STORE_REFUSED_ADVICE, StoreSectionView } from "./StoreSection";
 import type { StoreStatus } from "../../lib/diagnostics";
 import type { EventTypeFilter, NativeEventCounts } from "../../lib/diagnostics";
@@ -54,8 +54,9 @@ import { diagnosticsLoader, telemetrySettingsLoader } from "./use-diagnostics";
 
 const sample = JSON.parse(diagnosticsSource) as Diagnostics;
 const settings = JSON.parse(telemetrySource) as TelemetrySettings;
-const STAGE1 = ["usage-ledger", "diagnostics-v1", "telemetry-otlp-v1"];
-const BOTH = [...STAGE1, "telemetry-otlp-v2"];
+// The Gateway requires diagnostics-v1 and telemetry-otlp-v1/v2 of its Daemon:
+// the screen shows them without the tokens.
+const BOTH = ["usage-ledger"];
 
 /** Loads the sample through the loader, as the screen does when it opens. */
 async function load(data: unknown = sample) {
@@ -196,33 +197,17 @@ describe("DiagnosticsView with the recorded sample", () => {
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>저장<\/button>/);
   });
 
-  it("words the export for response spans only when the Daemon lacks telemetry-otlp-v2", async () => {
-    await load();
-    const html = render(STAGE1);
-    const exported = region(html, "사용량 내보내기 (실험)");
-    expect(exported).toContain(EXPORT_DESCRIPTION_V1);
-    expect(exported).not.toContain(EXPORT_DESCRIPTION);
-    expect(html).toContain('title="수신기가 받은 span 수 (응답 1개가 span 1개)"');
-    expect(html).not.toContain("턴, 응답, 도구 호출마다 1개");
-    expect(html).not.toContain("도구 입력·출력은 보내지 않고");
-  });
-
-  it("words the export for turn, response and tool call spans with telemetry-otlp-v2", async () => {
+  it("words the export for turn, response and tool call spans", async () => {
     await load();
     const html = render(BOTH);
     const exported = region(html, "사용량 내보내기 (실험)");
     expect(exported).toContain(EXPORT_DESCRIPTION);
-    expect(exported).not.toContain(EXPORT_DESCRIPTION_V1);
     expect(html).toContain('title="수신기가 받은 span 수 (턴, 응답, 도구 호출마다 1개)"');
-    expect(html).not.toContain("응답 1개가 span 1개");
   });
 
-  it("titles the pending counter by stage", async () => {
+  it("titles the pending counter by span", async () => {
     await load({ ...sample, telemetry: { ...sample.telemetry!, pending: 3 } });
-    expect(render(STAGE1)).toContain('title="켠 뒤 완료되어 아직 보내지 않은 응답 수"');
-    const v2 = render(BOTH);
-    expect(v2).toContain("켠 뒤 끝나서 아직 보내지 않은 span 수 (턴은 마지막 응답 30초 뒤에 보냄)");
-    expect(v2).not.toContain("켠 뒤 완료되어 아직 보내지 않은 응답 수");
+    expect(render(BOTH)).toContain("켠 뒤 끝나서 아직 보내지 않은 span 수 (턴은 마지막 응답 30초 뒤에 보냄)");
   });
 
   it("shows the export's status without any address or header name when only the diagnostics are given", async () => {
@@ -249,14 +234,6 @@ describe("DiagnosticsView with the recorded sample", () => {
     expect(html).toContain('value="http://collector.invalid:9/v1/traces"');
     expect(input(html, "1번째 헤더 이름")).toContain('value="X-Team"');
     expect(html).not.toContain('value="http://127.0.0.1:4318/v1/traces"');
-  });
-
-  it("hides the export section without telemetry-otlp-v1", async () => {
-    await load();
-    const html = render(["diagnostics-v1"]);
-    expect(html).toContain("최근 문제");
-    expect(html).not.toContain("사용량 내보내기");
-    expect(html).not.toContain('type="password"');
   });
 
   it("keeps the last data on screen when a refresh fails, with a retry", async () => {
@@ -484,13 +461,9 @@ describe("the Provider's distribution line", () => {
   });
 });
 
-describe("without diagnostics-v1", () => {
-  it("offers no entry in the sidebar's 핵심 보기", () => {
+describe("the entries and the missing route", () => {
+  it("offers 진단 in the sidebar's 핵심 보기 without asking for diagnostics-v1", () => {
     useAppStore.setState({ features: ["usage-ledger"] });
-    const without = renderToStaticMarkup(<LeftSidebar />);
-    expect(without).toContain(">사용량</span>");
-    expect(without).not.toContain(">진단</span>");
-    useAppStore.setState({ features: ["usage-ledger", "diagnostics-v1"] });
     const withIt = renderToStaticMarkup(<LeftSidebar />);
     expect(withIt).toContain(">진단</span>");
     // Next to 사용량, inside 핵심 보기.
@@ -500,18 +473,18 @@ describe("without diagnostics-v1", () => {
     expect(renderToStaticMarkup(<LeftSidebar mobile />)).toContain(">진단</span>");
   });
 
-  it("leaves 예약 out of the sidebar unless the Daemon has schedule-v1", () => {
+  it("offers 예약 in the sidebar without asking for schedule-v1", () => {
     useAppStore.setState({ features: ["usage-ledger"] });
-    expect(renderToStaticMarkup(<LeftSidebar />)).not.toContain(">예약</span>");
-    useAppStore.setState({ features: ["usage-ledger", "schedule-v1"] });
     const withIt = renderToStaticMarkup(<LeftSidebar />);
     const nav = withIt.slice(withIt.indexOf('aria-label="핵심 보기"'), withIt.indexOf("</nav>"));
     expect(nav.indexOf(">사용량</span>")).toBeLessThan(nav.indexOf(">예약</span>"));
     expect(renderToStaticMarkup(<LeftSidebar mobile />)).toContain(">예약</span>");
   });
 
-  it("shows no data, only that this Daemon has no diagnostics", async () => {
+  it("shows no data, only that this Daemon has no diagnostics, when the route is missing", async () => {
     await load();
+    answers.failure = new ApiError(404, "없음");
+    await diagnosticsLoader.reload();
     const html = render(["usage-ledger"]);
     expect(html).toContain("이 Daemon은 진단 화면을 지원하지 않습니다");
     expect(html).not.toContain("<section");

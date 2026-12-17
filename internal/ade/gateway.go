@@ -85,26 +85,26 @@ func (g *gate) handler(next http.Handler, tailnet bool) http.Handler {
 			if g.cfg.Public == 443 {
 				origin = "https://" + g.cfg.DNS
 				if host != g.cfg.DNS && host != expectedHost {
-					http.Error(w, "접근 권한이 없습니다.", 403)
+					http.Error(w, "접근 권한이 없습니다.", http.StatusForbidden)
 					return
 				}
 			} else {
 				origin = "https://" + expectedHost
 				if host != expectedHost {
-					http.Error(w, "접근 권한이 없습니다.", 403)
+					http.Error(w, "접근 권한이 없습니다.", http.StatusForbidden)
 					return
 				}
 			}
 			if g.fromThisHost(r) {
-				http.Error(w, fmt.Sprintf("이 호스트에서는 http://localhost:%d 로 접속하세요.", g.cfg.Local), 403)
+				http.Error(w, fmt.Sprintf("이 호스트에서는 http://localhost:%d 로 접속하세요.", g.cfg.Local), http.StatusForbidden)
 				return
 			}
 			if !equal(g.identify(r.Context(), r.RemoteAddr), g.cfg.Owner) {
-				http.Error(w, "접근 권한이 없습니다.", 403)
+				http.Error(w, "접근 권한이 없습니다.", http.StatusForbidden)
 				return
 			}
 		} else if host != fmt.Sprintf("127.0.0.1:%d", g.cfg.Local) && host != fmt.Sprintf("localhost:%d", g.cfg.Local) {
-			http.Error(w, "허용되지 않은 호스트입니다.", 403)
+			http.Error(w, "허용되지 않은 호스트입니다.", http.StatusForbidden)
 			return
 		}
 		isWS := strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
@@ -113,11 +113,11 @@ func (g *gate) handler(next http.Handler, tailnet bool) http.Handler {
 			// always does, so another site stays blocked. The bearer token,
 			// checked by the Daemon, is the credential: no pairing cookie.
 			if sources := r.Header.Values("Origin"); len(sources) > 1 || len(sources) == 1 && sources[0] != origin {
-				http.Error(w, "요청 출처를 확인하세요.", 403)
+				http.Error(w, "요청 출처를 확인하세요.", http.StatusForbidden)
 				return
 			}
 		} else if (r.Method != "GET" && r.Method != "HEAD" || isWS) && r.Header.Get("Origin") != origin {
-			http.Error(w, "요청 출처를 확인하세요.", 403)
+			http.Error(w, "요청 출처를 확인하세요.", http.StatusForbidden)
 			return
 		}
 		if !tailnet && r.URL.Path == "/auth/pair" && r.Method == "POST" {
@@ -156,9 +156,10 @@ const ipcVersion = 1
 // An update replaces the Daemon first, so for a moment the Gateway of the
 // release being left talks to this Daemon: every token such a Gateway requires
 // stays here although nothing reads it any more (v040-ide-tools and the like).
-// "workflows" and "parallel-review" named features that are gone and were
-// required only by Gateways up to v0.4.1, older than any release an update is
-// supported from (v0.7.1), so they are no longer announced.
+// Direct updates from v0.7.1 are no longer supported (it goes through v0.9.0);
+// the names stay for the Gateways of the releases an update is still supported
+// from. "workflows" and "parallel-review" named features that are gone and
+// were required only by Gateways up to v0.4.1, so they are no longer announced.
 var daemonFeatures = []string{"session", "sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "conversation-parts-v1", "generated-surfaces", "release-admission", "prompt-receipts", "text-delta-v1", "prompt-queue", "timeline-parts", "surface-panels", "git-index", "session-management", "provider-capabilities-v2", "native-composer-v2", "workspace-search", "collaboration-insight", "v040-ide-tools", "v050-enterprise", "v060-paseo", "read-only-git-review", "prompt-receipt-fence", "sse-heartbeat-event", "extension-management", "usage-ledger", "terminal-cwd", "conversation-export", "health-v1", "provider-autorestart", "diagnostics-v1", "telemetry-otlp-v1", "push-v1", "session-compact-v1", "session-background-v1", "session-activity-v1", "schedule-v1", "telemetry-otlp-v2", "a2a-v1", "session-context-usage-v1", "store-status-v1", "error-codes-v1", "shared-state-v1", "project-trust-v1", "native-event-counts-v1", "liveness-v1", "schedule-attention-v1", "prompt-receipt-unresolved-v1", "terminal-history-v1", "shared-state-v2", "project-trust-carry-v1", "project-scope-v1", "scoped-surfaces-v1"}
 
 type IPCReleaseContract struct {
@@ -171,7 +172,7 @@ func ReleaseContract() IPCReleaseContract {
 	return IPCReleaseContract{ipcVersion, slices.Clone(daemonFeatures), slices.Clone(gatewayFeatures)}
 }
 
-var gatewayFeatures = []string{"sse", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "conversation-parts-v1", "generated-surfaces", "prompt-receipts", "text-delta-v1", "prompt-queue", "timeline-parts", "surface-panels", "git-index", "session-management", "provider-capabilities-v2", "native-composer-v2", "workspace-search", "v040-ide-tools", "v050-enterprise", "v060-paseo", "read-only-git-review", "extension-management"}
+var gatewayFeatures = []string{"sse", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "conversation-parts-v1", "generated-surfaces", "prompt-receipts", "text-delta-v1", "prompt-queue", "timeline-parts", "surface-panels", "git-index", "session-management", "provider-capabilities-v2", "native-composer-v2", "workspace-search", "v040-ide-tools", "v050-enterprise", "v060-paseo", "read-only-git-review", "extension-management", "terminal-cwd", "conversation-export", "diagnostics-v1", "telemetry-otlp-v1", "telemetry-otlp-v2", "push-v1", "session-compact-v1", "session-background-v1", "schedule-v1"}
 
 // hashedAsset matches the files Vite emits into /assets/: a name, a dash, an
 // 8-character base64url content hash (which may itself hold "-" and "_") and

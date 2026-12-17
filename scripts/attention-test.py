@@ -144,10 +144,16 @@ class FixtureModel(BaseHTTPRequestHandler):
         self.wfile.write(b"data: [DONE]\n\n")
 
 
-def configure(port, *, route_by_protocol=False):
+def configure(port, *, route_by_protocol=False, every_pin=True):
+    """Points every registered Provider at the fixture model.
+
+    A suite runs on every pinned version. The performance runs measure a
+    fixed pair (native-soak.py) and say so with every_pin=False.
+    """
     registrations = ROOT / "providers.json"
     providers = json.loads(registrations.read_text())
-    assert len(providers) == len(every_pin_registered())
+    if every_pin:
+        assert len(providers) == len(every_pin_registered())
     for provider in providers:
         protocol = provider["protocol"] if route_by_protocol else provider["id"]
         base = f"http://127.0.0.1:{port}/{protocol}/v1"
@@ -204,10 +210,11 @@ def configure(port, *, route_by_protocol=False):
     registrations.write_text(json.dumps(providers))
 
 
-def providers_ready():
+def providers_ready(*, every_pin=True):
     providers = daemon_json("/api/state")["providers"]
     assert all(provider["lifecycle"] != "failed" for provider in providers)
-    return len(providers) == len(every_pin_registered()) and all(
+    expected = every_pin_registered() if every_pin else json.loads((ROOT / "providers.json").read_text())
+    return len(providers) == len(expected) and all(
         all(provider["health"].values()) and "fixture/local" in provider["models"]
         for provider in providers
     )

@@ -69,7 +69,7 @@ func (p *Provider) workspaceChoices(ctx context.Context) (workspaceChoices, erro
 func (s *State) nativeComposerCatalog(w http.ResponseWriter, r *http.Request) {
 	scope, p, _, _, online := s.historyReady(r.PathValue("key"))
 	if !online || p == nil || !p.manageSessions {
-		http.Error(w, "Native 입력을 사용할 수 없습니다.", 409)
+		http.Error(w, "Native 입력을 사용할 수 없습니다.", http.StatusConflict)
 		return
 	}
 	scoped := p.inWorkspace(scope.Project, Workspace{ID: scope.Workspace, Directory: scope.Directory})
@@ -79,7 +79,7 @@ func (s *State) nativeComposerCatalog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.historyCurrent(scope, p) {
-		http.Error(w, "세션 연결이 변경됐습니다.", 409)
+		http.Error(w, "세션 연결이 변경됐습니다.", http.StatusConflict)
 		return
 	}
 	writeJSON(w, catalog)

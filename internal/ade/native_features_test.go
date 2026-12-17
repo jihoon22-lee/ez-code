@@ -1087,7 +1087,7 @@ func TestAnUnreadableShellListIsUnknownWork(t *testing.T) {
 		case "/api/permission/request", "/api/form":
 			writeJSON(w, obj{"data": []obj{}})
 		default:
-			http.Error(w, "unavailable", 503)
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 		}
 	}))
 	defer native.Close()
@@ -1504,6 +1504,7 @@ func TestSessionControlsWaitForTheProjectLock(t *testing.T) {
 			}
 			// Both locks were given back: the Project can be locked again.
 			lock.Lock()
+			//lint:ignore SA2001 taking the lock proves it was released; nothing runs under it
 			lock.Unlock()
 		})
 	}

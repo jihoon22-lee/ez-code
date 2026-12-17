@@ -183,9 +183,54 @@ test("재시작 뒤 대기열은 사용자 확인 후에만 보내고 실시간 
     panes.push(await queueAcrossRestart(provider));
   }
   const pane = panes.at(-1)!;
-
-  // 2. Daemon outage behind the running Gateway.
   const indicator = page.locator("[data-stream-status]");
+
+  // 2. Only the Gateway is replaced (scripts/dev restart) while a turn
+  // streams and a terminal is open: the Daemon and Providers keep their
+  // processes and epochs, the turn goes on, and the page reconnects and shows
+  // the rest of the stream without a reload.
+  const daemonPid = () => JSON.parse(readFileSync(join(root, "daemon.pid"), "utf8")).pid as number;
+  const identity = async () => {
+    const state = await (await page.request.get(base + "/api/state")).json() as StateSnapshot & { epoch?: string };
+    return { daemon: daemonPid(), epoch: state.epoch ?? state.generation, providers: state.providers.map((p) => [p.id, (p as Provider & { pid?: number }).pid, p.epoch]) };
+  };
+  const terminals = "/api/workspaces/" + project.workspaces[0].id + "/terminals";
+  const term: { id: string; epoch: string } = await post(terminals, { cols: 80, rows: 24 });
+  const type = async (text: string) => {
+    const res = await page.request.post(base + terminals + "/" + term.id + "/input", { headers, data: { epoch: term.epoch, data: Buffer.from(text).toString("base64") } });
+    expect(res.ok(), await res.text()).toBeTruthy();
+  };
+  await type("echo $$ > gateway-only-shell\n");
+  await expect.poll(() => { try { return readFileSync(join(dir, "gateway-only-shell"), "utf8").trim(); } catch { return ""; } }).not.toBe("");
+  const shell = readFileSync(join(dir, "gateway-only-shell"), "utf8").trim();
+  const composer = pane.locator("textarea");
+  const reply = pane.locator("[data-conversation-history] [data-message-id]");
+  controlModel("hold");
+  try {
+    await composer.fill("Gateway만 다시 시작");
+    await composer.press("Enter");
+    await expect(pane.getByRole("button", { name: "중단", exact: true })).toBeVisible({ timeout: 30000 });
+    await expect(reply.filter({ hasText: "데모 작업을 시작했습니다." }).last()).toBeVisible({ timeout: 30000 });
+    const before = await identity();
+    await page.evaluate(() => { (window as unknown as { gatewayOnly?: boolean }).gatewayOnly = true; });
+    const gatewayPid = JSON.parse(readFileSync(join(root, "gateway.pid"), "utf8")).pid;
+    dev("restart");
+    expect(JSON.parse(readFileSync(join(root, "gateway.pid"), "utf8")).pid).not.toBe(gatewayPid);
+    expect(await identity()).toEqual(before);
+    await expect(indicator).toHaveAttribute("data-stream-status", "open", { timeout: 45000 });
+    await expect(pane.getByRole("button", { name: "중단", exact: true })).toBeVisible();
+  } finally {
+    controlModel("release");
+  }
+  await expect(reply.filter({ hasText: "로컬 모델 응답을 완료했습니다." }).last()).toBeVisible({ timeout: 60000 });
+  await expect(pane.getByRole("button", { name: "중단", exact: true })).toBeHidden({ timeout: 30000 });
+  expect(await page.evaluate(() => (window as unknown as { gatewayOnly?: boolean }).gatewayOnly)).toBe(true);
+  // The same shell takes input through the new Gateway.
+  await type("echo $$ > gateway-only-after\n");
+  await expect.poll(() => { try { return readFileSync(join(dir, "gateway-only-after"), "utf8").trim(); } catch { return ""; } }).toBe(shell);
+  expect((await page.request.delete(base + terminals + "/" + term.id, { headers })).ok()).toBeTruthy();
+
+  // 3. Daemon outage behind the running Gateway.
   await expect(indicator).toHaveAttribute("data-stream-status", "open");
   const streams: string[] = [];
   const probes: number[] = [];

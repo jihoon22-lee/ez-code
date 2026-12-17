@@ -58,7 +58,7 @@ export interface ScreenSlice {
   openDraftSession: (projectId?: string, workspaceId?: string) => void;
   openProviders: () => void;
   openUsage: () => void;
-  /** The diagnostics screen (only offered when the Daemon has `diagnostics-v1`). */
+  /** The diagnostics screen. */
   openDiagnostics: () => void;
   /**
    * The scheduled prompts screen (only offered when the Daemon has
