@@ -64,7 +64,9 @@ test("데스크톱과 휴대폰이 초안과 고정을 새로고침 없이 공�
   const pinnedOnDaemon = async () => (await shared()).pins.filter((p) => p.pinned).map((p) => p.session);
 
   // Pinned on the desktop, pinned on the phone.
-  await page.getByText("공유 초안 둘").first().click({ button: "right" });
+  // The status card lists a session just created, under the same title, until
+  // its requests are known; its rows open the session and have no menu.
+  await page.locator("section:not([data-status-surface])").getByText("공유 초안 둘", { exact: true }).first().click({ button: "right" });
   await page.getByRole("menuitem", { name: "상단 고정" }).click();
   await expect.poll(pinnedOnDaemon).toEqual([second]);
   const sessionsTab = phone.getByRole("navigation", { name: "모바일 하단 탐색" }).getByRole("button", { name: "세션", exact: true });
