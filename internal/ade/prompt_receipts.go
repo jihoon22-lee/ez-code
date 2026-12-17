@@ -74,7 +74,7 @@ func handoffDigest(value any) string {
 
 func (p *Provider) handoffBinding() (string, error) {
 	if p.ID == "" || p.workspaceID == "" || p.projectID == "" || p.epoch == "" ||
-		!filepath.IsAbs(p.workspace) || !filepath.IsAbs(p.Profile) || p.Protocol != "v2" {
+		!filepath.IsAbs(p.workspace) || !filepath.IsAbs(p.Profile) || (p.Protocol != protocolOpenCodeV2 && !isAgentProtocol(p.Protocol)) {
 		return "", errHandoffScope
 	}
 	identity := []string{p.ID, p.Protocol, p.projectID, p.workspaceID}

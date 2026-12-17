@@ -1,0 +1,683 @@
+package ade
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestPiJSONLParsingAndV2MessageConversion(t *testing.T) {
+	dir := t.TempDir()
+	agentDir := filepath.Join(dir, "agent")
+	workDir := filepath.Join(dir, "work")
+	if err := os.MkdirAll(workDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Write models.yml (OMP) and models.json (Pi) with pics/PICS LLM.
+	if err := os.MkdirAll(agentDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	modelsYML := `providers:
+  pics:
+    baseUrl: http://127.0.0.1:9999/v1
+    api: openai-completions
+    models:
+      - id: "PICS LLM"
+        name: "PICS LLM"
+        reasoning: true
+        contextWindow: 1000000
+`
+	if err := os.WriteFile(filepath.Join(agentDir, "models.yml"), []byte(modelsYML), 0600); err != nil {
+		t.Fatal(err)
+	}
+	meta := readAgentModelMetadata(agentDir)
+	pics, ok := meta["pics/PICS LLM"]
+	if !ok || pics.ContextWindow != 1000000 || !pics.Reasoning {
+		t.Fatalf("unexpected pics model metadata: %+v", pics)
+	}
+
+	// 2. Write an OMP v3 JSONL file (leading title line + tree branch + toolCall + toolResult).
+	ompDir := filepath.Join(agentDir, "sessions", "-tmp-work")
+	if err := os.MkdirAll(ompDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	ompFile := filepath.Join(ompDir, "2026-12-17T15-00-00-000Z_omp-sess-1.jsonl")
+	ompLines := []string{
+		`{"type":"title","v":1,"title":"OMP Refactor","updatedAt":"2026-12-17T15:00:10.000Z"}`,
+		fmt.Sprintf(`{"type":"session","version":3,"id":"omp-sess-1","timestamp":"2026-12-17T15:00:00.000Z","cwd":%q}`, workDir),
+		`{"type":"model_change","id":"e1","parentId":null,"timestamp":"2026-12-17T15:00:01.000Z","model":"pics/PICS LLM"}`,
+		`{"type":"thinking_level_change","id":"e2","parentId":"e1","timestamp":"2026-12-17T15:00:01.500Z","thinkingLevel":"high"}`,
+		`{"type":"message","id":"e3","parentId":"e2","timestamp":"2026-12-17T15:00:02.000Z","message":{"role":"user","content":[{"type":"text","text":"Check tests"}],"timestamp":1797519602000}}`,
+		// Abandoned branch leaf
+		`{"type":"message","id":"e4-abandoned","parentId":"e3","timestamp":"2026-12-17T15:00:03.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Old branch answer"}],"provider":"pics","model":"PICS LLM","stopReason":"stop","timestamp":1797519603000}}`,
+		// Active branch off e3
+		`{"type":"message","id":"e4","parentId":"e3","timestamp":"2026-12-17T15:00:05.000Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"Inspecting repo"},{"type":"toolCall","id":"call_1","name":"bash","arguments":{"command":"go test ./..."}},{"type":"text","text":"All green!"}],"provider":"pics","model":"PICS LLM","stopReason":"stop","usage":{"input":120,"output":45,"cacheRead":10,"cacheWrite":0,"totalTokens":175,"cost":{"total":0.012}},"timestamp":1797519604000}}`,
+		`{"type":"message","id":"e5","parentId":"e4","timestamp":"2026-12-17T15:00:06.000Z","message":{"role":"toolResult","toolCallId":"call_1","toolName":"bash","content":[{"type":"text","text":"PASS"}],"isError":false,"timestamp":1797519606000}}`,
+	}
+	if err := os.WriteFile(ompFile, []byte(strings.Join(ompLines, "\n")+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	summaries := listAgentSessionsForDir(agentDir, workDir)
+	if len(summaries) != 1 || summaries[0].ID != "omp-sess-1" || summaries[0].Title != "OMP Refactor" || summaries[0].Model != "pics/PICS LLM" || summaries[0].ThinkingLevel != "high" {
+		t.Fatalf("unexpected summaries: %+v", summaries)
+	}
+
+	parsed, err := parseJSONLFile(ompFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs := jsonlToV2Messages(parsed.ActiveBranch)
+	if len(msgs) != 2 {
+		t.Fatalf("expected 2 active branch messages (excluding abandoned branch & merged toolResult), got %d: %+v", len(msgs), msgs)
+	}
+	asst := msgs[1]
+	if str(asst["id"]) != "e4" || nativeModel(asst) != "pics/PICS LLM" {
+		t.Fatalf("unexpected assistant message: %+v", asst)
+	}
+	usage := extractMessageUsage(asst)
+	if usage == nil || usage.Input != 120 || usage.Output != 45 || usage.CacheRead != 10 || usage.Total != 175 {
+		t.Fatalf("unexpected message usage: %+v", usage)
+	}
+	var foundTool, foundReasoning, foundText bool
+	for _, rawPart := range rows(asst["content"]) {
+		part := object(rawPart)
+		switch str(part["type"]) {
+		case "reasoning":
+			foundReasoning = str(part["text"]) == "Inspecting repo"
+		case "text":
+			foundText = str(part["text"]) == "All green!"
+		case "tool":
+			st := object(part["state"])
+			foundTool = str(part["name"]) == "bash" && str(st["status"]) == "completed" && str(st["output"]) == "PASS"
+		}
+	}
+	if !foundReasoning || !foundTool || !foundText {
+		t.Fatalf("missing converted parts: reasoning=%v tool=%v text=%v", foundReasoning, foundTool, foundText)
+	}
+	if len(parsed.TreeNodes) != 3 {
+		t.Fatalf("expected 3 tree nodes (user + abandoned + active assistant), got %d", len(parsed.TreeNodes))
+	}
+}
+
+func TestOMPACPAdapterMockEndToEnd(t *testing.T) {
+	dir := t.TempDir()
+	profile := filepath.Join(dir, "omp-profile")
+	work := filepath.Join(dir, "work")
+	if err := os.MkdirAll(work, 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	mockBin := filepath.Join(dir, "mock-omp")
+	script := `#!/usr/bin/env python3
+import json, os, sys
+
+if len(sys.argv) > 1 and sys.argv[1] == "--version":
+    print("omp/19.1.1")
+    sys.exit(0)
+
+agent_dir = os.environ.get("PI_CODING_AGENT_DIR", "")
+sess_counter = 0
+sessions = {}
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw:
+        continue
+    msg = json.loads(raw)
+    mid = msg.get("id")
+    method = msg.get("method", "")
+    params = msg.get("params") or {}
+    if method == "initialize":
+        send({"jsonrpc":"2.0","id":mid,"result":{"protocolVersion":1,"agentInfo":{"name":"omp","version":"19.1.1"}}})
+    elif method == "session/new":
+        sess_counter += 1
+        sid = f"acp-sess-{sess_counter}"
+        sessions[sid] = params.get("cwd", "")
+        send({"jsonrpc":"2.0","id":mid,"result":{
+            "sessionId": sid,
+            "configOptions": [
+                {"id":"mode","options":[{"value":"default"},{"value":"plan"}],"currentValue":"default"},
+                {"id":"model","options":[{"value":"pics/PICS LLM","name":"PICS LLM"}],"currentValue":"pics/PICS LLM"},
+                {"id":"thinking","options":[{"value":"off"},{"value":"high"}],"currentValue":"high"}
+            ]
+        }})
+    elif method == "session/set_config_option":
+        send({"jsonrpc":"2.0","id":mid,"result":{}})
+    elif method == "session/close":
+        send({"jsonrpc":"2.0","id":mid,"result":{}})
+    elif method == "session/fork":
+        sess_counter += 1
+        send({"jsonrpc":"2.0","id":mid,"result":{"sessionId": f"acp-sess-{sess_counter}"}})
+    elif method == "session/prompt":
+        sid = params["sessionId"]
+        # Emit permission request and wait for client response
+        send({"jsonrpc":"2.0","id":"perm-1","method":"session/request_permission","params":{
+            "sessionId": sid,
+            "toolCall": {"title": "Run shell"},
+            "options": [{"optionId": "allow-1", "kind": "allow_once"}, {"optionId": "deny-1", "kind": "reject_once"}]
+        }})
+        reply_line = sys.stdin.readline()
+        reply = json.loads(reply_line)
+        allowed = reply.get("result", {}).get("outcome", {}).get("optionId") == "allow-1"
+        send({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":sid,"update":{"sessionUpdate":"agent_thought_chunk","messageId":"m1","content":{"type":"text","text":"Thinking..."}}}})
+        send({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":sid,"update":{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"Approved!" if allowed else "Denied!"}}}})
+        send({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":sid,"update":{"sessionUpdate":"usage_update","used":42,"size":1000000}}})
+        # Write JSONL so GET /message reads it
+        sdir = os.path.join(agent_dir, "sessions", "-work")
+        os.makedirs(sdir, exist_ok=True)
+        with open(os.path.join(sdir, f"2026-12-17T15-00-00-000Z_{sid}.jsonl"), "w") as jf:
+            jf.write(json.dumps({"type":"session","version":3,"id":sid,"timestamp":"2026-12-17T15:00:00.000Z","cwd":sessions.get(sid,"")})+"\n")
+            jf.write(json.dumps({"type":"message","id":"u1","parentId":None,"timestamp":"2026-12-17T15:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"hi"}],"timestamp":1797519601000}})+"\n")
+            jf.write(json.dumps({"type":"message","id":"m1","parentId":"u1","timestamp":"2026-12-17T15:00:02.000Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"Thinking..."},{"type":"text","text":"Approved!" if allowed else "Denied!"}],"provider":"pics","model":"PICS LLM","stopReason":"stop","usage":{"input":10,"output":5,"totalTokens":15},"timestamp":1797519602000}})+"\n")
+        send({"jsonrpc":"2.0","id":mid,"result":{"stopReason":"end_turn"}})
+`
+	if err := os.WriteFile(mockBin, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	p, err := startOMPACPProvider(ctx, Config{
+		ID:         "omp-mock",
+		Name:       "OMP Mock",
+		Version:    "19.1.1",
+		Protocol:   protocolOMPACP,
+		Executable: mockBin,
+		Profile:    profile,
+		Management: "managed",
+	}, work, nil)
+	if err != nil {
+		t.Fatalf("startOMPACPProvider: %v", err)
+	}
+	defer func() {
+		cancel()
+		<-p.exited
+	}()
+
+	choices, err := p.discoverChoices(ctx)
+	if err != nil {
+		t.Fatalf("discoverChoices: %v", err)
+	}
+	p.catalog.Store(choices)
+	if len(choices.models) != 1 || choices.models[0] != "pics/PICS LLM" {
+		t.Fatalf("unexpected models: %+v", choices.models)
+	}
+	if len(choices.agents) != 2 {
+		t.Fatalf("unexpected agents: %+v", choices.agents)
+	}
+
+	// Subscribe to SSE events before prompting.
+	var evMu sync.Mutex
+	var events []string
+	var textBuf, reasonBuf strings.Builder
+	doneCh := make(chan struct{}, 1)
+	permCh := make(chan string, 1)
+	subCtx, subCancel := context.WithCancel(ctx)
+	defer subCancel()
+	connected := make(chan struct{})
+	go func() {
+		_ = p.subscribe(subCtx, func() { close(connected) }, func(e obj) {
+			typ := str(e["type"])
+			data := object(e["data"])
+			evMu.Lock()
+			events = append(events, typ)
+			if typ == "session.text.delta" {
+				textBuf.WriteString(str(data["delta"]))
+			}
+			if typ == "session.reasoning.delta" {
+				reasonBuf.WriteString(str(data["delta"]))
+			}
+			evMu.Unlock()
+			if typ == "permission.requested" {
+				select {
+				case permCh <- str(data["id"]):
+				default:
+				}
+			}
+			if typ == "session.execution.succeeded" {
+				select {
+				case doneCh <- struct{}{}:
+				default:
+				}
+			}
+		}, nil)
+	}()
+	<-connected
+
+	scoped := p.inWorkspace("proj-1", Workspace{ID: "ws-1", Directory: work})
+	created, err := scoped.create(ctx, "Test OMP", "default", "pics/PICS LLM")
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	sid := str(created["id"])
+	if err := scoped.prompt(ctx, sid, "hi", "default", "pics/PICS LLM"); err != nil {
+		t.Fatalf("prompt: %v", err)
+	}
+
+	// Wait for permission request and approve it via Attention API!
+	select {
+	case permID := <-permCh:
+		reqs, err := scoped.attentionRequests(ctx)
+		if err != nil || len(reqs) != 1 || reqs[0].ID != permID {
+			t.Fatalf("unexpected attentionRequests: reqs=%+v err=%v", reqs, err)
+		}
+		if err := scoped.replyAttention(ctx, reqs[0], AttentionReply{Action: "once"}); err != nil {
+			t.Fatalf("replyAttention: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for ACP permission request")
+	}
+
+	select {
+	case <-doneCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for ACP prompt completion")
+	}
+
+	evMu.Lock()
+	gotText, gotReason := textBuf.String(), reasonBuf.String()
+	evMu.Unlock()
+	if gotText != "Approved!" || gotReason != "Thinking..." {
+		t.Fatalf("unexpected streamed content: text=%q reason=%q events=%v", gotText, gotReason, events)
+	}
+
+	// Verify messages API reads back JSONL history.
+	msgs, err := scoped.messages(ctx, sid)
+	if err != nil || len(msgs) != 2 || msgs[1].Text != "Approved!" {
+		t.Fatalf("unexpected messages: msgs=%+v err=%v", msgs, err)
+	}
+}
+
+func TestPiRPCAdapterMockEndToEnd(t *testing.T) {
+	dir := t.TempDir()
+	profile := filepath.Join(dir, "pi-profile")
+	work := filepath.Join(dir, "work")
+	if err := os.MkdirAll(work, 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	mockBin := filepath.Join(dir, "mock-pi")
+	script := `#!/usr/bin/env python3
+import json, os, sys
+
+if len(sys.argv) > 1 and sys.argv[1] == "--version":
+    print("1.6.0")
+    sys.exit(0)
+
+sess_dir = ""
+sess_id = "pi-test"
+for i, arg in enumerate(sys.argv):
+    if arg == "--session-dir" and i + 1 < len(sys.argv):
+        sess_dir = sys.argv[i + 1]
+    if arg == "--session-id" and i + 1 < len(sys.argv):
+        sess_id = sys.argv[i + 1]
+
+sess_file = os.path.join(sess_dir, f"2026-12-17T15-00-00-000Z_{sess_id}.jsonl") if sess_dir else ""
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw:
+        continue
+    cmd = json.loads(raw)
+    cid = cmd.get("id", "")
+    typ = cmd.get("type", "")
+    if typ == "get_state":
+        send({"id":cid,"type":"response","command":"get_state","success":True,"data":{"model":{"provider":"pics","id":"PICS LLM"},"sessionId":sess_id,"sessionFile":sess_file}})
+    elif typ == "get_available_models":
+        send({"id":cid,"type":"response","command":"get_available_models","success":True,"data":{"models":[{"provider":"pics","id":"PICS LLM","contextWindow":1000000}]}})
+    elif typ == "get_available_thinking_levels":
+        send({"id":cid,"type":"response","command":"get_available_thinking_levels","success":True,"data":{"levels":["off","medium","high"]}})
+    elif typ == "get_commands":
+        send({"id":cid,"type":"response","command":"get_commands","success":True,"data":{"commands":[{"name":"review","description":"Code review"}]}})
+    elif typ == "set_model" or typ == "set_thinking_level" or typ == "abort":
+        send({"id":cid,"type":"response","command":typ,"success":True,"data":{}})
+    elif typ == "prompt":
+        send({"id":cid,"type":"response","command":"prompt","success":True,"data":{"disposition":"started"}})
+        send({"type":"agent_start"})
+        send({"type":"message_start","message":{"role":"assistant","content":[]}})
+        # Extension UI select dialog
+        send({"type":"extension_ui_request","id":"ui-1","method":"select","title":"Choose mode","options":["Fast","Deep"]})
+        ui_resp = json.loads(sys.stdin.readline())
+        picked = ui_resp.get("value", "none")
+        send({"type":"message_update","assistantMessageEvent":{"type":"thinking_delta","contentIndex":0,"delta":"Pi thinking"}})
+        send({"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":1,"delta":f"Picked {picked}"}})
+        send({"type":"tool_execution_start","toolCallId":"tc1","toolName":"read","args":{"path":"README.md"}})
+        send({"type":"tool_execution_end","toolCallId":"tc1","toolName":"read","result":{"content":[{"type":"text","text":"ok"}]},"isError":False,"durationMs":12})
+        if sess_file:
+            os.makedirs(os.path.dirname(sess_file), exist_ok=True)
+            with open(sess_file, "w") as jf:
+                jf.write(json.dumps({"type":"session","version":3,"id":sess_id,"timestamp":"2026-12-17T15:00:00.000Z","cwd":os.getcwd()})+"\n")
+                jf.write(json.dumps({"type":"message","id":"u1","parentId":None,"timestamp":"2026-12-17T15:00:01.000Z","message":{"role":"user","content":"hi","timestamp":1797519601000}})+"\n")
+                jf.write(json.dumps({"type":"message","id":"a1","parentId":"u1","timestamp":"2026-12-17T15:00:02.000Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"Pi thinking"},{"type":"text","text":f"Picked {picked}"}],"provider":"pics","model":"PICS LLM","stopReason":"stop","usage":{"input":10,"output":4,"totalTokens":14},"timestamp":1797519602000}})+"\n")
+        send({"type":"message_end","message":{"role":"assistant","stopReason":"stop"}})
+        send({"type":"agent_settled","aborted":False})
+`
+	if err := os.WriteFile(mockBin, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	p, err := startPiRPCProvider(ctx, Config{
+		ID:         "pi-mock",
+		Name:       "Pi Mock",
+		Version:    "1.6.0",
+		Protocol:   protocolPiRPC,
+		Executable: mockBin,
+		Profile:    profile,
+		Management: "managed",
+	}, work, nil)
+	if err != nil {
+		t.Fatalf("startPiRPCProvider: %v", err)
+	}
+	defer func() {
+		cancel()
+		<-p.exited
+	}()
+
+	choices, err := p.discoverChoices(ctx)
+	if err != nil {
+		t.Fatalf("discoverChoices: %v", err)
+	}
+	p.catalog.Store(choices)
+	if len(choices.models) != 1 || choices.models[0] != "pics/PICS LLM" {
+		t.Fatalf("unexpected pi models: %+v", choices.models)
+	}
+
+	var evMu sync.Mutex
+	var textBuf, reasonBuf strings.Builder
+	doneCh := make(chan struct{}, 1)
+	formCh := make(chan string, 1)
+	subCtx, subCancel := context.WithCancel(ctx)
+	defer subCancel()
+	connected := make(chan struct{})
+	go func() {
+		_ = p.subscribe(subCtx, func() { close(connected) }, func(e obj) {
+			typ := str(e["type"])
+			data := object(e["data"])
+			evMu.Lock()
+			if typ == "session.text.delta" {
+				textBuf.WriteString(str(data["delta"]))
+			}
+			if typ == "session.reasoning.delta" {
+				reasonBuf.WriteString(str(data["delta"]))
+			}
+			evMu.Unlock()
+			if typ == "form.requested" {
+				select {
+				case formCh <- str(data["id"]):
+				default:
+				}
+			}
+			if typ == "session.execution.succeeded" {
+				select {
+				case doneCh <- struct{}{}:
+				default:
+				}
+			}
+		}, nil)
+	}()
+	<-connected
+
+	scoped := p.inWorkspace("proj-1", Workspace{ID: "ws-1", Directory: work})
+	created, err := scoped.create(ctx, "Test Pi", "build", "pics/PICS LLM")
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	sid := str(created["id"])
+	if err := scoped.prompt(ctx, sid, "hi", "build", "pics/PICS LLM"); err != nil {
+		t.Fatalf("prompt: %v", err)
+	}
+
+	select {
+	case formID := <-formCh:
+		reqs, err := scoped.attentionRequests(ctx)
+		if err != nil || len(reqs) != 1 || reqs[0].ID != formID || reqs[0].Kind != "form" {
+			t.Fatalf("unexpected form attentionRequests: reqs=%+v err=%v", reqs, err)
+		}
+		if err := scoped.replyAttention(ctx, reqs[0], AttentionReply{Action: "answer", Answers: obj{"value": "Deep"}}); err != nil {
+			t.Fatalf("replyAttention form: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for Pi extension_ui_request form")
+	}
+
+	select {
+	case <-doneCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for Pi prompt completion")
+	}
+
+	evMu.Lock()
+	gotText, gotReason := textBuf.String(), reasonBuf.String()
+	evMu.Unlock()
+	if gotText != "Picked Deep" || gotReason != "Pi thinking" {
+		t.Fatalf("unexpected pi streamed content: text=%q reason=%q", gotText, gotReason)
+	}
+
+	msgs, err := scoped.messages(ctx, sid)
+	if err != nil || len(msgs) != 2 || msgs[1].Text != "Picked Deep" {
+		t.Fatalf("unexpected pi messages: msgs=%+v err=%v", msgs, err)
+	}
+}
+
+func TestRealOMPACPAndPiRPCWithLocalMockLLM(t *testing.T) {
+	ompPath, ompErr := exec.LookPath("omp")
+	piPath, piErr := exec.LookPath("pi")
+	if ompErr != nil && piErr != nil {
+		t.Skip("neither omp nor pi binary found in PATH")
+	}
+
+	// Local in-process OpenAI-compatible SSE mock server (zero paid API calls).
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, _ := w.(http.Flusher)
+		chunks := []string{
+			`{"id":"c1","object":"chat.completion.chunk","created":1797520000,"model":"mock-llm","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"Mock thought."},"finish_reason":null}]}`,
+			`{"id":"c1","object":"chat.completion.chunk","created":1797520000,"model":"mock-llm","choices":[{"index":0,"delta":{"content":"Hello from mock LLM!"},"finish_reason":"stop"}],"usage":{"prompt_tokens":25,"completion_tokens":7,"total_tokens":32}}`,
+		}
+		for _, c := range chunks {
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", c)
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}))
+	defer srv.Close()
+
+	if ompErr == nil {
+		t.Run("real-omp-19.1.1-acp", func(t *testing.T) {
+			dir := t.TempDir()
+			profile := filepath.Join(dir, "omp-profile")
+			agentDir := filepath.Join(profile, "agent")
+			work := filepath.Join(dir, "work")
+			if err := os.MkdirAll(agentDir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(work, 0700); err != nil {
+				t.Fatal(err)
+			}
+			yml := fmt.Sprintf("providers:\n  mock:\n    baseUrl: %s/v1\n    api: openai-completions\n    apiKey: test-key\n    models:\n      - id: mock-llm\n        name: Mock LLM\n        reasoning: true\n        contextWindow: 128000\n        maxTokens: 4096\n", srv.URL)
+			if err := os.WriteFile(filepath.Join(agentDir, "models.yml"), []byte(yml), 0600); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			p, err := startOMPACPProvider(ctx, Config{
+				ID: "omp-real", Name: "OMP Real", Protocol: protocolOMPACP,
+				Executable: ompPath, Profile: profile, Management: "managed",
+			}, work, nil)
+			if err != nil {
+				t.Fatalf("start real omp acp: %v", err)
+			}
+			defer func() { cancel(); <-p.exited }()
+			if p.Version == "" {
+				t.Fatalf("expected non-empty omp version")
+			}
+			choices, err := p.discoverChoices(ctx)
+			if err != nil {
+				t.Fatalf("omp discoverChoices: %v", err)
+			}
+			p.catalog.Store(choices)
+			if choices.contexts["mock/mock-llm"] != 128000 {
+				t.Fatalf("expected mock/mock-llm context 128000, got %+v", choices.contexts)
+			}
+
+			var textBuf strings.Builder
+			doneCh := make(chan struct{}, 1)
+			connected := make(chan struct{})
+			subCtx, subCancel := context.WithCancel(ctx)
+			defer subCancel()
+			go func() {
+				_ = p.subscribe(subCtx, func() { close(connected) }, func(e obj) {
+					typ := str(e["type"])
+					if typ == "session.text.delta" {
+						textBuf.WriteString(str(object(e["data"])["delta"]))
+					}
+					if typ == "session.execution.succeeded" {
+						select {
+						case doneCh <- struct{}{}:
+						default:
+						}
+					}
+				}, nil)
+			}()
+			<-connected
+
+			scoped := p.inWorkspace("p1", Workspace{ID: "w1", Directory: work})
+			created, err := scoped.create(ctx, "Real OMP", "default", "mock/mock-llm")
+			if err != nil {
+				t.Fatalf("omp create: %v", err)
+			}
+			sid := str(created["id"])
+			if err := scoped.prompt(ctx, sid, "Say hi", "default", "mock/mock-llm"); err != nil {
+				t.Fatalf("omp prompt: %v", err)
+			}
+			select {
+			case <-doneCh:
+			case <-time.After(15 * time.Second):
+				t.Fatal("timed out waiting for real omp prompt completion")
+			}
+			if !strings.Contains(textBuf.String(), "Hello from mock LLM!") {
+				t.Fatalf("unexpected real omp streamed text: %q", textBuf.String())
+			}
+		})
+	}
+
+	if piErr == nil {
+		t.Run("real-pi-1.6.0-rpc", func(t *testing.T) {
+			dir := t.TempDir()
+			profile := filepath.Join(dir, "pi-profile")
+			agentDir := filepath.Join(profile, "agent")
+			work := filepath.Join(dir, "work")
+			if err := os.MkdirAll(agentDir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(work, 0700); err != nil {
+				t.Fatal(err)
+			}
+			mj := map[string]any{
+				"providers": map[string]any{
+					"mock": map[string]any{
+						"baseUrl": srv.URL + "/v1",
+						"api":     "openai-completions",
+						"apiKey":  "test-key",
+						"models": []any{map[string]any{
+							"id": "mock-llm", "name": "Mock LLM", "reasoning": true,
+							"input": []string{"text"}, "contextWindow": 128000, "maxTokens": 4096,
+						}},
+					},
+				},
+			}
+			rawMJ, _ := json.Marshal(mj)
+			if err := os.WriteFile(filepath.Join(agentDir, "models.json"), rawMJ, 0600); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			p, err := startPiRPCProvider(ctx, Config{
+				ID: "pi-real", Name: "Pi Real", Protocol: protocolPiRPC,
+				Executable: piPath, Profile: profile, Management: "managed",
+			}, work, nil)
+			if err != nil {
+				t.Fatalf("start real pi rpc: %v", err)
+			}
+			defer func() { cancel(); <-p.exited }()
+			if p.Version == "" {
+				t.Fatalf("expected non-empty pi version")
+			}
+			choices, err := p.discoverChoices(ctx)
+			if err != nil {
+				t.Fatalf("pi discoverChoices: %v", err)
+			}
+			p.catalog.Store(choices)
+			if choices.contexts["mock/mock-llm"] != 128000 {
+				t.Fatalf("expected mock/mock-llm context 128000, got %+v", choices.contexts)
+			}
+
+			var textBuf strings.Builder
+			doneCh := make(chan struct{}, 1)
+			connected := make(chan struct{})
+			subCtx, subCancel := context.WithCancel(ctx)
+			defer subCancel()
+			go func() {
+				_ = p.subscribe(subCtx, func() { close(connected) }, func(e obj) {
+					typ := str(e["type"])
+					if typ == "session.text.delta" {
+						textBuf.WriteString(str(object(e["data"])["delta"]))
+					}
+					if typ == "session.execution.succeeded" {
+						select {
+						case doneCh <- struct{}{}:
+						default:
+						}
+					}
+				}, nil)
+			}()
+			<-connected
+
+			scoped := p.inWorkspace("p1", Workspace{ID: "w1", Directory: work})
+			created, err := scoped.create(ctx, "Real Pi", "build", "mock/mock-llm")
+			if err != nil {
+				t.Fatalf("pi create: %v", err)
+			}
+			sid := str(created["id"])
+			if err := scoped.prompt(ctx, sid, "Say hi", "build", "mock/mock-llm"); err != nil {
+				t.Fatalf("pi prompt: %v", err)
+			}
+			select {
+			case <-doneCh:
+			case <-time.After(15 * time.Second):
+				t.Fatal("timed out waiting for real pi prompt completion")
+			}
+			if !strings.Contains(textBuf.String(), "Hello from mock LLM!") {
+				t.Fatalf("unexpected real pi streamed text: %q", textBuf.String())
+			}
+		})
+	}
+}

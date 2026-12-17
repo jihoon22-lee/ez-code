@@ -192,6 +192,7 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			ID                  string   `json:"id"`
 			Name                string   `json:"name"`
 			Version             string   `json:"version"`
+			Protocol            string   `json:"protocol"`
 			Executable          string   `json:"executable"`
 			Profile             string   `json:"profile"`
 			NativeConfig        string   `json:"nativeConfig"`
@@ -209,6 +210,14 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 		}
 		in.ID = strings.TrimSpace(in.ID)
 		in.Name = strings.TrimSpace(in.Name)
+		in.Protocol = strings.TrimSpace(in.Protocol)
+		if in.Protocol == "" {
+			in.Protocol = protocolOpenCodeV2
+		}
+		if !validProviderProtocol(in.Protocol) {
+			http.Error(w, "지원하는 프로토콜은 v2, omp-acp, pi-rpc입니다.", 400)
+			return
+		}
 		in.Executable = strings.TrimSpace(in.Executable)
 		in.NativeConfig = strings.TrimSpace(in.NativeConfig)
 		in.Profile = strings.TrimSpace(in.Profile)
@@ -220,15 +229,24 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			return
 		}
 		if !filepath.IsAbs(in.Executable) {
-			http.Error(w, "OpenCode 실행 파일의 절대 경로를 입력하세요.", 400)
+			http.Error(w, "실행 파일의 절대 경로를 입력하세요.", 400)
 			return
 		}
 		if info, err := os.Stat(in.Executable); err != nil || !info.Mode().IsRegular() {
 			http.Error(w, "지정한 실행 파일을 찾을 수 없습니다.", 400)
 			return
 		}
+		mgmt := strings.TrimSpace(in.Management)
+		if mgmt == "" {
+			mgmt = "external"
+		}
 		if in.Profile == "" {
-			in.Profile = filepath.Join(Root(), "profiles", in.ID)
+			if isAgentProtocol(in.Protocol) && mgmt == "external" {
+				in.Profile = defaultAgentProfile(in.Protocol)
+			}
+			if in.Profile == "" {
+				in.Profile = filepath.Join(Root(), "profiles", in.ID)
+			}
 		}
 		if !filepath.IsAbs(in.Profile) {
 			http.Error(w, "프로필 경로는 절대 경로여야 합니다.", 400)
@@ -243,24 +261,20 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 		}
 		in.Profile = filepath.Clean(in.Profile)
 		if in.Version == "" {
-			in.Version = detectOpenCodeVersion(r.Context(), in.Executable)
+			in.Version = detectProviderVersion(r.Context(), in.Protocol, in.Executable)
 		}
 		if in.Version == "" {
-			http.Error(w, "실행 파일의 OpenCode 버전을 확인할 수 없습니다.", 400)
+			http.Error(w, "실행 파일의 버전을 확인할 수 없습니다.", 400)
 			return
 		}
 		if in.Name == "" {
-			in.Name = "OpenCode " + in.Version
-		}
-		mgmt := in.Management
-		if mgmt == "" {
-			mgmt = "external"
+			in.Name = defaultProviderName(in.Protocol, in.Version)
 		}
 		cfg := Config{
 			ID:                  in.ID,
 			Name:                in.Name,
 			Version:             in.Version,
-			Protocol:            "v2",
+			Protocol:            in.Protocol,
 			Executable:          in.Executable,
 			Profile:             in.Profile,
 			Management:          mgmt,
@@ -271,12 +285,14 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			EnableProjectConfig: in.EnableProjectConfig,
 			TreatAs:             in.TreatAs,
 		}
-		nativeConfig, err := apiNativeConfig(cfg, in.NativeConfig)
-		if err != nil {
-			http.Error(w, err.Error(), 400)
-			return
+		if !isAgentProtocol(cfg.Protocol) || in.NativeConfig != "" {
+			nativeConfig, err := apiNativeConfig(cfg, in.NativeConfig)
+			if err != nil {
+				http.Error(w, err.Error(), 400)
+				return
+			}
+			cfg.NativeConfig = nativeConfig
 		}
-		cfg.NativeConfig = nativeConfig
 		if _, err := externalEnvironment(cfg); err != nil {
 			http.Error(w, err.Error(), 400)
 			return
@@ -301,7 +317,13 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			http.Error(w, conflict, http.StatusConflict)
 			return
 		}
-		if err := ensureProfileDirs(cfg.Profile); err != nil {
+		if isAgentProtocol(cfg.Protocol) && cfg.Management == "external" {
+			if err := os.MkdirAll(cfg.Profile, 0700); err != nil {
+				s.providerFileMu.Unlock()
+				http.Error(w, "프로필 디렉터리를 준비할 수 없습니다.", 500)
+				return
+			}
+		} else if err := ensureProfileDirs(cfg.Profile); err != nil {
 			s.providerFileMu.Unlock()
 			http.Error(w, "프로필 디렉터리를 준비할 수 없습니다.", 500)
 			return
@@ -381,7 +403,7 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 				return
 			}
 			next.Executable = exe
-			if v := detectOpenCodeVersion(r.Context(), exe); v != "" {
+			if v := detectProviderVersion(r.Context(), next.Protocol, exe); v != "" {
 				next.Version = v
 			}
 		}

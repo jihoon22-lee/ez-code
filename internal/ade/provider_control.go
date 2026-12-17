@@ -204,7 +204,7 @@ func (c *providerControl) readLaunchConfig() (Config, error) {
 	if next.Profile != c.config.Profile || next.Protocol != c.config.Protocol || next.Management != c.config.Management {
 		return c.config, errors.New("등록 방식, 프로필 경로나 프로토콜 변경은 Daemon을 다시 시작하면 적용됩니다.")
 	}
-	if next.Version != c.config.Version && (c.config.Protocol != "v2" || compareSemver(next.Version, c.config.Version) < 0) {
+	if next.Version != c.config.Version && (!validProviderProtocol(c.config.Protocol) || compareSemver(next.Version, c.config.Version) < 0) {
 		return c.config, errors.New("버전 다운그레이드 또는 비호환 변경은 Daemon을 다시 시작하면 적용됩니다.")
 	}
 	if !filepath.IsAbs(next.Executable) {
@@ -311,7 +311,7 @@ func (s *State) launch(ctx context.Context, c *providerControl, workspace, model
 	emptyDeadline := time.Now().Add(3 * time.Second)
 	for {
 		options, err := p.discoverChoices(ready)
-		if err == nil && ((len(options.models) > 0 && len(options.agents) > 0) || (cfg.NativeConfig != "" && time.Now().After(emptyDeadline))) {
+		if err == nil && ((len(options.models) > 0 && len(options.agents) > 0) || ((cfg.NativeConfig != "" || isAgentProtocol(cfg.Protocol)) && len(options.agents) > 0 && time.Now().After(emptyDeadline))) {
 			p.catalog.Store(options)
 			break
 		}

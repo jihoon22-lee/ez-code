@@ -52,6 +52,9 @@ export function ProviderManagerView() {
   // Add/Edit form fields
   const [id, setId] = useState("");
   const [name, setName] = useState("");
+  const [protocol, setProtocol] = useState("v2");
+  const [management, setManagement] = useState("external");
+  const [profilePath, setProfilePath] = useState("");
   const [executable, setExecutable] = useState("");
   const [nativeConfig, setNativeConfig] = useState("");
   const [allowEnv, setAllowEnv] = useState("");
@@ -61,10 +64,19 @@ export function ProviderManagerView() {
   const [treatAs, setTreatAs] = useState("");
   const [saving, setSaving] = useState(false);
 
+  function protocolLabel(proto?: string) {
+    if (proto === "omp-acp") return "OMP · ACP";
+    if (proto === "pi-rpc") return "Pi · RPC";
+    return "OpenCode";
+  }
+
   function openAdd() {
     setEditTarget(null);
     setId("");
     setName("");
+    setProtocol("v2");
+    setManagement("external");
+    setProfilePath("");
     setExecutable("");
     setNativeConfig("");
     setAllowEnv("");
@@ -79,6 +91,9 @@ export function ProviderManagerView() {
     setEditTarget(p);
     setId(p.id);
     setName(p.name);
+    setProtocol(p.protocol || "v2");
+    setManagement("external");
+    setProfilePath("");
     setExecutable(p.executable ?? "");
     setNativeConfig(p.nativeConfig ?? "");
     setAllowEnv((p.allowEnv ?? []).join(", "));
@@ -205,17 +220,20 @@ export function ProviderManagerView() {
           body: {
             id: id.trim(),
             name: name.trim(),
+            protocol,
+            management,
+            ...(profilePath.trim() ? { profile: profilePath.trim() } : {}),
             executable: executable.trim(),
-            nativeConfig: nativeConfig.trim(),
+            ...(protocol === "v2" && nativeConfig.trim() ? { nativeConfig: nativeConfig.trim() } : {}),
             allowEnv: envList,
             startupPolicy,
             inheritPath,
             enableProjectConfig,
-            ...(pinChoices.length > 0 && treatAs ? { treatAs } : {}),
+            ...(protocol === "v2" && pinChoices.length > 0 && treatAs ? { treatAs } : {}),
             startNow: true,
           },
         });
-        toast("새 OpenCode V2 Provider를 등록했습니다", "success");
+        toast(`새 ${protocolLabel(protocol)} Provider를 등록했습니다`, "success");
       }
       setFormOpen(false);
     } catch (err) {
@@ -244,9 +262,9 @@ export function ProviderManagerView() {
               <ArrowLeft size={14} /> 돌아가기
             </Button>
             <div>
-              <h1 className="text-[20px] font-bold text-text">OpenCode Provider 관리</h1>
+              <h1 className="text-[20px] font-bold text-text">Provider 관리</h1>
               <p className="text-[12px] text-dim">
-                부서·환경별 OpenCode V2 바이너리와 각자의 <code className="font-mono">opencode.json</code>을 독립적으로 실행합니다.
+                OpenCode V2, OMP(ACP), Pi(RPC) 바이너리와 각자의 프로필·설정을 독립적으로 등록하고 실행합니다.
               </p>
             </div>
           </div>
@@ -279,6 +297,7 @@ export function ProviderManagerView() {
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="font-semibold text-[15px] text-text truncate">{p.name}</span>
+                      <Badge className="font-mono">{protocolLabel(p.protocol)}</Badge>
                       <Badge className="font-mono">{p.version}</Badge>
                     </div>
                     <div className="text-[12px] font-mono text-faint mt-0.5 truncate">{p.id}</div>
@@ -359,9 +378,11 @@ export function ProviderManagerView() {
                   <Button size="xs" variant="ghost" onClick={() => void viewLogs(p)}>
                     <FileTerminal size={12} /> 로그
                   </Button>
-                  <Button size="xs" variant="ghost" onClick={() => void openConfigEditor(p)}>
-                    <FileCode2 size={12} /> opencode.json
-                  </Button>
+                  {(p.protocol === "v2" || !p.protocol) && (
+                    <Button size="xs" variant="ghost" onClick={() => void openConfigEditor(p)}>
+                      <FileCode2 size={12} /> opencode.json
+                    </Button>
+                  )}
                   <Button size="xs" variant="ghost" onClick={() => openEdit(p)}>
                     <Settings size={12} /> 편집
                   </Button>
@@ -381,31 +402,63 @@ export function ProviderManagerView() {
       <Modal
         open={formOpen}
         onOpenChange={setFormOpen}
-        title={editTarget ? `${editTarget.name} 설정 편집` : "OpenCode V2 Provider 추가"}
-        description="부서에서 관리하는 OpenCode V2 실행 파일과 opencode.json 경로를 지정하세요."
+        title={editTarget ? `${editTarget.name} 설정 편집` : "Provider 추가"}
+        description="OpenCode V2, OMP(ACP) 또는 Pi(RPC) 실행 파일과 프로필 방식을 지정하세요."
       >
         <form onSubmit={saveProvider} className="space-y-3">
           {!editTarget && (
-            <div className="space-y-1">
-              <label className="text-[12px] font-medium text-dim">Provider ID</label>
-              <Input value={id} onChange={(e) => setId(e.target.value)} placeholder="예: team-opencode" required />
-            </div>
+            <>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="space-y-1">
+                  <label htmlFor="provider-protocol" className="text-[12px] font-medium text-dim">에이전트 프로토콜</label>
+                  <Select id="provider-protocol" value={protocol} onChange={(e) => setProtocol(e.target.value)} className="w-full">
+                    <option value="v2">OpenCode (V2)</option>
+                    <option value="omp-acp">OMP (ACP · 19.1.1)</option>
+                    <option value="pi-rpc">Pi (RPC · 1.6.0)</option>
+                  </Select>
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="provider-management" className="text-[12px] font-medium text-dim">프로필 방식</label>
+                  <Select id="provider-management" value={management} onChange={(e) => setManagement(e.target.value)} className="w-full">
+                    <option value="external">기존 사용자 프로필 공유</option>
+                    <option value="managed">격리 프로필 새로 생성</option>
+                  </Select>
+                </div>
+              </div>
+              <div className="space-y-1">
+                <label className="text-[12px] font-medium text-dim">Provider ID</label>
+                <Input value={id} onChange={(e) => setId(e.target.value)} placeholder={protocol === "omp-acp" ? "예: omp-local" : protocol === "pi-rpc" ? "예: pi-local" : "예: team-opencode"} required />
+              </div>
+            </>
           )}
           <div className="space-y-1">
             <label className="text-[12px] font-medium text-dim">표시 이름</label>
-            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="예: OpenCode 2.4.5 (사내)" />
+            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={protocol === "omp-acp" ? "예: OMP 19.1.1" : protocol === "pi-rpc" ? "예: Pi 1.6.0" : "예: OpenCode 2.5.1 (사내)"} />
           </div>
           <div className="space-y-1">
-            <label className="text-[12px] font-medium text-dim">OpenCode 실행 파일 절대 경로</label>
-            <Input value={executable} onChange={(e) => setExecutable(e.target.value)} placeholder="/usr/local/bin/opencode" className="font-mono" required />
+            <label className="text-[12px] font-medium text-dim">실행 파일 절대 경로</label>
+            <Input value={executable} onChange={(e) => setExecutable(e.target.value)} placeholder={protocol === "omp-acp" ? "/home/user/.local/bin/omp" : protocol === "pi-rpc" ? "/home/user/.local/bin/pi" : "/usr/local/bin/opencode"} className="font-mono" required />
           </div>
-          <div className="space-y-1">
-            <label className="text-[12px] font-medium text-dim">설정 파일 (opencode.json) 경로 (선택)</label>
-            <Input value={nativeConfig} onChange={(e) => setNativeConfig(e.target.value)} placeholder="/opt/team/config/opencode.json" className="font-mono" />
-            <p className="text-[12px] text-faint">
-              .json 또는 .jsonc 파일의 절대 경로, 또는 이 Provider 프로필의 config 폴더 안에 있는 파일 이름을 입력합니다.
-            </p>
-          </div>
+          {!editTarget && (protocol === "omp-acp" || protocol === "pi-rpc") && (
+            <div className="space-y-1">
+              <label className="text-[12px] font-medium text-dim">에이전트 프로필 경로 (선택)</label>
+              <Input
+                value={profilePath}
+                onChange={(e) => setProfilePath(e.target.value)}
+                placeholder={management === "external" ? (protocol === "omp-acp" ? "비우면 ~/.omp/agent 사용" : "비우면 ~/.pi/agent 사용") : "비우면 ez-code 격리 프로필 자동 생성"}
+                className="font-mono"
+              />
+            </div>
+          )}
+          {(protocol === "v2" || (!editTarget && !protocol)) && (
+            <div className="space-y-1">
+              <label className="text-[12px] font-medium text-dim">설정 파일 (opencode.json) 경로 (선택)</label>
+              <Input value={nativeConfig} onChange={(e) => setNativeConfig(e.target.value)} placeholder="/opt/team/config/opencode.json" className="font-mono" />
+              <p className="text-[12px] text-faint">
+                .json 또는 .jsonc 파일의 절대 경로, 또는 이 Provider 프로필의 config 폴더 안에 있는 파일 이름을 입력합니다.
+              </p>
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-2.5">
             <div className="space-y-1">
               <label className="text-[12px] font-medium text-dim">허용 환경변수 (쉼표 구분)</label>

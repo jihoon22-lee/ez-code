@@ -1,0 +1,51 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../../store/app-store", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../store/app-store")>();
+  type State = ReturnType<typeof actual.useAppStore.getState>;
+  const useAppStore = Object.assign(<T,>(selector: (s: State) => T) => selector(actual.useAppStore.getState()), actual.useAppStore);
+  return { ...actual, useAppStore };
+});
+
+import type { Provider } from "../../lib/types";
+import { useAppStore } from "../../store/app-store";
+import { ProviderManagerView } from "./ProviderManagerView";
+
+let initial: ReturnType<typeof useAppStore.getState>;
+beforeEach(() => {
+  initial = useAppStore.getState();
+});
+afterEach(() => {
+  useAppStore.setState(initial, true);
+});
+
+describe("ProviderManagerView multi-provider badges", () => {
+  it("renders OpenCode, OMP ACP, and Pi RPC providers cleanly", () => {
+    const providers: Provider[] = [
+      {
+        id: "oc-main", name: "OpenCode 2.5.1", version: "2.5.1", protocol: "v2",
+        lifecycle: "running", epoch: "e1", models: ["pics/PICS LLM"], agents: ["build"],
+        health: { process: true, api: true, stream: true },
+      },
+      {
+        id: "omp-main", name: "OMP 19.1.1", version: "19.1.1", protocol: "omp-acp",
+        lifecycle: "running", epoch: "e2", models: ["pics/PICS LLM"], agents: ["default", "plan"],
+        health: { process: true, api: true, stream: true },
+      },
+      {
+        id: "pi-main", name: "Pi 1.6.0", version: "1.6.0", protocol: "pi-rpc",
+        lifecycle: "running", epoch: "e3", models: ["pics/PICS LLM"], agents: ["build", "review"],
+        health: { process: true, api: true, stream: true },
+      },
+    ];
+    useAppStore.setState({ providers });
+    const html = renderToStaticMarkup(<ProviderManagerView />);
+    expect(html).toContain("OMP · ACP");
+    expect(html).toContain("Pi · RPC");
+    expect(html).toContain("19.1.1");
+    expect(html).toContain("1.6.0");
+    // opencode.json editor button only appears once (for OpenCode v2, not OMP/Pi).
+    expect((html.match(/opencode\.json/g) ?? []).length).toBe(1);
+  });
+});
