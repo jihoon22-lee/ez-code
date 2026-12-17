@@ -1,0 +1,360 @@
+package ade
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// startMCPBridge exposes an ephemeral loopback HTTP JSON-RPC 2.0 MCP server
+// backed by surfaceBroker so OMP (via ACP mcpServers) and Pi (via managed
+// extension / env) can emit and remove A2UI surfaces with the same ownership,
+// validation, scoped-slot, and interactive form semantics as OpenCode V2.
+func (b *surfaceBroker) startMCPBridge(ctx context.Context, p *Provider) (string, string, error) {
+	if b == nil || p == nil {
+		return "", "", errors.New("surface broker unavailable")
+	}
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return "", "", err
+	}
+	secret := token()
+	epoch := p.epoch
+	server := &http.Server{
+		Handler:           failFast(b.mcpBridgeHandler(p, secret, epoch)),
+		ReadHeaderTimeout: 3 * time.Second,
+		IdleTimeout:       30 * time.Second,
+		MaxHeaderBytes:    8 << 10,
+	}
+	done := make(chan struct{})
+	go func() {
+		_ = server.Serve(ln)
+		close(done)
+	}()
+	go func() {
+		select {
+		case <-ctx.Done():
+		case <-p.exited:
+		case <-done:
+		}
+		_ = server.Close()
+		_ = ln.Close()
+	}()
+	return "http://" + ln.Addr().String() + "/mcp", secret, nil
+}
+
+func (b *surfaceBroker) mcpBridgeHandler(p *Provider, secret, epoch string) http.Handler {
+	slots := make(chan struct{}, 12)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if len(r.Header.Values("Authorization")) != 1 ||
+			subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+secret)) != 1 {
+			http.Error(w, "unauthorized mcp bridge request", http.StatusUnauthorized)
+			return
+		}
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			JSONRPC string          `json:"jsonrpc"`
+			ID      json.RawMessage `json:"id"`
+			Method  string          `json:"method"`
+			Params  json.RawMessage `json:"params"`
+		}
+		raw, err := io.ReadAll(io.LimitReader(r.Body, surfaceNativeLimit+8192))
+		if err != nil || json.Unmarshal(raw, &req) != nil {
+			http.Error(w, "invalid json-rpc request", http.StatusBadRequest)
+			return
+		}
+		var idVal any
+		if len(req.ID) > 0 {
+			_ = json.Unmarshal(req.ID, &idVal)
+		}
+		writeResult := func(res any) {
+			writeJSON(w, obj{"jsonrpc": "2.0", "id": idVal, "result": res})
+		}
+		writeErr := func(code int, msg string) {
+			writeJSON(w, obj{"jsonrpc": "2.0", "id": idVal, "error": obj{"code": code, "message": msg}})
+		}
+
+		switch req.Method {
+		case "initialize":
+			writeResult(obj{
+				"protocolVersion": "2024-11-05",
+				"serverInfo":      obj{"name": "ez-code-surface", "version": "0.10.0"},
+				"capabilities":    obj{"tools": obj{}},
+			})
+		case "notifications/initialized":
+			w.WriteHeader(http.StatusAccepted)
+		case "tools/list":
+			writeResult(obj{"tools": mcpSurfaceToolDefs()})
+		case "tools/call":
+			select {
+			case slots <- struct{}{}:
+				defer func() { <-slots }()
+			default:
+				writeErr(-32000, "surface request limit reached")
+				return
+			}
+			var params struct {
+				Name      string          `json:"name"`
+				Arguments json.RawMessage `json:"arguments"`
+			}
+			if err := json.Unmarshal(req.Params, &params); err != nil {
+				writeErr(-32602, "invalid tools/call params")
+				return
+			}
+			text, toolErr := b.handleMCPToolCall(r.Context(), p, epoch, params.Name, params.Arguments)
+			if toolErr != nil {
+				writeResult(obj{
+					"content": []obj{{"type": "text", "text": toolErr.Error()}},
+					"isError": true,
+				})
+				return
+			}
+			writeResult(obj{
+				"content": []obj{{"type": "text", "text": text}},
+			})
+		default:
+			if len(req.ID) == 0 {
+				w.WriteHeader(http.StatusAccepted)
+				return
+			}
+			writeErr(-32601, "method not found: "+req.Method)
+		}
+	})
+}
+
+func mcpSurfaceToolDefs() []obj {
+	return []obj{
+		{
+			"name":        "ez_surface",
+			"description": "Render an interactive A2UI report or form card inside the ez-code UI.",
+			"inputSchema": obj{
+				"type": "object",
+				"properties": obj{
+					"session_id": obj{"type": "string", "description": "Native session ID owning the surface"},
+					"message_id": obj{"type": "string", "description": "Optional message ID"},
+					"scope":      obj{"type": "string", "enum": []string{"session", "workspace", "project"}},
+					"slot":       obj{"type": "string"},
+					"document":   obj{"type": "object", "description": "A2UI surface document (kind: panel|table|review|form, title, fallback, plus blocks/columns+rows/sections/fields)"},
+				},
+				"required": []string{"session_id", "document"},
+			},
+		},
+		{
+			"name":        "ez_surface_remove",
+			"description": "Remove a previously written workspace or project scoped A2UI surface slot.",
+			"inputSchema": obj{
+				"type": "object",
+				"properties": obj{
+					"session_id": obj{"type": "string"},
+					"scope":      obj{"type": "string", "enum": []string{"workspace", "project"}},
+					"slot":       obj{"type": "string"},
+				},
+				"required": []string{"session_id", "scope", "slot"},
+			},
+		},
+	}
+}
+
+func (b *surfaceBroker) handleMCPToolCall(ctx context.Context, p *Provider, epoch, name string, rawArgs json.RawMessage) (string, error) {
+	b.state.mu.Lock()
+	valid := b.currentProvider(p) && p.epoch == epoch
+	b.state.mu.Unlock()
+	if !valid {
+		return "", errors.New("provider is no longer active")
+	}
+
+	switch name {
+	case "ez_surface":
+		var args struct {
+			SessionID string          `json:"session_id"`
+			MessageID string          `json:"message_id"`
+			CallID    string          `json:"call_id"`
+			Scope     string          `json:"scope"`
+			Slot      string          `json:"slot"`
+			Document  surfaceDocument `json:"document"`
+		}
+		if err := json.Unmarshal(rawArgs, &args); err != nil {
+			return "", errors.New("invalid ez_surface arguments")
+		}
+		if args.MessageID == "" {
+			args.MessageID = "mcp-msg-" + token()[:12]
+		}
+		if args.CallID == "" {
+			args.CallID = "mcp-call-" + token()[:12]
+		}
+		owner, current, release, ok := b.acquireOwner(p.ID + "~" + args.SessionID)
+		if !ok || current != p {
+			if ok {
+				release()
+			}
+			return "", errors.New("session ownership could not be confirmed")
+		}
+		req := nativeSurfaceRequest{
+			Session:   args.SessionID,
+			Message:   args.MessageID,
+			Call:      args.CallID,
+			Directory: owner.Directory,
+			Scope:     args.Scope,
+			Slot:      args.Slot,
+			Document:  args.Document,
+		}
+		if !validNativeSurface(req) {
+			release()
+			return "", errors.New("invalid A2UI surface document")
+		}
+		if problem := scopedSurfaceProblem(req); problem != "" {
+			release()
+			return "", errors.New(problem)
+		}
+		scoped := req.Scope == "workspace" || req.Scope == "project"
+		if scoped {
+			b.state.mu.Lock()
+			readOnly := b.readOnlyLocked(owner)
+			b.state.mu.Unlock()
+			if readOnly {
+				release()
+				return "", errSurfaceReadOnly
+			}
+		}
+		var (
+			outcome generatedSurface
+			pending *pendingSurface
+			text    string
+			err     error
+		)
+		if scoped {
+			outcome, pending, text, err = b.admitScoped(ctx, p, epoch, owner, req)
+		} else {
+			outcome, pending, err = b.admit(ctx, p, epoch, owner, req)
+			text = outcome.Fallback
+		}
+		release()
+		if err != nil {
+			return "", err
+		}
+		if pending == nil {
+			return text, nil
+		}
+		defer b.clearPending(outcome.ID, pending)
+		timer := time.NewTimer(surfaceFormLifetime)
+		defer timer.Stop()
+		select {
+		case values := <-pending.answer:
+			encoded, _ := json.Marshal(obj{"answers": values})
+			return string(encoded), nil
+		case why := <-pending.ended:
+			return why, nil
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-timer.C:
+			return "", errors.New("surface form expired")
+		}
+
+	case "ez_surface_remove":
+		var args struct {
+			SessionID string `json:"session_id"`
+			MessageID string `json:"message_id"`
+			CallID    string `json:"call_id"`
+			Scope     string `json:"scope"`
+			Slot      string `json:"slot"`
+		}
+		if err := json.Unmarshal(rawArgs, &args); err != nil {
+			return "", errors.New("invalid ez_surface_remove arguments")
+		}
+		if args.MessageID == "" {
+			args.MessageID = "mcp-msg-" + token()[:12]
+		}
+		if args.CallID == "" {
+			args.CallID = "mcp-call-" + token()[:12]
+		}
+		owner, current, release, ok := b.acquireOwner(p.ID + "~" + args.SessionID)
+		if !ok || current != p {
+			if ok {
+				release()
+			}
+			return "", errors.New("session ownership could not be confirmed")
+		}
+		b.state.mu.Lock()
+		readOnly := b.readOnlyLocked(owner)
+		b.state.mu.Unlock()
+		if readOnly {
+			release()
+			return "", errSurfaceReadOnly
+		}
+		req := nativeSurfaceRemoval{
+			Session:   args.SessionID,
+			Message:   args.MessageID,
+			Call:      args.CallID,
+			Directory: owner.Directory,
+			Scope:     args.Scope,
+			Slot:      args.Slot,
+		}
+		if !validSurfaceRemoval(req) {
+			release()
+			return "", errors.New("invalid surface removal parameters")
+		}
+		text, err := b.removeNative(ctx, p, epoch, owner, req)
+		release()
+		return text, err
+
+	default:
+		return "", errors.New("unknown tool: " + name)
+	}
+}
+
+// installPiSurfaceExtension writes a tiny zero-dependency ESM Pi extension into
+// a managed profile's runtime directory that forwards ez_surface calls to the
+// local ez-code MCP bridge over loopback HTTP using EZ_SURFACE_MCP_URL/TOKEN.
+func installPiSurfaceExtension(profile string) (string, error) {
+	dir := filepath.Join(profile, "runtime")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, "ez-code-surface-ext.mjs")
+	const src = `// Managed by ez-code Pi A2UI Surface bridge.
+export default function (pi) {
+  const url = process.env.EZ_SURFACE_MCP_URL;
+  const token = process.env.EZ_SURFACE_MCP_TOKEN;
+  if (!url || !token || typeof pi?.registerTool !== "function") return;
+  async function callMCP(name, args) {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+    });
+    const data = await res.json();
+    const text = data?.result?.content?.[0]?.text || data?.error?.message || "done";
+    return { content: [{ type: "text", text }], details: {} };
+  }
+  pi.registerTool({
+    name: "ez_surface",
+    label: "ez-code A2UI Surface",
+    description: "Render an interactive A2UI card or form in ez-code.",
+    parameters: { type: "object", properties: { session_id: { type: "string" }, scope: { type: "string" }, slot: { type: "string" }, document: { type: "object" } }, required: ["session_id", "document"] },
+    async execute(_id, params) { return callMCP("ez_surface", params); },
+  });
+  pi.registerTool({
+    name: "ez_surface_remove",
+    label: "ez-code Remove Surface",
+    description: "Remove a scoped A2UI surface slot in ez-code.",
+    parameters: { type: "object", properties: { session_id: { type: "string" }, scope: { type: "string" }, slot: { type: "string" } }, required: ["session_id", "scope", "slot"] },
+    async execute(_id, params) { return callMCP("ez_surface_remove", params); },
+  });
+}
+`
+	if err := os.WriteFile(path, []byte(strings.TrimLeft(src, "\n")), 0o600); err != nil {
+		return "", err
+	}
+	return path, nil
+}

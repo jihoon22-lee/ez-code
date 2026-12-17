@@ -196,6 +196,35 @@ func writeAtomicPrivateFile(path string, data []byte) error {
 	return os.Rename(tmpName, path)
 }
 
+func resolveAgentEditableConfig(c Config, requestedFile string) (path, format, defaultContent string, files []string, err error) {
+	agentDir := resolveAgentDir(c)
+	switch c.Protocol {
+	case protocolOMPACP:
+		files = []string{"models.yml", "config.yml"}
+		name := strings.TrimSpace(requestedFile)
+		if name == "" {
+			name = "models.yml"
+		}
+		if name != "models.yml" && name != "config.yml" {
+			return "", "", "", nil, errors.New("OMP 설정은 models.yml 또는 config.yml만 편집할 수 있습니다.")
+		}
+		return filepath.Join(agentDir, name), "yaml", "# OMP " + name + "\n", files, nil
+	case protocolPiRPC:
+		files = []string{"models.json", "settings.json"}
+		name := strings.TrimSpace(requestedFile)
+		if name == "" {
+			name = "models.json"
+		}
+		if name != "models.json" && name != "settings.json" {
+			return "", "", "", nil, errors.New("Pi 설정은 models.json 또는 settings.json만 편집할 수 있습니다.")
+		}
+		return filepath.Join(agentDir, name), "json", "{}\n", files, nil
+	default:
+		p, err := resolveProviderConfigPath(c)
+		return p, "json", "{}\n", []string{"opencode.json"}, err
+	}
+}
+
 func (s *State) providerConfigRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/providers/{id}/config", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -208,14 +237,15 @@ func (s *State) providerConfigRoutes(mux *http.ServeMux) {
 		s.mu.Lock()
 		cfg := ctrl.config
 		s.mu.Unlock()
-		path, err := resolveProviderConfigPath(cfg)
+		reqFile := r.URL.Query().Get("file")
+		path, format, defContent, files, err := resolveAgentEditableConfig(cfg, reqFile)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 		raw, err := os.ReadFile(path)
 		if errors.Is(err, os.ErrNotExist) {
-			writeJSON(w, obj{"id": id, "path": path, "exists": false, "content": "{}\n"})
+			writeJSON(w, obj{"id": id, "path": path, "exists": false, "content": defContent, "format": format, "files": files})
 			return
 		}
 		if err != nil {
@@ -226,7 +256,7 @@ func (s *State) providerConfigRoutes(mux *http.ServeMux) {
 			http.Error(w, "설정 파일이 256KB를 초과합니다.", http.StatusRequestEntityTooLarge)
 			return
 		}
-		writeJSON(w, obj{"id": id, "path": path, "exists": true, "content": string(raw)})
+		writeJSON(w, obj{"id": id, "path": path, "exists": true, "content": string(raw), "format": format, "files": files})
 	})
 
 	mux.HandleFunc("PUT /api/providers/{id}/config", func(w http.ResponseWriter, r *http.Request) {
@@ -238,6 +268,7 @@ func (s *State) providerConfigRoutes(mux *http.ServeMux) {
 		}
 		var in struct {
 			Content string `json:"content"`
+			File    string `json:"file"`
 		}
 		if !inputLimit(w, r, &in, maxProviderConfigBytes+4096) {
 			return
@@ -246,16 +277,9 @@ func (s *State) providerConfigRoutes(mux *http.ServeMux) {
 			http.Error(w, "설정 내용이 256KB를 초과합니다.", http.StatusRequestEntityTooLarge)
 			return
 		}
-		var parsed map[string]any
-		dec := json.NewDecoder(strings.NewReader(in.Content))
-		if err := dec.Decode(&parsed); err != nil || parsed == nil {
-			http.Error(w, "유효한 JSON 객체 형식이어야 합니다.", http.StatusBadRequest)
-			return
-		}
-		var trailing any
-		if dec.Decode(&trailing) == nil {
-			http.Error(w, "단일 JSON 객체만 입력할 수 있습니다.", http.StatusBadRequest)
-			return
+		reqFile := strings.TrimSpace(in.File)
+		if reqFile == "" {
+			reqFile = r.URL.Query().Get("file")
 		}
 
 		s.providerFileMu.Lock()
@@ -268,25 +292,50 @@ func (s *State) providerConfigRoutes(mux *http.ServeMux) {
 		s.mu.Lock()
 		cfg := ctrl.config
 		s.mu.Unlock()
-		path, err := resolveProviderConfigPath(cfg)
+		path, format, _, _, err := resolveAgentEditableConfig(cfg, reqFile)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		var pretty bytes.Buffer
-		enc := json.NewEncoder(&pretty)
-		enc.SetEscapeHTML(false)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(parsed); err != nil {
-			http.Error(w, "JSON을 직렬화할 수 없습니다.", http.StatusBadRequest)
-			return
+		var toWrite []byte
+		if format == "json" {
+			var parsed map[string]any
+			dec := json.NewDecoder(strings.NewReader(in.Content))
+			if err := dec.Decode(&parsed); err != nil || parsed == nil {
+				http.Error(w, "유효한 JSON 객체 형식이어야 합니다.", http.StatusBadRequest)
+				return
+			}
+			var trailing any
+			if dec.Decode(&trailing) == nil {
+				http.Error(w, "단일 JSON 객체만 입력할 수 있습니다.", http.StatusBadRequest)
+				return
+			}
+			var pretty bytes.Buffer
+			enc := json.NewEncoder(&pretty)
+			enc.SetEscapeHTML(false)
+			enc.SetIndent("", "  ")
+			if err := enc.Encode(parsed); err != nil {
+				http.Error(w, "JSON을 직렬화할 수 없습니다.", http.StatusBadRequest)
+				return
+			}
+			toWrite = pretty.Bytes()
+		} else {
+			if strings.ContainsRune(in.Content, '\x00') {
+				http.Error(w, "설정 파일에 제어 문자를 포함할 수 없습니다.", http.StatusBadRequest)
+				return
+			}
+			content := in.Content
+			if content != "" && !strings.HasSuffix(content, "\n") {
+				content += "\n"
+			}
+			toWrite = []byte(content)
 		}
-		if err := writeAtomicPrivateFile(path, pretty.Bytes()); err != nil {
+		if err := writeAtomicPrivateFile(path, toWrite); err != nil {
 			http.Error(w, "설정 파일을 저장하지 못했습니다.", http.StatusInternalServerError)
 			return
 		}
-		// Ensure NativeConfig is linked in providers.json if it was empty
-		if cfg.NativeConfig == "" {
+		// Ensure NativeConfig is linked in providers.json for OpenCode V2 if it was empty.
+		if cfg.NativeConfig == "" && !isAgentProtocol(cfg.Protocol) {
 			if configs, readErr := readProvidersJSON(); readErr == nil {
 				for i := range configs {
 					if configs[i].ID == id {

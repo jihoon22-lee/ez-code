@@ -36,6 +36,8 @@ export function ProviderManagerView() {
   const [logModal, setLogModal] = useState<{ title: string; logs: string } | null>(null);
   const [configModal, setConfigModal] = useState<{
     provider: Provider;
+    file: string;
+    format: "json" | "yaml";
     path: string;
     content: string;
     error: string;
@@ -146,10 +148,23 @@ export function ProviderManagerView() {
     }
   }
 
-  async function openConfigEditor(p: Provider) {
+  async function openConfigEditor(p: Provider, file?: string) {
     try {
-      const res = await api<{ path: string; content: string }>(`/api/providers/${encodeURIComponent(p.id)}/config`);
-      setConfigModal({ provider: p, path: res.path, content: res.content || "{}\n", error: "", saving: false });
+      const qs = file ? `?file=${encodeURIComponent(file)}` : "";
+      const res = await api<{ path: string; content: string; format?: "json" | "yaml" }>(
+        `/api/providers/${encodeURIComponent(p.id)}/config${qs}`,
+      );
+      const format = res.format === "yaml" ? "yaml" : "json";
+      const fileName = file || (p.protocol === "omp-acp" ? "models.yml" : p.protocol === "pi-rpc" ? "models.json" : "opencode.json");
+      setConfigModal({
+        provider: p,
+        file: fileName,
+        format,
+        path: res.path,
+        content: res.content || (format === "yaml" ? "" : "{}\n"),
+        error: "",
+        saving: false,
+      });
     } catch (err) {
       toast("설정 파일을 불러올 수 없습니다", "error", err instanceof ApiError ? err.message : undefined);
     }
@@ -157,29 +172,32 @@ export function ProviderManagerView() {
 
   async function saveConfigEditor(restartAfter: boolean) {
     if (!configModal || configModal.saving) return;
-    try {
-      const parsed = JSON.parse(configModal.content);
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        setConfigModal((m) => (m ? { ...m, error: "최상위 값은 JSON 객체({})여야 합니다." } : null));
+    if (configModal.format === "json") {
+      try {
+        const parsed = JSON.parse(configModal.content);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          setConfigModal((m) => (m ? { ...m, error: "최상위 값은 JSON 객체({})여야 합니다." } : null));
+          return;
+        }
+      } catch (e) {
+        setConfigModal((m) => (m ? { ...m, error: `JSON 문법 오류: ${e instanceof Error ? e.message : String(e)}` } : null));
         return;
       }
-    } catch (e) {
-      setConfigModal((m) => (m ? { ...m, error: `JSON 문법 오류: ${e instanceof Error ? e.message : String(e)}` } : null));
-      return;
     }
     setConfigModal((m) => (m ? { ...m, saving: true, error: "" } : null));
     try {
       await api(`/api/providers/${encodeURIComponent(configModal.provider.id)}/config`, {
         method: "PUT",
-        body: { content: configModal.content },
+        body: { file: configModal.file, content: configModal.content },
       });
       const target = configModal.provider;
+      const savedFile = configModal.file;
       setConfigModal(null);
       if (restartAfter && target.lifecycle === "running") {
-        toast("opencode.json 저장 완료 — Provider를 재시작합니다", "info");
+        toast(`${savedFile} 저장 완료 — Provider를 재시작합니다`, "info");
         await lifecycleAction(target, "restart");
       } else {
-        toast("opencode.json을 저장했습니다. Provider 재시작 시 적용됩니다.", "success");
+        toast(`${savedFile}을(를) 저장했습니다. Provider 재시작 시 적용됩니다.`, "success");
       }
     } catch (err) {
       setConfigModal((m) =>
@@ -383,6 +401,26 @@ export function ProviderManagerView() {
                       <FileCode2 size={12} /> opencode.json
                     </Button>
                   )}
+                  {p.protocol === "omp-acp" && (
+                    <>
+                      <Button size="xs" variant="ghost" onClick={() => void openConfigEditor(p, "models.yml")}>
+                        <FileCode2 size={12} /> models.yml
+                      </Button>
+                      <Button size="xs" variant="ghost" onClick={() => void openConfigEditor(p, "config.yml")}>
+                        <FileCode2 size={12} /> config.yml
+                      </Button>
+                    </>
+                  )}
+                  {p.protocol === "pi-rpc" && (
+                    <>
+                      <Button size="xs" variant="ghost" onClick={() => void openConfigEditor(p, "models.json")}>
+                        <FileCode2 size={12} /> models.json
+                      </Button>
+                      <Button size="xs" variant="ghost" onClick={() => void openConfigEditor(p, "settings.json")}>
+                        <FileCode2 size={12} /> settings.json
+                      </Button>
+                    </>
+                  )}
                   <Button size="xs" variant="ghost" onClick={() => openEdit(p)}>
                     <Settings size={12} /> 편집
                   </Button>
@@ -509,11 +547,11 @@ export function ProviderManagerView() {
         </form>
       </Modal>
 
-      {/* Provider opencode.json Config Editor Modal */}
+      {/* Provider Config Editor Modal */}
       <Modal
         open={Boolean(configModal)}
         onOpenChange={(o) => { if (!o) setConfigModal(null); }}
-        title={`${configModal?.provider.name ?? ""} opencode.json 편집`}
+        title={`${configModal?.provider.name ?? ""} ${configModal?.file ?? "opencode.json"} 편집`}
         description={configModal?.path}
         className="max-w-2xl"
       >
@@ -532,22 +570,26 @@ export function ProviderManagerView() {
               </div>
             )}
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <Button
-                size="xs"
-                variant="ghost"
-                onClick={() => {
-                  try {
-                    const formatted = JSON.stringify(JSON.parse(configModal.content), null, 2) + "\n";
-                    setConfigModal((m) => (m ? { ...m, content: formatted, error: "" } : null));
-                  } catch (e) {
-                    setConfigModal((m) =>
-                      m ? { ...m, error: `JSON 문법 오류: ${e instanceof Error ? e.message : String(e)}` } : null,
-                    );
-                  }
-                }}
-              >
-                JSON 포맷 정리
-              </Button>
+              {configModal.format === "json" ? (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => {
+                    try {
+                      const formatted = JSON.stringify(JSON.parse(configModal.content), null, 2) + "\n";
+                      setConfigModal((m) => (m ? { ...m, content: formatted, error: "" } : null));
+                    } catch (e) {
+                      setConfigModal((m) =>
+                        m ? { ...m, error: `JSON 문법 오류: ${e instanceof Error ? e.message : String(e)}` } : null,
+                      );
+                    }
+                  }}
+                >
+                  JSON 포맷 정리
+                </Button>
+              ) : (
+                <span className="text-[12px] text-faint font-mono">YAML</span>
+              )}
               <div className="flex items-center gap-2">
                 <Button variant="ghost" onClick={() => setConfigModal(null)}>취소</Button>
                 <Button variant="secondary" disabled={configModal.saving} onClick={() => void saveConfigEditor(false)}>

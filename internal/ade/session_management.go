@@ -96,6 +96,7 @@ func (s *State) sessionIdleForChange(ctx context.Context, row Session, p *Provid
 	return nil
 }
 func (s *State) managementRoutes(mux *http.ServeMux, lookup func(http.ResponseWriter, *http.Request) (Session, *Provider)) {
+	s.sessionTreeRoutes(mux)
 	mux.HandleFunc("POST /api/sessions/{key}/manage", func(w http.ResponseWriter, r *http.Request) {
 		var in struct{ Project, Workspace, Epoch, Generation, Action, Title string }
 		if !input(w, r, &in) {

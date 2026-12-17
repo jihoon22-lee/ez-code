@@ -12,6 +12,7 @@ import {
   ChevronUp,
   ListChecks,
   FileDiff,
+  GitBranch,
   GitCompareArrows,
   MessageSquare,
   PanelRight,
@@ -117,6 +118,7 @@ import { AttentionCard } from "./AttentionCard";
 import { CutRunNotice } from "./CutRunNotice";
 import { Composer } from "./Composer";
 import { DiffReviewModal } from "./DiffReviewModal";
+import { SessionTreeModal } from "./modals/SessionTreeModal";
 import { MessageTurn } from "./MessageTurn";
 import { CompactionBanner, RetryIndicator } from "./SessionActivity";
 import type { ShellBackground } from "./ShellToolLive";
@@ -239,6 +241,7 @@ export function ChatPane({
 
   const [surfaces, setSurfaces] = useState<GeneratedSurfaceEntry[]>(() => cachedInit?.surfaces ?? []);
   const [planOpen, setPlanOpen] = useState(false);
+  const [treeOpen, setTreeOpen] = useState(false);
   const [plan, setPlan] = useState<PlanState>(() => cachedInit?.plan ?? { revision: 0, items: [] });
   const [newPlanText, setNewPlanText] = useState("");
   const [checkpoints, setCheckpoints] = useState<SessionCheckpoint[]>([]);
@@ -1281,6 +1284,17 @@ export function ChatPane({
             <GitCompareArrows size={13} />
             <span className="hidden @lg/pane:inline @lg/pane:sr-only @2xl/pane:not-sr-only">협업</span>
           </Button>
+          {(provider?.protocol === "omp-acp" || provider?.protocol === "pi-rpc") && (
+            <Button
+              size="xs"
+              variant={treeOpen ? "secondary" : "ghost"}
+              onClick={() => setTreeOpen(true)}
+              title="JSONL 세션 분기 트리 보기"
+            >
+              <GitBranch size={13} />
+              <span className="hidden @lg/pane:inline @lg/pane:sr-only @2xl/pane:not-sr-only">트리</span>
+            </Button>
+          )}
           <span ref={selectButtonRef} className="contents">
           <Button
             size="xs"
@@ -1748,6 +1762,15 @@ export function ChatPane({
           workspaceId={session.workspace}
           sessionKey={session.key}
           onChanged={() => void fetchGitSummary()}
+        />
+      )}
+
+      {treeOpen && (
+        <SessionTreeModal
+          open={treeOpen}
+          onOpenChange={setTreeOpen}
+          sessionKey={session.key}
+          sessionTitle={session.title}
         />
       )}
 
