@@ -79,6 +79,10 @@ func (e *jsonRPCError) Error() string {
 }
 
 func startOMPACPProvider(ctx context.Context, c Config, workspace string, logs *nativeLogBuffer) (*Provider, error) {
+	return startOMPACPProviderWithSurfaces(ctx, c, workspace, nil, logs)
+}
+
+func startOMPACPProviderWithSurfaces(ctx context.Context, c Config, workspace string, surfaces *surfaceBroker, logs *nativeLogBuffer) (*Provider, error) {
 	if logs == nil {
 		logs = newNativeLogBuffer()
 	}
@@ -164,6 +168,20 @@ func startOMPACPProvider(ctx context.Context, c Config, workspace string, logs *
 	}
 	if adapter.version != "" {
 		p.Config.Version = adapter.version
+	}
+	if surfaces != nil && c.PluginPolicy != "disabled" {
+		if bridgeURL, secret, bErr := surfaces.startMCPBridge(ctx, p); bErr == nil {
+			adapter.mu.Lock()
+			adapter.mcpServers = []obj{{
+				"name": "ez-code-surface",
+				"type": "http",
+				"url":  bridgeURL,
+				"headers": []obj{
+					{"name": "Authorization", "value": "Bearer " + secret},
+				},
+			}}
+			adapter.mu.Unlock()
+		}
 	}
 	go func() {
 		<-proc.exited

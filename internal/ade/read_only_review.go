@@ -38,6 +38,9 @@ func (s *State) reserveReview(ctx context.Context, k archiveKey) error {
 }
 
 func (p *Provider) supportsReadOnlyReview() bool {
+	if isAgentProtocol(p.Protocol) {
+		return true
+	}
 	return p.verifiedPin().readOnlyReview
 }
 

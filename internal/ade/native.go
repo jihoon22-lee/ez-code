@@ -233,6 +233,12 @@ func startProvider(ctx context.Context, c Config, workspace, base string, surfac
 	return startProviderWithLogs(ctx, c, workspace, base, surfaces, nil)
 }
 func startProviderWithLogs(ctx context.Context, c Config, workspace, base string, surfaces *surfaceBroker, logs *nativeLogBuffer) (*Provider, error) {
+	switch c.Protocol {
+	case protocolOMPACP:
+		return startOMPACPProviderWithSurfaces(ctx, c, workspace, surfaces, logs)
+	case protocolPiRPC:
+		return startPiRPCProviderWithSurfaces(ctx, c, workspace, surfaces, logs)
+	}
 	if surfaces == nil {
 		return startProviderWithBridgeAndLogs(ctx, c, workspace, base, nil, logs)
 	}

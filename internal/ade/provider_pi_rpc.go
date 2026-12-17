@@ -79,9 +79,14 @@ type piRPCAdapter struct {
 	sessions     map[string]*piSessionState
 	workers      map[string]*piRPCWorker
 	extraArgs    []string // optional extra CLI args (e.g. MCP/extension bridge in Phase 4)
+	extraEnv     []string
 }
 
 func startPiRPCProvider(ctx context.Context, c Config, workspace string, logs *nativeLogBuffer) (*Provider, error) {
+	return startPiRPCProviderWithSurfaces(ctx, c, workspace, nil, logs)
+}
+
+func startPiRPCProviderWithSurfaces(ctx context.Context, c Config, workspace string, surfaces *surfaceBroker, logs *nativeLogBuffer) (*Provider, error) {
 	if logs == nil {
 		logs = newNativeLogBuffer()
 	}
@@ -148,6 +153,21 @@ func startPiRPCProvider(ctx context.Context, c Config, workspace string, logs *n
 	}
 	if adapter.version != "" {
 		p.Config.Version = adapter.version
+	}
+	if surfaces != nil && c.PluginPolicy != "disabled" {
+		if bridgeURL, secret, bErr := surfaces.startMCPBridge(ctx, p); bErr == nil {
+			adapter.mu.Lock()
+			adapter.extraEnv = append(adapter.extraEnv,
+				"EZ_SURFACE_MCP_URL="+bridgeURL,
+				"EZ_SURFACE_MCP_TOKEN="+secret,
+			)
+			if c.Management != "external" {
+				if extPath, extErr := installPiSurfaceExtension(c.Profile); extErr == nil {
+					adapter.extraArgs = append(adapter.extraArgs, "--extension", extPath)
+				}
+			}
+			adapter.mu.Unlock()
+		}
 	}
 
 	go func() {
@@ -333,12 +353,14 @@ func (a *piRPCAdapter) getOrSpawnWorker(ctx context.Context, s *piSessionState) 
 		}
 	}
 	extra := slices.Clone(a.extraArgs)
+	extraEnv := slices.Clone(a.extraEnv)
 	a.mu.Unlock()
 
 	env, err := buildAgentEnv(a.cfg, a.agentDir)
 	if err != nil {
 		return nil, err
 	}
+	env = append(env, extraEnv...)
 	args := []string{"--mode", "rpc"}
 	if s.FilePath != "" {
 		if _, err := os.Stat(s.FilePath); err == nil {

@@ -1344,3 +1344,34 @@ v0.9.1을 게시한 뒤 main에 들어간 것이다. v0.9.1에는 없다.
 - **결정: 프로세스 내부 V2 호환 HTTP+SSE 어댑터로 통합했다.** OpenCode V2 경로를 건드리지 않으면서도 타임라인, 전문 검색(FTS5), 사용량 원장, 성능 지표(TTFT/`tok/s`), OTLP 내보내기, Attention, 예약, 대기열이 OMP와 Pi에 그대로 적용된다.
 - **결정: `external` 프로필을 기본으로 두고 `managed` 격리 프로필을 선택 가능하게 했다.** 사내 사용자가 이미 설정한 `~/.omp/agent`·`~/.pi/agent` 모델·인증·세션을 그대로 공유하면서도 필요 시 완전 격리 프로필을 만들 수 있다.
 - **한계:** A2UI Surface MCP 브리지, 읽기 전용 Git 리뷰 최종 연결, Pi/OMP 확장·설정 편집 UI, JSONL 세션 트리 분기 UI는 Phase 4에서 완성한다. CI 러너에는 `omp`/`pi` 바이너리가 없으므로 CI에서는 결정적 모의 ACP/RPC 시험이 돌고, 실제 `omp 19.1.1`·`pi 1.6.0` 바이너리 시험은 설치된 환경에서 실행된다.
+
+### Phase 4 · Pi · OMP 완전 패리티 확장 (`session-tree-v1`)
+
+#### 변경
+
+- **A2UI Surface MCP HTTP/JSON-RPC 브리지 (`internal/ade/surface_mcp_bridge.go`, `native.go`, `provider_omp_acp.go`, `provider_pi_rpc.go`).**
+  - `surfaceBroker.startMCPBridge`가 Provider별 일회용 루프백 HTTP MCP 서버(`127.0.0.1:0`, Bearer 토큰 검증)를 열어 `initialize`, `tools/list`, `tools/call`(`ez_surface`, `ez_surface_remove`)를 기존 `surfaceBroker`의 소유권·검증·범위 슬롯(`session`/`workspace`/`project`)·대화형 폼 응답 흐름에 직접 연결한다.
+  - OMP(`omp-acp`)는 ACP `session/new`·`session/load`의 `mcpServers`에 이 브리지를 자동 주입하고, Pi(`pi-rpc`)는 `EZ_SURFACE_MCP_URL`·`EZ_SURFACE_MCP_TOKEN` 및 격리 프로필용 관리 확장(`ez-code-surface-ext.mjs`)으로 연결한다.
+- **읽기 전용 Git 리뷰 (`internal/ade/read_only_review.go`).**
+  - OMP(ACP `plan` 읽기 전용 모드)와 Pi(`--tools read,grep,find,ls` 읽기 전용 도구 제한)에서 `supportsReadOnlyReview()`를 활성화해 ez-code의 읽기 전용 Git 리뷰 흐름을 동일하게 사용할 수 있게 했다.
+- **Pi · OMP 설정 파일 편집기 (`internal/ade/provider_config.go`, `ProviderManagerView.tsx`).**
+  - `GET/PUT /api/providers/{id}/config?file=...`가 OMP의 `models.yml`·`config.yml`(YAML)과 Pi의 `models.json`·`settings.json`(JSON)을 안전하게 읽고 원자적(`0600`)으로 저장하도록 확장했다. Provider 관리 화면에 각 프로토콜에 맞는 설정 편집 버튼을 제공한다.
+- **JSONL 세션 트리 조회 및 분기 (`internal/ade/session_tree.go`, `session_management.go`, `gateway.go`, `SessionTreeModal.tsx`, `ChatPane.tsx`).**
+  - `GET /api/sessions/{key}/tree`와 `POST /api/sessions/{key}/branch`를 추가하고 `session-tree-v1` IPC 기능을 선언했다.
+  - 원본 `.jsonl`을 손상시키지 않고 선택한 노드의 루트~대상 조상 체인만으로 새 분기 세션 `.jsonl`(`parentSession` 링크 포함)을 생성하며, 대화 헤더의 `트리` 버튼으로 분기 트리를 보고 한 번에 분기할 수 있다.
+
+#### 검증
+
+- **Go.** `gofmt -l internal cmd`, `staticcheck -tags sqlite_fts5 ./...`, `go vet`(`sqlite_fts5`, 태그 없음, `sqlite_fts5 lockcheck`) 통과.
+- **패리티 및 게이트 시험 (`internal/ade/provider_parity_test.go`, `config_trust_routes_test.go`).**
+  - `TestSurfaceMCPBridgeInitializeListAndCall`: Bearer 토큰 차단(401), MCP `initialize`/`tools/list`, `ez_surface` 세션/워크스페이스 슬롯 저장 및 `ez_surface_remove` 삭제 통과.
+  - `TestSessionTreeReadAndBranch`: Pi/OMP JSONL 트리 조회, 중간 노드 분기 후 새 JSONL의 조상 체인·`parentSession` 검증, OpenCode V2 `supported: false` 응답, `supportsReadOnlyReview()` 확인 통과.
+  - `TestAgentEditableConfigRoutes`: OMP `models.yml`(YAML) 및 Pi `settings.json`(JSON) 읽기/저장, 경로 이탈 파일명·잘못된 JSON 거부 통과.
+  - `TestEveryRouteReachesNativeOnlyThroughTheGate`: 신규 라우트 2개 포함 105개 Daemon 라우트 전수 검사 통과.
+- **웹.** `pnpm lint`(경고 0), Vitest(`SessionTreeModal.test.tsx`, `ProviderManagerView.test.tsx`, `text-size.test.ts` 포함), `pnpm build` 통과.
+
+#### 결정과 한계
+
+- **결정: 트리 분기는 원본 JSONL을 변형하지 않고 새 분기 JSONL 파일을 생성한다.** 기존 진행 중인 분기와 이력을 보존하면서 어느 중간 턴에서든 안전하게 다른 접근을 실험할 수 있다.
+- **결정: `external` 프로필의 Pi에는 사용자 디렉터리에 확장 파일을 쓰지 않는다.** `AGENTS.md`의 사용자 프로필 무변경 원칙에 따라 관리 확장 파일(`ez-code-surface-ext.mjs`)은 `managed` 격리 프로필에만 자동 설치하고, `external` 프로필에는 환경변수(`EZ_SURFACE_MCP_URL`/`EZ_SURFACE_MCP_TOKEN`)만 전달한다.
+- **한계:** `external` Pi에서 A2UI Surface 도구를 쓰려면 사용자가 원할 때 해당 환경변수를 읽는 확장을 등록하면 되며, OMP는 `external`/`managed` 모두 ACP `mcpServers`를 통해 별도 파일 쓰기 없이 A2UI Surface 브리지를 자동 수신한다.

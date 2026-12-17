@@ -45,7 +45,11 @@ describe("ProviderManagerView multi-provider badges", () => {
     expect(html).toContain("Pi · RPC");
     expect(html).toContain("19.1.1");
     expect(html).toContain("1.6.0");
-    // opencode.json editor button only appears once (for OpenCode v2, not OMP/Pi).
+    // opencode.json editor button only appears once (for OpenCode v2), while OMP/Pi show their native config buttons.
     expect((html.match(/opencode\.json/g) ?? []).length).toBe(1);
+    expect(html).toContain("models.yml");
+    expect(html).toContain("config.yml");
+    expect(html).toContain("models.json");
+    expect(html).toContain("settings.json");
   });
 });
