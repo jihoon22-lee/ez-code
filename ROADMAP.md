@@ -76,3 +76,32 @@ v0.10.0을 게시한 뒤 3개 기능 Phase PR과 릴리스 PR로 구현·검증�
 
 - **결정: 미디어 탭은 OpenCode `2.6.3+` 세션에서만 표시한다.** 이전 버전(2.2.5/2.4.3/2.5.1) 및 Pi/OMP에서는 서버가 지원하지 않는 탭을 숨겨 화면 일관성과 기존 레이아웃 계약을 지킨다.
 - **한계:** OpenCode 네이티브 STT/TTS, 자동화 인라인 편집, OMP WAV/MP3 오디오 첨부 및 `/fast`·`/ultrafast` 속도 티어는 Phase 3에서 구현한다.
+
+### Phase 3 · 멀티모달·자동화·속도 티어 확장 (`provider-multimodal-v101`)
+
+#### 변경
+
+- **OMP ACP 오디오 첨부(WAV/MP3) 및 속도 티어 전환 (`composer.go`, `provider_omp_acp.go`, `native_multimodal.go`, `Composer.tsx`).**
+  - `validAttachments`에 매직 바이트 기반 `audio/wav`(`RIFF…WAVE`)·`audio/mpeg`(`ID3` 및 MPEG sync `0xFF 0xE0`) 검증을 추가하고, OMP ACP 어댑터가 `audio/*` 첨부를 ACP `audio` 콘텐츠 블록으로 전달한다.
+  - `POST /api/sessions/{key}/speed`와 OMP 내부 어댑터 라우트(`POST /api/session/{id}/speed`)를 통해 `standard`/`fast`/`ultrafast` 속도 티어를 전환하며, OMP 세션 Composer에 속도 티어 메뉴와 오디오 첨부(WAV/MP3) 지원을 추가했다.
+- **OpenCode `2.6.3+` 음성 입출력(STT/TTS) 및 네이티브 자동화 관리 (`native_multimodal.go`, `native_contract.json`, `gateway.go`, `Composer.tsx`, `MessageTurn.tsx`, `ChatPane.tsx`, `SchedulesView.tsx`, `NativeAutomationsSection.tsx`).**
+  - `POST /api/providers/{id}/audio/transcription`과 `POST /api/providers/{id}/audio/speech`를 `p.inWorkspace` 프로젝트 경계·MIME/크기 제한·`X-Content-Type-Options: nosniff`와 함께 연결하고, OpenCode `2.6.3+` 세션의 Composer 음성 입력(마이크 녹음 → 텍스트 병합)과 완료된 어시스턴트 응답의 TTS 음성 재생·정지 버튼을 추가했다.
+  - `GET/POST/PATCH/DELETE /api/providers/{id}/automations` 및 `POST /api/providers/{id}/automations/{aid}/{pause,resume,run}` 라우트와 `native_contract.json` 핀 계약을 등록하고, 예약 화면(`SchedulesView`)에 **OpenCode 자동화** 탭(목록 조회·생성·인라인 수정·실행·일시 중지/재개·삭제)을 추가했다.
+  - IPC 기능 플래그 `provider-multimodal-v101`을 선언해 이전 Daemon과 안전하게 분리한다.
+- **OMP 사내 게이트웨이 캐시 헤더 스니펫 (`ProviderManagerView.tsx`).**
+  - OMP `models.yml` 편집기에 `compat.sessionHeader`·`promptCacheSessionHeader`·`extraBody` 예시를 바로 삽입하는 보조 버튼을 추가했다.
+
+#### 검증
+
+- **Go.** `gofmt -l .` 출력 없음, `go vet -tags sqlite_fts5 ./...` 통과.
+- **단위·레이스·라우트 게이트·계약 시험 (`internal/ade/native_multimodal_test.go`, `config_trust_routes_test.go`, `native_contract_test.go`).**
+  - `TestValidAudioAttachments`: WAV/MP3 매직 바이트 허용 및 손상 헤더 거부 검증 통과.
+  - `TestNativeMultimodalSpeechAndAutomations`: OpenCode 2.6.3 STT/TTS(`nosniff`·2.5.1 거부) 및 자동화 목록/생성/인라인 PATCH/pause/run/DELETE + 잘못된 ID 400 차단 통과.
+  - `TestOMPACPAudioAttachmentAndSpeedTier`: OMP ACP `audio` 블록 직렬화 및 `fast`/`ultrafast`/`standard` 속도 전환 통과.
+  - `TestEveryRouteReachesNativeOnlyThroughTheGate`(118개 라우트 전수 검사) 및 `TestContractHoldsOnEveryPinnedSchema`·`TestContractRestrictionsMatchTheSchemas` 4종 핀 계약 통과.
+- **웹.** `pnpm -C web lint`(경고 0), `pnpm -C web build`, Vitest 135개 파일 1,454개 테스트(`NativeAutomationsSection.test.tsx`, `provider-version.test.ts` 포함) 전부 통과.
+
+#### 결정과 한계
+
+- **결정: OpenCode 음성 입출력·자동화 UI와 OMP 오디오·속도 티어 UI는 `provider-multimodal-v101` 기능 플래그와 해당 프로바이더/버전이 일치할 때만 노출한다.** 지원하지 않는 구버전 OpenCode(2.2.5/2.4.3/2.5.1)나 Pi 세션에서는 노출되지 않아 오동작을 방지한다.
+- **한계:** OpenCode 네이티브 STT/TTS는 업스트림 `experimental/generate/{transcription,speech}`가 사용 가능한 음성 모델 설정을 필요로 하며, 모델 미구성 시 업스트림 4xx 사유를 그대로 토스트로 안내한다. OMP 속도 티어는 현재 세션 모델이 빠른 티어를 지원할 때만 효과가 적용된다.

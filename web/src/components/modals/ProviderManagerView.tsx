@@ -591,7 +591,40 @@ export function ProviderManagerView() {
                   JSON 포맷 정리
                 </Button>
               ) : (
-                <span className="text-[12px] text-faint font-mono">YAML</span>
+                <div className="flex items-center gap-2">
+                  <span className="text-[12px] text-faint font-mono">YAML</span>
+                  {configModal.provider.protocol === "omp-acp" && configModal.file === "models.yml" && (
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => {
+                        const snippet = [
+                          "# 사내 게이트웨이 프롬프트 캐시·확장 헤더 예시 (OMP 19.8+ compat)",
+                          "# providers:",
+                          "#   pics:",
+                          "#     compat:",
+                          "#       sessionHeader: X-Session-Id",
+                          "#       promptCacheSessionHeader: X-Prompt-Cache-Key",
+                          "#       extraBody:",
+                          "#         cache_control: ephemeral",
+                          "",
+                        ].join("\n");
+                        setConfigModal((m) =>
+                          m
+                            ? {
+                                ...m,
+                                content: (m.content.endsWith("\n") || !m.content ? m.content : `${m.content}\n`) + snippet,
+                                error: "",
+                              }
+                            : null,
+                        );
+                        toast("OMP compat 캐시 헤더 예시 스니펫을 추가했습니다", "info");
+                      }}
+                    >
+                      사내 캐시 헤더 스니펫 삽입
+                    </Button>
+                  )}
+                </div>
               )}
               <div className="flex items-center gap-2">
                 <Button variant="ghost" onClick={() => setConfigModal(null)}>취소</Button>

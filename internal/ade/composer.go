@@ -43,6 +43,19 @@ func validAttachments(files []promptAttachment) bool {
 			if strings.IndexByte(string(data), 0) >= 0 {
 				return false
 			}
+		case "audio/wav", "audio/x-wav":
+			if len(data) < 12 || string(data[:4]) != "RIFF" || string(data[8:12]) != "WAVE" {
+				return false
+			}
+		case "audio/mpeg", "audio/mp3":
+			if len(data) < 3 {
+				return false
+			}
+			isID3 := string(data[:3]) == "ID3"
+			isFrameSync := data[0] == 0xFF && (data[1]&0xE0) == 0xE0
+			if !isID3 && !isFrameSync {
+				return false
+			}
 		default:
 			return false
 		}

@@ -16,7 +16,9 @@ import {
   Layers,
   MoreHorizontal,
   RotateCcw,
+  Square,
   Terminal,
+  Volume2,
   Wrench,
   X,
 } from "lucide-react";
@@ -555,6 +557,96 @@ function turnMenuHeader(turn: GroupedTurn): string {
   return created ? `${who} · ${formatClockTime(created)}` : who;
 }
 
+export interface TurnSpeechTarget {
+  providerId: string;
+  project: string;
+  workspace: string;
+}
+
+function TurnSpeechButton({ text, target }: { text: string; target: TurnSpeechTarget }) {
+  const [state, setState] = useState<"idle" | "loading" | "playing">("idle");
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const urlRef = useRef<string>("");
+
+  const cleanup = useCallback(() => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.onended = null;
+      audioRef.current.onerror = null;
+      audioRef.current = null;
+    }
+    if (urlRef.current) {
+      URL.revokeObjectURL(urlRef.current);
+      urlRef.current = "";
+    }
+    setState("idle");
+  }, []);
+
+  useEffect(() => cleanup, [cleanup]);
+
+  async function toggle() {
+    if (state === "playing") {
+      cleanup();
+      return;
+    }
+    if (state === "loading") return;
+    setState("loading");
+    try {
+      const res = await fetch(`/api/providers/${encodeURIComponent(target.providerId)}/audio/speech`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: text.slice(0, 8000),
+          project: target.project,
+          workspace: target.workspace,
+        }),
+      });
+      if (!res.ok) {
+        const msg = (await res.text().catch(() => "")).trim() || `요청 실패 (${res.status})`;
+        toast("음성 재생 실패", "error", msg);
+        setState("idle");
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      urlRef.current = url;
+      audioRef.current = audio;
+      audio.onended = cleanup;
+      audio.onerror = () => {
+        toast("오디오를 재생하지 못했습니다", "error");
+        cleanup();
+      };
+      setState("playing");
+      await audio.play();
+    } catch {
+      toast("음성 재생에 실패했습니다", "error");
+      cleanup();
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      data-turn-tts
+      disabled={state === "loading"}
+      onClick={() => void toggle()}
+      title={state === "playing" ? "음성 재생 정지" : "응답 음성으로 듣기 (OpenCode TTS)"}
+      aria-label={state === "playing" ? "음성 재생 정지" : "음성으로 듣기"}
+      className={cn(
+        "inline-flex items-center justify-center gap-1 h-6 px-1.5 pointer-coarse:h-[38px] pointer-coarse:w-[38px] pointer-coarse:px-0 rounded text-[12px] cursor-pointer whitespace-nowrap shrink-0 transition-opacity disabled:opacity-40",
+        state === "playing"
+          ? "text-accent bg-accent/15 opacity-100"
+          : "text-faint hover:text-accent hover:bg-panel2 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100",
+      )}
+    >
+      {state === "playing" ? <Square size={11} className="fill-current" /> : <Volume2 size={12} />}
+      <span className="pointer-coarse:sr-only">{state === "playing" ? "정지" : "듣기"}</span>
+    </button>
+  );
+}
+
 /**
  * True inside the turn of a run that ended with its Provider process. A step
  * Native still records as running did not finish and never will: it is shown
@@ -588,6 +680,7 @@ export const MessageTurn = memo(function MessageTurn({
   onStartSelect,
   onOpenImage,
   background,
+  ttsTarget,
 }: {
   turn: GroupedTurn;
   assistantLabel: string;
@@ -622,6 +715,8 @@ export const MessageTurn = memo(function MessageTurn({
   onOpenImage?: (image: { src: string; name: string }) => void;
   /** Offered on running shell tools while the session runs and its Provider can move them to the background. */
   background?: ShellBackground;
+  /** OpenCode 2.6.3+ TTS target for assistant turns when provider-multimodal-v101 is active. */
+  ttsTarget?: TurnSpeechTarget;
 }) {
   countRender("turn");
   const jumpToFile = useUI((s) => s.jumpToFile);
@@ -998,6 +1093,9 @@ export const MessageTurn = memo(function MessageTurn({
                 <RotateCcw size={12} />
                 <span className="pointer-coarse:sr-only">재시도</span>
               </button>
+            )}
+            {!streaming && ttsTarget && turn.text.trim() && (
+              <TurnSpeechButton text={turn.text} target={ttsTarget} />
             )}
             {(turn.text || assistantLayout.stepCount > 0 || turn.parts.length > 0) && (
               <TurnCopyControl turn={turn} control={turnCopy} />

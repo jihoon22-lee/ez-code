@@ -362,4 +362,5 @@ func (s *State) providerConfigRoutes(mux *http.ServeMux) {
 
 	s.extensionRoutes(mux)
 	s.providerUXRoutes(mux)
+	s.providerMultimodalRoutes(mux)
 }

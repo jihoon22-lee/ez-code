@@ -1,6 +1,8 @@
 import { AlertTriangle, Plus, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "../../lib/api";
+import { isOpenCode263Provider } from "../../lib/provider-version";
+import { cn } from "../../lib/utils";
 import {
   blankForm,
   browserZone,
@@ -23,6 +25,7 @@ import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Button, EmptyState, IconButton } from "../../ui/primitives";
+import { NativeAutomationsSection } from "./NativeAutomationsSection";
 import { ScheduleDialog } from "./ScheduleDialog";
 import { SchedulesList } from "./SchedulesList";
 
@@ -36,6 +39,7 @@ function message(err: unknown, fallback: string): string {
 export function SchedulesView() {
   const projects = useAppStore((s) => s.projects);
   const providers = useAppStore((s) => s.providers);
+  const features = useAppStore((s) => s.features);
   const sessions = useAppStore((s) => s.sessions);
   const sessionsByKey = useAppStore((s) => s.sessionsByKey);
   const openSession = useUI((s) => s.openSession);
@@ -50,6 +54,7 @@ export function SchedulesView() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState("");
+  const [sectionTab, setSectionTab] = useState<"schedules" | "automations">("schedules");
   const [dialog, setDialog] = useState<{ editing: string; form: ScheduleForm } | null>(null);
   const [removing, setRemoving] = useState<Schedule | null>(null);
   const inflight = useRef<AbortController | null>(null);
@@ -94,6 +99,9 @@ export function SchedulesView() {
   const daemon = useMemo(() => (list ? daemonZone(list) : { name: "", offset: 0 }), [list]);
   const browser = useMemo(() => browserZone(), []);
   const online = useMemo(() => providers.filter((p) => p.lifecycle === "running" && p.health?.api), [providers]);
+  const oc263Providers = useMemo(() => online.filter((p) => isOpenCode263Provider(p)), [online]);
+  const showNativeAutomations = features.includes("provider-multimodal-v101") && oc263Providers.length > 0;
+  const activeTab = showNativeAutomations ? sectionTab : "schedules";
   const differs = list ? zonesDiffer(browser, daemon, now) : false;
 
   const openNew = useCallback(
@@ -193,21 +201,55 @@ export function SchedulesView() {
               {differs && " 이 브라우저와 시간대가 다릅니다."}
             </p>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5">
-            <IconButton aria-label="새로고침" title="새로고침" onClick={() => void reload()}>
-              <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
-            </IconButton>
-            <Button
-              variant="primary"
-              disabled={!list || count >= SCHEDULE_LIMIT || projects.length === 0}
-              title={count >= SCHEDULE_LIMIT ? `예약은 ${SCHEDULE_LIMIT}개까지 만들 수 있습니다.` : undefined}
-              onClick={() => openNew()}
-            >
-              <Plus size={14} /> 예약 만들기
-            </Button>
-          </div>
+          {activeTab === "schedules" && (
+            <div className="flex shrink-0 items-center gap-1.5">
+              <IconButton aria-label="새로고침" title="새로고침" onClick={() => void reload()}>
+                <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
+              </IconButton>
+              <Button
+                variant="primary"
+                disabled={!list || count >= SCHEDULE_LIMIT || projects.length === 0}
+                title={count >= SCHEDULE_LIMIT ? `예약은 ${SCHEDULE_LIMIT}개까지 만들 수 있습니다.` : undefined}
+                onClick={() => openNew()}
+              >
+                <Plus size={14} /> 예약 만들기
+              </Button>
+            </div>
+          )}
         </header>
-        {body}
+        {showNativeAutomations && (
+          <div className="inline-flex rounded-lg border border-border bg-panel2 p-0.5" role="tablist" aria-label="예약 유형">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "schedules"}
+              onClick={() => setSectionTab("schedules")}
+              className={cn(
+                "rounded-md px-3 py-1 text-[12px] font-medium transition-colors cursor-pointer",
+                activeTab === "schedules" ? "bg-panel text-text shadow-xs" : "text-dim hover:text-text",
+              )}
+            >
+              ez-code 예약 실행
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "automations"}
+              onClick={() => setSectionTab("automations")}
+              className={cn(
+                "rounded-md px-3 py-1 text-[12px] font-medium transition-colors cursor-pointer",
+                activeTab === "automations" ? "bg-panel text-text shadow-xs" : "text-dim hover:text-text",
+              )}
+            >
+              OpenCode 자동화
+            </button>
+          </div>
+        )}
+        {activeTab === "automations" ? (
+          <NativeAutomationsSection providers={oc263Providers} projects={projects} />
+        ) : (
+          body
+        )}
       </div>
       {dialog && (
         <ScheduleDialog

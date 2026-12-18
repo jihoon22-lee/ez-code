@@ -4,19 +4,23 @@ import {
   ArrowUp,
   Cpu,
   FileText,
+  Gauge,
   Image as ImageIcon,
   Link2,
   ListPlus,
+  Mic,
   Paperclip,
   Pencil,
   RotateCw,
   SendHorizontal,
   Sparkles,
   Square,
+  Volume2,
   X,
   Zap,
 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
+import { isOpenCode263Provider } from "../lib/provider-version";
 import { buildQueueMutation, parseQueueResponse } from "../lib/contracts";
 import {
   addToQueue,
@@ -140,6 +144,10 @@ export function Composer({
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [speedTier, setSpeedTier] = useState<"standard" | "fast" | "ultrafast">("standard");
+  const [speedBusy, setSpeedBusy] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
 
   // Floating @ / / autocomplete state with full keyboard nav
   const [acQuery, setAcQuery] = useState<{ trigger: "@" | "/"; term: string; start: number } | null>(null);
@@ -147,9 +155,15 @@ export function Composer({
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
 
   const running = isRunningStatus(session.status);
   const offline = !provider || provider.lifecycle !== "running" || !provider.health?.api;
+  const hasMultimodal = features.includes("provider-multimodal-v101");
+  const isOmp = provider?.protocol === "omp-acp";
+  const isOC263 = isOpenCode263Provider(provider);
 
   // Insert quoted code/file reference from FilesPanel
   useEffect(() => {
@@ -172,6 +186,21 @@ export function Composer({
   // only the open autocomplete is reset when the session changes.
   useEffect(() => {
     setAcQuery(null);
+    setSpeedTier("standard");
+  }, [session.key]);
+
+  useEffect(() => {
+    return () => {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch { /* ignore */ }
+      }
+      mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+      mediaRecorderRef.current = null;
+      mediaStreamRef.current = null;
+      audioChunksRef.current = [];
+    };
   }, [session.key]);
 
   // Load lightweight command/skill/agent catalog once per session (files are searched on-demand on @!)
@@ -438,6 +467,109 @@ export function Composer({
               },
             ],
       );
+    }
+  }
+
+  async function switchSpeed(tier: "standard" | "fast" | "ultrafast") {
+    if (!provider || speedBusy) return;
+    setSpeedBusy(true);
+    try {
+      await api(`/api/sessions/${encodeURIComponent(session.key)}/speed`, {
+        method: "POST",
+        body: { tier },
+      });
+      setSpeedTier(tier);
+      const label = tier === "ultrafast" ? "Ultrafast" : tier === "fast" ? "Fast" : "표준";
+      toast(`속도 티어를 ${label}(으)로 전환했습니다`, "success");
+    } catch (err) {
+      toast("속도 티어 전환 불가", "error", err instanceof ApiError ? err.message : undefined);
+    } finally {
+      setSpeedBusy(false);
+    }
+  }
+
+  async function toggleVoiceInput() {
+    if (!provider || offline || transcribing) return;
+    if (recording) {
+      try {
+        mediaRecorderRef.current?.stop();
+      } catch {
+        setRecording(false);
+      }
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      toast("이 브라우저에서는 마이크 녹음을 지원하지 않습니다", "error");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = MediaRecorder.isTypeSupported("audio/webm")
+        ? "audio/webm"
+        : MediaRecorder.isTypeSupported("audio/mp4")
+          ? "audio/mp4"
+          : "";
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      audioChunksRef.current = [];
+      mediaStreamRef.current = stream;
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = () => {
+        const chunks = audioChunksRef.current;
+        audioChunksRef.current = [];
+        stream.getTracks().forEach((t) => t.stop());
+        mediaStreamRef.current = null;
+        mediaRecorderRef.current = null;
+        setRecording(false);
+        if (chunks.length === 0) return;
+        const mime = recorder.mimeType || mimeType || "audio/webm";
+        const blob = new Blob(chunks, { type: mime });
+        setTranscribing(true);
+        void new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = () => reject(new Error("read failed"));
+          reader.readAsDataURL(blob);
+        })
+          .then(async (dataUrl) => {
+            const base64 = dataUrl.split(",")[1] ?? "";
+            if (!base64) return;
+            const res = await api<{ text?: string }>(
+              `/api/providers/${encodeURIComponent(provider.id)}/audio/transcription`,
+              {
+                method: "POST",
+                body: {
+                  audio: base64,
+                  mime: mime.split(";")[0],
+                  project: session.project,
+                  workspace: session.workspace,
+                },
+              },
+            );
+            const text = (res.text ?? "").trim();
+            if (!text) {
+              toast("인식된 음성이 없습니다", "info");
+              return;
+            }
+            const cur = useUI.getState().drafts[session.key] ?? "";
+            setDraft(session.key, mergeDraft(cur, text));
+            textareaRef.current?.focus();
+          })
+          .catch((err) => {
+            toast("음성 인식 실패", "error", err instanceof ApiError ? err.message : undefined);
+          })
+          .finally(() => {
+            setTranscribing(false);
+          });
+      };
+
+      recorder.start();
+      setRecording(true);
+    } catch {
+      toast("마이크 권한을 확인할 수 없습니다", "error");
     }
   }
 
@@ -919,6 +1051,8 @@ export function Composer({
               >
                 {att.previewUrl ? (
                   <img src={att.previewUrl} alt={att.name} className="h-6 w-6 rounded object-cover" />
+                ) : att.mime.startsWith("audio/") ? (
+                  <Volume2 size={13} className="text-accent" />
                 ) : (
                   <FileText size={13} className="text-dim" />
                 )}
@@ -1039,7 +1173,11 @@ export function Composer({
               ref={fileInputRef}
               type="file"
               multiple
-              accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,.txt,.md,.json"
+              accept={
+                hasMultimodal && isOmp
+                  ? "image/png,image/jpeg,image/gif,image/webp,audio/wav,audio/mpeg,.wav,.mp3,application/pdf,.txt,.md,.json"
+                  : "image/png,image/jpeg,image/gif,image/webp,application/pdf,.txt,.md,.json"
+              }
               className="hidden"
               onChange={(e) => {
                 if (e.target.files) void addFiles(e.target.files);
@@ -1050,12 +1188,28 @@ export function Composer({
               type="button"
               disabled={offline || session.readOnlyReview}
               onClick={() => fileInputRef.current?.click()}
-              title="이미지·파일 첨부"
+              title={hasMultimodal && isOmp ? "이미지·오디오(WAV/MP3)·파일 첨부" : "이미지·파일 첨부"}
               aria-label="파일 첨부"
               className="h-7 w-7 inline-flex items-center justify-center rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer disabled:opacity-40"
             >
               <Paperclip size={14} />
             </button>
+            {hasMultimodal && isOC263 && !session.readOnlyReview && (
+              <button
+                type="button"
+                disabled={offline || transcribing}
+                onClick={() => void toggleVoiceInput()}
+                title={recording ? "녹음 종료 및 음성 인식" : transcribing ? "음성 인식 중…" : "음성 입력 (OpenCode STT)"}
+                aria-label={recording ? "녹음 중지" : "음성 입력"}
+                data-voice-input
+                className={cn(
+                  "h-7 w-7 inline-flex items-center justify-center rounded-md cursor-pointer disabled:opacity-40",
+                  recording ? "bg-danger/20 text-danger" : "text-dim hover:text-text hover:bg-panel2",
+                )}
+              >
+                {recording ? <Square size={12} className="fill-current" /> : <Mic size={14} />}
+              </button>
+            )}
             {crossReferences && (
               <button
                 type="button"
@@ -1139,6 +1293,29 @@ export function Composer({
                     label: v,
                     onSelect: () => void switchOption("model", session.model!, v),
                   })),
+                ]}
+              />
+            )}
+
+            {/* OMP ACP Speed Tier Popover */}
+            {hasMultimodal && isOmp && !session.readOnlyReview && (
+              <ActionMenu
+                align="start"
+                trigger={
+                  <button
+                    type="button"
+                    disabled={running || offline || speedBusy}
+                    data-speed-tier={speedTier}
+                    className="inline-flex items-center gap-1 px-2 h-7 rounded-md bg-panel2/70 hover:bg-panel3 border border-border text-[12px] text-dim hover:text-text cursor-pointer disabled:opacity-50"
+                  >
+                    <Gauge size={11} className="text-accent shrink-0" />
+                    <span>속도: {speedTier === "ultrafast" ? "Ultrafast" : speedTier === "fast" ? "Fast" : "표준"}</span>
+                  </button>
+                }
+                items={[
+                  { label: "표준 (standard)", onSelect: () => void switchSpeed("standard") },
+                  { label: "Fast (/fast)", onSelect: () => void switchSpeed("fast") },
+                  { label: "Ultrafast (/ultrafast)", onSelect: () => void switchSpeed("ultrafast") },
                 ]}
               />
             )}
