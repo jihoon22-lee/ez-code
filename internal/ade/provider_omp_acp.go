@@ -127,7 +127,10 @@ func startOMPACPProviderWithSurfaces(ctx context.Context, c Config, workspace st
 	defer cancel()
 	initRes, err := adapter.callRPC(initCtx, "initialize", obj{
 		"protocolVersion": 1,
-		"clientInfo":      obj{"name": "ez-code", "version": "0.10.0"},
+		"clientInfo":      obj{"name": "ez-code", "version": "0.10.1"},
+		"clientCapabilities": obj{
+			"elicitation": obj{"form": obj{}},
+		},
 	})
 	if err != nil {
 		proc.stop()
@@ -313,10 +316,65 @@ func (a *ompACPAdapter) handleLine(ctx context.Context, line string) {
 		return
 	}
 	// Server notification
-	if msg.Method == "session/update" {
-		var params obj
-		if json.Unmarshal(msg.Params, &params) == nil {
-			a.handleSessionUpdate(params)
+	var params obj
+	if json.Unmarshal(msg.Params, &params) != nil {
+		return
+	}
+	switch msg.Method {
+	case "session/update":
+		a.handleSessionUpdate(params)
+	case "_omp/retry/start":
+		sid := str(params["sessionId"])
+		if sid == "" {
+			return
+		}
+		attempt, _ := params["attempt"].(float64)
+		delayMs, _ := params["delayMs"].(float64)
+		a.hub.emit("session.retry.scheduled", sid, obj{
+			"sessionID": sid,
+			"attempt":   attempt,
+			"at":        float64(time.Now().UnixMilli() + int64(delayMs)),
+			"error":     obj{"message": clippedText(str(params["errorMessage"]), 300)},
+		})
+	case "_omp/retry/end":
+		sid := str(params["sessionId"])
+		if sid == "" {
+			return
+		}
+		if ok, _ := params["success"].(bool); ok {
+			a.hub.emit("session.step.started", sid, obj{"sessionID": sid})
+		} else if finalErr := strings.TrimSpace(str(params["finalError"])); finalErr != "" {
+			a.hub.emit("session.step.failed", sid, obj{"sessionID": sid, "error": obj{"message": clippedText(finalErr, 512)}})
+		}
+	case "_omp/compaction/start":
+		sid := str(params["sessionId"])
+		if sid == "" {
+			return
+		}
+		reason := str(params["reason"])
+		if reason == "" {
+			reason = str(params["action"])
+		}
+		a.hub.emit("session.compaction.started", sid, obj{"sessionID": sid, "reason": reason})
+	case "_omp/compaction/end":
+		sid := str(params["sessionId"])
+		if sid == "" {
+			return
+		}
+		reason := str(params["action"])
+		aborted, _ := params["aborted"].(bool)
+		errMsg := strings.TrimSpace(str(params["errorMessage"]))
+		if aborted || errMsg != "" {
+			if errMsg == "" {
+				errMsg = "컴팩션이 중단되었습니다."
+			}
+			a.hub.emit("session.compaction.failed", sid, obj{
+				"sessionID": sid,
+				"reason":    reason,
+				"error":     obj{"message": clippedText(errMsg, 300)},
+			})
+		} else {
+			a.hub.emit("session.compaction.ended", sid, obj{"sessionID": sid, "reason": reason})
 		}
 	}
 }
@@ -324,14 +382,21 @@ func (a *ompACPAdapter) handleLine(ctx context.Context, line string) {
 func (a *ompACPAdapter) handleServerRequest(ctx context.Context, rawID json.RawMessage, method string, params obj) {
 	var idAny any
 	_ = json.Unmarshal(rawID, &idAny)
-	if method != "session/request_permission" {
+	switch method {
+	case "session/request_permission":
+		a.handlePermissionRequest(ctx, idAny, params)
+	case "elicitation/create":
+		a.handleElicitationRequest(ctx, idAny, params)
+	default:
 		_ = a.writeJSONLine(obj{
 			"jsonrpc": "2.0",
 			"id":      idAny,
 			"error":   obj{"code": -32601, "message": "method not supported: " + method},
 		})
-		return
 	}
+}
+
+func (a *ompACPAdapter) handlePermissionRequest(ctx context.Context, idAny any, params obj) {
 	sid := str(params["sessionId"])
 	toolCall := object(params["toolCall"])
 	title := str(toolCall["title"])
@@ -397,7 +462,7 @@ func (a *ompACPAdapter) handleServerRequest(ctx context.Context, rawID json.RawM
 		Kind:      "permission",
 		Payload:   payload,
 	})
-	a.hub.emit("permission.requested", sid, payload)
+	a.hub.emit("permission.asked", sid, payload)
 	defer a.attn.remove(reqID)
 
 	var ans pendingAttentionAnswer
@@ -433,6 +498,165 @@ func (a *ompACPAdapter) handleServerRequest(ctx context.Context, rawID json.RawM
 		"id":      idAny,
 		"result":  obj{"outcome": outcome},
 	})
+}
+
+func (a *ompACPAdapter) handleElicitationRequest(ctx context.Context, idAny any, params obj) {
+	sid := str(params["sessionId"])
+	title := strings.TrimSpace(str(params["message"]))
+	if title == "" {
+		title = "입력 요청"
+	}
+	schema := object(params["requestedSchema"])
+	props := object(schema["properties"])
+	reqSet := map[string]bool{}
+	for _, r := range rows(schema["required"]) {
+		if k := str(r); k != "" {
+			reqSet[k] = true
+		}
+	}
+	propKeys := make([]string, 0, len(props))
+	for k := range props {
+		propKeys = append(propKeys, k)
+	}
+	slices.Sort(propKeys)
+
+	propTypes := map[string]string{}
+	fields := make([]obj, 0, len(propKeys))
+	for _, key := range propKeys {
+		prop := object(props[key])
+		if prop == nil {
+			continue
+		}
+		pType := str(prop["type"])
+		if pType == "" {
+			pType = "string"
+		}
+		propTypes[key] = pType
+		fTitle := strings.TrimSpace(str(prop["title"]))
+		if fTitle == "" {
+			fTitle = key
+		}
+		field := obj{
+			"key":         key,
+			"type":        pType,
+			"title":       fTitle,
+			"description": str(prop["description"]),
+			"required":    reqSet[key],
+		}
+		if def, ok := prop["default"]; ok && def != nil {
+			field["default"] = def
+		}
+		var opts []obj
+		for _, rawEnum := range rows(prop["enum"]) {
+			if s := str(rawEnum); s != "" {
+				opts = append(opts, obj{"value": s, "label": s})
+			}
+		}
+		if len(opts) == 0 {
+			for _, rawOne := range rows(prop["oneOf"]) {
+				item := object(rawOne)
+				if item == nil {
+					continue
+				}
+				val := str(item["const"])
+				if val == "" {
+					continue
+				}
+				lbl := str(item["title"])
+				if lbl == "" {
+					lbl = val
+				}
+				opts = append(opts, obj{"value": val, "label": lbl})
+			}
+		}
+		if len(opts) > 0 {
+			field["options"] = opts
+		}
+		fields = append(fields, field)
+	}
+	if len(fields) == 0 {
+		fields = []obj{{"key": "value", "type": "string", "title": title, "description": "", "required": false}}
+		propTypes["value"] = "string"
+	}
+
+	a.mu.Lock()
+	dir := ""
+	if sess := a.sessions[sid]; sess != nil {
+		dir = sess.Directory
+	}
+	a.mu.Unlock()
+
+	reqID := "acp-form-" + token()[:12]
+	payload := obj{
+		"id":        reqID,
+		"sessionID": sid,
+		"title":     clippedText(title, 240),
+		"fields":    fields,
+	}
+	replyCh := a.attn.add(&pendingAttentionItem{
+		ID:        reqID,
+		SessionID: sid,
+		Directory: dir,
+		Kind:      "form",
+		Payload:   payload,
+	})
+	a.hub.emit("form.created", sid, payload)
+	defer a.attn.remove(reqID)
+
+	select {
+	case ans := <-replyCh:
+		if ans.Action == "reject" {
+			a.hub.emit("form.cancelled", sid, obj{"id": reqID, "sessionID": sid})
+			_ = a.writeJSONLine(obj{
+				"jsonrpc": "2.0",
+				"id":      idAny,
+				"result":  obj{"action": "decline"},
+			})
+			return
+		}
+		content := obj{}
+		for k, v := range ans.Answers {
+			switch propTypes[k] {
+			case "boolean":
+				switch bv := v.(type) {
+				case bool:
+					content[k] = bv
+				case string:
+					content[k] = strings.EqualFold(strings.TrimSpace(bv), "true") || bv == "1" || strings.EqualFold(strings.TrimSpace(bv), "yes")
+				default:
+					content[k] = false
+				}
+			case "number", "integer":
+				switch nv := v.(type) {
+				case float64:
+					content[k] = nv
+				case string:
+					if parsed, err := strconv.ParseFloat(strings.TrimSpace(nv), 64); err == nil {
+						content[k] = parsed
+					} else {
+						content[k] = nv
+					}
+				default:
+					content[k] = v
+				}
+			default:
+				content[k] = v
+			}
+		}
+		a.hub.emit("form.replied", sid, obj{"id": reqID, "sessionID": sid})
+		_ = a.writeJSONLine(obj{
+			"jsonrpc": "2.0",
+			"id":      idAny,
+			"result":  obj{"action": "accept", "content": content},
+		})
+	case <-ctx.Done():
+		a.hub.emit("form.cancelled", sid, obj{"id": reqID, "sessionID": sid})
+		_ = a.writeJSONLine(obj{
+			"jsonrpc": "2.0",
+			"id":      idAny,
+			"result":  obj{"action": "cancel"},
+		})
+	}
 }
 
 func (a *ompACPAdapter) handleSessionUpdate(params obj) {

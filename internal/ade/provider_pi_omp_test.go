@@ -244,7 +244,7 @@ for raw in sys.stdin:
 				reasonBuf.WriteString(str(data["delta"]))
 			}
 			evMu.Unlock()
-			if typ == "permission.requested" {
+			if typ == "permission.asked" {
 				select {
 				case permCh <- str(data["id"]):
 				default:
@@ -424,7 +424,7 @@ for raw in sys.stdin:
 				reasonBuf.WriteString(str(data["delta"]))
 			}
 			evMu.Unlock()
-			if typ == "form.requested" {
+			if typ == "form.created" {
 				select {
 				case formCh <- str(data["id"]):
 				default:
@@ -511,7 +511,7 @@ func TestRealOMPACPAndPiRPCWithLocalMockLLM(t *testing.T) {
 	defer srv.Close()
 
 	if ompErr == nil {
-		t.Run("real-omp-19.1.1-acp", func(t *testing.T) {
+		t.Run("real-omp-acp", func(t *testing.T) {
 			dir := t.TempDir()
 			profile := filepath.Join(dir, "omp-profile")
 			agentDir := filepath.Join(profile, "agent")
@@ -590,7 +590,7 @@ func TestRealOMPACPAndPiRPCWithLocalMockLLM(t *testing.T) {
 	}
 
 	if piErr == nil {
-		t.Run("real-pi-1.6.0-rpc", func(t *testing.T) {
+		t.Run("real-pi-rpc", func(t *testing.T) {
 			dir := t.TempDir()
 			profile := filepath.Join(dir, "pi-profile")
 			agentDir := filepath.Join(profile, "agent")
@@ -679,5 +679,252 @@ func TestRealOMPACPAndPiRPCWithLocalMockLLM(t *testing.T) {
 				t.Fatalf("unexpected real pi streamed text: %q", textBuf.String())
 			}
 		})
+	}
+}
+
+func TestOMPACPElicitationAndLifecycleNotifications(t *testing.T) {
+	dir := t.TempDir()
+	profile := filepath.Join(dir, "profile")
+	work := filepath.Join(dir, "work")
+	if err := os.MkdirAll(filepath.Join(profile, "agent"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(work, 0700); err != nil {
+		t.Fatal(err)
+	}
+	mockScript := filepath.Join(dir, "mock-omp-elicit.py")
+	scriptBody := `#!/usr/bin/env python3
+import json, sys, os
+
+if "--version" in sys.argv:
+    print("omp/19.8.0")
+    sys.exit(0)
+if "models" in sys.argv:
+    print(json.dumps([{"provider": "mock", "id": "m1", "name": "Mock 1"}]))
+    sys.exit(0)
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+init_caps = {}
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    mid = msg.get("id")
+    method = msg.get("method", "")
+    params = msg.get("params") or {}
+    if method == "initialize":
+        init_caps = params.get("clientCapabilities") or {}
+        send({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1, "agentInfo": {"name": "omp", "version": "19.8.0"}}})
+    elif method == "session/new":
+        send({"jsonrpc": "2.0", "id": mid, "result": {
+            "sessionId": "acp-elicit-1",
+            "configOptions": [
+                {"id": "model", "currentValue": "mock/m1", "options": [{"value": "mock/m1", "name": "Mock 1"}]},
+                {"id": "mode", "currentValue": "default", "options": [{"value": "default", "name": "Default"}, {"value": "plan", "name": "Plan"}]},
+            ],
+        }})
+    elif method == "session/prompt":
+        sid = params["sessionId"]
+        # Verify client declared elicitation.form capability
+        assert isinstance((init_caps.get("elicitation") or {}).get("form"), dict), f"missing elicitation.form: {init_caps}"
+        # Emit _omp retry & compaction lifecycle notifications
+        send({"jsonrpc": "2.0", "method": "_omp/retry/start", "params": {"sessionId": sid, "attempt": 2, "maxAttempts": 3, "delayMs": 1500, "errorMessage": "503 rate limited"}})
+        send({"jsonrpc": "2.0", "method": "_omp/retry/end", "params": {"sessionId": sid, "attempt": 2, "success": True}})
+        send({"jsonrpc": "2.0", "method": "_omp/compaction/start", "params": {"sessionId": sid, "reason": "threshold", "action": "compact"}})
+        send({"jsonrpc": "2.0", "method": "_omp/compaction/end", "params": {"sessionId": sid, "action": "compact", "tokensBefore": 42000}})
+        # Ask client for a form elicitation (Plan approval)
+        send({
+            "jsonrpc": "2.0",
+            "id": 99,
+            "method": "elicitation/create",
+            "params": {
+                "mode": "form",
+                "sessionId": sid,
+                "message": "Approve the execution plan?",
+                "requestedSchema": {
+                    "type": "object",
+                    "required": ["decision"],
+                    "properties": {
+                        "decision": {"type": "string", "title": "Decision", "enum": ["Approve", "Reject"]},
+                        "confirm": {"type": "boolean", "title": "Proceed"},
+                        "limit": {"type": "integer", "title": "Limit"}
+                    }
+                }
+            }
+        })
+        # Read client response to id=99
+        resp_line = sys.stdin.readline()
+        resp = json.loads(resp_line)
+        res = resp.get("result") or {}
+        assert res.get("action") == "accept", res
+        content = res.get("content") or {}
+        assert content.get("decision") == "Approve" and content.get("confirm") is True and content.get("limit") == 5, content
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Plan approved!"}}}})
+        send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+    elif method == "session/close":
+        send({"jsonrpc": "2.0", "id": mid, "result": {}})
+    else:
+        send({"jsonrpc": "2.0", "id": mid, "result": {}})
+`
+	if err := os.WriteFile(mockScript, []byte(scriptBody), 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	p, err := startOMPACPProvider(ctx, Config{
+		ID: "omp-elicit", Name: "OMP Elicit", Protocol: protocolOMPACP,
+		Executable: mockScript, Profile: profile, Management: "managed",
+	}, work, nil)
+	if err != nil {
+		t.Fatalf("start omp elicit: %v", err)
+	}
+	defer func() { cancel(); <-p.exited }()
+	choices, err := p.discoverChoices(ctx)
+	if err != nil {
+		t.Fatalf("discoverChoices: %v", err)
+	}
+	p.catalog.Store(choices)
+
+	var mu sync.Mutex
+	seenEvents := map[string]int{}
+	formCh := make(chan obj, 1)
+	doneCh := make(chan struct{}, 1)
+	connected := make(chan struct{})
+	subCtx, subCancel := context.WithCancel(ctx)
+	defer subCancel()
+	go func() {
+		_ = p.subscribe(subCtx, func() { close(connected) }, func(e obj) {
+			typ := str(e["type"])
+			mu.Lock()
+			seenEvents[typ]++
+			mu.Unlock()
+			switch typ {
+			case "form.created":
+				select {
+				case formCh <- object(e["data"]):
+				default:
+				}
+			case "session.execution.succeeded":
+				select {
+				case doneCh <- struct{}{}:
+				default:
+				}
+			}
+		}, nil)
+	}()
+	<-connected
+
+	scoped := p.inWorkspace("p1", Workspace{ID: "w1", Directory: work})
+	created, err := scoped.create(ctx, "Plan session", "default", "mock/m1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid := str(created["id"])
+	if err := scoped.prompt(ctx, sid, "Make a plan", "default", "mock/m1"); err != nil {
+		t.Fatal(err)
+	}
+
+	var formData obj
+	select {
+	case formData = <-formCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for form.created from elicitation/create")
+	}
+	formID := str(formData["id"])
+	reqs, err := scoped.attentionRequests(ctx)
+	if err != nil || len(reqs) != 1 || reqs[0].ID != formID || reqs[0].Kind != "form" {
+		t.Fatalf("unexpected elicitation attentionRequests: reqs=%+v err=%v", reqs, err)
+	}
+	if err := scoped.replyAttention(ctx, reqs[0], AttentionReply{
+		Action: "answer",
+		Answers: obj{
+			"decision": "Approve",
+			"confirm":  true,
+			"limit":    float64(5),
+		},
+	}); err != nil {
+		t.Fatalf("reply form elicitation: %v", err)
+	}
+
+	select {
+	case <-doneCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for prompt completion after elicitation")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	for _, want := range []string{"session.retry.scheduled", "session.compaction.started", "session.compaction.ended", "form.created", "form.replied"} {
+		if seenEvents[want] == 0 {
+			t.Errorf("expected SSE event %s, got %+v", want, seenEvents)
+		}
+	}
+}
+
+func TestPiBlockedKindPermissionAndUsageEntryJSONL(t *testing.T) {
+	// 1. JSONL UsageEntry (pi.appendUsage) + compaction.usage + fullOutputError
+	dir := t.TempDir()
+	jsonlPath := filepath.Join(dir, "2026-12-18_ses-usage.jsonl")
+	lines := []string{
+		`{"type":"session","version":3,"id":"ses-usage","timestamp":"2026-12-18T01:00:00.000Z","cwd":"/tmp/work"}`,
+		`{"type":"message","id":"u1","parentId":null,"timestamp":"2026-12-18T01:00:01.000Z","message":{"role":"user","content":"Check","timestamp":1766019601000}}`,
+		`{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-12-18T01:00:02.000Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"c1","name":"bash","arguments":{"command":"echo hi"}}],"provider":"pics","model":"PICS LLM","usage":{"input":100,"output":20,"totalTokens":120,"cost":{"total":0.001}},"stopReason":"toolUse","timestamp":1766019602000}}`,
+		`{"type":"message","id":"tr1","parentId":"a1","timestamp":"2026-12-18T01:00:03.000Z","message":{"role":"toolResult","toolCallId":"c1","toolName":"bash","content":[{"type":"text","text":"hi"}],"details":{"fullOutputError":"ENOSPC: /tmp full"},"isError":false,"timestamp":1766019603000}}`,
+		`{"type":"usage","id":"usg1","parentId":"tr1","timestamp":"2026-12-18T01:00:04.000Z","kind":"cache_warm","provider":"pics","model":"PICS LLM","usage":{"input":0,"output":0,"cacheRead":5000,"totalTokens":5000,"cost":{"total":0.015}}}`,
+		`{"type":"compaction","id":"cmp1","parentId":"usg1","timestamp":"2026-12-18T01:00:05.000Z","summary":"Compacted","firstKeptEntryId":"u1","provider":"pics","model":"PICS LLM","usage":{"input":300,"output":50,"totalTokens":350,"cost":{"total":0.002}}}`,
+	}
+	if err := os.WriteFile(jsonlPath, []byte(strings.Join(lines, "\n")+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := parseJSONLFile(jsonlPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs := jsonlToV2Messages(parsed.ActiveBranch)
+	records := nativeUsageRecords(msgs)
+	if len(records) != 3 {
+		t.Fatalf("expected 3 usage records (assistant + usage + compaction), got %d: %+v", len(records), records)
+	}
+	var totalTokens int64
+	for _, r := range records {
+		totalTokens += r.Total
+	}
+	if totalTokens != 5470 {
+		t.Fatalf("expected 5470 total tokens across assistant+usage+compaction, got %d", totalTokens)
+	}
+	// Verify type=usage is hidden from conversation_parts while fullOutputError is preserved in tool output.
+	visible := 0
+	foundFullErr := false
+	testProv := &Provider{Config: Config{Protocol: protocolPiRPC}}
+	for _, raw := range msgs {
+		if hm, ok := testProv.conversationMessage(raw, true); ok {
+			visible++
+			for _, part := range hm.Parts {
+				if strings.Contains(part.Output, "ENOSPC: /tmp full") {
+					foundFullErr = true
+				}
+			}
+		} else if str(raw["type"]) != "usage" {
+			t.Errorf("unexpected hidden message type: %s", str(raw["type"]))
+		}
+	}
+	if visible != 3 {
+		t.Fatalf("expected 3 visible timeline items (user, assistant, compaction), got %d", visible)
+	}
+	if !foundFullErr {
+		t.Fatalf("expected fullOutputError notice in tool output")
+	}
+
+	// 2. blockedKind == "permission" on select helper
+	if got := pickPermissionSelectOption([]string{"Block", "Allow once"}, true); got != "Allow once" {
+		t.Fatalf("expected Allow once, got %q", got)
+	}
+	if got := pickPermissionSelectOption([]string{"Allow", "Deny"}, false); got != "Deny" {
+		t.Fatalf("expected Deny, got %q", got)
 	}
 }

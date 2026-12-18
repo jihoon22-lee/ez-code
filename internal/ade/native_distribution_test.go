@@ -46,7 +46,7 @@ func TestV2UnknownEventDoesNotInterruptOutput(t *testing.T) {
 	// firstToken: whether the pinned binary sends session.step.first-token, as
 	// its capture in testdata/native-features-v<version>.json shows. A new pin
 	// fails here until its stream has been looked at.
-	firstToken := map[string]bool{"2.2.5": false, "2.4.3": true, "2.5.1": true}
+	firstToken := map[string]bool{"2.2.5": false, "2.4.3": true, "2.5.1": true, "2.6.3": true}
 	for _, version := range pinnedVersions() {
 		t.Run(version, func(t *testing.T) {
 			sends, known := firstToken[version]

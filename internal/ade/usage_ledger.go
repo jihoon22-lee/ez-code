@@ -171,7 +171,11 @@ func (l *usageLedger) takeDirty() map[string]bool {
 }
 
 func nativeUsageRecord(item obj) (usageRecord, bool) {
-	if str(item["type"]) != "assistant" && str(item["role"]) != "assistant" {
+	itemType := str(item["type"])
+	role := str(item["role"])
+	isAssistant := itemType == "assistant" || role == "assistant"
+	isExtraUsage := itemType == "usage" || itemType == "compaction" || itemType == "branch_summary"
+	if !isAssistant && !isExtraUsage {
 		return usageRecord{}, false
 	}
 	id := str(item["id"])
@@ -184,6 +188,9 @@ func nativeUsageRecord(item obj) (usageRecord, bool) {
 	// A message without tokens or cost is kept as a zero row, so a later read
 	// with usage updates it in place; queries skip zero rows (usageTurnSQL).
 	usage, _ := readMessageUsage(item)
+	if isExtraUsage && usage.Total == 0 && usage.Cost == 0 {
+		return usageRecord{}, false
+	}
 	model := nativeModel(item)
 	if model == "" && str(item["providerID"]) != "" && str(item["modelID"]) != "" {
 		model = str(item["providerID"]) + "/" + str(item["modelID"])

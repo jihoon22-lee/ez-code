@@ -17,11 +17,11 @@ export EZ_CODE_TEST_MODEL_CONTROL=1
 release_token=${EZ_RELEASE_API_TOKEN:-}
 unset EZ_RELEASE_API_TOKEN
 tests=("$@")
-if [[ $# -eq 0 ]]; then tests=(v2 v2-251 recovery choices shell experience history usage workspace extensions attention surfaces read-only scope dual-v2 faults push native schedule a2a journey trust contract); fi
+if [[ $# -eq 0 ]]; then tests=(v2 v2-251 v2-263 recovery choices shell experience history usage workspace extensions attention surfaces read-only scope dual-v2 faults push native schedule a2a journey trust contract); fi
 for test in "${tests[@]}"; do
   case "$test" in
-    v2|v2-251|recovery|choices|shell|experience|workspace|extensions|read-only|scope|attention|history|usage|surfaces|dual-v2|dual-attention|dual-surfaces|faults|push|native|schedule|a2a|journey|trust|contract) ;;
-    *) echo "Usage: $0 [v2|v2-251|recovery|choices|shell|experience|workspace|extensions|read-only|scope|attention|history|usage|surfaces|dual-v2|dual-attention|dual-surfaces|faults|push|native|schedule|a2a|journey|trust|contract ...]" >&2; exit 2 ;;
+    v2|v2-251|v2-263|recovery|choices|shell|experience|workspace|extensions|read-only|scope|attention|history|usage|surfaces|dual-v2|dual-attention|dual-surfaces|faults|push|native|schedule|a2a|journey|trust|contract) ;;
+    *) echo "Usage: $0 [v2|v2-251|v2-263|recovery|choices|shell|experience|workspace|extensions|read-only|scope|attention|history|usage|surfaces|dual-v2|dual-attention|dual-surfaces|faults|push|native|schedule|a2a|journey|trust|contract ...]" >&2; exit 2 ;;
   esac
 done
 # What a developer may leave out on a machine of their own (WebKit) or run
@@ -32,11 +32,11 @@ if [[ -n ${CI:-} ]]; then
     exit 2
   fi
 fi
-# Every suite but v2 and v2-251 runs on the triple-v2 preset, which has to
+# Every suite but v2, v2-251 and v2-263 runs on the quad-v2 preset, which has to
 # name every pinned version (internal/ade/native_releases.json).
 python3 -c 'import sys; sys.path.insert(0, "scripts"); import provider_registry as r
-named, pinned = sorted(r.selected_versions("triple-v2").values()), sorted(r.RELEASES)
-sys.exit(None if named == pinned else f"triple-v2 names {named}; the pinned versions are {pinned}")'
+named, pinned = sorted(r.selected_versions("quad-v2").values()), sorted(r.RELEASES)
+sys.exit(None if named == pinned else f"quad-v2 names {named}; the pinned versions are {pinned}")'
 
 suite=$(mktemp -d)
 clean_suite() {
@@ -100,7 +100,8 @@ run_stack() (
   case "$test" in
     v2) selection=v2; versions=(v2.4.3) ;;
     v2-251) selection=v2-251; versions=(v2.5.1) ;;
-    *) selection=triple-v2; versions=(v2.2.5 v2.4.3 v2.5.1) ;;
+    v2-263) selection=v2-263; versions=(v2.6.3) ;;
+    *) selection=quad-v2; versions=(v2.2.5 v2.4.3 v2.5.1 v2.6.3) ;;
   esac
   mkdir "$EZ_CODE_INSTANCE_ROOT/runtimes"
   ln -s "$suite/build" "$EZ_CODE_INSTANCE_ROOT/build"
@@ -127,7 +128,7 @@ run_stack() (
       fi
     fi
   done
-  if [[ $test == v1 || $test == v2 || $test == v2-251 ]]; then
+  if [[ $test == v1 || $test == v2 || $test == v2-251 || $test == v2-263 ]]; then
     cp "$EZ_CODE_INSTANCE_ROOT/providers.json" "$EZ_CODE_INSTANCE_ROOT/providers.first.json"
     ./scripts/setup-dev-providers.py
     cmp "$EZ_CODE_INSTANCE_ROOT/providers.first.json" "$EZ_CODE_INSTANCE_ROOT/providers.json"
@@ -139,7 +140,7 @@ run_stack() (
     EZ_CODE_INSTANCE_ROOT=$(mktemp -d "$suite/journey-root.XXXXXX")
     ln -s "$suite/build" "$EZ_CODE_INSTANCE_ROOT/build"
     # As an operator's instance runs: without the test model control.
-    env -u EZ_CODE_TEST_MODEL_CONTROL python3 scripts/journey-test.py "$suite/runtimes/opencode-v2.2.5/opencode" "$suite/runtimes/opencode-v2.4.3/opencode" "$suite/runtimes/opencode-v2.5.1/opencode"
+    env -u EZ_CODE_TEST_MODEL_CONTROL python3 scripts/journey-test.py "$suite/runtimes/opencode-v2.2.5/opencode" "$suite/runtimes/opencode-v2.4.3/opencode" "$suite/runtimes/opencode-v2.5.1/opencode" "$suite/runtimes/opencode-v2.6.3/opencode"
     exit
   fi
   if [[ $test == trust ]]; then
@@ -154,8 +155,8 @@ run_stack() (
     for version in "${versions[@]}"; do
       ln -s "$suite/runtimes/opencode-$version" "$EZ_CODE_INSTANCE_ROOT/runtimes/opencode-$version"
     done
-    env -u EZ_CODE_TEST_MODEL_CONTROL ./scripts/setup-dev-providers.py --providers triple-v2
-    env -u EZ_CODE_TEST_MODEL_CONTROL python3 scripts/config-trust-test.py "$suite/runtimes/opencode-v2.2.5/opencode" "$suite/runtimes/opencode-v2.4.3/opencode" "$suite/runtimes/opencode-v2.5.1/opencode"
+    env -u EZ_CODE_TEST_MODEL_CONTROL ./scripts/setup-dev-providers.py --providers quad-v2
+    env -u EZ_CODE_TEST_MODEL_CONTROL python3 scripts/config-trust-test.py "$suite/runtimes/opencode-v2.2.5/opencode" "$suite/runtimes/opencode-v2.4.3/opencode" "$suite/runtimes/opencode-v2.5.1/opencode" "$suite/runtimes/opencode-v2.6.3/opencode"
     exit
   fi
   if [[ $test == contract ]]; then
@@ -163,7 +164,7 @@ run_stack() (
     # registered --external by the harness, and no test model control.
     EZ_CODE_INSTANCE_ROOT=$(mktemp -d "$suite/contract-root.XXXXXX")
     ln -s "$suite/build" "$EZ_CODE_INSTANCE_ROOT/build"
-    env -u EZ_CODE_TEST_MODEL_CONTROL python3 scripts/native-contract-test.py "$suite/runtimes/opencode-v2.2.5/opencode" "$suite/runtimes/opencode-v2.4.3/opencode" "$suite/runtimes/opencode-v2.5.1/opencode"
+    env -u EZ_CODE_TEST_MODEL_CONTROL python3 scripts/native-contract-test.py "$suite/runtimes/opencode-v2.2.5/opencode" "$suite/runtimes/opencode-v2.4.3/opencode" "$suite/runtimes/opencode-v2.5.1/opencode" "$suite/runtimes/opencode-v2.6.3/opencode"
     exit
   fi
   if [[ $test == read-only ]]; then
@@ -174,7 +175,7 @@ run_stack() (
     ./scripts/dev stop-all
     EZ_CODE_INSTANCE_ROOT=$(mktemp -d "$suite/read-only-external.XXXXXX")
     ln -s "$suite/build" "$EZ_CODE_INSTANCE_ROOT/build"
-    python3 scripts/read-only-review-test.py "$suite/runtimes/opencode-v2.2.5/opencode" "$suite/runtimes/opencode-v2.4.3/opencode" "$suite/runtimes/opencode-v2.5.1/opencode"
+    python3 scripts/read-only-review-test.py "$suite/runtimes/opencode-v2.2.5/opencode" "$suite/runtimes/opencode-v2.4.3/opencode" "$suite/runtimes/opencode-v2.5.1/opencode" "$suite/runtimes/opencode-v2.6.3/opencode"
     native_events read-only-external
     exit
   fi
@@ -188,7 +189,7 @@ run_stack() (
     ./scripts/dev stop-all
     EZ_CODE_INSTANCE_ROOT=$(mktemp -d "$suite/scope-external.XXXXXX")
     ln -s "$suite/build" "$EZ_CODE_INSTANCE_ROOT/build"
-    python3 scripts/project-scope-test.py "$suite/runtimes/opencode-v2.2.5/opencode" "$suite/runtimes/opencode-v2.4.3/opencode" "$suite/runtimes/opencode-v2.5.1/opencode"
+    python3 scripts/project-scope-test.py "$suite/runtimes/opencode-v2.2.5/opencode" "$suite/runtimes/opencode-v2.4.3/opencode" "$suite/runtimes/opencode-v2.5.1/opencode" "$suite/runtimes/opencode-v2.6.3/opencode"
     native_events scope-external
     exit
   fi
@@ -294,7 +295,7 @@ run_stack() (
       python3 scripts/usage-collector-test.py
       native_events usage-collector
       ;;
-    v1|v2|v2-251)
+    v1|v2|v2-251|v2-263)
       python3 scripts/provider-lifecycle-test.py "$test"
       native_events "$test"
       ;;

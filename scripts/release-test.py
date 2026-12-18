@@ -716,11 +716,11 @@ def main():
     parser.add_argument("failed", type=Path)
     parser.add_argument("--previous-control", type=Path)
     parser.add_argument("--runtimes", required=True, type=Path)
-    parser.add_argument("--providers", choices=("v2", "v2-225", "dual-v2", "triple-v2"), default="dual-v2")
+    parser.add_argument("--providers", choices=("v2", "v2-225", "dual-v2", "triple-v2", "quad-v2"), default="dual-v2")
     args = parser.parse_args()
     assert ISOLATED and os.environ.get("EZ_CODE_TEST_MODEL_CONTROL") == "1"
     assert not ROOT.exists() or not list(ROOT.iterdir()), "Supply a fresh isolated root"
-    if args.providers not in ("dual-v2", "triple-v2"):
+    if args.providers not in ("dual-v2", "triple-v2", "quad-v2"):
         check_single_provider(args)
         return
     baseline, candidate, incompatible, failed = (
@@ -760,8 +760,12 @@ def main():
         workspace = project["workspaces"][0]["id"]
         v1_path = new_session("2.2", project, "Active V2.2 Native run")
         v2_path = new_session("2.4", project, "Active V2.4 Native background job")
-        # With the three-version preset, 2.5.1 holds a run as well.
-        held = [v1_path] + ([new_session("2.5", project, "Active V2.5 Native run")] if args.providers == "triple-v2" else [])
+        # With the three- or four-version preset, 2.5.1 (and 2.6.3) hold runs as well.
+        held = [v1_path]
+        if args.providers in ("triple-v2", "quad-v2"):
+            held.append(new_session("2.5", project, "Active V2.5 Native run"))
+        if args.providers == "quad-v2":
+            held.append(new_session("2.6", project, "Active V2.6 Native run"))
 
         form_project = api(
             "/api/projects/new", accepted({"directory": str(ROOT / "test-workspaces/form")})

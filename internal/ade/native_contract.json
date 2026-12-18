@@ -45,9 +45,9 @@
     {"method": "GET", "path": "/api/shell"},
     {"method": "GET", "path": "/api/shell/{}"},
     {"method": "GET", "path": "/api/shell/{}/output"},
-    {"method": "GET", "path": "/api/experimental/session/{}/context/usage", "pins": ["2.5.1"], "note": "probed at run time; older versions do not serve it"},
-    {"method": "GET", "path": "/api/experimental/job", "pins": ["2.4.3", "2.5.1"], "note": "probed at run time; 2.2.5 has no Job API"},
-    {"method": "POST", "path": "/api/experimental/job/{}/cancel", "pins": ["2.4.3", "2.5.1"], "note": "probed at run time; 2.2.5 has no Job API"}
+    {"method": "GET", "path": "/api/experimental/session/{}/context/usage", "pins": ["2.5.1", "2.6.3"], "note": "probed at run time; older versions do not serve it"},
+    {"method": "GET", "path": "/api/experimental/job", "pins": ["2.4.3", "2.5.1", "2.6.3"], "note": "probed at run time; 2.2.5 has no Job API"},
+    {"method": "POST", "path": "/api/experimental/job/{}/cancel", "pins": ["2.4.3", "2.5.1", "2.6.3"], "note": "probed at run time; 2.2.5 has no Job API"}
   ],
   "events": [
     {"type": "model.updated"},
@@ -91,8 +91,8 @@
     {"type": "session.compaction.started"},
     {"type": "session.compaction.ended"},
     {"type": "session.compaction.failed"},
-    {"type": "experimental.job.updated", "pins": ["2.4.3", "2.5.1"]},
-    {"type": "session.step.first-token", "pins": ["2.4.3", "2.5.1"]}
+    {"type": "experimental.job.updated", "pins": ["2.4.3", "2.5.1", "2.6.3"]},
+    {"type": "session.step.first-token", "pins": ["2.4.3", "2.5.1", "2.6.3"]}
   ],
   "declared": [
     "artifact.updated", "command.updated", "config.updated", "env_secret.updated",
@@ -100,7 +100,7 @@
     "installation.update-available", "installation.updated", "integration.updated", "location.shutdown",
     "models-dev.refreshed", "persistent-pty.added", "persistent-pty.removed", "persistent-pty.updated",
     "plugin.updated", "project.updated", "pty.created", "pty.deleted", "pty.exited", "pty.updated",
-    "reference.updated", "session.archived", "session.compaction.delta", "session.forked",
+    "reference.updated", "session.archived", "session.asset.added", "session.asset.removed", "session.asset.updated", "session.compaction.delta", "session.forked",
     "session.idle", "session.inbox.cancelled", "session.inbox.delivered",
     "session.inbox.delivery.changed", "session.inbox.enqueued", "session.instructions.updated",
     "session.metadata.updated", "session.moved", "session.reasoning.ended",

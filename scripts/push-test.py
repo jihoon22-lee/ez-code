@@ -760,7 +760,7 @@ def check_filters(ctx):
 # is restarted with the Daemon. None does: each keeps them in memory only, so
 # there is no request a restart could push twice. A version that keeps them
 # fails here, and then the check below has requests to look at.
-KEPT_OVER_A_RESTART = {"2.2.5": False, "2.4.3": False, "2.5.1": False}
+KEPT_OVER_A_RESTART = {"2.2.5": False, "2.4.3": False, "2.5.1": False, "2.6.3": False}
 
 
 def check_restart(ctx):
