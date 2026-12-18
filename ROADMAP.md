@@ -105,3 +105,13 @@ v0.10.0을 게시한 뒤 3개 기능 Phase PR과 릴리스 PR로 구현·검증�
 
 - **결정: OpenCode 음성 입출력·자동화 UI와 OMP 오디오·속도 티어 UI는 `provider-multimodal-v101` 기능 플래그와 해당 프로바이더/버전이 일치할 때만 노출한다.** 지원하지 않는 구버전 OpenCode(2.2.5/2.4.3/2.5.1)나 Pi 세션에서는 노출되지 않아 오동작을 방지한다.
 - **한계:** OpenCode 네이티브 STT/TTS는 업스트림 `experimental/generate/{transcription,speech}`가 사용 가능한 음성 모델 설정을 필요로 하며, 모델 미구성 시 업스트림 4xx 사유를 그대로 토스트로 안내한다. OMP 속도 티어는 현재 세션 모델이 빠른 티어를 지원할 때만 효과가 적용된다.
+
+### Phase 4 · `v0.10.1` 릴리스 준비 및 게시
+
+#### 변경
+
+- `web/package.json` 버전을 `0.10.1`로 올리고 [`release-notes/v0.10.1.md`](release-notes/v0.10.1.md)에 Phase 1~3(PR #131~#133) 변경 사항, 계약·롤백 안내, 검증과 한계를 정리했다.
+
+#### 검증
+
+- `pnpm -C web lint`(경고 0), `pnpm -C web build`, Vitest 135개 파일 1,454개 테스트 통과 후 릴리스 PR CI 및 `main` push CI 전 항목 통과를 확인하고 annotated 태그 `v0.10.1`로 릴리스 아카이브·SHA256SUMS·SLSA provenance를 게시한다.
