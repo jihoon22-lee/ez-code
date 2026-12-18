@@ -3,6 +3,7 @@ import {
   BarChart3,
   FileCode2,
   GitBranch,
+  Image as ImageIcon,
   LayoutPanelTop,
   Puzzle,
   Terminal,
@@ -19,6 +20,7 @@ import { Select } from "../ui/primitives";
 import { ErrorBoundary } from "./ErrorBoundary";
 
 const ExtensionsPanel = lazy(() => import("./tools/ExtensionsPanel").then((m) => ({ default: m.ExtensionsPanel })));
+const MediaAssetsPanel = lazy(() => import("./tools/MediaAssetsPanel").then((m) => ({ default: m.MediaAssetsPanel })));
 const FilesPanel = lazy(() => import("./tools/FilesPanel").then((m) => ({ default: m.FilesPanel })));
 const GitHubPanel = lazy(() => import("./tools/GitHubPanel").then((m) => ({ default: m.GitHubPanel })));
 const GitPanel = lazy(() => import("./tools/GitPanel").then((m) => ({ default: m.GitPanel })));
@@ -40,10 +42,25 @@ function Guard({ label, resetKey, children }: { label: string; resetKey: string;
 
 export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: () => void }) {
   const projects = useAppStore((s) => s.projects);
+  const providers = useAppStore((s) => s.providers);
+  const features = useAppStore((s) => s.features);
   const scopedSurfaces = useAppStore((s) => hasScopedSurfaces(s.features));
 
   // The project and workspace follow the focused pane (see lib/tools-workspace.ts).
   const { project, workspace, focusedSession } = useToolsWorkspace();
+  const focusedProvider = useMemo(
+    () => (focusedSession ? providers.find((p) => p.id === focusedSession.provider) : undefined),
+    [focusedSession, providers],
+  );
+  const supportsMediaAssets = useMemo(() => {
+    if (!features.includes("provider-ux-v101") || !focusedSession || !focusedProvider) return false;
+    if (focusedProvider.protocol && focusedProvider.protocol !== "v2") return false;
+    const rawVer = focusedProvider.distribution?.applied || focusedProvider.version || "";
+    const parts = rawVer.split(".").map((x) => Number.parseInt(x, 10));
+    if (parts.length < 3 || parts.some((n) => Number.isNaN(n))) return false;
+    const [maj, min, pat] = parts;
+    return maj > 2 || (maj === 2 && (min > 6 || (min === 6 && pat >= 3)));
+  }, [features, focusedSession, focusedProvider]);
   const pickToolsWorkspace = useUI((s) => s.pickToolsWorkspace);
   const rightTab = useUI((s) => s.rightTab);
   const setRightTab = useUI((s) => s.setRightTab);
@@ -70,6 +87,7 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
     ...(!terminalDockedBottom || mobile ? [{ id: "terminal" as const, label: "터미널", icon: <Terminal size={13} /> }] : []),
     // What agents put in this Project's and Workspace's panels (a Daemon with scoped-surfaces-v1).
     ...(scopedSurfaces ? [{ id: "surfaces" as const, label: "Surface", icon: <LayoutPanelTop size={13} /> }] : []),
+    ...(supportsMediaAssets ? [{ id: "media" as const, label: "미디어", icon: <ImageIcon size={13} /> }] : []),
   ];
 
   const activeTab: RightTab = tabs.some((t) => t.id === rightTab) ? rightTab : "files";
@@ -244,6 +262,13 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
               <div className={activeTab === "surfaces" ? "h-full" : "hidden"}>
                 <Guard label="Surface" resetKey={workspace.id}>
                   <SurfacesPanel projectId={project.id} workspaceId={workspace.id} workspaceName={workspaceLabel(workspace, project.name)} />
+                </Guard>
+              </div>
+            )}
+            {visitedTabs.media && supportsMediaAssets && (
+              <div className={activeTab === "media" ? "h-full" : "hidden"}>
+                <Guard label="미디어" resetKey={focusedSession?.key ?? workspace.id}>
+                  <MediaAssetsPanel sessionKey={focusedSession?.key} />
                 </Guard>
               </div>
             )}

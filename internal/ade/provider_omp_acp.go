@@ -18,6 +18,11 @@ import (
 	"time"
 )
 
+type ompToolMeta struct {
+	Intent    string
+	Locations []obj
+}
+
 type ompSessionState struct {
 	ID            string
 	ACPID         string
@@ -38,6 +43,7 @@ type ompSessionState struct {
 	ActiveMsgID   string
 	ActiveStepSet bool
 	FilePath      string
+	ToolMeta      map[string]ompToolMeta
 }
 
 type ompACPAdapter struct {
@@ -719,40 +725,58 @@ func (a *ompACPAdapter) handleSessionUpdate(params obj) {
 		if name == "" {
 			name = "tool"
 		}
-		a.hub.emit("session.tool.called", sid, obj{
+		meta := a.recordACPToolMeta(sid, callID, update)
+		payload := obj{
 			"sessionID":          sid,
 			"assistantMessageID": msgID,
 			"id":                 callID,
 			"name":               name,
 			"arguments":          update["rawInput"],
-		})
+		}
+		if len(meta) > 0 {
+			payload["metadata"] = meta
+		}
+		a.hub.emit("session.tool.called", sid, payload)
 	case "tool_call_update":
 		callID := str(update["toolCallId"])
 		status := str(update["status"])
 		name := str(update["title"])
+		meta := a.recordACPToolMeta(sid, callID, update)
 		if status == "completed" {
-			a.hub.emit("session.tool.success", sid, obj{
+			payload := obj{
 				"sessionID":          sid,
 				"assistantMessageID": msgID,
 				"id":                 callID,
 				"name":               name,
 				"output":             extractACPContentText(update["content"]),
-			})
+			}
+			if len(meta) > 0 {
+				payload["metadata"] = meta
+			}
+			a.hub.emit("session.tool.success", sid, payload)
 		} else if status == "failed" {
-			a.hub.emit("session.tool.failed", sid, obj{
+			payload := obj{
 				"sessionID":          sid,
 				"assistantMessageID": msgID,
 				"id":                 callID,
 				"name":               name,
 				"error":              extractACPContentText(update["content"]),
-			})
+			}
+			if len(meta) > 0 {
+				payload["metadata"] = meta
+			}
+			a.hub.emit("session.tool.failed", sid, payload)
 		} else {
-			a.hub.emit("session.tool.progress", sid, obj{
+			payload := obj{
 				"sessionID":          sid,
 				"assistantMessageID": msgID,
 				"id":                 callID,
 				"output":             extractACPContentText(update["content"]),
-			})
+			}
+			if len(meta) > 0 {
+				payload["metadata"] = meta
+			}
+			a.hub.emit("session.tool.progress", sid, payload)
 		}
 	case "usage_update":
 		used, _ := update["used"].(float64)
@@ -1442,6 +1466,7 @@ func (a *ompACPAdapter) buildRoutes() {
 			return
 		}
 		msgs := a.readMessages(s)
+		a.enrichMessagesWithToolMeta(sid, msgs)
 		order := r.URL.Query().Get("order")
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 		if order == "desc" {
@@ -1521,6 +1546,56 @@ func (a *ompACPAdapter) buildRoutes() {
 		w.WriteHeader(http.StatusNoContent)
 	})
 
+	// OMP ACP extension RPCs (_omp/extensions, _omp/extensions/toggle, _omp/usage)
+	registerAdapterRoute(mux, "GET", "/api/plugin", func(w http.ResponseWriter, r *http.Request) {
+		params := obj{}
+		if dir := r.URL.Query().Get("location[directory]"); dir != "" {
+			params["cwd"] = dir
+		} else if dir := r.URL.Query().Get("cwd"); dir != "" {
+			params["cwd"] = dir
+		}
+		res, err := a.callRPC(r.Context(), "_omp/extensions", params)
+		if err != nil {
+			writeWrappedJSON(w, []any{})
+			return
+		}
+		writeWrappedJSON(w, normalizeOMPExtensions(rows(res["extensions"])))
+	})
+	registerAdapterRoute(mux, "POST", "/api/plugin/toggle", func(w http.ResponseWriter, r *http.Request) {
+		var body obj
+		if err := decodeBodyJSON(r, &body); err != nil {
+			http.Error(w, "invalid json", http.StatusBadRequest)
+			return
+		}
+		providerID := strings.TrimSpace(str(body["providerId"]))
+		if providerID == "" {
+			http.Error(w, "providerId required", http.StatusBadRequest)
+			return
+		}
+		enabled, _ := body["enabled"].(bool)
+		res, err := a.callRPC(r.Context(), "_omp/extensions/toggle", obj{
+			"providerId": providerID,
+			"enabled":    enabled,
+		})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		writeWrappedJSON(w, res)
+	})
+	registerAdapterRoute(mux, "GET", "/api/usage/quota", func(w http.ResponseWriter, r *http.Request) {
+		res, err := a.callRPC(r.Context(), "_omp/usage", obj{})
+		if err != nil {
+			writeWrappedJSON(w, obj{"reports": []any{}})
+			return
+		}
+		reports := rows(res["reports"])
+		if reports == nil {
+			reports = []any{}
+		}
+		writeWrappedJSON(w, obj{"reports": reports})
+	})
+
 	// Benign empty-list endpoints for optional V2 subsystems.
 	empty := func(w http.ResponseWriter, _ *http.Request) { writeWrappedJSON(w, []any{}) }
 	registerAdapterRoute(mux, "GET", "/api/permission/saved", empty)
@@ -1530,6 +1605,142 @@ func (a *ompACPAdapter) buildRoutes() {
 	registerAdapterRoute(mux, "GET", "/api/command", empty)
 	registerAdapterRoute(mux, "GET", "/api/skill", empty)
 	registerAdapterRoute(mux, "GET", "/api/mcp", empty)
+}
+
+func (a *ompACPAdapter) recordACPToolMeta(sid, callID string, update obj) obj {
+	if callID == "" {
+		return nil
+	}
+	intent := strings.TrimSpace(str(object(update["_meta"])["intent"]))
+	var locs []obj
+	for _, rawLoc := range rows(update["locations"]) {
+		loc := object(rawLoc)
+		p := strings.TrimSpace(str(loc["path"]))
+		if p == "" {
+			continue
+		}
+		entry := obj{"path": p}
+		if ln, ok := loc["line"].(float64); ok && ln > 0 {
+			entry["line"] = ln
+		}
+		locs = append(locs, entry)
+		if len(locs) >= 16 {
+			break
+		}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	sess := a.sessions[sid]
+	var merged ompToolMeta
+	if sess != nil {
+		if sess.ToolMeta == nil {
+			sess.ToolMeta = map[string]ompToolMeta{}
+		}
+		merged = sess.ToolMeta[callID]
+		if intent != "" {
+			merged.Intent = clippedText(intent, 240)
+		}
+		if len(locs) > 0 {
+			merged.Locations = locs
+		}
+		if (merged.Intent != "" || len(merged.Locations) > 0) && len(sess.ToolMeta) < 256 {
+			sess.ToolMeta[callID] = merged
+		}
+	} else {
+		merged = ompToolMeta{Intent: clippedText(intent, 240), Locations: locs}
+	}
+	out := obj{}
+	if merged.Intent != "" {
+		out["intent"] = merged.Intent
+	}
+	if len(merged.Locations) > 0 {
+		out["locations"] = merged.Locations
+	}
+	return out
+}
+
+func (a *ompACPAdapter) enrichMessagesWithToolMeta(sid string, msgs []obj) {
+	a.mu.Lock()
+	sess := a.sessions[sid]
+	if sess == nil || len(sess.ToolMeta) == 0 {
+		a.mu.Unlock()
+		return
+	}
+	snapshot := make(map[string]ompToolMeta, len(sess.ToolMeta))
+	for k, v := range sess.ToolMeta {
+		snapshot[k] = v
+	}
+	a.mu.Unlock()
+	for _, m := range msgs {
+		for _, rawPart := range rows(m["content"]) {
+			part := object(rawPart)
+			if str(part["type"]) != "tool" {
+				continue
+			}
+			tm, ok := snapshot[str(part["id"])]
+			if !ok {
+				continue
+			}
+			state := object(part["state"])
+			if state == nil {
+				continue
+			}
+			meta := object(state["metadata"])
+			if meta == nil {
+				meta = obj{}
+				state["metadata"] = meta
+			}
+			if tm.Intent != "" && str(meta["intent"]) == "" {
+				meta["intent"] = tm.Intent
+			}
+			if len(tm.Locations) > 0 && len(rows(meta["locations"])) == 0 {
+				meta["locations"] = tm.Locations
+			}
+		}
+	}
+}
+
+func normalizeOMPExtensions(raw []any) []obj {
+	out := make([]obj, 0, len(raw))
+	for _, item := range raw {
+		e := object(item)
+		if e == nil {
+			continue
+		}
+		id := str(e["id"])
+		if id == "" {
+			id = str(e["providerId"])
+		}
+		if id == "" {
+			id = str(e["name"])
+		}
+		if id == "" {
+			continue
+		}
+		providerID := str(e["providerId"])
+		if providerID == "" {
+			providerID = id
+		}
+		name := str(e["name"])
+		if name == "" {
+			name = id
+		}
+		enabled := true
+		if v, ok := e["enabled"].(bool); ok {
+			enabled = v
+		} else if v, ok := e["disabled"].(bool); ok {
+			enabled = !v
+		}
+		out = append(out, obj{
+			"id":          id,
+			"providerId":  providerID,
+			"name":        name,
+			"enabled":     enabled,
+			"source":      str(e["source"]),
+			"description": str(e["description"]),
+		})
+	}
+	return out
 }
 
 func (a *ompACPAdapter) handlePromptRequest(w http.ResponseWriter, r *http.Request, isCommand bool) {

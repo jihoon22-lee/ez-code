@@ -210,15 +210,19 @@ func resolveAgentEditableConfig(c Config, requestedFile string) (path, format, d
 		}
 		return filepath.Join(agentDir, name), "yaml", "# OMP " + name + "\n", files, nil
 	case protocolPiRPC:
-		files = []string{"models.json", "settings.json"}
+		files = []string{"models.json", "settings.json", "mcp.json"}
 		name := strings.TrimSpace(requestedFile)
 		if name == "" {
 			name = "models.json"
 		}
-		if name != "models.json" && name != "settings.json" {
-			return "", "", "", nil, errors.New("Pi 설정은 models.json 또는 settings.json만 편집할 수 있습니다.")
+		if name != "models.json" && name != "settings.json" && name != "mcp.json" {
+			return "", "", "", nil, errors.New("Pi 설정은 models.json, settings.json 또는 mcp.json만 편집할 수 있습니다.")
 		}
-		return filepath.Join(agentDir, name), "json", "{}\n", files, nil
+		def := "{}\n"
+		if name == "mcp.json" {
+			def = "{\n  \"$schema\": \"https://pi.dev/schemas/mcp.schema.json\",\n  \"mcpServers\": {}\n}\n"
+		}
+		return filepath.Join(agentDir, name), "json", def, files, nil
 	default:
 		p, err := resolveProviderConfigPath(c)
 		return p, "json", "{}\n", []string{"opencode.json"}, err
@@ -357,4 +361,5 @@ func (s *State) providerConfigRoutes(mux *http.ServeMux) {
 	})
 
 	s.extensionRoutes(mux)
+	s.providerUXRoutes(mux)
 }

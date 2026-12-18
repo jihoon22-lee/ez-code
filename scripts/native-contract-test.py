@@ -309,11 +309,15 @@ def main():
         subprocess.run([SCRIPTS / "dev", "provider", "restart", "stand-in-243"], check=True, stdout=subprocess.DEVNULL)
         f = wait_until(lambda: (lambda p: facts(p) if p and p["lifecycle"] == "running" and p["distribution"].get("compared") == newer else None)(provider("stand-in-243")),
                        timeout=120, message="the stand-in was not compared with the newly named version")
-        only_newer = sorted(
+        only_newer = [
             f"{op['method']} {op['path']}"
             for op in CONTRACT["operations"]
             if op.get("pins") and newer in op["pins"] and "2.4.3" not in op["pins"]
-        )
+        ] + [
+            f"event {ev['type']}"
+            for ev in CONTRACT["events"]
+            if ev.get("pins") and newer in ev["pins"] and "2.4.3" not in ev["pins"]
+        ]
         assert only_newer and f["missing"] == only_newer and f["applied"] == "" and f["compaction"] is False, (only_newer, f)
         print(f"[stand-in for 2.4.3] named as {newer}: refused, its schema lacks {f['missing']}", flush=True)
 

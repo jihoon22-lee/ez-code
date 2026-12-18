@@ -435,6 +435,14 @@ func jsonlToV2Messages(entries []jsonlEntry) []obj {
 								outText = "[출력 저장 실패: " + ferr + "]"
 							}
 						}
+						if locs := extractToolDetailsLocations(det); len(locs) > 0 {
+							metaObj := object(state["metadata"])
+							if metaObj == nil {
+								metaObj = obj{}
+								state["metadata"] = metaObj
+							}
+							metaObj["locations"] = locs
+						}
 					}
 					if isErr, _ := msg["isError"].(bool); isErr {
 						state["status"] = "error"
@@ -534,6 +542,9 @@ func jsonlToV2Messages(entries []jsonlEntry) []obj {
 								"time":   obj{"start": float64(msgTS)},
 							},
 						}
+						if intent := strings.TrimSpace(str(block["intent"])); intent != "" {
+							object(toolPart["state"])["metadata"] = obj{"intent": intent}
+						}
 						toolIndex[callID] = toolPart
 						content = append(content, toolPart)
 					}
@@ -604,6 +615,49 @@ func attachPiUsageFields(dst obj, usage obj, provider, model string) {
 			dst["cost"] = totalCost
 		}
 	}
+}
+
+func extractToolDetailsLocations(details obj) []obj {
+	if details == nil {
+		return nil
+	}
+	var out []obj
+	addLoc := func(path string, line float64) {
+		p := strings.TrimSpace(path)
+		if p == "" {
+			return
+		}
+		item := obj{"path": p}
+		if line > 0 {
+			item["line"] = line
+		}
+		out = append(out, item)
+	}
+	if perFile := rows(details["perFileResults"]); len(perFile) > 0 {
+		for _, rf := range perFile {
+			f := object(rf)
+			if f == nil {
+				continue
+			}
+			line, _ := f["firstChangedLine"].(float64)
+			p := str(f["path"])
+			if p == "" {
+				p = str(f["resolvedPath"])
+			}
+			addLoc(p, line)
+		}
+	}
+	if len(out) == 0 {
+		line, _ := details["firstChangedLine"].(float64)
+		p := str(details["path"])
+		if p == "" {
+			p = str(details["resolvedPath"])
+		}
+		if p != "" && line > 0 {
+			addLoc(p, line)
+		}
+	}
+	return out
 }
 
 func listAgentSessionsForDir(agentDir, directory string) []jsonlSessionSummary {

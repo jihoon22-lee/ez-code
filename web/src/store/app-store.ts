@@ -130,6 +130,7 @@ type StreamListeners = {
   schedules: Set<() => void>;
   resync: Set<() => void>;
   trustAnswered: Set<(project: string) => void>;
+  sessionAsset: Set<(e: { key?: string; type?: string }) => void>;
 };
 
 /**
@@ -158,6 +159,7 @@ const listeners: StreamListeners = {
   schedules: new Set(),
   resync: new Set(),
   trustAnswered: new Set(),
+  sessionAsset: new Set(),
 };
 
 export const streamBus = {
@@ -184,6 +186,10 @@ export const streamBus = {
   onSurface(fn: (e: { session: string; id: string }) => void) {
     listeners.surface.add(fn);
     return () => { listeners.surface.delete(fn); };
+  },
+  onSessionAsset(fn: (e: { key?: string; type?: string }) => void) {
+    listeners.sessionAsset.add(fn);
+    return () => { listeners.sessionAsset.delete(fn); };
   },
   /** A slot of a Project's or Workspace's panel changed (global `scoped-surface` event, IDs only). */
   onScopedSurface(fn: (e: ScopedSurfaceEvent) => void) {
@@ -809,6 +815,10 @@ function openStream() {
 
   on("surface", (data) => {
     if (data !== undefined) emit(listeners.surface, data as { session: string; id: string });
+  });
+
+  on("session-asset", (data) => {
+    if (data !== undefined) emit(listeners.sessionAsset, data as { key?: string; type?: string });
   });
 
   // Which panel changed is in the frame; the panels are read whole (store/scoped-surfaces.ts).

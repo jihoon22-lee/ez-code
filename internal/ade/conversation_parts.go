@@ -7,6 +7,11 @@ import (
 	"unicode/utf8"
 )
 
+type toolLocation struct {
+	Path string `json:"path"`
+	Line int    `json:"line,omitempty"`
+}
+
 // end is an offset in the browser's UTF-16 string. The existing Text field stays
 // canonical for receipts and old clients, including messages with mixed parts.
 type conversationPart struct {
@@ -15,9 +20,11 @@ type conversationPart struct {
 	Call       string         `json:"call,omitempty"`
 	Name       string         `json:"name,omitempty"`
 	Title      string         `json:"title,omitempty"`
+	Intent     string         `json:"intent,omitempty"`
 	Status     string         `json:"status,omitempty"`
 	Detail     string         `json:"detail,omitempty"`
 	Path       string         `json:"path,omitempty"`
+	Locations  []toolLocation `json:"locations,omitempty"`
 	Input      map[string]any `json:"input,omitempty"`
 	Output     string         `json:"output,omitempty"`
 	Error      string         `json:"error,omitempty"`
@@ -262,6 +269,26 @@ func (p *Provider) conversationMessage(item obj, timeline bool) (historyMessage,
 			if meta := object(state["metadata"]); meta != nil {
 				if diff := str(meta["diff"]); diff != "" {
 					next.Diff = clippedText(diff, 32768)
+				}
+				if intent := strings.TrimSpace(str(meta["intent"])); intent != "" {
+					next.Intent = clippedText(intent, 240)
+				}
+				if rawLocs := rows(meta["locations"]); len(rawLocs) > 0 {
+					for _, rawLoc := range rawLocs {
+						loc := object(rawLoc)
+						p := strings.TrimSpace(str(loc["path"]))
+						if p == "" {
+							continue
+						}
+						lineNum, _ := loc["line"].(float64)
+						next.Locations = append(next.Locations, toolLocation{Path: clippedText(p, 2048), Line: int(lineNum)})
+						if len(next.Locations) >= 16 {
+							break
+						}
+					}
+					if next.Path == "" && len(next.Locations) > 0 {
+						next.Path = next.Locations[0].Path
+					}
 				}
 			}
 			if out := str(state["output"]); out != "" {
