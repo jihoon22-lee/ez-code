@@ -58,8 +58,15 @@ from provider_registry import RELEASES  # noqa: E402
 GO_TEST = "TestPinnedBinariesPublishTheRecordedSchema"
 ENV_TEST = "TestPinnedBinariesKnowTheRecordedEnvironment"
 CONTRACT = json.loads((REPO / "internal/ade/native_contract.json").read_text())
-JOBS = ["GET /api/experimental/job", "POST /api/experimental/job/{}/cancel",
-        "event experimental.job.updated", "event session.step.first-token"]
+JOBS = [
+    f"{op['method']} {op['path']}"
+    for op in CONTRACT["operations"]
+    if op.get("pins") and "2.4.3" in op["pins"] and "2.2.5" not in op["pins"]
+] + [
+    f"event {ev['type']}"
+    for ev in CONTRACT["events"]
+    if ev.get("pins") and "2.4.3" in ev["pins"] and "2.2.5" not in ev["pins"]
+]
 UNVERIFIED = "이 OpenCode 버전에서는 확인되지 않았습니다."
 # What the proxied stand-in reports: above every pin for a long time to come.
 UNPINNED = "2.99.0"
