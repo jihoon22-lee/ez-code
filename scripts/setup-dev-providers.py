@@ -153,8 +153,13 @@ original = shutil.which("opencode")
 def registration(row):
     """What a row registers. A Daemon that saved the registry left out its
     empty values (an empty allowEnv), and a row this script wrote before
-    v0.9.1 also has executableSHA256, which the Daemon no longer reads."""
-    return {key: value for key, value in row.items() if key != "executableSHA256" and value not in ("", [], None)}
+    v0.9.1 also has executableSHA256, which the Daemon no longer reads.
+    sessionPath is the Daemon's resolved location. Its inputs, including
+    any explicit env overrides, must still match the CLI registration."""
+    return {
+        key: value for key, value in row.items()
+        if key not in {"executableSHA256", "sessionPath"} and value not in ("", [], None)
+    }
 
 
 def checksum(path):

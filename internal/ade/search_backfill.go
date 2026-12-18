@@ -114,7 +114,7 @@ func (s *State) indexSessionPage(ctx context.Context, key string, prev indexProg
 	if row.Archived || row.Key != key || executing(row.Status) {
 		return false
 	}
-	owner := searchOwner(row, scope.Directory, provider.Profile)
+	owner := searchOwner(row, scope.Directory, provider.storageKey())
 	if prev.Owner == owner && prev.Complete && prev.Updated == row.Updated && verified[key] == scope.Epoch {
 		return false
 	}

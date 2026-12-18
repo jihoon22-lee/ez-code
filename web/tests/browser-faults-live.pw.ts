@@ -149,7 +149,7 @@ test("사라진 코드 조각: 요청한 영역만 안내하고, 한 번만 자�
     ["진단", () => coreNav(page).getByRole("button", { name: "진단", exact: true }).click()],
     ["Provider 관리", async () => {
       await page.locator("header").getByRole("button", { name: "설정", exact: true }).click();
-      await page.getByRole("button", { name: /OpenCode Provider 관리/ }).click();
+      await page.getByRole("button", { name: /Provider 관리/ }).click();
     }],
   ];
   for (const [label, open] of areas) {

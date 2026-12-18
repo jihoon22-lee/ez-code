@@ -59,6 +59,15 @@ func verifiedExecutable(c Config) (bool, error) {
 	return false, nil
 }
 
+func nativeIdentityPath(c Config) string {
+	db := sessionStorage(c)
+	if db == filepath.Join(c.Profile, "data", "opencode", "opencode.db") {
+		return filepath.Join(c.Profile, "state", "ez-code-native-identity.json")
+	}
+	// Version protection follows an external database across profile edits.
+	return filepath.Join(Root(), "native-identities", fmt.Sprintf("%x.json", sha256.Sum256([]byte(db))))
+}
+
 func validateNativeDirectories(c Config) error {
 	root, err := filepath.EvalSymlinks(c.Profile)
 	if err != nil {
@@ -71,15 +80,16 @@ func validateNativeDirectories(c Config) error {
 			return errors.New("provider profile requires private directories")
 		}
 	}
-	for _, name := range []string{"data/opencode", "data/opencode/opencode.db", "data/opencode/opencode.db-wal", "data/opencode/opencode.db-shm", "state/ez-code-native-identity.json"} {
-		info, err := os.Lstat(filepath.Join(root, name))
+	db := sessionStorage(c)
+	for _, name := range []string{filepath.Dir(db), db, db + "-wal", db + "-shm", nativeIdentityPath(c)} {
+		info, err := os.Lstat(name)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
 			return err
 		}
-		if name == "data/opencode" && !info.IsDir() || name != "data/opencode" && !info.Mode().IsRegular() {
+		if name == filepath.Dir(db) && !info.IsDir() || name != filepath.Dir(db) && !info.Mode().IsRegular() {
 			return errors.New("invalid Native database or profile path")
 		}
 		if stat, ok := info.Sys().(*syscall.Stat_t); ok && info.Mode().IsRegular() && stat.Nlink != 1 {
@@ -159,7 +169,10 @@ func bindNativeProfile(c Config) error {
 	}
 	identity := profileIdentity{c.ID, c.Protocol, c.Version}
 	data, _ := json.Marshal(identity)
-	name := filepath.Join(c.Profile, "state", "ez-code-native-identity.json")
+	name := nativeIdentityPath(c)
+	if err := os.MkdirAll(filepath.Dir(name), 0700); err != nil {
+		return err
+	}
 	writeAtomic := func(replace bool) error {
 		temp, err := os.CreateTemp(filepath.Dir(name), ".native-identity-*")
 		if err != nil {
@@ -196,8 +209,9 @@ func bindNativeProfile(c Config) error {
 		return err
 	}
 	if pin, _ := pinnedNative(c.Version); c.Management == "external" || !pin.adoptsUnboundDatabase {
-		_, err := os.Lstat(filepath.Join(c.Profile, "data", "opencode", "opencode.db"))
-		if !errors.Is(err, os.ErrNotExist) {
+		_, err := os.Lstat(sessionStorage(c))
+		explicit := c.Management == "external" && c.Env["OPENCODE_DB"] != "" && sessionStorage(c) != filepath.Join(c.Profile, "data", "opencode", "opencode.db")
+		if !errors.Is(err, os.ErrNotExist) && !(err == nil && explicit) {
 			return errors.New("existing Native database has no verified version binding")
 		}
 	}
@@ -228,6 +242,9 @@ var credentialEnv = regexp.MustCompile("^[A-Z][A-Z0-9_]*_(API_KEY|TOKEN|BASE_URL
 var enterpriseCloudEnv = regexp.MustCompile("^(AWS|VERTEX|AZURE|ANTHROPIC|OPENAI|BEDROCK|GCP)_[A-Z0-9_]+$")
 
 func externalEnvironment(c Config) ([]string, error) {
+	if err := validatePathEnv(c); err != nil {
+		return nil, err
+	}
 	switch c.Management {
 	case "", "managed", "external":
 	default:

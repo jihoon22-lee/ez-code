@@ -111,6 +111,7 @@ try:
     saved = registry.read_bytes()
     (row,) = json.loads(saved)
     assert "ID" in row and "id" not in row and "executableSHA256" not in row, row
+    assert row["sessionPath"] == str(ROOT / "profiles/operator-v2/data/opencode/opencode.db")
 finally:
     subprocess.run(["scripts/dev", "stop-all"], check=True)
 # The same command still finds that row its own and leaves the file as the

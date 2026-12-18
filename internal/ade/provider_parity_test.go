@@ -254,7 +254,7 @@ func TestSessionTreeReadAndBranch(t *testing.T) {
 	if brRes.Title != "Alternate path" || brRes.Native == "" {
 		t.Fatalf("unexpected branch response: %+v", brRes)
 	}
-	brFile := findAgentSessionFile(agentDir, brRes.Native)
+	brFile := findAgentSessionFile(filepath.Join(agentDir, "sessions"), brRes.Native)
 	if brFile == "" {
 		t.Fatalf("branched JSONL file not found for %s", brRes.Native)
 	}

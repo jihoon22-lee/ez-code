@@ -1,6 +1,16 @@
 # ez-code
 
-ez-code는 PC와 모바일(Tailscale)에서 여러 프로젝트와 여러 **OpenCode V2** 바이너리를 한 화면에서 운용하는 **다중 프로젝트 AI 코딩 콕핏**입니다. Daemon이 부서·환경별 OpenCode V2 바이너리(2.2.5, 2.4.3, 2.5.1, 사용자/사내 커스텀 바이너리)와 각자의 `opencode.json`·모델을 독립적으로 실행하고 세션·터미널·워크트리 생애주기를 관리합니다.
+ez-code는 PC와 모바일에서 여러 프로젝트의 OpenCode V2, Pi, OMP 세션을 한 화면에서 관리합니다. Daemon이 각 Provider와 세션, 터미널, 워크트리의 실행 상태를 관리합니다.
+
+## v0.10.2 · Provider마다 세션 저장소 지정
+
+전체 프로젝트의 **Provider 실행 수**를 누르면 Provider 관리 화면이 열립니다. **Provider 추가 → 실행 환경 변수**에서 경로를 지정하고 **세션 경로 확인**으로 실제 저장 위치를 확인하세요. 변수를 비우면 기존 프로필 방식을 유지합니다.
+
+- **OpenCode V2**에서 같은 실행 파일로 업무를 분리하려면 서로 다른 `XDG_DATA_HOME`을 지정합니다. 설정과 상태는 `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`으로 따로 지정할 수 있습니다. `HOME`을 지정하면 생략한 XDG 경로는 그 홈을 따릅니다. 실행 파일의 `debug paths db`로 DB를 확인합니다. 기존 외부 DB를 연결하려면 **이 DB 사용**을 누르거나 `OPENCODE_DB`에 파일의 절대 경로를 입력하세요. 실행 시 해당 바이너리가 DB를 업데이트할 수 있습니다.
+- **Pi와 OMP**는 `PI_CODING_AGENT_DIR`로 설정과 세션을 함께 분리합니다. Pi는 `PI_CODING_AGENT_SESSION_DIR`로 세션 폴더만 분리할 수도 있습니다. OMP는 기본 프로필에서 해당 `omp` 폴더가 이미 있는 XDG 데이터·상태·캐시 경로를 사용합니다.
+- 경로에는 절대 경로를 사용합니다. `$USER`와 `${USER}`는 Daemon을 실행하는 OS 계정명으로 바뀝니다. 셸 명령은 실행하지 않습니다. API 키 등은 기존 **허용 환경변수**에 이름만 지정합니다.
+
+같은 Daemon에 등록한 Provider끼리는 정지 중에도 같은 세션 저장소를 쓸 수 없습니다. 실행 파일을 교체하고 이력을 이어가려면 기존 Provider를 편집하고 재시작하세요. 저장소를 바꾸려면 먼저 정지하세요. 이때 기존 파일을 이동하거나 삭제하지 않습니다. 다른 호스트의 프로세스와 NFS 잠금 상태는 검사하지 않습니다.
 
 ## v0.9.1 주요 변화
 
@@ -180,7 +190,7 @@ Gateway를 교체한 뒤 열려 있던 브라우저 탭이 이전 버전의 화�
 
 ### 다중 OpenCode V2 및 사내 바이너리
 
-웹 UI **설정 → OpenCode Provider 관리 → + Provider 추가** 또는 CLI로 N개의 OpenCode V2 바이너리를 독립 프로필과 함께 등록할 수 있습니다.
+웹 UI **설정 → Provider 관리 → + Provider 추가** 또는 CLI로 N개의 OpenCode V2 바이너리를 독립 프로필과 함께 등록할 수 있습니다.
 
 ```sh
 ./scripts/setup-dev-providers.py --external team-agent --name "Team Agent" \

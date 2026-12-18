@@ -94,10 +94,11 @@ func userNativeDirs() []string {
 // start and then mark both providers invalid; a profile that holds the
 // instance root or the user's own OpenCode or Codex files would let the
 // provider rewrite them.
-func profileConflict(profile string, configs []Config) string {
+func profileConflict(c Config, configs []Config) string {
+	profile := c.Profile
 	path := resolveExistingPath(profile)
 	for _, other := range configs {
-		if other.Profile != "" && pathsOverlap(path, resolveExistingPath(other.Profile)) {
+		if !sharedAgentProfile(c, other) && other.Profile != "" && pathsOverlap(path, resolveExistingPath(other.Profile)) {
 			return "Provider " + other.ID + "의 프로필 경로와 겹칩니다. 다른 프로필 경로를 입력하세요."
 		}
 	}
@@ -187,23 +188,25 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 		})
 	})
 
-	mux.HandleFunc("POST /api/providers", func(w http.ResponseWriter, r *http.Request) {
+	register := func(w http.ResponseWriter, r *http.Request) {
+		preview := r.URL.Path == "/api/providers/preview"
 		var in struct {
-			ID                  string   `json:"id"`
-			Name                string   `json:"name"`
-			Version             string   `json:"version"`
-			Protocol            string   `json:"protocol"`
-			Executable          string   `json:"executable"`
-			Profile             string   `json:"profile"`
-			NativeConfig        string   `json:"nativeConfig"`
-			Management          string   `json:"management"`
-			PluginPolicy        string   `json:"pluginPolicy"`
-			StartupPolicy       string   `json:"startupPolicy"`
-			AllowEnv            []string `json:"allowEnv"`
-			InheritPath         *bool    `json:"inheritPath"`
-			EnableProjectConfig *bool    `json:"enableProjectConfig"`
-			TreatAs             string   `json:"treatAs"`
-			StartNow            bool     `json:"startNow"`
+			ID                  string            `json:"id"`
+			Name                string            `json:"name"`
+			Version             string            `json:"version"`
+			Protocol            string            `json:"protocol"`
+			Executable          string            `json:"executable"`
+			Profile             string            `json:"profile"`
+			NativeConfig        string            `json:"nativeConfig"`
+			Management          string            `json:"management"`
+			PluginPolicy        string            `json:"pluginPolicy"`
+			StartupPolicy       string            `json:"startupPolicy"`
+			Env                 map[string]string `json:"env"`
+			AllowEnv            []string          `json:"allowEnv"`
+			InheritPath         *bool             `json:"inheritPath"`
+			EnableProjectConfig *bool             `json:"enableProjectConfig"`
+			TreatAs             string            `json:"treatAs"`
+			StartNow            bool              `json:"startNow"`
 		}
 		if !input(w, r, &in) {
 			return
@@ -260,12 +263,12 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			return
 		}
 		in.Profile = filepath.Clean(in.Profile)
-		if in.Version == "" {
+		if !preview && in.Version == "" {
 			in.Version = detectProviderVersion(r.Context(), in.Protocol, in.Executable)
-		}
-		if in.Version == "" {
-			http.Error(w, "실행 파일의 버전을 확인할 수 없습니다.", 400)
-			return
+			if in.Version == "" {
+				http.Error(w, "실행 파일의 버전을 확인할 수 없습니다.", 400)
+				return
+			}
 		}
 		if in.Name == "" {
 			in.Name = defaultProviderName(in.Protocol, in.Version)
@@ -280,10 +283,25 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			Management:          mgmt,
 			PluginPolicy:        in.PluginPolicy,
 			StartupPolicy:       in.StartupPolicy,
+			Env:                 in.Env,
 			AllowEnv:            in.AllowEnv,
 			InheritPath:         in.InheritPath,
 			EnableProjectConfig: in.EnableProjectConfig,
 			TreatAs:             in.TreatAs,
+		}
+		if preview {
+			if conflict := profileConflict(cfg, nil); conflict != "" {
+				http.Error(w, conflict, http.StatusConflict)
+				return
+			}
+			path, err := discoverStorage(r.Context(), cfg)
+			if err != nil {
+				http.Error(w, err.Error(), 400)
+				return
+			}
+			_, statErr := os.Stat(path)
+			writeJSON(w, obj{"sessionPath": path, "exists": statErr == nil})
+			return
 		}
 		if !isAgentProtocol(cfg.Protocol) || in.NativeConfig != "" {
 			nativeConfig, err := apiNativeConfig(cfg, in.NativeConfig)
@@ -312,13 +330,17 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			}
 		}
 		// Nothing is created on disk until the profile is known to be free.
-		if conflict := profileConflict(cfg.Profile, configs); conflict != "" {
+		if conflict := profileConflict(cfg, configs); conflict != "" {
 			s.providerFileMu.Unlock()
 			http.Error(w, conflict, http.StatusConflict)
 			return
 		}
+		if !checkProviderStorage(w, r, &cfg, configs) {
+			s.providerFileMu.Unlock()
+			return
+		}
 		if isAgentProtocol(cfg.Protocol) && cfg.Management == "external" {
-			if err := os.MkdirAll(cfg.Profile, 0700); err != nil {
+			if err := os.MkdirAll(resolveAgentDir(cfg), 0700); err != nil {
 				s.providerFileMu.Unlock()
 				http.Error(w, "프로필 디렉터리를 준비할 수 없습니다.", 500)
 				return
@@ -360,7 +382,9 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			return
 		}
 		writeJSON(w, obj{"id": cfg.ID, "lifecycle": "stopped"})
-	})
+	}
+	mux.HandleFunc("POST /api/providers", register)
+	mux.HandleFunc("POST /api/providers/preview", register)
 
 	mux.HandleFunc("PATCH /api/providers/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
@@ -370,15 +394,16 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			return
 		}
 		var in struct {
-			Name                *string   `json:"name"`
-			Executable          *string   `json:"executable"`
-			NativeConfig        *string   `json:"nativeConfig"`
-			PluginPolicy        *string   `json:"pluginPolicy"`
-			StartupPolicy       *string   `json:"startupPolicy"`
-			AllowEnv            *[]string `json:"allowEnv"`
-			InheritPath         *bool     `json:"inheritPath"`
-			EnableProjectConfig *bool     `json:"enableProjectConfig"`
-			TreatAs             *string   `json:"treatAs"`
+			Name                *string            `json:"name"`
+			Executable          *string            `json:"executable"`
+			NativeConfig        *string            `json:"nativeConfig"`
+			PluginPolicy        *string            `json:"pluginPolicy"`
+			StartupPolicy       *string            `json:"startupPolicy"`
+			Env                 *map[string]string `json:"env"`
+			AllowEnv            *[]string          `json:"allowEnv"`
+			InheritPath         *bool              `json:"inheritPath"`
+			EnableProjectConfig *bool              `json:"enableProjectConfig"`
+			TreatAs             *string            `json:"treatAs"`
 		}
 		if !input(w, r, &in) {
 			return
@@ -434,6 +459,9 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 		if in.StartupPolicy != nil {
 			next.StartupPolicy = strings.TrimSpace(*in.StartupPolicy)
 		}
+		if in.Env != nil {
+			next.Env = *in.Env
+		}
 		if in.AllowEnv != nil {
 			next.AllowEnv = *in.AllowEnv
 		}
@@ -460,6 +488,21 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			http.Error(w, "providers.json을 읽을 수 없습니다.", 500)
 			return
 		}
+		if !checkProviderStorage(w, r, &next, configs) {
+			s.providerFileMu.Unlock()
+			return
+		}
+		moved := sessionStorage(next) != resolveExistingPath(sessionStorage(ctrl.config))
+		if moved {
+			s.mu.Lock()
+			busy := ctrl.lifecycle != "stopped" && ctrl.lifecycle != "failed"
+			s.mu.Unlock()
+			if busy {
+				s.providerFileMu.Unlock()
+				http.Error(w, "세션 저장소를 변경하려면 Provider를 먼저 정지하세요.", http.StatusConflict)
+				return
+			}
+		}
 		found := false
 		for i := range configs {
 			if configs[i].ID == id {
@@ -481,6 +524,15 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 
 		s.mu.Lock()
 		ctrl.config = next
+		if moved {
+			for key, row := range s.sessions {
+				if row.Provider == id {
+					s.removeSession(key)
+				}
+			}
+			ctrl.lastSeen = 0
+			ctrl.problem = ""
+		}
 		// Never mutate an active running *Provider struct in-place (monitor/refresh read it lock-free).
 		// When stopped/failed, swap in a fresh inactiveProvider; when running, providerViews() reads ctrl.config metadata.
 		if ctrl.lifecycle != "running" && ctrl.lifecycle != "starting" && ctrl.lifecycle != "restarting" {
@@ -566,6 +618,28 @@ func validTreatAs(w http.ResponseWriter, value string) bool {
 	if _, ok := pinnedNative(value); value != "" && !ok {
 		http.Error(w, "'고정 버전과 같게 취급'에는 확인한 버전("+strings.Join(nativePinVersions(), ", ")+") 가운데 하나를 고르세요.", 400)
 		return false
+	}
+	return true
+}
+
+func checkProviderStorage(w http.ResponseWriter, r *http.Request, c *Config, configs []Config) bool {
+	path, err := discoverStorage(r.Context(), *c)
+	if err != nil {
+		http.Error(w, err.Error(), 400)
+		return false
+	}
+	c.SessionPath = path
+	if conflict := storageConflict(*c, configs); conflict != "" {
+		http.Error(w, conflict, http.StatusConflict)
+		return false
+	}
+	if !isAgentProtocol(c.Protocol) && c.Management == "external" && len(c.Env) > 0 && c.Env["OPENCODE_DB"] == "" {
+		if _, err := os.Stat(path); err == nil {
+			if _, err := os.Stat(nativeIdentityPath(*c)); errors.Is(err, os.ErrNotExist) {
+				http.Error(w, "기존 DB를 사용하려면 OPENCODE_DB에 해당 파일을 직접 지정하세요.", http.StatusConflict)
+				return false
+			}
+		}
 	}
 	return true
 }

@@ -11,7 +11,7 @@ import (
 )
 
 func (s *State) restoreProvider(p *Provider, c *providerControl) (bool, error) {
-	receipts, err := s.registry.db.Query("SELECT session,kind,request FROM attention_delivery WHERE provider=? AND profile=?", p.ID, p.Profile)
+	receipts, err := s.registry.db.Query("SELECT session,kind,request FROM attention_delivery WHERE provider=? AND profile=?", p.ID, p.storageKey())
 	if err != nil {
 		return false, err
 	}
@@ -57,7 +57,7 @@ func (s *State) restoreProvider(p *Provider, c *providerControl) (bool, error) {
 		return false, err
 	}
 	var data []byte
-	err = s.registry.db.QueryRow("SELECT observed,sessions FROM provider_summary WHERE id=? AND profile=?", p.ID, p.Profile).Scan(&c.lastSeen, &data)
+	err = s.registry.db.QueryRow("SELECT observed,sessions FROM provider_summary WHERE id=? AND profile=?", p.ID, p.storageKey()).Scan(&c.lastSeen, &data)
 	if errors.Is(err, sql.ErrNoRows) {
 		return stopped, nil
 	}
@@ -79,7 +79,7 @@ func (s *State) restoreProvider(p *Provider, c *providerControl) (bool, error) {
 			s.trust.place(row.Key, row.Workspace)
 		}
 	}
-	entries, err := s.registry.db.Query("SELECT session,items FROM execution_summary WHERE id=? AND profile=?", p.ID, p.Profile)
+	entries, err := s.registry.db.Query("SELECT session,items FROM execution_summary WHERE id=? AND profile=?", p.ID, p.storageKey())
 	if err != nil {
 		return false, err
 	}
@@ -175,7 +175,7 @@ func (s *State) persistProvider(id string, force bool) error {
 		delete(s.a2aDirty, key)
 	}
 	s.mu.Unlock()
-	err := s.writeProviderCache(id, p.Profile, seen, rows, changes, marks)
+	err := s.writeProviderCache(id, p.storageKey(), seen, rows, changes, marks)
 	if err == nil && s.telemetry != nil {
 		// Tool calls that ended are queued for the export before the tracker
 		// can evict them; nothing is queued while the export is off.

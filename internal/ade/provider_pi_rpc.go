@@ -94,7 +94,7 @@ func startPiRPCProviderWithSurfaces(ctx context.Context, c Config, workspace str
 	if err := os.MkdirAll(agentDir, 0700); err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(filepath.Join(agentDir, "sessions"), 0700); err != nil {
+	if err := os.MkdirAll(sessionStorage(c), 0700); err != nil {
 		return nil, err
 	}
 	if c.Management != "external" {
@@ -191,7 +191,7 @@ func startPiRPCProviderWithSurfaces(ctx context.Context, c Config, workspace str
 
 func (a *piRPCAdapter) discoverCatalog(ctx context.Context, workspace string) error {
 	meta := readAgentModelMetadata(a.agentDir)
-	env, err := buildAgentEnv(a.cfg, a.agentDir)
+	env, err := buildAgentEnv(a.cfg)
 	if err != nil {
 		return err
 	}
@@ -389,7 +389,7 @@ func (a *piRPCAdapter) getOrSpawnWorker(ctx context.Context, s *piSessionState) 
 	extraEnv := slices.Clone(a.extraEnv)
 	a.mu.Unlock()
 
-	env, err := buildAgentEnv(a.cfg, a.agentDir)
+	env, err := buildAgentEnv(a.cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -402,7 +402,10 @@ func (a *piRPCAdapter) getOrSpawnWorker(ctx context.Context, s *piSessionState) 
 			args = append(args, "--session-dir", filepath.Dir(s.FilePath), "--session-id", s.ID)
 		}
 	} else {
-		sessDir := filepath.Join(a.agentDir, "sessions", encodePiSessionDir(s.Directory))
+		sessDir := sessionStorage(a.cfg)
+		if a.cfg.Env[piSessions] == "" {
+			sessDir = filepath.Join(sessDir, encodePiSessionDir(s.Directory))
+		}
 		_ = os.MkdirAll(sessDir, 0700)
 		args = append(args, "--session-dir", sessDir, "--session-id", s.ID)
 	}
@@ -977,7 +980,7 @@ func (a *piRPCAdapter) getOrLoadSessionState(sid string) *piSessionState {
 		return &cp
 	}
 	a.mu.Unlock()
-	file := findAgentSessionFile(a.agentDir, sid)
+	file := findAgentSessionFile(sessionStorage(a.cfg), sid)
 	if file == "" {
 		return nil
 	}
@@ -1064,7 +1067,7 @@ func (a *piRPCAdapter) buildRoutes() {
 		if dir != "" {
 			normDir = resolveExistingPath(dir)
 		}
-		disk := listAgentSessionsForDir(a.agentDir, dir)
+		disk := listAgentSessionsForDir(sessionStorage(a.cfg), dir)
 		byID := map[string]obj{}
 		a.mu.Lock()
 		for _, d := range disk {
@@ -1233,7 +1236,7 @@ func (a *piRPCAdapter) buildRoutes() {
 			file = s.FilePath
 		}
 		if file == "" {
-			file = findAgentSessionFile(a.agentDir, sid)
+			file = findAgentSessionFile(sessionStorage(a.cfg), sid)
 		}
 		if file != "" {
 			_ = os.Remove(file)
@@ -1561,7 +1564,7 @@ func (a *piRPCAdapter) handlePromptRequest(w http.ResponseWriter, r *http.Reques
 func (a *piRPCAdapter) readMessages(s *piSessionState) []obj {
 	file := s.FilePath
 	if file == "" {
-		file = findAgentSessionFile(a.agentDir, s.ID)
+		file = findAgentSessionFile(sessionStorage(a.cfg), s.ID)
 	}
 	if file == "" {
 		return []obj{}

@@ -96,7 +96,7 @@ export function GitHubPanel({
   async function startSessionFromItem(item: GHItem) {
     const prov = providers.find((p) => p.lifecycle === "running" && p.health?.api);
     if (!prov) {
-      toast("실행 중인 OpenCode Provider가 없습니다", "error");
+      toast("실행 중인 Provider가 없습니다", "error");
       return;
     }
     try {

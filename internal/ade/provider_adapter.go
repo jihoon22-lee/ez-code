@@ -95,18 +95,25 @@ func defaultAgentProfile(protocol string) string {
 	}
 }
 
-// resolveAgentDir returns the PI_CODING_AGENT_DIR used by Pi 1.6.0 and OMP 19.1.1.
-// External management points directly at the user's agent dir (e.g. ~/.omp/agent or
-// ~/.pi/agent) so existing models, credentials and sessions are shared; managed mode
-// isolates everything under <profile>/agent.
+// Explicit agent directories take precedence over HOME-derived defaults.
+// Keep the existing external or isolated profile when no override is set.
 func resolveAgentDir(c Config) string {
+	if dir := pathValue(c, agentHome); dir != "" {
+		return filepath.Clean(dir)
+	}
+	if home := pathValue(c, "HOME"); home != "" && (c.Management != "external" || c.Profile == defaultAgentProfile(c.Protocol)) {
+		if c.Protocol == protocolOMPACP {
+			return filepath.Join(home, ".omp", "agent")
+		}
+		return filepath.Join(home, ".pi", "agent")
+	}
 	if c.Management == "external" {
 		return c.Profile
 	}
 	return filepath.Join(c.Profile, "agent")
 }
 
-func buildAgentEnv(c Config, agentDir string) ([]string, error) {
+func buildAgentEnv(c Config) ([]string, error) {
 	allowedEnv, err := externalEnvironment(c)
 	if err != nil {
 		return nil, err
@@ -115,29 +122,9 @@ func buildAgentEnv(c Config, agentDir string) ([]string, error) {
 		"PATH=" + buildProviderPATH(c),
 		"LANG=C.UTF-8",
 		"GIT_CONFIG_NOSYSTEM=1",
-		"PI_CODING_AGENT_DIR=" + agentDir,
 		"NO_COLOR=1",
 	}
-	if c.Management == "external" {
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			env = append(env, "HOME="+home)
-		}
-		if tmp := os.TempDir(); tmp != "" {
-			env = append(env, "TMPDIR="+tmp)
-		}
-	} else {
-		for key, folder := range map[string]string{
-			"HOME":            "home",
-			"XDG_CONFIG_HOME": "config",
-			"XDG_DATA_HOME":   "data",
-			"XDG_CACHE_HOME":  "cache",
-			"XDG_STATE_HOME":  "state",
-			"TMPDIR":          "tmp",
-			"XDG_RUNTIME_DIR": "runtime",
-		} {
-			env = append(env, key+"="+filepath.Join(c.Profile, folder))
-		}
-	}
+	env = appendProviderPaths(env, c)
 	env = append(env, allowedEnv...)
 	return env, nil
 }

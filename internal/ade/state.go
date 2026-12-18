@@ -347,6 +347,11 @@ func (s *State) providerViews() []obj {
 			// The stored choice; the running Provider keeps the one it
 			// started with until it is started again.
 			cfg.TreatAs = c.config.TreatAs
+			cfg.Env = c.config.Env
+			cfg.Executable = c.config.Executable
+			if c.config.SessionPath != "" {
+				cfg.SessionPath = c.config.SessionPath
+			}
 		}
 		v := obj{
 			"id":                  k,
@@ -354,6 +359,8 @@ func (s *State) providerViews() []obj {
 			"protocol":            cfg.Protocol,
 			"executable":          cfg.Executable,
 			"profile":             cfg.Profile,
+			"env":                 cfg.Env,
+			"sessionPath":         sessionStorage(cfg),
 			"nativeConfig":        cfg.NativeConfig,
 			"startupPolicy":       cfg.StartupPolicy,
 			"pluginPolicy":        cfg.PluginPolicy,

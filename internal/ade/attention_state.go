@@ -128,18 +128,18 @@ func (s *State) clearReceipt(p *Provider, key attentionKey) error {
 	if s.registry == nil {
 		return nil
 	}
-	_, err := s.registry.db.Exec("DELETE FROM attention_delivery WHERE provider=? AND profile=? AND session=? AND kind=? AND request=?", p.ID, p.Profile, key.Session, key.Kind, key.ID)
+	_, err := s.registry.db.Exec("DELETE FROM attention_delivery WHERE provider=? AND profile=? AND session=? AND kind=? AND request=?", p.ID, p.storageKey(), key.Session, key.Kind, key.ID)
 	return err
 }
 
 func (s *State) receiptHeld(p *Provider, key attentionKey) (bool, error) {
 	var n int
-	err := s.registry.db.QueryRow("SELECT count(*) FROM attention_delivery WHERE provider=? AND profile=? AND session=? AND kind=? AND request=?", p.ID, p.Profile, key.Session, key.Kind, key.ID).Scan(&n)
+	err := s.registry.db.QueryRow("SELECT count(*) FROM attention_delivery WHERE provider=? AND profile=? AND session=? AND kind=? AND request=?", p.ID, p.storageKey(), key.Session, key.Kind, key.ID).Scan(&n)
 	return n > 0, err
 }
 
 func (s *State) claimReceipt(p *Provider, key attentionKey) (bool, error) {
-	result, err := s.registry.db.Exec("INSERT OR IGNORE INTO attention_delivery VALUES(?,?,?,?,?)", p.ID, p.Profile, key.Session, key.Kind, key.ID)
+	result, err := s.registry.db.Exec("INSERT OR IGNORE INTO attention_delivery VALUES(?,?,?,?,?)", p.ID, p.storageKey(), key.Session, key.Kind, key.ID)
 	if err != nil {
 		return false, err
 	}

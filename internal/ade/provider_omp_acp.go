@@ -101,7 +101,7 @@ func startOMPACPProviderWithSurfaces(ctx context.Context, c Config, workspace st
 			return nil, err
 		}
 	}
-	env, err := buildAgentEnv(c, agentDir)
+	env, err := buildAgentEnv(c)
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +133,7 @@ func startOMPACPProviderWithSurfaces(ctx context.Context, c Config, workspace st
 	defer cancel()
 	initRes, err := adapter.callRPC(initCtx, "initialize", obj{
 		"protocolVersion": 1,
-		"clientInfo":      obj{"name": "ez-code", "version": "0.10.1"},
+		"clientInfo":      obj{"name": "ez-code", "version": "0.10.2"},
 		"clientCapabilities": obj{
 			"elicitation": obj{"form": obj{}},
 		},
@@ -837,7 +837,7 @@ func (a *ompACPAdapter) discoverCatalog(ctx context.Context) error {
 		configOpts = rows(res["configOptions"])
 		if sid := str(res["sessionId"]); sid != "" {
 			_, _ = a.callRPC(ctx, "session/close", obj{"sessionId": sid})
-			if f := findAgentSessionFile(a.agentDir, sid); f != "" {
+			if f := findAgentSessionFile(sessionStorage(a.cfg), sid); f != "" {
 				_ = os.Remove(f)
 				_ = os.Remove(filepath.Join(filepath.Dir(f), "."+filepath.Base(f)+".lock.os"))
 				_ = os.Remove(filepath.Dir(f))
@@ -959,7 +959,7 @@ func (a *ompACPAdapter) getOrLoadSessionState(sid string) *ompSessionState {
 		return &cp
 	}
 	a.mu.Unlock()
-	file := findAgentSessionFile(a.agentDir, sid)
+	file := findAgentSessionFile(sessionStorage(a.cfg), sid)
 	if file == "" {
 		return nil
 	}
@@ -1083,7 +1083,7 @@ func (a *ompACPAdapter) buildRoutes() {
 		if dir != "" {
 			normDir = resolveExistingPath(dir)
 		}
-		disk := listAgentSessionsForDir(a.agentDir, dir)
+		disk := listAgentSessionsForDir(sessionStorage(a.cfg), dir)
 		byID := map[string]obj{}
 		a.mu.Lock()
 		for _, d := range disk {
@@ -1206,7 +1206,7 @@ func (a *ompACPAdapter) buildRoutes() {
 			ReadOnly:    readOnly,
 			Metadata:    meta,
 			Permissions: rows(body["permissions"]),
-			FilePath:    findAgentSessionFile(a.agentDir, sid),
+			FilePath:    findAgentSessionFile(sessionStorage(a.cfg), sid),
 		}
 		// If caller supplied an explicit review ID, honor it for read-only review verification.
 		if explicitID := str(body["id"]); explicitID != "" && readOnly {
@@ -1280,7 +1280,7 @@ func (a *ompACPAdapter) buildRoutes() {
 			file = s.FilePath
 		}
 		if file == "" {
-			file = findAgentSessionFile(a.agentDir, sid)
+			file = findAgentSessionFile(sessionStorage(a.cfg), sid)
 		}
 		if file != "" {
 			_ = os.Remove(file)
@@ -1419,7 +1419,7 @@ func (a *ompACPAdapter) buildRoutes() {
 			CreatedMs: now,
 			UpdatedMs: now,
 			Loaded:    true,
-			FilePath:  findAgentSessionFile(a.agentDir, newID),
+			FilePath:  findAgentSessionFile(sessionStorage(a.cfg), newID),
 		}
 		a.mu.Lock()
 		a.sessions[newID] = forked
@@ -1859,7 +1859,7 @@ func (a *ompACPAdapter) handlePromptRequest(w http.ResponseWriter, r *http.Reque
 			live.Active = false
 			live.UpdatedMs = time.Now().UnixMilli()
 			if live.FilePath == "" {
-				live.FilePath = findAgentSessionFile(a.agentDir, sid)
+				live.FilePath = findAgentSessionFile(sessionStorage(a.cfg), sid)
 			}
 		}
 		a.mu.Unlock()
@@ -1882,7 +1882,7 @@ func (a *ompACPAdapter) handlePromptRequest(w http.ResponseWriter, r *http.Reque
 func (a *ompACPAdapter) readMessages(s *ompSessionState) []obj {
 	file := s.FilePath
 	if file == "" {
-		file = findAgentSessionFile(a.agentDir, s.ID)
+		file = findAgentSessionFile(sessionStorage(a.cfg), s.ID)
 	}
 	if file == "" {
 		return []obj{}
