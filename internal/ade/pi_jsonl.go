@@ -381,13 +381,30 @@ func jsonlToV2Messages(entries []jsonlEntry) []obj {
 			if id == "" {
 				id = "compaction-" + strconv.Itoa(idx)
 			}
-			messages = append(messages, obj{
+			cm := obj{
 				"id":      id,
 				"type":    "compaction",
 				"status":  "completed",
 				"summary": str(entry.Raw["summary"]),
 				"time":    obj{"created": float64(entry.Timestamp), "completed": float64(entry.Timestamp)},
-			})
+			}
+			attachPiUsageFields(cm, object(entry.Raw["usage"]), str(entry.Raw["provider"]), str(entry.Raw["model"]))
+			messages = append(messages, cm)
+		case "usage", "branch_summary":
+			if usage := object(entry.Raw["usage"]); usage != nil {
+				id := entry.ID
+				if id == "" {
+					id = entry.Type + "-" + strconv.Itoa(idx)
+				}
+				um := obj{
+					"id":   id,
+					"type": entry.Type,
+					"kind": str(entry.Raw["kind"]),
+					"time": obj{"created": float64(entry.Timestamp), "completed": float64(entry.Timestamp)},
+				}
+				attachPiUsageFields(um, usage, str(entry.Raw["provider"]), str(entry.Raw["model"]))
+				messages = append(messages, um)
+			}
 		case "message":
 			msg := object(entry.Raw["message"])
 			role := str(msg["role"])
@@ -410,6 +427,15 @@ func jsonlToV2Messages(entries []jsonlEntry) []obj {
 						part["state"] = state
 					}
 					outText := extractPiToolResultText(msg)
+					if det := object(msg["details"]); det != nil {
+						if ferr := strings.TrimSpace(str(det["fullOutputError"])); ferr != "" {
+							if outText != "" {
+								outText += "\n\n[출력 저장 실패: " + ferr + "]"
+							} else {
+								outText = "[출력 저장 실패: " + ferr + "]"
+							}
+						}
+					}
 					if isErr, _ := msg["isError"].(bool); isErr {
 						state["status"] = "error"
 						state["error"] = outText
@@ -530,42 +556,54 @@ func jsonlToV2Messages(entries []jsonlEntry) []obj {
 				if stop := str(msg["stopReason"]); stop != "" {
 					m["finish"] = stop
 				}
-				if usage := object(msg["usage"]); usage != nil {
-					tokens := obj{}
-					if v, ok := usage["input"].(float64); ok {
-						tokens["input"] = v
-					}
-					if v, ok := usage["output"].(float64); ok {
-						tokens["output"] = v
-					}
-					if v, ok := usage["reasoning"].(float64); ok {
-						tokens["reasoning"] = v
-					}
-					if v, ok := usage["totalTokens"].(float64); ok {
-						tokens["total"] = v
-					}
-					cache := obj{}
-					if v, ok := usage["cacheRead"].(float64); ok {
-						cache["read"] = v
-					}
-					if v, ok := usage["cacheWrite"].(float64); ok {
-						cache["write"] = v
-					}
-					if len(cache) > 0 {
-						tokens["cache"] = cache
-					}
-					m["tokens"] = tokens
-					if costObj := object(usage["cost"]); costObj != nil {
-						if totalCost, ok := costObj["total"].(float64); ok {
-							m["cost"] = totalCost
-						}
-					}
-				}
+				attachPiUsageFields(m, object(msg["usage"]), "", "")
 				messages = append(messages, m)
 			}
 		}
 	}
 	return messages
+}
+
+func attachPiUsageFields(dst obj, usage obj, provider, model string) {
+	if provider != "" && model != "" {
+		if _, exists := dst["model"]; !exists {
+			dst["model"] = obj{"providerID": provider, "id": model}
+		}
+	}
+	if usage == nil {
+		return
+	}
+	tokens := obj{}
+	if v, ok := usage["input"].(float64); ok {
+		tokens["input"] = v
+	}
+	if v, ok := usage["output"].(float64); ok {
+		tokens["output"] = v
+	}
+	if v, ok := usage["reasoning"].(float64); ok {
+		tokens["reasoning"] = v
+	}
+	if v, ok := usage["totalTokens"].(float64); ok {
+		tokens["total"] = v
+	}
+	cache := obj{}
+	if v, ok := usage["cacheRead"].(float64); ok {
+		cache["read"] = v
+	}
+	if v, ok := usage["cacheWrite"].(float64); ok {
+		cache["write"] = v
+	}
+	if len(cache) > 0 {
+		tokens["cache"] = cache
+	}
+	if len(tokens) > 0 {
+		dst["tokens"] = tokens
+	}
+	if costObj := object(usage["cost"]); costObj != nil {
+		if totalCost, ok := costObj["total"].(float64); ok {
+			dst["cost"] = totalCost
+		}
+	}
 }
 
 func listAgentSessionsForDir(agentDir, directory string) []jsonlSessionSummary {

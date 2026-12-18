@@ -95,13 +95,15 @@ jobs:
       matrix:
         include:
           - shard: a
-            suites: v2 v2-251 recovery choices shell experience
+            suites: v2 v2-251 v2-263 recovery choices experience
           - shard: b
-            suites: native contract push journey
+            suites: shell native contract push
           - shard: c
-            suites: workspace trust schedule read-only scope
+            suites: journey workspace trust
           - shard: d
-            suites: dual-v2 history faults extensions usage attention surfaces a2a
+            suites: schedule read-only scope dual-v2
+          - shard: e
+            suites: history faults extensions usage attention surfaces a2a
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -314,7 +316,7 @@ jobs:
           EZ_SMOKE_DIAGNOSTICS: ${{ runner.temp }}/smoke-diagnostics
         run: |
           fixtures=$(mktemp -d)
-          EZ_CODE_INSTANCE_ROOT="$fixtures" ./scripts/setup-dev-providers.py --providers triple-v2
+          EZ_CODE_INSTANCE_ROOT="$fixtures" ./scripts/setup-dev-providers.py --providers quad-v2
           ./scripts/release-smoke --runtimes "$fixtures/runtimes" --previous-bundle "$PREVIOUS_BUNDLE"
       - name: Keep role logs of a failed release check
         if: ${{ failure() }}

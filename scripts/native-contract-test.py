@@ -208,7 +208,7 @@ def main():
                      "compared": "2.4.3", "missing": [], "problem": ""}, f
         print("[stand-in for 2.4.3] not a pinned file: features off, schema compared with 2.4.3 and nothing missing", flush=True)
         code, body = daemon_request("/api/providers/stand-in-243", {"treatAs": "2.9.9"}, method="PATCH")
-        assert code == 400 and "2.2.5, 2.4.3, 2.5.1" in body.decode(), (code, body)
+        assert code == 400 and "2.2.5, 2.4.3, 2.5.1, 2.6.3" in body.decode(), (code, body)
         code, body = daemon_request("/api/providers/stand-in-243", {"treatAs": "2.4.3"}, method="PATCH")
         assert code == 200, (code, body)
         f = facts(provider("stand-in-243"))
@@ -309,7 +309,11 @@ def main():
         subprocess.run([SCRIPTS / "dev", "provider", "restart", "stand-in-243"], check=True, stdout=subprocess.DEVNULL)
         f = wait_until(lambda: (lambda p: facts(p) if p and p["lifecycle"] == "running" and p["distribution"].get("compared") == newer else None)(provider("stand-in-243")),
                        timeout=120, message="the stand-in was not compared with the newly named version")
-        only_newer = sorted(f"{op['method']} {op['path']}" for op in CONTRACT["operations"] if op.get("pins") == [newer])
+        only_newer = sorted(
+            f"{op['method']} {op['path']}"
+            for op in CONTRACT["operations"]
+            if op.get("pins") and newer in op["pins"] and "2.4.3" not in op["pins"]
+        )
         assert only_newer and f["missing"] == only_newer and f["applied"] == "" and f["compaction"] is False, (only_newer, f)
         print(f"[stand-in for 2.4.3] named as {newer}: refused, its schema lacks {f['missing']}", flush=True)
 

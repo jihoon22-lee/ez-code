@@ -660,8 +660,22 @@ func (w *piRPCWorker) handleRecord(ctx context.Context, line string) {
 		mid := w.activeMsgID
 		w.stateMu.Unlock()
 		out := ""
+		fullOutErr := ""
 		if res := object(raw["result"]); res != nil {
 			out = extractPiToolResultText(res)
+			if det := object(res["details"]); det != nil {
+				fullOutErr = strings.TrimSpace(str(det["fullOutputError"]))
+			}
+			if fullOutErr == "" {
+				fullOutErr = strings.TrimSpace(str(res["full_output_error"]))
+			}
+		}
+		if fullOutErr != "" {
+			if out != "" {
+				out += "\n\n[출력 저장 실패: " + fullOutErr + "]"
+			} else {
+				out = "[출력 저장 실패: " + fullOutErr + "]"
+			}
 		}
 		isErr, _ := raw["isError"].(bool)
 		evType := "session.tool.success"
@@ -671,6 +685,9 @@ func (w *piRPCWorker) handleRecord(ctx context.Context, line string) {
 			"id":                 str(raw["toolCallId"]),
 			"name":               str(raw["toolName"]),
 			"output":             out,
+		}
+		if fullOutErr != "" {
+			payload["metadata"] = obj{"fullOutputError": fullOutErr}
 		}
 		if isErr {
 			evType = "session.tool.failed"
@@ -761,18 +778,33 @@ func (w *piRPCWorker) handleExtensionUIRequest(ctx context.Context, raw obj) {
 	if title == "" {
 		title = "Pi 확장 확인 요청"
 	}
+	blockedKind := strings.ToLower(strings.TrimSpace(str(raw["blockedKind"])))
 
-	if method == "confirm" {
+	if method == "confirm" || (method == "select" && blockedKind == "permission") {
 		msg := str(raw["message"])
 		resources := []string{title}
 		if msg != "" {
 			resources = []string{clippedText(msg, 512)}
+		}
+		selectOpts := []string{}
+		if method == "select" {
+			for _, o := range rows(raw["options"]) {
+				if s := str(o); s != "" {
+					selectOpts = append(selectOpts, s)
+				}
+			}
+			if len(selectOpts) > 0 && msg == "" {
+				resources = []string{clippedText(strings.Join(selectOpts, " / "), 512)}
+			}
 		}
 		payload := obj{
 			"id":        reqID,
 			"sessionID": sid,
 			"action":    title,
 			"resources": resources,
+		}
+		if blockedKind != "" {
+			payload["blockedKind"] = blockedKind
 		}
 		replyCh := w.adapter.attn.add(&pendingAttentionItem{
 			ID:        reqID,
@@ -781,12 +813,25 @@ func (w *piRPCWorker) handleExtensionUIRequest(ctx context.Context, raw obj) {
 			Kind:      "permission",
 			Payload:   payload,
 		})
-		w.adapter.hub.emit("permission.requested", sid, payload)
+		w.adapter.hub.emit("permission.asked", sid, payload)
 		defer w.adapter.attn.remove(reqID)
 		select {
 		case ans := <-replyCh:
 			confirmed := ans.Action == "once" || ans.Action == "always"
-			_ = w.writeJSON(obj{"type": "extension_ui_response", "id": reqID, "confirmed": confirmed})
+			if method == "confirm" {
+				_ = w.writeJSON(obj{"type": "extension_ui_response", "id": reqID, "confirmed": confirmed})
+			} else if confirmed && len(selectOpts) > 0 {
+				chosen := pickPermissionSelectOption(selectOpts, true)
+				_ = w.writeJSON(obj{"type": "extension_ui_response", "id": reqID, "value": chosen})
+			} else if !confirmed {
+				if denyOpt := pickPermissionSelectOption(selectOpts, false); denyOpt != "" {
+					_ = w.writeJSON(obj{"type": "extension_ui_response", "id": reqID, "value": denyOpt})
+				} else {
+					_ = w.writeJSON(obj{"type": "extension_ui_response", "id": reqID, "cancelled": true})
+				}
+			} else {
+				_ = w.writeJSON(obj{"type": "extension_ui_response", "id": reqID, "cancelled": true})
+			}
 			w.adapter.hub.emit("permission.replied", sid, obj{"id": reqID, "sessionID": sid, "decision": ans.Action})
 		case <-ctx.Done():
 			_ = w.writeJSON(obj{"type": "extension_ui_response", "id": reqID, "cancelled": true})
@@ -816,6 +861,9 @@ func (w *piRPCWorker) handleExtensionUIRequest(ctx context.Context, raw obj) {
 		"title":     title,
 		"fields":    []obj{field},
 	}
+	if blockedKind != "" {
+		payload["blockedKind"] = blockedKind
+	}
 	replyCh := w.adapter.attn.add(&pendingAttentionItem{
 		ID:        reqID,
 		SessionID: sid,
@@ -823,14 +871,14 @@ func (w *piRPCWorker) handleExtensionUIRequest(ctx context.Context, raw obj) {
 		Kind:      "form",
 		Payload:   payload,
 	})
-	w.adapter.hub.emit("form.requested", sid, payload)
+	w.adapter.hub.emit("form.created", sid, payload)
 	defer w.adapter.attn.remove(reqID)
 
 	select {
 	case ans := <-replyCh:
 		if ans.Action == "reject" {
 			_ = w.writeJSON(obj{"type": "extension_ui_response", "id": reqID, "cancelled": true})
-			w.adapter.hub.emit("form.deleted", sid, obj{"id": reqID, "sessionID": sid})
+			w.adapter.hub.emit("form.cancelled", sid, obj{"id": reqID, "sessionID": sid})
 			return
 		}
 		val := str(ans.Answers["value"])
@@ -839,6 +887,28 @@ func (w *piRPCWorker) handleExtensionUIRequest(ctx context.Context, raw obj) {
 	case <-ctx.Done():
 		_ = w.writeJSON(obj{"type": "extension_ui_response", "id": reqID, "cancelled": true})
 	}
+}
+
+func pickPermissionSelectOption(options []string, allow bool) string {
+	if len(options) == 0 {
+		return ""
+	}
+	if allow {
+		for _, opt := range options {
+			low := strings.ToLower(opt)
+			if strings.Contains(low, "allow") || strings.Contains(low, "approve") || strings.Contains(low, "yes") || strings.Contains(low, "허용") || strings.Contains(low, "승인") {
+				return opt
+			}
+		}
+		return options[0]
+	}
+	for _, opt := range options {
+		low := strings.ToLower(opt)
+		if strings.Contains(low, "deny") || strings.Contains(low, "reject") || strings.Contains(low, "block") || strings.Contains(low, "cancel") || strings.Contains(low, "no") || strings.Contains(low, "거부") {
+			return opt
+		}
+	}
+	return ""
 }
 
 func (a *piRPCAdapter) sessionObj(s *piSessionState) obj {
