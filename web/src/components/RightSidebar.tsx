@@ -10,6 +10,7 @@ import {
   X,
 } from "lucide-react";
 import { hasScopedSurfaces } from "../lib/scoped-surfaces";
+import { isOpenCode263Provider } from "../lib/provider-version";
 import { GithubIcon } from "./GithubIcon";
 import { cn, workspaceLabel } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
@@ -52,15 +53,10 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
     () => (focusedSession ? providers.find((p) => p.id === focusedSession.provider) : undefined),
     [focusedSession, providers],
   );
-  const supportsMediaAssets = useMemo(() => {
-    if (!features.includes("provider-ux-v101") || !focusedSession || !focusedProvider) return false;
-    if (focusedProvider.protocol && focusedProvider.protocol !== "v2") return false;
-    const rawVer = focusedProvider.distribution?.applied || focusedProvider.version || "";
-    const parts = rawVer.split(".").map((x) => Number.parseInt(x, 10));
-    if (parts.length < 3 || parts.some((n) => Number.isNaN(n))) return false;
-    const [maj, min, pat] = parts;
-    return maj > 2 || (maj === 2 && (min > 6 || (min === 6 && pat >= 3)));
-  }, [features, focusedSession, focusedProvider]);
+  const supportsMediaAssets = useMemo(
+    () => Boolean(features.includes("provider-ux-v101") && focusedSession && isOpenCode263Provider(focusedProvider)),
+    [features, focusedSession, focusedProvider],
+  );
   const pickToolsWorkspace = useUI((s) => s.pickToolsWorkspace);
   const rightTab = useUI((s) => s.rightTab);
   const setRightTab = useUI((s) => s.setRightTab);

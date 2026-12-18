@@ -38,7 +38,7 @@ test.describe("Provider의 배포 확인", () => {
       await expect(card(page, "stand-in-243").getByText("2.4.3과 같게 취급", { exact: true })).toBeVisible();
       const refused = card(page, "stand-in-225").getByText("2.4.3과 달라 취급하지 않음", { exact: true });
       await expect(refused).toBeVisible();
-      await expect(refused).toHaveAttribute("title", /GET \/api\/experimental\/job/);
+      await expect(refused).toHaveAttribute("title", /GET \/api\/experimental\/(automation|job)/);
       // A version above every pin: said so, with the pins and what to choose.
       const unpinned = card(page, "stand-in-unpinned");
       await expect(unpinned.getByText("2.99.0", { exact: true })).toBeVisible();

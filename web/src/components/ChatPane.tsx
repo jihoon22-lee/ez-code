@@ -25,6 +25,7 @@ import {
   X,
 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
+import { isOpenCode263Provider } from "../lib/provider-version";
 import { retryingRead, transient } from "../lib/retrying-read";
 import {
   loadCheckpoints,
@@ -190,6 +191,11 @@ export function ChatPane({
     [project, session.workspace],
   );
   const provider = useMemo(() => providers.find((p) => p.id === session.provider), [providers, session.provider]);
+  const ttsTarget = useMemo(() => {
+    if (!features.includes("provider-multimodal-v101") || !provider || !isOpenCode263Provider(provider)) return undefined;
+    if (provider.lifecycle !== "running" || !provider.health?.api) return undefined;
+    return { providerId: provider.id, project: session.project, workspace: session.workspace };
+  }, [features, provider, session.project, session.workspace]);
   // The project name is already shown: a checkout in the project's own folder
   // reads as its branch (or nothing), other worktrees by their label.
   const workspaceText = workspace
@@ -1627,6 +1633,7 @@ export function ChatPane({
                     onStartSelect={handleStartSelect}
                     onOpenImage={handleOpenImage}
                     background={background}
+                    ttsTarget={ttsTarget}
                   />
                 );
                 return (

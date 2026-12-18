@@ -1596,6 +1596,51 @@ func (a *ompACPAdapter) buildRoutes() {
 		writeWrappedJSON(w, obj{"reports": reports})
 	})
 
+	registerAdapterRoute(mux, "POST", "/api/session/{id}/speed", func(w http.ResponseWriter, r *http.Request) {
+		sid := r.PathValue("id")
+		s := a.getOrLoadSessionState(sid)
+		if s == nil {
+			http.NotFound(w, r)
+			return
+		}
+		var body obj
+		if err := decodeBodyJSON(r, &body); err != nil {
+			http.Error(w, "invalid json", http.StatusBadRequest)
+			return
+		}
+		tier := strings.ToLower(strings.TrimSpace(str(body["tier"])))
+		var cmd string
+		switch tier {
+		case "fast":
+			cmd = "/fast"
+		case "ultrafast":
+			cmd = "/ultrafast"
+		case "standard", "off", "normal":
+			tier = "standard"
+			cmd = "/fast off"
+		default:
+			http.Error(w, "tier must be standard, fast, or ultrafast", http.StatusBadRequest)
+			return
+		}
+		if err := a.ensureACPSessionLoaded(r.Context(), s); err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		res, err := a.callRPC(r.Context(), "session/prompt", obj{
+			"sessionId": s.acpSessionID(),
+			"prompt":    []obj{{"type": "text", "text": cmd}},
+		})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		writeWrappedJSON(w, obj{
+			"ok":     true,
+			"tier":   tier,
+			"result": res,
+		})
+	})
+
 	// Benign empty-list endpoints for optional V2 subsystems.
 	empty := func(w http.ResponseWriter, _ *http.Request) { writeWrappedJSON(w, []any{}) }
 	registerAdapterRoute(mux, "GET", "/api/permission/saved", empty)
@@ -1773,8 +1818,12 @@ func (a *ompACPAdapter) handlePromptRequest(w http.ResponseWriter, r *http.Reque
 	for _, rawFile := range rows(body["files"]) {
 		f := object(rawFile)
 		uri := str(f["uri"])
-		if mime, data, ok := parseDataURI(uri); ok && strings.HasPrefix(mime, "image/") {
-			promptBlocks = append(promptBlocks, obj{"type": "image", "mimeType": mime, "data": data})
+		if mime, data, ok := parseDataURI(uri); ok {
+			if strings.HasPrefix(mime, "image/") {
+				promptBlocks = append(promptBlocks, obj{"type": "image", "mimeType": mime, "data": data})
+			} else if strings.HasPrefix(mime, "audio/") {
+				promptBlocks = append(promptBlocks, obj{"type": "audio", "mimeType": mime, "data": data})
+			}
 		}
 	}
 	if len(promptBlocks) == 0 {
