@@ -177,15 +177,22 @@ export interface Session {
   compaction?: SessionCompaction;
 }
 
+export interface ToolLocation {
+  path: string;
+  line?: number;
+}
+
 export interface ConversationPart {
   id: string;
   kind: string;
   call?: string;
   name?: string;
   title?: string;
+  intent?: string;
   status?: string;
   detail?: string;
   path?: string;
+  locations?: ToolLocation[];
   input?: Record<string, unknown>;
   output?: string;
   error?: string;
@@ -193,6 +200,46 @@ export interface ConversationPart {
   durationMs?: number;
   start?: number;
   end?: number;
+}
+
+export interface AgentExtensionItem {
+  id: string;
+  providerId: string;
+  name: string;
+  enabled: boolean;
+  source?: string;
+  description?: string;
+}
+
+export interface ProviderQuotaReport {
+  provider?: string;
+  window?: string;
+  label?: string;
+  usedPercent?: number;
+  used?: number;
+  limit?: number;
+  resetsAt?: string;
+  [key: string]: unknown;
+}
+
+export interface SessionAssetItem {
+  id: string;
+  messageId?: string;
+  callId?: string;
+  type: "image" | "video" | "audio" | "document" | string;
+  source?: string;
+  mime?: string;
+  name?: string;
+  path?: string;
+  hash?: string;
+  width?: number;
+  height?: number;
+  bytes?: number;
+  created?: number;
+  updated?: number;
+  status?: string;
+  progress?: number;
+  contentUrl?: string;
 }
 
 export interface MessageUsage {

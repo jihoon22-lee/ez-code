@@ -14,7 +14,7 @@ const MAX_ID_LENGTH = 200;
 
 export type PersistedTheme = "system" | "dark" | "light";
 // A web before v0.9.1 does not know "surfaces": it drops the saved value and opens "files".
-export type PersistedRightTab = "files" | "git" | "github" | "usage" | "extensions" | "terminal" | "surfaces";
+export type PersistedRightTab = "files" | "git" | "github" | "usage" | "extensions" | "terminal" | "surfaces" | "media";
 
 export interface PersistedUI {
   theme: PersistedTheme;
@@ -36,7 +36,7 @@ export interface PersistedUI {
   runningSendMode: "queue" | "steer";
 }
 
-const RIGHT_TABS: PersistedRightTab[] = ["files", "git", "github", "usage", "extensions", "terminal", "surfaces"];
+const RIGHT_TABS: PersistedRightTab[] = ["files", "git", "github", "usage", "extensions", "terminal", "surfaces", "media"];
 
 function flags(v: unknown): Record<string, boolean> {
   const out: Record<string, boolean> = {};

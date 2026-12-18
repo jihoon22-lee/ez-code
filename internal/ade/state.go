@@ -1213,6 +1213,10 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 	if current := s.providers[p.ID]; current != nil && current.epoch != p.epoch {
 		return nil
 	}
+	if ok && (typ == "session.asset.added" || typ == "session.asset.updated" || typ == "session.asset.removed") {
+		s.emit(key, "session-asset", obj{"key": key, "type": typ, "data": data})
+		return nil
+	}
 	if ok {
 		s.observeExecutionEvent(p, row, typ, data, e)
 	}

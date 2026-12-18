@@ -419,6 +419,9 @@ export function ProviderManagerView() {
                       <Button size="xs" variant="ghost" onClick={() => void openConfigEditor(p, "settings.json")}>
                         <FileCode2 size={12} /> settings.json
                       </Button>
+                      <Button size="xs" variant="ghost" onClick={() => void openConfigEditor(p, "mcp.json")}>
+                        <FileCode2 size={12} /> mcp.json
+                      </Button>
                     </>
                   )}
                   <Button size="xs" variant="ghost" onClick={() => openEdit(p)}>

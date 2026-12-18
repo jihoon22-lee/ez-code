@@ -5,7 +5,7 @@ import { getFocusedSessionKey } from "./focused-session";
 import { rememberedWorkspace } from "./shared-preferences";
 import type { UISlice, UIState } from "./state";
 
-export type RightTab = "files" | "git" | "github" | "usage" | "extensions" | "terminal" | "surfaces";
+export type RightTab = "files" | "git" | "github" | "usage" | "extensions" | "terminal" | "surfaces" | "media";
 
 /**
  * The shell around the conversation, for this tab: the sidebars, the phone

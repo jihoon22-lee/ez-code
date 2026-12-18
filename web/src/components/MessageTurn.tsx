@@ -1101,7 +1101,7 @@ function ReadGroupCard({
   items: ConversationPart[];
   workspaceId: string;
   workspaceDir?: string;
-  onJump: (wsId: string, path: string, opts?: { diff?: boolean }) => void;
+  onJump: (wsId: string, path: string, opts?: { line?: number; diff?: boolean }) => void;
 }) {
   const [open, setOpen] = useState(false);
   const paths = items
@@ -1178,7 +1178,7 @@ export function ToolOperationCard({
   stopped?: StoppedCallKind;
   workspaceId: string;
   workspaceDir?: string;
-  onJump: (wsId: string, path: string, opts?: { diff?: boolean }) => void;
+  onJump: (wsId: string, path: string, opts?: { line?: number; diff?: boolean }) => void;
   background?: ShellBackground;
 }) {
   const lower = (part.name ?? "").toLowerCase();
@@ -1212,6 +1212,9 @@ export function ToolOperationCard({
     : isEdit
       ? relPath || part.title || part.name || "파일 수정"
       : part.title || part.name || part.kind;
+  const locations = (part.locations ?? []).filter((loc) => Boolean(loc.path));
+  const primaryLoc = locations[0];
+  const primaryLine = primaryLoc?.line && primaryLoc.line > 0 ? primaryLoc.line : undefined;
 
   return (
     <div
@@ -1242,15 +1245,20 @@ export function ToolOperationCard({
             )}
           </span>
           <span className="font-mono text-[12px] text-text truncate flex-1">{headerText}</span>
+          {part.intent && part.intent !== headerText && (
+            <span className="text-[12px] text-dim truncate max-w-[260px] hidden sm:inline" title={part.intent}>
+              · {part.intent}
+            </span>
+          )}
         </button>
 
         {relPath && (
           <button
             type="button"
-            onClick={() => onJump(workspaceId, relPath, { diff: isEdit })}
+            onClick={() => onJump(workspaceId, relPath, { line: primaryLine, diff: isEdit && !primaryLine })}
             className="text-[12px] text-accent hover:underline shrink-0 cursor-pointer select-none"
           >
-            {isEdit ? "Diff 열기" : "파일 열기"}
+            {primaryLine ? `:${primaryLine} 열기` : isEdit ? "Diff 열기" : "파일 열기"}
           </button>
         )}
 
@@ -1280,8 +1288,31 @@ export function ToolOperationCard({
         </button>
       </div>
 
-      {open && hasBody && (
+      {open && (hasBody || locations.length > 1 || Boolean(part.intent)) && (
         <div className="px-2.5 pb-2.5 pt-1.5 border-t border-border/60 space-y-2">
+          {part.intent && (
+            <p className="text-[12px] text-dim leading-snug" data-tool-intent>
+              {part.intent}
+            </p>
+          )}
+          {locations.length > 0 && (
+            <div className="flex flex-wrap gap-1.5" data-tool-locations>
+              {locations.map((loc, idx) => {
+                const rel = toRelativePath(loc.path, workspaceDir) || loc.path;
+                const label = loc.line && loc.line > 0 ? `${rel}:${loc.line}` : rel;
+                return (
+                  <button
+                    key={`${loc.path}:${loc.line ?? 0}:${idx}`}
+                    type="button"
+                    onClick={() => onJump(workspaceId, rel, { line: loc.line && loc.line > 0 ? loc.line : undefined })}
+                    className="inline-flex items-center rounded border border-border bg-panel px-2 py-0.5 font-mono text-[12px] text-accent hover:border-accent/50 hover:underline cursor-pointer"
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
           {part.diff && (
             <pre className="p-2 rounded bg-code-bg border border-border text-[12px] font-mono overflow-x-auto max-h-60 leading-relaxed">
               {part.diff.split("\n").map((line, i) => (

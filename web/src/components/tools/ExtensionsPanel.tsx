@@ -3,7 +3,7 @@ import { AlertTriangle, Bot, Lock, Plug, Plus, Puzzle, RefreshCw, RotateCw, Sear
 import { api, ApiError } from "../../lib/api";
 import { applySummary, matchesQuery, pluginSourceLabel, skillOriginLabel, type ApplyResult, type SkillDetail } from "../../lib/extensions";
 import { postWithConfirmation, providerPath, sendWithConfirmation, watchMcpChanges } from "../../lib/extensions-api";
-import type { ExtensionItem, ExtensionsResponse } from "../../lib/types";
+import type { AgentExtensionItem, ExtensionItem, ExtensionsResponse } from "../../lib/types";
 import type { McpDefinitionView } from "../../lib/extensions";
 import { cn } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
@@ -38,9 +38,13 @@ export function ExtensionsPanel({
   providerId?: string;
 }) {
   const providers = useAppStore((s) => s.providers);
+  const features = useAppStore((s) => s.features);
   const [chosen, setChosen] = useState("");
   const selectedId = chosen || providerId || providers[0]?.id || "";
   const provider = providers.find((p) => p.id === selectedId);
+  const isOmpProvider = provider?.protocol === "omp-acp";
+  const [ompExts, setOmpExts] = useState<AgentExtensionItem[]>([]);
+  const [ompToggling, setOmpToggling] = useState("");
   const [data, setData] = useState<ExtensionsResponse | null>(null);
   const [loadError, setLoadError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -80,6 +84,18 @@ export function ExtensionsPanel({
         if (!current()) return;
         setData(next);
         setLoadError("");
+        if (isOmpProvider && features.includes("provider-ux-v101")) {
+          try {
+            const ompRes = await api<{ supported: boolean; extensions: AgentExtensionItem[] }>(
+              `/api/providers/${encodeURIComponent(selectedId)}/agent-extensions`,
+            );
+            if (current()) setOmpExts(ompRes.extensions ?? []);
+          } catch {
+            if (current()) setOmpExts([]);
+          }
+        } else {
+          setOmpExts([]);
+        }
       } catch (err) {
         if (!current() || quiet) return;
         setLoadError(err instanceof ApiError ? err.message : "확장 정보를 불러오지 못했습니다.");
@@ -87,7 +103,7 @@ export function ExtensionsPanel({
         if (!quiet && scopeRef.current === requested) setLoading(false);
       }
     },
-    [workspaceId, selectedId, scope],
+    [workspaceId, selectedId, scope, isOmpProvider, features],
   );
   const load = useCallback(() => {
     setPollCount(0);
@@ -441,11 +457,56 @@ export function ExtensionsPanel({
         )}
 
         {data && (section === "agents" || section === "commands" || section === "plugins") && (
-          <ul className="divide-y divide-border overflow-hidden rounded-md border border-border">
-            {listed.map((item) => (
-              <ReadOnlyRow key={item.name} item={item} section={section} />
-            ))}
-          </ul>
+          <>
+            {section === "plugins" && isOmpProvider && ompExts.length > 0 && (
+              <div className="mb-3 space-y-1.5" data-omp-extensions>
+                <div className="text-[12px] font-medium text-dim">OMP 에이전트 확장</div>
+                <ul className="divide-y divide-border overflow-hidden rounded-md border border-border">
+                  {ompExts
+                    .filter((ext) => !query || `${ext.name} ${ext.description ?? ""} ${ext.providerId}`.toLowerCase().includes(query.toLowerCase()))
+                    .map((ext) => (
+                      <li key={ext.id} className="bg-panel2/30 px-3 py-2 flex items-center justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate font-mono text-[12px] text-text">{ext.name}</span>
+                            {ext.source && <Badge className="text-[12px]">{ext.source}</Badge>}
+                          </div>
+                          {ext.description && <p className="mt-0.5 text-[12px] text-dim line-clamp-2">{ext.description}</p>}
+                        </div>
+                        <Button
+                          size="xs"
+                          variant={ext.enabled ? "secondary" : "ghost"}
+                          disabled={ompToggling === ext.providerId}
+                          onClick={async () => {
+                            const nextEnabled = !ext.enabled;
+                            setOmpToggling(ext.providerId);
+                            try {
+                              await api(`/api/providers/${encodeURIComponent(selectedId)}/agent-extensions/${encodeURIComponent(ext.providerId)}`, {
+                                method: "PATCH",
+                                body: JSON.stringify({ enabled: nextEnabled }),
+                              });
+                              setOmpExts((prev) => prev.map((row) => (row.providerId === ext.providerId ? { ...row, enabled: nextEnabled } : row)));
+                              toast(`${ext.name} 확장을 ${nextEnabled ? "켰습니다" : "껐습니다"}`, "success");
+                            } catch (err) {
+                              toast("확장 상태를 변경하지 못했습니다", "error", err instanceof ApiError ? err.message : undefined);
+                            } finally {
+                              setOmpToggling("");
+                            }
+                          }}
+                        >
+                          {ext.enabled ? "켜짐" : "꺼짐"}
+                        </Button>
+                      </li>
+                    ))}
+                </ul>
+              </div>
+            )}
+            <ul className="divide-y divide-border overflow-hidden rounded-md border border-border">
+              {listed.map((item) => (
+                <ReadOnlyRow key={item.name} item={item} section={section} />
+              ))}
+            </ul>
+          </>
         )}
         {data && section === "plugins" && !query && builtinPlugins.length > 0 && (
           <button

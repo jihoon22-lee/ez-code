@@ -48,3 +48,31 @@ v0.10.0을 게시한 뒤 3개 기능 Phase PR과 릴리스 PR로 구현·검증�
 
 - **결정: `triple-v2` 프리셋은 하위 호환을 위해 보존하고 4종 전체를 `quad-v2`로 추가했다.** 기존 릴리스 스크립트나 외부 호출이 `triple-v2`를 지정해도 깨지지 않는다.
 - **한계:** OpenCode 2.6.3의 신규 미디어 에셋 패널, 음성 STT/TTS, 자동화 인라인 편집과 OMP `_omp/extensions`·`_omp/usage`·`_meta.intent`·오디오 첨부는 Phase 2·3에서 구현한다.
+
+### Phase 2 · 고효용 UX 확장 (`provider-ux-v101`)
+
+#### 변경
+
+- **OMP 확장·쿼터·도구 의도 및 편집 줄 점프 (`provider_omp_acp.go`, `provider_ux.go`, `conversation_parts.go`, `pi_jsonl.go`, `MessageTurn.tsx`, `ExtensionsPanel.tsx`, `UsageView.tsx`).**
+  - OMP ACP `tool_call`/`tool_call_update`의 `_meta.intent`와 `locations[].line`(및 JSONL `details.firstChangedLine`)을 `conversationPart.intent`·`locations`로 보존해, 타임라인 도구 카드에서 실행 의도와 클릭 가능한 `파일:줄` 점프 칩(`jumpToFile(..., { line })`)을 제공한다.
+  - ACP `_omp/extensions`·`_omp/extensions/toggle`·`_omp/usage`를 에이전트 전용 어댑터 헬퍼(`requestAgentAdapter`)와 Daemon 라우트(`GET/PATCH /api/providers/{id}/agent-extensions`, `GET /api/providers/{id}/quota`)로 연결해 `ExtensionsPanel`의 실시간 토글 스위치와 `UsageView`의 프로바이더 쿼터 카드를 추가했다.
+- **Pi `mcp.json` 편집기 및 모델별 추론 강도 연동 (`provider_config.go`, `provider_pi_rpc.go`, `ProviderManagerView.tsx`).**
+  - `resolveAgentEditableConfig`에 Pi `mcp.json`(공식 `$schema: https://pi.dev/schemas/mcp.schema.json` 기본 템플릿)을 추가하고 Provider 관리 화면에 `mcp.json` 편집 버튼을 연결했다.
+  - `provider_pi_rpc.go`의 `discoverCatalog`가 모델별 `thinkingLevels`(llama.cpp 채팅 템플릿 추론 강도 등) 및 `reasoning` 여부를 반영해 서버에서 확인된 모델별 추론 레벨만 노출하도록 개선했다.
+- **OpenCode `2.6.3` 세션 미디어/에셋 패널 (`provider_ux.go`, `session_management.go`, `state.go`, `native_contract.json`, `gateway.go`, `MediaAssetsPanel.tsx`, `RightSidebar.tsx`).**
+  - `GET /api/sessions/{key}/assets`와 안전한 MIME 허용 목록(`image/*`, `video/mp4`, `video/webm`, `audio/*`, `application/pdf`, `X-Content-Type-Options: nosniff`) 기반 `GET /api/sessions/{key}/assets/{hash}/content`를 추가하고, `session.asset.{added,updated,removed}` SSE를 `session-asset` 이벤트로 중계한다.
+  - IPC 계약에 `provider-ux-v101`을 선언하고 OpenCode `2.6.3+` 세션의 우측 도구 패널에 **미디어** 탭(카테고리 필터·렌더 진행률·라이트박스 미리보기·다운로드)을 제공한다.
+
+#### 검증
+
+- **Go.** `gofmt -l .` 출력 없음, `go vet -tags sqlite_fts5 ./...` 통과.
+- **단위·레이스·라우트 게이트 시험 (`internal/ade/provider_ux_test.go`, `config_trust_routes_test.go`, `native_contract_test.go`).**
+  - `TestProviderUXOMPExtensionsQuotaAndToolLocations`: OMP `_omp/extensions` 조회·토글, `_omp/usage` 쿼터, `_meta.intent`·`locations[].line` SSE 및 `conversationMessage` 추출 통과.
+  - `TestProviderUXPiMCPConfigAndSessionAssets`: Pi `mcp.json` 기본 템플릿·저장, OpenCode 2.6.3 미디어 에셋 목록·PNG 스트리밍·잘못된 해시 400 차단, 2.5.1 `supported: false` 폴백, `session.asset.added` SSE 중계 통과.
+  - `TestEveryRouteReachesNativeOnlyThroughTheGate`: 신규 5개 라우트 포함 110개 Daemon 라우트 전수 검사 통과, 미계약 OpenCode 요청 0건.
+- **웹.** `pnpm -C web lint`(경고 0), `pnpm -C web build`, Vitest 133개 파일 1,451개 테스트(`MediaAssetsPanel.test.tsx`, `text-size.test.ts` 포함) 전부 통과.
+
+#### 결정과 한계
+
+- **결정: 미디어 탭은 OpenCode `2.6.3+` 세션에서만 표시한다.** 이전 버전(2.2.5/2.4.3/2.5.1) 및 Pi/OMP에서는 서버가 지원하지 않는 탭을 숨겨 화면 일관성과 기존 레이아웃 계약을 지킨다.
+- **한계:** OpenCode 네이티브 STT/TTS, 자동화 인라인 편집, OMP WAV/MP3 오디오 첨부 및 `/fast`·`/ultrafast` 속도 티어는 Phase 3에서 구현한다.

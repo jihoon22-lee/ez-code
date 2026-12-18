@@ -227,6 +227,8 @@ func (a *piRPCAdapter) discoverCatalog(ctx context.Context, workspace string) er
 			}
 		}
 	}
+	modelThinking := map[string][]string{}
+	modelReasoning := map[string]bool{}
 	if res, err := w.call(ctx, obj{"type": "get_available_models"}); err == nil {
 		for _, raw := range rows(res["models"]) {
 			m := object(raw)
@@ -244,6 +246,28 @@ func (a *piRPCAdapter) discoverCatalog(ctx context.Context, workspace string) er
 				mObj["limit"] = obj{"context": cw}
 			} else if mm, ok := meta[full]; ok && mm.ContextWindow > 0 {
 				mObj["limit"] = obj{"context": float64(mm.ContextWindow)}
+			}
+			if levels := rows(m["thinkingLevels"]); len(levels) > 0 {
+				var perModel []string
+				for _, lv := range levels {
+					if s := str(lv); s != "" {
+						perModel = append(perModel, s)
+					}
+				}
+				if len(perModel) > 0 {
+					modelThinking[full] = perModel
+					modelReasoning[full] = true
+				}
+			}
+			if rFlag, hasR := m["reasoning"].(bool); hasR {
+				modelReasoning[full] = rFlag
+			} else if mm, ok := meta[full]; ok && mm.Reasoning {
+				modelReasoning[full] = true
+			} else {
+				// Assume reasoning may be supported when unspecified so legacy mocks keep variants.
+				if _, set := modelReasoning[full]; !set {
+					modelReasoning[full] = true
+				}
 			}
 			models = append(models, mObj)
 		}
@@ -274,16 +298,25 @@ func (a *piRPCAdapter) discoverCatalog(ctx context.Context, workspace string) er
 		if mm.ContextWindow > 0 {
 			mObj["limit"] = obj{"context": float64(mm.ContextWindow)}
 		}
+		modelReasoning[full] = mm.Reasoning
 		models = append(models, mObj)
 	}
 	if len(thinking) == 0 {
 		thinking = []string{"off", "minimal", "low", "medium", "high"}
 	}
-	variantObjs := make([]any, 0, len(thinking))
-	for _, t := range thinking {
-		variantObjs = append(variantObjs, obj{"id": t})
-	}
 	for _, m := range models {
+		full := str(m["providerID"]) + "/" + str(m["id"])
+		levels := modelThinking[full]
+		if len(levels) == 0 {
+			if r, ok := modelReasoning[full]; ok && !r {
+				continue
+			}
+			levels = thinking
+		}
+		variantObjs := make([]any, 0, len(levels))
+		for _, t := range levels {
+			variantObjs = append(variantObjs, obj{"id": t})
+		}
 		m["variants"] = variantObjs
 	}
 

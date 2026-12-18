@@ -1,5 +1,7 @@
 import { AlertTriangle, BarChart3, Download, RefreshCw } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { api } from "../../lib/api";
+import type { ProviderQuotaReport } from "../../lib/types";
 import type { UsageDimension, UsageQuery, UsageSummary } from "../../lib/usage-api";
 import {
   autoBucket,
@@ -254,7 +256,38 @@ function Card({ title, sub, actions, footer, children, className }: { title: str
 export function UsageView() {
   const isDesktop = useIsDesktop();
   const projects = useAppStore((s) => s.projects);
+  const providers = useAppStore((s) => s.providers);
+  const features = useAppStore((s) => s.features);
   const openSession = useUI((s) => s.openSession);
+  const [quotas, setQuotas] = useState<{ providerId: string; providerName: string; reports: ProviderQuotaReport[] }[]>([]);
+  const ompProviders = useMemo(
+    () => providers.filter((p) => p.protocol === "omp-acp" && p.lifecycle === "running"),
+    [providers],
+  );
+  useEffect(() => {
+    if (!features.includes("provider-ux-v101") || ompProviders.length === 0) {
+      setQuotas([]);
+      return;
+    }
+    let alive = true;
+    void Promise.all(
+      ompProviders.map(async (p) => {
+        try {
+          const res = await api<{ supported: boolean; reports: ProviderQuotaReport[] }>(
+            `/api/providers/${encodeURIComponent(p.id)}/quota`,
+          );
+          return { providerId: p.id, providerName: p.name || p.id, reports: res.reports ?? [] };
+        } catch {
+          return { providerId: p.id, providerName: p.name || p.id, reports: [] };
+        }
+      }),
+    ).then((rows) => {
+      if (alive) setQuotas(rows.filter((r) => r.reports.length > 0));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [features, ompProviders]);
 
   const [preset, setPreset] = useState<RangePreset>("30d");
   const [custom, setCustom] = useState(() => presetRange("30d", new Date()));
@@ -502,6 +535,38 @@ export function UsageView() {
             </Card>
 
             {!empty && <PerformanceSection summary={summary} />}
+
+            {quotas.length > 0 && (
+              <Card title="OMP 프로바이더 쿼터" sub="실행 중인 OMP ACP 프로바이더가 보고한 실시간 사용 한도">
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" data-omp-quotas>
+                  {quotas.flatMap((q) =>
+                    q.reports.map((rep, idx) => {
+                      const pct = typeof rep.usedPercent === "number" ? Math.min(100, Math.max(0, rep.usedPercent)) : null;
+                      const label = rep.label || rep.window || rep.provider || `Window ${idx + 1}`;
+                      return (
+                        <div key={`${q.providerId}-${idx}`} className="rounded-lg border border-border bg-panel2/40 p-3 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2 text-[12px]">
+                            <span className="font-medium text-text truncate">{q.providerName}</span>
+                            <span className="text-dim shrink-0">{label}</span>
+                          </div>
+                          {pct !== null && (
+                            <>
+                              <div className="h-1.5 w-full overflow-hidden rounded-full bg-panel3">
+                                <div className={cn("h-full", pct >= 90 ? "bg-danger" : pct >= 75 ? "bg-warning" : "bg-accent")} style={{ width: `${pct}%` }} />
+                              </div>
+                              <div className="flex items-center justify-between text-[12px] text-dim tabular-nums">
+                                <span>{pct.toFixed(0)}% 사용</span>
+                                {rep.resetsAt && <span className="text-faint truncate">{rep.resetsAt}</span>}
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      );
+                    }),
+                  )}
+                </div>
+              </Card>
+            )}
 
             {!empty && (
               <div className="grid gap-4 md:grid-cols-2">
