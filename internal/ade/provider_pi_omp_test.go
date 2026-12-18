@@ -68,7 +68,7 @@ func TestPiJSONLParsingAndV2MessageConversion(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	summaries := listAgentSessionsForDir(agentDir, workDir)
+	summaries := listAgentSessionsForDir(filepath.Join(agentDir, "sessions"), workDir)
 	if len(summaries) != 1 || summaries[0].ID != "omp-sess-1" || summaries[0].Title != "OMP Refactor" || summaries[0].Model != "pics/PICS LLM" || summaries[0].ThinkingLevel != "high" {
 		t.Fatalf("unexpected summaries: %+v", summaries)
 	}
@@ -514,7 +514,7 @@ func TestRealOMPACPAndPiRPCWithLocalMockLLM(t *testing.T) {
 		t.Run("real-omp-acp", func(t *testing.T) {
 			dir := t.TempDir()
 			profile := filepath.Join(dir, "omp-profile")
-			agentDir := filepath.Join(profile, "agent")
+			agentDir := filepath.Join(dir, "custom-agent")
 			work := filepath.Join(dir, "work")
 			if err := os.MkdirAll(agentDir, 0700); err != nil {
 				t.Fatal(err)
@@ -530,7 +530,7 @@ func TestRealOMPACPAndPiRPCWithLocalMockLLM(t *testing.T) {
 			defer cancel()
 			p, err := startOMPACPProvider(ctx, Config{
 				ID: "omp-real", Name: "OMP Real", Protocol: protocolOMPACP,
-				Executable: ompPath, Profile: profile, Management: "managed",
+				Executable: ompPath, Profile: profile, Management: "managed", Env: map[string]string{agentHome: agentDir},
 			}, work, nil)
 			if err != nil {
 				t.Fatalf("start real omp acp: %v", err)
@@ -583,6 +583,9 @@ func TestRealOMPACPAndPiRPCWithLocalMockLLM(t *testing.T) {
 			case <-time.After(15 * time.Second):
 				t.Fatal("timed out waiting for real omp prompt completion")
 			}
+			if file := findAgentSessionFile(sessionStorage(p.Config), sid); file == "" {
+				t.Fatalf("missing session in %s", sessionStorage(p.Config))
+			}
 			if !strings.Contains(textBuf.String(), "Hello from mock LLM!") {
 				t.Fatalf("unexpected real omp streamed text: %q", textBuf.String())
 			}
@@ -593,7 +596,7 @@ func TestRealOMPACPAndPiRPCWithLocalMockLLM(t *testing.T) {
 		t.Run("real-pi-rpc", func(t *testing.T) {
 			dir := t.TempDir()
 			profile := filepath.Join(dir, "pi-profile")
-			agentDir := filepath.Join(profile, "agent")
+			agentDir := filepath.Join(dir, "custom-agent")
 			work := filepath.Join(dir, "work")
 			if err := os.MkdirAll(agentDir, 0700); err != nil {
 				t.Fatal(err)
@@ -622,7 +625,7 @@ func TestRealOMPACPAndPiRPCWithLocalMockLLM(t *testing.T) {
 			defer cancel()
 			p, err := startPiRPCProvider(ctx, Config{
 				ID: "pi-real", Name: "Pi Real", Protocol: protocolPiRPC,
-				Executable: piPath, Profile: profile, Management: "managed",
+				Executable: piPath, Profile: profile, Management: "managed", Env: map[string]string{agentHome: agentDir, piSessions: filepath.Join(dir, "history")},
 			}, work, nil)
 			if err != nil {
 				t.Fatalf("start real pi rpc: %v", err)
@@ -674,6 +677,9 @@ func TestRealOMPACPAndPiRPCWithLocalMockLLM(t *testing.T) {
 			case <-doneCh:
 			case <-time.After(15 * time.Second):
 				t.Fatal("timed out waiting for real pi prompt completion")
+			}
+			if file := findAgentSessionFile(sessionStorage(p.Config), sid); file == "" {
+				t.Fatalf("missing session in %s", sessionStorage(p.Config))
 			}
 			if !strings.Contains(textBuf.String(), "Hello from mock LLM!") {
 				t.Fatalf("unexpected real pi streamed text: %q", textBuf.String())

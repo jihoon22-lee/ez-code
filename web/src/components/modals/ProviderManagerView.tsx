@@ -1,3 +1,4 @@
+import { ProviderPaths } from "./ProviderPaths";
 import { useState } from "react";
 import {
   ArrowLeft,
@@ -26,6 +27,8 @@ import { ProjectScopeLine, SavedGrantRows } from "../ProjectBoundary";
 import { projectScopeView } from "../../lib/project-boundary";
 
 export function ProviderManagerView() {
+  const hasPaths = useAppStore((s) => s.features.includes("provider-paths-v1"));
+  const [env, setEnv] = useState<Record<string, string>>({});
   const providers = useAppStore((s) => s.providers);
   const openOverview = useUI((s) => s.openOverview);
 
@@ -82,6 +85,7 @@ export function ProviderManagerView() {
     setExecutable("");
     setNativeConfig("");
     setAllowEnv("");
+    setEnv({});
     setStartupPolicy("auto");
     setInheritPath(true);
     setEnableProjectConfig(true);
@@ -94,8 +98,9 @@ export function ProviderManagerView() {
     setId(p.id);
     setName(p.name);
     setProtocol(p.protocol || "v2");
-    setManagement("external");
-    setProfilePath("");
+    setManagement(p.management || "external");
+    setProfilePath(p.profile ?? "");
+    setEnv(p.env ?? {});
     setExecutable(p.executable ?? "");
     setNativeConfig(p.nativeConfig ?? "");
     setAllowEnv((p.allowEnv ?? []).join(", "));
@@ -223,6 +228,7 @@ export function ProviderManagerView() {
             name: name.trim(),
             executable: executable.trim(),
             nativeConfig: nativeConfig.trim(),
+            ...(hasPaths ? { env } : {}),
             allowEnv: envList,
             startupPolicy,
             inheritPath,
@@ -233,7 +239,7 @@ export function ProviderManagerView() {
         });
         toast("Provider 설정을 저장했습니다. 재시작하면 적용됩니다.", "success");
       } else {
-        await api("/api/providers", {
+        const created = await api<{ lifecycle: string; error?: string }>("/api/providers", {
           method: "POST",
           body: {
             id: id.trim(),
@@ -243,6 +249,7 @@ export function ProviderManagerView() {
             ...(profilePath.trim() ? { profile: profilePath.trim() } : {}),
             executable: executable.trim(),
             ...(protocol === "v2" && nativeConfig.trim() ? { nativeConfig: nativeConfig.trim() } : {}),
+            ...(hasPaths ? { env } : {}),
             allowEnv: envList,
             startupPolicy,
             inheritPath,
@@ -251,7 +258,8 @@ export function ProviderManagerView() {
             startNow: true,
           },
         });
-        toast(`새 ${protocolLabel(protocol)} Provider를 등록했습니다`, "success");
+        if (created?.lifecycle === "failed") toast("Provider를 등록했지만 시작하지 못했습니다.", "error", created.error);
+        else toast(`새 ${protocolLabel(protocol)} Provider를 등록했습니다`, "success");
       }
       setFormOpen(false);
     } catch (err) {
@@ -334,6 +342,12 @@ export function ProviderManagerView() {
                     <span className="text-faint">사용 가능 모델</span>
                     <span className="font-mono tabular-nums text-text">{p.models?.length ?? 0}개 · 에이전트 {p.agents?.length ?? 0}개</span>
                   </div>
+                  {p.sessionPath && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-faint shrink-0">세션 저장소</span>
+                      <span className="font-mono text-text truncate" title={p.sessionPath}>{p.sessionPath}</span>
+                    </div>
+                  )}
                   {p.nativeConfig && (
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-faint">설정 파일</span>
@@ -452,10 +466,10 @@ export function ProviderManagerView() {
               <div className="grid grid-cols-2 gap-2.5">
                 <div className="space-y-1">
                   <label htmlFor="provider-protocol" className="text-[12px] font-medium text-dim">에이전트 프로토콜</label>
-                  <Select id="provider-protocol" value={protocol} onChange={(e) => setProtocol(e.target.value)} className="w-full">
+                  <Select id="provider-protocol" value={protocol} onChange={(e) => { setProtocol(e.target.value); setEnv({}); setProfilePath(""); }} className="w-full">
                     <option value="v2">OpenCode (V2)</option>
-                    <option value="omp-acp">OMP (ACP · 19.1.1)</option>
-                    <option value="pi-rpc">Pi (RPC · 1.6.0)</option>
+                    <option value="omp-acp">OMP (ACP)</option>
+                    <option value="pi-rpc">Pi (RPC)</option>
                   </Select>
                 </div>
                 <div className="space-y-1">
@@ -474,7 +488,7 @@ export function ProviderManagerView() {
           )}
           <div className="space-y-1">
             <label className="text-[12px] font-medium text-dim">표시 이름</label>
-            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={protocol === "omp-acp" ? "예: OMP 19.1.1" : protocol === "pi-rpc" ? "예: Pi 1.6.0" : "예: OpenCode 2.5.1 (사내)"} />
+            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={protocol === "omp-acp" ? "예: OMP" : protocol === "pi-rpc" ? "예: Pi" : "예: OpenCode 2.5.1 (사내)"} />
           </div>
           <div className="space-y-1">
             <label className="text-[12px] font-medium text-dim">실행 파일 절대 경로</label>
@@ -499,6 +513,9 @@ export function ProviderManagerView() {
                 .json 또는 .jsonc 파일의 절대 경로, 또는 이 Provider 프로필의 config 폴더 안에 있는 파일 이름을 입력합니다.
               </p>
             </div>
+          )}
+          {hasPaths && (
+            <ProviderPaths input={{ id: id.trim(), protocol, management, profile: profilePath.trim(), executable: executable.trim(), env }} onChange={setEnv} />
           )}
           <div className="grid grid-cols-2 gap-2.5">
             <div className="space-y-1">

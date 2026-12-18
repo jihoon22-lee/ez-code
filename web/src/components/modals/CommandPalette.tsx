@@ -288,7 +288,7 @@ export function CommandPalette() {
                 <CmdItem icon={<FolderPlus size={14} />} label="프로젝트 등록" onSelect={() => run(() => setAddProjectOpen(true))} />
                 <CmdItem icon={<LayoutGrid size={14} />} label="전체 프로젝트 개요" onSelect={() => run(openOverview)} />
                 <CmdItem icon={<Bell size={14} />} label="응답 필요 열기" onSelect={() => run(() => setAttentionOpen(true))} />
-                <CmdItem icon={<Server size={14} />} label="OpenCode Provider 관리" onSelect={() => run(openProviders)} />
+                <CmdItem icon={<Server size={14} />} label="Provider 관리" onSelect={() => run(openProviders)} />
                 <CmdItem icon={<BarChart3 size={14} />} label="사용량 보기 (토큰 차트 · 세션별 표)" onSelect={() => run(openUsage)} />
                 <CmdItem icon={<CalendarClock size={14} />} label="예약 열기" onSelect={() => run(() => openSchedules())} />
                 <CmdItem icon={<Stethoscope size={14} />} label="진단 열기" onSelect={() => run(openDiagnostics)} />

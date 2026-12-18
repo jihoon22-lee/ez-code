@@ -213,7 +213,7 @@ func (s *State) usageView(meta []usageSessionMeta, selected []string) (*usageVie
 			continue
 		}
 		v.liveTotal++
-		owners[key] = searchOwner(row, ws.Directory, p.Profile)
+		owners[key] = searchOwner(row, ws.Directory, p.storageKey())
 	}
 	walked := map[string]bool{}
 	for _, m := range meta {

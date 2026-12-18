@@ -83,13 +83,15 @@ func token() string {
 // --external wrote before v0.9.1 also has executableSHA256; it is not read.
 type Config struct {
 	ID, Name, Version, Protocol, Executable, Profile string
-	Management                                       string   `json:"management,omitempty"`
-	PluginPolicy                                     string   `json:"pluginPolicy,omitempty"`
-	StartupPolicy                                    string   `json:"startupPolicy,omitempty"`
-	AllowEnv                                         []string `json:"allowEnv,omitempty"`
-	NativeConfig                                     string   `json:"nativeConfig,omitempty"`
-	InheritPath                                      *bool    `json:"inheritPath,omitempty"`
-	EnableProjectConfig                              *bool    `json:"enableProjectConfig,omitempty"`
+	Management                                       string            `json:"management,omitempty"`
+	PluginPolicy                                     string            `json:"pluginPolicy,omitempty"`
+	StartupPolicy                                    string            `json:"startupPolicy,omitempty"`
+	Env                                              map[string]string `json:"env,omitempty"`
+	SessionPath                                      string            `json:"sessionPath,omitempty"`
+	AllowEnv                                         []string          `json:"allowEnv,omitempty"`
+	NativeConfig                                     string            `json:"nativeConfig,omitempty"`
+	InheritPath                                      *bool             `json:"inheritPath,omitempty"`
+	EnableProjectConfig                              *bool             `json:"enableProjectConfig,omitempty"`
 	// TreatAs names a pinned version whose verified features the operator
 	// wants on an executable that is not that version's official file. It
 	// takes effect only while the Provider's own schema has everything that
@@ -386,9 +388,7 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 		}
 		cmd.Env = append(cmd.Env, env...)
 	}
-	for key, folder := range map[string]string{"HOME": "home", "XDG_CONFIG_HOME": "config", "XDG_DATA_HOME": "data", "XDG_CACHE_HOME": "cache", "XDG_STATE_HOME": "state", "TMPDIR": "tmp", "XDG_RUNTIME_DIR": "runtime"} {
-		cmd.Env = append(cmd.Env, key+"="+filepath.Join(c.Profile, folder))
-	}
+	cmd.Env = appendProviderPaths(cmd.Env, c)
 	if c.Management == "external" {
 		raw, err := probeVersion(ctx, nativeVersionProbeTimeout, c.Executable, cmd.Env, cmdDir)
 		reported := strings.TrimSpace(string(raw))

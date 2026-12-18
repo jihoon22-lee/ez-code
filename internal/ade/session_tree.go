@@ -36,8 +36,8 @@ func (s *State) sessionTreeRoutes(mux *http.ServeMux) {
 			})
 			return
 		}
-		agentDir := resolveAgentDir(p.Config)
-		file := findAgentSessionFile(agentDir, row.Native)
+		root := sessionStorage(p.Config)
+		file := findAgentSessionFile(root, row.Native)
 		if file == "" {
 			writeJSON(w, obj{
 				"supported":    true,
@@ -94,8 +94,8 @@ func (s *State) sessionTreeRoutes(mux *http.ServeMux) {
 			return
 		}
 
-		agentDir := resolveAgentDir(p.Config)
-		srcFile := findAgentSessionFile(agentDir, row.Native)
+		root := sessionStorage(p.Config)
+		srcFile := findAgentSessionFile(root, row.Native)
 		if srcFile == "" {
 			http.Error(w, "원본 세션 JSONL 파일을 찾을 수 없습니다.", http.StatusNotFound)
 			return

@@ -28,7 +28,7 @@ test.describe("Provider의 배포 확인", () => {
   test("공식 파일, 고정 버전으로 취급한 실행 파일, 거절된 실행 파일, 확인하지 않은 버전을 구분해 보인다 (데스크톱, 390×844)", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openPrivateBrowser(page);
-    await page.getByRole("button", { name: "OpenCode 8/8 실행 중" }).click();
+    await page.getByRole("button", { name: "Provider 8/8 실행 중" }).click();
 
     for (const size of ["desktop", "mobile"] as const) {
       if (size === "mobile") await page.setViewportSize({ width: 390, height: 844 });

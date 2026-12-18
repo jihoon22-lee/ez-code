@@ -251,7 +251,7 @@ func (s *State) ingestUsagePage(ctx context.Context, key string, prev usageProgr
 	if !ok {
 		return false, nil
 	}
-	owner := searchOwner(row, scope.Directory, provider.Profile)
+	owner := searchOwner(row, scope.Directory, provider.storageKey())
 	if prev.Owner == owner && prev.Complete && prev.Updated == row.Updated {
 		return false, nil
 	}

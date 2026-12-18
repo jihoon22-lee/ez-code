@@ -206,7 +206,7 @@ export function DashboardView() {
                 className="inline-flex items-center gap-1 hover:text-text cursor-pointer"
               >
                 <span className={cn("h-2 w-2 rounded-full", onlineProviders.length > 0 ? "bg-success" : "bg-danger")} />
-                <span>OpenCode {onlineProviders.length}/{providers.length} 실행 중</span>
+                <span>Provider {onlineProviders.length}/{providers.length} 실행 중</span>
               </button>
             </div>
           </div>
@@ -222,7 +222,7 @@ export function DashboardView() {
           <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-lg bg-warning/10 border border-warning/35 text-[12.5px]">
             <div className="flex items-center gap-2 text-warning">
               <Server size={15} />
-              <span>실행 중인 OpenCode Provider가 없습니다. Provider를 시작하거나 새로 등록하세요.</span>
+              <span>실행 중인 Provider가 없습니다. Provider를 시작하거나 새로 등록하세요.</span>
             </div>
             <Button size="xs" variant="secondary" onClick={openProviders}>
               Provider 관리
@@ -298,7 +298,7 @@ export function DashboardView() {
             <EmptyState
               icon={<Folder size={18} />}
               title="첫 프로젝트를 등록해 보세요"
-              description="로컬 Git 저장소나 폴더를 등록하면 여러 OpenCode 에이전트를 동시에 실행할 수 있습니다."
+              description="로컬 Git 저장소나 폴더를 등록하면 여러 에이전트를 동시에 실행할 수 있습니다."
               action={
                 <Button variant="primary" onClick={() => setAddProjectOpen(true)}>
                   <FolderPlus size={14} /> 프로젝트 등록

@@ -78,6 +78,9 @@ func (p *Provider) handoffBinding() (string, error) {
 		return "", errHandoffScope
 	}
 	identity := []string{p.ID, p.Protocol, p.projectID, p.workspaceID}
+	if p.storageKey() != p.Profile {
+		identity = append(identity, p.storageKey())
+	}
 	for _, path := range []string{p.workspace, p.Profile} {
 		resolved, err := filepath.EvalSymlinks(path)
 		if err != nil || resolved != path {

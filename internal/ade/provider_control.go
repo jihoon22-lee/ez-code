@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -105,12 +106,18 @@ func (s *State) initProviders(ctx context.Context, configs []Config, workspace, 
 		}
 		path := resolveExistingPath(config.Profile)
 		for old, other := range profiles {
-			if pathsOverlap(path, old) {
+			if pathsOverlap(path, old) && !sharedAgentProfile(config, other.config) {
 				other.invalid = "두 Provider의 프로필 경로가 같습니다."
 				c.invalid = other.invalid
 			}
 		}
 		profiles[path] = c
+		if err := validatePathEnv(config); err != nil {
+			c.invalid = err.Error()
+		}
+		if conflict := storageConflict(config, configs); conflict != "" {
+			c.problem = conflict
+		}
 		if !filepath.IsAbs(config.Profile) {
 			c.invalid = "프로필에 절대 경로가 필요합니다."
 		}
@@ -184,7 +191,7 @@ func (s *State) publish(c *providerControl, p *Provider, phase, problem string, 
 
 // Registry membership and profile identity are stable for the daemon lifetime.
 // A new start can pick up an edited executable or native model config.
-func (c *providerControl) readLaunchConfig() (Config, error) {
+func (c *providerControl) readLaunchConfig(ctx context.Context) (Config, error) {
 	var configs []Config
 	b, err := os.ReadFile(filepath.Join(Root(), "providers.json"))
 	if err != nil || json.Unmarshal(b, &configs) != nil {
@@ -201,14 +208,37 @@ func (c *providerControl) readLaunchConfig() (Config, error) {
 	if count != 1 {
 		return c.config, errors.New("Provider 등록 변경은 Daemon을 다시 시작하면 적용됩니다.")
 	}
-	if next.Profile != c.config.Profile || next.Protocol != c.config.Protocol || next.Management != c.config.Management {
-		return c.config, errors.New("등록 방식, 프로필 경로나 프로토콜 변경은 Daemon을 다시 시작하면 적용됩니다.")
+	if !maps.Equal(next.Env, c.config.Env) || next.Profile != c.config.Profile || next.Protocol != c.config.Protocol || next.Management != c.config.Management {
+		return c.config, errors.New("등록 방식, 프로필 경로, 환경 변수 또는 프로토콜 변경은 Daemon을 다시 시작하면 적용됩니다.")
 	}
 	if next.Version != c.config.Version && (!validProviderProtocol(c.config.Protocol) || compareSemver(next.Version, c.config.Version) < 0) {
 		return c.config, errors.New("버전 다운그레이드 또는 비호환 변경은 Daemon을 다시 시작하면 적용됩니다.")
 	}
 	if !filepath.IsAbs(next.Executable) {
 		return c.config, errors.New("실행 파일에 절대 경로가 필요합니다.")
+	}
+	path, err := discoverStorage(ctx, next)
+	if err != nil {
+		return c.config, err
+	}
+	if next.SessionPath != "" && next.SessionPath != path || c.config.SessionPath != "" && c.config.SessionPath != path {
+		return c.config, errors.New("세션 저장 경로가 변경되었습니다. Provider 설정에서 경로를 확인하고 다시 저장하세요.")
+	}
+	next.SessionPath = path
+	if conflict := storageConflict(next, configs); conflict != "" {
+		return c.config, errors.New(conflict)
+	}
+	// Older registrations have no stored path. Record non-standard stores so
+	// subsequent registrations and restarts also see the executable's answer.
+	if c.config.SessionPath == "" && path != defaultStorage(next) {
+		for i := range configs {
+			if configs[i].ID == next.ID {
+				configs[i].SessionPath = path
+			}
+		}
+		if err := writeProvidersJSON(configs); err != nil {
+			return c.config, err
+		}
 	}
 	return next, nil
 }
@@ -284,7 +314,9 @@ func (s *State) launch(ctx context.Context, c *providerControl, workspace, model
 		return fail(nil, "provider.config", c.invalid)
 	}
 	var err error
-	cfg, err = c.readLaunchConfig()
+	s.providerFileMu.Lock()
+	cfg, err = c.readLaunchConfig(runCtx)
+	s.providerFileMu.Unlock()
 	if err != nil {
 		return fail(nil, "provider.config", err.Error())
 	}

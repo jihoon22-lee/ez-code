@@ -94,6 +94,8 @@ export interface Provider {
   configRegistry?: string;
   startupPolicy?: string;
   pluginPolicy?: string;
+  env?: Record<string, string>;
+  sessionPath?: string;
   allowEnv?: string[];
   inheritPath?: boolean;
   enableProjectConfig?: boolean;

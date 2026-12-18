@@ -10,6 +10,7 @@ vi.mock("../../store/app-store", async (importOriginal) => {
 
 import type { Provider } from "../../lib/types";
 import { useAppStore } from "../../store/app-store";
+import { providerPathKeys } from "./ProviderPaths";
 import { ProviderManagerView } from "./ProviderManagerView";
 
 let initial: ReturnType<typeof useAppStore.getState>;
@@ -52,4 +53,12 @@ describe("ProviderManagerView multi-provider badges", () => {
     expect(html).toContain("models.json");
     expect(html).toContain("settings.json");
   });
+});
+
+it("offers session overrides only for the protocols that can reopen them", () => {
+  expect(providerPathKeys("v2")).toContain("OPENCODE_DB");
+  expect(providerPathKeys("pi-rpc")).toContain("PI_CODING_AGENT_SESSION_DIR");
+  expect(providerPathKeys("omp-acp")).toContain("PI_CODING_AGENT_DIR");
+  expect(providerPathKeys("omp-acp")).not.toContain("PI_CODING_AGENT_SESSION_DIR");
+  expect(providerPathKeys("pi-rpc")).not.toContain("OPENCODE_DB");
 });

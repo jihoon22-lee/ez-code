@@ -81,8 +81,7 @@ func parseISOOrMs(v any) int64 {
 	return 0
 }
 
-func scanAgentSessionFiles(agentDir string) []string {
-	root := filepath.Join(agentDir, "sessions")
+func scanAgentSessionFiles(root string) []string {
 	var files []string
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -660,8 +659,8 @@ func extractToolDetailsLocations(details obj) []obj {
 	return out
 }
 
-func listAgentSessionsForDir(agentDir, directory string) []jsonlSessionSummary {
-	files := scanAgentSessionFiles(agentDir)
+func listAgentSessionsForDir(root, directory string) []jsonlSessionSummary {
+	files := scanAgentSessionFiles(root)
 	normDir := ""
 	if directory != "" {
 		normDir = resolveExistingPath(directory)
@@ -683,13 +682,13 @@ func listAgentSessionsForDir(agentDir, directory string) []jsonlSessionSummary {
 	return out
 }
 
-func findAgentSessionFile(agentDir, sessionID string) string {
-	for _, f := range scanAgentSessionFiles(agentDir) {
+func findAgentSessionFile(root, sessionID string) string {
+	for _, f := range scanAgentSessionFiles(root) {
 		if strings.HasSuffix(f, "_"+sessionID+".jsonl") || filepath.Base(f) == sessionID+".jsonl" {
 			return f
 		}
 	}
-	for _, f := range scanAgentSessionFiles(agentDir) {
+	for _, f := range scanAgentSessionFiles(root) {
 		if parsed, err := parseJSONLFile(f); err == nil && parsed.Summary.ID == sessionID {
 			return f
 		}
