@@ -113,7 +113,19 @@ func scanAgentSessionFiles(root string) []string {
 	return files
 }
 
+type jsonlReadMode int
+
+const (
+	summaryOnly jsonlReadMode = iota
+	activeMessages
+	fullTree
+)
+
 func parseJSONLFile(path string) (*jsonlParsedSession, error) {
+	return readJSONLFile(path, fullTree)
+}
+
+func readJSONLFile(path string, mode jsonlReadMode) (*jsonlParsedSession, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -143,6 +155,9 @@ func parseJSONLFile(path string) (*jsonlParsedSession, error) {
 		}
 		var raw obj
 		if err := json.Unmarshal([]byte(line), &raw); err != nil {
+			if mode != summaryOnly {
+				return nil, err
+			}
 			continue
 		}
 		typ := str(raw["type"])
@@ -180,7 +195,9 @@ func parseJSONLFile(path string) (*jsonlParsedSession, error) {
 			Order:     order,
 		}
 		order++
-		parsed.Entries = append(parsed.Entries, entry)
+		if mode != summaryOnly {
+			parsed.Entries = append(parsed.Entries, entry)
+		}
 		if ts > parsed.Summary.UpdatedMs {
 			parsed.Summary.UpdatedMs = ts
 		}
@@ -230,8 +247,12 @@ func parseJSONLFile(path string) (*jsonlParsedSession, error) {
 		}
 	}
 
-	parsed.ActiveBranch, parsed.ActiveLeafID = resolveJSONLActiveBranch(parsed.Entries, "")
-	parsed.TreeNodes = buildJSONLTreeNodes(parsed.Entries, parsed.ActiveBranch)
+	if mode != summaryOnly {
+		parsed.ActiveBranch, parsed.ActiveLeafID = resolveJSONLActiveBranch(parsed.Entries, "")
+	}
+	if mode == fullTree {
+		parsed.TreeNodes = buildJSONLTreeNodes(parsed.Entries, parsed.ActiveBranch)
+	}
 	return parsed, scanner.Err()
 }
 
@@ -664,37 +685,66 @@ func extractToolDetailsLocations(details obj) []obj {
 	return out
 }
 
-func listAgentSessionsForDir(root, directory string) []jsonlSessionSummary {
-	files := scanAgentSessionFiles(root)
+type agentFileSummary struct {
+	info    os.FileInfo
+	summary jsonlSessionSummary
+}
+
+// Called under agentSessions.mutations. Only summaries, never message
+// bodies or conversation trees, stay in memory between list requests.
+func (a *agentSessions) list(root, directory string) ([]jsonlSessionSummary, error) {
+	files, err := agentSessionFiles(root)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
 	normDir := ""
 	if directory != "" {
 		normDir = resolveExistingPath(directory)
 	}
-	var out []jsonlSessionSummary
-	for _, f := range files {
-		parsed, err := parseJSONLFile(f)
-		if err != nil {
+	next := make(map[string]agentFileSummary, len(files))
+	out := make([]jsonlSessionSummary, 0, len(files))
+	for _, file := range files {
+		info, err := os.Lstat(file)
+		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		if normDir != "" && parsed.Summary.CWD != "" && resolveExistingPath(parsed.Summary.CWD) != normDir {
+		cached, ok := a.summaries[file]
+		if !ok || !os.SameFile(cached.info, info) || cached.info.Size() != info.Size() || !cached.info.ModTime().Equal(info.ModTime()) {
+			parsed, err := readJSONLFile(file, summaryOnly)
+			if err != nil {
+				continue
+			}
+			cached = agentFileSummary{info, parsed.Summary}
+		}
+		next[file] = cached
+		summary := cached.summary
+		if normDir != "" && summary.CWD != "" && summary.CWD != normDir && resolveExistingPath(summary.CWD) != normDir {
 			continue
 		}
-		out = append(out, parsed.Summary)
+		out = append(out, summary)
 	}
+	a.summaries = next
 	sort.Slice(out, func(i, j int) bool {
+		if out[i].UpdatedMs == out[j].UpdatedMs {
+			return out[i].ID < out[j].ID
+		}
 		return out[i].UpdatedMs > out[j].UpdatedMs
 	})
-	return out
+	return out, nil
 }
 
 func findAgentSessionFile(root, sessionID string) string {
-	for _, f := range scanAgentSessionFiles(root) {
+	files := scanAgentSessionFiles(root)
+	for _, f := range files {
 		if strings.HasSuffix(f, "_"+sessionID+".jsonl") || filepath.Base(f) == sessionID+".jsonl" {
 			return f
 		}
 	}
-	for _, f := range scanAgentSessionFiles(root) {
-		if parsed, err := parseJSONLFile(f); err == nil && parsed.Summary.ID == sessionID {
+	for _, f := range files {
+		if id, _, err := agentHeader(f); err == nil && id == sessionID {
 			return f
 		}
 	}

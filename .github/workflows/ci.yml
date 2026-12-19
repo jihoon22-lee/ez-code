@@ -43,6 +43,21 @@ jobs:
       # on that build, the one that ships.
       - name: Race tests as the release binary is built
         run: go vet -tags sqlite_fts5 ./... && go test -race -tags sqlite_fts5 ./...
+      - name: Reopen real Pi and OMP histories using local model fixtures
+        run: |
+          set -euo pipefail
+          agents=$(mktemp -d "$RUNNER_TEMP/agents-XXXXXXXX")
+          curl --retry 3 -fsSL https://github.com/earendil-works/pi/releases/download/v1.10.0/pi-linux-x64.tar.gz -o "$agents/pi.tar.gz"
+          curl --retry 3 -fsSL https://github.com/can1357/oh-my-pi/releases/download/v19.8.0/omp-linux-x64 -o "$agents/omp"
+          echo "9d3ab63c88f9974b74526b206592f50b2ef6e5858a5016d174a0234b28a6bd82  $agents/pi.tar.gz" | sha256sum -c -
+          echo "202ea9bf9120e897755d125a5082f43dc6a6843af80dc6f82bbaff201611ab41  $agents/omp" | sha256sum -c -
+          tar -xzf "$agents/pi.tar.gz" -C "$agents"
+          chmod 700 "$agents/omp"
+          test -x "$agents/pi/pi"
+          PATH="$agents/pi:$agents:$PATH" go test -race -tags sqlite_fts5 ./internal/ade -run '^TestRealOMPACPAndPiRPCWithLocalMockLLM$' -count=1 -v | tee "$agents/real-tests.log"
+          for adapter in real-pi-rpc real-omp-acp; do
+            grep -F -- "--- PASS: TestRealOMPACPAndPiRPCWithLocalMockLLM/$adapter " "$agents/real-tests.log"
+          done
       # Without the tag the same code takes its fallback for a SQLite that has
       # no FTS5, which is what a plain `go build` gives.
       - name: Run the suite without FTS5

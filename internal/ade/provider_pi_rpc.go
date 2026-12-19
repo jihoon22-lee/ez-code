@@ -56,6 +56,8 @@ type piRPCWorker struct {
 
 	stateMu     sync.Mutex
 	activeMsgID string
+	turnID      string
+	queuedIDs   []string
 	lastError   bool
 	lastUsed    time.Time
 }
@@ -618,11 +620,21 @@ func (w *piRPCWorker) handleRecord(ctx context.Context, line string) {
 
 	case "message_start":
 		msg := object(raw["message"])
+		if str(msg["role"]) == "user" {
+			w.stateMu.Lock()
+			if len(w.queuedIDs) > 0 {
+				w.turnID = w.queuedIDs[0]
+				w.queuedIDs = w.queuedIDs[1:]
+			}
+			w.stateMu.Unlock()
+		}
 		if str(msg["role"]) == "assistant" {
 			mid := "pi-msg-" + token()[:12]
 			w.stateMu.Lock()
 			w.activeMsgID = mid
+			turn := w.turnID
 			w.stateMu.Unlock()
+			w.adapter.store.step(sid, turn, mid)
 			hub.emit("session.step.started", sid, obj{"sessionID": sid, "assistantMessageID": mid})
 		}
 
@@ -633,12 +645,16 @@ func (w *piRPCWorker) handleRecord(ctx context.Context, line string) {
 		}
 		w.stateMu.Lock()
 		mid := w.activeMsgID
+		turn, first := w.turnID, mid == ""
 		if mid == "" {
 			mid = "pi-msg-" + token()[:12]
 			w.activeMsgID = mid
 		}
 		w.lastUsed = time.Now()
 		w.stateMu.Unlock()
+		if first {
+			w.adapter.store.step(sid, turn, mid)
+		}
 
 		switch str(ev["type"]) {
 		case "thinking_delta":
@@ -778,6 +794,8 @@ func (w *piRPCWorker) handleRecord(ctx context.Context, line string) {
 		w.stateMu.Lock()
 		hadErr := w.lastError
 		w.activeMsgID = ""
+		w.turnID = ""
+		w.queuedIDs = nil
 		w.lastUsed = time.Now()
 		w.stateMu.Unlock()
 		w.adapter.mu.Lock()
@@ -988,7 +1006,7 @@ func (a *piRPCAdapter) getOrLoadSessionState(sid string) *piSessionState {
 	if file == "" {
 		return nil
 	}
-	parsed, err := parseJSONLFile(file)
+	parsed, err := readJSONLFile(file, summaryOnly)
 	if err != nil {
 		return nil
 	}
@@ -1073,7 +1091,11 @@ func (a *piRPCAdapter) buildRoutes() {
 		}
 		a.store.mutations.Lock()
 		defer a.store.mutations.Unlock()
-		disk := listAgentSessionsForDir(sessionStorage(a.cfg), dir)
+		disk, err := a.store.list(sessionStorage(a.cfg), dir)
+		if err != nil {
+			http.Error(w, "세션 저장소를 읽을 수 없습니다.", http.StatusBadGateway)
+			return
+		}
 		byID := map[string]obj{}
 		a.mu.Lock()
 		for _, d := range disk {
@@ -1429,41 +1451,22 @@ func (a *piRPCAdapter) buildRoutes() {
 		writeWrappedJSON(w, out)
 	})
 
-	registerAdapterRoute(mux, "GET", "/api/session/{id}/message", func(w http.ResponseWriter, r *http.Request) {
+	history := func(w http.ResponseWriter, r *http.Request) {
 		sid := r.PathValue("id")
 		s := a.getOrLoadSessionState(sid)
 		if s == nil {
 			http.NotFound(w, r)
 			return
 		}
-		msgs := a.readMessages(s)
-		order := r.URL.Query().Get("order")
-		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-		if order == "desc" {
-			slices.Reverse(msgs)
+		msgs, err := readAgentHistory(a.cfg, s.ID, s.Directory, s.FilePath)
+		if err == nil {
+			err = a.store.resolveLinks(r.Context(), s.ID, msgs)
 		}
-		if limit > 0 && len(msgs) > limit {
-			msgs = msgs[:limit]
-		}
-		writeWrappedJSON(w, msgs)
-	})
 
-	registerAdapterRoute(mux, "GET", "/api/session/{id}/message/{msgID}", func(w http.ResponseWriter, r *http.Request) {
-		sid := r.PathValue("id")
-		mid := r.PathValue("msgID")
-		s := a.getOrLoadSessionState(sid)
-		if s == nil {
-			http.NotFound(w, r)
-			return
-		}
-		for _, m := range a.readMessages(s) {
-			if str(m["id"]) == mid {
-				writeWrappedJSON(w, m)
-				return
-			}
-		}
-		http.NotFound(w, r)
-	})
+		serveAgentHistory(w, r, msgs, err)
+	}
+	registerAdapterRoute(mux, "GET", "/api/session/{id}/message", history)
+	registerAdapterRoute(mux, "GET", "/api/session/{id}/message/{msgID}", history)
 
 	registerAdapterRoute(mux, "GET", "/api/session/{id}/context", func(w http.ResponseWriter, r *http.Request) {
 		sid := r.PathValue("id")
@@ -1575,24 +1578,22 @@ func (a *piRPCAdapter) handlePromptRequest(w http.ResponseWriter, r *http.Reques
 	}
 	a.mu.Unlock()
 
+	id := str(body["id"])
+	if err := a.store.beginTurn(r.Context(), sid, s.ID, s.Directory, s.FilePath, id, text); err != nil {
+		http.Error(w, "메시지 식별자를 기록하지 못했습니다.", http.StatusServiceUnavailable)
+		return
+	}
+	worker.stateMu.Lock()
+	if cmd["streamingBehavior"] == "steer" {
+		worker.queuedIDs = append(worker.queuedIDs, id)
+	} else {
+		worker.turnID = id
+		worker.queuedIDs = nil
+	}
+	worker.stateMu.Unlock()
 	if _, err := worker.call(r.Context(), cmd); err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	writeWrappedJSON(w, obj{"status": "accepted"})
-}
-
-func (a *piRPCAdapter) readMessages(s *piSessionState) []obj {
-	file := s.FilePath
-	if file == "" {
-		file = findAgentSessionFile(sessionStorage(a.cfg), s.ID)
-	}
-	if file == "" {
-		return []obj{}
-	}
-	parsed, err := parseJSONLFile(file)
-	if err != nil {
-		return []obj{}
-	}
-	return jsonlToV2Messages(parsed.ActiveBranch)
+	writeAgentAccepted(w, sid, body)
 }
