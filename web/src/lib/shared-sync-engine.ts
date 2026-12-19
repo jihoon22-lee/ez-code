@@ -215,6 +215,10 @@ export function createSharedSync(deps: SharedSyncDeps) {
         const wait = UPLOAD_RETRY_MS[failures.get(key) ?? 0];
         failures.set(key, (failures.get(key) ?? 0) + 1);
         if (wait !== undefined && !offer) plan(kind, session, wait, mode === "edit" ? "edit" : "unsent");
+      } else if (err instanceof ApiError && err.code === "session-store-changed") {
+        // Keep this store's dirty mark. Reconnect will upload it when the
+        // original store is selected again, even after a page reload.
+        return;
       } else if (!offer && err instanceof ApiError && REFUSED_FOR_GOOD.includes(err.status)) {
         // Refused for good: it stays here, and is not sent again until it changes.
         failures.delete(key);

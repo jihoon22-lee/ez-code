@@ -676,3 +676,22 @@ it("ignores an old store's late read and pending edits when the store changes", 
   expect(page.drafts["p~a"]).toBeUndefined();
   expect(server.state.writes).toBe(0);
 });
+
+it("keeps an offline edit pending until the original store is reconnected", async () => {
+  const server = daemon();
+  const storage = browser();
+  const page = device(server, { storage });
+  server.state.down = new ApiError(409, "세션 저장소가 변경되었습니다.", undefined, "session-store-changed");
+  page.type("provider~a", "unsent");
+  page.pin("provider~a", true);
+  await settle(DRAFT_UPLOAD_MS);
+  expect(server.state.writes).toBe(0);
+  page.sync.stop();
+  server.state.down = false;
+  server.drafts.set("provider~a", { revision: 10, text: "old" });
+  const next = device(server, { storage });
+  await next.sync.sync();
+  await settle(UNSENT_UPLOAD_MS);
+  expect(server.drafts.get("provider~a")?.text).toBe("unsent");
+  expect(server.pins.get("provider~a")?.pinned).toBe(true);
+});

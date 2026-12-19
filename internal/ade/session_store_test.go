@@ -43,7 +43,7 @@ func TestStoreSwitchKeepsSharedRowsAndRejectsStaleClients(t *testing.T) {
 	req.Header.Set("X-Ez-Session-Store", "v1:")
 	rec := httptest.NewRecorder()
 	f.handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusConflict {
+	if rec.Code != http.StatusConflict || rec.Header().Get(errorCodeHeader) != codeSessionStoreChanged {
 		t.Fatalf("stale PUT returned %d", rec.Code)
 	}
 	f.put("/api/sessions/v2~a/draft", obj{"text": "second"})

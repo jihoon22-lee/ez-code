@@ -652,7 +652,7 @@ func (s *State) sessionLookup(w http.ResponseWriter, r *http.Request) (Session, 
 		return row, nil
 	}
 	if scope := r.Header.Get("X-Ez-Session-Store"); scope != "" && scope != "v1:"+row.StorageScope {
-		http.Error(w, "세션 저장소가 변경되었습니다.", http.StatusConflict)
+		refuseWithCode(w, codeSessionStoreChanged, "세션 저장소가 변경되었습니다.", http.StatusConflict)
 		return row, nil
 	}
 	ws, ok := s.projects[row.Project].workspace(row.Workspace)

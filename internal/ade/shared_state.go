@@ -218,13 +218,15 @@ func (s *State) putSharedAfter(w http.ResponseWriter, r *http.Request, kind, val
 	key := r.PathValue("key")
 	s.mu.Lock()
 	row, known := s.sessions[key]
+	provider, _, _ := splitSessionKey(key)
+	p := s.providers[provider]
 	s.mu.Unlock()
-	if !known {
-		http.NotFound(w, r)
+	if scope := r.Header.Get("X-Ez-Session-Store"); scope != "" && (p != nil && scope != "v1:"+p.storageScope || known && scope != "v1:"+row.StorageScope) {
+		refuseWithCode(w, codeSessionStoreChanged, "세션 저장소가 변경되었습니다.", http.StatusConflict)
 		return
 	}
-	if scope := r.Header.Get("X-Ez-Session-Store"); scope != "" && scope != "v1:"+row.StorageScope {
-		http.Error(w, "세션 저장소가 변경되었습니다.", http.StatusConflict)
+	if !known {
+		http.NotFound(w, r)
 		return
 	}
 	if checked != nil {
@@ -245,7 +247,7 @@ func (s *State) putSharedAfter(w http.ResponseWriter, r *http.Request, kind, val
 	_, active := s.activeKey(row.storedKey())
 	if !active || known && current.StorageScope != row.StorageScope {
 		s.mu.Unlock()
-		http.Error(w, "세션 저장소가 변경되었습니다.", http.StatusConflict)
+		refuseWithCode(w, codeSessionStoreChanged, "세션 저장소가 변경되었습니다.", http.StatusConflict)
 		return
 	}
 	if known && taken {

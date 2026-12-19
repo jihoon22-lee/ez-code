@@ -18,6 +18,7 @@ export type ApiErrorCode =
   | "terminal-directory-invalid"
   | "update-held"
   | "store-unavailable"
+  | "session-store-changed"
   | "project-untrusted"
   | "project-path-wide"
   | "project-boundary"
