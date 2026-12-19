@@ -859,6 +859,14 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 	if err != nil {
 		return rec, err
 	}
+	if isAgentProtocol(p.Protocol) {
+		if len(rows(body["agents"])) > 0 || len(rows(body["skills"])) > 0 {
+			return rec, errNativeInput
+		}
+		if _, _, err := p.agentFiles[row.Model].prepare(text, promptFiles(rows(body["files"]), files), row.ReadOnlyReview); err != nil {
+			return rec, err
+		}
+	}
 	rec.Message = fmt.Sprintf("msg_%012x%s", (uint64(time.Now().UnixMilli())<<12)&((1<<48)-1), token()[:14])
 	// Noted before the row exists; see openDispatch.
 	release := s.holdDispatch(id, row.Key, p.epoch)
@@ -918,7 +926,11 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 	}
 	if err != nil {
 		s.endSubmitting(row.Key, turn)
+		configFailed := isAgentProtocol(p.Protocol) && nativeStatus(err) == http.StatusUnprocessableEntity
 		err = rec.settle(ctx, db, "rejected")
+		if configFailed && err == nil {
+			return rec, errAgentSelection
+		}
 		return rec, err
 	}
 	// Native answered that it took the request. Its events normally end the

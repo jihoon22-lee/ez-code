@@ -101,6 +101,7 @@ type Config struct {
 	TreatAs string `json:"treatAs,omitempty"`
 }
 type Provider struct {
+	agentFiles      map[string]agentMedia
 	upstream        bool
 	treatedAs       string
 	comparison      *schemaComparison
@@ -842,10 +843,11 @@ func (p *Provider) dispatchPrompt(ctx context.Context, id, text, agent, model, v
 
 func (p *Provider) dispatchNativeInput(ctx context.Context, id, text, agent, model, variant, messageID string, body obj, command string, files ...promptAttachment) (any, error) {
 	body["text"] = text
-	for _, file := range files {
-		uri := "data:" + file.Mime + ";base64," + file.Data
-		attachments := rows(body["files"])
-		body["files"] = append(attachments, obj{"name": file.Name, "uri": uri})
+	if isAgentProtocol(p.Protocol) {
+		body["selection"] = obj{"agent": agent, "model": model, "variant": variant}
+	}
+	if len(files) > 0 {
+		body["files"] = promptFiles(rows(body["files"]), files)
 	}
 	if command != "" {
 		body["name"] = command

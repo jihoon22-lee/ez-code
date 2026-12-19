@@ -20,6 +20,7 @@ type agentMessageLink struct {
 	turn           string // a step's user message ID, empty on the user message
 	after, digest  string
 	sent           int64
+	attachments    string
 }
 
 func (a *agentSessions) recordLink(ctx context.Context, sid string, link agentMessageLink) error {
@@ -44,14 +45,14 @@ func (a *agentSessions) recordLink(ctx context.Context, sid string, link agentMe
 		a.links[sid] = append(a.links[sid], link)
 		return nil
 	}
-	_, err := a.db.ExecContext(ctx, `INSERT INTO agent_message_links(session,public_id,turn,after_id,digest,sent)
-        VALUES(?,?,?,?,?,?) ON CONFLICT(session,public_id) DO NOTHING`, a.cfg.storedKey(a.cfg.ID+"~"+sid), link.public, link.turn, link.after, link.digest, link.sent)
+	_, err := a.db.ExecContext(ctx, `INSERT INTO agent_message_links(session,public_id,turn,after_id,digest,sent,attachments)
+        VALUES(?,?,?,?,?,?,?) ON CONFLICT(session,public_id) DO NOTHING`, a.cfg.storedKey(a.cfg.ID+"~"+sid), link.public, link.turn, link.after, link.digest, link.sent, link.attachments)
 	return err
 }
 
 // Record before writing to the subprocess. This lets the first read after
 // a Daemon restart resolve a turn even if no browser watched the write.
-func (a *agentSessions) beginTurn(ctx context.Context, sid, native, dir, file, id, text string) error {
+func (a *agentSessions) beginTurn(ctx context.Context, sid, native, dir, file, id, text string, input obj) error {
 	if id == "" {
 		return nil
 	}
@@ -59,7 +60,7 @@ func (a *agentSessions) beginTurn(ctx context.Context, sid, native, dir, file, i
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	link := agentMessageLink{public: id, digest: handoffDigest(strings.TrimSpace(text)), sent: time.Now().UnixMilli()}
+	link := agentMessageLink{public: id, attachments: attachmentSummary(input), digest: handoffDigest(strings.TrimSpace(text)), sent: time.Now().UnixMilli()}
 	if n := len(history); n > 0 {
 		link.after = str(history[n-1]["id"])
 	}
@@ -83,7 +84,7 @@ func (a *agentSessions) messageLinks(ctx context.Context, sid string) ([]agentMe
 	if a.db == nil {
 		return a.links[sid], nil
 	}
-	rows, err := a.db.QueryContext(ctx, `SELECT public_id,coalesce(native_id,''),turn,after_id,digest,sent
+	rows, err := a.db.QueryContext(ctx, `SELECT public_id,coalesce(native_id,''),turn,after_id,digest,sent,attachments
         FROM agent_message_links WHERE session=? ORDER BY rowid`, a.cfg.storedKey(a.cfg.ID+"~"+sid))
 	if err != nil {
 		return nil, err
@@ -92,7 +93,7 @@ func (a *agentSessions) messageLinks(ctx context.Context, sid string) ([]agentMe
 	var out []agentMessageLink
 	for rows.Next() {
 		var row agentMessageLink
-		if err := rows.Scan(&row.public, &row.native, &row.turn, &row.after, &row.digest, &row.sent); err != nil {
+		if err := rows.Scan(&row.public, &row.native, &row.turn, &row.after, &row.digest, &row.sent, &row.attachments); err != nil {
 			return nil, err
 		}
 		out = append(out, row)
@@ -176,6 +177,9 @@ func linkAgentMessages(items []obj, links []agentMessageLink) []agentMessageLink
 				if created > 0 && (int64(created) < link.sent-1000 || next[i] > link.sent && int64(created) >= next[i]) {
 					continue
 				}
+			}
+			if link.attachments != "" {
+				items[at] = projectAgentAttachments(items[at], link.attachments)
 			}
 			last[link.public] = at
 		} else {

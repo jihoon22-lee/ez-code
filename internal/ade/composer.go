@@ -2,18 +2,52 @@ package ade
 
 import (
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
+	"hash/crc32"
 	"net/http"
 	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 type promptAttachment struct {
 	Name string `json:"name"`
 	Mime string `json:"mime"`
 	Data string `json:"data"`
+}
+
+// A PNG signature alone also matches a truncated or corrupted file.
+// Verify chunk boundaries and CRCs without allocating a decoded bitmap.
+func intactPNG(data []byte) bool {
+	if len(data) < 8 {
+		return false
+	}
+	hasData := false
+	for pos := 8; pos <= len(data)-12; {
+		length := binary.BigEndian.Uint32(data[pos:])
+		if uint64(length) > uint64(len(data)-pos-12) {
+			return false
+		}
+		end := pos + 8 + int(length)
+		if crc32.ChecksumIEEE(data[pos+4:end]) != binary.BigEndian.Uint32(data[end:]) {
+			return false
+		}
+		chunk := string(data[pos+4 : pos+8])
+		if pos == 8 && (chunk != "IHDR" || length != 13) {
+			return false
+		}
+		if chunk == "IDAT" && length > 0 {
+			hasData = true
+		}
+		if chunk == "IEND" {
+			return hasData && length == 0 && end+4 == len(data)
+		}
+		pos = end + 4
+	}
+	return false
 }
 
 func validAttachments(files []promptAttachment) bool {
@@ -32,7 +66,7 @@ func validAttachments(files []promptAttachment) bool {
 		}
 		switch file.Mime {
 		case "image/png", "image/jpeg", "image/gif", "image/webp":
-			if http.DetectContentType(data) != file.Mime {
+			if http.DetectContentType(data) != file.Mime || (file.Mime == "image/png" && !intactPNG(data)) {
 				return false
 			}
 		case "application/pdf":
@@ -40,7 +74,7 @@ func validAttachments(files []promptAttachment) bool {
 				return false
 			}
 		case "text/plain", "text/markdown", "application/json":
-			if strings.IndexByte(string(data), 0) >= 0 {
+			if !utf8.Valid(data) || strings.IndexByte(string(data), 0) >= 0 {
 				return false
 			}
 		case "audio/wav", "audio/x-wav":

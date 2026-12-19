@@ -20,6 +20,7 @@ import {
   Zap,
 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
+import { attachmentMime, attachmentOptions } from "../lib/prompt-files";
 import { isOpenCode263Provider } from "../lib/provider-version";
 import { buildQueueMutation, parseQueueResponse } from "../lib/contracts";
 import {
@@ -163,6 +164,7 @@ export function Composer({
   const offline = !provider || provider.lifecycle !== "running" || !provider.health?.api;
   const hasMultimodal = features.includes("provider-multimodal-v101");
   const isOmp = provider?.protocol === "omp-acp";
+  const fileOptions = attachmentOptions(provider, session.model, features);
   const isOC263 = isOpenCode263Provider(provider);
 
   // Insert quoted code/file reference from FilesPanel
@@ -443,16 +445,23 @@ export function Composer({
         toast(`${file.name}: 10MB 이하 파일만 첨부할 수 있습니다`, "error");
         continue;
       }
+      const mime = attachmentMime(file);
+      if (!fileOptions.types.includes(mime)) {
+        toast("이 모델에 첨부할 수 없는 파일입니다", "error", file.name + " · " + fileOptions.hint);
+        continue;
+      }
       const dataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result));
         reader.onerror = () => reject(new Error("read failed"));
         reader.readAsDataURL(file);
       }).catch(() => "");
-      if (!dataUrl) continue;
+      if (!dataUrl) {
+        toast("파일을 읽지 못했습니다", "error", file.name);
+        continue;
+      }
       currentCount++;
       const base64 = dataUrl.split(",")[1] ?? "";
-      const mime = file.type || "text/plain";
       setAttachments((prev) =>
         prev.length >= 8
           ? prev
@@ -611,6 +620,11 @@ export function Composer({
     const pendingAttachments = attachments;
     const pendingRefs = references;
     if ((!text && pendingAttachments.length === 0) || submitting || offline || !provider) return;
+    const unavailable = pendingAttachments.find((a) => !fileOptions.types.includes(a.mime));
+    if (unavailable) {
+      toast("선택한 모델의 첨부 형식을 확인하세요", "error", unavailable.name + " · " + fileOptions.hint);
+      return;
+    }
     setSubmitting(true);
     try {
       await deliver(running, false);
@@ -1173,11 +1187,7 @@ export function Composer({
               ref={fileInputRef}
               type="file"
               multiple
-              accept={
-                hasMultimodal && isOmp
-                  ? "image/png,image/jpeg,image/gif,image/webp,audio/wav,audio/mpeg,.wav,.mp3,application/pdf,.txt,.md,.json"
-                  : "image/png,image/jpeg,image/gif,image/webp,application/pdf,.txt,.md,.json"
-              }
+              accept={fileOptions.accept}
               className="hidden"
               onChange={(e) => {
                 if (e.target.files) void addFiles(e.target.files);
@@ -1186,9 +1196,9 @@ export function Composer({
             />
             <button
               type="button"
-              disabled={offline || session.readOnlyReview}
+              disabled={offline || session.readOnlyReview || !fileOptions.accept}
               onClick={() => fileInputRef.current?.click()}
-              title={hasMultimodal && isOmp ? "이미지·오디오(WAV/MP3)·파일 첨부" : "이미지·파일 첨부"}
+              title={fileOptions.hint}
               aria-label="파일 첨부"
               className="h-7 w-7 inline-flex items-center justify-center rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer disabled:opacity-40"
             >

@@ -352,11 +352,15 @@ var registrySteps = []storeStep{
 	{stmt: `CREATE TABLE IF NOT EXISTS a2a_task_state(session TEXT PRIMARY KEY, state TEXT NOT NULL, since INTEGER NOT NULL)`},
 	{stmt: `CREATE TABLE IF NOT EXISTS provider_origins(provider TEXT PRIMARY KEY, identity TEXT NOT NULL);
 	CREATE TABLE IF NOT EXISTS agent_session_names(session TEXT PRIMARY KEY, title TEXT NOT NULL);
+	CREATE TABLE IF NOT EXISTS agent_session_settings(
+		session TEXT PRIMARY KEY,native TEXT UNIQUE NOT NULL,directory TEXT NOT NULL,
+		model TEXT NOT NULL,mode TEXT NOT NULL,thinking TEXT NOT NULL,review INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS agent_message_links(
         session TEXT NOT NULL, public_id TEXT NOT NULL, native_id TEXT, turn TEXT NOT NULL,
         after_id TEXT NOT NULL, digest TEXT NOT NULL, sent INTEGER NOT NULL,
         PRIMARY KEY(session,public_id), UNIQUE(session,native_id)
     )`},
+	{table: "agent_message_links", column: "attachments", stmt: "ALTER TABLE agent_message_links ADD COLUMN attachments TEXT NOT NULL DEFAULT ''"},
 	// v0.9.1: applyProjectConfigCarry follows these steps (applyStoreSchema).
 	// It reads the Provider configs, which no step here does.
 }

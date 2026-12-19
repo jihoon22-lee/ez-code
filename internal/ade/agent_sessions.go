@@ -25,6 +25,7 @@ type agentSessions struct {
 	db        *sql.DB
 	cfg       Config
 	titles    sync.Map
+	settings  sync.Map
 	summaries map[string]agentFileSummary
 	history   atomic.Pointer[agentHistorySnapshot]
 }
@@ -37,6 +38,9 @@ func (a *agentSessions) open(c Config, broker *surfaceBroker) error {
 	a.state = broker.state
 	a.db = broker.state.registry.db
 	prefix := c.storedKey(c.ID + "~")
+	if err := a.loadSettings(prefix); err != nil {
+		return err
+	}
 	rows, err := a.db.Query("SELECT session,title FROM agent_session_names WHERE instr(session,?)=1", prefix)
 	if err != nil {
 		return err

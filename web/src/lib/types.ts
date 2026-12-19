@@ -116,6 +116,7 @@ export interface Provider {
   models: string[];
   agents: string[];
   variants?: Record<string, string[]>;
+  agentFiles?: Record<string, { image: boolean; audio: boolean }> | null;
   modelSpeeds?: Record<string, { base: string; id: string; faster: boolean }>;
   health: ProviderHealth;
   capabilities?: ProviderCapabilities;

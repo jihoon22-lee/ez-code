@@ -126,13 +126,19 @@
       "type": "table",
       "name": "agent_message_links",
       "table": "agent_message_links",
-      "sql": "CREATE TABLE agent_message_links( session TEXT NOT NULL, public_id TEXT NOT NULL, native_id TEXT, turn TEXT NOT NULL, after_id TEXT NOT NULL, digest TEXT NOT NULL, sent INTEGER NOT NULL, PRIMARY KEY(session,public_id), UNIQUE(session,native_id) )"
+      "sql": "CREATE TABLE agent_message_links( session TEXT NOT NULL, public_id TEXT NOT NULL, native_id TEXT, turn TEXT NOT NULL, after_id TEXT NOT NULL, digest TEXT NOT NULL, sent INTEGER NOT NULL, attachments TEXT NOT NULL DEFAULT '', PRIMARY KEY(session,public_id), UNIQUE(session,native_id) )"
     },
     {
       "type": "table",
       "name": "agent_session_names",
       "table": "agent_session_names",
       "sql": "CREATE TABLE agent_session_names(session TEXT PRIMARY KEY, title TEXT NOT NULL)"
+    },
+    {
+      "type": "table",
+      "name": "agent_session_settings",
+      "table": "agent_session_settings",
+      "sql": "CREATE TABLE agent_session_settings( session TEXT PRIMARY KEY,native TEXT UNIQUE NOT NULL,directory TEXT NOT NULL, model TEXT NOT NULL,mode TEXT NOT NULL,thinking TEXT NOT NULL,review INTEGER NOT NULL)"
     },
     {
       "type": "table",
@@ -434,6 +440,12 @@
         "name": "sent",
         "type": "INTEGER",
         "notNull": true
+      },
+      {
+        "name": "attachments",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
       }
     ],
     "agent_session_names": [
@@ -445,6 +457,43 @@
       {
         "name": "title",
         "type": "TEXT",
+        "notNull": true
+      }
+    ],
+    "agent_session_settings": [
+      {
+        "name": "session",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "native",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "directory",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "model",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "mode",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "thinking",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "review",
+        "type": "INTEGER",
         "notNull": true
       }
     ],

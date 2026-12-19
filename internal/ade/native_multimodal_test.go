@@ -170,7 +170,7 @@ for line in sys.stdin:
     method = msg.get("method", "")
     params = msg.get("params") or {}
     if method == "initialize":
-        send({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1, "agentInfo": {"name": "omp", "version": "19.8.0"}}})
+        send({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1, "agentInfo": {"name": "omp", "version": "19.8.0"}, "agentCapabilities":{"promptCapabilities":{"audio":True}}}})
     elif method == "session/new":
         send({"jsonrpc": "2.0", "id": mid, "result": {
             "sessionId": "acp-spd-1",

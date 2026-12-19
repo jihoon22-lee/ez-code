@@ -240,12 +240,12 @@ func TestAgentMessageLinksSurviveRestartsAndRespectScope(t *testing.T) {
 	a := open()
 	ctx := context.Background()
 	const sid = "same"
-	if err := a.beginTurn(ctx, sid, sid, dir, "", "msg_one", "repeat"); err != nil {
+	if err := a.beginTurn(ctx, sid, sid, dir, "", "msg_one", "repeat", nil); err != nil {
 		t.Fatal(err)
 	}
 	a.step(sid, "msg_one", "stream_1")
 	a.step(sid, "msg_one", "stream_2")
-	if err := a.beginTurn(ctx, sid, sid, dir, "", "msg_two", "repeat"); err != nil {
+	if err := a.beginTurn(ctx, sid, sid, dir, "", "msg_two", "repeat", nil); err != nil {
 		t.Fatal(err)
 	}
 	a.step(sid, "msg_two", "stream_3")
@@ -435,7 +435,7 @@ func checkResumedAgentTurn(t *testing.T, ctx context.Context, p *Provider, dir, 
 	if p.Protocol == protocolOMPACP {
 		agent = "default"
 	}
-	if _, err := scoped.sendPrompt(ctx, sid, "Say hi again", agent, "mock/mock-llm", "msg_resume"); err != nil {
+	if _, err := scoped.sendPrompt(ctx, sid, "Say hi again", agent, "mock/mock-llm", "msg_resume", agentTestDocuments()...); err != nil {
 		t.Fatal(err)
 	}
 	var id string
@@ -459,7 +459,7 @@ func checkResumedAgentTurn(t *testing.T, ctx context.Context, p *Provider, dir, 
 					t.Fatalf("unexpected text after reload: %q", text.String())
 				}
 				hist, _, err := scoped.historyPage(ctx, sid, historyCursor{}, 4, true)
-				if err != nil || len(hist) != 4 || hist[3].ID != id || hist[2].ID != "msg_resume" || hist[1].ID != previous || hist[0].ID != "msg_fixture" {
+				if err != nil || len(hist) != 4 || hist[3].ID != id || hist[2].ID != "msg_resume" || hist[2].Text != "Say hi again" || len(hist[2].Parts) != 3 || hist[1].ID != previous || hist[0].ID != "msg_fixture" {
 					t.Fatalf("resumed history changed: %+v %v", hist, err)
 				}
 				return
