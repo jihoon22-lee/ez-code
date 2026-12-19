@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -201,6 +202,7 @@ func startOMPACPProviderWithSurfaces(ctx context.Context, c Config, workspace st
 	go func() {
 		<-proc.exited
 		adapter.attn.cancelAll()
+		adapter.store.history.Store(nil)
 		adapter.hub.close()
 		close(p.exited)
 	}()
@@ -1343,6 +1345,7 @@ func (a *ompACPAdapter) buildRoutes() {
 		delete(a.sessions, native)
 		a.mu.Unlock()
 		a.store.titles.Delete(sid)
+		a.store.history.Store(nil)
 		a.hub.emit("session.deleted", sid, obj{"sessionID": sid})
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -1523,7 +1526,7 @@ func (a *ompACPAdapter) buildRoutes() {
 			http.NotFound(w, r)
 			return
 		}
-		msgs, err := readAgentHistory(a.cfg, s.acpSessionID(), s.Directory, s.FilePath)
+		msgs, err := a.store.readHistory(s.acpSessionID(), s.Directory, s.FilePath)
 		if err == nil {
 			err = a.store.resolveLinks(r.Context(), s.ID, msgs)
 		}
@@ -1756,8 +1759,9 @@ func (a *ompACPAdapter) enrichMessagesWithToolMeta(sid string, msgs []obj) {
 		snapshot[k] = v
 	}
 	a.mu.Unlock()
-	for _, m := range msgs {
-		for _, rawPart := range rows(m["content"]) {
+	for i, m := range msgs {
+		var content []any
+		for j, rawPart := range rows(m["content"]) {
 			part := object(rawPart)
 			if str(part["type"]) != "tool" {
 				continue
@@ -1770,11 +1774,21 @@ func (a *ompACPAdapter) enrichMessagesWithToolMeta(sid string, msgs []obj) {
 			if state == nil {
 				continue
 			}
-			meta := object(state["metadata"])
+			// History may be shared with a concurrent page, search or export.
+			if content == nil {
+				msgs[i] = maps.Clone(m)
+				content = slices.Clone(rows(m["content"]))
+				msgs[i]["content"] = content
+			}
+			part = maps.Clone(part)
+			content[j] = part
+			state = maps.Clone(state)
+			part["state"] = state
+			meta := maps.Clone(object(state["metadata"]))
 			if meta == nil {
 				meta = obj{}
-				state["metadata"] = meta
 			}
+			state["metadata"] = meta
 			if tm.Intent != "" && str(meta["intent"]) == "" {
 				meta["intent"] = tm.Intent
 			}

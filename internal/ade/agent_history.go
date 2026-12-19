@@ -3,8 +3,10 @@ package ade
 import (
 	"errors"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
+	"syscall"
 )
 
 // Native GET /message returns data newest first on a descending walk.
@@ -50,13 +52,43 @@ func writeAgentHistory(w http.ResponseWriter, r *http.Request, items []obj) {
 	writeJSON(w, obj{"data": items, "cursor": cursor})
 }
 
-func readAgentHistory(c Config, native, directory, file string) ([]obj, error) {
+// Retain at most one multi-page projection per adapter. The slice is
+// private to each reader. Message maps are immutable until copied by the
+// ID and tool metadata projections. Never cache a directory tree or raw file.
+type agentHistorySnapshot struct {
+	file, native, directory string
+	info                    os.FileInfo
+	items                   []obj
+}
+
+func sameAgentFile(prev, current os.FileInfo) bool {
+	if !os.SameFile(prev, current) || prev.Size() != current.Size() || !prev.ModTime().Equal(current.ModTime()) {
+		return false
+	}
+	// Rewriting the same number of bytes and restoring mtime still changes ctime.
+	a, aok := prev.Sys().(*syscall.Stat_t)
+	b, bok := current.Sys().(*syscall.Stat_t)
+	return aok && bok && a.Ctim == b.Ctim
+}
+
+func (a *agentSessions) readHistory(native, directory, file string) ([]obj, error) {
 	if file == "" {
-		file = findAgentSessionFile(sessionStorage(c), native)
+		file = findAgentSessionFile(sessionStorage(a.cfg), native)
 	}
 	// A new session has no file until its first turn.
 	if file == "" {
 		return []obj{}, nil
+	}
+	info, err := os.Lstat(file)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("invalid history file")
+	}
+	prior := a.history.Load()
+	if prior != nil && prior.file == file && prior.native == native && prior.directory == directory && sameAgentFile(prior.info, info) {
+		return slices.Clone(prior.items), nil
 	}
 	parsed, err := readJSONLFile(file, activeMessages)
 	if err != nil {
@@ -65,7 +97,15 @@ func readAgentHistory(c Config, native, directory, file string) ([]obj, error) {
 	if parsed.Summary.ID != native || (parsed.Summary.CWD != "" && directory != "" && resolveExistingPath(parsed.Summary.CWD) != resolveExistingPath(directory)) {
 		return nil, errors.New("session history has a different owner")
 	}
-	return jsonlToV2Messages(parsed.ActiveBranch), nil
+	items := jsonlToV2Messages(parsed.ActiveBranch)
+	// Small sessions already fit in one native page. Bound the retained
+	// input size and message count independently of the export limits.
+	if len(items) > maxHistoryLimit && len(items) <= 8192 && info.Size() <= 4<<20 {
+		if after, err := os.Lstat(file); err == nil && sameAgentFile(info, after) {
+			a.history.CompareAndSwap(prior, &agentHistorySnapshot{file, native, directory, info, slices.Clone(items)})
+		}
+	}
+	return items, nil
 }
 
 func serveAgentHistory(w http.ResponseWriter, r *http.Request, items []obj, err error) {

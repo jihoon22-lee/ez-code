@@ -469,3 +469,94 @@ func checkResumedAgentTurn(t *testing.T, ctx context.Context, p *Provider, dir, 
 		}
 	}
 }
+
+func TestMultiPageAgentHistoryNeverReusesAnotherOwnerOrMutation(t *testing.T) {
+	dir, root := t.TempDir(), t.TempDir()
+	file := filepath.Join(root, "long.jsonl")
+	writeAgentFixture(t, file, "long", dir, 240, true)
+	var a agentSessions
+	one, err := a.readHistory("long", dir, file)
+	if err != nil || len(one) != 240 || a.history.Load() == nil {
+		t.Fatalf("first read: %v", err)
+	}
+	hit := a.history.Load()
+	// A filtered page changes order in place. A receipt changes the public
+	// ID. Neither may change the Native snapshot read for the next request.
+	linkAgentMessages(one, []agentMessageLink{{public: "public", digest: handoffDigest("한글표식 0")}})
+	if one[0]["id"] != "public" {
+		t.Fatal("fixture not linked")
+	}
+	writeAgentHistory(httptest.NewRecorder(), httptest.NewRequest("GET", "/?order=desc&type=user&limit=1", nil), one)
+	two, err := a.readHistory("long", dir, file)
+	if err != nil || two[0]["id"] != "item000000" || two[1]["type"] != "assistant" || hit != a.history.Load() {
+		t.Fatalf("history mutated: %v", err)
+	}
+	if _, err := a.readHistory("long", t.TempDir(), file); err == nil {
+		t.Fatal("unrelated workspace hit cache")
+	}
+	if _, err := a.readHistory("other", dir, file); err == nil {
+		t.Fatal("unrelated session hit cache")
+	}
+	original := hit.info.ModTime()
+	b, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Millisecond)
+	if err := os.WriteFile(file, []byte(strings.Replace(string(b), "한글표식 0", "변경표식 0", 1)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(file, original, original); err != nil {
+		t.Fatal(err)
+	}
+	three, err := a.readHistory("long", dir, file)
+	if err != nil || projectMessageText(three[0]) != "변경표식 0" {
+		t.Fatalf("same-size edit hidden: %v", err)
+	}
+	next := file + ".new"
+	writeAgentFixture(t, next, "long", dir, 240, true)
+	if err := os.Chtimes(next, original, original); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(next, file); err != nil {
+		t.Fatal(err)
+	}
+	four, err := a.readHistory("long", dir, file)
+	if err != nil || projectMessageText(four[0]) != "한글표식 0" {
+		t.Fatalf("file replacement hidden: %v", err)
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.readHistory("long", dir, file); !os.IsNotExist(err) {
+		t.Fatal("deleted file hit cache")
+	}
+}
+
+func TestAgentHistoryToolMetadataIsPrivateToEachReader(t *testing.T) {
+	a := &ompACPAdapter{sessions: map[string]*ompSessionState{"x": {}}}
+	a.recordACPToolMeta("x", "call1", obj{"_meta": obj{"intent": "read"}, "locations": []any{obj{"path": "a.go", "line": float64(3)}}})
+	a.recordACPToolMeta("x", "call2", obj{"_meta": obj{"intent": "write"}})
+	parts := []any{obj{"type": "tool", "id": "call1", "state": obj{"metadata": obj{"tag": "prior"}}}, obj{"type": "tool", "id": "call2", "state": obj{}}}
+	native := obj{"content": parts}
+	done := make(chan []obj, 8)
+	for range 8 {
+		go func() {
+			msgs := []obj{native}
+			a.enrichMessagesWithToolMeta("x", msgs)
+			done <- msgs
+		}()
+	}
+	for range 8 {
+		msgs := <-done
+		enriched := rows(msgs[0]["content"])
+		first := object(object(object(enriched[0])["state"])["metadata"])
+		second := object(object(object(enriched[1])["state"])["metadata"])
+		if first["intent"] != "read" || len(first["locations"].([]obj)) != 1 || first["tag"] != "prior" || second["intent"] != "write" {
+			t.Fatalf("missing metadata: %v", msgs)
+		}
+	}
+	if object(object(object(parts[0])["state"])["metadata"])["intent"] != nil || object(object(parts[1])["state"])["metadata"] != nil {
+		t.Fatal("mutated a shared session")
+	}
+}

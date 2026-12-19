@@ -184,6 +184,7 @@ func startPiRPCProviderWithSurfaces(ctx context.Context, c Config, workspace str
 			case <-ctx.Done():
 				adapter.shutdownAllWorkers()
 				adapter.attn.cancelAll()
+				adapter.store.history.Store(nil)
 				adapter.hub.close()
 				close(p.exited)
 				return
@@ -1284,6 +1285,7 @@ func (a *piRPCAdapter) buildRoutes() {
 		delete(a.sessions, sid)
 		a.mu.Unlock()
 		a.store.titles.Delete(sid)
+		a.store.history.Store(nil)
 		a.hub.emit("session.deleted", sid, obj{"sessionID": sid})
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -1458,7 +1460,7 @@ func (a *piRPCAdapter) buildRoutes() {
 			http.NotFound(w, r)
 			return
 		}
-		msgs, err := readAgentHistory(a.cfg, s.ID, s.Directory, s.FilePath)
+		msgs, err := a.store.readHistory(s.ID, s.Directory, s.FilePath)
 		if err == nil {
 			err = a.store.resolveLinks(r.Context(), s.ID, msgs)
 		}

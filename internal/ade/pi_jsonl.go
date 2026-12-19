@@ -690,8 +690,8 @@ type agentFileSummary struct {
 	summary jsonlSessionSummary
 }
 
-// Called under agentSessions.mutations. Only summaries, never message
-// bodies or conversation trees, stay in memory between list requests.
+// Called under agentSessions.mutations. The list cache holds only
+// summaries and never includes messages or conversation trees.
 func (a *agentSessions) list(root, directory string) ([]jsonlSessionSummary, error) {
 	files, err := agentSessionFiles(root)
 	if err != nil {
@@ -712,7 +712,7 @@ func (a *agentSessions) list(root, directory string) ([]jsonlSessionSummary, err
 			continue
 		}
 		cached, ok := a.summaries[file]
-		if !ok || !os.SameFile(cached.info, info) || cached.info.Size() != info.Size() || !cached.info.ModTime().Equal(info.ModTime()) {
+		if !ok || !sameAgentFile(cached.info, info) {
 			parsed, err := readJSONLFile(file, summaryOnly)
 			if err != nil {
 				continue

@@ -3,6 +3,7 @@ package ade
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"os"
 	"strings"
@@ -54,7 +55,7 @@ func (a *agentSessions) beginTurn(ctx context.Context, sid, native, dir, file, i
 	if id == "" {
 		return nil
 	}
-	history, err := readAgentHistory(a.cfg, native, dir, file)
+	history, err := a.readHistory(native, dir, file)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -187,6 +188,7 @@ func linkAgentMessages(items []obj, links []agentMessageLink) []agentMessageLink
 		taken[at] = link.public
 	}
 	for i, id := range taken {
+		items[i] = maps.Clone(items[i])
 		items[i]["nativeID"] = items[i]["id"]
 		items[i]["id"] = id
 	}

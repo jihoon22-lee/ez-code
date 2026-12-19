@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // Pi can rename only through an attached worker. ACP has no portable
@@ -25,6 +26,7 @@ type agentSessions struct {
 	cfg       Config
 	titles    sync.Map
 	summaries map[string]agentFileSummary
+	history   atomic.Pointer[agentHistorySnapshot]
 }
 
 func (a *agentSessions) open(c Config, broker *surfaceBroker) error {
