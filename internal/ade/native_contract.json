@@ -47,7 +47,7 @@
     {"method": "GET", "path": "/api/shell/{}/output"},
     {"method": "GET", "path": "/api/experimental/session/{}/context/usage", "pins": ["2.5.1", "2.6.3"], "note": "probed at run time; older versions do not serve it"},
     {"method": "GET", "path": "/api/experimental/session/{}/asset", "pins": ["2.6.3"], "note": "session media and generated assets index (OpenCode 2.6.3+)"},
-    {"method": "GET", "path": "/api/experimental/media/{}", "note": "session media asset content proxy"},
+    {"method": "GET", "path": "/api/experimental/blob/{}/content", "pins": ["2.5.1", "2.6.3"], "note": "session asset bytes after checking session ownership"},
     {"method": "GET", "path": "/api/experimental/automation", "pins": ["2.4.3", "2.5.1", "2.6.3"], "note": "native automations list"},
     {"method": "POST", "path": "/api/experimental/automation", "pins": ["2.4.3", "2.5.1", "2.6.3"], "note": "native automation create"},
     {"method": "PATCH", "path": "/api/experimental/automation/{}", "pins": ["2.6.3"], "note": "native automation in-place edit (OpenCode 2.6.3+)"},

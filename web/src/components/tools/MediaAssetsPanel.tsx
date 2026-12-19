@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Download, Film, FileText, Image as ImageIcon, Music, RefreshCw, X } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import type { SessionAssetItem } from "../../lib/types";
@@ -23,7 +23,7 @@ function formatBytes(n?: number): string {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function MediaAssetsPanel({ sessionKey }: { sessionKey?: string }) {
+export function MediaAssetsPanel({ sessionKey, storageScope = "" }: { sessionKey?: string; storageScope?: string }) {
   const [assets, setAssets] = useState<SessionAssetItem[]>([]);
   const [supported, setSupported] = useState<boolean>(true);
   const [loading, setLoading] = useState(false);
@@ -31,28 +31,51 @@ export function MediaAssetsPanel({ sessionKey }: { sessionKey?: string }) {
   const [filter, setFilter] = useState<FilterKind>("all");
   const [preview, setPreview] = useState<SessionAssetItem | null>(null);
 
-  const load = useCallback(async () => {
-    if (!sessionKey) {
-      setAssets([]);
-      return;
-    }
+  const pending = useRef<AbortController | null>(null);
+  const [next, setNext] = useState("");
+  const [reason, setReason] = useState("");
+  const load = useCallback(async (cursor = "") => {
+    pending.current?.abort();
+    if (!sessionKey) return;
+    const controller = new AbortController();
+    pending.current = controller;
     setLoading(true);
     try {
-      const res = await api<{ supported: boolean; assets: SessionAssetItem[] }>(
-        `/api/sessions/${encodeURIComponent(sessionKey)}/assets`,
+      const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
+      const res = await api<{ supported: boolean; assets: SessionAssetItem[]; reason?: string; next?: string }>(
+        `/api/sessions/${encodeURIComponent(sessionKey)}/assets${query}`,
+        { signal: controller.signal, sessionStore: storageScope },
       );
+      if (controller.signal.aborted) return;
       setSupported(res.supported);
-      setAssets(res.assets ?? []);
+      setReason(res.reason ?? "");
+      setNext(res.next === cursor ? "" : res.next ?? "");
+      if (!cursor) setPreview(null);
+      setAssets((prior) => cursor ? [...new Map([...prior, ...res.assets].map((a) => [a.id, a])).values()] : res.assets);
       setError("");
     } catch (err) {
+      if (controller.signal.aborted) return;
+      if (!cursor) {
+        setPreview(null);
+        setAssets([]);
+        setNext("");
+      }
       setError(err instanceof ApiError ? err.message : "미디어 에셋을 불러오지 못했습니다.");
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
-  }, [sessionKey]);
+  }, [sessionKey, storageScope]);
+
+  function unavailable(id: string) {
+    setAssets((list) => list.map((asset) => asset.id === id ? {
+      ...asset, contentUrl: undefined, unavailableReason: "원본 파일을 읽지 못했습니다. 새로고침해 다시 확인하세요.",
+    } : asset));
+    setPreview((current) => current?.id === id ? null : current);
+  }
 
   useEffect(() => {
     void load();
+    return () => pending.current?.abort();
   }, [load]);
 
   useEffect(() => {
@@ -112,14 +135,14 @@ export function MediaAssetsPanel({ sessionKey }: { sessionKey?: string }) {
             {error}
           </div>
         )}
-        {!supported && !loading && (
+        {!supported && !loading && !error && (
           <EmptyState
             icon={<ImageIcon size={18} />}
-            title="미디어 에셋 미지원"
-            description="이 세션의 Provider는 OpenCode 2.6.3 세션 미디어 에셋 API를 지원하지 않습니다."
+            title="미디어 자산을 사용할 수 없습니다"
+            description={reason || "이 세션의 Provider가 미디어 자산 API를 지원하지 않습니다."}
           />
         )}
-        {supported && !loading && filtered.length === 0 && (
+        {supported && !loading && !error && !next && filtered.length === 0 && (
           <EmptyState
             icon={<ImageIcon size={18} />}
             title="미디어 에셋이 없습니다"
@@ -140,13 +163,14 @@ export function MediaAssetsPanel({ sessionKey }: { sessionKey?: string }) {
                   <button
                     type="button"
                     onClick={() => asset.contentUrl && setPreview(asset)}
+                    aria-label={title + " 미리보기"}
                     disabled={!asset.contentUrl}
                     className="relative aspect-video w-full bg-bg/80 flex items-center justify-center overflow-hidden cursor-pointer disabled:cursor-default"
                   >
                     {isImg && asset.contentUrl ? (
-                      <img src={asset.contentUrl} alt={title} className="h-full w-full object-cover" loading="lazy" />
+                      <img src={asset.contentUrl} onError={() => unavailable(asset.id)} alt={title} className="h-full w-full object-cover" loading="lazy" />
                     ) : isVid && asset.contentUrl ? (
-                      <video src={asset.contentUrl} className="h-full w-full object-cover" muted playsInline preload="metadata" />
+                      <video src={asset.contentUrl} onError={() => unavailable(asset.id)} className="h-full w-full object-cover" muted playsInline preload="metadata" />
                     ) : isAud ? (
                       <Music size={22} className="text-dim" />
                     ) : isVid ? (
@@ -179,6 +203,9 @@ export function MediaAssetsPanel({ sessionKey }: { sessionKey?: string }) {
                         </a>
                       )}
                     </div>
+                    {asset.unavailableReason && (
+                      <p className="break-words text-[12px] text-dim">{asset.unavailableReason}</p>
+                    )}
                     <div className="flex flex-wrap items-center gap-1 text-[12px] text-faint">
                       <Badge className="text-[12px]">{asset.type}</Badge>
                       {dims && <span>{dims}</span>}
@@ -189,6 +216,11 @@ export function MediaAssetsPanel({ sessionKey }: { sessionKey?: string }) {
               );
             })}
           </div>
+        )}
+        {supported && next && (
+          <Button className="mt-3 w-full" variant="secondary" disabled={loading} onClick={() => void load(next)}>
+            {loading ? "불러오는 중…" : "미디어 더 보기"}
+          </Button>
         )}
       </div>
 
@@ -217,11 +249,11 @@ export function MediaAssetsPanel({ sessionKey }: { sessionKey?: string }) {
               </div>
             </div>
             {preview.type === "image" ? (
-              <img src={preview.contentUrl} alt={preview.name || preview.id} className="max-h-[75vh] max-w-[82vw] rounded object-contain" />
+              <img src={preview.contentUrl} onError={() => unavailable(preview.id)} alt={preview.name || preview.id} className="max-h-[75vh] max-w-[82vw] rounded object-contain" />
             ) : preview.type === "video" ? (
-              <video src={preview.contentUrl} controls className="max-h-[75vh] max-w-[82vw] rounded" />
+              <video src={preview.contentUrl} onError={() => unavailable(preview.id)} controls className="max-h-[75vh] max-w-[82vw] rounded" />
             ) : preview.type === "audio" ? (
-              <audio src={preview.contentUrl} controls className="w-80" />
+              <audio src={preview.contentUrl} onError={() => unavailable(preview.id)} controls className="w-80 max-w-[80vw]" />
             ) : (
               <iframe src={preview.contentUrl} title={preview.name || preview.id} className="h-[70vh] w-[75vw] rounded border border-border bg-white" />
             )}

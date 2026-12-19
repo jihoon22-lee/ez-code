@@ -559,6 +559,8 @@ function turnMenuHeader(turn: GroupedTurn): string {
 
 export interface TurnSpeechTarget {
   providerId: string;
+  model: string;
+  storageScope: string;
   project: string;
   workspace: string;
 }
@@ -567,8 +569,11 @@ function TurnSpeechButton({ text, target }: { text: string; target: TurnSpeechTa
   const [state, setState] = useState<"idle" | "loading" | "playing">("idle");
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const urlRef = useRef<string>("");
+  const pending = useRef<AbortController | null>(null);
 
   const cleanup = useCallback(() => {
+    pending.current?.abort();
+    pending.current = null;
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.onended = null;
@@ -582,7 +587,7 @@ function TurnSpeechButton({ text, target }: { text: string; target: TurnSpeechTa
     setState("idle");
   }, []);
 
-  useEffect(() => cleanup, [cleanup]);
+  useEffect(() => cleanup, [cleanup, target, text]);
 
   async function toggle() {
     if (state === "playing") {
@@ -590,14 +595,22 @@ function TurnSpeechButton({ text, target }: { text: string; target: TurnSpeechTa
       return;
     }
     if (state === "loading") return;
+    if (new TextEncoder().encode(text.trim()).length > 8192) {
+      toast("음성으로 읽을 수 있는 응답은 최대 8,192바이트입니다", "info");
+      return;
+    }
     setState("loading");
+    const controller = new AbortController();
+    pending.current = controller;
     try {
       const res = await fetch(`/api/providers/${encodeURIComponent(target.providerId)}/audio/speech`, {
         method: "POST",
         credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        headers: { "Content-Type": "application/json", "X-Ez-Session-Store": "v1:" + target.storageScope },
         body: JSON.stringify({
-          text: text.slice(0, 8000),
+          text: text.trim(),
+          model: target.model,
           project: target.project,
           workspace: target.workspace,
         }),
@@ -609,6 +622,7 @@ function TurnSpeechButton({ text, target }: { text: string; target: TurnSpeechTa
         return;
       }
       const blob = await res.blob();
+      if (controller.signal.aborted) return;
       const url = URL.createObjectURL(blob);
       const audio = new Audio(url);
       urlRef.current = url;
@@ -621,6 +635,7 @@ function TurnSpeechButton({ text, target }: { text: string; target: TurnSpeechTa
       setState("playing");
       await audio.play();
     } catch {
+      if (controller.signal.aborted) return;
       toast("음성 재생에 실패했습니다", "error");
       cleanup();
     }
@@ -632,7 +647,7 @@ function TurnSpeechButton({ text, target }: { text: string; target: TurnSpeechTa
       data-turn-tts
       disabled={state === "loading"}
       onClick={() => void toggle()}
-      title={state === "playing" ? "음성 재생 정지" : "응답 음성으로 듣기 (OpenCode TTS)"}
+      title={state === "playing" ? "음성 재생 정지" : `음성으로 듣기 · ${target.model}`}
       aria-label={state === "playing" ? "음성 재생 정지" : "음성으로 듣기"}
       className={cn(
         "inline-flex items-center justify-center gap-1 h-6 px-1.5 pointer-coarse:h-[38px] pointer-coarse:w-[38px] pointer-coarse:px-0 rounded text-[12px] cursor-pointer whitespace-nowrap shrink-0 transition-opacity disabled:opacity-40",
@@ -715,7 +730,7 @@ export const MessageTurn = memo(function MessageTurn({
   onOpenImage?: (image: { src: string; name: string }) => void;
   /** Offered on running shell tools while the session runs and its Provider can move them to the background. */
   background?: ShellBackground;
-  /** OpenCode 2.6.3+ TTS target for assistant turns when provider-multimodal-v101 is active. */
+  /** OpenCode 2.6.3+ TTS target for assistant turns when a speech model is selected. */
   ttsTarget?: TurnSpeechTarget;
 }) {
   countRender("turn");

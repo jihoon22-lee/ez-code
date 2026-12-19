@@ -47,18 +47,22 @@ func TestNativeMultimodalSpeechAndAutomations(t *testing.T) {
 	var lastPatched obj
 	fakeNative := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/model":
+			writeJSON(w, obj{"data": []obj{{"type": "speech", "id": "say", "providerID": "demo", "enabled": true}, {"type": "transcription", "id": "stt", "providerID": "demo", "enabled": true}}})
 		case r.Method == http.MethodPost && r.URL.Path == "/api/experimental/generate/transcription":
-			writeJSON(w, obj{"text": "안녕하세요 테스트입니다"})
+			writeJSON(w, obj{"data": obj{"text": "안녕하세요 테스트입니다"}})
 		case r.Method == http.MethodPost && r.URL.Path == "/api/experimental/generate/speech":
 			w.Header().Set("Content-Type", "audio/mpeg")
 			_, _ = w.Write(fakeAudio)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/experimental/automation":
-			writeJSON(w, obj{"data": []obj{{"id": "aut_demo123", "name": "Nightly Lint", "status": "active", "timeout": "5 minutes", "action": obj{"type": "shell", "command": "npm run lint"}}}})
+			writeJSON(w, obj{"data": []obj{{"id": "aut_demo123", "directory": wsDir, "sessionID": "ses_owner", "name": "Nightly Lint", "status": "active", "timeout": "5 minutes", "action": obj{"type": "shell", "command": "npm run lint"}}}})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/session/ses_owner":
+			writeJSON(w, obj{"data": obj{"id": "ses_owner", "location": obj{"directory": wsDir}}})
 		case r.Method == http.MethodPatch && r.URL.Path == "/api/experimental/automation/aut_demo123":
 			_ = json.NewDecoder(r.Body).Decode(&lastPatched)
-			writeJSON(w, obj{"id": "aut_demo123", "name": str(lastPatched["name"]), "timeout": str(lastPatched["timeout"]), "status": "active"})
+			writeJSON(w, obj{"data": obj{"id": "aut_demo123", "directory": wsDir, "sessionID": "ses_owner", "name": str(lastPatched["name"]), "timeout": str(lastPatched["timeout"]), "status": "active"}})
 		case r.Method == http.MethodPost && r.URL.Path == "/api/experimental/automation/aut_demo123/pause":
-			writeJSON(w, obj{"id": "aut_demo123", "status": "paused"})
+			writeJSON(w, obj{"data": obj{"id": "aut_demo123", "directory": wsDir, "sessionID": "ses_owner", "status": "paused"}})
 		case r.Method == http.MethodDelete && r.URL.Path == "/api/experimental/automation/aut_demo123":
 			w.WriteHeader(http.StatusNoContent)
 		default:
@@ -73,6 +77,7 @@ func TestNativeMultimodalSpeechAndAutomations(t *testing.T) {
 	p251 := &Provider{Config: Config{ID: "oc251", Protocol: "v2", Version: "2.5.1"}, upstream: true, address: fakeNative.URL, client: fakeNative.Client()}
 	s.projects[proj.ID] = proj
 	s.providers["oc263"] = p263
+	s.sessions["oc263~ses_owner"] = Session{Key: "oc263~ses_owner", Native: "ses_owner", Provider: "oc263", Project: proj.ID, Workspace: "ws-1"}
 	s.providers["oc251"] = p251
 	s.controls = map[string]*providerControl{
 		"oc263": {config: p263.Config, lifecycle: "running"},

@@ -2,8 +2,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Project, Provider } from "../../lib/types";
-import { NativeAutomationsSection } from "./NativeAutomationsSection";
+import type { Project, Provider, Session } from "../../lib/types";
+import { NativeAutomationsSection, type NativeAutomation } from "./NativeAutomationsSection";
 
 const provider263: Provider = {
   id: "oc-263",
@@ -64,25 +64,25 @@ describe("NativeAutomationsSection", () => {
             supported: true,
             automations: [
               {
-                id: "auto_1",
+                id: "aut_1",
                 name: "야간 린트 점검",
                 paused: false,
-                timeout: 90000,
+                timeout: "90 seconds",
                 trigger: { type: "cron", cron: "0 2 * * *" },
-                action: { type: "command", command: "pnpm lint" },
+                action: { type: "shell", command: "pnpm lint" },
               },
             ],
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
-      if (method === "POST" && url.includes("/automations/auto_1/run?")) {
+      if (method === "POST" && url.includes("/automations/aut_1/run?")) {
         return new Response(JSON.stringify({ ok: true }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
       }
-      if (method === "POST" && url.includes("/automations/auto_1/pause?")) {
+      if (method === "POST" && url.includes("/automations/aut_1/pause?")) {
         return new Response(JSON.stringify({ ok: true }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
@@ -92,7 +92,7 @@ describe("NativeAutomationsSection", () => {
     });
 
     await act(async () => {
-      root.render(<NativeAutomationsSection providers={[provider263]} projects={[projectOne]} />);
+      root.render(<NativeAutomationsSection providers={[provider263]} projects={[projectOne]} sessions={[]} />);
     });
     await flush();
 
@@ -108,7 +108,7 @@ describe("NativeAutomationsSection", () => {
     await flush();
 
     expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining("/api/providers/oc-263/automations/auto_1/run?project=proj-1&workspace=ws-1"),
+      expect.stringContaining("/api/providers/oc-263/automations/aut_1/run?project=proj-1&workspace=ws-1"),
       expect.objectContaining({ method: "POST" }),
     );
 
@@ -120,8 +120,114 @@ describe("NativeAutomationsSection", () => {
     await flush();
 
     expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining("/api/providers/oc-263/automations/auto_1/pause?project=proj-1&workspace=ws-1"),
+      expect.stringContaining("/api/providers/oc-263/automations/aut_1/pause?project=proj-1&workspace=ws-1"),
       expect.objectContaining({ method: "POST" }),
     );
+  });
+
+  const owner: Session = {
+    key: "oc-263~ses_owner", native: "ses_owner", provider: "oc-263",
+    title: "로컬 세션", project: projectOne.id, workspace: "ws-1", status: "idle",
+    updated: 1, attention: { known: true, permissions: 0, questions: 0 },
+  };
+
+  async function renderEditor(items: NativeAutomation[], sessions: Session[] = [owner]) {
+    const captured: { method: string; body: Record<string, unknown>; store: string | null }[] = [];
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init: RequestInit) => {
+      const url = new URL(String(input), "http://localhost");
+      expect(url.searchParams.get("workspace")).toBe("ws-1");
+      expect(url.searchParams.get("project")).toBe(projectOne.id);
+      const method = init.method ?? "GET";
+      if (method === "GET") return Response.json({ supported: true, automations: items });
+      captured.push({ method, body: JSON.parse(String(init.body)), store: new Headers(init.headers).get("X-Ez-Session-Store") });
+      return Response.json({ data: { id: "aut_1" } });
+    });
+    await act(async () => {
+      root.render(<NativeAutomationsSection providers={[provider263]} projects={[projectOne]} sessions={sessions} />);
+    });
+    await flush();
+    return captured;
+  }
+
+  async function clickButton(label: string) {
+    const button = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === label);
+    expect(button, label).toBeTruthy();
+    await act(async () => { button!.click(); });
+  }
+
+  async function field(id: string, value: string) {
+    const el = document.getElementById(id)!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")!.set!.call(el, value);
+      el.dispatchEvent(new Event(el.tagName === "SELECT" ? "change" : "input", { bubbles: true }));
+    });
+  }
+
+  async function submit() {
+    await act(async () => {
+      document.querySelector('[role="dialog"] form')!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flush();
+  }
+
+  it.each(["shell", "code", "prompt"])("sends scoped create and update bodies for %s", async (kind) => {
+    const content = kind === "shell" ? "git status" : kind === "code" ? "return {}" : "확인";
+    const action = { type: kind, [kind === "shell" ? "command" : kind]: content };
+    const extra = kind === "prompt" ? { to: { session: owner.native } } : kind === "code" ? { args: { n: 1 } } : {};
+    const trigger = { type: "cron", cron: "30 8 * * 1-5" };
+    const writes = await renderEditor([{
+      id: "aut_1", name: "검토", sessionID: owner.native, status: "active",
+      timeout: kind === "prompt" ? undefined : "1 hour", action: { ...action, ...extra }, trigger: { ...trigger, tz: "Asia/Seoul" },
+    }]);
+    await clickButton("자동화 만들기");
+    await field("auto-name", "검토");
+    await field("auto-kind", kind);
+    await field("auto-body", content);
+    await field("auto-cron", "  ");
+    await submit();
+    expect(writes).toHaveLength(0);
+    await field("auto-cron", trigger.cron);
+    await submit();
+    expect(writes).toEqual([{ method: "POST", store: "v1:", body: {
+      name: "검토", action, trigger, sessionID: "ses_owner", ...(kind !== "prompt" && { timeout: "2 minutes" }),
+    } }]);
+
+    await clickButton("편집");
+    expect((document.getElementById("auto-session") as HTMLSelectElement).disabled).toBe(true);
+    await field("auto-name", "수정");
+    await submit();
+    expect(writes[1]).toEqual({ method: "PATCH", store: "v1:", body: {
+      name: "수정", action: { ...action, ...extra }, trigger: { ...trigger, tz: "Asia/Seoul" },
+      ...(kind !== "prompt" && { timeout: "1 hour" }),
+    } });
+  });
+
+  it("preserves non-cron triggers, clears timeout when switching to prompt and filters session owners", async () => {
+    const writes = await renderEditor([{
+      id: "aut_daily", name: "로컬", sessionID: owner.native, action: { type: "code", code: "check" },
+      timeout: "30 seconds", trigger: { type: "every", every: "1 hour" },
+    }], [owner, ...[{ project: "other" }, { provider: "other" }, { storageScope: "old" },
+      { workspace: "next" }, { readOnlyReview: true }, { archived: true }].map((patch, n) => ({
+      ...owner, ...patch, key: "other" + n, native: "ses_other" + n,
+    }))]);
+    await clickButton("편집");
+    expect(document.querySelectorAll("#auto-session option")).toHaveLength(2);
+    expect(document.getElementById("auto-cron")).toBeNull();
+    await field("auto-kind", "prompt");
+    await field("auto-body", "검토");
+    expect(document.getElementById("auto-timeout")).toBeNull();
+    await submit();
+    expect(writes[0].body).toEqual({ name: "로컬", action: { type: "prompt", prompt: "검토" }, timeout: false });
+  });
+
+  it("reports an unavailable server, with no submit action", async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({ supported: false, reason: "현재 작업 경로에서 꺼짐", automations: [] }));
+    await act(async () => {
+      root.render(<NativeAutomationsSection providers={[provider263]} projects={[projectOne]} sessions={[owner]} />);
+    });
+    await flush();
+    expect(host.textContent).toContain("현재 작업 경로에서 꺼짐");
+    await clickButton("자동화 만들기");
+    expect(document.getElementById("auto-body")).toBeNull();
   });
 });

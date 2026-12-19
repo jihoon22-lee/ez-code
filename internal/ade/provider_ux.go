@@ -8,11 +8,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 )
-
-var safeMediaHashRe = regexp.MustCompile(`^[A-Za-z0-9._-]{4,128}$`)
 
 func (p *Provider) requestAgentAdapter(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {
 	if p == nil || !isAgentProtocol(p.Protocol) || p.client == nil {
@@ -39,17 +36,6 @@ func (p *Provider) requestAgentAdapter(ctx context.Context, method, path string,
 	}
 	return resp, nil
 }
-func (p *Provider) supportsSessionAssets() bool {
-	if p == nil || isAgentProtocol(p.Protocol) {
-		return false
-	}
-	v := p.Version
-	if !p.upstream && p.treatedAs != "" {
-		v = p.treatedAs
-	}
-	return compareSemver(v, "2.6.3") >= 0
-}
-
 func (s *State) providerUXRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/providers/{id}/agent-extensions", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -172,165 +158,4 @@ func (s *State) providerUXRoutes(mux *http.ServeMux) {
 		}
 		writeJSON(w, obj{"supported": true, "online": true, "provider": id, "reports": reports})
 	})
-}
-
-func (s *State) sessionAssetRoutes(mux *http.ServeMux, lookup func(http.ResponseWriter, *http.Request) (Session, *Provider)) {
-	mux.HandleFunc("GET /api/sessions/{key}/assets", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		row, p := lookup(w, r)
-		if p == nil {
-			return
-		}
-		if !p.supportsSessionAssets() {
-			writeJSON(w, obj{"supported": false, "assets": []obj{}})
-			return
-		}
-		s.mu.Lock()
-		ws, ok := s.projects[row.Project].workspace(row.Workspace)
-		s.mu.Unlock()
-		if !ok {
-			http.NotFound(w, r)
-			return
-		}
-		scoped := p.inWorkspace(row.Project, ws)
-		endpoint := "/api/experimental/session/" + url.PathEscape(row.Native) + "/asset"
-		if t := strings.TrimSpace(r.URL.Query().Get("type")); t != "" {
-			endpoint += "?type=" + url.QueryEscape(t)
-		}
-		resp, err := scoped.request(r.Context(), http.MethodGet, endpoint, nil)
-		if err != nil {
-			var ne *nativeHTTPError
-			if errors.As(err, &ne) && ne.status == http.StatusNotFound {
-				writeJSON(w, obj{"supported": false, "assets": []obj{}})
-				return
-			}
-			http.Error(w, "세션 미디어 에셋을 불러오지 못했습니다.", http.StatusBadGateway)
-			return
-		}
-		defer resp.Body.Close()
-		var raw obj
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&raw); err != nil {
-			http.Error(w, "세션 미디어 에셋을 해석하지 못했습니다.", http.StatusBadGateway)
-			return
-		}
-		list := rows(raw["data"])
-		assets := make([]obj, 0, len(list))
-		for _, item := range list {
-			a := object(item)
-			if a == nil {
-				continue
-			}
-			hash := str(a["hash"])
-			if hash == "" {
-				hash = str(object(a["media"])["hash"])
-			}
-			entry := obj{
-				"id":        str(a["id"]),
-				"messageId": str(a["messageID"]),
-				"callId":    str(a["callID"]),
-				"type":      str(a["type"]),
-				"source":    str(a["source"]),
-				"mime":      str(a["mime"]),
-				"name":      str(a["name"]),
-				"path":      str(a["path"]),
-				"hash":      hash,
-			}
-			if wv, ok := a["width"].(float64); ok && wv > 0 {
-				entry["width"] = int(wv)
-			}
-			if hv, ok := a["height"].(float64); ok && hv > 0 {
-				entry["height"] = int(hv)
-			}
-			if bv, ok := a["bytes"].(float64); ok && bv > 0 {
-				entry["bytes"] = int64(bv)
-			}
-			if tm := object(a["time"]); tm != nil {
-				if c, ok := tm["created"].(float64); ok {
-					entry["created"] = int64(c)
-				}
-				if u, ok := tm["updated"].(float64); ok {
-					entry["updated"] = int64(u)
-				}
-			}
-			if status := str(a["status"]); status != "" {
-				entry["status"] = status
-			}
-			if prog, ok := a["progress"].(float64); ok {
-				entry["progress"] = prog
-			}
-			if safeMediaHashRe.MatchString(hash) {
-				entry["contentUrl"] = "/api/sessions/" + url.PathEscape(row.Key) + "/assets/" + url.PathEscape(hash) + "/content"
-			}
-			assets = append(assets, entry)
-		}
-		writeJSON(w, obj{
-			"supported": true,
-			"assets":    assets,
-			"counts":    raw["counts"],
-		})
-	})
-
-	mux.HandleFunc("GET /api/sessions/{key}/assets/{hash}/content", func(w http.ResponseWriter, r *http.Request) {
-		row, p := lookup(w, r)
-		if p == nil {
-			return
-		}
-		if !p.supportsSessionAssets() {
-			http.NotFound(w, r)
-			return
-		}
-		hash := r.PathValue("hash")
-		if !safeMediaHashRe.MatchString(hash) || strings.Contains(hash, "..") {
-			http.Error(w, "올바른 미디어 식별자가 아닙니다.", http.StatusBadRequest)
-			return
-		}
-		s.mu.Lock()
-		ws, ok := s.projects[row.Project].workspace(row.Workspace)
-		s.mu.Unlock()
-		if !ok {
-			http.NotFound(w, r)
-			return
-		}
-		scoped := p.inWorkspace(row.Project, ws)
-		resp, err := scoped.request(r.Context(), http.MethodGet, "/api/experimental/media/"+url.PathEscape(hash), nil)
-		if err != nil {
-			http.Error(w, "미디어 콘텐츠를 읽지 못했습니다.", http.StatusBadGateway)
-			return
-		}
-		defer resp.Body.Close()
-		ct := strings.TrimSpace(resp.Header.Get("Content-Type"))
-		if !allowedAssetContentType(ct) {
-			ct = "application/octet-stream"
-		}
-		w.Header().Set("Content-Type", ct)
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Cache-Control", "private, max-age=300")
-		if ct == "application/octet-stream" {
-			w.Header().Set("Content-Disposition", "attachment")
-		}
-		_, _ = io.Copy(w, io.LimitReader(resp.Body, 50<<20))
-	})
-}
-
-func allowedAssetContentType(ct string) bool {
-	base, _, _ := strings.Cut(strings.ToLower(ct), ";")
-	base = strings.TrimSpace(base)
-	switch {
-	case strings.HasPrefix(base, "image/png"),
-		strings.HasPrefix(base, "image/jpeg"),
-		strings.HasPrefix(base, "image/webp"),
-		strings.HasPrefix(base, "image/gif"),
-		strings.HasPrefix(base, "image/avif"),
-		base == "video/mp4",
-		base == "video/webm",
-		base == "audio/mpeg",
-		base == "audio/wav",
-		base == "audio/ogg",
-		base == "audio/mp4",
-		base == "audio/webm",
-		base == "application/pdf":
-		return true
-	default:
-		return false
-	}
 }

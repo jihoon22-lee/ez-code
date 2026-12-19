@@ -104,11 +104,16 @@ func contractedRequest(method, endpoint string) bool {
 type nativeSchema struct {
 	Operations []string `json:"operations"`
 	Events     []string `json:"events"`
+	// Only evaluated against a full OpenAPI document, not a recorded path summary.
+	mediaProblems []string
 }
 
 func parseNativeSchema(raw []byte) (nativeSchema, error) {
 	var doc struct {
-		Paths map[string]map[string]json.RawMessage `json:"paths"`
+		Paths      map[string]map[string]json.RawMessage `json:"paths"`
+		Components struct {
+			Schemas map[string]json.RawMessage `json:"schemas"`
+		} `json:"components"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nativeSchema{}, err
@@ -152,6 +157,7 @@ func parseNativeSchema(raw []byte) (nativeSchema, error) {
 		}
 	}
 	walk(subscribe.Parameters)
+	schema.mediaProblems = mediaContractProblems(doc.Paths, doc.Components.Schemas)
 	slices.Sort(schema.Operations)
 	slices.Sort(schema.Events)
 	return schema, nil
@@ -170,6 +176,9 @@ func (c nativeContractSpec) missing(schema nativeSchema, pin string) []string {
 		if contractHolds(e.Pins, pin) && !slices.Contains(schema.Events, e.Type) {
 			missing = append(missing, "event "+e.Type)
 		}
+	}
+	if p, ok := pinnedNative(pin); ok && p.mediaContracts && len(missing) == 0 {
+		return schema.mediaProblems
 	}
 	return missing
 }

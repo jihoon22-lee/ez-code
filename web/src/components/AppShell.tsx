@@ -476,67 +476,66 @@ export function AppShell() {
       {/* Mobile & Desktop Offline / Reconnecting Banner */}
       <StreamBanner />
 
-      {/* Main Workspace: mount EITHER Desktop 3-Pane OR Mobile layout (never duplicate!) */}
-      {isDesktop ? (
-        <div className="flex-1 min-h-0 flex">
-          <Group orientation="horizontal" className="h-full w-full">
-            {leftSidebarOpen && (
-              <>
-                <Panel id="left-sidebar" defaultSize="20%" minSize="15%" maxSize="32%" className="min-w-0 h-full">
-                  <ErrorBoundary scope="사이드바" compact>
-                    <LeftSidebar />
-                  </ErrorBoundary>
-                </Panel>
-                <Separator className="w-1 bg-border hover:bg-accent/60 transition-colors cursor-col-resize" />
-              </>
-            )}
+      {/* Keep the centre mounted across viewport changes so a pending edit
+          or a recording isn't discarded when only the sidebars change. */}
+      <div className="relative flex-1 min-h-0 flex">
+        <Group orientation="horizontal" className="h-full w-full">
+          {isDesktop && leftSidebarOpen && (
+            <>
+              <Panel id="left-sidebar" defaultSize="20%" minSize="15%" maxSize="32%" className="min-w-0 h-full">
+                <ErrorBoundary scope="사이드바" compact>
+                  <LeftSidebar />
+                </ErrorBoundary>
+              </Panel>
+              <Separator className="w-1 bg-border hover:bg-accent/60 transition-colors cursor-col-resize" />
+            </>
+          )}
 
-            {/* Center Pane (+ optional Bottom Docked Terminal) */}
-            <Panel id="center-main" minSize="32%" className="min-w-0 h-full">
-              {terminalDockedBottom ? (
-                <Group orientation="vertical" className="h-full">
-                  <Panel id="center-top" defaultSize="66%" minSize="35%" className="min-h-0">
-                    {centerContent}
-                  </Panel>
-                  <Separator className="h-1 bg-border hover:bg-accent/60 transition-colors cursor-row-resize" />
-                  <Panel id="bottom-terminal" defaultSize="34%" minSize="18%" className="min-h-0">
-                    <ErrorBoundary resetKey={focusedWorkspaceId} scope="하단 터미널" compact>
-                      <Suspense fallback={<LazyFallback label="터미널 불러오는 중…" />}>
-                        <TerminalPanel
-                          workspaceId={focusedWorkspaceId}
-                          dockedBottom
-                          quoteSessionKey={sessions.find((x) => x.key === focusedKey && x.workspace === focusedWorkspaceId)?.key}
-                        />
-                      </Suspense>
-                    </ErrorBoundary>
-                  </Panel>
-                </Group>
-              ) : (
-                centerContent
-              )}
-            </Panel>
-
-            {showDesktopRightSidebar && (
-              <>
-                <Separator className="w-1 bg-border hover:bg-accent/60 transition-colors cursor-col-resize" />
-                <Panel id="right-sidebar" defaultSize="28%" minSize="20%" maxSize="45%" className="min-w-0 h-full">
-                  <ErrorBoundary resetKey={focusedWorkspaceId} scope="도구" compact>
-                    <Suspense fallback={<LazyFallback />}>
-                      <RightSidebar />
-                    </Suspense>
-                  </ErrorBoundary>
+          {/* Center Pane (+ optional Bottom Docked Terminal) */}
+          <Panel id="center-main" minSize="32%" className="min-w-0 h-full">
+            {terminalDockedBottom ? (
+              <Group orientation="vertical" className="h-full">
+                <Panel id="center-top" defaultSize="66%" minSize="35%" className="min-h-0">
+                  {centerContent}
                 </Panel>
-              </>
+                {isDesktop && (
+                  <>
+                    <Separator className="h-1 bg-border hover:bg-accent/60 transition-colors cursor-row-resize" />
+                    <Panel id="bottom-terminal" defaultSize="34%" minSize="18%" className="min-h-0">
+                      <ErrorBoundary resetKey={focusedWorkspaceId} scope="하단 터미널" compact>
+                        <Suspense fallback={<LazyFallback label="터미널 불러오는 중…" />}>
+                          <TerminalPanel
+                            workspaceId={focusedWorkspaceId}
+                            dockedBottom
+                            quoteSessionKey={sessions.find((x) => x.key === focusedKey && x.workspace === focusedWorkspaceId)?.key}
+                          />
+                        </Suspense>
+                      </ErrorBoundary>
+                    </Panel>
+                  </>
+                )}
+              </Group>
+            ) : (
+              centerContent
             )}
-          </Group>
-        </div>
-      ) : (
+          </Panel>
+
+          {isDesktop && showDesktopRightSidebar && (
+            <>
+              <Separator className="w-1 bg-border hover:bg-accent/60 transition-colors cursor-col-resize" />
+              <Panel id="right-sidebar" defaultSize="28%" minSize="20%" maxSize="45%" className="min-w-0 h-full">
+                <ErrorBoundary resetKey={focusedWorkspaceId} scope="도구" compact>
+                  <Suspense fallback={<LazyFallback />}>
+                    <RightSidebar />
+                  </Suspense>
+                </ErrorBoundary>
+              </Panel>
+            </>
+          )}
+        </Group>
+      </div>
+      {!isDesktop && (
         <>
-          {/* Mobile Main Area (never hidden with display:none — slide-over drawers overlay cleanly!) */}
-          <div className="flex-1 min-h-0 relative">
-            {centerContent}
-          </div>
-
           {/* Mobile Thumb-Friendly Bottom Navigation Bar */}
           <nav
             aria-label="모바일 하단 탐색"
