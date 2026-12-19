@@ -882,21 +882,25 @@ func (p *Provider) messages(ctx context.Context, id string) ([]Message, error) {
 }
 
 func (p *Provider) messageProjection(item obj) (Message, bool) {
-	message := Message{ID: str(item["id"]), Role: str(item["type"]), Text: str(item["text"])}
-	parts := rows(item["content"])
+	message := Message{ID: str(item["id"]), Role: str(item["type"])}
 	if message.Role != "user" && message.Role != "assistant" {
 		return Message{}, false
 	}
+	message.Text = projectMessageText(item)
+	return message, true
+}
+
+func projectMessageText(item obj) string {
+	parts := rows(item["content"])
 	var text strings.Builder
-	text.WriteString(message.Text)
+	text.WriteString(str(item["text"]))
 	for _, value := range parts {
 		part := object(value)
 		if part["type"] == "text" {
 			text.WriteString(str(part["text"]))
 		}
 	}
-	message.Text = text.String()
-	return message, true
+	return text.String()
 }
 
 func (p *Provider) nativeMessage(ctx context.Context, session, id string) (obj, error) {
@@ -905,7 +909,7 @@ func (p *Provider) nativeMessage(ctx context.Context, session, id string) (obj, 
 		return nil, err
 	}
 	item := object(p.unwrap(value))
-	if p.historyItemID(item, session) != id {
+	if public := p.historyItemID(item, session); public != id && !(isAgentProtocol(p.Protocol) && historyMessageID(public) && str(item["nativeID"]) == id) {
 		return nil, errors.New("invalid native message ownership")
 	}
 	return item, nil

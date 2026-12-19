@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // Pi can rename only through an attached worker. ACP has no portable
@@ -18,9 +19,14 @@ import (
 // daemon-owned session metadata, including while the worker is stopped.
 type agentSessions struct {
 	mutations sync.Mutex
+	linksMu   sync.Mutex
+	links     map[string][]agentMessageLink
+	state     *State
 	db        *sql.DB
 	cfg       Config
 	titles    sync.Map
+	summaries map[string]agentFileSummary
+	history   atomic.Pointer[agentHistorySnapshot]
 }
 
 func (a *agentSessions) open(c Config, broker *surfaceBroker) error {
@@ -28,6 +34,7 @@ func (a *agentSessions) open(c Config, broker *surfaceBroker) error {
 	if broker == nil || broker.state == nil || broker.state.registry == nil {
 		return nil
 	}
+	a.state = broker.state
 	a.db = broker.state.registry.db
 	prefix := c.storedKey(c.ID + "~")
 	rows, err := a.db.Query("SELECT session,title FROM agent_session_names WHERE instr(session,?)=1", prefix)

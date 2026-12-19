@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -41,6 +42,7 @@ type ompSessionState struct {
 	ContextUsed   int64
 	ContextSize   int64
 	ActiveMsgID   string
+	TurnID        string
 	ActiveStepSet bool
 	FilePath      string
 	ToolMeta      map[string]ompToolMeta
@@ -200,6 +202,7 @@ func startOMPACPProviderWithSurfaces(ctx context.Context, c Config, workspace st
 	go func() {
 		<-proc.exited
 		adapter.attn.cancelAll()
+		adapter.store.history.Store(nil)
 		adapter.hub.close()
 		close(p.exited)
 	}()
@@ -681,7 +684,24 @@ func (a *ompACPAdapter) handleSessionUpdate(params obj) {
 
 	a.mu.Lock()
 	sess := a.sessions[sid]
-	if sess != nil {
+	if sess == nil {
+		a.mu.Unlock()
+		return
+	}
+	sid = sess.ID
+	// session/load replays old chunks and tools before the first prompt.
+	// Preserve tool locations for history, but never stream them as a new turn.
+	if !sess.Active {
+		switch kind {
+		case "agent_thought_chunk", "agent_message_chunk", "tool_call", "tool_call_update":
+			a.mu.Unlock()
+			if kind == "tool_call" || kind == "tool_call_update" {
+				a.recordACPToolMeta(sid, str(update["toolCallId"]), update)
+			}
+			return
+		}
+	}
+	if sess.Active {
 		sess.UpdatedMs = time.Now().UnixMilli()
 		if msgID != "" && msgID != sess.ActiveMsgID {
 			sess.ActiveMsgID = msgID
@@ -692,13 +712,16 @@ func (a *ompACPAdapter) handleSessionUpdate(params obj) {
 		}
 	}
 	emitStep := false
-	if sess != nil && msgID != "" && !sess.ActiveStepSet && (kind == "agent_thought_chunk" || kind == "agent_message_chunk" || kind == "tool_call") {
+	var turn string
+	if msgID != "" && !sess.ActiveStepSet && (kind == "agent_thought_chunk" || kind == "agent_message_chunk" || kind == "tool_call") {
 		sess.ActiveStepSet = true
 		emitStep = true
+		turn = sess.TurnID
 	}
 	a.mu.Unlock()
 
 	if emitStep {
+		a.store.step(sid, turn, msgID)
 		a.hub.emit("session.step.started", sid, obj{"sessionID": sid, "assistantMessageID": msgID})
 	}
 
@@ -968,7 +991,7 @@ func (a *ompACPAdapter) getOrLoadSessionState(sid string) *ompSessionState {
 	if file == "" {
 		return nil
 	}
-	parsed, err := parseJSONLFile(file)
+	parsed, err := readJSONLFile(file, summaryOnly)
 	if err != nil {
 		return nil
 	}
@@ -1090,7 +1113,11 @@ func (a *ompACPAdapter) buildRoutes() {
 		}
 		a.store.mutations.Lock()
 		defer a.store.mutations.Unlock()
-		disk := listAgentSessionsForDir(sessionStorage(a.cfg), dir)
+		disk, err := a.store.list(sessionStorage(a.cfg), dir)
+		if err != nil {
+			http.Error(w, "세션 저장소를 읽을 수 없습니다.", http.StatusBadGateway)
+			return
+		}
 		byID := map[string]obj{}
 		a.mu.Lock()
 		for _, d := range disk {
@@ -1318,6 +1345,7 @@ func (a *ompACPAdapter) buildRoutes() {
 		delete(a.sessions, native)
 		a.mu.Unlock()
 		a.store.titles.Delete(sid)
+		a.store.history.Store(nil)
 		a.hub.emit("session.deleted", sid, obj{"sessionID": sid})
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -1491,42 +1519,24 @@ func (a *ompACPAdapter) buildRoutes() {
 		writeWrappedJSON(w, obj{"status": "started"})
 	})
 
-	registerAdapterRoute(mux, "GET", "/api/session/{id}/message", func(w http.ResponseWriter, r *http.Request) {
+	history := func(w http.ResponseWriter, r *http.Request) {
 		sid := r.PathValue("id")
 		s := a.getOrLoadSessionState(sid)
 		if s == nil {
 			http.NotFound(w, r)
 			return
 		}
-		msgs := a.readMessages(s)
-		a.enrichMessagesWithToolMeta(sid, msgs)
-		order := r.URL.Query().Get("order")
-		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-		if order == "desc" {
-			slices.Reverse(msgs)
+		msgs, err := a.store.readHistory(s.acpSessionID(), s.Directory, s.FilePath)
+		if err == nil {
+			err = a.store.resolveLinks(r.Context(), s.ID, msgs)
 		}
-		if limit > 0 && len(msgs) > limit {
-			msgs = msgs[:limit]
+		if err == nil {
+			a.enrichMessagesWithToolMeta(sid, msgs)
 		}
-		writeWrappedJSON(w, msgs)
-	})
-
-	registerAdapterRoute(mux, "GET", "/api/session/{id}/message/{msgID}", func(w http.ResponseWriter, r *http.Request) {
-		sid := r.PathValue("id")
-		mid := r.PathValue("msgID")
-		s := a.getOrLoadSessionState(sid)
-		if s == nil {
-			http.NotFound(w, r)
-			return
-		}
-		for _, m := range a.readMessages(s) {
-			if str(m["id"]) == mid {
-				writeWrappedJSON(w, m)
-				return
-			}
-		}
-		http.NotFound(w, r)
-	})
+		serveAgentHistory(w, r, msgs, err)
+	}
+	registerAdapterRoute(mux, "GET", "/api/session/{id}/message", history)
+	registerAdapterRoute(mux, "GET", "/api/session/{id}/message/{msgID}", history)
 
 	registerAdapterRoute(mux, "GET", "/api/session/{id}/context", func(w http.ResponseWriter, r *http.Request) {
 		sid := r.PathValue("id")
@@ -1749,8 +1759,9 @@ func (a *ompACPAdapter) enrichMessagesWithToolMeta(sid string, msgs []obj) {
 		snapshot[k] = v
 	}
 	a.mu.Unlock()
-	for _, m := range msgs {
-		for _, rawPart := range rows(m["content"]) {
+	for i, m := range msgs {
+		var content []any
+		for j, rawPart := range rows(m["content"]) {
 			part := object(rawPart)
 			if str(part["type"]) != "tool" {
 				continue
@@ -1763,11 +1774,21 @@ func (a *ompACPAdapter) enrichMessagesWithToolMeta(sid string, msgs []obj) {
 			if state == nil {
 				continue
 			}
-			meta := object(state["metadata"])
+			// History may be shared with a concurrent page, search or export.
+			if content == nil {
+				msgs[i] = maps.Clone(m)
+				content = slices.Clone(rows(m["content"]))
+				msgs[i]["content"] = content
+			}
+			part = maps.Clone(part)
+			content[j] = part
+			state = maps.Clone(state)
+			part["state"] = state
+			meta := maps.Clone(object(state["metadata"]))
 			if meta == nil {
 				meta = obj{}
-				state["metadata"] = meta
 			}
+			state["metadata"] = meta
 			if tm.Intent != "" && str(meta["intent"]) == "" {
 				meta["intent"] = tm.Intent
 			}
@@ -1868,9 +1889,15 @@ func (a *ompACPAdapter) handlePromptRequest(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	id := str(body["id"])
+	if err := a.store.beginTurn(r.Context(), sid, s.acpSessionID(), s.Directory, s.FilePath, id, text); err != nil {
+		http.Error(w, "메시지 식별자를 기록하지 못했습니다.", http.StatusServiceUnavailable)
+		return
+	}
 	a.mu.Lock()
 	live := a.sessions[sid]
 	if live != nil {
+		live.TurnID = id
 		live.Active = true
 		live.ActiveMsgID = ""
 		live.ActiveStepSet = false
@@ -1890,9 +1917,10 @@ func (a *ompACPAdapter) handlePromptRequest(w http.ResponseWriter, r *http.Reque
 		a.mu.Lock()
 		if live := a.sessions[sid]; live != nil {
 			live.Active = false
+			live.TurnID = ""
 			live.UpdatedMs = time.Now().UnixMilli()
 			if live.FilePath == "" {
-				live.FilePath = findAgentSessionFile(sessionStorage(a.cfg), sid)
+				live.FilePath = findAgentSessionFile(sessionStorage(a.cfg), live.acpSessionID())
 			}
 		}
 		a.mu.Unlock()
@@ -1909,20 +1937,5 @@ func (a *ompACPAdapter) handlePromptRequest(w http.ResponseWriter, r *http.Reque
 		a.hub.emit("session.updated", sid, obj{"sessionID": sid})
 	}()
 
-	writeWrappedJSON(w, obj{"status": "accepted"})
-}
-
-func (a *ompACPAdapter) readMessages(s *ompSessionState) []obj {
-	file := s.FilePath
-	if file == "" {
-		file = findAgentSessionFile(sessionStorage(a.cfg), s.ID)
-	}
-	if file == "" {
-		return []obj{}
-	}
-	parsed, err := parseJSONLFile(file)
-	if err != nil {
-		return []obj{}
-	}
-	return jsonlToV2Messages(parsed.ActiveBranch)
+	writeAgentAccepted(w, sid, body)
 }

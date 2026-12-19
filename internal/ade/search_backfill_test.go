@@ -43,7 +43,7 @@ func TestSearchResumesUnreadHistoryAcrossRestart(t *testing.T) {
 	ctx := context.Background()
 	key := "provider~ses_one"
 	db := open()
-	if !s.indexSessionPage(ctx, key, indexProgress{}, map[string]string{}) {
+	if !s.indexSessionPage(ctx, key, indexProgress{}, map[string]indexVisit{}) {
 		t.Fatal("first page not indexed")
 	}
 	db.Close()
@@ -57,7 +57,7 @@ func TestSearchResumesUnreadHistoryAcrossRestart(t *testing.T) {
 	if prev.Cursor.Native != "old-page" || prev.Complete {
 		t.Fatal(prev)
 	}
-	if !s.indexSessionPage(ctx, key, prev, map[string]string{}) {
+	if !s.indexSessionPage(ctx, key, prev, map[string]indexVisit{}) {
 		t.Fatal("restarted worker made no progress")
 	}
 	hits, err := s.searchIndex.search(ctx, "earliest", 10, map[string]string{key: prev.Owner})
@@ -65,7 +65,7 @@ func TestSearchResumesUnreadHistoryAcrossRestart(t *testing.T) {
 		t.Fatal(hits, requested, err)
 	}
 	delete(s.projects, "one")
-	if s.indexSessionPage(ctx, key, prev, map[string]string{}) || len(requested) != 2 {
+	if s.indexSessionPage(ctx, key, prev, map[string]indexVisit{}) || len(requested) != 2 {
 		t.Fatal("unregistered workspace re-read")
 	}
 }

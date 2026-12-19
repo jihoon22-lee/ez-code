@@ -68,7 +68,10 @@ func TestPiJSONLParsingAndV2MessageConversion(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	summaries := listAgentSessionsForDir(filepath.Join(agentDir, "sessions"), workDir)
+	summaries, err := new(agentSessions).list(filepath.Join(agentDir, "sessions"), workDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(summaries) != 1 || summaries[0].ID != "omp-sess-1" || summaries[0].Title != "OMP Refactor" || summaries[0].Model != "pics/PICS LLM" || summaries[0].ThinkingLevel != "high" {
 		t.Fatalf("unexpected summaries: %+v", summaries)
 	}
@@ -528,10 +531,11 @@ func TestRealOMPACPAndPiRPCWithLocalMockLLM(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			p, err := startOMPACPProvider(ctx, Config{
+			s, _ := storeFixture(t)
+			p, err := startOMPACPProviderWithSurfaces(ctx, Config{PluginPolicy: "disabled",
 				ID: "omp-real", Name: "OMP Real", Protocol: protocolOMPACP,
 				Executable: ompPath, Profile: profile, Management: "managed", Env: map[string]string{agentHome: agentDir},
-			}, work, nil)
+			}, work, s.surfaces, nil)
 			if err != nil {
 				t.Fatalf("start real omp acp: %v", err)
 			}
@@ -549,6 +553,7 @@ func TestRealOMPACPAndPiRPCWithLocalMockLLM(t *testing.T) {
 			}
 
 			var textBuf strings.Builder
+			var stream string
 			doneCh := make(chan struct{}, 1)
 			connected := make(chan struct{})
 			subCtx, subCancel := context.WithCancel(ctx)
@@ -557,6 +562,7 @@ func TestRealOMPACPAndPiRPCWithLocalMockLLM(t *testing.T) {
 				_ = p.subscribe(subCtx, func() { close(connected) }, func(e obj) {
 					typ := str(e["type"])
 					if typ == "session.text.delta" {
+						stream = str(object(e["data"])["assistantMessageID"])
 						textBuf.WriteString(str(object(e["data"])["delta"]))
 					}
 					if typ == "session.execution.succeeded" {
@@ -575,7 +581,7 @@ func TestRealOMPACPAndPiRPCWithLocalMockLLM(t *testing.T) {
 				t.Fatalf("omp create: %v", err)
 			}
 			sid := str(created["id"])
-			if err := scoped.prompt(ctx, sid, "Say hi", "default", "mock/mock-llm"); err != nil {
+			if _, err := scoped.sendPrompt(ctx, sid, "Say hi", "default", "mock/mock-llm", "msg_fixture"); err != nil {
 				t.Fatalf("omp prompt: %v", err)
 			}
 			select {
@@ -589,6 +595,19 @@ func TestRealOMPACPAndPiRPCWithLocalMockLLM(t *testing.T) {
 			if !strings.Contains(textBuf.String(), "Hello from mock LLM!") {
 				t.Fatalf("unexpected real omp streamed text: %q", textBuf.String())
 			}
+			checkLiveAgentHistory(t, s, p, work, sid, stream)
+			subCancel()
+			cancel()
+			<-p.exited
+			restartCtx, stop := context.WithTimeout(context.Background(), 30*time.Second)
+			defer stop()
+			next, err := startOMPACPProviderWithSurfaces(restartCtx, p.Config, work, s.surfaces, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { stop(); <-next.exited }()
+			checkLiveAgentHistory(t, s, next, work, sid, stream)
+			checkResumedAgentTurn(t, restartCtx, next, work, sid, stream)
 		})
 	}
 
@@ -623,10 +642,11 @@ func TestRealOMPACPAndPiRPCWithLocalMockLLM(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			p, err := startPiRPCProvider(ctx, Config{
+			s, _ := storeFixture(t)
+			p, err := startPiRPCProviderWithSurfaces(ctx, Config{PluginPolicy: "disabled",
 				ID: "pi-real", Name: "Pi Real", Protocol: protocolPiRPC,
 				Executable: piPath, Profile: profile, Management: "managed", Env: map[string]string{agentHome: agentDir, piSessions: filepath.Join(dir, "history")},
-			}, work, nil)
+			}, work, s.surfaces, nil)
 			if err != nil {
 				t.Fatalf("start real pi rpc: %v", err)
 			}
@@ -644,6 +664,7 @@ func TestRealOMPACPAndPiRPCWithLocalMockLLM(t *testing.T) {
 			}
 
 			var textBuf strings.Builder
+			var stream string
 			doneCh := make(chan struct{}, 1)
 			connected := make(chan struct{})
 			subCtx, subCancel := context.WithCancel(ctx)
@@ -652,6 +673,7 @@ func TestRealOMPACPAndPiRPCWithLocalMockLLM(t *testing.T) {
 				_ = p.subscribe(subCtx, func() { close(connected) }, func(e obj) {
 					typ := str(e["type"])
 					if typ == "session.text.delta" {
+						stream = str(object(e["data"])["assistantMessageID"])
 						textBuf.WriteString(str(object(e["data"])["delta"]))
 					}
 					if typ == "session.execution.succeeded" {
@@ -670,7 +692,7 @@ func TestRealOMPACPAndPiRPCWithLocalMockLLM(t *testing.T) {
 				t.Fatalf("pi create: %v", err)
 			}
 			sid := str(created["id"])
-			if err := scoped.prompt(ctx, sid, "Say hi", "build", "mock/mock-llm"); err != nil {
+			if _, err := scoped.sendPrompt(ctx, sid, "Say hi", "build", "mock/mock-llm", "msg_fixture"); err != nil {
 				t.Fatalf("pi prompt: %v", err)
 			}
 			select {
@@ -684,6 +706,19 @@ func TestRealOMPACPAndPiRPCWithLocalMockLLM(t *testing.T) {
 			if !strings.Contains(textBuf.String(), "Hello from mock LLM!") {
 				t.Fatalf("unexpected real pi streamed text: %q", textBuf.String())
 			}
+			checkLiveAgentHistory(t, s, p, work, sid, stream)
+			subCancel()
+			cancel()
+			<-p.exited
+			restartCtx, stop := context.WithTimeout(context.Background(), 30*time.Second)
+			defer stop()
+			next, err := startPiRPCProviderWithSurfaces(restartCtx, p.Config, work, s.surfaces, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { stop(); <-next.exited }()
+			checkLiveAgentHistory(t, s, next, work, sid, stream)
+			checkResumedAgentTurn(t, restartCtx, next, work, sid, stream)
 		})
 	}
 }

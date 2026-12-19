@@ -124,6 +124,12 @@
     },
     {
       "type": "table",
+      "name": "agent_message_links",
+      "table": "agent_message_links",
+      "sql": "CREATE TABLE agent_message_links( session TEXT NOT NULL, public_id TEXT NOT NULL, native_id TEXT, turn TEXT NOT NULL, after_id TEXT NOT NULL, digest TEXT NOT NULL, sent INTEGER NOT NULL, PRIMARY KEY(session,public_id), UNIQUE(session,native_id) )"
+    },
+    {
+      "type": "table",
       "name": "agent_session_names",
       "table": "agent_session_names",
       "sql": "CREATE TABLE agent_session_names(session TEXT PRIMARY KEY, title TEXT NOT NULL)"
@@ -388,6 +394,44 @@
       },
       {
         "name": "created",
+        "type": "INTEGER",
+        "notNull": true
+      }
+    ],
+    "agent_message_links": [
+      {
+        "name": "session",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 1
+      },
+      {
+        "name": "public_id",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 2
+      },
+      {
+        "name": "native_id",
+        "type": "TEXT"
+      },
+      {
+        "name": "turn",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "after_id",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "digest",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "sent",
         "type": "INTEGER",
         "notNull": true
       }

@@ -30,6 +30,7 @@ var purgedSessionTables = []struct{ name, where string }{
 	// The draft and the pin shared between the user's browsers.
 	{"shared_values", "session=:key"},
 	{"agent_session_names", "session=:key"},
+	{"agent_message_links", "session=:key"},
 	// When the session's A2A task state last changed.
 	{"a2a_task_state", "session=:key"},
 	// What the user let the session reach in another Project.
