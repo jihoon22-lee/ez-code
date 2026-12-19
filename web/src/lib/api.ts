@@ -1,3 +1,4 @@
+import { sessionScope } from "../store/session-storage";
 import { reportUnauthorized } from "./auth-events";
 
 /** The response header in which the Daemon names a refusal (a Daemon with "error-codes-v1"). */
@@ -86,6 +87,7 @@ export function timeoutFor(method: string, url: string, bodyBytes: number): numb
 }
 
 export interface ApiOptions {
+  sessionStore?: string;
   method?: string;
   body?: unknown;
   signal?: AbortSignal;
@@ -99,6 +101,8 @@ export interface ApiOptions {
 
 export async function api<T = unknown>(url: string, options?: ApiOptions): Promise<T> {
   const method = options?.method ?? (options?.body !== undefined ? "POST" : "GET");
+  const target = method !== "GET" && url.match(/^\/api\/sessions\/([^/?]+)\//);
+  const scope = options?.sessionStore ?? (target ? sessionScope(decodeURIComponent(target[1])) : undefined);
   const body = options?.body !== undefined ? JSON.stringify(options.body) : undefined;
   const limit = options?.timeoutMs ?? timeoutFor(method, url, body?.length ?? 0);
 
@@ -123,7 +127,10 @@ export async function api<T = unknown>(url: string, options?: ApiOptions): Promi
       method,
       credentials: "same-origin",
       signal: controller.signal,
-      headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+      headers: body !== undefined || scope !== undefined ? {
+        ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+        ...(scope !== undefined ? { "X-Ez-Session-Store": "v1:" + scope } : {}),
+      } : undefined,
       body,
       ...(options?.keepalive ? { keepalive: true } : {}),
     });

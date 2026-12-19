@@ -127,6 +127,8 @@ var registrySteps = []storeStep{
 		created INTEGER NOT NULL, updated INTEGER NOT NULL, last_at INTEGER NOT NULL DEFAULT 0, last_status TEXT NOT NULL DEFAULT '',
 		last_detail TEXT NOT NULL DEFAULT '', last_session TEXT NOT NULL DEFAULT '')`},
 
+	{table: "prompt_schedules", column: "storage_scope", stmt: "ALTER TABLE prompt_schedules ADD COLUMN storage_scope TEXT NOT NULL DEFAULT ''"},
+
 	// A2A tokens, one per Project. A Project unregistered by a release that
 	// does not know the table leaves its row behind; initA2ATokens prunes it.
 	{stmt: `CREATE TABLE IF NOT EXISTS a2a_tokens(project TEXT PRIMARY KEY, token_hash TEXT NOT NULL, created INTEGER NOT NULL)`},
@@ -348,6 +350,8 @@ var registrySteps = []storeStep{
 	// a2aMark), stored with the Provider cache. Releases before v0.9.1
 	// neither know nor read it.
 	{stmt: `CREATE TABLE IF NOT EXISTS a2a_task_state(session TEXT PRIMARY KEY, state TEXT NOT NULL, since INTEGER NOT NULL)`},
+	{stmt: `CREATE TABLE IF NOT EXISTS provider_origins(provider TEXT PRIMARY KEY, identity TEXT NOT NULL);
+	CREATE TABLE IF NOT EXISTS agent_session_names(session TEXT PRIMARY KEY, title TEXT NOT NULL)`},
 	// v0.9.1: applyProjectConfigCarry follows these steps (applyStoreSchema).
 	// It reads the Provider configs, which no step here does.
 }

@@ -34,12 +34,13 @@ var (
 )
 
 type surfaceOwner struct {
-	Session   string
-	Native    string
-	Provider  string
-	Project   string
-	Workspace string
-	Directory string
+	StorageScope string
+	Session      string
+	Native       string
+	Provider     string
+	Project      string
+	Workspace    string
+	Directory    string
 }
 
 type generatedSurface struct {
@@ -199,7 +200,7 @@ func (b *surfaceBroker) ownerLocked(key string) (surfaceOwner, *Provider, bool) 
 		!b.state.importAllows(workspace.ID, row.Provider, row.Native) {
 		return surfaceOwner{}, nil, false
 	}
-	owner := surfaceOwner{Session: key, Native: row.Native, Provider: row.Provider,
+	owner := surfaceOwner{Session: key, StorageScope: row.StorageScope, Native: row.Native, Provider: row.Provider,
 		Project: row.Project, Workspace: workspace.ID, Directory: workspace.Directory}
 	return owner, b.state.providers[row.Provider], true
 }
@@ -599,7 +600,7 @@ func (b *surfaceBroker) writeSurface(owner surfaceOwner, epoch, call string, sur
 	var count int
 	err = tx.QueryRow(`SELECT count(*) FROM generated_surfaces
 WHERE project=? AND workspace=? AND provider=? AND native=? AND message=?`,
-		owner.Project, owner.Workspace, owner.Provider, owner.Native, surface.Message).Scan(&count)
+		owner.Project, owner.Workspace, storedKey(owner.StorageScope, owner.Provider), owner.Native, surface.Message).Scan(&count)
 	if err != nil {
 		return err
 	}
@@ -609,7 +610,7 @@ WHERE project=? AND workspace=? AND provider=? AND native=? AND message=?`,
 	result, err := tx.Exec(`INSERT OR IGNORE INTO generated_surfaces
 (id,project,workspace,provider,native,epoch,message,call_id,created,document)
 VALUES(?,?,?,?,?,?,?,?,?,?)`,
-		surface.ID, owner.Project, owner.Workspace, owner.Provider, owner.Native, epoch, surface.Message, call, surface.Created, string(stored))
+		surface.ID, owner.Project, owner.Workspace, storedKey(owner.StorageScope, owner.Provider), owner.Native, epoch, surface.Message, call, surface.Created, string(stored))
 	if err != nil {
 		return err
 	}
@@ -622,7 +623,7 @@ VALUES(?,?,?,?,?,?,?,?,?,?)`,
 	}
 	if _, err := tx.Exec(`DELETE FROM generated_surfaces WHERE id IN (
  SELECT id FROM generated_surfaces WHERE project=? AND workspace=? AND provider=? AND native=? ORDER BY rowid DESC LIMIT -1 OFFSET ?
-)`, owner.Project, owner.Workspace, owner.Provider, owner.Native, surfaceSessionRetained); err != nil {
+)`, owner.Project, owner.Workspace, storedKey(owner.StorageScope, owner.Provider), owner.Native, surfaceSessionRetained); err != nil {
 		return err
 	}
 	// The larger bound is per Project. Counted over the whole instance, a
@@ -638,7 +639,7 @@ VALUES(?,?,?,?,?,?,?,?,?,?)`,
 func (b *surfaceBroker) listSurfaces(owner surfaceOwner, p *Provider) ([]generatedSurface, error) {
 	rows, err := b.state.registry.db.Query(`SELECT id,message,call_id,created,document FROM generated_surfaces
 WHERE project=? AND workspace=? AND provider=? AND native=? AND created>=? ORDER BY created,id`,
-		owner.Project, owner.Workspace, owner.Provider, owner.Native, time.Now().Add(-surfaceLifetime).UnixMilli())
+		owner.Project, owner.Workspace, storedKey(owner.StorageScope, owner.Provider), owner.Native, time.Now().Add(-surfaceLifetime).UnixMilli())
 	if err != nil {
 		return nil, err
 	}

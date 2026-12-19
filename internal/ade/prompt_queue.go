@@ -67,7 +67,7 @@ func (s *State) queueRoutes(mux *http.ServeMux, lookup func(http.ResponseWriter,
 		if p == nil {
 			return
 		}
-		rows, err := db.QueryContext(r.Context(), "SELECT "+queueColumns+" FROM prompt_queue WHERE session=? AND project=? AND workspace=? ORDER BY position,id", row.Key, row.Project, row.Workspace)
+		rows, err := db.QueryContext(r.Context(), "SELECT "+queueColumns+" FROM prompt_queue WHERE session=? AND project=? AND workspace=? ORDER BY position,id", row.storedKey(), row.Project, row.Workspace)
 		if err != nil {
 			http.Error(w, "대기열 조회 실패", 500)
 			return
@@ -80,6 +80,7 @@ func (s *State) queueRoutes(mux *http.ServeMux, lookup func(http.ResponseWriter,
 				http.Error(w, "대기열 조회 실패", 500)
 				return
 			}
+			q.Session = row.Key
 			q.Reason = queueBlockReason(p, row, q)
 			if q.Reason == "" && q.State == "blocked" && s.projectScope.sessionFailed(row.Key) {
 				q.Reason = "scope" // see project_scope.go
@@ -134,7 +135,7 @@ func (s *State) queueRoutes(mux *http.ServeMux, lookup func(http.ResponseWriter,
 			http.Error(w, "대기열 조회 실패", 500)
 			return
 		}
-		if readErr == nil && (q.Session != row.Key || q.Project != row.Project || q.Workspace != row.Workspace) {
+		if readErr == nil && (q.Session != row.storedKey() || q.Project != row.Project || q.Workspace != row.Workspace) {
 			http.NotFound(w, r)
 			return
 		}
@@ -165,12 +166,12 @@ func (s *State) queueRoutes(mux *http.ServeMux, lookup func(http.ResponseWriter,
 				return
 			}
 			var count, total int
-			err = tx.QueryRow("SELECT count(*),(SELECT count(*) FROM prompt_queue) FROM prompt_queue WHERE session=?", row.Key).Scan(&count, &total)
+			err = tx.QueryRow("SELECT count(*),(SELECT count(*) FROM prompt_queue) FROM prompt_queue WHERE session=?", row.storedKey()).Scan(&count, &total)
 			if err != nil || count >= 32 || total >= 512 {
 				http.Error(w, "대기열 한도에 도달했습니다.", http.StatusConflict)
 				return
 			}
-			_, err = tx.Exec("INSERT INTO prompt_queue("+queueColumns+",position) VALUES(?,?,?,?,?,?,?,'waiting',1,(SELECT coalesce(max(position),0)+1 FROM prompt_queue WHERE session=?))", in.ID, row.Key, row.Project, row.Workspace, p.epoch, s.generation, in.Text, row.Key)
+			_, err = tx.Exec("INSERT INTO prompt_queue("+queueColumns+",position) VALUES(?,?,?,?,?,?,?,'waiting',1,(SELECT coalesce(max(position),0)+1 FROM prompt_queue WHERE session=?))", in.ID, row.storedKey(), row.Project, row.Workspace, p.epoch, s.generation, in.Text, row.storedKey())
 		} else {
 			if readErr != nil {
 				http.NotFound(w, r)
@@ -205,7 +206,7 @@ func (s *State) queueRoutes(mux *http.ServeMux, lookup func(http.ResponseWriter,
 				var pos, otherPos int64
 				err = tx.QueryRow("SELECT position FROM prompt_queue WHERE id=?", q.ID).Scan(&pos)
 				if err == nil {
-					err = tx.QueryRow("SELECT id,position FROM prompt_queue WHERE session=? AND state='waiting' AND position "+op+" ? ORDER BY position "+order+" LIMIT 1", row.Key, pos).Scan(&other, &otherPos)
+					err = tx.QueryRow("SELECT id,position FROM prompt_queue WHERE session=? AND state='waiting' AND position "+op+" ? ORDER BY position "+order+" LIMIT 1", row.storedKey(), pos).Scan(&other, &otherPos)
 				}
 				if errors.Is(err, sql.ErrNoRows) {
 					http.Error(w, "이동할 위치가 없습니다.", http.StatusConflict)
@@ -403,12 +404,13 @@ func (f *queueFlights) done(session string) bool {
 // can remove it.
 func (s *State) drainQueueItem(ctx context.Context, db *sql.DB, q queueItem) {
 	s.mu.Lock()
-	row, ok := s.sessions[q.Session]
+	_, public := splitStoredKey(q.Session)
+	row, ok := s.sessions[public]
 	p := s.providers[row.Provider]
 	project, hasProject := s.projects[row.Project]
 	healthy := p != nil && s.health[row.Provider].API && s.health[row.Provider].Stream
 	s.mu.Unlock()
-	if !ok || !healthy || !hasProject || row.Project != q.Project || row.Workspace != q.Workspace {
+	if !ok || row.storedKey() != q.Session || !healthy || !hasProject || row.Project != q.Project || row.Workspace != q.Workspace {
 		return
 	}
 	ws, hasWS := project.workspace(row.Workspace)
@@ -435,6 +437,7 @@ func (s *State) drainQueueItem(ctx context.Context, db *sql.DB, q queueItem) {
 			return
 		}
 	}
+	q.Session = public
 	scoped := p.inWorkspace(row.Project, ws)
 	switch q.State {
 	case "waiting":
@@ -726,17 +729,23 @@ func (s *State) queueBlockers(ctx context.Context, project, workspace string) ([
 	defer cancel()
 	var blockers []string
 	for _, o := range owners {
-		if s.queueOwnerGone(probeCtx, o.session, o.project, o.workspace) {
+		s.mu.Lock()
+		public, active := s.activeKey(o.session)
+		s.mu.Unlock()
+		if !active {
+			continue
+		}
+		if s.queueOwnerGone(probeCtx, public, o.project, o.workspace) {
 			if _, err := db.ExecContext(ctx, "DELETE FROM prompt_queue WHERE session=? AND project=? AND workspace=?", o.session, o.project, o.workspace); err != nil {
 				return nil, err
 			}
 			continue
 		}
 		s.mu.Lock()
-		name := s.sessions[o.session].Title
+		name := s.sessions[public].Title
 		s.mu.Unlock()
 		if name == "" {
-			name = o.session
+			name = public
 		}
 		blockers = append(blockers, fmt.Sprintf("%s (대기 프롬프트 %d개)", name, o.count))
 	}

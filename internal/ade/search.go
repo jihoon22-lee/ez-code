@@ -69,7 +69,7 @@ func (s *State) search(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if !session.Archived && s.importAllows(ws.ID, provider.ID, session.Native) {
-			owners[key] = searchOwner(session, ws.Directory, provider.Profile)
+			owners[session.storedKey()] = searchOwner(session, ws.Directory, provider.storageKey())
 		}
 		status := session.Status
 		if !s.health[session.Provider].API {
@@ -136,11 +136,12 @@ func (s *State) search(w http.ResponseWriter, r *http.Request) {
 		}
 		s.mu.Lock()
 		for _, h := range rawHits {
-			sess, ok := s.sessions[h.Session]
+			_, public := splitStoredKey(h.Session)
+			sess, ok := s.sessions[public]
 			ws, registered := s.projects[sess.Project].workspace(sess.Workspace)
 			p := s.providers[sess.Provider]
-			if ok && !sess.Archived && registered && p != nil && s.importAllows(ws.ID, p.ID, sess.Native) && searchOwner(sess, ws.Directory, p.Profile) == owners[h.Session] {
-				h.Title = sess.Title
+			if ok && !sess.Archived && registered && p != nil && s.importAllows(ws.ID, p.ID, sess.Native) && sess.storedKey() == h.Session && searchOwner(sess, ws.Directory, p.storageKey()) == owners[h.Session] {
+				h.Session, h.Title = public, sess.Title
 				messages = append(messages, h)
 			}
 		}

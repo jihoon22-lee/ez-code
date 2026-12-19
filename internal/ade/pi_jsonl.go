@@ -81,11 +81,11 @@ func parseISOOrMs(v any) int64 {
 	return 0
 }
 
-func scanAgentSessionFiles(root string) []string {
+func agentSessionFiles(root string) ([]string, error) {
 	var files []string
 	entries, err := os.ReadDir(root)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	for _, entry := range entries {
 		full := filepath.Join(root, entry.Name())
@@ -97,7 +97,7 @@ func scanAgentSessionFiles(root string) []string {
 		}
 		sub, err := os.ReadDir(full)
 		if err != nil {
-			continue
+			return files, err
 		}
 		for _, f := range sub {
 			if !f.IsDir() && strings.HasSuffix(f.Name(), ".jsonl") && !strings.HasPrefix(f.Name(), ".") {
@@ -105,6 +105,11 @@ func scanAgentSessionFiles(root string) []string {
 			}
 		}
 	}
+	return files, nil
+}
+
+func scanAgentSessionFiles(root string) []string {
+	files, _ := agentSessionFiles(root)
 	return files
 }
 

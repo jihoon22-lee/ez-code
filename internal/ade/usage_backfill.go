@@ -40,9 +40,9 @@ func (s *State) backfillUsage(ctx context.Context) {
 		if err == nil {
 			s.mu.Lock()
 			var keys []string
-			for key, row := range s.sessions {
+			for _, row := range s.sessions {
 				if !executing(row.Status) && s.health[row.Provider].API {
-					keys = append(keys, key)
+					keys = append(keys, row.storedKey())
 				}
 			}
 			s.mu.Unlock()
@@ -93,7 +93,8 @@ func splitSessionKey(key string) (string, string, bool) {
 
 // usageTarget resolves a session to its scoped provider while it is idle,
 // registered and reachable.
-func (s *State) usageTarget(key string) (Session, historyContext, *Provider, bool) {
+func (s *State) usageTarget(stored string) (Session, historyContext, *Provider, bool) {
+	_, key := splitStoredKey(stored)
 	scope, provider, _, _, online := s.historyReady(key)
 	// Nothing is read for a session of a Project without the answer.
 	if provider == nil || !online || provider.withholds(scope.Directory) {
@@ -102,7 +103,7 @@ func (s *State) usageTarget(key string) (Session, historyContext, *Provider, boo
 	s.mu.Lock()
 	row := s.sessions[key]
 	s.mu.Unlock()
-	if row.Key != key || executing(row.Status) {
+	if row.storedKey() != stored || row.StorageScope != scope.StorageScope || executing(row.Status) {
 		return Session{}, historyContext{}, nil, false
 	}
 	return row, scope, provider, true
@@ -134,7 +135,7 @@ func (s *State) ingestUsageHead(ctx context.Context, key string) (bool, error) {
 		return false, nil
 	}
 	p := provider.inWorkspace(row.Project, Workspace{ID: row.Workspace, Directory: scope.Directory})
-	if !s.usage.forkState(key).Known {
+	if !s.usage.forkState(row.storedKey()).Known {
 		fork, err := readUsageFork(ctx, p, row.Native)
 		if err != nil {
 			return false, err
@@ -147,7 +148,7 @@ func (s *State) ingestUsageHead(ctx context.Context, key string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	records, err := s.usageParents(ctx, p, row, s.attachLiveTimings(key, nativeUsageRecords(items)), older, true)
+	records, err := s.usageParents(ctx, p, row, s.attachLiveTimings(row.Key, nativeUsageRecords(items)), older, true)
 	if err != nil {
 		return false, err
 	}
@@ -182,7 +183,7 @@ func (s *State) usageParents(ctx context.Context, p *Provider, row Session, reco
 	if !wanted {
 		return records, nil
 	}
-	parent, err := s.usage.knownParent(ctx, row.Key, leading)
+	parent, err := s.usage.knownParent(ctx, row.storedKey(), leading)
 	if err != nil {
 		return nil, err
 	}
@@ -238,7 +239,7 @@ func (s *State) olderUserMessage(ctx context.Context, p *Provider, row Session, 
 			responses = append(responses, id)
 		}
 		// A page of responses only: one of them may be stored with it.
-		if parent, err := s.usage.knownParent(ctx, row.Key, responses); err != nil || parent != "" {
+		if parent, err := s.usage.knownParent(ctx, row.storedKey(), responses); err != nil || parent != "" {
 			return parent, err
 		}
 		cursor = older
@@ -290,7 +291,7 @@ func (s *State) ingestUsagePage(ctx context.Context, key string, prev usageProgr
 	if err != nil {
 		return false, err
 	}
-	records, err := s.usageParents(ctx, p, row, s.attachLiveTimings(key, nativeUsageRecords(items)), older, true)
+	records, err := s.usageParents(ctx, p, row, s.attachLiveTimings(row.Key, nativeUsageRecords(items)), older, true)
 	if err != nil {
 		return false, err
 	}
@@ -321,14 +322,15 @@ func (s *State) ingestUsagePage(ctx context.Context, key string, prev usageProgr
 // runs in the background and drops the work when another write is in flight:
 // the sweep reads the same rows later, so the response never waits on SQLite.
 // older is the page's continuation: without one it starts the history.
-func (s *State) recordUsagePage(key string, items []obj, older historyCursor) {
+func (s *State) recordUsagePage(stored string, items []obj, older historyCursor) {
+	_, key := splitStoredKey(stored)
 	if s.usage == nil || len(items) == 0 {
 		return
 	}
 	records := s.attachLiveTimings(key, nativeUsageRecords(items))
 	// Until the session info was read, the rows may be a fork's copies of its
 	// source's history; the sweep reads them later.
-	if len(records) == 0 || !s.usage.forkState(key).Known {
+	if len(records) == 0 {
 		return
 	}
 	select {
@@ -339,7 +341,7 @@ func (s *State) recordUsagePage(key string, items []obj, older historyCursor) {
 	s.mu.Lock()
 	row := s.sessions[key]
 	s.mu.Unlock()
-	if row.Key != key {
+	if row.storedKey() != stored || !s.usage.forkState(stored).Known {
 		<-s.usage.reads
 		return
 	}

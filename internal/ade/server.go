@@ -291,7 +291,8 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	if s.push, err = openPush(Root(), registry.db, s.note, testModel); err != nil {
 		return err
 	}
-	s.usage.onUnreadable = func(key string) {
+	s.usage.onUnreadable = func(stored string) {
+		_, key := splitStoredKey(stored)
 		s.note("warn", "usage.unreadable", diagEvent{Session: key, Message: fmt.Sprintf("세션의 사용량을 %d번 연속 읽지 못했습니다. 간격을 늘려 계속 다시 시도합니다.", usageUnreadableAfter)})
 	}
 	if ww, err := newWorkspaceWatcher(s); err == nil {
@@ -351,6 +352,9 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	}
 	var configs []Config
 	if err = json.Unmarshal(b, &configs); err != nil {
+		return err
+	}
+	if err := s.backupLegacyStores(ctx); err != nil {
 		return err
 	}
 	s.keepCarriersNoting(configs)
@@ -647,6 +651,10 @@ func (s *State) sessionLookup(w http.ResponseWriter, r *http.Request) (Session, 
 		http.NotFound(w, r)
 		return row, nil
 	}
+	if scope := r.Header.Get("X-Ez-Session-Store"); scope != "" && scope != "v1:"+row.StorageScope {
+		http.Error(w, "세션 저장소가 변경되었습니다.", http.StatusConflict)
+		return row, nil
+	}
 	ws, ok := s.projects[row.Project].workspace(row.Workspace)
 	if !ok {
 		http.NotFound(w, r)
@@ -712,6 +720,10 @@ func (s *State) createSessionRoute(ctx context.Context) http.HandlerFunc {
 // request that asked for them. The project stays read-locked throughout, as
 // for every other change in the project.
 func (s *State) createSession(ctx context.Context, in sessionRequest) (string, bool, error) {
+	return s.createSessionInStore(ctx, nil, in)
+}
+
+func (s *State) createSessionInStore(ctx context.Context, owner *string, in sessionRequest) (string, bool, error) {
 	if strings.TrimSpace(in.Title) == "" {
 		in.Title = defaultSessionTitle
 	}
@@ -748,6 +760,9 @@ func (s *State) createSession(ctx context.Context, in sessionRequest) (string, b
 		return "", false, refusal
 	}
 	defer release()
+	if owner != nil && *owner != p.storageScope {
+		return "", false, refuse(409, scheduleNoticeMessages[goneStorage])
+	}
 	choices := p.choices()
 	if !slices.Contains(choices.agents, in.Agent) || !slices.Contains(choices.models, in.Model) {
 		return "", false, refuse(400, "사용 가능한 모델과 Agent 모드를 다시 선택하세요.")
@@ -781,7 +796,7 @@ func (s *State) createSession(ctx context.Context, in sessionRequest) (string, b
 			return "", false, refuse(http.StatusConflict, "Git 리뷰를 시작할 Git 작업 경로를 선택하세요.")
 		}
 		reviewID = "ses_" + token()[:26]
-		if err := s.reserveReview(ctx, archiveKey{project.ID, workspace.ID, p.ID + "~" + reviewID}); err != nil {
+		if err := s.reserveReview(ctx, archiveKey{project.ID, workspace.ID, p.storedKey(p.ID + "~" + reviewID)}); err != nil {
 			return "", false, refuse(503, "리뷰 권한을 기록할 수 없습니다.")
 		}
 	}
@@ -970,7 +985,7 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 			// Only the request that stored the receipt clears: a replay of it
 			// may come after the user typed the next draft.
 			if in.ClearDraft && rec.fresh {
-				answer.DraftRevision = s.clearDraftForPrompt(ctx, row.Key)
+				answer.DraftRevision = s.clearDraftForPrompt(ctx, row.storedKey())
 			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusAccepted)

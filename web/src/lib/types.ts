@@ -81,6 +81,7 @@ export interface ProviderDistribution {
 }
 
 export interface Provider {
+  storageScope?: string;
   id: string;
   name: string;
   version: string;
@@ -151,6 +152,7 @@ export interface SessionCompaction {
 }
 
 export interface Session {
+  storageScope?: string;
   readOnlyReview?: boolean;
   key: string;
   native: string;

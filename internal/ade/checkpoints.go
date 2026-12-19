@@ -310,7 +310,7 @@ func (s *State) recordTurnCheckpoint(ctx context.Context, row Session, messageID
 		defer tx.Rollback()
 		_, err = tx.Exec(
 			`INSERT INTO session_checkpoints(`+checkpointColumns+`) VALUES(?, ?, ?, ?, ?, ?, ?, ?, 1)`,
-			id, row.Key, row.Project, row.Workspace, messageID, label, oid, now,
+			id, row.storedKey(), row.Project, row.Workspace, messageID, label, oid, now,
 		)
 	}
 	if err == nil {
@@ -320,7 +320,7 @@ func (s *State) recordTurnCheckpoint(ctx context.Context, row Session, messageID
 			WHERE session = ? AND NOT `+preRestoreRow+` AND id NOT IN (
 				SELECT id FROM session_checkpoints WHERE session = ? AND NOT `+preRestoreRow+` ORDER BY created DESC, rowid DESC LIMIT ?
 			)
-		`, row.Key, row.Key, maxCheckpointsPerSession)
+		`, row.storedKey(), row.storedKey(), maxCheckpointsPerSession)
 	}
 	if err == nil {
 		err = tx.Commit()
@@ -333,7 +333,7 @@ func (s *State) recordTurnCheckpoint(ctx context.Context, row Session, messageID
 	// checkpointMu is held, so the update gets its own deadline.
 	refCtx, refCancel := context.WithTimeout(ctx, checkpointGitTimeout)
 	defer refCancel()
-	if _, err = s.syncCheckpointRefs(refCtx, row.Project, row.Workspace, row.Key, dir, true); err != nil {
+	if _, err = s.syncCheckpointRefs(refCtx, row.Project, row.Workspace, row.storedKey(), dir, true); err != nil {
 		log.Printf("could not protect a new checkpoint from Git collection: %v", err)
 	}
 }
@@ -372,11 +372,11 @@ func (s *State) recordCheckpointFailure(row Session, messageID, label, reason st
 	if err == nil {
 		defer tx.Rollback()
 		_, err = tx.Exec(`INSERT INTO checkpoint_failures(id, session, project, workspace, message_id, label, reason, created) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
-			"cpf_"+hex.EncodeToString(b[:]), row.Key, row.Project, row.Workspace, messageID, label, reason, time.Now().UnixMilli())
+			"cpf_"+hex.EncodeToString(b[:]), row.storedKey(), row.Project, row.Workspace, messageID, label, reason, time.Now().UnixMilli())
 	}
 	if err == nil {
 		_, err = tx.Exec(`DELETE FROM checkpoint_failures WHERE session = ? AND id NOT IN (
-			SELECT id FROM checkpoint_failures WHERE session = ? ORDER BY created DESC, rowid DESC LIMIT ?)`, row.Key, row.Key, maxCheckpointsPerSession)
+			SELECT id FROM checkpoint_failures WHERE session = ? ORDER BY created DESC, rowid DESC LIMIT ?)`, row.storedKey(), row.storedKey(), maxCheckpointsPerSession)
 	}
 	if err == nil {
 		err = tx.Commit()
@@ -440,7 +440,7 @@ func (s *State) recordMixedRestore(row Session, checkpoint, undo, reason string)
 	ctx, cancel := context.WithTimeout(context.Background(), checkpointGitTimeout)
 	defer cancel()
 	if _, err := s.registry.db.ExecContext(ctx, `INSERT OR REPLACE INTO checkpoint_restore_failures(session, project, workspace, checkpoint, undo, reason, created) VALUES(?, ?, ?, ?, ?, ?, ?)`,
-		row.Key, row.Project, row.Workspace, checkpoint, undo, reason, time.Now().UnixMilli()); err != nil {
+		row.storedKey(), row.Project, row.Workspace, checkpoint, undo, reason, time.Now().UnixMilli()); err != nil {
 		log.Printf("could not record the mixed restore: %v", err)
 	}
 }
@@ -480,12 +480,12 @@ func (s *State) recordPreRestore(ctx context.Context, row Session, restoring Ses
 	defer s.checkpointMu.Unlock()
 	_, err := db.ExecContext(ctx,
 		`INSERT INTO session_checkpoints(`+checkpointColumns+`) VALUES(?, ?, ?, ?, ?, ?, ?, ?, 1)`,
-		id, row.Key, row.Project, row.Workspace, preRestoreMessage+restoring.ID, preRestoreLabel, tree, time.Now().UnixMilli(),
+		id, row.storedKey(), row.Project, row.Workspace, preRestoreMessage+restoring.ID, preRestoreLabel, tree, time.Now().UnixMilli(),
 	)
 	if err != nil {
 		return "", err
 	}
-	list, err := s.syncCheckpointRefs(ctx, row.Project, row.Workspace, row.Key, dir, true)
+	list, err := s.syncCheckpointRefs(ctx, row.Project, row.Workspace, row.storedKey(), dir, true)
 	if err == nil && !slices.ContainsFunc(list, func(cp SessionCheckpoint) bool { return cp.ID == id && cp.Unavailable == "" }) {
 		err = errors.New("pre-restore snapshot has no protective ref")
 	}
@@ -502,9 +502,9 @@ func (s *State) recordPreRestore(ctx context.Context, row Session, restoring Ses
 			SELECT id FROM session_checkpoints WHERE session = ? AND `+preRestoreRow+`
 			ORDER BY (id = ?) DESC, created DESC, rowid DESC LIMIT ?
 		)
-	`, row.Key, row.Key, restoring.ID, maxPreRestorePerSession)
+	`, row.storedKey(), row.storedKey(), restoring.ID, maxPreRestorePerSession)
 	if err == nil {
-		_, err = s.syncCheckpointRefs(ctx, row.Project, row.Workspace, row.Key, dir, true)
+		_, err = s.syncCheckpointRefs(ctx, row.Project, row.Workspace, row.storedKey(), dir, true)
 	}
 	if err != nil {
 		log.Printf("could not prune older pre-restore snapshots: %v", err)
@@ -921,7 +921,7 @@ func (s *State) checkpointRoutes(mux *http.ServeMux) {
 		ctx, cancel := context.WithTimeout(r.Context(), checkpointGitTimeout)
 		defer cancel()
 		s.checkpointMu.Lock()
-		list, err := s.syncCheckpointRefs(ctx, row.Project, row.Workspace, key, dir, true)
+		list, err := s.syncCheckpointRefs(ctx, row.Project, row.Workspace, row.storedKey(), dir, true)
 		s.checkpointMu.Unlock()
 		if list == nil {
 			http.Error(w, "체크포인트 목록을 읽을 수 없습니다.", http.StatusInternalServerError)
@@ -931,8 +931,12 @@ func (s *State) checkpointRoutes(mux *http.ServeMux) {
 			// The rows were read; only their refs could not be brought up to date.
 			log.Printf("could not update checkpoint refs: %v", err)
 		}
-		answer := obj{"checkpoints": s.withFailures(key, listedCheckpoints(list))}
-		if mixed := s.mixedRestore(key); mixed != nil {
+		public := s.withFailures(row.storedKey(), listedCheckpoints(list))
+		for i := range public {
+			public[i].Session = key
+		}
+		answer := obj{"checkpoints": public}
+		if mixed := s.mixedRestore(row.storedKey()); mixed != nil {
 			answer["restoreFailure"] = mixed
 		}
 		writeJSON(w, answer)
@@ -965,7 +969,7 @@ func (s *State) checkpointRoutes(mux *http.ServeMux) {
 			}
 		}
 		s.mu.Unlock()
-		if !exists || current.Workspace != row.Workspace || current.Project != row.Project {
+		if !exists || current.Workspace != row.Workspace || current.Project != row.Project || current.StorageScope != row.StorageScope {
 			http.NotFound(w, r)
 			return
 		}
@@ -983,8 +987,8 @@ func (s *State) checkpointRoutes(mux *http.ServeMux) {
 		// A checkpoint of an earlier registration of this path is re-bound
 		// here, so a restore does not depend on an earlier list request.
 		s.checkpointMu.Lock()
-		known, syncErr := s.syncCheckpointRefs(ctx, row.Project, row.Workspace, key, dir, true)
-		cp, err := s.findCheckpoint(key, cpID)
+		known, syncErr := s.syncCheckpointRefs(ctx, row.Project, row.Workspace, row.storedKey(), dir, true)
+		cp, err := s.findCheckpoint(row.storedKey(), cpID)
 		s.checkpointMu.Unlock()
 		if errors.Is(err, sql.ErrNoRows) {
 			http.NotFound(w, r)
@@ -1062,7 +1066,7 @@ func (s *State) checkpointRoutes(mux *http.ServeMux) {
 			writeJSON(w, obj{"message": mixedRestoreMessage(undo, err.Error()), "mixed": true, "undo": undo})
 			return
 		}
-		s.clearMixedRestore(key)
+		s.clearMixedRestore(row.storedKey())
 		invalidateBranchCache(dir)
 		s.emitWorkspaceChanged(cp.Workspace, "files", "git")
 		writeJSON(w, obj{"ok": true, "id": cp.ID, "treeOid": cp.TreeOID, "undo": undo})

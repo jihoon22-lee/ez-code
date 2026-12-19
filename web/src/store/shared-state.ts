@@ -6,10 +6,11 @@ import { api } from "../lib/api";
 import { safeStorage, trySetItem } from "../lib/safe-storage";
 import { onSharedEdit } from "../lib/shared-edits";
 import { createSharedSync, type SharedAnswer, type SharedKind, type SharedWriteAnswer } from "../lib/shared-sync-engine";
-import type { SyncBook } from "../lib/shared-sync";
+import { parseBook, type SyncBook } from "../lib/shared-sync";
 import { streamBus, useAppStore } from "./app-store";
 import { readMemory } from "./composer-memory";
 import { heldRequestText } from "./held-requests";
+import { mergeValues, onStoreSwitch, sessionScope, visibleValues } from "./session-storage";
 import { keepsSessionState } from "./session-lifecycle";
 import { adoptSharedDrafts, adoptSharedPins, useUI } from "./ui-store";
 import { withheldQueueTexts } from "./withheld-queue-texts";
@@ -34,7 +35,7 @@ const KEEPALIVE_DRAFT_CHARS = 8_000;
 let memoryBooks: unknown = null;
 let storageRefused = false;
 
-function loadBooks(): unknown {
+function rawBooks(): unknown {
   if (storageRefused) return memoryBooks;
   try {
     const raw = safeStorage()?.getItem(SHARED_BOOKS_STORAGE_KEY);
@@ -45,30 +46,52 @@ function loadBooks(): unknown {
   return memoryBooks;
 }
 
+function loadBooks() {
+  const all = rawBooks() as Partial<Record<SharedKind, SyncBook>> | null;
+  const active = (raw: unknown) => {
+    const book = parseBook(raw);
+    return { seen: visibleValues(book.seen), dirty: visibleValues(book.dirty) };
+  };
+  return { drafts: active(all?.drafts), pins: active(all?.pins) };
+}
+
 function saveBooks(books: Record<SharedKind, SyncBook>) {
-  memoryBooks = books;
+  const all = rawBooks() as Partial<Record<SharedKind, SyncBook>> | null;
+  const merge = (kind: SharedKind) => {
+    const old = parseBook(all?.[kind]);
+    return { seen: mergeValues(old.seen, books[kind].seen), dirty: mergeValues(old.dirty, books[kind].dirty) };
+  };
+  memoryBooks = { drafts: merge("drafts"), pins: merge("pins") };
   // What is stored is older than the page's copy from the first refused write on.
-  storageRefused = !trySetItem(safeStorage(), SHARED_BOOKS_STORAGE_KEY, JSON.stringify(books));
+  storageRefused = !trySetItem(safeStorage(), SHARED_BOOKS_STORAGE_KEY, JSON.stringify(memoryBooks));
 }
 
 const sessionPath = (session: string, part: string) => `/api/sessions/${encodeURIComponent(session)}/${part}`;
+
+async function readShared(path: string) {
+  const result = await api<SharedAnswer & { stores?: Record<string, string> }>(path);
+  if (result.stores && Object.entries(result.stores).some(([id, scope]) => sessionScope(id + "~") !== scope)) {
+    throw new Error("세션 저장소 변경 확인 중");
+  }
+  return result;
+}
 
 export const sharedSync = createSharedSync({
   enabled: () => {
     const { authState, features } = useAppStore.getState();
     return authState === "authenticated" && features.includes(SHARED_STATE_FEATURE);
   },
-  read: () => api<SharedAnswer>("/api/shared"),
+  read: () => readShared("/api/shared"),
   writeDraft: (session, text, ifAbsent, leaving) =>
     api<SharedWriteAnswer>(sessionPath(session, "draft"), {
-      method: "PUT",
+      method: "PUT", sessionStore: sessionScope(session),
       body: { text, ifAbsent },
       // A browser lets a request outlive its page only while all such
       // requests stay under 64 KiB; a longer draft is sent the plain way.
       keepalive: leaving && text.length <= KEEPALIVE_DRAFT_CHARS,
     }),
   writePin: (session, pinned, ifAbsent, leaving) =>
-    api<SharedWriteAnswer>(sessionPath(session, "pin"), { method: "PUT", body: { pinned, ifAbsent }, keepalive: leaving }),
+    api<SharedWriteAnswer>(sessionPath(session, "pin"), { method: "PUT", sessionStore: sessionScope(session), body: { pinned, ifAbsent }, keepalive: leaving }),
   drafts: () => useUI.getState().drafts,
   pins: () => useUI.getState().pinnedSessions,
   adoptDrafts: adoptSharedDrafts,
@@ -85,7 +108,7 @@ export const sharedSync = createSharedSync({
   setTimer: (fn, ms) => setTimeout(fn, ms),
   clearTimer: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
   rows: () => useAppStore.getState().features.includes(SHARED_ROWS_FEATURE),
-  readSession: (session) => api<SharedAnswer>(`/api/shared?session=${encodeURIComponent(session)}`),
+  readSession: (session) => readShared(`/api/shared?session=${encodeURIComponent(session)}`),
 });
 
 let started = false;
@@ -94,11 +117,15 @@ let started = false;
 export function startSharedState() {
   if (started) return;
   started = true;
+  onStoreSwitch(() => {
+    sharedSync.stop();
+    queueMicrotask(() => void sharedSync.sync());
+  }, "before");
   onSharedEdit((kind, session, cleared) => sharedSync.edited(kind, session, cleared));
   streamBus.onShared((change) => void sharedSync.changed(change));
   // What changed while the stream was out is read again.
   streamBus.onResync(() => void sharedSync.sync());
-  keepsSessionState({ name: "shared pins and drafts", drop: sharedSync.forget, sessions: () => sharedSync.sessions() });
+  keepsSessionState({ name: "shared pins and drafts", partitioned: true, drop: sharedSync.forget, sessions: () => sharedSync.sessions() });
 
   let listed: ReturnType<typeof setTimeout> | null = null;
   useAppStore.subscribe((state, before) => {

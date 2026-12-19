@@ -351,6 +351,11 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			return
 		}
 		configs = append(configs, cfg)
+		if err := s.bindStore(r.Context(), &cfg); err != nil {
+			s.providerFileMu.Unlock()
+			http.Error(w, "세션 저장소의 소유 범위를 확인할 수 없습니다.", http.StatusServiceUnavailable)
+			return
+		}
 		if err := writeProvidersJSON(configs); err != nil {
 			s.providerFileMu.Unlock()
 			http.Error(w, "providers.json을 저장할 수 없습니다.", 500)
@@ -417,6 +422,8 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 		}
 		defer ctrl.op.Unlock()
 
+		ctrl.admission.Lock()
+		defer ctrl.admission.Unlock()
 		next := ctrl.config
 		if in.Name != nil && strings.TrimSpace(*in.Name) != "" {
 			next.Name = strings.TrimSpace(*in.Name)
@@ -492,7 +499,8 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			s.providerFileMu.Unlock()
 			return
 		}
-		moved := sessionStorage(next) != resolveExistingPath(sessionStorage(ctrl.config))
+		var cached providerSnapshot
+		moved := storageIdentity(next) != storageIdentity(ctrl.config)
 		if moved {
 			s.mu.Lock()
 			busy := ctrl.lifecycle != "stopped" && ctrl.lifecycle != "failed"
@@ -501,6 +509,26 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 				s.providerFileMu.Unlock()
 				http.Error(w, "세션 저장소를 변경하려면 Provider를 먼저 정지하세요.", http.StatusConflict)
 				return
+			}
+			if s.registry != nil && s.registry.db != nil {
+				if err := s.persistProvider(id, false); err != nil {
+					s.providerFileMu.Unlock()
+					http.Error(w, "기존 저장소의 세션 상태를 저장할 수 없습니다.", http.StatusServiceUnavailable)
+					return
+				}
+			}
+			if err := s.bindStore(r.Context(), &next); err != nil {
+				s.providerFileMu.Unlock()
+				http.Error(w, "새 저장소의 소유 범위를 확인할 수 없습니다.", http.StatusServiceUnavailable)
+				return
+			}
+			if s.registry != nil && s.registry.db != nil {
+				cached, err = s.readProviderSnapshot(inactiveProvider(next))
+				if err != nil {
+					s.providerFileMu.Unlock()
+					http.Error(w, "새 저장소의 세션 상태를 읽을 수 없습니다.", http.StatusServiceUnavailable)
+					return
+				}
 			}
 		}
 		found := false
@@ -525,11 +553,7 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 		s.mu.Lock()
 		ctrl.config = next
 		if moved {
-			for key, row := range s.sessions {
-				if row.Provider == id {
-					s.removeSession(key)
-				}
-			}
+			s.detachProviderStore(id)
 			ctrl.lastSeen = 0
 			ctrl.problem = ""
 		}
@@ -537,8 +561,14 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 		// When stopped/failed, swap in a fresh inactiveProvider; when running, providerViews() reads ctrl.config metadata.
 		if ctrl.lifecycle != "running" && ctrl.lifecycle != "starting" && ctrl.lifecycle != "restarting" {
 			s.providers[id] = inactiveProvider(next)
+			if moved {
+				cached.apply(s, s.providers[id], ctrl)
+			}
 		}
 		s.emit("", "providers", s.providerViews())
+		if moved {
+			s.emit("", "resync", nil)
+		}
 		s.mu.Unlock()
 		writeJSON(w, obj{"id": id, "updated": true})
 	})
@@ -592,13 +622,7 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 		delete(s.controls, id)
 		delete(s.providers, id)
 		delete(s.health, id)
-		delete(s.cacheDirty, id)
-		for key, row := range s.sessions {
-			if row.Provider == id {
-				s.removeSession(key)
-				delete(s.liveReasoning, key)
-			}
-		}
+		s.detachProviderStore(id)
 		for scopeKey := range s.scopeLocks {
 			if strings.HasPrefix(scopeKey, id+"~") {
 				delete(s.scopeLocks, scopeKey)
@@ -610,6 +634,35 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 		w.WriteHeader(http.StatusNoContent)
 	})
 	s.providerConfigRoutes(mux)
+}
+
+// Caller holds State.mu. The durable rows are retained for a return to
+// this store. Remove transient state keyed by the public session key.
+func (s *State) detachProviderStore(id string) {
+	for key, row := range s.sessions {
+		if row.Provider == id {
+			s.detachSession(key)
+		}
+	}
+	for key := range s.deliveries {
+		if strings.HasPrefix(key.Session, id+"~") {
+			delete(s.deliveries, key)
+		}
+	}
+	for key := range s.a2aMarks {
+		if strings.HasPrefix(key, id+"~") {
+			delete(s.a2aMarks, key)
+		}
+	}
+	for _, dirty := range []map[string]bool{s.a2aDirty, s.dirtyExecutions} {
+		for key := range dirty {
+			if strings.HasPrefix(key, id+"~") {
+				delete(dirty, key)
+			}
+		}
+	}
+	delete(s.cacheDirty, id)
+
 }
 
 // validTreatAs accepts no choice or a pinned version. What the choice turns

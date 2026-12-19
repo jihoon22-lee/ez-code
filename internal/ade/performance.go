@@ -628,7 +628,10 @@ func (s *State) enrichHistoryTimings(ctx context.Context, key string, messages [
 	}
 	var stored map[string]storedMessageTiming
 	if s.usage != nil {
-		if loaded, err := s.usage.loadMessageTimings(ctx, key, ids); err == nil {
+		s.mu.Lock()
+		scope := s.sessions[key].StorageScope
+		s.mu.Unlock()
+		if loaded, err := s.usage.loadMessageTimings(ctx, storedKey(scope, key), ids); err == nil {
 			stored = loaded
 		}
 	}

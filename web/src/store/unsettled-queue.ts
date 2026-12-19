@@ -1,3 +1,4 @@
+import { onStoreSwitch, sessionStorageView } from "./session-storage";
 import { useCallback, useSyncExternalStore } from "react";
 import type { QueueAddOutcome } from "../lib/queue-state";
 import { safeStorage } from "../lib/safe-storage";
@@ -162,16 +163,17 @@ export function createUnsettledAdds(
 
 export const unsettledAdds = createUnsettledAdds(
   // Read at import, before any boundary exists: blocked storage must not stop the app from loading.
-  safeStorage(),
+  sessionStorageView(safeStorage()),
   (changed) => {
     if (typeof window === "undefined") return;
+    onStoreSwitch(changed);
     window.addEventListener("storage", (e) => {
       if (e.key === UNSETTLED_STORAGE_KEY || e.key === null) changed();
     });
   },
 );
 
-keepsSessionState({ name: "unsettled queue adds", drop: unsettledAdds.dropSession, sessions: unsettledAdds.sessions });
+keepsSessionState({ name: "unsettled queue adds", partitioned: true, drop: unsettledAdds.dropSession, sessions: unsettledAdds.sessions });
 
 export function useUnsettledAdds(sessionKey: string): readonly UnsettledAdd[] {
   const sub = useCallback((fn: () => void) => unsettledAdds.subscribe(fn), []);

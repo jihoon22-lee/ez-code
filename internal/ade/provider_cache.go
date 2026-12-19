@@ -10,96 +10,133 @@ import (
 	"time"
 )
 
+// Load without State.mu. On a switch the old rows and the new cache are
+// exchanged under one lock, so no request can see a mixed snapshot.
+type providerSnapshot struct {
+	stopped    bool
+	lastSeen   int64
+	deliveries []attentionKey
+	marks      map[string]a2aMark
+	sessions   []Session
+	executions map[string][]ExecutionItem
+}
+
 func (s *State) restoreProvider(p *Provider, c *providerControl) (bool, error) {
-	receipts, err := s.registry.db.Query("SELECT session,kind,request FROM attention_delivery WHERE provider=? AND profile=?", p.ID, p.storageKey())
+	cached, err := s.readProviderSnapshot(p)
 	if err != nil {
 		return false, err
+	}
+	cached.apply(s, p, c)
+	return cached.stopped, nil
+}
+
+func (cached providerSnapshot) apply(s *State, p *Provider, c *providerControl) {
+	c.lastSeen = cached.lastSeen
+	for _, key := range cached.deliveries {
+		s.deliveries[key] = "uncertain"
+	}
+	if s.a2aMarks == nil {
+		s.a2aMarks, s.a2aDirty = map[string]a2aMark{}, map[string]bool{}
+	}
+	for key, mark := range cached.marks {
+		s.a2aMarks[key] = mark
+	}
+	for _, row := range cached.sessions {
+		if row.Provider != p.ID || row.Key != p.ID+"~"+row.Native || !s.importAllows(row.Workspace, p.ID, row.Native) {
+			continue
+		}
+		if _, registered := s.projects[row.Project].workspace(row.Workspace); registered {
+			row.StorageScope = p.storageScope
+			row.storageProfile = p.storageKey()
+			row.Archived = s.archives[archiveKey{row.Project, row.Workspace, row.storedKey()}]
+			s.sessions[row.Key] = row
+			s.trust.place(row.Key, row.Workspace)
+		}
+	}
+
+	for key, items := range cached.executions {
+		if row, ok := s.sessions[key]; ok && row.Provider == p.ID && row.StorageScope == p.storageScope {
+			s.executionFor(key).tracker.restore(items)
+		}
+	}
+}
+
+func (s *State) readProviderSnapshot(p *Provider) (providerSnapshot, error) {
+	cached := providerSnapshot{marks: map[string]a2aMark{}, executions: map[string][]ExecutionItem{}}
+	receipts, err := s.registry.db.Query("SELECT session,kind,request FROM attention_delivery WHERE provider=? AND profile=?", p.ID, p.storageKey())
+	if err != nil {
+		return providerSnapshot{}, err
 	}
 	for receipts.Next() {
 		var key attentionKey
 		if err := receipts.Scan(&key.Session, &key.Kind, &key.ID); err != nil {
 			receipts.Close()
-			return false, err
+			return providerSnapshot{}, err
 		}
-		s.deliveries[key] = "uncertain"
+		cached.deliveries = append(cached.deliveries, key)
 	}
 	err = receipts.Err()
 	receipts.Close()
 	if err != nil {
-		return false, err
+		return providerSnapshot{}, err
 	}
 	// When each session's A2A task state last changed, also for sessions the
 	// cache below does not hold: a session that comes back keeps its time.
-	marks, err := s.registry.db.Query("SELECT session,state,since FROM a2a_task_state WHERE substr(session,1,length(?))=?", p.ID+"~", p.ID+"~")
+	marks, err := s.registry.db.Query("SELECT session,state,since FROM a2a_task_state WHERE substr(session,1,length(?))=?", p.storedKey(p.ID+"~"), p.storedKey(p.ID+"~"))
 	if err != nil {
-		return false, err
+		return providerSnapshot{}, err
 	}
 	for marks.Next() {
 		var key string
 		var mark a2aMark
 		if err := marks.Scan(&key, &mark.State, &mark.Since); err != nil {
 			marks.Close()
-			return false, err
+			return providerSnapshot{}, err
 		}
-		if s.a2aMarks == nil {
-			s.a2aMarks, s.a2aDirty = map[string]a2aMark{}, map[string]bool{}
-		}
-		s.a2aMarks[key] = mark
+		_, public := splitStoredKey(key)
+		cached.marks[public] = mark
 	}
 	err = marks.Err()
 	marks.Close()
 	if err != nil {
-		return false, err
+		return providerSnapshot{}, err
 	}
-	var stopped bool
-	err = s.registry.db.QueryRow("SELECT stopped FROM provider_intent WHERE id=? AND profile=?", p.ID, p.Profile).Scan(&stopped)
+
+	err = s.registry.db.QueryRow("SELECT stopped FROM provider_intent WHERE id=? AND profile=?", p.ID, p.Profile).Scan(&cached.stopped)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return false, err
+		return providerSnapshot{}, err
 	}
 	var data []byte
-	err = s.registry.db.QueryRow("SELECT observed,sessions FROM provider_summary WHERE id=? AND profile=?", p.ID, p.storageKey()).Scan(&c.lastSeen, &data)
+	err = s.registry.db.QueryRow("SELECT observed,sessions FROM provider_summary WHERE id=? AND profile=?", p.ID, p.storageKey()).Scan(&cached.lastSeen, &data)
 	if errors.Is(err, sql.ErrNoRows) {
-		return stopped, nil
+		return cached, nil
 	}
 	if err != nil {
-		return false, err
+		return providerSnapshot{}, err
 	}
-	var sessions []Session
-	if err = json.Unmarshal(data, &sessions); err != nil {
+
+	if err = json.Unmarshal(data, &cached.sessions); err != nil {
+		cached.sessions = nil
 		log.Printf("ignoring invalid cached summaries for provider %q", p.ID)
-		return stopped, nil
-	}
-	for _, row := range sessions {
-		if row.Provider != p.ID || row.Key != p.ID+"~"+row.Native || !s.importAllows(row.Workspace, p.ID, row.Native) {
-			continue
-		}
-		if _, registered := s.projects[row.Project].workspace(row.Workspace); registered {
-			row.Archived = s.archives[archiveKey{row.Project, row.Workspace, row.Key}]
-			s.sessions[row.Key] = row
-			s.trust.place(row.Key, row.Workspace)
-		}
+		return cached, nil
 	}
 	entries, err := s.registry.db.Query("SELECT session,items FROM execution_summary WHERE id=? AND profile=?", p.ID, p.storageKey())
 	if err != nil {
-		return false, err
+		return providerSnapshot{}, err
 	}
 	defer entries.Close()
 	for entries.Next() {
 		var key string
 		var data []byte
 		if err := entries.Scan(&key, &data); err != nil {
-			return false, err
-		}
-		row, ok := s.sessions[key]
-		if !ok || row.Provider != p.ID {
-			continue
+			return providerSnapshot{}, err
 		}
 		var items []ExecutionItem
 		if json.Unmarshal(data, &items) == nil {
-			s.executionFor(key).tracker.restore(items)
+			cached.executions[key] = items
 		}
 	}
-	return stopped, entries.Err()
+	return cached, entries.Err()
 }
 func (s *State) setStopped(c Config, stopped bool) error {
 	_, err := s.registry.db.Exec("INSERT INTO provider_intent VALUES(?,?,?) ON CONFLICT(id,profile) DO UPDATE SET stopped=excluded.stopped", c.ID, c.Profile, stopped)
@@ -168,9 +205,9 @@ func (s *State) persistProvider(id string, force bool) error {
 			continue
 		}
 		if mark, ok := s.a2aMarks[key]; ok {
-			marks[key] = &mark
+			marks[p.storedKey(key)] = &mark
 		} else {
-			marks[key] = nil
+			marks[p.storedKey(key)] = nil
 		}
 		delete(s.a2aDirty, key)
 	}
@@ -180,16 +217,28 @@ func (s *State) persistProvider(id string, force bool) error {
 		// Tool calls that ended are queued for the export before the tracker
 		// can evict them; nothing is queued while the export is off.
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		s.telemetry.queueTools(ctx, changes)
+		tools := changes
+		if p.storageScope != "" {
+			tools = make(map[string][]ExecutionItem, len(changes))
+			for key, items := range changes {
+				tools[p.storedKey(key)] = items
+			}
+		}
+		s.telemetry.queueTools(ctx, tools)
 		cancel()
 	}
 	if err != nil {
 		s.mu.Lock()
+		if current := s.providers[id]; current == nil || current.storageScope != p.storageScope {
+			s.mu.Unlock()
+			return err
+		}
 		for key := range changes {
 			s.dirtyExecutions[key] = true
 		}
 		for key := range marks {
-			s.a2aDirty[key] = true
+			_, public := splitStoredKey(key)
+			s.a2aDirty[public] = true
 		}
 		s.cacheDirty[id] = true
 		s.mu.Unlock()

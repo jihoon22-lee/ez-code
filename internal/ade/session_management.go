@@ -32,10 +32,10 @@ func (s *State) archiveSession(ctx context.Context, row Session, archive bool) e
 	if archive {
 		query = "INSERT OR IGNORE INTO session_archives(project,workspace,session) VALUES(?,?,?)"
 	}
-	if _, err := s.registry.db.ExecContext(ctx, query, row.Project, row.Workspace, row.Key); err != nil {
+	if _, err := s.registry.db.ExecContext(ctx, query, row.Project, row.Workspace, row.storedKey()); err != nil {
 		return err
 	}
-	k := archiveKey{row.Project, row.Workspace, row.Key}
+	k := archiveKey{row.Project, row.Workspace, row.storedKey()}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if archive {
@@ -43,7 +43,7 @@ func (s *State) archiveSession(ctx context.Context, row Session, archive bool) e
 	} else {
 		delete(s.archives, k)
 	}
-	if current, ok := s.sessions[row.Key]; ok && current.Project == row.Project && current.Workspace == row.Workspace && current.Archived != archive {
+	if current, ok := s.sessions[row.Key]; ok && current.Project == row.Project && current.Workspace == row.Workspace && current.StorageScope == row.StorageScope && current.Archived != archive {
 		current.Archived = archive
 		s.sessions[row.Key] = current
 		s.emit("", "session", current)
@@ -85,7 +85,7 @@ func (s *State) sessionIdleForChange(ctx context.Context, row Session, p *Provid
 		return err
 	}
 	var waiting int
-	if err := s.registry.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM prompt_queue WHERE session=?)", row.Key).Scan(&waiting); err != nil || waiting != 0 {
+	if err := s.registry.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM prompt_queue WHERE session=?)", row.storedKey()).Scan(&waiting); err != nil || waiting != 0 {
 		return errors.New("프롬프트 대기열을 먼저 확인하세요.")
 	}
 	if deleting {

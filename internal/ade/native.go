@@ -82,6 +82,8 @@ func token() string {
 // Config is a row of providers.json. A row that setup-dev-providers.py
 // --external wrote before v0.9.1 also has executableSHA256; it is not read.
 type Config struct {
+	// Assigned from the registry. Never trust an ID supplied by a client.
+	storageScope                                     string
 	ID, Name, Version, Protocol, Executable, Profile string
 	Management                                       string            `json:"management,omitempty"`
 	PluginPolicy                                     string            `json:"pluginPolicy,omitempty"`

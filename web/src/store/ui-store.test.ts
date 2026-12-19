@@ -39,6 +39,7 @@ import { useAppStore } from "./app-store";
 import { noteSessionRemoved } from "./removed-sessions";
 import { resolveToolsWorkspace } from "../lib/tools-workspace";
 import { toolsWorkspaceInput, useUI } from "./ui-store";
+import { selectSessionStores } from "./session-storage";
 import { useToasts } from "./toast-store";
 
 const session = (key: string, opts: Partial<Session> = {}): Session => ({
@@ -659,5 +660,32 @@ describe("the screen selection and the list filters", () => {
     await useUI.persist.rehydrate();
     expect(selection()).toEqual(chosen);
     expect(filters()).toEqual({ sidebarQuery: "hides every row", sidebarFilter: "archived" });
+  });
+});
+
+describe("Native session store changes", () => {
+  it("retains each store's unsent text and pins even when session IDs match", () => {
+    const key = "switch~same";
+    const other = "stay~here";
+    const home = [{ id: "switch" }];
+    const away = [{ id: "switch", storageScope: "a".repeat(64) }];
+    try {
+      useUI.getState().setDraft(key, "home");
+      useUI.getState().togglePinSession(key);
+      useUI.getState().setDraft(other, "other");
+      selectSessionStores(away);
+      expect(useUI.getState().drafts[key]).toBeUndefined();
+      expect(useUI.getState().pinnedSessions[key]).toBeUndefined();
+      expect(useUI.getState().drafts[other]).toBe("other");
+      useUI.getState().setDraft(key, "away");
+      selectSessionStores(home);
+      expect(useUI.getState().drafts[key]).toBe("home");
+      expect(useUI.getState().pinnedSessions[key]).toBe(true);
+      selectSessionStores(away);
+      expect(useUI.getState().drafts[key]).toBe("away");
+      expect(useUI.getState().pinnedSessions[key]).toBeUndefined();
+    } finally {
+      selectSessionStores(home);
+    }
   });
 });

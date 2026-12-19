@@ -95,6 +95,9 @@ func (s *State) initProviders(ctx context.Context, configs []Config, workspace, 
 		if config.ID == "" || strings.ContainsAny(config.ID, "~/") || s.controls[config.ID] != nil {
 			return errors.New("invalid or duplicate provider ID")
 		}
+		if err := s.bindStore(ctx, &config); err != nil {
+			return err
+		}
 		c := &providerControl{config: config, lifecycle: "stopped", logs: newNativeLogBuffer()}
 		if config.Protocol == "v1" {
 			c.invalid = "OpenCode V1(1.19.6) 지원은 v0.4.0에서 종료되었습니다. OpenCode V2 Provider를 사용하세요."
@@ -225,6 +228,7 @@ func (c *providerControl) readLaunchConfig(ctx context.Context) (Config, error) 
 		return c.config, errors.New("세션 저장 경로가 변경되었습니다. Provider 설정에서 경로를 확인하고 다시 저장하세요.")
 	}
 	next.SessionPath = path
+	next.storageScope = c.config.storageScope
 	if conflict := storageConflict(next, configs); conflict != "" {
 		return c.config, errors.New(conflict)
 	}
@@ -319,6 +323,18 @@ func (s *State) launch(ctx context.Context, c *providerControl, workspace, model
 	s.providerFileMu.Unlock()
 	if err != nil {
 		return fail(nil, "provider.config", err.Error())
+	}
+	// Older configurations may have no recorded path. If the executable
+	// confirms a non-default location, do not reuse the guessed store.
+	if storageIdentity(cfg) != storageIdentity(c.config) {
+		if err := s.bindStore(runCtx, &cfg); err != nil {
+			return fail(nil, "provider.config", "세션 저장소를 확인할 수 없습니다.")
+		}
+		s.mu.Lock()
+		s.detachProviderStore(cfg.ID)
+		c.lastSeen = 0
+		c.config.SessionPath, c.config.storageScope = cfg.SessionPath, cfg.storageScope
+		s.mu.Unlock()
 	}
 	if c.logs == nil {
 		c.logs = newNativeLogBuffer()

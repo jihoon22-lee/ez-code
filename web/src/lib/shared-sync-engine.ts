@@ -123,6 +123,7 @@ export function createSharedSync(deps: SharedSyncDeps) {
   const failures = new Map<string, number>();
   let reading: Promise<void> | null = null;
   let readAgain = false;
+  let generation = 0;
   // Something was held back for a session the page did not list.
   let waiting = false;
   // True while flush() sends: the page is going away.
@@ -192,9 +193,11 @@ export function createSharedSync(deps: SharedSyncDeps) {
     // Daemon took would read as "cleared" everywhere.
     if (offer && (kind === "drafts" ? text === "" : !pinned)) return;
     inFlight.add(key);
+    const started = generation;
     try {
       const answer =
         kind === "drafts" ? await deps.writeDraft(session, text, offer, leaving) : await deps.writePin(session, pinned, offer, leaving);
+      if (started !== generation) return;
       failures.delete(key);
       const unchanged = kind === "drafts" ? (deps.drafts()[session] ?? "") === draft : Boolean(deps.pins()[session]) === pinned;
       if (offer && answer.taken === false) {
@@ -205,6 +208,7 @@ export function createSharedSync(deps: SharedSyncDeps) {
         if (!unchanged) again.add(key);
       }
     } catch (err) {
+      if (started !== generation) return;
       if (transient(err)) {
         // No answer, an update holding the Daemon, a store that cannot be
         // written: the value stays here and is sent later.
@@ -221,8 +225,10 @@ export function createSharedSync(deps: SharedSyncDeps) {
         });
       }
     } finally {
-      inFlight.delete(key);
-      if (again.delete(key)) void send(kind, session, "edit");
+      if (started === generation) {
+        inFlight.delete(key);
+        if (again.delete(key)) void send(kind, session, "edit");
+      }
     }
   }
 
@@ -277,8 +283,9 @@ export function createSharedSync(deps: SharedSyncDeps) {
   }
 
   async function readOnce() {
+    const started = generation;
     const answer = await deps.read();
-    if (!deps.enabled()) return;
+    if (started !== generation || !deps.enabled()) return;
     waiting = false;
     applyDrafts(answer, true);
     applyPins(answer, true);
@@ -358,6 +365,7 @@ export function createSharedSync(deps: SharedSyncDeps) {
       // change nothing, since an unconfirmed edit here is never replaced.
       const book = books().drafts;
       if ((book.seen[session] ?? 0) >= revision || book.dirty[session] || inFlight.has(id("drafts", session))) return;
+      const started = generation;
       let answer: SharedAnswer;
       try {
         answer = await deps.readSession!(session);
@@ -365,7 +373,7 @@ export function createSharedSync(deps: SharedSyncDeps) {
         // Nothing was applied; the next event or reconnect reads again.
         return;
       }
-      if (!deps.enabled()) return;
+      if (started !== generation || !deps.enabled()) return;
       applyDrafts({ drafts: (answer.drafts ?? []).filter((r) => r.session === session) }, false);
     },
     /**
@@ -434,6 +442,9 @@ export function createSharedSync(deps: SharedSyncDeps) {
       return [...new Set([...Object.keys(all.drafts.seen), ...Object.keys(all.drafts.dirty), ...Object.keys(all.pins.seen), ...Object.keys(all.pins.dirty)])];
     },
     stop() {
+      generation++;
+      failures.clear();
+      inFlight.clear();
       for (const timer of timers.values()) deps.clearTimer(timer);
       timers.clear();
       again.clear();

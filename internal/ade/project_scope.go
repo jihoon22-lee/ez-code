@@ -429,7 +429,7 @@ func (s *State) projectScopeRules(row Session) []scopeRule {
 	registry := s.scopeRegistryLocked()
 	root := s.rootSessionLocked(row)
 	s.mu.Unlock()
-	return scopeRules(registry, row.Project, s.projectScope.applied(root))
+	return scopeRules(registry, row.Project, s.projectScope.applied(storedKey(row.StorageScope, root)))
 }
 
 // rootSessionLocked is the key of the session row descends from (row's own

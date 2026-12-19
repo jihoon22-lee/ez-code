@@ -662,3 +662,17 @@ describe("a Daemon whose events carry the rows (shared-state-v2)", () => {
     expect(server.state.reads).toBe(1);
   });
 });
+
+it("ignores an old store's late read and pending edits when the store changes", async () => {
+  const server = daemon();
+  let receive!: (rows: SharedAnswer) => void;
+  const page = device(server, { read: () => new Promise((resolve) => { receive = resolve; }) });
+  const pending = page.sync.sync();
+  page.type("p~original", "held");
+  page.sync.stop();
+  receive({ drafts: [{ session: "p~a", text: "previous", revision: 35 }] });
+  await pending;
+  await settle(DRAFT_UPLOAD_MS);
+  expect(page.drafts["p~a"]).toBeUndefined();
+  expect(server.state.writes).toBe(0);
+});
