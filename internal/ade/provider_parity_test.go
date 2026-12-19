@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -193,8 +194,17 @@ func TestSessionTreeReadAndBranch(t *testing.T) {
 	if !pPi.supportsReadOnlyReview() {
 		t.Fatal("expected pi-rpc to support read-only review")
 	}
-	if !(&Provider{Config: Config{Protocol: protocolOMPACP}}).supportsReadOnlyReview() {
-		t.Fatal("expected omp-acp to support read-only review")
+	pOMP := &Provider{Config: Config{Protocol: protocolOMPACP}, catalog: new(atomic.Pointer[nativeCatalog])}
+	if pOMP.supportsReadOnlyReview() {
+		t.Fatal("OMP review offered before discovering ACP modes")
+	}
+	pOMP.catalog.Store(&nativeCatalog{agents: []string{"default"}})
+	if pOMP.supportsReadOnlyReview() {
+		t.Fatal("OMP review offered without ACP plan mode")
+	}
+	pOMP.catalog.Store(&nativeCatalog{agents: []string{"default", "plan"}})
+	if !pOMP.supportsReadOnlyReview() {
+		t.Fatal("expected OMP review with confirmed ACP plan mode")
 	}
 
 	s := newState()
