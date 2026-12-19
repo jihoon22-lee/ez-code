@@ -15,6 +15,8 @@ import (
 // on an OpenCode version reads this table; a pin without a row here does not
 // build (see TestNativePinsMatchTheCatalog).
 type nativePin struct {
+	// The typed generation, automation and session-asset contracts are checked together.
+	mediaContracts bool
 	// features: retry and compaction state, shell follow, MCP change events
 	// and the compact and background requests were observed on this release
 	// (docs/roadmap/v0.8.0.md, v0.8.0 · Native 기능; testdata/native-features-v<version>.json).
@@ -32,7 +34,7 @@ var nativePins = map[string]nativePin{
 	"2.2.5": {features: true, readOnlyReview: true},
 	"2.4.3": {features: true, readOnlyReview: true, adoptsUnboundDatabase: true},
 	"2.5.1": {features: true, readOnlyReview: true},
-	"2.6.3": {features: true, readOnlyReview: true},
+	"2.6.3": {features: true, readOnlyReview: true, mediaContracts: true},
 }
 
 // pinnedNative returns the row of a pinned version. The zero row of any other

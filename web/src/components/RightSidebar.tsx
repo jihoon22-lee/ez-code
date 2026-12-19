@@ -54,7 +54,7 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
     [focusedSession, providers],
   );
   const supportsMediaAssets = useMemo(
-    () => Boolean(features.includes("provider-ux-v101") && focusedSession && isOpenCode263Provider(focusedProvider)),
+    () => Boolean(features.includes("opencode-media-v2") && focusedSession && isOpenCode263Provider(focusedProvider)),
     [features, focusedSession, focusedProvider],
   );
   const pickToolsWorkspace = useUI((s) => s.pickToolsWorkspace);
@@ -264,7 +264,7 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
             {visitedTabs.media && supportsMediaAssets && (
               <div className={activeTab === "media" ? "h-full" : "hidden"}>
                 <Guard label="미디어" resetKey={focusedSession?.key ?? workspace.id}>
-                  <MediaAssetsPanel sessionKey={focusedSession?.key} />
+                  <MediaAssetsPanel key={JSON.stringify([focusedSession?.key, focusedSession?.storageScope, focusedProvider?.epoch])} sessionKey={focusedSession?.key} storageScope={focusedSession?.storageScope} />
                 </Guard>
               </div>
             )}

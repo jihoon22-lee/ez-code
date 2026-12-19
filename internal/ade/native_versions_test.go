@@ -143,7 +143,7 @@ func TestTreatAsAppliesOnlyWhileTheSchemaAgrees(t *testing.T) {
 		{"no schema", "2.4.6", "2.4.3", []byte("not found"), 404, false, differs, "2.4.3", nil, true},
 		{"not a schema", "2.4.6", "2.4.3", []byte("<html></html>"), 200, false, differs, "2.4.3", nil, true},
 		{"no choice: compared with the nearest pin, nothing turned on", "2.4.6", "", schemaDocument(full), 200, false, unverified, "2.4.3", nil, false},
-		{"no choice, newer than every pin", "2.9.0", "", schemaDocument(loadSchemaSummary(t, "2.6.3")), 200, false, unverified, "2.6.3", nil, false},
+		{"no choice, path summary lacks request and response schemas", "2.9.0", "", schemaDocument(loadSchemaSummary(t, "2.6.3")), 200, false, unverified, "2.6.3", []string{"OpenCode media schemas"}, false},
 		{"no choice, older than every pin", "2.1.0", "", schemaDocument(loadSchemaSummary(t, "2.2.5")), 200, false, unverified, "2.2.5", nil, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {

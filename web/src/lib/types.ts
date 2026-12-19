@@ -236,7 +236,8 @@ export interface SessionAssetItem {
   mime?: string;
   name?: string;
   path?: string;
-  hash?: string;
+  key?: string;
+  unavailableReason?: string;
   width?: number;
   height?: number;
   bytes?: number;

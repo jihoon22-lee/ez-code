@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
 """Verify configured choices and actual model requests from every pinned Provider."""
 
+import base64
+import io
 import json
 import os
 import subprocess
+import uuid
+import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from queue import Queue
 from threading import Thread
+from urllib.parse import urlencode
 
-from instance import ISOLATED, demo_project, every_pin_registered, wait_until
+from instance import ISOLATED, daemon_request, demo_project, every_pin_registered, wait_until
 from instance import ROOT as root
 from instance import daemon_json as api
 
@@ -17,6 +22,10 @@ control = Path(__file__).with_name("dev")
 agent = "fixture-reader"
 child_agent = "fixture-child"
 answer = "Custom model fixture replied."
+speech_bytes = b"ID3-voice-fixture"
+icon = Path(__file__).resolve().parents[1] / "web/public/icon-192.png"
+
+
 def system_prompt(provider_id):
     return f"ez-code {provider_id} primary agent fixture"
 
@@ -32,6 +41,11 @@ class FixtureModel(BaseHTTPRequestHandler):
     def do_POST(self):
         parts = self.path.split("/", 2)
         provider_id = parts[1] if len(parts) > 1 else ""
+        if provider_id in self.server.provider_ids and self.path in {
+            f"/{provider_id}/v1/audio/speech", f"/{provider_id}/v1/audio/transcriptions"
+        }:
+            self.voice()
+            return
         if (
             provider_id not in self.server.provider_ids
             or self.path != f"/{provider_id}/v1/chat/completions"
@@ -67,6 +81,25 @@ class FixtureModel(BaseHTTPRequestHandler):
             }
             self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
         self.wfile.write(b"data: [DONE]\n\n")
+
+    def voice(self):
+        data = self.rfile.read(int(self.headers["Content-Length"]))
+        speech = self.path.endswith("/speech")
+        model = "fixture-speech" if speech else "fixture-transcribe"
+        if model.encode() not in data or (not speech and b"RIFF" not in data):
+            self.send_error(400)
+            return
+        self.server.voice_calls.put(model)
+        if speech:
+            audio = base64.b64encode(speech_bytes).decode()
+            payload = f'data: {{"type":"speech.audio.delta","audio":"{audio}"}}\n\ndata: {{"type":"speech.audio.done"}}\n\n'.encode()
+        else:
+            payload = json.dumps({"text": "녹음 확인"}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream" if speech else "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
 
 
 def configure(port):
@@ -126,6 +159,23 @@ def configure(port):
             )
         path = Path(item["profile"]) / "config/choice-fixture.json"
         assert path.resolve().is_relative_to(root / "profiles")
+        if item["version"] == "2.6.3":
+            config["experimental"] = {"session_asset": True, "media_blob": True}
+            config["providers"]["fixture"]["settings"]["apiKey"] = "local-fixture"
+            for model, kind, package, first, last in (
+                ("fixture-speech", "speech", "speech", "text", "audio"),
+                ("fixture-transcribe", "transcription", "transcriptions", "audio", "text"),
+            ):
+                models[model] = {
+                    "type": kind, "package": f"@opencode/ai/providers/openai-compatible/{package}",
+                    "capabilities": {"input": [first], "output": [last]},
+                }
+            # Generation resolves its models in OpenCode's global config directory.
+            profile = path.parent / "opencode/opencode.json"
+            assert profile.resolve().is_relative_to(root / "profiles")
+            profile.parent.mkdir(exist_ok=True)
+            with profile.open("x") as target:
+                json.dump(config, target)
         with path.open("x") as target:
             json.dump(config, target)
         item["nativeConfig"] = path.name if protocol == "v1" else str(path)
@@ -167,6 +217,44 @@ def verify_session(url, model):
     assert (session.get("model"), session["agent"]) == (model, agent), session
 
 
+def verify_media(provider_id, url, server):
+    session = api(url)["session"]
+    scope = {k: session[k] for k in ("project", "workspace")}
+    base = f"/api/providers/{provider_id}"
+    query = "?" + urlencode(scope)
+    # Automations stay disabled. Never schedule work in this suite.
+    disabled = api(base + "/automations" + query)
+    assert not disabled["supported"] and disabled["reason"] and not disabled["automations"]
+    asset = wait_until(lambda: next(iter(api(url + "/assets")["assets"]), None))
+    assert daemon_request(asset["contentUrl"]) == (200, icon.read_bytes())
+
+    def voice_models_ready():
+        models = api(base + "/audio/models" + query)
+        return "fixture/fixture-speech" in models["speech"] and "fixture/fixture-transcribe" in models["transcription"]
+
+    wait_until(voice_models_ready, message="The Native typed audio catalog did not load")
+    audio = io.BytesIO()
+    with wave.open(audio, "wb") as file:
+        file.setnchannels(1)
+        file.setsampwidth(2)
+        file.setframerate(16000)
+        file.writeframes(bytes(3200))
+    speech = dict(scope, model="fixture/fixture-speech", text="테스트")
+    transcription = dict(scope, model="fixture/fixture-transcribe", mime="audio/wav",
+                         audio=base64.b64encode(audio.getvalue()).decode())
+    for extra in (False, True):
+        if extra:
+            speech.update(format="mp3", voice="alloy")
+            transcription.update(language="ko")
+        assert daemon_request(base + "/audio/speech", speech) == (200, speech_bytes)
+        assert api(base + "/audio/transcription", transcription)["text"] == "녹음 확인"
+        assert server.voice_calls.get_nowait() == "fixture-speech"
+        assert server.voice_calls.get_nowait() == "fixture-transcribe"
+    assert daemon_request(base + "/audio/speech", dict(speech, model="fixture/baseline"))[0] == 409
+    assert server.voice_calls.empty()
+    print(provider_id, "speech, transcription, unavailable automations and session blob verified")
+
+
 def verify_choices(server):
     sessions = {}
     available = wait_for_choices(server.provider_ids)
@@ -192,10 +280,14 @@ def verify_choices(server):
     wait_for_choices(server.provider_ids)
     for provider_id, (url, model) in sessions.items():
         verify_session(url, model)
-        api(
-            url + "/prompt",
-            {"text": f"Verify the chosen model and agent for {provider_id}."},
-        )
+        prompt = {"text": f"Verify the chosen model and agent for {provider_id}."}
+        media = available[provider_id]["version"] == "2.6.3"
+        if media:
+            prompt["requestID"] = uuid.uuid4().hex
+            prompt["attachments"] = [
+                {"name": icon.name, "mime": "image/png", "data": base64.b64encode(icon.read_bytes()).decode()}
+            ]
+        api(url + "/prompt", prompt)
         wait_until(
             lambda url=url: any(
                 m["role"] == "assistant" and m["text"] == answer
@@ -205,6 +297,8 @@ def verify_choices(server):
         )
         observation = server.observations.get_nowait()
         assert observation == (provider_id, model_name(provider_id), True), observation
+        if media:
+            verify_media(provider_id, url, server)
         print(
             provider_id,
             "native models/primary agents discovered, choices persisted, selected model and agent used by the prompt",
@@ -220,6 +314,7 @@ def main():
     os.umask(0o077)
     with ThreadingHTTPServer(("127.0.0.1", 0), FixtureModel) as server:
         server.observations = Queue()
+        server.voice_calls = Queue()
         server.provider_ids = configure(server.server_port)
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()

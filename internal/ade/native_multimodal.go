@@ -2,386 +2,241 @@ package ade
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
-	"regexp"
+	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 )
 
-var safeAutomationIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{3,128}$`)
-
-func (p *Provider) supportsOpenCode263() bool {
-	return p.supportsSessionAssets()
+func (p *Provider) supportsMediaContracts() bool {
+	return p != nil && p.Protocol == "v2" && p.verifiedPin().mediaContracts
 }
 
-func (s *State) resolveScopedAutomationProvider(w http.ResponseWriter, r *http.Request, id, projectID, workspaceID string) (*Provider, Workspace, bool) {
-	p := s.onlineProvider(id)
-	if p == nil {
-		http.Error(w, "Provider가 실행 중이 아닙니다.", http.StatusConflict)
-		return nil, Workspace{}, false
+// Hold the registration through both the ownership check and the Native
+// request. A worktree and a sibling worktree can have the same Native project.
+func (s *State) mediaProvider(w http.ResponseWriter, r *http.Request, project, workspace string) (*Provider, func()) {
+	p := s.onlineProvider(r.PathValue("id"))
+	if !p.supportsMediaContracts() {
+		http.Error(w, "실행 중인 Provider에서 OpenCode 2.6.3의 기능을 확인할 수 없습니다.", http.StatusConflict)
+		return nil, nil
 	}
-	if !p.supportsOpenCode263() {
-		http.Error(w, "이 Provider는 OpenCode 2.6.3 자동화 기능을 지원하지 않습니다.", http.StatusConflict)
-		return nil, Workspace{}, false
+	if scope := r.Header.Get("X-Ez-Session-Store"); scope != "" && scope != "v1:"+p.storageScope {
+		refuseWithCode(w, codeSessionStoreChanged, "세션 저장소가 변경되었습니다.", http.StatusConflict)
+		return nil, nil
 	}
-	projectID = strings.TrimSpace(projectID)
-	workspaceID = strings.TrimSpace(workspaceID)
-	if projectID == "" {
-		http.Error(w, "project를 지정하세요.", http.StatusBadRequest)
-		return nil, Workspace{}, false
+	if project == "" {
+		http.Error(w, "프로젝트를 지정하세요.", http.StatusBadRequest)
+		return nil, nil
 	}
+	lock := s.projectLock(project)
+	if lock == nil {
+		http.NotFound(w, r)
+		return nil, nil
+	}
+	lock.RLock()
 	s.mu.Lock()
-	proj, ok := s.projects[projectID]
-	var ws Workspace
-	hasWS := false
-	if ok {
-		if workspaceID != "" {
-			ws, hasWS = proj.workspace(workspaceID)
-		} else if len(proj.Workspaces) > 0 {
-			ws, hasWS = proj.Workspaces[0], true
+	proj, ok := s.projects[project]
+	if workspace == "" && len(proj.Workspaces) == 1 {
+		workspace = proj.Workspaces[0].ID
+	}
+	ws, registered := proj.workspace(workspace)
+	valid := ok && registered && ws.Directory != "" && workspace != "" && s.providers[p.ID] == p
+	s.mu.Unlock()
+	if !valid {
+		lock.RUnlock()
+		http.NotFound(w, r)
+		return nil, nil
+	}
+	scoped := p.inWorkspace(project, ws)
+	if err := scoped.untrusted(); err != nil {
+		lock.RUnlock()
+		nativeError(w, err)
+		return nil, nil
+	}
+	return scoped, lock.RUnlocker()
+}
+
+// Generation runs in OpenCode's global config location. The unscoped
+// catalog can list models that its generation service cannot resolve.
+func (p *Provider) audioModels(ctx context.Context) (map[string][]string, error) {
+	query := url.Values{"types": {"speech", "transcription"}}
+	query.Set("location[directory]", filepath.Join(providerPaths(p.Config)["XDG_CONFIG_HOME"], "opencode"))
+	raw, err := p.call(ctx, http.MethodGet, "/api/model?"+query.Encode(), nil)
+	if err != nil {
+		return nil, err
+	}
+	models := rows(p.unwrap(raw))
+	if models == nil {
+		return nil, errors.New("invalid audio model catalog")
+	}
+	choices := map[string][]string{"speech": {}, "transcription": {}}
+	for _, item := range models {
+		m := object(item)
+		kind, provider, id := str(m["type"]), str(m["providerID"]), str(m["id"])
+		if _, ok := choices[kind]; !ok || m["enabled"] != true || provider == "" || strings.Contains(provider, "/") || id == "" {
+			continue
+		}
+		name := provider + "/" + id
+		if !slices.Contains(choices[kind], name) {
+			choices[kind] = append(choices[kind], name)
 		}
 	}
-	s.mu.Unlock()
-	if !ok || !hasWS {
-		http.NotFound(w, r)
-		return nil, Workspace{}, false
+	return choices, nil
+}
+
+type audioRequest struct {
+	Project   string `json:"project"`
+	Workspace string `json:"workspace"`
+	Model     string `json:"model"`
+	Language  string `json:"language"`
+	Audio     string `json:"audio"`
+	Mime      string `json:"mime"`
+	Text      string `json:"text"`
+	Voice     string `json:"voice"`
+	Format    string `json:"format"`
+}
+
+func (in audioRequest) payload(kind string) (obj, error) {
+	body := obj{}
+	if kind == "transcription" {
+		raw, err := base64.StdEncoding.DecodeString(in.Audio)
+		if err != nil || len(raw) == 0 || len(raw) > 10<<20 {
+			return nil, errors.New("올바른 오디오 데이터(10MB 이하)가 아닙니다.")
+		}
+		mt := strings.TrimSpace(in.Mime)
+		if mt == "" {
+			mt = "audio/webm"
+		}
+		mt, _, err = mime.ParseMediaType(mt)
+		if err != nil || !strings.HasPrefix(mt, "audio/") {
+			return nil, errors.New("오디오 MIME 형식만 지원합니다.")
+		}
+		body["audio"] = obj{"data": in.Audio, "mime": mt}
+	} else {
+		text := strings.TrimSpace(in.Text)
+		if text == "" || len(text) > 8192 {
+			return nil, errors.New("음성으로 변환할 텍스트(1~8192바이트)를 입력하세요.")
+		}
+		body["text"] = text
+		if v := strings.TrimSpace(in.Voice); v != "" {
+			body["voice"] = v
+		}
+		if v := strings.TrimSpace(in.Format); v != "" {
+			body["format"] = v
+		}
 	}
-	return p.inWorkspace(proj.ID, ws), ws, true
+	if v := strings.TrimSpace(in.Language); v != "" {
+		body["language"] = v
+	}
+	return body, nil
 }
 
 func (s *State) providerMultimodalRoutes(mux *http.ServeMux) {
-	// OpenCode 2.6.3+ Native Speech-to-Text (STT)
-	mux.HandleFunc("POST /api/providers/{id}/audio/transcription", func(w http.ResponseWriter, r *http.Request) {
+	s.nativeAutomationRoutes(mux)
+	mux.HandleFunc("GET /api/providers/{id}/audio/models", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		id := r.PathValue("id")
-		var in struct {
-			Audio     string `json:"audio"`
-			Mime      string `json:"mime"`
-			Model     string `json:"model"`
-			Language  string `json:"language"`
-			Project   string `json:"project"`
-			Workspace string `json:"workspace"`
-		}
-		if !inputLimit(w, r, &in, 14<<20) {
-			return
-		}
-		if strings.TrimSpace(in.Audio) == "" {
-			http.Error(w, "오디오 데이터가 비어 있습니다.", http.StatusBadRequest)
-			return
-		}
-		rawAudio, err := base64.StdEncoding.DecodeString(in.Audio)
-		if err != nil || len(rawAudio) == 0 || len(rawAudio) > 10<<20 {
-			http.Error(w, "올바른 오디오 데이터(10MB 이하)가 아닙니다.", http.StatusBadRequest)
-			return
-		}
-		mime := strings.TrimSpace(strings.ToLower(in.Mime))
-		if mime == "" {
-			mime = "audio/webm"
-		}
-		if !strings.HasPrefix(mime, "audio/") {
-			http.Error(w, "오디오 MIME 형식만 지원합니다.", http.StatusBadRequest)
-			return
-		}
-		scoped, _, ok := s.resolveScopedAutomationProvider(w, r, id, in.Project, in.Workspace)
-		if !ok {
-			return
-		}
-		payload := obj{
-			"audio": in.Audio,
-			"mime":  mime,
-		}
-		if strings.TrimSpace(in.Model) != "" {
-			payload["model"] = strings.TrimSpace(in.Model)
-		}
-		if strings.TrimSpace(in.Language) != "" {
-			payload["language"] = strings.TrimSpace(in.Language)
-		}
-		rawReq, _ := json.Marshal(payload)
-		resp, err := scoped.request(r.Context(), http.MethodPost, "/api/experimental/generate/transcription", bytes.NewReader(rawReq))
-		if err != nil {
-			var ne *nativeHTTPError
-			if errors.As(err, &ne) && ne.status >= 400 && ne.status < 500 {
-				http.Error(w, "음성 인식 요청이 거절되었습니다: "+ne.detail, ne.status)
-				return
-			}
-			http.Error(w, "음성 인식에 실패했습니다.", http.StatusBadGateway)
-			return
-		}
-		defer resp.Body.Close()
-		var out obj
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&out); err != nil {
-			http.Error(w, "음성 인식 결과를 해석하지 못했습니다.", http.StatusBadGateway)
-			return
-		}
-		writeJSON(w, out)
-	})
-
-	// OpenCode 2.6.3+ Native Text-to-Speech (TTS)
-	mux.HandleFunc("POST /api/providers/{id}/audio/speech", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		id := r.PathValue("id")
-		var in struct {
-			Text      string `json:"text"`
-			Voice     string `json:"voice"`
-			Model     string `json:"model"`
-			Format    string `json:"format"`
-			Project   string `json:"project"`
-			Workspace string `json:"workspace"`
-		}
-		if !inputLimit(w, r, &in, 32<<10) {
-			return
-		}
-		text := strings.TrimSpace(in.Text)
-		if text == "" || len(text) > 8192 {
-			http.Error(w, "음성으로 변환할 텍스트(1~8192바이트)를 입력하세요.", http.StatusBadRequest)
-			return
-		}
-		scoped, _, ok := s.resolveScopedAutomationProvider(w, r, id, in.Project, in.Workspace)
-		if !ok {
-			return
-		}
-		payload := obj{"text": text}
-		if strings.TrimSpace(in.Voice) != "" {
-			payload["voice"] = strings.TrimSpace(in.Voice)
-		}
-		if strings.TrimSpace(in.Model) != "" {
-			payload["model"] = strings.TrimSpace(in.Model)
-		}
-		if strings.TrimSpace(in.Format) != "" {
-			payload["format"] = strings.TrimSpace(in.Format)
-		}
-		rawReq, _ := json.Marshal(payload)
-		resp, err := scoped.request(r.Context(), http.MethodPost, "/api/experimental/generate/speech", bytes.NewReader(rawReq))
-		if err != nil {
-			var ne *nativeHTTPError
-			if errors.As(err, &ne) && ne.status >= 400 && ne.status < 500 {
-				http.Error(w, "음성 생성 요청이 거절되었습니다: "+ne.detail, ne.status)
-				return
-			}
-			http.Error(w, "음성 생성에 실패했습니다.", http.StatusBadGateway)
-			return
-		}
-		defer resp.Body.Close()
-		ct := strings.TrimSpace(resp.Header.Get("Content-Type"))
-		if !strings.HasPrefix(strings.ToLower(ct), "audio/") {
-			ct = "audio/mpeg"
-		}
-		w.Header().Set("Content-Type", ct)
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		_, _ = io.Copy(w, io.LimitReader(resp.Body, 25<<20))
-	})
-
-	// OpenCode 2.6.3+ Native Automations (List / Create / Inline PATCH / Delete / Pause / Resume / Run)
-	mux.HandleFunc("GET /api/providers/{id}/automations", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		id := r.PathValue("id")
-		p := s.onlineProvider(id)
-		if p == nil || !p.supportsOpenCode263() {
-			writeJSON(w, obj{"supported": false, "automations": []obj{}})
-			return
-		}
-		scoped, _, ok := s.resolveScopedAutomationProvider(w, r, id, r.URL.Query().Get("project"), r.URL.Query().Get("workspace"))
-		if !ok {
-			return
-		}
-		resp, err := scoped.request(r.Context(), http.MethodGet, "/api/experimental/automation", nil)
-		if err != nil {
-			var ne *nativeHTTPError
-			if errors.As(err, &ne) && ne.status == http.StatusNotFound {
-				writeJSON(w, obj{"supported": false, "automations": []obj{}})
-				return
-			}
-			http.Error(w, "자동화 목록을 불러오지 못했습니다.", http.StatusBadGateway)
-			return
-		}
-		defer resp.Body.Close()
-		var raw any
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&raw); err != nil {
-			http.Error(w, "자동화 목록을 해석하지 못했습니다.", http.StatusBadGateway)
-			return
-		}
-		items := rows(raw)
-		if m := object(raw); m != nil {
-			if data := rows(m["data"]); data != nil {
-				items = data
-			}
-		}
-		if items == nil {
-			items = []any{}
-		}
-		writeJSON(w, obj{"supported": true, "automations": items})
-	})
-
-	mux.HandleFunc("POST /api/providers/{id}/automations", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		id := r.PathValue("id")
-		var body obj
-		if !inputLimit(w, r, &body, 256<<10) {
-			return
-		}
-		projectID := str(body["project"])
-		workspaceID := str(body["workspace"])
-		if projectID == "" {
-			projectID = r.URL.Query().Get("project")
-		}
-		if workspaceID == "" {
-			workspaceID = r.URL.Query().Get("workspace")
-		}
-		scoped, ws, ok := s.resolveScopedAutomationProvider(w, r, id, projectID, workspaceID)
-		if !ok {
-			return
-		}
-		delete(body, "project")
-		delete(body, "workspace")
-		if str(body["directory"]) == "" {
-			body["directory"] = ws.Directory
-		}
-		rawReq, _ := json.Marshal(body)
-		resp, err := scoped.request(r.Context(), http.MethodPost, "/api/experimental/automation", bytes.NewReader(rawReq))
-		if err != nil {
-			http.Error(w, "자동화를 만들지 못했습니다.", http.StatusBadGateway)
-			return
-		}
-		defer resp.Body.Close()
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.Copy(w, io.LimitReader(resp.Body, 2<<20))
-	})
-
-	mux.HandleFunc("PATCH /api/providers/{id}/automations/{aid}", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		id := r.PathValue("id")
-		aid := r.PathValue("aid")
-		if !safeAutomationIDRe.MatchString(aid) {
-			http.Error(w, "올바른 자동화 ID가 아닙니다.", http.StatusBadRequest)
-			return
-		}
-		var body obj
-		if !inputLimit(w, r, &body, 256<<10) {
-			return
-		}
-		projectID := str(body["project"])
-		workspaceID := str(body["workspace"])
-		if projectID == "" {
-			projectID = r.URL.Query().Get("project")
-		}
-		if workspaceID == "" {
-			workspaceID = r.URL.Query().Get("workspace")
-		}
-		scoped, _, ok := s.resolveScopedAutomationProvider(w, r, id, projectID, workspaceID)
-		if !ok {
-			return
-		}
-		delete(body, "project")
-		delete(body, "workspace")
-		rawReq, _ := json.Marshal(body)
-		resp, err := scoped.request(r.Context(), http.MethodPatch, "/api/experimental/automation/"+url.PathEscape(aid), bytes.NewReader(rawReq))
-		if err != nil {
-			http.Error(w, "자동화를 수정하지 못했습니다.", http.StatusBadGateway)
-			return
-		}
-		defer resp.Body.Close()
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.Copy(w, io.LimitReader(resp.Body, 2<<20))
-	})
-
-	mux.HandleFunc("DELETE /api/providers/{id}/automations/{aid}", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		id := r.PathValue("id")
-		aid := r.PathValue("aid")
-		if !safeAutomationIDRe.MatchString(aid) {
-			http.Error(w, "올바른 자동화 ID가 아닙니다.", http.StatusBadRequest)
-			return
-		}
-		scoped, _, ok := s.resolveScopedAutomationProvider(w, r, id, r.URL.Query().Get("project"), r.URL.Query().Get("workspace"))
-		if !ok {
-			return
-		}
-		resp, err := scoped.request(r.Context(), http.MethodDelete, "/api/experimental/automation/"+url.PathEscape(aid), nil)
-		if err != nil {
-			http.Error(w, "자동화를 삭제하지 못했습니다.", http.StatusBadGateway)
-			return
-		}
-		defer resp.Body.Close()
-		w.WriteHeader(http.StatusNoContent)
-	})
-
-	mux.HandleFunc("POST /api/providers/{id}/automations/{aid}/{action}", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		id := r.PathValue("id")
-		aid := r.PathValue("aid")
-		action := r.PathValue("action")
-		if !safeAutomationIDRe.MatchString(aid) {
-			http.Error(w, "올바른 자동화 ID가 아닙니다.", http.StatusBadRequest)
-			return
-		}
-		switch action {
-		case "pause", "resume", "run":
-		default:
-			http.Error(w, "지원하지 않는 자동화 작업입니다.", http.StatusBadRequest)
-			return
-		}
-		scoped, _, ok := s.resolveScopedAutomationProvider(w, r, id, r.URL.Query().Get("project"), r.URL.Query().Get("workspace"))
-		if !ok {
-			return
-		}
-		resp, err := scoped.request(r.Context(), http.MethodPost, "/api/experimental/automation/"+url.PathEscape(aid)+"/"+action, bytes.NewReader([]byte("{}")))
-		if err != nil {
-			http.Error(w, "자동화 작업을 실행하지 못했습니다.", http.StatusBadGateway)
-			return
-		}
-		defer resp.Body.Close()
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.Copy(w, io.LimitReader(resp.Body, 2<<20))
-	})
-}
-
-func (s *State) sessionSpeedRoutes(mux *http.ServeMux, lookup func(http.ResponseWriter, *http.Request) (Session, *Provider)) {
-	mux.HandleFunc("POST /api/sessions/{key}/speed", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		row, p := lookup(w, r)
+		q := r.URL.Query()
+		p, done := s.mediaProvider(w, r, q.Get("project"), q.Get("workspace"))
 		if p == nil {
 			return
 		}
-		if p.Protocol != protocolOMPACP {
-			http.Error(w, "속도 티어 전환은 OMP ACP 세션에서만 지원합니다.", http.StatusBadRequest)
-			return
-		}
-		var in struct {
-			Tier string `json:"tier"`
-		}
-		if !input(w, r, &in) {
-			return
-		}
-		tier := strings.ToLower(strings.TrimSpace(in.Tier))
-		switch tier {
-		case "standard", "fast", "ultrafast":
-		default:
-			http.Error(w, "tier는 standard, fast, ultrafast 중 하나여야 합니다.", http.StatusBadRequest)
-			return
-		}
-		rawReq, _ := json.Marshal(obj{"tier": tier})
-		resp, err := p.requestAgentAdapter(r.Context(), http.MethodPost, "/api/session/"+url.PathEscape(row.Native)+"/speed", bytes.NewReader(rawReq))
+		defer done()
+		models, err := p.audioModels(r.Context())
 		if err != nil {
-			var ne *nativeHTTPError
-			if errors.As(err, &ne) {
-				http.Error(w, ne.detail, ne.status)
-				return
-			}
-			http.Error(w, "속도 티어를 변경하지 못했습니다.", http.StatusBadGateway)
+			nativeError(w, err)
 			return
 		}
-		defer resp.Body.Close()
-		var wrapped struct {
-			Data obj `json:"data"`
-		}
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&wrapped); err != nil || wrapped.Data == nil {
-			writeJSON(w, obj{"ok": true, "tier": tier})
-			return
-		}
-		writeJSON(w, wrapped.Data)
+		writeJSON(w, models)
 	})
+	mux.HandleFunc("POST /api/providers/{id}/audio/speech", s.audioHandler("speech"))
+	mux.HandleFunc("POST /api/providers/{id}/audio/transcription", s.audioHandler("transcription"))
+}
+func (s *State) audioHandler(kind string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		limit := int64(32 << 10)
+		if kind == "transcription" {
+			limit = 14 << 20
+		}
+		var in audioRequest
+		if !inputLimit(w, r, &in, limit) {
+			return
+		}
+		payload, err := in.payload(kind)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		p, done := s.mediaProvider(w, r, in.Project, in.Workspace)
+		if p == nil {
+			return
+		}
+		defer done()
+		models, err := p.audioModels(r.Context())
+		if err != nil {
+			nativeError(w, err)
+			return
+		}
+		// Never silently substitute another model between recording
+		// and upload. Old clients omit the choice if there is only one.
+		model := strings.TrimSpace(in.Model)
+		if model == "" && len(models[kind]) == 1 {
+			model = models[kind][0]
+		}
+		if !slices.Contains(models[kind], model) {
+			http.Error(w, "사용 가능한 음성 모델을 다시 확인하고 선택하세요.", http.StatusConflict)
+			return
+		}
+		provider, id, _ := strings.Cut(model, "/")
+		payload["model"] = obj{"providerID": provider, "id": id}
+		p.generateAudio(w, r, kind, payload)
+	}
+}
+
+func (p *Provider) generateAudio(w http.ResponseWriter, r *http.Request, kind string, payload obj) {
+	path := "/api/experimental/generate/" + kind
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+	raw, _ := json.Marshal(payload)
+	resp, err := p.request(ctx, http.MethodPost, path, bytes.NewReader(raw))
+	if err != nil {
+		nativeError(w, err)
+		return
+	}
+	defer resp.Body.Close()
+	if kind == "transcription" {
+		var out struct {
+			Data struct {
+				Text *string `json:"text"`
+			} `json:"data"`
+		}
+		if json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&out) != nil || out.Data.Text == nil {
+			http.Error(w, "음성 인식 결과를 해석하지 못했습니다.", http.StatusBadGateway)
+			return
+		}
+		writeJSON(w, obj{"text": *out.Data.Text})
+		return
+	}
+	mt, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if err != nil || !strings.HasPrefix(mt, "audio/") {
+		http.Error(w, "음성 응답의 형식이 올바르지 않습니다.", http.StatusBadGateway)
+		return
+	}
+	const limit = 25 << 20
+	audio, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil || len(audio) == 0 || len(audio) > limit {
+		http.Error(w, "음성 응답을 온전히 읽지 못했습니다.", http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", mt)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(audio)
 }

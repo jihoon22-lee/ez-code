@@ -360,4 +360,21 @@ test("입력은 IME 조합, 붙여넣기, 실패한 시작과 새로고침에도
     await expect(reopened.locator("[data-pending]")).toHaveCount(0);
     expect(sends.prompts.length).toBe(before);
   });
+
+  await test.step("예약 편집 중 화면 폭을 바꿔도 입력한 값이 남는다", async () => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole("navigation", { name: "핵심 보기" }).getByRole("button", { name: "예약", exact: true }).click();
+    await page.getByRole("button", { name: "예약 만들기", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "예약 만들기" });
+    const message = dialog.getByRole("textbox", { name: "예약할 메시지" });
+    const value = "화면을 바꿔도 보존할 임시 문장";
+    await message.fill(value);
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(page.getByRole("navigation", { name: "모바일 하단 탐색", includeHidden: true })).toHaveCount(width === 390 ? 1 : 0);
+      await expect(message).toHaveValue(value);
+    }
+    await page.keyboard.press("Escape");
+    await expect(dialog).not.toBeVisible();
+  });
 });

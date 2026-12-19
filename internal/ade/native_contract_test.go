@@ -216,6 +216,9 @@ func TestPinnedBinariesPublishTheRecordedSchema(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", version, err)
 		}
+		if pin, _ := pinnedNative(version); pin.mediaContracts {
+			checkMediaContractDrift(t, raw)
+		}
 		name := filepath.Join("testdata", "native-schema-v"+version+".json")
 		if os.Getenv("EZ_NATIVE_SCHEMAS_WRITE") == "1" {
 			out, _ := json.MarshalIndent(struct {

@@ -257,15 +257,15 @@ func TestProviderUXPiMCPConfigAndSessionAssets(t *testing.T) {
 					"source":    "generated",
 					"mime":      "image/png",
 					"name":      "diagram.png",
-					"hash":      "abcd1234ef56",
-					"width":     float64(1024),
-					"height":    float64(768),
+					"key":       "sha256:0123456789abcdef",
+					"blobID":    "blob_abcd1234ef56ABCDEFGHIJKLMN",
+					"size":      obj{"width": 1024, "height": 768},
 					"bytes":     float64(len(pngBytes)),
 					"time":      obj{"created": float64(1766000000000), "updated": float64(1766000001000)},
 				}},
 				"counts": obj{"image": 1},
 			})
-		case "/api/experimental/media/abcd1234ef56":
+		case "/api/experimental/blob/blob_abcd1234ef56ABCDEFGHIJKLMN/content":
 			w.Header().Set("Content-Type", "image/png")
 			_, _ = w.Write(pngBytes)
 		default:
@@ -293,18 +293,18 @@ func TestProviderUXPiMCPConfigAndSessionAssets(t *testing.T) {
 	// 2.6.3 returns asset list with contentUrl
 	rr = httptest.NewRecorder()
 	assetMux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/sessions/oc263~ses_263/assets", nil))
-	if rr.Code != 200 || !strings.Contains(rr.Body.String(), `"supported":true`) || !strings.Contains(rr.Body.String(), "abcd1234ef56/content") {
+	if rr.Code != 200 || !strings.Contains(rr.Body.String(), `"supported":true`) || !strings.Contains(rr.Body.String(), "blob_abcd1234ef56ABCDEFGHIJKLMN/content") {
 		t.Fatalf("unexpected 2.6.3 assets (%d): %s", rr.Code, rr.Body.String())
 	}
 
 	// 2.6.3 content proxy streams PNG with nosniff
 	rr = httptest.NewRecorder()
-	assetMux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/sessions/oc263~ses_263/assets/abcd1234ef56/content", nil))
+	assetMux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/sessions/oc263~ses_263/assets/blob_abcd1234ef56ABCDEFGHIJKLMN/content", nil))
 	if rr.Code != 200 || rr.Header().Get("Content-Type") != "image/png" || rr.Header().Get("X-Content-Type-Options") != "nosniff" || !bytes.Equal(rr.Body.Bytes(), pngBytes) {
 		t.Fatalf("unexpected asset content (%d): ct=%s body=%q", rr.Code, rr.Header().Get("Content-Type"), rr.Body.String())
 	}
 
-	// Bad hash rejected with 400
+	// Reject a malformed Blob.ID before calling Native.
 	rr = httptest.NewRecorder()
 	assetMux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/sessions/oc263~ses_263/assets/..bad/content", nil))
 	if rr.Code != 400 {

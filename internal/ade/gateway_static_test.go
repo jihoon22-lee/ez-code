@@ -123,7 +123,9 @@ func gunzip(t *testing.T, data []byte) string {
 func assertSecurityHeaders(t *testing.T, path string, res *http.Response) {
 	t.Helper()
 	if res.Header.Get("X-Content-Type-Options") != "nosniff" || res.Header.Get("Referrer-Policy") != "no-referrer" ||
-		!strings.Contains(res.Header.Get("Content-Security-Policy"), "default-src 'self'") {
+		!strings.Contains(res.Header.Get("Content-Security-Policy"), "default-src 'self';") ||
+		!strings.Contains(res.Header.Get("Content-Security-Policy"), "media-src 'self' blob:;") ||
+		strings.Count(res.Header.Get("Content-Security-Policy"), "blob:") != 1 {
 		t.Errorf("%s lost a security header: %v", path, res.Header)
 	}
 }

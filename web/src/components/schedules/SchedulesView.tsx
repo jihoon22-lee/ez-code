@@ -100,7 +100,7 @@ export function SchedulesView() {
   const browser = useMemo(() => browserZone(), []);
   const online = useMemo(() => providers.filter((p) => p.lifecycle === "running" && p.health?.api), [providers]);
   const oc263Providers = useMemo(() => online.filter((p) => isOpenCode263Provider(p)), [online]);
-  const showNativeAutomations = features.includes("provider-multimodal-v101") && oc263Providers.length > 0;
+  const showNativeAutomations = features.includes("opencode-media-v2") && oc263Providers.length > 0;
   const activeTab = showNativeAutomations ? sectionTab : "schedules";
   const differs = list ? zonesDiffer(browser, daemon, now) : false;
 
@@ -196,9 +196,15 @@ export function SchedulesView() {
           <div className="min-w-0">
             <h1 className="text-[22px] font-bold tracking-tight text-text">예약</h1>
             <p className="mt-1 text-[12.5px] text-dim break-words">
-              정한 시각에 프롬프트를 세션의 대기열에 넣습니다. 시각은 Daemon 시간대
-              {list ? ` ${daemonZoneLabel(daemon)}` : ""} 기준입니다.
-              {differs && " 이 브라우저와 시간대가 다릅니다."}
+              {activeTab === "automations" ? (
+                "선택한 작업 경로의 자동화를 관리합니다. 실행 시각은 OpenCode의 자동화별 시간대를 따릅니다."
+              ) : (
+                <>
+                  정한 시각에 프롬프트를 세션의 대기열에 넣습니다. 시각은 Daemon 시간대
+                  {list ? ` ${daemonZoneLabel(daemon)}` : ""} 기준입니다.
+                  {differs && " 이 브라우저와 시간대가 다릅니다."}
+                </>
+              )}
             </p>
           </div>
           {activeTab === "schedules" && (
@@ -246,7 +252,7 @@ export function SchedulesView() {
           </div>
         )}
         {activeTab === "automations" ? (
-          <NativeAutomationsSection providers={oc263Providers} projects={projects} />
+          <NativeAutomationsSection providers={oc263Providers} projects={projects} sessions={sessions} />
         ) : (
           body
         )}

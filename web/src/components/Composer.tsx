@@ -8,7 +8,6 @@ import {
   Image as ImageIcon,
   Link2,
   ListPlus,
-  Mic,
   Paperclip,
   Pencil,
   RotateCw,
@@ -21,7 +20,8 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import { attachmentMime, attachmentOptions } from "../lib/prompt-files";
-import { isOpenCode263Provider } from "../lib/provider-version";
+import type { SessionAudio } from "../lib/session-audio";
+import { VoiceControls } from "./VoiceControls";
 import { buildQueueMutation, parseQueueResponse } from "../lib/contracts";
 import {
   addToQueue,
@@ -103,12 +103,14 @@ function useRemembered<F extends "attachments" | "references">(key: string, fiel
 export function Composer({
   session,
   provider,
+  audio,
   transcriptUserIds,
   onSending,
   onSent,
 }: {
   session: Session;
   provider?: Provider;
+  audio?: SessionAudio;
   /** Canonical user message IDs shown when a prompt is sent. */
   transcriptUserIds?: () => string[];
   /** Called synchronously when the instant bubble is added. */
@@ -147,8 +149,6 @@ export function Composer({
   const [dragging, setDragging] = useState(false);
   const [speedTier, setSpeedTier] = useState<"standard" | "fast" | "ultrafast">("standard");
   const [speedBusy, setSpeedBusy] = useState(false);
-  const [recording, setRecording] = useState(false);
-  const [transcribing, setTranscribing] = useState(false);
 
   // Floating @ / / autocomplete state with full keyboard nav
   const [acQuery, setAcQuery] = useState<{ trigger: "@" | "/"; term: string; start: number } | null>(null);
@@ -156,16 +156,12 @@ export function Composer({
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const mediaStreamRef = useRef<MediaStream | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
 
   const running = isRunningStatus(session.status);
   const offline = !provider || provider.lifecycle !== "running" || !provider.health?.api;
   const hasMultimodal = features.includes("provider-multimodal-v101");
   const isOmp = provider?.protocol === "omp-acp";
   const fileOptions = attachmentOptions(provider, session.model, features);
-  const isOC263 = isOpenCode263Provider(provider);
 
   // Insert quoted code/file reference from FilesPanel
   useEffect(() => {
@@ -189,20 +185,6 @@ export function Composer({
   useEffect(() => {
     setAcQuery(null);
     setSpeedTier("standard");
-  }, [session.key]);
-
-  useEffect(() => {
-    return () => {
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-        try {
-          mediaRecorderRef.current.stop();
-        } catch { /* ignore */ }
-      }
-      mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
-      mediaRecorderRef.current = null;
-      mediaStreamRef.current = null;
-      audioChunksRef.current = [];
-    };
   }, [session.key]);
 
   // Load lightweight command/skill/agent catalog once per session (files are searched on-demand on @!)
@@ -494,91 +476,6 @@ export function Composer({
       toast("속도 티어 전환 불가", "error", err instanceof ApiError ? err.message : undefined);
     } finally {
       setSpeedBusy(false);
-    }
-  }
-
-  async function toggleVoiceInput() {
-    if (!provider || offline || transcribing) return;
-    if (recording) {
-      try {
-        mediaRecorderRef.current?.stop();
-      } catch {
-        setRecording(false);
-      }
-      return;
-    }
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      toast("이 브라우저에서는 마이크 녹음을 지원하지 않습니다", "error");
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mimeType = MediaRecorder.isTypeSupported("audio/webm")
-        ? "audio/webm"
-        : MediaRecorder.isTypeSupported("audio/mp4")
-          ? "audio/mp4"
-          : "";
-      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-      audioChunksRef.current = [];
-      mediaStreamRef.current = stream;
-      mediaRecorderRef.current = recorder;
-
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) audioChunksRef.current.push(ev.data);
-      };
-      recorder.onstop = () => {
-        const chunks = audioChunksRef.current;
-        audioChunksRef.current = [];
-        stream.getTracks().forEach((t) => t.stop());
-        mediaStreamRef.current = null;
-        mediaRecorderRef.current = null;
-        setRecording(false);
-        if (chunks.length === 0) return;
-        const mime = recorder.mimeType || mimeType || "audio/webm";
-        const blob = new Blob(chunks, { type: mime });
-        setTranscribing(true);
-        void new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result));
-          reader.onerror = () => reject(new Error("read failed"));
-          reader.readAsDataURL(blob);
-        })
-          .then(async (dataUrl) => {
-            const base64 = dataUrl.split(",")[1] ?? "";
-            if (!base64) return;
-            const res = await api<{ text?: string }>(
-              `/api/providers/${encodeURIComponent(provider.id)}/audio/transcription`,
-              {
-                method: "POST",
-                body: {
-                  audio: base64,
-                  mime: mime.split(";")[0],
-                  project: session.project,
-                  workspace: session.workspace,
-                },
-              },
-            );
-            const text = (res.text ?? "").trim();
-            if (!text) {
-              toast("인식된 음성이 없습니다", "info");
-              return;
-            }
-            const cur = useUI.getState().drafts[session.key] ?? "";
-            setDraft(session.key, mergeDraft(cur, text));
-            textareaRef.current?.focus();
-          })
-          .catch((err) => {
-            toast("음성 인식 실패", "error", err instanceof ApiError ? err.message : undefined);
-          })
-          .finally(() => {
-            setTranscribing(false);
-          });
-      };
-
-      recorder.start();
-      setRecording(true);
-    } catch {
-      toast("마이크 권한을 확인할 수 없습니다", "error");
     }
   }
 
@@ -1204,21 +1101,12 @@ export function Composer({
             >
               <Paperclip size={14} />
             </button>
-            {hasMultimodal && isOC263 && !session.readOnlyReview && (
-              <button
-                type="button"
-                disabled={offline || transcribing}
-                onClick={() => void toggleVoiceInput()}
-                title={recording ? "녹음 종료 및 음성 인식" : transcribing ? "음성 인식 중…" : "음성 입력 (OpenCode STT)"}
-                aria-label={recording ? "녹음 중지" : "음성 입력"}
-                data-voice-input
-                className={cn(
-                  "h-7 w-7 inline-flex items-center justify-center rounded-md cursor-pointer disabled:opacity-40",
-                  recording ? "bg-danger/20 text-danger" : "text-dim hover:text-text hover:bg-panel2",
-                )}
-              >
-                {recording ? <Square size={12} className="fill-current" /> : <Mic size={14} />}
-              </button>
+            {audio && (
+              <VoiceControls key={audio.scope} session={session} audio={audio} onText={(text) => {
+                const current = useUI.getState().drafts[session.key] ?? "";
+                setDraft(session.key, mergeDraft(current, text));
+                textareaRef.current?.focus();
+              }} />
             )}
             {crossReferences && (
               <button
