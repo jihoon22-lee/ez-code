@@ -105,15 +105,28 @@ func (idx *messageSearchIndex) search(ctx context.Context, query string, limit i
 	}
 	seen := map[string]bool{}
 	var out []messageSearchHit
-	collect := func(from, predicate string, args ...any) error {
-		sqlText := `WITH ranked AS (
-			SELECT m.session,m.project,m.title,m.body,m.updated,
+	collect := func(fts bool, predicate string, args ...any) error {
+		from, scope, with := "session_messages_index m", "json_each(?)", ""
+		if fts {
+			// MATCH drives this join one hit at a time. Parse the visibility
+			// map once so SQLite can index it instead of scanning json_each
+			// for every hit. The substring plan already starts at the map.
+			from += " JOIN message_search_terms ON message_search_terms.rowid=m.rowid"
+			with = "allowed(key,value) AS MATERIALIZED (SELECT key,value FROM json_each(?)), "
+			scope = "allowed"
+		}
+		// Rank only IDs and timestamps. In a long thread most matching
+		// bodies are neither returned nor needed in the sort buffer.
+		sqlText := `WITH ` + with + `ranked AS (
+			SELECT m.rowid AS rid,m.session,m.updated,
 			row_number() OVER (PARTITION BY m.session ORDER BY m.updated DESC,m.message_id) AS n
 			FROM ` + from + `
 			JOIN message_index_progress p ON p.session=m.session
-			JOIN json_each(?) scope ON scope.key=p.session AND scope.value=p.owner
+			JOIN ` + scope + ` scope ON scope.key=p.session AND scope.value=p.owner
 			WHERE ` + predicate + `)
-			SELECT session,project,title,body FROM ranked WHERE n=1 ORDER BY updated DESC,session LIMIT ?`
+			SELECT m.session,m.project,m.title,m.body FROM ranked r
+			JOIN session_messages_index m ON m.rowid=r.rid
+			WHERE r.n=1 ORDER BY r.updated DESC,r.session LIMIT ?`
 		values := append([]any{string(allowed)}, args...)
 		rows, err := idx.db.QueryContext(ctx, sqlText, append(values, limit)...)
 		if err != nil {
@@ -143,13 +156,13 @@ func (idx *messageSearchIndex) search(ctx context.Context, query string, limit i
 		for _, w := range strings.Fields(query) {
 			terms = append(terms, `"`+strings.ReplaceAll(w, `"`, `""`)+`"*`)
 		}
-		if err := collect("session_messages_index m JOIN message_search_terms ON message_search_terms.rowid=m.rowid", "message_search_terms MATCH ?", strings.Join(terms, " AND ")); err != nil {
+		if err := collect(true, "message_search_terms MATCH ?", strings.Join(terms, " AND ")); err != nil {
 			return nil, err
 		}
 	}
 	if len(out) < limit {
 		q := strings.ToLower(query)
-		if err := collect("session_messages_index m", "instr(lower(m.body),?)>0 OR instr(lower(m.title),?)>0", q, q); err != nil {
+		if err := collect(false, "instr(lower(m.body),?)>0 OR instr(lower(m.title),?)>0", q, q); err != nil {
 			return nil, err
 		}
 	}

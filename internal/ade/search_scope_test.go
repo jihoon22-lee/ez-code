@@ -1,0 +1,210 @@
+package ade
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func searchFixture(t testing.TB) (*State, *Provider) {
+	t.Helper()
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = db.Close() })
+	applyTestStoreSchema(t, db)
+	s := newState()
+	if s.searchIndex, err = initMessageSearchIndex(db); err != nil {
+		t.Fatal(err)
+	}
+	p := &Provider{Config: Config{ID: "oc", Protocol: protocolOpenCodeV2, Profile: t.TempDir(), Name: "OpenCode"}, epoch: "epoch"}
+	s.providers[p.ID] = p
+	s.health[p.ID] = Health{API: true}
+	return s, p
+}
+
+type searchResponse struct {
+	Items           []searchResult
+	Messages        []messageSearchHit
+	MessageCoverage struct{ Complete, Sessions, Characters int }
+}
+
+func querySearch(t testing.TB, s *State, query string) searchResponse {
+	t.Helper()
+	w := httptest.NewRecorder()
+	s.search(w, httptest.NewRequest("GET", "/api/search?q="+url.QueryEscape(query), nil))
+	var got searchResponse
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil {
+		t.Fatalf("search %q: %d", query, w.Code)
+	}
+	return got
+}
+
+func TestSearchMatchesOnlyTheRegisteredStoreAndVisibleWorkspaces(t *testing.T) {
+	s, p := searchFixture(t)
+	ws := Workspace{ID: "work", Directory: t.TempDir()}
+	s.projects["project"] = Project{ID: "project", Workspaces: []Workspace{ws}}
+	custom := filepath.Join(t.TempDir(), "custom.db")
+	p.Env = map[string]string{"OPENCODE_DB": custom}
+	p.storageScope = "new"
+	for _, store := range []string{"", "new"} {
+		for i := range 12 {
+			id := fmt.Sprintf("n%02d", i)
+			key := p.ID + "~" + id
+			row := Session{Key: key, Native: id, Provider: p.ID, Workspace: ws.ID, Project: "project", Title: "session " + id, StorageScope: store, Updated: int64(i)}
+			owner, word := custom, "본문검증"
+			if store == "" {
+				owner, word = p.Profile, "이전저장소"
+			}
+			progress := indexProgress{Owner: searchOwner(row, ws.Directory, owner), Complete: true}
+			if err := s.searchIndex.savePage(t.Context(), row, progress, true, []historyMessage{{ID: "m", Role: "user", Text: word + id}}); err != nil {
+				t.Fatal(err)
+			}
+			s.sessions[key] = row
+		}
+	}
+	for i := range 12 {
+		id := fmt.Sprintf("n%02d", i)
+		got := querySearch(t, s, "본문검증"+id)
+		if got.MessageCoverage.Sessions != 12 || got.MessageCoverage.Complete != 12 || len(got.Messages) != 1 || got.Messages[0].Session != "oc~"+id || got.Messages[0].Project != "project" {
+			t.Fatalf("custom DB omitted or leaked a row: %+v", got)
+		}
+	}
+	if hits := querySearch(t, s, "이전저장소").Messages; len(hits) != 0 {
+		t.Fatalf("other store: %v", hits)
+	}
+	// Even if the visible ID and DB are the same, a provider or workspace
+	// change must not surface a cached title, task or snippet.
+	s.executionFor("oc~n01").tracker.restore([]ExecutionItem{{ID: "hidden", Kind: "tool", Title: "숨긴 도구", Source: "sse", Epoch: p.epoch}})
+	s.imports.filters = map[string]importFilter{ws.ID: {p.storedKey(p.ID): {"n00": true}}}
+	if v := querySearch(t, s, "숨긴"); len(v.Items) > 0 || v.MessageCoverage.Sessions != 1 {
+		t.Fatal(v)
+	}
+	if v := querySearch(t, s, "본문검증"); len(v.Messages) != 1 || v.Messages[0].Session != "oc~n00" {
+		t.Fatal(v)
+	}
+	delete(s.imports.filters, ws.ID)
+	p.Env["OPENCODE_DB"] = filepath.Join(t.TempDir(), "different.db")
+	if v := querySearch(t, s, "본문검증"); len(v.Messages) > 0 || v.MessageCoverage.Complete != 0 {
+		t.Fatal(v)
+	}
+	p.Env["OPENCODE_DB"] = custom
+	p.storageScope = "different"
+	if v := querySearch(t, s, "session"); len(v.Items) > 0 || v.MessageCoverage.Sessions != 0 {
+		t.Fatal(v)
+	}
+	p.storageScope = "new"
+	if v := querySearch(t, s, "본문검증n03"); len(v.Messages) != 1 || v.MessageCoverage.Complete != 12 {
+		t.Fatal("valid index was unnecessarily dropped")
+	}
+}
+
+func TestSearchFiltersBeforeRankingAndKeepsDistinctSessions(t *testing.T) {
+	s, _ := searchFixture(t)
+	idx := s.searchIndex
+	owners := map[string]string{}
+	for i := range 32 {
+		row := Session{Key: fmt.Sprintf("session-%02d", i), Title: "Test", Project: "project"}
+		var messages []historyMessage
+		for n := range 24 {
+			messages = append(messages, historyMessage{ID: fmt.Sprintf("entry%02d", n), Role: "user", Text: fmt.Sprintf("한글단어 indexed phrase %02d %%_!", n)})
+		}
+		if err := idx.savePage(t.Context(), row, indexProgress{Owner: "owner", Complete: true}, true, messages); err != nil {
+			t.Fatal(err)
+		}
+		if i < 15 {
+			owners[row.Key] = "owner"
+		} else if i%2 == 0 {
+			owners[row.Key] = "old"
+		}
+	}
+	// Equal timestamps exercise the stable session / message tie-break.
+	if _, err := idx.db.Exec("UPDATE session_messages_index SET updated=1"); err != nil {
+		t.Fatal(err)
+	}
+	hasFTS := idx.useFTS
+	for _, fts := range []bool{hasFTS, false} {
+		idx.useFTS = fts
+		for _, q := range []string{"indexed", "indexed phrase", "한글단어", "글단어", "%_!"} {
+			hits, err := idx.search(t.Context(), q, 10, owners)
+			if err != nil || len(hits) != 10 {
+				t.Fatalf("fts=%v, query %q, hits=%d: %v", fts, q, len(hits), err)
+			}
+			for i, h := range hits {
+				if h.Session != fmt.Sprintf("session-%02d", i) || !strings.Contains(h.Snippet, "phrase 00") {
+					t.Fatalf("wrong rank: %d %+v", i, h)
+				}
+			}
+		}
+		for _, scope := range []map[string]string{nil, {}, {"session-00": "stale"}} {
+			got, err := idx.search(t.Context(), "indexed", 10, scope)
+			if err != nil || len(got) > 0 {
+				t.Fatalf("visibility: %v %v", got, err)
+			}
+		}
+	}
+	if hasFTS {
+		idx.useFTS = true
+		for _, q := range []string{"inde phr", `"indexed"`} {
+			hits, err := idx.search(t.Context(), q, 4, owners)
+			if err != nil || len(hits) != 4 {
+				t.Fatalf("prefix match %q: %v %v", q, hits, err)
+			}
+		}
+	}
+}
+
+// Same ten thousand messages, ten projects, two distributions. This times
+// the handler including ownership checks and JSON, without the Gateway.
+func BenchmarkSearchDistribution(b *testing.B) {
+	for _, n := range []int{100, 1000} {
+		b.Run(fmt.Sprintf("%d", n), func(b *testing.B) {
+			s, p := searchFixture(b)
+			for i := range n {
+				pr := fmt.Sprintf("project-%02d", i%10)
+				ws := Workspace{ID: "work-" + pr, Directory: "/test/" + pr}
+				s.projects[pr] = Project{ID: pr, Name: pr, Workspaces: []Workspace{ws}}
+				id := fmt.Sprintf("ses_%032d", i)
+				row := Session{Key: p.ID + "~" + id, Native: id, Project: pr, Workspace: ws.ID, Provider: p.ID, Title: "conversation " + id}
+				s.sessions[row.Key] = row
+				msgs := make([]historyMessage, 10000/n)
+				for j := range msgs {
+					body := fmt.Sprintf("indexed %05d abc hello 한글 항목 %04d world 테스트", j, i)
+					if j == 0 {
+						body += fmt.Sprintf(" 한글검증x%04d", i)
+					}
+					msgs[j] = historyMessage{ID: fmt.Sprintf("msg%06d", j), Role: "user", Text: body}
+				}
+				if err := s.searchIndex.savePage(b.Context(), row, indexProgress{Owner: searchOwner(row, ws.Directory, p.storageKey()), Complete: true}, true, msgs); err != nil {
+					b.Fatal(err)
+				}
+			}
+			for _, q := range []string{"indexed", "한글검증x0001"} {
+				b.Run(q, func(b *testing.B) {
+					want := 10
+					if q != "indexed" {
+						want = 1
+					}
+					start := querySearch(b, s, q)
+					if len(start.Messages) != want || start.MessageCoverage.Complete != n {
+						b.Fatalf("incomplete search: %d", len(start.Messages))
+					}
+					b.ReportAllocs()
+					for b.Loop() {
+						if got := querySearch(b, s, q); !slices.Equal(got.Messages, start.Messages) {
+							b.Fatal("unstable rank")
+						}
+					}
+				})
+			}
+		})
+	}
+}

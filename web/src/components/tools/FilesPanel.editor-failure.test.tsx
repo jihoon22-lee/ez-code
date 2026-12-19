@@ -53,10 +53,14 @@ afterEach(() => {
   host.remove();
 });
 
-async function settle() {
-  for (let i = 0; i < 10; i++) {
-    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+// The lazy CodeMirror import can take several event loop turns on a busy
+// runner. Wait for the actual render while flushing React's pending updates.
+async function waitForEditor(selector: string) {
+  const deadline = performance.now() + 3000;
+  while (!host.querySelector(selector) && performance.now() < deadline) {
+    await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
   }
+  expect(host.querySelector(selector)).not.toBeNull();
 }
 
 const buttonsOf = (el: Element) => [...el.querySelectorAll("button")].map((b) => b.textContent);
@@ -66,7 +70,7 @@ describe("FilesPanel editor load failure", () => {
     load.mode = "chunk";
     await act(async () => root.render(<FilesPanel workspaceId="w1" />));
     await act(async () => useUI.getState().jumpToFile("w1", "main.go"));
-    await settle();
+    await waitForEditor('[role="alert"]');
     const alert = host.querySelector('[role="alert"]');
     expect(alert).not.toBeNull();
     expect(alert!.textContent).toContain("편집기를 불러오지 못했습니다");
@@ -79,7 +83,7 @@ describe("FilesPanel editor load failure", () => {
     load.mode = "network";
     await act(async () => root.render(<FilesPanel workspaceId="w2" />));
     await act(async () => useUI.getState().jumpToFile("w2", "main.go"));
-    await settle();
+    await waitForEditor('[role="alert"]');
     const alert = host.querySelector('[role="alert"]');
     expect(alert!.textContent).toContain("네트워크 상태를 확인한 뒤 다시 시도하세요");
     expect(buttonsOf(alert!)).toEqual(["다시 시도", "새로고침"]);
@@ -87,7 +91,7 @@ describe("FilesPanel editor load failure", () => {
     load.mode = "ok";
     const retry = [...alert!.querySelectorAll("button")].find((b) => b.textContent === "다시 시도")!;
     await act(async () => retry.click());
-    await settle();
+    await waitForEditor(".cm-editor");
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(host.querySelector(".cm-editor")?.textContent).toContain("package main");
   });

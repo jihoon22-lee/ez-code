@@ -29,6 +29,7 @@ import {
   Terminal,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { paletteFilter, paletteResults, type PaletteSearch } from "../../lib/palette-results";
 import { api } from "../../lib/api";
 import { focusedTab } from "../../lib/pane-layout";
 import { getSessionForest } from "../../lib/session-forest";
@@ -42,14 +43,6 @@ import { shortcutLabel } from "../../lib/shortcuts";
 
 interface QuickFileHit {
   path: string;
-}
-
-type MessageCoverage = { complete: number; sessions: number; characters: number };
-
-interface GlobalSearchResp {
-  messageCoverage?: MessageCoverage;
-  sessions?: { key: string; title: string; project: string; snippet?: string }[];
-  messages?: { session: string; project: string; title?: string; snippet: string }[];
 }
 
 export function CommandPalette() {
@@ -88,23 +81,33 @@ export function CommandPalette() {
   const reducedMotion = useUI((s) => s.reducedMotion);
   const setReducedMotion = useUI((s) => s.setReducedMotion);
 
-  const [coverage, setCoverage] = useState<MessageCoverage>();
   const [query, setQuery] = useState("");
-  const [fileHits, setFileHits] = useState<QuickFileHit[]>([]);
-  const [messageHits, setMessageHits] = useState<{ session: string; project: string; title?: string; snippet: string }[]>([]);
+  const [files, setFiles] = useState<{ lookup: string; hits: QuickFileHit[] }>();
+  const [results, setResults] = useState<{ lookup: string; data: PaletteSearch }>();
+  const owners = useAppStore((s) => s.providers.map((p) => [p.id, p.epoch, p.storageScope].join("/")).join("|"));
 
   // File search runs in the workspace the tools show, which is where a hit opens.
   const focusedWorkspaceId = useToolsWorkspace().workspace?.id ?? "";
 
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
-  const activeSessions = useMemo(() => sessions.filter((s) => !s.archived).slice(0, 200), [sessions]);
+  // Scope results to the active query, workspace and provider stores,
+  // including during debounce and while waiting for pointerup.
+  const q = query.trim();
+  const lookup = JSON.stringify([q, focusedWorkspaceId, owners]);
+  const response = results?.lookup === lookup ? results.data : undefined;
+  const coverage = response?.messageCoverage;
+  const fileHits = files?.lookup === lookup ? files.hits : [];
+  const hits = useMemo(
+    () => paletteResults(open ? sessions : [], projectMap, q, response),
+    [open, sessions, projectMap, q, response],
+  );
+  const matchedProjects = new Set(response?.items?.filter((item) => item.kind === "project").map((item) => item.project));
 
   useEffect(() => {
     if (!open) {
       setQuery("");
-      setFileHits([]);
-      setMessageHits([]);
-      setCoverage(undefined);
+      setFiles(undefined);
+      setResults(undefined);
     }
   }, [open]);
 
@@ -142,13 +145,7 @@ export function CommandPalette() {
 
   // Debounced server File Quick-Open + Global Conversation Search when typing >= 2 chars
   useEffect(() => {
-    const q = query.trim();
-    if (!open || q.length < 2) {
-      setFileHits([]);
-      setMessageHits([]);
-      setCoverage(undefined);
-      return;
-    }
+    if (!open || q.length < 2) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       if (focusedWorkspaceId) {
@@ -159,18 +156,17 @@ export function CommandPalette() {
           .then((res) => {
             if (controller.signal.aborted) return;
             showResults(() => {
-              if (!controller.signal.aborted) setFileHits((res.matches ?? []).map((m) => ({ path: m.path })));
+              if (!controller.signal.aborted) setFiles({ lookup, hits: (res.matches ?? []).slice(0, 12) });
             });
           })
           .catch(() => { /* ignore aborted or unavailable */ });
       }
-      void api<GlobalSearchResp>(`/api/search?q=${encodeURIComponent(q)}`, { signal: controller.signal })
+      void api<PaletteSearch>(`/api/search?q=${encodeURIComponent(q)}`, { signal: controller.signal })
         .then((res) => {
           if (controller.signal.aborted) return;
           showResults(() => {
             if (controller.signal.aborted) return;
-            setCoverage(res.messageCoverage);
-            setMessageHits((res.messages ?? []).slice(0, 8));
+            setResults({ lookup, data: res });
           });
         })
         .catch(() => { /* ignore */ });
@@ -179,7 +175,7 @@ export function CommandPalette() {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [open, query, focusedWorkspaceId]);
+  }, [open, q, lookup, focusedWorkspaceId]);
 
   const run = (fn: () => void) => {
     setOpen(false);
@@ -221,7 +217,7 @@ export function CommandPalette() {
           className="ez-modal-content fixed left-1/2 top-[12vh] z-50 -translate-x-1/2 w-[calc(100vw-24px)] max-w-lg rounded-xl bg-panel border border-border2 shadow-2xl overflow-hidden text-text outline-none"
         >
           <DialogPrimitive.Title className="sr-only">명령 팔레트</DialogPrimitive.Title>
-          <Command label="명령 팔레트" className="w-full">
+          <Command filter={paletteFilter} label="명령 팔레트" className="w-full">
             <div className="flex items-center gap-2 px-3 border-b border-border">
               <Search size={15} className="text-faint shrink-0" />
               <Command.Input
@@ -263,21 +259,40 @@ export function CommandPalette() {
                       icon={<FileCode2 size={14} />}
                       label={f.path}
                       meta="파일"
+                      match={[q, 0.89]}
                       onSelect={() => run(() => jumpToFile(focusedWorkspaceId, f.path))}
                     />
                   ))}
                 </Command.Group>
               )}
 
-              {messageHits.length > 0 && (
+              {hits.messages.length > 0 && (
                 <Command.Group heading="대화 내용 일치" className={GROUP_HEADING_CLS}>
-                  {messageHits.map((hit, idx) => (
+                  {hits.messages.map(({ session: s, label, score }) => (
                     <CmdItem
-                      key={`msg:${hit.session}:${idx}`}
+                      key={s.key}
                       icon={<MessageSquare size={14} />}
-                      label={hit.snippet}
-                      meta={hit.title || projectMap.get(hit.project) || hit.session}
-                      onSelect={() => openFromPalette(hit.session)}
+                      label={label}
+                      meta={s.title || projectMap.get(s.project) || s.key}
+                      searchValue={s.key}
+                      match={[q, score]}
+                      onSelect={() => openFromPalette(s.key)}
+                    />
+                  ))}
+                </Command.Group>
+              )}
+
+              {hits.tasks.length > 0 && (
+                <Command.Group heading="작업이 있는 세션" className={GROUP_HEADING_CLS}>
+                  {hits.tasks.map(({ session: s, label, score }) => (
+                    <CmdItem
+                      key={s.key}
+                      icon={<Terminal size={14} />}
+                      label={label}
+                      meta={s.title || projectMap.get(s.project) || s.key}
+                      searchValue={s.key}
+                      match={[q, score]}
+                      onSelect={() => openFromPalette(s.key)}
                     />
                   ))}
                 </Command.Group>
@@ -302,6 +317,8 @@ export function CommandPalette() {
                       key={`proj:${p.id}`}
                       icon={<Folder size={14} className="text-folder" />}
                       label={p.name}
+                      searchValue={p.id}
+                      match={matchedProjects.has(p.id) ? [q, 0.9] : undefined}
                       meta={`${p.workspaces.length}개 워크스페이스`}
                       onSelect={() => run(() => openDraftSession(p.id))}
                     />
@@ -348,13 +365,14 @@ export function CommandPalette() {
                 />
               </Command.Group>
 
-              {activeSessions.length > 0 && (
+              {hits.sessions.length > 0 && (
                 <Command.Group heading="세션으로 이동" className={GROUP_HEADING_CLS}>
-                  {activeSessions.map((s) => (
+                  {hits.sessions.map(({ session: s, label, score }) => (
                     <CmdItem
                       key={s.key}
                       icon={<MessageSquare size={14} />}
-                      label={s.title || "제목 없는 세션"}
+                      label={label}
+                      match={q ? [q, score] : undefined}
                       meta={sessionContext(s.key, s.project)}
                       searchValue={s.key}
                       onSelect={() => openFromPalette(s.key)}
@@ -379,6 +397,7 @@ function CmdItem({
   meta,
   shortcut,
   searchValue,
+  match,
   onSelect,
 }: {
   icon: React.ReactNode;
@@ -386,11 +405,13 @@ function CmdItem({
   meta?: string;
   shortcut?: string;
   searchValue?: string;
+  match?: [query: string, score: number];
   onSelect: () => void;
 }) {
   return (
     <Command.Item
-      value={`${label} ${meta ?? ""} ${searchValue ?? ""}`}
+      value={`${label} ${meta ?? ""} ${searchValue ?? ""} ${match?.join(" ") ?? ""}`}
+      keywords={match?.map(String)}
       onSelect={onSelect}
       className="flex items-center gap-2.5 px-2.5 py-2 rounded-md text-[12.5px] text-text cursor-pointer select-none data-[selected=true]:bg-panel2"
     >

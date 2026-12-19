@@ -2,9 +2,12 @@ package ade
 
 import (
 	"context"
+	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -27,7 +30,7 @@ func TestWorkspaceNameSearchStaysInsideWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	matches, partial, err := workspaceNameMatches(context.Background(), root, "RESULT")
+	matches, partial, err := workspaceNameMatches(context.Background(), root, "RESULT", workspaceSearchMaxMatches)
 	if err != nil || partial || len(matches) != 1 || matches[0].Path != "src/result.ts" {
 		t.Fatalf("unexpected search: %v %v %v", matches, partial, err)
 	}
@@ -84,7 +87,7 @@ func TestWorkspaceGitGrepRunsNoRepositoryProgram(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	matches, _, err := workspaceTextSearch(t.Context(), dir, root, "needle")
+	matches, _, err := workspaceTextSearch(t.Context(), dir, root, "needle", workspaceSearchMaxMatches)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +102,7 @@ func TestWorkspaceGitGrepRunsNoRepositoryProgram(t *testing.T) {
 		t.Fatalf("matches = %v", paths)
 	}
 	// Case folds beyond ASCII.
-	if accented, _, err := workspaceTextSearch(t.Context(), dir, root, "CAFÉ"); err != nil || len(accented) != 1 || accented[0].Path != "accent.txt" {
+	if accented, _, err := workspaceTextSearch(t.Context(), dir, root, "CAFÉ", workspaceSearchMaxMatches); err != nil || len(accented) != 1 || accented[0].Path != "accent.txt" {
 		t.Fatalf("matches for CAFÉ = %+v, %v", accented, err)
 	}
 	if _, err := os.Stat(marker); err == nil {
@@ -139,7 +142,7 @@ func TestWorkspaceGitGrepDoesNotSpendItsOutputOnSkippedDirectories(t *testing.T)
 		t.Fatal(err)
 	}
 	defer root.Close()
-	matches, partial, err := workspaceTextSearch(t.Context(), dir, root, "needle")
+	matches, partial, err := workspaceTextSearch(t.Context(), dir, root, "needle", workspaceSearchMaxMatches)
 	if err != nil || partial {
 		t.Fatalf("partial = %v, err = %v", partial, err)
 	}
@@ -152,7 +155,135 @@ func TestWorkspaceGitGrepDoesNotSpendItsOutputOnSkippedDirectories(t *testing.T)
 		t.Fatalf("matches = %v", paths)
 	}
 	// The query is text, whatever it looks like.
-	if magic, _, err := workspaceTextSearch(t.Context(), dir, root, ":(exclude)needle"); err != nil || len(magic) != 1 || magic[0].Path != "src/untracked.txt" {
+	if magic, _, err := workspaceTextSearch(t.Context(), dir, root, ":(exclude)needle", workspaceSearchMaxMatches); err != nil || len(magic) != 1 || magic[0].Path != "src/untracked.txt" {
 		t.Fatalf("matches for a query that looks like a pathspec = %+v, %v", magic, err)
+	}
+}
+
+func TestWorkspaceSearchAppliesTheRequestedLimitAcrossBackends(t *testing.T) {
+	for _, backend := range []string{"go", "git", "rg"} {
+		t.Run(backend, func(t *testing.T) {
+			dir := t.TempDir()
+			if backend != "rg" {
+				t.Setenv("PATH", t.TempDir())
+			}
+			if backend == "git" {
+				fixtureGit(t, dir, "init", "-q")
+			}
+			for i := range 10 {
+				makeGitFile(t, dir, fmt.Sprintf("code-%03d.go", i), strings.Repeat("검색어 MATCH\n", 10))
+			}
+			for i := range 180 {
+				makeGitFile(t, dir, fmt.Sprintf("file-%03d.txt", i), "extra marker\n")
+			}
+			makeGitFile(t, dir, "big.dat", strings.Repeat("x", workspaceSearchMaxFileSz)+"검색어 MATCH")
+			makeGitFile(t, dir, "binary.dat", "\x00invalid\xff\n")
+			if err := os.Mkdir(filepath.Join(dir, "node_modules"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			makeGitFile(t, dir, "node_modules/skipped.go", "검색어 MATCH")
+			mux := workspaceFileTestState(t, dir)
+			for _, tc := range []struct {
+				mode, needle string
+				limit, count int
+				partial      bool
+			}{
+				{"text", "검색어 match", 0, 100, false},
+				{"text", "검색어 match", 100, 100, false},
+				{"text", "검색어 match", 12, 12, true},
+				{"name", "code-", 10, 10, false},
+				{"name", "file-", 12, 12, true},
+				{"name", "FILE-", 300, 150, true},
+				{"text", "extra marker", 150, 150, true},
+				{"text", "extra marker", 9999, 150, true},
+				{"text", "not-a-match", 1, 0, false},
+			} {
+				q := url.Values{"q": {tc.needle}, "mode": {tc.mode}}
+				if tc.limit > 0 {
+					q.Set("limit", strconv.Itoa(tc.limit))
+				}
+				var r struct {
+					Matches   []reviewMatch
+					Truncated bool
+				}
+				workspaceFileTestRequest(t, mux, "ws-0", "search", q, 200, &r)
+				if len(r.Matches) != tc.count || r.Truncated != tc.partial {
+					t.Fatalf("%v: got %d matches with partial=%v", tc, len(r.Matches), r.Truncated)
+				}
+				seen := map[string]bool{}
+				for _, m := range r.Matches {
+					key := fmt.Sprintf("%s:%d", m.Path, m.Line)
+					if seen[key] || inSkippedSearchDir(m.Path) {
+						t.Fatalf("unexpected row %s", key)
+					}
+					seen[key] = true
+				}
+				if tc.count == 100 {
+					for file := range 10 {
+						for line := 1; line <= 10; line++ {
+							if !seen[fmt.Sprintf("code-%03d.go:%d", file, line)] {
+								t.Fatalf("missing file %d, line %d", file, line)
+							}
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestWorkspaceSearchDoesNotPassPerFileLimitToRipgrep(t *testing.T) {
+	// Exercise the streaming parser on CI even when rg is not installed.
+	bin, dir := t.TempDir(), t.TempDir()
+	t.Setenv("PATH", bin)
+	const script = `#!/bin/sh
+set -eu
+case "$*" in *--max-count*|*"-m "*) exit 2 ;; esac
+i=1
+while test "$i" -le 10; do
+ printf '{"type":"match","data":{"path":{"text":"./sample.go"},"line_number":%s,"lines":{"text":"match"}}}\n' "$i"
+ i=$((i+1))
+done
+`
+	if err := os.WriteFile(filepath.Join(bin, "rg"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	root, err := openWorkspaceRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	for _, limit := range []int{6, 10, 11} {
+		got, partial, err := workspaceTextSearch(t.Context(), dir, root, "match", limit)
+		if err != nil || len(got) != min(limit, 10) || partial != (limit < 10) || got[len(got)-1].Line != min(limit, 10) {
+			t.Fatalf("limit=%d, got=%v partial=%v err=%v", limit, got, partial, err)
+		}
+	}
+}
+
+func TestWorkspaceSearchRejectsInvalidQueriesAndPartialReads(t *testing.T) {
+	dir := t.TempDir()
+	mux := workspaceFileTestState(t, dir)
+	for _, raw := range []string{"mode=text", "mode=bogus&q=text", "mode=name&q=a&limit=0", "mode=name&q=a&limit=-1", "mode=name&q=abc&limit=err", "mode=text&q=bad%0Aquery", "mode=name&q=" + strings.Repeat("x", 161)} {
+		q, err := url.ParseQuery(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		workspaceFileTestRequest(t, mux, "ws-0", "search", q, 400, nil)
+	}
+	workspaceFileTestRequest(t, mux, "missing", "search", url.Values{"q": {"a"}, "mode": {"name"}}, 404, nil)
+	root, err := openWorkspaceRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	c, cancel := context.WithCancel(t.Context())
+	cancel()
+	t.Setenv("PATH", t.TempDir())
+	if _, _, err := workspaceNameMatches(c, root, "name", 1); err == nil {
+		t.Fatal("ignored context cancellation")
+	}
+	if _, partial, err := workspaceTextSearch(c, dir, root, "text", 1); err != nil || !partial {
+		t.Fatal("cancelled walk reported as complete")
 	}
 }
