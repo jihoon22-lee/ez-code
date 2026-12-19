@@ -95,8 +95,17 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
   // Search state
   const [searchMode, setSearchMode] = useState<"name" | "text">("name");
   const [query, setQuery] = useState("");
-  const [matches, setMatches] = useState<SearchMatch[]>([]);
-  const [searching, setSearching] = useState(false);
+  const [searchResult, setSearchResult] = useState<{
+    lookup: string;
+    matches: SearchMatch[];
+    truncated?: boolean;
+    error?: string;
+  }>();
+  const searchQuery = query.trim();
+  const searchKey = JSON.stringify([workspaceId, searchMode, searchQuery]);
+  const currentSearch = searchResult?.lookup === searchKey ? searchResult : undefined;
+  const matches = currentSearch?.matches ?? [];
+  const searching = Boolean(searchQuery && workspaceId && !currentSearch);
   // The editor's code chunks load on demand; one that cannot be fetched (a new
   // deploy, no connection) shows a message with a retry instead of a blank pane.
   const [editorFailure, setEditorFailure] = useState<unknown>(null);
@@ -263,32 +272,31 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
 
   // Run workspace search
   useEffect(() => {
-    const q = query.trim();
-    if (!q || !workspaceId) {
-      setMatches([]);
-      setSearching(false);
+    if (!searchQuery || !workspaceId) {
+      setSearchResult(undefined);
       return;
     }
+    setSearchResult(undefined);
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
-      setSearching(true);
       try {
-        const res = await api<{ matches?: SearchMatch[]; entries?: SearchMatch[] }>(
-          `/api/workspaces/${encodeURIComponent(workspaceId)}/search?mode=${searchMode}&q=${encodeURIComponent(q)}`,
+        const res = await api<{ matches?: SearchMatch[]; entries?: SearchMatch[]; truncated?: boolean }>(
+          `/api/workspaces/${encodeURIComponent(workspaceId)}/search?mode=${searchMode}&q=${encodeURIComponent(searchQuery)}`,
           { signal: controller.signal },
         );
-        setMatches(res.matches ?? res.entries ?? []);
-      } catch {
-        if (!controller.signal.aborted) setMatches([]);
-      } finally {
-        if (!controller.signal.aborted) setSearching(false);
+        if (controller.signal.aborted) return;
+        setSearchResult({ lookup: searchKey, matches: res.matches ?? res.entries ?? [], truncated: res.truncated });
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          setSearchResult({ lookup: searchKey, matches: [], error: err instanceof ApiError ? err.message : "작업 경로를 확인한 뒤 다시 시도하세요." });
+        }
       }
     }, 200);
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [query, searchMode, workspaceId]);
+  }, [searchQuery, searchKey, searchMode, workspaceId]);
 
   // The line to show once the editor is up; a later jump has its own effect below.
   const mountedLine = useEffectEvent(() => targetLine);
@@ -755,6 +763,11 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
 
       {/* Body: Desktop split (tree + code), Mobile master-detail */}
       <div className="flex-1 min-h-0 flex flex-col">
+        {!showMobileViewer && isSearching && currentSearch?.truncated && (
+          <p role="status" className="px-3 py-2 text-[12px] text-dim border-b border-border">
+            검색 결과 일부만 표시합니다 ({matches.length}건). 검색 범위를 좁혀 보세요.
+          </p>
+        )}
         {!showMobileViewer && (
           <div
             ref={treeScrollRef}
@@ -763,7 +776,9 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
             {isSearching ? (
               searching ? (
                 <div className="p-3 text-[12px] text-faint">검색 중…</div>
-              ) : matches.length === 0 ? (
+              ) : currentSearch?.error ? (
+                <div role="alert" className="p-3 text-[12px] text-danger">검색 실패 · {currentSearch.error}</div>
+              ) : matches.length === 0 && currentSearch?.truncated ? null : matches.length === 0 ? (
                 <div className="p-3 text-[12px] text-faint">검색 결과가 없습니다.</div>
               ) : (
                 <div style={{ height: `${searchVirtualizer.getTotalSize()}px`, position: "relative", width: "100%" }}>

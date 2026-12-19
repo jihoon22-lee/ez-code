@@ -28,8 +28,9 @@ func (s *State) search(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	words := strings.Fields(query)
+	searchMessages := s.searchIndex != nil && len([]rune(query)) >= 2
 	items := []searchResult{}
-	owners := map[string]string{}
+	var owners map[string]string
 	match := func(item searchResult, metadata ...string) {
 		title := strings.ToLower(item.Title)
 		text := strings.ToLower(strings.Join(append(metadata, item.Title, item.ID, item.Project, item.Provider, item.Status), " "))
@@ -51,6 +52,15 @@ func (s *State) search(w http.ResponseWriter, r *http.Request) {
 		items = append(items, item)
 	}
 	s.mu.Lock()
+	stores := make(map[string]string, len(s.providers))
+	if searchMessages {
+		owners = make(map[string]string, len(s.sessions))
+		for id, p := range s.providers {
+			if p != nil {
+				stores[id] = p.storageKey()
+			}
+		}
+	}
 	for _, project := range s.projects {
 		paths := []string{project.Repository, "프로젝트"}
 		for _, ws := range project.Workspaces {
@@ -65,11 +75,11 @@ func (s *State) search(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		provider := s.providers[session.Provider]
-		if provider == nil {
+		if provider == nil || session.StorageScope != provider.storageScope || !s.importAllows(ws.ID, provider.ID, session.Native) {
 			continue
 		}
-		if !session.Archived && s.importAllows(ws.ID, provider.ID, session.Native) {
-			owners[session.storedKey()] = searchOwner(session, ws.Directory, provider.storageKey())
+		if !session.Archived && searchMessages {
+			owners[session.storedKey()] = searchOwner(session, ws.Directory, stores[session.Provider])
 		}
 		status := session.Status
 		if !s.health[session.Provider].API {
@@ -122,7 +132,7 @@ func (s *State) search(w http.ResponseWriter, r *http.Request) {
 	}
 	var messages []messageSearchHit
 	var coverage any
-	if s.searchIndex != nil && len([]rune(query)) >= 2 {
+	if searchMessages {
 		done, err := s.searchIndex.coverage(r.Context(), owners)
 		if err != nil {
 			http.Error(w, "대화 색인을 읽을 수 없습니다.", 500)

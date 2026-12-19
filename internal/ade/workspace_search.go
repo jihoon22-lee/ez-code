@@ -37,7 +37,7 @@ type reviewMatch struct {
 	Text string `json:"text"`
 }
 
-func workspaceNameMatches(ctx context.Context, root *os.File, query string) ([]reviewMatch, bool, error) {
+func workspaceNameMatches(ctx context.Context, root *os.File, query string, limit int) ([]reviewMatch, bool, error) {
 	dirs := []string{""}
 	visited := 0
 	matches := []reviewMatch{}
@@ -74,7 +74,7 @@ func workspaceNameMatches(ctx context.Context, root *os.File, query string) ([]r
 					continue
 				}
 				if e.Kind == "file" && strings.Contains(strings.ToLower(e.Path), needle) {
-					if len(matches) >= workspaceSearchMaxMatches {
+					if len(matches) >= limit {
 						return matches, true, nil
 					}
 					matches = append(matches, reviewMatch{Path: e.Path})
@@ -93,14 +93,14 @@ func workspaceNameMatches(ctx context.Context, root *os.File, query string) ([]r
 // 1. ripgrep (`rg --json`) if installed on the host
 // 2. git grep across tracked and nonignored untracked files
 // 3. Safe openat2 Go scanner skipping node_modules/.git/dist/vendor
-func workspaceTextSearch(ctx context.Context, dir string, root *os.File, query string) ([]reviewMatch, bool, error) {
+func workspaceTextSearch(ctx context.Context, dir string, root *os.File, query string, limit int) ([]reviewMatch, bool, error) {
 	searchCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 
 	// 1. Try ripgrep if present (isolated env, --no-config --no-follow, streamed stdout)
 	if rgPath, err := exec.LookPath("rg"); err == nil {
 		rgCtx, rgCancel := context.WithCancel(searchCtx)
-		args := []string{"--no-config", "--no-follow", "--json", "--fixed-strings", "--ignore-case", "--max-count", "5", "--max-filesize", "256K"}
+		args := []string{"--no-config", "--no-follow", "--json", "--fixed-strings", "--ignore-case", "--max-filesize", strconv.Itoa(workspaceSearchMaxFileSz)}
 		for name := range skipSearchDirs {
 			args = append(args, "--glob", "!**/"+name+"/**")
 		}
@@ -123,14 +123,18 @@ func workspaceTextSearch(ctx context.Context, dir string, root *os.File, query s
 						Lines      struct{ Text string } `json:"lines"`
 					} `json:"data"`
 				}
-				if json.Unmarshal(scanner.Bytes(), &row) != nil || row.Type != "match" {
+				if json.Unmarshal(scanner.Bytes(), &row) != nil {
+					partial = true
+					continue
+				}
+				if row.Type != "match" {
 					continue
 				}
 				p := strings.TrimPrefix(row.Data.Path.Text, "./")
-				if !validWorkspacePath(p) {
+				if !validWorkspacePath(p) || inSkippedSearchDir(p) || row.Data.LineNumber <= 0 || row.Data.Lines.Text == "" {
 					continue
 				}
-				if len(matches) >= workspaceSearchMaxMatches {
+				if len(matches) >= limit {
 					partial = true
 					rgCancel()
 					break
@@ -146,7 +150,10 @@ func workspaceTextSearch(ctx context.Context, dir string, root *os.File, query s
 			}
 			waitErr := cmd.Wait()
 			rgCancel()
-			if partial || waitErr == nil || (cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 1) {
+			if searchCtx.Err() != nil {
+				return matches, true, nil
+			}
+			if partial || (scanner.Err() == nil && (waitErr == nil || (cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 1))) {
 				return matches, partial, nil
 			}
 		} else {
@@ -171,6 +178,7 @@ func workspaceTextSearch(ctx context.Context, dir string, root *os.File, query s
 		if err == nil || partial || gitExit(err, 1) {
 			matches := []reviewMatch{}
 			lines := strings.Split(string(out), "\n")
+			byFile := map[string]bool{}
 			if partial {
 				lines = lines[:len(lines)-1] // The last line may be cut.
 			}
@@ -183,11 +191,23 @@ func workspaceTextSearch(ctx context.Context, dir string, root *os.File, query s
 				if !ok {
 					continue
 				}
-				if len(matches) >= workspaceSearchMaxMatches {
+				valid, checked := byFile[p]
+				if !checked {
+					st, statErr := workspaceLstat(root, p)
+					if statErr != nil {
+						partial = true
+					}
+					valid = statErr == nil && st.Size <= workspaceSearchMaxFileSz
+					byFile[p] = valid
+				}
+				ln, parseErr := strconv.Atoi(lnStr)
+				if !valid || parseErr != nil || ln <= 0 || !utf8.ValidString(snippet) {
+					continue
+				}
+				if len(matches) >= limit {
 					partial = true
 					break
 				}
-				ln, _ := strconv.Atoi(lnStr)
 				matches = append(matches, reviewMatch{
 					Path: p,
 					Line: ln,
@@ -214,6 +234,10 @@ func workspaceTextSearch(ctx context.Context, dir string, root *os.File, query s
 			}
 			entries, next, err := workspaceTree(root, curDir, cursor)
 			if err != nil {
+				if curDir == "" {
+					return nil, false, err
+				}
+				partial = true
 				break
 			}
 			for _, e := range entries {
@@ -237,12 +261,16 @@ func workspaceTextSearch(ctx context.Context, dir string, root *os.File, query s
 					continue
 				}
 				data, _, err := readWorkspaceBytes(root, e.Path, workspaceSearchMaxFileSz)
-				if err != nil || !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
+				if err != nil {
+					partial = true
+					continue
+				}
+				if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
 					continue
 				}
 				for idx, line := range strings.Split(string(data), "\n") {
 					if strings.Contains(strings.ToLower(line), needle) {
-						if len(matches) >= workspaceSearchMaxMatches {
+						if len(matches) >= limit {
 							return matches, true, nil
 						}
 						matches = append(matches, reviewMatch{
@@ -269,6 +297,15 @@ func (s *State) workspaceSearch(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "검색어와 검색 범위를 확인하세요.", 400)
 		return
 	}
+	limit := workspaceSearchMaxMatches
+	if r.URL.Query().Has("limit") {
+		n, err := strconv.Atoi(r.URL.Query().Get("limit"))
+		if err != nil || n < 1 {
+			http.Error(w, "검색 결과 개수는 양의 정수여야 합니다.", http.StatusBadRequest)
+			return
+		}
+		limit = min(n, workspaceSearchMaxMatches)
+	}
 	_, ws, release, ok := s.acquireWorkspace(w, r)
 	if !ok {
 		return
@@ -283,9 +320,9 @@ func (s *State) workspaceSearch(w http.ResponseWriter, r *http.Request) {
 	var matches []reviewMatch
 	var partial bool
 	if mode == "name" {
-		matches, partial, err = workspaceNameMatches(r.Context(), root, q)
+		matches, partial, err = workspaceNameMatches(r.Context(), root, q, limit)
 	} else {
-		matches, partial, err = workspaceTextSearch(r.Context(), ws.Directory, root, q)
+		matches, partial, err = workspaceTextSearch(r.Context(), ws.Directory, root, q, limit)
 	}
 	if err != nil {
 		writeWorkspaceFileError(w, err)

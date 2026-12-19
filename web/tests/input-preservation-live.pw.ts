@@ -173,6 +173,46 @@ test("입력은 IME 조합, 붙여넣기, 실패한 시작과 새로고침에도
     await page.keyboard.press("Escape");
   });
 
+  await test.step("팔레트에서 늦은 결과를 버리고 한 세션의 작업과 본문을 중복 표시하지 않는다", async () => {
+    const target = await createSession("작업이 있는 대화");
+    const prior = await createSession("이전 검색의 대화");
+    const input = page.locator("[cmdk-input]");
+    let arrived = () => {};
+    let release = () => {};
+    const requested = new Promise<void>((resolve) => (arrived = resolve));
+    const deliver = new Promise<void>((resolve) => (release = resolve));
+    const pattern = "**/api/search?*";
+    await page.route(pattern, async (route) => {
+      const stale = new URL(route.request().url()).searchParams.get("q") === "이전조건";
+      if (stale) {
+        arrived();
+        await deliver;
+      }
+      const session = stale ? prior.key : target.key;
+      const item = { kind: "task", id: "run", title: stale ? "지연된 작업" : "검사 내역", session, project: project.id };
+      await route.fulfill({
+        json: { items: [item, { ...item, id: "step" }], messages: [{ session, project: project.id, snippet: "같은 대화 본문" }] },
+      }).catch((err) => { if (!stale) throw err; });
+    });
+    try {
+      await page.keyboard.press("Control+k");
+      await input.fill("이전조건");
+      await requested;
+      await input.fill("완료 작업");
+      const task = page.locator("[cmdk-item]").filter({ hasText: "검사 내역" });
+      await expect(task).toHaveCount(1);
+      release();
+      await page.waitForTimeout(250);
+      await expect(page.getByText("지연된 작업")).toHaveCount(0);
+      await expect(page.getByText("같은 대화 본문")).toHaveCount(0);
+      await task.click();
+      await expect(page.locator('[data-session-key="' + target.key + '"]')).toBeVisible();
+    } finally {
+      release();
+      await page.unroute(pattern);
+    }
+  });
+
   await test.step("텍스트와 파일을 함께 붙여 넣으면 텍스트 입력을 막지 않고 파일을 첨부한다", async () => {
     const created = await createSession("붙여넣기 검증");
     const pane = await openSession(page, created.key);

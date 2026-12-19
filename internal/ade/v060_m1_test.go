@@ -137,7 +137,7 @@ func TestM1WorkspaceSearchBoundedAndCleanEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	matches, _, err := workspaceTextSearch(context.Background(), dir, root, "v060 search marker")
+	matches, _, err := workspaceTextSearch(context.Background(), dir, root, "v060 search marker", workspaceSearchMaxMatches)
 	if err != nil || len(matches) != 1 || matches[0].Path != "sample.txt" {
 		t.Fatalf("unexpected search result: %+v err=%v", matches, err)
 	}
