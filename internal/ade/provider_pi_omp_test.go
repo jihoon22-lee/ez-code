@@ -607,6 +607,7 @@ func TestRealOMPACPAndPiRPCWithLocalMockLLM(t *testing.T) {
 			}
 			defer func() { stop(); <-next.exited }()
 			checkLiveAgentHistory(t, s, next, work, sid, stream)
+			checkResumedAgentTurn(t, restartCtx, next, work, sid, stream)
 		})
 	}
 
@@ -717,6 +718,7 @@ func TestRealOMPACPAndPiRPCWithLocalMockLLM(t *testing.T) {
 			}
 			defer func() { stop(); <-next.exited }()
 			checkLiveAgentHistory(t, s, next, work, sid, stream)
+			checkResumedAgentTurn(t, restartCtx, next, work, sid, stream)
 		})
 	}
 }

@@ -410,3 +410,62 @@ func TestAgentRetryNeverStealsAnEstablishedID(t *testing.T) {
 		}
 	}
 }
+
+func checkResumedAgentTurn(t *testing.T, ctx context.Context, p *Provider, dir, sid, previous string) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	events := make(chan obj, 32)
+	ready := make(chan struct{})
+	go func() {
+		_ = p.subscribe(ctx, func() { close(ready) }, func(e obj) {
+			select {
+			case events <- e:
+			case <-ctx.Done():
+			}
+		}, nil)
+	}()
+	select {
+	case <-ready:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	scoped := p.inWorkspace("p1", Workspace{ID: "w1", Directory: dir})
+	agent := "build"
+	if p.Protocol == protocolOMPACP {
+		agent = "default"
+	}
+	if _, err := scoped.sendPrompt(ctx, sid, "Say hi again", agent, "mock/mock-llm", "msg_resume"); err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	var text strings.Builder
+	for {
+		select {
+		case e := <-events:
+			switch str(e["type"]) {
+			case "session.text.delta":
+				data := object(e["data"])
+				got := str(data["assistantMessageID"])
+				if got == "" || got == previous || id != "" && id != got {
+					t.Fatalf("history replayed as new turn: %q %q", id, got)
+				}
+				id = got
+				text.WriteString(str(data["delta"]))
+			case "session.execution.failed":
+				t.Fatal("resume failed")
+			case "session.execution.succeeded":
+				if text.String() != "Hello from mock LLM!" {
+					t.Fatalf("unexpected text after reload: %q", text.String())
+				}
+				hist, _, err := scoped.historyPage(ctx, sid, historyCursor{}, 4, true)
+				if err != nil || len(hist) != 4 || hist[3].ID != id || hist[2].ID != "msg_resume" || hist[1].ID != previous || hist[0].ID != "msg_fixture" {
+					t.Fatalf("resumed history changed: %+v %v", hist, err)
+				}
+				return
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+}

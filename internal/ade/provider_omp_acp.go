@@ -682,8 +682,24 @@ func (a *ompACPAdapter) handleSessionUpdate(params obj) {
 
 	a.mu.Lock()
 	sess := a.sessions[sid]
-	if sess != nil {
-		sid = sess.ID
+	if sess == nil {
+		a.mu.Unlock()
+		return
+	}
+	sid = sess.ID
+	// session/load replays old chunks and tools before the first prompt.
+	// Preserve tool locations for history, but never stream them as a new turn.
+	if !sess.Active {
+		switch kind {
+		case "agent_thought_chunk", "agent_message_chunk", "tool_call", "tool_call_update":
+			a.mu.Unlock()
+			if kind == "tool_call" || kind == "tool_call_update" {
+				a.recordACPToolMeta(sid, str(update["toolCallId"]), update)
+			}
+			return
+		}
+	}
+	if sess.Active {
 		sess.UpdatedMs = time.Now().UnixMilli()
 		if msgID != "" && msgID != sess.ActiveMsgID {
 			sess.ActiveMsgID = msgID
@@ -695,7 +711,7 @@ func (a *ompACPAdapter) handleSessionUpdate(params obj) {
 	}
 	emitStep := false
 	var turn string
-	if sess != nil && msgID != "" && !sess.ActiveStepSet && (kind == "agent_thought_chunk" || kind == "agent_message_chunk" || kind == "tool_call") {
+	if msgID != "" && !sess.ActiveStepSet && (kind == "agent_thought_chunk" || kind == "agent_message_chunk" || kind == "tool_call") {
 		sess.ActiveStepSet = true
 		emitStep = true
 		turn = sess.TurnID
