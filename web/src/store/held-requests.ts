@@ -1,4 +1,5 @@
-import { sessionStorageView } from "./session-storage";
+import { providerOfSessionKey } from "./removed-sessions";
+import { onStoreSwitch, sessionStorageView } from "./session-storage";
 import {
   heldRequestFor,
   parseHeldRequests,
@@ -114,7 +115,11 @@ export function createHeldRequests(deps: HeldRequestDeps) {
     return stored()[sessionKey]?.text ?? null;
   }
 
-  return { follow, draftChanged, rehydrate, heldText };
+  function pause(providers: ReadonlySet<string>) {
+    for (const key of followed.keys()) if (providers.has(providerOfSessionKey(key))) unfollow(key);
+  }
+
+  return { follow, draftChanged, rehydrate, heldText, pause };
 }
 
 const held = createHeldRequests({
@@ -127,6 +132,7 @@ const held = createHeldRequests({
   remember: (sessionKey, restored) => writeMemory(sessionKey, { restored }),
 });
 
+onStoreSwitch(held.pause, "before");
 export const followHeldRequest = held.follow;
 export const heldDraftChanged = held.draftChanged;
 export const rehydrateHeldRequest = held.rehydrate;

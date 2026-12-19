@@ -5,6 +5,7 @@ import { api, ApiError } from "../lib/api";
 import { getSessionForest } from "../lib/session-forest";
 import type { Session } from "../lib/types";
 import { useAppStore } from "./app-store";
+import { sessionScope } from "./session-storage";
 import { toast } from "./toast-store";
 import { useUI } from "./ui-store";
 
@@ -26,8 +27,18 @@ function owner(s: Session) {
   return { project: s.project, workspace: s.workspace, epoch, generation };
 }
 
-function manage<T>(s: Session, body: Record<string, unknown>) {
-  return api<T>(`/api/sessions/${encodeURIComponent(s.key)}/manage`, { method: "POST", body: { ...owner(s), ...body } });
+async function manage<T>(s: Session, body: Record<string, unknown>) {
+  // A confirmation dialog can outlive the row that opened it.
+  const scope = s.storageScope ?? "";
+  const check = () => {
+    if (sessionScope(s.key) !== scope) throw new ApiError(409, "세션 저장소가 변경되었습니다.", undefined, "session-store-changed");
+  };
+  check();
+  const answer = await api<T>(`/api/sessions/${encodeURIComponent(s.key)}/manage`, {
+    method: "POST", sessionStore: scope, body: { ...owner(s), ...body },
+  });
+  check();
+  return answer;
 }
 
 function fail(title: string, err: unknown) {

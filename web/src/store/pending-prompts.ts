@@ -12,6 +12,7 @@ import {
 import type { ConversationPart, Message, Session } from "../lib/types";
 import { newRequestID, resendRequestID } from "../request-id";
 import { approvedGrants } from "./boundary-transfers";
+import { sessionScope } from "./session-storage";
 import { keepsSessionState } from "./session-lifecycle";
 
 // Prompts sent from this browser that are not in canonical history yet, per
@@ -548,40 +549,63 @@ export function createPendingStore(deps: PendingDeps) {
   };
 }
 
-const store = createPendingStore({
-  request: (url, options) => api(url, options),
-  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-  newId: newRequestID,
-  resendId: resendRequestID,
-  nextSeq: nextTailSeq,
-  grants: (sessionKey, references) => approvedGrants(sessionKey, references),
+// A POST, its receipt checks and any retry must all see the same store.
+// Keep one set of closures per Native store so even a late response settles
+// the original bubble. Public session and request IDs stay unchanged.
+type PendingStore = ReturnType<typeof createPendingStore>;
+const stores = new Map<string, PendingStore>();
+
+function storeFor(sessionKey: string) {
+  const scope = sessionScope(sessionKey);
+  let store = stores.get(scope);
+  if (!store) {
+    store = createPendingStore({
+      request: (url, options) => api(url, { ...options, sessionStore: scope }),
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      newId: newRequestID,
+      resendId: resendRequestID,
+      nextSeq: nextTailSeq,
+      grants: (key, references) => sessionScope(key) === scope ? approvedGrants(key, references) : [],
+    });
+    stores.set(scope, store);
+  }
+  return store;
+}
+
+export const beginPrompt: PendingStore["beginPrompt"] = (s, init) => storeFor(s).beginPrompt(s, init);
+export const restoreFailed: PendingStore["restoreFailed"] = (s, id, text) => storeFor(s).restoreFailed(s, id, text);
+export const submitPrompt: PendingStore["submitPrompt"] = (key, target, options) =>
+  storeFor(target.session.key).submitPrompt(key, target, options);
+export const retryPrompt: PendingStore["retryPrompt"] = (key, target, running) =>
+  storeFor(target.session.key).retryPrompt(key, target, running);
+export const checkFailed: PendingStore["checkFailed"] = (s, key) => storeFor(s).checkFailed(s, key);
+export const nextRequestId: PendingStore["nextRequestId"] = (s, key) => storeFor(s).nextRequestId(s, key);
+export const recheckReceipts: PendingStore["recheckReceipts"] = (s) => storeFor(s).recheckReceipts(s);
+export const discardPending: PendingStore["discardPending"] = (s, key) => storeFor(s).discardPending(s, key);
+export const wasResolved: PendingStore["wasResolved"] = (s, key) => storeFor(s).wasResolved(s, key);
+export const reconcileSessionPending: PendingStore["reconcileSessionPending"] = (s, rows, after) =>
+  storeFor(s).reconcileSessionPending(s, rows, after);
+
+keepsSessionState({
+  name: "pending prompts", partitioned: true,
+  drop: (key) => stores.get(sessionScope(key))?.dropSession(key),
+  sessions: () => [...stores].flatMap(([scope, store]) => store.heldSessions().filter((s) => sessionScope(s) === scope)),
 });
 
-export const {
-  beginPrompt,
-  restoreFailed,
-  submitPrompt,
-  retryPrompt,
-  checkFailed,
-  nextRequestId,
-  recheckReceipts,
-  discardPending,
-  wasResolved,
-  reconcileSessionPending,
-} = store;
-
-keepsSessionState({ name: "pending prompts", drop: store.dropSession, sessions: store.heldSessions });
-
 export function getPendingPrompts(sessionKey: string): SessionPending {
-  return store.read(sessionKey);
+  return storeFor(sessionKey).read(sessionKey);
 }
 
 export function onPendingChange(sessionKey: string, fn: () => void) {
-  return store.subscribe(sessionKey, fn);
+  const scope = sessionScope(sessionKey);
+  return storeFor(sessionKey).subscribe(sessionKey, () => {
+    if (sessionScope(sessionKey) === scope) fn();
+  });
 }
 
 export function usePendingPrompts(sessionKey: string): SessionPending {
-  const sub = useCallback((fn: () => void) => store.subscribe(sessionKey, fn), [sessionKey]);
+  const store = storeFor(sessionKey);
+  const sub = useCallback((fn: () => void) => store.subscribe(sessionKey, fn), [sessionKey, store]);
   return useSyncExternalStore(sub, () => store.read(sessionKey));
 }
 

@@ -539,6 +539,9 @@ export interface McpChangedEvent {
 
 export interface StateSnapshot {
   generation: string;
+  /** Current Daemons also identify the snapshot's position on the SSE stream. */
+  epoch?: string;
+  revision?: number;
   cloneRoot?: string;
   projects: Project[];
   providers: Provider[];

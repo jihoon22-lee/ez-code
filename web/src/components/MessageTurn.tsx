@@ -227,7 +227,7 @@ function LiveElapsedBadge({ active, liveTiming, created }: { active: boolean; li
     <span
       data-live-perf
       className="text-[12px] font-mono tabular-nums text-status-running shrink-0 whitespace-nowrap"
-      title="스트리밍 중 실시간 측정치 (완료 시 정확한 토큰 기준 수치로 갱신됩니다)"
+      title="스트리밍 중에는 글자 수로 속도를 추정합니다. 완료 후에는 확인 가능한 토큰과 시간을 사용합니다."
     >
       {parts.join(" · ")}
     </span>
@@ -243,21 +243,21 @@ function TurnPerformanceBadge({
   open: boolean;
   onToggle: () => void;
 }) {
-  const estimated = perf.source !== "live";
+  const estimated = perf.tokPerSecSource === "estimated";
   const summaryParts: string[] = [];
-  if (perf.ttftMs !== undefined) summaryParts.push(`TTFT ${formatLatencyMs(perf.ttftMs)}`);
+  if (perf.ttftMs !== undefined) summaryParts.push(`TTFT ${perf.ttftSource === "estimated" ? "~" : ""}${formatLatencyMs(perf.ttftMs)}`);
   if (perf.tokPerSec !== undefined) summaryParts.push(formatTokPerSec(perf.tokPerSec, estimated));
   if (perf.durationMs > 0) summaryParts.push(formatDurationShort(perf.durationMs));
   if (summaryParts.length === 0) return null;
 
   const tooltipLines = [
-    perf.ttftMs !== undefined ? `TTFT (첫 토큰): ${formatLatencyMs(perf.ttftMs)}` : "TTFT: 측정 불가 (과거/가져온 기록)",
-    ...(perf.ttfaMs !== undefined && perf.ttfaMs !== perf.ttftMs ? [`TTFA (첫 답변): ${formatLatencyMs(perf.ttfaMs)}`] : []),
+    perf.ttftMs !== undefined ? `TTFT (첫 토큰) · ${perf.ttftSource === "estimated" ? "~" : ""}${formatLatencyMs(perf.ttftMs)}` : "TTFT 측정 불가 (과거/가져온 기록)",
+    ...(perf.ttfaMs !== undefined && perf.ttfaMs !== perf.ttftMs ? [`TTFA (첫 답변) · ${perf.ttfaSource === "estimated" ? "~" : ""}${formatLatencyMs(perf.ttfaMs)}`] : []),
     ...(perf.tokPerSec !== undefined
-      ? [`생성 속도: ${formatTokPerSec(perf.tokPerSec, estimated)} (${estimated ? "모델 시간 기준 추정" : "TTFT·도구 시간 제외 실측"})`]
+      ? [`생성 속도 · ${formatTokPerSec(perf.tokPerSec, estimated)} (${estimated ? "모델 시간 기준 추정" : "TTFT·도구 시간 제외 실측"})`]
       : []),
-    ...(perf.durationMs > 0 ? [`총 소요: ${formatDurationShort(perf.durationMs)} (모델 ${formatDurationShort(perf.modelMs)} · 도구 ${formatDurationShort(perf.toolMs)})`] : []),
-    "클릭하여 성능 상세 보기",
+    ...(perf.durationMs > 0 ? [`총 소요 · ${formatDurationShort(perf.durationMs)} (모델 ${formatDurationShort(perf.modelMs)} · 도구 ${formatDurationShort(perf.toolMs)})`] : []),
+    "응답 성능 상세 보기",
   ];
 
   return (
@@ -265,22 +265,26 @@ function TurnPerformanceBadge({
       type="button"
       data-turn-perf
       data-perf-source={perf.source}
+      data-rate-source={perf.tokPerSecSource}
+      data-ttft-source={perf.ttftSource}
+      data-ttfa-source={perf.ttfaSource}
+      aria-label={`응답 성능 상세 · ${summaryParts.join(" · ")}`}
       aria-expanded={open}
       onClick={onToggle}
       title={tooltipLines.join("\n")}
       className={cn(
-        "pointer-coarse:max-sm:hidden inline-flex items-center gap-1 px-1 py-0.5 rounded text-[12px] font-mono tabular-nums whitespace-nowrap shrink-0 cursor-pointer transition-colors",
+        "inline-flex items-center justify-center gap-1 px-1 py-0.5 pointer-coarse:max-sm:size-[38px] rounded text-[12px] font-mono tabular-nums whitespace-nowrap shrink-0 cursor-pointer transition-colors",
         open ? "bg-accent/15 text-accent" : "text-faint hover:text-text hover:bg-panel2",
       )}
     >
-      <Gauge size={11} className="shrink-0" />
-      <span>{summaryParts.join(" · ")}</span>
+      <Gauge size={11} className="shrink-0 pointer-coarse:max-sm:size-4" />
+      <span className="pointer-coarse:max-sm:hidden">{summaryParts.join(" · ")}</span>
     </button>
   );
 }
 
 function TurnPerformanceDetail({ perf }: { perf: TurnPerformance }) {
-  const estimated = perf.source !== "live";
+  const estimated = perf.tokPerSecSource === "estimated";
   const total = Math.max(perf.durationMs, 1);
   const waitPct = perf.durationMs > 0 ? Math.min(100, (perf.waitMs / total) * 100) : 0;
   const toolPct = perf.durationMs > 0 ? Math.min(100 - waitPct, (perf.toolMs / total) * 100) : 0;
@@ -298,14 +302,14 @@ function TurnPerformanceDetail({ perf }: { perf: TurnPerformance }) {
           <span
             className={cn(
               "rounded px-1.5 py-0.25 text-[12px] font-normal",
-              estimated ? "bg-panel3 text-dim" : "bg-success/15 text-success",
+              perf.tokPerSecSource !== "live" ? "bg-panel3 text-dim" : "bg-success/15 text-success",
             )}
           >
-            {estimated ? "과거 기록 추정" : "실시간 실측"}
+            {!perf.tokPerSecSource ? "속도 측정 불가" : estimated ? "생성 속도 추정" : "생성 속도 실측"}
           </span>
         </div>
         <span className="font-mono tabular-nums text-faint">
-          스텝 {perf.stepCount}개{perf.genTokens > 0 ? ` · 생성 ${formatTokens(perf.genTokens)} tok` : ""}
+          {perf.stepCount}단계{perf.genTokens > 0 ? ` · 생성 ${formatTokens(perf.genTokens)} tok` : ""}
         </span>
       </div>
 
@@ -313,17 +317,17 @@ function TurnPerformanceDetail({ perf }: { perf: TurnPerformance }) {
         <div className="rounded-md bg-panel/80 border border-border/70 px-2 py-1.5">
           <div className="text-[12px] text-faint">TTFT (첫 토큰)</div>
           <div className="mt-0.5 font-mono font-medium tabular-nums text-text">
-            {perf.ttftMs !== undefined ? formatLatencyMs(perf.ttftMs) : "N/A"}
+            {perf.ttftSource === "estimated" && "~"}{perf.ttftMs !== undefined ? formatLatencyMs(perf.ttftMs) : "N/A"}
           </div>
         </div>
         <div className="rounded-md bg-panel/80 border border-border/70 px-2 py-1.5">
           <div className="text-[12px] text-faint">TTFA (첫 답변)</div>
           <div className="mt-0.5 font-mono font-medium tabular-nums text-text">
-            {perf.ttfaMs !== undefined ? formatLatencyMs(perf.ttfaMs) : "N/A"}
+            {perf.ttfaSource === "estimated" && "~"}{perf.ttfaMs !== undefined ? formatLatencyMs(perf.ttfaMs) : "N/A"}
           </div>
         </div>
         <div className="rounded-md bg-panel/80 border border-border/70 px-2 py-1.5">
-          <div className="text-[12px] text-faint">{estimated ? "평균 속도 (추정)" : "순수 생성 속도"}</div>
+          <div className="text-[12px] text-faint">{estimated ? "평균 속도 (추정)" : "생성 속도"}</div>
           <div className="mt-0.5 font-mono font-medium tabular-nums text-text">
             {formatTokPerSec(perf.tokPerSec, estimated)}
           </div>
@@ -347,7 +351,7 @@ function TurnPerformanceDetail({ perf }: { perf: TurnPerformance }) {
             {perf.waitMs > 0 && (
               <span className="inline-flex items-center gap-1">
                 <span className="h-1.5 w-1.5 rounded-full bg-warning" />
-                대기(TTFT) {formatLatencyMs(perf.waitMs)}
+                누적 대기 {formatLatencyMs(perf.waitMs)}
               </span>
             )}
             <span className="inline-flex items-center gap-1">

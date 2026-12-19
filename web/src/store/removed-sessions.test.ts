@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { selectSessionStores } from "./session-storage";
 import { forgetRemovedSessions, noteSessionRemoved, providerOfSessionKey, sessionSurvival } from "./removed-sessions";
 
 describe("sessionSurvival", () => {
@@ -6,6 +7,27 @@ describe("sessionSurvival", () => {
     expect(providerOfSessionKey("pv~ses_1")).toBe("pv");
     expect(providerOfSessionKey("pv~a~b")).toBe("pv");
     expect(providerOfSessionKey("no-provider")).toBe("");
+  });
+
+  it("keeps deletion evidence scoped when another store reports or restores the same key", () => {
+    const key = "provider~reused";
+    const first = [{ id: "provider" }];
+    const second = [{ id: "provider", storageScope: "a".repeat(64) }];
+    const stillLoading = () => sessionSurvival([], ["provider"])(key);
+    try {
+      selectSessionStores(second);
+      noteSessionRemoved(key);
+      expect(stillLoading()).toBe(false);
+      selectSessionStores(first);
+      expect(stillLoading()).toBe(true);
+      forgetRemovedSessions([key]);
+      selectSessionStores(second);
+      expect(stillLoading()).toBe(false);
+    } finally {
+      selectSessionStores(second);
+      forgetRemovedSessions([key]);
+      selectSessionStores(first);
+    }
   });
 
   it("keeps a key in the snapshot", () => {

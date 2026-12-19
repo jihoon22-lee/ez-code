@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "./api";
 import { isOpenCode263Provider } from "./provider-version";
 import type { Provider, Session } from "./types";
@@ -44,20 +44,22 @@ export function useSessionAudio(session: Session, provider: Provider | undefined
     };
   }, [scope, url, reload, storageScope]);
 
-  if (!scope) return undefined;
-  const data = loaded?.scope === scope && loaded.reload === reload ? loaded : undefined;
-  const models = data?.models ?? empty;
-  const choices = selection?.scope === scope ? selection.values : {};
-  function selected(kind: VoiceKind) {
-    const model = choices[kind] ?? (models[kind].length === 1 ? models[kind][0] : "");
-    return models[kind].includes(model) ? model : "";
-  }
-  return {
-    scope, models, loading: !data, error: data?.error,
-    selected: { speech: selected("speech"), transcription: selected("transcription") },
-    choose: (kind: VoiceKind, model: string) => setSelection({ scope, values: { ...choices, [kind]: model } }),
-    reload: () => setReload((n) => n + 1),
-  };
+  return useMemo(() => {
+    if (!scope) return undefined;
+    const data = loaded?.scope === scope && loaded.reload === reload ? loaded : undefined;
+    const models = data?.models ?? empty;
+    const choices = selection?.scope === scope ? selection.values : {};
+    function selected(kind: VoiceKind) {
+      const model = choices[kind] ?? (models[kind].length === 1 ? models[kind][0] : "");
+      return models[kind].includes(model) ? model : "";
+    }
+    return {
+      scope, models, loading: !data, error: data?.error,
+      selected: { speech: selected("speech"), transcription: selected("transcription") },
+      choose: (kind: VoiceKind, model: string) => setSelection({ scope, values: { ...choices, [kind]: model } }),
+      reload: () => setReload((n) => n + 1),
+    };
+  }, [scope, reload, loaded, selection]);
 }
 
 export type SessionAudio = NonNullable<ReturnType<typeof useSessionAudio>>;

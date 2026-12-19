@@ -89,10 +89,11 @@ test("사용량 보기: 타일·차트·표, 정렬, 기간 전환, 행 클릭 (
   const other = records[records.length - 1];
   await page.locator(`tr[data-session="${records[0].fixture}"]`).getByRole("button", { name: "Usage fixture run" }).click();
   await expect(page.locator(`[data-session-key="${records[0].fixture}"]`)).toBeVisible();
-  await expect(page.locator(`[data-session-key="${records[0].fixture}"] [data-turn-perf]`).first()).toBeVisible();
+  const badge = page.locator(`[data-session-key="${records[0].fixture}"] [data-turn-perf]`).first();
+  await badge.click();
+  await expect(page.locator(`[data-session-key="${records[0].fixture}"] [data-turn-perf-detail]`).first()).toBeVisible();
+  await expect(badge).toHaveAttribute("aria-expanded", "true");
   if (process.env.EZ_USAGE_SCREENSHOT_DIR) {
-    await page.locator(`[data-session-key="${records[0].fixture}"] [data-turn-perf]`).first().click();
-    await expect(page.locator(`[data-session-key="${records[0].fixture}"] [data-turn-perf-detail]`).first()).toBeVisible();
     await page.screenshot({ path: join(process.env.EZ_USAGE_SCREENSHOT_DIR, "chat-perf-desktop.png"), fullPage: false });
   }
   await openUsage(page);
@@ -138,6 +139,16 @@ test("사용량 보기: 모바일 390×844에서 카드로 표시된다", async 
   await expect(tip).toHaveCount(0);
 
   await cards.getByRole("button", { name: /^Usage fixture run 열기$/ }).first().click();
-  await expect(page.locator(records.map((r) => `[data-session-key="${r.fixture}"]`).join(", ")).first()).toBeVisible();
+  const pane = page.locator(records.map((r) => `[data-session-key="${r.fixture}"]`).join(", ")).first();
+  await expect(pane).toBeVisible();
+  const badge = pane.locator("[data-turn-perf]").first();
+  await badge.tap();
+  await expect(badge).toHaveAccessibleName(/응답 성능 상세/);
+  const detail = pane.locator("[data-turn-perf-detail]");
+  await expect(detail).toBeVisible();
+  await expect(detail).toContainText("TTFA");
+  expect(await detail.evaluate((el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth)).toBe(true);
+  await badge.tap();
+  await expect(detail).toHaveCount(0);
   await context.close();
 });

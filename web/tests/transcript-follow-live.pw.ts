@@ -127,6 +127,16 @@ test("변경 사항 막대와 여러 줄 입력이 공간을 차지해도 대화
     await page.keyboard.press("Enter");
     await expect.poll(() => gapOf(history), { message: `${tag}: no gap after collapsing`, timeout: 3000 }).toBeLessThanOrEqual(1);
     await expect(pane.getByRole("button", { name: "맨 아래로 이동" })).toBeHidden();
+    const focusedTop = await cardTop();
+    await page.keyboard.press("Enter");
+    const jump = pane.getByRole("button", { name: "맨 아래로 이동" });
+    await expect(jump).toBeVisible();
+    await expect.poll(() => gapOf(history)).toBeGreaterThan(1);
+    expect(Math.abs((await cardTop()) - focusedTop), `${tag}: keyboard expansion keeps the header in place`).toBeLessThanOrEqual(1);
+    await jump.click();
+    await expect.poll(() => gapOf(history)).toBeLessThanOrEqual(1);
+    await card.click();
+    await expect.poll(() => gapOf(history)).toBeLessThanOrEqual(1);
     await box.fill(Array.from({ length: 6 }, (_, i) => `접은 뒤 초안 ${i + 1}`).join("\n"));
     await expect.poll(() => gapOf(history), { message: `${tag}: pinned again after collapsing`, timeout: 3000 }).toBeLessThanOrEqual(1);
     await box.fill("");

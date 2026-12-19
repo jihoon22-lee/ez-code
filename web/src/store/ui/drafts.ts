@@ -1,4 +1,5 @@
-import { onStoreSwitch, sessionStorageView, mergeValues, visibleValues } from "../session-storage";
+import { mergeDraft } from "../../lib/draft-merge";
+import { onStoreSwitch, sessionStorageView, mergeValues, visibleValues, storedSession, updateInactive, sessionScope } from "../session-storage";
 import { noteSharedEdit } from "../../lib/shared-edits";
 import { adoptDraftValues, applyDraftChanges, DRAFT_LIMIT, parseDrafts, sameDrafts } from "../draft-sync";
 import { heldDraftChanged } from "../held-requests";
@@ -124,6 +125,25 @@ function noteDraftChange(sessionKey: string, text: string | null) {
 // If a save was refused, park the edit in this tab as well. A switch
 // must never offer the previous store's draft to the new session.
 let pendingByStore: Record<string, string | null> = {};
+
+/** A refused request or a successful queue edit can land after the user
+ * changed stores. Recover in its original namespace without editing the
+ * current draft or starting shared sync on the wrong session. */
+export function restoreInactiveDraft(key: string, scope: string, text: string): boolean {
+  if (sessionScope(key) === scope) return false;
+  const owner = storedSession(key, scope);
+  let next = mergeDraft(pendingByStore[owner] ?? "", text);
+  if (next && !updateInactive<string>(DRAFTS_STORAGE_KEY, owner, (stored) => {
+    next = mergeDraft(stored ?? "", next);
+    return next;
+  })) {
+    pendingByStore[owner] = next;
+  } else {
+    delete pendingByStore[owner];
+  }
+  return true;
+}
+
 onStoreSwitch(() => {
   flushDrafts();
   pendingByStore = mergeValues(pendingByStore, Object.fromEntries(draftChanges));

@@ -229,11 +229,23 @@ type staticAssets struct {
 	files        http.Handler
 	mu           sync.Mutex
 	gzip         map[string]*gzipAsset
+	writers      chan *gzip.Writer
 	compressions atomic.Int64
 }
 
 func newStaticAssets(dist string) *staticAssets {
-	return &staticAssets{dist: http.Dir(dist), files: http.FileServer(http.Dir(dist)), gzip: map[string]*gzipAsset{}}
+	// A cold browser requests many distinct chunks at once. Share a
+	// bounded number of compressors across files, independent of the
+	// per-asset once and without blocking cache hits or the API proxy.
+	h := &staticAssets{dist: http.Dir(dist), files: http.FileServer(http.Dir(dist)), gzip: map[string]*gzipAsset{}, writers: make(chan *gzip.Writer, 2)}
+	for range cap(h.writers) {
+		writer, err := gzip.NewWriterLevel(io.Discard, gzip.BestCompression)
+		if err != nil {
+			panic(err)
+		} // constant compression level
+		h.writers <- writer
+	}
+	return h
 }
 
 // noStoreErrors keeps Cache-Control on the file server's error responses,
@@ -292,19 +304,17 @@ func (h *staticAssets) compressed(name string, info os.FileInfo, file io.Reader)
 	h.mu.Unlock()
 	entry.once.Do(func() {
 		h.compressions.Add(1)
-		raw, err := io.ReadAll(io.LimitReader(file, maxGzipAsset+1))
-		if err != nil || int64(len(raw)) != info.Size() {
-			return
-		}
+		writer := <-h.writers
+		defer func() {
+			writer.Reset(io.Discard)
+			h.writers <- writer
+		}()
 		var packed bytes.Buffer
-		writer, err := gzip.NewWriterLevel(&packed, gzip.BestCompression)
-		if err != nil {
-			return
-		}
-		if _, err = writer.Write(raw); err != nil || writer.Close() != nil {
-			return
-		}
-		if packed.Len() < len(raw) {
+		writer.Reset(&packed)
+		// Do not retain the uncompressed bundle in memory. A short read
+		// or a file that grew after Stat must not populate the cache.
+		n, err := io.Copy(writer, io.LimitReader(file, info.Size()+1))
+		if closeErr := writer.Close(); err == nil && closeErr == nil && n == info.Size() && int64(packed.Len()) < n {
 			entry.data = packed.Bytes()
 		}
 	})

@@ -46,6 +46,20 @@ function keys(list: Message[]) {
   return groupMessagesIntoTurns(list).map((t) => `${t.kind}:${t.key}`);
 }
 
+it("keeps the newest copy while deduplicating the small incoming history page", () => {
+  const newest: Message = { id: "head", role: "assistant", text: "new data" };
+  const first: Message = { id: "q", role: "user", text: "temporary" };
+  const history = [newest];
+  const page = mergeOlderPage(history, { messages: [
+    first, { ...first, id: "next" }, { ...newest, text: "stale" }, { ...first, text: "final" },
+  ], next: "older" });
+  expect(page.messages.map((m) => m.text)).toEqual(["final", "temporary", "new data"]);
+  expect(page.messages[2]).toBe(newest);
+  expect(page.olderCursor).toBe("older");
+  expect(mergeOlderPage(history, { messages: [newest] }).messages).toBe(history);
+  expect(mergeOlderPage(history, {}).messages).toBe(history);
+});
+
 describe("optimistic prompt bubble", () => {
   it("renders a sending prompt immediately after canonical history", () => {
     const list = buildDisplayMessages(firstTurn, EMPTY_OVERLAY, [pending()], NO_ALIASES);

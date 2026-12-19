@@ -41,7 +41,7 @@ import type { Provider, QueueItem, Session } from "../lib/types";
 import { cn, isRunningStatus } from "../lib/utils";
 import { newRequestID as requestId } from "../request-id";
 import { streamBus, useAppStore } from "../store/app-store";
-import { unsettledAdds, useUnsettledAdds } from "../store/unsettled-queue";
+import { retainInactiveAdd, unsettledAdds, useUnsettledAdds } from "../store/unsettled-queue";
 import {
   beginPrompt,
   checkFailed,
@@ -67,6 +67,8 @@ import { sharedSync } from "../store/shared-state";
 import { putBackUnfollowedQueueText, queuesAfterRefusal, sendTakenDraft, toastSendFailure } from "../store/composer-send";
 import { rehydrateHeldRequest } from "../store/held-requests";
 import { toast } from "../store/toast-store";
+import { sessionScope } from "../store/session-storage";
+import { restoreInactiveDraft } from "../store/ui/drafts";
 import { useUI } from "../store/ui-store";
 import { workspaceGit } from "../store/workspace-git";
 import { ActionMenu } from "../ui/action-menu";
@@ -74,8 +76,6 @@ import { Button } from "../ui/primitives";
 import { ProjectTrustNotice } from "./ProjectTrust";
 import { BoundaryTransfers, ReferencePicker } from "./ProjectBoundary";
 
-
-const queueDeps: QueueDeps = { request: (url, options) => api(url, options), newId: requestId };
 
 const sameReference = (a: ComposerReference, b: ComposerReference) =>
   a.kind === b.kind && a.value === b.value && (a.workspace ?? "") === (b.workspace ?? "");
@@ -87,15 +87,15 @@ interface WorkspaceCatalog {
   files: string[];
 }
 
-function useRemembered<F extends "attachments" | "references">(key: string, field: F) {
+function useRemembered<F extends "attachments" | "references">(key: string, field: F, scope: string) {
   const subscribe = useCallback((fn: () => void) => subscribeMemory(key, fn), [key]);
-  const value = useSyncExternalStore(subscribe, () => readMemory(key)[field]);
+  const value = useSyncExternalStore(subscribe, () => readMemory(key, scope)[field]);
   const set = useCallback(
     (u: ComposerMemory[F] | ((prev: ComposerMemory[F]) => ComposerMemory[F])) => {
-      const prev = readMemory(key)[field];
-      writeMemory(key, { [field]: typeof u === "function" ? u(prev) : u } as Partial<ComposerMemory>);
+      const prev = readMemory(key, scope)[field];
+      writeMemory(key, { [field]: typeof u === "function" ? u(prev) : u } as Partial<ComposerMemory>, scope);
     },
-    [key, field],
+    [key, field, scope],
   );
   return [value, set] as const;
 }
@@ -117,6 +117,11 @@ export function Composer({
   onSending?: () => void;
   onSent?: () => void;
 }) {
+  const scope = session.storageScope ?? "";
+  const queueDeps = useMemo<QueueDeps>(() => ({
+    request: (url, options) => api(url, { ...options, sessionStore: scope }),
+    newId: requestId,
+  }), [scope]);
   const generation = useAppStore((s) => s.generation);
   // A session can be older than the question (its Provider did not read
   // project config then, or an older release registered the Project): its
@@ -140,8 +145,8 @@ export function Composer({
   const pendingQuote = useUI((s) => s.pendingQuote);
   const clearQuote = useUI((s) => s.clearQuote);
 
-  const [attachments, setAttachments] = useRemembered(session.key, "attachments");
-  const [references, setReferences] = useRemembered(session.key, "references");
+  const [attachments, setAttachments] = useRemembered(session.key, "attachments", scope);
+  const [references, setReferences] = useRemembered(session.key, "references", scope);
   const [catalog, setCatalog] = useState<WorkspaceCatalog>({ commands: [], skills: [], agents: [], files: [] });
   const [searchedFiles, setSearchedFiles] = useState<string[]>([]);
   const [queue, setQueue] = useState<QueueItem[]>([]);
@@ -158,7 +163,7 @@ export function Composer({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const running = isRunningStatus(session.status);
-  const offline = !provider || provider.lifecycle !== "running" || !provider.health?.api;
+  const offline = !provider || (provider.storageScope ?? "") !== scope || provider.lifecycle !== "running" || !provider.health?.api;
   const hasMultimodal = features.includes("provider-multimodal-v101");
   const isOmp = provider?.protocol === "omp-acp";
   const fileOptions = attachmentOptions(provider, session.model, features);
@@ -227,6 +232,8 @@ export function Composer({
       setSearchedFiles([]);
       return;
     }
+    // Do not let Enter commit the previous query's path during debounce.
+    setSearchedFiles([]);
     const term = acQuery.term.trim();
     const ac = new AbortController();
     const timer = window.setTimeout(() => {
@@ -256,13 +263,13 @@ export function Composer({
   const refreshQueue = useCallback(async (): Promise<QueueItem[] | null> => {
     const seq = ++queueSeqRef.current;
     try {
-      const rows = parseQueueResponse(await api<unknown>(`/api/sessions/${encodeURIComponent(session.key)}/queue`));
+      const rows = parseQueueResponse(await queueDeps.request(`/api/sessions/${encodeURIComponent(session.key)}/queue`));
       if (seq === queueSeqRef.current) setQueue(rows);
       return rows;
     } catch {
       return null;
     }
-  }, [session.key]);
+  }, [session.key, queueDeps]);
 
   useEffect(() => {
     void refreshQueue();
@@ -287,7 +294,10 @@ export function Composer({
   // provably unstored one goes back into the composer (once).
   const settleUnsettled = useCallback(async () => {
     const key = session.key;
-    await unsettledAdds.settle(key, (id) => resolveQueueAdd(queueDeps, key, id), (add, outcome) => {
+    await unsettledAdds.settle(key, async (id) => {
+      const outcome = await resolveQueueAdd(queueDeps, key, id);
+      return sessionScope(key) === scope ? outcome : "unknown";
+    }, (add, outcome) => {
       if (outcome === "absent") {
         useUI.getState().setDraft(key, mergeDraft(useUI.getState().drafts[key] ?? "", add.text));
         toast("대기열에 추가되지 않았습니다", "info", "보낸 내용을 입력창으로 되돌렸습니다.");
@@ -296,7 +306,7 @@ export function Composer({
       }
     });
     await refreshQueue();
-  }, [session.key, refreshQueue]);
+  }, [session.key, refreshQueue, queueDeps, scope]);
   useEffect(() => {
     if (unsettledAdds.list(session.key).length > 0) void settleUnsettled();
     return streamBus.onResync(() => {
@@ -311,13 +321,13 @@ export function Composer({
     const key = session.key;
     return {
       get current(): RestoredPrompt | null {
-        return readMemory(key).restored;
+        return readMemory(key, scope).restored;
       },
       set current(restored: RestoredPrompt | null) {
-        writeMemory(key, { restored });
+        writeMemory(key, { restored }, scope);
       },
     };
-  }, [session.key]);
+  }, [session.key, scope]);
   // After a reload, or in another tab, the draft may be a first prompt whose
   // send was left open: its failed bubble and the link come back with it.
   useEffect(() => {
@@ -375,7 +385,7 @@ export function Composer({
   }
 
   async function applyAutocomplete(item: (typeof acItems)[number]) {
-    if (!acQuery) return;
+    if (!acQuery || !item) return;
     const before = draft.slice(0, acQuery.start);
     const after = draft.slice(acQuery.start + acQuery.term.length + 1);
     if (item.kind === "command") {
@@ -386,6 +396,7 @@ export function Composer({
         try {
           // Read now, through the shared status: what is typed must name the files as they are.
           await workspaceGit.reload(session.workspace);
+          if (sessionScope(session.key) !== scope || useUI.getState().drafts[session.key] !== draft) return;
           const read = workspaceGit.get(session.workspace);
           if (read.error !== undefined || !read.data) throw read.error ?? new Error("no Git status");
           const st = read.data;
@@ -395,6 +406,7 @@ export function Composer({
             : "[Git 변경 없음] ";
           setDraft(session.key, `${before}${summary}${after.trimStart()}`);
         } catch {
+          if (sessionScope(session.key) !== scope || useUI.getState().drafts[session.key] !== draft) return;
           setDraft(session.key, `${before}@git-diff ${after.trimStart()}`);
         }
         textareaRef.current?.focus();
@@ -513,6 +525,7 @@ export function Composer({
   }
 
   async function send() {
+    if (sessionScope(session.key) !== scope) return;
     const text = draft.trim();
     const pendingAttachments = attachments;
     const pendingRefs = references;
@@ -530,6 +543,7 @@ export function Composer({
       // this page did not show yet. Had it shown it, the text would have
       // gone to the queue: it goes there now, through the same steps as a
       // failed prompt sent again while a run is under way.
+      if (sessionScope(session.key) !== scope) return;
       const held = readMemory(session.key);
       const same = <T,>(a: readonly T[], b: readonly T[]) => a === b || (a.length === 0 && b.length === 0);
       // The composer holds what was refused, put back, and nothing the user
@@ -571,7 +585,9 @@ export function Composer({
         try {
           await retryPrompt(restored.key, { session, epoch: provider.epoch, generation }, isRunning);
         } catch (err) {
-          if (!useUI.getState().drafts[session.key]) setDraft(session.key, restored.draft);
+          if (!restoreInactiveDraft(session.key, scope, restored.draft) && !useUI.getState().drafts[session.key]) {
+            setDraft(session.key, restored.draft);
+          }
           setAttachments((prev) => (prev.length === 0 ? restored.attachments : prev));
           setReferences((prev) => (prev.length === 0 ? restored.references : prev));
           restoredRef.current = restored;
@@ -586,6 +602,7 @@ export function Composer({
         // Daemon would run it twice: check the stored receipt first.
         if (resend) {
           const check = await checkFailed(session.key, restored.key);
+          if (sessionScope(session.key) !== scope) return;
           if (check !== "absent") {
             if (check === "stored") {
               restoredRef.current = null;
@@ -632,9 +649,17 @@ export function Composer({
         );
         await refreshQueue();
         if (result.outcome === "rejected" || result.outcome === "absent") {
-          if (!useUI.getState().drafts[session.key]) setDraft(session.key, sentDraft);
+          if (!restoreInactiveDraft(session.key, scope, sentDraft) && !useUI.getState().drafts[session.key]) {
+            setDraft(session.key, sentDraft);
+          }
           setReferences(pendingRefs);
           throw result.error;
+        }
+        if (sessionScope(session.key) !== scope) {
+          if (result.outcome === "unknown") {
+            retainInactiveAdd(session.key, scope, { id: result.id, text: queuedText, at: Date.now() });
+          }
+          return;
         }
         // Queued instead of re-sent: the failed bubble would be a duplicate.
         if (resend) {
@@ -716,7 +741,7 @@ export function Composer({
           },
         );
       } finally {
-        if (ridesClear) sharedSync.promptSettled(session.key, draftRevision);
+        if (ridesClear && sessionScope(session.key) === scope) sharedSync.promptSettled(session.key, draftRevision);
       }
       onSent?.();
     }
@@ -754,7 +779,7 @@ export function Composer({
   async function editQueueItem(item: QueueItem) {
     const outcome = await settleEditRemove(queueDeps, session.key, item.id, await mutateQueueItem(item, "remove"));
     if (outcome === "delivered") toast("이미 전달된 메시지입니다", "info");
-    if (outcome !== "restore") return;
+    if (outcome !== "restore" || restoreInactiveDraft(session.key, scope, item.text)) return;
     setDraft(session.key, mergeDraft(useUI.getState().drafts[session.key] ?? "", item.text));
     textareaRef.current?.focus();
   }
@@ -970,6 +995,7 @@ export function Composer({
                 <span className="max-w-[140px] truncate">{att.name}</span>
                 <button
                   type="button"
+                  aria-label={`${att.name} 첨부 삭제`}
                   onClick={() => setAttachments((p) => p.filter((x) => x.id !== att.id))}
                   className="text-faint hover:text-danger cursor-pointer"
                 >

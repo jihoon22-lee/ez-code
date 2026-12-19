@@ -347,6 +347,46 @@ describe("createTranscriptFollow", () => {
     return { el, follow, tick, shown };
   }
 
+  it("recognises the old bottom when a card collapses and the composer grows before the scroll event", () => {
+    const { el, follow, tick } = rig();
+    const wrapper = content();
+    const card = row(264);
+    el.scrollHeight = 1716;
+    el.clientHeight = 525;
+    follow.toBottom(el);
+    tick(16);
+    expect(el.scrollTop).toBe(1191);
+    const stop = followBottomOnResize(el as unknown as Element & typeof el, wrapper as unknown as Element, {
+      row: "[data-row]", pinned: () => follow.pinned, moved: follow.moved,
+      released: follow.released, rejoined: follow.rejoined,
+    }, StubObserver);
+    wrapper.dispatch("click", card);
+    card.height -= 124;
+    el.scrollHeight -= 124;
+    el.scrollTop = 1191; // the browser clamps it to the collapsed content
+    expect(el.scrollTop).toBe(1067);
+    el.clientHeight -= 109;
+    follow.scrolled(el);
+    StubObserver.last!.fire();
+    expect(follow.pinned).toBe(true);
+    expect(el.scrollTop).toBe(el.scrollHeight - el.clientHeight);
+    stop();
+  });
+
+  it("still honours a touch drag to the previous bottom during a resize", () => {
+    const { el, follow, tick } = rig();
+    el.clientHeight = 300;
+    follow.follow(el);
+    tick(16);
+    follow.input({ type: "touchmove" }, el);
+    el.scrollHeight -= 150;
+    el.scrollTop = 550;
+    el.clientHeight = 180;
+    follow.scrolled(el);
+    expect(follow.pinned).toBe(false);
+    expect(el.scrollTop).toBe(550);
+  });
+
   it("does not undo a wheel move up that a stream update meets before its scroll event", () => {
     const { el, follow, tick, shown } = rig();
     follow.follow(el);

@@ -103,6 +103,38 @@ describe("createTurnGrouper", () => {
     again.forEach((turn, i) => expect(turn).toBe(second[i]));
   });
 
+  it("rebuilds just a split assistant answer and keeps the untouched suffix on prepend", () => {
+    const current = [
+      assistant("a2", "둘째", { usage: { total: 6 }, timing: { durationMs: 200, source: "estimated" } }),
+      assistant("a3", "셋째", { usage: { total: 2 } }),
+      user("u"), assistant("answer", "응답"),
+    ];
+    const group = createTurnGrouper();
+    const prior = group(current);
+    const before = structuredClone(prior);
+    const list = [user("old"), assistant("a1", "첫째", { usage: { total: 5 } }), ...current];
+    const turns = group(list);
+    expect(turns).toEqual(groupMessagesIntoTurns(list));
+    expect(turns[1]).toMatchObject({ text: "첫째\n\n둘째\n\n셋째", totalTokens: 13 });
+    expect(turns[2]).toBe(prior[1]);
+    expect(turns[3]).toBe(prior[2]);
+    expect(prior).toEqual(before);
+    expect(group(list)).toBe(turns);
+    expect(group([...list])).toBe(turns);
+  });
+
+  it("respects explicit run boundaries and overlapping page updates", () => {
+    const group = createTurnGrouper();
+    const original = [assistant("a", "새 실행", { turnStart: true }), user("q"), assistant("b", "마지막")];
+    const prev = group(original);
+    const next = [assistant("older", "이전"), ...original];
+    const after = group(next);
+    expect(after[1]).toBe(prev[0]);
+    const revised = [user("earlier"), ...next.slice(0, -1), { ...next[3], text: "정정" }];
+    expect(group(revised)).toEqual(groupMessagesIntoTurns(revised));
+    expect(prev[2]).toMatchObject({ text: "마지막" });
+  });
+
   it("agrees with a fresh grouping through appended, changed, removed and re-keyed messages", () => {
     const group = createTurnGrouper();
     let seed = 7;

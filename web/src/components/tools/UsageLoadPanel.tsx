@@ -10,7 +10,7 @@ import { getFocusedSessionKey, useUI } from "../../store/ui-store";
 import { formatCompact, formatExact, isoDate } from "../../ui/charts/chart-math";
 import { Meter, Sparkline } from "../../ui/charts/Sparkline";
 import { Badge, Button } from "../../ui/primitives";
-import { useUsageData } from "../usage/use-usage-data";
+import { useUsageData, useUsageStores } from "../usage/use-usage-data";
 import { ContextUsageSection } from "./ContextUsageSection";
 
 function Section({ title, children, action }: { title: string; children: React.ReactNode; action?: React.ReactNode }) {
@@ -57,6 +57,11 @@ function Breakdown({ m }: { m: UsageMetrics }) {
  * sessions, and the Daemon/Provider load. The full view has the rest.
  */
 export function UsageLoadPanel({ projectId }: { projectId: string }) {
+  const stores = useUsageStores();
+  return <ProjectUsagePanel key={JSON.stringify([projectId, stores])} projectId={projectId} />;
+}
+
+function ProjectUsagePanel({ projectId }: { projectId: string }) {
   const openSession = useUI((s) => s.openSession);
   const openUsage = useUI((s) => s.openUsage);
   const focusedKey = useUI(getFocusedSessionKey);
@@ -80,7 +85,7 @@ export function UsageLoadPanel({ projectId }: { projectId: string }) {
     if (!stamp || !projectId) return;
     const controller = new AbortController();
     fetchTopUsageSessions(query, 5, controller.signal)
-      .then(setTop)
+      .then((rows) => { if (!controller.signal.aborted) setTop(rows); })
       .catch(() => undefined);
     return () => controller.abort();
   }, [query, stamp, projectId]);
@@ -95,7 +100,7 @@ export function UsageLoadPanel({ projectId }: { projectId: string }) {
     const since = new Date();
     since.setDate(since.getDate() - 729);
     fetchUsageSession({ from: isoDate(since), to: week.to, tz: zone, projects: [projectId] }, focusedKey, controller.signal)
-      .then(setFocused)
+      .then((row) => { if (!controller.signal.aborted) setFocused(row); })
       .catch(() => undefined);
     return () => controller.abort();
   }, [focusedKey, projectId, week.to, zone, stamp]);

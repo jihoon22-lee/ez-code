@@ -2,6 +2,9 @@
 // of the stream throws, a frame cannot be read, a read of the attention list
 // fails. Over a stand-in EventSource and fetch (the web suite has no DOM).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Provider } from "../lib/types";
+import { forgetRemovedSessions, wasSessionRemoved } from "./removed-sessions";
+import { sessionScope } from "./session-storage";
 import { READ_RETRY_MS as ATTENTION_RETRY_MS } from "../lib/retrying-read";
 import { connectEventStream, disconnectEventStream, streamBus, useAppStore } from "./app-store";
 
@@ -21,8 +24,8 @@ class FakeEventSource {
   close() {
     this.readyState = 2;
   }
-  emit(name: string, data: unknown) {
-    const frame = { data: typeof data === "string" ? data : JSON.stringify(data) };
+  emit(name: string, data: unknown, lastEventId = "") {
+    const frame = { lastEventId, data: typeof data === "string" ? data : JSON.stringify(data) };
     for (const fn of this.listeners.get(name) ?? []) fn(frame);
   }
 }
@@ -51,6 +54,72 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   errors.mockRestore();
+});
+
+describe("a store switch while the stream catches up with REST", () => {
+  const key = "pv~reused";
+  const second = "a".repeat(64);
+  const snap = (revision: number, storageScope = "") => ({
+    epoch: "instance", revision, projects: [], providers: [{ id: "pv", storageScope }],
+    sessions: [{ ...row(key), storageScope, title: storageScope ? "second" : "first" }],
+  });
+
+  afterEach(() => {
+    forgetRemovedSessions([key]);
+    useAppStore.getState().applySnapshot({ generation: "next", projects: [], providers: [{ id: "pv" } as Provider], sessions: [] });
+  });
+
+  it("ignores a prior store's remove, session and providers frames already overtaken by REST", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => json(url === "/api/state" ? snap(20, second) : {})));
+    const es = open();
+    es.emit("snapshot", snap(10), "instance:10");
+    await useAppStore.getState().refreshState();
+    expect(useAppStore.getState().sessionsByKey[key]?.title).toBe("second");
+    es.emit("remove", JSON.stringify(key), "instance:11");
+    expect(wasSessionRemoved(key)).toBe(false);
+    expect(useAppStore.getState().sessionsByKey[key]?.title).toBe("second");
+    es.emit("session", snap(12).sessions[0], "instance:12");
+    es.emit("providers", snap(13).providers, "instance:13");
+    es.emit("snapshot", snap(14), "instance:14");
+    expect(sessionScope(key)).toBe(second);
+    expect(useAppStore.getState().sessionsByKey[key]?.title).toBe("second");
+    es.emit("remove", JSON.stringify(key), "instance:21");
+    expect(wasSessionRemoved(key)).toBe(true);
+    expect(useAppStore.getState().sessionsByKey[key]).toBeUndefined();
+  });
+
+  it("still handles removes for other providers and resets the switch revision on restart", async () => {
+    const other = "other~session";
+    const after = { ...snap(25, second), providers: [...snap(25, second).providers, { id: "other" }] };
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => json(url === "/api/state" ? after : {})));
+    const es = open();
+    es.emit("snapshot", { ...snap(10), providers: [...snap(10).providers, { id: "other" }] }, "instance:10");
+    await useAppStore.getState().refreshState();
+    es.emit("remove", JSON.stringify(other), "instance:11");
+    expect(wasSessionRemoved(other)).toBe(true);
+    forgetRemovedSessions([other]);
+    es.emit("snapshot", { ...snap(1, second), epoch: "restart" }, "restart:1");
+    es.emit("remove", JSON.stringify(key), "restart:2");
+    expect(wasSessionRemoved(key)).toBe(true);
+  });
+
+  it("detaches the old row when providers change and won't restore it from a late state read", async () => {
+    let finish: (v: Response) => void = () => { throw new Error("no read"); };
+    vi.stubGlobal("fetch", vi.fn((url: string) => url === "/api/state"
+      ? new Promise<Response>((resolve) => { finish = resolve; }) : Promise.resolve(json({}))));
+    const es = open();
+    es.emit("snapshot", snap(10), "instance:10");
+    const pending = useAppStore.getState().refreshState();
+    es.emit("providers", snap(15, second).providers, "instance:15");
+    expect(useAppStore.getState().sessionsByKey[key]).toBeUndefined();
+    expect(wasSessionRemoved(key)).toBe(false);
+    finish(json(snap(12)));
+    await pending;
+    expect(sessionScope(key)).toBe(second);
+    expect(useAppStore.getState().sessions).toEqual([]);
+    es.emit("session", snap(17, second).sessions[0], "instance:17");
+    expect(useAppStore.getState().sessionsByKey[key]?.title).toBe("second");
+  });
 });
 
 describe("a listener of the stream that throws", () => {

@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import {
   Activity,
   Bell,
@@ -35,7 +35,7 @@ import { ScheduleNoticeCard } from "./schedules/ScheduleNoticeCard";
 import { PANE_TERMS } from "../lib/pane-terms";
 import { clickShortcutLabel } from "../lib/shortcuts";
 
-export function DashboardView() {
+export const DashboardView = memo(function DashboardView() {
   const projects = useAppStore((s) => s.projects);
   const providers = useAppStore((s) => s.providers);
   const sessions = useAppStore((s) => s.sessions);
@@ -44,7 +44,6 @@ export function DashboardView() {
   const notices = useAppStore((s) => s.scheduleNotices);
   const waiting = attention.length + notices.length;
   const scopedSurfaces = useAppStore((s) => hasScopedSurfaces(s.features));
-  const status = useStatusSurface(scopedSurfaces);
 
   const mainView = useUI((s) => s.mainView);
   const collection = useUI((s) => s.collection);
@@ -60,7 +59,6 @@ export function DashboardView() {
   const moveTabToOtherPane = useUI((s) => s.moveTabToOtherPane);
   const togglePinSession = useUI((s) => s.togglePinSession);
   const editSchedule = useUI((s) => s.editSchedule);
-  const openToolFor = useUI((s) => s.openToolFor);
   const isDesktop = useIsDesktop();
 
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
@@ -231,9 +229,7 @@ export function DashboardView() {
         )}
 
         {/* What waits for the user in every Project: the Daemon's status surface. */}
-        {scopedSurfaces && status.data && (
-          <StatusCard status={status.data} stale={status.error !== undefined} onOpen={(key) => openSession(key)} />
-        )}
+        {scopedSurfaces && <OverviewStatus />}
 
         {/* Priority Section: Needs Attention (Inline Actionable Cards!) */}
         {waiting > 0 && (
@@ -315,7 +311,6 @@ export function DashboardView() {
                   .reduce((a, s) => a + s.attention.permissions + s.attention.questions, 0);
                 const pErrors = pSessions.filter((s) => s.status === "failed").length;
                 const lastUpdated = pSessions[0]?.updated;
-                const pPanels = status.data?.projects[p.id];
                 const pToolsWorkspace = p.workspaces.find((w) => w.primary) ?? p.workspaces[0];
 
                 return (
@@ -382,26 +377,7 @@ export function DashboardView() {
                           오류 {pErrors}
                         </Badge>
                       )}
-                      {pPanels && pPanels.surfaces > 0 && pToolsWorkspace && (
-                        <button
-                          type="button"
-                          data-project-surfaces={pPanels.surfaces}
-                          onClick={() => openToolFor(p.id, pToolsWorkspace.id, "surfaces")}
-                          title="프로젝트·작업 경로 Surface 보기"
-                          className="cursor-pointer"
-                        >
-                          <Badge className="hover:border-border2">
-                            <LayoutPanelTop size={10} /> Surface {pPanels.surfaces}
-                          </Badge>
-                        </button>
-                      )}
-                      {pPanels && pPanels.pending > 0 && (
-                        <span data-project-forms={pPanels.pending}>
-                          <Badge className="text-status-input bg-status-input/12 border-status-input/30">
-                            입력 대기 {pPanels.pending}
-                          </Badge>
-                        </span>
-                      )}
+                      {scopedSurfaces && <ProjectPanelStatus project={p.id} workspace={pToolsWorkspace?.id} />}
                       <span className="ml-auto text-[12px] text-faint tabular-nums">
                         세션 {pSessions.length}{lastUpdated ? ` · ${formatRelativeTime(lastUpdated)}` : ""}
                       </span>
@@ -447,6 +423,45 @@ export function DashboardView() {
         )}
       </div>
     </div>
+  );
+});
+
+// Both subscribe to the same keyed query. A status refresh should only
+// render its card and counts, without rebuilding all the session menus.
+function OverviewStatus() {
+  const status = useStatusSurface(true);
+  const openSession = useUI((s) => s.openSession);
+  if (!status.data) return null;
+  return <StatusCard status={status.data} stale={status.error !== undefined} onOpen={(key) => openSession(key)} />;
+}
+
+function ProjectPanelStatus({ project, workspace }: { project: string; workspace?: string }) {
+  const panels = useStatusSurface(true).data?.projects[project];
+  const openToolFor = useUI((s) => s.openToolFor);
+  if (!panels) return null;
+  return (
+    <>
+      {panels.surfaces > 0 && workspace && (
+        <button
+          type="button"
+          data-project-surfaces={panels.surfaces}
+          onClick={() => openToolFor(project, workspace, "surfaces")}
+          title="프로젝트·작업 경로 Surface 보기"
+          className="cursor-pointer"
+        >
+          <Badge className="hover:border-border2">
+            <LayoutPanelTop size={10} /> Surface {panels.surfaces}
+          </Badge>
+        </button>
+      )}
+      {panels.pending > 0 && (
+        <span data-project-forms={panels.pending}>
+          <Badge className="text-status-input bg-status-input/12 border-status-input/30">
+            입력 대기 {panels.pending}
+          </Badge>
+        </span>
+      )}
+    </>
   );
 }
 

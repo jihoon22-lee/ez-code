@@ -97,3 +97,61 @@ describe("performance calculations and formatters", () => {
     expect(formatDurationShort(12_400)).toBe("12.4s");
   });
 });
+
+describe("timing provenance across the whole response", () => {
+  const step = (id: string, durationMs: number, genMs: number, answer?: number): Message => ({
+    id, text: answer === undefined ? "" : "답", role: "assistant", usage: { output: 25 },
+    timing: { source: "live", durationMs, genMs, ttftMs: durationMs - genMs, ttfaMs: answer },
+  });
+
+  it("selects the speed source independently for every sub-50 ms generation interval", () => {
+    for (let ms = 0; ms <= 50; ++ms) {
+      const perf = summarizeTurnPerformance([step("fast", 1000, ms, 1000 - ms)])!;
+      expect(perf.ttftSource).toBe("live");
+      expect(perf.ttfaSource).toBe("live");
+      expect(perf.source).toBe(ms < 50 ? "estimated" : "live");
+      expect(perf.tokPerSecSource).toBe(ms < 50 ? "estimated" : "live");
+      expect(perf.tokPerSec).toBe(ms < 50 ? 25 : 500);
+      expect(perf.genMs).toBe(ms < 50 ? 1000 : 50);
+    }
+    expect(summarizeTurnPerformance([step("none", 49, 49)])?.tokPerSecSource).toBeUndefined();
+  });
+
+  it("counts the time spent before an answer in a later step and distinguishes absolute timestamps", () => {
+    const first = step("tool", 2000, 1800);
+    const reply = step("reply", 1200, 1100, 200);
+    const summed = summarizeTurnPerformance([first, reply])!;
+    expect(summed).toMatchObject({ ttftMs: 200, ttfaMs: 2200, ttfaSource: "estimated", tokPerSecSource: "live" });
+    const gap = summarizeTurnPerformance([
+      { ...first, created: 10000 },
+      { ...reply, created: 12500, timing: { ...reply.timing, firstTextAt: 12700 } },
+    ]);
+    expect(gap).toMatchObject({ ttftMs: 200, ttfaMs: 2700, ttfaSource: "live" });
+    expect(summarizeTurnPerformance([
+      { ...first, completed: 12000 },
+      { ...reply, timing: { ...reply.timing, firstTokenAt: 12100 } },
+    ])).toMatchObject({ ttfaMs: 2200, ttfaSource: "live" });
+  });
+
+  it("does not infer latency from a later step when the time since the beginning is unknown", () => {
+    const unknown: Message = { id: "first", role: "assistant", text: "" };
+    const reply = step("later", 500, 200, 300);
+    expect(summarizeTurnPerformance([unknown, reply])?.ttfaMs).toBeUndefined();
+    expect(summarizeTurnPerformance([unknown])).toBeNull();
+    expect(summarizeTurnPerformance([{ ...unknown, role: "user" }])).toBeNull();
+  });
+
+  it("propagates rounding through seconds, minutes and hours", () => {
+    for (const fmt of [formatDurationShort, formatLatencyMs]) {
+      expect(fmt(59_999)).toBe("1m");
+      expect(fmt(119_999)).toBe("2m");
+      expect(fmt(119_499)).toBe("1m 59s");
+      expect(fmt(999.9)).not.toContain("1000ms");
+      expect(fmt(NaN)).toBe("—");
+      expect(fmt(-1)).toBe("—");
+    }
+    expect(formatDurationShort(3_599_999)).toBe("1h");
+    expect(formatDurationShort(3_660_000)).toBe("1h 1m");
+    expect(formatLatencyMs(3_599_999)).toBe("60m");
+  });
+});

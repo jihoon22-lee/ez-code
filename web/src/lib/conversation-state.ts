@@ -126,9 +126,12 @@ export function applyHistoryHead(prev: HistoryPage, res: HistoryResponse): Histo
 }
 
 export function mergeOlderPage(prev: Message[], res: HistoryResponse): HistoryPage {
-  const seen = new Set(prev.map((m) => m.id));
-  const older = dedupeMessages(res.messages ?? []).filter((m) => !seen.has(m.id));
-  return { messages: [...older, ...prev], olderCursor: res.older ?? res.next ?? "" };
+  // Index only the incoming page. Repeated IDs retain their first position
+  // and last value, and a newer copy already on screen always wins.
+  const older = new Map<string, Message>();
+  for (const row of res.messages ?? []) older.set(row.id, row);
+  for (const row of prev) older.delete(row.id);
+  return { messages: older.size ? [...older.values(), ...prev] : prev, olderCursor: res.older ?? res.next ?? "" };
 }
 
 function remember(o: LiveOverlay, id: string, meta: LiveMeta): Pick<LiveOverlay, "messages" | "runStarts"> {
@@ -475,7 +478,7 @@ export function createDisplayBuilder() {
       keyed = {
         aliases,
         fresh: freshKey,
-        list: canonical.map((m) => {
+        list: resolved.size === 0 ? canonical : canonical.map((m) => {
           const key = resolved.get(m.id);
           return key && m.clientKey !== key ? { ...m, clientKey: key } : m;
         }),

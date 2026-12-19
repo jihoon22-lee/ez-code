@@ -1,7 +1,8 @@
 import "./theme.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { AppShell } from "./components/AppShell";
+import { startInitialView } from "./store/initial-view";
+import { AppShell, loadSessionWorkspace } from "./components/AppShell";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { installPreloadErrorHandler, showReloadOffer } from "./lib/preload-error";
 import { safeStorage } from "./lib/safe-storage";
@@ -10,7 +11,7 @@ import { editorBuffers, installUnsavedChangesGuard } from "./store/editor-buffer
 import { startSharedState } from "./store/shared-state";
 
 // A push notification's link (?session=<key>): off the address now, opened
-// once the first snapshot is in (AppShell).
+// once the first authenticated snapshot is in.
 captureSessionLink(window.location, window.history);
 installUnsavedChangesGuard(window);
 // After a deploy the open page asks for chunk files that are gone.
@@ -24,6 +25,7 @@ installPreloadErrorHandler({
 
 // Pins and drafts follow the user to their other devices.
 startSharedState();
+void startInitialView(loadSessionWorkspace);
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

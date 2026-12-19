@@ -3,6 +3,7 @@
 // pane changes (move, merge, split, sub-agent chip), so this lives outside it,
 // like drafts and pending bubbles do. It is not persisted across reloads.
 
+import { onStoreSwitch, storedSession, visibleKey } from "./session-storage";
 import { keepsSessionState } from "./session-lifecycle";
 
 export interface AttachedFile {
@@ -46,26 +47,27 @@ export function setOpenSessionCheck(check: (key: string) => boolean) {
 const listeners = new Map<string, Set<() => void>>();
 const EMPTY_MEMORY: ComposerMemory = { attachments: [], references: [], restored: null };
 
-export function readMemory(key: string): ComposerMemory {
-  return composerMemory.get(key) ?? EMPTY_MEMORY;
+export function readMemory(key: string, scope?: string): ComposerMemory {
+  return composerMemory.get(storedSession(key, scope)) ?? EMPTY_MEMORY;
 }
 
 /** Merges a change for one session; an entry with nothing left is dropped. */
-export function writeMemory(key: string, patch: Partial<ComposerMemory>) {
-  const next = { ...readMemory(key), ...patch };
+export function writeMemory(key: string, patch: Partial<ComposerMemory>, scope?: string) {
+  const owner = storedSession(key, scope);
+  const next = { ...readMemory(key, scope), ...patch };
   if (next.attachments.length > MAX_REMEMBERED_ATTACHMENTS) next.attachments = next.attachments.slice(-MAX_REMEMBERED_ATTACHMENTS);
   if (next.references.length > MAX_REMEMBERED_REFERENCES) next.references = next.references.slice(-MAX_REMEMBERED_REFERENCES);
-  composerMemory.delete(key);
-  if (next.attachments.length > 0 || next.references.length > 0 || next.restored) composerMemory.set(key, next);
+  composerMemory.delete(owner);
+  if (next.attachments.length > 0 || next.references.length > 0 || next.restored) composerMemory.set(owner, next);
   // A send that finishes after its composer unmounted writes here; the
   // composer mounted for the same session must see it.
-  notify(key);
+  if (storedSession(key) === owner) notify(key);
   evict();
 }
 
 /** Drops a session's entry (the session was deleted). */
 export function forgetComposerMemory(key: string) {
-  if (composerMemory.delete(key)) notify(key);
+  if (composerMemory.delete(storedSession(key))) notify(key);
 }
 
 function notify(key: string) {
@@ -74,15 +76,24 @@ function notify(key: string) {
 
 function evict() {
   if (composerMemory.size <= MAX_REMEMBERED_SESSIONS) return;
-  for (const key of [...composerMemory.keys()]) {
+  for (const owner of composerMemory.keys()) {
     if (composerMemory.size <= MAX_REMEMBERED_SESSIONS) break;
-    if (isOpen(key)) continue;
-    composerMemory.delete(key);
-    notify(key);
+    const key = visibleKey(owner);
+    if (key && isOpen(key)) continue;
+    composerMemory.delete(owner);
+    if (key) notify(key);
   }
 }
 
-keepsSessionState({ name: "composer memory", drop: forgetComposerMemory, sessions: () => composerMemory.keys() });
+// Like drafts, an unsent attachment belongs to the Native store in which it
+// was picked. A delayed file read or refused POST can finish in another store.
+keepsSessionState({
+  name: "composer memory", partitioned: true, drop: forgetComposerMemory,
+  sessions: () => [...composerMemory.keys()].map(visibleKey).filter((key) => key !== undefined),
+});
+onStoreSwitch(() => {
+  for (const key of listeners.keys()) notify(key);
+});
 
 export function subscribeMemory(key: string, fn: () => void): () => void {
   let set = listeners.get(key);

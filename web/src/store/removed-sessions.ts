@@ -1,3 +1,6 @@
+import { providerOfSessionKey, storedSession } from "./session-storage";
+export { providerOfSessionKey } from "./session-storage";
+
 // Sessions the Daemon has definitely removed (its "remove" event). A snapshot
 // without a key is not proof on its own: a provider whose list has not loaded
 // yet also has no rows. The remove event is, so pruning honours it even then.
@@ -6,19 +9,14 @@ const LIMIT = 500;
 const removed = new Set<string>();
 
 export function noteSessionRemoved(key: string) {
-  removed.delete(key);
-  removed.add(key);
+  const owner = storedSession(key);
+  removed.delete(owner);
+  removed.add(owner);
   if (removed.size > LIMIT) removed.delete(removed.values().next().value as string);
 }
 
 export function wasSessionRemoved(key: string): boolean {
-  return removed.has(key);
-}
-
-/** The provider part of a session key ("provider~native"); "" when there is none. */
-export function providerOfSessionKey(key: string): string {
-  const at = key.indexOf("~");
-  return at < 0 ? "" : key.slice(0, at);
+  return removed.has(storedSession(key));
 }
 
 /**
@@ -43,5 +41,5 @@ export function sessionSurvival(snapshotKeys: Iterable<string>, registeredProvid
 
 /** A key seen again in a snapshot is live (a fork or import may reuse it). */
 export function forgetRemovedSessions(present: Iterable<string>) {
-  for (const key of present) removed.delete(key);
+  for (const key of present) removed.delete(storedSession(key));
 }

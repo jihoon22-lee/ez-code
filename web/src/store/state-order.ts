@@ -8,12 +8,10 @@
 // created meanwhile would be missing, which makes its Provider look as if it
 // had listed without it, so what was typed for it would be pruned.
 //
-// Neither a row nor a state answer carries anything to order them by (and a
-// v0.8.1 Daemon never will), so the page orders them by what it saw itself:
-// whatever the stream, or the page's own actions, changed after a read began
-// stays as it is when that read's answer is applied. Such a row is either
-// what the answer holds too or newer than it, and anything newer still is
-// yet to come over the stream.
+// Local actions and older servers do not give every change a revision.
+// Keep what changed after the read started, within each store. When REST
+// overtakes SSE across a store switch the snapshot's epoch and revision
+// also tell us which queued frames still belong to the old store.
 import type { Project, Provider, Session, StateSnapshot } from "../lib/types";
 
 /** What changed between the start of a state read and its answer. */
@@ -133,6 +131,18 @@ export function mergeStateAnswer(
   if (changes.snapshot) return null;
   if (!answer || typeof answer !== "object") return answer;
   const merged: StateSnapshot = { ...answer };
+  // A removal or upsert is for one store only. The answer may already
+  // show a different store under the same provider and public keys.
+  const moved = new Set<string>();
+  if (Array.isArray(answer.providers) && (changes.providers || changes.upserted.size || changes.removed.size)) {
+    const before = new Map(current.providers.map((p) => [p.id, p.storageScope ?? ""]));
+    for (const p of answer.providers) {
+      if (before.has(p.id) && before.get(p.id) !== (p.storageScope ?? "")) moved.add(p.id);
+    }
+  }
+  // The providers event that selects a different store is followed by
+  // a resync. Never splice the other store's rows into this provider list.
+  if (changes.providers && moved.size) return null;
   if (changes.providers) merged.providers = current.providers;
   if (changes.projects) merged.projects = current.projects;
   if (Array.isArray(answer.sessions) && (changes.upserted.size > 0 || changes.removed.size > 0)) {
@@ -140,13 +150,13 @@ export function mergeStateAnswer(
     const sessions: Session[] = [];
     const seen = new Set<string>();
     for (const row of answer.sessions) {
-      if (changes.removed.has(row.key)) continue;
+      if (!moved.has(row.provider) && changes.removed.has(row.key)) continue;
       seen.add(row.key);
-      sessions.push((changes.upserted.has(row.key) && now.get(row.key)) || row);
+      sessions.push((!moved.has(row.provider) && changes.upserted.has(row.key) && now.get(row.key)) || row);
     }
     for (const key of changes.upserted) {
       const row = now.get(key);
-      if (row && !seen.has(key)) sessions.push(row);
+      if (row && !moved.has(row.provider) && !seen.has(key)) sessions.push(row);
     }
     merged.sessions = sessions.sort(order);
   }

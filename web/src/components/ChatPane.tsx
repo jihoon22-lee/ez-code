@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import {
   AlertTriangle,
   ArrowDown,
@@ -159,6 +159,12 @@ export function titleKeyDown(
   else if (e.key === "Escape") stopRename();
 }
 
+// Keep recent turns mounted for copy, keyboard navigation and streaming
+// at the tail. Elsewhere keep one neighbour on either side so that a
+// prepend can still measure the row after a re-keyed first answer.
+const transcriptRange: typeof defaultRangeExtractor = (range) =>
+  defaultRangeExtractor(range.endIndex === range.count - 1 ? { ...range, overscan: 8 } : range);
+
 export function ChatPane({
   session,
   parent,
@@ -191,6 +197,7 @@ export function ChatPane({
     [project, session.workspace],
   );
   const provider = useMemo(() => providers.find((p) => p.id === session.provider), [providers, session.provider]);
+  const scope = session.storageScope ?? "";
   const audio = useSessionAudio(session, provider, features.includes("opencode-media-v2"));
   const speech = audio?.selected.speech;
   const ttsTarget = useMemo(() => speech ? {
@@ -211,6 +218,16 @@ export function ChatPane({
     olderCursor: cachedInit?.olderCursor ?? "",
   }));
   const historyRef = useRef(history);
+  const olderHeader = useRef<HTMLDivElement>(null);
+  const scrollInput = useRef(0);
+  const prepend = useRef<{
+    page: HistoryPage;
+    firstKey?: string;
+    next?: { key: string; start: number };
+    top: number;
+    height: number;
+    removedHeader: number;
+  } | null>(null);
   const [loading, setLoading] = useState(() => !cachedInit);
   const [historyError, setHistoryError] = useState("");
   const [offlineHistory, setOfflineHistory] = useState(false);
@@ -372,7 +389,7 @@ export function ChatPane({
       if (settle) settle.wanted = false;
       let ok = false;
       try {
-        const res = await api<HistoryResponse>(url, { signal });
+        const res = await api<HistoryResponse>(url, { signal, sessionStore: scope });
         if (signal.aborted) return;
         const next = applyHistoryHead(historyRef.current, res);
         setOfflineHistory(next.offline);
@@ -382,7 +399,7 @@ export function ChatPane({
         const page = { messages: next.messages, olderCursor: next.olderCursor };
         historyRef.current = page;
         setHistory(page);
-        setCachedSessionDetail(session.key, page);
+        setCachedSessionDetail(session.key, page, scope);
         afterCanonical(page.messages, settleRead);
       } catch (err) {
         if (signal.aborted) return;
@@ -401,7 +418,7 @@ export function ChatPane({
       if (settleRef.current?.timer) window.clearTimeout(settleRef.current.timer);
       settleRef.current = null;
     };
-  }, [session.key, afterCanonical, settleStep]);
+  }, [session.key, scope, afterCanonical, settleStep]);
 
   // The surfaces and the plan are read on an event. A read that fails is
   // tried again by itself: otherwise what is shown stays as it was until the
@@ -411,26 +428,26 @@ export function ChatPane({
       surfaces: retryingRead(async () => {
         const seq = ++surfSeqRef.current;
         const res = await api<{ surfaces?: GeneratedSurfaceEntry[] }>(
-          `/api/sessions/${encodeURIComponent(session.key)}/surfaces`,
+          `/api/sessions/${encodeURIComponent(session.key)}/surfaces`, { sessionStore: scope },
         );
         if (seq !== surfSeqRef.current) return;
         const next = res.surfaces ?? [];
         setSurfaces(next);
-        setCachedSessionDetail(session.key, { surfaces: next });
+        setCachedSessionDetail(session.key, { surfaces: next }, scope);
       }, { again: transient }),
       plan: retryingRead(async () => {
         const seq = ++planSeqRef.current;
         const res = await api<{ plan?: PlanState }>(
-          `/api/sessions/${encodeURIComponent(session.key)}/insights/plan`,
+          `/api/sessions/${encodeURIComponent(session.key)}/insights/plan`, { sessionStore: scope },
         );
         if (seq !== planSeqRef.current) return;
         if (res.plan) {
           setPlan(res.plan);
-          setCachedSessionDetail(session.key, { plan: res.plan });
+          setCachedSessionDetail(session.key, { plan: res.plan }, scope);
         }
       }, { again: transient }),
     }),
-    [session.key],
+    [session.key, scope],
   );
   useEffect(
     () => () => {
@@ -723,6 +740,7 @@ export function ChatPane({
   // one of these is the reader's, so even a small move up releases the follow.
   function onReaderInput(e: React.WheelEvent | React.TouchEvent | React.KeyboardEvent | React.PointerEvent) {
     const target = e.target as HTMLElement;
+    scrollInput.current++;
     transcriptFollow.input(
       {
         type: e.type,
@@ -745,14 +763,11 @@ export function ChatPane({
     if (!olderCursor || loadingOlder) return;
     setLoadingOlder(true);
     setOlderError("");
-    const el = scrollRef.current;
-    const prevHeight = el?.scrollHeight ?? 0;
-    const prevTop = el?.scrollTop ?? 0;
     const reqKey = session.key;
     const cursor = olderCursor;
     try {
       const res = await api<HistoryResponse>(
-        `/api/sessions/${encodeURIComponent(reqKey)}/messages?timeline=1&cursor=${encodeURIComponent(cursor)}`,
+        `/api/sessions/${encodeURIComponent(reqKey)}/messages?timeline=1&cursor=${encodeURIComponent(cursor)}`, { sessionStore: scope },
       );
       if (res.offline) {
         setOlderError("Provider가 오프라인입니다.");
@@ -762,18 +777,26 @@ export function ChatPane({
       // prepending this page would leave a hole.
       if (historyRef.current.olderCursor !== cursor) return;
       const page = mergeOlderPage(historyRef.current.messages, res);
+      const el = scrollRef.current;
+      const first = groupedTurnsRef.current[0];
+      if (el && (!page.olderCursor || first?.kind === "assistant")) {
+        // Only a leading assistant answer can acquire a different key when
+        // the preceding page supplies its first step. Read the position now,
+        // not at the click, since the reader could move during the fetch.
+        const atStart = first?.kind === "assistant" && rowVirtualizer.getVirtualItemForOffset(el.scrollTop)?.index === 0;
+        const next = atStart && rowVirtualizer.getVirtualItems().find((row) => row.index === 1);
+        prepend.current = {
+          page,
+          firstKey: atStart ? first.key : undefined,
+          next: next ? { key: String(next.key), start: next.start } : undefined,
+          top: el.scrollTop,
+          height: el.scrollHeight,
+          removedHeader: page.olderCursor ? 0 : olderHeader.current?.getBoundingClientRect().height ?? 0,
+        };
+      }
       historyRef.current = page;
       setHistory(page);
-      setCachedSessionDetail(reqKey, page);
-      if (el) {
-        window.requestAnimationFrame(() => {
-          const delta = el.scrollHeight - prevHeight;
-          if (delta > 0) {
-            el.scrollTop = prevTop + delta;
-            transcriptFollow.moved(el.scrollTop);
-          }
-        });
-      }
+      setCachedSessionDetail(reqKey, page, scope);
     } catch (err) {
       setOlderError(err instanceof ApiError ? err.message : "이전 메시지를 불러오지 못했습니다.");
     } finally {
@@ -835,6 +858,7 @@ export function ChatPane({
   // stays the object it was, so a streamed batch draws only the live turn.
   const [groupTurns] = useState(createTurnGrouper);
   const [turnLists] = useState(() => ({
+    keys: createListKeeper<string>([]),
     surfaces: createListKeeper<GeneratedSurfaceEntry>(EMPTY_SURFACES),
     panels: createListKeeper<ScopedSurface>(EMPTY_PANELS),
     attention: createListKeeper<AttentionItem>(EMPTY_ATTENTION),
@@ -843,8 +867,10 @@ export function ChatPane({
   const groupedTurnsRef = useRef(groupedTurns);
   groupedTurnsRef.current = groupedTurns;
 
-  const selectableSig = selecting ? selectableKeys(groupedTurns).join("\n") : "";
-  const orderedKeys = useMemo(() => (selectableSig ? selectableSig.split("\n") : []), [selectableSig]);
+  const orderedKeys = useMemo(
+    () => turnLists.keys("selectable", selecting ? selectableKeys(groupedTurns) : []),
+    [turnLists, selecting, groupedTurns],
+  );
   const selectableSet = useMemo(() => new Set(orderedKeys), [orderedKeys]);
   const orderedKeysRef = useRef(orderedKeys);
   orderedKeysRef.current = orderedKeys;
@@ -870,8 +896,12 @@ export function ChatPane({
   /** Turn whose menu started selection mode; focus returns to its menu button. */
   const selectOriginRef = useRef("");
   const focusSoon = (find: () => HTMLElement | null | undefined) => {
-    // After Radix has returned focus to the menu trigger.
-    window.requestAnimationFrame(() => window.setTimeout(() => find()?.focus({ preventScroll: true }), 0));
+    // Let Radix restore the menu trigger first. The reader may have started
+    // editing in the meantime, and blurring the title cancels that edit.
+    window.requestAnimationFrame(() => window.setTimeout(() => {
+      if (document.activeElement?.closest("input, textarea, select, [contenteditable='true']")) return;
+      find()?.focus({ preventScroll: true });
+    }, 0));
   };
   const handleToggleTurn = useCallback((key: string, range: boolean) => {
     setSelection((current) => toggleTurn(current, orderedKeysRef.current, key, range));
@@ -943,6 +973,8 @@ export function ChatPane({
 
   // Map checkpoints to user turns by label/timestamp proximity so users can restore before any turn
   const checkpointByUserTurn = useMemo(() => {
+    if (!Array.isArray(checkpoints)) throw new Error("체크포인트 목록의 응답 형식을 확인하세요.");
+    if (checkpoints.length === 0) return new Map<string, SessionCheckpoint>();
     const userTurns = groupedTurns.filter((t): t is Extract<GroupedTurn, { kind: "user" }> => t.kind === "user");
     return matchCheckpoints(
       userTurns.map((t) => ({ id: t.id, messageId: t.message.id, text: t.message.text })),
@@ -959,17 +991,56 @@ export function ChatPane({
   }, [overlay]);
   // Stable per key list: a new function on every render would invalidate the
   // virtualizer's measurement memo on every streamed delta.
-  const turnKeySig = groupedTurns.map((t) => t.key).join("\n");
-  const turnKeys = useMemo(() => (turnKeySig ? turnKeySig.split("\n") : []), [turnKeySig]);
+  const turnKeys = useMemo(() => turnLists.keys("all", groupedTurns.map((t) => t.key)), [groupedTurns, turnLists]);
   const getItemKey = useCallback((index: number) => turnKeys[index] ?? index, [turnKeys]);
   // Unified virtualizer across all grouped turns (no >30 remount cliff).
   const rowVirtualizer = useVirtualizer({
     count: groupedTurns.length,
     getScrollElement: () => scrollRef.current,
     getItemKey,
+    // Keep the visible row at its offset during the same layout commit as
+    // the prepend. A queued animation frame can run before React commits.
+    anchorTo: "end",
+    // Only anchor key changes. The virtualizer's end gap is nonnegative,
+    // so this disables its independent bottom pin on row resize. Our
+    // follower distinguishes streaming growth from a card the reader opens.
+    scrollEndThreshold: -1,
     estimateSize: () => 150,
-    overscan: 8,
+    overscan: 1,
+    rangeExtractor: transcriptRange,
   });
+  useLayoutEffect(() => {
+    const saved = prepend.current;
+    if (!saved) return;
+    if (saved.page !== history && saved.page === historyRef.current) return;
+    prepend.current = null;
+    if (saved.page !== history) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    if (saved.firstKey && !turnKeys.includes(saved.firstKey)) {
+      // A re-keyed answer has no match. Anchor on its next neighbour,
+      // whose virtual offset accounts for sizes measured during commit.
+      const index = saved.next ? turnKeys.indexOf(saved.next.key) : -1;
+      const input = scrollInput.current;
+      const adjust = () => {
+        if (input !== scrollInput.current || historyRef.current !== history) return;
+        const offset = index >= 0 ? rowVirtualizer.getOffsetForIndex(index, "start")?.[0] : undefined;
+        el.scrollTop = saved.top + (offset !== undefined && saved.next
+          ? offset - saved.next.start - saved.removedHeader
+          : el.scrollHeight - saved.height);
+        transcriptFollow.moved(el.scrollTop, el.clientHeight);
+      };
+      adjust();
+      // The first pass brings the neighbour into the mounted range. Once
+      // measured, compensate for the change from its estimated position.
+      let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(adjust); });
+      return () => cancelAnimationFrame(frame);
+    } else if (saved.removedHeader) {
+      // The load button is outside the virtualized rows.
+      el.scrollTop -= saved.removedHeader;
+    }
+    transcriptFollow.moved(el.scrollTop, el.clientHeight);
+  }, [history, rowVirtualizer, transcriptFollow, turnKeys]);
   const handleSurfaceUpdated = useCallback(() => {
     void fetchSurfaces();
   }, [fetchSurfaces]);
@@ -1186,7 +1257,128 @@ export function ChatPane({
     [],
   );
 
+  // Loading history and virtual scrolling do not change the input.
+  // Its own subscriptions still handle edits, queues and attachments.
+  const composer = useMemo(() => (
+    <Composer
+      audio={audio}
+      session={session}
+      provider={provider}
+      transcriptUserIds={transcriptUserIds}
+      onSending={() => {
+        transcriptFollow.pinned = true;
+      }}
+      onSent={() => {
+        void fetchCheckpoints();
+      }}
+    />
+  ), [audio, session, provider, transcriptUserIds, transcriptFollow, fetchCheckpoints]);
+
   const pendingPlanCount = plan.items.filter((i) => !i.done).length;
+
+  // Keep the controls mounted without redrawing them for every virtual scroll event.
+  const exportHeader = !exportReady.available ? exportReady.reason : exportBusy ? CONVERSATION_TERMS.busy : undefined;
+  const conversationActions = useMemo(() => (
+    <div className="flex items-center gap-0.5 shrink-0">
+      <BoundaryGrantsChip session={session} />
+      {!editingTitle && (
+        <Button size="xs" variant="ghost" onClick={() => startRename(session.key)} title="세션 이름 변경" aria-label="세션 이름 변경">
+          <Pencil size={12} />
+        </Button>
+      )}
+      <Button
+        size="xs"
+        variant={searchOpen ? "secondary" : "ghost"}
+        onClick={() => {
+          setSearchOpen((o) => {
+            const next = !o;
+            if (next) window.setTimeout(() => searchInputRef.current?.focus(), 0);
+            else setSearchQuery("");
+            return next;
+          });
+        }}
+        title={`대화 내 검색 (${shortcutLabel("F")})`}
+        aria-label="대화 내 검색"
+      >
+        <Search size={13} />
+      </Button>
+      <Button
+        size="xs"
+        variant={planOpen ? "secondary" : "ghost"}
+        onClick={() => setPlanOpen((o) => !o)}
+        title="작업 계획"
+      >
+        <CheckSquare size={13} />
+        <span className="hidden @lg/pane:inline @lg/pane:sr-only @2xl/pane:not-sr-only">계획</span>
+        {pendingPlanCount > 0 && <span className="font-mono text-accent">{pendingPlanCount}</span>}
+      </Button>
+      <Button
+        size="xs"
+        variant="ghost"
+        onClick={() => setCollaborateSessionKey(session.key)}
+        title="다른 OpenCode와 협업 (리뷰·비교·이어가기)"
+      >
+        <GitCompareArrows size={13} />
+        <span className="hidden @lg/pane:inline @lg/pane:sr-only @2xl/pane:not-sr-only">협업</span>
+      </Button>
+      {(provider?.protocol === "omp-acp" || provider?.protocol === "pi-rpc") && (
+        <Button
+          size="xs"
+          variant={treeOpen ? "secondary" : "ghost"}
+          onClick={() => setTreeOpen(true)}
+          title="JSONL 세션 분기 트리 보기"
+        >
+          <GitBranch size={13} />
+          <span className="hidden @lg/pane:inline @lg/pane:sr-only @2xl/pane:not-sr-only">트리</span>
+        </Button>
+      )}
+      <span ref={selectButtonRef} className="contents">
+        <Button
+          size="xs"
+          variant={selecting ? "secondary" : "ghost"}
+          aria-pressed={selecting}
+          onClick={() => (selecting ? endSelection() : handleStartSelect())}
+          title={selecting ? `${SELECT_MODE} 끝내기` : "복사할 메시지를 골라서 복사"}
+          data-select-mode
+        >
+          <ListChecks size={13} />
+          <span className="sr-only @2xl/pane:not-sr-only">선택</span>
+        </Button>
+      </span>
+      <ActionMenu
+        align="end"
+        header={exportHeader}
+        // The reason is said once, in the header.
+        items={() => buildConversationEntries(conversationExportState(session.key), conversationExportActions(session.key), { reasonOnEach: false })}
+        trigger={
+          <Button
+            size="xs"
+            variant="ghost"
+            title="대화 복사·내보내기"
+            aria-label="대화 복사·내보내기"
+            data-conversation-actions
+          >
+            <ClipboardCopy size={13} />
+            <span className="hidden @2xl/pane:inline">대화 복사</span>
+          </Button>
+        }
+      />
+      <Button
+        size="xs"
+        variant="ghost"
+        className="md:hidden"
+        onClick={() => setMobileToolsOpen(true)}
+        title="도구 열기"
+      >
+        <PanelRight size={14} />
+        <span className="sr-only @md/pane:not-sr-only">도구</span>
+      </Button>
+    </div>
+  ), [
+    session, editingTitle, startRename, searchOpen, planOpen, pendingPlanCount,
+    setCollaborateSessionKey, provider?.protocol, treeOpen, selecting, endSelection,
+    handleStartSelect, exportHeader, setMobileToolsOpen,
+  ]);
 
   return (
     <div data-session-key={session.key} className="flex flex-col h-full min-w-0 bg-bg relative">
@@ -1249,101 +1441,7 @@ export function ChatPane({
           )}
         </div>
 
-        <div className="flex items-center gap-0.5 shrink-0">
-          <BoundaryGrantsChip session={session} />
-          {!editingTitle && (
-            <Button size="xs" variant="ghost" onClick={() => startRename(session.key)} title="세션 이름 변경" aria-label="세션 이름 변경">
-              <Pencil size={12} />
-            </Button>
-          )}
-          <Button
-            size="xs"
-            variant={searchOpen ? "secondary" : "ghost"}
-            onClick={() => {
-              setSearchOpen((o) => {
-                const next = !o;
-                if (next) window.setTimeout(() => searchInputRef.current?.focus(), 0);
-                else setSearchQuery("");
-                return next;
-              });
-            }}
-            title={`대화 내 검색 (${shortcutLabel("F")})`}
-            aria-label="대화 내 검색"
-          >
-            <Search size={13} />
-          </Button>
-          <Button
-            size="xs"
-            variant={planOpen ? "secondary" : "ghost"}
-            onClick={() => setPlanOpen((o) => !o)}
-            title="작업 계획"
-          >
-            <CheckSquare size={13} />
-            <span className="hidden @lg/pane:inline @lg/pane:sr-only @2xl/pane:not-sr-only">계획</span>
-            {pendingPlanCount > 0 && <span className="font-mono text-accent">{pendingPlanCount}</span>}
-          </Button>
-          <Button
-            size="xs"
-            variant="ghost"
-            onClick={() => setCollaborateSessionKey(session.key)}
-            title="다른 OpenCode와 협업 (리뷰·비교·이어가기)"
-          >
-            <GitCompareArrows size={13} />
-            <span className="hidden @lg/pane:inline @lg/pane:sr-only @2xl/pane:not-sr-only">협업</span>
-          </Button>
-          {(provider?.protocol === "omp-acp" || provider?.protocol === "pi-rpc") && (
-            <Button
-              size="xs"
-              variant={treeOpen ? "secondary" : "ghost"}
-              onClick={() => setTreeOpen(true)}
-              title="JSONL 세션 분기 트리 보기"
-            >
-              <GitBranch size={13} />
-              <span className="hidden @lg/pane:inline @lg/pane:sr-only @2xl/pane:not-sr-only">트리</span>
-            </Button>
-          )}
-          <span ref={selectButtonRef} className="contents">
-          <Button
-            size="xs"
-            variant={selecting ? "secondary" : "ghost"}
-            aria-pressed={selecting}
-            onClick={() => (selecting ? endSelection() : handleStartSelect())}
-            title={selecting ? `${SELECT_MODE} 끝내기` : "복사할 메시지를 골라서 복사"}
-            data-select-mode
-          >
-            <ListChecks size={13} />
-            <span className="sr-only @2xl/pane:not-sr-only">선택</span>
-          </Button>
-          </span>
-          <ActionMenu
-            align="end"
-            header={!exportReady.available ? exportReady.reason : exportBusy ? CONVERSATION_TERMS.busy : undefined}
-            // The reason is said once, in the header.
-            items={() => buildConversationEntries(conversationExportState(session.key), conversationExportActions(session.key), { reasonOnEach: false })}
-            trigger={
-              <Button
-                size="xs"
-                variant="ghost"
-                title="대화 복사·내보내기"
-                aria-label="대화 복사·내보내기"
-                data-conversation-actions
-              >
-                <ClipboardCopy size={13} />
-                <span className="hidden @2xl/pane:inline">대화 복사</span>
-              </Button>
-            }
-          />
-          <Button
-            size="xs"
-            variant="ghost"
-            className="md:hidden"
-            onClick={() => setMobileToolsOpen(true)}
-            title="도구 열기"
-          >
-            <PanelRight size={14} />
-            <span className="sr-only @md/pane:not-sr-only">도구</span>
-          </Button>
-        </div>
+        {conversationActions}
       </div>
 
       {/* In-Chat Search Bar (Cmd/Ctrl+F) */}
@@ -1523,7 +1621,7 @@ export function ChatPane({
           )}
 
           {olderCursor && (
-            <div className="flex flex-col items-center gap-1 pb-3">
+            <div ref={olderHeader} className="flex flex-col items-center gap-1 pb-3">
               {olderError && (
                 <span role="alert" className="text-[12px] text-danger">
                   이전 메시지를 불러오지 못했습니다 · {olderError}
@@ -1749,18 +1847,7 @@ export function ChatPane({
 
       {/* Composer */}
       <div className="max-w-3xl w-full mx-auto">
-        <Composer
-          audio={audio}
-          session={session}
-          provider={provider}
-          transcriptUserIds={transcriptUserIds}
-          onSending={() => {
-            transcriptFollow.pinned = true;
-          }}
-          onSent={() => {
-            void fetchCheckpoints();
-          }}
-        />
+        {composer}
       </div>
 
       {/* Wide Center Diff Review Modal */}

@@ -1,4 +1,4 @@
-import { onStoreSwitch, sessionStorageView } from "./session-storage";
+import { onStoreSwitch, sessionStorageView, storedSession, updateInactive, visibleKey } from "./session-storage";
 import { useCallback, useSyncExternalStore } from "react";
 import type { QueueAddOutcome } from "../lib/queue-state";
 import { safeStorage } from "../lib/safe-storage";
@@ -161,17 +161,48 @@ export function createUnsettledAdds(
   };
 }
 
+// A browser with storage disabled still has multiple store namespaces in
+// this tab. Keep the same partitioning as a browser that can persist writes.
+function queueStorage(): KeyValueStorage {
+  const storage = safeStorage();
+  if (storage) return storage;
+  const memory = new Map<string, string>();
+  return {
+    getItem: (key) => memory.get(key) ?? null,
+    setItem: (key, value) => { memory.set(key, value); },
+  };
+}
+
 export const unsettledAdds = createUnsettledAdds(
-  // Read at import, before any boundary exists: blocked storage must not stop the app from loading.
-  sessionStorageView(safeStorage()),
+  sessionStorageView(queueStorage()),
   (changed) => {
-    if (typeof window === "undefined") return;
     onStoreSwitch(changed);
+    if (typeof window === "undefined") return;
     window.addEventListener("storage", (e) => {
       if (e.key === UNSETTLED_STORAGE_KEY || e.key === null) changed();
     });
   },
 );
+
+// An unanswered queue write is never a plain draft. If the store changed
+// during the POST, leave it for receipt reconciliation in that store only.
+const delayed = new Map<string, UnsettledAdd[]>();
+export function retainInactiveAdd(key: string, scope: string, add: UnsettledAdd) {
+  const owner = storedSession(key, scope);
+  if (updateInactive<UnsettledAdd[]>(UNSETTLED_STORAGE_KEY, owner, (rows = []) =>
+    rows.some((r) => r.id === add.id) ? rows : [...rows, add],
+  )) return;
+  delayed.set(owner, [...(delayed.get(owner) ?? []), add]);
+}
+onStoreSwitch(() => {
+  for (const [owner, rows] of delayed) {
+    const key = visibleKey(owner);
+    if (!key) continue;
+    const left = rows.filter((add) => !unsettledAdds.add(key, add));
+    if (left.length) delayed.set(owner, left);
+    else delayed.delete(owner);
+  }
+});
 
 keepsSessionState({ name: "unsettled queue adds", partitioned: true, drop: unsettledAdds.dropSession, sessions: unsettledAdds.sessions });
 

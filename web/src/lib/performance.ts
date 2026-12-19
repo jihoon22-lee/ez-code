@@ -16,8 +16,14 @@ export interface PerformanceMetrics {
   modelDurationMs?: number;
 }
 
+type MetricSource = "live" | "estimated";
+
 export interface TurnPerformance {
-  source: "live" | "estimated";
+  /** Compatibility for callers showing just one badge. Rate takes precedence. */
+  source: MetricSource;
+  ttftSource?: MetricSource;
+  ttfaSource?: MetricSource;
+  tokPerSecSource?: MetricSource;
   ttftMs?: number;
   ttfaMs?: number;
   durationMs: number;
@@ -40,6 +46,30 @@ export interface LiveStreamTiming {
 
 const MIN_GEN_MS = 50;
 
+function startOf(m: Message) {
+  if (m.created !== undefined && Number.isFinite(m.created)) return m.created;
+  const t = m.timing;
+  const end = t?.completed ?? m.completed;
+  if (t?.durationMs && t.durationMs > 0 && end !== undefined) return end - t.durationMs;
+  if (t?.firstTokenAt !== undefined && t.ttftMs !== undefined) return t.firstTokenAt - t.ttftMs;
+  return undefined;
+}
+
+// Native durations are per step. Use absolute timestamps across tool gaps
+// and mark a sum of earlier durations as an estimate when clocks are missing.
+function latency(first: Message, step: Message, elapsed: number, relative?: number, absolute?: number) {
+  const start = startOf(first);
+  const here = startOf(step);
+  const at = absolute ?? (here !== undefined && relative !== undefined ? here + relative : undefined);
+  if (start !== undefined && at !== undefined && Number.isFinite(at - start) && at >= start) {
+    return { ms: at - start, source: "live" as const };
+  }
+  if (relative === undefined || !Number.isFinite(relative) || relative < 0) return undefined;
+  if (first === step) return { ms: relative, source: "live" as const };
+  if (elapsed > 0) return { ms: elapsed + relative, source: "estimated" as const };
+  return undefined;
+}
+
 /**
  * Summarizes latency and generation throughput across all assistant steps in
  * a grouped turn. Live steps exclude TTFT wait and tool execution from tok/s;
@@ -57,14 +87,18 @@ export function summarizeTurnPerformance(messages: readonly Message[]): TurnPerf
   let totalGenTokens = 0;
   let stepCount = 0;
   let liveStepCount = 0;
-  let firstTtft: number | undefined;
-  let firstTtfa: number | undefined;
+  let first: Message | undefined;
+  let firstTtft: ReturnType<typeof latency>;
+  let firstTtfa: ReturnType<typeof latency>;
 
   for (const m of messages) {
-    if (m.role !== "assistant" || !m.timing) continue;
+    if (m.role !== "assistant") continue;
+    first ??= m;
+    if (!m.timing) continue;
     const t = m.timing;
-    const d = t.durationMs ?? 0;
-    const isLive = t.source === "live" && t.ttftMs !== undefined;
+    const elapsed = durationMs;
+    const d = Number.isFinite(t.durationMs) ? t.durationMs ?? 0 : 0;
+    const isLive = t.source === "live" && t.ttftMs !== undefined && t.ttftMs >= 0 && Number.isFinite(t.ttftMs);
     if (d <= 0 && !isLive) continue;
     stepCount++;
     const genTokens = (m.usage?.output ?? 0) + (m.usage?.reasoning ?? 0);
@@ -85,8 +119,8 @@ export function summarizeTurnPerformance(messages: readonly Message[]): TurnPerf
     if (isLive && t.ttftMs !== undefined) {
       liveStepCount++;
       waitMs += Math.max(0, t.ttftMs);
-      if (firstTtft === undefined) firstTtft = t.ttftMs;
-      if (firstTtfa === undefined && t.ttfaMs !== undefined) firstTtfa = t.ttfaMs;
+      firstTtft ??= latency(first, m, elapsed, t.ttftMs, t.firstTokenAt);
+      firstTtfa ??= latency(first, m, elapsed, t.ttfaMs, t.firstTextAt);
       const stepGenMs = t.genMs ?? 0;
       if (genTokens > 0 && stepGenMs >= MIN_GEN_MS) {
         liveGenTokens += genTokens;
@@ -97,29 +131,23 @@ export function summarizeTurnPerformance(messages: readonly Message[]): TurnPerf
 
   if (stepCount === 0) return null;
 
-  const isLiveTurn = liveStepCount > 0;
-  let tokPerSec: number | undefined;
-  let genMs = Math.max(0, modelMs - waitMs);
-  if (isLiveTurn && liveGenTokens > 0 && liveGenMs >= MIN_GEN_MS) {
-    tokPerSec = Math.round((liveGenTokens / (liveGenMs / 1000)) * 10) / 10;
-    genMs = liveGenMs;
-  } else if (!isLiveTurn && estGenTokens > 0 && estModelMs >= MIN_GEN_MS) {
-    tokPerSec = Math.round((estGenTokens / (estModelMs / 1000)) * 10) / 10;
-    genMs = estModelMs;
-  } else if (estGenTokens > 0 && estModelMs >= MIN_GEN_MS) {
-    // Mixed turn where only non-live steps had valid gen duration.
-    tokPerSec = Math.round((estGenTokens / (estModelMs / 1000)) * 10) / 10;
-  }
-
+  const useLive = liveGenTokens > 0 && liveGenMs >= MIN_GEN_MS;
+  const tokens = useLive ? liveGenTokens : estGenTokens;
+  const sampleMs = useLive ? liveGenMs : estModelMs;
+  const tokPerSec = tokens > 0 && sampleMs >= MIN_GEN_MS ? Math.round(tokens * 10_000 / sampleMs) / 10 : undefined;
+  const tokPerSecSource = tokPerSec === undefined ? undefined : useLive ? "live" : "estimated";
   return {
-    source: isLiveTurn ? "live" : "estimated",
-    ttftMs: firstTtft,
-    ttfaMs: firstTtfa,
+    source: tokPerSecSource ?? firstTtft?.source ?? "estimated",
+    tokPerSecSource,
+    ttftMs: firstTtft?.ms,
+    ttftSource: firstTtft?.source,
+    ttfaMs: firstTtfa?.ms,
+    ttfaSource: firstTtfa?.source,
     durationMs,
     waitMs: Math.min(waitMs, modelMs),
     toolMs,
     modelMs,
-    genMs,
+    genMs: sampleMs || Math.max(0, modelMs - waitMs),
     genTokens: totalGenTokens,
     tokPerSec,
     stepCount,
@@ -141,11 +169,12 @@ export function preferredTokPerSec(p: PerformanceMetrics | undefined): { value: 
 
 export function formatLatencyMs(ms: number | null | undefined): string {
   if (ms === null || ms === undefined || !Number.isFinite(ms) || ms < 0) return "—";
-  if (ms < 1000) return `${Math.round(ms)}ms`;
+  if (Math.round(ms) < 1000) return `${Math.round(ms)}ms`;
   const secs = ms / 1000;
-  if (secs < 60) return `${secs.toFixed(secs < 10 ? 2 : 1).replace(/\.00$/, ".0")}s`;
-  const mins = Math.floor(secs / 60);
-  const rem = Math.round(secs % 60);
+  if (Math.round(ms / 100) < 600) return `${secs.toFixed(secs < 10 ? 2 : 1).replace(/\.00$/, ".0")}s`;
+  const rounded = Math.round(secs);
+  const mins = Math.floor(rounded / 60);
+  const rem = rounded % 60;
   return rem > 0 ? `${mins}m ${rem}s` : `${mins}m`;
 }
 
@@ -157,11 +186,12 @@ export function formatTokPerSec(tps: number | null | undefined, estimated = fals
 
 export function formatDurationShort(ms: number | null | undefined): string {
   if (ms === null || ms === undefined || !Number.isFinite(ms) || ms <= 0) return "—";
-  if (ms < 1000) return `${Math.round(ms)}ms`;
+  if (Math.round(ms) < 1000) return `${Math.round(ms)}ms`;
   const secs = ms / 1000;
-  if (secs < 60) return `${secs.toFixed(1)}s`;
-  const mins = Math.floor(secs / 60);
-  const rem = Math.round(secs % 60);
+  if (Math.round(ms / 100) < 600) return `${secs.toFixed(1)}s`;
+  const rounded = Math.round(secs);
+  const mins = Math.floor(rounded / 60);
+  const rem = rounded % 60;
   if (mins < 60) return rem > 0 ? `${mins}m ${rem}s` : `${mins}m`;
   const hours = Math.floor(mins / 60);
   const remMins = mins % 60;

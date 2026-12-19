@@ -89,6 +89,11 @@ export function formatKiB(kib?: number): string {
   return `${(kib / 1024).toFixed(1)} MB`;
 }
 
+// The same formatter serves all rows. Constructing a locale formatter for
+// each mounted message dominates rendering when a history page is prepended.
+let shortDate: Intl.DateTimeFormat | undefined;
+let clock: Intl.DateTimeFormat | undefined;
+
 export function formatRelativeTime(ms?: number): string {
   if (!ms) return "";
   const diff = Math.max(0, Date.now() - ms);
@@ -100,10 +105,13 @@ export function formatRelativeTime(ms?: number): string {
   if (hr < 24) return `${hr}시간 전`;
   const day = Math.floor(hr / 24);
   if (day < 7) return `${day}일 전`;
-  return new Date(ms).toLocaleDateString("ko-KR", { month: "short", day: "numeric" });
+  if (!Number.isFinite(ms) || Math.abs(ms) > 8.64e15) return "";
+  shortDate ??= new Intl.DateTimeFormat("ko-KR", { month: "short", day: "numeric" });
+  return shortDate.format(ms);
 }
 
 export function formatClockTime(ms?: number): string {
-  if (!ms) return "";
-  return new Date(ms).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
+  if (!ms || !Number.isFinite(ms) || Math.abs(ms) > 8.64e15) return "";
+  clock ??= new Intl.DateTimeFormat("ko-KR", { hour: "2-digit", minute: "2-digit" });
+  return clock.format(ms);
 }
