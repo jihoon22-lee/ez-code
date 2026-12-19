@@ -5,8 +5,35 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 )
+
+// A tab can name an older store while its event stream is disconnected.
+// Compare against the owner actually used by the handler, not an earlier
+// lookup in middleware. Unscoped clients predate session-storage-v1. An
+// explicit "v1:" identifies the original store, not a missing condition.
+func requestedSessionStore(r *http.Request) (*string, bool) {
+	values := r.Header.Values("X-Ez-Session-Store")
+	if len(values) == 0 {
+		return nil, true
+	}
+	scope, versioned := strings.CutPrefix(values[0], "v1:")
+	return &scope, len(values) == 1 && versioned
+}
+
+func acceptSessionStore(w http.ResponseWriter, r *http.Request, scope string) bool {
+	requested, valid := requestedSessionStore(r)
+	if valid && (requested == nil || *requested == scope) {
+		return true
+	}
+	refuseStoreChange(w)
+	return false
+}
+
+func refuseStoreChange(w http.ResponseWriter) {
+	refuseWithCode(w, codeSessionStoreChanged, "세션 저장소가 변경되었습니다.", http.StatusConflict)
+}
 
 // A public session key identifies a session in the *currently registered*
 // store. Its durable key must still identify that store after a switch. A

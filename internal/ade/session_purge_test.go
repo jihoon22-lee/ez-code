@@ -366,7 +366,7 @@ func TestSearchIndexRowsOfDeletedSessionArePurged(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.expectPurged(doomed, kept)
-	hits, err := f.s.searchIndex.search(context.Background(), "private words", 10, map[string]string{doomed.Key: "", kept.Key: ""})
+	hits, _, err := f.s.searchIndex.search(context.Background(), "private words", 10, map[string]string{doomed.Key: "", kept.Key: ""})
 	if err != nil || len(hits) != 1 || hits[0].Session != kept.Key {
 		t.Fatalf("search after purge = %+v, %v", hits, err)
 	}

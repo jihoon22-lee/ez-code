@@ -307,7 +307,7 @@ export const LeftSidebar = memo(function LeftSidebar({ mobile }: { mobile?: bool
           copyId: () => void copyText(s.native, "세션 ID를"),
           setArchived: (archived) => void setSessionArchived(s, archived),
           remove: () => setDeleteTarget(s),
-          conversation: conversationExportActions(s.key),
+          conversation: conversationExportActions(s.key, s.storageScope ?? ""),
           compact: () => askCompaction(s.key),
           schedule: () => openSchedules(s.key),
         },

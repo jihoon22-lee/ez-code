@@ -100,10 +100,20 @@ export interface ApiOptions {
   keepalive?: boolean;
 }
 
+/** Before exposing a delayed response or sending a follow-up request. */
+export function assertSessionStore(key: string, scope: string) {
+  if (sessionScope(key) !== scope) {
+    throw new ApiError(409, "세션 저장소가 변경되었습니다.", undefined, "session-store-changed");
+  }
+}
+
 export async function api<T = unknown>(url: string, options?: ApiOptions): Promise<T> {
   const method = options?.method ?? (options?.body !== undefined ? "POST" : "GET");
-  const target = method !== "GET" && url.match(/^\/api\/sessions\/([^/?]+)\//);
-  const scope = options?.sessionStore ?? (target ? sessionScope(decodeURIComponent(target[1])) : undefined);
+  // GETs name the same public session key after a database change. Bind
+  // the request and a delayed response to the store used by this tab.
+  const target = url.match(/^\/api\/sessions\/([^/?#]+)/);
+  const session = target ? decodeURIComponent(target[1]) : undefined;
+  const scope = options?.sessionStore ?? (session ? sessionScope(session) : undefined);
   const body = options?.body !== undefined ? JSON.stringify(options.body) : undefined;
   const limit = options?.timeoutMs ?? timeoutFor(method, url, body?.length ?? 0);
 
@@ -124,7 +134,7 @@ export async function api<T = unknown>(url: string, options?: ApiOptions): Promi
       : undefined;
 
   try {
-    return await exchange<T>(url, {
+    const result = await exchange<T>(url, {
       method,
       credentials: "same-origin",
       signal: controller.signal,
@@ -135,6 +145,8 @@ export async function api<T = unknown>(url: string, options?: ApiOptions): Promi
       body,
       ...(options?.keepalive ? { keepalive: true } : {}),
     });
+    if (method === "GET" && session && scope !== undefined) assertSessionStore(session, scope);
+    return result;
   } catch (err) {
     // An answer that did arrive keeps its status; anything else cut by the limit is a timeout.
     if (timedOut && !(err instanceof ApiError && err.status > 0)) throw new ApiTimeoutError();

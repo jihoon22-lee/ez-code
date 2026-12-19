@@ -175,7 +175,8 @@ func (s *State) executionRoutes(mux *http.ServeMux) {
 	serve := func(w http.ResponseWriter, r *http.Request) {
 		key := r.PathValue("key")
 		s.mu.Lock()
-		if _, ok := s.sessions[key]; key != "" && !ok {
+		session, ok := s.sessions[key]
+		if key != "" && !ok {
 			s.mu.Unlock()
 			http.NotFound(w, r)
 			return
@@ -195,6 +196,9 @@ func (s *State) executionRoutes(mux *http.ServeMux) {
 		}
 		revision := s.revision
 		s.mu.Unlock()
+		if key != "" && !acceptSessionStore(w, r, session.StorageScope) {
+			return
+		}
 		slices.SortFunc(items, func(a, b scopedExecution) int {
 			if n := cmp.Compare(b.Observed, a.Observed); n != 0 {
 				return n

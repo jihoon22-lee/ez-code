@@ -143,7 +143,7 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
         togglePin: () => togglePinSession(entry.key),
         rename: () => renameTab(entry),
         reveal: () => revealInSidebar(entry.key),
-        conversation: conversationExportActions(entry.key),
+        conversation: conversationExportActions(entry.key, entry.session.storageScope ?? ""),
         compact: () => askCompaction(entry.key),
       },
     );
@@ -199,7 +199,7 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
           startRename(childKey);
         },
         copyId: () => void copyText((target ?? root).native, "세션 ID를"),
-        conversation: conversationExportActions((target ?? root).key),
+        conversation: conversationExportActions((target ?? root).key, (target ?? root).storageScope ?? ""),
       },
     );
   };

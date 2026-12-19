@@ -45,16 +45,14 @@ import { mergeDraft } from "../lib/draft-merge";
 import {
   announce,
   copyConversation,
-  copyRange,
   exportCapability,
-  exportTurns,
   conversationExportActions,
   conversationExportState,
   SELECT_MODE,
   useConversationBusy,
   type CopyFormat,
-  type TurnContext,
 } from "../lib/conversation-actions";
+import { copyRange, exportTurns, type TurnContext } from "../lib/turn-actions";
 import {
   applyHistoryHead,
   createDisplayBuilder,
@@ -109,6 +107,7 @@ import {
   usePendingPrompts,
 } from "../store/pending-prompts";
 import { renameSession } from "../store/session-actions";
+import { storedSession } from "../store/session-storage";
 import { toast, useToasts } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
 import { ActionMenu } from "../ui/action-menu";
@@ -969,7 +968,7 @@ export function ChatPane({
     return () => window.removeEventListener("keydown", onKey);
   }, [selecting, focused, endSelection]);
   const exportReady = exportCapability(Boolean(provider?.health.api));
-  const exportBusy = useConversationBusy((s) => Boolean(s.busy[session.key]));
+  const exportBusy = useConversationBusy((s) => Boolean(s.busy[storedSession(session.key, scope)]));
 
   // Map checkpoints to user turns by label/timestamp proximity so users can restore before any turn
   const checkpointByUserTurn = useMemo(() => {
@@ -1104,6 +1103,7 @@ export function ChatPane({
       restore: (id) =>
         api(`/api/sessions/${encodeURIComponent(sessionKey)}/checkpoints/${encodeURIComponent(id)}/restore`, {
           method: "POST",
+          sessionStore: scope,
           body: {},
         }),
       notify: (item, sticky) => {
@@ -1349,7 +1349,7 @@ export function ChatPane({
         align="end"
         header={exportHeader}
         // The reason is said once, in the header.
-        items={() => buildConversationEntries(conversationExportState(session.key), conversationExportActions(session.key), { reasonOnEach: false })}
+        items={() => buildConversationEntries(conversationExportState(session.key), conversationExportActions(session.key, scope), { reasonOnEach: false })}
         trigger={
           <Button
             size="xs"
@@ -1375,7 +1375,7 @@ export function ChatPane({
       </Button>
     </div>
   ), [
-    session, editingTitle, startRename, searchOpen, planOpen, pendingPlanCount,
+    session, scope, editingTitle, startRename, searchOpen, planOpen, pendingPlanCount,
     setCollaborateSessionKey, provider?.protocol, treeOpen, selecting, endSelection,
     handleStartSelect, exportHeader, setMobileToolsOpen,
   ]);
@@ -1867,6 +1867,8 @@ export function ChatPane({
           onOpenChange={setTreeOpen}
           sessionKey={session.key}
           sessionTitle={session.title}
+          storageScope={scope}
+          readOnlyReview={session.readOnlyReview}
         />
       )}
 

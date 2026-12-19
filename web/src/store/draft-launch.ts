@@ -1,4 +1,4 @@
-import { ApiError, type api } from "../lib/api";
+import { ApiError, assertSessionStore, type api } from "../lib/api";
 import type { Session } from "../lib/types";
 import type { beginPrompt, submitPrompt } from "./pending-prompts";
 
@@ -6,7 +6,7 @@ import type { beginPrompt, submitPrompt } from "./pending-prompts";
 export interface DraftLaunch {
   project: string;
   workspace: string;
-  provider: { id: string; epoch: string };
+  provider: { id: string; epoch: string; storageScope?: string };
   model: string;
   agent: string;
   /** "" keeps the model's default. */
@@ -52,13 +52,17 @@ function reason(err: unknown): string {
  * report, so the row is idle and carries no variant.
  */
 async function createdRow(deps: DraftLaunchDeps, key: string, readOnlyReview: boolean | undefined, draft: DraftLaunch): Promise<Session> {
+  const scope = draft.provider.storageScope ?? "";
+  assertSessionStore(key, scope);
   let row = deps.session(key);
   if (row) return row;
   await deps.refreshState().catch(() => undefined);
+  assertSessionStore(key, scope);
   row = deps.session(key);
   if (row) return row;
   row = {
     readOnlyReview,
+    storageScope: scope,
     key,
     native: key.slice(key.indexOf("~") + 1),
     provider: draft.provider.id,
@@ -90,8 +94,10 @@ async function createdRow(deps: DraftLaunchDeps, key: string, readOnlyReview: bo
  */
 export async function launchDraft(deps: DraftLaunchDeps, draft: DraftLaunch): Promise<string> {
   const { prompt, variant, model } = draft;
+  const scope = draft.provider.storageScope ?? "";
   const created = await deps.request<{ key: string; readOnlyReview?: boolean }>("/api/sessions", {
     method: "POST",
+    sessionStore: scope,
     body: {
       project: draft.project,
       workspace: draft.workspace,
@@ -103,6 +109,8 @@ export async function launchDraft(deps: DraftLaunchDeps, draft: DraftLaunch): Pr
   });
   const key = created.key;
   const session = await createdRow(deps, key, created.readOnlyReview, draft);
+  assertSessionStore(key, scope);
+  if ((session.storageScope ?? "") !== scope) throw new ApiError(409, "세션 저장소가 변경되었습니다.");
   const generation = deps.generation();
   const epoch = draft.provider.epoch;
 
@@ -110,9 +118,11 @@ export async function launchDraft(deps: DraftLaunchDeps, draft: DraftLaunch): Pr
     try {
       await deps.request(`/api/sessions/${encodeURIComponent(key)}/composer`, {
         method: "PATCH",
+        sessionStore: scope,
         body: { project: session.project, workspace: session.workspace, epoch, generation, field: "model", value: model, variant },
       });
     } catch (err) {
+      assertSessionStore(key, scope);
       const kept = prompt
         ? `"${variant}" 설정이 적용되지 않아 첫 프롬프트를 보내지 않았습니다. 입력창에 남겨 두었으니 설정을 확인한 뒤 전송하세요.`
         : `"${variant}" 설정이 적용되지 않았습니다. 세션에서 다시 선택하세요.`;
@@ -124,6 +134,7 @@ export async function launchDraft(deps: DraftLaunchDeps, draft: DraftLaunch): Pr
       deps.openSession(key);
       return key;
     }
+    assertSessionStore(key, scope);
   }
 
   if (!prompt) {

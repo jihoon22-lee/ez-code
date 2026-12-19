@@ -273,9 +273,8 @@ func (s *State) extensionEnvelope(cfg Config, epoch string, body obj) obj {
 }
 
 func (s *State) sessionExtensions(w http.ResponseWriter, r *http.Request) {
-	scope, p, _, _, online := s.historyReady(r.PathValue("key"))
+	scope, p, _, _, online := s.requestHistory(w, r)
 	if p == nil {
-		http.NotFound(w, r)
 		return
 	}
 	if !online {
@@ -286,7 +285,12 @@ func (s *State) sessionExtensions(w http.ResponseWriter, r *http.Request) {
 	if withheld(w, p, scope.Directory) {
 		return
 	}
-	writeJSON(w, s.extensionEnvelope(p.Config, p.epoch, queryProviderExtensions(r.Context(), p, scope.Directory)))
+	info := queryProviderExtensions(r.Context(), p, scope.Directory)
+	if !s.historyCurrent(scope, p) {
+		http.Error(w, "세션 연결이 변경됐습니다.", http.StatusConflict)
+		return
+	}
+	writeJSON(w, s.extensionEnvelope(p.Config, p.epoch, info))
 }
 
 func (s *State) workspaceExtensions(w http.ResponseWriter, r *http.Request) {

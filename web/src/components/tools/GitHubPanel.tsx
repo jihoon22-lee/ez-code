@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, CheckCircle2, CircleDot, ExternalLink, GitBranch, GitPullRequest, MessageSquarePlus, Plus, RefreshCw, XCircle } from "lucide-react";
-import { api, ApiError } from "../../lib/api";
+import { api, ApiError, assertSessionStore } from "../../lib/api";
 import { latestRequests } from "../../lib/latest-request";
 import { cn } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
@@ -100,7 +100,9 @@ export function GitHubPanel({
       return;
     }
     try {
+      const scope = prov.storageScope ?? "";
       const res = await api<import("../../lib/types").Session>("/api/sessions", {
+        sessionStore: scope,
         method: "POST",
         body: {
           project: projectId,
@@ -111,8 +113,10 @@ export function GitHubPanel({
           title: `${kind === "pulls" ? "PR" : "Issue"} #${item.number}: ${item.title.slice(0, 40)}`,
         },
       });
+      assertSessionStore(res.key, scope);
       useAppStore.getState().upsertSession({
         ...res,
+        storageScope: scope,
         project: res.project || projectId,
         workspace: res.workspace || workspaceId,
         provider: res.provider || prov.id,

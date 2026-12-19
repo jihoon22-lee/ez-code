@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MediaAssetsPanel } from "./MediaAssetsPanel";
+import { providerOfSessionKey, selectSessionStores } from "../../store/session-storage";
 
 const media = vi.hoisted(() => ({ change: (_: { key: string }) => {}, unsubscribe: vi.fn() }));
 vi.mock("../../store/app-store", () => ({
@@ -25,10 +26,12 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  selectSessionStores([{ id: "oc" }]);
   vi.unstubAllGlobals();
 });
 
 function render(sessionKey = "oc~ses_1", storageScope = "original") {
+  selectSessionStores([{ id: providerOfSessionKey(sessionKey), storageScope }]);
   return act(async () => root.render(<MediaAssetsPanel key={sessionKey + storageScope} sessionKey={sessionKey} storageScope={storageScope} />));
 }
 

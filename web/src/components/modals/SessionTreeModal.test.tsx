@@ -3,6 +3,23 @@ import { describe, expect, it } from "vitest";
 import { SessionTreeBody } from "./SessionTreeModal";
 
 describe("SessionTreeBody", () => {
+  it("keeps the tree readable without a branch action for a read-only review", () => {
+    const html = renderToStaticMarkup(
+      <SessionTreeBody
+        loading={false}
+        error=""
+        branchingId=""
+        data={{
+          supported: true,
+          protocol: "omp-acp",
+          nodes: [{ id: "s", type: "message", role: "assistant", preview: "review result", onBranch: true }],
+        }}
+      />,
+    );
+    expect(html).toContain("review result");
+    expect(html).not.toContain("여기서 분기");
+  });
+
   it("renders JSONL tree nodes with active leaf and branch action", () => {
     const html = renderToStaticMarkup(
       <SessionTreeBody

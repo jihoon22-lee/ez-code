@@ -84,7 +84,7 @@ func TestV060M5MessageSearchIndexAndGlobalSearch(t *testing.T) {
 		}
 	}
 	for _, q := range []string{"exponential", "지수 백오프"} {
-		hits, err := idx.search(context.Background(), q, 5, owners)
+		hits, _, err := idx.search(context.Background(), q, 5, owners)
 		if err != nil || len(hits) != 2 {
 			t.Fatalf("distinct sessions: %v %v", hits, err)
 		}

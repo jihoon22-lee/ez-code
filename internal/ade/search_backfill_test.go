@@ -60,7 +60,7 @@ func TestSearchResumesUnreadHistoryAcrossRestart(t *testing.T) {
 	if !s.indexSessionPage(ctx, key, prev, map[string]indexVisit{}) {
 		t.Fatal("restarted worker made no progress")
 	}
-	hits, err := s.searchIndex.search(ctx, "earliest", 10, map[string]string{key: prev.Owner})
+	hits, _, err := s.searchIndex.search(ctx, "earliest", 10, map[string]string{key: prev.Owner})
 	if err != nil || len(hits) != 1 || len(requested) != 2 || requested[1] != "old-page" {
 		t.Fatal(hits, requested, err)
 	}

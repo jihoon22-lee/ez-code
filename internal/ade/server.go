@@ -651,8 +651,7 @@ func (s *State) sessionLookup(w http.ResponseWriter, r *http.Request) (Session, 
 		http.NotFound(w, r)
 		return row, nil
 	}
-	if scope := r.Header.Get("X-Ez-Session-Store"); scope != "" && scope != "v1:"+row.StorageScope {
-		refuseWithCode(w, codeSessionStoreChanged, "세션 저장소가 변경되었습니다.", http.StatusConflict)
+	if !acceptSessionStore(w, r, row.StorageScope) {
 		return row, nil
 	}
 	ws, ok := s.projects[row.Project].workspace(row.Workspace)
@@ -661,7 +660,7 @@ func (s *State) sessionLookup(w http.ResponseWriter, r *http.Request) (Session, 
 		return row, nil
 	}
 	prov := s.providers[row.Provider]
-	if prov == nil {
+	if prov == nil || prov.storageScope != row.StorageScope {
 		http.NotFound(w, r)
 		return row, nil
 	}
@@ -680,7 +679,12 @@ func (s *State) sessionLookup(w http.ResponseWriter, r *http.Request) (Session, 
 
 // sessionRequest is what POST /api/sessions accepts, and what a schedule
 // asks for when it opens a session of its own.
-type sessionRequest struct{ Provider, Title, Agent, Model, Project, Workspace, ReviewSource string }
+type sessionRequest struct {
+	Provider, Title, Agent, Model, Project, Workspace, ReviewSource string
+	ReviewSourceStore                                               *string
+}
+
+var errSessionStoreChanged = refuse(http.StatusConflict, scheduleNoticeMessages[goneStorage])
 
 // requestError is a refusal with the status and the text a route answers
 // with. An error that is not one came from Native (see nativeError).
@@ -700,7 +704,16 @@ func (s *State) createSessionRoute(ctx context.Context) http.HandlerFunc {
 		if !input(w, r, &in) {
 			return
 		}
-		key, readOnlyReview, err := s.createSession(ctx, in)
+		owner, valid := requestedSessionStore(r)
+		if !valid {
+			refuseStoreChange(w)
+			return
+		}
+		key, readOnlyReview, err := s.createSessionInStore(ctx, owner, in)
+		if errors.Is(err, errSessionStoreChanged) {
+			refuseStoreChange(w)
+			return
+		}
 		var refusal *requestError
 		if errors.As(err, &refusal) {
 			http.Error(w, refusal.message, refusal.status)
@@ -710,19 +723,19 @@ func (s *State) createSessionRoute(ctx context.Context) http.HandlerFunc {
 			nativeError(w, err)
 			return
 		}
-		writeJSON(w, obj{"key": key, "readOnlyReview": readOnlyReview})
+		created := obj{"key": key, "readOnlyReview": readOnlyReview}
+		if owner != nil {
+			created["storageScope"] = *owner
+		}
+		writeJSON(w, created)
 	}
 }
 
-// createSession opens a Native session in a registered workspace and returns
+// createSessionInStore opens a Native session in a registered workspace and returns
 // its key, with the checks and the messages of POST /api/sessions. ctx is
 // the Daemon's lifetime: the session and its review reservation outlive the
 // request that asked for them. The project stays read-locked throughout, as
 // for every other change in the project.
-func (s *State) createSession(ctx context.Context, in sessionRequest) (string, bool, error) {
-	return s.createSessionInStore(ctx, nil, in)
-}
-
 func (s *State) createSessionInStore(ctx context.Context, owner *string, in sessionRequest) (string, bool, error) {
 	if strings.TrimSpace(in.Title) == "" {
 		in.Title = defaultSessionTitle
@@ -761,7 +774,7 @@ func (s *State) createSessionInStore(ctx context.Context, owner *string, in sess
 	}
 	defer release()
 	if owner != nil && *owner != p.storageScope {
-		return "", false, refuse(409, scheduleNoticeMessages[goneStorage])
+		return "", false, errSessionStoreChanged
 	}
 	choices := p.choices()
 	if !slices.Contains(choices.agents, in.Agent) || !slices.Contains(choices.models, in.Model) {
@@ -788,6 +801,9 @@ func (s *State) createSessionInStore(ctx context.Context, owner *string, in sess
 		s.mu.Unlock()
 		if !ok || source.Project != project.ID || source.Workspace != workspace.ID {
 			return "", false, refuse(409, "원본 리뷰 세션의 작업 경로가 다릅니다.")
+		}
+		if in.ReviewSourceStore != nil && *in.ReviewSourceStore != source.StorageScope {
+			return "", false, errSessionStoreChanged
 		}
 		if !p.supportsReadOnlyReview() {
 			return "", false, refuse(409, errReadOnlyReview.Error())

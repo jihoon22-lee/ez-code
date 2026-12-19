@@ -959,9 +959,8 @@ func (s *State) exportRoutes(mux *http.ServeMux) {
 			http.Error(w, "내보낼 형식과 범위를 확인하세요.", http.StatusBadRequest)
 			return
 		}
-		scope, p, _, _, online := s.historyReady(r.PathValue("key"))
+		scope, p, _, _, online := s.requestHistory(w, r)
 		if p == nil {
-			http.NotFound(w, r)
 			return
 		}
 		if withheld(w, p, scope.Directory) {
@@ -971,7 +970,7 @@ func (s *State) exportRoutes(mux *http.ServeMux) {
 			http.Error(w, "Provider가 오프라인이라 대화 기록을 읽을 수 없습니다. Provider를 다시 시작한 뒤 내보내세요.", http.StatusServiceUnavailable)
 			return
 		}
-		release, admitted := exportSlots.acquire(scope.Key)
+		release, admitted := exportSlots.acquire(storedKey(scope.StorageScope, scope.Key))
 		if !admitted {
 			http.Error(w, "이 대화를 이미 내보내고 있습니다. 끝난 뒤 다시 시도하세요.", http.StatusTooManyRequests)
 			return

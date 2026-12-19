@@ -555,8 +555,7 @@ export function createPendingStore(deps: PendingDeps) {
 type PendingStore = ReturnType<typeof createPendingStore>;
 const stores = new Map<string, PendingStore>();
 
-function storeFor(sessionKey: string) {
-  const scope = sessionScope(sessionKey);
+function storeFor(sessionKey: string, scope = sessionScope(sessionKey)) {
   let store = stores.get(scope);
   if (!store) {
     store = createPendingStore({
@@ -582,7 +581,7 @@ export const checkFailed: PendingStore["checkFailed"] = (s, key) => storeFor(s).
 export const nextRequestId: PendingStore["nextRequestId"] = (s, key) => storeFor(s).nextRequestId(s, key);
 export const recheckReceipts: PendingStore["recheckReceipts"] = (s) => storeFor(s).recheckReceipts(s);
 export const discardPending: PendingStore["discardPending"] = (s, key) => storeFor(s).discardPending(s, key);
-export const wasResolved: PendingStore["wasResolved"] = (s, key) => storeFor(s).wasResolved(s, key);
+export const wasResolved = (s: string, key: string, scope?: string) => storeFor(s, scope).wasResolved(s, key);
 export const reconcileSessionPending: PendingStore["reconcileSessionPending"] = (s, rows, after) =>
   storeFor(s).reconcileSessionPending(s, rows, after);
 
@@ -592,8 +591,8 @@ keepsSessionState({
   sessions: () => [...stores].flatMap(([scope, store]) => store.heldSessions().filter((s) => sessionScope(s) === scope)),
 });
 
-export function getPendingPrompts(sessionKey: string): SessionPending {
-  return storeFor(sessionKey).read(sessionKey);
+export function getPendingPrompts(sessionKey: string, scope?: string): SessionPending {
+  return storeFor(sessionKey, scope).read(sessionKey);
 }
 
 export function onPendingChange(sessionKey: string, fn: () => void) {

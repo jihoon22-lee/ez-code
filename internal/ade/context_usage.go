@@ -199,9 +199,8 @@ func contextUsageFromNative(raw nativeContextUsage, sessionID string) (*contextU
 // query is not read: prompt text is never asked of Native.
 func (s *State) sessionContextUsage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	scope, p, _, _, online := s.historyReady(r.PathValue("key"))
+	scope, p, _, _, online := s.requestHistory(w, r)
 	if p == nil {
-		http.NotFound(w, r)
 		return
 	}
 	if withheld(w, p, scope.Directory) {
@@ -236,6 +235,10 @@ func (s *State) sessionContextUsage(w http.ResponseWriter, r *http.Request) {
 		return
 	case err != nil:
 		nativeError(w, err)
+		return
+	}
+	if !s.historyCurrent(scope, p) {
+		http.Error(w, "세션 연결이 변경됐습니다.", http.StatusConflict)
 		return
 	}
 	view.Session = scope.Key

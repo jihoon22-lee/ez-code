@@ -6,20 +6,9 @@ import {
   type CopyFormat,
 } from "./menus/conversation-menus";
 import { useAppStore } from "../store/app-store";
+import { onStoreSwitch, providerOfSessionKey, sessionScope, storedSession } from "../store/session-storage";
 import { toast, useToasts } from "../store/toast-store";
-import {
-  conversationDocument,
-  exportFilename,
-  turnMarkdown,
-  turnPlainText,
-  turnsMarkdown,
-  turnsPlainText,
-  type DocumentMeta,
-  type FormatOptions,
-} from "./conversation-format";
-import type { GroupedTurn } from "./turn-grouping";
-import type { Session } from "./types";
-import { basename } from "./utils";
+import { exportFilename } from "./export-text";
 
 // Copy and export actions, independent of any component so a turn's menu,
 // the pane's context bar, a context menu or the sidebar can all call them.
@@ -35,6 +24,7 @@ export interface CopyFallback {
   title: string;
   text: string;
   reason: string;
+  sessionKey?: string;
 }
 
 export interface LargeCopy {
@@ -59,6 +49,13 @@ export const useCopyDialogs = create<CopyDialogState>((set) => ({
   setFallback: (fallback) => set({ fallback }),
   setLarge: (large) => set({ large }),
 }));
+
+// A confirmation or clipboard fallback can outlive the conversation pane.
+onStoreSwitch((changed) => {
+  const dialogs = useCopyDialogs.getState();
+  if (dialogs.large && changed.has(providerOfSessionKey(dialogs.large.sessionKey))) dialogs.setLarge(null);
+  if (dialogs.fallback?.sessionKey && changed.has(providerOfSessionKey(dialogs.fallback.sessionKey))) dialogs.setFallback(null);
+});
 
 // --- announcements -----------------------------------------------------------
 
@@ -93,7 +90,7 @@ const ANNOUNCE_MS = 8000;
 const clearTimers: Record<"status" | "alert", number> = { status: 0, alert: 0 };
 
 /** A visible toast that is also announced. */
-function notify(title: string, kind: "info" | "success" | "error", detail?: string, key?: string) {
+export function notify(title: string, kind: "info" | "success" | "error", detail?: string, key?: string) {
   if (key) useToasts.getState().push({ title, kind, detail, key });
   else toast(title, kind, detail);
   announce(detail ? `${title} · ${detail}` : title, kind === "error" ? "alert" : "status");
@@ -147,7 +144,8 @@ function legacyCopy(text: string): boolean {
  * no permission, lost user gesture), the text opens in a dialog to copy by
  * hand, so nothing is silently lost. Resolves true when the clipboard has it.
  */
-export async function writeClipboard(text: string, title = "복사할 내용"): Promise<boolean> {
+export async function writeClipboard(text: string, title = "복사할 내용", sessionKey?: string): Promise<boolean> {
+  const owner = sessionKey && storedSession(sessionKey);
   let reason = "이 브라우저는 클립보드 쓰기를 지원하지 않습니다.";
   if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
     try {
@@ -159,74 +157,17 @@ export async function writeClipboard(text: string, title = "복사할 내용"): 
         : "클립보드에 쓰지 못했습니다.";
     }
   }
+  if (sessionKey && owner !== storedSession(sessionKey)) return false;
   if (legacyCopy(text)) return true;
   // The dialog says what happened; a toast behind its scrim would repeat it.
-  useCopyDialogs.getState().setFallback({ title, text, reason });
+  useCopyDialogs.getState().setFallback({ title, text, reason, sessionKey });
   announce(`클립보드에 복사하지 못했습니다. ${reason} 열린 창에서 직접 복사하세요.`, "alert");
   return false;
 }
 
-// --- per turn and ranges ---------------------------------------------------
-
-export interface TurnContext {
-  workspaceDir?: string;
-  surfaces?: FormatOptions["surfaces"];
-}
-
-/** The text one turn copies to in the given format. */
-export function turnText(turn: GroupedTurn, format: CopyFormat, ctx: TurnContext = {}): string {
-  const opts = { workspaceDir: ctx.workspaceDir, surfaces: ctx.surfaces };
-  if (format === "text") return turnPlainText(turn, opts);
-  return turnMarkdown(turn, { ...opts, tools: format === "tools" });
-}
-
-/** "응답을" / "내 메시지를": the object of a single-turn copy. */
-function turnObject(turn: GroupedTurn) {
-  return turn.kind === "user" ? "내 메시지를" : "응답을";
-}
-
-/**
- * Copies one turn (Markdown unless another format is asked for). The result
- * is announced; `toast` also shows it (callers with inline feedback leave it off).
- * Resolves the feedback sentence, or "" when nothing was copied.
- */
-export async function copyTurn(
-  turn: GroupedTurn,
-  format: CopyFormat = "markdown",
-  ctx: TurnContext & { toast?: boolean } = {},
-): Promise<string> {
-  const text = turnText(turn, format, ctx);
-  if (!text) {
-    notify("복사할 내용이 없습니다", "info");
-    return "";
-  }
-  if (!(await writeClipboard(text, "메시지 복사"))) return "";
-  const message = copiedMessage(turnObject(turn), format, byteSize(text));
-  if (ctx.toast) notify(message, "success");
-  else announce(message);
-  return message;
-}
-
-/** Copies several turns (a range or a selection), each under its role heading. */
-export async function copyRange(
-  turns: GroupedTurn[],
-  format: CopyFormat = "markdown",
-  ctx: TurnContext & { note?: string } = {},
-): Promise<boolean> {
-  if (turns.length === 0) {
-    notify("복사할 메시지가 없습니다", "info");
-    return false;
-  }
-  const opts = { workspaceDir: ctx.workspaceDir, surfaces: ctx.surfaces, tools: format === "tools" };
-  const text = format === "text" ? turnsPlainText(turns, opts) : turnsMarkdown(turns, opts);
-  const ok = await writeClipboard(text, `메시지 ${turns.length}개 복사`);
-  if (ok) notify(copiedMessage(`메시지 ${turns.length}개를`, format, byteSize(text)), "success", ctx.note);
-  return ok;
-}
-
 // --- documents -------------------------------------------------------------
 
-function downloadBlob(blob: Blob, filename: string) {
+export function downloadBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -236,35 +177,6 @@ function downloadBlob(blob: Blob, filename: string) {
   link.click();
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
-}
-
-/** Header facts of a session's document, from what the app already knows. */
-export function sessionDocumentMeta(session: Session, at = Date.now()): DocumentMeta {
-  const { projects, providers, sessions } = useAppStore.getState();
-  const project = projects.find((p) => p.id === session.project);
-  const workspace = project?.workspaces.find((w) => w.id === session.workspace);
-  const parent = session.parentNative
-    ? sessions.find((s) => s.provider === session.provider && s.native === session.parentNative)
-    : undefined;
-  return {
-    title: session.title,
-    project: project?.name,
-    workspace: workspace ? workspace.branch || basename(workspace.directory) : undefined,
-    provider: providers.find((p) => p.id === session.provider)?.name,
-    model: session.model,
-    parent: parent ? parent.title || "제목 없는 세션" : undefined,
-    exportedAt: at,
-  };
-}
-
-/** Downloads selected turns as a Markdown document (built in the browser; the turns are on screen). */
-export function exportTurns(session: Session, turns: GroupedTurn[], ctx: TurnContext = {}, tools = false) {
-  if (turns.length === 0) return;
-  const at = Date.now();
-  const doc = conversationDocument(sessionDocumentMeta(session, at), turns, { ...ctx, tools });
-  const name = exportFilename(session.title, at);
-  downloadBlob(new Blob([doc], { type: "text/markdown;charset=utf-8" }), name);
-  notify(`메시지 ${turns.length}개를 Markdown 파일로 저장했습니다`, "success", name);
 }
 
 export interface ConversationOptions {
@@ -314,12 +226,15 @@ export function sessionLabel(title: string): string {
   return `‘${name.length > 40 ? `${name.slice(0, 39)}…` : name}’`;
 }
 
-async function fetchExport(sessionKey: string, opts: ConversationOptions, signal?: AbortSignal): Promise<Response> {
+async function fetchExport(sessionKey: string, opts: ConversationOptions, signal: AbortSignal): Promise<Response> {
   let res: Response;
   try {
-    res = await fetch(exportUrl(sessionKey, opts), { credentials: "same-origin", signal });
+    res = await fetch(exportUrl(sessionKey, opts), {
+      credentials: "same-origin", signal, headers: { "X-Ez-Session-Store": "v1:" + sessionScope(sessionKey) },
+    });
   } catch {
-    throw new Error(signal?.aborted ? EXPORT_TIMED_OUT : "서버와 연결할 수 없습니다. 네트워크 또는 Daemon 상태를 확인하세요.");
+    if (signal.aborted) throw signal.reason;
+    throw new Error("서버와 연결할 수 없습니다. 네트워크 또는 Daemon 상태를 확인하세요.");
   }
   if (!res.ok) {
     const text = (await res.text().catch(() => "")).trim();
@@ -352,11 +267,13 @@ async function readChunks(res: Response, progress: () => void): Promise<Blob> {
   return new Blob(parts, { type });
 }
 
-async function readBody<T>(read: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+async function readBody<T>(read: () => Promise<T>, signal: AbortSignal): Promise<T> {
   try {
-    return await read();
+    const result = await read();
+    signal.throwIfAborted();
+    return result;
   } catch {
-    throw new Error(signal?.aborted ? EXPORT_TIMED_OUT : ABORTED_EXPORT);
+    throw signal.aborted ? signal.reason : new Error(ABORTED_EXPORT);
   }
 }
 
@@ -370,7 +287,7 @@ interface BusyState {
 export const useConversationBusy = create<BusyState>(() => ({ busy: {} }));
 
 export function conversationBusy(sessionKey: string): boolean {
-  return Boolean(useConversationBusy.getState().busy[sessionKey]);
+  return Boolean(useConversationBusy.getState().busy[storedSession(sessionKey)]);
 }
 
 /**
@@ -390,10 +307,11 @@ async function guarded(
     notify("이미 이 대화를 불러오고 있습니다", "info", "끝나면 다시 시도하세요.");
     return false;
   }
-  useConversationBusy.setState((s) => ({ busy: { ...s.busy, [sessionKey]: true } }));
+  const owner = storedSession(sessionKey);
+  useConversationBusy.setState((s) => ({ busy: { ...s.busy, [owner]: true } }));
   const label = sessionLabel(useAppStore.getState().sessionsByKey[sessionKey]?.title ?? "");
   const toasts = useToasts.getState();
-  const id = toasts.push({ kind: "info", title: progress, detail: `${label} · 전체 기록을 모으고 있습니다.`, key: toastKey(sessionKey) }, true);
+  const id = toasts.push({ kind: "info", title: progress, detail: `${label} · 전체 기록을 모으고 있습니다.`, key: toastKey(owner) }, true);
   announce(`${progress} ${label}`);
   let settled = false;
   const finish = (title: string, kind: "success" | "error" | "info", note?: string) => {
@@ -405,20 +323,24 @@ async function guarded(
   };
   // A Daemon that stops answering must not leave the session busy for good.
   const controller = new AbortController();
+  const unsubscribe = onStoreSwitch((changed) => {
+    if (changed.has(providerOfSessionKey(sessionKey))) controller.abort(new Error(ABORTED_EXPORT));
+  });
   let timer: ReturnType<typeof setTimeout> | undefined;
   const tick = () => {
     clearTimeout(timer);
-    timer = setTimeout(() => controller.abort(), EXPORT_IDLE_MS);
+    timer = setTimeout(() => controller.abort(new Error(EXPORT_TIMED_OUT)), EXPORT_IDLE_MS);
   };
   tick();
   try {
     return await run(finish, controller.signal, tick);
   } finally {
+    unsubscribe();
     clearTimeout(timer);
     if (!settled) useToasts.getState().dismiss(id);
     useConversationBusy.setState((s) => {
       const busy = { ...s.busy };
-      delete busy[sessionKey];
+      delete busy[owner];
       return { busy };
     });
   }
@@ -432,6 +354,7 @@ export function exportConversation(sessionKey: string, opts: ConversationOptions
       const res = await fetchExport(sessionKey, opts, signal);
       progress();
       const blob = await readBody(() => readChunks(res, progress), signal);
+      signal.throwIfAborted();
       const ext = opts.format === "json" ? "json" : "md";
       const session = useAppStore.getState().sessionsByKey[sessionKey];
       const name = dispositionFilename(res.headers.get("Content-Disposition")) || exportFilename(session?.title ?? "", Date.now(), ext);
@@ -465,6 +388,7 @@ export function copyConversation(sessionKey: string, opts: ConversationOptions =
       const res = await fetchExport(sessionKey, { ...opts, format: "markdown" }, signal);
       progress();
       const text = await readBody(async () => (await readChunks(res, progress)).text(), signal);
+      signal.throwIfAborted();
       size = byteSize(text);
       if (size > LARGE_COPY_BYTES) throw new TooLarge(text);
       return text;
@@ -485,7 +409,8 @@ export function copyConversation(sessionKey: string, opts: ConversationOptions =
     };
     const viaFallback = async (text: string) => {
       // On refusal the fallback dialog explains; the progress toast just goes away.
-      return (await writeClipboard(text, "대화 전체 복사")) ? done() : false;
+      if (signal.aborted) return failed(signal.reason);
+      return (await writeClipboard(text, "대화 전체 복사", sessionKey)) ? done() : false;
     };
 
     // A ClipboardItem accepts a pending value, so the copy keeps the click's
@@ -515,8 +440,8 @@ export function copyConversation(sessionKey: string, opts: ConversationOptions =
 
 /** "그래도 복사" in the size dialog: a fresh click, so the clipboard accepts it. */
 export async function copyLargeAnyway(large: LargeCopy): Promise<boolean> {
-  const ok = await writeClipboard(large.text, "대화 전체 복사");
-  if (ok) notify(copiedMessage("대화 전체를", large.opts.tools ? "tools" : "markdown", large.bytes), "success", sessionLabel(large.title), toastKey(large.sessionKey));
+  const ok = await writeClipboard(large.text, "대화 전체 복사", large.sessionKey);
+  if (ok) notify(copiedMessage("대화 전체를", large.opts.tools ? "tools" : "markdown", large.bytes), "success", sessionLabel(large.title), toastKey(storedSession(large.sessionKey)));
   return ok;
 }
 
@@ -524,7 +449,7 @@ export async function copyLargeAnyway(large: LargeCopy): Promise<boolean> {
 export function saveLargeAsFile(large: LargeCopy) {
   const name = exportFilename(large.title, Date.now());
   downloadBlob(new Blob([large.text], { type: "text/markdown;charset=utf-8" }), name);
-  notify(`대화를 Markdown 파일로 저장했습니다 · ${formatBytes(large.bytes)}`, "success", name, toastKey(large.sessionKey));
+  notify(`대화를 Markdown 파일로 저장했습니다 · ${formatBytes(large.bytes)}`, "success", name, toastKey(storedSession(large.sessionKey)));
 }
 
 export function formatBytes(bytes: number): string {
@@ -570,11 +495,19 @@ export function conversationExportState(sessionKey: string): ConversationExportS
   return { ...capability, busy: conversationBusy(sessionKey) };
 }
 
-export function conversationExportActions(sessionKey: string): ConversationExportActions {
+export function conversationExportActions(sessionKey: string, scope = sessionScope(sessionKey)): ConversationExportActions {
+  // An open menu can still hold the previous session's callbacks.
+  const action = (run: () => Promise<boolean>) => () => {
+    if (sessionScope(sessionKey) !== scope) {
+      notify("세션 저장소가 변경되었습니다. 메뉴를 다시 여세요.", "error");
+      return;
+    }
+    void run();
+  };
   return {
-    copy: () => void copyConversation(sessionKey),
-    copyWithTools: () => void copyConversation(sessionKey, { tools: true }),
-    saveMarkdown: () => void exportConversation(sessionKey),
-    saveJson: () => void exportConversation(sessionKey, { format: "json", tools: true }),
+    copy: action(() => copyConversation(sessionKey)),
+    copyWithTools: action(() => copyConversation(sessionKey, { tools: true })),
+    saveMarkdown: action(() => exportConversation(sessionKey)),
+    saveJson: action(() => exportConversation(sessionKey, { format: "json", tools: true })),
   };
 }

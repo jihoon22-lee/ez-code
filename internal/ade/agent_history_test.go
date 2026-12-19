@@ -333,7 +333,7 @@ func checkLiveAgentHistory(t *testing.T, s *State, p *Provider, dir, sid, stream
 		t.Fatal("not indexed")
 	}
 	scope := map[string]string{key: searchOwner(s.sessions[key], dir, p.storageKey())}
-	if hits, err := s.searchIndex.search(ctx, "Hello", 10, scope); err != nil || len(hits) != 1 || hits[0].Session != key {
+	if hits, _, err := s.searchIndex.search(ctx, "Hello", 10, scope); err != nil || len(hits) != 1 || hits[0].Session != key {
 		t.Fatalf("search: %v %v", hits, err)
 	}
 }

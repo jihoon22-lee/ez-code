@@ -67,8 +67,11 @@ func (p *Provider) workspaceChoices(ctx context.Context) (workspaceChoices, erro
 }
 
 func (s *State) nativeComposerCatalog(w http.ResponseWriter, r *http.Request) {
-	scope, p, _, _, online := s.historyReady(r.PathValue("key"))
-	if !online || p == nil || !p.manageSessions {
+	scope, p, _, _, online := s.requestHistory(w, r)
+	if p == nil {
+		return
+	}
+	if !online || !p.manageSessions {
 		http.Error(w, "Native 입력을 사용할 수 없습니다.", http.StatusConflict)
 		return
 	}

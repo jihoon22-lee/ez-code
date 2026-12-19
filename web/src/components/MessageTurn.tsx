@@ -22,7 +22,8 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { copyTurn, writeClipboard, type CopyFormat } from "../lib/conversation-actions";
+import { copyTurn } from "../lib/turn-actions";
+import { writeClipboard, type CopyFormat } from "../lib/conversation-actions";
 import { buildTurnMenu } from "../lib/menus/conversation-menus";
 import {
   CUT_RUN,

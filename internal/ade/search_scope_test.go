@@ -107,6 +107,55 @@ func TestSearchMatchesOnlyTheRegisteredStoreAndVisibleWorkspaces(t *testing.T) {
 	}
 }
 
+func TestSearchWordsSpanMetadataButNotFieldBoundaries(t *testing.T) {
+	s, p := searchFixture(t)
+	ws := Workspace{ID: "work", Directory: "/Code/Workspace"}
+	s.projects["ProjectID"] = Project{ID: "ProjectID", Name: "봄 프로젝트", Workspaces: []Workspace{ws}}
+	row := Session{Key: "oc~Native", Native: "Native", Provider: p.ID, Workspace: ws.ID, Project: "ProjectID", Title: "Résumé 설계", Status: "busy"}
+	s.sessions[row.Key] = row
+	for _, query := range []string{"RÉSUMÉ 설계", "프로젝트\tWORKSPACE  실행", "oc~native OpenCODE 설계", "세션\u3000PROJECTID busy"} {
+		got := querySearch(t, s, query)
+		if len(got.Items) != 1 || got.Items[0].Session != row.Key || got.Items[0].Title != row.Title {
+			t.Fatalf("metadata %q: %+v", query, got.Items)
+		}
+	}
+	for _, query := range []string{"설계oc", "프로젝트/code", "OpenCodeNative", "실행 없음"} {
+		if items := querySearch(t, s, query).Items; len(items) != 0 {
+			t.Fatalf("joined unrelated fields for %q: %+v", query, items)
+		}
+	}
+}
+
+func TestSearchCompleteAndPartialHistoriesShareVisibility(t *testing.T) {
+	s, _ := searchFixture(t)
+	idx := s.searchIndex
+	owners := map[string]string{"full": "A", "part": "B", "hidden": "different"}
+	for _, row := range []struct{ session, owner, text string }{
+		{"full", "A", "초봄 기록"}, {"part", "B", "이른초봄 기록"}, {"hidden", "C", "초봄 기록"},
+	} {
+		p := indexProgress{Owner: row.owner, Complete: row.session != "part"}
+		msg := historyMessage{ID: "id", Role: "user", Text: row.text}
+		if err := idx.savePage(t.Context(), Session{Key: row.session}, p, true, []historyMessage{msg}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, fts := range []bool{idx.useFTS, false} {
+		idx.useFTS = fts
+		hits, complete, err := idx.search(t.Context(), "초봄", 10, owners)
+		if err != nil || complete != 1 || len(hits) != 2 || hits[0].Session == hits[1].Session ||
+			hits[0].Session == "hidden" || hits[1].Session == "hidden" || (fts && hits[0].Session != "full") {
+			t.Fatalf("fts=%t complete=%d hits=%+v err=%v", fts, complete, hits, err)
+		}
+		// Keep the same keys and change only the owners.
+		owners["full"], owners["hidden"] = "other", "C"
+		hits, complete, err = idx.search(t.Context(), "초봄", 10, owners)
+		if err != nil || complete != 1 || len(hits) != 2 || hits[0].Session == "full" || hits[1].Session == "full" {
+			t.Fatalf("stale owners: complete=%d hits=%+v err=%v", complete, hits, err)
+		}
+		owners["full"], owners["hidden"] = "A", "different"
+	}
+}
+
 func TestSearchFiltersBeforeRankingAndKeepsDistinctSessions(t *testing.T) {
 	s, _ := searchFixture(t)
 	idx := s.searchIndex
@@ -134,9 +183,9 @@ func TestSearchFiltersBeforeRankingAndKeepsDistinctSessions(t *testing.T) {
 	for _, fts := range []bool{hasFTS, false} {
 		idx.useFTS = fts
 		for _, q := range []string{"indexed", "indexed phrase", "한글단어", "글단어", "%_!"} {
-			hits, err := idx.search(t.Context(), q, 10, owners)
-			if err != nil || len(hits) != 10 {
-				t.Fatalf("fts=%v, query %q, hits=%d: %v", fts, q, len(hits), err)
+			hits, complete, err := idx.search(t.Context(), q, 10, owners)
+			if err != nil || len(hits) != 10 || complete != 15 {
+				t.Fatalf("fts=%v, query %q, hits=%d, complete=%d: %v", fts, q, len(hits), complete, err)
 			}
 			for i, h := range hits {
 				if h.Session != fmt.Sprintf("session-%02d", i) || !strings.Contains(h.Snippet, "phrase 00") {
@@ -145,16 +194,16 @@ func TestSearchFiltersBeforeRankingAndKeepsDistinctSessions(t *testing.T) {
 			}
 		}
 		for _, scope := range []map[string]string{nil, {}, {"session-00": "stale"}} {
-			got, err := idx.search(t.Context(), "indexed", 10, scope)
-			if err != nil || len(got) > 0 {
-				t.Fatalf("visibility: %v %v", got, err)
+			got, complete, err := idx.search(t.Context(), "indexed", 10, scope)
+			if err != nil || len(got) > 0 || complete != 0 {
+				t.Fatalf("visibility: %v complete=%d %v", got, complete, err)
 			}
 		}
 	}
 	if hasFTS {
 		idx.useFTS = true
 		for _, q := range []string{"inde phr", `"indexed"`} {
-			hits, err := idx.search(t.Context(), q, 4, owners)
+			hits, _, err := idx.search(t.Context(), q, 4, owners)
 			if err != nil || len(hits) != 4 {
 				t.Fatalf("prefix match %q: %v %v", q, hits, err)
 			}

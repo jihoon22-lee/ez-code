@@ -768,12 +768,12 @@ func (s *State) detachSession(key string) {
 	s.removeAttention(key)
 	delete(s.executions, key)
 	s.dirtyExecutions[key] = true
+	s.timings.forgetSession(s.sessions[key].storedKey())
 	delete(s.sessions, key)
 	s.trust.place(key, "")
 	delete(s.live, key)
 	delete(s.liveReasoning, key)
 	delete(s.liveGap, key)
-	s.timings.forgetSession(key)
 	delete(s.submitting, key)
 	delete(s.submitTurns, key)
 	delete(s.pushArmed, key)
@@ -1304,16 +1304,16 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 	switch typ {
 	case "session.step.started":
 		if mid := eventMessageID(data); mid != "" {
-			s.timings.noteStepStarted(key, mid, eventAt)
+			s.timings.noteStepStarted(row.storedKey(), mid, eventAt)
 		}
 	case "session.tool.input.started":
 		s.noteToolName(key, data)
 		if mid := eventMessageID(data); mid != "" {
-			s.timings.noteDelta(key, mid, eventAt, false, s.liveGap[key])
+			s.timings.noteDelta(row.storedKey(), mid, eventAt, false, s.liveGap[key])
 		}
 	case "session.tool.called":
 		if mid, cid := eventMessageID(data), str(data["id"]); mid != "" && cid != "" {
-			s.timings.noteToolStart(key, mid, cid, eventAt)
+			s.timings.noteToolStart(row.storedKey(), mid, cid, eventAt)
 		}
 	case "session.tool.progress":
 		if p.nativeFeaturesVerified() {
@@ -1323,7 +1323,7 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 		// The call's result does not name it; its start did.
 		started = s.toolNames[toolNameID(key, str(data["id"]))]
 		if mid, cid := eventMessageID(data), str(data["id"]); mid != "" && cid != "" {
-			s.timings.noteToolEnd(key, mid, cid, eventAt)
+			s.timings.noteToolEnd(row.storedKey(), mid, cid, eventAt)
 		}
 		shellCallDone = s.finishShellCall(p.ID, key, typ, data)
 	case "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted":
@@ -1358,7 +1358,7 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 		status = "running"
 		// This run began on the connected stream; its text is whole.
 		delete(s.liveGap, key)
-		s.timings.noteRunStarted(key, eventAt)
+		s.timings.noteRunStarted(row.storedKey(), eventAt)
 		s.pushArmed[key] = p.epoch
 	case "session.execution.succeeded":
 		status = "succeeded"

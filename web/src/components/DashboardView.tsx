@@ -104,7 +104,7 @@ export const DashboardView = memo(function DashboardView() {
         openParent: () => parentKey && openSession(parentKey),
         togglePin: () => togglePinSession(s.key),
         setArchived: (archived) => void setSessionArchived(s, archived),
-        conversation: conversationExportActions(s.key),
+        conversation: conversationExportActions(s.key, s.storageScope ?? ""),
       },
     );
   };
