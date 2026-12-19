@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -493,7 +494,24 @@ func TestRealOMPACPAndPiRPCWithLocalMockLLM(t *testing.T) {
 	}
 
 	// Local in-process OpenAI-compatible SSE mock server (zero paid API calls).
+	var received sync.Map
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var body obj
+		if json.Unmarshal(raw, &body) == nil {
+			for _, marker := range []string{"probe-text", "probe-md", "probe-json", "probe-diff"} {
+				if strings.Contains(string(raw), marker) {
+					want := "mock-llm"
+					if marker == "probe-diff" {
+						want = "second"
+					}
+					if body["model"] != want {
+						received.Store("mismatch", true)
+					}
+					received.Store(marker, str(body["model"]))
+				}
+			}
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		flusher, _ := w.(http.Flusher)
 		chunks := []string{
@@ -526,6 +544,8 @@ func TestRealOMPACPAndPiRPCWithLocalMockLLM(t *testing.T) {
 				t.Fatal(err)
 			}
 			yml := fmt.Sprintf("providers:\n  mock:\n    baseUrl: %s/v1\n    api: openai-completions\n    apiKey: test-key\n    models:\n      - id: mock-llm\n        name: Mock LLM\n        reasoning: true\n        contextWindow: 128000\n        maxTokens: 4096\n", srv.URL)
+			yml += "      - id: second\n        name: Secondary\n        reasoning: true\n        contextWindow: 128000\n        maxTokens: 4096\n"
+			makeGitFile(t, agentDir, "models.json", `{"providers":{"mock":{"models":[{"id":"old","name":"Old config"}]}}}`)
 			if err := os.WriteFile(filepath.Join(agentDir, "models.yml"), []byte(yml), 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -607,7 +627,9 @@ func TestRealOMPACPAndPiRPCWithLocalMockLLM(t *testing.T) {
 			}
 			defer func() { stop(); <-next.exited }()
 			checkLiveAgentHistory(t, s, next, work, sid, stream)
+			received.Clear()
 			checkResumedAgentTurn(t, restartCtx, next, work, sid, stream)
+			checkAgentInputs(t, restartCtx, next, work, sid, &received)
 		})
 	}
 
@@ -632,7 +654,7 @@ func TestRealOMPACPAndPiRPCWithLocalMockLLM(t *testing.T) {
 						"models": []any{map[string]any{
 							"id": "mock-llm", "name": "Mock LLM", "reasoning": true,
 							"input": []string{"text"}, "contextWindow": 128000, "maxTokens": 4096,
-						}},
+						}, obj{"id": "second", "name": "Secondary", "reasoning": true, "input": []string{"text"}, "contextWindow": 128000, "maxTokens": 4096}},
 					},
 				},
 			}
@@ -718,7 +740,9 @@ func TestRealOMPACPAndPiRPCWithLocalMockLLM(t *testing.T) {
 			}
 			defer func() { stop(); <-next.exited }()
 			checkLiveAgentHistory(t, s, next, work, sid, stream)
+			received.Clear()
 			checkResumedAgentTurn(t, restartCtx, next, work, sid, stream)
+			checkAgentInputs(t, restartCtx, next, work, sid, &received)
 		})
 	}
 }

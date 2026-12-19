@@ -6,8 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 )
+
+const reviewHeading = "Current workspace Git changes\n"
+
+var errNoReviewChanges = errors.New("리뷰할 Git 변경 내역이 없습니다. 변경 후 다시 시도하세요.")
 
 var errReadOnlyReview = errors.New("고정 Native의 읽기 전용 리뷰 권한 또는 작업 경로를 확인할 수 없습니다")
 
@@ -38,7 +43,10 @@ func (s *State) reserveReview(ctx context.Context, k archiveKey) error {
 }
 
 func (p *Provider) supportsReadOnlyReview() bool {
-	if isAgentProtocol(p.Protocol) {
+	if p.Protocol == protocolOMPACP {
+		return slices.Contains(p.choices().agents, "plan")
+	}
+	if p.Protocol == protocolPiRPC {
 		return true
 	}
 	return p.verifiedPin().readOnlyReview
@@ -78,7 +86,7 @@ func (p *Provider) reviewEvidence(ctx context.Context, id string) (promptAttachm
 	}
 	const budget = 96 << 10
 	var text strings.Builder
-	text.WriteString("Current workspace Git changes\n")
+	text.WriteString(reviewHeading)
 	truncated := state.Truncated
 	for i, c := range state.Changes {
 		if i >= 32 || text.Len() >= budget {
@@ -111,6 +119,9 @@ func (p *Provider) reviewEvidence(ctx context.Context, id string) (promptAttachm
 			text.WriteString(diff.Diff)
 			truncated = truncated || diff.Truncated
 		}
+	}
+	if isAgentProtocol(p.Protocol) && text.Len() == len(reviewHeading) {
+		return promptAttachment{}, errNoReviewChanges
 	}
 	if truncated {
 		text.WriteString("\n[Diff truncated]\n")

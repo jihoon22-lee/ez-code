@@ -35,6 +35,7 @@ type ompSessionState struct {
 	CreatedMs     int64
 	UpdatedMs     int64
 	Loaded        bool
+	options       acpChoices
 	Active        bool
 	ReadOnly      bool
 	Metadata      obj
@@ -59,10 +60,12 @@ type ompACPAdapter struct {
 	logs     *nativeLogBuffer
 	mux      *http.ServeMux
 
-	writeMu sync.Mutex
-	rpcMu   sync.Mutex
-	nextID  atomic.Int64
-	pending map[int64]chan jsonRPCResponse
+	media    agentMedia
+	configMu sync.Mutex
+	writeMu  sync.Mutex
+	rpcMu    sync.Mutex
+	nextID   atomic.Int64
+	pending  map[int64]chan jsonRPCResponse
 
 	mu           sync.Mutex
 	models       []obj
@@ -155,11 +158,18 @@ func startOMPACPProviderWithSurfaces(ctx context.Context, c Config, workspace st
 			adapter.version = v
 		}
 	}
+	caps := object(object(initRes["agentCapabilities"])["promptCapabilities"])
+	adapter.media = agentMedia{Image: caps["image"] == true, Audio: caps["audio"] == true}
 	if err := adapter.discoverCatalog(initCtx); err != nil {
 		_, _ = logs.Write([]byte("[ez-code] omp acp catalog probe warning: " + err.Error() + "\n"))
 	}
 
+	files := map[string]agentMedia{}
+	for _, m := range adapter.models {
+		files[str(m["providerID"])+"/"+str(m["id"])] = adapter.media
+	}
 	p := &Provider{
+		agentFiles:      files,
 		Config:          c,
 		upstream:        true,
 		manageSessions:  true,
@@ -338,7 +348,7 @@ func (a *ompACPAdapter) handleLine(ctx context.Context, line string) {
 	case "session/update":
 		a.handleSessionUpdate(params)
 	case "_omp/retry/start":
-		sid := str(params["sessionId"])
+		sid := a.publicSessionID(str(params["sessionId"]))
 		if sid == "" {
 			return
 		}
@@ -351,7 +361,7 @@ func (a *ompACPAdapter) handleLine(ctx context.Context, line string) {
 			"error":     obj{"message": clippedText(str(params["errorMessage"]), 300)},
 		})
 	case "_omp/retry/end":
-		sid := str(params["sessionId"])
+		sid := a.publicSessionID(str(params["sessionId"]))
 		if sid == "" {
 			return
 		}
@@ -361,7 +371,7 @@ func (a *ompACPAdapter) handleLine(ctx context.Context, line string) {
 			a.hub.emit("session.step.failed", sid, obj{"sessionID": sid, "error": obj{"message": clippedText(finalErr, 512)}})
 		}
 	case "_omp/compaction/start":
-		sid := str(params["sessionId"])
+		sid := a.publicSessionID(str(params["sessionId"]))
 		if sid == "" {
 			return
 		}
@@ -371,7 +381,7 @@ func (a *ompACPAdapter) handleLine(ctx context.Context, line string) {
 		}
 		a.hub.emit("session.compaction.started", sid, obj{"sessionID": sid, "reason": reason})
 	case "_omp/compaction/end":
-		sid := str(params["sessionId"])
+		sid := a.publicSessionID(str(params["sessionId"]))
 		if sid == "" {
 			return
 		}
@@ -411,7 +421,7 @@ func (a *ompACPAdapter) handleServerRequest(ctx context.Context, rawID json.RawM
 }
 
 func (a *ompACPAdapter) handlePermissionRequest(ctx context.Context, idAny any, params obj) {
-	sid := str(params["sessionId"])
+	sid := a.publicSessionID(str(params["sessionId"]))
 	toolCall := object(params["toolCall"])
 	title := str(toolCall["title"])
 	if title == "" {
@@ -515,7 +525,7 @@ func (a *ompACPAdapter) handlePermissionRequest(ctx context.Context, idAny any, 
 }
 
 func (a *ompACPAdapter) handleElicitationRequest(ctx context.Context, idAny any, params obj) {
-	sid := str(params["sessionId"])
+	sid := a.publicSessionID(str(params["sessionId"]))
 	title := strings.TrimSpace(str(params["message"]))
 	if title == "" {
 		title = "입력 요청"
@@ -673,6 +683,15 @@ func (a *ompACPAdapter) handleElicitationRequest(ctx context.Context, idAny any,
 	}
 }
 
+func (a *ompACPAdapter) publicSessionID(id string) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if session := a.sessions[id]; session != nil {
+		return session.ID
+	}
+	return id
+}
+
 func (a *ompACPAdapter) handleSessionUpdate(params obj) {
 	sid := str(params["sessionId"])
 	update := object(params["update"])
@@ -689,6 +708,9 @@ func (a *ompACPAdapter) handleSessionUpdate(params obj) {
 		return
 	}
 	sid = sess.ID
+	if kind == "config_option_update" && sess.options != nil {
+		sess.options = acpOptions(update)
+	}
 	// session/load replays old chunks and tools before the first prompt.
 	// Preserve tool locations for history, but never stream them as a new turn.
 	if !sess.Active {
@@ -873,9 +895,9 @@ func (a *ompACPAdapter) discoverCatalog(ctx context.Context) error {
 		}
 	}
 
-	var agents []obj
+	agents := []obj{}
 	var thinking []string
-	var models []obj
+	models := []obj{}
 	seenModels := map[string]bool{}
 	var defaultModel string
 
@@ -916,26 +938,8 @@ func (a *ompACPAdapter) discoverCatalog(ctx context.Context) error {
 			}
 		}
 	}
-	// Supplement any models declared in models.yml / models.json that ACP didn't list.
-	for full, mm := range meta {
-		if seenModels[full] {
-			continue
-		}
-		seenModels[full] = true
-		mObj := obj{"providerID": mm.Provider, "id": mm.ID, "enabled": true}
-		if mm.ContextWindow > 0 {
-			mObj["limit"] = obj{"context": float64(mm.ContextWindow)}
-		}
-		models = append(models, mObj)
-	}
-	if len(agents) == 0 {
-		agents = []obj{
-			{"id": "default", "mode": "primary", "hidden": false},
-			{"id": "plan", "mode": "primary", "hidden": false},
-		}
-	}
-	if len(thinking) == 0 {
-		thinking = []string{"off", "auto", "minimal", "low", "medium", "high", "xhigh"}
+	if !seenModels[defaultModel] {
+		defaultModel = ""
 	}
 	variantObjs := make([]any, 0, len(thinking))
 	for _, t := range thinking {
@@ -987,7 +991,11 @@ func (a *ompACPAdapter) getOrLoadSessionState(sid string) *ompSessionState {
 		return &cp
 	}
 	a.mu.Unlock()
-	file := findAgentSessionFile(sessionStorage(a.cfg), sid)
+	native := sid
+	if v, ok := a.store.settings.Load(sid); ok {
+		native = v.(agentSettings).native
+	}
+	file := findAgentSessionFile(sessionStorage(a.cfg), native)
 	if file == "" {
 		return nil
 	}
@@ -1001,18 +1009,9 @@ func (a *ompACPAdapter) getOrLoadSessionState(sid string) *ompSessionState {
 		cp := *s
 		return &cp
 	}
-	s := &ompSessionState{
-		ID:        parsed.Summary.ID,
-		Directory: parsed.Summary.CWD,
-		Title:     parsed.Summary.Title,
-		Model:     parsed.Summary.Model,
-		Agent:     "default",
-		Thinking:  parsed.Summary.ThinkingLevel,
-		CreatedMs: parsed.Summary.CreatedMs,
-		UpdatedMs: parsed.Summary.UpdatedMs,
-		FilePath:  file,
-	}
-	a.sessions[sid] = s
+	s := a.fromDisk(parsed.Summary)
+	a.sessions[s.ID] = s
+	a.sessions[s.acpSessionID()] = s
 	cp := *s
 	return &cp
 }
@@ -1022,32 +1021,6 @@ func (s *ompSessionState) acpSessionID() string {
 		return s.ACPID
 	}
 	return s.ID
-}
-
-func (a *ompACPAdapter) ensureACPSessionLoaded(ctx context.Context, s *ompSessionState) error {
-	a.mu.Lock()
-	live := a.sessions[s.ID]
-	if live != nil && live.Loaded {
-		a.mu.Unlock()
-		return nil
-	}
-	mcpServers := slices.Clone(a.mcpServers)
-	a.mu.Unlock()
-
-	_, err := a.callRPC(ctx, "session/load", obj{
-		"sessionId":  s.acpSessionID(),
-		"cwd":        s.Directory,
-		"mcpServers": nonNilSlice(mcpServers),
-	})
-	if err != nil {
-		return err
-	}
-	a.mu.Lock()
-	if live := a.sessions[s.ID]; live != nil {
-		live.Loaded = true
-	}
-	a.mu.Unlock()
-	return nil
 }
 
 func nonNilSlice[T any](in []T) []T {
@@ -1093,9 +1066,9 @@ func (a *ompACPAdapter) buildRoutes() {
 	registerAdapterRoute(mux, "GET", "/api/session/active", func(w http.ResponseWriter, _ *http.Request) {
 		a.mu.Lock()
 		active := obj{}
-		for id, s := range a.sessions {
+		for _, s := range a.sessions {
 			if s.Active {
-				active[id] = obj{"type": "busy"}
+				active[s.ID] = obj{"type": "busy"}
 			}
 		}
 		a.mu.Unlock()
@@ -1132,25 +1105,16 @@ func (a *ompACPAdapter) buildRoutes() {
 					live.Model = d.Model
 				}
 				live.FilePath = d.FilePath
-				byID[d.ID] = a.sessionObj(live)
+				byID[live.ID] = a.sessionObj(live)
 			} else {
-				s := &ompSessionState{
-					ID:        d.ID,
-					Directory: d.CWD,
-					Title:     d.Title,
-					Model:     d.Model,
-					Agent:     "default",
-					Thinking:  d.ThinkingLevel,
-					CreatedMs: d.CreatedMs,
-					UpdatedMs: d.UpdatedMs,
-					FilePath:  d.FilePath,
-				}
+				s := a.fromDisk(d)
+				a.sessions[s.ID] = s
 				a.sessions[d.ID] = s
-				byID[d.ID] = a.sessionObj(s)
+				byID[s.ID] = a.sessionObj(s)
 			}
 		}
 		for id, s := range a.sessions {
-			if _, ok := byID[id]; ok {
+			if _, ok := byID[id]; ok || id != s.ID {
 				continue
 			}
 			if normDir != "" && s.Directory != "" && resolveExistingPath(s.Directory) != normDir {
@@ -1181,9 +1145,7 @@ func (a *ompACPAdapter) buildRoutes() {
 			title = "새 세션"
 		}
 		agent := str(body["agent"])
-		if agent == "" {
-			agent = "default"
-		}
+
 		modelRef := object(body["model"])
 		modelFull := ""
 		if pID, mID := str(modelRef["providerID"]), str(modelRef["id"]); pID != "" && mID != "" {
@@ -1208,23 +1170,16 @@ func (a *ompACPAdapter) buildRoutes() {
 			return
 		}
 		sid := str(res["sessionId"])
-		if sid == "" {
+		if !nativeID(sid) {
 			http.Error(w, "omp acp did not return sessionId", http.StatusBadGateway)
 			return
 		}
-		if modelFull != "" {
-			_, _ = a.callRPC(r.Context(), "session/set_config_option", obj{
-				"sessionId": sid,
-				"configId":  "model",
-				"value":     modelFull,
-			})
+		choices := acpOptions(res)
+		if agent == "" {
+			agent = choices["mode"].current
 		}
-		if agent != "" {
-			_, _ = a.callRPC(r.Context(), "session/set_config_option", obj{
-				"sessionId": sid,
-				"configId":  "mode",
-				"value":     agent,
-			})
+		if modelFull == "" && modelRef == nil {
+			modelFull = choices["model"].current
 		}
 		now := time.Now().UnixMilli()
 		s := &ompSessionState{
@@ -1233,6 +1188,7 @@ func (a *ompACPAdapter) buildRoutes() {
 			Directory:   dir,
 			Title:       title,
 			Model:       modelFull,
+			Thinking:    str(modelRef["variant"]),
 			Agent:       agent,
 			CreatedMs:   now,
 			UpdatedMs:   now,
@@ -1245,6 +1201,15 @@ func (a *ompACPAdapter) buildRoutes() {
 		// If caller supplied an explicit review ID, honor it for read-only review verification.
 		if explicitID := str(body["id"]); explicitID != "" && readOnly {
 			s.ID = explicitID
+		}
+		s.options, err = a.selectConfig(r.Context(), sid, choices, s.settings())
+		if err == nil {
+			err = a.store.saveSettings(r.Context(), s.settings())
+		}
+		if err != nil {
+			a.closeUnconfirmed(sid)
+			rejectAgentSelection(w)
+			return
 		}
 		a.mu.Lock()
 		a.sessions[s.ID] = s
@@ -1345,6 +1310,7 @@ func (a *ompACPAdapter) buildRoutes() {
 		delete(a.sessions, native)
 		a.mu.Unlock()
 		a.store.titles.Delete(sid)
+		a.store.forgetSettings(sid)
 		a.store.history.Store(nil)
 		a.hub.emit("session.deleted", sid, obj{"sessionID": sid})
 		w.WriteHeader(http.StatusNoContent)
@@ -1365,35 +1331,12 @@ func (a *ompACPAdapter) buildRoutes() {
 		modelRef := object(body["model"])
 		prov, mid := str(modelRef["providerID"]), str(modelRef["id"])
 		variant := str(modelRef["variant"])
-		full := prov + "/" + mid
-		if err := a.ensureACPSessionLoaded(r.Context(), s); err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
+		s.Model = prov + "/" + mid
+		s.Thinking = variant
+		if err := a.applyConfig(r.Context(), s, true); err != nil {
+			rejectAgentSelection(w)
 			return
 		}
-		if _, err := a.callRPC(r.Context(), "session/set_config_option", obj{
-			"sessionId": sid,
-			"configId":  "model",
-			"value":     full,
-		}); err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
-			return
-		}
-		if variant != "" {
-			_, _ = a.callRPC(r.Context(), "session/set_config_option", obj{
-				"sessionId": sid,
-				"configId":  "thinking",
-				"value":     variant,
-			})
-		}
-		a.mu.Lock()
-		if live := a.sessions[sid]; live != nil {
-			live.Model = full
-			if variant != "" {
-				live.Thinking = variant
-			}
-			live.UpdatedMs = time.Now().UnixMilli()
-		}
-		a.mu.Unlock()
 		a.hub.emit("session.model.selected", sid, obj{"sessionID": sid, "model": modelRef})
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -1411,24 +1354,11 @@ func (a *ompACPAdapter) buildRoutes() {
 			return
 		}
 		agent := str(body["agent"])
-		if err := a.ensureACPSessionLoaded(r.Context(), s); err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
+		s.Agent = agent
+		if err := a.applyConfig(r.Context(), s, true); err != nil {
+			rejectAgentSelection(w)
 			return
 		}
-		if _, err := a.callRPC(r.Context(), "session/set_config_option", obj{
-			"sessionId": sid,
-			"configId":  "mode",
-			"value":     agent,
-		}); err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
-			return
-		}
-		a.mu.Lock()
-		if live := a.sessions[sid]; live != nil {
-			live.Agent = agent
-			live.UpdatedMs = time.Now().UnixMilli()
-		}
-		a.mu.Unlock()
 		a.hub.emit("session.agent.selected", sid, obj{"sessionID": sid, "agent": agent})
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -1443,8 +1373,13 @@ func (a *ompACPAdapter) buildRoutes() {
 
 	registerAdapterRoute(mux, "POST", "/api/session/{id}/interrupt", func(w http.ResponseWriter, r *http.Request) {
 		sid := r.PathValue("id")
+		s := a.getOrLoadSessionState(sid)
+		if s == nil {
+			http.NotFound(w, r)
+			return
+		}
 		a.attn.cancelSession(sid)
-		_ = a.notifyRPC("session/cancel", obj{"sessionId": sid})
+		_ = a.notifyRPC("session/cancel", obj{"sessionId": s.acpSessionID()})
 		w.WriteHeader(http.StatusNoContent)
 	})
 
@@ -1459,13 +1394,13 @@ func (a *ompACPAdapter) buildRoutes() {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
-		res, err := a.callRPC(r.Context(), "session/fork", obj{"sessionId": sid, "cwd": s.Directory})
+		res, err := a.callRPC(r.Context(), "session/fork", obj{"sessionId": s.acpSessionID(), "cwd": s.Directory})
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
 		newID := str(res["sessionId"])
-		if newID == "" {
+		if !nativeID(newID) || newID == s.acpSessionID() {
 			http.Error(w, "fork did not return sessionId", http.StatusBadGateway)
 			return
 		}
@@ -1481,6 +1416,15 @@ func (a *ompACPAdapter) buildRoutes() {
 			UpdatedMs: now,
 			Loaded:    true,
 			FilePath:  findAgentSessionFile(sessionStorage(a.cfg), newID),
+		}
+		forked.options, err = a.selectConfig(r.Context(), newID, acpOptions(res), forked.settings())
+		if err == nil {
+			err = a.store.saveSettings(r.Context(), forked.settings())
+		}
+		if err != nil {
+			a.closeUnconfirmed(newID)
+			rejectAgentSelection(w)
+			return
 		}
 		a.mu.Lock()
 		a.sessions[newID] = forked
@@ -1507,7 +1451,7 @@ func (a *ompACPAdapter) buildRoutes() {
 			bgCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
 			_, err := a.callRPC(bgCtx, "session/prompt", obj{
-				"sessionId": sid,
+				"sessionId": s.acpSessionID(),
 				"prompt":    []obj{{"type": "text", "text": "/compact"}},
 			})
 			if err != nil {
@@ -1854,43 +1798,27 @@ func (a *ompACPAdapter) handlePromptRequest(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "invalid json", http.StatusBadRequest)
 		return
 	}
-	text := str(body["text"])
-	if isCommand {
-		cmdName := strings.TrimPrefix(str(body["name"]), "/")
-		if cmdName != "" {
-			if text != "" {
-				text = "/" + cmdName + " " + text
-			} else {
-				text = "/" + cmdName
-			}
-		}
+	if !s.settings().matches(body) {
+		rejectAgentSelection(w)
+		return
 	}
-	promptBlocks := []obj{}
+	text, blocks, err := agentPrompt(body, isCommand, a.media, s.ReadOnly)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	var promptBlocks []obj
 	if text != "" {
 		promptBlocks = append(promptBlocks, obj{"type": "text", "text": text})
 	}
-	for _, rawFile := range rows(body["files"]) {
-		f := object(rawFile)
-		uri := str(f["uri"])
-		if mime, data, ok := parseDataURI(uri); ok {
-			if strings.HasPrefix(mime, "image/") {
-				promptBlocks = append(promptBlocks, obj{"type": "image", "mimeType": mime, "data": data})
-			} else if strings.HasPrefix(mime, "audio/") {
-				promptBlocks = append(promptBlocks, obj{"type": "audio", "mimeType": mime, "data": data})
-			}
-		}
-	}
-	if len(promptBlocks) == 0 {
-		http.Error(w, "empty prompt", http.StatusBadRequest)
-		return
-	}
+	promptBlocks = append(promptBlocks, blocks...)
 	if err := a.ensureACPSessionLoaded(r.Context(), s); err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
+		rejectAgentSelection(w)
 		return
 	}
 
 	id := str(body["id"])
-	if err := a.store.beginTurn(r.Context(), sid, s.acpSessionID(), s.Directory, s.FilePath, id, text); err != nil {
+	if err := a.store.beginTurn(r.Context(), sid, s.acpSessionID(), s.Directory, s.FilePath, id, text, body); err != nil {
 		http.Error(w, "메시지 식별자를 기록하지 못했습니다.", http.StatusServiceUnavailable)
 		return
 	}

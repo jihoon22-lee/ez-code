@@ -75,6 +75,7 @@ type piRPCAdapter struct {
 
 	mu           sync.Mutex
 	models       []obj
+	media        map[string]agentMedia
 	agents       []obj
 	commands     []obj
 	defaultModel string
@@ -135,6 +136,7 @@ func startPiRPCProviderWithSurfaces(ctx context.Context, c Config, workspace str
 	}
 
 	p := &Provider{
+		agentFiles:      adapter.media,
 		Config:          c,
 		upstream:        true,
 		manageSessions:  true,
@@ -221,7 +223,8 @@ func (a *piRPCAdapter) discoverCatalog(ctx context.Context, workspace string) er
 	go w.readLoop(ctx)
 	defer proc.stop()
 
-	var models []obj
+	models := []obj{}
+	media := map[string]agentMedia{}
 	seenModels := map[string]bool{}
 	var defaultModel string
 	var thinking []string
@@ -248,6 +251,7 @@ func (a *piRPCAdapter) discoverCatalog(ctx context.Context, workspace string) er
 				continue
 			}
 			seenModels[full] = true
+			media[full] = agentMedia{Image: slices.Contains(rows(m["input"]), any("image"))}
 			mObj := obj{"providerID": prov, "id": id, "enabled": true}
 			if cw, ok := m["contextWindow"].(float64); ok && cw > 0 {
 				mObj["limit"] = obj{"context": cw}
@@ -268,13 +272,6 @@ func (a *piRPCAdapter) discoverCatalog(ctx context.Context, workspace string) er
 			}
 			if rFlag, hasR := m["reasoning"].(bool); hasR {
 				modelReasoning[full] = rFlag
-			} else if mm, ok := meta[full]; ok && mm.Reasoning {
-				modelReasoning[full] = true
-			} else {
-				// Assume reasoning may be supported when unspecified so legacy mocks keep variants.
-				if _, set := modelReasoning[full]; !set {
-					modelReasoning[full] = true
-				}
 			}
 			models = append(models, mObj)
 		}
@@ -296,26 +293,14 @@ func (a *piRPCAdapter) discoverCatalog(ctx context.Context, workspace string) er
 		}
 	}
 
-	for full, mm := range meta {
-		if seenModels[full] {
-			continue
-		}
-		seenModels[full] = true
-		mObj := obj{"providerID": mm.Provider, "id": mm.ID, "enabled": true}
-		if mm.ContextWindow > 0 {
-			mObj["limit"] = obj{"context": float64(mm.ContextWindow)}
-		}
-		modelReasoning[full] = mm.Reasoning
-		models = append(models, mObj)
-	}
-	if len(thinking) == 0 {
-		thinking = []string{"off", "minimal", "low", "medium", "high"}
+	if !seenModels[defaultModel] {
+		defaultModel = ""
 	}
 	for _, m := range models {
 		full := str(m["providerID"]) + "/" + str(m["id"])
 		levels := modelThinking[full]
 		if len(levels) == 0 {
-			if r, ok := modelReasoning[full]; ok && !r {
+			if full != defaultModel || !modelReasoning[full] {
 				continue
 			}
 			levels = thinking
@@ -327,6 +312,8 @@ func (a *piRPCAdapter) discoverCatalog(ctx context.Context, workspace string) er
 		m["variants"] = variantObjs
 	}
 
+	// Pi RPC has no named ACP modes. These two local tool policies
+	// are enforced by the worker's command line, not simulated models.
 	agents := []obj{
 		{"id": "build", "mode": "primary", "hidden": false},
 		{"id": "review", "mode": "primary", "hidden": false},
@@ -334,6 +321,7 @@ func (a *piRPCAdapter) discoverCatalog(ctx context.Context, workspace string) er
 
 	a.mu.Lock()
 	a.models = models
+	a.media = media
 	a.agents = agents
 	a.commands = commands
 	a.defaultModel = defaultModel
@@ -441,7 +429,7 @@ func (a *piRPCAdapter) getOrSpawnWorker(ctx context.Context, s *piSessionState) 
 	w := &piRPCWorker{
 		sessionID: s.ID,
 		directory: s.Directory,
-		readOnly:  s.ReadOnly,
+		readOnly:  s.ReadOnly || s.Agent == "review",
 		proc:      proc,
 		adapter:   a,
 		pending:   map[string]chan piRPCResponse{},
@@ -449,15 +437,18 @@ func (a *piRPCAdapter) getOrSpawnWorker(ctx context.Context, s *piSessionState) 
 	}
 	go w.readLoop(a.rootCtx)
 
-	// Confirm worker is ready and discover exact sessionFile path.
-	if st, err := w.call(ctx, obj{"type": "get_state"}); err == nil {
-		if sf := str(st["sessionFile"]); sf != "" {
-			a.mu.Lock()
-			if live := a.sessions[s.ID]; live != nil {
-				live.FilePath = sf
-			}
-			a.mu.Unlock()
+	// Never start a turn with a silently substituted model.
+	st, err := w.confirm(ctx, s)
+	if err != nil {
+		proc.stop()
+		return nil, err
+	}
+	if sf := str(st["sessionFile"]); sf != "" {
+		a.mu.Lock()
+		if live := a.sessions[s.ID]; live != nil {
+			live.FilePath = sf
 		}
+		a.mu.Unlock()
 	}
 
 	a.mu.Lock()
@@ -467,9 +458,11 @@ func (a *piRPCAdapter) getOrSpawnWorker(ctx context.Context, s *piSessionState) 
 	go func() {
 		<-proc.exited
 		a.mu.Lock()
-		if a.workers[s.ID] == w {
-			delete(a.workers, s.ID)
+		if a.workers[s.ID] != w {
+			a.mu.Unlock()
+			return
 		}
+		delete(a.workers, s.ID)
 		wasActive := false
 		if live := a.sessions[s.ID]; live != nil && live.Active {
 			live.Active = false
@@ -1017,18 +1010,8 @@ func (a *piRPCAdapter) getOrLoadSessionState(sid string) *piSessionState {
 		cp := *s
 		return &cp
 	}
-	s := &piSessionState{
-		ID:        parsed.Summary.ID,
-		Directory: parsed.Summary.CWD,
-		Title:     parsed.Summary.Title,
-		Model:     parsed.Summary.Model,
-		Agent:     "build",
-		Thinking:  parsed.Summary.ThinkingLevel,
-		CreatedMs: parsed.Summary.CreatedMs,
-		UpdatedMs: parsed.Summary.UpdatedMs,
-		FilePath:  file,
-	}
-	a.sessions[sid] = s
+	s := a.fromDisk(parsed.Summary)
+	a.sessions[s.ID] = s
 	cp := *s
 	return &cp
 }
@@ -1113,18 +1096,8 @@ func (a *piRPCAdapter) buildRoutes() {
 				live.FilePath = d.FilePath
 				byID[d.ID] = a.sessionObj(live)
 			} else {
-				s := &piSessionState{
-					ID:        d.ID,
-					Directory: d.CWD,
-					Title:     d.Title,
-					Model:     d.Model,
-					Agent:     "build",
-					Thinking:  d.ThinkingLevel,
-					CreatedMs: d.CreatedMs,
-					UpdatedMs: d.UpdatedMs,
-					FilePath:  d.FilePath,
-				}
-				a.sessions[d.ID] = s
+				s := a.fromDisk(d)
+				a.sessions[s.ID] = s
 				byID[d.ID] = a.sessionObj(s)
 			}
 		}
@@ -1183,12 +1156,24 @@ func (a *piRPCAdapter) buildRoutes() {
 			Directory:   dir,
 			Title:       title,
 			Model:       modelFull,
+			Thinking:    str(modelRef["variant"]),
 			Agent:       agent,
 			CreatedMs:   now,
 			UpdatedMs:   now,
 			ReadOnly:    readOnly,
 			Metadata:    meta,
 			Permissions: rows(body["permissions"]),
+		}
+		if s.Model == "" && modelRef == nil {
+			s.Model = a.defaultModel
+		}
+		if !a.permits(s) {
+			rejectAgentSelection(w)
+			return
+		}
+		if err := a.store.saveSettings(r.Context(), s.settings()); err != nil {
+			http.Error(w, "세션 설정을 저장하지 못했습니다.", http.StatusServiceUnavailable)
+			return
 		}
 		a.mu.Lock()
 		a.sessions[sid] = s
@@ -1285,6 +1270,7 @@ func (a *piRPCAdapter) buildRoutes() {
 		delete(a.sessions, sid)
 		a.mu.Unlock()
 		a.store.titles.Delete(sid)
+		a.store.forgetSettings(sid)
 		a.store.history.Store(nil)
 		a.hub.emit("session.deleted", sid, obj{"sessionID": sid})
 		w.WriteHeader(http.StatusNoContent)
@@ -1305,25 +1291,11 @@ func (a *piRPCAdapter) buildRoutes() {
 		modelRef := object(body["model"])
 		prov, mid := str(modelRef["providerID"]), str(modelRef["id"])
 		variant := str(modelRef["variant"])
-		a.mu.Lock()
-		live := a.sessions[sid]
-		if live != nil {
-			live.Model = prov + "/" + mid
-			if variant != "" {
-				live.Thinking = variant
-			}
-			live.UpdatedMs = time.Now().UnixMilli()
-		}
-		worker := a.workers[sid]
-		a.mu.Unlock()
-		if worker != nil {
-			if _, err := worker.call(r.Context(), obj{"type": "set_model", "provider": prov, "modelId": mid}); err != nil {
-				http.Error(w, err.Error(), http.StatusBadGateway)
-				return
-			}
-			if variant != "" {
-				_, _ = worker.call(r.Context(), obj{"type": "set_thinking_level", "level": variant})
-			}
+		s.Model = prov + "/" + mid
+		s.Thinking = variant
+		if err := a.changeConfig(r.Context(), s, true); err != nil {
+			rejectAgentSelection(w)
+			return
 		}
 		a.hub.emit("session.model.selected", sid, obj{"sessionID": sid, "model": modelRef})
 		w.WriteHeader(http.StatusNoContent)
@@ -1342,22 +1314,10 @@ func (a *piRPCAdapter) buildRoutes() {
 			return
 		}
 		agent := str(body["agent"])
-		a.mu.Lock()
-		if live := a.sessions[sid]; live != nil {
-			live.Agent = agent
-			live.ReadOnly = agent == "review"
-			live.UpdatedMs = time.Now().UnixMilli()
-		}
-		// Restart worker on next prompt if tool set changed between build and review.
-		worker := a.workers[sid]
-		if worker != nil && worker.readOnly != (agent == "review") {
-			delete(a.workers, sid)
-		} else {
-			worker = nil
-		}
-		a.mu.Unlock()
-		if worker != nil {
-			worker.proc.stop()
+		s.Agent = agent
+		if err := a.changeConfig(r.Context(), s, false); err != nil {
+			rejectAgentSelection(w)
+			return
 		}
 		a.hub.emit("session.agent.selected", sid, obj{"sessionID": sid, "agent": agent})
 		w.WriteHeader(http.StatusNoContent)
@@ -1414,10 +1374,23 @@ func (a *piRPCAdapter) buildRoutes() {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
-		if _, err := worker.call(r.Context(), obj{"type": "clone"}); err != nil {
+		result, err := worker.call(r.Context(), obj{"type": "clone"})
+		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
+		if result["cancelled"] == true {
+			http.Error(w, "세션 분기가 취소되었습니다.", http.StatusConflict)
+			return
+		}
+		// clone retargets Pi's process. Its stream and exit handler still
+		// belong to the parent, so never retag a running worker in place.
+		a.mu.Lock()
+		if a.workers[sid] == worker {
+			delete(a.workers, sid)
+		}
+		a.mu.Unlock()
+		defer worker.proc.stop()
 		st, err := worker.call(r.Context(), obj{"type": "get_state"})
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
@@ -1425,7 +1398,7 @@ func (a *piRPCAdapter) buildRoutes() {
 		}
 		newID := str(st["sessionId"])
 		newFile := str(st["sessionFile"])
-		if newID == "" {
+		if !nativeID(newID) || newID == sid {
 			http.Error(w, "pi clone did not return sessionId", http.StatusBadGateway)
 			return
 		}
@@ -1441,11 +1414,11 @@ func (a *piRPCAdapter) buildRoutes() {
 			UpdatedMs: now,
 			FilePath:  newFile,
 		}
-		// Move worker association to the cloned session ID.
+		if err := a.store.saveSettings(r.Context(), forked.settings()); err != nil {
+			rejectAgentSelection(w)
+			return
+		}
 		a.mu.Lock()
-		delete(a.workers, sid)
-		worker.sessionID = newID
-		a.workers[newID] = worker
 		a.sessions[newID] = forked
 		out := a.sessionObj(forked)
 		a.mu.Unlock()
@@ -1540,31 +1513,25 @@ func (a *piRPCAdapter) handlePromptRequest(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "invalid json", http.StatusBadRequest)
 		return
 	}
-	text := str(body["text"])
-	if isCommand {
-		cmdName := strings.TrimPrefix(str(body["name"]), "/")
-		if cmdName != "" {
-			if text != "" {
-				text = "/" + cmdName + " " + text
-			} else {
-				text = "/" + cmdName
-			}
-		}
+	if s.Model == "" {
+		s.Model = a.defaultModel
 	}
-	var images []obj
-	for _, rawFile := range rows(body["files"]) {
-		f := object(rawFile)
-		if mime, data, ok := parseDataURI(str(f["uri"])); ok && strings.HasPrefix(mime, "image/") {
-			images = append(images, obj{"type": "image", "data": data, "mimeType": mime})
-		}
+	if !s.settings().matches(body) {
+		rejectAgentSelection(w)
+		return
 	}
-	if text == "" && len(images) == 0 {
-		http.Error(w, "empty prompt", http.StatusBadRequest)
+	text, images, err := agentPrompt(body, isCommand, a.media[s.Model], s.ReadOnly)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	worker, err := a.getOrSpawnWorker(r.Context(), s)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
+		rejectAgentSelection(w)
+		return
+	}
+	if _, err := worker.confirm(r.Context(), s); err != nil {
+		rejectAgentSelection(w)
 		return
 	}
 	cmd := obj{
@@ -1581,7 +1548,7 @@ func (a *piRPCAdapter) handlePromptRequest(w http.ResponseWriter, r *http.Reques
 	a.mu.Unlock()
 
 	id := str(body["id"])
-	if err := a.store.beginTurn(r.Context(), sid, s.ID, s.Directory, s.FilePath, id, text); err != nil {
+	if err := a.store.beginTurn(r.Context(), sid, s.ID, s.Directory, s.FilePath, id, text, body); err != nil {
 		http.Error(w, "메시지 식별자를 기록하지 못했습니다.", http.StatusServiceUnavailable)
 		return
 	}

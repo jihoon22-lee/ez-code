@@ -379,6 +379,7 @@ func (s *State) providerViews() []obj {
 			"version":             p.Version,
 			"agents":              choices.agents,
 			"variants":            choices.variants,
+			"agentFiles":          p.agentFiles,
 			"models":              choices.models,
 			"health":              s.health[k],
 			"pid":                 p.pid,

@@ -955,8 +955,16 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 			if refuseBoundary(w, err) {
 				return
 			}
-			if errors.Is(err, errReadOnlyReview) {
+			if errors.Is(err, errReadOnlyReview) || errors.Is(err, errNoReviewChanges) {
 				http.Error(w, err.Error(), http.StatusConflict)
+				return
+			}
+			if errors.Is(err, errAgentSelection) {
+				http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+				return
+			}
+			if errors.Is(err, errAgentFile) {
+				http.Error(w, err.Error(), http.StatusUnsupportedMediaType)
 				return
 			}
 			if errors.Is(err, errNativeInput) {
@@ -984,7 +992,7 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 			}{promptReceipt: s.described(rec)}
 			// Only the request that stored the receipt clears: a replay of it
 			// may come after the user typed the next draft.
-			if in.ClearDraft && rec.fresh {
+			if in.ClearDraft && rec.fresh && rec.Status != "rejected" {
 				answer.DraftRevision = s.clearDraftForPrompt(ctx, row.storedKey())
 			}
 			w.Header().Set("Content-Type", "application/json")
