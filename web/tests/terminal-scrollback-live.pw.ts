@@ -184,14 +184,20 @@ test("256 KiB를 넘는 출력이 끊긴 동안 쌓여도 터미널은 이어 �
   await expect.poll(async () => numbered(await rows()).at(-1)).toBe(22000);
   expect(consecutive(numbered(await rows()))).toBe(true);
   await shot(page, "scrollback-desktop-resumed");
-  // The seam, a page at a time from the bottom.
+  // PageUp overlaps the next screen by just one row. The prompt and
+  // echoed command between the two markers can wrap over several rows.
+  // Once either marker appears, scroll a few lines towards the other.
   await frame().locator(".xterm-screen").click();
   for (let step = 0; step < 200; step++) {
     const shown = numbered(await rows());
-    if (shown.includes(20000) && shown.includes(20001)) break;
+    const beforeCut = shown.includes(20000);
+    const afterCut = shown.includes(20001);
+    if (beforeCut && afterCut) break;
     const top = await attr("top");
-    await page.keyboard.press("Shift+PageUp");
+    if (beforeCut || afterCut) await page.mouse.wheel(0, afterCut ? -100 : 100);
+    else await page.keyboard.press("Shift+PageUp");
     await expect.poll(() => attr("top")).not.toBe(top);
+    await drawn();
   }
   await expect.poll(async () => {
     const shown = numbered(await rows());

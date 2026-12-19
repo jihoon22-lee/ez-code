@@ -49,7 +49,7 @@ func (s *State) appendLiveTextAt(key, id, chunk string, at int64) {
 	if chunk == "" {
 		return
 	}
-	startedAt, firstTokenAt, firstTextAt := s.timings.noteDelta(key, id, at, true, s.liveGap[key])
+	startedAt, firstTokenAt, firstTextAt := s.timings.noteDelta(storedKey(s.sessions[key].StorageScope, key), id, at, true, s.liveGap[key])
 	p := s.live[key]
 	if p == nil || p.id != id {
 		p = &textPreview{id: id, unverified: s.liveGap[key]}
@@ -86,7 +86,7 @@ func (s *State) appendLiveReasoningAt(key, id, chunk string, at int64) {
 	if chunk == "" {
 		return
 	}
-	startedAt, firstTokenAt, firstTextAt := s.timings.noteDelta(key, id, at, false, s.liveGap[key])
+	startedAt, firstTokenAt, firstTextAt := s.timings.noteDelta(storedKey(s.sessions[key].StorageScope, key), id, at, false, s.liveGap[key])
 	p := s.liveReasoning[key]
 	if p == nil || p.id != id {
 		p = &textPreview{id: id}

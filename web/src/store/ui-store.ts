@@ -2,6 +2,8 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { paneOf } from "../lib/pane-layout";
 import { migratePersistedUI, UI_STORAGE_KEY, UI_STORAGE_VERSION, type PersistedUI } from "../lib/ui-persist";
+import { onStoreSwitch } from "./session-storage";
+import { providerOfSessionKey } from "./removed-sessions";
 import { setOpenSessionCheck } from "./composer-memory";
 import { createDialogsSlice } from "./ui/dialogs";
 import { adoptStoredDrafts, createDraftsSlice, DRAFTS_STORAGE_KEY, flushDrafts } from "./ui/drafts";
@@ -70,6 +72,15 @@ export const useUI = create<UIState>()(
     },
   ),
 );
+
+// One-shot requests and dialogs aimed at the old row cannot follow a reused key.
+onStoreSwitch((changed) => {
+  const ui = useUI.getState();
+  const switched = (key?: string | null) => key && changed.has(providerOfSessionKey(key));
+  if (switched(ui.pendingQuote?.sessionKey)) ui.clearQuote();
+  if (switched(ui.renamingKey)) ui.stopRename();
+  if (switched(ui.collaborateSessionKey)) ui.setCollaborateSessionKey(null);
+}, "before");
 
 // Another tab stored something (`storage` fires only in the other tabs), or
 // this tab is looked at again: take over what is shared. Storage is read

@@ -110,9 +110,12 @@ func (s *State) updatePlan(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	scope, p, _, _, _ := s.historyReady(r.PathValue("key"))
+	scope, p, _, _, _ := s.requestHistory(w, r)
+	if p == nil {
+		return
+	}
 	lock := s.projectLock(scope.Project)
-	if p == nil || lock == nil {
+	if lock == nil {
 		http.NotFound(w, r)
 		return
 	}
@@ -140,9 +143,8 @@ func (s *State) updatePlan(w http.ResponseWriter, r *http.Request) {
 
 func (s *State) sessionInsight(w http.ResponseWriter, r *http.Request) {
 	kind := r.PathValue("kind")
-	scope, p, _, _, online := s.historyReady(r.PathValue("key"))
+	scope, p, _, _, online := s.requestHistory(w, r)
 	if p == nil {
-		http.NotFound(w, r)
 		return
 	}
 	if withheld(w, p, scope.Directory) {

@@ -53,6 +53,12 @@ export function invalidateProjectPanels(project: string) {
 const STATUS = "status";
 export const statusSurface = createKeyedQuery<StatusSurface>((_key, signal) => api<StatusSurface>(STATUS_SURFACE_PATH, { signal }), 1_000);
 
+/** Start the overview read in parallel with mounting the authenticated UI.
+ * The first subscriber shares this read through the existing query. */
+export function preloadStatusSurface() {
+  return statusSurface.reload(STATUS);
+}
+
 streamBus.onScopedSurface((event) => {
   invalidateProjectPanels(event.project);
   statusSurface.invalidate(STATUS);

@@ -6,6 +6,7 @@
   "scripts": {
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage --config vitest.coverage.ts",
     "lint": "eslint --max-warnings 0 .",
     "e2e": "playwright test"
   },
@@ -46,6 +47,7 @@
     "@types/markdown-it": "14.2.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "@vitest/coverage-istanbul": "5.1.2",
     "eslint": "10.17.0",
     "eslint-plugin-react-hooks": "7.1.1",
     "happy-dom": "^21.0.4",

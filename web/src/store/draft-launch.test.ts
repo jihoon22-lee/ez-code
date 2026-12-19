@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { ApiError } from "../lib/api";
+import { selectSessionStores } from "./session-storage";
 import type { Session } from "../lib/types";
 import { launchDraft, type DraftLaunch, type DraftLaunchDeps } from "./draft-launch";
 
@@ -212,5 +213,52 @@ describe("launchDraft", () => {
     const empty = harness({ streamed: serverRow() });
     await launchDraft(empty.deps, { ...draft, prompt: "" });
     expect(empty.released.count).toBe(0);
+  });
+});
+
+describe("draft launch store", () => {
+  const scope = "c".repeat(64);
+  const select = (storageScope: string) => selectSessionStores([{ id: "oc", storageScope }]);
+
+  test("names the target store during creation and variant selection, including a fallback session", async () => {
+    const h = harness();
+    const request = h.deps.request;
+    const owners: (string | undefined)[] = [];
+    h.deps.request = (url, opts) => {
+      owners.push(opts?.sessionStore);
+      return request(url, opts);
+    };
+    select(scope);
+    try {
+      await launchDraft(h.deps, { ...draft, provider: { ...draft.provider, storageScope: scope }, variant: "high" });
+      expect(owners).toEqual([scope, scope]);
+      expect(h.upserts[0].storageScope).toBe(scope);
+    } finally {
+      select("");
+    }
+  });
+
+  test.each(["create", "refresh", "variant", "rejection"])("does not send the first prompt after a store change during %s", async (point) => {
+    const h = harness({
+      patch: async () => {
+        if (point === "rejection" || point === "variant") select(scope);
+        if (point === "rejection") throw new ApiError(409, "거부");
+      },
+    });
+    const request = h.deps.request;
+    if (point === "create") h.deps.request = (url, opts) => {
+      select(scope);
+      return request(url, opts);
+    };
+    if (point === "refresh") h.deps.refreshState = async () => { select(scope); };
+    try {
+      await expect(launchDraft(h.deps, { ...draft, variant: "high" })).rejects.toMatchObject({ code: "session-store-changed" });
+      expect(h.released.count).toBe(0);
+      expect(h.held).toEqual({});
+      expect(h.log.some((entry) => /^(open|submit|bubble):/.test(entry))).toBe(false);
+      if (point === "create" || point === "refresh") expect(h.upserts).toHaveLength(0);
+    } finally {
+      select("");
+    }
   });
 });

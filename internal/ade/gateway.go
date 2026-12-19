@@ -171,7 +171,7 @@ const ipcVersion = 1
 // the names stay for the Gateways of the releases an update is still supported
 // from. "workflows" and "parallel-review" named features that are gone and
 // were required only by Gateways up to v0.4.1, so they are no longer announced.
-var daemonFeatures = []string{"session", "sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "conversation-parts-v1", "generated-surfaces", "release-admission", "prompt-receipts", "text-delta-v1", "prompt-queue", "timeline-parts", "surface-panels", "git-index", "session-management", "provider-capabilities-v2", "native-composer-v2", "workspace-search", "collaboration-insight", "v040-ide-tools", "v050-enterprise", "v060-paseo", "read-only-git-review", "prompt-receipt-fence", "sse-heartbeat-event", "extension-management", "usage-ledger", "terminal-cwd", "conversation-export", "health-v1", "provider-autorestart", "diagnostics-v1", "telemetry-otlp-v1", "push-v1", "session-compact-v1", "session-background-v1", "session-activity-v1", "schedule-v1", "telemetry-otlp-v2", "a2a-v1", "session-context-usage-v1", "store-status-v1", "error-codes-v1", "shared-state-v1", "project-trust-v1", "native-event-counts-v1", "liveness-v1", "schedule-attention-v1", "prompt-receipt-unresolved-v1", "terminal-history-v1", "shared-state-v2", "project-trust-carry-v1", "project-scope-v1", "scoped-surfaces-v1", "usage-performance-v1", "multi-provider-v1", "session-tree-v1", "provider-ux-v101", "provider-multimodal-v101", "provider-paths-v1", "session-storage-v1", "agent-history-v1", "agent-dispatch-v1", "opencode-media-v2"}
+var daemonFeatures = []string{"session", "sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "conversation-parts-v1", "generated-surfaces", "release-admission", "prompt-receipts", "text-delta-v1", "prompt-queue", "timeline-parts", "surface-panels", "git-index", "session-management", "provider-capabilities-v2", "native-composer-v2", "workspace-search", "collaboration-insight", "v040-ide-tools", "v050-enterprise", "v060-paseo", "read-only-git-review", "prompt-receipt-fence", "sse-heartbeat-event", "extension-management", "usage-ledger", "terminal-cwd", "conversation-export", "health-v1", "provider-autorestart", "diagnostics-v1", "telemetry-otlp-v1", "push-v1", "session-compact-v1", "session-background-v1", "session-activity-v1", "schedule-v1", "telemetry-otlp-v2", "a2a-v1", "session-context-usage-v1", "store-status-v1", "error-codes-v1", "shared-state-v1", "project-trust-v1", "native-event-counts-v1", "liveness-v1", "schedule-attention-v1", "prompt-receipt-unresolved-v1", "terminal-history-v1", "shared-state-v2", "project-trust-carry-v1", "project-scope-v1", "scoped-surfaces-v1", "usage-performance-v1", "multi-provider-v1", "session-tree-v1", "provider-ux-v101", "provider-multimodal-v101", "provider-paths-v1", "session-storage-v1", "agent-history-v1", "agent-dispatch-v1", "opencode-media-v2", "session-store-requests-v1"}
 
 type IPCReleaseContract struct {
 	Version  int      `json:"version"`
@@ -229,11 +229,23 @@ type staticAssets struct {
 	files        http.Handler
 	mu           sync.Mutex
 	gzip         map[string]*gzipAsset
+	writers      chan *gzip.Writer
 	compressions atomic.Int64
 }
 
 func newStaticAssets(dist string) *staticAssets {
-	return &staticAssets{dist: http.Dir(dist), files: http.FileServer(http.Dir(dist)), gzip: map[string]*gzipAsset{}}
+	// A cold browser requests many distinct chunks at once. Share a
+	// bounded number of compressors across files, independent of the
+	// per-asset once and without blocking cache hits or the API proxy.
+	h := &staticAssets{dist: http.Dir(dist), files: http.FileServer(http.Dir(dist)), gzip: map[string]*gzipAsset{}, writers: make(chan *gzip.Writer, 2)}
+	for range cap(h.writers) {
+		writer, err := gzip.NewWriterLevel(io.Discard, gzip.BestCompression)
+		if err != nil {
+			panic(err)
+		} // constant compression level
+		h.writers <- writer
+	}
+	return h
 }
 
 // noStoreErrors keeps Cache-Control on the file server's error responses,
@@ -292,19 +304,17 @@ func (h *staticAssets) compressed(name string, info os.FileInfo, file io.Reader)
 	h.mu.Unlock()
 	entry.once.Do(func() {
 		h.compressions.Add(1)
-		raw, err := io.ReadAll(io.LimitReader(file, maxGzipAsset+1))
-		if err != nil || int64(len(raw)) != info.Size() {
-			return
-		}
+		writer := <-h.writers
+		defer func() {
+			writer.Reset(io.Discard)
+			h.writers <- writer
+		}()
 		var packed bytes.Buffer
-		writer, err := gzip.NewWriterLevel(&packed, gzip.BestCompression)
-		if err != nil {
-			return
-		}
-		if _, err = writer.Write(raw); err != nil || writer.Close() != nil {
-			return
-		}
-		if packed.Len() < len(raw) {
+		writer.Reset(&packed)
+		// Do not retain the uncompressed bundle in memory. A short read
+		// or a file that grew after Stat must not populate the cache.
+		n, err := io.Copy(writer, io.LimitReader(file, info.Size()+1))
+		if closeErr := writer.Close(); err == nil && closeErr == nil && n == info.Size() && int64(packed.Len()) < n {
 			entry.data = packed.Bytes()
 		}
 	})

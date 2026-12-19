@@ -325,6 +325,59 @@ func TestGatewayCompressesEachAssetOnce(t *testing.T) {
 	}
 }
 
+func TestGatewayCompressesIndependentChunksWithReusedWriters(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "chunk")
+	data := bytes.Repeat([]byte("component-A\n"), 12000)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assets := newStaticAssets(dir)
+	// Never publish a compressed prefix if a file changes while it is
+	// being read. Neither early return may strand a writer.
+	for i, src := range [][]byte{data[:len(data)-1], append(bytes.Clone(data), '!')} {
+		if encoded := assets.compressed("partial"+strconv.Itoa(i), info, bytes.NewReader(src)); encoded != nil {
+			t.Fatal("cached partial content")
+		}
+	}
+	const chunks = 24
+	complete := make(chan bool, chunks)
+	for i := range chunks {
+		go func() {
+			raw := bytes.Clone(data)
+			raw[len(raw)-1] = byte(i)
+			name := "file" + strconv.Itoa(i)
+			encoded := assets.compressed(name, info, bytes.NewReader(raw))
+			zr, err := gzip.NewReader(bytes.NewReader(encoded))
+			if err != nil {
+				complete <- false
+				return
+			}
+			body, err := io.ReadAll(zr)
+			complete <- err == nil && zr.Close() == nil && bytes.Equal(body, raw)
+		}()
+	}
+	for range chunks {
+		if !<-complete {
+			t.Error("compressed data mixed across files")
+		}
+	}
+	if len(assets.writers) != 2 || assets.compressions.Load() != chunks+2 {
+		t.Fatal("unexpected compressor lifetime")
+	}
+	for i := range chunks {
+		data[len(data)-1] = byte(i)
+		encoded := assets.compressed("file"+strconv.Itoa(i), info, strings.NewReader(""))
+		if got := gunzip(t, encoded); got != string(data) {
+			t.Fatal("compressed cache changed during reuse")
+		}
+	}
+}
+
 func TestGatewayStreamsEventsAndUpgradesWithoutAWrapper(t *testing.T) {
 	g := newStaticGateway(t)
 	release := make(chan struct{})

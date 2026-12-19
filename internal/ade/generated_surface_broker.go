@@ -716,6 +716,9 @@ func (b *surfaceBroker) routes(mux *http.ServeMux) {
 			return
 		}
 		defer release()
+		if !acceptSessionStore(w, r, owner.StorageScope) {
+			return
+		}
 		surfaces, err := b.listSurfaces(owner, p)
 		if err != nil {
 			http.Error(w, "표시할 응답을 확인할 수 없습니다.", http.StatusServiceUnavailable)
@@ -735,6 +738,9 @@ func (b *surfaceBroker) routes(mux *http.ServeMux) {
 			return
 		}
 		defer release()
+		if !acceptSessionStore(w, r, owner.StorageScope) {
+			return
+		}
 		status := b.submit(owner, p, r.PathValue("id"), answer)
 		switch status {
 		case http.StatusNoContent:

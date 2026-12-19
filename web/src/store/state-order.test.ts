@@ -108,6 +108,16 @@ describe("a state answer applied among the stream's reports", () => {
     expect(merged?.sessions.map((s) => s.key)).toEqual(["p~new", "p~old"]);
   });
 
+  it("keeps a newer store's answer separate from streamed changes to the old store", () => {
+    const storageScope = "b".repeat(64);
+    const moved = answer([row("p~reused", { storageScope })], [{ ...provider("p"), storageScope }]);
+    const current = { sessions: [row("p~old")], providers: [provider("p")], projects: [] };
+    const changes = { ...nothing, removed: new Set(["p~reused"]), upserted: new Set(["p~old"]) };
+    expect(mergeStateAnswer(moved, current, changes, order)?.sessions).toEqual(moved.sessions);
+    // An intervening provider update makes the provider list authoritative.
+    expect(mergeStateAnswer(moved, current, { ...changes, providers: true }, order)).toBeNull();
+  });
+
   it("leaves out a session removed meanwhile", () => {
     const current = { sessions: [row("p~kept")], providers: [provider("p")], projects: [] };
     const merged = mergeStateAnswer(answer([row("p~gone"), row("p~kept")]), current, { ...nothing, removed: new Set(["p~gone"]) }, order);

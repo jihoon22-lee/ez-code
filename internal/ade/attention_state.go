@@ -198,6 +198,9 @@ func (s *State) attentionRoutes(mux *http.ServeMux, ctx context.Context) {
 			http.NotFound(w, r)
 			return
 		}
+		if !acceptSessionStore(w, r, row.StorageScope) {
+			return
+		}
 		lock := s.projectLock(row.Project)
 		if lock == nil {
 			http.NotFound(w, r)

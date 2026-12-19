@@ -1,6 +1,12 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
 import { fetchUsageSessions, fetchUsageSummary, type UsageBucketUnit, type UsageDimension, type UsageQuery } from "../../lib/usage-api";
+import { useAppStore } from "../../store/app-store";
 import { emptySnapshot, UsageLoader, type UsageSnapshot } from "../../lib/usage-loader";
+
+export function useUsageStores() {
+  // Different stores can have the same totals, timestamp and Native IDs.
+  return useAppStore((s) => JSON.stringify(s.providers.map((p) => [p.id, p.storageScope ?? ""]).sort()));
+}
 
 export interface UsageData extends UsageSnapshot {
   reload: () => void;
@@ -12,22 +18,26 @@ export interface UsageData extends UsageSnapshot {
  * 30 s, only while the tab is visible, and once when the tab becomes visible.
  */
 export function useUsageData(query: UsageQuery, bucket: UsageBucketUnit, by: UsageDimension, withSessions = true): UsageData {
-  const [snapshot, setSnapshot] = useState<UsageSnapshot>(emptySnapshot);
-  const loader = useRef<UsageLoader | null>(null);
-  if (!loader.current) {
-    loader.current = new UsageLoader({ summary: fetchUsageSummary, sessions: fetchUsageSessions }, setSnapshot);
-  }
-  useEffect(() => () => loader.current?.dispose(), []);
+  const owner = useUsageStores();
+  const [data, setData] = useState({ owner, snapshot: emptySnapshot });
+  const snapshot = data.owner === owner ? data.snapshot : emptySnapshot;
+  // Keep controls and filters in place, but discard the old row cache and
+  // abort its reads when even one Native store changes.
+  const loader = useMemo(() => new UsageLoader(
+    { summary: fetchUsageSummary, sessions: fetchUsageSessions },
+    (next) => setData({ owner, snapshot: next }),
+  ), [owner]);
+  useEffect(() => () => loader.dispose(), [loader]);
 
   // The query may be a new object every render: its content decides.
   const key = JSON.stringify([query, bucket, by, withSessions]);
-  const applySpec = useEffectEvent(() => loader.current?.setSpec({ query, bucket, by, withSessions }));
-  useEffect(() => applySpec(), [key]);
+  const applySpec = useEffectEvent(() => loader.setSpec({ query, bucket, by, withSessions }));
+  useEffect(() => applySpec(), [key, loader]);
 
   const inProgress = snapshot.summary?.coverage.inProgress ?? false;
   useEffect(() => {
     const refresh = () => {
-      if (document.visibilityState === "visible") loader.current?.refresh();
+      if (document.visibilityState === "visible") loader.refresh();
     };
     const timer = window.setInterval(refresh, inProgress ? 6000 : 30000);
     document.addEventListener("visibilitychange", refresh);
@@ -35,8 +45,8 @@ export function useUsageData(query: UsageQuery, bucket: UsageBucketUnit, by: Usa
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [inProgress]);
+  }, [inProgress, loader]);
 
-  const reload = useCallback(() => loader.current?.reload(), []);
+  const reload = useCallback(() => loader.reload(), [loader]);
   return { ...snapshot, reload };
 }

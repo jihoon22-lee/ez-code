@@ -3,7 +3,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { Session } from "../lib/types";
 import { getCachedSessionDetail, setCachedSessionDetail, useAppStore } from "./app-store";
-import { readAttentionDraft, writeAttentionDraft } from "./attention-drafts";
+import { selectSessionStores } from "./session-storage";
+import { attentionDraftKey, readAttentionDraft, writeAttentionDraft } from "./attention-drafts";
 import { readMemory, writeMemory } from "./composer-memory";
 import { hasApprovals, rememberApproval } from "./boundary-transfers";
 import { beginPrompt, getPendingPrompts } from "./pending-prompts";
@@ -72,6 +73,32 @@ describe("what the page keeps per session", () => {
     expect(held("pv~a")).toEqual(all(true));
     expect(held("slow~c")).toEqual(all(true));
     expect(held("pv~b")).toEqual({ ...all(false), "attention answer drafts": true });
+  });
+
+  it("isolates in-memory queues, answers and pending prompts when browser storage is unavailable", () => {
+    const key = "pv~a";
+    const req = { session: key, kind: "question" as const, id: "q1" };
+    keep(key);
+    try {
+      selectSessionStores([{ id: "pv", storageScope: "f".repeat(64) }]);
+      expect(unsettledAdds.list(key)).toEqual([]);
+      expect(getPendingPrompts(key).pending).toEqual([]);
+      expect(readAttentionDraft(attentionDraftKey(req))).toBeNull();
+      expect(readMemory(key).references).toEqual([]);
+      expect(getCachedSessionDetail(key)).toBeUndefined();
+      expect(hasApprovals(key)).toBe(false);
+      unsettledAdds.add(key, { id: "different", text: "다른 저장소", at: 2 });
+      sessionRemoved(key);
+    } finally {
+      selectSessionStores([{ id: "pv" }]);
+    }
+    // The original store has not listed yet. The other store's removal
+    // event is not proof that this key has disappeared here.
+    expect(sessionsListed([], ["pv"])(key)).toBe(true);
+    expect(unsettledAdds.list(key)).toMatchObject([{ text: "대기" }]);
+    expect(getPendingPrompts(key).pending).toMatchObject([{ text: "안녕" }]);
+    expect(readAttentionDraft(attentionDraftKey(req))).not.toBeNull();
+    expect(readMemory(key).references[0].value).toBe("a.txt");
   });
 
   it("is cleaned for a store registered later too", () => {

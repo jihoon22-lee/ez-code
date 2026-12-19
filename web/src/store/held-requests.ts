@@ -1,4 +1,5 @@
-import { sessionStorageView } from "./session-storage";
+import { providerOfSessionKey } from "./removed-sessions";
+import { onStoreSwitch, sessionStorageView, storedSession, updateInactive } from "./session-storage";
 import {
   heldRequestFor,
   parseHeldRequests,
@@ -114,7 +115,11 @@ export function createHeldRequests(deps: HeldRequestDeps) {
     return stored()[sessionKey]?.text ?? null;
   }
 
-  return { follow, draftChanged, rehydrate, heldText };
+  function pause(providers: ReadonlySet<string>) {
+    for (const key of followed.keys()) if (providers.has(providerOfSessionKey(key))) unfollow(key);
+  }
+
+  return { follow, draftChanged, rehydrate, heldText, pause };
 }
 
 const held = createHeldRequests({
@@ -126,6 +131,17 @@ const held = createHeldRequests({
   memory: readMemory,
   remember: (sessionKey, restored) => writeMemory(sessionKey, { restored }),
 });
+
+onStoreSwitch(held.pause, "before");
+// The first prompt can fail after its pane switched stores. Keep its
+// receipt link beside the restored draft, without subscribing the new pane.
+export function retainInactiveFirstPrompt(key: string, scope: string, pending: string, text: string) {
+  const bubble = getPendingPrompts(key, scope).pending.find((p) => p.key === pending);
+  if (!bubble) return;
+  const request = heldRequestFor(text, text, bubble);
+  if (request) updateInactive(HELD_REQUESTS_STORAGE_KEY, storedSession(key, scope), () => request);
+  writeMemory(key, { restored: { key: pending, draft: text, attachments: [], references: [] } }, scope);
+}
 
 export const followHeldRequest = held.follow;
 export const heldDraftChanged = held.draftChanged;

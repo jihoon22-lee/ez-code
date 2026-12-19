@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, GitBranch, GitCompareArrows, MessageSquareShare, SearchCode } from "lucide-react";
-import { api, ApiError } from "../../lib/api";
+import { api, ApiError, assertSessionStore } from "../../lib/api";
 import { buildNativePromptBody } from "../../lib/contracts";
 import { cn } from "../../lib/utils";
 import { newRequestID } from "../../request-id";
@@ -60,6 +60,8 @@ export function CollaborateModal() {
   async function execute(e: React.FormEvent) {
     e.preventDefault();
     if (!session || !provider || busy) return;
+    const scope = provider.storageScope ?? "";
+    const source = session.storageScope ?? "";
     setBusy(true);
     try {
       let targetWorkspace = session.workspace;
@@ -87,20 +89,27 @@ export function CollaborateModal() {
         worktree: `[워크트리 ${branchName.trim() || "병렬"}] ${session.title}`,
       };
 
+      assertSessionStore(session.key, source);
       const created = await api<import("../../lib/types").Session>("/api/sessions", {
+        sessionStore: scope,
         method: "POST",
         body: {
           project: session.project,
           workspace: targetWorkspace,
           ...(action === "review" ? { reviewSource: session.key } : {}),
+          ...(action === "review" && useAppStore.getState().features.includes("session-store-requests-v1")
+            ? { reviewSourceStore: source } : {}),
           provider: provider.id,
           model: targetModel,
           agent: action === "review" && provider.agents.includes("plan") ? "plan" : provider.agents[0] || "build",
           title: titles[action],
         },
       });
+      assertSessionStore(session.key, source);
+      assertSessionStore(created.key, scope);
       useAppStore.getState().upsertSession({
         ...created,
+        storageScope: scope,
         project: created.project || session.project,
         workspace: created.workspace || targetWorkspace,
         provider: created.provider || provider.id,
@@ -116,6 +125,7 @@ export function CollaborateModal() {
         try {
           const detail = await api<{ messages?: { role: string; text: string }[] }>(
             `/api/sessions/${encodeURIComponent(session.key)}`,
+            { sessionStore: source },
           );
           const msgs = detail.messages ?? [];
           lastUserMsg = [...msgs].reverse().find((m) => m.role === "user")?.text?.trim() ?? "";
@@ -124,7 +134,9 @@ export function CollaborateModal() {
             .filter((m) => m.role === "user" || m.role === "assistant")
             .map((m) => `${m.role === "user" ? "사용자" : "에이전트"}: ${m.text.slice(0, 350)}`)
             .join("\n\n");
-        } catch { /* ignore */ }
+        } catch (err) {
+          if (err instanceof ApiError && err.code === "session-store-changed") throw err;
+        }
       }
 
       const defaultPrompt: Record<CollabAction, string> = {
@@ -136,6 +148,8 @@ export function CollaborateModal() {
         worktree: "이 독립 Git 워크트리에서 요청한 변경 작업을 안전하게 진행하고 테스트까지 검증해줘.",
       };
 
+      assertSessionStore(session.key, source);
+      assertSessionStore(created.key, scope);
       const messageToSend = promptText.trim() || defaultPrompt[action];
       if (action === "review" || promptText.trim() || (action === "compare" && Boolean(lastUserMsg))) {
         await api(`/api/sessions/${encodeURIComponent(created.key)}/prompt`, {
@@ -144,6 +158,7 @@ export function CollaborateModal() {
           // show a failure for a prompt the Daemon still delivers, and a
           // second try would open a second session.
           timeoutMs: false,
+          sessionStore: scope,
           body: buildNativePromptBody({
             text: messageToSend,
             requestId: newRequestID(),
@@ -156,6 +171,7 @@ export function CollaborateModal() {
         setDraft(created.key, messageToSend);
       }
 
+      assertSessionStore(created.key, scope);
       setSessionKey(null);
       // Auto-open side-by-side split view for Compare & Git Review on desktop!
       if ((action === "compare" || action === "review") && window.innerWidth >= 768) {

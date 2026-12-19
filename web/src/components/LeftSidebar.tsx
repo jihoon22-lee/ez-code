@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   Activity,
@@ -72,7 +72,7 @@ export function renameKeyDown(e: { key: string; isComposing?: boolean; keyCode?:
   if (e.key === "Enter" && isImeEnter(e)) e.preventDefault();
 }
 
-export function LeftSidebar({ mobile }: { mobile?: boolean }) {
+export const LeftSidebar = memo(function LeftSidebar({ mobile }: { mobile?: boolean }) {
   const projects = useAppStore((s) => s.projects);
   const providers = useAppStore((s) => s.providers);
   const sessions = useAppStore((s) => s.sessions);
@@ -248,6 +248,7 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
     return { focused: resolve(focusedKey), others: new Set([...otherVisible].map(resolve)) };
   }, [flatRows, forest, focusedKey, otherVisible]);
 
+  const rowKey = useCallback((i: number) => flatRows[i]?.key ?? i, [flatRows]);
   const sidebarVirtualizer = useVirtualizer({
     count: flatRows.length,
     getScrollElement: () => treeScrollRef.current,
@@ -256,8 +257,8 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
       if (row?.kind === "session") return row.depth > 0 ? 30 : 48;
       return row?.kind === "project" ? 36 : 26;
     },
-    getItemKey: (i) => flatRows[i]?.key ?? i,
-    overscan: 8,
+    getItemKey: rowKey,
+    overscan: 4,
   });
 
   async function submitRename(e: React.FormEvent) {
@@ -306,7 +307,7 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
           copyId: () => void copyText(s.native, "세션 ID를"),
           setArchived: (archived) => void setSessionArchived(s, archived),
           remove: () => setDeleteTarget(s),
-          conversation: conversationExportActions(s.key),
+          conversation: conversationExportActions(s.key, s.storageScope ?? ""),
           compact: () => askCompaction(s.key),
           schedule: () => openSchedules(s.key),
         },
@@ -601,7 +602,7 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
       />
     </div>
   );
-}
+});
 
 function NavButton({
   active,

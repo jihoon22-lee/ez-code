@@ -32,10 +32,19 @@ func (s *State) search(w http.ResponseWriter, r *http.Request) {
 	items := []searchResult{}
 	var owners map[string]string
 	match := func(item searchResult, metadata ...string) {
+		// A word from Fields never spans two space-separated fields.
+		// Normalize each field once without building a combined string.
 		title := strings.ToLower(item.Title)
-		text := strings.ToLower(strings.Join(append(metadata, item.Title, item.ID, item.Project, item.Provider, item.Status), " "))
+		fields := [...]string{
+			title, strings.ToLower(item.ID), strings.ToLower(item.Project),
+			strings.ToLower(item.Provider), strings.ToLower(item.Status),
+		}
+		for i, field := range metadata {
+			metadata[i] = strings.ToLower(field)
+		}
 		for _, word := range words {
-			if !strings.Contains(text, word) {
+			has := func(field string) bool { return strings.Contains(field, word) }
+			if !slices.ContainsFunc(fields[:], has) && !slices.ContainsFunc(metadata, has) {
 				return
 			}
 		}
@@ -133,27 +142,27 @@ func (s *State) search(w http.ResponseWriter, r *http.Request) {
 	var messages []messageSearchHit
 	var coverage any
 	if searchMessages {
-		done, err := s.searchIndex.coverage(r.Context(), owners)
+		rawHits, done, err := s.searchIndex.search(r.Context(), query, 10, owners)
 		if err != nil {
 			http.Error(w, "대화 색인을 읽을 수 없습니다.", 500)
 			return
 		}
 		coverage = obj{"complete": done, "sessions": len(owners), "characters": searchMessageLimit}
-		rawHits, err := s.searchIndex.search(r.Context(), query, 10, owners)
-		if err != nil {
-			http.Error(w, "대화 색인을 읽을 수 없습니다.", 500)
-			return
-		}
 		s.mu.Lock()
 		for _, h := range rawHits {
 			_, public := splitStoredKey(h.Session)
 			sess, ok := s.sessions[public]
 			ws, registered := s.projects[sess.Project].workspace(sess.Workspace)
 			p := s.providers[sess.Provider]
-			if ok && !sess.Archived && registered && p != nil && s.importAllows(ws.ID, p.ID, sess.Native) && sess.storedKey() == h.Session && searchOwner(sess, ws.Directory, p.storageKey()) == owners[h.Session] {
-				h.Session, h.Title = public, sess.Title
-				messages = append(messages, h)
+			if !ok || sess.Archived || !registered || p == nil || sess.StorageScope != p.storageScope {
+				continue
 			}
+			if sess.storedKey() != h.Session || !s.importAllows(ws.ID, p.ID, sess.Native) ||
+				searchOwner(sess, ws.Directory, p.storageKey()) != owners[h.Session] {
+				continue
+			}
+			h.Session, h.Title = public, sess.Title
+			messages = append(messages, h)
 		}
 		s.mu.Unlock()
 	}

@@ -28,8 +28,7 @@ func (s *State) mediaProvider(w http.ResponseWriter, r *http.Request, project, w
 		http.Error(w, "실행 중인 Provider에서 OpenCode 2.6.3의 기능을 확인할 수 없습니다.", http.StatusConflict)
 		return nil, nil
 	}
-	if scope := r.Header.Get("X-Ez-Session-Store"); scope != "" && scope != "v1:"+p.storageScope {
-		refuseWithCode(w, codeSessionStoreChanged, "세션 저장소가 변경되었습니다.", http.StatusConflict)
+	if !acceptSessionStore(w, r, p.storageScope) {
 		return nil, nil
 	}
 	if project == "" {

@@ -3,7 +3,8 @@ import { ArrowUp, Folder, FolderPlus, GitBranch, Loader2, Server, Sparkles } fro
 import { api, ApiError } from "../lib/api";
 import { mergeDraft } from "../lib/draft-merge";
 import { holdPrompt } from "../lib/held-prompt";
-import { followHeldRequest } from "../store/held-requests";
+import { followHeldRequest, retainInactiveFirstPrompt } from "../store/held-requests";
+import { restoreInactiveDraft } from "../store/ui/drafts";
 import { newSessionDraftKey, writeDraft } from "../lib/new-session-draft";
 import { needsProjectTrust } from "../lib/project-trust";
 import { isImeEnter } from "../lib/shortcuts";
@@ -157,6 +158,7 @@ export function DraftSessionPane() {
     const promptToSend = (initialPrompt ?? text).trim();
     // The screen's key when the launch began: the text it cleared is that one.
     const launchedKey = draftKey;
+    const scope = provider.storageScope ?? "";
     setBusy(true);
     try {
       // The session row, its variant and its run come from the Daemon; the
@@ -172,6 +174,10 @@ export function DraftSessionPane() {
           submitPrompt,
           openSession,
           holdPrompt: (key, held, pendingKey) => {
+            if (restoreInactiveDraft(key, scope, held)) {
+              if (pendingKey) retainInactiveFirstPrompt(key, scope, pendingKey, held);
+              return;
+            }
             holdPrompt(
               {
                 draft: (k) => useUI.getState().drafts[k] ?? "",
@@ -190,14 +196,14 @@ export function DraftSessionPane() {
               followHeldRequest(key, pendingKey, restored.draft, useUI.getState().drafts[key] ?? "");
             }
           },
-          delivered: wasResolved,
+          delivered: (key, pending) => wasResolved(key, pending, scope),
           releaseDraft: () => writeDraft(useUI, launchedKey, ""),
           notify: toast,
         },
         {
           project: project.id,
           workspace: workspaceId,
-          provider: { id: provider.id, epoch: provider.epoch },
+          provider: { id: provider.id, epoch: provider.epoch, storageScope: scope },
           model,
           agent,
           variant,

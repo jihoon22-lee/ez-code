@@ -94,41 +94,39 @@ func makeExcerpt(body, query string) string {
 	return prefix + string(runes[start:end]) + suffix
 }
 
-// Filter to visible ownership before selecting one representative per session.
-func (idx *messageSearchIndex) search(ctx context.Context, query string, limit int, owners map[string]string) ([]messageSearchHit, error) {
+// search returns one representative per visible session and the number of
+// visible sessions whose indexing is complete. Partial histories are searchable.
+func (idx *messageSearchIndex) search(ctx context.Context, query string, limit int, owners map[string]string) ([]messageSearchHit, int, error) {
 	if len(owners) == 0 || len([]rune(query)) < 2 {
-		return nil, nil
+		return nil, 0, nil
 	}
-	allowed, err := json.Marshal(owners)
+	data, err := json.Marshal(owners)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
+	}
+	// Share the encoding across the coverage, FTS and substring queries
+	// within this request. Recompute visibility on every request.
+	const visible = `json_each(?) j JOIN message_index_progress p
+		ON p.session=j.key AND p.owner=j.value`
+	allowed := string(data)
+	var complete int
+	err = idx.db.QueryRowContext(ctx, "SELECT count(*) FROM "+visible+" WHERE p.complete=1", allowed).Scan(&complete)
+	if err != nil {
+		return nil, 0, err
 	}
 	seen := map[string]bool{}
 	var out []messageSearchHit
-	collect := func(fts bool, predicate string, args ...any) error {
-		from, scope, with := "session_messages_index m", "json_each(?)", ""
-		if fts {
-			// MATCH drives this join one hit at a time. Parse the visibility
-			// map once so SQLite can index it instead of scanning json_each
-			// for every hit. The substring plan already starts at the map.
-			from += " JOIN message_search_terms ON message_search_terms.rowid=m.rowid"
-			with = "allowed(key,value) AS MATERIALIZED (SELECT key,value FROM json_each(?)), "
-			scope = "allowed"
-		}
+	collect := func(source string, args ...any) error {
 		// Rank only IDs and timestamps. In a long thread most matching
 		// bodies are neither returned nor needed in the sort buffer.
-		sqlText := `WITH ` + with + `ranked AS (
+		sqlText := `WITH ranked AS (
 			SELECT m.rowid AS rid,m.session,m.updated,
 			row_number() OVER (PARTITION BY m.session ORDER BY m.updated DESC,m.message_id) AS n
-			FROM ` + from + `
-			JOIN message_index_progress p ON p.session=m.session
-			JOIN ` + scope + ` scope ON scope.key=p.session AND scope.value=p.owner
-			WHERE ` + predicate + `)
+			FROM ` + source + `)
 			SELECT m.session,m.project,m.title,m.body FROM ranked r
 			JOIN session_messages_index m ON m.rowid=r.rid
 			WHERE r.n=1 ORDER BY r.updated DESC,r.session LIMIT ?`
-		values := append([]any{string(allowed)}, args...)
-		rows, err := idx.db.QueryContext(ctx, sqlText, append(values, limit)...)
+		rows, err := idx.db.QueryContext(ctx, sqlText, append(args, limit)...)
 		if err != nil {
 			return err
 		}
@@ -151,34 +149,30 @@ func (idx *messageSearchIndex) search(ctx context.Context, query string, limit i
 		}
 		return rows.Err()
 	}
-	if idx.useFTS && len(strings.Fields(query)) > 0 {
+	if words := strings.Fields(query); idx.useFTS && len(words) > 0 {
 		var terms []string
-		for _, w := range strings.Fields(query) {
+		for _, w := range words {
 			terms = append(terms, `"`+strings.ReplaceAll(w, `"`, `""`)+`"*`)
 		}
-		if err := collect(true, "message_search_terms MATCH ?", strings.Join(terms, " AND ")); err != nil {
-			return nil, err
+		// MATCH drives this join one hit at a time. SQLite builds the
+		// uncorrelated IN list once, checking each session's owner once.
+		const fullText = `session_messages_index m
+			JOIN message_search_terms ON message_search_terms.rowid=m.rowid
+			WHERE message_search_terms MATCH ?
+			AND m.session IN (SELECT p.session FROM ` + visible + `)`
+		if err := collect(fullText, strings.Join(terms, " AND "), allowed); err != nil {
+			return nil, 0, err
 		}
 	}
 	if len(out) < limit {
+		// Substrings can start in the middle of a token. Start this
+		// scan at the visible sessions and use the session index.
+		const substring = visible + ` JOIN session_messages_index m ON m.session=p.session
+			WHERE instr(lower(m.body),?)>0 OR instr(lower(m.title),?)>0`
 		q := strings.ToLower(query)
-		if err := collect(false, "instr(lower(m.body),?)>0 OR instr(lower(m.title),?)>0", q, q); err != nil {
-			return nil, err
+		if err := collect(substring, allowed, q, q); err != nil {
+			return nil, 0, err
 		}
 	}
-	return out, nil
-}
-
-func (idx *messageSearchIndex) coverage(ctx context.Context, owners map[string]string) (int, error) {
-	if len(owners) == 0 {
-		return 0, nil
-	}
-	data, err := json.Marshal(owners)
-	if err != nil {
-		return 0, err
-	}
-	var n int
-	err = idx.db.QueryRowContext(ctx, `SELECT count(*) FROM message_index_progress p JOIN json_each(?) j
-		ON p.session=j.key AND p.owner=j.value WHERE p.complete=1`, string(data)).Scan(&n)
-	return n, err
+	return out, complete, nil
 }

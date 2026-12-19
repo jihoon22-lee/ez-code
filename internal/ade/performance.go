@@ -613,6 +613,7 @@ func (s *State) attachLiveTimings(key string, records []usageRecord) []usageReco
 
 // enrichHistoryTimings attaches live and persisted timing metrics (TTFT, TTFA,
 // pure generation tok/s, model vs tool breakdown) to assistant messages.
+// The caller supplies the key of the store that produced this page.
 func (s *State) enrichHistoryTimings(ctx context.Context, key string, messages []historyMessage) {
 	if len(messages) == 0 {
 		return
@@ -628,10 +629,7 @@ func (s *State) enrichHistoryTimings(ctx context.Context, key string, messages [
 	}
 	var stored map[string]storedMessageTiming
 	if s.usage != nil {
-		s.mu.Lock()
-		scope := s.sessions[key].StorageScope
-		s.mu.Unlock()
-		if loaded, err := s.usage.loadMessageTimings(ctx, storedKey(scope, key), ids); err == nil {
+		if loaded, err := s.usage.loadMessageTimings(ctx, key, ids); err == nil {
 			stored = loaded
 		}
 	}

@@ -1,0 +1,322 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { beforeEach, expect, it, vi } from "vitest";
+import { componentFixture, input, key, pending, provider, session, type Call } from "../../tests/component-fixture";
+import { useAppStore } from "../store/app-store";
+import { readMemory, writeMemory } from "../store/composer-memory";
+import { getPendingPrompts } from "../store/pending-prompts";
+import { selectSessionStores } from "../store/session-storage";
+import { unsettledAdds } from "../store/unsettled-queue";
+import { deleteSession } from "../store/session-actions";
+import { useToasts } from "../store/toast-store";
+import { useUI } from "../store/ui-store";
+import { Composer } from "./Composer";
+
+const accepted = { status: "accepted", messageID: "msg_saved" };
+const queueItem = {
+  id: "first", text: "첫 요청", state: "waiting", revision: 4, generation: "gen", epoch: "ep",
+  session: session.key, project: session.project, workspace: session.workspace,
+};
+let queue: (typeof queueItem)[] = [];
+let respond: (req: Call) => unknown;
+const { get, writes, calls, render, click, button } = componentFixture((req) => {
+  const override = respond(req);
+  if (override !== undefined) return override;
+  if (req.url.endsWith("/native-choices")) return {
+    command: [{ id: "lint", name: "검사" }], skill: [{ id: "format", name: "포맷" }],
+    agent: [{ id: "plan", name: "계획" }],
+  };
+  if (req.url.endsWith("/queue")) {
+    if (req.body.action === "remove") queue = queue.filter((q) => q.id !== req.body.id);
+    if (req.body.action === "resume") queue[0].epoch = "ep";
+    if (req.body.action === "up" || req.body.action === "down") queue.reverse();
+    return { items: queue };
+  }
+  if (req.url.includes("/prompt-receipts/")) return { status: "abandoned" };
+  if (req.url.endsWith("/prompt")) return accepted;
+  if (req.method !== "GET") return new Response(null, { status: 204 });
+});
+const field = () => get<HTMLTextAreaElement>("textarea");
+const type = (text: string) => input(field(), text);
+const press = (name: string, init?: KeyboardEventInit) => key(field(), name, init);
+const notices = () => useToasts.getState().items.map((t) => t.title).join(" ");
+const send = () => click("메시지 전송");
+const show = (status = "idle") => render(<Composer session={{ ...session, status }} provider={provider} />);
+async function attach(...files: File[]) {
+  const picker = get<HTMLInputElement>("input[type=file]");
+  Object.defineProperty(picker, "files", { value: files, configurable: true });
+  await act(async () => {
+    picker.dispatchEvent(new Event("change", { bubbles: true }));
+    await vi.waitFor(() => expect(readMemory(session.key).attachments.length).toBeGreaterThan(0));
+  });
+}
+beforeEach(() => {
+  queue = [];
+  respond = () => undefined;
+  useUI.setState({ runningSendMode: "queue" });
+});
+
+it("keeps the cursor, quotes and composition safe and submits a confirmed command with its indentation", async () => {
+  const sending = vi.fn();
+  const sent = vi.fn();
+  await render(<Composer session={session} provider={provider} onSending={sending} onSent={sent} transcriptUserIds={() => ["msg_prior"]} />);
+  expect(button("메시지 전송").disabled).toBe(true);
+  await type("메모");
+  await act(async () => useUI.getState().insertQuote(session.key, "@src/main.ts"));
+  expect(field().value).toBe("메모\n@src/main.ts");
+  await press("Enter", { isComposing: true });
+  await press("Enter", { shiftKey: true });
+  expect(writes()).toHaveLength(0);
+  await type("/");
+  await press("ArrowDown");
+  expect(get('[aria-selected="true"]').textContent).toContain("format");
+  await press("ArrowUp");
+  await press("Tab");
+  expect(field().value).toBe("/lint ");
+  await type("/lint check\n  nested");
+  await press("Enter");
+  expect(sending).toHaveBeenCalledOnce();
+  expect(sent).toHaveBeenCalledOnce();
+  expect(writes()).toMatchObject([{ body: {
+    text: "check\n  nested", project: "p", workspace: "w", epoch: "ep", generation: "gen",
+    native: { references: [{ kind: "command", value: "lint", workspace: "w" }] },
+  } }]);
+  expect(getPendingPrompts(session.key).pending).toMatchObject([{
+    baselineUserIds: ["msg_prior"], command: true, state: "accepted",
+  }]);
+  expect(field().value).toBe("");
+});
+
+it("uses extension fallback and the workspace result, deduplicates references and discards old file suggestions", async () => {
+  respond = ({ url }) => {
+    if (url.endsWith("/native-choices")) return new Response(null, { status: 404 });
+    if (url.endsWith("/extensions")) return { commands: [{ name: "check" }], skills: [{ name: "tidy" }], agents: [{ name: "help" }] };
+    if (url.includes("/files?")) return { entries: [{ path: "src", kind: "directory" }, { path: "README.md", kind: "file" }] };
+    if (url.includes("q=read")) return { matches: [{ path: "readme.md" }] };
+    if (url.includes("q=new")) return { matches: [] };
+  };
+  vi.useFakeTimers();
+  await show();
+  await type("/tid");
+  await press("Enter");
+  expect(field().value).toBe("@tidy ");
+  await type("@h");
+  await press("Enter");
+  await type("@h");
+  await press("Tab");
+  expect(readMemory(session.key).references.map((r) => r.value)).toEqual(["tidy", "help"]);
+  await click("참조 빼기");
+  await type("@");
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(get("[role=listbox]").textContent).toContain("README.md");
+  expect(get("[role=listbox]").textContent).not.toContain("@src");
+  await type("@new");
+  expect(document.querySelector("[role=listbox]")).toBeNull();
+  await act(async () => { await vi.advanceTimersByTimeAsync(140); });
+  await type("확인 @read");
+  await act(async () => { await vi.advanceTimersByTimeAsync(140); });
+  expect(calls.some((r) => r.url === "/api/workspaces/w/search?mode=name&q=read&limit=12")).toBe(true);
+  await press("Enter");
+  expect(field().value).toBe("확인 @readme.md ");
+  await send();
+  expect(writes()[0].body.native).toEqual({ references: [
+    { kind: "agent", value: "help", workspace: "w" }, { kind: "file", value: "readme.md", workspace: "w" },
+  ] });
+});
+
+it("retains attachments through refusal, prevents sending to an incompatible model and retries once", async () => {
+  useAppStore.setState({ features: ["agent-dispatch-v1"] });
+  const pi = { ...provider, protocol: "pi-rpc", agentFiles: { "mock/one": { image: true, audio: false } } };
+  await render(<Composer session={session} provider={pi} />);
+  await type("문서 확인");
+  await attach(new File(["123"], "skip.pdf"), new File(["abc"], "notes.md"), new File(["def"], "plot.png", { type: "image/png" }));
+  expect(notices()).toContain("첨부할 수 없는");
+  expect(get("img").getAttribute("alt")).toBe("plot.png");
+  await render(<Composer session={{ ...session, model: "mock/two" }} provider={pi} />);
+  await send();
+  expect(notices()).toContain("첨부 형식");
+  expect(writes()).toHaveLength(0);
+  await render(<Composer session={session} provider={pi} />);
+  respond = ({ url }) => url.endsWith("/prompt") ? new Response("거절", { status: 409 }) : undefined;
+  await send();
+  expect(field().value).toBe("문서 확인");
+  expect(readMemory(session.key).restored?.draft).toBe("문서 확인");
+  respond = () => undefined;
+  await send();
+  const posts = writes().filter((r) => r.url.endsWith("/prompt"));
+  expect(posts).toHaveLength(2);
+  expect(posts[1].body.attachments).toEqual([
+    { name: "notes.md", data: "YWJj", mime: "text/markdown" },
+    { name: "plot.png", data: "ZGVm", mime: "image/png" },
+  ]);
+  expect(field().value).toBe("");
+  expect(readMemory(session.key).attachments).toEqual([]);
+  expect(getPendingPrompts(session.key).pending).toHaveLength(1);
+});
+
+it("protects a new draft when the previous POST fails later", async () => {
+  const rejected = pending<Response>();
+  respond = ({ url }) => url.endsWith("/prompt") ? rejected.promise : undefined;
+  await show();
+  await type("first");
+  await send();
+  await type("second");
+  await act(async () => rejected.resolve(new Response(null, { status: 400 })));
+  expect(field().value).toBe("second");
+  expect(getPendingPrompts(session.key).pending[0].text).toBe("first");
+  expect(notices()).toContain("전송 실패");
+});
+
+it("never writes a late failed prompt or its references into the next store sharing its key", async () => {
+  const rejected = pending<Response>();
+  respond = ({ url }) => url.endsWith("/prompt") ? rejected.promise : undefined;
+  writeMemory(session.key, { references: [{ kind: "file", value: "first.md" }] });
+  await show();
+  await type("첫 저장소 초안");
+  await send();
+  await render(null);
+  selectSessionStores([{ ...provider, storageScope: "b".repeat(64) }]);
+  await act(async () => rejected.resolve(new Response(null, { status: 409 })));
+  expect(useUI.getState().drafts[session.key]).toBeUndefined();
+  expect(readMemory(session.key).references).toEqual([]);
+  expect(readMemory(session.key).restored).toBeNull();
+  selectSessionStores([provider]);
+  expect(useUI.getState().drafts[session.key]).toBe("첫 저장소 초안");
+  expect(readMemory(session.key).references[0].value).toBe("first.md");
+});
+
+it("checks an unanswered POST against its original receipt after a round trip to a different store", async () => {
+  const lost = pending<Response>();
+  respond = ({ url }) => url.endsWith("/prompt") ? lost.promise : undefined;
+  await show();
+  await type("결과를 모르는 요청");
+  await send();
+  const first = writes()[0].body.requestId;
+  await render(null);
+  selectSessionStores([{ ...provider, storageScope: "d".repeat(64) }]);
+  respond = () => new Response(null, { status: 409 });
+  await act(async () => lost.resolve(new Response(null, { status: 503 })));
+  const receipt = calls.find((c) => c.url.includes("/prompt-receipts/"))!;
+  expect(receipt.url).toContain(first);
+  expect(receipt.headers.get("X-Ez-Session-Store")).toBe("v1:");
+  expect(getPendingPrompts(session.key).pending).toHaveLength(0);
+  expect(useUI.getState().drafts[session.key]).toBeUndefined();
+
+  selectSessionStores([provider]);
+  expect(getPendingPrompts(session.key).pending).toMatchObject([{ requestId: first, state: "failed" }]);
+  respond = ({ url }) => url.endsWith("/abandon") ? accepted : undefined;
+  await show();
+  expect(field().value).toBe("결과를 모르는 요청");
+  await send();
+  expect(writes().filter((c) => c.url.endsWith("/prompt"))).toHaveLength(1);
+  expect(writes().at(-1)?.url).toContain(`/prompt-receipts/${first}/abandon`);
+  expect(getPendingPrompts(session.key).pending).toMatchObject([{ requestId: first, state: "accepted" }]);
+});
+
+it("isolates a file, quote, open editor and delete confirmation even if the title also matches", async () => {
+  await show();
+  await attach(new File(["first"], "a.txt"));
+  await render(null);
+  useUI.getState().startRename(session.key);
+  useUI.getState().insertQuote(session.key, "@a.txt");
+  useUI.getState().setCollaborateSessionKey(session.key);
+  const other = { ...provider, storageScope: "a".repeat(64) };
+  selectSessionStores([other]);
+  expect(useUI.getState().renamingKey).toBeFalsy();
+  expect(useUI.getState().pendingQuote).toBeNull();
+  expect(useUI.getState().collaborateSessionKey).toBeNull();
+  expect(await deleteSession(session)).toBe(false);
+  await render(<Composer session={{ ...session, storageScope: other.storageScope }} provider={other} />);
+  expect(readMemory(session.key).attachments).toEqual([]);
+  expect(field().value).toBe("");
+  await attach(new File(["second"], "b.txt"));
+  await render(null);
+  selectSessionStores([provider]);
+  await show();
+  expect(readMemory(session.key).attachments.map((a) => a.name)).toEqual(["a.txt"]);
+  await click("a.txt 첨부 삭제");
+  expect(readMemory(session.key).attachments).toEqual([]);
+  expect(writes()).toHaveLength(0);
+});
+
+it.each(["add", "remove", "lost"])("routes a late queue %s only to its original store", async (op) => {
+  const done = pending<Response>();
+  if (op === "remove") queue = [{ ...queueItem }];
+  respond = ({ url, method }) => url.endsWith("/queue") && method === "POST" ? done.promise : undefined;
+  await show("running");
+  await type("기존 기록");
+  if (op === "remove") await click("대기열 항목 편집");
+  else await send();
+  const post = writes()[0];
+  expect(post.headers.get("X-Ez-Session-Store")).toBe("v1:");
+  await render(null);
+  selectSessionStores([{ ...provider, storageScope: "c".repeat(64) }]);
+  useUI.getState().setDraft(session.key, "다른 저장소");
+  respond = () => new Response(null, { status: 503 });
+  await act(async () => done.resolve(new Response(null, { status: op === "remove" ? 204 : op === "add" ? 409 : 503 })));
+  expect(useUI.getState().drafts[session.key]).toBe("다른 저장소");
+  expect(unsettledAdds.list(session.key)).toEqual([]);
+  selectSessionStores([provider]);
+  if (op === "lost") {
+    expect(useUI.getState().drafts[session.key]).toBeUndefined();
+    expect(unsettledAdds.list(session.key)).toMatchObject([{ text: "기존 기록", id: post.body.id }]);
+  } else {
+    expect(useUI.getState().drafts[session.key]).toBe(op === "remove" ? "기존 기록\n첫 요청" : "기존 기록");
+  }
+});
+
+it("requires manual resume after restart, sends the right revision and takes an edited item only after removal", async () => {
+  queue = [{ ...queueItem, epoch: "old" }, { ...queueItem, id: "second", text: "둘째 요청" }];
+  await show("running");
+  expect(get("[data-queue-held]").textContent).toContain("둘째 요청");
+  expect(writes()).toHaveLength(0);
+  await click("다시 보내기");
+  await click("대기열 아래로 이동");
+  await click("대기열 위로 이동");
+  await type("기존 초안");
+  await click("대기열 항목 편집");
+  expect(field().value).toContain("기존 초안");
+  expect(field().value).toContain("첫 요청");
+  await click("대기열 항목 삭제");
+  expect(document.querySelector("[data-queue-phase]")).toBeNull();
+  expect(writes().map(({ body }) => [body.id, body.action, body.revision, body.epoch])).toEqual([
+    ["first", "resume", 4, "ep"], ["first", "down", 4, "ep"], ["first", "up", 4, "ep"],
+    ["first", "remove", 4, "ep"], ["second", "remove", 4, "ep"],
+  ]);
+});
+
+it("queues plain text, blocks unsupported queue data and sends steer only on a deliberate choice", async () => {
+  await show("running");
+  await click("완료 후 대기열 전송");
+  await type("후속 요청");
+  await send();
+  expect(writes()[0].body).toMatchObject({ action: "add", text: "후속 요청" });
+  await type("지금 확인");
+  await act(async () => writeMemory(session.key, { references: [{ kind: "session", value: "other" }] }));
+  await send();
+  expect(writes()).toHaveLength(1);
+  await click("참조 빼기");
+  await attach(new File(["hello"], "summary.txt"));
+  await send();
+  expect(notices()).toContain("텍스트만 지원");
+  expect(writes()).toHaveLength(1);
+  await click("실행 중 즉시 지시");
+  await send();
+  expect(writes()[1].body).toMatchObject({ text: "지금 확인", native: { delivery: "steer" } });
+  await click("중단");
+  expect(writes()[2]).toMatchObject({ url: "/api/sessions/fixture~ses_1/interrupt", body: { epoch: "ep", generation: "gen" } });
+});
+
+it("does not offer non-review commands or attachment input while reviewing or offline", async () => {
+  await render(<Composer session={session} />);
+  expect(field().disabled).toBe(true);
+  expect(button("파일 첨부").disabled).toBe(true);
+  await render(<Composer session={{ ...session, readOnlyReview: true }} provider={provider} />);
+  expect(button("파일 첨부").disabled).toBe(true);
+  expect(button("build").disabled).toBe(true);
+  await type("/lint review");
+  await send();
+  expect(writes()[0].body).toMatchObject({ text: "/lint review" });
+  expect(writes()[0].body.native).toBeUndefined();
+  expect(calls.some(({ url }) => url.endsWith("/native-choices"))).toBe(false);
+});

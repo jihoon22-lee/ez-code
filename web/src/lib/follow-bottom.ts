@@ -77,7 +77,7 @@ export function followAfterScroll(s: { pinned: boolean; prevTop: number; top: nu
 export function followBottomOnResize(
   scroller: BottomScroller & Element,
   content: Element,
-  follow: { row: string; pinned(): boolean; moved(top: number): void; released(): void; rejoined(): void },
+  follow: { row: string; pinned(): boolean; moved(top: number, height: number): void; released(): void; rejoined(): void },
   Observer: ObserverConstructor = ResizeObserver,
   now: () => number = () => performance.now(),
 ): () => void {
@@ -106,7 +106,7 @@ export function followBottomOnResize(
     }
     if (gap <= BOTTOM_GAP) return;
     scroller.scrollTop = scroller.scrollHeight;
-    follow.moved(scroller.scrollTop);
+    follow.moved(scroller.scrollTop, scroller.clientHeight);
   });
   observer.observe(scroller);
   observer.observe(content);
@@ -158,6 +158,7 @@ export function createTranscriptFollow(
   cancelFrame: (id: number) => void = (id) => window.cancelAnimationFrame(id),
 ) {
   let lastTop = 0;
+  let lastHeight = 0;
   let autoScrolling = false;
   let inputAt = -Infinity;
   const follow = {
@@ -167,11 +168,11 @@ export function createTranscriptFollow(
       if (!follow.pinned) return () => {};
       autoScrolling = true;
       el.scrollTop = el.scrollHeight;
-      lastTop = el.scrollTop;
+      follow.moved(el.scrollTop, el.clientHeight);
       const id = frame(() => {
         if (follow.pinned) {
           el.scrollTop = el.scrollHeight;
-          lastTop = el.scrollTop;
+          follow.moved(el.scrollTop, el.clientHeight);
         }
         autoScrolling = false;
       });
@@ -180,12 +181,21 @@ export function createTranscriptFollow(
     /** A scroll event. */
     scrolled(el: BottomScroller) {
       const prevTop = lastTop;
+      const prevHeight = lastHeight;
       const top = el.scrollTop;
-      lastTop = top;
+      const height = el.clientHeight;
+      follow.moved(top, height);
       const reader = readerIsScrolling(inputAt, now());
       // The follow's own scroll says nothing; a reader who scrolls during it is still heard.
       if (autoScrolling && !reader) return;
-      const pinned = followAfterScroll({ pinned: follow.pinned, prevTop, top, gap: el.scrollHeight - top - el.clientHeight, reader });
+      // A collapsing card can clamp scrollTop to the old viewport's
+      // bottom. If the composer then grows in the same frame, scroll fires
+      // before ResizeObserver and the apparent gap is just the lost height.
+      // Leave the pin for the resize handler unless the reader moved.
+      const remaining = el.scrollHeight - top;
+      if (follow.pinned && !reader && top < prevTop && height < prevHeight &&
+          Math.abs(remaining - prevHeight) <= BOTTOM_GAP) return;
+      const pinned = followAfterScroll({ pinned: follow.pinned, prevTop, top, gap: remaining - height, reader });
       follow.pinned = pinned;
       show(!pinned);
     },
@@ -209,15 +219,16 @@ export function createTranscriptFollow(
       follow.pinned = true;
       autoScrolling = true;
       el.scrollTop = el.scrollHeight;
-      lastTop = el.scrollTop;
+      follow.moved(el.scrollTop, el.clientHeight);
       show(false);
       frame(() => {
         autoScrolling = false;
       });
     },
     /** The view was put somewhere by other code (an older page loaded above). */
-    moved(top: number) {
+    moved(top: number, height: number) {
       lastTop = top;
+      lastHeight = height;
     },
     released() {
       follow.pinned = false;

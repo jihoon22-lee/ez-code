@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { storedSession } from "../store/session-storage";
 import type { ToastItem } from "../store/toast-store";
 import { api, ApiError } from "./api";
 import { latestRequestsByKey } from "./latest-request";
@@ -89,7 +90,7 @@ export function restoreConfirmText(label: string): string {
 
 /** One restore report per session: a newer one replaces it, a new run withdraws it. */
 export function restoreToastKey(sessionKey: string): string {
-  return `restore:${sessionKey}`;
+  return `restore:${storedSession(sessionKey)}`;
 }
 
 /**
@@ -166,10 +167,11 @@ export async function loadCheckpoints(
   sessionKey: string,
   fetcher: (sessionKey: string) => Promise<unknown> = (key) => api(`/api/sessions/${encodeURIComponent(key)}/checkpoints`),
 ): Promise<SessionCheckpoint[] | null> {
-  const request = listRequests.begin(sessionKey);
+  const owner = storedSession(sessionKey);
+  const request = listRequests.begin(owner);
   try {
     const res = (await fetcher(sessionKey)) as { checkpoints?: SessionCheckpoint[]; restoreFailure?: unknown } | null;
-    if (!listRequests.isLatest(sessionKey, request)) return null;
+    if (owner !== storedSession(sessionKey) || !listRequests.isLatest(owner, request)) return null;
     syncRestoreFailure(sessionKey, res?.restoreFailure);
     return res?.checkpoints ?? [];
   } catch {

@@ -17,7 +17,7 @@ import { Group, Panel, Separator } from "react-resizable-panels";
 import { cn } from "../lib/utils";
 import { attentionCount, connectEventStream, disconnectEventStream, useAppStore } from "../store/app-store";
 import { shownKey, visibleKeys } from "../lib/pane-layout";
-import { claimSessionLink, listenForSessionMessages } from "../lib/session-link";
+import { listenForSessionMessages } from "../lib/session-link";
 import { applyDocumentPreferences, getFocusedSessionKey, useUI } from "../store/ui-store";
 import { EzMark } from "../ui/brand";
 import { Button, CountBadge, IconButton, Kbd } from "../ui/primitives";
@@ -39,7 +39,32 @@ import { showTabNotification } from "../lib/tab-notification";
 import { finishedRuns } from "../lib/session-activity";
 
 const RightSidebar = lazy(() => import("./RightSidebar").then((m) => ({ default: m.RightSidebar })));
-const SessionWorkspace = lazy(() => import("./SessionWorkspace").then((m) => ({ default: m.SessionWorkspace })));
+type WorkspaceModule = typeof import("./SessionWorkspace");
+let workspace: WorkspaceModule | undefined;
+export async function loadSessionWorkspace() {
+  workspace ??= await import("./SessionWorkspace");
+  return workspace;
+}
+
+// A restored conversation is the first screen. Rendering the Suspense
+// fallback here delayed its first history request even with a cached chunk.
+// Mount as soon as the local module is ready, independently of other panels.
+function SessionView() {
+  const [loaded, setLoaded] = useState<{ module?: WorkspaceModule; error?: unknown }>(() => ({ module: workspace }));
+  useEffect(() => {
+    if (loaded.module) return;
+    let active = true;
+    void loadSessionWorkspace().then(
+      (module) => { if (active) setLoaded({ module }); },
+      (error) => { if (active) setLoaded({ error }); },
+    );
+    return () => { active = false; };
+  }, [loaded.module]);
+  if ("error" in loaded) throw loaded.error;
+  if (!loaded.module) return <LazyFallback />;
+  const { SessionWorkspace } = loaded.module;
+  return <SessionWorkspace />;
+}
 const ProviderManagerView = lazy(() =>
   import("./modals/ProviderManagerView").then((m) => ({ default: m.ProviderManagerView })),
 );
@@ -66,6 +91,7 @@ export function AppShell() {
   const bootstrapError = useAppStore((s) => s.bootstrapError);
   const projects = useAppStore((s) => s.projects);
   const sessions = useAppStore((s) => s.sessions);
+  const registered = useAppStore((s) => s.providers.map((p) => p.id).join("\n"));
   const attention = useAppStore((s) => s.attention);
   // Requests to answer and schedules whose target is gone.
   const waiting = useAppStore(attentionCount);
@@ -119,11 +145,6 @@ export function AppShell() {
     return () => mq?.removeEventListener?.("change", listener);
   }, [theme, reducedMotion]);
 
-  // Initial auth & state bootstrap
-  useEffect(() => {
-    void bootstrap();
-  }, [bootstrap]);
-
   // Document <title> badge for pending attention items
   useEffect(() => {
     document.title = waiting > 0 ? `(${waiting}) ez-code` : "ez-code";
@@ -174,7 +195,7 @@ export function AppShell() {
     // snapshot taken while the providers were still listing. pruneSessions
     // decides from the tabs, and drops them only when their sessions are gone.
     pruneSessions(sessions.map((s) => s.key));
-  }, [authState, sessions, pruneSessions]);
+  }, [authState, sessions, registered, pruneSessions]);
 
   // A tab whose session is not listed is held while its provider may still be
   // listing, and let go after a grace period. Nothing else runs the check
@@ -190,18 +211,6 @@ export function AppShell() {
     }, 5000);
     return () => window.clearInterval(timer);
   }, [authState, hasUnlistedTab, pruneSessions]);
-
-  // An existing browser comes back to its last session or Project. The Project
-  // of a restored new-session screen is checked once, against the first snapshot.
-  const restoreSettled = useRef(false);
-  useEffect(() => {
-    if (authState !== "authenticated" || restoreSettled.current) return;
-    restoreSettled.current = true;
-    useUI.getState().settleRestoredDraft(useAppStore.getState().projects);
-    // A push notification's session (?session= at start) wins over the restored screen.
-    const linked = claimSessionLink();
-    if (linked) useUI.getState().openSession(linked);
-  }, [authState]);
 
   // A push notification clicked while this page is open: sw.js posts its session.
   useEffect(() => {
@@ -343,9 +352,9 @@ export function AppShell() {
         <DraftSessionPane />
       </ErrorBoundary>
     ) : mainView === "session" ? (
-      <Suspense fallback={<LazyFallback />}>
-        <SessionWorkspace />
-      </Suspense>
+      <ErrorBoundary key="session" scope="세션 화면" compact>
+        <SessionView />
+      </ErrorBoundary>
     ) : (
       // The overview and the collections (실행 중, 고정됨, ...) are one component:
       // a crash in one is cleared when the user moves to another.

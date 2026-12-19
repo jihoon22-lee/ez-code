@@ -119,7 +119,9 @@ def main():
     parser.add_argument(
         "--previous-bundle",
         type=Path,
-        help="unpacked archive of a published release to upgrade from",
+        action="append",
+        default=[],
+        help="unpacked published release to upgrade from (repeat for independent instances)",
     )
     parser.add_argument(
         "--upgrade-only",
@@ -151,26 +153,30 @@ def main():
             tar.extractall(public, filter="data")
         bundle = public / archive.name.removesuffix(".tar.gz")
         subprocess.run([bundle / "scripts/dev", "--help"], cwd=public, check=True, stdout=subprocess.DEVNULL)
+        # A checkout predating this gate may have a different documentation layout.
+        docs_check = source / "scripts/check-release-docs.py"
+        if docs_check.is_file():
+            subprocess.run(["python3", docs_check, "--root", bundle], cwd=public, check=True)
         outputs[0] = bundle / "app"
         selections = (
             ("dual-v2", "quad-v2", "v2") if args.providers == "all" else (args.providers,)
         )
         if args.upgrade_only:
             selections = ()
-        if args.previous_bundle:
-            # What an operator of the published release does with this commit.
+        for index, previous in enumerate(args.previous_bundle):
+            # Never reuse a registry or profile across published releases.
             subprocess.run(
                 [
                     "python3",
                     REPO / "scripts/upgrade-test.py",
-                    args.previous_bundle.resolve(strict=True),
+                    previous.resolve(strict=True),
                     bundle,
                     "--runtimes",
                     args.runtimes.resolve(),
                 ],
                 env={
                     **os.environ,
-                    "EZ_CODE_INSTANCE_ROOT": str(root / "upgrade"),
+                    "EZ_CODE_INSTANCE_ROOT": str(root / f"upgrade-{index}"),
                     "EZ_CODE_TEST_MODEL_CONTROL": "1",
                 },
                 check=True,

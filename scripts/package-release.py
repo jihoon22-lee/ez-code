@@ -38,8 +38,14 @@ def package(artifact, output):
 
     # Read operator files directly from the same commit as the release binary.
     operators = OPERATORS + (("scripts/provider_registry.py", "internal/ade/native_releases.json") if manifest["format"] == 2 else ())
+    # Include the local targets of the README links even when the operator
+    # reads the unpacked release offline. Older commits may lack the archive.
+    docs = subprocess.check_output(
+        [*git, "ls-tree", "-rz", "--name-only", commit, "--", "ROADMAP.md", "docs/roadmap", "release-notes"]
+    ).decode().split("\0")
+    optional = (*OPTIONAL, *(name for name in docs if name.endswith(".md")))
     listing = subprocess.check_output(
-        [*git, "ls-tree", "-rz", commit, "--", *operators, *OPTIONAL]
+        [*git, "ls-tree", "-rz", commit, "--", *operators, *optional]
     )
     members = {}
     for entry in listing.rstrip(b"\0").split(b"\0"):
@@ -52,7 +58,7 @@ def package(artifact, output):
             int(mode[-3:], 8),
             subprocess.check_output([*git, "show", f"{commit}:{name}"]),
         )
-    require(set(members) - set(OPTIONAL) == set(operators), "Missing operator files in release commit")
+    require(set(members) - set(optional) == set(operators), "Missing operator files in release commit")
 
     for name, expected in manifest["files"].items():
         data = (artifact / name).read_bytes()

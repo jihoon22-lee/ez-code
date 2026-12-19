@@ -27,6 +27,8 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      - name: Verify operator links, installation commands and provider presets
+        run: python3 scripts/check-release-docs.py
       - name: Formatting
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       # Both pass on the code as it is (staticcheck.conf and ruff.toml name
@@ -292,7 +294,7 @@ jobs:
       - run: pnpm -C web install --frozen-lockfile
       # The warning count is a ceiling (web/package.json): a new warning fails.
       - run: pnpm -C web lint
-      - run: pnpm -C web build && pnpm -C web test
+      - run: pnpm -C web build && pnpm -C web test:coverage
 
   release:
     name: Local release install, update and rollback
@@ -312,19 +314,25 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/ez-release-tools" pnpm@9.15.9
           echo "$RUNNER_TEMP/ez-release-tools/node_modules/.bin" >> "$GITHUB_PATH"
-      - name: Fetch the published release that operators upgrade from
+      - name: Verify published bundles for upgrade and rollback
         env:
           GH_TOKEN: ${{ github.token }}
-          PREVIOUS_RELEASE: v0.9.1
-          PREVIOUS_SHA256: 0366be31190a57b38f398100429749dffe7a2a8318fb67b97810b9077a97c6b0
         run: |
+          set -euo pipefail
           previous="$RUNNER_TEMP/previous-release"
           mkdir "$previous"
-          archive="ez-code-$PREVIOUS_RELEASE-linux-amd64.tar.gz"
-          gh release download "$PREVIOUS_RELEASE" --repo "$GITHUB_REPOSITORY" --pattern "$archive" --dir "$previous"
-          echo "$PREVIOUS_SHA256  $previous/$archive" | sha256sum -c -
-          tar -xzf "$previous/$archive" -C "$previous"
-          echo "PREVIOUS_BUNDLE=$previous/${archive%.tar.gz}" >> "$GITHUB_ENV"
+          fetch_bundle() {
+            local version="$1" digest="$2" archive="ez-code-$1-linux-amd64.tar.gz"
+            gh release download "$version" --repo "$GITHUB_REPOSITORY" --pattern "$archive" --dir "$previous"
+            echo "$digest  $previous/$archive" | sha256sum -c -
+            tar -xzf "$previous/$archive" -C "$previous"
+            test -x "$previous/${archive%.tar.gz}/scripts/dev"
+          }
+          # Retain the legacy registry fixture and cover the releases before
+          # and after support for configurable session storage.
+          fetch_bundle v0.9.1 0366be31190a57b38f398100429749dffe7a2a8318fb67b97810b9077a97c6b0
+          fetch_bundle v0.10.1 2aededbca4f0a664338204070ac0e480165222285a214be1cd51023ab4c86ac9
+          fetch_bundle v0.10.2 01b0ba46bb2a8c1d189a8cc58760e1fb10326d496d3ae4534a267d382f4bc2bf
       - name: Exercise release packages in private instances
         env:
           EZ_RELEASE_API_TOKEN: ${{ github.token }}
@@ -332,7 +340,12 @@ jobs:
         run: |
           fixtures=$(mktemp -d)
           EZ_CODE_INSTANCE_ROOT="$fixtures" ./scripts/setup-dev-providers.py --providers quad-v2
-          ./scripts/release-smoke --runtimes "$fixtures/runtimes" --previous-bundle "$PREVIOUS_BUNDLE"
+          baselines=()
+          for bundle in "$RUNNER_TEMP"/previous-release/ez-code-*-linux-amd64; do
+            test -d "$bundle"
+            baselines+=(--previous-bundle "$bundle")
+          done
+          ./scripts/release-smoke --runtimes "$fixtures/runtimes" "${baselines[@]}"
       - name: Keep role logs of a failed release check
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

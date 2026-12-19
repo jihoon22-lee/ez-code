@@ -143,7 +143,7 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
         togglePin: () => togglePinSession(entry.key),
         rename: () => renameTab(entry),
         reveal: () => revealInSidebar(entry.key),
-        conversation: conversationExportActions(entry.key),
+        conversation: conversationExportActions(entry.key, entry.session.storageScope ?? ""),
         compact: () => askCompaction(entry.key),
       },
     );
@@ -199,7 +199,7 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
           startRename(childKey);
         },
         copyId: () => void copyText((target ?? root).native, "세션 ID를"),
-        conversation: conversationExportActions((target ?? root).key),
+        conversation: conversationExportActions((target ?? root).key, (target ?? root).storageScope ?? ""),
       },
     );
   };
@@ -251,10 +251,10 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
         onSplit={splitPane}
       />
       <div className="flex-1 min-h-0">
-        {/* Keyed by the shown session: one session's crash must not stick to the next one opened in this pane. */}
-        <ErrorBoundary key={shown.key} scope={split ? (pane === "left" ? "좌측 세션" : "우측 세션") : "세션"} compact>
+        {/* Rebuild the transcript, its subscriptions and the composer even if
+            another store reuses the same public session key. */}
+        <ErrorBoundary key={JSON.stringify([shown.key, shown.storageScope])} scope={split ? (pane === "left" ? "좌측 세션" : "우측 세션") : "세션"} compact>
           <ChatPane
-            key={shown.key}
             session={shown}
             parent={child ? sessionsByKey[forest.parentOf.get(child.key) ?? ""] : undefined}
             leading={chips || undefined}

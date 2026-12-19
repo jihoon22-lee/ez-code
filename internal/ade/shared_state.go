@@ -221,8 +221,7 @@ func (s *State) putSharedAfter(w http.ResponseWriter, r *http.Request, kind, val
 	provider, _, _ := splitSessionKey(key)
 	p := s.providers[provider]
 	s.mu.Unlock()
-	if scope := r.Header.Get("X-Ez-Session-Store"); scope != "" && (p != nil && scope != "v1:"+p.storageScope || known && scope != "v1:"+row.StorageScope) {
-		refuseWithCode(w, codeSessionStoreChanged, "세션 저장소가 변경되었습니다.", http.StatusConflict)
+	if p != nil && !acceptSessionStore(w, r, p.storageScope) || known && !acceptSessionStore(w, r, row.StorageScope) {
 		return
 	}
 	if !known {

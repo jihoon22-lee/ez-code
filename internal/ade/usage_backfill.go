@@ -148,7 +148,7 @@ func (s *State) ingestUsageHead(ctx context.Context, key string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	records, err := s.usageParents(ctx, p, row, s.attachLiveTimings(row.Key, nativeUsageRecords(items)), older, true)
+	records, err := s.usageParents(ctx, p, row, s.attachLiveTimings(row.storedKey(), nativeUsageRecords(items)), older, true)
 	if err != nil {
 		return false, err
 	}
@@ -291,7 +291,7 @@ func (s *State) ingestUsagePage(ctx context.Context, key string, prev usageProgr
 	if err != nil {
 		return false, err
 	}
-	records, err := s.usageParents(ctx, p, row, s.attachLiveTimings(row.Key, nativeUsageRecords(items)), older, true)
+	records, err := s.usageParents(ctx, p, row, s.attachLiveTimings(row.storedKey(), nativeUsageRecords(items)), older, true)
 	if err != nil {
 		return false, err
 	}
@@ -327,7 +327,7 @@ func (s *State) recordUsagePage(stored string, items []obj, older historyCursor)
 	if s.usage == nil || len(items) == 0 {
 		return
 	}
-	records := s.attachLiveTimings(key, nativeUsageRecords(items))
+	records := s.attachLiveTimings(stored, nativeUsageRecords(items))
 	// Until the session info was read, the rows may be a fork's copies of its
 	// source's history; the sweep reads them later.
 	if len(records) == 0 {

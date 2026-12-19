@@ -3,6 +3,7 @@ import { GitBranch, Loader2 } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import { cn, formatClockTime } from "../../lib/utils";
 import { toast } from "../../store/toast-store";
+import { sessionScope } from "../../store/session-storage";
 import { useUI } from "../../store/ui-store";
 import { Modal } from "../../ui/dialog";
 import { Badge, Button } from "../../ui/primitives";
@@ -36,7 +37,7 @@ export function SessionTreeBody({
   error: string;
   data: SessionTreeData | null;
   branchingId: string;
-  onBranch: (node: SessionTreeNode) => void;
+  onBranch?: (node: SessionTreeNode) => void;
 }) {
   return (
     <div className="space-y-3">
@@ -88,7 +89,7 @@ export function SessionTreeBody({
                   </div>
                   <div className="text-text truncate">{node.preview || "(내용 없음)"}</div>
                 </div>
-                <Button
+                {onBranch && <Button
                   size="xs"
                   variant="secondary"
                   disabled={Boolean(branchingId)}
@@ -97,7 +98,7 @@ export function SessionTreeBody({
                 >
                   <GitBranch size={12} />
                   <span>{branchingId === node.id ? "생성 중…" : "여기서 분기"}</span>
-                </Button>
+                </Button>}
               </div>
             );
           })}
@@ -112,12 +113,16 @@ export function SessionTreeModal({
   onOpenChange,
   sessionKey,
   sessionTitle,
+  storageScope,
+  readOnlyReview,
   initialData,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   sessionKey: string;
   sessionTitle: string;
+  storageScope: string;
+  readOnlyReview?: boolean;
   initialData?: SessionTreeData;
 }) {
   const [data, setData] = useState<SessionTreeData | null>(initialData ?? null);
@@ -131,7 +136,7 @@ export function SessionTreeModal({
     let active = true;
     setLoading(true);
     setError("");
-    api<SessionTreeData>(`/api/sessions/${encodeURIComponent(sessionKey)}/tree`)
+    api<SessionTreeData>(`/api/sessions/${encodeURIComponent(sessionKey)}/tree`, { sessionStore: storageScope })
       .then((res) => {
         if (active) setData(res);
       })
@@ -144,7 +149,7 @@ export function SessionTreeModal({
     return () => {
       active = false;
     };
-  }, [open, sessionKey, initialData]);
+  }, [open, sessionKey, storageScope, initialData]);
 
   async function branchAt(node: SessionTreeNode) {
     if (branchingId) return;
@@ -152,8 +157,10 @@ export function SessionTreeModal({
     try {
       const res = await api<{ key: string; title: string }>(`/api/sessions/${encodeURIComponent(sessionKey)}/branch`, {
         method: "POST",
+        sessionStore: storageScope,
         body: { entryId: node.id },
       });
+      if (sessionScope(sessionKey) !== storageScope) return;
       toast("새 분기 세션을 만들었습니다", "success", res.title);
       onOpenChange(false);
       openSession(res.key);
@@ -172,12 +179,13 @@ export function SessionTreeModal({
       description={sessionTitle || sessionKey}
       className="max-w-xl"
     >
+      {readOnlyReview && <p className="text-[12px] text-dim">읽기 전용 리뷰에서는 대화 트리만 볼 수 있습니다.</p>}
       <SessionTreeBody
         loading={loading}
         error={error}
         data={data}
         branchingId={branchingId}
-        onBranch={(node) => void branchAt(node)}
+        onBranch={readOnlyReview ? undefined : branchAt}
       />
     </Modal>
   );

@@ -5,6 +5,8 @@
 import { ApiError } from "../lib/api";
 import { useAppStore } from "./app-store";
 import { toast } from "./toast-store";
+import { sessionScope } from "./session-storage";
+import { restoreInactiveDraft } from "./ui/drafts";
 import { useUI } from "./ui-store";
 import { withheldQueueTexts } from "./withheld-queue-texts";
 
@@ -27,9 +29,15 @@ export async function sendTakenDraft(
   onRestore: () => void,
   catchUp: () => void = () => void useAppStore.getState().refreshState(),
 ): Promise<void> {
+  const scope = sessionScope(sessionKey);
   try {
     await submit();
   } catch (err) {
+    if (restoreInactiveDraft(sessionKey, scope, sent)) {
+      // The caller's saved attachments and receipt link also target scope.
+      onRestore();
+      throw err;
+    }
     const ui = useUI.getState();
     if (!ui.drafts[sessionKey]) ui.setDraft(sessionKey, sent);
     onRestore();

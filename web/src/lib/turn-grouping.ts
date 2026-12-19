@@ -35,9 +35,10 @@ export function groupMessagesIntoTurns(messages: Message[]): GroupedTurn[] {
   return groupFrom(messages, 0, []);
 }
 
-/** Groups messages[from..] onto `turns`, which holds the turns of messages[..from). */
-function groupFrom(messages: Message[], from: number, turns: GroupedTurn[]): GroupedTurn[] {
-  for (let index = from; index < messages.length; index++) {
+/** Groups messages[from..end) after the complete turns of messages[..from). */
+function groupFrom(messages: Message[], from: number, turns: GroupedTurn[], end = messages.length): GroupedTurn[] {
+  const first = turns.length;
+  for (let index = from; index < end; index++) {
     const msg = messages[index];
     if (msg.role === "user") {
       turns.push({ kind: "user", id: msg.id, key: msg.clientKey ?? msg.id, message: msg });
@@ -78,7 +79,7 @@ function groupFrom(messages: Message[], from: number, turns: GroupedTurn[]): Gro
     }
   }
 
-  for (let i = Math.max(0, turns.length - (messages.length - from) - 1); i < turns.length; i++) {
+  for (let i = first; i < turns.length; i++) {
     const turn = turns[i];
     if (turn.kind !== "assistant") continue;
     turn.performance = summarizeTurnPerformance(turn.messages);
@@ -122,9 +123,22 @@ export function createTurnGrouper(): (messages: Message[]) => GroupedTurn[] {
   let lastMessages: Message[] = [];
   let lastTurns: GroupedTurn[] = [];
   return (messages) => {
+    if (messages === lastMessages) return lastTurns;
+    const added = messages.length - lastMessages.length;
+    if (added > 0 && lastMessages.length > 0 && lastMessages.every((m, i) => messages[added + i] === m)) {
+      // The entire old page is still here. Only its first assistant turn
+      // can cross the seam. Rebuild that turn with its new text offsets.
+      const merge = lastTurns[0].kind === "assistant" && !lastMessages[0].turnStart && messages[added - 1].role !== "user";
+      const turns = groupFrom(messages, 0, [], added + (merge ? turnSize(lastTurns[0]) : 0));
+      for (let i = merge ? 1 : 0; i < lastTurns.length; i++) turns.push(lastTurns[i]);
+      lastMessages = messages;
+      lastTurns = turns;
+      return turns;
+    }
     let same = 0;
     const limit = Math.min(messages.length, lastMessages.length);
     while (same < limit && messages[same] === lastMessages[same]) same++;
+    if (same === messages.length && same === lastMessages.length) return lastTurns;
     // A turn that ends before the first changed message is followed by the
     // message that followed it last time, so it is the turn it was. The one
     // that ends right at the change may grow, and is grouped again.

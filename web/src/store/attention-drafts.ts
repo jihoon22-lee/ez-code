@@ -1,4 +1,5 @@
 import type { AttentionField, AttentionItem } from "../lib/types";
+import { storedSession } from "./session-storage";
 import { keepsSessionState } from "./session-lifecycle";
 
 // Answers typed into an attention card that was not sent yet. The card
@@ -21,7 +22,7 @@ export const ATTENTION_DRAFT_LIMIT = 32;
 const drafts = new Map<string, AttentionDraft>();
 
 export function attentionDraftKey(item: Pick<AttentionItem, "session" | "kind" | "id">): string {
-  return `${item.session}|${item.kind}|${item.id}`;
+  return `${storedSession(item.session)}|${item.kind}|${item.id}`;
 }
 
 export function readAttentionDraft(key: string): AttentionDraft | null {
@@ -44,7 +45,7 @@ export function clearAttentionDraft(key: string) {
 
 /** Drops the answers typed for one session's requests (the session is gone). */
 export function dropAttentionDrafts(sessionKey: string) {
-  for (const key of [...drafts.keys()]) if (key.startsWith(`${sessionKey}|`)) drafts.delete(key);
+  for (const key of [...drafts.keys()]) if (key.startsWith(`${storedSession(sessionKey)}|`)) drafts.delete(key);
 }
 
 // No `sessions`: these are not pruned by a list. Right after a Daemon restart

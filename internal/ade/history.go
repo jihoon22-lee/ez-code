@@ -200,7 +200,7 @@ func (s *State) historyReady(key string) (historyContext, *Provider, cipher.AEAD
 	row := s.sessions[key]
 	p := s.providers[row.Provider]
 	workspace, registered := s.projects[row.Project].workspace(row.Workspace)
-	if row.Key != key || p == nil || !registered || workspace.ID != row.Workspace ||
+	if row.Key != key || p == nil || p.storageScope != row.StorageScope || !registered || workspace.ID != row.Workspace ||
 		!historyMessageID(row.Native) || !s.importAllows(workspace.ID, p.ID, row.Native) {
 		return historyContext{}, nil, nil, 0, false
 	}
@@ -209,6 +209,17 @@ func (s *State) historyReady(key string) (historyContext, *Provider, cipher.AEAD
 		Provider: p.ID, Epoch: p.epoch, Session: row.Native, StorageScope: row.StorageScope,
 	}
 	return scope, p, s.imports.cursor, s.revision, s.health[p.ID].API
+}
+
+// requestHistory answers 404 or 409 itself and returns a nil provider.
+func (s *State) requestHistory(w http.ResponseWriter, r *http.Request) (historyContext, *Provider, cipher.AEAD, uint64, bool) {
+	scope, p, aead, revision, online := s.historyReady(r.PathValue("key"))
+	if p == nil {
+		http.NotFound(w, r)
+	} else if !acceptSessionStore(w, r, scope.StorageScope) {
+		p = nil
+	}
+	return scope, p, aead, revision, online
 }
 
 func (s *State) historyCurrent(scope historyContext, p *Provider) bool {
@@ -246,9 +257,8 @@ func (s *State) historyRoutes(mux *http.ServeMux) {
 			http.Error(w, "대화 기록 조회 범위를 확인하세요.", http.StatusBadRequest)
 			return
 		}
-		scope, p, aead, revision, online := s.historyReady(r.PathValue("key"))
+		scope, p, aead, revision, online := s.requestHistory(w, r)
 		if p == nil {
-			http.NotFound(w, r)
 			return
 		}
 		cursor, ok := scope.readCursor(aead, opaque)
@@ -276,7 +286,7 @@ func (s *State) historyRoutes(mux *http.ServeMux) {
 		}
 		s.recordUsagePage(storedKey(scope.StorageScope, scope.Key), items, older)
 		if r.URL.Query().Get("timeline") == "1" {
-			s.enrichHistoryTimings(r.Context(), scope.Key, messages)
+			s.enrichHistoryTimings(r.Context(), storedKey(scope.StorageScope, scope.Key), messages)
 		}
 		result := obj{"messages": messages, "revision": revision, "epoch": scope.Epoch}
 		if older.Native != "" {
@@ -290,9 +300,12 @@ func (s *State) historyRoutes(mux *http.ServeMux) {
 		writeJSON(w, result)
 	})
 	mux.HandleFunc("GET /api/sessions/{key}/messages/{messageID}", func(w http.ResponseWriter, r *http.Request) {
-		scope, p, _, revision, online := s.historyReady(r.PathValue("key"))
+		scope, p, _, revision, online := s.requestHistory(w, r)
+		if p == nil {
+			return
+		}
 		id := r.PathValue("messageID")
-		if p == nil || !historyMessageID(id) {
+		if !historyMessageID(id) {
 			http.NotFound(w, r)
 			return
 		}
@@ -321,7 +334,7 @@ func (s *State) historyRoutes(mux *http.ServeMux) {
 		}
 		if r.URL.Query().Get("timeline") == "1" {
 			enriched := []historyMessage{message}
-			s.enrichHistoryTimings(r.Context(), scope.Key, enriched)
+			s.enrichHistoryTimings(r.Context(), storedKey(scope.StorageScope, scope.Key), enriched)
 			message = enriched[0]
 		}
 		writeJSON(w, obj{"message": message, "revision": revision, "epoch": scope.Epoch})

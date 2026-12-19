@@ -796,10 +796,20 @@ async function closeTerminals(page: Page, base: string, workspace: string) {
 // letter-spacing, and ASCII text must advance by the font's width per cell and
 // Korean (double-width) by twice that, within a pixel.
 async function expectTerminalGridMatchesFont(scope: Locator) {
-  const rows = scope.locator(".xterm:visible .xterm-rows");
+  const terminal = scope.locator(".xterm:visible");
+  const rows = terminal.locator(".xterm-rows");
   await expect(rows).toBeVisible();
-  await expect.poll(async () => (await rows.textContent())?.trim().length ?? 0, { timeout: 15000 }).toBeGreaterThan(10);
-  const m = await rows.evaluate((el) => {
+  // Neither marker occurs in the echoed command, even if it wraps. Only
+  // ASCII goes through keyboard.type, so the host IME cannot affect it.
+  const ascii = "EZGRID1234";
+  const hangul = "한글너비";
+  const octal = Array.from(Buffer.from(hangul), (byte) => `\\${byte.toString(8).padStart(3, "0")}`).join("");
+  await terminal.click();
+  await scope.page().keyboard.type(`printf '\\nEZ%s1234\\n${octal}\\n' GRID`);
+  await scope.page().keyboard.press("Enter");
+  await expect(rows).toContainText(ascii, { timeout: 15000 });
+  await expect(rows).toContainText(hangul, { timeout: 15000 });
+  const m = await rows.evaluate((el, { ascii, hangul }) => {
     const style = getComputedStyle(el);
     const probe = document.createElement("span");
     probe.style.cssText = `position:absolute;visibility:hidden;white-space:pre;font:${style.fontSize} ${style.fontFamily}`;
@@ -807,19 +817,25 @@ async function expectTerminalGridMatchesFont(scope: Locator) {
     document.body.appendChild(probe);
     const advance = probe.getBoundingClientRect().width / 40;
     probe.remove();
-    const pitch: number[] = [];
-    const wide: number[] = [];
-    for (const span of Array.from(el.querySelectorAll("span"))) {
-      const text = span.textContent ?? "";
-      const width = span.getBoundingClientRect().width;
-      if (text.length >= 6 && /^[\x21-\x7e]+$/.test(text)) pitch.push(width / text.length);
-      const korean = Array.from(text).filter((c) => /[\uac00-\ud7a3]/.test(c)).length;
-      if (korean >= 3 && korean === Array.from(text).length) wide.push(width / korean);
+    // Fonts can split a row into separate glyph spans. Measure the two
+    // exact output lines across all their cells, never a shell prompt.
+    function widths(line: string) {
+      return Array.from(el.children).flatMap((row) => {
+        if (row.textContent?.trimEnd() !== line) return [];
+        const spans = Array.from(row.querySelectorAll(":scope > span")).filter((s) => s.textContent?.trim());
+        if (!spans.length) return [];
+        const left = spans[0].getBoundingClientRect().left;
+        const right = spans[spans.length - 1].getBoundingClientRect().right;
+        return [(right - left) / Array.from(line).length];
+      });
     }
-    return { letterSpacing: style.letterSpacing, advance, pitch, wide };
-  });
+    return { letterSpacing: style.letterSpacing, advance, pitch: widths(ascii), wide: widths(hangul) };
+  }, { ascii, hangul });
+  await test.info().attach("terminal-grid", { body: JSON.stringify(m), contentType: "application/json" });
   expect(["normal", "0px"]).toContain(m.letterSpacing);
+  expect(m.advance).toBeGreaterThan(0);
   expect(m.pitch.length).toBeGreaterThan(0);
+  expect(m.wide.length).toBeGreaterThan(0);
   for (const p of m.pitch) expect(Math.abs(p - m.advance)).toBeLessThanOrEqual(1);
   // Double-width cells span two columns of the same grid.
   for (const w of m.wide) expect(Math.abs(w - 2 * m.advance)).toBeLessThanOrEqual(2);
@@ -859,7 +875,7 @@ for (const scheme of schemes)
       const longTab = panel.locator(`[data-terminal-id][title*="${longName}"]`).first();
       await expect(longTab).toBeVisible();
       expect((await longTab.boundingBox())!.width).toBeLessThan(220);
-      // The long Korean folder's prompt exercises double-width cells too.
+      // Check both single- and double-width cells in the selected terminal.
       await longTab.locator("button").first().click();
       await expectTerminalGridMatchesFont(panel);
       // More tabs than fit: the strip shows a fade where it goes on...

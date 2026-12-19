@@ -8,7 +8,7 @@ import { hasScheduleNotices } from "../lib/schedule-features";
 import { scheduleNoticesOf, type ScheduleNoticeItem } from "../lib/schedule-notices";
 import { createStreamSupervisor, type StreamView } from "../lib/stream-supervisor";
 import { editorBuffers } from "./editor-buffers";
-import { selectSessionStores } from "./session-storage";
+import { providerOfSessionKey, selectSessionStores, sessionScope } from "./session-storage";
 import { keepsSessionState, sessionRemoved, sessionsListed } from "./session-lifecycle";
 import { createStateJournal, mergeStateAnswer } from "./state-order";
 // Each keeps something per session and registers it for cleanup (session-lifecycle.ts).
@@ -84,7 +84,9 @@ export function getCachedSessionDetail(key: string): CachedSessionDetail | undef
   return hit;
 }
 
-export function setCachedSessionDetail(key: string, patch: Partial<CachedSessionDetail>) {
+export function setCachedSessionDetail(key: string, patch: Partial<CachedSessionDetail>, scope = sessionScope(key)) {
+  // A read can complete after the provider notification cleared this cache.
+  if (scope !== sessionScope(key)) return;
   const prev = sessionDetailCache.get(key) ?? {
     messages: [],
     olderCursor: "",
@@ -270,7 +272,8 @@ async function readAttention() {
   const res = await api<{ items?: AttentionItem[] }>("/api/attention");
   if (request < attentionApplied) return;
   attentionApplied = request;
-  useAppStore.setState({ attention: res.items ?? [] });
+  const items = res.items ?? [];
+  if (items.length || useAppStore.getState().attention.length) useAppStore.setState({ attention: items });
   // Answer drafts are not pruned by this list. Right after a Daemon
   // restart it is empty until the Providers have reported, and the
   // request a half-typed answer belongs to comes back a moment later.
@@ -297,10 +300,12 @@ async function readScheduleNotices() {
   const res = await api<unknown>("/api/schedules");
   if (request < scheduleNoticesApplied) return;
   scheduleNoticesApplied = request;
-  useAppStore.setState({ scheduleNotices: scheduleNoticesOf(res) });
+  const notices = scheduleNoticesOf(res);
+  if (notices.length || useAppStore.getState().scheduleNotices.length) useAppStore.setState({ scheduleNotices: notices });
 }
 
 function normalizeSession(row: Session, prev?: Session): Session {
+  if (prev?.storageScope !== row.storageScope) prev = undefined;
   // The Daemon leaves these out of a row when they are false or empty
   // (`omitempty`, `omitzero`), so a row that lacks one means it no longer
   // applies. Taking the previous row's value would keep a restored session in
@@ -323,9 +328,19 @@ function normalizeSession(row: Session, prev?: Session): Session {
   };
 }
 
+// REST and the opening SSE frame often carry the same snapshot. Reuse
+// unchanged JSON lists so trees and virtual lists keep their measurements.
+// Compare full wire values: a request, model or store can change while the
+// session ID, count and updated time all stay the same.
+function stableList<T>(previous: T[], incoming: T[]): T[] {
+  if (incoming === previous || (incoming.length === previous.length &&
+      (!incoming.length || JSON.stringify(incoming) === JSON.stringify(previous)))) return previous;
+  return incoming;
+}
+
 function indexSessions(sessions: Session[]): Record<string, Session> {
   const byKey: Record<string, Session> = {};
-  for (const s of sessions) byKey[s.key] = normalizeSession(s);
+  for (const s of sessions) byKey[s.key] = s;
   return byKey;
 }
 
@@ -481,10 +496,42 @@ useAppStore.subscribe((state, prev) => {
 });
 
 /** Applies a whole state: the stream's snapshot, or a read's answer already put in its place. */
+// A public session key in a remove frame has no storage scope. REST can
+// announce a store change before the stream delivers that frame. Remember
+// just the latest switch per provider, not a revision for every session.
+const switchedAt = new Map<string, number>();
+let lastSwitch = 0;
+
+function predatesSwitch(id: string, provider?: string) {
+  if (!id || !switchedAt.size) return false;
+  const colon = id.lastIndexOf(":");
+  if (colon < 0) return false;
+  const generation = useAppStore.getState().generation;
+  if (id.slice(0, colon) !== generation) return true;
+  const limit = provider === undefined ? lastSwitch : switchedAt.get(provider);
+  return limit !== undefined && Number(id.slice(colon + 1)) <= limit;
+}
+
 function applyState(snap: StateSnapshot) {
   const get = useAppStore.getState;
-  if (Array.isArray(snap.providers)) selectSessionStores(snap.providers);
-  const sessions = Array.isArray(snap.sessions) ? snap.sessions.map((s) => normalizeSession(s)) : get().sessions;
+  const generation = snap.epoch ?? snap.generation ?? get().generation;
+  if (generation !== get().generation) {
+    switchedAt.clear();
+    lastSwitch = 0;
+  } else if (snap.revision !== undefined && snap.revision < lastSwitch) {
+    return;
+  }
+  if (Array.isArray(snap.providers)) {
+    const changed = selectSessionStores(snap.providers);
+    if (changed.size && snap.revision !== undefined) {
+      lastSwitch = snap.revision;
+      for (const id of changed) switchedAt.set(id, lastSwitch);
+    }
+  }
+  const previous = get();
+  const sessions = Array.isArray(snap.sessions)
+    ? stableList(previous.sessions, snap.sessions.map((s) => normalizeSession(s)))
+    : previous.sessions;
   if (Array.isArray(snap.sessions)) {
     // A key missing from the snapshot is not proof of removal: a provider
     // whose list has not loaded has no rows. Pending bubbles and unsettled
@@ -496,12 +543,12 @@ function applyState(snap: StateSnapshot) {
   }
   if (Array.isArray(snap.projects)) retainEditorWorkspaces(snap.projects);
   useAppStore.setState({
-    generation: (snap as StateSnapshot & { epoch?: string }).epoch ?? snap.generation ?? get().generation,
-    projects: Array.isArray(snap.projects) ? snap.projects : get().projects,
-    providers: Array.isArray(snap.providers) ? snap.providers : get().providers,
-    features: Array.isArray(snap.features) ? snap.features : get().features,
+    generation,
+    projects: Array.isArray(snap.projects) ? stableList(previous.projects, snap.projects) : previous.projects,
+    providers: Array.isArray(snap.providers) ? stableList(previous.providers, snap.providers) : previous.providers,
+    features: Array.isArray(snap.features) ? stableList(previous.features, snap.features) : previous.features,
     sessions,
-    sessionsByKey: indexSessions(sessions),
+    sessionsByKey: sessions === previous.sessions ? previous.sessionsByKey : indexSessions(sessions),
   });
 }
 
@@ -711,12 +758,12 @@ function openStream() {
 
   // Every frame proves the stream is alive; the first one after a loss
   // (applied first) makes open panes refetch what they missed.
-  const on = (name: string, handle: (data: unknown) => void) => {
+  const on = (name: string, handle: (data: unknown, id: string) => void) => {
     es.addEventListener(name, (ev) => {
       if (activeES !== es) return;
       const resync = supervisor.received(name);
       try {
-        handle(payload(ev as MessageEvent));
+        handle(payload(ev as MessageEvent), (ev as MessageEvent).lastEventId);
       } finally {
         if (resync) notifyResyncListeners();
       }
@@ -765,11 +812,21 @@ function openStream() {
     notifyResyncListeners();
   });
 
-  on("providers", (data) => {
+  on("providers", (data, id) => {
     if (!Array.isArray(data)) return catchUpAfterUnreadable("providers");
-    stateJournal.providers();
-    selectSessionStores(data as Provider[]);
-    useAppStore.setState({ providers: data as Provider[] });
+    if (predatesSwitch(id)) return;
+    const providers = data as Provider[];
+    const changed = selectSessionStores(providers);
+    if (changed.size) {
+      // Detach the old rows immediately, without reporting deletions or
+      // clearing partitioned input. A resync follows the store change.
+      stateJournal.snapshot();
+      const sessions = useAppStore.getState().sessions.filter((row) => !changed.has(row.provider));
+      useAppStore.setState({ providers, sessions, sessionsByKey: indexSessions(sessions) });
+    } else {
+      stateJournal.providers();
+      useAppStore.setState({ providers });
+    }
   });
 
   on("projects", (data) => {
@@ -779,13 +836,15 @@ function openStream() {
     retainEditorWorkspaces(data as Project[]);
   });
 
-  on("session", (data) => {
+  on("session", (data, id) => {
     if (!record(data) || typeof data.key !== "string" || !data.key) return catchUpAfterUnreadable("session");
+    if (predatesSwitch(id, providerOfSessionKey(data.key))) return;
     useAppStore.getState().upsertSession(data as unknown as Session);
   });
 
-  on("remove", (data) => {
+  on("remove", (data, id) => {
     if (typeof data !== "string") return catchUpAfterUnreadable("remove");
+    if (predatesSwitch(id, providerOfSessionKey(data))) return;
     useAppStore.getState().removeSessionLocal(data);
   });
 

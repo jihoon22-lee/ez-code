@@ -909,6 +909,9 @@ func (s *State) checkpointRoutes(mux *http.ServeMux) {
 			http.NotFound(w, r)
 			return
 		}
+		if !acceptSessionStore(w, r, row.StorageScope) {
+			return
+		}
 		lock := s.projectLock(row.Project)
 		if lock == nil {
 			http.NotFound(w, r)
@@ -950,6 +953,9 @@ func (s *State) checkpointRoutes(mux *http.ServeMux) {
 		s.mu.Unlock()
 		if !exists {
 			http.NotFound(w, r)
+			return
+		}
+		if !acceptSessionStore(w, r, row.StorageScope) {
 			return
 		}
 		lock := s.projectLock(row.Project)
