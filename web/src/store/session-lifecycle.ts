@@ -4,11 +4,14 @@
 // a state arrives that proves it gone (`sessionSurvival`). Each store that
 // keeps something per session says so here, so both ways clean all of them,
 // and a store added later cannot be forgotten by one of the two.
-import { noteSessionRemoved, sessionSurvival } from "./removed-sessions";
+import { onStoreSwitch } from "./session-storage";
+import { noteSessionRemoved, providerOfSessionKey, sessionSurvival } from "./removed-sessions";
 
 export interface SessionKeptState {
   /** What is kept, for messages and tests. */
   name: string;
+  /** Storage-backed stores retain inactive entries in their own namespaces. */
+  partitioned?: boolean;
   /** Forgets one session. */
   drop(sessionKey: string): void;
   /**
@@ -20,6 +23,13 @@ export interface SessionKeptState {
 }
 
 const kept: SessionKeptState[] = [];
+
+onStoreSwitch((changed) => {
+  for (const state of kept) {
+    if (!state.sessions || state.partitioned) continue;
+    for (const key of [...state.sessions()]) if (changed.has(providerOfSessionKey(key))) state.drop(key);
+  }
+}, "before");
 
 /** Registers a store; returns how to take it out again (for tests). */
 export function keepsSessionState(state: SessionKeptState): () => void {

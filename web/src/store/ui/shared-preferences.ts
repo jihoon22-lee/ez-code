@@ -1,3 +1,4 @@
+import { mergeValues, onStoreSwitch, visibleValues } from "../session-storage";
 import type { StateStorage } from "zustand/middleware";
 import { noteSharedEdit } from "../../lib/shared-edits";
 import { safeStorage, trySetItem, type StorageLike } from "../../lib/safe-storage";
@@ -188,13 +189,40 @@ function storeUI(name: string, value: string) {
   storeOrWarn(name, value);
 }
 
+// Pins and expanded rows coexist with other stores in the persisted
+// UI. Feed only this tab's values to the normal cross-tab merge.
+function scopedFlags(value: string | null, preserve?: string | null) {
+  if (!value) return value;
+  try {
+    const payload = JSON.parse(value);
+    const old = preserve ? JSON.parse(preserve)?.state : null;
+    for (const field of ["pinnedSessions", "expandedSessions"]) {
+      const flags = payload?.state?.[field];
+      if (!flags || typeof flags !== "object") continue;
+      payload.state[field] = preserve === undefined ? visibleValues(flags) : mergeValues(old?.[field] ?? {}, flags);
+    }
+    return JSON.stringify(payload);
+  } catch { return value; }
+}
+
+onStoreSwitch(() => {
+  uiBase = null;
+  lastStoredUI = null;
+  let flags: Partial<SharedUI> = {};
+  try {
+    uiBase = scopedFlags(uiStorage()?.getItem(UI_STORAGE_KEY) ?? null);
+    if (uiBase) flags = JSON.parse(uiBase)?.state ?? {};
+  } catch { /* a blocked store cannot supply pins */ }
+  adoptUI({ pinnedSessions: flags.pinnedSessions ?? {}, expandedSessions: flags.expandedSessions ?? {} });
+});
+
 function storeMergedUI(value: string) {
   let stored: string | null = null;
   try {
     stored = uiStorage()?.getItem(UI_STORAGE_KEY) ?? null;
   } catch { /* unreadable: this tab's state is stored as it is */ }
-  const { payload, adopted } = mergeStoredUI(uiBase, value, stored);
-  if (storeOrWarn(UI_STORAGE_KEY, payload)) uiBase = payload;
+  const { payload, adopted } = mergeStoredUI(uiBase, value, scopedFlags(stored));
+  if (storeOrWarn(UI_STORAGE_KEY, scopedFlags(payload, stored) ?? payload)) uiBase = payload;
   if (adopted) adoptUI(adopted);
 }
 
@@ -212,7 +240,7 @@ export function adoptStoredUI() {
   if (typeof window === "undefined" || !store) return;
   let changes: ReturnType<typeof sharedUIChanges>;
   try {
-    const raw = window.localStorage.getItem(UI_STORAGE_KEY);
+    const raw = scopedFlags(window.localStorage.getItem(UI_STORAGE_KEY));
     changes = sharedUIChanges(store.getState(), raw);
     uiBase = raw;
   } catch {
@@ -238,7 +266,7 @@ export const uiStateStorage: StateStorage = {
     if (!storage) return null;
     try {
       if (name !== UI_STORAGE_KEY) return storage.getItem(name);
-      uiBase = readPersistedUI(storage);
+      uiBase = scopedFlags(readPersistedUI(storage));
       return uiBase;
     } catch {
       return null;

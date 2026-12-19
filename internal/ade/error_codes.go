@@ -29,6 +29,8 @@ const (
 	// A change refused because the activity watermark it is counted in could
 	// not be written to the store (503).
 	codeStoreUnavailable = "store-unavailable"
+	// A late edit still belongs to the Native store this browser left (409).
+	codeSessionStoreChanged = "session-store-changed"
 	// A request that would have a Provider read a Project's own OpenCode
 	// config before the user accepted it (errConfigUntrusted, 409).
 	codeProjectUntrusted = "project-untrusted"

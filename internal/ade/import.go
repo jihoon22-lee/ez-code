@@ -83,6 +83,9 @@ func (f importFilter) allow(provider, native string) {
 
 // Caller holds State.mu. An unrestricted workspace has no imported scope.
 func (s *State) importAllows(workspace, provider, native string) bool {
+	if p := s.providers[provider]; p != nil {
+		provider = p.storedKey(provider)
+	}
 	scope, restricted := s.imports.filters[workspace]
 	return !restricted || scope[provider][native]
 }
@@ -96,6 +99,9 @@ func (s *State) forgetImports(workspaces ...Workspace) {
 func (s *State) allowCreatedSession(workspace, provider, native string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if p := s.providers[provider]; p != nil {
+		provider = p.storedKey(provider)
+	}
 	scope, restricted := s.imports.filters[workspace]
 	if !restricted || scope[provider][native] {
 		return nil
@@ -472,7 +478,7 @@ func (s *State) applyImport(p *Provider, selected importSelections, trustConfig 
 			filtered[dir] = workspace
 			for _, row := range selected.sessions[dir] {
 				if _, err = tx.Exec("INSERT OR IGNORE INTO import_sessions(workspace,provider,native) VALUES(?,?,?)",
-					workspace, p.ID, str(row["id"])); err != nil {
+					workspace, p.storedKey(p.ID), str(row["id"])); err != nil {
 					return nil, err
 				}
 			}
@@ -513,7 +519,7 @@ func (s *State) applyImport(p *Provider, selected importSelections, trustConfig 
 			s.imports.filters[workspace] = scope
 		}
 		for _, row := range selected.sessions[dir] {
-			scope.allow(p.ID, str(row["id"]))
+			scope.allow(p.storedKey(p.ID), str(row["id"]))
 		}
 	}
 	for _, project := range projects {

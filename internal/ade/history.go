@@ -31,14 +31,15 @@ type historyCursor struct {
 }
 
 type historyContext struct {
-	Generation string
-	Key        string
-	Project    string
-	Workspace  string
-	Directory  string
-	Provider   string
-	Epoch      string
-	Session    string
+	StorageScope string `json:",omitempty"`
+	Generation   string
+	Key          string
+	Project      string
+	Workspace    string
+	Directory    string
+	Provider     string
+	Epoch        string
+	Session      string
 }
 
 func (scope historyContext) cursorContext() []byte {
@@ -205,7 +206,7 @@ func (s *State) historyReady(key string) (historyContext, *Provider, cipher.AEAD
 	}
 	scope := historyContext{
 		Generation: s.generation, Key: key, Project: row.Project, Workspace: workspace.ID, Directory: workspace.Directory,
-		Provider: p.ID, Epoch: p.epoch, Session: row.Native,
+		Provider: p.ID, Epoch: p.epoch, Session: row.Native, StorageScope: row.StorageScope,
 	}
 	return scope, p, s.imports.cursor, s.revision, s.health[p.ID].API
 }
@@ -273,7 +274,7 @@ func (s *State) historyRoutes(mux *http.ServeMux) {
 			}
 			return
 		}
-		s.recordUsagePage(scope.Key, items, older)
+		s.recordUsagePage(storedKey(scope.StorageScope, scope.Key), items, older)
 		if r.URL.Query().Get("timeline") == "1" {
 			s.enrichHistoryTimings(r.Context(), scope.Key, messages)
 		}

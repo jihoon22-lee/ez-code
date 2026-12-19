@@ -288,13 +288,13 @@ func (l *usageLedger) save(ctx context.Context, row Session, progress *usageProg
 		return err
 	}
 	defer tx.Rollback()
-	fork := l.forkState(row.Key)
+	fork := l.forkState(row.storedKey())
 	if progress != nil {
 		fork = progress.Fork
 	}
 	if fork.Of != "" {
 		// Copies stored before the session was known to be a fork.
-		if _, err = tx.Exec("DELETE FROM usage_ledger WHERE session=? AND created<?", row.Key, fork.At); err != nil {
+		if _, err = tx.Exec("DELETE FROM usage_ledger WHERE session=? AND created<?", row.storedKey(), fork.At); err != nil {
 			return err
 		}
 	}
@@ -319,7 +319,7 @@ func (l *usageLedger) save(ctx context.Context, row Session, progress *usageProg
 			tool_ms=CASE WHEN excluded.tool_ms>0 THEN excluded.tool_ms ELSE usage_ledger.tool_ms END,
 			timing_source=CASE WHEN usage_ledger.timing_source='live' THEN 'live' ELSE excluded.timing_source END
 			WHERE usage_ledger.completed=0 OR excluded.completed>0`,
-			row.Key, r.Message, row.Project, row.Workspace, row.Provider, row.Native, row.ParentNative,
+			row.storedKey(), r.Message, row.Project, row.Workspace, row.Provider, row.Native, row.ParentNative,
 			r.Model, r.Variant, r.Agent, r.Created, r.Completed, r.Input, r.Output, r.Reasoning, r.CacheRead, r.CacheWrite, r.Cost, r.Parent,
 			ft, ftx, r.ToolMs, source)
 		if err != nil {
@@ -331,12 +331,12 @@ func (l *usageLedger) save(ctx context.Context, row Session, progress *usageProg
 		_, err = tx.Exec(`INSERT INTO usage_sessions(session,project,workspace,provider,native,parent_native,title,ingested)
 			VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(session) DO UPDATE SET project=excluded.project,workspace=excluded.workspace,
 			provider=excluded.provider,native=excluded.native,parent_native=excluded.parent_native,title=excluded.title,ingested=excluded.ingested`,
-			row.Key, row.Project, row.Workspace, row.Provider, row.Native, row.ParentNative, row.Title, now)
+			row.storedKey(), row.Project, row.Workspace, row.Provider, row.Native, row.ParentNative, row.Title, now)
 	} else {
 		progress.Ingested = now
 		_, err = tx.Exec(`INSERT OR REPLACE INTO usage_sessions(session,project,workspace,provider,native,parent_native,title,
 			owner,updated,cursor,anchor,newest,stop_at,complete,ingested,fork_known,fork_of,fork_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			row.Key, row.Project, row.Workspace, row.Provider, row.Native, row.ParentNative, row.Title,
+			row.storedKey(), row.Project, row.Workspace, row.Provider, row.Native, row.ParentNative, row.Title,
 			progress.Owner, progress.Updated, progress.Cursor.Native, progress.Cursor.Anchor, progress.Newest, progress.StopAt, progress.Complete, now,
 			progress.Fork.Known, progress.Fork.Of, progress.Fork.At)
 	}
@@ -351,7 +351,7 @@ func (l *usageLedger) save(ctx context.Context, row Session, progress *usageProg
 	}
 	if progress != nil && progress.Fork.Known {
 		l.mu.Lock()
-		l.forks[row.Key] = progress.Fork
+		l.forks[row.storedKey()] = progress.Fork
 		l.mu.Unlock()
 	}
 	return nil
@@ -395,16 +395,16 @@ func (l *usageLedger) setFork(ctx context.Context, row Session, fork usageFork) 
 	defer tx.Rollback()
 	_, err = tx.Exec(`INSERT INTO usage_sessions(session,project,workspace,provider,native,parent_native,title,fork_known,fork_of,fork_at)
 		VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(session) DO UPDATE SET fork_known=excluded.fork_known,fork_of=excluded.fork_of,fork_at=excluded.fork_at`,
-		row.Key, row.Project, row.Workspace, row.Provider, row.Native, row.ParentNative, row.Title, fork.Known, fork.Of, fork.At)
+		row.storedKey(), row.Project, row.Workspace, row.Provider, row.Native, row.ParentNative, row.Title, fork.Known, fork.Of, fork.At)
 	if err == nil && fork.Of != "" {
-		_, err = tx.Exec("DELETE FROM usage_ledger WHERE session=? AND created<?", row.Key, fork.At)
+		_, err = tx.Exec("DELETE FROM usage_ledger WHERE session=? AND created<?", row.storedKey(), fork.At)
 	}
 	if err == nil {
 		err = tx.Commit()
 	}
 	if err == nil {
 		l.mu.Lock()
-		l.forks[row.Key] = fork
+		l.forks[row.storedKey()] = fork
 		l.mu.Unlock()
 	}
 	return err

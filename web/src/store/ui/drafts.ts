@@ -1,3 +1,4 @@
+import { onStoreSwitch, sessionStorageView, mergeValues, visibleValues } from "../session-storage";
 import { noteSharedEdit } from "../../lib/shared-edits";
 import { adoptDraftValues, applyDraftChanges, DRAFT_LIMIT, parseDrafts, sameDrafts } from "../draft-sync";
 import { heldDraftChanged } from "../held-requests";
@@ -23,7 +24,7 @@ let store: UIStore | null = null;
 function loadStoredDrafts(): Record<string, string> {
   if (typeof window === "undefined") return {};
   try {
-    const raw = window.localStorage.getItem(DRAFTS_STORAGE_KEY);
+    const raw = sessionStorageView(window.localStorage)?.getItem(DRAFTS_STORAGE_KEY) ?? null;
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === "object") return parsed as Record<string, string>;
@@ -49,7 +50,7 @@ function loadStoredDrafts(): Record<string, string> {
 const draftChanges = new Map<string, string | null>();
 
 function readStoredDrafts(): Record<string, string> {
-  return parseDrafts(window.localStorage.getItem(DRAFTS_STORAGE_KEY));
+  return parseDrafts(sessionStorageView(window.localStorage)?.getItem(DRAFTS_STORAGE_KEY) ?? null);
 }
 
 /** Saves this tab's draft edits into what is stored now, other tabs' drafts included. */
@@ -61,7 +62,7 @@ export function flushDrafts() {
   try {
     const stored = readStoredDrafts();
     const merged = applyDraftChanges(stored, draftChanges);
-    if (!sameDrafts(stored, merged)) window.localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(merged));
+    if (!sameDrafts(stored, merged)) sessionStorageView(window.localStorage)?.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(merged));
     draftChanges.clear();
   } catch {
     // Storage is full or unavailable: the edits stay for the next save.
@@ -96,7 +97,7 @@ export function adoptSharedDrafts(changes: ReadonlyMap<string, string>) {
     try {
       const before = readStoredDrafts();
       const merged = adoptDraftValues(before, fromDaemon);
-      if (!sameDrafts(before, merged)) window.localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(merged));
+      if (!sameDrafts(before, merged)) sessionStorageView(window.localStorage)?.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(merged));
       stored = true;
     } catch {
       // Storage is full or unavailable: they are shown from memory.
@@ -119,6 +120,21 @@ function noteDraftChange(sessionKey: string, text: string | null) {
   if (draftSaveTimer !== null) window.clearTimeout(draftSaveTimer);
   draftSaveTimer = window.setTimeout(flushDrafts, 300);
 }
+
+// If a save was refused, park the edit in this tab as well. A switch
+// must never offer the previous store's draft to the new session.
+let pendingByStore: Record<string, string | null> = {};
+onStoreSwitch(() => {
+  flushDrafts();
+  pendingByStore = mergeValues(pendingByStore, Object.fromEntries(draftChanges));
+  draftChanges.clear();
+}, "before");
+onStoreSwitch(() => {
+  for (const [key, value] of Object.entries(visibleValues(pendingByStore))) draftChanges.set(key, value);
+  let saved: Record<string, string> = {};
+  try { saved = readStoredDrafts(); } catch { /* keep pending edits */ }
+  store?.setState({ drafts: adoptDraftValues(saved, draftChanges) });
+});
 
 export const createDraftsSlice: UISlice<DraftsSlice> = (set, _get, api) => {
   store = api;

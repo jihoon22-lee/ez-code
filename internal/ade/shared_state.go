@@ -128,6 +128,18 @@ func (s *State) sharedRoutes(mux *http.ServeMux) {
 		// ?session= reads one session's rows: what a browser reads after a
 		// `shared` event about a draft with text (shared-state-v2).
 		session := r.URL.Query().Get("session")
+		if session != "" {
+			s.mu.Lock()
+			if row, ok := s.sessions[session]; ok {
+				session = row.storedKey()
+			} else {
+				id, _, _ := splitSessionKey(session)
+				if p := s.providers[id]; p != nil {
+					session = p.storedKey(session)
+				}
+			}
+			s.mu.Unlock()
+		}
 		drafts, err := s.registry.listShared(r.Context(), sharedDrafts, session)
 		var pins []sharedValue
 		if err == nil {
@@ -138,15 +150,29 @@ func (s *State) sharedRoutes(mux *http.ServeMux) {
 			return
 		}
 		out := struct {
-			Drafts []sharedDraftRow `json:"drafts"`
-			Pins   []sharedPinRow   `json:"pins"`
-		}{make([]sharedDraftRow, 0, len(drafts)), make([]sharedPinRow, 0, len(pins))}
+			Stores map[string]string `json:"stores,omitempty"`
+			Drafts []sharedDraftRow  `json:"drafts"`
+			Pins   []sharedPinRow    `json:"pins"`
+		}{make(map[string]string), make([]sharedDraftRow, 0, len(drafts)), make([]sharedPinRow, 0, len(pins))}
+		s.mu.Lock()
+		for id, p := range s.providers {
+			out.Stores[id] = p.storageScope
+		}
 		for _, v := range drafts {
-			out.Drafts = append(out.Drafts, sharedDraftRow{v.Session, v.Value, v.Revision})
+			public, ok := s.visibleSharedKey(v.Session)
+			if !ok {
+				continue
+			}
+			out.Drafts = append(out.Drafts, sharedDraftRow{public, v.Value, v.Revision})
 		}
 		for _, v := range pins {
-			out.Pins = append(out.Pins, sharedPinRow{v.Session, v.Value != "", v.Revision})
+			public, ok := s.visibleSharedKey(v.Session)
+			if !ok {
+				continue
+			}
+			out.Pins = append(out.Pins, sharedPinRow{public, v.Value != "", v.Revision})
 		}
+		s.mu.Unlock()
 		// A draft is the user's unsent text: no cache keeps it.
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, out)
@@ -191,8 +217,14 @@ func (s *State) putShared(w http.ResponseWriter, r *http.Request, kind, value st
 func (s *State) putSharedAfter(w http.ResponseWriter, r *http.Request, kind, value string, ifAbsent bool, checked func()) {
 	key := r.PathValue("key")
 	s.mu.Lock()
-	_, known := s.sessions[key]
+	row, known := s.sessions[key]
+	provider, _, _ := splitSessionKey(key)
+	p := s.providers[provider]
 	s.mu.Unlock()
+	if scope := r.Header.Get("X-Ez-Session-Store"); scope != "" && (p != nil && scope != "v1:"+p.storageScope || known && scope != "v1:"+row.StorageScope) {
+		refuseWithCode(w, codeSessionStoreChanged, "세션 저장소가 변경되었습니다.", http.StatusConflict)
+		return
+	}
 	if !known {
 		http.NotFound(w, r)
 		return
@@ -200,7 +232,7 @@ func (s *State) putSharedAfter(w http.ResponseWriter, r *http.Request, kind, val
 	if checked != nil {
 		checked()
 	}
-	revision, taken, err := s.registry.writeShared(r.Context(), kind, key, value, ifAbsent)
+	revision, taken, err := s.registry.writeShared(r.Context(), kind, row.storedKey(), value, ifAbsent)
 	switch {
 	case errors.Is(err, errSharedFull):
 		http.Error(w, err.Error(), http.StatusConflict)
@@ -211,7 +243,13 @@ func (s *State) putSharedAfter(w http.ResponseWriter, r *http.Request, kind, val
 		return
 	}
 	s.mu.Lock()
-	_, known = s.sessions[key]
+	current, known := s.sessions[key]
+	_, active := s.activeKey(row.storedKey())
+	if !active || known && current.StorageScope != row.StorageScope {
+		s.mu.Unlock()
+		refuseWithCode(w, codeSessionStoreChanged, "세션 저장소가 변경되었습니다.", http.StatusConflict)
+		return
+	}
 	if known && taken {
 		s.emitSharedLocked(kind, key, value, revision)
 	}
@@ -220,7 +258,7 @@ func (s *State) putSharedAfter(w http.ResponseWriter, r *http.Request, kind, val
 		// The session went while the row was written. A deletion forgets the
 		// session before it removes its rows (purgeSession), so its removal
 		// may have run before this write: the row is taken out here.
-		if err := s.registry.dropShared(context.WithoutCancel(r.Context()), key); err != nil {
+		if err := s.registry.dropShared(context.WithoutCancel(r.Context()), row.storedKey()); err != nil {
 			log.Printf("could not remove the shared values of a session that is gone: %v", err)
 		}
 		http.NotFound(w, r)
@@ -256,9 +294,14 @@ func (s *State) clearDraftForPrompt(ctx context.Context, session string) int64 {
 		return 0
 	}
 	s.mu.Lock()
-	_, known := s.sessions[session]
+	key, active := s.activeKey(session)
+	if !active {
+		s.mu.Unlock()
+		return 0
+	}
+	_, known := s.sessions[key]
 	if known {
-		s.emitSharedLocked(sharedDrafts, session, "", revision)
+		s.emitSharedLocked(sharedDrafts, key, "", revision)
 	}
 	s.mu.Unlock()
 	if !known {
@@ -269,6 +312,15 @@ func (s *State) clearDraftForPrompt(ctx context.Context, session string) int64 {
 		return 0
 	}
 	return revision
+}
+
+// An unregistered Provider has no active store. Keep its unsent text
+// private until the same registration is available again.
+func (s *State) visibleSharedKey(stored string) (string, bool) {
+	key, active := s.activeKey(stored)
+	provider, _, _ := splitSessionKey(key)
+	_, known := s.sessions[key]
+	return key, active && (known || s.providers[provider] != nil)
 }
 
 // sharedStateWrite reports the two requests that store a draft or a pin. An

@@ -49,7 +49,7 @@ func (idx *messageSearchIndex) writeMessages(tx *sql.Tx, row Session, msgs []his
 			VALUES(?,?,?,?,?,?,?) ON CONFLICT(session,message_id) DO UPDATE SET
 			project=excluded.project,title=excluded.title,role=excluded.role,body=excluded.body,updated=excluded.updated
 			WHERE project!=excluded.project OR title!=excluded.title OR role!=excluded.role OR body!=excluded.body`,
-			row.Key, m.ID, row.Project, row.Title, m.Role, text, now)
+			row.storedKey(), m.ID, row.Project, row.Title, m.Role, text, now)
 		if err != nil {
 			return err
 		}
@@ -59,7 +59,7 @@ func (idx *messageSearchIndex) writeMessages(tx *sql.Tx, row Session, msgs []his
 		}
 		if idx.useFTS && changed != 0 {
 			if _, err = tx.Exec(`INSERT OR REPLACE INTO message_search_terms(rowid,title,body)
-				SELECT rowid,title,body FROM session_messages_index WHERE session=? AND message_id=?`, row.Key, m.ID); err != nil {
+				SELECT rowid,title,body FROM session_messages_index WHERE session=? AND message_id=?`, row.storedKey(), m.ID); err != nil {
 				return err
 			}
 		}

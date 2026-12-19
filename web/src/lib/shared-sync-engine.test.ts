@@ -662,3 +662,36 @@ describe("a Daemon whose events carry the rows (shared-state-v2)", () => {
     expect(server.state.reads).toBe(1);
   });
 });
+
+it("ignores an old store's late read and pending edits when the store changes", async () => {
+  const server = daemon();
+  let receive!: (rows: SharedAnswer) => void;
+  const page = device(server, { read: () => new Promise((resolve) => { receive = resolve; }) });
+  const pending = page.sync.sync();
+  page.type("p~original", "held");
+  page.sync.stop();
+  receive({ drafts: [{ session: "p~a", text: "previous", revision: 35 }] });
+  await pending;
+  await settle(DRAFT_UPLOAD_MS);
+  expect(page.drafts["p~a"]).toBeUndefined();
+  expect(server.state.writes).toBe(0);
+});
+
+it("keeps an offline edit pending until the original store is reconnected", async () => {
+  const server = daemon();
+  const storage = browser();
+  const page = device(server, { storage });
+  server.state.down = new ApiError(409, "세션 저장소가 변경되었습니다.", undefined, "session-store-changed");
+  page.type("provider~a", "unsent");
+  page.pin("provider~a", true);
+  await settle(DRAFT_UPLOAD_MS);
+  expect(server.state.writes).toBe(0);
+  page.sync.stop();
+  server.state.down = false;
+  server.drafts.set("provider~a", { revision: 10, text: "old" });
+  const next = device(server, { storage });
+  await next.sync.sync();
+  await settle(UNSENT_UPLOAD_MS);
+  expect(server.drafts.get("provider~a")?.text).toBe("unsent");
+  expect(server.pins.get("provider~a")?.pinned).toBe(true);
+});

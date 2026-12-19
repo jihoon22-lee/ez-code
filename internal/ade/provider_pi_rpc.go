@@ -61,6 +61,7 @@ type piRPCWorker struct {
 }
 
 type piRPCAdapter struct {
+	store    agentSessions
 	rootCtx  context.Context
 	cfg      Config
 	agentDir string
@@ -118,6 +119,9 @@ func startPiRPCProviderWithSurfaces(ctx context.Context, c Config, workspace str
 		logs:     logs,
 		sessions: map[string]*piSessionState{},
 		workers:  map[string]*piRPCWorker{},
+	}
+	if err := adapter.store.open(c, surfaces); err != nil {
+		return nil, err
 	}
 	adapter.buildRoutes()
 
@@ -951,7 +955,7 @@ func (a *piRPCAdapter) sessionObj(s *piSessionState) obj {
 	prov, mid := splitModelID(s.Model)
 	out := obj{
 		"id":       s.ID,
-		"title":    s.Title,
+		"title":    a.store.name(s.ID, s.Title),
 		"agent":    s.Agent,
 		"location": obj{"directory": s.Directory},
 		"time":     obj{"created": float64(s.CreatedMs), "updated": float64(s.UpdatedMs)},
@@ -1067,6 +1071,8 @@ func (a *piRPCAdapter) buildRoutes() {
 		if dir != "" {
 			normDir = resolveExistingPath(dir)
 		}
+		a.store.mutations.Lock()
+		defer a.store.mutations.Unlock()
 		disk := listAgentSessionsForDir(sessionStorage(a.cfg), dir)
 		byID := map[string]obj{}
 		a.mu.Lock()
@@ -1180,6 +1186,8 @@ func (a *piRPCAdapter) buildRoutes() {
 	})
 
 	registerAdapterRoute(mux, "PATCH", "/api/session/{id}", func(w http.ResponseWriter, r *http.Request) {
+		a.store.mutations.Lock()
+		defer a.store.mutations.Unlock()
 		sid := r.PathValue("id")
 		s := a.getOrLoadSessionState(sid)
 		if s == nil {
@@ -1191,16 +1199,22 @@ func (a *piRPCAdapter) buildRoutes() {
 			http.Error(w, "invalid json", http.StatusBadRequest)
 			return
 		}
-		var title string
+
+		title := strings.TrimSpace(str(body["title"]))
+		if title != "" {
+			if err := a.store.rename(r.Context(), sid, title); err != nil {
+				http.Error(w, "세션 이름을 저장할 수 없습니다.", http.StatusInternalServerError)
+				return
+			}
+		}
 		a.mu.Lock()
 		live := a.sessions[sid]
 		if live == nil {
 			live = s
 			a.sessions[sid] = live
 		}
-		if t := strings.TrimSpace(str(body["title"])); t != "" {
-			live.Title = t
-			title = t
+		if title != "" {
+			live.Title = title
 		}
 		if perms := rows(body["permissions"]); perms != nil {
 			live.Permissions = perms
@@ -1220,27 +1234,34 @@ func (a *piRPCAdapter) buildRoutes() {
 	})
 
 	registerAdapterRoute(mux, "DELETE", "/api/session/{id}", func(w http.ResponseWriter, r *http.Request) {
+		a.store.mutations.Lock()
+		defer a.store.mutations.Unlock()
 		sid := r.PathValue("id")
-		a.attn.cancelSession(sid)
+		s := a.getOrLoadSessionState(sid)
+		if s == nil {
+			http.NotFound(w, r)
+			return
+		}
+		if s.Active {
+			http.Error(w, "실행 중인 세션입니다.", http.StatusConflict)
+			return
+		}
 		a.mu.Lock()
 		worker := a.workers[sid]
 		delete(a.workers, sid)
-		s := a.sessions[sid]
-		delete(a.sessions, sid)
 		a.mu.Unlock()
 		if worker != nil {
 			worker.proc.stop()
 		}
-		file := ""
-		if s != nil {
-			file = s.FilePath
+		if err := removeAgentHistory(sessionStorage(a.cfg), sid, s.Directory, s.FilePath); err != nil {
+			agentDeleteError(w)
+			return
 		}
-		if file == "" {
-			file = findAgentSessionFile(sessionStorage(a.cfg), sid)
-		}
-		if file != "" {
-			_ = os.Remove(file)
-		}
+		a.attn.cancelSession(sid)
+		a.mu.Lock()
+		delete(a.sessions, sid)
+		a.mu.Unlock()
+		a.store.titles.Delete(sid)
 		a.hub.emit("session.deleted", sid, obj{"sessionID": sid})
 		w.WriteHeader(http.StatusNoContent)
 	})

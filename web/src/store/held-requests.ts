@@ -1,3 +1,4 @@
+import { sessionStorageView } from "./session-storage";
 import {
   heldRequestFor,
   parseHeldRequests,
@@ -117,7 +118,7 @@ export function createHeldRequests(deps: HeldRequestDeps) {
 }
 
 const held = createHeldRequests({
-  storage: () => safeStorage(),
+  storage: () => sessionStorageView(safeStorage()),
   pending: (sessionKey) => getPendingPrompts(sessionKey).pending,
   onPendingChange,
   restoreFailed,

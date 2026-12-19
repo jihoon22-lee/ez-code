@@ -47,6 +47,7 @@ type ompSessionState struct {
 }
 
 type ompACPAdapter struct {
+	store    agentSessions
 	cfg      Config
 	agentDir string
 	version  string
@@ -124,6 +125,10 @@ func startOMPACPProviderWithSurfaces(ctx context.Context, c Config, workspace st
 		logs:     logs,
 		pending:  map[int64]chan jsonRPCResponse{},
 		sessions: map[string]*ompSessionState{},
+	}
+	if err := adapter.store.open(c, surfaces); err != nil {
+		proc.stop()
+		return nil, err
 	}
 	adapter.buildRoutes()
 
@@ -930,7 +935,7 @@ func (a *ompACPAdapter) sessionObj(s *ompSessionState) obj {
 	prov, mid := splitModelID(s.Model)
 	out := obj{
 		"id":       s.ID,
-		"title":    s.Title,
+		"title":    a.store.name(s.ID, s.Title),
 		"agent":    s.Agent,
 		"location": obj{"directory": s.Directory},
 		"time":     obj{"created": float64(s.CreatedMs), "updated": float64(s.UpdatedMs)},
@@ -1083,6 +1088,8 @@ func (a *ompACPAdapter) buildRoutes() {
 		if dir != "" {
 			normDir = resolveExistingPath(dir)
 		}
+		a.store.mutations.Lock()
+		defer a.store.mutations.Unlock()
 		disk := listAgentSessionsForDir(sessionStorage(a.cfg), dir)
 		byID := map[string]obj{}
 		a.mu.Lock()
@@ -1234,6 +1241,8 @@ func (a *ompACPAdapter) buildRoutes() {
 	})
 
 	registerAdapterRoute(mux, "PATCH", "/api/session/{id}", func(w http.ResponseWriter, r *http.Request) {
+		a.store.mutations.Lock()
+		defer a.store.mutations.Unlock()
 		sid := r.PathValue("id")
 		s := a.getOrLoadSessionState(sid)
 		if s == nil {
@@ -1245,13 +1254,20 @@ func (a *ompACPAdapter) buildRoutes() {
 			http.Error(w, "invalid json", http.StatusBadRequest)
 			return
 		}
+		title := strings.TrimSpace(str(body["title"]))
+		if title != "" {
+			if err := a.store.rename(r.Context(), sid, title); err != nil {
+				http.Error(w, "세션 이름을 저장할 수 없습니다.", http.StatusInternalServerError)
+				return
+			}
+		}
 		a.mu.Lock()
 		live := a.sessions[sid]
 		if live == nil {
 			live = s
 			a.sessions[sid] = live
 		}
-		if title := strings.TrimSpace(str(body["title"])); title != "" {
+		if title != "" {
 			live.Title = title
 		}
 		if perms := rows(body["permissions"]); perms != nil {
@@ -1268,23 +1284,40 @@ func (a *ompACPAdapter) buildRoutes() {
 	})
 
 	registerAdapterRoute(mux, "DELETE", "/api/session/{id}", func(w http.ResponseWriter, r *http.Request) {
+		a.store.mutations.Lock()
+		defer a.store.mutations.Unlock()
 		sid := r.PathValue("id")
+		s := a.getOrLoadSessionState(sid)
+		if s == nil {
+			http.NotFound(w, r)
+			return
+		}
+		if s.Active {
+			http.Error(w, "실행 중인 세션입니다.", http.StatusConflict)
+			return
+		}
+		native := s.acpSessionID()
+		if s.Loaded {
+			if _, err := a.callRPC(r.Context(), "session/close", obj{"sessionId": native}); err != nil {
+				agentDeleteError(w)
+				return
+			}
+			a.mu.Lock()
+			if live := a.sessions[sid]; live != nil {
+				live.Loaded = false
+			}
+			a.mu.Unlock()
+		}
+		if err := removeAgentHistory(sessionStorage(a.cfg), native, s.Directory, s.FilePath); err != nil {
+			agentDeleteError(w)
+			return
+		}
 		a.attn.cancelSession(sid)
-		_, _ = a.callRPC(r.Context(), "session/close", obj{"sessionId": sid})
 		a.mu.Lock()
-		s := a.sessions[sid]
 		delete(a.sessions, sid)
+		delete(a.sessions, native)
 		a.mu.Unlock()
-		file := ""
-		if s != nil {
-			file = s.FilePath
-		}
-		if file == "" {
-			file = findAgentSessionFile(sessionStorage(a.cfg), sid)
-		}
-		if file != "" {
-			_ = os.Remove(file)
-		}
+		a.store.titles.Delete(sid)
 		a.hub.emit("session.deleted", sid, obj{"sessionID": sid})
 		w.WriteHeader(http.StatusNoContent)
 	})

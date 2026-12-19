@@ -135,7 +135,7 @@ func validSurfaceRemoval(r nativeSurfaceRemoval) bool {
 // Caller holds State.mu.
 func (b *surfaceBroker) readOnlyLocked(owner surfaceOwner) bool {
 	row := b.state.sessions[owner.Session]
-	return row.ReadOnlyReview || b.state.reviews[archiveKey{owner.Project, owner.Workspace, owner.Session}]
+	return row.ReadOnlyReview || b.state.reviews[archiveKey{owner.Project, owner.Workspace, storedKey(owner.StorageScope, owner.Session)}]
 }
 
 // messageWrites counts what one Native message wrote to slots, and the calls
@@ -153,13 +153,14 @@ type messageWrites struct {
 // returned function takes the write back when it did not happen. Caller holds
 // State.mu and surfaceBroker.mu.
 func (b *surfaceBroker) reserveWriteLocked(owner surfaceOwner, epoch, message, call string) (func(), error) {
-	key := owner.Provider + "\x00" + owner.Native + "\x00" + message
+	key := storedKey(owner.StorageScope, owner.Provider) + "\x00" + owner.Native + "\x00" + message
 	entry := b.writes[key]
 	if entry == nil || entry.epoch != epoch {
 		if len(b.writes) >= messageWritesKept {
 			for k, e := range b.writes {
-				provider, _, _ := strings.Cut(k, "\x00")
-				if p := b.state.providers[provider]; p == nil || p.epoch != e.epoch {
+				stored, _, _ := strings.Cut(k, "\x00")
+				scope, provider := splitStoredKey(stored)
+				if p := b.state.providers[provider]; p == nil || p.storageScope != scope || p.epoch != e.epoch {
 					delete(b.writes, k)
 				}
 			}
@@ -199,7 +200,10 @@ type scopedRow struct {
 	actions                                             []surfaceAction
 }
 
-func (row scopedRow) writer() string { return row.provider + "~" + row.native }
+func (row scopedRow) writer() string {
+	_, provider := splitStoredKey(row.provider)
+	return provider + "~" + row.native
+}
 
 func scanScopedRow(rows interface{ Scan(...any) error }) (scopedRow, error) {
 	var row scopedRow
@@ -282,14 +286,14 @@ func (b *surfaceBroker) writeScoped(t surfaceTarget, owner surfaceOwner, epoch, 
 		}
 		written.id, written.revision, written.created = "surface-"+token()[:24], 1, now
 		_, err = tx.Exec("INSERT INTO scoped_surfaces("+scopedColumns+") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-			written.id, t.Scope, t.Project, t.Workspace, t.Slot, owner.Provider, owner.Native, message, call, epoch,
+			written.id, t.Scope, t.Project, t.Workspace, t.Slot, storedKey(owner.StorageScope, owner.Provider), owner.Native, message, call, epoch,
 			written.revision, written.version, written.created, written.updated, string(document), string(buttons))
 	case err != nil:
 		return scopedWrite{}, err
 	default:
 		written.revision++
 		_, err = tx.Exec(`UPDATE scoped_surfaces SET provider=?,native=?,message=?,call_id=?,epoch=?,revision=?,version=?,updated=?,document=?,actions=?
-WHERE id=?`, owner.Provider, owner.Native, message, call, epoch, written.revision, written.version, written.updated,
+WHERE id=?`, storedKey(owner.StorageScope, owner.Provider), owner.Native, message, call, epoch, written.revision, written.version, written.updated,
 			string(document), string(buttons), written.id)
 	}
 	if err != nil {
@@ -534,7 +538,7 @@ func (b *surfaceBroker) scopedViews(ctx context.Context, project Project, worksp
 			Workspace: row.target.Workspace, Session: row.writer(), Message: row.message, Call: row.call, Kind: doc.Kind,
 			Title: doc.Title, Fallback: doc.Fallback, State: "ready", Revision: row.revision, Version: row.version,
 			Created: row.created, Updated: row.updated, Actions: row.actions}
-		if session, ok := b.state.sessions[view.Session]; ok && session.Project == row.target.Project &&
+		if session, ok := b.state.sessions[view.Session]; ok && storedKey(session.StorageScope, session.Provider) == row.provider && session.Project == row.target.Project &&
 			(row.target.Scope == "project" || session.Workspace == row.target.Workspace) {
 			view.SessionTitle = session.Title
 		} else {
@@ -580,7 +584,7 @@ func (s *State) queueSurfaceAction(ctx context.Context, owner surfaceOwner, p *P
 	defer tx.Rollback()
 	q, err := scanQueue(tx.QueryRow("SELECT "+queueColumns+" FROM prompt_queue WHERE id=?", request))
 	switch {
-	case err == nil && q.Session == owner.Session && q.Text == text:
+	case err == nil && q.Session == storedKey(owner.StorageScope, owner.Session) && q.Text == text:
 		return http.StatusOK
 	case err == nil:
 		return http.StatusConflict
@@ -601,7 +605,7 @@ func (s *State) queueSurfaceAction(ctx context.Context, owner surfaceOwner, p *P
 		return http.StatusServiceUnavailable
 	}
 	var count, total int
-	if err = tx.QueryRow("SELECT count(*),(SELECT count(*) FROM prompt_queue) FROM prompt_queue WHERE session=?", owner.Session).Scan(&count, &total); err != nil {
+	if err = tx.QueryRow("SELECT count(*),(SELECT count(*) FROM prompt_queue) FROM prompt_queue WHERE session=?", storedKey(owner.StorageScope, owner.Session)).Scan(&count, &total); err != nil {
 		return http.StatusServiceUnavailable
 	}
 	if count >= 32 || total >= 512 {
@@ -609,7 +613,7 @@ func (s *State) queueSurfaceAction(ctx context.Context, owner surfaceOwner, p *P
 	}
 	// The generation is set when the State is made and never changes.
 	if _, err = tx.Exec("INSERT INTO prompt_queue("+queueColumns+",position) VALUES(?,?,?,?,?,?,?,'waiting',1,(SELECT coalesce(max(position),0)+1 FROM prompt_queue WHERE session=?))",
-		request, owner.Session, owner.Project, owner.Workspace, p.epoch, s.generation, text, owner.Session); err != nil {
+		request, storedKey(owner.StorageScope, owner.Session), owner.Project, owner.Workspace, p.epoch, s.generation, text, storedKey(owner.StorageScope, owner.Session)); err != nil {
 		return http.StatusServiceUnavailable
 	}
 	if err = tx.Commit(); err != nil {
@@ -715,6 +719,7 @@ func (b *surfaceBroker) scopedRoutes(mux *http.ServeMux) {
 		}
 		b.state.mu.Lock()
 		owner, p, registered := b.ownerLocked(row.writer())
+		registered = registered && storedKey(owner.StorageScope, owner.Provider) == row.provider
 		gone := !registered || p == nil || owner.Project != row.target.Project ||
 			row.target.Scope == "workspace" && owner.Workspace != row.target.Workspace
 		b.state.mu.Unlock()

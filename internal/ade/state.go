@@ -21,6 +21,8 @@ import (
 )
 
 type Session struct {
+	storageProfile string
+	StorageScope   string    `json:"storageScope,omitempty"`
 	ReadOnlyReview bool      `json:"readOnlyReview,omitempty"`
 	Archived       bool      `json:"archived,omitempty"`
 	Variant        string    `json:"variant,omitempty"`
@@ -354,6 +356,7 @@ func (s *State) providerViews() []obj {
 			}
 		}
 		v := obj{
+			"storageScope":        cfg.storageScope,
 			"id":                  k,
 			"management":          cfg.Management,
 			"protocol":            cfg.Protocol,
@@ -506,9 +509,11 @@ func (s *State) saveSession(p *Provider, key string, m obj, status string, obser
 	if next.Model == "" {
 		next.Model = old.Model
 	}
-	next.ReadOnlyReview = old.ReadOnlyReview || s.reviews[archiveKey{p.projectID, p.workspaceID, key}] || object(m["metadata"])["ezCodeReadOnlyReview"] == true
+	next.StorageScope = p.storageScope
+	next.storageProfile = p.storageKey()
+	next.ReadOnlyReview = old.ReadOnlyReview || s.reviews[archiveKey{p.projectID, p.workspaceID, next.storedKey()}] || object(m["metadata"])["ezCodeReadOnlyReview"] == true
 	next.Workspace = p.workspaceID
-	next.Archived = s.archives[archiveKey{next.Project, next.Workspace, next.Key}]
+	next.Archived = s.archives[archiveKey{next.Project, next.Workspace, next.storedKey()}]
 	next.ParentNative = str(m["parentID"])
 	if next.ParentNative == "" {
 		next.ParentNative = old.ParentNative
@@ -537,7 +542,7 @@ func (s *State) saveSession(p *Provider, key string, m obj, status string, obser
 	} else if executing(old.Status) {
 		// A missed Native completion can arrive through REST before its SSE
 		// notice. Subsequent subscribers should read the canonical history.
-		s.usage.markDirty(key)
+		s.usage.markDirty(p.storedKey(key))
 		delete(s.live, key)
 		delete(s.liveReasoning, key)
 		delete(s.liveGap, key)
@@ -752,6 +757,13 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 // unregistered, provider removed), so the stored rows stay; a proven deletion
 // calls purgeSession as well.
 func (s *State) removeSession(key string) {
+	s.detachSession(key)
+	s.emit("", "remove", key)
+}
+
+// A storage switch unloads the row without telling browsers to delete
+// their own unsent drafts and pending queue entries.
+func (s *State) detachSession(key string) {
 	s.removeAttention(key)
 	delete(s.executions, key)
 	s.dirtyExecutions[key] = true
@@ -765,7 +777,6 @@ func (s *State) removeSession(key string) {
 	delete(s.submitTurns, key)
 	delete(s.pushArmed, key)
 	s.projectScope.forget(key)
-	s.emit("", "remove", key)
 }
 
 type refreshBatch struct {
@@ -1047,7 +1058,11 @@ func (s *State) knownIdle(keys []string) map[string]bool {
 	for _, d := range s.dispatches {
 		sending[d.session] = true
 	}
-	for _, key := range keys {
+	for _, stored := range keys {
+		key, active := s.activeKey(stored)
+		if !active {
+			continue
+		}
 		provider, _, ok := splitSessionKey(key)
 		if !ok {
 			continue
@@ -1055,7 +1070,7 @@ func (s *State) knownIdle(keys []string) map[string]bool {
 		row, found := s.sessions[key]
 		if !found {
 			if _, configured := s.controls[provider]; (!configured || s.reconciledLocked(provider)) && !s.submitting[key] && !sending[key] {
-				idle[key] = true
+				idle[stored] = true
 			}
 			continue
 		}
@@ -1063,7 +1078,7 @@ func (s *State) knownIdle(keys []string) map[string]bool {
 			!row.Attention.Known || row.Attention.Permissions+row.Attention.Questions > 0 || row.Compaction.State == "running" {
 			continue
 		}
-		idle[key] = true
+		idle[stored] = true
 	}
 	s.mu.Unlock()
 	for key := range idle {
@@ -1390,7 +1405,7 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 			s.note("warn", "session.failed", diagEvent{Provider: p.ID, Session: key, Status: code, Message: message})
 		}
 		if executing(row.Status) && !executing(status) {
-			s.usage.markDirty(key)
+			s.usage.markDirty(p.storedKey(key))
 		}
 		row.Status = status
 		// The mark of a run cut with its Provider belongs to the status a

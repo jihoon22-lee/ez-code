@@ -217,19 +217,23 @@ func (s *State) usageView(meta []usageSessionMeta, selected []string) (*usageVie
 	}
 	walked := map[string]bool{}
 	for _, m := range meta {
+		key, current := s.activeKey(m.Key)
+		if !current {
+			continue
+		}
 		ws, ok := inScope(m.Project, m.Workspace)
 		if !ok || !s.importAllows(ws.ID, m.Provider, m.Native) {
 			continue
 		}
 		view := usageSessionView{meta: m, title: m.Title}
-		if row, live := s.sessions[m.Key]; live {
+		if row, live := s.sessions[key]; live {
 			if row.Project != m.Project || row.Workspace != m.Workspace {
 				continue
 			}
 			view.state, view.title, view.archived = usageStateLive, row.Title, row.Archived
-			if m.Complete && owners[m.Key] == m.Owner {
+			if m.Complete && owners[key] == m.Owner {
 				v.liveDone++
-				walked[m.Key] = true
+				walked[key] = true
 			}
 		} else if s.providers[m.Provider] != nil && s.health[m.Provider].API {
 			view.state = usageStateDeleted
@@ -237,7 +241,7 @@ func (s *State) usageView(meta []usageSessionMeta, selected []string) (*usageVie
 			view.state = usageStateUnavailable
 		}
 		v.updatedAt = max(v.updatedAt, m.Ingested)
-		v.sessions[m.Key] = view
+		v.sessions[key] = view
 	}
 	for key, row := range s.sessions {
 		if _, counted := owners[key]; !counted || walked[key] {
@@ -246,7 +250,7 @@ func (s *State) usageView(meta []usageSessionMeta, selected []string) (*usageVie
 		switch {
 		case !s.health[row.Provider].API:
 			v.offline++
-		case unreadable[key]:
+		case unreadable[row.storedKey()]:
 			v.unreadable++
 		default:
 			v.pending++
@@ -364,8 +368,9 @@ func (l *usageLedger) latestTurns(ctx context.Context) (map[string]ledgerRow, er
 // visible reports whether a ledger row belongs to a session the view shows,
 // under the project and workspace the view knows it by.
 func (v *usageView) visible(r ledgerRow) (usageSessionView, bool) {
-	view, ok := v.sessions[r.Session]
-	return view, ok && view.meta.Project == r.Project && view.meta.Workspace == r.Workspace
+	_, key := splitStoredKey(r.Session)
+	view, ok := v.sessions[key]
+	return view, ok && view.meta.Key == r.Session && view.meta.Project == r.Project && view.meta.Workspace == r.Workspace
 }
 
 var usageZonePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_+\-]*(/[A-Za-z0-9_+\-]+){0,2}$`)
@@ -608,7 +613,8 @@ func (s *State) usageCoverage(ctx context.Context, v *usageView) (usageCoverage,
 		return c, err
 	}
 	for key, created := range oldest {
-		if _, ok := v.sessions[key]; ok && (c.OldestIngested == 0 || created < c.OldestIngested) {
+		_, public := splitStoredKey(key)
+		if entry, ok := v.sessions[public]; ok && entry.meta.Key == key && (c.OldestIngested == 0 || created < c.OldestIngested) {
 			c.OldestIngested = created
 		}
 	}
@@ -854,7 +860,8 @@ func (s *State) usageSessions(w http.ResponseWriter, r *http.Request) {
 		if _, ok := view.visible(lr); !ok {
 			return
 		}
-		row := ensure(lr.Session)
+		_, public := splitStoredKey(lr.Session)
+		row := ensure(public)
 		row.usageMetrics.add(lr)
 		if row.First == 0 {
 			row.First = lr.Created
@@ -885,7 +892,7 @@ func (s *State) usageSessions(w http.ResponseWriter, r *http.Request) {
 	children := map[string][]*usageSessionRow{}
 	var roots []*usageSessionRow
 	for _, row := range rows {
-		if last, ok := latest[row.Key]; ok {
+		if last, ok := latest[view.sessions[row.Key].meta.Key]; ok {
 			used := last.Input + last.Output + last.Reasoning + last.CacheRead + last.CacheWrite
 			row.Context = &usageContext{Used: used, Model: last.Model}
 			if limit := view.contexts[row.Provider][last.Model]; limit > 0 {

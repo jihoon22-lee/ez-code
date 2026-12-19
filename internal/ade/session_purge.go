@@ -11,9 +11,8 @@ import (
 )
 
 // purgedSessionTables lists every table that stores rows for one Native
-// session and how the session is named there. A session key is
-// "provider~nativeID" and is unique in the instance, so rows are selected by
-// it alone: a path that was unregistered and registered again leaves rows
+// session and how the session is named there. A stored session key is
+// unique across stores and registrations: a path that was unregistered and registered again leaves rows
 // under project and workspace IDs that no longer exist.
 //
 // The order matters only for session_messages_index, whose full-text rows are
@@ -30,16 +29,17 @@ var purgedSessionTables = []struct{ name, where string }{
 	{"read_only_reviews", "session=:key"},
 	// The draft and the pin shared between the user's browsers.
 	{"shared_values", "session=:key"},
+	{"agent_session_names", "session=:key"},
 	// When the session's A2A task state last changed.
 	{"a2a_task_state", "session=:key"},
 	// What the user let the session reach in another Project.
 	{"boundary_grants", "session=:key"},
-	{"execution_summary", "id=:provider AND session=:key"},
-	{"attention_delivery", "provider=:provider AND session=:key"},
-	{"generated_surfaces", "provider=:provider AND native=:native"},
+	{"execution_summary", "id=:provider AND profile=:profile AND session=:public"},
+	{"attention_delivery", "provider=:provider AND profile=:profile AND session=:public"},
+	{"generated_surfaces", "provider=:storedProvider AND native=:native"},
 	// The allow-list entry of an imported session names a Native ID that no
 	// longer exists. The Workspace stays restricted to its remaining entries.
-	{"import_sessions", "provider=:provider AND native=:native"},
+	{"import_sessions", "provider=:storedProvider AND native=:native"},
 	// Receipts are keyed by a digest of the provider scope and Native ID. Only
 	// the current registration's digest can be computed; receipts of an
 	// earlier registration of the path hold hashes and IDs, no prompt text.
@@ -68,7 +68,7 @@ var keptSessionTables = map[string]string{
 }
 
 func namedPurgeArgs(row Session, binding string) []any {
-	return []any{sql.Named("key", row.Key), sql.Named("provider", row.Provider), sql.Named("native", row.Native), sql.Named("binding", binding)}
+	return []any{sql.Named("key", row.storedKey()), sql.Named("public", row.Key), sql.Named("profile", row.storageProfile), sql.Named("storedProvider", storedKey(row.StorageScope, row.Provider)), sql.Named("provider", row.Provider), sql.Named("native", row.Native), sql.Named("binding", binding)}
 }
 
 // purgeSession removes what ez-code derived from a Native session that has
@@ -106,7 +106,7 @@ func (s *State) purgeSession(ctx context.Context, row Session, binding string) e
 	if found, err := exists("session_checkpoints"); err != nil {
 		return err
 	} else if found {
-		rows, err := tx.Query("SELECT DISTINCT project,workspace FROM session_checkpoints WHERE session=?", row.Key)
+		rows, err := tx.Query("SELECT DISTINCT project,workspace FROM session_checkpoints WHERE session=?", row.storedKey())
 		if err != nil {
 			return err
 		}
@@ -146,7 +146,7 @@ func (s *State) purgeSession(ctx context.Context, row Session, binding string) e
 				return err
 			}
 			if terms {
-				if _, err = tx.Exec("DELETE FROM message_search_terms WHERE rowid IN (SELECT rowid FROM session_messages_index WHERE session=?)", row.Key); err != nil {
+				if _, err = tx.Exec("DELETE FROM message_search_terms WHERE rowid IN (SELECT rowid FROM session_messages_index WHERE session=?)", row.storedKey()); err != nil {
 					return err
 				}
 			}
@@ -162,27 +162,28 @@ func (s *State) purgeSession(ctx context.Context, row Session, binding string) e
 	s.mu.Lock()
 	for _, set := range []map[archiveKey]bool{s.archives, s.reviews} {
 		for k := range set {
-			if k.Session == row.Key {
+			if k.Session == row.storedKey() {
 				delete(set, k)
 			}
 		}
 	}
+	_, active := s.activeKey(row.storedKey())
 	for k := range s.deliveries {
-		if k.Session == row.Key {
+		if active && k.Session == row.Key {
 			delete(s.deliveries, k)
 		}
 	}
 	for _, filter := range s.imports.filters {
-		delete(filter[row.Provider], row.Native)
+		delete(filter[storedKey(row.StorageScope, row.Provider)], row.Native)
 	}
 	// A cache write that read the mark before this purge would store it
 	// again; the next one deletes it.
-	if _, ok := s.a2aMarks[row.Key]; ok {
+	if _, ok := s.a2aMarks[row.Key]; active && ok {
 		delete(s.a2aMarks, row.Key)
 		s.a2aDirty[row.Key] = true
 		s.cacheDirty[row.Provider] = true
 	}
-	s.projectScope.dropGrants(row.Key)
+	s.projectScope.dropGrants(row.storedKey())
 	dir := ""
 	if ws, ok := s.projects[row.Project].workspace(row.Workspace); ok && row.Workspace != "" {
 		dir = ws.Directory
@@ -195,7 +196,7 @@ func (s *State) purgeSession(ctx context.Context, row Session, binding string) e
 	if dir != "" {
 		git, cancel := context.WithTimeout(context.WithoutCancel(ctx), checkpointGitTimeout)
 		defer cancel()
-		if err := removeCheckpointRefs(git, dir, row.Key, owners); err != nil {
+		if err := removeCheckpointRefs(git, dir, row.storedKey(), owners); err != nil {
 			log.Printf("could not remove the checkpoint refs of a deleted session: %v", err)
 		}
 	}
@@ -263,6 +264,7 @@ func (s *State) purgeDeletedSession(ctx context.Context, p *Provider, row Sessio
 		}
 		s.mu.Lock()
 		_, back := s.sessions[row.Key]
+		back = back || s.providers[p.ID] != p
 		s.mu.Unlock()
 		if back {
 			return

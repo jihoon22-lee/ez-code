@@ -81,39 +81,40 @@ const (
 // the moment of a once schedule (unix ms). Next is the coming due time, 0
 // while the schedule is off.
 type schedule struct {
-	ID          string `json:"id"`
-	Project     string `json:"project"`
-	Workspace   string `json:"workspace"`
-	Session     string `json:"session"`
-	Provider    string `json:"provider"`
-	Agent       string `json:"agent"`
-	Model       string `json:"model"`
-	Title       string `json:"title"`
-	Text        string `json:"text"`
-	Repeat      string `json:"repeat"`
-	Days        int    `json:"days"`
-	Minute      int    `json:"minute"`
-	At          int64  `json:"at"`
-	Enabled     bool   `json:"enabled"`
-	Next        int64  `json:"next"`
-	Created     int64  `json:"created"`
-	Updated     int64  `json:"updated"`
-	LastAt      int64  `json:"lastAt"`
-	LastStatus  string `json:"lastStatus"`
-	LastDetail  string `json:"lastDetail"`
-	LastSession string `json:"lastSession"`
+	storageScope string
+	ID           string `json:"id"`
+	Project      string `json:"project"`
+	Workspace    string `json:"workspace"`
+	Session      string `json:"session"`
+	Provider     string `json:"provider"`
+	Agent        string `json:"agent"`
+	Model        string `json:"model"`
+	Title        string `json:"title"`
+	Text         string `json:"text"`
+	Repeat       string `json:"repeat"`
+	Days         int    `json:"days"`
+	Minute       int    `json:"minute"`
+	At           int64  `json:"at"`
+	Enabled      bool   `json:"enabled"`
+	Next         int64  `json:"next"`
+	Created      int64  `json:"created"`
+	Updated      int64  `json:"updated"`
+	LastAt       int64  `json:"lastAt"`
+	LastStatus   string `json:"lastStatus"`
+	LastDetail   string `json:"lastDetail"`
+	LastSession  string `json:"lastSession"`
 	// Attention says that the schedule's target is gone (see review); the
 	// API sets it, it is not stored.
 	Attention *scheduleNotice `json:"attention,omitempty"`
 }
 
-const scheduleColumns = "id,project,workspace,session,provider,agent,model,title,text,repeat,days,minute,at,enabled,next,created,updated,last_at,last_status,last_detail,last_session"
+const scheduleColumns = "id,project,workspace,session,provider,agent,model,title,text,repeat,days,minute,at,enabled,next,created,updated,last_at,last_status,last_detail,last_session,storage_scope"
 
 func scanSchedule(row interface{ Scan(...any) error }) (schedule, error) {
 	var sc schedule
 	var enabled int
 	err := row.Scan(&sc.ID, &sc.Project, &sc.Workspace, &sc.Session, &sc.Provider, &sc.Agent, &sc.Model, &sc.Title, &sc.Text,
-		&sc.Repeat, &sc.Days, &sc.Minute, &sc.At, &enabled, &sc.Next, &sc.Created, &sc.Updated, &sc.LastAt, &sc.LastStatus, &sc.LastDetail, &sc.LastSession)
+		&sc.Repeat, &sc.Days, &sc.Minute, &sc.At, &enabled, &sc.Next, &sc.Created, &sc.Updated, &sc.LastAt, &sc.LastStatus, &sc.LastDetail, &sc.LastSession, &sc.storageScope)
 	sc.Enabled = enabled != 0
 	return sc, err
 }
@@ -342,7 +343,7 @@ func (c *scheduler) fire(ctx context.Context, sc schedule, now time.Time) bool {
 		c.settle(ctx, sc, sc.Next, scheduleOutcome{status: "missed", detail: fmt.Sprintf("%d분 동안 실행하지 못했습니다. %s", int(scheduleGiveUp/time.Minute), out.detail)})
 		// Nothing was queued for a session an attempt opened.
 		if opened != "" {
-			c.discard(ctx, opened)
+			c.discard(ctx, sc, opened)
 		}
 		c.forget(scheduleRunID(sc.ID, sc.Next))
 		return true
@@ -413,7 +414,7 @@ func (c *scheduler) queue(ctx context.Context, sc schedule, id string, due int64
 			release()
 		}
 		callCtx, cancel := context.WithTimeout(ctx, scheduleCallLimit)
-		created, _, err := c.s.createSession(callCtx, sessionRequest{Provider: sc.Provider, Agent: sc.Agent, Model: sc.Model,
+		created, _, err := c.s.createSessionInStore(callCtx, &sc.storageScope, sessionRequest{Provider: sc.Provider, Agent: sc.Agent, Model: sc.Model,
 			Project: sc.Project, Workspace: sc.Workspace, Title: scheduleSessionTitle(sc)})
 		cancel()
 		if err != nil {
@@ -443,7 +444,7 @@ func (c *scheduler) queue(ctx context.Context, sc schedule, id string, due int64
 		result.session = opened
 	case opened != "" && (result.status == "skipped" || result.status == "failed"):
 		// Nothing was queued for the session this run opened.
-		c.discard(ctx, opened)
+		c.discard(ctx, sc, opened)
 	}
 	if result.status == "failed" {
 		c.settle(ctx, sc, due, result)
@@ -519,7 +520,7 @@ func (c *scheduler) reopened(ctx context.Context, sc schedule, id string) (strin
 			return key, nil
 		}
 		c.forget(id)
-		c.discard(ctx, key)
+		c.discard(ctx, sc, key)
 		return "", nil
 	}
 	probe, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -535,7 +536,7 @@ func (c *scheduler) reopened(ctx context.Context, sc schedule, id string) (strin
 // discard deletes a session a run opened and then queued nothing for: it
 // would stay behind empty. Only while it still is empty and idle, with
 // nothing queued for it; a session used meanwhile is left as it is.
-func (c *scheduler) discard(ctx context.Context, key string) {
+func (c *scheduler) discard(ctx context.Context, sc schedule, key string) {
 	s := c.s
 	s.mu.Lock()
 	row, listed := s.sessions[key]
@@ -561,7 +562,7 @@ func (c *scheduler) discard(ctx context.Context, key string) {
 	row, listed = s.sessions[key]
 	busy := s.submitting[key] || executing(row.Status) || s.dispatchOpen(key)
 	s.mu.Unlock()
-	if !listed || busy {
+	if !listed || busy || row.StorageScope != sc.storageScope || p.storageScope != sc.storageScope {
 		return
 	}
 	// The Native calls end with the Daemon: a session left behind then is
@@ -569,7 +570,7 @@ func (c *scheduler) discard(ctx context.Context, key string) {
 	callCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	var queued int
-	if err := c.db.QueryRowContext(callCtx, "SELECT count(*) FROM prompt_queue WHERE session=?", key).Scan(&queued); err != nil || queued > 0 {
+	if err := c.db.QueryRowContext(callCtx, "SELECT count(*) FROM prompt_queue WHERE session=?", row.storedKey()).Scan(&queued); err != nil || queued > 0 {
 		return
 	}
 	scoped := p.inWorkspace(row.Project, ws)
@@ -625,6 +626,8 @@ func (c *scheduler) target(ctx context.Context, sc schedule) (Session, *schedule
 		return Session{}, deferredRun("작업 경로 등록을 확인하고 있습니다.")
 	case code == goneUnregistered:
 		return Session{}, disabledRun("프로젝트 또는 작업 경로의 등록이 해제되어 예약을 껐습니다.")
+	case code == goneStorage:
+		return Session{}, disabledRun(scheduleNoticeMessages[goneStorage])
 	case code == goneProvider:
 		return Session{}, disabledRun("Provider가 더 이상 등록되어 있지 않아 예약을 껐습니다.")
 	case code == goneFolder:
@@ -657,6 +660,8 @@ func (c *scheduler) target(ctx context.Context, sc schedule) (Session, *schedule
 	switch {
 	case unsure:
 		return Session{}, deferredRun("세션 목록을 기다리고 있습니다.")
+	case code == goneStorage:
+		return Session{}, disabledRun(scheduleNoticeMessages[goneStorage])
 	case code == goneSession:
 		return Session{}, disabledRun("대상 세션이 삭제되어 예약을 껐습니다.")
 	case code == goneMoved:
@@ -668,6 +673,7 @@ func (c *scheduler) target(ctx context.Context, sc schedule) (Session, *schedule
 // What of a schedule's target can be gone, in the order gone and target look.
 const (
 	goneUnregistered = "unregistered"
+	goneStorage      = "storage"
 	goneProvider     = "provider"
 	goneFolder       = "missing"
 	goneSession      = "deleted"
@@ -684,6 +690,7 @@ type scheduleNotice struct {
 var scheduleNoticeMessages = map[string]string{
 	goneUnregistered: "작업 경로의 등록이 해제되었습니다.",
 	goneProvider:     "Provider가 삭제되었습니다.",
+	goneStorage:      "세션 저장소가 변경되었습니다. 원래 저장소로 돌아가거나 대상을 다시 지정하세요.",
 	goneFolder:       "작업 경로 폴더를 찾을 수 없습니다.",
 	goneSession:      "대상 세션이 삭제되었습니다.",
 	goneMoved:        "대상 세션의 작업 경로가 바뀌었습니다.",
@@ -718,6 +725,12 @@ func (c *scheduler) placeGone(ctx context.Context, sc schedule) (code string, un
 		}
 		return "", true
 	}
+	s.mu.Lock()
+	p := s.providers[scheduleProvider(sc)]
+	s.mu.Unlock()
+	if p != nil && p.storageScope != sc.storageScope {
+		return goneStorage, false
+	}
 	if s.control(scheduleProvider(sc)) == nil {
 		return goneProvider, false
 	}
@@ -740,6 +753,9 @@ func (c *scheduler) sessionGone(ctx context.Context, sc schedule, known map[stri
 	p := s.providers[scheduleProvider(sc)]
 	s.mu.Unlock()
 	if loaded {
+		if row.StorageScope != sc.storageScope {
+			return row, goneStorage, false
+		}
 		if row.Project != sc.Project || row.Workspace != sc.Workspace {
 			return row, goneMoved, false
 		}
@@ -921,7 +937,7 @@ func (c *scheduler) commit(ctx context.Context, sc schedule, id string, due int6
 		return scheduleOutcome{status: "skipped"}
 	}
 	if fresh.Project != sc.Project || fresh.Workspace != sc.Workspace || fresh.Session != sc.Session ||
-		fresh.Provider != sc.Provider || fresh.Agent != sc.Agent || fresh.Model != sc.Model {
+		fresh.storageScope != sc.storageScope || fresh.Provider != sc.Provider || fresh.Agent != sc.Agent || fresh.Model != sc.Model {
 		// Pointed elsewhere since the run began: the edit wins, and a run
 		// still due goes where the schedule points now.
 		return scheduleOutcome{status: "skipped", detail: "예약의 대상이 바뀌었습니다. 다시 실행하세요.", code: http.StatusConflict}
@@ -940,11 +956,11 @@ func (c *scheduler) commit(ctx context.Context, sc schedule, id string, due int6
 		p := s.providers[row.Provider]
 		generation := s.generation
 		s.mu.Unlock()
-		if !ok || p == nil || row.Project != sc.Project || row.Workspace != sc.Workspace {
+		if !ok || p == nil || row.StorageScope != sc.storageScope || row.Project != sc.Project || row.Workspace != sc.Workspace {
 			return *deferredRun("세션 목록을 기다리고 있습니다.")
 		}
 		var count, total int
-		if err = tx.QueryRow("SELECT count(*),(SELECT count(*) FROM prompt_queue) FROM prompt_queue WHERE session=?", key).Scan(&count, &total); err != nil {
+		if err = tx.QueryRow("SELECT count(*),(SELECT count(*) FROM prompt_queue) FROM prompt_queue WHERE session=?", row.storedKey()).Scan(&count, &total); err != nil {
 			return retry
 		}
 		if count >= 32 || total >= 512 {
@@ -952,7 +968,7 @@ func (c *scheduler) commit(ctx context.Context, sc schedule, id string, due int6
 		}
 		// The text as it is now: an edit made since the run began wins.
 		_, err = tx.Exec("INSERT INTO prompt_queue("+queueColumns+",position) VALUES(?,?,?,?,?,?,?,'waiting',1,(SELECT coalesce(max(position),0)+1 FROM prompt_queue WHERE session=?))",
-			id, key, row.Project, row.Workspace, p.epoch, generation, fresh.Text, key)
+			id, row.storedKey(), row.Project, row.Workspace, p.epoch, generation, fresh.Text, row.storedKey())
 		if err != nil {
 			return retry
 		}
@@ -1294,8 +1310,14 @@ func (c *scheduler) check(sc *schedule, target, timing bool, now time.Time) (unl
 			if !loaded {
 				return fail(400, "예약할 세션을 찾을 수 없습니다.")
 			}
+			if !target && row.StorageScope != sc.storageScope {
+				return fail(409, scheduleNoticeMessages[goneStorage])
+			}
 			if row.Project != sc.Project || row.Workspace != sc.Workspace {
 				return fail(400, "세션의 프로젝트와 작업 경로를 확인하세요.")
+			}
+			if target {
+				sc.storageScope = row.StorageScope
 			}
 			if row.ReadOnlyReview {
 				return fail(400, "읽기 전용 리뷰 세션에는 예약할 수 없습니다.")
@@ -1331,6 +1353,7 @@ func (c *scheduler) check(sc *schedule, target, timing bool, now time.Time) (unl
 			var choices nativeCatalog
 			if p != nil {
 				choices = p.choices()
+				sc.storageScope = p.storageScope
 			}
 			if !catalogLoaded(choices) {
 				return fail(409, "Provider가 실행 중이어야 모델과 Agent 모드를 확인할 수 있습니다. Provider를 시작한 뒤 다시 시도하세요.")
@@ -1378,8 +1401,8 @@ func (c *scheduler) create(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("예약은 %d개까지 만들 수 있습니다.", scheduleLimit), http.StatusConflict)
 		return
 	}
-	_, err := c.db.ExecContext(r.Context(), "INSERT INTO prompt_schedules("+scheduleColumns+") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,'','','')",
-		sc.ID, sc.Project, sc.Workspace, sc.Session, sc.Provider, sc.Agent, sc.Model, sc.Title, sc.Text, sc.Repeat, sc.Days, sc.Minute, sc.At, sc.Enabled, sc.Next, sc.Created, sc.Updated)
+	_, err := c.db.ExecContext(r.Context(), "INSERT INTO prompt_schedules("+scheduleColumns+") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,'','','',?)",
+		sc.ID, sc.Project, sc.Workspace, sc.Session, sc.Provider, sc.Agent, sc.Model, sc.Title, sc.Text, sc.Repeat, sc.Days, sc.Minute, sc.At, sc.Enabled, sc.Next, sc.Created, sc.Updated, sc.storageScope)
 	if err != nil {
 		http.Error(w, "예약을 저장하지 못했습니다.", 500)
 		return
@@ -1425,8 +1448,8 @@ func (c *scheduler) update(w http.ResponseWriter, r *http.Request) {
 	}
 	defer unlock()
 	sc.Updated = now.UnixMilli()
-	res, err := c.db.ExecContext(r.Context(), "UPDATE prompt_schedules SET project=?,workspace=?,session=?,provider=?,agent=?,model=?,title=?,text=?,repeat=?,days=?,minute=?,at=?,enabled=?,next=?,updated=? WHERE id=?",
-		sc.Project, sc.Workspace, sc.Session, sc.Provider, sc.Agent, sc.Model, sc.Title, sc.Text, sc.Repeat, sc.Days, sc.Minute, sc.At, sc.Enabled, sc.Next, sc.Updated, sc.ID)
+	res, err := c.db.ExecContext(r.Context(), "UPDATE prompt_schedules SET project=?,workspace=?,session=?,provider=?,agent=?,model=?,title=?,text=?,repeat=?,days=?,minute=?,at=?,enabled=?,next=?,updated=?,storage_scope=? WHERE id=?",
+		sc.Project, sc.Workspace, sc.Session, sc.Provider, sc.Agent, sc.Model, sc.Title, sc.Text, sc.Repeat, sc.Days, sc.Minute, sc.At, sc.Enabled, sc.Next, sc.Updated, sc.storageScope, sc.ID)
 	if err != nil {
 		http.Error(w, "예약을 저장하지 못했습니다.", 500)
 		return

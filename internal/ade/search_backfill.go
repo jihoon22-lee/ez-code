@@ -45,11 +45,11 @@ func (idx *messageSearchIndex) savePage(ctx context.Context, row Session, p inde
 	defer tx.Rollback()
 	if reset {
 		if idx.useFTS {
-			if _, err = tx.Exec("DELETE FROM message_search_terms WHERE rowid IN (SELECT rowid FROM session_messages_index WHERE session=?)", row.Key); err != nil {
+			if _, err = tx.Exec("DELETE FROM message_search_terms WHERE rowid IN (SELECT rowid FROM session_messages_index WHERE session=?)", row.storedKey()); err != nil {
 				return err
 			}
 		}
-		if _, err = tx.Exec("DELETE FROM session_messages_index WHERE session=?", row.Key); err != nil {
+		if _, err = tx.Exec("DELETE FROM session_messages_index WHERE session=?", row.storedKey()); err != nil {
 			return err
 		}
 	}
@@ -57,7 +57,7 @@ func (idx *messageSearchIndex) savePage(ctx context.Context, row Session, p inde
 		return err
 	}
 	_, err = tx.Exec(`INSERT OR REPLACE INTO message_index_progress(session,owner,updated,cursor,anchor,newest,stop_at,complete)
-		VALUES(?,?,?,?,?,?,?,?)`, row.Key, p.Owner, p.Updated, p.Cursor.Native, p.Cursor.Anchor, p.Newest, p.StopAt, p.Complete)
+		VALUES(?,?,?,?,?,?,?,?)`, row.storedKey(), p.Owner, p.Updated, p.Cursor.Native, p.Cursor.Anchor, p.Newest, p.StopAt, p.Complete)
 	if err != nil {
 		return err
 	}
@@ -74,9 +74,9 @@ func (s *State) backfillMessages(ctx context.Context) {
 		if err == nil {
 			s.mu.Lock()
 			var keys []string
-			for key, row := range s.sessions {
+			for _, row := range s.sessions {
 				if !row.Archived && !executing(row.Status) && s.health[row.Provider].API {
-					keys = append(keys, key)
+					keys = append(keys, row.storedKey())
 				}
 			}
 			s.mu.Unlock()
@@ -85,7 +85,8 @@ func (s *State) backfillMessages(ctx context.Context) {
 				if ctx.Err() != nil {
 					return
 				}
-				if s.indexSessionPage(ctx, key, progress[key], verified) {
+				_, public := splitStoredKey(key)
+				if s.indexSessionPage(ctx, public, progress[key], verified) {
 					advanced = true
 				}
 			}
@@ -111,11 +112,11 @@ func (s *State) indexSessionPage(ctx context.Context, key string, prev indexProg
 	s.mu.Lock()
 	row := s.sessions[key]
 	s.mu.Unlock()
-	if row.Archived || row.Key != key || executing(row.Status) {
+	if row.Archived || row.Key != key || row.StorageScope != provider.storageScope || executing(row.Status) {
 		return false
 	}
 	owner := searchOwner(row, scope.Directory, provider.storageKey())
-	if prev.Owner == owner && prev.Complete && prev.Updated == row.Updated && verified[key] == scope.Epoch {
+	if prev.Owner == owner && prev.Complete && prev.Updated == row.Updated && verified[row.storedKey()] == scope.Epoch {
 		return false
 	}
 	reset := prev.Owner != owner
@@ -165,6 +166,6 @@ func (s *State) indexSessionPage(ctx context.Context, key string, prev indexProg
 	if err = s.searchIndex.savePage(ctx, row, next, reset, msgs); err != nil {
 		return false
 	}
-	verified[key] = scope.Epoch
+	verified[row.storedKey()] = scope.Epoch
 	return true
 }

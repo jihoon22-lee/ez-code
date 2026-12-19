@@ -27,7 +27,7 @@ type sessionPlan struct {
 func (r *projectRegistry) readPlan(scope historyContext) (sessionPlan, error) {
 	result := sessionPlan{Items: []sessionPlanItem{}}
 	var raw []byte
-	err := r.db.QueryRow("SELECT revision,items FROM session_plans WHERE project=? AND workspace=? AND session=?", scope.Project, scope.Workspace, scope.Key).Scan(&result.Revision, &raw)
+	err := r.db.QueryRow("SELECT revision,items FROM session_plans WHERE project=? AND workspace=? AND session=?", scope.Project, scope.Workspace, storedKey(scope.StorageScope, scope.Key)).Scan(&result.Revision, &raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return result, nil
 	}
@@ -44,9 +44,9 @@ func (r *projectRegistry) writePlan(scope historyContext, plan sessionPlan) (boo
 	}
 	var result sql.Result
 	if plan.Revision == 0 {
-		result, err = r.db.Exec("INSERT INTO session_plans(project,workspace,session,revision,items) VALUES(?,?,?,1,?) ON CONFLICT(project,workspace,session) DO NOTHING", scope.Project, scope.Workspace, scope.Key, string(raw))
+		result, err = r.db.Exec("INSERT INTO session_plans(project,workspace,session,revision,items) VALUES(?,?,?,1,?) ON CONFLICT(project,workspace,session) DO NOTHING", scope.Project, scope.Workspace, storedKey(scope.StorageScope, scope.Key), string(raw))
 	} else {
-		result, err = r.db.Exec("UPDATE session_plans SET revision=revision+1,items=? WHERE project=? AND workspace=? AND session=? AND revision=?", string(raw), scope.Project, scope.Workspace, scope.Key, plan.Revision)
+		result, err = r.db.Exec("UPDATE session_plans SET revision=revision+1,items=? WHERE project=? AND workspace=? AND session=? AND revision=?", string(raw), scope.Project, scope.Workspace, storedKey(scope.StorageScope, scope.Key), plan.Revision)
 	}
 	if err != nil {
 		return false, err

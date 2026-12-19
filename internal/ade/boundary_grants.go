@@ -382,13 +382,14 @@ func (s *State) grantBoundary(ctx context.Context, p *Provider, key string, requ
 	s.mu.Lock()
 	row, ok := s.sessions[key]
 	root := s.rootSessionLocked(row)
+	owner := storedKey(row.StorageScope, root)
 	s.mu.Unlock()
 	if !ok {
 		return errBoundaryGrant
 	}
 	st := s.projectScope
 	grants := st.grantsFor(request, row.Project)
-	if len(st.grantsOf(root))+len(grants) > boundaryGrantLimit {
+	if len(st.grantsOf(owner))+len(grants) > boundaryGrantLimit {
 		return errBoundaryGrantLimit
 	}
 	now := time.Now().UnixMilli()
@@ -398,9 +399,9 @@ func (s *State) grantBoundary(ctx context.Context, p *Provider, key string, requ
 			return errBoundaryGrant
 		}
 		folder, _ := g.folder()
-		owner, _ := st.ownerOf(folder)
-		added = append(added, boundaryGrant{ID: "bg_" + token()[:24], Session: root, Origin: key, Project: row.Project,
-			Workspace: row.Workspace, Target: owner.id, Action: g.action, Pattern: g.pattern, Created: now})
+		target, _ := st.ownerOf(folder)
+		added = append(added, boundaryGrant{ID: "bg_" + token()[:24], Session: owner, Origin: key, Project: row.Project,
+			Workspace: row.Workspace, Target: target.id, Action: g.action, Pattern: g.pattern, Created: now})
 	}
 	if err := s.storeBoundaryGrants(ctx, added); err != nil {
 		return errBoundaryGrant
@@ -418,11 +419,11 @@ func (s *State) grantBoundary(ctx context.Context, p *Provider, key string, requ
 		void = void || added[i].Invalid != ""
 	}
 	if !void {
-		st.grants[root] = append(st.grants[root], added...)
+		st.grants[owner] = append(st.grants[owner], added...)
 	}
 	st.mu.Unlock()
 	if void {
-		_ = s.dropBoundaryGrants(context.WithoutCancel(ctx), root, added)
+		_ = s.dropBoundaryGrants(context.WithoutCancel(ctx), owner, added)
 		return errBoundaryGrant
 	}
 	st.generation.Add(1)
@@ -442,7 +443,7 @@ func (s *State) grantBoundary(ctx context.Context, p *Provider, key string, requ
 	// Take the grant back out of the ledger and of whichever session
 	// already holds it; what cannot be written now is checked again in the
 	// background and before the next turn.
-	_ = s.dropBoundaryGrants(context.WithoutCancel(ctx), root, added)
+	_ = s.dropBoundaryGrants(context.WithoutCancel(ctx), owner, added)
 	_ = s.ensureProjectScope(context.WithoutCancel(ctx), p, row, nil)
 	if root != key && rootScoped != nil {
 		_ = s.ensureProjectScope(context.WithoutCancel(ctx), rootScoped, rootRow, nil)
@@ -494,12 +495,13 @@ func (s *State) revokeBoundary(ctx context.Context, key, id string) (bool, error
 	s.mu.Lock()
 	row, ok := s.sessions[key]
 	root := s.rootSessionLocked(row)
+	owner := storedKey(row.StorageScope, root)
 	s.mu.Unlock()
 	if !ok {
 		return false, nil
 	}
 	var grant []boundaryGrant
-	for _, g := range s.projectScope.grantsOf(root) {
+	for _, g := range s.projectScope.grantsOf(owner) {
 		if g.ID == id {
 			grant = append(grant, g)
 		}
@@ -507,7 +509,7 @@ func (s *State) revokeBoundary(ctx context.Context, key, id string) (bool, error
 	if len(grant) == 0 {
 		return false, nil
 	}
-	if err := s.dropBoundaryGrants(ctx, root, grant); err != nil {
+	if err := s.dropBoundaryGrants(ctx, owner, grant); err != nil {
 		return true, err
 	}
 	s.boundaryChanged(root)
@@ -561,9 +563,11 @@ func (s *State) boundaryRoutes(mux *http.ServeMux) {
 		}
 		s.mu.Lock()
 		root := s.rootSessionLocked(row)
-		grants := s.projectScope.grantsOf(root)
+		owner := storedKey(row.StorageScope, root)
+		grants := s.projectScope.grantsOf(owner)
 		out := make([]boundaryGrantView, 0, len(grants))
 		for _, g := range grants {
+			g.Session = root
 			view := boundaryGrantView{boundaryGrant: g, TargetName: s.projects[g.Target].Name, OriginTitle: s.sessions[g.Origin].Title}
 			out = append(out, view)
 		}

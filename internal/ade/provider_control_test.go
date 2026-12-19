@@ -24,7 +24,7 @@ func TestStoppedSessionCacheRespectsProfileAndRegisteredWorkspace(t *testing.T) 
 	c := &providerControl{config: p.Config, lastSeen: 12345}
 	s.controls = map[string]*providerControl{p.ID: c}
 	s.providers[p.ID] = p
-	active := Session{Native: "one", Key: "example~one", Provider: p.ID, Project: project.ID, Workspace: project.Workspaces[0].ID}
+	active := Session{storageProfile: p.storageKey(), Native: "one", Key: "example~one", Provider: p.ID, Project: project.ID, Workspace: project.Workspaces[0].ID}
 	removed := active
 	removed.Native, removed.Key, removed.Workspace = "two", "example~two", "unregistered"
 	s.sessions[active.Key], s.sessions[removed.Key] = active, removed

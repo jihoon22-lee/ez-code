@@ -8,6 +8,7 @@ import { hasScheduleNotices } from "../lib/schedule-features";
 import { scheduleNoticesOf, type ScheduleNoticeItem } from "../lib/schedule-notices";
 import { createStreamSupervisor, type StreamView } from "../lib/stream-supervisor";
 import { editorBuffers } from "./editor-buffers";
+import { selectSessionStores } from "./session-storage";
 import { keepsSessionState, sessionRemoved, sessionsListed } from "./session-lifecycle";
 import { createStateJournal, mergeStateAnswer } from "./state-order";
 // Each keeps something per session and registers it for cleanup (session-lifecycle.ts).
@@ -482,6 +483,7 @@ useAppStore.subscribe((state, prev) => {
 /** Applies a whole state: the stream's snapshot, or a read's answer already put in its place. */
 function applyState(snap: StateSnapshot) {
   const get = useAppStore.getState;
+  if (Array.isArray(snap.providers)) selectSessionStores(snap.providers);
   const sessions = Array.isArray(snap.sessions) ? snap.sessions.map((s) => normalizeSession(s)) : get().sessions;
   if (Array.isArray(snap.sessions)) {
     // A key missing from the snapshot is not proof of removal: a provider
@@ -766,6 +768,7 @@ function openStream() {
   on("providers", (data) => {
     if (!Array.isArray(data)) return catchUpAfterUnreadable("providers");
     stateJournal.providers();
+    selectSessionStores(data as Provider[]);
     useAppStore.setState({ providers: data as Provider[] });
   });
 

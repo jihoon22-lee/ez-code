@@ -27,7 +27,7 @@ import { ProjectScopeLine, SavedGrantRows } from "../ProjectBoundary";
 import { projectScopeView } from "../../lib/project-boundary";
 
 export function ProviderManagerView() {
-  const hasPaths = useAppStore((s) => s.features.includes("provider-paths-v1"));
+  const hasPaths = useAppStore((s) => s.features.includes("provider-paths-v1") && s.features.includes("session-storage-v1"));
   const [env, setEnv] = useState<Record<string, string>>({});
   const providers = useAppStore((s) => s.providers);
   const openOverview = useUI((s) => s.openOverview);

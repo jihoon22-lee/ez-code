@@ -1,3 +1,4 @@
+import { sessionStorageView } from "./session-storage";
 import { safeStorage, trySetItem, type StorageLike } from "../lib/safe-storage";
 
 // Text put back into a session's composer after a queue add whose outcome
@@ -62,4 +63,4 @@ export function createWithheldQueueTexts(storage: () => StorageLike | null) {
   return { hold, draftChanged, withheld };
 }
 
-export const withheldQueueTexts = createWithheldQueueTexts(() => safeStorage());
+export const withheldQueueTexts = createWithheldQueueTexts(() => sessionStorageView(safeStorage()));
