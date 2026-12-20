@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -308,6 +309,32 @@ for raw in sys.stdin:
 	}
 }
 
+func TestPiThinkingLevels(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		model    obj
+		selected []any
+		want     []string
+	}{
+		{"no reasoning", obj{"reasoning": false}, []any{"off"}, nil},
+		{"no metadata", obj{}, nil, nil},
+		{"default levels", obj{"reasoning": true}, nil, []string{"off", "minimal", "low", "medium", "high"}},
+		{"provider values are not menu IDs", obj{"reasoning": true, "thinkingLevelMap": obj{
+			"off": nil, "minimal": nil, "medium": nil, "xhigh": "ultra", "unknown": "other",
+		}}, nil, []string{"low", "high", "xhigh"}},
+		{"malformed map", obj{"reasoning": true, "thinkingLevelMap": "invalid"}, nil, nil},
+		{"explicit list", obj{"thinkingLevels": []any{"low", "", "low", "high"}}, nil, []string{"low", "high"}},
+		{"selected model", obj{"reasoning": true}, []any{"low", "max"}, []string{"low", "max"}},
+		{"empty selection", obj{"reasoning": true}, []any{}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := piThinkingLevels(tc.model, tc.selected); !slices.Equal(got, tc.want) {
+				t.Fatalf("thinking levels = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestPiRPCAdapterMockEndToEnd(t *testing.T) {
 	dir := t.TempDir()
 	profile := filepath.Join(dir, "pi-profile")
@@ -499,6 +526,9 @@ func TestRealOMPACPAndPiRPCWithLocalMockLLM(t *testing.T) {
 		raw, _ := io.ReadAll(r.Body)
 		var body obj
 		if json.Unmarshal(raw, &body) == nil {
+			if strings.Contains(string(raw), "probe-pi-effort") {
+				received.Store("pi-effort", str(body["model"])+"/"+str(body["reasoning_effort"]))
+			}
 			for _, marker := range []string{"probe-text", "probe-md", "probe-json", "probe-diff"} {
 				if strings.Contains(string(raw), marker) {
 					want := "mock-llm"
@@ -651,14 +681,21 @@ func TestRealOMPACPAndPiRPCWithLocalMockLLM(t *testing.T) {
 						"baseUrl": srv.URL + "/v1",
 						"api":     "openai-completions",
 						"apiKey":  "test-key",
+						"compat":  obj{"supportsReasoningEffort": true},
 						"models": []any{map[string]any{
 							"id": "mock-llm", "name": "Mock LLM", "reasoning": true,
 							"input": []string{"text"}, "contextWindow": 128000, "maxTokens": 4096,
-						}, obj{"id": "second", "name": "Secondary", "reasoning": true, "input": []string{"text"}, "contextWindow": 128000, "maxTokens": 4096}},
+							"thinkingLevelMap": obj{"off": nil, "minimal": nil, "medium": nil, "max": "max"},
+						}, obj{
+							"id": "second", "name": "Secondary", "reasoning": true,
+							"input": []string{"text"}, "contextWindow": 128000, "maxTokens": 4096,
+							"thinkingLevelMap": obj{"off": nil, "minimal": nil, "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": nil},
+						}},
 					},
 				},
 			}
 			rawMJ, _ := json.Marshal(mj)
+			makeGitFile(t, agentDir, "settings.json", `{"defaultProvider":"mock","defaultModel":"mock-llm"}`)
 			if err := os.WriteFile(filepath.Join(agentDir, "models.json"), rawMJ, 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -679,6 +716,11 @@ func TestRealOMPACPAndPiRPCWithLocalMockLLM(t *testing.T) {
 			choices, err := p.discoverChoices(ctx)
 			if err != nil {
 				t.Fatalf("pi discoverChoices: %v", err)
+			}
+			if choices.defaultModel != "mock/mock-llm" ||
+				!slices.Equal(choices.variants["mock/mock-llm"], []string{"low", "high", "max"}) ||
+				!slices.Equal(choices.variants["mock/second"], []string{"low", "medium", "high", "xhigh"}) {
+				t.Fatalf("Pi default=%q variants=%v", choices.defaultModel, choices.variants)
 			}
 			p.catalog.Store(choices)
 			if choices.contexts["mock/mock-llm"] != 128000 {
@@ -743,6 +785,35 @@ func TestRealOMPACPAndPiRPCWithLocalMockLLM(t *testing.T) {
 			received.Clear()
 			checkResumedAgentTurn(t, restartCtx, next, work, sid, stream)
 			checkAgentInputs(t, restartCtx, next, work, sid, &received)
+			scoped = next.inWorkspace("p1", Workspace{ID: "w1", Directory: work})
+			choose := func(level string) error {
+				_, err := scoped.call(restartCtx, "POST", scoped.sessionPath(sid)+"/model", obj{
+					"model": obj{"providerID": "mock", "id": "second", "variant": level},
+				})
+				return err
+			}
+			if err := choose("xhigh"); err != nil {
+				t.Fatal(err)
+			}
+			if err := choose("max"); nativeStatus(err) != 422 {
+				t.Fatalf("Pi accepted a level from the default model: %v", err)
+			}
+			if _, err := scoped.dispatchPrompt(restartCtx, sid, "probe-pi-effort", "build", "mock/second", "xhigh", "msg_effort"); err != nil {
+				t.Fatal(err)
+			}
+			for {
+				if got, ok := received.Load("pi-effort"); ok {
+					if got != "second/xhigh" {
+						t.Fatalf("Pi sent %v", got)
+					}
+					break
+				}
+				select {
+				case <-restartCtx.Done():
+					t.Fatal(restartCtx.Err())
+				case <-time.After(20 * time.Millisecond):
+				}
+			}
 		})
 	}
 }
