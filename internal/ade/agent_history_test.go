@@ -470,6 +470,45 @@ func checkResumedAgentTurn(t *testing.T, ctx context.Context, p *Provider, dir, 
 	}
 }
 
+func TestPiReservedHistoryPathDoesNotHideLostOrCorruptFiles(t *testing.T) {
+	dir, file := t.TempDir(), filepath.Join(t.TempDir(), "new.jsonl")
+	a := &piRPCAdapter{sessions: map[string]*piSessionState{
+		"new": {ID: "new", Directory: dir, FilePath: file, filePending: true},
+	}}
+	a.buildRoutes()
+	get := func(status, count int) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		a.mux.ServeHTTP(rec, httptest.NewRequest("GET", "/api/session/new/message?order=desc", nil))
+		if rec.Code != status {
+			t.Fatalf("history status %d, want %d: %s", rec.Code, status, rec.Body)
+		}
+		if status == http.StatusOK {
+			var page obj
+			if json.Unmarshal(rec.Body.Bytes(), &page) != nil || object(page["cursor"]) == nil || rows(page["data"]) == nil || len(rows(page["data"])) != count {
+				t.Fatalf("invalid history page: %s", rec.Body)
+			}
+		}
+	}
+	get(http.StatusOK, 0)
+	if err := os.WriteFile(file, []byte("invalid JSON"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	get(http.StatusBadGateway, 0)
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	get(http.StatusBadGateway, 0)
+	writeAgentFixture(t, file, "other", dir, 2, false)
+	get(http.StatusBadGateway, 0)
+	writeAgentFixture(t, file, "new", dir, 2, false)
+	get(http.StatusOK, 2)
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	get(http.StatusBadGateway, 0)
+}
+
 func TestMultiPageAgentHistoryNeverReusesAnotherOwnerOrMutation(t *testing.T) {
 	dir, root := t.TempDir(), t.TempDir()
 	file := filepath.Join(root, "long.jsonl")

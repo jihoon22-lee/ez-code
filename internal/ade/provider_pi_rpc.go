@@ -32,6 +32,7 @@ type piSessionState struct {
 	Metadata    obj
 	Permissions []any
 	FilePath    string
+	filePending bool // Pi announces the path before it writes the first turn.
 	ContextUsed int64
 	ContextSize int64
 }
@@ -79,7 +80,6 @@ type piRPCAdapter struct {
 	agents       []obj
 	commands     []obj
 	defaultModel string
-	thinkingOpts []string
 	sessions     map[string]*piSessionState
 	workers      map[string]*piRPCWorker
 	extraArgs    []string // optional extra CLI args (e.g. MCP/extension bridge in Phase 4)
@@ -198,6 +198,48 @@ func startPiRPCProviderWithSurfaces(ctx context.Context, c Config, workspace str
 	return p, nil
 }
 
+// Pi 1.10 getSupportedThinkingLevels interprets thinkingLevelMap keys as
+// CLI levels. Values are provider-specific wire names, never menu IDs.
+// Only the selected model can use get_available_thinking_levels.
+func piThinkingLevels(model obj, selected []any) []string {
+	reasoning, known := model["reasoning"].(bool)
+	if known && !reasoning {
+		return nil
+	}
+	var levels []string
+	explicit := rows(model["thinkingLevels"])
+	if selected != nil {
+		explicit = selected
+	}
+	if explicit != nil {
+		for _, v := range explicit {
+			if level := str(v); level != "" && !slices.Contains(levels, level) {
+				levels = append(levels, level)
+			}
+		}
+		return levels
+	}
+	if !reasoning {
+		return nil
+	}
+	mapping := object(model["thinkingLevelMap"])
+	if mapping == nil && model["thinkingLevelMap"] != nil {
+		return nil
+	}
+	for _, level := range []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"} {
+		// Null disables a level. Only xhigh and max require explicit opt-in.
+		if value, present := mapping[level]; present {
+			if str(value) == "" {
+				continue
+			}
+		} else if level == "xhigh" || level == "max" {
+			continue
+		}
+		levels = append(levels, level)
+	}
+	return levels
+}
+
 func (a *piRPCAdapter) discoverCatalog(ctx context.Context, workspace string) error {
 	meta := readAgentModelMetadata(a.agentDir)
 	env, err := buildAgentEnv(a.cfg)
@@ -227,7 +269,7 @@ func (a *piRPCAdapter) discoverCatalog(ctx context.Context, workspace string) er
 	media := map[string]agentMedia{}
 	seenModels := map[string]bool{}
 	var defaultModel string
-	var thinking []string
+	var thinking []any
 	var commands []obj
 
 	if st, err := w.call(ctx, obj{"type": "get_state"}); err == nil {
@@ -237,8 +279,11 @@ func (a *piRPCAdapter) discoverCatalog(ctx context.Context, workspace string) er
 			}
 		}
 	}
-	modelThinking := map[string][]string{}
-	modelReasoning := map[string]bool{}
+	if defaultModel != "" {
+		if res, err := w.call(ctx, obj{"type": "get_available_thinking_levels"}); err == nil {
+			thinking = rows(res["levels"])
+		}
+	}
 	if res, err := w.call(ctx, obj{"type": "get_available_models"}); err == nil {
 		for _, raw := range rows(res["models"]) {
 			m := object(raw)
@@ -258,29 +303,18 @@ func (a *piRPCAdapter) discoverCatalog(ctx context.Context, workspace string) er
 			} else if mm, ok := meta[full]; ok && mm.ContextWindow > 0 {
 				mObj["limit"] = obj{"context": float64(mm.ContextWindow)}
 			}
-			if levels := rows(m["thinkingLevels"]); len(levels) > 0 {
-				var perModel []string
-				for _, lv := range levels {
-					if s := str(lv); s != "" {
-						perModel = append(perModel, s)
-					}
-				}
-				if len(perModel) > 0 {
-					modelThinking[full] = perModel
-					modelReasoning[full] = true
-				}
+			var selected []any
+			if full == defaultModel {
+				selected = thinking
 			}
-			if rFlag, hasR := m["reasoning"].(bool); hasR {
-				modelReasoning[full] = rFlag
+			if levels := piThinkingLevels(m, selected); len(levels) > 0 {
+				variants := make([]any, 0, len(levels))
+				for _, level := range levels {
+					variants = append(variants, obj{"id": level})
+				}
+				mObj["variants"] = variants
 			}
 			models = append(models, mObj)
-		}
-	}
-	if res, err := w.call(ctx, obj{"type": "get_available_thinking_levels"}); err == nil {
-		for _, raw := range rows(res["levels"]) {
-			if s := str(raw); s != "" {
-				thinking = append(thinking, s)
-			}
 		}
 	}
 	if res, err := w.call(ctx, obj{"type": "get_commands"}); err == nil {
@@ -296,21 +330,6 @@ func (a *piRPCAdapter) discoverCatalog(ctx context.Context, workspace string) er
 	if !seenModels[defaultModel] {
 		defaultModel = ""
 	}
-	for _, m := range models {
-		full := str(m["providerID"]) + "/" + str(m["id"])
-		levels := modelThinking[full]
-		if len(levels) == 0 {
-			if full != defaultModel || !modelReasoning[full] {
-				continue
-			}
-			levels = thinking
-		}
-		variantObjs := make([]any, 0, len(levels))
-		for _, t := range levels {
-			variantObjs = append(variantObjs, obj{"id": t})
-		}
-		m["variants"] = variantObjs
-	}
 
 	// Pi RPC has no named ACP modes. These two local tool policies
 	// are enforced by the worker's command line, not simulated models.
@@ -325,7 +344,6 @@ func (a *piRPCAdapter) discoverCatalog(ctx context.Context, workspace string) er
 	a.agents = agents
 	a.commands = commands
 	a.defaultModel = defaultModel
-	a.thinkingOpts = thinking
 	a.mu.Unlock()
 	return nil
 }
@@ -795,6 +813,7 @@ func (w *piRPCWorker) handleRecord(ctx context.Context, line string) {
 		w.adapter.mu.Lock()
 		if s := w.adapter.sessions[sid]; s != nil {
 			s.Active = false
+			s.filePending = false
 			s.UpdatedMs = time.Now().UnixMilli()
 		}
 		w.adapter.mu.Unlock()
@@ -1094,6 +1113,7 @@ func (a *piRPCAdapter) buildRoutes() {
 					live.Model = d.Model
 				}
 				live.FilePath = d.FilePath
+				live.filePending = false
 				byID[d.ID] = a.sessionObj(live)
 			} else {
 				s := a.fromDisk(d)
@@ -1157,6 +1177,7 @@ func (a *piRPCAdapter) buildRoutes() {
 			Title:       title,
 			Model:       modelFull,
 			Thinking:    str(modelRef["variant"]),
+			filePending: true,
 			Agent:       agent,
 			CreatedMs:   now,
 			UpdatedMs:   now,
@@ -1434,6 +1455,19 @@ func (a *piRPCAdapter) buildRoutes() {
 			return
 		}
 		msgs, err := a.store.readHistory(s.ID, s.Directory, s.FilePath)
+		if s.filePending && s.FilePath != "" {
+			// Only a new session may have a reserved path without a file.
+			// Once observed, a missing transcript must stay a read error.
+			if errors.Is(err, os.ErrNotExist) {
+				err = nil
+			} else {
+				a.mu.Lock()
+				if live := a.sessions[sid]; live != nil && live.FilePath == s.FilePath {
+					live.filePending = false
+				}
+				a.mu.Unlock()
+			}
+		}
 		if err == nil {
 			err = a.store.resolveLinks(r.Context(), s.ID, msgs)
 		}
