@@ -756,6 +756,16 @@ func TestRealOMPACPAndPiRPCWithLocalMockLLM(t *testing.T) {
 				t.Fatalf("pi create: %v", err)
 			}
 			sid := str(created["id"])
+			// Choosing a level spawns a worker. Pi already reports a file
+			// name but does not write the transcript until the first prompt.
+			if _, err := scoped.call(ctx, "POST", scoped.sessionPath(sid)+"/model", obj{
+				"model": obj{"providerID": "mock", "id": "mock-llm", "variant": "high"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if msgs, err := scoped.messages(ctx, sid); err != nil || len(msgs) != 0 {
+				t.Fatalf("Pi history before first prompt: %d messages, %v", len(msgs), err)
+			}
 			if _, err := scoped.sendPrompt(ctx, sid, "Say hi", "build", "mock/mock-llm", "msg_fixture"); err != nil {
 				t.Fatalf("pi prompt: %v", err)
 			}

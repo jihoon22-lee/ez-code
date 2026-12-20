@@ -32,6 +32,7 @@ type piSessionState struct {
 	Metadata    obj
 	Permissions []any
 	FilePath    string
+	filePending bool // Pi announces the path before it writes the first turn.
 	ContextUsed int64
 	ContextSize int64
 }
@@ -812,6 +813,7 @@ func (w *piRPCWorker) handleRecord(ctx context.Context, line string) {
 		w.adapter.mu.Lock()
 		if s := w.adapter.sessions[sid]; s != nil {
 			s.Active = false
+			s.filePending = false
 			s.UpdatedMs = time.Now().UnixMilli()
 		}
 		w.adapter.mu.Unlock()
@@ -1111,6 +1113,7 @@ func (a *piRPCAdapter) buildRoutes() {
 					live.Model = d.Model
 				}
 				live.FilePath = d.FilePath
+				live.filePending = false
 				byID[d.ID] = a.sessionObj(live)
 			} else {
 				s := a.fromDisk(d)
@@ -1174,6 +1177,7 @@ func (a *piRPCAdapter) buildRoutes() {
 			Title:       title,
 			Model:       modelFull,
 			Thinking:    str(modelRef["variant"]),
+			filePending: true,
 			Agent:       agent,
 			CreatedMs:   now,
 			UpdatedMs:   now,
@@ -1451,6 +1455,19 @@ func (a *piRPCAdapter) buildRoutes() {
 			return
 		}
 		msgs, err := a.store.readHistory(s.ID, s.Directory, s.FilePath)
+		if s.filePending && s.FilePath != "" {
+			// Only a new session may have a reserved path without a file.
+			// Once observed, a missing transcript must stay a read error.
+			if errors.Is(err, os.ErrNotExist) {
+				err = nil
+			} else {
+				a.mu.Lock()
+				if live := a.sessions[sid]; live != nil && live.FilePath == s.FilePath {
+					live.filePending = false
+				}
+				a.mu.Unlock()
+			}
+		}
 		if err == nil {
 			err = a.store.resolveLinks(r.Context(), s.ID, msgs)
 		}

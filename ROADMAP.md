@@ -197,3 +197,5 @@ OpenCode 2.2.5와 2.4.3에서 세션 한 개씩을 동시에 실행했다. 같�
 - [Pi 1.10.0의 지원 단계 판정](https://github.com/earendil-works/pi/blob/v1.10.0/packages/ai/src/models.ts)과 [모델 설정 규격](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/models.md#map-thinking-levels)에 맞춰 RPC 모델 목록의 `thinkingLevelMap`을 읽는다. 선택된 모델의 `get_available_thinking_levels` 응답은 다른 모델에 사용하지 않는다. 모델 선택과 요청 검증은 기존 `agent-dispatch-v1` 계약을 유지한다.
 - 격리한 실제 Pi 1.10.0에 기본 모델과 다른 추론 단계를 가진 보조 모델을 등록했다. 수정 전에는 보조 모델의 목록이 비었다. 수정 후 기본 모델에는 `low/high/max`, 보조 모델에는 `low/medium/high/xhigh`가 표시됐다. 재시작한 세션에서 보조 모델의 `xhigh`를 선택한 뒤 `max` 변경 요청이 거절됐고, 로컬 모의 서버에 보조 모델과 `xhigh`가 도착했다.
 - 웹 버전과 설치 명령, 릴리스 노트, OMP의 ACP 클라이언트 버전을 v0.10.3으로 맞췄다. 선택지 확인과 전송 시험에 사용자 인증이나 유료 모델을 사용하지 않았다.
+- Pi가 추론 단계 선택 직후 첫 기록을 쓰기 전에 파일 경로를 알려주는 경우를 확인했다. 첫 대화 조회가 502에서 빈 목록과 커서를 담은 200으로 바뀌었다. 기존 파일의 손상, 소유자 불일치, 삭제는 읽기 오류로 유지한다.
+- 실제 OpenCode 2.6.3, Pi 1.10.0, OMP 19.8.0을 격리해 같은 이름의 모델을 선택했다. 네 단계씩 총 12건에서 모의 서버가 받은 모델과 추론 단계가 일치했고 세 Provider 모두 지원하지 않는 단계를 거절했다. 각 대화의 메시지 8개가 내보내기 및 재시작 후에도 같은 순서와 ID를 유지했다. Chromium 1440×900과 390×844에서 Pi 추론 메뉴와 선택 변경, 새로고침 후 복원을 확인했다.
