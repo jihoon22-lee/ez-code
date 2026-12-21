@@ -59,6 +59,20 @@ func (b *surfaceBroker) mcpBridgeHandler(p *Provider, secret, epoch string) http
 			http.Error(w, "unauthorized mcp bridge request", http.StatusUnauthorized)
 			return
 		}
+		if r.Method == http.MethodGet && r.URL.Path == "/ui-guide" {
+			sessionID := strings.TrimSpace(r.URL.Query().Get("session"))
+			key := ""
+			if sessionID != "" {
+				key = p.ID + "~" + sessionID
+			}
+			enabled := b.guide.effective(key)
+			instructions := ""
+			if enabled {
+				instructions = richUIGuideText
+			}
+			writeJSON(w, obj{"enabled": enabled, "instructions": instructions})
+			return
+		}
 		if r.Method != http.MethodPost {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
@@ -87,11 +101,15 @@ func (b *surfaceBroker) mcpBridgeHandler(p *Provider, secret, epoch string) http
 
 		switch req.Method {
 		case "initialize":
-			writeResult(obj{
+			initResult := obj{
 				"protocolVersion": "2024-11-05",
-				"serverInfo":      obj{"name": "ez-code-surface", "version": "0.10.0"},
+				"serverInfo":      obj{"name": "ez-code-surface", "version": "0.10.4"},
 				"capabilities":    obj{"tools": obj{}},
-			})
+			}
+			if b.guide.effective("") {
+				initResult["instructions"] = richUIGuideText
+			}
+			writeResult(initResult)
 		case "notifications/initialized":
 			w.WriteHeader(http.StatusAccepted)
 		case "tools/list":
@@ -137,7 +155,7 @@ func mcpSurfaceToolDefs() []obj {
 	return []obj{
 		{
 			"name":        "ez_surface",
-			"description": "Render an interactive A2UI report or form card inside the ez-code UI.",
+			"description": "Render an interactive A2UI report, chart/metric/finding/plan/decision/reactive panel, table, review, or blocking form inside ez-code (session timeline or workspace/project panel slot). For non-blocking inline cards in prose, fenced ```a2ui JSON and ```mermaid blocks are also rendered.",
 			"inputSchema": obj{
 				"type": "object",
 				"properties": obj{
@@ -145,7 +163,7 @@ func mcpSurfaceToolDefs() []obj {
 					"message_id": obj{"type": "string", "description": "Optional message ID"},
 					"scope":      obj{"type": "string", "enum": []string{"session", "workspace", "project"}},
 					"slot":       obj{"type": "string"},
-					"document":   obj{"type": "object", "description": "A2UI surface document (kind: panel|table|review|form, title, fallback, plus blocks/columns+rows/sections/fields)"},
+					"document":   surfaceDocumentSchema(),
 				},
 				"required": []string{"session_id", "document"},
 			},
@@ -337,11 +355,50 @@ export default function (pi) {
     const text = data?.result?.content?.[0]?.text || data?.error?.message || "done";
     return { content: [{ type: "text", text }], details: {} };
   }
+  if (typeof pi?.on === "function") {
+    pi.on("before_agent_start", async (event, ctx) => {
+      try {
+        const guideUrl = url.replace(/\/mcp$/, "/ui-guide") + (ctx?.sessionId ? "?session=" + encodeURIComponent(ctx.sessionId) : "");
+        const res = await fetch(guideUrl, { headers: { Authorization: "Bearer " + token } });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data?.enabled && data?.instructions) {
+          const base = typeof event?.systemPrompt === "string" ? event.systemPrompt : "";
+          return { systemPrompt: base ? base + "\n\n" + data.instructions : data.instructions };
+        }
+      } catch {}
+    });
+  }
   pi.registerTool({
     name: "ez_surface",
     label: "ez-code A2UI Surface",
-    description: "Render an interactive A2UI card or form in ez-code.",
-    parameters: { type: "object", properties: { session_id: { type: "string" }, scope: { type: "string" }, slot: { type: "string" }, document: { type: "object" } }, required: ["session_id", "document"] },
+    description: "Render an interactive A2UI card, chart, finding, plan, decision matrix, reactive calculator, or blocking form in ez-code. Fenced a2ui JSON and mermaid code blocks also render inline in chat replies.",
+    parameters: {
+      type: "object",
+      properties: {
+        session_id: { type: "string" },
+        scope: { type: "string", enum: ["session", "workspace", "project"] },
+        slot: { type: "string" },
+        document: {
+          type: "object",
+          properties: {
+            kind: { type: "string", enum: ["panel", "table", "review", "form"] },
+            title: { type: "string" },
+            fallback: { type: "string" },
+            layout: { type: "string", enum: ["column", "row", "grid"] },
+            state: { type: "object" },
+            blocks: { type: "array", items: { type: "object" } },
+            actions: { type: "array", items: { type: "object" } },
+            columns: { type: "array", items: { type: "string" } },
+            rows: { type: "array", items: { type: "array", items: { type: "string" } } },
+            sections: { type: "array", items: { type: "object" } },
+            fields: { type: "array", items: { type: "object" } },
+          },
+          required: ["kind", "title", "fallback"],
+        },
+      },
+      required: ["session_id", "document"],
+    },
     async execute(_id, params) { return callMCP("ez_surface", params); },
   });
   pi.registerTool({

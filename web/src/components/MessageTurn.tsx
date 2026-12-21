@@ -58,6 +58,7 @@ import { ActionMenu, ContextMenuArea, type MenuSource } from "../ui/action-menu"
 import { countRender } from "../lib/render-probe";
 import { EzMark } from "../ui/brand";
 import { AttentionCard } from "./AttentionCard";
+import type { InlineCardActionEvent } from "./A2UIInteractiveBlocks";
 import { RichCard } from "./RichCard";
 import { SurfaceChip } from "./SurfaceChip";
 import { BackgroundButton, ShellOutput, type ShellBackground } from "./ShellToolLive";
@@ -209,11 +210,13 @@ const MarkdownBlock = memo(function MarkdownBlock({
   workspaceId,
   skipHighlight,
   streaming,
+  onInlineAction,
 }: {
   text: string;
   workspaceId: string;
   skipHighlight?: boolean;
   streaming?: boolean;
+  onInlineAction?: (event: InlineCardActionEvent) => void;
 }) {
   const segments = useMemo(() => {
     if (!hasInlineUIFences(text)) return null;
@@ -262,7 +265,7 @@ const MarkdownBlock = memo(function MarkdownBlock({
             created: 0,
             document: seg.document,
           };
-          return <RichCard key={`a2ui:${idx}`} entry={inlineEntry} workspaceId={workspaceId} inline />;
+          return <RichCard key={`a2ui:${idx}`} entry={inlineEntry} workspaceId={workspaceId} inline onInlineAction={onInlineAction} />;
         })}
       </>
     );
@@ -794,6 +797,7 @@ export const MessageTurn = memo(function MessageTurn({
   onPendingResend,
   onRestoreCheckpoint,
   onSurfaceUpdated,
+  onInlineAction,
   onCopyFromHere,
   onCopyWithQuestion,
   onStartSelect,
@@ -821,6 +825,7 @@ export const MessageTurn = memo(function MessageTurn({
   onPendingResend?: (key: string) => void;
   onRestoreCheckpoint?: (checkpointId: string, label: string) => void;
   onSurfaceUpdated: () => void;
+  onInlineAction?: (event: InlineCardActionEvent) => void;
   /** Copies this turn and every later one. */
   onCopyFromHere?: (key: string) => void;
   /** Copies the question this answer replies to with the answer. */
@@ -1066,6 +1071,7 @@ export const MessageTurn = memo(function MessageTurn({
                     workspaceId={workspaceId}
                     skipHighlight={skipHighlight}
                     streaming={streaming}
+                    onInlineAction={onInlineAction}
                   />
                 );
               }
@@ -1102,7 +1108,15 @@ export const MessageTurn = memo(function MessageTurn({
                 return <InterruptedMark key={entry.id} />;
               }
               if (entry.kind === "surface") {
-                return <RichCard key={entry.id} entry={entry.entry} workspaceId={workspaceId} onSubmitted={onSurfaceUpdated} />;
+                return (
+                  <RichCard
+                    key={entry.id}
+                    entry={entry.entry}
+                    workspaceId={workspaceId}
+                    onSubmitted={onSurfaceUpdated}
+                    onInlineAction={onInlineAction}
+                  />
+                );
               }
               if (entry.kind === "panel") {
                 return <SurfaceChip key={entry.id} panel={entry.panel} workspaceId={workspaceId} />;

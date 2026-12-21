@@ -76,6 +76,7 @@ import { useWorkspaceGit, workspaceGit } from "../store/workspace-git";
 import { createListKeeper, createTurnGrouper, type GroupedTurn } from "../lib/turn-grouping";
 import { chipsByMessage, hasScopedSurfaces, type ScopedSurface } from "../lib/scoped-surfaces";
 import { useProjectPanels } from "../store/scoped-surfaces";
+import type { InlineCardActionEvent } from "./A2UIInteractiveBlocks";
 import {
   EMPTY_SELECTION,
   pruneSelection,
@@ -1043,6 +1044,13 @@ export function ChatPane({
   const handleSurfaceUpdated = useCallback(() => {
     void fetchSurfaces();
   }, [fetchSurfaces]);
+  const triggerInlineAction = useUI((s) => s.triggerInlineAction);
+  const handleInlineAction = useCallback(
+    (event: InlineCardActionEvent) => {
+      triggerInlineAction(session.key, event.mode, event.text);
+    },
+    [session.key, triggerInlineAction],
+  );
 
   // "백그라운드로 전환" on running shell tools: one object while nothing
   // changes, so the memoized turns keep their cards.
@@ -1727,6 +1735,7 @@ export function ChatPane({
                     onPendingResend={handlePendingResend}
                     onRestoreCheckpoint={running ? undefined : handleRequestRestore}
                     onSurfaceUpdated={handleSurfaceUpdated}
+                    onInlineAction={handleInlineAction}
                     onCopyFromHere={handleCopyFromHere}
                     onCopyWithQuestion={handleCopyWithQuestion}
                     onStartSelect={handleStartSelect}

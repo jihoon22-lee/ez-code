@@ -34,3 +34,12 @@
 - `web/src/lib/inline-ui.ts`와 지연 로딩 `web/src/components/MermaidDiagram.tsx`를 `MessageTurn.tsx`에 연결해 일반 채팅 응답의 ```` ```a2ui ````·```` ```mermaid ```` 펜스를 안전하게 인라인 렌더링하고, 스트리밍 중 미완성 블록은 스켈레톤, 구문 오류는 원본 보기 폴백으로 처리한다. 일반 텍스트에는 빠른 경로를 유지해 초기 번들·스크립트 비용을 늘리지 않는다.
 - Go `surface_blocks_test.go` 포함 race·lockcheck 검사, 웹 ESLint(`--max-warnings 0`)·TypeScript·Vite 빌드, 단위 테스트 151개 파일 1,569건(Istanbul 실행문 64.27%, 분기 57.16%), `pnpm -C web audit --prod --audit-level high`(취약점 0건), `stream-render.pw.ts`(2.28ms/event), Chromium 1440×900·390×844 시각 검증(Mermaid·Finding·SVG 차트·Tabs·가로 넘침 0px)을 통과했다.
 - **한계** 인라인 카드의 클라이언트 리액티브 상태(`$state`)와 액션 버튼 전송, 3개 Provider 스키마·리치 UI 가이드 토글은 Phase 3에서 추가한다.
+
+### Phase 3 · A2UI 리액티브 상태(`$state`), 인터랙션과 3개 Provider 가이드
+
+- CSP(`script-src 'self'`)를 준수하는 무-`eval` 재귀 하강 수식 평가기(`web/src/lib/a2ui-expr.ts`)를 구현해 카드 로컬 `$state`(`@path`) 바인딩과 `round`/`fmt`/`sum`/`count`/`clamp`·삼항·비교·템플릿(`{{...}}`) 실시간 계산을 지원한다.
+- 백엔드(`internal/ade/surface_blocks.go`, `internal/ade/generated_surface_document.go`)와 프런트엔드(`web/src/components/A2UIInteractiveBlocks.tsx`, `web/src/components/RichCard.tsx`, `web/src/lib/inline-ui.ts`)에 티어 B 컴포넌트(`slider`, `choice`, `toggle`, `editable_table`, `plan` 단계별 코멘트·승인, `decision` 가중치 슬라이더·순위 계산, `actions`, 확장 폼 `textarea`/`multiselect`/`slider`/선택 필드)와 액션 분기(`send` 즉시 전송·실행 중 대기열 정책 준수, `queue` 카드 내 누적 일괄 전송, `prefill` 입력창 채우기)를 구현했다.
+- IPC 기능 토큰 `a2ui-rich-v2`(`internal/ade/gateway.go`)와 Daemon 런타임 토글 API(`GET`/`PUT /api/ui-guide`, `internal/ade/surface_guide.go`)를 추가하고, OpenCode V2(`internal/ade/native_surface/server.mjs`), OMP ACP(`surface_mcp_bridge.go` MCP `initialize.instructions`·완전 스키마), Pi RPC(`ez-code-surface-ext.mjs` `before_agent_start`·완전 스키마)에 통합 A2UI 스키마·가이드를 제공했다. 사용자 전역 프로필 파일은 수정하지 않는다.
+- 전역 설정 기본값(ON, `SettingsModal.tsx`·탭 간 공유)과 세션별 입력창 툴바 `A2UI` 빠른 토글(`Composer.tsx`)을 추가하고 UI 스토어 심 테스트(`web/src/store/ui/seams.test.ts`)에 반영했다.
+- Go `surface_guide_test.go`·`config_trust_routes_test.go` 포함 race·lockcheck 검사, 웹 ESLint(`--max-warnings 0`)·TypeScript·Vite 빌드, 단위 테스트 153개 파일 1,577건(Istanbul 실행문 63.73%, 분기 56.47%), `mobile-a11y.pw.ts`(7/7), Chromium 1440×900·390×844 시각 검증(실시간 계산기·가중치 결정 매트릭스·선택 누적·`A2UI` 토글·가로 넘침 0px)을 통과했다.
+- **한계** 실제 유료 모델의 인라인 UI 출력 빈도와 품질은 모델별 차이를 따르며, OpenTelemetry Weaver 스키마·코드젠·CI 검증은 Phase 4에서 추가한다.

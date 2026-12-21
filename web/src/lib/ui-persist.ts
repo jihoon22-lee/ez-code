@@ -20,6 +20,7 @@ export interface PersistedUI {
   theme: PersistedTheme;
   reducedMotion?: boolean;
   desktopNotifications: boolean;
+  richUIGuide?: boolean;
   leftSidebarOpen: boolean;
   rightSidebarOpen: boolean;
   rightTab: PersistedRightTab;
@@ -66,6 +67,7 @@ export function sanitizePersistedUI(raw: unknown, layout?: PaneLayout): Partial<
   if (s.theme === "system" || s.theme === "dark" || s.theme === "light") out.theme = s.theme;
   if (typeof s.reducedMotion === "boolean") out.reducedMotion = s.reducedMotion;
   if (typeof s.desktopNotifications === "boolean") out.desktopNotifications = s.desktopNotifications;
+  if (typeof s.richUIGuide === "boolean") out.richUIGuide = s.richUIGuide;
   if (typeof s.leftSidebarOpen === "boolean") out.leftSidebarOpen = s.leftSidebarOpen;
   if (typeof s.rightSidebarOpen === "boolean") out.rightSidebarOpen = s.rightSidebarOpen;
   if (typeof s.rightTab === "string" && RIGHT_TABS.includes(s.rightTab as PersistedRightTab)) {
@@ -99,6 +101,7 @@ export const SHARED_UI_KEYS = [
   "theme",
   "reducedMotion",
   "desktopNotifications",
+  "richUIGuide",
   "collapsedProjects",
   "pinnedSessions",
   "expandedSessions",

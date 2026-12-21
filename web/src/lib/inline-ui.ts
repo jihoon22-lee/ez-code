@@ -1,4 +1,14 @@
-import type { SurfaceBlock, SurfaceDocument, SurfaceSeverity, SurfaceTone, SurfaceWorkflowStep } from "./types";
+import type {
+  SurfaceBlock,
+  SurfaceCardAction,
+  SurfaceDecisionOption,
+  SurfaceDocument,
+  SurfaceFormField,
+  SurfacePlanStep,
+  SurfaceSeverity,
+  SurfaceTone,
+  SurfaceWorkflowStep,
+} from "./types";
 
 export type InlineSegment =
   | { kind: "markdown"; text: string }
@@ -34,7 +44,71 @@ const VALID_BLOCK_KINDS = new Set([
   "tabs",
   "details",
   "grid",
+  "slider",
+  "choice",
+  "toggle",
+  "editable_table",
+  "plan",
+  "decision",
+  "actions",
 ]);
+const BIND_ID_RE = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+const FORBIDDEN_BIND = new Set(["constructor", "prototype", "__proto__"]);
+
+function safeBind(v: unknown): string | undefined {
+  const s = safeString(v, 64)?.trim();
+  if (!s || !BIND_ID_RE.test(s) || FORBIDDEN_BIND.has(s.toLowerCase())) return undefined;
+  return s;
+}
+
+function sanitizeCardActions(raw: unknown): SurfaceCardAction[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const out: SurfaceCardAction[] = [];
+  const seen = new Set<string>();
+  for (const item of raw.slice(0, 8)) {
+    if (!isRecord(item)) continue;
+    const id = safeBind(item.id);
+    const label = safeString(item.label, 120)?.trim();
+    if (!id || !label || seen.has(id)) continue;
+    seen.add(id);
+    const mode = item.mode === "send" || item.mode === "queue" || item.mode === "prefill" ? item.mode : undefined;
+    const variant = item.variant === "primary" || item.variant === "secondary" || item.variant === "destructive" ? item.variant : undefined;
+    const text = safeString(item.text, 2048);
+    out.push({ id, label, ...(mode ? { mode } : {}), ...(variant ? { variant } : {}), ...(text ? { text } : {}) });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function sanitizeStateValue(v: unknown, depth: number): unknown {
+  if (depth > 3) return undefined;
+  if (v === null || typeof v === "boolean") return v;
+  if (typeof v === "number") return Number.isFinite(v) ? v : undefined;
+  if (typeof v === "string") return safeString(v, 1024);
+  if (Array.isArray(v)) {
+    return v.slice(0, 50).map((item) => sanitizeStateValue(item, depth + 1)).filter((x) => x !== undefined);
+  }
+  if (isRecord(v)) {
+    const out: Record<string, unknown> = {};
+    for (const [k, val] of Object.entries(v).slice(0, 16)) {
+      if (!safeBind(k)) continue;
+      const clean = sanitizeStateValue(val, depth + 1);
+      if (clean !== undefined) out[k] = clean;
+    }
+    return out;
+  }
+  return undefined;
+}
+
+function sanitizeState(raw: unknown): Record<string, unknown> | undefined {
+  if (!isRecord(raw)) return undefined;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw).slice(0, 32)) {
+    if (!safeBind(k)) continue;
+    const clean = sanitizeStateValue(v, 0);
+    if (clean !== undefined) out[k] = clean;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
@@ -64,6 +138,8 @@ function sanitizeBlock(raw: unknown, depth: number): SurfaceBlock | null {
   if (typeof raw.line === "number" && Number.isInteger(raw.line) && raw.line > 0 && raw.line <= 1_000_000) {
     block.line = raw.line;
   }
+  const expr = safeString(raw.expr, 512)?.trim();
+  if (expr) block.expr = expr;
 
   switch (kind) {
     case "heading":
@@ -136,6 +212,7 @@ function sanitizeBlock(raw: unknown, depth: number): SurfaceBlock | null {
       return block;
     }
     case "progress": {
+      if (block.expr && raw.value === undefined) return block;
       if (typeof raw.value !== "number" || !Number.isFinite(raw.value)) return null;
       block.value = Math.min(100, Math.max(0, raw.value));
       return block;
@@ -191,6 +268,106 @@ function sanitizeBlock(raw: unknown, depth: number): SurfaceBlock | null {
       block.items = items;
       return block;
     }
+    case "slider": {
+      const bind = safeBind(raw.bind);
+      if (!bind || typeof raw.min !== "number" || typeof raw.max !== "number" || !Number.isFinite(raw.min) || !Number.isFinite(raw.max) || raw.min >= raw.max) {
+        return null;
+      }
+      block.bind = bind;
+      block.min = raw.min;
+      block.max = raw.max;
+      if (typeof raw.step === "number" && Number.isFinite(raw.step) && raw.step > 0) block.step = raw.step;
+      const unit = safeString(raw.unit, 64)?.trim();
+      if (unit) block.unit = unit;
+      return block;
+    }
+    case "choice": {
+      const bind = safeBind(raw.bind);
+      if (!bind || !Array.isArray(raw.options) || raw.options.length === 0) return null;
+      const options = [...new Set(raw.options.slice(0, 12).map((o) => safeString(o, 240)?.trim()).filter((o): o is string => Boolean(o)))];
+      if (options.length === 0) return null;
+      block.bind = bind;
+      block.options = options;
+      if (raw.multiselect === true) block.multiselect = true;
+      return block;
+    }
+    case "toggle": {
+      const bind = safeBind(raw.bind);
+      if (!bind) return null;
+      block.bind = bind;
+      const text = safeString(raw.text, 240);
+      if (text) block.text = text;
+      return block;
+    }
+    case "editable_table": {
+      const bind = safeBind(raw.bind);
+      if (!bind || !Array.isArray(raw.keys) || raw.keys.length === 0) return null;
+      const keys = [...new Set(raw.keys.slice(0, 8).map((k) => safeBind(k)).filter((k): k is string => Boolean(k)))];
+      if (keys.length === 0) return null;
+      block.bind = bind;
+      block.keys = keys;
+      return block;
+    }
+    case "plan": {
+      if (!Array.isArray(raw.planSteps) || raw.planSteps.length === 0) return null;
+      const planSteps: SurfacePlanStep[] = [];
+      for (const s of raw.planSteps.slice(0, 16)) {
+        if (!isRecord(s)) continue;
+        const title = safeString(s.title, 240)?.trim();
+        if (!title) continue;
+        const step: SurfacePlanStep = { title };
+        const detail = safeString(s.detail, 1024);
+        if (detail) step.detail = detail;
+        if (Array.isArray(s.files)) {
+          const files = s.files.slice(0, 12).map((f) => safePath(f)).filter((f): f is string => Boolean(f));
+          if (files.length > 0) step.files = files;
+        }
+        if (s.risk === "low" || s.risk === "medium" || s.risk === "high") step.risk = s.risk;
+        const estimate = safeString(s.estimate, 64)?.trim();
+        if (estimate) step.estimate = estimate;
+        planSteps.push(step);
+      }
+      if (planSteps.length === 0) return null;
+      block.planSteps = planSteps;
+      const submitLabel = safeString(raw.submitLabel, 120)?.trim();
+      if (submitLabel) block.submitLabel = submitLabel;
+      return block;
+    }
+    case "decision": {
+      if (!Array.isArray(raw.criteria) || !Array.isArray(raw.decisionOptions) || raw.criteria.length === 0 || raw.decisionOptions.length < 2) {
+        return null;
+      }
+      const criteria = raw.criteria.slice(0, 8).map((c) => safeString(c, 240)?.trim()).filter((c): c is string => Boolean(c));
+      if (criteria.length === 0) return null;
+      const decisionOptions: SurfaceDecisionOption[] = [];
+      for (const opt of raw.decisionOptions.slice(0, 8)) {
+        if (!isRecord(opt) || !Array.isArray(opt.scores) || opt.scores.length !== criteria.length) continue;
+        const name = safeString(opt.name, 240)?.trim();
+        if (!name) continue;
+        const scores = opt.scores.map((n) => (typeof n === "number" && Number.isFinite(n) && n >= 1 && n <= 5 ? n : null));
+        if (scores.some((n) => n === null)) continue;
+        const pros = Array.isArray(opt.pros) ? opt.pros.slice(0, 8).map((p) => safeString(p, 240)?.trim()).filter((p): p is string => Boolean(p)) : undefined;
+        const cons = Array.isArray(opt.cons) ? opt.cons.slice(0, 8).map((c) => safeString(c, 240)?.trim()).filter((c): c is string => Boolean(c)) : undefined;
+        decisionOptions.push({
+          name,
+          scores: scores as number[],
+          ...(pros && pros.length > 0 ? { pros } : {}),
+          ...(cons && cons.length > 0 ? { cons } : {}),
+        });
+      }
+      if (decisionOptions.length < 2) return null;
+      block.criteria = criteria;
+      block.decisionOptions = decisionOptions;
+      const submitLabel = safeString(raw.submitLabel, 120)?.trim();
+      if (submitLabel) block.submitLabel = submitLabel;
+      return block;
+    }
+    case "actions": {
+      const actions = sanitizeCardActions(raw.actions);
+      if (!actions) return null;
+      block.actions = actions;
+      return block;
+    }
     case "tabs": {
       if (depth >= 2 || !Array.isArray(raw.tabs) || raw.tabs.length === 0) return null;
       const tabs: { label: string; blocks: SurfaceBlock[] }[] = [];
@@ -241,6 +418,8 @@ export function parseInlineA2UIDocument(raw: string): { document?: SurfaceDocume
     return { error: "kind(panel|table|review|form)와 title이 필요합니다." };
   }
 
+  const docActions = sanitizeCardActions(parsed.actions);
+
   if (kind === "panel") {
     if (!Array.isArray(parsed.blocks) || parsed.blocks.length === 0) {
       return { error: "panel 문서는 최소 1개의 block이 필요합니다." };
@@ -250,7 +429,8 @@ export function parseInlineA2UIDocument(raw: string): { document?: SurfaceDocume
       return { error: "유효한 A2UI 블록이 없습니다." };
     }
     const layout = parsed.layout === "row" || parsed.layout === "grid" || parsed.layout === "column" ? parsed.layout : undefined;
-    return { document: { kind: "panel", title, fallback, layout, blocks } };
+    const state = sanitizeState(parsed.state);
+    return { document: { kind: "panel", title, fallback, layout, ...(state ? { state } : {}), ...(docActions ? { actions: docActions } : {}), blocks } };
   }
 
   if (kind === "table") {
@@ -265,7 +445,7 @@ export function parseInlineA2UIDocument(raw: string): { document?: SurfaceDocume
       rows.push(r.map((cell) => safeString(String(cell ?? ""), 1024) ?? ""));
     }
     if (rows.length === 0) return { error: "유효한 테이블 행이 없습니다." };
-    return { document: { kind: "table", title, fallback, columns, rows } };
+    return { document: { kind: "table", title, fallback, ...(docActions ? { actions: docActions } : {}), columns, rows } };
   }
 
   if (kind === "review") {
@@ -280,26 +460,39 @@ export function parseInlineA2UIDocument(raw: string): { document?: SurfaceDocume
       if (st && body) sections.push({ title: st, text: body });
     }
     if (sections.length === 0) return { error: "유효한 리뷰 섹션이 없습니다." };
-    return { document: { kind: "review", title, fallback, sections } };
+    return { document: { kind: "review", title, fallback, ...(docActions ? { actions: docActions } : {}), sections } };
   }
 
   if (kind === "form") {
     if (!Array.isArray(parsed.fields) || parsed.fields.length === 0) {
       return { error: "form 문서는 fields가 필요합니다." };
     }
-    const fields: { id: string; label: string; type?: string; options?: string[] }[] = [];
+    const fields: SurfaceFormField[] = [];
     const seen = new Set<string>();
     for (const f of parsed.fields.slice(0, 16)) {
       if (!isRecord(f)) continue;
-      const id = safeString(f.id, 64)?.trim();
+      const id = safeBind(f.id);
       const label = safeString(f.label, 240)?.trim();
-      if (!id || !label || !/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(id) || seen.has(id.toLowerCase())) continue;
+      if (!id || !label || seen.has(id.toLowerCase())) continue;
       seen.add(id.toLowerCase());
       const type = safeString(f.type, 24);
       const options = Array.isArray(f.options)
         ? f.options.slice(0, 12).map((o) => safeString(o, 240)?.trim()).filter((o): o is string => Boolean(o))
         : undefined;
-      fields.push({ id, label, ...(type ? { type } : {}), ...(options && options.length > 0 ? { options } : {}) });
+      const min = typeof f.min === "number" && Number.isFinite(f.min) ? f.min : undefined;
+      const max = typeof f.max === "number" && Number.isFinite(f.max) ? f.max : undefined;
+      const step = typeof f.step === "number" && Number.isFinite(f.step) && f.step > 0 ? f.step : undefined;
+      const required = typeof f.required === "boolean" ? f.required : undefined;
+      fields.push({
+        id,
+        label,
+        ...(type ? { type } : {}),
+        ...(options && options.length > 0 ? { options } : {}),
+        ...(min !== undefined ? { min } : {}),
+        ...(max !== undefined ? { max } : {}),
+        ...(step !== undefined ? { step } : {}),
+        ...(required !== undefined ? { required } : {}),
+      });
     }
     if (fields.length === 0) return { error: "유효한 폼 필드가 없습니다." };
     return { document: { kind: "form", title, fallback, fields } };
