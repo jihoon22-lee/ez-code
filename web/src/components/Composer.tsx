@@ -6,6 +6,7 @@ import {
   FileText,
   Gauge,
   Image as ImageIcon,
+  LayoutGrid,
   Link2,
   ListPlus,
   Paperclip,
@@ -144,6 +145,13 @@ export function Composer({
   const setRunningSendMode = useUI((s) => s.setRunningSendMode);
   const pendingQuote = useUI((s) => s.pendingQuote);
   const clearQuote = useUI((s) => s.clearQuote);
+  const pendingInlineAction = useUI((s) => s.pendingInlineAction);
+  const clearInlineAction = useUI((s) => s.clearInlineAction);
+  const globalRichUI = useUI((s) => s.richUIGuide);
+  const sessionRichUIOverride = useUI((s) => s.richUIGuideBySession[session.key]);
+  const setSessionRichUIGuide = useUI((s) => s.setSessionRichUIGuide);
+  const effectiveRichUI = sessionRichUIOverride ?? globalRichUI;
+  const hasRichUIGuide = features.includes("a2ui-rich-v2");
 
   const [attachments, setAttachments] = useRemembered(session.key, "attachments", scope);
   const [references, setReferences] = useRemembered(session.key, "references", scope);
@@ -176,6 +184,27 @@ export function Composer({
     clearQuote();
     textareaRef.current?.focus();
   }, [pendingQuote, session.key, draft, setDraft, clearQuote]);
+
+  // Handle inline A2UI card action dispatch (send immediately or prefill draft).
+  const sendDirectRef = useRef<(overrideText?: string) => Promise<void>>(async () => {});
+  useEffect(() => {
+    if (!pendingInlineAction || pendingInlineAction.sessionKey !== session.key) return;
+    const action = pendingInlineAction;
+    clearInlineAction();
+    if (action.mode === "prefill") {
+      const current = useUI.getState().drafts[session.key] ?? "";
+      setDraft(session.key, current ? `${current}\n${action.text}` : action.text);
+      textareaRef.current?.focus();
+      return;
+    }
+    if (offline || !provider) {
+      setDraft(session.key, action.text);
+      textareaRef.current?.focus();
+      toast("Provider가 오프라인이라 입력창에 내용을 담았습니다", "info");
+      return;
+    }
+    void sendDirectRef.current(action.text);
+  }, [pendingInlineAction, session.key, clearInlineAction, setDraft, offline, provider]);
 
   // Auto-resize textarea
   useEffect(() => {
@@ -524,11 +553,21 @@ export function Composer({
     }
   }
 
-  async function send() {
+  function toggleSessionRichUI() {
+    const next = !effectiveRichUI;
+    setSessionRichUIGuide(session.key, next);
+    if (hasRichUIGuide) {
+      void api("/api/ui-guide", { method: "PUT", body: { sessionKey: session.key, enabled: next } }).catch(() => undefined);
+    }
+    toast(next ? "이 세션의 리치 UI(A2UI) 가이드를 켰습니다" : "이 세션의 리치 UI(A2UI) 가이드를 껐습니다", "info");
+  }
+
+  async function send(overrideText?: string) {
     if (sessionScope(session.key) !== scope) return;
-    const text = draft.trim();
-    const pendingAttachments = attachments;
-    const pendingRefs = references;
+    const direct = typeof overrideText === "string";
+    const text = (direct ? overrideText : draft).trim();
+    const pendingAttachments = direct ? [] : attachments;
+    const pendingRefs = direct ? [] : references;
     if ((!text && pendingAttachments.length === 0) || submitting || offline || !provider) return;
     const unavailable = pendingAttachments.find((a) => !fileOptions.types.includes(a.mime));
     if (unavailable) {
@@ -632,9 +671,11 @@ export function Composer({
         const refPrefix = pendingRefs.length > 0 ? pendingRefs.map((r) => `@${r.value}`).join(" ") + " " : "";
         const queuedText = `${refPrefix}${text}`.trim();
         if (!queuedText) return;
-        const sentDraft = draft;
-        clearDraft(session.key);
-        setReferences([]);
+        const sentDraft = direct ? text : draft;
+        if (!direct) {
+          clearDraft(session.key);
+          setReferences([]);
+        }
         // The text goes back into the composer only when it provably was not
         // stored; an add whose fate is unknown stays listed until settled.
         // The prompt of a failed bubble is queued under the ID its resend
@@ -701,13 +742,15 @@ export function Composer({
         }
       }
 
-      const sentDraft = draft;
+      const sentDraft = direct ? text : draft;
       // With shared-state-v2 the prompt asks the Daemon to clear the draft
       // it was sent from; other devices learn it from the Daemon's event.
-      const ridesClear = sharedSync.rideClear(session.key);
-      clearDraft(session.key);
-      setAttachments([]);
-      setReferences([]);
+      const ridesClear = !direct && sharedSync.rideClear(session.key);
+      if (!direct) {
+        clearDraft(session.key);
+        setAttachments([]);
+        setReferences([]);
+      }
 
       // Standard prompt or Steer while running: the bubble shows before the POST.
       const payload: PromptPayload = {
@@ -746,6 +789,7 @@ export function Composer({
       onSent?.();
     }
   }
+  sendDirectRef.current = send;
 
   // Returns the failure (null on success) so callers can tell a definite
   // answer from a lost one.
@@ -1242,6 +1286,26 @@ export function Composer({
                   { label: "Ultrafast (/ultrafast)", onSelect: () => void switchSpeed("ultrafast") },
                 ]}
               />
+            )}
+
+            {/* Per-session Rich UI Guide quick toggle */}
+            {!session.readOnlyReview && (
+              <button
+                type="button"
+                data-rich-ui-toggle
+                aria-pressed={effectiveRichUI}
+                onClick={toggleSessionRichUI}
+                title={effectiveRichUI ? "리치 UI(A2UI·Mermaid) 가이드 켜짐 — 클릭해 끄기" : "리치 UI(A2UI·Mermaid) 가이드 꺼짐 — 클릭해 켜기"}
+                className={cn(
+                  "inline-flex items-center gap-1 px-2 h-7 rounded-md border text-[12px] cursor-pointer transition-colors",
+                  effectiveRichUI
+                    ? "bg-accent/15 border-accent/45 text-accent font-medium"
+                    : "bg-panel2/70 border-border text-faint hover:text-text hover:bg-panel3",
+                )}
+              >
+                <LayoutGrid size={11} className="shrink-0" />
+                <span>A2UI</span>
+              </button>
             )}
 
             {dragging && (

@@ -52,6 +52,7 @@ export const useUI = create<UIState>()(
         theme: s.theme,
         reducedMotion: s.reducedMotion,
         desktopNotifications: s.desktopNotifications,
+        richUIGuide: s.richUIGuide,
         leftSidebarOpen: s.leftSidebarOpen,
         rightSidebarOpen: s.rightSidebarOpen,
         rightTab: s.rightTab,

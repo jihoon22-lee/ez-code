@@ -16,13 +16,15 @@ export type ThemeMode = "system" | "dark" | "light";
  * another's change is the merge and adoption of this shared part.
  */
 export interface SharedPreferencesSlice {
-  // Appearance, CPU rendering saver mode & browser notifications
+  // Appearance, CPU rendering saver mode, browser notifications & Rich UI guide
   theme: ThemeMode;
   reducedMotion: boolean;
   desktopNotifications: boolean;
+  richUIGuide: boolean;
   setTheme: (theme: ThemeMode) => void;
   setReducedMotion: (reduced: boolean) => void;
   setDesktopNotifications: (enabled: boolean) => void;
+  setRichUIGuide: (enabled: boolean) => void;
 
   // Sidebar pins & collapse
   collapsedProjects: Record<string, boolean>;
@@ -57,9 +59,11 @@ export const createSharedPreferencesSlice: UISlice<SharedPreferencesSlice> = (se
     theme: "system",
     reducedMotion: defaultReducedMotion(),
     desktopNotifications: false,
+    richUIGuide: true,
     setTheme: (theme) => set({ theme }),
     setReducedMotion: (reducedMotion) => set({ reducedMotion }),
     setDesktopNotifications: (desktopNotifications) => set({ desktopNotifications }),
+    setRichUIGuide: (richUIGuide) => set({ richUIGuide }),
 
     collapsedProjects: {},
     pinnedSessions: {},

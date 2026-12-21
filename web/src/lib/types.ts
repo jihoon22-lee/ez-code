@@ -385,15 +385,51 @@ export interface SurfaceTab {
   blocks: SurfaceBlock[];
 }
 
+export interface SurfacePlanStep {
+  title: string;
+  detail?: string;
+  files?: string[];
+  risk?: "low" | "medium" | "high";
+  estimate?: string;
+}
+
+export interface SurfaceDecisionOption {
+  name: string;
+  scores: number[];
+  pros?: string[];
+  cons?: string[];
+}
+
+export interface SurfaceCardAction {
+  id: string;
+  label: string;
+  mode?: "send" | "queue" | "prefill";
+  text?: string;
+  variant?: "primary" | "secondary" | "destructive";
+}
+
+export interface SurfaceFormField {
+  id: string;
+  label: string;
+  type?: string;
+  options?: string[];
+  min?: number;
+  max?: number;
+  step?: number;
+  required?: boolean;
+}
+
 export interface SurfaceDocument {
   kind: "panel" | "table" | "review" | "form";
   layout?: "row" | "column" | "grid";
   title: string;
   fallback: string;
+  state?: Record<string, unknown>;
+  actions?: SurfaceCardAction[];
   columns?: string[];
   rows?: string[][];
   sections?: { title: string; text: string }[];
-  fields?: { id: string; label: string; type?: string; options?: string[] }[];
+  fields?: SurfaceFormField[];
   blocks?: SurfaceBlock[];
 }
 
@@ -422,9 +458,29 @@ export interface SurfaceBlock {
     | "checklist"
     | "tabs"
     | "details"
-    | "grid";
+    | "grid"
+    | "slider"
+    | "choice"
+    | "toggle"
+    | "editable_table"
+    | "plan"
+    | "decision"
+    | "actions";
   label: string;
   text?: string;
+  expr?: string;
+  bind?: string;
+  min?: number;
+  max?: number;
+  step?: number;
+  options?: string[];
+  multiselect?: boolean;
+  keys?: string[];
+  criteria?: string[];
+  decisionOptions?: SurfaceDecisionOption[];
+  planSteps?: SurfacePlanStep[];
+  actions?: SurfaceCardAction[];
+  submitLabel?: string;
   path?: string;
   line?: number;
   code?: string;

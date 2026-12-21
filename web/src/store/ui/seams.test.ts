@@ -55,6 +55,7 @@ const CASES: Record<ActionName, { args: unknown[]; changes: string[]; updates: n
   setTheme: { args: ["dark"], changes: ["theme"], updates: 1, stores: true },
   setReducedMotion: { args: [true], changes: ["reducedMotion"], updates: 1, stores: true },
   setDesktopNotifications: { args: [true], changes: ["desktopNotifications"], updates: 1, stores: true },
+  setRichUIGuide: { args: [false], changes: ["richUIGuide"], updates: 1, stores: true },
   setRunningSendMode: { args: ["steer"], changes: ["runningSendMode"], updates: 1, stores: true },
   setProjectsCollapsed: { args: [["p2"], true], changes: ["collapsedProjects"], updates: 1, stores: true },
   toggleProjectCollapsed: { args: ["p1"], changes: ["collapsedProjects"], updates: 1, stores: true },
@@ -113,6 +114,9 @@ const CASES: Record<ActionName, { args: unknown[]; changes: string[]; updates: n
   clearFileTarget: { args: [], changes: ["fileTarget"], updates: 1, stores: false },
   insertQuote: { args: ["a~1", "@a.go"], changes: ["pendingQuote"], updates: 1, stores: false },
   clearQuote: { args: [], changes: ["pendingQuote"], updates: 1, stores: false },
+  triggerInlineAction: { args: ["a~1", "send", "hello"], changes: ["pendingInlineAction"], updates: 1, stores: false },
+  clearInlineAction: { args: [], changes: ["pendingInlineAction"], updates: 1, stores: false },
+  setSessionRichUIGuide: { args: ["a~1", false], changes: ["richUIGuideBySession"], updates: 1, stores: false },
   runInTerminal: { args: ["w2", "ls"], changes: ["rightSidebarOpen", "rightTab", "toolsScope", "pendingTerminalCommand"], updates: 1, stores: true },
   clearTerminalCommand: { args: [], changes: ["pendingTerminalCommand"], updates: 1, stores: false },
   openTerminalIn: { args: ["w2", "src"], changes: ["rightSidebarOpen", "rightTab", "toolsScope", "pendingTerminalOpen"], updates: 1, stores: true },
@@ -158,6 +162,7 @@ beforeEach(() => {
     renamingKey: "a~1",
     fileTarget: { workspaceId: "w1", path: "b.go", seq: 1 },
     pendingQuote: { sessionKey: "a~1", text: "@b.go", seq: 2 },
+    pendingInlineAction: { sessionKey: "a~1", mode: "prefill", text: "draft", seq: 5 },
     pendingTerminalCommand: { workspaceId: "w1", command: "pwd", seq: 3, at: 1 },
     pendingTerminalOpen: { workspaceId: "w1", cwd: "", seq: 4, at: 1 },
     collapsedProjects: { p1: true },
@@ -198,7 +203,7 @@ describe("every action of the UI store", () => {
 describe("the shared preferences", () => {
   // Only these actions are meant to reach the state every browser tab shares.
   const REACHES_SHARED = new Set<ActionName>([
-    "setTheme", "setReducedMotion", "setDesktopNotifications", "setRunningSendMode",
+    "setTheme", "setReducedMotion", "setDesktopNotifications", "setRichUIGuide", "setRunningSendMode",
     "setProjectsCollapsed", "toggleProjectCollapsed", "togglePinSession", "toggleSessionExpanded",
     // Crossings: a pick of the tools' worktree is remembered for the Project,
     // pruning drops pins and unfolded rows of gone sessions, and revealing a

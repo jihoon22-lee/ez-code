@@ -21,9 +21,11 @@ import {
   Square,
   Table2,
   Wrench,
+  X,
   XCircle,
 } from "lucide-react";
 import { ApiError } from "../lib/api";
+import { evaluateA2UIExpr, formatA2UIValue, interpolateA2UIText, type A2UIState } from "../lib/a2ui-expr";
 import { writeClipboard } from "../lib/conversation-actions";
 import { extractFencedLangs, renderMarkdownHtml, subscribeShikiReady } from "../lib/markdown";
 import { scopeLabel } from "../lib/scoped-surfaces";
@@ -35,6 +37,16 @@ import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
 import { Badge, Button, Input, Select } from "../ui/primitives";
 import { BarChartBlock, ComparisonBlock, LineChartBlock, PieChartBlock, SeriesChartBlock } from "./A2UICharts";
+import {
+  ActionBarView,
+  ChoiceBlockView,
+  DecisionBlockView,
+  EditableTableBlockView,
+  PlanBlockView,
+  SliderBlockView,
+  ToggleBlockView,
+  type InlineCardActionEvent,
+} from "./A2UIInteractiveBlocks";
 
 const LazyMermaidDiagram = lazy(() => import("./MermaidDiagram"));
 
@@ -77,12 +89,15 @@ export function RichCard({
   entry,
   workspaceId,
   onSubmitted,
+  onInlineAction,
   answerRoute = "session",
   inline = false,
 }: {
   entry: GeneratedSurfaceEntry;
   workspaceId: string;
   onSubmitted?: () => void;
+  /** Dispatches interactive actions from inline cards (Plan/Decision/Action buttons/inline forms). */
+  onInlineAction?: (event: InlineCardActionEvent) => void;
   /** "panel": a form shown in the tools tab answers through the surface's own route. */
   answerRoute?: "session" | "panel";
   /** True when rendered directly from an inline ```a2ui markdown fence in a chat reply. */
@@ -92,6 +107,42 @@ export function RichCard({
   const [busy, setBusy] = useState(false);
 
   const doc = entry.document;
+
+  // Client-side reactive local state for Tier B panels (e.g. sliders, choices, editable tables).
+  const initialState = useMemo<A2UIState>(() => (doc?.state ? { ...doc.state } : {}), [doc?.state]);
+  const [reactiveState, setReactiveState] = useState<{ key: string; values: A2UIState }>(() => ({
+    key: entry.id,
+    values: initialState,
+  }));
+  const cardState = reactiveState.key === entry.id ? reactiveState.values : initialState;
+  const setStateKey = useCallback(
+    (k: string, v: unknown) => {
+      setReactiveState((prev) => ({
+        key: entry.id,
+        values: { ...(prev.key === entry.id ? prev.values : initialState), [k]: v },
+      }));
+    },
+    [entry.id, initialState],
+  );
+
+  // Queued reply choices inside this card (combined when user clicks a send button).
+  const [queuedItems, setQueuedItems] = useState<string[]>([]);
+  const toggleQueued = useCallback((text: string) => {
+    setQueuedItems((prev) => (prev.includes(text) ? prev.filter((item) => item !== text) : [...prev, text]));
+  }, []);
+  const dispatchAction = useCallback(
+    (event: InlineCardActionEvent) => {
+      if (!onInlineAction) return;
+      if (event.mode === "send" && queuedItems.length > 0) {
+        const combined = [...queuedItems, event.text].join("\n");
+        setQueuedItems([]);
+        onInlineAction({ mode: "send", text: combined });
+        return;
+      }
+      onInlineAction(event);
+    },
+    [onInlineAction, queuedItems],
+  );
 
   // What the user entered, per surface version. The values shown are derived
   // from it, so a refetch (a new `doc` object) never resets the form.
@@ -108,6 +159,16 @@ export function RichCard({
 
   async function submitForm(e: React.FormEvent) {
     e.preventDefault();
+    if (inline) {
+      if (!onInlineAction || !fields) return;
+      const lines = [`[${entry.title}]`];
+      for (const field of fields) {
+        lines.push(`- ${field.label}: ${formValues[field.id] ?? ""}`);
+      }
+      formDrafts.delete(draftKey);
+      onInlineAction({ mode: "send", text: lines.join("\n") });
+      return;
+    }
     if (busy || !entry.version) return;
     setBusy(true);
     try {
@@ -181,9 +242,10 @@ export function RichCard({
               </div>
             ))}
           </div>
-        ) : doc.kind === "form" && doc.fields && entry.state === "pending" && !inline ? (
-          <form onSubmit={submitForm} data-answer-route={answerRoute} className="space-y-3">
+        ) : doc.kind === "form" && doc.fields && (entry.state === "pending" || (inline && Boolean(onInlineAction))) ? (
+          <form onSubmit={submitForm} data-answer-route={inline ? "inline" : answerRoute} className="space-y-3">
             {doc.fields.map((field) => {
+              const isRequired = field.required !== false;
               if (field.type === "checkbox") {
                 return (
                   <label key={field.id} className="flex items-center gap-2 text-[12px] text-text cursor-pointer">
@@ -195,6 +257,70 @@ export function RichCard({
                     />
                     <span>{field.label}</span>
                   </label>
+                );
+              }
+              if (field.type === "slider" && field.min !== undefined && field.max !== undefined) {
+                const numVal = Number(formValues[field.id] || field.min);
+                return (
+                  <div key={field.id} className="space-y-1">
+                    <div className="flex items-center justify-between text-[12px]">
+                      <label className="font-medium text-text">{field.label}</label>
+                      <span className="font-mono text-accent tabular-nums">{Number.isFinite(numVal) ? numVal : field.min}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={field.min}
+                      max={field.max}
+                      step={field.step ?? 1}
+                      value={Number.isFinite(numVal) ? numVal : field.min}
+                      onChange={(e) => setField(field.id, e.target.value)}
+                      className="w-full accent-accent cursor-pointer"
+                    />
+                  </div>
+                );
+              }
+              if (field.type === "textarea") {
+                return (
+                  <div key={field.id} className="space-y-1">
+                    <label className="text-[12px] font-medium text-text">{field.label}</label>
+                    <textarea
+                      rows={3}
+                      value={formValues[field.id] ?? ""}
+                      onChange={(e) => setField(field.id, e.target.value)}
+                      placeholder={`${field.label} 입력`}
+                      required={isRequired}
+                      className="w-full rounded-md border border-border bg-panel2/60 px-2.5 py-1.5 text-[12px] text-text placeholder:text-faint outline-none focus:border-accent"
+                    />
+                  </div>
+                );
+              }
+              if (field.type === "multiselect" && field.options && field.options.length > 0) {
+                const chosen = (formValues[field.id] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+                return (
+                  <div key={field.id} className="space-y-1">
+                    <div className="text-[12px] font-medium text-text">{field.label}</div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {field.options.map((opt) => {
+                        const active = chosen.includes(opt);
+                        return (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() => {
+                              const next = active ? chosen.filter((v) => v !== opt) : [...chosen, opt];
+                              setField(field.id, next.join(", "));
+                            }}
+                            className={cn(
+                              "px-2.5 py-1 rounded-md border text-[12px] cursor-pointer",
+                              active ? "bg-accent/15 border-accent text-text" : "bg-panel2 border-border text-dim hover:text-text",
+                            )}
+                          >
+                            {opt}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 );
               }
               if (field.type === "select" && field.options && field.options.length > 0) {
@@ -245,7 +371,7 @@ export function RichCard({
                     value={formValues[field.id] ?? ""}
                     onChange={(e) => setField(field.id, e.target.value)}
                     placeholder={`${field.label} 입력`}
-                    required
+                    required={isRequired}
                   />
                 </div>
               );
@@ -259,11 +385,63 @@ export function RichCard({
         ) : doc.kind === "panel" && doc.blocks ? (
           <div className={panelGridClass}>
             {doc.blocks.map((block, i) => (
-              <BlockView key={`${block.kind}:${block.label}:${i}`} block={block} workspaceId={workspaceId} onJump={jumpToFile} />
+              <BlockView
+                key={`${block.kind}:${block.label}:${i}`}
+                block={block}
+                workspaceId={workspaceId}
+                onJump={jumpToFile}
+                state={cardState}
+                setStateKey={setStateKey}
+                queued={queuedItems}
+                onQueue={toggleQueued}
+                onAction={onInlineAction ? dispatchAction : undefined}
+              />
             ))}
           </div>
         ) : (
           <p className="text-dim whitespace-pre-wrap">{entry.fallback}</p>
+        )}
+
+        {queuedItems.length > 0 && onInlineAction && (
+          <div data-a2ui-queued className="rounded-md border border-accent/35 bg-accent/8 p-2 space-y-1.5 text-[12px]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium text-accent">선택 누적 ({queuedItems.length})</span>
+              <Button
+                type="button"
+                size="xs"
+                variant="primary"
+                onClick={() => {
+                  const text = queuedItems.join("\n");
+                  setQueuedItems([]);
+                  onInlineAction({ mode: "send", text });
+                }}
+              >
+                <Send size={12} /> 선택 내용 보내기
+              </Button>
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {queuedItems.map((item) => (
+                <span key={item} className="inline-flex items-center gap-1 rounded bg-panel border border-border px-2 py-0.5 text-text">
+                  <span className="truncate max-w-[200px]">{item}</span>
+                  <button type="button" aria-label="선택 제거" onClick={() => toggleQueued(item)} className="text-faint hover:text-danger cursor-pointer">
+                    <X size={11} />
+                  </button>
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {doc?.actions && doc.actions.length > 0 && onInlineAction && (
+          <div className="pt-2 border-t border-border/60">
+            <ActionBarView
+              actions={doc.actions}
+              state={cardState}
+              queued={queuedItems}
+              onQueue={toggleQueued}
+              onDispatch={dispatchAction}
+            />
+          </div>
         )}
       </div>
     </div>
@@ -520,10 +698,20 @@ function TabsBlockView({
   block,
   workspaceId,
   onJump,
+  state,
+  setStateKey,
+  queued,
+  onQueue,
+  onAction,
 }: {
   block: SurfaceBlock;
   workspaceId: string;
   onJump: (wsId: string, path: string, opts?: { line?: number; diff?: boolean }) => void;
+  state: A2UIState;
+  setStateKey: (k: string, v: unknown) => void;
+  queued: string[];
+  onQueue: (text: string) => void;
+  onAction?: (event: InlineCardActionEvent) => void;
 }) {
   const tabs = block.tabs ?? [];
   const [active, setActive] = useState(0);
@@ -552,7 +740,17 @@ function TabsBlockView({
       </div>
       <div className="p-2.5 space-y-2.5">
         {current.blocks.map((child, ci) => (
-          <BlockView key={`${child.kind}:${child.label}:${ci}`} block={child} workspaceId={workspaceId} onJump={onJump} />
+          <BlockView
+            key={`${child.kind}:${child.label}:${ci}`}
+            block={child}
+            workspaceId={workspaceId}
+            onJump={onJump}
+            state={state}
+            setStateKey={setStateKey}
+            queued={queued}
+            onQueue={onQueue}
+            onAction={onAction}
+          />
         ))}
       </div>
     </div>
@@ -563,10 +761,20 @@ function DetailsBlockView({
   block,
   workspaceId,
   onJump,
+  state,
+  setStateKey,
+  queued,
+  onQueue,
+  onAction,
 }: {
   block: SurfaceBlock;
   workspaceId: string;
   onJump: (wsId: string, path: string, opts?: { line?: number; diff?: boolean }) => void;
+  state: A2UIState;
+  setStateKey: (k: string, v: unknown) => void;
+  queued: string[];
+  onQueue: (text: string) => void;
+  onAction?: (event: InlineCardActionEvent) => void;
 }) {
   const [open, setOpen] = useState(Boolean(block.open));
   return (
@@ -583,7 +791,17 @@ function DetailsBlockView({
       {open && (
         <div className="px-2.5 pb-2.5 pt-1.5 border-t border-border/60 space-y-2">
           {(block.blocks ?? []).map((child, ci) => (
-            <BlockView key={`${child.kind}:${child.label}:${ci}`} block={child} workspaceId={workspaceId} onJump={onJump} />
+            <BlockView
+              key={`${child.kind}:${child.label}:${ci}`}
+              block={child}
+              workspaceId={workspaceId}
+              onJump={onJump}
+              state={state}
+              setStateKey={setStateKey}
+              queued={queued}
+              onQueue={onQueue}
+              onAction={onAction}
+            />
           ))}
         </div>
       )}
@@ -591,22 +809,41 @@ function DetailsBlockView({
   );
 }
 
+function resolveBlockText(block: SurfaceBlock, state: A2UIState): string {
+  if (block.expr) {
+    const val = evaluateA2UIExpr(block.expr, state);
+    if (val !== undefined) return formatA2UIValue(val);
+  }
+  return block.text ? interpolateA2UIText(block.text, state) : "";
+}
+
 function BlockView({
   block,
   workspaceId,
   onJump,
+  state,
+  setStateKey,
+  queued,
+  onQueue,
+  onAction,
 }: {
   block: SurfaceBlock;
   workspaceId: string;
   onJump: (wsId: string, path: string, opts?: { line?: number; diff?: boolean }) => void;
+  state: A2UIState;
+  setStateKey: (k: string, v: unknown) => void;
+  queued: string[];
+  onQueue: (text: string) => void;
+  onAction?: (event: InlineCardActionEvent) => void;
 }) {
   const tone = toneStyles(block.tone);
+  const resolvedText = resolveBlockText(block, state);
 
   if (block.kind === "heading") {
     return (
       <div data-a2ui-block="heading" className="pt-1">
         <div className="text-[13px] font-semibold text-text">{block.label}</div>
-        {block.text && <div className="text-[12px] text-dim mt-0.5">{block.text}</div>}
+        {resolvedText && <div className="text-[12px] text-dim mt-0.5">{resolvedText}</div>}
       </div>
     );
   }
@@ -614,7 +851,7 @@ function BlockView({
     return (
       <div data-a2ui-block="markdown" className="rounded-md bg-panel2/35 border border-border p-2.5 space-y-1">
         {block.label && <div className="text-[12px] font-semibold text-text">{block.label}</div>}
-        {block.text && <SurfaceMarkdown text={block.text} workspaceId={workspaceId} />}
+        {resolvedText && <SurfaceMarkdown text={resolvedText} workspaceId={workspaceId} />}
       </div>
     );
   }
@@ -627,7 +864,7 @@ function BlockView({
           <ToneIcon size={13} className="shrink-0" />
           <span>{block.label}</span>
         </div>
-        {block.text && <SurfaceMarkdown text={block.text} workspaceId={workspaceId} />}
+        {resolvedText && <SurfaceMarkdown text={resolvedText} workspaceId={workspaceId} />}
       </div>
     );
   }
@@ -635,7 +872,7 @@ function BlockView({
     return (
       <div data-a2ui-block="metric" className={cn("rounded-md border p-2.5", tone.bg, tone.border)}>
         <div className="text-[12px] text-dim">{block.label}</div>
-        <div className={cn("text-[18px] font-bold font-mono mt-0.5 tabular-nums", tone.text)}>{block.text}</div>
+        <div className={cn("text-[18px] font-bold font-mono mt-0.5 tabular-nums", tone.text)}>{resolvedText}</div>
       </div>
     );
   }
@@ -643,7 +880,7 @@ function BlockView({
     return (
       <div data-a2ui-block={block.kind} className={cn("inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5", tone.bg, tone.border)}>
         <span className="text-[12px] text-dim">{block.label}</span>
-        <Badge className={cn("text-[12px]", tone.text)}>{block.text}</Badge>
+        <Badge className={cn("text-[12px]", tone.text)}>{resolvedText}</Badge>
       </div>
     );
   }
@@ -730,8 +967,9 @@ function BlockView({
       </Suspense>
     );
   }
-  if (block.kind === "progress" && block.value !== undefined) {
-    const pct = Math.min(100, Math.max(0, block.value));
+  if (block.kind === "progress" && (block.value !== undefined || block.expr)) {
+    const computed = block.expr ? Number(evaluateA2UIExpr(block.expr, state)) : block.value ?? 0;
+    const pct = Math.min(100, Math.max(0, Number.isFinite(computed) ? computed : 0));
     return (
       <div data-a2ui-block="progress" className="rounded-md bg-panel2/50 border border-border p-2.5 space-y-1.5">
         <div className="flex items-center justify-between text-[12px]">
@@ -785,11 +1023,63 @@ function BlockView({
   if (block.kind === "series" && block.labels && block.series && block.series.length > 0) {
     return <SeriesChartBlock label={block.label} labels={block.labels} series={block.series} unit={block.unit} />;
   }
+  if (block.kind === "slider" && block.bind) {
+    return <SliderBlockView block={block} state={state} setStateKey={setStateKey} />;
+  }
+  if (block.kind === "choice" && block.bind && block.options) {
+    return <ChoiceBlockView block={block} state={state} setStateKey={setStateKey} />;
+  }
+  if (block.kind === "toggle" && block.bind) {
+    return <ToggleBlockView block={block} state={state} setStateKey={setStateKey} />;
+  }
+  if (block.kind === "editable_table" && block.bind && block.keys) {
+    return <EditableTableBlockView block={block} state={state} setStateKey={setStateKey} />;
+  }
+  if (block.kind === "plan" && block.planSteps) {
+    return <PlanBlockView block={block} workspaceId={workspaceId} onJump={onJump} onAction={onAction} />;
+  }
+  if (block.kind === "decision" && block.criteria && block.decisionOptions) {
+    return <DecisionBlockView block={block} onAction={onAction} />;
+  }
+  if (block.kind === "actions" && block.actions && onAction) {
+    return (
+      <ActionBarView
+        label={block.label}
+        actions={block.actions}
+        state={state}
+        queued={queued}
+        onQueue={onQueue}
+        onDispatch={onAction}
+      />
+    );
+  }
   if (block.kind === "tabs" && block.tabs && block.tabs.length > 0) {
-    return <TabsBlockView block={block} workspaceId={workspaceId} onJump={onJump} />;
+    return (
+      <TabsBlockView
+        block={block}
+        workspaceId={workspaceId}
+        onJump={onJump}
+        state={state}
+        setStateKey={setStateKey}
+        queued={queued}
+        onQueue={onQueue}
+        onAction={onAction}
+      />
+    );
   }
   if (block.kind === "details" && block.blocks && block.blocks.length > 0) {
-    return <DetailsBlockView block={block} workspaceId={workspaceId} onJump={onJump} />;
+    return (
+      <DetailsBlockView
+        block={block}
+        workspaceId={workspaceId}
+        onJump={onJump}
+        state={state}
+        setStateKey={setStateKey}
+        queued={queued}
+        onQueue={onQueue}
+        onAction={onAction}
+      />
+    );
   }
   if (block.kind === "grid" && block.blocks && block.blocks.length > 0) {
     const cols =
@@ -805,7 +1095,17 @@ function BlockView({
         {block.label && <div className="text-[12px] font-semibold text-text">{block.label}</div>}
         <div className={cn("grid gap-2.5", cols)}>
           {block.blocks.map((child, ci) => (
-            <BlockView key={`${child.kind}:${child.label}:${ci}`} block={child} workspaceId={workspaceId} onJump={onJump} />
+            <BlockView
+              key={`${child.kind}:${child.label}:${ci}`}
+              block={child}
+              workspaceId={workspaceId}
+              onJump={onJump}
+              state={state}
+              setStateKey={setStateKey}
+              queued={queued}
+              onQueue={onQueue}
+              onAction={onAction}
+            />
           ))}
         </div>
       </div>
@@ -814,7 +1114,7 @@ function BlockView({
   return (
     <div className="rounded-md bg-panel2/35 border border-border p-2.5 text-[12.5px] text-dim whitespace-pre-wrap">
       {block.label && <div className="font-semibold text-text mb-0.5">{block.label}</div>}
-      {block.text}
+      {resolvedText}
     </div>
   );
 }

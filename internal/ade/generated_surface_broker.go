@@ -89,11 +89,13 @@ type surfaceBroker struct {
 	// socketTag names the tool socket folders of this instance root
 	// (surface_sockets.go); "" in tests that start no Daemon.
 	socketTag string
+	// guide holds the runtime Rich UI Guide preference (global + per-session).
+	guide *uiGuideStore
 }
 
 func newSurfaceBroker(state *State) *surfaceBroker {
 	return &surfaceBroker{state: state, pending: map[string]*pendingSurface{}, native: make(chan struct{}, 24),
-		writes: map[string]*messageWrites{}}
+		writes: map[string]*messageWrites{}, guide: newUIGuideStore()}
 }
 
 func (b *surfaceBroker) startNative(ctx context.Context, p *Provider) (string, string, error) {

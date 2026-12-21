@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bell, ChevronRight, Cpu, Keyboard, Laptop, LogOut, Monitor, Moon, Server, Sun, Trash2 } from "lucide-react";
+import { Bell, ChevronRight, Cpu, Keyboard, Laptop, LayoutGrid, LogOut, Monitor, Moon, Server, Sun, Trash2 } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import { cn } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
@@ -28,7 +28,17 @@ export function SettingsModal() {
   const setReducedMotion = useUI((s) => s.setReducedMotion);
   const desktopNotifications = useUI((s) => s.desktopNotifications);
   const setDesktopNotifications = useUI((s) => s.setDesktopNotifications);
+  const richUIGuide = useUI((s) => s.richUIGuide);
+  const setRichUIGuide = useUI((s) => s.setRichUIGuide);
+  const features = useAppStore((s) => s.features);
   const openProviders = useUI((s) => s.openProviders);
+
+  function toggleRichUIGuide(next: boolean) {
+    setRichUIGuide(next);
+    if (features.includes("a2ui-rich-v2")) {
+      void api("/api/ui-guide", { method: "PUT", body: { enabled: next } }).catch(() => undefined);
+    }
+  }
 
   async function toggleNotifications(next: boolean) {
     if (!next) {
@@ -159,6 +169,17 @@ export function SettingsModal() {
             label="CPU 절약 모드 (애니메이션·블러·그림자 끄기)"
             description="GPU가 없는 사내 PC나 원격 환경에서 CSS 애니메이션, 전환 효과, 블러, 그림자, 터미널 커서 깜빡임과 스트리밍 중 실시간 문법 강조를 꺼서 CPU 부하를 줄입니다."
           />
+          <div className="pt-2 border-t border-border/70">
+            <div className="flex items-center gap-1.5 text-[12px] font-semibold text-dim mb-2">
+              <LayoutGrid size={13} /> 리치 UI 가이드 (A2UI · Mermaid)
+            </div>
+            <Switch
+              checked={richUIGuide}
+              onChange={toggleRichUIGuide}
+              label="채팅 응답에 A2UI 카드·차트·다이어그램 가이드 기본 사용"
+              description="OpenCode·Pi·OMP가 표·비교·계획·리뷰·차트를 리치 UI로 그리도록 안내합니다. 각 세션 입력창의 A2UI 버튼에서 개별적으로 켜고 끌 수 있습니다."
+            />
+          </div>
           <div className="pt-2 border-t border-border/70">
             <div className="flex items-center gap-1.5 text-[12px] font-semibold text-dim mb-2">
               <Bell size={13} /> 데스크톱 알림

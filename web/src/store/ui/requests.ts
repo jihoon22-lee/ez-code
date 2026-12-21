@@ -39,6 +39,15 @@ export interface RequestsSlice {
   insertQuote: (sessionKey: string, text: string) => void;
   clearQuote: () => void;
 
+  // Inline A2UI card action dispatch (send immediately / prefill Composer)
+  pendingInlineAction: { sessionKey: string; mode: "send" | "prefill"; text: string; seq: number } | null;
+  triggerInlineAction: (sessionKey: string, mode: "send" | "prefill", text: string) => void;
+  clearInlineAction: () => void;
+
+  // Per-session Rich UI Guide overrides (undefined inherits global richUIGuide)
+  richUIGuideBySession: Record<string, boolean>;
+  setSessionRichUIGuide: (sessionKey: string, enabled: boolean | null) => void;
+
   // Run shell snippet from Markdown code block directly in workspace terminal
   pendingTerminalCommand: { workspaceId: string; command: string; seq: number; at: number } | null;
   /** Refuses (with a toast) a command that has control or bidi characters. */
@@ -82,6 +91,20 @@ export const createRequestsSlice: UISlice<RequestsSlice> = (set) => ({
   insertQuote: (sessionKey, text) =>
     set({ pendingQuote: { sessionKey, text, seq: ++jumpSeq } }),
   clearQuote: () => set({ pendingQuote: null }),
+
+  pendingInlineAction: null,
+  triggerInlineAction: (sessionKey, mode, text) =>
+    set({ pendingInlineAction: { sessionKey, mode, text, seq: ++jumpSeq } }),
+  clearInlineAction: () => set({ pendingInlineAction: null }),
+
+  richUIGuideBySession: {},
+  setSessionRichUIGuide: (sessionKey, enabled) =>
+    set((s) => {
+      const next = { ...s.richUIGuideBySession };
+      if (enabled === null) delete next[sessionKey];
+      else next[sessionKey] = enabled;
+      return { richUIGuideBySession: next };
+    }),
 
   pendingTerminalCommand: null,
   runInTerminal: (workspaceId, rawCommand) => {

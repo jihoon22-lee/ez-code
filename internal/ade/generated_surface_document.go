@@ -32,22 +32,28 @@ type surfaceSection struct {
 }
 
 type surfaceField struct {
-	ID      string   `json:"id"`
-	Label   string   `json:"label"`
-	Type    string   `json:"type,omitempty"`
-	Options []string `json:"options,omitempty"`
+	ID       string   `json:"id"`
+	Label    string   `json:"label"`
+	Type     string   `json:"type,omitempty"`
+	Options  []string `json:"options,omitempty"`
+	Min      *float64 `json:"min,omitempty"`
+	Max      *float64 `json:"max,omitempty"`
+	Step     *float64 `json:"step,omitempty"`
+	Required *bool    `json:"required,omitempty"`
 }
 
 type surfaceDocument struct {
-	Kind     string           `json:"kind"`
-	Layout   string           `json:"layout,omitempty"`
-	Blocks   []surfaceBlock   `json:"blocks,omitempty"`
-	Title    string           `json:"title"`
-	Columns  []string         `json:"columns,omitempty"`
-	Rows     [][]string       `json:"rows,omitempty"`
-	Sections []surfaceSection `json:"sections,omitempty"`
-	Fields   []surfaceField   `json:"fields,omitempty"`
-	Fallback string           `json:"fallback"`
+	Kind     string              `json:"kind"`
+	Layout   string              `json:"layout,omitempty"`
+	Blocks   []surfaceBlock      `json:"blocks,omitempty"`
+	State    map[string]any      `json:"state,omitempty"`
+	Actions  []surfaceCardAction `json:"actions,omitempty"`
+	Title    string              `json:"title"`
+	Columns  []string            `json:"columns,omitempty"`
+	Rows     [][]string          `json:"rows,omitempty"`
+	Sections []surfaceSection    `json:"sections,omitempty"`
+	Fields   []surfaceField      `json:"fields,omitempty"`
+	Fallback string              `json:"fallback"`
 }
 
 // nativeSurfaceRequest is what the tool sends for one ez_surface call. Scope,
@@ -103,12 +109,26 @@ func (doc surfaceDocument) validHeader() bool {
 }
 
 func (doc surfaceDocument) valid() bool {
-	if !doc.validHeader() || (doc.Kind != "panel" && (doc.Layout != "" || doc.Blocks != nil)) {
+	if !doc.validHeader() || (doc.Kind != "panel" && (doc.Layout != "" || doc.Blocks != nil || doc.State != nil)) {
 		return false
+	}
+	if len(doc.Actions) > 8 {
+		return false
+	}
+	actionIDs := map[string]bool{}
+	for _, a := range doc.Actions {
+		if !validCardAction(a) || actionIDs[a.ID] {
+			return false
+		}
+		actionIDs[a.ID] = true
 	}
 	switch doc.Kind {
 	case "panel":
-		return doc.Columns == nil && doc.Rows == nil && doc.Sections == nil && doc.Fields == nil && (doc.Layout == "" || doc.Layout == "row" || doc.Layout == "column" || doc.Layout == "grid") && len(doc.Blocks) > 0 && len(doc.Blocks) <= 24 && !slices.ContainsFunc(doc.Blocks, func(block surfaceBlock) bool { return !block.valid() })
+		return doc.Columns == nil && doc.Rows == nil && doc.Sections == nil && doc.Fields == nil &&
+			(doc.Layout == "" || doc.Layout == "row" || doc.Layout == "column" || doc.Layout == "grid") &&
+			validSurfaceState(doc.State) &&
+			len(doc.Blocks) > 0 && len(doc.Blocks) <= 24 &&
+			!slices.ContainsFunc(doc.Blocks, func(block surfaceBlock) bool { return !block.valid() })
 	case "table":
 		if len(doc.Columns) == 0 || len(doc.Columns) > 12 || len(doc.Rows) == 0 || len(doc.Rows) > 80 || doc.Sections != nil || doc.Fields != nil {
 			return false
