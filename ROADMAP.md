@@ -29,8 +29,8 @@
 
 ### Phase 2 · A2UI 20종 블록 완성 및 인라인 `a2ui`·`mermaid` 렌더링
 
-- 백엔드 A2UI 스키마([internal/ade/surface_blocks.go](internal/ade/surface_blocks.go), [internal/ade/generated_surface_document.go](internal/ade/generated_surface_document.go))에 `tone`, `severity`, `line`, `fix`, 인라인 `code`/`language`, 구조화 `workflow.steps`, `mermaid`, 중첩 깊이 2 제한의 `tabs`·`details`·`grid` 블록과 `panel.layout: "grid"`를 하위 호환 방식으로 확장했다.
-- [web/src/components/RichCard.tsx](web/src/components/RichCard.tsx)와 [web/src/components/A2UICharts.tsx](web/src/components/A2UICharts.tsx)에서 기존 미구현 블록(`markdown`, `card`, `finding`, `workflow`, `tool`, 인라인 `code`/`diff` 미리보기, 로컬 SVG `bar`/`line`/`pie`/`series`/`comparison` 차트)과 정렬·필터 가능 테이블, `tabs`·`details`·`grid` 레이아웃을 모두 구현해 세션 카드와 `SurfacesPanel`에 공용 적용했다.
-- [web/src/lib/inline-ui.ts](web/src/lib/inline-ui.ts)와 지연 로딩 [web/src/components/MermaidDiagram.tsx](web/src/components/MermaidDiagram.tsx)를 `MessageTurn.tsx`에 연결해 일반 채팅 응답의 ```` ```a2ui ````·```` ```mermaid ```` 펜스를 안전하게 인라인 렌더링하고, 스트리밍 중 미완성 블록은 스켈레톤, 구문 오류는 원본 보기 폴백으로 처리한다. 일반 텍스트에는 빠른 경로를 유지해 초기 번들·스크립트 비용을 늘리지 않는다.
+- 백엔드 A2UI 스키마(`internal/ade/surface_blocks.go`, `internal/ade/generated_surface_document.go`)에 `tone`, `severity`, `line`, `fix`, 인라인 `code`/`language`, 구조화 `workflow.steps`, `mermaid`, 중첩 깊이 2 제한의 `tabs`·`details`·`grid` 블록과 `panel.layout: "grid"`를 하위 호환 방식으로 확장했다.
+- `web/src/components/RichCard.tsx`와 `web/src/components/A2UICharts.tsx`에서 기존 미구현 블록(`markdown`, `card`, `finding`, `workflow`, `tool`, 인라인 `code`/`diff` 미리보기, 로컬 SVG `bar`/`line`/`pie`/`series`/`comparison` 차트)과 정렬·필터 가능 테이블, `tabs`·`details`·`grid` 레이아웃을 모두 구현해 세션 카드와 `SurfacesPanel`에 공용 적용했다.
+- `web/src/lib/inline-ui.ts`와 지연 로딩 `web/src/components/MermaidDiagram.tsx`를 `MessageTurn.tsx`에 연결해 일반 채팅 응답의 ```` ```a2ui ````·```` ```mermaid ```` 펜스를 안전하게 인라인 렌더링하고, 스트리밍 중 미완성 블록은 스켈레톤, 구문 오류는 원본 보기 폴백으로 처리한다. 일반 텍스트에는 빠른 경로를 유지해 초기 번들·스크립트 비용을 늘리지 않는다.
 - Go `surface_blocks_test.go` 포함 race·lockcheck 검사, 웹 ESLint(`--max-warnings 0`)·TypeScript·Vite 빌드, 단위 테스트 151개 파일 1,569건(Istanbul 실행문 64.27%, 분기 57.16%), `pnpm -C web audit --prod --audit-level high`(취약점 0건), `stream-render.pw.ts`(2.28ms/event), Chromium 1440×900·390×844 시각 검증(Mermaid·Finding·SVG 차트·Tabs·가로 넘침 0px)을 통과했다.
 - **한계** 인라인 카드의 클라이언트 리액티브 상태(`$state`)와 액션 버튼 전송, 3개 Provider 스키마·리치 UI 가이드 토글은 Phase 3에서 추가한다.
