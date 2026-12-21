@@ -1,5 +1,5 @@
 import { pendingOffersResend, pendingStatusLabel, type PendingState } from "../lib/pending-status";
-import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { createContext, lazy, memo, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   AlertTriangle,
   Brain,
@@ -45,6 +45,7 @@ import {
   type ClusterSummary,
   type StepItem,
 } from "../lib/tool-grouping";
+import { hasInlineUIFences, splitInlineUISegments } from "../lib/inline-ui";
 import { extractFencedLangs, renderMarkdownHtml, subscribeShikiReady } from "../lib/markdown";
 import { formatDurationShort, formatLatencyMs, formatTokPerSec, type LiveStreamTiming, type TurnPerformance } from "../lib/performance";
 import type { GroupedTurn } from "../lib/turn-grouping";
@@ -60,6 +61,8 @@ import { AttentionCard } from "./AttentionCard";
 import { RichCard } from "./RichCard";
 import { SurfaceChip } from "./SurfaceChip";
 import { BackgroundButton, ShellOutput, type ShellBackground } from "./ShellToolLive";
+
+const LazyMermaidDiagram = lazy(() => import("./MermaidDiagram"));
 
 function toRelativePath(rawPath: string | undefined, workspaceDir?: string): string {
   if (!rawPath) return "";
@@ -164,6 +167,43 @@ const MarkdownChunk = memo(function MarkdownChunk({
   );
 });
 
+function InlineA2UIFallback({ raw, error, incomplete }: { raw: string; error?: string; incomplete?: boolean }) {
+  const [showRaw, setShowRaw] = useState(false);
+  if (incomplete) {
+    return (
+      <div
+        data-inline-a2ui="loading"
+        className="my-2 rounded-lg border border-border bg-panel2/40 px-3 py-2.5 text-[12px] text-dim flex items-center gap-2"
+      >
+        <Layers size={13} className="text-accent animate-pulse shrink-0" />
+        <span>A2UI 카드 구성 중…</span>
+      </div>
+    );
+  }
+  return (
+    <div data-inline-a2ui="error" className="my-2 rounded-lg border border-warning/40 bg-warning/8 p-2.5 space-y-1.5 text-[12px]">
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 text-warning font-medium">
+          <AlertTriangle size={13} className="shrink-0" />
+          <span>{error || "A2UI 카드를 표시하지 못했습니다."}</span>
+        </span>
+        <button
+          type="button"
+          onClick={() => setShowRaw((s) => !s)}
+          className="text-dim hover:text-text underline cursor-pointer shrink-0"
+        >
+          {showRaw ? "원본 숨기기" : "원본 보기"}
+        </button>
+      </div>
+      {showRaw && (
+        <pre className="p-2 rounded bg-code-bg border border-border text-[12px] font-mono text-dim overflow-x-auto whitespace-pre-wrap max-h-60">
+          {raw}
+        </pre>
+      )}
+    </div>
+  );
+}
+
 const MarkdownBlock = memo(function MarkdownBlock({
   text,
   workspaceId,
@@ -175,6 +215,59 @@ const MarkdownBlock = memo(function MarkdownBlock({
   skipHighlight?: boolean;
   streaming?: boolean;
 }) {
+  const segments = useMemo(() => {
+    if (!hasInlineUIFences(text)) return null;
+    return splitInlineUISegments(text, Boolean(streaming));
+  }, [text, streaming]);
+
+  if (segments) {
+    return (
+      <>
+        {segments.map((seg, idx) => {
+          if (seg.kind === "markdown") {
+            return (
+              <MarkdownChunk
+                key={`md:${idx}`}
+                text={seg.text}
+                workspaceId={workspaceId}
+                skipHighlight={skipHighlight}
+              />
+            );
+          }
+          if (seg.kind === "mermaid") {
+            return (
+              <Suspense
+                key={`mmd:${idx}`}
+                fallback={
+                  <div className="my-2 rounded-lg border border-border bg-panel2/40 px-3 py-2.5 text-[12px] text-faint">
+                    다이어그램 불러오는 중…
+                  </div>
+                }
+              >
+                <LazyMermaidDiagram source={seg.source} incomplete={seg.incomplete} />
+              </Suspense>
+            );
+          }
+          if (seg.incomplete || !seg.document) {
+            return <InlineA2UIFallback key={`a2ui:${idx}`} raw={seg.raw} error={seg.error} incomplete={seg.incomplete} />;
+          }
+          const inlineEntry: GeneratedSurfaceEntry = {
+            id: `inline-a2ui-${idx}`,
+            session: "",
+            message: "",
+            kind: seg.document.kind,
+            title: seg.document.title,
+            fallback: seg.document.fallback,
+            state: "ready",
+            created: 0,
+            document: seg.document,
+          };
+          return <RichCard key={`a2ui:${idx}`} entry={inlineEntry} workspaceId={workspaceId} inline />;
+        })}
+      </>
+    );
+  }
+
   if (!streaming) {
     return <MarkdownChunk text={text} workspaceId={workspaceId} skipHighlight={skipHighlight} />;
   }

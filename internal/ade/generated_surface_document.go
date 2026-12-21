@@ -108,7 +108,7 @@ func (doc surfaceDocument) valid() bool {
 	}
 	switch doc.Kind {
 	case "panel":
-		return doc.Columns == nil && doc.Rows == nil && doc.Sections == nil && doc.Fields == nil && (doc.Layout == "" || doc.Layout == "row" || doc.Layout == "column") && len(doc.Blocks) > 0 && len(doc.Blocks) <= 16 && !slices.ContainsFunc(doc.Blocks, func(block surfaceBlock) bool { return !block.valid() })
+		return doc.Columns == nil && doc.Rows == nil && doc.Sections == nil && doc.Fields == nil && (doc.Layout == "" || doc.Layout == "row" || doc.Layout == "column" || doc.Layout == "grid") && len(doc.Blocks) > 0 && len(doc.Blocks) <= 24 && !slices.ContainsFunc(doc.Blocks, func(block surfaceBlock) bool { return !block.valid() })
 	case "table":
 		if len(doc.Columns) == 0 || len(doc.Columns) > 12 || len(doc.Rows) == 0 || len(doc.Rows) > 80 || doc.Sections != nil || doc.Fields != nil {
 			return false
@@ -251,7 +251,7 @@ func generatedSurfaceMessages(id string, doc surfaceDocument, pending bool, acti
 	case "panel":
 		childIDs := make([]string, len(doc.Blocks))
 		axis := "Column"
-		if doc.Layout == "row" {
+		if doc.Layout == "row" || doc.Layout == "grid" {
 			axis = "Row"
 		}
 		for i := range doc.Blocks {
