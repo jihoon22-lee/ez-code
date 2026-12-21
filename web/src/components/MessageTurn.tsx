@@ -12,10 +12,12 @@ import {
   FileDiff,
   FileSearch,
   Gauge,
+  Globe,
   History,
   Layers,
   MoreHorizontal,
   RotateCcw,
+  Sparkles,
   Square,
   Terminal,
   Volume2,
@@ -28,13 +30,21 @@ import { buildTurnMenu } from "../lib/menus/conversation-menus";
 import {
   CUT_RUN,
   INTERRUPTED,
-  isInterruptPart,
   partFailed,
   stoppedCallOutput,
   stoppedCalls,
   type StoppedCallKind,
   type SurfaceSummary,
 } from "../lib/conversation-format";
+import {
+  buildAssistantTimeline,
+  classifyToolPart,
+  countDiffLines,
+  formatClusterSummaryParts,
+  stepPreviewLabel,
+  type ClusterSummary,
+  type StepItem,
+} from "../lib/tool-grouping";
 import { extractFencedLangs, renderMarkdownHtml, subscribeShikiReady } from "../lib/markdown";
 import { formatDurationShort, formatLatencyMs, formatTokPerSec, type LiveStreamTiming, type TurnPerformance } from "../lib/performance";
 import type { GroupedTurn } from "../lib/turn-grouping";
@@ -50,10 +60,6 @@ import { AttentionCard } from "./AttentionCard";
 import { RichCard } from "./RichCard";
 import { SurfaceChip } from "./SurfaceChip";
 import { BackgroundButton, ShellOutput, type ShellBackground } from "./ShellToolLive";
-
-const READ_TOOLS = new Set(["read", "grep", "glob", "search", "list", "ls", "find"]);
-const EDIT_TOOLS = new Set(["edit", "write", "apply_patch", "patch", "multiedit"]);
-const SHELL_TOOLS = new Set(["shell", "bash", "exec", "command"]);
 
 function toRelativePath(rawPath: string | undefined, workspaceDir?: string): string {
   if (!rawPath) return "";
@@ -742,207 +748,27 @@ export const MessageTurn = memo(function MessageTurn({
   const jumpToFile = useUI((s) => s.jumpToFile);
   const reducedMotion = useUI((s) => s.reducedMotion);
   const skipHighlight = Boolean(streaming && reducedMotion);
-  const [stepsExpanded, setStepsExpanded] = useState(false);
   const [perfOpen, setPerfOpen] = useState(false);
   const turnCopy = useTurnCopy(turn, workspaceDir, surfaces, { onCopyFromHere, onCopyWithQuestion, onStartSelect });
   // On touch a long-press on text is the platform's text selection: the
   // turn's menu then opens from its header (or its "…"), not from the text.
   const textKeepsNativeMenu = useCoarsePointer() ? "" : undefined;
 
-  // Build assistant body blocks: intermediate step timeline + final prose + inline surfaces/attention.
-  const assistantLayout = useMemo(() => {
-    if (turn.kind === "user") {
-      return { stepNodes: [] as React.ReactNode[], bodyNodes: [] as React.ReactNode[], stepCount: 0, readCount: 0, cmdCount: 0, editCount: 0, hasError: false };
-    }
-    const parts = turn.parts;
-    // The call that ran when the reply was stopped or cut reads so, not as a failure.
+  // Build assistant body blocks: prose segments interleaved with collapsible tool clusters,
+  // extracted live shells / error cards, and inline surfaces/attention.
+  const timeline = useMemo(() => {
+    if (turn.kind === "user") return [];
     const stopped = stoppedCalls(turn, Boolean(cutShort));
-    // `aside` items (a failure card, the stop line) are never the closing prose.
-    const allItems: { isStep: boolean; aside?: boolean; node: React.ReactNode }[] = [];
-    const attachedCalls = new Set<string>();
-    let readCount = 0;
-    let cmdCount = 0;
-    let editCount = 0;
-    let hasError = false;
-
-    for (let i = 0; i < parts.length; i++) {
-      const part = parts[i];
-      if (part.kind === "text") {
-        const start = Math.max(0, part.start ?? 0);
-        const end = Math.min(turn.text.length, Math.max(start, part.end ?? turn.text.length));
-        const slice = turn.text.slice(start, end);
-        if (slice.trim()) {
-          allItems.push({
-            isStep: false,
-            node: (
-              <MarkdownBlock
-                key={`text:${part.id}`}
-                text={slice}
-                workspaceId={workspaceId}
-                skipHighlight={skipHighlight}
-                streaming={streaming}
-              />
-            ),
-          });
-        }
-      } else if (part.kind === "reasoning") {
-        allItems.push({
-          isStep: true,
-          node: <ReasoningCard key={`reason:${part.id}`} part={part} />,
-        });
-      } else if (part.kind === "tool" && READ_TOOLS.has((part.name ?? "").toLowerCase())) {
-        const group: ConversationPart[] = [part];
-        while (
-          i + 1 < parts.length &&
-          parts[i + 1].kind === "tool" &&
-          READ_TOOLS.has((parts[i + 1].name ?? "").toLowerCase())
-        ) {
-          group.push(parts[++i]);
-        }
-        readCount += group.length;
-        allItems.push({
-          isStep: true,
-          node: (
-            <ReadGroupCard
-              key={`readgroup:${part.id}`}
-              items={group}
-              workspaceId={workspaceId}
-              workspaceDir={workspaceDir}
-              onJump={jumpToFile}
-            />
-          ),
-        });
-      } else if (isInterruptPart(part)) {
-        // A stop the user asked for is a state of the reply, not a failure:
-        // it stays below the prose and leaves the steps collapsible.
-        allItems.push({
-          isStep: false,
-          aside: true,
-          node: <InterruptedMark key={`stop:${part.id}`} />,
-        });
-      } else {
-        const lower = (part.name ?? "").toLowerCase();
-        if (SHELL_TOOLS.has(lower) || part.kind === "shell") cmdCount++;
-        else if (EDIT_TOOLS.has(lower) || part.kind === "patch") editCount++;
-        const stop = stopped.get(part.id);
-        const isErr = !stop && partFailed(part);
-        if (isErr) hasError = true;
-        allItems.push({
-          isStep: !isErr,
-          aside: isErr,
-          node: (
-            <ToolOperationCard
-              key={`op:${part.kind}:${part.id}`}
-              part={part}
-              stopped={stop}
-              workspaceId={workspaceId}
-              workspaceDir={workspaceDir}
-              onJump={jumpToFile}
-              background={background}
-            />
-          ),
-        });
-        if (part.call && !attachedCalls.has(part.call)) {
-          attachedCalls.add(part.call);
-          const matchedSurfaces = surfaces.filter((s) => s.call === part.call);
-          for (const s of matchedSurfaces) {
-            allItems.push({
-              isStep: false,
-              node: <RichCard key={`surface:${s.id}`} entry={s} workspaceId={workspaceId} onSubmitted={onSurfaceUpdated} />,
-            });
-          }
-          for (const panel of panels.filter((x) => x.call === part.call)) {
-            allItems.push({
-              isStep: false,
-              node: <SurfaceChip key={`panel:${panel.id}`} panel={panel} workspaceId={workspaceId} />,
-            });
-          }
-          const matchedAttention = attentionItems.filter((a) => a.call === part.call);
-          for (const a of matchedAttention) {
-            allItems.push({
-              isStep: false,
-              node: <AttentionCard key={`attention:${a.id}`} item={a} inline />,
-            });
-          }
-        }
-      }
-    }
-
-    if (parts.length === 0 && turn.text) {
-      allItems.push({
-        isStep: false,
-        node: (
-          <MarkdownBlock
-            key="plain-text"
-            text={turn.text}
-            workspaceId={workspaceId}
-            skipHighlight={skipHighlight}
-            streaming={streaming}
-          />
-        ),
-      });
-    }
-
-    // Any turn-level surfaces/attention not tied to a specific tool call
-    for (const s of surfaces) {
-      if (!s.call || !attachedCalls.has(s.call)) {
-        allItems.push({
-          isStep: false,
-          node: <RichCard key={`surface:${s.id}`} entry={s} workspaceId={workspaceId} onSubmitted={onSurfaceUpdated} />,
-        });
-      }
-    }
-    for (const panel of panels) {
-      if (!panel.call || !attachedCalls.has(panel.call)) {
-        allItems.push({
-          isStep: false,
-          node: <SurfaceChip key={`panel:${panel.id}`} panel={panel} workspaceId={workspaceId} />,
-        });
-      }
-    }
-    for (const a of attentionItems) {
-      if (!a.call || !attachedCalls.has(a.call)) {
-        allItems.push({
-          isStep: false,
-          node: <AttentionCard key={`attention:${a.id}`} item={a} inline />,
-        });
-      }
-    }
-
-    // Find the last prose block; when completed with >=3 intermediate steps before it,
-    // collapse intermediate steps into a Paseo-style summary accordion.
-    let lastProseIdx = -1;
-    for (let i = allItems.length - 1; i >= 0; i--) {
-      if (!allItems[i].isStep && !allItems[i].aside) {
-        lastProseIdx = i;
-        break;
-      }
-    }
-    const leadingSteps = lastProseIdx > 0 ? allItems.slice(0, lastProseIdx) : [];
-    const canCollapse = !streaming && !hasError && leadingSteps.length >= 3 && leadingSteps.every((it) => it.isStep);
-
-    if (canCollapse) {
-      return {
-        stepNodes: leadingSteps.map((x) => x.node),
-        bodyNodes: allItems.slice(lastProseIdx).map((x) => x.node),
-        stepCount: leadingSteps.length,
-        readCount,
-        cmdCount,
-        editCount,
-        hasError,
-      };
-    }
-
-    return {
-      stepNodes: [] as React.ReactNode[],
-      bodyNodes: allItems.map((x) => x.node),
-      stepCount: 0,
-      readCount,
-      cmdCount,
-      editCount,
-      hasError,
-    };
-  }, [turn, workspaceId, workspaceDir, surfaces, panels, attentionItems, jumpToFile, onSurfaceUpdated, skipHighlight, streaming, background, cutShort]);
+    return buildAssistantTimeline({
+      parts: turn.parts,
+      turnText: turn.text,
+      stopped,
+      cutShort: Boolean(cutShort),
+      surfaces,
+      panels,
+      attentionItems,
+    });
+  }, [turn, cutShort, surfaces, panels, attentionItems]);
 
   if (turn.kind === "user") {
     const message = turn.message;
@@ -1059,16 +885,11 @@ export const MessageTurn = memo(function MessageTurn({
     );
   }
 
-  const summaryBits: string[] = [];
-  if (assistantLayout.readCount > 0) summaryBits.push(`읽기 ${assistantLayout.readCount}`);
-  if (assistantLayout.editCount > 0) summaryBits.push(`수정 ${assistantLayout.editCount}`);
-  if (assistantLayout.cmdCount > 0) summaryBits.push(`명령 ${assistantLayout.cmdCount}`);
-
   return (
     <ContextMenuArea
       items={turnCopy.items}
       header={turnMenuHeader(turn)}
-      disabled={!(turn.text || assistantLayout.stepCount > 0 || turn.parts.length > 0)}
+      disabled={!(turn.text || timeline.length > 0 || turn.parts.length > 0)}
     >
       <article
         data-message-id={turn.id}
@@ -1117,7 +938,7 @@ export const MessageTurn = memo(function MessageTurn({
             {!streaming && ttsTarget && turn.text.trim() && (
               <TurnSpeechButton text={turn.text} target={ttsTarget} />
             )}
-            {(turn.text || assistantLayout.stepCount > 0 || turn.parts.length > 0) && (
+            {(turn.text || timeline.length > 0 || turn.parts.length > 0) && (
               <TurnCopyControl turn={turn} control={turnCopy} />
             )}
           </div>
@@ -1143,30 +964,58 @@ export const MessageTurn = memo(function MessageTurn({
 
         <RunCutContext.Provider value={Boolean(cutShort)}>
           <div data-native-menu={textKeepsNativeMenu} className="pl-6.5 space-y-2.5">
-            {assistantLayout.stepNodes.length > 0 && (
-              <div className="rounded-lg bg-panel2/35 border border-border overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => setStepsExpanded((o) => !o)}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left text-[12px] text-dim hover:text-text cursor-pointer select-none"
-                >
-                  <Layers size={13} className="text-accent shrink-0" />
-                  <span className="font-medium text-text tabular-nums">작업 과정 {assistantLayout.stepCount}단계</span>
-                  {summaryBits.length > 0 && (
-                    <span className="text-[12px] text-faint truncate">· {summaryBits.join(" · ")}</span>
-                  )}
-                  <span className="ml-auto text-faint shrink-0">
-                    {stepsExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                  </span>
-                </button>
-                {stepsExpanded && (
-                  <div className="px-2.5 pb-2.5 pt-1.5 space-y-1.5 border-t border-border/60">
-                    {assistantLayout.stepNodes}
-                  </div>
-                )}
-              </div>
-            )}
-            {assistantLayout.bodyNodes}
+            {timeline.map((entry) => {
+              if (entry.kind === "prose") {
+                return (
+                  <MarkdownBlock
+                    key={entry.id}
+                    text={entry.text}
+                    workspaceId={workspaceId}
+                    skipHighlight={skipHighlight}
+                    streaming={streaming}
+                  />
+                );
+              }
+              if (entry.kind === "cluster") {
+                return (
+                  <ToolClusterCard
+                    key={entry.id}
+                    steps={entry.steps}
+                    summary={entry.summary}
+                    workspaceId={workspaceId}
+                    workspaceDir={workspaceDir}
+                    onJump={jumpToFile}
+                    background={background}
+                  />
+                );
+              }
+              if (entry.kind === "step") {
+                if (entry.step.category === "reasoning") {
+                  return <ReasoningCard key={entry.id} part={entry.step.part} />;
+                }
+                return (
+                  <ToolOperationCard
+                    key={entry.id}
+                    part={entry.step.part}
+                    stopped={entry.step.stopped}
+                    workspaceId={workspaceId}
+                    workspaceDir={workspaceDir}
+                    onJump={jumpToFile}
+                    background={background}
+                  />
+                );
+              }
+              if (entry.kind === "interrupted") {
+                return <InterruptedMark key={entry.id} />;
+              }
+              if (entry.kind === "surface") {
+                return <RichCard key={entry.id} entry={entry.entry} workspaceId={workspaceId} onSubmitted={onSurfaceUpdated} />;
+              }
+              if (entry.kind === "panel") {
+                return <SurfaceChip key={entry.id} panel={entry.panel} workspaceId={workspaceId} />;
+              }
+              return <AttentionCard key={entry.id} item={entry.item} inline />;
+            })}
           </div>
         </RunCutContext.Provider>
       </article>
@@ -1174,10 +1023,111 @@ export const MessageTurn = memo(function MessageTurn({
   );
 });
 
-function ReasoningCard({ part }: { part: ConversationPart }) {
+export function ToolClusterCard({
+  steps,
+  summary,
+  workspaceId,
+  workspaceDir,
+  onJump,
+  background,
+}: {
+  steps: StepItem[];
+  summary: ClusterSummary;
+  workspaceId: string;
+  workspaceDir?: string;
+  onJump: (wsId: string, path: string, opts?: { line?: number; diff?: boolean }) => void;
+  background?: ShellBackground;
+}) {
+  const [open, setOpen] = useState(false);
+  const summaryBits = formatClusterSummaryParts(summary);
+  const isRunning = Boolean(summary.activeStep);
+  const activeLabel = summary.activeStep ? stepPreviewLabel(summary.activeStep.part, workspaceDir) : "";
+
+  return (
+    <div
+      data-tool-cluster
+      data-tool-cluster-count={summary.total}
+      data-tool-cluster-running={isRunning || undefined}
+      className={cn(
+        "rounded-lg border overflow-hidden transition-colors",
+        isRunning ? "bg-panel2/50 border-accent/40" : "bg-panel2/35 border-border",
+      )}
+    >
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left text-[12px] text-dim hover:text-text cursor-pointer select-none min-w-0"
+      >
+        {isRunning ? (
+          <span className="relative flex h-3.5 w-3.5 items-center justify-center shrink-0" aria-hidden>
+            <span className="absolute inline-flex h-2.5 w-2.5 rounded-full bg-status-running/40 animate-ping" />
+            <span className="relative inline-flex h-2 w-2 rounded-full bg-status-running" />
+          </span>
+        ) : (
+          <Layers size={13} className="text-accent shrink-0" />
+        )}
+        <span className="font-medium text-text tabular-nums shrink-0 whitespace-nowrap">
+          작업 과정 {summary.total}단계
+        </span>
+        {summaryBits.length > 0 && (
+          <span className="text-[12px] text-faint truncate min-w-0">· {summaryBits.join(" · ")}</span>
+        )}
+        {(summary.added > 0 || summary.deleted > 0) && (
+          <span className="hidden sm:inline-flex items-center gap-1 font-mono text-[12px] tabular-nums shrink-0">
+            {summary.added > 0 && <span className="text-success">+{summary.added}</span>}
+            {summary.deleted > 0 && <span className="text-danger">-{summary.deleted}</span>}
+          </span>
+        )}
+        {isRunning && activeLabel && (
+          <span
+            data-tool-cluster-active
+            className="hidden sm:inline text-[12px] font-mono text-status-running truncate max-w-[240px]"
+            title={activeLabel}
+          >
+            · {activeLabel}
+          </span>
+        )}
+        {!isRunning && summary.durationMs >= 100 && (
+          <span className="hidden sm:inline text-[12px] font-mono tabular-nums text-faint shrink-0">
+            {formatDurationShort(summary.durationMs)}
+          </span>
+        )}
+        <span className="ml-auto text-faint shrink-0">
+          {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+        </span>
+      </button>
+      {open && (
+        <div
+          data-tool-cluster-items
+          className="px-2 pb-2 pt-1.5 space-y-1 border-t border-border/60 bg-panel/30"
+        >
+          {steps.map((step) =>
+            step.category === "reasoning" ? (
+              <ReasoningCard key={`reason:${step.part.id}`} part={step.part} inCluster />
+            ) : (
+              <ToolOperationCard
+                key={`op:${step.part.kind}:${step.part.id}`}
+                part={step.part}
+                stopped={step.stopped}
+                workspaceId={workspaceId}
+                workspaceDir={workspaceDir}
+                onJump={onJump}
+                background={background}
+                inCluster
+              />
+            ),
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ReasoningCard({ part, inCluster }: { part: ConversationPart; inCluster?: boolean }) {
   const cut = useContext(RunCutContext);
   const isRunning = !cut && (part.status === "running" || part.status === "streaming");
-  const [open, setOpen] = useState(isRunning);
+  const [open, setOpen] = useState(!inCluster && isRunning);
 
   useEffect(() => {
     if (!isRunning) setOpen(false);
@@ -1186,11 +1136,18 @@ function ReasoningCard({ part }: { part: ConversationPart }) {
   const preview = (part.detail ?? "").trim().split("\n").slice(0, 2).join(" ");
 
   return (
-    <div className="rounded-lg bg-panel2/45 border border-border overflow-hidden">
+    <div
+      data-reasoning-card
+      className={cn(
+        "overflow-hidden border",
+        inCluster ? "rounded-md bg-panel/60 border-border/70" : "rounded-lg bg-panel2/45 border-border",
+      )}
+    >
       <button
         type="button"
+        aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left text-[12px] text-dim hover:text-text cursor-pointer select-none"
+        className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left text-[12px] text-dim hover:text-text cursor-pointer select-none min-w-0"
       >
         <Brain size={13} className="text-violet shrink-0" />
         <span className="font-medium shrink-0">{isRunning ? "생각하는 중…" : "생각 과정"}</span>
@@ -1210,68 +1167,6 @@ function ReasoningCard({ part }: { part: ConversationPart }) {
   );
 }
 
-function ReadGroupCard({
-  items,
-  workspaceId,
-  workspaceDir,
-  onJump,
-}: {
-  items: ConversationPart[];
-  workspaceId: string;
-  workspaceDir?: string;
-  onJump: (wsId: string, path: string, opts?: { line?: number; diff?: boolean }) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const paths = items
-    .map((i) => toRelativePath(i.path, workspaceDir) || (typeof i.input?.pattern === "string" ? i.input.pattern : i.name))
-    .filter(Boolean);
-  const summary = items.length === 1
-    ? `${items[0].name}: ${paths[0] ?? ""}`
-    : `파일 읽기·검색 ${items.length}건`;
-
-  return (
-    <div className="rounded-lg bg-panel2/40 border border-border overflow-hidden">
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left text-[12px] text-dim hover:text-text cursor-pointer select-none"
-      >
-        <FileSearch size={13} className="text-cyan shrink-0" />
-        <span className="truncate flex-1 font-mono text-[12px]">{summary}</span>
-        <span className="text-faint shrink-0">{open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</span>
-      </button>
-      {open && (
-        <div className="px-2.5 pb-2 pt-1 space-y-1.5 border-t border-border/60">
-          {items.map((item) => {
-            const rel = toRelativePath(item.path, workspaceDir);
-            return (
-              <div key={item.id} className="text-[12px] space-y-1">
-                <div className="flex items-center gap-2">
-                  <span className="font-mono text-dim">{item.name}</span>
-                  {rel && (
-                    <button
-                      type="button"
-                      onClick={() => onJump(workspaceId, rel)}
-                      className="font-mono text-accent hover:underline truncate cursor-pointer"
-                    >
-                      {rel}
-                    </button>
-                  )}
-                </div>
-                {item.output && (
-                  <pre className="p-2 rounded bg-code-bg border border-border text-[12px] font-mono text-dim overflow-x-auto max-h-40">
-                    {item.output}
-                  </pre>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
-
 /** The reply was stopped, by the user or with its Provider process: a quiet line, not an error card. */
 function InterruptedMark() {
   return (
@@ -1283,6 +1178,26 @@ function InterruptedMark() {
   );
 }
 
+function formatToolInputPreview(input?: Record<string, unknown>, hasDiff?: boolean): string {
+  if (!input) return "";
+  const entries = Object.entries(input).filter(([k, v]) => {
+    if (v === undefined || v === null || v === "") return false;
+    if (hasDiff && (k === "content" || k === "newString" || k === "oldString" || k === "new_string" || k === "old_string" || k === "patch")) {
+      return false;
+    }
+    return true;
+  });
+  if (entries.length === 0) return "";
+  return entries
+    .slice(0, 8)
+    .map(([k, v]) => {
+      const text = typeof v === "string" ? v : JSON.stringify(v);
+      const clipped = text.length > 240 ? `${text.slice(0, 240)}…` : text;
+      return `${k}: ${clipped}`;
+    })
+    .join("\n");
+}
+
 export function ToolOperationCard({
   part,
   stopped,
@@ -1290,6 +1205,7 @@ export function ToolOperationCard({
   workspaceDir,
   onJump,
   background,
+  inCluster,
 }: {
   part: ConversationPart;
   /** The call ran when its reply was stopped or cut (stoppedCalls): it did not fail. */
@@ -1298,10 +1214,15 @@ export function ToolOperationCard({
   workspaceDir?: string;
   onJump: (wsId: string, path: string, opts?: { line?: number; diff?: boolean }) => void;
   background?: ShellBackground;
+  /** Compact nested row inside a ToolClusterCard (starts collapsed for 2-level expansion). */
+  inCluster?: boolean;
 }) {
-  const lower = (part.name ?? "").toLowerCase();
-  const isShell = SHELL_TOOLS.has(lower) || part.kind === "shell";
-  const isEdit = EDIT_TOOLS.has(lower) || part.kind === "patch";
+  const category = classifyToolPart(part);
+  const isShell = category === "shell";
+  const isEdit = category === "edit";
+  const isRead = category === "read";
+  const isWeb = category === "web";
+  const isAgent = category === "agent";
   const runCut = useContext(RunCutContext);
   const isError = !stopped && partFailed(part);
   const unsettled = !stopped && (part.status === "running" || part.status === "pending");
@@ -1315,21 +1236,28 @@ export function ToolOperationCard({
   // the background, with or without output so far.
   const liveShell = isShell && isRunning && !isError;
   const shownOutput = stopped ? stoppedCallOutput(part) : part.output || (!part.diff && !part.error ? part.detail : "") || "";
-  // What a stopped call printed before the stop stays in sight.
-  const [open, setOpen] = useState(isRunning || isError || Boolean(part.diff) || Boolean(stopped && shownOutput));
+  // Inside a cluster, rows start collapsed for crisp 2-level inspection.
+  const [open, setOpen] = useState(
+    inCluster ? false : isRunning || isError || Boolean(part.diff) || Boolean(stopped && shownOutput),
+  );
   useEffect(() => {
     if (liveShell) setOpen(true);
   }, [liveShell]);
   const offerBackground = liveShell && Boolean(background);
-  const hasBody = Boolean(part.diff || error || shownOutput || offerBackground);
+  const inputPreview = useMemo(() => formatToolInputPreview(part.input, Boolean(part.diff)), [part.input, part.diff]);
+  const hasBody = Boolean(part.diff || error || shownOutput || offerBackground || inputPreview);
+  const diffStats = useMemo(() => countDiffLines(part.diff), [part.diff]);
 
   const relPath = toRelativePath(part.path, workspaceDir);
   const commandLine = typeof part.input?.command === "string" ? part.input.command : "";
+  const readPattern = typeof part.input?.pattern === "string" ? part.input.pattern : typeof part.input?.query === "string" ? part.input.query : "";
   const headerText = isShell
     ? commandLine || part.title || part.name || "셸 명령"
     : isEdit
       ? relPath || part.title || part.name || "파일 수정"
-      : part.title || part.name || part.kind;
+      : isRead
+        ? (relPath ? `${part.name || "read"} ${relPath}` : readPattern ? `${part.name || "search"} ${readPattern}` : part.title || part.name || "파일 읽기")
+        : part.title || part.name || part.kind;
   const locations = (part.locations ?? []).filter((loc) => Boolean(loc.path));
   const primaryLoc = locations[0];
   const primaryLine = primaryLoc?.line && primaryLoc.line > 0 ? primaryLoc.line : undefined;
@@ -1341,13 +1269,20 @@ export function ToolOperationCard({
       data-tool-call={part.call || undefined}
       data-tool-shell={isShell || undefined}
       className={cn(
-        "rounded-lg border overflow-hidden",
-        isError ? "bg-danger/8 border-danger/35" : "bg-panel2/45 border-border",
+        "border overflow-hidden",
+        inCluster
+          ? isError
+            ? "rounded-md bg-danger/8 border-danger/35"
+            : "rounded-md bg-panel/60 border-border/70"
+          : isError
+            ? "rounded-lg bg-danger/8 border-danger/35"
+            : "rounded-lg bg-panel2/45 border-border",
       )}
     >
-      <div className="flex items-center gap-2 px-2.5 py-1.5 text-[12px]">
+      <div className="flex items-center gap-2 px-2.5 py-1.5 text-[12px] min-w-0">
         <button
           type="button"
+          aria-expanded={open}
           onClick={() => setOpen((o) => !o)}
           className="flex items-center gap-2 flex-1 min-w-0 text-left cursor-pointer"
         >
@@ -1358,6 +1293,12 @@ export function ToolOperationCard({
               <Terminal size={13} className="text-green" />
             ) : isEdit ? (
               <FileDiff size={13} className="text-yellow" />
+            ) : isRead ? (
+              <FileSearch size={13} className="text-cyan" />
+            ) : isWeb ? (
+              <Globe size={13} className="text-accent" />
+            ) : isAgent ? (
+              <Sparkles size={13} className="text-violet" />
             ) : (
               <Wrench size={13} className="text-dim" />
             )}
@@ -1369,6 +1310,13 @@ export function ToolOperationCard({
             </span>
           )}
         </button>
+
+        {(diffStats.added > 0 || diffStats.deleted > 0) && (
+          <span className="hidden sm:inline-flex items-center gap-1 font-mono text-[12px] tabular-nums shrink-0 select-none">
+            {diffStats.added > 0 && <span className="text-success">+{diffStats.added}</span>}
+            {diffStats.deleted > 0 && <span className="text-danger">-{diffStats.deleted}</span>}
+          </span>
+        )}
 
         {relPath && (
           <button
@@ -1401,7 +1349,7 @@ export function ToolOperationCard({
           {isError ? "오류" : isRunning ? "실행 중" : unfinished ? CUT_RUN.step : halted ? INTERRUPTED.label : "완료"}
         </span>
 
-        <button type="button" onClick={() => setOpen((o) => !o)} className="text-faint hover:text-text cursor-pointer">
+        <button type="button" aria-label={open ? "세부 내용 접기" : "세부 내용 펼치기"} onClick={() => setOpen((o) => !o)} className="text-faint hover:text-text cursor-pointer shrink-0">
           {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
         </button>
       </div>
@@ -1430,6 +1378,14 @@ export function ToolOperationCard({
                 );
               })}
             </div>
+          )}
+          {inputPreview && !isShell && (
+            <pre
+              data-tool-input
+              className="p-2 rounded bg-panel2/60 border border-border/70 text-[12px] font-mono text-dim whitespace-pre-wrap break-all overflow-x-auto max-h-36"
+            >
+              {inputPreview}
+            </pre>
           )}
           {part.diff && (
             <pre className="p-2 rounded bg-code-bg border border-border text-[12px] font-mono overflow-x-auto max-h-60 leading-relaxed">
