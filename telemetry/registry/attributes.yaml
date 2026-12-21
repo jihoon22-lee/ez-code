@@ -1,0 +1,151 @@
+groups:
+  - id: registry.service
+    type: attribute_group
+    display_name: Service Resource Attributes
+    brief: Resource attributes identifying the ez-code Daemon.
+    attributes:
+      - id: service.name
+        type: string
+        stability: stable
+        brief: Logical name of the service.
+        examples: ["ez-code"]
+      - id: service.version
+        type: string
+        stability: stable
+        brief: Version string of the ez-code binary.
+        examples: ["0.10.4"]
+
+  - id: registry.error
+    type: attribute_group
+    display_name: Error Attributes
+    brief: Standardized error classification for failed tool spans.
+    attributes:
+      - id: error.type
+        type: string
+        stability: stable
+        brief: Low-cardinality error class attached to failed spans.
+        examples: ["tool_error"]
+
+  - id: registry.gen_ai
+    type: attribute_group
+    display_name: GenAI Semantic Convention Attributes
+    brief: GenAI attributes emitted by ez-code following semantic-conventions-genai v0.1.0.
+    attributes:
+      - id: gen_ai.operation.name
+        type:
+          members:
+            - id: invoke_agent
+              value: "invoke_agent"
+              brief: Root span for a user turn handled by an agent.
+              stability: development
+            - id: chat
+              value: "chat"
+              brief: Model inference span for an assistant response.
+              stability: development
+            - id: execute_tool
+              value: "execute_tool"
+              brief: Tool execution span under a turn.
+              stability: development
+        stability: development
+        brief: Name of the GenAI operation being traced.
+        examples: ["invoke_agent", "chat", "execute_tool"]
+      - id: gen_ai.provider.name
+        type: string
+        stability: development
+        brief: GenAI provider identifier normalized to semantic convention names.
+        examples: ["anthropic", "openai", "gcp.gemini"]
+      - id: gen_ai.request.model
+        type: string
+        stability: development
+        brief: Model identifier requested for inference.
+        examples: ["claude-sonnet-4-5"]
+      - id: gen_ai.request.stream
+        type: boolean
+        stability: development
+        brief: Whether the model response was requested as a stream.
+        examples: [true]
+      - id: gen_ai.conversation.id
+        type: string
+        stability: development
+        brief: Native conversation or session identifier.
+        examples: ["ses_012345"]
+      - id: gen_ai.agent.name
+        type: string
+        stability: development
+        brief: Low-cardinality agent name when uniform across the turn.
+        examples: ["build", "review"]
+      - id: gen_ai.usage.input_tokens
+        type: int
+        stability: development
+        brief: Total input tokens including cache read and cache write tokens.
+        examples: [1200]
+      - id: gen_ai.usage.output_tokens
+        type: int
+        stability: development
+        brief: Total output tokens including reasoning output tokens.
+        examples: [350]
+      - id: gen_ai.usage.reasoning.output_tokens
+        type: int
+        stability: development
+        brief: Reasoning output token count when reported separately.
+        examples: [120]
+      - id: gen_ai.usage.cache_read.input_tokens
+        type: int
+        stability: development
+        brief: Input tokens served from prompt cache.
+        examples: [800]
+      - id: gen_ai.usage.cache_write.input_tokens
+        type: int
+        stability: development
+        brief: Input tokens written into prompt cache.
+        examples: [200]
+      - id: gen_ai.server.time_to_first_token
+        type: double
+        stability: development
+        brief: Time to first token in seconds.
+        examples: [0.42]
+      - id: gen_ai.tool.name
+        type: string
+        stability: development
+        brief: Name of the executed tool.
+        examples: ["read", "bash"]
+      - id: gen_ai.tool.call.id
+        type: string
+        stability: development
+        brief: Tool call identifier assigned by the model or provider.
+        examples: ["call_abc123"]
+
+  - id: registry.ez_code.performance
+    type: attribute_group
+    display_name: ez-code Performance Attributes
+    brief: Custom ez-code step timing and throughput attributes on chat inference spans.
+    attributes:
+      - id: ez_code.performance.ttfa_seconds
+        type: double
+        stability: development
+        brief: Time to first visible answer text in seconds.
+        examples: [0.65]
+      - id: ez_code.performance.tokens_per_second
+        type: double
+        stability: development
+        brief: Measured or estimated token generation throughput in tokens per second.
+        examples: [48.5]
+      - id: ez_code.performance.timing_source
+        type:
+          members:
+            - id: live
+              value: "live"
+              brief: Derived from live stream timestamps.
+              stability: development
+            - id: estimated
+              value: "estimated"
+              brief: Derived from ledger start/end timestamps.
+              stability: development
+        stability: development
+        brief: Provenance of step timing and throughput numbers.
+        examples: ["live", "estimated"]
+      - id: ez_code.performance.tool_duration_ms
+        type: int
+        stability: development
+        brief: Time spent executing tools during the step in milliseconds.
+        examples: [145]

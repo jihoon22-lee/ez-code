@@ -877,50 +877,50 @@ func usageSpan(row telemetryRow) otlpSpan {
 	if turn == "" {
 		turn = row.Message
 	}
-	name := "chat"
+	name := semconvGenAiOperationNameChat
 	if model != "" {
 		name += " " + model
 	}
 	attributes := []otlpAttribute{
-		otlpString("gen_ai.operation.name", "chat"),
-		otlpString("gen_ai.provider.name", genAIProvider(providerID)),
+		otlpString(semconvGenAiOperationName, semconvGenAiOperationNameChat),
+		otlpString(semconvGenAiProviderName, genAIProvider(providerID)),
 		// Conditionally required when streaming. Native asks the model for a
 		// stream on every session response; the pinned binaries' fixture
 		// model reports usage on that path only.
-		otlpBool("gen_ai.request.stream", true),
+		otlpBool(semconvGenAiRequestStream, true),
 	}
 	if model != "" {
-		attributes = append(attributes, otlpString("gen_ai.request.model", model))
+		attributes = append(attributes, otlpString(semconvGenAiRequestModel, model))
 	}
 	if row.Native != "" {
-		attributes = append(attributes, otlpString("gen_ai.conversation.id", row.Native))
+		attributes = append(attributes, otlpString(semconvGenAiConversationId, row.Native))
 	}
 	input, output := genAITokens(row)
-	attributes = append(attributes, otlpInt("gen_ai.usage.input_tokens", input), otlpInt("gen_ai.usage.output_tokens", output))
+	attributes = append(attributes, otlpInt(semconvGenAiUsageInputTokens, input), otlpInt(semconvGenAiUsageOutputTokens, output))
 	if row.Reasoning > 0 {
-		attributes = append(attributes, otlpInt("gen_ai.usage.reasoning.output_tokens", row.Reasoning))
+		attributes = append(attributes, otlpInt(semconvGenAiUsageReasoningOutputTokens, row.Reasoning))
 	}
 	if row.CacheRead > 0 {
-		attributes = append(attributes, otlpInt("gen_ai.usage.cache_read.input_tokens", row.CacheRead))
+		attributes = append(attributes, otlpInt(semconvGenAiUsageCacheReadInputTokens, row.CacheRead))
 	}
 	if row.Write > 0 {
-		attributes = append(attributes, otlpInt("gen_ai.usage.cache_write.input_tokens", row.Write))
+		attributes = append(attributes, otlpInt(semconvGenAiUsageCacheWriteInputTokens, row.Write))
 	}
 	if timing := computeStepTiming(row.Created, row.Completed, row.FirstTokenAt, row.FirstTextAt, row.ToolMs, row.TimingSource, row.Output, row.Reasoning); timing != nil {
 		if timing.TtftMs != nil {
-			attributes = append(attributes, otlpDouble("gen_ai.server.time_to_first_token", float64(*timing.TtftMs)/1000.0))
+			attributes = append(attributes, otlpDouble(semconvGenAiServerTimeToFirstToken, float64(*timing.TtftMs)/1000.0))
 		}
 		if timing.TtfaMs != nil {
-			attributes = append(attributes, otlpDouble("ez_code.performance.ttfa_seconds", float64(*timing.TtfaMs)/1000.0))
+			attributes = append(attributes, otlpDouble(semconvEzCodePerformanceTtfaSeconds, float64(*timing.TtfaMs)/1000.0))
 		}
 		if timing.TokPerSec != nil {
-			attributes = append(attributes, otlpDouble("ez_code.performance.tokens_per_second", *timing.TokPerSec))
+			attributes = append(attributes, otlpDouble(semconvEzCodePerformanceTokensPerSecond, *timing.TokPerSec))
 		}
 		if timing.Source != "" && (timing.TtftMs != nil || timing.TokPerSec != nil) {
-			attributes = append(attributes, otlpString("ez_code.performance.timing_source", timing.Source))
+			attributes = append(attributes, otlpString(semconvEzCodePerformanceTimingSource, timing.Source))
 		}
 		if timing.ToolMs > 0 {
-			attributes = append(attributes, otlpInt("ez_code.performance.tool_duration_ms", timing.ToolMs))
+			attributes = append(attributes, otlpInt(semconvEzCodePerformanceToolDurationMs, timing.ToolMs))
 		}
 	}
 	return otlpSpan{
@@ -947,14 +947,14 @@ func genAITokens(row telemetryRow) (input, output int64) {
 // every response of the turn names the same one, as Native reports it on
 // each assistant message.
 func turnSpan(turn telemetryTurn) otlpSpan {
-	name := "invoke_agent"
-	attributes := []otlpAttribute{otlpString("gen_ai.operation.name", "invoke_agent")}
+	name := semconvGenAiOperationNameInvokeAgent
+	attributes := []otlpAttribute{otlpString(semconvGenAiOperationName, semconvGenAiOperationNameInvokeAgent)}
 	if turn.Native != "" {
-		attributes = append(attributes, otlpString("gen_ai.conversation.id", turn.Native))
+		attributes = append(attributes, otlpString(semconvGenAiConversationId, turn.Native))
 	}
 	if telemetryAgentName.MatchString(turn.Agent) {
 		name += " " + turn.Agent
-		attributes = append(attributes, otlpString("gen_ai.agent.name", turn.Agent))
+		attributes = append(attributes, otlpString(semconvGenAiAgentName, turn.Agent))
 	}
 	return otlpSpan{
 		TraceID: turnTraceID(turn.Session, turn.Turn),
@@ -974,13 +974,13 @@ func turnSpan(turn telemetryTurn) otlpSpan {
 // does not say whether a tool is a function, an extension or a datastore.
 func toolSpan(tool telemetryTool) otlpSpan {
 	attributes := []otlpAttribute{
-		otlpString("gen_ai.operation.name", "execute_tool"),
-		otlpString("gen_ai.tool.name", tool.Name),
-		otlpString("gen_ai.tool.call.id", tool.Call),
+		otlpString(semconvGenAiOperationName, semconvGenAiOperationNameExecuteTool),
+		otlpString(semconvGenAiToolName, tool.Name),
+		otlpString(semconvGenAiToolCallId, tool.Call),
 	}
 	var status *otlpStatus
 	if tool.Status == "failed" {
-		attributes = append(attributes, otlpString("error.type", "tool_error"))
+		attributes = append(attributes, otlpString(semconvErrorType, "tool_error"))
 		status = &otlpStatus{Code: otlpStatusCodeError}
 	}
 	started := tool.Started
@@ -991,7 +991,7 @@ func toolSpan(tool telemetryTool) otlpSpan {
 		TraceID:      turnTraceID(tool.Session, tool.Turn),
 		SpanID:       otlpID(8, "tool", tool.Session, tool.Call),
 		ParentSpanID: turnSpanID(tool.Session, tool.Turn),
-		Name:         "execute_tool " + tool.Name, Kind: otlpSpanKindInternal,
+		Name:         semconvGenAiOperationNameExecuteTool + " " + tool.Name, Kind: otlpSpanKindInternal,
 		Start:      strconv.FormatInt(started*int64(time.Millisecond), 10),
 		End:        strconv.FormatInt(tool.Ended*int64(time.Millisecond), 10),
 		Attributes: attributes,

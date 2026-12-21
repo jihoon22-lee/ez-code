@@ -1,0 +1,5 @@
+templates:
+  - pattern: telemetry_semconv_gen.go.j2
+    filter: "."
+    application_mode: single
+    file_name: "telemetry_semconv_gen.go"

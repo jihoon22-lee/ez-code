@@ -120,8 +120,8 @@ type otlpTraceResponse struct {
 func encodeTraces(version string, spans []otlpSpan) ([]byte, error) {
 	request := otlpTraceRequest{ResourceSpans: []otlpResourceSpans{{
 		Resource: otlpResource{Attributes: []otlpAttribute{
-			otlpString("service.name", "ez-code"),
-			otlpString("service.version", version),
+			otlpString(semconvServiceName, "ez-code"),
+			otlpString(semconvServiceVersion, version),
 		}},
 		ScopeSpans: []otlpScopeSpans{{Scope: otlpScope{Name: "ez-code", Version: version}, Spans: spans}},
 	}}}

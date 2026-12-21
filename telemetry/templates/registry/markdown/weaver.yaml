@@ -1,0 +1,5 @@
+templates:
+  - pattern: telemetry-schema.md.j2
+    filter: "."
+    application_mode: single
+    file_name: "telemetry-schema.md"

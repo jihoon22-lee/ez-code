@@ -45,6 +45,8 @@ jobs:
       # on that build, the one that ships.
       - name: Race tests as the release binary is built
         run: go vet -tags sqlite_fts5 ./... && go test -race -tags sqlite_fts5 ./...
+      - name: Verify OpenTelemetry Weaver registry, codegen parity and live-check
+        run: python3 scripts/weaver-check.py
       - name: Reopen real Pi and OMP histories using local model fixtures
         run: |
           set -euo pipefail
