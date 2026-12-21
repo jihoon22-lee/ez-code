@@ -157,6 +157,11 @@ async function conversation(page: Page, base: string, pane: Locator, s: JourneyS
 
   before = await send(page, base, pane, s.key, prompts.edit);
   await settled(page, base, pane, s.key, before);
+  const cluster = newest().locator("[data-tool-cluster]").first();
+  if ((await cluster.count()) > 0) {
+    await expect(cluster).toBeVisible();
+    await cluster.locator("button").first().click();
+  }
   const cards = newest().locator("[data-tool-card]");
   await expect(cards.first()).toBeVisible();
   await expect(cards.first()).toHaveAttribute("data-tool-status", "done");
