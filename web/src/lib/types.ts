@@ -371,9 +371,23 @@ export interface QueueItem {
   reason?: string;
 }
 
+export type SurfaceTone = "neutral" | "good" | "warn" | "bad" | "info";
+export type SurfaceSeverity = "critical" | "high" | "medium" | "low" | "info";
+
+export interface SurfaceWorkflowStep {
+  title: string;
+  detail?: string;
+  status?: "done" | "current" | "running" | "blocked" | "pending";
+}
+
+export interface SurfaceTab {
+  label: string;
+  blocks: SurfaceBlock[];
+}
+
 export interface SurfaceDocument {
   kind: "panel" | "table" | "review" | "form";
-  layout?: "row" | "column";
+  layout?: "row" | "column" | "grid";
   title: string;
   fallback: string;
   columns?: string[];
@@ -394,6 +408,8 @@ export interface SurfaceBlock {
     | "badge"
     | "finding"
     | "tool"
+    | "workflow"
+    | "mermaid"
     | "file"
     | "diff"
     | "code"
@@ -403,16 +419,30 @@ export interface SurfaceBlock {
     | "line"
     | "pie"
     | "series"
-    | "checklist";
+    | "checklist"
+    | "tabs"
+    | "details"
+    | "grid";
   label: string;
   text?: string;
   path?: string;
+  line?: number;
+  code?: string;
+  language?: string;
+  tone?: SurfaceTone;
+  severity?: SurfaceSeverity;
+  fix?: string;
   value?: number;
   points?: { label: string; value: number }[];
   items?: { label: string; done: boolean }[];
   labels?: string[];
   unit?: string;
   series?: { label: string; values: number[] }[];
+  steps?: SurfaceWorkflowStep[];
+  tabs?: SurfaceTab[];
+  blocks?: SurfaceBlock[];
+  open?: boolean;
+  columns?: number;
 }
 
 export interface ImportCandidate {

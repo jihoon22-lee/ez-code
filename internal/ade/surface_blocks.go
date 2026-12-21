@@ -18,25 +18,95 @@ type surfaceSeries struct {
 	Label  string     `json:"label"`
 	Values []*float64 `json:"values"`
 }
+type surfaceWorkflowStep struct {
+	Title  string `json:"title"`
+	Detail string `json:"detail,omitempty"`
+	Status string `json:"status,omitempty"`
+}
+type surfaceTab struct {
+	Label  string         `json:"label"`
+	Blocks []surfaceBlock `json:"blocks"`
+}
 type surfaceBlock struct {
-	Labels []string        `json:"labels,omitempty"`
-	Series []surfaceSeries `json:"series,omitempty"`
-	Unit   string          `json:"unit,omitempty"`
-	Kind   string          `json:"kind"`
-	Label  string          `json:"label"`
-	Text   string          `json:"text,omitempty"`
-	Path   string          `json:"path,omitempty"`
-	Value  *float64        `json:"value,omitempty"`
-	Points []surfacePoint  `json:"points,omitempty"`
-	Items  []surfaceCheck  `json:"items,omitempty"`
+	Labels   []string              `json:"labels,omitempty"`
+	Series   []surfaceSeries       `json:"series,omitempty"`
+	Unit     string                `json:"unit,omitempty"`
+	Kind     string                `json:"kind"`
+	Label    string                `json:"label"`
+	Text     string                `json:"text,omitempty"`
+	Path     string                `json:"path,omitempty"`
+	Line     int                   `json:"line,omitempty"`
+	Code     string                `json:"code,omitempty"`
+	Language string                `json:"language,omitempty"`
+	Tone     string                `json:"tone,omitempty"`
+	Severity string                `json:"severity,omitempty"`
+	Fix      string                `json:"fix,omitempty"`
+	Value    *float64              `json:"value,omitempty"`
+	Points   []surfacePoint        `json:"points,omitempty"`
+	Items    []surfaceCheck        `json:"items,omitempty"`
+	Steps    []surfaceWorkflowStep `json:"steps,omitempty"`
+	Tabs     []surfaceTab          `json:"tabs,omitempty"`
+	Blocks   []surfaceBlock        `json:"blocks,omitempty"`
+	Open     bool                  `json:"open,omitempty"`
+	Columns  int                   `json:"columns,omitempty"`
+}
+
+func validSurfaceTone(tone string) bool {
+	switch tone {
+	case "", "neutral", "good", "warn", "bad", "info":
+		return true
+	}
+	return false
+}
+
+func validSurfaceSeverity(sev string) bool {
+	switch sev {
+	case "", "critical", "high", "medium", "low", "info":
+		return true
+	}
+	return false
+}
+
+func validWorkflowStatus(status string) bool {
+	switch status {
+	case "", "done", "current", "running", "blocked", "pending":
+		return true
+	}
+	return false
+}
+
+func validSurfacePath(path string) bool {
+	return len(path) <= 1024 && validGitPath(path) && !strings.ContainsAny(path, "\\:") && surfaceText(path, 1024, false)
 }
 
 func (b surfaceBlock) valid() bool {
-	if !surfaceLabel(b.Label) {
+	return b.validDepth(0)
+}
+
+func (b surfaceBlock) validDepth(depth int) bool {
+	if depth > 2 || !surfaceLabel(b.Label) || !validSurfaceTone(b.Tone) {
+		return false
+	}
+	if b.Line < 0 || b.Line > 1_000_000 {
+		return false
+	}
+	if b.Kind != "finding" && (b.Severity != "" || b.Fix != "") {
+		return false
+	}
+	if b.Kind != "code" && b.Kind != "diff" && (b.Code != "" || b.Language != "") {
+		return false
+	}
+	if b.Kind != "workflow" && b.Steps != nil {
+		return false
+	}
+	if b.Kind != "tabs" && b.Tabs != nil {
+		return false
+	}
+	if b.Kind != "details" && b.Kind != "grid" && (b.Blocks != nil || b.Open || b.Columns != 0) {
 		return false
 	}
 	if b.Kind == "series" {
-		if len(b.Series) == 0 || len(b.Series) > 4 || !surfaceLabel(b.Unit) || b.Points != nil || b.Items != nil || b.Path != "" || b.Text != "" || b.Value != nil {
+		if len(b.Series) == 0 || len(b.Series) > 4 || !surfaceLabel(b.Unit) || b.Points != nil || b.Items != nil || b.Path != "" || b.Line != 0 || b.Text != "" || b.Value != nil {
 			return false
 		}
 		if len(b.Labels) == 0 || len(b.Labels) > 24 || slices.ContainsFunc(b.Labels, func(label string) bool { return !surfaceLabel(label) }) {
@@ -56,20 +126,77 @@ func (b surfaceBlock) valid() bool {
 		return false
 	}
 	switch b.Kind {
-	case "heading", "text", "markdown", "card", "status", "metric", "badge", "finding", "tool", "workflow":
-		return surfaceText(b.Text, 4096, true) && b.Path == "" && b.Points == nil && b.Items == nil && b.Value == nil
-	case "file", "diff", "code":
-		return len(b.Path) <= 1024 && validGitPath(b.Path) && !strings.ContainsAny(b.Path, "\\:") && surfaceText(b.Path, 1024, false) && b.Text == "" && b.Points == nil && b.Items == nil && b.Value == nil
+	case "heading", "text", "markdown", "card", "status", "metric", "badge", "tool":
+		return surfaceText(b.Text, 8192, true) && b.Path == "" && b.Line == 0 && b.Points == nil && b.Items == nil && b.Value == nil
+	case "finding":
+		if !validSurfaceSeverity(b.Severity) || !surfaceText(b.Text, 4096, true) || !surfaceText(b.Fix, 4096, true) {
+			return false
+		}
+		if b.Path != "" && !validSurfacePath(b.Path) {
+			return false
+		}
+		return b.Points == nil && b.Items == nil && b.Value == nil
+	case "workflow":
+		if b.Path != "" || b.Line != 0 || b.Points != nil || b.Items != nil || b.Value != nil {
+			return false
+		}
+		if len(b.Steps) > 0 {
+			if len(b.Steps) > 24 || !surfaceText(b.Text, 4096, true) {
+				return false
+			}
+			return !slices.ContainsFunc(b.Steps, func(s surfaceWorkflowStep) bool {
+				return !surfaceLabel(s.Title) || !surfaceText(s.Detail, 1024, true) || !validWorkflowStatus(s.Status)
+			})
+		}
+		return surfaceText(b.Text, 4096, true)
+	case "mermaid":
+		return strings.TrimSpace(b.Text) != "" && surfaceText(b.Text, 16384, true) && b.Path == "" && b.Line == 0 && b.Points == nil && b.Items == nil && b.Value == nil
+	case "file":
+		return validSurfacePath(b.Path) && b.Text == "" && b.Points == nil && b.Items == nil && b.Value == nil
+	case "diff", "code":
+		if b.Text != "" || b.Points != nil || b.Items != nil || b.Value != nil {
+			return false
+		}
+		if b.Language != "" && !surfaceLabel(b.Language) {
+			return false
+		}
+		if b.Path == "" && strings.TrimSpace(b.Code) == "" {
+			return false
+		}
+		if b.Path != "" && !validSurfacePath(b.Path) {
+			return false
+		}
+		return surfaceText(b.Code, 16384, true)
 	case "progress":
-		return b.Value != nil && *b.Value >= 0 && *b.Value <= 100 && b.Text == "" && b.Path == "" && b.Points == nil && b.Items == nil
+		return b.Value != nil && *b.Value >= 0 && *b.Value <= 100 && b.Text == "" && b.Path == "" && b.Line == 0 && b.Points == nil && b.Items == nil
 	case "comparison", "bar", "line", "pie":
-		return len(b.Points) > 0 && len(b.Points) <= 24 && b.Items == nil && b.Path == "" && b.Text == "" && b.Value == nil &&
+		return len(b.Points) > 0 && len(b.Points) <= 24 && b.Items == nil && b.Path == "" && b.Line == 0 && b.Text == "" && b.Value == nil &&
 			!slices.ContainsFunc(b.Points, func(p surfacePoint) bool {
 				return !surfaceLabel(p.Label) || p.Value == nil || math.IsNaN(*p.Value) || *p.Value < 0 || *p.Value > 1e12
 			})
 	case "checklist":
-		return len(b.Items) > 0 && len(b.Items) <= 24 && b.Points == nil && b.Path == "" && b.Text == "" && b.Value == nil &&
+		return len(b.Items) > 0 && len(b.Items) <= 24 && b.Points == nil && b.Path == "" && b.Line == 0 && b.Text == "" && b.Value == nil &&
 			!slices.ContainsFunc(b.Items, func(i surfaceCheck) bool { return !surfaceLabel(i.Label) || i.Done == nil })
+	case "tabs":
+		if depth >= 2 || len(b.Tabs) == 0 || len(b.Tabs) > 8 || b.Text != "" || b.Path != "" || b.Line != 0 || b.Points != nil || b.Items != nil || b.Value != nil {
+			return false
+		}
+		return !slices.ContainsFunc(b.Tabs, func(tab surfaceTab) bool {
+			if !surfaceLabel(tab.Label) || len(tab.Blocks) == 0 || len(tab.Blocks) > 12 {
+				return true
+			}
+			return slices.ContainsFunc(tab.Blocks, func(child surfaceBlock) bool { return !child.validDepth(depth + 1) })
+		})
+	case "details":
+		if depth >= 2 || len(b.Blocks) == 0 || len(b.Blocks) > 12 || b.Columns != 0 || b.Text != "" || b.Path != "" || b.Line != 0 || b.Points != nil || b.Items != nil || b.Value != nil {
+			return false
+		}
+		return !slices.ContainsFunc(b.Blocks, func(child surfaceBlock) bool { return !child.validDepth(depth + 1) })
+	case "grid":
+		if depth >= 2 || len(b.Blocks) == 0 || len(b.Blocks) > 12 || b.Open || (b.Columns != 0 && (b.Columns < 1 || b.Columns > 4)) || b.Text != "" || b.Path != "" || b.Line != 0 || b.Points != nil || b.Items != nil || b.Value != nil {
+			return false
+		}
+		return !slices.ContainsFunc(b.Blocks, func(child surfaceBlock) bool { return !child.validDepth(depth + 1) })
 	}
 	return false
 }
