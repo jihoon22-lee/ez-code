@@ -20,8 +20,8 @@ const (
 )
 
 const (
-	timingSourceLive      = "live"
-	timingSourceEstimated = "estimated"
+	timingSourceLive      = semconvEzCodePerformanceTimingSourceLive
+	timingSourceEstimated = semconvEzCodePerformanceTimingSourceEstimated
 )
 
 type timeInterval struct {

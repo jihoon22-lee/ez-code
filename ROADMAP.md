@@ -43,3 +43,11 @@
 - 전역 설정 기본값(ON, `SettingsModal.tsx`·탭 간 공유)과 세션별 입력창 툴바 `A2UI` 빠른 토글(`Composer.tsx`)을 추가하고 UI 스토어 심 테스트(`web/src/store/ui/seams.test.ts`)에 반영했다.
 - Go `surface_guide_test.go`·`config_trust_routes_test.go` 포함 race·lockcheck 검사, 웹 ESLint(`--max-warnings 0`)·TypeScript·Vite 빌드, 단위 테스트 153개 파일 1,577건(Istanbul 실행문 63.73%, 분기 56.47%), `mobile-a11y.pw.ts`(7/7), Chromium 1440×900·390×844 시각 검증(실시간 계산기·가중치 결정 매트릭스·선택 누적·`A2UI` 토글·가로 넘침 0px)을 통과했다.
 - **한계** 실제 유료 모델의 인라인 UI 출력 빈도와 품질은 모델별 차이를 따르며, OpenTelemetry Weaver 스키마·코드젠·CI 검증은 Phase 4에서 추가한다.
+
+### Phase 4 · OpenTelemetry Weaver 레지스트리·코드젠·CI 검증 및 v0.10.4 릴리스 준비
+
+- Daemon이 OTLP/HTTP JSON으로 내보내는 3종 Span(`invoke_agent`, `chat`, `execute_tool`)과 21개 속성(`service.*`, `error.type`, `gen_ai.*`, `ez_code.performance.*`)을 `telemetry/registry/`(`manifest.yaml`, `attributes.yaml`, `spans.yaml`, `definition_manifest/2.0`)로 단일화했다.
+- `telemetry/templates/registry/`(Go·Markdown 템플릿)와 SHA-256 고정 `weaver v0.30.0`(`scripts/weaver-check.py`, 런타임 미포함)으로 `internal/ade/telemetry_semconv_gen.go`와 `docs/telemetry-schema.md`를 생성하고, `internal/ade/telemetry.go`·`otlp.go`·`performance.go`의 문자열 키를 생성 상수로 치환했다.
+- `internal/ade/telemetry_weaver_test.go`(`TestTelemetryWeaverLiveCheckSamples`)가 실제 `turnSpan`·`usageSpan`·`toolSpan`·`encodeTraces` 출력을 Weaver `live-check` JSON으로 내보내고, `scripts/weaver-check.py`가 `registry check --future`, Go·Markdown 코드젠 일치, `live-check`(21개 속성 100% 커버리지, 미선언 속성 0건, 위반 0건)를 `.github/workflows/ci.yml`의 `go` 잡에서 검증한다.
+- 웹 버전(`web/package.json`), OMP ACP 클라이언트 버전(`internal/ade/provider_omp_acp.go`), `README.md` 설치·업데이트 안내, `release-notes/v0.10.4.md`를 v0.10.4로 맞췄다.
+- **한계** `weaver` 바이너리는 개발·CI 전용 도구로 릴리스 배포 번들에 포함하지 않으며, 런타임 OTLP 내보내기 동작은 기존 `usage-collector-test.py`(공식 Collector) 검증 경로를 그대로 유지한다.
