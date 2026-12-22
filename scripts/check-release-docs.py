@@ -13,8 +13,8 @@ REPO = Path(__file__).resolve().parents[1]
 
 
 def markdown(text):
-    # Headings and example links inside fenced snippets are not links.
-    return re.sub(r"^```[^\n]*\n.*?^```[ \t]*$", "", text, flags=re.S | re.M)
+    # Headings and example links inside fenced snippets (3+ backticks) are not links.
+    return re.sub(r"^(`{3,})[^\n]*\n.*?^\1[ \t]*$", "", text, flags=re.S | re.M)
 
 
 def anchors(text):
@@ -79,5 +79,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=REPO, help="Checkout or extracted archive to verify")
     args = parser.parse_args()
-    package = json.loads((REPO / "web/package.json").read_text())
-    check(args.root.resolve(), "v" + package["version"])
+    root = args.root.resolve()
+    pkg_path = root / "web/package.json"
+    if not pkg_path.exists():
+        pkg_path = REPO / "web/package.json"
+    package = json.loads(pkg_path.read_text())
+    check(root, "v" + package["version"])

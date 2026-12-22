@@ -126,7 +126,7 @@ func TestTelemetryWeaverLiveCheckSamples(t *testing.T) {
 		}),
 	}
 
-	raw, err := encodeTraces("0.10.4", spans)
+	raw, err := encodeTraces("0.10.5", spans)
 	if err != nil {
 		t.Fatalf("encodeTraces failed: %v", err)
 	}
