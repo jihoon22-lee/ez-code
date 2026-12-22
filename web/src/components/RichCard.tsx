@@ -548,7 +548,7 @@ function SurfaceMarkdown({ text, workspaceId }: { text: string; workspaceId: str
   const jumpToFile = useUI((s) => s.jumpToFile);
   const runInTerminal = useUI((s) => s.runInTerminal);
   const [shikiRev, setShikiRev] = useState(0);
-  const fencedLangs = useMemo(() => (text.includes("```") ? extractFencedLangs(text) : null), [text]);
+  const fencedLangs = useMemo(() => (text.includes("```") || text.includes("~~~") ? extractFencedLangs(text) : null), [text]);
 
   useEffect(() => {
     if (!fencedLangs || fencedLangs.size === 0) return;

@@ -501,10 +501,18 @@ export function parseInlineA2UIDocument(raw: string): { document?: SurfaceDocume
   return { error: "지원하지 않는 A2UI kind입니다." };
 }
 
-const FENCE_OPEN_RE = /^([ \t]{0,3})(`{3,}|~{3,})[ \t]*([a-zA-Z0-9_-]*)[ \t]*$/;
+const FENCE_OPEN_RE = /^([ \t]{0,3})(`{3,}|~{3,})[ \t]*([a-zA-Z0-9_-]*)(?:[ \t]+.*)?$/;
+const INLINE_UI_FENCE_FAST_RE = /(?:`{3,}|~{3,})[ \t]*(?:mermaid|a2ui)(?:[ \t\r\n]|$)/i;
 
 export function hasInlineUIFences(text: string): boolean {
-  return text.includes("```mermaid") || text.includes("```a2ui") || text.includes("~~~mermaid") || text.includes("~~~a2ui");
+  return INLINE_UI_FENCE_FAST_RE.test(text);
+}
+
+function isClosingFence(line: string, char: string, len: number): boolean {
+  const m = /^([ \t]{0,3})(`{3,}|~{3,})[ \t]*$/.exec(line);
+  if (!m) return false;
+  const run = m[2];
+  return run.length >= len && run[0] === char && run === char.repeat(run.length);
 }
 
 export function splitInlineUISegments(source: string, streaming = false): InlineSegment[] {
@@ -512,7 +520,7 @@ export function splitInlineUISegments(source: string, streaming = false): Inline
     return source ? [{ kind: "markdown", text: source }] : [];
   }
 
-  const lines = source.split("\n");
+  const lines = source.replace(/\r\n?/g, "\n").split("\n");
   const segments: InlineSegment[] = [];
   let mdBuf: string[] = [];
 
@@ -535,12 +543,7 @@ export function splitInlineUISegments(source: string, streaming = false): Inline
 
   for (const line of lines) {
     if (inSpecialFence) {
-      const trimmed = line.trim();
-      if (
-        trimmed.length >= inSpecialFence.len &&
-        trimmed.startsWith(inSpecialFence.char.repeat(inSpecialFence.len)) &&
-        /^[`~]+$/.test(trimmed)
-      ) {
+      if (isClosingFence(line, inSpecialFence.char, inSpecialFence.len)) {
         const body = inSpecialFence.body.join("\n").trim();
         if (inSpecialFence.lang === "mermaid") {
           segments.push({ kind: "mermaid", source: body });
@@ -557,12 +560,7 @@ export function splitInlineUISegments(source: string, streaming = false): Inline
 
     if (inOtherFence) {
       mdBuf.push(line);
-      const trimmed = line.trim();
-      if (
-        trimmed.length >= inOtherFence.len &&
-        trimmed.startsWith(inOtherFence.char.repeat(inOtherFence.len)) &&
-        /^[`~]+$/.test(trimmed)
-      ) {
+      if (isClosingFence(line, inOtherFence.char, inOtherFence.len)) {
         inOtherFence = null;
       }
       continue;

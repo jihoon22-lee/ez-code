@@ -18,7 +18,7 @@ const (
 	surfaceCatalogID   = "urn:ez-code:a2ui:catalog:v1"
 	surfaceNativeLimit = 64 << 10
 	surfaceAnswerLimit = 16 << 10
-	surfaceJSONDepth   = 10
+	surfaceJSONDepth   = 16
 )
 
 var (

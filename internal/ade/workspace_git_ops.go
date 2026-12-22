@@ -775,11 +775,11 @@ func (s *State) gitCommitMessage(w http.ResponseWriter, r *http.Request) {
 	scopes := map[string]int{}
 	names := make([]string, 0, 3)
 	for _, item := range source {
-		st := strings.ToUpper(item.Status)
-		switch {
-		case strings.Contains(st, "A") || strings.Contains(st, "?"):
+		st := strings.ToLower(strings.TrimSpace(item.Status))
+		switch st {
+		case "added", "untracked", "copied", "a", "?":
 			added++
-		case strings.Contains(st, "D"):
+		case "deleted", "d":
 			deleted++
 		default:
 			modified++

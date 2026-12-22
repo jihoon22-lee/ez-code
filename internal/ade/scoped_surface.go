@@ -95,6 +95,23 @@ func validSurfaceActions(actions []surfaceAction) bool {
 	return true
 }
 
+func hasWorkspaceOnlyBlock(blocks []surfaceBlock) bool {
+	for _, b := range blocks {
+		if b.Kind == "file" || b.Kind == "diff" || b.Kind == "code" {
+			return true
+		}
+		if len(b.Blocks) > 0 && hasWorkspaceOnlyBlock(b.Blocks) {
+			return true
+		}
+		for _, tab := range b.Tabs {
+			if hasWorkspaceOnlyBlock(tab.Blocks) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // scopedSurfaceProblem says, in a sentence for the agent, what is wrong with
 // where a request puts its surface, or "" when nothing is.
 func scopedSurfaceProblem(r nativeSurfaceRequest) string {
@@ -117,9 +134,7 @@ func scopedSurfaceProblem(r nativeSurfaceRequest) string {
 	if len(r.Actions) > 0 && r.Document.Kind == "form" {
 		return "a form has no actions: its answer is returned to the call"
 	}
-	if r.Scope == "project" && slices.ContainsFunc(r.Document.Blocks, func(b surfaceBlock) bool {
-		return b.Kind == "file" || b.Kind == "diff" || b.Kind == "code"
-	}) {
+	if r.Scope == "project" && hasWorkspaceOnlyBlock(r.Document.Blocks) {
 		return "a project surface has no file, diff or code blocks: there is no workspace to open them in"
 	}
 	return ""

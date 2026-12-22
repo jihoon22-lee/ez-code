@@ -162,6 +162,10 @@ func (s *State) emitToolUpdate(key string, data obj, started string) {
 		// V2: {"error": {"type": "tool.execution", "message": …}}
 		errText = str(object(data["error"])["message"])
 	}
+	if errText == "" {
+		// OMP ACP / Pi RPC: {"error": "message"}
+		errText = str(data["error"])
+	}
 	if errText != "" {
 		payload["error"] = clippedText(errText, 1024)
 	}

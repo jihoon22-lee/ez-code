@@ -148,18 +148,28 @@ func readJSONLFile(path string, mode jsonlReadMode) (*jsonlParsedSession, error)
 	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
 	order := 0
 	var firstUserText string
+	var lines []string
 	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
+		if l := strings.TrimSpace(scanner.Text()); l != "" {
+			lines = append(lines, l)
 		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	validLines := 0
+	for idx, line := range lines {
 		var raw obj
 		if err := json.Unmarshal([]byte(line), &raw); err != nil {
-			if mode != summaryOnly {
-				return nil, err
+			// A concurrent agent write or mid-line crash can leave a partial
+			// trailing line; skip that trailing line only if earlier valid
+			// JSONL records exist so completely corrupt files still error.
+			if mode == summaryOnly || (validLines > 0 && idx == len(lines)-1) {
+				continue
 			}
-			continue
+			return nil, err
 		}
+		validLines++
 		typ := str(raw["type"])
 		ts := parseISOOrMs(raw["timestamp"])
 		switch typ {

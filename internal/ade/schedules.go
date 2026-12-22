@@ -334,6 +334,10 @@ func (c *scheduler) fire(ctx context.Context, sc schedule, now time.Time) bool {
 		c.settle(ctx, sc, sc.Next, scheduleOutcome{status: "missed", detail: "Daemon이 꺼져 있던 동안 실행 시각이 지났습니다."})
 		return true
 	}
+	if now.Sub(due) > scheduleMissAfter && openedFor(sc) == "" && sc.LastStatus != "deferred" {
+		c.settle(ctx, sc, sc.Next, scheduleOutcome{status: "missed", detail: "절전 또는 지연으로 실행 시각이 지났습니다."})
+		return true
+	}
 	out := c.queue(ctx, sc, scheduleRunID(sc.ID, sc.Next), sc.Next)
 	if out.status != "deferred" {
 		return true
@@ -976,7 +980,11 @@ func (c *scheduler) commit(ctx context.Context, sc schedule, id string, due int6
 	now := c.now()
 	next, enabled, at := fresh.Next, fresh.Enabled, now.UnixMilli()
 	if due > 0 {
-		next, enabled = c.following(fresh, now)
+		ref := now
+		if dueTime := time.UnixMilli(due); dueTime.After(ref) {
+			ref = dueTime
+		}
+		next, enabled = c.following(fresh, ref)
 		at = due
 	}
 	_, err = tx.Exec("UPDATE prompt_schedules SET next=?,enabled=?,last_at=?,last_status='queued',last_detail='',last_session=CASE WHEN ?='' THEN last_session ELSE ? END WHERE id=?",
@@ -1021,7 +1029,11 @@ func (c *scheduler) settle(ctx context.Context, sc schedule, due int64, out sche
 	var err error
 	switch {
 	case due > 0:
-		next, enabled := c.following(sc, now)
+		ref := now
+		if dueTime := time.UnixMilli(due); dueTime.After(ref) {
+			ref = dueTime
+		}
+		next, enabled := c.following(sc, ref)
 		if out.disable {
 			next, enabled = 0, false
 		}
