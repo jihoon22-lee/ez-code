@@ -324,13 +324,14 @@ func workspaceTreePage(root *os.File, fd int, path string, stamp workspaceDirect
 			}
 			scanned++
 			if name != "" && validWorkspacePath(name) && !strings.Contains(name, "/") {
-				itemPath := name
-				if path != "" {
-					itemPath = path + "/" + name
-				}
-				if info, err := workspaceLstat(root, itemPath); err == nil {
+				var info unix.Stat_t
+				if err := unix.Fstatat(fd, name, &info, unix.AT_SYMLINK_NOFOLLOW); err == nil {
 					if len(entries) == workspaceTreePageSize {
 						return entries, &workspaceTreeCursor{stamp, offset}, nil
+					}
+					itemPath := name
+					if path != "" {
+						itemPath = path + "/" + name
 					}
 					entries = append(entries, workspaceTreeEntry(name, itemPath, info))
 				}

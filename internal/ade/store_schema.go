@@ -211,6 +211,7 @@ var registrySteps = []storeStep{
 			PRIMARY KEY (session, message_id)
 		);
 		CREATE INDEX IF NOT EXISTS idx_session_messages_updated ON session_messages_index(updated DESC);
+		CREATE INDEX IF NOT EXISTS idx_session_messages_order ON session_messages_index(session, updated DESC, message_id);
 		CREATE TABLE IF NOT EXISTS message_search_backend(
 			id INTEGER PRIMARY KEY CHECK(id=1), terms_current INTEGER NOT NULL DEFAULT 0
 		);
@@ -289,7 +290,8 @@ var registrySteps = []storeStep{
 			label TEXT NOT NULL DEFAULT '', events TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL,
 			last_success INTEGER NOT NULL DEFAULT 0, last_failure INTEGER NOT NULL DEFAULT 0,
 			failure_status INTEGER NOT NULL DEFAULT 0, failure TEXT NOT NULL DEFAULT '')`},
-	{stmt: `CREATE TABLE IF NOT EXISTS push_sent(marker TEXT PRIMARY KEY, at INTEGER NOT NULL)`},
+	{stmt: `CREATE TABLE IF NOT EXISTS push_sent(marker TEXT PRIMARY KEY, at INTEGER NOT NULL);
+		CREATE INDEX IF NOT EXISTS idx_push_sent_at ON push_sent(at)`},
 
 	// The release watermark an update and a rollback compare; its one row is
 	// seeded by openReleaseAdmission.
@@ -300,7 +302,9 @@ var registrySteps = []storeStep{
 	// row with value ''. Releases before v0.9.0 neither know nor read it.
 	{stmt: `CREATE TABLE IF NOT EXISTS shared_values(
 		kind TEXT NOT NULL, session TEXT NOT NULL, value TEXT NOT NULL,
-		revision INTEGER NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY(kind, session))`},
+		revision INTEGER NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY(kind, session));
+		CREATE INDEX IF NOT EXISTS idx_shared_values_revision ON shared_values(revision);
+		CREATE INDEX IF NOT EXISTS idx_shared_values_session ON shared_values(session)`},
 
 	// v0.9.1: what the user let a session reach in another Project ("이 세션에서
 	// 허용", boundary_grants.go). session is the root session the grant holds

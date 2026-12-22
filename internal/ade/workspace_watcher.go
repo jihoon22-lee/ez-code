@@ -35,9 +35,10 @@ var watchSkipDirs = map[string]bool{
 }
 
 type watchedWorkspace struct {
-	id     string
-	dir    string
-	gitDir string
+	id           string
+	dir          string
+	gitDir       string
+	gitCommonDir string
 }
 
 type workspaceWatcher struct {
@@ -147,13 +148,34 @@ func (ww *workspaceWatcher) remove(id, dir string) {
 	}
 }
 
+func resolveGitCommonDir(gitDir string) string {
+	if gitDir == "" {
+		return ""
+	}
+	raw, err := os.ReadFile(filepath.Join(gitDir, "commondir"))
+	if err != nil {
+		return gitDir
+	}
+	target := strings.TrimSpace(string(raw))
+	if target == "" {
+		return gitDir
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(gitDir, target)
+	}
+	return filepath.Clean(target)
+}
+
 func (ww *workspaceWatcher) register(ws Workspace) watchedWorkspace {
-	meta := watchedWorkspace{id: ws.ID, dir: ws.Directory, gitDir: resolveGitMetadataDir(ws.Directory)}
+	gitDir := resolveGitMetadataDir(ws.Directory)
+	commonDir := resolveGitCommonDir(gitDir)
+	meta := watchedWorkspace{id: ws.ID, dir: ws.Directory, gitDir: gitDir, gitCommonDir: commonDir}
 	ww.registered[ws.ID] = meta
 	ww.add(meta, meta.dir)
 	if meta.gitDir != "" {
 		ww.add(meta, meta.gitDir)
-		ww.add(meta, filepath.Join(meta.gitDir, "refs", "heads"))
+		refsDir := filepath.Join(meta.gitCommonDir, "refs", "heads")
+		ww.add(meta, refsDir)
 	}
 	entries, _ := os.ReadDir(meta.dir)
 	for _, entry := range entries {
@@ -300,10 +322,13 @@ func (ww *workspaceWatcher) handleEvent(ev fsnotify.Event) {
 		owners[id] = meta
 	}
 	if ev.Has(fsnotify.Remove) || ev.Has(fsnotify.Rename) {
-		for id := range ww.byPath[name] {
-			ww.recent[id] = slices.DeleteFunc(ww.recent[id], func(dir string) bool { return dir == name })
+		if _, watched := ww.byPath[name]; watched {
+			for id := range ww.byPath[name] {
+				ww.recent[id] = slices.DeleteFunc(ww.recent[id], func(dir string) bool { return dir == name })
+			}
+			_ = ww.watcher.Remove(name)
+			delete(ww.byPath, name)
 		}
-		delete(ww.byPath, name)
 	}
 	for _, meta := range owners {
 		ww.schedule(meta, name)
@@ -313,12 +338,20 @@ func (ww *workspaceWatcher) handleEvent(ev fsnotify.Event) {
 
 func (ww *workspaceWatcher) schedule(meta watchedWorkspace, name string) {
 	isGit := meta.gitDir != "" && (name == meta.gitDir || strings.HasPrefix(name, meta.gitDir+string(os.PathSeparator)))
+	isCommonGit := !isGit && meta.gitCommonDir != "" && meta.gitCommonDir != meta.gitDir &&
+		(name == meta.gitCommonDir || strings.HasPrefix(name, meta.gitCommonDir+string(os.PathSeparator)))
 	// Ignore noisy git object/log writes; react to HEAD, index, refs, and working tree edits
 	if isGit {
 		rel, _ := filepath.Rel(meta.gitDir, name)
 		if rel != "HEAD" && rel != "index" && !strings.HasPrefix(rel, "refs"+string(os.PathSeparator)) {
 			return
 		}
+	} else if isCommonGit {
+		rel, _ := filepath.Rel(meta.gitCommonDir, name)
+		if !strings.HasPrefix(rel, "refs"+string(os.PathSeparator)) {
+			return
+		}
+		isGit = true
 	}
 
 	p := ww.pendingFor(meta)
@@ -346,8 +379,9 @@ func (ww *workspaceWatcher) pendingFor(meta watchedWorkspace) *pendingWatchEmit 
 	if !exists {
 		wsCopy := meta
 		p = &pendingWatchEmit{ws: wsCopy, paths: map[string]bool{}, first: time.Now()}
+		target := p
 		p.timer = time.AfterFunc(workspaceWatchDebounce, func() {
-			ww.flush(wsCopy.id)
+			ww.flush(wsCopy.id, target)
 		})
 		ww.pending[meta.id] = p
 		return p
@@ -373,10 +407,10 @@ func (ww *workspaceWatcher) handleError(err error) {
 	}
 }
 
-func (ww *workspaceWatcher) flush(wsID string) {
+func (ww *workspaceWatcher) flush(wsID string, target *pendingWatchEmit) {
 	ww.mu.Lock()
 	p, ok := ww.pending[wsID]
-	if !ok || ww.closed {
+	if !ok || p != target || ww.closed {
 		ww.mu.Unlock()
 		return
 	}

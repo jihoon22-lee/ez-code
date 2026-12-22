@@ -55,6 +55,7 @@ type browserSessions struct {
 	mu             sync.Mutex
 	live           map[string]map[*http.Request]context.CancelFunc
 	cache          map[string]cachedBrowserSession
+	revokeGen      uint64
 	pairAttempt    map[string][]time.Time
 	// Wrong guesses against the issued code, identified by its digest and
 	// modification time so that a newly issued code starts from zero.
@@ -372,14 +373,23 @@ func (b *browserSessions) authorize(w http.ResponseWriter, r *http.Request) (str
 		return "", nil, nil, false
 	}
 	digest := browserDigest(cookie.Value)
-	b.mu.Lock()
-	defer b.mu.Unlock()
 	var id string
 	var expires int64
-	if cached, ok := b.cache[digest]; ok && cached.expires > now && (signedSID == "" || cached.id == signedSID) {
+	b.mu.Lock()
+	cached, hit := b.cache[digest]
+	gen := b.revokeGen
+	if hit && cached.expires > now && (signedSID == "" || cached.id == signedSID) {
 		id, expires = cached.id, cached.expires
 	} else {
-		delete(b.cache, digest)
+		if hit {
+			delete(b.cache, digest)
+		}
+		hit = false
+	}
+	b.mu.Unlock()
+
+	if !hit {
+		// Perform SQLite lookup outside b.mu so concurrent requests aren't serialized behind DB I/O.
 		if signedSID != "" {
 			err = b.db.QueryRowContext(r.Context(), "SELECT id,expires FROM browser_sessions WHERE id=? AND digest=? AND expires>?", signedSID, digest, now).Scan(&id, &expires)
 		} else {
@@ -393,13 +403,40 @@ func (b *browserSessions) authorize(w http.ResponseWriter, r *http.Request) (str
 			http.Error(w, "브라우저 권한을 확인할 수 없습니다.", http.StatusServiceUnavailable)
 			return "", nil, nil, false
 		}
-		b.cache[digest] = cachedBrowserSession{id: id, expires: expires}
+	}
+
+	b.mu.Lock()
+	if !hit {
+		if b.revokeGen != gen {
+			// A revocation raced with our DB read; re-check without holding b.mu.
+			b.mu.Unlock()
+			var checkID string
+			var checkExp int64
+			if signedSID != "" {
+				err = b.db.QueryRowContext(r.Context(), "SELECT id,expires FROM browser_sessions WHERE id=? AND digest=? AND expires>?", signedSID, digest, now).Scan(&checkID, &checkExp)
+			} else {
+				err = b.db.QueryRowContext(r.Context(), "SELECT id,expires FROM browser_sessions WHERE digest=? AND expires>?", digest, now).Scan(&checkID, &checkExp)
+			}
+			if errors.Is(err, sql.ErrNoRows) {
+				http.Error(w, "로그인이 필요합니다.", http.StatusUnauthorized)
+				return "", nil, nil, false
+			}
+			if err != nil {
+				http.Error(w, "브라우저 권한을 확인할 수 없습니다.", http.StatusServiceUnavailable)
+				return "", nil, nil, false
+			}
+			id, expires = checkID, checkExp
+			b.mu.Lock()
+		} else {
+			b.cache[digest] = cachedBrowserSession{id: id, expires: expires}
+		}
 	}
 	ctx, cancel := context.WithDeadline(r.Context(), time.Unix(expires, 0))
 	if b.live[id] == nil {
 		b.live[id] = make(map[*http.Request]context.CancelFunc)
 	}
 	b.live[id][r] = cancel
+	b.mu.Unlock()
 	done := func() {
 		b.mu.Lock()
 		defer b.mu.Unlock()
@@ -413,11 +450,12 @@ func (b *browserSessions) authorize(w http.ResponseWriter, r *http.Request) (str
 }
 
 func (b *browserSessions) revoke(ctx context.Context, id string) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
 	if _, err := b.db.ExecContext(ctx, "DELETE FROM browser_sessions WHERE id=?", id); err != nil {
 		return err
 	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.revokeGen++
 	for digest, cached := range b.cache {
 		if cached.id == id {
 			delete(b.cache, digest)

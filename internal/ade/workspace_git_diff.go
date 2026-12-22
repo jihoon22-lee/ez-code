@@ -133,6 +133,9 @@ func renderGitPatch(raw []byte, path string, before, after string) string {
 }
 
 func (g gitWorkspace) fileMode(ctx context.Context) (bool, error) {
+	if g.hasFileMode {
+		return g.fileModeVal, nil
+	}
 	out, err := g.git(ctx, 16, "config", "--type=bool", "--get", "core.filemode")
 	if err != nil && !gitExit(err, 1) {
 		return false, err

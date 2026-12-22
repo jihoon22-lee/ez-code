@@ -23,8 +23,9 @@ type branchCacheEntry struct {
 }
 
 var (
-	branchCacheMu sync.RWMutex
-	branchCache   = map[string]branchCacheEntry{}
+	branchCacheMu    sync.RWMutex
+	branchCache      = map[string]branchCacheEntry{}
+	branchRefreshing = map[string]bool{}
 )
 
 func invalidateBranchCache(dir string) {
@@ -51,7 +52,8 @@ type gitCommitSummary struct {
 
 // workspaceGitBranchCached returns the cached branch without performing blocking
 // filesystem I/O under State.mu. If the cache entry is missing or expired, it returns
-// the last known branch (if any) and refreshes asynchronously in the background.
+// the last known branch (if any) and refreshes asynchronously in the background
+// (singleflight per dir so concurrent callers don't spawn duplicate goroutines).
 func workspaceGitBranchCached(dir string) string {
 	if dir == "" {
 		return ""
@@ -59,12 +61,26 @@ func workspaceGitBranchCached(dir string) string {
 	now := time.Now()
 	branchCacheMu.RLock()
 	entry, ok := branchCache[dir]
+	refreshing := branchRefreshing[dir]
 	branchCacheMu.RUnlock()
 	if ok && now.Before(entry.expires) {
 		return entry.branch
 	}
-	// Schedule an async refresh without blocking the caller (e.g. State.mu).
-	go workspaceGitBranch(dir)
+	if !refreshing {
+		branchCacheMu.Lock()
+		if !branchRefreshing[dir] {
+			branchRefreshing[dir] = true
+			go func(target string) {
+				defer func() {
+					branchCacheMu.Lock()
+					delete(branchRefreshing, target)
+					branchCacheMu.Unlock()
+				}()
+				workspaceGitBranch(target)
+			}(dir)
+		}
+		branchCacheMu.Unlock()
+	}
 	if ok {
 		return entry.branch
 	}

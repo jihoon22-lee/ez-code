@@ -40,15 +40,39 @@
     },
     {
       "type": "index",
+      "name": "idx_push_sent_at",
+      "table": "push_sent",
+      "sql": "CREATE INDEX idx_push_sent_at ON push_sent(at)"
+    },
+    {
+      "type": "index",
       "name": "idx_session_checkpoints_session",
       "table": "session_checkpoints",
       "sql": "CREATE INDEX idx_session_checkpoints_session ON session_checkpoints(session, created)"
     },
     {
       "type": "index",
+      "name": "idx_session_messages_order",
+      "table": "session_messages_index",
+      "sql": "CREATE INDEX idx_session_messages_order ON session_messages_index(session, updated DESC, message_id)"
+    },
+    {
+      "type": "index",
       "name": "idx_session_messages_updated",
       "table": "session_messages_index",
       "sql": "CREATE INDEX idx_session_messages_updated ON session_messages_index(updated DESC)"
+    },
+    {
+      "type": "index",
+      "name": "idx_shared_values_revision",
+      "table": "shared_values",
+      "sql": "CREATE INDEX idx_shared_values_revision ON shared_values(revision)"
+    },
+    {
+      "type": "index",
+      "name": "idx_shared_values_session",
+      "table": "shared_values",
+      "sql": "CREATE INDEX idx_shared_values_session ON shared_values(session)"
     },
     {
       "type": "index",

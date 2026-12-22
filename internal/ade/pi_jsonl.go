@@ -125,6 +125,58 @@ func parseJSONLFile(path string) (*jsonlParsedSession, error) {
 	return readJSONLFile(path, fullTree)
 }
 
+// jsonlSummaryLine is a lightweight typed decoder for summaryOnly scans,
+// avoiding generic map[string]any allocations across every JSONL record.
+type jsonlSummaryLine struct {
+	Type          string          `json:"type"`
+	Timestamp     any             `json:"timestamp"`
+	UpdatedAt     any             `json:"updatedAt"`
+	Title         string          `json:"title"`
+	ID            string          `json:"id"`
+	CWD           string          `json:"cwd"`
+	ParentSession string          `json:"parentSession"`
+	Name          string          `json:"name"`
+	Model         string          `json:"model"`
+	Provider      string          `json:"provider"`
+	ModelID       string          `json:"modelId"`
+	ThinkingLevel string          `json:"thinkingLevel"`
+	Message       json.RawMessage `json:"message"`
+}
+
+type jsonlSummaryMessage struct {
+	Role     string          `json:"role"`
+	Provider string          `json:"provider"`
+	Model    string          `json:"model"`
+	Content  json.RawMessage `json:"content"`
+}
+
+func extractSummaryUserText(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var parts []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(raw, &parts) == nil {
+		var b strings.Builder
+		for _, p := range parts {
+			if p.Type == "text" && p.Text != "" {
+				if b.Len() > 0 {
+					b.WriteByte('\n')
+				}
+				b.WriteString(p.Text)
+			}
+		}
+		return b.String()
+	}
+	return ""
+}
+
 func readJSONLFile(path string, mode jsonlReadMode) (*jsonlParsedSession, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -148,92 +200,178 @@ func readJSONLFile(path string, mode jsonlReadMode) (*jsonlParsedSession, error)
 	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
 	order := 0
 	var firstUserText string
-	var lines []string
-	for scanner.Scan() {
-		if l := strings.TrimSpace(scanner.Text()); l != "" {
-			lines = append(lines, l)
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, err
-	}
-	validLines := 0
-	for idx, line := range lines {
-		var raw obj
-		if err := json.Unmarshal([]byte(line), &raw); err != nil {
-			// A concurrent agent write or mid-line crash can leave a partial
-			// trailing line; skip that trailing line only if earlier valid
-			// JSONL records exist so completely corrupt files still error.
-			if mode == summaryOnly || (validLines > 0 && idx == len(lines)-1) {
+
+	if mode == summaryOnly {
+		for scanner.Scan() {
+			line := strings.TrimSpace(scanner.Text())
+			if line == "" {
 				continue
 			}
+			var rec jsonlSummaryLine
+			if err := json.Unmarshal([]byte(line), &rec); err != nil {
+				continue
+			}
+			ts := parseISOOrMs(rec.Timestamp)
+			switch rec.Type {
+			case "title":
+				if t := strings.TrimSpace(rec.Title); t != "" {
+					parsed.Summary.Title = t
+				}
+				if u := parseISOOrMs(rec.UpdatedAt); u > parsed.Summary.UpdatedMs {
+					parsed.Summary.UpdatedMs = u
+				}
+				continue
+			case "session":
+				if rec.ID != "" {
+					parsed.Summary.ID = rec.ID
+				}
+				if rec.CWD != "" {
+					parsed.Summary.CWD = rec.CWD
+				}
+				if rec.ParentSession != "" {
+					parsed.Summary.ParentSession = rec.ParentSession
+				}
+				if ts > 0 {
+					parsed.Summary.CreatedMs = ts
+				}
+				continue
+			}
+			if ts > parsed.Summary.UpdatedMs {
+				parsed.Summary.UpdatedMs = ts
+			}
+			switch rec.Type {
+			case "session_info":
+				if name := strings.TrimSpace(rec.Name); name != "" {
+					parsed.Summary.Title = name
+				}
+			case "model_change":
+				if full := strings.TrimSpace(rec.Model); strings.Contains(full, "/") {
+					parsed.Summary.Model = full
+				} else if prov, mid := strings.TrimSpace(rec.Provider), strings.TrimSpace(rec.ModelID); prov != "" && mid != "" {
+					parsed.Summary.Model = prov + "/" + mid
+				}
+			case "thinking_level_change":
+				if rec.ThinkingLevel != "" {
+					parsed.Summary.ThinkingLevel = rec.ThinkingLevel
+				}
+			case "message":
+				if len(rec.Message) > 0 {
+					var msg jsonlSummaryMessage
+					if json.Unmarshal(rec.Message, &msg) == nil {
+						if msg.Role == "user" && firstUserText == "" {
+							firstUserText = extractSummaryUserText(msg.Content)
+						}
+						if msg.Role == "assistant" && msg.Provider != "" && msg.Model != "" {
+							parsed.Summary.Model = msg.Provider + "/" + msg.Model
+						}
+					}
+				}
+			}
+		}
+		if err := scanner.Err(); err != nil {
 			return nil, err
 		}
-		validLines++
-		typ := str(raw["type"])
-		ts := parseISOOrMs(raw["timestamp"])
-		switch typ {
-		case "title":
-			if t := strings.TrimSpace(str(raw["title"])); t != "" {
-				parsed.Summary.Title = t
-			}
-			if u := parseISOOrMs(raw["updatedAt"]); u > parsed.Summary.UpdatedMs {
-				parsed.Summary.UpdatedMs = u
-			}
-			continue
-		case "session":
-			if id := str(raw["id"]); id != "" {
-				parsed.Summary.ID = id
-			}
-			if cwd := str(raw["cwd"]); cwd != "" {
-				parsed.Summary.CWD = cwd
-			}
-			if parent := str(raw["parentSession"]); parent != "" {
-				parsed.Summary.ParentSession = parent
-			}
-			if ts > 0 {
-				parsed.Summary.CreatedMs = ts
-			}
-			continue
-		}
-		entry := jsonlEntry{
-			Raw:       raw,
-			Type:      typ,
-			ID:        str(raw["id"]),
-			ParentID:  str(raw["parentId"]),
-			Timestamp: ts,
-			Order:     order,
-		}
-		order++
-		if mode != summaryOnly {
-			parsed.Entries = append(parsed.Entries, entry)
-		}
-		if ts > parsed.Summary.UpdatedMs {
-			parsed.Summary.UpdatedMs = ts
-		}
-		switch typ {
-		case "session_info":
-			if name := strings.TrimSpace(str(raw["name"])); name != "" {
-				parsed.Summary.Title = name
-			}
-		case "model_change":
-			if m := extractModelChange(raw); m != "" {
-				parsed.Summary.Model = m
-			}
-		case "thinking_level_change":
-			if lvl := str(raw["thinkingLevel"]); lvl != "" {
-				parsed.Summary.ThinkingLevel = lvl
-			}
-		case "message":
-			msg := object(raw["message"])
-			role := str(msg["role"])
-			if role == "user" && firstUserText == "" {
-				firstUserText = extractPiMessageText(msg)
-			}
-			if role == "assistant" {
-				if prov, mod := str(msg["provider"]), str(msg["model"]); prov != "" && mod != "" {
-					parsed.Summary.Model = prov + "/" + mod
+	} else {
+		// Stream with 1-line lookahead so we never buffer the entire file as
+		// []string while still knowing whether an invalid line is the final line.
+		validLines := 0
+		var pending []byte
+		processLine := func(line []byte, isLast bool) error {
+			var raw obj
+			if err := json.Unmarshal(line, &raw); err != nil {
+				// A concurrent agent write or mid-line crash can leave a partial
+				// trailing line; skip that trailing line only if earlier valid
+				// JSONL records exist so completely corrupt files still error.
+				if validLines > 0 && isLast {
+					return nil
 				}
+				return err
+			}
+			validLines++
+			typ := str(raw["type"])
+			ts := parseISOOrMs(raw["timestamp"])
+			switch typ {
+			case "title":
+				if t := strings.TrimSpace(str(raw["title"])); t != "" {
+					parsed.Summary.Title = t
+				}
+				if u := parseISOOrMs(raw["updatedAt"]); u > parsed.Summary.UpdatedMs {
+					parsed.Summary.UpdatedMs = u
+				}
+				return nil
+			case "session":
+				if id := str(raw["id"]); id != "" {
+					parsed.Summary.ID = id
+				}
+				if cwd := str(raw["cwd"]); cwd != "" {
+					parsed.Summary.CWD = cwd
+				}
+				if parent := str(raw["parentSession"]); parent != "" {
+					parsed.Summary.ParentSession = parent
+				}
+				if ts > 0 {
+					parsed.Summary.CreatedMs = ts
+				}
+				return nil
+			}
+			entry := jsonlEntry{
+				Raw:       raw,
+				Type:      typ,
+				ID:        str(raw["id"]),
+				ParentID:  str(raw["parentId"]),
+				Timestamp: ts,
+				Order:     order,
+			}
+			order++
+			parsed.Entries = append(parsed.Entries, entry)
+			if ts > parsed.Summary.UpdatedMs {
+				parsed.Summary.UpdatedMs = ts
+			}
+			switch typ {
+			case "session_info":
+				if name := strings.TrimSpace(str(raw["name"])); name != "" {
+					parsed.Summary.Title = name
+				}
+			case "model_change":
+				if m := extractModelChange(raw); m != "" {
+					parsed.Summary.Model = m
+				}
+			case "thinking_level_change":
+				if lvl := str(raw["thinkingLevel"]); lvl != "" {
+					parsed.Summary.ThinkingLevel = lvl
+				}
+			case "message":
+				msg := object(raw["message"])
+				role := str(msg["role"])
+				if role == "user" && firstUserText == "" {
+					firstUserText = extractPiMessageText(msg)
+				}
+				if role == "assistant" {
+					if prov, mod := str(msg["provider"]), str(msg["model"]); prov != "" && mod != "" {
+						parsed.Summary.Model = prov + "/" + mod
+					}
+				}
+			}
+			return nil
+		}
+		for scanner.Scan() {
+			trimmed := strings.TrimSpace(scanner.Text())
+			if trimmed == "" {
+				continue
+			}
+			if pending != nil {
+				if err := processLine(pending, false); err != nil {
+					return nil, err
+				}
+			}
+			pending = []byte(trimmed)
+		}
+		if err := scanner.Err(); err != nil {
+			return nil, err
+		}
+		if pending != nil {
+			if err := processLine(pending, true); err != nil {
+				return nil, err
 			}
 		}
 	}

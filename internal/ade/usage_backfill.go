@@ -17,6 +17,7 @@ func (s *State) backfillUsage(ctx context.Context) {
 	if s.usage == nil {
 		return
 	}
+	idleDelay := time.Second
 	for ctx.Err() == nil {
 		advanced := false
 		now := time.Now()
@@ -61,14 +62,18 @@ func (s *State) backfillUsage(ctx context.Context) {
 				}
 			}
 		}
-		delay := time.Second
+		delay := idleDelay
 		if advanced {
 			delay = 150 * time.Millisecond
+			idleDelay = time.Second
+		} else {
+			idleDelay = min(idleDelay*2, 5*time.Second)
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-s.usage.wake:
+			idleDelay = time.Second
 		case <-time.After(delay):
 		}
 	}
