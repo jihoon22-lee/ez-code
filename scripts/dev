@@ -292,8 +292,11 @@ def await_role(role, cfg, proc, earlier, record, hold):
             release.atomic_text(record, earlier.decode())
         return RuntimeError(f"{role} exited. See {root}/{role}.log")
 
-    deadline = time.monotonic() + 60.0
-    while time.monotonic() < deadline:
+    clock = getattr(time, "monotonic", None)
+    deadline = clock() + 60.0 if clock else None
+    for _ in range(400):
+        if deadline is not None and clock() >= deadline:
+            break
         if proc.poll() is not None:
             raise exited()
         try:
