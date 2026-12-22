@@ -2,23 +2,26 @@ import MarkdownIt from "markdown-it";
 
 // Fix CommonMark right-flanking emphasis failure when Korean Hangul immediately
 // follows closing punctuation inside **...**, e.g. "**방법 3 (반복문)**이 가장..."
-const KOREAN_BOLD_INLINE_RE = /^\*\*([^*\n]+?[)\]}'"”’`%])\*\*(?=[가-힣])/;
+// Sticky (/y) avoids O(N^2) substring slices on every "**".
+const KOREAN_BOLD_INLINE_RE = /\*\*([^*\n]+?[)\]}'"”’`%.!?~>』」》】℃$])\*\*(?=[가-힣])/y;
 
 export function koreanBoldPlugin(md: InstanceType<typeof MarkdownIt>) {
   md.inline.ruler.before("emphasis", "korean_bold", (state, silent) => {
-    // Fast-path guard: skip immediately unless current char is '*' (0x2A),
-    // preventing O(N^2) substring allocations on every character.
     if (state.src.charCodeAt(state.pos) !== 0x2a || state.src.charCodeAt(state.pos + 1) !== 0x2a) {
       return false;
     }
-    const src = state.src.slice(state.pos);
-    const match = KOREAN_BOLD_INLINE_RE.exec(src);
+    KOREAN_BOLD_INLINE_RE.lastIndex = state.pos;
+    const match = KOREAN_BOLD_INLINE_RE.exec(state.src);
     if (!match) return false;
     if (!silent) {
       const open = state.push("strong_open", "strong", 1);
       open.markup = "**";
-      const inner = state.push("text", "", 0);
-      inner.content = match[1];
+      // Parse nested inline markup (such as `code` or links) inside the bold span.
+      const innerTokens: typeof state.tokens = [];
+      md.inline.parse(match[1], md, state.env, innerTokens);
+      for (const tok of innerTokens) {
+        state.tokens.push(tok);
+      }
       const close = state.push("strong_close", "strong", -1);
       close.markup = "**";
     }
@@ -160,7 +163,7 @@ export function normalizeCodeLang(rawLang: string): string {
 
 export function extractFencedLangs(source: string): Set<string> {
   const langs = new Set<string>();
-  const re = /^```([a-zA-Z0-9_+-]+)/gm;
+  const re = /^[ \t]{0,3}(?:`{3,}|~{3,})[ \t]*([a-zA-Z0-9_+-]+)/gm;
   let m: RegExpExecArray | null;
   while ((m = re.exec(source)) !== null) {
     const norm = normalizeCodeLang(m[1]);

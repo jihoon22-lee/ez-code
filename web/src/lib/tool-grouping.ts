@@ -7,8 +7,11 @@ export type ToolCategory = "reasoning" | "read" | "edit" | "shell" | "web" | "ag
 const READ_TOOLS = new Set([
   "read",
   "read_file",
+  "read_text_file",
   "view",
   "view_file",
+  "view_file_outline",
+  "view_code_item",
   "cat",
   "grep",
   "grep_search",
@@ -17,7 +20,9 @@ const READ_TOOLS = new Set([
   "glob",
   "find",
   "find_by_name",
+  "find_files",
   "search",
+  "search_files",
   "codebase_search",
   "list",
   "ls",
@@ -31,24 +36,31 @@ const EDIT_TOOLS = new Set([
   "edit_file",
   "write",
   "write_file",
+  "write_to_file",
   "create_file",
   "replace_file_content",
   "multi_replace_file_content",
   "apply_patch",
+  "apply_diff",
   "patch",
   "multiedit",
   "str_replace",
+  "notebook_edit",
   "delete_file",
   "rm_file",
 ]);
 
 const SHELL_TOOLS = new Set([
   "shell",
+  "shell_command",
   "bash",
   "exec",
   "exec_command",
   "run_command",
+  "run_shell_command",
+  "command_status",
   "command",
+  "execute",
   "terminal",
 ]);
 
@@ -59,12 +71,15 @@ const WEB_TOOLS = new Set([
   "webfetch",
   "fetch",
   "fetch_url",
+  "read_url_content",
   "open_url",
 ]);
 
 const AGENT_TOOLS = new Set([
   "subagent",
   "invoke_subagent",
+  "spawn_agent",
+  "send_message",
   "task",
   "agent",
   "delegate",
@@ -72,13 +87,16 @@ const AGENT_TOOLS = new Set([
 ]);
 
 function normalizeToolName(raw?: string): string {
-  const lower = (raw ?? "").trim().toLowerCase();
+  let lower = (raw ?? "").trim().toLowerCase();
   if (!lower) return "";
-  // Strip MCP / namespace prefix when matching standard categories (e.g. "fs:read_file" -> "read_file").
-  const lastColon = lower.lastIndexOf(":");
-  const lastSlash = lower.lastIndexOf("/");
-  const sep = Math.max(lastColon, lastSlash);
-  return sep >= 0 ? lower.slice(sep + 1) : lower;
+  // Strip MCP / namespace prefixes: "fs:read_file", "pkg/read_file",
+  // "mcp__filesystem__read_text_file", "functions.exec_command", "mcp_read_file".
+  const dunder = lower.lastIndexOf("__");
+  if (dunder >= 0) lower = lower.slice(dunder + 2);
+  const sep = Math.max(lower.lastIndexOf(":"), lower.lastIndexOf("/"), lower.lastIndexOf("."));
+  if (sep >= 0) lower = lower.slice(sep + 1);
+  if (lower.startsWith("mcp_")) lower = lower.slice(4);
+  return lower;
 }
 
 export function classifyToolPart(part: ConversationPart): ToolCategory {
@@ -116,9 +134,45 @@ export function countDiffLines(diff?: string): DiffStats {
   if (!diff) return { added: 0, deleted: 0 };
   let added = 0;
   let deleted = 0;
-  for (const line of diff.split("\n")) {
-    if (line.startsWith("+") && !line.startsWith("+++")) added++;
-    else if (line.startsWith("-") && !line.startsWith("---")) deleted++;
+  const lines = diff.replace(/\r\n?/g, "\n").split("\n");
+  let sawHunk = false;
+  let inHunk = false;
+  let remOld = 0;
+  let remNew = 0;
+  for (const line of lines) {
+    const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+    if (hunk) {
+      sawHunk = true;
+      inHunk = true;
+      remOld = hunk[2] !== undefined ? Number(hunk[2]) : 1;
+      remNew = hunk[4] !== undefined ? Number(hunk[4]) : 1;
+      continue;
+    }
+    if (inHunk) {
+      if (line.startsWith("+") && remNew > 0) {
+        added++;
+        remNew--;
+        if (remOld === 0 && remNew === 0) inHunk = false;
+      } else if (line.startsWith("-") && remOld > 0) {
+        deleted++;
+        remOld--;
+        if (remOld === 0 && remNew === 0) inHunk = false;
+      } else if (line.startsWith("\\")) {
+        // "\ No newline at end of file"
+      } else if ((line.startsWith(" ") || line === "") && (remOld > 0 || remNew > 0)) {
+        if (remOld > 0) remOld--;
+        if (remNew > 0) remNew--;
+        if (remOld === 0 && remNew === 0) inHunk = false;
+      } else {
+        inHunk = false;
+      }
+      continue;
+    }
+    // Headerless fallback diffs (no @@ hunks)
+    if (!sawHunk) {
+      if (line.startsWith("+") && !line.startsWith("+++ ")) added++;
+      else if (line.startsWith("-") && !line.startsWith("--- ")) deleted++;
+    }
   }
   return { added, deleted };
 }
@@ -209,8 +263,9 @@ export function stepPreviewLabel(part: ConversationPart, workspaceDir?: string):
     const first = (part.detail ?? "").trim().split("\n")[0]?.trim() ?? "";
     return first ? `생각: ${first}` : "생각 과정";
   }
-  const relPath = part.path && workspaceDir && part.path.startsWith(workspaceDir)
-    ? part.path.slice(workspaceDir.length).replace(/^\/+/, "")
+  const cleanDir = workspaceDir?.replace(/\/+$/, "");
+  const relPath = part.path && cleanDir && (part.path === cleanDir || part.path.startsWith(`${cleanDir}/`))
+    ? part.path.slice(cleanDir.length).replace(/^\/+/, "")
     : part.path ?? "";
   if (cat === "shell") {
     const cmd = typeof part.input?.command === "string" ? part.input.command.trim() : "";

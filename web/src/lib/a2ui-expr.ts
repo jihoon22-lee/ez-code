@@ -27,9 +27,27 @@ function tokenize(src: string): Token[] {
       i++;
       continue;
     }
-    if (ch >= "0" && ch <= "9") {
+    if ((ch >= "0" && ch <= "9") || (ch === "." && i + 1 < src.length && src[i + 1] >= "0" && src[i + 1] <= "9")) {
       let end = i;
-      while (end < src.length && /[0-9.]/.test(src[end])) end++;
+      let seenDot = false;
+      while (end < src.length) {
+        const c = src[end];
+        if (c >= "0" && c <= "9") {
+          end++;
+        } else if (c === "." && !seenDot) {
+          seenDot = true;
+          end++;
+        } else {
+          break;
+        }
+      }
+      if (end < src.length && (src[end] === "e" || src[end] === "E")) {
+        let expEnd = end + 1;
+        if (expEnd < src.length && (src[expEnd] === "+" || src[expEnd] === "-")) expEnd++;
+        const digitsStart = expEnd;
+        while (expEnd < src.length && src[expEnd] >= "0" && src[expEnd] <= "9") expEnd++;
+        if (expEnd > digitsStart) end = expEnd;
+      }
       const n = Number(src.slice(i, end));
       if (!Number.isFinite(n)) throw new Error("invalid number");
       out.push({ t: "num", v: n });
@@ -43,6 +61,12 @@ function tokenize(src: string): Token[] {
       while (i < src.length && src[i] !== quote) {
         if (src[i] === "\\" && i + 1 < src.length) {
           i++;
+          const esc = src[i++];
+          if (esc === "n") s += "\n";
+          else if (esc === "t") s += "\t";
+          else if (esc === "r") s += "\r";
+          else s += esc;
+          continue;
         }
         s += src[i++];
       }
@@ -53,7 +77,7 @@ function tokenize(src: string): Token[] {
     }
     if (ch === "$") {
       let end = i + 1;
-      while (end < src.length && /[A-Za-z0-9_.-]/.test(src[end])) end++;
+      while (end < src.length && /[A-Za-z0-9_.]/.test(src[end])) end++;
       const name = src.slice(i + 1, end);
       if (!name) throw new Error("empty variable");
       out.push({ t: "var", v: name });
@@ -62,7 +86,7 @@ function tokenize(src: string): Token[] {
     }
     if (ch === "@" && src[i + 1] === "/") {
       let end = i + 2;
-      while (end < src.length && /[A-Za-z0-9_./-]/.test(src[end])) end++;
+      while (end < src.length && /[A-Za-z0-9_./]/.test(src[end])) end++;
       const name = src.slice(i + 2, end).replace(/\//g, ".");
       if (!name) throw new Error("empty path");
       out.push({ t: "var", v: name });
@@ -79,8 +103,14 @@ function tokenize(src: string): Token[] {
       i = end;
       continue;
     }
+    const three = src.slice(i, i + 3);
+    if (three === "===" || three === "!==") {
+      out.push({ t: "op", v: three === "===" ? "==" : "!=" });
+      i += 3;
+      continue;
+    }
     const two = src.slice(i, i + 2);
-    if (["==", "!=", "<=", ">=", "&&", "||", "??"].includes(two)) {
+    if (["==", "!=", "<=", ">=", "&&", "||", "??", "**"].includes(two)) {
       out.push({ t: "op", v: two });
       i += 2;
       continue;
@@ -106,6 +136,7 @@ function readStatePath(state: A2UIState, path: string): unknown {
   for (const part of parts) {
     if (!part || FORBIDDEN_KEYS.has(part)) return undefined;
     if (cur === null || cur === undefined || typeof cur !== "object") return undefined;
+    if (!Object.prototype.hasOwnProperty.call(cur, part)) return undefined;
     cur = (cur as Record<string, unknown>)[part];
   }
   return cur;
@@ -225,7 +256,7 @@ export function evaluateA2UIExpr(expr: string, state: A2UIState): unknown {
     while (isTok("op", "||")) {
       consume();
       const right = parseAnd(depth);
-      left = Boolean(left) || Boolean(right);
+      left = left || right;
     }
     return left;
   }
@@ -235,7 +266,7 @@ export function evaluateA2UIExpr(expr: string, state: A2UIState): unknown {
     while (isTok("op", "&&")) {
       consume();
       const right = parseEquality(depth);
-      left = Boolean(left) && Boolean(right);
+      left = left && right;
     }
     return left;
   }
@@ -284,10 +315,10 @@ export function evaluateA2UIExpr(expr: string, state: A2UIState): unknown {
   }
 
   function parseMultiplicative(depth: number): unknown {
-    let left = parseUnary(depth);
+    let left = parsePower(depth);
     while (isTok("op", "*", "/", "%")) {
       const op = (consume() as { t: "op"; v: string }).v;
-      const right = parseUnary(depth);
+      const right = parsePower(depth);
       const ln = toNum(left);
       const rn = toNum(right);
       if (op === "*") left = ln * rn;
@@ -297,10 +328,25 @@ export function evaluateA2UIExpr(expr: string, state: A2UIState): unknown {
     return left;
   }
 
+  function parsePower(depth: number): unknown {
+    const base = parseUnary(depth);
+    if (isTok("op", "**")) {
+      consume();
+      const exp = parsePower(depth + 1);
+      const res = toNum(base) ** toNum(exp);
+      return Number.isFinite(res) ? res : 0;
+    }
+    return base;
+  }
+
   function parseUnary(depth: number): unknown {
     if (isTok("op", "-")) {
       consume();
       return -toNum(parseUnary(depth + 1));
+    }
+    if (isTok("op", "+")) {
+      consume();
+      return +toNum(parseUnary(depth + 1));
     }
     if (isTok("op", "!")) {
       consume();
@@ -366,8 +412,49 @@ export function formatA2UIValue(v: unknown): string {
 
 export function interpolateA2UIText(template: string, state: A2UIState): string {
   if (!template.includes("{{")) return template;
-  return template.replace(/\{\{([^}]{1,512})\}\}/g, (_match, expr: string) => {
+  let out = "";
+  let i = 0;
+  while (i < template.length) {
+    const start = template.indexOf("{{", i);
+    if (start < 0) {
+      out += template.slice(i);
+      break;
+    }
+    out += template.slice(i, start);
+    let j = start + 2;
+    let quote: string | null = null;
+    let closeAt = -1;
+    const limit = Math.min(template.length, start + 2 + MAX_EXPR_LEN);
+    while (j < limit) {
+      const ch = template[j];
+      if (quote) {
+        if (ch === "\\" && j + 1 < limit) {
+          j += 2;
+          continue;
+        }
+        if (ch === quote) quote = null;
+        j++;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        j++;
+        continue;
+      }
+      if (ch === "}" && j + 1 < template.length && template[j + 1] === "}") {
+        closeAt = j;
+        break;
+      }
+      j++;
+    }
+    if (closeAt < 0) {
+      out += template.slice(start);
+      break;
+    }
+    const expr = template.slice(start + 2, closeAt);
     const value = evaluateA2UIExpr(expr, state);
-    return value === undefined ? "" : formatA2UIValue(value);
-  });
+    out += value === undefined ? "" : formatA2UIValue(value);
+    i = closeAt + 2;
+  }
+  return out;
 }

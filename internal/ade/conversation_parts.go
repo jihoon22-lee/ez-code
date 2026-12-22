@@ -259,10 +259,21 @@ func (p *Provider) conversationMessage(item obj, timeline bool) (historyMessage,
 					break
 				}
 			}
-			if timing := object(state["time"]); timing != nil {
-				if s0, ok1 := timing["start"].(float64); ok1 {
-					if s1, ok2 := timing["end"].(float64); ok2 && s1 >= s0 {
-						next.DurationMs = int64(s1 - s0)
+			if timing := object(part["time"]); timing != nil {
+				s0, ok1 := timing["ran"].(float64)
+				if !ok1 || s0 <= 0 {
+					s0, ok1 = timing["created"].(float64)
+				}
+				if s1, ok2 := timing["completed"].(float64); ok1 && ok2 && s1 >= s0 && s0 > 0 {
+					next.DurationMs = int64(s1 - s0)
+				}
+			}
+			if next.DurationMs == 0 {
+				if timing := object(state["time"]); timing != nil {
+					if s0, ok1 := timing["start"].(float64); ok1 {
+						if s1, ok2 := timing["end"].(float64); ok2 && s1 >= s0 {
+							next.DurationMs = int64(s1 - s0)
+						}
 					}
 				}
 			}

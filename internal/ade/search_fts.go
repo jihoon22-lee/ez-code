@@ -45,11 +45,21 @@ func (idx *messageSearchIndex) writeMessages(tx *sql.Tx, row Session, msgs []his
 		if runes := []rune(text); len(runes) > searchMessageLimit {
 			text = string(runes[:searchMessageLimit])
 		}
+		msgUpdated := m.Completed
+		if msgUpdated <= 0 {
+			msgUpdated = m.Created
+		}
+		if msgUpdated <= 0 {
+			msgUpdated = row.Updated
+		}
+		if msgUpdated <= 0 {
+			msgUpdated = now
+		}
 		result, err := tx.Exec(`INSERT INTO session_messages_index(session,message_id,project,title,role,body,updated)
 			VALUES(?,?,?,?,?,?,?) ON CONFLICT(session,message_id) DO UPDATE SET
 			project=excluded.project,title=excluded.title,role=excluded.role,body=excluded.body,updated=excluded.updated
-			WHERE project!=excluded.project OR title!=excluded.title OR role!=excluded.role OR body!=excluded.body`,
-			row.storedKey(), m.ID, row.Project, row.Title, m.Role, text, now)
+			WHERE project!=excluded.project OR title!=excluded.title OR role!=excluded.role OR body!=excluded.body OR updated!=excluded.updated`,
+			row.storedKey(), m.ID, row.Project, row.Title, m.Role, text, msgUpdated)
 		if err != nil {
 			return err
 		}
@@ -76,6 +86,13 @@ func makeExcerpt(body, query string) string {
 	lowerClean := strings.ToLower(clean)
 	lowerQ := strings.ToLower(strings.TrimSpace(query))
 	pos := strings.Index(lowerClean, lowerQ)
+	if pos < 0 {
+		for _, word := range strings.Fields(lowerQ) {
+			if idx := strings.Index(lowerClean, word); idx >= 0 && (pos < 0 || idx < pos) {
+				pos = idx
+			}
+		}
+	}
 	if pos < 0 {
 		return string(runes[:120]) + "…"
 	}
@@ -165,12 +182,55 @@ func (idx *messageSearchIndex) search(ctx context.Context, query string, limit i
 		}
 	}
 	if len(out) < limit {
-		// Substrings can start in the middle of a token. Start this
-		// scan at the visible sessions and use the session index.
-		const substring = visible + ` JOIN session_messages_index m ON m.session=p.session
-			WHERE instr(lower(m.body),?)>0 OR instr(lower(m.title),?)>0`
-		q := strings.ToLower(query)
-		if err := collect(substring, allowed, q, q); err != nil {
+		// Substrings can start in the middle of a token (e.g. Korean compound
+		// suffixes or code identifiers). Match each query word independently
+		// across body + title, and ask SQL for enough rows to cover already-seen
+		// FTS sessions without under-returning.
+		words := strings.Fields(strings.ToLower(query))
+		if len(words) == 0 {
+			words = []string{strings.ToLower(query)}
+		}
+		if len(words) > 6 {
+			words = words[:6]
+		}
+		var conds []string
+		subArgs := []any{allowed}
+		for _, w := range words {
+			conds = append(conds, `(instr(lower(m.body),?)>0 OR instr(lower(m.title),?)>0)`)
+			subArgs = append(subArgs, w, w)
+		}
+		substring := visible + ` JOIN session_messages_index m ON m.session=p.session
+			WHERE ` + strings.Join(conds, " AND ")
+		fetchLimit := limit + len(seen)
+		sqlText := `WITH ranked AS (
+			SELECT m.rowid AS rid,m.session,m.updated,
+			row_number() OVER (PARTITION BY m.session ORDER BY m.updated DESC,m.message_id) AS n
+			FROM ` + substring + `)
+			SELECT m.session,m.project,m.title,m.body FROM ranked r
+			JOIN session_messages_index m ON m.rowid=r.rid
+			WHERE r.n=1 ORDER BY r.updated DESC,r.session LIMIT ?`
+		rows, err := idx.db.QueryContext(ctx, sqlText, append(subArgs, fetchLimit)...)
+		if err != nil {
+			return nil, 0, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var hit messageSearchHit
+			var body string
+			if err := rows.Scan(&hit.Session, &hit.Project, &hit.Title, &body); err != nil {
+				return nil, 0, err
+			}
+			if seen[hit.Session] {
+				continue
+			}
+			seen[hit.Session] = true
+			hit.Snippet = makeExcerpt(body, query)
+			out = append(out, hit)
+			if len(out) == limit {
+				break
+			}
+		}
+		if err := rows.Err(); err != nil {
 			return nil, 0, err
 		}
 	}

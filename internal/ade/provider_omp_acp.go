@@ -768,9 +768,11 @@ func (a *ompACPAdapter) handleSessionUpdate(params obj) {
 		}
 	case "tool_call":
 		callID := str(update["toolCallId"])
-		name := str(update["title"])
-		if name == "" {
-			name = str(update["kind"])
+		kind := strings.TrimSpace(str(update["kind"]))
+		title := strings.TrimSpace(str(update["title"]))
+		name := kind
+		if name == "" && title != "" && telemetryToolName.MatchString(title) {
+			name = title
 		}
 		if name == "" {
 			name = "tool"
@@ -782,6 +784,9 @@ func (a *ompACPAdapter) handleSessionUpdate(params obj) {
 			"id":                 callID,
 			"name":               name,
 			"arguments":          update["rawInput"],
+		}
+		if title != "" {
+			payload["title"] = title
 		}
 		if len(meta) > 0 {
 			payload["metadata"] = meta

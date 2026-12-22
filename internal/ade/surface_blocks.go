@@ -3,6 +3,7 @@ package ade
 import (
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -463,8 +464,24 @@ func (f surfaceField) accepts(answer string) bool {
 	case "checkbox":
 		return answer == "true" || answer == "false"
 	case "slider":
-		return surfaceText(answer, 64, false)
+		if !surfaceText(answer, 64, false) {
+			return false
+		}
+		v, err := strconv.ParseFloat(strings.TrimSpace(answer), 64)
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+			return false
+		}
+		if f.Min != nil && v < *f.Min {
+			return false
+		}
+		if f.Max != nil && v > *f.Max {
+			return false
+		}
+		return true
 	case "", "text", "textarea":
+		if f.Required != nil && *f.Required && strings.TrimSpace(answer) == "" {
+			return false
+		}
 		return surfaceText(answer, 4096, true)
 	}
 	return false

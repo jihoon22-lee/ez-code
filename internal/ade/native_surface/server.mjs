@@ -118,7 +118,10 @@ export default {
         const { scope, slot: name, actions, ...document } = input;
         const scoped = scope === "workspace" || scope === "project";
         if (!scoped && actions) document.actions = actions;
-        const content = await callSurfaceBroker(origin(context, { scope, slot: name, ...(scoped ? { actions } : {}) }), document, context.signal);
+        const scopedActions = scoped && Array.isArray(actions)
+          ? actions.slice(0, 4).map(({ id, label }) => ({ id, label }))
+          : undefined;
+        const content = await callSurfaceBroker(origin(context, { scope, slot: name, ...(scopedActions ? { actions: scopedActions } : {}) }), document, context.signal);
         return { content };
       },
     }));

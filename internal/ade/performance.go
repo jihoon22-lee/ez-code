@@ -85,6 +85,8 @@ func mergedIntervalMs(intervals []timeInterval, clampStart, clampEnd int64) int6
 
 // extractNativeToolMs reads tool execution intervals from a Native assistant
 // message's content parts and returns their non-overlapping duration in ms.
+// Supports both OpenCode V2 (part.time.{created, ran, completed}) and V1/Pi/OMP
+// (part.state.time.{start, end}) schemas.
 func extractNativeToolMs(item obj, created, completed int64) int64 {
 	parts := rows(item["content"])
 	if len(parts) == 0 {
@@ -96,13 +98,23 @@ func extractNativeToolMs(item obj, created, completed int64) int64 {
 		if str(part["type"]) != "tool" {
 			continue
 		}
-		state := object(part["state"])
-		timing := object(state["time"])
-		if timing == nil {
-			continue
+		var s0, s1 float64
+		var ok1, ok2 bool
+		if timing := object(part["time"]); timing != nil {
+			if ran, ok := timing["ran"].(float64); ok && ran > 0 {
+				s0, ok1 = ran, true
+			} else if cr, ok := timing["created"].(float64); ok && cr > 0 {
+				s0, ok1 = cr, true
+			}
+			s1, ok2 = timing["completed"].(float64)
 		}
-		s0, ok1 := timing["start"].(float64)
-		s1, ok2 := timing["end"].(float64)
+		if !ok1 || !ok2 || s1 <= s0 {
+			state := object(part["state"])
+			if timing := object(state["time"]); timing != nil {
+				s0, ok1 = timing["start"].(float64)
+				s1, ok2 = timing["end"].(float64)
+			}
+		}
 		if ok1 && ok2 && s1 > s0 && s0 > 0 {
 			intervals = append(intervals, timeInterval{Start: int64(s0), End: int64(s1)})
 		}
@@ -214,7 +226,17 @@ func (t *liveTimingTracker) noteStepStarted(session, message string, at int64) {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	entry := t.entryLocked(session, message, at)
+	t.ensureLocked()
+	key := liveTimingKey{Session: session, Message: message}
+	entry := t.steps[key]
+	if entry == nil {
+		if len(t.steps) >= maxLiveStepTimings {
+			t.evictOldestLocked()
+		}
+		t.steps[key] = &liveStepTiming{StartedAt: at, TouchedAt: at}
+		return
+	}
+	entry.TouchedAt = at
 	if entry.StartedAt == 0 || at < entry.StartedAt {
 		entry.StartedAt = at
 	}
@@ -327,6 +349,9 @@ func (t *liveTimingTracker) forgetSession(session string) {
 // back to fallback when absent or not a realistic Unix millisecond value.
 func eventTimestampMs(e obj, fallback int64) int64 {
 	if ts, ok := e["created"].(float64); ok && ts >= 1_000_000_000_000 {
+		return int64(ts)
+	}
+	if ts, ok := e["timestamp"].(float64); ok && ts >= 1_000_000_000_000 {
 		return int64(ts)
 	}
 	return fallback
