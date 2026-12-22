@@ -289,7 +289,7 @@ func (s *State) gitStageAll(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "action은 stage 또는 unstage여야 합니다.", http.StatusBadRequest)
 		return
 	}
-	_, workspace, release, ok := s.acquireWorkspace(w, r)
+	_, workspace, release, ok := s.lockWorkspace(w, r, true)
 	if !ok {
 		return
 	}
@@ -339,7 +339,7 @@ func (s *State) gitCommit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "커밋 메시지를 입력하세요.", http.StatusBadRequest)
 		return
 	}
-	_, workspace, release, ok := s.acquireWorkspace(w, r)
+	_, workspace, release, ok := s.lockWorkspace(w, r, true)
 	if !ok {
 		return
 	}
@@ -404,7 +404,7 @@ func (s *State) gitCheckout(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "올바른 브랜치 이름을 입력하세요.", http.StatusBadRequest)
 		return
 	}
-	_, workspace, release, ok := s.acquireWorkspace(w, r)
+	_, workspace, release, ok := s.lockWorkspace(w, r, true)
 	if !ok {
 		return
 	}
@@ -483,7 +483,7 @@ func (s *State) gitDiscard(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "올바른 파일 경로를 입력하세요.", http.StatusBadRequest)
 		return
 	}
-	_, workspace, release, ok := s.acquireWorkspace(w, r)
+	_, workspace, release, ok := s.lockWorkspace(w, r, true)
 	if !ok {
 		return
 	}
@@ -608,7 +608,7 @@ func (s *State) gitHunk(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "유효한 Unified Diff Hunk 패치를 전달하세요.", http.StatusBadRequest)
 		return
 	}
-	_, workspace, release, ok := s.acquireWorkspace(w, r)
+	_, workspace, release, ok := s.lockWorkspace(w, r, true)
 	if !ok {
 		return
 	}
@@ -1203,7 +1203,7 @@ func (s *State) gitRemote(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "action은 fetch, pull, push 중 하나여야 합니다.", http.StatusBadRequest)
 		return
 	}
-	_, workspace, release, ok := s.acquireWorkspace(w, r)
+	_, workspace, release, ok := s.lockWorkspace(w, r, true)
 	if !ok {
 		return
 	}
@@ -1266,7 +1266,7 @@ func (s *State) gitStash(w http.ResponseWriter, r *http.Request) {
 	if !input(w, r, &in) {
 		return
 	}
-	_, workspace, release, ok := s.acquireWorkspace(w, r)
+	_, workspace, release, ok := s.lockWorkspace(w, r, true)
 	if !ok {
 		return
 	}

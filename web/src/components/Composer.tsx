@@ -798,6 +798,7 @@ export function Composer({
     try {
       await api(`/api/sessions/${encodeURIComponent(session.key)}/queue`, {
         method: "POST",
+        sessionStore: scope,
         body: buildQueueMutation({
           id: item.id,
           session,

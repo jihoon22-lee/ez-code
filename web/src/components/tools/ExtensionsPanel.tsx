@@ -483,7 +483,7 @@ export function ExtensionsPanel({
                             try {
                               await api(`/api/providers/${encodeURIComponent(selectedId)}/agent-extensions/${encodeURIComponent(ext.providerId)}`, {
                                 method: "PATCH",
-                                body: JSON.stringify({ enabled: nextEnabled }),
+                                body: { enabled: nextEnabled },
                               });
                               setOmpExts((prev) => prev.map((row) => (row.providerId === ext.providerId ? { ...row, enabled: nextEnabled } : row)));
                               toast(`${ext.name} 확장을 ${nextEnabled ? "켰습니다" : "껐습니다"}`, "success");

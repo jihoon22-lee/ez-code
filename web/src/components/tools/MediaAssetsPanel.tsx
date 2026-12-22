@@ -87,6 +87,18 @@ export function MediaAssetsPanel({ sessionKey, storageScope = "" }: { sessionKey
     });
   }, [sessionKey, load]);
 
+  useEffect(() => {
+    if (!preview) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setPreview(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [preview]);
+
   const filtered = useMemo(() => {
     if (filter === "all") return assets;
     return assets.filter((a) => a.type === filter);
@@ -255,7 +267,13 @@ export function MediaAssetsPanel({ sessionKey, storageScope = "" }: { sessionKey
             ) : preview.type === "audio" ? (
               <audio src={preview.contentUrl} onError={() => unavailable(preview.id)} controls className="w-80 max-w-[80vw]" />
             ) : (
-              <iframe src={preview.contentUrl} title={preview.name || preview.id} className="h-[70vh] w-[75vw] rounded border border-border bg-white" />
+              <iframe
+                src={preview.contentUrl}
+                sandbox=""
+                referrerPolicy="no-referrer"
+                title={preview.name || preview.id}
+                className="h-[70vh] w-[75vw] rounded border border-border bg-white"
+              />
             )}
           </div>
         </div>

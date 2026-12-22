@@ -537,8 +537,8 @@ export function ChatPane({
     reasoningBufRef.current = new StreamText();
     overlayRef.current = EMPTY_OVERLAY;
     setOverlay(EMPTY_OVERLAY);
-    let pendingText: { id: string; text: string; truncated?: boolean; unverified?: boolean; startedAt?: number; firstTokenAt?: number; firstTextAt?: number } | null = null;
-    let pendingReason: { id: string; text: string; startedAt?: number; firstTokenAt?: number; firstTextAt?: number } | null = null;
+    const pendingTexts = new Map<string, { id: string; text: string; truncated?: boolean; unverified?: boolean; startedAt?: number; firstTokenAt?: number; firstTextAt?: number }>();
+    const pendingReasons = new Map<string, { id: string; text: string; startedAt?: number; firstTokenAt?: number; firstTextAt?: number }>();
     let flushTimer: number | null = null;
     const meta = () => ({ seq: nextTailSeq(), run: runRef.current });
     const apply = (fn: (o: LiveOverlay) => LiveOverlay) => {
@@ -548,20 +548,21 @@ export function ChatPane({
 
     const flushStreams = () => {
       flushTimer = null;
-      const text = pendingText;
-      const reason = pendingReason;
-      pendingText = null;
-      pendingReason = null;
+      if (pendingTexts.size === 0 && pendingReasons.size === 0) return;
+      const texts = [...pendingTexts.values()];
+      const reasons = [...pendingReasons.values()];
+      pendingTexts.clear();
+      pendingReasons.clear();
       apply((o) => {
         let next = o;
-        if (text) {
+        for (const text of texts) {
           next = overlayWithText(next, text.id, text.text, text.truncated, meta(), text.unverified, {
             startedAt: text.startedAt,
             firstTokenAt: text.firstTokenAt,
             firstTextAt: text.firstTextAt,
           });
         }
-        if (reason) {
+        for (const reason of reasons) {
           next = overlayWithReasoning(next, reason.id, reason.text, meta(), {
             startedAt: reason.startedAt,
             firstTokenAt: reason.firstTokenAt,
@@ -597,7 +598,7 @@ export function ChatPane({
         truncated: ev.truncated,
         unverified: ev.unverified,
       });
-      if (pendingText?.id === ev.id) pendingText = null;
+      pendingTexts.delete(ev.id);
       gapLatch.clear();
       apply((o) => overlayWithText(o, ev.id, ev.text ?? "", ev.truncated, meta(), ev.unverified));
     });
@@ -617,15 +618,16 @@ export function ChatPane({
       }
       if (res) {
         gapLatch.clear();
-        pendingText = {
+        const prev = pendingTexts.get(res.id);
+        pendingTexts.set(res.id, {
           id: res.id,
           text: res.text,
           truncated: res.truncated,
           unverified: res.unverified,
-          startedAt: ev.startedAt ?? pendingText?.startedAt,
-          firstTokenAt: ev.firstTokenAt ?? pendingText?.firstTokenAt,
-          firstTextAt: ev.firstTextAt ?? pendingText?.firstTextAt,
-        };
+          startedAt: ev.startedAt ?? prev?.startedAt,
+          firstTokenAt: ev.firstTokenAt ?? prev?.firstTokenAt,
+          firstTextAt: ev.firstTextAt ?? prev?.firstTextAt,
+        });
         scheduleFlush();
       }
     });
@@ -639,13 +641,14 @@ export function ChatPane({
         truncated: ev.truncated,
       });
       if (res && res !== "gap") {
-        pendingReason = {
+        const prev = pendingReasons.get(res.id);
+        pendingReasons.set(res.id, {
           id: res.id,
           text: res.text,
-          startedAt: ev.startedAt ?? pendingReason?.startedAt,
-          firstTokenAt: ev.firstTokenAt ?? pendingReason?.firstTokenAt,
-          firstTextAt: ev.firstTextAt ?? pendingReason?.firstTextAt,
-        };
+          startedAt: ev.startedAt ?? prev?.startedAt,
+          firstTokenAt: ev.firstTokenAt ?? prev?.firstTokenAt,
+          firstTextAt: ev.firstTextAt ?? prev?.firstTextAt,
+        });
         scheduleFlush();
       }
     });

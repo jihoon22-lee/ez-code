@@ -125,12 +125,20 @@ func profileMark(profile string) []byte {
 	return []byte("XDG_RUNTIME_DIR=" + filepath.Join(profile, "runtime"))
 }
 
+func externalProfileMark(profile string) []byte {
+	return []byte("EZ_CODE_PROVIDER_PROFILE=" + profile)
+}
+
 func carriesProfile(pid int, profile string) bool {
 	raw, err := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "environ"))
 	if err != nil {
 		return false
 	}
-	return slices.ContainsFunc(bytes.Split(raw, []byte{0}), func(entry []byte) bool { return bytes.Equal(entry, profileMark(profile)) })
+	mark := profileMark(profile)
+	extMark := externalProfileMark(profile)
+	return slices.ContainsFunc(bytes.Split(raw, []byte{0}), func(entry []byte) bool {
+		return bytes.Equal(entry, mark) || bytes.Equal(entry, extMark)
+	})
 }
 
 // groupMembers lists the processes whose process group is pgid.

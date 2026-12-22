@@ -383,7 +383,13 @@ func startMCPStdio(ctx context.Context, command []string, env []string, dir stri
 	s.kill = func() {
 		once.Do(func() {
 			close(s.killed)
-			_ = unix.Kill(-s.pgid, unix.SIGKILL)
+			select {
+			case <-s.exited:
+				// Leader already exited and was reaped; do not send SIGKILL to
+				// a potentially recycled PGID.
+			default:
+				_ = unix.Kill(-s.pgid, unix.SIGKILL)
+			}
 			// Closing our pipe ends unblocks a pending write and the reader,
 			// even when a grandchild outside the group still holds the pipes.
 			_ = s.stdin.Close()

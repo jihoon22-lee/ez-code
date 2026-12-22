@@ -90,12 +90,16 @@ func (t *transferStore) ask(item transferApproval) (string, error) {
 		t.items = map[string]*transferApproval{}
 	}
 	t.prune(now)
+	pendingCount := 0
 	for id, open := range t.items {
-		if open.Status == "pending" && open.Session == item.Session && open.Kind == item.Kind && open.Value == item.Value && open.SourceWorkspace == item.SourceWorkspace {
-			return id, nil
+		if open.Status == "pending" {
+			pendingCount++
+			if open.Session == item.Session && open.Kind == item.Kind && open.Value == item.Value && open.SourceWorkspace == item.SourceWorkspace {
+				return id, nil
+			}
 		}
 	}
-	if len(t.items) >= transferLimit {
+	if pendingCount >= transferLimit {
 		return "", errors.New("확인을 기다리는 전송 요청이 너무 많습니다. 요청에 답한 뒤 다시 시도하세요.")
 	}
 	item.ID, item.Status, item.Created, item.expires = "bt_"+token()[:24], "pending", now, now.Add(transferLife)
@@ -103,20 +107,41 @@ func (t *transferStore) ask(item transferApproval) (string, error) {
 	return item.ID, nil
 }
 
-// use takes the approved approval, among ids, for this reference of
-// session; each can be used once.
-func (t *transferStore) use(ids []string, ref transferApproval) bool {
+// checkAll verifies that every required cross-project transfer has a distinct
+// approved grant in ids, returning the index of the first unapproved item if not.
+// On success, it atomically marks all matched grants as "used" so a prompt with
+// multiple cross-project references never consumes grant #1 while failing on #2.
+func (t *transferStore) useAll(ids []string, refs []transferApproval) (missingIdx int, ok bool) {
+	if len(refs) == 0 {
+		return -1, true
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.prune(time.Now())
-	for _, id := range ids {
-		item := t.items[id]
-		if item != nil && item.Status == "approved" && item.Session == ref.Session && item.Kind == ref.Kind && item.Value == ref.Value && item.SourceWorkspace == ref.SourceWorkspace {
-			item.Status = "used"
-			return true
+	matched := make([]*transferApproval, len(refs))
+	usedIDs := make(map[string]bool, len(refs))
+	for i, ref := range refs {
+		var hit *transferApproval
+		for _, id := range ids {
+			if usedIDs[id] {
+				continue
+			}
+			item := t.items[id]
+			if item != nil && item.Status == "approved" && item.Session == ref.Session && item.Kind == ref.Kind && item.Value == ref.Value && item.SourceWorkspace == ref.SourceWorkspace {
+				hit = item
+				usedIDs[id] = true
+				break
+			}
 		}
+		if hit == nil {
+			return i, false
+		}
+		matched[i] = hit
 	}
-	return false
+	for _, item := range matched {
+		item.Status = "used"
+	}
+	return -1, true
 }
 
 func (t *transferStore) get(session, id string) (transferApproval, bool) {
@@ -167,10 +192,18 @@ func (t *transferStore) pending(session string) []transferApproval {
 func (s *State) nativeInput(ctx context.Context, p *Provider, row Session, opt nativePromptOptions) (obj, string, error) {
 	own := opt
 	own.References = nil
-	var files []any
 	if len(opt.Grants) > 8 {
 		return nil, "", errNativeInput
 	}
+	type resolvedRef struct {
+		ref     nativeReference
+		project Project
+		ws      Workspace
+		source  Session
+		cross   bool
+	}
+	var external []resolvedRef
+	var needed []transferApproval
 	for _, ref := range opt.References {
 		if ref.Kind != "session" && ref.Workspace == p.workspaceID {
 			own.References = append(own.References, ref)
@@ -179,7 +212,34 @@ func (s *State) nativeInput(ctx context.Context, p *Provider, row Session, opt n
 		if !p.manageSessions || len(opt.References) > 8 || ref.Value == "" || ref.Kind != "file" && ref.Kind != "session" {
 			return nil, "", errNativeInput
 		}
-		file, err := s.crossReference(ctx, row, ref, opt.Grants)
+		project, ws, source, ok := s.resolveCrossRefTarget(row, ref)
+		if !ok {
+			return nil, "", errNativeInput
+		}
+		rr := resolvedRef{ref: ref, project: project, ws: ws, source: source, cross: project.ID != row.Project}
+		if rr.cross {
+			needed = append(needed, transferApproval{
+				Session: row.Key, Kind: ref.Kind, Value: ref.Value,
+				SourceWorkspace: ws.ID, Target: project.ID, TargetName: project.Name, SourceName: source.Title,
+			})
+		}
+		external = append(external, rr)
+	}
+	if len(needed) > 0 {
+		if missingIdx, ok := s.transfers.useAll(opt.Grants, needed); !ok {
+			id, err := s.transfers.ask(needed[missingIdx])
+			if err != nil {
+				return nil, "", err
+			}
+			s.mu.Lock()
+			s.emit("", "boundary", obj{"session": row.Key})
+			s.mu.Unlock()
+			return nil, "", &boundaryRefusal{id}
+		}
+	}
+	var files []any
+	for _, rr := range external {
+		file, err := s.readCrossReference(ctx, rr.ref, rr.ws, rr.source)
 		if err != nil {
 			return nil, "", err
 		}
@@ -193,9 +253,7 @@ func (s *State) nativeInput(ctx context.Context, p *Provider, row Session, opt n
 	return body, command, nil
 }
 
-// crossReference reads one reference beyond the session's own Workspace,
-// or refuses it with the approval it needs.
-func (s *State) crossReference(ctx context.Context, row Session, ref nativeReference, grants []string) (obj, error) {
+func (s *State) resolveCrossRefTarget(row Session, ref nativeReference) (Project, Workspace, Session, bool) {
 	s.mu.Lock()
 	var source Session
 	if ref.Kind == "session" {
@@ -212,21 +270,12 @@ func (s *State) crossReference(ctx context.Context, row Session, ref nativeRefer
 	}
 	s.mu.Unlock()
 	if !found || ref.Kind == "session" && (source.Key == "" || source.Key == row.Key || source.Workspace != ws.ID || source.Project != project.ID) {
-		return nil, errNativeInput
+		return Project{}, Workspace{}, Session{}, false
 	}
-	if project.ID != row.Project {
-		item := transferApproval{Session: row.Key, Kind: ref.Kind, Value: ref.Value, SourceWorkspace: ws.ID, Target: project.ID, TargetName: project.Name, SourceName: source.Title}
-		if !s.transfers.use(grants, item) {
-			id, err := s.transfers.ask(item)
-			if err != nil {
-				return nil, err
-			}
-			s.mu.Lock()
-			s.emit("", "boundary", obj{"session": row.Key})
-			s.mu.Unlock()
-			return nil, &boundaryRefusal{id}
-		}
-	}
+	return project, ws, source, true
+}
+
+func (s *State) readCrossReference(ctx context.Context, ref nativeReference, ws Workspace, source Session) (obj, error) {
 	if ref.Kind == "file" {
 		return nativeFileReference(ws.Directory, ref.Value)
 	}

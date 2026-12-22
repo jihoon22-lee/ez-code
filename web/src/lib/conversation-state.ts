@@ -382,9 +382,21 @@ function withLive(existing: Message, live: LiveMessage | undefined, overlay: Liv
   }
   for (const t of tools) {
     const key = t.call || t.name;
-    const at = parts.findIndex((p) => p.kind === "tool" && (p.call === key || (!p.call && p.name === t.name)));
-    if (at >= 0) parts[at] = { ...parts[at], ...livePart(t) };
-    else parts.push(livePart(t));
+    const at = parts.findIndex((p) => (p.kind === "tool" || p.kind === "shell" || p.kind === "patch") && (p.call === key || (!p.call && p.name === t.name)));
+    if (at >= 0) {
+      const prev = parts[at];
+      parts[at] = {
+        ...prev,
+        call: t.call || prev.call,
+        name: t.name || prev.name,
+        status: t.status || prev.status,
+        title: t.summary ?? prev.title,
+        output: t.output ?? prev.output,
+        error: t.error ?? prev.error,
+      };
+    } else {
+      parts.push(livePart(t));
+    }
   }
   return {
     ...existing,

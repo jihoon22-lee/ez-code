@@ -169,6 +169,11 @@ func (h *providerSSEHub) emit(eventType, sessionID string, data obj) {
 		select {
 		case ch <- frame:
 		default:
+			// Slow subscriber overflowed: close its channel so the Daemon SSE
+			// client observes EOF and performs a clean snapshot resync instead
+			// of silently losing terminal/permission events.
+			delete(h.subs, ch)
+			close(ch)
 		}
 	}
 }

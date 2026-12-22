@@ -10,6 +10,12 @@ function fieldDefault(field: SurfaceField): string {
 
 function accepts(field: SurfaceField, value: string): boolean {
   if (field.type === "checkbox") return value === "true" || value === "false";
+  if (field.type === "multiselect") {
+    if (value === "") return true;
+    if (!field.options || field.options.length === 0) return true;
+    const parts = value.split(",").map((s) => s.trim()).filter(Boolean);
+    return parts.length > 0 && parts.every((part) => field.options!.includes(part));
+  }
   if (field.options && field.options.length > 0) return field.options.includes(value);
   return true;
 }

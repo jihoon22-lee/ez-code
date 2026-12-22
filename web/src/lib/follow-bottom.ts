@@ -176,7 +176,10 @@ export function createTranscriptFollow(
         }
         autoScrolling = false;
       });
-      return () => cancelFrame(id);
+      return () => {
+        cancelFrame(id);
+        autoScrolling = false;
+      };
     },
     /** A scroll event. */
     scrolled(el: BottomScroller) {

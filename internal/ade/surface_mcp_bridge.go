@@ -1,6 +1,7 @@
 package ade
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
@@ -130,7 +131,9 @@ func (b *surfaceBroker) mcpBridgeHandler(p *Provider, secret, epoch string) http
 				writeErr(-32602, "invalid tools/call params")
 				return
 			}
-			text, toolErr := b.handleMCPToolCall(r.Context(), p, epoch, params.Name, params.Arguments)
+			boundSession := strings.TrimSpace(r.Header.Get("X-Ez-Session"))
+			boundDir := strings.TrimSpace(r.Header.Get("X-Ez-Directory"))
+			text, toolErr := b.handleMCPToolCall(r.Context(), p, epoch, boundSession, boundDir, params.Name, params.Arguments)
 			if toolErr != nil {
 				writeResult(obj{
 					"content": []obj{{"type": "text", "text": toolErr.Error()}},
@@ -184,7 +187,55 @@ func mcpSurfaceToolDefs() []obj {
 	}
 }
 
-func (b *surfaceBroker) handleMCPToolCall(ctx context.Context, p *Provider, epoch, name string, rawArgs json.RawMessage) (string, error) {
+func decodeStrictMCPArgs(raw json.RawMessage, out any) error {
+	if len(raw) == 0 || len(raw) > surfaceNativeLimit {
+		return errors.New("invalid arguments size")
+	}
+	if err := inspectSurfaceJSON(json.NewDecoder(bytes.NewReader(raw)), 0); err != nil {
+		return err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(out); err != nil {
+		return err
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return errors.New("trailing json")
+	}
+	return nil
+}
+
+func (b *surfaceBroker) mcpDefaultMessageID(sessionKey, nativeID string) string {
+	b.state.mu.Lock()
+	defer b.state.mu.Unlock()
+	if live, ok := b.state.live[sessionKey]; ok && live != nil && live.id != "" {
+		return live.id
+	}
+	return "mcp-msg-" + nativeID
+}
+
+func (b *surfaceBroker) verifyMCPSessionScope(owner surfaceOwner, boundSession, boundDir string) error {
+	if boundSession != "" && owner.Native != boundSession {
+		return errors.New("cross-session surface access denied")
+	}
+	if boundDir != "" && filepath.Clean(owner.Directory) != filepath.Clean(boundDir) {
+		return errors.New("cross-workspace surface access denied")
+	}
+	b.state.mu.Lock()
+	row, ok := b.state.sessions[owner.Session]
+	b.state.mu.Unlock()
+	if !ok {
+		return errors.New("session ownership could not be confirmed")
+	}
+	// Require the target session to be active unless the caller already proved
+	// session/workspace binding via header.
+	if boundSession == "" && boundDir == "" && row.Status != "running" && row.Status != "busy" && row.Status != "waiting" {
+		return errors.New("target session is not active")
+	}
+	return nil
+}
+
+func (b *surfaceBroker) handleMCPToolCall(ctx context.Context, p *Provider, epoch, boundSession, boundDir, name string, rawArgs json.RawMessage) (string, error) {
 	b.state.mu.Lock()
 	valid := b.currentProvider(p) && p.epoch == epoch
 	b.state.mu.Unlock()
@@ -202,14 +253,14 @@ func (b *surfaceBroker) handleMCPToolCall(ctx context.Context, p *Provider, epoc
 			Slot      string          `json:"slot"`
 			Document  surfaceDocument `json:"document"`
 		}
-		if err := json.Unmarshal(rawArgs, &args); err != nil {
+		if err := decodeStrictMCPArgs(rawArgs, &args); err != nil {
 			return "", errors.New("invalid ez_surface arguments")
 		}
-		if args.MessageID == "" {
-			args.MessageID = "mcp-msg-" + token()[:12]
+		if args.SessionID == "" && boundSession != "" {
+			args.SessionID = boundSession
 		}
-		if args.CallID == "" {
-			args.CallID = "mcp-call-" + token()[:12]
+		if boundSession != "" && args.SessionID != boundSession {
+			return "", errors.New("cross-session surface access denied")
 		}
 		owner, current, release, ok := b.acquireOwner(p.ID + "~" + args.SessionID)
 		if !ok || current != p {
@@ -217,6 +268,16 @@ func (b *surfaceBroker) handleMCPToolCall(ctx context.Context, p *Provider, epoc
 				release()
 			}
 			return "", errors.New("session ownership could not be confirmed")
+		}
+		if err := b.verifyMCPSessionScope(owner, boundSession, boundDir); err != nil {
+			release()
+			return "", err
+		}
+		if args.MessageID == "" {
+			args.MessageID = b.mcpDefaultMessageID(owner.Session, owner.Native)
+		}
+		if args.CallID == "" {
+			args.CallID = "mcp-call-" + token()[:12]
 		}
 		req := nativeSurfaceRequest{
 			Session:   args.SessionID,
@@ -287,14 +348,14 @@ func (b *surfaceBroker) handleMCPToolCall(ctx context.Context, p *Provider, epoc
 			Scope     string `json:"scope"`
 			Slot      string `json:"slot"`
 		}
-		if err := json.Unmarshal(rawArgs, &args); err != nil {
+		if err := decodeStrictMCPArgs(rawArgs, &args); err != nil {
 			return "", errors.New("invalid ez_surface_remove arguments")
 		}
-		if args.MessageID == "" {
-			args.MessageID = "mcp-msg-" + token()[:12]
+		if args.SessionID == "" && boundSession != "" {
+			args.SessionID = boundSession
 		}
-		if args.CallID == "" {
-			args.CallID = "mcp-call-" + token()[:12]
+		if boundSession != "" && args.SessionID != boundSession {
+			return "", errors.New("cross-session surface access denied")
 		}
 		owner, current, release, ok := b.acquireOwner(p.ID + "~" + args.SessionID)
 		if !ok || current != p {
@@ -302,6 +363,16 @@ func (b *surfaceBroker) handleMCPToolCall(ctx context.Context, p *Provider, epoc
 				release()
 			}
 			return "", errors.New("session ownership could not be confirmed")
+		}
+		if err := b.verifyMCPSessionScope(owner, boundSession, boundDir); err != nil {
+			release()
+			return "", err
+		}
+		if args.MessageID == "" {
+			args.MessageID = b.mcpDefaultMessageID(owner.Session, owner.Native)
+		}
+		if args.CallID == "" {
+			args.CallID = "mcp-call-" + token()[:12]
 		}
 		b.state.mu.Lock()
 		readOnly := b.readOnlyLocked(owner)
@@ -344,12 +415,18 @@ func installPiSurfaceExtension(profile string) (string, error) {
 export default function (pi) {
   const url = process.env.EZ_SURFACE_MCP_URL;
   const token = process.env.EZ_SURFACE_MCP_TOKEN;
+  const boundSession = process.env.EZ_SURFACE_SESSION_ID || "";
+  const boundDir = process.env.EZ_SURFACE_DIRECTORY || "";
   if (!url || !token || typeof pi?.registerTool !== "function") return;
   async function callMCP(name, args) {
+    const headers = { "Content-Type": "application/json", Authorization: "Bearer " + token };
+    if (boundSession) headers["X-Ez-Session"] = boundSession;
+    if (boundDir) headers["X-Ez-Directory"] = boundDir;
+    const payload = boundSession && args && !args.session_id ? { ...args, session_id: boundSession } : args;
     const res = await fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+      headers,
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: payload } }),
     });
     const data = await res.json();
     const text = data?.result?.content?.[0]?.text || data?.error?.message || "done";

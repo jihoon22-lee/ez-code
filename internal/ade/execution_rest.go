@@ -123,13 +123,18 @@ func (p *Provider) v2ExecutionMessages(ctx context.Context, sessionID string) ([
 
 func v2ExecutionTool(sessionID, messageID string, tool obj) ([]obj, error) {
 	clock := object(tool["time"])
+	state := object(tool["state"])
+	stateClock := object(state["time"])
 	created, ok := clock["created"].(float64)
+	if !ok {
+		created, ok = stateClock["start"].(float64)
+	}
 	if !ok || !nativeID(tool["id"]) || !nativeID(tool["name"]) {
 		return nil, errors.New("invalid native execution tool")
 	}
 	data := obj{"sessionID": sessionID, "assistantMessageID": messageID, "id": tool["id"], "name": tool["name"]}
 	events := []obj{v2ExecutionEvent("session.tool.input.started", created, data)}
-	status := str(object(tool["state"])["status"])
+	status := str(state["status"])
 	switch status {
 	case "streaming":
 		return events, nil
@@ -145,7 +150,11 @@ func v2ExecutionTool(sessionID, messageID string, tool obj) ([]obj, error) {
 		}
 		completed, ok := clock["completed"].(float64)
 		if !ok {
-			completed = created
+			if end, hasEnd := stateClock["end"].(float64); hasEnd {
+				completed = end
+			} else {
+				completed = created
+			}
 		}
 		typ := "session.tool.success"
 		if status == "error" {

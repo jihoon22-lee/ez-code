@@ -407,6 +407,12 @@ func (a *piRPCAdapter) getOrSpawnWorker(ctx context.Context, s *piSessionState) 
 		return nil, err
 	}
 	env = append(env, extraEnv...)
+	if s.ID != "" {
+		env = append(env, "EZ_SURFACE_SESSION_ID="+s.ID)
+	}
+	if s.Directory != "" {
+		env = append(env, "EZ_SURFACE_DIRECTORY="+s.Directory)
+	}
 	args := []string{"--mode", "rpc"}
 	if s.FilePath != "" {
 		if _, err := os.Stat(s.FilePath); err == nil {
@@ -470,11 +476,24 @@ func (a *piRPCAdapter) getOrSpawnWorker(ctx context.Context, s *piSessionState) 
 	}
 
 	a.mu.Lock()
+	if existing := a.workers[s.ID]; existing != nil {
+		select {
+		case <-existing.proc.exited:
+		default:
+			existing.stateMu.Lock()
+			existing.lastUsed = time.Now()
+			existing.stateMu.Unlock()
+			a.mu.Unlock()
+			proc.stop()
+			return existing, nil
+		}
+	}
 	a.workers[s.ID] = w
 	a.mu.Unlock()
 
 	go func() {
 		<-proc.exited
+		a.attn.cancelSession(s.ID)
 		a.mu.Lock()
 		if a.workers[s.ID] != w {
 			a.mu.Unlock()
@@ -906,6 +925,7 @@ func (w *piRPCWorker) handleExtensionUIRequest(ctx context.Context, raw obj) {
 			w.adapter.hub.emit("permission.replied", sid, obj{"id": reqID, "sessionID": sid, "decision": ans.Action})
 		case <-ctx.Done():
 			_ = w.writeJSON(obj{"type": "extension_ui_response", "id": reqID, "cancelled": true})
+		case <-w.proc.exited:
 		}
 		return
 	}
@@ -957,6 +977,7 @@ func (w *piRPCWorker) handleExtensionUIRequest(ctx context.Context, raw obj) {
 		w.adapter.hub.emit("form.replied", sid, obj{"id": reqID, "sessionID": sid})
 	case <-ctx.Done():
 		_ = w.writeJSON(obj{"type": "extension_ui_response", "id": reqID, "cancelled": true})
+	case <-w.proc.exited:
 	}
 }
 

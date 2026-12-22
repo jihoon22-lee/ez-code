@@ -702,28 +702,52 @@ export function connectEventStream(sessionKeys: string[]) {
 
   // Keep the existing EventSource alive and update watched session keys dynamically
   // via PUT /api/events/subscription (zero teardown, zero redundant snapshot storm).
-  if (activeES && activeES.readyState === EventSource.OPEN && !updatingSubscription && activeClientId) {
-    const stream = activeES;
-    updatingSubscription = stream;
+  if (activeES && activeES.readyState === EventSource.OPEN && activeClientId) {
+    if (updatingSubscription === activeES) {
+      pendingSubscription = unique;
+      return;
+    }
+    flushSubscriptionUpdate(activeES, unique);
+    return;
+  }
+  if (activeES && activeES.readyState === EventSource.CONNECTING) {
     subscribedKeys = unique;
-    void api("/api/events/subscription", {
-      method: "PUT",
-      body: { clientId: activeClientId, sessions: unique },
-    }).catch(() => {
-      // Fallback to clean reconnect if daemon restarted or stream wasn't registered.
-      if (activeES === stream) {
-        closeStream();
-        subscribedKeys = unique;
-        supervisor.start();
-      }
-    }).finally(() => {
-      if (updatingSubscription === stream) updatingSubscription = null;
-    });
+    pendingSubscription = unique;
     return;
   }
 
   subscribedKeys = unique;
+  pendingSubscription = null;
   supervisor.start();
+}
+
+let pendingSubscription: string[] | null = null;
+
+function flushSubscriptionUpdate(stream: EventSource, keys: string[]) {
+  updatingSubscription = stream;
+  subscribedKeys = keys;
+  void api("/api/events/subscription", {
+    method: "PUT",
+    body: { clientId: activeClientId, sessions: keys },
+  }).catch(() => {
+    // Fallback to clean reconnect if daemon restarted or stream wasn't registered.
+    if (activeES === stream) {
+      pendingSubscription = null;
+      closeStream();
+      subscribedKeys = keys;
+      supervisor.start();
+    }
+  }).finally(() => {
+    if (updatingSubscription !== stream) return;
+    updatingSubscription = null;
+    const queued = pendingSubscription;
+    pendingSubscription = null;
+    if (queued && activeES === stream && activeES.readyState === EventSource.OPEN && activeClientId) {
+      if (queued.join("|") !== subscribedKeys.join("|")) {
+        flushSubscriptionUpdate(stream, queued);
+      }
+    }
+  });
 }
 
 function closeStream() {
@@ -733,6 +757,7 @@ function closeStream() {
   }
   activeClientId = "";
   updatingSubscription = null;
+  pendingSubscription = null;
   hasReceivedSnapshot = false;
 }
 
@@ -774,6 +799,15 @@ function openStream() {
   es.onopen = () => {
     if (activeES !== es) return;
     // Native EventSource reconnects to its original URL after a Gateway outage.
+    if (pendingSubscription && activeClientId) {
+      const queued = pendingSubscription;
+      pendingSubscription = null;
+      supervisor.opened();
+      if (queued.join("|") !== sig) {
+        flushSubscriptionUpdate(es, queued);
+      }
+      return;
+    }
     if (subscribedKeys.join("|") !== sig) {
       supervisor.start();
       notifyResyncListeners();

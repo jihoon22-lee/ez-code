@@ -1158,8 +1158,24 @@ func (a *ompACPAdapter) buildRoutes() {
 		}
 
 		a.mu.Lock()
-		mcpServers := slices.Clone(a.mcpServers)
+		baseServers := slices.Clone(a.mcpServers)
 		a.mu.Unlock()
+		mcpServers := make([]obj, 0, len(baseServers))
+		for _, srv := range baseServers {
+			cp := obj{}
+			for k, v := range srv {
+				cp[k] = v
+			}
+			if str(cp["name"]) == "ez-code-surface" && dir != "" {
+				var hdrs []obj
+				if existing, ok := cp["headers"].([]obj); ok {
+					hdrs = append(hdrs, existing...)
+				}
+				hdrs = append(hdrs, obj{"name": "X-Ez-Directory", "value": dir})
+				cp["headers"] = hdrs
+			}
+			mcpServers = append(mcpServers, cp)
+		}
 
 		res, err := a.callRPC(r.Context(), "session/new", obj{
 			"cwd":        dir,

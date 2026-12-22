@@ -87,9 +87,10 @@ func (r *projectRegistry) writeShared(ctx context.Context, kind, session, value 
 	return revision, false, err
 }
 
-// dropShared removes every shared value of one session.
-func (r *projectRegistry) dropShared(ctx context.Context, session string) error {
-	_, err := r.db.ExecContext(ctx, "DELETE FROM shared_values WHERE session=?", session)
+// dropSharedRevision removes only the single row written at revision for kind,
+// preventing a transient unregister/reload race from wiping pins or prior drafts.
+func (r *projectRegistry) dropSharedRevision(ctx context.Context, kind, session string, revision int64) error {
+	_, err := r.db.ExecContext(ctx, "DELETE FROM shared_values WHERE kind=? AND session=? AND revision=?", kind, session, revision)
 	return err
 }
 
@@ -254,11 +255,13 @@ func (s *State) putSharedAfter(w http.ResponseWriter, r *http.Request, kind, val
 	}
 	s.mu.Unlock()
 	if !known {
-		// The session went while the row was written. A deletion forgets the
-		// session before it removes its rows (purgeSession), so its removal
-		// may have run before this write: the row is taken out here.
-		if err := s.registry.dropShared(context.WithoutCancel(r.Context()), row.storedKey()); err != nil {
-			log.Printf("could not remove the shared values of a session that is gone: %v", err)
+		// The session went while the row was written. Remove only the single
+		// row written at this revision so a transient unregister or provider
+		// reload never wipes pins or other shared rows.
+		if taken {
+			if err := s.registry.dropSharedRevision(context.WithoutCancel(r.Context()), kind, row.storedKey(), revision); err != nil {
+				log.Printf("could not remove the shared value of a session that is gone: %v", err)
+			}
 		}
 		http.NotFound(w, r)
 		return
@@ -304,9 +307,9 @@ func (s *State) clearDraftForPrompt(ctx context.Context, session string) int64 {
 	}
 	s.mu.Unlock()
 	if !known {
-		// As in putSharedAfter: a deletion may have removed the rows first.
-		if err := s.registry.dropShared(context.WithoutCancel(ctx), session); err != nil {
-			log.Printf("could not remove the shared values of a session that is gone: %v", err)
+		// As in putSharedAfter: clean up only this draft revision, never pins.
+		if err := s.registry.dropSharedRevision(context.WithoutCancel(ctx), sharedDrafts, session, revision); err != nil {
+			log.Printf("could not remove the shared draft of a session that is gone: %v", err)
 		}
 		return 0
 	}
