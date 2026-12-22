@@ -58,7 +58,7 @@ class Measurements:
         self.errors = []
         self.cancel = threading.Event()
         self.stream_start = None
-        self.both_active = threading.Barrier(2, action=self.sync_clock)
+        self.both_active = threading.Barrier(max(1, len(VERSIONS)), action=self.sync_clock)
 
     def output(self, ordinal):
         pad = self.padding + int(ordinal < self.extra)

@@ -3,6 +3,7 @@
 import contextlib
 import fcntl
 import hashlib
+import http.client
 import json
 import os
 import platform
@@ -16,7 +17,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.request
 from pathlib import Path
 
 from provider_registry import PRESETS, RELEASES, selected_versions
@@ -745,23 +745,28 @@ def preflight_daemon(dev, version):
 def observe_gateway(dev, cfg, version):
     _, web = dev.role_paths("gateway", version)
     require(dev.owned("gateway"), "Gateway is not running from the selected instance")
-    with urllib.request.urlopen(
-        f"http://127.0.0.1:{cfg['Local']}/", timeout=5
-    ) as response:
-        received = hashlib.sha256(response.read()).hexdigest()
-    require(
-        received == digest(web / "index.html"), "Gateway served a different frontend"
-    )
-    # Check the initial JS payload as well as the index to detect stale bundles.
-    assets = sorted((web / "assets").glob("*.js"))
-    for asset in assets:
-        with urllib.request.urlopen(
-            f"http://127.0.0.1:{cfg['Local']}/assets/{asset.name}", timeout=5
-        ) as response:
+    # Use a single direct loopback HTTPConnection (bypasses HTTP_PROXY and reuses keep-alive).
+    conn = http.client.HTTPConnection("127.0.0.1", cfg["Local"], timeout=5)
+    try:
+        def fetch_digest(path):
+            conn.request("GET", path)
+            with conn.getresponse() as response:
+                body = response.read()
+                require(response.status == 200, f"Gateway returned HTTP {response.status} for {path}")
+                return hashlib.sha256(body).hexdigest()
+
+        require(
+            fetch_digest("/") == digest(web / "index.html"), "Gateway served a different frontend"
+        )
+        # Check the initial JS payload as well as the index to detect stale bundles.
+        assets = sorted((web / "assets").glob("*.js"))
+        for asset in assets:
             require(
-                hashlib.sha256(response.read()).hexdigest() == digest(asset),
+                fetch_digest(f"/assets/{asset.name}") == digest(asset),
                 "Gateway served a different frontend asset",
             )
+    finally:
+        conn.close()
 
 
 def gateway_switch(dev, version):
@@ -1510,9 +1515,11 @@ def recover_switch(dev):
                 "The candidate Daemon does not answer. End its process "
                 f"({dev.owned('daemon')}) and run the recovery again",
             )
+            cp = checkpoint()
             require(
                 hello["pid"] == dev.owned("daemon")
-                and checkpoint() == {"frozen": True, "watermark": tx["watermark"]},
+                and cp.get("frozen") is True
+                and cp.get("watermark") == tx["watermark"],
                 "Candidate may have admitted new work; preserve the current database",
             )
             dev.stop("daemon")

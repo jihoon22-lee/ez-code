@@ -2,7 +2,13 @@
 
 ez-code는 PC와 모바일에서 여러 프로젝트의 OpenCode V2, Pi, OMP 세션을 한 화면에서 관리합니다. Daemon이 각 Provider와 세션, 터미널, 워크트리의 실행 상태를 관리합니다.
 
-[v0.10.4 설치 및 운영](#v0104-설치-및-운영) · [릴리스 노트](release-notes/v0.10.4.md) · [변경과 검증 결과](ROADMAP.md)
+[v0.10.5 설치 및 운영](#v0105-설치-및-운영) · [릴리스 노트](release-notes/v0.10.5.md) · [변경과 검증 결과](ROADMAP.md)
+
+## v0.10.5 · 전 영역 코드 점검, 정확도·CPU 렌더링·성능 최적화
+
+- **안정성·보안·정확도 정상화** · OMP/Pi MCP 브리지 세션·워크스페이스 바인딩과 엄격 JSON 검증, OpenCode V2 툴 소요 시간(`part.time`) 복구, 다단계 턴·Pi/OMP 성능 지표, 웹 툴 그룹핑·인라인 A2UI/Mermaid·수식 평가기·한글 볼드 파서 코퍼스 100% 정확도, FTS5 메시지 시각 정렬·다단어 한글 검색, Git 커밋 요약·Worktree 감시, 스케줄 절전 보정을 완료했습니다.
+- **GPU 비활성(CPU 렌더링) 및 CPU 절약 모드 극대화** · 기본 모드의 시각 효과는 그대로 유지하면서, CPU 절약 모드(`data-motion="reduced"`)의 전체 선택자(`*`) 역전을 정확한 클래스 선택자로 교체하고 `.ez-living-dot` 컴포지터 애니메이션, Mermaid/Markdown/A2UI LRU 캐시, 키 입력 `JSON.stringify` 제거, `TerminalPanel` 폰트 재측정 폭주 차단, Vite 번들 청크 축소(`325 → 84`, `-578 KB`)를 적용했습니다. 실모델(`OpenCode` · `pics/PICS LLM`) GPU 비활성 4× 환경에서 CPU 절약 모드 스타일 재계산 `-52.5%`, 스크롤 태스크 `-47.0%`, `frameP95Ms 16.8ms`를 달성했습니다.
+- **Go 백엔드·SQLite·Git 및 운영 스크립트 최적화** · 롤백 호환 가산적 인덱스 4종과 `tx.Prepare`·스택 값 성능 집계·요청 단위 `git config` 캐싱·`browserSessions` 락 분리로 주요 Go 벤치마크를 `1.8×~52.4×` 가속하고, `scripts/dev supervise` 좀비 프로세스 회수와 `release.py` 루프백 keep-alive·롤백 내성을 강화했습니다.
 
 ## v0.10.4 · 툴콜 그룹핑, A2UI 확장과 OTel Weaver
 
@@ -149,14 +155,14 @@ v0.7.0 전체 코드 리뷰에서 찾은 결함을 고쳤습니다.
 - **실시간 컴패니언 엔진 & 대화 전문 검색** · `fsnotify` 기반 워크스페이스 실시간 감시(`workspace-changed` SSE)로 Git·파일·Change Set 바가 자동 갱신됩니다. Git 원격(`fetch`/`pull`/`push`)·스태시·Ahead/Behind, GitHub PR 체크아웃·생성, **영속 멀티 터미널 탭**(스크롤백 보존·WebSocket 오프셋 재연결·출력 대화 인용·`` Ctrl+` `` 토글), 경량 항상-편집 파일 뷰어(최근 파일 스위처·선택 줄 범위 `@path:L12-L28` 인용), SQLite FTS5 대화 전문 검색(`⌘K` 통합 검색)을 추가했습니다.
 - **백엔드·프런트엔드 아키텍처 & 보안 강화** · 세션별 Scoped SSE Pub/Sub 브로커(`PUT /api/events/subscription` 동적 전환), Go 데이터 레이스 3건·락 경합·레거시 OpenCode V1 분기 83건+ 제거, `/auth/pair` 속도 제한, 격리 `--version` 프로브, `rg --no-config --no-follow` 스트리밍 검색, CSP `connect-src 'self'`, 프런트엔드 정규화 스토어·SWR 캐시·`ErrorBoundary`·통합 가상화를 완료했습니다. [검증 기록과 지원 범위](docs/roadmap/v0.6.md)
 
-## v0.10.4 설치 및 운영
+## v0.10.5 설치 및 운영
 
 배포 대상은 x86_64 Linux이며 Ubuntu WSL2에서 검증합니다. 배포 바이너리에는 Daemon, Gateway와 로컬 정적 웹 앱(CDN 의존성 0)이 들어 있습니다. 설치에는 Python 3.12 이상, Git, curl, tar 및 sha256sum이 필요합니다. Tailscale은 모바일 HTTPS 접속을 사용할 때 추가합니다.
 
 ```sh
 # 같은 릴리스의 SHA256SUMS와 압축 파일을 같은 폴더에 두고 실행합니다.
-sha256sum -c SHA256SUMS && tar -xzf ez-code-v0.10.4-linux-amd64.tar.gz
-cd ez-code-v0.10.4-linux-amd64
+sha256sum -c SHA256SUMS && tar -xzf ez-code-v0.10.5-linux-amd64.tar.gz
+cd ez-code-v0.10.5-linux-amd64
 ```
 
 **처음 설치할 때**는 인스턴스 경로를 지정하고 프리셋을 선택합니다. 기본값은 `dual-v2`입니다. Pi와 OMP는 설치 후 Provider 관리 화면에서 별도로 등록합니다.
@@ -180,7 +186,7 @@ export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
 ./scripts/dev pair
 ```
 
-**기존 인스턴스를 업데이트할 때**는 [v0.10.4 릴리스 노트](release-notes/v0.10.4.md)와 [업데이트·롤백 절차](#로컬-릴리스-설치와-업데이트)를 확인하세요. 새 압축 파일을 푼 폴더에서 기존 인스턴스를 지정하고 활성 작업을 확인한 뒤 Daemon, Gateway 순서로 교체합니다. 저장소 변경은 해당 Provider를 정지한 뒤 진행하며 기존 세션 파일은 자동으로 옮겨지지 않습니다.
+**기존 인스턴스를 업데이트할 때**는 [v0.10.5 릴리스 노트](release-notes/v0.10.5.md)와 [업데이트·롤백 절차](#로컬-릴리스-설치와-업데이트)를 확인하세요. 새 압축 파일을 푼 폴더에서 기존 인스턴스를 지정하고 활성 작업을 확인한 뒤 Daemon, Gateway 순서로 교체합니다. 저장소 변경은 해당 Provider를 정지한 뒤 진행하며 기존 세션 파일은 자동으로 옮겨지지 않습니다.
 
 v0.7.1 이하에서 직접 업데이트하는 경로는 지원하지 않습니다. [v0.9.0의 안내](release-notes/v0.9.0.md)에 따라 먼저 v0.9.0으로 올리세요.
 
@@ -488,7 +494,7 @@ make start
 
 - `make setup`은 기본 프리셋인 `dual-v2`로 OpenCode 2.2.5와 2.4.3을 준비합니다.
 - `make setup PROVIDERS=quad-v2`는 고정한 네 버전을 모두 준비합니다. `triple-v2`는 2.5.1까지 세 버전을 사용합니다.
-- 한 버전만 준비할 때는 `make setup PROVIDERS=v2-263`처럼 [프리셋 표](#v0104-설치-및-운영)의 단독 프리셋을 선택하세요.
+- 한 버전만 준비할 때는 `make setup PROVIDERS=v2-263`처럼 [프리셋 표](#v0105-설치-및-운영)의 단독 프리셋을 선택하세요.
 
 기존 인스턴스에서 `make setup`을 다시 실행하면 등록된 Provider 구성을 유지합니다.
 
@@ -576,14 +582,14 @@ make start
 
 실행 파일과 정적 웹 번들은 Git 커밋 단위로 묶습니다. `manifest.json`에는 버전, 커밋·트리 ID, IPC 버전과 지원 기능, 파일별 SHA-256이 들어갑니다. 실행할 때는 Go Gateway가 웹 자산을 직접 제공합니다. 프런트엔드와 Go 라이브러리의 라이선스 고지는 번들의 `web/`에 포함됩니다.
 
-**이전 버전에서 업데이트할 때**는 새 압축 파일을 푼 디렉터리에서 현재 운영 중인 인스턴스를 지정합니다. Daemon을 교체하기 전에 활성 작업이 끝났는지 확인합니다. 기본 경로에서 v0.10.4로 올린다면 다음과 같습니다.
+**이전 버전에서 업데이트할 때**는 새 압축 파일을 푼 디렉터리에서 현재 운영 중인 인스턴스를 지정합니다. Daemon을 교체하기 전에 활성 작업이 끝났는지 확인합니다. 기본 경로에서 v0.10.5로 올린다면 다음과 같습니다.
 
 ```sh
 export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
 ./scripts/dev release stage ./app
 ./scripts/dev check-idle
-./scripts/dev release activate daemon v0.10.4
-./scripts/dev release activate gateway v0.10.4
+./scripts/dev release activate daemon v0.10.5
+./scripts/dev release activate gateway v0.10.5
 ./scripts/dev release status
 ```
 

@@ -22,7 +22,6 @@ import subprocess
 import sys
 import tarfile
 import time
-import urllib.request
 from pathlib import Path
 from urllib.parse import quote
 
@@ -54,9 +53,12 @@ def save(name, value):
 def identity(pid):
     try:
         fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        # Reject zombie/dead processes so an exited unreaped child is never treated as alive.
+        if not fields or fields[0] in ("Z", "X"):
+            return None
         args = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
         return (fields[19], args[:2])
-    except (FileNotFoundError, ProcessLookupError):
+    except (FileNotFoundError, ProcessLookupError, IndexError):
         return None
 
 
@@ -290,7 +292,8 @@ def await_role(role, cfg, proc, earlier, record, hold):
             release.atomic_text(record, earlier.decode())
         return RuntimeError(f"{role} exited. See {root}/{role}.log")
 
-    for _ in range(400):
+    deadline = time.monotonic() + 60.0
+    while time.monotonic() < deadline:
         if proc.poll() is not None:
             raise exited()
         try:
@@ -298,17 +301,22 @@ def await_role(role, cfg, proc, earlier, record, hold):
                 if daemon_json("/ipc", timeout=1)["pid"] != proc.pid:
                     raise RuntimeError("Unexpected daemon PID")
             else:
-                with urllib.request.urlopen(
-                    f"http://127.0.0.1:{cfg['Local']}/", timeout=1
-                ):
-                    pass
+                conn = http.client.HTTPConnection("127.0.0.1", cfg["Local"], timeout=1)
+                try:
+                    conn.request("GET", "/")
+                    with conn.getresponse() as resp:
+                        resp.read()
+                        if resp.status >= 400:
+                            raise OSError(f"gateway returned HTTP {resp.status}")
+                finally:
+                    conn.close()
                 # Any program on that port answers. The Gateway binds it only
                 # after its own checks, and ends if it cannot.
                 time.sleep(0.3)
                 if proc.poll() is not None:
                     raise exited()
             return
-        except (RuntimeError, OSError) as error:
+        except (RuntimeError, OSError, http.client.HTTPException) as error:
             if proc.poll() is not None:
                 raise exited() from error
             time.sleep(0.15)
@@ -810,6 +818,15 @@ def supervise(interval=5.0, rounds=None):
     me = identity(os.getpid())
     done = 0
     while rounds is None or done < rounds:
+        # Reap any exited child processes started by earlier supervisor restarts
+        # so stopped roles never accumulate as <defunct> zombies.
+        while True:
+            try:
+                reaped, _ = os.waitpid(-1, os.WNOHANG)
+            except ChildProcessError:
+                break
+            if reaped == 0:
+                break
         try:
             idle = watch.round()
         except Exception as error:  # noqa: BLE001 - said in the report, looked at again next round
@@ -894,7 +911,7 @@ def unit_inputs():
 def unit_text(inputs):
     """The systemd user unit for this instance, from unit_inputs()."""
     control = root / "control"
-    for path in (root, inputs["python"]):
+    for path in (root, inputs["python"], inputs["home"]):
         if not isinstance(path, str | Path) or set(str(path)) & UNIT_UNSAFE:
             raise RuntimeError(f"{path} holds a character systemd reads specially; a unit cannot name it")
     if not (isinstance(inputs["umask"], str) and re.fullmatch(r"[0-7]{3,4}", inputs["umask"])):
@@ -1568,7 +1585,10 @@ def release_state(admission):
 def process_start(pid):
     """When the process with this PID started, in clock ticks since boot."""
     try:
-        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
+        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        if not fields or fields[0] in ("Z", "X"):
+            return None
+        return fields[19]
     except (OSError, IndexError, ValueError):
         return None
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Validate telemetry/registry, codegen parity, and live-check using pinned OpenTelemetry Weaver."""
 
+import argparse
 import hashlib
 import json
 import os
@@ -98,6 +99,7 @@ def parse_live_check_summary(stdout: str) -> dict:
 
 
 def main() -> None:
+    argparse.ArgumentParser(description=__doc__).parse_args()
     with tempfile.TemporaryDirectory(prefix="ez-code-weaver-") as tmp:
         workdir = Path(tmp)
         weaver = ensure_weaver(workdir)
