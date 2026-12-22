@@ -28,10 +28,12 @@ type Load = { key: string; usage?: ContextUsage; error?: string };
 export function ContextUsageSection({
   sessionKey,
   refresh,
+  active = true,
   onMeasured,
 }: {
   sessionKey: string;
   refresh: number;
+  active?: boolean;
   /** Told whether this section shows the Provider's own measurement. */
   onMeasured?: (shown: boolean) => void;
 }) {
@@ -52,7 +54,7 @@ export function ContextUsageSection({
   const ask = shouldAskContextUsage(features, provider, refused);
   const providerKey = provider ? `${provider.id}:${provider.epoch}` : "";
   useEffect(() => {
-    if (!ask) return;
+    if (!ask || !active) return;
     const controller = new AbortController();
     api<ContextUsage>(`/api/sessions/${encodeURIComponent(sessionKey)}/context-usage`, { signal: controller.signal })
       .then((usage) => setLoad({ key: sessionKey, usage }))
@@ -66,7 +68,7 @@ export function ContextUsageSection({
         setLoad({ key: sessionKey, error: err instanceof ApiError ? err.message : undefined });
       });
     return () => controller.abort();
-  }, [ask, sessionKey, providerKey, runs, refresh]);
+  }, [ask, active, sessionKey, providerKey, runs, refresh]);
 
   const current = load?.key === sessionKey ? load : null;
   const capability = provider?.capabilities?.contextUsage;

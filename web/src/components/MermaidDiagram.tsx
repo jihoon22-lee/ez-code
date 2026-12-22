@@ -1,24 +1,59 @@
-import { useEffect, useId, useState } from "react";
+import { memo, useEffect, useId, useState } from "react";
 import { AlertTriangle, Check, Code2, Copy, GitFork } from "lucide-react";
 import { writeClipboard } from "../lib/conversation-actions";
+import { useUI } from "../store/ui-store";
 
-function readIsDark(): boolean {
-  if (typeof document === "undefined") return true;
-  const theme = document.documentElement.dataset.theme;
+function resolveIsDark(theme: string): boolean {
   if (theme === "light") return false;
   if (theme === "dark") return true;
-  return !document.documentElement.classList.contains("light");
+  if (typeof window !== "undefined" && window.matchMedia) {
+    return !window.matchMedia("(prefers-color-scheme: light)").matches;
+  }
+  if (typeof document !== "undefined") {
+    return document.documentElement.dataset.theme !== "light";
+  }
+  return true;
 }
 
 let mermaidPromise: Promise<typeof import("mermaid")> | null = null;
+let initializedTheme: "dark" | "default" | null = null;
+let renderSerial: Promise<void> = Promise.resolve();
+
 function loadMermaid() {
   if (!mermaidPromise) {
-    mermaidPromise = import("mermaid");
+    mermaidPromise = import("mermaid").catch((err) => {
+      // Never poison future attempts after a transient chunk load error.
+      mermaidPromise = null;
+      throw err;
+    });
   }
   return mermaidPromise;
 }
 
-export default function MermaidDiagram({
+// Bounded LRU SVG cache so virtual scroll remounts restore diagrams in O(1)
+// without re-running Mermaid layout + DOM measurement on the main thread.
+const MERMAID_CACHE_LIMIT = 96;
+const mermaidSvgCache = new Map<string, string>();
+
+function getCachedSvg(key: string): string | undefined {
+  const hit = mermaidSvgCache.get(key);
+  if (hit !== undefined) {
+    mermaidSvgCache.delete(key);
+    mermaidSvgCache.set(key, hit);
+  }
+  return hit;
+}
+
+function setCachedSvg(key: string, svg: string) {
+  mermaidSvgCache.delete(key);
+  mermaidSvgCache.set(key, svg);
+  if (mermaidSvgCache.size > MERMAID_CACHE_LIMIT) {
+    const oldest = mermaidSvgCache.keys().next().value;
+    if (oldest !== undefined) mermaidSvgCache.delete(oldest);
+  }
+}
+
+function MermaidDiagram({
   source,
   title,
   incomplete,
@@ -28,48 +63,68 @@ export default function MermaidDiagram({
   incomplete?: boolean;
 }) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
-  const [svg, setSvg] = useState<string>("");
+  const theme = useUI((s) => s.theme);
+  const [systemDark, setSystemDark] = useState<boolean>(() => resolveIsDark("system"));
+  useEffect(() => {
+    if (theme !== "system" || typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(prefers-color-scheme: light)");
+    const onChange = () => setSystemDark(!mq.matches);
+    onChange();
+    mq.addEventListener?.("change", onChange);
+    return () => mq.removeEventListener?.("change", onChange);
+  }, [theme]);
+
+  const dark = theme === "system" ? systemDark : resolveIsDark(theme);
+  const cacheKey = `${dark ? "d" : "l"}\u0000${source}`;
+  const cachedSvg = incomplete ? undefined : getCachedSvg(cacheKey);
+
+  const [svg, setSvg] = useState<string>(() => cachedSvg ?? "");
   const [error, setError] = useState<string>("");
   const [showSource, setShowSource] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [dark, setDark] = useState<boolean>(readIsDark);
-
-  useEffect(() => {
-    if (typeof MutationObserver === "undefined") return;
-    const obs = new MutationObserver(() => setDark(readIsDark()));
-    obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class"] });
-    return () => obs.disconnect();
-  }, []);
 
   useEffect(() => {
     if (incomplete || !source.trim()) return;
+    const hit = getCachedSvg(cacheKey);
+    if (hit !== undefined) {
+      setError("");
+      setSvg(hit);
+      return;
+    }
     let cancelled = false;
     setError("");
-    void loadMermaid()
-      .then(async (mod) => {
-        if (cancelled) return;
-        const m = mod.default;
+    const targetTheme: "dark" | "default" = dark ? "dark" : "default";
+    // Serialize initialize+render because mermaid holds global theme state.
+    const run = async () => {
+      const mod = await loadMermaid();
+      if (cancelled) return;
+      const m = mod.default;
+      if (initializedTheme !== targetTheme) {
         m.initialize({
           startOnLoad: false,
           securityLevel: "strict",
-          theme: dark ? "dark" : "default",
+          theme: targetTheme,
           flowchart: { useMaxWidth: true },
         });
-        const id = `ez-mmd-${uid}-${Date.now()}`;
-        const rendered = await m.render(id, source);
-        if (!cancelled) {
-          setSvg(rendered.svg);
-        }
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        setSvg("");
-        setError(err instanceof Error ? err.message : "Mermaid 다이어그램을 그리지 못했습니다.");
-      });
+        initializedTheme = targetTheme;
+      }
+      const id = `ez-mmd-${uid}-${Date.now()}`;
+      const rendered = await m.render(id, source);
+      if (cancelled) return;
+      setCachedSvg(cacheKey, rendered.svg);
+      setSvg(rendered.svg);
+    };
+    const job = renderSerial.then(run, run);
+    renderSerial = job.catch(() => undefined);
+    job.catch((err: unknown) => {
+      if (cancelled) return;
+      setSvg("");
+      setError(err instanceof Error ? err.message : "Mermaid 다이어그램을 그리지 못했습니다.");
+    });
     return () => {
       cancelled = true;
     };
-  }, [source, dark, incomplete, uid]);
+  }, [source, dark, cacheKey, incomplete, uid]);
 
   async function copySource() {
     const ok = await writeClipboard(source, "Mermaid 원본 복사");
@@ -143,3 +198,5 @@ export default function MermaidDiagram({
     </div>
   );
 }
+
+export default memo(MermaidDiagram);

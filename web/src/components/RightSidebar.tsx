@@ -239,7 +239,7 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
             {visitedTabs.usage && (
               <div className={activeTab === "usage" ? "h-full" : "hidden"}>
                 <Guard label="사용량" resetKey={workspace.id}>
-                  <UsageLoadPanel projectId={project.id} />
+                  <UsageLoadPanel projectId={project.id} active={activeTab === "usage"} />
                 </Guard>
               </div>
             )}

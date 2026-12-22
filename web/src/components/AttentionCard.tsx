@@ -37,6 +37,23 @@ function isFieldVisible(field: AttentionField, values: Record<string, unknown>):
   });
 }
 
+function AttentionSessionBadge({ project, session }: { project: string; session: string }) {
+  const projectName = useAppStore((s) => s.projects.find((p) => p.id === project)?.name ?? project);
+  const sessions = useAppStore((s) => s.sessions);
+  const sessionTitle = useMemo(() => {
+    const forest = getSessionForest(sessions);
+    const parentKey = forest.parentOf.get(session);
+    const parentTitle = parentKey ? forest.byKey.get(parentKey)?.title || "제목 없는 세션" : "";
+    const ownTitle = forest.byKey.get(session)?.title ?? session;
+    return parentTitle ? `${parentTitle} › 서브에이전트 · ${ownTitle}` : ownTitle;
+  }, [sessions, session]);
+  return (
+    <Badge className="text-[12px]">
+      {projectName} · {sessionTitle}
+    </Badge>
+  );
+}
+
 export function AttentionCard({
   item,
   inline,
@@ -48,8 +65,6 @@ export function AttentionCard({
   hotkeyEnabled?: boolean;
   onOpenSession?: () => void;
 }) {
-  const projects = useAppStore((s) => s.projects);
-  const sessions = useAppStore((s) => s.sessions);
   const refreshAttention = useAppStore((s) => s.refreshAttention);
 
   // What was typed lives in attention-drafts, not only here: this card
@@ -131,13 +146,6 @@ export function AttentionCard({
     setAlwaysArmed(false);
   });
   useEffect(() => restoreDraft(), [draftKey, item.version]);
-
-  const projectName = projects.find((p) => p.id === item.project)?.name ?? item.project;
-  const forest = getSessionForest(sessions);
-  const parentKey = forest.parentOf.get(item.session);
-  const parentTitle = parentKey ? forest.byKey.get(parentKey)?.title || "제목 없는 세션" : "";
-  const ownTitle = forest.byKey.get(item.session)?.title ?? item.session;
-  const sessionTitle = parentTitle ? `${parentTitle} › 서브에이전트 · ${ownTitle}` : ownTitle;
 
   const visibleFields = useMemo(
     () => (item.fields ?? []).filter((f) => isFieldVisible(f, values)),
@@ -250,11 +258,7 @@ export function AttentionCard({
               <span className="text-[13px] font-semibold text-text">
                 {item.title || (item.kind === "permission" ? "권한 승인 요청" : "에이전트 질문")}
               </span>
-              {!inline && (
-                <Badge className="text-[12px]">
-                  {projectName} · {sessionTitle}
-                </Badge>
-              )}
+              {!inline && <AttentionSessionBadge project={item.project} session={item.session} />}
               {boundary && (
                 <Badge className="text-[12px] text-warning bg-warning/12 border-warning/35">
                   {BOUNDARY_TERMS.badge}

@@ -1,6 +1,23 @@
 @import "tailwindcss";
 @import "pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css";
-@import "@fontsource-variable/jetbrains-mono";
+
+/* JetBrains Mono Variable (latin + latin-ext only; drops unused cyrillic/greek/vietnamese subsets) */
+@font-face {
+  font-family: "JetBrains Mono Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url("@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-ext-wght-normal.woff2") format("woff2-variations");
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
+}
+@font-face {
+  font-family: "JetBrains Mono Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url("@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2") format("woff2-variations");
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
 
 /* ============================================================================
  * ez-code v0.6.0 — Paseo-Style Agent-First Tonal Design System
@@ -175,13 +192,23 @@
   to { opacity: 1; transform: scale(1); }
 }
 @keyframes ez-pulse-ring {
-  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); }
-  70% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 0%, transparent); }
-  100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 0%, transparent); }
+  0% { opacity: 0.55; transform: scale(1); }
+  70% { opacity: 0; transform: scale(2.4); }
+  100% { opacity: 0; transform: scale(2.4); }
 }
 
 .ez-living-dot {
+  position: relative;
+}
+.ez-living-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--accent);
+  pointer-events: none;
   animation: ez-pulse-ring 1.9s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+  will-change: transform, opacity;
 }
 .ez-modal-overlay {
   animation: ez-fade-in 140ms ease-out;
@@ -195,26 +222,39 @@
   animation: ez-pop-in 120ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* CPU Rendering Saver Mode — disables GPU-heavy blur, shadows, animations & transitions */
-:root[data-motion="reduced"],
-:root[data-motion="reduced"] *,
-:root[data-motion="reduced"] *::before,
-:root[data-motion="reduced"] *::after {
-  animation-duration: 0.001ms !important;
-  animation-iteration-count: 1 !important;
-  transition-duration: 0.001ms !important;
-  scroll-behavior: auto !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  box-shadow: none !important;
+/* CPU Rendering Saver Mode — targeted rules (no universal `*` selector so
+   style recalc stays O(matched) during virtualized scroll, and Tailwind v4
+   `ring-*` focus/selection indicators remain intact via `--tw-ring-shadow`). */
+:root[data-motion="reduced"] {
+  scroll-behavior: auto;
+}
+:root[data-motion="reduced"] .ez-living-dot::after {
+  display: none;
+  animation: none !important;
+}
+:root[data-motion="reduced"] :is(.ez-modal-overlay, .ez-modal-content, .ez-menu, .animate-spin, .animate-pulse, .animate-bounce, .animate-ping) {
+  animation: none !important;
+}
+:root[data-motion="reduced"] :is(.transition, .transition-all, .transition-colors, .transition-opacity, .transition-transform, .ez-code-copy, .ez-code-run) {
+  transition: none !important;
+}
+:root[data-motion="reduced"] :is(.shadow, .shadow-xs, .shadow-sm, .shadow-md, .shadow-lg, .shadow-xl, .shadow-2xl) {
+  --tw-shadow: 0 0 #0000 !important;
+  --tw-inset-shadow: 0 0 #0000 !important;
+}
+:root[data-motion="reduced"] .ez-tab-scroller {
+  mask-image: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.001ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.001ms !important;
-    scroll-behavior: auto !important;
+  :root:not([data-motion="normal"]) :is(.ez-living-dot::after, .ez-modal-overlay, .ez-modal-content, .ez-menu, .animate-spin, .animate-pulse, .animate-bounce, .animate-ping) {
+    animation: none !important;
+  }
+  :root:not([data-motion="normal"]) :is(.transition, .transition-all, .transition-colors, .transition-opacity, .transition-transform) {
+    transition: none !important;
+  }
+  :root:not([data-motion="normal"]) {
+    scroll-behavior: auto;
   }
 }
 
@@ -403,6 +443,13 @@
   border-radius: 10px;
   overflow: hidden;
   background: var(--color-code-bg);
+  contain: layout style;
+}
+
+[data-rich-card],
+[data-mermaid-diagram],
+[data-transcript-row] {
+  contain: layout style;
 }
 .prose-ez .ez-code-header {
   /* Chrome: a mouse selection across a block copies only the code. */

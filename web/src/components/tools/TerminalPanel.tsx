@@ -189,7 +189,7 @@ function TerminalInstance({
       const term = new Terminal({
         fontFamily: family,
         fontSize: TERMINAL_FONT_SIZE,
-        scrollback: TERMINAL_SCROLLBACK,
+        scrollback: reducedMotionRef.current ? 1500 : TERMINAL_SCROLLBACK,
         cursorBlink: !reducedMotionRef.current,
         theme: makeXtermTheme(resolveLight(themeRef.current)),
       });
@@ -202,9 +202,9 @@ function TerminalInstance({
         try { fit.fit(); } catch { /* ignore */ }
       };
 
-      // A face that finishes loading after the cell was measured (the Korean or
-      // another subset, a slow network): xterm only measures again when the font
-      // option changes, so alter it and back, then refit.
+      // A face that finishes loading after the cell was measured (only the
+      // terminal's monospace font — ignore the 92 Pretendard UI subsets so
+      // normal chat text loading never triggers 92 xterm reflows).
       let alternate = false;
       const remeasure = () => {
         if (disposed) return;
@@ -212,8 +212,15 @@ function TerminalInstance({
         term.options.fontFamily = alternate ? `${family}, monospace` : family;
         try { fit.fit(); } catch { /* hidden */ }
       };
-      document.fonts?.addEventListener?.("loadingdone", remeasure);
-      removeFontListener = () => document.fonts?.removeEventListener?.("loadingdone", remeasure);
+      const onFontLoadingDone = (ev: Event) => {
+        const faces = (ev as FontFaceSetLoadEvent).fontfaces;
+        if (faces && faces.length > 0 && !faces.some((f) => /jetbrains|mono|d2coding/i.test(f.family))) {
+          return;
+        }
+        remeasure();
+      };
+      document.fonts?.addEventListener?.("loadingdone", onFontLoadingDone);
+      removeFontListener = () => document.fonts?.removeEventListener?.("loadingdone", onFontLoadingDone);
 
       const framedScreen = new TerminalScreen(term as unknown as ScreenTerminal);
 
@@ -234,8 +241,12 @@ function TerminalInstance({
           const buffer = term.buffer.active;
           const copy = framedNow ? framedScreen.copy : null;
           const set = (name: string, value: number | null) => {
-            if (value === null) frame.removeAttribute(name);
-            else frame.setAttribute(name, String(value));
+            if (value === null) {
+              if (frame.hasAttribute(name)) frame.removeAttribute(name);
+            } else {
+              const next = String(value);
+              if (frame.getAttribute(name) !== next) frame.setAttribute(name, next);
+            }
           };
           set("data-terminal-start", copy ? copy.start : null);
           set("data-terminal-end", framedNow ? framedStream.offset : byteOffset);
@@ -604,21 +615,29 @@ function TerminalInstance({
       });
 
       // A terminal created while its tab is hidden could not measure a cell (a
-      // hidden box has no size): measure again the moment it is shown.
+      // hidden box has no size): measure again the moment it is shown. Batch
+      // resize fits in rAF so panel dragging doesn't refit multiple times/frame.
       let shown = container.offsetWidth > 0 && container.offsetHeight > 0;
+      let resizeRaf: number | null = null;
       observer = new ResizeObserver(() => {
-        const visible = container.offsetWidth > 0 && container.offsetHeight > 0;
-        if (visible) {
-          if (!shown) remeasure();
-          else {
-            try { fit.fit(); } catch { /* ignore */ }
+        if (resizeRaf !== null) return;
+        resizeRaf = window.requestAnimationFrame(() => {
+          resizeRaf = null;
+          if (disposed) return;
+          const visible = container.offsetWidth > 0 && container.offsetHeight > 0;
+          if (visible) {
+            if (!shown) remeasure();
+            else {
+              try { fit.fit(); } catch { /* ignore */ }
+            }
           }
-        }
-        shown = visible;
+          shown = visible;
+        });
       });
       observer.observe(container);
 
       cleanupTerm = () => {
+        if (resizeRaf !== null) window.cancelAnimationFrame(resizeRaf);
         queue.dispose();
         inputQueue = null;
         onRegister(terminalId, null);

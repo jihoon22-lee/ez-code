@@ -206,12 +206,17 @@ export function Composer({
     void sendDirectRef.current(action.text);
   }, [pendingInlineAction, session.key, clearInlineAction, setDraft, offline, provider]);
 
-  // Auto-resize textarea
+  // Auto-resize textarea in rAF so rapid typing doesn't force synchronous layout
+  // reflows on every keystroke.
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+    const raf = window.requestAnimationFrame(() => {
+      el.style.height = "auto";
+      const target = `${Math.min(el.scrollHeight, 220)}px`;
+      if (el.style.height !== target) el.style.height = target;
+    });
+    return () => window.cancelAnimationFrame(raf);
   }, [draft]);
 
   // Attachments and references are remembered per session (useRemembered);
