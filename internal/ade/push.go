@@ -96,14 +96,14 @@ type pushService struct {
 	slots         chan struct{}
 	now           func() time.Time
 
-	saving   sync.Mutex // one settings or device change at a time
-	mu       sync.Mutex
-	settings pushSettings
-	key      *ecdsa.PrivateKey
-	pending  int
-	sent     int64
-	failed   int64
-	dropped  int64
+	saving    sync.Mutex // one settings or device change at a time
+	mu        sync.Mutex
+	settings  pushSettings
+	key       *ecdsa.PrivateKey
+	pending   int
+	sent      int64
+	failed    int64
+	dropped   int64
 	lastErr   string
 	errAt     int64
 	dropNote  time.Time
