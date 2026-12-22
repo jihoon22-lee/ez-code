@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { createJSONStorage, persist } from "zustand/middleware";
+import { createJSONStorage, persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 import { paneOf } from "../lib/pane-layout";
 import { migratePersistedUI, UI_STORAGE_KEY, UI_STORAGE_VERSION, type PersistedUI } from "../lib/ui-persist";
 import { onStoreSwitch } from "./session-storage";
@@ -21,6 +21,49 @@ export { toolsWorkspaceInput, type RightTab } from "./ui/panels";
 export type { FileFocusTarget } from "./ui/requests";
 export { canSplitFocused, getFocusedSessionKey, splitCandidateKey, type CollectionFilter, type MainView } from "./ui/screen";
 export { adoptSharedPins, applyDocumentPreferences, type ThemeMode } from "./ui/shared-preferences";
+
+// Short-circuit zustand persist before JSON.stringify when only non-persisted
+// ephemeral fields (e.g. composer drafts on every keystroke) changed.
+const baseUIStorage = createJSONStorage<PersistedUI>(() => uiStateStorage);
+let lastPersistedValue: StorageValue<PersistedUI> | null = null;
+
+function sameShallowRecord(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const k of keysA) {
+    if (!Object.is(a[k], b[k])) return false;
+  }
+  return true;
+}
+
+const skippingUIStorage: PersistStorage<PersistedUI> | undefined = baseUIStorage
+  ? {
+      getItem: (name) => {
+        const res = baseUIStorage.getItem(name);
+        lastPersistedValue = null;
+        return res;
+      },
+      setItem: (name, value) => {
+        if (
+          lastPersistedValue &&
+          lastPersistedValue.version === value.version &&
+          sameShallowRecord(
+            lastPersistedValue.state as unknown as Record<string, unknown>,
+            value.state as unknown as Record<string, unknown>,
+          )
+        ) {
+          return;
+        }
+        lastPersistedValue = value;
+        return baseUIStorage.setItem(name, value);
+      },
+      removeItem: (name) => {
+        lastPersistedValue = null;
+        return baseUIStorage.removeItem(name);
+      },
+    }
+  : undefined;
 
 /**
  * The UI store: one zustand store composed of one slice per concern (ui/).
@@ -45,8 +88,8 @@ export const useUI = create<UIState>()(
     {
       name: UI_STORAGE_KEY,
       version: UI_STORAGE_VERSION,
-      storage: createJSONStorage(() => uiStateStorage),
-      migrate: (persisted, version) => migratePersistedUI(persisted, version) as unknown as UIState,
+      storage: skippingUIStorage,
+      migrate: (persisted, version) => migratePersistedUI(persisted, version) as unknown as PersistedUI,
       merge: (persisted, current) => ({ ...current, ...(migratePersistedUI(persisted, UI_STORAGE_VERSION) as Partial<UIState>) }),
       partialize: (s): PersistedUI => ({
         theme: s.theme,
@@ -76,6 +119,7 @@ export const useUI = create<UIState>()(
 
 // One-shot requests and dialogs aimed at the old row cannot follow a reused key.
 onStoreSwitch((changed) => {
+  lastPersistedValue = null;
   const ui = useUI.getState();
   const switched = (key?: string | null) => key && changed.has(providerOfSessionKey(key));
   if (switched(ui.pendingQuote?.sessionKey)) ui.clearQuote();

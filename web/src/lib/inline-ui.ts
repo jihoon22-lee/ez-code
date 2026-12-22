@@ -515,9 +515,22 @@ function isClosingFence(line: string, char: string, len: number): boolean {
   return run.length >= len && run[0] === char && run === char.repeat(run.length);
 }
 
+const INLINE_SEGMENT_CACHE_LIMIT = 128;
+const INLINE_SEGMENT_CACHE_MAX_LEN = 64_000;
+const inlineSegmentCache = new Map<string, InlineSegment[]>();
+
 export function splitInlineUISegments(source: string, streaming = false): InlineSegment[] {
   if (!hasInlineUIFences(source)) {
     return source ? [{ kind: "markdown", text: source }] : [];
+  }
+  const cacheable = !streaming && source.length <= INLINE_SEGMENT_CACHE_MAX_LEN;
+  if (cacheable) {
+    const hit = inlineSegmentCache.get(source);
+    if (hit !== undefined) {
+      inlineSegmentCache.delete(source);
+      inlineSegmentCache.set(source, hit);
+      return hit;
+    }
   }
 
   const lines = source.replace(/\r\n?/g, "\n").split("\n");
@@ -599,5 +612,12 @@ export function splitInlineUISegments(source: string, streaming = false): Inline
   }
 
   flushMarkdown();
+  if (cacheable) {
+    inlineSegmentCache.set(source, segments);
+    if (inlineSegmentCache.size > INLINE_SEGMENT_CACHE_LIMIT) {
+      const oldest = inlineSegmentCache.keys().next().value;
+      if (oldest !== undefined) inlineSegmentCache.delete(oldest);
+    }
+  }
   return segments;
 }

@@ -32,14 +32,23 @@ const LISTED_SYNC_MS = 1_000;
 const KEEPALIVE_DRAFT_CHARS = 8_000;
 
 // Storage that is blocked or full keeps the books for this page only.
+// Cache the parsed books in memory so keystrokes don't re-read + JSON.parse
+// localStorage on every character; invalidated on storage events & store switch.
 let memoryBooks: unknown = null;
 let storageRefused = false;
+let rawCacheLoaded = false;
+
+function invalidateRawBooksCache() {
+  rawCacheLoaded = false;
+}
 
 function rawBooks(): unknown {
   if (storageRefused) return memoryBooks;
+  if (rawCacheLoaded) return memoryBooks;
   try {
     const raw = safeStorage()?.getItem(SHARED_BOOKS_STORAGE_KEY);
-    if (raw) return JSON.parse(raw);
+    memoryBooks = raw ? JSON.parse(raw) : null;
+    rawCacheLoaded = true;
   } catch {
     // Unreadable: what this page remembers.
   }
@@ -62,6 +71,7 @@ function saveBooks(books: Record<SharedKind, SyncBook>) {
     return { seen: mergeValues(old.seen, books[kind].seen), dirty: mergeValues(old.dirty, books[kind].dirty) };
   };
   memoryBooks = { drafts: merge("drafts"), pins: merge("pins") };
+  rawCacheLoaded = true;
   // What is stored is older than the page's copy from the first refused write on.
   storageRefused = !trySetItem(safeStorage(), SHARED_BOOKS_STORAGE_KEY, JSON.stringify(memoryBooks));
 }
@@ -118,6 +128,7 @@ export function startSharedState() {
   if (started) return;
   started = true;
   onStoreSwitch(() => {
+    invalidateRawBooksCache();
     sharedSync.stop();
     queueMicrotask(() => void sharedSync.sync());
   }, "before");
@@ -142,6 +153,9 @@ export function startSharedState() {
   void sharedSync.sync();
 
   if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("storage", (e) => {
+      if (e.key === SHARED_BOOKS_STORAGE_KEY || e.key === null) invalidateRawBooksCache();
+    });
     // An edit still resting is sent before the page goes away. A phone that
     // puts the browser in the background often gives no pagehide, and may
     // never run the page's timers again: hidden counts as going away. If the

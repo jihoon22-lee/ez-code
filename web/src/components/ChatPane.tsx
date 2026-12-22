@@ -162,8 +162,20 @@ export function titleKeyDown(
 // Keep recent turns mounted for copy, keyboard navigation and streaming
 // at the tail. Elsewhere keep one neighbour on either side so that a
 // prepend can still measure the row after a re-keyed first answer.
-const transcriptRange: typeof defaultRangeExtractor = (range) =>
+// In CPU Saver Mode, cap tail overscan to 2 so off-screen turns don't add
+// DOM nodes or layout work during software rendering.
+const transcriptRangeNormal: typeof defaultRangeExtractor = (range) =>
   defaultRangeExtractor(range.endIndex === range.count - 1 ? { ...range, overscan: 8 } : range);
+const transcriptRangeReduced: typeof defaultRangeExtractor = (range) =>
+  defaultRangeExtractor(range.endIndex === range.count - 1 ? { ...range, overscan: 2 } : range);
+
+function sameAttentionList(a: AttentionItem[], b: AttentionItem[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
 
 export function ChatPane({
   session,
@@ -182,21 +194,30 @@ export function ChatPane({
   leading?: ReactNode;
 }) {
   countRender("pane");
-  const projects = useAppStore((s) => s.projects);
+  const project = useAppStore((s) => s.projects.find((p) => p.id === session.project));
   const features = useAppStore((s) => s.features);
-  const providers = useAppStore((s) => s.providers);
-  const attention = useAppStore((s) => s.attention);
-  const generation = useAppStore((s) => s.generation);
+  const provider = useAppStore((s) => s.providers.find((p) => p.id === session.provider));
+  const sessionAttentionRef = useRef<AttentionItem[]>(EMPTY_ATTENTION);
+  const sessionAttention = useAppStore((s) => {
+    const filtered = s.attention.filter((a) => a.session === session.key);
+    const next = filtered.length === 0 ? EMPTY_ATTENTION : filtered;
+    if (sameAttentionList(sessionAttentionRef.current, next)) {
+      return sessionAttentionRef.current;
+    }
+    sessionAttentionRef.current = next;
+    return next;
+  });
 
   const setMobileToolsOpen = useUI((s) => s.setMobileToolsOpen);
   const setCollaborateSessionKey = useUI((s) => s.setCollaborateSessionKey);
+  const reducedMotion = useUI((s) => s.reducedMotion);
+  const reducedMotionRef = useRef(reducedMotion);
+  reducedMotionRef.current = reducedMotion;
 
-  const project = useMemo(() => projects.find((p) => p.id === session.project), [projects, session.project]);
   const workspace = useMemo(
     () => project?.workspaces.find((w) => w.id === session.workspace),
     [project, session.workspace],
   );
-  const provider = useMemo(() => providers.find((p) => p.id === session.provider), [providers, session.provider]);
   const scope = session.storageScope ?? "";
   const audio = useSessionAudio(session, provider, features.includes("opencode-media-v2"));
   const speech = audio?.selected.speech;
@@ -306,10 +327,6 @@ export function ChatPane({
   // The last run ended with its Provider process (a Daemon with the field).
   const runCut = Boolean(session.cut) && session.status === "interrupted";
   const meta = statusMeta(session.status);
-  const sessionAttention = useMemo(
-    () => attention.filter((a) => a.session === session.key),
-    [attention, session.key],
-  );
 
   const surfSeqRef = useRef(0);
   const planSeqRef = useRef(0);
@@ -575,7 +592,9 @@ export function ChatPane({
 
     const scheduleFlush = () => {
       if (flushTimer !== null) return;
-      flushTimer = window.setTimeout(flushStreams, 50);
+      // In CPU Saver Mode, relax delta batching from 50 ms (~20 Hz) to 130 ms (~8 Hz)
+      // to reduce markdown re-parse and software repaint frequency while streaming.
+      flushTimer = window.setTimeout(flushStreams, reducedMotionRef.current ? 130 : 50);
     };
 
     // A gap cannot be repaired from REST mid-run (text is empty until idle):
@@ -1010,7 +1029,7 @@ export function ChatPane({
     scrollEndThreshold: -1,
     estimateSize: () => 150,
     overscan: 1,
-    rangeExtractor: transcriptRange,
+    rangeExtractor: reducedMotion ? transcriptRangeReduced : transcriptRangeNormal,
   });
   useLayoutEffect(() => {
     const saved = prepend.current;
@@ -1233,14 +1252,14 @@ export function ChatPane({
     [session.key],
   );
 
-  const promptTargetRef = useRef({ session, provider, generation });
-  promptTargetRef.current = { session, provider, generation };
+  const promptTargetRef = useRef({ session, provider });
+  promptTargetRef.current = { session, provider };
   const handlePendingRetry = useCallback((key: string) => {
-    const { session: target, provider: p, generation: gen } = promptTargetRef.current;
+    const { session: target, provider: p } = promptTargetRef.current;
     const entry = getPendingPrompts(target.key).pending.find((e) => e.key === key);
     if (!p || !entry) return;
     transcriptFollow.pinned = true;
-    retryPrompt(key, { session: target, epoch: p.epoch, generation: gen }, runningRef.current).catch((err) => {
+    retryPrompt(key, { session: target, epoch: p.epoch, generation: useAppStore.getState().generation }, runningRef.current).catch((err) => {
       toast("전송 실패", "error", err instanceof ApiError ? err.message : undefined);
     });
   }, [transcriptFollow]);

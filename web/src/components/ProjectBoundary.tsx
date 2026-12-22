@@ -129,6 +129,21 @@ export function ReferencePicker({
   session: Pick<Session, "key" | "project" | "workspace">;
   onPick: (ref: ComposerReference) => void;
 }) {
+  if (!open) return null;
+  return <ReferencePickerModal open={open} onOpenChange={onOpenChange} session={session} onPick={onPick} />;
+}
+
+function ReferencePickerModal({
+  open,
+  onOpenChange,
+  session,
+  onPick,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  session: Pick<Session, "key" | "project" | "workspace">;
+  onPick: (ref: ComposerReference) => void;
+}) {
   const projects = useAppStore((s) => s.projects);
   const sessions = useAppStore((s) => s.sessions);
   const [tab, setTab] = useState<"files" | "sessions">("files");

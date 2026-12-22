@@ -56,12 +56,12 @@ function Breakdown({ m }: { m: UsageMetrics }) {
  * with a sparkline, this session's breakdown and context window, the top
  * sessions, and the Daemon/Provider load. The full view has the rest.
  */
-export function UsageLoadPanel({ projectId }: { projectId: string }) {
+export function UsageLoadPanel({ projectId, active = true }: { projectId: string; active?: boolean }) {
   const stores = useUsageStores();
-  return <ProjectUsagePanel key={JSON.stringify([projectId, stores])} projectId={projectId} />;
+  return <ProjectUsagePanel key={JSON.stringify([projectId, stores])} projectId={projectId} active={active} />;
 }
 
-function ProjectUsagePanel({ projectId }: { projectId: string }) {
+function ProjectUsagePanel({ projectId, active }: { projectId: string; active: boolean }) {
   const openSession = useUI((s) => s.openSession);
   const openUsage = useUI((s) => s.openUsage);
   const focusedKey = useUI(getFocusedSessionKey);
@@ -70,7 +70,7 @@ function ProjectUsagePanel({ projectId }: { projectId: string }) {
   const query = useMemo(() => ({ from: week.from, to: week.to, tz: zone, projects: projectId ? [projectId] : [] }), [week.from, week.to, zone, projectId]);
   // Only what the panel shows: the 7-day summary, the top five roots, and the
   // focused session's row. Lists are re-read only when the ledger changed.
-  const usage = useUsageData(query, "day", "model", false);
+  const usage = useUsageData(query, "day", "model", false, active);
   const stamp = usage.summary ? `${usage.summary.coverage.updatedAt ?? 0}:${usage.summary.totals.total}` : "";
   const [top, setTop] = useState<UsageSessionRow[]>([]);
   const [focused, setFocused] = useState<UsageSessionRow | null>(null);
@@ -118,8 +118,9 @@ function ProjectUsagePanel({ projectId }: { projectId: string }) {
     }
   }, [projectId]);
   useEffect(() => {
+    if (!active) return;
     void loadData();
-  }, [loadData]);
+  }, [loadData, active]);
 
   if (!projectId) {
     return <div className="p-4 text-[12.5px] text-faint">프로젝트나 세션을 선택하면 사용량과 부하를 볼 수 있습니다.</div>;
@@ -153,7 +154,7 @@ function ProjectUsagePanel({ projectId }: { projectId: string }) {
         </div>
       </div>
 
-      {focusedKey && <ContextUsageSection key={focusedKey} sessionKey={focusedKey} refresh={refresh} onMeasured={setMeasured} />}
+      {focusedKey && <ContextUsageSection key={focusedKey} sessionKey={focusedKey} refresh={refresh} active={active} onMeasured={setMeasured} />}
 
       {usage.error && !summary ? (
         <p className="text-[12px] text-faint">

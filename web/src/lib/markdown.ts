@@ -40,6 +40,8 @@ function escapeHtml(text: string): string {
 
 interface MarkdownRenderEnv {
   skipHighlight?: boolean;
+  /** Skip Shiki highlighting for oversized fenced blocks (e.g. in CPU Saver Mode). */
+  maxHighlightChars?: number;
 }
 
 const FILE_REF_RE = /^([a-zA-Z0-9_.\-/@]+?\.(?:ts|tsx|js|jsx|mjs|cjs|go|py|rs|java|kt|c|cc|cpp|h|hpp|css|scss|html|json|yaml|yml|toml|md|sql|sh|bash|zsh|svelte|vue|rb|php|swift|xml))(?::(\d+)(?:-\d+)?)?$/;
@@ -96,7 +98,8 @@ function createParser() {
     const lang = (token.info ?? "").trim().split(/\s+/)[0] || "text";
     const code = token.content;
     const renderEnv = env as MarkdownRenderEnv | undefined;
-    const highlighted = renderEnv?.skipHighlight ? null : highlightCodeSync(code, lang);
+    const tooLarge = Boolean(renderEnv?.maxHighlightChars && code.length > renderEnv.maxHighlightChars);
+    const highlighted = renderEnv?.skipHighlight || tooLarge ? null : highlightCodeSync(code, lang);
     const body = highlighted ?? `<pre><code>${escapeHtml(code)}</code></pre>`;
     const isShell = ["sh", "bash", "shell", "zsh", "shellscript", "console"].includes(lang.toLowerCase());
     const runBtn = isShell
@@ -119,10 +122,31 @@ let shikiCorePromise: Promise<ShikiHighlighter | null> | null = null;
 const loadingLangs = new Set<string>();
 const shikiListeners = new Map<(lang: string) => void, Set<string> | null>();
 
-// Bounded LRU cache for highlighted code blocks so streaming and re-renders
-// never re-run Shiki over unchanged fenced blocks.
+// Bounded LRU cache (count + approximate byte budget) for highlighted code
+// blocks so streaming and re-renders never re-run Shiki over unchanged blocks.
 const HIGHLIGHT_CACHE_LIMIT = 256;
+const HIGHLIGHT_CACHE_MAX_BYTES = 2 * 1024 * 1024;
 const highlightCache = new Map<string, string>();
+let highlightCacheBytes = 0;
+
+function setHighlightCache(key: string, html: string) {
+  const existing = highlightCache.get(key);
+  if (existing !== undefined) {
+    highlightCacheBytes -= existing.length * 2;
+    highlightCache.delete(key);
+  }
+  const entryBytes = html.length * 2;
+  if (entryBytes > HIGHLIGHT_CACHE_MAX_BYTES / 2) return;
+  highlightCache.set(key, html);
+  highlightCacheBytes += entryBytes;
+  while (highlightCache.size > HIGHLIGHT_CACHE_LIMIT || highlightCacheBytes > HIGHLIGHT_CACHE_MAX_BYTES) {
+    const oldestKey = highlightCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldestVal = highlightCache.get(oldestKey);
+    highlightCache.delete(oldestKey);
+    if (oldestVal !== undefined) highlightCacheBytes -= oldestVal.length * 2;
+  }
+}
 
 const LANG_ALIASES: Record<string, string> = {
   ts: "typescript",
@@ -138,11 +162,21 @@ const LANG_ALIASES: Record<string, string> = {
   golang: "go",
 };
 
-const LANG_LOADERS: Record<string, () => Promise<{ default: unknown }>> = {
-  typescript: () => import("shiki/langs/typescript.mjs"),
+// Share the single TSX superset grammar across TS/JS/JSX/TSX so Vite doesn't
+// bundle 4 separate ~175 KB grammar chunks (~520 KB saved) while keeping
+// extractFencedLangs() returning canonical language IDs.
+const GRAMMAR_FOR_LANG: Record<string, string> = {
+  typescript: "tsx",
+  javascript: "tsx",
+  jsx: "tsx",
+  tsx: "tsx",
+};
+const LANGS_PER_GRAMMAR: Record<string, string[]> = {
+  tsx: ["tsx", "typescript", "javascript", "jsx"],
+};
+
+const GRAMMAR_LOADERS: Record<string, () => Promise<{ default: unknown }>> = {
   tsx: () => import("shiki/langs/tsx.mjs"),
-  javascript: () => import("shiki/langs/javascript.mjs"),
-  jsx: () => import("shiki/langs/jsx.mjs"),
   go: () => import("shiki/langs/go.mjs"),
   python: () => import("shiki/langs/python.mjs"),
   shellscript: () => import("shiki/langs/shellscript.mjs"),
@@ -156,6 +190,11 @@ const LANG_LOADERS: Record<string, () => Promise<{ default: unknown }>> = {
   diff: () => import("shiki/langs/diff.mjs"),
 };
 
+function grammarOf(lang: string): string | undefined {
+  const g = GRAMMAR_FOR_LANG[lang] ?? lang;
+  return GRAMMAR_LOADERS[g] ? g : undefined;
+}
+
 export function normalizeCodeLang(rawLang: string): string {
   const lower = rawLang.trim().toLowerCase();
   return LANG_ALIASES[lower] ?? lower;
@@ -167,15 +206,19 @@ export function extractFencedLangs(source: string): Set<string> {
   let m: RegExpExecArray | null;
   while ((m = re.exec(source)) !== null) {
     const norm = normalizeCodeLang(m[1]);
-    if (LANG_LOADERS[norm]) langs.add(norm);
+    if (grammarOf(norm)) langs.add(norm);
   }
   return langs;
 }
 
-function notifyShikiListeners(loadedLang: string) {
+let shikiLangEpoch = 0;
+
+function notifyShikiListeners(loadedGrammar: string) {
+  shikiLangEpoch++;
+  const langs = LANGS_PER_GRAMMAR[loadedGrammar] ?? [loadedGrammar];
   for (const [fn, wanted] of shikiListeners.entries()) {
-    if (!wanted || wanted.has(loadedLang)) {
-      fn(loadedLang);
+    if (!wanted || langs.some((l) => wanted.has(l))) {
+      fn(loadedGrammar);
     }
   }
 }
@@ -210,34 +253,35 @@ function ensureShikiCore(): Promise<ShikiHighlighter | null> {
   return shikiCorePromise;
 }
 
-// On-demand single-language loader: only downloads the exact grammar actually used.
-function requestLanguage(lang: string) {
-  const loader = LANG_LOADERS[lang];
-  if (!loader || loadingLangs.has(lang)) return;
-  loadingLangs.add(lang);
+// On-demand single-grammar loader: only downloads the exact grammar actually used.
+function requestGrammar(grammar: string) {
+  const loader = GRAMMAR_LOADERS[grammar];
+  if (!loader || loadingLangs.has(grammar)) return;
+  loadingLangs.add(grammar);
   void Promise.all([ensureShikiCore(), loader()])
     .then(async ([h, mod]) => {
       if (!h) {
-        loadingLangs.delete(lang);
+        loadingLangs.delete(grammar);
         return;
       }
-      if (!h.getLoadedLanguages().includes(lang)) {
+      if (!h.getLoadedLanguages().includes(grammar)) {
         await h.loadLanguage(mod.default);
       }
-      loadingLangs.delete(lang);
-      notifyShikiListeners(lang);
+      loadingLangs.delete(grammar);
+      notifyShikiListeners(grammar);
     })
     .catch(() => {
-      loadingLangs.delete(lang);
+      loadingLangs.delete(grammar);
     });
 }
 
 export function highlightCodeSync(code: string, rawLang: string): string | null {
   const normalized = normalizeCodeLang(rawLang);
-  if (!LANG_LOADERS[normalized]) {
+  const grammar = grammarOf(normalized);
+  if (!grammar) {
     return null;
   }
-  const cacheKey = `${normalized}\u0000${code}`;
+  const cacheKey = `${grammar}\u0000${code}`;
   const cached = highlightCache.get(cacheKey);
   if (cached !== undefined) {
     // Refresh LRU position
@@ -246,25 +290,21 @@ export function highlightCodeSync(code: string, rawLang: string): string | null 
     return cached;
   }
   if (!shikiInstance) {
-    requestLanguage(normalized);
+    requestGrammar(grammar);
     return null;
   }
   const loaded = shikiInstance.getLoadedLanguages();
-  if (!loaded.includes(normalized)) {
-    requestLanguage(normalized);
+  if (!loaded.includes(grammar)) {
+    requestGrammar(grammar);
     return null;
   }
   try {
     const html = shikiInstance.codeToHtml(code, {
-      lang: normalized,
+      lang: grammar,
       themes: { dark: "tokyo-night", light: "github-light" },
       defaultColor: false,
     });
-    highlightCache.set(cacheKey, html);
-    if (highlightCache.size > HIGHLIGHT_CACHE_LIMIT) {
-      const oldest = highlightCache.keys().next().value;
-      if (oldest !== undefined) highlightCache.delete(oldest);
-    }
+    setHighlightCache(cacheKey, html);
     return html;
   } catch {
     return null;
@@ -273,7 +313,33 @@ export function highlightCodeSync(code: string, rawLang: string): string | null 
 
 const parser = createParser();
 
-export function renderMarkdownHtml(source: string, opts?: { skipHighlight?: boolean }): string {
+// Bounded LRU cache for rendered markdown HTML so virtualized scroll remounts
+// avoid re-running MarkdownIt over unchanged messages.
+const MARKDOWN_CACHE_LIMIT = 256;
+const MARKDOWN_CACHE_MAX_SOURCE = 48_000;
+const markdownHtmlCache = new Map<string, string>();
+
+export function renderMarkdownHtml(source: string, opts?: { skipHighlight?: boolean; maxHighlightChars?: number }): string {
   if (!source) return "";
-  return parser.render(source, opts ? { skipHighlight: opts.skipHighlight } : undefined);
+  const skip = opts?.skipHighlight ? 1 : 0;
+  const maxChars = opts?.maxHighlightChars ?? 0;
+  const cacheable = source.length <= MARKDOWN_CACHE_MAX_SOURCE;
+  const key = cacheable ? `${shikiLangEpoch}:${skip}:${maxChars}\u0000${source}` : "";
+  if (cacheable) {
+    const hit = markdownHtmlCache.get(key);
+    if (hit !== undefined) {
+      markdownHtmlCache.delete(key);
+      markdownHtmlCache.set(key, hit);
+      return hit;
+    }
+  }
+  const html = parser.render(source, opts ? { skipHighlight: opts.skipHighlight, maxHighlightChars: opts.maxHighlightChars } : undefined);
+  if (cacheable) {
+    markdownHtmlCache.set(key, html);
+    if (markdownHtmlCache.size > MARKDOWN_CACHE_LIMIT) {
+      const oldest = markdownHtmlCache.keys().next().value;
+      if (oldest !== undefined) markdownHtmlCache.delete(oldest);
+    }
+  }
+  return html;
 }

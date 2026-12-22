@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
@@ -85,7 +85,7 @@ function severityMeta(sev?: SurfaceSeverity): { label: string; cls: string } {
   }
 }
 
-export function RichCard({
+export const RichCard = memo(function RichCard({
   entry,
   workspaceId,
   onSubmitted,
@@ -446,7 +446,7 @@ export function RichCard({
       </div>
     </div>
   );
-}
+});
 
 function SortableTableView({ columns, rows }: { columns: string[]; rows: string[][] }) {
   const [sortCol, setSortCol] = useState<number | null>(null);

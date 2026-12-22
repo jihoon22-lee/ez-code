@@ -17,7 +17,7 @@ export interface UsageData extends UsageSnapshot {
  * the ledger is still walking history it refreshes every 6 s, otherwise every
  * 30 s, only while the tab is visible, and once when the tab becomes visible.
  */
-export function useUsageData(query: UsageQuery, bucket: UsageBucketUnit, by: UsageDimension, withSessions = true): UsageData {
+export function useUsageData(query: UsageQuery, bucket: UsageBucketUnit, by: UsageDimension, withSessions = true, active = true): UsageData {
   const owner = useUsageStores();
   const [data, setData] = useState({ owner, snapshot: emptySnapshot });
   const snapshot = data.owner === owner ? data.snapshot : emptySnapshot;
@@ -32,10 +32,14 @@ export function useUsageData(query: UsageQuery, bucket: UsageBucketUnit, by: Usa
   // The query may be a new object every render: its content decides.
   const key = JSON.stringify([query, bucket, by, withSessions]);
   const applySpec = useEffectEvent(() => loader.setSpec({ query, bucket, by, withSessions }));
-  useEffect(() => applySpec(), [key, loader]);
+  useEffect(() => {
+    if (!active) return;
+    applySpec();
+  }, [key, loader, active]);
 
   const inProgress = snapshot.summary?.coverage.inProgress ?? false;
   useEffect(() => {
+    if (!active) return;
     const refresh = () => {
       if (document.visibilityState === "visible") loader.refresh();
     };
@@ -45,7 +49,7 @@ export function useUsageData(query: UsageQuery, bucket: UsageBucketUnit, by: Usa
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [inProgress, loader]);
+  }, [inProgress, loader, active]);
 
   const reload = useCallback(() => loader.reload(), [loader]);
   return { ...snapshot, reload };

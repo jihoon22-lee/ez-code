@@ -106,19 +106,54 @@ const MarkdownChunk = memo(function MarkdownChunk({
 }) {
   const jumpToFile = useUI((s) => s.jumpToFile);
   const runInTerminal = useUI((s) => s.runInTerminal);
+  const reducedMotion = useUI((s) => s.reducedMotion);
   const [shikiRev, setShikiRev] = useState(0);
   const fencedLangs = useMemo(() => (text.includes("```") || text.includes("~~~") ? extractFencedLangs(text) : null), [text]);
 
   useEffect(() => {
     if (!fencedLangs || fencedLangs.size === 0 || skipHighlight) return;
-    return subscribeShikiReady(() => setShikiRev((r) => r + 1), fencedLangs);
-  }, [fencedLangs, skipHighlight]);
+    let idleId: number | null = null;
+    let timerId: number | null = null;
+    const trigger = () => {
+      if (!reducedMotion) {
+        setShikiRev((r) => r + 1);
+        return;
+      }
+      // In CPU Saver Mode, defer post-load syntax highlighting to an idle slot
+      // so scrolling or typing frames aren't preempted.
+      if (idleId !== null || timerId !== null) return;
+      const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
+      if (typeof ric === "function") {
+        idleId = ric(() => {
+          idleId = null;
+          setShikiRev((r) => r + 1);
+        }, { timeout: 250 });
+      } else {
+        timerId = window.setTimeout(() => {
+          timerId = null;
+          setShikiRev((r) => r + 1);
+        }, 80);
+      }
+    };
+    const unsub = subscribeShikiReady(trigger, fencedLangs);
+    return () => {
+      unsub();
+      const cic = (window as unknown as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback;
+      if (idleId !== null && typeof cic === "function") cic(idleId);
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+  }, [fencedLangs, skipHighlight, reducedMotion]);
 
+  const maxHighlightChars = reducedMotion ? 16_000 : undefined;
   const html = useMemo(
-    () => renderMarkdownHtml(text, skipHighlight ? { skipHighlight: true } : undefined),
+    () =>
+      renderMarkdownHtml(
+        text,
+        skipHighlight || maxHighlightChars ? { skipHighlight, maxHighlightChars } : undefined,
+      ),
     // shikiRev is not read: the highlighter loads outside React, and its revision renders the text again once it is ready.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [text, shikiRev, skipHighlight],
+    [text, shikiRev, skipHighlight, maxHighlightChars],
   );
 
   const onClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
@@ -218,16 +253,57 @@ const MarkdownBlock = memo(function MarkdownBlock({
   streaming?: boolean;
   onInlineAction?: (event: InlineCardActionEvent) => void;
 }) {
+  // Keep completed inline a2ui entries referentially stable across streaming
+  // deltas so React.memo(RichCard) does not re-render finished cards every tick.
+  const entryCacheRef = useRef<Map<string, GeneratedSurfaceEntry>>(new Map());
   const segments = useMemo(() => {
     if (!hasInlineUIFences(text)) return null;
-    return splitInlineUISegments(text, Boolean(streaming));
+    const rawSegs = splitInlineUISegments(text, Boolean(streaming));
+    const prevCache = entryCacheRef.current;
+    const nextCache = new Map<string, GeneratedSurfaceEntry>();
+    const wrapped = rawSegs.map((seg, idx) => {
+      if (seg.kind !== "a2ui" || seg.incomplete || !seg.document) {
+        return { seg, entry: null as GeneratedSurfaceEntry | null };
+      }
+      const cacheKey = `${idx}:${seg.raw}`;
+      let entry = prevCache.get(cacheKey);
+      if (!entry) {
+        entry = {
+          id: `inline-a2ui-${idx}`,
+          session: "",
+          message: "",
+          kind: seg.document.kind,
+          title: seg.document.title,
+          fallback: seg.document.fallback,
+          state: "ready",
+          created: 0,
+          document: seg.document,
+        };
+      }
+      nextCache.set(cacheKey, entry);
+      return { seg, entry };
+    });
+    entryCacheRef.current = nextCache;
+    return wrapped;
   }, [text, streaming]);
 
   if (segments) {
+    const lastIdx = segments.length - 1;
     return (
       <>
-        {segments.map((seg, idx) => {
+        {segments.map(({ seg, entry }, idx) => {
           if (seg.kind === "markdown") {
+            if (streaming && idx === lastIdx) {
+              const [prefix, tail] = splitStreamingMarkdown(seg.text);
+              if (prefix) {
+                return (
+                  <span key={`md:${idx}`}>
+                    <MarkdownChunk text={prefix} workspaceId={workspaceId} skipHighlight={skipHighlight} />
+                    {tail ? <MarkdownChunk text={tail} workspaceId={workspaceId} skipHighlight={skipHighlight} /> : null}
+                  </span>
+                );
+              }
+            }
             return (
               <MarkdownChunk
                 key={`md:${idx}`}
@@ -251,21 +327,10 @@ const MarkdownBlock = memo(function MarkdownBlock({
               </Suspense>
             );
           }
-          if (seg.incomplete || !seg.document) {
+          if (seg.incomplete || !entry) {
             return <InlineA2UIFallback key={`a2ui:${idx}`} raw={seg.raw} error={seg.error} incomplete={seg.incomplete} />;
           }
-          const inlineEntry: GeneratedSurfaceEntry = {
-            id: `inline-a2ui-${idx}`,
-            session: "",
-            message: "",
-            kind: seg.document.kind,
-            title: seg.document.title,
-            fallback: seg.document.fallback,
-            state: "ready",
-            created: 0,
-            document: seg.document,
-          };
-          return <RichCard key={`a2ui:${idx}`} entry={inlineEntry} workspaceId={workspaceId} inline onInlineAction={onInlineAction} />;
+          return <RichCard key={`a2ui:${idx}`} entry={entry} workspaceId={workspaceId} inline onInlineAction={onInlineAction} />;
         })}
       </>
     );
@@ -287,6 +352,7 @@ const MarkdownBlock = memo(function MarkdownBlock({
 });
 
 function LiveElapsedBadge({ active, liveTiming, created }: { active: boolean; liveTiming?: LiveStreamTiming; created?: number }) {
+  const reducedMotion = useUI((s) => s.reducedMotion);
   const [now, setNow] = useState(() => Date.now());
   const localStartRef = useRef<number>(0);
   useEffect(() => {
@@ -296,11 +362,12 @@ function LiveElapsedBadge({ active, liveTiming, created }: { active: boolean; li
     }
     localStartRef.current = Date.now();
     setNow(Date.now());
+    // In CPU Saver Mode, tick at 1 Hz instead of 4 Hz to reduce idle React work.
     const id = window.setInterval(() => {
       setNow(Date.now());
-    }, 250);
+    }, reducedMotion ? 1000 : 250);
     return () => window.clearInterval(id);
-  }, [active]);
+  }, [active, reducedMotion]);
 
   if (!active) return null;
   const start = created || liveTiming?.startedAt || localStartRef.current;
@@ -908,7 +975,7 @@ export const MessageTurn = memo(function MessageTurn({
                       onClick={() => onOpenImage?.({ src: p.detail!, name: p.name ?? "" })}
                       className="rounded-lg overflow-hidden border border-border hover:border-accent cursor-pointer"
                     >
-                      <img data-native-menu="" src={p.detail} alt={p.name || "첨부 이미지"} className="h-24 w-24 object-cover" />
+                      <img data-native-menu="" src={p.detail} alt={p.name || "첨부 이미지"} loading="lazy" decoding="async" className="h-24 w-24 object-cover" />
                     </button>
                   ) : (
                     <span key={p.id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-panel border border-border text-[12px] font-mono text-dim">

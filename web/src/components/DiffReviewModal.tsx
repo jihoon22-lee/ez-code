@@ -69,9 +69,6 @@ export function DiffReviewModal({
   // It is kept with the file and side it was taken from.
   const [discardTarget, setDiscardTarget] = useState<{ hunk: DiffHunk; owner: DiffTarget } | null>(null);
   const [discardOpen, setDiscardOpen] = useState(false);
-  const [commitMsg, setCommitMsg] = useState("");
-  const [generatingMsg, setGeneratingMsg] = useState(false);
-  const [committing, setCommitting] = useState(false);
 
   const loadStatus = useCallback(() => workspaceGit.reload(workspaceId), [workspaceId]);
 
@@ -185,47 +182,6 @@ export function DiffReviewModal({
       reportFailure("Hunk 적용 실패", err);
     } finally {
       setBusyKey("");
-    }
-  }
-
-  async function generateCommitMessage() {
-    setGeneratingMsg(true);
-    try {
-      const res = await api<{ message?: string }>(
-        `/api/workspaces/${encodeURIComponent(workspaceId)}/git/commit-message`,
-        { method: "POST", body: {} },
-      );
-      if (res.message) setCommitMsg(res.message);
-    } catch (err) {
-      toast("커밋 메시지 생성 실패", "error", err instanceof ApiError ? err.message : undefined);
-    } finally {
-      setGeneratingMsg(false);
-    }
-  }
-
-  async function submitCommit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!commitMsg.trim() || committing) return;
-    setCommitting(true);
-    try {
-      if (staged.length === 0 && unstaged.length > 0) {
-        await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/git/stage-all`, {
-          method: "POST",
-          body: { action: "stage" },
-        });
-      }
-      const res = await api<{ commit?: string }>(`/api/workspaces/${encodeURIComponent(workspaceId)}/git/commit`, {
-        method: "POST",
-        body: { message: commitMsg.trim() },
-      });
-      setCommitMsg("");
-      toast(`커밋 완료${res.commit ? ` (${res.commit})` : ""}`, "success");
-      await loadStatus();
-      onChanged?.();
-    } catch (err) {
-      reportFailure("커밋 실패", err);
-    } finally {
-      setCommitting(false);
     }
   }
 
@@ -530,39 +486,14 @@ export function DiffReviewModal({
             </div>
           </div>
 
-          {/* Bottom Commit Bar */}
-          <form onSubmit={submitCommit} className="px-4 py-2.5 border-t border-border bg-panel flex flex-wrap items-center gap-2 shrink-0">
-            <Input
-              value={commitMsg}
-              onChange={(e) => setCommitMsg(e.target.value)}
-              placeholder={
-                staged.length > 0
-                  ? `스테이지된 ${staged.length}개 파일 커밋 메시지 입력…`
-                  : "커밋 메시지 입력 (스테이지된 파일이 없으면 전체 스테이지 후 커밋)"
-              }
-              className="flex-1 min-w-[200px]"
-            />
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              disabled={generatingMsg || (staged.length === 0 && unstaged.length === 0)}
-              onClick={() => void generateCommitMessage()}
-              title="변경 사항 기반 커밋 메시지 자동 생성"
-            >
-              {generatingMsg ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
-              <span>메시지 생성</span>
-            </Button>
-            <Button
-              type="submit"
-              size="sm"
-              variant="primary"
-              disabled={committing || !commitMsg.trim() || (staged.length === 0 && unstaged.length === 0)}
-            >
-              <GitCommitHorizontal size={14} />
-              <span>{committing ? "커밋 중…" : "커밋"}</span>
-            </Button>
-          </form>
+          {/* Bottom Commit Bar (isolated so typing doesn't re-render the diff hunks) */}
+          <DiffCommitBar
+            workspaceId={workspaceId}
+            stagedCount={staged.length}
+            unstagedCount={unstaged.length}
+            loadStatus={loadStatus}
+            onChanged={onChanged}
+          />
           <ConfirmDialog
             open={discardOpen}
             onOpenChange={setDiscardOpen}
@@ -579,5 +510,99 @@ export function DiffReviewModal({
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>
+  );
+}
+
+function DiffCommitBar({
+  workspaceId,
+  stagedCount,
+  unstagedCount,
+  loadStatus,
+  onChanged,
+}: {
+  workspaceId: string;
+  stagedCount: number;
+  unstagedCount: number;
+  loadStatus: () => Promise<void>;
+  onChanged?: () => void;
+}) {
+  const [commitMsg, setCommitMsg] = useState("");
+  const [generatingMsg, setGeneratingMsg] = useState(false);
+  const [committing, setCommitting] = useState(false);
+
+  async function generateCommitMessage() {
+    setGeneratingMsg(true);
+    try {
+      const res = await api<{ message?: string }>(
+        `/api/workspaces/${encodeURIComponent(workspaceId)}/git/commit-message`,
+        { method: "POST", body: {} },
+      );
+      if (res.message) setCommitMsg(res.message);
+    } catch (err) {
+      toast("커밋 메시지 생성 실패", "error", err instanceof ApiError ? err.message : undefined);
+    } finally {
+      setGeneratingMsg(false);
+    }
+  }
+
+  async function submitCommit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!commitMsg.trim() || committing) return;
+    setCommitting(true);
+    try {
+      if (stagedCount === 0 && unstagedCount > 0) {
+        await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/git/stage-all`, {
+          method: "POST",
+          body: { action: "stage" },
+        });
+      }
+      const res = await api<{ commit?: string }>(`/api/workspaces/${encodeURIComponent(workspaceId)}/git/commit`, {
+        method: "POST",
+        body: { message: commitMsg.trim() },
+      });
+      setCommitMsg("");
+      toast(`커밋 완료${res.commit ? ` (${res.commit})` : ""}`, "success");
+      await loadStatus();
+      onChanged?.();
+    } catch (err) {
+      reportFailure("커밋 실패", err);
+    } finally {
+      setCommitting(false);
+    }
+  }
+
+  return (
+    <form onSubmit={submitCommit} className="px-4 py-2.5 border-t border-border bg-panel flex flex-wrap items-center gap-2 shrink-0">
+      <Input
+        value={commitMsg}
+        onChange={(e) => setCommitMsg(e.target.value)}
+        placeholder={
+          stagedCount > 0
+            ? `스테이지된 ${stagedCount}개 파일 커밋 메시지 입력…`
+            : "커밋 메시지 입력 (스테이지된 파일이 없으면 전체 스테이지 후 커밋)"
+        }
+        className="flex-1 min-w-[200px]"
+      />
+      <Button
+        type="button"
+        size="sm"
+        variant="secondary"
+        disabled={generatingMsg || (stagedCount === 0 && unstagedCount === 0)}
+        onClick={() => void generateCommitMessage()}
+        title="변경 사항 기반 커밋 메시지 자동 생성"
+      >
+        {generatingMsg ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
+        <span>메시지 생성</span>
+      </Button>
+      <Button
+        type="submit"
+        size="sm"
+        variant="primary"
+        disabled={committing || !commitMsg.trim() || (stagedCount === 0 && unstagedCount === 0)}
+      >
+        <GitCommitHorizontal size={14} />
+        <span>{committing ? "커밋 중…" : "커밋"}</span>
+      </Button>
+    </form>
   );
 }
