@@ -36,6 +36,27 @@ func initMessageSearchIndex(db *sql.DB) (*messageSearchIndex, error) {
 const searchMessageLimit = 4000
 
 func (idx *messageSearchIndex) writeMessages(tx *sql.Tx, row Session, msgs []historyMessage) error {
+	if len(msgs) == 0 {
+		return nil
+	}
+	upsertStmt, err := tx.Prepare(`INSERT INTO session_messages_index(session,message_id,project,title,role,body,updated)
+		VALUES(?,?,?,?,?,?,?) ON CONFLICT(session,message_id) DO UPDATE SET
+		project=excluded.project,title=excluded.title,role=excluded.role,body=excluded.body,updated=excluded.updated
+		WHERE project!=excluded.project OR title!=excluded.title OR role!=excluded.role OR body!=excluded.body OR updated!=excluded.updated`)
+	if err != nil {
+		return err
+	}
+	defer upsertStmt.Close()
+	var ftsStmt *sql.Stmt
+	if idx.useFTS {
+		ftsStmt, err = tx.Prepare(`INSERT OR REPLACE INTO message_search_terms(rowid,title,body)
+			SELECT rowid,title,body FROM session_messages_index WHERE session=? AND message_id=?`)
+		if err != nil {
+			return err
+		}
+		defer ftsStmt.Close()
+	}
+	storedKey := row.storedKey()
 	now := time.Now().UnixMilli()
 	for _, m := range msgs {
 		if m.ID == "" {
@@ -55,11 +76,7 @@ func (idx *messageSearchIndex) writeMessages(tx *sql.Tx, row Session, msgs []his
 		if msgUpdated <= 0 {
 			msgUpdated = now
 		}
-		result, err := tx.Exec(`INSERT INTO session_messages_index(session,message_id,project,title,role,body,updated)
-			VALUES(?,?,?,?,?,?,?) ON CONFLICT(session,message_id) DO UPDATE SET
-			project=excluded.project,title=excluded.title,role=excluded.role,body=excluded.body,updated=excluded.updated
-			WHERE project!=excluded.project OR title!=excluded.title OR role!=excluded.role OR body!=excluded.body OR updated!=excluded.updated`,
-			row.storedKey(), m.ID, row.Project, row.Title, m.Role, text, msgUpdated)
+		result, err := upsertStmt.Exec(storedKey, m.ID, row.Project, row.Title, m.Role, text, msgUpdated)
 		if err != nil {
 			return err
 		}
@@ -67,9 +84,8 @@ func (idx *messageSearchIndex) writeMessages(tx *sql.Tx, row Session, msgs []his
 		if err != nil {
 			return err
 		}
-		if idx.useFTS && changed != 0 {
-			if _, err = tx.Exec(`INSERT OR REPLACE INTO message_search_terms(rowid,title,body)
-				SELECT rowid,title,body FROM session_messages_index WHERE session=? AND message_id=?`, row.storedKey(), m.ID); err != nil {
+		if ftsStmt != nil && changed != 0 {
+			if _, err = ftsStmt.Exec(storedKey, m.ID); err != nil {
 				return err
 			}
 		}

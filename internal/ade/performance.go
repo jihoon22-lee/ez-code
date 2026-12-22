@@ -419,65 +419,114 @@ func round1(v float64) float64 {
 	return math.Round(v*10) / 10
 }
 
-// computeStepTiming derives latency and tok/s metrics for a single assistant
-// message. Live rows exclude TTFT and tool execution from generation tok/s;
-// historical rows without live TTFT fall back to estimated tok/s over model
-// time (completed - created - toolMs) and leave TTFT nil.
-func computeStepTiming(created, completed, firstTokenAt, firstTextAt, toolMs int64, source string, output, reasoning int64) *messageTiming {
+// stepTimingValue is the stack-allocated equivalent of messageTiming so
+// performanceAggregate.addRow processes thousands of ledger rows with zero
+// heap allocations per row.
+type stepTimingValue struct {
+	durationMs int64
+	toolMs     int64
+	modelMs    int64
+	genMs      int64
+	ttftMs     int64
+	ttfaMs     int64
+	hasTtft    bool
+	hasTtfa    bool
+	firstToken int64
+	firstText  int64
+	source     string
+	tokPerSec  float64
+	hasTps     bool
+}
+
+func computeStepTimingValue(created, completed, firstTokenAt, firstTextAt, toolMs int64, source string, output, reasoning int64) (stepTimingValue, bool) {
 	ft, ftx, normSource := normalizeStepTimestamps(created, completed, firstTokenAt, firstTextAt, source)
 	hasSpan := created > 0 && completed > created
 	if !hasSpan && normSource != timingSourceLive {
-		return nil
+		return stepTimingValue{}, false
 	}
-	t := &messageTiming{Completed: completed}
+	var v stepTimingValue
 	if hasSpan {
-		t.DurationMs = completed - created
+		v.durationMs = completed - created
 		if toolMs < 0 {
 			toolMs = 0
 		}
-		if toolMs > t.DurationMs {
-			toolMs = t.DurationMs
+		if toolMs > v.durationMs {
+			toolMs = v.durationMs
 		}
-		t.ToolMs = toolMs
-		t.ModelMs = t.DurationMs - toolMs
+		v.toolMs = toolMs
+		v.modelMs = v.durationMs - toolMs
 	} else if toolMs > 0 {
-		t.ToolMs = toolMs
+		v.toolMs = toolMs
 	}
 	genTokens := output + reasoning
 	if normSource == timingSourceLive {
-		t.Source = timingSourceLive
-		t.FirstTokenAt = ft
-		ttft := ft - created
-		t.TtftMs = &ttft
+		v.source = timingSourceLive
+		v.firstToken = ft
+		v.ttftMs = ft - created
+		v.hasTtft = true
 		if ftx > 0 {
-			t.FirstTextAt = ftx
-			ttfa := ftx - created
-			t.TtfaMs = &ttfa
+			v.firstText = ftx
+			v.ttfaMs = ftx - created
+			v.hasTtfa = true
 		}
 		if hasSpan {
 			genSpan := completed - ft
 			if genSpan < 0 {
 				genSpan = 0
 			}
-			pureGen := genSpan - t.ToolMs
+			pureGen := genSpan - v.toolMs
 			if pureGen < 0 {
 				pureGen = 0
 			}
-			t.GenMs = pureGen
+			v.genMs = pureGen
 			if genTokens > 0 && pureGen >= minPerformanceDurationMs {
-				tps := round1(float64(genTokens) / (float64(pureGen) / 1000.0))
-				t.TokPerSec = &tps
+				v.tokPerSec = round1(float64(genTokens) / (float64(pureGen) / 1000.0))
+				v.hasTps = true
 			}
 		}
-		return t
+		return v, true
 	}
 	if hasSpan {
-		t.Source = timingSourceEstimated
-		t.GenMs = t.ModelMs
-		if genTokens > 0 && t.ModelMs >= minPerformanceDurationMs {
-			tps := round1(float64(genTokens) / (float64(t.ModelMs) / 1000.0))
-			t.TokPerSec = &tps
+		v.source = timingSourceEstimated
+		v.genMs = v.modelMs
+		if genTokens > 0 && v.modelMs >= minPerformanceDurationMs {
+			v.tokPerSec = round1(float64(genTokens) / (float64(v.modelMs) / 1000.0))
+			v.hasTps = true
 		}
+	}
+	return v, true
+}
+
+// computeStepTiming derives latency and tok/s metrics for a single assistant
+// message. Live rows exclude TTFT and tool execution from generation tok/s;
+// historical rows without live TTFT fall back to estimated tok/s over model
+// time (completed - created - toolMs) and leave TTFT nil.
+func computeStepTiming(created, completed, firstTokenAt, firstTextAt, toolMs int64, source string, output, reasoning int64) *messageTiming {
+	v, ok := computeStepTimingValue(created, completed, firstTokenAt, firstTextAt, toolMs, source, output, reasoning)
+	if !ok {
+		return nil
+	}
+	t := &messageTiming{
+		Completed:    completed,
+		FirstTokenAt: v.firstToken,
+		FirstTextAt:  v.firstText,
+		DurationMs:   v.durationMs,
+		ToolMs:       v.toolMs,
+		ModelMs:      v.modelMs,
+		GenMs:        v.genMs,
+		Source:       v.source,
+	}
+	if v.hasTtft {
+		ttft := v.ttftMs
+		t.TtftMs = &ttft
+	}
+	if v.hasTtfa {
+		ttfa := v.ttfaMs
+		t.TtfaMs = &ttfa
+	}
+	if v.hasTps {
+		tps := v.tokPerSec
+		t.TokPerSec = &tps
 	}
 	return t
 }
@@ -514,32 +563,32 @@ type performanceAggregate struct {
 }
 
 func (a *performanceAggregate) addRow(r ledgerRow) {
-	step := computeStepTiming(r.Created, r.Completed, r.FirstTokenAt, r.FirstTextAt, r.ToolMs, r.TimingSource, r.Output, r.Reasoning)
-	if step == nil {
+	step, ok := computeStepTimingValue(r.Created, r.Completed, r.FirstTokenAt, r.FirstTextAt, r.ToolMs, r.TimingSource, r.Output, r.Reasoning)
+	if !ok {
 		return
 	}
 	genTokens := r.Output + r.Reasoning
-	if step.DurationMs > 0 {
+	if step.durationMs > 0 {
 		a.timedTurns++
-		a.totalDurationMs += step.DurationMs
-		a.toolDurationMs += step.ToolMs
-		a.modelDurationMs += step.ModelMs
-		if genTokens > 0 && step.ModelMs >= minPerformanceDurationMs {
+		a.totalDurationMs += step.durationMs
+		a.toolDurationMs += step.toolMs
+		a.modelDurationMs += step.modelMs
+		if genTokens > 0 && step.modelMs >= minPerformanceDurationMs {
 			a.estGenTokens += genTokens
-			a.estModelMs += step.ModelMs
+			a.estModelMs += step.modelMs
 		}
 	}
-	if step.Source == timingSourceLive && step.TtftMs != nil {
+	if step.source == timingSourceLive && step.hasTtft {
 		a.liveTurns++
-		a.ttftSamples = append(a.ttftSamples, *step.TtftMs)
-		a.ttftSum += *step.TtftMs
-		if step.TtfaMs != nil {
-			a.ttfaSum += *step.TtfaMs
+		a.ttftSamples = append(a.ttftSamples, step.ttftMs)
+		a.ttftSum += step.ttftMs
+		if step.hasTtfa {
+			a.ttfaSum += step.ttfaMs
 			a.ttfaCount++
 		}
-		if genTokens > 0 && step.GenMs >= minPerformanceDurationMs {
+		if genTokens > 0 && step.genMs >= minPerformanceDurationMs {
 			a.liveGenTokens += genTokens
-			a.liveGenMs += step.GenMs
+			a.liveGenMs += step.genMs
 		}
 	}
 }

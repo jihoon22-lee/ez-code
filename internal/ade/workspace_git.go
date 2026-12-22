@@ -65,9 +65,12 @@ type gitDiff struct {
 }
 
 type gitWorkspace struct {
-	root   *os.File
-	prefix string
-	head   string
+	root          *os.File
+	prefix        string
+	head          string
+	readOverrides []string // cached per-request GIT_CONFIG_* overrides for non-submodule read commands
+	hasFileMode   bool
+	fileModeVal   bool
 }
 
 // boundedGitOutput keeps the first `left` bytes a command prints. The buffer
@@ -138,6 +141,18 @@ func gitCommandInput(ctx context.Context, dir string, limit int, extraEnv []stri
 	return output.Bytes(), err
 }
 
+func baseGitEnv() []string {
+	return []string{
+		"PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C",
+		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_NO_LAZY_FETCH=1", "GIT_NO_REPLACE_OBJECTS=1", "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=",
+		// No command here opens an editor. One that tried would stop.
+		"GIT_EDITOR=false",
+	}
+}
+
+type gitReadOverridesKey struct{}
+
 // newGitCommand returns Git ready to run args in dir, with the options, the
 // environment and the overrides every command here has, and nothing
 // connected to its input or output yet.
@@ -148,22 +163,28 @@ func newGitCommand(ctx context.Context, dir string, extraEnv []string, args ...s
 		"-c", "core.attributesFile=/dev/null", "-c", "core.untrackedCache=false",
 		"-c", "core.excludesFile=/dev/null",
 	}
-	env := []string{
-		"PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C",
-		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
-		"GIT_NO_LAZY_FETCH=1", "GIT_NO_REPLACE_OBJECTS=1", "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=",
-		// No command here opens an editor. One that tried would stop.
-		"GIT_EDITOR=false",
-	}
+	env := baseGitEnv()
 	env = append(env, extraEnv...)
 	if slices.Contains(args, "--no-index") {
 		env = append(env, "GIT_CEILING_DIRECTORIES="+filepath.Dir(dir))
 	}
-	// The programs the repository's configuration names are taken away
-	// before every command: see git_programs.go.
-	overrides, err := localGitOverrides(ctx, dir, env, args)
-	if err != nil {
-		return nil, err
+	cachedOverrides, _ := ctx.Value(gitReadOverridesKey{}).([]string)
+	overrides := cachedOverrides
+	if len(overrides) == 0 || len(extraEnv) > 0 || slices.Contains(args, "--no-index") {
+		// The programs the repository's configuration names are taken away
+		// before every command: see git_programs.go.
+		var err error
+		overrides, err = localGitOverrides(ctx, dir, env, args)
+		if err != nil {
+			return nil, err
+		}
+	} else if i := gitSubcommand(args); i < len(args) && slices.Contains(gitEntersSubmodules, args[i]) {
+		// Commands that can enter submodules always compute fresh overrides with submoduleConfig.
+		var err error
+		overrides, err = localGitOverrides(ctx, dir, env, args)
+		if err != nil {
+			return nil, err
+		}
 	}
 	cmd := exec.CommandContext(ctx, "/usr/bin/git", append(options, withoutPrograms(args)...)...)
 	cmd.Dir = dir
@@ -179,6 +200,9 @@ func (g gitWorkspace) git(ctx context.Context, limit int, args ...string) ([]byt
 	// Use the pinned Workspace descriptor as cwd, including when a user moves
 	// the directory while a request is open. The fd belongs to this Daemon.
 	dir := fmt.Sprintf("/proc/%d/fd/%d", os.Getpid(), g.root.Fd())
+	if len(g.readOverrides) > 0 {
+		ctx = context.WithValue(ctx, gitReadOverridesKey{}, g.readOverrides)
+	}
 	return readGit(ctx, dir, limit, args...)
 }
 
@@ -187,20 +211,47 @@ func gitExit(err error, status int) bool {
 	return errors.As(err, &command) && command.ExitCode() == status
 }
 
+func (g *gitWorkspace) populateReadConfig(ctx context.Context) {
+	if g.readOverrides != nil || g.root == nil {
+		return
+	}
+	if !gitOverridesApply() {
+		return
+	}
+	dir := fmt.Sprintf("/proc/%d/fd/%d", os.Getpid(), g.root.Fd())
+	entries, err := readGitConfigScopes(ctx, "/usr/bin/git", dir, baseGitEnv())
+	if err != nil {
+		return
+	}
+	g.readOverrides = gitConfigEnv(gitProgramPairs(entries, true))
+	fm := true
+	for _, entry := range entries {
+		if strings.EqualFold(entry.key, "core.filemode") {
+			fm = entry.enabled()
+		}
+	}
+	g.hasFileMode = true
+	g.fileModeVal = fm
+}
+
 func discoverGit(ctx context.Context, root *os.File) (gitWorkspace, bool, error) {
 	g := gitWorkspace{root: root}
-	out, err := g.git(ctx, 16, "rev-parse", "--is-inside-work-tree")
-	if gitExit(err, 128) || err == nil && string(out) == "false\n" {
+	g.populateReadConfig(ctx)
+	out, err := g.git(ctx, 4096, "rev-parse", "--is-inside-work-tree", "--show-prefix")
+	if gitExit(err, 128) {
 		return g, false, nil
 	}
-	if err != nil || string(out) != "true\n" {
+	if err != nil {
 		return g, false, errors.New("cannot inspect git workspace")
 	}
-	out, err = g.git(ctx, 4096, "rev-parse", "--show-prefix")
-	if err != nil {
-		return g, false, err
+	firstLine, rest, _ := strings.Cut(string(out), "\n")
+	if firstLine == "false" {
+		return g, false, nil
 	}
-	g.prefix = strings.TrimSuffix(string(out), "\n")
+	if firstLine != "true" {
+		return g, false, errors.New("cannot inspect git workspace")
+	}
+	g.prefix = strings.TrimSuffix(rest, "\n")
 	out, err = g.git(ctx, 128, "rev-parse", "--verify", "HEAD^{commit}")
 	if gitExit(err, 128) {
 		return g, true, nil // The index remains readable before the first commit.
@@ -423,6 +474,7 @@ func (g gitWorkspace) fileChange(path string, entry gitEntry, fileMode bool, bud
 }
 
 func (g gitWorkspace) status(ctx context.Context) (gitStatus, error) {
+	g.populateReadConfig(ctx)
 	result := gitStatus{Available: true, Changes: []gitChange{}, Staged: []gitFlatChange{}, Unstaged: []gitFlatChange{}}
 	out, err := g.git(ctx, 4096, "symbolic-ref", "--quiet", "--short", "HEAD")
 	if err == nil {

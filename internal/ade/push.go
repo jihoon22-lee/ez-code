@@ -104,9 +104,10 @@ type pushService struct {
 	sent     int64
 	failed   int64
 	dropped  int64
-	lastErr  string
-	errAt    int64
-	dropNote time.Time
+	lastErr   string
+	errAt     int64
+	dropNote  time.Time
+	lastPrune time.Time
 }
 
 func openPush(root string, db *sql.DB, note func(level, code string, e diagEvent), allowLoopback bool) (*pushService, error) {
@@ -644,12 +645,23 @@ func (p *pushService) dispatch(ctx context.Context, wg *sync.WaitGroup, msg push
 		return
 	}
 	if msg.Marker != "" {
-		result, err := p.db.ExecContext(ctx, `INSERT OR IGNORE INTO push_sent(marker, at) VALUES(?, ?)`, msg.Marker, p.now().UnixMilli())
+		now := p.now()
+		result, err := p.db.ExecContext(ctx, `INSERT OR IGNORE INTO push_sent(marker, at) VALUES(?, ?)`, msg.Marker, now.UnixMilli())
 		if err != nil {
 			return
 		}
 		if n, _ := result.RowsAffected(); n == 0 {
 			return // sent before this Daemon started
+		}
+		// Periodically prune expired markers on long-running Daemons (at most once per 24h).
+		p.mu.Lock()
+		shouldPrune := p.lastPrune.IsZero() || now.Sub(p.lastPrune) >= 24*time.Hour
+		if shouldPrune {
+			p.lastPrune = now
+		}
+		p.mu.Unlock()
+		if shouldPrune {
+			_, _ = p.db.ExecContext(ctx, `DELETE FROM push_sent WHERE at < ?`, now.Add(-pushMarkerDays*24*time.Hour).UnixMilli())
 		}
 	}
 	body, err := json.Marshal(msg.payload())

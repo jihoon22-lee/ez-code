@@ -14,7 +14,7 @@ import (
 
 const (
 	terminalReplayCapacity = 256 << 10
-	terminalReadChunk      = 8 << 10
+	terminalReadChunk      = 64 << 10
 	terminalWorkspaceLimit = 4
 	terminalActiveLimit    = 16
 	terminalEndedLimit     = 16
