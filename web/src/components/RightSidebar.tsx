@@ -216,7 +216,7 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
             {visitedTabs.files && (
               <div className={activeTab === "files" ? "h-full" : "hidden"}>
                 <Guard label="파일" resetKey={workspace.id}>
-                  <FilesPanel key={workspace.id} workspaceId={workspace.id} mobile={mobile}
+                  <FilesPanel key={workspace.id} workspaceId={workspace.id} mobile={mobile} active={activeTab === "files"}
                     quoteSessionKey={focusedSession?.workspace === workspace.id ? focusedSession.key : undefined} />
                 </Guard>
               </div>

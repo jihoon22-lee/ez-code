@@ -47,7 +47,9 @@ interface SearchMatch {
 
 type FileContent = EditorFile;
 
-export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspaceId: string; mobile?: boolean; quoteSessionKey?: string }) {
+export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey }: { workspaceId: string; mobile?: boolean; active?: boolean; quoteSessionKey?: string }) {
+  const mobileToolsOpen = useUI((s) => s.mobileToolsOpen);
+  const panelVisible = active && (!mobile || mobileToolsOpen);
   const fileTarget = useUI((s) => s.fileTarget);
   const clearFileTarget = useUI((s) => s.clearFileTarget);
   const insertQuote = useUI((s) => s.insertQuote);
@@ -505,9 +507,9 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
     }
   }, [saving, workspaceId]);
 
-  // Cmd/Ctrl+S saves active edited file
+  // Cmd/Ctrl+S saves active edited file (only while FilesPanel is visible)
   useEffect(() => {
-    if (!file || fileEditBlock(file)) return;
+    if (!panelVisible || !file || fileEditBlock(file)) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
@@ -516,7 +518,7 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [file, dirty, saveEditedFile]);
+  }, [panelVisible, file, dirty, saveEditedFile]);
 
   function parentDirOf(p: string): string {
     const idx = p.lastIndexOf("/");

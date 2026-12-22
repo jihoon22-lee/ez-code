@@ -455,5 +455,24 @@ describe("fetch coalescing and gap throttling", () => {
     throttle.cancel();
     expect(fn).toHaveBeenCalledTimes(3);
   });
+
+  it("preserves canonical tool id, kind, title and output when merging partial live updates", () => {
+    const canonical = [
+      {
+        id: "m1",
+        role: "assistant" as const,
+        text: "running",
+        parts: [{ id: "part-shell-1", kind: "shell" as const, call: "c1", name: "bash", status: "running", title: "Run tests", output: "line 1" }],
+      },
+    ];
+    const overlay = overlayWithTool(EMPTY_OVERLAY, { key: "s1", messageID: "m1", call: "c1", name: "bash", status: "completed" }, { seq: 1, run: 1 });
+    const merged = buildDisplayMessages(canonical, overlay, [], NO_ALIASES);
+    const part = merged[0].parts?.[0];
+    expect(part?.id).toBe("part-shell-1");
+    expect(part?.kind).toBe("shell");
+    expect(part?.title).toBe("Run tests");
+    expect(part?.output).toBe("line 1");
+    expect(part?.status).toBe("completed");
+  });
 });
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -283,7 +284,7 @@ func (s *State) backupStore(ctx context.Context) (storeBackup, error) {
 var errStoreCopyDamaged = errors.New("백업 사본의 무결성 검사에 실패했습니다.")
 
 func verifyStoreCopy(ctx context.Context, path string) error {
-	db, err := sql.Open("sqlite3", "file:"+path+"?mode=ro")
+	db, err := sql.Open("sqlite3", sqliteFileURI(path, url.Values{"mode": {"ro"}}))
 	if err != nil {
 		return err
 	}

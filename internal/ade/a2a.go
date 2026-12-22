@@ -686,6 +686,12 @@ func (s *State) a2aTasks(project string) []a2aTask {
 		if _, ok := p.workspace(row.Workspace); !ok {
 			continue
 		}
+		if prov := s.providers[row.Provider]; prov != nil && row.StorageScope != prov.storageScope {
+			continue
+		}
+		if !s.importAllows(row.Workspace, row.Provider, row.Native) {
+			continue
+		}
 		mark := s.a2aObserveLocked(key, now)
 		task := a2aTask{ID: key, ContextID: key, since: mark.Since,
 			Status:   a2aTaskStatus{State: mark.State},

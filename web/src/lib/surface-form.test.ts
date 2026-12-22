@@ -34,6 +34,13 @@ describe("formValuesFor", () => {
   it("reads a checkbox as true or false only", () => {
     expect(formValuesFor([{ id: "agree", label: "동의", type: "checkbox" }], { agree: "yes" })).toEqual({ agree: "false" });
   });
+
+  it("keeps comma-joined multiselect values when every chosen option exists", () => {
+    const ms = [{ id: "channels", label: "채널", type: "multiselect", options: ["Email", "Push", "SMS"] }];
+    expect(formValuesFor(ms, { channels: "Email, Push" })).toEqual({ channels: "Email, Push" });
+    expect(formValuesFor(ms, { channels: "" })).toEqual({ channels: "" });
+    expect(formValuesFor(ms, { channels: "Email, Removed" })).toEqual({ channels: "" });
+  });
 });
 
 describe("form drafts", () => {

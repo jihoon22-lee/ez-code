@@ -528,7 +528,7 @@ func jsonlToV2Messages(entries []jsonlEntry) []obj {
 			}
 
 			if role == "assistant" {
-				var content []any
+				content := []any{}
 				for i, raw := range rows(msg["content"]) {
 					block := object(raw)
 					switch str(block["type"]) {

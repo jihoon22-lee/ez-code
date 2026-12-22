@@ -63,6 +63,9 @@ func providerPaths(c Config) map[string]string {
 	if isAgentProtocol(c.Protocol) && c.Management == "external" {
 		paths["HOME"], _ = os.UserHomeDir()
 		paths["TMPDIR"] = os.TempDir()
+		if c.Profile != "" {
+			paths["EZ_CODE_PROVIDER_PROFILE"] = c.Profile
+		}
 	} else {
 		for key, folder := range map[string]string{"HOME": "home", "XDG_CONFIG_HOME": "config", "XDG_DATA_HOME": "data", "XDG_CACHE_HOME": "cache", "XDG_STATE_HOME": "state", "TMPDIR": "tmp", "XDG_RUNTIME_DIR": "runtime"} {
 			paths[key] = filepath.Join(c.Profile, folder)

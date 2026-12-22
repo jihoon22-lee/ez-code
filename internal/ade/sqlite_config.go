@@ -5,7 +5,18 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"strings"
 )
+
+// sqliteFileURI builds an escaped SQLite file URI so paths containing ?, #, or %
+// never corrupt the filename or drop connection pragmas.
+func sqliteFileURI(path string, params url.Values) string {
+	escaped := strings.NewReplacer("%", "%25", "?", "%3F", "#", "%23").Replace(path)
+	if len(params) == 0 {
+		return "file:" + escaped
+	}
+	return "file:" + escaped + "?" + params.Encode()
+}
 
 // sqliteDSN builds a file URI with connection-level pragmas so every pooled
 // connection inherits WAL, NORMAL sync, busy_timeout, foreign_keys, and
@@ -18,7 +29,7 @@ func sqliteDSN(path string) string {
 		"_foreign_keys": {"ON"},
 		"_txlock":       {"immediate"},
 	}
-	return "file:" + path + "?" + q.Encode()
+	return sqliteFileURI(path, q)
 }
 
 // preparePrivateSQLite makes sure a database exists owner-only before SQLite

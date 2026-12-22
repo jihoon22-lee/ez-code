@@ -47,7 +47,10 @@ func (s *State) providerUXRoutes(mux *http.ServeMux) {
 				http.NotFound(w, r)
 				return
 			}
-			writeJSON(w, obj{"supported": ctrl.config.Protocol == protocolOMPACP, "online": false, "extensions": []obj{}})
+			s.mu.Lock()
+			supported := ctrl.config.Protocol == protocolOMPACP
+			s.mu.Unlock()
+			writeJSON(w, obj{"supported": supported, "online": false, "extensions": []obj{}})
 			return
 		}
 		if p.Protocol != protocolOMPACP {
@@ -130,7 +133,10 @@ func (s *State) providerUXRoutes(mux *http.ServeMux) {
 				http.NotFound(w, r)
 				return
 			}
-			writeJSON(w, obj{"supported": ctrl.config.Protocol == protocolOMPACP, "online": false, "provider": id, "reports": []any{}})
+			s.mu.Lock()
+			supported := ctrl.config.Protocol == protocolOMPACP
+			s.mu.Unlock()
+			writeJSON(w, obj{"supported": supported, "online": false, "provider": id, "reports": []any{}})
 			return
 		}
 		if p.Protocol != protocolOMPACP {

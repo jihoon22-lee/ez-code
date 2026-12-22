@@ -349,9 +349,6 @@ func (s *State) providerConfigRoutes(mux *http.ServeMux) {
 				if writeProvidersJSON(configs) == nil {
 					s.mu.Lock()
 					ctrl.config.NativeConfig = path
-					if p := s.providers[id]; p != nil {
-						p.NativeConfig = path
-					}
 					s.emit("", "providers", s.providerViews())
 					s.mu.Unlock()
 				}
