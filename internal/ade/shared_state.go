@@ -87,12 +87,6 @@ func (r *projectRegistry) writeShared(ctx context.Context, kind, session, value 
 	return revision, false, err
 }
 
-// dropShared removes every shared value of one session.
-func (r *projectRegistry) dropShared(ctx context.Context, session string) error {
-	_, err := r.db.ExecContext(ctx, "DELETE FROM shared_values WHERE session=?", session)
-	return err
-}
-
 // dropSharedRevision removes only the single row written at revision for kind,
 // preventing a transient unregister/reload race from wiping pins or prior drafts.
 func (r *projectRegistry) dropSharedRevision(ctx context.Context, kind, session string, revision int64) error {

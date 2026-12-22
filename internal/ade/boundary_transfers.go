@@ -144,13 +144,6 @@ func (t *transferStore) useAll(ids []string, refs []transferApproval) (missingId
 	return -1, true
 }
 
-// use takes the approved approval, among ids, for this reference of
-// session; each can be used once.
-func (t *transferStore) use(ids []string, ref transferApproval) bool {
-	_, ok := t.useAll(ids, []transferApproval{ref})
-	return ok
-}
-
 func (t *transferStore) get(session, id string) (transferApproval, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
