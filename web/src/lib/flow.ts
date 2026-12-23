@@ -117,6 +117,6 @@ export interface WorktreeReview {
 
 export const reviewWorktree = (tree: Pick<ProjectWorktree, "source" | "id">, signal?: AbortSignal) => api<WorktreeReview>(managed(tree, "review"), { signal });
 
-/** Puts a Worktree away: its folder moves out of the list of Workspaces, nothing in it is lost. */
+/** Puts a Worktree away: its folder moves out of the list of Workspaces, nothing in it is lost. The answer says where it is now. */
 export const reclaimWorktree = (tree: Pick<ProjectWorktree, "source" | "id">, revision: string) =>
-  api(managed(tree, "reclaim"), { method: "POST", body: { revision } });
+  api<Pick<ProjectWorktree, "directory">>(managed(tree, "reclaim"), { method: "POST", body: { revision } });

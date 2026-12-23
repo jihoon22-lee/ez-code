@@ -2,8 +2,9 @@
 // user wants, or to one that is there. Which Provider and model a new one gets
 // starts from what the Project was last used with.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CalendarPlus, ChevronRight, Send } from "lucide-react";
+import { CalendarPlus, ChevronRight, FolderGit2, Send } from "lucide-react";
 import { needsProjectTrust } from "../../lib/project-trust";
+import { isRefusal } from "../../lib/refusal";
 import { onlineProviders, rememberChoice, settleChoice, type SessionChoice } from "../../lib/session-choice";
 import type { Project, Provider, Session } from "../../lib/types";
 import { cn, workspaceLabel } from "../../lib/utils";
@@ -47,6 +48,8 @@ export function AssignDialog({ task: given, onClose }: { task: ListedTask; onClo
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // A new Worktree was refused: too many may be open (the refusal says so).
+  const [noTree, setNoTree] = useState(false);
   // The same request again goes on with the first try (a lost answer); another one is a new one.
   const attempt = useRef({ body: "", id: "" });
 
@@ -68,6 +71,7 @@ export function AssignDialog({ task: given, onClose }: { task: ListedTask; onClo
     if (attempt.current.body !== same) attempt.current = { body: same, id: newRequestID() };
     setBusy(true);
     setError("");
+    setNoTree(false);
     try {
       const store = target === "session" && chosen ? sessionScope(chosen.key) : (provider?.storageScope ?? "");
       const given = await assignTask(project.id, task.id, { requestId: attempt.current.id, ...body }, store);
@@ -77,6 +81,7 @@ export function AssignDialog({ task: given, onClose }: { task: ListedTask; onClo
       onClose();
     } catch (err) {
       setError(refusalText(err, "응답을 받지 못했습니다. 다시 누르면 하던 일을 이어서 확인하고, 두 번 맡기지 않습니다."));
+      setNoTree(isRefusal(err) && Boolean(body.worktree));
       setBusy(false);
     }
   }
@@ -135,6 +140,11 @@ export function AssignDialog({ task: given, onClose }: { task: ListedTask; onClo
         <Preview task={task} to={target === "session" && chosen ? { session: chosen.key } : { provider: provider?.id ?? "" }} added={Boolean(text.trim())} />
 
         <FormError>{error}</FormError>
+        {noTree && (
+          <Button size="xs" onClick={() => useUI.getState().setFlowDialog({ kind: "worktrees", project: task.project })}>
+            <FolderGit2 size={12} aria-hidden /> Worktree 목록 보기
+          </Button>
+        )}
         <DialogActions>
           <Button variant="ghost" className="mr-auto" disabled={busy} onClick={() => useUI.getState().setWorkDialog({ kind: "schedule", task })}>
             <CalendarPlus size={14} /> 예약하기
