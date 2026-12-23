@@ -22,7 +22,7 @@ export const TaskListRow = memo(
             shown ? "bg-accent/10" : "hover:bg-panel2/60 data-[state=open]:bg-panel2 has-[[data-state=open]]:bg-panel2",
           )}
         >
-          <span className="pt-[5px]">
+          <span className="pt-1">
             <StatusButton task={task} />
           </span>
           <button
@@ -58,11 +58,11 @@ export const TaskListRow = memo(
             {session && <SessionLine sessionKey={session} />}
           </button>
           {task.status === "proposed" && (
-            <span className="order-last basis-full flex items-center gap-1 pl-[34px] pb-2 @3xl/list:order-none @3xl/list:basis-auto @3xl/list:pl-1 @3xl/list:pt-[7px] @3xl/list:pb-0">
+            <span className="order-last basis-full flex items-center gap-1 pl-[34px] pb-2 @3xl/list:order-none @3xl/list:basis-auto @3xl/list:pl-1 @3xl/list:pt-1.5 @3xl/list:pb-0">
               <ProposalAnswer task={task} />
             </span>
           )}
-          <span className="pt-[5px]">
+          <span className="pt-1">
             <TaskMenuButton task={task} />
           </span>
         </li>
