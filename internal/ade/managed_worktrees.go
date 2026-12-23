@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"ez-code/internal/tasks"
 )
 
 type worktreeService struct {
@@ -32,6 +34,76 @@ func (t *worktreeService) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+path, t.create)
 	mux.HandleFunc("GET "+path+"/{id}/review", t.review)
 	mux.HandleFunc("POST "+path+"/{id}/{action}", t.change)
+	mux.HandleFunc("GET /api/projects/{project}/worktrees", t.ofProject)
+}
+
+// projectWorktree is a Worktree ez-code made for a Project. What becomes of it
+// is asked for at its source.
+type projectWorktree struct {
+	ID        string `json:"id"`
+	Source    string `json:"source"`
+	Workspace string `json:"workspace,omitempty"` // while it is registered
+	Directory string `json:"directory"`
+	Status    string `json:"status" ts:"'creating' | 'ready' | 'applying' | 'applied' | 'reclaiming' | 'archived'"`
+	Branch    string `json:"branch,omitempty"` // "" when none is checked out
+	From      string `json:"from,omitempty"`   // the branch it was made from
+	// Task is the one it was made for, or that was last tied to it.
+	Task *tasks.Named `json:"task,omitempty"`
+}
+
+// ofProject lists the Worktrees of a Project, the latest first, those that were
+// put away among them.
+func (t *worktreeService) ofProject(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("project")
+	if t.state.projectLock(id) == nil {
+		http.NotFound(w, r)
+		return
+	}
+	list, err := t.worktreesOf(r.Context(), id)
+	if err != nil {
+		http.Error(w, "Worktree 목록을 읽을 수 없습니다.", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, list)
+}
+
+func (t *worktreeService) worktreesOf(ctx context.Context, project string) ([]projectWorktree, error) {
+	rows, err := t.state.registry.db.QueryContext(ctx, "SELECT "+managedColumns+" FROM managed_worktrees WHERE project=? AND status<>'removed' ORDER BY rowid DESC", project)
+	if err != nil {
+		return nil, err
+	}
+	items, err := scanManaged(rows)
+	if err != nil {
+		return nil, err
+	}
+	list, places := []projectWorktree{}, []string{}
+	for _, item := range items {
+		if abandonedReservation(item) {
+			continue
+		}
+		one := projectWorktree{ID: item.ID, Source: item.Source, Workspace: item.Workspace, Directory: item.Directory, Status: item.Status, From: strings.TrimPrefix(item.Branch, localBranch)}
+		one.Branch = checkedOutBranch(ctx, Workspace{Directory: item.Directory})
+		list = append(list, one)
+		places = append(places, managedDir(item.ID, false)) // as a task knows it, wherever it is now
+	}
+	if t.state.tasks == nil || len(list) == 0 {
+		return list, nil
+	}
+	place, err := t.state.tasks.place(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	about, err := t.state.tasks.store.Linked(ctx, place, tasks.LinkWorkspace, places)
+	if err != nil {
+		return nil, err
+	}
+	for i := range list {
+		if task, ok := about[places[i]]; ok {
+			list[i].Task = &task
+		}
+	}
+	return list, nil
 }
 
 // managedColumns are the columns of a managed_worktrees row scanManaged reads.
@@ -57,6 +129,20 @@ func (t *worktreeService) records(ctx context.Context, source string) ([]managed
 		return nil, err
 	}
 	return scanManaged(rows)
+}
+
+// madeAs is the open Worktree that a Workspace was made as, empty for one that
+// ez-code did not make.
+func (t *worktreeService) madeAs(ctx context.Context, workspace string) (managedWorkspace, error) {
+	rows, err := t.state.registry.db.QueryContext(ctx, "SELECT "+managedColumns+" FROM managed_worktrees WHERE child=? AND status NOT IN ('archived','removed')", workspace)
+	if err != nil {
+		return managedWorkspace{}, err
+	}
+	items, err := scanManaged(rows)
+	if err != nil || len(items) == 0 {
+		return managedWorkspace{}, err
+	}
+	return items[0], nil
 }
 
 // A reservation is abandoned when its create never produced a directory:

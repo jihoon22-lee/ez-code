@@ -42,6 +42,9 @@ type Project struct {
 	// OpenCode config (see configTrust). Absent from a Daemon without
 	// "project-trust-v1".
 	ConfigTrusted bool `json:"configTrusted" ts:"?"`
+	// GitHubLogin says that ez-code may ask GitHub about this repository with
+	// the account the host's gh is signed in with, also when nobody looks.
+	GitHubLogin bool `json:"githubLogin,omitempty"`
 	// ConfigTrustCarried says that the trust came over from before this
 	// release asked about each Provider (see applyProjectConfigCarry). It
 	// covers only the Providers marked configTrustCarrier.
@@ -68,7 +71,7 @@ type projectReader interface {
 }
 
 func listProjects(db projectReader, id string) ([]Project, error) {
-	rows, err := db.Query(`SELECT p.id,p.name,p.directory,p.repository,p.favorite,p.sort_order,p.default_provider,p.default_model,p.default_agent,p.config_trusted,
+	rows, err := db.Query(`SELECT p.id,p.name,p.directory,p.repository,p.favorite,p.sort_order,p.default_provider,p.default_model,p.default_agent,p.config_trusted,p.github_login,
 EXISTS(SELECT 1 FROM config_trust_carried c WHERE c.project=p.id),
 w.id,w.directory,w.previous_project,(SELECT id FROM registry_host LIMIT 1)
 FROM projects p JOIN workspaces w ON p.id=w.project
@@ -81,7 +84,7 @@ WHERE (?='' OR p.id=?) ORDER BY p.favorite DESC,p.sort_order,p.name,p.directory,
 	for rows.Next() {
 		var p Project
 		var w Workspace
-		if err := rows.Scan(&p.ID, &p.Name, &p.Directory, &p.Repository, &p.Favorite, &p.Order, &p.DefaultProvider, &p.DefaultModel, &p.DefaultAgent, &p.ConfigTrusted, &p.ConfigTrustCarried, &w.ID, &w.Directory, &w.PreviousProject, &w.Host); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Directory, &p.Repository, &p.Favorite, &p.Order, &p.DefaultProvider, &p.DefaultModel, &p.DefaultAgent, &p.ConfigTrusted, &p.GitHubLogin, &p.ConfigTrustCarried, &w.ID, &w.Directory, &w.PreviousProject, &w.Host); err != nil {
 			return nil, err
 		}
 		if len(projects) == 0 || projects[len(projects)-1].ID != p.ID {

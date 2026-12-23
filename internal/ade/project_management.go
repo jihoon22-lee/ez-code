@@ -115,6 +115,7 @@ type projectPatch struct {
 	DefaultAgent    projectEdit[string]
 	// ConfigTrusted can only be set to true (see applyProjectPatch).
 	ConfigTrusted projectEdit[bool]
+	GitHubLogin   projectEdit[bool]
 }
 
 func applyProjectPatch(project *Project, patch projectPatch, catalogs map[string]nativeCatalog) error {
@@ -152,6 +153,9 @@ func applyProjectPatch(project *Project, patch projectPatch, catalogs map[string
 		}
 		project.ConfigTrusted = patch.ConfigTrusted.value
 	}
+	if patch.GitHubLogin.set {
+		project.GitHubLogin = patch.GitHubLogin.value
+	}
 	catalog := catalogs[project.DefaultProvider]
 	if patch.DefaultModel.set {
 		model := patch.DefaultModel.value
@@ -183,8 +187,8 @@ func (r *projectRegistry) updateProject(id string, patch projectPatch, catalogs 
 	if err = applyProjectPatch(&project, patch, catalogs); err != nil {
 		return Project{}, err
 	}
-	_, err = tx.Exec(`UPDATE projects SET name=?,favorite=?,sort_order=?,default_provider=?,default_model=?,default_agent=?,config_trusted=? WHERE id=?`,
-		project.Name, project.Favorite, project.Order, project.DefaultProvider, project.DefaultModel, project.DefaultAgent, project.ConfigTrusted, id)
+	_, err = tx.Exec(`UPDATE projects SET name=?,favorite=?,sort_order=?,default_provider=?,default_model=?,default_agent=?,config_trusted=?,github_login=? WHERE id=?`,
+		project.Name, project.Favorite, project.Order, project.DefaultProvider, project.DefaultModel, project.DefaultAgent, project.ConfigTrusted, project.GitHubLogin, id)
 	if err != nil {
 		return Project{}, err
 	}

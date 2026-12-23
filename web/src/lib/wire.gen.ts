@@ -27,6 +27,11 @@ export interface Project {
    */
   configTrusted?: boolean;
   /**
+   * GitHubLogin says that ez-code may ask GitHub about this repository with
+   * the account the host's gh is signed in with, also when nobody looks.
+   */
+  githubLogin?: boolean;
+  /**
    * ConfigTrustCarried says that the trust came over from before this
    * release asked about each Provider (see applyProjectConfigCarry). It
    * covers only the Providers marked configTrustCarrier.
@@ -380,7 +385,9 @@ export interface QueueItem {
   /**
    * Why a blocked item cannot be sent, when the Daemon can tell:
    * "choices" means the session's model or agent mode is no longer offered,
-   * "scope" that the Project boundary rules could not be confirmed.
+   * "scope" that the Project boundary rules could not be confirmed. A
+   * waiting item has "prepare" while the Worktree is being prepared, and
+   * "prepare-failed" when that failed and the user has to decide.
    */
   reason?: string;
 }
@@ -448,8 +455,12 @@ export interface ProgressAsk {
   agent?: string;
 }
 
+/**
+ * Wait is what a waiting session waits for, or what one that cannot begin
+ * would need.
+ */
 export interface ProgressWait {
-  kind: "retry" | "job";
+  kind: "retry" | "job" | "prepare";
   until?: number;
   attempt?: number;
   text?: string;
@@ -618,16 +629,18 @@ export interface TaskEntry {
   session?: string;
   /** title of that session then: it outlives the session */
   label?: string;
-  kind: "created" | "proposed" | "accepted" | "status" | "edited" | "criterion" | "comment" | "linked" | "unlinked" | "assigned" | "run";
+  kind: "created" | "proposed" | "accepted" | "status" | "edited" | "criterion" | "comment" | "linked" | "unlinked" | "assigned" | "run" | "check";
   /**
    * accepted and status: the statuses. criterion: its text, and met or open.
    * linked and unlinked: the kind of link in to. run: how it went, in to.
+   * check: how the user's check went, in to, and the ID of its run, in from.
    */
   from?: string;
   to?: string;
   /**
    * edited: the names of the changed fields, separated by commas. criterion:
    * the note. linked, unlinked and assigned: the label. run: what went wrong.
+   * check: its name.
    */
   text?: string;
 }
@@ -787,6 +800,283 @@ export interface AssignedTask {
   session: string;
   workspace: string;
   task: Task;
+}
+
+/** Named is a task by its number and title. */
+export interface TaskName {
+  id: string;
+  number: number;
+  title: string;
+  status: TaskRow["status"];
+}
+
+/** Command is one registered command of a Project. */
+export interface ProjectCommand {
+  id: string;
+  kind: "prepare" | "check";
+  name: string;
+  script: string;
+  /** after which it is stopped */
+  minutes: number;
+}
+
+/** Run is one execution of a command. It keeps the name the command had. */
+export interface CommandRun {
+  id: string;
+  project: string;
+  workspace: string;
+  command: string;
+  kind: "prepare" | "check";
+  name: string;
+  state: "waiting" | "running" | "passed" | "failed" | "timeout" | "cancelled" | "interrupted" | "skipped";
+  exit?: number;
+  /** why it did not run to its end, in Korean */
+  reason?: string;
+  /** Head and Tree are the commit and the files it ran on. */
+  head?: string;
+  tree?: string;
+  created: number;
+  started?: number;
+  ended?: number;
+}
+
+/**
+ * projectCommands are the commands of a Project. Version names them for the
+ * change that is made from them.
+ */
+export interface ProjectCommands {
+  version: string;
+  commands: ProjectCommand[];
+}
+
+/** commandOutput is a run with the end of what it printed. */
+export interface CommandOutput {
+  run: CommandRun;
+  output: string;
+  /** there was more before that */
+  cut?: boolean;
+}
+
+/**
+ * workspaceFlow is how far the work in a Workspace has come: what has changed
+ * since it began, whether the checks passed on that, and whether it is on
+ * GitHub. The pull request of its branch comes on its own (pullView).
+ */
+export interface WorkspaceFlow {
+  git: boolean;
+  /** owner/name of origin on GitHub */
+  repository?: string;
+  /** the user lets ez-code ask GitHub about it */
+  login?: boolean;
+  /** "" when none is checked out */
+  branch?: string;
+  /** the branch that work goes back to */
+  default?: string;
+  /** "" before the first commit */
+  head?: string;
+  /** the files as they are now */
+  tree?: string;
+  /** The work is compared with the commit Base, where it left BaseBranch. */
+  base?: string;
+  baseBranch?: string;
+  /** commits since */
+  ahead?: number;
+  /** the last of them, the latest first */
+  commits?: {
+    hash: string;
+    subject: string;
+  }[];
+  /** since Base, with what is not committed */
+  changed: FlowNumbers;
+  /** not committed */
+  open: FlowNumbers;
+  /** the commit origin has of the branch */
+  pushed?: string;
+  /** commits origin does not have */
+  unpushed?: number;
+  /** it is one ez-code made */
+  worktree?: {
+    id: string;
+    /** the Workspace it was made from */
+    source: string;
+    status: string;
+  };
+  /** every registered one */
+  checks: FlowCheck[];
+  /** the last preparation */
+  prepare?: CommandRun;
+}
+
+export interface FlowNumbers {
+  files?: number;
+  added?: number;
+  deleted?: number;
+  /** that is not all of it */
+  more?: boolean;
+}
+
+export interface FlowCheck {
+  id: string;
+  name: string;
+  /** the last one here */
+  run?: CommandRun;
+  /** Stale: the files are no longer those it ran on, or nobody knows. */
+  stale?: boolean;
+}
+
+/** baseChange is one file that differs from the base. */
+export interface BaseChange {
+  path: string;
+  status: "added" | "modified" | "deleted" | "type-changed";
+  added?: number;
+  deleted?: number;
+  binary?: boolean;
+}
+
+/** flowChanges is the list of files that differ from a commit. */
+export interface FlowChanges {
+  base: string;
+  tree: string;
+  files: BaseChange[];
+  more?: boolean;
+}
+
+/**
+ * projectWorktree is a Worktree ez-code made for a Project. What becomes of it
+ * is asked for at its source.
+ */
+export interface ProjectWorktree {
+  id: string;
+  source: string;
+  /** while it is registered */
+  workspace?: string;
+  directory: string;
+  status: "creating" | "ready" | "applying" | "applied" | "reclaiming" | "archived";
+  /** "" when none is checked out */
+  branch?: string;
+  /** the branch it was made from */
+  from?: string;
+  /** Task is the one it was made for, or that was last tied to it. */
+  task?: TaskName;
+}
+
+/** Check is one check of a pull request's last commit. */
+export interface PullCheck {
+  name: string;
+  workflow?: string;
+  state: "waiting" | "running" | "passed" | "failed" | "cancelled" | "skipped";
+  /** of GitHub Actions: its log can be read */
+  job?: number;
+  url?: string;
+  /** what the check says of itself */
+  note?: string;
+  started?: number;
+  ended?: number;
+}
+
+/** Pull is a pull request of a branch. */
+export interface PullRequest {
+  repository: string;
+  number: number;
+  title: string;
+  url: string;
+  author?: string;
+  state: "open" | "merged" | "closed";
+  draft?: boolean;
+  branch: string;
+  base: string;
+  /** the commit it is at */
+  head: string;
+  created: number;
+  updated: number;
+  /** merged or closed */
+  ended?: number;
+  conflict?: boolean;
+  /** whether GitHub would merge an open one now */
+  merge?: "ready" | "behind" | "blocked" | "unknown";
+  review?: "approved" | "changes" | "required";
+  /** that merged it */
+  commit?: string;
+  checks?: "running" | "passed" | "failed";
+  runs: PullCheck[];
+  /** checks beyond those in runs */
+  more?: number;
+}
+
+/**
+ * repositoryView is a repository on GitHub, and what keeps ez-code from
+ * reading it.
+ */
+export interface PullRepository {
+  /** owner/name */
+  name: string;
+  /** the branch new work starts from */
+  default: string;
+  /** the user may push to it and merge */
+  writes: boolean;
+  /** of merging: squash, merge, rebase */
+  methods: string[];
+  /** GitHub removes a merged branch itself */
+  deletes: boolean;
+  /** when GitHub last answered; 0: never */
+  read: number;
+  problem?: "missing" | "signed-out" | "limited" | "unreachable" | "not-found" | "refused";
+  /** GitHub's own words */
+  message?: string;
+  /** limited: when it answers again */
+  until?: number;
+}
+
+/** pullView is what GitHub says of a branch. Without a pull there is none. */
+export interface PullView {
+  repository: string;
+  branch: string;
+  pull?: PullRequest;
+  read: number;
+}
+
+/**
+ * pullUpdate is what the browsers hear of a repository. A new page gets one of
+ * each.
+ */
+export interface PullUpdate {
+  repository: PullRepository;
+  pulls: PullView[];
+}
+
+export interface PullDraft {
+  title: string;
+  body: string;
+  base: string;
+  draft?: boolean;
+  /**
+   * Commit is the message to commit with what is not committed yet. Without
+   * one that stays here.
+   */
+  commit?: string;
+}
+
+export interface PullMerge {
+  number: number;
+  /** the commit the user has looked at */
+  head: string;
+  method: "squash" | "merge" | "rebase";
+  title?: string;
+  body?: string;
+  /** DeleteBranch removes the branch on GitHub afterwards. */
+  deleteBranch?: boolean;
+}
+
+/**
+ * checkFailure is a prompt about a failed check, for the user to look at and
+ * to send.
+ */
+export interface CheckFailure {
+  text: string;
+  /** the log is longer */
+  cut?: boolean;
+  /** it has the end of the log */
+  log?: boolean;
 }
 
 export type ScheduleRepeat = "once" | "daily" | "weekdays" | "weekly" | "interval";

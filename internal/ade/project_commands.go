@@ -139,23 +139,29 @@ func (c *commandService) tellTasks(run commands.Run) {
 	if err != nil || c.s.tasks == nil {
 		return
 	}
-	checked := tasks.Checked{Run: run.ID, Name: run.Name, Outcome: run.State, Directory: ws.Directory}
-	c.s.mu.Lock()
-	for _, row := range c.s.sessions {
-		if row.Workspace == run.Workspace {
-			checked.Sessions = append(checked.Sessions, row.storedKey())
-		}
-	}
-	c.s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(c.s.lifetime, 10*time.Second)
 	defer cancel()
 	place, err := c.s.tasks.place(ctx, run.Project)
 	if err == nil {
-		err = c.s.tasks.store.Check(ctx, place, checked, func() (func(), error) { return c.admission.enter(ctx) })
+		err = c.s.tasks.store.Check(ctx, place, c.s.workIn(ws), tasks.Checked{Run: run.ID, Name: run.Name, Outcome: run.State},
+			func() (func(), error) { return c.admission.enter(ctx) })
 	}
 	if err != nil {
 		log.Printf("could not tell the tasks of the check %s: %v", run.ID, err)
 	}
+}
+
+// workIn is the work that goes on in a Workspace, as the tasks know it.
+func (s *State) workIn(ws Workspace) tasks.Work {
+	work := tasks.Work{Directory: ws.Directory}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, row := range s.sessions {
+		if row.Workspace == ws.ID {
+			work.Sessions = append(work.Sessions, row.storedKey())
+		}
+	}
+	return work
 }
 
 // showHolds shows what the sessions of a Project with queued prompts wait for

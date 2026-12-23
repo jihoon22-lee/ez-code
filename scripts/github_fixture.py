@@ -150,7 +150,8 @@ class GitHub:
         return item["number"]
 
     def git(self, directory, *args, text=None):
-        env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": str(self.root / "home"), "GIT_CONFIG_NOSYSTEM": "1",
+        # Folders only: an address of the real GitHub must fail here.
+        env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": str(self.root / "home"), "GIT_CONFIG_NOSYSTEM": "1", "GIT_ALLOW_PROTOCOL": "file",
                "GIT_CONFIG_GLOBAL": os.devnull, "GIT_AUTHOR_NAME": "Fixture User", "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
                "GIT_COMMITTER_NAME": "Fixture User", "GIT_COMMITTER_EMAIL": "fixture@example.invalid"}
         done = subprocess.run([GIT, *args], cwd=directory, env=env, input=text, capture_output=True, text=True)

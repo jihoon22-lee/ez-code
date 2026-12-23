@@ -395,6 +395,7 @@ var registrySteps = []storeStep{
 	// v0.12.0: the commands the user registered for a Project, and their runs
 	// (commands.Schema).
 	{stmt: commands.Schema},
+	{table: "projects", column: "github_login", stmt: `ALTER TABLE projects ADD COLUMN github_login INTEGER NOT NULL DEFAULT 0`},
 	// v0.9.1: applyProjectConfigCarry follows these steps (applyStoreSchema).
 	// It reads the Provider configs, which no step here does.
 }

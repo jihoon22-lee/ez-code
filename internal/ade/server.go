@@ -318,6 +318,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.schedules = newScheduler(s, registry.db, admission)
 	s.tasks = newTaskService(s, registry.db, admission)
 	s.commands = newCommandService(s, registry.db, admission)
+	s.pulls = newPullService(s, admission)
 	// Beside the Providers, which end first: a command may take a moment too.
 	defer s.commands.loop.Wait()
 	for _, project := range projects {
@@ -425,6 +426,8 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.schedules.routes(mux)
 	s.tasks.routes(mux)
 	s.commands.routes(mux)
+	s.flowRoutes(mux)
+	s.pulls.routes(mux)
 	s.a2a.version = releaseVersion()
 	s.a2aRoutes(mux)
 	s.terminalRoutes(mux)
@@ -540,6 +543,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.background.Go(func() { s.schedules.watch(ctx) })
 	s.background.Go(func() { s.tasks.run(ctx) })
 	s.commands.run(ctx)
+	s.background.Go(func() { s.pulls.run(ctx) })
 	s.background.Go(func() { KeepRoleLogSmall(ctx, "daemon") })
 	s.background.Go(func() { s.keepStore(ctx) })
 	// A handler or goroutine stuck holding the state lock ends the Daemon
