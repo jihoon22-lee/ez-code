@@ -80,21 +80,22 @@ export function CommandsDialog({ project, onClose }: { project: string; onClose:
       className="max-w-2xl!"
     >
       {theirs && mine ? (
-        <div className="space-y-3">
-          <ConflictChoice
-            noun="명령"
-            save="내 명령으로 저장"
-            mine={commandsText(mine)}
-            theirs={commandsText(theirs.commands)}
-            onMine={() => void save(theirs.version, mine)}
-            onTheirs={() => {
-              setTyped(undefined);
-              setTheirs(undefined);
-              setProblem("");
-            }}
-          />
-          <FormError>{problem}</FormError>
-        </div>
+        <ConflictChoice
+          noun="명령"
+          save="내 명령으로 저장"
+          mine={commandsText(mine)}
+          theirs={commandsText(theirs.commands)}
+          onMine={() => {
+            // Back in the form, where a refusal can be answered.
+            setTyped({ on: theirs, form: typed.form });
+            setTheirs(undefined);
+            void save(theirs.version, mine);
+          }}
+          onTheirs={() => {
+            setTyped(undefined);
+            setTheirs(undefined);
+          }}
+        />
       ) : form ? (
         <form
           className="space-y-5"

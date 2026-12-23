@@ -93,6 +93,22 @@ it("shows both lists when they were changed elsewhere, and saves over the one th
   expect(dialog()).toBeNull();
 });
 
+it("goes back to what was typed when the picked list is refused", async () => {
+  await open();
+  await input(area("명령"), "go test -race ./...");
+  kept = { version: "v2", commands: [prepare] };
+  save = changed;
+  await click("저장");
+  save = () => new Response("이름이 같은 명령이 있습니다.", { status: 400 });
+  await click("내 명령으로 저장");
+  expect(get("[role=alert]").textContent).toBe("이름이 같은 명령이 있습니다.");
+  expect(area("명령").value).toBe("go test -race ./...");
+  save = stored;
+  await click("저장");
+  expect(writes().at(-1)!.body.version).toBe("v2");
+  expect(dialog()).toBeNull();
+});
+
 it("takes the other list when the user picks that one", async () => {
   await open();
   await input(area("명령"), "go test -race ./...");
