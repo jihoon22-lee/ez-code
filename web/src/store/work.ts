@@ -163,8 +163,10 @@ export function taskArrived(project: string, task: TaskRow, move?: { before?: st
   if (!work) return changed(project);
   const { id, number, title, status, priority, starts, due, hasBody, total, met, author, revision, created, updated, closed, links } = task;
   const row: TaskRow = { id, number, title, status, priority, starts, due, hasBody, total, met, author, revision, created, updated, closed, links };
-  const stays = !move && work.tasks.some((t) => t.id === id && t.status === status);
-  arrived([{ ...work, tasks: stays ? work.tasks.map((t) => (t.id === id ? row : t)) : placed(work.tasks, row, move?.before) }], false);
+  const was = work.tasks.find((t) => t.id === id);
+  const stays = !move && was?.status === status;
+  const count = was ? Number(status === "done") - Number(was.status === "done") : 0;
+  arrived([{ ...work, closed: work.closed + count, tasks: stays ? work.tasks.map((t) => (t.id === id ? row : t)) : placed(work.tasks, row, move?.before) }], false);
 }
 
 export function taskGone(project: string, id: string) {

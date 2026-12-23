@@ -75,16 +75,19 @@ export function lineAt(column: readonly ListedTask[], task: ListedTask, landing:
   return next < 0 ? column.length : next;
 }
 
-/** The tasks as they will be once the moves on their way are made. */
-export function withMoves(tasks: readonly ListedTask[], moves: ReadonlyMap<string, Landing>): readonly ListedTask[] {
-  if (!moves.size) return tasks;
-  const out = [...tasks];
-  for (const [id, { status, before }] of moves) {
-    const from = out.findIndex((t) => t.id === id);
-    if (from < 0) continue;
-    const [task] = out.splice(from, 1);
-    const next = before ? out.findIndex((t) => t.id === before) : -1;
-    out.splice(next >= 0 ? next : endOf(out, task.project) || from, 0, { ...task, status, closed: status === "done" ? Infinity : undefined });
+export type Columns = Readonly<Record<TaskStatus, readonly ListedTask[]>>;
+
+/** The columns as they will be once the moves on their way are made: each task where its line was. */
+export function withMoves(columns: Columns, moves: ReadonlyMap<string, Landing>, projects: readonly string[]): Columns {
+  if (!moves.size) return columns;
+  const out = { ...columns };
+  for (const [id, landing] of moves) {
+    const task = Object.values(out).flat().find((t) => t.id === id);
+    if (!task) continue;
+    out[task.status] = out[task.status].filter((t) => t !== task);
+    const column = out[landing.status];
+    const at = lineAt(column, task, landing, projects);
+    out[landing.status] = [...column.slice(0, at), { ...task, status: landing.status }, ...column.slice(at)];
   }
   return out;
 }

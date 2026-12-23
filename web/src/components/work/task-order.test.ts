@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TaskStatus } from "../../lib/work";
 import type { ListedTask } from "../../store/work";
-import { columnOf, joinDone, landingAt, landingsIn, lineAt, ownLanding, sameTask, withMoves, type Landing } from "./task-order";
+import { joinDone, landingAt, landingsIn, lineAt, ownLanding, sameTask, withMoves, type Columns, type Landing } from "./task-order";
 
 const task = (id: string, status: TaskStatus = "todo", project = id[0], over: Partial<ListedTask> = {}): ListedTask => ({
   id, project, status, number: 1, title: id, priority: 0, author: "user", revision: 1, created: 1, updated: 1, links: [], ...over,
@@ -52,23 +52,28 @@ describe("where a carried task lands", () => {
       for (const landing of landingsIn(column, carried, "todo")) {
         const line = lineAt(column, carried, landing, ["a", "b"]);
         const shown = [...column.slice(0, line), { ...carried, id: "x" }, ...column.slice(line)].filter((t) => t.id !== carried.id);
-        expect(ids(withMoves(column, new Map([[carried.id, landing]]))).replace(carried.id, "x")).toBe(ids(shown));
+        expect(ids(moved([carried.id, landing]).todo).replace(carried.id, "x")).toBe(ids(shown));
       }
     }
   });
 });
 
-describe("the tasks with the moves on their way", () => {
-  it("has them in their new state, 완료 with the newest on top", () => {
-    const all = [...column, task("a8", "done", "a", { closed: 5 }), task("a9", "done", "a", { closed: 9 })];
-    const moved = withMoves(all, new Map([["a2", { status: "done" }], ["b2", { status: "doing" }]]));
-    expect(ids(columnOf(moved, "done"))).toBe("a2 a9 a8");
-    expect(ids(columnOf(moved, "doing"))).toBe("b2");
-    expect(ids(columnOf(moved, "todo"))).toBe("a1 a3 b1");
+const board = (over: Partial<Columns> = {}): Columns => ({ proposed: [], todo: column, doing: [], review: [], done: [], held: [], ...over });
+const moved = (...moves: [string, Landing][]) => withMoves(board({ done: [task("a9", "done")] }), new Map(moves), ["a", "b"]);
+
+describe("the columns with the moves on their way", () => {
+  it("have each task in its new state, the last done one on top", () => {
+    const now = moved(["a2", { status: "done" }], ["b2", { status: "doing" }]);
+    expect([ids(now.todo), ids(now.doing), ids(now.done)]).toEqual(["a1 a3 b1", "b2", "a2 a9"]);
+    expect(now.doing[0].status).toBe("doing");
   });
 
-  it("puts one behind the others when the task it was put before is gone", () => {
-    expect(ids(withMoves(column, new Map([["a1", { status: "todo", before: "gone" }]])))).toBe("a2 a3 a1 b1 b2");
+  it("can put one before another that is itself on its way", () => {
+    expect(ids(moved(["a3", { status: "doing" }], ["a1", { status: "doing", before: "a3" }]).doing)).toBe("a1 a3");
+  });
+
+  it("put one behind the others when the task it was put before is gone", () => {
+    expect(ids(moved(["a1", { status: "todo", before: "gone" }]).todo)).toBe("a2 a3 a1 b1 b2");
   });
 });
 
