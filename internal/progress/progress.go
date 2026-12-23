@@ -1,0 +1,490 @@
+// Package progress works out what a session's agent is doing from the events
+// its Provider sends: which tool runs on what and since when, how far the plan
+// is, which agents work for it and what it waits for. It reads no clock and
+// does no I/O. All times are milliseconds since the epoch.
+//
+// The events are those of OpenCode V2. Adapters of other CLIs send the same
+// ones, and a few of their own (see agent_signals.go in internal/ade).
+package progress
+
+import (
+	"slices"
+	"strings"
+)
+
+// settle is how long a session whose agents have all ended still counts as
+// working. OpenCode ends the run of a session as soon as it has delegated and
+// starts the next one with the agents' results.
+const settle = 2000
+
+// What a session keeps at most. Everything here comes from an agent.
+const (
+	maxCalls  = 64
+	maxAgents = 64
+	maxJobs   = 32
+	maxTexts  = 16
+	maxItems  = 100
+	maxFiles  = 2000
+	maxName   = 80  // runes
+	maxText   = 200 // runes
+)
+
+// Event is one event of a history read.
+type Event struct {
+	Type string
+	Data map[string]any
+	At   int64
+}
+
+// Tracker follows one session. It is not safe for concurrent use.
+type Tracker struct {
+	dir      string
+	run      run
+	phase    string
+	message  string // of the current model step
+	calls    []call
+	count    int
+	files    map[string]bool
+	oldFiles int    // files of a run the Daemon began to follow before it restarted
+	last     string // the latest call and its input
+	repeat   int
+	plan     []Item
+	agents   []Agent
+	jobs     []job
+	retry    *Wait
+	note     *Note
+	texts    []Text
+	signal   int64
+}
+
+// run is the work on one request of the user. It can take several runs of the
+// CLI: the first ends when the agent has delegated, the next one begins with
+// the results.
+type run struct {
+	Started int64 // 0 when not known
+	Latest  int64 // start of the latest of its runs
+	Ended   int64
+	Outcome string // succeeded, failed, interrupted, cut or unknown
+	open    bool
+	found   bool // a list read found it; its start may still arrive
+	chore   bool // so far it only compacted the conversation on request
+}
+
+type call struct {
+	id, message, name string
+	kind, target      string
+	started           int64
+	files             []string
+	agent             string // kind of agent an agent call starts
+	inner             string // the call it is running itself
+	innerTarget       string
+	innerStarted      int64
+}
+
+type job struct {
+	id, text string
+	started  int64
+}
+
+// New follows a session that works in dir.
+func New(dir string) *Tracker { return &Tracker{dir: strings.TrimRight(dir, "/")} }
+
+func object(v any) map[string]any { m, _ := v.(map[string]any); return m }
+func list(v any) []any            { a, _ := v.([]any); return a }
+func text(v any) string           { s, _ := v.(string); return s }
+func number(v any) int64          { n, _ := v.(float64); return int64(n) }
+
+// clip makes untrusted text one line of at most n runes.
+func clip(s string, n int) string {
+	if len(s) > 8*n {
+		s = strings.ToValidUTF8(s[:8*n], "")
+	}
+	s = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if r < ' ' || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, s)), " ")
+	if r := []rune(s); len(r) > n {
+		return strings.TrimSpace(string(r[:n-1])) + "…"
+	}
+	return s
+}
+
+// Apply takes in a live event and reports whether it changed anything but the
+// time of the last signal.
+func (t *Tracker) Apply(typ string, data map[string]any, at int64) bool {
+	if !signals(typ) {
+		return false
+	}
+	if t.run.open {
+		t.signal = max(t.signal, at)
+	}
+	return t.apply(typ, data, at)
+}
+
+// signals reports whether an event says something about the work. What the user
+// does to the session does not, nor do changes of its title or model.
+func signals(typ string) bool {
+	switch typ {
+	case "session.notice", "experimental.job.updated", "experimental.job.snapshot":
+		return true
+	}
+	for _, prefix := range []string{"execution.", "step.", "text.", "reasoning.", "tool.", "retry.", "compaction.", "plan.", "subagent.", "extension."} {
+		if strings.HasPrefix(typ, "session."+prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func (t *Tracker) apply(typ string, data map[string]any, at int64) bool {
+	switch typ {
+	case "session.execution.started":
+		t.begin(at)
+	case "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted":
+		if reason := clip(text(object(data["error"])["message"]), maxText); reason != "" {
+			t.note = &Note{Level: "error", Text: reason, At: at}
+		}
+		t.end(strings.TrimPrefix(typ, "session.execution."), at)
+	case "session.execution.snapshot":
+		return t.snapshot(data)
+	case "session.step.started":
+		t.retry, t.run.chore = nil, false
+		if id := text(data["assistantMessageID"]); id != "" && id != t.message {
+			// The model goes on only after the calls it waited for have ended.
+			t.message = id
+			t.calls = slices.DeleteFunc(t.calls, func(c call) bool { return c.message != id })
+		}
+		t.phase = "model"
+	case "session.step.failed":
+		if reason := clip(text(object(data["error"])["message"]), maxText); reason != "" {
+			t.note = &Note{Level: "error", Text: reason, At: at}
+			return true
+		}
+		return false
+	case "session.reasoning.started", "session.reasoning.delta":
+		return t.speak("thinking")
+	case "session.text.started", "session.text.delta":
+		return t.speak("writing")
+	case "session.tool.input.started", "session.tool.called":
+		t.called(typ == "session.tool.called", data, at)
+	case "session.tool.progress":
+		return t.progress(data, at)
+	case "session.tool.success", "session.tool.failed":
+		t.ended(typ == "session.tool.success", data, at)
+	case "session.retry.scheduled":
+		failure := object(data["error"])
+		t.retry = &Wait{Kind: "retry", Until: number(data["at"]), Attempt: int(number(data["attempt"])), Text: clip(text(failure["message"]), maxText)}
+	case "session.compaction.started":
+		t.phase = "compacting"
+		t.run.chore = t.run.open && t.message == "" && text(data["reason"]) == "manual"
+	case "session.compaction.ended", "session.compaction.failed":
+		t.phase = "model"
+	case "session.plan.updated":
+		t.plan = items(list(data["entries"]))
+	case "session.subagent.updated":
+		return t.named(data, at)
+	case "experimental.job.updated":
+		return t.job(object(data["info"]), at)
+	case "experimental.job.snapshot":
+		return t.keepJobs(list(data["ids"]))
+	case "session.notice":
+		level := text(data["level"])
+		if level != "warning" && level != "error" {
+			return false
+		}
+		t.note = &Note{Level: level, Text: clip(text(data["message"]), maxText), At: at}
+	case "session.extension.updated":
+		return t.extension(clip(text(data["key"]), maxName), clip(text(data["text"]), maxText))
+	default:
+		return false
+	}
+	return true
+}
+
+// Heard notes that the session's work gave a sign that is no event: a running
+// command wrote something.
+func (t *Tracker) Heard(at int64) { t.signal = max(t.signal, at) }
+
+func (t *Tracker) speak(phase string) bool {
+	changed := t.phase != phase || t.retry != nil
+	t.phase, t.retry = phase, nil
+	return changed
+}
+
+func (t *Tracker) begin(at int64) {
+	switch {
+	case t.run.found:
+		t.run.found, t.run.Latest = false, at
+		if t.run.Started == 0 {
+			t.run.Started = at
+		}
+	case t.delegating(at):
+		t.run.Latest, t.run.Ended, t.run.Outcome, t.run.open = at, 0, "", true
+	default:
+		t.run = run{Started: at, Latest: at, open: true}
+		t.count, t.files, t.oldFiles, t.last, t.repeat, t.note = 0, nil, 0, "", 0, nil
+		t.agents = slices.DeleteFunc(t.agents, func(a Agent) bool { return !a.active() })
+		if !slices.ContainsFunc(t.plan, func(i Item) bool { return i.open() }) {
+			t.plan = nil
+		}
+	}
+	t.phase, t.message, t.calls, t.retry = "model", "", nil, nil
+	t.signal = max(t.signal, at)
+}
+
+// delegating reports whether agents work on for the session although its own
+// run ended, or have only just done so: their results start its next run.
+func (t *Tracker) delegating(now int64) bool {
+	if t.run.open || t.run.Outcome == "cut" {
+		return false
+	}
+	last := int64(0)
+	for _, a := range t.agents {
+		if a.Session == "" {
+			continue
+		}
+		if a.active() {
+			return true
+		}
+		last = max(last, a.Ended)
+	}
+	return t.run.Outcome == "succeeded" && last > t.run.Ended && now < last+settle
+}
+
+func (t *Tracker) end(outcome string, at int64) {
+	t.run.open, t.run.found, t.run.Ended, t.run.Outcome = false, false, at, outcome
+	t.phase, t.message, t.calls, t.retry = "", "", nil, nil
+	for i := range t.agents {
+		// An agent inside the CLI has no session that would tell its end.
+		if a := &t.agents[i]; a.Session == "" && a.active() {
+			a.Status, a.Ended, a.Tool = "interrupted", at, nil
+		}
+	}
+}
+
+// Observe takes in the status a list read gave the session. It tells what the
+// stream did not: a run that was under way already, or one that ended.
+func (t *Tracker) Observe(status string, at int64) bool {
+	switch status {
+	case "running", "busy", "retry":
+		if t.run.open {
+			return false
+		}
+		if t.delegating(at) {
+			t.run.Ended, t.run.Outcome = 0, ""
+		} else {
+			t.begin(0)
+		}
+		t.run.open, t.run.found, t.phase = true, true, "model"
+		return true
+	}
+	if !t.run.open {
+		return false
+	}
+	if status != "succeeded" && status != "failed" && status != "interrupted" {
+		status = "unknown"
+	}
+	t.end(status, at)
+	return true
+}
+
+// Cut ends everything with the process it ran in.
+func (t *Tracker) Cut(at int64) bool {
+	changed := t.run.open || len(t.jobs) > 0
+	t.jobs = nil
+	if t.run.open || t.delegating(at) {
+		t.end("cut", at)
+		changed = true
+	}
+	for i := range t.agents {
+		if a := &t.agents[i]; a.active() {
+			a.Status, a.Ended, a.Tool = "interrupted", at, nil
+			changed = true
+		}
+	}
+	return changed
+}
+
+// snapshot is what the session itself says of its latest run.
+func (t *Tracker) snapshot(data map[string]any) bool {
+	started, ended, status := number(data["started"]), number(data["ended"]), text(data["status"])
+	if started <= 0 || started < t.run.Latest {
+		return false
+	}
+	before := t.run
+	if started > t.run.Latest {
+		t.begin(started)
+	}
+	if status != "running" && ended >= started && (t.run.open || t.run.Outcome == "unknown") {
+		if status != "succeeded" && status != "failed" && status != "interrupted" {
+			status = "unknown"
+		}
+		t.end(status, ended)
+	}
+	return t.run != before
+}
+
+// Recover puts what a history read tells in place of what the stream told,
+// which may have a gap. The caller makes sure nothing changed during the read.
+func (t *Tracker) Recover(events []Event) {
+	before := *t
+	t.calls, t.count, t.files, t.last, t.repeat, t.plan = nil, 0, nil, "", 0, nil
+	for _, e := range events {
+		job := strings.HasPrefix(e.Type, "experimental.job.")
+		switch {
+		case e.Type == "session.execution.snapshot", job && object(e.Data["info"])["status"] == "running", job && e.Data["ids"] != nil:
+		case !job && !t.run.open, e.At < t.run.Started, t.run.Started == 0:
+			// Of an earlier run.
+			continue
+		}
+		t.apply(e.Type, e.Data, e.At)
+	}
+	if t.plan == nil {
+		t.plan = before.plan
+	}
+	if t.run.Started == before.run.Started || before.run.Started == 0 {
+		// The read reaches back only so far.
+		t.count = max(t.count, before.count)
+		if len(before.files) > len(t.files) {
+			t.files = before.files
+		}
+	}
+	for i := range t.calls {
+		for _, old := range before.calls {
+			if c := &t.calls[i]; c.id == old.id && c.target == "" {
+				c.target, c.files, c.agent = old.target, old.files, old.agent
+			}
+		}
+	}
+	t.note, t.signal = before.note, max(before.signal, t.signal)
+}
+
+func (t *Tracker) call(id string) *call {
+	for i := range t.calls {
+		if t.calls[i].id == id {
+			return &t.calls[i]
+		}
+	}
+	return nil
+}
+
+func (t *Tracker) called(running bool, data map[string]any, at int64) {
+	t.phase, t.retry = "tool", nil
+	id, input := text(data["id"]), object(data["input"])
+	c := t.call(id)
+	if c == nil {
+		t.count++
+		if len(t.calls) == maxCalls {
+			t.calls = t.calls[1:]
+		}
+		t.calls = append(t.calls, call{id: id, message: text(data["assistantMessageID"]), started: at})
+		c = &t.calls[len(t.calls)-1]
+	}
+	if name := clip(text(data["name"]), maxName); name != "" {
+		c.name, c.kind = name, kindOf(name)
+	}
+	if !running {
+		return
+	}
+	c.started = at
+	c.target = target(t.dir, input)
+	if c.target == "" {
+		c.target = clip(text(data["title"]), maxText)
+	}
+	switch c.kind {
+	case "edit":
+		c.files = files(t.dir, input)
+	case "agent":
+		for _, key := range []string{"agent", "subagent_type"} {
+			if c.agent == "" {
+				c.agent = clip(text(input[key]), maxName)
+			}
+		}
+	}
+	if key := signature(c.name, input); key != t.last {
+		t.last, t.repeat = key, 1
+	} else {
+		t.repeat++
+	}
+	if todos := list(input["todos"]); len(todos) > 0 {
+		t.setPlan(todos)
+	}
+}
+
+// setPlan takes the list a todo tool was given. Each such tool replaces the
+// whole list. One of another shape is no plan.
+func (t *Tracker) setPlan(todos []any) {
+	if next := items(todos); len(next) > 0 {
+		t.plan = next
+	}
+}
+
+func (t *Tracker) progress(data map[string]any, at int64) bool {
+	c, meta := t.call(text(data["id"])), object(data["metadata"])
+	if c == nil {
+		return false
+	}
+	changed := t.child(c, meta, "", at)
+	calls, ok := meta["toolCalls"].([]any)
+	if !ok {
+		return changed
+	}
+	name, on := "", ""
+	for _, v := range calls {
+		if inner := object(v); inner["status"] == "running" {
+			name, on = clip(text(inner["tool"]), maxName), target(t.dir, object(inner["input"]))
+			break
+		}
+	}
+	if name == c.inner && on == c.innerTarget {
+		return changed
+	}
+	c.inner, c.innerTarget, c.innerStarted = name, on, at
+	return true
+}
+
+func (t *Tracker) ended(ok bool, data map[string]any, at int64) {
+	id, meta := text(data["id"]), object(data["metadata"])
+	c := t.call(id)
+	if c != nil {
+		if ok {
+			for _, name := range c.files {
+				if t.files == nil {
+					t.files = map[string]bool{}
+				}
+				if len(t.files) < maxFiles {
+					t.files[name] = true
+				}
+			}
+		}
+		failed := ""
+		if !ok {
+			failed = "failed"
+		}
+		t.child(c, meta, failed, at)
+	}
+	if todos := list(meta["todos"]); ok && len(todos) > 0 {
+		t.setPlan(todos)
+	}
+	t.calls = slices.DeleteFunc(t.calls, func(c call) bool { return c.id == id })
+	if len(t.calls) == 0 && t.run.open {
+		t.phase = "model"
+	}
+}
+
+func (t *Tracker) extension(key, value string) bool {
+	at := slices.IndexFunc(t.texts, func(x Text) bool { return x.Key == key })
+	switch {
+	case key == "" || at < 0 && (value == "" || len(t.texts) == maxTexts) || at >= 0 && t.texts[at].Text == value:
+		return false
+	case value == "":
+		t.texts = slices.Delete(t.texts, at, at+1)
+	case at < 0:
+		t.texts = append(t.texts, Text{Key: key, Text: value})
+	default:
+		t.texts[at].Text = value
+	}
+	return true
+}
