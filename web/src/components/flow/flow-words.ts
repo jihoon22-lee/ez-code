@@ -133,12 +133,11 @@ export function mergeState(pull: PullRequest, repository: Pick<PullRepository, "
   return { can: true, mark: "ok", text: `${pull.base} 브랜치에 병합할 수 있습니다.` };
 }
 
-/** What of this Workspace the pull request does not have. */
-export function leftOut(flow: Pick<WorkspaceFlow, "head" | "open" | "unpushed">, pull: Pick<PullRequest, "head">): string[] {
-  const out: string[] = [];
-  if (flow.unpushed) out.push(`올리지 않은 커밋 ${flow.unpushed}개`);
-  if (flow.open.files) out.push(`커밋하지 않은 ${filesText(flow.open)}`);
-  if (!flow.unpushed && flow.head !== pull.head) out.push("이 작업 경로에 없는 PR의 커밋");
+/** What to know before a merge: where the pull request is not what is in this Workspace. */
+export function mergeWarnings(flow: Pick<WorkspaceFlow, "head" | "open" | "unpushed">, pull: Pick<PullRequest, "head">): string[] {
+  const only = [flow.unpushed && `올리지 않은 커밋 ${flow.unpushed}개`, flow.open.files && `커밋하지 않은 ${filesText(flow.open)}`].filter(Boolean);
+  const out = only.length ? [`이 작업 경로에만 있어 병합에 들어가지 않는 내용: ${only.join(", ")}`] : [];
+  if (!flow.unpushed && flow.head !== pull.head) out.push("PR에 이 작업 경로에 없는 커밋이 있습니다. 그 커밋도 함께 병합됩니다.");
   return out;
 }
 

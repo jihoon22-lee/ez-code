@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { checkOf as check, ciOf as ci, flowOf as flow, pullOf as pull, runOf as run } from "../../../tests/flow-fixture";
 import type { PullRequest } from "../../lib/flow";
-import { checksText, checkWarnings, ciText, flowLine, goneOn, leftOut, mergeState, problemText, runState, sortedChecks } from "./flow-words";
+import { checksText, checkWarnings, ciText, flowLine, goneOn, mergeState, mergeWarnings, problemText, runState, sortedChecks } from "./flow-words";
 
 const writes = { writes: true };
 
@@ -33,9 +33,9 @@ describe("mergeState", () => {
 });
 
 it("says what of the Workspace the pull request does not have", () => {
-  expect(leftOut(flow(), pull())).toEqual([]);
-  expect(leftOut(flow({ head: "b2", unpushed: 1, open: { files: 2 } }), pull())).toEqual(["올리지 않은 커밋 1개", "커밋하지 않은 파일 2개"]);
-  expect(leftOut(flow({ head: "b2" }), pull())).toEqual(["이 작업 경로에 없는 PR의 커밋"]);
+  expect(mergeWarnings(flow(), pull())).toEqual([]);
+  expect(mergeWarnings(flow({ head: "b2", unpushed: 1, open: { files: 2 } }), pull())).toEqual(["이 작업 경로에만 있어 병합에 들어가지 않는 내용: 올리지 않은 커밋 1개, 커밋하지 않은 파일 2개"]);
+  expect(mergeWarnings(flow({ head: "b2" }), pull())).toEqual([expect.stringContaining("그 커밋도 함께 병합됩니다.")]);
 });
 
 it("knows whether work went on after the merge, also when the branch was deleted on GitHub", () => {
