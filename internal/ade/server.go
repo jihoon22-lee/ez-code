@@ -530,6 +530,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.background.Go(func() { s.push.run(ctx) })
 	s.background.Go(func() { s.schedules.run(ctx) })
 	s.background.Go(func() { s.schedules.watch(ctx) })
+	s.background.Go(func() { s.tasks.run(ctx) })
 	s.background.Go(func() { KeepRoleLogSmall(ctx, "daemon") })
 	s.background.Go(func() { s.keepStore(ctx) })
 	// A handler or goroutine stuck holding the state lock ends the Daemon

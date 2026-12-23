@@ -16,8 +16,10 @@ func at(second int) int64 {
 // follow brings the tasks up to date with the runs of sessions.
 func (s *testStore) follow(runs map[string]Run) {
 	s.t.Helper()
-	if err := s.Follow(ctx, func(session string) (Run, bool) { r, ok := runs[session]; return r, ok }); err != nil {
-		s.t.Fatal(err)
+	asked, made := 0, 0
+	let := func() (func(), error) { asked++; return func() { made++ }, nil }
+	if err := s.Follow(ctx, func(session string) (Run, bool) { r, ok := runs[session]; return r, ok }, let); err != nil || asked != made {
+		s.t.Fatal(asked, made, err)
 	}
 }
 
@@ -187,6 +189,31 @@ func TestFollow(t *testing.T) {
 			t.Errorf("%s: %s", name, got.Status)
 		}
 		equal(t, name, steps(got.History), append(created[:len(created):len(created)], test.says...))
+	}
+}
+
+// Nothing changes, and nobody is asked for leave, when there is no news; a
+// change that is refused is made at the next look.
+func TestFollowAsksBeforeAChange(t *testing.T) {
+	s := newStore(t)
+	s.set(100)
+	task := s.assigned(user, Draft{Title: "작업"}, "a")
+	s.set(200)
+	no, runs := errors.New("not now"), map[string]Run{"a": {Working: true, Started: at(101)}}
+	look := func(session string) (Run, bool) { return runs[session], true }
+	never := func() (func(), error) { t.Error("asked without news"); return func() {}, nil }
+	if err := s.Follow(ctx, look, never); err != nil {
+		t.Fatal(err)
+	}
+	runs["a"] = Run{Ended: at(110), Outcome: "failed", Text: "한도 초과"}
+	s.unchanged(func() {
+		if err := s.Follow(ctx, look, func() (func(), error) { return nil, no }); !errors.Is(err, no) {
+			t.Error(err)
+		}
+	})
+	s.follow(runs)
+	if got := s.reload(task); got.Status != Review || steps(got.History)[3] != "run failed 한도 초과" {
+		t.Errorf("%s %v", got.Status, steps(got.History))
 	}
 }
 

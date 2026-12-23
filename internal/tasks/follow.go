@@ -81,11 +81,13 @@ func (g given) news(runs map[string]Run) (over []givenTo, status string) {
 // Follow brings the open tasks up to date with the sessions they were given
 // to: one of them at work is doing, and when the last of them is through, the
 // task is for the user to check. run says what a session does; false is for
-// one nobody knows, which tells nothing. It is asked while nothing is locked.
+// one nobody knows, which tells nothing. let is asked before a change and may
+// refuse it, which ends this look at the tasks; what it returns is called when
+// the change is made. Both are asked while nothing is locked.
 //
 // It goes by what is so and not by what happens, so that it finds after a
 // restart what it missed.
-func (s *Store) Follow(ctx context.Context, run func(session string) (Run, bool)) error {
+func (s *Store) Follow(ctx context.Context, run func(session string) (Run, bool), let func() (func(), error)) error {
 	open, err := view{ctx: ctx, q: s.db}.given("")
 	if err != nil {
 		return err
@@ -100,7 +102,13 @@ func (s *Store) Follow(ctx context.Context, run func(session string) (Run, bool)
 		if over, status := g.news(runs); len(over) == 0 && status == g.status {
 			continue
 		}
-		if err := s.follow(ctx, g, runs); err != nil {
+		done, err := let()
+		if err != nil {
+			return err
+		}
+		err = s.follow(ctx, g, runs)
+		done()
+		if err != nil {
 			return err
 		}
 	}

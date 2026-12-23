@@ -737,6 +737,15 @@ func TestSaved(t *testing.T) {
 	if got := next.Summary(Context{Status: "idle", Now: 1000}); got.State != Done || got.Ended != 900 {
 		t.Errorf("ended while the Daemon was down: %+v", got)
 	}
+	// Compacting on request is no result, for the next Daemon as well.
+	begin(tr, 1100)
+	apply(tr, 1110, "session.compaction.started", map[string]any{"reason": "manual"})
+	end(tr, 1200, "succeeded")
+	next = New("")
+	next.Restore(tr.Save())
+	if got := next.Summary(Context{Status: "idle", Now: 1300}); got.State != Idle || !got.Chore {
+		t.Errorf("only compacted: %+v", got)
+	}
 }
 
 func TestLimits(t *testing.T) {
