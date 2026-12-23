@@ -7,7 +7,7 @@
 // when that changes for one of them, so a list can be made from it.
 import { useMemo } from "react";
 import { create } from "zustand";
-import { groupsOf, IDLE, placeOf, type ProgressPlace } from "../lib/progress";
+import { groupsOf, IDLE, placeOf, unprepared, type ProgressPlace } from "../lib/progress";
 import type { ProgressSummary } from "../lib/types";
 import { keepsSessionState } from "./session-lifecycle";
 
@@ -24,12 +24,13 @@ export function endsAreSeenWhen(check: typeof looking) {
   looking = check;
 }
 
-function news(summary: ProgressSummary): boolean {
-  return summary.state === "done" || summary.state === "failed";
+/** An end that is told until the user has looked at it. A preparation that failed stays until they decide. */
+export function isNews(summary: ProgressSummary): boolean {
+  return summary.state === "done" || (summary.state === "failed" && !unprepared(summary));
 }
 
 function read(key: string, summary: ProgressSummary): ProgressSummary {
-  return news(summary) && looking(key, summary.ended ?? 0) ? { ...summary, state: "idle" } : summary;
+  return isNews(summary) && looking(key, summary.ended ?? 0) ? { ...summary, state: "idle" } : summary;
 }
 
 function samePlace(a: ProgressPlace | undefined, b: ProgressPlace | undefined): boolean {
@@ -74,7 +75,7 @@ export function progressReplaced(all: Summaries) {
 export function progressSeen(keys: Iterable<string>) {
   for (const key of keys) {
     const summary = useProgressStore.getState().summaries[key];
-    if (summary && news(summary)) progressArrived(key, { ...summary, state: "idle" });
+    if (summary && isNews(summary)) progressArrived(key, { ...summary, state: "idle" });
   }
 }
 

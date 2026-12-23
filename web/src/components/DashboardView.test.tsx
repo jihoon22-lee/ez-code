@@ -100,6 +100,16 @@ it("lists a form an agent drew among the requests and opens the conversation it 
   expect(openSession).toHaveBeenCalledWith("fixture~child", undefined);
 });
 
+it("offers to take ends off the list only where there are some: a failed preparation waits for a decision", async () => {
+  useUI.setState({ mainView: "collection", collection: "review" });
+  useAppStore.setState(sessionState([row("a", "첫째")]));
+  const failed: ProgressSummary = { state: "failed", since: 100, queued: 1, wait: { kind: "prepare" } };
+  progressReplaced({ "fixture~a": failed });
+  await render(<DashboardView />);
+  expect(get("[data-progress-row]").textContent).toContain("준비 명령이 실패해 시작하지 못했습니다");
+  expect(document.body.textContent).not.toContain("모두 확인");
+});
+
 it("takes ends off the list once the user says they were seen, and tells the Daemon", async () => {
   useUI.setState({ mainView: "collection", collection: "review" });
   useAppStore.setState(sessionState([row("a", "첫째"), row("b", "둘째")]));

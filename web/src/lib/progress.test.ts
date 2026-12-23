@@ -134,6 +134,27 @@ describe("what came of it", () => {
   });
 });
 
+describe("a session whose Worktree is not prepared", () => {
+  // It ran before: what came of that is not what it waits for now.
+  const earlier = { started: 1, ended: 2, outcome: "cut", queued: 1, plan: { done: 1, total: 3, next: "문서" }, note: { level: "error", text: "EOF", at: 1 } } as const;
+  const runs: ProgressSummary = { ...earlier, note: undefined, state: "waiting", since: 50, wait: { kind: "prepare", text: "준비" } };
+  const failed: ProgressSummary = { ...earlier, state: "failed", since: 70, wait: { kind: "prepare", text: "준비" } };
+
+  it("waits while the preparation runs, and is among the failed ones by when that failed", () => {
+    expect(placeOf(runs)).toEqual({ group: "waiting", at: 50 });
+    expect(atWork(runs)).toBe(false);
+    expect(placeOf(failed)).toEqual({ group: "failed", at: -70 });
+  });
+
+  it("says that, and nothing of the plan or the end of the run before", () => {
+    expect(lineOf(runs)).toEqual({ text: "준비 명령 실행 중", target: "" });
+    expect(lineOf(failed)?.text).toBe("준비 명령이 실패해 시작하지 못했습니다");
+    expect(quietText({ ...runs, signal: 1 }, 900_000)).toBe("");
+    expect(remarksOf(runs)).toEqual([]);
+    expect(remarksOf({ ...runs, queued: 2 })).toEqual([{ id: "queued", text: "대기열 2" }]);
+  });
+});
+
 describe("times", () => {
   it.each([
     [-5, "0초"],

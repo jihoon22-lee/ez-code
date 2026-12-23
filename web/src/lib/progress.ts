@@ -26,6 +26,26 @@ export interface ProgressPlace {
 }
 
 /**
+ * The prompts of a session wait for its Worktree to be prepared: `waiting`
+ * while that runs, `failed` once it did not work out. Then the user has to
+ * decide, and looking at the session changes nothing about it. What else the
+ * summary tells is of an earlier run.
+ */
+export function unprepared(s: ProgressSummary): boolean {
+  return s.wait?.kind === "prepare";
+}
+
+/** What the session waits for is no step of its plan. */
+export function besidePlan(s: ProgressSummary): boolean {
+  return s.wait?.kind === "job" || unprepared(s);
+}
+
+/** When the work of a session ended, or when it was found that it cannot begin. */
+export function endedAt(s: ProgressSummary): number {
+  return (unprepared(s) ? s.since : s.ended) ?? 0;
+}
+
+/**
  * Where a session belongs; nothing for one at rest. Who has waited longest and
  * what ended last come first. Work keeps the order it began in, so that no row
  * moves away under the pointer while it runs.
@@ -36,7 +56,7 @@ export function placeOf(s: ProgressSummary): ProgressPlace | undefined {
       return { group: "reply", at: s.since ?? 0 };
     case "failed":
     case "done":
-      return { group: s.state, at: -(s.ended ?? 0) };
+      return { group: s.state, at: -endedAt(s) };
     case "working":
       return { group: "working", at: s.started ?? 0 };
     case "waiting":
@@ -114,6 +134,7 @@ export interface Doing {
 export function doingOf(s: ProgressSummary): Doing {
   if (s.wait?.kind === "retry") return { text: "모델 요청을 다시 시도", target: "" };
   if (s.wait?.kind === "job") return { text: "백그라운드 명령", target: s.wait.text ?? "", since: s.since };
+  if (unprepared(s)) return { text: "준비 명령 실행 중", target: "" };
   if (s.phase === "agents") return { text: agentsText(s.agents) || "서브에이전트의 결과를 받는 중", target: "" };
   if (s.phase === "tool" && s.tool) {
     const { verb, target } = toolWords(s.tool);
@@ -136,6 +157,7 @@ export function askText(ask: ProgressAsk): string {
 
 /** Why the work ended without a result. */
 export function failureText(s: ProgressSummary): string {
+  if (unprepared(s)) return "준비 명령이 실패해 시작하지 못했습니다";
   if (s.outcome === "cut") return "Provider가 꺼져 작업이 중단되었습니다";
   return s.note?.text || "실행이 실패했습니다";
 }
@@ -184,7 +206,8 @@ export function remarksOf(s: ProgressSummary): Remark[] {
   if (agents) out.push({ id: "agents", text: agents });
   if (s.jobs && s.wait?.kind !== "job") out.push({ id: "jobs", text: `백그라운드 명령 ${s.jobs}개` });
   if (s.repeat) out.push({ id: "repeat", text: `같은 호출 ${s.repeat}회 반복`, warn: true });
-  if (s.queued) out.push({ id: "queued", text: `대기열 ${s.queued}` });
+  // The one prompt that waits for the preparation goes without saying.
+  if (s.queued && !(unprepared(s) && s.queued === 1)) out.push({ id: "queued", text: `대기열 ${s.queued}` });
   if (s.note?.text) out.push({ id: "note", text: s.note.text, warn: true });
   return out;
 }
@@ -212,7 +235,7 @@ export function lineOf(s: ProgressSummary): ProgressLine | null {
     case "idle":
       return null;
   }
-  const step = s.plan && s.wait?.kind !== "job" ? planStep(s.plan) : "";
+  const step = s.plan && !besidePlan(s) ? planStep(s.plan) : "";
   if (step) return { count: `${s.plan!.done}/${s.plan!.total}`, text: step };
   return doingOf(s);
 }

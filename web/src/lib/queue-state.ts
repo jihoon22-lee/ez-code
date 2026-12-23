@@ -87,7 +87,13 @@ export function queueItemView(item: QueueItem, ctx: QueueContext): QueueItemView
   return {
     phase: "waiting",
     label: "대기 중",
-    reason: ctx.providerOnline ? undefined : "Provider 연결을 기다리고 있습니다",
+    reason: !ctx.providerOnline
+      ? "Provider 연결을 기다리고 있습니다"
+      : item.reason === "prepare"
+        ? "Worktree 준비 명령이 끝나면 보냅니다"
+        : item.reason === "prepare-failed"
+          ? "Worktree 준비를 다시 실행해 마치거나 건너뛰면 보냅니다"
+          : undefined,
     canResume: false,
     canEdit: true,
     canRemove: true,
