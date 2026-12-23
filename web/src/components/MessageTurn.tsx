@@ -95,7 +95,8 @@ function splitStreamingMarkdown(source: string): [string, string] {
   return [source.slice(0, lastSafeBreak), source.slice(lastSafeBreak)];
 }
 
-const MarkdownChunk = memo(function MarkdownChunk({
+/** Markdown as the conversation shows it; notes and tasks do too. */
+export const MarkdownChunk = memo(function MarkdownChunk({
   text,
   workspaceId,
   skipHighlight,

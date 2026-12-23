@@ -172,7 +172,7 @@ export function WorkView() {
           {item.kind === "task" ? (
             <TaskDetail key={item.id} project={item.project} id={item.id} onClose={close} />
           ) : (
-            <NoteDetail key={item.id || "new"} project={item.project} id={item.id} onClose={close} />
+            <NoteDetail project={item.project} id={item.id} onClose={close} />
           )}
         </Beside>
       )}
@@ -205,13 +205,14 @@ function Counts({ project }: { project: string }) {
  */
 function Beside({ label, onClose, children }: { label: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLElement>(null);
+  const [from] = useState(() => document.activeElement);
   useEffect(() => {
-    const from = document.activeElement;
-    ref.current?.focus({ preventScroll: true });
+    // What is open may have put the focus in a field of its own.
+    if (!ref.current?.contains(document.activeElement)) ref.current?.focus({ preventScroll: true });
     return () => {
       if (from instanceof HTMLElement && from.isConnected) from.focus({ preventScroll: true });
     };
-  }, []);
+  }, [from]);
   return (
     <aside
       ref={ref}
