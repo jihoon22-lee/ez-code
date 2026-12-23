@@ -35,7 +35,7 @@ async function step(task: ListedTask, change: TaskChange, untouched: (now: TaskR
 
 async function run(task: ListedTask, title: string, change: TaskChange, untouched: (now: TaskRow) => boolean): Promise<boolean> {
   try {
-    taskArrived(task.project, await step(task, change, untouched));
+    taskArrived(task.project, await step(task, change, untouched), change.move);
     return true;
   } catch (err) {
     toast(title, "error", refusalText(err));

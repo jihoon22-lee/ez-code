@@ -147,14 +147,24 @@ useAppStore.subscribe((state, before) => {
   useWorkStore.setState(derived(kept));
 });
 
-/** The answer to a change this page made: shown before the lists are read again. */
-export function taskArrived(project: string, task: TaskRow) {
+/** The tasks with one at the end of its state, where the Daemon puts it, or before another; one that is done comes first. */
+function placed(tasks: readonly TaskRow[], row: TaskRow, before?: string): TaskRow[] {
+  const others = tasks.filter((t) => t.id !== row.id);
+  const next = others.findIndex((t) => (row.status === "done" ? t.status === "done" : t.id === before));
+  return next < 0 ? [...others, row] : [...others.slice(0, next), row, ...others.slice(next)];
+}
+
+/**
+ * The answer to a change this page made: shown before the lists are read
+ * again. `move` when the change gave the task a place.
+ */
+export function taskArrived(project: string, task: TaskRow, move?: { before?: string }) {
   const work = useWorkStore.getState().projects[project];
   if (!work) return changed(project);
   const { id, number, title, status, priority, starts, due, hasBody, total, met, author, revision, created, updated, closed, links } = task;
   const row: TaskRow = { id, number, title, status, priority, starts, due, hasBody, total, met, author, revision, created, updated, closed, links };
-  const known = work.tasks.some((t) => t.id === id);
-  arrived([{ ...work, tasks: known ? work.tasks.map((t) => (t.id === id ? row : t)) : [...work.tasks, row] }], false);
+  const stays = !move && work.tasks.some((t) => t.id === id && t.status === status);
+  arrived([{ ...work, tasks: stays ? work.tasks.map((t) => (t.id === id ? row : t)) : placed(work.tasks, row, move?.before) }], false);
 }
 
 export function taskGone(project: string, id: string) {
