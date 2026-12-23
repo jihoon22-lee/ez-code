@@ -15,6 +15,7 @@ function form(patch: Partial<AttentionItem> = {}): AttentionItem {
     epoch: "e1",
     version: "v1",
     status: "pending",
+    since: 1,
     title: "MCP 서버 ‘probe’의 입력 요청",
     prompt: "Which environment?\nstaging or live",
     resources: [],

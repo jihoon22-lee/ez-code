@@ -230,6 +230,64 @@ func (s *State) queueRoutes(mux *http.ServeMux, lookup func(http.ResponseWriter,
 	})
 }
 
+// queueSight is the queue as the browsers know it: per stored session key,
+// what its rows look like.
+type queueSight struct {
+	mu   sync.Mutex
+	rows map[string]string
+}
+
+// showQueue tells the browsers of every session whose queued prompts changed.
+// Everything that writes the queue wakes the drain worker, which looks here
+// before it sends and after each row.
+func (s *State) showQueue(ctx context.Context) {
+	s.queueSight.mu.Lock()
+	defer s.queueSight.mu.Unlock()
+	rows, err := s.registry.db.QueryContext(ctx, "SELECT session,id,state,revision,position FROM prompt_queue ORDER BY session,position,id")
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	now, count := map[string]string{}, map[string]int{}
+	for rows.Next() {
+		var session, id, state string
+		var revision, position int64
+		if rows.Scan(&session, &id, &state, &revision, &position) != nil {
+			return
+		}
+		now[session] += fmt.Sprintf("%s %s %d %d\n", id, state, revision, position)
+		count[session]++
+	}
+	if rows.Err() != nil {
+		return
+	}
+	var changed []string
+	for session, sight := range now {
+		if s.queueSight.rows[session] != sight {
+			changed = append(changed, session)
+		}
+	}
+	for session := range s.queueSight.rows {
+		if now[session] == "" {
+			changed = append(changed, session)
+		}
+	}
+	s.queueSight.rows = now
+	if len(changed) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.queued = count
+	for _, session := range changed {
+		if _, key := splitStoredKey(session); s.sessions[key].storedKey() == session {
+			s.emit("", "queue", obj{"session": key, "count": count[session]})
+			s.progressOf(s.sessions[key], time.Now().UnixMilli())
+			s.showProgress(key)
+		}
+	}
+}
+
 func (s *State) notifyQueue() {
 	if s.wakeQueue == nil {
 		return
@@ -287,6 +345,7 @@ func (s *State) drainQueue(ctx context.Context) {
 			sweep = false
 			_, _ = s.queueBlockers(ctx, "", "")
 		}
+		s.showQueue(ctx)
 		rows, err := db.QueryContext(ctx, "SELECT "+queueColumns+" FROM prompt_queue q WHERE NOT EXISTS(SELECT 1 FROM prompt_queue older WHERE older.session=q.session AND older.position<q.position) ORDER BY position")
 		if err != nil {
 			continue
@@ -303,6 +362,7 @@ func (s *State) drainQueue(ctx context.Context) {
 			items.Go(func() {
 				row := s.work.begin("prompt queue", queueStepLimit)
 				s.drainQueueItem(ctx, db, q)
+				s.showQueue(ctx)
 				row.done()
 				if flights.done(q.Session) {
 					select {
@@ -463,7 +523,9 @@ func (s *State) sendQueueItem(ctx context.Context, db *sql.DB, p, scoped *Provid
 	// few statements up to the receipt, no longer the wait for the lock.
 	s.mu.Lock()
 	row, ok := s.sessions[key]
-	idle := ok && row.Project == q.Project && row.Workspace == q.Workspace && !executing(row.Status) && !s.submitting[key] &&
+	// Agents that go on after the run that started them still work on it: the
+	// next prompt is for after their results.
+	idle := ok && row.Project == q.Project && row.Workspace == q.Workspace && !executing(row.Status) && !s.submitting[key] && !s.agentsAtWork(key) &&
 		row.Attention.Known && row.Attention.Permissions+row.Attention.Questions == 0
 	s.mu.Unlock()
 	if !idle {

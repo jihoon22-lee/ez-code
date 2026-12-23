@@ -16,6 +16,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"ez-code/internal/redact"
+
 	"golang.org/x/sys/unix"
 )
 
@@ -917,7 +919,7 @@ func scrubSecrets(text string, secrets []string) string {
 			text = strings.ReplaceAll(text, secret, maskedValue)
 		}
 	}
-	return sanitizeSecrets(text)
+	return redact.Secrets(text)
 }
 
 // skillDocument renders SKILL.md with YAML frontmatter. JSON string syntax is

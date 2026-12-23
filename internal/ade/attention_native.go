@@ -36,7 +36,8 @@ type AttentionRequest struct {
 	Prompt string `json:"prompt,omitempty"`
 	// Unsure: OpenCode did not say which session the request is for, and
 	// another running one may have caused it (attention_global.go).
-	Unsure         bool `json:"unsure,omitempty"`
+	Unsure         bool   `json:"unsure,omitempty"`
+	asks           string // the question in its own words, when no field's title is one
 	replyTo        string
 	digest         [32]byte
 	answerFields   []obj
@@ -98,13 +99,25 @@ func (p *Provider) attentionRequests(ctx context.Context) ([]AttentionRequest, e
 				p.normalizeAttentionPermission(&request, data)
 			case "form":
 				normalizeAttentionFields(&request, data)
-				if about := object(data["metadata"]); about["kind"] == "mcp-elicitation" {
+				switch about := object(data["metadata"]); about["kind"] {
+				case "mcp-elicitation":
 					if name := str(about["server"]); name != "" && attentionText(name) {
 						request.Server = clippedText(name, 120)
 						request.Title = "MCP 서버 ‘" + request.Server + "’의 입력 요청"
 					}
 					if prompt := str(about["message"]); attentionText(prompt) {
 						request.Prompt = prompt
+					}
+				case "question":
+					// Native's question tool: every form of it is titled
+					// "Questions", a field's title is only a short heading, and
+					// the call stands here instead of in a source.
+					request.Title = "질문"
+					if len(request.Fields) > 0 {
+						request.asks = str(request.Fields[0]["description"])
+					}
+					if tool := object(about["tool"]); historyMessageID(str(tool["messageID"])) {
+						request.Message, request.Call = str(tool["messageID"]), str(tool["id"])
 					}
 				}
 			}

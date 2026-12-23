@@ -147,7 +147,7 @@ jobs:
       matrix:
         include:
           - shard: a
-            suites: experience shell scope
+            suites: experience shell scope progress
           - shard: b
             suites: journey push workspace read-only
           - shard: c

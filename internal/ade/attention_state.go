@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"time"
 )
 
 type attentionKey struct{ Session, Kind, ID string }
@@ -22,12 +23,15 @@ type inboxEntry struct {
 	Provider  string `json:"provider"`
 	Epoch     string `json:"epoch"`
 	Status    string `json:"status"`
+	Since     int64  `json:"since"` // when this Daemon first saw it, in ms
 }
 
 // Each list is authoritative only for sessions verified in its workspace.
 // A Native event arriving during the list read schedules another reconciliation.
 func (s *State) syncAttention(p *Provider, requests []AttentionRequest, known bool, changed map[string]bool) {
+	s.mu.Lock()
 	stale, fresh := s.syncAttentionLocked(p, requests, known, changed)
+	s.mu.Unlock()
 	for _, key := range stale {
 		_ = s.clearReceipt(p, key)
 	}
@@ -64,8 +68,11 @@ func (s *State) syncAttentionLocked(p *Provider, requests []AttentionRequest, kn
 			mac := hmac.New(sha256.New, s.attentionSecret)
 			mac.Write([]byte(p.epoch))
 			mac.Write(req.digest[:])
-			next := inboxEntry{Version: hex.EncodeToString(mac.Sum(nil)), AttentionRequest: req, Session: session, Project: row.Project, Workspace: row.Workspace, Provider: p.ID, Epoch: p.epoch, Status: status}
+			next := inboxEntry{Version: hex.EncodeToString(mac.Sum(nil)), AttentionRequest: req, Session: session, Project: row.Project, Workspace: row.Workspace, Provider: p.ID, Epoch: p.epoch, Status: status, Since: time.Now().UnixMilli()}
 			previous := s.inbox[key]
+			if previous != nil {
+				next.Since = previous.Since
+			}
 			if previous == nil && status == "pending" {
 				fresh = append(fresh, attentionPush(next, row.Title))
 			}

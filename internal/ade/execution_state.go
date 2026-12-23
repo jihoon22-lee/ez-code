@@ -162,6 +162,9 @@ func (s *State) recoverExecution(ctx context.Context, p *Provider, key string) {
 	if changed {
 		s.executionChanged(row, record)
 	}
+	if err == nil {
+		s.recoverProgress(row, events)
+	}
 }
 
 type scopedExecution struct {
@@ -241,6 +244,7 @@ func (s *State) executionRoutes(mux *http.ServeMux) {
 }
 
 func (s *State) advanceExecutions(p *Provider) {
+	defer s.cutProgress(p.ID)
 	for key, record := range s.executions {
 		row := s.sessions[key]
 		if row.Provider == p.ID && record.tracker.advance(p.epoch) {

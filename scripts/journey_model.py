@@ -16,6 +16,17 @@ events with a usage chunk at the end:
   slow       a delta every SLOW_TICK seconds until the client goes away, or
              for `cap=<seconds>` when the prompt names one (SLOW_CAP otherwise)
 
+The progress suite (scripts/progress-test.py) adds:
+
+  work       a shell command that prints for some seconds, then a file, then
+             the answer
+  delegate   two agents at once, each asked for `errand`, then the answer
+  hand       one agent, asked for `approval`, then the answer
+  linger     two agents at once, each asked for `sleep`, then the answer
+  errand     a shell command that takes two seconds, then the answer
+  todo       a list of two items, taken from open to done in three calls
+  refuse     HTTP 400 with REFUSAL
+
 Any other request (a title, a summary) gets a short plain answer. Tools are
 called by the names and parameters the request offers (`tools`), the way
 OpenCode sends them; when a scenario's tool is not offered the model answers
@@ -33,7 +44,8 @@ from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MARKER = "ez-journey"
-SCENARIOS = ("plain", "reasoning", "approval", "parallel", "edit", "long", "slow", "slowthink", "slowtool", "sleep")
+SCENARIOS = ("plain", "reasoning", "approval", "parallel", "edit", "long", "slow", "slowthink", "slowtool", "sleep",
+             "work", "delegate", "hand", "linger", "errand", "todo", "refuse")
 REPLY = "The journey fixture finished."
 REASONING = ("Thinking about the journey: ", "the files are in place, ", "so the answer can follow.")
 EDIT_FILE = "journey.txt"
@@ -44,6 +56,14 @@ APPROVAL_COMMAND = "echo journey-approved"
 # It prints a line first: what it printed before the stop stays on screen.
 SLEEP_PRINTS = "started-before-stop"
 SLEEP_COMMAND = f"echo {SLEEP_PRINTS}; sleep 300"
+WORK_COMMAND = "for i in 1 2 3 4; do echo line $i; sleep 1; done"
+WORK_FILE = "progress.txt"
+ERRAND_COMMAND = "sleep 2; echo errand"
+# What the agents of a prompt are asked for, and their names.
+ERRANDS = {"delegate": ("errand", ("one", "two")), "hand": ("approval", ("one",)), "linger": ("sleep", ("one", "two"))}
+TODO = ("Read the code", "Write the fix")
+TODO_STEPS = (("in_progress", "pending"), ("completed", "in_progress"), ("completed", "completed"))
+REFUSAL = "The fixture has no credit left"
 LONG_SIZE = 72 * 1024
 LONG_CHUNK = 512
 SLOW_TICK = 0.25
@@ -52,6 +72,8 @@ SLOW_CAP = 180.0
 SHELL_TOOLS = ("bash", "shell")
 WRITE_TOOLS = ("write",)
 READ_TOOLS = ("read",)
+AGENT_TOOLS = ("subagent", "task")
+TODO_TOOLS = ("todowrite",)
 PATH_KEYS = ("path", "filePath", "file_path", "filename")
 
 
@@ -92,6 +114,8 @@ def _args(schema, values):
             args[key] = values["command"]
         elif key == "description":
             args[key] = values.get("description", "journey step")
+        elif key in values:
+            args[key] = values[key]
     if not args:
         args = dict(values)
     return args
@@ -163,6 +187,22 @@ class _Handler(BaseHTTPRequestHandler):
             calls = [call(READ_TOOLS, {"path": str(workspace / EDIT_FILE)})]
         elif scenario == "sleep" and results == 0:
             calls = [call(SHELL_TOOLS, {"command": SLEEP_COMMAND, "description": "Wait for the stop"})]
+        elif scenario == "work" and results == 0:
+            calls = [call(SHELL_TOOLS, {"command": WORK_COMMAND, "description": "Count to four"})]
+        elif scenario == "work" and workspace and results == 1:
+            calls = [call(WRITE_TOOLS, {"path": str(workspace / WORK_FILE), "content": f"{sequence}\n"})]
+        elif scenario in ERRANDS and results == 0:
+            asked, errands = ERRANDS[scenario]
+            calls = [call(AGENT_TOOLS, {"agent": "general", "description": f"Errand {name}", "prompt": prompt(asked, f"{sequence}-{name}")})
+                     for name in errands]
+        elif scenario == "errand" and results == 0:
+            calls = [call(SHELL_TOOLS, {"command": ERRAND_COMMAND, "description": "Run an errand"})]
+        elif scenario == "todo" and results < len(TODO_STEPS):
+            calls = [call(TODO_TOOLS, {"todos": [{"content": text, "status": status, "priority": "high"}
+                                                 for text, status in zip(TODO, TODO_STEPS[results], strict=True)]})]
+        elif scenario == "refuse":
+            self._json({"error": {"message": REFUSAL, "type": "invalid_request_error"}}, 400)
+            return
         elif scenario == "slowtool" and workspace and results == 0:
             calls = [call(WRITE_TOOLS, {"path": str(workspace / EDIT_FILE), "content": "x" * 4096})]
         elif scenario == "long":
@@ -252,9 +292,9 @@ class _Handler(BaseHTTPRequestHandler):
             with model.lock:
                 model.disconnects[route] += 1
 
-    def _json(self, value):
+    def _json(self, value, status=200):
         data = json.dumps(value).encode()
-        self.send_response(200)
+        self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()

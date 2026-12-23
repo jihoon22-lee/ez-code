@@ -655,7 +655,12 @@ func (s *State) detachProviderStore(id string) {
 			delete(s.a2aMarks, key)
 		}
 	}
-	for _, dirty := range []map[string]bool{s.a2aDirty, s.dirtyExecutions} {
+	for key := range s.progress {
+		if strings.HasPrefix(key, id+"~") {
+			delete(s.progress, key)
+		}
+	}
+	for _, dirty := range []map[string]bool{s.a2aDirty, s.progressDirty, s.dirtyExecutions} {
 		for key := range dirty {
 			if strings.HasPrefix(key, id+"~") {
 				delete(dirty, key)

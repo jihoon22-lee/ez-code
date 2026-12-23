@@ -365,6 +365,10 @@ var registrySteps = []storeStep{
         PRIMARY KEY(session,public_id), UNIQUE(session,native_id)
     )`},
 	{table: "agent_message_links", column: "attachments", stmt: "ALTER TABLE agent_message_links ADD COLUMN attachments TEXT NOT NULL DEFAULT ''"},
+	// v0.12.0: what each session's last run did (progress.Saved as JSON) and
+	// the end of the latest one the user has seen, stored with the Provider
+	// cache. Releases before v0.12.0 neither know nor read it.
+	{stmt: `CREATE TABLE IF NOT EXISTS session_progress(session TEXT PRIMARY KEY, seen INTEGER NOT NULL, run TEXT NOT NULL)`},
 	// v0.9.1: applyProjectConfigCarry follows these steps (applyStoreSchema).
 	// It reads the Provider configs, which no step here does.
 }

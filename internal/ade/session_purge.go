@@ -34,6 +34,8 @@ var purgedSessionTables = []struct{ name, where string }{
 	{"agent_message_links", "session=:key"},
 	// When the session's A2A task state last changed.
 	{"a2a_task_state", "session=:key"},
+	// What the session's last run did and whether the user has seen it.
+	{"session_progress", "session=:key"},
 	// What the user let the session reach in another Project.
 	{"boundary_grants", "session=:key"},
 	{"execution_summary", "id=:provider AND profile=:profile AND session=:public"},
@@ -184,6 +186,10 @@ func (s *State) purgeSession(ctx context.Context, row Session, binding string) e
 		delete(s.a2aMarks, row.Key)
 		s.a2aDirty[row.Key] = true
 		s.cacheDirty[row.Provider] = true
+	}
+	if _, ok := s.progress[row.Key]; active && ok {
+		delete(s.progress, row.Key)
+		s.keepProgress(row)
 	}
 	s.projectScope.dropGrants(row.storedKey())
 	dir := ""

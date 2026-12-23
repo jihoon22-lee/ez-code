@@ -5,9 +5,10 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
+
+	"ez-code/internal/redact"
 )
 
 const maxProviderLogBytes = 64 << 10
@@ -48,7 +49,7 @@ func (b *nativeLogBuffer) Text() string {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return sanitizeSecrets(string(b.buf))
+	return redact.Secrets(string(b.buf))
 }
 
 func (b *nativeLogBuffer) LastLine() string {
@@ -64,19 +65,6 @@ func (b *nativeLogBuffer) LastLine() string {
 		}
 	}
 	return ""
-}
-
-var (
-	secretBearerRe = regexp.MustCompile(`(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}`)
-	secretKeyRe    = regexp.MustCompile(`\b(sk-[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})`)
-	secretKVRe     = regexp.MustCompile(`(?i)("?(?:api[_-]?key|password|secret|authorization|access[_-]?token)"?\s*[:=]\s*"?)([^"\s,}]{6,})("?)`)
-)
-
-func sanitizeSecrets(text string) string {
-	text = secretBearerRe.ReplaceAllString(text, "$1 <REDACTED>")
-	text = secretKeyRe.ReplaceAllString(text, "<REDACTED>")
-	text = secretKVRe.ReplaceAllString(text, "${1}<REDACTED>${3}")
-	return text
 }
 
 func extractNativeErrorDetail(raw []byte) string {
@@ -96,7 +84,7 @@ func extractNativeErrorDetail(raw []byte) string {
 		str(payload["detail"]),
 	} {
 		if msg := strings.TrimSpace(candidate); msg != "" {
-			return clippedText(sanitizeSecrets(msg), 360)
+			return clippedText(redact.Secrets(msg), 360)
 		}
 	}
 	return ""
