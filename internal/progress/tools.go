@@ -189,7 +189,7 @@ func firstCommand(dir, script string) string {
 // Item is an entry of the agent's plan.
 type Item struct {
 	Text   string `json:"text"`
-	Status string `json:"status"` // pending, in_progress, completed or cancelled
+	Status string `json:"status" ts:"'pending' | 'in_progress' | 'completed' | 'cancelled'"`
 }
 
 func (i Item) open() bool { return i.Status == "pending" || i.Status == "in_progress" }

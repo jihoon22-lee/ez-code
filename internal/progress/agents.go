@@ -13,7 +13,7 @@ type Agent struct {
 	Name    string `json:"name,omitempty"`
 	Kind    string `json:"kind,omitempty"`
 	Task    string `json:"task,omitempty"`
-	Status  string `json:"status"` // queued, running, retry, succeeded, failed or interrupted
+	Status  string `json:"status" ts:"'queued' | 'running' | 'retry' | 'succeeded' | 'failed' | 'interrupted'"`
 	Note    string `json:"note,omitempty"`
 	Tool    *Tool  `json:"tool,omitempty"`
 	Calls   int    `json:"calls,omitempty"`

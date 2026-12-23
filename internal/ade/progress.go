@@ -61,6 +61,12 @@ type progressEvent struct {
 	Summary progress.Summary `json:"summary"`
 }
 
+// progressView is all of a session's work, for its own screen.
+type progressView struct {
+	Summary progress.Summary `json:"summary"`
+	progress.Detail
+}
+
 // progressOf returns what is known of a session's work. Of a session met for
 // the first time everything before that moment counts as seen: only what ends
 // from then on is news.
@@ -491,10 +497,7 @@ func (s *State) progressRoutes(mux *http.ServeMux) {
 		if !ok {
 			return
 		}
-		var view struct {
-			Summary progress.Summary `json:"summary"`
-			progress.Detail
-		}
+		var view progressView
 		s.mu.Lock()
 		known := s.progress[row.Key]
 		if known == nil {

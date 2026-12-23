@@ -347,6 +347,8 @@ export interface AttentionItem {
   provider: string;
   epoch: string;
   status: string;
+  /** when this Daemon first saw it, in ms */
+  since: number;
 }
 
 export interface QueueItem {
@@ -365,6 +367,139 @@ export interface QueueItem {
    * "scope" that the Project boundary rules could not be confirmed.
    */
   reason?: string;
+}
+
+/**
+ * State is the one word for a session. Of several that hold, the first of
+ * these does.
+ */
+export type ProgressState = "reply" | "failed" | "done" | "working" | "waiting" | "idle";
+
+export interface ProgressTool {
+  name: string;
+  kind: "shell" | "edit" | "read" | "web" | "agent" | "plan" | "ask" | "mcp" | "tool";
+  target?: string;
+  started?: number;
+}
+
+export interface ProgressPlan {
+  done: number;
+  total: number;
+  current?: string;
+  /** first open item when none is current */
+  next?: string;
+}
+
+/** Item is an entry of the agent's plan. */
+export interface ProgressItem {
+  text: string;
+  status: "pending" | "in_progress" | "completed" | "cancelled";
+}
+
+export interface ProgressAgents {
+  running?: number;
+  waiting?: number;
+  failed?: number;
+  done?: number;
+}
+
+/**
+ * Agent is one that works for the session: a session of its own (OpenCode) or
+ * one the CLI runs inside.
+ */
+export interface ProgressAgent {
+  id: string;
+  /** Native ID of its own session */
+  session?: string;
+  name?: string;
+  kind?: string;
+  task?: string;
+  status: "queued" | "running" | "retry" | "succeeded" | "failed" | "interrupted";
+  note?: string;
+  tool?: ProgressTool;
+  calls?: number;
+  started?: number;
+  ended?: number;
+}
+
+/** Ask is a request that waits for the user. */
+export interface ProgressAsk {
+  kind: "permission" | "question";
+  text?: string;
+  since?: number;
+  /** Native ID of the agent's session that asks */
+  agent?: string;
+}
+
+export interface ProgressWait {
+  kind: "retry" | "job";
+  until?: number;
+  attempt?: number;
+  text?: string;
+}
+
+export interface ProgressNote {
+  level: "warning" | "error";
+  text: string;
+  at: number;
+}
+
+/**
+ * Summary is what every list, card and notification says about a session.
+ * Times are the Daemon's, in ms.
+ */
+export interface ProgressSummary {
+  state: ProgressState;
+  /** start of the state */
+  since?: number;
+  started?: number;
+  ended?: number;
+  outcome?: "succeeded" | "failed" | "interrupted" | "cut" | "unknown";
+  /** last sign of the work */
+  signal?: number;
+  phase?: "model" | "thinking" | "writing" | "tool" | "agents" | "compacting";
+  /** the call it is at: the one that has run longest */
+  tool?: ProgressTool;
+  /** running calls, when several */
+  tools?: number;
+  /** calls of this run */
+  calls?: number;
+  /** files it edited */
+  files?: number;
+  /** equal calls in a row, once that is worth telling */
+  repeat?: number;
+  plan?: ProgressPlan;
+  agents?: ProgressAgents;
+  /** commands that run on in the background */
+  jobs?: number;
+  /** prompts that wait for the run to end */
+  queued?: number;
+  ask?: ProgressAsk;
+  wait?: ProgressWait;
+  note?: ProgressNote;
+}
+
+export interface ProgressEvent {
+  key: string;
+  summary: ProgressSummary;
+}
+
+/** progressView is all of a session's work, for its own screen. */
+export interface ProgressDetail {
+  summary: ProgressSummary;
+  plan: ProgressItem[];
+  agents: ProgressAgent[];
+  calls: ProgressTool[];
+  jobs: {
+    id: string;
+    text?: string;
+    started?: number;
+  }[];
+  files: string[];
+  texts: {
+    key: string;
+    text: string;
+  }[];
 }
 
 export interface ImportCandidate {

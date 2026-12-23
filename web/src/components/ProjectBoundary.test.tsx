@@ -30,6 +30,7 @@ function request(patch: Partial<AttentionItem> = {}): AttentionItem {
     epoch: "e1",
     version: "v1",
     status: "pending",
+    since: 1,
     title: "external_directory",
     resources: ["/home/u/b/*"],
     saveResources: ["/home/u/b/*"],

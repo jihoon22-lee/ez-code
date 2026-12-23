@@ -29,30 +29,31 @@ type Context struct {
 
 // Ask is a request that waits for the user.
 type Ask struct {
-	Kind  string `json:"kind"` // permission or question
+	Kind  string `json:"kind" ts:"'permission' | 'question'"`
 	Text  string `json:"text,omitempty"`
 	Since int64  `json:"since,omitempty"`
 	Agent string `json:"agent,omitempty"` // Native ID of the agent's session that asks
 }
 
 // Summary is what every list, card and notification says about a session.
+// Times are the Daemon's, in ms.
 type Summary struct {
 	State   State  `json:"state"`
 	Since   int64  `json:"since,omitempty"` // start of the state
 	Started int64  `json:"started,omitempty"`
 	Ended   int64  `json:"ended,omitempty"`
-	Outcome string `json:"outcome,omitempty"`
+	Outcome string `json:"outcome,omitempty" ts:"'succeeded' | 'failed' | 'interrupted' | 'cut' | 'unknown'"`
 	Signal  int64  `json:"signal,omitempty"` // last sign of the work
-	Phase   string `json:"phase,omitempty"`  // model, thinking, writing, tool, agents or compacting
-	Tool    *Tool  `json:"tool,omitempty"`
-	Tools   int    `json:"tools,omitempty"` // running calls, when several
-	Calls   int    `json:"calls,omitempty"` // calls of this run
-	Files   int    `json:"files,omitempty"` // files it edited
-	Repeat  int    `json:"repeat,omitempty"`
+	Phase   string `json:"phase,omitempty" ts:"'model' | 'thinking' | 'writing' | 'tool' | 'agents' | 'compacting'"`
+	Tool    *Tool  `json:"tool,omitempty"`   // the call it is at: the one that has run longest
+	Tools   int    `json:"tools,omitempty"`  // running calls, when several
+	Calls   int    `json:"calls,omitempty"`  // calls of this run
+	Files   int    `json:"files,omitempty"`  // files it edited
+	Repeat  int    `json:"repeat,omitempty"` // equal calls in a row, once that is worth telling
 	Plan    *Plan  `json:"plan,omitempty"`
 	Agents  Agents `json:"agents,omitzero"`
-	Jobs    int    `json:"jobs,omitempty"`
-	Queued  int    `json:"queued,omitempty"`
+	Jobs    int    `json:"jobs,omitempty"`   // commands that run on in the background
+	Queued  int    `json:"queued,omitempty"` // prompts that wait for the run to end
 	Ask     *Ask   `json:"ask,omitempty"`
 	Wait    *Wait  `json:"wait,omitempty"`
 	Note    *Note  `json:"note,omitempty"`
@@ -63,7 +64,7 @@ type Summary struct {
 
 type Tool struct {
 	Name    string `json:"name"`
-	Kind    string `json:"kind"`
+	Kind    string `json:"kind" ts:"'shell' | 'edit' | 'read' | 'web' | 'agent' | 'plan' | 'ask' | 'mcp' | 'tool'"`
 	Target  string `json:"target,omitempty"`
 	Started int64  `json:"started,omitempty"`
 }
@@ -83,14 +84,14 @@ type Agents struct {
 }
 
 type Wait struct {
-	Kind    string `json:"kind"` // retry or job
+	Kind    string `json:"kind" ts:"'retry' | 'job'"`
 	Until   int64  `json:"until,omitempty"`
 	Attempt int    `json:"attempt,omitempty"`
 	Text    string `json:"text,omitempty"`
 }
 
 type Note struct {
-	Level string `json:"level"` // warning or error
+	Level string `json:"level" ts:"'warning' | 'error'"`
 	Text  string `json:"text"`
 	At    int64  `json:"at"`
 }
