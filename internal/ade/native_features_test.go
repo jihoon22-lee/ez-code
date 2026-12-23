@@ -488,6 +488,13 @@ func TestNativeFixturesStreamARunningShellToolsOutput(t *testing.T) {
 				u := toolUpdates(t, h, before)
 				return u[len(u)-1].Output == "probe-1\nprobe-2\n"
 			})
+			// A page opened now has it at once, not with the next line printed.
+			read := []historyMessage{{Parts: []conversationPart{{Call: "other", Status: "running"}, {Call: call, Status: "running"}, {Call: call, Status: "completed", Output: "all"}}}}
+			h.s.shellOutputSoFar(h.key, read)
+			h.s.shellOutputSoFar("another~session", read)
+			if parts := read[0].Parts; parts[0].Output != "" || parts[1].Output != "probe-1\nprobe-2\n" || parts[2].Output != "all" {
+				t.Errorf("a conversation read now shows %+v", parts)
+			}
 			for _, u := range toolUpdates(t, h, before) {
 				if u.Key != h.key || u.Call != call || u.Name != "shell" || u.Status != "running" || u.Summary != fake.command || u.MessageID == "" {
 					t.Fatalf("update = %+v", u)

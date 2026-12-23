@@ -294,7 +294,8 @@ export function AttentionCard({
       {item.resources && item.resources.length > 0 && (
         <div className="flex flex-wrap gap-1">
           {item.resources.map((res) => (
-            <code key={res} className="px-2 py-0.5 rounded bg-code-bg border border-border text-[12px] font-mono text-text break-all">
+            // A line break stays one: run together, a second command would read as part of the first.
+            <code key={res} className="px-2 py-0.5 rounded bg-code-bg border border-border text-[12px] font-mono text-text whitespace-pre-wrap break-all">
               {res}
             </code>
           ))}

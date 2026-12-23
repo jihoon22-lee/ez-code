@@ -26,7 +26,7 @@ export function unregisterBlock(project: Project, sessions: Session[], providers
   if (running > 0) return `실행 중인 작업이 ${running}개 있습니다`;
   const pending = own.reduce((n, s) => n + pendingOf(s), 0);
   if (pending > 0) return `응답을 기다리는 요청이 ${pending}건 있습니다`;
-  if (own.some((s) => !s.attention.known)) return "응답 대기 상태를 확인할 수 없습니다";
+  if (own.some((s) => !s.attention.known)) return "응답이 필요한 요청이 있는지 확인할 수 없습니다";
   return undefined;
 }
 

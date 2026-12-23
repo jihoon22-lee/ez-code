@@ -185,6 +185,8 @@ export interface StepItem {
   isRunning: boolean;
   isUnfinished: boolean;
   isHalted: boolean;
+  /** The kind of request that holds the call up: it does not run yet. */
+  waitsFor?: AttentionItem["kind"];
   /** True when the step must stay visible outside any collapsed cluster. */
   extracted: boolean;
   diffStats: DiffStats;
@@ -351,6 +353,7 @@ export function buildAssistantTimeline({
     const isUnfinished = stop === "cut" || (cutShort && unsettled && !isError);
     const isHalted = stop === "stopped";
     const isRunning = unsettled && !isUnfinished;
+    const waitsFor = isRunning && part.call ? attentionItems.find((a) => a.call === part.call)?.kind : undefined;
     const isLiveShell = category === "shell" && isRunning && !isError;
     // Errors, live shells (for live output + background button), and interrupted/cut steps
     // stay visible outside collapsed clusters.
@@ -364,6 +367,7 @@ export function buildAssistantTimeline({
       isRunning,
       isUnfinished,
       isHalted,
+      waitsFor,
       extracted,
       diffStats: countDiffLines(part.diff),
     };

@@ -87,7 +87,7 @@ export function StateBadge({ sessionKey, status }: { sessionKey: string; status:
 /** How many answers a session and its agents wait for. */
 export function AsksBadge({ sessionKey }: { sessionKey: string }) {
   const count = asksOf(useProgress(sessionKey));
-  return <CountBadge count={count} tone="input" title={`응답 대기 ${count}건`} />;
+  return <CountBadge count={count} tone="input" title={`응답 필요 ${count}건`} />;
 }
 
 /** How far the plan is. The figure beside it says the same in words. */

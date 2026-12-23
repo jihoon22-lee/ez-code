@@ -235,7 +235,7 @@ export function ExtensionsPanel({
       const res = await postWithConfirmation(
         providerPath(selectedId, "restart"),
         { epoch: provider.epoch },
-        impact.ask(`${provider.name}을(를) 다시 시작할까요?`, "아래 작업이 중단되거나 응답 대기 요청이 사라질 수 있습니다.", "다시 시작"),
+        impact.ask(`${provider.name}을(를) 다시 시작할까요?`, "아래 작업이 중단되거나 응답을 기다리던 요청이 사라질 수 있습니다.", "다시 시작"),
       );
       if (res !== null) {
         toast(`${provider.name}을(를) 다시 시작했습니다`, "success");

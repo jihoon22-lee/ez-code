@@ -440,7 +440,7 @@ export function SubAgentStrip({
       ...items.map(({ session: { key }, depth }) => {
         const asks = asksOf(summaries[key] ?? IDLE);
         return {
-          label: `${depth > 1 ? "↳ " : ""}${chipTitle(sessionsByKey[key]?.title)}${asks ? ` · 응답 대기 ${asks}` : ""}`,
+          label: `${depth > 1 ? "↳ " : ""}${chipTitle(sessionsByKey[key]?.title)}${asks ? ` · 응답 필요 ${asks}` : ""}`,
           icon: <StateDot sessionKey={key} className={DOT_SIZE} />,
           ...shown(key),
           onSelect: () => onSelect(key),

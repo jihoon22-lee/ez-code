@@ -220,7 +220,7 @@ export const RichCard = memo(function RichCard({
             {inline
               ? "A2UI"
               : entry.state === "pending"
-                ? "응답 대기"
+                ? "답변 대기"
                 : entry.state === "retired"
                   ? "완료됨"
                   : entry.kind}

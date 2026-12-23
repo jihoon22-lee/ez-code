@@ -263,7 +263,7 @@ export function ProjectSettingsModal() {
         open={confirmUnregister}
         onOpenChange={setConfirmUnregister}
         title="프로젝트 등록 해제"
-        description={`"${project?.name ?? ""}" 프로젝트를 ez-code 목록에서 해제합니다.\n실행 중인 작업이나 응답 대기 요청, 열린 터미널이 있으면 안전하게 차단됩니다.${unregisterLoss ? `\n\n${unregisterLoss}` : ""}`}
+        description={`"${project?.name ?? ""}" 프로젝트를 ez-code 목록에서 해제합니다.\n실행 중인 작업이나 응답이 필요한 요청, 열린 터미널이 있으면 안전하게 차단됩니다.${unregisterLoss ? `\n\n${unregisterLoss}` : ""}`}
         confirmLabel="등록 해제"
         danger
         onConfirm={unregisterProject}

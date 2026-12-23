@@ -135,6 +135,7 @@ type shellFollow struct {
 	key, call, message, shell  string
 	name                       string // the tool's name, as its call began
 	command                    string // guarded by State.mu
+	tail                       string // the output shown so far; guarded by State.mu
 	closed                     bool   // guarded by State.mu
 	done                       chan struct{}
 }
@@ -404,11 +405,32 @@ func (s *State) emitShellOutput(f *shellFollow, command, output string) bool {
 	}
 	update := obj{"key": f.key, "messageID": f.message, "call": f.call, "name": f.name, "status": "running", "summary": clippedText(f.command, 240)}
 	if output != "" {
+		f.tail = output
 		update["output"] = output
 		s.heardProgress(f.key)
 	}
 	s.emit(f.key, "tool-update", update)
 	return true
+}
+
+// shellOutputSoFar adds to a conversation being read what its running shell
+// calls have printed: Native's history has no output until a call ends, and
+// the next update comes only when the command prints again.
+func (s *State) shellOutputSoFar(key string, messages []historyMessage) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, f := range s.shellFollows {
+		if f.key != key || f.tail == "" {
+			continue
+		}
+		for i := range messages {
+			for j := range messages[i].Parts {
+				if part := &messages[i].Parts[j]; part.Call == f.call && part.Status == "running" && part.Output == "" {
+					part.Output = f.tail
+				}
+			}
+		}
+	}
 }
 
 // shellTail is the end of a shell's output: at most shellTailRunes

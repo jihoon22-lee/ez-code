@@ -351,7 +351,18 @@ const MarkdownBlock = memo(function MarkdownBlock({
   );
 });
 
-function LiveElapsedBadge({ active, liveTiming, created }: { active: boolean; liveTiming?: LiveStreamTiming; created?: number }) {
+function LiveElapsedBadge({
+  active,
+  empty,
+  liveTiming,
+  created,
+}: {
+  active: boolean;
+  /** Nothing of the reply is there yet. */
+  empty: boolean;
+  liveTiming?: LiveStreamTiming;
+  created?: number;
+}) {
   const reducedMotion = useUI((s) => s.reducedMotion);
   const [now, setNow] = useState(() => Date.now());
   const localStartRef = useRef<number>(0);
@@ -383,8 +394,9 @@ function LiveElapsedBadge({ active, liveTiming, created }: { active: boolean; li
   const parts: string[] = [];
   if (ttftMs !== undefined) {
     parts.push(`TTFT ${formatLatencyMs(ttftMs)}`);
-  } else if (elapsedMs >= 500) {
-    parts.push("응답 대기");
+  } else if (empty && elapsedMs >= 500) {
+    // A page opened into a running reply did not see its first token.
+    parts.push("모델 응답 대기");
   }
   if (liveEstTps !== undefined) {
     parts.push(formatTokPerSec(liveEstTps, true));
@@ -1085,7 +1097,7 @@ export const MessageTurn = memo(function MessageTurn({
           {!streaming && turn.performance ? (
             <TurnPerformanceBadge perf={turn.performance} open={perfOpen} onToggle={() => setPerfOpen((o) => !o)} />
           ) : null}
-          <LiveElapsedBadge active={Boolean(streaming)} liveTiming={turn.liveTiming} created={turn.created} />
+          <LiveElapsedBadge active={Boolean(streaming)} empty={!turn.text && !turn.parts.length} liveTiming={turn.liveTiming} created={turn.created} />
           <div className="ml-auto flex items-center gap-1 pointer-coarse:gap-0.5 shrink-0 -mr-1">
             {onRetry && (
               // On touch the label is for screen readers only, so the 38 px
@@ -1164,6 +1176,7 @@ export const MessageTurn = memo(function MessageTurn({
                     key={entry.id}
                     part={entry.step.part}
                     stopped={entry.step.stopped}
+                    waitsFor={entry.step.waitsFor}
                     workspaceId={workspaceId}
                     workspaceDir={workspaceDir}
                     onJump={jumpToFile}
@@ -1284,6 +1297,7 @@ export function ToolClusterCard({
                 key={`op:${step.part.kind}:${step.part.id}`}
                 part={step.part}
                 stopped={step.stopped}
+                waitsFor={step.waitsFor}
                 workspaceId={workspaceId}
                 workspaceDir={workspaceDir}
                 onJump={onJump}
@@ -1375,6 +1389,7 @@ function formatToolInputPreview(input?: Record<string, unknown>, hasDiff?: boole
 export function ToolOperationCard({
   part,
   stopped,
+  waitsFor,
   workspaceId,
   workspaceDir,
   onJump,
@@ -1384,6 +1399,8 @@ export function ToolOperationCard({
   part: ConversationPart;
   /** The call ran when its reply was stopped or cut (stoppedCalls): it did not fail. */
   stopped?: StoppedCallKind;
+  /** The request the call waits for before it runs. */
+  waitsFor?: AttentionItem["kind"];
   workspaceId: string;
   workspaceDir?: string;
   onJump: (wsId: string, path: string, opts?: { line?: number; diff?: boolean }) => void;
@@ -1408,7 +1425,7 @@ export function ToolOperationCard({
   const error = stopped ? "" : part.error;
   // A running command shows what it prints and, when offered, the move to
   // the background, with or without output so far.
-  const liveShell = isShell && isRunning && !isError;
+  const liveShell = isShell && isRunning && !isError && !waitsFor;
   const shownOutput = stopped ? stoppedCallOutput(part) : part.output || (!part.diff && !part.error ? part.detail : "") || "";
   // Inside a cluster, rows start collapsed for crisp 2-level inspection.
   const [open, setOpen] = useState(
@@ -1514,13 +1531,15 @@ export function ToolOperationCard({
             isError
               ? "bg-danger/20 text-danger"
               : isRunning
-                ? "bg-status-running/20 text-status-running"
+                ? waitsFor
+                  ? "bg-status-input/15 text-status-input"
+                  : "bg-status-running/20 text-status-running"
                 : unfinished
                   ? "bg-warning/15 text-warning"
                   : "bg-panel3 text-dim",
           )}
         >
-          {isError ? "오류" : isRunning ? "실행 중" : unfinished ? CUT_RUN.step : halted ? INTERRUPTED.label : "완료"}
+          {isError ? "오류" : isRunning ? (waitsFor ? (waitsFor === "permission" ? "승인 대기" : "답변 대기") : "실행 중") : unfinished ? CUT_RUN.step : halted ? INTERRUPTED.label : "완료"}
         </span>
 
         <button type="button" aria-label={open ? "세부 내용 접기" : "세부 내용 펼치기"} onClick={() => setOpen((o) => !o)} className="text-faint hover:text-text cursor-pointer shrink-0">
