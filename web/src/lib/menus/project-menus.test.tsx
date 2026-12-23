@@ -19,7 +19,7 @@ const session = (over: Partial<Session> = {}): Session => ({
   attention: { known: true, permissions: 0, questions: 0 }, ...over,
 });
 const actions: ProjectMenuActions = {
-  newSession: noop, openTerminal: noop, openFiles: noop, openGit: noop, toggleFavorite: noop, collapseAll: noop,
+  newSession: noop, openTerminal: noop, openFiles: noop, showWorktrees: noop, openGit: noop, toggleFavorite: noop, collapseAll: noop,
   expandAll: noop, copyPath: noop, settings: noop, unregister: noop,
 };
 const state = (over: Partial<ProjectMenuState> = {}): ProjectMenuState => ({
@@ -30,7 +30,7 @@ const entry = (nodes: MenuNode[], id: string) => findEntry(nodes, id)!;
 describe("buildProjectMenu", () => {
   it("lists the project actions in order", () => {
     expect(flattenEntries(buildProjectMenu(state(), actions)).map((e) => e.id)).toEqual([
-      "new-session", "terminal", "files", "git", "favorite", "collapse-all", "expand-all", "copy-path", "settings", "unregister",
+      "new-session", "terminal", "files", "git", "worktrees", "favorite", "collapse-all", "expand-all", "copy-path", "settings", "unregister",
     ]);
   });
 

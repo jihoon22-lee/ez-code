@@ -21,6 +21,7 @@ let refuse = false;
 
 const { render, get, button, click, writes } = componentFixture(async ({ url, method, body }) => {
   if (url.startsWith("/api/schedules")) return { timezone: "Asia/Seoul", offset: 540, now: Date.now(), schedules: [] };
+  if (url.startsWith("/api/workspaces/")) return { git: false, changed: {}, open: {}, checks: [] };
   if (url.startsWith("/api/work")) return { projects: [{ project: "p", tasks: task ? [task] : [], notes: [], closed: 0 }] };
   if (!url.startsWith("/api/projects/p/tasks/t")) return undefined;
   if (!task) return new Response("찾을 수 없습니다.", { status: 404 });

@@ -236,6 +236,7 @@ export const LeftSidebar = memo(function LeftSidebar({ mobile }: { mobile?: bool
         openTerminal: tool("terminal"),
         openFiles: tool("files"),
         openGit: tool("git"),
+        showWorktrees: () => ui.setFlowDialog({ kind: "worktrees", project: project.id }),
         toggleFavorite: () => void setProjectFavorite(project, !project.favorite),
         collapseAll: () => ui.setProjectsCollapsed(ids, true),
         expandAll: () => ui.setProjectsCollapsed(ids, false),

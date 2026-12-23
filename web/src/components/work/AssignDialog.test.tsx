@@ -121,3 +121,17 @@ it("shows what the chosen session will read", async () => {
   await click("기존 세션");
   expect(get("[role=dialog] pre").textContent).toBe("글 session=fixture%7Eses_1");
 });
+
+it("leads to the Worktrees of the Project when a new one is refused, and to nothing when another step is", async () => {
+  answer = () => Response.json({ error: "이 작업 경로의 관리 Worktree 여덟 개를 정리한 뒤 추가하세요." }, { status: 409 });
+  await show();
+  await click("맡기기");
+  expect(alert()).toContain("여덟 개를 정리한 뒤");
+  expect(document.body.textContent).not.toContain("Worktree 목록 보기");
+  await click(get("[role=dialog] input[type=checkbox]"));
+  await click("맡기기");
+  await click("Worktree 목록 보기");
+  expect(useUI.getState().flowDialog).toEqual({ kind: "worktrees", project: "p" });
+  // What was chosen here stays while the user puts one away.
+  expect(onClose).not.toHaveBeenCalled();
+});
