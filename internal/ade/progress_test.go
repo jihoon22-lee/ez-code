@@ -228,7 +228,7 @@ func TestAnAgentsQuestionShowsAtTheSessionTheUserKnows(t *testing.T) {
 		time.Sleep(3 * time.Second)
 		h.s.syncAttention(h.p, ask, true, nil)
 		got := h.summary(h.key)
-		if got.State != progress.Reply || got.Since != asked || got.Ask == nil || got.Ask.Kind != "permission" || got.Ask.Text != "shell rm -rf build" || got.Ask.Agent != "ses_2" ||
+		if got.State != progress.Reply || got.Since != asked || got.Ask == nil || got.Ask.Kind != "permission" || got.Ask.Text != "rm -rf build" || got.Ask.Agent != "ses_2" ||
 			got.Agents != (progress.Agents{Waiting: 1}) {
 			t.Errorf("asked: %+v %+v", got, got.Ask)
 		}

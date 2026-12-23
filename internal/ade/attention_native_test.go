@@ -108,6 +108,31 @@ func TestAttentionNativeUnsafeIdentity(t *testing.T) {
 	}
 }
 
+// What OpenCode 2.2.5 to 2.6.7 send while their question tool waits.
+func TestAQuestionIsShownInItsOwnWordsAtItsCall(t *testing.T) {
+	p := attentionNativeTestProvider(t, "v2", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/form" {
+			fmt.Fprint(w, `{"data":[]}`)
+			return
+		}
+		fmt.Fprint(w, `{"data":[{"id":"frm_1","sessionID":"ses_test","title":"Questions","metadata":{"kind":"question","tool":{"messageID":"msg_1","id":"call_1"}},"fields":[
+		  {"key":"q0","type":"string","title":"Period","description":"How many days should it show?","custom":true,"options":[{"value":"30","label":"30"}]},
+		  {"key":"q1","type":"string","title":"Order","description":"Newest first?","custom":true}
+		]}]}`)
+	})
+	items, err := p.attentionRequests(context.Background())
+	if err != nil || len(items) != 1 {
+		t.Fatalf("attention list = %+v, %v", items, err)
+	}
+	got := items[0]
+	if got.Title != "질문" || got.Message != "msg_1" || got.Call != "call_1" {
+		t.Errorf("title %q, message %q, call %q", got.Title, got.Message, got.Call)
+	}
+	if words := (&inboxEntry{AttentionRequest: got}).question(); words != "How many days should it show?" {
+		t.Errorf("asks %q", words)
+	}
+}
+
 func attentionNativeTestProvider(t *testing.T, protocol string, handler http.HandlerFunc) *Provider {
 	t.Helper()
 	server := httptest.NewServer(handler)
