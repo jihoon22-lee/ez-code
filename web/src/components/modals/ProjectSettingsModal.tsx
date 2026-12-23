@@ -203,7 +203,7 @@ export function ProjectSettingsModal() {
             <div className="space-y-2 pt-3 border-t border-border">
               <div className="flex items-center justify-between gap-2">
                 <div className="text-[12px] font-semibold text-dim">연결된 워크트리 / 작업 경로</div>
-                <Button size="xs" variant="ghost" onClick={() => useUI.getState().setFlowDialog({ kind: "worktrees", project: project.id })}>
+                <Button size="xs" variant="ghost" className="touch-hit" onClick={() => useUI.getState().setFlowDialog({ kind: "worktrees", project: project.id })}>
                   Worktree 목록
                 </Button>
               </div>

@@ -86,7 +86,7 @@ export function GitHubItemView({ workspaceId, projectId, kind, item: listed, use
 
       {item.checks && item.checks.length > 0 && (
         <div className="space-y-1">
-          <div className="text-[12px] font-semibold text-faint">CI 체크</div>
+          <div className="text-[12px] font-semibold text-faint">CI 검사</div>
           <div className="flex flex-wrap gap-1">
             {item.checks.map((ck, i) => (
               <Badge key={i} className={ck.conclusion === "success" ? "text-success border-success/35" : ck.conclusion === "failure" ? "text-danger border-danger/35" : ""}>
@@ -127,9 +127,13 @@ export function GitHubItemView({ workspaceId, projectId, kind, item: listed, use
   );
 }
 
-/** Other people's Markdown: the chat's renderer shows no images, and here no button brings a command of theirs to the terminal. */
+/**
+ * Other people's Markdown: the chat's renderer shows no images, and here no
+ * button brings a command of theirs to the terminal. `!` since the button's own
+ * rule in theme.css is outside of the layers and would win.
+ */
 function Outside({ text, workspaceId }: { text: string; workspaceId: string }) {
-  return <MarkdownChunk text={text} workspaceId={workspaceId} className="break-words text-[12.5px] [&_[data-run-code]]:hidden" />;
+  return <MarkdownChunk text={text} workspaceId={workspaceId} className="break-words text-[12.5px] [&_[data-run-code]]:hidden!" />;
 }
 
 function useItem(workspaceId: string, kind: GitHubKind, number: number, useGitHubLogin: boolean) {

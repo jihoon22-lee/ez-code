@@ -139,12 +139,18 @@ export function AssignDialog({ task: given, onClose }: { task: ListedTask; onClo
         </Field>
         <Preview task={task} to={target === "session" && chosen ? { session: chosen.key } : { provider: provider?.id ?? "" }} added={Boolean(text.trim())} />
 
-        <FormError>{error}</FormError>
-        {noTree && (
-          <Button size="xs" onClick={() => useUI.getState().setFlowDialog({ kind: "worktrees", project: task.project })}>
-            <FolderGit2 size={12} aria-hidden /> Worktree 목록 보기
-          </Button>
-        )}
+        <FormError>
+          {error && (
+            <>
+              {error}
+              {noTree && (
+                <Button size="xs" className="touch-hit mt-2 flex w-fit" onClick={() => useUI.getState().setFlowDialog({ kind: "worktrees", project: task.project })}>
+                  <FolderGit2 size={12} aria-hidden /> Worktree 목록 보기
+                </Button>
+              )}
+            </>
+          )}
+        </FormError>
         <DialogActions>
           <Button variant="ghost" className="mr-auto" disabled={busy} onClick={() => useUI.getState().setWorkDialog({ kind: "schedule", task })}>
             <CalendarPlus size={14} /> 예약하기

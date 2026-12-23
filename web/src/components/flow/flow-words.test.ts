@@ -83,7 +83,7 @@ it("says how a run ended", () => {
 it("has a sentence for every problem with GitHub", () => {
   expect(problemText({})).toBe("");
   expect(problemText({ problem: "limited" })).toContain("잠시 뒤");
-  expect(problemText({ problem: "refused", message: "Not allowed" })).toBe("GitHub이 요청을 거절했습니다: Not allowed");
+  expect(problemText({ problem: "refused", message: "Not allowed" })).toBe("GitHub가 요청을 거절했습니다: Not allowed");
 });
 
 it("puts all of it in one line", () => {

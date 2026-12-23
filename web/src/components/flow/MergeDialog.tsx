@@ -113,7 +113,7 @@ function MergeForm({ workspace, flow, repository, pull, busy, setBusy, onClose }
         </>
       )}
       {repository.deletes ? (
-        <p className="text-[12px] text-dim">병합한 뒤 GitHub이 {pull.branch} 브랜치를 지웁니다.</p>
+        <p className="text-[12px] text-dim">병합한 뒤 GitHub가 {pull.branch} 브랜치를 지웁니다.</p>
       ) : (
         <Check checked={remove} disabled={busy} onChange={setRemove}>
           <span className="min-w-0 break-words">병합한 뒤 GitHub에서 {pull.branch} 브랜치 삭제</span>

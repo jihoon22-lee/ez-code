@@ -77,7 +77,7 @@ export function problemText({ problem, message, until }: Pick<PullRepository, "p
     case "not-found":
       return "GitHub에서 이 저장소를 찾을 수 없습니다. gh에 로그인한 계정에 권한이 있는지 확인하세요.";
     case "refused":
-      return `GitHub이 요청을 거절했습니다${message ? `: ${message}` : "."}`;
+      return `GitHub가 요청을 거절했습니다${message ? `: ${message}` : "."}`;
   }
 }
 
@@ -125,7 +125,7 @@ export function mergeState(pull: PullRequest, repository: Pick<PullRepository, "
     if (pull.review === "changes") return no("검토한 사람이 변경을 요청했습니다.");
     if (pull.review === "required") return no("검토 필요: GitHub에서 다른 사람이 승인해야 병합할 수 있습니다.");
     if (pull.merge === "blocked") return no("저장소의 규칙이 병합을 막고 있습니다. GitHub에서 이유를 확인하세요.");
-    return no("병합할 수 있는지 GitHub이 확인하고 있습니다. 잠시 뒤 새로고침하세요.", "none");
+    return no("병합할 수 있는지 GitHub가 확인하고 있습니다. 잠시 뒤 새로고침하세요.", "none");
   }
   if (repository && !repository.writes) return no("gh에 로그인한 계정에 이 저장소에 병합할 권한이 없습니다.");
   const notes = [ci === "failed" && "실패한 CI 검사가 있습니다.", ci === "running" && "CI가 아직 끝나지 않았습니다.", pull.review === "changes" && "검토한 사람이 변경을 요청했습니다."].filter(Boolean);

@@ -43,11 +43,13 @@ export function TextArea({ className, ...props }: React.TextareaHTMLAttributes<H
   );
 }
 
-/** Why something cannot be done, in the form it was asked for. */
+const intoView = (node: HTMLElement | null) => node?.scrollIntoView({ block: "nearest" });
+
+/** Why something cannot be done, in the form it was asked for. It comes into view: the end of a long form is behind its buttons (DialogActions). */
 export function FormError({ children }: { children: ReactNode }) {
   if (!children) return null;
   return (
-    <p role="alert" className="rounded-md border border-danger/35 bg-danger/10 px-2.5 py-2 text-[12px] text-danger break-words">
+    <p ref={intoView} role="alert" className="scroll-mb-20 rounded-md border border-danger/35 bg-danger/10 px-2.5 py-2 text-[12px] text-danger break-words">
       {children}
     </p>
   );

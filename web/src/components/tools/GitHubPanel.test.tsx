@@ -8,7 +8,7 @@ import { useWorkStore, type ListedTask } from "../../store/work";
 import { GitHubPanel } from "./GitHubPanel";
 
 const issue = { number: 12, title: "만료된 토큰이 남습니다", state: "open", author: "octo", url: "https://github.com/o/r/issues/12" };
-const body = "지워 주세요.\n\n![화면](https://evil.example/x.png)\n\n```sh\nrm -rf /\n```";
+const body = "지워 주세요.\n\n![화면](https://evil.example/x.png)\n\n<img src=\"https://evil.example/y.png\">\n\n```sh\nrm -rf /\n```";
 let one: () => unknown;
 const { render, get, button, click, calls } = componentFixture((call: Call) => {
   if (!call.url.includes("/github/")) return undefined;
@@ -42,7 +42,7 @@ it("shows the text without its images and without a way to the terminal", async 
   await openIssue();
   await vi.waitFor(() => expect(text()).toContain("지워 주세요."));
   expect(document.querySelector("img")).toBeNull();
-  expect(get("[data-run-code]").closest(".prose-ez")!.className).toContain("[&_[data-run-code]]:hidden");
+  expect(get("[data-run-code]").closest(".prose-ez")!.className).toContain("[&_[data-run-code]]:hidden!");
 });
 
 it("leads to the task there is already", async () => {

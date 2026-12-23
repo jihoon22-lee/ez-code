@@ -131,9 +131,7 @@ export function GitHubPanel({ workspaceId, projectId, mobile }: { workspaceId: s
                     <span className="truncate flex-1">{item.title}</span>
                     {task && <Badge>작업 #{task.number}</Badge>}
                   </div>
-                  <div className="text-[12px] text-faint">
-                    {item.author} · {item.state}
-                  </div>
+                  <div className="text-[12px] text-faint">{item.author}</div>
                 </button>
               );
             })}
