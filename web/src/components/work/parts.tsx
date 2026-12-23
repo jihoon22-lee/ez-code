@@ -89,11 +89,15 @@ export function SessionLine({ sessionKey, className }: { sessionKey: string; cla
   const summary = useProgress(sessionKey);
   if (!known) return null;
   const sentence = outcomeText(summary);
+  const more = sentence ? <span className="truncate min-w-0">{sentence}</span> : summary.state === "idle" ? null : <DoingLine summary={summary} className="min-w-0" />;
   return (
-    <span className={cn("flex items-center gap-2 min-w-0 text-dim", className)}>
-      <ProgressDot summary={summary} />
-      <span className="shrink-0">{stateLabel(summary)}</span>
-      {sentence ? <span className="truncate min-w-0">{sentence}</span> : summary.state === "idle" ? null : <DoingLine summary={summary} className="min-w-0" />}
+    <span className={cn("@container/line block min-w-0 text-dim", className)}>
+      <span className="flex items-center gap-2">
+        <ProgressDot summary={summary} />
+        {/* Where there is little room the dot stands for it, as in the sidebar. */}
+        <span className={cn("shrink-0", more && "hidden @2xs/line:inline")}>{stateLabel(summary)}</span>
+        {more}
+      </span>
     </span>
   );
 }
