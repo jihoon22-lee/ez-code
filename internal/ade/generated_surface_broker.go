@@ -18,15 +18,19 @@ import (
 )
 
 const (
-	// Room for every Provider's share below with eight of them.
-	surfacePendingLimit     = 32
-	surfaceProviderPending  = 4
 	surfaceWorkspacePending = 2
-	surfaceSessionRetained  = 24
-	surfaceRetained         = 256
-	surfaceMessageLimit     = 4
-	surfaceLifetime         = 30 * 24 * time.Hour
-	surfaceFormLifetime     = 30 * time.Minute
+	surfaceProviderPending  = 4
+	// Every Provider's share, for eight of them.
+	surfacePendingLimit = 8 * surfaceProviderPending
+	// Tool requests served at once besides the forms that wait: a form holds
+	// its request open until it is answered.
+	surfaceRequestRoom = 16
+
+	surfaceSessionRetained = 24
+	surfaceRetained        = 256
+	surfaceMessageLimit    = 4
+	surfaceLifetime        = 30 * 24 * time.Hour
+	surfaceFormLifetime    = 30 * time.Minute
 )
 
 var (
@@ -98,7 +102,7 @@ type surfaceBroker struct {
 }
 
 func newSurfaceBroker(state *State) *surfaceBroker {
-	return &surfaceBroker{state: state, pending: map[string]*pendingSurface{}, native: make(chan struct{}, 24),
+	return &surfaceBroker{state: state, pending: map[string]*pendingSurface{}, native: make(chan struct{}, surfacePendingLimit+surfaceRequestRoom),
 		writes: map[string]*messageWrites{}, guide: newUIGuideStore()}
 }
 
