@@ -378,9 +378,8 @@ func (b *surfaceBroker) admitScoped(ctx context.Context, p *Provider, epoch stri
 		surface.State, surface.Version = "pending", written.version
 		pending = &pendingSurface{surface: surface, owner: owner, issuer: p, epoch: epoch, doc: doc, ctx: ctx,
 			answer: make(chan map[string]string, 1), target: t, ended: make(chan string, 1)}
-		b.pending[written.id] = pending
+		b.waitLocked(pending)
 		b.notify(owner.Session, written.id)
-		b.formsChanged(owner.Session)
 	} else if doc.Kind == "form" {
 		b.notifyScoped(t, written.id)
 		return generatedSurface{}, nil, "", errSurfaceLimit

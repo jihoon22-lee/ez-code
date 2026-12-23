@@ -547,11 +547,24 @@ func (b *surfaceBroker) admit(ctx context.Context, p *Provider, epoch string, ow
 		surface.State, surface.Version = "pending", token()[:32]
 		pending = &pendingSurface{surface: surface, owner: owner, issuer: p, epoch: epoch, doc: doc, ctx: ctx,
 			answer: make(chan map[string]string, 1)}
-		b.pending[surface.ID] = pending
-		b.formsChanged(owner.Session)
+		b.waitLocked(pending)
 	}
 	b.notify(owner.Session, surface.ID)
 	return surface, pending, nil
+}
+
+// waitLocked registers a form that waits for the user and says so: to the
+// browsers, and to the devices that asked for a push. An agent's form belongs
+// to the session the user knows, as in its progress. Caller holds State.mu
+// and surfaceBroker.mu.
+func (b *surfaceBroker) waitLocked(pending *pendingSurface) {
+	b.pending[pending.surface.ID] = pending
+	b.formsChanged(pending.owner.Session)
+	row := b.state.sessions[pending.owner.Session]
+	for parent := range b.state.above(row) {
+		row = parent
+	}
+	b.state.push.post(formPush(row, pending.surface.Title))
 }
 
 // Caller holds State.mu.
