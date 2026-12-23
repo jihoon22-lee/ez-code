@@ -58,8 +58,8 @@ jobs:
           check() {
             local pi="$1" pi_digest="$2" omp="$3" omp_digest="$4" dir="$agents/$1-$3" passed
             mkdir "$dir"
-            curl --retry 3 -fsSL "https://github.com/earendil-works/pi/releases/download/v$pi/pi-linux-x64.tar.gz" -o "$dir/pi.tar.gz"
-            curl --retry 3 -fsSL "https://github.com/can1357/oh-my-pi/releases/download/v$omp/omp-linux-x64" -o "$dir/omp"
+            curl --retry 3 --retry-all-errors -fsSL "https://github.com/earendil-works/pi/releases/download/v$pi/pi-linux-x64.tar.gz" -o "$dir/pi.tar.gz"
+            curl --retry 3 --retry-all-errors -fsSL "https://github.com/can1357/oh-my-pi/releases/download/v$omp/omp-linux-x64" -o "$dir/omp"
             echo "$pi_digest  $dir/pi.tar.gz" | sha256sum -c -
             echo "$omp_digest  $dir/omp" | sha256sum -c -
             tar -xzf "$dir/pi.tar.gz" -C "$dir"
