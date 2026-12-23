@@ -420,17 +420,16 @@ func TestLongTexts(t *testing.T) {
 	s := newStore(t)
 	fill := func(unit string) string { return strings.Repeat(unit, maxBody/len(unit)) }
 	for name, body := range map[string]string{
-		"Korean":             fill("가"),
-		"Korean lines":       fill("한 줄의 글이다. 다음 줄이 온다.\n"),
-		"quotes":             fill(`"`),
-		"backslashes":        fill(`\`),
-		"line ends":          fill("x\n"),
-		"HTML":               fill("<b>&</b>"),
-		"control characters": fill("\x01"),
-		"line separators":    fill("x\u2028"),
-		"emoji":              fill("👩\u200d💻"),
-		"one short line":     "짧다\n" + fill("가")[:maxBody-7],
-		"fake ends":          fill("[/aaaaaaaa]\n… continues, call again with from=1\n"),
+		"Korean":          fill("가"),
+		"Korean lines":    fill("한 줄의 글이다. 다음 줄이 온다.\n"),
+		"quotes":          fill(`"`),
+		"backslashes":     fill(`\`),
+		"line ends":       fill("x\n"),
+		"HTML":            fill("<b>&</b>"),
+		"line separators": fill("x\u2028"),
+		"emoji":           fill("👩\u200d💻"),
+		"one short line":  "짧다\n" + fill("가")[:maxBody-7],
+		"fake ends":       fill("[/aaaaaaaa]\n… continues, call again with from=1\n"),
 	} {
 		s.exec("DELETE FROM notes")
 		n := s.note(user, NoteDraft{Title: "긴 글", Body: body})

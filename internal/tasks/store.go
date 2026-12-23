@@ -149,18 +149,37 @@ type detail struct {
 	Label string `json:"label,omitempty"`
 }
 
-// record adds to an item's history. When it is full, the oldest entry that is
-// neither how the item began nor a comment makes room, then the oldest
-// comment.
+// record adds to an item's history. When it is full, the oldest entries make
+// room, but nobody pushes out what counts for more than their own: ez-code,
+// which writes often and by itself, only its own entries, an agent those and
+// what agents left, the user in the end their own, the comments last. How the
+// item began always stays.
 func (w *txn) record(item string, entries ...Entry) error {
 	stored, err := w.number("SELECT count(*) FROM task_history WHERE item=?", item)
 	if err != nil {
 		return err
 	}
 	if over := int(stored) + len(entries) - maxHistory; over > 0 {
-		if err := w.exec(`DELETE FROM task_history WHERE id IN (SELECT id FROM task_history
-			WHERE item=? AND kind NOT IN ('created','proposed') ORDER BY kind='comment', id LIMIT ?)`, item, over); err != nil {
+		reach := map[string]int{App: 0, Agent: 1, User: 3}[w.by.Kind]
+		gone, err := w.tx.ExecContext(w.ctx, `DELETE FROM task_history WHERE id IN (SELECT id FROM
+			(SELECT id, CASE actor WHEN 'app' THEN 0 WHEN 'agent' THEN 1 ELSE 2+(kind='comment') END AS rank
+				FROM task_history WHERE item=? AND kind NOT IN ('created','proposed'))
+			WHERE rank<=? ORDER BY rank, id LIMIT ?)`, item, reach, over)
+		if err != nil {
 			return err
+		}
+		n, err := gone.RowsAffected()
+		if err != nil {
+			return err
+		}
+		switch short := over - int(n); {
+		case short <= 0:
+		case w.by.Kind == Agent:
+			return refuse(Limit, "이력이 사용자의 기록으로 가득 차서 에이전트는 더 남길 수 없습니다.",
+				"The history of this item is full of what the user did, which an agent cannot push out. Say it in your answer to the user instead.")
+		default:
+			// What ez-code does for the user must not fail for want of a line.
+			entries = entries[:max(0, len(entries)-short)]
 		}
 	}
 	label := clip(oneLine(w.by.Label), maxLabel)

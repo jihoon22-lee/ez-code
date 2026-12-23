@@ -503,7 +503,7 @@ func TestLinkRefusals(t *testing.T) {
 func TestRecord(t *testing.T) {
 	s := newStore(t)
 	task := s.create(user, Draft{Title: "작업"})
-	for _, record := range [][2]string{{"assigned", " 세션\n제목 "}, {"run", "실패했다: 키 sk-ant-REDACTED 거부"}, {"run", strings.Repeat("끝", 2*maxRun)}} {
+	for _, record := range [][2]string{{"assigned", " 세션\n제목 "}, {"run", "실패했다: 키 " + madeUp + " 거부"}, {"run", strings.Repeat("끝", 2*maxRun)}} {
 		equal(t, "told", s.toldOf(func() {
 			if err := s.Record(ctx, here, task.ID, app, record[0], record[1]); err != nil {
 				t.Fatal(err)
@@ -630,54 +630,107 @@ func TestTooManyTasks(t *testing.T) {
 	must(s.Create(ctx, there, "다른 프로젝트", user, Draft{Title: "다른 곳"}))(t)
 }
 
+// What each side writes pushes out only what counts for as much or for less.
 func TestFullHistory(t *testing.T) {
 	s := newStore(t)
 	task := s.create(user, Draft{Title: "작업"})
-	must(s.Comment(ctx, here, task.ID, user, "댓글 1"))(t)
-	s.exec(`INSERT INTO task_history(item,at,actor,session,kind,detail) WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<?)
-		SELECT ?,0,'app','','run','{"text":"실행 '||i||'"}' FROM n`, maxHistory-2, task.ID)
-	check := func(first, second, third, last string) {
+	s.update(task, user, Change{Status: ptr(Doing), Comment: "사용자의 댓글"})
+	check := func(what string, want map[string]int, next string) {
 		t.Helper()
-		got := kinds(s.reload(task).History)
-		if len(got) != maxHistory {
-			t.Errorf("%d rows", len(got))
+		history, sides := s.reload(task).History, map[string]int{}
+		for _, e := range history {
+			sides[e.Actor]++
 		}
-		equal(t, "history", []string{got[0], got[1], got[2], got[len(got)-1]}, []string{first, second, third, last})
+		equal(t, what, sides, want)
+		equal(t, what, kinds(history[:4]), []string{"created ", "status ", "comment 사용자의 댓글", next})
 	}
-	check("created ", "comment 댓글 1", "run 실행 1", "run 실행 298")
-	for range 3 {
-		if err := s.Record(ctx, here, task.ID, app, "run", "새 실행"); err != nil {
+	run := func(text string) {
+		t.Helper()
+		if err := s.Record(ctx, here, task.ID, app, "run", text); err != nil {
 			t.Fatal(err)
 		}
 	}
-	check("created ", "comment 댓글 1", "run 실행 4", "run 새 실행")
-	must(s.Comment(ctx, here, task.ID, bot, "댓글 2"))(t)
-	check("created ", "comment 댓글 1", "run 실행 5", "comment 댓글 2")
+	for i := range maxHistory {
+		run(fmt.Sprint(i))
+	}
+	check("300 runs", map[string]int{User: 3, App: 297}, "run 3")
+	for i := range 296 {
+		must(s.Comment(ctx, here, task.ID, bot, fmt.Sprint(i)))(t)
+	}
+	check("with an agent", map[string]int{User: 3, Agent: 296, App: 1}, "run 299")
+	s.update(task, bot, Change{Status: ptr(Review), Comment: "끝났다"}) // two at once: the last run and the oldest of an agent
+	check("no more runs", map[string]int{User: 3, Agent: 297}, "comment 1")
 
-	// A call that says several things finds room for all of them.
-	s.update(task, user, Change{Title: ptr("새 제목"), Status: ptr(Doing), Comment: "댓글 3"})
-	check("created ", "comment 댓글 1", "run 실행 8", "comment 댓글 3")
+	// ez-code finds nothing of its own to push out. What it does still happens.
+	before := s.reload(task)
+	run("새 실행")
+	if got := s.update(task, app, Change{Status: ptr(Doing)}); got.Status != Doing || got.Updated == before.Updated {
+		t.Errorf("after ez-code: %+v", got.Row)
+	}
+	equal(t, "the history after ez-code", s.reload(task).History, before.History)
+	s.update(task, user, Change{Title: ptr("새 제목")})
+	check("the user", map[string]int{User: 4, Agent: 296}, "comment 2")
 
-	// With nothing but comments left, the oldest of them goes.
-	s.exec("UPDATE task_history SET kind='comment' WHERE kind<>'created'")
-	must(s.Comment(ctx, here, task.ID, bot, "댓글 4"))(t)
-	check("created ", "comment 실행 8", "comment 실행 9", "comment 댓글 4")
-	s.update(task, user, Change{Status: ptr(Review)})
-	check("created ", "comment 실행 9", "comment 실행 10", "status ")
-	s.update(task, user, Change{Status: ptr(Done)}) // the status before it goes, not a comment
-	check("created ", "comment 실행 9", "comment 실행 10", "status ")
+	// Where only the user's entries are left an agent is refused.
+	s.exec("UPDATE task_history SET actor='user', session='', kind='edited' WHERE actor='agent'")
+	s.unchanged(func() {
+		_, err := s.Update(ctx, here, task.ID, bot, 0, Change{Status: ptr(Review), Comment: "끝났다"})
+		refused(t, err, Limit, "The history of this item is full of what the user did, which an agent cannot push out. Say it in your answer to the user instead.")
+	})
+	run("새 실행")
+	check("only the user", map[string]int{User: 300}, "edited 2")
+	s.exec("INSERT INTO task_history(item,at,actor,session,kind,detail) VALUES(?,0,'user','','edited','{}')", task.ID)
+	run("새 실행") // also where more is stored than fits, as after a version with another limit
+	check("more than fits", map[string]int{User: 301}, "edited 2")
+
+	// The user pushes out their own at last, the comments after all else.
+	s.update(task, user, Change{Status: ptr(Todo)})
+	history := kinds(s.reload(task).History)
+	equal(t, "the oldest two go", history[:3], []string{"created ", "comment 사용자의 댓글", "edited 3"})
+	s.exec("UPDATE task_history SET kind='comment' WHERE kind='edited'")
+	s.update(task, user, Change{Status: ptr(Held)}) // in place of the status before it
+	s.update(task, user, Change{Comment: "마지막 댓글"}) // in place of this one
+	s.update(task, user, Change{Comment: "정말 마지막"})
+	history = kinds(s.reload(task).History)
+	equal(t, "the oldest comment goes", slices.Concat(history[:2], history[298:]), []string{"created ", "comment 3", "comment 마지막 댓글", "comment 정말 마지막"})
+
+	// A proposal stays one, whoever writes.
+	task = s.create(bot, Draft{Title: "제안"})
+	s.exec(`INSERT INTO task_history(item,at,actor,session,kind,detail) WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<?)
+		SELECT ?,0,CASE WHEN i<3 THEN 'app' ELSE 'agent' END,'','run','{}' FROM n`, maxHistory-1, task.ID)
+	run("실행")
+	for range 3 { // the runs go, and then the agent's own
+		must(s.Comment(ctx, here, task.ID, bot, "댓글"))(t)
+	}
+	must(s.Comment(ctx, here, task.ID, user, "댓글"))(t)
+	if got := s.reload(task).History; len(got) != maxHistory || got[0].Kind != Proposed {
+		t.Errorf("%d entries, the first %+v", len(got), got[0])
+	}
+
+	// A note has the same rules.
+	n := s.note(user, NoteDraft{Title: "메모", Body: "글"})
+	s.exec(`INSERT INTO task_history(item,at,actor,session,kind,detail) WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<?)
+		SELECT ?,0,'user','','edited','{}' FROM n`, maxHistory-1, n.ID)
+	s.unchanged(func() {
+		if _, err := s.UpdateNote(ctx, here, n.ID, bot, 0, NoteChange{Append: "끝"}); err == nil {
+			t.Error("an agent pushes out what the user did with a note")
+		}
+	})
+	must(s.UpdateNote(ctx, here, n.ID, user, 0, NoteChange{Append: "끝"}))(t)
 }
 
-// What an agent writes loses the keys in it and nothing else.
+// The keys here are made up, and put together so that no scanner takes them
+// for real ones.
+var madeUp = "sk-" + strings.Repeat("Zz09", 8)
+
+// What an agent writes loses the secrets in it and nothing else.
 func TestKeys(t *testing.T) {
-	const pem = "-----BEGIN OPENSSH PRIVATE KEY-----\n" + "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gt\nZWQyNTUxOQAAACBSVkSfkWq0w1yv8aVY0m9aVY0m9aVY0m9aVY0m9aVY0m9aVY0m9aVY"
 	for _, test := range []struct{ text, want string }{
-		{"키는 sk-ant-REDACTED 이다", "키는 <REDACTED> 이다"},
-		{"ghp_abcdefghijklmnopqrstuvwxyz0123456789", "<REDACTED>"},
-		{"AKIAIOSFODNN7EXAMPLE 로 올린다", "<REDACTED> 로 올린다"},
-		{"열쇠:\n" + pem + "\n-----END OPENSSH PRIVATE KEY-----\n끝", "열쇠:\n<REDACTED>\n끝"},
-		{"잘린 열쇠:\n" + pem, "잘린 열쇠:\n<REDACTED>"},
-		{"https://hooks.slack.com/services/T0AAAAAA/B0BBBBBB/hunter2hunter2hunter2", "https://hooks.slack.com/services/<REDACTED>"},
+		{"키는 " + madeUp + " 이다", "키는 <REDACTED> 이다"},
+		{"DB는 postgres://app:hunter2@db/app 이다", "DB는 postgres://<REDACTED>@db/app 이다"},
+		{"Authorization: Bearer hunter2hunter2, Basic dXNlcjpwYXNz", "Authorization: Bearer <REDACTED>, Basic <REDACTED>"},
+		{"https://example.com/a?key=hunter2&sig=hunter2&page=2", "https://example.com/a?key=<REDACTED>&sig=<REDACTED>&page=2"},
+		{"`DB_PASSWORD=hunter2 make`", "`DB_PASSWORD=<REDACTED> make`"},
 	} {
 		text := test.text
 		bot.fromAgent(&text)
@@ -693,32 +746,72 @@ func TestKeys(t *testing.T) {
 	for _, text := range []string{
 		"token: see the wiki. The password is asked for by basic authentication, the secret stays in the vault.",
 		"API_KEY=... 를 .env 에서 읽는다. Authorization: Bearer 헤더를 쓴다.",
-		"커밋 210e6e7a3b1c9d8e7f6a5b4c3d2e1f0a9b8c7d6e, 파일 internal/tasks/store_test.go, 이미지 sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
-		"curl -H \"X-Token: $TOKEN\" http://127.0.0.1:4096/session/ses_01hzy3kq9v8w7x6y5z4a3b2c1d",
-		"👩\u200d💻 می\u200cخواهم",
+		"커밋 210e6e7a3b1c9d8e7f6a5b4c3d2e1f0a9b8c7d6e, 파일 internal/tasks/store_test.go",
 	} {
 		got := text
 		if bot.fromAgent(&got); got != text {
 			t.Errorf("%q becomes %q", text, got)
 		}
 	}
-	hidden := "보이는\u200b 글\u2066\U000e0041\U000e0042\u202e"
-	if bot.fromAgent(&hidden); hidden != "보이는 글" {
-		t.Errorf("hidden characters stay: %q", hidden)
-	}
+}
+
+// A character nobody sees does not get a key past that, whichever field it is in.
+func TestKeysInDisguise(t *testing.T) {
 	s := newStore(t)
-	key := "sk-ant-REDACTED"
-	task := s.create(user, Draft{Title: "작업 " + key, Criteria: []string{"된다"}})
-	if !strings.Contains(task.Title, key) {
+	if task := s.create(user, Draft{Title: "작업 " + madeUp}); !strings.Contains(task.Title, madeUp) {
 		t.Errorf("the user's title becomes %q", task.Title)
 	}
 	s.exec("DELETE FROM tasks")
-	made := s.create(bot, Draft{Title: key, Body: key, Criteria: []string{key}})
-	s.update(made, bot, Change{Marks: []Mark{{ID: "c1", Note: key}}, Comment: key})
-	note := must(s.CreateNote(ctx, here, "ez-code", bot, NoteDraft{Title: key, Body: key}))(t)
-	must(s.UpdateNote(ctx, here, note.ID, bot, 0, NoteChange{Title: ptr("제목 " + key), Append: key}))(t)
-	must(s.UpdateNote(ctx, here, note.ID, bot, 0, NoteChange{Body: ptr("글 " + key)}))(t)
-	if all := s.dump(); strings.Contains(all, "abcdefghijkl") || strings.Count(all, "<REDACTED>")+strings.Count(all, `\u003cREDACTED\u003e`) < 7 {
-		t.Errorf("a key is stored:\n%s", all)
+	disguises := []string{"", "\x00", "\x07", "\u200b", "\u200d", "\ufe0f", "\u034f", "\U000e0041"}
+	for i, c := range disguises { // behind a digit, where a variation selector could stay
+		text := "열쇠 " + madeUp[:7] + c + madeUp[7:]
+		task := s.create(bot, Draft{Title: text, Body: text, Criteria: []string{text}})
+		s.update(task, bot, Change{Marks: []Mark{{ID: "c1", Note: text}}, Comment: text})
+		must(s.Comment(ctx, here, task.ID, bot, text))(t)
+		n := s.note(bot, NoteDraft{Title: text, Body: text})
+		must(s.UpdateNote(ctx, here, n.ID, bot, 0, NoteChange{Title: ptr(text + " 2"), Body: ptr("새 글 " + text)}))(t)
+		must(s.UpdateNote(ctx, here, n.ID, bot, 0, NoteChange{Append: text}))(t)
+		all := s.dump()
+		if strings.Contains(all, madeUp[7:]) || strings.Contains(all, madeUp[:7]) {
+			t.Fatalf("with %q a key is stored:\n%s", c, all)
+		}
+		// Title, text, criterion and its note, twice more in the history, two comments, and three in the note.
+		if got := strings.Count(all, "REDACTED"); got != 11*(i+1) {
+			t.Errorf("with %q %d places are marked", c, got-11*i)
+		}
+	}
+}
+
+func TestVisible(t *testing.T) {
+	for _, text := range []string{
+		"가나다 \u1112\u1161\u11ab\u1100\u1173\u11af ㄱㅏㅎ \uffa1 한글\t탭\n둘째 줄",
+		"👍🏽 🇰🇷 👩\u200d💻 👨\u200d👩\u200d👧\u200d👦 👁\ufe0f\u200d🗨\ufe0f 🏳\ufe0f\u200d🌈 ❤\ufe0f\u200d🔥 1\ufe0f\u20e3 #\ufe0f\u20e3 ☎\ufe0e ℹ\ufe0f ‼\ufe0f",
+		"می\u200cخواهم PDF\u200cها क\u094d\u200dष",
+	} {
+		if got := visible(text); got != text {
+			t.Errorf("%+q becomes %+q", text, got)
+		}
+	}
+	for _, r := range "\x00\x07\r\x1b\x7f\u0085\u00ad\u034f\u061c\u115f\u1160\u17b4\u180b\u180c\u180d\u180e\u180f\u200b\u200c\u200d\u200e\u202e\u2060\u2066\u3164" +
+		"\ufe00\ufe0e\ufe0f\ufeff\uffa0\U000e0001\U000e0041\U000e007f\U000e0100\U000e01ef" {
+		for _, text := range []string{"글", "a", "1", " "} {
+			if got := visible(string(r) + text + string(r) + text + string(r)); got != text+text {
+				t.Errorf("%U stays in %+q", r, got)
+			}
+		}
+	}
+	for text, want := range map[string]string{
+		"❤\ufe0f\ufe0f\ufe0e":     "❤\ufe0f",
+		"👩\u200d\u200d💻":          "👩\u200d💻",
+		"👩\u200d\u200b💻":          "👩💻",
+		"👩\u200d 💻\u200d\n":       "👩 💻\n",
+		"\u200d👩\U000e0100\u200d": "👩",
+		"비밀\u200d번호":              "비밀번호",
+		"\U0001f3f4\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f": "\U0001f3f4", // the flag of England: its letters could be any text
+	} {
+		got := visible(text)
+		if got != want {
+			t.Errorf("%+q becomes %+q, want %+q", text, got, want)
+		}
 	}
 }

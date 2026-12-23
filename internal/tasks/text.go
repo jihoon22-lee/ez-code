@@ -1,7 +1,6 @@
 package tasks
 
 import (
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -121,36 +120,51 @@ func (l Link) check() (Link, error) {
 	return l, nil
 }
 
-// keyForms finds what can be a key by its form alone: a private key, also one
-// that breaks off, an address that is one, and a run of the characters keys
-// are made of.
-var keyForms = regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----(?:.*?-----END [A-Z ]*PRIVATE KEY-----|(?:\s*[A-Za-z0-9+/=]{40,})+)` +
-	`|hooks\.slack\.com/services/[A-Za-z0-9/_-]+|api\.telegram\.org/bot[0-9]+:[A-Za-z0-9_-]+` +
-	`|[A-Za-z0-9_.-]{15,}`)
-
 // fromAgent cleans the texts an agent wrote before they are kept. What the
 // user writes stays as it is.
 //
-// Keys go. redact knows their forms, but it also goes by the words around a
-// value: it would take "token: see the wiki" and "basic authentication" for
-// secrets. So it sees only the parts that can be a key, each by itself.
+// What nobody sees goes first and the secrets after it. The other way round a
+// key with such a character in it would pass and then be whole: nothing that
+// is done to the text later takes a character out of its middle.
 func (by Actor) fromAgent(texts ...*string) {
 	if by.Kind != Agent {
 		return
 	}
 	for _, text := range texts {
-		*text = keyForms.ReplaceAllStringFunc(visible(*text), redact.Secrets)
+		*text = redact.Prose(visible(lines(*text)))
 	}
 }
 
-// visible leaves out characters nobody sees: a person would decide on
-// something else than the next model reads. The two joiners stay, which
-// emoji and some scripts are written with.
+// visible leaves out what nobody sees: control characters and those that are
+// drawn as nothing. A person would decide on something else than the next model
+// reads. What emoji and some scripts are written with stays where it does
+// something: one sign that says how to draw the symbol before it, and one
+// joiner between two characters. In an English or Korean word a joiner does
+// nothing but hide the word from redact.
 func visible(s string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.Is(unicode.Cf, r) && r != '\u200c' && r != '\u200d' {
-			return -1
+	var out strings.Builder
+	last := ' '                    // the one that was kept last
+	text := append([]rune(s), ' ') // so that something stands behind each
+	for i, r := range text[:len(text)-1] {
+		next, keep := text[i+1], !hidden(r)
+		switch r {
+		case '\ufe0e', '\ufe0f': // five emoji are no symbols to Unicode, and a digit is one only in a keycap
+			keep = last > unicode.MaxASCII && unicode.Is(unicode.S, last) || strings.ContainsRune("‼⁉ℹ〰〽", last) ||
+				strings.ContainsRune("0123456789#*", last) && next == '\u20e3'
+		case '\u200c', '\u200d':
+			keep = !unicode.IsSpace(last) && !unicode.IsSpace(next) && !hidden(next) && (joined(last) || joined(next))
 		}
-		return r
-	}, s)
+		if keep {
+			out.WriteRune(r)
+			last = r
+		}
+	}
+	return out.String()
 }
+
+func hidden(r rune) bool {
+	return unicode.IsControl(r) && r != '\n' && r != '\t' ||
+		unicode.In(r, unicode.Cf, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
+}
+
+func joined(r rune) bool { return r > unicode.MaxASCII && !unicode.Is(unicode.Hangul, r) }
