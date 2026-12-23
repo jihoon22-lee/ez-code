@@ -352,6 +352,31 @@ func TestObserve(t *testing.T) {
 	}
 }
 
+// The session's own record and the stream tell of the same end, and not at the
+// same millisecond. Whichever comes first, an end that was seen stays seen.
+func TestAnEndToldTwice(t *testing.T) {
+	for _, apart := range []int64{-3, 0, 3} {
+		var tr Tracker
+		begin(&tr, 100)
+		tr.Apply("session.execution.snapshot", map[string]any{"status": "succeeded", "started": 100.0, "ended": 500.0}, 500)
+		tr.Apply("session.execution.succeeded", nil, 500+apart)
+		if got := tr.Summary(Context{Status: "idle", Now: 600}); got.State != Done || got.Ended != 500 {
+			t.Fatalf("%d ms apart: %+v", apart, got)
+		}
+		if got := tr.Summary(Context{Status: "idle", Now: 600, Seen: 500}); got.State != Idle {
+			t.Fatalf("%d ms apart, seen: %+v", apart, got)
+		}
+	}
+	// An end long after it is the end of a run whose start the stream lost.
+	var tr Tracker
+	begin(&tr, 100)
+	tr.Apply("session.execution.succeeded", nil, 500)
+	tr.Apply("session.execution.succeeded", nil, 5000)
+	if got := tr.Summary(Context{Status: "idle", Now: 6000, Seen: 500}); got.State != Done || got.Ended != 5000 {
+		t.Fatalf("a later end: %+v", got)
+	}
+}
+
 func TestCurrentCall(t *testing.T) {
 	tr := New("/w")
 	begin(tr, 100)
