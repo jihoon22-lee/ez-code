@@ -5,6 +5,7 @@ import {
   daemonZone,
   daemonZoneLabel,
   dateTimeText,
+  endText,
   formBody,
   formFromSchedule,
   formProblem,
@@ -97,6 +98,22 @@ describe("labels", () => {
     expect(repeatText(schedule({ repeat: "weekly", days: (1 << 0) | (1 << 6) | (1 << 1), minute: 0 }), SEOUL, NOW)).toBe("매주 월·토·일 00:00");
     expect(repeatText(schedule({ repeat: "once", at: Date.UTC(2026, 11, 24, 0, 0) }), SEOUL, NOW)).toBe("한 번 12월 24일 09:00");
     expect(repeatText(schedule({ repeat: "once", at: Date.UTC(2027, 0, 2, 0, 0) }), SEOUL, NOW)).toBe("한 번 2027년 1월 2일 09:00");
+    for (const [every, text] of [[5, "5분마다"], [60, "1시간마다"], [90, "1시간 30분마다"], [1440, "1일마다"], [10080, "7일마다"], [1500, "25시간마다"]] as const) {
+      expect(repeatText(schedule({ repeat: "interval", every }), SEOUL, NOW)).toBe(text);
+    }
+  });
+
+  it("says how long a repeating schedule goes on, by the Daemon's day", () => {
+    expect(endText(schedule(), SEOUL, NOW)).toBeNull();
+    expect(endText(schedule({ maxRuns: 10 }), SEOUL, NOW)).toEqual({ text: "10번 중 0번 실행함", over: false });
+    expect(endText(schedule({ maxRuns: 10, runs: 10, enabled: false }), SEOUL, NOW)).toMatchObject({ over: true });
+    // Turned off by hand before its end.
+    expect(endText(schedule({ maxRuns: 10, runs: 4, enabled: false }), SEOUL, NOW)).toMatchObject({ over: false });
+    // NOW is already the 11th in Seoul and still the 10th in New York.
+    const last = schedule({ until: "2026-12-10", enabled: false });
+    expect(endText(last, SEOUL, NOW)).toEqual({ text: "12월 10일까지", over: true });
+    expect(endText(last, NEW_YORK, NOW)).toEqual({ text: "12월 10일까지", over: false });
+    expect(endText(schedule({ until: "2027-01-31" }), SEOUL, NOW)?.text).toBe("2027년 1월 31일까지");
   });
 
   it("gives the next run in this browser's zone, and the Daemon's when it reads differently", () => {
@@ -113,13 +130,23 @@ describe("labels", () => {
     expect(statusLabel("deferred")).toBe("연기됨");
     expect(statusLabel("missed")).toBe("놓침");
     expect(statusLabel("failed")).toBe("실패");
+    expect(statusLabel("passed")).toBe("건너뜀");
+    expect(statusLabel("ended")).toBe("끝남");
     expect(statusLabel("")).toBe("아직 실행하지 않음");
     expect(scheduleName(schedule())).toBe("빌드 상태를 확인해 줘");
     expect(scheduleName(schedule({ title: " 아침 점검 " }))).toBe("아침 점검");
     expect(scheduleName(schedule({ text: "\n\n" + "가".repeat(100) }))).toBe("가".repeat(80) + "…");
+    // One that gives a task goes by the task, not by what is added to it.
+    const forTask = schedule({ task: "t1", text: "어제 이후만" });
+    expect(scheduleName(forTask, { number: 12, title: "토큰 만료" })).toBe("#12 토큰 만료");
+    expect(scheduleName(forTask)).toBe("작업 맡기기");
+    expect(scheduleName({ ...forTask, title: "아침 점검" }, { number: 12, title: "토큰 만료" })).toBe("아침 점검");
     expect(targetText(schedule(), { sessionTitle: "결제 리팩터링" })).toBe("세션 · 결제 리팩터링");
     expect(targetText(schedule(), {})).toBe("세션 · 목록에 없는 세션");
     expect(targetText(schedule({ session: "", model: "fixture/local" }), { projectName: "ez-code", workspaceName: "main" })).toBe("새 세션 · ez-code · main · fixture/local");
+    expect(targetText(schedule({ session: "", model: "fixture/local", variant: "high", worktree: true }), { projectName: "ez-code", workspaceName: "main" })).toBe(
+      "새 Worktree의 새 세션 · ez-code · main · fixture/local · high",
+    );
   });
 
   it("reads and writes times of day", () => {
@@ -153,16 +180,52 @@ describe("the form", () => {
   it("sends every target field, so switching targets clears the other one", () => {
     expect(formBody(newSession(), SEOUL)).toEqual({
       title: "", text: "점검해 줘", project: "proj", workspace: "ws", session: "", provider: "p", agent: "build", model: "fixture/local",
-      repeat: "daily", days: 0, minute: 540, at: 0, enabled: true,
+      variant: "", worktree: false, task: "", repeat: "daily", days: 0, minute: 540, at: 0, every: 0, maxRuns: 0, until: "", enabled: true,
     });
-    const session = formBody(newSession({ target: "session", session: "p~s1", title: "  아침 " }), SEOUL);
-    expect(session).toMatchObject({ session: "p~s1", provider: "", agent: "", model: "", title: "아침" });
+    const session = formBody(newSession({ target: "session", session: "p~s1", title: "  아침 ", variant: "high", worktree: true }), SEOUL);
+    expect(session).toMatchObject({ session: "p~s1", provider: "", agent: "", model: "", variant: "", worktree: false, title: "아침" });
   });
 
   it("turns weekly and once into the Daemon's fields", () => {
     expect(formBody(newSession({ repeat: "weekly", days: (1 << 1) | (1 << 3), time: "07:00" }), SEOUL)).toMatchObject({ repeat: "weekly", days: 10, minute: 420, at: 0 });
     expect(formBody(newSession({ repeat: "once", date: "2026-12-24", time: "09:00" }), SEOUL)).toMatchObject({ repeat: "once", days: 0, minute: 0, at: Date.UTC(2026, 11, 24, 0, 0) });
     expect(formBody(newSession({ repeat: "once", date: "2026-12-24", time: "09:00" }), NEW_YORK).at).toBe(Date.UTC(2026, 11, 24, 14, 0));
+  });
+
+  it("gives a task, with or without something to add", () => {
+    const form = newSession({ kind: "task", task: "t1", text: "" });
+    expect(formProblem(form, SEOUL, NOW)).toBeUndefined();
+    expect(formBody(form, SEOUL)).toMatchObject({ task: "t1", text: "" });
+    expect(formProblem({ ...form, task: "" }, SEOUL, NOW)).toBe("맡길 작업을 고르세요.");
+    // Back to a message, the task that was picked is not sent.
+    expect(formBody({ ...form, kind: "message", text: "점검해 줘" }, SEOUL).task).toBe("");
+    expect(blankForm(SEOUL, NOW, { task: "t1" }).kind).toBe("task");
+  });
+
+  it("repeats after an interval, which goes on from where it began", () => {
+    const form = newSession({ repeat: "interval", every: "2", unit: 60, maxRuns: " 10 ", until: "2026-12-31", time: "" });
+    expect(formProblem(form, SEOUL, NOW)).toBeUndefined();
+    expect(formBody(form, SEOUL)).toMatchObject({ repeat: "interval", every: 120, at: 0, minute: 0, days: 0, maxRuns: 10, until: "2026-12-31" });
+    const at = Date.UTC(2026, 11, 1);
+    const stored = formFromSchedule(schedule({ repeat: "interval", every: 120, at, maxRuns: 10, until: "2026-12-31" }), SEOUL, NOW);
+    expect(stored).toMatchObject({ every: "2", unit: 60, maxRuns: "10", until: "2026-12-31" });
+    expect(formBody({ ...stored, text: "다른 말" }, SEOUL)).toMatchObject({ every: 120, at });
+    expect(formBody({ ...stored, every: "120", unit: 1 }, SEOUL)).toMatchObject({ every: 120, at });
+    expect(formBody({ ...stored, every: "3" }, SEOUL)).toMatchObject({ every: 180, at: 0 });
+    expect(formFromSchedule(schedule({ repeat: "interval", every: 90, at }), SEOUL, NOW)).toMatchObject({ every: "90", unit: 1 });
+    expect(formFromSchedule(schedule({ repeat: "interval", every: 2880, at }), SEOUL, NOW)).toMatchObject({ every: "2", unit: 1440 });
+    for (const [every, unit] of [["4", 1], ["", 1], ["1.5", 60], ["-5", 1], ["8", 1440]] as const) {
+      expect(formProblem({ ...form, every, unit }, SEOUL, NOW)).toBe("실행 간격은 5분부터 7일까지 정할 수 있습니다.");
+    }
+  });
+
+  it("ends after so many runs or a day, unless it runs once", () => {
+    for (const maxRuns of ["0", "1001", "열 번", "-1"]) expect(formProblem(newSession({ maxRuns }), SEOUL, NOW)).toBe("최대 횟수는 1번부터 1000번까지 정할 수 있습니다.");
+    expect(formBody(newSession({ maxRuns: "1000", until: "2027-01-31" }), SEOUL)).toMatchObject({ maxRuns: 1000, until: "2027-01-31" });
+    // What was typed for another kind of repeat does not stand in the way.
+    const once = newSession({ repeat: "once", date: "2026-12-24", maxRuns: "0", until: "2026-12-01", every: "0" });
+    expect(formProblem(once, SEOUL, NOW)).toBeUndefined();
+    expect(formBody(once, SEOUL)).toMatchObject({ maxRuns: 0, until: "", every: 0 });
   });
 
   it("says what is missing before it is sent", () => {

@@ -1,111 +1,16 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ApiError } from "../../lib/api";
-import {
-  createSchedule,
-  daemonZoneLabel,
-  dayName,
-  formBody,
-  formProblem,
-  toggleDay,
-  updateSchedule,
-  WEEK_ORDER,
-  type ScheduleForm,
-  type ScheduleRepeat,
-  type ZoneSpec,
-} from "../../lib/schedules";
+import { createSchedule, formBody, formProblem, updateSchedule, type ScheduleForm, type ZoneSpec } from "../../lib/schedules";
 import type { ScheduleNotice } from "../../lib/schedule-notices";
 import type { Project, Provider, Session } from "../../lib/types";
-import { cn, workspaceLabel } from "../../lib/utils";
-import { Modal } from "../../ui/dialog";
+import { workspaceLabel } from "../../lib/utils";
+import { isOpen, STATUS_LABEL } from "../../lib/work";
+import { useWork, type ListedTask } from "../../store/work";
+import { DialogActions, Modal } from "../../ui/dialog";
 import { Choice, Field, FormError, TextArea } from "../../ui/form";
 import { Button, Input, Select } from "../../ui/primitives";
-
-const REPEATS: { id: ScheduleRepeat; label: string }[] = [
-  { id: "once", label: "한 번" },
-  { id: "daily", label: "매일" },
-  { id: "weekdays", label: "평일" },
-  { id: "weekly", label: "매주" },
-];
-
-/** Sessions a schedule can target: root sessions that are not archived or read-only reviews. */
-export function schedulableSessions(sessions: readonly Session[]): Session[] {
-  return sessions.filter((s) => !s.parentNative && !s.archived && !s.readOnlyReview);
-}
-
-/** Keeps the new-session choices to what the chosen Provider reports. */
-export function settleChoices(form: ScheduleForm, providers: readonly Provider[], projects: readonly Project[]): ScheduleForm {
-  const next = { ...form };
-  const project = projects.find((p) => p.id === next.project) ?? projects[0];
-  next.project = project?.id ?? "";
-  if (!project?.workspaces.some((w) => w.id === next.workspace)) next.workspace = project?.workspaces[0]?.id ?? "";
-  const provider =
-    providers.find((p) => p.id === next.provider) ?? providers.find((p) => p.id === project?.defaultProvider) ?? providers[0];
-  next.provider = provider?.id ?? "";
-  if (!provider?.models.includes(next.model)) {
-    next.model =
-      (project?.defaultModel && provider?.models.includes(project.defaultModel) && project.defaultModel) ||
-      (provider?.defaultModel && provider.models.includes(provider.defaultModel) && provider.defaultModel) ||
-      provider?.models[0] ||
-      "";
-  }
-  if (!provider?.agents.includes(next.agent)) {
-    next.agent = (project?.defaultAgent && provider?.agents.includes(project.defaultAgent) && project.defaultAgent) || provider?.agents[0] || "";
-  }
-  return next;
-}
-
-export interface Unavailable {
-  provider: boolean;
-  model: boolean;
-  agent: boolean;
-}
-
-/**
- * Like settleChoices, but when `stored` (the schedule being edited) names a
- * Provider, model or agent the user has not changed, that value is kept as it
- * is even if it is not online or not listed; `unavailable` says which ones.
- */
-export function settleEdit(
-  form: ScheduleForm,
-  providers: readonly Provider[],
-  projects: readonly Project[],
-  stored?: ScheduleForm,
-): { shown: ScheduleForm; unavailable: Unavailable } {
-  const shown = settleChoices(form, providers, projects);
-  const none = { provider: false, model: false, agent: false };
-  if (!stored || stored.target !== "new" || !stored.provider || form.provider !== stored.provider) return { shown, unavailable: none };
-  shown.provider = stored.provider;
-  const online = providers.find((p) => p.id === stored.provider);
-  if (form.model === stored.model) shown.model = stored.model;
-  if (form.agent === stored.agent) shown.agent = stored.agent;
-  return {
-    shown,
-    unavailable: {
-      provider: !online,
-      model: Boolean(shown.model) && form.model === stored.model && !online?.models.includes(shown.model),
-      agent: Boolean(shown.agent) && form.agent === stored.agent && !online?.agents.includes(shown.agent),
-    },
-  };
-}
-
-const GONE = " (지금 사용할 수 없음)";
-
-/**
- * How the stored Provider of a schedule reads when it cannot be chosen now:
- * by its name while the Daemon still lists it (stopped, failed), by its ID
- * only once it is no longer registered.
- */
-export function unavailableProviderLabel(id: string, registered: readonly Pick<Provider, "id" | "name">[]): string {
-  return (registered.find((p) => p.id === id)?.name || id) + GONE;
-}
-
-export function unavailableNotes(u: Unavailable): string[] {
-  if (u.provider) return ["이 예약의 Provider가 지금 실행 중이 아닙니다. 그대로 저장하면 Provider·모델·에이전트 설정은 바뀌지 않습니다."];
-  const notes: string[] = [];
-  if (u.model) notes.push("이 예약의 모델이 Provider의 목록에 더 이상 없습니다. 그대로 저장하면 모델 설정은 바뀌지 않습니다.");
-  if (u.agent) notes.push("이 예약의 에이전트 모드가 Provider의 목록에 더 이상 없습니다. 그대로 저장하면 에이전트 설정은 바뀌지 않습니다.");
-  return notes;
-}
+import { RepeatFields } from "./RepeatFields";
+import { ALL_AVAILABLE, GONE, schedulableSessions, settleEdit, unavailableNotes, unavailableProviderLabel, type Unavailable } from "./schedule-choices";
 
 export function ScheduleDialog({
   open,
@@ -120,6 +25,7 @@ export function ScheduleDialog({
   registered,
   sessions,
   notice,
+  note,
   onSaved,
 }: {
   open: boolean;
@@ -139,6 +45,8 @@ export function ScheduleDialog({
   sessions: Session[];
   /** The edited schedule's notice: its target is gone. */
   notice?: ScheduleNotice;
+  /** What to know before one more is made. */
+  note?: ReactNode;
   onSaved: () => void;
 }) {
   const [form, setForm] = useState(initial);
@@ -152,14 +60,16 @@ export function ScheduleDialog({
     }
   }, [open, initial]);
 
-  const choices = useMemo(() => schedulableSessions(sessions), [sessions]);
-  // Editing keeps the stored Provider, model and agent until the user changes them.
+  const tasks = useWork((s) => s.tasks);
+  const forTask = form.kind === "task";
+  // Editing keeps the stored Provider, model, agent and effort until the user changes them.
   const settled = form.target === "new" ? settleEdit(form, providers, projects, editing ? initial : undefined) : undefined;
   const shown = settled?.shown ?? form;
-  const gone = settled?.unavailable ?? { provider: false, model: false, agent: false };
-  const notes = unavailableNotes(gone);
-  const project = projects.find((p) => p.id === shown.project);
-  const provider = providers.find((p) => p.id === shown.provider);
+  const gone = settled?.unavailable ?? ALL_AVAILABLE;
+  const choices = useMemo(
+    () => schedulableSessions(sessions).filter((s) => !forTask || !form.task || s.project === form.project),
+    [sessions, forTask, form.task, form.project],
+  );
   const set = (patch: Partial<ScheduleForm>) => setForm((f) => ({ ...f, ...patch }));
   const problem = formProblem(shown, daemon, now);
 
@@ -187,13 +97,16 @@ export function ScheduleDialog({
     }
   }
 
-  const zoneNote = zoneDiffers ? ` (Daemon 시간대 ${daemonZoneLabel(daemon)})` : "";
   return (
     <Modal
       open={open}
       onOpenChange={(next) => !busy && onOpenChange(next)}
       title={editing ? "예약 편집" : "예약 만들기"}
-      description="정한 시각에 프롬프트를 세션의 대기열에 넣습니다. 세션이 작업 중이면 끝난 뒤에 보냅니다."
+      description={
+        forTask
+          ? "정한 시각에 작업을 세션에 맡깁니다. 세션이 다른 일을 하고 있으면 끝난 뒤에 전합니다."
+          : "정한 시각에 메시지를 세션의 대기열에 넣습니다. 세션이 작업 중이면 끝난 뒤에 보냅니다."
+      }
       className="max-w-xl"
     >
       <form
@@ -211,18 +124,36 @@ export function ScheduleDialog({
             {notice.message} 다른 대상을 고르거나 예약을 삭제하세요.
           </p>
         )}
+        {note}
+        <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="예약할 일">
+          <Choice checked={!forTask} onClick={() => set({ kind: "message" })} disabled={busy}>
+            메시지 보내기
+          </Choice>
+          <Choice checked={forTask} onClick={() => set({ kind: "task" })} disabled={busy}>
+            작업 맡기기
+          </Choice>
+        </div>
+        {forTask ? (
+          <>
+            <TaskField tasks={tasks} projects={projects} value={form.task} disabled={busy} onChange={(task) => set(taskPatch(form, task))} />
+            <Field label="덧붙일 말 (선택)">
+              <TextArea value={form.text} onChange={(e) => set({ text: e.target.value })} rows={2} disabled={busy} placeholder="예: 어제 이후에 바뀐 것만 확인해 주세요" />
+            </Field>
+          </>
+        ) : (
+          <Field label="메시지">
+            <TextArea
+              value={form.text}
+              onChange={(e) => set({ text: e.target.value })}
+              rows={4}
+              aria-label="예약할 메시지"
+              disabled={busy}
+              placeholder="예: 오늘 들어온 변경을 검토하고 테스트를 실행해 줘"
+            />
+          </Field>
+        )}
         <Field label="이름 (선택)">
-          <Input value={form.title} maxLength={240} placeholder="비워 두면 메시지 첫 줄" onChange={(e) => set({ title: e.target.value })} disabled={busy} />
-        </Field>
-        <Field label="메시지">
-          <TextArea
-            value={form.text}
-            onChange={(e) => set({ text: e.target.value })}
-            rows={4}
-            aria-label="예약할 메시지"
-            disabled={busy}
-            placeholder="예: 오늘 들어온 변경을 검토하고 테스트를 실행해 줘"
-          />
+          <Input value={form.title} maxLength={240} placeholder={forTask ? "비워 두면 작업 제목" : "비워 두면 메시지 첫 줄"} onChange={(e) => set({ title: e.target.value })} disabled={busy} />
         </Field>
 
         <fieldset className="space-y-2">
@@ -232,7 +163,7 @@ export function ScheduleDialog({
               기존 세션
             </Choice>
             <Choice checked={form.target === "new"} onClick={() => set({ target: "new" })} disabled={busy}>
-              실행할 때마다 새 세션
+              {form.repeat === "once" ? "새 세션" : "실행할 때마다 새 세션"}
             </Choice>
           </div>
           {form.target === "session" ? (
@@ -245,126 +176,159 @@ export function ScheduleDialog({
                 </option>
               ))}
             </Select>
-          ) : providers.length === 0 && !gone.provider ? (
-            <p className="rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-[12px] text-warning">
-              실행 중인 Provider가 없어 모델과 Agent 모드를 고를 수 없습니다. Provider를 시작한 뒤 다시 여세요.
-            </p>
           ) : (
-            <div className="grid gap-2 sm:grid-cols-2">
-              <Field label="프로젝트">
-                <Select className="w-full" value={shown.project} onChange={(e) => set({ project: e.target.value, workspace: "" })} disabled={busy}>
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label="작업 경로">
-                <Select className="w-full" value={shown.workspace} onChange={(e) => set({ workspace: e.target.value })} disabled={busy}>
-                  {(project?.workspaces ?? []).map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {workspaceLabel(w)}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label="Provider">
-                <Select className="w-full" value={shown.provider} onChange={(e) => set({ provider: e.target.value })} disabled={busy}>
-                  {gone.provider && <option value={shown.provider}>{unavailableProviderLabel(shown.provider, registered)}</option>}
-                  {providers.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label="모델">
-                <Select className="w-full" value={shown.model} onChange={(e) => set({ model: e.target.value })} disabled={busy}>
-                  {gone.model && <option value={shown.model}>{shown.model + GONE}</option>}
-                  {(provider?.models ?? []).map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label="에이전트 모드">
-                <Select className="w-full" value={shown.agent} onChange={(e) => set({ agent: e.target.value })} disabled={busy}>
-                  {gone.agent && <option value={shown.agent}>{shown.agent + GONE}</option>}
-                  {(provider?.agents ?? []).map((a) => (
-                    <option key={a} value={a}>
-                      {a}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              {notes.length > 0 && (
-                <div role="note" className="space-y-1 rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-[12px] text-warning break-words sm:col-span-2">
-                  {notes.map((n) => (
-                    <p key={n}>{n}</p>
-                  ))}
-                </div>
-              )}
-            </div>
+            <NewSessionFields
+              form={form}
+              shown={shown}
+              gone={gone}
+              set={set}
+              projects={projects}
+              providers={providers}
+              registered={registered}
+              disabled={busy}
+            />
           )}
         </fieldset>
 
-        <fieldset className="space-y-2">
-          <legend className="mb-1 text-[12px] font-medium text-dim">반복</legend>
-          <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="반복">
-            {REPEATS.map((r) => (
-              <Choice key={r.id} checked={form.repeat === r.id} onClick={() => set({ repeat: r.id })} disabled={busy}>
-                {r.label}
-              </Choice>
-            ))}
-          </div>
-          {form.repeat === "weekly" && (
-            <div className="flex flex-wrap gap-1" role="group" aria-label="요일">
-              {WEEK_ORDER.map((d) => {
-                const on = Boolean(form.days & (1 << d));
-                return (
-                  <button
-                    key={d}
-                    type="button"
-                    aria-pressed={on}
-                    disabled={busy}
-                    onClick={() => set({ days: toggleDay(form.days, d) })}
-                    className={cn(
-                      "h-8 w-8 cursor-pointer rounded-md border text-[12.5px] font-medium transition-colors",
-                      on ? "border-accent bg-accent text-accent-fg" : "border-border bg-panel2 text-dim hover:text-text",
-                    )}
-                  >
-                    {dayName(d)}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-          <div className="flex flex-wrap items-center gap-2">
-            {form.repeat === "once" && (
-              <Input type="date" aria-label="실행 날짜" className="w-auto" value={form.date} onChange={(e) => set({ date: e.target.value })} disabled={busy} />
-            )}
-            <Input type="time" aria-label="실행 시각" className="w-auto" value={form.time} onChange={(e) => set({ time: e.target.value })} disabled={busy} />
-            {zoneNote && <span className="text-[12px] text-faint">{zoneNote.trim()}</span>}
-          </div>
-        </fieldset>
+        <RepeatFields form={form} set={set} daemon={daemon} zoneDiffers={zoneDiffers} now={now} disabled={busy} />
 
         <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-text">
-          <input type="checkbox" checked={form.enabled} onChange={(e) => set({ enabled: e.target.checked })} disabled={busy} />
+          <input type="checkbox" checked={form.enabled} onChange={(e) => set({ enabled: e.target.checked })} disabled={busy} className="accent-accent" />
           켜기
         </label>
 
         <FormError>{error}</FormError>
-        <div className="flex justify-end gap-2 pt-1">
+        <DialogActions>
           <Button variant="ghost" disabled={busy} onClick={() => onOpenChange(false)}>
             취소
           </Button>
           <Button type="submit" variant="primary" disabled={busy}>
             {busy ? "저장 중…" : editing ? "저장" : "예약 만들기"}
           </Button>
-        </div>
+        </DialogActions>
       </form>
     </Modal>
+  );
+}
+
+/** A task stands in one Project, so what was chosen in another one no longer fits. */
+export function taskPatch(form: ScheduleForm, task: ListedTask | undefined): Partial<ScheduleForm> {
+  if (!task) return { task: "" };
+  return { task: task.id, ...(task.project === form.project ? {} : { project: task.project, workspace: "", session: "" }) };
+}
+
+function TaskField({
+  tasks,
+  projects,
+  value,
+  disabled,
+  onChange,
+}: {
+  tasks: readonly ListedTask[];
+  projects: readonly Project[];
+  value: string;
+  disabled: boolean;
+  onChange: (task: ListedTask | undefined) => void;
+}) {
+  const now = tasks.find((t) => t.id === value);
+  const open = tasks.filter((t) => t.id === value || (isOpen(t) && t.status !== "proposed"));
+  const groups = projects.flatMap((p) => {
+    const of = open.filter((t) => t.project === p.id);
+    return of.length ? [{ project: p, of }] : [];
+  });
+  return (
+    <Field label="작업">
+      <Select className="w-full" value={value} disabled={disabled} onChange={(e) => onChange(tasks.find((t) => t.id === e.target.value))}>
+        <option value="">{groups.length ? "작업을 고르세요" : "맡길 수 있는 작업이 없습니다"}</option>
+        {value && !now && <option value={value}>목록에 없는 작업</option>}
+        {groups.map(({ project, of }) => (
+          <optgroup key={project.id} label={project.name}>
+            {of.map((t) => (
+              <option key={t.id} value={t.id}>
+                #{t.number} {t.title}
+                {t.status === "todo" ? "" : ` (${STATUS_LABEL[t.status]})`}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </Select>
+    </Field>
+  );
+}
+
+function NewSessionFields({
+  form,
+  shown,
+  gone,
+  set,
+  projects,
+  providers,
+  registered,
+  disabled,
+}: {
+  form: ScheduleForm;
+  shown: ScheduleForm;
+  gone: Unavailable;
+  set: (patch: Partial<ScheduleForm>) => void;
+  projects: Project[];
+  providers: Provider[];
+  registered: Provider[];
+  disabled: boolean;
+}) {
+  if (providers.length === 0 && !gone.provider) {
+    return (
+      <p className="rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-[12px] text-warning">
+        실행 중인 Provider가 없어 모델과 Agent 모드를 고를 수 없습니다. Provider를 시작한 뒤 다시 여세요.
+      </p>
+    );
+  }
+  const project = projects.find((p) => p.id === shown.project);
+  const provider = providers.find((p) => p.id === shown.provider);
+  const variants = provider?.variants?.[shown.model] ?? [];
+  const notes = unavailableNotes(gone);
+  const select = (label: string, value: string, change: (value: string) => Partial<ScheduleForm>, options: readonly { id: string; label: string }[]) => (
+    <Field label={label}>
+      <Select className="w-full" value={value} onChange={(e) => set(change(e.target.value))} disabled={disabled}>
+        {options.map((o) => (
+          <option key={o.id} value={o.id}>
+            {o.label}
+          </option>
+        ))}
+      </Select>
+    </Field>
+  );
+  const named = (ids: readonly string[] = []) => ids.map((id) => ({ id, label: id }));
+  // What the schedule was saved with stays on the list, marked, until something else is chosen.
+  const kept = (missing: boolean, id: string, label = id + GONE) => (missing ? [{ id, label }] : []);
+  return (
+    <div className="space-y-2">
+      <div className="grid gap-2 sm:grid-cols-2">
+        {/* A task says which Project it is. */}
+        {form.kind === "message" &&
+          select("프로젝트", shown.project, (project) => ({ project, workspace: "" }), projects.map((p) => ({ id: p.id, label: p.name })))}
+        {select("작업 경로", shown.workspace, (workspace) => ({ workspace }), (project?.workspaces ?? []).map((w) => ({ id: w.id, label: workspaceLabel(w) })))}
+        {select("Provider", shown.provider, (provider) => ({ provider }), [
+          ...kept(gone.provider, shown.provider, unavailableProviderLabel(shown.provider, registered)),
+          ...providers.map((p) => ({ id: p.id, label: p.name })),
+        ])}
+        {select("모델", shown.model, (model) => ({ model }), [...kept(gone.model, shown.model), ...named(provider?.models)])}
+        {select("에이전트 모드", shown.agent, (agent) => ({ agent }), [...kept(gone.agent, shown.agent), ...named(provider?.agents)])}
+        {(variants.length > 0 || gone.variant) &&
+          select("추론 강도", shown.variant, (variant) => ({ variant }), [{ id: "", label: "기본 강도" }, ...kept(gone.variant, shown.variant), ...named(variants)])}
+      </div>
+      {project?.workspaces.find((w) => w.id === shown.workspace)?.branch && (
+        <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-text">
+          <input type="checkbox" checked={shown.worktree} disabled={disabled} onChange={(e) => set({ worktree: e.target.checked })} className="accent-accent" />
+          {form.repeat === "once" ? "새 Worktree를 만들어 실행" : "실행할 때마다 새 Worktree 만들기"}
+        </label>
+      )}
+      {notes.length > 0 && (
+        <div role="note" className="space-y-1 rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-[12px] text-warning break-words">
+          {notes.map((n) => (
+            <p key={n}>{n}</p>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }

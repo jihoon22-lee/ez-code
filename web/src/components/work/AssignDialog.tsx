@@ -21,7 +21,7 @@ import { DialogActions, Modal } from "../../ui/dialog";
 import { Choice, Field, FormError, TextArea } from "../../ui/form";
 import { Button, Input, Select } from "../../ui/primitives";
 import { ProjectTrustNotice } from "../ProjectTrust";
-import { schedulableSessions } from "../schedules/ScheduleDialog";
+import { schedulableSessions } from "../schedules/schedule-choices";
 import { SessionLine } from "./parts";
 
 export function AssignDialog({ task: given, onClose }: { task: ListedTask; onClose: () => void }) {

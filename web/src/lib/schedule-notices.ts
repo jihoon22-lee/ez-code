@@ -23,9 +23,10 @@ export interface ScheduleNoticeItem {
 /** What the user can do about a notice. */
 export const SCHEDULE_NOTICE_HINT = "대상을 되돌리거나, 예약을 편집해 다른 대상을 고르거나, 예약을 삭제하세요.";
 
-/** A schedule's name: its title, or the first line of its text. */
-export function scheduleName(sc: { title: string; text: string }): string {
+/** A schedule's name: its title, the task it gives (`task`, when the page knows it), or the first line of its text. */
+export function scheduleName(sc: { title: string; text: string; task?: string }, task?: { number: number; title: string }): string {
   if (sc.title.trim()) return sc.title.trim();
+  if (sc.task) return task ? `#${task.number} ${task.title}` : "작업 맡기기";
   const line = sc.text.split(/\r?\n/).find((l) => l.trim())?.trim() ?? "";
   return line.length > 80 ? `${line.slice(0, 80)}…` : line;
 }
@@ -46,7 +47,7 @@ export function scheduleNoticesOf(list: unknown): ScheduleNoticeItem[] {
     if (!attention || typeof attention !== "object" || !text(attention.message) || !text(sc.id)) continue;
     out.push({
       id: text(sc.id),
-      name: scheduleName({ title: text(sc.title), text: text(sc.text) }),
+      name: scheduleName({ title: text(sc.title), text: text(sc.text), task: text(sc.task) }),
       project: text(sc.project),
       workspace: text(sc.workspace),
       session: text(sc.session),

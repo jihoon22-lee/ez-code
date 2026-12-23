@@ -2,6 +2,7 @@ import { CalendarClock, CalendarX, Pencil, Play, Trash2 } from "lucide-react";
 import { SCHEDULE_NOTICE_HINT } from "../../lib/schedule-notices";
 import {
   dateTimeText,
+  endText,
   nextRunText,
   repeatText,
   scheduleName,
@@ -13,7 +14,9 @@ import {
 } from "../../lib/schedules";
 import type { Project, Session } from "../../lib/types";
 import { cn, workspaceLabel } from "../../lib/utils";
+import type { ListedTask } from "../../store/work";
 import { Badge, Button } from "../../ui/primitives";
+import { StatusMark } from "../work/parts";
 
 const TONE: Record<ReturnType<typeof statusTone>, string> = {
   ok: "text-success border-success/35 bg-success/10",
@@ -30,6 +33,8 @@ export interface SchedulesListProps {
   now: number;
   sessionsByKey: Record<string, Session>;
   projects: Project[];
+  /** The tasks the page knows. */
+  tasks: readonly ListedTask[];
   /** The schedule an action is running for ("" none). */
   busy: string;
   onToggle: (sc: Schedule, enabled: boolean) => void;
@@ -37,6 +42,7 @@ export interface SchedulesListProps {
   onEdit: (sc: Schedule) => void;
   onDelete: (sc: Schedule) => void;
   onOpenSession: (key: string) => void;
+  onOpenTask: (task: ListedTask) => void;
 }
 
 /** The schedules as cards: one column on a phone, the same cards wider on a desktop. */
@@ -50,7 +56,7 @@ export function SchedulesList(props: SchedulesListProps) {
         </div>
         <div className="text-[14px] font-semibold text-text">예약이 없습니다</div>
         <p className="max-w-sm text-[12.5px] text-dim">
-          정한 시각에 세션으로 보낼 프롬프트를 예약하세요. 세션 메뉴의 <b>예약 만들기</b>로도 만들 수 있습니다.
+          정한 시각에 보낼 메시지나 맡길 작업을 예약하세요. 세션 메뉴의 <b>예약 만들기</b>와 작업의 <b>예약하기</b>로도 만들 수 있습니다.
         </p>
       </div>
     );
@@ -71,12 +77,14 @@ function ScheduleCard({
   now,
   sessionsByKey,
   projects,
+  tasks,
   busy,
   onToggle,
   onRun,
   onEdit,
   onDelete,
   onOpenSession,
+  onOpenTask,
 }: SchedulesListProps & { sc: Schedule }) {
   const project = projects.find((p) => p.id === sc.project);
   const workspace = project?.workspaces.find((w) => w.id === sc.workspace);
@@ -87,7 +95,9 @@ function ScheduleCard({
   });
   const next = sc.enabled ? nextRunText(sc.next, browser, daemon, now) : null;
   const tone = statusTone(sc.lastStatus);
-  const name = scheduleName(sc);
+  const task = tasks.find((t) => t.id === sc.task);
+  const name = scheduleName(sc, task);
+  const end = endText(sc, daemon, now);
   const working = busy === sc.id;
   const lastSession = sc.lastSession && sessionsByKey[sc.lastSession] ? sc.lastSession : "";
   return (
@@ -134,6 +144,17 @@ function ScheduleCard({
         </button>
       </div>
       <dl className="mt-2 grid gap-x-4 gap-y-1 text-[12px] sm:grid-cols-[auto_1fr]">
+        {task && (
+          <>
+            <dt className="text-faint">맡길 작업</dt>
+            <dd data-schedule-field="task" className="flex min-w-0 items-center gap-2">
+              <button type="button" className="min-w-0 cursor-pointer truncate text-accent hover:underline" onClick={() => onOpenTask(task)}>
+                #{task.number} {task.title}
+              </button>
+              <StatusMark status={task.status} label size={13} className="text-dim" />
+            </dd>
+          </>
+        )}
         <dt className="text-faint">다음 실행</dt>
         <dd data-schedule-field="next" className="min-w-0 break-words text-text">
           {next ? (
@@ -142,9 +163,17 @@ function ScheduleCard({
               {next.daemon && <span className="ml-1.5 text-faint">· Daemon 시간 {next.daemon}</span>}
             </>
           ) : (
-            <span className="text-faint">{sc.enabled ? "—" : "꺼짐"}</span>
+            <span className="text-faint">{sc.enabled ? "—" : end?.over ? "끝남" : "꺼짐"}</span>
           )}
         </dd>
+        {end && (
+          <>
+            <dt className="text-faint">기한</dt>
+            <dd data-schedule-field="end" className="min-w-0 break-words text-text">
+              {end.text}
+            </dd>
+          </>
+        )}
         <dt className="text-faint">마지막 결과</dt>
         <dd data-schedule-field="last" className="min-w-0 break-words">
           {sc.lastStatus ? (

@@ -4,7 +4,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { blankForm, formBody, formFromSchedule, formProblem, type Schedule, type ZoneSpec } from "../../lib/schedules";
 import type { Project, Provider, Session } from "../../lib/types";
-import { schedulableSessions, settleChoices, settleEdit, unavailableNotes, unavailableProviderLabel } from "./ScheduleDialog";
+import type { ListedTask } from "../../store/work";
+import { ALL_AVAILABLE, schedulableSessions, settleChoices, settleEdit, unavailableNotes, unavailableProviderLabel } from "./schedule-choices";
+import { taskPatch } from "./ScheduleDialog";
 import { SchedulesList, type SchedulesListProps } from "./SchedulesList";
 
 const SEOUL: ZoneSpec = { name: "Asia/Seoul", offset: 540 };
@@ -50,6 +52,10 @@ const session = (over: Partial<Session> = {}): Session => ({
   ...over,
 });
 
+const task = (over: Partial<ListedTask> = {}): ListedTask => ({
+  id: "t1", number: 12, title: "로그인 토큰 만료 처리", status: "doing", priority: 0, author: "user", revision: 1, created: 1, updated: 1, links: [], project: "proj", ...over,
+});
+
 const project: Project = { id: "proj", name: "ez-code", directory: "/w/ez-code", workspaces: [{ id: "ws", host: "h", directory: "/w/ez-code" }], order: 0, favorite: false };
 
 const noop = () => {};
@@ -62,12 +68,14 @@ function render(over: Partial<SchedulesListProps> = {}) {
       now={NOW}
       sessionsByKey={{ "p~s1": session() }}
       projects={[project]}
+      tasks={[]}
       busy=""
       onToggle={noop}
       onRun={noop}
       onEdit={noop}
       onDelete={noop}
       onOpenSession={noop}
+      onOpenTask={noop}
       {...over}
     />,
   );
@@ -114,6 +122,28 @@ describe("the schedule list", () => {
     expect(render({ schedules: [schedule({ lastStatus: "queued", lastDetail: "", lastSession: "p~gone" })] })).not.toContain("세션 열기");
   });
 
+  it("shows the task it gives, by its own name when the schedule has none", () => {
+    const sc = schedule({ task: "t1", title: "", text: "", session: "" });
+    const html = render({ schedules: [sc], tasks: [task()] });
+    expect(html).toContain('aria-label="#12 로그인 토큰 만료 처리"');
+    expect(html).toContain('data-schedule-field="task"');
+    expect(html).toContain("진행 중");
+    expect(render({ schedules: [{ ...sc, title: "아침 점검" }], tasks: [task()] })).toContain('aria-label="아침 점검"');
+    // Until the tasks are read, and for one that is gone.
+    const unknown = render({ schedules: [sc] });
+    expect(unknown).toContain('aria-label="작업 맡기기"');
+    expect(unknown).not.toContain('data-schedule-field="task"');
+  });
+
+  it("says until when it repeats, and that it has come to its end", () => {
+    const sc = schedule({ repeat: "interval", every: 90, maxRuns: 10, runs: 3, until: "2027-01-31" });
+    const html = render({ schedules: [sc] });
+    for (const text of ["1시간 30분마다", "10번 중 3번 실행함, 2027년 1월 31일까지"]) expect(html).toContain(text);
+    const over = render({ schedules: [{ ...sc, runs: 10, enabled: false, next: 0 }] });
+    expect(over).toMatch(/data-schedule-field="next"[^>]*><span[^>]*>끝남</);
+    expect(render()).not.toContain('data-schedule-field="end"');
+  });
+
   it("says there are none", () => {
     expect(render({ schedules: [] })).toContain("예약이 없습니다");
   });
@@ -132,6 +162,25 @@ describe("the dialog's choices", () => {
     expect(settleChoices({ ...form, provider: "p", model: "b/two", agent: "nope" }, providers, projects)).toMatchObject({ provider: "p", model: "a/one", agent: "plan" });
     // A choice it reports is kept.
     expect(settleChoices({ ...form, provider: "p", model: "a/two", agent: "plan" }, providers, projects)).toMatchObject({ model: "a/two", agent: "plan" });
+  });
+
+  it("keeps the effort to the model's, and a Worktree to a folder of Git", () => {
+    const git: Project = { ...project, workspaces: [...project.workspaces, { id: "git", host: "h", directory: "/w/git", branch: "main" }] };
+    const providers = [provider({ variants: { "a/two": ["low", "high"] } })];
+    const form = { ...blankForm(SEOUL, NOW), project: "proj", workspace: "git", provider: "p", model: "a/two", variant: "high", worktree: true };
+    expect(settleChoices(form, providers, [git])).toMatchObject({ variant: "high", worktree: true });
+    expect(settleChoices({ ...form, model: "a/one", workspace: "ws" }, providers, [git])).toMatchObject({ variant: "", worktree: false });
+    // While editing, one that is no longer offered stays until the model or the effort is changed.
+    const stored = { ...form, variant: "max" };
+    expect(settleEdit(stored, providers, [git], stored)).toMatchObject({ shown: { variant: "max" }, unavailable: { model: false, variant: true } });
+    expect(settleEdit({ ...stored, model: "a/one" }, providers, [git], stored)).toMatchObject({ shown: { variant: "" }, unavailable: { variant: false } });
+  });
+
+  it("goes to the Project of the task that is picked", () => {
+    const form = { ...blankForm(SEOUL, NOW), project: "proj", workspace: "ws", session: "p~s1" };
+    expect(taskPatch(form, task())).toEqual({ task: "t1" });
+    expect(taskPatch(form, task({ project: "other" }))).toEqual({ task: "t1", project: "other", workspace: "", session: "" });
+    expect(taskPatch(form, undefined)).toEqual({ task: "" });
   });
 
   it("targets root sessions that are not archived or read-only reviews", () => {
@@ -154,7 +203,7 @@ describe("the dialog's choices", () => {
     it("keeps the stored target when its Provider is not online, and sends it unchanged", () => {
       const form = { ...stored(), time: "09:30" };
       const { shown, unavailable } = settleEdit(form, [other], [project], stored());
-      expect(unavailable).toEqual({ provider: true, model: true, agent: true });
+      expect(unavailable).toEqual({ provider: true, model: true, agent: true, variant: false });
       expect(shown).toMatchObject({ provider: "p", model: "x/old", agent: "build" });
       expect(target(formBody(shown, SEOUL))).toEqual(unchanged);
       expect(formBody(shown, SEOUL).minute).toBe(9 * 60 + 30);
@@ -163,7 +212,7 @@ describe("the dialog's choices", () => {
     it("keeps a stored model or agent the Provider no longer lists, and marks only that one", () => {
       const form = stored({ agent: "plan" });
       const { shown, unavailable } = settleEdit(form, [provider({})], [project], form);
-      expect(unavailable).toEqual({ provider: false, model: true, agent: false });
+      expect(unavailable).toEqual({ ...ALL_AVAILABLE, model: true });
       expect(shown).toMatchObject({ provider: "p", model: "x/old", agent: "plan" });
       expect(target(formBody(shown, SEOUL))).toEqual({ ...unchanged, agent: "plan" });
     });
@@ -171,7 +220,7 @@ describe("the dialog's choices", () => {
     it("settles the model and agent to the Provider the user picks instead", () => {
       const form = { ...stored(), provider: "q" };
       const { shown, unavailable } = settleEdit(form, [provider({}), other], [project], stored());
-      expect(unavailable).toEqual({ provider: false, model: false, agent: false });
+      expect(unavailable).toEqual(ALL_AVAILABLE);
       expect(shown).toMatchObject({ provider: "q", model: "b/one", agent: "plan" });
     });
 
@@ -188,7 +237,7 @@ describe("the dialog's choices", () => {
       const form = { ...blankForm(SEOUL, NOW), target: "new" as const, provider: "gone", model: "x/old", agent: "build" };
       const { shown, unavailable } = settleEdit(form, [provider({})], [project]);
       expect(shown).toMatchObject({ provider: "p", model: "a/one", agent: "build" });
-      expect(unavailable).toEqual({ provider: false, model: false, agent: false });
+      expect(unavailable).toEqual(ALL_AVAILABLE);
       // Not even when the form happens to equal a stored schedule: only editing passes one.
       expect(settleEdit(stored(), [provider({})], [project]).shown.model).toBe("a/one");
     });
@@ -201,11 +250,12 @@ describe("the dialog's choices", () => {
     });
 
     it("words the notice by what is unavailable", () => {
-      expect(unavailableNotes({ provider: true, model: true, agent: true })).toEqual([
+      expect(unavailableNotes({ provider: true, model: true, agent: true, variant: true })).toEqual([
         "이 예약의 Provider가 지금 실행 중이 아닙니다. 그대로 저장하면 Provider·모델·에이전트 설정은 바뀌지 않습니다.",
       ]);
-      expect(unavailableNotes({ provider: false, model: true, agent: true })).toHaveLength(2);
-      expect(unavailableNotes({ provider: false, model: false, agent: false })).toEqual([]);
+      expect(unavailableNotes({ provider: false, model: true, agent: true, variant: false })).toHaveLength(2);
+      expect(unavailableNotes({ ...ALL_AVAILABLE, variant: true })).toEqual(["이 예약의 추론 강도가 모델의 목록에 더 이상 없습니다. 그대로 저장하면 추론 강도는 바뀌지 않습니다."]);
+      expect(unavailableNotes(ALL_AVAILABLE)).toEqual([]);
     });
   });
 });
