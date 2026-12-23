@@ -408,6 +408,7 @@ type usageRange struct {
 	zone       string
 	projects   []string
 	dimension  string
+	pair       *usagePair
 	sort       string
 	descending bool
 	limit      int
@@ -422,7 +423,7 @@ func parseUsageQuery(raw string, sessions bool) (usageRange, string) {
 	if err != nil {
 		return usageRange{}, "조회 조건을 확인하세요."
 	}
-	allowed := map[string]bool{"from": true, "to": true, "tz": true, "project": true}
+	allowed := map[string]bool{"from": true, "to": true, "tz": true, "project": true, "providerId": true, "modelId": true}
 	if sessions {
 		for _, k := range []string{"sort", "order", "limit", "cursor", "session"} {
 			allowed[k] = true
@@ -462,6 +463,12 @@ func parseUsageQuery(raw string, sessions bool) (usageRange, string) {
 			}
 		}
 	}
+	if query.Has("providerId") || query.Has("modelId") {
+		if query.Get("providerId") == "" || !query.Has("modelId") {
+			return usageRange{}, "Provider와 모델을 함께 지정하세요."
+		}
+		r.pair = &usagePair{query.Get("providerId"), query.Get("modelId")}
+	}
 	if b := query.Get("bucket"); b != "" {
 		if b != "day" && b != "week" && b != "month" {
 			return usageRange{}, "집계 단위는 day, week, month 중 하나입니다."
@@ -469,8 +476,8 @@ func parseUsageQuery(raw string, sessions bool) (usageRange, string) {
 		r.bucket = b
 	}
 	if by := query.Get("by"); by != "" {
-		if by != "project" && by != "model" && by != "provider" && by != "workspace" {
-			return usageRange{}, "분류 기준은 project, model, provider, workspace 중 하나입니다."
+		if by != "project" && by != "model" && by != "provider" && by != "workspace" && by != "provider_model" {
+			return usageRange{}, "분류 기준은 project, model, provider, workspace, provider_model 중 하나입니다."
 		}
 		r.dimension = by
 	}
@@ -579,9 +586,23 @@ func nextBucketDate(date time.Time, bucket string) time.Time {
 	return date.AddDate(0, 0, 1)
 }
 
+type usagePair struct {
+	provider, model string
+}
+
+func (q *usageRange) matches(r ledgerRow) bool {
+	return q.pair == nil || *q.pair == (usagePair{r.Provider, r.Model})
+}
+
+type usageGroupInfo struct {
+	Key        string  `json:"key"`
+	Label      string  `json:"label"`
+	ProviderID string  `json:"providerId,omitempty"`
+	ModelID    *string `json:"modelId,omitempty"` // An unknown model still has an explicit empty ID.
+}
+
 type usageGroup struct {
-	Key   string `json:"key"`
-	Label string `json:"label"`
+	usageGroupInfo
 	usageTotals
 }
 
@@ -649,10 +670,24 @@ func (v *usageView) groupOf(r ledgerRow, dimension string) (string, string) {
 	return r.Project, name
 }
 
-func sortedGroups(groups map[string]*usageAggregate, labels map[string]string) []usageGroup {
+// Encode once per distinct pair. The wire key is opaque to every consumer.
+func (v *usageView) pairInfo(row ledgerRow, cache map[usagePair]usageGroupInfo) usageGroupInfo {
+	pair := usagePair{row.Provider, row.Model}
+	if info, ok := cache[pair]; ok {
+		return info
+	}
+	key, _ := json.Marshal([2]string{pair.provider, pair.model})
+	_, provider := v.groupOf(row, "provider")
+	_, model := v.groupOf(row, "model")
+	info := usageGroupInfo{Key: string(key), Label: provider + " · " + model, ProviderID: pair.provider, ModelID: new(pair.model)}
+	cache[pair] = info
+	return info
+}
+
+func sortedGroups(groups map[string]*usageAggregate, labels map[string]usageGroupInfo) []usageGroup {
 	out := make([]usageGroup, 0, len(groups))
 	for key, agg := range groups {
-		out = append(out, usageGroup{Key: key, Label: labels[key], usageTotals: agg.totals()})
+		out = append(out, usageGroup{usageGroupInfo: labels[key], usageTotals: agg.totals()})
 	}
 	slices.SortFunc(out, func(a, b usageGroup) int {
 		if n := cmp.Compare(b.Total, a.Total); n != 0 {
@@ -707,10 +742,15 @@ func (s *State) usageSummary(w http.ResponseWriter, r *http.Request) {
 	bucketTotals := make([]usageAggregate, len(buckets))
 	var total usageAggregate
 	dims := []string{"project", "model", "provider", "workspace"}
+	var pairs map[usagePair]usageGroupInfo
+	if q.dimension == "provider_model" {
+		dims = append(dims, q.dimension)
+		pairs = make(map[usagePair]usageGroupInfo)
+	}
 	breakdowns := map[string]map[string]*usageAggregate{}
-	labels := map[string]map[string]string{}
+	labels := map[string]map[string]usageGroupInfo{}
 	for _, d := range dims {
-		breakdowns[d], labels[d] = map[string]*usageAggregate{}, map[string]string{}
+		breakdowns[d], labels[d] = map[string]*usageAggregate{}, map[string]usageGroupInfo{}
 	}
 	// Every visible row in [from, to) counts in the totals and in every
 	// breakdown. Its bucket is named by its local calendar date, which always
@@ -721,6 +761,13 @@ func (s *State) usageSummary(w http.ResponseWriter, r *http.Request) {
 		if _, ok := view.visible(row); !ok {
 			return
 		}
+		var pair usageGroupInfo
+		if pairs != nil {
+			pair = view.pairInfo(row, pairs)
+		}
+		if !q.matches(row) {
+			return
+		}
 		total.add(row)
 		i, ok := index[bucketDate(civilDate(time.UnixMilli(row.Created).In(q.loc)), q.bucket).Format(time.DateOnly)]
 		if !ok {
@@ -729,12 +776,18 @@ func (s *State) usageSummary(w http.ResponseWriter, r *http.Request) {
 			bucketTotals[i].add(row)
 		}
 		for _, d := range dims {
-			key, label := view.groupOf(row, d)
+			var info usageGroupInfo
+			if d == "provider_model" {
+				info = pair
+			} else {
+				info.Key, info.Label = view.groupOf(row, d)
+			}
+			key := info.Key
 			if breakdowns[d][key] == nil {
 				breakdowns[d][key] = &usageAggregate{}
+				labels[d][key] = info
 			}
 			breakdowns[d][key].add(row)
-			labels[d][key] = label
 			if d == q.dimension && ok {
 				if bucketGroups[i] == nil {
 					bucketGroups[i] = map[string]*usageAggregate{}
@@ -764,7 +817,7 @@ func (s *State) usageSummary(w http.ResponseWriter, r *http.Request) {
 	prevFrom := localDayStart(prevDay, q.loc)
 	var previous usageAggregate
 	err = s.usage.rows(r.Context(), prevFrom.UnixMilli(), q.from.UnixMilli(), view.projectIDs(), func(row ledgerRow) {
-		if _, ok := view.visible(row); ok {
+		if _, ok := view.visible(row); ok && q.matches(row) {
 			previous.add(row)
 		}
 	})
@@ -791,6 +844,15 @@ func (s *State) usageSummary(w http.ResponseWriter, r *http.Request) {
 		groups[d] = sortedGroups(breakdowns[d], labels[d])
 	}
 	out["breakdowns"] = groups
+	// Keep the picker usable without a second unfiltered ledger scan.
+	if pairs != nil && q.pair != nil {
+		options := make([]usageGroupInfo, 0, len(pairs))
+		for _, info := range pairs {
+			options = append(options, info)
+		}
+		slices.SortFunc(options, func(a, b usageGroupInfo) int { return strings.Compare(a.Key, b.Key) })
+		out["providerModelOptions"] = options
+	}
 	writeJSON(w, out)
 }
 
@@ -857,7 +919,7 @@ func (s *State) usageSessions(w http.ResponseWriter, r *http.Request) {
 		return row
 	}
 	err := s.usage.rows(r.Context(), q.from.UnixMilli(), q.to.UnixMilli(), view.projectIDs(), func(lr ledgerRow) {
-		if _, ok := view.visible(lr); !ok {
+		if _, ok := view.visible(lr); !ok || !q.matches(lr) {
 			return
 		}
 		_, public := splitStoredKey(lr.Session)

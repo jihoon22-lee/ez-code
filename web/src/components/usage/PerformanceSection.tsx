@@ -11,7 +11,7 @@ import type { UsageSummary } from "../../lib/usage-api";
 import { bucketLabel, change, daysBetween, modelLabel, previousComparable, shortModel } from "../../lib/usage-model";
 import { cn } from "../../lib/utils";
 
-type CompareBy = "model" | "provider";
+type CompareBy = "model" | "provider" | "provider_model";
 type TrendMetric = "tokPerSec" | "ttft";
 
 function ToggleGroup<T extends string>({
@@ -179,7 +179,8 @@ function TrendBars({
 }
 
 export function PerformanceSection({ summary }: { summary: UsageSummary }) {
-  const [compareBy, setCompareBy] = useState<CompareBy>("model");
+  const [selected, setCompareBy] = useState<CompareBy>(summary.breakdowns.provider_model ? "provider_model" : "model");
+  const compareBy = selected === "provider_model" && !summary.breakdowns.provider_model ? "model" : selected;
   const [trendMetric, setTrendMetric] = useState<TrendMetric>("tokPerSec");
 
   const perf: PerformanceMetrics | undefined = summary.totals.performance;
@@ -326,6 +327,7 @@ export function PerformanceSection({ summary }: { summary: UsageSummary }) {
               options={[
                 { id: "model" as const, label: "모델" },
                 { id: "provider" as const, label: "Provider" },
+                ...(summary.breakdowns.provider_model ? [{ id: "provider_model" as const, label: "조합" }] : []),
               ]}
             />
           </div>

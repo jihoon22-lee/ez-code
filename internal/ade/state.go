@@ -319,42 +319,64 @@ func (s *State) summaries() []Session {
 	})
 	return all
 }
+
+// Caller holds State.mu. Both views use the stored settings and the running catalog.
+func (s *State) providerViewConfig(k string, p *Provider) Config {
+	cfg := p.Config
+	if c := s.controls[k]; c != nil {
+		if c.config.Name != "" {
+			cfg.Name = c.config.Name
+		}
+		if c.config.NativeConfig != "" {
+			cfg.NativeConfig = c.config.NativeConfig
+		}
+		if c.config.StartupPolicy != "" {
+			cfg.StartupPolicy = c.config.StartupPolicy
+		}
+		if c.config.PluginPolicy != "" {
+			cfg.PluginPolicy = c.config.PluginPolicy
+		}
+		if c.config.AllowEnv != nil {
+			cfg.AllowEnv = c.config.AllowEnv
+		}
+		if c.config.InheritPath != nil {
+			cfg.InheritPath = c.config.InheritPath
+		}
+		if c.config.EnableProjectConfig != nil {
+			cfg.EnableProjectConfig = c.config.EnableProjectConfig
+		}
+		// The stored choice; the running Provider keeps the one it
+		// started with until it is started again.
+		cfg.TreatAs = c.config.TreatAs
+		cfg.Env = c.config.Env
+		cfg.Executable = c.config.Executable
+		if c.config.SessionPath != "" {
+			cfg.SessionPath = c.config.SessionPath
+		}
+	}
+	return cfg
+}
+
+func (c *providerControl) catalogState(choices nativeCatalog) string {
+	switch {
+	case c.lifecycle == "starting":
+		return "initializing"
+	case c.lifecycle != "running":
+		return "unavailable"
+	case c.catalogError:
+		return "error"
+	case len(choices.models) == 0 || len(choices.agents) == 0:
+		return "empty"
+	default:
+		return "ready"
+	}
+}
+
 func (s *State) providerViews() []obj {
 	result := []obj{}
 	for k, p := range s.providers {
 		choices := p.choices()
-		cfg := p.Config
-		if c := s.controls[k]; c != nil {
-			if c.config.Name != "" {
-				cfg.Name = c.config.Name
-			}
-			if c.config.NativeConfig != "" {
-				cfg.NativeConfig = c.config.NativeConfig
-			}
-			if c.config.StartupPolicy != "" {
-				cfg.StartupPolicy = c.config.StartupPolicy
-			}
-			if c.config.PluginPolicy != "" {
-				cfg.PluginPolicy = c.config.PluginPolicy
-			}
-			if c.config.AllowEnv != nil {
-				cfg.AllowEnv = c.config.AllowEnv
-			}
-			if c.config.InheritPath != nil {
-				cfg.InheritPath = c.config.InheritPath
-			}
-			if c.config.EnableProjectConfig != nil {
-				cfg.EnableProjectConfig = c.config.EnableProjectConfig
-			}
-			// The stored choice; the running Provider keeps the one it
-			// started with until it is started again.
-			cfg.TreatAs = c.config.TreatAs
-			cfg.Env = c.config.Env
-			cfg.Executable = c.config.Executable
-			if c.config.SessionPath != "" {
-				cfg.SessionPath = c.config.SessionPath
-			}
-		}
+		cfg := s.providerViewConfig(k, p)
 		v := obj{
 			"storageScope":        cfg.storageScope,
 			"id":                  k,
@@ -399,18 +421,7 @@ func (s *State) providerViews() []obj {
 			}
 		}
 		if c := s.controls[k]; c != nil {
-			switch {
-			case c.lifecycle == "starting":
-				v["catalogState"] = "initializing"
-			case c.lifecycle != "running":
-				v["catalogState"] = "unavailable"
-			case c.catalogError:
-				v["catalogState"] = "error"
-			case len(choices.models) == 0 || len(choices.agents) == 0:
-				v["catalogState"] = "empty"
-			default:
-				v["catalogState"] = "ready"
-			}
+			v["catalogState"] = c.catalogState(choices)
 			v["lifecycle"] = c.lifecycle
 			v["error"] = c.problem
 			v["lastSeen"] = c.lastSeen

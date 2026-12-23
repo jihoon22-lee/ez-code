@@ -48,7 +48,14 @@ export interface UsageCoverage {
   inProgress: boolean;
 }
 
-export type UsageDimension = "project" | "model" | "provider" | "workspace";
+type BaseDimension = "project" | "model" | "provider" | "workspace";
+export type UsageDimension = BaseDimension | "provider_model";
+export interface UsagePair {
+  key: string;
+  label: string;
+  providerId: string;
+  modelId: string;
+}
 export type UsageBucketUnit = "day" | "week" | "month";
 
 export interface UsageSummary {
@@ -67,7 +74,8 @@ export interface UsageSummary {
   totals: UsageTotals;
   previous: UsageTotals;
   buckets: UsageBucket[];
-  breakdowns: Record<UsageDimension, UsageGroup[]>;
+  breakdowns: Record<BaseDimension, UsageGroup[]> & { provider_model?: (UsageGroup & UsagePair)[] };
+  providerModelOptions?: UsagePair[];
   coverage: UsageCoverage;
 }
 
@@ -100,11 +108,16 @@ export interface UsageQuery {
   to: string;
   tz: string;
   projects: string[];
+  pair?: Pick<UsagePair, "providerId" | "modelId">;
 }
 
 function params(q: UsageQuery, extra: Record<string, string>): string {
   const p = new URLSearchParams({ from: q.from, to: q.to, tz: q.tz, ...extra });
   if (q.projects.length > 0) p.set("project", q.projects.join(","));
+  if (q.pair) {
+    p.set("providerId", q.pair.providerId);
+    p.set("modelId", q.pair.modelId);
+  }
   return p.toString();
 }
 

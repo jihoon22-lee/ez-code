@@ -27,7 +27,11 @@ function summary(url: string): UsageSummary {
   const by = query.get("by") as UsageDimension;
   const totals = { ...usage, sessions: 1 };
   const group = (key: string, label: string) => ({ key, label, ...totals });
-  const breakdowns = {
+  const modelId = "lab/테스트 모델/A +#";
+  const breakdowns: UsageSummary["breakdowns"] = {
+    ...(by === "provider_model" && { provider_model: [{
+      ...group("opaque", "Lab · " + modelId), modelId, providerId: "lab-pi",
+    }] }),
     project: [group("p", project.name)], workspace: [group("w", "main")],
     provider: [group(provider.id, provider.name)], model: [group("mock/one", "one")],
   };
@@ -37,7 +41,7 @@ function summary(url: string): UsageSummary {
       previousFrom: "2026-01-01", previousStart: 1000, start: Date.parse(from), end: Date.parse(to) + 86400000,
     },
     totals, previous: { ...totals, total: 250, cost: 0.04 },
-    breakdowns, buckets: [{ ...totals, key: to, start: Date.parse(to), groups: breakdowns[by] }],
+    breakdowns, buckets: [{ ...totals, key: to, start: Date.parse(to), groups: breakdowns[by] ?? [] }],
     coverage: { sessionsTotal: 3, sessionsIngested: 1, sessionsOffline: 1, sessionsUnreadable: 1, oldestIngested: 900, inProgress: false },
   };
 }
@@ -198,4 +202,26 @@ it("shows mobile rollups and quota without turning deleted and unavailable rows 
   expect(button("오름차순 (눌러서 내림차순)")).toBeTruthy();
   await key(section("첫 대화 열기"), "Enter");
   expect(useUI.getState().layout.left.active).toBe(item.key);
+});
+
+it("offers pair filters only on supporting daemons and sends both exact IDs to both reads", async () => {
+  await render(<UsageView />);
+  expect(section("분류 기준").textContent).not.toContain("조합");
+  await act(async () => useAppStore.setState({ features: ["usage-ledger", "usage-provider-model-v1"] }));
+  await key(button("Provider", section("분류 기준")), "ArrowRight");
+  expect(latest().url).toContain("by=provider_model");
+  expect(perf()).toContain("Lab · lab/테스트 모델/A +#");
+  const select = get<HTMLSelectElement>("select");
+  await act(async () => {
+    select.value = "opaque";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  for (const endpoint of ["summary", "sessions"]) {
+    const call = calls.filter((c) => c.url.includes("/usage/" + endpoint + "?")).at(-1)!;
+    const params = new URL(call.url, "http://localhost").searchParams;
+    expect(params.get("providerId")).toBe("lab-pi");
+    expect(params.get("modelId")).toBe("lab/테스트 모델/A +#");
+  }
+  await click(button("모델", section("분류 기준")));
+  expect(latest().url).not.toContain("modelId");
 });

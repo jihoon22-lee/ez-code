@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { X } from "lucide-react";
-import { bandLayout, labelStride, linearScale, niceTicks, stackBuckets } from "./chart-math";
+import { bandLayout, dateTicks, linearScale, niceTicks, stackBuckets } from "./chart-math";
 import { seriesColor, type ChartSeries } from "./series";
 import { useElementWidth } from "./use-width";
 
@@ -81,7 +81,7 @@ export function StackedBarChart({ buckets, series, values, hidden, plotHeight = 
   const plotWidth = Math.max(0, width - left - 4);
   const { step, bands } = bandLayout(buckets.length, plotWidth, maxBarFor(buckets.length));
   const y = linearScale(domain, TOP + plotHeight, TOP);
-  const stride = labelStride(buckets.length, plotWidth, buckets.length > 20 ? 44 : 52);
+  const dates = dateTicks(buckets.length, plotWidth, buckets.findIndex((b) => b.current));
   const height = TOP + plotHeight + X_AXIS;
   const byKey = new Map(series.map((s) => [s.key, s]));
   const totals = useMemo(() => values.map((v) => shown.reduce((sum, s) => sum + (v?.[s.key] ?? 0), 0)), [values, shown]);
@@ -198,8 +198,9 @@ export function StackedBarChart({ buckets, series, values, hidden, plotHeight = 
                     );
                   })
                 )}
-                {i % stride === 0 || buckets[i].current ? (
+                {dates.has(i) ? (
                   <text
+                    data-date-tick={buckets[i].key}
                     {...edgeLabel(band.slot + step / 2, buckets[i].label, plotWidth)}
                     y={TOP + plotHeight + 17}
                     className={`text-[12px] tabular-nums ${buckets[i].current ? "fill-text font-semibold" : "fill-faint"}`}

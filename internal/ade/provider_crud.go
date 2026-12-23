@@ -171,6 +171,7 @@ func detectOpenCodeVersion(ctx context.Context, executable string) string {
 }
 
 func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, workspace, model string) {
+	mux.HandleFunc("GET /api/providers/catalog", s.providerCatalog)
 	mux.HandleFunc("GET /api/providers/{id}/logs", func(w http.ResponseWriter, r *http.Request) {
 		c := s.control(r.PathValue("id"))
 		if c == nil {
