@@ -70,9 +70,10 @@ func TestRoleUmask(t *testing.T) {
 		// Started directly, the Daemon keeps the mask it inherited.
 		{"daemon", "", 0o027, 0o027},
 		{"daemon", "junk", 0o022, 0o022},
-		// The helper re-enters main from a Daemon that already runs with the
+		// A helper re-enters main from a Daemon that already runs with the
 		// user's mask; its shell must inherit that, not 077.
 		{"terminal-helper", "", 0o022, 0o022},
+		{"command-helper", "", 0o022, 0o022},
 		// Everything the Gateway and the one-shot commands create is theirs.
 		{"gateway", "022", 0o022, 0o077},
 		{"check-ipc", "022", 0o022, 0o077},

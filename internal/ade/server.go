@@ -140,14 +140,15 @@ func userUmask(launcher string, observed int) int {
 // writes into a Workspace; otherwise an agent's files, a checkout or a
 // checkpoint restore would turn the user's 0644 files into 0600. What the
 // Daemon creates in the instance root is owner-only by explicit mode instead,
-// inside a root that prepareInstanceRoot keeps at 0700. The terminal helper is
-// started by that Daemon and keeps the mask for its shell. The Gateway and the
-// one-shot commands only create instance state and stay at 077.
+// inside a root that prepareInstanceRoot keeps at 0700. The helpers of a
+// terminal and of a registered command are started by that Daemon and keep the
+// mask for their shell. The Gateway and the one-shot commands only create
+// instance state and stay at 077.
 func ApplyRoleUmask(role string) {
 	observed := syscall.Umask(0o077)
 	launcher := os.Getenv(userUmaskEnv)
 	os.Unsetenv(userUmaskEnv)
-	if role == "daemon" || role == "terminal-helper" {
+	if role == "daemon" || role == "terminal-helper" || role == commandHelperArg {
 		syscall.Umask(userUmask(launcher, observed))
 	}
 }
