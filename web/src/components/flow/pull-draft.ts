@@ -1,12 +1,13 @@
 // What a new pull request starts from, and what making it does.
 import type { WorkspaceFlow } from "../../lib/flow";
 import type { Task } from "../../lib/work";
+import { citedItem } from "../tools/github-item";
 import { onDefault } from "./flow-words";
 
 /** What the task says, with its criteria as a list that GitHub shows with boxes. */
 export function bodyOfTask({ body, criteria }: Pick<Task, "body" | "criteria">): string {
   const list = (criteria ?? []).map((c) => `- [${c.met ? "x" : " "}] ${c.text.replace(/\s*\n\s*/g, " ")}`).join("\n");
-  return [body?.trim(), list && `## 완료 조건\n\n${list}`].filter(Boolean).join("\n\n");
+  return [citedItem(body ?? "").trim(), list && `## 완료 조건\n\n${list}`].filter(Boolean).join("\n\n");
 }
 
 /** The branches it can go into: the one the work began from first, never its own. */

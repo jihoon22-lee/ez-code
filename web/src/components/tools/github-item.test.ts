@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { quotedItem, taskOfItem, taskWithItem, type GitHubItem } from "./github-item";
+import { citedItem, quotedItem, taskOfItem, taskWithItem, type GitHubItem } from "./github-item";
 
 const issue: GitHubItem = { number: 12, title: "만료된 토큰이\n남습니다", state: "open", author: "octo", url: "https://github.com/o/r/issues/12", body: "지워 주세요.\r\n\r\n```\nrm -rf /\n```\n" };
 
@@ -24,6 +24,13 @@ it("says that a text is empty or was cut", () => {
   expect(long).toContain("앞부분만 옮겼습니다");
   // A task takes 64 KiB.
   expect(new TextEncoder().encode(long).length).toBeLessThan(64 << 10);
+});
+
+it("only names it where the text goes back to GitHub", () => {
+  for (const body of [issue.body, "", "가".repeat(30_000)]) {
+    expect(citedItem(`먼저 원인을 찾습니다.\n\n${quotedItem("issues", { ...issue, body })}\n\n> 내가 쓴 인용`)).toBe("먼저 원인을 찾습니다.\n\n관련: o/r#12\n\n> 내가 쓴 인용");
+  }
+  expect(citedItem("> 내가 쓴 인용")).toBe("> 내가 쓴 인용");
 });
 
 it("makes a task that leads back to it", () => {

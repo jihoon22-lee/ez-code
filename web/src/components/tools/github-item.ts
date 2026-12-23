@@ -40,6 +40,11 @@ export function quotedItem(kind: GitHubKind, item: GitHubItem): string {
   return lines.join("\n");
 }
 
+const QUOTE = /^아래 인용은 GitHub \S+ (\S+)에 .*\n출처: .*\n\n>.*(?:\n>.*)*(?:\n\n글이 길어 .*)?|^GitHub \S+ (\S+)에서 .*\n출처: .*/m;
+
+/** A text with the item only named where quotedItem quoted it: on GitHub its readers have the item itself. */
+export const citedItem = (text: string): string => text.replace(QUOTE, (_, quoted?: string, empty?: string) => `관련: ${quoted ?? empty}`);
+
 /** What the 작업 추가 dialog begins with. */
 export function taskOfItem(kind: GitHubKind, item: GitHubItem): Partial<TaskDraft> {
   const title = Array.from(item.title.replace(/\s+/g, " ").trim());

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { componentFixture, input, key, type Call } from "../../../tests/component-fixture";
+import { componentFixture, input, key, pending, type Call } from "../../../tests/component-fixture";
 import { answer, checkOf, flowOf, forgetFlows, pullOf, runOf } from "../../../tests/flow-fixture";
 import type { PullUpdate, WorkspaceFlow } from "../../lib/flow";
 import { workspaceFlow } from "../../store/flow";
@@ -13,12 +13,15 @@ let create: (call: Call) => unknown;
 /** What GitHub has for the branch when it is asked. */
 let there: PullUpdate;
 let flow: WorkspaceFlow;
-const { render, get, button, click, writes } = componentFixture((call) => {
+let before: () => Promise<void> | undefined;
+const { render, get, button, click, writes } = componentFixture(async (call) => {
   if (call.method === "POST") return create(call);
   if (call.url === "/api/pulls") return [];
   if (call.url.endsWith("/flow")) return flow;
   if (call.url.includes("/pull")) return there;
-  if (call.url === "/api/projects/p/tasks/t1") return { ...task, body: "로그아웃하면 무효로 만듭니다.", criteria: [{ id: "c1", text: "만료를 판정한다", met: true }] };
+  if (call.url !== "/api/projects/p/tasks/t1") return;
+  await before();
+  return { ...task, body: "로그아웃하면 무효로 만듭니다.", criteria: [{ id: "c1", text: "만료를 판정한다", met: true }] };
 });
 const task = { id: "t1", number: 7, title: "만료 처리", project: "p", status: "doing", revision: 1, updated: 1, links: [] } as unknown as ListedTask;
 const field = (label: string) => {
@@ -40,6 +43,7 @@ beforeEach(() => {
   flow = flowOf({ ahead: 1, unpushed: 1, open: { files: 2 }, commits: [{ hash: "a1", subject: "feat: 시작" }] });
   there = answer();
   create = () => answer(pullOf());
+  before = () => undefined;
 });
 
 it("begins with the task, and commits what is open with it", async () => {
@@ -55,6 +59,15 @@ it("begins with the task, and commits what is open with it", async () => {
     { url: "/api/workspaces/w/pull", body: { title: "fix: 만료 처리", body: expect.stringContaining("- [x] 만료를 판정한다"), base: "main", commit: "fix: 만료 처리" } },
   ]);
   expect(onClose).toHaveBeenCalled();
+});
+
+it("waits for what the task says", async () => {
+  const slow = pending<void>();
+  before = () => slow.promise;
+  await show();
+  expect(button("PR 만들기").hasAttribute("disabled")).toBe(true);
+  await act(async () => slow.resolve());
+  await vi.waitFor(() => expect(button("PR 만들기").hasAttribute("disabled")).toBe(false));
 });
 
 it("leaves here what the user does not want to commit", async () => {

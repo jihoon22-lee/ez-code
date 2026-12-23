@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { GitPullRequest } from "lucide-react";
 import { createPull } from "../../lib/flow";
 import { shortcutLabel } from "../../lib/shortcuts";
-import { fetchTask, type Task } from "../../lib/work";
+import { fetchTask } from "../../lib/work";
 import { pullsArrived, usePull, useWorkspaceFlow, workspaceFlow } from "../../store/flow";
 import { toast } from "../../store/toast-store";
 import { refusalText } from "../../store/work-actions";
@@ -41,9 +41,11 @@ export function PullDialog({ workspace, task: id, onClose }: { workspace: string
   const base = bases.find((b) => b === typed.fields.base) ?? bases[0] ?? "";
   const there = view?.pull?.state === "open" ? view.pull : undefined;
   const no = flow && noPull(flow);
+  // Sent now, it would go without what the task says.
+  const early = body.busy && typed.fields.body === undefined;
 
   async function make() {
-    if (busy || !flow || no) return;
+    if (busy || early || !flow || no) return;
     if (!title.trim()) return setError("제목을 입력하세요.");
     if (commit !== undefined && !commit.trim()) return setError("커밋 메시지를 입력하세요.");
     if (commit === undefined && !flow.ahead) return setError("커밋이 없으면 PR을 만들 수 없습니다. 커밋하지 않은 파일을 함께 커밋하세요.");
@@ -56,9 +58,11 @@ export function PullDialog({ workspace, task: id, onClose }: { workspace: string
     } catch (err) {
       // It may be there all the same: the answer got lost, or came before GitHub's list had it.
       const pull = await pullNow(workspace);
-      if (pull?.state === "open") return done(pull);
-      setError(refusalText(err, LOST));
-      setBusy(false);
+      if (pull?.state === "open") done(pull);
+      else {
+        setError(refusalText(err, LOST));
+        setBusy(false);
+      }
     }
     void workspaceFlow.reload(workspace);
   }
@@ -133,7 +137,7 @@ export function PullDialog({ workspace, task: id, onClose }: { workspace: string
         <Button variant="ghost" disabled={busy} onClick={onClose}>
           취소
         </Button>
-        <Button variant="primary" disabled={busy} onClick={() => void make()}>
+        <Button variant="primary" disabled={busy || early} onClick={() => void make()}>
           <GitPullRequest size={13} aria-hidden /> {busy ? "만드는 중…" : "PR 만들기"}
         </Button>
       </DialogActions>
@@ -143,17 +147,17 @@ export function PullDialog({ workspace, task: id, onClose }: { workspace: string
 
 /** What the task says. The list of tasks has no texts: they are read here. */
 function useTaskBody(task: { project: string; id: string } | undefined) {
-  const [state, setState] = useState({ text: "", error: "", busy: Boolean(task) });
+  const [state, setState] = useState({ of: "", text: "", error: "" });
   const [turn, setTurn] = useState(0);
-  const { project, id } = task ?? {};
+  const { project, id = "" } = task ?? {};
   useEffect(() => {
     if (!project || !id) return;
     const abort = new AbortController();
     fetchTask(project, id, abort.signal).then(
-      (found: Task) => setState({ text: bodyOfTask(found), error: "", busy: false }),
-      (err) => !abort.signal.aborted && setState({ text: "", error: refusalText(err), busy: false }),
+      (found) => setState({ of: id, text: bodyOfTask(found), error: "" }),
+      (err) => !abort.signal.aborted && setState({ of: id, text: "", error: refusalText(err) }),
     );
     return () => abort.abort();
   }, [project, id, turn]);
-  return { ...state, again: () => setTurn((n) => n + 1) };
+  return { ...state, busy: state.of !== id, again: () => setTurn((n) => n + 1) };
 }
