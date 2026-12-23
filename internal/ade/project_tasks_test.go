@@ -257,7 +257,7 @@ func TestLinksNameWhatBelongsToTheProject(t *testing.T) {
 	const list = "/api/projects/home/tasks"
 	task := answer[tasks.Task](f, "POST", list, obj{"title": "하나", "links": []obj{{"kind": "session", "target": row.Key, "role": "assigned", "label": "x"}}})
 	links := list + "/" + task.ID + "/links"
-	if len(task.Links) != 1 || task.Links[0].Target != row.Key || task.Links[0].Label != row.Title || task.Links[0].Role != "" {
+	if len(task.Links) != 1 || task.Links[0].Target != row.Key || task.Links[0].Label != row.Title || task.Links[0].Role != tasks.Assigned {
 		t.Fatalf("links = %+v", task.Links)
 	}
 	var stored string

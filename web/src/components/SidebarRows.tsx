@@ -2,7 +2,7 @@
 // reads the rest by it, so a session at work draws its own row again and
 // nothing else (LeftSidebar.tsx makes the list).
 import { memo, useCallback, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, Folder, GitBranch, MoreHorizontal, Pin, Plus, Settings2 } from "lucide-react";
+import { ChevronDown, ChevronRight, Folder, GitBranch, ListTodo, MoreHorizontal, Pin, Plus, Settings2 } from "lucide-react";
 import { buildSessionMenu } from "../lib/menus/session-menus";
 import { targetFromPointer, type OpenTarget } from "../lib/pane-layout";
 import { GROUP_LABEL, lineOf, type ProgressGroup } from "../lib/progress";
@@ -13,6 +13,7 @@ import { useProgress, useProgressStore } from "../store/progress";
 import { useGroupCounts, useReplyCount } from "../store/session-lists";
 import { sessionMenuActions, sessionMenuState } from "../store/session-menu";
 import { useUI } from "../store/ui-store";
+import { useWork } from "../store/work";
 import { ActionMenu, ContextMenuArea, type MenuNode, type MenuSource } from "../ui/action-menu";
 import { CountBadge } from "../ui/primitives";
 import { AsksBadge, GROUP_DOT, ProgressDot, StateTime, Target } from "./SessionProgress";
@@ -32,7 +33,7 @@ export function StatusStrip() {
   return (
     <div className="grid grid-cols-3 gap-1 pb-1.5">
       <StatusCell label="응답" name={`${GROUP_LABEL.reply} ${reply}`} count={reply} dot="reply" active={open === "attention"} onClick={() => openCollection("attention")} />
-      <StatusCell label="작업" name={`${GROUP_LABEL.working} ${working}`} count={working} dot="working" active={open === "running"} onClick={() => openCollection("running")} />
+      <StatusCell label="작업 중" name={`${GROUP_LABEL.working} ${working}`} count={working} dot="working" active={open === "running"} onClick={() => openCollection("running")} />
       <StatusCell
         label="확인"
         name={`확인할 세션 ${failed + done}${failed ? `, ${GROUP_LABEL.failed} ${failed}` : ""}`}
@@ -82,6 +83,12 @@ export function NavButton({ active, icon, label, count, onClick }: { active: boo
       {count !== undefined && <CountBadge count={count} />}
     </button>
   );
+}
+
+/** The tasks and notes; the number is of the tasks that wait for the user's look. */
+export function WorkNav({ active }: { active: boolean }) {
+  const review = useWork((s) => s.tasks.filter((t) => t.status === "review" || t.status === "proposed").length);
+  return <NavButton active={active} icon={<ListTodo size={14} />} label="작업과 메모" count={review || undefined} onClick={() => useUI.getState().openWork()} />;
 }
 
 /** What the sessions of a folded Project are at. `roots`: their keys, one per line. */

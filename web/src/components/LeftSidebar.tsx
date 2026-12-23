@@ -19,7 +19,7 @@ import type { MenuNode, MenuSource } from "../ui/action-menu";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { Modal } from "../ui/dialog";
 import { Button, Input } from "../ui/primitives";
-import { NavButton, ProjectHeaderRow, SessionItemRow, StatusStrip, WorkspaceRow, type SessionRowDialogs } from "./SidebarRows";
+import { NavButton, ProjectHeaderRow, SessionItemRow, StatusStrip, WorkNav, WorkspaceRow, type SessionRowDialogs } from "./SidebarRows";
 
 type SidebarRow =
   | { kind: "project"; key: string; project: Project; rootCount: number; roots: string; collapsed: boolean }
@@ -304,6 +304,7 @@ export const LeftSidebar = memo(function LeftSidebar({ mobile }: { mobile?: bool
       <nav aria-label="핵심 보기" className="px-2 pt-2 pb-2 space-y-0.5 border-b border-border shrink-0">
         <StatusStrip />
         <NavButton active={mainView === "overview"} icon={<LayoutGrid size={14} />} label="전체 개요" onClick={openOverview} />
+        <WorkNav active={mainView === "work"} />
         <NavButton
           active={mainView === "collection" && collection === "pinned"}
           icon={<Pin size={14} />}

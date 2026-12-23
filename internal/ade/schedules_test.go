@@ -1333,7 +1333,8 @@ func TestSessionRouteKeepsItsAnswers(t *testing.T) {
 		status  int
 		message string
 	}{
-		{"unknown field", with(obj{"variant": "high"}), 400, "요청 형식을 확인하세요."},
+		{"unknown field", with(obj{"effort": "high"}), 400, "요청 형식을 확인하세요."},
+		{"variant not offered", with(obj{"variant": "high"}), 400, "선택한 모델에서 쓸 수 있는 Variant를 다시 선택하세요."},
 		{"unknown project", with(obj{"project": "other"}), 400, "등록된 프로젝트를 선택하세요."},
 		{"unknown provider", with(obj{"provider": "other"}), 400, "등록된 Provider를 선택하세요."},
 		{"model not offered", with(obj{"model": "demo/other"}), 400, "사용 가능한 모델과 Agent 모드를 다시 선택하세요."},

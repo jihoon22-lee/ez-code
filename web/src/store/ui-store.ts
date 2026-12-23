@@ -13,6 +13,7 @@ import { createRequestsSlice } from "./ui/requests";
 import { createScreenSlice } from "./ui/screen";
 import { adoptStoredUI, createSharedPreferencesSlice, uiStateStorage } from "./ui/shared-preferences";
 import type { UIState } from "./ui/state";
+import { createWorkSlice } from "./ui/work";
 
 export type { CollabAction } from "./ui/dialogs";
 export { adoptSharedDrafts } from "./ui/drafts";
@@ -84,6 +85,7 @@ export const useUI = create<UIState>()(
       ...createListFiltersSlice(set, get, api),
       ...createDraftsSlice(set, get, api),
       ...createScreenSlice(set, get, api),
+      ...createWorkSlice(set, get, api),
     }),
     {
       name: UI_STORAGE_KEY,
