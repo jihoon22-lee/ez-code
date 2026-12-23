@@ -412,7 +412,7 @@ type messageTiming struct {
 	ModelMs      int64    `json:"modelMs,omitempty"`
 	GenMs        int64    `json:"genMs,omitempty"`
 	TokPerSec    *float64 `json:"tokPerSec,omitempty"`
-	Source       string   `json:"source,omitempty"`
+	Source       string   `json:"source,omitempty" ts:"'live' | 'estimated'"`
 }
 
 func round1(v float64) float64 {

@@ -23,7 +23,8 @@ type queueItem struct {
 	State      string `json:"state"`
 	Revision   int64  `json:"revision"`
 	// Why a blocked item cannot be sent, when the Daemon can tell:
-	// "choices" means the session's model or agent mode is no longer offered.
+	// "choices" means the session's model or agent mode is no longer offered,
+	// "scope" that the Project boundary rules could not be confirmed.
 	Reason string `json:"reason,omitempty"`
 }
 

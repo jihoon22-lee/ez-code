@@ -6,23 +6,23 @@ package ade
 
 // providerView is one Provider as the screens see it.
 type providerView struct {
-	StorageScope string            `json:"storageScope" ts:"?"`
-	ID           string            `json:"id"`
-	Name         string            `json:"name"`
-	Version      string            `json:"version"`
-	Protocol     string            `json:"protocol"`
-	Management   string            `json:"management"`
-	Executable   string            `json:"executable"`
-	Profile      string            `json:"profile"`
-	NativeConfig string            `json:"nativeConfig"`
-	Env          map[string]string `json:"env" ts:"?Record<string, string> | null"`
-	SessionPath  string            `json:"sessionPath" ts:"?"`
-	AllowEnv     []string          `json:"allowEnv" ts:"string[] | null"`
-	// The next three are what the Daemon applies, its defaults included.
-	StartupPolicy       string `json:"startupPolicy"`
-	PluginPolicy        string `json:"pluginPolicy"`
-	InheritPath         bool   `json:"inheritPath"`
-	EnableProjectConfig bool   `json:"enableProjectConfig"`
+	StorageScope  string            `json:"storageScope" ts:"?"`
+	ID            string            `json:"id"`
+	Name          string            `json:"name"`
+	Version       string            `json:"version"`
+	Protocol      string            `json:"protocol"`
+	Management    string            `json:"management"`
+	Executable    string            `json:"executable"`
+	Profile       string            `json:"profile"`
+	NativeConfig  string            `json:"nativeConfig"`
+	Env           map[string]string `json:"env" ts:"?Record<string, string> | null"`
+	SessionPath   string            `json:"sessionPath" ts:"?"`
+	AllowEnv      []string          `json:"allowEnv" ts:"string[] | null"`
+	StartupPolicy string            `json:"startupPolicy"`
+	PluginPolicy  string            `json:"pluginPolicy"`
+	// Both are what the Daemon applies, its defaults included.
+	InheritPath         bool `json:"inheritPath"`
+	EnableProjectConfig bool `json:"enableProjectConfig"`
 	// The Provider read the config of Projects whose trust came over from
 	// before the question ("project-trust-carry-v1").
 	ConfigTrustCarrier bool `json:"configTrustCarrier" ts:"?"`

@@ -23,8 +23,10 @@ type SessionRetry struct {
 	// Attempt is the attempt about to run (2 for the first retry).
 	Attempt int `json:"attempt"`
 	// At is when it runs, in ms since the epoch.
-	At      int64  `json:"at"`
-	Status  int    `json:"status,omitempty"`
+	At int64 `json:"at"`
+	// HTTP status of the failure, e.g. 429.
+	Status int `json:"status,omitempty"`
+	// Native error type, e.g. "provider.rate-limit".
 	Kind    string `json:"kind,omitempty"`
 	Message string `json:"message,omitempty"`
 }
@@ -32,7 +34,8 @@ type SessionRetry struct {
 // SessionCompaction is the latest conversation compaction the stream showed,
 // kept until the next run starts.
 type SessionCompaction struct {
-	State   string `json:"state"` // running, ended or failed
+	State string `json:"state" ts:"'running' | 'ended' | 'failed'"`
+	// "manual" or "auto", or what Native says.
 	Reason  string `json:"reason,omitempty"`
 	Started int64  `json:"started,omitempty"`
 	Ended   int64  `json:"ended,omitempty"`

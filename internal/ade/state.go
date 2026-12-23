@@ -22,28 +22,32 @@ import (
 
 type Session struct {
 	storageProfile string
-	StorageScope   string    `json:"storageScope,omitempty"`
-	ReadOnlyReview bool      `json:"readOnlyReview,omitempty"`
-	Archived       bool      `json:"archived,omitempty"`
-	Variant        string    `json:"variant,omitempty"`
-	ParentNative   string    `json:"parentNative,omitempty"`
-	Model          string    `json:"model,omitempty"`
-	Workspace      string    `json:"workspace"`
-	Attention      Attention `json:"attention"`
-	Key            string    `json:"key"`
-	Project        string    `json:"project"`
-	Native         string    `json:"native"`
-	Provider       string    `json:"provider"`
-	Title          string    `json:"title"`
-	Agent          string    `json:"agent"`
-	Status         string    `json:"status"`
-	Updated        int64     `json:"updated"`
+	StorageScope   string `json:"storageScope,omitempty"`
+	ReadOnlyReview bool   `json:"readOnlyReview,omitempty"`
+	Archived       bool   `json:"archived,omitempty"`
+	Variant        string `json:"variant,omitempty"`
+	// Native ID of the parent session when this is a sub-agent session.
+	ParentNative string    `json:"parentNative,omitempty"`
+	Model        string    `json:"model,omitempty"`
+	Workspace    string    `json:"workspace"`
+	Attention    Attention `json:"attention"`
+	Key          string    `json:"key"`
+	Project      string    `json:"project"`
+	Native       string    `json:"native"`
+	Provider     string    `json:"provider"`
+	Title        string    `json:"title"`
+	Agent        string    `json:"agent"`
+	Status       string    `json:"status"`
+	Updated      int64     `json:"updated"`
 	// Cut says why an idle session reads "interrupted" when nobody stopped
 	// it: its last run ended with the Provider process it ran in (a Daemon
-	// or Provider restart), so its answer may stop in the middle.
+	// or Provider restart), so its answer may stop in the middle. Absent from
+	// Daemons before v0.9.0.
 	Cut bool `json:"cut,omitempty"`
 	// Shown by the Native stream, in memory only (see native_features.go).
-	Retry      SessionRetry      `json:"retry,omitzero"`
+	// Absent unless the Native waits to retry a failed model request.
+	Retry SessionRetry `json:"retry,omitzero"`
+	// Absent until a compaction was seen, and again once the next run starts.
 	Compaction SessionCompaction `json:"compaction,omitzero"`
 }
 type Health struct {

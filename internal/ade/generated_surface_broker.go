@@ -56,14 +56,14 @@ type generatedSurface struct {
 	Kind     string           `json:"kind"`
 	Title    string           `json:"title"`
 	Fallback string           `json:"fallback"`
-	State    string           `json:"state"`
+	State    string           `json:"state" ts:"'pending' | 'ready' | 'retired'"`
 	Created  int64            `json:"created"`
 	Version  string           `json:"version,omitempty"`
 	Document *surfaceDocument `json:"document,omitempty"`
 	Messages []obj            `json:"messages"`
 	// A form an agent put in a slot of its Workspace's or Project's panel,
 	// listed in the writer's timeline while it waits (scoped_surface.go).
-	Scope string `json:"scope,omitempty"`
+	Scope string `json:"scope,omitempty" ts:"'workspace' | 'project'"`
 	Slot  string `json:"slot,omitempty"`
 }
 

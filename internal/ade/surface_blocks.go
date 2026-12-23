@@ -9,20 +9,20 @@ import (
 
 type surfacePoint struct {
 	Label string   `json:"label"`
-	Value *float64 `json:"value"`
+	Value *float64 `json:"value" ts:"number"`
 }
 type surfaceCheck struct {
 	Label string `json:"label"`
-	Done  *bool  `json:"done"`
+	Done  *bool  `json:"done" ts:"boolean"`
 }
 type surfaceSeries struct {
 	Label  string     `json:"label"`
-	Values []*float64 `json:"values"`
+	Values []*float64 `json:"values" ts:"number[]"`
 }
 type surfaceWorkflowStep struct {
 	Title  string `json:"title"`
 	Detail string `json:"detail,omitempty"`
-	Status string `json:"status,omitempty"`
+	Status string `json:"status,omitempty" ts:"'done' | 'current' | 'running' | 'blocked' | 'pending'"`
 }
 type surfaceTab struct {
 	Label  string         `json:"label"`
@@ -32,7 +32,7 @@ type surfacePlanStep struct {
 	Title    string   `json:"title"`
 	Detail   string   `json:"detail,omitempty"`
 	Files    []string `json:"files,omitempty"`
-	Risk     string   `json:"risk,omitempty"`
+	Risk     string   `json:"risk,omitempty" ts:"'low' | 'medium' | 'high'"`
 	Estimate string   `json:"estimate,omitempty"`
 }
 type surfaceDecisionOption struct {
@@ -44,15 +44,15 @@ type surfaceDecisionOption struct {
 type surfaceCardAction struct {
 	ID      string `json:"id"`
 	Label   string `json:"label"`
-	Mode    string `json:"mode,omitempty"`
+	Mode    string `json:"mode,omitempty" ts:"'send' | 'queue' | 'prefill'"`
 	Text    string `json:"text,omitempty"`
-	Variant string `json:"variant,omitempty"`
+	Variant string `json:"variant,omitempty" ts:"'primary' | 'secondary' | 'destructive'"`
 }
 type surfaceBlock struct {
 	Labels          []string                `json:"labels,omitempty"`
 	Series          []surfaceSeries         `json:"series,omitempty"`
 	Unit            string                  `json:"unit,omitempty"`
-	Kind            string                  `json:"kind"`
+	Kind            string                  `json:"kind" ts:"'heading' | 'text' | 'markdown' | 'card' | 'status' | 'metric' | 'badge' | 'finding' | 'tool' | 'workflow' | 'mermaid' | 'file' | 'diff' | 'code' | 'progress' | 'comparison' | 'bar' | 'line' | 'pie' | 'series' | 'checklist' | 'tabs' | 'details' | 'grid' | 'slider' | 'choice' | 'toggle' | 'editable_table' | 'plan' | 'decision' | 'actions'"`
 	Label           string                  `json:"label"`
 	Text            string                  `json:"text,omitempty"`
 	Expr            string                  `json:"expr,omitempty"`
@@ -72,8 +72,8 @@ type surfaceBlock struct {
 	Line            int                     `json:"line,omitempty"`
 	Code            string                  `json:"code,omitempty"`
 	Language        string                  `json:"language,omitempty"`
-	Tone            string                  `json:"tone,omitempty"`
-	Severity        string                  `json:"severity,omitempty"`
+	Tone            string                  `json:"tone,omitempty" ts:"'neutral' | 'good' | 'warn' | 'bad' | 'info'"`
+	Severity        string                  `json:"severity,omitempty" ts:"'critical' | 'high' | 'medium' | 'low' | 'info'"`
 	Fix             string                  `json:"fix,omitempty"`
 	Value           *float64                `json:"value,omitempty"`
 	Points          []surfacePoint          `json:"points,omitempty"`

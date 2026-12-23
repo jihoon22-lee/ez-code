@@ -39,10 +39,12 @@ type Project struct {
 	Order           int         `json:"order"`
 	Favorite        bool        `json:"favorite"`
 	// ConfigTrusted says that the user accepted the repository's own
-	// OpenCode config (see configTrust).
-	ConfigTrusted bool `json:"configTrusted"`
+	// OpenCode config (see configTrust). Absent from a Daemon without
+	// "project-trust-v1".
+	ConfigTrusted bool `json:"configTrusted" ts:"?"`
 	// ConfigTrustCarried says that the trust came over from before this
-	// release asked about each Provider (see applyProjectConfigCarry).
+	// release asked about each Provider (see applyProjectConfigCarry). It
+	// covers only the Providers marked configTrustCarrier.
 	ConfigTrustCarried bool `json:"configTrustCarried,omitempty"`
 }
 
