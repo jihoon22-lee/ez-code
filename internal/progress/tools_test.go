@@ -1,6 +1,9 @@
 package progress
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestTarget(t *testing.T) {
 	for _, c := range []struct {
@@ -20,6 +23,12 @@ func TestTarget(t *testing.T) {
 		{map[string]any{"pattern": "**/*.go"}, "**/*.go"},
 		{map[string]any{"query": "go 1.27 notes"}, "go 1.27 notes"},
 		{map[string]any{"url": "https://user:secret@go.dev/doc?token=abc#x"}, "https://go.dev/doc"},
+		{map[string]any{"url": "go.dev/doc?token=abc"}, "go.dev/doc"},
+		{map[string]any{"url": "user:secret@go.dev/doc"}, "go.dev/doc"},
+		{map[string]any{"url": "https:user:secret@go.dev/doc"}, "go.dev/doc"},
+		{map[string]any{"url": "//user:secret@go.dev/doc"}, ""},
+		{map[string]any{"url": "ftp://user:secret@go.dev/doc"}, ""},
+		{map[string]any{"url": "data:text/plain,secret"}, ""},
 		{map[string]any{"description": "Read the parser", "prompt": "Long text"}, "Read the parser"},
 		{map[string]any{"patchText": "*** Begin Patch\n*** Update File: internal/a.go\n@@\n*** Add File: b.go\n*** End Patch"}, "internal/a.go 외 1개"},
 		{map[string]any{"questions": []any{map[string]any{"question": "How many?"}}}, "How many?"},
@@ -49,5 +58,45 @@ func TestKind(t *testing.T) {
 		if got := kindOf(name); got != want {
 			t.Errorf("kindOf(%q) = %q, want %q", name, got, want)
 		}
+	}
+}
+
+// Commands, messages and questions come from agents and servers, and end up in
+// lists, the store and on phones.
+func TestShownTextIsSafe(t *testing.T) {
+	const secret = "hunter2hunter2"
+	tr := New("/w")
+	begin(tr, 100)
+	apply(tr, 110, "session.notice", map[string]any{"level": "error", "message": "401 for api_key=" + secret})
+	use(tr, 120, "m1", "c1", "shell", map[string]any{"command": "curl -H 'Authorization: token " + secret + "' https://a:" + secret + "@example.com"})
+	apply(tr, 130, "session.retry.scheduled", map[string]any{"attempt": 1.0, "at": 900.0, "error": map[string]any{"message": "password: " + secret}})
+	apply(tr, 140, "experimental.job.updated", map[string]any{"info": map[string]any{"kind": "shell", "id": "j1", "status": "running", "title": "serve --token " + secret}})
+	summary := tr.Summary(Context{Now: 150, Status: "running", Asks: []Ask{{Kind: "question", Text: "Use " + strings.Repeat("password="+secret+" ", 200)}}})
+	for what, got := range map[string]string{
+		"tool": summary.Tool.Target, "note": summary.Note.Text, "ask": summary.Ask.Text, "job": tr.Detail().Jobs[0].Text,
+		"retry": tr.Summary(Context{Now: 150, Status: "running"}).Wait.Text,
+	} {
+		if got == "" || strings.Contains(got, "hunter2") {
+			t.Errorf("%s shows %q", what, got)
+		}
+	}
+
+	for in, want := range map[string]string{
+		"delete \u202egnp.exe":             "delete gnp.exe", // would read right to left
+		"\u2066a\u2069 b\u200bc\ufeff":     "a bc",
+		"red \x1b[31mtext\u009b0m\x00 end": "red [31mtext 0m end",
+		"한 줄\r\n두 줄\u2028세 줄":              "한 줄 두 줄 세 줄",
+		"bad \xff\xfe bytes":               "bad bytes",
+	} {
+		if got := clip(in, maxText); got != want {
+			t.Errorf("clip(%q) = %q, want %q", in, got, want)
+		}
+	}
+	// Half a secret at the cut goes, text in a script without spaces stays.
+	if got := clip(strings.Repeat(" ", 8*maxText-9)+"ghp_"+strings.Repeat("a1", 20), maxText); got != "" {
+		t.Errorf("a cut secret = %q", got)
+	}
+	if got := clip(strings.Repeat("質", 9*maxText), maxText); len([]rune(got)) != maxText {
+		t.Errorf("a long text = %q", got)
 	}
 }

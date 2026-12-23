@@ -13,6 +13,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"ez-code/internal/redact"
 )
 
 type sessionUsageSummary struct {
@@ -495,7 +497,7 @@ func queryProviderExtensionsOnce(ctx context.Context, p *Provider, directory str
 			}
 			plugins = append(plugins, extensionItem{
 				Name: name, Status: str(state["status"]), Source: str(source["type"]),
-				Error: clippedText(sanitizeSecrets(str(state["error"])), 300),
+				Error: clippedText(redact.Secrets(str(state["error"])), 300),
 			})
 		}
 	})

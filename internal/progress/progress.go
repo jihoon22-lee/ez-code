@@ -10,6 +10,9 @@ package progress
 import (
 	"slices"
 	"strings"
+	"unicode"
+
+	"ez-code/internal/redact"
 )
 
 // settle is how long a session whose agents have all ended still counts as
@@ -25,6 +28,7 @@ const (
 	maxTexts  = 16
 	maxItems  = 100
 	maxFiles  = 2000
+	maxID     = 512 // bytes
 	maxName   = 80  // runes
 	maxText   = 200 // runes
 )
@@ -94,13 +98,20 @@ func list(v any) []any            { a, _ := v.([]any); return a }
 func text(v any) string           { s, _ := v.(string); return s }
 func number(v any) int64          { n, _ := v.(float64); return int64(n) }
 
-// clip makes untrusted text one line of at most n runes.
+// clip makes untrusted text one line of at most n runes that is safe to show
+// in a list, store and send to a phone: without secrets and without characters
+// that nobody sees but that change how the rest reads.
 func clip(s string, n int) string {
 	if len(s) > 8*n {
-		s = strings.ToValidUTF8(s[:8*n], "")
+		// Half a secret does not look like one, so a word that is cut goes.
+		s = strings.TrimRightFunc(s[:8*n], func(r rune) bool { return r > ' ' && r < unicode.MaxASCII })
 	}
+	s = redact.Secrets(strings.ToValidUTF8(s, ""))
 	s = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
-		if r < ' ' || r == 0x7f {
+		switch {
+		case unicode.Is(unicode.Cf, r):
+			return -1
+		case unicode.IsControl(r):
 			return ' '
 		}
 		return r

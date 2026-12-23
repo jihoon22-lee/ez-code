@@ -128,14 +128,21 @@ func target(dir string, input map[string]any) string {
 	return ""
 }
 
-// plainURL leaves out what can hold a secret.
+// plainURL is the part of a web address that names the page. Anything else has
+// no target: what does not read as host and path may hold a password.
 func plainURL(address string) string {
-	u, err := url.Parse(address)
-	if err != nil {
+	scheme, rest, ok := strings.Cut(address, "://")
+	if !ok {
+		scheme, rest = "", address
+	}
+	u, err := url.Parse("https://" + rest)
+	if err != nil || u.Host == "" || scheme != "" && scheme != "http" && scheme != "https" {
 		return ""
 	}
-	u.User, u.RawQuery, u.Fragment = nil, "", ""
-	return u.String()
+	if scheme != "" {
+		scheme += "://"
+	}
+	return scheme + u.Host + u.EscapedPath()
 }
 
 func command(dir string, words []any) string {

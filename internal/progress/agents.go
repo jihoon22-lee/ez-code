@@ -55,7 +55,7 @@ func (t *Tracker) agent(id string) *Agent {
 // setAgent adds an agent or brings it up to date. Empty fields say nothing.
 func (t *Tracker) setAgent(next Agent, at int64) bool {
 	next.Status = agentStatus(next.Status)
-	if next.ID == "" || next.Status == "" {
+	if next.ID == "" || len(next.ID) > maxID || next.Status == "" {
 		return false
 	}
 	a := t.agent(next.ID)
@@ -165,7 +165,7 @@ func (t *Tracker) job(info map[string]any, at int64) bool {
 	}
 	known := slices.IndexFunc(t.jobs, func(j job) bool { return j.id == id })
 	switch {
-	case id == "" || status == "running" && (known >= 0 || len(t.jobs) == maxJobs) || status != "running" && known < 0:
+	case id == "" || len(id) > maxID || status == "running" && (known >= 0 || len(t.jobs) == maxJobs) || status != "running" && known < 0:
 		return false
 	case status == "running":
 		started := number(object(info["time"])["started"])
