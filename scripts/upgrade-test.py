@@ -895,7 +895,10 @@ def main():
         with open(ROOT / "daemon.log", "ab") as log:
             log.write(b"filler written by upgrade-test.py\n" * (16 * 1024 * 1024 // 34 + 1))
         wait_until(
+            # The Daemon renames the full log before it opens the new one, so
+            # for a moment only the one set aside exists.
             lambda: (ROOT / "daemon.log.1").exists()
+            and (ROOT / "daemon.log").exists()
             and os.stat(f"/proc/{daemon_pid}/fd/2").st_ino == os.stat(ROOT / "daemon.log").st_ino,
             timeout=30,
             message="The Daemon did not set its large log aside",
