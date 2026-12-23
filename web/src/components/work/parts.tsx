@@ -89,7 +89,10 @@ export function SessionLine({ sessionKey, className }: { sessionKey: string; cla
   const summary = useProgress(sessionKey);
   if (!known) return null;
   const sentence = outcomeText(summary);
-  const more = sentence ? <span className="truncate min-w-0">{sentence}</span> : summary.state === "idle" ? null : <DoingLine summary={summary} className="min-w-0" />;
+  // A task that was just given waits in the queue until its session can take it.
+  const queued = summary.state === "idle" && summary.queued ? `대기열 ${summary.queued}` : "";
+  const said = sentence || queued;
+  const more = said ? <span className="truncate min-w-0">{said}</span> : summary.state === "idle" ? null : <DoingLine summary={summary} className="min-w-0" />;
   return (
     <span className={cn("@container/line block min-w-0 text-dim", className)}>
       <span className="flex items-center gap-2">
