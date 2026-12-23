@@ -23,7 +23,6 @@ type bridgeFixture struct {
 func startBridgeFixture(t *testing.T) bridgeFixture {
 	t.Helper()
 	f := bridgeFixture{surfaceFixture: createSurfaceFixture(t, "v2")}
-	f.p.exited = make(chan struct{})
 	ctx, stop := context.WithCancel(t.Context())
 	t.Cleanup(stop)
 	f.stop = stop
