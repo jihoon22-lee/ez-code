@@ -4,7 +4,7 @@ ez-code turns on for a binary that is not a pinned file.
 
 Run through ./scripts/test-stack contract, in a root without providers.json:
 
-    native-contract-test.py <opencode 2.2.5> <opencode 2.4.3> <opencode 2.5.1>
+    native-contract-test.py <one opencode binary per pinned version>
 
 It registers every binary the way an operator does (--external), plus three
 executables that are not pinned files: scripts that start the 2.2.5 and the
@@ -215,7 +215,7 @@ def main():
                      "compared": "2.4.3", "missing": [], "problem": ""}, f
         print("[stand-in for 2.4.3] not a pinned file: features off, schema compared with 2.4.3 and nothing missing", flush=True)
         code, body = daemon_request("/api/providers/stand-in-243", {"treatAs": "2.9.9"}, method="PATCH")
-        assert code == 400 and "2.2.5, 2.4.3, 2.5.1, 2.6.3" in body.decode(), (code, body)
+        assert code == 400 and "2.2.5, 2.4.3, 2.5.1, 2.6.3, 2.6.7" in body.decode(), (code, body)
         code, body = daemon_request("/api/providers/stand-in-243", {"treatAs": "2.4.3"}, method="PATCH")
         assert code == 200, (code, body)
         f = facts(provider("stand-in-243"))

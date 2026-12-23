@@ -23,6 +23,9 @@ agent = "fixture-reader"
 child_agent = "fixture-child"
 answer = "Custom model fixture replied."
 speech_bytes = b"ID3-voice-fixture"
+# The pinned versions whose speech, transcription, automation and session asset
+# contracts are verified (mediaContracts in internal/ade/native_versions.go).
+MEDIA_VERSIONS = ("2.6.3", "2.6.7")
 icon = Path(__file__).resolve().parents[1] / "web/public/icon-192.png"
 
 
@@ -159,7 +162,7 @@ def configure(port):
             )
         path = Path(item["profile"]) / "config/choice-fixture.json"
         assert path.resolve().is_relative_to(root / "profiles")
-        if item["version"] == "2.6.3":
+        if item["version"] in MEDIA_VERSIONS:
             config["experimental"] = {"session_asset": True, "media_blob": True}
             config["providers"]["fixture"]["settings"]["apiKey"] = "local-fixture"
             for model, kind, package, first, last in (
@@ -281,7 +284,7 @@ def verify_choices(server):
     for provider_id, (url, model) in sessions.items():
         verify_session(url, model)
         prompt = {"text": f"Verify the chosen model and agent for {provider_id}."}
-        media = available[provider_id]["version"] == "2.6.3"
+        media = available[provider_id]["version"] in MEDIA_VERSIONS
         if media:
             prompt["requestID"] = uuid.uuid4().hex
             prompt["attachments"] = [
