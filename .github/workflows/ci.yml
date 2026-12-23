@@ -97,32 +97,57 @@ jobs:
           assert not (missing or twice or unknown), f"not in a shard: {missing}; in two: {twice}; not a default suite: {unknown}"
           print(f"{len(default)} suites in {len(shards)} shards")
           EOF
+      # Likewise a release pinned with fetch_bundle that no release shard names
+      # would be passed over, and nothing would say it is no longer upgraded.
+      - name: Every published baseline is upgraded in exactly one release shard
+        run: |
+          python3 - <<'EOF'
+          import re
+          workflow = open(".github/workflows/ci.yml").read()
+          pinned = re.findall(r"^ +fetch_bundle (\S+)", workflow, re.M)
+          shards = [versions.split() for versions in re.findall(r"^ +baselines: (.+)", workflow, re.M)]
+          named = [version for shard in shards for version in shard]
+          missing, twice = sorted(set(pinned) - set(named)), sorted({v for v in named if named.count(v) > 1})
+          unknown = sorted(set(named) - set(pinned))
+          assert pinned and not (missing or twice or unknown), f"not in a shard: {missing}; in two: {twice}; not pinned: {unknown}"
+          print(f"{len(pinned)} baselines in {len(shards)} shards")
+          EOF
 
   native:
     name: Native providers (${{ matrix.shard }})
     runs-on: ubuntu-24.04
-    # The longest shard takes about 25 minutes. The rest is for a runner whose
-    # package mirror is slow: installing WebKit's system libraries has taken
-    # 16 minutes instead of one, and the limit then ended a run that was passing.
-    timeout-minutes: 45
+    # A shard takes about 16 minutes. The rest is for a runner whose package
+    # mirror is slow: installing WebKit's system libraries has taken 16 minutes
+    # instead of one, and the limit then ended a run that was passing.
+    timeout-minutes: 40
     strategy:
       fail-fast: false
-      # The suites are split so each shard stays well under the time limit
-      # (about 20 minutes of suites each, on all three pinned versions). A
-      # suite added to the default list in scripts/test-stack must also be
-      # added to one shard here; the Go job checks that.
+      # The suites are split so that every shard has about 13 minutes of them,
+      # on all four pinned versions, after two to three minutes to get ready.
+      # Mean seconds per suite in six runs leading up to v0.11.0: schedule 737,
+      # faults 691, recovery 585, trust 536, native 499, shell 333, journey 294,
+      # experience 293, usage 264, push 225, extensions 211, workspace 207,
+      # scope 146, dual-v2 131, contract 89, history 75, a2a 57, read-only 47,
+      # surfaces 33, attention 20, choices, v2-263, v2-251 and v2 about 12 each.
+      # The three suites that also use WebKit share two shards, as only those
+      # install it. A suite added to the default list in scripts/test-stack
+      # must also be added to one shard here; the Go job checks that.
       matrix:
         include:
           - shard: a
-            suites: v2 v2-251 v2-263 recovery choices experience
+            suites: experience shell scope
           - shard: b
-            suites: shell native contract push
+            suites: journey push workspace read-only
           - shard: c
-            suites: journey workspace trust
+            suites: v2 v2-251 v2-263 native usage
           - shard: d
-            suites: schedule read-only scope dual-v2
+            suites: recovery extensions
           - shard: e
-            suites: history faults extensions usage attention surfaces a2a
+            suites: trust dual-v2 history surfaces attention
+          - shard: f
+            suites: schedule a2a
+          - shard: g
+            suites: faults contract choices
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -298,11 +323,26 @@ jobs:
       - run: pnpm -C web lint
       - run: pnpm -C web build && pnpm -C web test:coverage
 
-  release:
-    name: Local release install, update and rollback
+  packages:
+    name: Release packages (${{ matrix.shard }})
     runs-on: ubuntu-24.04
-    # Seven published baselines plus independent installs and rollback fixtures.
-    timeout-minutes: 45
+    # A shard needs two minutes to get ready and up to three and a half per
+    # baseline, so four of them take about 16. The fixtures take about 11.
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      # Seven published baselines, each upgraded and rolled back by one shard:
+      # a version pinned with fetch_bundle below must be named by exactly one
+      # here, and the Go job checks that. The shard that names none builds the
+      # fixture releases instead, installs every preset, and updates and rolls
+      # back between those.
+      matrix:
+        include:
+          - shard: upgrade-a
+            baselines: v0.9.1 v0.10.1 v0.10.2 v0.10.3
+          - shard: upgrade-b
+            baselines: v0.10.4 v0.10.5 v0.11.0
+          - shard: fixtures
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -318,14 +358,18 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/ez-release-tools" pnpm@9.15.9
           echo "$RUNNER_TEMP/ez-release-tools/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Verify published bundles for upgrade and rollback
+        if: ${{ matrix.baselines }}
         env:
           GH_TOKEN: ${{ github.token }}
+          BASELINES: ${{ matrix.baselines }}
         run: |
           set -euo pipefail
           previous="$RUNNER_TEMP/previous-release"
           mkdir "$previous"
           fetch_bundle() {
             local version="$1" digest="$2" archive="ez-code-$1-linux-amd64.tar.gz"
+            # The other baselines belong to another shard.
+            [[ " $BASELINES " == *" $version "* ]] || return 0
             gh release download "$version" --repo "$GITHUB_REPOSITORY" --pattern "$archive" --dir "$previous"
             echo "$digest  $previous/$archive" | sha256sum -c -
             tar -xzf "$previous/$archive" -C "$previous"
@@ -344,20 +388,40 @@ jobs:
         env:
           EZ_RELEASE_API_TOKEN: ${{ github.token }}
           EZ_SMOKE_DIAGNOSTICS: ${{ runner.temp }}/smoke-diagnostics
+          BASELINES: ${{ matrix.baselines }}
         run: |
           fixtures=$(mktemp -d)
           EZ_CODE_INSTANCE_ROOT="$fixtures" ./scripts/setup-dev-providers.py --providers quad-v2
-          baselines=()
-          for bundle in "$RUNNER_TEMP"/previous-release/ez-code-*-linux-amd64; do
+          scope=()
+          # By name, so that a baseline that was not fetched ends the shard.
+          for version in $BASELINES; do
+            bundle="$RUNNER_TEMP/previous-release/ez-code-$version-linux-amd64"
             test -d "$bundle"
-            baselines+=(--previous-bundle "$bundle")
+            scope+=(--previous-bundle "$bundle")
           done
-          ./scripts/release-smoke --runtimes "$fixtures/runtimes" "${baselines[@]}"
+          if [[ -n "$BASELINES" ]]; then scope+=(--upgrade-only); fi
+          ./scripts/release-smoke --runtimes "$fixtures/runtimes" "${scope[@]}"
       - name: Keep role logs of a failed release check
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-diagnostics
+          name: release-diagnostics-${{ matrix.shard }}
           path: ${{ runner.temp }}/smoke-diagnostics
           if-no-files-found: ignore
           retention-days: 7
+
+  # The ruleset on main requires a check with this name too. Like the gate
+  # above, it passes only when every shard passed and never counts as skipped.
+  release:
+    name: Local release install, update and rollback
+    needs: packages
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every release shard
+        env:
+          PACKAGES_RESULT: ${{ needs.packages.result }}
+        run: |
+          echo "packages=$PACKAGES_RESULT"
+          test "$PACKAGES_RESULT" = success
