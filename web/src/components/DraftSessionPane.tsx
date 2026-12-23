@@ -1,3 +1,4 @@
+import { BenchSummary } from "./BenchSummary";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, Folder, FolderPlus, GitBranch, Loader2, Server, Sparkles } from "lucide-react";
 import { api, ApiError } from "../lib/api";
@@ -384,6 +385,10 @@ export function DraftSessionPane() {
                   <option key={v} value={v}>{v}</option>
                 ))}
               </select>
+            )}
+
+            {provider && features.includes("provider-catalog-v1") && (
+              <BenchSummary provider={provider} model={model} thinking={variant} />
             )}
 
             {provider && provider.agents.length > 0 && (

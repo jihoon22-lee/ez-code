@@ -1,6 +1,6 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
-import type { ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { cn } from "../lib/utils";
 
 /**
@@ -17,6 +17,7 @@ export function Modal({
   open,
   onOpenChange,
   title,
+  trigger,
   description,
   children,
   className,
@@ -24,12 +25,14 @@ export function Modal({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
+  trigger?: ReactElement;
   description?: string;
   children: ReactNode;
   className?: string;
 }) {
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
+      {trigger && <DialogPrimitive.Trigger asChild>{trigger}</DialogPrimitive.Trigger>}
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="ez-modal-overlay fixed inset-0 z-50 bg-scrim" />
         <DialogPrimitive.Content
