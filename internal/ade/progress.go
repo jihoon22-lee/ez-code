@@ -2,6 +2,7 @@ package ade
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"iter"
 	"math"
@@ -21,6 +22,10 @@ const (
 	progressSignalEvery = 15000 // only the time of its last sign
 )
 
+// progressStopTime is how long, in ms, a run that belongs to stopped work may
+// take to end before it is shown as work.
+const progressStopTime = 2000
+
 // progressLookLimit bounds how long a planned look is put off, so that a clock
 // set back does not stop the updates for as long.
 const progressLookLimit = 30 * time.Second
@@ -32,12 +37,17 @@ type sessionProgress struct {
 	seen    int64 // end of the latest run the user has looked at
 	// cut: its run ended with the Provider process, which the row does not
 	// say while no new process answers.
-	cut    bool
-	shown  progress.Summary // as the browsers have it
-	sent   int64            // when they got it
-	due    int64            // time of the next planned look; 0: none
-	timer  *time.Timer
-	stored storedProgress
+	cut bool
+	// stopped: the user ended this work. An agent it had sent out still
+	// brings back that it was stopped, which begins the session again; that
+	// run is stopped as well and shown as work only when it does not end.
+	stopped bool
+	again   int64            // when that run began; 0: none since the last prompt
+	shown   progress.Summary // as the browsers have it
+	sent    int64            // when they got it
+	due     int64            // time of the next planned look; 0: none
+	timer   *time.Timer
+	stored  storedProgress
 }
 
 // storedProgress is what outlives the Daemon (table session_progress).
@@ -87,7 +97,7 @@ func (s *State) above(row Session) iter.Seq[Session] {
 // whether there is something new to show, which the caller does once the
 // session's row is up to date (showProgress). Text arrives many times a
 // second and mostly says no more than that the session is alive.
-func (s *State) observeProgressEvent(row Session, typ string, data, event obj) bool {
+func (s *State) observeProgressEvent(ctx context.Context, p *Provider, row Session, typ string, data, event obj) bool {
 	if !progress.Signals(typ) {
 		return false
 	}
@@ -96,7 +106,12 @@ func (s *State) observeProgressEvent(row Session, typ string, data, event obj) b
 	at := min(eventTimestampMs(event, now), now)
 	r := s.progressOf(row, at)
 	if typ == "session.execution.started" {
-		r.cut = false
+		r.cut, r.again = false, 0
+		if r.stopped = r.stopped && !s.submitting[row.Key] && r.tracker.Woken(at); r.stopped {
+			r.again = now
+			go s.stopAgain(ctx, p, row)
+			return false
+		}
 	}
 	changed := r.tracker.Apply(typ, data, at)
 	if !changed {
@@ -258,6 +273,12 @@ func (s *State) summary(row Session, r *sessionProgress, now int64) progress.Sum
 	if row.ParentNative != "" {
 		// Its result goes to the agent that asked for it.
 		c.Seen = math.MaxInt64
+	}
+	if until := r.again + progressStopTime; now < until {
+		c.Status = "interrupted"
+		next := r.tracker.Summary(c)
+		next.Recheck = until
+		return next
 	}
 	return r.tracker.Summary(c)
 }

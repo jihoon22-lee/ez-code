@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"time"
 )
 
 // stopRoutes are the requests that end work at a Provider: a session's
@@ -85,11 +86,63 @@ func (s *State) stopRoutes(ctx context.Context, mux *http.ServeMux, lookup func(
 			http.Error(w, "Provider 상태가 변경되었습니다.", http.StatusConflict)
 			return
 		}
-		_, err := p.call(ctx, "POST", p.sessionPath(row.Native)+"/interrupt", obj{})
-		if err != nil {
-			nativeError(w, err)
-			return
+		work := s.stopWork(row)
+		for i, at := range work {
+			_, err := p.call(ctx, "POST", p.sessionPath(at.Native)+"/interrupt", obj{})
+			if err != nil && (at.Key == row.Key || nativeStatus(err) != http.StatusNotFound) {
+				s.goesOn(work[i:])
+				nativeError(w, err)
+				return
+			}
 		}
 		w.WriteHeader(204)
 	})
+}
+
+// stopWork marks a session and the ones at work for it as stopped by the user
+// and lists them, the session first: it must not take up what its agents leave.
+func (s *State) stopWork(row Session) []Session {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	work := []Session{row}
+	for key, at := range s.sessions {
+		if at.Provider != row.Provider || !executing(at.Status) && !s.agentsAtWork(key) {
+			continue
+		}
+		for parent := range s.above(at) {
+			if parent.Key == row.Key {
+				work = append(work, at)
+				break
+			}
+		}
+	}
+	now := time.Now().UnixMilli()
+	for _, at := range work {
+		if r := s.progress[at.Key]; r != nil {
+			r.stopped = true
+			r.tracker.Stopped(now)
+			s.showProgress(at.Key)
+		}
+	}
+	return work
+}
+
+// goesOn takes the marks back from sessions that could not be stopped: what
+// their agents bring back is wanted after all.
+func (s *State) goesOn(work []Session) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, at := range work {
+		if r := s.progress[at.Key]; r != nil {
+			r.stopped = false
+		}
+	}
+}
+
+// stopAgain ends the run an agent's result began in a session the user had
+// stopped.
+func (s *State) stopAgain(ctx context.Context, p *Provider, row Session) {
+	if _, err := p.call(ctx, "POST", p.sessionPath(row.Native)+"/interrupt", obj{}); err != nil {
+		s.note("warn", "session.stop", diagEvent{Provider: p.ID, Session: row.Key, Message: "중단한 세션이 서브에이전트의 결과로 다시 시작했지만 멈추지 못했습니다."})
+	}
 }

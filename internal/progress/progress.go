@@ -285,6 +285,22 @@ func (t *Tracker) Delegating(now int64) bool {
 	return t.run.Outcome == "succeeded" && last > t.run.Ended && now < last+settle
 }
 
+// Woken reports whether a run that begins now begins with what an agent of the
+// session brought back, and not with a prompt.
+func (t *Tracker) Woken(now int64) bool {
+	return !t.run.open && slices.ContainsFunc(t.agents, func(a Agent) bool {
+		return a.Session != "" && (a.active() || now < a.Ended+settle)
+	})
+}
+
+// Stopped notes that the user ended the work. A run that is under way tells
+// its end itself; where only agents work on, nothing else would.
+func (t *Tracker) Stopped(at int64) {
+	if t.Delegating(at) {
+		t.run.Ended, t.run.Outcome = at, "interrupted"
+	}
+}
+
 func (t *Tracker) end(outcome string, at int64) {
 	t.run.open, t.run.found, t.run.Ended, t.run.Outcome = false, false, at, outcome
 	t.phase, t.message, t.calls, t.retry = "", "", nil, nil

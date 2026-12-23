@@ -22,6 +22,7 @@ The progress suite (scripts/progress-test.py) adds:
              the answer
   delegate   two agents at once, each asked for `errand`, then the answer
   hand       one agent, asked for `approval`, then the answer
+  linger     two agents at once, each asked for `sleep`, then the answer
   errand     a shell command that takes two seconds, then the answer
   todo       a list of two items, taken from open to done in three calls
   refuse     HTTP 400 with REFUSAL
@@ -44,7 +45,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MARKER = "ez-journey"
 SCENARIOS = ("plain", "reasoning", "approval", "parallel", "edit", "long", "slow", "slowthink", "slowtool", "sleep",
-             "work", "delegate", "hand", "errand", "todo", "refuse")
+             "work", "delegate", "hand", "linger", "errand", "todo", "refuse")
 REPLY = "The journey fixture finished."
 REASONING = ("Thinking about the journey: ", "the files are in place, ", "so the answer can follow.")
 EDIT_FILE = "journey.txt"
@@ -58,6 +59,8 @@ SLEEP_COMMAND = f"echo {SLEEP_PRINTS}; sleep 300"
 WORK_COMMAND = "for i in 1 2 3 4; do echo line $i; sleep 1; done"
 WORK_FILE = "progress.txt"
 ERRAND_COMMAND = "sleep 2; echo errand"
+# What the agents of a prompt are asked for, and their names.
+ERRANDS = {"delegate": ("errand", ("one", "two")), "hand": ("approval", ("one",)), "linger": ("sleep", ("one", "two"))}
 TODO = ("Read the code", "Write the fix")
 TODO_STEPS = (("in_progress", "pending"), ("completed", "in_progress"), ("completed", "completed"))
 REFUSAL = "The fixture has no credit left"
@@ -188,9 +191,8 @@ class _Handler(BaseHTTPRequestHandler):
             calls = [call(SHELL_TOOLS, {"command": WORK_COMMAND, "description": "Count to four"})]
         elif scenario == "work" and workspace and results == 1:
             calls = [call(WRITE_TOOLS, {"path": str(workspace / WORK_FILE), "content": f"{sequence}\n"})]
-        elif scenario in ("delegate", "hand") and results == 0:
-            errands = ("one", "two") if scenario == "delegate" else ("one",)
-            asked = "errand" if scenario == "delegate" else "approval"
+        elif scenario in ERRANDS and results == 0:
+            asked, errands = ERRANDS[scenario]
             calls = [call(AGENT_TOOLS, {"agent": "general", "description": f"Errand {name}", "prompt": prompt(asked, f"{sequence}-{name}")})
                      for name in errands]
         elif scenario == "errand" and results == 0:

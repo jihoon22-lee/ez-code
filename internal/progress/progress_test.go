@@ -526,6 +526,19 @@ func TestAgentsOutliveTheRun(t *testing.T) {
 		t.Errorf("all stopped: %+v", got)
 	}
 
+	// The user ends the work after the parent's own run.
+	begin(tr, 5100)
+	subagentJob(tr, 5110, "ses_4", "running")
+	end(tr, 5120, "succeeded")
+	tr.Stopped(5130)
+	if got := tr.Summary(Context{Status: "idle", Now: 5130}); got.State != Working {
+		t.Errorf("until its agents have stopped: %+v", got)
+	}
+	subagentJob(tr, 5140, "ses_4", "cancelled")
+	if got := tr.Summary(Context{Status: "idle", Now: 5140}); got.State != Idle || got.Outcome != "interrupted" {
+		t.Errorf("stopped work is no result: %+v", got)
+	}
+
 	// A failure is told at once; what goes on, after it was seen.
 	begin(tr, 6000)
 	subagentJob(tr, 6010, "ses_3", "running")

@@ -19,7 +19,9 @@ real model. For every registration, side by side:
   d. hand: the request of an agent shows at the session the user knows
   e. refuse: the session failed, with the reason the model gave
   f. todo: how far the plan is, where there is a todo tool; none elsewhere
-  g. seen: what the user has looked at is no news
+  g. stop: stopping a session stops the agents it sent out, and what they
+     leave does not begin it again; the next prompt runs as usual
+  h. seen: what the user has looked at is no news
 
 Then the time from what the Provider noted on the start and the end of a run
 to the Daemon's word about it is measured, and the Daemon restarted: what the
@@ -245,16 +247,38 @@ class Checks:
         assert plans == (want if self.todo else []) and end["state"] == "done", (plans, end)
         self.log("f", "todo: " + (" → ".join(f"{p['done']}/{p['total']} {p.get('current', '')}".strip() for p in plans) if plans else "no such tool, no plan"))
 
+    def stop(self):
+        key = self.session("Stop")
+        journey.prompt(key, self.text("linger"))
+        self.board.wait(key, lambda s: s.get("agents", {}).get("running") == 2, "the two agents never showed")
+        children = [f"{self.ident}~{agent['session']}" for agent in self.detail(key)["agents"]]
+        for child in children:
+            self.board.wait(child, lambda s: s.get("tool", {}).get("target") == fixture.SLEEP_COMMAND, "an agent never began its command")
+        code, body = daemon_request(journey.session_path(key) + "/interrupt", {})
+        assert code == 204, (code, body)
+        for at in (key, *children):
+            self.board.wait(at, lambda s: s["state"] == "idle", "it works on after the stop")
+        # What an agent brings back begins the session again a few ms later.
+        time.sleep(1.5)
+        runs = [state for state, _ in self.board.runs[key.partition("~")[2]]]
+        states, agents = self.board.states(key), [agent["status"] for agent in self.detail(key)["agents"]]
+        assert states == ["working", "idle"] and agents == ["interrupted"] * 2, (states, agents, runs)
+        said = [part.get("text") for part in journey.parts_of(journey.messages(key), "text")]
+        assert fixture.REPLY not in said, (said, runs)
+        journey.prompt(key, self.text("plain"))
+        self.done(key, "the prompt after the stop did not run")
+        self.log("g", f"stop: the session and its 2 agents stopped ({' '.join(states)}; its runs: {' '.join(runs)}), the next prompt ran")
+
     def seen(self):
         key, end = self.kept["work"]
         for ended, state in ((end["ended"] - 1, "done"), (end["ended"], "idle")):
             code, body = daemon_request(journey.session_path(key) + "/seen", {"ended": ended})
             assert code == 204 and self.detail(key)["summary"]["state"] == state, (code, body, state)
         self.board.wait(key, lambda s: s["state"] == "idle", "the browsers were not told")
-        self.log("g", "seen: no news any more")
+        self.log("h", "seen: no news any more")
 
     def run(self):
-        steps = [self.work, self.delegate, self.approval, self.hand, self.refuse, self.plan]
+        steps = [self.work, self.delegate, self.approval, self.hand, self.refuse, self.plan, self.stop]
         with concurrent.futures.ThreadPoolExecutor(3) as pool:
             for step in [pool.submit(step) for step in steps]:
                 step.result()

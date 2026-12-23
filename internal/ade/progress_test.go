@@ -2,12 +2,14 @@ package ade
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -564,4 +566,93 @@ func TestA2ATaskWorksWhileItsAgentsDo(t *testing.T) {
 	if state, _ := f.a2aStatus(token, row.Key); state != "TASK_STATE_COMPLETED" {
 		t.Errorf("after it ended: %s", state)
 	}
+}
+
+// A stop reaches the agents that work for the session. Native tells the session
+// that they were stopped, which begins it again: that run is stopped too, while
+// one that a prompt begins is left alone.
+func TestStoppingASessionStopsWhatItDelegated(t *testing.T) {
+	h := newStopHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "ses_gone") {
+			http.NotFound(w, r)
+			return
+		}
+		writeJSON(w, obj{"interrupted": true})
+	})
+	bound := h.s.providers["p"].inWorkspace(h.project.ID, h.ws)
+	send := func(typ, native string, data obj) {
+		data["sessionID"] = native
+		h.s.nativeEvent(t.Context(), bound, obj{"type": typ, "created": float64(time.Now().UnixMilli()), "data": data})
+	}
+	stopped := func(want ...string) {
+		t.Helper()
+		var got []string
+		for range want {
+			select {
+			case call := <-h.calls:
+				got = append(got, strings.TrimSuffix(strings.TrimPrefix(call, "POST /api/session/"), "/interrupt"))
+			case <-time.After(2 * time.Second):
+			}
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Errorf("stopped %v, want %v", got, want)
+		}
+		select {
+		case call := <-h.calls:
+			t.Errorf("also %s", call)
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	h.s.mu.Lock()
+	for native, row := range map[string]Session{
+		"ses_child": {ParentNative: "ses_a", Status: "running"}, "ses_deep": {ParentNative: "ses_child", Status: "running"},
+		"ses_gone": {ParentNative: "ses_a", Status: "running"}, "ses_quiet": {ParentNative: "ses_a", Status: "idle"},
+		"ses_other": {ParentNative: "ses_a", Status: "running", Project: "another"}, "ses_b": {Status: "running"},
+	} {
+		row.Key, row.Provider, row.Native, row.Workspace = "p~"+native, "p", native, h.ws.ID
+		row.Project = cmp.Or(row.Project, h.project.ID)
+		h.s.sessions[row.Key] = row
+	}
+	h.s.mu.Unlock()
+	delegate(h.s, bound, "ses_a")
+	if rec := h.post("/api/sessions/p~ses_a/interrupt", ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("interrupt: %d %s", rec.Code, rec.Body)
+	}
+	stopped("ses_a", "ses_child", "ses_deep", "ses_gone")
+
+	cancelled := obj{"info": obj{"id": "job_1", "kind": "subagent", "childSessionID": "ses_child", "status": "cancelled"}}
+	send("experimental.job.updated", "ses_a", cancelled)
+	at := func(later int64) (progress.State, int) {
+		h.s.mu.Lock()
+		defer h.s.mu.Unlock()
+		r := h.s.progress["p~ses_a"]
+		return h.s.summary(h.s.sessions["p~ses_a"], r, time.Now().UnixMilli()+later).State, len(r.tracker.Detail().Agents)
+	}
+	send("session.execution.started", "ses_a", obj{})
+	stopped("ses_a")
+	if state, agents := at(0); state != progress.Idle || agents != 1 {
+		t.Errorf("while the run its agent began is stopped, the session is %s with %d agents", state, agents)
+	}
+	if state, _ := at(progressStopTime); state != progress.Working {
+		t.Errorf("a run that does not stop is shown as %s", state)
+	}
+	send("session.execution.interrupted", "ses_a", obj{})
+	// The result of a second agent begins it once more.
+	send("session.execution.started", "ses_a", obj{})
+	stopped("ses_a")
+	send("session.execution.interrupted", "ses_a", obj{})
+
+	h.s.mu.Lock()
+	h.s.markSubmittingLocked("p~ses_a")
+	h.s.mu.Unlock()
+	send("session.execution.started", "ses_a", obj{})
+	stopped()
+	if state, _ := at(0); state != progress.Working {
+		t.Errorf("the prompt after the stop is shown as %s", state)
+	}
+	send("session.execution.succeeded", "ses_a", obj{})
+	// The stop was about the work before that prompt.
+	send("session.execution.started", "ses_a", obj{})
+	stopped()
 }

@@ -1279,7 +1279,7 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 	}
 	if ok {
 		s.observeExecutionEvent(p, row, typ, data, e)
-		if s.observeProgressEvent(row, typ, data, e) {
+		if s.observeProgressEvent(ctx, p, row, typ, data, e) {
 			defer s.showProgress(key)
 		}
 	}
