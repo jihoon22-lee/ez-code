@@ -506,7 +506,7 @@ func TestExportFilename(t *testing.T) {
 			t.Errorf("exportFilename(%q) = %q, want %q", title, got, want)
 		}
 	}
-	if got := exportDisposition("a b.md", at, "md"); got != `attachment; filename="conversation-20261209-1403.md"; filename*=UTF-8''a%20b.md` {
+	if got := exportDisposition("conversation", "a b.md", at, "md"); got != `attachment; filename="conversation-20261209-1403.md"; filename*=UTF-8''a%20b.md` {
 		t.Fatalf("disposition = %q", got)
 	}
 }

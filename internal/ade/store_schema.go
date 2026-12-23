@@ -4,12 +4,16 @@ import (
 	"database/sql"
 	"encoding/json"
 	"os"
+
+	"ez-code/internal/tasks"
 )
 
 // This file declares the store: every table, index and virtual table ez-code
 // keeps in projects.sqlite (the registry) and in gateway-sessions.sqlite (the
 // Gateway's browser sessions), and the order in which they are brought up.
-// No other file declares schema (TestOnlyTheStoreSchemaDeclaresSchema).
+// No other file of this package declares schema
+// (TestOnlyTheStoreSchemaDeclaresSchema); internal/tasks declares its own
+// tables, which a step here creates.
 //
 // The registry has two parts:
 //
@@ -369,6 +373,9 @@ var registrySteps = []storeStep{
 	// the end of the latest one the user has seen, stored with the Provider
 	// cache. Releases before v0.12.0 neither know nor read it.
 	{stmt: `CREATE TABLE IF NOT EXISTS session_progress(session TEXT PRIMARY KEY, seen INTEGER NOT NULL, run TEXT NOT NULL)`},
+	// v0.12.0: the tasks and notes the user keeps for a Project. The package
+	// that owns their rules declares the tables (tasks.Schema).
+	{stmt: tasks.Schema},
 	// v0.9.1: applyProjectConfigCarry follows these steps (applyStoreSchema).
 	// It reads the Provider configs, which no step here does.
 }

@@ -1,5 +1,6 @@
 // Managed by ez-code Native Surface integration.
-import { callSurfaceBroker, callSurfaceRemove } from "./transport.mjs";
+import projectTools from "./tools.mjs";
+import { callProjectTool, callSurfaceBroker, callSurfaceRemove } from "./transport.mjs";
 
 const text = (maxLength, minLength = 0) => ({ type: "string", minLength, maxLength });
 const list = (items, maxItems) => ({ type: "array", items, maxItems });
@@ -138,5 +139,18 @@ export default {
         return { content };
       },
     }));
+    // The tasks and notes of the Project: tools.mjs is written by the Daemon,
+    // from the one definition all its ways to agents share.
+    for (const { name, description, input: schema } of projectTools) {
+      await host.tool.transform(editor => editor.add({
+        name,
+        description,
+        input: schema,
+        options: { codemode: false },
+        async execute(input, context) {
+          return { content: await callProjectTool(origin(context, { tool: name, input }), context.signal) };
+        },
+      }));
+    }
   },
 };

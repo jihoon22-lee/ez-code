@@ -184,8 +184,8 @@ test("a session older than the question shows it above its composer and reads it
   const pane = page.locator(`[data-session-key="${session.key.replace(/["\\]/g, "\\$&")}"]`);
   for (const [size, viewport] of [["desktop", DESKTOP], ["mobile", MOBILE]] as const) {
     await page.setViewportSize(viewport);
-    await toOverview(page);
-    await page.getByText(session.title, { exact: true }).filter({ visible: true }).first().click();
+    // By its address: the overview lists the sessions that changed last, and with two per version this one may not be among them.
+    await page.goto(`${base}/?session=${encodeURIComponent(session.key)}`);
     await expect(pane).toBeVisible({ timeout: 30_000 });
     await expect(pane.locator('[data-project-trust="notice"]')).toBeVisible({ timeout: 30_000 });
     // Its Provider is not asked about it, so its conversation is not read.

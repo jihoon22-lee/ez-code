@@ -152,6 +152,8 @@ func (f *purgeFixture) session(native string) Session {
 	f.exec("INSERT INTO agent_session_names(session,title) VALUES(?,'renamed')", row.Key)
 	f.exec("INSERT INTO a2a_task_state(session,state,since) VALUES(?,'TASK_STATE_COMPLETED',1)", row.Key)
 	f.exec("INSERT INTO session_progress(session,seen,run) VALUES(?,1,'{}')", row.Key)
+	f.exec("INSERT INTO task_links(item,kind,target,label,role,created,heard) VALUES('tsk_1','session',?,'','',1,1)", row.Key)
+	f.exec("INSERT INTO task_history(item,at,actor,session,kind,detail) VALUES('tsk_1',1,'agent',?,'comment','{}')", row.Key)
 	f.exec("INSERT INTO boundary_grants(id,session,origin,project,workspace,target,action,pattern,created) VALUES(?,?,?,?,?,'other','external_directory','/elsewhere/*',1)", "bg_"+native, row.Key, row.Key, row.Project, row.Workspace)
 	f.s.projectScope.grants[row.Key] = []boundaryGrant{{ID: "bg_" + native, Session: row.Key, Action: "external_directory", Pattern: "/elsewhere/*"}}
 	f.exec("INSERT INTO generated_surfaces(id,project,workspace,provider,native,epoch,message,call_id,created,document) VALUES(?,?,?,?,?,'e','m','',1,'{}'),(?,'old-project','old-ws',?,?,'e','m','',1,'{}')",
@@ -195,7 +197,8 @@ func (f *purgeFixture) stored(row Session) map[string]int {
 		f.t.Fatal(err)
 	}
 	for _, table := range append(slices.Clone(purgedSessionTables),
-		struct{ name, where string }{"usage_ledger", "session=:key"}, struct{ name, where string }{"usage_sessions", "session=:key"}) {
+		struct{ name, where string }{"usage_ledger", "session=:key"}, struct{ name, where string }{"usage_sessions", "session=:key"},
+		struct{ name, where string }{"task_history", "session=:key"}) {
 		var n int
 		if err := f.s.registry.db.QueryRow("SELECT count(*) FROM "+table.name+" WHERE "+table.where,
 			namedPurgeArgs(row, binding)...).Scan(&n); err != nil {
@@ -385,7 +388,7 @@ func TestSearchIndexRowsOfDeletedSessionArePurged(t *testing.T) {
 func TestEverySessionKeyedTableIsPurgedOrKeptOnPurpose(t *testing.T) {
 	f := newPurgeFixture(t)
 	tables, err := f.s.registry.db.Query(`SELECT m.name, group_concat(c.name) FROM sqlite_master m JOIN pragma_table_info(m.name) c
-		WHERE m.type='table' AND c.name IN ('session','native','binding') GROUP BY m.name`)
+		WHERE m.type='table' AND (c.name IN ('session','native','binding') OR m.name='task_links') GROUP BY m.name`)
 	if err != nil {
 		t.Fatal(err)
 	}

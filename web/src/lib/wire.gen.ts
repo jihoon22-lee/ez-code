@@ -521,6 +521,247 @@ export interface ProgressDetail {
   }[];
 }
 
+/** Row is a task in a list, without its text. */
+export interface TaskRow {
+  id: string;
+  /** what people call it by: of its place, and never given twice */
+  number: number;
+  title: string;
+  status: "proposed" | "todo" | "doing" | "review" | "done" | "held";
+  priority: -1 | 0 | 1;
+  /** YYYY-MM-DD */
+  starts?: string;
+  /** YYYY-MM-DD */
+  due?: string;
+  hasBody?: boolean;
+  /** acceptance criteria */
+  total?: number;
+  /** those of them that are met */
+  met?: number;
+  author: "user" | "agent";
+  /**
+   * Counts the changes an edit can collide with. Comments, links and what a
+   * run reports only move updated.
+   */
+  revision: number;
+  created: number;
+  updated: number;
+  /** when it was done */
+  closed?: number;
+  links: TaskLink[];
+}
+
+/** Task is a task with all that is kept of it. */
+export interface Task {
+  id: string;
+  /** what people call it by: of its place, and never given twice */
+  number: number;
+  title: string;
+  status: "proposed" | "todo" | "doing" | "review" | "done" | "held";
+  priority: -1 | 0 | 1;
+  /** YYYY-MM-DD */
+  starts?: string;
+  /** YYYY-MM-DD */
+  due?: string;
+  hasBody?: boolean;
+  /** acceptance criteria */
+  total?: number;
+  /** those of them that are met */
+  met?: number;
+  author: "user" | "agent";
+  /**
+   * Counts the changes an edit can collide with. Comments, links and what a
+   * run reports only move updated.
+   */
+  revision: number;
+  created: number;
+  updated: number;
+  /** when it was done */
+  closed?: number;
+  links: TaskLink[];
+  /** Markdown */
+  body: string;
+  criteria: TaskCriterion[];
+  /** oldest first */
+  history: TaskEntry[];
+}
+
+/** Criterion is one thing that must hold for a task to be done. */
+export interface TaskCriterion {
+  /** Belongs to this text for good: another text gets another ID. */
+  id: string;
+  text: string;
+  met: boolean;
+  /** who marked it, met or not */
+  by?: "user" | "agent";
+  /** why */
+  note?: string;
+  at?: number;
+}
+
+/** Link ties a task or a note to something else. */
+export interface TaskLink {
+  kind: "session" | "workspace" | "issue" | "pr" | "schedule" | "note";
+  target: string;
+  label?: string;
+  /** of the session the task was given to */
+  role?: "assigned";
+  created?: number;
+}
+
+/** Entry is a line of an item's history. */
+export interface TaskEntry {
+  id: number;
+  at: number;
+  actor: "user" | "agent" | "app";
+  /** key of the agent's session */
+  session?: string;
+  /** title of that session then: it outlives the session */
+  label?: string;
+  kind: "created" | "proposed" | "accepted" | "status" | "edited" | "criterion" | "comment" | "linked" | "unlinked" | "assigned" | "run";
+  /**
+   * accepted and status: the statuses. criterion: its text, and met or open.
+   * linked and unlinked: the kind of link in to.
+   */
+  from?: string;
+  to?: string;
+  /**
+   * edited: the names of the changed fields, separated by commas. criterion:
+   * the note. linked, unlinked and assigned: the label.
+   */
+  text?: string;
+}
+
+/** Draft is a new task. */
+export interface TaskDraft {
+  title: string;
+  body?: string;
+  priority?: -1 | 0 | 1;
+  starts?: string;
+  due?: string;
+  /** todo when left out */
+  status?: "todo" | "doing" | "held";
+  criteria?: string[];
+  links?: TaskLink[];
+}
+
+/**
+ * Change is what one Update does. What is left out stays as it is; all of it
+ * happens or none.
+ */
+export interface TaskChange {
+  title?: string;
+  body?: string;
+  priority?: -1 | 0 | 1;
+  /** "" for none */
+  starts?: string;
+  /** "" for none */
+  due?: string;
+  status?: "todo" | "doing" | "review" | "done" | "held";
+  /**
+   * The whole list in its order, new ones without an ID. Only id, text and
+   * met are read.
+   */
+  criteria?: TaskCriterion[];
+  marks?: TaskMark[];
+  comment?: string;
+  move?: TaskMove;
+}
+
+/** Mark says of one criterion whether it is met, and why. */
+export interface TaskMark {
+  id: string;
+  met: boolean;
+  note?: string;
+}
+
+/** Move puts a task in its place on the board. */
+export interface TaskMove {
+  /** where it is now when left out */
+  status?: "proposed" | "todo" | "doing" | "review" | "done" | "held";
+  /** the task that comes next; at the end when left out */
+  before?: string;
+}
+
+/** NoteRow is a note in a list. */
+export interface NoteRow {
+  id: string;
+  title: string;
+  /** how the text begins, on one line */
+  excerpt?: string;
+  pinned?: boolean;
+  author: "user" | "agent";
+  /** user: agents only add to it */
+  editor: "user" | "agent";
+  revision: number;
+  created: number;
+  updated: number;
+  links: TaskLink[];
+}
+
+/** Note is a note with its text. */
+export interface Note {
+  id: string;
+  title: string;
+  /** how the text begins, on one line */
+  excerpt?: string;
+  pinned?: boolean;
+  author: "user" | "agent";
+  /** user: agents only add to it */
+  editor: "user" | "agent";
+  revision: number;
+  created: number;
+  updated: number;
+  links: TaskLink[];
+  /** Markdown */
+  body: string;
+  /** oldest first */
+  history: TaskEntry[];
+}
+
+/** NoteDraft is a new note. */
+export interface NoteDraft {
+  /** the first line of the text when left out */
+  title?: string;
+  body?: string;
+  pinned?: boolean;
+  links?: TaskLink[];
+}
+
+/** NoteChange is what one UpdateNote does. What is left out stays as it is. */
+export interface NoteChange {
+  title?: string;
+  body?: string;
+  pinned?: boolean;
+  /** goes to the end of the text */
+  append?: string;
+}
+
+/** projectWork is what is kept for one Project. */
+export interface ProjectWork {
+  project: string;
+  /** the open ones in their order, then the last ones done, newest first */
+  tasks: TaskRow[];
+  /** pinned ones first, then newest first */
+  notes: NoteRow[];
+  /** how many tasks are done in all */
+  closed: number;
+}
+
+/** workHit is a task or a note a search found. */
+export interface WorkHit {
+  project: string;
+  kind: "task" | "note";
+  id: string;
+  /** of a task */
+  number?: number;
+  title: string;
+  /** of a task */
+  status?: "proposed" | "todo" | "doing" | "review" | "done" | "held";
+  /** around the match, on one line */
+  excerpt?: string;
+}
+
 export interface ImportCandidate {
   native?: string;
   directory: string;

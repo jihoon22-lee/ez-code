@@ -30,8 +30,8 @@ type scriptedModel struct {
 	mu  sync.Mutex
 	// tools are the names of all tools a request has offered.
 	tools []string
-	// system and results are the instructions and the tool results of the
-	// latest request.
+	// system and results are the instructions and all tool results of the
+	// conversation in the latest request.
 	system  string
 	results []string
 	calls   int
@@ -57,13 +57,13 @@ func newScriptedModel(t *testing.T, script func(user string, results int) script
 			http.Error(w, "invalid request", http.StatusBadRequest)
 			return
 		}
-		system, user, results := "", "", []string(nil)
+		system, user, results, before := "", "", []string(nil), 0
 		for _, msg := range body.Messages {
 			switch msg.Role {
 			case "system", "developer":
 				system += string(msg.Content)
 			case "user":
-				user, results = string(msg.Content), nil
+				user, before = string(msg.Content), len(results)
 			case "tool":
 				results = append(results, string(msg.Content))
 			}
@@ -81,7 +81,7 @@ func newScriptedModel(t *testing.T, script func(user string, results int) script
 		// A script that no longer matches what the CLI does must not loop.
 		reply := scriptedReply{text: "stop"}
 		if number <= 40 {
-			reply = script(user, len(results))
+			reply = script(user, len(results)-before)
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		send := func(delta obj, finish any) {
@@ -116,10 +116,14 @@ func (m *scriptedModel) offered(name string) bool {
 	return slices.Contains(m.tools, name)
 }
 
-// runScriptedTurn sends one prompt to a real CLI, allows what it asks for and
-// returns the events until the run is over. created gets the session's ID
-// before the prompt.
-func runScriptedTurn(t *testing.T, p *Provider, dir, agent, text string, created ...func(sid string)) (sid string, events []obj) {
+// scriptedClient talks to a real CLI the way the Daemon does.
+type scriptedClient struct {
+	t      *testing.T
+	p      *Provider
+	stream chan obj
+}
+
+func newScriptedClient(t *testing.T, p *Provider, dir string) *scriptedClient {
 	t.Helper()
 	ctx := t.Context()
 	choices, err := p.discoverChoices(ctx)
@@ -127,47 +131,56 @@ func runScriptedTurn(t *testing.T, p *Provider, dir, agent, text string, created
 		t.Fatal(err)
 	}
 	p.catalog.Store(choices)
-	scoped := p.inWorkspace("p1", Workspace{ID: "w1", Directory: dir})
-	stream := make(chan obj, 1024)
+	c := &scriptedClient{t, p.inWorkspace("p1", Workspace{ID: "w1", Directory: dir}), make(chan obj, 1024)}
 	connected := make(chan struct{})
 	go func() {
-		_ = p.subscribe(ctx, func() { close(connected) }, func(e obj) { stream <- e }, nil)
+		_ = p.subscribe(ctx, func() { close(connected) }, func(e obj) { c.stream <- e }, nil)
 	}()
 	<-connected
-	session, err := scoped.create(ctx, "Signals", agent, "mock/mock-llm")
+	return c
+}
+
+// create opens a session, which is a read-only review if review is its ID.
+func (c *scriptedClient) create(agent, review string) string {
+	c.t.Helper()
+	session, err := c.p.createSession(c.t.Context(), "Signals", agent, "mock/mock-llm", review, nil)
 	if err != nil {
-		t.Fatalf("create: %v", err)
+		c.t.Fatalf("create: %v", err)
 	}
-	sid = str(session["id"])
-	for _, f := range created {
-		f(sid)
-	}
-	if _, err := scoped.sendPrompt(ctx, sid, text, agent, "mock/mock-llm", "msg_signals"); err != nil {
-		t.Fatalf("prompt: %v", err)
+	return str(session["id"])
+}
+
+// prompt sends one message, allows what the CLI asks for and returns the
+// events until the run is over.
+func (c *scriptedClient) prompt(sid, agent, message, text string, files ...promptAttachment) (events []obj) {
+	c.t.Helper()
+	ctx := c.t.Context()
+	if _, err := c.p.sendPrompt(ctx, sid, text, agent, "mock/mock-llm", message, files...); err != nil {
+		c.t.Fatalf("prompt: %v", err)
 	}
 	limit := time.After(45 * time.Second)
 	for {
 		select {
-		case e := <-stream:
+		case e := <-c.stream:
 			events = append(events, e)
 			switch e["type"] {
 			case "permission.asked":
-				requests, err := scoped.attentionRequests(ctx)
+				requests, err := c.p.attentionRequests(ctx)
 				if err != nil {
-					t.Fatal(err)
+					c.t.Fatal(err)
 				}
 				for _, request := range requests {
-					if err := scoped.replyAttention(ctx, request, AttentionReply{Action: "once"}); err != nil {
-						t.Fatalf("allow: %v", err)
+					if err := c.p.replyAttention(ctx, request, AttentionReply{Action: "once"}); err != nil {
+						c.t.Fatalf("allow: %v", err)
 					}
 				}
 			case "session.execution.succeeded":
-				return sid, events
+				return events
 			case "session.execution.failed", "session.execution.interrupted":
-				t.Fatalf("run ended badly: %v", e)
+				c.t.Fatalf("run ended badly: %v", e)
 			}
 		case <-limit:
-			t.Fatalf("the run did not end: %v", events[max(0, len(events)-6):])
+			c.t.Fatalf("the run did not end: %v", events[max(0, len(events)-6):])
 		}
 	}
 }

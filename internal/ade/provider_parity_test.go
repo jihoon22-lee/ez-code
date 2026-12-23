@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"ez-code/internal/tasks"
 )
 
 func TestSurfaceMCPBridgeInitializeListAndCall(t *testing.T) {
@@ -40,15 +42,16 @@ func TestSurfaceMCPBridgeInitializeListAndCall(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	bridgeURL, secret, err := s.surfaces.startMCPBridge(ctx, p)
+	bridge, err := s.surfaces.startMCPBridge(ctx, p)
 	if err != nil {
 		t.Fatalf("startMCPBridge: %v", err)
 	}
+	secret := bridge.key("ses-1", ws.Directory)
 
 	callMCP := func(auth string, body any) *http.Response {
 		t.Helper()
 		raw, _ := json.Marshal(body)
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, bridgeURL, bytes.NewReader(raw))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, bridge.url, bytes.NewReader(raw))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -83,8 +86,8 @@ func TestSurfaceMCPBridgeInitializeListAndCall(t *testing.T) {
 	var listBody obj
 	_ = json.NewDecoder(listResp.Body).Decode(&listBody)
 	listResp.Body.Close()
-	if len(rows(object(listBody["result"])["tools"])) != 2 {
-		t.Fatalf("expected 2 MCP surface tools, got %+v", listBody)
+	if got, want := len(rows(object(listBody["result"])["tools"])), len(mcpSurfaceToolDefs())+len(tasks.Tools()); got != want {
+		t.Fatalf("%d MCP tools instead of %d: %+v", got, want, listBody)
 	}
 
 	// 3. tools/call ez_surface registers a review surface in surfaceBroker.

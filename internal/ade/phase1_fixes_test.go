@@ -44,12 +44,12 @@ func TestMCPBridgeRejectsCrossSessionAndEnforcesMessageLimit(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	bridgeURL, secret, err := s.surfaces.startMCPBridge(ctx, p)
+	bridge, err := s.surfaces.startMCPBridge(ctx, p)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	call := func(headers map[string]string, args obj) obj {
+	call := func(key string, args obj) obj {
 		t.Helper()
 		raw, _ := json.Marshal(obj{
 			"jsonrpc": "2.0",
@@ -57,12 +57,9 @@ func TestMCPBridgeRejectsCrossSessionAndEnforcesMessageLimit(t *testing.T) {
 			"method":  "tools/call",
 			"params":  obj{"name": "ez_surface", "arguments": args},
 		})
-		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, bridgeURL, bytes.NewReader(raw))
-		req.Header.Set("Authorization", "Bearer "+secret)
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, bridge.url, bytes.NewReader(raw))
+		req.Header.Set("Authorization", "Bearer "+key)
 		req.Header.Set("Content-Type", "application/json")
-		for k, v := range headers {
-			req.Header.Set(k, v)
-		}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -75,38 +72,40 @@ func TestMCPBridgeRejectsCrossSessionAndEnforcesMessageLimit(t *testing.T) {
 
 	doc := obj{"kind": "review", "title": "Summary", "fallback": "ok", "sections": []obj{{"title": "S", "text": "body"}}}
 
-	// 1. Cross-session spoofing via X-Ez-Session header is denied.
-	crossSess := call(map[string]string{"X-Ez-Session": "ses-a"}, obj{"session_id": "ses-b", "document": doc})
+	// 1. A session cannot act for another one.
+	keyA := bridge.key("ses-a", workA)
+	crossSess := call(keyA, obj{"session_id": "ses-b", "document": doc})
 	if object(crossSess["result"])["isError"] != true {
 		t.Fatalf("expected cross-session call to be rejected, got %+v", crossSess)
 	}
 
-	// 2. Cross-workspace spoofing via X-Ez-Directory header is denied.
-	crossDir := call(map[string]string{"X-Ez-Directory": workA}, obj{"session_id": "ses-b", "document": doc})
+	// 2. Nor outside the folder it was opened in.
+	crossDir := call(bridge.key("ses-b", workA), obj{"session_id": "ses-b", "document": doc})
 	if object(crossDir["result"])["isError"] != true {
 		t.Fatalf("expected cross-workspace call to be rejected, got %+v", crossDir)
 	}
 
-	// 3. Idle session without binding header is rejected.
-	idleRes := call(nil, obj{"session_id": "ses-b", "document": doc})
-	if object(idleRes["result"])["isError"] != true {
-		t.Fatalf("expected idle session without binding header to be rejected, got %+v", idleRes)
+	// 3. A key of no session cannot name one, whether it is at work or not.
+	for _, session := range []string{"ses-a", "ses-b"} {
+		if res := call(bridge.key("", ""), obj{"session_id": session, "document": doc}); object(res["result"])["isError"] != true {
+			t.Fatalf("expected a key of no session to be rejected for %s, got %+v", session, res)
+		}
 	}
 
 	// 4. Unknown fields in arguments are rejected.
-	unknownRes := call(map[string]string{"X-Ez-Session": "ses-a"}, obj{"session_id": "ses-a", "document": doc, "unexpected": true})
+	unknownRes := call(keyA, obj{"session_id": "ses-a", "document": doc, "unexpected": true})
 	if object(unknownRes["result"])["isError"] != true {
 		t.Fatalf("expected unknown field to be rejected, got %+v", unknownRes)
 	}
 
 	// 5. Omitting message_id cannot bypass surfaceMessageLimit (4 per message).
 	for i := range surfaceMessageLimit {
-		okRes := call(map[string]string{"X-Ez-Session": "ses-a"}, obj{"session_id": "ses-a", "document": doc})
+		okRes := call(keyA, obj{"session_id": "ses-a", "document": doc})
 		if object(okRes["result"])["isError"] == true {
 			t.Fatalf("call %d unexpectedly failed: %+v", i+1, okRes)
 		}
 	}
-	overLimit := call(map[string]string{"X-Ez-Session": "ses-a"}, obj{"session_id": "ses-a", "document": doc})
+	overLimit := call(keyA, obj{"session_id": "ses-a", "document": doc})
 	if object(overLimit["result"])["isError"] != true {
 		t.Fatalf("expected 5th surface call without message_id to hit limit, got %+v", overLimit)
 	}

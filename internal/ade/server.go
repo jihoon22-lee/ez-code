@@ -161,13 +161,19 @@ func input(w http.ResponseWriter, r *http.Request, v any) bool {
 	return inputLimit(w, r, v, 64<<10)
 }
 func inputLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
-	dec.DisallowUnknownFields()
-	if dec.Decode(v) != nil || dec.Decode(&struct{}{}) != io.EOF {
+	if !decodeInput(w, r, v, limit) {
 		http.Error(w, "요청 형식을 확인하세요.", 400)
 		return false
 	}
 	return true
+}
+
+// decodeInput reads the one JSON value of a request and reports whether it is
+// what v holds. The caller answers when it is not.
+func decodeInput(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
+	dec.DisallowUnknownFields()
+	return dec.Decode(v) == nil && dec.Decode(&struct{}{}) == io.EOF
 }
 
 // A pre-workspace client may reopen a project that was merged into its Git
@@ -309,6 +315,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		s.note("warn", "store.unsaved", diagEvent{Message: "저장소에 기록하지 못한 채 멈춤 요청을 받았습니다."})
 	}
 	s.schedules = newScheduler(s, registry.db, admission)
+	s.tasks = newTaskService(s, registry.db, admission)
 	for _, project := range projects {
 		s.projects[project.ID] = project
 	}
@@ -409,6 +416,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.telemetry.routes(mux)
 	s.push.routes(mux)
 	s.schedules.routes(mux)
+	s.tasks.routes(mux)
 	s.a2a.version = releaseVersion()
 	s.a2aRoutes(mux)
 	s.terminalRoutes(mux)

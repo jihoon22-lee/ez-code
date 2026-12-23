@@ -25,6 +25,7 @@ import (
 
 	"ez-code/internal/ade/testdata/webtypes"
 	"ez-code/internal/progress"
+	"ez-code/internal/tasks"
 )
 
 var updateWebTypes = flag.Bool("update-web-types", false, "write web/src/lib/wire.gen.ts")
@@ -70,6 +71,21 @@ var webTypes = []webType{
 	exported[progress.Summary]("ProgressSummary"),
 	exported[progressEvent]("ProgressEvent"),
 	exported[progressView]("ProgressDetail"),
+	exported[tasks.Row]("TaskRow"),
+	exported[tasks.Task]("Task"),
+	exported[tasks.Criterion]("TaskCriterion"),
+	exported[tasks.Link]("TaskLink"),
+	exported[tasks.Entry]("TaskEntry"),
+	exported[tasks.Draft]("TaskDraft"),
+	exported[tasks.Change]("TaskChange"),
+	exported[tasks.Mark]("TaskMark"),
+	exported[tasks.Move]("TaskMove"),
+	exported[tasks.NoteRow]("NoteRow"),
+	exported[tasks.Note]("Note"),
+	exported[tasks.NoteDraft]("NoteDraft"),
+	exported[tasks.NoteChange]("NoteChange"),
+	exported[projectWork]("ProjectWork"),
+	exported[workHit]("WorkHit"),
 	exported[importCandidate]("ImportCandidate"),
 	exported[generatedSurface]("GeneratedSurfaceEntry"),
 	exported[surfaceDocument]("SurfaceDocument"),

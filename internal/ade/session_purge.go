@@ -38,6 +38,8 @@ var purgedSessionTables = []struct{ name, where string }{
 	{"session_progress", "session=:key"},
 	// What the user let the session reach in another Project.
 	{"boundary_grants", "session=:key"},
+	// Which tasks and notes name the session.
+	{"task_links", "kind='session' AND target=:key"},
 	{"execution_summary", "id=:provider AND profile=:profile AND session=:public"},
 	{"attention_delivery", "provider=:provider AND profile=:profile AND session=:public"},
 	{"generated_surfaces", "provider=:storedProvider AND native=:native"},
@@ -66,6 +68,9 @@ var keptSessionTables = map[string]string{
 	// itself off with the reason on its next run, where the user sees it and
 	// deletes or retargets it (see scheduler.target).
 	"prompt_schedules": "user setting, turned off with a reason",
+	// What happened to a task or a note stays true: it names the session by its
+	// title and holds nothing of the conversation.
+	"task_history": "history of a task or a note of the Project",
 	// A Workspace's or a Project's panel outlives the session that wrote it:
 	// it shows the writer as gone, and its buttons are refused (410).
 	"scoped_surfaces": "belongs to its Workspace or Project",
@@ -128,7 +133,7 @@ func (s *State) purgeSession(ctx context.Context, row Session, binding string) e
 			return err
 		}
 	}
-	args := namedPurgeArgs(row, binding)
+	args, linked := namedPurgeArgs(row, binding), false
 	for _, table := range purgedSessionTables {
 		if table.name == "prompt_receipts" && binding == "" {
 			continue
@@ -155,12 +160,20 @@ func (s *State) purgeSession(ctx context.Context, row Session, binding string) e
 				}
 			}
 		}
-		if _, err = tx.Exec("DELETE FROM "+table.name+" WHERE "+table.where, args...); err != nil {
+		gone, err := tx.Exec("DELETE FROM "+table.name+" WHERE "+table.where, args...)
+		if err != nil {
 			return fmt.Errorf("purge %s: %w", table.name, err)
+		}
+		if table.name == "task_links" {
+			n, _ := gone.RowsAffected()
+			linked = n > 0
 		}
 	}
 	if err = tx.Commit(); err != nil {
 		return err
+	}
+	if linked && s.tasks != nil {
+		s.tasks.refresh(ctx, row.Project)
 	}
 
 	s.mu.Lock()

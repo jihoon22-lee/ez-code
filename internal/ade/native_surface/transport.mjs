@@ -12,7 +12,7 @@ async function callNativeBroker(path, unavailable, origin, document, signal) {
     return unavailable;
   }
   const payload = Buffer.from(JSON.stringify({ ...origin, document }));
-  if (payload.length > requestLimit) return unavailable;
+  if (payload.length > requestLimit) return `${unavailable} (it is longer than ${requestLimit} bytes)`;
   try {
     return await new Promise((resolve, reject) => {
       const call = request({
@@ -75,3 +75,6 @@ export const callSurfaceBroker = (...args) =>
 
 export const callSurfaceRemove = (...args) =>
   callNativeBroker("/native/surfaces/remove", "The app could not remove the surface.", ...args);
+
+export const callProjectTool = (origin, signal) =>
+  callNativeBroker("/native/tools", "The app could not run this tool.", origin, undefined, signal);

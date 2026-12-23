@@ -83,8 +83,8 @@ type piRPCAdapter struct {
 	todoTool     bool // the extension of ez-code, which has one, is loaded
 	sessions     map[string]*piSessionState
 	workers      map[string]*piRPCWorker
-	extraArgs    []string // optional extra CLI args (e.g. MCP/extension bridge in Phase 4)
-	extraEnv     []string
+	extraArgs    []string    // optional extra CLI args (e.g. MCP/extension bridge in Phase 4)
+	tools        *toolBridge // ez-code's tools, nil when the Provider gets none
 }
 
 func startPiRPCProvider(ctx context.Context, c Config, workspace string, logs *nativeLogBuffer) (*Provider, error) {
@@ -164,12 +164,9 @@ func startPiRPCProviderWithSurfaces(ctx context.Context, c Config, workspace str
 		p.Config.Version = adapter.version
 	}
 	if surfaces != nil && c.PluginPolicy != "disabled" {
-		if bridgeURL, secret, bErr := surfaces.startMCPBridge(ctx, p); bErr == nil {
+		if bridge, err := surfaces.startMCPBridge(ctx, p); err == nil {
 			adapter.mu.Lock()
-			adapter.extraEnv = append(adapter.extraEnv,
-				"EZ_SURFACE_MCP_URL="+bridgeURL,
-				"EZ_SURFACE_MCP_TOKEN="+secret,
-			)
+			adapter.tools = bridge
 			// The user's own profile is never written to: its Pi loads the
 			// extension from the instance root.
 			dir := filepath.Join(c.Profile, "runtime")
@@ -407,19 +404,17 @@ func (a *piRPCAdapter) getOrSpawnWorker(ctx context.Context, s *piSessionState) 
 		}
 	}
 	extra := slices.Clone(a.extraArgs)
-	extraEnv := slices.Clone(a.extraEnv)
+	tools := a.tools
 	a.mu.Unlock()
 
 	env, err := buildAgentEnv(a.cfg)
 	if err != nil {
 		return nil, err
 	}
-	env = append(env, extraEnv...)
-	if s.ID != "" {
-		env = append(env, "EZ_SURFACE_SESSION_ID="+s.ID)
-	}
-	if s.Directory != "" {
-		env = append(env, "EZ_SURFACE_DIRECTORY="+s.Directory)
+	var toolKey string
+	if tools != nil {
+		toolKey = tools.key(s.ID, s.Directory)
+		env = append(env, "EZ_SURFACE_MCP_URL="+tools.url, "EZ_SURFACE_MCP_TOKEN="+toolKey)
 	}
 	args := []string{"--mode", "rpc"}
 	if s.FilePath != "" {
@@ -443,7 +438,13 @@ func (a *piRPCAdapter) getOrSpawnWorker(ctx context.Context, s *piSessionState) 
 		args = append(args, "--thinking", s.Thinking)
 	}
 	if s.ReadOnly || s.Agent == "review" {
-		args = append(args, "--tools", "read,grep,find,ls")
+		allowed := "read,grep,find,ls"
+		if tools != nil {
+			// Reading what the work should do is part of a review. The Daemon
+			// refuses any change that a review asks for.
+			allowed += ",ez_tasks,ez_notes"
+		}
+		args = append(args, "--tools", allowed)
 	}
 	if !useProjectConfig(a.cfg) {
 		args = append(args, "--no-approve")
@@ -456,8 +457,13 @@ func (a *piRPCAdapter) getOrSpawnWorker(ctx context.Context, s *piSessionState) 
 	}
 	proc, err := startGatedSubprocess(a.rootCtx, a.cfg, args, cwd, env, a.logs)
 	if err != nil {
+		tools.forget(toolKey)
 		return nil, err
 	}
+	go func() {
+		<-proc.exited
+		tools.forget(toolKey)
+	}()
 	w := &piRPCWorker{
 		sessionID: s.ID,
 		directory: s.Directory,

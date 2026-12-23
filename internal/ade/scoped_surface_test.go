@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"ez-code/internal/tasks"
 )
 
 // scopedFixture is a surface broker over two Projects: demo, with the
@@ -62,7 +64,8 @@ func createScopedFixture(t *testing.T) scopedFixture {
 		value := obj{"id": id, "location": obj{"directory": at.workspace.Directory}}
 		if hasMessage {
 			// A message runs the call its ID names, msg_burst six of them.
-			// A call named remove… is one of ez_surface_remove.
+			// A call named remove… is one of ez_surface_remove, and
+			// ez_tasks-1 one of ez_tasks.
 			name := strings.TrimPrefix(message, "msg_")
 			running := []string{name}
 			if name == "burst" {
@@ -73,6 +76,8 @@ func createScopedFixture(t *testing.T) scopedFixture {
 				tool := "ez_surface"
 				if strings.HasPrefix(call, "remove") {
 					tool = "ez_surface_remove"
+				} else if name, _, ok := strings.Cut(call, "-"); ok && strings.HasPrefix(name, "ez_") {
+					tool = name
 				}
 				parts = append(parts, obj{"type": "tool", "id": call, "name": tool, "state": obj{"status": "running"}})
 			}
@@ -1050,8 +1055,8 @@ func TestTheDaemonAnnouncesScopedSurfaces(t *testing.T) {
 }
 
 // Native asks before running a tool it has no rule for; the overlay lets the
-// agent remove a surface as it lets it show one.
-func TestTheToolOverlayAllowsRemovingASurface(t *testing.T) {
+// agent use all of ez-code's.
+func TestTheToolOverlayAllowsTheToolsOfEzCode(t *testing.T) {
 	profile := t.TempDir()
 	if err := os.Mkdir(filepath.Join(profile, "config"), 0o700); err != nil {
 		t.Fatal(err)
@@ -1067,7 +1072,11 @@ func TestTheToolOverlayAllowsRemovingASurface(t *testing.T) {
 	if i < 0 || json.Unmarshal([]byte(strings.TrimPrefix(env[i], "OPENCODE_CONFIG_CONTENT=")), &overlay) != nil {
 		t.Fatalf("no overlay in %q", env)
 	}
-	for _, tool := range []string{"ez_surface", "ez_surface_remove"} {
+	allowed := []string{"ez_surface", "ez_surface_remove"}
+	for _, tool := range tasks.Tools() {
+		allowed = append(allowed, tool.Name)
+	}
+	for _, tool := range allowed {
 		if !slices.ContainsFunc(overlay.Permissions, func(p struct{ Action, Resource, Effect string }) bool {
 			return p.Action == tool && p.Resource == "*" && p.Effect == "allow"
 		}) {

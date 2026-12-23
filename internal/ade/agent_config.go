@@ -107,19 +107,22 @@ func (a *ompACPAdapter) applyConfig(ctx context.Context, s *ompSessionState, cha
 	if !change {
 		want = live.settings()
 	}
-	mcp := slices.Clone(a.mcpServers)
 	c, loaded := live.options, live.Loaded
 	live.options = nil
 	a.mu.Unlock()
 	var err error
 	if !loaded {
-		res, callErr := a.callRPC(ctx, "session/load", obj{"sessionId": want.native, "cwd": want.dir, "mcpServers": nonNilSlice(mcp)})
+		servers, key := a.sessionServers(want.dir, s.ID)
+		res, callErr := a.callRPC(ctx, "session/load", obj{"sessionId": want.native, "cwd": want.dir, "mcpServers": servers})
 		if callErr != nil {
+			a.tools.forget(key)
 			return callErr
 		}
 		c = acpOptions(res)
 		a.mu.Lock()
 		live.Loaded = true
+		a.tools.forget(live.toolKey)
+		live.toolKey = key
 		a.mu.Unlock()
 	} else if c == nil {
 		// Loaded, but the last mutation failed or lacked an acknowledgement.
