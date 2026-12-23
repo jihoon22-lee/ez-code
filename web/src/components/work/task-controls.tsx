@@ -10,12 +10,16 @@ import { StatusMark } from "./parts";
 
 export const taskName = (task: Pick<ListedTask, "number" | "title">) => `#${task.number} ${task.title}`;
 
+/** Shows a task beside the lists; from elsewhere it opens them. */
 export function openTask(task: ListedTask) {
-  useUI.getState().showWorkItem({ kind: "task", project: task.project, id: task.id });
+  const { mainView, showWorkItem, openWork } = useUI.getState();
+  const item = { kind: "task", project: task.project, id: task.id } as const;
+  if (mainView === "work") showWorkItem(item);
+  else openWork(undefined, item);
 }
 
 /** Whether a task is the one shown beside the lists. */
-export const useIsOpen = (id: string) => useUI((s) => s.workItem?.kind === "task" && s.workItem.id === id);
+export const useIsOpen = (id: string) => useUI((s) => s.mainView === "work" && s.workItem?.kind === "task" && s.workItem.id === id);
 
 /** Opens the menu of the TaskMenuArea around it, below the button. */
 function openTaskMenu(e: MouseEvent<HTMLElement>) {
