@@ -268,6 +268,14 @@ export function AttentionCard({
                 <Badge className="text-[12px]">{item.status}</Badge>
               )}
             </div>
+            {item.prompt && (
+              <div className="mt-1 text-[13px] text-text leading-relaxed whitespace-pre-wrap break-words">{item.prompt}</div>
+            )}
+            {item.unsure && (
+              <div className="mt-1 text-[12px] text-dim leading-relaxed">
+                OpenCode가 어느 세션의 요청인지 알려 주지 않습니다. 같은 폴더에서 실행 중인 다른 세션의 요청일 수 있습니다.
+              </div>
+            )}
             {boundary && (
               <div data-boundary="project" className="mt-1 text-[12px] text-text leading-relaxed space-y-0.5">
                 <div>{boundaryMessage(item.boundaryProject ?? "")}</div>

@@ -287,7 +287,10 @@ func (s *State) dispatchAttention(ctx, readCtx context.Context, p *Provider, key
 	var target *AttentionRequest
 	for i := range requests {
 		req := &requests[i]
-		if req.ID == key.ID && req.Kind == key.Kind && req.Native == original.Native {
+		if req.ID == key.ID && req.Kind == key.Kind && req.Native == original.address() {
+			if original.replyTo != "" {
+				req.placeAs(&original)
+			}
 			target = req
 			break
 		}
@@ -350,6 +353,10 @@ func (s *State) dispatchAttention(ctx, readCtx context.Context, p *Provider, key
 	err = p.replyAttention(ctx, *target, reply)
 	if err == nil {
 		return "accepted", nil
+	}
+	// ez-code itself held the answer back: Native did not get it.
+	if errors.Is(err, errConfigUntrusted) && (!recorded || s.clearReceipt(p, key) == nil) {
+		return "pending", err
 	}
 	switch nativeStatus(err) {
 	case http.StatusNotFound, http.StatusConflict, http.StatusGone:

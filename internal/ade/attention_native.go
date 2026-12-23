@@ -21,16 +21,23 @@ import (
 )
 
 type AttentionRequest struct {
-	Message        string   `json:"message,omitempty"`
-	Call           string   `json:"call,omitempty"`
-	ID             string   `json:"id"`
-	Native         string   `json:"native"`
-	Kind           string   `json:"kind"`
-	Title          string   `json:"title"`
-	Resources      []string `json:"resources"`
-	SaveResources  []string `json:"saveResources,omitempty"`
-	Fields         []obj    `json:"fields"`
-	Decisions      []string `json:"decisions"`
+	Message       string   `json:"message,omitempty"`
+	Call          string   `json:"call,omitempty"`
+	ID            string   `json:"id"`
+	Native        string   `json:"native"`
+	Kind          string   `json:"kind"`
+	Title         string   `json:"title"`
+	Resources     []string `json:"resources"`
+	SaveResources []string `json:"saveResources,omitempty"`
+	Fields        []obj    `json:"fields"`
+	Decisions     []string `json:"decisions"`
+	// Server is the MCP server that asks for input, Prompt what it asks.
+	Server string `json:"server,omitempty"`
+	Prompt string `json:"prompt,omitempty"`
+	// Unsure: OpenCode did not say which session the request is for, and
+	// another running one may have caused it (attention_global.go).
+	Unsure         bool `json:"unsure,omitempty"`
+	replyTo        string
 	digest         [32]byte
 	answerFields   []obj
 	hiddenDefaults obj
@@ -91,6 +98,15 @@ func (p *Provider) attentionRequests(ctx context.Context) ([]AttentionRequest, e
 				p.normalizeAttentionPermission(&request, data)
 			case "form":
 				normalizeAttentionFields(&request, data)
+				if about := object(data["metadata"]); about["kind"] == "mcp-elicitation" {
+					if name := str(about["server"]); name != "" && attentionText(name) {
+						request.Server = clippedText(name, 120)
+						request.Title = "MCP 서버 ‘" + request.Server + "’의 입력 요청"
+					}
+					if prompt := str(about["message"]); attentionText(prompt) {
+						request.Prompt = prompt
+					}
+				}
 			}
 			result = append(result, request)
 		}
@@ -538,7 +554,7 @@ func validAttentionFieldValue(field obj, value any) bool {
 }
 
 func (p *Provider) replyAttention(ctx context.Context, request AttentionRequest, reply AttentionReply) error {
-	if !attentionID(request.ID) || !attentionID(request.Native) {
+	if !attentionID(request.ID) || !attentionID(request.address()) {
 		return errors.New("invalid native attention ownership")
 	}
 	values, err := attentionReplyAnswers(request, reply)
@@ -546,7 +562,7 @@ func (p *Provider) replyAttention(ctx context.Context, request AttentionRequest,
 		return err
 	}
 	id := url.PathEscape(request.ID)
-	path := p.sessionPath(request.Native)
+	path := p.sessionPath(request.address())
 	method := http.MethodPost
 	var payload obj
 	switch request.Kind {
@@ -563,6 +579,11 @@ func (p *Provider) replyAttention(ctx context.Context, request AttentionRequest,
 		}
 	default:
 		return errors.New("unsupported native attention kind")
+	}
+	if request.replyTo != "" {
+		// A session names its folder. "global" does not, and Native would
+		// look for the request in the folder it was started in.
+		path += "?location%5Bdirectory%5D=" + url.QueryEscape(p.workspace)
 	}
 	var body io.Reader
 	if payload != nil {

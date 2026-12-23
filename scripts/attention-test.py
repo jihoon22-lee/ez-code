@@ -4,6 +4,7 @@
 import json
 import os
 import subprocess
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock, Thread
@@ -19,6 +20,10 @@ def fixture_providers():
 
 
 MARKER = "ez attention fixture"
+# An MCP server whose tool asks the user for a value. Native takes the dot out
+# of its name in the tool's name, and the model calls the tool through execute.
+ASK_SERVER = "ask.fixture"
+ASK_TOOL = "ask_fixture.fixture_ask"
 QUESTION = {
     "questions": [
         {
@@ -55,6 +60,8 @@ class FixtureModel(BaseHTTPRequestHandler):
                     "permission-always",
                     "question-answer",
                     "question-cancel",
+                    "mcp-ready",
+                    "mcp-input",
                 )
                 if any(
                     message["role"] == "user"
@@ -68,7 +75,7 @@ class FixtureModel(BaseHTTPRequestHandler):
             self.send_error(400)
             return
         tools = {tool["function"]["name"] for tool in body.get("tools", [])}
-        name = "read" if scenario.startswith("permission") else "question"
+        name = "read" if scenario.startswith("permission") else "execute" if scenario == "mcp-input" else "question"
         output = next(
             (
                 str(message["content"])
@@ -77,7 +84,9 @@ class FixtureModel(BaseHTTPRequestHandler):
             ),
             None,
         )
-        emit_tool = output is None and name in tools
+        # A server's tools are named in the system prompt once it answered.
+        listed = any(ASK_TOOL.split(".")[0] in str(message["content"]) for message in messages if message["role"] == "system")
+        emit_tool = output is None and name in tools and scenario != "mcp-ready"
         with self.server.observation_lock:
             sequence = self.server.sequence
             self.server.sequence += 1
@@ -96,6 +105,8 @@ class FixtureModel(BaseHTTPRequestHandler):
                             "red": output is not None and "Red" in output,
                             "read": output is not None
                             and "isolated attention file contents" in output,
+                            "listed": listed,
+                            "staging": output is not None and "staging" in output,
                         }
                     )
                     + "\n"
@@ -107,6 +118,8 @@ class FixtureModel(BaseHTTPRequestHandler):
                 )
             }
             if name == "read"
+            else {"code": f"return await tools.{ASK_TOOL}({{}});"}
+            if name == "execute"
             else QUESTION
         )
         self.send_response(200)
@@ -193,6 +206,14 @@ def configure(port, *, route_by_protocol=False, every_pin=True):
                     {"action": "question", "resource": "*", "effect": "allow"},
                     {"action": "read", "resource": "*", "effect": "ask"},
                 ],
+                "mcp": {
+                    "servers": {
+                        ASK_SERVER: {
+                            "type": "local",
+                            "command": [sys.executable, "-I", str(SCRIPTS / "mcp-fixture-server.py"), "--ask"],
+                        }
+                    }
+                },
                 "providers": {
                     "fixture": {
                         "name": "Attention fixture",

@@ -414,6 +414,11 @@ func (p *Provider) refusal(method, path string, body []byte) error {
 	if session == "" {
 		return nil
 	}
+	if session == globalSession && query.Get("location[directory]") != "" {
+		// "global" is every folder's, and the request says which one it
+		// means: that one was looked at above (attention_global.go).
+		return nil
+	}
 	if directory := p.trust.sessionFolder(p.ID + "~" + session); directory != "" {
 		return p.withholding(directory)
 	}
