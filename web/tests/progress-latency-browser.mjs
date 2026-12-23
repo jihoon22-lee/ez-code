@@ -42,8 +42,11 @@ function watch({ titles, running, finished, holdMs }) {
     }
   };
 
-  const stateIn = (text) =>
-    running.some((label) => text.includes(label)) ? "running" : finished.some((label) => text.includes(label)) ? "finished" : "";
+  // A row says its state in words or, from v0.12.0 on, with a dot that has a name.
+  const stateIn = (box) => {
+    const text = [box.textContent, ...[...box.querySelectorAll("[role=img][aria-label]")].map((mark) => mark.ariaLabel)].join("\n");
+    return running.some((label) => text.includes(label)) ? "running" : finished.some((label) => text.includes(label)) ? "finished" : "";
+  };
   const shown = new Map(titles.map((title) => [title, ""]));
   new MutationObserver(() => {
     const at = Date.now();
@@ -61,7 +64,7 @@ function watch({ titles, running, finished, holdMs }) {
       // The row is the nearest box around the title that also names a state,
       // whatever it is built of; a box with another session's title is a list.
       for (let box = name.parentElement; box && !names.some((other) => other !== name && box.contains(other)); box = box.parentElement) {
-        const state = stateIn(box.textContent);
+        const state = stateIn(box);
         if (!state) continue;
         if (now.get(name.data) !== "running") now.set(name.data, state);
         break;
@@ -72,7 +75,7 @@ function watch({ titles, running, finished, holdMs }) {
       shown.set(title, state);
       window.__ezSay({ row: title, state, at });
     }
-  }).observe(document, { subtree: true, childList: true, characterData: true });
+  }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["aria-label"] });
 }
 
 const { base, cookie, ...watched } = await next();
