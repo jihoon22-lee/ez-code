@@ -11,6 +11,7 @@ import { Button, EmptyState } from "../../ui/primitives";
 import { CarriedCard } from "./BoardCard";
 import { BoardColumn, FoldedColumn } from "./BoardColumn";
 import { OlderDone, usePlaces } from "./TaskList";
+import { TaskMenuArea } from "./TaskMenuArea";
 import { columnOf, lineAt, withMoves, type Columns, type Landing } from "./task-order";
 import { COLUMN_ORDER, useBoardDrag } from "./use-board-drag";
 import { useDoneTasks } from "./use-done-tasks";
@@ -88,36 +89,38 @@ export function TaskBoard({ project }: { project: string }) {
   return (
     <div className="@container/board h-full flex flex-col">
       <ColumnJumps board={board} columns={shown} countOf={countOf} onJump={(status) => status === "held" && foldHeld(false)} />
-      <div
-        ref={board}
-        {...handlers}
-        className={cn(
-          "flex-1 min-h-0 flex gap-2.5 overflow-x-auto overscroll-x-contain px-4 @2xl/work:px-6 py-3 scroll-px-4 @2xl/work:scroll-px-6",
-          !carry && "snap-x snap-mandatory @3xl/board:snap-none",
-        )}
-      >
-        {shown.map((status) => {
-          const line = carry?.landing?.status === status ? lineAt(columns[status], carry.task, carry.landing, order) : undefined;
-          if (status === "held" && heldFolded) {
-            return <FoldedColumn key={status} status={status} count={countOf(status)} over={line !== undefined} onOpen={() => foldHeld(false)} />;
-          }
-          return (
-            <BoardColumn
-              key={status}
-              status={status}
-              tasks={columns[status]}
-              count={countOf(status)}
-              places={places}
-              carried={carry?.task.id}
-              line={line}
-              follow={carry?.by === "keys"}
-              onFold={status === "held" ? () => foldHeld(true) : undefined}
-            >
-              {status === "done" && (done.more || done.error) && <OlderDone done={done} />}
-            </BoardColumn>
-          );
-        })}
-      </div>
+      <TaskMenuArea find={(id) => Object.values(columns).flat().find((t) => t.id === id)} className="flex-1 min-h-0">
+        <div
+          ref={board}
+          {...handlers}
+          className={cn(
+            "h-full flex gap-2.5 overflow-x-auto overscroll-x-contain px-4 @2xl/work:px-6 py-3 scroll-px-4 @2xl/work:scroll-px-6",
+            !carry && "snap-x snap-mandatory @3xl/board:snap-none",
+          )}
+        >
+          {shown.map((status) => {
+            const line = carry?.landing?.status === status ? lineAt(columns[status], carry.task, carry.landing, order) : undefined;
+            if (status === "held" && heldFolded) {
+              return <FoldedColumn key={status} status={status} count={countOf(status)} over={line !== undefined} onOpen={() => foldHeld(false)} />;
+            }
+            return (
+              <BoardColumn
+                key={status}
+                status={status}
+                tasks={columns[status]}
+                count={countOf(status)}
+                places={places}
+                carried={carry?.task.id}
+                line={line}
+                follow={carry?.by === "keys"}
+                onFold={status === "held" ? () => foldHeld(true) : undefined}
+              >
+                {status === "done" && (done.more || done.error) && <OlderDone done={done} />}
+              </BoardColumn>
+            );
+          })}
+        </div>
+      </TaskMenuArea>
       {carry?.by === "pointer" &&
         createPortal(
           <div ref={ghost} aria-hidden className="fixed top-0 left-0 z-50 pointer-events-none" style={{ width: carry.width }}>

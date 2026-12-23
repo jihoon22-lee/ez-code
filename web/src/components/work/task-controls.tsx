@@ -1,18 +1,14 @@
 // What a task offers where it is listed, in a row and on a card alike.
 import { MoreHorizontal } from "lucide-react";
-import { STATUS_LABEL, statusChoices } from "../../lib/work";
-import { buildTaskMenu } from "../../lib/menus/task-menus";
+import type { MouseEvent } from "react";
+import { STATUS_LABEL } from "../../lib/work";
 import { useUI } from "../../store/ui-store";
 import type { ListedTask } from "../../store/work";
 import { setTaskStatus } from "../../store/work-actions";
-import { ActionMenu, type MenuNode } from "../../ui/action-menu";
 import { Button } from "../../ui/primitives";
 import { StatusMark } from "./parts";
-import { taskActions } from "./task-actions";
 
 export const taskName = (task: Pick<ListedTask, "number" | "title">) => `#${task.number} ${task.title}`;
-
-export const taskMenu = (task: ListedTask): MenuNode[] => buildTaskMenu(task, taskActions(task));
 
 export function openTask(task: ListedTask) {
   useUI.getState().showWorkItem({ kind: "task", project: task.project, id: task.id });
@@ -21,49 +17,40 @@ export function openTask(task: ListedTask) {
 /** Whether a task is the one shown beside the lists. */
 export const useIsOpen = (id: string) => useUI((s) => s.workItem?.kind === "task" && s.workItem.id === id);
 
+/** Opens the menu of the TaskMenuArea around it, below the button. */
+function openTaskMenu(e: MouseEvent<HTMLElement>) {
+  const { left, bottom } = e.currentTarget.getBoundingClientRect();
+  e.currentTarget.dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: left, clientY: bottom + 2 }));
+}
+
 /** The state of a task, which opens the choice of another. */
 export function StatusButton({ task }: { task: ListedTask }) {
   return (
-    <ActionMenu
-      align="start"
-      header="상태 바꾸기"
-      items={() =>
-        statusChoices(task.status).map((status) => ({
-          id: `status-${status}`,
-          label: STATUS_LABEL[status],
-          icon: <StatusMark status={status} />,
-          onSelect: () => void setTaskStatus(task, status),
-        }))
-      }
-      trigger={
-        <button
-          type="button"
-          aria-label={`#${task.number} 상태 바꾸기, 지금 ${STATUS_LABEL[task.status]}`}
-          className="touch-hit h-7 w-7 inline-flex items-center justify-center rounded-md hover:bg-panel3 data-[state=open]:bg-panel3 cursor-pointer shrink-0"
-        >
-          <StatusMark status={task.status} size={15} />
-        </button>
-      }
-    />
+    <button
+      type="button"
+      data-asks="status"
+      aria-haspopup="menu"
+      aria-label={`#${task.number} 상태 바꾸기, 지금 ${STATUS_LABEL[task.status]}`}
+      onClick={openTaskMenu}
+      className="touch-hit h-7 w-7 inline-flex items-center justify-center rounded-md hover:bg-panel3 cursor-pointer shrink-0"
+    >
+      <StatusMark status={task.status} size={15} />
+    </button>
   );
 }
 
 /** The menu button of a task. With a mouse it shows on the row or card under the pointer (`group/task`). */
 export function TaskMenuButton({ task }: { task: ListedTask }) {
   return (
-    <ActionMenu
-      items={() => taskMenu(task)}
-      header={taskName(task)}
-      trigger={
-        <button
-          type="button"
-          aria-label={`#${task.number} 메뉴`}
-          className="touch-hit h-7 w-7 inline-flex items-center justify-center rounded-md text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0 pointer-fine:opacity-0 pointer-fine:group-hover/task:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
-        >
-          <MoreHorizontal size={14} />
-        </button>
-      }
-    />
+    <button
+      type="button"
+      aria-haspopup="menu"
+      aria-label={`#${task.number} 메뉴`}
+      onClick={openTaskMenu}
+      className="touch-hit h-7 w-7 inline-flex items-center justify-center rounded-md text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0 pointer-fine:opacity-0 pointer-fine:group-hover/task:opacity-100 focus-visible:opacity-100"
+    >
+      <MoreHorizontal size={14} />
+    </button>
   );
 }
 

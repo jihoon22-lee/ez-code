@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-const STEP = 25;
+const STEP = 12;
 
 /**
  * How many of `total` rows to draw now. Hundreds at once would hold the page

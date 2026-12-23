@@ -7,6 +7,7 @@ import { Button, EmptyState } from "../../ui/primitives";
 import { StatusMark } from "./parts";
 import { QuickAdd } from "./QuickAdd";
 import { TaskListRow } from "./TaskListRow";
+import { TaskMenuArea } from "./TaskMenuArea";
 import { useDoneTasks, type DoneTasks } from "./use-done-tasks";
 import { useFold } from "./use-folds";
 import { useGrowing } from "./use-growing";
@@ -38,7 +39,7 @@ export function TaskList({ project }: { project: string }) {
           }}
         />
       </div>
-      <div className="px-4 @2xl/work:px-6 pb-8 space-y-4">
+      <TaskMenuArea find={(id) => tasks.find((t) => t.id === id) ?? done.tasks.find((t) => t.id === id)} className="px-4 @2xl/work:px-6 pb-8 space-y-4">
         {tasks.length === 0 && (
           <EmptyState
             icon={<ListTodo size={18} />}
@@ -57,7 +58,7 @@ export function TaskList({ project }: { project: string }) {
             <OlderDone done={done} />
           </Group>
         )}
-      </div>
+      </TaskMenuArea>
     </div>
   );
 }

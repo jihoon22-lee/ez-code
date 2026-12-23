@@ -2,9 +2,8 @@ import { memo } from "react";
 import { assignedSession, isOpen } from "../../lib/work";
 import { cn } from "../../lib/utils";
 import type { ListedTask } from "../../store/work";
-import { ContextMenuArea } from "../../ui/action-menu";
 import { CriteriaCount, DueLabel, PriorityMark, SessionLine } from "./parts";
-import { openTask, ProposalAnswer, taskMenu, TaskMenuButton, taskName, useIsOpen } from "./task-controls";
+import { openTask, ProposalAnswer, TaskMenuButton, useIsOpen } from "./task-controls";
 import { sameTask } from "./task-order";
 
 const FRAME = "group/task relative rounded-lg border";
@@ -36,36 +35,36 @@ export const BoardCard = memo(
   function BoardCard({ task, place, carried }: { task: ListedTask; place: string; carried: boolean }) {
     const shown = useIsOpen(task.id);
     return (
-      <ContextMenuArea items={() => taskMenu(task)} header={taskName(task)}>
-        <div
-          data-board-card={task.id}
-          className={cn(
-            FRAME,
-            "select-none transition-colors",
-            shown ? "border-accent/60 bg-accent/10" : "border-border bg-panel hover:border-border2 data-[state=open]:border-border2 has-[[data-state=open]]:border-border2",
-            carried && "opacity-45",
-          )}
+      <div
+        data-board-card={task.id}
+        className={cn(
+          FRAME,
+          // Cards out of view are not laid out until they come near it.
+          "[content-visibility:auto] [contain-intrinsic-size:auto_84px]",
+          "select-none transition-colors",
+          shown ? "border-accent/60 bg-accent/10" : "border-border bg-panel hover:border-border2 group-data-[state=open]/menus:data-asked:border-border2",
+          carried && "opacity-45",
+        )}
+      >
+        <button
+          type="button"
+          data-board-open
+          aria-current={shown || undefined}
+          aria-describedby="board-help"
+          onClick={() => openTask(task)}
+          className="w-full px-2.5 py-2 flex flex-col gap-1 text-left rounded-lg cursor-pointer -outline-offset-2"
         >
-          <button
-            type="button"
-            data-board-open
-            aria-current={shown || undefined}
-            aria-describedby="board-help"
-            onClick={() => openTask(task)}
-            className="w-full px-2.5 py-2 flex flex-col gap-1 text-left rounded-lg cursor-pointer -outline-offset-2"
-          >
-            <Face task={task} place={place} />
-          </button>
-          <span className="absolute top-1 right-1">
-            <TaskMenuButton task={task} />
-          </span>
-          {task.status === "proposed" && (
-            <div className="flex gap-1 px-2 pb-2">
-              <ProposalAnswer task={task} />
-            </div>
-          )}
-        </div>
-      </ContextMenuArea>
+          <Face task={task} place={place} />
+        </button>
+        <span className="absolute top-1 right-1">
+          <TaskMenuButton task={task} />
+        </span>
+        {task.status === "proposed" && (
+          <div className="flex gap-1 px-2 pb-2">
+            <ProposalAnswer task={task} />
+          </div>
+        )}
+      </div>
     );
   },
   (a, b) => a.place === b.place && a.carried === b.carried && sameTask(a.task, b.task),
