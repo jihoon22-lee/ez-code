@@ -301,7 +301,7 @@ jobs:
   release:
     name: Local release install, update and rollback
     runs-on: ubuntu-24.04
-    # Six published baselines plus independent installs and rollback fixtures.
+    # Seven published baselines plus independent installs and rollback fixtures.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -332,13 +332,14 @@ jobs:
             test -x "$previous/${archive%.tar.gz}/scripts/dev"
           }
           # Retain the legacy registry fixture and cover the releases before
-          # and after support for configurable session storage, up through v0.10.5.
+          # and after support for configurable session storage, up through v0.11.0.
           fetch_bundle v0.9.1 0366be31190a57b38f398100429749dffe7a2a8318fb67b97810b9077a97c6b0
           fetch_bundle v0.10.1 2aededbca4f0a664338204070ac0e480165222285a214be1cd51023ab4c86ac9
           fetch_bundle v0.10.2 01b0ba46bb2a8c1d189a8cc58760e1fb10326d496d3ae4534a267d382f4bc2bf
           fetch_bundle v0.10.3 58109ea6cd41b30a66b8096eb904363ecb496d4ae5e552d5d7185c47d3f0edfe
           fetch_bundle v0.10.4 0523ceba4fe091d86622c866f123ad536c8ae28b51b6606fc83b859d4acfcd0d
           fetch_bundle v0.10.5 dd3a63d46faca002aed8c078b965f2d957eb2929540de4b98d7e0768f8fd42c4
+          fetch_bundle v0.11.0 bbcbabbc356b8cdfd538cd5190f6325411b74b00308aded12c59f43b57102771
       - name: Exercise release packages in private instances
         env:
           EZ_RELEASE_API_TOKEN: ${{ github.token }}
