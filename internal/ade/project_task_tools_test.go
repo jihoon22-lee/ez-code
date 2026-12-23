@@ -225,8 +225,7 @@ func TestTheToolDefinitionsReachThePluginAndPi(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	list, ok := strings.CutPrefix(string(module), managedNativeSurface+"export default ")
-	if list, ok = strings.CutSuffix(list, ";\n"); !ok || list != string(want) {
+	if string(module) != managedNativeSurface+"export default "+string(want)+";\n" {
 		t.Fatalf("tools.mjs = %.300s", module)
 	}
 	path, err := installPiSurfaceExtension(t.TempDir())
