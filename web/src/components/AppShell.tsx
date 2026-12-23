@@ -82,6 +82,7 @@ const ProjectSettingsModal = lazy(() =>
   import("./modals/ProjectSettingsModal").then((m) => ({ default: m.ProjectSettingsModal })),
 );
 const SettingsModal = lazy(() => import("./modals/SettingsModal").then((m) => ({ default: m.SettingsModal })));
+const FlowDialogs = lazy(() => import("./flow/FlowDialogs").then((m) => ({ default: m.FlowDialogs })));
 const WorkDialogs = lazy(() => import("./work/WorkDialogs").then((m) => ({ default: m.WorkDialogs })));
 
 function LazyFallback({ label = "불러오는 중…" }: { label?: string }) {
@@ -129,6 +130,7 @@ export function AppShell() {
   const setProjectSettingsId = useUI((s) => s.setProjectSettingsId);
   const setCollaborateSessionKey = useUI((s) => s.setCollaborateSessionKey);
   const setWorkDialog = useUI((s) => s.setWorkDialog);
+  const setFlowDialog = useUI((s) => s.setFlowDialog);
   const commandPaletteOpen = useUI((s) => s.commandPaletteOpen);
   const settingsOpen = useUI((s) => s.settingsOpen);
   const attentionOpen = useUI((s) => s.attentionOpen);
@@ -136,6 +138,7 @@ export function AppShell() {
   const projectSettingsId = useUI((s) => s.projectSettingsId);
   const collaborateSessionKey = useUI((s) => s.collaborateSessionKey);
   const workDialogOpen = useUI((s) => s.workDialog !== null);
+  const flowDialogOpen = useUI((s) => s.flowDialog !== null);
 
   // Apply theme & CPU saver motion preferences immediately
   useEffect(() => {
@@ -672,6 +675,11 @@ export function AppShell() {
         {workDialogOpen && (
           <ErrorBoundary scope="작업" onClose={() => setWorkDialog(null)}>
             <WorkDialogs />
+          </ErrorBoundary>
+        )}
+        {flowDialogOpen && (
+          <ErrorBoundary scope="흐름" onClose={() => setFlowDialog(null)}>
+            <FlowDialogs />
           </ErrorBoundary>
         )}
       </Suspense>

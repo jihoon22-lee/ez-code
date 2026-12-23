@@ -7,6 +7,7 @@ import { providerOfSessionKey } from "./removed-sessions";
 import { setOpenSessionCheck } from "./composer-memory";
 import { createDialogsSlice } from "./ui/dialogs";
 import { adoptStoredDrafts, createDraftsSlice, DRAFTS_STORAGE_KEY, flushDrafts } from "./ui/drafts";
+import { createFlowSlice } from "./ui/flow";
 import { createListFiltersSlice } from "./ui/list-filters";
 import { createPanelsSlice } from "./ui/panels";
 import { createRequestsSlice } from "./ui/requests";
@@ -86,6 +87,7 @@ export const useUI = create<UIState>()(
       ...createDraftsSlice(set, get, api),
       ...createScreenSlice(set, get, api),
       ...createWorkSlice(set, get, api),
+      ...createFlowSlice(set, get, api),
     }),
     {
       name: UI_STORAGE_KEY,

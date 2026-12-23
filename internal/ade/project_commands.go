@@ -328,6 +328,9 @@ func (c *commandService) register(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		// Without a preparation there is none to wait for.
 		c.showHolds(project)
+		c.s.mu.Lock()
+		c.s.emit("", "commands", obj{"project": project})
+		c.s.mu.Unlock()
 	}
 	answerCommand(w, projectCommands{commands.Version(list), list}, err)
 }

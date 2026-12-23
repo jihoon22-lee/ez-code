@@ -19,6 +19,7 @@ import "./attention-drafts";
 import "./composer-memory";
 import "./pending-prompts";
 import "./unsettled-queue";
+import type { CommandRun, PullUpdate } from "../lib/wire.gen";
 import type { AttentionItem, GeneratedSurfaceEntry, LiveToolUpdate, McpChangedEvent, Message, ProgressSummary, Project, Provider, Session, StateSnapshot } from "../lib/types";
 
 export interface StreamDeltaPayload {
@@ -125,6 +126,9 @@ type StreamListeners = {
   boundary: Set<(e: BoundaryChangedEvent) => void>;
   schedules: Set<() => void>;
   work: Set<(project: string) => void>;
+  commandRun: Set<(run: CommandRun) => void>;
+  commands: Set<(project: string) => void>;
+  pulls: Set<(update: PullUpdate) => void>;
   queue: Set<(session: string) => void>;
   resync: Set<() => void>;
   trustAnswered: Set<(project: string) => void>;
@@ -156,6 +160,9 @@ const listeners: StreamListeners = {
   boundary: new Set(),
   schedules: new Set(),
   work: new Set(),
+  commandRun: new Set(),
+  commands: new Set(),
+  pulls: new Set(),
   queue: new Set(),
   resync: new Set(),
   trustAnswered: new Set(),
@@ -228,6 +235,21 @@ export const streamBus = {
   onWork(fn: (project: string) => void) {
     listeners.work.add(fn);
     return () => { listeners.work.delete(fn); };
+  },
+  /** A preparation or a check began, went on or ended (global `command` event). */
+  onCommandRun(fn: (run: CommandRun) => void) {
+    listeners.commandRun.add(fn);
+    return () => { listeners.commandRun.delete(fn); };
+  },
+  /** The registered commands of a Project changed (global `commands` event). */
+  onCommands(fn: (project: string) => void) {
+    listeners.commands.add(fn);
+    return () => { listeners.commands.delete(fn); };
+  },
+  /** GitHub was asked about branches of a repository (global `pulls` event). */
+  onPulls(fn: (update: PullUpdate) => void) {
+    listeners.pulls.add(fn);
+    return () => { listeners.pulls.delete(fn); };
   },
   /** The prompts that wait in one session changed (global `queue` event). */
   onQueue(fn: (session: string) => void) {
@@ -995,6 +1017,15 @@ function openStream() {
     emit(listeners.schedules, undefined);
   });
 
+  on("command", (data) => {
+    if (record(data) && typeof data.id === "string" && typeof data.workspace === "string") emit(listeners.commandRun, data as unknown as CommandRun);
+  });
+  on("commands", (data) => {
+    if (record(data) && typeof data.project === "string") emit(listeners.commands, data.project);
+  });
+  on("pulls", (data) => {
+    if (record(data) && record(data.repository) && Array.isArray(data.pulls)) emit(listeners.pulls, data as unknown as PullUpdate);
+  });
   on("work", (data) => emit(listeners.work, record(data) && typeof data.project === "string" ? data.project : ""));
 
   es.onerror = () => {
