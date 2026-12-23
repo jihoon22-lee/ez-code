@@ -47,6 +47,11 @@ const (
 	// An edit of a task or a note made from a state that is no longer the
 	// current one (tasks.Conflict, 409).
 	codeTaskChanged = "task-changed"
+	// The same for the commands of a Project (commands.ErrConflict, 409).
+	codeCommandsChanged = "commands-changed"
+	// A plain prompt for a session whose Worktree is not prepared yet (409).
+	// The queue takes it, and sends it then.
+	codeWorkspacePreparing = "workspace-preparing"
 )
 
 // refuseWithCode answers a refusal with its code and then, unchanged, its

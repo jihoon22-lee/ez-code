@@ -391,7 +391,11 @@ func (t *worktreeService) drop(ctx context.Context, id string) {
 		used = used || row.Workspace == item.Workspace
 	}
 	t.state.mu.Unlock()
-	if used || t.workspaceBusy(item.Project, item.Workspace) {
+	if used {
+		return
+	}
+	// Its preparation is for the session that did not come about.
+	if err := t.state.commands.quit(ctx, item.Workspace); err != nil || t.workspaceBusy(item.Project, item.Workspace) {
 		return
 	}
 	if checkManagedRepo(ctx, item.Directory, item.Common) != nil || !sameGitCommon(commonGitDirectory(source.Directory), item.Common) {
@@ -643,11 +647,37 @@ func (t *worktreeService) finishCreate(ctx context.Context, pr Project, ws Works
 	if item.Workspace == "" {
 		return fail(500, "등록한 작업 경로가 없습니다.")
 	}
-	item.Status = "ready"
-	if _, err = t.state.registry.db.ExecContext(ctx, "UPDATE managed_worktrees SET status=?,child=? WHERE id=?", item.Status, item.Workspace, item.ID); err != nil {
+	if err = t.ready(ctx, item); err != nil {
 		return fail(500, "Worktree 등록을 저장할 수 없습니다.")
 	}
+	item.Status = "ready"
 	return item, nil
+}
+
+// ready records that a Worktree is there and registered as its Workspace. The
+// run that prepares it is added with that: no prompt finds it ready before.
+func (t *worktreeService) ready(ctx context.Context, item managedWorkspace) error {
+	tx, err := t.state.registry.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, "UPDATE managed_worktrees SET status='ready',child=? WHERE id=? AND status='creating' AND child=''", item.Workspace, item.ID)
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		return errors.Join(err, errManagedConflict)
+	}
+	added, err := t.state.commands.prepareTx(ctx, tx, item.Project, item.Workspace)
+	if err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	added()
+	return nil
 }
 func (t *worktreeService) find(w http.ResponseWriter, r *http.Request, source string) (managedWorkspace, bool) {
 	items, err := t.records(r.Context(), source)
@@ -762,7 +792,7 @@ func (t *worktreeService) change(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	for _, ws := range []Workspace{source, child} {
 		if t.workspaceBusy(pr.ID, ws.ID) {
-			http.Error(w, "작업·응답 대기·터미널을 종료한 뒤 다시 시도하세요.", http.StatusConflict)
+			http.Error(w, "작업·응답 대기·터미널·명령을 종료한 뒤 다시 시도하세요.", http.StatusConflict)
 			return
 		}
 	}
@@ -950,6 +980,9 @@ func (t *worktreeService) workspaceBusy(projectID, workspaceID string) bool {
 	if s.surfaces.hasPending(projectID, workspaceID) || len(s.terminals.active(workspaceID)) != 0 {
 		return true
 	}
+	if runs, err := s.commands.active(context.Background(), projectID, workspaceID); err != nil || len(runs) != 0 {
+		return true
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for key, row := range s.sessions {
@@ -1005,9 +1038,8 @@ func (t *worktreeService) recoverReservation(ctx context.Context, item managedWo
 	}
 	// The Workspace was registered and only the row was not updated: finish
 	// it as finishCreate would have. Work may already be under way there.
-	if child := t.registeredAt(item); child != "" {
-		_, err := t.state.registry.db.ExecContext(ctx, "UPDATE managed_worktrees SET status='ready',child=? WHERE id=? AND status='creating' AND child=''", child, item.ID)
-		return err
+	if item.Workspace = t.registeredAt(item); item.Workspace != "" {
+		return t.ready(ctx, item)
 	}
 	info, err := os.Lstat(item.Directory)
 	if err != nil {

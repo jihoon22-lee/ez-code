@@ -18,19 +18,19 @@ import (
 
 // fakeProcess prints what its script says and ends when it is told to.
 type fakeProcess struct {
-	out   *io.PipeReader
-	in    *io.PipeWriter
-	once  sync.Once
-	exit  chan int
-	ended chan struct{}
-	err   error
+	out  *io.PipeReader
+	in   *io.PipeWriter
+	once sync.Once
+	exit chan int
+	left func() // before anyone learns that it ended
+	err  error
 }
 
 func (p *fakeProcess) Read(b []byte) (int, error) { return p.out.Read(b) }
 func (p *fakeProcess) Stop()                      { p.finish(143) }
 func (p *fakeProcess) Wait() (int, error)         { return <-p.exit, p.err }
 func (p *fakeProcess) finish(exit int) {
-	p.once.Do(func() { p.exit <- exit; p.in.Close(); close(p.ended) })
+	p.once.Do(func() { p.left(); p.exit <- exit; p.in.Close() })
 }
 
 // fakeHost runs scripts of its own: "exit N" ends at once, anything else runs
@@ -57,14 +57,13 @@ func (h *fakeHost) Begin(_ context.Context, run Run) (string, string, error) {
 
 func (h *fakeHost) Start(_ context.Context, run Run, script string) (Process, error) {
 	out, in := io.Pipe()
-	p := &fakeProcess{out: out, in: in, exit: make(chan int, 1), ended: make(chan struct{})}
+	p := &fakeProcess{out: out, in: in, exit: make(chan int, 1), left: func() { h.mu.Lock(); h.now--; h.mu.Unlock() }}
 	h.mu.Lock()
 	h.started[run.ID] = p
 	h.order = append(h.order, run.Name)
 	h.now++
 	h.most = max(h.most, h.now)
 	h.mu.Unlock()
-	go func() { <-p.ended; h.mu.Lock(); h.now--; h.mu.Unlock() }()
 	go func() {
 		var code int
 		fmt.Fprintf(in, "running %s\n", script)
@@ -129,7 +128,7 @@ func openFixture(t *testing.T) fixture {
 	}
 	host := &fakeHost{started: map[string]*fakeProcess{}}
 	r := New(db, host)
-	r.again = 5 * time.Millisecond
+	r.again, r.leftover = 5*time.Millisecond, 5*time.Millisecond
 	return fixture{t, r, host, db, context.Background()}
 }
 
@@ -159,6 +158,16 @@ func (f fixture) save(list ...Command) []Command {
 func (f fixture) begin(workspace, command string) Run {
 	f.Helper()
 	run, err := f.Runner.Start(f.ctx, "p", workspace, command)
+	if err != nil {
+		f.Fatal(err)
+	}
+	return run
+}
+
+// prepared has a Workspace prepared once more.
+func (f fixture) prepared(workspace string) Run {
+	f.Helper()
+	run, err := f.Again(f.ctx, "p", workspace)
 	if err != nil {
 		f.Fatal(err)
 	}
@@ -261,9 +270,7 @@ func TestRuns(t *testing.T) {
 	if good.Head != "head" || good.Tree != "tree" || good.Started < good.Created || good.Ended < good.Started || good.Exit != 0 {
 		t.Fatalf("%+v", good)
 	}
-	if got := f.host.changes("good"); !slices.Equal(got, []string{Waiting, Running, Passed}) {
-		t.Fatal(got)
-	}
+	f.until("word of every change", func() bool { return slices.Equal(f.host.changes("good"), []string{Waiting, Running, Passed}) })
 	if _, output, cut, err := f.Output(f.ctx, good.ID); output != "running exit 0\n" || cut || err != nil {
 		t.Fatal(output, cut, err)
 	}
@@ -297,6 +304,64 @@ func TestRuns(t *testing.T) {
 	}
 	if _, err := f.Runner.Start(f.ctx, "p", "w1", "cmd_none"); !errors.Is(err, ErrNotFound) {
 		t.Fatal(err)
+	}
+	if _, err := f.Again(f.ctx, "p", "w1"); !errors.Is(err, ErrNotFound) {
+		t.Fatal("prepared without a command for that:", err)
+	}
+	// The last run of every command is listed, whatever came after it.
+	for range 3 {
+		f.reaches(f.begin("w1", saved[0].ID).ID, Passed)
+	}
+	recent, err := f.Recent(f.ctx, "w1", 2)
+	names := []string{}
+	for _, run := range recent {
+		names = append(names, run.Name)
+	}
+	if err != nil || !slices.Equal(names, []string{"good", "good", "long", "bad"}) {
+		t.Fatal(names, err)
+	}
+}
+
+func TestQuitEndsEverythingInAWorkspace(t *testing.T) {
+	f := openFixture(t)
+	saved := f.save(check("a", "wait"), check("b", "wait"))
+	f.loop()
+	a, other := f.begin("w1", saved[0].ID), f.begin("w2", saved[0].ID)
+	f.reaches(a.ID, Running)
+	f.reaches(other.ID, Running)
+	b := f.begin("w1", saved[1].ID)
+	if err := f.Quit(f.ctx, "w1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, run := range []Run{a, b} {
+		if run, _, _, err := f.Output(f.ctx, run.ID); err != nil || run.State != Cancelled {
+			t.Fatal(run, err)
+		}
+	}
+	if run := f.reaches(other.ID, Running); run.Ended != 0 {
+		t.Fatalf("%+v", run)
+	}
+	// What cannot be stored as ended keeps the caller only as long as it wants to wait.
+	f.host.enter = func() error { return errors.New("held") }
+	short, cancel := context.WithTimeout(f.ctx, 30*time.Millisecond)
+	defer cancel()
+	if err := f.Quit(short, "w2"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+}
+
+// Whatever a run is at when the user stops it, it is stopped.
+func TestAStopAtAnyMoment(t *testing.T) {
+	f := openFixture(t)
+	saved := f.save(check("a", "wait"))
+	f.loop()
+	for i := range 40 {
+		run := f.begin("w1", saved[0].ID)
+		time.Sleep(time.Duration(i) * 25 * time.Microsecond)
+		if err := f.Stop(f.ctx, run.ID); err != nil {
+			t.Fatal(err)
+		}
+		f.reaches(run.ID, Cancelled)
 	}
 }
 
@@ -400,7 +465,7 @@ func TestTheGateOfANewWorktree(t *testing.T) {
 	}
 	run, added := add("w2")
 	gate, closed := f.Gate("w2")
-	if !added || !closed || gate.Failed || gate.Run != run.ID || gate.Name != "준비" {
+	if !added || !closed || gate.Failed || gate.Run.ID != run.ID || gate.Run.Name != "준비" {
 		t.Fatalf("%v %v %+v", added, closed, gate)
 	}
 	f.loop()
@@ -410,8 +475,11 @@ func TestTheGateOfANewWorktree(t *testing.T) {
 	f.until("the failed gate", func() bool { gate, closed = f.Gate("w2"); return closed && gate.Failed && gate.Since == run.Ended })
 
 	// Again, stopped, and then without it.
-	again := f.begin("w2", saved[0].ID)
-	if gate, closed = f.Gate("w2"); !closed || gate.Failed || gate.Run != again.ID {
+	if _, err := f.Runner.Start(f.ctx, "p", "w2", saved[0].ID); !errors.Is(err, ErrNotFound) {
+		t.Fatal("a preparation was started as a check:", err)
+	}
+	again := f.prepared("w2")
+	if gate, closed = f.Gate("w2"); !closed || gate.Failed || gate.Run.ID != again.ID {
 		t.Fatalf("%v %+v", closed, gate)
 	}
 	f.until("the process", func() bool { return f.host.process(again.ID) != nil })
@@ -458,7 +526,7 @@ func TestTheDaemonEndsAndStartsAgain(t *testing.T) {
 	f := openFixture(t)
 	saved := f.save(prepare("wait"), check("running", "wait"), check("waiting", "wait"))
 	stop := f.loop()
-	ready, running := f.begin("w1", saved[0].ID), f.begin("w2", saved[1].ID)
+	ready, running := f.prepared("w1"), f.begin("w2", saved[1].ID)
 	waiting := f.begin("w2", saved[2].ID)
 	f.reaches(ready.ID, Running)
 	f.reaches(running.ID, Running)
@@ -468,6 +536,7 @@ func TestTheDaemonEndsAndStartsAgain(t *testing.T) {
 
 	// The next one, over the same file. Of its predecessor nothing is left in memory.
 	next := New(f.db, f.host)
+	next.leftover = 50 * time.Millisecond
 	if _, err := f.db.Exec("UPDATE command_runs SET state='running' WHERE id=?", running.ID); err != nil {
 		t.Fatal(err) // as after a crash
 	}
@@ -486,8 +555,12 @@ func TestTheDaemonEndsAndStartsAgain(t *testing.T) {
 	f.host.mu.Lock()
 	delete(f.host.started, ready.ID)
 	f.host.mu.Unlock()
+	began := time.Now()
 	f.loop()
 	f.until("the preparation, again", func() bool { return f.host.process(ready.ID) != nil })
+	if time.Since(began) < next.leftover {
+		t.Fatal("begun again beside what its predecessor left")
+	}
 	f.host.process(ready.ID).finish(0)
 	f.reaches(ready.ID, Passed)
 }
@@ -548,21 +621,27 @@ func TestOldRunsGo(t *testing.T) {
 	if err := f.db.QueryRow("SELECT count(*) FROM command_runs").Scan(&n); err != nil || n != keptRuns+2 {
 		t.Fatal(n, err)
 	}
-	if _, err := f.db.Exec("DELETE FROM workspaces WHERE id='w2'"); err != nil {
+	// Those of a Worktree that was put away go when newer ones come.
+	count := func() (n int) {
+		if err := f.db.QueryRow("SELECT count(*) FROM command_runs").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if _, err := f.db.Exec("UPDATE command_runs SET state='passed'; DELETE FROM workspaces WHERE id='w1'"); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Prune(f.ctx); err != nil {
-		t.Fatal(err)
+	if err := errors.Join(f.Prune(f.ctx), f.trim(f.ctx, "p")); err != nil || count() != keptRuns+1 {
+		t.Fatal(count(), err)
 	}
-	left, err := listRuns(f.ctx, f.db, "")
-	if err != nil || len(left) != 1 || left[0].Workspace != "w1" {
+	if left, err := f.Recent(f.ctx, "w1", 10); err != nil || len(left) != 0 {
 		t.Fatal(left, err)
 	}
 	if _, err := f.db.Exec("DELETE FROM projects"); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Prune(f.ctx); err != nil {
-		t.Fatal(err)
+	if err := f.Prune(f.ctx); err != nil || count() != 0 {
+		t.Fatal(count(), err)
 	}
 	if list, err := f.Commands(f.ctx, "p"); err != nil || len(list) != 0 {
 		t.Fatal(list, err)

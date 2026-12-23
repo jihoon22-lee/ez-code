@@ -93,6 +93,7 @@ func TestEveryRouteReachesNativeOnlyThroughTheGate(t *testing.T) {
 	}
 	s.schedules = newScheduler(s, s.registry.db, nil)
 	s.tasks = newTaskService(s, s.registry.db, nil)
+	s.commands = newCommandService(s, s.registry.db, nil)
 	s.providerCRUDRoutes(mux, ctx, "", "")
 	s.contextInspectorRoutes(mux)
 	s.projectRoutes(mux, ctx)
@@ -112,6 +113,7 @@ func TestEveryRouteReachesNativeOnlyThroughTheGate(t *testing.T) {
 	s.push.routes(mux)
 	s.schedules.routes(mux)
 	s.tasks.routes(mux)
+	s.commands.routes(mux)
 	s.a2aRoutes(mux)
 	s.terminalRoutes(mux)
 	s.fileRoutes(mux)

@@ -29,20 +29,25 @@ type Runner struct {
 
 	again  time.Duration // between two tries at a write
 	minute time.Duration
+	// What an earlier Daemon left running gets this long to end.
+	leftover time.Duration
+	left     bool
 }
 
 // New returns the runner of the commands in db, which the caller has given the
 // tables of Schema.
 func New(db *sql.DB, host Host) *Runner {
-	r := &Runner{db: db, host: host, now: time.Now, wake: make(chan struct{}, 1), active: map[string]*process{}, again: 200 * time.Millisecond, minute: time.Minute}
+	r := &Runner{db: db, host: host, now: time.Now, wake: make(chan struct{}, 1), active: map[string]*process{},
+		again: 200 * time.Millisecond, minute: time.Minute, leftover: 4 * time.Second}
 	r.gates.Store(&map[string]Gate{})
 	return r
 }
 
 // process is a run that has a process or is about to.
 type process struct {
-	run  Run
-	stop context.CancelCauseFunc
+	run   Run
+	stop  context.CancelCauseFunc
+	ended chan struct{} // closed when nothing of it runs and its end is stored
 
 	mu   sync.Mutex
 	tail *logtext.Tail
@@ -85,6 +90,9 @@ func (r *Runner) Wake() {
 func (r *Runner) Loop(ctx context.Context) {
 	var running sync.WaitGroup
 	defer running.Wait()
+	if r.left {
+		pause(ctx, r.leftover)
+	}
 	for ctx.Err() == nil {
 		var retry <-chan time.Time
 		if err := r.start(ctx, &running); err != nil {
@@ -105,7 +113,7 @@ func (r *Runner) start(ctx context.Context, running *sync.WaitGroup) error {
 	}
 	for _, run := range waiting {
 		own, stop := context.WithCancelCause(ctx)
-		p := &process{run: run, stop: stop, tail: logtext.NewTail(4 * keptOutput)}
+		p := &process{run: run, stop: stop, ended: make(chan struct{}), tail: logtext.NewTail(4 * keptOutput)}
 		if !r.take(p) {
 			stop(nil)
 			continue
@@ -116,6 +124,7 @@ func (r *Runner) start(ctx context.Context, running *sync.WaitGroup) error {
 				r.mu.Lock()
 				delete(r.active, run.ID)
 				r.mu.Unlock()
+				close(p.ended)
 				r.Wake()
 			}()
 			if ended, ok := r.perform(own, p); ok {
@@ -168,6 +177,8 @@ func (r *Runner) perform(ctx context.Context, p *process) (run Run, ok bool) {
 	case errors.Is(err, ErrNotFound):
 		run.State, run.Reason = Cancelled, "그사이 명령이 삭제되어 실행하지 않았습니다."
 		return run, true
+	case ctx.Err() != nil:
+		return fail(err) // The user has stopped it before it began.
 	case err != nil:
 		return run, false
 	}
@@ -277,7 +288,8 @@ func (r *Runner) write(ctx context.Context, query string, args ...any) (int64, e
 // told passes on that a run has changed.
 func (r *Runner) told(ctx context.Context, run Run) {
 	if run.Kind == Prepare {
-		if err := r.gateAgain(ctx); err != nil {
+		// Also when it is being stopped, or its request has gone.
+		if err := r.gateAgain(context.WithoutCancel(ctx)); err != nil {
 			log.Printf("could not read which Worktrees are ready: %v", err)
 		}
 	}
@@ -288,18 +300,33 @@ func (r *Runner) told(ctx context.Context, run Run) {
 // begun again: a session waits for it. A check is not: its result was wanted
 // then, and for the files of then.
 func (r *Runner) Recover(ctx context.Context) error {
-	if _, err := r.db.ExecContext(ctx, "UPDATE command_runs SET state='waiting',started=0,head='',tree='' WHERE state='running' AND kind='prepare'"); err != nil {
+	result, err := r.db.ExecContext(ctx, "UPDATE command_runs SET state='waiting',started=0,head='',tree='' WHERE state='running' AND kind='prepare'")
+	if err != nil {
 		return err
 	}
+	// Its processes end when their Daemon does, which takes a moment. Two of
+	// them would work on the same files.
+	n, _ := result.RowsAffected()
+	r.left = n > 0
 	if _, err := r.db.ExecContext(ctx, "UPDATE command_runs SET state='interrupted',ended=? WHERE state IN ('waiting','running') AND kind='check'", r.now().UnixMilli()); err != nil {
 		return err
 	}
 	return r.gateAgain(ctx)
 }
 
-// Start has a command run in a Workspace. One that waits or runs there already
+// Start has a check run in a Workspace. One that waits or runs there already
 // is that run.
 func (r *Runner) Start(ctx context.Context, project, workspace, command string) (Run, error) {
+	return r.begin(ctx, project, workspace, func(c Command) bool { return c.Kind == Check && c.ID == command })
+}
+
+// Again prepares a Workspace once more, with the command the Project has for
+// that now.
+func (r *Runner) Again(ctx context.Context, project, workspace string) (Run, error) {
+	return r.begin(ctx, project, workspace, func(c Command) bool { return c.Kind == Prepare })
+}
+
+func (r *Runner) begin(ctx context.Context, project, workspace string, wanted func(Command) bool) (Run, error) {
 	var run Run
 	added := false
 	err := r.transact(ctx, func(tx *sql.Tx) error {
@@ -308,8 +335,8 @@ func (r *Runner) Start(ctx context.Context, project, workspace, command string) 
 			return err
 		}
 		for _, c := range list {
-			if c.ID == command {
-				under, err := listRuns(ctx, tx, "WHERE workspace=? AND command=? AND state IN ('waiting','running')", workspace, command)
+			if wanted(c) {
+				under, err := listRuns(ctx, tx, "WHERE workspace=? AND command=? AND state IN ('waiting','running')", workspace, c.ID)
 				if err != nil {
 					return err
 				}
@@ -357,7 +384,7 @@ func (r *Runner) PrepareTx(ctx context.Context, tx *sql.Tx, project, workspace s
 
 // Added takes up a run that is in the store.
 func (r *Runner) Added(ctx context.Context, run Run) {
-	r.told(context.WithoutCancel(ctx), run)
+	r.told(ctx, run)
 	r.Wake()
 }
 
@@ -382,6 +409,32 @@ func (r *Runner) Stop(ctx context.Context, id string) error {
 		p.stop(errStopped) // It has begun in between.
 	}
 	return nil
+}
+
+// Quit ends what waits or runs in a Workspace and returns when nothing does.
+func (r *Runner) Quit(ctx context.Context, workspace string) error {
+	for {
+		under, err := r.Active(ctx, "", workspace)
+		if err != nil || len(under) == 0 {
+			return err
+		}
+		for _, run := range under {
+			p := r.live(run.ID)
+			if err := r.Stop(ctx, run.ID); err != nil {
+				return err
+			}
+			if p != nil {
+				select {
+				case <-p.ended:
+				case <-ctx.Done():
+				}
+			}
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		pause(ctx, time.Millisecond) // One may have begun in between.
+	}
 }
 
 // Skip lets the sessions of a Worktree work without its preparation. What the
@@ -437,7 +490,7 @@ func (r *Runner) gateAgain(ctx context.Context) error {
 	}
 	gates := make(map[string]Gate, len(last))
 	for _, run := range last {
-		gate := Gate{Run: run.ID, Name: run.Name, Failed: !run.Active(), Since: run.Created}
+		gate := Gate{Run: run, Failed: !run.Active(), Since: run.Created}
 		if gate.Failed {
 			gate.Since = run.Ended
 		}

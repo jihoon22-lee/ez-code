@@ -278,6 +278,8 @@ func finish(tr *Tracker, at int64, message, id string) {
 
 func TestStates(t *testing.T) {
 	ask := []Ask{{Kind: "question", Text: "재시도를 몇 번까지 할까요?", Since: 150}}
+	under, broken := &Hold{Text: "pnpm install", Since: 250}, &Hold{Text: "pnpm install", Since: 260, Failed: true}
+	ended := func(tr *Tracker) { begin(tr, 100); end(tr, 200, "succeeded") }
 	for _, c := range []struct {
 		name  string
 		after func(*Tracker)
@@ -301,12 +303,21 @@ func TestStates(t *testing.T) {
 			begin(tr, 300)
 			end(tr, 400, "succeeded")
 		}, Context{Status: "idle", Seen: 250}, Done, 400},
+		{"held", func(*Tracker) {}, Context{Status: "idle", Queued: 1, Hold: under}, Waiting, 250},
+		{"held with nothing to send", func(*Tracker) {}, Context{Status: "idle", Hold: under}, Idle, 0},
+		{"held while its run goes on", func(tr *Tracker) { begin(tr, 100) }, Context{Status: "running", Queued: 1, Hold: broken}, Working, 100},
+		{"held after a run nobody saw", ended, Context{Status: "idle", Queued: 1, Hold: under}, Done, 200},
+		{"held for good", func(*Tracker) {}, Context{Status: "idle", Queued: 1, Hold: broken}, Failed, 260},
+		{"held for good, and seen", ended, Context{Status: "idle", Seen: 400, Queued: 1, Hold: broken}, Failed, 260},
+		{"asks although it is held", ended, Context{Status: "idle", Queued: 1, Hold: broken, Asks: ask}, Reply, 150},
 	} {
 		tr := New("")
 		c.after(tr)
 		c.ctx.Now = 500
 		if got := tr.Summary(c.ctx); got.State != c.want || got.Since != c.since {
 			t.Errorf("%s: %s since %d, want %s since %d", c.name, got.State, got.Since, c.want, c.since)
+		} else if by := got.Wait != nil && *got.Wait == (Wait{Kind: "prepare", Text: "pnpm install"}); by != (c.since == 250 || c.since == 260) {
+			t.Errorf("%s: waits for %+v", c.name, got.Wait)
 		}
 	}
 	// The one that waits longest is shown; how many there are only when there are more.

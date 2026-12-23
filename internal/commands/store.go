@@ -161,9 +161,11 @@ func (r *Runner) Latest(ctx context.Context, workspace string) ([]Run, error) {
 	return listRuns(ctx, r.db, "WHERE rowid IN (SELECT max(rowid) FROM command_runs WHERE workspace=? GROUP BY command) ORDER BY rowid DESC", workspace)
 }
 
-// Recent lists the last runs in a Workspace, the latest first.
+// Recent lists the last runs in a Workspace, the latest first. The last run of
+// every command is among them, however long ago it was.
 func (r *Runner) Recent(ctx context.Context, workspace string, limit int) ([]Run, error) {
-	return listRuns(ctx, r.db, "WHERE workspace=? ORDER BY rowid DESC LIMIT ?", workspace, limit)
+	return listRuns(ctx, r.db, `WHERE rowid IN (SELECT rowid FROM (SELECT rowid FROM command_runs WHERE workspace=?1 ORDER BY rowid DESC LIMIT ?2)
+		UNION SELECT max(rowid) FROM command_runs WHERE workspace=?1 GROUP BY command) ORDER BY rowid DESC`, workspace, limit)
 }
 
 // Output returns a run with the end of what it printed, and whether something
@@ -188,20 +190,22 @@ func (r *Runner) Active(ctx context.Context, project, workspace string) ([]Run, 
 		project, project, workspace, workspace)
 }
 
-// Prune drops what belongs to Projects and Workspaces that are no longer
-// registered. A release before v0.12.0 leaves it when it unregisters one.
+// Prune drops what belongs to Projects that are no longer registered. A
+// release before v0.12.0 leaves it when it unregisters one. The runs in a
+// Worktree that was put away stay until newer ones push them out (trim): a
+// task tells of them.
 func (r *Runner) Prune(ctx context.Context) error {
 	_, err := r.db.ExecContext(ctx, `DELETE FROM project_commands WHERE project NOT IN (SELECT id FROM projects);
-		DELETE FROM command_runs WHERE workspace NOT IN (SELECT id FROM workspaces)`)
+		DELETE FROM command_runs WHERE project NOT IN (SELECT id FROM projects)`)
 	return err
 }
 
 // trim keeps the last runs of a Project, and the last one of every command in
-// every Workspace: it is the state the command left there.
+// every Workspace there is: it is the state the command left there.
 func (r *Runner) trim(ctx context.Context, project string) error {
 	_, err := r.db.ExecContext(ctx, `DELETE FROM command_runs WHERE project=? AND state NOT IN ('waiting','running')
 		AND rowid NOT IN (SELECT rowid FROM command_runs WHERE project=? ORDER BY rowid DESC LIMIT ?)
-		AND rowid NOT IN (SELECT max(rowid) FROM command_runs WHERE project=? GROUP BY workspace, command)`,
+		AND rowid NOT IN (SELECT max(rowid) FROM command_runs WHERE project=? AND workspace IN (SELECT id FROM workspaces) GROUP BY workspace, command)`,
 		project, project, keptRuns, project)
 	return err
 }

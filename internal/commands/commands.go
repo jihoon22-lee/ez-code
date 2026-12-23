@@ -79,8 +79,7 @@ func (r Run) Active() bool { return r.State == Waiting || r.State == Running }
 // Gate is why the prompts for a Workspace wait: its preparation is under way,
 // or it did not work out and the user has to decide.
 type Gate struct {
-	Run    string
-	Name   string
+	Run    Run // the last try
 	Failed bool
 	Since  int64
 }

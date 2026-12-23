@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"slices"
 
 	"ez-code/internal/redact"
@@ -144,6 +145,56 @@ func (s *Store) follow(ctx context.Context, g given, runs map[string]Run) error 
 			return false, err
 		}
 		return w.update(&t, Change{Status: &status})
+	})
+}
+
+// Checked is how a check of the user's went, in the folder of a Workspace.
+type Checked struct {
+	Run, Name, Outcome string
+	Directory          string
+	Sessions           []string // stored keys of those that work in the folder
+}
+
+// Check adds the outcome of a check to the open tasks it says something about:
+// those tied to the folder, and those whose sessions work in it. let is as in
+// Follow, and is asked only when there is such a task.
+func (s *Store) Check(ctx context.Context, place string, c Checked, let func() (func(), error)) error {
+	sessions, err := json.Marshal(orNone(c.Sessions))
+	if err != nil {
+		return err
+	}
+	about := func(v view) (ids []string, err error) {
+		err = v.each(func(scan func(...any) error) error {
+			var id string
+			err := scan(&id)
+			ids = append(ids, id)
+			return err
+		}, `SELECT t.id FROM tasks t WHERE t.place=?1 AND t.status IN ('todo','doing','review') AND EXISTS (
+			SELECT 1 FROM task_links l WHERE l.item=t.id AND (l.kind='workspace' AND l.target=?2
+				OR t.status<>'todo' AND l.kind='session' AND l.role='assigned' AND l.target IN (SELECT value FROM json_each(?3))
+				AND NOT EXISTS (SELECT 1 FROM task_links o WHERE o.kind='session' AND o.target=l.target AND o.role='assigned' AND o.created>l.created)))
+			ORDER BY t.number`, place, c.Directory, string(sessions))
+		return ids, err
+	}
+	if ids, err := about(view{ctx, s.db, place}); err != nil || len(ids) == 0 {
+		return err
+	}
+	done, err := let()
+	if err != nil {
+		return err
+	}
+	defer done()
+	return s.write(ctx, place, Actor{Kind: App}, func(w *txn) (bool, error) {
+		ids, err := about(w.view)
+		if err != nil {
+			return false, err
+		}
+		for _, id := range ids {
+			if err := w.say(id, Entry{Kind: "check", From: c.Run, To: c.Outcome, Text: clip(oneLine(c.Name), maxLabel)}); err != nil {
+				return false, err
+			}
+		}
+		return len(ids) > 0, nil
 	})
 }
 

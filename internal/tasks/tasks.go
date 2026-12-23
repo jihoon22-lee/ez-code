@@ -123,13 +123,15 @@ type Entry struct {
 	Actor   string `json:"actor" ts:"'user' | 'agent' | 'app'"`
 	Session string `json:"session,omitempty"` // key of the agent's session
 	Label   string `json:"label,omitempty"`   // title of that session then: it outlives the session
-	Kind    string `json:"kind" ts:"'created' | 'proposed' | 'accepted' | 'status' | 'edited' | 'criterion' | 'comment' | 'linked' | 'unlinked' | 'assigned' | 'run'"`
+	Kind    string `json:"kind" ts:"'created' | 'proposed' | 'accepted' | 'status' | 'edited' | 'criterion' | 'comment' | 'linked' | 'unlinked' | 'assigned' | 'run' | 'check'"`
 	// accepted and status: the statuses. criterion: its text, and met or open.
 	// linked and unlinked: the kind of link in to. run: how it went, in to.
+	// check: how the user's check went, in to, and the ID of its run, in from.
 	From string `json:"from,omitempty"`
 	To   string `json:"to,omitempty"`
 	// edited: the names of the changed fields, separated by commas. criterion:
 	// the note. linked, unlinked and assigned: the label. run: what went wrong.
+	// check: its name.
 	Text string `json:"text,omitempty"`
 }
 

@@ -219,13 +219,14 @@ func routePattern(next http.Handler, r *http.Request) string {
 
 // stopRequest reports the requests that are admitted even when the activity
 // watermark cannot be written: interrupting a session, cancelling its Job,
-// answering a request a run waits on, stopping a Provider and closing a
-// terminal. Starting or restarting a Provider is not one of them.
+// answering a request a run waits on, stopping a command or a Provider and
+// closing a terminal. Starting or restarting a Provider is not one of them.
 func stopRequest(next http.Handler, r *http.Request) bool {
 	switch routePattern(next, r) {
 	case "POST /api/sessions/{key}/interrupt",
 		"POST /api/sessions/{key}/jobs/{job}/cancel",
 		"POST /api/sessions/{key}/attention/{kind}/{id}",
+		"POST /api/command-runs/{run}/stop",
 		"DELETE /api/workspaces/{workspace}/terminals/{terminal}":
 		return true
 	case "POST /api/providers/{id}/{action}":
