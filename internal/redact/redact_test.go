@@ -131,12 +131,29 @@ func TestProse(t *testing.T) {
 		{"Basic dXNlcjpwYXNz", "Basic <REDACTED>"},
 		{"`basic " + login + "`", "`basic <REDACTED>`"},
 		{"Basic " + strings.TrimRight(login, "="), "Basic <REDACTED>"},
+		{"Basic " + base64.StdEncoding.EncodeToString([]byte("user:p\xe9ss")), "Basic <REDACTED>"},   // latin-1
+		{"Basic " + base64.StdEncoding.EncodeToString([]byte("hunter2hunter:")), "Basic <REDACTED>"}, // a key as the name, no password
+		{"Basic " + login + "/ 와 basic " + login + "...", "Basic <REDACTED> 와 basic <REDACTED>"},
+		// Behind the header whatever is there.
+		{"Authorization: Basic not.base64-but-8+", "Authorization: Basic <REDACTED>"},
+		{"authorization: basic admin:hunter2, Authorization: Bearer 1|hunter", "authorization: basic <REDACTED>, Authorization: Bearer <REDACTED>"},
+		{`{"Authorization": "Basic admin:hunter2"}`, `{"Authorization": "Basic <REDACTED>"}`},
+		{"**Authorization:** `Basic admin:hunter2`, `Authorization`: Basic `admin:hunter2`", "**Authorization:** `Basic <REDACTED>`, `Authorization`: Basic `<REDACTED>`"},
+		{`curl -H "Authorization: Basic $(echo -n 'admin:hunter2' | base64)" https://h`, `curl -H "Authorization: Basic <REDACTED>" https://h`},
 		// NAME=value in all its forms.
 		{"`DB_PASSWORD=hunter2`로 접속한다", "`DB_PASSWORD=<REDACTED>`로 접속한다"},
 		{`export API_KEY="hunter2 and more" && make`, "export API_KEY=<REDACTED> && make"},
 		{`PASSWORD="ab\"hunter2" PW='hunter2'x PASS=hunter2`, "PASSWORD=<REDACTED> PW=<REDACTED> PASS=<REDACTED>"},
 		{"SECRET=$x9!hunter2 SECRET=<hunter2> SECRET=hunter2=... SECRET=hunter2:$X", "SECRET=<REDACTED> SECRET=<REDACTED> SECRET=<REDACTED> SECRET=<REDACTED>"},
 		{"비밀번호=hunter2 이다", "비밀번호=<REDACTED> 이다"},
+		// What a command prints is no secret, what is in the command can be one.
+		{"RESULT=$(PGPASSWORD=hunter2 psql)", "RESULT=$(PGPASSWORD=<REDACTED> psql)"},
+		{"OUT=$(tool --password hunter2 -v), OUT=$(curl -H 'X-Api-Key: hunter2' https://h)", "OUT=$(tool --password <REDACTED> -v), OUT=$(curl -H 'X-Api-Key: <REDACTED>' https://h)"},
+		{`OUT="$(tool --password hunter2 -v)" make`, `OUT="$(tool --password <REDACTED> -v)" make`},
+		{`OUT="$(curl -H "X-Api-Key: hunter2" https://h)" make`, `OUT="$(curl -H "X-Api-Key: <REDACTED>" https://h)" make`},
+		{`TOKEN="$(echo -n admin:hunter2 | base64)" make`, "TOKEN=<REDACTED> make"},
+		{`TOKEN="$(base64 <<< 'admin:hunter2')" make`, "TOKEN=<REDACTED> make"},
+		{`TOKEN="$(whoami)-hunter2 and more" PASSWORD=$(date)hunter2`, "TOKEN=<REDACTED> PASSWORD=<REDACTED>"},
 		{`password = "a1\"hunter2", token: 'hunter2'`, "password = <REDACTED>, token: <REDACTED>"},
 		{`{"api_key": "hunter2", "page": 1}`, `{"api_key": <REDACTED>, "page": 1}`},
 		{"tool --token=hunter2 --password hunter2 --client-secret 'hunter2 and more' -v", "tool --token=<REDACTED> --password <REDACTED> --client-secret <REDACTED> -v"},
@@ -159,12 +176,17 @@ func TestProse(t *testing.T) {
 func TestProseStays(t *testing.T) {
 	for _, text := range []string{
 		"token: see the wiki. The password is asked for by basic authentication, the secret stays in the vault.",
-		"Basic Overview, a basic 3-column layout, basic PostgreSQL and Basic OpenCode support",
+		"Basic authentication, Basic Overview, a basic 3-column layout, basic PostgreSQL and Basic OpenCode support, basic OpenAI-compatible API",
+		"Authorization: Basic <token>, (Authorization: Basic authentication), `Authorization: Basic base64(user:pass)`, Authorization: Basic BASE64_CREDENTIALS",
 		"Bearer authentication/authorization, bearer token-based, Bearer YOUR_TOKEN_HERE, Authorization: Bearer <token>",
 		"`API_KEY=...` 를 .env 에서 읽는다. Authorization: Bearer 헤더를 쓴다. `SECRET_KEY=`를 채운다. 비밀번호: 8자 이상",
 		"환경 변수는 `KEY=value` 형식이다. PASS=12 FAIL=0, max_tokens=4096, token=null 이면 401, password=<password>",
 		`curl -H "X-Token: $TOKEN" -H "Authorization: Bearer $TOKEN" http://127.0.0.1:4096/session/ses_01hzy3kq9v8w7x6y5z4a3b2c1d`,
 		"GH_TOKEN=$(gh auth token) make release; TOKEN=$TOKEN2, SECRET=${SECRET}; GITHUB_TOKEN=${{ secrets.GITHUB_TOKEN }}",
+		`TOKEN=$(cat token.txt) KEY="$(cat "key 1.txt")" TOKEN="$(curl -s http://127.0.0.1:4096/token)" PASSWORD="$(basename $(pwd))"`,
+		`curl -H "Authorization: Basic $(echo -n "$USER:$PASS" | base64)" -H "X-Token: $(cat token1.txt)" https://h`,
+		`TOKEN="$(printf '%s:%s' "$USER" "$PASS" | base64)" KEY="$(curl -s https://h/key | base64 -d)"`,
+		"headers: { Authorization: `Bearer ${getToken()}` }, {Authorization: Bearer <token>}, **Authorization: Bearer <token>**",
 		`tool --token "$TOKEN" --max-tokens 4096 'Authorization: token $TOKEN2'`,
 		"const token = await getToken(); if token == nil; users.map(token => token.id2); <Foo token={props.token}/>; {credentials: \"include\"}",
 		"-----BEGIN PRIVATE KEY----- 로 시작하는 파일은 올리지 않는다.",
