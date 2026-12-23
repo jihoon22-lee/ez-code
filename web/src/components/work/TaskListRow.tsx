@@ -58,7 +58,7 @@ export const TaskListRow = memo(
           {session && <SessionLine sessionKey={session} />}
         </button>
         {task.status === "proposed" && (
-          <span className="order-last basis-full flex items-center gap-1 pl-[34px] pb-2 @3xl/list:order-none @3xl/list:basis-auto @3xl/list:pl-1 @3xl/list:pt-1.5 @3xl/list:pb-0">
+          <span className="order-last basis-full flex items-center gap-1 pl-[30px] pb-2 @3xl/list:order-none @3xl/list:basis-auto @3xl/list:pl-1 @3xl/list:pt-1.5 @3xl/list:pb-0">
             <ProposalAnswer task={task} />
           </span>
         )}

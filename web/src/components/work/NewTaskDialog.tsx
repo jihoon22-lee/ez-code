@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { shortcutLabel } from "../../lib/shortcuts";
+import { isImeEnter, shortcutLabel } from "../../lib/shortcuts";
 import { cn } from "../../lib/utils";
 import { createTask, PRIORITY_LABEL, type TaskDraft, type TaskPriority } from "../../lib/work";
 import { useAppStore } from "../../store/app-store";
@@ -64,7 +64,7 @@ export function NewTaskDialog({ project = "", draft, onClose }: { project?: stri
         className="space-y-3.5"
         onSubmit={(e) => e.preventDefault()}
         onKeyDown={(e) => {
-          if (e.key !== "Enter" || !(e.ctrlKey || e.metaKey) || e.nativeEvent.isComposing) return;
+          if (e.key !== "Enter" || !(e.ctrlKey || e.metaKey) || isImeEnter(e)) return;
           e.preventDefault();
           void add(false);
         }}

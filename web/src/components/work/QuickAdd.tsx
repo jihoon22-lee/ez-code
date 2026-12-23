@@ -87,7 +87,14 @@ export function QuickAdd({ project, onAdded }: { project: string; onAdded: (id: 
             ))}
           </Select>
         )}
-        <IconButton aria-label="작업 추가" className="border border-border pointer-coarse:h-10 pointer-coarse:w-10" disabled={!title.trim()} onClick={add}>
+        <IconButton
+          aria-label="작업 추가"
+          className="border border-border pointer-coarse:h-10 pointer-coarse:w-10"
+          disabled={!title.trim()}
+          // The line keeps the focus, and a phone its keyboard.
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={add}
+        >
           <Plus size={15} />
         </IconButton>
       </div>

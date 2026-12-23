@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, ListTodo } from "lucide-react";
 import { groupTasks, type TaskStatus } from "../../lib/work";
-import { useAppStore } from "../../store/app-store";
 import { useWork, type ListedTask } from "../../store/work";
-import { Button, EmptyState } from "../../ui/primitives";
+import { EmptyState } from "../../ui/primitives";
+import { OlderDone } from "./OlderDone";
 import { StatusMark } from "./parts";
 import { QuickAdd } from "./QuickAdd";
 import { TaskListRow } from "./TaskListRow";
 import { TaskMenuArea } from "./TaskMenuArea";
-import { useDoneTasks, type DoneTasks } from "./use-done-tasks";
+import { useDoneTasks } from "./use-done-tasks";
 import { useFold } from "./use-folds";
 import { useGrowing } from "./use-growing";
+import { usePlaces } from "./use-places";
 
 /** The tasks of a Project, or of all, by their state. */
 export function TaskList({ project }: { project: string }) {
@@ -63,12 +64,6 @@ export function TaskList({ project }: { project: string }) {
   );
 }
 
-/** The names of the Projects, where the list shows more than one. */
-export function usePlaces(project: string): ReadonlyMap<string, string> {
-  const projects = useAppStore((s) => s.projects);
-  return useMemo(() => new Map(project || projects.length < 2 ? [] : projects.map((p) => [p.id, p.name])), [project, projects]);
-}
-
 function Rows({ tasks, places }: { tasks: readonly ListedTask[]; places: ReadonlyMap<string, string> }) {
   const shown = useGrowing(tasks.length);
   return (
@@ -100,23 +95,6 @@ function Group({ status, count, folded, children }: { status: TaskStatus; count:
       </h2>
       {!closed && children}
     </section>
-  );
-}
-
-/** What leads to the done tasks the store does not keep, and why it did not. */
-export function OlderDone({ done }: { done: DoneTasks }) {
-  if (!done.more && !done.error) return null;
-  return (
-    <div className="flex flex-wrap items-center justify-center gap-2 py-1 text-[12px]">
-      {done.error && (
-        <span role="alert" className="text-danger break-words">
-          이전 작업을 불러오지 못했습니다. {done.error}
-        </span>
-      )}
-      <Button size="xs" variant="ghost" className="touch-hit" disabled={done.reading} onClick={done.readMore}>
-        {done.reading ? "불러오는 중…" : done.error ? "다시 시도" : "더 보기"}
-      </Button>
-    </div>
   );
 }
 

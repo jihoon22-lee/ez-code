@@ -1,7 +1,7 @@
 // How a card is carried on the board: with the mouse, with a finger after a
 // long press, or with the keyboard. It decides where the card would land and
 // says so; the board draws that and makes the move.
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type RefObject, type SyntheticEvent } from "react";
 import { BOARD_COLUMNS, STATUS_LABEL, type TaskStatus } from "../../lib/work";
 import type { ListedTask } from "../../store/work";
 import { landingAt, landingsIn, ownLanding, sameLanding, type Columns, type Landing } from "./task-order";
@@ -64,6 +64,17 @@ function scrollAtEdges(board: HTMLElement, x: number, y: number) {
   }
 }
 
+/** The press that carried a card ends as a click on it, which is not meant to open it. */
+function swallowClick() {
+  const swallow = (click: MouseEvent) => {
+    click.preventDefault();
+    click.stopPropagation();
+  };
+  window.addEventListener("click", swallow, { capture: true, once: true });
+  setTimeout(() => window.removeEventListener("click", swallow, true), 0);
+}
+
+/** `board` is there as long as the component that uses this. */
 export function useBoardDrag({
   board,
   ghost,
@@ -174,13 +185,7 @@ export function useBoardDrag({
       if (!carried) return;
       if (ev.type === "pointerup") drop();
       else putBack();
-      // The press ends as a click on the card, which is not meant to open it.
-      const swallow = (click: MouseEvent) => {
-        click.preventDefault();
-        click.stopPropagation();
-      };
-      window.addEventListener("click", swallow, { capture: true, once: true });
-      setTimeout(() => window.removeEventListener("click", swallow, true), 0);
+      swallowClick();
     };
     const escape = (ev: globalThis.KeyboardEvent) => {
       if (ev.key !== "Escape" || !now.current.carry) return;
@@ -188,6 +193,7 @@ export function useBoardDrag({
       ev.stopPropagation();
       stop();
       putBack();
+      window.addEventListener("pointerup", swallowClick, { once: true });
     };
     const stop = () => {
       clearTimeout(timer);
@@ -206,7 +212,7 @@ export function useBoardDrag({
   };
 
   /** The browser tells a long press of a finger as a request for a menu too. */
-  const onContextMenu = (e: { nativeEvent: Event; preventDefault: () => void; stopPropagation: () => void }) => {
+  const onContextMenu = (e: SyntheticEvent) => {
     if (!now.current.carry && !stopGesture.current) return;
     e.preventDefault();
     e.stopPropagation();

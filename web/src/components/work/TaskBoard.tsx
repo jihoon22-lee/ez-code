@@ -10,12 +10,13 @@ import { moveTask } from "../../store/work-actions";
 import { Button, EmptyState } from "../../ui/primitives";
 import { CarriedCard } from "./BoardCard";
 import { BoardColumn, FoldedColumn } from "./BoardColumn";
-import { OlderDone, usePlaces } from "./TaskList";
+import { OlderDone } from "./OlderDone";
 import { TaskMenuArea } from "./TaskMenuArea";
 import { columnOf, lineAt, withMoves, type Columns, type Landing } from "./task-order";
 import { COLUMN_ORDER, useBoardDrag } from "./use-board-drag";
 import { useDoneTasks } from "./use-done-tasks";
 import { useFold } from "./use-folds";
+import { usePlaces } from "./use-places";
 
 const NO_MOVES: ReadonlyMap<string, Landing> = new Map();
 
@@ -36,8 +37,26 @@ function useMoves() {
 /** The tasks of a Project, or of all, as columns to move them between. */
 export function TaskBoard({ project }: { project: string }) {
   const all = useWork((s) => s.tasks);
-  const { moves, move } = useMoves();
   const tasks = useMemo(() => (project ? all.filter((t) => t.project === project) : all), [all, project]);
+  if (tasks.length === 0) {
+    return (
+      <EmptyState
+        icon={<Columns3 size={18} />}
+        title="아직 작업이 없습니다"
+        description="작업을 추가하면 할 일, 진행 중, 확인 필요, 완료로 나누어 보여 줍니다. 카드를 끌어 상태와 순서를 바꿀 수 있습니다."
+        action={
+          <Button variant="primary" onClick={() => useUI.getState().setWorkDialog({ kind: "new", project })}>
+            <Plus size={14} /> 작업 추가
+          </Button>
+        }
+      />
+    );
+  }
+  return <Board project={project} tasks={tasks} />;
+}
+
+function Board({ project, tasks }: { project: string; tasks: readonly ListedTask[] }) {
+  const { moves, move } = useMoves();
   const done = useDoneTasks(tasks);
   const places = usePlaces(project);
   const projects = useAppStore((s) => s.projects);
@@ -72,20 +91,6 @@ export function TaskBoard({ project }: { project: string }) {
   const shown = COLUMN_ORDER.filter((status) => status !== "proposed" || columns.proposed.length > 0);
   const countOf = (status: TaskStatus) => columns[status].length + (status === "done" ? done.total - done.tasks.length : 0);
 
-  if (tasks.length === 0) {
-    return (
-      <EmptyState
-        icon={<Columns3 size={18} />}
-        title="아직 작업이 없습니다"
-        description="작업을 추가하면 할 일, 진행 중, 확인 필요, 완료로 나누어 보여 줍니다. 카드를 끌어 상태와 순서를 바꿀 수 있습니다."
-        action={
-          <Button variant="primary" onClick={() => useUI.getState().setWorkDialog({ kind: "new", project })}>
-            <Plus size={14} /> 작업 추가
-          </Button>
-        }
-      />
-    );
-  }
   return (
     <div className="@container/board h-full flex flex-col">
       <ColumnJumps board={board} columns={shown} countOf={countOf} onJump={(status) => status === "held" && foldHeld(false)} />
