@@ -9,7 +9,7 @@ import { ConflictChoice } from "./ConflictChoice";
 import { GrowingText } from "./GrowingText";
 import { Trouble } from "./detail-parts";
 import type { Outcome } from "./task-editor";
-import { keepText, textDraft, useTextDraft } from "./use-text-draft";
+import { dropText, keepText, textDraft, useTextDraft } from "./use-text-draft";
 
 export function SavedLine({
   draft: key,
@@ -50,10 +50,8 @@ export function SavedLine({
     const outcome = await onSave(typed.text.trim(), known ?? typed.was);
     saving.current = "";
     setBusy(false);
-    if (outcome.ok) {
-      // Unless the user went on typing meanwhile.
-      if (textDraft(key)?.text === typed.text) keepWorkDraft(key, null);
-    } else if ("problem" in outcome) setFailed({ problem: outcome.problem });
+    if (outcome.ok) dropText(key, typed.text);
+    else if ("problem" in outcome) setFailed({ problem: outcome.problem });
     else if (outcome.theirs !== null) setFailed({ theirs: outcome.theirs });
   }
 
@@ -65,7 +63,8 @@ export function SavedLine({
         value={draft?.text ?? value}
         spellCheck={false}
         onChange={(e) => {
-          keepText(key, base, e.target.value.replace(/\s*\n\s*/g, " "), draft?.was ?? value);
+          // What is on its way to the Daemon is what the user goes on from.
+          keepText(key, base, e.target.value.replace(/\s*\n\s*/g, " "), saving.current.trim() || (draft?.was ?? value));
           setFailed(undefined);
         }}
         onFocus={() => setFocused(true)}

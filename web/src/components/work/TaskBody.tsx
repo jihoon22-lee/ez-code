@@ -11,7 +11,7 @@ import { ConflictChoice } from "./ConflictChoice";
 import { Section, Trouble } from "./detail-parts";
 import { GrowingText, sends } from "./GrowingText";
 import type { TaskEditor } from "./task-editor";
-import { keepText, textDraft, textKey, useTextDraft } from "./use-text-draft";
+import { dropText, keepText, textDraft, textKey, useTextDraft } from "./use-text-draft";
 
 /** Where the files a task names are opened: in the Worktree it was given, else in the Project's first Workspace. */
 export function useTaskWorkspace(project: string, links: Task["links"]): string {
@@ -68,7 +68,10 @@ function Writing({ task, editor, draft: key, from, onClose }: { task: Task; edit
     setFailed(undefined);
     const outcome = await editor.set("body", text, known);
     setBusy(false);
-    if (outcome.ok) giveUp();
+    if (outcome.ok) {
+      dropText(key, text);
+      onClose();
+    }
     else setFailed(outcome);
   }
 

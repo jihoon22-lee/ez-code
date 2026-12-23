@@ -5,7 +5,7 @@ import { shortcutLabel } from "../../lib/shortcuts";
 import type { Task, TaskEntry } from "../../lib/work";
 import { useAppStore } from "../../store/app-store";
 import { useUI } from "../../store/ui-store";
-import { draftKey, keepWorkDraft } from "../../store/work-drafts";
+import { draftKey } from "../../store/work-drafts";
 import { Ago } from "../../ui/elapsed";
 import { Button } from "../../ui/primitives";
 import { MarkdownChunk } from "../MessageTurn";
@@ -14,7 +14,7 @@ import { GrowingText, sends } from "./GrowingText";
 import { useTaskWorkspace } from "./TaskBody";
 import type { TaskEditor } from "./task-editor";
 import { entryWords, foldEdits } from "./task-history";
-import { keepText, useTextDraft } from "./use-text-draft";
+import { dropText, keepText, useTextDraft } from "./use-text-draft";
 
 const FIRST = 20;
 const MORE = 50;
@@ -87,7 +87,7 @@ function CommentBox({ task, editor }: { task: Task; editor: TaskEditor }) {
     const outcome = await editor.comment(text);
     setBusy(false);
     setProblem("problem" in outcome ? outcome.problem : "");
-    if (outcome.ok) keepWorkDraft(key, null);
+    if (outcome.ok) dropText(key, text);
   }
   return (
     <div className="space-y-2">

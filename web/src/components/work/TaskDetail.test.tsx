@@ -3,7 +3,7 @@
 // is typed and not saved, and what others changed meanwhile.
 import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { componentFixture, input, key, project, session } from "../../../tests/component-fixture";
+import { componentFixture, input, key, pending, project, session } from "../../../tests/component-fixture";
 import type { Task, TaskChange } from "../../lib/work";
 import { useAppStore } from "../../store/app-store";
 import { useUI } from "../../store/ui-store";
@@ -14,13 +14,16 @@ import { textKey } from "./use-text-draft";
 
 let task: Task | undefined;
 let ids = 100;
+/** The Daemon answers a change only then. */
+let held: Promise<unknown> | undefined;
 
-const { render, get, button, click, writes } = componentFixture(({ url, method, body }) => {
+const { render, get, button, click, writes } = componentFixture(async ({ url, method, body }) => {
   if (url.startsWith("/api/schedules")) return { timezone: "Asia/Seoul", offset: 540, now: Date.now(), schedules: [] };
   if (url.startsWith("/api/work")) return { projects: [{ project: "p", tasks: task ? [task] : [], notes: [], closed: 0 }] };
   if (!url.startsWith("/api/projects/p/tasks/t")) return undefined;
   if (!task) return new Response("찾을 수 없습니다.", { status: 404 });
   if (method === "PATCH") {
+    await held;
     const { revision, marks, criteria: _, comment: __, move: ___, ...fields } = body as unknown as { revision: number } & TaskChange;
     if (revision !== task.revision) return new Response("그사이 바뀌었습니다.", { status: 409, headers: { "Ez-Error": "task-changed" } });
     if (fields.due && task.starts && fields.due < task.starts) return new Response("시작일은 마감일보다 늦을 수 없습니다.", { status: 400 });
@@ -115,6 +118,23 @@ it("saves the title with Enter, not with the Enter of an input method, and puts 
   await key(field("제목"), "Enter");
   await settled();
   expect(task!.title).toBe("로그인 다시 만들기");
+});
+
+it("keeps what is typed while the line is being saved, also when it is the old text again", async () => {
+  await show();
+  const answer = pending<void>();
+  held = answer.promise;
+  await input(field("제목"), "로그인 다시 만들기");
+  await key(field("제목"), "Enter");
+  await input(field("제목"), "로그인 고치기");
+  held = undefined;
+  await act(async () => answer.resolve());
+  await settled();
+  expect(field("제목").value).toBe("로그인 고치기");
+  await key(field("제목"), "Enter");
+  await settled();
+  expect(task!.title).toBe("로그인 고치기");
+  expect(writes()).toHaveLength(2);
 });
 
 it("shows why a day was refused and the day that is saved", async () => {

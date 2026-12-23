@@ -22,6 +22,11 @@ export function keepText(key: string, base: number, text: string, was: string) {
   keepWorkDraft(key, text === was ? null : { base: workDraft(key)?.base ?? base, fields: { text, was } });
 }
 
+/** The text was saved. One the user went on writing meanwhile stays. */
+export function dropText(key: string, saved: string) {
+  if (textDraft(key)?.text === saved) keepWorkDraft(key, null);
+}
+
 export function useTextDraft(key: string): TextDraft | undefined {
   useWorkDraft(key);
   return textDraft(key);
