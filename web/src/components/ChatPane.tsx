@@ -114,7 +114,6 @@ import { BoundaryGrantsChip } from "./ProjectBoundary";
 import { AttentionCard } from "./AttentionCard";
 import { CutRunNotice } from "./CutRunNotice";
 import { Composer } from "./Composer";
-import { DiffReviewModal } from "./DiffReviewModal";
 import { SessionTreeModal } from "./modals/SessionTreeModal";
 import { MessageTurn } from "./MessageTurn";
 import { CompactionBanner, RetryIndicator } from "./SessionActivity";
@@ -284,7 +283,6 @@ export function ChatPane({
     const total = staged + (git.data?.unstaged?.length ?? 0);
     return git.data?.available && total > 0 ? { total, staged, branch: git.data.branch } : undefined;
   }, [git.data]);
-  const [diffReviewOpen, setDiffReviewOpen] = useState(false);
 
   // Inline title rename state
   const editingTitle = useUI((s) => s.renamingKey === session.key);
@@ -1734,7 +1732,7 @@ export function ChatPane({
         open={progressOpen}
         onOpenChange={setProgressOpen}
         changes={changes}
-        onReview={() => setDiffReviewOpen(true)}
+        onReview={() => useUI.getState().setFlowDialog({ kind: "review", workspace: session.workspace, session: session.key, since: "open" })}
       >
         <SessionChecklist {...checklist} />
       </SessionBar>
@@ -1743,17 +1741,6 @@ export function ChatPane({
       <div className="max-w-3xl w-full mx-auto">
         {composer}
       </div>
-
-      {/* Wide Center Diff Review Modal */}
-      {diffReviewOpen && (
-        <DiffReviewModal
-          open={diffReviewOpen}
-          onOpenChange={setDiffReviewOpen}
-          workspaceId={session.workspace}
-          sessionKey={session.key}
-          onChanged={() => void fetchGitSummary()}
-        />
-      )}
 
       {treeOpen && (
         <SessionTreeModal

@@ -1,0 +1,121 @@
+// The files of a comparison, with their comments counted. What is not
+// committed can be staged from here.
+import { memo, type ReactNode } from "react";
+import { MessageSquare, Minus, Plus } from "lucide-react";
+import type { DiffSide } from "../../../lib/review-comments";
+import { cn } from "../../../lib/utils";
+import { IconButton } from "../../../ui/primitives";
+import type { Staging } from "./use-staging";
+
+export interface ReviewFile {
+  path: string;
+  side: DiffSide;
+  /** Said when it is more than a change of its text. */
+  status?: string;
+  added?: number;
+  deleted?: number;
+}
+
+export interface FileListProps {
+  files: readonly ReviewFile[];
+  current?: ReviewFile;
+  /** How many comments a file has, by path. */
+  counts: ReadonlyMap<string, number>;
+  onSelect: (file: ReviewFile) => void;
+  staging: Staging;
+}
+
+export function FileList({ files, current, counts, onSelect, staging }: FileListProps) {
+  const group = (side: DiffSide, title: string, action?: ReactNode) => {
+    const list = files.filter((f) => f.side === side);
+    if (!list.length) return null;
+    return (
+      <section aria-label={title}>
+        <div className="flex min-h-7 items-center justify-between gap-2 px-2 text-[12px] font-semibold text-dim">
+          <h3>
+            {title} <span className="tabular-nums">{list.length}</span>
+          </h3>
+          {action}
+        </div>
+        <ul>
+          {list.map((file) => (
+            <FileRow
+              key={file.path}
+              file={file}
+              active={current?.path === file.path && current.side === side}
+              comments={counts.get(file.path) ?? 0}
+              onSelect={onSelect}
+              onStage={side === "base" ? undefined : staging.stageFile}
+              busy={staging.busy}
+            />
+          ))}
+        </ul>
+      </section>
+    );
+  };
+  const all = (action: "stage" | "unstage", label: string) => (
+    <button type="button" disabled={staging.busy} onClick={() => staging.stageAll(action)} className="touch-hit cursor-pointer font-medium text-accent hover:underline disabled:cursor-not-allowed disabled:opacity-45">
+      {label}
+    </button>
+  );
+  return (
+    <div className="space-y-3">
+      {group("base", "바뀐 파일")}
+      {group("staged", "스테이지됨", all("unstage", "모두 해제"))}
+      {group("unstaged", "변경된 파일", all("stage", "모두 스테이지"))}
+    </div>
+  );
+}
+
+interface FileRowProps {
+  file: ReviewFile;
+  active: boolean;
+  comments: number;
+  onSelect: (file: ReviewFile) => void;
+  onStage?: (path: string, action: "stage" | "unstage") => void;
+  busy: boolean;
+}
+
+/** Of a thousand rows only those in view are laid out, and only those that changed are drawn again. */
+const FileRow = memo(function FileRow({ file, active, comments, onSelect, onStage, busy }: FileRowProps) {
+  const { path, side, status, added = 0, deleted = 0 } = file;
+  const cut = path.lastIndexOf("/") + 1;
+  return (
+    <li className={cn("flex items-center rounded-md pr-1 text-[12px] [contain-intrinsic-size:auto_28px] [content-visibility:auto]", active ? "bg-accent/15" : "hover:bg-panel2")}>
+      <button
+        type="button"
+        title={path}
+        aria-current={active || undefined}
+        onClick={() => onSelect(file)}
+        className="flex min-h-7 min-w-0 flex-1 cursor-pointer items-center gap-1.5 px-2 text-left pointer-coarse:min-h-11 -outline-offset-2"
+      >
+        <span className={cn("max-w-full truncate font-mono", active ? "text-text" : "text-dim")}>{path.slice(cut)}</span>
+        <span className="min-w-0 flex-1 truncate font-mono text-faint">{path.slice(0, Math.max(0, cut - 1))}</span>
+        {comments > 0 && (
+          <span className="inline-flex shrink-0 items-center gap-0.5 tabular-nums text-accent">
+            <MessageSquare size={11} aria-hidden />
+            <span className="sr-only">코멘트 </span>
+            {comments}
+          </span>
+        )}
+        {status && <span className="shrink-0 text-faint">{status}</span>}
+        {added + deleted > 0 && (
+          <span className="shrink-0 font-mono tabular-nums">
+            <span className="text-success">+{added}</span> <span className="text-danger">−{deleted}</span>
+          </span>
+        )}
+      </button>
+      {onStage && (
+        <IconButton
+          disabled={busy}
+          aria-label={`${path} ${side === "staged" ? "스테이징 해제" : "스테이지"}`}
+          title={side === "staged" ? "스테이징 해제" : "파일 스테이지"}
+          onClick={() => onStage(path, side === "staged" ? "unstage" : "stage")}
+          className="h-6 w-6"
+        >
+          {side === "staged" ? <Minus size={12} /> : <Plus size={12} />}
+        </IconButton>
+      )}
+    </li>
+  );
+});
