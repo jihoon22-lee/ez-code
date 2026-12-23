@@ -173,7 +173,7 @@ func searchStatus(status string) string {
 	case "idle":
 		return "대기"
 	case "busy", "running":
-		return "실행 중"
+		return "작업 중 실행 중"
 	case "succeeded":
 		return "완료 성공"
 	case "failed":

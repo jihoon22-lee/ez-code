@@ -272,7 +272,7 @@ export function AttentionCard({
             )}
             {item.unsure && (
               <div className="mt-1 text-[12px] text-dim leading-relaxed">
-                OpenCode가 어느 세션의 요청인지 알려 주지 않습니다. 같은 폴더에서 실행 중인 다른 세션의 요청일 수 있습니다.
+                OpenCode가 어느 세션의 요청인지 알려 주지 않습니다. 같은 폴더에서 작업 중인 다른 세션의 요청일 수 있습니다.
               </div>
             )}
             {boundary && (

@@ -1326,7 +1326,7 @@ func (a *ompACPAdapter) buildRoutes() {
 			return
 		}
 		if s.Active {
-			http.Error(w, "실행 중인 세션입니다.", http.StatusConflict)
+			http.Error(w, "작업 중인 세션입니다.", http.StatusConflict)
 			return
 		}
 		native := s.acpSessionID()

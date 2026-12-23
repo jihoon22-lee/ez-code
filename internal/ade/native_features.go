@@ -560,7 +560,7 @@ func (s *State) sessionControlRoutes(ctx context.Context, mux *http.ServeMux, lo
 			return
 		case s.submitting[row.Key] || executing(latest.Status):
 			s.mu.Unlock()
-			http.Error(w, "실행 중에는 대화를 압축할 수 없습니다. 실행이 끝난 뒤 다시 시도하세요.", http.StatusConflict)
+			http.Error(w, "작업 중에는 대화를 압축할 수 없습니다. 작업이 끝난 뒤 다시 시도하세요.", http.StatusConflict)
 			return
 		}
 		// A compaction is a run. Like a prompt it is in flight from here

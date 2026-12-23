@@ -300,7 +300,7 @@ it("queues plain text, blocks unsupported queue data and sends steer only on a d
   await send();
   expect(notices()).toContain("텍스트만 지원");
   expect(writes()).toHaveLength(1);
-  await click("실행 중 즉시 지시");
+  await click("작업 중 즉시 지시");
   await send();
   expect(writes()[1].body).toMatchObject({ text: "지금 확인", native: { delivery: "steer" } });
   await click("중단");

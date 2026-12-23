@@ -178,16 +178,16 @@ describe("a refusal's JSON body", () => {
 
 describe("the code the Daemon names a refusal by", () => {
   it("is kept on the error beside the sentence and the status", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("세션이 실행 중입니다.\n", { status: 409, headers: { "Ez-Error": "session-running" } })));
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("세션이 작업 중입니다.\n", { status: 409, headers: { "Ez-Error": "session-running" } })));
     await expect(api("/api/sessions/pv~s1/prompt", { body: {} })).rejects.toMatchObject({
       status: 409,
-      message: "세션이 실행 중입니다.",
+      message: "세션이 작업 중입니다.",
       code: "session-running",
     });
   });
 
   it("is absent for a Daemon that names none, and a name this page does not know is kept as it came", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("세션이 실행 중입니다.", { status: 409 })));
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("세션이 작업 중입니다.", { status: 409 })));
     const plain = await api("/api/x").catch((err: ApiError) => err);
     expect(plain).toBeInstanceOf(ApiError);
     expect((plain as ApiError).code).toBeUndefined();
@@ -205,7 +205,7 @@ describe("the code the Daemon names a refusal by", () => {
       vi.fn(async () => new Response("허락해야 합니다.", { status: 409, headers: { "Ez-Error": "project-boundary", "Ez-Approval": "bt_1" } })),
     );
     await expect(api("/api/sessions/pv~s1/prompt", { body: {} })).rejects.toMatchObject({ status: 409, code: "project-boundary", approval: "bt_1" });
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("세션이 실행 중입니다.", { status: 409, headers: { "Ez-Error": "session-running" } })));
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("세션이 작업 중입니다.", { status: 409, headers: { "Ez-Error": "session-running" } })));
     expect(((await api("/api/x").catch((err: ApiError) => err)) as ApiError).approval).toBeUndefined();
   });
 });

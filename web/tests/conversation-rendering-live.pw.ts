@@ -197,7 +197,7 @@ test("대화 전송과 실행 완료가 깜빡이지 않고 오프라인·실패
 
       if (viewport === DESKTOP) {
         // Steer while running: accepted at once, lands after the current answer.
-        await pane.getByRole("button", { name: /실행 중 즉시 지시/ }).click();
+        await pane.getByRole("button", { name: /작업 중 즉시 지시/ }).click();
         await watch(page, "실행 중 추가 지시");
         await composer.fill("실행 중 추가 지시");
         await composer.press("Enter");

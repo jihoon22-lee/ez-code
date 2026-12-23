@@ -36,7 +36,7 @@ export const BOUNDARY_TERMS = {
   transferTitle: "다른 Project의 내용 전달",
   transferApproved: "허용했습니다. 메시지를 다시 보내면 함께 전달됩니다.",
   transferFailed: "응답 전송 실패",
-  queueRefused: "다른 작업 경로나 세션에서 가져온 참조는 실행 중 대기열에 넣을 수 없습니다. 즉시 전달(Steer)로 보내거나 완료 후 전송하세요.",
+  queueRefused: "다른 작업 경로나 세션에서 가져온 참조는 작업 중 대기열에 넣을 수 없습니다. 즉시 전달(Steer)로 보내거나 완료 후 전송하세요.",
   scopeRow: "Project 경계",
   scopeApplied: "적용",
   scopeUnverified: "확인 안 됨",

@@ -674,7 +674,7 @@ export function Composer({
           }
         }
         if (pendingAttachments.length > 0) {
-          toast("실행 중 대기열은 텍스트만 지원합니다. 즉시 전달(Steer)로 전환하거나 완료 후 전송하세요.", "error");
+          toast("작업 중 대기열은 텍스트만 지원합니다. 즉시 전달(Steer)로 전환하거나 완료 후 전송하세요.", "error");
           return;
         }
         // A queued prompt is text: an @path there names the session's own Workspace.
@@ -738,7 +738,7 @@ export function Composer({
         } else if (result.outcome === "delivered") {
           toast("이미 전달된 메시지입니다", "info");
         } else {
-          toast("대기열에 추가했습니다", "info", afterRefusal ? "세션이 실행 중이어서 지금 실행이 끝난 뒤에 보냅니다." : undefined);
+          toast("대기열에 추가했습니다", "info", afterRefusal ? "세션이 작업 중이어서 지금 작업이 끝난 뒤에 보냅니다." : undefined);
         }
         return;
       }
@@ -1091,7 +1091,7 @@ export function Composer({
                     : "bg-panel2 border-border text-dim hover:text-text",
                 )}
               >
-                <Zap size={11} /> 실행 중 즉시 지시
+                <Zap size={11} /> 작업 중 즉시 지시
               </button>
             </div>
             <span className="text-faint hidden sm:inline">Enter로 전송</span>
@@ -1155,7 +1155,7 @@ export function Composer({
               ? "Provider가 오프라인입니다. 설정에서 Provider를 시작하세요."
               : busy
                 ? runningSendMode === "steer"
-                  ? "실행 중인 에이전트에 즉시 지시…"
+                  ? "작업 중인 에이전트에 즉시 지시…"
                   : "이어서 실행할 메시지…"
                 : "메시지 입력… (@ 참조, / 명령)"
           }

@@ -184,7 +184,7 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 		}
 		switch {
 		case s.submitting[key] || executing(row.Status):
-			blockers = append(blockers, row.Title+" (실행 중)")
+			blockers = append(blockers, row.Title+" (작업 중)")
 		case !row.Attention.Known:
 			blockers = append(blockers, row.Title+" (대기 요청 확인 중)")
 		case row.Attention.Permissions+row.Attention.Questions > 0:

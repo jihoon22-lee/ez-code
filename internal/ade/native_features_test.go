@@ -959,7 +959,7 @@ func TestCompactRoute(t *testing.T) {
 	row.Status = "running"
 	h.s.sessions[h.key] = row
 	h.s.mu.Unlock()
-	if w := post(mux, path, ""); w.Code != 409 || !strings.Contains(w.Body.String(), "실행 중에는 대화를 압축할 수 없습니다.") {
+	if w := post(mux, path, ""); w.Code != 409 || !strings.Contains(w.Body.String(), "작업 중에는 대화를 압축할 수 없습니다.") {
 		t.Fatal("running", w.Code, w.Body.String())
 	}
 	h.s.mu.Lock()
@@ -1435,7 +1435,7 @@ func TestCompactRouteAdmitsOneRequestAtATime(t *testing.T) {
 	go func() { second <- post(mux, path, "") }()
 	select {
 	case w := <-second:
-		if w.Code != 409 || !strings.Contains(w.Body.String(), "실행 중에는 대화를 압축할 수 없습니다.") {
+		if w.Code != 409 || !strings.Contains(w.Body.String(), "작업 중에는 대화를 압축할 수 없습니다.") {
 			close(proceed)
 			t.Fatal("second request", w.Code, w.Body.String())
 		}

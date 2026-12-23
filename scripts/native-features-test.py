@@ -523,7 +523,7 @@ def check_compaction(provider, key, stream, fixture):
     prompt(provider, key, "progress")
     wait_until(lambda: session_row(key)["status"] in ("running", "busy"), timeout=20, message="the run did not start")
     code, body = daemon_request(session_path(key) + "/compact", {})
-    assert code == 409 and "실행 중에는 대화를 압축할 수 없습니다." in body.decode(), (code, body.decode())
+    assert code == 409 and "작업 중에는 대화를 압축할 수 없습니다." in body.decode(), (code, body.decode())
     wait_run_end(key, known, 60)
     assert "compaction" not in session_row(key)
     # A summary that does not follow the template: the compaction fails.

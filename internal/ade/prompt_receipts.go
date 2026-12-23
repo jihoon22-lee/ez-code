@@ -55,7 +55,7 @@ var errPromptConflict = errors.New("다른 세션 또는 메시지에 사용된 
 // errSessionRunning refuses a plain prompt sent to a session whose run is
 // under way. Native places such a prompt inside that turn; ez-code's ways to
 // say something during a run are the queue and an immediate instruction.
-var errSessionRunning = errors.New("세션이 실행 중입니다. 대기열에 넣거나 즉시 전달로 보내세요.")
+var errSessionRunning = errors.New("세션이 작업 중입니다. 대기열에 넣거나 즉시 전달로 보내세요.")
 
 // errDispatchInFlight refuses a prompt for an idle session that another
 // prompt is on its way to (see reserveDispatch).

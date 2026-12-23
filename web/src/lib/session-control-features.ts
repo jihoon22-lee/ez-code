@@ -13,7 +13,7 @@ export const SESSION_CONTROL_TERMS = {
   compactConfirm: "압축",
   compactCancel: "취소",
   compactUnavailable: "이 Provider에서는 대화 압축을 쓸 수 없습니다.",
-  compactRunning: "실행 중에는 압축할 수 없습니다.",
+  compactRunning: "작업 중에는 압축할 수 없습니다.",
   compactBusy: "압축하는 중입니다.",
   compactFailed: "대화 압축 실패",
   background: "백그라운드로 전환",

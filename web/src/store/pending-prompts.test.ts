@@ -164,7 +164,7 @@ describe("pending prompt store", () => {
       () => ({ requestID: "req1", status: "unseen" }),
       () => ({ requestID: "req1", status: "abandoned" }),
       // Another tab's prompt runs: this one is refused, and its receipt is read.
-      throwing(new ApiError(409, "세션이 실행 중입니다.", undefined, "session-running")),
+      throwing(new ApiError(409, "세션이 작업 중입니다.", undefined, "session-running")),
       () => ({ requestID: "req2", status: "unseen" }),
     ]);
     const key = begin(store);
