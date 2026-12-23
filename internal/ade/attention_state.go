@@ -29,7 +29,9 @@ type inboxEntry struct {
 // Each list is authoritative only for sessions verified in its workspace.
 // A Native event arriving during the list read schedules another reconciliation.
 func (s *State) syncAttention(p *Provider, requests []AttentionRequest, known bool, changed map[string]bool) {
+	s.mu.Lock()
 	stale, fresh := s.syncAttentionLocked(p, requests, known, changed)
+	s.mu.Unlock()
 	for _, key := range stale {
 		_ = s.clearReceipt(p, key)
 	}
