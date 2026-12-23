@@ -264,7 +264,7 @@ run_stack() (
       # itself: what a streamed batch of text costs.
       EZ_CODE_TEST_RENDER=1 EZ_CODE_WEB_DIST="$suite/build/web" pnpm -C web exec playwright test stream-render.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright/render"
       # Phone layout, touch areas, focus and notifications of the same bundle.
-      EZ_CODE_TEST_MOBILE=1 EZ_CODE_WEB_DIST="$suite/build/web" pnpm -C web exec playwright test mobile-a11y.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright/mobile"
+      EZ_CODE_TEST_MOBILE=1 EZ_CODE_WEB_DIST="$suite/build/web" pnpm -C web exec playwright test mobile-a11y.pw.ts bench-model.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright/mobile"
       if [[ ${EZ_SKIP_WEBKIT:-0} == 1 ]]; then
         echo "WebKit was left out of this run (EZ_SKIP_WEBKIT=1). CI runs it." >&2
       else

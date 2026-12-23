@@ -1,3 +1,4 @@
+import { BenchSummary } from "./BenchSummary";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   ArrowDown,
@@ -1225,6 +1226,10 @@ export function Composer({
                   onSelect: () => void switchOption("model", m),
                 }))}
               />
+            )}
+
+            {provider && features.includes("provider-catalog-v1") && (
+              <BenchSummary existingSession provider={provider} model={session.model || provider.defaultModel || ""} thinking={session.variant} />
             )}
 
             {/* Inline Agent Mode Popover */}
