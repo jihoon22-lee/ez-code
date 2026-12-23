@@ -4,13 +4,9 @@
 // or the Provider was deleted. They count with the requests that wait for the
 // user's answer. Kept apart from lib/schedules.ts, like schedule-features.ts,
 // so the header and the overview do not pull in the 예약 screen's helpers.
+import type { ScheduleNotice } from "./wire.gen";
 
-export interface ScheduleNotice {
-  /** unregistered | provider | missing | deleted | moved */
-  code: string;
-  /** What is gone, in the user's words. */
-  message: string;
-}
+export type { ScheduleNotice };
 
 /** A schedule whose target is gone, as the attention surfaces show it. */
 export interface ScheduleNoticeItem {

@@ -40,7 +40,7 @@ import (
 // after scheduleGiveUp.
 //
 // Since v0.12.0 a schedule can work on a task of its Project
-// (schedule_tasks.go), open each session in a Worktree of its own, run every so
+// (schedule_run.go), open each session in a Worktree of its own, run every so
 // many minutes, and end by itself.
 
 // A schedule's name is the name of each session it opens, so it is held to
@@ -73,13 +73,32 @@ const (
 // scheduleUpdateWait is why a due run waits while an update holds the Daemon.
 const scheduleUpdateWait = "Daemon 업데이트가 끝나면 실행합니다."
 
+type scheduleRepeat string
+
 const (
-	repeatOnce     = "once"
-	repeatDaily    = "daily"
-	repeatWeekdays = "weekdays"
-	repeatWeekly   = "weekly"
-	repeatInterval = "interval"
+	repeatOnce     scheduleRepeat = "once"
+	repeatDaily    scheduleRepeat = "daily"
+	repeatWeekdays scheduleRepeat = "weekdays"
+	repeatWeekly   scheduleRepeat = "weekly"
+	repeatInterval scheduleRepeat = "interval"
 )
+
+// scheduleStatus is how a run went.
+type scheduleStatus string
+
+const (
+	notRun      scheduleStatus = ""         // not once
+	runQueued   scheduleStatus = "queued"   // in its session's prompt queue
+	runDeferred scheduleStatus = "deferred" // still due
+	runMissed   scheduleStatus = "missed"   // its time passed
+	runPassed   scheduleStatus = "passed"   // not made this time, as it is meant to be
+	runEnded    scheduleStatus = "ended"    // the schedule's task is done
+	runFailed   scheduleStatus = "failed"
+)
+
+// runSkipped is the outcome of a run whose schedule changed meanwhile. Nothing
+// is recorded, so the API never shows it.
+const runSkipped = "skipped"
 
 const (
 	// Minutes between the runs of an interval schedule.
@@ -92,34 +111,35 @@ const (
 // time of day in minutes after local midnight in the Daemon's time zone;
 // Days is a weekday bitmask, Sunday 1<<0 to Saturday 1<<6, for weekly; At is
 // the moment of a once schedule and of the first run of an interval one (unix
-// ms). Next is the coming due time, 0 while the schedule is off.
+// ms). Next is the coming due time, 0 while the schedule is off. Session "" opens
+// a new session on each run.
 type schedule struct {
 	storageScope string
 	// ran is the stored key of the session that the last run went to.
 	ran string
 	// told is what a session without the task tools is told of the task.
 	told        string
-	ID          string `json:"id"`
-	Project     string `json:"project"`
-	Workspace   string `json:"workspace"`
-	Session     string `json:"session"`
-	Provider    string `json:"provider"`
-	Agent       string `json:"agent"`
-	Model       string `json:"model"`
-	Title       string `json:"title"`
-	Text        string `json:"text"`
-	Repeat      string `json:"repeat"`
-	Days        int    `json:"days"`
-	Minute      int    `json:"minute"`
-	At          int64  `json:"at"`
-	Enabled     bool   `json:"enabled"`
-	Next        int64  `json:"next"`
-	Created     int64  `json:"created"`
-	Updated     int64  `json:"updated"`
-	LastAt      int64  `json:"lastAt"`
-	LastStatus  string `json:"lastStatus"`
-	LastDetail  string `json:"lastDetail"`
-	LastSession string `json:"lastSession"`
+	ID          string         `json:"id"`
+	Project     string         `json:"project"`
+	Workspace   string         `json:"workspace"`
+	Session     string         `json:"session"`
+	Provider    string         `json:"provider"`
+	Agent       string         `json:"agent"`
+	Model       string         `json:"model"`
+	Title       string         `json:"title"`
+	Text        string         `json:"text"`
+	Repeat      scheduleRepeat `json:"repeat"`
+	Days        int            `json:"days"`
+	Minute      int            `json:"minute"`
+	At          int64          `json:"at"`
+	Enabled     bool           `json:"enabled"`
+	Next        int64          `json:"next"`
+	Created     int64          `json:"created"`
+	Updated     int64          `json:"updated"`
+	LastAt      int64          `json:"lastAt"`
+	LastStatus  scheduleStatus `json:"lastStatus"`
+	LastDetail  string         `json:"lastDetail"`
+	LastSession string         `json:"lastSession"`
 	// Task is the ID of the task that every run works on, and Text is then what
 	// the user adds to it.
 	Task     string `json:"task,omitempty"`
@@ -347,10 +367,7 @@ func (c *scheduler) settleRuns() { c.runs.Wait() }
 
 // scheduleOutcome is what became of one run.
 type scheduleOutcome struct {
-	// queued, deferred (still due), missed, passed (not made this time),
-	// ended (its task is done), failed, or skipped: the schedule changed
-	// meanwhile and nothing was recorded.
-	status string
+	status scheduleStatus
 	detail string
 	// The session the prompt was queued for; for a run that stays due, the
 	// session an attempt at it opened.
@@ -360,7 +377,7 @@ type scheduleOutcome struct {
 }
 
 func deferredRun(detail string) *scheduleOutcome {
-	return &scheduleOutcome{status: "deferred", detail: detail, code: http.StatusConflict}
+	return &scheduleOutcome{status: runDeferred, detail: detail, code: http.StatusConflict}
 }
 
 // scheduleScopeFailure is the record of a run whose session's Project
@@ -368,11 +385,11 @@ func deferredRun(detail string) *scheduleOutcome {
 const scheduleScopeFailure = "세션에 Project 경계 규칙을 적용했는지 확인하지 못해 실행하지 못했습니다."
 
 func failedRun(detail string) *scheduleOutcome {
-	return &scheduleOutcome{status: "failed", detail: detail, code: http.StatusConflict}
+	return &scheduleOutcome{status: runFailed, detail: detail, code: http.StatusConflict}
 }
 
 func disabledRun(detail string) *scheduleOutcome {
-	return &scheduleOutcome{status: "failed", detail: detail, disable: true, code: http.StatusConflict}
+	return &scheduleOutcome{status: runFailed, detail: detail, disable: true, code: http.StatusConflict}
 }
 
 // fire handles one due schedule. It reports false when the run stays due
@@ -386,21 +403,21 @@ func (c *scheduler) fire(ctx context.Context, sc schedule, now time.Time) bool {
 		return false
 	}
 	if due.Before(c.started.Add(-scheduleMissAfter)) {
-		c.settle(ctx, sc, sc.Next, scheduleOutcome{status: "missed", detail: "Daemon이 꺼져 있던 동안 실행 시각이 지났습니다."})
+		c.settle(ctx, sc, sc.Next, scheduleOutcome{status: runMissed, detail: "Daemon이 꺼져 있던 동안 실행 시각이 지났습니다."})
 		c.abandon(ctx, sc, scheduleRunID(sc.ID, sc.Next), openedFor(sc))
 		return true
 	}
-	if now.Sub(due) > scheduleMissAfter && openedFor(sc) == "" && sc.LastStatus != "deferred" {
-		c.settle(ctx, sc, sc.Next, scheduleOutcome{status: "missed", detail: "절전 또는 지연으로 실행 시각이 지났습니다."})
+	if now.Sub(due) > scheduleMissAfter && openedFor(sc) == "" && sc.LastStatus != runDeferred {
+		c.settle(ctx, sc, sc.Next, scheduleOutcome{status: runMissed, detail: "절전 또는 지연으로 실행 시각이 지났습니다."})
 		return true
 	}
 	out := c.queue(ctx, sc, scheduleRunID(sc.ID, sc.Next), sc.Next)
-	if out.status != "deferred" {
+	if out.status != runDeferred {
 		return true
 	}
 	opened := cmp.Or(out.session, openedFor(sc))
 	if now.Sub(due) > scheduleGiveUp && out.detail != scheduleUpdateWait {
-		c.settle(ctx, sc, sc.Next, scheduleOutcome{status: "missed", detail: fmt.Sprintf("%d분 동안 실행하지 못했습니다. %s", int(scheduleGiveUp/time.Minute), out.detail)})
+		c.settle(ctx, sc, sc.Next, scheduleOutcome{status: runMissed, detail: fmt.Sprintf("%d분 동안 실행하지 못했습니다. %s", int(scheduleGiveUp/time.Minute), out.detail)})
 		c.abandon(ctx, sc, scheduleRunID(sc.ID, sc.Next), opened)
 		return true
 	}
@@ -411,7 +428,7 @@ func (c *scheduler) fire(ctx context.Context, sc schedule, now time.Time) bool {
 // openedFor is the session an earlier attempt at sc's due run opened and
 // recorded while the run stayed due, or "".
 func openedFor(sc schedule) string {
-	if sc.Session == "" && sc.LastStatus == "deferred" && sc.LastAt == sc.Next {
+	if sc.Session == "" && sc.LastStatus == runDeferred && sc.LastAt == sc.Next {
 		return sc.LastSession
 	}
 	return ""
@@ -434,7 +451,7 @@ func scheduleRunID(id string, due int64) string {
 func (c *scheduler) queue(ctx context.Context, sc schedule, id string, due int64) scheduleOutcome {
 	row, out := c.target(ctx, sc)
 	if out != nil {
-		if out.status != "deferred" {
+		if out.status != runDeferred {
 			c.settle(ctx, sc, due, *out)
 		}
 		return *out
@@ -450,7 +467,7 @@ func (c *scheduler) queue(ctx context.Context, sc schedule, id string, due int64
 	}
 	if !recorded {
 		if out := c.excused(ctx, sc, due); out != nil {
-			if out.status != "deferred" {
+			if out.status != runDeferred {
 				c.settle(ctx, sc, due, *out)
 				if due > 0 {
 					c.abandon(ctx, sc, id, openedFor(sc))
@@ -504,17 +521,17 @@ func (c *scheduler) queue(ctx context.Context, sc schedule, id string, due int64
 		result = c.record(ctx, sc, id, due, key, recorded)
 	}
 	switch {
-	case result.status == "deferred":
+	case result.status == runDeferred:
 		// Kept for the next attempt, in the schedule's record as well.
 		result.session = opened
-	case opened != "" && (result.status == "skipped" || result.status == "failed"):
+	case opened != "" && (result.status == runSkipped || result.status == runFailed):
 		// Nothing was queued for the session this run opened.
 		c.abandon(ctx, sc, id, opened)
 	}
-	if result.status == "failed" {
+	if result.status == runFailed {
 		c.settle(ctx, sc, due, result)
 	}
-	if due > 0 && result.status != "deferred" {
+	if due > 0 && result.status != runDeferred {
 		c.forget(id)
 	}
 	return result
@@ -696,10 +713,10 @@ func (s *State) discardSession(ctx context.Context, scope, key string) bool {
 func sessionFailure(err error) scheduleOutcome {
 	var refusal *requestError
 	if errors.As(err, &refusal) {
-		return scheduleOutcome{status: "failed", detail: "새 세션을 만들지 못했습니다. " + refusal.message, code: refusal.status}
+		return scheduleOutcome{status: runFailed, detail: "새 세션을 만들지 못했습니다. " + refusal.message, code: refusal.status}
 	}
 	noteNativeFailure(err)
-	out := scheduleOutcome{status: "failed", detail: "Provider가 새 세션을 만들지 못했습니다.", code: http.StatusBadGateway}
+	out := scheduleOutcome{status: runFailed, detail: "Provider가 새 세션을 만들지 못했습니다.", code: http.StatusBadGateway}
 	if status := nativeStatus(err); status != 0 {
 		out.detail = fmt.Sprintf("Provider가 새 세션을 만들지 못했습니다 (HTTP %d).", status)
 	}
@@ -1031,20 +1048,20 @@ func (c *scheduler) commit(ctx context.Context, sc schedule, id string, due int6
 	defer tx.Rollback()
 	fresh, err := scanSchedule(tx.QueryRow("SELECT "+scheduleColumns+" FROM prompt_schedules WHERE id=?", sc.ID))
 	if errors.Is(err, sql.ErrNoRows) {
-		return scheduleOutcome{status: "skipped", detail: "예약을 찾을 수 없습니다.", code: http.StatusNotFound}
+		return scheduleOutcome{status: runSkipped, detail: "예약을 찾을 수 없습니다.", code: http.StatusNotFound}
 	}
 	if err != nil {
 		return retry
 	}
 	if due > 0 && (!fresh.Enabled || fresh.Next != due) {
-		return scheduleOutcome{status: "skipped"}
+		return scheduleOutcome{status: runSkipped}
 	}
 	if fresh.Project != sc.Project || fresh.Workspace != sc.Workspace || fresh.Session != sc.Session ||
 		fresh.storageScope != sc.storageScope || fresh.Provider != sc.Provider || fresh.Agent != sc.Agent || fresh.Model != sc.Model ||
 		fresh.Variant != sc.Variant || fresh.Worktree != sc.Worktree || fresh.Task != sc.Task {
 		// Pointed elsewhere since the run began: the edit wins, and a run
 		// still due goes where the schedule points now.
-		return scheduleOutcome{status: "skipped", detail: "예약의 대상이 바뀌었습니다. 다시 실행하세요.", code: http.StatusConflict}
+		return scheduleOutcome{status: runSkipped, detail: "예약의 대상이 바뀌었습니다. 다시 실행하세요.", code: http.StatusConflict}
 	}
 	if !recorded {
 		if recorded, err = promptQueued(ctx, tx, id); err != nil {
@@ -1100,7 +1117,7 @@ func (c *scheduler) commit(ctx context.Context, sc schedule, id string, due int6
 		}
 		s.note("info", "schedule.fired", diagEvent{Session: key, Message: "예약한 프롬프트를 대기열에 넣었습니다. (예약 " + sc.ID + ")"})
 	}
-	return scheduleOutcome{status: "queued", session: key}
+	return scheduleOutcome{status: runQueued, session: key}
 }
 
 // following is the due time after now for a schedule that just ran or was
@@ -1157,9 +1174,9 @@ func (c *scheduler) settle(ctx context.Context, sc schedule, due int64, out sche
 	}
 	code, message := "schedule.failed", "예약을 실행하지 못했습니다. "
 	switch out.status {
-	case "missed":
+	case runMissed:
 		code, message = "schedule.missed", "예약한 실행을 건너뛰었습니다. "
-	case "passed", "ended":
+	case runPassed, runEnded:
 		return // as it is meant to be: the schedule itself says so
 	}
 	c.s.note("warn", code, diagEvent{Session: sc.Session, Message: message + out.detail + " (예약 " + sc.ID + ")"})
@@ -1168,7 +1185,7 @@ func (c *scheduler) settle(ctx context.Context, sc schedule, due int64, out sche
 // hold leaves a due run due for a later step and says why, once. session is
 // the session an attempt at it opened, kept for the next one (openedFor).
 func (c *scheduler) hold(ctx context.Context, sc schedule, detail, session string) {
-	if sc.LastStatus == "deferred" && sc.LastDetail == detail && sc.LastAt == sc.Next && sc.LastSession == session {
+	if sc.LastStatus == runDeferred && sc.LastDetail == detail && sc.LastAt == sc.Next && sc.LastSession == session {
 		return
 	}
 	c.mu.Lock()
@@ -1191,7 +1208,7 @@ func scheduleSessionTitle(sc schedule) string {
 }
 
 // scheduleDay reports whether a repeating schedule runs on weekday wd.
-func scheduleDay(repeat string, days int, wd time.Weekday) bool {
+func scheduleDay(repeat scheduleRepeat, days int, wd time.Weekday) bool {
 	switch repeat {
 	case repeatDaily:
 		return true
@@ -1208,7 +1225,7 @@ func scheduleDay(repeat string, days int, wd time.Weekday) bool {
 // time.Date at minute past local midnight in loc. time.Date puts a time that
 // a DST change skips or repeats on one side of the change, so no day is
 // passed over or run twice; the weekday is read at noon of the date.
-func nextRun(repeat string, days, minute int, after time.Time, loc *time.Location) time.Time {
+func nextRun(repeat scheduleRepeat, days, minute int, after time.Time, loc *time.Location) time.Time {
 	y, m, d := after.In(loc).Date()
 	for i := 0; i <= 8; i++ {
 		if !scheduleDay(repeat, days, time.Date(y, m, d+i, 12, 0, 0, 0, loc).Weekday()) {
@@ -1316,6 +1333,13 @@ func (c *scheduler) get(ctx context.Context, id string) (schedule, error) {
 	return scanSchedule(c.db.QueryRowContext(ctx, "SELECT "+scheduleColumns+" FROM prompt_schedules WHERE id=?", id))
 }
 
+type scheduleList struct {
+	Timezone  string     `json:"timezone"` // an IANA name, "" when the host does not say
+	Offset    int        `json:"offset"`   // now, in minutes east of UTC
+	Now       int64      `json:"now"`
+	Schedules []schedule `json:"schedules"`
+}
+
 // list answers with every schedule and its notice, and the Daemon's time
 // zone and clock: times of day are the Daemon's, due times are instants.
 func (c *scheduler) list(w http.ResponseWriter, r *http.Request) {
@@ -1330,14 +1354,16 @@ func (c *scheduler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	now := c.now()
 	_, offset := now.In(c.loc).Zone()
-	writeJSON(w, obj{"timezone": c.zone, "offset": offset / 60, "now": now.UnixMilli(), "schedules": rows})
+	writeJSON(w, scheduleList{c.zone, offset / 60, now.UnixMilli(), rows})
 }
 
 type scheduleInput struct {
-	Project, Workspace, Session, Provider, Agent, Model, Variant, Title, Text, Task, Repeat, Until *string
-	Days, Minute, Every, MaxRuns                                                                   *int
-	At                                                                                             *int64
-	Enabled, Worktree                                                                              *bool
+	Project, Workspace, Session, Provider, Agent, Model, Variant, Title, Text, Task, Until *string
+
+	Repeat                       *scheduleRepeat
+	Days, Minute, Every, MaxRuns *int
+	At                           *int64
+	Enabled, Worktree            *bool
 }
 
 // apply copies the fields the request names onto sc and reports whether its
@@ -1366,7 +1392,10 @@ func (in scheduleInput) apply(sc *schedule) (target, timing bool) {
 	var unused bool
 	text(&sc.Title, in.Title, &unused)
 	text(&sc.Text, in.Text, &unused)
-	text(&sc.Repeat, in.Repeat, &timing)
+	if in.Repeat != nil && *in.Repeat != sc.Repeat {
+		sc.Repeat = *in.Repeat
+		timing = true
+	}
 	text(&sc.Until, in.Until, &timing)
 	number(&sc.Days, in.Days)
 	number(&sc.Minute, in.Minute)
@@ -1700,7 +1729,7 @@ func (c *scheduler) runNow(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(c.s.lifetime, limit+10*time.Second)
 	defer cancel()
 	out := c.queue(ctx, sc, token()[:32], 0)
-	if out.status != "queued" {
+	if out.status != runQueued {
 		code := out.code
 		if code == 0 {
 			code = http.StatusConflict

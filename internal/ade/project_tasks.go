@@ -342,6 +342,7 @@ func (t *taskService) deleteTask(w http.ResponseWriter, r *http.Request, at task
 	if err := t.store.Delete(r.Context(), at.place, r.PathValue("task"), byUser); err != nil {
 		return nil, err
 	}
+	t.s.schedules.lookAgain() // one that works on it has nothing to do now
 	w.WriteHeader(http.StatusNoContent)
 	return nil, nil
 }

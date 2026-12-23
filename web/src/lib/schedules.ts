@@ -6,52 +6,11 @@
 // everything here takes the zone as an argument so the tests do not depend
 // on the zone of the machine running them.
 import { api } from "./api";
-import type { ScheduleNotice } from "./schedule-notices";
+import type { Schedule, ScheduleList, ScheduleRepeat } from "./wire.gen";
 
 export { scheduleName } from "./schedule-notices";
 
-export type ScheduleRepeat = "once" | "daily" | "weekdays" | "weekly";
-export type ScheduleStatus = "" | "queued" | "deferred" | "missed" | "failed";
-
-export interface Schedule {
-  id: string;
-  project: string;
-  workspace: string;
-  /** Session key of an existing session; "" opens a new session on each run. */
-  session: string;
-  provider: string;
-  agent: string;
-  model: string;
-  title: string;
-  text: string;
-  repeat: ScheduleRepeat;
-  /** Weekly: Sunday 1<<0 … Saturday 1<<6. */
-  days: number;
-  /** Minutes after midnight in the Daemon's zone. */
-  minute: number;
-  /** Once: the moment, unix ms. */
-  at: number;
-  enabled: boolean;
-  /** The coming due time, 0 while off. */
-  next: number;
-  created: number;
-  updated: number;
-  lastAt: number;
-  lastStatus: ScheduleStatus | string;
-  lastDetail: string;
-  lastSession: string;
-  /** Set while the schedule's target is gone (schedule-attention-v1). */
-  attention?: ScheduleNotice;
-}
-
-export interface ScheduleList {
-  /** IANA name of the Daemon's zone, "" when unknown. */
-  timezone: string;
-  /** The Daemon's UTC offset now, in minutes east. */
-  offset: number;
-  now: number;
-  schedules: Schedule[];
-}
+export type { Schedule, ScheduleList, ScheduleRepeat, ScheduleStatus } from "./wire.gen";
 
 export const SCHEDULE_LIMIT = 64;
 export const SCHEDULE_TEXT_BYTES = 48000;

@@ -250,6 +250,10 @@ func TestScheduledTask(t *testing.T) {
 
 	// The task goes: the user hears of it at once, and at the latest when the
 	// next run is due.
+	select {
+	case <-f.c.again: // asked for by what came before
+	default:
+	}
 	if w := f.call(t, "DELETE", "/api/projects/home/tasks/"+task.ID, nil); w.Code != http.StatusNoContent {
 		t.Fatal(w.Code, w.Body)
 	}

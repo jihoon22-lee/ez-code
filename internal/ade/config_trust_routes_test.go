@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"ez-code/internal/tasks"
 )
 
 // routesBesideTheSweep are the routes of the Daemon that the sweep below
@@ -157,8 +159,15 @@ func TestEveryRouteReachesNativeOnlyThroughTheGate(t *testing.T) {
 			if name == "id" && strings.HasPrefix(pattern, "/api/providers/") {
 				return "reads"
 			}
-			if name == "kind" {
+			switch name {
+			case "kind":
 				return "usage"
+			case "task": // of its own: the sweep deletes tasks too
+				task, err := s.tasks.store.Create(ctx, to.project.Directory, to.project.Name, byUser, tasks.Draft{Title: "sweep"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return task.ID
 			}
 			return "none"
 		})
@@ -175,6 +184,7 @@ func TestEveryRouteReachesNativeOnlyThroughTheGate(t *testing.T) {
 			jsonText(obj{"provider": "reads", "epoch": "gen", "items": []obj{{"directory": to.project.Directory, "native": native}}}),
 			jsonText(obj{"directory": to.project.Directory}),
 			jsonText(obj{"action": "fork"}),
+			jsonText(obj{"requestId": "0123456789abcdef0123456789abcdef", "provider": "reads", "workspace": ws, "model": "demo/demo", "agent": "build"}),
 		}
 	}
 	queries := func(to target) []string {
@@ -241,7 +251,7 @@ func TestEveryRouteReachesNativeOnlyThroughTheGate(t *testing.T) {
 	for _, route := range []string{
 		"GET /api/sessions/{key}/messages", "GET /api/sessions/{key}/extensions", "GET /api/sessions/{key}/context-usage",
 		"GET /api/sessions/{key}/export", "POST /api/sessions/{key}/prompt", "POST /api/sessions/{key}/interrupt",
-		"POST /api/sessions", "POST /api/import", "GET /api/workspaces/{workspace}/extensions", "GET /api/providers/{id}/skills/{name}",
+		"POST /api/sessions", "POST /api/import", "POST /api/projects/{project}/tasks/{task}/assign", "GET /api/workspaces/{workspace}/extensions", "GET /api/providers/{id}/skills/{name}",
 	} {
 		if !slices.Contains(reachedForMine, route) {
 			t.Errorf("%s did not reach Native for a Project with the answer, so the sweep says nothing of it", route)

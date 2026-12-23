@@ -301,7 +301,7 @@ func TestScheduleNextRunFollowsTheRepeat(t *testing.T) {
 	const mon, wed, sun = 1 << time.Monday, 1 << time.Wednesday, 1 << time.Sunday
 	for _, tc := range []struct {
 		name          string
-		repeat        string
+		repeat        scheduleRepeat
 		days, minute  int
 		after, expect time.Time
 	}{
@@ -342,7 +342,7 @@ func TestScheduleNextRunKeepsOneRunPerLocalDayAcrossDST(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name   string
-		repeat string
+		repeat scheduleRepeat
 		days   int
 		minute int
 		from   time.Time

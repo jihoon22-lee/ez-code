@@ -48,7 +48,7 @@ func (c *scheduler) checkTask(ctx context.Context, sc *schedule, target bool) *r
 }
 
 func passedRun(detail string) *scheduleOutcome {
-	return &scheduleOutcome{status: "passed", detail: detail}
+	return &scheduleOutcome{status: runPassed, detail: detail}
 }
 
 // excused is why a run is not made although it could be. A task that is
@@ -71,7 +71,7 @@ func (c *scheduler) excused(ctx context.Context, sc schedule, due int64) *schedu
 		case err != nil:
 			return deferredRun("작업을 읽지 못해 다시 시도합니다.")
 		case task.Status == tasks.Done && due > 0:
-			return &scheduleOutcome{status: "ended", detail: "작업을 완료해 예약을 마쳤습니다.", disable: true}
+			return &scheduleOutcome{status: runEnded, detail: "작업을 완료해 예약을 마쳤습니다.", disable: true}
 		case task.Status == tasks.Done:
 			out := refusedRun(task.Assignable(), scheduleOutcome{})
 			return &out
