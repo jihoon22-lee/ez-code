@@ -10,6 +10,7 @@ import type { ProgressAgent, ProgressDetail, ProgressSummary, ProgressTool, Sess
 import { cn } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
 import { useProgress } from "../store/progress";
+import { useLacksTodoTool } from "../store/session-lists";
 import { useUI } from "../store/ui-store";
 import { Elapsed } from "../ui/elapsed";
 import { DoingLine, outcomeText, PlanLine, ProgressDot, QuietNote, Remarks, stateLabel, StateTime, Target } from "./SessionProgress";
@@ -160,8 +161,17 @@ function Panel({ session, summary, children }: { session: Session; summary: Prog
   const plan = (detail?.plan ?? []).filter((item) => item.status !== "cancelled");
   const calls = detail && detail.calls.length > 1 ? detail.calls : [];
   const files = detail?.files ?? [];
+  const planless = useLacksTodoTool(session.key);
   return (
     <>
+      {planless && detail && plan.length === 0 && (
+        <p className="text-dim break-words">
+          이 Provider는 할 일 도구가 꺼져 있어 진행 단계가 보이지 않습니다.{" "}
+          <button type="button" className="text-accent hover:underline cursor-pointer" onClick={() => useUI.getState().openProviders()}>
+            Provider 관리에서 켜기
+          </button>
+        </p>
+      )}
       {plan.length > 0 && (
         <Section title={`에이전트의 계획 (${plan.filter((i) => i.status === "completed").length}/${plan.length})`}>
           <ol className="space-y-1">

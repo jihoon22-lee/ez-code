@@ -10,6 +10,7 @@ export const baseCapabilities: ProviderCapabilities = {
   modelSpeed: false,
   manageSessions: false,
   verifiedDistribution: false,
+  todoTool: false,
   reasons: {},
 };
 
@@ -22,6 +23,7 @@ export const baseProvider = {
   startupPolicy: "",
   pluginPolicy: "",
   inheritPath: true,
+  todoTool: false,
   demoProfile: false,
   defaultModel: "",
   variants: null,

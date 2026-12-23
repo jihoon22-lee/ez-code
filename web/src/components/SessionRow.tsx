@@ -13,6 +13,7 @@ import type { ListedSession } from "../lib/session-list";
 import { clickShortcutLabel } from "../lib/shortcuts";
 import { useAppStore } from "../store/app-store";
 import { progressOf, useProgress } from "../store/progress";
+import { useLacksTodoTool } from "../store/session-lists";
 import { sessionMenuActions, sessionMenuState } from "../store/session-menu";
 import { useUI } from "../store/ui-store";
 import { ActionMenu, ContextMenuArea } from "../ui/action-menu";
@@ -50,6 +51,11 @@ function useMenu(key: string) {
   }, [key, isDesktop]);
 }
 
+/** Why a session at work says nothing of a plan, when its Provider has no tool for one. */
+function NoTodoTool({ sessionKey }: { sessionKey: string }) {
+  return useLacksTodoTool(sessionKey) ? <>, 할 일 도구 꺼짐</> : null;
+}
+
 /** The box around the rows of one group. */
 export function RowBox({ children }: { children: ReactNode }) {
   return <div className="rounded-lg border border-border bg-panel divide-y divide-border overflow-hidden">{children}</div>;
@@ -58,15 +64,12 @@ export function RowBox({ children }: { children: ReactNode }) {
 export const SessionRow = memo(function SessionRow({
   sessionKey,
   place,
-  planless,
   opens,
   onOpen,
 }: {
   sessionKey: string;
   /** Its Project and Provider. */
   place: string;
-  /** Why it can have no plan, when its Provider was not given the tool for one. */
-  planless?: string;
   /** The conversation to open, when it is another: the agent's that asks. */
   opens?: string;
   /** Also done when the conversation opens. */
@@ -106,7 +109,7 @@ export const SessionRow = memo(function SessionRow({
                 <span className="text-[13.5px] font-semibold text-text">{title}</span>{" "}
                 <span className="ml-1 text-dim">
                   {place}
-                  {planless && atWork(summary) && !summary.plan ? `, ${planless}` : ""}
+                  {atWork(summary) && !summary.plan && <NoTodoTool sessionKey={sessionKey} />}
                 </span>
               </span>
               <span className="shrink-0 text-dim">

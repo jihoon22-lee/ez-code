@@ -13,6 +13,15 @@ export function useActiveRoots(): ListedSession[] {
   return useMemo(() => getSessionForest(listed).roots.filter((s) => !s.archived), [listed]);
 }
 
+/** Its OpenCode has no to-do tool, which the card of the Provider can turn on: no plan will ever show. */
+export function useLacksTodoTool(key: string): boolean {
+  return useAppStore((s) => {
+    const provider = s.providers.find((p) => p.id === s.sessionsByKey[key]?.provider);
+    // The Daemon gives a reason once it knows what the running process has.
+    return Boolean(provider?.protocol === "v2" && !provider.capabilities.todoTool && provider.capabilities.reasons.todoTool);
+  });
+}
+
 /** How many sessions each group has. */
 export function useGroupCounts(): Record<ProgressGroup, number> {
   const roots = useActiveRoots();

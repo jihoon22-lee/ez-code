@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { expect, it, vi } from "vitest";
-import { componentFixture, session } from "../../tests/component-fixture";
+import { componentFixture, provider, session } from "../../tests/component-fixture";
 import { sessionState } from "../../tests/session-state";
 import type { ProgressSummary } from "../lib/types";
 import { useAppStore } from "../store/app-store";
@@ -26,7 +26,8 @@ const detail = {
   texts: [],
 };
 const path = `/api/sessions/${encodeURIComponent(session.key)}/progress`;
-const { calls, render, get, click, button } = componentFixture(({ url }) => (url === path ? detail : undefined));
+let told: object = detail;
+const { calls, render, get, click, button } = componentFixture(({ url }) => (url === path ? told : undefined));
 
 const working = (over: Partial<ProgressSummary> = {}): ProgressSummary => ({
   state: "working", started: Date.now() - 360_000, signal: Date.now(), phase: "tool",
@@ -107,4 +108,20 @@ it("reads the details while open, at most once a second however often the work c
   await act(async () => vi.advanceTimersByTimeAsync(5000));
   expect(reads()).toBe(2);
   expect(button).toBeTruthy();
+});
+
+it("says why there is no plan when the Provider has no to-do tool, and leads to where it is turned on", async () => {
+  const openProviders = vi.fn();
+  useUI.setState({ openProviders });
+  told = { ...detail, plan: [], agents: [], calls: [], jobs: [], files: [] };
+  const capabilities = { ...provider.capabilities, todoTool: false, reasons: { todoTool: "꺼져 있어 세션의 진행 단계가 보이지 않습니다." } };
+  useAppStore.setState({ ...sessionState([session]), providers: [{ ...provider, protocol: "v2", capabilities }] });
+  progressArrived(session.key, working());
+  await render(bar({ open: true }));
+  expect(get("[data-session-bar]").textContent).toContain("할 일 도구가 꺼져 있어 진행 단계가 보이지 않습니다.");
+  await click("Provider 관리에서 켜기");
+  expect(openProviders).toHaveBeenCalledOnce();
+  // Not before the Daemon knows what the running process has.
+  await act(async () => useAppStore.setState({ providers: [{ ...provider, protocol: "v2", capabilities: { ...capabilities, reasons: {} } }] }));
+  expect(get("[data-session-bar]").textContent).not.toContain("할 일 도구");
 });

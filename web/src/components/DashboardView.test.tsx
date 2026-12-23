@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { expect, it, vi } from "vitest";
-import { componentFixture, pending, project, session } from "../../tests/component-fixture";
+import { componentFixture, pending, project, provider, session } from "../../tests/component-fixture";
 import { sessionState } from "../../tests/session-state";
 import { SCOPED_SURFACES_FEATURE, STATUS_SURFACE_PATH, type StatusSurface } from "../lib/scoped-surfaces";
 import type { ProgressSummary, Session } from "../lib/types";
@@ -116,4 +116,16 @@ it("takes ends off the list once the user says they were seen, and tells the Dae
   // A later run that ends is news again.
   await act(async () => progressArrived("fixture~a", ended(300)));
   expect(texts("[data-progress-row] .font-semibold")).toEqual(["첫째"]);
+});
+
+it("says that a session at work shows no plan because its Provider has no to-do tool", async () => {
+  useUI.setState({ mainView: "overview" });
+  const capabilities = { ...provider.capabilities, todoTool: false, reasons: { todoTool: "꺼져 있어 세션의 진행 단계가 보이지 않습니다." } };
+  useAppStore.setState({ ...sessionState([row("plain", "계획 없음"), row("rest", "쉬는 세션")]), providers: [{ ...provider, protocol: "v2", capabilities }] });
+  progressReplaced({ "fixture~plain": { state: "working", started: Date.now(), signal: Date.now(), phase: "writing" } });
+  await render(<DashboardView />);
+  expect(get('[data-progress-row="fixture~plain"]').textContent).toContain("할 일 도구 꺼짐");
+  expect(get('[data-progress-row="fixture~rest"]').textContent).not.toContain("할 일 도구");
+  await act(async () => progressArrived("fixture~plain", { state: "working", started: Date.now(), plan: { done: 1, total: 2, current: "둘째" } }));
+  expect(get('[data-progress-row="fixture~plain"]').textContent).not.toContain("할 일 도구");
 });
