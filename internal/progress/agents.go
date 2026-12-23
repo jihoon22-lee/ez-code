@@ -70,7 +70,7 @@ func (t *Tracker) setAgent(next Agent, at int64) bool {
 		t.agents = append(t.agents, Agent{ID: next.ID, Session: next.Session, Status: next.Status, Started: at})
 		a = &t.agents[len(t.agents)-1]
 	}
-	before, tool := *a, a.Tool
+	before := *a
 	for _, f := range []struct {
 		to   *string
 		from string
@@ -94,7 +94,8 @@ func (t *Tracker) setAgent(next Agent, at int64) bool {
 		a.Ended, a.Tool = at, nil
 	}
 	same := before.Tool == nil && a.Tool == nil || before.Tool != nil && a.Tool != nil && *before.Tool == *a.Tool
-	before.Tool, tool, a.Tool = nil, a.Tool, nil
+	tool := a.Tool
+	before.Tool, a.Tool = nil, nil
 	changed := before != *a || !same
 	a.Tool = tool
 	return changed
