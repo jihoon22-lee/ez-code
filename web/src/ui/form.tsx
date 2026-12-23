@@ -4,7 +4,7 @@ import { cn } from "../lib/utils";
 /** A control with its name above it. */
 export function Field({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
   return (
-    <label className={cn("block space-y-1", className)}>
+    <label className={cn("block min-w-0 space-y-1", className)}>
       <span className="text-[12px] font-medium text-dim">{label}</span>
       {children}
     </label>

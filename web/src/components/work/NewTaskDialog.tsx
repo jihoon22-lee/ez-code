@@ -1,6 +1,5 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { isImeEnter, shortcutLabel } from "../../lib/shortcuts";
-import { cn } from "../../lib/utils";
 import { createTask, PRIORITY_LABEL, type TaskDraft, type TaskPriority } from "../../lib/work";
 import { useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
@@ -8,7 +7,8 @@ import { useUI } from "../../store/ui-store";
 import { taskArrived } from "../../store/work";
 import { refusalText } from "../../store/work-actions";
 import { keepWorkDraft, workDraft } from "../../store/work-drafts";
-import { Modal } from "../../ui/dialog";
+import { DialogActions, Modal } from "../../ui/dialog";
+import { Field, FormError, TextArea } from "../../ui/form";
 import { Button, Input, Select } from "../../ui/primitives";
 import { CriteriaInput } from "./CriteriaInput";
 import { draftOf, keptForm, newTaskKey, openedForm, type NewTaskForm } from "./new-task-form";
@@ -107,13 +107,12 @@ export function NewTaskDialog({ project = "", draft, onClose }: { project?: stri
           </Field>
         )}
         <Field label="내용 (Markdown)">
-          <textarea
+          <TextArea
             rows={5}
             value={form.body}
             disabled={busy}
             placeholder="무엇을 왜 하는지, 참고할 파일이나 제약을 적으면 맡은 에이전트가 함께 읽습니다."
             onChange={(e) => set({ body: e.target.value })}
-            className="w-full resize-y rounded-md border border-border bg-bg px-2.5 py-2 text-[13px] leading-relaxed text-text outline-none placeholder:text-faint focus:border-accent"
           />
         </Field>
         <fieldset>
@@ -137,12 +136,8 @@ export function NewTaskDialog({ project = "", draft, onClose }: { project?: stri
             <Input type="date" value={form.due} disabled={busy} onChange={(e) => set({ due: e.target.value })} />
           </Field>
         </div>
-        {problem && (
-          <p role="alert" className="text-[12.5px] text-danger break-words">
-            {problem}
-          </p>
-        )}
-        <div className="flex items-center justify-end gap-2 pt-1">
+        <FormError>{problem}</FormError>
+        <DialogActions>
           <span className="mr-auto text-[12px] text-faint pointer-coarse:hidden">{shortcutLabel("Enter")}로 추가</span>
           <Button disabled={busy} onClick={() => void add(true)}>
             추가하고 맡기기
@@ -150,17 +145,8 @@ export function NewTaskDialog({ project = "", draft, onClose }: { project?: stri
           <Button variant="primary" disabled={busy} onClick={() => void add(false)}>
             {busy ? "추가하는 중…" : "추가"}
           </Button>
-        </div>
+        </DialogActions>
       </form>
     </Modal>
-  );
-}
-
-function Field({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
-  return (
-    <label className={cn("block min-w-0 space-y-1", className)}>
-      <span className="text-[12px] font-medium text-dim">{label}</span>
-      {children}
-    </label>
   );
 }
