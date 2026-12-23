@@ -75,13 +75,13 @@ export function linesApart(a: string, b: string): { a: string; b: string; before
 /** Words that are only signs of Markdown: of a heading, a list, a check box, a table. */
 const SIGN = /^(#{1,6}|[-*+>]|\[x?\]?|\]|:?-{3,}:?)$/;
 
-/** How a note begins, for its card: without the signs of Markdown, and without a first line that is the title again. */
-export function cardText(note: { title: string; excerpt?: string }): string {
-  const plain = (note.excerpt ?? "")
+/** A line of a note or a task for a list: without the signs of Markdown, and without a first line that is the title again. */
+export function excerptText(item: { title: string; excerpt?: string }): string {
+  const plain = (item.excerpt ?? "")
     .replace(/\[([^\]]+)\]\([^)\s]*\)/g, "$1")
     .replace(/\*\*|`/g, "")
     .split(/[\s|]+/)
     .filter((word) => word && !SIGN.test(word))
     .join(" ");
-  return plain.startsWith(note.title) ? plain.slice(note.title.length).trim() : plain;
+  return plain.startsWith(item.title) ? plain.slice(item.title.length).trim() : plain;
 }

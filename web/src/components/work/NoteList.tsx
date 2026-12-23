@@ -2,7 +2,7 @@
 // it was changed last; pressing it opens the note beside the list.
 import { memo, useMemo } from "react";
 import { Bot, NotebookPen, Pin, StickyNote, UserRound } from "lucide-react";
-import { cardText } from "../../lib/note-text";
+import { excerptText } from "../../lib/note-text";
 import { cn } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
 import { useUI } from "../../store/ui-store";
@@ -67,7 +67,7 @@ const NoteCard = memo(function NoteCard({ note, place, open }: { note: ListedNot
           </span>
           {note.pinned && <Pin size={13} role="img" aria-label="고정한 메모" className="mt-[3px] shrink-0 text-accent" />}
         </span>
-        <span className="flex-1 w-full line-clamp-3 break-words text-[12.5px] leading-[1.5] text-dim">{cardText(note)}</span>
+        <span className="flex-1 w-full line-clamp-3 break-words text-[12.5px] leading-[1.5] text-dim">{excerptText(note)}</span>
         <span className="flex items-center gap-1.5 w-full min-w-0 text-[12px] text-faint">
           <Owner size={12} aria-hidden className="shrink-0" />
           <span className="shrink-0">{own ? "내 메모" : "에이전트 메모"}</span>

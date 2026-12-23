@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { WorkDraft } from "../store/work-drafts";
-import { cardText, changeOf, clashes, givenUp, keptOver, leftAfter, linesApart, typed } from "./note-text";
+import { excerptText, changeOf, clashes, givenUp, keptOver, leftAfter, linesApart, typed } from "./note-text";
 
 const note = (title: string, body: string, revision = 1) => ({ title, body, revision });
 const one = note("규칙", "가");
@@ -76,8 +76,8 @@ it("shows only the lines in which two texts differ", () => {
 });
 
 it("shows how a note begins without the signs of Markdown", () => {
-  expect(cardText({ title: "토큰 조사", excerpt: "# 토큰 조사 ## 확인한 것 - 지금은 `session` 표에 **평문**으로" })).toBe("확인한 것 지금은 session 표에 평문으로");
-  expect(cardText({ title: "측정값", excerpt: "| 화면 | 전체 | | --- | --- | | 검색 | 5.1초 |" })).toBe("화면 전체 검색 5.1초");
-  expect(cardText({ title: "검토", excerpt: "- [시안](https://example.com/a) 보기 - [ ] 여백 - [x] 색" })).toBe("시안 보기 여백 색");
-  expect(cardText({ title: "빈 메모" })).toBe("");
+  expect(excerptText({ title: "토큰 조사", excerpt: "# 토큰 조사 ## 확인한 것 - 지금은 `session` 표에 **평문**으로" })).toBe("확인한 것 지금은 session 표에 평문으로");
+  expect(excerptText({ title: "측정값", excerpt: "| 화면 | 전체 | | --- | --- | | 검색 | 5.1초 |" })).toBe("화면 전체 검색 5.1초");
+  expect(excerptText({ title: "검토", excerpt: "- [시안](https://example.com/a) 보기 - [ ] 여백 - [x] 색" })).toBe("시안 보기 여백 색");
+  expect(excerptText({ title: "빈 메모" })).toBe("");
 });

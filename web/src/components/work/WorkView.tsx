@@ -3,6 +3,7 @@
 // Where there is no room for both, what is open covers the rest.
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, CalendarDays, Columns3, FileDown, ListTodo, MoreHorizontal, NotebookPen, Plus, RefreshCw, Search, StickyNote, X } from "lucide-react";
+import { isImeEnter } from "../../lib/shortcuts";
 import { STATUS_LABEL, workExportUrl, type TaskStatus } from "../../lib/work";
 import { cn } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
@@ -16,7 +17,7 @@ import { NoteList } from "./NoteList";
 import { TaskBoard } from "./TaskBoard";
 import { TaskDetail } from "./TaskDetail";
 import { TaskList } from "./TaskList";
-import { WorkSearch } from "./WorkSearch";
+import { enterResults, WorkSearch } from "./WorkSearch";
 
 const WorkCalendar = lazy(() => import("./WorkCalendar").then((m) => ({ default: m.WorkCalendar })));
 
@@ -141,7 +142,17 @@ export function WorkView() {
               )}
               <div className="relative min-w-0 flex-1 @3xl/work:flex-none @3xl/work:w-52">
                 <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-faint pointer-events-none" aria-hidden />
-                <Input aria-label="작업과 메모 검색" placeholder="검색" className="pl-7.5 pr-8" value={query} onChange={(e) => setQuery(e.target.value)} />
+                <Input
+                  aria-label="작업과 메모 검색"
+                  placeholder="검색"
+                  className="pl-7.5 pr-8"
+                  data-work-search
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "ArrowDown" && !isImeEnter(e) && enterResults(e.currentTarget)) e.preventDefault();
+                  }}
+                />
                 {query && (
                   <button type="button" aria-label="검색어 지우기" onClick={() => setQuery("")} className="touch-hit absolute right-1.5 top-1/2 -translate-y-1/2 h-6 w-6 inline-flex items-center justify-center text-faint hover:text-text cursor-pointer">
                     <X size={13} />
