@@ -451,7 +451,7 @@ function CmdItem({
       onSelect={onSelect}
       className="flex items-center gap-2.5 px-2.5 py-2 rounded-md text-[12.5px] text-text cursor-pointer select-none data-[selected=true]:bg-panel2"
     >
-      <span className="text-dim shrink-0">{icon}</span>
+      <span className="flex text-dim shrink-0">{icon}</span>
       <span className="flex-1 truncate">{label}</span>
       {meta && <span className="text-[12px] text-faint truncate max-w-[140px]">{meta}</span>}
       {shortcut && <kbd className="text-[12px] font-mono text-faint px-1 py-0.5 rounded bg-panel2 border border-border">{shortcut}</kbd>}
