@@ -529,7 +529,7 @@ func (s *State) mcpChanged(p *Provider, server string) {
 // and moving blocking tools to the background.
 func (s *State) sessionControlRoutes(ctx context.Context, mux *http.ServeMux, lookup func(http.ResponseWriter, *http.Request) (Session, *Provider)) {
 	mux.HandleFunc("POST /api/sessions/{key}/compact", func(w http.ResponseWriter, r *http.Request) {
-		row, p, current, release := s.sessionControl(w, r, lookup, "compaction", "이 Provider에서는 대화 압축을 쓸 수 없습니다.")
+		row, p, current, release := s.sessionControl(w, r, lookup, "이 Provider에서는 대화 압축을 쓸 수 없습니다.")
 		if current == nil {
 			return
 		}
@@ -574,7 +574,7 @@ func (s *State) sessionControlRoutes(ctx context.Context, mux *http.ServeMux, lo
 		json.NewEncoder(w).Encode(obj{"id": str(object(p.unwrap(value))["id"])})
 	})
 	mux.HandleFunc("POST /api/sessions/{key}/background", func(w http.ResponseWriter, r *http.Request) {
-		row, p, current, release := s.sessionControl(w, r, lookup, "backgroundTools", "이 Provider에서는 도구를 백그라운드로 옮길 수 없습니다.")
+		row, p, current, release := s.sessionControl(w, r, lookup, "이 Provider에서는 도구를 백그라운드로 옮길 수 없습니다.")
 		if current == nil {
 			return
 		}
@@ -589,8 +589,9 @@ func (s *State) sessionControlRoutes(ctx context.Context, mux *http.ServeMux, lo
 }
 
 // sessionControl admits a session control request: its session, the
-// Provider's admission, the state the browser saw and the capability.
-func (s *State) sessionControl(w http.ResponseWriter, r *http.Request, lookup func(http.ResponseWriter, *http.Request) (Session, *Provider), capability, refusal string) (Session, *Provider, *Provider, func()) {
+// Provider's admission, the state the browser saw and whether this process has
+// the session controls (compaction and backgroundTools are on or off together).
+func (s *State) sessionControl(w http.ResponseWriter, r *http.Request, lookup func(http.ResponseWriter, *http.Request) (Session, *Provider), refusal string) (Session, *Provider, *Provider, func()) {
 	// Held like a prompt's: unregistering the Project waits for the request
 	// and then sees the run it started.
 	s.mu.Lock()
@@ -626,7 +627,7 @@ func (s *State) sessionControl(w http.ResponseWriter, r *http.Request, lookup fu
 		http.Error(w, "Provider 상태가 변경되었습니다.", http.StatusConflict)
 		return row, nil, nil, nil
 	}
-	if current.nativeCapabilities()[capability] != true {
+	if !current.supportsSessionControls() {
 		done()
 		http.Error(w, refusal, http.StatusConflict)
 		return row, nil, nil, nil

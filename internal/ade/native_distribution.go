@@ -282,7 +282,7 @@ func externalEnvironment(c Config) ([]string, error) {
 	return env, nil
 }
 
-func (p *Provider) nativeCapabilities() obj {
+func (p *Provider) nativeCapabilities() providerCapabilities {
 	jobs := p.jobSupport != nil && p.jobSupport.Load() == 1
 	reasons := map[string]string{}
 	if !p.manageSessions {
@@ -315,18 +315,18 @@ func (p *Provider) nativeCapabilities() obj {
 	if !p.supportsReadOnlyReview() {
 		reasons["readOnlyGitReview"] = "공식 배포 파일로 확인한 OpenCode에서만 사용할 수 있습니다."
 	}
-	return obj{
-		"nativeInputs":         p.manageSessions,
-		"reasons":              reasons,
-		"jobs":                 jobs,
-		"jobCancellation":      jobs,
-		"nativeFirstToken":     p.manageSessions,
-		"modelSpeed":           len(speeds) > 0,
-		"manageSessions":       p.manageSessions,
-		"verifiedDistribution": p.upstream,
-		"readOnlyGitReview":    p.supportsReadOnlyReview(),
-		"compaction":           controls,
-		"backgroundTools":      controls,
-		"contextUsage":         contextUsage,
+	return providerCapabilities{
+		NativeInputs:         p.manageSessions,
+		Reasons:              reasons,
+		Jobs:                 jobs,
+		JobCancellation:      jobs,
+		NativeFirstToken:     p.manageSessions,
+		ModelSpeed:           len(speeds) > 0,
+		ManageSessions:       p.manageSessions,
+		VerifiedDistribution: p.upstream,
+		ReadOnlyGitReview:    p.supportsReadOnlyReview(),
+		Compaction:           controls,
+		BackgroundTools:      controls,
+		ContextUsage:         contextUsage,
 	}
 }

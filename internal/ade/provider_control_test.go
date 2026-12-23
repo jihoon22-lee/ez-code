@@ -116,8 +116,8 @@ func TestFailedCustomLaunchReportsAttemptedProfile(t *testing.T) {
 		t.Fatal("missing config unexpectedly launched")
 	}
 	view := s.providerViews()[0]
-	if view["lifecycle"] != "failed" || view["demoProfile"] != false || view["nativeConfigFile"] != "custom.json" ||
-		view["configRegistry"] != filepath.Join(root, "providers.json") {
+	if view.Lifecycle != "failed" || view.DemoProfile || view.NativeConfigFile != "custom.json" ||
+		view.ConfigRegistry != filepath.Join(root, "providers.json") {
 		t.Fatalf("incorrect setup diagnostics: %v", view)
 	}
 }

@@ -306,8 +306,8 @@ func TestAProviderStopsWhenItsRecordCannotBeSaved(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if v := h.view(); v["lifecycle"] != "stopped" {
-		t.Fatalf("lifecycle = %v", v["lifecycle"])
+	if v := h.view(); v.Lifecycle != "stopped" {
+		t.Fatalf("lifecycle = %v", v.Lifecycle)
 	}
 	// The decision holds in memory, and is saved once the store takes it.
 	control := h.s.control("native")

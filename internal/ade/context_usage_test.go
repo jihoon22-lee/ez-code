@@ -90,7 +90,7 @@ func (h *featureHarness) contextCapability() (bool, string) {
 	h.s.mu.Lock()
 	defer h.s.mu.Unlock()
 	caps := h.s.providers[h.p.ID].nativeCapabilities()
-	return caps["contextUsage"] == true, caps["reasons"].(map[string]string)["contextUsage"]
+	return caps.ContextUsage, caps.Reasons["contextUsage"]
 }
 
 func TestContextUsageRouteShape(t *testing.T) {

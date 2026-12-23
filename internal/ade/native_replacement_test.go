@@ -112,9 +112,12 @@ func TestCLIRegistrationSurvivesAnInPlaceReplacement(t *testing.T) {
 			t.Fatalf("%s runs as %s", c.ID, p.Version)
 		}
 		caps, view := p.nativeCapabilities(), p.distributionView(c.TreatAs)
-		missing, _ := view["missing"].([]string)
-		return facts{features: caps["compaction"] == true && caps["backgroundTools"] == true, review: caps["readOnlyGitReview"] == true,
-			verified: caps["verifiedDistribution"] == true || view["verified"] == true, applied: view["applied"], missing: missing}
+		var missing []string
+		if view.distributionComparison != nil {
+			missing = view.Missing
+		}
+		return facts{features: caps.Compaction && caps.BackgroundTools, review: caps.ReadOnlyGitReview,
+			verified: caps.VerifiedDistribution || view.Verified, applied: view.Applied, missing: missing}
 	}
 	expect := func(step string, c Config, want facts) {
 		t.Helper()

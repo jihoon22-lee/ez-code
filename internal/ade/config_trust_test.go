@@ -1037,7 +1037,7 @@ func TestCarriedTrustHoldsForAProviderThatDidNotReadTheConfig(t *testing.T) {
 		defer f.s.mu.Unlock()
 		found := map[string]bool{}
 		for _, view := range f.s.providerViews() {
-			found[str(view["id"])] = view["configTrustCarrier"] == true
+			found[view.ID] = view.ConfigTrustCarrier
 		}
 		return found
 	}

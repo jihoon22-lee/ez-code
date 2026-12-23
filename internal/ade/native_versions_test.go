@@ -154,26 +154,26 @@ func TestTreatAsAppliesOnlyWhileTheSchemaAgrees(t *testing.T) {
 				t.Fatalf("the schema was asked for %d times", asked.Load())
 			}
 			caps := p.nativeCapabilities()
-			reasons := caps["reasons"].(map[string]string)
-			if caps["compaction"] != c.features || caps["backgroundTools"] != c.features || p.nativeFeaturesVerified() != c.features {
-				t.Fatalf("features %v, want %v", caps["compaction"], c.features)
+			reasons := caps.Reasons
+			if caps.Compaction != c.features || caps.BackgroundTools != c.features || p.nativeFeaturesVerified() != c.features {
+				t.Fatalf("features %v, want %v", caps.Compaction, c.features)
 			}
 			if reasons["compaction"] != c.reason {
 				t.Fatalf("reason %q, want %q", reasons["compaction"], c.reason)
 			}
 			// Naming a version never opens read-only review.
-			if caps["readOnlyGitReview"] != false || caps["verifiedDistribution"] != false || reasons["readOnlyGitReview"] == "" {
-				t.Fatalf("read-only review %v, verified %v", caps["readOnlyGitReview"], caps["verifiedDistribution"])
+			if caps.ReadOnlyGitReview || caps.VerifiedDistribution || reasons["readOnlyGitReview"] == "" {
+				t.Fatalf("read-only review %v, verified %v", caps.ReadOnlyGitReview, caps.VerifiedDistribution)
 			}
 			view := p.distributionView(c.treatAs)
 			applied := ""
 			if c.features {
 				applied = c.treatAs
 			}
-			if view["applied"] != applied || view["compared"] != c.compared || (view["problem"] != "") != c.problem || view["verified"] != false {
+			if view.Applied != applied || view.distributionComparison == nil || view.Compared != c.compared || (view.Problem != "") != c.problem || view.Verified {
 				t.Fatalf("view %+v", view)
 			}
-			if got := view["missing"].([]string); !slices.Equal(got, c.missing) && (len(got) > 0 || len(c.missing) > 0) {
+			if got := view.Missing; !slices.Equal(got, c.missing) && (len(got) > 0 || len(c.missing) > 0) {
 				t.Fatalf("missing %v, want %v", got, c.missing)
 			}
 			if len(p.requests.list()) != 0 {
@@ -192,11 +192,11 @@ func TestTheOfficialFileNeedsNoSchemaComparison(t *testing.T) {
 		p.upstream = true
 		p.examineDistribution(context.Background())
 		caps := p.nativeCapabilities()
-		if asked.Load() != 0 || caps["compaction"] != true || caps["readOnlyGitReview"] != true || caps["verifiedDistribution"] != true {
+		if asked.Load() != 0 || !caps.Compaction || !caps.ReadOnlyGitReview || !caps.VerifiedDistribution {
 			t.Fatalf("%s: asked %d times, capabilities %+v", version, asked.Load(), caps)
 		}
 		view := p.distributionView("2.2.5")
-		if view["applied"] != version || view["verified"] != true || view["pinned"] != true || view["compared"] != nil {
+		if view.Applied != version || !view.Verified || !view.Pinned || view.distributionComparison != nil {
 			t.Fatalf("%s: view %+v", version, view)
 		}
 	}
