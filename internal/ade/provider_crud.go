@@ -206,6 +206,7 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			AllowEnv            []string          `json:"allowEnv"`
 			InheritPath         *bool             `json:"inheritPath"`
 			EnableProjectConfig *bool             `json:"enableProjectConfig"`
+			TodoTool            *bool             `json:"todoTool"`
 			TreatAs             string            `json:"treatAs"`
 			StartNow            bool              `json:"startNow"`
 		}
@@ -289,6 +290,14 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			InheritPath:         in.InheritPath,
 			EnableProjectConfig: in.EnableProjectConfig,
 			TreatAs:             in.TreatAs,
+		}
+		if in.Protocol == protocolOpenCodeV2 {
+			// A profile of ez-code's own has nobody else to say it. One the
+			// user shares keeps what its files say unless they ask.
+			cfg.TodoTool = mgmt == "managed"
+			if in.TodoTool != nil {
+				cfg.TodoTool = *in.TodoTool
+			}
 		}
 		if preview {
 			if conflict := profileConflict(cfg, nil); conflict != "" {
@@ -409,6 +418,7 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			AllowEnv            *[]string          `json:"allowEnv"`
 			InheritPath         *bool              `json:"inheritPath"`
 			EnableProjectConfig *bool              `json:"enableProjectConfig"`
+			TodoTool            *bool              `json:"todoTool"`
 			TreatAs             *string            `json:"treatAs"`
 		}
 		if !input(w, r, &in) {
@@ -480,6 +490,9 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 		if in.EnableProjectConfig != nil {
 			v := *in.EnableProjectConfig
 			next.EnableProjectConfig = &v
+		}
+		if in.TodoTool != nil {
+			next.TodoTool = *in.TodoTool && next.Protocol == protocolOpenCodeV2
 		}
 		if in.TreatAs != nil {
 			next.TreatAs = *in.TreatAs

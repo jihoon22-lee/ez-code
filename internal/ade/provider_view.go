@@ -25,6 +25,9 @@ type providerView struct {
 	// What the Daemon applies, its default included. The web reads a missing
 	// value as on.
 	EnableProjectConfig bool `json:"enableProjectConfig" ts:"?"`
+	// The stored choice to turn OpenCode's to-do tool on. Whether the running
+	// process has one is in the capabilities.
+	TodoTool bool `json:"todoTool"`
 	// The Provider read the config of Projects whose trust came over from
 	// before the question ("project-trust-carry-v1").
 	ConfigTrustCarrier bool `json:"configTrustCarrier" ts:"?"`
@@ -61,7 +64,8 @@ type providerManagement struct {
 }
 
 // providerCapabilities is what a Provider can do. Reasons says why a feature is
-// off, under the feature's key.
+// off, under the feature's key; for the to-do tool also why it is on when the
+// stored choice is off.
 type providerCapabilities struct {
 	NativeInputs         bool `json:"nativeInputs"`
 	Jobs                 bool `json:"jobs"`
@@ -78,6 +82,9 @@ type providerCapabilities struct {
 	// A session's context window usage (`GET …/context-usage`); true once
 	// Native served it.
 	ContextUsage bool `json:"contextUsage" ts:"?"`
+	// The agents have a tool to keep a to-do list with: without one, a session
+	// never says how far it is.
+	TodoTool bool `json:"todoTool"`
 	// Whether the Project boundary rules hold: "applied", "unverified" or
 	// "open" (a saved grant opens another Project). Set by the Daemon, not by
 	// nativeCapabilities.

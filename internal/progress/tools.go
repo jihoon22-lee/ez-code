@@ -17,7 +17,7 @@ var kinds = func() map[string]string {
 		"read":  "read read_file view view_file cat grep grep_search ripgrep rg glob find find_files search search_files codebase_search list ls list_dir list_files",
 		"web":   "webfetch web_fetch websearch web_search fetch fetch_url search_web read_url_content open_url",
 		"agent": "subagent task agent spawn_agent invoke_subagent delegate dispatch_agent",
-		"plan":  "todowrite todo_write todo todos update_plan update_steps taskcreate taskupdate",
+		"plan":  "todowrite todo_write todo todos ez_plan update_plan update_steps taskcreate taskupdate",
 		"ask":   "question ask askuserquestion ask_user_question request_user_input",
 	}
 	out := map[string]string{}

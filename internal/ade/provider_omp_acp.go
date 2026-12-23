@@ -1081,11 +1081,7 @@ func (a *ompACPAdapter) buildRoutes() {
 		a.mu.Lock()
 		def := a.defaultModel
 		a.mu.Unlock()
-		out := obj{}
-		if def != "" {
-			out["model"] = def
-		}
-		writeWrappedJSON(w, out)
+		writeAdapterConfig(w, def, true) // OMP comes with a to-do tool
 	})
 
 	registerAdapterRoute(mux, "GET", "/api/session/active", func(w http.ResponseWriter, _ *http.Request) {

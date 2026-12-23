@@ -391,7 +391,8 @@ func (b *surfaceBroker) runSurfaceRemoveTool(ctx context.Context, bind mcpBindin
 
 // installPiSurfaceExtension writes a tiny zero-dependency ESM Pi extension into
 // a directory of ez-code. It forwards ez_surface calls to the local ez-code MCP
-// bridge over loopback HTTP using EZ_SURFACE_MCP_URL/TOKEN.
+// bridge over loopback HTTP using EZ_SURFACE_MCP_URL/TOKEN, and gives Pi the
+// to-do list it has none of: the progress is read from the call itself.
 func installPiSurfaceExtension(dir string) (string, error) {
 	if dir == "" {
 		return "", errors.New("no directory for the Pi extension")
@@ -484,6 +485,37 @@ export default function (pi) {
     description: "Remove a scoped A2UI surface slot in ez-code.",
     parameters: { type: "object", properties: { session_id: { type: "string" }, scope: { type: "string" }, slot: { type: "string" } }, required: ["session_id", "scope", "slot"] },
     async execute(_id, params) { return callMCP("ez_surface_remove", params); },
+  });
+  pi.registerTool({
+    name: "ez_plan",
+    label: "ez-code Plan",
+    description: "Write down the steps of the task and how far each one is. The user follows this list in ez-code while you work. Send the whole list every time, with at most one step in_progress.",
+    promptSnippet: "Keep the list of steps the user follows while you work",
+    promptGuidelines: ["Use ez_plan before you begin a task of three or more steps, and again each time one of its steps starts or ends."],
+    parameters: {
+      type: "object",
+      properties: {
+        todos: {
+          type: "array",
+          minItems: 1,
+          maxItems: 100,
+          items: {
+            type: "object",
+            properties: {
+              content: { type: "string", description: "The step in a few words, in the language of the user" },
+              status: { type: "string", enum: ["pending", "in_progress", "completed", "cancelled"] },
+            },
+            required: ["content", "status"],
+          },
+        },
+      },
+      required: ["todos"],
+    },
+    async execute(_id, params) {
+      const left = params.todos.filter((todo) => todo.status === "pending" || todo.status === "in_progress").length;
+      const text = left ? left + " of " + params.todos.length + " steps left." : "All steps are done.";
+      return { content: [{ type: "text", text }], details: {} };
+    },
   });
 }
 `

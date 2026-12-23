@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"ez-code/internal/progress"
 )
 
 // These run the official CLIs found on PATH. CI runs them once for each
@@ -111,8 +113,9 @@ func TestRealPiReportsItsProgress(t *testing.T) {
 	model := newScriptedModel(t, func(_ string, results int) scriptedReply {
 		switch results {
 		case 0:
-			return scriptedReply{text: "Starting.", calls: []scriptedCall{{"bash", obj{"command": "echo hi"}}}}
-		case 1:
+			plan := []obj{{"content": "Write notes", "status": "completed"}, {"content": "Run checks", "status": "in_progress"}}
+			return scriptedReply{text: "Starting.", calls: []scriptedCall{{"ez_plan", obj{"todos": plan}}, {"bash", obj{"command": "echo hi"}}}}
+		case 2:
 			return scriptedReply{calls: []scriptedCall{{"read", obj{"path": "README.md"}}, {"write", obj{"path": "notes.txt", "content": "hello\n"}}}}
 		}
 		return scriptedReply{text: "All done."}
@@ -154,6 +157,19 @@ func TestRealPiReportsItsProgress(t *testing.T) {
 	}
 	if !model.offered("ez_surface") {
 		t.Fatalf("the user's Pi has no ez-code tools: %v", model.tools)
+	}
+	// Pi has no to-do list of its own; ez-code reads this one from the call.
+	tracker := progress.New(work)
+	for i, e := range events {
+		tracker.Apply(str(e["type"]), object(e["data"]), int64(i+1))
+	}
+	if plan := tracker.Summary(progress.Context{Now: int64(len(events) + 1), Status: "idle"}).Plan; plan == nil || plan.Done != 1 || plan.Total != 2 || plan.Current != "Run checks" {
+		t.Fatalf("plan = %+v", plan)
+	}
+	model.mu.Lock()
+	defer model.mu.Unlock()
+	if results := strings.Join(model.results, "\n"); !strings.Contains(results, "1 of 2 steps left.") || !strings.Contains(model.system, "Use ez_plan before you begin") {
+		t.Fatalf("tool results = %s, system prompt = %s", results, model.system)
 	}
 }
 

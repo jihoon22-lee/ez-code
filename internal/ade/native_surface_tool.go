@@ -45,22 +45,31 @@ func prepareNativeSurfaceTool(c Config, socketPath, secret string) ([]string, er
 	if err := writeNativeSurfaceAsset(dir, plugin+"/package.json", []byte(nativeSurfaceManifest+"\n")); err != nil {
 		return nil, err
 	}
-	overlay := obj{
-		"plugins": []string{filepath.Join(c.Profile, plugin)},
-		"permissions": []obj{
-			{"action": "ez_surface", "resource": "*", "effect": "allow"},
-			{"action": "ez_surface_remove", "resource": "*", "effect": "allow"},
-		},
-	}
-	config, err := json.Marshal(overlay)
-	if err != nil {
-		return nil, err
+	overlay := todoOverlay(c)
+	overlay["plugins"] = []string{filepath.Join(c.Profile, plugin)}
+	overlay["permissions"] = []obj{
+		{"action": "ez_surface", "resource": "*", "effect": "allow"},
+		{"action": "ez_surface_remove", "resource": "*", "effect": "allow"},
 	}
 	return []string{
-		"OPENCODE_CONFIG_CONTENT=" + string(config),
+		nativeOverlay(overlay),
 		"EZ_NATIVE_TOOL_SOCKET=" + socketPath,
 		"EZ_NATIVE_TOOL_SECRET=" + secret,
 	}, nil
+}
+
+// nativeOverlay hands OpenCode config on top of its files. It is read by the
+// one process that gets it and changes no file of the user's.
+func nativeOverlay(config obj) string {
+	raw, _ := json.Marshal(config)
+	return "OPENCODE_CONFIG_CONTENT=" + string(raw)
+}
+
+func todoOverlay(c Config) obj {
+	if !c.TodoTool {
+		return obj{}
+	}
+	return obj{"experimental": obj{"todo": true}}
 }
 
 func installNativeSurfaceAsset(root *os.Root, dir, asset string) error {

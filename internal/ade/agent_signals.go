@@ -1,6 +1,7 @@
 package ade
 
 import (
+	"net/http"
 	"regexp"
 	"strings"
 )
@@ -31,4 +32,15 @@ var terminalEscape = regexp.MustCompile(`\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b
 
 func terminalText(s string) string {
 	return strings.TrimSpace(terminalEscape.ReplaceAllString(s, ""))
+}
+
+// writeAdapterConfig answers GET /api/config the way OpenCode does, with the
+// documents its config is made of. todo says that the CLI's agents have a tool
+// to keep a to-do list with.
+func writeAdapterConfig(w http.ResponseWriter, model string, todo bool) {
+	info := obj{"experimental": obj{"todo": todo}}
+	if model != "" {
+		info["model"] = model
+	}
+	writeJSON(w, []obj{{"type": "document", "info": info}})
 }

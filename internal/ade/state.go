@@ -362,6 +362,7 @@ func (s *State) providerViewConfig(k string, p *Provider) Config {
 		// The stored choice; the running Provider keeps the one it
 		// started with until it is started again.
 		cfg.TreatAs = c.config.TreatAs
+		cfg.TodoTool = c.config.TodoTool
 		cfg.Env = c.config.Env
 		cfg.Executable = c.config.Executable
 		if c.config.SessionPath != "" {
@@ -406,6 +407,7 @@ func (s *State) providerViews() []providerView {
 			AllowEnv:            cfg.AllowEnv,
 			InheritPath:         cfg.InheritPath == nil || *cfg.InheritPath,
 			EnableProjectConfig: useProjectConfig(cfg),
+			TodoTool:            cfg.TodoTool,
 			ConfigTrustCarrier:  useProjectConfig(cfg) && s.trust.carrier(k),
 			DemoProfile:         cfg.NativeConfig == "",
 			DefaultModel:        choices.defaultModel,
@@ -439,6 +441,9 @@ func (s *State) providerViews() []providerView {
 			v.Restarts = c.recentRestarts(time.Now())
 			if !c.nextRestart.IsZero() {
 				v.NextRestartAt = c.nextRestart.UnixMilli()
+			}
+			if reason := p.todoToolReason(cfg.TodoTool); reason != "" && c.lifecycle == "running" {
+				v.Capabilities.Reasons["todoTool"] = reason
 			}
 		}
 		result = append(result, v)

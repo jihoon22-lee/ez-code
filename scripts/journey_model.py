@@ -25,6 +25,7 @@ The progress suite (scripts/progress-test.py) adds:
   linger     two agents at once, each asked for `sleep`, then the answer
   errand     a shell command that takes two seconds, then the answer
   todo       a list of two items, taken from open to done in three calls
+  ask        QUESTION, then the answer once the user chose
   refuse     HTTP 400 with REFUSAL
 
 Any other request (a title, a summary) gets a short plain answer. Tools are
@@ -45,7 +46,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MARKER = "ez-journey"
 SCENARIOS = ("plain", "reasoning", "approval", "parallel", "edit", "long", "slow", "slowthink", "slowtool", "sleep",
-             "work", "delegate", "hand", "linger", "errand", "todo", "refuse")
+             "work", "delegate", "hand", "linger", "errand", "todo", "ask", "refuse")
 REPLY = "The journey fixture finished."
 REASONING = ("Thinking about the journey: ", "the files are in place, ", "so the answer can follow.")
 EDIT_FILE = "journey.txt"
@@ -63,6 +64,8 @@ ERRAND_COMMAND = "sleep 2; echo errand"
 ERRANDS = {"delegate": ("errand", ("one", "two")), "hand": ("approval", ("one",)), "linger": ("sleep", ("one", "two"))}
 TODO = ("Read the code", "Write the fix")
 TODO_STEPS = (("in_progress", "pending"), ("completed", "in_progress"), ("completed", "completed"))
+QUESTION = {"question": "Which colour should the button have?", "header": "Colour", "options": [
+    {"label": "Blue", "description": "As the other buttons"}, {"label": "Green", "description": "It stands out"}]}
 REFUSAL = "The fixture has no credit left"
 LONG_SIZE = 72 * 1024
 LONG_CHUNK = 512
@@ -74,6 +77,7 @@ WRITE_TOOLS = ("write",)
 READ_TOOLS = ("read",)
 AGENT_TOOLS = ("subagent", "task")
 TODO_TOOLS = ("todowrite",)
+QUESTION_TOOLS = ("question",)
 PATH_KEYS = ("path", "filePath", "file_path", "filename")
 
 
@@ -200,6 +204,8 @@ class _Handler(BaseHTTPRequestHandler):
         elif scenario == "todo" and results < len(TODO_STEPS):
             calls = [call(TODO_TOOLS, {"todos": [{"content": text, "status": status, "priority": "high"}
                                                  for text, status in zip(TODO, TODO_STEPS[results], strict=True)]})]
+        elif scenario == "ask" and results == 0:
+            calls = [call(QUESTION_TOOLS, {"questions": [QUESTION]})]
         elif scenario == "refuse":
             self._json({"error": {"message": REFUSAL, "type": "invalid_request_error"}}, 400)
             return
