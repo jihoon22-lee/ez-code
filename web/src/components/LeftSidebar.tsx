@@ -457,7 +457,7 @@ export const LeftSidebar = memo(function LeftSidebar({ mobile }: { mobile?: bool
         open={Boolean(unregisterTarget)}
         onOpenChange={(open) => { if (!open) setUnregisterTarget(null); }}
         title="프로젝트 등록 해제"
-        description={`"${unregisterTarget?.name ?? ""}" 프로젝트를 ez-code 목록에서 해제합니다. 로컬 폴더, Git 저장소, 대화 기록은 보존됩니다.\n실행 중인 작업이나 응답이 필요한 요청, 열린 터미널이 있으면 안전하게 차단됩니다.${unregisterLoss ? `\n\n${unregisterLoss}` : ""}`}
+        description={`"${unregisterTarget?.name ?? ""}" 프로젝트를 ez-code 목록에서 해제합니다. 로컬 폴더, Git 저장소, 대화 기록은 보존됩니다. 작업과 메모는 같은 폴더를 다시 등록하면 다시 보입니다.\n실행 중인 작업이나 응답이 필요한 요청, 열린 터미널이 있으면 안전하게 차단됩니다.${unregisterLoss ? `\n\n${unregisterLoss}` : ""}`}
         confirmLabel="등록 해제"
         danger
         onConfirm={async () => {

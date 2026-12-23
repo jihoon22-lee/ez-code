@@ -37,7 +37,7 @@ export interface WorkSlice {
   workProject: string;
   workItem: WorkItem | null;
   workDialog: WorkDialog | null;
-  /** Opens the screen; with an item, that one in it. */
+  /** Opens the screen; with an item, that one in it, in a part that lists its kind unless `tab` says another. */
   openWork: (tab?: WorkTab, item?: WorkItem) => void;
   /** Shows another part of the screen and leaves open what is open. */
   setWorkTab: (tab: WorkTab) => void;
@@ -45,6 +45,8 @@ export interface WorkSlice {
   showWorkItem: (item: WorkItem | null) => void;
   setWorkDialog: (dialog: WorkDialog | null) => void;
 }
+
+const listing = (item: WorkItem | undefined, now: WorkTab): WorkTab => (item?.kind === "note" ? "notes" : item && now === "notes" ? "list" : now);
 
 export const createWorkSlice: UISlice<WorkSlice> = (set) => ({
   workTab: "list",
@@ -54,7 +56,7 @@ export const createWorkSlice: UISlice<WorkSlice> = (set) => ({
   openWork: (tab, item) =>
     set((s) => ({
       mainView: "work",
-      workTab: tab ?? s.workTab,
+      workTab: tab ?? listing(item, s.workTab),
       workItem: item ?? null,
       // A filter that would hide what is opened gives way.
       workProject: item && s.workProject && s.workProject !== item.project ? "" : s.workProject,

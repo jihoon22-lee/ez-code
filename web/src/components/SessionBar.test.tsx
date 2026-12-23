@@ -4,9 +4,13 @@ import { expect, it, vi } from "vitest";
 import { componentFixture, provider, session } from "../../tests/component-fixture";
 import { sessionState } from "../../tests/session-state";
 import type { ProgressSummary } from "../lib/types";
+import { baseTask } from "../lib/wire-fixtures";
+import type { TaskRow } from "../lib/work";
 import { useAppStore } from "../store/app-store";
 import { progressArrived } from "../store/progress";
+import { useToasts } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
+import { reloadWork, taskArrived } from "../store/work";
 import { SessionBar } from "./SessionBar";
 
 const detail = {
@@ -27,7 +31,12 @@ const detail = {
 };
 const path = `/api/sessions/${encodeURIComponent(session.key)}/progress`;
 let told: object = detail;
-const { calls, render, get, click, button } = componentFixture(({ url }) => (url === path ? told : undefined));
+let task: TaskRow | undefined;
+const { calls, writes, render, get, click, button } = componentFixture(({ url, method, body }) => {
+  if (url === path) return told;
+  if (url === "/api/work") return { projects: [{ project: "p", tasks: task ? [task] : [], notes: [], closed: 0 }] };
+  if (method === "PATCH" && task) return (task = { ...task, ...body, revision: task.revision + 1, updated: task.updated + 1 });
+});
 
 const working = (over: Partial<ProgressSummary> = {}): ProgressSummary => ({
   state: "working", started: Date.now() - 360_000, signal: Date.now(), phase: "tool",
@@ -124,4 +133,35 @@ it("says why there is no plan when the Provider has no to-do tool, and leads to 
   // Not before the Daemon knows what the running process has.
   await act(async () => useAppStore.setState({ providers: [{ ...provider, protocol: "v2", capabilities: { ...capabilities, reasons: {} } }] }));
   expect(get("[data-session-bar]").textContent).not.toContain("할 일 도구");
+});
+
+it("has the task the session was given on top, also when the session rests, and completes it with a way back", async () => {
+  const openWork = vi.fn();
+  useUI.setState({ openWork });
+  const given = (target: string) => [{ kind: "session" as const, target, role: "assigned" as const, created: 1 }];
+  task = { ...baseTask, number: 7, status: "review", met: 2, total: 3, links: given(session.key) };
+  useAppStore.setState({ authState: "authenticated" });
+  await render(bar());
+  await act(async () => reloadWork());
+  const line = () => document.querySelector<HTMLElement>("[data-session-task]");
+  expect(line()!.textContent).toContain("확인 필요#7 로그인 고치기완료 조건 3개 중 2개 충족");
+  expect(document.querySelector("[aria-expanded]")).toBeNull();
+  await click(get('[title="작업 열기"]'));
+  expect(openWork).toHaveBeenCalledWith(undefined, { kind: "task", project: "p", id: "t1" });
+
+  await click("#7 완료");
+  expect(writes().at(-1)!.body).toEqual({ revision: 1, status: "done" });
+  expect(line()).toBeNull();
+  const told = useToasts.getState().items.at(-1)!;
+  expect(told).toMatchObject({ title: "#7 작업을 완료했습니다", action: { label: "되돌리기" } });
+  await act(async () => told.action!.run());
+  expect(writes().at(-1)!.body).toEqual({ revision: 2, status: "review" });
+  expect(line()).not.toBeNull();
+
+  // An agent that only wrote on a task, or had it before another session, is not at work on it.
+  await act(async () => taskArrived("p", (task = { ...task!, revision: 9, updated: 9, links: [...given(session.key), { kind: "session", target: "fixture~other", role: "assigned", created: 2 }] })));
+  expect(line()).toBeNull();
+  await act(async () => taskArrived("p", (task = { ...task!, revision: 10, updated: 10, links: [{ kind: "session", target: session.key, created: 3 }] })));
+  expect(line()).toBeNull();
+  task = undefined;
 });

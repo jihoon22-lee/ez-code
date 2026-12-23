@@ -2,9 +2,10 @@
 // the answer shown at once and a refusal told in a toast. The views that edit
 // more of a task keep its draft themselves.
 import { ApiError } from "../lib/api";
-import { deleteNote, deleteTask, fetchTask, STATUS_LABEL, TASK_CHANGED, updateTask, type Task, type TaskChange, type TaskRow, type TaskStatus } from "../lib/work";
+import type { Session } from "../lib/types";
+import { deleteNote, deleteTask, fetchTask, linkTask, STATUS_LABEL, TASK_CHANGED, updateTask, type Task, type TaskChange, type TaskRow, type TaskStatus } from "../lib/work";
 import { toast } from "./toast-store";
-import { noteGone, taskArrived, taskGone, type ListedNote, type ListedTask } from "./work";
+import { noteGone, taskArrived, taskGone, useWorkStore, type ListedNote, type ListedTask } from "./work";
 
 /** The words of a refusal, or `fallback` when there was no answer. */
 export function refusalText(err: unknown, fallback = "연결 상태를 확인한 뒤 다시 시도하세요."): string {
@@ -48,6 +49,18 @@ export function setTaskStatus(task: ListedTask, status: TaskStatus): Promise<boo
   return run(task, `#${task.number} 상태를 바꾸지 못했습니다`, { status }, (now) => now.status === task.status);
 }
 
+/** 완료 where only open tasks show: the task goes from there, and the toast has the way back. */
+export async function finishTask(task: ListedTask): Promise<void> {
+  if (!(await setTaskStatus(task, "done"))) return;
+  toast(`#${task.number} 작업을 완료했습니다`, "success", task.title, {
+    label: "되돌리기",
+    run: () => {
+      const now = useWorkStore.getState().tasks.find((t) => t.id === task.id);
+      if (now?.status === "done") void setTaskStatus(now, task.status);
+    },
+  });
+}
+
 export function setTaskPriority(task: ListedTask, priority: TaskRow["priority"]): Promise<boolean> {
   return run(task, `#${task.number} 우선순위를 바꾸지 못했습니다`, { priority }, () => true);
 }
@@ -55,6 +68,16 @@ export function setTaskPriority(task: ListedTask, priority: TaskRow["priority"])
 /** Puts a task before another one, or at the end, in a state. */
 export function moveTask(task: ListedTask, status: TaskStatus, before?: string): Promise<boolean> {
   return run(task, `#${task.number} 작업을 옮기지 못했습니다`, { move: { status, before } }, (now) => now.status === task.status);
+}
+
+/** Makes a session that is there already the one that works on a task. Nothing is sent to it. */
+export async function giveSessionTask(task: Pick<ListedTask, "project" | "id" | "number">, session: Pick<Session, "key" | "title">): Promise<void> {
+  try {
+    taskArrived(task.project, await linkTask(task.project, task.id, { kind: "session", target: session.key, label: session.title, role: "assigned" }));
+    toast(`#${task.number} 작업에 이 대화를 연결했습니다`, "success", "이제부터 하는 일의 진행과 결과가 작업에 보입니다.");
+  } catch (err) {
+    toast(`#${task.number} 작업에 연결하지 못했습니다`, "error", refusalText(err));
+  }
 }
 
 export async function removeTask(task: Pick<ListedTask, "project" | "id" | "number">): Promise<boolean> {

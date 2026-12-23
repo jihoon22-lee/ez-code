@@ -191,7 +191,10 @@ export function useWork<T>(select: (s: WorkState) => T): T {
   return useWorkStore(select);
 }
 
-/** The task a session works on, if any: the open one it was given last. */
+/** The open task a session was given last, unless the task went to another one since. */
 export function useSessionTask(key: string): ListedTask | undefined {
-  return useWork((s) => s.bySession[key]?.[0]);
+  return useWork((s) => {
+    const task = s.bySession[key]?.[0];
+    return task && isOpen(task) && assignedSession(task)?.target === key ? task : undefined;
+  });
 }

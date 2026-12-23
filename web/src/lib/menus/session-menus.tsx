@@ -7,6 +7,8 @@ import {
   ArchiveRestore,
   CalendarClock,
   ArrowLeftRight,
+  ListTodo,
+  Plus,
   Columns2,
   CornerLeftUp,
   Copy,
@@ -36,6 +38,7 @@ import type { Provider, Session } from "../types";
 import { isRunningStatus, pendingOf } from "../utils";
 import { allowedSessionActions } from "../../store/session-actions";
 import type { CollabAction } from "../../store/ui-store";
+import type { ListedTask } from "../../store/work";
 import type { AttentionItem } from "../types";
 import { PANE_TERMS } from "../pane-terms";
 import { clickShortcutLabel, shortcutLabel } from "../shortcuts";
@@ -126,7 +129,11 @@ export interface SessionMenuState {
   conversation?: ConversationExportState;
   /** "대화 압축" (absent, or not offered, without the Daemon's route). */
   compaction?: CompactionMenuState;
+  /** The open tasks the session has to do with, and others of its Project it could be given. */
+  tasks?: { own: readonly MenuTask[]; others: readonly MenuTask[] };
 }
+
+export type MenuTask = Pick<ListedTask, "id" | "project" | "number" | "title">;
 
 export interface SessionMenuActions {
   open: () => void;
@@ -146,6 +153,13 @@ export interface SessionMenuActions {
   compact?: () => void;
   /** "예약 만들기": only on a Daemon with scheduled prompts, and only for root sessions. */
   schedule?: () => void;
+  tasks?: {
+    open: (task: MenuTask) => void;
+    /** A new task that this session works on. */
+    create: () => void;
+    /** Makes the session the one that works on a task there is. */
+    link: (task: MenuTask) => void;
+  };
 }
 
 /** The "대화 복사·내보내기" submenu when the caller supplied its state and actions. */
@@ -270,6 +284,7 @@ export function buildSessionMenu(s: SessionMenuState, a: SessionMenuActions): Me
     items.push({ id: "fork", label: "세션 분기", icon: <GitFork size={ICON} />, disabled: Boolean(forkBlock), reason: forkBlock, onSelect: a.fork });
   }
   if (!s.isChild) items.push(collabMenu(s, a));
+  if (!s.isChild && s.tasks && a.tasks) items.push(taskMenu(session, s.tasks, a.tasks));
   if (!s.isChild && a.schedule) items.push(scheduleEntry(session, a.schedule));
   items.push("separator");
   if (s.childCount > 0) {
@@ -299,13 +314,39 @@ export function buildSessionMenu(s: SessionMenuState, a: SessionMenuActions): Me
   return items;
 }
 
+const taskEntry = (id: string, task: MenuTask, run: (task: MenuTask) => void): MenuNode => ({
+  id: `${id}-${task.number}`,
+  label: `#${task.number} ${task.title}`,
+  onSelect: () => run(task),
+});
+
+function taskMenu(session: Session, tasks: NonNullable<SessionMenuState["tasks"]>, a: NonNullable<SessionMenuActions["tasks"]>): MenuNode {
+  const reason = notGivable(session, "읽기 전용 리뷰 세션에는 작업을 맡길 수 없습니다");
+  const own = tasks.own.map((t) => taskEntry("task", t, a.open));
+  return {
+    id: "tasks",
+    label: "작업",
+    icon: <ListTodo size={ICON} />,
+    // What the session has can be looked at all the same.
+    disabled: Boolean(reason) && own.length === 0,
+    reason: own.length ? undefined : reason,
+    items: [
+      ...own,
+      "separator",
+      { id: "task-new", label: "이 대화로 작업 만들기…", icon: <Plus size={ICON} />, disabled: Boolean(reason), reason: own.length ? reason : undefined, onSelect: a.create },
+      ...(reason ? [] : [{ groupLabel: "이 대화가 하는 작업으로 연결" }, ...tasks.others.map((t) => taskEntry("task-link", t, a.link))]),
+    ],
+  };
+}
+
+/** Why nothing can be sent to a session later on, if so. */
+function notGivable(session: Session, review: string): string | undefined {
+  return session.readOnlyReview ? review : session.archived ? "보관된 세션은 먼저 복원하세요" : undefined;
+}
+
 /** Opens the schedules screen with a new schedule for this session. */
 export function scheduleEntry(session: Session, onSelect: () => void): MenuNode {
-  const reason = session.readOnlyReview
-    ? "읽기 전용 리뷰 세션에는 예약할 수 없습니다"
-    : session.archived
-      ? "보관된 세션은 먼저 복원하세요"
-      : undefined;
+  const reason = notGivable(session, "읽기 전용 리뷰 세션에는 예약할 수 없습니다");
   return { id: "schedule", label: "예약 만들기", icon: <CalendarClock size={ICON} />, disabled: Boolean(reason), reason, onSelect };
 }
 

@@ -89,7 +89,8 @@ export function commentTask(project: string, id: string, text: string): Promise<
   return api<Task>(taskPath(project, id, "/comments"), { body: { text } });
 }
 
-export function linkTask(project: string, id: string, link: Pick<TaskLink, "kind" | "target" | "label">): Promise<Task> {
+/** With the role `assigned`, what the session does from now on is work on the task. */
+export function linkTask(project: string, id: string, link: Pick<TaskLink, "kind" | "target" | "label" | "role">): Promise<Task> {
   return api<Task>(taskPath(project, id, "/links"), { body: link });
 }
 
