@@ -1,0 +1,208 @@
+package tasks
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// at is a time of the clock of a testStore, whose looks count seconds.
+func at(second int) int64 {
+	return time.Date(2026, 12, 24, 9, 0, second, 0, time.Local).UnixMilli()
+}
+
+// follow brings the tasks up to date with the runs of sessions.
+func (s *testStore) follow(runs map[string]Run) {
+	s.t.Helper()
+	if err := s.Follow(ctx, func(session string) (Run, bool) { r, ok := runs[session]; return r, ok }); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+// assign gives a task to sessions as the caller of Assign does.
+func (s *testStore) assign(t Task, by Actor, sessions ...string) error {
+	s.t.Helper()
+	for _, key := range sessions {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			s.t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if err := s.Assign(ctx, tx, here, t.ID, by, Link{Target: key, Label: "세션 " + key}); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			s.t.Fatal(err)
+		}
+	}
+	return nil
+}
+
+func (s *testStore) assigned(by Actor, in Draft, sessions ...string) Task {
+	s.t.Helper()
+	task := s.create(user, in)
+	if err := s.assign(task, by, sessions...); err != nil {
+		s.t.Fatal(err)
+	}
+	return s.reload(task)
+}
+
+// set makes the clock show a time for the next change.
+func (s *testStore) set(second int) {
+	s.now = func() time.Time { return time.UnixMilli(at(second)) }
+}
+
+// steps is a history in words: what happened, from what to what, and the text.
+func steps(history []Entry) []string {
+	out := []string{}
+	for _, e := range history {
+		if e.Kind == "linked" || e.Kind == "unlinked" {
+			e.To = ""
+		}
+		out = append(out, strings.Join(slices.DeleteFunc([]string{e.Kind, e.From, e.To, e.Text}, func(s string) bool { return s == "" }), " "))
+	}
+	return out
+}
+
+func TestAssign(t *testing.T) {
+	s := newStore(t)
+	for status, want := range map[string][]string{
+		Proposed: {"proposed", "accepted proposed doing", "assigned 세션 a"},
+		Todo:     {"created", "status todo doing", "assigned 세션 a"},
+		Held:     {"created", "status todo held", "status held doing", "assigned 세션 a"},
+		Doing:    {"created", "status todo doing", "assigned 세션 a"},
+	} {
+		for _, by := range []Actor{user, app} {
+			task := s.inStatus(status)
+			if status == Doing {
+				task = s.reload(task)
+			}
+			if err := s.assign(task, by, "a"); err != nil {
+				t.Fatal(err)
+			}
+			got := s.reload(task)
+			if got.Status != Doing || len(got.Links) == 0 || got.Links[len(got.Links)-1].Role != Assigned {
+				t.Errorf("%s by %s: %+v", status, by.Kind, got.Row)
+			}
+			equal(t, status, steps(got.History), want)
+			if last := got.History[len(got.History)-1]; last.Actor != by.Kind {
+				t.Errorf("%s was assigned by %s", status, last.Actor)
+			}
+			if edited := got.Revision > task.Revision; edited != (status != Doing) {
+				t.Errorf("%s: revision %d after %d", status, got.Revision, task.Revision)
+			}
+		}
+	}
+}
+
+func TestAssignRefusals(t *testing.T) {
+	s := newStore(t)
+	done := s.inStatus(Done)
+	s.unchanged(func() {
+		refused(t, s.assign(done, user, "a"), Limit, "The user marked this task as done. Open it again first.")
+		if err := s.assign(Task{Row: Row{ID: "tsk_none"}}, user, "a"); !errors.Is(err, ErrNotFound) {
+			t.Error(err)
+		}
+	})
+	var links []Link
+	for i := range maxLinks {
+		links = append(links, Link{Kind: LinkPR, Target: string(rune('A' + i))})
+	}
+	full := s.create(user, Draft{Title: "작업", Links: links})
+	s.unchanged(func() { refused(t, s.assign(full, user, "a"), Limit, "Take away a link first: there can be 50.") })
+	// One it has needs no room.
+	must(s.Unlink(ctx, here, full.ID, user, LinkPR, "A"))(t)
+	for range 2 {
+		if err := s.assign(full, user, "a"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Nothing is left of an assignment whose transaction does not go through.
+	task := s.create(user, Draft{Title: "작업"})
+	s.unchanged(func() {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Assign(ctx, tx, here, task.ID, user, Link{Target: "a"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Rollback(); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// A task that was given away at second 100, in the state of its session at
+// different times.
+func TestFollow(t *testing.T) {
+	working := func(started int) Run { return Run{Working: true, Started: at(started)} }
+	over := func(ended int) Run { return Run{Ended: at(ended), Outcome: "succeeded"} }
+	created := []string{"created", "status todo doing", "assigned 세션 a"}
+	for name, test := range map[string]struct {
+		runs   []map[string]Run
+		before func(*testStore, Task) // between the assignment and the runs
+		status string
+		says   []string
+	}{
+		"nothing yet":        {runs: []map[string]Run{{"a": {}}}, status: Doing},
+		"unknown session":    {runs: []map[string]Run{{}}, status: Doing},
+		"an older run":       {runs: []map[string]Run{{"a": over(90)}}, status: Doing},
+		"at work":            {runs: []map[string]Run{{"a": working(101)}}, status: Doing},
+		"over":               {runs: []map[string]Run{{"a": working(101)}, {"a": over(110)}}, status: Review, says: []string{"run succeeded", "status doing review"}},
+		"over between looks": {runs: []map[string]Run{{"a": over(110)}}, status: Review, says: []string{"run succeeded", "status doing review"}},
+		"told once":          {runs: []map[string]Run{{"a": over(110)}, {"a": over(110)}, {"a": over(110)}}, status: Review, says: []string{"run succeeded", "status doing review"}},
+		"goes on":            {runs: []map[string]Run{{"a": over(110)}, {"a": working(210)}}, status: Doing, says: []string{"run succeeded", "status doing review", "status review doing"}},
+		"is over again":      {runs: []map[string]Run{{"a": over(110)}, {"a": over(220)}}, status: Review, says: []string{"run succeeded", "status doing review", "run succeeded"}},
+		"decided in between": {runs: []map[string]Run{{"a": working(101)}}, before: (*testStore).back, status: Todo, says: []string{"status doing todo"}},
+		"decided and over":   {runs: []map[string]Run{{"a": over(160)}}, before: (*testStore).back, status: Review, says: []string{"status doing todo", "run succeeded", "status todo review"}},
+		"over, then decided": {runs: []map[string]Run{{"a": over(140)}}, before: (*testStore).back, status: Todo, says: []string{"status doing todo", "run succeeded"}},
+		"started after":      {runs: []map[string]Run{{"a": working(160)}}, before: (*testStore).back, status: Doing, says: []string{"status doing todo", "status todo doing"}},
+		"held":               {runs: []map[string]Run{{"a": over(160)}}, before: (*testStore).hold, status: Held, says: []string{"status doing held"}},
+		"one of two at work": {runs: []map[string]Run{{"a": over(160), "b": working(101)}}, before: (*testStore).second, status: Doing, says: []string{"assigned 세션 b", "run succeeded"}},
+		"both through":       {runs: []map[string]Run{{"a": over(160), "b": working(101)}, {"a": over(160), "b": over(170)}}, before: (*testStore).second, status: Review, says: []string{"assigned 세션 b", "run succeeded", "run succeeded", "status doing review"}},
+		"taken away":         {runs: []map[string]Run{{"a": over(160)}}, before: (*testStore).take, status: Doing, says: []string{"unlinked 세션 a"}},
+		"only linked":        {runs: []map[string]Run{{"x": over(160)}}, before: (*testStore).link, status: Doing, says: []string{"linked 세션 x"}},
+		"a linked one is given": {runs: []map[string]Run{{"x": over(155)}, {"x": over(170)}}, before: (*testStore).linkThenAssign, status: Review,
+			says: []string{"linked 세션 x", "assigned 세션 x", "run succeeded", "status doing review"}},
+	} {
+		s := newStore(t)
+		s.set(100)
+		task := s.assigned(user, Draft{Title: "작업"}, "a")
+		if test.before != nil {
+			s.set(150)
+			test.before(s, task)
+		}
+		s.set(200)
+		for _, runs := range test.runs {
+			s.follow(runs)
+		}
+		got := s.reload(task)
+		if got.Status != test.status {
+			t.Errorf("%s: %s", name, got.Status)
+		}
+		equal(t, name, steps(got.History), append(created[:len(created):len(created)], test.says...))
+	}
+}
+
+func (s *testStore) back(t Task) { s.update(t, user, Change{Status: ptr(Todo)}) }
+func (s *testStore) hold(t Task) { s.update(t, bot, Change{Status: ptr(Held)}) }
+func (s *testStore) take(t Task) { must(s.Unlink(ctx, here, t.ID, user, LinkSession, "a"))(s.t) }
+func (s *testStore) link(t Task) {
+	must(s.Link(ctx, here, t.ID, user, Link{Kind: LinkSession, Target: "x", Label: "세션 x"}))(s.t)
+}
+func (s *testStore) second(t Task) {
+	if err := s.assign(t, user, "b"); err != nil {
+		s.t.Fatal(err)
+	}
+}
+func (s *testStore) linkThenAssign(t Task) {
+	s.set(150)
+	s.link(t)
+	s.set(160)
+	if err := s.assign(t, user, "x"); err != nil {
+		s.t.Fatal(err)
+	}
+}

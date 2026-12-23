@@ -406,7 +406,7 @@ func (w *txn) edit(t *stored, in Change) ([]Entry, error) {
 
 // move gives the task the status and the place a change asks for. It returns
 // what the history tells of a new status, nil when there is none.
-func (w *txn) move(t *stored, in Change) (moved bool, entered *Entry, err error) {
+func (w *txn) move(t *stored, in Change) (moved bool, log *Entry, err error) {
 	from, to, before := t.Status, t.Status, ""
 	if in.Status != nil {
 		to = *in.Status
@@ -425,23 +425,34 @@ func (w *txn) move(t *stored, in Change) (moved bool, entered *Entry, err error)
 			return false, nil, err
 		}
 		if goes {
-			entered = &Entry{Kind: "status", From: from, To: to}
-			if from == Proposed {
-				entered.Kind = "accepted"
-			}
+			return true, entered(from, to), w.become(t, to, before)
 		}
 	}
-	if entered == nil && in.Move == nil {
+	if in.Move == nil {
 		return false, nil, nil
 	}
-	if t.position, moved, err = w.placeOf(*t, to, before); err != nil || entered == nil {
-		return moved, nil, err
+	t.position, moved, err = w.placeOf(*t, to, before)
+	return moved, nil, err
+}
+
+// entered is what the history tells of a new status.
+func entered(from, to string) *Entry {
+	if from == Proposed {
+		return &Entry{Kind: "accepted", From: from, To: to}
 	}
-	t.Status, t.Closed = to, 0
-	if to == Done {
+	return &Entry{Kind: "status", From: from, To: to}
+}
+
+// become gives a task another status and its place among those that have it.
+func (w *txn) become(t *stored, status, before string) (err error) {
+	if t.position, _, err = w.placeOf(*t, status, before); err != nil {
+		return err
+	}
+	t.Status, t.Closed = status, 0
+	if status == Done {
 		t.Closed, err = w.closing()
 	}
-	return true, entered, err
+	return err
 }
 
 // closing is when a task that is done now was done. No two of a place have the
