@@ -19,6 +19,8 @@ export const useIsOpen = (id: string) => useUI((s) => s.workItem?.kind === "task
 
 /** Opens the menu of the TaskMenuArea around it, below the button. */
 function openTaskMenu(e: MouseEvent<HTMLElement>) {
+  // Over selected text the browser's own menu would be kept.
+  window.getSelection()?.removeAllRanges();
   const { left, bottom } = e.currentTarget.getBoundingClientRect();
   e.currentTarget.dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: left, clientY: bottom + 2 }));
 }
