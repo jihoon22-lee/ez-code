@@ -221,7 +221,26 @@ func TestFromAChangeToAMergedPull(t *testing.T) {
 	if now := flow(); now.Repository != "ez-code-fixture/app" || now.Branch != "work" || now.Default != "main" || now.Changed.Files != 1 || now.Open.Files != 1 || now.Ahead != 0 || now.Login {
 		t.Errorf("%+v", now)
 	}
+	// What the user's own Git never adds stays here, and nothing goes to
+	// another address.
+	ignored := filepath.Join(os.Getenv("HOME"), "ignored")
+	if err := errors.Join(os.WriteFile(ignored, []byte("*.local\n"), 0o600), os.WriteFile(filepath.Join(f.repo, "keys.local"), []byte("private\n"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("git", "config", "--global", "core.excludesFile", "~/ignored")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	lifecycleGit(t, "-C", f.repo, "config", "remote.origin.pushurl", "git@github.com:somebody/else.git")
+	refusedSaying(t, f.call(t, "POST", at+"/pull", draft), 409, "다른 주소로도 Push")
+	lifecycleGit(t, "-C", f.repo, "config", "--unset", "remote.origin.pushurl")
 	pull := one(decoded[pullUpdate](t, f.call(t, "POST", at+"/pull", draft), 200))
+	if out := fixtureGitOutput(t, f.repo, "status", "--porcelain"); strings.TrimSpace(out) != "?? keys.local" {
+		t.Errorf("left behind: %q", out)
+	}
+	if err := os.Remove(filepath.Join(f.repo, "keys.local")); err != nil {
+		t.Fatal(err)
+	}
 	now := flow()
 	if !now.Login || now.Ahead != 1 || now.Unpushed != 0 || now.Pushed != now.Head || pull.Head != now.Head || now.Open.Files != 0 || now.Changed.Files != 1 || now.Commits[0].Subject != "fix: 코드" {
 		t.Errorf("%+v %+v", now, pull)

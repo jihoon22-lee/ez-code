@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -244,6 +247,9 @@ func (p *pullService) bring(w http.ResponseWriter, r *http.Request, in pullDraft
 	if hasPrePushHook(ctx, ws.Directory, env) {
 		return refuse(prePushHookReason)
 	}
+	if !pushesTo(ctx, ws.Directory, env, repository) {
+		return refuse("이 저장소의 origin은 다른 주소로도 Push하도록 설정되어 있습니다. remote.origin.url과 remote.origin.pushurl을 확인하세요.")
+	}
 	if in.Commit != "" {
 		if reason, err := g.commitAll(ctx, ws.Directory, in.Commit); gitRefused(w, reason, err) {
 			return "", "", false
@@ -257,7 +263,7 @@ func (p *pullService) bring(w http.ResponseWriter, r *http.Request, in pullDraft
 		return refuse("기준 브랜치에 없는 커밋이 없습니다. 변경을 커밋한 뒤 PR을 만드세요.")
 	}
 	ref := localBranch + branch
-	if out, err := remoteGit(ctx, ws.Directory, env, "push", "--set-upstream", "origin", ref+":"+ref); err != nil {
+	if out, err := remoteGit(ctx, ws.Directory, env, "push", "--no-follow-tags", "--set-upstream", "origin", ref+":"+ref); err != nil {
 		gitRemoteFailed(w, out)
 		return "", "", false
 	}
@@ -275,12 +281,61 @@ func (p *pullService) bring(w http.ResponseWriter, r *http.Request, in pullDraft
 	return repository, branch, true
 }
 
+// pushesTo reports whether a push to origin goes to a repository on GitHub and
+// nowhere else. A push has addresses of its own when the configuration names
+// some, and goes to each of them.
+func pushesTo(ctx context.Context, dir string, env []string, repository string) bool {
+	for _, key := range []string{"remote.origin.url", "remote.origin.pushurl"} {
+		cmd := exec.CommandContext(ctx, "/usr/bin/git", "config", "--null", "--get-all", key)
+		cmd.Dir, cmd.Env = dir, env
+		out, err := cmd.Output()
+		if err != nil && (key == "remote.origin.url" || !gitExit(err, 1)) {
+			return false
+		}
+		for address := range strings.SplitSeq(strings.TrimSuffix(string(out), "\x00"), "\x00") {
+			if name, err := githubOrigin(address); address != "" && (err != nil || !strings.EqualFold(name, repository)) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// userExcludes is the user's own list of files Git leaves alone everywhere,
+// /dev/null without one. Git in ez-code goes without it so that a list shows
+// everything, but what goes to GitHub unseen must not have a file in it that
+// the user's Git would never add.
+func userExcludes(ctx context.Context) (string, error) {
+	home, config := os.Getenv("HOME"), os.Getenv("XDG_CONFIG_HOME")
+	cmd := exec.CommandContext(ctx, "/usr/bin/git", "config", "--null", "--type=path", "--get", "core.excludesFile")
+	cmd.Dir, cmd.Env = "/", []string{"PATH=/usr/bin:/bin", "LANG=C", "HOME=" + home, "XDG_CONFIG_HOME=" + config}
+	out, err := cmd.Output()
+	path := strings.TrimSuffix(string(out), "\x00")
+	if gitExit(err, 1) {
+		if config == "" {
+			config = filepath.Join(home, ".config")
+		}
+		path, err = filepath.Join(config, "git/ignore"), nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(path); path == "" || errors.Is(err, os.ErrNotExist) {
+		return os.DevNull, nil
+	}
+	return path, nil
+}
+
 // commitAll commits all changes below the Workspace's folder, if there are any.
 func (g gitWorkspace) commitAll(ctx context.Context, directory, message string) (reason string, err error) {
 	if reason, err = g.blocked(ctx, gitGuard{}); err != nil || reason != "" {
 		return reason, err
 	}
-	if _, err = g.git(ctx, 16<<10, "add", "-A", "--", "."); err != nil {
+	excludes, err := userExcludes(ctx)
+	if err != nil {
+		return "", err
+	}
+	if _, err = g.git(ctx, 16<<10, "-c", "core.excludesFile="+excludes, "add", "-A", "--", "."); err != nil {
 		return "변경을 스테이징하지 못했습니다.", nil
 	}
 	if _, err = g.git(ctx, 1024, "diff", "--cached", "--quiet"); err == nil {
