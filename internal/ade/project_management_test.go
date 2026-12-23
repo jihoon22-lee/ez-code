@@ -180,6 +180,9 @@ func TestProjectWorkspaceAttachDetachPreservesFilesAndIdentity(t *testing.T) {
 	if err != nil || len(added.Workspaces) != 2 || added.Workspaces[0] != initial.Workspaces[0] {
 		t.Fatalf("linked worktree = %+v, %v", added, err)
 	}
+	if workspaceGitBranchCached(linked) == "" {
+		t.Error("the first list with the Workspace does not say what is checked out in it")
+	}
 	duplicate, err := reg.attachWorkspace(initial.ID, linked, false)
 	if err != nil || !slices.Equal(added.Workspaces, duplicate.Workspaces) {
 		t.Fatalf("repeating workspace attach = %+v, %v", duplicate, err)
