@@ -264,6 +264,7 @@ function ExistingSession({
 }) {
   const busy = atWork(useProgress(chosen?.key ?? ""));
   const name = (id: string) => providers.find((p) => p.id === id)?.name ?? id;
+  const online = onlineProviders(providers).some((p) => p.id === chosen?.provider);
   return (
     <div className="space-y-1.5">
       <Select aria-label="세션" className="w-full" value={chosen?.key ?? ""} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
@@ -274,7 +275,11 @@ function ExistingSession({
         ))}
       </Select>
       {chosen && <SessionLine sessionKey={chosen.key} className="px-0.5 text-[12px]" />}
-      {busy && <p className="px-0.5 text-[12px] text-dim">지금 하는 일이 끝나면 이어서 전합니다.</p>}
+      {chosen && !online ? (
+        <p className="px-0.5 text-[12px] text-warning">{name(chosen.provider)} Provider가 실행 중이 아니어서 지금은 맡길 수 없습니다.</p>
+      ) : (
+        busy && <p className="px-0.5 text-[12px] text-dim">지금 하는 일이 끝나면 이어서 전합니다.</p>
+      )}
     </div>
   );
 }

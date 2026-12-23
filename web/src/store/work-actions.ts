@@ -7,9 +7,10 @@ import { deleteNote, deleteTask, fetchTask, linkTask, STATUS_LABEL, TASK_CHANGED
 import { toast } from "./toast-store";
 import { noteGone, taskArrived, taskGone, useWorkStore, type ListedNote, type ListedTask } from "./work";
 
-/** The words of a refusal, or `fallback` when there was no answer. */
-export function refusalText(err: unknown, fallback = "연결 상태를 확인한 뒤 다시 시도하세요."): string {
-  return err instanceof ApiError && err.message ? err.message : fallback;
+/** The words of a refusal; `lost` instead, if given, when no answer came and nobody knows what was done. */
+export function refusalText(err: unknown, lost?: string): string {
+  if (err instanceof ApiError && err.message && (err.status > 0 || !lost)) return err.message;
+  return lost ?? "연결 상태를 확인한 뒤 다시 시도하세요.";
 }
 
 const changedMeanwhile = (err: unknown) => err instanceof ApiError && err.code === TASK_CHANGED;
