@@ -317,14 +317,15 @@ def check_task(ctx, provider):
     assert row["title"] == f"#{task['number']} {task['title']}", row
     home = project["workspaces"][0]["id"]
     trees = {w["id"]: w for p in api("/api/state")["projects"] if p["id"] == project["id"] for w in p["workspaces"]}
-    assert row["workspace"] != home and trees[row["workspace"]]["branch"] == f"task-{task['number']}", (row, trees)
+    tree = trees[row["workspace"]]
+    assert row["workspace"] != home and tree["branch"] == f"task-{task['number']}", (row, trees)
     wait_run_ended(key, set(), what)
     settled_once(ctx, key, mark, what)
     assert set(ctx.fixture.efforts[mark]) == {VARIANT}, (version, ctx.fixture.efforts[mark])
     told = user_messages(key, mark)[0]["text"]
     assert told.startswith(f"# 작업 #{task['number']}: {task['title']}\n") and "- [ ] c1: 답이 온다" in told, told
     done = wait_until(lambda: (now := api(path + "/" + task["id"])) and now["status"] == "review" and now, timeout=30, message=f"{what}: the task did not hear of the end of the run")
-    assert [(link["kind"], link["target"], link.get("role")) for link in done["links"]] == [("session", key, "assigned"), ("workspace", row["workspace"], None)], done["links"]
+    assert [(link["kind"], link["target"], link.get("role")) for link in done["links"]] == [("session", key, "assigned"), ("workspace", tree["directory"], None)], done["links"]
     steps = [(e["kind"], e["actor"], e.get("to", "")) for e in done["history"]]
     assert steps == [("created", "user", ""), ("status", "app", "doing"), ("assigned", "app", ""), ("run", "app", "succeeded"), ("status", "app", "review")], steps
     print(f"{version}: a schedule gave a task to a new session in its own Worktree ({VARIANT} from the first request on); the task went to 확인 필요", flush=True)
