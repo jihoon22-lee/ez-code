@@ -30,12 +30,13 @@ type followNative struct {
 	// the inbox, "drop" closes the connection without an answer, "ok"
 	// answers 200 without showing the message, and "hang" waits for
 	// release, then stores the message and shows it.
-	post         string
-	release      chan struct{}
-	lookFail     bool
-	failLook     map[int32]bool // history lookups, by number, that fail
-	activityFail bool
-	running      bool
+	post          string
+	release       chan struct{}
+	lookFail      bool
+	failLook      map[int32]bool // history lookups, by number, that fail
+	activityFail  bool
+	firstActivity <-chan struct{} // optional barrier before the first activity response
+	running       bool
 	// With "keep": the text Native shows for the message instead of the one
 	// sent, as a message whose projection differs would.
 	storeAs string
@@ -93,6 +94,17 @@ func (n *followNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n.mu.Lock()
+	if r.URL.Path == "/api/session/active" && n.firstActivity != nil {
+		resume := n.firstActivity
+		n.firstActivity = nil
+		n.mu.Unlock()
+		select {
+		case <-resume:
+		case <-r.Context().Done():
+			return
+		}
+		n.mu.Lock()
+	}
 	defer n.mu.Unlock()
 	switch {
 	case r.URL.Path == "/api/session/active":
@@ -317,7 +329,12 @@ func TestAHeldSessionTakesTheNextPromptOnceNativeIsIdle(t *testing.T) {
 		t.Fatalf("the looks that end a hold are %s apart; the hold without a run lasts two of them", idle)
 	}
 	s, p, row, native := followSetup(t)
-	native.set(func() { native.post = "ok" })
+	// Native is idle throughout. Don't let two idle observations release
+	// the hold while the test goroutine is still reaching the second prompt.
+	resume := make(chan struct{})
+	release := sync.OnceFunc(func() { close(resume) })
+	defer release()
+	native.set(func() { native.post, native.firstActivity = "ok", resume })
 	ctx := context.Background()
 	if rec, err := s.submitIdentifiedPrompt(ctx, p, row, token()[:32], "first"); err != nil || rec.Status != "accepted" {
 		t.Fatalf("first prompt = %+v %v", rec, err)
@@ -328,6 +345,7 @@ func TestAHeldSessionTakesTheNextPromptOnceNativeIsIdle(t *testing.T) {
 	if got := native.posts.Load(); got != 1 {
 		t.Fatalf("Native received %d prompts while the first held the session", got)
 	}
+	release()
 	eventually(t, "the hold stayed although Native is idle and no run began", func() bool { return !sending(s, row.Key) })
 	if rec, err := s.submitIdentifiedPrompt(ctx, p, row, token()[:32], "third"); err != nil || rec.Status != "accepted" {
 		t.Fatalf("a prompt after the hold ended = %+v %v", rec, err)
