@@ -47,21 +47,33 @@ jobs:
         run: go vet -tags sqlite_fts5 ./... && go test -race -tags sqlite_fts5 ./...
       - name: Verify OpenTelemetry Weaver registry, codegen parity and live-check
         run: python3 scripts/weaver-check.py
-      - name: Reopen real Pi and OMP histories using local model fixtures
+      # The two releases of each that ez-code supports: the newest, and the one
+      # an installation may still run. A test that found no CLI on its PATH
+      # skips itself, so each has to be named as passed.
+      - name: Check real Pi and OMP releases against local model fixtures
         run: |
           set -euo pipefail
           agents=$(mktemp -d "$RUNNER_TEMP/agents-XXXXXXXX")
-          curl --retry 3 -fsSL https://github.com/earendil-works/pi/releases/download/v1.10.0/pi-linux-x64.tar.gz -o "$agents/pi.tar.gz"
-          curl --retry 3 -fsSL https://github.com/can1357/oh-my-pi/releases/download/v19.8.0/omp-linux-x64 -o "$agents/omp"
-          echo "9d3ab63c88f9974b74526b206592f50b2ef6e5858a5016d174a0234b28a6bd82  $agents/pi.tar.gz" | sha256sum -c -
-          echo "202ea9bf9120e897755d125a5082f43dc6a6843af80dc6f82bbaff201611ab41  $agents/omp" | sha256sum -c -
-          tar -xzf "$agents/pi.tar.gz" -C "$agents"
-          chmod 700 "$agents/omp"
-          test -x "$agents/pi/pi"
-          PATH="$agents/pi:$agents:$PATH" go test -race -tags sqlite_fts5 ./internal/ade -run '^TestRealOMPACPAndPiRPCWithLocalMockLLM$' -count=1 -v | tee "$agents/real-tests.log"
-          for adapter in real-pi-rpc real-omp-acp; do
-            grep -F -- "--- PASS: TestRealOMPACPAndPiRPCWithLocalMockLLM/$adapter " "$agents/real-tests.log"
-          done
+          go test -race -tags sqlite_fts5 -c -o "$agents/ade.test" ./internal/ade
+          check() {
+            local pi="$1" pi_digest="$2" omp="$3" omp_digest="$4" dir="$agents/$1-$3" passed
+            mkdir "$dir"
+            curl --retry 3 -fsSL "https://github.com/earendil-works/pi/releases/download/v$pi/pi-linux-x64.tar.gz" -o "$dir/pi.tar.gz"
+            curl --retry 3 -fsSL "https://github.com/can1357/oh-my-pi/releases/download/v$omp/omp-linux-x64" -o "$dir/omp"
+            echo "$pi_digest  $dir/pi.tar.gz" | sha256sum -c -
+            echo "$omp_digest  $dir/omp" | sha256sum -c -
+            tar -xzf "$dir/pi.tar.gz" -C "$dir"
+            chmod 700 "$dir/omp"
+            test -x "$dir/pi/pi"
+            (cd internal/ade && PATH="$dir/pi:$dir:$PATH" "$agents/ade.test" -test.run '^TestReal(OMP|Pi)' -test.v) | tee "$dir/tests.log"
+            for passed in TestRealOMPACPAndPiRPCWithLocalMockLLM/real-{pi-rpc,omp-acp} TestReal{OMP,Pi}ReportsItsProgress; do
+              grep -F -- "--- PASS: $passed " "$dir/tests.log"
+            done
+          }
+          check 1.10.0 9d3ab63c88f9974b74526b206592f50b2ef6e5858a5016d174a0234b28a6bd82 \
+            19.8.0 202ea9bf9120e897755d125a5082f43dc6a6843af80dc6f82bbaff201611ab41
+          check 1.11.0 347e2f9f2a33eca08b60587e227ea9262772bf1f344708a9b7fc31f7d2bcb6ba \
+            19.8.11 9cd33b371410ebbffb362b85fe7243161371a7c3810ce663a2216bc57e8e1936
       # Without the tag the same code takes its fallback for a SQLite that has
       # no FTS5, which is what a plain `go build` gives.
       - name: Run the suite without FTS5
@@ -122,8 +134,8 @@ jobs:
     timeout-minutes: 40
     strategy:
       fail-fast: false
-      # The suites are split so that every shard has about 13 minutes of them,
-      # on all four pinned versions, after two to three minutes to get ready.
+      # The suites are split so that every shard has about as many minutes of
+      # them, on every pinned version, after two to three minutes to get ready.
       # Mean seconds per suite in six runs leading up to v0.11.0: schedule 737,
       # faults 691, recovery 585, trust 536, native 499, shell 333, journey 294,
       # experience 293, usage 264, push 225, extensions 211, workspace 207,
@@ -139,7 +151,7 @@ jobs:
           - shard: b
             suites: journey push workspace read-only
           - shard: c
-            suites: v2 v2-251 v2-263 native usage
+            suites: v2 v2-251 v2-263 v2-267 native usage
           - shard: d
             suites: recovery extensions
           - shard: e
@@ -391,7 +403,7 @@ jobs:
           BASELINES: ${{ matrix.baselines }}
         run: |
           fixtures=$(mktemp -d)
-          EZ_CODE_INSTANCE_ROOT="$fixtures" ./scripts/setup-dev-providers.py --providers quad-v2
+          EZ_CODE_INSTANCE_ROOT="$fixtures" ./scripts/setup-dev-providers.py --providers penta-v2
           scope=()
           # By name, so that a baseline that was not fetched ends the shard.
           for version in $BASELINES; do

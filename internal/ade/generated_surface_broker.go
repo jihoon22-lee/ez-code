@@ -18,7 +18,8 @@ import (
 )
 
 const (
-	surfacePendingLimit     = 8
+	// Room for every Provider's share below with eight of them.
+	surfacePendingLimit     = 32
 	surfaceProviderPending  = 4
 	surfaceWorkspacePending = 2
 	surfaceSessionRetained  = 24

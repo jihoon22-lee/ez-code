@@ -345,7 +345,7 @@ function WorkspaceAutomations({
           <EmptyState
             icon={<Zap size={18} />}
             title={loading ? "자동화를 불러오는 중…" : "등록된 OpenCode 자동화가 없습니다"}
-            description="OpenCode 2.6.3의 네이티브 자동화(프롬프트·셸 명령·코드)를 만들고 인라인으로 수정·실행할 수 있습니다."
+            description="OpenCode 2.6.3 이상의 네이티브 자동화(프롬프트·셸 명령·코드)를 만들고 인라인으로 수정·실행할 수 있습니다."
           />
         </div>
       ) : (
