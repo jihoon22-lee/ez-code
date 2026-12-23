@@ -408,6 +408,9 @@ var registrySteps = []storeStep{
 	// v0.12.0: the commands the user registered for a Project, and their runs
 	// (commands.Schema).
 	{stmt: commands.Schema},
+	// v0.12.0: which text of the Project's pinned notes a session was last told,
+	// and when.
+	{stmt: `CREATE TABLE IF NOT EXISTS note_deliveries(session TEXT PRIMARY KEY, digest TEXT NOT NULL, sent INTEGER NOT NULL)`},
 	{table: "projects", column: "github_login", stmt: `ALTER TABLE projects ADD COLUMN github_login INTEGER NOT NULL DEFAULT 0`},
 	// v0.12.0: what an agent CLI that keeps its sessions to itself does not
 	// tell again after a restart (agentRecord). Releases before it name the

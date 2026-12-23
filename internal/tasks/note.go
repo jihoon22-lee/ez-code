@@ -132,8 +132,9 @@ func onlyUserPins() error {
 }
 
 // UpdateNote changes a note. revision is the one the change was made from, as
-// in Update. An agent never takes away what the user wrote or pinned: it only
-// adds to such a note, and the note stays the user's.
+// in Update. An agent never takes away what the user wrote: it only adds to
+// such a note, and the note stays the user's. A pinned one it leaves alone:
+// every new session is told what stands there (Store.Pinned).
 func (s *Store) UpdateNote(ctx context.Context, place, id string, by Actor, revision int64, in NoteChange) (Note, error) {
 	in, err := in.check(by)
 	if err != nil {
@@ -195,8 +196,9 @@ func (in NoteChange) check(by Actor) (NoteChange, error) {
 }
 
 func (w *txn) updateNote(n Note, in NoteChange) (bool, error) {
-	if w.by.Kind == Agent && (in.Title != nil && *in.Title != n.Title || in.Body != nil && *in.Body != n.Body) {
-		if err := mayReplace(n); err != nil {
+	if w.by.Kind == Agent {
+		replaces := in.Title != nil && *in.Title != n.Title || in.Body != nil && *in.Body != n.Body
+		if err := agentMay(n, replaces); err != nil && (replaces || in.Append != "") {
 			return false, err
 		}
 	}
@@ -230,13 +232,14 @@ func (w *txn) updateNote(n Note, in NoteChange) (bool, error) {
 	return true, w.record(n.ID, Entry{Kind: "edited", Text: strings.Join(fields, ",")})
 }
 
-// mayReplace refuses an agent another title or text for a note it may only add to.
-func mayReplace(n Note) error {
+// agentMay refuses an agent any change of a pinned note, and another title or
+// text for one the user wrote.
+func agentMay(n Note, replace bool) error {
 	switch {
 	case n.Pinned:
-		return refuse(Forbidden, "고정한 메모에 에이전트는 덧붙일 수만 있습니다.",
-			"The user pinned this note. Add to its end with append and without a title, or create a new note.")
-	case n.Editor != Agent:
+		return refuse(Forbidden, "고정한 메모는 사용자만 바꿀 수 있습니다.",
+			"The user pinned this note, and only the user changes it. Create a new note instead.")
+	case replace && n.Editor != Agent:
 		return refuse(Forbidden, "사용자가 쓴 메모에 에이전트는 덧붙일 수만 있습니다.",
 			"The user wrote this note. Add to its end with append and without a title, or create a new note.")
 	}

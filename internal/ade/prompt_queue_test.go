@@ -79,7 +79,7 @@ func (n *queueNative) serve(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		var body obj
 		_ = json.Unmarshal(raw, &body)
-		message := obj{"id": body["id"], "sessionID": session, "type": "user", "text": body["text"], "payload": obj{"text": body["text"]}}
+		message := obj{"id": body["id"], "sessionID": session, "type": "user", "text": body["text"], "files": body["files"], "payload": obj{"text": body["text"]}}
 		if n.status != 0 {
 			if n.status == http.StatusBadGateway {
 				// The write arrived; only its answer was lost.

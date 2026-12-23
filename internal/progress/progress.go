@@ -64,6 +64,8 @@ type Tracker struct {
 	note     *Note
 	texts    []Text
 	signal   int64
+	// compacted is when the conversation was last cut down to a summary.
+	compacted int64
 }
 
 // run is the work on one request of the user. It can take several runs of the
@@ -217,6 +219,9 @@ func (t *Tracker) apply(typ string, data map[string]any, at int64) bool {
 		t.run.chore = t.run.open && t.message == "" && text(data["reason"]) == "manual"
 	case "session.compaction.ended", "session.compaction.failed":
 		t.phase = "model"
+		if typ == "session.compaction.ended" {
+			t.compacted = at
+		}
 	case "session.plan.updated":
 		t.plan = items(list(data["entries"]))
 	case "session.subagent.updated":

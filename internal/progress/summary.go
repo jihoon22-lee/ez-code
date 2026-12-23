@@ -348,18 +348,23 @@ type Saved struct {
 	Chore   bool   `json:"chore,omitempty"`
 	Files   int    `json:"files,omitempty"`
 	Plan    []Item `json:"plan,omitempty"`
+	// Compacted is when the conversation was last cut down to a summary.
+	Compacted int64 `json:"compacted,omitempty"`
 }
+
+// Compacted is when the conversation was last cut down to a summary; 0: never.
+func (t *Tracker) Compacted() int64 { return t.compacted }
 
 func (t *Tracker) Save() Saved {
 	return Saved{Started: t.run.Started, Latest: t.run.Latest, Ended: t.run.Ended, Outcome: t.run.Outcome,
-		Chore: t.run.chore, Files: t.fileCount(), Plan: slices.Clone(t.plan)}
+		Chore: t.run.chore, Files: t.fileCount(), Plan: slices.Clone(t.plan), Compacted: t.compacted}
 }
 
 // Restore puts a new tracker where the saved one was. A run that had not ended
 // is still open: Observe or Recover tells what became of it.
 func (t *Tracker) Restore(s Saved) {
 	t.run = run{Started: s.Started, Latest: s.Latest, Ended: s.Ended, Outcome: s.Outcome, chore: s.Chore, open: s.Started > 0 && s.Ended == 0}
-	t.oldFiles, t.plan = s.Files, slices.Clone(s.Plan)
+	t.oldFiles, t.plan, t.compacted = s.Files, slices.Clone(s.Plan), s.Compacted
 }
 
 func (t *Tracker) fileCount() int { return max(len(t.files), t.oldFiles) }
