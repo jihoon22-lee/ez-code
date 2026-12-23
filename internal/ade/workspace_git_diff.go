@@ -28,10 +28,16 @@ func (v gitVersion) binary() bool {
 }
 
 func (g gitWorkspace) headEntry(ctx context.Context, path string) (gitEntry, error) {
-	if g.head == "" {
+	return g.treeEntry(ctx, g.head, path)
+}
+
+// treeEntry is the entry of a path below the Workspace's folder in a commit or
+// a tree.
+func (g gitWorkspace) treeEntry(ctx context.Context, tree, path string) (gitEntry, error) {
+	if tree == "" {
 		return gitEntry{}, nil
 	}
-	out, err := g.git(ctx, 8192, "ls-tree", "-z", "--full-tree", g.head, "--", g.prefix+path)
+	out, err := g.git(ctx, 8192, "ls-tree", "-z", "--full-tree", tree, "--", g.prefix+path)
 	if err != nil || len(out) == 0 {
 		return gitEntry{}, err
 	}
@@ -40,7 +46,7 @@ func (g gitWorkspace) headEntry(ctx context.Context, path string) (gitEntry, err
 	fields := strings.Fields(string(head))
 	if !ok || len(remaining) != 0 || !named || string(name) != g.prefix+path || len(fields) != 3 ||
 		(fields[1] != "blob" && fields[1] != "commit" && fields[1] != "tree") || !validGitOID(fields[2]) {
-		return gitEntry{}, errors.New("invalid Git HEAD entry")
+		return gitEntry{}, errors.New("invalid Git tree entry")
 	}
 	if fields[1] == "tree" {
 		return gitEntry{}, nil
