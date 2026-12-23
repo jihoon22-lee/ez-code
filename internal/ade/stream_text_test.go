@@ -102,7 +102,7 @@ func TestDeltaPayloadGrowsWithInput(t *testing.T) {
 		payload := 0
 		for i := 0; i < n; i++ {
 			s.nativeEvent(context.Background(), p, packet)
-			event := s.history[len(s.history)-1]
+			event := lastEvent(s, "text-delta")
 			var delta textDelta
 			if json.Unmarshal(event.Data, &delta) != nil || delta.Offset != i*16 || delta.Delta != chunk {
 				t.Fatalf("invalid offset or delta at %d", i)
@@ -145,7 +145,7 @@ func TestPreviewStartedAfterAStreamGapIsUnverified(t *testing.T) {
 		}
 	}
 	var last textDelta
-	_ = json.Unmarshal(s.history[len(s.history)-1].Data, &last)
+	_ = json.Unmarshal(lastEvent(s, "text-delta").Data, &last)
 	if !last.Unverified {
 		t.Fatalf("the delta does not carry the mark: %+v", last)
 	}

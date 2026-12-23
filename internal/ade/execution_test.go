@@ -3,6 +3,7 @@ package ade
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -157,6 +158,16 @@ func TestARunCutWithItsProviderProcessIsRecognised(t *testing.T) {
 	}
 }
 
+// lastEvent is the newest of a kind that browsers were sent. Callers hold the lock.
+func lastEvent(s *State, kind string) Event {
+	for _, e := range slices.Backward(s.history) {
+		if e.Kind == kind {
+			return e
+		}
+	}
+	return Event{}
+}
+
 // The session row says when its "interrupted" is that of a run cut with its
 // Provider process, which nobody stopped, and stops saying so with the next
 // run. A run the user stopped is not marked, and its row carries no field.
@@ -197,10 +208,10 @@ func TestTheSessionRowSaysItsRunWasCut(t *testing.T) {
 		t.Fatalf("the row of a run cut with its Provider: %+v", got)
 	}
 	s.mu.Lock()
-	last := s.history[len(s.history)-1]
+	last := lastEvent(s, "session")
 	s.mu.Unlock()
-	if last.Kind != "session" || !strings.Contains(string(last.Data), `"cut":true`) {
-		t.Fatalf("the browsers were not told: %s %s", last.Kind, last.Data)
+	if !strings.Contains(string(last.Data), `"cut":true`) {
+		t.Fatalf("the browsers were not told: %s", last.Data)
 	}
 
 	save("running")
