@@ -7,8 +7,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
-	"ez-code/internal/redact"
 )
 
 // stored is a task with what only the store knows of it.
@@ -493,26 +491,6 @@ func (s *Store) Comment(ctx context.Context, place, ref string, by Actor, text s
 		return Task{}, err
 	}
 	return s.Update(ctx, place, ref, by, 0, Change{Comment: text})
-}
-
-// Record writes into a task's history what ez-code did with it: that it was
-// assigned to a session, whose title is the text, or how a run went.
-func (s *Store) Record(ctx context.Context, place, ref string, by Actor, kind, text string) error {
-	switch {
-	case by.Kind != App:
-		return refuse(Forbidden, "이 기록은 ez-code만 남길 수 있습니다.", "Only ez-code writes this. Add a comment.")
-	case kind == "run":
-		// How a run went can be the text of an error.
-		text = clip(redact.Secrets(oneLine(text)), maxRun)
-	case kind == "assigned":
-		text = clip(oneLine(text), maxLabel)
-	default:
-		return refuse(Invalid, "작업에 남길 수 없는 기록입니다.", "Record assigned or run.")
-	}
-	_, err := s.changeTask(ctx, place, ref, by, func(w *txn, t *stored) (bool, error) {
-		return true, w.say(t.ID, Entry{Kind: kind, Text: text})
-	})
-	return err
 }
 
 // say adds to the history of a task that did not itself change.

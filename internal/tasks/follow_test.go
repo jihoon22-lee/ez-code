@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -49,6 +50,17 @@ func (s *testStore) assigned(by Actor, in Draft, sessions ...string) Task {
 		s.t.Fatal(err)
 	}
 	return s.reload(task)
+}
+
+// ran writes how a run went into the history of a task, and nothing else.
+func (s *testStore) ran(t Task, text string) {
+	s.t.Helper()
+	err := s.write(ctx, here, app, func(w *txn) (bool, error) {
+		return true, w.say(t.ID, Entry{Kind: "run", Text: text})
+	})
+	if err != nil {
+		s.t.Fatal(err)
+	}
 }
 
 // set makes the clock show a time for the next change.
@@ -110,12 +122,12 @@ func TestAssignRefusals(t *testing.T) {
 	})
 	var links []Link
 	for i := range maxLinks {
-		links = append(links, Link{Kind: LinkPR, Target: string(rune('A' + i))})
+		links = append(links, Link{Kind: LinkPR, Target: fmt.Sprint("owner/name#", i+1)})
 	}
 	full := s.create(user, Draft{Title: "작업", Links: links})
 	s.unchanged(func() { refused(t, s.assign(full, user, "a"), Limit, "Take away a link first: there can be 50.") })
 	// One it has needs no room.
-	must(s.Unlink(ctx, here, full.ID, user, LinkPR, "A"))(t)
+	must(s.Unlink(ctx, here, full.ID, user, LinkPR, "owner/name#1"))(t)
 	for range 2 {
 		if err := s.assign(full, user, "a"); err != nil {
 			t.Fatal(err)
@@ -250,5 +262,24 @@ func (s *testStore) linkThenAssign(t Task) {
 	s.set(160)
 	if err := s.assign(t, user, "x"); err != nil {
 		s.t.Fatal(err)
+	}
+}
+
+// What went wrong with a run is the text of a program. Agents read it as they
+// read what was written for them.
+func TestTextOfARun(t *testing.T) {
+	s := newStore(t)
+	task := s.assigned(user, Draft{Title: "작업"}, "a")
+	for i, text := range [][2]string{
+		{"실패했다:\n 키 " + madeUp + " 거부", "실패했다: 키 <REDACTED> 거부"},
+		{"실패\u200b했다: 키 " + madeUp[:9] + "\u2060" + madeUp[9:], "실패했다: 키 <REDACTED>"},
+		{strings.Repeat("끝", 2*maxRun), strings.Repeat("끝", maxRun-1) + "…"},
+		{"", ""},
+	} {
+		s.follow(map[string]Run{"a": {Ended: at(100 + i), Outcome: "failed", Text: text[0]}})
+		runs := slices.DeleteFunc(s.reload(task).History, func(e Entry) bool { return e.Kind != "run" })
+		if len(runs) != i+1 || runs[i].Text != text[1] || runs[i].To != "failed" {
+			t.Errorf("%q is told as %+v", text[0], runs)
+		}
 	}
 }

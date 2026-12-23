@@ -129,7 +129,9 @@ func (s *Store) follow(ctx context.Context, g given, runs map[string]Run) error 
 				return false, err
 			}
 			w.by.Session, w.by.Label = to.key, to.label
-			if err := w.say(g.id, Entry{Kind: "run", To: run.Outcome, Text: clip(redact.Secrets(oneLine(run.Text)), maxRun)}); err != nil {
+			// What went wrong comes from a program, and agents read it too.
+			text := clip(redact.Secrets(oneLine(visible(run.Text))), maxRun)
+			if err := w.say(g.id, Entry{Kind: "run", To: run.Outcome, Text: text}); err != nil {
 				return false, err
 			}
 		}

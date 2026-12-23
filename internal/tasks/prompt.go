@@ -77,6 +77,8 @@ func tooLong() error {
 
 func (t Task) howTo(tools bool) []string {
 	const ask = "결정이 필요하거나 막히면 이 대화에서 물어봐 주세요."
+	// A session can be older than the tools: it keeps those it began with.
+	const without = "이 도구들이 보이지 않으면 같은 내용을 답의 마지막에 적어 주세요."
 	switch {
 	case tools && len(t.Criteria) > 0:
 		return []string{
@@ -84,12 +86,14 @@ func (t Task) howTo(tools bool) []string {
 			ask,
 			"모두 끝나면 상태를 `review`로 바꿔 주세요. 완료 처리는 제가 확인하고 합니다.",
 			"이 작업 밖의 할 일을 찾으면 하지 말고 `ez_task_propose`로 제안해 주세요.",
+			without,
 		}
 	case tools:
 		return []string{
 			ask,
 			fmt.Sprintf("끝나면 `ez_task_update`로 작업 %d에 결과를 댓글로 남기고 상태를 `review`로 바꿔 주세요. 완료 처리는 제가 확인하고 합니다.", t.Number),
 			"이 작업 밖의 할 일을 찾으면 하지 말고 `ez_task_propose`로 제안해 주세요.",
+			without,
 		}
 	case len(t.Criteria) > 0:
 		return []string{ask, "끝나면 조건마다 만족했는지와 그 근거를 답의 마지막에 적어 주세요.", "이 작업 밖의 할 일을 찾으면 하지 말고 답에 적어 주세요."}

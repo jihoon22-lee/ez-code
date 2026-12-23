@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -107,6 +108,10 @@ func checkDates(starts, due string) error {
 
 var linkKinds = []string{LinkSession, LinkWorkspace, LinkIssue, LinkPR, LinkSchedule, LinkNote}
 
+// repoItem is an issue or a pull request on GitHub, owner/name#12. It becomes
+// part of an address, so that no name is . or .. in it.
+var repoItem = regexp.MustCompile(`^[\w-][\w.-]*/[.]*[\w-][\w.-]*#[1-9][0-9]{0,9}$`)
+
 // check cleans a link. Its label is what somebody else called the target, so
 // that one that is too long is cut and not refused.
 func (l Link) check() (Link, error) {
@@ -115,6 +120,8 @@ func (l Link) check() (Link, error) {
 		return Link{}, refuse(Invalid, "연결의 종류가 올바르지 않습니다.", "Link a session, workspace, issue, pr, schedule or note.")
 	case l.Target == "" || len(l.Target) > maxTarget || !utf8.ValidString(l.Target) || strings.ContainsRune(l.Target, 0):
 		return Link{}, refuse(Invalid, "연결할 대상이 올바르지 않습니다.", "Name the target of the link in 1 to 1,024 bytes.")
+	case (l.Kind == LinkIssue || l.Kind == LinkPR) && !repoItem.MatchString(l.Target):
+		return Link{}, refuse(Invalid, "이슈와 PR은 owner/name#12처럼 적어야 합니다.", "Write an issue or a pull request as owner/name#12.")
 	}
 	l.Label = clip(oneLine(l.Label), maxLabel)
 	return l, nil

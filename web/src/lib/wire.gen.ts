@@ -621,13 +621,13 @@ export interface TaskEntry {
   kind: "created" | "proposed" | "accepted" | "status" | "edited" | "criterion" | "comment" | "linked" | "unlinked" | "assigned" | "run";
   /**
    * accepted and status: the statuses. criterion: its text, and met or open.
-   * linked and unlinked: the kind of link in to.
+   * linked and unlinked: the kind of link in to. run: how it went, in to.
    */
   from?: string;
   to?: string;
   /**
    * edited: the names of the changed fields, separated by commas. criterion:
-   * the note. linked, unlinked and assigned: the label.
+   * the note. linked, unlinked and assigned: the label. run: what went wrong.
    */
   text?: string;
 }
