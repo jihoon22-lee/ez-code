@@ -877,12 +877,12 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 	}
 	var told func()
 	if command == "" && opt.Delivery != "steer" {
-		notes, sent, err := s.pinnedNotes(ctx, row)
+		more, sent, err := s.briefing(ctx, row)
 		if err != nil {
 			return rec, err
 		}
-		if notes != nil {
-			files, told = append(slices.Clone(files), *notes), sent
+		if len(more) > 0 {
+			files, told = append(slices.Clone(files), more...), sent
 		}
 	}
 	if isAgentProtocol(p.Protocol) {

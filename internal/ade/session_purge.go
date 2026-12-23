@@ -40,6 +40,7 @@ var purgedSessionTables = []struct{ name, where string }{
 	{"session_progress", "session=:key"},
 	// Which pinned notes it has been told.
 	{"note_deliveries", "session=:key"},
+	{"session_roles", "session=:key"},
 	// What the user let the session reach in another Project.
 	{"boundary_grants", "session=:key"},
 	// Which tasks and notes name the session.

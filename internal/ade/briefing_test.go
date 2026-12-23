@@ -9,41 +9,61 @@ import (
 	"ez-code/internal/tasks"
 )
 
+// briefed sends a message with files of the user's and returns what else went
+// with it, by name.
+func (f *assignFixture) briefed(t *testing.T, row Session, files ...promptAttachment) map[string]string {
+	t.Helper()
+	rec, err := f.s.submitIdentifiedPrompt(t.Context(), f.p.inWorkspace("home", f.home.Workspaces[0]), row, token()[:32], "계속해 주세요", files...)
+	if err != nil || rec.Status != "accepted" {
+		t.Fatal(rec, err)
+	}
+	f.s.mu.Lock()
+	delete(f.s.submitting, row.Key) // the turn ended
+	f.s.mu.Unlock()
+	f.native.mu.Lock()
+	defer f.native.mu.Unlock()
+	out := map[string]string{}
+	for _, sent := range rows(f.native.stored[rec.Message]["files"])[len(files):] {
+		file := object(sent)
+		_, data, _ := parseDataURI(str(file["uri"]))
+		text, err := base64.StdEncoding.DecodeString(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[str(file["name"])] = string(text)
+	}
+	return out
+}
+
+// compacts has the conversation cut down to a summary, and the Daemon started
+// again after that.
+func (f *assignFixture) compacts() {
+	time.Sleep(2 * time.Millisecond)
+	f.s.mu.Lock()
+	r := f.s.progressOf(f.chat, 1)
+	r.tracker.Apply("session.compaction.ended", obj{"reason": "auto"}, time.Now().UnixMilli())
+	r.tracker.Restore(r.tracker.Save())
+	f.s.mu.Unlock()
+	time.Sleep(2 * time.Millisecond)
+}
+
 // The session is told the pinned notes with its first message, when they
 // changed, and after its conversation was cut down to a summary.
 func TestPinnedNotesGoWithAMessage(t *testing.T) {
 	f := newAssignFixture(t)
-	key := f.chat.Key
 	place, err := f.s.tasks.place(t.Context(), "home")
 	if err != nil {
 		t.Fatal(err)
 	}
 	me := tasks.Actor{Kind: tasks.User}
-	turn := 0
 	// told sends a message and returns the notes that went with it.
 	told := func(row Session, files ...promptAttachment) string {
 		t.Helper()
-		turn++
-		rec, err := f.s.submitIdentifiedPrompt(t.Context(), f.p.inWorkspace("home", f.home.Workspaces[0]), row, managedRequestID(turn), "계속해 주세요", files...)
-		if err != nil || rec.Status != "accepted" {
-			t.Fatal(rec, err)
+		got := f.briefed(t, row, files...)
+		if _, ok := got[pinnedNotesFile]; len(got) > 1 || len(got) == 1 && !ok {
+			t.Fatal(got)
 		}
-		f.s.mu.Lock()
-		delete(f.s.submitting, key) // the turn ended
-		f.s.mu.Unlock()
-		f.native.mu.Lock()
-		defer f.native.mu.Unlock()
-		sent := rows(f.native.stored[rec.Message]["files"])
-		if len(sent) == len(files) {
-			return ""
-		}
-		file := object(sent[len(sent)-1])
-		_, data, _ := parseDataURI(str(file["uri"]))
-		text, err := base64.StdEncoding.DecodeString(data)
-		if err != nil || file["name"] != pinnedNotesFile || len(sent) != len(files)+1 {
-			t.Fatal(sent, err)
-		}
-		return string(text)
+		return got[pinnedNotesFile]
 	}
 	if got := told(f.chat); got != "" {
 		t.Errorf("without a pinned note: %s", got)
@@ -66,14 +86,7 @@ func TestPinnedNotesGoWithAMessage(t *testing.T) {
 	if got := told(f.chat); !strings.Contains(got, text) {
 		t.Errorf("after the note was changed: %q", got)
 	}
-	time.Sleep(2 * time.Millisecond)
-	f.s.mu.Lock()
-	r := f.s.progressOf(f.chat, 1)
-	r.tracker.Apply("session.compaction.ended", obj{"reason": "auto"}, time.Now().UnixMilli())
-	kept := r.tracker.Save()
-	r.tracker.Restore(kept) // the Daemon was started again meanwhile
-	f.s.mu.Unlock()
-	time.Sleep(2 * time.Millisecond)
+	f.compacts()
 	if got := told(f.chat); !strings.Contains(got, text) {
 		t.Errorf("after a compaction: %q", got)
 	}
@@ -89,8 +102,8 @@ func TestPinnedNotesGoWithAMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	for what, row := range map[string]Session{"an agent of another session": agent, "a read-only review": review} {
-		if notes, _, err := f.s.pinnedNotes(t.Context(), row); notes != nil || err != nil {
-			t.Errorf("%s is told %v, %v", what, notes, err)
+		if files, _, err := f.s.briefing(t.Context(), row); files != nil || err != nil {
+			t.Errorf("%s is told %v, %v", what, files, err)
 		}
 	}
 }

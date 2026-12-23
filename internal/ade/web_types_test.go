@@ -113,6 +113,7 @@ var webTypes = []webType{
 	exported[scheduleStatus]("ScheduleStatus"),
 	exported[scheduleNotice]("ScheduleNotice"),
 	exported[schedule]("Schedule"),
+	exported[agentPreset]("AgentPreset"),
 	exported[scheduleList]("ScheduleList"),
 	exported[scheduledDay]("ScheduledDay"),
 	exported[scheduleCalendar]("ScheduleCalendar"),

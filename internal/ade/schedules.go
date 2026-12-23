@@ -151,6 +151,8 @@ type schedule struct {
 	MaxRuns int    `json:"maxRuns,omitempty"`
 	Runs    int    `json:"runs,omitempty"`
 	Until   string `json:"until,omitempty"`
+	// Preset is the ID of the preset that each new session gets its role from.
+	Preset string `json:"preset,omitempty"`
 	// Attention says that the schedule's target is gone (see review); the
 	// API sets it, it is not stored.
 	Attention *scheduleNotice `json:"attention,omitempty"`
@@ -160,14 +162,14 @@ type schedule struct {
 const scheduleDue = "CASE WHEN next>0 THEN next ELSE due END"
 
 const scheduleColumns = "id,project,workspace,session,provider,agent,model,title,text,repeat,days,minute,at,enabled," + scheduleDue + ",created,updated,last_at,last_status,last_detail,last_session,storage_scope," +
-	"task,note,worktree,variant,every,max_runs,runs,until,ran"
+	"task,note,worktree,variant,every,max_runs,runs,until,ran,preset"
 
 func scanSchedule(row interface{ Scan(...any) error }) (schedule, error) {
 	var sc schedule
 	var note string
 	err := row.Scan(&sc.ID, &sc.Project, &sc.Workspace, &sc.Session, &sc.Provider, &sc.Agent, &sc.Model, &sc.Title, &sc.Text,
 		&sc.Repeat, &sc.Days, &sc.Minute, &sc.At, &sc.Enabled, &sc.Next, &sc.Created, &sc.Updated, &sc.LastAt, &sc.LastStatus, &sc.LastDetail, &sc.LastSession, &sc.storageScope,
-		&sc.Task, &note, &sc.Worktree, &sc.Variant, &sc.Every, &sc.MaxRuns, &sc.Runs, &sc.Until, &sc.ran)
+		&sc.Task, &note, &sc.Worktree, &sc.Variant, &sc.Every, &sc.MaxRuns, &sc.Runs, &sc.Until, &sc.ran, &sc.Preset)
 	if sc.Task != "" {
 		sc.Text = note
 	}
@@ -182,7 +184,7 @@ func scanSchedule(row interface{ Scan(...any) error }) (schedule, error) {
 // registry: "release activate" puts an older Daemon on it as it is. So the due
 // time of any other schedule is in a column of its own.
 func (sc schedule) plain() bool {
-	return sc.Task == "" && !sc.Worktree && sc.Variant == "" && sc.Repeat != repeatInterval && sc.MaxRuns == 0 && sc.Until == ""
+	return sc.Task == "" && !sc.Worktree && sc.Variant == "" && sc.Preset == "" && sc.Repeat != repeatInterval && sc.MaxRuns == 0 && sc.Until == ""
 }
 
 // dueColumns are the values of next and due for a due time.
@@ -1362,7 +1364,7 @@ func (c *scheduler) list(w http.ResponseWriter, r *http.Request) {
 }
 
 type scheduleInput struct {
-	Project, Workspace, Session, Provider, Agent, Model, Variant, Title, Text, Task, Until *string
+	Project, Workspace, Session, Provider, Agent, Model, Variant, Title, Text, Task, Until, Preset *string
 
 	Repeat                       *scheduleRepeat
 	Days, Minute, Every, MaxRuns *int
@@ -1393,6 +1395,7 @@ func (in scheduleInput) apply(sc *schedule) (target, timing bool) {
 	text(&sc.Model, in.Model, &target)
 	text(&sc.Variant, in.Variant, &target)
 	text(&sc.Task, in.Task, &target)
+	text(&sc.Preset, in.Preset, &target)
 	var unused bool
 	text(&sc.Title, in.Title, &unused)
 	text(&sc.Text, in.Text, &unused)
@@ -1499,7 +1502,7 @@ func (c *scheduler) check(ctx context.Context, sc *schedule, target, timing bool
 		return fail(400, "등록된 프로젝트와 작업 경로를 선택하세요.")
 	}
 	if sc.Session != "" {
-		if sc.Provider != "" || sc.Agent != "" || sc.Model != "" || sc.Variant != "" || sc.Worktree {
+		if sc.Provider != "" || sc.Agent != "" || sc.Model != "" || sc.Variant != "" || sc.Worktree || sc.Preset != "" {
 			return fail(400, "대상 세션과 새 세션 설정을 함께 지정할 수 없습니다.")
 		}
 		if target || (sc.Enabled && timing) {
@@ -1560,6 +1563,9 @@ func (c *scheduler) check(ctx context.Context, sc *schedule, target, timing bool
 			if sc.Variant != "" && !slices.Contains(choices.variants[sc.Model], sc.Variant) {
 				return fail(400, "선택한 모델에서 쓸 수 있는 Variant를 다시 선택하세요.")
 			}
+			if _, err := s.presetRole(ctx, sc.Preset); err != nil {
+				return fail(409, err.Error())
+			}
 		}
 	}
 	if sc.Task != "" {
@@ -1582,7 +1588,7 @@ func (c *scheduler) check(ctx context.Context, sc *schedule, target, timing bool
 
 // scheduleSet are the columns that a request sets, in the order of values.
 var scheduleSet = []string{"project", "workspace", "session", "provider", "agent", "model", "variant", "title", "text", "note", "task", "worktree",
-	"repeat", "days", "minute", "at", "every", "max_runs", "runs", "until", "enabled", "next", "due", "updated", "storage_scope"}
+	"repeat", "days", "minute", "at", "every", "max_runs", "runs", "until", "preset", "enabled", "next", "due", "updated", "storage_scope"}
 
 func (sc schedule) values() []any {
 	text, note := sc.Text, ""
@@ -1591,7 +1597,7 @@ func (sc schedule) values() []any {
 	}
 	next, due := sc.dueColumns(sc.Next)
 	return []any{sc.Project, sc.Workspace, sc.Session, sc.Provider, sc.Agent, sc.Model, sc.Variant, sc.Title, text, note, sc.Task, sc.Worktree,
-		sc.Repeat, sc.Days, sc.Minute, sc.At, sc.Every, sc.MaxRuns, sc.Runs, sc.Until, sc.Enabled, next, due, sc.Updated, sc.storageScope}
+		sc.Repeat, sc.Days, sc.Minute, sc.At, sc.Every, sc.MaxRuns, sc.Runs, sc.Until, sc.Preset, sc.Enabled, next, due, sc.Updated, sc.storageScope}
 }
 
 func (c *scheduler) create(w http.ResponseWriter, r *http.Request) {

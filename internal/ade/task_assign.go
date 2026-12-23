@@ -30,6 +30,7 @@ type taskAssignment struct {
 	Agent     string `json:"agent,omitempty"`
 	Model     string `json:"model,omitempty"`
 	Variant   string `json:"variant,omitempty"`
+	Preset    string `json:"preset,omitempty"` // whose instructions the session gets
 	Workspace string `json:"workspace,omitempty"`
 	// Makes a Worktree of the Workspace for the new session.
 	Worktree *taskWorktree `json:"worktree,omitempty"`
@@ -167,7 +168,7 @@ func (t *taskService) takesTasks(at taskScope, key string) error {
 // ID; the session goes when it does not get the task.
 func (t *taskService) handNew(ctx context.Context, at taskScope, task tasks.Task, store *string, in taskAssignment) error {
 	req := sessionRequest{Provider: in.Provider, Agent: in.Agent, Model: in.Model, Variant: in.Variant,
-		Project: at.project.ID, Workspace: in.Workspace, Title: taskSessionTitle(task)}
+		Project: at.project.ID, Workspace: in.Workspace, Title: taskSessionTitle(task), Preset: in.Preset}
 	var own *ownWorktree
 	if in.Worktree != nil {
 		own = &ownWorktree{id: in.RequestID, branch: in.Worktree.Branch, usual: taskBranch(task)}

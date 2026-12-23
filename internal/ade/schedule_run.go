@@ -132,7 +132,7 @@ func (c *scheduler) open(ctx context.Context, sc schedule, id string) (string, e
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	key, _, err := c.s.openSessionIn(ctx, &sc.storageScope, sessionRequest{Provider: sc.Provider, Agent: sc.Agent, Model: sc.Model, Variant: sc.Variant,
-		Project: sc.Project, Workspace: sc.Workspace, Title: title}, own)
+		Project: sc.Project, Workspace: sc.Workspace, Title: title, Preset: sc.Preset}, own)
 	return key, err
 }
 

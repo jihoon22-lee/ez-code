@@ -148,6 +148,7 @@ var registrySteps = []storeStep{
 	{table: "prompt_schedules", column: "until", stmt: "ALTER TABLE prompt_schedules ADD COLUMN until TEXT NOT NULL DEFAULT ''"},
 	{table: "prompt_schedules", column: "due", stmt: "ALTER TABLE prompt_schedules ADD COLUMN due INTEGER NOT NULL DEFAULT 0"},
 	{table: "prompt_schedules", column: "ran", stmt: "ALTER TABLE prompt_schedules ADD COLUMN ran TEXT NOT NULL DEFAULT ''"},
+	{table: "prompt_schedules", column: "preset", stmt: "ALTER TABLE prompt_schedules ADD COLUMN preset TEXT NOT NULL DEFAULT ''"},
 
 	// A2A tokens, one per Project. A Project unregistered by a release that
 	// does not know the table leaves its row behind; initA2ATokens prunes it.
@@ -411,6 +412,12 @@ var registrySteps = []storeStep{
 	// v0.12.0: which text of the Project's pinned notes a session was last told,
 	// and when.
 	{stmt: `CREATE TABLE IF NOT EXISTS note_deliveries(session TEXT PRIMARY KEY, digest TEXT NOT NULL, sent INTEGER NOT NULL)`},
+	// v0.12.0: the user's presets (presets.go), and the role that a session was
+	// opened with.
+	{stmt: `CREATE TABLE IF NOT EXISTS agent_presets(id TEXT PRIMARY KEY, name TEXT NOT NULL,
+		provider TEXT NOT NULL, model TEXT NOT NULL, variant TEXT NOT NULL, agent TEXT NOT NULL,
+		instructions TEXT NOT NULL, revision INTEGER NOT NULL, updated INTEGER NOT NULL);
+	CREATE TABLE IF NOT EXISTS session_roles(session TEXT PRIMARY KEY, name TEXT NOT NULL, text TEXT NOT NULL, sent INTEGER NOT NULL)`},
 	{table: "projects", column: "github_login", stmt: `ALTER TABLE projects ADD COLUMN github_login INTEGER NOT NULL DEFAULT 0`},
 	// v0.12.0: what an agent CLI that keeps its sessions to itself does not
 	// tell again after a restart (agentRecord). Releases before it name the

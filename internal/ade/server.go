@@ -428,6 +428,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.commands.routes(mux)
 	s.flowRoutes(mux)
 	s.pulls.routes(mux)
+	s.presetRoutes(mux)
 	s.a2a.version = releaseVersion()
 	s.a2aRoutes(mux)
 	s.terminalRoutes(mux)
@@ -709,6 +710,9 @@ const sessionTitleBytes = 240
 type sessionRequest struct {
 	Provider, Title, Agent, Model, Variant, Project, Workspace, ReviewSource string
 	ReviewSourceStore                                                        *string
+	// The preset (presets.go) whose instructions the session gets.
+	Preset string
+	role   *role
 }
 
 var errSessionStoreChanged = refuse(http.StatusConflict, scheduleNoticeMessages[goneStorage])
@@ -811,6 +815,9 @@ func (s *State) prepareSession(owner *string, in *sessionRequest) (_ *Provider, 
 	if owner != nil && *owner != p.storageScope {
 		return fail(errSessionStoreChanged)
 	}
+	if in.role, err = s.presetRole(s.lifetime, in.Preset); err != nil {
+		return fail(err)
+	}
 	choices := p.choices()
 	if !slices.Contains(choices.agents, in.Agent) || !slices.Contains(choices.models, in.Model) {
 		return fail(refuse(400, "사용 가능한 모델과 Agent 모드를 다시 선택하세요."))
@@ -894,6 +901,9 @@ func (s *State) createSessionInStore(ctx context.Context, owner *string, in sess
 			return "", false, err
 		}
 		m["model"] = modelRef(in.Model, in.Variant)
+	}
+	if err = s.giveRole(ctx, p.storedKey(p.ID+"~"+str(m["id"])), in.role); err != nil {
+		return "", false, refuse(500, "Native 세션은 생성됐지만 역할 프리셋의 지침을 저장하지 못했습니다. 가져오기에서 세션을 선택하세요.")
 	}
 	if err = s.allowCreatedSession(workspace.ID, p.ID, str(m["id"])); err != nil {
 		return "", false, refuse(500, "Native 세션은 생성됐지만 연결을 저장하지 못했습니다. 가져오기에서 세션을 선택하세요.")

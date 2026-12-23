@@ -813,6 +813,8 @@ export interface TaskAssignment {
   agent?: string;
   model?: string;
   variant?: string;
+  /** whose instructions the session gets */
+  preset?: string;
   workspace?: string;
   /** Makes a Worktree of the Workspace for the new session. */
   worktree?: {
@@ -1168,11 +1170,29 @@ export interface Schedule {
   maxRuns?: number;
   runs?: number;
   until?: string;
+  /** Preset is the ID of the preset that each new session gets its role from. */
+  preset?: string;
   /**
    * Attention says that the schedule's target is gone (see review); the
    * API sets it, it is not stored.
    */
   attention?: ScheduleNotice;
+}
+
+export interface AgentPreset {
+  id: string;
+  name: string;
+  provider: string;
+  model: string;
+  variant?: string;
+  agent: string;
+  instructions?: string;
+  /**
+   * Revision is that of the preset a change was made to: one that another
+   * browser changed meanwhile is not overwritten.
+   */
+  revision: number;
+  updated: number;
 }
 
 export interface ScheduleList {
