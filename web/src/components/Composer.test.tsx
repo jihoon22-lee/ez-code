@@ -168,6 +168,41 @@ it("protects a new draft when the previous POST fails later", async () => {
   expect(notices()).toContain("전송 실패");
 });
 
+it("sends what was entered while the message before was on its way, once that one is through", async () => {
+  const first = pending<object>();
+  respond = ({ url }) => url.endsWith("/prompt") ? first.promise : undefined;
+  await show();
+  await type("first");
+  await press("Enter");
+  // The run shows before the POST is answered.
+  await show("running");
+  await type("second");
+  await press("Enter");
+  expect(writes()).toHaveLength(1);
+  expect(field().value).toBe("second");
+  await act(async () => first.resolve(accepted));
+  expect(writes()).toHaveLength(2);
+  expect(writes()[1]).toMatchObject({ url: "/api/sessions/fixture~ses_1/queue", body: { action: "add", text: "second" } });
+  expect(field().value).toBe("");
+});
+
+it("keeps what was entered meanwhile when the message before fails, or when it was changed since", async () => {
+  for (const outcome of ["refused", "changed"]) {
+    const first = pending<object>();
+    respond = ({ url }) => url.endsWith("/prompt") ? first.promise : undefined;
+    await show();
+    await type("first " + outcome);
+    await press("Enter");
+    const sent = writes().length;
+    await type("second");
+    await press("Enter");
+    if (outcome === "changed") await type("second, and");
+    await act(async () => first.resolve(outcome === "refused" ? new Response(null, { status: 400 }) : accepted));
+    expect(writes()).toHaveLength(sent);
+    expect(field().value).toBe(outcome === "changed" ? "second, and" : "second");
+  }
+});
+
 it("never writes a late failed prompt or its references into the next store sharing its key", async () => {
   const rejected = pending<Response>();
   respond = ({ url }) => url.endsWith("/prompt") ? rejected.promise : undefined;

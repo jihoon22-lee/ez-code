@@ -194,6 +194,17 @@ export function Composer({
 
   // Handle inline A2UI card action dispatch (send immediately or prefill draft).
   const sendDirectRef = useRef<(overrideText?: string) => Promise<void>>(async () => {});
+  // What was entered while the message before was still on its way. The run
+  // shows before that one is answered, so a quick second message is normal.
+  const nextRef = useRef<{ key: string; draft: string; text?: string } | null>(null);
+  useEffect(() => {
+    const next = nextRef.current;
+    if (submitting || !next) return;
+    nextRef.current = null;
+    // What the user changed since then is not finished: it stays with them.
+    const unchanged = next.key === session.key && (next.text !== undefined || next.draft === (useUI.getState().drafts[next.key] ?? ""));
+    if (unchanged) void sendDirectRef.current(next.text);
+  }, [submitting, session.key]);
   useEffect(() => {
     if (!pendingInlineAction || pendingInlineAction.sessionKey !== session.key) return;
     const action = pendingInlineAction;
@@ -578,7 +589,11 @@ export function Composer({
     const text = (direct ? overrideText : draft).trim();
     const pendingAttachments = direct ? [] : attachments;
     const pendingRefs = direct ? [] : references;
-    if ((!text && pendingAttachments.length === 0) || submitting || offline || !provider) return;
+    if ((!text && pendingAttachments.length === 0) || offline || !provider) return;
+    if (submitting) {
+      nextRef.current = { key: session.key, draft, text: overrideText };
+      return;
+    }
     const unavailable = pendingAttachments.find((a) => !fileOptions.types.includes(a.mime));
     if (unavailable) {
       toast("선택한 모델의 첨부 형식을 확인하세요", "error", unavailable.name + " · " + fileOptions.hint);
@@ -600,14 +615,19 @@ export function Composer({
       const untouched =
         useUI.getState().drafts[session.key] === draft && same(held.attachments, pendingAttachments) && same(held.references, pendingRefs);
       if (transferApprovalOf(err)) setTransferTick((t) => t + 1);
-      if (!queuesAfterRefusal(err, running, runningSendMode, untouched)) {
-        toastSendFailure(err);
-      } else {
+      let failure: unknown = err;
+      if (queuesAfterRefusal(err, running, runningSendMode, untouched)) {
+        failure = null;
         try {
           await deliver(true, true, true);
         } catch (again) {
-          toastSendFailure(again);
+          failure = again;
         }
+      }
+      if (failure !== null) {
+        // The user decides about the next one when they know of this.
+        nextRef.current = null;
+        toastSendFailure(failure);
       }
     } finally {
       setSubmitting(false);
