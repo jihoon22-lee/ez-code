@@ -31,10 +31,8 @@ export function WorkCalendar({ project }: { project: string }) {
   const open = useUI((s) => (s.workItem?.kind === "task" ? s.workItem.id : undefined));
 
   const items = useMemo(() => {
-    const titles = new Map(tasks.map((t) => [t.id, t.title]));
-    const names = new Map(
-      [...schedules.values()].filter((sc) => !project || sc.project === project).map((sc) => [sc.id, (sc.task && titles.get(sc.task)) || scheduleName(sc) || "이름 없는 예약"]),
-    );
+    const known = new Map(tasks.map((t) => [t.id, t]));
+    const names = new Map([...schedules.values()].filter((sc) => !project || sc.project === project).map((sc) => [sc.id, scheduleName(sc, known.get(sc.task ?? ""))]));
     return itemsByDay(project ? tasks.filter((t) => t.project === project) : tasks, days, names);
   }, [tasks, days, schedules, project]);
   const placeOf = useMemo(() => (project ? undefined : new Map(projects.map((p) => [p.id, p.name]))), [projects, project]);

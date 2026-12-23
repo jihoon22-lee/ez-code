@@ -355,7 +355,16 @@ func TestScheduleCalendar(t *testing.T) {
 	if len(got.Days) != 59 || got.Days[0].Schedule != often.ID || got.Days[0].Count != 4 {
 		t.Errorf("%d days, %+v", len(got.Days), got.Days[0])
 	}
-	for _, query := range []string{"", "?from=2026-12-01", "?from=2026-12-02&to=2026-12-01", "?from=2026-12-01&to=2027-02-01", "?from=2030-01-01&to=2030-01-02", "?from=x&to=y"} {
+	// Runs are counted two years ahead; a day after that is no error, it has none.
+	got = decoded[scheduleCalendar](t, f.call(t, "GET", "/api/calendar?from=2028-12-01&to=2028-12-31", nil), http.StatusOK)
+	if n := len(got.Days); n != 12 || got.Days[n-1].Date != "2028-12-12" {
+		t.Errorf("at the end of the two years: %d days, %+v", n, got.Days)
+	}
+	got = decoded[scheduleCalendar](t, f.call(t, "GET", "/api/calendar?from=2030-01-01&to=2030-01-31", nil), http.StatusOK)
+	if len(got.Days) != 0 {
+		t.Errorf("after the two years: %+v", got.Days)
+	}
+	for _, query := range []string{"", "?from=2026-12-01", "?from=2026-12-02&to=2026-12-01", "?from=2026-12-01&to=2027-02-01", "?from=x&to=y"} {
 		refusedSaying(t, f.call(t, "GET", "/api/calendar"+query, nil), 400, "달력의 기간")
 	}
 }

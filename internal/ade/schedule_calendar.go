@@ -7,7 +7,7 @@ import (
 
 const (
 	calendarSpan  = 62                       // days in one answer
-	calendarAhead = 2 * 366 * 24 * time.Hour // nothing is looked up beyond that
+	calendarAhead = 2 * 366 * 24 * time.Hour // days beyond that are answered without runs
 )
 
 // scheduledDay is how often a schedule runs on a day, and when first.
@@ -33,7 +33,7 @@ func (c *scheduler) calendar(w http.ResponseWriter, r *http.Request) {
 	now := c.now()
 	from, err := time.ParseInLocation(time.DateOnly, r.URL.Query().Get("from"), c.loc)
 	to, bad := time.ParseInLocation(time.DateOnly, r.URL.Query().Get("to"), c.loc)
-	if err != nil || bad != nil || to.Before(from) || to.After(from.AddDate(0, 0, calendarSpan-1)) || to.Sub(now) > calendarAhead {
+	if err != nil || bad != nil || to.Before(from) || to.After(from.AddDate(0, 0, calendarSpan-1)) {
 		http.Error(w, "달력의 기간을 확인하세요.", http.StatusBadRequest)
 		return
 	}
@@ -42,10 +42,14 @@ func (c *scheduler) calendar(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "예약을 읽지 못했습니다.", http.StatusInternalServerError)
 		return
 	}
+	end := to.AddDate(0, 0, 1)
+	if last := now.Add(calendarAhead); end.After(last) {
+		end = last
+	}
 	_, offset := now.In(c.loc).Zone()
 	out := scheduleCalendar{Timezone: c.zone, Offset: offset / 60, Now: now.UnixMilli(), Days: []scheduledDay{}}
 	for _, sc := range rows {
-		out.Days = append(out.Days, c.days(sc, from, to.AddDate(0, 0, 1))...)
+		out.Days = append(out.Days, c.days(sc, from, end)...)
 	}
 	writeJSON(w, out)
 }
