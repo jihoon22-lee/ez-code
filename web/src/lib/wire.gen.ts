@@ -751,7 +751,6 @@ export interface ProjectWork {
 /** workHit is a task or a note a search found. */
 export interface WorkHit {
   project: string;
-  place: string;
   kind: "task" | "note";
   id: string;
   /** of a task */
