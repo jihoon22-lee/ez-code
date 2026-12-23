@@ -9,6 +9,7 @@ import { SavedLine } from "./SavedLine";
 import { TaskBody } from "./TaskBody";
 import { TaskCriteria } from "./TaskCriteria";
 import { TaskFields } from "./TaskFields";
+import { TaskFlow } from "./TaskFlow";
 import { TaskHead } from "./TaskHead";
 import { TaskHistory } from "./TaskHistory";
 import { TaskLinks } from "./TaskLinks";
@@ -48,6 +49,7 @@ export function TaskDetail({ project, id, onClose }: { project: string; id: stri
           {trouble && <Trouble text={trouble} action="확인" onAction={() => setTrouble("")} />}
         </div>
         <TaskSessions task={head} />
+        <TaskFlow task={head} />
         <TaskSchedules task={id} />
         {task ? (
           <>

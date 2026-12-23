@@ -1,0 +1,97 @@
+// The checks the user registered, as last run in this Workspace.
+import { Play, ScrollText } from "lucide-react";
+import { isActive, runCheck, type FlowCheck } from "../../lib/flow";
+import { useUI } from "../../store/ui-store";
+import { Ago, Elapsed } from "../../ui/elapsed";
+import { checksText, runState, type Mark } from "./flow-words";
+import { FlowRow, MarkIcon, StepButton } from "./FlowRow";
+import { useStep } from "./use-step";
+
+/** What the whole row stands at: the worst of its checks. */
+function markOf(checks: readonly FlowCheck[]): Mark {
+  const marks = checks.map((c) => runState(c.run).mark);
+  if (marks.includes("run")) return "run";
+  if (marks.includes("bad")) return "bad";
+  return marks.length && marks.every((m) => m === "ok") && !checks.some((c) => c.stale) ? "ok" : "none";
+}
+
+export function CheckRow({ workspace, project, checks }: { workspace: string; project: string; checks: readonly FlowCheck[] }) {
+  const [busy, step] = useStep(workspace);
+  const idle = checks.filter((c) => !c.run || !isActive(c.run));
+  const run = (name: string, which: readonly FlowCheck[]) =>
+    step(name, "검사를 실행하지 못했습니다", async () => {
+      for (const { id } of which) await runCheck(workspace, id);
+    });
+  if (!checks.length) {
+    return (
+      <FlowRow name="검사" mark="none" actions={<StepButton onClick={() => useUI.getState().setFlowDialog({ kind: "commands", project })}>검사 등록</StepButton>}>
+        시험이나 린트 명령을 등록하면 여기에서 실행하고 결과를 볼 수 있습니다.
+      </FlowRow>
+    );
+  }
+  return (
+    <FlowRow
+      name="검사"
+      mark={markOf(checks)}
+      actions={
+        checks.length > 1 &&
+        idle.length > 0 && (
+          <StepButton disabled={Boolean(busy)} onClick={() => void run("all", idle)}>
+            <Play size={11} aria-hidden /> 모두 실행
+          </StepButton>
+        )
+      }
+      list={
+        <ul className="space-y-2">
+          {checks.map((c) => (
+            <CheckLine key={c.id} check={c} disabled={Boolean(busy)} onRun={() => void run(c.id, [c])} />
+          ))}
+        </ul>
+      }
+    >
+      {checksText(checks)}
+    </FlowRow>
+  );
+}
+
+function CheckLine({ check: { name, run, stale }, disabled, onRun }: { check: FlowCheck; disabled: boolean; onRun: () => void }) {
+  const { mark, text } = runState(run);
+  const active = run && isActive(run);
+  return (
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+      <div className="min-w-0 flex-1 basis-40">
+        <span className="flex items-baseline gap-1.5">
+          <MarkIcon mark={mark} size={12} className="translate-y-0.5" />
+          <span className="min-w-0 break-words">
+            <span className="text-text">{name}</span> {text}
+            {run?.state === "running" && run.started ? (
+              <>
+                , <Elapsed since={run.started} className="tabular-nums" />
+              </>
+            ) : (
+              !active &&
+              run?.ended && (
+                <>
+                  , <Ago at={run.ended} />
+                </>
+              )
+            )}
+          </span>
+        </span>
+        {stale && run && !active && <p className="pl-4.5 text-[12px] text-warning">그 뒤로 파일이 바뀌었습니다.</p>}
+      </div>
+      <span className="flex gap-1.5">
+        {run && (
+          <StepButton aria-label={`${name} 출력 보기`} onClick={() => useUI.getState().setFlowDialog({ kind: "output", run: run.id })}>
+            <ScrollText size={11} aria-hidden /> 출력
+          </StepButton>
+        )}
+        {!active && (
+          <StepButton aria-label={`${name} 실행`} disabled={disabled} onClick={onRun}>
+            <Play size={11} aria-hidden /> 실행
+          </StepButton>
+        )}
+      </span>
+    </li>
+  );
+}
