@@ -1359,8 +1359,8 @@ func TestAReloadAsksAboutApprovalsNotCommands(t *testing.T) {
 		want        string
 		held        int
 	}{
-		{"run and command", 0, "작업 · 실행 중 · 명령 1개 실행 중", 0},
-		{"run, command and approval", 1, "작업 · 실행 중 · 승인 1 · 질문 0 · 명령 1개 실행 중", 1},
+		{"run and command", 0, "작업 · 작업 중 · 명령 1개 실행 중", 0},
+		{"run, command and approval", 1, "작업 · 작업 중 · 승인 1 · 질문 0 · 명령 1개 실행 중", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := &fakeShells{command: "make", status: "running", session: "ses_1"}
