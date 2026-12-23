@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { act, StrictMode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { componentFixture, type Call } from "../../../tests/component-fixture";
 import type { CommandOutput, CommandRun } from "../../lib/flow";
@@ -36,11 +36,18 @@ it("reads the output again while the run goes on, and no more after its end", as
   await later(1500);
   expect(reads()).toBe(3);
   expect(dialog()).toContain("실패12초 걸림");
-  expect(dialog()).toContain("종료 코드 2로 끝났습니다.");
+  expect(dialog()).toContain("종료 코드는 2입니다.");
   expect(dialog()).toContain("앞부분은 생략했습니다.");
   expect(document.querySelector("[role=alert]")).toBeNull();
   await later(60_000);
   expect(reads()).toBe(3);
+});
+
+it("still reads when its effects are started a second time", async () => {
+  answer = () => said({ run: ended(), output: "하나" });
+  useUI.setState({ flowDialog: { kind: "output", run: "r1" } });
+  await render(<StrictMode><FlowDialogs /></StrictMode>);
+  expect(get("pre").textContent).toBe("하나");
 });
 
 it("shows the output as it is, and follows its end until the user scrolls up", async () => {

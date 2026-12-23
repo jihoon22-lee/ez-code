@@ -16,7 +16,7 @@ export const RUN_STATE: Record<CommandRun["state"], string> = {
 export function runDetail(run: CommandRun): string {
   const own = {
     waiting: "앞서 시작한 명령이 끝나면 실행합니다.",
-    failed: run.exit ? `종료 코드 ${run.exit}로 끝났습니다.` : "",
+    failed: run.exit ? `종료 코드는 ${run.exit}입니다.` : "",
     timeout: "제한 시간 안에 끝나지 않아 멈췄습니다.",
     interrupted: "ez-code가 종료되어 끝까지 실행하지 못했습니다.",
     skipped: "준비하지 않고 세션을 시작했습니다.",

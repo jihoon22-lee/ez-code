@@ -64,7 +64,7 @@ it("says why it failed and lets the user try again or go without, and is gone af
   progressArrived(session.key, { state: "failed", since: 1, queued: 1, wait: { kind: "prepare" } });
   prepare = run({ state: "failed", exit: 2, ended: Date.now() });
   await show();
-  expect(get("[role=status]").textContent).toBe("Worktree 준비 명령이 실패했습니다. 종료 코드 2로 끝났습니다. 첫 메시지는 아직 보내지 않았습니다.");
+  expect(get("[role=status]").textContent).toBe("Worktree 준비 명령이 실패했습니다. 종료 코드는 2입니다. 첫 메시지는 아직 보내지 않았습니다.");
   step = () => new Response("준비 명령을 찾을 수 없습니다.", { status: 404 });
   await click("다시 실행");
   expect(writes().at(-1)).toMatchObject({ url: "/api/workspaces/w/prepare", body: { action: "again" } });

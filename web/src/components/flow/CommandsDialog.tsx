@@ -77,7 +77,7 @@ export function CommandsDialog({ project, onClose }: { project: string; onClose:
       }}
       title="준비 명령과 검사"
       description={name}
-      className="max-w-2xl"
+      className="max-w-2xl!"
     >
       {theirs && mine ? (
         <div className="space-y-3">
@@ -106,9 +106,12 @@ export function CommandsDialog({ project, onClose }: { project: string; onClose:
           }}
         >
           <p className="text-[12.5px] leading-relaxed text-dim">
-            명령은 이 호스트에서 ez-code를 실행한 계정의 권한으로 실행합니다. 이 화면에서만 바꿀 수 있고, 에이전트나 저장소의 파일은 바꾸지 못합니다.
+            명령은 이 호스트에서 ez-code를 실행한 계정의 권한으로 실행합니다. 이 화면에서만 바꿀 수 있습니다. 에이전트나 저장소에 있는 파일이 명령을 바꿀 수는 없습니다.
           </p>
           <Part title="준비 명령" when="ez-code가 새 Worktree를 만들 때마다 세션의 첫 메시지를 보내기 전에 한 번 실행합니다. 비워 두면 준비하지 않고 시작합니다.">
+            <p className="text-[12.5px] leading-relaxed text-dim">
+              여러 줄을 쓸 수 있고, 실패한 줄에서 멈춥니다. <code className="font-mono text-text">$EZ_SOURCE_PATH</code>는 Worktree를 만든 원래 폴더입니다.
+            </p>
             <Script
               label="준비 명령"
               row={form.prepare}
@@ -116,9 +119,6 @@ export function CommandsDialog({ project, onClose }: { project: string; onClose:
               placeholder={'cp "$EZ_SOURCE_PATH/.env" .\npnpm install'}
               onChange={(prepare) => put({ ...form, prepare })}
             />
-            <p className="text-[12px] leading-relaxed text-dim">
-              여러 줄을 쓸 수 있고, 실패한 줄에서 멈춥니다. <code className="font-mono text-text">$EZ_SOURCE_PATH</code>는 Worktree를 만든 원래 폴더입니다.
-            </p>
           </Part>
           <Part title="검사" when="‘실행’을 누를 때만 실행합니다. 시험이나 린트처럼 변경이 괜찮은지 알려 주는 명령을 등록하세요.">
             {form.checks.map((row) => (
@@ -216,16 +216,9 @@ function Script({ label, row, disabled, placeholder, onChange }: RowProps & { la
       />
       <label className="flex items-center gap-2 text-[12px] font-medium text-dim">
         제한 시간
-        <Input
-          type="number"
-          inputMode="numeric"
-          min={1}
-          max={60}
-          value={row.minutes}
-          disabled={disabled}
-          className="w-16 tabular-nums"
-          onChange={(e) => onChange({ ...row, minutes: e.target.value })}
-        />
+        <span className="w-16">
+          <Input type="number" inputMode="numeric" min={1} max={60} value={row.minutes} disabled={disabled} className="tabular-nums" onChange={(e) => onChange({ ...row, minutes: e.target.value })} />
+        </span>
         분
       </label>
     </>

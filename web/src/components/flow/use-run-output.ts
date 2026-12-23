@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "../../lib/api";
-import { createCoalescedTask } from "../../lib/coalesce";
+import { createCoalescedTask, type CoalescedTask } from "../../lib/coalesce";
 import { fetchOutput, isActive, type CommandOutput } from "../../lib/flow";
 import { streamBus } from "../../store/app-store";
 
@@ -21,35 +21,34 @@ export const isGone = (error: unknown) => error instanceof ApiError && error.sta
 /** What a run printed: read again while it goes on, and once more when it is said to have changed. */
 export function useRunOutput(id: string): RunOutput {
   const [state, setState] = useState<Pick<RunOutput, "answer" | "error">>({});
-  const task = useMemo(
-    () =>
-      createCoalescedTask(async (signal) => {
-        try {
-          const answer = await fetchOutput(id, signal);
-          if (!signal.aborted) setState({ answer });
-        } catch (error) {
-          if (!signal.aborted) setState((was) => ({ ...was, error }));
-        }
-      }),
-    [id],
-  );
+  const task = useRef<CoalescedTask | null>(null);
+  const read = useCallback(() => task.current?.request(), []);
   useEffect(() => {
-    task.request();
-    const stops = [streamBus.onCommandRun((run) => run.id === id && task.request()), streamBus.onResync(() => task.request())];
+    const reading = createCoalescedTask(async (signal) => {
+      try {
+        const answer = await fetchOutput(id, signal);
+        if (!signal.aborted) setState({ answer });
+      } catch (error) {
+        if (!signal.aborted) setState((was) => ({ ...was, error }));
+      }
+    });
+    task.current = reading;
+    read();
+    const stops = [streamBus.onCommandRun((run) => run.id === id && read()), streamBus.onResync(read)];
     return () => {
       for (const stop of stops) stop();
-      task.dispose();
+      reading.dispose();
     };
-  }, [id, task]);
+  }, [id, read]);
 
   const { answer, error } = state;
   const goesOn = answer !== undefined && isActive(answer.run) && !isGone(error);
   useEffect(() => {
     if (!goesOn) return;
     // Each answer (`state`) plans the next look, so that a slow one is never overtaken.
-    const timer = setTimeout(() => task.request(), AGAIN_MS);
+    const timer = setTimeout(read, AGAIN_MS);
     return () => clearTimeout(timer);
-  }, [state, goesOn, task]);
+  }, [state, goesOn, read]);
   // What a run printed until its end is all there is.
-  return { answer, error: answer && !isActive(answer.run) ? undefined : error, read: task.request };
+  return { answer, error: answer && !isActive(answer.run) ? undefined : error, read };
 }
