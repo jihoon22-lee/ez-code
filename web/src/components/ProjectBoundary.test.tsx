@@ -16,10 +16,12 @@ import type { AttentionItem, Provider } from "../lib/types";
 import { useAppStore } from "../store/app-store";
 import { AttentionCard } from "./AttentionCard";
 import { ProjectBoundarySection } from "./ProjectBoundary";
+import { baseCapabilities, baseProvider } from "../lib/wire-fixtures";
 
 function request(patch: Partial<AttentionItem> = {}): AttentionItem {
   return {
     id: "per_1",
+    native: "s1",
     kind: "permission",
     session: "pv~s1",
     project: "a",
@@ -39,6 +41,7 @@ function request(patch: Partial<AttentionItem> = {}): AttentionItem {
 
 function provider(patch: Partial<Provider> = {}): Provider {
   return {
+    ...baseProvider,
     id: "pv",
     name: "OpenCode",
     version: "2.4.3",
@@ -47,7 +50,7 @@ function provider(patch: Partial<Provider> = {}): Provider {
     epoch: "e1",
     models: [],
     agents: [],
-    health: { process: true, api: true },
+    health: { process: true, api: true, stream: false },
     ...patch,
   };
 }
@@ -97,13 +100,13 @@ describe("the Project settings' boundary section", () => {
     useAppStore.setState({
       features: [PROJECT_SCOPE_FEATURE],
       providers: [
-        provider({ id: "one", name: "관리형", capabilities: { projectScope: "applied" } }),
+        provider({ id: "one", name: "관리형", capabilities: { ...baseCapabilities, projectScope: "applied" } }),
         provider({
           id: "two",
           name: "외부",
-          capabilities: { projectScope: "open", reasons: { projectScope: "저장된 ‘항상 허용’이 다른 Project의 경로를 열어 두었습니다." } },
+          capabilities: { ...baseCapabilities, projectScope: "open", reasons: { projectScope: "저장된 ‘항상 허용’이 다른 Project의 경로를 열어 두었습니다." } },
         }),
-        provider({ id: "off", name: "정지", lifecycle: "stopped", capabilities: { projectScope: "unverified" } }),
+        provider({ id: "off", name: "정지", lifecycle: "stopped", capabilities: { ...baseCapabilities, projectScope: "unverified" } }),
       ],
     });
     const html = renderToStaticMarkup(<ProjectBoundarySection project={{ id: "a" }} />);
@@ -117,7 +120,7 @@ describe("the Project settings' boundary section", () => {
   });
 
   it("is absent from a Daemon without the token", () => {
-    useAppStore.setState({ features: [], providers: [provider({ capabilities: { projectScope: "applied" } })] });
+    useAppStore.setState({ features: [], providers: [provider({ capabilities: { ...baseCapabilities, projectScope: "applied" } })] });
     expect(renderToStaticMarkup(<ProjectBoundarySection project={{ id: "a" }} />)).toBe("");
   });
 });

@@ -111,9 +111,12 @@ export interface Provider {
   allowEnv: string[] | null;
   startupPolicy: string;
   pluginPolicy: string;
-  /** Both are what the Daemon applies, its defaults included. */
+  /**
+   * Both are what the Daemon applies, its defaults included. The web reads a
+   * missing enableProjectConfig as on.
+   */
   inheritPath: boolean;
-  enableProjectConfig: boolean;
+  enableProjectConfig?: boolean;
   /**
    * The Provider read the config of Projects whose trust came over from
    * before the question ("project-trust-carry-v1").

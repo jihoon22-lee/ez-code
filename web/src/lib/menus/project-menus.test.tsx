@@ -12,10 +12,10 @@ import {
 } from "./project-menus";
 
 const noop = () => {};
-const ws = (over: Partial<Workspace> = {}): Workspace => ({ id: "w1", directory: "/r/app", ...over });
+const ws = (over: Partial<Workspace> = {}): Workspace => ({ id: "w1", host: "h", directory: "/r/app", ...over });
 const project = (over: Partial<Project> = {}): Project => ({ id: "proj", name: "app", directory: "/r/app", workspaces: [ws()], ...over }) as Project;
 const session = (over: Partial<Session> = {}): Session => ({
-  key: "p~1", native: "1", provider: "p", project: "proj", workspace: "w1", title: "t", status: "idle", updated: 1,
+  key: "p~1", native: "1", provider: "p", project: "proj", workspace: "w1", title: "t", status: "idle", agent: "", updated: 1,
   attention: { known: true, permissions: 0, questions: 0 }, ...over,
 });
 const actions: ProjectMenuActions = {

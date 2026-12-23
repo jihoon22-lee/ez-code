@@ -108,6 +108,7 @@ describe("a session row's retry and compaction", () => {
     project: "p1",
     workspace: "ws1",
     title: "작업",
+    agent: "",
     status: "running",
     updated: 10,
     attention: { known: true, permissions: 0, questions: 0 },

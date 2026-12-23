@@ -1,16 +1,18 @@
 import { describe, expect, it } from "vitest";
 import type { Provider } from "./types";
 import { isOpenCode263Provider } from "./provider-version";
+import { baseProvider } from "./wire-fixtures";
 
 function makeProvider(overrides: Partial<Provider> = {}): Provider {
   return {
+    ...baseProvider,
     id: "oc",
     name: "OpenCode",
     protocol: "v2",
     version: "2.6.3",
     lifecycle: "running",
     epoch: "ep-1",
-    health: { api: true },
+    health: { process: true, api: true, stream: false },
     models: [],
     agents: [],
     ...overrides,

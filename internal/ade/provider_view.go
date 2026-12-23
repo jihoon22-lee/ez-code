@@ -20,9 +20,10 @@ type providerView struct {
 	AllowEnv      []string          `json:"allowEnv" ts:"string[] | null"`
 	StartupPolicy string            `json:"startupPolicy"`
 	PluginPolicy  string            `json:"pluginPolicy"`
-	// Both are what the Daemon applies, its defaults included.
+	// Both are what the Daemon applies, its defaults included. The web reads a
+	// missing enableProjectConfig as on.
 	InheritPath         bool `json:"inheritPath"`
-	EnableProjectConfig bool `json:"enableProjectConfig"`
+	EnableProjectConfig bool `json:"enableProjectConfig" ts:"?"`
 	// The Provider read the config of Projects whose trust came over from
 	// before the question ("project-trust-carry-v1").
 	ConfigTrustCarrier bool `json:"configTrustCarrier" ts:"?"`

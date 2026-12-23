@@ -137,7 +137,7 @@ describe("the overview's status card", () => {
 });
 
 describe("the tools tab", () => {
-  const project: Project = { id: "p1", name: "app", directory: "/w/app", workspaces: [{ id: "w1", directory: "/w/app", primary: true }] };
+  const project: Project = { id: "p1", name: "app", directory: "/w/app", workspaces: [{ id: "w1", host: "h", directory: "/w/app", primary: true }], order: 0, favorite: false };
   let initial: ReturnType<typeof useAppStore.getState>;
   beforeEach(() => {
     initial = useAppStore.getState();

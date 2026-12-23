@@ -16,9 +16,9 @@ describe("app-store v0.6.0 M2 hardening", () => {
     const emptyAtt = { permissions: 0, questions: 0, known: true };
     useAppStore.getState().applySnapshot({
       generation: "gen-1",
-      projects: [{ id: "p1", name: "App", directory: "/app", workspaces: [] }],
+      projects: [{ id: "p1", name: "App", directory: "/app", workspaces: [], order: 0, favorite: false }],
       providers: [],
-      sessions: [{ key: "pv~s1", project: "p1", workspace: "ws1", provider: "pv", native: "s1", title: "One", status: "idle", updated: 100, attention: emptyAtt }],
+      sessions: [{ key: "pv~s1", project: "p1", workspace: "ws1", provider: "pv", native: "s1", title: "One", agent: "", status: "idle", updated: 100, attention: emptyAtt }],
     });
     // Simulate a null or partial resync payload (must not throw or wipe projects/sessions)
     useAppStore.getState().applySnapshot(null as unknown as never);
@@ -40,6 +40,7 @@ describe("app-store v0.6.0 M2 hardening", () => {
       provider: "pv",
       native: "old",
       title: "Old",
+      agent: "",
       status: "idle",
       updated: 100,
       attention: emptyAtt,
@@ -51,6 +52,7 @@ describe("app-store v0.6.0 M2 hardening", () => {
       provider: "pv",
       native: "new",
       title: "New",
+      agent: "",
       status: "running",
       updated: 200,
       attention: emptyAtt,
@@ -89,7 +91,7 @@ describe("app-store v0.6.0 M2 hardening", () => {
     const emptyAtt = { permissions: 0, questions: 0, known: true };
     const row = (key: string) => {
       const [provider, native] = key.split("~");
-      return { key, project: "p1", workspace: "ws1", provider, native, title: native, status: "idle", updated: 1, attention: emptyAtt };
+      return { key, project: "p1", workspace: "ws1", provider, native, title: native, agent: "", status: "idle", updated: 1, attention: emptyAtt };
     };
     const hold = (key: string) => {
       beginPrompt(key, { text: "안녕", payload: { text: "안녕", attachments: [], references: [] }, parts: [], steer: false, command: false, baselineUserIds: [] });
@@ -190,7 +192,7 @@ describe("app-store v0.6.0 M2 hardening", () => {
     });
   });
 describe("stale state in the session rows and the attention list", () => {
-  const base = { project: "p1", workspace: "ws1", provider: "pv", title: "T", status: "idle", updated: 1, attention: { known: true, permissions: 0, questions: 0 } };
+  const base = { project: "p1", workspace: "ws1", provider: "pv", title: "T", agent: "", status: "idle", updated: 1, attention: { known: true, permissions: 0, questions: 0 } };
 
   it("a row without the fields the Daemon omits clears them from the previous row", () => {
     // Go sends archived, readOnlyReview, variant and parentNative with

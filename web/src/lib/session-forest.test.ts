@@ -12,6 +12,7 @@ function s(native: string, opts: Partial<Session> = {}): Session {
     workspace: "ws",
     title: native,
     status: "idle",
+    agent: "",
     updated: clock--,
     attention: { known: true, permissions: 0, questions: 0 },
     ...opts,

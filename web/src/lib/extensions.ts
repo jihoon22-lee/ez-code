@@ -1,21 +1,12 @@
 // Pure helpers for the 확장 (extensions) tab. Kept free of React so Vitest covers them.
+import type { McpDefinitionView } from "./types";
+
+export type { McpDefinitionView };
 
 export type McpStatus = "connected" | "pending" | "disabled" | "failed" | "needs_auth" | "";
 export type McpOrigin = "managed" | "config" | "runtime";
 export type SkillOrigin = "builtin" | "managed" | "profile" | "other";
 export type ApplyState = "live" | "pending" | "saved" | "failed";
-
-export interface McpDefinitionView {
-  type: "local" | "remote" | string;
-  command?: string[];
-  environment?: string[];
-  url?: string;
-  headers?: string[];
-  oauth?: boolean;
-  disabled?: boolean;
-  cwd?: string;
-  protocol?: string;
-}
 
 export interface McpTool {
   name: string;

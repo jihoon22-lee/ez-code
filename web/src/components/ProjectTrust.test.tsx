@@ -19,13 +19,15 @@ import { useAppStore } from "../store/app-store";
 import { trustProjectConfig } from "../store/project-actions";
 import { DraftSessionPane } from "./DraftSessionPane";
 import { TrustAnswerField } from "./ProjectTrust";
+import { baseProvider } from "../lib/wire-fixtures";
 
 function project(patch: Partial<Project> = {}): Project {
-  return { id: "p1", name: "app", directory: "/home/u/app", workspaces: [{ id: "w1", directory: "/home/u/app", primary: true }], ...patch };
+  return { id: "p1", name: "app", directory: "/home/u/app", workspaces: [{ id: "w1", host: "h", directory: "/home/u/app", primary: true }], order: 0, favorite: false, ...patch };
 }
 
 function provider(patch: Partial<Provider> = {}): Provider {
   return {
+    ...baseProvider,
     id: "oc",
     name: "OpenCode",
     version: "1.0.0",
@@ -34,7 +36,7 @@ function provider(patch: Partial<Provider> = {}): Provider {
     epoch: "e1",
     models: ["m1"],
     agents: ["build"],
-    health: { process: true, api: true },
+    health: { process: true, api: true, stream: false },
     ...patch,
   };
 }

@@ -265,6 +265,7 @@ function asSession(row: UsageSessionRow): Session {
     project: row.project,
     workspace: row.workspace,
     title: row.title,
+    agent: "",
     status: "idle",
     updated: row.last ?? 0,
     archived: row.archived,

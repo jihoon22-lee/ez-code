@@ -17,6 +17,7 @@ import {
   transferMessage,
   type BoundaryGrant,
 } from "./project-boundary";
+import { baseCapabilities } from "./wire-fixtures";
 
 describe("the Project boundary's words", () => {
   it("names the other Project in the approval card's sentence", () => {
@@ -55,10 +56,10 @@ describe("the token", () => {
   });
 
   it("is needed, with a managed Provider outside a review, for references to other Workspaces", () => {
-    const managed = { capabilities: { manageSessions: true } };
+    const managed = { capabilities: { ...baseCapabilities, manageSessions: true } };
     expect(offersCrossReferences([PROJECT_SCOPE_FEATURE], managed, {})).toBe(true);
     expect(offersCrossReferences([], managed, {})).toBe(false);
-    expect(offersCrossReferences([PROJECT_SCOPE_FEATURE], { capabilities: {} }, {})).toBe(false);
+    expect(offersCrossReferences([PROJECT_SCOPE_FEATURE], { capabilities: baseCapabilities }, {})).toBe(false);
     expect(offersCrossReferences([PROJECT_SCOPE_FEATURE], undefined, {})).toBe(false);
     expect(offersCrossReferences([PROJECT_SCOPE_FEATURE], managed, { readOnlyReview: true })).toBe(false);
   });
@@ -66,19 +67,18 @@ describe("the token", () => {
 
 describe("a Provider's projectScope", () => {
   it("reads 적용, 확인 안 됨 or open by a saved grant, with the reason", () => {
-    expect(projectScopeView({ capabilities: { projectScope: "applied" } })).toEqual({ state: "applied", label: "적용", reason: undefined });
-    expect(projectScopeView({ capabilities: { projectScope: "unverified", reasons: { projectScope: "왜" } } })).toEqual({
+    expect(projectScopeView({ capabilities: { ...baseCapabilities, projectScope: "applied" } })).toEqual({ state: "applied", label: "적용", reason: undefined });
+    expect(projectScopeView({ capabilities: { ...baseCapabilities, projectScope: "unverified", reasons: { projectScope: "왜" } } })).toEqual({
       state: "unverified",
       label: "확인 안 됨",
       reason: "왜",
     });
-    expect(projectScopeView({ capabilities: { projectScope: "open" } })?.label).toBe("저장된 허용으로 열림");
+    expect(projectScopeView({ capabilities: { ...baseCapabilities, projectScope: "open" } })?.label).toBe("저장된 허용으로 열림");
   });
 
   it("is left out from an older Daemon and for a state this page does not know", () => {
-    expect(projectScopeView({ capabilities: {} })).toBeNull();
-    expect(projectScopeView({})).toBeNull();
-    expect(projectScopeView({ capabilities: { projectScope: "later" as never } })).toBeNull();
+    expect(projectScopeView({ capabilities: baseCapabilities })).toBeNull();
+    expect(projectScopeView({ capabilities: { ...baseCapabilities, projectScope: "later" as never } })).toBeNull();
   });
 });
 

@@ -12,6 +12,7 @@ const sessions: Session[] = Array.from({ length: 220 }, (_, index) => ({
   title: `대화 ${index}`,
   updated: 220 - index,
   status: "idle",
+  agent: "",
   attention: { known: true, permissions: 0, questions: 0 },
 }));
 
