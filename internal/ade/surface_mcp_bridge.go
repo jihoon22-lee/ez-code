@@ -135,7 +135,8 @@ func (b *surfaceBroker) mcpProtocolHandler(p *Provider, epoch string) http.Handl
 
 // mcpBinding says for whom a tool call came in: the Provider the bridge
 // belongs to, and the session and directory its CLI was started for when the
-// connection names them. verifyMCPSessionScope holds arguments against it.
+// connection names them. A tool that acts on a session takes it from
+// mcpOwner, which refuses arguments that leave this binding.
 type mcpBinding struct {
 	provider           *Provider
 	epoch              string
