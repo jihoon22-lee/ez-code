@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act } from "react";
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { componentFixture, input, key, pending } from "../../../tests/component-fixture";
 import type { Note } from "../../lib/work";
 import { useAppStore } from "../../store/app-store";
@@ -144,8 +144,13 @@ it("goes on in the same field when a new note is saved, with what was typed mean
   await input(text, "# 첫 줄");
   const answer = pending<void>();
   hold = answer.promise;
+  // The file that is open in the tools listens on the window.
+  const file = vi.fn();
+  window.addEventListener("keydown", file);
   const event = await key(text, "ㄴ", { code: "KeyS", ctrlKey: true });
+  window.removeEventListener("keydown", file);
   expect(event.defaultPrevented).toBe(true);
+  expect(file).not.toHaveBeenCalled();
   await input(text, "# 첫 줄\n더");
   await act(async () => answer.resolve());
   expect(useUI.getState().workItem?.id).toBe("n2");
@@ -180,6 +185,20 @@ it("offers to keep the text of a note that was deleted meanwhile", async () => {
   expect(writes().at(-1)).toMatchObject({ method: "POST", body: { title: "규칙", body: "내 글" } });
   expect(useUI.getState().workItem?.id).toBe("n2");
   expect(workDraft(NOTE)).toBeUndefined();
+});
+
+it("stays with the note that was opened while the text of a deleted one was saved", async () => {
+  await show("n1");
+  await click("쓰기");
+  await input(field("메모 내용"), "내 글");
+  await elsewhere(null);
+  const answer = pending<void>();
+  hold = answer.promise;
+  await click("새 메모로 저장");
+  await act(async () => useUI.getState().showWorkItem({ kind: "note", project: "p", id: "n3" }));
+  await act(async () => answer.resolve());
+  expect(kept).toMatchObject({ id: "n2", body: "내 글" });
+  expect(useUI.getState().workItem?.id).toBe("n3");
 });
 
 it("keeps the text and says why when the save is refused", async () => {

@@ -14,6 +14,12 @@ import { CalendarGrid } from "./CalendarGrid";
 import { useToday } from "./parts";
 import { useScheduledRuns } from "./use-scheduled-runs";
 
+function openItem(item: CalendarItem<ListedTask>) {
+  const ui = useUI.getState();
+  if (item.kind === "run") ui.editSchedule(item.schedule);
+  else ui.showWorkItem({ kind: "task", project: item.task.project, id: item.task.id });
+}
+
 export function WorkCalendar({ project }: { project: string }) {
   const today = useToday();
   const [day, setDay] = useState(today);
@@ -27,17 +33,11 @@ export function WorkCalendar({ project }: { project: string }) {
   const items = useMemo(() => {
     const titles = new Map(tasks.map((t) => [t.id, t.title]));
     const names = new Map(
-      [...schedules.values()].filter((sc) => !project || sc.project === project).map((sc) => [sc.id, (sc.task && titles.get(sc.task)) || scheduleName(sc)]),
+      [...schedules.values()].filter((sc) => !project || sc.project === project).map((sc) => [sc.id, (sc.task && titles.get(sc.task)) || scheduleName(sc) || "이름 없는 예약"]),
     );
     return itemsByDay(project ? tasks.filter((t) => t.project === project) : tasks, days, names);
   }, [tasks, days, schedules, project]);
   const placeOf = useMemo(() => (project ? undefined : new Map(projects.map((p) => [p.id, p.name]))), [projects, project]);
-
-  const openItem = (item: CalendarItem<ListedTask>) => {
-    const ui = useUI.getState();
-    if (item.kind === "run") ui.editSchedule(item.schedule);
-    else ui.showWorkItem({ kind: "task", project: item.task.project, id: item.task.id });
-  };
 
   return (
     <div className="@container/calendar">

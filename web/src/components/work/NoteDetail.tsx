@@ -25,15 +25,17 @@ export function NoteDetail({ project, id, onClose }: { project: string; id: stri
   return <Editor key={shown.editor} project={project} id={id} onClose={onClose} />;
 }
 
-function onMade(project: string, id: string) {
-  made = id;
-  // Unless it was closed, or another one opened, while it was on its way.
-  const { workItem, showWorkItem } = useUI.getState();
-  if (workItem?.kind === "note" && (!workItem.id || workItem.project === project)) showWorkItem({ kind: "note", project, id });
-}
-
 function Editor({ project, id, onClose }: { project: string; id: string; onClose: () => void }) {
-  const editor = useNoteEditor({ project, id, onMade });
+  const editor = useNoteEditor({
+    project,
+    id,
+    onMade(home, note) {
+      made = note;
+      // Unless this one was closed, or another opened, while it was on its way.
+      const { workItem, showWorkItem } = useUI.getState();
+      if (workItem?.kind === "note" && workItem.id === id) showWorkItem({ kind: "note", project: home, id: note });
+    },
+  });
   const { note, title, body, draft, clash, problem, saving } = editor;
   const [writing, setWriting] = useState(!id || Boolean(draft));
   /** What was typed another time and not saved is told; what is typed now needs no telling. */
@@ -120,7 +122,6 @@ function Editor({ project, id, onClose }: { project: string; id: string; onClose
           <NoteConflict
             mine={clash.map((f) => (f === "title" ? title : body)).join("\n\n")}
             theirs={clash.map((f) => note[f]).join("\n\n")}
-            busy={saving}
             onMine={() => {
               setCameBack(false);
               editor.keepMine();

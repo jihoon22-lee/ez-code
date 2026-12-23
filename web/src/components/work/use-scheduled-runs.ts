@@ -28,10 +28,20 @@ export function runTime(run: { at: number }, zone: ZoneSpec): string {
   return clockText(at.hour * 60 + at.minute);
 }
 
+interface Read {
+  calendar: ScheduleCalendar;
+  schedules: Schedule[];
+}
+
+function sameRuns(a: Read, b: Read): boolean {
+  const told = ({ calendar: { days, timezone, offset }, schedules }: Read) => JSON.stringify([days, timezone, offset, schedules]);
+  return told(a) === told(b);
+}
+
 const NONE: ScheduleCalendar["days"] = [];
 
 export function useScheduledRuns(from: string, to: string): ScheduledRuns {
-  const [read, setRead] = useState<{ calendar: ScheduleCalendar; schedules: Schedule[] }>();
+  const [read, setRead] = useState<Read>();
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   // A task can be scheduled in a dialog over the calendar: read again when it closes.
@@ -44,7 +54,8 @@ export function useScheduledRuns(from: string, to: string): ScheduledRuns {
       Promise.all([fetchCalendar(from, to, mine.signal), fetchSchedules(mine.signal)]).then(
         ([calendar, { schedules }]) => {
           if (mine.signal.aborted) return;
-          setRead({ calendar, schedules });
+          // Mostly the same again; then nothing is drawn again.
+          setRead((was) => (was && sameRuns(was, { calendar, schedules }) ? was : { calendar, schedules }));
           setError("");
         },
         (err) => {

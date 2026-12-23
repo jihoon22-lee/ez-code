@@ -1,19 +1,20 @@
 // The month as a grid of days. One day is chosen and has the focus of the
 // keyboard; what stands on it is listed below the grid. Where there is no
 // room for titles a day shows only how much there is.
-import { useEffect, useRef } from "react";
+import { memo, useCallback, useEffect, useRef } from "react";
 import { Clock } from "lucide-react";
 import { dayName, WEEK_ORDER, type ZoneSpec } from "../../lib/schedules";
-import { dayText, dueState, type TaskRow } from "../../lib/work";
+import { dayText, dueState } from "../../lib/work";
 import { dayAfterKey, itemsText, monthOf, type CalendarItem } from "../../lib/work-calendar";
 import { cn } from "../../lib/utils";
-import { runTime } from "./use-scheduled-runs";
+import type { ListedTask } from "../../store/work";
 import { StatusMark } from "./parts";
+import { runTime } from "./use-scheduled-runs";
 
 const SHOWN = 3;
 const NOTHING: readonly never[] = [];
 
-export function CalendarGrid<T extends TaskRow>({
+export function CalendarGrid({
   label,
   weeks,
   month,
@@ -30,11 +31,11 @@ export function CalendarGrid<T extends TaskRow>({
   month: string;
   day: string;
   today: string;
-  items: ReadonlyMap<string, readonly CalendarItem<T>[]>;
+  items: ReadonlyMap<string, readonly CalendarItem<ListedTask>[]>;
   /** The Daemon's: a run's time is told in it. */
   zone?: ZoneSpec;
   onDay: (day: string) => void;
-  onOpen: (item: CalendarItem<T>) => void;
+  onOpen: (item: CalendarItem<ListedTask>) => void;
 }) {
   const grid = useRef<HTMLDivElement>(null);
   // The focus goes with the day, also into another month.
@@ -44,10 +45,13 @@ export function CalendarGrid<T extends TaskRow>({
     follow.current = false;
     grid.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
   }, [chosen]);
-  const go = (day: string) => {
-    follow.current = true;
-    onDay(day);
-  };
+  const go = useCallback(
+    (day: string) => {
+      follow.current = true;
+      onDay(day);
+    },
+    [onDay],
+  );
   return (
     <div
       ref={grid}
@@ -81,7 +85,7 @@ export function CalendarGrid<T extends TaskRow>({
               items={items.get(day) ?? NOTHING}
               zone={zone}
               onChoose={go}
-              onOpen={onOpen as (item: CalendarItem) => void}
+              onOpen={onOpen}
             />
           ))}
         </div>
@@ -90,7 +94,8 @@ export function CalendarGrid<T extends TaskRow>({
   );
 }
 
-function Day({
+/** Memoised: another day is chosen without drawing the whole month again. */
+const Day = memo(function Day({
   day,
   today,
   outside,
@@ -104,10 +109,10 @@ function Day({
   today: string;
   outside: boolean;
   chosen: boolean;
-  items: readonly CalendarItem[];
+  items: readonly CalendarItem<ListedTask>[];
   zone?: ZoneSpec;
   onChoose: (day: string) => void;
-  onOpen: (item: CalendarItem) => void;
+  onOpen: (item: CalendarItem<ListedTask>) => void;
 }) {
   const isToday = day === today;
   const more = items.length - SHOWN;
@@ -146,10 +151,10 @@ function Day({
       )}
     </div>
   );
-}
+});
 
 /** One line of a day. The pointer opens it from here, the keyboard from the list below. */
-function Line({ item, today, zone, onOpen }: { item: CalendarItem; today: string; zone?: ZoneSpec; onOpen: (item: CalendarItem) => void }) {
+function Line({ item, today, zone, onOpen }: { item: CalendarItem<ListedTask>; today: string; zone?: ZoneSpec; onOpen: (item: CalendarItem<ListedTask>) => void }) {
   const run = item.kind === "run" ? item : undefined;
   const task = item.kind === "run" ? undefined : item.task;
   const title = run ? run.name : task!.title;

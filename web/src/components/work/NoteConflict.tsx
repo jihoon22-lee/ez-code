@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { linesApart } from "../../lib/note-text";
 import { Button } from "../../ui/primitives";
 
@@ -6,7 +6,7 @@ import { Button } from "../../ui/primitives";
  * A text was changed elsewhere while the user wrote on it. Shows both and
  * lets the user pick; until then neither is lost.
  */
-export function NoteConflict({ mine, theirs, busy, onMine, onTheirs }: { mine: string; theirs: string; busy?: boolean; onMine: () => void; onTheirs: () => void }) {
+export function NoteConflict({ mine, theirs, onMine, onTheirs }: { mine: string; theirs: string; onMine: () => void; onTheirs: () => void }) {
   const apart = useMemo(() => linesApart(mine, theirs), [mine, theirs]);
   return (
     <section role="alert" aria-label="다른 곳에서 바뀐 글" className="@container/conflict rounded-lg border border-warning/40 bg-warning/8 p-3 space-y-2.5">
@@ -16,12 +16,12 @@ export function NoteConflict({ mine, theirs, busy, onMine, onTheirs }: { mine: s
       </p>
       <div className="grid gap-2.5 @md/conflict:grid-cols-2">
         <Version name="내 글" text={apart.a}>
-          <Button variant="primary" disabled={busy} onClick={onMine}>
+          <Button variant="primary" onClick={onMine}>
             내 글로 저장
           </Button>
         </Version>
         <Version name="바뀐 글" text={apart.b}>
-          <Button disabled={busy} onClick={onTheirs}>
+          <Button onClick={onTheirs}>
             바뀐 글 쓰기
           </Button>
         </Version>
@@ -30,7 +30,7 @@ export function NoteConflict({ mine, theirs, busy, onMine, onTheirs }: { mine: s
   );
 }
 
-function Version({ name, text, children }: { name: string; text: string; children: React.ReactNode }) {
+function Version({ name, text, children }: { name: string; text: string; children: ReactNode }) {
   return (
     <div className="min-w-0 flex flex-col gap-1.5">
       <h3 className="text-[12px] font-medium text-dim">{name}</h3>

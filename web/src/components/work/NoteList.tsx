@@ -1,6 +1,6 @@
 // The notes as cards. A card says how the note begins, whose it is and when
 // it was changed last; pressing it opens the note beside the list.
-import { memo, useMemo } from "react";
+import { memo, startTransition, useEffect, useMemo, useState } from "react";
 import { Bot, NotebookPen, Pin, StickyNote, UserRound } from "lucide-react";
 import { excerptText } from "../../lib/note-text";
 import { cn } from "../../lib/utils";
@@ -9,6 +9,8 @@ import { useUI } from "../../store/ui-store";
 import { useWork, type ListedNote } from "../../store/work";
 import { Ago } from "../../ui/elapsed";
 import { Button, EmptyState } from "../../ui/primitives";
+
+const STEP = 50;
 
 export function NoteList({ project }: { project: string }) {
   const all = useWork((s) => s.notes);
@@ -19,6 +21,11 @@ export function NoteList({ project }: { project: string }) {
     () => all.filter((n) => !project || n.project === project).sort((a, b) => Number(b.pinned ?? false) - Number(a.pinned ?? false) || b.updated - a.updated),
     [all, project],
   );
+  // A Project can have 500: the ones below the first screens follow while the page stays free.
+  const [shown, setShown] = useState(STEP);
+  useEffect(() => {
+    if (shown < notes.length) startTransition(() => setShown(shown + STEP));
+  }, [shown, notes.length]);
   const names = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
 
   if (notes.length === 0) {
@@ -37,7 +44,7 @@ export function NoteList({ project }: { project: string }) {
   }
   return (
     <ul aria-label="메모" className="grid gap-2.5 grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] px-4 @2xl/work:px-6 py-4">
-      {notes.map((note) => (
+      {notes.slice(0, shown).map((note) => (
         <NoteCard key={note.id} note={note} place={project ? undefined : names.get(note.project)} open={note.id === open} />
       ))}
     </ul>
