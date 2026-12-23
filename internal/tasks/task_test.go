@@ -613,7 +613,7 @@ func TestDates(t *testing.T) {
 func TestTooManyTasks(t *testing.T) {
 	s := newStore(t)
 	s.exec(`INSERT INTO tasks WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<?)
-		SELECT i,?,i,'','done',0,'','',i,1,'user',0,0,i,0,'{}','' FROM n`, maxTasks, here)
+		SELECT i,?,i,'','done',0,'','',i,1,'user',0,0,i,0,0,'{}','' FROM n`, maxTasks, here)
 	s.unchanged(func() {
 		for _, by := range []Actor{user, bot} {
 			_, err := s.Create(ctx, here, "ez-code", by, Draft{Title: "하나 더"})

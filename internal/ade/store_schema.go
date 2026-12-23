@@ -412,6 +412,11 @@ var registrySteps = []storeStep{
 	// v0.12.0: which text of the Project's pinned notes a session was last told,
 	// and when.
 	{stmt: `CREATE TABLE IF NOT EXISTS note_deliveries(session TEXT PRIMARY KEY, digest TEXT NOT NULL, sent INTEGER NOT NULL)`},
+	// v0.12.0: where the checks of the tasks stand whose failures go back to
+	// the session (check_rounds.go).
+	{stmt: `CREATE TABLE IF NOT EXISTS check_rounds(session TEXT PRIMARY KEY, task TEXT NOT NULL, since INTEGER NOT NULL,
+		heard INTEGER NOT NULL, ended INTEGER NOT NULL, tries INTEGER NOT NULL, state TEXT NOT NULL,
+		began INTEGER NOT NULL, runs TEXT NOT NULL)`},
 	// v0.12.0: the user's presets (presets.go), and the role that a session was
 	// opened with.
 	{stmt: `CREATE TABLE IF NOT EXISTS agent_presets(id TEXT PRIMARY KEY, name TEXT NOT NULL,

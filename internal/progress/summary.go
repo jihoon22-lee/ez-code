@@ -14,7 +14,7 @@ const (
 	Failed  State = "failed"  // its run failed or was cut off, and nobody looked yet; or it cannot begin
 	Done    State = "done"    // its run ended, and nobody looked yet
 	Working State = "working" // it or an agent of its works
-	Waiting State = "waiting" // it goes on by itself: a retry, a background job, a Worktree that is being prepared
+	Waiting State = "waiting" // it goes on by itself: a retry, a background job, a Worktree that is being prepared, checks of its work
 	Idle    State = "idle"
 )
 
@@ -26,6 +26,7 @@ type Context struct {
 	Queued int    // prompts that wait for the run to end
 	Asks   []Ask  // requests of the session and of the agents below it
 	Hold   *Hold  // what else keeps its prompts waiting
+	Checks *Hold  // the checks that look at what it did, and may send it back to work
 }
 
 // Hold keeps the prompts of a session waiting although it is free: the
@@ -101,7 +102,7 @@ type Agents struct {
 // Wait is what a waiting session waits for, or what one that cannot begin
 // would need.
 type Wait struct {
-	Kind    string `json:"kind" ts:"'retry' | 'job' | 'prepare'"`
+	Kind    string `json:"kind" ts:"'retry' | 'job' | 'prepare' | 'checks'"`
 	Until   int64  `json:"until,omitempty"`
 	Attempt int    `json:"attempt,omitempty"`
 	Text    string `json:"text,omitempty"`
@@ -157,6 +158,8 @@ func (t *Tracker) Summary(c Context) Summary {
 		s.State, s.Since, s.Wait = Failed, c.Hold.Since, &Wait{Kind: "prepare", Text: c.Hold.Text}
 	case unseen && (s.Outcome == "failed" || s.Outcome == "cut"):
 		s.State, s.Since = Failed, s.Ended
+	case c.Checks != nil && !busy && !delegating:
+		s.State, s.Since, s.Wait = Waiting, c.Checks.Since, &Wait{Kind: "checks"}
 	case unseen && !delegating && (s.Outcome == "succeeded" || s.Outcome == "unknown"):
 		s.State, s.Since = Done, s.Ended
 	case busy && t.retry != nil:

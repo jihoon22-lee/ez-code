@@ -50,10 +50,18 @@ func (t *taskService) look() {
 // again.
 func (t *taskService) follow(ctx context.Context) time.Duration {
 	now, next := t.now().UnixMilli(), followEvery
-	err := t.store.Follow(ctx, func(stored string) (tasks.Run, bool) {
+	rounds, err := t.rounds(ctx, now)
+	if err != nil {
+		roundsFailed(ctx, err)
+		return next
+	}
+	err = t.store.Follow(ctx, func(stored string) (tasks.Run, bool) {
 		run, wait, ok := t.s.runOf(stored, now)
 		if wait > 0 {
 			next = min(next, wait)
+		}
+		if round, checks := rounds[stored]; checks {
+			run = round.as(run)
 		}
 		return run, ok
 	}, func() (func(), error) { return t.admission.enter(ctx) })

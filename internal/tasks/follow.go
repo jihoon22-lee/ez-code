@@ -5,7 +5,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"slices"
+	"strconv"
 
 	"ez-code/internal/redact"
 )
@@ -145,6 +147,46 @@ func (s *Store) follow(ctx context.Context, g given, runs map[string]Run) error 
 			return false, err
 		}
 		return w.update(&t, Change{Status: &status})
+	})
+}
+
+// Retried is an open task whose failed checks go back to the session it was
+// given to.
+type Retried struct {
+	Place, Task, Session string
+	Since                int64 // when the session was given the task
+}
+
+// Retried lists those the user turned that on for. As in Follow, a session
+// works on the last task it was given.
+func (s *Store) Retried(ctx context.Context) ([]Retried, error) {
+	var out []Retried
+	err := view{ctx: ctx, q: s.db}.each(func(scan func(...any) error) error {
+		var r Retried
+		err := scan(&r.Place, &r.Task, &r.Session, &r.Since)
+		out = append(out, r)
+		return err
+	}, `SELECT t.place,t.id,l.target,l.created FROM task_links l JOIN tasks t ON t.id=l.item
+		WHERE t.retry AND l.kind='session' AND l.role='assigned' AND t.status IN ('todo','doing','review')
+		AND NOT EXISTS (SELECT 1 FROM task_links o WHERE o.kind='session' AND o.target=l.target AND o.role='assigned' AND o.created>l.created)
+		ORDER BY t.id,l.target`)
+	return out, err
+}
+
+// Tried adds to a task what became of its failed checks. time is the how
+// manieth time they went back to the session, 0 for none.
+func (s *Store) Tried(ctx context.Context, r Retried, time int, outcome, text string) error {
+	return s.write(ctx, r.Place, Actor{Kind: App}, func(w *txn) (bool, error) {
+		if _, err := w.task(r.Task); errors.Is(err, ErrNotFound) {
+			return false, nil // deleted meanwhile
+		} else if err != nil {
+			return false, err
+		}
+		from := ""
+		if time > 0 {
+			from = strconv.Itoa(time)
+		}
+		return true, w.say(r.Task, Entry{Kind: "retry", From: from, To: outcome, Text: clip(oneLine(text), maxRun)})
 	})
 }
 

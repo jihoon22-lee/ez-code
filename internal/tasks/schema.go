@@ -12,6 +12,9 @@ package tasks
 // Two times say what is news of a session a task was given to: decided, when
 // the user or an agent last gave the task its status, and heard, up to when
 // the task knows of the runs of a linked session.
+//
+// retry is the user's word that checks which fail go back to the session at
+// work on the task.
 const Schema = `CREATE TABLE IF NOT EXISTS task_places(
 	place TEXT PRIMARY KEY, name TEXT NOT NULL, next INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS tasks(
@@ -20,7 +23,7 @@ CREATE TABLE IF NOT EXISTS tasks(
 	starts TEXT NOT NULL, due TEXT NOT NULL,
 	position INTEGER NOT NULL, revision INTEGER NOT NULL, author TEXT NOT NULL,
 	created INTEGER NOT NULL, updated INTEGER NOT NULL, closed INTEGER NOT NULL,
-	decided INTEGER NOT NULL, criteria TEXT NOT NULL, body TEXT NOT NULL);
+	decided INTEGER NOT NULL, retry INTEGER NOT NULL, criteria TEXT NOT NULL, body TEXT NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS tasks_number ON tasks(place, number);
 CREATE INDEX IF NOT EXISTS tasks_order ON tasks(place, status, closed, position);
 CREATE TABLE IF NOT EXISTS notes(

@@ -488,7 +488,7 @@ export interface ProgressAsk {
  * would need.
  */
 export interface ProgressWait {
-  kind: "retry" | "job" | "prepare";
+  kind: "retry" | "job" | "prepare" | "checks";
   until?: number;
   attempt?: number;
   text?: string;
@@ -577,6 +577,8 @@ export interface TaskRow {
   total?: number;
   /** those of them that are met */
   met?: number;
+  /** a failed check goes back to the session, a few times */
+  retry?: boolean;
   author: "user" | "agent";
   /**
    * Counts the changes an edit can collide with. Comments, links and what a
@@ -607,6 +609,8 @@ export interface Task {
   total?: number;
   /** those of them that are met */
   met?: number;
+  /** a failed check goes back to the session, a few times */
+  retry?: boolean;
   author: "user" | "agent";
   /**
    * Counts the changes an edit can collide with. Comments, links and what a
@@ -657,18 +661,20 @@ export interface TaskEntry {
   session?: string;
   /** title of that session then: it outlives the session */
   label?: string;
-  kind: "created" | "proposed" | "accepted" | "status" | "edited" | "criterion" | "comment" | "linked" | "unlinked" | "assigned" | "run" | "check";
+  kind: "created" | "proposed" | "accepted" | "status" | "edited" | "criterion" | "comment" | "linked" | "unlinked" | "assigned" | "run" | "check" | "retry";
   /**
    * accepted and status: the statuses. criterion: its text, and met or open.
    * linked and unlinked: the kind of link in to. run: how it went, in to.
    * check: how the user's check went, in to, and the ID of its run, in from.
+   * retry: what became of checks that failed, in to, and the how manieth time
+   * they went back to the session, in from.
    */
   from?: string;
   to?: string;
   /**
    * edited: the names of the changed fields, separated by commas. criterion:
    * the note. linked, unlinked and assigned: the label. run: what went wrong.
-   * check: its name.
+   * check: its name. retry: the names of the checks, or why it ended.
    */
   text?: string;
 }
@@ -684,6 +690,7 @@ export interface TaskDraft {
   status?: "todo" | "doing" | "held";
   criteria?: string[];
   links?: TaskLink[];
+  retry?: boolean;
 }
 
 /**
@@ -699,6 +706,7 @@ export interface TaskChange {
   /** "" for none */
   due?: string;
   status?: "todo" | "doing" | "review" | "done" | "held";
+  retry?: boolean;
   /**
    * The whole list in its order, new ones without an ID. Only id, text and
    * met are read.

@@ -90,7 +90,7 @@ func (c *scheduler) excused(ctx context.Context, sc schedule, due int64) *schedu
 		return nil
 	}
 	for _, key := range sessions {
-		if run, _, ok := c.s.runOf(key, time.Now().UnixMilli()); ok && run.Working {
+		if run, _, ok := c.s.runOf(key, time.Now().UnixMilli()); ok && run.Working || c.s.isChecked(key) {
 			return passedRun("세션이 아직 작업 중이라 건너뛰었습니다.")
 		}
 	}

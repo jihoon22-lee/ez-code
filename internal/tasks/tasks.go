@@ -78,6 +78,7 @@ type Row struct {
 	HasBody  bool   `json:"hasBody,omitempty"`
 	Total    int    `json:"total,omitempty"` // acceptance criteria
 	Met      int    `json:"met,omitempty"`   // those of them that are met
+	Retry    bool   `json:"retry,omitempty"` // a failed check goes back to the session, a few times
 	Author   string `json:"author" ts:"'user' | 'agent'"`
 	// Counts the changes an edit can collide with. Comments, links and what a
 	// run reports only move updated.
@@ -123,15 +124,17 @@ type Entry struct {
 	Actor   string `json:"actor" ts:"'user' | 'agent' | 'app'"`
 	Session string `json:"session,omitempty"` // key of the agent's session
 	Label   string `json:"label,omitempty"`   // title of that session then: it outlives the session
-	Kind    string `json:"kind" ts:"'created' | 'proposed' | 'accepted' | 'status' | 'edited' | 'criterion' | 'comment' | 'linked' | 'unlinked' | 'assigned' | 'run' | 'check'"`
+	Kind    string `json:"kind" ts:"'created' | 'proposed' | 'accepted' | 'status' | 'edited' | 'criterion' | 'comment' | 'linked' | 'unlinked' | 'assigned' | 'run' | 'check' | 'retry'"`
 	// accepted and status: the statuses. criterion: its text, and met or open.
 	// linked and unlinked: the kind of link in to. run: how it went, in to.
 	// check: how the user's check went, in to, and the ID of its run, in from.
+	// retry: what became of checks that failed, in to, and the how manieth time
+	// they went back to the session, in from.
 	From string `json:"from,omitempty"`
 	To   string `json:"to,omitempty"`
 	// edited: the names of the changed fields, separated by commas. criterion:
 	// the note. linked, unlinked and assigned: the label. run: what went wrong.
-	// check: its name.
+	// check: its name. retry: the names of the checks, or why it ended.
 	Text string `json:"text,omitempty"`
 }
 
@@ -145,6 +148,7 @@ type Draft struct {
 	Status   string   `json:"status,omitempty" ts:"'todo' | 'doing' | 'held'"` // todo when left out
 	Criteria []string `json:"criteria,omitempty"`
 	Links    []Link   `json:"links,omitempty"`
+	Retry    bool     `json:"retry,omitempty"`
 }
 
 // Change is what one Update does. What is left out stays as it is; all of it
@@ -156,6 +160,7 @@ type Change struct {
 	Starts   *string `json:"starts,omitempty"` // "" for none
 	Due      *string `json:"due,omitempty"`    // "" for none
 	Status   *string `json:"status,omitempty" ts:"'todo' | 'doing' | 'review' | 'done' | 'held'"`
+	Retry    *bool   `json:"retry,omitempty"`
 	// The whole list in its order, new ones without an ID. Only id, text and
 	// met are read.
 	Criteria *[]Criterion `json:"criteria,omitempty"`

@@ -17,13 +17,13 @@ type stored struct {
 	list     checklist
 }
 
-const rowColumns = "id,number,title,status,priority,starts,due,octet_length(body)>0,author,revision,created,updated,closed,criteria"
+const rowColumns = "id,number,title,status,priority,starts,due,octet_length(body)>0,author,revision,created,updated,closed,retry,criteria"
 
 // scanRow reads rowColumns, and more columns behind them.
 func scanRow(scan func(...any) error, more ...any) (Row, checklist, error) {
 	r, raw := Row{Links: []Link{}}, ""
 	if err := scan(append([]any{&r.ID, &r.Number, &r.Title, &r.Status, &r.Priority, &r.Starts, &r.Due, &r.HasBody,
-		&r.Author, &r.Revision, &r.Created, &r.Updated, &r.Closed, &raw}, more...)...); err != nil {
+		&r.Author, &r.Revision, &r.Created, &r.Updated, &r.Closed, &r.Retry, &raw}, more...)...); err != nil {
 		return Row{}, checklist{}, err
 	}
 	list, err := readChecklist(raw)
@@ -164,9 +164,9 @@ func (s *Store) Create(ctx context.Context, place, name string, by Actor, in Dra
 			return false, err
 		}
 		id := newID("tsk_")
-		if err := w.exec(`INSERT INTO tasks(id,place,number,title,status,priority,starts,due,position,revision,author,created,updated,closed,decided,criteria,body)
-			VALUES(?,?,?,?,?,?,?,?,?,1,?,?,?,0,?,?,?)`, id, w.place, number, in.Title, in.Status, in.Priority, in.Starts, in.Due, position,
-			by.Kind, w.at, w.at, w.at, list.String(), in.Body); err != nil {
+		if err := w.exec(`INSERT INTO tasks(id,place,number,title,status,priority,starts,due,position,revision,author,created,updated,closed,decided,retry,criteria,body)
+			VALUES(?,?,?,?,?,?,?,?,?,1,?,?,?,0,?,?,?,?)`, id, w.place, number, in.Title, in.Status, in.Priority, in.Starts, in.Due, position,
+			by.Kind, w.at, w.at, w.at, in.Retry, list.String(), in.Body); err != nil {
 			return false, err
 		}
 		if err := w.setLinks(id, in.Links...); err != nil {
@@ -210,12 +210,12 @@ func (w *txn) roomForTask() error {
 
 // allowed refuses what by may not change of any task.
 func (in Change) allowed(by Actor) error {
-	edits := in.Title != nil || in.Body != nil || in.Priority != nil || in.Starts != nil || in.Due != nil || in.Criteria != nil
+	edits := in.Title != nil || in.Body != nil || in.Priority != nil || in.Starts != nil || in.Due != nil || in.Criteria != nil || in.Retry != nil
 	switch {
 	case by.Kind == User:
 		return nil
 	case by.Kind == Agent && edits:
-		return refuse(Forbidden, "제목, 본문, 우선순위, 날짜와 완료 조건은 사용자만 바꿀 수 있습니다.",
+		return refuse(Forbidden, "제목, 본문, 우선순위, 날짜, 완료 조건과 자동 재시도는 사용자만 바꿀 수 있습니다.",
 			"Only the user changes the title, text, priority, dates and criteria of a task. Say in a comment what should change.")
 	case by.Kind == Agent && in.Move != nil:
 		return refuse(Forbidden, "작업의 순서는 사용자만 바꿀 수 있습니다.",
@@ -316,8 +316,8 @@ func (w *txn) update(t *stored, in Change) (bool, error) {
 	if len(log) > 0 {
 		t.Updated = w.at
 	}
-	if err := w.exec(`UPDATE tasks SET title=?,body=?,criteria=?,status=?,priority=?,starts=?,due=?,position=?,revision=?,updated=?,closed=?,decided=?
-		WHERE place=? AND id=?`, t.Title, t.Body, t.list.String(), t.Status, t.Priority, t.Starts, t.Due, t.position, t.Revision, t.Updated, t.Closed,
+	if err := w.exec(`UPDATE tasks SET title=?,body=?,criteria=?,retry=?,status=?,priority=?,starts=?,due=?,position=?,revision=?,updated=?,closed=?,decided=?
+		WHERE place=? AND id=?`, t.Title, t.Body, t.list.String(), t.Retry, t.Status, t.Priority, t.Starts, t.Due, t.position, t.Revision, t.Updated, t.Closed,
 		t.decided, w.place, t.ID); err != nil {
 		return false, err
 	}
@@ -387,6 +387,10 @@ func (w *txn) edit(t *stored, in Change) ([]Entry, error) {
 		}
 		note("starts", t.Starts != old.Starts)
 		note("due", t.Due != old.Due)
+	}
+	if in.Retry != nil {
+		t.Retry = *in.Retry
+		note("retry", t.Retry != old.Retry)
 	}
 	if in.Criteria != nil {
 		list, marks, changed, err := t.list.replace(*in.Criteria, w.at)

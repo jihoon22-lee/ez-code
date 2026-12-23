@@ -309,6 +309,8 @@ func TestStates(t *testing.T) {
 		{"held after a run nobody saw", ended, Context{Status: "idle", Queued: 1, Hold: under}, Done, 200},
 		{"held for good", func(*Tracker) {}, Context{Status: "idle", Queued: 1, Hold: broken}, Failed, 260},
 		{"held for good, and seen", ended, Context{Status: "idle", Seen: 400, Queued: 1, Hold: broken}, Failed, 260},
+		{"its work is checked", ended, Context{Status: "idle", Checks: &Hold{Since: 270}}, Waiting, 270},
+		{"checked while it works again", func(tr *Tracker) { begin(tr, 100) }, Context{Status: "running", Checks: &Hold{Since: 270}}, Working, 100},
 		{"asks although it is held", ended, Context{Status: "idle", Queued: 1, Hold: broken, Asks: ask}, Reply, 150},
 	} {
 		tr := New("")
