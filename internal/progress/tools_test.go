@@ -3,6 +3,8 @@ package progress
 import (
 	"strings"
 	"testing"
+
+	"ez-code/internal/redact"
 )
 
 func TestTarget(t *testing.T) {
@@ -92,8 +94,19 @@ func TestShownTextIsSafe(t *testing.T) {
 			t.Errorf("clip(%q) = %q, want %q", in, got, want)
 		}
 	}
+	// A character nobody sees does not hide a secret.
+	for _, in := range []string{"pass\u200bword=" + secret, "ghp_a1B2a1B2a1B2\u2060a1B2a1B2a1B2", "Bear\u00ader " + secret} {
+		if got := clip(in, maxText); !strings.Contains(got, redact.Mark) || strings.Contains(got, "hunter2") || strings.Contains(got, "a1B2") {
+			t.Errorf("clip(%q) = %q", in, got)
+		}
+	}
 	// Half a secret at the cut goes, text in a script without spaces stays.
-	if got := clip(strings.Repeat(" ", 8*maxText-9)+"ghp_"+strings.Repeat("a1", 20), maxText); got != "" {
+	for _, before := range []string{strings.Repeat(" ", 8*maxText-9), strings.Repeat("\u200b", 9*maxText)} {
+		if got := clip(before+"ghp_"+strings.Repeat("a1", 20), maxText); got != redact.Mark {
+			t.Errorf("a late secret = %q", got)
+		}
+	}
+	if got := clip("sent eyJ"+strings.Repeat("a1", 5*maxText)+".eyJhbGciOiJ.c2ln", maxText); got != "sent" {
 		t.Errorf("a cut secret = %q", got)
 	}
 	if got := clip(strings.Repeat("質", 9*maxText), maxText); len([]rune(got)) != maxText {

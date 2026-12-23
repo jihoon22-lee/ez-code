@@ -36,6 +36,11 @@ func TestSecretsAreLeftOut(t *testing.T) {
 		"curl user":        "curl -u admin:" + secret + " https://example.com",
 		"sshpass":          "sshpass -p " + secret + " ssh host",
 		"mysql":            "mysql -uroot -p" + secret + " app",
+		"mysql, quoted":    "mysql -p'hunter2! and more' app",
+		"value with marks": "error: password=a&hunter2;b|hunter2'c}hunter2,hunter2 is wrong",
+		"longer name":      "SECRET_KEY_BASE=" + secret + " rails s",
+		"url with an at":   "git clone https://bot:p@hunter2@example.com/a.git",
+		"url as git":       "git clone https://git@hunter2@example.com/a.git",
 		"json":             `{"api_key": "` + secret + `"}`,
 		"query":            "GET https://example.com/a?access_token=" + secret + "&page=2",
 		"slack hook":       "curl https://hooks.slack.com/services/T0AAAAAA/B0BBBBBB/hunter2hunter2hunter2",
@@ -73,10 +78,19 @@ func TestOrdinaryTextStays(t *testing.T) {
 		"psql -p 5432 -h localhost",
 		"세션 토큰 수: 12,000",
 		"PWD=/home/a make",
+		"npm i http://localhost:4873/@scope/pkg a@1.2.3",
 	} {
 		if got := Secrets(text); got != text {
 			t.Errorf("%q became %q", text, got)
 		}
+	}
+}
+
+// A quote that is never closed takes the rest of its line, not of the log.
+func TestLinesStayApart(t *testing.T) {
+	got := Secrets("password='open\nserver listens on 8080\ntoken: 'x'\n")
+	if want := "password=" + Mark + "\nserver listens on 8080\ntoken: 'x'\n"; got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }
 

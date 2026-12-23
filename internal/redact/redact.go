@@ -14,10 +14,11 @@ import (
 const Mark = "<REDACTED>"
 
 const (
-	// value is what a shell, a header or JSON takes as one value. A quote
-	// that is never closed runs to the end.
-	value = `("[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s"',;&|}]+)`
-	names = `(?:api[_-]?key|access[_-]?key|private[_-]?key|secret[_-]?key|password|passwd|passphrase|secret|credentials?|(?:access|auth|refresh|id|bearer)[_-]?token)`
+	// value is what follows a name: a quoted text of one line, or all up to
+	// the next space or double quote. That takes too much where a shell would
+	// end the value, and never too little.
+	value = `(` + Mark + `|"[^"\n]*"?|'[^'\n]*'?|[^\s"]+)`
+	names = `(?:api[_-]?key|access[_-]?key|private[_-]?key|secret[_-]?key|password|passwd|passphrase|secret|credentials?|(?:access|auth|refresh|id|bearer)[_-]?token)[a-z0-9_-]*`
 )
 
 // A rule runs only on text that holds one of its hints, in lower case: most
@@ -31,7 +32,7 @@ type rule struct {
 var rules = []rule{
 	{[]string{"private key-----"},
 		regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)`), Mark},
-	{[]string{"authorization"}, regexp.MustCompile(`(?i)(authorization["']?\s*[:=]\s*["']?)(?:[a-z]+\s+)?[^\s"',;]+`), "${1}" + Mark},
+	{[]string{"authorization"}, regexp.MustCompile(`(?i)(authorization["']?\s*[:=]\s*["']?)(?:[a-z]+\s+)?[^\s"']+`), "${1}" + Mark},
 	{[]string{"bearer", "basic"},
 		regexp.MustCompile(`(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}`), "$1 " + Mark},
 	// Tokens known by how they begin.
@@ -52,10 +53,11 @@ var rules = []rule{
 	{[]string{" -u", " --user"},
 		regexp.MustCompile(`(\s(?:-u|--user)[\s=]+["']?[^\s:"']+:)[^\s"']*[^\s"'0-9][^\s"']*`), "${1}" + Mark},
 	{[]string{"sshpass"}, regexp.MustCompile(`(\bsshpass\s+-p\s*)` + value), "${1}" + Mark},
-	{[]string{"mysql"}, regexp.MustCompile(`(\bmysql(?:dump|admin)?\s(?:[^|;&]*\s)?-p)([^\s"']+)`), "${1}" + Mark},
+	{[]string{"mysql"}, regexp.MustCompile(`(\bmysql(?:dump|admin)?\s(?:[^|;&]*\s)?-p)` + value), "${1}" + Mark},
 }
 
-var userinfo = regexp.MustCompile(`(://)([^/\s@"']+)@`)
+// userinfo runs to the last @ before the path: a password can hold one.
+var userinfo = regexp.MustCompile(`://[^/?#\s"']+@`)
 
 // Secrets returns text with everything that looks like a secret replaced.
 func Secrets(text string) string {

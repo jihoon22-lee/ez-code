@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"ez-code/internal/redact"
 )
@@ -99,23 +100,33 @@ func text(v any) string           { s, _ := v.(string); return s }
 func number(v any) int64          { n, _ := v.(float64); return int64(n) }
 
 // clip makes untrusted text one line of at most n runes that is safe to show
-// in a list, store and send to a phone: without secrets and without characters
-// that nobody sees but that change how the rest reads.
+// in a list, store and send to a phone: without characters that nobody sees
+// but that change how the rest reads, and without secrets. The first step
+// comes first because such a character can split a secret.
 func clip(s string, n int) string {
+	var line strings.Builder
+	space := false
+	for _, r := range s {
+		switch {
+		case r == utf8.RuneError || unicode.Is(unicode.Cf, r):
+			continue
+		case unicode.IsSpace(r) || unicode.IsControl(r):
+			space = line.Len() > 0
+			continue
+		case space:
+			line.WriteByte(' ')
+			space = false
+		}
+		if line.WriteRune(r); line.Len() > 8*n {
+			break
+		}
+	}
+	s = line.String()
 	if len(s) > 8*n {
 		// Half a secret does not look like one, so a word that is cut goes.
-		s = strings.TrimRightFunc(s[:8*n], func(r rune) bool { return r > ' ' && r < unicode.MaxASCII })
+		s = strings.TrimRightFunc(s, func(r rune) bool { return r > ' ' && r < unicode.MaxASCII })
 	}
-	s = redact.Secrets(strings.ToValidUTF8(s, ""))
-	s = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
-		switch {
-		case unicode.Is(unicode.Cf, r):
-			return -1
-		case unicode.IsControl(r):
-			return ' '
-		}
-		return r
-	}, s)), " ")
+	s = strings.TrimSpace(redact.Secrets(s))
 	if r := []rune(s); len(r) > n {
 		return strings.TrimSpace(string(r[:n-1])) + "…"
 	}
