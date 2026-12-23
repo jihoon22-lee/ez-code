@@ -17,6 +17,7 @@ import type { ScheduleNotice } from "../../lib/schedule-notices";
 import type { Project, Provider, Session } from "../../lib/types";
 import { cn, workspaceLabel } from "../../lib/utils";
 import { Modal } from "../../ui/dialog";
+import { Choice, Field, FormError, TextArea } from "../../ui/form";
 import { Button, Input, Select } from "../../ui/primitives";
 
 const REPEATS: { id: ScheduleRepeat; label: string }[] = [
@@ -214,13 +215,12 @@ export function ScheduleDialog({
           <Input value={form.title} maxLength={240} placeholder="비워 두면 메시지 첫 줄" onChange={(e) => set({ title: e.target.value })} disabled={busy} />
         </Field>
         <Field label="메시지">
-          <textarea
+          <TextArea
             value={form.text}
             onChange={(e) => set({ text: e.target.value })}
             rows={4}
             aria-label="예약할 메시지"
             disabled={busy}
-            className="w-full resize-y rounded-md border border-border bg-bg px-2.5 py-2 text-[13px] leading-relaxed text-text outline-none placeholder:text-faint focus:border-accent"
             placeholder="예: 오늘 들어온 변경을 검토하고 테스트를 실행해 줘"
           />
         </Field>
@@ -355,11 +355,7 @@ export function ScheduleDialog({
           켜기
         </label>
 
-        {error && (
-          <p role="alert" className="rounded-md border border-danger/35 bg-danger/10 px-2.5 py-2 text-[12px] text-danger break-words">
-            {error}
-          </p>
-        )}
+        <FormError>{error}</FormError>
         <div className="flex justify-end gap-2 pt-1">
           <Button variant="ghost" disabled={busy} onClick={() => onOpenChange(false)}>
             취소
@@ -370,32 +366,5 @@ export function ScheduleDialog({
         </div>
       </form>
     </Modal>
-  );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label className="block space-y-1">
-      <span className="text-[12px] font-medium text-dim">{label}</span>
-      {children}
-    </label>
-  );
-}
-
-function Choice({ checked, onClick, disabled, children }: { checked: boolean; onClick: () => void; disabled?: boolean; children: React.ReactNode }) {
-  return (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={checked}
-      disabled={disabled}
-      onClick={onClick}
-      className={cn(
-        "h-7 cursor-pointer rounded-md border px-2.5 text-[12px] font-medium transition-colors",
-        checked ? "border-accent/60 bg-accent/15 text-text" : "border-border bg-panel2 text-dim hover:text-text",
-      )}
-    >
-      {children}
-    </button>
   );
 }

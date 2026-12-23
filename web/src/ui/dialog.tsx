@@ -67,3 +67,12 @@ export function Modal({
     </DialogPrimitive.Root>
   );
 }
+
+/** The buttons at the end of a dialog's form. They stay in view where the form is longer than the screen. */
+export function DialogActions({ children }: { children: ReactNode }) {
+  return (
+    <div className="sticky -bottom-3.5 z-10 -mx-4 -mb-3.5 flex flex-wrap items-center justify-end gap-2 border-t border-border bg-panel px-4 py-3">
+      {children}
+    </div>
+  );
+}

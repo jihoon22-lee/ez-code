@@ -8,6 +8,7 @@ import { followHeldRequest, retainInactiveFirstPrompt } from "../store/held-requ
 import { restoreInactiveDraft } from "../store/ui/drafts";
 import { newSessionDraftKey, writeDraft } from "../lib/new-session-draft";
 import { needsProjectTrust } from "../lib/project-trust";
+import { onlineProviders as onlineOf, rememberChoice, rememberedChoice } from "../lib/session-choice";
 import { isImeEnter } from "../lib/shortcuts";
 import { cn, shortPath, workspaceLabel } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
@@ -37,10 +38,7 @@ export function DraftSessionPane() {
   const openProviders = useUI((s) => s.openProviders);
   const setAddProjectOpen = useUI((s) => s.setAddProjectOpen);
 
-  const onlineProviders = useMemo(
-    () => providers.filter((p) => p.lifecycle === "running" && p.health?.api),
-    [providers],
-  );
+  const onlineProviders = useMemo(() => onlineOf(providers), [providers]);
 
   const [projectId, setProjectId] = useState("");
   const [workspaceId, setWorkspaceId] = useState("");
@@ -69,16 +67,12 @@ export function DraftSessionPane() {
   // Initialize defaults when entering draft view or when draftProjectId changes
   useEffect(() => {
     const { projects: curProjects, providers: curProviders } = useAppStore.getState();
-    const curOnline = curProviders.filter((p) => p.lifecycle === "running" && p.health?.api);
+    const curOnline = onlineOf(curProviders);
     const initialProject = curProjects.find((p) => p.id === draftProjectId) ?? curProjects[0];
     if (!initialProject) return;
     setProjectId(initialProject.id);
 
-    let remembered: { id?: string; workspace?: string; model?: string; agent?: string; variant?: string } = {};
-    try {
-      remembered = JSON.parse(localStorage.getItem(`ez.create:${initialProject.id}`) ?? "{}");
-    } catch { /* ignore */ }
-
+    const remembered = rememberedChoice(initialProject.id);
     const wanted = useUI.getState().draftWorkspaceId;
     const ws =
       initialProject.workspaces.find((w) => w.id === wanted) ??
@@ -88,7 +82,7 @@ export function DraftSessionPane() {
 
     const defProv =
       curOnline.find((p) => p.id === initialProject.defaultProvider) ??
-      curOnline.find((p) => p.id === remembered.id) ??
+      curOnline.find((p) => p.id === remembered.provider) ??
       curOnline[0];
     if (defProv) {
       setProviderId(defProv.id);
@@ -211,12 +205,7 @@ export function DraftSessionPane() {
           prompt: promptToSend,
         },
       );
-      try {
-        localStorage.setItem(
-          `ez.create:${project.id}`,
-          JSON.stringify({ id: provider.id, workspace: workspaceId, model, agent, variant }),
-        );
-      } catch { /* ignore */ }
+      rememberChoice(project.id, { provider: provider.id, workspace: workspaceId, model, agent, variant });
     } catch (err) {
       toast("세션 시작 실패", "error", err instanceof ApiError ? err.message : undefined);
     } finally {

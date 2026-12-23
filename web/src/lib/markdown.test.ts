@@ -42,6 +42,9 @@ describe("utils", () => {
       "feat/cache · sample-app-cache",
     );
     expect(workspaceLabel({ id: "w2", host: "h", directory: "/tmp/ez-code/sample-app" })).toBe("sample-app");
+    const made = "/data/managed-worktrees/665820d8199b4cc893cf0a5b1c2d3e4f";
+    expect(workspaceLabel({ id: "w3", host: "h", directory: made, branch: "task-2" })).toBe("task-2");
+    expect(workspaceLabel({ id: "w3", host: "h", directory: made })).toBe("Worktree 665820d8");
   });
 
   it("formats token counts cleanly", () => {

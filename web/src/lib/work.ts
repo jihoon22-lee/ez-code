@@ -103,9 +103,13 @@ export async function fetchTaskPrompt(project: string, id: string, to: { session
   return (await api<{ text: string }>(taskPath(project, id, `/prompt?${new URLSearchParams(to)}`), { signal })).text;
 }
 
-/** Asked again with the same `requestId`, the Daemon goes on with the first try and makes nothing twice. */
-export function assignTask(project: string, id: string, assignment: TaskAssignment): Promise<AssignedTask> {
-  return api<AssignedTask>(taskPath(project, id, "/assign"), { body: assignment });
+/**
+ * Asked again with the same `requestId`, the Daemon goes on with the first try
+ * and makes nothing twice. `sessionStore` is the one the page took the session
+ * or the Provider from.
+ */
+export function assignTask(project: string, id: string, assignment: TaskAssignment, sessionStore: string): Promise<AssignedTask> {
+  return api<AssignedTask>(taskPath(project, id, "/assign"), { body: assignment, sessionStore });
 }
 
 export function fetchNote(project: string, id: string, signal?: AbortSignal): Promise<Note> {
