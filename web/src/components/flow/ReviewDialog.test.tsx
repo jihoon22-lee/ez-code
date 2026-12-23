@@ -3,7 +3,6 @@ import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { componentFixture, input, key, session, type Call } from "../../../tests/component-fixture";
 import { closeComment, dropComments, keepComment, reviewComments } from "../../store/review-comments";
-import { workspaceFlow } from "../../store/flow";
 import { useToasts } from "../../store/toast-store";
 import { ReviewDialog } from "./ReviewDialog";
 
@@ -63,8 +62,8 @@ it("opens what the work changed since its base, or what is not committed when no
   expect(calls.some((c) => c.url === "/api/workspaces/w/diff?path=src%2Fa.ts&side=base&base=abc")).toBe(true);
   expect(document.querySelector("form")).toBeNull();
   await render(null);
+  // What was read before says there are commits.
   ahead = 0;
-  await workspaceFlow.reload("w");
   await open();
   expect(chosen()).toBe("커밋 안 한 변경");
 });

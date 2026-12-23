@@ -1,6 +1,6 @@
 // The files of each comparison: with the commit the work began at, and what is
 // not committed.
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { fetchChanges } from "../../../lib/flow";
 import { useWorkspaceFlow, workspaceFlow } from "../../../store/flow";
 import { useWorkspaceGit, workspaceGit, type GitChange } from "../../../store/workspace-git";
@@ -25,9 +25,10 @@ export function useReviewFiles(workspace: string, view: ReviewView | undefined) 
 
   // What was read before may be from before a change nobody told of.
   const reload = () => void Promise.all([workspaceFlow.reload(workspace), workspaceGit.reload(workspace)]);
+  const [fresh, setFresh] = useState("");
   useEffect(() => {
-    void workspaceFlow.reload(workspace);
     void workspaceGit.reload(workspace);
+    void workspaceFlow.reload(workspace).then(() => setFresh(workspace));
   }, [workspace]);
 
   const files = useMemo((): ReviewFile[] => {
@@ -35,8 +36,8 @@ export function useReviewFiles(workspace: string, view: ReviewView | undefined) 
     return [...open(git.data?.staged, "staged"), ...open(git.data?.unstaged, "unstaged")];
   }, [view, changes.data, git.data]);
 
-  /** What to show when nobody said: the commits of the work, if there are any. */
-  const usual: ReviewView | undefined = flow.data ? (flow.data.ahead ? "base" : "open") : flow.error !== undefined ? "open" : undefined;
+  /** What to show when nobody said: the commits of the work, if there are any now. */
+  const usual: ReviewView | undefined = fresh !== workspace || flow.loading ? undefined : flow.data?.ahead ? "base" : "open";
   const read = view === "base" ? (base ? changes : flow) : git;
   return {
     flow: flow.data,
