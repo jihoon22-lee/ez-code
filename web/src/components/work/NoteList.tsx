@@ -51,7 +51,14 @@ export function NoteList({ project }: { project: string }) {
   );
 }
 
-const NoteCard = memo(function NoteCard({ note, place, open }: { note: ListedNote; place?: string; open: boolean }) {
+interface CardProps {
+  note: ListedNote;
+  /** Its Project, where all are shown. */
+  place?: string;
+  open: boolean;
+}
+
+const NoteCard = memo(function NoteCard({ note, place, open }: CardProps) {
   // Not who wrote last: an agent that adds to the user's note leaves it the user's.
   const own = note.editor === "user";
   const Owner = own ? UserRound : Bot;
@@ -88,4 +95,9 @@ const NoteCard = memo(function NoteCard({ note, place, open }: { note: ListedNot
       </button>
     </li>
   );
-});
+}, sameCard);
+
+/** The store makes its rows anew with every change in any Project. */
+function sameCard(a: CardProps, b: CardProps): boolean {
+  return a.note.id === b.note.id && a.note.revision === b.note.revision && a.note.updated === b.note.updated && a.place === b.place && a.open === b.open;
+}

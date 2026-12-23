@@ -50,7 +50,13 @@ const show = (id: string) => {
 /** As the screen shows it: the item that is open now. */
 function Shown() {
   const item = useUI((s) => s.workItem);
-  return item && <NoteDetail project={item.project} id={item.id} onClose={() => useUI.getState().showWorkItem(null)} />;
+  return (
+    item && (
+      <aside tabIndex={-1}>
+        <NoteDetail project={item.project} id={item.id} onClose={() => useUI.getState().showWorkItem(null)} />
+      </aside>
+    )
+  );
 }
 /** Another change, made without this page, that the page is told of. */
 const elsewhere = (change: Partial<Note> | null) =>
@@ -161,6 +167,13 @@ it("goes on in the same field when a new note is saved, with what was typed mean
   await click("저장");
   expect(writes().map((w) => w.method)).toEqual(["POST", "PATCH"]);
   expect(kept?.body).toBe("# 첫 줄\n더");
+});
+
+it("saves with the key also when no field has the focus", async () => {
+  keepWorkDraft(NOTE, { base: 1, fields: { body: "내 글", bodyWas: "첫 글" } });
+  await show("n1");
+  await key(get("aside"), "s", { code: "KeyS", ctrlKey: true });
+  expect(kept?.body).toBe("내 글");
 });
 
 it("does not open a new note again that was closed before it was saved", async () => {

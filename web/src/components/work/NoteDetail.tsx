@@ -1,6 +1,6 @@
 // The note that is open, or a new one. It is read and written in the same
 // place: 쓰기 has the text as it is typed, 미리 보기 as it is shown.
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, FileQuestion, Pin, RefreshCw, Trash2, X } from "lucide-react";
 import { isImeEnter, shortcutLabel } from "../../lib/shortcuts";
 import { cn } from "../../lib/utils";
@@ -53,13 +53,21 @@ function Editor({ project, id, onClose }: { project: string; id: string; onClose
     setCameBack(false);
     void editor.save();
   };
-  const onKeyDown = (e: KeyboardEvent) => {
+  const root = useRef<HTMLDivElement>(null);
+  const onKey = useEffectEvent((e: KeyboardEvent) => {
     if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.code !== "KeyS") return;
     // Neither the browser's dialog nor the file that is open in the tools.
     e.preventDefault();
     e.stopPropagation();
     save();
-  };
+  });
+  useEffect(() => {
+    // The whole panel: it has the focus itself when no field in it does.
+    const panel = root.current?.closest<HTMLElement>("aside") ?? root.current;
+    const listen = (e: KeyboardEvent) => onKey(e);
+    panel?.addEventListener("keydown", listen);
+    return () => panel?.removeEventListener("keydown", listen);
+  }, []);
 
   const gone = Boolean(problem?.gone);
   // Without the note there is nothing to write over, but text that is not
@@ -160,7 +168,7 @@ function Editor({ project, id, onClose }: { project: string; id: string; onClose
   }
 
   return (
-    <div className="min-h-full flex flex-col" onKeyDown={onKeyDown}>
+    <div ref={root} className="min-h-full flex flex-col">
       <header className="sticky top-0 z-[1] shrink-0 flex items-center gap-1.5 h-12 px-4 border-b border-border bg-bg @4xl/work:bg-panel">
         {!id && projects.length > 1 ? (
           <Select aria-label="메모를 둘 프로젝트" className="min-w-0 max-w-[180px]" value={editor.home} onChange={(e) => editor.moveTo(e.target.value)}>

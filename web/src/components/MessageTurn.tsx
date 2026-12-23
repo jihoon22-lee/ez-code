@@ -95,7 +95,7 @@ function splitStreamingMarkdown(source: string): [string, string] {
   return [source.slice(0, lastSafeBreak), source.slice(lastSafeBreak)];
 }
 
-/** Markdown as the conversation shows it; notes and tasks do too. */
+/** Rendered Markdown. A file it names opens in the Workspace, and so does a command that is run. */
 export const MarkdownChunk = memo(function MarkdownChunk({
   text,
   workspaceId,
