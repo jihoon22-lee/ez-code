@@ -348,7 +348,7 @@ OpenCode 2.5.1과 2.6.3 Provider의 세션은 **사용량** 도구에 컨텍스�
 - `GET /api/integrations/bench/results?provider_id=lab-pi&harness=pi&model=lab%2F%ED%85%8C%EC%8A%A4%ED%8A%B8%20%EB%AA%A8%EB%8D%B8%2FA&thinking=high&profile=stock`으로 최신 결과를 읽습니다. `provider_id`, `harness`(opencode·pi·omp), `model`은 필수입니다. `thinking` 생략 또는 빈 문자열은 네이티브 기본 강도만, `profile`은 생략 시에도 stock만 선택합니다. `benchmark_id`를 하나 지정해 벤치를 한정할 수 있습니다. 브라우저에서는 URLSearchParams로 각 값을 인코딩합니다. 중복·미지원 매개변수는 400으로 거절합니다.
 - 등록과 모델·강도를 Daemon의 카탈로그에서 매번 확인합니다. `invalid_selection`(일치하는 선택 없음), `catalog_unavailable`(카탈로그 미지원·장애)에서는 외부로 요청하지 않습니다. 카탈로그가 있는 경우에만 Gateway가 `http://127.0.0.1:<port>/api/v1/results/latest`에 정해진 조건으로 GET을 보냅니다. 프록시·리디렉션을 사용하지 않고 쿠키·인증·사용자 헤더나 세션 정보를 보내지 않습니다.
 - 결과는 `api_version: 1`과 `results` 배열로 받습니다. `ok`는 조건이 맞는 결과, `empty`는 빈 목록입니다. `offline`은 연결 실패·시간 초과·서버 오류, `unsupported`는 경로나 버전 미지원, `incompatible`은 해석할 수 없거나 일치하는 행이 없는 응답입니다. 총 요청 제한은 2초입니다. `queriedAt`은 로컬 서비스 조회 시각(Unix 밀리초, 미조회 시 null), `cached`는 캐시 재사용 여부입니다. 정상 결과와 빈 목록만 조건·등록 버전별로 최대 30초, 메모리 64건까지 보관합니다.
-- [합성 응답 예시](internal/ade/testdata/bench-latest-v1.json)의 필드만 사용합니다. 벤치와 데이터셋, 등록 버전(없으면 정규화한 실행 버전 목록)별로 구분하고 중복 그룹은 제외합니다. 등록·실행 버전의 불일치를 우선하며 미확인 버전은 unknown입니다. 평가 표본이 없으면 점수와 Wilson 구간은 null입니다. 미측정 값은 0으로 바꾸지 않습니다. 정해진 경고·종료 코드만 전달합니다.
+- 결과에는 실행 식별자와 시각, 선택 조건, 표본 수, 점수·효율 지표, 버전, 경고와 종료 건수만 담습니다. 벤치와 데이터셋, 등록 버전(없으면 정규화한 실행 버전 목록)별로 구분하고 중복 그룹은 제외합니다. 등록·실행 버전의 불일치를 우선하며 미확인 버전은 unknown입니다. 평가 표본이 없으면 점수와 Wilson 구간은 null입니다. 미측정 값은 0으로 바꾸지 않습니다. 정해진 경고·종료 코드만 전달합니다.
 
 ## 진단
 
