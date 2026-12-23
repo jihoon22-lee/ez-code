@@ -51,6 +51,21 @@ func TestSecretsAreLeftOut(t *testing.T) {
 		"session token":    "aws_session_token = " + secret,
 		"cookie":           "curl -H 'Cookie: sid=hunter2; theme=hunter2' https://example.com",
 		"arguments":        `["tool", "--password", "hunter2"]`,
+		"two in a row":     `password="a"api_key="hunter2" make`,
+		"open and next":    "password=\"a\napi_key=\"hunter2\"",
+		"quoted in cookie": `Cookie: a="hunter2"; b=hunter2`,
+		"header list":      `{"Cookie": ["sid=hunter2"]}`,
+		"yaml token":       "GITHUB_TOKEN: hunter2",
+		"short json token": `{"token":"hunter2"}`,
+		"json github":      `{"github_token":"hunter2"}`,
+		"camel case":       `{"npmToken":"hunter2"}`,
+		"escaped list":     `{"cmd": "[\"tool\",\"--password\",\"hunter2\"]"}`,
+		"escaped quote 2":  `{"body": "{\"password\":\"a\\\"hunter2\"}"}`,
+		"yaml block":       "password: |\n  hunter2\nuser: me",
+		"next line":        "tool --password \\\n  hunter2",
+		"quoted flag 2":    "tool '--password=hunter2 hunter2'",
+		"lower case":       "token=hunter2hunter2",
+		"assigned":         `password := "hunter2"`,
 		"json":             `{"api_key": "` + secret + `"}`,
 		"query":            "GET https://example.com/a?access_token=" + secret + "&page=2",
 		"slack hook":       "curl https://hooks.slack.com/services/T0AAAAAA/B0BBBBBB/hunter2hunter2hunter2",
@@ -87,6 +102,15 @@ func TestOrdinaryTextStays(t *testing.T) {
 		"PWD=/home/a make",
 		"SyntaxError: unexpected token: EOF",
 		"total token: 128000",
+		"max_tokens: 4096, tokens=12 tokenizer: gpt2",
+		`{"total_tokens": 812, "input_token_count": 12}`,
+		"tool --max-tokens 4096",
+		"pass: 12, fail: 0, key: value, bypass=true",
+		"PASS: TestLogin",
+		`{"cookie-parser": "1.4.6"}`,
+		"the authorization failed",
+		"--password",
+		"password:",
 		"npm i http://localhost:4873/@scope/pkg a@1.2.3",
 	} {
 		if got := Secrets(text); got != text {
@@ -116,4 +140,22 @@ func BenchmarkSecretsLog(b *testing.B) {
 	for b.Loop() {
 		Secrets(log)
 	}
+}
+
+// Whatever the text, nothing panics, and what is no secret is not lost: the
+// result is made of parts of the text and marks.
+func FuzzSecrets(f *testing.F) {
+	for _, seed := range []string{`{"a\"token\":\"x\"}`, "password='", "--password", "cookie:", `"Cookie: a="b`, "a@b://c@d", "token=\xff\xfe", "key=\\\\\\\"", "KEY=[\"a\", 'b"} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, text string) {
+		rest := text
+		for i, part := range strings.Split(Secrets(text), Mark) {
+			at := strings.Index(rest, part)
+			if at < 0 && !strings.Contains(text, Mark) {
+				t.Fatalf("part %d %q of the result is not in %q", i, part, text)
+			}
+			rest = rest[max(0, at+len(part)):]
+		}
+	})
 }
