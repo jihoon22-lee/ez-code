@@ -60,7 +60,7 @@ func Secrets(text string) string {
 	}
 	lower := strings.ToLower(text)
 	holds := func(hint string) bool { return strings.Contains(lower, hint) }
-	if slices.ContainsFunc([]string{"pass", "secret", "credential", "key", "token", "authorization", "cookie"}, holds) {
+	if slices.ContainsFunc([]string{"pass", "secret", "credential", "key", "token", "authorization", "cookie", "비밀번호", "패스워드", "암호", "pw"}, holds) {
 		text = named(text)
 	}
 	for _, r := range rules {
