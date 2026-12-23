@@ -148,6 +148,11 @@ func TestMarkdown(t *testing.T) {
 	if got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
+	links := Archive{Tasks: []Task{{Row: Row{Status: Todo, Links: []Link{{Kind: LinkSchedule, Target: "s1"}, {Kind: LinkSession, Target: "codex~s1"},
+		{Kind: LinkWorkspace, Target: "/projects/a_b", Label: "본체"}, {Kind: LinkIssue, Target: "owner/name#7", Label: "owner/name#7"}}}}}}
+	if got := string(links.Markdown()); !strings.HasSuffix(got, "**연결**\n\n- 예약: 제목 없음\n- 세션: 제목 없음\n- Workspace: 본체 (/projects/a_b)\n- 이슈: owner/name#7\n") {
+		t.Errorf("links:\n%s", got)
+	}
 	empty := string(must(newStore(t).Export(ctx, here))(t).Markdown())
 	if !strings.HasPrefix(empty, "# 작업과 메모\n\n") || strings.Count(empty, "\n") != 3 {
 		t.Errorf("an empty one: %q", empty)

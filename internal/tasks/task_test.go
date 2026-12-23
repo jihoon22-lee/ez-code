@@ -235,6 +235,13 @@ func TestEdit(t *testing.T) {
 		equal(t, "no change", s.update(got, user, Change{Title: ptr("새 제목"), Body: ptr("새\r\n본문"), Priority: ptr(-1), Starts: ptr("2026-12-01"), Due: ptr(""),
 			Criteria: &got.Criteria, Status: ptr(Todo), Comment: " \n"}), got)
 	})
+	s.unchanged(func() {
+		for says, in := range map[string]Change{"Give a title.": {Title: ptr(" ")}, "Shorten the text to 64 KiB.": {Body: ptr(strings.Repeat("a", maxBody+1))},
+			"Use the priority low, normal or high.": {Priority: ptr(2)}} {
+			_, err := s.Update(ctx, here, task.ID, user, 0, in)
+			refused(t, err, Invalid, says)
+		}
+	})
 	got = s.update(got, user, Change{Title: ptr("새 제목"), Body: ptr(" \n ")})
 	if got.Body != "" || got.HasBody {
 		t.Errorf("a text without a word stays: %q", got.Body)

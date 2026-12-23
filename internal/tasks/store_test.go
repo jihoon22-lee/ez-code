@@ -402,6 +402,97 @@ func TestTellingHoldsNoLock(t *testing.T) {
 	}
 }
 
+// When the file fails in the middle of a change, nothing of it stays and
+// nobody is told.
+func TestAFailureStoresNothing(t *testing.T) {
+	s := newStore(t)
+	task := s.create(user, Draft{Title: "작업", Criteria: []string{"된다"}, Links: []Link{{Kind: LinkPR, Target: "x"}}})
+	other := s.create(user, Draft{Title: "다른 작업"})
+	note := must(s.CreateNote(ctx, here, "ez-code", user, NoteDraft{Title: "메모", Body: "글", Links: []Link{{Kind: LinkPR, Target: "x"}}}))(t)
+	task = s.create(user, Draft{Title: "작업", Links: []Link{{Kind: LinkPR, Target: "x"}}})
+	writes := []struct { // in an order in which each works
+		name string
+		call func() error
+	}{
+		{"Create", func() error {
+			_, err := s.Create(ctx, here, "새 이름", user, Draft{Title: "x", Links: []Link{{Kind: LinkPR, Target: "x"}}})
+			return err
+		}},
+		{"propose", func() error { _, err := s.Create(ctx, here, "새 이름", bot, Draft{Title: "x"}); return err }},
+		{"Update", func() error {
+			_, err := s.Update(ctx, here, task.ID, user, 0, Change{Title: ptr("x"), Comment: "x"})
+			return err
+		}},
+		{"move", func() error {
+			_, err := s.Update(ctx, here, task.ID, user, 0, Change{Move: &Move{Before: other.ID}})
+			return err
+		}},
+		{"report", func() error { _, err := s.Update(ctx, here, task.ID, bot, 0, Change{Status: ptr(Doing)}); return err }},
+		{"Comment", func() error { _, err := s.Comment(ctx, here, task.ID, user, "x"); return err }},
+		{"Record", func() error { return s.Record(ctx, here, task.ID, app, "run", "x") }},
+		{"Link", func() error { _, err := s.Link(ctx, here, task.ID, user, Link{Kind: LinkPR, Target: "y"}); return err }},
+		{"Unlink", func() error { _, err := s.Unlink(ctx, here, task.ID, user, LinkPR, "x"); return err }},
+		{"CreateNote", func() error {
+			_, err := s.CreateNote(ctx, here, "새 이름", user, NoteDraft{Title: "x", Links: []Link{{Kind: LinkPR, Target: "x"}}})
+			return err
+		}},
+		{"UpdateNote", func() error {
+			_, err := s.UpdateNote(ctx, here, note.ID, user, 0, NoteChange{Body: ptr("x")})
+			return err
+		}},
+		{"finish", func() error { _, err := s.Update(ctx, here, task.ID, user, 0, Change{Status: ptr(Done)}); return err }},
+		{"Delete", func() error { return s.Delete(ctx, here, task.ID, user) }},
+		{"DeleteNote", func() error { return s.DeleteNote(ctx, here, note.ID, user) }},
+	}
+	reads := map[string]func() error{
+		"Task":     func() error { _, err := s.Task(ctx, here, task.ID); return err },
+		"Note":     func() error { _, err := s.Note(ctx, here, note.ID); return err },
+		"List":     func() error { _, err := s.List(ctx, here); return err },
+		"Closed":   func() error { _, err := s.Closed(ctx, here, 0, 0); return err },
+		"LinkedTo": func() error { _, err := s.LinkedTo(ctx, LinkPR, "x"); return err },
+		"Search":   func() error { _, err := s.Search(ctx, []string{here}, "x", 0); return err },
+		"Export":   func() error { _, err := s.Export(ctx, here); return err },
+		"ez_tasks": func() error { _, err := s.Call(ctx, here, "", bot, "ez_tasks", nil); return err },
+		"ez_notes": func() error { _, err := s.Call(ctx, here, "", bot, "ez_notes", nil); return err },
+	}
+	// The calls that can do without a table.
+	without := map[string]string{
+		"task_places":  "Update report finish move Delete Comment Record Link Unlink UpdateNote DeleteNote Task Note List Closed LinkedTo Search ez_tasks ez_notes",
+		"tasks":        "CreateNote UpdateNote DeleteNote Note ez_notes",
+		"notes":        "Create propose Update report finish move Delete Comment Record Link Unlink Task Closed LinkedTo ez_tasks",
+		"task_links":   "Search",
+		"task_history": "List Closed LinkedTo ez_tasks ez_notes",
+	}
+	for table, fine := range without {
+		for _, write := range writes {
+			if slices.Contains(strings.Fields(fine), write.name) {
+				continue
+			}
+			s.unchanged(func() {
+				s.exec("ALTER TABLE " + table + " RENAME TO gone")
+				err := write.call()
+				s.exec("ALTER TABLE gone RENAME TO " + table)
+				var r *Refusal
+				if err == nil || errors.As(err, &r) || errors.Is(err, ErrNotFound) || errors.Is(err, ErrConflict) {
+					t.Errorf("%s without %s: %v", write.name, table, err)
+				}
+			})
+		}
+		s.exec("ALTER TABLE " + table + " RENAME TO gone")
+		for name, call := range reads {
+			if err := call(); (err == nil) != slices.Contains(strings.Fields(fine), name) {
+				t.Errorf("%s without %s: %v", name, table, err)
+			}
+		}
+		s.exec("ALTER TABLE gone RENAME TO " + table)
+	}
+	for _, write := range writes { // and with all tables they work
+		if err := write.call(); err != nil {
+			t.Errorf("%s: %v", write.name, err)
+		}
+	}
+}
+
 // A request that is given up must not cost ez-code the connection, nor leave
 // the turn taken.
 func TestGivingUp(t *testing.T) {
