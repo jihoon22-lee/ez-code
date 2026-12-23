@@ -51,7 +51,7 @@ export function SendReview({ workspace, session: given = "", comments, onClose, 
   }
 
   return (
-    <Modal open onOpenChange={() => !busy && onClose()} title="코멘트 보내기" className="max-w-2xl">
+    <Modal open onOpenChange={() => !busy && onClose()} title="코멘트 보내기" className="max-w-2xl!">
       <div className="space-y-3.5">
         <SessionChoice workspace={workspace} value={session} onChange={setSession} />
         <Field label="머리말">

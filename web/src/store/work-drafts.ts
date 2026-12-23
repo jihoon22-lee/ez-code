@@ -55,6 +55,9 @@ export function useWorkDraft(key: string): WorkDraft | undefined {
   return useDrafts((s) => s.drafts[key]);
 }
 
+/** One field of it, for what is not drawn again while the others are typed. */
+export const useWorkDraftField = (key: string, field: string): string | undefined => useDrafts((s) => s.drafts[key]?.fields[field]);
+
 /** The keys that begin so and have something typed. */
 export const useWorkDraftKeys = (prefix: string): string[] => useDrafts(useShallow((s) => Object.keys(s.drafts).filter((key) => key.startsWith(prefix))));
 

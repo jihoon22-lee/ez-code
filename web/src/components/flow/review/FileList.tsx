@@ -1,6 +1,6 @@
 // The files of a comparison, with their comments counted. What is not
 // committed can be staged from here.
-import { memo, type ReactNode } from "react";
+import { memo, useEffect, useRef, type ReactNode } from "react";
 import { MessageSquare, Minus, Plus } from "lucide-react";
 import type { DiffSide } from "../../../lib/review-comments";
 import { cn } from "../../../lib/utils";
@@ -80,8 +80,12 @@ interface FileRowProps {
 const FileRow = memo(function FileRow({ file, active, comments, onSelect, onStage, busy }: FileRowProps) {
   const { path, side, status, added = 0, deleted = 0 } = file;
   const cut = path.lastIndexOf("/") + 1;
+  const row = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (active) row.current?.scrollIntoView({ block: "nearest" });
+  }, [active]);
   return (
-    <li className={cn("flex items-center rounded-md pr-1 text-[12px] [contain-intrinsic-size:auto_28px] [content-visibility:auto]", active ? "bg-accent/15" : "hover:bg-panel2")}>
+    <li ref={row} className={cn("flex items-center rounded-md pr-1 text-[12px] [contain-intrinsic-size:auto_28px] [content-visibility:auto]", active ? "bg-accent/15" : "hover:bg-panel2")}>
       <button
         type="button"
         title={path}

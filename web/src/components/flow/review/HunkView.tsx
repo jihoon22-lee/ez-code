@@ -107,7 +107,7 @@ interface LinesProps {
 
 const TONE: Record<DiffLine["kind"], string | undefined> = { add: "bg-success/12", del: "bg-danger/12", context: undefined, meta: undefined };
 const SIGN: Record<DiffLine["kind"], ReactNode> = { add: <span className="text-success">+</span>, del: <span className="text-danger">-</span>, context: " ", meta: " " };
-const CODE = "min-w-0 flex-1 whitespace-pre-wrap break-all pr-2 text-text";
+const CODE = "min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere pr-2 text-text";
 
 const tone = (look: Look, line: DiffLine, i: number) => (look.picked(i) ? "bg-accent/20" : TONE[line.kind]);
 

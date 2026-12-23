@@ -7,7 +7,7 @@ import { safeStorage, trySetItem } from "../lib/safe-storage";
 import type { DiffSide, LineSpot, ReviewComment } from "../lib/review-comments";
 import { newRequestID } from "../request-id";
 import { toast } from "./toast-store";
-import { keepWorkDraft, useWorkDraft, workDraft } from "./work-drafts";
+import { keepWorkDraft, useWorkDraftField, workDraft } from "./work-drafts";
 
 const STORAGE_KEY = "ez-code-review-comments-v1";
 
@@ -96,13 +96,13 @@ function placeIn(place: string | undefined): OpenComment | null {
   }
 }
 
-/** What the open comment box is about; the same object while only its text changes. */
+/** What the open comment box is about. Typing in it draws no long diff again. */
 export function useOpenComment(workspace: string): OpenComment | null {
-  const place = useWorkDraft(openKey(workspace))?.fields.place;
+  const place = useWorkDraftField(openKey(workspace), "place");
   return useMemo(() => placeIn(place), [place]);
 }
 
-export const useOpenText = (workspace: string): string => useWorkDraft(openKey(workspace))?.fields.text ?? "";
+export const useOpenText = (workspace: string): string => useWorkDraftField(openKey(workspace), "text") ?? "";
 
 export const typeComment = (workspace: string, text: string) => {
   const place = workDraft(openKey(workspace))?.fields.place;

@@ -60,9 +60,8 @@ export function FileDiff({ path, side, base, revision, split, comments, staging 
             <span className="text-success">+{parsed.added}</span> <span className="text-danger">−{parsed.deleted}</span>
           </span>
         )}
-        <Button size="xs" className="touch-hit" title="파일 전체에 대한 코멘트" onClick={() => openComment(workspace, { path, from: side })}>
+        <Button size="xs" className="touch-hit" aria-label="파일에 코멘트" title="파일 전체에 대한 코멘트" onClick={() => openComment(workspace, { path, from: side })}>
           <MessageSquarePlus size={12} /> <span className="hidden @md/diff:inline">파일에 코멘트</span>
-          <span className="sr-only @md/diff:hidden">파일에 코멘트</span>
         </Button>
       </div>
       {error !== undefined && (

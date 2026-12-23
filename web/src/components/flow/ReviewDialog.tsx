@@ -1,25 +1,29 @@
 // The changes of a Workspace, since the work began or not committed yet, with
 // comments on their lines that go to a session in one message. What is not
 // committed can be staged, thrown away and committed here.
-import { useCallback, useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { ChevronDown, ChevronLeft, ChevronRight, Columns2, FileDiff as FileDiffIcon, RefreshCw, Rows2, Send, X } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, FileDiff as FileDiffIcon, RefreshCw, X } from "lucide-react";
 import { inOrder, type ReviewComment } from "../../lib/review-comments";
 import { cn } from "../../lib/utils";
-import { saveOpenComment, useOpenComment, useReviewComments } from "../../store/review-comments";
-import { refusalText } from "../../store/work-actions";
+import { useOpenComment, useReviewComments } from "../../store/review-comments";
 import { keepOpenForToast } from "../../ui/dialog";
-import { Badge, Button, IconButton } from "../../ui/primitives";
+import { Badge, IconButton } from "../../ui/primitives";
 import { useIsDesktop } from "../../ui/use-is-desktop";
+import { Segmented } from "../usage/controls";
 import { CommentList } from "./review/CommentList";
 import { CommitBar } from "./review/CommitBar";
 import { FileDiff } from "./review/FileDiff";
 import { FileList, type ReviewFile } from "./review/FileList";
+import { NoFiles } from "./review/NoFiles";
 import { ReviewContext } from "./review/review-context";
 import { reviewKey } from "./review/review-keys";
-import { SendReview } from "./review/SendReview";
+import { SendBar } from "./review/SendBar";
 import { useReviewFiles, type ReviewView } from "./review/use-review-files";
 import { useStaging } from "./review/use-staging";
+
+/** The choices share the width; higher ones for a finger. */
+const WIDE = "flex! [&>button]:flex-1 pointer-coarse:[&>button]:h-9";
 
 const viewOf = (side: ReviewFile["side"]): ReviewView => (side === "base" ? "base" : "open");
 
@@ -27,9 +31,8 @@ export function ReviewDialog({ workspace, session, since, onClose }: { workspace
   const desktop = useIsDesktop();
   const [view, setView] = useState(since);
   const review = useReviewFiles(workspace, view);
-  const { flow, git, files } = review;
+  const { flow, git, files, usual } = review;
   // Nobody said which: settled once, so that a commit does not turn the page.
-  const usual: ReviewView | undefined = flow ? (flow.ahead ? "base" : "open") : undefined;
   useEffect(() => {
     if (!view && usual) setView(usual);
   }, [view, usual]);
@@ -37,9 +40,10 @@ export function ReviewDialog({ workspace, session, since, onClose }: { workspace
   const all = useReviewComments(workspace);
   const comments = useMemo(() => inOrder(all), [all]);
   const counts = useMemo(() => comments.reduce((map, c) => map.set(c.path, (map.get(c.path) ?? 0) + 1), new Map<string, number>()), [comments]);
-  const typed = useOpenComment(workspace);
 
-  const [selected, setSelected] = useState<ReviewFile | undefined>();
+  // It begins where a comment is still being typed.
+  const typed = useOpenComment(workspace);
+  const [selected, setSelected] = useState<ReviewFile | undefined>(typed ? { path: typed.path, side: typed.from } : undefined);
   // The file stays when it is staged or the other comparison is shown, and also
   // when it is not changed any more but has comments.
   const file =
@@ -47,11 +51,12 @@ export function ReviewDialog({ workspace, session, since, onClose }: { workspace
     files.find((f) => f.path === selected?.path) ??
     (selected && viewOf(selected.side) === view && counts.has(selected.path) ? selected : files[0]);
 
+  const here = useMemo(() => comments.filter((c) => c.path === file?.path), [comments, file?.path]);
+
   const [split, setSplit] = useState(true);
   const [list, setList] = useState<"files" | "comments">("files");
   /** On a phone the list lies over the diff until something is picked. */
   const [listOpen, setListOpen] = useState(false);
-  const [sending, setSending] = useState(false);
   const [goal, setGoal] = useState("");
   const [visited, setVisited] = useState("");
   const staging = useStaging(workspace);
@@ -87,12 +92,12 @@ export function ReviewDialog({ workspace, session, since, onClose }: { workspace
     else (e.target as HTMLElement).closest<HTMLElement>("[data-pick]")?.click();
   }
 
-  const count = comments.length + (typed && !typed.id ? 1 : 0);
   const lists = (
     <aside aria-label="파일과 코멘트" className={cn("flex flex-col bg-panel", desktop ? "w-72 shrink-0 border-r border-border" : "absolute inset-0 z-10")}>
       <div className="p-2">
-        <Segments
+        <Segmented
           label="목록"
+          className={WIDE}
           value={list}
           onChange={setList}
           options={[
@@ -106,7 +111,7 @@ export function ReviewDialog({ workspace, session, since, onClose }: { workspace
           <CommentList comments={comments} onGo={go} />
         ) : (
           <>
-            {view === "base" && flow?.base && <Since branch={flow.baseBranch} commits={flow.ahead ?? 0} />}
+            {view === "base" && flow?.ahead ? <Since branch={flow.baseBranch} commits={flow.ahead} /> : null}
             <FileList files={files} current={file} counts={counts} onSelect={select} staging={staging} />
             {review.more && <p className="px-2 py-2 text-[12px] text-warning">파일이 많아 일부만 표시합니다.</p>}
           </>
@@ -138,9 +143,10 @@ export function ReviewDialog({ workspace, session, since, onClose }: { workspace
                 </Badge>
               )}
             </div>
-            <div className="order-last w-full md:order-none md:w-auto">
-              <Segments
+            {view && (
+              <Segmented
                 label="비교"
+                className={cn("order-last w-full md:order-none md:w-auto", WIDE)}
                 value={view}
                 onChange={setView}
                 options={[
@@ -148,15 +154,15 @@ export function ReviewDialog({ workspace, session, since, onClose }: { workspace
                   { id: "open", label: "커밋 안 한 변경" },
                 ]}
               />
-            </div>
+            )}
             {desktop && (
-              <Segments
+              <Segmented
                 label="보기"
                 value={split ? "split" : "unified"}
                 onChange={(v) => setSplit(v === "split")}
                 options={[
-                  { id: "split", label: "분할", icon: <Columns2 size={12} /> },
-                  { id: "unified", label: "통합", icon: <Rows2 size={12} /> },
+                  { id: "split", label: "분할" },
+                  { id: "unified", label: "통합" },
                 ]}
               />
             )}
@@ -195,7 +201,12 @@ export function ReviewDialog({ workspace, session, since, onClose }: { workspace
             )}
             <div className="relative flex min-h-0 flex-1">
               {(desktop || listOpen) && lists}
-              <main className="@container/diff min-w-0 flex-1 overflow-y-auto bg-code-bg">
+              <main className="@container/diff min-w-0 flex-1 overflow-y-auto overflow-x-hidden bg-code-bg">
+                {review.error !== undefined && review.loaded && (
+                  <p role="status" className="border-b border-border bg-warning/10 px-3 py-1.5 text-[12px] text-warning">
+                    변경 목록을 새로 읽지 못했습니다. 이전 상태일 수 있습니다.
+                  </p>
+                )}
                 {file ? (
                   <FileDiff
                     key={`${file.side} ${file.path}`}
@@ -204,7 +215,7 @@ export function ReviewDialog({ workspace, session, since, onClose }: { workspace
                     base={review.base}
                     revision={review.revision}
                     split={split && desktop}
-                    comments={comments.filter((c) => c.path === file.path)}
+                    comments={here}
                     staging={staging}
                   />
                 ) : (
@@ -214,24 +225,10 @@ export function ReviewDialog({ workspace, session, since, onClose }: { workspace
             </div>
           </ReviewContext>
 
-          <div className="flex min-h-12 shrink-0 items-center gap-2 border-t border-border bg-panel px-3 py-2 text-[12.5px] md:px-4">
-            <span className="min-w-0 flex-1 text-dim">{count ? "" : files.length > 0 && "줄 번호를 눌러 코멘트를 남기고, 모아서 한 번에 보내세요."}</span>
+          <SendBar workspace={workspace} session={session} comments={comments} hint={files.length ? "줄 번호를 눌러 코멘트를 남기고, 모아서 한 번에 보내세요." : ""} onSent={onClose}>
             {desktop && <FileSteps at={at} total={files.length} onStep={step} />}
-            {count > 0 && (
-              <Button
-                variant="primary"
-                className="touch-hit"
-                onClick={() => {
-                  saveOpenComment(workspace);
-                  setSending(true);
-                }}
-              >
-                <Send size={13} /> 코멘트 {count}개 보내기
-              </Button>
-            )}
-          </div>
+          </SendBar>
           {view === "open" && git?.available !== false && <CommitBar workspace={workspace} staged={git?.staged?.length ?? 0} unstaged={git?.unstaged?.length ?? 0} />}
-          {sending && comments.length > 0 && <SendReview workspace={workspace} session={session} comments={comments} onClose={() => setSending(false)} onSent={onClose} />}
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>
@@ -246,33 +243,6 @@ function Since({ branch, commits }: { branch?: string; commits: number }) {
   );
 }
 
-function NoFiles({ view, review }: { view?: ReviewView; review: ReturnType<typeof useReviewFiles> }) {
-  const { loaded, error, flow, git, base, reload } = review;
-  if (error !== undefined && !loaded) {
-    return (
-      <div role="alert" className="flex flex-col items-center gap-3 px-4 py-12 text-center text-[12.5px] text-danger">
-        변경 목록을 읽지 못했습니다. {refusalText(error)}
-        <Button onClick={reload}>다시 시도</Button>
-      </div>
-    );
-  }
-  const said =
-    flow?.git === false || git?.available === false
-      ? "Git 저장소가 아니어서 비교할 것이 없습니다."
-      : !view || !loaded
-        ? "변경 목록을 불러오는 중…"
-        : view === "base" && !base
-          ? "아직 커밋이 없어 비교할 기준이 없습니다."
-          : view === "base"
-            ? "기준에서 바뀐 파일이 없습니다."
-            : "커밋하지 않은 변경이 없습니다.";
-  return (
-    <p role="status" className="px-4 py-12 text-center text-[12.5px] text-dim">
-      {said}
-    </p>
-  );
-}
-
 function FileSteps({ at, total, onStep }: { at: number; total: number; onStep: (by: 1 | -1) => void }) {
   return (
     <div className="flex shrink-0 items-center">
@@ -282,35 +252,6 @@ function FileSteps({ at, total, onStep }: { at: number; total: number; onStep: (
       <IconButton aria-label="다음 파일" title="다음 파일 (J)" disabled={at >= total - 1} onClick={() => onStep(1)}>
         <ChevronRight size={15} />
       </IconButton>
-    </div>
-  );
-}
-
-interface SegmentsProps<T extends string> {
-  label: string;
-  value?: T;
-  options: readonly { id: T; label: string; icon?: ReactNode }[];
-  onChange: (value: T) => void;
-}
-
-/** One of two things to look at. */
-function Segments<T extends string>({ label, value, options, onChange }: SegmentsProps<T>) {
-  return (
-    <div role="group" aria-label={label} className="flex rounded-md border border-border bg-bg p-0.5">
-      {options.map((o) => (
-        <button
-          key={o.id}
-          type="button"
-          aria-pressed={value === o.id}
-          onClick={() => onChange(o.id)}
-          className={cn(
-            "inline-flex min-h-6 flex-1 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded px-2 text-[12px] font-medium pointer-coarse:min-h-9",
-            value === o.id ? "bg-panel3 text-text" : "text-dim hover:text-text",
-          )}
-        >
-          {o.icon} {o.label}
-        </button>
-      ))}
     </div>
   );
 }
