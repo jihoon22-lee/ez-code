@@ -70,6 +70,14 @@ beforeEach(async () => {
   await act(async () => reloadWork());
 });
 
+it("leads from a check in the history to what it printed", async () => {
+  task!.history.push({ id: 2, at: 2, actor: "app", kind: "check", from: "run_1", to: "failed", text: "단위 시험" });
+  await show();
+  expect(text()).toContain("‘단위 시험’ 검사가 실패했습니다");
+  await click("출력 보기");
+  expect(useUI.getState().flowDialog).toEqual({ kind: "output", run: "run_1" });
+});
+
 it("shows both versions of a text that was changed elsewhere, and saves the user's only when told to", async () => {
   await show();
   await click("편집");
