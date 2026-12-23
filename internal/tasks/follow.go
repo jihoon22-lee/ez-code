@@ -31,7 +31,8 @@ type givenTo struct {
 }
 
 // given reads the open tasks that were given to a session: all of them, or
-// the one with an ID.
+// the one with an ID. A session that got one task after another works on the
+// last one.
 func (v view) given(id string) ([]given, error) {
 	var out []given
 	err := v.each(func(scan func(...any) error) error {
@@ -47,7 +48,9 @@ func (v view) given(id string) ([]given, error) {
 		last.sessions = append(last.sessions, s)
 		return nil
 	}, `SELECT t.place,t.id,t.status,t.decided,l.target,l.label,l.heard FROM task_links l JOIN tasks t ON t.id=l.item
-		WHERE l.kind='session' AND l.role='assigned' AND t.status IN ('todo','doing','review') AND ?1 IN ('',t.id) ORDER BY t.id,l.created,l.target`, id)
+		WHERE l.kind='session' AND l.role='assigned' AND t.status IN ('todo','doing','review') AND ?1 IN ('',t.id)
+		AND NOT EXISTS (SELECT 1 FROM task_links o WHERE o.kind='session' AND o.target=l.target AND o.role='assigned' AND o.created>l.created)
+		ORDER BY t.id,l.created,l.target`, id)
 	return out, err
 }
 
@@ -134,24 +137,32 @@ func (s *Store) follow(ctx context.Context, g given, runs map[string]Run) error 
 	})
 }
 
+// Assignable refuses a task that nobody can be given.
+func (t Task) Assignable() error {
+	if t.Status == Done {
+		return refuse(Limit, "완료한 작업은 다시 연 뒤에 맡길 수 있습니다.", "The user marked this task as done. Open it again first.")
+	}
+	return nil
+}
+
 // Assign gives a task to a session in the caller's transaction, which also
 // holds what sends the work: there is no task that says it was given away and
 // no work without its task. links are the session's, and those of what was
 // made for it. A user's click and a schedule the user set both decide where
 // the task stands. When the transaction is through, the caller says so.
-func (s *Store) Assign(ctx context.Context, tx *sql.Tx, place, id string, by Actor, session Link, links ...Link) error {
+func (s *Store) Assign(ctx context.Context, tx *sql.Tx, place, id string, by Actor, session Link, links ...Link) (Task, error) {
 	session.Kind, session.Role = LinkSession, Assigned
 	links, err := checkLinks(append([]Link{session}, links...))
 	if err != nil {
-		return err
+		return Task{}, err
 	}
 	w := &txn{view: view{ctx, tx, place}, tx: tx, by: by, at: s.now().UnixMilli()}
 	t, err := w.task(id)
 	if err != nil {
-		return err
+		return Task{}, err
 	}
-	if t.Status == Done {
-		return refuse(Limit, "완료한 작업은 다시 연 뒤에 맡길 수 있습니다.", "The user marked this task as done. Open it again first.")
+	if err := t.Assignable(); err != nil {
+		return Task{}, err
 	}
 	if have := len(t.Links); have+len(links) > maxLinks {
 		for _, l := range links {
@@ -160,24 +171,28 @@ func (s *Store) Assign(ctx context.Context, tx *sql.Tx, place, id string, by Act
 			}
 		}
 		if have+len(links) > maxLinks {
-			return tooManyLinks()
+			return Task{}, tooManyLinks()
 		}
 	}
 	if err := w.setLinks(t.ID, links...); err != nil {
-		return err
+		return Task{}, err
+	}
+	// Of the tasks a session was given, it works on the latest.
+	if err := w.exec("UPDATE task_links SET created=? WHERE item=? AND kind=? AND target=?", w.at, t.ID, LinkSession, links[0].Target); err != nil {
+		return Task{}, err
 	}
 	var log []Entry
 	if t.Status != Doing {
 		log = append(log, *entered(t.Status, Doing))
 		if err := w.become(&t, Doing, ""); err != nil {
-			return err
+			return Task{}, err
 		}
 		t.Revision++
 	}
 	log = append(log, Entry{Kind: "assigned", Text: links[0].Label})
 	if err := w.exec("UPDATE tasks SET status=?,position=?,revision=?,updated=?,decided=? WHERE place=? AND id=?",
 		t.Status, t.position, t.Revision, w.at, w.at, w.place, t.ID); err != nil {
-		return err
+		return Task{}, err
 	}
-	return w.record(t.ID, log...)
+	return t.Task, w.record(t.ID, log...)
 }

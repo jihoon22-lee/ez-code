@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"ez-code/internal/tasks"
@@ -23,6 +24,9 @@ type taskService struct {
 	db        *sql.DB
 	admission *releaseAdmission
 	store     *tasks.Store
+
+	mu       sync.Mutex
+	assigned map[string]*assigning // by request ID (task_assign.go)
 }
 
 func newTaskService(s *State, db *sql.DB, admission *releaseAdmission) *taskService {
@@ -119,6 +123,8 @@ func (t *taskService) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/projects/{project}/tasks/{task}/comments", t.at(t.comment))
 	mux.HandleFunc("POST /api/projects/{project}/tasks/{task}/links", t.at(t.link))
 	mux.HandleFunc("DELETE /api/projects/{project}/tasks/{task}/links", t.at(t.unlink))
+	mux.HandleFunc("GET /api/projects/{project}/tasks/{task}/prompt", t.at(t.promptOf))
+	mux.HandleFunc("POST /api/projects/{project}/tasks/{task}/assign", t.at(t.assign))
 	mux.HandleFunc("POST /api/projects/{project}/notes", t.at(t.createNote))
 	mux.HandleFunc("GET /api/projects/{project}/notes/{note}", t.at(t.readNote))
 	mux.HandleFunc("PATCH /api/projects/{project}/notes/{note}", t.at(t.updateNote))
@@ -159,7 +165,9 @@ func (t *taskService) at(serve func(http.ResponseWriter, *http.Request, taskScop
 		}
 		switch {
 		case err != nil:
-			refuseTask(w, err)
+			if !refusedAssign(w, err) {
+				refuseTask(w, err)
+			}
 		case answer != nil:
 			writeJSON(w, answer)
 		}
@@ -407,9 +415,18 @@ func (t *taskService) deleteNote(w http.ResponseWriter, r *http.Request, at task
 func (t *taskService) keepLinks(ctx context.Context, at taskScope, links []tasks.Link) error {
 	for i := range links {
 		link := &links[i]
-		link.Role, link.Created = "", 0
+		link.Created = 0
+		if link.Kind != tasks.LinkSession {
+			link.Role = ""
+		}
 		switch link.Kind {
 		case tasks.LinkSession:
+			if link.Role != "" {
+				// The work it does already is that of the task.
+				if err := t.takesTasks(at, link.Target); err != nil {
+					return err
+				}
+			}
 			t.s.mu.Lock()
 			row, ok := t.s.sessions[link.Target]
 			t.s.mu.Unlock()

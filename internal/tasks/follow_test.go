@@ -30,7 +30,7 @@ func (s *testStore) assign(t Task, by Actor, sessions ...string) error {
 			s.t.Fatal(err)
 		}
 		defer tx.Rollback()
-		if err := s.Assign(ctx, tx, here, t.ID, by, Link{Target: key, Label: "세션 " + key}); err != nil {
+		if _, err := s.Assign(ctx, tx, here, t.ID, by, Link{Target: key, Label: "세션 " + key}); err != nil {
 			return err
 		}
 		if err := tx.Commit(); err != nil {
@@ -126,7 +126,7 @@ func TestAssignRefusals(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := s.Assign(ctx, tx, here, task.ID, user, Link{Target: "a"}); err != nil {
+		if _, err := s.Assign(ctx, tx, here, task.ID, user, Link{Target: "a"}); err != nil {
 			t.Fatal(err)
 		}
 		if err := tx.Rollback(); err != nil {
@@ -167,6 +167,9 @@ func TestFollow(t *testing.T) {
 		"only linked":        {runs: []map[string]Run{{"x": over(160)}}, before: (*testStore).link, status: Doing, says: []string{"linked 세션 x"}},
 		"a linked one is given": {runs: []map[string]Run{{"x": over(155)}, {"x": over(170)}}, before: (*testStore).linkThenAssign, status: Review,
 			says: []string{"linked 세션 x", "assigned 세션 x", "run succeeded", "status doing review"}},
+		"its session has a new task": {runs: []map[string]Run{{"a": over(160)}}, before: (*testStore).another, status: Doing},
+		"and then this one again": {runs: []map[string]Run{{"a": over(170)}}, before: (*testStore).anotherAndBack, status: Review,
+			says: []string{"assigned 세션 a", "run succeeded", "status doing review"}},
 	} {
 		s := newStore(t)
 		s.set(100)
@@ -195,6 +198,14 @@ func (s *testStore) link(t Task) {
 }
 func (s *testStore) second(t Task) {
 	if err := s.assign(t, user, "b"); err != nil {
+		s.t.Fatal(err)
+	}
+}
+func (s *testStore) another(Task) { s.assigned(user, Draft{Title: "다음 작업"}, "a") }
+func (s *testStore) anotherAndBack(t Task) {
+	s.another(t)
+	s.set(160)
+	if err := s.assign(t, user, "a"); err != nil {
 		s.t.Fatal(err)
 	}
 }

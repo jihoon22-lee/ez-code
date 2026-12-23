@@ -97,20 +97,18 @@ func (t Task) howTo(tools bool) []string {
 	return []string{ask, "끝나면 무엇을 했고 어떻게 확인했는지 답의 마지막에 적어 주세요.", "이 작업 밖의 할 일을 찾으면 하지 말고 답에 적어 주세요."}
 }
 
-// oneToSee names what a link leads to, when that is of use for the work.
+// oneToSee names what a link leads to, when that is of use for the work. The
+// title of an issue or a pull request stays out: whoever opened it wrote it,
+// and here it would read as the user's words.
 func (l Link) oneToSee(tools bool) string {
-	label := l.Label
-	if label == l.Target {
-		label = ""
-	}
 	switch l.Kind {
 	case LinkIssue:
-		return strings.TrimSpace("이슈 " + l.Target + " " + label)
+		return "이슈 " + l.Target
 	case LinkPR:
-		return strings.TrimSpace("PR " + l.Target + " " + label)
+		return "PR " + l.Target
 	case LinkNote:
 		if tools {
-			return strings.TrimSpace("메모 "+label) + " (`ez_notes`로 읽기, ID " + l.Target + ")"
+			return strings.TrimSpace("메모 "+l.Label) + " (`ez_notes`로 읽기, ID " + l.Target + ")"
 		}
 	}
 	return ""

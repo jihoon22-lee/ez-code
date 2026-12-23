@@ -359,12 +359,13 @@ func TestLinks(t *testing.T) {
 		t.Errorf("revision %d, updated %d", task.Revision, task.Updated)
 	}
 
-	// Again: the new label and role count, and it is the same link.
+	// Again: the new label and role count, and it is the same link, of the time
+	// the session was given the task.
 	link := Link{Kind: "session", Target: "대상 session", Label: "새 이름", Role: "assigned"}
 	var again Task
 	equal(t, "told", s.toldOf(func() { again = must(s.Link(ctx, here, task.ID, app, link))(t) }), []string{here})
-	link.Created = task.Links[0].Created
-	equal(t, "linked again", again.Links[0], link)
+	link.Created = task.Updated + 1000
+	equal(t, "linked again", again.Links[len(again.Links)-1], link)
 	if len(again.Links) != len(task.Links) || len(again.History) != len(task.History) {
 		t.Errorf("%d links, history %v", len(again.Links), kinds(again.History))
 	}

@@ -1,0 +1,308 @@
+package ade
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"ez-code/internal/tasks"
+)
+
+// A task is given to a session: one that is there, or a new one, in a
+// Workspace of its Project or in a Worktree that is made for it. What the
+// session gets is a prompt in its queue, which goes the way of any other.
+//
+// The request has an ID, and a browser that got no answer asks again with it.
+// The Worktree and the queued prompt carry that ID, so that neither is made
+// twice.
+
+// taskAssignment is what a browser asks for.
+type taskAssignment struct {
+	RequestID string `json:"requestId"`         // 32 hex digits
+	Session   string `json:"session,omitempty"` // "" opens a new one with what follows
+	Provider  string `json:"provider,omitempty"`
+	Agent     string `json:"agent,omitempty"`
+	Model     string `json:"model,omitempty"`
+	Variant   string `json:"variant,omitempty"`
+	Workspace string `json:"workspace,omitempty"`
+	// Makes a Worktree of the Workspace for the new session.
+	Worktree *taskWorktree `json:"worktree,omitempty"`
+	Text     string        `json:"text,omitempty"` // what the user adds to the task
+}
+
+type taskWorktree struct {
+	Branch string `json:"branch,omitempty"` // named after the task when left out
+}
+
+// assignedTask says who has a task now.
+type assignedTask struct {
+	Session   string     `json:"session"`
+	Workspace string     `json:"workspace"`
+	Task      tasks.Task `json:"task"`
+}
+
+// assigning is a request that is being worked on, or what came of it.
+type assigning struct {
+	done chan struct{}
+	out  assignedTask
+	err  error
+}
+
+const (
+	assignTimeLimit = 2 * time.Minute // a Worktree of a large repository, and a session
+	assignKept      = 64              // answers kept for a browser that asks again
+)
+
+func (t *taskService) assign(w http.ResponseWriter, r *http.Request, at taskScope) (any, error) {
+	var in taskAssignment
+	if !decodeInput(w, r, &in, taskRequestLimit) || !validPromptID(in.RequestID) {
+		return nil, errTaskRequest
+	}
+	store, valid := requestedSessionStore(r)
+	if !valid {
+		return nil, errSessionStoreChanged
+	}
+	t.mu.Lock()
+	job := t.assigned[in.RequestID]
+	first := job == nil
+	if first {
+		if t.assigned == nil || len(t.assigned) >= assignKept {
+			t.assigned = map[string]*assigning{}
+		}
+		job = &assigning{done: make(chan struct{})}
+		t.assigned[in.RequestID] = job
+	}
+	t.mu.Unlock()
+	if first {
+		// The Daemon's lifetime, as for POST /api/sessions: what is made
+		// outlives a browser that stops waiting.
+		ctx, cancel := context.WithTimeout(t.s.lifetime, assignTimeLimit)
+		defer cancel()
+		if job.out, job.err = t.give(ctx, at, r.PathValue("task"), store, in); job.err != nil {
+			t.mu.Lock()
+			delete(t.assigned, in.RequestID)
+			t.mu.Unlock()
+		}
+		close(job.done)
+	}
+	select {
+	case <-job.done:
+	case <-r.Context().Done():
+		return nil, r.Context().Err()
+	}
+	if job.err != nil {
+		return nil, job.err
+	}
+	return job.out, nil
+}
+
+// give does what an assignment asks for, from where an earlier try stopped.
+func (t *taskService) give(ctx context.Context, at taskScope, ref string, store *string, in taskAssignment) (assignedTask, error) {
+	task, err := t.store.Task(ctx, at.place, ref)
+	if err != nil {
+		return assignedTask{}, err
+	}
+	sent, err := promptQueued(ctx, t.db, in.RequestID)
+	if err != nil {
+		return assignedTask{}, err
+	}
+	if !sent {
+		if err = task.Assignable(); err != nil {
+			return assignedTask{}, err
+		}
+		if in.Session != "" {
+			if err = t.takesTasks(at, in.Session); err == nil {
+				err = t.hand(ctx, at, task.ID, in.Session, in)
+			}
+		} else {
+			err = t.handNew(ctx, at, task, store, in)
+		}
+		if err == nil {
+			task, err = t.store.Task(ctx, at.place, task.ID)
+		}
+		if err != nil {
+			return assignedTask{}, err
+		}
+	}
+	// The session the task was given to last.
+	_, _ = t.shownTask(task, nil)
+	out := assignedTask{Task: task}
+	for _, link := range task.Links {
+		if link.Role == tasks.Assigned {
+			out.Session = link.Target
+		}
+	}
+	t.s.mu.Lock()
+	out.Workspace = t.s.sessions[out.Session].Workspace
+	t.s.mu.Unlock()
+	return out, nil
+}
+
+// takesTasks refuses a session that cannot be given a task.
+func (t *taskService) takesTasks(at taskScope, key string) error {
+	t.s.mu.Lock()
+	row, ok := t.s.sessions[key]
+	t.s.mu.Unlock()
+	switch {
+	case !ok || row.Project != at.project.ID:
+		return refuse(http.StatusBadRequest, "이 프로젝트의 세션에만 작업을 맡길 수 있습니다.")
+	case row.ReadOnlyReview:
+		return refuse(http.StatusBadRequest, "읽기 전용 리뷰 세션에는 작업을 맡길 수 없습니다.")
+	case row.ParentNative != "":
+		return refuse(http.StatusBadRequest, "하위 에이전트 세션에는 작업을 맡길 수 없습니다.")
+	case row.Archived:
+		return refuse(http.StatusConflict, "보관된 세션에는 작업을 맡길 수 없습니다. 먼저 복원하세요.")
+	}
+	return nil
+}
+
+// handNew gives a task to a session it opens. A Worktree it made for that
+// stays when the session does not come about, for the next try with the same
+// ID; the session goes when it does not get the task.
+func (t *taskService) handNew(ctx context.Context, at taskScope, task tasks.Task, store *string, in taskAssignment) error {
+	req := sessionRequest{Provider: in.Provider, Agent: in.Agent, Model: in.Model, Variant: in.Variant,
+		Project: at.project.ID, Workspace: in.Workspace, Title: taskSessionTitle(task)}
+	var links []tasks.Link
+	if in.Worktree != nil {
+		// What would keep the session from opening shows before there is a
+		// Worktree for it.
+		_, _, ws, release, err := t.s.prepareSession(store, &req)
+		if err != nil {
+			return err
+		}
+		release()
+		tree, err := t.s.managedTrees.makeFor(ctx, ws.ID, in.RequestID, in.Worktree.Branch, fmt.Sprintf("task-%d", task.Number))
+		if err != nil {
+			return err
+		}
+		req.Workspace, links = tree.Workspace, []tasks.Link{tree.link()}
+	}
+	key, _, err := t.s.createSessionInStore(ctx, store, req)
+	if err != nil {
+		return err
+	}
+	t.s.mu.Lock()
+	scope := t.s.sessions[key].StorageScope
+	t.s.mu.Unlock()
+	if err = t.hand(ctx, at, task.ID, key, in, links...); err != nil {
+		t.s.discardSession(ctx, scope, key)
+	}
+	return err
+}
+
+// link ties a task to the Worktree that was made for it.
+func (w managedWorkspace) link() tasks.Link {
+	label := strings.TrimPrefix(w.CreatedBranch, "refs/heads/")
+	if label == "" {
+		label = filepath.Base(w.Directory)
+	}
+	return tasks.Link{Kind: tasks.LinkWorkspace, Target: w.Directory, Label: label}
+}
+
+// taskSessionTitle names the session that is opened for a task.
+func taskSessionTitle(task tasks.Task) string {
+	return cutTitle(fmt.Sprintf("#%d %s", task.Number, task.Title))
+}
+
+// cutTitle cuts a name to what the name of a session may be.
+func cutTitle(title string) string {
+	for len(title) > sessionTitleBytes {
+		_, size := utf8.DecodeLastRuneInString(title)
+		title = title[:len(title)-size]
+	}
+	return strings.TrimSpace(title)
+}
+
+// hand gives a task to a session.
+func (t *taskService) hand(ctx context.Context, at taskScope, id, key string, in taskAssignment, links ...tasks.Link) error {
+	s := t.s
+	// Serialised with an unregister of the Project, like any queue change.
+	lock := s.projectLock(at.project.ID)
+	if lock == nil {
+		return refuse(http.StatusConflict, "등록된 프로젝트를 선택하세요.")
+	}
+	lock.RLock()
+	defer lock.RUnlock()
+	s.mu.Lock()
+	row, ok := s.sessions[key]
+	p := s.providers[row.Provider]
+	s.mu.Unlock()
+	if !ok || p == nil || row.Project != at.project.ID {
+		return refuse(http.StatusConflict, "맡길 세션을 찾을 수 없습니다. 다시 시도하세요.")
+	}
+	tx, err := t.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = t.handOver(ctx, tx, at.place, id, byUser, in.RequestID, row, p, in.Text, links...); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	s.notifyQueue()
+	t.changed(at.place)
+	return nil
+}
+
+// handOver gives a task to a session and queues what it is told, in the
+// caller's transaction: there is never one without the other. note is what the
+// user adds.
+func (t *taskService) handOver(ctx context.Context, tx *sql.Tx, place, id string, by tasks.Actor, request string, row Session, p *Provider, note string, links ...tasks.Link) error {
+	task, err := t.store.Assign(ctx, tx, place, id, by, tasks.Link{Target: row.storedKey(), Label: row.Title}, links...)
+	if err != nil {
+		return err
+	}
+	text, err := task.Prompt(note, p.ezTools)
+	if err != nil {
+		return err
+	}
+	return queuePrompt(ctx, tx, queueItem{ID: request, Session: row.storedKey(), Project: row.Project, Workspace: row.Workspace, Epoch: p.epoch, Generation: t.s.generation, Text: text})
+}
+
+// promptOf shows what a session would be told of a task, without what the user
+// adds: one that is named, or a new one of a Provider.
+func (t *taskService) promptOf(_ http.ResponseWriter, r *http.Request, at taskScope) (any, error) {
+	task, err := t.store.Task(r.Context(), at.place, r.PathValue("task"))
+	if err != nil {
+		return nil, err
+	}
+	provider := r.URL.Query().Get("provider")
+	if session := r.URL.Query().Get("session"); session != "" {
+		provider, _, _ = splitSessionKey(session)
+	}
+	t.s.mu.Lock()
+	p := t.s.providers[provider]
+	t.s.mu.Unlock()
+	text, err := task.Prompt("", p != nil && p.ezTools)
+	if err != nil {
+		return nil, err
+	}
+	return struct {
+		Text string `json:"text"`
+	}{text}, nil
+}
+
+// refusedAssign answers for the errors of what an assignment does outside
+// internal/tasks. It reports whether it did.
+func refusedAssign(w http.ResponseWriter, err error) bool {
+	var refusal *requestError
+	switch {
+	case errors.Is(err, errSessionStoreChanged):
+		refuseStoreChange(w)
+	case errors.As(err, &refusal):
+		http.Error(w, refusal.message, refusal.status)
+	case errors.Is(err, errConfigUntrusted) || nativeStatus(err) != 0:
+		nativeError(w, err)
+	default:
+		return false
+	}
+	return true
+}

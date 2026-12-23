@@ -32,6 +32,8 @@ type scheduleFixture struct {
 	// What POST /api/session was sent, and what it answers (0 opens one).
 	created      []obj
 	createStatus int
+	// The models sessions were set to after they were opened.
+	selected []obj
 	// When set, POST /api/session waits for it to close (or a value) before
 	// it answers, after telling opening that it arrived.
 	hold    chan struct{}
@@ -47,6 +49,15 @@ func newScheduleFixture(t *testing.T) *scheduleFixture {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/api/session" {
 			f.openNative(w, r)
+			return
+		}
+		if id, ok := strings.CutSuffix(r.URL.Path, "/model"); ok && r.Method == http.MethodPost {
+			var body obj
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			q.native.mu.Lock()
+			defer q.native.mu.Unlock()
+			f.selected = append(f.selected, obj{"session": strings.TrimPrefix(id, "/api/session/"), "model": body["model"]})
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		q.native.serve(w, r)

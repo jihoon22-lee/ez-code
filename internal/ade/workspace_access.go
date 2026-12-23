@@ -9,7 +9,16 @@ func (s *State) acquireWorkspace(w http.ResponseWriter, r *http.Request) (Projec
 }
 
 func (s *State) lockWorkspace(w http.ResponseWriter, r *http.Request, exclusive bool) (Project, Workspace, func(), bool) {
-	id := r.PathValue("workspace")
+	project, workspace, release, ok := s.holdWorkspace(r.PathValue("workspace"), exclusive)
+	if !ok {
+		http.NotFound(w, r)
+	}
+	return project, workspace, release, ok
+}
+
+// holdWorkspace locks the Project a registered workspace belongs to. The
+// workspace stays registered until release is called.
+func (s *State) holdWorkspace(id string, exclusive bool) (_ Project, _ Workspace, release func(), ok bool) {
 	s.mu.Lock()
 	var owner string
 	if id != "" {
@@ -21,26 +30,24 @@ func (s *State) lockWorkspace(w http.ResponseWriter, r *http.Request, exclusive 
 		}
 	}
 	s.mu.Unlock()
-	if owner != "" {
-		if lock := s.projectLock(owner); lock != nil {
-			var release func()
-			if exclusive {
-				lock.Lock()
-				release = lock.Unlocker()
-			} else {
-				lock.RLock()
-				release = lock.RUnlocker()
-			}
-			s.mu.Lock()
-			project, ok := s.projects[owner]
-			workspace, registered := project.workspace(id)
-			s.mu.Unlock()
-			if ok && registered {
-				return project, workspace, release, true
-			}
-			release()
-		}
+	lock := s.projectLock(owner)
+	if owner == "" || lock == nil {
+		return Project{}, Workspace{}, nil, false
 	}
-	http.NotFound(w, r)
-	return Project{}, Workspace{}, nil, false
+	if exclusive {
+		lock.Lock()
+		release = lock.Unlocker()
+	} else {
+		lock.RLock()
+		release = lock.RUnlocker()
+	}
+	s.mu.Lock()
+	project, listed := s.projects[owner]
+	workspace, registered := project.workspace(id)
+	s.mu.Unlock()
+	if !listed || !registered {
+		release()
+		return Project{}, Workspace{}, nil, false
+	}
+	return project, workspace, release, true
 }

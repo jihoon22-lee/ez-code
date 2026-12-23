@@ -537,28 +537,35 @@ func (c *scheduler) reopened(ctx context.Context, sc schedule, id string) (strin
 	return "", deferredRun("세션 목록을 기다리고 있습니다.")
 }
 
-// discard deletes a session a run opened and then queued nothing for: it
-// would stay behind empty. Only while it still is empty and idle, with
-// nothing queued for it; a session used meanwhile is left as it is.
+// discard deletes a session a run opened and then queued nothing for.
 func (c *scheduler) discard(ctx context.Context, sc schedule, key string) {
-	s := c.s
+	if c.s.discardSession(ctx, sc.storageScope, key) {
+		c.s.note("info", "schedule.discarded", diagEvent{Session: key, Message: "예약이 바뀌어 실행하지 않은 회차가 연 빈 세션을 지웠습니다."})
+	}
+}
+
+// discardSession deletes a session the Daemon opened for a prompt that was
+// then not queued: it would stay behind empty. Only while it still is empty
+// and idle, with nothing queued for it; a session used meanwhile is left as it
+// is. scope is the store it was opened in.
+func (s *State) discardSession(ctx context.Context, scope, key string) bool {
 	s.mu.Lock()
 	row, listed := s.sessions[key]
 	p := s.providers[row.Provider]
 	ws, inProject := s.projects[row.Project].workspace(row.Workspace)
 	s.mu.Unlock()
 	if !listed || p == nil || !inProject {
-		return
+		return false
 	}
 	lock := s.projectLock(row.Project)
 	if lock == nil {
-		return
+		return false
 	}
 	lock.RLock()
 	defer lock.RUnlock()
 	if control := s.control(p.ID); control != nil {
 		if !control.admission.TryRLock() {
-			return
+			return false
 		}
 		defer control.admission.RUnlock()
 	}
@@ -566,26 +573,26 @@ func (c *scheduler) discard(ctx context.Context, sc schedule, key string) {
 	row, listed = s.sessions[key]
 	busy := s.submitting[key] || executing(row.Status) || s.dispatchOpen(key)
 	s.mu.Unlock()
-	if !listed || busy || row.StorageScope != sc.storageScope || p.storageScope != sc.storageScope {
-		return
+	if !listed || busy || row.StorageScope != scope || p.storageScope != scope {
+		return false
 	}
 	// The Native calls end with the Daemon: a session left behind then is
 	// what a schedule opened when the Daemon stopped, as before.
 	callCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	var queued int
-	if err := c.db.QueryRowContext(callCtx, "SELECT count(*) FROM prompt_queue WHERE session=?", row.storedKey()).Scan(&queued); err != nil || queued > 0 {
-		return
+	if err := s.registry.db.QueryRowContext(callCtx, "SELECT count(*) FROM prompt_queue WHERE session=?", row.storedKey()).Scan(&queued); err != nil || queued > 0 {
+		return false
 	}
 	scoped := p.inWorkspace(row.Project, ws)
 	path := scoped.sessionPath(row.Native)
 	raw, err := scoped.call(callCtx, http.MethodGet, path+"/message?limit=1&order=desc", nil)
 	if err != nil || len(rows(scoped.unwrap(raw))) > 0 {
-		return
+		return false
 	}
 	if _, err = scoped.call(callCtx, http.MethodDelete, path, nil); err != nil {
 		noteNativeFailure(err)
-		return
+		return false
 	}
 	s.mu.Lock()
 	if _, ok := s.sessions[key]; ok {
@@ -598,9 +605,9 @@ func (c *scheduler) discard(ctx context.Context, sc schedule, key string) {
 	defer done()
 	binding, _ := promptBinding(scoped, row.Native)
 	if err = s.purgeSession(purge, row, binding); err != nil {
-		log.Printf("could not remove the stored data of a session a schedule opened: %v", err)
+		log.Printf("could not remove the stored data of an empty session: %v", err)
 	}
-	s.note("info", "schedule.discarded", diagEvent{Session: key, Message: "예약이 바뀌어 실행하지 않은 회차가 연 빈 세션을 지웠습니다."})
+	return true
 }
 
 // sessionFailure says why a schedule could not open its session, in

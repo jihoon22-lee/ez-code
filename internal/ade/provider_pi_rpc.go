@@ -176,6 +176,7 @@ func startPiRPCProviderWithSurfaces(ctx context.Context, c Config, workspace str
 			if extPath, extErr := installPiSurfaceExtension(dir); extErr == nil {
 				adapter.extraArgs = append(adapter.extraArgs, "--extension", extPath)
 				adapter.todoTool = true
+				p.ezTools = true
 			} else if dir != "" {
 				_, _ = logs.Write([]byte("[ez-code] pi surface extension: " + extErr.Error() + "\n"))
 			}

@@ -97,6 +97,16 @@ func validAttachments(files []promptAttachment) bool {
 	return true
 }
 
+// modelRef names a model the way Native does.
+func modelRef(model, variant string) obj {
+	provider, id, _ := strings.Cut(model, "/")
+	ref := obj{"providerID": provider, "id": id}
+	if variant != "" {
+		ref["variant"] = variant
+	}
+	return ref
+}
+
 func (s *State) composerRoutes(mux *http.ServeMux, lookup func(http.ResponseWriter, *http.Request) (Session, *Provider)) {
 	mux.HandleFunc("PATCH /api/sessions/{key}/composer", func(w http.ResponseWriter, r *http.Request) {
 		var in struct{ Project, Workspace, Epoch, Generation, Field, Value, Variant string }
@@ -148,12 +158,7 @@ func (s *State) composerRoutes(mux *http.ServeMux, lookup func(http.ResponseWrit
 				http.Error(w, "지원하지 않는 모델 또는 Variant", 400)
 				return
 			}
-			provider, id, _ := strings.Cut(in.Value, "/")
-			ref := obj{"providerID": provider, "id": id}
-			if in.Variant != "" {
-				ref["variant"] = in.Variant
-			}
-			body["model"] = ref
+			body["model"] = modelRef(in.Value, in.Variant)
 		default:
 			http.Error(w, "실행 설정을 확인하세요.", 400)
 			return

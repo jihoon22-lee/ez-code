@@ -29,7 +29,7 @@ func TestPrompt(t *testing.T) {
 
 ## 함께 볼 것
 
-- 이슈 owner/name#3 로그인이 안 된다
+- 이슈 owner/name#3
 - PR owner/name#4
 - 메모 시험 돌리는 법 (` + "`ez_notes`" + `로 읽기, ID nte_1)
 
