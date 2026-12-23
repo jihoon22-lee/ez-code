@@ -13,9 +13,12 @@ export interface ConflictChoiceProps {
   onMine: () => void;
   /** Take the other; the user's text is given up. */
   onTheirs: () => void;
+  /** What the two are, and the words for saving one's own. */
+  noun?: string;
+  save?: string;
 }
 
-export function ConflictChoice({ mine, theirs, onMine, onTheirs }: ConflictChoiceProps) {
+export function ConflictChoice({ mine, theirs, onMine, onTheirs, noun = "글", save = "내 글로 저장" }: ConflictChoiceProps) {
   const group = useRef<HTMLDivElement>(null);
   // It can take the place of a field that was much higher.
   useLayoutEffect(() => {
@@ -23,17 +26,17 @@ export function ConflictChoice({ mine, theirs, onMine, onTheirs }: ConflictChoic
     group.current?.scrollIntoView({ block: "nearest" });
   }, []);
   return (
-    <div ref={group} role="group" aria-label="두 글 가운데 고르기" className="scroll-mt-14 rounded-md border border-warning/45 p-3 space-y-3">
+    <div ref={group} role="group" aria-label={`두 ${noun} 가운데 고르기`} className="scroll-mt-14 rounded-md border border-warning/45 p-3 space-y-3">
       <p role="alert" className="text-[12.5px] text-text">
-        쓰는 동안 다른 곳에서 바뀌었습니다. 남길 글을 고르세요. 서로 다른 줄을 표시했습니다.
+        쓰는 동안 다른 곳에서 바뀌었습니다. 남길 {noun}을 고르세요. 서로 다른 줄을 표시했습니다.
       </p>
-      <Version title="내 글" text={mine} other={theirs} />
-      <Version title="바뀐 글" text={theirs} other={mine} />
+      <Version title={`내 ${noun}`} text={mine} other={theirs} />
+      <Version title={`바뀐 ${noun}`} text={theirs} other={mine} />
       <div className="flex flex-wrap gap-2">
         <Button variant="primary" onClick={onMine}>
-          내 글로 저장
+          {save}
         </Button>
-        <Button onClick={onTheirs}>바뀐 글 쓰기</Button>
+        <Button onClick={onTheirs}>바뀐 {noun} 쓰기</Button>
       </div>
     </div>
   );
