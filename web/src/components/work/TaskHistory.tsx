@@ -14,7 +14,7 @@ import { GrowingText, sends } from "./GrowingText";
 import { useTaskWorkspace } from "./TaskBody";
 import type { TaskEditor } from "./task-editor";
 import { entryWords, foldEdits } from "./task-history";
-import { dropText, keepText, useTextDraft } from "./use-text-draft";
+import { keepText, textSaved, useTextDraft } from "./use-text-draft";
 
 const FIRST = 20;
 const MORE = 50;
@@ -87,7 +87,7 @@ function CommentBox({ task, editor }: { task: Task; editor: TaskEditor }) {
     const outcome = await editor.comment(text);
     setBusy(false);
     setProblem("problem" in outcome ? outcome.problem : "");
-    if (outcome.ok) dropText(key, text);
+    if (outcome.ok) textSaved(key, text);
   }
   return (
     <div className="space-y-2">

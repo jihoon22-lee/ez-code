@@ -40,7 +40,7 @@ export function TaskLinks({ task, editor, project }: { task: Task; editor: TaskE
           ))}
         </ul>
       )}
-      {links.length === 0 && !adding && <p className="text-[12.5px] text-faint">메모, 이슈, PR을 연결하면 작업을 맡은 에이전트에게도 알려 줍니다.</p>}
+      {links.length === 0 && !adding && <p className="text-[12.5px] text-faint">작업을 맡길 때 함께 볼 메모, 이슈, PR을 연결하세요.</p>}
       {problem && <Trouble text={problem} />}
       {adding && <AddLink project={project} links={links} editor={editor} onClose={() => setAdding(false)} />}
     </Section>

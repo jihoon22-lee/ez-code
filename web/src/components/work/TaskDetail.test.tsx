@@ -16,6 +16,8 @@ let task: Task | undefined;
 let ids = 100;
 /** The Daemon answers a change only then. */
 let held: Promise<unknown> | undefined;
+/** It fails with the next change. */
+let refuse = false;
 
 const { render, get, button, click, writes } = componentFixture(async ({ url, method, body }) => {
   if (url.startsWith("/api/schedules")) return { timezone: "Asia/Seoul", offset: 540, now: Date.now(), schedules: [] };
@@ -24,6 +26,10 @@ const { render, get, button, click, writes } = componentFixture(async ({ url, me
   if (!task) return new Response("찾을 수 없습니다.", { status: 404 });
   if (method === "PATCH") {
     await held;
+    if (refuse) {
+      refuse = false;
+      return new Response("잠시 뒤 다시 시도하세요.", { status: 503 });
+    }
     const { revision, marks, criteria: _, comment: __, move: ___, ...fields } = body as unknown as { revision: number } & TaskChange;
     if (revision !== task.revision) return new Response("그사이 바뀌었습니다.", { status: 409, headers: { "Ez-Error": "task-changed" } });
     if (fields.due && task.starts && fields.due < task.starts) return new Response("시작일은 마감일보다 늦을 수 없습니다.", { status: 400 });
@@ -120,21 +126,45 @@ it("saves the title with Enter, not with the Enter of an input method, and puts 
   expect(task!.title).toBe("로그인 다시 만들기");
 });
 
-it("keeps what is typed while the line is being saved, also when it is the old text again", async () => {
-  await show();
+/** Saves a title and types while the answer is out, which `daemon` decides. */
+async function typeWhileSaving(texts: string[], daemon?: () => void) {
   const answer = pending<void>();
   held = answer.promise;
   await input(field("제목"), "로그인 다시 만들기");
   await key(field("제목"), "Enter");
-  await input(field("제목"), "로그인 고치기");
+  for (const text of texts) await input(field("제목"), text);
   held = undefined;
+  daemon?.();
   await act(async () => answer.resolve());
   await settled();
+}
+
+it("keeps what is typed while the line is being saved, also when it is the old text again", async () => {
+  await show();
+  await typeWhileSaving(["로그인 고치기"]);
   expect(field("제목").value).toBe("로그인 고치기");
   await key(field("제목"), "Enter");
   await settled();
   expect(task!.title).toBe("로그인 고치기");
   expect(writes()).toHaveLength(2);
+});
+
+it("still has the text when its save fails after the user typed and took it back", async () => {
+  await show();
+  await typeWhileSaving(["로그인 다시 만들기!", "로그인 다시 만들기"], () => { refuse = true; });
+  expect(field("제목").value).toBe("로그인 다시 만들기");
+  await click("다시 시도");
+  await settled();
+  expect(task!.title).toBe("로그인 다시 만들기");
+});
+
+it("takes no failed save for the change of somebody else", async () => {
+  await show();
+  await typeWhileSaving(["로그인 다시 만들기 2"], () => { refuse = true; });
+  await click("다시 시도");
+  await settled();
+  expect(task!.title).toBe("로그인 다시 만들기 2");
+  expect(text()).not.toContain("바뀌었습니다");
 });
 
 it("shows why a day was refused and the day that is saved", async () => {
