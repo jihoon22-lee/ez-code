@@ -93,7 +93,7 @@ test("알림 링크와 새로고침은 선택한 세션으로 바로 연결한�
     expect(new URL(linked.url()).searchParams.has("session")).toBe(false);
   }
   await linked.getByRole("button", { name: "전체 프로젝트로 이동" }).click();
-  await expect(linked.locator("[data-status-surface]")).toBeVisible();
-  expect(status.length).toBeGreaterThan(0);
+  await expect(linked.getByRole("heading", { name: "전체 프로젝트", exact: true })).toBeVisible();
+  await expect.poll(() => status.length).toBeGreaterThan(0);
   await linked.close();
 });
