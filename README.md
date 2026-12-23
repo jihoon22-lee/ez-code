@@ -645,7 +645,7 @@ export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
 
 v0.10.5 Gateway는 새 Daemon에서도 기존 네 사용량 분류를 사용합니다. 반대로 v0.11.0 Gateway를 구형 Daemon과 사용하면 조합과 벤치 버튼을 숨깁니다. 두 역할을 교체한 뒤 열어 둔 탭을 새로고침하세요. `bench.json`을 두지 않으면 계속 꺼져 있습니다.
 
-Gateway만 교체할 때는 활성 터미널이나 Agent 작업이 계속 진행됩니다. Daemon 교체는 접수를 잠그고 Native 실행·백그라운드 Job·대기 요청·PTY·워크플로를 확인한 뒤 SQLite를 백업합니다. 이전 버전으로 두 역할을 되돌릴 때는 Gateway를 먼저 롤백합니다.
+Gateway만 교체할 때는 활성 터미널이나 Agent 작업이 계속 진행됩니다. 실행 중인 Daemon에 새 Gateway가 쓰는 기능이 없으면 이유를 보이고 교체를 거절하며, 쓰던 Gateway는 그대로 둡니다. v0.12.0 Gateway는 진행 상태를 계산하는 v0.12.0 Daemon으로 먼저 교체한 뒤에 시작할 수 있습니다. Daemon 교체는 접수를 잠그고 Native 실행·백그라운드 Job·대기 요청·PTY·워크플로를 확인한 뒤 SQLite를 백업합니다. 이전 버전으로 두 역할을 되돌릴 때는 Gateway를 먼저 롤백합니다.
 
 ```sh
 ./scripts/dev release rollback gateway
@@ -681,7 +681,7 @@ gh attestation verify ez-code-v<버전>-linux-amd64.tar.gz --repo jihoon22-lee/e
 
 버전별 접수 제어를 지원하기 전의 Daemon에서 처음 이전할 때는 활성 작업이 없는 시간을 확인하고 오프라인 레지스트리 백업을 만든 뒤 접수 제어를 지원하는 첫 Daemon을 시작합니다.
 
-`./scripts/release-smoke --runtimes "$HOME/.local/share/ez-code-dev/runtimes"`는 별도 루트에서 `dual-v2`, `triple-v2`, `v2` 프리셋의 설치, 역할별 업데이트 및 롤백을 검사합니다. `--previous-bundle <이전 릴리스 아카이브를 푼 디렉터리>`를 더하면 공개된 이전 릴리스를 그 릴리스의 `scripts/dev`로 설치·실행한 뒤 위 순서대로 올리고, 되돌리고, 다시 올리는 경로(`scripts/upgrade-test.py`)도 검사합니다. 이 시험은 실행 중인 턴, 열린 터미널, 답을 기다리는 권한 요청을 둔 채 Daemon 교체가 거절되는지, Gateway만 바꿔도 그것들이 이어지는지 확인합니다. CI는 이 검사를 게시한 v0.9.1, v0.10.1~v0.10.5, v0.11.0 아카이브로 실행합니다.
+`./scripts/release-smoke --runtimes "$HOME/.local/share/ez-code-dev/runtimes"`는 별도 루트에서 `dual-v2`, `triple-v2`, `v2` 프리셋의 설치, 역할별 업데이트 및 롤백을 검사합니다. `--previous-bundle <이전 릴리스 아카이브를 푼 디렉터리>`를 더하면 공개된 이전 릴리스를 그 릴리스의 `scripts/dev`로 설치·실행한 뒤 위 순서대로 올리고, 되돌리고, 다시 올리는 경로(`scripts/upgrade-test.py`)도 검사합니다. 이 시험은 실행 중인 턴, 열린 터미널, 답을 기다리는 권한 요청을 둔 채 Daemon 교체가 거절되는지, Gateway만 바꾸거나 그 교체가 거절돼도 그것들이 이어지는지 확인합니다. CI는 이 검사를 게시한 v0.9.1, v0.10.1~v0.10.5, v0.11.0 아카이브로 실행합니다.
 
 ### 로그, 자가 복구와 자동 시작
 

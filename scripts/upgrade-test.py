@@ -375,11 +375,13 @@ def terminal_shows(path, epoch, marker):
     return marker.encode() in output
 
 
-def live_work_across_switches(new_control, project, refused, switches, old, new):
+def live_work_across_switches(new_control, project, refused, switches, old, new, lacking=None):
     """A held run, an open terminal with output and a pending permission
     request, kept while the Daemon switch named by refused is refused (each is
     a reason the Daemon is not ready for an update) and while the Gateway is
     switched as switches says, each time on the same Daemon and Providers.
+    With lacking, the feature the running Daemon does not announce, a switch
+    to the release that needs it is refused and the Gateway that runs stays.
     Then the form is answered and the run let go: each reaches Native once."""
     form_provider = next(row["id"] for row in registered_providers() if row.get("enableProjectConfig"))
     run_provider = next(row["id"] for row in registered_providers() if row["id"] != form_provider)
@@ -437,7 +439,15 @@ def live_work_across_switches(new_control, project, refused, switches, old, new)
         assert idle.returncode != 0 and "열린 터미널 1개" in idle.stderr, idle
         run(new_control, "release", *refused, fail="Daemon update blocked")
         for number, (action, version) in enumerate(switches):
-            run(new_control, "release", action, "gateway", *([version] if action == "activate" else []))
+            words = ("release", action, "gateway", *([version] if action == "activate" else []))
+            if lacking and version == new:
+                before, served = json.loads((ROOT / "gateway.pid").read_text()), served_index()
+                run(new_control, *words, fail=f"Daemon에 {lacking} 기능이 없습니다")
+                assert json.loads((ROOT / "gateway.pid").read_text()) == before and served_index() == served
+                assert not (ROOT / "release-transaction.json").exists()
+                version = old
+            else:
+                run(new_control, *words)
             assert running_release("gateway") == version and identities() == native, (version, identities(), native)
             # The run goes on, the form is the same request at the same
             # version, and the terminal shows what it printed before and
@@ -477,8 +487,8 @@ def live_work_across_switches(new_control, project, refused, switches, old, new)
     api("/api/projects/" + quote(form_project["id"], safe=""), method="DELETE")
     print(
         f"{old} -> {new}: a held run, an open terminal and a pending permission request kept their "
-        f"state while {' '.join(refused[:1])} of the Daemon was refused and the Gateway switched "
-        + ", ".join(version for _, version in switches),
+        f"state while {' '.join(refused[:1])} of the Daemon was refused and the Gateway "
+        + (f"of {new} was refused for {lacking}" if lacking else "switched " + ", ".join(version for _, version in switches)),
         flush=True,
     )
 
@@ -496,7 +506,8 @@ def main():
     old_control, new_control = previous / "scripts/dev", candidate / "scripts/dev"
     published = verify(previous / "app")
     old = published["version"]
-    new = verify(candidate / "app")["version"]
+    wanted = verify(candidate / "app")
+    new = wanted["version"]
     assert old != new, "The candidate must carry a different version label"
     # A control program verifies the release a role runs from, and the copy
     # the supervisor unit runs is the published one until the unit is written
@@ -609,10 +620,19 @@ def main():
         wait_update_ready(60, "The published release never became idle")
         run(new_control, "check-idle")
         run(new_control, "release", "stage", candidate / "app")
-        # Work in progress keeps the published Daemon, and the candidate's
-        # Gateway comes in front of it (Gateway first) and goes back.
+        # Work in progress keeps the published Daemon. The candidate's Gateway
+        # comes in front of it (Gateway first) and goes back, if that Daemon
+        # announces all it needs; if not, it is refused.
+        offered = set(published["ipc"]["provides"])
+        lacking = next((feature for feature in wanted["ipc"]["requires"] if feature not in offered), None)
         live_work_across_switches(
-            new_control, project, ("activate", "daemon", new), [("activate", new), ("rollback", old)], old, new
+            new_control,
+            project,
+            ("activate", "daemon", new),
+            [("activate", new)] if lacking else [("activate", new), ("rollback", old)],
+            old,
+            new,
+            lacking,
         )
         # Updating from v0.10.5 brings usage by Provider and model and the
         # benchmark connection, and the rollback takes them away again. A
