@@ -4,10 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -317,90 +319,221 @@ func (t *worktreeService) create(w http.ResponseWriter, r *http.Request) {
 	if !input(w, r, &in) {
 		return
 	}
-	if len(in.RequestID) != 32 || !isHex(in.RequestID) {
-		http.Error(w, "요청 ID를 확인하세요.", 400)
-		return
-	}
-	customBranch := strings.TrimSpace(in.Branch)
-	if customBranch != "" && (len(customBranch) > 160 || strings.HasPrefix(customBranch, "-")) {
-		http.Error(w, "올바른 브랜치 이름을 입력하세요.", 400)
-		return
-	}
 	pr, ws, release, ok := t.state.lockWorkspace(w, r, true)
 	if !ok {
 		return
 	}
 	defer release()
-	ctx, cancel := managedTimeout(r.Context())
+	item, err := t.make(r.Context(), pr, ws, in.RequestID, in.Branch)
+	if err != nil {
+		http.Error(w, err.message, err.status)
+		return
+	}
+	writeJSON(w, item)
+}
+
+// makeFor makes the managed Worktree that a task or a schedule asks for, on a
+// branch of its own. Without a name for it, that is usual or usual-2 and so on,
+// the first that is free.
+func (t *worktreeService) makeFor(ctx context.Context, workspace, id, branch, usual string) (managedWorkspace, error) {
+	pr, ws, release, ok := t.state.holdWorkspace(workspace, true)
+	if !ok {
+		return managedWorkspace{}, refuse(http.StatusConflict, "등록된 작업 경로를 선택하세요.")
+	}
+	defer release()
+	if branch = strings.TrimSpace(branch); branch == "" {
+		var err error
+		if branch, err = freeBranch(ctx, ws.Directory, usual); err != nil {
+			return managedWorkspace{}, refuse(http.StatusConflict, "Git 저장소의 브랜치를 읽지 못했습니다.")
+		}
+	}
+	item, refusal := t.make(ctx, pr, ws, id, branch)
+	if refusal != nil {
+		return managedWorkspace{}, refusal
+	}
+	return item, nil
+}
+
+// made is the Worktree that was made under a request's ID, if there is one.
+func (t *worktreeService) made(ctx context.Context, id string) (managedWorkspace, bool, error) {
+	rows, err := t.state.registry.db.QueryContext(ctx, "SELECT "+managedColumns+" FROM managed_worktrees WHERE id=? AND status<>'creating'", id)
+	if err != nil {
+		return managedWorkspace{}, false, err
+	}
+	items, err := scanManaged(rows)
+	if err != nil || len(items) == 0 {
+		return managedWorkspace{}, false, err
+	}
+	return items[0], true, nil
+}
+
+// drop takes back the Worktree that was made under an ID for a session that
+// then got no prompt, if there is one and nobody has used it: Git keeps one
+// with a file that is not in its commit, and a branch that moved stays too.
+// One that is kept is in the user's list of Worktrees.
+func (t *worktreeService) drop(ctx context.Context, id string) {
+	ctx, cancel := managedTimeout(context.WithoutCancel(ctx))
+	defer cancel()
+	item, found, err := t.made(ctx, id)
+	if err != nil || !found || item.Status != "ready" {
+		return
+	}
+	_, source, release, ok := t.state.holdWorkspace(item.Source, true)
+	if !ok {
+		return
+	}
+	defer release()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.state.mu.Lock()
+	used := false
+	for _, row := range t.state.sessions {
+		used = used || row.Workspace == item.Workspace
+	}
+	t.state.mu.Unlock()
+	if used || t.workspaceBusy(item.Project, item.Workspace) {
+		return
+	}
+	if checkManagedRepo(ctx, item.Directory, item.Common) != nil || !sameGitCommon(commonGitDirectory(source.Directory), item.Common) {
+		return
+	}
+	if backlink, err := managedWorktreeBacklink(ctx, item.Directory); err != nil || backlink != filepath.Join(item.Directory, ".git") {
+		return
+	}
+	if head, err := managedOID(ctx, item.Directory, "rev-parse", "HEAD"); err != nil || head != item.Base {
+		return
+	}
+	if _, err = managedGit(ctx, source.Directory, "", 32<<10, "worktree", "remove", item.Directory); err == nil {
+		if err = errors.Join(t.detach(ctx, item), dropCreatedBranch(ctx, source.Directory, item)); err == nil {
+			_, err = t.state.registry.db.ExecContext(ctx, "DELETE FROM managed_worktrees WHERE id=? AND status='ready'", item.ID)
+		}
+	}
+	if err != nil {
+		log.Printf("could not take back the unused managed worktree %s: %v", item.ID, err)
+	}
+}
+
+// detach takes the Workspace of a Worktree that is no longer where it was out
+// of its Project.
+func (t *worktreeService) detach(ctx context.Context, item managedWorkspace) error {
+	s := t.state
+	s.mu.Lock()
+	project, ok := s.projects[item.Project]
+	s.mu.Unlock()
+	if !ok {
+		return errManagedConflict
+	}
+	ws, found := project.workspace(item.Workspace)
+	if !found {
+		return nil
+	}
+	updated, err := s.registry.detachWorkspace(item.Project, ws.ID)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.projects[item.Project] = updated
+	s.projectsChanged()
+	s.forgetWorkspaceSessions(item.Project, ws.ID, []Workspace{ws})
+	s.emit("", "projects", s.projectList())
+	s.mu.Unlock()
+	s.forgetLeft(ctx)
+	return nil
+}
+
+// freeBranch is name, or name with the first number that no branch has yet.
+func freeBranch(ctx context.Context, dir, name string) (string, error) {
+	ctx, cancel := managedTimeout(ctx)
+	defer cancel()
+	out, err := managedGit(ctx, dir, "", 1<<20, "for-each-ref", "--format=%(refname)", "refs/heads/"+name, "refs/heads/"+name+"-*")
+	if err != nil {
+		return "", err
+	}
+	taken := func(branch string) bool {
+		// A branch can also stand in the way as a folder.
+		return slices.ContainsFunc(strings.Split(string(out), "\n"), func(ref string) bool {
+			return ref == "refs/heads/"+branch || strings.HasPrefix(ref, "refs/heads/"+branch+"/")
+		})
+	}
+	free := name
+	for n := 2; taken(free); n++ {
+		free = fmt.Sprintf("%s-%d", name, n)
+	}
+	return free, nil
+}
+
+// make makes a managed Worktree of ws under the ID of the request for it, or
+// finds the one an earlier try of the same request made. branch is the one to
+// create for it; without one its HEAD is detached. The caller holds the
+// Project's lock exclusively.
+func (t *worktreeService) make(ctx context.Context, pr Project, ws Workspace, id, branch string) (managedWorkspace, *requestError) {
+	fail := func(status int, message string) (managedWorkspace, *requestError) {
+		return managedWorkspace{}, refuse(status, message)
+	}
+	if len(id) != 32 || !isHex(id) {
+		return fail(400, "요청 ID를 확인하세요.")
+	}
+	customBranch := strings.TrimSpace(branch)
+	if customBranch != "" && (len(customBranch) > 160 || strings.HasPrefix(customBranch, "-")) {
+		return fail(400, "올바른 브랜치 이름을 입력하세요.")
+	}
+	ctx, cancel := managedTimeout(ctx)
 	defer cancel()
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	items, err := t.liveRecords(ctx, ws.ID, in.RequestID)
+	items, err := t.liveRecords(ctx, ws.ID, id)
 	if err != nil {
-		http.Error(w, "Worktree 등록 정보를 읽을 수 없습니다.", 500)
-		return
+		return fail(500, "Worktree 등록 정보를 읽을 수 없습니다.")
 	}
 	var open int
 	for _, item := range items {
-		if item.ID == in.RequestID {
+		if item.ID == id {
 			if item.Status == "creating" {
-				t.finishCreate(w, ctx, pr, ws, item, customBranch)
-				return
+				return t.finishCreate(ctx, pr, ws, item, customBranch)
 			}
-			writeJSON(w, item)
-			return
+			return item, nil
 		}
 		if item.Status != "archived" && item.Status != "removed" {
 			open++
 		}
 	}
 	if open >= 8 {
-		http.Error(w, "이 작업 경로의 관리 Worktree 여덟 개를 정리한 뒤 추가하세요.", http.StatusConflict)
-		return
+		return fail(http.StatusConflict, "이 작업 경로의 관리 Worktree 여덟 개를 정리한 뒤 추가하세요.")
 	}
 	common := commonGitDirectory(ws.Directory)
 	if err = checkManagedRepo(ctx, ws.Directory, common); err != nil {
-		http.Error(w, err.Error(), http.StatusConflict)
-		return
+		return fail(http.StatusConflict, err.Error())
 	}
 	base, err := managedOID(ctx, ws.Directory, "rev-parse", "HEAD")
-	branch, branchErr := managedGit(ctx, ws.Directory, "", 1024, "symbolic-ref", "--quiet", "HEAD")
-	if err != nil || branchErr != nil {
-		http.Error(w, "커밋이 있는 로컬 브랜치에서 Worktree를 만드세요.", http.StatusConflict)
-		return
+	head, headErr := managedGit(ctx, ws.Directory, "", 1024, "symbolic-ref", "--quiet", "HEAD")
+	if err != nil || headErr != nil {
+		return fail(http.StatusConflict, "커밋이 있는 로컬 브랜치에서 Worktree를 만드세요.")
 	}
-	targetRef := strings.TrimSpace(string(branch))
 	if customBranch != "" {
 		if customBranch, err = managedBranchName(ctx, ws.Directory, customBranch); err != nil {
-			http.Error(w, err.Error(), 400)
-			return
+			return fail(400, err.Error())
 		}
 	}
-	item := managedWorkspace{ID: in.RequestID, Source: ws.ID, Project: pr.ID, Base: base, Branch: targetRef, VerifiedSource: true, Common: common, Status: "creating", Directory: managedDir(in.RequestID, false)}
+	item := managedWorkspace{ID: id, Source: ws.ID, Project: pr.ID, Base: base, Branch: strings.TrimSpace(string(head)), VerifiedSource: true, Common: common, Status: "creating", Directory: managedDir(id, false)}
 	// The new worktree is registered once it exists. A registration that
 	// would be refused is refused here, before anything is created.
 	if err = t.state.registry.checkRegistrable(ctx, item.Directory, common); err != nil {
 		var overlap *workspaceOverlapError
 		if errors.As(err, &overlap) {
-			http.Error(w, err.Error(), http.StatusConflict)
-			return
+			return fail(http.StatusConflict, err.Error())
 		}
-		http.Error(w, "Worktree를 예약하지 못했습니다.", 500)
-		return
+		return fail(500, "Worktree를 예약하지 못했습니다.")
 	}
 	if err = os.MkdirAll(filepath.Dir(item.Directory), 0700); err != nil {
-		http.Error(w, "관리 디렉터리를 만들 수 없습니다.", 500)
-		return
+		return fail(500, "관리 디렉터리를 만들 수 없습니다.")
 	}
 	if _, err = os.Lstat(item.Directory); !errors.Is(err, os.ErrNotExist) {
-		http.Error(w, "지정한 Worktree 경로를 사용할 수 없습니다.", http.StatusConflict)
-		return
+		return fail(http.StatusConflict, "지정한 Worktree 경로를 사용할 수 없습니다.")
 	}
 	if _, err = t.state.registry.db.ExecContext(ctx, "INSERT INTO managed_worktrees(id,project,source,base,ref,common,status,verified_source) VALUES(?,?,?,?,?,?,?,1)", item.ID, pr.ID, ws.ID, base, item.Branch, common, item.Status); err != nil {
-		http.Error(w, "Worktree를 예약하지 못했습니다.", http.StatusConflict)
-		return
+		return fail(http.StatusConflict, "Worktree를 예약하지 못했습니다.")
 	}
-	t.finishCreate(w, ctx, pr, ws, item, customBranch)
+	return t.finishCreate(ctx, pr, ws, item, customBranch)
 }
 func isHex(id string) bool {
 	return strings.IndexFunc(id, func(r rune) bool { return !(r >= 'a' && r <= 'f' || r >= '0' && r <= '9') }) < 0
@@ -451,7 +584,10 @@ func (t *worktreeService) prepareAdd(ctx context.Context, dir string, item *mana
 // retry. One that fails before any directory exists is released with what
 // Git made of it (releaseReservation): nothing on disk belongs to it, and a
 // kept row could never be reclaimed.
-func (t *worktreeService) finishCreate(w http.ResponseWriter, ctx context.Context, pr Project, ws Workspace, item managedWorkspace, customBranch string) {
+func (t *worktreeService) finishCreate(ctx context.Context, pr Project, ws Workspace, item managedWorkspace, customBranch string) (managedWorkspace, *requestError) {
+	fail := func(status int, message string) (managedWorkspace, *requestError) {
+		return managedWorkspace{}, refuse(status, message)
+	}
 	release := func() {
 		if !abandonedReservation(item) {
 			return
@@ -465,14 +601,12 @@ func (t *worktreeService) finishCreate(w http.ResponseWriter, ctx context.Contex
 	}
 	if err := checkManagedRepo(ctx, ws.Directory, item.Common); err != nil {
 		release()
-		http.Error(w, err.Error(), http.StatusConflict)
-		return
+		return fail(http.StatusConflict, err.Error())
 	}
 	if _, err := os.Lstat(item.Directory); errors.Is(err, os.ErrNotExist) {
 		if status, err := t.prepareAdd(ctx, ws.Directory, &item, customBranch); err != nil {
 			release()
-			http.Error(w, err.Error(), status)
-			return
+			return fail(status, err.Error())
 		}
 		args := []string{"worktree", "add", "--detach", item.Directory, item.Base}
 		if branch, ok := strings.CutPrefix(item.CreatedBranch, "refs/heads/"); ok {
@@ -480,31 +614,26 @@ func (t *worktreeService) finishCreate(w http.ResponseWriter, ctx context.Contex
 		}
 		if _, err = managedGit(ctx, ws.Directory, "", 32<<10, args...); err != nil {
 			release()
-			http.Error(w, "Worktree를 만들지 못했습니다. 브랜치 중복 여부와 상태를 확인하세요.", http.StatusConflict)
-			return
+			return fail(http.StatusConflict, "Worktree를 만들지 못했습니다. 브랜치 중복 여부와 상태를 확인하세요.")
 		}
 	}
 	if err := checkManagedRepo(ctx, item.Directory, item.Common); err != nil {
-		http.Error(w, "생성 중인 경로의 소유권을 확인할 수 없습니다.", http.StatusConflict)
-		return
+		return fail(http.StatusConflict, "생성 중인 경로의 소유권을 확인할 수 없습니다.")
 	}
 	if backlink, err := managedWorktreeBacklink(ctx, item.Directory); err != nil || backlink != filepath.Join(item.Directory, ".git") {
-		http.Error(w, "생성 중인 경로의 소유권을 확인할 수 없습니다.", http.StatusConflict)
-		return
+		return fail(http.StatusConflict, "생성 중인 경로의 소유권을 확인할 수 없습니다.")
 	}
 
 	head, err := managedOID(ctx, item.Directory, "rev-parse", "HEAD")
 	if err != nil || head != item.Base {
-		http.Error(w, errManagedConflict.Error(), http.StatusConflict)
-		return
+		return fail(http.StatusConflict, errManagedConflict.Error())
 	}
 	updated, err := t.state.registry.attachWorkspace(pr.ID, item.Directory, false)
 	if err == nil {
 		_, err = t.state.updatedProject(pr.ID)
 	}
 	if err != nil {
-		http.Error(w, "생성된 Worktree를 등록하지 못했습니다. 같은 요청으로 다시 확인하세요.", http.StatusConflict)
-		return
+		return fail(http.StatusConflict, "생성된 Worktree를 등록하지 못했습니다. 같은 요청으로 다시 확인하세요.")
 	}
 	for _, ws := range updated.Workspaces {
 		if ws.Directory == item.Directory {
@@ -512,15 +641,13 @@ func (t *worktreeService) finishCreate(w http.ResponseWriter, ctx context.Contex
 		}
 	}
 	if item.Workspace == "" {
-		http.Error(w, "등록한 작업 경로가 없습니다.", 500)
-		return
+		return fail(500, "등록한 작업 경로가 없습니다.")
 	}
 	item.Status = "ready"
 	if _, err = t.state.registry.db.ExecContext(ctx, "UPDATE managed_worktrees SET status=?,child=? WHERE id=?", item.Status, item.Workspace, item.ID); err != nil {
-		http.Error(w, "Worktree 등록을 저장할 수 없습니다.", 500)
-		return
+		return fail(500, "Worktree 등록을 저장할 수 없습니다.")
 	}
-	writeJSON(w, item)
+	return item, nil
 }
 func (t *worktreeService) find(w http.ResponseWriter, r *http.Request, source string) (managedWorkspace, bool) {
 	items, err := t.records(r.Context(), source)
@@ -764,25 +891,8 @@ func (t *worktreeService) finishReclaim(ctx context.Context, item *managedWorksp
 	if err != nil || backlink != filepath.Join(dest, ".git") {
 		return errManagedConflict
 	}
-	s := t.state
-	s.mu.Lock()
-	project, ok := s.projects[item.Project]
-	s.mu.Unlock()
-	if !ok {
-		return errManagedConflict
-	}
-	if ws, found := project.workspace(item.Workspace); found {
-		updated, err := s.registry.detachWorkspace(item.Project, ws.ID)
-		if err != nil {
-			return err
-		}
-		s.mu.Lock()
-		s.projects[item.Project] = updated
-		s.projectsChanged()
-		s.forgetWorkspaceSessions(item.Project, ws.ID, []Workspace{ws})
-		s.emit("", "projects", s.projectList())
-		s.mu.Unlock()
-		s.forgetLeft(ctx)
+	if err := t.detach(ctx, *item); err != nil {
+		return err
 	}
 	item.Status = "archived"
 	item.Directory = dest

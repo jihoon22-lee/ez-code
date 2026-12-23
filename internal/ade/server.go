@@ -530,6 +530,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.background.Go(func() { s.push.run(ctx) })
 	s.background.Go(func() { s.schedules.run(ctx) })
 	s.background.Go(func() { s.schedules.watch(ctx) })
+	s.background.Go(func() { s.tasks.run(ctx) })
 	s.background.Go(func() { KeepRoleLogSmall(ctx, "daemon") })
 	s.background.Go(func() { s.keepStore(ctx) })
 	// A handler or goroutine stuck holding the state lock ends the Daemon
@@ -687,11 +688,14 @@ func (s *State) sessionLookup(w http.ResponseWriter, r *http.Request) (Session, 
 	return row, scoped
 }
 
+// sessionTitleBytes is how long the name of a session may be.
+const sessionTitleBytes = 240
+
 // sessionRequest is what POST /api/sessions accepts, and what a schedule
 // asks for when it opens a session of its own.
 type sessionRequest struct {
-	Provider, Title, Agent, Model, Project, Workspace, ReviewSource string
-	ReviewSourceStore                                               *string
+	Provider, Title, Agent, Model, Variant, Project, Workspace, ReviewSource string
+	ReviewSourceStore                                                        *string
 }
 
 var errSessionStoreChanged = refuse(http.StatusConflict, scheduleNoticeMessages[goneStorage])
@@ -741,12 +745,20 @@ func (s *State) createSessionRoute(ctx context.Context) http.HandlerFunc {
 	}
 }
 
-// createSessionInStore opens a Native session in a registered workspace and returns
-// its key, with the checks and the messages of POST /api/sessions. ctx is
-// the Daemon's lifetime: the session and its review reservation outlive the
-// request that asked for them. The project stays read-locked throughout, as
-// for every other change in the project.
-func (s *State) createSessionInStore(ctx context.Context, owner *string, in sessionRequest) (string, bool, error) {
+// prepareSession checks what a new session asks for and fills in the Project's
+// defaults. Until release is called the Project stays registered and the
+// Provider runs on.
+func (s *State) prepareSession(owner *string, in *sessionRequest) (_ *Provider, _ Project, _ Workspace, release func(), err error) {
+	var held []func()
+	release = func() {
+		for _, let := range slices.Backward(held) {
+			let()
+		}
+	}
+	fail := func(err error) (*Provider, Project, Workspace, func(), error) {
+		release()
+		return nil, Project{}, Workspace{}, nil, err
+	}
 	if strings.TrimSpace(in.Title) == "" {
 		in.Title = defaultSessionTitle
 	}
@@ -756,15 +768,15 @@ func (s *State) createSessionInStore(ctx context.Context, owner *string, in sess
 	in.Project, in.Workspace = s.resolveProjectRef(in.Project, in.Workspace)
 	lock := s.projectLock(in.Project)
 	if lock == nil {
-		return "", false, refuse(400, "등록된 프로젝트를 선택하세요.")
+		return fail(refuse(400, "등록된 프로젝트를 선택하세요."))
 	}
 	lock.RLock()
-	defer lock.RUnlock()
+	held = append(held, lock.RUnlocker())
 	s.mu.Lock()
 	project, ok := s.projects[in.Project]
 	s.mu.Unlock()
 	if !ok {
-		return "", false, refuse(400, "등록된 프로젝트를 선택하세요.")
+		return fail(refuse(400, "등록된 프로젝트를 선택하세요."))
 	}
 	if in.Provider == "" {
 		in.Provider = project.DefaultProvider
@@ -778,32 +790,49 @@ func (s *State) createSessionInStore(ctx context.Context, owner *string, in sess
 			in.Agent = project.DefaultAgent
 		}
 	}
-	p, release, refusal := s.admitProvider(in.Provider)
+	p, admitted, refusal := s.admitProvider(in.Provider)
 	if refusal != nil {
-		return "", false, refusal
+		return fail(refusal)
 	}
-	defer release()
+	held = append(held, admitted)
 	if owner != nil && *owner != p.storageScope {
-		return "", false, errSessionStoreChanged
+		return fail(errSessionStoreChanged)
 	}
 	choices := p.choices()
 	if !slices.Contains(choices.agents, in.Agent) || !slices.Contains(choices.models, in.Model) {
-		return "", false, refuse(400, "사용 가능한 모델과 Agent 모드를 다시 선택하세요.")
+		return fail(refuse(400, "사용 가능한 모델과 Agent 모드를 다시 선택하세요."))
 	}
-	if len(in.Title) > 240 {
-		return "", false, refuse(400, "세션 이름을 줄여 주세요.")
+	if in.Variant != "" && !slices.Contains(choices.variants[in.Model], in.Variant) {
+		return fail(refuse(400, "선택한 모델에서 쓸 수 있는 Variant를 다시 선택하세요."))
+	}
+	if len(in.Title) > sessionTitleBytes {
+		return fail(refuse(400, "세션 이름을 줄여 주세요."))
 	}
 	workspace, ok := project.workspace(in.Workspace)
 	if !ok {
-		return "", false, refuse(400, "프로젝트에 속한 작업 경로를 선택하세요.")
+		return fail(refuse(400, "프로젝트에 속한 작업 경로를 선택하세요."))
 	}
 	if _, err := os.Stat(workspace.Directory); err != nil {
-		return "", false, refuse(409, "프로젝트 폴더를 찾을 수 없습니다.")
+		return fail(refuse(409, "프로젝트 폴더를 찾을 수 없습니다."))
 	}
 	p = p.inWorkspace(project.ID, workspace)
 	if err := p.untrusted(); err != nil {
+		return fail(err)
+	}
+	return p, project, workspace, release, nil
+}
+
+// createSessionInStore opens a Native session in a registered workspace and returns
+// its key, with the checks and the messages of POST /api/sessions. ctx is
+// the Daemon's lifetime: the session and its review reservation outlive the
+// request that asked for them. The project stays read-locked throughout, as
+// for every other change in the project.
+func (s *State) createSessionInStore(ctx context.Context, owner *string, in sessionRequest) (string, bool, error) {
+	p, project, workspace, release, err := s.prepareSession(owner, &in)
+	if err != nil {
 		return "", false, err
 	}
+	defer release()
 	reviewID := ""
 	if in.ReviewSource != "" {
 		s.mu.Lock()
@@ -844,8 +873,14 @@ func (s *State) createSessionInStore(ctx context.Context, owner *string, in sess
 		m["agent"] = in.Agent
 	}
 	if nativeModel(m) == "" {
-		provider, model, _ := strings.Cut(in.Model, "/")
-		m["model"] = obj{"providerID": provider, "id": model}
+		m["model"] = modelRef(in.Model, "")
+	}
+	if in.Variant != "" {
+		// Native opens a session with the model's usual variant.
+		if err = s.chooseVariant(ctx, p, workspace.ID, str(m["id"]), modelRef(in.Model, in.Variant)); err != nil {
+			return "", false, err
+		}
+		m["model"] = modelRef(in.Model, in.Variant)
 	}
 	if err = s.allowCreatedSession(workspace.ID, p.ID, str(m["id"])); err != nil {
 		return "", false, refuse(500, "Native 세션은 생성됐지만 연결을 저장하지 못했습니다. 가져오기에서 세션을 선택하세요.")
@@ -853,6 +888,30 @@ func (s *State) createSessionInStore(ctx context.Context, owner *string, in sess
 	s.save(p, m, "", nil)
 	s.projectScopeCreated(p, p.ID+"~"+str(m["id"]), m, block)
 	return p.ID + "~" + str(m["id"]), reviewID != "", nil
+}
+
+// chooseVariant sets the model of a session that Native has just opened in a
+// workspace, and takes the session back when that fails: nobody knows of it yet.
+func (s *State) chooseVariant(ctx context.Context, p *Provider, workspace, native string, model obj) error {
+	key, path := p.ID+"~"+native, p.sessionPath(native)
+	// It has no row to say where it is, and the gate lets no request pass
+	// about a session whose folder it does not know (Provider.refusal).
+	s.mu.Lock()
+	s.trust.place(key, workspace)
+	s.mu.Unlock()
+	_, err := p.call(ctx, http.MethodPost, path+"/model", obj{"model": model})
+	if err == nil {
+		return nil
+	}
+	undo, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	_, _ = p.call(undo, http.MethodDelete, path, nil)
+	s.mu.Lock()
+	if _, listed := s.sessions[key]; !listed {
+		s.trust.place(key, "")
+	}
+	s.mu.Unlock()
+	return err
 }
 
 // openDaemonRegistry opens the registry of an instance root. A fresh root

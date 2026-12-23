@@ -205,6 +205,7 @@ func startOMPACPProviderWithSurfaces(ctx context.Context, c Config, workspace st
 			adapter.mu.Lock()
 			adapter.tools = bridge
 			adapter.mu.Unlock()
+			p.ezTools = true
 		}
 	}
 	go func() {

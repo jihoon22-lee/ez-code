@@ -72,6 +72,7 @@ const ProviderManagerView = lazy(() =>
 const UsageView = lazy(() => import("./usage/UsageView").then((m) => ({ default: m.UsageView })));
 const DiagnosticsView = lazy(() => import("./diagnostics/DiagnosticsView").then((m) => ({ default: m.DiagnosticsView })));
 const SchedulesView = lazy(() => import("./schedules/SchedulesView").then((m) => ({ default: m.SchedulesView })));
+const WorkView = lazy(() => import("./work/WorkView").then((m) => ({ default: m.WorkView })));
 const TerminalPanel = lazy(() => import("./tools/TerminalPanel").then((m) => ({ default: m.TerminalPanel })));
 const AddProjectModal = lazy(() => import("./modals/AddProjectModal").then((m) => ({ default: m.AddProjectModal })));
 const AttentionModal = lazy(() => import("./modals/AttentionModal").then((m) => ({ default: m.AttentionModal })));
@@ -81,6 +82,7 @@ const ProjectSettingsModal = lazy(() =>
   import("./modals/ProjectSettingsModal").then((m) => ({ default: m.ProjectSettingsModal })),
 );
 const SettingsModal = lazy(() => import("./modals/SettingsModal").then((m) => ({ default: m.SettingsModal })));
+const WorkDialogs = lazy(() => import("./work/WorkDialogs").then((m) => ({ default: m.WorkDialogs })));
 
 function LazyFallback({ label = "불러오는 중…" }: { label?: string }) {
   return <div className="h-full w-full flex items-center justify-center text-[12px] text-faint">{label}</div>;
@@ -126,12 +128,14 @@ export function AppShell() {
   const setAddProjectOpen = useUI((s) => s.setAddProjectOpen);
   const setProjectSettingsId = useUI((s) => s.setProjectSettingsId);
   const setCollaborateSessionKey = useUI((s) => s.setCollaborateSessionKey);
+  const setWorkDialog = useUI((s) => s.setWorkDialog);
   const commandPaletteOpen = useUI((s) => s.commandPaletteOpen);
   const settingsOpen = useUI((s) => s.settingsOpen);
   const attentionOpen = useUI((s) => s.attentionOpen);
   const addProjectOpen = useUI((s) => s.addProjectOpen);
   const projectSettingsId = useUI((s) => s.projectSettingsId);
   const collaborateSessionKey = useUI((s) => s.collaborateSessionKey);
+  const workDialogOpen = useUI((s) => s.workDialog !== null);
 
   // Apply theme & CPU saver motion preferences immediately
   useEffect(() => {
@@ -312,6 +316,12 @@ export function AppShell() {
       <ErrorBoundary key="schedules" scope="예약 화면" compact>
         <Suspense fallback={<LazyFallback />}>
           <SchedulesView />
+        </Suspense>
+      </ErrorBoundary>
+    ) : mainView === "work" ? (
+      <ErrorBoundary key="work" scope="작업과 메모 화면" compact>
+        <Suspense fallback={<LazyFallback />}>
+          <WorkView />
         </Suspense>
       </ErrorBoundary>
     ) : mainView === "draft" ? (
@@ -657,6 +667,11 @@ export function AppShell() {
         {collaborateSessionKey !== null && (
           <ErrorBoundary scope="협업" onClose={() => setCollaborateSessionKey(null)}>
             <CollaborateModal />
+          </ErrorBoundary>
+        )}
+        {workDialogOpen && (
+          <ErrorBoundary scope="작업" onClose={() => setWorkDialog(null)}>
+            <WorkDialogs />
           </ErrorBoundary>
         )}
       </Suspense>

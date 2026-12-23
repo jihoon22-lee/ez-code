@@ -95,14 +95,17 @@ function splitStreamingMarkdown(source: string): [string, string] {
   return [source.slice(0, lastSafeBreak), source.slice(lastSafeBreak)];
 }
 
-const MarkdownChunk = memo(function MarkdownChunk({
+/** Rendered Markdown. A file it names opens in the Workspace, and so does a command that is run. */
+export const MarkdownChunk = memo(function MarkdownChunk({
   text,
   workspaceId,
   skipHighlight,
+  className = "text-[14px]",
 }: {
   text: string;
   workspaceId: string;
   skipHighlight?: boolean;
+  className?: string;
 }) {
   const jumpToFile = useUI((s) => s.jumpToFile);
   const runInTerminal = useUI((s) => s.runInTerminal);
@@ -196,7 +199,7 @@ const MarkdownChunk = memo(function MarkdownChunk({
 
   return (
     <div
-      className="prose-ez text-[14px]"
+      className={cn("prose-ez", className)}
       onClick={onClick}
       dangerouslySetInnerHTML={{ __html: html }}
     />

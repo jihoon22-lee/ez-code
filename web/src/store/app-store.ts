@@ -124,6 +124,7 @@ type StreamListeners = {
   shared: Set<(e: SharedChange | undefined) => void>;
   boundary: Set<(e: BoundaryChangedEvent) => void>;
   schedules: Set<() => void>;
+  work: Set<(project: string) => void>;
   queue: Set<(session: string) => void>;
   resync: Set<() => void>;
   trustAnswered: Set<(project: string) => void>;
@@ -154,6 +155,7 @@ const listeners: StreamListeners = {
   shared: new Set(),
   boundary: new Set(),
   schedules: new Set(),
+  work: new Set(),
   queue: new Set(),
   resync: new Set(),
   trustAnswered: new Set(),
@@ -221,6 +223,11 @@ export const streamBus = {
   onSchedules(fn: () => void) {
     listeners.schedules.add(fn);
     return () => { listeners.schedules.delete(fn); };
+  },
+  /** The tasks or notes of a Project changed; "" when it may be any (global `work` event). */
+  onWork(fn: (project: string) => void) {
+    listeners.work.add(fn);
+    return () => { listeners.work.delete(fn); };
   },
   /** The prompts that wait in one session changed (global `queue` event). */
   onQueue(fn: (session: string) => void) {
@@ -987,6 +994,8 @@ function openStream() {
     void useAppStore.getState().refreshScheduleNotices();
     emit(listeners.schedules, undefined);
   });
+
+  on("work", (data) => emit(listeners.work, record(data) && typeof data.project === "string" ? data.project : ""));
 
   es.onerror = () => {
     if (activeES !== es) return;

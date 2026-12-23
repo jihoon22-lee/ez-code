@@ -108,6 +108,12 @@ const CASES: Record<ActionName, { args: unknown[]; changes: string[]; updates: n
   pruneSessions: { args: [["a~2"]], changes: ["layout", "pinnedSessions", "expandedSessions"], updates: 1, stores: true },
   settleRestoredDraft: { args: [[]], changes: [], updates: 0, stores: false },
 
+  openWork: { args: ["notes", { kind: "note", project: "p1", id: "n1" }], changes: ["mobileNavOpen", "mobileToolsOpen", "mainView", "workTab", "workItem", "workProject"], updates: 1, stores: true },
+  setWorkProject: { args: ["p1"], changes: ["workProject"], updates: 1, stores: false },
+  showWorkItem: { args: [null], changes: ["workItem"], updates: 1, stores: false },
+  setWorkTab: { args: ["board"], changes: ["workTab"], updates: 1, stores: false },
+  setWorkDialog: { args: [{ kind: "new", project: "p1" }], changes: ["workDialog"], updates: 1, stores: false },
+
   setSidebarQuery: { args: ["x"], changes: ["sidebarQuery"], updates: 1, stores: false },
   setSidebarFilter: { args: ["archived"], changes: ["sidebarFilter"], updates: 1, stores: false },
   revealInSidebar: { args: ["a~c"], changes: ["mobileNavOpen", "collapsedProjects", "expandedSessions", "sidebarReveal"], updates: 1, stores: true },
@@ -161,6 +167,9 @@ beforeEach(() => {
     scheduleFor: "a~1",
     scheduleEdit: "s0",
     renamingKey: "a~1",
+    workProject: "p2",
+    workItem: { kind: "task", project: "p2", id: "t0" },
+    workDialog: { kind: "remove-note", note: { project: "p2", id: "n0", title: "n" } },
     fileTarget: { workspaceId: "w1", path: "b.go", seq: 1 },
     pendingQuote: { sessionKey: "a~1", text: "@b.go", seq: 2 },
     pendingInlineAction: { sessionKey: "a~1", mode: "prefill", text: "draft", seq: 5 },

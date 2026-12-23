@@ -74,7 +74,7 @@ func TestPropose(t *testing.T) {
 		equal(t, "links", got.Links, want)
 		equal(t, "history", got.History, []Entry{{ID: got.History[0].ID, At: at, Actor: Agent, Session: "codex~s1", Label: "로그인 고치기", Kind: "proposed"}})
 	}
-	for _, in := range []Draft{{Title: "제안", Due: "2026-12-24"}, {Title: "제안", Starts: "2026-12-24"}, {Title: "제안", Links: []Link{{Kind: "pr", Target: "x"}}}} {
+	for _, in := range []Draft{{Title: "제안", Due: "2026-12-24"}, {Title: "제안", Starts: "2026-12-24"}, {Title: "제안", Links: []Link{{Kind: "pr", Target: "owner/name#8"}}}} {
 		s.unchanged(func() {
 			_, err := s.Create(ctx, here, "ez-code", bot, in)
 			refused(t, err, Forbidden, "Leave out dates and links, the user sets them. Name a date in the text if it matters.")
@@ -209,14 +209,10 @@ func TestWhoChangesWhat(t *testing.T) {
 	}
 	s.unchanged(func() {
 		const links = "Only the user links tasks. Name the issue, pull request or session in a comment."
-		_, err := s.Link(ctx, here, task.ID, bot, Link{Kind: "pr", Target: "x"})
+		_, err := s.Link(ctx, here, task.ID, bot, Link{Kind: "pr", Target: "owner/name#8"})
 		refused(t, err, Forbidden, links)
-		_, err = s.Unlink(ctx, here, task.ID, bot, "pr", "x")
+		_, err = s.Unlink(ctx, here, task.ID, bot, "pr", "owner/name#8")
 		refused(t, err, Forbidden, links)
-		for _, by := range []Actor{user, bot} {
-			refused(t, s.Record(ctx, here, task.ID, by, "run", "x"), Forbidden, "Only ez-code writes this. Add a comment.")
-		}
-		refused(t, s.Record(ctx, here, task.ID, app, "comment", "x"), Invalid, "Record assigned or run.")
 	})
 }
 
@@ -298,10 +294,8 @@ func TestConflict(t *testing.T) {
 
 	// What an edit cannot overwrite does not get in its way.
 	must(s.Comment(ctx, here, old.ID, bot, "봤다"))(t)
-	must(s.Link(ctx, here, old.ID, user, Link{Kind: "pr", Target: "x"}))(t)
-	if err := s.Record(ctx, here, old.ID, app, "run", "끝났다"); err != nil {
-		t.Fatal(err)
-	}
+	must(s.Link(ctx, here, old.ID, user, Link{Kind: "pr", Target: "owner/name#8"}))(t)
+	s.ran(old, "끝났다")
 	s.create(user, Draft{Title: "앞"})
 	must(s.Update(ctx, here, old.ID, user, 1, Change{Move: &Move{}}))(t)
 
@@ -321,7 +315,7 @@ func TestConflict(t *testing.T) {
 func TestDelete(t *testing.T) {
 	s := newStore(t)
 	kept := s.create(user, Draft{Title: "남는 작업"})
-	task := s.create(user, Draft{Title: "작업", Links: []Link{{Kind: "pr", Target: "x"}}})
+	task := s.create(user, Draft{Title: "작업", Links: []Link{{Kind: "pr", Target: "owner/name#8"}}})
 	s.update(task, user, Change{Comment: "지운다"})
 	equal(t, "told", s.toldOf(func() {
 		if err := s.Delete(ctx, here, "#2", user); err != nil {
@@ -345,13 +339,19 @@ func TestDelete(t *testing.T) {
 func TestLinks(t *testing.T) {
 	s := newStore(t)
 	task := s.create(user, Draft{Title: "작업", Status: Doing})
+	targetOf := func(kind string) string {
+		if kind == LinkIssue || kind == LinkPR {
+			return "owner/name.go#7"
+		}
+		return "대상 " + kind
+	}
 	for i, kind := range linkKinds {
 		by := []Actor{user, app}[i%2]
-		task = must(s.Link(ctx, here, task.ID, by, Link{Kind: kind, Target: "대상 " + kind, Label: " 이름\n" + kind}))(t)
+		task = must(s.Link(ctx, here, task.ID, by, Link{Kind: kind, Target: targetOf(kind), Label: " 이름\n" + kind}))(t)
 	}
 	want := []Link{}
 	for i, kind := range linkKinds {
-		want = append(want, Link{Kind: kind, Target: "대상 " + kind, Label: "이름 " + kind, Created: task.Created + int64(i+1)*1000})
+		want = append(want, Link{Kind: kind, Target: targetOf(kind), Label: "이름 " + kind, Created: task.Created + int64(i+1)*1000})
 	}
 	equal(t, "links", task.Links, want)
 	equal(t, "history", kinds(task.History), []string{"created ", "linked 이름 session", "linked 이름 workspace", "linked 이름 issue", "linked 이름 pr", "linked 이름 schedule", "linked 이름 note"})
@@ -359,12 +359,13 @@ func TestLinks(t *testing.T) {
 		t.Errorf("revision %d, updated %d", task.Revision, task.Updated)
 	}
 
-	// Again: the new label and role count, and it is the same link.
+	// Again: the new label and role count, and it is the same link, of the time
+	// the session was given the task.
 	link := Link{Kind: "session", Target: "대상 session", Label: "새 이름", Role: "assigned"}
 	var again Task
 	equal(t, "told", s.toldOf(func() { again = must(s.Link(ctx, here, task.ID, app, link))(t) }), []string{here})
-	link.Created = task.Links[0].Created
-	equal(t, "linked again", again.Links[0], link)
+	link.Created = task.Updated + 1000
+	equal(t, "linked again", again.Links[len(again.Links)-1], link)
 	if len(again.Links) != len(task.Links) || len(again.History) != len(task.History) {
 		t.Errorf("%d links, history %v", len(again.Links), kinds(again.History))
 	}
@@ -445,7 +446,7 @@ func TestAgentsAreLinked(t *testing.T) {
 	// A task without room for the link is reported on all the same.
 	var full []Link
 	for i := range maxLinks {
-		full = append(full, Link{Kind: LinkPR, Target: fmt.Sprint("owner/name#", i)})
+		full = append(full, Link{Kind: LinkPR, Target: fmt.Sprint("owner/name#", i+1)})
 	}
 	task = s.create(user, Draft{Title: "작업", Links: full})
 	if got := s.update(task, bot, Change{Status: ptr(Review)}); got.Status != Review || got.link(LinkSession, bot.Session) >= 0 || len(got.Links) != maxLinks {
@@ -461,6 +462,7 @@ func TestLinkRefusals(t *testing.T) {
 	s := newStore(t)
 	task := s.create(user, Draft{Title: "작업"})
 	const kind, target = "Link a session, workspace, issue, pr, schedule or note.", "Name the target of the link in 1 to 1,024 bytes."
+	const item = "Write an issue or a pull request as owner/name#12."
 	for _, test := range []struct {
 		link Link
 		says string
@@ -472,6 +474,14 @@ func TestLinkRefusals(t *testing.T) {
 		{Link{Kind: "pr", Target: strings.Repeat("x", maxTarget+1)}, target},
 		{Link{Kind: "pr", Target: "a\x00b"}, target},
 		{Link{Kind: "pr", Target: "\xff"}, target},
+		{Link{Kind: "pr", Target: "12"}, item},
+		{Link{Kind: "issue", Target: "owner/name"}, item},
+		{Link{Kind: "issue", Target: "owner/name#0"}, item},
+		{Link{Kind: "issue", Target: "owner/name#1\n"}, item},
+		{Link{Kind: "issue", Target: "owner/name/x#1"}, item},
+		{Link{Kind: "pr", Target: "../name#1"}, item},
+		{Link{Kind: "pr", Target: "owner/..#1"}, item},
+		{Link{Kind: "pr", Target: "https://github.com/owner/name/pull/1"}, item},
 	} {
 		s.unchanged(func() {
 			_, err := s.Link(ctx, here, task.ID, user, test.link)
@@ -484,7 +494,7 @@ func TestLinkRefusals(t *testing.T) {
 	}
 	var links []Link
 	for i := range maxLinks + 1 {
-		links = append(links, Link{Kind: "pr", Target: fmt.Sprint(strings.Repeat("x", maxTarget-3), i), Label: strings.Repeat("이름", maxLabel)})
+		links = append(links, Link{Kind: "schedule", Target: fmt.Sprint(strings.Repeat("x", maxTarget-3), i), Label: strings.Repeat("이름", maxLabel)})
 	}
 	full := s.create(user, Draft{Title: "작업", Links: links[:maxLinks]})
 	if label := full.Links[0].Label; label != strings.Repeat("이름", maxLabel)[:3*(maxLabel-1)]+"…" {
@@ -497,24 +507,7 @@ func TestLinkRefusals(t *testing.T) {
 		_, err = s.Create(ctx, here, "ez-code", user, Draft{Title: "작업", Links: links})
 		refused(t, err, Limit, says)
 	})
-	must(s.Link(ctx, here, full.ID, user, Link{Kind: "pr", Target: links[3].Target, Label: "다른 이름"}))(t) // no new one
-}
-
-func TestRecord(t *testing.T) {
-	s := newStore(t)
-	task := s.create(user, Draft{Title: "작업"})
-	for _, record := range [][2]string{{"assigned", " 세션\n제목 "}, {"run", "실패했다: 키 " + madeUp + " 거부"}, {"run", strings.Repeat("끝", 2*maxRun)}} {
-		equal(t, "told", s.toldOf(func() {
-			if err := s.Record(ctx, here, task.ID, app, record[0], record[1]); err != nil {
-				t.Fatal(err)
-			}
-		}), []string{here})
-	}
-	got := s.reload(task)
-	equal(t, "history", kinds(got.History), []string{"created ", "assigned 세션 제목", "run 실패했다: 키 <REDACTED> 거부", "run " + strings.Repeat("끝", maxRun-1) + "…"})
-	if got.Revision != task.Revision || got.Updated == task.Updated {
-		t.Errorf("revision %d, updated %d", got.Revision, got.Updated)
-	}
+	must(s.Link(ctx, here, full.ID, user, Link{Kind: "schedule", Target: links[3].Target, Label: "다른 이름"}))(t) // no new one
 }
 
 func TestTexts(t *testing.T) {
@@ -644,12 +637,7 @@ func TestFullHistory(t *testing.T) {
 		equal(t, what, sides, want)
 		equal(t, what, kinds(history[:4]), []string{"created ", "status ", "comment 사용자의 댓글", next})
 	}
-	run := func(text string) {
-		t.Helper()
-		if err := s.Record(ctx, here, task.ID, app, "run", text); err != nil {
-			t.Fatal(err)
-		}
-	}
+	run := func(text string) { t.Helper(); s.ran(task, text) }
 	for i := range maxHistory {
 		run(fmt.Sprint(i))
 	}

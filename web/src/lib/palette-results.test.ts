@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Session } from "./types";
-import { paletteFilter, paletteResults, type PaletteSearch } from "./palette-results";
+import { baseTask } from "./wire-fixtures";
+import { paletteFilter, paletteResults, paletteWork, type PaletteSearch } from "./palette-results";
 
 const projects = new Map([["p", "공용 도구"]]);
 const sessions: Session[] = Array.from({ length: 220 }, (_, index) => ({
@@ -57,5 +58,30 @@ describe("command palette destinations", () => {
       messages: [{ session: "missing", project: "p", snippet: "old" }, { session: a.key, project: "wrong", snippet: "old" }],
     });
     expect(result).toEqual({ sessions: [], messages: [], tasks: [] });
+  });
+});
+
+describe("tasks and notes in the command palette", () => {
+  const task = (number: number, title: string, over: object = {}) => ({ ...baseTask, id: `t${number}`, number, title, project: "p", ...over });
+  const note = { id: "n1", title: "로그인 규칙", author: "user" as const, editor: "user" as const, revision: 1, created: 1, updated: 9, links: [], project: "p" };
+  const tasks = [
+    task(1, "문서에서 로그인 설명 고치기", { updated: 5 }),
+    task(2, "로그인 만료", { status: "done", updated: 9 }),
+    task(3, "로그인 화면", { updated: 2 }),
+    task(12, "배포"),
+    task(21, "12월 정리"),
+  ];
+  const found = (query: string) => paletteWork(tasks, [note], query).map((h) => h.item.id);
+
+  it("finds a task by its number and by the words of its title, what is open first", () => {
+    expect(found("")).toEqual([]);
+    expect(found("#12")).toEqual(["t12"]);
+    expect(found("12")).toEqual(["t12", "t21"]);
+    expect(found("로그인")).toEqual(["n1", "t3", "t2", "t1"]);
+    expect(found("고치기 로그인")).toEqual(["t1"]);
+  });
+
+  it("lists only the first ones of many", () => {
+    expect(paletteWork(Array.from({ length: 30 }, (_, i) => task(i, "반복")), [], "반복")).toHaveLength(8);
   });
 });

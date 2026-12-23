@@ -242,10 +242,12 @@ func TestPlacesAreApart(t *testing.T) {
 		"Update":  func() error { _, err := s.Update(ctx, there, task.ID, user, 0, Change{Title: ptr("x")}); return err },
 		"Delete":  func() error { return s.Delete(ctx, there, task.ID, user) },
 		"Comment": func() error { _, err := s.Comment(ctx, there, task.ID, user, "x"); return err },
-		"Record":  func() error { return s.Record(ctx, there, task.ID, app, "run", "x") },
-		"Link":    func() error { _, err := s.Link(ctx, there, task.ID, user, Link{Kind: "pr", Target: "x"}); return err },
-		"Unlink":  func() error { _, err := s.Unlink(ctx, there, task.ID, user, "pr", "owner/name#1"); return err },
-		"Note":    func() error { _, err := s.Note(ctx, there, note.ID); return err },
+		"Link": func() error {
+			_, err := s.Link(ctx, there, task.ID, user, Link{Kind: "pr", Target: "owner/name#8"})
+			return err
+		},
+		"Unlink": func() error { _, err := s.Unlink(ctx, there, task.ID, user, "pr", "owner/name#1"); return err },
+		"Note":   func() error { _, err := s.Note(ctx, there, note.ID); return err },
 		"UpdateNote": func() error {
 			_, err := s.UpdateNote(ctx, there, note.ID, user, 0, NoteChange{Title: ptr("x")})
 			return err
@@ -406,16 +408,17 @@ func TestTellingHoldsNoLock(t *testing.T) {
 // nobody is told.
 func TestAFailureStoresNothing(t *testing.T) {
 	s := newStore(t)
-	task := s.create(user, Draft{Title: "작업", Criteria: []string{"된다"}, Links: []Link{{Kind: LinkPR, Target: "x"}}})
+	task := s.create(user, Draft{Title: "작업", Criteria: []string{"된다"}, Links: []Link{{Kind: LinkPR, Target: "owner/name#8"}}})
 	other := s.create(user, Draft{Title: "다른 작업"})
-	note := must(s.CreateNote(ctx, here, "ez-code", user, NoteDraft{Title: "메모", Body: "글", Links: []Link{{Kind: LinkPR, Target: "x"}}}))(t)
-	task = s.create(user, Draft{Title: "작업", Links: []Link{{Kind: LinkPR, Target: "x"}}})
+	note := must(s.CreateNote(ctx, here, "ez-code", user, NoteDraft{Title: "메모", Body: "글", Links: []Link{{Kind: LinkPR, Target: "owner/name#8"}}}))(t)
+	task = s.create(user, Draft{Title: "작업", Links: []Link{{Kind: LinkPR, Target: "owner/name#8"}}})
+	s.assigned(user, Draft{Title: "맡긴 작업"}, "a")
 	writes := []struct { // in an order in which each works
 		name string
 		call func() error
 	}{
 		{"Create", func() error {
-			_, err := s.Create(ctx, here, "새 이름", user, Draft{Title: "x", Links: []Link{{Kind: LinkPR, Target: "x"}}})
+			_, err := s.Create(ctx, here, "새 이름", user, Draft{Title: "x", Links: []Link{{Kind: LinkPR, Target: "owner/name#8"}}})
 			return err
 		}},
 		{"propose", func() error { _, err := s.Create(ctx, here, "새 이름", bot, Draft{Title: "x"}); return err }},
@@ -429,11 +432,17 @@ func TestAFailureStoresNothing(t *testing.T) {
 		}},
 		{"report", func() error { _, err := s.Update(ctx, here, task.ID, bot, 0, Change{Status: ptr(Doing)}); return err }},
 		{"Comment", func() error { _, err := s.Comment(ctx, here, task.ID, user, "x"); return err }},
-		{"Record", func() error { return s.Record(ctx, here, task.ID, app, "run", "x") }},
-		{"Link", func() error { _, err := s.Link(ctx, here, task.ID, user, Link{Kind: LinkPR, Target: "y"}); return err }},
-		{"Unlink", func() error { _, err := s.Unlink(ctx, here, task.ID, user, LinkPR, "x"); return err }},
+		{"Follow", func() error {
+			ended := func(string) (Run, bool) { return Run{Ended: at(500), Outcome: "failed", Text: "x"}, true }
+			return s.Follow(ctx, ended, func() (func(), error) { return func() {}, nil })
+		}},
+		{"Link", func() error {
+			_, err := s.Link(ctx, here, task.ID, user, Link{Kind: LinkPR, Target: "owner/name#9"})
+			return err
+		}},
+		{"Unlink", func() error { _, err := s.Unlink(ctx, here, task.ID, user, LinkPR, "owner/name#8"); return err }},
 		{"CreateNote", func() error {
-			_, err := s.CreateNote(ctx, here, "새 이름", user, NoteDraft{Title: "x", Links: []Link{{Kind: LinkPR, Target: "x"}}})
+			_, err := s.CreateNote(ctx, here, "새 이름", user, NoteDraft{Title: "x", Links: []Link{{Kind: LinkPR, Target: "owner/name#8"}}})
 			return err
 		}},
 		{"UpdateNote", func() error {
@@ -449,7 +458,7 @@ func TestAFailureStoresNothing(t *testing.T) {
 		"Note":     func() error { _, err := s.Note(ctx, here, note.ID); return err },
 		"List":     func() error { _, err := s.List(ctx, here); return err },
 		"Closed":   func() error { _, err := s.Closed(ctx, here, 0, 0); return err },
-		"LinkedTo": func() error { _, err := s.LinkedTo(ctx, LinkPR, "x"); return err },
+		"LinkedTo": func() error { _, err := s.LinkedTo(ctx, LinkPR, "owner/name#8"); return err },
 		"Search":   func() error { _, err := s.Search(ctx, []string{here}, "x", 0); return err },
 		"Export":   func() error { _, err := s.Export(ctx, here); return err },
 		"ez_tasks": func() error { _, err := s.Call(ctx, here, "", bot, "ez_tasks", nil); return err },
@@ -457,9 +466,9 @@ func TestAFailureStoresNothing(t *testing.T) {
 	}
 	// The calls that can do without a table.
 	without := map[string]string{
-		"task_places":  "Update report finish move Delete Comment Record Link Unlink UpdateNote DeleteNote Task Note List Closed LinkedTo Search ez_tasks ez_notes",
+		"task_places":  "Update report finish move Delete Comment Follow Link Unlink UpdateNote DeleteNote Task Note List Closed LinkedTo Search ez_tasks ez_notes",
 		"tasks":        "CreateNote UpdateNote DeleteNote Note ez_notes",
-		"notes":        "Create propose Update report finish move Delete Comment Record Link Unlink Task Closed LinkedTo ez_tasks",
+		"notes":        "Create propose Update report finish move Delete Comment Follow Link Unlink Task Closed LinkedTo ez_tasks",
 		"task_links":   "Search",
 		"task_history": "List Closed LinkedTo ez_tasks ez_notes",
 	}

@@ -15,6 +15,7 @@ import {
   GitBranch,
   GitPullRequest,
   LayoutGrid,
+  ListTodo,
   MessageSquare,
   Moon,
   PanelBottom,
@@ -27,11 +28,12 @@ import {
   Server,
   Settings,
   Stethoscope,
+  StickyNote,
   Sun,
   Terminal,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { paletteFilter, paletteResults, type PaletteSearch } from "../../lib/palette-results";
+import { paletteFilter, paletteResults, paletteWork, type PaletteSearch } from "../../lib/palette-results";
 import { api } from "../../lib/api";
 import { focusedTab } from "../../lib/pane-layout";
 import { getSessionForest } from "../../lib/session-forest";
@@ -39,12 +41,14 @@ import type { Session } from "../../lib/types";
 import { useAppStore } from "../../store/app-store";
 import { useUI } from "../../store/ui-store";
 import { useToolsWorkspace } from "../../store/use-tools-workspace";
+import { useWork } from "../../store/work";
 import { keepOpenForToast } from "../../ui/dialog";
 import { useIsDesktop } from "../../ui/use-is-desktop";
 import { dockTerm, PANE_TERMS } from "../../lib/pane-terms";
 import { shortcutLabel } from "../../lib/shortcuts";
 import { StateDot } from "../SessionProgress";
 import { UNTITLED } from "../SessionRow";
+import { StatusMark } from "../work/parts";
 
 const NO_SESSIONS: Session[] = [];
 
@@ -67,6 +71,8 @@ export function CommandPalette() {
   const openUsage = useUI((s) => s.openUsage);
   const openDiagnostics = useUI((s) => s.openDiagnostics);
   const openSchedules = useUI((s) => s.openSchedules);
+  const openWork = useUI((s) => s.openWork);
+  const setWorkDialog = useUI((s) => s.setWorkDialog);
   const setAddProjectOpen = useUI((s) => s.setAddProjectOpen);
   const setSettingsOpen = useUI((s) => s.setSettingsOpen);
   const setAttentionOpen = useUI((s) => s.setAttentionOpen);
@@ -109,6 +115,9 @@ export function CommandPalette() {
     () => paletteResults(sessions, projectMap, q, response),
     [sessions, projectMap, q, response],
   );
+  const tasks = useWork((s) => s.tasks);
+  const notes = useWork((s) => s.notes);
+  const works = useMemo(() => (open ? paletteWork(tasks, notes, q) : []), [open, tasks, notes, q]);
   const matchedProjects = new Set(response?.items?.filter((item) => item.kind === "project").map((item) => item.project));
 
   useEffect(() => {
@@ -231,7 +240,7 @@ export function CommandPalette() {
                 value={query}
                 onValueChange={setQuery}
                 autoFocus
-                placeholder="세션, 프로젝트, 파일, 대화 내용 또는 명령 검색…"
+                placeholder="세션, 작업, 메모, 파일, 대화 내용 또는 명령 검색…"
                 className="w-full h-11 bg-transparent text-[13.5px] text-text placeholder:text-faint outline-none"
               />
               <button
@@ -273,6 +282,22 @@ export function CommandPalette() {
                 </Command.Group>
               )}
 
+              {works.length > 0 && (
+                <Command.Group heading="작업과 메모" className={GROUP_HEADING_CLS}>
+                  {works.map(({ kind, item, score }) => (
+                    <CmdItem
+                      key={item.id}
+                      icon={kind === "task" ? <StatusMark status={item.status} /> : <StickyNote size={14} />}
+                      label={kind === "task" ? `#${item.number} ${item.title}` : item.title}
+                      meta={projectMap.get(item.project)}
+                      searchValue={item.id}
+                      match={[q, score]}
+                      onSelect={() => run(() => openWork(undefined, { kind, project: item.project, id: item.id }))}
+                    />
+                  ))}
+                </Command.Group>
+              )}
+
               {hits.messages.length > 0 && (
                 <Command.Group heading="대화 내용 일치" className={GROUP_HEADING_CLS}>
                   {hits.messages.map(({ session: s, label, score }) => (
@@ -290,7 +315,7 @@ export function CommandPalette() {
               )}
 
               {hits.tasks.length > 0 && (
-                <Command.Group heading="작업이 있는 세션" className={GROUP_HEADING_CLS}>
+                <Command.Group heading="실행 내역 일치" className={GROUP_HEADING_CLS}>
                   {hits.tasks.map(({ session: s, label, score }) => (
                     <CmdItem
                       key={s.key}
@@ -309,6 +334,8 @@ export function CommandPalette() {
                 <CmdItem icon={<Plus size={14} />} label="새 에이전트 세션 즉시 시작" onSelect={() => run(() => openDraftSession())} />
                 <CmdItem icon={<FolderPlus size={14} />} label="프로젝트 등록" onSelect={() => run(() => setAddProjectOpen(true))} />
                 <CmdItem icon={<LayoutGrid size={14} />} label="전체 프로젝트 개요" onSelect={() => run(openOverview)} />
+                <CmdItem icon={<Plus size={14} />} label="작업 추가" onSelect={() => run(() => setWorkDialog({ kind: "new" }))} />
+                <CmdItem icon={<ListTodo size={14} />} label="작업과 메모 열기" onSelect={() => run(() => openWork())} />
                 <CmdItem icon={<Bell size={14} />} label="응답 필요 열기" onSelect={() => run(() => setAttentionOpen(true))} />
                 <CmdItem icon={<Activity size={14} />} label="작업 중인 세션 보기" onSelect={() => run(() => openCollection("running"))} />
                 <CmdItem icon={<CircleCheck size={14} />} label="확인할 세션 보기" onSelect={() => run(() => openCollection("review"))} />
@@ -424,7 +451,7 @@ function CmdItem({
       onSelect={onSelect}
       className="flex items-center gap-2.5 px-2.5 py-2 rounded-md text-[12.5px] text-text cursor-pointer select-none data-[selected=true]:bg-panel2"
     >
-      <span className="text-dim shrink-0">{icon}</span>
+      <span className="flex text-dim shrink-0">{icon}</span>
       <span className="flex-1 truncate">{label}</span>
       {meta && <span className="text-[12px] text-faint truncate max-w-[140px]">{meta}</span>}
       {shortcut && <kbd className="text-[12px] font-mono text-faint px-1 py-0.5 rounded bg-panel2 border border-border">{shortcut}</kbd>}

@@ -19,7 +19,7 @@ import type { MenuNode, MenuSource } from "../ui/action-menu";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { Modal } from "../ui/dialog";
 import { Button, Input } from "../ui/primitives";
-import { NavButton, ProjectHeaderRow, SessionItemRow, StatusStrip, WorkspaceRow, type SessionRowDialogs } from "./SidebarRows";
+import { NavButton, ProjectHeaderRow, SessionItemRow, StatusStrip, WorkNav, WorkspaceRow, type SessionRowDialogs } from "./SidebarRows";
 
 type SidebarRow =
   | { kind: "project"; key: string; project: Project; rootCount: number; roots: string; collapsed: boolean }
@@ -304,6 +304,7 @@ export const LeftSidebar = memo(function LeftSidebar({ mobile }: { mobile?: bool
       <nav aria-label="핵심 보기" className="px-2 pt-2 pb-2 space-y-0.5 border-b border-border shrink-0">
         <StatusStrip />
         <NavButton active={mainView === "overview"} icon={<LayoutGrid size={14} />} label="전체 개요" onClick={openOverview} />
+        <WorkNav active={mainView === "work"} />
         <NavButton
           active={mainView === "collection" && collection === "pinned"}
           icon={<Pin size={14} />}
@@ -456,7 +457,7 @@ export const LeftSidebar = memo(function LeftSidebar({ mobile }: { mobile?: bool
         open={Boolean(unregisterTarget)}
         onOpenChange={(open) => { if (!open) setUnregisterTarget(null); }}
         title="프로젝트 등록 해제"
-        description={`"${unregisterTarget?.name ?? ""}" 프로젝트를 ez-code 목록에서 해제합니다. 로컬 폴더, Git 저장소, 대화 기록은 보존됩니다.\n실행 중인 작업이나 응답이 필요한 요청, 열린 터미널이 있으면 안전하게 차단됩니다.${unregisterLoss ? `\n\n${unregisterLoss}` : ""}`}
+        description={`"${unregisterTarget?.name ?? ""}" 프로젝트를 ez-code 목록에서 해제합니다. 로컬 폴더, Git 저장소, 대화 기록은 보존됩니다. 작업과 메모는 같은 폴더를 다시 등록하면 다시 보입니다.\n실행 중인 작업이나 응답이 필요한 요청, 열린 터미널이 있으면 안전하게 차단됩니다.${unregisterLoss ? `\n\n${unregisterLoss}` : ""}`}
         confirmLabel="등록 해제"
         danger
         onConfirm={async () => {

@@ -1002,6 +1002,25 @@ def main():
             },
         )
         assert planned["enabled"] and planned["next"] > 0, planned
+        # A task, a note, and a schedule of a kind the published release does
+        # not know: it gives the task again every week.
+        work = "/api/projects/" + quote(again["id"], safe="")
+        task = api(work + "/tasks", {"title": "Kept by the candidate", "criteria": ["It is still there"]})
+        memo = api(work + "/notes", {"title": "Kept", "body": "Written by the candidate."})
+        weekly = api(
+            "/api/schedules",
+            {
+                "project": again["id"],
+                "workspace": again["workspaces"][0]["id"],
+                "session": next(iter(paths)),
+                "task": task["id"],
+                "text": "",
+                "repeat": "interval",
+                "every": 7 * 24 * 60,
+                "at": planned["next"],
+            },
+        )
+        assert weekly["enabled"] and weekly["next"] == planned["next"] and weekly["task"] == task["id"], weekly
         # The read-only A2A endpoint, turned on for this Project: the token's
         # row is in a table the published release has never seen.
         shown = run(new_control, "a2a", "enable", again["id"])
@@ -1093,8 +1112,10 @@ def main():
             message="The published release did not notify the registered browser",
         )
         notified = len(pushes.got)
+        # It sees no time in the schedule it does not know.
         kept = ledger("SELECT id, next, last_at FROM prompt_schedules")
-        assert kept == [(planned["id"], planned["next"], 0)], kept
+        assert sorted(kept) == sorted([(planned["id"], planned["next"], 0), (weekly["id"], 0, 0)]), kept
+        assert {row["id"]: row["next"] for row in api("/api/schedules")["schedules"]} == {planned["id"]: planned["next"], weekly["id"]: 0}
         # The token the candidate issued opens the same Project there, and
         # its row is left alone.
         assert served(card, bearer) == (200, "application/json"), served(card, bearer)
@@ -1134,15 +1155,19 @@ def main():
             assert request["path"] == "/push/upgrade" and request["encoding"] == "aes128gcm", request
             assert request["authorization"].startswith("vapid t="), request
         pushes.stop()
-        # The schedule is as it was made: the published release neither ran
-        # nor changed it, and the candidate did not count the time away as a
-        # missed run.
-        assert api("/api/schedules")["schedules"] == [planned], api("/api/schedules")
+        # The schedules are as they were made: the published release neither
+        # ran nor changed them, and the candidate did not count the time away
+        # as a missed run. So are the task and the note.
+        assert {row["id"]: row for row in api("/api/schedules")["schedules"]} == {planned["id"]: planned, weekly["id"]: weekly}, api("/api/schedules")
+        assert api(work + "/tasks/" + task["id"]) == task and api(work + "/notes/" + memo["id"]) == memo
         assert served(card, bearer) == (200, "application/json"), "the A2A token did not survive the round trip"
         run(new_control, "a2a", "disable", again["id"])
         assert served(card, bearer)[0] == 401 and ledger("SELECT count(*) FROM a2a_tokens")[0][0] == 0
-        api("/api/schedules/" + planned["id"], method="DELETE")
+        for schedule in (planned, weekly):
+            api("/api/schedules/" + schedule["id"], method="DELETE")
         assert ledger("SELECT count(*) FROM prompt_schedules")[0][0] == 0
+        api(work + "/tasks/" + task["id"], method="DELETE")
+        api(work + "/notes/" + memo["id"], method="DELETE")
         api(
             "/api/telemetry",
             {"enabled": False, "endpoint": endpoint, "headers": [{"name": "Authorization"}]},

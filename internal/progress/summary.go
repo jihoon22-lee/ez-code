@@ -62,6 +62,10 @@ type Summary struct {
 
 	// Recheck is when the state changes with no event. 0: not by itself.
 	Recheck int64 `json:"-"`
+	// Busy: its run or an agent it sent out goes on.
+	Busy bool `json:"-"`
+	// Chore: all this run did was compact the conversation, as the user asked.
+	Chore bool `json:"-"`
 }
 
 type Tool struct {
@@ -115,6 +119,7 @@ func (t *Tracker) Summary(c Context) Summary {
 		Started: t.run.Started, Ended: t.run.Ended, Outcome: t.run.Outcome, Signal: t.signal,
 		Calls: t.count, Files: t.fileCount(), Jobs: len(t.jobs), Queued: c.Queued,
 		Plan: t.planSummary(), Agents: t.agentCount(c.Asks), Note: t.note,
+		Busy: busy || delegating, Chore: t.run.chore,
 	}
 	for _, a := range t.agents {
 		if a.Session != "" && !a.active() && s.Ended > 0 {
@@ -323,19 +328,20 @@ type Saved struct {
 	Latest  int64  `json:"latest,omitempty"`
 	Ended   int64  `json:"ended,omitempty"`
 	Outcome string `json:"outcome,omitempty"`
+	Chore   bool   `json:"chore,omitempty"`
 	Files   int    `json:"files,omitempty"`
 	Plan    []Item `json:"plan,omitempty"`
 }
 
 func (t *Tracker) Save() Saved {
 	return Saved{Started: t.run.Started, Latest: t.run.Latest, Ended: t.run.Ended, Outcome: t.run.Outcome,
-		Files: t.fileCount(), Plan: slices.Clone(t.plan)}
+		Chore: t.run.chore, Files: t.fileCount(), Plan: slices.Clone(t.plan)}
 }
 
 // Restore puts a new tracker where the saved one was. A run that had not ended
 // is still open: Observe or Recover tells what became of it.
 func (t *Tracker) Restore(s Saved) {
-	t.run = run{Started: s.Started, Latest: s.Latest, Ended: s.Ended, Outcome: s.Outcome, open: s.Started > 0 && s.Ended == 0}
+	t.run = run{Started: s.Started, Latest: s.Latest, Ended: s.Ended, Outcome: s.Outcome, chore: s.Chore, open: s.Started > 0 && s.Ended == 0}
 	t.oldFiles, t.plan = s.Files, slices.Clone(s.Plan)
 }
 

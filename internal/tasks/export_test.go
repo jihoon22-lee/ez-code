@@ -165,7 +165,7 @@ func TestMarkdownOfHostileTexts(t *testing.T) {
 	s := newStore(t)
 	build := func(text string) string {
 		s.exec("DELETE FROM tasks; DELETE FROM notes; DELETE FROM task_history; DELETE FROM task_links")
-		task := s.create(user, Draft{Title: "작업 " + text, Body: text, Criteria: []string{text + " 조건"}, Links: []Link{{Kind: "pr", Target: "x " + text, Label: text}}})
+		task := s.create(user, Draft{Title: "작업 " + text, Body: text, Criteria: []string{text + " 조건"}, Links: []Link{{Kind: "workspace", Target: "x " + text, Label: text}}})
 		s.update(task, user, Change{Marks: []Mark{{ID: "c1", Met: true, Note: text}}, Comment: "댓글\n" + text})
 		s.exec("UPDATE task_places SET name=?", oneLine(text))
 		s.note(user, NoteDraft{Title: text + " 메모", Body: text})

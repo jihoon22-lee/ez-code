@@ -59,7 +59,7 @@ func TestCreateNote(t *testing.T) {
 		refused(t, create(user, NoteDraft{Title: strings.Repeat("가", maxTitle+1)}), Invalid, "Shorten the title to 200 characters and put the rest into the text.")
 		refused(t, create(user, NoteDraft{Title: "x", Body: strings.Repeat("a", maxBody+1)}), Invalid, "Shorten the text to 64 KiB.")
 		refused(t, create(bot, NoteDraft{Title: "x", Pinned: true}), Forbidden, "Only the user pins notes. Leave it as it is.")
-		refused(t, create(bot, NoteDraft{Title: "x", Links: []Link{{Kind: "pr", Target: "x"}}}), Forbidden, "Leave out the links, only the user sets them.")
+		refused(t, create(bot, NoteDraft{Title: "x", Links: []Link{{Kind: "pr", Target: "owner/name#8"}}}), Forbidden, "Leave out the links, only the user sets them.")
 		refused(t, create(app, NoteDraft{Title: "x"}), Forbidden, "Only the user and agents create notes.")
 	})
 }
@@ -165,14 +165,14 @@ func TestUpdateNote(t *testing.T) {
 
 func TestDeleteNote(t *testing.T) {
 	s := newStore(t)
-	n := s.note(user, NoteDraft{Title: "메모", Links: []Link{{Kind: "pr", Target: "x"}}})
-	task := s.create(user, Draft{Title: "작업", Links: []Link{{Kind: "note", Target: n.ID}, {Kind: "pr", Target: n.ID}}})
+	n := s.note(user, NoteDraft{Title: "메모", Links: []Link{{Kind: "pr", Target: "owner/name#8"}}})
+	task := s.create(user, Draft{Title: "작업", Links: []Link{{Kind: "note", Target: n.ID}, {Kind: "schedule", Target: n.ID}}})
 	equal(t, "told", s.toldOf(func() {
 		if err := s.DeleteNote(ctx, here, n.ID, user); err != nil {
 			t.Fatal(err)
 		}
 	}), []string{here})
-	if got := s.reload(task).Links; len(got) != 1 || got[0].Kind != "pr" { // of the same name, but not the note
+	if got := s.reload(task).Links; len(got) != 1 || got[0].Kind != "schedule" { // of the same name, but not the note
 		t.Errorf("links to the note: %+v", got)
 	}
 	s.exec("DELETE FROM task_links")

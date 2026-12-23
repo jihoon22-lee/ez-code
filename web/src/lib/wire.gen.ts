@@ -621,13 +621,13 @@ export interface TaskEntry {
   kind: "created" | "proposed" | "accepted" | "status" | "edited" | "criterion" | "comment" | "linked" | "unlinked" | "assigned" | "run";
   /**
    * accepted and status: the statuses. criterion: its text, and met or open.
-   * linked and unlinked: the kind of link in to.
+   * linked and unlinked: the kind of link in to. run: how it went, in to.
    */
   from?: string;
   to?: string;
   /**
    * edited: the names of the changed fields, separated by commas. criterion:
-   * the note. linked, unlinked and assigned: the label.
+   * the note. linked, unlinked and assigned: the label. run: what went wrong.
    */
   text?: string;
 }
@@ -760,6 +760,128 @@ export interface WorkHit {
   status?: "proposed" | "todo" | "doing" | "review" | "done" | "held";
   /** around the match, on one line */
   excerpt?: string;
+}
+
+/** taskAssignment is what a browser asks for. */
+export interface TaskAssignment {
+  /** 32 hex digits */
+  requestId: string;
+  /** "" opens a new one with what follows */
+  session?: string;
+  provider?: string;
+  agent?: string;
+  model?: string;
+  variant?: string;
+  workspace?: string;
+  /** Makes a Worktree of the Workspace for the new session. */
+  worktree?: {
+    /** named after the task when left out */
+    branch?: string;
+  };
+  /** what the user adds to the task */
+  text?: string;
+}
+
+/** assignedTask says who has a task now. */
+export interface AssignedTask {
+  session: string;
+  workspace: string;
+  task: Task;
+}
+
+export type ScheduleRepeat = "once" | "daily" | "weekdays" | "weekly" | "interval";
+
+/** scheduleStatus is how a run went. */
+export type ScheduleStatus = "" | "queued" | "deferred" | "missed" | "passed" | "ended" | "failed";
+
+/**
+ * scheduleNotice says that a schedule's target is gone (see review). Code is
+ * one of the gone codes; Message says it in the user's words.
+ */
+export interface ScheduleNotice {
+  code: string;
+  message: string;
+}
+
+/**
+ * schedule is a row of prompt_schedules as the API shows it. Minute is the
+ * time of day in minutes after local midnight in the Daemon's time zone;
+ * Days is a weekday bitmask, Sunday 1<<0 to Saturday 1<<6, for weekly; At is
+ * the moment of a once schedule and of the first run of an interval one (unix
+ * ms). Next is the coming due time, 0 while the schedule is off. Session "" opens
+ * a new session on each run.
+ */
+export interface Schedule {
+  id: string;
+  project: string;
+  workspace: string;
+  session: string;
+  provider: string;
+  agent: string;
+  model: string;
+  title: string;
+  text: string;
+  repeat: ScheduleRepeat;
+  days: number;
+  minute: number;
+  at: number;
+  enabled: boolean;
+  next: number;
+  created: number;
+  updated: number;
+  lastAt: number;
+  lastStatus: ScheduleStatus;
+  lastDetail: string;
+  lastSession: string;
+  /**
+   * Task is the ID of the task that every run works on, and Text is then what
+   * the user adds to it.
+   */
+  task?: string;
+  variant?: string;
+  /** each new session gets one */
+  worktree?: boolean;
+  /** minutes, for interval */
+  every?: number;
+  /**
+   * The schedule turns itself off after so many runs, and after its last day
+   * in the Daemon's time zone (yyyy-mm-dd).
+   */
+  maxRuns?: number;
+  runs?: number;
+  until?: string;
+  /**
+   * Attention says that the schedule's target is gone (see review); the
+   * API sets it, it is not stored.
+   */
+  attention?: ScheduleNotice;
+}
+
+export interface ScheduleList {
+  /** an IANA name, "" when the host does not say */
+  timezone: string;
+  /** now, in minutes east of UTC */
+  offset: number;
+  now: number;
+  schedules: Schedule[];
+}
+
+/** scheduledDay is how often a schedule runs on a day, and when first. */
+export interface ScheduledDay {
+  schedule: string;
+  /** yyyy-mm-dd in the Daemon's time zone */
+  date: string;
+  at: number;
+  count: number;
+}
+
+export interface ScheduleCalendar {
+  /** "" when the host does not say */
+  timezone: string;
+  /** now, in minutes east of UTC */
+  offset: number;
+  now: number;
+  days: ScheduledDay[];
 }
 
 export interface ImportCandidate {

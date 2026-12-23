@@ -71,6 +71,10 @@ const CALL_LIMITS: { method: string; path: RegExp; ms: number }[] = [
   // Native first, up to two calls of 20 s each.
   { method: "GET", path: /^\/api\/sessions\/[^/]+\/prompt-receipts\/[^/]+$/, ms: 45_000 },
   { method: "POST", path: /^\/api\/sessions\/[^/]+\/prompt-receipts\/[^/]+\/abandon$/, ms: 45_000 },
+  // Giving a task, and a schedule run by hand, may check out a Worktree and
+  // open a session in it (2 minutes on the Daemon).
+  { method: "POST", path: /^\/api\/projects\/[^/]+\/tasks\/[^/]+\/assign$/, ms: 150_000 },
+  { method: "POST", path: /^\/api\/schedules\/[^/]+\/run$/, ms: 150_000 },
 ];
 
 /** A body is allowed 1 ms per 64 bytes on top: a 16 MB attachment still goes out over a slow uplink. */

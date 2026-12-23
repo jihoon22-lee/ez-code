@@ -157,8 +157,9 @@ class FixtureModel(BaseHTTPRequestHandler):
         self.wfile.write(b"data: [DONE]\n\n")
 
 
-def configure(port, *, route_by_protocol=False, every_pin=True):
-    """Points every registered Provider at the fixture model.
+def configure(port, *, route_by_protocol=False, every_pin=True, variants=()):
+    """Points every registered Provider at the fixture model, which has the
+    variants named (reasoning efforts).
 
     A suite runs on every pinned version. The performance runs measure a
     fixed pair (native-soak.py) and say so with every_pin=False.
@@ -219,7 +220,7 @@ def configure(port, *, route_by_protocol=False, every_pin=True):
                         "name": "Attention fixture",
                         "package": "@opencode/ai/providers/openai-compatible",
                         "settings": {"baseURL": base},
-                        "models": {"local": {}},
+                        "models": {"local": {"variants": [{"id": v, "settings": {"reasoningEffort": v}} for v in variants]} if variants else {}},
                     }
                 },
             }

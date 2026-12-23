@@ -1,5 +1,6 @@
 import { defaultFilter } from "cmdk";
 import type { Session } from "./types";
+import { isOpen, type NoteRow, type TaskRow } from "./work";
 
 export interface SearchItem {
   kind: "session" | "task" | "project";
@@ -70,6 +71,30 @@ export function paletteResults(
     tasks: ranked.filter((h) => h.kind === "task").slice(0, 20),
     messages: ranked.filter((h) => h.kind === "message").slice(0, 8),
   };
+}
+
+type Listed<T> = T & { project: string };
+
+/**
+ * Tasks by "#12" or the words of their title, and notes by those of theirs:
+ * what is open first, then what changed last. Nothing until something is typed.
+ */
+export function paletteWork<T extends Listed<TaskRow>, N extends Listed<NoteRow>>(tasks: readonly T[], notes: readonly N[], query: string) {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const words = q.split(/\s+/);
+  const score = (title: string) => {
+    const text = title.toLowerCase();
+    return text.startsWith(q) ? 0.95 : words.every((w) => text.includes(w)) ? 0.93 : 0;
+  };
+  const hits = [
+    ...tasks.map((task) => ({ kind: "task" as const, item: task, score: q === `#${task.number}` || q === String(task.number) ? 1 : score(task.title), open: isOpen(task) })),
+    ...notes.map((note) => ({ kind: "note" as const, item: note, score: score(note.title), open: true })),
+  ];
+  return hits
+    .filter((h) => h.score > 0)
+    .sort((a, b) => b.score - a.score || Number(b.open) - Number(a.open) || b.item.updated - a.item.updated)
+    .slice(0, 8);
 }
 
 export function paletteFilter(value: string, search: string, keywords?: string[]) {

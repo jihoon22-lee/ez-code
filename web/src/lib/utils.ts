@@ -19,6 +19,8 @@ export function shortPath(dir: string): string {
 
 export function workspaceLabel(ws: Workspace): string {
   const base = basename(ws.directory);
+  // ez-code names the folder of a Worktree it makes by an ID, which says nothing to a reader.
+  if (/\/managed-worktrees\/[0-9a-f]{32}\/?$/.test(ws.directory)) return ws.branch || `Worktree ${base.slice(0, 8)}`;
   return ws.branch && ws.branch !== base ? `${ws.branch} · ${base}` : base;
 }
 

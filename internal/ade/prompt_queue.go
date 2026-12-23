@@ -60,6 +60,42 @@ func scanQueue(rows interface{ Scan(...any) error }) (queueItem, error) {
 	err := rows.Scan(&q.ID, &q.Session, &q.Project, &q.Workspace, &q.Epoch, &q.Generation, &q.Text, &q.State, &q.Revision)
 	return q, err
 }
+
+// The queue holds this many prompts for one session, and in all.
+const (
+	queueSessionLimit = 32
+	queueLimit        = 512
+	queueTextLimit    = 48000 // bytes
+)
+
+var errQueueFull = refuse(http.StatusConflict, "대기열 한도에 도달했습니다.")
+
+// queuePrompt puts a prompt at the end of its session's queue. q.State and
+// q.Revision are those of a new one. The queue looks at it once the caller's
+// transaction is through and notifyQueue was called.
+func queuePrompt(ctx context.Context, tx *sql.Tx, q queueItem) error {
+	var count, total int
+	if err := tx.QueryRowContext(ctx, "SELECT count(*),(SELECT count(*) FROM prompt_queue) FROM prompt_queue WHERE session=?", q.Session).Scan(&count, &total); err != nil {
+		return err
+	}
+	if count >= queueSessionLimit || total >= queueLimit {
+		return errQueueFull
+	}
+	_, err := tx.ExecContext(ctx, "INSERT INTO prompt_queue("+queueColumns+",position) VALUES(?,?,?,?,?,?,?,'waiting',1,(SELECT coalesce(max(position),0)+1 FROM prompt_queue WHERE session=?))",
+		q.ID, q.Session, q.Project, q.Workspace, q.Epoch, q.Generation, q.Text, q.Session)
+	return err
+}
+
+// promptQueued reports whether the prompt with an ID waits in the queue or was
+// handed to Native already: its row is gone then, and its receipt stays.
+func promptQueued(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, id string) (bool, error) {
+	var seen int
+	err := db.QueryRowContext(ctx, "SELECT (SELECT count(*) FROM prompt_queue WHERE id=?)+(SELECT count(*) FROM prompt_receipts WHERE request_id=?)", id, id).Scan(&seen)
+	return seen > 0, err
+}
+
 func (s *State) queueRoutes(mux *http.ServeMux, lookup func(http.ResponseWriter, *http.Request) (Session, *Provider)) {
 	db := s.registry.db
 	path := "/api/sessions/{key}/queue"
@@ -121,7 +157,7 @@ func (s *State) queueRoutes(mux *http.ServeMux, lookup func(http.ResponseWriter,
 			http.Error(w, "작업 경로 또는 Provider가 바뀌었습니다.", http.StatusConflict)
 			return
 		}
-		if (in.Action == "add" || in.Action == "edit") && (strings.TrimSpace(in.Text) == "" || len(in.Text) > 48000) {
+		if (in.Action == "add" || in.Action == "edit") && (strings.TrimSpace(in.Text) == "" || len(in.Text) > queueTextLimit) {
 			http.Error(w, "대기 메시지 길이를 확인하세요.", 400)
 			return
 		}
@@ -166,13 +202,11 @@ func (s *State) queueRoutes(mux *http.ServeMux, lookup func(http.ResponseWriter,
 				http.Error(w, "접수 확인 실패", 500)
 				return
 			}
-			var count, total int
-			err = tx.QueryRow("SELECT count(*),(SELECT count(*) FROM prompt_queue) FROM prompt_queue WHERE session=?", row.storedKey()).Scan(&count, &total)
-			if err != nil || count >= 32 || total >= 512 {
-				http.Error(w, "대기열 한도에 도달했습니다.", http.StatusConflict)
+			err = queuePrompt(r.Context(), tx, queueItem{ID: in.ID, Session: row.storedKey(), Project: row.Project, Workspace: row.Workspace, Epoch: p.epoch, Generation: s.generation, Text: in.Text})
+			if errors.Is(err, errQueueFull) {
+				http.Error(w, errQueueFull.message, errQueueFull.status)
 				return
 			}
-			_, err = tx.Exec("INSERT INTO prompt_queue("+queueColumns+",position) VALUES(?,?,?,?,?,?,?,'waiting',1,(SELECT coalesce(max(position),0)+1 FROM prompt_queue WHERE session=?))", in.ID, row.storedKey(), row.Project, row.Workspace, p.epoch, s.generation, in.Text, row.storedKey())
 		} else {
 			if readErr != nil {
 				http.NotFound(w, r)

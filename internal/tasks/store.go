@@ -245,6 +245,7 @@ func (w *txn) setLinks(item string, links ...Link) error {
 	for _, l := range links {
 		if err := w.exec(`INSERT INTO task_links(item,kind,target,label,role,created,heard) VALUES(?1,?2,?3,?4,?5,?6,?6)
 			ON CONFLICT(item,kind,target) DO UPDATE SET label=excluded.label, role=excluded.role,
+			created=CASE WHEN role=excluded.role THEN created ELSE excluded.created END,
 			heard=CASE WHEN role=excluded.role THEN heard ELSE excluded.heard END`,
 			item, l.Kind, l.Target, l.Label, l.Role, w.at); err != nil {
 			return err

@@ -39,6 +39,9 @@ export function Modal({
           aria-describedby={description ? undefined : undefined}
           onInteractOutside={keepOpenForToast}
           className={cn(
+            // An even height puts a full-height dialog on whole pixels. Between them, a line of the text that
+            // scrolls behind DialogActions shows at the lower edge.
+            "supports-[height:round(down,1px,1px)]:max-h-[round(down,86dvh,2px)]",
             "ez-modal-content fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-[calc(100vw-24px)] max-w-lg max-h-[86dvh] flex flex-col rounded-xl bg-panel border border-border2 shadow-2xl overflow-hidden outline-none",
             className,
           )}
@@ -65,5 +68,14 @@ export function Modal({
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>
+  );
+}
+
+/** The buttons at the end of a dialog's form. They stay in view where the form is longer than the screen. */
+export function DialogActions({ children }: { children: ReactNode }) {
+  return (
+    <div className="sticky -bottom-4 z-10 -mx-4 -mb-4 flex flex-wrap items-center justify-end gap-2 border-t border-border bg-panel px-4 pt-3 pb-3.5">
+      {children}
+    </div>
   );
 }

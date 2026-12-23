@@ -245,7 +245,7 @@ export function ProjectSettingsModal() {
             <div className="flex items-center justify-between gap-3 pt-3 border-t border-border">
               <div className="space-y-1">
                 <div className="text-[12px] text-dim">
-                  등록을 해제해도 로컬 폴더, Git 저장소, 에이전트 대화 기록은 보존됩니다.
+                  등록을 해제해도 로컬 폴더, Git 저장소, 에이전트 대화 기록은 보존됩니다. 작업과 메모는 같은 폴더를 다시 등록하면 다시 보입니다.
                 </div>
                 {projectTrusted(features, project) && (
                   <div data-project-trust="trusted" className="text-[12px] text-faint">{TRUSTED_LINE}</div>

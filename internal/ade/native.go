@@ -131,6 +131,8 @@ type Provider struct {
 	// Provider's sessions (see project_scope.go). Set, with trust, for every
 	// Provider the Daemon starts.
 	boundary bool
+	// ezTools: its agents have ez-code's own tools, those for tasks among them.
+	ezTools bool
 	// startDirectory is the folder the process was started in, when it was
 	// given one (an isolated test instance's demo folder; "" in an operating
 	// instance, whose process starts in its own profile).
@@ -393,6 +395,7 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 			return nil, err
 		}
 		cmd.Env = append(cmd.Env, env...)
+		p.ezTools = true
 	} else if c.TodoTool {
 		cmd.Env = append(cmd.Env, nativeOverlay(todoOverlay(c)))
 	}

@@ -392,6 +392,9 @@ func (s *State) showProgress(key string) {
 		s.a2aObserveLocked(key, now)
 		s.notifyQueue()
 	}
+	if change == progress.Now {
+		s.tasks.look()
+	}
 	s.announceEnd(row, next)
 }
 

@@ -1,5 +1,5 @@
-// The line above the composer: what the session is at and what it changed.
-// Opened, it shows the whole plan, the agents that work for the session, what
+// The line above the composer: what the session is at and what it changed, and
+// the task it was given on top. Opened, it shows the whole plan, the agents that work for the session, what
 // runs in the background and the files it edited.
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { Check, ChevronDown, ChevronUp, FileDiff } from "lucide-react";
@@ -12,8 +12,10 @@ import { useAppStore } from "../store/app-store";
 import { useProgress } from "../store/progress";
 import { useLacksTodoTool } from "../store/session-lists";
 import { useUI } from "../store/ui-store";
+import { useSessionTask } from "../store/work";
 import { Elapsed } from "../ui/elapsed";
 import { DoingLine, outcomeText, PlanLine, ProgressDot, QuietNote, Remarks, stateLabel, StateTime, Target } from "./SessionProgress";
+import { SessionTaskLine } from "./work/SessionTaskLine";
 
 export interface WorkspaceChanges {
   total: number;
@@ -59,32 +61,37 @@ export function SessionBar({
   children?: ReactNode;
 }) {
   const summary = useProgress(session.key);
+  const task = useSessionTask(session.key);
   const panel = useId();
   const told = tells(summary);
-  if (!open && !told && !changes) return null;
+  const line = told || open || Boolean(changes);
+  if (!line && !task) return null;
   return (
     <div className="max-w-3xl w-full mx-auto px-3 pt-1">
       <div data-session-bar={summary.state} className="rounded-lg bg-panel border border-border text-[12px] overflow-hidden">
+        {task && <SessionTaskLine task={task} />}
         {open && (
           <div id={panel} className="max-h-[45dvh] overflow-y-auto px-3 py-2.5 space-y-3 border-b border-border">
             <Panel session={session} summary={summary}>{children}</Panel>
           </div>
         )}
-        <div className="flex items-stretch divide-x divide-border">
-          {(told || open) && (
-            <button
-              type="button"
-              aria-expanded={open}
-              aria-controls={open ? panel : undefined}
-              title={open ? "접기" : "계획과 자세한 진행 보기"}
-              onClick={() => onOpenChange(!open)}
-              className="flex-1 min-w-0 px-3 py-1.5 text-left cursor-pointer hover:bg-panel2/60 -outline-offset-2"
-            >
-              <Line summary={summary} open={open} />
-            </button>
-          )}
-          {changes && <ReviewButton changes={changes} alone={!told && !open} onReview={onReview} />}
-        </div>
+        {line && (
+          <div className="flex items-stretch divide-x divide-border">
+            {(told || open) && (
+              <button
+                type="button"
+                aria-expanded={open}
+                aria-controls={open ? panel : undefined}
+                title={open ? "접기" : "계획과 자세한 진행 보기"}
+                onClick={() => onOpenChange(!open)}
+                className="flex-1 min-w-0 px-3 py-1.5 text-left cursor-pointer hover:bg-panel2/60 -outline-offset-2"
+              >
+                <Line summary={summary} open={open} />
+              </button>
+            )}
+            {changes && <ReviewButton changes={changes} alone={!told && !open} onReview={onReview} />}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -308,7 +308,12 @@ func (r *projectRegistry) attachWorkspace(id, path string, confirmWide bool) (Pr
 	if owner != id {
 		return Project{}, errors.New("다른 프로젝트에 등록된 작업 경로입니다.")
 	}
-	return commitProject(tx, id)
+	if project, err = commitProject(tx, id); err == nil {
+		// As register does. The list of Projects reads no files, and would
+		// show the Workspace without its branch until it is asked again.
+		workspaceGitBranch(path)
+	}
+	return project, err
 }
 
 func (r *projectRegistry) detachWorkspace(id, workspaceID string) (Project, error) {

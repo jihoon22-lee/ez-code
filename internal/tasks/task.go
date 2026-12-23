@@ -7,8 +7,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
-	"ez-code/internal/redact"
 )
 
 // stored is a task with what only the store knows of it.
@@ -406,7 +404,7 @@ func (w *txn) edit(t *stored, in Change) ([]Entry, error) {
 
 // move gives the task the status and the place a change asks for. It returns
 // what the history tells of a new status, nil when there is none.
-func (w *txn) move(t *stored, in Change) (moved bool, entered *Entry, err error) {
+func (w *txn) move(t *stored, in Change) (moved bool, log *Entry, err error) {
 	from, to, before := t.Status, t.Status, ""
 	if in.Status != nil {
 		to = *in.Status
@@ -425,23 +423,34 @@ func (w *txn) move(t *stored, in Change) (moved bool, entered *Entry, err error)
 			return false, nil, err
 		}
 		if goes {
-			entered = &Entry{Kind: "status", From: from, To: to}
-			if from == Proposed {
-				entered.Kind = "accepted"
-			}
+			return true, entered(from, to), w.become(t, to, before)
 		}
 	}
-	if entered == nil && in.Move == nil {
+	if in.Move == nil {
 		return false, nil, nil
 	}
-	if t.position, moved, err = w.placeOf(*t, to, before); err != nil || entered == nil {
-		return moved, nil, err
+	t.position, moved, err = w.placeOf(*t, to, before)
+	return moved, nil, err
+}
+
+// entered is what the history tells of a new status.
+func entered(from, to string) *Entry {
+	if from == Proposed {
+		return &Entry{Kind: "accepted", From: from, To: to}
 	}
-	t.Status, t.Closed = to, 0
-	if to == Done {
+	return &Entry{Kind: "status", From: from, To: to}
+}
+
+// become gives a task another status and its place among those that have it.
+func (w *txn) become(t *stored, status, before string) (err error) {
+	if t.position, _, err = w.placeOf(*t, status, before); err != nil {
+		return err
+	}
+	t.Status, t.Closed = status, 0
+	if status == Done {
 		t.Closed, err = w.closing()
 	}
-	return true, entered, err
+	return err
 }
 
 // closing is when a task that is done now was done. No two of a place have the
@@ -482,26 +491,6 @@ func (s *Store) Comment(ctx context.Context, place, ref string, by Actor, text s
 		return Task{}, err
 	}
 	return s.Update(ctx, place, ref, by, 0, Change{Comment: text})
-}
-
-// Record writes into a task's history what ez-code did with it: that it was
-// assigned to a session, whose title is the text, or how a run went.
-func (s *Store) Record(ctx context.Context, place, ref string, by Actor, kind, text string) error {
-	switch {
-	case by.Kind != App:
-		return refuse(Forbidden, "이 기록은 ez-code만 남길 수 있습니다.", "Only ez-code writes this. Add a comment.")
-	case kind == "run":
-		// How a run went can be the text of an error.
-		text = clip(redact.Secrets(oneLine(text)), maxRun)
-	case kind == "assigned":
-		text = clip(oneLine(text), maxLabel)
-	default:
-		return refuse(Invalid, "작업에 남길 수 없는 기록입니다.", "Record assigned or run.")
-	}
-	_, err := s.changeTask(ctx, place, ref, by, func(w *txn, t *stored) (bool, error) {
-		return true, w.say(t.ID, Entry{Kind: kind, Text: text})
-	})
-	return err
 }
 
 // say adds to the history of a task that did not itself change.

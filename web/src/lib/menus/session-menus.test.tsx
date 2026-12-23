@@ -88,6 +88,28 @@ describe("buildSessionMenu (sidebar root)", () => {
     expect(findEntry(buildSessionMenu(state(), actions()), "toggle-children")).toBeUndefined();
   });
 
+  it("has the session's tasks, a new one and others to connect, with the reason where none can be given", () => {
+    const [own, other] = [{ id: "a", project: "proj", number: 3, title: "로그인" }, { id: "b", project: "proj", number: 4, title: "문서" }];
+    const tasks = { open: vi.fn(), create: vi.fn(), link: vi.fn() };
+    const menu = (s: Partial<Session>, mine = [own]) => buildSessionMenu(state({ session: session(s), tasks: { own: mine, others: [other] } }), { ...actions(), tasks });
+    const idle = menu({});
+    expect(ids(idle).filter((id) => id?.startsWith("task"))).toEqual(["task-3", "task-new", "task-link-4"]);
+    expect(entry(idle, "task-3").label).toBe("#3 로그인");
+    entry(idle, "task-3").onSelect();
+    entry(idle, "task-new").onSelect();
+    entry(idle, "task-link-4").onSelect();
+    expect([tasks.open.mock.lastCall, tasks.create.mock.calls.length, tasks.link.mock.lastCall]).toEqual([[own], 1, [other]]);
+
+    const review = menu({ readOnlyReview: true });
+    expect(ids(review).filter((id) => id?.startsWith("task"))).toEqual(["task-3", "task-new"]);
+    expect(entry(review, "task-3").disabled).toBeFalsy();
+    expect(entry(review, "task-new")).toMatchObject({ disabled: true, reason: "읽기 전용 리뷰 세션에는 작업을 맡길 수 없습니다" });
+    // Without a task of its own there is nothing to look at: the submenu says why, once.
+    const none = menu({ archived: true }, []).find((n) => isSubmenu(n) && n.id === "tasks");
+    expect(none).toMatchObject({ disabled: true, reason: "보관된 세션은 먼저 복원하세요" });
+    expect(entry(menu({ archived: true }, []), "task-new").reason).toBeUndefined();
+  });
+
   it("hides the split entries without room for two panes", () => {
     const menu = buildSessionMenu(state({ splitAvailable: false }), actions());
     expect(ids(menu)).not.toContain("open-beside");

@@ -23,6 +23,7 @@ import {
 import { streamBus, useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
+import { useWork } from "../../store/work";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Button, EmptyState, IconButton } from "../../ui/primitives";
 import { NativeAutomationsSection } from "./NativeAutomationsSection";
@@ -42,6 +43,7 @@ export function SchedulesView() {
   const features = useAppStore((s) => s.features);
   const sessions = useAppStore((s) => s.sessions);
   const sessionsByKey = useAppStore((s) => s.sessionsByKey);
+  const tasks = useWork((s) => s.tasks);
   const openSession = useUI((s) => s.openSession);
   const scheduleFor = useUI((s) => s.scheduleFor);
   const clearScheduleFor = useUI((s) => s.clearScheduleFor);
@@ -178,12 +180,14 @@ export function SchedulesView() {
           now={now}
           sessionsByKey={sessionsByKey}
           projects={projects}
+          tasks={tasks}
           busy={busy}
           onToggle={(sc, enabled) => void act(sc, () => updateSchedule(sc.id, { enabled }), enabled ? "예약을 켜지 못했습니다" : "예약을 끄지 못했습니다")}
           onRun={(sc) => void act(sc, () => runSchedule(sc.id), "예약을 실행하지 못했습니다", "실행 대기열에 넣었습니다")}
           onEdit={(sc) => setDialog({ editing: sc.id, form: formFromSchedule(sc, daemon, now) })}
           onDelete={setRemoving}
           onOpenSession={(key) => openSession(key)}
+          onOpenTask={(task) => useUI.getState().openWork("list", { kind: "task", project: task.project, id: task.id })}
         />
       </div>
     );
@@ -200,7 +204,7 @@ export function SchedulesView() {
                 "선택한 작업 경로의 자동화를 관리합니다. 실행 시각은 OpenCode의 자동화별 시간대를 따릅니다."
               ) : (
                 <>
-                  정한 시각에 프롬프트를 세션의 대기열에 넣습니다. 시각은 Daemon 시간대
+                  정한 시각에 메시지를 보내거나 작업을 맡깁니다. 시각은 Daemon 시간대
                   {list ? ` ${daemonZoneLabel(daemon)}` : ""} 기준입니다.
                   {differs && " 이 브라우저와 시간대가 다릅니다."}
                 </>
@@ -278,7 +282,7 @@ export function SchedulesView() {
         open={Boolean(removing)}
         onOpenChange={(open) => !open && setRemoving(null)}
         title="예약 삭제"
-        description={removing ? `"${scheduleName(removing)}" 예약을 지웁니다. 이미 대기열에 넣은 프롬프트는 그대로 남습니다.` : ""}
+        description={removing ? `‘${scheduleName(removing, tasks.find((t) => t.id === removing.task))}’ 예약을 지웁니다. 이미 대기열에 넣은 메시지는 그대로 남습니다.` : ""}
         confirmLabel="삭제"
         danger
         onConfirm={async () => {

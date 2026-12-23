@@ -32,6 +32,8 @@ type scheduleFixture struct {
 	// What POST /api/session was sent, and what it answers (0 opens one).
 	created      []obj
 	createStatus int
+	// The models sessions were set to after they were opened.
+	selected []obj
 	// When set, POST /api/session waits for it to close (or a value) before
 	// it answers, after telling opening that it arrived.
 	hold    chan struct{}
@@ -47,6 +49,15 @@ func newScheduleFixture(t *testing.T) *scheduleFixture {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/api/session" {
 			f.openNative(w, r)
+			return
+		}
+		if id, ok := strings.CutSuffix(r.URL.Path, "/model"); ok && r.Method == http.MethodPost {
+			var body obj
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			q.native.mu.Lock()
+			defer q.native.mu.Unlock()
+			f.selected = append(f.selected, obj{"session": strings.TrimPrefix(id, "/api/session/"), "model": body["model"]})
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		q.native.serve(w, r)
@@ -290,7 +301,7 @@ func TestScheduleNextRunFollowsTheRepeat(t *testing.T) {
 	const mon, wed, sun = 1 << time.Monday, 1 << time.Wednesday, 1 << time.Sunday
 	for _, tc := range []struct {
 		name          string
-		repeat        string
+		repeat        scheduleRepeat
 		days, minute  int
 		after, expect time.Time
 	}{
@@ -331,7 +342,7 @@ func TestScheduleNextRunKeepsOneRunPerLocalDayAcrossDST(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name   string
-		repeat string
+		repeat scheduleRepeat
 		days   int
 		minute int
 		from   time.Time
@@ -1238,7 +1249,7 @@ func TestScheduleTableIsAdditive(t *testing.T) {
 		t.Fatalf("existing schema changed (user_version %d -> %d):\n%s\n---\n%s", beforeVersion, afterVersion, beforeSchema, afterSchema)
 	}
 	var columns int
-	if err = db.QueryRow("SELECT count(*) FROM pragma_table_info('prompt_schedules')").Scan(&columns); err != nil || columns != 22 {
+	if err = db.QueryRow("SELECT count(*) FROM pragma_table_info('prompt_schedules')").Scan(&columns); err != nil || columns != 32 {
 		t.Fatalf("prompt_schedules has %d columns: %v", columns, err)
 	}
 }
@@ -1322,7 +1333,8 @@ func TestSessionRouteKeepsItsAnswers(t *testing.T) {
 		status  int
 		message string
 	}{
-		{"unknown field", with(obj{"variant": "high"}), 400, "요청 형식을 확인하세요."},
+		{"unknown field", with(obj{"effort": "high"}), 400, "요청 형식을 확인하세요."},
+		{"variant not offered", with(obj{"variant": "high"}), 400, "선택한 모델에서 쓸 수 있는 Variant를 다시 선택하세요."},
 		{"unknown project", with(obj{"project": "other"}), 400, "등록된 프로젝트를 선택하세요."},
 		{"unknown provider", with(obj{"provider": "other"}), 400, "등록된 Provider를 선택하세요."},
 		{"model not offered", with(obj{"model": "demo/other"}), 400, "사용 가능한 모델과 Agent 모드를 다시 선택하세요."},

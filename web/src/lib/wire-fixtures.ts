@@ -1,6 +1,7 @@
 // For tests: the keys every Daemon sends and most tests are not about, all
 // empty or off, so a fixture names only what it is about.
 import type { Provider, ProviderCapabilities } from "./types";
+import type { TaskRow } from "./work";
 
 export const baseCapabilities: ProviderCapabilities = {
   nativeInputs: false,
@@ -31,3 +32,16 @@ export const baseProvider = {
   capabilities: baseCapabilities,
   pid: 0,
 } satisfies Partial<Provider>;
+
+export const baseTask = {
+  id: "t1",
+  number: 1,
+  title: "로그인 고치기",
+  status: "todo",
+  priority: 0,
+  author: "user",
+  revision: 1,
+  created: 1,
+  updated: 1,
+  links: [],
+} satisfies TaskRow;

@@ -618,16 +618,12 @@ func (s *State) queueSurfaceAction(ctx context.Context, owner surfaceOwner, p *P
 	if !errors.Is(err, sql.ErrNoRows) {
 		return http.StatusServiceUnavailable
 	}
-	var count, total int
-	if err = tx.QueryRow("SELECT count(*),(SELECT count(*) FROM prompt_queue) FROM prompt_queue WHERE session=?", storedKey(owner.StorageScope, owner.Session)).Scan(&count, &total); err != nil {
-		return http.StatusServiceUnavailable
-	}
-	if count >= 32 || total >= 512 {
+	// The generation is set when the State is made and never changes.
+	err = queuePrompt(ctx, tx, queueItem{ID: request, Session: storedKey(owner.StorageScope, owner.Session), Project: owner.Project, Workspace: owner.Workspace, Epoch: p.epoch, Generation: s.generation, Text: text})
+	if errors.Is(err, errQueueFull) {
 		return http.StatusTooManyRequests
 	}
-	// The generation is set when the State is made and never changes.
-	if _, err = tx.Exec("INSERT INTO prompt_queue("+queueColumns+",position) VALUES(?,?,?,?,?,?,?,'waiting',1,(SELECT coalesce(max(position),0)+1 FROM prompt_queue WHERE session=?))",
-		request, storedKey(owner.StorageScope, owner.Session), owner.Project, owner.Workspace, p.epoch, s.generation, text, storedKey(owner.StorageScope, owner.Session)); err != nil {
+	if err != nil {
 		return http.StatusServiceUnavailable
 	}
 	if err = tx.Commit(); err != nil {

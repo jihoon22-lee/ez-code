@@ -125,11 +125,11 @@ type Entry struct {
 	Label   string `json:"label,omitempty"`   // title of that session then: it outlives the session
 	Kind    string `json:"kind" ts:"'created' | 'proposed' | 'accepted' | 'status' | 'edited' | 'criterion' | 'comment' | 'linked' | 'unlinked' | 'assigned' | 'run'"`
 	// accepted and status: the statuses. criterion: its text, and met or open.
-	// linked and unlinked: the kind of link in to.
+	// linked and unlinked: the kind of link in to. run: how it went, in to.
 	From string `json:"from,omitempty"`
 	To   string `json:"to,omitempty"`
 	// edited: the names of the changed fields, separated by commas. criterion:
-	// the note. linked, unlinked and assigned: the label.
+	// the note. linked, unlinked and assigned: the label. run: what went wrong.
 	Text string `json:"text,omitempty"`
 }
 
