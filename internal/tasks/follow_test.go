@@ -121,6 +121,14 @@ func TestAssignRefusals(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Every run of a schedule brings a session: there the oldest makes room.
+	if err := s.assign(full, Actor{Kind: App}, "b"); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.reload(full); len(got.Links) != maxLinks || got.link(LinkSession, "a") >= 0 || got.link(LinkSession, "b") < 0 {
+		t.Errorf("links: %+v", got.Links)
+	}
+	s.unchanged(func() { refused(t, s.assign(full, user, "c"), Limit, "Take away a link first: there can be 50.") })
 	// Nothing is left of an assignment whose transaction does not go through.
 	task := s.create(user, Draft{Title: "작업"})
 	s.unchanged(func() {

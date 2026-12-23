@@ -19,7 +19,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
-	"unicode/utf8"
+
+	"ez-code/internal/tasks"
 )
 
 // Scheduled prompts (예약 실행). The Daemon owns them: they live in
@@ -37,6 +38,10 @@ import (
 // not run ("missed"). A run that an update holds back waits for it
 // ("deferred"); one that waits for its Provider or its session gives up
 // after scheduleGiveUp.
+//
+// Since v0.12.0 a schedule can work on a task of its Project
+// (schedule_tasks.go), open each session in a Worktree of its own, run every so
+// many minutes, and end by itself.
 
 // A schedule's name is the name of each session it opens, so it is held to
 // the 240 bytes a session's name may have (POST /api/sessions): counted in
@@ -73,50 +78,99 @@ const (
 	repeatDaily    = "daily"
 	repeatWeekdays = "weekdays"
 	repeatWeekly   = "weekly"
+	repeatInterval = "interval"
+)
+
+const (
+	// Minutes between the runs of an interval schedule.
+	scheduleEveryMin = 5
+	scheduleEveryMax = 7 * 24 * 60
+	scheduleRunsMax  = 1000
 )
 
 // schedule is a row of prompt_schedules as the API shows it. Minute is the
 // time of day in minutes after local midnight in the Daemon's time zone;
 // Days is a weekday bitmask, Sunday 1<<0 to Saturday 1<<6, for weekly; At is
-// the moment of a once schedule (unix ms). Next is the coming due time, 0
-// while the schedule is off.
+// the moment of a once schedule and of the first run of an interval one (unix
+// ms). Next is the coming due time, 0 while the schedule is off.
 type schedule struct {
 	storageScope string
-	ID           string `json:"id"`
-	Project      string `json:"project"`
-	Workspace    string `json:"workspace"`
-	Session      string `json:"session"`
-	Provider     string `json:"provider"`
-	Agent        string `json:"agent"`
-	Model        string `json:"model"`
-	Title        string `json:"title"`
-	Text         string `json:"text"`
-	Repeat       string `json:"repeat"`
-	Days         int    `json:"days"`
-	Minute       int    `json:"minute"`
-	At           int64  `json:"at"`
-	Enabled      bool   `json:"enabled"`
-	Next         int64  `json:"next"`
-	Created      int64  `json:"created"`
-	Updated      int64  `json:"updated"`
-	LastAt       int64  `json:"lastAt"`
-	LastStatus   string `json:"lastStatus"`
-	LastDetail   string `json:"lastDetail"`
-	LastSession  string `json:"lastSession"`
+	// ran is the stored key of the session that the last run went to.
+	ran string
+	// told is what a session without the task tools is told of the task.
+	told        string
+	ID          string `json:"id"`
+	Project     string `json:"project"`
+	Workspace   string `json:"workspace"`
+	Session     string `json:"session"`
+	Provider    string `json:"provider"`
+	Agent       string `json:"agent"`
+	Model       string `json:"model"`
+	Title       string `json:"title"`
+	Text        string `json:"text"`
+	Repeat      string `json:"repeat"`
+	Days        int    `json:"days"`
+	Minute      int    `json:"minute"`
+	At          int64  `json:"at"`
+	Enabled     bool   `json:"enabled"`
+	Next        int64  `json:"next"`
+	Created     int64  `json:"created"`
+	Updated     int64  `json:"updated"`
+	LastAt      int64  `json:"lastAt"`
+	LastStatus  string `json:"lastStatus"`
+	LastDetail  string `json:"lastDetail"`
+	LastSession string `json:"lastSession"`
+	// Task is the ID of the task that every run works on, and Text is then what
+	// the user adds to it.
+	Task     string `json:"task,omitempty"`
+	Variant  string `json:"variant,omitempty"`
+	Worktree bool   `json:"worktree,omitempty"` // each new session gets one
+	Every    int    `json:"every,omitempty"`    // minutes, for interval
+	// The schedule turns itself off after so many runs, and after its last day
+	// in the Daemon's time zone (yyyy-mm-dd).
+	MaxRuns int    `json:"maxRuns,omitempty"`
+	Runs    int    `json:"runs,omitempty"`
+	Until   string `json:"until,omitempty"`
 	// Attention says that the schedule's target is gone (see review); the
 	// API sets it, it is not stored.
 	Attention *scheduleNotice `json:"attention,omitempty"`
 }
 
-const scheduleColumns = "id,project,workspace,session,provider,agent,model,title,text,repeat,days,minute,at,enabled,next,created,updated,last_at,last_status,last_detail,last_session,storage_scope"
+// scheduleDue is a schedule's due time in SQL: see plain.
+const scheduleDue = "CASE WHEN next>0 THEN next ELSE due END"
+
+const scheduleColumns = "id,project,workspace,session,provider,agent,model,title,text,repeat,days,minute,at,enabled," + scheduleDue + ",created,updated,last_at,last_status,last_detail,last_session,storage_scope," +
+	"task,note,worktree,variant,every,max_runs,runs,until,ran"
 
 func scanSchedule(row interface{ Scan(...any) error }) (schedule, error) {
 	var sc schedule
-	var enabled int
+	var note string
 	err := row.Scan(&sc.ID, &sc.Project, &sc.Workspace, &sc.Session, &sc.Provider, &sc.Agent, &sc.Model, &sc.Title, &sc.Text,
-		&sc.Repeat, &sc.Days, &sc.Minute, &sc.At, &enabled, &sc.Next, &sc.Created, &sc.Updated, &sc.LastAt, &sc.LastStatus, &sc.LastDetail, &sc.LastSession, &sc.storageScope)
-	sc.Enabled = enabled != 0
+		&sc.Repeat, &sc.Days, &sc.Minute, &sc.At, &sc.Enabled, &sc.Next, &sc.Created, &sc.Updated, &sc.LastAt, &sc.LastStatus, &sc.LastDetail, &sc.LastSession, &sc.storageScope,
+		&sc.Task, &note, &sc.Worktree, &sc.Variant, &sc.Every, &sc.MaxRuns, &sc.Runs, &sc.Until, &sc.ran)
+	if sc.Task != "" {
+		sc.Text = note
+	}
+	if !sc.Enabled {
+		sc.Next = 0
+	}
 	return sc, err
+}
+
+// plain is whether v0.11.0 would do with a schedule what the user set. It runs
+// every row whose next is set and knows no other column, and it can find this
+// registry: "release activate" puts an older Daemon on it as it is. So the due
+// time of any other schedule is in a column of its own.
+func (sc schedule) plain() bool {
+	return sc.Task == "" && !sc.Worktree && sc.Variant == "" && sc.Repeat != repeatInterval && sc.MaxRuns == 0 && sc.Until == ""
+}
+
+// dueColumns are the values of next and due for a due time.
+func (sc schedule) dueColumns(at int64) (next, due int64) {
+	if sc.plain() {
+		return at, 0
+	}
+	return 0, at
 }
 
 // scheduleCount counts the schedules of a project, or of one of its
@@ -205,7 +259,7 @@ func (c *scheduler) run(ctx context.Context) {
 // before the next step. A run goes on after step returns.
 func (c *scheduler) step(ctx context.Context) time.Duration {
 	now := c.now()
-	rows, err := c.read(ctx, "WHERE enabled=1 AND next>0 ORDER BY next,id")
+	rows, err := c.read(ctx, "WHERE enabled=1 AND "+scheduleDue+">0 ORDER BY "+scheduleDue+",id")
 	if err != nil {
 		return scheduleRetry
 	}
@@ -293,8 +347,9 @@ func (c *scheduler) settleRuns() { c.runs.Wait() }
 
 // scheduleOutcome is what became of one run.
 type scheduleOutcome struct {
-	// queued, deferred (still due), missed, failed, or skipped: the schedule
-	// changed meanwhile and nothing was recorded.
+	// queued, deferred (still due), missed, passed (not made this time),
+	// ended (its task is done), failed, or skipped: the schedule changed
+	// meanwhile and nothing was recorded.
 	status string
 	detail string
 	// The session the prompt was queued for; for a run that stays due, the
@@ -332,6 +387,7 @@ func (c *scheduler) fire(ctx context.Context, sc schedule, now time.Time) bool {
 	}
 	if due.Before(c.started.Add(-scheduleMissAfter)) {
 		c.settle(ctx, sc, sc.Next, scheduleOutcome{status: "missed", detail: "Daemon이 꺼져 있던 동안 실행 시각이 지났습니다."})
+		c.abandon(ctx, sc, scheduleRunID(sc.ID, sc.Next), openedFor(sc))
 		return true
 	}
 	if now.Sub(due) > scheduleMissAfter && openedFor(sc) == "" && sc.LastStatus != "deferred" {
@@ -345,11 +401,7 @@ func (c *scheduler) fire(ctx context.Context, sc schedule, now time.Time) bool {
 	opened := cmp.Or(out.session, openedFor(sc))
 	if now.Sub(due) > scheduleGiveUp && out.detail != scheduleUpdateWait {
 		c.settle(ctx, sc, sc.Next, scheduleOutcome{status: "missed", detail: fmt.Sprintf("%d분 동안 실행하지 못했습니다. %s", int(scheduleGiveUp/time.Minute), out.detail)})
-		// Nothing was queued for a session an attempt opened.
-		if opened != "" {
-			c.discard(ctx, sc, opened)
-		}
-		c.forget(scheduleRunID(sc.ID, sc.Next))
+		c.abandon(ctx, sc, scheduleRunID(sc.ID, sc.Next), opened)
 		return true
 	}
 	c.hold(ctx, sc, out.detail, opened)
@@ -392,8 +444,19 @@ func (c *scheduler) queue(ctx context.Context, sc schedule, id string, due int64
 		// A drained row is gone but its receipt stays: look at both before
 		// a new session is opened for a run that already happened.
 		var err error
-		if recorded, err = c.recorded(ctx, id); err != nil {
+		if recorded, err = promptQueued(ctx, c.db, id); err != nil {
 			return *deferredRun("실행 기록을 읽지 못해 다시 시도합니다.")
+		}
+	}
+	if !recorded {
+		if out := c.excused(ctx, sc, due); out != nil {
+			if out.status != "deferred" {
+				c.settle(ctx, sc, due, *out)
+				if due > 0 {
+					c.abandon(ctx, sc, id, openedFor(sc))
+				}
+			}
+			return *out
 		}
 	}
 	key, opened := row.Key, ""
@@ -417,13 +480,11 @@ func (c *scheduler) queue(ctx context.Context, sc schedule, id string, due int64
 			}
 			release()
 		}
-		callCtx, cancel := context.WithTimeout(ctx, scheduleCallLimit)
-		created, _, err := c.s.createSessionInStore(callCtx, &sc.storageScope, sessionRequest{Provider: sc.Provider, Agent: sc.Agent, Model: sc.Model,
-			Project: sc.Project, Workspace: sc.Workspace, Title: scheduleSessionTitle(sc)})
-		cancel()
+		created, err := c.open(ctx, sc, id)
 		if err != nil {
 			failure := sessionFailure(err)
 			c.settle(ctx, sc, due, failure)
+			c.abandon(ctx, sc, id, "")
 			return failure
 		}
 		key, opened = created, created
@@ -448,7 +509,7 @@ func (c *scheduler) queue(ctx context.Context, sc schedule, id string, due int64
 		result.session = opened
 	case opened != "" && (result.status == "skipped" || result.status == "failed"):
 		// Nothing was queued for the session this run opened.
-		c.discard(ctx, sc, opened)
+		c.abandon(ctx, sc, id, opened)
 	}
 	if result.status == "failed" {
 		c.settle(ctx, sc, due, result)
@@ -520,21 +581,41 @@ func (c *scheduler) reopened(ctx context.Context, sc schedule, id string) (strin
 	row, listed := c.s.sessions[key]
 	c.s.mu.Unlock()
 	if listed {
-		if row.Project == sc.Project && row.Workspace == sc.Workspace && row.Provider == sc.Provider && row.Agent == sc.Agent && row.Model == sc.Model {
+		workspace, _, err := c.place(ctx, sc, id)
+		if err != nil {
+			return "", deferredRun("작업 경로 등록을 확인하고 있습니다.")
+		}
+		if row.Project == sc.Project && row.Workspace == workspace && row.Provider == sc.Provider && row.Agent == sc.Agent && row.Model == sc.Model {
 			return key, nil
 		}
 		c.forget(id)
 		c.discard(ctx, sc, key)
 		return "", nil
 	}
+	workspace, _, err := c.place(ctx, sc, id)
+	if err != nil {
+		return "", deferredRun("작업 경로 등록을 확인하고 있습니다.")
+	}
 	probe, cancel := context.WithTimeout(ctx, 8*time.Second)
-	gone := c.s.queueOwnerGone(probe, key, sc.Project, sc.Workspace)
+	gone := c.s.queueOwnerGone(probe, key, sc.Project, workspace)
 	cancel()
 	if gone {
 		c.forget(id)
 		return "", nil
 	}
 	return "", deferredRun("세션 목록을 기다리고 있습니다.")
+}
+
+// abandon takes back what a run that is not made has left: the session it
+// opened, if it did, and the Worktree it made for that.
+func (c *scheduler) abandon(ctx context.Context, sc schedule, id, opened string) {
+	if opened != "" {
+		c.discard(ctx, sc, opened)
+	}
+	c.forget(id)
+	if sc.Worktree && sc.Session == "" {
+		c.s.managedTrees.drop(ctx, id)
+	}
 }
 
 // discard deletes a session a run opened and then queued nothing for.
@@ -689,6 +770,7 @@ const (
 	goneFolder       = "missing"
 	goneSession      = "deleted"
 	goneMoved        = "moved"
+	goneTask         = "task"
 )
 
 // scheduleNotice says that a schedule's target is gone (see review). Code is
@@ -705,6 +787,7 @@ var scheduleNoticeMessages = map[string]string{
 	goneFolder:       "작업 경로 폴더를 찾을 수 없습니다.",
 	goneSession:      "대상 세션이 삭제되었습니다.",
 	goneMoved:        "대상 세션의 작업 경로가 바뀌었습니다.",
+	goneTask:         "맡길 작업이 삭제되었습니다.",
 }
 
 // scheduleProvider is the Provider a run of sc uses: its session's, or the
@@ -855,6 +938,11 @@ func (c *scheduler) review(ctx context.Context) {
 				deleted[sc.Session] = true
 			}
 		}
+		if code == "" && !unsure && sc.Task != "" {
+			if _, err := c.task(ctx, sc); errors.Is(err, tasks.ErrNotFound) {
+				code = goneTask
+			}
+		}
 		if code != "" {
 			found[sc.ID] = scheduleNotice{Code: code, Message: scheduleNoticeMessages[code]}
 		}
@@ -909,12 +997,6 @@ func (c *scheduler) noticeOf(id string) *scheduleNotice {
 	return nil
 }
 
-func (c *scheduler) recorded(ctx context.Context, id string) (bool, error) {
-	var seen int
-	err := c.db.QueryRowContext(ctx, "SELECT (SELECT count(*) FROM prompt_queue WHERE id=?)+(SELECT count(*) FROM prompt_receipts WHERE request_id=?)", id, id).Scan(&seen)
-	return seen > 0, err
-}
-
 // commit writes the queue row and the schedule's record in one transaction.
 // A scheduled run (due > 0) also moves the schedule to its next due time,
 // and only if it is still due at due: an edit or a delete meanwhile wins.
@@ -923,6 +1005,16 @@ func (c *scheduler) recorded(ctx context.Context, id string) (bool, error) {
 func (c *scheduler) commit(ctx context.Context, sc schedule, id string, due int64, key string, recorded bool) scheduleOutcome {
 	s := c.s
 	retry := *deferredRun("실행 기록을 남기지 못해 다시 시도합니다.")
+	workspace, links, err := c.place(ctx, sc, id)
+	if err != nil {
+		return retry
+	}
+	of := "" // whose task it is
+	if sc.Task != "" {
+		if of, err = c.s.tasks.place(ctx, sc.Project); err != nil {
+			return retry
+		}
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	// Serialised with an unregister of the project, like any queue change.
@@ -948,40 +1040,34 @@ func (c *scheduler) commit(ctx context.Context, sc schedule, id string, due int6
 		return scheduleOutcome{status: "skipped"}
 	}
 	if fresh.Project != sc.Project || fresh.Workspace != sc.Workspace || fresh.Session != sc.Session ||
-		fresh.storageScope != sc.storageScope || fresh.Provider != sc.Provider || fresh.Agent != sc.Agent || fresh.Model != sc.Model {
+		fresh.storageScope != sc.storageScope || fresh.Provider != sc.Provider || fresh.Agent != sc.Agent || fresh.Model != sc.Model ||
+		fresh.Variant != sc.Variant || fresh.Worktree != sc.Worktree || fresh.Task != sc.Task {
 		// Pointed elsewhere since the run began: the edit wins, and a run
 		// still due goes where the schedule points now.
 		return scheduleOutcome{status: "skipped", detail: "예약의 대상이 바뀌었습니다. 다시 실행하세요.", code: http.StatusConflict}
 	}
 	if !recorded {
-		var seen int
-		if err = tx.QueryRow("SELECT (SELECT count(*) FROM prompt_queue WHERE id=?)+(SELECT count(*) FROM prompt_receipts WHERE request_id=?)", id, id).Scan(&seen); err != nil {
+		if recorded, err = promptQueued(ctx, tx, id); err != nil {
 			return retry
 		}
-		recorded = seen > 0
 	}
 	inserted := !recorded
+	s.mu.Lock()
+	row, listed := s.sessions[key]
+	p := s.providers[row.Provider]
+	s.mu.Unlock()
 	if inserted {
-		s.mu.Lock()
-		row, ok := s.sessions[key]
-		p := s.providers[row.Provider]
-		generation := s.generation
-		s.mu.Unlock()
-		if !ok || p == nil || row.StorageScope != sc.storageScope || row.Project != sc.Project || row.Workspace != sc.Workspace {
+		if !listed || p == nil || row.StorageScope != sc.storageScope || row.Project != sc.Project || row.Workspace != workspace {
 			return *deferredRun("세션 목록을 기다리고 있습니다.")
 		}
-		var count, total int
-		if err = tx.QueryRow("SELECT count(*),(SELECT count(*) FROM prompt_queue) FROM prompt_queue WHERE session=?", row.storedKey()).Scan(&count, &total); err != nil {
-			return retry
-		}
-		if count >= 32 || total >= 512 {
-			return *failedRun("대기열 한도에 도달했습니다.")
-		}
 		// The text as it is now: an edit made since the run began wins.
-		_, err = tx.Exec("INSERT INTO prompt_queue("+queueColumns+",position) VALUES(?,?,?,?,?,?,?,'waiting',1,(SELECT coalesce(max(position),0)+1 FROM prompt_queue WHERE session=?))",
-			id, row.storedKey(), row.Project, row.Workspace, p.epoch, generation, fresh.Text, row.storedKey())
+		if sc.Task != "" {
+			err = s.tasks.handOver(ctx, tx, of, sc.Task, tasks.Actor{Kind: tasks.App}, id, row, p, fresh.Text, links...)
+		} else {
+			err = queuePrompt(ctx, tx, queueItem{ID: id, Session: row.storedKey(), Project: row.Project, Workspace: row.Workspace, Epoch: p.epoch, Generation: s.generation, Text: fresh.Text})
+		}
 		if err != nil {
-			return retry
+			return refusedRun(err, retry)
 		}
 	}
 	now := c.now()
@@ -991,11 +1077,16 @@ func (c *scheduler) commit(ctx context.Context, sc schedule, id string, due int6
 		if dueTime := time.UnixMilli(due); dueTime.After(ref) {
 			ref = dueTime
 		}
+		fresh.Runs++
 		next, enabled = c.following(fresh, ref)
 		at = due
 	}
-	_, err = tx.Exec("UPDATE prompt_schedules SET next=?,enabled=?,last_at=?,last_status='queued',last_detail='',last_session=CASE WHEN ?='' THEN last_session ELSE ? END WHERE id=?",
-		next, enabled, at, key, key, sc.ID)
+	if key != "" {
+		fresh.LastSession, fresh.ran = key, storedKey(sc.storageScope, key)
+	}
+	old, other := fresh.dueColumns(next)
+	_, err = tx.Exec("UPDATE prompt_schedules SET next=?,due=?,enabled=?,runs=?,last_at=?,last_status='queued',last_detail='',last_session=?,ran=? WHERE id=?",
+		old, other, enabled, fresh.Runs, at, fresh.LastSession, fresh.ran, sc.ID)
 	if err == nil {
 		err = tx.Commit()
 	}
@@ -1004,27 +1095,36 @@ func (c *scheduler) commit(ctx context.Context, sc schedule, id string, due int6
 	}
 	if inserted {
 		s.notifyQueue()
+		if sc.Task != "" {
+			s.tasks.changed(of)
+		}
 		s.note("info", "schedule.fired", diagEvent{Session: key, Message: "예약한 프롬프트를 대기열에 넣었습니다. (예약 " + sc.ID + ")"})
 	}
 	return scheduleOutcome{status: "queued", session: key}
 }
 
 // following is the due time after now for a schedule that just ran or was
-// passed over; a once schedule is done.
+// passed over, and whether there is one: a once schedule is done, and so is one
+// that made its last run or is past its last day.
 func (c *scheduler) following(sc schedule, now time.Time) (int64, bool) {
-	if sc.Repeat == repeatOnce {
+	var next time.Time
+	switch {
+	case sc.Repeat == repeatOnce, sc.MaxRuns > 0 && sc.Runs >= sc.MaxRuns:
 		return 0, false
+	case sc.Repeat == repeatInterval:
+		next = nextInterval(sc.At, sc.Every, now)
+	default:
+		next = nextRun(sc.Repeat, sc.Days, sc.Minute, now, c.loc)
 	}
-	next := nextRun(sc.Repeat, sc.Days, sc.Minute, now, c.loc)
-	if next.IsZero() {
+	if next.IsZero() || sc.Until != "" && next.In(c.loc).Format(time.DateOnly) > sc.Until {
 		return 0, false
 	}
 	return next.UnixMilli(), true
 }
 
-// settle records a run that did not reach the queue (missed or failed). A
-// scheduled run moves the schedule on to its next due time; disable turns it
-// off. "지금 실행" (due 0) leaves the due time as it is.
+// settle records a run that did not reach the queue (missed, passed, ended or
+// failed). A scheduled run moves the schedule on to its next due time; disable
+// turns it off. "지금 실행" (due 0) leaves the due time as it is.
 func (c *scheduler) settle(ctx context.Context, sc schedule, due int64, out scheduleOutcome) {
 	now := c.now()
 	c.mu.Lock()
@@ -1044,10 +1144,11 @@ func (c *scheduler) settle(ctx context.Context, sc schedule, due int64, out sche
 		if out.disable {
 			next, enabled = 0, false
 		}
-		_, err = c.db.ExecContext(ctx, "UPDATE prompt_schedules SET next=?,enabled=?,last_at=?,last_status=?,last_detail=?,last_session='' WHERE id=? AND enabled=1 AND next=?",
-			next, enabled, at, out.status, out.detail, sc.ID, due)
+		old, other := sc.dueColumns(next)
+		_, err = c.db.ExecContext(ctx, "UPDATE prompt_schedules SET next=?,due=?,enabled=?,last_at=?,last_status=?,last_detail=?,last_session='' WHERE id=? AND enabled=1 AND "+scheduleDue+"=?",
+			old, other, enabled, at, out.status, out.detail, sc.ID, due)
 	case out.disable:
-		_, err = c.db.ExecContext(ctx, "UPDATE prompt_schedules SET next=0,enabled=0,last_at=?,last_status=?,last_detail=?,last_session='' WHERE id=?", at, out.status, out.detail, sc.ID)
+		_, err = c.db.ExecContext(ctx, "UPDATE prompt_schedules SET next=0,due=0,enabled=0,last_at=?,last_status=?,last_detail=?,last_session='' WHERE id=?", at, out.status, out.detail, sc.ID)
 	default:
 		_, err = c.db.ExecContext(ctx, "UPDATE prompt_schedules SET last_at=?,last_status=?,last_detail=?,last_session='' WHERE id=?", at, out.status, out.detail, sc.ID)
 	}
@@ -1055,8 +1156,11 @@ func (c *scheduler) settle(ctx context.Context, sc schedule, due int64, out sche
 		return
 	}
 	code, message := "schedule.failed", "예약을 실행하지 못했습니다. "
-	if out.status == "missed" {
+	switch out.status {
+	case "missed":
 		code, message = "schedule.missed", "예약한 실행을 건너뛰었습니다. "
+	case "passed", "ended":
+		return // as it is meant to be: the schedule itself says so
 	}
 	c.s.note("warn", code, diagEvent{Session: sc.Session, Message: message + out.detail + " (예약 " + sc.ID + ")"})
 }
@@ -1069,7 +1173,7 @@ func (c *scheduler) hold(ctx context.Context, sc schedule, detail, session strin
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	_, _ = c.db.ExecContext(ctx, "UPDATE prompt_schedules SET last_at=?,last_status='deferred',last_detail=?,last_session=? WHERE id=? AND enabled=1 AND next=?",
+	_, _ = c.db.ExecContext(ctx, "UPDATE prompt_schedules SET last_at=?,last_status='deferred',last_detail=?,last_session=? WHERE id=? AND enabled=1 AND "+scheduleDue+"=?",
 		sc.Next, detail, session, sc.ID, sc.Next)
 }
 
@@ -1083,11 +1187,7 @@ func scheduleSessionTitle(sc schedule) string {
 	if title == "" {
 		title = firstPromptTitle(sc.Text)
 	}
-	for len(title) > 240 {
-		_, size := utf8.DecodeLastRuneInString(title)
-		title = title[:len(title)-size]
-	}
-	return strings.TrimSpace(title)
+	return cutTitle(title)
 }
 
 // scheduleDay reports whether a repeating schedule runs on weekday wd.
@@ -1119,6 +1219,20 @@ func nextRun(repeat string, days, minute int, after time.Time, loc *time.Locatio
 		}
 	}
 	return time.Time{}
+}
+
+// nextInterval is the first run of an interval schedule after after: its first
+// one, or that and so many times its minutes. What a run took, or one that was
+// missed, does not move the ones that follow.
+func nextInterval(first int64, every int, after time.Time) time.Time {
+	step := int64(every) * time.Minute.Milliseconds()
+	if step <= 0 {
+		return time.Time{}
+	}
+	if behind := after.UnixMilli() - first; behind >= 0 {
+		first += (behind/step + 1) * step
+	}
+	return time.UnixMilli(first)
 }
 
 // zoneName names loc for the browser: an IANA name when the host says which
@@ -1174,6 +1288,7 @@ var scheduleIDPattern = regexp.MustCompile(`^sch_[0-9a-f]{16}$`)
 
 func (c *scheduler) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/schedules", c.list)
+	mux.HandleFunc("GET /api/calendar", c.calendar)
 	mux.HandleFunc("POST /api/schedules", c.create)
 	mux.HandleFunc("PATCH /api/schedules/{id}", c.update)
 	mux.HandleFunc("DELETE /api/schedules/{id}", c.remove)
@@ -1219,10 +1334,10 @@ func (c *scheduler) list(w http.ResponseWriter, r *http.Request) {
 }
 
 type scheduleInput struct {
-	Project, Workspace, Session, Provider, Agent, Model, Title, Text, Repeat *string
-	Days, Minute                                                             *int
-	At                                                                       *int64
-	Enabled                                                                  *bool
+	Project, Workspace, Session, Provider, Agent, Model, Variant, Title, Text, Task, Repeat, Until *string
+	Days, Minute, Every, MaxRuns                                                                   *int
+	At                                                                                             *int64
+	Enabled, Worktree                                                                              *bool
 }
 
 // apply copies the fields the request names onto sc and reports whether its
@@ -1246,20 +1361,29 @@ func (in scheduleInput) apply(sc *schedule) (target, timing bool) {
 	text(&sc.Provider, in.Provider, &target)
 	text(&sc.Agent, in.Agent, &target)
 	text(&sc.Model, in.Model, &target)
+	text(&sc.Variant, in.Variant, &target)
+	text(&sc.Task, in.Task, &target)
 	var unused bool
 	text(&sc.Title, in.Title, &unused)
 	text(&sc.Text, in.Text, &unused)
 	text(&sc.Repeat, in.Repeat, &timing)
+	text(&sc.Until, in.Until, &timing)
 	number(&sc.Days, in.Days)
 	number(&sc.Minute, in.Minute)
+	number(&sc.Every, in.Every)
+	number(&sc.MaxRuns, in.MaxRuns)
 	if in.At != nil && *in.At != sc.At {
 		sc.At = *in.At
 		timing = true
 	}
-	if in.Enabled != nil && *in.Enabled != sc.Enabled {
-		sc.Enabled = *in.Enabled
-		timing = true
+	flag := func(dst *bool, src *bool, changed *bool) {
+		if src != nil && *src != *dst {
+			*dst = *src
+			*changed = true
+		}
 	}
+	flag(&sc.Worktree, in.Worktree, &target)
+	flag(&sc.Enabled, in.Enabled, &timing)
 	return target, timing
 }
 
@@ -1270,7 +1394,7 @@ func (in scheduleInput) apply(sc *schedule) (target, timing bool) {
 // or the schedule is being turned on. On success the target project stays
 // read-locked until unlock is called, so an unregister cannot slip in before
 // the row is written.
-func (c *scheduler) check(sc *schedule, target, timing bool, now time.Time) (unlock func(), refusal *requestError) {
+func (c *scheduler) check(ctx context.Context, sc *schedule, target, timing bool, now time.Time) (unlock func(), refusal *requestError) {
 	s := c.s
 	sc.Title = strings.TrimSpace(sc.Title)
 	if len(sc.Title) > scheduleTitleBytes {
@@ -1279,20 +1403,31 @@ func (c *scheduler) check(sc *schedule, target, timing bool, now time.Time) (unl
 	if strings.ContainsFunc(sc.Title, unicode.IsControl) {
 		return nil, refuse(400, "예약 이름은 한 줄로 입력하세요.")
 	}
-	if strings.TrimSpace(sc.Text) == "" || len(sc.Text) > scheduleTextBytes {
+	if sc.Task == "" && strings.TrimSpace(sc.Text) == "" || len(sc.Text) > scheduleTextBytes {
 		return nil, refuse(400, "예약할 메시지 길이를 확인하세요.")
 	}
 	switch sc.Repeat {
 	case repeatOnce:
-		sc.Days, sc.Minute = 0, 0
+		sc.Days, sc.Minute, sc.Every, sc.MaxRuns, sc.Until = 0, 0, 0, 0, ""
 		if sc.At <= 0 || sc.At > now.AddDate(10, 0, 0).UnixMilli() {
 			return nil, refuse(400, "실행 시각을 확인하세요.")
 		}
 		if sc.Enabled && timing && sc.At <= now.UnixMilli() {
 			return nil, refuse(400, "실행 시각이 이미 지났습니다. 앞으로의 시각을 고르세요.")
 		}
+	case repeatInterval:
+		sc.Days, sc.Minute = 0, 0
+		if sc.Every < scheduleEveryMin || sc.Every > scheduleEveryMax {
+			return nil, refuse(400, "실행 간격은 5분부터 7일까지 정할 수 있습니다.")
+		}
+		if sc.At <= 0 {
+			sc.At = now.Add(time.Duration(sc.Every) * time.Minute).UnixMilli()
+		}
+		if sc.At > now.AddDate(10, 0, 0).UnixMilli() {
+			return nil, refuse(400, "실행 시각을 확인하세요.")
+		}
 	case repeatDaily, repeatWeekdays, repeatWeekly:
-		sc.At = 0
+		sc.At, sc.Every = 0, 0
 		if sc.Minute < 0 || sc.Minute >= 24*60 {
 			return nil, refuse(400, "실행 시각을 확인하세요.")
 		}
@@ -1303,6 +1438,15 @@ func (c *scheduler) check(sc *schedule, target, timing bool, now time.Time) (unl
 		}
 	default:
 		return nil, refuse(400, "반복 방식을 확인하세요.")
+	}
+	if _, err := time.Parse(time.DateOnly, sc.Until); err != nil && sc.Until != "" {
+		return nil, refuse(400, "종료일을 확인하세요.")
+	}
+	if sc.MaxRuns < 0 || sc.MaxRuns > scheduleRunsMax {
+		return nil, refuse(400, fmt.Sprintf("최대 횟수는 %d번까지 정할 수 있습니다.", scheduleRunsMax))
+	}
+	if sc.Enabled && sc.MaxRuns > 0 && sc.Runs >= sc.MaxRuns {
+		return nil, refuse(400, fmt.Sprintf("이미 %d번 실행했습니다. 최대 횟수를 더 크게 정하세요.", sc.Runs))
 	}
 	lock := s.projectLock(sc.Project)
 	if lock == nil {
@@ -1322,7 +1466,7 @@ func (c *scheduler) check(sc *schedule, target, timing bool, now time.Time) (unl
 		return fail(400, "등록된 프로젝트와 작업 경로를 선택하세요.")
 	}
 	if sc.Session != "" {
-		if sc.Provider != "" || sc.Agent != "" || sc.Model != "" {
+		if sc.Provider != "" || sc.Agent != "" || sc.Model != "" || sc.Variant != "" || sc.Worktree {
 			return fail(400, "대상 세션과 새 세션 설정을 함께 지정할 수 없습니다.")
 		}
 		if target || (sc.Enabled && timing) {
@@ -1380,19 +1524,41 @@ func (c *scheduler) check(sc *schedule, target, timing bool, now time.Time) (unl
 			if !slices.Contains(choices.agents, sc.Agent) || !slices.Contains(choices.models, sc.Model) {
 				return fail(400, "사용 가능한 모델과 Agent 모드를 다시 선택하세요.")
 			}
+			if sc.Variant != "" && !slices.Contains(choices.variants[sc.Model], sc.Variant) {
+				return fail(400, "선택한 모델에서 쓸 수 있는 Variant를 다시 선택하세요.")
+			}
+		}
+	}
+	if sc.Task != "" {
+		if refusal := c.checkTask(ctx, sc, target); refusal != nil {
+			return fail(refusal.status, refusal.message)
 		}
 	}
 	switch {
 	case !sc.Enabled:
 		sc.Next = 0
+	case sc.Repeat == repeatOnce && (timing || sc.Next == 0):
+		sc.Next = sc.At
 	case timing || sc.Next == 0:
-		if sc.Repeat == repeatOnce {
-			sc.Next = sc.At
-		} else {
-			sc.Next, _ = c.following(*sc, now)
+		if sc.Next, ok = c.following(*sc, now); !ok {
+			return fail(400, "종료일까지 실행할 시각이 없습니다. 종료일을 늦추세요.")
 		}
 	}
 	return lock.RUnlocker(), nil
+}
+
+// scheduleSet are the columns that a request sets, in the order of values.
+var scheduleSet = []string{"project", "workspace", "session", "provider", "agent", "model", "variant", "title", "text", "note", "task", "worktree",
+	"repeat", "days", "minute", "at", "every", "max_runs", "runs", "until", "enabled", "next", "due", "updated", "storage_scope"}
+
+func (sc schedule) values() []any {
+	text, note := sc.Text, ""
+	if sc.Task != "" {
+		text, note = sc.told, sc.Text // an older version sends the text as it is
+	}
+	next, due := sc.dueColumns(sc.Next)
+	return []any{sc.Project, sc.Workspace, sc.Session, sc.Provider, sc.Agent, sc.Model, sc.Variant, sc.Title, text, note, sc.Task, sc.Worktree,
+		sc.Repeat, sc.Days, sc.Minute, sc.At, sc.Every, sc.MaxRuns, sc.Runs, sc.Until, sc.Enabled, next, due, sc.Updated, sc.storageScope}
 }
 
 func (c *scheduler) create(w http.ResponseWriter, r *http.Request) {
@@ -1405,7 +1571,7 @@ func (c *scheduler) create(w http.ResponseWriter, r *http.Request) {
 	in.apply(&sc)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	unlock, refusal := c.check(&sc, true, true, now)
+	unlock, refusal := c.check(r.Context(), &sc, true, true, now)
 	if refusal != nil {
 		http.Error(w, refusal.message, refusal.status)
 		return
@@ -1420,8 +1586,8 @@ func (c *scheduler) create(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("예약은 %d개까지 만들 수 있습니다.", scheduleLimit), http.StatusConflict)
 		return
 	}
-	_, err := c.db.ExecContext(r.Context(), "INSERT INTO prompt_schedules("+scheduleColumns+") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,'','','',?)",
-		sc.ID, sc.Project, sc.Workspace, sc.Session, sc.Provider, sc.Agent, sc.Model, sc.Title, sc.Text, sc.Repeat, sc.Days, sc.Minute, sc.At, sc.Enabled, sc.Next, sc.Created, sc.Updated, sc.storageScope)
+	_, err := c.db.ExecContext(r.Context(), "INSERT INTO prompt_schedules(id,created,"+strings.Join(scheduleSet, ",")+") VALUES(?,?"+strings.Repeat(",?", len(scheduleSet))+")",
+		append([]any{sc.ID, sc.Created}, sc.values()...)...)
 	if err != nil {
 		http.Error(w, "예약을 저장하지 못했습니다.", 500)
 		return
@@ -1458,17 +1624,19 @@ func (c *scheduler) update(w http.ResponseWriter, r *http.Request) {
 	target, timing := in.apply(&sc)
 	if sc.Enabled && !wasOn {
 		timing = true
+		if sc.MaxRuns > 0 && sc.Runs >= sc.MaxRuns {
+			sc.Runs = 0 // it made them all: again from the start
+		}
 	}
 	now := c.now()
-	unlock, refusal := c.check(&sc, target, timing, now)
+	unlock, refusal := c.check(r.Context(), &sc, target, timing, now)
 	if refusal != nil {
 		http.Error(w, refusal.message, refusal.status)
 		return
 	}
 	defer unlock()
 	sc.Updated = now.UnixMilli()
-	res, err := c.db.ExecContext(r.Context(), "UPDATE prompt_schedules SET project=?,workspace=?,session=?,provider=?,agent=?,model=?,title=?,text=?,repeat=?,days=?,minute=?,at=?,enabled=?,next=?,updated=?,storage_scope=? WHERE id=?",
-		sc.Project, sc.Workspace, sc.Session, sc.Provider, sc.Agent, sc.Model, sc.Title, sc.Text, sc.Repeat, sc.Days, sc.Minute, sc.At, sc.Enabled, sc.Next, sc.Updated, sc.storageScope, sc.ID)
+	res, err := c.db.ExecContext(r.Context(), "UPDATE prompt_schedules SET "+strings.Join(scheduleSet, "=?,")+"=? WHERE id=?", append(sc.values(), sc.ID)...)
 	if err != nil {
 		http.Error(w, "예약을 저장하지 못했습니다.", 500)
 		return
@@ -1525,7 +1693,11 @@ func (c *scheduler) runNow(w http.ResponseWriter, r *http.Request) {
 	}
 	// The Daemon's lifetime, as for POST /api/sessions: a session opened
 	// for this run outlives a browser that stops waiting.
-	ctx, cancel := context.WithTimeout(c.s.lifetime, scheduleCallLimit+10*time.Second)
+	limit := scheduleCallLimit
+	if sc.Worktree {
+		limit = assignTimeLimit
+	}
+	ctx, cancel := context.WithTimeout(c.s.lifetime, limit+10*time.Second)
 	defer cancel()
 	out := c.queue(ctx, sc, token()[:32], 0)
 	if out.status != "queued" {

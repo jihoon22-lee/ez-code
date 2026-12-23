@@ -127,9 +127,7 @@ func TestATaskFollowsItsSession(t *testing.T) {
 	if _, err := f.db.Exec("DELETE FROM prompt_queue"); err != nil {
 		t.Fatal(err)
 	}
-	f.s.mu.Lock()
-	f.s.queued = map[string]int{}
-	f.s.mu.Unlock()
+	f.s.showQueue(t.Context())
 	f.works(t, "failed")
 	if next := service.follow(t.Context()); next <= 0 || next > followSettle {
 		t.Errorf("looks again after %v", next)

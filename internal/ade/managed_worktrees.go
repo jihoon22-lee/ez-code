@@ -354,6 +354,93 @@ func (t *worktreeService) makeFor(ctx context.Context, workspace, id, branch, us
 	return item, nil
 }
 
+// made is the Worktree that was made under a request's ID, if there is one.
+func (t *worktreeService) made(ctx context.Context, id string) (managedWorkspace, bool, error) {
+	rows, err := t.state.registry.db.QueryContext(ctx, "SELECT "+managedColumns+" FROM managed_worktrees WHERE id=? AND status<>'creating'", id)
+	if err != nil {
+		return managedWorkspace{}, false, err
+	}
+	items, err := scanManaged(rows)
+	if err != nil || len(items) == 0 {
+		return managedWorkspace{}, false, err
+	}
+	return items[0], true, nil
+}
+
+// drop takes back the Worktree that was made under an ID for a session that
+// then got no prompt, if there is one and nobody has used it: Git keeps one
+// with a file that is not in its commit, and a branch that moved stays too.
+// One that is kept is in the user's list of Worktrees.
+func (t *worktreeService) drop(ctx context.Context, id string) {
+	ctx, cancel := managedTimeout(context.WithoutCancel(ctx))
+	defer cancel()
+	item, found, err := t.made(ctx, id)
+	if err != nil || !found || item.Status != "ready" {
+		return
+	}
+	_, source, release, ok := t.state.holdWorkspace(item.Source, true)
+	if !ok {
+		return
+	}
+	defer release()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.state.mu.Lock()
+	used := false
+	for _, row := range t.state.sessions {
+		used = used || row.Workspace == item.Workspace
+	}
+	t.state.mu.Unlock()
+	if used || t.workspaceBusy(item.Project, item.Workspace) {
+		return
+	}
+	if checkManagedRepo(ctx, item.Directory, item.Common) != nil || !sameGitCommon(commonGitDirectory(source.Directory), item.Common) {
+		return
+	}
+	if backlink, err := managedWorktreeBacklink(ctx, item.Directory); err != nil || backlink != filepath.Join(item.Directory, ".git") {
+		return
+	}
+	if head, err := managedOID(ctx, item.Directory, "rev-parse", "HEAD"); err != nil || head != item.Base {
+		return
+	}
+	if _, err = managedGit(ctx, source.Directory, "", 32<<10, "worktree", "remove", item.Directory); err == nil {
+		if err = errors.Join(t.detach(ctx, item), dropCreatedBranch(ctx, source.Directory, item)); err == nil {
+			_, err = t.state.registry.db.ExecContext(ctx, "DELETE FROM managed_worktrees WHERE id=? AND status='ready'", item.ID)
+		}
+	}
+	if err != nil {
+		log.Printf("could not take back the unused managed worktree %s: %v", item.ID, err)
+	}
+}
+
+// detach takes the Workspace of a Worktree that is no longer where it was out
+// of its Project.
+func (t *worktreeService) detach(ctx context.Context, item managedWorkspace) error {
+	s := t.state
+	s.mu.Lock()
+	project, ok := s.projects[item.Project]
+	s.mu.Unlock()
+	if !ok {
+		return errManagedConflict
+	}
+	ws, found := project.workspace(item.Workspace)
+	if !found {
+		return nil
+	}
+	updated, err := s.registry.detachWorkspace(item.Project, ws.ID)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.projects[item.Project] = updated
+	s.projectsChanged()
+	s.forgetWorkspaceSessions(item.Project, ws.ID, []Workspace{ws})
+	s.emit("", "projects", s.projectList())
+	s.mu.Unlock()
+	s.forgetLeft(ctx)
+	return nil
+}
+
 // freeBranch is name, or name with the first number that no branch has yet.
 func freeBranch(ctx context.Context, dir, name string) (string, error) {
 	ctx, cancel := managedTimeout(ctx)
@@ -804,25 +891,8 @@ func (t *worktreeService) finishReclaim(ctx context.Context, item *managedWorksp
 	if err != nil || backlink != filepath.Join(dest, ".git") {
 		return errManagedConflict
 	}
-	s := t.state
-	s.mu.Lock()
-	project, ok := s.projects[item.Project]
-	s.mu.Unlock()
-	if !ok {
-		return errManagedConflict
-	}
-	if ws, found := project.workspace(item.Workspace); found {
-		updated, err := s.registry.detachWorkspace(item.Project, ws.ID)
-		if err != nil {
-			return err
-		}
-		s.mu.Lock()
-		s.projects[item.Project] = updated
-		s.projectsChanged()
-		s.forgetWorkspaceSessions(item.Project, ws.ID, []Workspace{ws})
-		s.emit("", "projects", s.projectList())
-		s.mu.Unlock()
-		s.forgetLeft(ctx)
+	if err := t.detach(ctx, *item); err != nil {
+		return err
 	}
 	item.Status = "archived"
 	item.Directory = dest

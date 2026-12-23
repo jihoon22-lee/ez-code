@@ -132,6 +132,21 @@ var registrySteps = []storeStep{
 		last_detail TEXT NOT NULL DEFAULT '', last_session TEXT NOT NULL DEFAULT '')`},
 
 	{table: "prompt_schedules", column: "storage_scope", stmt: "ALTER TABLE prompt_schedules ADD COLUMN storage_scope TEXT NOT NULL DEFAULT ''"},
+	// v0.12.0: the task a schedule works on (note is what the user adds to it), a
+	// Worktree for each run, a variant, runs every so many minutes, and an end.
+	// Older versions run every row whose next is set. A schedule that uses one of
+	// these would not do there what the user set, so its next stays 0 and its
+	// due time is in due.
+	{table: "prompt_schedules", column: "task", stmt: "ALTER TABLE prompt_schedules ADD COLUMN task TEXT NOT NULL DEFAULT ''"},
+	{table: "prompt_schedules", column: "note", stmt: "ALTER TABLE prompt_schedules ADD COLUMN note TEXT NOT NULL DEFAULT ''"},
+	{table: "prompt_schedules", column: "worktree", stmt: "ALTER TABLE prompt_schedules ADD COLUMN worktree INTEGER NOT NULL DEFAULT 0"},
+	{table: "prompt_schedules", column: "variant", stmt: "ALTER TABLE prompt_schedules ADD COLUMN variant TEXT NOT NULL DEFAULT ''"},
+	{table: "prompt_schedules", column: "every", stmt: "ALTER TABLE prompt_schedules ADD COLUMN every INTEGER NOT NULL DEFAULT 0"},
+	{table: "prompt_schedules", column: "max_runs", stmt: "ALTER TABLE prompt_schedules ADD COLUMN max_runs INTEGER NOT NULL DEFAULT 0"},
+	{table: "prompt_schedules", column: "runs", stmt: "ALTER TABLE prompt_schedules ADD COLUMN runs INTEGER NOT NULL DEFAULT 0"},
+	{table: "prompt_schedules", column: "until", stmt: "ALTER TABLE prompt_schedules ADD COLUMN until TEXT NOT NULL DEFAULT ''"},
+	{table: "prompt_schedules", column: "due", stmt: "ALTER TABLE prompt_schedules ADD COLUMN due INTEGER NOT NULL DEFAULT 0"},
+	{table: "prompt_schedules", column: "ran", stmt: "ALTER TABLE prompt_schedules ADD COLUMN ran TEXT NOT NULL DEFAULT ''"},
 
 	// A2A tokens, one per Project. A Project unregistered by a release that
 	// does not know the table leaves its row behind; initA2ATokens prunes it.

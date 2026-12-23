@@ -172,15 +172,8 @@ func (s *Store) Assign(ctx context.Context, tx *sql.Tx, place, id string, by Act
 	if err := t.Assignable(); err != nil {
 		return Task{}, err
 	}
-	if have := len(t.Links); have+len(links) > maxLinks {
-		for _, l := range links {
-			if t.link(l.Kind, l.Target) >= 0 {
-				have--
-			}
-		}
-		if have+len(links) > maxLinks {
-			return Task{}, tooManyLinks()
-		}
+	if err := w.makeRoom(t, links); err != nil {
+		return Task{}, err
 	}
 	if err := w.setLinks(t.ID, links...); err != nil {
 		return Task{}, err
@@ -203,4 +196,34 @@ func (s *Store) Assign(ctx context.Context, tx *sql.Tx, place, id string, by Act
 		return Task{}, err
 	}
 	return t.Task, w.record(t.ID, log...)
+}
+
+// makeRoom sees to it that a task can have the links of an assignment too. A
+// schedule brings a session with every run, and maybe a Worktree: there the
+// oldest ones go.
+func (w *txn) makeRoom(t stored, links []Link) error {
+	over := len(t.Links) - maxLinks
+	for _, l := range links {
+		if t.link(l.Kind, l.Target) < 0 {
+			over++
+		}
+	}
+	if over <= 0 {
+		return nil
+	}
+	var old []Link // the oldest first, as t has them
+	for _, l := range t.Links {
+		if (l.Kind == LinkSession || l.Kind == LinkWorkspace) && !slices.ContainsFunc(links, func(n Link) bool { return n.Kind == l.Kind && n.Target == l.Target }) {
+			old = append(old, l)
+		}
+	}
+	if w.by.Kind != App || len(old) < over {
+		return tooManyLinks()
+	}
+	for _, l := range old[:over] {
+		if err := w.exec("DELETE FROM task_links WHERE item=? AND kind=? AND target=?", t.ID, l.Kind, l.Target); err != nil {
+			return err
+		}
+	}
+	return nil
 }

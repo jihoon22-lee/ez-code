@@ -168,24 +168,17 @@ func (t *taskService) takesTasks(at taskScope, key string) error {
 func (t *taskService) handNew(ctx context.Context, at taskScope, task tasks.Task, store *string, in taskAssignment) error {
 	req := sessionRequest{Provider: in.Provider, Agent: in.Agent, Model: in.Model, Variant: in.Variant,
 		Project: at.project.ID, Workspace: in.Workspace, Title: taskSessionTitle(task)}
-	var links []tasks.Link
+	var own *ownWorktree
 	if in.Worktree != nil {
-		// What would keep the session from opening shows before there is a
-		// Worktree for it.
-		_, _, ws, release, err := t.s.prepareSession(store, &req)
-		if err != nil {
-			return err
-		}
-		release()
-		tree, err := t.s.managedTrees.makeFor(ctx, ws.ID, in.RequestID, in.Worktree.Branch, fmt.Sprintf("task-%d", task.Number))
-		if err != nil {
-			return err
-		}
-		req.Workspace, links = tree.Workspace, []tasks.Link{tree.link()}
+		own = &ownWorktree{id: in.RequestID, branch: in.Worktree.Branch, usual: taskBranch(task)}
 	}
-	key, _, err := t.s.createSessionInStore(ctx, store, req)
+	key, tree, err := t.s.openSessionIn(ctx, store, req, own)
 	if err != nil {
 		return err
+	}
+	var links []tasks.Link
+	if own != nil {
+		links = append(links, tree.link())
 	}
 	t.s.mu.Lock()
 	scope := t.s.sessions[key].StorageScope
@@ -195,6 +188,34 @@ func (t *taskService) handNew(ctx context.Context, at taskScope, task tasks.Task
 	}
 	return err
 }
+
+// ownWorktree is a Worktree to make for a session: under the ID of the request
+// for it, on the branch it names, or else on one with the usual name.
+type ownWorktree struct{ id, branch, usual string }
+
+// openSessionIn opens a session that is to get a prompt, in a Worktree of its
+// own when there is one to make. Without the session the Worktree stays, for
+// the next try with the same ID or for whoever drops it.
+func (s *State) openSessionIn(ctx context.Context, store *string, req sessionRequest, own *ownWorktree) (key string, tree managedWorkspace, err error) {
+	if own != nil {
+		// What would keep the session from opening shows before there is a
+		// Worktree for it.
+		_, _, ws, release, err := s.prepareSession(store, &req)
+		if err != nil {
+			return "", tree, err
+		}
+		release()
+		if tree, err = s.managedTrees.makeFor(ctx, ws.ID, own.id, own.branch, own.usual); err != nil {
+			return "", tree, err
+		}
+		req.Workspace = tree.Workspace
+	}
+	key, _, err = s.createSessionInStore(ctx, store, req)
+	return key, tree, err
+}
+
+// taskBranch names the branch that work on a task goes to.
+func taskBranch(task tasks.Task) string { return fmt.Sprintf("task-%d", task.Number) }
 
 // link ties a task to the Worktree that was made for it.
 func (w managedWorkspace) link() tasks.Link {
