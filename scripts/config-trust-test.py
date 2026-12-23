@@ -344,8 +344,8 @@ def probe_session_reads(probe):
     """Native answers each of sessionReads without reading the session's folder.
 
     Sent straight to the serve, for sessions whose folder it has not loaded
-    (the second one is the one deleted). The control: the pending
-    permissions of a session do read the folder, and its config then runs.
+    (the second one is the one deleted). The control: a compaction of a
+    session does read the folder, and its config then runs.
     """
     ident, folder = probe["ident"], str(probe["workspace"])
     session_path = "/api/session/" + quote(probe["key"].split("~", 1)[1], safe="")
@@ -363,9 +363,11 @@ def probe_session_reads(probe):
         time.sleep(1)
         assert folder not in loaded(ident), f"{probe['version']}: {method} {path} loaded the session's folder"
     nothing_ran([probe], 4, f"after the {len(asked)} requests the Daemon may send about a session it has no row for")
-    native(ident, "GET", session_path + "/permission")
+    # Not the pending permissions: the older pins read the folder for them,
+    # 2.6.7 answers them without. A compaction reads it on every pin.
+    native(ident, "POST", session_path + "/compact", {})
     wait_until(lambda: folder in loaded(ident) and ran(probe), timeout=30,
-               message=f"{probe['version']}: the pending permissions of the session did not read its folder: the probe shows nothing")
+               message=f"{probe['version']}: a compaction of the session did not read its folder: the probe shows nothing")
     return len(asked)
 
 
@@ -398,7 +400,7 @@ def held_sessions(cases):
     for probe in probes:
         asked = probe_session_reads(probe)
     print(f"config trust: the {asked} requests the Daemon may send about a session it has no row for, sent straight to each "
-          "Provider for a session whose folder it had not loaded: none loaded the folder; its pending permissions did (control)",
+          "Provider for a session whose folder it had not loaded: none loaded the folder; a compaction of it did (control)",
           flush=True)
     for item in held:
         requests = route_requests(item)

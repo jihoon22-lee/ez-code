@@ -45,8 +45,8 @@ import (
 //
 // A request that names only a session carries no folder, and Native reads
 // the session's folder for some of them (the pending permissions of the
-// session, a prompt, a command, a compaction, a fork: seen on the three
-// binaries with a folder that had been dropped). Provider.request goes by
+// session before 2.6.7, a prompt, a command, a compaction, a fork: seen on
+// the binaries with a folder that had been dropped). Provider.request goes by
 // the folder of the Daemon's row for the session. A session the Daemon has
 // no row for is asked only what Native answers without reading its folder
 // (sessionReads). The routes that send one for a session row also ask
