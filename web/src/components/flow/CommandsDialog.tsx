@@ -77,7 +77,7 @@ export function CommandsDialog({ project, onClose }: { project: string; onClose:
       }}
       title="준비 명령과 검사"
       description={name}
-      className="max-w-2xl!"
+      className="max-w-2xl"
     >
       {theirs && mine ? (
         <ConflictChoice

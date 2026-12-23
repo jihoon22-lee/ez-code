@@ -42,7 +42,9 @@ export function Modal({
             // An even height puts a full-height dialog on whole pixels. Between them, a line of the text that
             // scrolls behind DialogActions shows at the lower edge.
             "supports-[height:round(down,1px,1px)]:max-h-[round(down,86dvh,2px)]",
-            "ez-modal-content fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-[calc(100vw-24px)] max-w-lg max-h-[86dvh] flex flex-col rounded-xl bg-panel border border-border2 shadow-2xl overflow-hidden outline-none",
+            "ez-modal-content fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-[calc(100vw-24px)] max-h-[86dvh] flex flex-col rounded-xl bg-panel border border-border2 shadow-2xl overflow-hidden outline-none",
+            // cn only joins: of two widths the one that comes later in the CSS would win.
+            !/(^|\s)max-w-/.test(className ?? "") && "max-w-lg",
             className,
           )}
         >

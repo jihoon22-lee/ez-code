@@ -25,7 +25,7 @@ export function OutputDialog({ run: id, onClose }: { run: string; onClose: () =>
       onOpenChange={(open) => !open && onClose()}
       title={run ? `${run.kind === "prepare" ? "준비 명령" : run.name} 출력` : "출력"}
       description={workspace && `${project!.name}, ${workspaceLabel(workspace)}`}
-      className="max-w-3xl!"
+      className="max-w-3xl"
     >
       <div className="space-y-2.5">
         {Boolean(error) && (
