@@ -43,9 +43,13 @@ type ompSessionState struct {
 	ContextUsed   int64
 	ContextSize   int64
 	ActiveMsgID   string
+	activeEntry   string // its stored ID, known from its first tool call
 	TurnID        string
 	ActiveStepSet bool
+	calls         map[string]ompCall // of the running turn
+	plan          []any
 	FilePath      string
+	fileSought    bool
 	ToolMeta      map[string]ompToolMeta
 }
 
@@ -698,8 +702,11 @@ func (a *ompACPAdapter) handleSessionUpdate(params obj) {
 	if sid == "" || update == nil {
 		return
 	}
-	kind := str(update["sessionUpdate"])
-	msgID := str(update["messageId"])
+	kind, callID := str(update["sessionUpdate"]), str(update["toolCallId"])
+	var entry storedMessage
+	if kind == "tool_call" {
+		entry = a.storedCall(sid, callID)
+	}
 
 	a.mu.Lock()
 	sess := a.sessions[sid]
@@ -715,35 +722,50 @@ func (a *ompACPAdapter) handleSessionUpdate(params obj) {
 	// Preserve tool locations for history, but never stream them as a new turn.
 	if !sess.Active {
 		switch kind {
-		case "agent_thought_chunk", "agent_message_chunk", "tool_call", "tool_call_update":
+		case "user_message_chunk", "agent_thought_chunk", "agent_message_chunk", "tool_call", "tool_call_update":
 			a.mu.Unlock()
 			if kind == "tool_call" || kind == "tool_call_update" {
-				a.recordACPToolMeta(sid, str(update["toolCallId"]), update)
+				a.recordACPToolMeta(sid, callID, update)
 			}
 			return
 		}
 	}
+	var msgID, tool string
+	emitStep, learned := false, false
+	turn := sess.TurnID
 	if sess.Active {
 		sess.UpdatedMs = time.Now().UnixMilli()
-		if msgID != "" && msgID != sess.ActiveMsgID {
-			sess.ActiveMsgID = msgID
-			sess.ActiveStepSet = false
-		}
-		if msgID == "" {
+		switch kind {
+		case "agent_thought_chunk", "agent_message_chunk":
+			// A user_message_chunk has an ID too: that of a note OMP put
+			// into the conversation, not of the answer.
+			if id := str(update["messageId"]); id != "" && id != sess.ActiveMsgID {
+				sess.beginMessage(id)
+			}
 			msgID = sess.ActiveMsgID
+		case "tool_call":
+			tool = ompToolName(update)
+			msgID, learned = sess.callMessage(entry)
+			if sess.calls == nil {
+				sess.calls = map[string]ompCall{}
+			}
+			sess.calls[callID] = ompCall{message: msgID, name: tool}
+		case "tool_call_update":
+			msgID = sess.ActiveMsgID
+			if call, ok := sess.calls[callID]; ok {
+				msgID, tool = call.message, call.name
+			}
 		}
-	}
-	emitStep := false
-	var turn string
-	if msgID != "" && !sess.ActiveStepSet && (kind == "agent_thought_chunk" || kind == "agent_message_chunk" || kind == "tool_call") {
-		sess.ActiveStepSet = true
-		emitStep = true
-		turn = sess.TurnID
+		if kind != "tool_call_update" && msgID != "" && !sess.ActiveStepSet {
+			sess.ActiveStepSet, emitStep = true, true
+		}
 	}
 	a.mu.Unlock()
 
+	if emitStep || learned {
+		a.store.step(sid, turn, msgID, entry.id)
+	}
 	if emitStep {
-		a.store.step(sid, turn, msgID)
 		a.hub.emit("session.step.started", sid, obj{"sessionID": sid, "assistantMessageID": msgID})
 	}
 
@@ -766,71 +788,55 @@ func (a *ompACPAdapter) handleSessionUpdate(params obj) {
 				"delta":              text,
 			})
 		}
+	case "user_message_chunk":
+		if text := strings.TrimSpace(str(object(update["content"])["text"])); text != "" {
+			a.hub.emit("session.notice", sid, obj{"sessionID": sid, "level": "info", "message": text, "source": "omp"})
+		}
+	case "plan":
+		entries := nonNilSlice(rows(update["entries"]))
+		if ompReminder(sess.plan, entries) {
+			return
+		}
+		sess.plan = entries // only the reader of OMP's output uses it
+		a.hub.emit("session.plan.updated", sid, obj{"sessionID": sid, "entries": entries})
 	case "tool_call":
-		callID := str(update["toolCallId"])
-		kind := strings.TrimSpace(str(update["kind"]))
-		title := strings.TrimSpace(str(update["title"]))
-		name := kind
-		if name == "" && title != "" && telemetryToolName.MatchString(title) {
-			name = title
-		}
-		if name == "" {
-			name = "tool"
-		}
-		meta := a.recordACPToolMeta(sid, callID, update)
 		payload := obj{
 			"sessionID":          sid,
 			"assistantMessageID": msgID,
 			"id":                 callID,
-			"name":               name,
-			"arguments":          update["rawInput"],
+			"name":               tool,
+			"input":              update["rawInput"],
 		}
-		if title != "" {
+		if title := strings.TrimSpace(str(update["title"])); title != "" {
 			payload["title"] = title
 		}
-		if len(meta) > 0 {
+		if meta := a.recordACPToolMeta(sid, callID, update); len(meta) > 0 {
 			payload["metadata"] = meta
 		}
 		a.hub.emit("session.tool.called", sid, payload)
 	case "tool_call_update":
-		callID := str(update["toolCallId"])
-		status := str(update["status"])
-		name := str(update["title"])
-		meta := a.recordACPToolMeta(sid, callID, update)
-		if status == "completed" {
-			payload := obj{
-				"sessionID":          sid,
-				"assistantMessageID": msgID,
-				"id":                 callID,
-				"name":               name,
-				"output":             extractACPContentText(update["content"]),
-			}
-			if len(meta) > 0 {
-				payload["metadata"] = meta
-			}
+		payload := obj{
+			"sessionID":          sid,
+			"assistantMessageID": msgID,
+			"id":                 callID,
+			"name":               tool,
+		}
+		if meta := a.recordACPToolMeta(sid, callID, update); len(meta) > 0 {
+			payload["metadata"] = meta
+		}
+		text := extractACPContentText(update["content"])
+		if agents := ompSubagents(update); len(agents) > 0 {
+			a.hub.emit("session.subagent.updated", sid, obj{"sessionID": sid, "assistantMessageID": msgID, "id": callID, "agents": agents})
+		}
+		switch str(update["status"]) {
+		case "completed":
+			payload["output"] = text
 			a.hub.emit("session.tool.success", sid, payload)
-		} else if status == "failed" {
-			payload := obj{
-				"sessionID":          sid,
-				"assistantMessageID": msgID,
-				"id":                 callID,
-				"name":               name,
-				"error":              extractACPContentText(update["content"]),
-			}
-			if len(meta) > 0 {
-				payload["metadata"] = meta
-			}
+		case "failed":
+			payload["error"] = text
 			a.hub.emit("session.tool.failed", sid, payload)
-		} else {
-			payload := obj{
-				"sessionID":          sid,
-				"assistantMessageID": msgID,
-				"id":                 callID,
-				"output":             extractACPContentText(update["content"]),
-			}
-			if len(meta) > 0 {
-				payload["metadata"] = meta
-			}
+		default:
+			payload["output"] = text
 			a.hub.emit("session.tool.progress", sid, payload)
 		}
 	case "usage_update":
@@ -858,6 +864,20 @@ func (a *ompACPAdapter) handleSessionUpdate(params obj) {
 			a.hub.emit("session.updated", sid, obj{"sessionID": sid, "title": title})
 		}
 	}
+}
+
+// ompToolName is the tool's own name, which the stored message uses as well.
+// Before 19.8 a call had only its kind and title.
+func ompToolName(update obj) string {
+	for _, key := range []string{"name", "kind"} {
+		if name := strings.TrimSpace(str(update[key])); name != "" {
+			return name
+		}
+	}
+	if title := strings.TrimSpace(str(update["title"])); telemetryToolName.MatchString(title) {
+		return title
+	}
+	return "tool"
 }
 
 func extractACPContentText(v any) string {
@@ -1848,8 +1868,8 @@ func (a *ompACPAdapter) handlePromptRequest(w http.ResponseWriter, r *http.Reque
 	if live != nil {
 		live.TurnID = id
 		live.Active = true
-		live.ActiveMsgID = ""
-		live.ActiveStepSet = false
+		live.beginMessage("")
+		live.calls, live.fileSought = nil, false
 		live.UpdatedMs = time.Now().UnixMilli()
 	}
 	a.mu.Unlock()
@@ -1857,9 +1877,9 @@ func (a *ompACPAdapter) handlePromptRequest(w http.ResponseWriter, r *http.Reque
 	a.hub.emit("session.execution.started", sid, obj{"sessionID": sid})
 
 	go func() {
-		runCtx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-		defer cancel()
-		res, err := a.callRPC(runCtx, "session/prompt", obj{
+		// OMP answers when the whole run is over, however long that takes.
+		// callRPC also returns when its process ends.
+		res, err := a.callRPC(context.Background(), "session/prompt", obj{
 			"sessionId": s.acpSessionID(),
 			"prompt":    promptBlocks,
 		})

@@ -89,6 +89,9 @@ type surfaceBroker struct {
 	// socketTag names the tool socket folders of this instance root
 	// (surface_sockets.go); "" in tests that start no Daemon.
 	socketTag string
+	// toolDir holds the files ez-code gives to a CLI that runs with the user's
+	// own profile; "" in tests that start no Daemon.
+	toolDir string
 	// guide holds the runtime Rich UI Guide preference (global + per-session).
 	guide *uiGuideStore
 }

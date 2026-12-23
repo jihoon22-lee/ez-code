@@ -169,10 +169,16 @@ func startPiRPCProviderWithSurfaces(ctx context.Context, c Config, workspace str
 				"EZ_SURFACE_MCP_URL="+bridgeURL,
 				"EZ_SURFACE_MCP_TOKEN="+secret,
 			)
-			if c.Management != "external" {
-				if extPath, extErr := installPiSurfaceExtension(c.Profile); extErr == nil {
-					adapter.extraArgs = append(adapter.extraArgs, "--extension", extPath)
-				}
+			// The user's own profile is never written to: its Pi loads the
+			// extension from the instance root.
+			dir := filepath.Join(c.Profile, "runtime")
+			if c.Management == "external" {
+				dir = surfaces.toolDir
+			}
+			if extPath, extErr := installPiSurfaceExtension(dir); extErr == nil {
+				adapter.extraArgs = append(adapter.extraArgs, "--extension", extPath)
+			} else if dir != "" {
+				_, _ = logs.Write([]byte("[ez-code] pi surface extension: " + extErr.Error() + "\n"))
 			}
 			adapter.mu.Unlock()
 		}
@@ -665,7 +671,7 @@ func (w *piRPCWorker) handleRecord(ctx context.Context, line string) {
 			w.activeMsgID = mid
 			turn := w.turnID
 			w.stateMu.Unlock()
-			w.adapter.store.step(sid, turn, mid)
+			w.adapter.store.step(sid, turn, mid, "")
 			hub.emit("session.step.started", sid, obj{"sessionID": sid, "assistantMessageID": mid})
 		}
 
@@ -684,7 +690,7 @@ func (w *piRPCWorker) handleRecord(ctx context.Context, line string) {
 		w.lastUsed = time.Now()
 		w.stateMu.Unlock()
 		if first {
-			w.adapter.store.step(sid, turn, mid)
+			w.adapter.store.step(sid, turn, mid, "")
 		}
 
 		switch str(ev["type"]) {
@@ -723,7 +729,7 @@ func (w *piRPCWorker) handleRecord(ctx context.Context, line string) {
 			"assistantMessageID": mid,
 			"id":                 str(raw["toolCallId"]),
 			"name":               str(raw["toolName"]),
-			"arguments":          raw["args"],
+			"input":              raw["args"],
 		})
 
 	case "tool_execution_update":
@@ -847,8 +853,51 @@ func (w *piRPCWorker) handleRecord(ctx context.Context, line string) {
 		hub.emit("session.updated", sid, obj{"sessionID": sid})
 
 	case "extension_ui_request":
-		go w.handleExtensionUIRequest(ctx, raw)
+		// Its order matters: a later status replaces an earlier one.
+		if !w.extensionSignal(raw) {
+			go w.handleExtensionUIRequest(ctx, raw)
+		}
+	case "extension_error":
+		w.notice("error", str(raw["error"]), filepath.Base(str(raw["extensionPath"])))
 	}
+}
+
+func (w *piRPCWorker) notice(level, message, source string) {
+	if message = terminalText(message); message == "" {
+		return
+	}
+	w.adapter.hub.emit("session.notice", w.sessionID, obj{"sessionID": w.sessionID, "level": level, "message": message, "source": source})
+}
+
+// extensionSignal passes on the UI calls of an extension that Pi expects no
+// answer to. It reports whether the request was one of them.
+func (w *piRPCWorker) extensionSignal(raw obj) bool {
+	var key, text string
+	switch str(raw["method"]) {
+	case "notify":
+		level := str(raw["notifyType"])
+		if level != "warning" && level != "error" {
+			level = "info"
+		}
+		w.notice(level, str(raw["message"]), "pi")
+		return true
+	case "setStatus":
+		key, text = "status:"+str(raw["statusKey"]), str(raw["statusText"])
+	case "setWidget":
+		var lines []string
+		for _, line := range rows(raw["widgetLines"]) {
+			lines = append(lines, str(line))
+		}
+		key, text = "widget:"+str(raw["widgetKey"]), strings.Join(lines, "\n")
+	case "setTitle":
+		key, text = "title", str(raw["title"])
+	case "set_editor_text":
+		key, text = "editor", str(raw["text"])
+	default:
+		return false
+	}
+	w.adapter.hub.emit("session.extension.updated", w.sessionID, obj{"sessionID": w.sessionID, "key": key, "text": terminalText(text)})
+	return true
 }
 
 func (w *piRPCWorker) handleExtensionUIRequest(ctx context.Context, raw obj) {
@@ -857,7 +906,6 @@ func (w *piRPCWorker) handleExtensionUIRequest(ctx context.Context, raw obj) {
 	if reqID == "" {
 		return
 	}
-	// Fire-and-forget UI methods need no response.
 	switch method {
 	case "confirm", "select", "input", "editor":
 	default:

@@ -23,6 +23,8 @@ type agentMessageLink struct {
 	attachments    string
 }
 
+// recordLink keeps the first record of a public ID. A Native ID given here is
+// what the adapter read, so it replaces one that was matched by order.
 func (a *agentSessions) recordLink(ctx context.Context, sid string, link agentMessageLink) error {
 	if link.public == "" {
 		return nil
@@ -37,17 +39,41 @@ func (a *agentSessions) recordLink(ctx context.Context, sid string, link agentMe
 		if a.links == nil {
 			a.links = map[string][]agentMessageLink{}
 		}
-		for _, old := range a.links[sid] {
-			if old.public == link.public {
-				return nil
+		known := false
+		for i := range a.links[sid] {
+			switch old := &a.links[sid][i]; {
+			case old.public == link.public:
+				known = true
+				if link.native != "" {
+					old.native = link.native
+				}
+			case link.native != "" && old.native == link.native:
+				old.native = ""
 			}
 		}
-		a.links[sid] = append(a.links[sid], link)
+		if !known {
+			a.links[sid] = append(a.links[sid], link)
+		}
 		return nil
 	}
-	_, err := a.db.ExecContext(ctx, `INSERT INTO agent_message_links(session,public_id,turn,after_id,digest,sent,attachments)
-        VALUES(?,?,?,?,?,?,?) ON CONFLICT(session,public_id) DO NOTHING`, a.cfg.storedKey(a.cfg.ID+"~"+sid), link.public, link.turn, link.after, link.digest, link.sent, link.attachments)
-	return err
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	key := a.cfg.storedKey(a.cfg.ID + "~" + sid)
+	if link.native != "" {
+		// Matching by order may have given the entry to another message.
+		if _, err := tx.ExecContext(ctx, "UPDATE agent_message_links SET native_id=NULL WHERE session=? AND native_id=? AND public_id<>?", key, link.native, link.public); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO agent_message_links(session,public_id,native_id,turn,after_id,digest,sent,attachments)
+        VALUES(?,?,nullif(?,''),?,?,?,?,?) ON CONFLICT(session,public_id) DO UPDATE SET native_id=excluded.native_id
+        WHERE excluded.native_id IS NOT NULL`, key, link.public, link.native, link.turn, link.after, link.digest, link.sent, link.attachments); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Record before writing to the subprocess. This lets the first read after
@@ -67,13 +93,15 @@ func (a *agentSessions) beginTurn(ctx context.Context, sid, native, dir, file, i
 	return a.recordLink(ctx, sid, link)
 }
 
-func (a *agentSessions) step(sid, turn, id string) {
+// step records a message of the running turn. Its Native ID is empty until
+// the adapter knows it; the history read then matches the message by order.
+func (a *agentSessions) step(sid, turn, id, native string) {
 	if turn == "" || id == "" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if err := a.recordLink(ctx, sid, agentMessageLink{public: id, turn: turn, sent: time.Now().UnixMilli()}); err != nil {
+	if err := a.recordLink(ctx, sid, agentMessageLink{public: id, native: native, turn: turn, sent: time.Now().UnixMilli()}); err != nil {
 		if a.state != nil {
 			a.state.note("warn", "history.stream-id", diagEvent{Provider: a.cfg.ID, Session: a.cfg.ID + "~" + sid, Message: "응답 ID를 저장하지 못했습니다. 원본 이력은 유지됩니다."})
 		}

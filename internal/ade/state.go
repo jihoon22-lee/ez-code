@@ -1303,7 +1303,7 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 		}
 		return scope
 	}
-	if !ok {
+	if !ok || agentSignal(typ) {
 		return nil
 	}
 	if p.nativeFeaturesVerified() {
