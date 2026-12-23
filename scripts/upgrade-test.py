@@ -494,7 +494,8 @@ def main():
     previous = args.previous.resolve(strict=True)
     candidate = args.candidate.resolve(strict=True)
     old_control, new_control = previous / "scripts/dev", candidate / "scripts/dev"
-    old = verify(previous / "app")["version"]
+    published = verify(previous / "app")
+    old = published["version"]
     new = verify(candidate / "app")["version"]
     assert old != new, "The candidate must carry a different version label"
     # A control program verifies the release a role runs from, and the copy
@@ -531,6 +532,15 @@ def main():
     registrations = json.loads((ROOT / "providers.json").read_text())
     registrations[0]["enableProjectConfig"] = True
     (ROOT / "providers.json").write_text(json.dumps(registrations))
+    # v0.11.0 brought usage by Provider and model, which its Daemon
+    # announces, and the Gateway's connection to a benchmark service, which
+    # nothing announces. An operator of a release that has them may have
+    # turned the connection on, with the file its release notes give. (The
+    # Gateway answers for its state without asking that service.)
+    has_pairs = "usage-provider-model-v1" in published["ipc"]["provides"]
+    bench_file = '{"enabled":true,"port":12345}' if has_pairs else None
+    if bench_file:
+        (ROOT / "bench.json").write_text(bench_file)
     supervisor = None
     try:
         run(old_control, "start")
@@ -604,7 +614,12 @@ def main():
         live_work_across_switches(
             new_control, project, ("activate", "daemon", new), [("activate", new), ("rollback", old)], old, new
         )
-        if old == "v0.10.5":
+        # Updating from v0.10.5 brings usage by Provider and model and the
+        # benchmark connection, and the rollback takes them away again. A
+        # release that has them answers the same at every step. The releases
+        # before v0.10.5 are not asked.
+        asks_usage = old == "v0.10.5" or has_pairs
+        if asks_usage:
             # Include a UTC midnight crossed during the test. The two fixture
             # sessions and the held run all spent tokens in this project.
             now = time.time()
@@ -614,35 +629,60 @@ def main():
                 "tz": "UTC", "project": project["id"],
             })
             summary = "/api/usage/summary?" + query
+            by_pair = summary + "&by=provider_model"
+            bench_status = "/api/integrations/bench/status"
 
             def published_usage():
                 usage = gateway_json(summary)
                 assert set(usage["breakdowns"]) == {"project", "workspace", "model", "provider"}
                 return usage["totals"]["sessions"] == 3 and usage["totals"]["total"]
 
+            def usage_pairs():
+                """Tokens by Provider and model, adding up to the totals; None
+                from a Daemon that refuses to divide usage that way."""
+                if gateway_status(by_pair) == 400:
+                    return None
+                catalog = gateway_json("/api/providers/catalog")
+                assert {"provider-catalog-v1", "usage-provider-model-v1"} <= set(catalog["features"])
+                usage = gateway_json(by_pair)
+                pairs = {(item["providerId"], item["modelId"]): item["total"] for item in usage["breakdowns"]["provider_model"]}
+                assert {provider for provider, _ in pairs} == {p["id"] for p in catalog["providers"]}
+                assert sum(pairs.values()) == prior_total == usage["totals"]["total"]
+                return pairs
+
+            def bench():
+                """State and port of the benchmark connection; None from a
+                Gateway without the route."""
+                if gateway_status(bench_status) == 404:
+                    return None
+                answer = gateway_json(bench_status)
+                return answer["state"], answer["port"]
+
             prior_total = wait_until(published_usage, timeout=40, message="Published usage incomplete")
+            prior_pairs, prior_bench = usage_pairs(), bench()
+            assert (prior_pairs is not None) == has_pairs, prior_pairs
+            assert prior_bench == (("configured", 12345) if has_pairs else None), prior_bench
         run(new_control, "release", "activate", "daemon", new)
         assert running_release("daemon") == new and running_release("gateway") == old
         wait_until(providers_ready, timeout=75, message="Providers lost by the Daemon update")
         # The published Gateway and web client keep working on the new Daemon.
         assert served_index() == old_index
         assert {key: texts(path) for key, path in paths.items()} == before
-        if old == "v0.10.5":
+        if asks_usage:
             assert published_usage() == prior_total
-            catalog = gateway_json("/api/providers/catalog")
-            assert {"provider-catalog-v1", "usage-provider-model-v1"} <= set(catalog["features"])
-            usage = gateway_json(summary + "&by=provider_model")
-            pairs = usage["breakdowns"]["provider_model"]
-            assert {item["providerId"] for item in pairs} == {p["id"] for p in catalog["providers"]}
-            assert sum(item["total"] for item in pairs) == prior_total == usage["totals"]["total"]
+            pairs = usage_pairs()
+            assert pairs and prior_pairs in (None, pairs), (pairs, prior_pairs)
+            assert bench() == prior_bench, bench()
         run(new_control, "release", "activate", "gateway", new)
         assert running_release("gateway") == new
         assert served_index() == (candidate / "app/web/index.html").read_bytes()
         # texts() reuses the browser session paired with the published Gateway.
         assert {key: texts(path) for key, path in paths.items()} == before
-        if old == "v0.10.5":
-            assert not (ROOT / "bench.json").exists()
-            assert gateway_json("/api/integrations/bench/status")["state"] == "disabled"
+        if asks_usage:
+            assert usage_pairs() == pairs, (usage_pairs(), pairs)
+            assert bench() == (prior_bench or ("disabled", 0)), bench()
+            written = (ROOT / "bench.json").read_text() if (ROOT / "bench.json").exists() else None
+            assert written == bench_file, written
 
         supervisor = supervise(new_control)
         report = supervisor_rounds()
@@ -691,10 +731,19 @@ def main():
         run(new_control, "release", "rollback", "daemon")
         assert running_release("daemon") == old and running_release("gateway") == old
         wait_until(providers_ready, timeout=75, message="Providers lost by the rollback")
-        if old == "v0.10.5":
+        if asks_usage:
             assert published_usage() == prior_total
-            assert gateway_status("/api/integrations/bench/status") == 404
-            assert gateway_status(summary + "&by=provider_model") == 400
+            assert usage_pairs() == prior_pairs, (usage_pairs(), prior_pairs)
+            assert bench() == prior_bench, bench()
+            print(
+                f"{old} -> {new} -> {old}: the {prior_total} tokens of 3 sessions read the same at every step, "
+                + (
+                    "and so did their division by Provider and model and the benchmark connection set up before the update"
+                    if has_pairs
+                    else "and only the candidate divided them by Provider and model and had a benchmark connection, turned off"
+                ),
+                flush=True,
+            )
         # The candidate's program rolled back; the copy stays the candidate's
         # (a newer program supervising the published release), and both
         # releases are still there to switch to.
@@ -846,7 +895,10 @@ def main():
         with open(ROOT / "daemon.log", "ab") as log:
             log.write(b"filler written by upgrade-test.py\n" * (16 * 1024 * 1024 // 34 + 1))
         wait_until(
+            # The Daemon renames the full log before it opens the new one, so
+            # for a moment only the one set aside exists.
             lambda: (ROOT / "daemon.log.1").exists()
+            and (ROOT / "daemon.log").exists()
             and os.stat(f"/proc/{daemon_pid}/fd/2").st_ino == os.stat(ROOT / "daemon.log").st_ino,
             timeout=30,
             message="The Daemon did not set its large log aside",

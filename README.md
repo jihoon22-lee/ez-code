@@ -670,7 +670,7 @@ gh attestation verify ez-code-v<버전>-linux-amd64.tar.gz --repo jihoon22-lee/e
 
 버전별 접수 제어를 지원하기 전의 Daemon에서 처음 이전할 때는 활성 작업이 없는 시간을 확인하고 오프라인 레지스트리 백업을 만든 뒤 접수 제어를 지원하는 첫 Daemon을 시작합니다.
 
-`./scripts/release-smoke --runtimes "$HOME/.local/share/ez-code-dev/runtimes"`는 별도 루트에서 `dual-v2`, `triple-v2`, `v2` 프리셋의 설치, 역할별 업데이트 및 롤백을 검사합니다. `--previous-bundle <이전 릴리스 아카이브를 푼 디렉터리>`를 더하면 공개된 이전 릴리스를 그 릴리스의 `scripts/dev`로 설치·실행한 뒤 위 순서대로 올리고, 되돌리고, 다시 올리는 경로(`scripts/upgrade-test.py`)도 검사합니다. 이 시험은 실행 중인 턴, 열린 터미널, 답을 기다리는 권한 요청을 둔 채 Daemon 교체가 거절되는지, Gateway만 바꿔도 그것들이 이어지는지 확인합니다. CI는 이 검사를 직전 릴리스 아카이브로 실행합니다. v0.7.1에서 올리는 CI 작업은 v0.9.1에서 없앴습니다.
+`./scripts/release-smoke --runtimes "$HOME/.local/share/ez-code-dev/runtimes"`는 별도 루트에서 `dual-v2`, `triple-v2`, `v2` 프리셋의 설치, 역할별 업데이트 및 롤백을 검사합니다. `--previous-bundle <이전 릴리스 아카이브를 푼 디렉터리>`를 더하면 공개된 이전 릴리스를 그 릴리스의 `scripts/dev`로 설치·실행한 뒤 위 순서대로 올리고, 되돌리고, 다시 올리는 경로(`scripts/upgrade-test.py`)도 검사합니다. 이 시험은 실행 중인 턴, 열린 터미널, 답을 기다리는 권한 요청을 둔 채 Daemon 교체가 거절되는지, Gateway만 바꿔도 그것들이 이어지는지 확인합니다. CI는 이 검사를 게시한 v0.9.1, v0.10.1~v0.10.5, v0.11.0 아카이브로 실행합니다.
 
 ### 로그, 자가 복구와 자동 시작
 
