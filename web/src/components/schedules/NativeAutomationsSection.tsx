@@ -153,7 +153,7 @@ export function NativeAutomationsSection({
             >
               {workspaces.map((w) => (
                 <option key={w.id} value={w.id}>
-                  {workspaceLabel(w, selectedProject?.name ?? "")}
+                  {workspaceLabel(w)}
                 </option>
               ))}
             </Select>

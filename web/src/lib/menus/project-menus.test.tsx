@@ -12,10 +12,10 @@ import {
 } from "./project-menus";
 
 const noop = () => {};
-const ws = (over: Partial<Workspace> = {}): Workspace => ({ id: "w1", directory: "/r/app", ...over });
+const ws = (over: Partial<Workspace> = {}): Workspace => ({ id: "w1", host: "h", directory: "/r/app", ...over });
 const project = (over: Partial<Project> = {}): Project => ({ id: "proj", name: "app", directory: "/r/app", workspaces: [ws()], ...over }) as Project;
 const session = (over: Partial<Session> = {}): Session => ({
-  key: "p~1", native: "1", provider: "p", project: "proj", workspace: "w1", title: "t", status: "idle", updated: 1,
+  key: "p~1", native: "1", provider: "p", project: "proj", workspace: "w1", title: "t", status: "idle", agent: "", updated: 1,
   attention: { known: true, permissions: 0, questions: 0 }, ...over,
 });
 const actions: ProjectMenuActions = {
@@ -90,11 +90,9 @@ describe("unregisterBlock", () => {
 });
 
 describe("primaryWorkspace", () => {
-  it("prefers the primary flag, then the project's own directory, then the first", () => {
+  it("prefers the project's own directory, then the first", () => {
     const a = ws({ id: "a", directory: "/r/wt" });
     const b = ws({ id: "b", directory: "/r/app" });
-    const c = ws({ id: "c", directory: "/r/x", primary: true });
-    expect(primaryWorkspace(project({ workspaces: [a, b, c] }))?.id).toBe("c");
     expect(primaryWorkspace(project({ workspaces: [a, b] }))?.id).toBe("b");
     expect(primaryWorkspace(project({ workspaces: [a] }))?.id).toBe("a");
     expect(primaryWorkspace(project({ workspaces: [] }))).toBeUndefined();

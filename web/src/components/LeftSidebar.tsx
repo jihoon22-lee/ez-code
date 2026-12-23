@@ -121,7 +121,7 @@ export const LeftSidebar = memo(function LeftSidebar({ mobile }: { mobile?: bool
         unregisterTarget.workspaces.length > 1
           ? (id) => {
               const w = unregisterTarget.workspaces.find((x) => x.id === id);
-              return w ? workspaceLabel(w, unregisterTarget.name) : id;
+              return w ? workspaceLabel(w) : id;
             }
           : undefined,
       )
@@ -228,7 +228,7 @@ export const LeftSidebar = memo(function LeftSidebar({ mobile }: { mobile?: bool
       const multiWS = project.workspaces.length > 1;
       for (const ws of project.workspaces) {
         if (multiWS) {
-          out.push({ kind: "workspace", key: `w:${ws.id}`, label: workspaceLabel(ws, project.name), directory: ws.directory, projectId: project.id, workspace: ws });
+          out.push({ kind: "workspace", key: `w:${ws.id}`, label: workspaceLabel(ws), directory: ws.directory, projectId: project.id, workspace: ws });
         }
         for (const r of roots) if (r.workspace === ws.id) pushSession(r, 0);
       }

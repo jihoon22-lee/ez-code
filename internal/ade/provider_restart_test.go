@@ -219,13 +219,13 @@ func noRestartPending(t *testing.T) {
 	}
 }
 
-func (h *restartHarness) view() obj {
+func (h *restartHarness) view() providerView {
 	h.s.mu.Lock()
 	defer h.s.mu.Unlock()
 	return h.s.providerViews()[0]
 }
 
-func (h *restartHarness) waitFor(what string, timeout time.Duration, ok func(obj) bool) obj {
+func (h *restartHarness) waitFor(what string, timeout time.Duration, ok func(providerView) bool) providerView {
 	h.t.Helper()
 	deadline := time.Now().Add(timeout)
 	for {
@@ -234,7 +234,7 @@ func (h *restartHarness) waitFor(what string, timeout time.Duration, ok func(obj
 			return v
 		}
 		if time.Now().After(deadline) {
-			h.t.Fatalf("%s: lifecycle=%v pid=%v error=%q restarts=%v nextRestartAt=%v", what, v["lifecycle"], v["pid"], v["error"], v["restarts"], v["nextRestartAt"])
+			h.t.Fatalf("%s: lifecycle=%v pid=%v error=%q restarts=%v nextRestartAt=%v", what, v.Lifecycle, v.PID, v.Error, v.Restarts, v.NextRestartAt)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -242,8 +242,8 @@ func (h *restartHarness) waitFor(what string, timeout time.Duration, ok func(obj
 
 func (h *restartHarness) running() (int, string) {
 	h.t.Helper()
-	v := h.waitFor("provider did not become ready", 15*time.Second, func(v obj) bool { return v["lifecycle"] == "running" && v["pid"].(int) != 0 })
-	return v["pid"].(int), v["epoch"].(string)
+	v := h.waitFor("provider did not become ready", 15*time.Second, func(v providerView) bool { return v.Lifecycle == "running" && v.PID != 0 })
+	return v.PID, v.Epoch
 }
 
 // kill ends the Native leader as a crash would. The PID still names our
@@ -273,7 +273,7 @@ func (h *restartHarness) quiet(d time.Duration) {
 	n := len(h.starts())
 	time.Sleep(d)
 	if after := len(h.starts()); after != n {
-		h.t.Fatalf("a Provider process started %d more time(s): %v", after-n, h.view()["lifecycle"])
+		h.t.Fatalf("a Provider process started %d more time(s): %v", after-n, h.view().Lifecycle)
 	}
 }
 
@@ -301,17 +301,17 @@ func TestProviderRestartsAfterUnexpectedExit(t *testing.T) {
 	h.s.mu.Unlock()
 
 	h.kill(pid)
-	v := h.waitFor("the Provider was not restarted", 15*time.Second, func(v obj) bool {
-		return v["lifecycle"] == "running" && v["pid"].(int) != 0 && v["pid"] != pid
+	v := h.waitFor("the Provider was not restarted", 15*time.Second, func(v providerView) bool {
+		return v.Lifecycle == "running" && v.PID != 0 && v.PID != pid
 	})
-	if v["epoch"] == epoch {
+	if v.Epoch == epoch {
 		t.Fatal("the restarted Provider kept the old epoch")
 	}
-	if v["restarts"] != 1 {
-		t.Fatalf("restarts = %v, want 1", v["restarts"])
+	if v.Restarts != 1 {
+		t.Fatalf("restarts = %v, want 1", v.Restarts)
 	}
-	if _, ok := v["nextRestartAt"]; ok {
-		t.Fatalf("a running Provider advertises a pending restart: %v", v["nextRestartAt"])
+	if v.NextRestartAt != 0 {
+		t.Fatalf("a running Provider advertises a pending restart: %v", v.NextRestartAt)
 	}
 	h.s.mu.Lock()
 	submitting, live := h.s.submitting[key], h.s.live[key]
@@ -335,20 +335,20 @@ func TestProviderAutoRestartBacksOffAndStopsAtTheLimit(t *testing.T) {
 	// Every automatic attempt now exits before it is ready.
 	h.mark("crash", true)
 	h.kill(pid)
-	v := h.waitFor("the limit was not reached", 20*time.Second, func(v obj) bool { return v["lifecycle"] == "failed" })
+	v := h.waitFor("the limit was not reached", 20*time.Second, func(v providerView) bool { return v.Lifecycle == "failed" })
 	// One push when the restarts give up, none for the attempts before.
 	if got := takePushes(pushes); len(got) != 1 || got[0].Kind != "provider" || got[0].Tag != "ez-provider-native" ||
 		!strings.HasPrefix(got[0].Body, "Native · ") || !strings.Contains(got[0].Body, "5회") {
 		t.Fatalf("pushes at the limit: %+v", got)
 	}
-	problem, _ := v["error"].(string)
+	problem := v.Error
 	if !strings.Contains(problem, "자동 재시작") || !strings.Contains(problem, "5회") {
 		t.Fatalf("limit problem = %q", problem)
 	}
-	if v["restarts"] != 5 {
-		t.Fatalf("restarts = %v, want 5", v["restarts"])
+	if v.Restarts != 5 {
+		t.Fatalf("restarts = %v, want 5", v.Restarts)
 	}
-	if _, ok := v["nextRestartAt"]; ok {
+	if v.NextRestartAt != 0 {
 		t.Fatal("a Provider at the limit advertises another attempt")
 	}
 	times := h.startTimes()
@@ -366,16 +366,16 @@ func TestProviderAutoRestartBacksOffAndStopsAtTheLimit(t *testing.T) {
 
 	// A manual start clears the count: the next crash is restarted again.
 	h.mark("crash", false)
-	if w := h.action("start", v["epoch"].(string)); w.Code != 200 {
+	if w := h.action("start", v.Epoch); w.Code != 200 {
 		t.Fatalf("manual start: %d %s", w.Code, w.Body)
 	}
 	pid, _ = h.running()
-	if v := h.view(); v["restarts"] != nil || v["error"] != "" {
-		t.Fatalf("a manual start kept the count: restarts=%v error=%q", v["restarts"], v["error"])
+	if v := h.view(); v.Restarts != 0 || v.Error != "" {
+		t.Fatalf("a manual start kept the count: restarts=%v error=%q", v.Restarts, v.Error)
 	}
 	h.kill(pid)
-	h.waitFor("a crash after a manual start was not restarted", 15*time.Second, func(v obj) bool {
-		return v["lifecycle"] == "running" && v["pid"].(int) != 0 && v["pid"] != pid
+	h.waitFor("a crash after a manual start was not restarted", 15*time.Second, func(v providerView) bool {
+		return v.Lifecycle == "running" && v.PID != 0 && v.PID != pid
 	})
 	if got := takePushes(pushes); len(got) != 0 {
 		t.Fatalf("a restart that worked was announced: %+v", got)
@@ -384,7 +384,7 @@ func TestProviderAutoRestartBacksOffAndStopsAtTheLimit(t *testing.T) {
 	pid, _ = h.running()
 	h.mark("crash", true)
 	h.kill(pid)
-	h.waitFor("the limit was not reached again", 20*time.Second, func(v obj) bool { return v["lifecycle"] == "failed" })
+	h.waitFor("the limit was not reached again", 20*time.Second, func(v providerView) bool { return v.Lifecycle == "failed" })
 	h.quiet(300 * time.Millisecond)
 	if got := takePushes(pushes); len(got) != 1 || got[0].Kind != "provider" {
 		t.Fatalf("pushes at the second limit: %+v", got)
@@ -413,12 +413,12 @@ func TestProviderIsNotRestartedWhenItShouldStayDown(t *testing.T) {
 		pushes := h.capturePushes()
 		t.Cleanup(func() { noPushes(t, pushes) })
 		v := h.view()
-		if w := h.action("start", v["epoch"].(string)); w.Code != 200 {
+		if w := h.action("start", v.Epoch); w.Code != 200 {
 			t.Fatalf("manual start: %d %s", w.Code, w.Body)
 		}
 		pid, _ := h.running()
 		h.kill(pid)
-		h.waitFor("the Provider did not fail", 10*time.Second, func(v obj) bool { return v["lifecycle"] == "failed" })
+		h.waitFor("the Provider did not fail", 10*time.Second, func(v providerView) bool { return v.Lifecycle == "failed" })
 		h.quiet(400 * time.Millisecond)
 	})
 	t.Run("stopped intent", func(t *testing.T) {
@@ -434,11 +434,11 @@ func TestProviderIsNotRestartedWhenItShouldStayDown(t *testing.T) {
 			t.Fatal(err)
 		}
 		h.kill(pid)
-		h.waitFor("the Provider did not fail", 10*time.Second, func(v obj) bool { return v["lifecycle"] == "failed" })
+		h.waitFor("the Provider did not fail", 10*time.Second, func(v providerView) bool { return v.Lifecycle == "failed" })
 		h.quiet(400 * time.Millisecond)
 		// No restart was ever counted or announced.
-		if v := h.view(); v["restarts"] != nil || v["nextRestartAt"] != nil {
-			t.Fatalf("a restart was planned for a stopped Provider: restarts=%v next=%v", v["restarts"], v["nextRestartAt"])
+		if v := h.view(); v.Restarts != 0 || v.NextRestartAt != 0 {
+			t.Fatalf("a restart was planned for a stopped Provider: restarts=%v next=%v", v.Restarts, v.NextRestartAt)
 		}
 	})
 	t.Run("Daemon shutdown", func(t *testing.T) {
@@ -447,7 +447,7 @@ func TestProviderIsNotRestartedWhenItShouldStayDown(t *testing.T) {
 		pushes := h.capturePushes()
 		pid, _ := h.running()
 		h.kill(pid)
-		h.waitFor("no restart was planned", 10*time.Second, func(v obj) bool { return v["lifecycle"] == "restarting" && v["nextRestartAt"] != nil })
+		h.waitFor("no restart was planned", 10*time.Second, func(v providerView) bool { return v.Lifecycle == "restarting" && v.NextRestartAt != 0 })
 		closed := make(chan struct{})
 		go func() { h.shutdown(); close(closed) }()
 		select {
@@ -479,13 +479,13 @@ func TestStopDuringBackOffCancelsTheRestart(t *testing.T) {
 	h := newRestartHarness(t, nil, nil)
 	pid, _ := h.running()
 	h.kill(pid)
-	v := h.waitFor("no restart was planned", 10*time.Second, func(v obj) bool { return v["lifecycle"] == "restarting" && v["nextRestartAt"] != nil })
-	if w := h.action("stop", v["epoch"].(string)); w.Code != 200 {
+	v := h.waitFor("no restart was planned", 10*time.Second, func(v providerView) bool { return v.Lifecycle == "restarting" && v.NextRestartAt != 0 })
+	if w := h.action("stop", v.Epoch); w.Code != 200 {
 		t.Fatalf("stop during back-off: %d %s", w.Code, w.Body)
 	}
 	noRestartPending(t)
-	if v := h.view(); v["lifecycle"] != "stopped" || v["nextRestartAt"] != nil || v["restarts"] != nil {
-		t.Fatalf("after stop: lifecycle=%v nextRestartAt=%v restarts=%v", v["lifecycle"], v["nextRestartAt"], v["restarts"])
+	if v := h.view(); v.Lifecycle != "stopped" || v.NextRestartAt != 0 || v.Restarts != 0 {
+		t.Fatalf("after stop: lifecycle=%v nextRestartAt=%v restarts=%v", v.Lifecycle, v.NextRestartAt, v.Restarts)
 	}
 	if n := len(h.starts()); n != 1 {
 		t.Fatalf("%d fixture starts, want 1", n)
@@ -497,14 +497,14 @@ func TestStartDuringBackOffReplacesTheRestart(t *testing.T) {
 	h := newRestartHarness(t, nil, nil)
 	pid, _ := h.running()
 	h.kill(pid)
-	v := h.waitFor("no restart was planned", 10*time.Second, func(v obj) bool { return v["lifecycle"] == "restarting" && v["nextRestartAt"] != nil })
-	if w := h.action("start", v["epoch"].(string)); w.Code != 200 {
+	v := h.waitFor("no restart was planned", 10*time.Second, func(v providerView) bool { return v.Lifecycle == "restarting" && v.NextRestartAt != 0 })
+	if w := h.action("start", v.Epoch); w.Code != 200 {
 		t.Fatalf("start during back-off: %d %s", w.Code, w.Body)
 	}
 	noRestartPending(t)
 	v = h.view()
-	if v["lifecycle"] != "running" || v["pid"] == pid || v["restarts"] != nil || v["nextRestartAt"] != nil {
-		t.Fatalf("after start: lifecycle=%v pid=%v restarts=%v nextRestartAt=%v", v["lifecycle"], v["pid"], v["restarts"], v["nextRestartAt"])
+	if v.Lifecycle != "running" || v.PID == pid || v.Restarts != 0 || v.NextRestartAt != 0 {
+		t.Fatalf("after start: lifecycle=%v pid=%v restarts=%v nextRestartAt=%v", v.Lifecycle, v.PID, v.Restarts, v.NextRestartAt)
 	}
 	if n := len(h.starts()); n != 2 {
 		t.Fatalf("%d fixture starts, want 2", n)
@@ -565,17 +565,17 @@ func (h *restartHarness) diagnosticsCodes() []string {
 func TestAProviderWhoseFirstStartFailsIsStartedAgain(t *testing.T) {
 	shortenRestartTimings(t, func() { providerRestartDelay = 300 * time.Millisecond })
 	h := newRestartHarness(t, nil, markBeforeBoot(t, "crash-once", "events"))
-	v := h.waitFor("the failed first start was not followed by another attempt", 10*time.Second, func(v obj) bool {
-		return v["lifecycle"] == "restarting" && v["nextRestartAt"] != nil
+	v := h.waitFor("the failed first start was not followed by another attempt", 10*time.Second, func(v providerView) bool {
+		return v.Lifecycle == "restarting" && v.NextRestartAt != 0
 	})
-	if problem, _ := v["error"].(string); !strings.Contains(problem, "OpenCode를 시작할 수 없습니다") || !strings.Contains(problem, "exited before readiness") {
+	if problem := v.Error; !strings.Contains(problem, "OpenCode를 시작할 수 없습니다") || !strings.Contains(problem, "exited before readiness") {
 		t.Fatalf("the reason of the failed start is not shown while the next attempt waits: %q", problem)
 	}
 	if blockers := readinessBlockers(t, h.s); !slices.Equal(blockers, []string{"Native 자동 재시작 중"}) {
 		t.Fatalf("blockers while the next attempt waits: %q", blockers)
 	}
 	h.running()
-	h.waitFor("the event stream did not open", 10*time.Second, func(obj) bool {
+	h.waitFor("the event stream did not open", 10*time.Second, func(providerView) bool {
 		h.s.mu.Lock()
 		defer h.s.mu.Unlock()
 		return h.s.health["native"].Stream
@@ -583,8 +583,8 @@ func TestAProviderWhoseFirstStartFailsIsStartedAgain(t *testing.T) {
 	if blockers := readinessBlockers(t, h.s); len(blockers) != 0 {
 		t.Fatalf("the Daemon is not ready after the second attempt: %q", blockers)
 	}
-	if v := h.view(); v["restarts"] != 1 || v["error"] != "" {
-		t.Fatalf("after the second attempt: restarts=%v error=%q", v["restarts"], v["error"])
+	if v := h.view(); v.Restarts != 1 || v.Error != "" {
+		t.Fatalf("after the second attempt: restarts=%v error=%q", v.Restarts, v.Error)
 	}
 	if n := len(h.starts()); n != 2 {
 		t.Fatalf("%d fixture starts, want 2", n)
@@ -607,10 +607,10 @@ func TestAProviderThatNeverStartsIsLeftFailedAtTheLimit(t *testing.T) {
 		providerRestartMaxDelay = 80 * time.Millisecond
 	})
 	h := newRestartHarness(t, nil, markBeforeBoot(t, "crash"))
-	v := h.waitFor("the limit was not reached", 20*time.Second, func(v obj) bool {
-		return v["lifecycle"] == "failed" && v["restarts"] == providerRestartLimit
+	v := h.waitFor("the limit was not reached", 20*time.Second, func(v providerView) bool {
+		return v.Lifecycle == "failed" && v.Restarts == providerRestartLimit
 	})
-	problem, _ := v["error"].(string)
+	problem := v.Error
 	if !strings.Contains(problem, "자동 재시작") || !strings.Contains(problem, "exited before readiness") {
 		t.Fatalf("problem at the limit = %q", problem)
 	}
@@ -623,7 +623,7 @@ func TestAProviderThatNeverStartsIsLeftFailedAtTheLimit(t *testing.T) {
 		t.Fatalf("lifecycles shown: %q", seen)
 	}
 	// Its epoch is the one a start by the user names.
-	if w := h.action("start", h.view()["epoch"].(string)); w.Code != 503 {
+	if w := h.action("start", h.view().Epoch); w.Code != 503 {
 		t.Fatalf("a start of the Provider that still cannot start: %d %s", w.Code, w.Body)
 	}
 }
@@ -639,7 +639,7 @@ func TestUpdateReadinessNamesAnAutomaticRestart(t *testing.T) {
 	h := newRestartHarness(t, nil, nil)
 	pid, _ := h.running()
 	h.kill(pid)
-	h.waitFor("no restart was planned", 10*time.Second, func(v obj) bool { return v["lifecycle"] == "restarting" && v["nextRestartAt"] != nil })
+	h.waitFor("no restart was planned", 10*time.Second, func(v providerView) bool { return v.Lifecycle == "restarting" && v.NextRestartAt != 0 })
 	if blockers := readinessBlockers(t, h.s); !slices.Equal(blockers, []string{"Native 자동 재시작 중"}) {
 		t.Fatalf("blockers during back-off: %q", blockers)
 	}
@@ -670,8 +670,8 @@ func TestHungProviderIsRestarted(t *testing.T) {
 	// Answers slower than usual but within the health timeout are not a hang.
 	h.mark("slow", true)
 	h.quiet(2 * time.Second)
-	if v := h.view(); v["pid"] != pid || v["lifecycle"] != "running" {
-		t.Fatalf("a slow Provider was replaced: lifecycle=%v pid=%v", v["lifecycle"], v["pid"])
+	if v := h.view(); v.PID != pid || v.Lifecycle != "running" {
+		t.Fatalf("a slow Provider was replaced: lifecycle=%v pid=%v", v.Lifecycle, v.PID)
 	}
 	h.mark("slow", false)
 
@@ -689,14 +689,14 @@ func TestHungProviderIsRestarted(t *testing.T) {
 			t.Fatal(err)
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the hung Provider was not ended: %v", h.view()["lifecycle"])
+			t.Fatalf("the hung Provider was not ended: %v", h.view().Lifecycle)
 		}
 	}
-	if v := h.view(); v["lifecycle"] != "restarting" || !strings.Contains(v["error"].(string), "응답하지 않아") {
-		t.Fatalf("after ending the hung process: lifecycle=%v error=%q", v["lifecycle"], v["error"])
+	if v := h.view(); v.Lifecycle != "restarting" || !strings.Contains(v.Error, "응답하지 않아") {
+		t.Fatalf("after ending the hung process: lifecycle=%v error=%q", v.Lifecycle, v.Error)
 	}
-	h.waitFor("the hung Provider was not restarted", 15*time.Second, func(v obj) bool {
-		return v["lifecycle"] == "running" && v["pid"].(int) != 0 && v["pid"] != pid
+	h.waitFor("the hung Provider was not restarted", 15*time.Second, func(v providerView) bool {
+		return v.Lifecycle == "running" && v.PID != 0 && v.PID != pid
 	})
 }
 
@@ -716,8 +716,8 @@ func TestAFewMissedChecksAreNotAHang(t *testing.T) {
 	time.Sleep(900 * time.Millisecond)
 	h.mark("hang", false)
 	h.quiet(1500 * time.Millisecond)
-	if v := h.view(); v["pid"] != pid || v["lifecycle"] != "running" {
-		t.Fatalf("a Provider that missed a few checks was replaced: lifecycle=%v pid=%v", v["lifecycle"], v["pid"])
+	if v := h.view(); v.PID != pid || v.Lifecycle != "running" {
+		t.Fatalf("a Provider that missed a few checks was replaced: lifecycle=%v pid=%v", v.Lifecycle, v.PID)
 	}
 }
 
@@ -737,8 +737,8 @@ func TestFailedChecksWithinTheGraceAreNotAHang(t *testing.T) {
 	time.Sleep(900 * time.Millisecond)
 	h.mark("hang", false)
 	h.quiet(1200 * time.Millisecond)
-	if v := h.view(); v["pid"] != pid || v["lifecycle"] != "running" {
-		t.Fatalf("a Provider within its grace was replaced: lifecycle=%v pid=%v", v["lifecycle"], v["pid"])
+	if v := h.view(); v.PID != pid || v.Lifecycle != "running" {
+		t.Fatalf("a Provider within its grace was replaced: lifecycle=%v pid=%v", v.Lifecycle, v.PID)
 	}
 }
 
@@ -774,7 +774,7 @@ func TestAProviderThatStillSendsEventsIsNotHung(t *testing.T) {
 	h := newRestartHarness(t, nil, nil)
 	h.mark("events", true)
 	pid, _ := h.running()
-	h.waitFor("the event stream did not open", 10*time.Second, func(obj) bool {
+	h.waitFor("the event stream did not open", 10*time.Second, func(providerView) bool {
 		h.s.mu.Lock()
 		defer h.s.mu.Unlock()
 		return h.s.health["native"].Stream
@@ -783,17 +783,17 @@ func TestAProviderThatStillSendsEventsIsNotHung(t *testing.T) {
 	h.hang(pid)
 	// Several times the threshold, with every check failing.
 	if ended(t, fd, 2*time.Second) {
-		t.Fatalf("a Provider that still sends events was ended: %v", h.view()["lifecycle"])
+		t.Fatalf("a Provider that still sends events was ended: %v", h.view().Lifecycle)
 	}
-	if v := h.view(); v["pid"] != pid || v["lifecycle"] != "running" {
-		t.Fatalf("a Provider that still sends events was replaced: lifecycle=%v pid=%v", v["lifecycle"], v["pid"])
+	if v := h.view(); v.PID != pid || v.Lifecycle != "running" {
+		t.Fatalf("a Provider that still sends events was replaced: lifecycle=%v pid=%v", v.Lifecycle, v.PID)
 	}
 	h.mark("events", false)
 	if !ended(t, fd, 10*time.Second) {
-		t.Fatalf("the Provider that went silent was not ended: %v", h.view()["lifecycle"])
+		t.Fatalf("the Provider that went silent was not ended: %v", h.view().Lifecycle)
 	}
-	if v := h.view(); v["lifecycle"] != "restarting" || !strings.Contains(v["error"].(string), "응답하지 않아") {
-		t.Fatalf("after ending the silent process: lifecycle=%v error=%q", v["lifecycle"], v["error"])
+	if v := h.view(); v.Lifecycle != "restarting" || !strings.Contains(v.Error, "응답하지 않아") {
+		t.Fatalf("after ending the silent process: lifecycle=%v error=%q", v.Lifecycle, v.Error)
 	}
 }
 
@@ -837,7 +837,7 @@ func TestAHangDuringAResponseTakesLongerToTell(t *testing.T) {
 				return
 			}
 			if !ended(t, fd, 10*time.Second) {
-				t.Fatalf("the Provider that hung during a response was never ended: %v", h.view()["lifecycle"])
+				t.Fatalf("the Provider that hung during a response was never ended: %v", h.view().Lifecycle)
 			}
 			// The Daemon counts from the last answer, which is up to a
 			// check and its wait earlier than the mark was written.
@@ -872,16 +872,16 @@ func TestProviderStateIsNativesOnlyUnderAReconciledStream(t *testing.T) {
 		t.Fatal("the state counts as Native's without an event stream")
 	}
 	h.mark("events", true)
-	h.waitFor("the state never became Native's under the stream", 15*time.Second, func(obj) bool { return reconciled() })
+	h.waitFor("the state never became Native's under the stream", 15*time.Second, func(providerView) bool { return reconciled() })
 	h.kill(pid)
-	h.waitFor("the Provider was not seen ending", 10*time.Second, func(v obj) bool { return v["lifecycle"] == "restarting" })
+	h.waitFor("the Provider was not seen ending", 10*time.Second, func(v providerView) bool { return v.Lifecycle == "restarting" })
 	if reconciled() {
 		t.Fatal("the state still counts as Native's after the process ended")
 	}
-	h.waitFor("the next process did not start", 15*time.Second, func(v obj) bool {
-		return v["lifecycle"] == "running" && v["pid"].(int) != 0 && v["pid"] != pid
+	h.waitFor("the next process did not start", 15*time.Second, func(v providerView) bool {
+		return v.Lifecycle == "running" && v.PID != 0 && v.PID != pid
 	})
-	h.waitFor("the state never became Native's again", 15*time.Second, func(obj) bool { return reconciled() })
+	h.waitFor("the state never became Native's again", 15*time.Second, func(providerView) bool { return reconciled() })
 }
 
 // TestProviderRestartFixture is the Native process of the tests above. It

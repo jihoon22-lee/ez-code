@@ -5,17 +5,18 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Provider, Session } from "../lib/types";
 import { useSessionAudio } from "../lib/session-audio";
 import { VoiceControls } from "./VoiceControls";
+import { baseProvider } from "../lib/wire-fixtures";
 
 const notify = vi.hoisted(() => vi.fn());
 vi.mock("../store/toast-store", () => ({ toast: notify }));
 
 const provider: Provider = {
-  id: "oc", protocol: "v2", name: "local", version: "2.6.3", epoch: "a",
-  models: [], agents: [], lifecycle: "running", health: { api: true }, storageScope: "one",
+  ...baseProvider, id: "oc", protocol: "v2", name: "local", version: "2.6.3", epoch: "a",
+  models: [], agents: [], lifecycle: "running", health: { process: true, api: true, stream: false }, storageScope: "one",
 };
 const session: Session = {
   key: "oc~ses_a", native: "ses_a", provider: "oc", project: "a", workspace: "main", title: "audio",
-  storageScope: "one", updated: 1, status: "idle", attention: { known: true, permissions: 0, questions: 0 },
+  storageScope: "one", updated: 1, status: "idle", agent: "", attention: { known: true, permissions: 0, questions: 0 },
 };
 const send = vi.fn();
 const text = vi.fn();

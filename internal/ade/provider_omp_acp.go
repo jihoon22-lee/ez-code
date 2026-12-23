@@ -147,7 +147,7 @@ func startOMPACPProviderWithSurfaces(ctx context.Context, c Config, workspace st
 	defer cancel()
 	initRes, err := adapter.callRPC(initCtx, "initialize", obj{
 		"protocolVersion": 1,
-		"clientInfo":      obj{"name": "ez-code", "version": "0.11.0"},
+		"clientInfo":      obj{"name": "ez-code", "version": productVersion},
 		"clientCapabilities": obj{
 			"elicitation": obj{"form": obj{}},
 		},

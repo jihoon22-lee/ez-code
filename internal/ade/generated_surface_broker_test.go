@@ -76,7 +76,7 @@ func createSurfaceFixture(t *testing.T, protocol string) surfaceFixture {
 	state := newState()
 	state.registry = reg
 	state.projects[projects[0].ID] = projects[0]
-	p := &Provider{Config: Config{ID: "provider", Protocol: protocol}, epoch: "test-generation", pid: os.Getpid(),
+	p := &Provider{Config: Config{ID: "provider", Protocol: protocol}, epoch: "test-generation", pid: os.Getpid(), exited: make(chan struct{}),
 		address: native.URL, client: native.Client()}
 	state.providers[p.ID] = p
 	state.health[p.ID] = Health{Process: true, API: true}

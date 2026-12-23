@@ -24,7 +24,7 @@ describe("provider attachment selection", () => {
   });
 
   it("retains OpenCode image and PDF input", () => {
-    const opts = attachmentOptions({ protocol: "v2" }, undefined, []);
+    const opts = attachmentOptions({ protocol: "v2", defaultModel: "" }, undefined, []);
     expect(opts.types).toContain("image/jpeg");
     expect(opts.accept).toContain("application/pdf");
     expect(opts.accept).toContain(".md");

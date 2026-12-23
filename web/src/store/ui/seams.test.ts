@@ -39,6 +39,7 @@ const session = (key: string, opts: Partial<Session> = {}): Session => ({
   workspace: "w1",
   title: key,
   status: "idle",
+  agent: "",
   updated: 1,
   attention: { known: true, permissions: 0, questions: 0 },
   ...opts,

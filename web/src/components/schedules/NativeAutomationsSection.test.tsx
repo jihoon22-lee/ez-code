@@ -4,15 +4,17 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Provider, Session } from "../../lib/types";
 import { NativeAutomationsSection, type NativeAutomation } from "./NativeAutomationsSection";
+import { baseProvider } from "../../lib/wire-fixtures";
 
 const provider263: Provider = {
+  ...baseProvider,
   id: "oc-263",
   name: "OpenCode 2.6.3",
   protocol: "v2",
   version: "2.6.3",
   lifecycle: "running",
   epoch: "ep-1",
-  health: { api: true },
+  health: { process: true, api: true, stream: false },
   models: ["gpt-5"],
   agents: ["build"],
 };
@@ -21,7 +23,9 @@ const projectOne: Project = {
   id: "proj-1",
   name: "ez-code",
   directory: "/tmp/ez-code",
-  workspaces: [{ id: "ws-1", directory: "/tmp/ez-code", primary: true }],
+  order: 0,
+  favorite: false,
+  workspaces: [{ id: "ws-1", host: "h", directory: "/tmp/ez-code" }],
 };
 
 async function flush() {
@@ -127,7 +131,7 @@ describe("NativeAutomationsSection", () => {
 
   const owner: Session = {
     key: "oc-263~ses_owner", native: "ses_owner", provider: "oc-263",
-    title: "로컬 세션", project: projectOne.id, workspace: "ws-1", status: "idle",
+    title: "로컬 세션", project: projectOne.id, workspace: "ws-1", status: "idle", agent: "",
     updated: 1, attention: { known: true, permissions: 0, questions: 0 },
   };
 

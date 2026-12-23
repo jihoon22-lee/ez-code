@@ -43,8 +43,8 @@ type surfaceField struct {
 }
 
 type surfaceDocument struct {
-	Kind     string              `json:"kind"`
-	Layout   string              `json:"layout,omitempty"`
+	Kind     string              `json:"kind" ts:"'panel' | 'table' | 'review' | 'form'"`
+	Layout   string              `json:"layout,omitempty" ts:"'row' | 'column' | 'grid'"`
 	Blocks   []surfaceBlock      `json:"blocks,omitempty"`
 	State    map[string]any      `json:"state,omitempty"`
 	Actions  []surfaceCardAction `json:"actions,omitempty"`

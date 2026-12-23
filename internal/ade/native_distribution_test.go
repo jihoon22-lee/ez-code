@@ -36,7 +36,7 @@ func TestExternalPolicyFailsClosed(t *testing.T) {
 	if !p.manageSessions {
 		t.Fatal("healthy V2 external binary should support session management")
 	}
-	if p.nativeCapabilities()["jobCancellation"] != false {
+	if p.nativeCapabilities().JobCancellation {
 		t.Fatal("job cancellation should stay disabled until job API is probed")
 	}
 }

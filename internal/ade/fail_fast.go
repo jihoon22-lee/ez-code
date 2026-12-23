@@ -166,23 +166,27 @@ func allGoroutines() []byte {
 // NewResponseController reach the server's own writer.
 func failFast(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		defer func() {
-			v := recover()
-			if v == nil {
-				return
-			}
-			// net/http's deliberate abort (ReverseProxy raises it when a
-			// client goes away) is not a fault.
-			if v == http.ErrAbortHandler {
-				panic(v)
-			}
-			// Only the method and path: the query string, headers and body
-			// may hold tokens.
-			recordFatal(fmt.Sprintf("handler panic: %v\nrequest: %s %s\n\npanicking goroutine:\n%s", v, r.Method, r.URL.Path, debug.Stack()))
-			failFastExit(exitHandlerPanic)
-		}()
+		// Only the method and path: the query string, headers and body
+		// may hold tokens.
+		defer endOnPanic("request: " + r.Method + " " + r.URL.Path)
 		next.ServeHTTP(w, r)
 	})
+}
+
+// endOnPanic is deferred by the function that answers a request, which what
+// names for the crash record.
+func endOnPanic(what string) {
+	v := recover()
+	if v == nil {
+		return
+	}
+	// net/http's deliberate abort (ReverseProxy raises it when a
+	// client goes away) is not a fault.
+	if v == http.ErrAbortHandler {
+		panic(v)
+	}
+	recordFatal(fmt.Sprintf("handler panic: %v\n%s\n\npanicking goroutine:\n%s", v, what, debug.Stack()))
+	failFastExit(exitHandlerPanic)
 }
 
 // daemonHandler is the Daemon's request chain. failFast sits outside release

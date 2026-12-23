@@ -26,6 +26,7 @@ const session = (over: Partial<Session> = {}): Session => ({
   workspace: "ws",
   title: "작업",
   status: "idle",
+  agent: "",
   updated: 1,
   attention: { known: true, permissions: 0, questions: 0 },
   ...over,

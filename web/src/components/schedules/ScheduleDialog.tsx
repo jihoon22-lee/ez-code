@@ -264,7 +264,7 @@ export function ScheduleDialog({
                 <Select className="w-full" value={shown.workspace} onChange={(e) => set({ workspace: e.target.value })} disabled={busy}>
                   {(project?.workspaces ?? []).map((w) => (
                     <option key={w.id} value={w.id}>
-                      {workspaceLabel(w, project?.name)}
+                      {workspaceLabel(w)}
                     </option>
                   ))}
                 </Select>

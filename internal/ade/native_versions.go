@@ -156,22 +156,20 @@ func (p *Provider) verifiedPin() nativePin {
 }
 
 // distributionView is what the Provider's row says about its binary.
-func (p *Provider) distributionView(treatAs string) obj {
+func (p *Provider) distributionView(treatAs string) providerDistribution {
 	_, pinned := pinnedNative(p.Version)
-	view := obj{
-		"verified": p.upstream,
-		"pinned":   pinned,
-		"pins":     nativePinVersions(),
-		"treatAs":  treatAs,
-		"applied":  p.treatedAs,
+	view := providerDistribution{
+		Verified: p.upstream,
+		Pinned:   pinned,
+		Pins:     nativePinVersions(),
+		TreatAs:  treatAs,
+		Applied:  p.treatedAs,
 	}
 	if p.upstream {
-		view["applied"] = p.Version
+		view.Applied = p.Version
 	}
 	if c := p.comparison; c != nil {
-		view["compared"] = c.Pin
-		view["missing"] = append([]string{}, c.Missing...)
-		view["problem"] = c.Problem
+		view.distributionComparison = &distributionComparison{Compared: c.Pin, Missing: append([]string{}, c.Missing...), Problem: c.Problem}
 	}
 	return view
 }

@@ -44,7 +44,7 @@ func (s *State) stopRoutes(ctx context.Context, mux *http.ServeMux, lookup func(
 			http.Error(w, "작업 경로가 변경됐습니다.", http.StatusConflict)
 			return
 		}
-		if current.epoch != p.epoch || current.epoch != owner.Epoch || current.nativeCapabilities()["jobCancellation"] != true {
+		if current.epoch != p.epoch || current.epoch != owner.Epoch || !current.nativeCapabilities().JobCancellation {
 			http.Error(w, "Job 취소를 사용할 수 없습니다.", http.StatusConflict)
 			return
 		}

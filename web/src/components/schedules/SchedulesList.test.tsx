@@ -44,12 +44,13 @@ const session = (over: Partial<Session> = {}): Session => ({
   workspace: "ws",
   title: "결제 리팩터링",
   status: "idle",
+  agent: "",
   updated: 1,
   attention: { known: true, permissions: 0, questions: 0 },
   ...over,
 });
 
-const project: Project = { id: "proj", name: "ez-code", directory: "/w/ez-code", workspaces: [{ id: "ws", directory: "/w/ez-code", primary: true }] };
+const project: Project = { id: "proj", name: "ez-code", directory: "/w/ez-code", workspaces: [{ id: "ws", host: "h", directory: "/w/ez-code" }], order: 0, favorite: false };
 
 const noop = () => {};
 function render(over: Partial<SchedulesListProps> = {}) {
@@ -103,7 +104,7 @@ describe("the schedule list", () => {
     });
     expect(html).toContain("꺼짐");
     expect(html).toContain('aria-label="예약 켜기"');
-    expect(html).toContain("새 세션 · ez-code · ez-code (기본) · fixture/local");
+    expect(html).toContain("새 세션 · ez-code · ez-code · fixture/local");
     expect(html).toContain("빌드 상태를 확인해 줘");
     expect(html).toContain("아직 실행하지 않음");
   });
@@ -194,7 +195,7 @@ describe("the dialog's choices", () => {
 
     it("names a stopped Provider by its name, and only an unregistered one by its ID", () => {
       // What the Daemon lists, stopped Providers included; only running ones can be chosen.
-      const stopped = provider({ lifecycle: "stopped", health: { api: false } });
+      const stopped = provider({ lifecycle: "stopped", health: { process: true, api: false, stream: false } });
       expect(unavailableProviderLabel("p", [other, stopped])).toBe("OpenCode (지금 사용할 수 없음)");
       expect(unavailableProviderLabel("gone", [other, stopped])).toBe("gone (지금 사용할 수 없음)");
     });

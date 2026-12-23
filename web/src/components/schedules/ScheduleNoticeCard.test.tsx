@@ -10,9 +10,11 @@ const project: Project = {
   id: "proj",
   name: "ez-code",
   directory: "/w/ez-code",
+  order: 0,
+  favorite: false,
   workspaces: [
-    { id: "ws", directory: "/w/ez-code", primary: true },
-    { id: "ws2", directory: "/w/ez-code-fix", branch: "fix/queue" },
+    { id: "ws", host: "h", directory: "/w/ez-code" },
+    { id: "ws2", host: "h", directory: "/w/ez-code-fix", branch: "fix/queue" },
   ],
 };
 

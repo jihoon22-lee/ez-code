@@ -9,7 +9,7 @@ export function noticePlace(item: Pick<ScheduleNoticeItem, "project" | "workspac
   const project = projects.find((p) => p.id === item.project);
   const workspace = project?.workspaces.find((w) => w.id === item.workspace);
   if (!project) return "";
-  return workspace ? `${project.name} · ${workspaceLabel(workspace, project.name)}` : project.name;
+  return workspace ? `${project.name} · ${workspaceLabel(workspace)}` : project.name;
 }
 
 /**

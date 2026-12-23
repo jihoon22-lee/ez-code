@@ -140,7 +140,7 @@ describe("compactionNotice", () => {
 describe("finished runs the tab announces", () => {
   const row = (key: string, over: Partial<Session> = {}): Session => {
     const [provider, native] = key.split("~");
-    return { key, native, provider, project: "p1", workspace: "ws1", title: native, status: "idle", updated: 1, attention: { known: true, permissions: 0, questions: 0 }, ...over };
+    return { key, native, provider, project: "p1", workspace: "ws1", title: native, status: "idle", agent: "", updated: 1, attention: { known: true, permissions: 0, questions: 0 }, ...over };
   };
 
   it("announces a root whose run ended, not before a first look", () => {

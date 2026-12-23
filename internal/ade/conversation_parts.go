@@ -12,8 +12,9 @@ type toolLocation struct {
 	Line int    `json:"line,omitempty"`
 }
 
-// end is an offset in the browser's UTF-16 string. The existing Text field stays
-// canonical for receipts and old clients, including messages with mixed parts.
+// conversationPart is one stretch of a message: text, a tool call, a file. The
+// message's Text stays canonical for receipts and old clients, including
+// messages with mixed parts.
 type conversationPart struct {
 	ID         string         `json:"id"`
 	Kind       string         `json:"kind"`
@@ -30,7 +31,9 @@ type conversationPart struct {
 	Error      string         `json:"error,omitempty"`
 	Diff       string         `json:"diff,omitempty"`
 	DurationMs int64          `json:"durationMs,omitempty"`
-	End        int            `json:"end,omitempty"`
+	// Where a text part ends in the message's text, as an offset in the
+	// browser's UTF-16 string.
+	End int `json:"end,omitempty"`
 }
 
 type messageUsage struct {

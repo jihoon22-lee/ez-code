@@ -697,7 +697,7 @@ func TestTheProviderShowsWhetherTheBoundaryIsApplied(t *testing.T) {
 		f.s.mu.Lock()
 		defer f.s.mu.Unlock()
 		caps := f.s.providerCapabilities(f.p)
-		return caps["projectScope"], caps["reasons"].(map[string]string)["projectScope"]
+		return caps.ProjectScope, caps.Reasons["projectScope"]
 	}
 	// Not before its saved grants were read (boundary_saved.go).
 	if got, reason := status(); got != "unverified" || reason == "" {

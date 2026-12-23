@@ -30,7 +30,11 @@ type scriptedModel struct {
 	mu  sync.Mutex
 	// tools are the names of all tools a request has offered.
 	tools []string
-	calls int
+	// system and results are the instructions and the tool results of the
+	// latest request.
+	system  string
+	results []string
+	calls   int
 }
 
 // The script gets the latest user text and how many tool results followed it.
@@ -53,16 +57,19 @@ func newScriptedModel(t *testing.T, script func(user string, results int) script
 			http.Error(w, "invalid request", http.StatusBadRequest)
 			return
 		}
-		user, results := "", 0
+		system, user, results := "", "", []string(nil)
 		for _, msg := range body.Messages {
 			switch msg.Role {
+			case "system", "developer":
+				system += string(msg.Content)
 			case "user":
-				user, results = string(msg.Content), 0
+				user, results = string(msg.Content), nil
 			case "tool":
-				results++
+				results = append(results, string(msg.Content))
 			}
 		}
 		m.mu.Lock()
+		m.system, m.results = system, results
 		m.calls++
 		number := m.calls
 		for _, tool := range body.Tools {
@@ -74,7 +81,7 @@ func newScriptedModel(t *testing.T, script func(user string, results int) script
 		// A script that no longer matches what the CLI does must not loop.
 		reply := scriptedReply{text: "stop"}
 		if number <= 40 {
-			reply = script(user, results)
+			reply = script(user, len(results))
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		send := func(delta obj, finish any) {
@@ -110,8 +117,9 @@ func (m *scriptedModel) offered(name string) bool {
 }
 
 // runScriptedTurn sends one prompt to a real CLI, allows what it asks for and
-// returns the events until the run is over.
-func runScriptedTurn(t *testing.T, p *Provider, dir, agent, text string) (sid string, events []obj) {
+// returns the events until the run is over. created gets the session's ID
+// before the prompt.
+func runScriptedTurn(t *testing.T, p *Provider, dir, agent, text string, created ...func(sid string)) (sid string, events []obj) {
 	t.Helper()
 	ctx := t.Context()
 	choices, err := p.discoverChoices(ctx)
@@ -126,11 +134,14 @@ func runScriptedTurn(t *testing.T, p *Provider, dir, agent, text string) (sid st
 		_ = p.subscribe(ctx, func() { close(connected) }, func(e obj) { stream <- e }, nil)
 	}()
 	<-connected
-	created, err := scoped.create(ctx, "Signals", agent, "mock/mock-llm")
+	session, err := scoped.create(ctx, "Signals", agent, "mock/mock-llm")
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	sid = str(created["id"])
+	sid = str(session["id"])
+	for _, f := range created {
+		f(sid)
+	}
 	if _, err := scoped.sendPrompt(ctx, sid, text, agent, "mock/mock-llm", "msg_signals"); err != nil {
 		t.Fatalf("prompt: %v", err)
 	}

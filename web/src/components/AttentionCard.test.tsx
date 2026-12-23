@@ -8,6 +8,7 @@ function form(patch: Partial<AttentionItem> = {}): AttentionItem {
     id: "frm_1",
     kind: "form",
     session: "pv~s1",
+    native: "s1",
     project: "a",
     workspace: "w1",
     provider: "pv",

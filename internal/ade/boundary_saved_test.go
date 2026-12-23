@@ -14,7 +14,7 @@ func (f *scopeFixture) projectScope() (string, string) {
 	f.s.mu.Lock()
 	defer f.s.mu.Unlock()
 	caps := f.s.providerCapabilities(f.p)
-	return str(caps["projectScope"]), caps["reasons"].(map[string]string)["projectScope"]
+	return caps.ProjectScope, caps.Reasons["projectScope"]
 }
 
 func (f *scopeFixture) saveGrants(grants ...obj) {

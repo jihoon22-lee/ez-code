@@ -67,7 +67,7 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
     const label = (workspaceId: string) => {
       for (const p of projects) {
         const w = p.workspaces.find((x) => x.id === workspaceId);
-        if (w) return workspaceLabel(w, p.name);
+        if (w) return workspaceLabel(w);
       }
       return workspaceId;
     };
@@ -144,7 +144,7 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
             >
               {project.workspaces.map((w) => (
                 <option key={w.id} value={w.id}>
-                  {workspaceLabel(w, project.name)}
+                  {workspaceLabel(w)}
                 </option>
               ))}
             </Select>
@@ -257,7 +257,7 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
             {visitedTabs.surfaces && scopedSurfaces && (
               <div className={activeTab === "surfaces" ? "h-full" : "hidden"}>
                 <Guard label="Surface" resetKey={workspace.id}>
-                  <SurfacesPanel projectId={project.id} workspaceId={workspace.id} workspaceName={workspaceLabel(workspace, project.name)} />
+                  <SurfacesPanel projectId={project.id} workspaceId={workspace.id} workspaceName={workspaceLabel(workspace)} />
                 </Guard>
               </div>
             )}

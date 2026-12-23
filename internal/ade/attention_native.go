@@ -25,7 +25,7 @@ type AttentionRequest struct {
 	Call          string   `json:"call,omitempty"`
 	ID            string   `json:"id"`
 	Native        string   `json:"native"`
-	Kind          string   `json:"kind"`
+	Kind          string   `json:"kind" ts:"'permission' | 'question' | 'form'"`
 	Title         string   `json:"title"`
 	Resources     []string `json:"resources"`
 	SaveResources []string `json:"saveResources,omitempty"`

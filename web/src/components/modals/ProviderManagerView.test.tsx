@@ -12,6 +12,7 @@ import type { Provider } from "../../lib/types";
 import { useAppStore } from "../../store/app-store";
 import { providerPathKeys } from "./ProviderPaths";
 import { ProviderManagerView } from "./ProviderManagerView";
+import { baseProvider } from "../../lib/wire-fixtures";
 
 let initial: ReturnType<typeof useAppStore.getState>;
 beforeEach(() => {
@@ -25,17 +26,17 @@ describe("ProviderManagerView multi-provider badges", () => {
   it("renders OpenCode, OMP ACP, and Pi RPC providers cleanly", () => {
     const providers: Provider[] = [
       {
-        id: "oc-main", name: "OpenCode 2.5.1", version: "2.5.1", protocol: "v2",
+        ...baseProvider, id: "oc-main", name: "OpenCode 2.5.1", version: "2.5.1", protocol: "v2",
         lifecycle: "running", epoch: "e1", models: ["pics/PICS LLM"], agents: ["build"],
         health: { process: true, api: true, stream: true },
       },
       {
-        id: "omp-main", name: "OMP 19.1.1", version: "19.1.1", protocol: "omp-acp",
+        ...baseProvider, id: "omp-main", name: "OMP 19.1.1", version: "19.1.1", protocol: "omp-acp",
         lifecycle: "running", epoch: "e2", models: ["pics/PICS LLM"], agents: ["default", "plan"],
         health: { process: true, api: true, stream: true },
       },
       {
-        id: "pi-main", name: "Pi 1.6.0", version: "1.6.0", protocol: "pi-rpc",
+        ...baseProvider, id: "pi-main", name: "Pi 1.6.0", version: "1.6.0", protocol: "pi-rpc",
         lifecycle: "running", epoch: "e3", models: ["pics/PICS LLM"], agents: ["build", "review"],
         health: { process: true, api: true, stream: true },
       },

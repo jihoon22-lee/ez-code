@@ -15,6 +15,7 @@ import {
   useSessionControls,
 } from "./session-controls";
 import type { Provider, Session } from "./types";
+import { baseCapabilities, baseProvider } from "./wire-fixtures";
 
 const session = (over: Partial<Session> = {}): Session => ({
   key: "pv~s1",
@@ -24,13 +25,14 @@ const session = (over: Partial<Session> = {}): Session => ({
   workspace: "ws1",
   title: "작업",
   status: "idle",
+  agent: "",
   updated: 1,
   attention: { known: true, permissions: 0, questions: 0 },
   ...over,
 });
 
-const provider = (capabilities: Provider["capabilities"] = { compaction: true, backgroundTools: true }): Provider =>
-  ({ id: "pv", name: "OpenCode", version: "2.4.3", protocol: "v2", lifecycle: "running", epoch: "ep-1", models: [], agents: [], health: { api: true }, capabilities }) as Provider;
+const provider = (flags: Partial<Provider["capabilities"]> = { compaction: true, backgroundTools: true }): Provider =>
+  ({ id: "pv", name: "OpenCode", version: "2.4.3", protocol: "v2", lifecycle: "running", epoch: "ep-1", models: [], agents: [], health: { process: true, api: true, stream: false }, ...baseProvider, capabilities: { ...baseCapabilities, ...flags } }) as Provider;
 
 type Call = { url: string; method: string; body?: unknown };
 

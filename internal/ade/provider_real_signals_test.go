@@ -1,12 +1,14 @@
 package ade
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // These run the official CLIs found on PATH. CI runs them once for each
@@ -19,6 +21,17 @@ func makeDirs(t *testing.T, dirs ...string) {
 			t.Fatal(err)
 		}
 	}
+}
+
+func useScriptedOMPModel(t *testing.T, agentDir string, model *scriptedModel) {
+	t.Helper()
+	makeGitFile(t, agentDir, "models.yml", fmt.Sprintf("providers:\n  mock:\n    baseUrl: %s/v1\n    api: openai-completions\n    apiKey: test-key\n    models:\n      - id: mock-llm\n        name: Mock LLM\n        reasoning: true\n        contextWindow: 128000\n        maxTokens: 4096\n", model.url))
+}
+
+func useScriptedPiModel(t *testing.T, agentDir string, model *scriptedModel) {
+	t.Helper()
+	makeGitFile(t, agentDir, "settings.json", `{"defaultProvider":"mock","defaultModel":"mock-llm"}`)
+	makeGitFile(t, agentDir, "models.json", fmt.Sprintf(`{"providers":{"mock":{"baseUrl":"%s/v1","api":"openai-completions","apiKey":"test-key","models":[{"id":"mock-llm","name":"Mock LLM","contextWindow":128000,"maxTokens":4096}]}}}`, model.url))
 }
 
 func TestRealOMPReportsItsProgress(t *testing.T) {
@@ -52,7 +65,7 @@ func TestRealOMPReportsItsProgress(t *testing.T) {
 	dir := t.TempDir()
 	agentDir, work := filepath.Join(dir, "agent"), filepath.Join(dir, "work")
 	makeDirs(t, agentDir, work)
-	makeGitFile(t, agentDir, "models.yml", fmt.Sprintf("providers:\n  mock:\n    baseUrl: %s/v1\n    api: openai-completions\n    apiKey: test-key\n    models:\n      - id: mock-llm\n        name: Mock LLM\n        reasoning: true\n        contextWindow: 128000\n        maxTokens: 4096\n", model.url))
+	useScriptedOMPModel(t, agentDir, model)
 	makeGitFile(t, work, "README.md", "a line\n")
 	fixtureGit(t, work, "init", "-q")
 	s, _ := storeFixture(t)
@@ -107,8 +120,7 @@ func TestRealPiReportsItsProgress(t *testing.T) {
 	dir := t.TempDir()
 	agentDir, work := filepath.Join(dir, "agent"), filepath.Join(dir, "work")
 	makeDirs(t, filepath.Join(agentDir, "extensions"), work, filepath.Join(dir, "home"))
-	makeGitFile(t, agentDir, "settings.json", `{"defaultProvider":"mock","defaultModel":"mock-llm"}`)
-	makeGitFile(t, agentDir, "models.json", fmt.Sprintf(`{"providers":{"mock":{"baseUrl":"%s/v1","api":"openai-completions","apiKey":"test-key","models":[{"id":"mock-llm","name":"Mock LLM","contextWindow":128000,"maxTokens":4096}]}}}`, model.url))
+	useScriptedPiModel(t, agentDir, model)
 	makeGitFile(t, filepath.Join(agentDir, "extensions"), "progress.ts", `export default function (pi) {
   let turns = 0;
   pi.on("session_start", (_e, ctx) => { ctx.ui.setTitle("pi - work"); ctx.ui.setWidget("steps", ["one", "two"]); });
@@ -142,5 +154,113 @@ func TestRealPiReportsItsProgress(t *testing.T) {
 	}
 	if !model.offered("ez_surface") {
 		t.Fatalf("the user's Pi has no ez-code tools: %v", model.tools)
+	}
+}
+
+func TestRealOMPCallsTheSurfaceTools(t *testing.T) {
+	bin, err := exec.LookPath("omp")
+	if err != nil {
+		t.Skip("no omp on PATH")
+	}
+	dir := t.TempDir()
+	agentDir, work := filepath.Join(dir, "agent"), filepath.Join(dir, "work")
+	makeDirs(t, agentDir, work)
+	s, _ := storeFixture(t)
+	checkRealSurfaceCalls(t, s, work, "default", func(model *scriptedModel) (*Provider, error) {
+		useScriptedOMPModel(t, agentDir, model)
+		return startOMPACPProviderWithSurfaces(t.Context(), Config{ID: "omp-real", Name: "OMP", Protocol: protocolOMPACP,
+			Executable: bin, Profile: filepath.Join(dir, "profile"), Management: "managed", Env: map[string]string{agentHome: agentDir}}, work, s.surfaces, nil)
+	})
+}
+
+func TestRealPiCallsTheSurfaceTools(t *testing.T) {
+	bin, err := exec.LookPath("pi")
+	if err != nil {
+		t.Skip("no pi on PATH")
+	}
+	dir := t.TempDir()
+	agentDir, work := filepath.Join(dir, "agent"), filepath.Join(dir, "work")
+	makeDirs(t, agentDir, work)
+	s, _ := storeFixture(t)
+	checkRealSurfaceCalls(t, s, work, "build", func(model *scriptedModel) (*Provider, error) {
+		useScriptedPiModel(t, agentDir, model)
+		return startPiRPCProviderWithSurfaces(t.Context(), Config{ID: "pi-real", Name: "Pi", Protocol: protocolPiRPC,
+			Executable: bin, Profile: filepath.Join(dir, "profile"), Management: "managed", Env: map[string]string{agentHome: agentDir, piSessions: filepath.Join(dir, "history")}}, work, s.surfaces, nil)
+	})
+}
+
+// checkRealSurfaceCalls has a real CLI write a table, wait for a form's
+// answer and try another session through its connection to the Daemon.
+func checkRealSurfaceCalls(t *testing.T, s *State, work, agent string, start func(*scriptedModel) (*Provider, error)) {
+	t.Helper()
+	var model *scriptedModel
+	var native string
+	model = newScriptedModel(t, func(user string, results int) scriptedReply {
+		if !strings.Contains(user, "Show it") {
+			return scriptedReply{text: "ok"}
+		}
+		show := func(session string, document obj) scriptedReply {
+			args := obj{"session_id": session, "document": document}
+			if model.offered("ez_surface") {
+				return scriptedReply{calls: []scriptedCall{{"ez_surface", args}}}
+			}
+			// OMP offers MCP tools as commands of its bash tool.
+			raw, _ := json.Marshal(args)
+			return scriptedReply{calls: []scriptedCall{{"bash", obj{"command": "mcp__ez_code_surface_ez_surface - <<'JSON'\n" + string(raw) + "\nJSON"}}}}
+		}
+		table := obj{"kind": "table", "title": "Counts", "fallback": "One row.", "columns": []string{"A"}, "rows": [][]string{{"1"}}}
+		switch results {
+		case 0:
+			return show(native, table)
+		case 1:
+			return show(native, obj{"kind": "form", "title": "Pick", "fallback": "Reply in text.", "fields": []obj{{"id": "choice", "label": "A choice"}}})
+		case 2:
+			return show("ses-of-someone-else", table)
+		}
+		return scriptedReply{text: "All done."}
+	})
+	p, err := start(model)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%s %s", p.Name, p.Version)
+	owner := surfaceOwner{Provider: p.ID, Project: "p1", Workspace: "w1", Directory: work}
+	runScriptedTurn(t, p, work, agent, "Show it", func(sid string) {
+		native = sid
+		owner.Session, owner.Native = p.ID+"~"+sid, sid
+		s.mu.Lock()
+		s.providers[p.ID], s.health[p.ID] = p, Health{Process: true, API: true}
+		s.projects["p1"] = Project{ID: "p1", Directory: work, Workspaces: []Workspace{{ID: "w1", Directory: work}}}
+		s.sessions[owner.Session] = Session{Key: owner.Session, Native: sid, Provider: p.ID, Project: "p1", Workspace: "w1", Status: "running"}
+		s.mu.Unlock()
+		go func() {
+			for t.Context().Err() == nil {
+				s.surfaces.mu.Lock()
+				var form generatedSurface
+				for _, pending := range s.surfaces.pending {
+					form = pending.surface
+				}
+				s.surfaces.mu.Unlock()
+				if form.ID != "" {
+					s.surfaces.submit(owner, p, form.ID, surfaceAnswer{Action: "submit", Version: form.Version, Values: map[string]string{"choice": "the second"}})
+					return
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+		}()
+	})
+	model.mu.Lock()
+	system, results := model.system, strings.Join(model.results, "\n")
+	count := len(model.results)
+	model.mu.Unlock()
+	if count != 3 || !strings.Contains(results, "One row.") || !strings.Contains(results, "the second") || !strings.Contains(results, "denied") && !strings.Contains(results, "could not be confirmed") {
+		t.Fatalf("tool results = %s (tools %v)", results, model.tools)
+	}
+	if !strings.Contains(system, "ez-code renders interactive A2UI") {
+		t.Fatalf("the model did not get the UI guide: %s", system)
+	}
+	stored, err := s.surfaces.listSurfaces(owner, p)
+	if err != nil || len(stored) != 2 {
+		t.Fatalf("surfaces = %+v %v", stored, err)
 	}
 }

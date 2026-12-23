@@ -38,10 +38,10 @@ describe("markdown rendering", () => {
 
 describe("utils", () => {
   it("formats workspace labels with branch and basename instead of truncating full paths", () => {
-    expect(workspaceLabel({ id: "w1", directory: "/tmp/ez-code/sample-app-cache", branch: "feat/cache" })).toBe(
+    expect(workspaceLabel({ id: "w1", host: "h", directory: "/tmp/ez-code/sample-app-cache", branch: "feat/cache" })).toBe(
       "feat/cache · sample-app-cache",
     );
-    expect(workspaceLabel({ id: "w2", directory: "/tmp/ez-code/sample-app" })).toBe("sample-app");
+    expect(workspaceLabel({ id: "w2", host: "h", directory: "/tmp/ez-code/sample-app" })).toBe("sample-app");
   });
 
   it("formats token counts cleanly", () => {

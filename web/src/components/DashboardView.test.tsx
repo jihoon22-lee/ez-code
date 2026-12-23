@@ -22,7 +22,7 @@ it("shares one status read across project badges without rendering the session m
   useUI.setState({ mainView: "overview", openToolFor, openSession });
   useAppStore.setState({
     features: [SCOPED_SURFACES_FEATURE],
-    projects: [project, { ...project, id: "q", name: "참고", workspaces: [{ id: "z", directory: "/notes", primary: true }] }],
+    projects: [project, { ...project, id: "q", name: "참고", workspaces: [{ id: "z", host: "h", directory: "/notes" }] }],
   });
   await render(<DashboardView />);
   const reads = () => calls.filter((c) => c.url === STATUS_SURFACE_PATH);

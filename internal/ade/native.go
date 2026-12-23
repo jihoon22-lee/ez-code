@@ -861,7 +861,7 @@ func (p *Provider) dispatchNativeInput(ctx context.Context, id, text, agent, mod
 
 type Message struct {
 	ID         string `json:"id"`
-	Role       string `json:"role"`
+	Role       string `json:"role" ts:"'user' | 'assistant' | 'event'"`
 	Text       string `json:"text"`
 	Truncated  bool   `json:"truncated,omitempty"`
 	Unverified bool   `json:"unverified,omitempty"`

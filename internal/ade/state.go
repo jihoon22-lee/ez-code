@@ -22,34 +22,39 @@ import (
 
 type Session struct {
 	storageProfile string
-	StorageScope   string    `json:"storageScope,omitempty"`
-	ReadOnlyReview bool      `json:"readOnlyReview,omitempty"`
-	Archived       bool      `json:"archived,omitempty"`
-	Variant        string    `json:"variant,omitempty"`
-	ParentNative   string    `json:"parentNative,omitempty"`
-	Model          string    `json:"model,omitempty"`
-	Workspace      string    `json:"workspace"`
-	Attention      Attention `json:"attention"`
-	Key            string    `json:"key"`
-	Project        string    `json:"project"`
-	Native         string    `json:"native"`
-	Provider       string    `json:"provider"`
-	Title          string    `json:"title"`
-	Agent          string    `json:"agent"`
-	Status         string    `json:"status"`
-	Updated        int64     `json:"updated"`
+	StorageScope   string `json:"storageScope,omitempty"`
+	ReadOnlyReview bool   `json:"readOnlyReview,omitempty"`
+	Archived       bool   `json:"archived,omitempty"`
+	Variant        string `json:"variant,omitempty"`
+	// Native ID of the parent session when this is a sub-agent session.
+	ParentNative string    `json:"parentNative,omitempty"`
+	Model        string    `json:"model,omitempty"`
+	Workspace    string    `json:"workspace"`
+	Attention    Attention `json:"attention"`
+	Key          string    `json:"key"`
+	Project      string    `json:"project"`
+	Native       string    `json:"native"`
+	Provider     string    `json:"provider"`
+	Title        string    `json:"title"`
+	Agent        string    `json:"agent"`
+	Status       string    `json:"status"`
+	Updated      int64     `json:"updated"`
 	// Cut says why an idle session reads "interrupted" when nobody stopped
 	// it: its last run ended with the Provider process it ran in (a Daemon
-	// or Provider restart), so its answer may stop in the middle.
+	// or Provider restart), so its answer may stop in the middle. Absent from
+	// Daemons before v0.9.0.
 	Cut bool `json:"cut,omitempty"`
 	// Shown by the Native stream, in memory only (see native_features.go).
-	Retry      SessionRetry      `json:"retry,omitzero"`
+	// Absent unless the Native waits to retry a failed model request.
+	Retry SessionRetry `json:"retry,omitzero"`
+	// Absent until a compaction was seen, and again once the next run starts.
 	Compaction SessionCompaction `json:"compaction,omitzero"`
 }
 type Health struct {
 	Process bool `json:"process"`
 	API     bool `json:"api"`
-	Stream  bool `json:"stream"`
+	// The Daemon's subscription to the Provider's event stream is live.
+	Stream bool `json:"stream"`
 }
 type Event struct {
 	Seq                      uint64
@@ -372,70 +377,64 @@ func (c *providerControl) catalogState(choices nativeCatalog) string {
 	}
 }
 
-func (s *State) providerViews() []obj {
-	result := []obj{}
+func (s *State) providerViews() []providerView {
+	result := []providerView{}
 	for k, p := range s.providers {
 		choices := p.choices()
 		cfg := s.providerViewConfig(k, p)
-		v := obj{
-			"storageScope":        cfg.storageScope,
-			"id":                  k,
-			"management":          cfg.Management,
-			"protocol":            cfg.Protocol,
-			"executable":          cfg.Executable,
-			"profile":             cfg.Profile,
-			"env":                 cfg.Env,
-			"sessionPath":         sessionStorage(cfg),
-			"nativeConfig":        cfg.NativeConfig,
-			"startupPolicy":       cfg.StartupPolicy,
-			"pluginPolicy":        cfg.PluginPolicy,
-			"allowEnv":            cfg.AllowEnv,
-			"inheritPath":         cfg.InheritPath == nil || *cfg.InheritPath,
-			"enableProjectConfig": useProjectConfig(cfg),
-			"configTrustCarrier":  useProjectConfig(cfg) && s.trust.carrier(k),
-			"defaultModel":        choices.defaultModel,
-			"modelSpeeds":         choices.speeds,
-			"capabilities":        s.providerCapabilities(p),
-			"distribution":        p.distributionView(cfg.TreatAs),
-			"name":                cfg.Name,
-			"version":             p.Version,
-			"agents":              choices.agents,
-			"variants":            choices.variants,
-			"agentFiles":          p.agentFiles,
-			"models":              choices.models,
-			"health":              s.health[k],
-			"pid":                 p.pid,
-			"epoch":               p.epoch,
+		v := providerView{
+			StorageScope:        cfg.storageScope,
+			ID:                  k,
+			Management:          cfg.Management,
+			Protocol:            cfg.Protocol,
+			Executable:          cfg.Executable,
+			Profile:             cfg.Profile,
+			Env:                 cfg.Env,
+			SessionPath:         sessionStorage(cfg),
+			NativeConfig:        cfg.NativeConfig,
+			StartupPolicy:       cfg.StartupPolicy,
+			PluginPolicy:        cfg.PluginPolicy,
+			AllowEnv:            cfg.AllowEnv,
+			InheritPath:         cfg.InheritPath == nil || *cfg.InheritPath,
+			EnableProjectConfig: useProjectConfig(cfg),
+			ConfigTrustCarrier:  useProjectConfig(cfg) && s.trust.carrier(k),
+			DemoProfile:         cfg.NativeConfig == "",
+			DefaultModel:        choices.defaultModel,
+			ModelSpeeds:         choices.speeds,
+			Capabilities:        s.providerCapabilities(p),
+			Distribution:        p.distributionView(cfg.TreatAs),
+			Name:                cfg.Name,
+			Version:             p.Version,
+			Agents:              choices.agents,
+			Variants:            choices.variants,
+			AgentFiles:          p.agentFiles,
+			Models:              choices.models,
+			Health:              s.health[k],
+			PID:                 p.pid,
+			Epoch:               p.epoch,
 		}
-		v["demoProfile"] = cfg.NativeConfig == ""
 		if cfg.Profile != "" {
 			directory := filepath.Join(cfg.Profile, "config")
-			v["configDirectory"] = directory
-			v["configRegistry"] = filepath.Join(Root(), "providers.json")
+			v.ConfigDirectory = directory
+			v.ConfigRegistry = filepath.Join(Root(), "providers.json")
 			name := cfg.NativeConfig
 			if filepath.IsAbs(name) {
 				name, _ = filepath.Rel(directory, name)
 			}
 			if filepath.IsLocal(name) {
-				v["nativeConfigFile"] = filepath.Clean(name)
+				v.NativeConfigFile = filepath.Clean(name)
 			}
 		}
 		if c := s.controls[k]; c != nil {
-			v["catalogState"] = c.catalogState(choices)
-			v["lifecycle"] = c.lifecycle
-			v["error"] = c.problem
-			v["lastSeen"] = c.lastSeen
-			// Added in v0.8.0 and only when set; older clients ignore them.
-			if n := c.recentRestarts(time.Now()); n > 0 {
-				v["restarts"] = n
-			}
+			v.providerManagement = &providerManagement{CatalogState: c.catalogState(choices), Lifecycle: c.lifecycle, Error: c.problem, LastSeen: c.lastSeen}
+			v.Restarts = c.recentRestarts(time.Now())
 			if !c.nextRestart.IsZero() {
-				v["nextRestartAt"] = c.nextRestart.UnixMilli()
+				v.NextRestartAt = c.nextRestart.UnixMilli()
 			}
 		}
 		result = append(result, v)
 	}
-	slices.SortFunc(result, func(a, b obj) int { return strings.Compare(str(a["id"]), str(b["id"])) })
+	slices.SortFunc(result, func(a, b providerView) int { return strings.Compare(a.ID, b.ID) })
 	return result
 }
 func (s *State) snapshot() obj {

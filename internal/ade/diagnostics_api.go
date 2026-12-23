@@ -52,14 +52,18 @@ func (s *State) diagnostics(w http.ResponseWriter, r *http.Request) {
 	providers := []obj{}
 	var ids []string
 	for _, view := range s.providerViews() {
+		// By JSON name, so the report repeats the row the screens get.
+		data, _ := json.Marshal(view)
+		var all obj
+		_ = json.Unmarshal(data, &all)
 		row := obj{}
 		for _, field := range diagnosticProviderFields {
-			if value, ok := view[field]; ok {
+			if value, ok := all[field]; ok {
 				row[field] = value
 			}
 		}
 		providers = append(providers, row)
-		ids = append(ids, str(view["id"]))
+		ids = append(ids, view.ID)
 	}
 	permissions, questions := 0, 0
 	for key, row := range s.sessions {

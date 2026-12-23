@@ -882,10 +882,9 @@ func TestSessionControlCapabilities(t *testing.T) {
 			p.jobSupport = new(atomic.Int32)
 			p.catalog = new(atomic.Pointer[nativeCatalog])
 			caps := p.nativeCapabilities()
-			reasons := caps["reasons"].(map[string]string)
-			for _, name := range []string{"compaction", "backgroundTools"} {
-				if caps[name] != tc.want || reasons[name] != tc.reasonIs {
-					t.Fatalf("%s = %v (%q)", name, caps[name], reasons[name])
+			for name, on := range map[string]bool{"compaction": caps.Compaction, "backgroundTools": caps.BackgroundTools} {
+				if on != tc.want || caps.Reasons[name] != tc.reasonIs {
+					t.Fatalf("%s = %v (%q)", name, on, caps.Reasons[name])
 				}
 			}
 		})

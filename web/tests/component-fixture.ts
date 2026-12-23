@@ -10,14 +10,15 @@ import { sessionRemoved } from "../src/store/session-lifecycle";
 import { useToasts } from "../src/store/toast-store";
 import { useUI } from "../src/store/ui-store";
 import { flushDrafts } from "../src/store/ui/drafts";
+import { baseProvider } from "../src/lib/wire-fixtures";
 
 export const project: Project = {
-  id: "p", name: "팀 노트", directory: "/fixture", configTrusted: true,
-  workspaces: [{ id: "w", directory: "/fixture", primary: true, branch: "main" }],
+  id: "p", name: "팀 노트", directory: "/fixture", configTrusted: true, order: 0, favorite: false,
+  workspaces: [{ id: "w", host: "h", directory: "/fixture", branch: "main" }],
 };
 export const provider: Provider = {
-  id: "fixture", protocol: "v2", name: "Local", version: "2.6.3", epoch: "ep",
-  models: ["mock/one", "mock/two"], agents: ["build", "plan"], lifecycle: "running", health: { api: true },
+  ...baseProvider, id: "fixture", protocol: "v2", name: "Local", version: "2.6.3", epoch: "ep",
+  models: ["mock/one", "mock/two"], agents: ["build", "plan"], lifecycle: "running", health: { process: true, api: true, stream: false },
   variants: { "mock/one": ["low", "high"] },
 };
 export const session: Session = {

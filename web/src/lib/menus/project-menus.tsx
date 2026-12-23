@@ -7,9 +7,9 @@ import type { Project, Provider, Session, Workspace } from "../types";
 
 const ICON = 13;
 
-/** The project's primary workspace, else the one at its own directory, else the first. */
+/** The workspace at the project's own directory, else the first. */
 export function primaryWorkspace(project: Project): Workspace | undefined {
-  return project.workspaces.find((w) => w.primary) ?? project.workspaces.find((w) => w.directory === project.directory) ?? project.workspaces[0];
+  return project.workspaces.find((w) => w.directory === project.directory) ?? project.workspaces[0];
 }
 
 /**

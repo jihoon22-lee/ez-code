@@ -682,12 +682,12 @@ func (s *State) projectScopeStatus(p *Provider) (string, string) {
 
 // providerCapabilities is p's capabilities with the ones the Daemon decides
 // beside Native. Called with s.mu held.
-func (s *State) providerCapabilities(p *Provider) obj {
+func (s *State) providerCapabilities(p *Provider) providerCapabilities {
 	capabilities := p.nativeCapabilities()
 	status, reason := s.projectScopeStatus(p)
-	capabilities["projectScope"] = status
+	capabilities.ProjectScope = status
 	if reason != "" {
-		capabilities["reasons"].(map[string]string)["projectScope"] = reason
+		capabilities.Reasons["projectScope"] = reason
 	}
 	return capabilities
 }

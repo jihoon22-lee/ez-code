@@ -17,15 +17,9 @@ export function shortPath(dir: string): string {
   return `…/${parts.slice(-2).join("/")}`;
 }
 
-export function workspaceLabel(ws: Workspace, projectName?: string): string {
+export function workspaceLabel(ws: Workspace): string {
   const base = basename(ws.directory);
-  if (ws.branch && ws.branch !== base) {
-    return `${ws.branch} · ${base}`;
-  }
-  if (projectName && base === projectName && ws.primary) {
-    return ws.branch ? `${ws.branch} (기본)` : `${base} (기본)`;
-  }
-  return base;
+  return ws.branch && ws.branch !== base ? `${ws.branch} · ${base}` : base;
 }
 
 /**
@@ -43,7 +37,7 @@ export function sessionPlace(
   const wsText = ws
     ? ws.directory.replace(/\/+$/, "").endsWith(`/${project?.name ?? ""}`)
       ? ws.branch ?? ""
-      : workspaceLabel(ws, project?.name)
+      : workspaceLabel(ws)
     : "";
   const provider = providers.find((p) => p.id === session.provider);
   return [project?.name, wsText, provider?.name].filter(Boolean).join(" · ");
