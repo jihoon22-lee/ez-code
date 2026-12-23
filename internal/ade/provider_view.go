@@ -85,6 +85,9 @@ type providerCapabilities struct {
 	// The agents have a tool to keep a to-do list with: without one, a session
 	// never says how far it is.
 	TodoTool bool `json:"todoTool"`
+	// OpenCode's own config files turned it on, where the app's switch has no
+	// say.
+	TodoToolFixed bool `json:"todoToolFixed" ts:"?"`
 	// Whether the Project boundary rules hold: "applied", "unverified" or
 	// "open" (a saved grant opens another Project). Set by the Daemon, not by
 	// nativeCapabilities.

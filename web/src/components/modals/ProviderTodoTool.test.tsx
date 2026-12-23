@@ -24,6 +24,11 @@ it("turns the to-do tool on from the Provider's card and says what is left to do
   await act(async () => useAppStore.setState({ providers: [with_(true, false, "다시 시작하면 켜집니다.")] }));
   expect(theSwitch()!.getAttribute("aria-checked")).toBe("true");
   expect(document.body.textContent).toContain("다시 시작하면 켜집니다.");
+  // The user's own file turned it on: the switch shows that and has no say.
+  const fixed = with_(false, true, "OpenCode 설정 파일에서 켜 두었습니다.");
+  await act(async () => useAppStore.setState({ providers: [{ ...fixed, capabilities: { ...fixed.capabilities, todoToolFixed: true } }] }));
+  expect(theSwitch()!.getAttribute("aria-checked")).toBe("true");
+  expect((theSwitch() as HTMLButtonElement).disabled).toBe(true);
   // Only OpenCode leaves the tool out unless it is asked for.
   await act(async () => useAppStore.setState({ providers: [{ ...with_(false, true), protocol: "omp-acp" }] }));
   expect(theSwitch()).toBeNull();

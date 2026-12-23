@@ -70,6 +70,11 @@ export interface ProviderCapabilities {
    */
   todoTool: boolean;
   /**
+   * OpenCode's own config files turned it on, where the app's switch has no
+   * say.
+   */
+  todoToolFixed?: boolean;
+  /**
    * Whether the Project boundary rules hold: "applied", "unverified" or
    * "open" (a saved grant opens another Project). Set by the Daemon, not by
    * nativeCapabilities.

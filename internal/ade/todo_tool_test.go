@@ -104,7 +104,7 @@ func TestTheTodoToolIsExplainedWhereTheChoiceDoesNot(t *testing.T) {
 		{"v2", true, true, true, ""},
 		{"v2", true, true, false, "다시 시작하면 꺼집니다."},
 		{"v2", true, false, false, "OpenCode 설정 파일에서 켜 두었습니다."},
-		{"v2", true, false, true, ""},
+		{"v2", true, false, true, "OpenCode 설정 파일에서 켜 두었습니다."},
 		{"v2", false, false, true, "다시 시작하면 켜집니다."},
 		{"v2", false, true, true, "켰지만 OpenCode가 이 도구를 내놓지 않습니다. 설정 파일을 확인하세요."},
 		{"v2", false, false, false, "꺼져 있어 세션의 진행 단계가 보이지 않습니다."},
@@ -118,6 +118,10 @@ func TestTheTodoToolIsExplainedWhereTheChoiceDoesNot(t *testing.T) {
 		p.catalog.Store(&nativeCatalog{todo: tc.on})
 		if got := p.todoToolReason(tc.choosen); got != tc.want {
 			t.Errorf("%+v: %q", tc, got)
+		}
+		// Only what the user's own files decide is out of the switch's reach.
+		if got := p.nativeCapabilities().TodoToolFixed; got != strings.HasPrefix(tc.want, "OpenCode 설정 파일") {
+			t.Errorf("%+v: fixed %v", tc, got)
 		}
 	}
 }

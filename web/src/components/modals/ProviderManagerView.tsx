@@ -390,7 +390,8 @@ export function ProviderManagerView() {
                 {p.protocol === "v2" && (
                   <div className="rounded-lg border border-border px-2.5 py-2">
                     <Switch
-                      checked={p.todoTool}
+                      checked={p.todoTool || Boolean(p.capabilities.todoToolFixed)}
+                      disabled={p.capabilities.todoToolFixed}
                       onChange={(on) => { if (!busy) void switchTodoTool(p, on); }}
                       label="할 일 도구"
                       description={p.capabilities.reasons.todoTool ?? TODO_TOOL}

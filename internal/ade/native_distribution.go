@@ -315,6 +315,7 @@ func (p *Provider) nativeCapabilities() providerCapabilities {
 	if !p.supportsReadOnlyReview() {
 		reasons["readOnlyGitReview"] = "공식 배포 파일로 확인한 OpenCode에서만 사용할 수 있습니다."
 	}
+	todo := p.choices().todo
 	return providerCapabilities{
 		NativeInputs:         p.manageSessions,
 		Reasons:              reasons,
@@ -328,7 +329,8 @@ func (p *Provider) nativeCapabilities() providerCapabilities {
 		Compaction:           controls,
 		BackgroundTools:      controls,
 		ContextUsage:         contextUsage,
-		TodoTool:             p.choices().todo,
+		TodoTool:             todo,
+		TodoToolFixed:        todo && !p.TodoTool && p.Protocol == protocolOpenCodeV2,
 	}
 }
 
@@ -346,12 +348,12 @@ func (p *Provider) todoToolReason(wanted bool) string {
 			return ""
 		}
 		return "ez-code 도구를 쓰지 않게 등록되어 있어 할 일 목록을 만들 수 없습니다."
-	case on && wanted:
-		return ""
-	case on && p.TodoTool:
+	case on && !p.TodoTool:
+		return "OpenCode 설정 파일에서 켜 두었습니다."
+	case on && !wanted:
 		return "다시 시작하면 꺼집니다."
 	case on:
-		return "OpenCode 설정 파일에서 켜 두었습니다."
+		return ""
 	case wanted && !p.TodoTool:
 		return "다시 시작하면 켜집니다."
 	case wanted:
