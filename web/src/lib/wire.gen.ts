@@ -90,9 +90,29 @@ export interface ProviderDistribution {
    * process, or "".
    */
   applied: string;
+  /**
+   * The pin compared with. This and the next two are present once a binary
+   * that is not a pinned file was compared at start.
+   */
   compared?: string;
   missing?: string[];
   problem?: string;
+}
+
+/**
+ * Media blocks require an advertised capability. Text files can always be
+ * represented by the text field, including on Pi RPC which takes only
+ * text and images. Do not let a successful prompt hide a missing file.
+ */
+export interface AgentFileSupport {
+  image: boolean;
+  audio: boolean;
+}
+
+export interface ModelSpeed {
+  base: string;
+  id: string;
+  faster: boolean;
 }
 
 /** providerView is one Provider as the screens see it. */
@@ -111,11 +131,12 @@ export interface Provider {
   allowEnv: string[] | null;
   startupPolicy: string;
   pluginPolicy: string;
-  /**
-   * Both are what the Daemon applies, its defaults included. The web reads a
-   * missing enableProjectConfig as on.
-   */
+  /** What the Daemon applies, its default included. */
   inheritPath: boolean;
+  /**
+   * What the Daemon applies, its default included. The web reads a missing
+   * value as on.
+   */
   enableProjectConfig?: boolean;
   /**
    * The Provider read the config of Projects whose trust came over from
@@ -128,8 +149,8 @@ export interface Provider {
   models: string[];
   agents: string[];
   variants: Record<string, string[]> | null;
-  agentFiles?: Record<string, { image: boolean; audio: boolean }> | null;
-  modelSpeeds: Record<string, { base: string; id: string; faster: boolean }> | null;
+  agentFiles?: Record<string, AgentFileSupport> | null;
+  modelSpeeds: Record<string, ModelSpeed> | null;
   health: ProviderHealth;
   capabilities: ProviderCapabilities;
   distribution?: ProviderDistribution;

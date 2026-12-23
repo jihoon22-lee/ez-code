@@ -20,9 +20,10 @@ type providerView struct {
 	AllowEnv      []string          `json:"allowEnv" ts:"string[] | null"`
 	StartupPolicy string            `json:"startupPolicy"`
 	PluginPolicy  string            `json:"pluginPolicy"`
-	// Both are what the Daemon applies, its defaults included. The web reads a
-	// missing enableProjectConfig as on.
-	InheritPath         bool `json:"inheritPath"`
+	// What the Daemon applies, its default included.
+	InheritPath bool `json:"inheritPath"`
+	// What the Daemon applies, its default included. The web reads a missing
+	// value as on.
 	EnableProjectConfig bool `json:"enableProjectConfig" ts:"?"`
 	// The Provider read the config of Projects whose trust came over from
 	// before the question ("project-trust-carry-v1").
@@ -33,8 +34,8 @@ type providerView struct {
 	Models       []string                    `json:"models"`
 	Agents       []string                    `json:"agents"`
 	Variants     map[string][]string         `json:"variants" ts:"Record<string, string[]> | null"`
-	AgentFiles   map[string]agentMedia       `json:"agentFiles" ts:"?Record<string, { image: boolean; audio: boolean }> | null"`
-	ModelSpeeds  map[string]nativeModelSpeed `json:"modelSpeeds" ts:"Record<string, { base: string; id: string; faster: boolean }> | null"`
+	AgentFiles   map[string]agentMedia       `json:"agentFiles" ts:"?Record<string, AgentFileSupport> | null"`
+	ModelSpeeds  map[string]nativeModelSpeed `json:"modelSpeeds" ts:"Record<string, ModelSpeed> | null"`
 	Health       Health                      `json:"health"`
 	Capabilities providerCapabilities        `json:"capabilities"`
 	Distribution providerDistribution        `json:"distribution" ts:"?"`
@@ -101,9 +102,9 @@ type providerDistribution struct {
 	*distributionComparison
 }
 
-// distributionComparison is present once a binary that is not a pinned file
-// was compared at start.
 type distributionComparison struct {
+	// The pin compared with. This and the next two are present once a binary
+	// that is not a pinned file was compared at start.
 	Compared string   `json:"compared"`
 	Missing  []string `json:"missing"`
 	Problem  string   `json:"problem"`

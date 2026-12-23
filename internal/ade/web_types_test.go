@@ -43,6 +43,8 @@ var webTypes = []webType{
 	exported[Health]("ProviderHealth"),
 	exported[providerCapabilities]("ProviderCapabilities"),
 	exported[providerDistribution]("ProviderDistribution"),
+	exported[agentMedia]("AgentFileSupport"),
+	exported[nativeModelSpeed]("ModelSpeed"),
 	exported[providerView]("Provider"),
 	exported[Attention]("SessionAttention"),
 	exported[SessionRetry]("SessionRetry"),
@@ -218,6 +220,10 @@ type genLoop struct {
 	Next *genLoop `json:"next"`
 }
 
+type genListedOwnJSON struct{ ID string }
+
+func (genListedOwnJSON) MarshalJSON() ([]byte, error) { return []byte(`""`), nil }
+
 // genHolder leaves genLoop unlisted: a listed type may refer to itself, an
 // inline one may not.
 type genHolder struct {
@@ -236,6 +242,7 @@ func TestWebTypesGenerator(t *testing.T) {
 	for field, typ := range map[string]webType{
 		"genChan.Wait": exported[genChan]("T"), "genFunc.Run": exported[genFunc]("T"),
 		"genOwnJSON.At": exported[genOwnJSON]("T"), "genLoop.Next": exported[genHolder]("T"),
+		"genListedOwnJSON": exported[genListedOwnJSON]("T"),
 	} {
 		if _, err := generateWebTypes("../..", []webType{typ}); err == nil || !strings.Contains(err.Error(), field) {
 			t.Errorf("%s: %v", field, err)
@@ -303,10 +310,8 @@ func (g *webGenerator) kind(t reflect.Type, indent string, inline []reflect.Type
 	if t == reflect.TypeFor[json.RawMessage]() {
 		return "unknown", nil
 	}
-	for _, custom := range []reflect.Type{reflect.TypeFor[json.Marshaler](), reflect.TypeFor[encoding.TextMarshaler]()} {
-		if t.Kind() != reflect.Pointer && reflect.PointerTo(t).Implements(custom) {
-			return "", fmt.Errorf("%s writes its own JSON; give the field a ts tag", t)
-		}
+	if err := refuseOwnJSON(t); err != nil {
+		return "", err
 	}
 	switch t.Kind() {
 	case reflect.Bool:
@@ -358,6 +363,16 @@ func (g *webGenerator) kind(t reflect.Type, indent string, inline []reflect.Type
 	return "", fmt.Errorf("unsupported type %s", t)
 }
 
+// refuseOwnJSON stops at a type whose JSON reflect cannot tell.
+func refuseOwnJSON(t reflect.Type) error {
+	for _, custom := range []reflect.Type{reflect.TypeFor[json.Marshaler](), reflect.TypeFor[encoding.TextMarshaler]()} {
+		if t.Kind() != reflect.Pointer && reflect.PointerTo(t).Implements(custom) {
+			return fmt.Errorf("%s writes its own JSON; give the field a ts tag", t)
+		}
+	}
+	return nil
+}
+
 var tsIdentifier = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*$`)
 
 // object is the braces of a struct.
@@ -398,6 +413,10 @@ func (g *webGenerator) object(t reflect.Type, indent string, inline []reflect.Ty
 }
 
 func (g *webGenerator) fields(t reflect.Type, indent string, inline []reflect.Type, depth int, optional bool) ([]webField, error) {
+	// Here too: a listed or an embedded struct does not pass through kind.
+	if err := refuseOwnJSON(t); err != nil {
+		return nil, err
+	}
 	source, err := g.source(t.PkgPath())
 	if err != nil {
 		return nil, err
