@@ -3,7 +3,7 @@
 import type { PullMerge } from "../../lib/flow";
 import { safeStorage, trySetItem } from "../../lib/safe-storage";
 
-export type MergeMethod = PullMerge["method"];
+type MergeMethod = PullMerge["method"];
 
 export const METHODS: Readonly<Record<MergeMethod, { name: string; does: string }>> = {
   squash: { name: "커밋 하나로", does: "PR의 커밋을 하나로 합쳐 기준 브랜치에 넣습니다 (squash)." },
@@ -11,7 +11,7 @@ export const METHODS: Readonly<Record<MergeMethod, { name: string; does: string 
   rebase: { name: "커밋 옮기기", does: "PR의 커밋을 기준 브랜치 끝에 하나씩 옮깁니다 (rebase). 각 커밋의 메시지를 그대로 씁니다." },
 };
 
-export interface MergeChoice {
+interface MergeChoice {
   method: MergeMethod;
   deleteBranch: boolean;
 }

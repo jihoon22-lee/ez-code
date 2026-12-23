@@ -81,7 +81,7 @@ export function problemText({ problem, message, until }: Pick<PullRepository, "p
   }
 }
 
-export type CIState = "none" | "running" | "passed" | "failed";
+type CIState = "none" | "running" | "passed" | "failed";
 
 export const ciState = (pull: PullRequest): CIState => pull.checks ?? "none";
 

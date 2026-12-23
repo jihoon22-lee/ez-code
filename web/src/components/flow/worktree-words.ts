@@ -4,7 +4,7 @@ import { filesText } from "./flow-words";
 
 export const worktreeName = (tree: Pick<ProjectWorktree, "branch" | "id">) => tree.branch || `Worktree ${tree.id.slice(0, 8)}`;
 
-export interface WorktreeState {
+interface WorktreeState {
   text: string;
   /** It can be put away now. */
   can: boolean;
