@@ -1,0 +1,74 @@
+// The schedules that give an open task to a session, with their next run.
+import { useEffect, useMemo, useState } from "react";
+import { CalendarClock } from "lucide-react";
+import { retryingRead, transient } from "../../lib/retrying-read";
+import { browserZone, daemonZone, fetchSchedules, nextRunText, scheduleName, type ScheduleList } from "../../lib/schedules";
+import { streamBus } from "../../store/app-store";
+import { useUI } from "../../store/ui-store";
+import { refusalText } from "../../store/work-actions";
+import { Section, Trouble } from "./detail-parts";
+
+export function TaskSchedules({ task }: { task: string }) {
+  const { list, error, reload } = useSchedules();
+  const own = useMemo(() => list?.schedules.filter((s) => s.task === task) ?? [], [list, task]);
+  if (error && !list) return <Trouble text={`이 작업의 예약을 불러오지 못했습니다. ${error}`} action="다시 시도" onAction={reload} />;
+  if (!list || own.length === 0) return null;
+  const daemon = daemonZone(list);
+  return (
+    <Section title="예약">
+      <ul>
+        {own.map((s) => {
+          const next = nextRunText(s.next, browserZone(), daemon, list.now);
+          const when = s.attention?.message ?? (!s.enabled ? "꺼져 있습니다" : next ? `다음 실행 ${next.local}${next.daemon ? `, Daemon 시각 ${next.daemon}` : ""}` : "남은 실행이 없습니다");
+          return (
+            <li key={s.id}>
+              <button
+                type="button"
+                title="예약 편집"
+                onClick={() => useUI.getState().editSchedule(s.id)}
+                className="w-full flex items-center gap-2 rounded-md px-2 py-1.5 pointer-coarse:min-h-11 text-left text-[12.5px] hover:bg-panel2 cursor-pointer"
+              >
+                <CalendarClock size={14} className="shrink-0 text-faint" aria-hidden />
+                <span className={s.attention ? "text-warning" : "text-text"}>{when}</span>
+                <span className="truncate text-dim">{scheduleName(s)}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </Section>
+  );
+}
+
+/** All schedules, read again when the Daemon says they changed and when a dialog that can make one closes. */
+function useSchedules() {
+  const [list, setList] = useState<ScheduleList>();
+  const [error, setError] = useState("");
+  const dialog = useUI((s) => s.workDialog?.kind === "schedule");
+  const reader = useMemo(
+    () =>
+      retryingRead(
+        async () => {
+          try {
+            setList(await fetchSchedules());
+            setError("");
+          } catch (err) {
+            setError(refusalText(err));
+            throw err;
+          }
+        },
+        { again: transient },
+      ),
+    [],
+  );
+  useEffect(() => {
+    if (dialog) return;
+    void reader.run();
+    const stop = streamBus.onSchedules(() => void reader.run());
+    return () => {
+      stop();
+      reader.stop();
+    };
+  }, [reader, dialog]);
+  return { list, error, reload: () => void reader.run() };
+}

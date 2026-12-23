@@ -100,10 +100,12 @@ export const MarkdownChunk = memo(function MarkdownChunk({
   text,
   workspaceId,
   skipHighlight,
+  className = "text-[14px]",
 }: {
   text: string;
   workspaceId: string;
   skipHighlight?: boolean;
+  className?: string;
 }) {
   const jumpToFile = useUI((s) => s.jumpToFile);
   const runInTerminal = useUI((s) => s.runInTerminal);
@@ -197,7 +199,7 @@ export const MarkdownChunk = memo(function MarkdownChunk({
 
   return (
     <div
-      className="prose-ez text-[14px]"
+      className={cn("prose-ez", className)}
       onClick={onClick}
       dangerouslySetInnerHTML={{ __html: html }}
     />

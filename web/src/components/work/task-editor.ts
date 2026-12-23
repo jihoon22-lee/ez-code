@@ -55,8 +55,7 @@ type Step<T> = (now: Task) => { change: TaskChange; saved?: (task: Task) => void
 /** More changes than this between a read and a write are no accident. */
 const TRIES = 5;
 
-export const valueOf = <F extends keyof TaskValues>(task: Pick<Task, F>, field: F): TaskValues[F] =>
-  ((task as Partial<TaskValues>)[field] ?? "") as TaskValues[F];
+export const valueOf = <F extends keyof TaskValues>(task: Partial<Pick<Task, keyof TaskValues>>, field: F) => (task[field] ?? "") as TaskValues[F];
 
 const lastEntry = (task: Task) => task.history.at(-1)?.id ?? 0;
 const hasCode = (err: unknown, status: number, code?: string) => err instanceof ApiError && err.status === status && (!code || err.code === code);
@@ -155,7 +154,7 @@ export function createTaskEditor(project: string, id: string) {
   /** `known` is the value the user saw when the edit began. */
   function set<F extends keyof TaskValues>(field: F, value: TaskValues[F], known: TaskValues[F]): Promise<Outcome<TaskValues[F]>> {
     return change<TaskValues[F]>((now) => {
-      const current: TaskValues[F] = valueOf(now, field);
+      const current = valueOf(now, field);
       if (current === value) return "done";
       if (current !== known && current !== own.get(field)) return { theirs: current };
       return { change: { [field]: value }, saved: (task) => own.set(field, valueOf(task, field)) };
