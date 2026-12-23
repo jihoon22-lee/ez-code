@@ -604,17 +604,45 @@ def main():
         live_work_across_switches(
             new_control, project, ("activate", "daemon", new), [("activate", new), ("rollback", old)], old, new
         )
+        if old == "v0.10.5":
+            # Include a UTC midnight crossed during the test. The two fixture
+            # sessions and the held run all spent tokens in this project.
+            now = time.time()
+            query = urlencode({
+                "from": time.strftime("%Y-%m-%d", time.gmtime(now - 86400)),
+                "to": time.strftime("%Y-%m-%d", time.gmtime(now + 86400)),
+                "tz": "UTC", "project": project["id"],
+            })
+            summary = "/api/usage/summary?" + query
+
+            def published_usage():
+                usage = gateway_json(summary)
+                assert set(usage["breakdowns"]) == {"project", "workspace", "model", "provider"}
+                return usage["totals"]["sessions"] == 3 and usage["totals"]["total"]
+
+            prior_total = wait_until(published_usage, timeout=40, message="Published usage incomplete")
         run(new_control, "release", "activate", "daemon", new)
         assert running_release("daemon") == new and running_release("gateway") == old
         wait_until(providers_ready, timeout=75, message="Providers lost by the Daemon update")
         # The published Gateway and web client keep working on the new Daemon.
         assert served_index() == old_index
         assert {key: texts(path) for key, path in paths.items()} == before
+        if old == "v0.10.5":
+            assert published_usage() == prior_total
+            catalog = gateway_json("/api/providers/catalog")
+            assert {"provider-catalog-v1", "usage-provider-model-v1"} <= set(catalog["features"])
+            usage = gateway_json(summary + "&by=provider_model")
+            pairs = usage["breakdowns"]["provider_model"]
+            assert {item["providerId"] for item in pairs} == {p["id"] for p in catalog["providers"]}
+            assert sum(item["total"] for item in pairs) == prior_total == usage["totals"]["total"]
         run(new_control, "release", "activate", "gateway", new)
         assert running_release("gateway") == new
         assert served_index() == (candidate / "app/web/index.html").read_bytes()
         # texts() reuses the browser session paired with the published Gateway.
         assert {key: texts(path) for key, path in paths.items()} == before
+        if old == "v0.10.5":
+            assert not (ROOT / "bench.json").exists()
+            assert gateway_json("/api/integrations/bench/status")["state"] == "disabled"
 
         supervisor = supervise(new_control)
         report = supervisor_rounds()
@@ -663,6 +691,10 @@ def main():
         run(new_control, "release", "rollback", "daemon")
         assert running_release("daemon") == old and running_release("gateway") == old
         wait_until(providers_ready, timeout=75, message="Providers lost by the rollback")
+        if old == "v0.10.5":
+            assert published_usage() == prior_total
+            assert gateway_status("/api/integrations/bench/status") == 404
+            assert gateway_status(summary + "&by=provider_model") == 400
         # The candidate's program rolled back; the copy stays the candidate's
         # (a newer program supervising the published release), and both
         # releases are still there to switch to.
