@@ -50,7 +50,7 @@ const session = (over: Partial<Session> = {}): Session => ({
   ...over,
 });
 
-const project: Project = { id: "proj", name: "ez-code", directory: "/w/ez-code", workspaces: [{ id: "ws", host: "h", directory: "/w/ez-code", primary: true }], order: 0, favorite: false };
+const project: Project = { id: "proj", name: "ez-code", directory: "/w/ez-code", workspaces: [{ id: "ws", host: "h", directory: "/w/ez-code" }], order: 0, favorite: false };
 
 const noop = () => {};
 function render(over: Partial<SchedulesListProps> = {}) {
@@ -104,7 +104,7 @@ describe("the schedule list", () => {
     });
     expect(html).toContain("꺼짐");
     expect(html).toContain('aria-label="예약 켜기"');
-    expect(html).toContain("새 세션 · ez-code · ez-code (기본) · fixture/local");
+    expect(html).toContain("새 세션 · ez-code · ez-code · fixture/local");
     expect(html).toContain("빌드 상태를 확인해 줘");
     expect(html).toContain("아직 실행하지 않음");
   });

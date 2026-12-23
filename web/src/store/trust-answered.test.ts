@@ -31,7 +31,7 @@ class FakeEventSource {
 }
 
 function project(patch: Partial<Project> = {}): Project {
-  return { id: "p1", name: "app", directory: "/home/u/app", workspaces: [{ id: "w1", host: "h", directory: "/home/u/app", primary: true }], order: 0, favorite: false, ...patch };
+  return { id: "p1", name: "app", directory: "/home/u/app", workspaces: [{ id: "w1", host: "h", directory: "/home/u/app" }], order: 0, favorite: false, ...patch };
 }
 
 let initial: ReturnType<typeof useAppStore.getState>;

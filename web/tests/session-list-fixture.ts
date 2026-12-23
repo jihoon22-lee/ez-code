@@ -80,7 +80,7 @@ export function daemonFeatures(): string[] {
 function world(now: number, features: string[]): Snapshot {
   const projects: Project[] = PROJECTS.map((name, i) => {
     const directory = `/work/project-${i + 1}`;
-    const workspaces = [{ id: `w${i + 1}`, directory, host: "local", primary: true, branch: "main" }];
+    const workspaces = [{ id: `w${i + 1}`, directory, host: "local", branch: "main" }];
     // Two Projects also work in a worktree.
     if (i < 2) workspaces.push({ id: `w${i + 1}b`, directory: `${directory}-worktree`, host: "local", primary: false, branch: "feat/list" });
     return { id: `p${i + 1}`, name, directory, order: i, favorite: false, workspaces } as Project;

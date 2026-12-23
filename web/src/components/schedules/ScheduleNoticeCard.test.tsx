@@ -13,7 +13,7 @@ const project: Project = {
   order: 0,
   favorite: false,
   workspaces: [
-    { id: "ws", host: "h", directory: "/w/ez-code", primary: true },
+    { id: "ws", host: "h", directory: "/w/ez-code" },
     { id: "ws2", host: "h", directory: "/w/ez-code-fix", branch: "fix/queue" },
   ],
 };

@@ -41,7 +41,7 @@ for (const mobile of [false, true]) for (const draft of [false, true]) {
       };
       const state = {
         epoch: "gen", revision: 1, features: ["provider-catalog-v1"], providers: [provider], sessions: [session],
-        projects: [{ id: "p", name: "합성 프로젝트", directory: "/fixture", workspaces: [{ id: "w", directory: "/fixture", primary: true }] }],
+        projects: [{ id: "p", name: "합성 프로젝트", directory: "/fixture", workspaces: [{ id: "w", directory: "/fixture" }] }],
       };
       const queries: URLSearchParams[] = [];
       let mode = "ok";

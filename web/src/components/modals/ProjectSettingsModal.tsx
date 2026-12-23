@@ -40,7 +40,7 @@ export function ProjectSettingsModal() {
   const unsaved = useDirtyEditors();
   const workspaceName = (id: string) => {
     const ws = project?.workspaces.find((w) => w.id === id);
-    return ws && project ? workspaceLabel(ws, project.name) : id;
+    return ws && project ? workspaceLabel(ws) : id;
   };
   const unregisterLoss = project
     ? unsavedLossNotice(unsaved, project.workspaces.map((w) => w.id), project.workspaces.length > 1 ? workspaceName : undefined)
@@ -208,7 +208,7 @@ export function ProjectSettingsModal() {
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 font-medium text-text">
                         <GitBranch size={12} className="text-accent shrink-0" />
-                        <span className="truncate">{workspaceLabel(ws, project.name)}</span>
+                        <span className="truncate">{workspaceLabel(ws)}</span>
                       </div>
                       <div className="text-[12px] font-mono text-faint truncate">{ws.directory}</div>
                     </div>

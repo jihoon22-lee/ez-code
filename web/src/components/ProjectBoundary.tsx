@@ -152,7 +152,7 @@ function ReferencePickerModal({
       projects.flatMap((p) =>
         (p.workspaces ?? [])
           .filter((w) => w.id !== session.workspace)
-          .map((w) => ({ project: p, workspace: w, label: `${p.name} · ${workspaceLabel(w, p.name)}` })),
+          .map((w) => ({ project: p, workspace: w, label: `${p.name} · ${workspaceLabel(w)}` })),
       ),
     [projects, session.workspace],
   );

@@ -15,6 +15,7 @@ import {
   Settings2,
   Workflow,
 } from "lucide-react";
+import { primaryWorkspace } from "../lib/menus/project-menus";
 import { buildDashboardSessionMenu, pendingFormCount, placementOf } from "../lib/menus/session-menus";
 import { conversationExportActions, conversationExportState } from "../lib/conversation-actions";
 import { targetFromPointer, type OpenTarget } from "../lib/pane-layout";
@@ -311,7 +312,7 @@ export const DashboardView = memo(function DashboardView() {
                   .reduce((a, s) => a + s.attention.permissions + s.attention.questions, 0);
                 const pErrors = pSessions.filter((s) => s.status === "failed").length;
                 const lastUpdated = pSessions[0]?.updated;
-                const pToolsWorkspace = p.workspaces.find((w) => w.primary) ?? p.workspaces[0];
+                const pToolsWorkspace = primaryWorkspace(p);
 
                 return (
                   <div
@@ -357,9 +358,9 @@ export const DashboardView = memo(function DashboardView() {
                     <div className="flex flex-wrap items-center gap-1.5">
                       {p.workspaces.map((ws) => (
                         // A long branch name shortens inside the card; the whole name is the tooltip.
-                        <Badge key={ws.id} className="font-mono text-[12px] min-w-0 max-w-full shrink" title={workspaceLabel(ws, p.name)}>
+                        <Badge key={ws.id} className="font-mono text-[12px] min-w-0 max-w-full shrink" title={workspaceLabel(ws)}>
                           <GitBranch size={10} className="shrink-0" />
-                          <span data-workspace-label className="truncate">{workspaceLabel(ws, p.name)}</span>
+                          <span data-workspace-label className="truncate">{workspaceLabel(ws)}</span>
                         </Badge>
                       ))}
                       {pRunning > 0 && (

@@ -25,7 +25,7 @@ const projectOne: Project = {
   directory: "/tmp/ez-code",
   order: 0,
   favorite: false,
-  workspaces: [{ id: "ws-1", host: "h", directory: "/tmp/ez-code", primary: true }],
+  workspaces: [{ id: "ws-1", host: "h", directory: "/tmp/ez-code" }],
 };
 
 async function flush() {

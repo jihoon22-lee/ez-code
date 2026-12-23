@@ -83,7 +83,7 @@ function ScheduleCard({
   const target = targetText(sc, {
     sessionTitle: sessionsByKey[sc.session]?.title,
     projectName: project?.name,
-    workspaceName: workspace ? workspaceLabel(workspace, project?.name) : undefined,
+    workspaceName: workspace ? workspaceLabel(workspace) : undefined,
   });
   const next = sc.enabled ? nextRunText(sc.next, browser, daemon, now) : null;
   const tone = statusTone(sc.lastStatus);

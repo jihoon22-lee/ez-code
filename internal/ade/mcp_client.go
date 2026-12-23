@@ -104,7 +104,7 @@ type mcpConn interface {
 	close()
 }
 
-func mcpClientInfo() obj { return obj{"name": "ez-code", "version": "1"} }
+func mcpClientInfo() obj { return obj{"name": "ez-code", "version": productVersion} }
 
 func modernMeta() obj {
 	return obj{

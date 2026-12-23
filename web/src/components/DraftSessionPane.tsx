@@ -338,7 +338,7 @@ export function DraftSessionPane() {
                   className="bg-transparent text-text outline-none max-w-[120px] cursor-pointer"
                 >
                   {project.workspaces.map((w) => (
-                    <option key={w.id} value={w.id}>{workspaceLabel(w, project.name)}</option>
+                    <option key={w.id} value={w.id}>{workspaceLabel(w)}</option>
                   ))}
                 </select>
               </label>

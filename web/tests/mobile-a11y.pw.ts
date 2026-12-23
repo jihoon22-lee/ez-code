@@ -28,13 +28,13 @@ async function serve(page: Page) {
       {
         id: "p-atlas", name: "Atlas API", directory: "/fixture/atlas", order: 0, favorite: false,
         workspaces: [
-          { id: "w-atlas", directory: "/fixture/atlas", host: "local", primary: true, branch: "main" },
+          { id: "w-atlas", directory: "/fixture/atlas", host: "local", branch: "main" },
           { id: "w-long", directory: "/fixture/atlas-worktree", host: "local", branch: LONG_BRANCH },
         ],
       },
       {
         id: "p-mobile", name: "Mobile Client", directory: "/fixture/mobile", order: 1, favorite: false,
-        workspaces: [{ id: "w-mobile", directory: "/fixture/mobile", host: "local", primary: true }],
+        workspaces: [{ id: "w-mobile", directory: "/fixture/mobile", host: "local" }],
       },
     ],
     providers: [{

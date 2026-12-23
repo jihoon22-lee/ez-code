@@ -14,7 +14,7 @@ import { baseProvider } from "../src/lib/wire-fixtures";
 
 export const project: Project = {
   id: "p", name: "팀 노트", directory: "/fixture", configTrusted: true, order: 0, favorite: false,
-  workspaces: [{ id: "w", host: "h", directory: "/fixture", primary: true, branch: "main" }],
+  workspaces: [{ id: "w", host: "h", directory: "/fixture", branch: "main" }],
 };
 export const provider: Provider = {
   ...baseProvider, id: "fixture", protocol: "v2", name: "Local", version: "2.6.3", epoch: "ep",

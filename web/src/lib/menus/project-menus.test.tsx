@@ -90,11 +90,9 @@ describe("unregisterBlock", () => {
 });
 
 describe("primaryWorkspace", () => {
-  it("prefers the primary flag, then the project's own directory, then the first", () => {
+  it("prefers the project's own directory, then the first", () => {
     const a = ws({ id: "a", directory: "/r/wt" });
     const b = ws({ id: "b", directory: "/r/app" });
-    const c = ws({ id: "c", directory: "/r/x", primary: true });
-    expect(primaryWorkspace(project({ workspaces: [a, b, c] }))?.id).toBe("c");
     expect(primaryWorkspace(project({ workspaces: [a, b] }))?.id).toBe("b");
     expect(primaryWorkspace(project({ workspaces: [a] }))?.id).toBe("a");
     expect(primaryWorkspace(project({ workspaces: [] }))).toBeUndefined();

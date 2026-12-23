@@ -230,7 +230,7 @@ export function ChatPane({
   const workspaceText = workspace
     ? workspace.directory.replace(/\/+$/, "").endsWith(`/${project?.name ?? ""}`)
       ? workspace.branch ?? ""
-      : workspaceLabel(workspace, project?.name)
+      : workspaceLabel(workspace)
     : "";
 
   const cachedInit = useMemo(() => getCachedSessionDetail(session.key), [session.key]);

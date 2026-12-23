@@ -10,6 +10,7 @@ export type {
   McpDefinitionView,
   MessageTiming,
   MessageUsage,
+  Project,
   ProviderCapabilities,
   ProviderDistribution,
   ProviderHealth,
@@ -27,8 +28,9 @@ export type {
   SurfaceTab,
   SurfaceWorkflowStep,
   ToolLocation,
+  Workspace,
 } from "./wire.gen";
-import type { ExtensionItem, Session, SurfaceBlock } from "./wire.gen";
+import type { ExtensionItem, Project, Session, SurfaceBlock } from "./wire.gen";
 
 /**
  * The Daemon also sends the form as A2UI `messages`. The page draws `document`
@@ -38,15 +40,6 @@ export type GeneratedSurfaceEntry = Omit<wire.GeneratedSurfaceEntry, "messages">
 
 export type SurfaceTone = NonNullable<SurfaceBlock["tone"]>;
 export type SurfaceSeverity = NonNullable<SurfaceBlock["severity"]>;
-
-export interface Workspace extends wire.Workspace {
-  /** The Daemon does not send this, so nothing marks a Workspace as the primary one outside tests. */
-  primary?: boolean;
-}
-
-export interface Project extends wire.Project {
-  workspaces: Workspace[];
-}
 
 export interface Provider extends wire.Provider {
   /** Optional in Go only for a State built by hand: a running Daemon manages every Provider it lists. */
