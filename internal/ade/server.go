@@ -877,12 +877,7 @@ func (s *State) createSessionInStore(ctx context.Context, owner *string, in sess
 	}
 	if in.Variant != "" {
 		// Native opens a session with the model's usual variant.
-		path := p.sessionPath(str(m["id"]))
-		if _, err = p.call(ctx, http.MethodPost, path+"/model", obj{"model": modelRef(in.Model, in.Variant)}); err != nil {
-			// Nobody knows of the session yet.
-			undo, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			defer cancel()
-			_, _ = p.call(undo, http.MethodDelete, path, nil)
+		if err = s.chooseVariant(ctx, p, workspace.ID, str(m["id"]), modelRef(in.Model, in.Variant)); err != nil {
 			return "", false, err
 		}
 		m["model"] = modelRef(in.Model, in.Variant)
@@ -893,6 +888,30 @@ func (s *State) createSessionInStore(ctx context.Context, owner *string, in sess
 	s.save(p, m, "", nil)
 	s.projectScopeCreated(p, p.ID+"~"+str(m["id"]), m, block)
 	return p.ID + "~" + str(m["id"]), reviewID != "", nil
+}
+
+// chooseVariant sets the model of a session that Native has just opened in a
+// workspace, and takes the session back when that fails: nobody knows of it yet.
+func (s *State) chooseVariant(ctx context.Context, p *Provider, workspace, native string, model obj) error {
+	key, path := p.ID+"~"+native, p.sessionPath(native)
+	// It has no row to say where it is, and the gate lets no request pass
+	// about a session whose folder it does not know (Provider.refusal).
+	s.mu.Lock()
+	s.trust.place(key, workspace)
+	s.mu.Unlock()
+	_, err := p.call(ctx, http.MethodPost, path+"/model", obj{"model": model})
+	if err == nil {
+		return nil
+	}
+	undo, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	_, _ = p.call(undo, http.MethodDelete, path, nil)
+	s.mu.Lock()
+	if _, listed := s.sessions[key]; !listed {
+		s.trust.place(key, "")
+	}
+	s.mu.Unlock()
+	return err
 }
 
 // openDaemonRegistry opens the registry of an instance root. A fresh root

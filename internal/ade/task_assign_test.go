@@ -38,12 +38,21 @@ func newAssignFixture(t *testing.T) *assignFixture {
 	if f.home, err = f.s.registry.register("home", f.repo, ""); err != nil {
 		t.Fatal(err)
 	}
+	// The Provider reads the config of the repository, as an operating one
+	// does, and the user has accepted that.
+	if _, err = f.db.Exec("UPDATE projects SET config_trusted=1 WHERE id='home'"); err != nil {
+		t.Fatal(err)
+	}
+	f.home.ConfigTrusted = true
 	f.s.projects["home"] = f.home
+	f.s.projectsChanged()
+	f.p.trust = f.s.trust
 	f.p.catalog.Store(&nativeCatalog{agents: []string{"build"}, listedAgents: []string{"build"}, models: []string{"demo/demo"}, variants: map[string][]string{"demo/demo": {"high"}}})
 	f.p.ezTools = true
 	f.native.sessions["ses_home"] = true
 	f.chat = Session{Key: "native~ses_home", Native: "ses_home", Title: "대화", Provider: f.p.ID, Project: "home", Workspace: f.home.Workspaces[0].ID, Agent: "build", Model: "demo/demo", Status: "idle", Attention: Attention{Known: true}}
 	f.s.sessions[f.chat.Key] = f.chat
+	f.s.trust.place(f.chat.Key, f.chat.Workspace)
 	f.s.tasks = newTaskService(f.s, f.db, f.gate)
 	f.s.tasks.routes(f.mux)
 	return f

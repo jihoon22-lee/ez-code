@@ -715,6 +715,10 @@ func sessionFailure(err error) scheduleOutcome {
 	if errors.As(err, &refusal) {
 		return scheduleOutcome{status: runFailed, detail: "새 세션을 만들지 못했습니다. " + refusal.message, code: refusal.status}
 	}
+	if errors.Is(err, errConfigUntrusted) {
+		// Refused by the Daemon; Native was not asked.
+		return scheduleOutcome{status: runFailed, detail: "새 세션을 만들지 못했습니다. " + trustSentence(err), code: http.StatusConflict}
+	}
 	noteNativeFailure(err)
 	out := scheduleOutcome{status: runFailed, detail: "Provider가 새 세션을 만들지 못했습니다.", code: http.StatusBadGateway}
 	if status := nativeStatus(err); status != 0 {

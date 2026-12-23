@@ -299,9 +299,7 @@ def check_task(ctx, provider):
     project = ctx.projects[provider["id"]]
     mark = marker(ctx, provider, "task")
     path = "/api/projects/" + quote(project["id"], safe="") + "/tasks"
-    code, data = daemon_request(path, {"title": f"{version} 맡길 작업", "body": text(mark), "criteria": ["답이 온다"]})
-    assert code == 201, (version, code, data)
-    task = json.loads(data)
+    task = api(path, {"title": f"{version} 맡길 작업", "body": text(mark), "criteria": ["답이 온다"]})
     assert task["status"] == "todo", task
     due = ms(8)
     sc = create_schedule(
