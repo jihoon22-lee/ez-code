@@ -104,7 +104,7 @@ func (b *surfaceBroker) mcpBridgeHandler(p *Provider, secret, epoch string) http
 		case "initialize":
 			initResult := obj{
 				"protocolVersion": "2024-11-05",
-				"serverInfo":      obj{"name": "ez-code-surface", "version": "0.11.0"},
+				"serverInfo":      obj{"name": "ez-code-surface", "version": productVersion},
 				"capabilities":    obj{"tools": obj{}},
 			}
 			if b.guide.effective("") {

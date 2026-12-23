@@ -167,7 +167,7 @@ func BenchmarkCoreOTLPEncode50Spans(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		raw, err := encodeTraces("0.11.0", spans)
+		raw, err := encodeTraces(productVersion, spans)
 		if err != nil || len(raw) == 0 {
 			b.Fatalf("encode failed: %v", err)
 		}
