@@ -1,0 +1,2894 @@
+{
+ "version": "2.6.7",
+ "note": "Sanitized OpenCode serve events (paths, IDs, PIDs and response bodies replaced).",
+ "sections": {
+  "retry": [
+   {
+    "id": "evt_fixture01",
+    "created": 1800000000000,
+    "type": "session.created",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "slug": "brave-wizard",
+     "version": "2.6.7",
+     "projectID": "fe671fc536fbbe4873e6f85c091d466083055083",
+     "location": {
+      "directory": "/fixture/probe-provider-v2"
+     },
+     "subpath": "",
+     "title": "probe",
+     "agent": "build",
+     "model": {
+      "id": "local",
+      "providerID": "fixture"
+     }
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 0,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture02",
+    "created": 1800000000915,
+    "type": "session.inbox.enqueued",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "inboxID": "msg_fixture01",
+     "sessionID": "ses_fixture01",
+     "item": {
+      "type": "user",
+      "payload": {
+       "text": "ez native probe provider-v2 retry"
+      },
+      "delivery": "steer"
+     }
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 1,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture03",
+    "created": 1800000000920,
+    "type": "session.execution.started",
+    "data": {
+     "sessionID": "ses_fixture01"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 2,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture04",
+    "created": 1800000000931,
+    "metadata": {
+     "instructions": {
+      "initial": true
+     }
+    },
+    "type": "session.instructions.updated",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "delta": {
+      "core/codemode": "fixture",
+      "core/skill-guidance": "fixture",
+      "core/date": "fixture",
+      "core/environment": "fixture",
+      "core/temp-dir": "fixture"
+     }
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 3,
+     "version": 2
+    }
+   },
+   {
+    "id": "evt_fixture05",
+    "created": 1800000000935,
+    "type": "session.inbox.delivered",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "inboxID": "msg_fixture01"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 4,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture06",
+    "created": 1800000001006,
+    "type": "session.step.started",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "agent": "build",
+     "model": {
+      "id": "local",
+      "providerID": "fixture",
+      "variant": "default"
+     },
+     "assistantMessageID": "msg_fixture02",
+     "snapshot": "2c1bb5a5dd6ce932271f09916217a035cdc58b66",
+     "started": 1800000000953
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 5,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture07",
+    "created": 1800000001009,
+    "type": "session.retry.scheduled",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture02",
+     "attempt": 2,
+     "at": 1800000007009,
+     "error": {
+      "type": "provider.rate-limit",
+      "message": "Probe rate limited",
+      "status": 429,
+      "response": {
+       "body": "{\"error\": {\"message\": \"Probe rate limited\", \"type\": \"rate_limit_error\"}}"
+      },
+      "retryAfterMs": 6000
+     }
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 6,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture08",
+    "created": 1800000007032,
+    "type": "session.step.started",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "agent": "build",
+     "model": {
+      "id": "local",
+      "providerID": "fixture",
+      "variant": "default"
+     },
+     "assistantMessageID": "msg_fixture02",
+     "snapshot": "2c1bb5a5dd6ce932271f09916217a035cdc58b66",
+     "started": 1800000007021
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 7,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture09",
+    "created": 1800000007034,
+    "type": "session.step.first-token",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture02"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 8,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture10",
+    "created": 1800000007036,
+    "type": "session.text.started",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture02",
+     "ordinal": 0
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 9,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture11",
+    "created": 1800000007037,
+    "type": "session.text.delta",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture02",
+     "ordinal": 0,
+     "delta": "The native probe finished."
+    }
+   },
+   {
+    "id": "evt_fixture12",
+    "created": 1800000007038,
+    "type": "session.text.ended",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture02",
+     "ordinal": 0,
+     "text": "The native probe finished."
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 10,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture13",
+    "created": 1800000007040,
+    "type": "session.step.streamed",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture02"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 11,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture14",
+    "created": 1800000007048,
+    "type": "session.step.ended",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture02",
+     "finish": "stop",
+     "rawFinish": "stop",
+     "tokens": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cache": {
+       "read": 0,
+       "write": 0
+      }
+     },
+     "cost": 0,
+     "snapshot": "2c1bb5a5dd6ce932271f09916217a035cdc58b66",
+     "files": []
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 12,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture15",
+    "created": 1800000007050,
+    "type": "session.usage.updated",
+    "data": {
+     "sessionID": "ses_fixture01",
+     "cost": 0,
+     "tokens": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cache": {
+       "read": 0,
+       "write": 0
+      }
+     }
+    }
+   },
+   {
+    "id": "evt_fixture16",
+    "created": 1800000007055,
+    "type": "session.execution.succeeded",
+    "data": {
+     "sessionID": "ses_fixture01"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 13,
+     "version": 1
+    }
+   }
+  ],
+  "progress": [
+   {
+    "id": "evt_fixture17",
+    "created": 1800000009084,
+    "type": "session.inbox.enqueued",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "inboxID": "msg_fixture03",
+     "sessionID": "ses_fixture01",
+     "item": {
+      "type": "user",
+      "payload": {
+       "text": "ez native probe provider-v2 progress"
+      },
+      "delivery": "steer"
+     }
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 14,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture18",
+    "created": 1800000009087,
+    "type": "session.execution.started",
+    "data": {
+     "sessionID": "ses_fixture01"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 15,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture19",
+    "created": 1800000009095,
+    "type": "session.inbox.delivered",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "inboxID": "msg_fixture03"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 16,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture20",
+    "created": 1800000009113,
+    "type": "session.step.started",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "agent": "build",
+     "model": {
+      "id": "local",
+      "providerID": "fixture",
+      "variant": "default"
+     },
+     "assistantMessageID": "msg_fixture04",
+     "snapshot": "2c1bb5a5dd6ce932271f09916217a035cdc58b66",
+     "started": 1800000009103
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 17,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture21",
+    "created": 1800000009115,
+    "type": "session.step.first-token",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture04"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 18,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture22",
+    "created": 1800000009117,
+    "type": "session.tool.input.started",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture04",
+     "id": "call_probe_01",
+     "name": "shell"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 19,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture23",
+    "created": 1800000009119,
+    "type": "session.tool.input.ended",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture04",
+     "id": "call_probe_01",
+     "text": "{\"command\": \"for i in 1 2 3 4 5 6; do echo probe-$i; sleep 1; done\"}"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 20,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture24",
+    "created": 1800000009120,
+    "type": "session.tool.called",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture04",
+     "id": "call_probe_01",
+     "input": {
+      "command": "for i in 1 2 3 4 5 6; do echo probe-$i; sleep 1; done"
+     },
+     "executed": false
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 21,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture25",
+    "created": 1800000009121,
+    "type": "session.step.streamed",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture04"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 22,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture26",
+    "created": 1800000010398,
+    "type": "shell.created",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "info": {
+      "id": "sh_fixture01",
+      "status": "running",
+      "command": "for i in 1 2 3 4 5 6; do echo probe-$i; sleep 1; done",
+      "cwd": "/fixture/probe-provider-v2",
+      "shell": "/usr/bin/bash",
+      "file": "/fixture/profiles/provider-v2/data/opencode/shell/project/sh_fixture01.out",
+      "metadata": {
+       "sessionID": "ses_fixture01",
+       "callID": "call_probe_01"
+      },
+      "time": {
+       "started": 1800000010396
+      },
+      "pid": 1000
+     }
+    }
+   },
+   {
+    "id": "evt_fixture27",
+    "created": 1800000010398,
+    "type": "session.tool.progress",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture04",
+     "id": "call_probe_01",
+     "metadata": {
+      "shellID": "sh_fixture01"
+     }
+    }
+   },
+   {
+    "id": "evt_fixture28",
+    "created": 1800000016423,
+    "type": "shell.exited",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "id": "sh_fixture01",
+     "exit": 0,
+     "status": "exited"
+    }
+   },
+   {
+    "id": "evt_fixture29",
+    "created": 1800000016425,
+    "type": "session.tool.success",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture04",
+     "id": "call_probe_01",
+     "content": [
+      {
+       "type": "text",
+       "text": "probe-1\nprobe-2\nprobe-3\nprobe-4\nprobe-5\nprobe-6\n"
+      }
+     ],
+     "metadata": {
+      "status": "completed",
+      "truncated": false,
+      "exit": 0
+     },
+     "executed": false
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 23,
+     "version": 2
+    }
+   },
+   {
+    "id": "evt_fixture30",
+    "created": 1800000016428,
+    "type": "experimental.job.updated",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "info": {
+      "kind": "shell",
+      "id": "sh_fixture01",
+      "sessionID": "ses_fixture01",
+      "status": "completed",
+      "title": "for i in 1 2 3 4 5 6; do echo probe-$i; sleep 1; done",
+      "time": {
+       "started": 1800000010398,
+       "completed": 1800000016424
+      },
+      "shellID": "sh_fixture01",
+      "command": "for i in 1 2 3 4 5 6; do echo probe-$i; sleep 1; done"
+     }
+    }
+   },
+   {
+    "id": "evt_fixture31",
+    "created": 1800000016433,
+    "type": "session.step.ended",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture04",
+     "finish": "tool-calls",
+     "rawFinish": "tool_calls",
+     "tokens": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cache": {
+       "read": 0,
+       "write": 0
+      }
+     },
+     "cost": 0,
+     "snapshot": "2c1bb5a5dd6ce932271f09916217a035cdc58b66",
+     "files": []
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 24,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture32",
+    "created": 1800000016435,
+    "type": "session.usage.updated",
+    "data": {
+     "sessionID": "ses_fixture01",
+     "cost": 0,
+     "tokens": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cache": {
+       "read": 0,
+       "write": 0
+      }
+     }
+    }
+   },
+   {
+    "id": "evt_fixture33",
+    "created": 1800000016457,
+    "type": "session.step.started",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "agent": "build",
+     "model": {
+      "id": "local",
+      "providerID": "fixture",
+      "variant": "default"
+     },
+     "assistantMessageID": "msg_fixture05",
+     "snapshot": "2c1bb5a5dd6ce932271f09916217a035cdc58b66",
+     "started": 1800000016449
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 25,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture34",
+    "created": 1800000016459,
+    "type": "session.step.first-token",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture05"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 26,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture35",
+    "created": 1800000016461,
+    "type": "session.text.started",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture05",
+     "ordinal": 0
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 27,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture36",
+    "created": 1800000016462,
+    "type": "session.text.delta",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture05",
+     "ordinal": 0,
+     "delta": "The native probe finished."
+    }
+   },
+   {
+    "id": "evt_fixture37",
+    "created": 1800000016462,
+    "type": "session.text.ended",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture05",
+     "ordinal": 0,
+     "text": "The native probe finished."
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 28,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture38",
+    "created": 1800000016463,
+    "type": "session.step.streamed",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture05"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 29,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture39",
+    "created": 1800000016471,
+    "type": "session.step.ended",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture05",
+     "finish": "stop",
+     "rawFinish": "stop",
+     "tokens": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cache": {
+       "read": 0,
+       "write": 0
+      }
+     },
+     "cost": 0,
+     "snapshot": "2c1bb5a5dd6ce932271f09916217a035cdc58b66",
+     "files": []
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 30,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture40",
+    "created": 1800000016473,
+    "type": "session.usage.updated",
+    "data": {
+     "sessionID": "ses_fixture01",
+     "cost": 0,
+     "tokens": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cache": {
+       "read": 0,
+       "write": 0
+      }
+     }
+    }
+   },
+   {
+    "id": "evt_fixture41",
+    "created": 1800000016477,
+    "type": "session.execution.succeeded",
+    "data": {
+     "sessionID": "ses_fixture01"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 31,
+     "version": 1
+    }
+   }
+  ],
+  "background": [
+   {
+    "id": "evt_fixture42",
+    "created": 1800000018511,
+    "type": "session.inbox.enqueued",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "inboxID": "msg_fixture06",
+     "sessionID": "ses_fixture01",
+     "item": {
+      "type": "user",
+      "payload": {
+       "text": "ez native probe provider-v2 background"
+      },
+      "delivery": "steer"
+     }
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 32,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture43",
+    "created": 1800000018516,
+    "type": "session.execution.started",
+    "data": {
+     "sessionID": "ses_fixture01"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 33,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture44",
+    "created": 1800000018523,
+    "type": "session.inbox.delivered",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "inboxID": "msg_fixture06"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 34,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture45",
+    "created": 1800000018539,
+    "type": "session.step.started",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "agent": "build",
+     "model": {
+      "id": "local",
+      "providerID": "fixture",
+      "variant": "default"
+     },
+     "assistantMessageID": "msg_fixture07",
+     "snapshot": "2c1bb5a5dd6ce932271f09916217a035cdc58b66",
+     "started": 1800000018530
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 35,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture46",
+    "created": 1800000018541,
+    "type": "session.step.first-token",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture07"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 36,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture47",
+    "created": 1800000018542,
+    "type": "session.tool.input.started",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture07",
+     "id": "call_probe_02",
+     "name": "shell"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 37,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture48",
+    "created": 1800000018544,
+    "type": "session.tool.input.ended",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture07",
+     "id": "call_probe_02",
+     "text": "{\"command\": \"sleep 30; echo bg-done\"}"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 38,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture49",
+    "created": 1800000018545,
+    "type": "session.tool.called",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture07",
+     "id": "call_probe_02",
+     "input": {
+      "command": "sleep 30; echo bg-done"
+     },
+     "executed": false
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 39,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture50",
+    "created": 1800000018547,
+    "type": "session.step.streamed",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture07"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 40,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture51",
+    "created": 1800000018553,
+    "type": "shell.created",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "info": {
+      "id": "sh_fixture02",
+      "status": "running",
+      "command": "sleep 30; echo bg-done",
+      "cwd": "/fixture/probe-provider-v2",
+      "shell": "/usr/bin/bash",
+      "file": "/fixture/profiles/provider-v2/data/opencode/shell/project/sh_fixture02.out",
+      "metadata": {
+       "sessionID": "ses_fixture01",
+       "callID": "call_probe_02"
+      },
+      "time": {
+       "started": 1800000018552
+      },
+      "pid": 1000
+     }
+    }
+   },
+   {
+    "id": "evt_fixture52",
+    "created": 1800000018553,
+    "type": "session.tool.progress",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture07",
+     "id": "call_probe_02",
+     "metadata": {
+      "shellID": "sh_fixture02"
+     }
+    }
+   },
+   {
+    "id": "evt_fixture53",
+    "created": 1800000018670,
+    "type": "experimental.job.updated",
+    "data": {
+     "info": {
+      "kind": "shell",
+      "id": "sh_fixture02",
+      "sessionID": "ses_fixture01",
+      "status": "running",
+      "title": "sleep 30; echo bg-done",
+      "time": {
+       "started": 1800000018553
+      },
+      "shellID": "sh_fixture02",
+      "command": "sleep 30; echo bg-done"
+     }
+    }
+   },
+   {
+    "id": "evt_fixture54",
+    "created": 1800000018671,
+    "type": "session.inbox.enqueued",
+    "data": {
+     "inboxID": "msg_fixture08",
+     "sessionID": "ses_fixture01",
+     "item": {
+      "type": "synthetic",
+      "delivery": "steer",
+      "payload": {
+       "text": "User requested that active blocking work be moved to the background.\n\nBackgrounded work:\n- shell: sleep 30; echo bg-done\n\nThe backgrounded work is still unfinished. Move on to other work if you can. If there is nothing else useful to do, finish your response. Do not wait, sleep, poll, or report the backgrounded work as complete until a later completion notification is added to the conversation."
+      }
+     }
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 41,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture55",
+    "created": 1800000018674,
+    "type": "session.tool.success",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture07",
+     "id": "call_probe_02",
+     "content": [
+      {
+       "type": "text",
+       "text": "Command moved to the background (shell ID: sh_fixture02).\nPID: 1000\nOutput is streaming to: /fixture/profiles/provider-v2/data/opencode/shell/project/sh_fixture02.out"
+      },
+      {
+       "type": "text",
+       "text": "You will be notified automatically when the command finishes. The notification will include the command's output. Unless the user explicitly asks otherwise, DO NOT poll for completion, even if you need the final result to continue. Repeatedly sleeping and reading or searching the output file is polling, not useful work. You may read the current output if it lets you do useful work now, but do not repeatedly check it while waiting for the command to finish. Keep working on anything that does not depend on the result. If you have nothing else to do, end your response; you will be resumed automatically when the command finishes."
+      }
+     ],
+     "metadata": {
+      "status": "running",
+      "truncated": false,
+      "shellID": "sh_fixture02",
+      "pid": 1000
+     },
+     "executed": false
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 42,
+     "version": 2
+    }
+   },
+   {
+    "id": "evt_fixture56",
+    "created": 1800000018682,
+    "type": "session.step.ended",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture07",
+     "finish": "tool-calls",
+     "rawFinish": "tool_calls",
+     "tokens": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cache": {
+       "read": 0,
+       "write": 0
+      }
+     },
+     "cost": 0,
+     "snapshot": "2c1bb5a5dd6ce932271f09916217a035cdc58b66",
+     "files": []
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 43,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture57",
+    "created": 1800000018684,
+    "type": "session.usage.updated",
+    "data": {
+     "sessionID": "ses_fixture01",
+     "cost": 0,
+     "tokens": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cache": {
+       "read": 0,
+       "write": 0
+      }
+     }
+    }
+   },
+   {
+    "id": "evt_fixture58",
+    "created": 1800000018690,
+    "type": "session.inbox.delivered",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "inboxID": "msg_fixture08"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 44,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture59",
+    "created": 1800000018710,
+    "type": "session.step.started",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "agent": "build",
+     "model": {
+      "id": "local",
+      "providerID": "fixture",
+      "variant": "default"
+     },
+     "assistantMessageID": "msg_fixture09",
+     "snapshot": "2c1bb5a5dd6ce932271f09916217a035cdc58b66",
+     "started": 1800000018700
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 45,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture60",
+    "created": 1800000018713,
+    "type": "session.step.first-token",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture09"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 46,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture61",
+    "created": 1800000018714,
+    "type": "session.text.started",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture09",
+     "ordinal": 0
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 47,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture62",
+    "created": 1800000018715,
+    "type": "session.text.delta",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture09",
+     "ordinal": 0,
+     "delta": "Probe summary: one plain turn, one retry, one progress, one background."
+    }
+   },
+   {
+    "id": "evt_fixture63",
+    "created": 1800000018716,
+    "type": "session.text.ended",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture09",
+     "ordinal": 0,
+     "text": "Probe summary: one plain turn, one retry, one progress, one background."
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 48,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture64",
+    "created": 1800000018717,
+    "type": "session.step.streamed",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture09"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 49,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture65",
+    "created": 1800000018724,
+    "type": "session.step.ended",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture09",
+     "finish": "stop",
+     "rawFinish": "stop",
+     "tokens": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cache": {
+       "read": 0,
+       "write": 0
+      }
+     },
+     "cost": 0,
+     "snapshot": "2c1bb5a5dd6ce932271f09916217a035cdc58b66",
+     "files": []
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 50,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture66",
+    "created": 1800000018726,
+    "type": "session.usage.updated",
+    "data": {
+     "sessionID": "ses_fixture01",
+     "cost": 0,
+     "tokens": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cache": {
+       "read": 0,
+       "write": 0
+      }
+     }
+    }
+   },
+   {
+    "id": "evt_fixture67",
+    "created": 1800000018730,
+    "type": "session.execution.succeeded",
+    "data": {
+     "sessionID": "ses_fixture01"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 51,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture68",
+    "created": 1800000048559,
+    "type": "shell.exited",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "id": "sh_fixture02",
+     "exit": 0,
+     "status": "exited"
+    }
+   },
+   {
+    "id": "evt_fixture69",
+    "created": 1800000048563,
+    "type": "session.inbox.enqueued",
+    "data": {
+     "inboxID": "msg_fixture10",
+     "sessionID": "ses_fixture01",
+     "item": {
+      "type": "synthetic",
+      "delivery": "steer",
+      "payload": {
+       "text": "<background-result kind=\"shell\" id=\"sh_fixture02\" state=\"completed\" command=\"sleep 30; echo bg-done\">\nbg-done\n\n</background-result>",
+       "description": "sleep 30; echo bg-done",
+       "metadata": {
+        "source": "shell",
+        "shellID": "sh_fixture02",
+        "jobID": "sh_fixture02",
+        "state": "completed",
+        "truncated": false,
+        "exit": 0,
+        "outputLength": 8
+       }
+      }
+     }
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 52,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture70",
+    "created": 1800000048565,
+    "type": "experimental.job.updated",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "info": {
+      "kind": "shell",
+      "id": "sh_fixture02",
+      "sessionID": "ses_fixture01",
+      "status": "completed",
+      "title": "sleep 30; echo bg-done",
+      "time": {
+       "started": 1800000018553,
+       "completed": 1800000048560
+      },
+      "shellID": "sh_fixture02",
+      "command": "sleep 30; echo bg-done"
+     }
+    }
+   },
+   {
+    "id": "evt_fixture71",
+    "created": 1800000048566,
+    "type": "session.execution.started",
+    "data": {
+     "sessionID": "ses_fixture01"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 53,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture72",
+    "created": 1800000048575,
+    "type": "session.inbox.delivered",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "inboxID": "msg_fixture10"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 54,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture73",
+    "created": 1800000048596,
+    "type": "session.step.started",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "agent": "build",
+     "model": {
+      "id": "local",
+      "providerID": "fixture",
+      "variant": "default"
+     },
+     "assistantMessageID": "msg_fixture11",
+     "snapshot": "2c1bb5a5dd6ce932271f09916217a035cdc58b66",
+     "started": 1800000048585
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 55,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture74",
+    "created": 1800000048599,
+    "type": "session.step.first-token",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture11"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 56,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture75",
+    "created": 1800000048600,
+    "type": "session.text.started",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture11",
+     "ordinal": 0
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 57,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture76",
+    "created": 1800000048601,
+    "type": "session.text.delta",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture11",
+     "ordinal": 0,
+     "delta": "Probe summary: one plain turn, one retry, one progress, one background."
+    }
+   },
+   {
+    "id": "evt_fixture77",
+    "created": 1800000048601,
+    "type": "session.text.ended",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture11",
+     "ordinal": 0,
+     "text": "Probe summary: one plain turn, one retry, one progress, one background."
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 58,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture78",
+    "created": 1800000048603,
+    "type": "session.step.streamed",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture11"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 59,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture79",
+    "created": 1800000048608,
+    "type": "session.step.ended",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture11",
+     "finish": "stop",
+     "rawFinish": "stop",
+     "tokens": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cache": {
+       "read": 0,
+       "write": 0
+      }
+     },
+     "cost": 0,
+     "snapshot": "2c1bb5a5dd6ce932271f09916217a035cdc58b66",
+     "files": []
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 60,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture80",
+    "created": 1800000048610,
+    "type": "session.usage.updated",
+    "data": {
+     "sessionID": "ses_fixture01",
+     "cost": 0,
+     "tokens": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cache": {
+       "read": 0,
+       "write": 0
+      }
+     }
+    }
+   },
+   {
+    "id": "evt_fixture81",
+    "created": 1800000048614,
+    "type": "session.execution.succeeded",
+    "data": {
+     "sessionID": "ses_fixture01"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 61,
+     "version": 1
+    }
+   }
+  ],
+  "compactEnded": [
+   {
+    "id": "evt_fixture82",
+    "created": 1800000050626,
+    "type": "session.inbox.enqueued",
+    "data": {
+     "inboxID": "msg_fixture12",
+     "sessionID": "ses_fixture01",
+     "item": {
+      "type": "compaction",
+      "payload": {},
+      "delivery": "steer"
+     }
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 62,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture83",
+    "created": 1800000050630,
+    "type": "session.execution.started",
+    "data": {
+     "sessionID": "ses_fixture01"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 63,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture84",
+    "created": 1800000050632,
+    "type": "session.inbox.delivered",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "inboxID": "msg_fixture12"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 64,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture85",
+    "created": 1800000050632,
+    "type": "session.compaction.started",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "reason": "manual",
+     "inputID": "msg_fixture12"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 65,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture86",
+    "created": 1800000050649,
+    "type": "session.compaction.delta",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "text": "## Objective\n- Probe summary: one plain turn, one retry, one progress, one background.\n\n## Requirements\n- Probe summary: one plain turn, one retry, one progress, one background.\n\n## Decisions\n- Probe summary: one plain turn, one retry, one progress, one background.\n\n## Work State\n- Probe summary: one plain turn, one retry, one progress, one background.\n\n### Completed\n- Probe summary: one plain turn, one retry, one progress, one background.\n\n### Active\n- Probe summary: one plain turn, one retry, one progress, one background.\n\n### Blocked\n- Probe summary: one plain turn, one retry, one progress, one background.\n\n## Next Move\n- Probe summary: one plain turn, one retry, one progress, one background.\n\n## Relevant Files\n- Probe summary: one plain turn, one retry, one progress, one background.\n\n## Important Context\n- Probe summary: one plain turn, one retry, one progress, one background."
+    }
+   },
+   {
+    "id": "evt_fixture87",
+    "created": 1800000050651,
+    "type": "session.usage.updated",
+    "data": {
+     "sessionID": "ses_fixture01",
+     "cost": 0,
+     "tokens": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cache": {
+       "read": 0,
+       "write": 0
+      }
+     }
+    }
+   },
+   {
+    "id": "evt_fixture88",
+    "created": 1800000050651,
+    "metadata": {
+     "keepID": "msg_fixture06"
+    },
+    "type": "session.compaction.ended",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "reason": "manual",
+     "model": {
+      "id": "local",
+      "providerID": "fixture",
+      "variant": "default"
+     },
+     "text": "## Objective\n- Probe summary: one plain turn, one retry, one progress, one background.\n\n## Requirements\n- Probe summary: one plain turn, one retry, one progress, one background.\n\n## Decisions\n- Probe summary: one plain turn, one retry, one progress, one background.\n\n## Work State\n- Probe summary: one plain turn, one retry, one progress, one background.\n\n### Completed\n- Probe summary: one plain turn, one retry, one progress, one background.\n\n### Active\n- Probe summary: one plain turn, one retry, one progress, one background.\n\n### Blocked\n- Probe summary: one plain turn, one retry, one progress, one background.\n\n## Next Move\n- Probe summary: one plain turn, one retry, one progress, one background.\n\n## Relevant Files\n- Probe summary: one plain turn, one retry, one progress, one background.\n\n## Important Context\n- Probe summary: one plain turn, one retry, one progress, one background.",
+     "tokens": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cache": {
+       "read": 0,
+       "write": 0
+      }
+     },
+     "cost": 0
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 67,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture89",
+    "created": 1800000050654,
+    "type": "session.execution.succeeded",
+    "data": {
+     "sessionID": "ses_fixture01"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 68,
+     "version": 1
+    }
+   }
+  ],
+  "compactFailed": [
+   {
+    "id": "evt_fixture90",
+    "created": 1800000054741,
+    "type": "session.inbox.enqueued",
+    "data": {
+     "inboxID": "msg_fixture13",
+     "sessionID": "ses_fixture01",
+     "item": {
+      "type": "compaction",
+      "payload": {},
+      "delivery": "steer"
+     }
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 79,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture91",
+    "created": 1800000054744,
+    "type": "session.execution.started",
+    "data": {
+     "sessionID": "ses_fixture01"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 80,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture92",
+    "created": 1800000054747,
+    "type": "session.inbox.delivered",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "inboxID": "msg_fixture13"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 81,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture93",
+    "created": 1800000054747,
+    "type": "session.compaction.started",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "reason": "manual",
+     "inputID": "msg_fixture13"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 82,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture94",
+    "created": 1800000054769,
+    "type": "session.compaction.delta",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "text": "Probe summary: one plain turn, one retry, one progress, one background."
+    }
+   },
+   {
+    "id": "evt_fixture95",
+    "created": 1800000054771,
+    "type": "session.usage.updated",
+    "data": {
+     "sessionID": "ses_fixture01",
+     "cost": 0,
+     "tokens": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cache": {
+       "read": 0,
+       "write": 0
+      }
+     }
+    }
+   },
+   {
+    "id": "evt_fixture96",
+    "created": 1800000054777,
+    "type": "session.compaction.delta",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "text": "Probe summary: one plain turn, one retry, one progress, one background."
+    }
+   },
+   {
+    "id": "evt_fixture97",
+    "created": 1800000054780,
+    "type": "session.usage.updated",
+    "data": {
+     "sessionID": "ses_fixture01",
+     "cost": 0,
+     "tokens": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cache": {
+       "read": 0,
+       "write": 0
+      }
+     }
+    }
+   },
+   {
+    "id": "evt_fixture98",
+    "created": 1800000054780,
+    "type": "session.compaction.failed",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "reason": "manual",
+     "inputID": "msg_fixture13",
+     "error": {
+      "type": "compaction.failed",
+      "message": "Compaction summary did not match the required template"
+     },
+     "cost": 0,
+     "tokens": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cache": {
+       "read": 0,
+       "write": 0
+      }
+     }
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 85,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture99",
+    "created": 1800000054783,
+    "type": "session.execution.succeeded",
+    "data": {
+     "sessionID": "ses_fixture01"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 86,
+     "version": 1
+    }
+   }
+  ],
+  "mcp": [
+   {
+    "id": "evt_fixture100",
+    "created": 1800000056799,
+    "type": "mcp.status.changed",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "server": "probe"
+    }
+   },
+   {
+    "id": "evt_fixture101",
+    "created": 1800000056848,
+    "type": "mcp.resources.changed",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "server": "probe"
+    }
+   },
+   {
+    "id": "evt_fixture102",
+    "created": 1800000056849,
+    "type": "mcp.status.changed",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "server": "probe"
+    }
+   }
+  ],
+  "toolFailed": [
+   {
+    "id": "evt_fixture103",
+    "created": 1800000058868,
+    "type": "session.inbox.enqueued",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "inboxID": "msg_fixture14",
+     "sessionID": "ses_fixture01",
+     "item": {
+      "type": "user",
+      "payload": {
+       "text": "ez native probe provider-v2 toolfail"
+      },
+      "delivery": "steer"
+     }
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 87,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture104",
+    "created": 1800000058872,
+    "type": "session.execution.started",
+    "data": {
+     "sessionID": "ses_fixture01"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 88,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture105",
+    "created": 1800000058884,
+    "type": "session.inbox.delivered",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "inboxID": "msg_fixture14"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 89,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture106",
+    "created": 1800000058904,
+    "type": "session.step.started",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "agent": "build",
+     "model": {
+      "id": "local",
+      "providerID": "fixture",
+      "variant": "default"
+     },
+     "assistantMessageID": "msg_fixture15",
+     "snapshot": "2c1bb5a5dd6ce932271f09916217a035cdc58b66",
+     "started": 1800000058894
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 90,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture107",
+    "created": 1800000058906,
+    "type": "session.step.first-token",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture15"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 91,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture108",
+    "created": 1800000058907,
+    "type": "session.tool.input.started",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture15",
+     "id": "call_fail_01",
+     "name": "read"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 92,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture109",
+    "created": 1800000058909,
+    "type": "session.tool.input.ended",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture15",
+     "id": "call_fail_01",
+     "text": "{\"path\": \"/fixture/probe-provider-v2/missing-file.txt\"}"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 93,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture110",
+    "created": 1800000058911,
+    "type": "session.tool.called",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture15",
+     "id": "call_fail_01",
+     "input": {
+      "path": "/fixture/probe-provider-v2/missing-file.txt"
+     },
+     "executed": false
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 94,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture111",
+    "created": 1800000058912,
+    "type": "session.step.streamed",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture15"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 95,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture112",
+    "created": 1800000058917,
+    "type": "session.tool.failed",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture15",
+     "id": "call_fail_01",
+     "error": {
+      "type": "tool.execution",
+      "message": "File not found: /fixture/probe-provider-v2/missing-file.txt"
+     },
+     "executed": false
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 96,
+     "version": 2
+    }
+   },
+   {
+    "id": "evt_fixture113",
+    "created": 1800000058924,
+    "type": "session.step.ended",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture15",
+     "finish": "tool-calls",
+     "rawFinish": "tool_calls",
+     "tokens": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cache": {
+       "read": 0,
+       "write": 0
+      }
+     },
+     "cost": 0,
+     "snapshot": "2c1bb5a5dd6ce932271f09916217a035cdc58b66",
+     "files": []
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 97,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture114",
+    "created": 1800000058926,
+    "type": "session.usage.updated",
+    "data": {
+     "sessionID": "ses_fixture01",
+     "cost": 0,
+     "tokens": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cache": {
+       "read": 0,
+       "write": 0
+      }
+     }
+    }
+   },
+   {
+    "id": "evt_fixture115",
+    "created": 1800000058948,
+    "type": "session.step.started",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "agent": "build",
+     "model": {
+      "id": "local",
+      "providerID": "fixture",
+      "variant": "default"
+     },
+     "assistantMessageID": "msg_fixture16",
+     "snapshot": "2c1bb5a5dd6ce932271f09916217a035cdc58b66",
+     "started": 1800000058939
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 98,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture116",
+    "created": 1800000058950,
+    "type": "session.step.first-token",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture16"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 99,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture117",
+    "created": 1800000058951,
+    "type": "session.tool.input.started",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture16",
+     "id": "call_fail_02",
+     "name": "shell"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 100,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture118",
+    "created": 1800000058953,
+    "type": "session.tool.input.ended",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture16",
+     "id": "call_fail_02",
+     "text": "{\"command\": \"echo toolfail-before; exit 3\"}"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 101,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture119",
+    "created": 1800000058954,
+    "type": "session.tool.called",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture16",
+     "id": "call_fail_02",
+     "input": {
+      "command": "echo toolfail-before; exit 3"
+     },
+     "executed": false
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 102,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture120",
+    "created": 1800000058956,
+    "type": "session.step.streamed",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture16"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 103,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture121",
+    "created": 1800000058964,
+    "type": "shell.created",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "info": {
+      "id": "sh_fixture03",
+      "status": "running",
+      "command": "echo toolfail-before; exit 3",
+      "cwd": "/fixture/probe-provider-v2",
+      "shell": "/usr/bin/bash",
+      "file": "/fixture/profiles/provider-v2/data/opencode/shell/project/sh_fixture03.out",
+      "metadata": {
+       "sessionID": "ses_fixture01",
+       "callID": "call_fail_02"
+      },
+      "time": {
+       "started": 1800000058961
+      },
+      "pid": 1000
+     }
+    }
+   },
+   {
+    "id": "evt_fixture122",
+    "created": 1800000058964,
+    "type": "session.tool.progress",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture16",
+     "id": "call_fail_02",
+     "metadata": {
+      "shellID": "sh_fixture03"
+     }
+    }
+   },
+   {
+    "id": "evt_fixture123",
+    "created": 1800000058966,
+    "type": "shell.exited",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "id": "sh_fixture03",
+     "exit": 3,
+     "status": "exited"
+    }
+   },
+   {
+    "id": "evt_fixture124",
+    "created": 1800000058967,
+    "type": "session.tool.success",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture16",
+     "id": "call_fail_02",
+     "content": [
+      {
+       "type": "text",
+       "text": "toolfail-before\n"
+      },
+      {
+       "type": "text",
+       "text": "Exit code: 3"
+      }
+     ],
+     "metadata": {
+      "status": "completed",
+      "truncated": false,
+      "exit": 3
+     },
+     "executed": false
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 104,
+     "version": 2
+    }
+   },
+   {
+    "id": "evt_fixture125",
+    "created": 1800000058969,
+    "type": "experimental.job.updated",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "info": {
+      "kind": "shell",
+      "id": "sh_fixture03",
+      "sessionID": "ses_fixture01",
+      "status": "completed",
+      "title": "echo toolfail-before; exit 3",
+      "time": {
+       "started": 1800000058964,
+       "completed": 1800000058966
+      },
+      "shellID": "sh_fixture03",
+      "command": "echo toolfail-before; exit 3"
+     }
+    }
+   },
+   {
+    "id": "evt_fixture126",
+    "created": 1800000058975,
+    "type": "session.step.ended",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture16",
+     "finish": "tool-calls",
+     "rawFinish": "tool_calls",
+     "tokens": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cache": {
+       "read": 0,
+       "write": 0
+      }
+     },
+     "cost": 0,
+     "snapshot": "2c1bb5a5dd6ce932271f09916217a035cdc58b66",
+     "files": []
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 105,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture127",
+    "created": 1800000058977,
+    "type": "session.usage.updated",
+    "data": {
+     "sessionID": "ses_fixture01",
+     "cost": 0,
+     "tokens": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cache": {
+       "read": 0,
+       "write": 0
+      }
+     }
+    }
+   },
+   {
+    "id": "evt_fixture128",
+    "created": 1800000059001,
+    "type": "session.step.started",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "agent": "build",
+     "model": {
+      "id": "local",
+      "providerID": "fixture",
+      "variant": "default"
+     },
+     "assistantMessageID": "msg_fixture17",
+     "snapshot": "2c1bb5a5dd6ce932271f09916217a035cdc58b66",
+     "started": 1800000058992
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 106,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture129",
+    "created": 1800000059004,
+    "type": "session.step.first-token",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture17"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 107,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture130",
+    "created": 1800000059006,
+    "type": "session.tool.input.started",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture17",
+     "id": "call_fail_03",
+     "name": "read"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 108,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture131",
+    "created": 1800000059008,
+    "type": "session.tool.input.ended",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture17",
+     "id": "call_fail_03",
+     "text": "{\"offset\": \"not a number\"}"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 109,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture132",
+    "created": 1800000059009,
+    "type": "session.tool.called",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture17",
+     "id": "call_fail_03",
+     "input": {
+      "offset": "not a number"
+     },
+     "executed": false
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 110,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture133",
+    "created": 1800000059010,
+    "type": "session.step.streamed",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture17"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 111,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture134",
+    "created": 1800000059012,
+    "type": "session.tool.failed",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture17",
+     "id": "call_fail_03",
+     "error": {
+      "type": "tool.execution",
+      "message": "Invalid arguments for tool \"read\":\n- path: Missing key\n- offset: Expected number\n\nArguments provided:\n{\n  \"offset\": \"not a number\"\n}\n\nUpdate the arguments and call the tool again."
+     },
+     "executed": false
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 112,
+     "version": 2
+    }
+   },
+   {
+    "id": "evt_fixture135",
+    "created": 1800000059019,
+    "type": "session.step.ended",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture17",
+     "finish": "tool-calls",
+     "rawFinish": "tool_calls",
+     "tokens": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cache": {
+       "read": 0,
+       "write": 0
+      }
+     },
+     "cost": 0,
+     "snapshot": "2c1bb5a5dd6ce932271f09916217a035cdc58b66",
+     "files": []
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 113,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture136",
+    "created": 1800000059021,
+    "type": "session.usage.updated",
+    "data": {
+     "sessionID": "ses_fixture01",
+     "cost": 0,
+     "tokens": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cache": {
+       "read": 0,
+       "write": 0
+      }
+     }
+    }
+   },
+   {
+    "id": "evt_fixture137",
+    "created": 1800000059044,
+    "type": "session.step.started",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "agent": "build",
+     "model": {
+      "id": "local",
+      "providerID": "fixture",
+      "variant": "default"
+     },
+     "assistantMessageID": "msg_fixture18",
+     "snapshot": "2c1bb5a5dd6ce932271f09916217a035cdc58b66",
+     "started": 1800000059035
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 114,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture138",
+    "created": 1800000059046,
+    "type": "session.step.first-token",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture18"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 115,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture139",
+    "created": 1800000059047,
+    "type": "session.text.started",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture18",
+     "ordinal": 0
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 116,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture140",
+    "created": 1800000059049,
+    "type": "session.text.delta",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture18",
+     "ordinal": 0,
+     "delta": "The native probe finished."
+    }
+   },
+   {
+    "id": "evt_fixture141",
+    "created": 1800000059049,
+    "type": "session.text.ended",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture18",
+     "ordinal": 0,
+     "text": "The native probe finished."
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 117,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture142",
+    "created": 1800000059051,
+    "type": "session.step.streamed",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture18"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 118,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture143",
+    "created": 1800000059058,
+    "type": "session.step.ended",
+    "location": {
+     "directory": "/fixture/probe-provider-v2"
+    },
+    "data": {
+     "sessionID": "ses_fixture01",
+     "assistantMessageID": "msg_fixture18",
+     "finish": "stop",
+     "rawFinish": "stop",
+     "tokens": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cache": {
+       "read": 0,
+       "write": 0
+      }
+     },
+     "cost": 0,
+     "snapshot": "2c1bb5a5dd6ce932271f09916217a035cdc58b66",
+     "files": []
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 119,
+     "version": 1
+    }
+   },
+   {
+    "id": "evt_fixture144",
+    "created": 1800000059060,
+    "type": "session.usage.updated",
+    "data": {
+     "sessionID": "ses_fixture01",
+     "cost": 0,
+     "tokens": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cache": {
+       "read": 0,
+       "write": 0
+      }
+     }
+    }
+   },
+   {
+    "id": "evt_fixture145",
+    "created": 1800000059064,
+    "type": "session.execution.succeeded",
+    "data": {
+     "sessionID": "ses_fixture01"
+    },
+    "durable": {
+     "aggregateID": "ses_fixture01",
+     "seq": 120,
+     "version": 1
+    }
+   }
+  ]
+ }
+}

@@ -143,7 +143,7 @@ func TestTreatAsAppliesOnlyWhileTheSchemaAgrees(t *testing.T) {
 		{"no schema", "2.4.6", "2.4.3", []byte("not found"), 404, false, differs, "2.4.3", nil, true},
 		{"not a schema", "2.4.6", "2.4.3", []byte("<html></html>"), 200, false, differs, "2.4.3", nil, true},
 		{"no choice: compared with the nearest pin, nothing turned on", "2.4.6", "", schemaDocument(full), 200, false, unverified, "2.4.3", nil, false},
-		{"no choice, path summary lacks request and response schemas", "2.9.0", "", schemaDocument(loadSchemaSummary(t, "2.6.3")), 200, false, unverified, "2.6.3", []string{"OpenCode media schemas"}, false},
+		{"no choice, path summary lacks request and response schemas", "2.9.0", "", schemaDocument(loadSchemaSummary(t, "2.6.7")), 200, false, unverified, "2.6.7", []string{"OpenCode media schemas"}, false},
 		{"no choice, older than every pin", "2.1.0", "", schemaDocument(loadSchemaSummary(t, "2.2.5")), 200, false, unverified, "2.2.5", nil, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -203,15 +203,15 @@ func TestTheOfficialFileNeedsNoSchemaComparison(t *testing.T) {
 }
 
 func TestNearestPinAndTreatAsValidation(t *testing.T) {
-	if got := nativePinVersions(); !slices.Equal(got, []string{"2.2.5", "2.4.3", "2.5.1", "2.6.3"}) {
+	if got := nativePinVersions(); !slices.Equal(got, []string{"2.2.5", "2.4.3", "2.5.1", "2.6.3", "2.6.7"}) {
 		t.Fatalf("pins %v", got)
 	}
-	for version, want := range map[string]string{"2.0.0": "2.2.5", "2.2.5": "2.2.5", "2.3.9": "2.2.5", "2.4.3": "2.4.3", "2.4.6": "2.4.3", "2.5.1": "2.5.1", "2.6.3": "2.6.3", "2.10.0": "2.6.3", "3.0.0": "2.6.3", "": "2.2.5"} {
+	for version, want := range map[string]string{"2.0.0": "2.2.5", "2.2.5": "2.2.5", "2.3.9": "2.2.5", "2.4.3": "2.4.3", "2.4.6": "2.4.3", "2.5.1": "2.5.1", "2.6.3": "2.6.3", "2.6.6": "2.6.3", "2.6.7": "2.6.7", "2.10.0": "2.6.7", "3.0.0": "2.6.7", "": "2.2.5"} {
 		if got := nearestPin(version); got != want {
 			t.Errorf("nearestPin(%q) = %s, want %s", version, got, want)
 		}
 	}
-	for value, want := range map[string]bool{"": true, "2.4.3": true, "2.5.1": true, "2.6.3": true, "2.4.6": false, "latest": false, "2.4": false} {
+	for value, want := range map[string]bool{"": true, "2.4.3": true, "2.5.1": true, "2.6.3": true, "2.6.7": true, "2.4.6": false, "latest": false, "2.4": false} {
 		w := httptest.NewRecorder()
 		if got := validTreatAs(w, value); got != want || (w.Code == 400) == want {
 			t.Errorf("validTreatAs(%q) = %v, status %d", value, got, w.Code)

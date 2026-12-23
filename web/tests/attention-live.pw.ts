@@ -142,3 +142,66 @@ test("모든 고정 Native 버전의 승인과 질문을 해당 세션에서 한
     }
   }
 });
+
+// An MCP server asks for a value while its tool runs. Native does not say
+// which session's call that is; the request belongs in that one all the same,
+// also while another session of the folder is running.
+test("MCP 서버의 입력 요청을 그 도구를 부른 세션에서 보여 주고 답을 전달한다", async ({ page }) => {
+  test.skip(process.env.EZ_CODE_TEST_ATTENTION !== "1", "Run scripts/test-stack attention");
+  test.setTimeout(150_000);
+  const { root, base, post } = await openPrivateBrowser(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { providers }: { providers: Provider[] } = await (await page.request.get(base + "/api/state")).json();
+  expect(providers).toHaveLength(registeredProviders(root));
+  for (const provider of providers) {
+    const directory = join(root, "mcp-input-" + provider.id);
+    mkdirSync(directory);
+    const project = await post("/api/projects", { directory, trust: true });
+    const session = (title: string) => post("/api/sessions", { project: project.id, workspace: project.workspaces[0].id,
+      provider: provider.id, model: "fixture/local", agent: "build", title: `${provider.version} ${title}` });
+    const prompt = (key: string, scenario: string) => post(`/api/sessions/${encodeURIComponent(key)}/prompt`,
+      { text: `ez attention fixture ${provider.id} ${scenario}`, requestID: crypto.randomUUID().replaceAll("-", "") });
+    const rows = () => readFileSync(join(root, "attention-model.ndjson"), "utf8").split("\n").filter(Boolean)
+      .map(s => JSON.parse(s)).filter(row => row.protocol === provider.id);
+    // The server starts with the folder. Until it answered, the model has no
+    // tool to call, and a 2.2.5 session keeps the tools it began with.
+    await expect.poll(async () => {
+      if (rows().some(row => row.scenario === "mcp-ready" && row.listed)) return true;
+      await prompt((await session("mcp-ready")).key, "mcp-ready");
+      return false;
+    }, { timeout: 40_000, intervals: [1000] }).toBe(true);
+    const asking = await session("mcp-input");
+    await prompt(asking.key, "mcp-input");
+    const other = await session("busy beside it");
+    await prompt(other.key, "question-answer");
+    await expect.poll(async () => {
+      const { items }: { items: AttentionItem[] } = await (await page.request.get(base + "/api/attention")).json();
+      return items.map(i => [i.session === asking.key ? "asking" : i.session === other.key ? "other" : i.session, i.kind, Boolean(i.unsure)]).sort();
+    }, { timeout: 20_000 }).toEqual([["asking", "form", false], ["other", "form", false]]);
+    const open = async (key: string) => {
+      await page.goto(`${base}/?session=${encodeURIComponent(key)}`);
+      return page.locator(`[data-session-key="${key}"]`);
+    };
+    const pane = await open(asking.key);
+    await expect(pane.getByText("MCP 서버 ‘ask.fixture’의 입력 요청")).toBeVisible();
+    await expect(pane.getByText("Which environment should it use?")).toBeVisible();
+    await expect(pane.getByText(/어느 세션의 요청인지/)).toHaveCount(0);
+    const inputShots = process.env.EZ_INPUT_SHOTS;
+    if (inputShots) {
+      mkdirSync(inputShots, { recursive: true });
+      for (const [name, width, height] of [["desktop", 1440, 900], ["mobile", 390, 844]] as const) {
+        await page.setViewportSize({ width, height });
+        await page.waitForTimeout(400);
+        await page.screenshot({ path: join(inputShots, `${name}-mcp-input-${provider.version}.png`) });
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+    }
+    await pane.getByPlaceholder("답변 입력…").fill("staging");
+    await pane.getByRole("button", { name: /답변 보내기/ }).click();
+    await expect.poll(() => rows().filter(row => row.scenario === "mcp-input" && row.staging).length).toBe(1);
+    const beside = await open(other.key);
+    await beside.getByRole("button", { name: /Blue/ }).first().click();
+    await beside.getByRole("button", { name: /답변 보내기/ }).click();
+    await expect.poll(async () => (await (await page.request.get(base + "/api/attention")).json()).items.length).toBe(0);
+  }
+});

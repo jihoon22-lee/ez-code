@@ -243,12 +243,12 @@ func TestAgentMessageLinksSurviveRestartsAndRespectScope(t *testing.T) {
 	if err := a.beginTurn(ctx, sid, sid, dir, "", "msg_one", "repeat", nil); err != nil {
 		t.Fatal(err)
 	}
-	a.step(sid, "msg_one", "stream_1")
-	a.step(sid, "msg_one", "stream_2")
+	a.step(sid, "msg_one", "stream_1", "")
+	a.step(sid, "msg_one", "stream_2", "")
 	if err := a.beginTurn(ctx, sid, sid, dir, "", "msg_two", "repeat", nil); err != nil {
 		t.Fatal(err)
 	}
-	a.step(sid, "msg_two", "stream_3")
+	a.step(sid, "msg_two", "stream_3", "")
 	history := func() []obj {
 		return []obj{
 			{"type": "user", "text": "repeat", "id": "u1"},
@@ -279,6 +279,47 @@ func TestAgentMessageLinksSurviveRestartsAndRespectScope(t *testing.T) {
 	items = history()
 	if err := open().resolveLinks(ctx, sid, items); err != nil || items[0]["id"] != "u1" {
 		t.Fatal("another store inherited aliases")
+	}
+}
+
+// A response that failed and was retried leaves a streamed message without a
+// stored one. Matching by order then gives its entry to the wrong ID, until
+// the adapter reads which entry the later message really is.
+func TestAgentMessageLinkReadFromTheFileReplacesOneMatchedByOrder(t *testing.T) {
+	s, _ := storeFixture(t)
+	for name, a := range map[string]*agentSessions{"registry": new(agentSessions), "standalone": new(agentSessions)} {
+		t.Run(name, func(t *testing.T) {
+			if name == "registry" {
+				if err := a.open(Config{ID: "agent", SessionPath: t.TempDir()}, s.surfaces); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ctx := context.Background()
+			if err := a.recordLink(ctx, "one", agentMessageLink{public: "msg_one", digest: handoffDigest("go")}); err != nil {
+				t.Fatal(err)
+			}
+			a.step("one", "msg_one", "dropped", "")
+			history := func() []obj {
+				return []obj{{"id": "u1", "type": "user", "text": "go"}, {"id": "a1", "type": "assistant"}, {"id": "a2", "type": "assistant"}}
+			}
+			ids := func() (out []any) {
+				items := history()
+				if err := a.resolveLinks(ctx, "one", items); err != nil {
+					t.Fatal(err)
+				}
+				for _, item := range items {
+					out = append(out, item["id"])
+				}
+				return out
+			}
+			ids()
+			a.step("one", "msg_one", "kept", "")
+			a.step("one", "msg_one", "kept", "a1")
+			a.step("one", "msg_one", "next", "a2")
+			if got := ids(); !slices.Equal(got, []any{"msg_one", "kept", "next"}) {
+				t.Fatalf("history = %v", got)
+			}
+		})
 	}
 }
 

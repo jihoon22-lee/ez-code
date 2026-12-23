@@ -45,8 +45,8 @@ import (
 //
 // A request that names only a session carries no folder, and Native reads
 // the session's folder for some of them (the pending permissions of the
-// session, a prompt, a command, a compaction, a fork: seen on the three
-// binaries with a folder that had been dropped). Provider.request goes by
+// session before 2.6.7, a prompt, a command, a compaction, a fork: seen on
+// the binaries with a folder that had been dropped). Provider.request goes by
 // the folder of the Daemon's row for the session. A session the Daemon has
 // no row for is asked only what Native answers without reading its folder
 // (sessionReads). The routes that send one for a session row also ask
@@ -412,6 +412,11 @@ func (p *Provider) refusal(method, path string, body []byte) error {
 		}
 	}
 	if session == "" {
+		return nil
+	}
+	if session == globalSession && query.Get("location[directory]") != "" {
+		// "global" is every folder's, and the request says which one it
+		// means: that one was looked at above (attention_global.go).
 		return nil
 	}
 	if directory := p.trust.sessionFolder(p.ID + "~" + session); directory != "" {

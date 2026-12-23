@@ -18,14 +18,19 @@ import (
 )
 
 const (
-	surfacePendingLimit     = 8
-	surfaceProviderPending  = 4
 	surfaceWorkspacePending = 2
-	surfaceSessionRetained  = 24
-	surfaceRetained         = 256
-	surfaceMessageLimit     = 4
-	surfaceLifetime         = 30 * 24 * time.Hour
-	surfaceFormLifetime     = 30 * time.Minute
+	surfaceProviderPending  = 4
+	// Every Provider's share, for eight of them.
+	surfacePendingLimit = 8 * surfaceProviderPending
+	// Tool requests served at once besides the forms that wait: a form holds
+	// its request open until it is answered.
+	surfaceRequestRoom = 16
+
+	surfaceSessionRetained = 24
+	surfaceRetained        = 256
+	surfaceMessageLimit    = 4
+	surfaceLifetime        = 30 * 24 * time.Hour
+	surfaceFormLifetime    = 30 * time.Minute
 )
 
 var (
@@ -89,12 +94,15 @@ type surfaceBroker struct {
 	// socketTag names the tool socket folders of this instance root
 	// (surface_sockets.go); "" in tests that start no Daemon.
 	socketTag string
+	// toolDir holds the files ez-code gives to a CLI that runs with the user's
+	// own profile; "" in tests that start no Daemon.
+	toolDir string
 	// guide holds the runtime Rich UI Guide preference (global + per-session).
 	guide *uiGuideStore
 }
 
 func newSurfaceBroker(state *State) *surfaceBroker {
-	return &surfaceBroker{state: state, pending: map[string]*pendingSurface{}, native: make(chan struct{}, 24),
+	return &surfaceBroker{state: state, pending: map[string]*pendingSurface{}, native: make(chan struct{}, surfacePendingLimit+surfaceRequestRoom),
 		writes: map[string]*messageWrites{}, guide: newUIGuideStore()}
 }
 

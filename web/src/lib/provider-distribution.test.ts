@@ -66,8 +66,8 @@ describe("distributionNotice", () => {
 
 describe("versionWith", () => {
   it("picks the particle from how the last digit is read", () => {
-    expect(["2.2.5", "2.4.3", "2.5.1", "2.4.2", "2.4.4", "2.4.9", "2.5.0", "2.4.6"].map(versionWith)).toEqual([
-      "2.2.5와", "2.4.3과", "2.5.1과", "2.4.2와", "2.4.4와", "2.4.9와", "2.5.0과", "2.4.6과",
+    expect(["2.2.5", "2.4.3", "2.5.1", "2.4.2", "2.4.4", "2.4.9", "2.5.0", "2.4.6", "2.6.7"].map(versionWith)).toEqual([
+      "2.2.5와", "2.4.3과", "2.5.1과", "2.4.2와", "2.4.4와", "2.4.9와", "2.5.0과", "2.4.6과", "2.6.7과",
     ]);
     expect(distributionNotice(provider("2.2.9", { treatAs: "2.2.5", applied: "2.2.5", compared: "2.2.5", missing: [], problem: "" }))?.label).toBe("2.2.5와 같게 취급");
   });

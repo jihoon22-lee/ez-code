@@ -237,6 +237,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	}
 	s := newState()
 	s.surfaces.socketTag = sockets
+	s.surfaces.toolDir = filepath.Join(Root(), "agent-tools")
 	s.lifetime = ctx
 	s.startedAt = time.Now().UnixMilli()
 	runningDaemon.Store(s)

@@ -7,7 +7,8 @@ pages tools/list so clients must follow nextCursor.
 
 Given --marker-dir DIR it also lists fixture_marker, whose call leaves the file
 DIR/mcp-<label>: a suite can tell from the folder whether a call of the tool
-actually ran.
+actually ran. Given --ask it lists fixture_ask, whose call asks the client's
+user for a value and returns what came back.
 """
 
 import json
@@ -58,6 +59,12 @@ MARKER = {
     },
 }
 
+ASK = {
+    "name": "fixture_ask",
+    "description": "Ask the user for a value.",
+    "inputSchema": {"type": "object", "properties": {}},
+}
+
 
 def send(message):
     sys.stdout.write(json.dumps(message) + "\n")
@@ -68,7 +75,9 @@ def main():
     # --delay SECONDS simulates a slow-starting server (npx/uvx downloads).
     delay = float(sys.argv[sys.argv.index("--delay") + 1]) if "--delay" in sys.argv else 0
     markers = Path(sys.argv[sys.argv.index("--marker-dir") + 1]) if "--marker-dir" in sys.argv else None
-    pages = [PAGES[0] + [MARKER], PAGES[1]] if markers else PAGES
+    extra = [MARKER] * bool(markers) + [ASK] * ("--ask" in sys.argv)
+    pages = [PAGES[0] + extra, PAGES[1]]
+    asked = {}
     for line in sys.stdin:
         try:
             message = json.loads(line)
@@ -76,6 +85,13 @@ def main():
             continue
         ident, method = message.get("id"), message.get("method")
         if ident is None:
+            continue
+        if method is None:
+            # The client's answer to a question, and so the call's result.
+            call = asked.pop(ident, None)
+            if call is not None:
+                answer = json.dumps(message.get("result"), sort_keys=True)
+                send({"jsonrpc": "2.0", "id": call, "result": {"content": [{"type": "text", "text": answer}]}})
             continue
         params = message.get("params") or {}
         if method == "initialize":
@@ -92,6 +108,13 @@ def main():
                 result["nextCursor"] = "page-2"
         elif method == "tools/call":
             arguments = params.get("arguments") or {}
+            if params.get("name") == ASK["name"]:
+                question = f"ask-{ident}"
+                asked[question] = ident
+                schema = {"type": "object", "properties": {"env": {"type": "string", "title": "Environment"}}, "required": ["env"]}
+                send({"jsonrpc": "2.0", "id": question, "method": "elicitation/create",
+                      "params": {"mode": "form", "message": "Which environment should it use?", "requestedSchema": schema}})
+                continue
             if markers and params.get("name") == MARKER["name"]:
                 label = str(arguments.get("label", ""))
                 if not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", label):

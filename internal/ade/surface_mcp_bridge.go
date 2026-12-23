@@ -403,10 +403,12 @@ func (b *surfaceBroker) handleMCPToolCall(ctx context.Context, p *Provider, epoc
 }
 
 // installPiSurfaceExtension writes a tiny zero-dependency ESM Pi extension into
-// a managed profile's runtime directory that forwards ez_surface calls to the
-// local ez-code MCP bridge over loopback HTTP using EZ_SURFACE_MCP_URL/TOKEN.
-func installPiSurfaceExtension(profile string) (string, error) {
-	dir := filepath.Join(profile, "runtime")
+// a directory of ez-code. It forwards ez_surface calls to the local ez-code MCP
+// bridge over loopback HTTP using EZ_SURFACE_MCP_URL/TOKEN.
+func installPiSurfaceExtension(dir string) (string, error) {
+	if dir == "" {
+		return "", errors.New("no directory for the Pi extension")
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
@@ -487,7 +489,11 @@ export default function (pi) {
   });
 }
 `
-	if err := os.WriteFile(path, []byte(strings.TrimLeft(src, "\n")), 0o600); err != nil {
+	if old, err := os.ReadFile(path); err == nil && string(old) == src {
+		return path, nil
+	}
+	// Several Providers may share the file while one of them starts a Pi.
+	if err := writeDurable(path, []byte(src)); err != nil {
 		return "", err
 	}
 	return path, nil

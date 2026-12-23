@@ -325,7 +325,10 @@ func TestNativeFixturesAnnounceMCPChanges(t *testing.T) {
 			before := h.seq()
 			h.replay(f.Sections["mcp"], nil)
 			got := h.events("mcp", before)
-			if len(got) != 2 {
+			// Every MCP change the capture holds is announced; how many a
+			// server makes while it connects differs between recordings.
+			want := len(f.Sections["mcp"])
+			if want < 2 || len(got) != want {
 				t.Fatalf("mcp events = %d", len(got))
 			}
 			for _, raw := range got {
@@ -337,7 +340,7 @@ func TestNativeFixturesAnnounceMCPChanges(t *testing.T) {
 			old := *h.p
 			old.epoch = "ep0"
 			h.s.nativeEvent(context.Background(), &old, f.Sections["mcp"][0])
-			if n := len(h.events("mcp", before)); n != 2 {
+			if n := len(h.events("mcp", before)); n != want {
 				t.Fatalf("a stale event was announced (%d)", n)
 			}
 		})

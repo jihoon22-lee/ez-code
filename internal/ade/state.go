@@ -653,6 +653,17 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 		return err
 	}
 	requests, requestsErr := p.attentionRequests(ctx)
+	var running []string
+	for _, v := range list {
+		m := object(v)
+		if id := str(m["id"]); executing(active[id]) && p.sessionDirectory(m) == p.workspace {
+			running = append(running, id)
+		}
+	}
+	s.mu.Lock()
+	shown := slices.DeleteFunc(slices.Clone(running), func(id string) bool { return !s.importAllows(p.workspaceID, p.ID, id) })
+	s.placeGlobalRequests(p, requests, shown, len(running)-len(shown))
+	s.mu.Unlock()
 	pending, known := attentionCounts(requests), requestsErr == nil
 	if strict {
 		if !known {
@@ -671,6 +682,9 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 			}
 		}
 		for id := range pending {
+			if id == globalSession {
+				return errors.New("어느 세션의 것인지 알 수 없는 입력 요청이 남아 있습니다.")
+			}
 			work[id] = true
 		}
 		for id := range work {
@@ -1303,7 +1317,7 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 		}
 		return scope
 	}
-	if !ok {
+	if !ok || agentSignal(typ) {
 		return nil
 	}
 	if p.nativeFeaturesVerified() {

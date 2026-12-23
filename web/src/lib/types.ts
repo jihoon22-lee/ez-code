@@ -355,6 +355,10 @@ export interface AttentionItem {
   /** "project" for a request into another registered Project's Workspace, named by boundaryProject (`project-scope-v1`). */
   boundary?: string;
   boundaryProject?: string;
+  /** What an MCP server asks, in its own words. */
+  prompt?: string;
+  /** The Native did not say which session the request is for, and more than one fits. */
+  unsure?: boolean;
 }
 
 export interface QueueItem {

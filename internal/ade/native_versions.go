@@ -35,6 +35,7 @@ var nativePins = map[string]nativePin{
 	"2.4.3": {features: true, readOnlyReview: true, adoptsUnboundDatabase: true},
 	"2.5.1": {features: true, readOnlyReview: true},
 	"2.6.3": {features: true, readOnlyReview: true, mediaContracts: true},
+	"2.6.7": {features: true, readOnlyReview: true, mediaContracts: true},
 }
 
 // pinnedNative returns the row of a pinned version. The zero row of any other

@@ -25,7 +25,7 @@ func (p *Provider) supportsMediaContracts() bool {
 func (s *State) mediaProvider(w http.ResponseWriter, r *http.Request, project, workspace string) (*Provider, func()) {
 	p := s.onlineProvider(r.PathValue("id"))
 	if !p.supportsMediaContracts() {
-		http.Error(w, "실행 중인 Provider에서 OpenCode 2.6.3의 기능을 확인할 수 없습니다.", http.StatusConflict)
+		http.Error(w, "실행 중인 Provider에서 OpenCode 2.6.3 이상의 기능을 확인할 수 없습니다.", http.StatusConflict)
 		return nil, nil
 	}
 	if !acceptSessionStore(w, r, p.storageScope) {

@@ -446,3 +446,15 @@ VALUES(?,?,?,?,?,?,?,?,?,?)`, fmt.Sprintf("other-%03d", index), "other-project",
 		t.Fatalf("another Project kept %d of its %d surfaces", others, surfaceRetained)
 	}
 }
+
+// A waiting form holds its tool request open. However many wait, other tool
+// calls must still get through.
+func TestWaitingFormsLeaveRoomForOtherToolCalls(t *testing.T) {
+	b := newSurfaceBroker(&State{})
+	for range surfacePendingLimit {
+		b.native <- struct{}{}
+	}
+	if free := cap(b.native) - len(b.native); free < surfaceProviderPending {
+		t.Fatalf("room for %d more tool requests", free)
+	}
+}

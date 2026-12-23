@@ -10,6 +10,7 @@ import (
 
 const executionHistoryLimit = 128
 const executionEventLimit = 512
+const executionInnerLimit = 64
 
 // ExecutionItem is a bounded observation of a native execution or one of its components.
 type ExecutionItem struct {
@@ -35,6 +36,9 @@ type ExecutionItem struct {
 type executionEntry struct {
 	ExecutionItem
 	start, end int64 // V2 durable sequence boundaries for runs, stored as seq+1
+	// inner names the calls a tool call is running itself: OpenCode's execute
+	// runs MCP tools from the code it is given, as "<server>.<tool>".
+	inner []string
 }
 
 type executionTracker struct {
@@ -323,6 +327,19 @@ func (t *executionTracker) apply(p *Provider, session Session, typ string, data 
 			if row != nil && row.FirstOutputObserved == 0 {
 				row.FirstOutputObserved = time.Now().UnixMilli()
 				return true
+			}
+		}
+		return changed
+	}
+	if typ == "session.tool.progress" {
+		if calls, ok := object(data["metadata"])["toolCalls"].([]any); ok {
+			if row := t.row("tool:" + str(data["assistantMessageID"]) + ":" + str(data["id"])); row != nil {
+				row.inner = nil
+				for _, v := range calls[max(0, len(calls)-executionInnerLimit):] {
+					if call := object(v); call["status"] == "running" {
+						row.inner = append(row.inner, clippedText(str(call["tool"]), 200))
+					}
+				}
 			}
 		}
 		return changed

@@ -20,6 +20,7 @@ function makeProvider(overrides: Partial<Provider> = {}): Provider {
 describe("isOpenCode263Provider", () => {
   it("detects OpenCode v2 >= 2.6.3 directly and via distribution.applied", () => {
     expect(isOpenCode263Provider(makeProvider({ version: "2.6.3" }))).toBe(true);
+    expect(isOpenCode263Provider(makeProvider({ version: "2.6.7" }))).toBe(true);
     expect(isOpenCode263Provider(makeProvider({ version: "2.7.0" }))).toBe(true);
     expect(isOpenCode263Provider(makeProvider({ version: "3.0.0" }))).toBe(true);
     expect(
@@ -29,7 +30,7 @@ describe("isOpenCode263Provider", () => {
           distribution: {
             verified: false,
             pinned: false,
-            pins: ["2.2.5", "2.4.3", "2.5.1", "2.6.3"],
+            pins: ["2.2.5", "2.4.3", "2.5.1", "2.6.3", "2.6.7"],
             treatAs: "2.6.3",
             applied: "2.6.3",
           },

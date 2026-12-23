@@ -28,11 +28,11 @@ test.describe("Provider의 배포 확인", () => {
   test("공식 파일, 고정 버전으로 취급한 실행 파일, 거절된 실행 파일, 확인하지 않은 버전을 구분해 보인다 (데스크톱, 390×844)", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openPrivateBrowser(page);
-    await page.getByRole("button", { name: "Provider 8/8 실행 중" }).click();
+    await page.getByRole("button", { name: "Provider 9/9 실행 중" }).click();
 
     for (const size of ["desktop", "mobile"] as const) {
       if (size === "mobile") await page.setViewportSize({ width: 390, height: 844 });
-      for (const version of ["2.2.5", "2.4.3", "2.5.1", "2.6.3"]) {
+      for (const version of ["2.2.5", "2.4.3", "2.5.1", "2.6.3", "2.6.7"]) {
         await expect(card(page, "official-" + version.replaceAll(".", "-")).getByText(`공식 ${version}`, { exact: true })).toBeVisible();
       }
       await expect(card(page, "stand-in-243").getByText("2.4.3과 같게 취급", { exact: true })).toBeVisible();
@@ -46,8 +46,8 @@ test.describe("Provider의 배포 확인", () => {
       await expect(notice).toBeVisible();
       await expect(notice).toHaveAttribute(
         "title",
-        "확인하지 않은 버전입니다(확인한 버전: 2.2.5, 2.4.3, 2.5.1, 2.6.3). API는 2.6.3에서 쓰는 것을 모두 갖추고 있습니다. " +
-          "설정에서 '2.6.3과 같게 취급'을 고르면 대화 압축과 백그라운드 전환을 켤 수 있습니다.",
+        "확인하지 않은 버전입니다(확인한 버전: 2.2.5, 2.4.3, 2.5.1, 2.6.3, 2.6.7). API는 2.6.7에서 쓰는 것을 모두 갖추고 있습니다. " +
+          "설정에서 '2.6.7과 같게 취급'을 고르면 대화 압축과 백그라운드 전환을 켤 수 있습니다.",
       );
       // Nothing on the page is wider than the screen.
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -65,6 +65,7 @@ test.describe("Provider의 배포 확인", () => {
         "OpenCode 2.4.3과 같게",
         "OpenCode 2.5.1과 같게",
         "OpenCode 2.6.3과 같게",
+        "OpenCode 2.6.7과 같게",
       ]);
       await choice.scrollIntoViewIfNeeded();
       await shot(page, `${size}-treat-as.png`);
