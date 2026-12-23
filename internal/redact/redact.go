@@ -10,8 +10,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 )
 
 // Mark stands for what was left out.
@@ -89,13 +87,8 @@ func Prose(text string) string {
 			line = userinfo.ReplaceAllStringFunc(line, Secrets)
 			line = scheme.ReplaceAllStringFunc(line, credential)
 			line = byForm.ReplaceAllStringFunc(line, Secrets)
-			line = assigned.ReplaceAllStringFunc(line, func(part string) string {
-				if harmless(part) {
-					return part
-				}
-				return Secrets(part)
-			})
-			line = inCommand.ReplaceAllStringFunc(line, Secrets)
+			line = assigned.ReplaceAllStringFunc(line, valued)
+			line = inCommand.ReplaceAllStringFunc(line, valued)
 		}
 		out.WriteString(line)
 	}
@@ -103,11 +96,14 @@ func Prose(text string) string {
 }
 
 // In a text a value also ends at a backtick, and without quotes at what is not
-// ASCII: a Korean sentence goes on right behind it.
+// ASCII: a Korean sentence goes on right behind it. What a command prints is
+// part of it, $(…) with its blanks and quotes. Where that ends is not clear if
+// there are brackets in the brackets: then it is the rest of the line.
 const (
 	plain    = `[^\s"'\x60\x80-\x{10FFFF}]`
-	output   = `\$\([^)\n]*\)?` // of a command, which has blanks and quotes of its own
-	oneValue = `(?:"` + output + `[^"\n]*"?|"(?:[^"\\\n]|\\.)*"?|'[^'\n]*'?|` + plain + `)+`
+	output   = `(?:\$\((?:[^()"'\x60\n]|"[^"\n]*"|'[^'\n]*')*\)|\$\(.*)`
+	inQuotes = `"(?:` + output + `|[^"\\\n]|\\.)*"?`
+	oneValue = `(?:` + output + `|` + inQuotes + `|'[^'\n]*'?|` + plain + `)+`
 	inDouble = `(?:[!#-\[\]-~]|\\[!-~])*`
 	inSingle = `[!-&(-~]*`
 	anyName  = `(?:[A-Za-z0-9_-]+|비밀번호|패스워드|암호)["']?`
@@ -123,63 +119,72 @@ var (
 	// scheme is what follows Bearer or Basic. Behind the name of the header, with
 	// nothing but quotes and other signs between, that can be anything. Only the
 	// names ignore case: plain would lose s and k with their forms outside ASCII.
-	scheme = regexp.MustCompile(`(?i:authorization)` + signs + `[:=]` + signs + `(?i:bearer|basic)[ \t]+\x60?(` + output + `|` + plain + `{7,}[^\s"'\x60,;\x80-\x{10FFFF}])` +
+	scheme = regexp.MustCompile(`(?i:authorization)` + signs + `[:=]` + signs + `(?i:bearer|basic)[ \t]+["'\x60]?((?:` + output + `["']*|` + plain + `)+)` +
 		`|\b((?i:bearer|basic))[ \t]+([A-Za-z0-9._~+/=-]{8,})`)
 	byForm = regexp.MustCompile(`hooks\.slack\.com/services/[A-Za-z0-9/_-]+|api\.telegram\.org/bot[0-9]+:[A-Za-z0-9_-]+|[A-Za-z0-9_.-]{15,}`)
 	// assigned is a value with its name: in the query of an address, as
 	// NAME=value, as a header in quotes and as --name "value". What can also be
 	// code or a sentence needs a digit: name = "value1", "name": "value1" and
 	// --name value1.
-	assigned = regexp.MustCompile(`[?&][A-Za-z0-9_.-]+=[^&\s"'\x60\x80-\x{10FFFF}]+` +
+	assigned = regexp.MustCompile(`[?&][A-Za-z0-9_.-]+=(?:` + output + `|[^&\s"'\x60\x80-\x{10FFFF}])+` +
 		`|` + anyName + `:?=` + oneValue +
 		`|` + anyName + `(?:[ \t]*:?[=:][ \t]*|[ \t]+)(?:"` + inDouble + `[0-9]` + inDouble + `"|'` + inSingle + `[0-9]` + inSingle + `')` +
 		`|["'][A-Za-z][A-Za-z0-9-]*:[ \t]*[^"'\x60\n]*[0-9][^"'\x60\n]*["']` +
-		`|--?[A-Za-z][A-Za-z0-9_-]*[ \t]+(?:"(?:[^"\\\n]|\\.)+"|'[^'\n]+'|` + plain + `*[0-9]` + plain + `*)`)
+		`|--?[A-Za-z][A-Za-z0-9_-]*[ \t]+(?:(?:` + output + `|` + inQuotes + `|'[^'\n]+')(?:` + oneValue + `)?|` + plain + `*[0-9]` + plain + `*)`)
 	// noValue is one that gives nothing away: TOKEN=$TOKEN, token=<token>,
 	// API_KEY=..., token=null, KEY=value, the PASS=12 of a test run,
-	// -H "Authorization: Bearer $TOKEN", base64(user:pass) and $(cat token).
+	// -H "Authorization: Bearer $TOKEN", base64(user:pass) and $(cat token), if
+	// that is all and there are no quotes or brackets in it.
 	noValue = regexp.MustCompile(`^PASS=\d+\W*$|(?i)^[^\s=:]+(?:[ \t]*:?[=:][ \t]*|[ \t]+)["']?(?:[\w-]+:[ \t]+)?(?:(?:bearer|basic|token)[ \t]+)?` +
-		`(?:\$(?:\w+|\{+[\w. ()]*\}*|\([^)]*\)*)|<[a-z_ -]*>?|\{+[a-z_. -]*\}*|%[a-z_]+%?|[.*x]+|base64\(?[a-z_:. -]*|null|nil|none|undefined|true|false|value)["',;:.)\]}/>*]*$`)
-	// encodes finds a command that turns a name and a password into base64.
-	encodes   = regexp.MustCompile(`(?i)\w:[^\s$%/"'][^\n]*base64|base64[^\n]*\w:[^\s$%/"']`)
+		`(?:\$(?:\w+|\{+[\w. ()]*\}*|\([^()"'\x60]*\))|<[a-z_ -]*>?|\{+[a-z_. -]*\}*|%[a-z_]+%?|[.*x]+|base64\(?[a-z_:. -]*|null|nil|none|undefined|true|false|value)["',;:.)\]}/>*]*$`)
+	// prints finds a command that prints what it is given.
+	prints    = regexp.MustCompile(`\b(?:echo|printf|base64|xxd|openssl)\b|<<<`)
 	inCommand = regexp.MustCompile(`\s(?:-u|--user)[ \t=]+` + oneValue + `|\bsshpass[ \t]+-p[ \t]*` + oneValue +
 		`|\bmysql(?:dump|admin)?[ \t](?:[^|;&\n]*[ \t])?-p` + oneValue)
 	words = regexp.MustCompile(`^(?:(?:[A-Za-z][a-z]{0,14}|[A-Z]{1,15})(?:[-_./]+|[:)\]}>*]*$))+$`)
 )
 
+// valued leaves out what Secrets finds in a value with its name. For Secrets a
+// value without quotes ends at a blank, also within a command: what stands
+// behind the first secret in one goes with it.
+func valued(part string) string {
+	clean := Secrets(part)
+	if clean == part || harmless(part) {
+		return part
+	}
+	if strings.Contains(part, "$(") {
+		before, _, _ := strings.Cut(clean, Mark)
+		return before + Mark
+	}
+	return clean
+}
+
 // harmless reports that a value with its name gives nothing away. What a
-// command prints does not, as long as no secret is in the command.
+// command prints does not, unless a secret is in the command itself.
 func harmless(part string) bool {
 	_, command, _ := strings.Cut(part, "$(")
-	return noValue.MatchString(part) && !encodes.MatchString(command) && Secrets(command) == command
+	return noValue.MatchString(part) && !prints.MatchString(command) && Secrets(command) == command
 }
 
 // credential leaves out what follows Bearer or Basic, unless it is a word or
 // stands for a value. Where the header is not named, "basic 3-column layout" is
 // no login either: that is name:password in base64. "OpenCode" read that way
-// has a colon too, but also control characters, and no login has (RFC 7617).
+// has a colon too, but also a control character, and no login has (RFC 7617).
 func credential(part string) string {
 	m := scheme.FindStringSubmatch(part)
-	value := m[1] + m[3]
-	if words.MatchString(value) || harmless("Authorization: "+value) {
+	value := strings.TrimRight(m[1]+m[3], `"',;`)
+	if len(value) < 8 || words.MatchString(value) || harmless("Authorization: "+value) {
 		return part
 	}
 	if strings.EqualFold(m[2], "basic") {
-		// What stands in front of an error is decoded all the same.
+		// What stands in front of an error is decoded all the same, and echo ends
+		// a login with a line break.
 		login, _ := base64.RawStdEncoding.DecodeString(strings.TrimRight(value, "=._~-"))
-		if !utf8.Valid(login) {
-			login = fromLatin1(login)
-		}
-		if !bytes.Contains(login, []byte(":")) || bytes.ContainsFunc(login, unicode.IsControl) {
+		login = bytes.TrimRight(login, "\r\n")
+		if !bytes.Contains(login, []byte(":")) || bytes.ContainsFunc(login, func(r rune) bool { return r < ' ' || r == 0x7f }) {
 			return part
 		}
 	}
-	return strings.TrimSuffix(part, value) + Mark
-}
-
-func fromLatin1(text []byte) (out []byte) {
-	for _, c := range text {
-		out = utf8.AppendRune(out, rune(c))
-	}
-	return out
+	at := strings.LastIndex(part, value)
+	return part[:at] + Mark + part[at+len(value):]
 }

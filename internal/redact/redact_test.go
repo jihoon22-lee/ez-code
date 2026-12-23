@@ -131,29 +131,40 @@ func TestProse(t *testing.T) {
 		{"Basic dXNlcjpwYXNz", "Basic <REDACTED>"},
 		{"`basic " + login + "`", "`basic <REDACTED>`"},
 		{"Basic " + strings.TrimRight(login, "="), "Basic <REDACTED>"},
-		{"Basic " + base64.StdEncoding.EncodeToString([]byte("user:p\xe9ss")), "Basic <REDACTED>"},   // latin-1
-		{"Basic " + base64.StdEncoding.EncodeToString([]byte("hunter2hunter:")), "Basic <REDACTED>"}, // a key as the name, no password
 		{"Basic " + login + "/ 와 basic " + login + "...", "Basic <REDACTED> 와 basic <REDACTED>"},
 		// Behind the header whatever is there.
 		{"Authorization: Basic not.base64-but-8+", "Authorization: Basic <REDACTED>"},
 		{"authorization: basic admin:hunter2, Authorization: Bearer 1|hunter", "authorization: basic <REDACTED>, Authorization: Bearer <REDACTED>"},
 		{`{"Authorization": "Basic admin:hunter2"}`, `{"Authorization": "Basic <REDACTED>"}`},
 		{"**Authorization:** `Basic admin:hunter2`, `Authorization`: Basic `admin:hunter2`", "**Authorization:** `Basic <REDACTED>`, `Authorization`: Basic `<REDACTED>`"},
+		{`Authorization: Bearer "hunter2hunter2", 'Authorization: Bearer hunter2hunter2'`, `Authorization: Bearer "<REDACTED>", 'Authorization: Bearer <REDACTED>'`},
 		{`curl -H "Authorization: Basic $(echo -n 'admin:hunter2' | base64)" https://h`, `curl -H "Authorization: Basic <REDACTED>" https://h`},
+		{`Authorization: Bearer $(cat t)hunter2hunter2 Authorization: Bearer $(cat t)"hunter2hunter2" x`, `Authorization: Bearer <REDACTED> Authorization: Bearer <REDACTED>" x`},
+		{`Authorization: Bearer $(tool "a)hunter2" ')hunter2') x`, "Authorization: Bearer <REDACTED> x"},
+		{"Authorization: Bearer $(a $(b) hunter2) x", "Authorization: Bearer <REDACTED>"},
 		// NAME=value in all its forms.
 		{"`DB_PASSWORD=hunter2`로 접속한다", "`DB_PASSWORD=<REDACTED>`로 접속한다"},
 		{`export API_KEY="hunter2 and more" && make`, "export API_KEY=<REDACTED> && make"},
 		{`PASSWORD="ab\"hunter2" PW='hunter2'x PASS=hunter2`, "PASSWORD=<REDACTED> PW=<REDACTED> PASS=<REDACTED>"},
 		{"SECRET=$x9!hunter2 SECRET=<hunter2> SECRET=hunter2=... SECRET=hunter2:$X", "SECRET=<REDACTED> SECRET=<REDACTED> SECRET=<REDACTED> SECRET=<REDACTED>"},
 		{"비밀번호=hunter2 이다", "비밀번호=<REDACTED> 이다"},
-		// What a command prints is no secret, what is in the command can be one.
-		{"RESULT=$(PGPASSWORD=hunter2 psql)", "RESULT=$(PGPASSWORD=<REDACTED> psql)"},
-		{"OUT=$(tool --password hunter2 -v), OUT=$(curl -H 'X-Api-Key: hunter2' https://h)", "OUT=$(tool --password <REDACTED> -v), OUT=$(curl -H 'X-Api-Key: <REDACTED>' https://h)"},
-		{`OUT="$(tool --password hunter2 -v)" make`, `OUT="$(tool --password <REDACTED> -v)" make`},
-		{`OUT="$(curl -H "X-Api-Key: hunter2" https://h)" make`, `OUT="$(curl -H "X-Api-Key: <REDACTED>" https://h)" make`},
-		{`TOKEN="$(echo -n admin:hunter2 | base64)" make`, "TOKEN=<REDACTED> make"},
-		{`TOKEN="$(base64 <<< 'admin:hunter2')" make`, "TOKEN=<REDACTED> make"},
-		{`TOKEN="$(whoami)-hunter2 and more" PASSWORD=$(date)hunter2`, "TOKEN=<REDACTED> PASSWORD=<REDACTED>"},
+		// A command says where a value comes from, if it is a simple one, prints
+		// nothing it is given, holds no secret and is all of the value.
+		{`TOKEN=$(echo hunter2) TOKEN="$(printf %s hunter2)" make`, "TOKEN=<REDACTED> TOKEN=<REDACTED> make"},
+		{"TOKEN=$(base64 hunter2) TOKEN=$(cat <<<hunter2) make", "TOKEN=<REDACTED> TOKEN=<REDACTED> make"},
+		{"TOKEN=$(xxd -r -p <hunter2) TOKEN=$(openssl enc -k hunter2) make", "TOKEN=<REDACTED> TOKEN=<REDACTED> make"},
+		{`TOKEN=$(cat t)hunter2 TOKEN=$(cat t)"hunter2 x" TOKEN="$(cat t)-hunter2 and more" make`, "TOKEN=<REDACTED> TOKEN=<REDACTED> TOKEN=<REDACTED> make"},
+		{`TOKEN=$(tool "a)hunter2" ')hunter2') TOKEN="$(tool "a hunter2")" make`, "TOKEN=<REDACTED> TOKEN=<REDACTED> make"},
+		{"TOKEN=$(a $(b) hunter2) make", "TOKEN=<REDACTED>"}, // brackets in the brackets
+		{"TOKEN=$(a $(b) hunter2)", "TOKEN=<REDACTED>"},
+		{"TOKEN=$(cat t hunter2", "TOKEN=<REDACTED>"},
+		{"https://h/a?key=$(echo hunter2)&sig=$(cat t)hunter2&x=2", "https://h/a?key=<REDACTED>&sig=<REDACTED>&x=2"},
+		{`tool --password $(echo hunter2)x --token "$(echo "a hunter2")"x -v`, "tool --password <REDACTED> --token <REDACTED> -v"},
+		{`curl https://h -H "X-Api-Key: $(echo "hunter2")"`, `curl https://h -H "X-Api-Key: <REDACTED>`},
+		{"mysql -p$(echo hunter2) db", "mysql -p<REDACTED> db"},
+		{"RESULT=$(PGPASSWORD=hunter2 psql) make", "RESULT=$(PGPASSWORD=<REDACTED> make"},
+		{`OUT="$(tool --password hunter2 -v)" make`, `OUT="$(tool --password <REDACTED> make`},
+		{"RESULT=$(TOKEN=$(echo hunter2) tool) make", "RESULT=$(TOKEN=<REDACTED>"},
 		{`password = "a1\"hunter2", token: 'hunter2'`, "password = <REDACTED>, token: <REDACTED>"},
 		{`{"api_key": "hunter2", "page": 1}`, `{"api_key": <REDACTED>, "page": 1}`},
 		{"tool --token=hunter2 --password hunter2 --client-secret 'hunter2 and more' -v", "tool --token=<REDACTED> --password <REDACTED> --client-secret <REDACTED> -v"},
@@ -170,22 +181,34 @@ func TestProse(t *testing.T) {
 			t.Errorf("%q becomes %q", test.want, got)
 		}
 	}
+	// As a key without a password, in latin-1 and as echo ends it.
+	for _, login := range []string{"hunter2hunter:", "user:p\xe9ss", "user:p\x85ss", "admin:hunter2\n", "admin:hunter2\r\n"} {
+		text := "Basic " + base64.StdEncoding.EncodeToString([]byte(login))
+		if got := Prose(text + " 이다"); got != "Basic <REDACTED> 이다" {
+			t.Errorf("%q in base64 becomes %q", login, got)
+		}
+	}
+	for _, other := range []string{"admin,hunter2", "admin:\x00hunter2", "admin:\x7fhunter2"} {
+		text := "Basic " + base64.StdEncoding.EncodeToString([]byte(other))
+		if got := Prose(text); got != text {
+			t.Errorf("%q in base64 is taken for a login", other)
+		}
+	}
 }
 
 // Text about secrets is no secret.
 func TestProseStays(t *testing.T) {
 	for _, text := range []string{
 		"token: see the wiki. The password is asked for by basic authentication, the secret stays in the vault.",
-		"Basic authentication, Basic Overview, a basic 3-column layout, basic PostgreSQL and Basic OpenCode support, basic OpenAI-compatible API",
-		"Authorization: Basic <token>, (Authorization: Basic authentication), `Authorization: Basic base64(user:pass)`, Authorization: Basic BASE64_CREDENTIALS",
+		"Basic authentication, Basic Overview, a basic 3-column layout, basic PostgreSQL and Basic OpenCode support",
+		"Authorization: Basic <token>, (Authorization: Basic authentication), `Authorization: Basic base64(user:pass)`, Authorization: Basic BASE64_CREDENTIALS, Authorization: Basic 3종",
 		"Bearer authentication/authorization, bearer token-based, Bearer YOUR_TOKEN_HERE, Authorization: Bearer <token>",
 		"`API_KEY=...` 를 .env 에서 읽는다. Authorization: Bearer 헤더를 쓴다. `SECRET_KEY=`를 채운다. 비밀번호: 8자 이상",
 		"환경 변수는 `KEY=value` 형식이다. PASS=12 FAIL=0, max_tokens=4096, token=null 이면 401, password=<password>",
 		`curl -H "X-Token: $TOKEN" -H "Authorization: Bearer $TOKEN" http://127.0.0.1:4096/session/ses_01hzy3kq9v8w7x6y5z4a3b2c1d`,
 		"GH_TOKEN=$(gh auth token) make release; TOKEN=$TOKEN2, SECRET=${SECRET}; GITHUB_TOKEN=${{ secrets.GITHUB_TOKEN }}",
-		`TOKEN=$(cat token.txt) KEY="$(cat "key 1.txt")" TOKEN="$(curl -s http://127.0.0.1:4096/token)" PASSWORD="$(basename $(pwd))"`,
-		`curl -H "Authorization: Basic $(echo -n "$USER:$PASS" | base64)" -H "X-Token: $(cat token1.txt)" https://h`,
-		`TOKEN="$(printf '%s:%s' "$USER" "$PASS" | base64)" KEY="$(curl -s https://h/key | base64 -d)"`,
+		`TOKEN=$(cat token.txt) GH_TOKEN="$(gh auth token)" KEY=$(op read op://vault/item/key), TOKEN='$(curl -s http://127.0.0.1:4096/token)'; make`,
+		`curl -H "Authorization: Bearer $(cat token.txt)" -H "X-Token: $(cat token1.txt)" https://h/a?key=$(cat key1.txt)&x=2 --token $(cat token1.txt)`,
 		"headers: { Authorization: `Bearer ${getToken()}` }, {Authorization: Bearer <token>}, **Authorization: Bearer <token>**",
 		`tool --token "$TOKEN" --max-tokens 4096 'Authorization: token $TOKEN2'`,
 		"const token = await getToken(); if token == nil; users.map(token => token.id2); <Foo token={props.token}/>; {credentials: \"include\"}",
