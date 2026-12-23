@@ -60,18 +60,6 @@ export function leftAfter(draft: WorkDraft | undefined, sent: WorkDraft, saved: 
   return orNone(keptOver(done.reduce(without, draft), saved));
 }
 
-/** The lines in which two texts differ, without those they begin and end with alike. */
-export function linesApart(a: string, b: string): { a: string; b: string; before: number; after: number } {
-  const [as, bs] = [a.split("\n"), b.split("\n")];
-  const shorter = Math.min(as.length, bs.length);
-  let before = 0;
-  while (before < shorter && as[before] === bs[before]) before += 1;
-  let after = 0;
-  while (after < shorter - before && as[as.length - 1 - after] === bs[bs.length - 1 - after]) after += 1;
-  const rest = (lines: string[]) => lines.slice(before, lines.length - after).join("\n");
-  return { a: rest(as), b: rest(bs), before, after };
-}
-
 /** Words that are only signs of Markdown: of a heading, a list, a check box, a table. */
 const SIGN = /^(#{1,6}|[-*+>]|\[x?\]?|\]|:?-{3,}:?)$/;
 

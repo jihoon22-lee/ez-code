@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { WorkDraft } from "../store/work-drafts";
-import { excerptText, changeOf, clashes, givenUp, keptOver, leftAfter, linesApart, typed } from "./note-text";
+import { excerptText, changeOf, clashes, givenUp, keptOver, leftAfter, typed } from "./note-text";
 
 const note = (title: string, body: string, revision = 1) => ({ title, body, revision });
 const one = note("규칙", "가");
@@ -67,12 +67,6 @@ describe("after a save", () => {
     expect(clashes(left, saved)).toEqual([]);
     expect(changeOf(left, saved)).toEqual({ body: "내 글과 더" });
   });
-});
-
-it("shows only the lines in which two texts differ", () => {
-  expect(linesApart("가\n나\n다", "가\n라\n마\n다")).toEqual({ a: "나", b: "라\n마", before: 1, after: 1 });
-  expect(linesApart("가", "가\n\n덧붙인 글")).toEqual({ a: "", b: "\n덧붙인 글", before: 1, after: 0 });
-  expect(linesApart("가\n가", "가")).toEqual({ a: "가", b: "", before: 1, after: 0 });
 });
 
 it("shows how a note begins without the signs of Markdown", () => {

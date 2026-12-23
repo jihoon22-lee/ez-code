@@ -9,8 +9,8 @@ import { useUI } from "../../store/ui-store";
 import { Ago } from "../../ui/elapsed";
 import { Button, EmptyState, IconButton, Select } from "../../ui/primitives";
 import { MarkdownChunk } from "../MessageTurn";
+import { ConflictChoice } from "./ConflictChoice";
 import { lastWriting } from "./note-words";
-import { NoteConflict } from "./NoteConflict";
 import { NoteHistory } from "./NoteHistory";
 import { useNoteEditor } from "./use-note-editor";
 
@@ -127,7 +127,7 @@ function Editor({ project, id, onClose }: { project: string; id: string; onClose
         )}
         {editor.refusal && <Notice tone="danger">저장하지 못했습니다. {editor.refusal}</Notice>}
         {clash.length > 0 && note && (
-          <NoteConflict
+          <ConflictChoice
             mine={clash.map((f) => (f === "title" ? title : body)).join("\n\n")}
             theirs={clash.map((f) => note[f]).join("\n\n")}
             onMine={() => {

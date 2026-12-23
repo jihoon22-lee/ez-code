@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { CalendarClock } from "lucide-react";
 import { retryingRead, transient } from "../../lib/retrying-read";
-import { browserZone, daemonZone, fetchSchedules, nextRunText, scheduleName, type ScheduleList } from "../../lib/schedules";
+import { browserZone, daemonZone, fetchSchedules, nextRunText, repeatText, type ScheduleList } from "../../lib/schedules";
 import { streamBus } from "../../store/app-store";
 import { useUI } from "../../store/ui-store";
 import { refusalText } from "../../store/work-actions";
@@ -20,6 +20,8 @@ export function TaskSchedules({ task }: { task: string }) {
         {own.map((s) => {
           const next = nextRunText(s.next, browserZone(), daemon, list.now);
           const when = s.attention?.message ?? (!s.enabled ? "꺼져 있습니다" : next ? `다음 실행 ${next.local}${next.daemon ? `, Daemon 시각 ${next.daemon}` : ""}` : "남은 실행이 없습니다");
+          // The name of the task is above; one that runs once has said when.
+          const more = [s.repeat !== "once" && repeatText(s, daemon, list.now), s.title.trim()].filter(Boolean).join(", ");
           return (
             <li key={s.id}>
               <button
@@ -30,7 +32,7 @@ export function TaskSchedules({ task }: { task: string }) {
               >
                 <CalendarClock size={14} className="shrink-0 text-faint" aria-hidden />
                 <span className={s.attention ? "text-warning" : "text-text"}>{when}</span>
-                <span className="truncate text-dim">{scheduleName(s)}</span>
+                {more && <span className="min-w-0 truncate text-dim">{more}</span>}
               </button>
             </li>
           );

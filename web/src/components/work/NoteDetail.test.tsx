@@ -98,7 +98,7 @@ it("shows both texts when the same one was changed elsewhere, and writes over no
   await click("쓰기");
   await input(field("메모 내용"), "내 글");
   await elsewhere({ body: "첫 글\n\n에이전트가 덧붙임" });
-  expect(get('[role="alert"]').textContent).toContain("에이전트가 덧붙임");
+  expect(get('[aria-label="바뀐 글"]').textContent).toContain("에이전트가 덧붙임");
   expect(field("메모 내용").value).toBe("내 글");
   expect(button("저장").disabled).toBe(true);
   await key(field("메모 내용"), "s", { code: "KeyS", ctrlKey: true });
@@ -119,7 +119,7 @@ it("finds the change also when it learns of it only from the refusal", async () 
   kept = { ...kept!, body: "남의 글", revision: 2, updated: 2 };
   await click("저장");
   expect(kept.body).toBe("남의 글");
-  expect(get('[role="alert"]').textContent).toContain("남의 글");
+  expect(get('[aria-label="바뀐 글"]').textContent).toContain("남의 글");
   await click("내 글로 저장");
   expect(kept.body).toBe("내 글");
 });
