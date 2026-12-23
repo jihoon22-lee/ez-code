@@ -118,6 +118,9 @@ const (
 	genBlue genColor = "blue"
 )
 
+// The generator reads these from the source, which the linter cannot see.
+var _ = []any{genRed, genBlue, genAll{}.hidden}
+
 type genPlain string
 
 // genChild is listed, so it is named where it is used.
