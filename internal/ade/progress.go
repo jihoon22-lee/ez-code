@@ -73,7 +73,8 @@ type progressView struct {
 func (s *State) progressOf(row Session, met int64) *sessionProgress {
 	r := s.progress[row.Key]
 	if r == nil {
-		r = &sessionProgress{tracker: progress.New(""), seen: met - 1}
+		// To a browser, a session it has no summary of is one at rest.
+		r = &sessionProgress{tracker: progress.New(""), seen: met - 1, shown: progress.Summary{State: progress.Idle}}
 		if s.progress == nil {
 			s.progress = map[string]*sessionProgress{}
 		}

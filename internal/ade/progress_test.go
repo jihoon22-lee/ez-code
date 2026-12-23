@@ -212,6 +212,19 @@ func TestProgressIsPaced(t *testing.T) {
 }
 
 // A question of an agent is a question of the session that started it.
+// An event of a session that never worked says nothing: a browser takes a
+// session it has no summary of as one at rest.
+func TestASessionAtRestIsNotAnnounced(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h, _ := progressHarness(t, "2.6.7", "ses_1")
+		h.send("session.tool.durable", obj{"sessionID": "ses_1", "assistantMessageID": "msg_1", "id": "call_1"})
+		time.Sleep(time.Minute)
+		if got := h.shown(t, h.key); len(got) != 0 {
+			t.Fatalf("shown = %+v", got)
+		}
+	})
+}
+
 func TestAnAgentsQuestionShowsAtTheSessionTheUserKnows(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h, inbox := progressHarness(t, "2.4.3", "ses_1")
