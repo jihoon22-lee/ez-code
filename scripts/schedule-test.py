@@ -12,6 +12,9 @@ the session. For each pinned version:
 - the run's turn has a Git checkpoint, as one sent by hand has (the harness
   workspaces are Git repositories);
 - a schedule that opens a new session does so and its prompt runs there;
+- a schedule that gives a task opens its session in a Worktree of its own,
+  with the variant of the model that was chosen from the first request on, and
+  the task goes to 확인 필요 when the run ends;
 - a schedule that is off does not run;
 - 지금 실행 queues one run and leaves the due time as it was;
 - a run due while its session's queue is full fails and sends nothing;
@@ -25,7 +28,8 @@ Then, for every version at once, a run due while an update holds the Daemon
 waits for the thaw (a new-session one opens nothing meanwhile) and then runs
 once. Then the 예약 screen in a browser (web/tests/schedule-live.pw.ts), and,
 for every version at once: a schedule due after the Daemon is stopped runs
-once after it starts again; one whose due time is more than two minutes
+once after it starts again, one that repeats every five minutes too, and then
+is due five minutes later; one whose due time is more than two minutes
 before the start (moved there in the registry while the Daemon was down) is
 missed and not run; an unregister is refused while a schedule exists; and the
 schedules are deleted.
@@ -71,6 +75,8 @@ TERMINAL = ("succeeded", "failed", "interrupted")
 # how long each check waits for one after the first.
 SETTLE = 12.0
 TAG = os.urandom(3).hex()
+# The fixture model's variant: the requests of a session that has it say so.
+VARIANT = "high"
 
 
 class FixtureModel(BaseHTTPRequestHandler):
@@ -93,6 +99,7 @@ class FixtureModel(BaseHTTPRequestHandler):
         marker = next((word for word in latest.split() if word.startswith("sch-")), "")
         with server.lock:
             server.seen[marker] += 1
+            server.efforts.setdefault(marker, []).append(body.get("reasoning_effort"))
             gate = server.holds.get(marker)
         # A held marker's turn runs until the check lets it answer.
         if gate is not None:
@@ -284,6 +291,45 @@ def check_new_session(ctx, provider):
     wait_run_ended(key, set(), f"{version}: a new-session schedule")
     settled_once(ctx, key, mark, f"{version}: a new-session schedule")
     print(f"{version}: a new-session schedule opened '{row['title']}' and ran its prompt there once", flush=True)
+
+
+def check_task(ctx, provider):
+    """A schedule that gives a task: a new session in a Worktree of its own."""
+    version = provider["version"]
+    project = ctx.projects[provider["id"]]
+    mark = marker(ctx, provider, "task")
+    path = "/api/projects/" + quote(project["id"], safe="") + "/tasks"
+    code, data = daemon_request(path, {"title": f"{version} 맡길 작업", "body": text(mark), "criteria": ["답이 온다"]})
+    assert code == 201, (version, code, data)
+    task = json.loads(data)
+    assert task["status"] == "todo", task
+    due = ms(8)
+    sc = create_schedule(
+        ctx,
+        provider,
+        {"task": task["id"], "worktree": True, "provider": provider["id"], "agent": "build", "model": "fixture/local", "variant": VARIANT, "text": "", "repeat": "once", "at": due},
+    )
+    assert sc["next"] == due and sc["task"] == task["id"] and sc["worktree"] and sc["variant"] == VARIANT, sc
+    what = f"{version}: a schedule that gives a task"
+    wait_seen(ctx, mark, what=what)
+    after = recorded(sc["id"], "queued", what)
+    key = after["lastSession"]
+    assert not after["enabled"] and after["next"] == 0, after
+    row = wait_until(lambda: session_row(key), timeout=30, message=f"{version}: the task's session is not listed")
+    assert row["title"] == f"#{task['number']} {task['title']}", row
+    home = project["workspaces"][0]["id"]
+    trees = {w["id"]: w for p in api("/api/state")["projects"] if p["id"] == project["id"] for w in p["workspaces"]}
+    assert row["workspace"] != home and trees[row["workspace"]]["branch"] == f"task-{task['number']}", (row, trees)
+    wait_run_ended(key, set(), what)
+    settled_once(ctx, key, mark, what)
+    assert set(ctx.fixture.efforts[mark]) == {VARIANT}, (version, ctx.fixture.efforts[mark])
+    told = user_messages(key, mark)[0]["text"]
+    assert told.startswith(f"# 작업 #{task['number']}: {task['title']}\n") and "- [ ] c1: 답이 온다" in told, told
+    done = wait_until(lambda: (now := api(path + "/" + task["id"])) and now["status"] == "review" and now, timeout=30, message=f"{what}: the task did not hear of the end of the run")
+    assert [(link["kind"], link["target"], link.get("role")) for link in done["links"]] == [("session", key, "assigned"), ("workspace", row["workspace"], None)], done["links"]
+    steps = [(e["kind"], e["actor"], e.get("to", "")) for e in done["history"]]
+    assert steps == [("created", "user", ""), ("status", "app", "doing"), ("assigned", "app", ""), ("run", "app", "succeeded"), ("status", "app", "review")], steps
+    print(f"{version}: a schedule gave a task to a new session in its own Worktree ({VARIANT} from the first request on); the task went to 확인 필요", flush=True)
 
 
 def check_off(ctx, provider):
@@ -603,13 +649,20 @@ def check_restart_and_missed(ctx):
     """One Daemon restart for every version: a run due after the stop runs
     once after the start; runs moved more than two minutes before the start
     are missed."""
-    pending, missed = [], []
+    pending, repeating, missed = [], [], []
     for provider in ctx.providers:
         key = ctx.sessions[provider["id"]]
         mark = marker(ctx, provider, "restart")
         due = ms(40)
         sc = create_schedule(ctx, provider, {"session": key, "text": text(mark), "repeat": "once", "at": due})
         pending.append((provider, key, mark, sc, {r["id"] for r in runs(key)}))
+        # In a session of its own: such a schedule leaves out a run while the
+        # session is at work.
+        often = marker(ctx, provider, "often")
+        apart = create_session(ctx, provider, f"{provider['version']} 간격 예약")
+        sc = create_schedule(ctx, provider, {"session": apart, "text": text(often), "repeat": "interval", "every": 5, "minute": 0, "maxRuns": 2})
+        assert sc["next"] > ms(240), sc
+        repeating.append((provider, often, sc))
         for repeat in ("once", "daily"):
             mmark = marker(ctx, provider, "missed-" + repeat)
             body = {"session": key, "text": text(mmark), "repeat": repeat}
@@ -620,6 +673,11 @@ def check_restart_and_missed(ctx):
     with sqlite3.connect(ROOT / "projects.sqlite") as db:
         for _, _, sc in missed:
             db.execute("UPDATE prompt_schedules SET next=?, at=CASE WHEN repeat='once' THEN ? ELSE at END WHERE id=?", (past, past, sc["id"]))
+        # Five minutes are long to wait for: the first of them comes sooner.
+        # v0.11.0 runs a row by next, so what it does not know is kept in due.
+        soon = ms(45)
+        for _, _, sc in repeating:
+            assert db.execute("UPDATE prompt_schedules SET due=?, at=? WHERE id=? AND next=0 AND due=?", (soon, soon, sc["id"], sc["next"])).rowcount == 1, sc
     stopped_at = time.time()
     start()
     print(f"Daemon restarted in {time.time() - stopped_at:.1f}s", flush=True)
@@ -631,6 +689,11 @@ def check_restart_and_missed(ctx):
         settled_once(ctx, key, mark, f"{provider['version']}: a run due across a restart")
         after = schedule(sc["id"])
         assert after["lastStatus"] == "queued" and not after["enabled"], after
+    for provider, often, sc in repeating:
+        what = f"{provider['version']}: a run every five minutes across a restart"
+        wait_seen(ctx, often, what=what)
+        after = recorded(sc["id"], "queued", what)
+        assert after["lastAt"] == soon and after["runs"] == 1 and after["enabled"] and after["next"] == soon + 5 * 60_000, after
     for provider, _mark, sc in missed:
         after = wait_until(lambda sid=sc["id"]: (row := schedule(sid)) and row["lastStatus"] and row, timeout=30, message=f"{provider['version']}: no result")
         assert after["lastStatus"] == "missed" and after["lastAt"] == past, after
@@ -642,13 +705,16 @@ def check_restart_and_missed(ctx):
     time.sleep(SETTLE)
     for provider, mark, _sc in missed:
         assert ctx.fixture.seen[mark] == 0, (provider["version"], mark, ctx.fixture.seen[mark])
+    for provider, often, _sc in repeating:
+        assert ctx.fixture.seen[often] == 1, (provider["version"], often, ctx.fixture.seen[often])
     events = api("/api/diagnostics")["events"]
     codes = Counter(e["code"] for e in events)
     assert codes["schedule.missed"] >= len(missed), codes
     for e in events:
         assert TAG not in e["message"], e
     print(
-        f"Daemon restart: {len(pending)} runs due after the stop ran once each after the start; "
+        f"Daemon restart: {len(pending)} runs due after the stop ran once each after the start, {len(repeating)} of a schedule "
+        f"for every five minutes too, which then were due five minutes later; "
         f"{len(missed)} runs due more than two minutes before it were missed and not run",
         flush=True,
     )
@@ -694,6 +760,7 @@ def run(fixture):
         ctx.projects[provider["id"]] = api("/api/projects", accepted({"directory": str(workspace)}))
         check_existing_session(ctx, provider)
         check_new_session(ctx, provider)
+        check_task(ctx, provider)
         check_off(ctx, provider)
         check_run_now(ctx, provider)
         check_queue_full(ctx, provider)
@@ -714,7 +781,8 @@ def main():
         fixture.lock = threading.Lock()
         fixture.seen = Counter()
         fixture.holds = {}
-        attention_test.configure(fixture.server_port)
+        fixture.efforts = {}
+        attention_test.configure(fixture.server_port, variants=[VARIANT])
         thread = threading.Thread(target=fixture.serve_forever, daemon=True)
         thread.start()
         try:
