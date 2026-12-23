@@ -44,6 +44,9 @@ const (
 	// waits for the user's approval (errProjectBoundary, 409); Ez-Approval
 	// names it.
 	codeProjectBoundary = "project-boundary"
+	// An edit of a task or a note made from a state that is no longer the
+	// current one (tasks.Conflict, 409).
+	codeTaskChanged = "task-changed"
 )
 
 // refuseWithCode answers a refusal with its code and then, unchanged, its

@@ -894,7 +894,9 @@ func exportFilename(title string, at time.Time, ext string) string {
 	return base + "-" + at.Format("20060102-1504") + "." + ext
 }
 
-func exportDisposition(name string, at time.Time, ext string) string {
+// exportDisposition names the file, and for a client that reads only ASCII what
+// it is.
+func exportDisposition(what, name string, at time.Time, ext string) string {
 	var encoded strings.Builder
 	for _, b := range []byte(name) {
 		if b < 0x80 && (b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || strings.IndexByte("!#$&+-.^_`|~", b) >= 0) {
@@ -903,7 +905,7 @@ func exportDisposition(name string, at time.Time, ext string) string {
 			encoded.WriteString("%" + strings.ToUpper(strconv.FormatUint(uint64(b)|0x100, 16)[1:]))
 		}
 	}
-	return `attachment; filename="conversation-` + at.Format("20060102-1504") + "." + ext + `"; filename*=UTF-8''` + encoded.String()
+	return `attachment; filename="` + what + "-" + at.Format("20060102-1504") + "." + ext + `"; filename*=UTF-8''` + encoded.String()
 }
 
 // At most exportSessionLimit exports of one session run at a time: each walks
@@ -1004,7 +1006,7 @@ func (s *State) exportRoutes(mux *http.ServeMux) {
 		}
 		header := w.Header()
 		header.Set("Content-Type", contentType)
-		header.Set("Content-Disposition", exportDisposition(exportFilename(meta.Title, meta.ExportedAt, ext), meta.ExportedAt, ext))
+		header.Set("Content-Disposition", exportDisposition("conversation", exportFilename(meta.Title, meta.ExportedAt, ext), meta.ExportedAt, ext))
 		header.Set("Cache-Control", "no-store")
 		header.Set("X-Content-Type-Options", "nosniff")
 		w.WriteHeader(http.StatusOK)

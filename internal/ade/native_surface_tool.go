@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode"
+
+	"ez-code/internal/tasks"
 )
 
 //go:embed native_surface/*
@@ -42,20 +44,43 @@ func prepareNativeSurfaceTool(c Config, socketPath, secret string) ([]string, er
 			return nil, err
 		}
 	}
+	if err := writeNativeSurfaceAsset(dir, plugin+"/tools.mjs", projectToolsModule()); err != nil {
+		return nil, err
+	}
 	if err := writeNativeSurfaceAsset(dir, plugin+"/package.json", []byte(nativeSurfaceManifest+"\n")); err != nil {
 		return nil, err
 	}
 	overlay := todoOverlay(c)
 	overlay["plugins"] = []string{filepath.Join(c.Profile, plugin)}
-	overlay["permissions"] = []obj{
+	allowed := []obj{
 		{"action": "ez_surface", "resource": "*", "effect": "allow"},
 		{"action": "ez_surface_remove", "resource": "*", "effect": "allow"},
 	}
+	for _, tool := range tasks.Tools() {
+		allowed = append(allowed, obj{"action": tool.Name, "resource": "*", "effect": "allow"})
+	}
+	overlay["permissions"] = allowed
 	return []string{
 		nativeOverlay(overlay),
 		"EZ_NATIVE_TOOL_SOCKET=" + socketPath,
 		"EZ_NATIVE_TOOL_SECRET=" + secret,
 	}, nil
+}
+
+// projectToolsModule is the definition of the tools for tasks and notes as a
+// module of the plugin: any JSON text is a JavaScript expression.
+func projectToolsModule() []byte {
+	list, _ := json.Marshal(projectToolList())
+	return []byte(managedNativeSurface + "export default " + string(list) + ";\n")
+}
+
+// projectToolList is what an agent is told of the tools for tasks and notes.
+func projectToolList() []obj {
+	list := []obj{}
+	for _, tool := range tasks.Tools() {
+		list = append(list, obj{"name": tool.Name, "description": tool.Description, "input": tool.Input})
+	}
+	return list
 }
 
 // nativeOverlay hands OpenCode config on top of its files. It is read by the

@@ -80,6 +80,24 @@ SCOPED = {
         "fallback": "Nothing blocks the release.",
     }, "Shown in the Workspace as notes, revision 1."),
 }
+# The tasks and notes of a Project (internal/tasks), in the same way: the user
+# wrote task #1 before, and each call is made in a session of its own.
+TASK = {"title": "Ship the release", "body": "The notes come first.", "criteria": ["The notes are written", "The tag is pushed"]}
+TASKS = {
+    "task-list": ("ez_tasks", {}, ("Number of tasks: 1.", "#1 ", TASK["title"], "0 of 2 criteria met")),
+    "task-read": ("ez_tasks", {"task": 1}, ("Task #1 ", "c1 (open): ", *TASK["criteria"], TASK["body"])),
+    "task-update": ("ez_task_update", {
+        "task": 1, "status": "review", "criteria": [{"id": "c1", "met": True, "note": "They are in release-notes."}],
+        "comment": "Only the tag is left.",
+    }, ("Task #1 has the status review. Criteria met: 1 of 2. Your comment is added.",)),
+    # OpenCode refuses what the schema does not have, and the Daemon the rest.
+    "task-done": ("ez_task_update", {"task": 1, "status": "done"}, ("ez_task_update", "status")),
+    "task-missing": ("ez_task_update", {"task": 9, "comment": "Is it here?"}, ("There is no task #9 in this project.",)),
+    "task-propose": ("ez_task_propose", {"title": "Check the links", "criteria": ["No link is broken"], "priority": "high"},
+                     ("Task #2 is proposed.",)),
+    "note-write": ("ez_note_write", {"text": "# How to release\n\nRun the script twice."}, ("The note is kept as nte_",)),
+    "note-read": ("ez_notes", {"query": "script"}, ("Notes with all of these words: 1.", "How to release", "Run the script twice.")),
+}
 # What a press of build-status's button queues for the session that wrote the
 # revision shown.
 RERUN = ('[ez-code surface action] The user pressed "Re-run checks" (action rerun) on the workspace surface '
@@ -99,7 +117,7 @@ class Model(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         scene = next(
             name
-            for name in ("form", "review", "table", "panel", "cancel", *SCOPED)
+            for name in ("form", "review", "table", "panel", "cancel", *SCOPED, *TASKS)
             if any(
                 f"native surface fixture {name}" in str(message["content"])
                 for message in body["messages"]
@@ -118,8 +136,8 @@ class Model(BaseHTTPRequestHandler):
                 [str(message["content"]) for message in body["messages"] if message["role"] == "user"]
             )
         call = None
-        if first and scene in SCOPED:
-            name, args, _ = SCOPED[scene]
+        if first and scene in (*SCOPED, *TASKS):
+            name, args, _ = {**SCOPED, **TASKS}[scene]
             if name in tools:
                 call = (name, args)
         elif first and "ez_surface" in tools:
@@ -313,6 +331,46 @@ def check_panels(project, keys):
     return listed
 
 
+def run_tasks(provider, project):
+    """Run each task scene in a session of its own; return their keys by scene."""
+    made = daemon_json(f"/api/projects/{project['id']}/tasks", TASK)
+    assert (made["number"], made["status"], [c["met"] for c in made["criteria"]]) == (1, "todo", [False, False]), made
+    keys = {}
+    for scene, (name, _, told) in TASKS.items():
+        key = daemon_json(
+            "/api/sessions",
+            {"provider": provider, "project": project["id"], "workspace": project["workspaces"][0]["id"],
+             "model": "fixture/local", "agent": "build", "title": f"Task {provider} {scene}"},
+        )["key"]
+        keys[scene] = key
+        daemon_json(f"/api/sessions/{key}/prompt", {"text": f"native surface fixture {scene}"})
+        wait_until(lambda: len(records[(provider, scene)]) >= 2, timeout=40,
+                   message=f"{provider} {scene}: the tool did not answer the agent")
+        with gate:
+            calls = list(records[(provider, scene)])
+        assert name in calls[0][0], (scene, calls[0][0])
+        assert all(text in calls[1][1] for text in told), (provider, scene, calls[1][1])
+    return keys
+
+
+def check_tasks(provider, project, keys):
+    """The user's view of what the scenes did: who did it, and in which session."""
+    [work] = daemon_json(f"/api/work?project={project['id']}")["projects"]
+    assert [(t["number"], t["title"], t["status"], t["author"], t["priority"], t.get("met", 0), t["total"]) for t in work["tasks"]] == [
+        (1, TASK["title"], "review", "user", 0, 1, 2), (2, "Check the links", "proposed", "agent", 1, 0, 1),
+    ], work["tasks"]
+    assert [(n["title"], n["author"], n["editor"]) for n in work["notes"]] == [("How to release", "agent", "agent")], work["notes"]
+    links = [[(link["kind"], link["target"], link["label"]) for link in t["links"]] for t in work["tasks"]]
+    assert links == [
+        [("session", keys[scene], f"Task {provider} {scene}")] for scene in ("task-update", "task-propose")
+    ], links
+    first = daemon_json(f"/api/projects/{project['id']}/tasks/1")
+    assert [(e["actor"], e["kind"], e.get("session", "")) for e in first["history"]] == [
+        ("user", "created", ""), *(("agent", kind, keys["task-update"]) for kind in ("criterion", "status", "comment")),
+    ], first["history"]
+    return work
+
+
 def kept(project):
     return [(p["id"], p["slot"], p["version"], p["revision"], p["state"]) for p in panels(project)]
 
@@ -412,6 +470,8 @@ def main():
             # The panels of each Provider's Project: the same slots in both.
             scoped = {p: run_scoped(p, projects[p]) for p in PROVIDERS}
             written = {p: check_panels(projects[p], scoped[p]) for p in PROVIDERS}
+            reported = {p: run_tasks(p, projects[p]) for p in PROVIDERS}
+            work = {p: check_tasks(p, projects[p], reported[p]) for p in PROVIDERS}
             # The browser takes the first two Providers' Projects; any further
             # Provider's panels take the same press and answer by the routes.
             first, second, *rest = PROVIDERS
@@ -583,6 +643,8 @@ def main():
                 assert surface["id"] == ident and surface["state"] != "pending"
             # The panels outlive the Daemon and the Providers.
             assert {p: kept(projects[p]["id"]) for p in PROVIDERS} == after
+            # So do the tasks and notes, and with them who worked on them.
+            assert {p: check_tasks(p, projects[p], reported[p]) for p in PROVIDERS} == work
             # Unregistering a Project drops its panels from the registry and
             # leaves the other Project's.
             leave(projects[second]["id"])
@@ -591,12 +653,22 @@ def main():
                 stored = dict(db.execute("SELECT project, count(*) FROM scoped_surfaces GROUP BY project").fetchall())
             assert stored == {projects[first]["id"]: 3, **{projects[p]["id"]: 4 for p in rest}}, stored
             assert kept(projects[first]["id"]) == after[first]
+            # The tasks stay with the folder: registered again, it has them.
+            again = daemon_json("/api/projects", accepted({"directory": str(ROOT / f"attention-{second}")}))
+            assert again["id"] != projects[second]["id"]
+            [found] = daemon_json(f"/api/work?project={again['id']}")["projects"]
+            assert [t["id"] for t in found["tasks"]] == [t["id"] for t in work[second]["tasks"]], found
+            assert [n["id"] for n in found["notes"]] == [n["id"] for n in work[second]["notes"]], found
             print(
                 f"Every Native provider ({len(PROVIDERS)}) published table, review, chart panel and mixed form; owning tools received one browser answer, reports survived restart."
             )
             print(
                 f"Every Native provider ({len(PROVIDERS)}) filled Workspace and Project slots (revisions, last writer, agent removal); the browser pressed a button,"
                 " answered a panel form by each route once and removed a slot (the routes for a third Provider); panels survived restarts and left with their Project."
+            )
+            print(
+                f"Every Native provider ({len(PROVIDERS)}) listed and read a task, reported on it, was refused to call it done, proposed one,"
+                " and wrote and found a note; all of it survived a restart and the registration of the folder."
             )
         finally:
             model.shutdown()

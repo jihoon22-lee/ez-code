@@ -287,8 +287,9 @@ func (p *Provider) verifySurfaceCall(ctx context.Context, owner surfaceOwner, me
 }
 
 // nativeHandler serves one Provider process's tool calls: ez_surface on
-// /native/surfaces, ez_surface_remove on /native/surfaces/remove. Both are
-// admitted only from that process (nativePeer) and share its request slots.
+// /native/surfaces, ez_surface_remove on /native/surfaces/remove, and those for
+// tasks and notes on /native/tools. All are admitted only from that process
+// (nativePeer) and share its request slots.
 func (b *surfaceBroker) nativeHandler(p *Provider, secret string) http.Handler {
 	providerSlots := make(chan struct{}, 12)
 	epoch := p.epoch
@@ -318,6 +319,7 @@ func (b *surfaceBroker) nativeHandler(p *Provider, secret string) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("POST /native/surfaces", admit(b.nativeWrite))
 	mux.Handle("POST /native/surfaces/remove", admit(b.nativeRemove))
+	mux.Handle("POST /native/tools", admit(b.nativeProjectTool))
 	return mux
 }
 

@@ -51,6 +51,7 @@ type ompSessionState struct {
 	FilePath      string
 	fileSought    bool
 	ToolMeta      map[string]ompToolMeta
+	toolKey       string // opens ez-code's tools for this session (toolBridge)
 }
 
 type ompACPAdapter struct {
@@ -77,7 +78,7 @@ type ompACPAdapter struct {
 	defaultModel string
 	thinkingOpts []string
 	sessions     map[string]*ompSessionState
-	mcpServers   []obj // optional MCP servers injected into session/new (e.g. A2UI bridge)
+	tools        *toolBridge // ez-code's tools, nil when the Provider gets none
 }
 
 type jsonRPCResponse struct {
@@ -200,16 +201,9 @@ func startOMPACPProviderWithSurfaces(ctx context.Context, c Config, workspace st
 		p.Config.Version = adapter.version
 	}
 	if surfaces != nil && c.PluginPolicy != "disabled" {
-		if bridgeURL, secret, bErr := surfaces.startMCPBridge(ctx, p); bErr == nil {
+		if bridge, err := surfaces.startMCPBridge(ctx, p); err == nil {
 			adapter.mu.Lock()
-			adapter.mcpServers = []obj{{
-				"name": "ez-code-surface",
-				"type": "http",
-				"url":  bridgeURL,
-				"headers": []obj{
-					{"name": "Authorization", "value": "Bearer " + secret},
-				},
-			}}
+			adapter.tools = bridge
 			adapter.mu.Unlock()
 		}
 	}
@@ -221,6 +215,22 @@ func startOMPACPProviderWithSurfaces(ctx context.Context, c Config, workspace st
 		close(p.exited)
 	}()
 	return p, nil
+}
+
+// sessionServers is what OMP opens a session in dir with, whether a new one, a
+// stored one or a copy: ez-code's tools under a key of the session's own.
+func (a *ompACPAdapter) sessionServers(dir, session string) (servers []obj, key string) {
+	a.mu.Lock()
+	tools := a.tools
+	a.mu.Unlock()
+	if tools == nil {
+		return []obj{}, ""
+	}
+	key = tools.key(session, dir)
+	return []obj{{
+		"name": "ez-code-surface", "type": "http", "url": tools.url,
+		"headers": []obj{{"name": "Authorization", "value": "Bearer " + key}},
+	}}, key
 }
 
 func (a *ompACPAdapter) writeJSONLine(payload any) error {
@@ -1178,30 +1188,14 @@ func (a *ompACPAdapter) buildRoutes() {
 			agent = "plan"
 		}
 
-		a.mu.Lock()
-		baseServers := slices.Clone(a.mcpServers)
-		a.mu.Unlock()
-		mcpServers := make([]obj, 0, len(baseServers))
-		for _, srv := range baseServers {
-			cp := obj{}
-			for k, v := range srv {
-				cp[k] = v
+		servers, key := a.sessionServers(dir, "")
+		kept := false
+		defer func() {
+			if !kept {
+				a.tools.forget(key)
 			}
-			if str(cp["name"]) == "ez-code-surface" && dir != "" {
-				var hdrs []obj
-				if existing, ok := cp["headers"].([]obj); ok {
-					hdrs = append(hdrs, existing...)
-				}
-				hdrs = append(hdrs, obj{"name": "X-Ez-Directory", "value": dir})
-				cp["headers"] = hdrs
-			}
-			mcpServers = append(mcpServers, cp)
-		}
-
-		res, err := a.callRPC(r.Context(), "session/new", obj{
-			"cwd":        dir,
-			"mcpServers": nonNilSlice(mcpServers),
-		})
+		}()
+		res, err := a.callRPC(r.Context(), "session/new", obj{"cwd": dir, "mcpServers": servers})
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
@@ -1234,6 +1228,7 @@ func (a *ompACPAdapter) buildRoutes() {
 			Metadata:    meta,
 			Permissions: rows(body["permissions"]),
 			FilePath:    findAgentSessionFile(sessionStorage(a.cfg), sid),
+			toolKey:     key,
 		}
 		// If caller supplied an explicit review ID, honor it for read-only review verification.
 		if explicitID := str(body["id"]); explicitID != "" && readOnly {
@@ -1248,6 +1243,8 @@ func (a *ompACPAdapter) buildRoutes() {
 			rejectAgentSelection(w)
 			return
 		}
+		a.tools.bind(key, s.ID)
+		kept = true
 		a.mu.Lock()
 		a.sessions[s.ID] = s
 		if s.ID != sid {
@@ -1334,6 +1331,8 @@ func (a *ompACPAdapter) buildRoutes() {
 			a.mu.Lock()
 			if live := a.sessions[sid]; live != nil {
 				live.Loaded = false
+				a.tools.forget(live.toolKey)
+				live.toolKey = ""
 			}
 			a.mu.Unlock()
 		}
@@ -1431,7 +1430,14 @@ func (a *ompACPAdapter) buildRoutes() {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
-		res, err := a.callRPC(r.Context(), "session/fork", obj{"sessionId": s.acpSessionID(), "cwd": s.Directory})
+		servers, key := a.sessionServers(s.Directory, "")
+		kept := false
+		defer func() {
+			if !kept {
+				a.tools.forget(key)
+			}
+		}()
+		res, err := a.callRPC(r.Context(), "session/fork", obj{"sessionId": s.acpSessionID(), "cwd": s.Directory, "mcpServers": servers})
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
@@ -1453,6 +1459,7 @@ func (a *ompACPAdapter) buildRoutes() {
 			UpdatedMs: now,
 			Loaded:    true,
 			FilePath:  findAgentSessionFile(sessionStorage(a.cfg), newID),
+			toolKey:   key,
 		}
 		forked.options, err = a.selectConfig(r.Context(), newID, acpOptions(res), forked.settings())
 		if err == nil {
@@ -1463,6 +1470,8 @@ func (a *ompACPAdapter) buildRoutes() {
 			rejectAgentSelection(w)
 			return
 		}
+		a.tools.bind(key, newID)
+		kept = true
 		a.mu.Lock()
 		a.sessions[newID] = forked
 		out := a.sessionObj(forked)

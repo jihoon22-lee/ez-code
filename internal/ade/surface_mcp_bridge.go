@@ -3,7 +3,7 @@ package ade
 import (
 	"bytes"
 	"context"
-	"crypto/subtle"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -22,18 +21,17 @@ import (
 // backed by surfaceBroker so OMP (via ACP mcpServers) and Pi (via managed
 // extension / env) can emit and remove A2UI surfaces with the same ownership,
 // validation, scoped-slot, and interactive form semantics as OpenCode V2.
-func (b *surfaceBroker) startMCPBridge(ctx context.Context, p *Provider) (string, string, error) {
+func (b *surfaceBroker) startMCPBridge(ctx context.Context, p *Provider) (*toolBridge, error) {
 	if b == nil || p == nil {
-		return "", "", errors.New("surface broker unavailable")
+		return nil, errors.New("surface broker unavailable")
 	}
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
-		return "", "", err
+		return nil, err
 	}
-	secret := token()
-	epoch := p.epoch
+	bridge := &toolBridge{url: "http://" + ln.Addr().String() + "/mcp", keys: map[[sha256.Size]byte]toolBinding{}}
 	server := &http.Server{
-		Handler:           failFast(b.mcpBridgeHandler(p, secret, epoch)),
+		Handler:           failFast(b.mcpBridgeHandler(p, p.epoch, bridge)),
 		ReadHeaderTimeout: 3 * time.Second,
 		IdleTimeout:       30 * time.Second,
 		MaxHeaderBytes:    8 << 10,
@@ -52,23 +50,25 @@ func (b *surfaceBroker) startMCPBridge(ctx context.Context, p *Provider) (string
 		_ = server.Close()
 		_ = ln.Close()
 	}()
-	return "http://" + ln.Addr().String() + "/mcp", secret, nil
+	return bridge, nil
 }
 
-func (b *surfaceBroker) mcpBridgeHandler(p *Provider, secret, epoch string) http.Handler {
+// toolBindingKey holds the toolBinding of a request.
+type toolBindingKey struct{}
+
+func (b *surfaceBroker) mcpBridgeHandler(p *Provider, epoch string, bridge *toolBridge) http.Handler {
 	// The SDK refuses a foreign Host itself but leaves Origin to its caller.
 	protocol := http.NewCrossOriginProtection().Handler(b.mcpProtocolHandler(p, epoch))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if len(r.Header.Values("Authorization")) != 1 ||
-			subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+secret)) != 1 {
+		held, ok := bridge.holder(r)
+		if !ok {
 			http.Error(w, "unauthorized mcp bridge request", http.StatusUnauthorized)
 			return
 		}
 		if r.Method == http.MethodGet && r.URL.Path == "/ui-guide" {
-			sessionID := strings.TrimSpace(r.URL.Query().Get("session"))
 			key := ""
-			if sessionID != "" {
-				key = p.ID + "~" + sessionID
+			if held.session != "" {
+				key = p.ID + "~" + held.session
 			}
 			enabled := b.guide.effective(key)
 			instructions := ""
@@ -83,14 +83,14 @@ func (b *surfaceBroker) mcpBridgeHandler(p *Provider, secret, epoch string) http
 		if len(r.Header.Values("Accept")) == 0 {
 			r.Header.Set("Accept", "*/*")
 		}
-		protocol.ServeHTTP(w, r)
+		protocol.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), toolBindingKey{}, held)))
 	})
 }
 
 // mcpProtocolHandler speaks MCP through the official SDK, without sessions:
 // every request gets its own server, which knows the request it is for.
 func (b *surfaceBroker) mcpProtocolHandler(p *Provider, epoch string) http.Handler {
-	tools := mcpSurfaceToolDefs()
+	tools := append(mcpSurfaceToolDefs(), mcpProjectTools()...)
 	slots := make(chan struct{}, 12)
 	return mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		options := &mcp.ServerOptions{Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}}}
@@ -98,12 +98,8 @@ func (b *surfaceBroker) mcpProtocolHandler(p *Provider, epoch string) http.Handl
 			options.Instructions = richUIGuideText
 		}
 		server := mcp.NewServer(&mcp.Implementation{Name: "ez-code-surface", Version: productVersion}, options)
-		bind := mcpBinding{
-			provider:  p,
-			epoch:     epoch,
-			session:   strings.TrimSpace(r.Header.Get("X-Ez-Session")),
-			directory: strings.TrimSpace(r.Header.Get("X-Ez-Directory")),
-		}
+		held, _ := r.Context().Value(toolBindingKey{}).(toolBinding)
+		bind := mcpBinding{provider: p, epoch: epoch, toolBinding: held}
 		for _, tool := range tools {
 			server.AddTool(&tool.Tool, func(ctx context.Context, call *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 				// The SDK runs tools on goroutines of its own, out of
@@ -134,13 +130,12 @@ func (b *surfaceBroker) mcpProtocolHandler(p *Provider, epoch string) http.Handl
 }
 
 // mcpBinding says for whom a tool call came in: the Provider the bridge
-// belongs to, and the session and directory its CLI was started for when the
-// connection names them. A tool that acts on a session takes it from
-// mcpOwner, which refuses arguments that leave this binding.
+// belongs to, and the session and folder of the key it was made with. A tool
+// takes its session from mcpOwner.
 type mcpBinding struct {
-	provider           *Provider
-	epoch              string
-	session, directory string
+	provider *Provider
+	epoch    string
+	toolBinding
 }
 
 // bridgeTool is a tool as clients see it and what runs when they call it. An
@@ -158,13 +153,12 @@ func mcpSurfaceToolDefs() []bridgeTool {
 			InputSchema: obj{
 				"type": "object",
 				"properties": obj{
-					"session_id": obj{"type": "string", "description": "Native session ID owning the surface"},
 					"message_id": obj{"type": "string", "description": "Optional message ID"},
 					"scope":      obj{"type": "string", "enum": []string{"session", "workspace", "project"}},
 					"slot":       obj{"type": "string"},
 					"document":   surfaceDocumentSchema(),
 				},
-				"required": []string{"session_id", "document"},
+				"required": []string{"document"},
 			},
 		}, (*surfaceBroker).runSurfaceTool},
 		{mcp.Tool{
@@ -173,11 +167,10 @@ func mcpSurfaceToolDefs() []bridgeTool {
 			InputSchema: obj{
 				"type": "object",
 				"properties": obj{
-					"session_id": obj{"type": "string"},
-					"scope":      obj{"type": "string", "enum": []string{"workspace", "project"}},
-					"slot":       obj{"type": "string"},
+					"scope": obj{"type": "string", "enum": []string{"workspace", "project"}},
+					"slot":  obj{"type": "string"},
 				},
-				"required": []string{"session_id", "scope", "slot"},
+				"required": []string{"scope", "slot"},
 			},
 		}, (*surfaceBroker).runSurfaceRemoveTool},
 	}
@@ -210,27 +203,6 @@ func (b *surfaceBroker) mcpDefaultMessageID(sessionKey, nativeID string) string 
 	return "mcp-msg-" + nativeID
 }
 
-func (b *surfaceBroker) verifyMCPSessionScope(owner surfaceOwner, boundSession, boundDir string) error {
-	if boundSession != "" && owner.Native != boundSession {
-		return errors.New("cross-session surface access denied")
-	}
-	if boundDir != "" && filepath.Clean(owner.Directory) != filepath.Clean(boundDir) {
-		return errors.New("cross-workspace surface access denied")
-	}
-	b.state.mu.Lock()
-	row, ok := b.state.sessions[owner.Session]
-	b.state.mu.Unlock()
-	if !ok {
-		return errors.New("session ownership could not be confirmed")
-	}
-	// Require the target session to be active unless the caller already proved
-	// session/workspace binding via header.
-	if boundSession == "" && boundDir == "" && row.Status != "running" && row.Status != "busy" && row.Status != "waiting" {
-		return errors.New("target session is not active")
-	}
-	return nil
-}
-
 func (b *surfaceBroker) callMCPTool(ctx context.Context, tool bridgeTool, bind mcpBinding, args json.RawMessage) (string, error) {
 	b.state.mu.Lock()
 	valid := b.currentProvider(bind.provider) && bind.provider.epoch == bind.epoch
@@ -241,25 +213,27 @@ func (b *surfaceBroker) callMCPTool(ctx context.Context, tool bridgeTool, bind m
 	return tool.run(b, ctx, bind, args)
 }
 
-// mcpOwner finds the session a call names, or the one it is bound to, and
-// holds its project until release.
-func (b *surfaceBroker) mcpOwner(bind mcpBinding, sessionID string) (owner surfaceOwner, release func(), err error) {
-	if sessionID == "" {
-		sessionID = bind.session
-	}
-	if bind.session != "" && sessionID != bind.session {
+// mcpOwner finds the session whose key a call was made with and holds its
+// project until release. named is what the model itself says its session is, in
+// a tool list from before v0.12.0: it need not, but it may not name another.
+func (b *surfaceBroker) mcpOwner(bind mcpBinding, named string) (owner surfaceOwner, release func(), err error) {
+	if named != "" && named != bind.session {
 		return surfaceOwner{}, nil, errors.New("cross-session surface access denied")
 	}
-	owner, current, release, ok := b.acquireOwner(bind.provider.ID + "~" + sessionID)
-	if !ok || current != bind.provider {
-		if ok {
-			release()
-		}
+	if bind.session == "" {
 		return surfaceOwner{}, nil, errors.New("session ownership could not be confirmed")
 	}
-	if err := b.verifyMCPSessionScope(owner, bind.session, bind.directory); err != nil {
+	owner, current, release, ok := b.acquireOwner(bind.provider.ID + "~" + bind.session)
+	if !ok {
+		return surfaceOwner{}, nil, errors.New("session ownership could not be confirmed")
+	}
+	if current != bind.provider {
 		release()
-		return surfaceOwner{}, nil, err
+		return surfaceOwner{}, nil, errors.New("session ownership could not be confirmed")
+	}
+	if bind.dir != "" && filepath.Clean(owner.Directory) != filepath.Clean(bind.dir) {
+		release()
+		return surfaceOwner{}, nil, errors.New("cross-workspace surface access denied")
 	}
 	return owner, release, nil
 }
@@ -390,9 +364,10 @@ func (b *surfaceBroker) runSurfaceRemoveTool(ctx context.Context, bind mcpBindin
 }
 
 // installPiSurfaceExtension writes a tiny zero-dependency ESM Pi extension into
-// a directory of ez-code. It forwards ez_surface calls to the local ez-code MCP
-// bridge over loopback HTTP using EZ_SURFACE_MCP_URL/TOKEN, and gives Pi the
-// to-do list it has none of: the progress is read from the call itself.
+// a directory of ez-code. It forwards ez_surface and the tools for tasks and
+// notes to the local ez-code MCP bridge over loopback HTTP using
+// EZ_SURFACE_MCP_URL/TOKEN, and gives Pi the to-do list it has none of: the
+// progress is read from the call itself.
 func installPiSurfaceExtension(dir string) (string, error) {
 	if dir == "" {
 		return "", errors.New("no directory for the Pi extension")
@@ -401,27 +376,28 @@ func installPiSurfaceExtension(dir string) (string, error) {
 		return "", err
 	}
 	path := filepath.Join(dir, "ez-code-surface-ext.mjs")
-	const src = `// Managed by ez-code Pi A2UI Surface bridge.
+	definitions, err := json.Marshal(projectToolList())
+	if err != nil {
+		return "", err
+	}
+	src := `// Managed by ez-code Pi A2UI Surface bridge.
+const projectTools = ` + string(definitions) + `;
 export default function (pi) {
   const url = process.env.EZ_SURFACE_MCP_URL;
+  // The key of this session: ez-code knows by it whose calls these are.
   const token = process.env.EZ_SURFACE_MCP_TOKEN;
-  const boundSession = process.env.EZ_SURFACE_SESSION_ID || "";
-  const boundDir = process.env.EZ_SURFACE_DIRECTORY || "";
   if (!url || !token || typeof pi?.registerTool !== "function") return;
-  async function callMCP(name, args) {
-    const headers = {
-      "Content-Type": "application/json",
-      Accept: "application/json, text/event-stream",
-      "MCP-Protocol-Version": "2025-11-25",
-      Authorization: "Bearer " + token,
-    };
-    if (boundSession) headers["X-Ez-Session"] = boundSession;
-    if (boundDir) headers["X-Ez-Directory"] = boundDir;
-    const payload = boundSession && args && !args.session_id ? { ...args, session_id: boundSession } : args;
+  async function callMCP(name, args, signal) {
     const res = await fetch(url, {
       method: "POST",
-      headers,
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: payload } }),
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "MCP-Protocol-Version": "2025-11-25",
+        Authorization: "Bearer " + token,
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+      signal,
     });
     const raw = await res.text();
     let data;
@@ -431,13 +407,13 @@ export default function (pi) {
       throw new Error(raw.trim() || "ez-code answered HTTP " + res.status);
     }
     const text = data?.result?.content?.[0]?.text || data?.error?.message || "done";
+    if (data?.error || data?.result?.isError) throw new Error(text);
     return { content: [{ type: "text", text }], details: {} };
   }
   if (typeof pi?.on === "function") {
-    pi.on("before_agent_start", async (event, ctx) => {
+    pi.on("before_agent_start", async (event) => {
       try {
-        const guideUrl = url.replace(/\/mcp$/, "/ui-guide") + (ctx?.sessionId ? "?session=" + encodeURIComponent(ctx.sessionId) : "");
-        const res = await fetch(guideUrl, { headers: { Authorization: "Bearer " + token } });
+        const res = await fetch(url.replace(/\/mcp$/, "/ui-guide"), { headers: { Authorization: "Bearer " + token } });
         if (!res.ok) return;
         const data = await res.json();
         if (data?.enabled && data?.instructions) {
@@ -454,7 +430,6 @@ export default function (pi) {
     parameters: {
       type: "object",
       properties: {
-        session_id: { type: "string" },
         scope: { type: "string", enum: ["session", "workspace", "project"] },
         slot: { type: "string" },
         document: {
@@ -475,17 +450,26 @@ export default function (pi) {
           required: ["kind", "title", "fallback"],
         },
       },
-      required: ["session_id", "document"],
+      required: ["document"],
     },
-    async execute(_id, params) { return callMCP("ez_surface", params); },
+    async execute(_id, params, signal) { return callMCP("ez_surface", params, signal); },
   });
   pi.registerTool({
     name: "ez_surface_remove",
     label: "ez-code Remove Surface",
     description: "Remove a scoped A2UI surface slot in ez-code.",
-    parameters: { type: "object", properties: { session_id: { type: "string" }, scope: { type: "string" }, slot: { type: "string" } }, required: ["session_id", "scope", "slot"] },
-    async execute(_id, params) { return callMCP("ez_surface_remove", params); },
+    parameters: { type: "object", properties: { scope: { type: "string" }, slot: { type: "string" } }, required: ["scope", "slot"] },
+    async execute(_id, params, signal) { return callMCP("ez_surface_remove", params, signal); },
   });
+  for (const { name, description, input } of projectTools) {
+    pi.registerTool({
+      name,
+      label: "ez-code " + name,
+      description,
+      parameters: input,
+      async execute(_id, params, signal) { return callMCP(name, params, signal); },
+    });
+  }
   pi.registerTool({
     name: "ez_plan",
     label: "ez-code Plan",
