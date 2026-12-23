@@ -1,0 +1,41 @@
+{
+  "api_version": 1,
+  "results": [
+    {
+      "run_id": "run-0123456789",
+      "finished_at": "2026-12-23T02:00:00+00:00",
+      "provider_id": "lab-pi",
+      "harness": "pi",
+      "model": "lab/테스트 모델/A +#",
+      "thinking": "high",
+      "profile": "stock",
+      "benchmark_id": "ez-sanity",
+      "dataset_version": "1.0",
+      "task_count": 3,
+      "repeats": 1,
+      "pin_single_model": true,
+      "timeout_policy": "task_default",
+      "strict_metering": true,
+      "provider_version": "1.10.0",
+      "harness_versions": ["0.0.0"],
+      "version_status": "unknown",
+      "passed_trials": 2,
+      "evaluated_trials": 3,
+      "infra_error_trials": 0,
+      "pass_rate": 0.6667,
+      "wilson_low": 0.2077,
+      "wilson_high": 0.9385,
+      "avg_ttft_ms": 625.5,
+      "avg_tokens_per_sec": 16.8,
+      "tokens_per_solved": 1450,
+      "avg_duration_sec": 42.7,
+      "tool_error_rate": 0.02,
+      "edit_error_rate": 0.04,
+      "complete_trials": 3,
+      "proxy_complete_trials": 3,
+      "harness_complete_trials": 3,
+      "termination_counts": {"completed": 3},
+      "warnings": ["version_unknown"]
+    }
+  ]
+}

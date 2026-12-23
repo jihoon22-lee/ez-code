@@ -127,6 +127,11 @@ func (g *gate) handler(next http.Handler, tailnet bool) http.Handler {
 				http.Error(w, "요청 출처를 확인하세요.", http.StatusForbidden)
 				return
 			}
+		} else if strings.HasPrefix(r.URL.Path, benchPrefix) && !isWS && r.Method == "GET" {
+			if sources := r.Header.Values("Origin"); len(sources) > 1 || len(sources) == 1 && sources[0] != origin {
+				http.Error(w, "요청 출처를 확인하세요.", http.StatusForbidden)
+				return
+			}
 		} else if (r.Method != "GET" && r.Method != "HEAD" || isWS) && r.Header.Get("Origin") != origin {
 			http.Error(w, "요청 출처를 확인하세요.", http.StatusForbidden)
 			return
@@ -538,6 +543,7 @@ func Gateway(ctx context.Context, dist string) error {
 	target, _ := url.Parse("http://daemon")
 	proxy, agents := daemonProxies(tr, target)
 	mux := gatewayMux(proxy, agents, dist)
+	mux.Handle(benchPrefix, newBenchGateway(readBenchConfig(Root()), tr))
 	loopback, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", cfg.Local))
 	if err != nil {
 		return err
