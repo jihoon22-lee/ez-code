@@ -1,6 +1,7 @@
 // What happened to an open task, oldest first, and the box for a comment at
 // its end. Comments stand out; the rest is a line each.
-import { memo, useState } from "react";
+import { memo, useMemo, useState } from "react";
+import { shortcutLabel } from "../../lib/shortcuts";
 import type { Task, TaskEntry } from "../../lib/work";
 import { useAppStore } from "../../store/app-store";
 import { useUI } from "../../store/ui-store";
@@ -12,7 +13,7 @@ import { Section, Trouble } from "./detail-parts";
 import { GrowingText, sends } from "./GrowingText";
 import { useTaskWorkspace } from "./TaskBody";
 import type { TaskEditor } from "./task-editor";
-import { entryWords } from "./task-history";
+import { entryWords, foldEdits } from "./task-history";
 import { keepText, useTextDraft } from "./use-text-draft";
 
 const FIRST = 20;
@@ -21,7 +22,8 @@ const MORE = 50;
 export function TaskHistory({ task, editor, project }: { task: Task; editor: TaskEditor; project: string }) {
   const [count, setCount] = useState(FIRST);
   const workspace = useTaskWorkspace(project, task.links);
-  const older = task.history.length - count;
+  const history = useMemo(() => foldEdits(task.history), [task.history]);
+  const older = history.length - count;
   return (
     <Section title="기록">
       {older > 0 && (
@@ -30,8 +32,8 @@ export function TaskHistory({ task, editor, project }: { task: Task; editor: Tas
         </Button>
       )}
       <ol className="space-y-2.5">
-        {task.history.slice(-count).map((e) => (
-          <li key={e.id}>{e.kind === "comment" ? <Comment entry={e} workspace={workspace} /> : <Line entry={e} />}</li>
+        {history.slice(-count).map(({ entry, times }) => (
+          <li key={entry.id}>{entry.kind === "comment" ? <Comment entry={entry} workspace={workspace} /> : <Line entry={entry} times={times} />}</li>
         ))}
       </ol>
       <CommentBox task={task} editor={editor} />
@@ -45,18 +47,19 @@ function SessionName({ entry, children }: { entry: TaskEntry; children: string }
   const known = useAppStore((s) => Boolean(session && s.sessionsByKey[session]));
   if (!session || !known) return <span title={entry.label}>{children}</span>;
   return (
-    <button type="button" title={`세션 열기: ${entry.label ?? ""}`} onClick={() => useUI.getState().openSession(session)} className="touch-hit text-accent hover:underline cursor-pointer">
+    <button type="button" title={`세션 열기: ${entry.label ?? ""}`} onClick={() => useUI.getState().openSession(session)} className="touch-hit text-text underline decoration-border2 underline-offset-2 hover:decoration-current cursor-pointer">
       {children}
     </button>
   );
 }
 
-const Line = memo(function Line({ entry }: { entry: TaskEntry }) {
+const Line = memo(function Line({ entry, times }: { entry: TaskEntry; times: number }) {
   const { lead, rest } = entryWords(entry);
   return (
     <p className="text-[12.5px] text-dim break-words">
       <SessionName entry={entry}>{lead}</SessionName>
-      {rest} <Ago at={entry.at} className="ml-1 text-[12px] text-faint whitespace-nowrap" />
+      {rest}
+      {times > 1 && ` (${times}번)`} <Ago at={entry.at} className="text-[12px] text-faint whitespace-nowrap" />
     </p>
   );
 });
@@ -106,7 +109,7 @@ function CommentBox({ task, editor }: { task: Task; editor: TaskEditor }) {
       />
       {problem && <Trouble text={problem} />}
       <div className="flex justify-end">
-        <Button disabled={busy || !text.trim()} onClick={() => void send()} title="Ctrl+Enter 또는 ⌘+Enter">
+        <Button disabled={busy || !text.trim()} onClick={() => void send()} title={shortcutLabel("Enter")}>
           {busy ? "남기는 중…" : "댓글 남기기"}
         </Button>
       </div>

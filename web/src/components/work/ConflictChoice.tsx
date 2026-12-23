@@ -1,6 +1,6 @@
 // Two versions of one text: what the user wrote, and what somebody else saved
 // meanwhile. Neither is written over the other until the user has seen both.
-import { useMemo } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import { Button } from "../../ui/primitives";
 import { cn } from "../../lib/utils";
 
@@ -16,8 +16,14 @@ export interface ConflictChoiceProps {
 }
 
 export function ConflictChoice({ mine, theirs, onMine, onTheirs }: ConflictChoiceProps) {
+  const group = useRef<HTMLDivElement>(null);
+  // It can take the place of a field that was much higher.
+  useLayoutEffect(() => {
+    // In braces: newer browsers return a promise, which is no cleanup.
+    group.current?.scrollIntoView({ block: "nearest" });
+  }, []);
   return (
-    <div role="group" aria-label="두 글 가운데 고르기" className="rounded-md border border-warning/45 p-3 space-y-3">
+    <div ref={group} role="group" aria-label="두 글 가운데 고르기" className="scroll-mt-14 rounded-md border border-warning/45 p-3 space-y-3">
       <p role="alert" className="text-[12.5px] text-text">
         쓰는 동안 다른 곳에서 바뀌었습니다. 남길 글을 고르세요. 서로 다른 줄을 표시했습니다.
       </p>
@@ -38,15 +44,21 @@ function Version({ title, text, other }: { title: string; text: string; other: s
     const known = new Set(other.split("\n"));
     return text.split("\n").map((line) => ({ line, differs: line.trim() !== "" && !known.has(line) }));
   }, [text, other]);
+  const box = useRef<HTMLDivElement>(null);
+  // A long text opens where it begins to differ.
+  useLayoutEffect(() => {
+    const first = box.current?.querySelector<HTMLElement>("[data-differs]");
+    if (first && box.current) box.current.scrollTop = first.offsetTop - 24;
+  }, []);
   return (
     <div>
       <div className="text-[12px] font-medium text-dim">{title}</div>
-      <div tabIndex={0} role="region" aria-label={title} className="mt-1 max-h-60 overflow-y-auto rounded-md border border-border bg-bg py-1.5 text-[12.5px] leading-relaxed text-text">
+      <div ref={box} tabIndex={0} role="region" aria-label={title} className="relative mt-1 max-h-60 overflow-y-auto rounded-md border border-border bg-bg py-1.5 text-[12.5px] leading-relaxed text-text">
         {text.trim() === "" ? (
           <p className="px-2.5 text-faint">비어 있습니다</p>
         ) : (
           lines.map(({ line, differs }, i) => (
-            <div key={i} className={cn("px-2 border-l-2 whitespace-pre-wrap break-words min-h-[1lh]", differs ? "border-warning bg-warning/10" : "border-transparent")}>
+            <div key={i} data-differs={differs || undefined} className={cn("px-2 border-l-2 whitespace-pre-wrap break-words min-h-[1lh]", differs ? "border-warning bg-warning/10" : "border-transparent")}>
               {line}
             </div>
           ))

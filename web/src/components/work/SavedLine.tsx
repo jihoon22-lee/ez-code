@@ -2,10 +2,11 @@
 // Escape puts it back. What is not saved stays in the field, with the reason
 // and the ways out below it.
 import { useRef, useState } from "react";
+import { isImeEnter } from "../../lib/shortcuts";
 import { cn } from "../../lib/utils";
 import { keepWorkDraft } from "../../store/work-drafts";
 import { ConflictChoice } from "./ConflictChoice";
-import { composing, GrowingText } from "./GrowingText";
+import { GrowingText } from "./GrowingText";
 import { Trouble } from "./detail-parts";
 import type { Outcome } from "./task-editor";
 import { keepText, textDraft, useTextDraft } from "./use-text-draft";
@@ -73,7 +74,7 @@ export function SavedLine({
           if (!failed) void save();
         }}
         onKeyDown={(e) => {
-          if (composing(e)) return;
+          if (isImeEnter(e)) return;
           if (e.key === "Enter") {
             e.preventDefault();
             void save();

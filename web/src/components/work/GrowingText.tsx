@@ -1,14 +1,11 @@
 // A text field as high as its text. A copy of the text lies in the same grid
 // cell and gives the height, so nothing is measured while the user types.
-import type { Ref, TextareaHTMLAttributes } from "react";
+import type { KeyboardEvent, Ref, TextareaHTMLAttributes } from "react";
+import { isImeEnter } from "../../lib/shortcuts";
 import { cn } from "../../lib/utils";
 
-/** An input method takes this key to finish a syllable: it is not meant for the page. */
-export const composing = (e: { nativeEvent: { isComposing?: boolean }; keyCode?: number }) => Boolean(e.nativeEvent.isComposing) || e.keyCode === 229;
-
-/** Ctrl or ⌘ with Enter. */
-export const sends = (e: { key: string; ctrlKey: boolean; metaKey: boolean; keyCode?: number; nativeEvent: { isComposing?: boolean } }) =>
-  e.key === "Enter" && (e.ctrlKey || e.metaKey) && !composing(e);
+/** Enter with Ctrl or ⌘ sends a text of several lines. */
+export const sends = (e: KeyboardEvent) => e.key === "Enter" && (e.ctrlKey || e.metaKey) && !isImeEnter(e);
 
 export function GrowingText({ className, value, ref, ...props }: Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value"> & { value: string; ref?: Ref<HTMLTextAreaElement> }) {
   return (

@@ -3,12 +3,13 @@
 import { useReducer, useRef, useState } from "react";
 import { Bot, Check, Plus, X } from "lucide-react";
 import type { Task, TaskCriterion } from "../../lib/work";
+import { isImeEnter } from "../../lib/shortcuts";
 import { cn } from "../../lib/utils";
 import { keepWorkDraft } from "../../store/work-drafts";
 import { Ago } from "../../ui/elapsed";
 import { Button } from "../../ui/primitives";
 import { Section, Trouble } from "./detail-parts";
-import { composing, GrowingText } from "./GrowingText";
+import { GrowingText } from "./GrowingText";
 import { CriteriaCount } from "./parts";
 import { SavedLine } from "./SavedLine";
 import type { TaskEditor } from "./task-editor";
@@ -142,7 +143,7 @@ function NewCriterion({ task, editor }: { task: Task; editor: TaskEditor }) {
             setProblem("");
           }}
           onKeyDown={(e) => {
-            if (e.key !== "Enter" || composing(e)) return;
+            if (e.key !== "Enter" || isImeEnter(e)) return;
             e.preventDefault();
             void add();
           }}

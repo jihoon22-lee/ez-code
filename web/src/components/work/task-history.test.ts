@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { TaskEntry } from "../../lib/work";
-import { entryWords } from "./task-history";
+import { entryWords, foldEdits } from "./task-history";
 
 const says = (e: Partial<TaskEntry>) => {
   const { lead, rest } = entryWords({ id: 1, at: 1, actor: "user", kind: "created", ...e });
@@ -26,4 +26,10 @@ it("says every entry in one plain sentence, with the particles of the words in i
   expect(says({ actor: "app", kind: "assigned", text: "토큰" })).toBe("예약이 ‘토큰’ 세션에 맡겼습니다");
   expect(says({ actor: "app", kind: "run", label: "토큰", to: "failed", text: "사용량 초과" })).toBe("‘토큰’ 세션의 실행이 실패했습니다: 사용량 초과");
   expect(says({ actor: "app", kind: "run", to: "succeeded" })).toBe("맡은 세션의 실행이 끝났습니다");
+});
+
+it("tells edits of the same thing in a row once, with the last time", () => {
+  const entry = (id: number, e: Partial<TaskEntry>): TaskEntry => ({ id, at: id, actor: "user", kind: "edited", ...e });
+  const shown = foldEdits([entry(1, { text: "body" }), entry(2, { text: "body" }), entry(3, { text: "title" }), entry(4, { kind: "comment", text: "body" }), entry(5, { kind: "comment", text: "body" }), entry(6, { text: "body" })]);
+  expect(shown.map(({ entry, times }) => [entry.id, times])).toEqual([[2, 2], [3, 1], [4, 1], [5, 1], [6, 1]]);
 });

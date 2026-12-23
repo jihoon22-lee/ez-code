@@ -41,6 +41,24 @@ export function entryWords(e: TaskEntry): EntryWords {
   return { lead, rest: `${particle} ${deed(e)}` };
 }
 
+export interface ShownEntry {
+  entry: TaskEntry;
+  /** How often it happened in a row; `entry` is the last time. */
+  times: number;
+}
+
+/** The entries with edits of the same thing, one after another, told once. */
+export function foldEdits(history: readonly TaskEntry[]): ShownEntry[] {
+  const out: ShownEntry[] = [];
+  for (const entry of history) {
+    const last = out.at(-1);
+    if (entry.kind === "edited" && last?.entry.kind === "edited" && last.entry.actor === entry.actor && last.entry.text === entry.text) {
+      out[out.length - 1] = { entry, times: last.times + 1 };
+    } else out.push({ entry, times: 1 });
+  }
+  return out;
+}
+
 function deed(e: TaskEntry): string {
   switch (e.kind) {
     case "created":
