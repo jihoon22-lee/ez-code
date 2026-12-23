@@ -14,8 +14,8 @@ const strong = `passw(?:or)?d|passphrase|secret|credential|(?:api|access|private
 
 var (
 	strongName = regexp.MustCompile(strong)
-	// variable is a name that says so little that only an assignment counts,
-	// or a header, which has a hyphen.
+	// variable is the name of an environment variable. The bare word says so
+	// little that only an assignment counts.
 	variable = regexp.MustCompile(`(?:PASS|KEY|PW)$`)
 	// counting names tell how many tokens there are, and so can the word
 	// before the name.
@@ -112,7 +112,7 @@ func valueOf(text string, start, end int) (from, to int) {
 	if !weak && !header && !strongName.MatchString(name) && !strings.Contains(name, "token") && !(option && strings.HasSuffix(name, "-pass")) {
 		return 0, 0
 	}
-	assigned := weak && !strings.Contains(strings.TrimLeft(name, "-"), "-")
+	assigned := name == "pass" || name == "key" || name == "pw"
 	quote := skip(text, end, `\"'`)
 	i := skip(text, quote, " \t")
 	switch {

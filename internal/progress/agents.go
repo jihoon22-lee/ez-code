@@ -167,7 +167,7 @@ func (t *Tracker) job(info map[string]any, at int64) bool {
 			return false
 		}
 		if ended := number(object(info["time"])["completed"]); ended > 0 {
-			at = ended
+			at = min(at, ended)
 		}
 		return t.setAgent(Agent{ID: child, Session: child, Name: clip(text(info["title"]), maxText), Kind: clip(text(info["agent"]), maxName), Status: status}, at)
 	}
@@ -177,7 +177,7 @@ func (t *Tracker) job(info map[string]any, at int64) bool {
 		return false
 	case status == "running":
 		started := number(object(info["time"])["started"])
-		if started == 0 {
+		if started == 0 || started > at {
 			started = at
 		}
 		t.jobs = append(t.jobs, job{id: id, text: clip(text(info["title"]), maxText), started: started})

@@ -17,6 +17,7 @@ type providerSnapshot struct {
 	lastSeen   int64
 	deliveries []attentionKey
 	marks      map[string]a2aMark
+	progress   map[string]storedProgress
 	sessions   []Session
 	executions map[string][]ExecutionItem
 }
@@ -41,6 +42,7 @@ func (cached providerSnapshot) apply(s *State, p *Provider, c *providerControl) 
 	for key, mark := range cached.marks {
 		s.a2aMarks[key] = mark
 	}
+	s.restoreProgress(cached.progress)
 	for _, row := range cached.sessions {
 		if row.Provider != p.ID || row.Key != p.ID+"~"+row.Native || !s.importAllows(row.Workspace, p.ID, row.Native) {
 			continue
@@ -62,7 +64,7 @@ func (cached providerSnapshot) apply(s *State, p *Provider, c *providerControl) 
 }
 
 func (s *State) readProviderSnapshot(p *Provider) (providerSnapshot, error) {
-	cached := providerSnapshot{marks: map[string]a2aMark{}, executions: map[string][]ExecutionItem{}}
+	cached := providerSnapshot{marks: map[string]a2aMark{}, progress: map[string]storedProgress{}, executions: map[string][]ExecutionItem{}}
 	receipts, err := s.registry.db.Query("SELECT session,kind,request FROM attention_delivery WHERE provider=? AND profile=?", p.ID, p.storageKey())
 	if err != nil {
 		return providerSnapshot{}, err
@@ -98,6 +100,26 @@ func (s *State) readProviderSnapshot(p *Provider) (providerSnapshot, error) {
 	}
 	err = marks.Err()
 	marks.Close()
+	if err != nil {
+		return providerSnapshot{}, err
+	}
+	// How far each session's work was and what the user has seen of it.
+	work, err := s.registry.db.Query("SELECT session,seen,run FROM session_progress WHERE substr(session,1,length(?))=?", p.storedKey(p.ID+"~"), p.storedKey(p.ID+"~"))
+	if err != nil {
+		return providerSnapshot{}, err
+	}
+	for work.Next() {
+		var key string
+		var kept storedProgress
+		if err := work.Scan(&key, &kept.seen, &kept.run); err != nil {
+			work.Close()
+			return providerSnapshot{}, err
+		}
+		_, public := splitStoredKey(key)
+		cached.progress[public] = kept
+	}
+	err = work.Err()
+	work.Close()
 	if err != nil {
 		return providerSnapshot{}, err
 	}
@@ -211,8 +233,9 @@ func (s *State) persistProvider(id string, force bool) error {
 		}
 		delete(s.a2aDirty, key)
 	}
+	work := s.progressToStore(p)
 	s.mu.Unlock()
-	err := s.writeProviderCache(id, p.storageKey(), seen, rows, changes, marks)
+	err := s.writeProviderCache(id, p.storageKey(), seen, rows, changes, marks, work)
 	if err == nil && s.telemetry != nil {
 		// Tool calls that ended are queued for the export before the tracker
 		// can evict them; nothing is queued while the export is off.
@@ -240,12 +263,19 @@ func (s *State) persistProvider(id string, force bool) error {
 			_, public := splitStoredKey(key)
 			s.a2aDirty[public] = true
 		}
+		for key := range work {
+			_, public := splitStoredKey(key)
+			s.progressDirty[public] = true
+			if r := s.progress[public]; r != nil {
+				r.stored = storedProgress{}
+			}
+		}
 		s.cacheDirty[id] = true
 		s.mu.Unlock()
 	}
 	return err
 }
-func (s *State) writeProviderCache(id, profile string, seen int64, rows []Session, changes map[string][]ExecutionItem, marks map[string]*a2aMark) error {
+func (s *State) writeProviderCache(id, profile string, seen int64, rows []Session, changes map[string][]ExecutionItem, marks map[string]*a2aMark, work map[string]*storedProgress) error {
 	tx, err := s.registry.db.Begin()
 	if err != nil {
 		return err
@@ -278,6 +308,17 @@ func (s *State) writeProviderCache(id, profile string, seen int64, rows []Sessio
 		} else {
 			_, err = tx.Exec(`INSERT INTO a2a_task_state(session,state,since) VALUES(?,?,?)
 				ON CONFLICT(session) DO UPDATE SET state=excluded.state,since=excluded.since`, key, mark.State, mark.Since)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	for key, kept := range work {
+		if kept == nil {
+			_, err = tx.Exec("DELETE FROM session_progress WHERE session=?", key)
+		} else {
+			_, err = tx.Exec(`INSERT INTO session_progress(session,seen,run) VALUES(?,?,?)
+				ON CONFLICT(session) DO UPDATE SET seen=excluded.seen,run=excluded.run`, key, kept.seen, kept.run)
 		}
 		if err != nil {
 			return err

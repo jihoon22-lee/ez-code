@@ -75,10 +75,7 @@ func (s *State) sessionActivity(row Session, typ string, data, event obj) Sessio
 		if typ == "session.step.started" {
 			// A compaction has no model step of its own. One in the run of a
 			// compaction the user asked for is a prompt sent meanwhile: the
-			// run finishes a task after all, and the compaction has been seen.
-			if armed, ok := strings.CutSuffix(s.pushArmed[row.Key], compactionOnly); ok {
-				s.pushArmed[row.Key] = armed
-			}
+			// compaction has been seen.
 			if next.Compaction.Reason == "manual" && next.Compaction.State != "running" {
 				next.Compaction = SessionCompaction{}
 			}
@@ -97,13 +94,6 @@ func (s *State) sessionActivity(row Session, typ string, data, event obj) Sessio
 		}
 	case "session.compaction.started":
 		next.Compaction = SessionCompaction{State: "running", Reason: clippedText(str(data["reason"]), 40), Started: eventTime(event)}
-		if str(data["reason"]) == "manual" {
-			// A compaction the user asked for is its own run: not a finished
-			// task, unless a model step follows in the same run.
-			if armed := s.pushArmed[row.Key]; armed != "" && !strings.HasSuffix(armed, compactionOnly) {
-				s.pushArmed[row.Key] = armed + compactionOnly
-			}
-		}
 	case "session.compaction.ended":
 		next.Compaction = SessionCompaction{State: "ended", Reason: clippedText(str(data["reason"]), 40),
 			Started: row.Compaction.Started, Ended: eventTime(event)}
@@ -118,10 +108,6 @@ func (s *State) sessionActivity(row Session, typ string, data, event obj) Sessio
 	}
 	return next
 }
-
-// compactionOnly marks, in State.pushArmed, a run that so far only compacted
-// the conversation on request: its end is not announced.
-const compactionOnly = "~compaction"
 
 func eventTime(event obj) int64 {
 	if created, ok := event["created"].(float64); ok && created > 0 {
@@ -419,6 +405,7 @@ func (s *State) emitShellOutput(f *shellFollow, command, output string) bool {
 	update := obj{"key": f.key, "messageID": f.message, "call": f.call, "name": f.name, "status": "running", "summary": clippedText(f.command, 240)}
 	if output != "" {
 		update["output"] = output
+		s.heardProgress(f.key)
 	}
 	s.emit(f.key, "tool-update", update)
 	return true

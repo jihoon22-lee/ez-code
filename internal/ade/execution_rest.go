@@ -133,6 +133,11 @@ func v2ExecutionTool(sessionID, messageID string, tool obj) ([]obj, error) {
 		return nil, errors.New("invalid native execution tool")
 	}
 	data := obj{"sessionID": sessionID, "assistantMessageID": messageID, "id": tool["id"], "name": tool["name"]}
+	for _, key := range []string{"input", "metadata"} {
+		if value, ok := state[key].(map[string]any); ok {
+			data[key] = value
+		}
+	}
 	events := []obj{v2ExecutionEvent("session.tool.input.started", created, data)}
 	status := str(state["status"])
 	switch status {

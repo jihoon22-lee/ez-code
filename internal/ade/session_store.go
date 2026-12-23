@@ -72,7 +72,8 @@ func (s *State) backupLegacyStores(ctx context.Context) error {
           UNION ALL SELECT 1 FROM session_plans UNION ALL SELECT 1 FROM session_archives
           UNION ALL SELECT 1 FROM read_only_reviews UNION ALL SELECT 1 FROM import_sessions
           UNION ALL SELECT 1 FROM generated_surfaces UNION ALL SELECT 1 FROM scoped_surfaces
-          UNION ALL SELECT 1 FROM message_index_progress UNION ALL SELECT 1 FROM a2a_task_state)`).Scan(&needed)
+          UNION ALL SELECT 1 FROM message_index_progress UNION ALL SELECT 1 FROM a2a_task_state
+          UNION ALL SELECT 1 FROM session_progress)`).Scan(&needed)
 	if err != nil || !needed {
 		return err
 	}
@@ -143,7 +144,7 @@ func hasLegacyRecords(ctx context.Context, db *sql.DB, provider string) (bool, e
 	// The table names are compile-time constants. Compare the whole provider
 	// prefix, including the separator, even for IDs containing '_' or '%'.
 	var probes []string
-	for _, t := range []string{"shared_values", "usage_sessions", "session_checkpoints", "session_archives", "session_plans", "read_only_reviews", "prompt_queue", "prompt_schedules", "boundary_grants", "message_index_progress", "a2a_task_state", "checkpoint_failures", "checkpoint_restore_failures", "usage_ledger"} {
+	for _, t := range []string{"shared_values", "usage_sessions", "session_checkpoints", "session_archives", "session_plans", "read_only_reviews", "prompt_queue", "prompt_schedules", "boundary_grants", "message_index_progress", "a2a_task_state", "session_progress", "checkpoint_failures", "checkpoint_restore_failures", "usage_ledger"} {
 		probes = append(probes, fmt.Sprintf("SELECT 1 FROM %s WHERE instr(session,?1)=1", t))
 	}
 	for _, t := range []string{"generated_surfaces", "scoped_surfaces", "import_sessions", "prompt_schedules"} {

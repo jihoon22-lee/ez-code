@@ -352,6 +352,12 @@
     },
     {
       "type": "table",
+      "name": "session_progress",
+      "table": "session_progress",
+      "sql": "CREATE TABLE session_progress(session TEXT PRIMARY KEY, seen INTEGER NOT NULL, run TEXT NOT NULL)"
+    },
+    {
+      "type": "table",
       "name": "shared_values",
       "table": "shared_values",
       "sql": "CREATE TABLE shared_values( kind TEXT NOT NULL, session TEXT NOT NULL, value TEXT NOT NULL, revision INTEGER NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY(kind, session))"
@@ -1572,6 +1578,23 @@
       },
       {
         "name": "items",
+        "type": "TEXT",
+        "notNull": true
+      }
+    ],
+    "session_progress": [
+      {
+        "name": "session",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "seen",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "run",
         "type": "TEXT",
         "notNull": true
       }

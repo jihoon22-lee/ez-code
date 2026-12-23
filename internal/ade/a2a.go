@@ -620,7 +620,7 @@ func (s *State) a2aObserveLocked(key string, now int64) a2aMark {
 	if !ok {
 		return a2aMark{}
 	}
-	state := a2aTaskState(row, s.submitting[key], s.a2aFormsWaitingLocked(key), a2aLastRun(s.executions[key]))
+	state := a2aTaskState(row, s.submitting[key] || s.agentsAtWork(key), s.a2aFormsWaitingLocked(key), a2aLastRun(s.executions[key]))
 	mark, known := s.a2aMarks[key]
 	if known && mark.State == state {
 		return mark

@@ -165,7 +165,8 @@ type State struct {
 	// schedules queues scheduled prompts when they are due.
 	schedules *scheduler
 	// pushArmed holds the sessions whose run started on the live stream of
-	// a Provider process (its epoch); the end of that run is announced once.
+	// a Provider process (its epoch); the end of that work is announced once
+	// (announceEnd).
 	pushArmed map[string]string
 	// shellFollows read the output of running shell tools (provider and
 	// shell ID -> follow); see native_features.go.
@@ -184,6 +185,13 @@ type State struct {
 	// a2aMark); a2aDirty names the marks the Provider cache has yet to store.
 	a2aMarks map[string]a2aMark
 	a2aDirty map[string]bool
+	// progress is what each session's agent is doing (see progress.go);
+	// progressDirty names those the Provider cache has yet to store, queued
+	// counts the prompts that wait in the queue, by stored key.
+	progress      map[string]*sessionProgress
+	progressDirty map[string]bool
+	queued        map[string]int
+	queueSight    queueSight
 }
 
 func newState() *State {
@@ -285,6 +293,7 @@ func (s *State) emit(key, kind string, data any) {
 		s.broker.publish(entry, currentEpoch)
 	}
 	s.a2aObserveEvent(key, kind, data)
+	s.observeProgressChange(key, kind, data)
 }
 
 var nativeErrorName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.]{0,63}$`)
@@ -438,7 +447,7 @@ func (s *State) providerViews() []providerView {
 	return result
 }
 func (s *State) snapshot() obj {
-	return obj{"epoch": s.generation, "revision": s.revision, "workspace": "demo", "projects": s.projectList(), "cloneRoot": s.cloneDirectory(), "features": daemonFeatures, "providers": s.providerViews(), "sessions": s.summaries()}
+	return obj{"epoch": s.generation, "revision": s.revision, "workspace": "demo", "projects": s.projectList(), "cloneRoot": s.cloneDirectory(), "features": daemonFeatures, "providers": s.providerViews(), "sessions": s.summaries(), "progress": s.progressViews()}
 }
 func (s *State) setHealth(p *Provider, change func(*Health)) {
 	s.mu.Lock()
@@ -561,9 +570,12 @@ func (s *State) saveSession(p *Provider, key string, m obj, status string, obser
 		s.forgetToolNames(key, "")
 		s.notifyQueue()
 	}
+	s.observeProgressRow(next)
 	if old != next {
 		s.sessions[key] = next
 		s.emit("", "session", next)
+	} else {
+		s.showProgress(key)
 	}
 	s.trust.place(key, next.Workspace)
 	s.observeExecutionSummary(p, next)
@@ -789,6 +801,7 @@ func (s *State) removeSession(key string) {
 // A storage switch unloads the row without telling browsers to delete
 // their own unsent drafts and pending queue entries.
 func (s *State) detachSession(key string) {
+	s.progressGone(key)
 	s.removeAttention(key)
 	delete(s.executions, key)
 	s.dirtyExecutions[key] = true
@@ -1266,6 +1279,9 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 	}
 	if ok {
 		s.observeExecutionEvent(p, row, typ, data, e)
+		if s.observeProgressEvent(row, typ, data, e) {
+			defer s.showProgress(key)
+		}
 	}
 	if lifecycle || attention {
 		scope := s.eventScope(p, e, data, row)
@@ -1393,19 +1409,6 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 		delete(s.pushArmed, key)
 	case "session.status":
 		status = str(object(data["status"])["type"])
-	}
-	// Only the stream says how a run ended; a list read sees just "idle".
-	// One notification per run that started on the stream, for top-level
-	// sessions (a sub-agent's run is part of its parent's).
-	// A run armed by an earlier process of the Provider ended with it.
-	if status == "succeeded" || status == "failed" {
-		// A run that only compacted the conversation on request carries a
-		// mark after the epoch and is not announced (see sessionActivity).
-		armed := s.pushArmed[key]
-		delete(s.pushArmed, key)
-		if armed == p.epoch && row.ParentNative == "" {
-			s.push.post(turnEndPush(row, status == "failed"))
-		}
 	}
 	if status != "" {
 		s.markNativeChange(p.ID, row.Workspace, id)

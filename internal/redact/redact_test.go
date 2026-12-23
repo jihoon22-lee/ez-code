@@ -78,6 +78,7 @@ func TestSecretsAreLeftOut(t *testing.T) {
 		"upper case":        "DB_PW=hunter2 MY_KEY=hunter2 run",
 		"korean":            "비밀번호: hunter2",
 		"variables":         "SSHPASS=hunter2 DBPASS=hunter2 TS_AUTHKEY=hunter2 docker run -eDB_PASS=hunter2 x",
+		"key with a colon":  `API_KEY: hunter2 {"OPENAI_API_KEY":"hunter2"} DB_PASS: hunter2 APIKEY: hunter2`,
 		"header key":        "X-AUTH-KEY: hunter2",
 		"long options":      "tool --db-pass hunter2 --admin-pass=hunter2",
 		"invalid token":     "invalid token: hunter2",
