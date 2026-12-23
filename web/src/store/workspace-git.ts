@@ -25,6 +25,8 @@ export interface GitStatus {
   changes?: GitChange[];
   staged?: GitChange[];
   unstaged?: GitChange[];
+  /** There are more changes than these lists hold. */
+  truncated?: boolean;
   commits?: { hash: string; subject: string; author: string; date: string }[];
 }
 
