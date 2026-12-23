@@ -66,7 +66,13 @@ async function toOverview(page: Page) {
 
 async function openSession(page: Page, title: string, key: string) {
   await toOverview(page);
-  await page.getByText(title, { exact: true }).filter({ visible: true }).first().click();
+  // On a phone a session that waits for an answer has no row: it is opened from its request.
+  await page
+    .getByText(title, { exact: true })
+    .or(page.getByRole("button", { name: "세션 열기", exact: true }))
+    .filter({ visible: true })
+    .first()
+    .click();
   const pane = page.locator(`[data-session-key="${key.replace(/["\\]/g, "\\$&")}"]`);
   await expect(pane).toBeVisible({ timeout: 30_000 });
   return pane;
