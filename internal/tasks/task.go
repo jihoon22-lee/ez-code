@@ -15,6 +15,7 @@ import (
 type stored struct {
 	Task
 	position int64
+	decided  int64 // when the user or an agent last gave it its status
 	list     checklist
 }
 
@@ -47,8 +48,8 @@ func (v view) task(ref string) (stored, error) {
 	column, key := taskKey(ref)
 	var t stored
 	var err error
-	row := v.q.QueryRowContext(v.ctx, "SELECT "+rowColumns+",body,position FROM tasks WHERE place=? AND "+column+"=?", v.place, key)
-	if t.Row, t.list, err = scanRow(row.Scan, &t.Body, &t.position); err != nil {
+	row := v.q.QueryRowContext(v.ctx, "SELECT "+rowColumns+",body,position,decided FROM tasks WHERE place=? AND "+column+"=?", v.place, key)
+	if t.Row, t.list, err = scanRow(row.Scan, &t.Body, &t.position, &t.decided); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			err = ErrNotFound
 		}
@@ -165,9 +166,9 @@ func (s *Store) Create(ctx context.Context, place, name string, by Actor, in Dra
 			return false, err
 		}
 		id := newID("tsk_")
-		if err := w.exec(`INSERT INTO tasks(id,place,number,title,status,priority,starts,due,position,revision,author,created,updated,closed,criteria,body)
-			VALUES(?,?,?,?,?,?,?,?,?,1,?,?,?,0,?,?)`, id, w.place, number, in.Title, in.Status, in.Priority, in.Starts, in.Due, position,
-			by.Kind, w.at, w.at, list.String(), in.Body); err != nil {
+		if err := w.exec(`INSERT INTO tasks(id,place,number,title,status,priority,starts,due,position,revision,author,created,updated,closed,decided,criteria,body)
+			VALUES(?,?,?,?,?,?,?,?,?,1,?,?,?,0,?,?,?)`, id, w.place, number, in.Title, in.Status, in.Priority, in.Starts, in.Due, position,
+			by.Kind, w.at, w.at, w.at, list.String(), in.Body); err != nil {
 			return false, err
 		}
 		if err := w.setLinks(id, in.Links...); err != nil {
@@ -297,6 +298,9 @@ func (w *txn) update(t *stored, in Change) (bool, error) {
 	}
 	if entered != nil {
 		log = append(log, *entered)
+		if w.by.Kind != App {
+			t.decided = w.at
+		}
 	}
 	if len(log) > 0 {
 		t.Revision++
@@ -314,9 +318,9 @@ func (w *txn) update(t *stored, in Change) (bool, error) {
 	if len(log) > 0 {
 		t.Updated = w.at
 	}
-	if err := w.exec(`UPDATE tasks SET title=?,body=?,criteria=?,status=?,priority=?,starts=?,due=?,position=?,revision=?,updated=?,closed=?
+	if err := w.exec(`UPDATE tasks SET title=?,body=?,criteria=?,status=?,priority=?,starts=?,due=?,position=?,revision=?,updated=?,closed=?,decided=?
 		WHERE place=? AND id=?`, t.Title, t.Body, t.list.String(), t.Status, t.Priority, t.Starts, t.Due, t.position, t.Revision, t.Updated, t.Closed,
-		w.place, t.ID); err != nil {
+		t.decided, w.place, t.ID); err != nil {
 		return false, err
 	}
 	if err := w.linkSession(t); err != nil {

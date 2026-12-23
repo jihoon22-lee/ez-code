@@ -34,12 +34,12 @@ func filled(b *testing.B, open int) *Store {
 			status, closed = Done, i+1
 		}
 		id := fmt.Sprintf("tsk_%016x", i)
-		exec(`INSERT INTO tasks(id,place,number,title,status,priority,starts,due,position,revision,author,created,updated,closed,criteria,body)
-			VALUES(?,?,?,?,?,0,'','',?,1,'user',1,?,?,?,?)`, id, "/place", i+1, fmt.Sprintf("작업 %d의 제목", i+1), status, int64(i)*gap, i, closed, list.String(), task)
+		exec(`INSERT INTO tasks(id,place,number,title,status,priority,starts,due,position,revision,author,created,updated,closed,decided,criteria,body)
+			VALUES(?,?,?,?,?,0,'','',?,1,'user',1,?,?,1,?,?)`, id, "/place", i+1, fmt.Sprintf("작업 %d의 제목", i+1), status, int64(i)*gap, i, closed, list.String(), task)
 		for range 2 {
 			exec("INSERT INTO task_history(item,at,actor,session,kind,detail) VALUES(?,1,'agent','codex~1','comment',?)", id, `{"text":"시험을 돌렸고 모두 통과했다. See the log for details."}`)
 		}
-		exec("INSERT INTO task_links(item,kind,target,label,role,created) VALUES(?,'session',?,'세션 제목','assigned',1)", id, fmt.Sprint("codex~", i))
+		exec("INSERT INTO task_links(item,kind,target,label,role,created,heard) VALUES(?,'session',?,'세션 제목','assigned',1,1)", id, fmt.Sprint("codex~", i))
 	}
 	for i := range maxNotes {
 		exec("INSERT INTO notes(id,place,title,pinned,revision,author,editor,created,updated,body) VALUES(?,?,?,0,1,'user','user',1,?,?)",

@@ -220,11 +220,13 @@ func (v view) links(items ...string) (map[string][]Link, error) {
 	return out, err
 }
 
-// setLinks adds links to an item. One it has already gets the new label and role.
+// setLinks adds links to an item. One it has already gets the new label and
+// role. Of a session the task is given to, only the runs from now on count.
 func (w *txn) setLinks(item string, links ...Link) error {
 	for _, l := range links {
-		if err := w.exec(`INSERT INTO task_links(item,kind,target,label,role,created) VALUES(?,?,?,?,?,?)
-			ON CONFLICT(item,kind,target) DO UPDATE SET label=excluded.label, role=excluded.role`,
+		if err := w.exec(`INSERT INTO task_links(item,kind,target,label,role,created,heard) VALUES(?1,?2,?3,?4,?5,?6,?6)
+			ON CONFLICT(item,kind,target) DO UPDATE SET label=excluded.label, role=excluded.role,
+			heard=CASE WHEN role=excluded.role THEN heard ELSE excluded.heard END`,
 			item, l.Kind, l.Target, l.Label, l.Role, w.at); err != nil {
 			return err
 		}
