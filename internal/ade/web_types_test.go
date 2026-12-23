@@ -90,6 +90,7 @@ var webTypes = []webType{
 	exported[workHit]("WorkHit"),
 	exported[taskAssignment]("TaskAssignment"),
 	exported[assignedTask]("AssignedTask"),
+	exported[handoffAnswer]("HandoffAnswer"),
 	exported[tasks.Named]("TaskName"),
 	exported[commands.Command]("ProjectCommand"),
 	exported[commands.Run]("CommandRun"),

@@ -138,9 +138,12 @@ func (by Actor) fromAgent(texts ...*string) {
 		return
 	}
 	for _, text := range texts {
-		*text = redact.Prose(visible(lines(*text)))
+		*text = Cleaned(*text)
 	}
 }
+
+// Cleaned is a text as the store keeps it when an agent wrote it.
+func Cleaned(text string) string { return redact.Prose(visible(lines(text))) }
 
 // visible leaves out what nobody sees: control characters and those that are
 // drawn as nothing. A person would decide on something else than the next model

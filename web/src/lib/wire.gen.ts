@@ -840,6 +840,17 @@ export interface AssignedTask {
   task: Task;
 }
 
+export interface HandoffAnswer {
+  note: Note;
+  /** the task it is linked to */
+  task?: string;
+  /**
+   * Asked: the session was asked to add what it knows. One without
+   * ez-code's tools cannot.
+   */
+  asked: boolean;
+}
+
 /** Named is a task by its number and title. */
 export interface TaskName {
   id: string;

@@ -282,7 +282,7 @@ func (t *taskService) handOver(ctx context.Context, tx *sql.Tx, place, id string
 	if err != nil {
 		return err
 	}
-	text, err := task.Prompt(note, p.ezTools)
+	text, err := t.promptFor(ctx, place, task, note, p.ezTools)
 	if err != nil {
 		return err
 	}
@@ -303,7 +303,7 @@ func (t *taskService) promptOf(_ http.ResponseWriter, r *http.Request, at taskSc
 	t.s.mu.Lock()
 	p := t.s.providers[provider]
 	t.s.mu.Unlock()
-	text, err := task.Prompt("", p != nil && p.ezTools)
+	text, err := t.promptFor(r.Context(), at.place, task, "", p != nil && p.ezTools)
 	if err != nil {
 		return nil, err
 	}

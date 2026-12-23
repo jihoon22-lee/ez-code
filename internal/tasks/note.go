@@ -2,7 +2,9 @@ package tasks
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"strings"
 )
@@ -56,6 +58,22 @@ func (s *Store) Note(ctx context.Context, place, id string) (n Note, err error) 
 // CreateNote makes a note. name is what the Project is called now, for the
 // export.
 func (s *Store) CreateNote(ctx context.Context, place, name string, by Actor, in NoteDraft) (Note, error) {
+	return s.createNote(ctx, place, name, newID("nte_"), by, in)
+}
+
+// KeepNote makes a note for a request that can be sent again: the note it made
+// the first time is left as it is by now.
+func (s *Store) KeepNote(ctx context.Context, place, name, request string, by Actor, in NoteDraft) (Note, error) {
+	sum := sha256.Sum256([]byte(request))
+	id := "nte_" + hex.EncodeToString(sum[:8])
+	n, err := s.Note(ctx, place, id)
+	if !errors.Is(err, ErrNotFound) {
+		return n, err
+	}
+	return s.createNote(ctx, place, name, id, by, in)
+}
+
+func (s *Store) createNote(ctx context.Context, place, name, id string, by Actor, in NoteDraft) (Note, error) {
 	in, err := in.check(by)
 	if err != nil {
 		return Note{}, err
@@ -71,7 +89,6 @@ func (s *Store) CreateNote(ctx context.Context, place, name string, by Actor, in
 		if err := w.enter(name); err != nil {
 			return false, err
 		}
-		id := newID("nte_")
 		if err := w.exec("INSERT INTO notes(id,place,title,pinned,revision,author,editor,created,updated,body) VALUES(?,?,?,?,1,?,?,?,?,?)",
 			id, w.place, in.Title, in.Pinned, by.Kind, by.Kind, w.at, w.at, in.Body); err != nil {
 			return false, err

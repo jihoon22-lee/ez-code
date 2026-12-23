@@ -2,6 +2,7 @@ package ade
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -286,40 +287,48 @@ func (s *State) showChanges(w http.ResponseWriter, r *http.Request) {
 	defer release()
 	ctx, cancel := context.WithTimeout(r.Context(), 2*gitReadTimeout)
 	defer cancel()
-	root, err := openWorkspaceRoot(ws.Directory)
+	out, err := changesSince(ctx, ws, base)
+	if errors.Is(err, errNoCommit) {
+		http.NotFound(w, r)
+		return
+	}
 	if err != nil {
 		gitUnavailable(w, err)
 		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, out)
+}
+
+var errNoCommit = errors.New("the repository has no such commit")
+
+// changesSince compares the files of a Workspace with a commit.
+func changesSince(ctx context.Context, ws Workspace, base string) (flowChanges, error) {
+	out := flowChanges{Base: base}
+	root, err := openWorkspaceRoot(ws.Directory)
+	if err != nil {
+		return out, err
 	}
 	defer root.Close()
 	g, available, err := discoverGit(ctx, root)
 	if err != nil {
-		gitUnavailable(w, err)
-		return
+		return out, err
 	}
 	if !available || !g.hasCommit(ctx, base) {
-		http.NotFound(w, r)
-		return
+		return out, errNoCommit
 	}
 	side, err := openSideGit(ctx, workspaceFDPath(root))
 	if err != nil {
-		gitUnavailable(w, err)
-		return
+		return out, err
 	}
 	defer side.close()
-	out := flowChanges{Base: base}
-	if out.Tree, err = side.tree(ctx); err == nil {
-		out.Files, out.More, err = side.changes(ctx, base, out.Tree)
+	if out.Tree, err = side.tree(ctx); err != nil {
+		return out, err
 	}
-	if err != nil {
-		gitUnavailable(w, err)
-		return
-	}
-	if len(out.Files) > gitChangeLimit {
+	if out.Files, out.More, err = side.changes(ctx, base, out.Tree); len(out.Files) > gitChangeLimit {
 		out.Files, out.More = out.Files[:gitChangeLimit], true
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, out)
+	return out, err
 }
 
 func (g gitWorkspace) hasCommit(ctx context.Context, commit string) bool {
