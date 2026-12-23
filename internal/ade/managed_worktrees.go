@@ -83,6 +83,9 @@ func (t *worktreeService) worktreesOf(ctx context.Context, project string) ([]pr
 			continue
 		}
 		one := projectWorktree{ID: item.ID, Source: item.Source, Workspace: item.Workspace, Directory: item.Directory, Status: item.Status, From: strings.TrimPrefix(item.Branch, localBranch)}
+		if item.Status == "archived" {
+			one.Workspace = "" // the record keeps it, the Project no longer has it
+		}
 		one.Branch = checkedOutBranch(ctx, Workspace{Directory: item.Directory})
 		list = append(list, one)
 		places = append(places, managedDir(item.ID, false)) // as a task knows it, wherever it is now

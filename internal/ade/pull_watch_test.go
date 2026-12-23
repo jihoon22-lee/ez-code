@@ -314,7 +314,7 @@ func TestWorktreesOfAProject(t *testing.T) {
 		t.Fatal(w.Code, w.Body)
 	}
 	away := list()
-	if len(away) != 1 || away[0].Status != "archived" || away[0].Directory != managedDir(item.ID, true) || away[0].Branch != got[0].Branch || away[0].Task == nil || away[0].Task.ID != made.Task.ID {
+	if len(away) != 1 || away[0].Status != "archived" || away[0].Workspace != "" || away[0].Directory != managedDir(item.ID, true) || away[0].Branch != got[0].Branch || away[0].Task == nil || away[0].Task.ID != made.Task.ID {
 		t.Errorf("%+v", away)
 	}
 	if w := f.call(t, "GET", "/api/projects/nowhere/worktrees", nil); w.Code != 404 {
