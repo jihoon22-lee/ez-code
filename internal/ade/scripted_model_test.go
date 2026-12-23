@@ -30,7 +30,9 @@ type scriptedModel struct {
 	mu  sync.Mutex
 	// tools are the names of all tools a request has offered.
 	tools []string
-	// results are the tool results of the latest request.
+	// system and results are the instructions and the tool results of the
+	// latest request.
+	system  string
 	results []string
 	calls   int
 }
@@ -55,9 +57,11 @@ func newScriptedModel(t *testing.T, script func(user string, results int) script
 			http.Error(w, "invalid request", http.StatusBadRequest)
 			return
 		}
-		user, results := "", []string(nil)
+		system, user, results := "", "", []string(nil)
 		for _, msg := range body.Messages {
 			switch msg.Role {
+			case "system", "developer":
+				system += string(msg.Content)
 			case "user":
 				user, results = string(msg.Content), nil
 			case "tool":
@@ -65,7 +69,7 @@ func newScriptedModel(t *testing.T, script func(user string, results int) script
 			}
 		}
 		m.mu.Lock()
-		m.results = results
+		m.system, m.results = system, results
 		m.calls++
 		number := m.calls
 		for _, tool := range body.Tools {

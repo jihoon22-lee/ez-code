@@ -250,11 +250,14 @@ func checkRealSurfaceCalls(t *testing.T, s *State, work, agent string, start fun
 		}()
 	})
 	model.mu.Lock()
-	results := strings.Join(model.results, "\n")
+	system, results := model.system, strings.Join(model.results, "\n")
 	count := len(model.results)
 	model.mu.Unlock()
 	if count != 3 || !strings.Contains(results, "One row.") || !strings.Contains(results, "the second") || !strings.Contains(results, "denied") && !strings.Contains(results, "could not be confirmed") {
 		t.Fatalf("tool results = %s (tools %v)", results, model.tools)
+	}
+	if !strings.Contains(system, "ez-code renders interactive A2UI") {
+		t.Fatalf("the model did not get the UI guide: %s", system)
 	}
 	stored, err := s.surfaces.listSurfaces(owner, p)
 	if err != nil || len(stored) != 2 {
