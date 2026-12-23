@@ -10,6 +10,24 @@
     },
     {
       "type": "index",
+      "name": "command_runs_active",
+      "table": "command_runs",
+      "sql": "CREATE INDEX command_runs_active ON command_runs(state) WHERE state IN ('waiting','running')"
+    },
+    {
+      "type": "index",
+      "name": "command_runs_project",
+      "table": "command_runs",
+      "sql": "CREATE INDEX command_runs_project ON command_runs(project)"
+    },
+    {
+      "type": "index",
+      "name": "command_runs_workspace",
+      "table": "command_runs",
+      "sql": "CREATE INDEX command_runs_workspace ON command_runs(workspace, command)"
+    },
+    {
+      "type": "index",
       "name": "generated_surfaces_call",
       "table": "generated_surfaces",
       "sql": "CREATE UNIQUE INDEX generated_surfaces_call ON generated_surfaces(provider,epoch,native,message,call_id) WHERE call_id\u003c\u003e''"
@@ -130,6 +148,12 @@
     },
     {
       "type": "index",
+      "name": "project_commands_project",
+      "table": "project_commands",
+      "sql": "CREATE INDEX project_commands_project ON project_commands(project, position)"
+    },
+    {
+      "type": "index",
       "name": "scoped_surfaces_slot",
       "table": "scoped_surfaces",
       "sql": "CREATE UNIQUE INDEX scoped_surfaces_slot ON scoped_surfaces(project, workspace, slot)"
@@ -220,6 +244,12 @@
     },
     {
       "type": "table",
+      "name": "command_runs",
+      "table": "command_runs",
+      "sql": "CREATE TABLE command_runs( id TEXT PRIMARY KEY, project TEXT NOT NULL, workspace TEXT NOT NULL, command TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, state TEXT NOT NULL, exit INTEGER NOT NULL, reason TEXT NOT NULL, head TEXT NOT NULL, tree TEXT NOT NULL, created INTEGER NOT NULL, started INTEGER NOT NULL, ended INTEGER NOT NULL, cut INTEGER NOT NULL, output TEXT NOT NULL)"
+    },
+    {
+      "type": "table",
       "name": "config_trust_carried",
       "table": "config_trust_carried",
       "sql": "CREATE TABLE config_trust_carried(project TEXT PRIMARY KEY)"
@@ -286,9 +316,15 @@
     },
     {
       "type": "table",
+      "name": "project_commands",
+      "table": "project_commands",
+      "sql": "CREATE TABLE project_commands( id TEXT PRIMARY KEY, project TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, minutes INTEGER NOT NULL, position INTEGER NOT NULL, script TEXT NOT NULL)"
+    },
+    {
+      "type": "table",
       "name": "projects",
       "table": "projects",
-      "sql": "CREATE TABLE projects(id TEXT PRIMARY KEY,name TEXT NOT NULL,directory TEXT NOT NULL UNIQUE,repository TEXT NOT NULL, favorite INTEGER NOT NULL DEFAULT 0 CHECK(favorite IN (0,1)), sort_order INTEGER NOT NULL DEFAULT 0 CHECK(sort_order \u003e= 0), default_provider TEXT NOT NULL DEFAULT '', default_model TEXT NOT NULL DEFAULT '', default_agent TEXT NOT NULL DEFAULT '', config_trusted INTEGER NOT NULL DEFAULT 0 CHECK(config_trusted IN (0,1)))"
+      "sql": "CREATE TABLE projects(id TEXT PRIMARY KEY,name TEXT NOT NULL,directory TEXT NOT NULL UNIQUE,repository TEXT NOT NULL, favorite INTEGER NOT NULL DEFAULT 0 CHECK(favorite IN (0,1)), sort_order INTEGER NOT NULL DEFAULT 0 CHECK(sort_order \u003e= 0), default_provider TEXT NOT NULL DEFAULT '', default_model TEXT NOT NULL DEFAULT '', default_agent TEXT NOT NULL DEFAULT '', config_trusted INTEGER NOT NULL DEFAULT 0 CHECK(config_trusted IN (0,1)), github_login INTEGER NOT NULL DEFAULT 0)"
     },
     {
       "type": "table",
@@ -747,6 +783,88 @@
         "notNull": true
       }
     ],
+    "command_runs": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "project",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "workspace",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "command",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "kind",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "name",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "state",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "exit",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "reason",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "head",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "tree",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "created",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "started",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "ended",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "cut",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "output",
+        "type": "TEXT",
+        "notNull": true
+      }
+    ],
     "config_trust_carried": [
       {
         "name": "project",
@@ -1033,6 +1151,43 @@
         "notNull": true
       }
     ],
+    "project_commands": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "project",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "kind",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "name",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "minutes",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "position",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "script",
+        "type": "TEXT",
+        "notNull": true
+      }
+    ],
     "projects": [
       {
         "name": "id",
@@ -1086,6 +1241,12 @@
       },
       {
         "name": "config_trusted",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
+      },
+      {
+        "name": "github_login",
         "type": "INTEGER",
         "notNull": true,
         "default": "0"
