@@ -47,7 +47,15 @@ function SessionName({ entry, children }: { entry: TaskEntry; children: string }
   const known = useAppStore((s) => Boolean(session && s.sessionsByKey[session]));
   if (!session || !known) return <span title={entry.label}>{children}</span>;
   return (
-    <button type="button" title={`세션 열기: ${entry.label ?? ""}`} onClick={() => useUI.getState().openSession(session)} className="touch-hit text-text underline decoration-border2 underline-offset-2 hover:decoration-current cursor-pointer">
+    <Lead title={`세션 열기: ${entry.label ?? ""}`} onClick={() => useUI.getState().openSession(session)}>
+      {children}
+    </Lead>
+  );
+}
+
+function Lead({ title, onClick, children }: { title: string; onClick: () => void; children: string }) {
+  return (
+    <button type="button" title={title} onClick={onClick} className="touch-hit text-text underline decoration-border2 underline-offset-2 hover:decoration-current cursor-pointer">
       {children}
     </button>
   );
@@ -55,9 +63,16 @@ function SessionName({ entry, children }: { entry: TaskEntry; children: string }
 
 const Line = memo(function Line({ entry, times }: { entry: TaskEntry; times: number }) {
   const { lead, rest } = entryWords(entry);
+  const run = entry.kind === "check" ? entry.from : undefined;
   return (
     <p className="text-[12.5px] text-dim break-words">
-      <SessionName entry={entry}>{lead}</SessionName>
+      {run ? (
+        <Lead title="출력 보기" onClick={() => useUI.getState().setFlowDialog({ kind: "output", run })}>
+          {lead}
+        </Lead>
+      ) : (
+        <SessionName entry={entry}>{lead}</SessionName>
+      )}
       {rest}
       {times > 1 && ` (${times}번)`} <Ago at={entry.at} className="text-[12px] text-faint whitespace-nowrap" />
     </p>

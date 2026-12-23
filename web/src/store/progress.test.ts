@@ -58,6 +58,15 @@ describe("what each session is at", () => {
     expect(progressOf("p~other").state).toBe("done");
   });
 
+  it("keeps a preparation that failed until the user decides, however often they look at it", () => {
+    const failed: ProgressSummary = { state: "failed", since: 70, ended: 50, queued: 1, wait: { kind: "prepare", text: "준비" } };
+    endsAreSeenWhen(() => true);
+    progressArrived("p~a", failed);
+    progressSeen(["p~a"]);
+    expect(progressOf("p~a")).toEqual(failed);
+    expect(now().places["p~a"].group).toBe("failed");
+  });
+
   it("takes an end out of the news once it was looked at, and leaves work alone", () => {
     progressArrived("p~a", { state: "failed", ended: 50 });
     progressArrived("p~b", working());

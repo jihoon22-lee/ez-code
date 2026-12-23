@@ -2,7 +2,7 @@
 // drew in a conversation, the end of a run. A push for the same event has the
 // same tag, so the browser shows one of the two (lib/tab-notification.ts).
 import { useEffect } from "react";
-import { askText, failureText, resultText } from "../lib/progress";
+import { askText, failureText, resultText, unprepared } from "../lib/progress";
 import type { ProgressSummary } from "../lib/types";
 import { getSessionForest } from "../lib/session-forest";
 import { showTabNotification } from "../lib/tab-notification";
@@ -22,10 +22,11 @@ function show(title: string, body: string, tag: string, session: string) {
  * session met for the first time is none, and neither is work that a Provider
  * took down with it: all of its sessions end then at once.
  */
-export function newsOf(was: ProgressSummary | undefined, now: ProgressSummary): "form" | "done" | "failed" | "" {
+export function newsOf(was: ProgressSummary | undefined, now: ProgressSummary): "form" | "done" | "failed" | "unprepared" | "" {
   if (!was) return "";
   if (now.state === "reply") return now.ask?.kind === "form" && was.ask?.kind !== "form" ? "form" : "";
   if (now.state !== "done" && now.state !== "failed") return "";
+  if (unprepared(now)) return unprepared(was) && was.state === "failed" && was.since === now.since ? "" : "unprepared";
   if (now.outcome === "cut" || (now.state === was.state && now.ended === was.ended)) return "";
   return now.state;
 }
@@ -53,6 +54,7 @@ export function TabNotifications() {
         if (!news) continue;
         const title = `"${sessionsByKey[key]?.title || UNTITLED}"`;
         if (news === "form") show("ez-code 응답 필요", `${title} ${askText(now.ask!)}`, `ez-form-${key}`, key);
+        else if (news === "unprepared") show("ez-code 준비 명령 실패", `${title} ${failureText(now)}`, `ez-done-${key}`, key);
         else if (news === "failed") show("ez-code 작업 실패", `${title} ${failureText(now)}`, `ez-done-${key}`, key);
         else show("ez-code 작업 완료", `${title} ${resultText(now)}`, `ez-done-${key}`, key);
       }

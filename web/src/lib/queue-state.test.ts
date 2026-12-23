@@ -27,6 +27,11 @@ describe("queued prompt state", () => {
     expect(v.reason).toBeUndefined();
   });
 
+  it("says that an item waits for the Worktree, and what the user can do once its preparation failed", () => {
+    expect(queueItemView(item({ reason: "prepare" }), live)).toMatchObject({ phase: "waiting", canEdit: true, reason: "Worktree 준비 명령이 끝나면 보냅니다" });
+    expect(queueItemView(item({ reason: "prepare-failed" }), live).reason).toBe("Worktree 준비를 다시 실행해 마치거나 건너뛰면 보냅니다");
+  });
+
   it("stops an item queued before a Provider restart and offers resume, edit and delete", () => {
     const v = queueItemView(item({ epoch: "ep0" }), live);
     expect(v).toMatchObject({ phase: "stopped", label: "중단됨", canResume: true, canEdit: true, canRemove: true });

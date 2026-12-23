@@ -107,6 +107,12 @@ describe("whether a refused plain prompt goes to the queue by itself", () => {
     expect(queuesAfterRefusal(refusal("session-running"), false, "queue", true)).toBe(true);
   });
 
+  it("does when the Worktree is not prepared, whatever the user's choice for a run is: there is none", () => {
+    expect(queuesAfterRefusal(refusal("workspace-preparing"), false, "queue", true)).toBe(true);
+    expect(queuesAfterRefusal(refusal("workspace-preparing"), false, "steer", true)).toBe(true);
+    expect(queuesAfterRefusal(refusal("workspace-preparing"), false, "queue", false)).toBe(false);
+  });
+
   it("does not put the text into a running turn on the user's behalf", () => {
     expect(queuesAfterRefusal(refusal("session-running"), false, "steer", true)).toBe(false);
   });

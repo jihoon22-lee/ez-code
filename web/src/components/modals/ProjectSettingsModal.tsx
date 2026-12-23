@@ -11,6 +11,7 @@ import { useUI } from "../../store/ui-store";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Modal } from "../../ui/dialog";
 import { Button, Input, Select } from "../../ui/primitives";
+import { ProjectCommandsSection } from "../flow/ProjectCommandsSection";
 import { ProjectTrustNotice, WideNotice } from "../ProjectTrust";
 import { ProjectBoundarySection } from "../ProjectBoundary";
 
@@ -238,6 +239,8 @@ export function ProjectSettingsModal() {
               </div>
               {worktreeWide && <WideNotice sentence={worktreeWide} />}
             </div>
+
+            <ProjectCommandsSection project={project.id} />
 
             <ProjectBoundarySection project={project} />
 

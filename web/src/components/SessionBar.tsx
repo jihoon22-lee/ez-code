@@ -5,7 +5,7 @@ import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { Check, ChevronDown, ChevronUp, FileDiff } from "lucide-react";
 import { api } from "../lib/api";
 import { createCoalescedTask, createThrottle } from "../lib/coalesce";
-import { atWork, durationText, isFileTool, toolWords } from "../lib/progress";
+import { atWork, besidePlan, durationText, isFileTool, toolWords } from "../lib/progress";
 import type { ProgressAgent, ProgressDetail, ProgressSummary, ProgressTool, Session } from "../lib/types";
 import { cn } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
@@ -105,9 +105,8 @@ function tells(s: ProgressSummary): boolean {
 function Line({ summary, open }: { summary: ProgressSummary; open: boolean }) {
   const rest = summary.state === "idle";
   const sentence = outcomeText(summary);
-  // A command left in the background is no step of the plan the run left
-  // behind, and a plan that is done says nothing about a session at rest.
-  const plan = summary.wait?.kind === "job" || (rest && !tells(summary)) ? undefined : summary.plan;
+  // A plan that is done says nothing about a session at rest.
+  const plan = besidePlan(summary) || (rest && !tells(summary)) ? undefined : summary.plan;
   const doing = atWork(summary) || summary.state === "waiting";
   return (
     <span className="flex flex-col gap-0.5">

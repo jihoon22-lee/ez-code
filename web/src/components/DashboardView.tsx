@@ -8,7 +8,7 @@ import type { ListedSession } from "../lib/session-list";
 import type { AttentionItem, Project } from "../lib/types";
 import { cn, shortPath, workspaceLabel } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
-import { useProgressGroups, useProgressStore } from "../store/progress";
+import { isNews, useProgressGroups, useProgressStore } from "../store/progress";
 import { seeEnds } from "../store/progress-seen";
 import { useActiveRoots, useRequests } from "../store/session-lists";
 import { useStatusSurface } from "../store/scoped-surfaces";
@@ -153,6 +153,8 @@ function SessionGroup({
 }) {
   const openCollection = useUI((s) => s.openCollection);
   const ended = id === "failed" || id === "done";
+  // A preparation that failed is not over by a look at it.
+  const unseen = useProgressStore((s) => ended && sessions.some(({ key }) => s.summaries[key] && isNews(s.summaries[key])));
   const rest = sessions.length - limit;
   return (
     <section data-progress-group={id} className="space-y-2">
@@ -160,7 +162,7 @@ function SessionGroup({
         label={GROUP_LABEL[id]}
         count={sessions.length}
         action={
-          ended && (
+          unseen && (
             <Button size="xs" variant="ghost" onClick={() => seeEnds(sessions.map((s) => s.key))}>
               모두 확인
             </Button>
