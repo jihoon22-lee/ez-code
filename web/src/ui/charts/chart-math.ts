@@ -110,6 +110,27 @@ export function labelStride(count: number, width: number, labelWidth: number): n
   return Math.max(1, Math.ceil(count / fit));
 }
 
+/** Reserve room for today and the final tick before the regular stride.
+ * Edge labels shift inward, so their bar centres alone overstate the gap. */
+export function dateTicks(count: number, width: number, current: number): Set<number> {
+  const ticks = new Set<number>();
+  if (!count || width <= 0) return ticks;
+  const stride = labelStride(count, width, 48);
+  const center = (i: number) => Math.max(22, Math.min(width - 22, (i + 0.5) * width / count));
+  if (current >= 0) ticks.add(current);
+  const last = count - 1;
+  if (current < 0 || center(last) - center(current) >= 48) ticks.add(last);
+  const reserved = [...ticks];
+  let previous = -Infinity;
+  for (let i = 0; i < count; i += stride) {
+    const x = center(i);
+    if (x - previous < 48 || reserved.some((j) => Math.abs(x - center(j)) < 48)) continue;
+    ticks.add(i);
+    previous = x;
+  }
+  return ticks;
+}
+
 /**
  * Compact axis/tile number: full under 10,000 (fractions below 10 keep up to
  * two decimals, for ticks like 2.5), then 12.5K / 3.4M / 1.2B. The unit is

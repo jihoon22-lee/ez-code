@@ -152,3 +152,68 @@ test("사용량 보기: 모바일 390×844에서 카드로 표시된다", async 
   await expect(detail).toHaveCount(0);
   await context.close();
 });
+
+for (const mobile of [false, true]) {
+  const device = mobile ? "mobile" : "desktop";
+  test(`Provider × 모델 조합별 사용량과 성능 · ${device}`, async ({ browser }) => {
+    test.skip(process.env.EZ_CODE_TEST_USAGE !== "1", "Use ./scripts/test-stack usage for a seeded ledger");
+    const context = await browser.newContext({
+      viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+      isMobile: mobile, hasTouch: mobile,
+    });
+    const page = await context.newPage();
+    const { base, root } = await openPrivateBrowser(page);
+    const response = await page.request.get(base + "/api/providers/catalog");
+    expect(response.ok()).toBeTruthy();
+    const catalog = await response.json();
+    expect(Object.keys(catalog).sort()).toEqual(["features", "providers"]);
+    expect(catalog.features).toEqual(expect.arrayContaining(["provider-catalog-v1", "usage-provider-model-v1"]));
+    expect(catalog.providers).toHaveLength(registeredCount(root));
+
+    await openUsage(page, mobile);
+    const ready = page.waitForResponse((r) => r.url().includes("by=provider_model") && r.ok());
+    const groups = page.getByRole("radiogroup", { name: "분류 기준" });
+    if (mobile) await groups.getByRole("radio", { name: "조합" }).tap();
+    else await groups.getByRole("radio", { name: "프로젝트" }).press("ArrowLeft");
+    const summary = await (await ready).json();
+    const pairs = summary.breakdowns.provider_model;
+    const picker = page.getByRole("combobox", { name: "Provider × 모델" });
+    await expect(picker.locator("option")).toHaveCount(pairs.length + 1);
+    expect(pairs.length).toBeGreaterThan(1);
+    await expect(page.getByLabel("조합별 사용량 순위")).toBeVisible();
+    await expect(page.getByLabel("성능 비교 기준").getByText("조합")).toHaveAttribute("aria-pressed", "true");
+    const capture = async (name: string) => {
+      if (process.env.EZ_USAGE_SCREENSHOT_DIR) {
+        await page.evaluate(() => document.fonts.ready);
+        await page.screenshot({ path: join(process.env.EZ_USAGE_SCREENSHOT_DIR, `pair-${device}-${name}.png`), animations: "disabled" });
+      }
+    };
+    const ticks = page.locator("svg [data-date-tick]");
+    await expect(ticks.last()).toHaveAttribute("data-date-tick", summary.buckets.at(-1).key);
+    await page.evaluate(() => document.fonts.ready);
+    const boxes = await ticks.evaluateAll((nodes) => nodes.map((el) => el.getBoundingClientRect().toJSON()));
+    expect(boxes.length).toBeGreaterThan(1);
+    for (let i = 1; i < boxes.length; i++) expect(boxes[i].left).toBeGreaterThan(boxes[i - 1].right);
+    await capture("all");
+    const pair = pairs[0];
+    const filtered = (path: string) => page.waitForResponse((r) => {
+      const url = new URL(r.url());
+      return url.pathname === "/api/usage/" + path && url.searchParams.get("providerId") === pair.providerId &&
+        url.searchParams.get("modelId") === pair.modelId && r.ok();
+    });
+    const [totals, rows] = await Promise.all([filtered("summary"), filtered("sessions"), picker.selectOption(pair.key)]);
+    const result = await totals.json();
+    expect(result.totals.total).toBe(pair.total);
+    expect(result.breakdowns.provider_model).toEqual([pair]);
+    expect(result.providerModelOptions).toHaveLength(pairs.length);
+    expect((await rows.json()).rows.every((r: {provider: string}) => r.provider === pair.providerId)).toBe(true);
+    await expect(picker).toHaveValue(pair.key);
+    await expect(picker).toHaveAttribute("title", `${pair.label} (${pair.providerId})`);
+    await expect(page.getByLabel("조합별 사용량 순위").locator("li")).toHaveCount(1);
+    expect(await picker.evaluate((el) => el.getBoundingClientRect().right <= innerWidth)).toBe(true);
+    await capture("filtered");
+    await page.locator("[data-usage-performance]").evaluate((el) => el.scrollIntoView());
+    await capture("performance");
+    await context.close();
+  });
+}

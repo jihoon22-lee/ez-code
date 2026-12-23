@@ -2,7 +2,7 @@ import { AlertTriangle, BarChart3, Download, RefreshCw } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { api } from "../../lib/api";
 import type { ProviderQuotaReport } from "../../lib/types";
-import type { UsageDimension, UsageQuery, UsageSummary } from "../../lib/usage-api";
+import type { UsageDimension, UsagePair, UsageQuery, UsageSummary } from "../../lib/usage-api";
 import {
   autoBucket,
   browserZone,
@@ -49,6 +49,7 @@ const GROUPS: { id: Exclude<UsageDimension, "workspace">; label: string }[] = [
   { id: "project", label: "프로젝트" },
   { id: "model", label: "모델" },
   { id: "provider", label: "Provider" },
+  { id: "provider_model", label: "조합" },
 ];
 
 const BUCKET_NAME = { day: "일별", week: "주별", month: "월별" } as const;
@@ -292,7 +293,11 @@ export function UsageView() {
   const [preset, setPreset] = useState<RangePreset>("30d");
   const [custom, setCustom] = useState(() => presetRange("30d", new Date()));
   const [selected, setSelected] = useState<string[]>([]);
-  const [group, setGroup] = useState<Exclude<UsageDimension, "workspace">>("project");
+  const [selectedGroup, setGroup] = useState<Exclude<UsageDimension, "workspace">>("project");
+  const supportsPairs = features.includes("usage-provider-model-v1");
+  const group = !supportsPairs && selectedGroup === "provider_model" ? "project" : selectedGroup;
+  const [selectedPair, setPair] = useState<UsagePair>();
+  const pair = group === "provider_model" ? selectedPair : undefined;
   const [metric, setMetric] = useState<UsageMetric>("total");
   const [hidden, setHidden] = useState<Set<string>>(() => new Set());
   const [tableQuery, setTableQuery] = useState("");
@@ -303,11 +308,16 @@ export function UsageView() {
   const validProjects = selected.filter((id) => projects.some((p) => p.id === id));
   const projectsKey = validProjects.join(",");
   const query: UsageQuery = useMemo(
-    () => ({ from: range.from, to: range.to, tz: zone, projects: projectsKey ? projectsKey.split(",") : [] }),
-    [range.from, range.to, zone, projectsKey],
+    () => ({
+      from: range.from, to: range.to, tz: zone, projects: projectsKey ? projectsKey.split(",") : [],
+      pair: pair && { providerId: pair.providerId, modelId: pair.modelId },
+    }),
+    [range.from, range.to, zone, projectsKey, pair],
   );
   const bucket = autoBucket(range.from, range.to);
   const { summary, sessions, truncated, loading, error, unsupported, reload } = useUsageData(query, bucket, group);
+  const pairs = summary?.providerModelOptions ?? summary?.breakdowns.provider_model ?? [];
+  const pairTitle = pair ? `${pair.label} (${pair.providerId})` : "전체 조합";
   const named = (dimension: UsageDimension, key: string, label: string) => (dimension === "model" && key ? modelLabel(key) : label);
 
   const costAvailable = hasCost(summary);
@@ -452,8 +462,37 @@ export function UsageView() {
             <span className="text-[12px] text-faint" aria-hidden>
               분류
             </span>
-            <Segmented label="분류 기준" value={group} onChange={(g) => { setGroup(g); setHidden(new Set()); }} options={GROUPS} />
+            <Segmented
+              label="분류 기준"
+              value={group}
+              onChange={(g) => {
+                if (g === group) return;
+                setGroup(g);
+                setPair(undefined);
+                setHidden(new Set());
+              }}
+              options={supportsPairs ? GROUPS : GROUPS.filter((g) => g.id !== "provider_model")}
+            />
           </span>
+          {group === "provider_model" && (
+            <label className="flex min-w-0 max-w-full items-center gap-1.5 text-[12px] text-dim">
+              <span className="shrink-0">Provider × 모델</span>
+              <select
+                className="h-9 min-w-0 max-w-72 truncate rounded-lg border border-border bg-bg px-2 text-text focus:border-accent"
+                title={pairTitle}
+                aria-description={pairTitle}
+                value={pair?.key ?? ""}
+                onChange={(event) => {
+                  setPair(pairs.find((p) => p.key === event.target.value));
+                  setHidden(new Set());
+                }}
+              >
+                <option value="">전체 조합</option>
+                {pair && !pairs.some((p) => p.key === pair.key) && <option value={pair.key}>{pair.label}</option>}
+                {pairs.map((p) => <option key={p.key} value={p.key}>{p.label} ({p.providerId})</option>)}
+              </select>
+            </label>
+          )}
           <span className="inline-flex items-center gap-1.5">
             <span className="text-[12px] text-faint" aria-hidden>
               지표
@@ -489,6 +528,7 @@ export function UsageView() {
                 </Button>
               </div>
             )}
+            {pair && <p className="wrap-anywhere text-[12px] text-dim sm:hidden">{pairTitle}</p>}
             {!empty && <Kpis summary={summary} showCost={costAvailable} />}
             {!empty && (!costAvailable || !previousComparable(summary)) && (
               <p className="-mt-1 text-[12px] text-faint">
@@ -511,7 +551,7 @@ export function UsageView() {
                   description={
                     noLedgerYet
                       ? "세션 기록을 읽는 대로 여기에 표시됩니다. 응답이 끝난 세션은 몇 초 안에 반영됩니다."
-                      : "기간을 넓히거나 프로젝트 필터를 바꿔 보세요."
+                      : "기간을 넓히거나 필터를 바꿔 보세요."
                   }
                 />
               ) : (
@@ -534,7 +574,7 @@ export function UsageView() {
               )}
             </Card>
 
-            {!empty && <PerformanceSection summary={summary} />}
+            {!empty && <PerformanceSection key={summary.range.by === "provider_model" ? "pair" : "base"} summary={summary} />}
 
             {quotas.length > 0 && (
               <Card title="OMP 프로바이더 쿼터" sub="실행 중인 OMP ACP 프로바이더가 보고한 실시간 사용 한도">
@@ -570,8 +610,8 @@ export function UsageView() {
 
             {!empty && (
               <div className="grid gap-4 md:grid-cols-2">
-                <Card title="모델 구성" sub={`${METRIC_LABEL[activeMetric]} 기준`}>
-                  <RankedBars items={ranked("model")} format={(v) => formatMetric(activeMetric, v)} emptyText="모델 정보가 없습니다." ariaLabel="모델별 사용량 순위" />
+                <Card title={group === "provider_model" ? "Provider × 모델 구성" : "모델 구성"} sub={`${METRIC_LABEL[activeMetric]} 기준`}>
+                  <RankedBars items={ranked(group === "provider_model" ? group : "model")} format={(v) => formatMetric(activeMetric, v)} emptyText="모델 정보가 없습니다." ariaLabel={group === "provider_model" ? "조합별 사용량 순위" : "모델별 사용량 순위"} />
                 </Card>
                 <Card title="프로젝트 비중" sub={`${METRIC_LABEL[activeMetric]} 기준`}>
                   <RankedBars items={ranked("project")} format={(v) => formatMetric(activeMetric, v)} emptyText="프로젝트 사용량이 없습니다." ariaLabel="프로젝트별 사용량 순위" />

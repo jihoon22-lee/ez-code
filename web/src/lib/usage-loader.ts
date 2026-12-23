@@ -85,6 +85,12 @@ export class UsageLoader {
   setSpec(spec: UsageSpec) {
     const key = JSON.stringify(spec);
     if (key === this.specKey) return;
+    // Never show or export another pair's rows while loading or after an error.
+    if (this.spec?.query.pair?.providerId !== spec.query.pair?.providerId ||
+        this.spec?.query.pair?.modelId !== spec.query.pair?.modelId) {
+      this.snapshot = emptySnapshot;
+      this.sessionsKey = "";
+    }
     this.spec = spec;
     this.specKey = key;
     this.inflight?.abort();

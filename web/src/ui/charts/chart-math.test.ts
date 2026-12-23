@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   bandLayout,
   bucketStartOf,
+  dateTicks,
   formatCompact,
   isoDate,
   labelStride,
@@ -109,5 +110,22 @@ describe("niceTicks with a minimum step", () => {
     expect(niceTicks(1, 4, 1)).toEqual([0, 1]);
     expect(niceTicks(3, 4, 1)).toEqual([0, 1, 2, 3]);
     expect(niceTicks(10, 4, 1)).toEqual([0, 2.5, 5, 7.5, 10]);
+  });
+});
+
+describe("dateTicks", () => {
+  it("makes room at the right edge of a 30-day chart", () => {
+    const ticks = dateTicks(30, 1010, 29);
+    expect(ticks.has(29)).toBe(true);
+    expect(ticks.has(28)).toBe(false);
+    expect(ticks.has(26)).toBe(true);
+    expect(dateTicks(30, 1010, -1)).toEqual(ticks);
+  });
+
+  it("keeps today even inside a custom range and adapts to narrow panels", () => {
+    expect([...dateTicks(30, 44, 18)]).toEqual([18]);
+    expect(dateTicks(30, 275, 28).has(29)).toBe(false);
+    expect(dateTicks(7, 700, 6).size).toBe(7);
+    expect(dateTicks(0, 200, -1).size).toBe(0);
   });
 });

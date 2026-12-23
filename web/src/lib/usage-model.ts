@@ -155,7 +155,7 @@ export function seriesPlan(summary: UsageSummary, metric: UsageMetric, stableOrd
 /** Stable colour order per dimension. */
 export function stableOrderFor(dimension: UsageDimension, summary: UsageSummary, projectOrder: string[]): string[] {
   if (dimension === "project") return projectOrder;
-  return summary.breakdowns[dimension].map((g) => g.key).sort();
+  return (summary.breakdowns[dimension] ?? []).map((g) => g.key).sort();
 }
 
 /** Cost is shown only when the provider reported a price for some turn. */
