@@ -25,6 +25,8 @@ The progress suite (scripts/progress-test.py) adds:
   linger     two agents at once, each asked for `sleep`, then the answer
   errand     a shell command that takes two seconds, then the answer
   todo       a list of two items, taken from open to done in three calls
+  planned    the same list around a command that waits for a file named
+             after the nonce, then the answer
   ask        QUESTION, then the answer once the user chose
   refuse     HTTP 400 with REFUSAL
 
@@ -46,7 +48,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MARKER = "ez-journey"
 SCENARIOS = ("plain", "reasoning", "approval", "parallel", "edit", "long", "slow", "slowthink", "slowtool", "sleep",
-             "work", "delegate", "hand", "linger", "errand", "todo", "ask", "refuse")
+             "work", "delegate", "hand", "linger", "errand", "todo", "planned", "ask", "refuse")
 REPLY = "The journey fixture finished."
 REASONING = ("Thinking about the journey: ", "the files are in place, ", "so the answer can follow.")
 EDIT_FILE = "journey.txt"
@@ -58,6 +60,9 @@ APPROVAL_COMMAND = "echo journey-approved"
 SLEEP_PRINTS = "started-before-stop"
 SLEEP_COMMAND = f"echo {SLEEP_PRINTS}; sleep 300"
 WORK_COMMAND = "for i in 1 2 3 4; do echo line $i; sleep 1; done"
+# Prints a line and waits as long as the check needs; {name} is the prompt's nonce.
+HOLD_PRINTS = "printed-before-open"
+HOLD_COMMAND = f"echo {HOLD_PRINTS}; until [ -e {{name}}.go ]; do sleep 0.2; done"
 WORK_FILE = "progress.txt"
 ERRAND_COMMAND = "sleep 2; echo errand"
 # What the agents of a prompt are asked for, and their names.
@@ -149,12 +154,12 @@ class _Handler(BaseHTTPRequestHandler):
             fn = tool.get("function") or {}
             if fn.get("name"):
                 tools[fn["name"]] = fn.get("parameters") or {}
-        scenario, cap = None, None
+        scenario, nonce, cap = None, "", None
         for word_index, word in enumerate(latest.split()):
             if word == MARKER:
                 rest = latest.split()[word_index + 1 :]
                 if rest and rest[0] in SCENARIOS:
-                    scenario = rest[0]
+                    scenario, nonce = rest[0], "".join(rest[1:2])
                     for token in rest[1:]:
                         if token.startswith("cap="):
                             try:
@@ -203,6 +208,10 @@ class _Handler(BaseHTTPRequestHandler):
             calls = [call(SHELL_TOOLS, {"command": ERRAND_COMMAND, "description": "Run an errand"})]
         elif scenario == "todo" and results < len(TODO_STEPS):
             calls = [call(TODO_TOOLS, {"todos": [{"content": text, "status": status, "priority": "high"}
+                                                 for text, status in zip(TODO, TODO_STEPS[results], strict=True)]})]
+        elif scenario == "planned" and results < 3:
+            calls = [call(SHELL_TOOLS, {"command": HOLD_COMMAND.format(name=nonce), "description": "Wait for the check"}) if results == 1 else
+                     call(TODO_TOOLS, {"todos": [{"content": text, "status": status, "priority": "high"}
                                                  for text, status in zip(TODO, TODO_STEPS[results], strict=True)]})]
         elif scenario == "ask" and results == 0:
             calls = [call(QUESTION_TOOLS, {"questions": [QUESTION]})]

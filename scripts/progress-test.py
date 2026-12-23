@@ -28,7 +28,9 @@ real model. For every registration, side by side:
 
 Then the time from what the Provider noted on the start and the end of a run
 to the Daemon's word about it is measured, and the Daemon restarted: what the
-user had not seen is still there.
+user had not seen is still there. Last, the browser half
+(web/tests/progress-live.pw.ts): what the overview and the conversation show
+of such sessions, on a desktop and on a phone.
 """
 
 import collections
@@ -356,6 +358,19 @@ def restarted(checks):
     print(f"restart: {len(checks)} × an unseen failure and an unseen result are still there, what was seen is not news again", flush=True)
 
 
+def in_browser(project, workspace, targets):
+    plain = [ident for ident, _, todo in targets if not todo]
+    live = {
+        "project": project["id"], "workspace": project["workspaces"][0]["id"], "directory": str(workspace), "model": MODEL,
+        # 2.4.3 is the first version whose agents work on after the run that sent them out.
+        "plain": plain[min(1, len(plain) - 1)], "todo": [ident for ident, _, todo in targets if todo][-1],
+        "question": fixture.QUESTION["question"], "answer": fixture.QUESTION["options"][0]["label"],
+        "refusal": fixture.REFUSAL, "steps": fixture.TODO, "printed": fixture.HOLD_PRINTS,
+    }
+    subprocess.run(["pnpm", "-C", "web", "exec", "playwright", "test", "tests/progress-live.pw.ts", "--output", str(ROOT / "playwright")],
+                   cwd=REPO, env=dict(os.environ, EZ_CODE_TEST_PROGRESS="1", EZ_PROGRESS_LIVE=json.dumps(live)), check=True)
+
+
 def main():
     if not ISOLATED:
         raise SystemExit("Run in a fresh isolated instance: EZ_CODE_INSTANCE_ROOT=$(mktemp -d)")
@@ -392,6 +407,7 @@ def main():
             for stream in streams:
                 stream.closing = True
             restarted(checks)
+            in_browser(project, workspace, targets)
             passed = True
         finally:
             for stream in streams:

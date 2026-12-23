@@ -184,7 +184,8 @@ test("MCP 서버의 입력 요청을 그 도구를 부른 세션에서 보여 �
     };
     const pane = await open(asking.key);
     await expect(pane.getByText("MCP 서버 ‘ask.fixture’의 입력 요청")).toBeVisible();
-    await expect(pane.getByText("Which environment should it use?")).toBeVisible();
+    // The bar above the composer names the question too; this is the card's.
+    await expect(pane.getByText("Which environment should it use?", { exact: true })).toBeVisible();
     await expect(pane.getByText(/어느 세션의 요청인지/)).toHaveCount(0);
     const inputShots = process.env.EZ_INPUT_SHOTS;
     if (inputShots) {
