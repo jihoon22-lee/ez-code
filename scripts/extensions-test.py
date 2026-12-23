@@ -258,7 +258,7 @@ def check_provider(item):
         )
         # Replacing, turning off or removing a server while work runs asks first.
         first, edited = confirmed("PUT", f"/api/providers/{ident}/mcp/held", {"type": "local", "command": [sys.executable, "-I", str(FIXTURE), "--edited"]})
-        assert any(a["reason"].startswith("실행 중") for a in first["affected"]), first
+        assert any(a["reason"].startswith("작업 중") for a in first["affected"]), first
         assert edited["apply"]["state"] == "live", edited
         status, _ = request("PATCH", f"/api/providers/{ident}/mcp/held", {"enabled": False})
         assert status == 409

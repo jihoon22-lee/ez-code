@@ -7,7 +7,7 @@ import { useUI } from "./ui-store";
 
 // The Daemon's answers to a plain prompt it will not take now
 // (errSessionRunning and errDispatchInFlight in internal/ade/prompt_receipts.go).
-const RUNNING = "세션이 실행 중입니다. 대기열에 넣거나 즉시 전달로 보내세요.";
+const RUNNING = "세션이 작업 중입니다. 대기열에 넣거나 즉시 전달로 보내세요.";
 const IN_FLIGHT = "이 세션에 먼저 보낸 요청을 전달하는 중입니다. 실행이 시작된 뒤 다시 보내세요.";
 
 const KEY = "s1";

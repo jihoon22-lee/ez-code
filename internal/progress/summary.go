@@ -29,7 +29,8 @@ type Context struct {
 
 // Ask is a request that waits for the user.
 type Ask struct {
-	Kind  string `json:"kind" ts:"'permission' | 'question'"`
+	// A form is one an agent drew in the conversation.
+	Kind  string `json:"kind" ts:"'permission' | 'question' | 'form'"`
 	Text  string `json:"text,omitempty"`
 	Since int64  `json:"since,omitempty"`
 	Agent string `json:"agent,omitempty"` // Native ID of the agent's session that asks
@@ -55,6 +56,7 @@ type Summary struct {
 	Jobs    int    `json:"jobs,omitempty"`   // commands that run on in the background
 	Queued  int    `json:"queued,omitempty"` // prompts that wait for the run to end
 	Ask     *Ask   `json:"ask,omitempty"`
+	Asks    int    `json:"asks,omitempty"` // requests that wait, when several
 	Wait    *Wait  `json:"wait,omitempty"`
 	Note    *Note  `json:"note,omitempty"`
 
@@ -96,6 +98,7 @@ type Note struct {
 	At    int64  `json:"at"`
 }
 
+// Text is a line an extension of the CLI shows.
 type Text struct {
 	Key  string `json:"key"`
 	Text string `json:"text"`
@@ -129,6 +132,9 @@ func (t *Tracker) Summary(c Context) Summary {
 		}
 		first.Text = clip(first.Text, maxText)
 		s.State, s.Since, s.Ask = Reply, first.Since, &first
+		if len(c.Asks) > 1 {
+			s.Asks = len(c.Asks)
+		}
 	case unseen && (s.Outcome == "failed" || s.Outcome == "cut"):
 		s.State, s.Since = Failed, s.Ended
 	case unseen && !delegating && (s.Outcome == "succeeded" || s.Outcome == "unknown"):

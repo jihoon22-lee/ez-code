@@ -1,10 +1,12 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Command } from "cmdk";
 import {
+  Activity,
   ArrowLeftRight,
   BarChart3,
   Bell,
   CalendarClock,
+  CircleCheck,
   Columns2,
   Cpu,
   FileCode2,
@@ -33,6 +35,7 @@ import { paletteFilter, paletteResults, type PaletteSearch } from "../../lib/pal
 import { api } from "../../lib/api";
 import { focusedTab } from "../../lib/pane-layout";
 import { getSessionForest } from "../../lib/session-forest";
+import type { Session } from "../../lib/types";
 import { useAppStore } from "../../store/app-store";
 import { useUI } from "../../store/ui-store";
 import { useToolsWorkspace } from "../../store/use-tools-workspace";
@@ -40,6 +43,10 @@ import { keepOpenForToast } from "../../ui/dialog";
 import { useIsDesktop } from "../../ui/use-is-desktop";
 import { dockTerm, PANE_TERMS } from "../../lib/pane-terms";
 import { shortcutLabel } from "../../lib/shortcuts";
+import { StateDot } from "../SessionProgress";
+import { UNTITLED } from "../SessionRow";
+
+const NO_SESSIONS: Session[] = [];
 
 interface QuickFileHit {
   path: string;
@@ -50,10 +57,11 @@ export function CommandPalette() {
   const setOpen = useUI((s) => s.setCommandPaletteOpen);
 
   const projects = useAppStore((s) => s.projects);
-  const sessions = useAppStore((s) => s.sessions);
+  const sessions = useAppStore((s) => (open ? s.sessions : NO_SESSIONS));
 
   const openOverview = useUI((s) => s.openOverview);
   const openSession = useUI((s) => s.openSession);
+  const openCollection = useUI((s) => s.openCollection);
   const openDraftSession = useUI((s) => s.openDraftSession);
   const openProviders = useUI((s) => s.openProviders);
   const openUsage = useUI((s) => s.openUsage);
@@ -98,8 +106,8 @@ export function CommandPalette() {
   const coverage = response?.messageCoverage;
   const fileHits = files?.lookup === lookup ? files.hits : [];
   const hits = useMemo(
-    () => paletteResults(open ? sessions : [], projectMap, q, response),
-    [open, sessions, projectMap, q, response],
+    () => paletteResults(sessions, projectMap, q, response),
+    [sessions, projectMap, q, response],
   );
   const matchedProjects = new Set(response?.items?.filter((item) => item.kind === "project").map((item) => item.project));
 
@@ -198,12 +206,11 @@ export function CommandPalette() {
     };
   }, [open]);
   const openFromPalette = (key: string) => run(() => openSession(key, modifierRef.current ? "other" : undefined));
-  const forest = useMemo(() => getSessionForest(sessions), [sessions]);
+  const { parentOf } = getSessionForest(useAppStore((s) => s.listed));
   const sessionContext = (key: string, project: string) => {
-    const parentKey = forest.parentOf.get(key);
-    const parent = parentKey ? forest.byKey.get(parentKey) : undefined;
-    const name = projectMap.get(project);
-    return parent ? `${parent.title || "제목 없는 세션"} › 서브에이전트` : name;
+    const parent = parentOf.get(key);
+    if (parent === undefined) return projectMap.get(project);
+    return `${useAppStore.getState().sessionsByKey[parent]?.title || UNTITLED} › 서브에이전트`;
   };
 
   return (
@@ -303,6 +310,8 @@ export function CommandPalette() {
                 <CmdItem icon={<FolderPlus size={14} />} label="프로젝트 등록" onSelect={() => run(() => setAddProjectOpen(true))} />
                 <CmdItem icon={<LayoutGrid size={14} />} label="전체 프로젝트 개요" onSelect={() => run(openOverview)} />
                 <CmdItem icon={<Bell size={14} />} label="응답 필요 열기" onSelect={() => run(() => setAttentionOpen(true))} />
+                <CmdItem icon={<Activity size={14} />} label="작업 중인 세션 보기" onSelect={() => run(() => openCollection("running"))} />
+                <CmdItem icon={<CircleCheck size={14} />} label="확인할 세션 보기" onSelect={() => run(() => openCollection("review"))} />
                 <CmdItem icon={<Server size={14} />} label="Provider 관리" onSelect={() => run(openProviders)} />
                 <CmdItem icon={<BarChart3 size={14} />} label="사용량 보기 (토큰 차트 · 세션별 표)" onSelect={() => run(openUsage)} />
                 <CmdItem icon={<CalendarClock size={14} />} label="예약 열기" onSelect={() => run(() => openSchedules())} />
@@ -370,7 +379,7 @@ export function CommandPalette() {
                   {hits.sessions.map(({ session: s, label, score }) => (
                     <CmdItem
                       key={s.key}
-                      icon={<MessageSquare size={14} />}
+                      icon={<span className="w-3.5 flex justify-center"><StateDot sessionKey={s.key} /></span>}
                       label={label}
                       match={q ? [q, score] : undefined}
                       meta={sessionContext(s.key, s.project)}

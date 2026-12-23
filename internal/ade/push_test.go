@@ -750,6 +750,51 @@ func TestStatePostsAttentionAndRunEnds(t *testing.T) {
 	}
 }
 
+// A form an agent drew needs the user as much as a request does. Its tag is
+// the one a hidden browser tab uses, so that a device shows one of the two,
+// and an agent's form belongs to the session the user knows.
+func TestAFormThatWaitsIsPushed(t *testing.T) {
+	f := createScopedFixture(t)
+	inbox := make(chan pushMessage, 4)
+	f.s.push = &pushService{inbox: inbox, now: time.Now}
+	owner, _, unlock, ok := f.b.acquireOwner("provider~ses_owner")
+	if !ok {
+		t.Fatal("fixture owner missing")
+	}
+	unlock()
+	f.s.mu.Lock()
+	row := f.s.sessions[owner.Session]
+	row.ParentNative = "ses_top"
+	f.s.sessions[row.Key] = row
+	top := row
+	top.Key, top.Native, top.ParentNative, top.Title = "provider~ses_top", "ses_top", "", "Build the parser"
+	f.s.sessions[top.Key] = top
+	f.s.mu.Unlock()
+
+	form, pending, err := f.b.admit(t.Context(), f.p, f.p.epoch, owner, surfaceFormRequest("inline"))
+	if err != nil || pending == nil {
+		t.Fatalf("a form in the conversation: %v", err)
+	}
+	f.b.clearPending(form.ID, pending) // a session waits for one form at a time
+	request := surfaceFormRequest("panel")
+	request.Scope, request.Slot = "project", "approve"
+	if _, pending, _, err := f.b.admitScoped(t.Context(), f.p, f.p.epoch, owner, request); err != nil || pending == nil {
+		t.Fatalf("a form in a panel: %v", err)
+	}
+	if _, _, err := f.b.admit(t.Context(), f.p, f.p.epoch, owner, surfaceTableRequest("table")); err != nil {
+		t.Fatalf("a table: %v", err)
+	}
+	want := pushMessage{Kind: "attention", Title: "ez-code 응답 필요", Body: "Build the parser · Choose", Tag: "ez-form-provider~ses_top", Session: "provider~ses_top"}
+	for range 2 {
+		if got := <-inbox; got != want {
+			t.Errorf("pushed %+v", got)
+		}
+	}
+	if len(inbox) != 0 {
+		t.Errorf("a surface that waits for nobody was pushed: %+v", <-inbox)
+	}
+}
+
 func TestProviderPushNamesTheProviderAndNothingElse(t *testing.T) {
 	msg := providerPush(Config{ID: "native", Name: "  "}, providerRestartLimit)
 	if msg.Kind != "provider" || msg.Tag != "ez-provider-native" || msg.Session != "" || msg.Marker != "" || msg.Device != "" ||

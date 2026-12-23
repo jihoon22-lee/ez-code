@@ -488,6 +488,13 @@ func TestNativeFixturesStreamARunningShellToolsOutput(t *testing.T) {
 				u := toolUpdates(t, h, before)
 				return u[len(u)-1].Output == "probe-1\nprobe-2\n"
 			})
+			// A page opened now has it at once, not with the next line printed.
+			read := []historyMessage{{Parts: []conversationPart{{Call: "other", Status: "running"}, {Call: call, Status: "running"}, {Call: call, Status: "completed", Output: "all"}}}}
+			h.s.shellOutputSoFar(h.key, read)
+			h.s.shellOutputSoFar("another~session", read)
+			if parts := read[0].Parts; parts[0].Output != "" || parts[1].Output != "probe-1\nprobe-2\n" || parts[2].Output != "all" {
+				t.Errorf("a conversation read now shows %+v", parts)
+			}
 			for _, u := range toolUpdates(t, h, before) {
 				if u.Key != h.key || u.Call != call || u.Name != "shell" || u.Status != "running" || u.Summary != fake.command || u.MessageID == "" {
 					t.Fatalf("update = %+v", u)
@@ -952,7 +959,7 @@ func TestCompactRoute(t *testing.T) {
 	row.Status = "running"
 	h.s.sessions[h.key] = row
 	h.s.mu.Unlock()
-	if w := post(mux, path, ""); w.Code != 409 || !strings.Contains(w.Body.String(), "실행 중에는 대화를 압축할 수 없습니다.") {
+	if w := post(mux, path, ""); w.Code != 409 || !strings.Contains(w.Body.String(), "작업 중에는 대화를 압축할 수 없습니다.") {
 		t.Fatal("running", w.Code, w.Body.String())
 	}
 	h.s.mu.Lock()
@@ -1352,8 +1359,8 @@ func TestAReloadAsksAboutApprovalsNotCommands(t *testing.T) {
 		want        string
 		held        int
 	}{
-		{"run and command", 0, "작업 · 실행 중 · 명령 1개 실행 중", 0},
-		{"run, command and approval", 1, "작업 · 실행 중 · 승인 1 · 질문 0 · 명령 1개 실행 중", 1},
+		{"run and command", 0, "작업 · 작업 중 · 명령 1개 실행 중", 0},
+		{"run, command and approval", 1, "작업 · 작업 중 · 승인 1 · 질문 0 · 명령 1개 실행 중", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := &fakeShells{command: "make", status: "running", session: "ses_1"}
@@ -1428,7 +1435,7 @@ func TestCompactRouteAdmitsOneRequestAtATime(t *testing.T) {
 	go func() { second <- post(mux, path, "") }()
 	select {
 	case w := <-second:
-		if w.Code != 409 || !strings.Contains(w.Body.String(), "실행 중에는 대화를 압축할 수 없습니다.") {
+		if w.Code != 409 || !strings.Contains(w.Body.String(), "작업 중에는 대화를 압축할 수 없습니다.") {
 			close(proceed)
 			t.Fatal("second request", w.Code, w.Body.String())
 		}

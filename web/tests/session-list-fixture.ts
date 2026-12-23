@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import type { AttentionItem, Project, Provider, Session, StateSnapshot } from "../src/lib/types";
+import type { AttentionItem, ProgressSummary, Project, Provider, Session, StateSnapshot } from "../src/lib/types";
 import type { StatusSurface } from "../src/lib/scoped-surfaces";
 
 // The world session-list.pw.ts shows and the events it replays: 200 sessions
@@ -68,6 +68,26 @@ function seeded(seed: number) {
 
 const number3 = (n: number) => String(n).padStart(3, "0");
 
+/** The capability of a Daemon that says what each session is at. */
+const PROGRESS = "session-progress-v1";
+const PLAN_STEPS = 7;
+
+/**
+ * What the Daemon says of a session (internal/progress). At work it runs
+ * another command in every revision, and its plan moves on every few.
+ */
+function summary(row: Session, revision: number, at: number, began: number): ProgressSummary {
+  const session = row.native.slice(-3);
+  const calls = revision + 1;
+  const run = { started: began, signal: at, calls, files: calls >> 2 };
+  if (row.status !== "running") return { ...run, state: "done", since: at, ended: at, outcome: "succeeded" };
+  const done = Math.floor(revision / 4) % PLAN_STEPS;
+  const plan = { done, total: PLAN_STEPS, current: TITLES[(done + Number(session)) % TITLES.length] };
+  const target = `p${revision}#${session} go test ./internal/${"abc"[revision % 3]}/...`;
+  if (row.attention.permissions) return { ...run, state: "reply", since: at, plan, ask: { kind: "permission", text: "go test ./internal/...", since: at } };
+  return { ...run, state: "working", since: began, phase: "tool", tool: { name: "bash", kind: "shell", target, started: at }, plan };
+}
+
 /** The capabilities the Daemon of this checkout announces: what the page asks for depends on them. */
 export function daemonFeatures(): string[] {
   const source = new URL("../../internal/ade/gateway.go", import.meta.url);
@@ -116,7 +136,10 @@ function world(now: number, features: string[]): Snapshot {
     const parent = row.parentNative && sessions.find((s) => s.native === row.parentNative);
     if (parent) Object.assign(row, { project: parent.project, workspace: parent.workspace, provider: parent.provider, key: `${parent.provider}~${row.native}` });
   }
-  return { epoch: GENERATION, revision: 1, cloneRoot: "/work", features, projects, providers, sessions };
+  const progress = Object.fromEntries(
+    features.includes(PROGRESS) ? sessions.filter((row) => row.status === "running").map((row) => [row.key, summary(row, 0, row.updated, row.updated - 60_000)]) : [],
+  );
+  return { epoch: GENERATION, revision: 1, cloneRoot: "/work", features, projects, providers, sessions, progress, now };
 }
 
 function permission(row: Session, revision: number): AttentionItem {
@@ -135,12 +158,14 @@ function permission(row: Session, revision: number): AttentionItem {
  * notice for every step of its run. In every third round one ends and another
  * starts; in every sixth one asks for a permission and is answered four
  * seconds later, which takes a row with `known: false`, the row with the
- * count, and an `attention` notice each time.
+ * count, and an `attention` notice each time. A Daemon that says what each
+ * session is at sends that as well, on top of the same frames: another command
+ * each time, which carries a mark of its own.
  *
- * Today a row has no text that changes this often, so its title carries the
- * mark. `updated`, which orders the lists, moves with every third row: a
- * Daemon learns it from list reads some seconds apart, and an update that
- * leaves the order alone costs the page less than one that does not.
+ * A title does not change this often, it only carries the mark of the row.
+ * `updated`, which orders the lists, moves with every third row: a Daemon
+ * learns it from list reads some seconds apart, and an update that leaves the
+ * order alone costs the page less than one that does not.
  */
 export function scenario({ now, seconds, every, features, seed = 20261223 }: {
   now: number; seconds: number; every: number; features: string[]; seed?: number;
@@ -149,6 +174,8 @@ export function scenario({ now, seconds, every, features, seed = 20261223 }: {
   const snapshot = world(now, features);
   const rows = snapshot.sessions.map((row) => ({ ...row }));
   const revisions = rows.map(() => 0);
+  const began = rows.map((row) => row.updated - 60_000);
+  const tells = features.includes(PROGRESS);
   let inbox = rows.slice(0, WAITING).map((row) => permission(row, 0));
   const opening = inbox;
   const frames: ReplayFrame[] = [];
@@ -162,6 +189,10 @@ export function scenario({ now, seconds, every, features, seed = 20261223 }: {
     const title = label ? `r${++revisions[index]}#${number3(index)} ${TITLES[index % TITLES.length]}` : rows[index].title;
     rows[index] = { ...rows[index], ...change, title };
     send(at, "session", rows[index], label ? { label, mark: title.split(" ")[0] } : {});
+    if (!tells || !label) return;
+    if (label === "start") began[index] = now + Math.round(at);
+    const told = summary(rows[index], revisions[index], now + Math.round(at), began[index]);
+    send(at + 2, "progress", { key: rows[index].key, summary: told }, told.tool ? { label: "progress", mark: told.tool.target!.split(" ")[0] } : {});
   };
   const execution = (at: number, index: number) => send(at, "execution", { session: rows[index].key });
 
@@ -212,8 +243,8 @@ function inOrder(frames: ReplayFrame[]): ReplayFrame[] {
  * `data` may also be a value (it is sent as JSON). This is how the same
  * scenario takes an event the Daemon does not send yet, for example
  *
- *   {"at": 1200, "kind": "progress", "mark": "p1#007", "label": "progress",
- *    "data": {"session": "provider-1~ses_007", "tool": "p1#007 go test ./..."}}
+ *   {"at": 1200, "kind": "tasks", "mark": "t1#007", "label": "task",
+ *    "data": {"session": "provider-1~ses_007", "title": "t1#007 Write the notes"}}
  */
 export function withFramesFrom(file: string, base: Scenario): Scenario {
   const added = (JSON.parse(readFileSync(file, "utf8")) as (Omit<ReplayFrame, "data"> & { data: unknown })[]).map((frame) => {
@@ -226,22 +257,28 @@ export function withFramesFrom(file: string, base: Scenario): Scenario {
 /** What the Daemon would answer `elapsed` milliseconds into the replay. */
 export function serverAt(world: Scenario, elapsed: number): { snapshot: Snapshot; inbox: AttentionItem[]; status: StatusSurface } {
   const rows = new Map(world.snapshot.sessions.map((row) => [row.key, row]));
+  const progress = { ...world.snapshot.progress };
   let inbox = world.inbox;
   let revision = world.snapshot.revision;
   for (const frame of world.frames) {
     if (frame.at > elapsed) break;
     revision++;
     if (frame.inbox) inbox = frame.inbox;
+    if (frame.kind === "progress") {
+      const { key, summary } = JSON.parse(frame.data) as { key: string; summary: ProgressSummary };
+      progress[key] = summary;
+    }
     if (frame.kind !== "session") continue;
     const row = JSON.parse(frame.data) as Session;
     rows.set(row.key, row);
   }
   const sessions = [...rows.values()];
-  return { snapshot: { ...world.snapshot, revision, sessions }, inbox, status: statusSurface(world.snapshot.projects, sessions, revision) };
+  const now = world.snapshot.now + Math.max(0, elapsed);
+  return { snapshot: { ...world.snapshot, revision, sessions, progress, now }, inbox, status: statusSurface(world.snapshot.projects, sessions, revision) };
 }
 
 /** The Daemon's status surface (internal/ade/status_surface.go), without marks: a title in it is no session row. */
-function statusSurface(projects: Project[], sessions: Session[], revision: number): StatusSurface {
+function statusSurface(projects: Project[], sessions: Session[], revision: number): StatusSurface & Record<string, unknown> {
   const waiting = sessions
     .filter((row) => row.attention.permissions + row.attention.questions > 0 || !row.attention.known)
     .sort((a, b) => b.attention.permissions - a.attention.permissions || b.updated - a.updated || a.key.localeCompare(b.key))
@@ -261,7 +298,7 @@ function statusSurface(projects: Project[], sessions: Session[], revision: numbe
     document: {
       kind: "panel", layout: "column", title: "전체 상태", blocks,
       fallback: `권한 요청 ${permissions}, 질문 0, 입력 대기 0, 요청 확인 중 ${unknown}`,
-    } as StatusSurface["document"],
+    },
     targets: Object.fromEntries(waiting.map((row, i) => [`block_${i + Object.keys(counts).length}`, row.key])),
     revision,
     projects: Object.fromEntries(projects.map((project) => [project.id, { surfaces: 0, pending: 0 }])),

@@ -6,8 +6,9 @@ Run through ./scripts/test-stack progress, in a root without providers.json:
     progress-test.py <opencode> [<opencode> …]
 
 Every binary is registered the way an operator does (--external), with a
-config that says nothing of a todo tool; the newest once more with that tool
-turned on. A fixture model on the loopback asks for the tools: no account, no
+config that says nothing of a todo tool; the oldest and the newest once more
+with that tool turned on in the registration, as the switch of the Provider's
+card does. A fixture model on the loopback asks for the tools: no account, no
 real model. For every registration, side by side:
 
   a. work: the summary names the command that runs, since when, and counts the
@@ -16,16 +17,20 @@ real model. For every registration, side by side:
      ended its run (2.4.3 and later); it is done once, with their results; a
      prompt queued meanwhile waits for that, and no agent reads as news
   c. approval: the request is what the session waits for
-  d. hand: the request of an agent shows at the session the user knows
+  d. hand: the request of an agent shows at the session the user knows; a
+     question shows in its own words, tied to the call that asked it
   e. refuse: the session failed, with the reason the model gave
-  f. todo: how far the plan is, where there is a todo tool; none elsewhere
+  f. todo: how far the plan is, where there is a todo tool; none elsewhere,
+     and the Provider says which of the two it is
   g. stop: stopping a session stops the agents it sent out, and what they
      leave does not begin it again; the next prompt runs as usual
   h. seen: what the user has looked at is no news
 
 Then the time from what the Provider noted on the start and the end of a run
 to the Daemon's word about it is measured, and the Daemon restarted: what the
-user had not seen is still there.
+user had not seen is still there. Last, the browser half
+(web/tests/progress-live.pw.ts): what the overview and the conversation show
+of such sessions, on a desktop and on a phone.
 """
 
 import collections
@@ -41,6 +46,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from urllib.parse import quote, urlencode
 
 SCRIPTS = Path(__file__).resolve().parent
 REPO = SCRIPTS.parent
@@ -116,10 +122,10 @@ class Board:
         return out
 
 
-def register(binary, version, model, ident, extra):
+def register(binary, version, model, ident, todo):
     """As journey-test.py does, with commands allowed but the one it asks for."""
-    config = {**journey.fixture_config(model, ident), **extra}
-    config["permissions"] = [{"action": name, "resource": "*", "effect": "allow"} for name in (*journey.ALLOWED_RULES, *journey.SHELL_RULES)] + [
+    config = journey.fixture_config(model, ident)
+    config["permissions"] = [{"action": name, "resource": "*", "effect": "allow"} for name in (*journey.ALLOWED_RULES, *journey.SHELL_RULES, "question")] + [
         {"action": name, "resource": fixture.APPROVAL_COMMAND, "effect": "ask"} for name in journey.SHELL_RULES
     ]
     owned = ROOT / "owned"
@@ -129,6 +135,11 @@ def register(binary, version, model, ident, extra):
     subprocess.run([SCRIPTS / "setup-dev-providers.py", "--external", ident, "--name", ident, "--executable", binary,
                     "--native-version", version, "--protocol", "v2", "--config", path, "--startup", "auto"],
                    cwd=REPO, check=True, stdout=subprocess.DEVNULL)
+    if todo:
+        registry = ROOT / "providers.json"
+        rows = json.loads(registry.read_text())
+        next(row for row in rows if row["id"] == ident)["todoTool"] = True
+        registry.write_text(json.dumps(rows))
 
 
 class Checks:
@@ -226,6 +237,22 @@ class Checks:
         assert self.board.states(key) == ["working", "reply", "working", "done"], self.board.states(key)
         self.log("d", "hand: the request of an agent is what its session waits for")
 
+    def question(self):
+        key = self.session("Ask")
+        journey.prompt(key, self.text("ask"))
+        ask = self.board.wait(key, lambda s: s["state"] == "reply", "the question never showed")["ask"]
+        assert (ask["kind"], ask["text"]) == ("question", fixture.QUESTION["question"]), ask
+        (item,) = api("/api/attention?" + urlencode({"session": key}))["items"]
+        asked = [(m["id"], part.get("call")) for m in journey.messages(key) for part in m.get("parts") or [] if part.get("name") == "question"]
+        assert asked == [(item.get("message"), item.get("call"))], (asked, item)
+        code, body = daemon_request(journey.session_path(key) + f"/attention/{item['kind']}/{quote(item['id'], safe='')}", {
+            "epoch": item["epoch"], "version": item["version"], "action": "answer",
+            "answers": {field["key"]: fixture.QUESTION["options"][0]["label"] for field in item["fields"] if field.get("required")}})
+        assert code == 204, (code, body[:200], item["fields"])
+        self.done(key, "the run did not go on after the answer")
+        assert self.board.states(key) == ["working", "reply", "working", "done"], self.board.states(key)
+        self.log("d", f"question: {ask['text']!r}, at the call that asked it; the run went on after the answer")
+
     def refuse(self):
         key = self.session("Refuse")
         journey.prompt(key, self.text("refuse"))
@@ -235,6 +262,8 @@ class Checks:
         self.log("e", f"refuse: failed with {end['note']['text']!r}")
 
     def plan(self):
+        says = journey.provider_row(self.ident)["capabilities"]
+        assert says["todoTool"] == self.todo and bool(says["reasons"].get("todoTool")) != self.todo, (self.ident, says)
         key = self.session("Todo")
         journey.prompt(key, self.text("todo"))
         end = self.done(key, "the run with a list did not end")
@@ -278,7 +307,7 @@ class Checks:
         self.log("h", "seen: no news any more")
 
     def run(self):
-        steps = [self.work, self.delegate, self.approval, self.hand, self.refuse, self.plan, self.stop]
+        steps = [self.work, self.delegate, self.approval, self.hand, self.question, self.refuse, self.plan, self.stop]
         with concurrent.futures.ThreadPoolExecutor(3) as pool:
             for step in [pool.submit(step) for step in steps]:
                 step.result()
@@ -329,6 +358,19 @@ def restarted(checks):
     print(f"restart: {len(checks)} × an unseen failure and an unseen result are still there, what was seen is not news again", flush=True)
 
 
+def in_browser(project, workspace, targets):
+    plain = [ident for ident, _, todo in targets if not todo]
+    live = {
+        "project": project["id"], "workspace": project["workspaces"][0]["id"], "directory": str(workspace), "model": MODEL,
+        # 2.4.3 is the first version whose agents work on after the run that sent them out.
+        "plain": plain[min(1, len(plain) - 1)], "todo": [ident for ident, _, todo in targets if todo][-1],
+        "question": fixture.QUESTION["question"], "answer": fixture.QUESTION["options"][0]["label"],
+        "refusal": fixture.REFUSAL, "steps": fixture.TODO, "printed": fixture.HOLD_PRINTS,
+    }
+    subprocess.run(["pnpm", "-C", "web", "exec", "playwright", "test", "tests/progress-live.pw.ts", "--output", str(ROOT / "playwright")],
+                   cwd=REPO, env=dict(os.environ, EZ_CODE_TEST_PROGRESS="1", EZ_PROGRESS_LIVE=json.dumps(live)), check=True)
+
+
 def main():
     if not ISOLATED:
         raise SystemExit("Run in a fresh isolated instance: EZ_CODE_INSTANCE_ROOT=$(mktemp -d)")
@@ -340,12 +382,12 @@ def main():
     began = time.monotonic()
     versions = sorted(binaries, key=lambda v: tuple(map(int, v.split("."))))
     targets = [("plain-" + v.replace(".", "-"), v, False) for v in versions]
-    targets.append(("todo-" + versions[-1].replace(".", "-"), versions[-1], True))
+    targets += [("todo-" + v.replace(".", "-"), v, True) for v in sorted({versions[0], versions[-1]})]
     board, passed, streams = Board(), False, []
     with fixture.JourneyModel() as model:
         workspace = journey.scratch_repository("progress")
         for ident, version, todo in targets:
-            register(binaries[version], version, model, ident, {"experimental": {"todo": True}} if todo else {})
+            register(binaries[version], version, model, ident, todo)
             model.serve(ident, workspace)
         try:
             subprocess.run([SCRIPTS / "dev", "start"], check=True, stdout=subprocess.DEVNULL)
@@ -365,6 +407,7 @@ def main():
             for stream in streams:
                 stream.closing = True
             restarted(checks)
+            in_browser(project, workspace, targets)
             passed = True
         finally:
             for stream in streams:

@@ -32,8 +32,8 @@ import type { PaneLayout } from "../pane-layout";
 import { paneOf } from "../pane-layout";
 import { SESSION_CONTROL_TERMS } from "../session-control-features";
 import type { CompactionMenuState } from "../session-controls";
-import { isLiveRunning, pendingOf } from "../session-forest";
 import type { Provider, Session } from "../types";
+import { isRunningStatus, pendingOf } from "../utils";
 import { allowedSessionActions } from "../../store/session-actions";
 import type { CollabAction } from "../../store/ui-store";
 import type { AttentionItem } from "../types";
@@ -73,8 +73,8 @@ export function sessionChangeBlock(
   session: Session,
   opts: { subtreeRunning?: boolean; subtree?: boolean; forms?: number; action?: ChangeAction } = {},
 ): string | undefined {
-  if (isLiveRunning(session)) return `실행 중에는 ${CHANGE_VERB[opts.action ?? "change"]} 수 없습니다. 먼저 중단하세요`;
-  if (opts.subtree && opts.subtreeRunning) return "서브에이전트가 실행 중입니다. 먼저 중단하세요";
+  if (isRunningStatus(session.status)) return `작업 중에는 ${CHANGE_VERB[opts.action ?? "change"]} 수 없습니다. 먼저 중단하세요`;
+  if (opts.subtree && opts.subtreeRunning) return "서브에이전트가 작업 중입니다. 먼저 중단하세요";
   if (!session.attention.known) return "요청 상태를 확인할 수 없습니다";
   const waiting = pendingOf(session);
   if (waiting > 0) return `응답을 기다리는 요청이 ${waiting}건 있습니다. 먼저 응답하세요`;

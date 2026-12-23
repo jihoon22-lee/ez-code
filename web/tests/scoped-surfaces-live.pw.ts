@@ -99,11 +99,10 @@ test("a Project's and a Workspace's panels open from the overview and the timeli
 
   // The overview: what waits for the user in every Project, and each
   // Project's slots and waiting forms.
-  const status = page.locator("[data-status-surface]");
-  await expect(status).toBeVisible({ timeout: 30_000 });
-  await expect(status.locator('[data-status-count="입력 대기"]')).toContainText(String(all.length));
+  const requests = page.locator('[data-progress-group="reply"]');
+  await expect(requests.getByRole("heading")).toHaveText(`응답 필요${all.length}`, { timeout: 30_000 });
   for (const p of all) {
-    await expect(status.locator(`[data-status-row="${p.sessions["scoped-ask"]}"]`)).toBeVisible();
+    await expect(requests.locator(`[data-progress-row="${p.sessions["scoped-ask"]}"]`)).toBeVisible();
   }
   await expect(page.locator('[data-project-surfaces="4"]')).toHaveCount(all.length);
   await expect(page.locator('[data-project-forms="1"]')).toHaveCount(all.length);
@@ -185,13 +184,11 @@ test("on a phone a panel's form is answered in its writer's timeline, and the pa
   const { base } = await openPrivateBrowser(page);
   const shown = await readPanels(page, base, second.project);
 
-  const status = page.locator("[data-status-surface]");
-  await expect(status).toBeVisible({ timeout: 30_000 });
-  const row = status.locator(`[data-status-row="${asking}"]`);
-  await expect(row).toBeVisible();
+  const row = page.locator(`[data-progress-group="reply"] [data-progress-row="${asking}"]`);
+  await expect(row).toBeVisible({ timeout: 30_000 });
   await shot(page, "mobile-overview.png");
 
-  // The status row opens the session whose form waits. Its timeline shows
+  // The row opens the session whose form waits. Its timeline shows
   // the form with where else it is: the Project's panel, slot approve.
   await row.click();
   const pane = page.locator(`[data-session-key="${asking}"]`);

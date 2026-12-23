@@ -415,6 +415,9 @@ for ident, protocol, version in targets:
                 [
                     "curl",
                     "-fLsS",
+                    # Also a stream that breaks off, which curl does not
+                    # retry by itself. The digest below decides.
+                    "--retry-all-errors",
                     "--retry",
                     "3",
                     "-o",

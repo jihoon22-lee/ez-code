@@ -6,10 +6,8 @@ import {
   projectSurfacesPath,
   SCOPED_SURFACES_FEATURE,
   splitPanels,
-  statusView,
   surfaceAnswerPath,
   surfaceRemovePath,
-  type StatusSurface,
 } from "./scoped-surfaces";
 import { buildSurfaceActionBody } from "./contracts";
 import { panel } from "./scoped-surfaces-fixture";
@@ -64,32 +62,5 @@ describe("scoped surfaces", () => {
     const chips = chipsByMessage(list, "oc~ses_a", timeline);
     expect([...chips.keys()]).toEqual(["msg_1", "msg_4"]);
     expect(chips.get("msg_1")!.map((p) => p.id)).toEqual(["a", "b"]);
-  });
-
-  it("read the status surface as counts and rows that open their session", () => {
-    const status: StatusSurface = {
-      document: {
-        kind: "panel",
-        title: "전체 상태",
-        fallback: "…",
-        blocks: [
-          { kind: "metric", label: "권한 요청", text: "2" },
-          { kind: "metric", label: "질문", text: "1" },
-          { kind: "metric", label: "입력 대기", text: "1" },
-          { kind: "metric", label: "요청 확인 중", text: "0" },
-          { kind: "status", label: "Release", text: "app · 권한 2" },
-          { kind: "text", label: "그 밖의 세션 3개", text: "응답 필요 목록에서 모두 볼 수 있습니다." },
-        ],
-      },
-      targets: { block_4: "oc~ses_a" },
-      revision: 7,
-      projects: { p1: { surfaces: 2, pending: 1 } },
-    };
-    const view = statusView(status);
-    expect(view.counts.map((c) => `${c.label}=${c.text}`)).toEqual(["권한 요청=2", "질문=1", "입력 대기=1", "요청 확인 중=0"]);
-    expect(view.rows.map((r) => [r.block.label, r.session])).toEqual([
-      ["Release", "oc~ses_a"],
-      ["그 밖의 세션 3개", undefined],
-    ]);
   });
 });

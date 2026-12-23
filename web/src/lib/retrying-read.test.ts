@@ -119,7 +119,7 @@ describe("a failure another try can get past", () => {
   it("is not a refusal: asking again gets the same answer", () => {
     expect(transient(new ApiError(401, "로그인이 필요합니다."))).toBe(false);
     expect(transient(new ApiError(404, "세션을 찾을 수 없습니다."))).toBe(false);
-    expect(transient(new ApiError(409, "세션이 실행 중입니다."))).toBe(false);
+    expect(transient(new ApiError(409, "세션이 작업 중입니다."))).toBe(false);
   });
 
   it("stops a read from being tried again after a refusal", async () => {

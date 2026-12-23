@@ -1,443 +1,485 @@
-import { memo, useMemo } from "react";
-import {
-  Activity,
-  Bell,
-  Gauge,
-  LayoutPanelTop,
-  MoreHorizontal,
-  Folder,
-  FolderPlus,
-  GitBranch,
-  MessageSquarePlus,
-  Pin,
-  Plus,
-  Server,
-  Settings2,
-  Workflow,
-} from "lucide-react";
+import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Activity, Bell, CircleCheck, Folder, FolderPlus, GitBranch, LayoutPanelTop, MessageSquarePlus, Pin, Plus, Server, Settings2 } from "lucide-react";
 import { primaryWorkspace } from "../lib/menus/project-menus";
-import { buildDashboardSessionMenu, pendingFormCount, placementOf } from "../lib/menus/session-menus";
-import { conversationExportActions, conversationExportState } from "../lib/conversation-actions";
-import { targetFromPointer, type OpenTarget } from "../lib/pane-layout";
-import { getSessionForest, isLiveRunning, pendingOf, runningRoots, type SessionForest } from "../lib/session-forest";
-import { hasScopedSurfaces, statusView, type StatusSurface } from "../lib/scoped-surfaces";
-import type { Session } from "../lib/types";
-import { cn, formatRelativeTime, shortPath, statusMeta, workspaceLabel } from "../lib/utils";
-import { useAppStore } from "../store/app-store";
-import { useStatusSurface } from "../store/scoped-surfaces";
-import { setSessionArchived } from "../store/session-actions";
-import { useUI } from "../store/ui-store";
+import { GROUP_LABEL, type ProgressGroup } from "../lib/progress";
 import { sameNameHints } from "../lib/project-names";
-import { ActionMenu, ContextMenuArea, type MenuSource } from "../ui/action-menu";
-import { useIsDesktop } from "../ui/use-is-desktop";
+import { hasScopedSurfaces } from "../lib/scoped-surfaces";
+import type { ListedSession } from "../lib/session-list";
+import type { AttentionItem, Project } from "../lib/types";
+import { cn, shortPath, workspaceLabel } from "../lib/utils";
+import { useAppStore } from "../store/app-store";
+import { useProgressGroups, useProgressStore } from "../store/progress";
+import { seeEnds } from "../store/progress-seen";
+import { useActiveRoots, useRequests } from "../store/session-lists";
+import { useStatusSurface } from "../store/scoped-surfaces";
+import { useUI } from "../store/ui-store";
+import { Ago } from "../ui/elapsed";
 import { Badge, Button, EmptyState } from "../ui/primitives";
 import { AttentionCard } from "./AttentionCard";
+import { GroupCount } from "./SessionProgress";
+import { FormRows, RequestRow, RowBox, SessionRow, UNTITLED, usePlaceOf } from "./SessionRow";
 import { ScheduleNoticeCard } from "./schedules/ScheduleNoticeCard";
-import { PANE_TERMS } from "../lib/pane-terms";
-import { clickShortcutLabel } from "../lib/shortcuts";
+
+/** Rows of a group the overview shows before "모두 보기". Work in progress is shown whole. */
+const GROUP_ROWS = 5;
+const RECENT_ROWS = 8;
+/** Requests answerable right on the overview. */
+const REQUEST_CARDS = 3;
 
 export const DashboardView = memo(function DashboardView() {
-  const projects = useAppStore((s) => s.projects);
-  const providers = useAppStore((s) => s.providers);
-  const sessions = useAppStore((s) => s.sessions);
-  const attention = useAppStore((s) => s.attention);
-  // Schedules whose target is gone wait for the user too.
-  const notices = useAppStore((s) => s.scheduleNotices);
-  const waiting = attention.length + notices.length;
-  const scopedSurfaces = useAppStore((s) => hasScopedSurfaces(s.features));
-
-  const mainView = useUI((s) => s.mainView);
-  const collection = useUI((s) => s.collection);
-  const pinnedSessions = useUI((s) => s.pinnedSessions);
-  const openSession = useUI((s) => s.openSession);
-  const openDraftSession = useUI((s) => s.openDraftSession);
-  const setAddProjectOpen = useUI((s) => s.setAddProjectOpen);
-  const setProjectSettingsId = useUI((s) => s.setProjectSettingsId);
-  const openProviders = useUI((s) => s.openProviders);
-  const openCollection = useUI((s) => s.openCollection);
-  const attentionOpen = useUI((s) => s.attentionOpen);
-  const layout = useUI((s) => s.layout);
-  const moveTabToOtherPane = useUI((s) => s.moveTabToOtherPane);
-  const togglePinSession = useUI((s) => s.togglePinSession);
-  const editSchedule = useUI((s) => s.editSchedule);
-  const isDesktop = useIsDesktop();
-
-  const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
-  const providerMap = useMemo(() => new Map(providers.map((p) => [p.id, p])), [providers]);
-  const nameHints = useMemo(() => sameNameHints(projects), [projects]);
-
-  // Counts and lists are about root sessions; a root runs when it or one of
-  // its sub-agents runs. Request counts stay the real number of requests.
-  const forest = useMemo(() => getSessionForest(sessions), [sessions]);
-  const activeSessions = useMemo(() => sessions.filter((s) => !s.archived), [sessions]);
-  const activeRoots = useMemo(() => forest.roots.filter((s) => !s.archived), [forest]);
-  const runningSessions = useMemo(() => runningRoots(forest).filter((s) => !s.archived), [forest]);
-  const attentionSessions = useMemo(
-    () => activeSessions.filter((s) => s.attention.permissions + s.attention.questions > 0),
-    [activeSessions],
+  const collection = useUI((s) => (s.mainView === "collection" ? s.collection : null));
+  return (
+    <div className="h-full overflow-y-auto px-5 py-6">
+      <div className="max-w-4xl mx-auto space-y-6">{collection ? <Collection kind={collection} /> : <Overview />}</div>
+    </div>
   );
-  const pinnedList = useMemo(() => activeSessions.filter((s) => pinnedSessions[s.key]), [activeSessions, pinnedSessions]);
-  const onlineProviders = useMemo(() => providers.filter((p) => p.lifecycle === "running"), [providers]);
+});
 
-  // The same short menu for a session card and an "응답 필요" row.
-  const sessionMenu = (s: Session): MenuSource => () => {
-    const parentKey = forest.parentOf.get(s.key);
-    return buildDashboardSessionMenu(
-      {
-        session: s,
-        provider: providerMap.get(s.provider),
-        providers,
-        isChild: Boolean(parentKey),
-        parent: parentKey ? forest.byKey.get(parentKey) : undefined,
-        pinned: Boolean(pinnedSessions[s.key]),
-        childCount: 0,
-        childrenExpanded: false,
-        subtreeRunning: forest.stats(s.key).running > 0,
-        placement: placementOf(layout, forest.rootOf(s.key)),
-        splitAvailable: isDesktop,
-        forms: pendingFormCount(useAppStore.getState().attention, s.key),
-        conversation: conversationExportState(s.key),
-      },
-      {
-        open: () => openSession(s.key),
-        openBeside: () => openSession(s.key, "other"),
-        moveToOtherPane: () => moveTabToOtherPane(forest.rootOf(s.key)),
-        openParent: () => parentKey && openSession(parentKey),
-        togglePin: () => togglePinSession(s.key),
-        setArchived: (archived) => void setSessionArchived(s, archived),
-        conversation: conversationExportActions(s.key, s.storageScope ?? ""),
-      },
-    );
-  };
-  const sessionOf = (key: string) => forest.byKey.get(key);
+function Overview() {
+  const projects = useAppStore((s) => s.projects);
+  const online = useAppStore((s) => s.providers.filter((p) => p.lifecycle === "running").length);
+  const registered = useAppStore((s) => s.providers.length);
+  const setAddProjectOpen = useUI((s) => s.setAddProjectOpen);
+  const openProviders = useUI((s) => s.openProviders);
+  const openDraftSession = useUI((s) => s.openDraftSession);
+  const roots = useActiveRoots();
+  const groups = useProgressGroups(roots);
+  const placeOf = usePlaceOf();
 
-  // Collection mode (Running / Attention / Pinned)
-  if (mainView === "collection") {
-    const title =
-      collection === "running" ? "실행 중인 세션" : collection === "attention" ? "응답 필요" : "고정된 세션";
-    const items =
-      collection === "running" ? runningSessions : collection === "attention" ? attentionSessions : pinnedList;
-    const firstPermissionId = attention.find((a) => a.kind === "permission")?.id ?? "";
+  // What is in a group is not told again below.
+  const resting = useMemo(() => {
+    const busy = new Set(groups.flatMap((g) => g.sessions.map((s) => s.key)));
+    return roots.filter((s) => !busy.has(s.key)).slice(0, RECENT_ROWS);
+  }, [roots, groups]);
 
-    return (
-      <div className="h-full overflow-y-auto px-5 py-6 max-w-4xl mx-auto space-y-5">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <h1 className="text-[20px] font-bold text-text">{title}</h1>
-            <p className="text-[12.5px] text-dim mt-0.5 tabular-nums">
-              {collection === "attention" ? `${waiting}건 대기 중` : `${items.length}개 세션`}
-            </p>
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-[22px] font-bold text-text tracking-tight">전체 프로젝트</h1>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-[12.5px] text-dim tabular-nums">
+            <span>프로젝트 {projects.length}</span>
+            <span>세션 {roots.length}</span>
+            <button type="button" onClick={openProviders} className="inline-flex items-center gap-1.5 hover:text-text cursor-pointer">
+              <span className={cn("h-2 w-2 rounded-full", online > 0 ? "bg-success" : "bg-danger")} />
+              <span>
+                Provider {online}/{registered} 실행 중
+              </span>
+            </button>
           </div>
         </div>
-        {collection === "attention" ? (
-          waiting === 0 ? (
+        <Button variant="secondary" onClick={() => setAddProjectOpen(true)}>
+          <FolderPlus size={14} /> 프로젝트 등록
+        </Button>
+      </div>
+
+      {online === 0 && (
+        <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-lg bg-warning/10 border border-warning/35 text-[12.5px]">
+          <div className="flex items-center gap-2 text-warning">
+            <Server size={15} />
+            <span>실행 중인 Provider가 없습니다. Provider를 시작하거나 새로 등록하세요.</span>
+          </div>
+          <Button size="xs" variant="secondary" onClick={openProviders}>
+            Provider 관리
+          </Button>
+        </div>
+      )}
+
+      <Unconfirmed />
+      <RequestGroup placeOf={placeOf} />
+      {groups.map((group) =>
+        group.id === "reply" ? null : <SessionGroup key={group.id} id={group.id} sessions={group.sessions} placeOf={placeOf} limit={group.id === "working" ? Infinity : GROUP_ROWS} />,
+      )}
+
+      <section className="space-y-2">
+        <Heading label="프로젝트" />
+        {projects.length === 0 ? (
+          <EmptyState
+            icon={<Folder size={18} />}
+            title="첫 프로젝트를 등록해 보세요"
+            description="로컬 Git 저장소나 폴더를 등록하면 여러 에이전트를 동시에 실행할 수 있습니다."
+            action={
+              <Button variant="primary" onClick={() => setAddProjectOpen(true)}>
+                <FolderPlus size={14} /> 프로젝트 등록
+              </Button>
+            }
+          />
+        ) : (
+          <ProjectCards roots={roots} canStart={online > 0} />
+        )}
+      </section>
+
+      {/* Without a Project one empty state is enough. */}
+      {projects.length > 0 && (roots.length === 0 || resting.length > 0) && (
+        <section className="space-y-2">
+          <Heading label="최근 세션" />
+          {roots.length === 0 ? (
             <EmptyState
-              icon={<Bell size={18} />}
-              title="응답이 필요한 요청이 없습니다"
-              description="에이전트가 권한 승인이나 질문을 보내면 여기에서 바로 승인·거절할 수 있습니다."
+              icon={<MessageSquarePlus size={18} />}
+              title="첫 세션을 시작해 보세요"
+              description="프롬프트를 바로 입력해 코드 분석, 수정, 리뷰 세션을 즉시 시작할 수 있습니다."
               action={
-                <Button variant="primary" onClick={() => openDraftSession()}>
+                <Button variant="primary" onClick={() => openDraftSession()} disabled={online === 0}>
                   <Plus size={14} /> 새 세션 시작
                 </Button>
               }
             />
           ) : (
-            <div className="space-y-3">
-              {attention.map((item) => (
-                <AttentionRow key={`${item.session}:${item.kind}:${item.id}`} session={sessionOf(item.session)} menu={sessionMenu}>
-                  <AttentionCard
-                    item={item}
-                    hotkeyEnabled={!attentionOpen && item.kind === "permission" && item.id === firstPermissionId}
-                    onOpenSession={() => openSession(item.session)}
-                  />
-                </AttentionRow>
+            <RowBox>
+              {resting.map((s) => (
+                <SessionRow key={s.key} sessionKey={s.key} place={placeOf(s)} />
               ))}
-              {notices.map((item) => (
-                <ScheduleNoticeCard key={item.id} item={item} projects={projects} onEdit={() => editSchedule(item.id)} />
-              ))}
-            </div>
-          )
-        ) : items.length === 0 ? (
-          <EmptyState
-            icon={collection === "running" ? <Activity size={18} /> : <Pin size={18} />}
-            title={`${title}이 없습니다`}
-            description="새 세션을 시작하거나 사이드바에서 프로젝트를 탐색해 보세요."
-            action={
-              <Button variant="primary" onClick={() => openDraftSession()}>
-                <Plus size={14} /> 새 세션 시작
-              </Button>
-            }
-          />
-        ) : (
-          <div className="space-y-2">
-            {items.map((s) => (
-              <SessionRowCard
-                key={s.key}
-                session={s}
-                projectName={projectMap.get(s.project)?.name ?? s.project}
-                providerName={providerMap.get(s.provider)?.name ?? s.provider}
-                forest={forest}
-                menu={sessionMenu(s)}
-                onOpen={(target) => openSession(s.key, target)}
-              />
-            ))}
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  return (
-    <div className="h-full overflow-y-auto px-5 py-6">
-      <div className="max-w-4xl mx-auto space-y-6">
-        {/* Hero Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-[22px] font-bold text-text tracking-tight">전체 프로젝트</h1>
-            <div className="flex flex-wrap items-center gap-2 mt-1 text-[12px] text-dim tabular-nums">
-              <span>프로젝트 {projects.length}</span>
-              <span>·</span>
-              <span>세션 {activeRoots.length}</span>
-              <span>·</span>
-              <button
-                type="button"
-                onClick={openProviders}
-                className="inline-flex items-center gap-1 hover:text-text cursor-pointer"
-              >
-                <span className={cn("h-2 w-2 rounded-full", onlineProviders.length > 0 ? "bg-success" : "bg-danger")} />
-                <span>Provider {onlineProviders.length}/{providers.length} 실행 중</span>
-              </button>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button variant="secondary" onClick={() => setAddProjectOpen(true)}>
-              <FolderPlus size={14} /> 프로젝트 등록
-            </Button>
-          </div>
-        </div>
-
-        {/* Provider Offline Warning */}
-        {onlineProviders.length === 0 && (
-          <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-lg bg-warning/10 border border-warning/35 text-[12.5px]">
-            <div className="flex items-center gap-2 text-warning">
-              <Server size={15} />
-              <span>실행 중인 Provider가 없습니다. Provider를 시작하거나 새로 등록하세요.</span>
-            </div>
-            <Button size="xs" variant="secondary" onClick={openProviders}>
-              Provider 관리
-            </Button>
-          </div>
-        )}
-
-        {/* What waits for the user in every Project: the Daemon's status surface. */}
-        {scopedSurfaces && <OverviewStatus />}
-
-        {/* Priority Section: Needs Attention (Inline Actionable Cards!) */}
-        {waiting > 0 && (
-          <section className="space-y-2.5">
-            <div className="flex items-center justify-between">
-              <h2 className="text-[12.5px] font-semibold uppercase tracking-wider text-status-input flex items-center gap-1.5 tabular-nums">
-                <Bell size={13} /> 응답 필요 ({waiting})
-              </h2>
-              <Button size="xs" variant="ghost" onClick={() => openCollection("attention")}>
-                모두 보기
-              </Button>
-            </div>
-            <div className="space-y-2">
-              {/* Three in all: the requests first, then the schedules. */}
-              {attention.slice(0, 3).map((item) => (
-                <AttentionRow key={`${item.session}:${item.kind}:${item.id}`} session={sessionOf(item.session)} menu={sessionMenu}>
-                  <AttentionCard item={item} onOpenSession={() => openSession(item.session)} />
-                </AttentionRow>
-              ))}
-              {notices.slice(0, Math.max(0, 3 - attention.length)).map((item) => (
-                <ScheduleNoticeCard key={item.id} item={item} projects={projects} onEdit={() => editSchedule(item.id)} />
-              ))}
-              {waiting > 3 && (
-                <button
-                  type="button"
-                  onClick={() => openCollection("attention")}
-                  className="w-full py-2 rounded-lg border border-border bg-panel/60 hover:bg-panel2 text-[12px] text-dim hover:text-text cursor-pointer transition-colors"
-                >
-                  + {waiting - 3}건 더 보기
-                </button>
-              )}
-            </div>
-          </section>
-        )}
-
-        {/* Priority Section: Running Now */}
-        {runningSessions.length > 0 && (
-          <section className="space-y-2.5">
-            <h2 className="text-[12.5px] font-semibold uppercase tracking-wider text-status-running flex items-center gap-1.5">
-              <Activity size={13} /> 실행 중 ({runningSessions.length})
-            </h2>
-            <div className="space-y-1.5">
-              {runningSessions.map((s) => (
-                <SessionRowCard
-                  key={s.key}
-                  session={s}
-                  projectName={projectMap.get(s.project)?.name ?? s.project}
-                  providerName={providerMap.get(s.provider)?.name ?? s.provider}
-                  forest={forest}
-                  menu={sessionMenu(s)}
-                  onOpen={(target) => openSession(s.key, target)}
-                />
-              ))}
-            </div>
-          </section>
-        )}
-
-        {/* Projects Grid */}
-        <section className="space-y-2.5">
-          <h2 className="text-[12px] font-semibold uppercase tracking-wider text-faint">프로젝트</h2>
-          {projects.length === 0 ? (
-            <EmptyState
-              icon={<Folder size={18} />}
-              title="첫 프로젝트를 등록해 보세요"
-              description="로컬 Git 저장소나 폴더를 등록하면 여러 에이전트를 동시에 실행할 수 있습니다."
-              action={
-                <Button variant="primary" onClick={() => setAddProjectOpen(true)}>
-                  <FolderPlus size={14} /> 프로젝트 등록
-                </Button>
-              }
-            />
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {projects.map((p) => {
-                const pSessions = activeRoots.filter((s) => s.project === p.id);
-                const pRunning = runningSessions.filter((s) => s.project === p.id).length;
-                const pPending = activeSessions
-                  .filter((s) => s.project === p.id)
-                  .reduce((a, s) => a + s.attention.permissions + s.attention.questions, 0);
-                const pErrors = pSessions.filter((s) => s.status === "failed").length;
-                const lastUpdated = pSessions[0]?.updated;
-                const pToolsWorkspace = primaryWorkspace(p);
-
-                return (
-                  <div
-                    key={p.id}
-                    className="rounded-lg bg-panel border border-border hover:border-border2 p-3.5 flex flex-col justify-between gap-3 transition-colors"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <Folder size={15} className="text-folder shrink-0" />
-                          <span className="font-semibold text-[14px] text-text truncate">{p.name}</span>
-                          {nameHints.has(p.id) && (
-                            <span data-name-hint className="text-[12px] font-mono text-dim truncate shrink-[2]" title={p.directory}>
-                              {nameHints.get(p.id)}
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[12px] font-mono text-faint mt-1 truncate" title={p.directory}>
-                          {shortPath(p.directory)}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <Button
-                          size="xs"
-                          variant="ghost"
-                          title="프로젝트 설정"
-                          onClick={() => setProjectSettingsId(p.id)}
-                        >
-                          <Settings2 size={13} />
-                        </Button>
-                        <Button
-                          size="xs"
-                          variant="secondary"
-                          onClick={() => openDraftSession(p.id)}
-                          disabled={onlineProviders.length === 0}
-                        >
-                          <Plus size={12} /> 세션
-                        </Button>
-                      </div>
-                    </div>
-
-                    {/* Worktrees & Active Badges (only non-zero status badges shown!) */}
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {p.workspaces.map((ws) => (
-                        // A long branch name shortens inside the card; the whole name is the tooltip.
-                        <Badge key={ws.id} className="font-mono text-[12px] min-w-0 max-w-full shrink" title={workspaceLabel(ws)}>
-                          <GitBranch size={10} className="shrink-0" />
-                          <span data-workspace-label className="truncate">{workspaceLabel(ws)}</span>
-                        </Badge>
-                      ))}
-                      {pRunning > 0 && (
-                        <Badge className="text-status-running bg-status-running/12 border-status-running/30">
-                          실행 {pRunning}
-                        </Badge>
-                      )}
-                      {pPending > 0 && (
-                        <Badge className="text-status-input bg-status-input/12 border-status-input/30">
-                          응답 대기 {pPending}
-                        </Badge>
-                      )}
-                      {pErrors > 0 && (
-                        <Badge className="text-danger bg-danger/12 border-danger/30">
-                          오류 {pErrors}
-                        </Badge>
-                      )}
-                      {scopedSurfaces && <ProjectPanelStatus project={p.id} workspace={pToolsWorkspace?.id} />}
-                      <span className="ml-auto text-[12px] text-faint tabular-nums">
-                        세션 {pSessions.length}{lastUpdated ? ` · ${formatRelativeTime(lastUpdated)}` : ""}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+            </RowBox>
           )}
         </section>
+      )}
+    </>
+  );
+}
 
-        {/* Recent Sessions (hidden when 0 projects to avoid double EmptyState stack) */}
-        {projects.length > 0 && (
-          <section className="space-y-2.5">
-            <h2 className="text-[12px] font-semibold uppercase tracking-wider text-faint">최근 세션</h2>
-            {activeRoots.length === 0 ? (
-              <EmptyState
-                icon={<MessageSquarePlus size={18} />}
-                title="첫 세션을 시작해 보세요"
-                description="프롬프트를 바로 입력해 코드 분석, 수정, 리뷰 세션을 즉시 시작할 수 있습니다."
-                action={
-                  <Button variant="primary" onClick={() => openDraftSession()} disabled={onlineProviders.length === 0}>
-                    <Plus size={14} /> 새 세션 시작
-                  </Button>
-                }
-              />
-            ) : (
-              <div className="space-y-1.5">
-                {activeRoots.slice(0, 10).map((s) => (
-                  <SessionRowCard
-                    key={s.key}
-                    session={s}
-                    projectName={projectMap.get(s.project)?.name ?? s.project}
-                    providerName={providerMap.get(s.provider)?.name ?? s.provider}
-                    forest={forest}
-                    menu={sessionMenu(s)}
-                    onOpen={(target) => openSession(s.key, target)}
-                  />
-                ))}
-              </div>
-            )}
-          </section>
+function Heading({ label, count, action }: { label: string; count?: number; action?: ReactNode }) {
+  return (
+    <div className="flex items-center justify-between gap-3 min-h-7">
+      <h2 className="text-[14px] font-bold text-text">
+        {label}
+        {count !== undefined && <span className="ml-1.5 tabular-nums">{count}</span>}
+      </h2>
+      {action}
+    </div>
+  );
+}
+
+/** One state's sessions. */
+function SessionGroup({
+  id,
+  sessions,
+  placeOf,
+  limit = Infinity,
+}: {
+  id: ProgressGroup;
+  sessions: ListedSession[];
+  placeOf: (s: ListedSession) => string;
+  limit?: number;
+}) {
+  const openCollection = useUI((s) => s.openCollection);
+  const ended = id === "failed" || id === "done";
+  const rest = sessions.length - limit;
+  return (
+    <section data-progress-group={id} className="space-y-2">
+      <Heading
+        label={GROUP_LABEL[id]}
+        count={sessions.length}
+        action={
+          ended && (
+            <Button size="xs" variant="ghost" onClick={() => seeEnds(sessions.map((s) => s.key))}>
+              모두 확인
+            </Button>
+          )
+        }
+      />
+      <RowBox>
+        {sessions.slice(0, limit).map((s) => (
+          <SessionRow key={s.key} sessionKey={s.key} place={placeOf(s)} />
+        ))}
+        {rest > 0 && (
+          <button
+            type="button"
+            onClick={() => openCollection(ended ? "review" : "running")}
+            className="w-full py-2 text-[12.5px] text-dim hover:text-text hover:bg-panel2/60 cursor-pointer -outline-offset-2"
+          >
+            {rest}개 더 보기
+          </button>
         )}
+      </RowBox>
+    </section>
+  );
+}
+
+const requestKey = (item: AttentionItem) => `${item.session}:${item.kind}:${item.id}`;
+
+function RequestGroup({ placeOf }: { placeOf: (s: ListedSession) => string }) {
+  const { attention, notices, forms, count } = useRequests();
+  const projects = useAppStore((s) => s.projects);
+  const openSession = useUI((s) => s.openSession);
+  const openCollection = useUI((s) => s.openCollection);
+  const editSchedule = useUI((s) => s.editSchedule);
+  if (count === 0) return null;
+  // The requests first, then the schedules; the forms are one line each.
+  const cards = attention.slice(0, REQUEST_CARDS);
+  const shownNotices = notices.slice(0, REQUEST_CARDS - cards.length);
+  const rest = attention.length + notices.length - cards.length - shownNotices.length;
+  return (
+    <section data-progress-group="reply" className="space-y-2">
+      <Heading
+        label={GROUP_LABEL.reply}
+        count={count}
+        action={
+          <Button size="xs" variant="ghost" onClick={() => openCollection("attention")}>
+            모두 보기
+          </Button>
+        }
+      />
+      {cards.map((item) => (
+        <RequestRow key={requestKey(item)} sessionKey={item.session}>
+          <AttentionCard item={item} onOpenSession={() => openSession(item.session)} />
+        </RequestRow>
+      ))}
+      {shownNotices.map((item) => (
+        <ScheduleNoticeCard key={item.id} item={item} projects={projects} onEdit={() => editSchedule(item.id)} />
+      ))}
+      {rest > 0 && (
+        <button
+          type="button"
+          onClick={() => openCollection("attention")}
+          className="w-full py-2 rounded-lg border border-border bg-panel/60 hover:bg-panel2 text-[12.5px] text-dim hover:text-text cursor-pointer transition-colors"
+        >
+          {rest}건 더 보기
+        </button>
+      )}
+      <FormRows keys={forms} placeOf={placeOf} />
+    </section>
+  );
+}
+
+/** How long requests may stay unread before the page says so: a Provider that just started takes a moment. */
+const UNCONFIRMED_AFTER_MS = 5000;
+
+/** Sessions whose requests could not be read. One of them may wait for the user without showing above. */
+function Unconfirmed() {
+  const keys = useAppStore((s) => s.sessions.filter((x) => !x.archived && !x.attention.known).map((x) => x.key).join("\n"));
+  const names = useAppStore((s) =>
+    keys.split("\n").slice(0, 3).map((key) => s.sessionsByKey[key]?.title || UNTITLED).join(", "),
+  );
+  const any = keys !== "";
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    setLate(false);
+    if (!any) return;
+    const timer = window.setTimeout(() => setLate(true), UNCONFIRMED_AFTER_MS);
+    return () => window.clearTimeout(timer);
+  }, [any]);
+  if (!any || !late) return null;
+  const count = keys.split("\n").length;
+  return (
+    <p data-unconfirmed-sessions={count} className="text-[12.5px] text-dim">
+      <span className="text-text">세션 {count}개의 요청 상태를 확인하지 못했습니다.</span> 승인이나 질문이 있어도 보이지 않을 수 있습니다: {names}
+      {count > 3 && ` 외 ${count - 3}개`}
+    </p>
+  );
+}
+
+function Collection({ kind }: { kind: "running" | "attention" | "review" | "pinned" }) {
+  const roots = useActiveRoots();
+  const groups = useProgressGroups(roots);
+  const placeOf = usePlaceOf();
+  if (kind === "attention") return <Requests placeOf={placeOf} />;
+  if (kind === "pinned") return <PinnedSessions placeOf={placeOf} />;
+  const wanted: ProgressGroup[] = kind === "running" ? ["working", "waiting"] : ["failed", "done"];
+  const shown = groups.filter((g) => wanted.includes(g.id));
+  const count = shown.reduce((n, g) => n + g.sessions.length, 0);
+  return (
+    <>
+      <CollectionTitle title={kind === "running" ? GROUP_LABEL.working : "확인할 세션"} detail={`${count}개 세션`} />
+      {shown.map((group) => (
+        <SessionGroup key={group.id} id={group.id} sessions={group.sessions} placeOf={placeOf} />
+      ))}
+      {count === 0 &&
+        (kind === "running" ? (
+          <EmptyState icon={<Activity size={18} />} title="작업 중인 세션이 없습니다" description="새 세션을 시작하거나 사이드바에서 프로젝트를 탐색해 보세요." action={<NewSession />} />
+        ) : (
+          <EmptyState icon={<CircleCheck size={18} />} title="확인할 세션이 없습니다" description="작업이 끝나거나 실패한 세션이 여기에 남고, 대화를 열어 보면 사라집니다." />
+        ))}
+    </>
+  );
+}
+
+function CollectionTitle({ title, detail }: { title: string; detail: string }) {
+  return (
+    <div>
+      <h1 className="text-[20px] font-bold text-text">{title}</h1>
+      <p className="text-[12.5px] text-dim mt-0.5 tabular-nums">{detail}</p>
+    </div>
+  );
+}
+
+function NewSession() {
+  const openDraftSession = useUI((s) => s.openDraftSession);
+  return (
+    <Button variant="primary" onClick={() => openDraftSession()}>
+      <Plus size={14} /> 새 세션 시작
+    </Button>
+  );
+}
+
+function Requests({ placeOf }: { placeOf: (s: ListedSession) => string }) {
+  const { attention, notices, forms, count } = useRequests();
+  const projects = useAppStore((s) => s.projects);
+  const openSession = useUI((s) => s.openSession);
+  const editSchedule = useUI((s) => s.editSchedule);
+  const attentionOpen = useUI((s) => s.attentionOpen);
+  const firstPermission = attention.find((a) => a.kind === "permission")?.id;
+  return (
+    <>
+      <CollectionTitle title={GROUP_LABEL.reply} detail={`${count}건 대기 중`} />
+      {count === 0 ? (
+        <EmptyState
+          icon={<Bell size={18} />}
+          title="응답이 필요한 요청이 없습니다"
+          description="에이전트가 권한 승인이나 질문을 보내면 여기에서 바로 승인·거절할 수 있습니다."
+          action={<NewSession />}
+        />
+      ) : (
+        <div className="space-y-3">
+          {attention.map((item) => (
+            <RequestRow key={requestKey(item)} sessionKey={item.session}>
+              <AttentionCard
+                item={item}
+                hotkeyEnabled={!attentionOpen && item.kind === "permission" && item.id === firstPermission}
+                onOpenSession={() => openSession(item.session)}
+              />
+            </RequestRow>
+          ))}
+          {notices.map((item) => (
+            <ScheduleNoticeCard key={item.id} item={item} projects={projects} onEdit={() => editSchedule(item.id)} />
+          ))}
+          <FormRows keys={forms} placeOf={placeOf} />
+        </div>
+      )}
+    </>
+  );
+}
+
+function PinnedSessions({ placeOf }: { placeOf: (s: ListedSession) => string }) {
+  const listed = useAppStore((s) => s.listed);
+  const pinnedSessions = useUI((s) => s.pinnedSessions);
+  const pinned = useMemo(() => listed.filter((s) => !s.archived && pinnedSessions[s.key]), [listed, pinnedSessions]);
+  return (
+    <>
+      <CollectionTitle title="고정된 세션" detail={`${pinned.length}개 세션`} />
+      {pinned.length === 0 ? (
+        <EmptyState icon={<Pin size={18} />} title="고정된 세션이 없습니다" description="세션 메뉴의 ‘상단 고정’으로 자주 여는 세션을 모아 두세요." action={<NewSession />} />
+      ) : (
+        <RowBox>
+          {pinned.map((s) => (
+            <SessionRow key={s.key} sessionKey={s.key} place={placeOf(s)} />
+          ))}
+        </RowBox>
+      )}
+    </>
+  );
+}
+
+/** The groups a Project's card counts, in the order of the overview. */
+const COUNTED = ["reply", "failed", "working", "done"] as const;
+
+function ProjectCards({ roots, canStart }: { roots: ListedSession[]; canStart: boolean }) {
+  const projects = useAppStore((s) => s.projects);
+  const places = useProgressStore((s) => s.places);
+  const hints = useMemo(() => sameNameHints(projects), [projects]);
+  const byProject = useMemo(() => {
+    const map = new Map<string, { sessions: number; updated: number; counts: Record<string, number> }>();
+    for (const s of roots) {
+      let at = map.get(s.project);
+      if (!at) map.set(s.project, (at = { sessions: 0, updated: 0, counts: {} }));
+      at.sessions++;
+      at.updated = Math.max(at.updated, s.updated);
+      const group = places[s.key]?.group;
+      if (group) at.counts[group] = (at.counts[group] ?? 0) + 1;
+    }
+    return map;
+  }, [roots, places]);
+  return (
+    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+      {projects.map((project) => {
+        const of = byProject.get(project.id);
+        return (
+          <ProjectCard
+            key={project.id}
+            project={project}
+            hint={hints.get(project.id)}
+            canStart={canStart}
+            sessions={of?.sessions ?? 0}
+            updated={of?.updated ?? 0}
+            counts={COUNTED.map((group) => of?.counts[group] ?? 0).join(",")}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+const ProjectCard = memo(function ProjectCard({
+  project: p,
+  hint,
+  canStart,
+  sessions,
+  updated,
+  counts,
+}: {
+  project: Project;
+  hint?: string;
+  canStart: boolean;
+  sessions: number;
+  updated: number;
+  /** Sessions per group of COUNTED, comma-separated: a value that compares as equal. */
+  counts: string;
+}) {
+  const scopedSurfaces = useAppStore((s) => hasScopedSurfaces(s.features));
+  const setProjectSettingsId = useUI((s) => s.setProjectSettingsId);
+  const openDraftSession = useUI((s) => s.openDraftSession);
+  const toolsWorkspace = primaryWorkspace(p);
+  const perGroup = counts.split(",").map(Number);
+  return (
+    <div className="rounded-lg bg-panel border border-border hover:border-border2 p-3.5 flex flex-col justify-between gap-3 transition-colors">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <Folder size={15} className="text-folder shrink-0" />
+            <span className="font-semibold text-[14px] text-text truncate">{p.name}</span>
+            {hint !== undefined && (
+              <span data-name-hint className="text-[12px] font-mono text-dim truncate shrink-[2]" title={p.directory}>
+                {hint}
+              </span>
+            )}
+          </div>
+          <div className="text-[12px] font-mono text-faint mt-1 truncate" title={p.directory}>
+            {shortPath(p.directory)}
+          </div>
+        </div>
+        <div className="flex items-center gap-1 shrink-0">
+          <Button size="xs" variant="ghost" title="프로젝트 설정" onClick={() => setProjectSettingsId(p.id)}>
+            <Settings2 size={13} />
+          </Button>
+          <Button size="xs" variant="secondary" onClick={() => openDraftSession(p.id)} disabled={!canStart}>
+            <Plus size={12} /> 세션
+          </Button>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        {p.workspaces.map((ws) => (
+          // A long branch name shortens inside the card; the whole name is the tooltip.
+          <Badge key={ws.id} className="font-mono text-[12px] min-w-0 max-w-full shrink" title={workspaceLabel(ws)}>
+            <GitBranch size={10} className="shrink-0" />
+            <span data-workspace-label className="truncate">{workspaceLabel(ws)}</span>
+          </Badge>
+        ))}
+        {scopedSurfaces && <ProjectPanelStatus project={p.id} workspace={toolsWorkspace?.id} />}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-dim tabular-nums">
+        {COUNTED.map((group, i) => perGroup[i] > 0 && <GroupCount key={group} group={group} count={perGroup[i]} />)}
+        <span className="ml-auto text-[12px] text-faint">
+          세션 {sessions}
+          {updated > 0 && <>, <Ago at={updated} /></>}
+        </span>
       </div>
     </div>
   );
 });
 
-// Both subscribe to the same keyed query. A status refresh should only
-// render its card and counts, without rebuilding all the session menus.
-function OverviewStatus() {
-  const status = useStatusSurface(true);
-  const openSession = useUI((s) => s.openSession);
-  if (!status.data) return null;
-  return <StatusCard status={status.data} stale={status.error !== undefined} onOpen={(key) => openSession(key)} />;
-}
-
+/** A Project's panels and its forms that wait, as the Daemon counts them. */
 function ProjectPanelStatus({ project, workspace }: { project: string; workspace?: string }) {
-  const panels = useStatusSurface(true).data?.projects[project];
+  const panels = useStatusSurface().data?.projects[project];
   const openToolFor = useUI((s) => s.openToolFor);
   if (!panels) return null;
   return (
@@ -457,184 +499,9 @@ function ProjectPanelStatus({ project, workspace }: { project: string; workspace
       )}
       {panels.pending > 0 && (
         <span data-project-forms={panels.pending}>
-          <Badge className="text-status-input bg-status-input/12 border-status-input/30">
-            입력 대기 {panels.pending}
-          </Badge>
+          <Badge className="text-status-input bg-status-input/12 border-status-input/30">입력 대기 {panels.pending}</Badge>
         </span>
       )}
     </>
-  );
-}
-
-/**
- * The app's status surface: what waits for an answer in every Project
- * (permission requests, questions, generated forms) and the sessions whose
- * requests could not be confirmed. A row opens its session.
- */
-export function StatusCard({ status, stale, onOpen }: { status: StatusSurface; stale: boolean; onOpen: (session: string) => void }) {
-  const { counts, rows } = statusView(status);
-  return (
-    <section data-status-surface className="space-y-2.5">
-      <h2 className="text-[12.5px] font-semibold uppercase tracking-wider text-faint flex items-center gap-1.5">
-        <Gauge size={13} /> {status.document.title}
-      </h2>
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-        {counts.map((count) => (
-          <div key={count.label} data-status-count={count.label} className="rounded-lg bg-panel border border-border px-3 py-2">
-            <div className="text-[12px] text-dim">{count.label}</div>
-            <div className={cn("text-[18px] font-bold font-mono tabular-nums", count.text === "0" ? "text-faint" : "text-text")}>{count.text}</div>
-          </div>
-        ))}
-      </div>
-      {rows.length > 0 && (
-        <div className="rounded-lg border border-border bg-panel divide-y divide-border overflow-hidden">
-          {rows.map(({ block, session }, index) =>
-            session ? (
-              <button
-                key={session}
-                type="button"
-                data-status-row={session}
-                onClick={() => onOpen(session)}
-                className="w-full flex items-center justify-between gap-3 px-3 py-2 text-left hover:bg-panel2 cursor-pointer"
-              >
-                <span className="text-[12.5px] text-text truncate">{block.label}</span>
-                <span className="text-[12px] text-dim truncate shrink-0 max-w-[55%]">{block.text}</span>
-              </button>
-            ) : (
-              <div key={`rest-${index}`} className="px-3 py-2 text-[12px] text-dim">
-                {block.label} · {block.text}
-              </div>
-            ),
-          )}
-        </div>
-      )}
-      {stale && <p className="text-[12px] text-warning">상태를 새로 읽지 못했습니다. 표시된 수가 오래되었을 수 있습니다.</p>}
-    </section>
-  );
-}
-
-function SessionRowCard({
-  session,
-  projectName,
-  providerName,
-  forest,
-  menu,
-  onOpen,
-}: {
-  session: Session;
-  projectName: string;
-  providerName: string;
-  forest: SessionForest;
-  menu: MenuSource;
-  onOpen: (target?: OpenTarget) => void;
-}) {
-  const meta = statusMeta(session.status);
-  const sub = forest.stats(session.key);
-  const pending = pendingOf(session) + sub.pending;
-  const parentKey = forest.parentOf.get(session.key);
-  const parent = parentKey ? forest.byKey.get(parentKey) : undefined;
-  const running = isLiveRunning(session) || sub.running > 0;
-  // A root listed as running because of its sub-agents says so instead of
-  // showing its own idle/done state.
-  const badge = !isLiveRunning(session) && sub.running > 0
-    ? { label: "서브에이전트 실행 중", badgeClass: statusMeta("running").badgeClass }
-    : meta;
-
-  return (
-    <ContextMenuArea items={menu} header={session.title || "제목 없는 세션"}>
-    <div className="group/card w-full flex items-center rounded-lg bg-panel border border-border hover:border-border2 hover:bg-panel2/60 data-[state=open]:border-accent/55 data-[state=open]:bg-panel2 has-[[data-state=open]]:border-accent/55 transition-colors">
-    <button
-      type="button"
-      onClick={(e) => onOpen(targetFromPointer(e))}
-      onAuxClick={(e) => {
-        if (e.button === 1) onOpen("other");
-      }}
-      title={`${clickShortcutLabel()}: ${PANE_TERMS.openBeside}`}
-      className="flex-1 min-w-0 flex items-center gap-3 pl-3.5 pr-2 py-2.5 text-left cursor-pointer rounded-lg"
-    >
-      <span className={cn("h-2 w-2 rounded-full shrink-0", running ? "bg-status-running ez-living-dot" : meta.dotClass)} />
-      <div className="min-w-0 flex-1">
-        <div className="text-[13px] font-medium text-text truncate">
-          {parent && <span className="text-dim font-normal">{parent.title || "제목 없는 세션"} › 서브에이전트 · </span>}
-          {session.title || "제목 없는 세션"}
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-faint mt-0.5">
-          <span className="text-dim">{projectName}</span>
-          <span>·</span>
-          <span className="font-mono">{providerName}</span>
-          {session.model && (
-            <>
-              <span>·</span>
-              <span className="font-mono truncate max-w-[200px]">{session.model}</span>
-            </>
-          )}
-          {sub.count > 0 && (
-            <>
-              <span>·</span>
-              <span className={cn("inline-flex items-center gap-1", sub.running > 0 && "text-status-running")}>
-                <Workflow size={11} />
-                {sub.running > 0 ? `서브에이전트 ${sub.count}개 중 ${sub.running}개 실행` : `서브에이전트 ${sub.count}`}
-              </span>
-            </>
-          )}
-        </div>
-      </div>
-      <div className="flex items-center gap-2 shrink-0">
-        {pending > 0 && (
-          <Badge className="text-status-input bg-status-input/12 border-status-input/30">
-            응답 {pending}
-          </Badge>
-        )}
-        <Badge className={badge.badgeClass}>{badge.label}</Badge>
-        {session.updated > 0 && (
-          <span className="text-[12px] text-faint hidden sm:inline">{formatRelativeTime(session.updated)}</span>
-        )}
-      </div>
-    </button>
-    <ActionMenu
-      items={menu}
-      header={session.title || "제목 없는 세션"}
-      trigger={
-        <button
-          type="button"
-          aria-label={`${session.title || "제목 없는 세션"} 메뉴`}
-          className="mr-1.5 h-7 w-7 pointer-coarse:h-9 pointer-coarse:w-9 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0 pointer-fine:opacity-0 pointer-fine:group-hover/card:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
-        >
-          <MoreHorizontal size={14} />
-        </button>
-      }
-    />
-    </div>
-    </ContextMenuArea>
-  );
-}
-
-/**
- * Wraps an "응답 필요" card so the session it belongs to has its menu. The
- * wrapper is always rendered: swapping it in later would remount the card and
- * drop an answer being typed. Touch gets a visible "…" beside the card.
- */
-function AttentionRow({ session, menu, children }: { session?: Session; menu: (s: Session) => MenuSource; children: React.ReactNode }) {
-  const title = session?.title || "제목 없는 세션";
-  const items = session ? menu(session) : [];
-  return (
-    <ContextMenuArea items={items} header={title} disabled={!session}>
-      <div className="flex items-start gap-1 rounded-lg data-[state=open]:ring-1 data-[state=open]:ring-accent/55">
-        <div className="flex-1 min-w-0">{children}</div>
-        {session && (
-          <span className="pointer-fine:hidden shrink-0 pt-1">
-            <ActionMenu
-              items={items}
-              header={title}
-              trigger={
-                <button type="button" aria-label={`${title} 메뉴`} className="h-9 w-9 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer">
-                  <MoreHorizontal size={14} />
-                </button>
-              }
-            />
-          </span>
-        )}
-      </div>
-    </ContextMenuArea>
   );
 }

@@ -1081,11 +1081,7 @@ func (a *ompACPAdapter) buildRoutes() {
 		a.mu.Lock()
 		def := a.defaultModel
 		a.mu.Unlock()
-		out := obj{}
-		if def != "" {
-			out["model"] = def
-		}
-		writeWrappedJSON(w, out)
+		writeAdapterConfig(w, def, true) // OMP comes with a to-do tool
 	})
 
 	registerAdapterRoute(mux, "GET", "/api/session/active", func(w http.ResponseWriter, _ *http.Request) {
@@ -1326,7 +1322,7 @@ func (a *ompACPAdapter) buildRoutes() {
 			return
 		}
 		if s.Active {
-			http.Error(w, "실행 중인 세션입니다.", http.StatusConflict)
+			http.Error(w, "작업 중인 세션입니다.", http.StatusConflict)
 			return
 		}
 		native := s.acpSessionID()

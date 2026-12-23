@@ -5,12 +5,14 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, vi } from "vitest";
 import type { Project, Provider, Session } from "../src/lib/types";
 import { useAppStore } from "../src/store/app-store";
+import { useProgressStore } from "../src/store/progress";
 import { selectSessionStores } from "../src/store/session-storage";
 import { sessionRemoved } from "../src/store/session-lifecycle";
 import { useToasts } from "../src/store/toast-store";
 import { useUI } from "../src/store/ui-store";
 import { flushDrafts } from "../src/store/ui/drafts";
 import { baseProvider } from "../src/lib/wire-fixtures";
+import { sessionState } from "./session-state";
 
 export const project: Project = {
   id: "p", name: "팀 노트", directory: "/fixture", configTrusted: true, order: 0, favorite: false,
@@ -53,9 +55,9 @@ export function componentFixture(handle: (req: Call) => unknown = () => undefine
     useToasts.setState({ items: [] });
     selectSessionStores([provider]);
     useAppStore.setState({
-      generation: "gen", projects: [project], providers: [provider], sessions: [session],
-      sessionsByKey: { [session.key]: session }, features: [], attention: [],
+      generation: "gen", projects: [project], providers: [provider], ...sessionState([session]), features: [], attention: [],
     });
+    useProgressStore.setState({ summaries: {}, places: {} });
     vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
       const req = {
         url, method: init.method ?? "GET", signal: init.signal,

@@ -375,11 +375,19 @@ def terminal_shows(path, epoch, marker):
     return marker.encode() in output
 
 
-def live_work_across_switches(new_control, project, refused, switches, old, new):
+def lacks(ipc, gateway, daemon):
+    """What the Gateway of one release needs and the Daemon of another does not offer."""
+    return [feature for feature in ipc[gateway]["requires"] if feature not in ipc[daemon]["provides"]]
+
+
+def live_work_across_switches(new_control, project, refused, switches, old, new, ipc):
     """A held run, an open terminal with output and a pending permission
-    request, kept while the Daemon switch named by refused is refused (each is
-    a reason the Daemon is not ready for an update) and while the Gateway is
-    switched as switches says, each time on the same Daemon and Providers.
+    request, kept while the Daemon switch to new named by refused is refused
+    (each is a reason the Daemon is not ready for an update) and while the
+    Gateway is switched as switches says, each time on the same Daemon and
+    Providers. ipc holds the contracts of both releases: a switch that would
+    leave a Gateway in front of a Daemon without a feature it needs is refused
+    for that before anything else, and what runs stays.
     Then the form is answered and the run let go: each reaches Native once."""
     form_provider = next(row["id"] for row in registered_providers() if row.get("enableProjectConfig"))
     run_provider = next(row["id"] for row in registered_providers() if row["id"] != form_provider)
@@ -435,9 +443,27 @@ def live_work_across_switches(new_control, project, refused, switches, old, new)
         native = identities()
         idle = subprocess.run([new_control, "check-idle"], text=True, capture_output=True, check=False)
         assert idle.returncode != 0 and "열린 터미널 1개" in idle.stderr, idle
-        run(new_control, "release", *refused, fail="Daemon update blocked")
+        refusals, turned_away = set(), []
+
+        def daemon_stays():
+            needed = lacks(ipc, running_release("gateway"), new)
+            refusals.add("needs" if needed else "work")
+            run(new_control, "release", *refused,
+                fail="Daemon lacks Gateway IPC features" if needed else "Daemon update blocked")
+
+        daemon_stays()
         for number, (action, version) in enumerate(switches):
-            run(new_control, "release", action, "gateway", *([version] if action == "activate" else []))
+            words = ("release", action, "gateway", *([version] if action == "activate" else []))
+            if needed := lacks(ipc, version, old):
+                turned_away.append(f"{version} for {needed[0]}")
+                stays = running_release("gateway"), served_index(), (ROOT / "gateway.pid").read_text()
+                run(new_control, *words, fail=f"Daemon에 {needed[0]} 기능이 없습니다")
+                version = stays[0]
+                assert (running_release("gateway"), served_index(), (ROOT / "gateway.pid").read_text()) == stays
+                assert not (ROOT / "release-transaction.json").exists()
+            else:
+                run(new_control, *words)
+            daemon_stays()
             assert running_release("gateway") == version and identities() == native, (version, identities(), native)
             # The run goes on, the form is the same request at the same
             # version, and the terminal shows what it printed before and
@@ -451,6 +477,7 @@ def live_work_across_switches(new_control, project, refused, switches, old, new)
                 timeout=20,
                 message=f"The terminal took no input after the Gateway switched to {version}",
             )
+        assert "work" in refusals, refusals
         api(
             form_path + "/attention/permission/" + quote(pending["id"], safe=""),
             {"epoch": pending["epoch"], "version": pending["version"], "action": "once"},
@@ -477,8 +504,8 @@ def live_work_across_switches(new_control, project, refused, switches, old, new)
     api("/api/projects/" + quote(form_project["id"], safe=""), method="DELETE")
     print(
         f"{old} -> {new}: a held run, an open terminal and a pending permission request kept their "
-        f"state while {' '.join(refused[:1])} of the Daemon was refused and the Gateway switched "
-        + ", ".join(version for _, version in switches),
+        f"state while {' '.join(refused[:1])} of the Daemon was refused and the Gateway "
+        + ("turned away: " + ", ".join(turned_away) if turned_away else "switched " + ", ".join(v for _, v in switches)),
         flush=True,
     )
 
@@ -496,7 +523,8 @@ def main():
     old_control, new_control = previous / "scripts/dev", candidate / "scripts/dev"
     published = verify(previous / "app")
     old = published["version"]
-    new = verify(candidate / "app")["version"]
+    wanted = verify(candidate / "app")
+    new = wanted["version"]
     assert old != new, "The candidate must carry a different version label"
     # A control program verifies the release a role runs from, and the copy
     # the supervisor unit runs is the published one until the unit is written
@@ -609,11 +637,28 @@ def main():
         wait_update_ready(60, "The published release never became idle")
         run(new_control, "check-idle")
         run(new_control, "release", "stage", candidate / "app")
-        # Work in progress keeps the published Daemon, and the candidate's
-        # Gateway comes in front of it (Gateway first) and goes back.
+        # Work in progress keeps the published Daemon. The candidate's Gateway
+        # comes in front of it (Gateway first) and goes back, if that Daemon
+        # announces all it needs; if not, it is refused.
+        ipc = {old: published["ipc"], new: wanted["ipc"]}
+        lacking = lacks(ipc, new, old)
         live_work_across_switches(
-            new_control, project, ("activate", "daemon", new), [("activate", new), ("rollback", old)], old, new
+            new_control, project, ("activate", "daemon", new),
+            [("activate", new)] if lacking else [("activate", new), ("rollback", old)], old, new, ipc,
         )
+
+        def daemon_kept_for(reason):
+            """Refuse a rollback of the candidate's Daemon for reason. In front
+            of it runs the candidate's Gateway, which goes back first when it
+            needs what the published Daemon lacks."""
+            if lacking:
+                run(new_control, "release", "rollback", "daemon", fail="Daemon lacks Gateway IPC features")
+                run(new_control, "release", "rollback", "gateway")
+            run(new_control, "release", "rollback", "daemon", fail=reason)
+            if lacking:
+                run(new_control, "release", "activate", "gateway", new)
+            assert running_release("daemon") == new and running_release("gateway") == new
+
         # Updating from v0.10.5 brings usage by Provider and model and the
         # benchmark connection, and the rollback takes them away again. A
         # release that has them answers the same at every step. The releases
@@ -822,10 +867,9 @@ def main():
         # Work in progress keeps the candidate's Daemon from a rollback, and
         # the Gateway goes back to the published release and forward again.
         live_work_across_switches(
-            new_control, project, ("rollback", "daemon"), [("rollback", old), ("activate", new)], new, old
+            new_control, project, ("rollback", "daemon"), [("rollback", old), ("activate", new)], new, old, ipc
         )
-        run(new_control, "release", "rollback", "daemon", fail="Newer activity")
-        assert running_release("daemon") == new
+        daemon_kept_for("Newer activity")
         report = status(new_control)
         assert report["daemon"]["rollbackAvailable"] is False
         assert "Newer activity" in report["daemon"]["rollbackBlocked"], report
@@ -1174,8 +1218,7 @@ def main():
             message="The button's prompt did not reach the session that wrote the panel",
         )
         wait_update_ready(60, "The candidate never became idle")
-        run(new_control, "release", "rollback", "daemon", fail="Newer activity")
-        assert running_release("daemon") == new
+        daemon_kept_for("Newer activity")
         report = status(new_control)
         assert report["daemon"]["rollbackAvailable"] is False and "Newer activity" in report["daemon"]["rollbackBlocked"], report
         versions = {row["id"]: row["version"] for row in api("/api/state")["providers"]}

@@ -1,0 +1,238 @@
+// What a session is at, in the words every list, tab and card uses. The
+// Daemon sends one summary for each session (internal/progress); this file
+// only sorts and words it, and never guesses from the conversation.
+
+import type { ProgressAgents, ProgressAsk, ProgressPlan, ProgressSummary, ProgressTool } from "./types";
+
+export const IDLE: ProgressSummary = { state: "idle" };
+
+/** The groups of the overview, in the order the user should look at them. */
+export const PROGRESS_GROUPS = [
+  { id: "reply", label: "응답 필요" },
+  { id: "failed", label: "실패·중단" },
+  { id: "working", label: "작업 중" },
+  { id: "done", label: "확인할 완료" },
+  { id: "waiting", label: "기다리는 중" },
+] as const;
+
+export type ProgressGroup = (typeof PROGRESS_GROUPS)[number]["id"];
+
+export const GROUP_LABEL = Object.fromEntries(PROGRESS_GROUPS.map((g) => [g.id, g.label])) as Record<ProgressGroup, string>;
+
+/** A session's group and its place there: the smaller `at` comes first. */
+export interface ProgressPlace {
+  group: ProgressGroup;
+  at: number;
+}
+
+/**
+ * Where a session belongs; nothing for one at rest. Who has waited longest and
+ * what ended last come first. Work keeps the order it began in, so that no row
+ * moves away under the pointer while it runs.
+ */
+export function placeOf(s: ProgressSummary): ProgressPlace | undefined {
+  switch (s.state) {
+    case "reply":
+      return { group: "reply", at: s.since ?? 0 };
+    case "failed":
+    case "done":
+      return { group: s.state, at: -(s.ended ?? 0) };
+    case "working":
+      return { group: "working", at: s.started ?? 0 };
+    case "waiting":
+      // The model request is tried again: the work goes on.
+      return s.wait?.kind === "retry" ? { group: "working", at: s.started ?? 0 } : { group: "waiting", at: s.since ?? 0 };
+    default:
+      return undefined;
+  }
+}
+
+/** Whether the session works, whatever it waits for meanwhile. */
+export function atWork(s: ProgressSummary): boolean {
+  return placeOf(s)?.group === "working";
+}
+
+const KIND_WORDS: Record<string, string> = {
+  shell: "명령",
+  edit: "수정",
+  read: "읽기",
+  web: "웹",
+  agent: "서브에이전트",
+  plan: "계획 정리",
+  ask: "질문",
+};
+
+const SEARCH_TOOL = /grep|glob|find|search|^rg$/i;
+
+/** A tool call in the user's words: what is done, and with what. */
+export function toolWords(tool: ProgressTool): { verb: string; target: string } {
+  const verb = KIND_WORDS[tool.kind];
+  if (!verb) return { verb: "도구", target: [tool.name, tool.target].filter(Boolean).join(" ") };
+  if (tool.kind === "read" && SEARCH_TOOL.test(tool.name)) return { verb: "찾기", target: tool.target ?? "" };
+  return { verb, target: tool.target ?? "" };
+}
+
+/** Whether what the call works with is a file, and not a command or a search. */
+export function isFileTool(tool: ProgressTool): boolean {
+  return tool.kind === "edit" || (tool.kind === "read" && !SEARCH_TOOL.test(tool.name));
+}
+
+/** The agents go on although the run that sent them may be over: what is sent now can wait for them. */
+export function agentsGoOn(s: ProgressSummary | undefined): boolean {
+  return s?.phase === "agents";
+}
+
+const PHASE_WORDS: Record<string, string> = {
+  model: "모델 응답을 기다리는 중",
+  thinking: "생각하는 중",
+  writing: "답을 쓰는 중",
+  compacting: "대화를 압축하는 중",
+};
+
+/** "서브에이전트 2개 실행, 1개 대기"; empty when none is at work. */
+export function agentsText(agents: ProgressAgents | undefined): string {
+  const parts = [];
+  if (agents?.running) parts.push(`${agents.running}개 실행`);
+  if (agents?.waiting) parts.push(`${agents.waiting}개 대기`);
+  if (!parts.length) return "";
+  if (agents?.failed) parts.push(`${agents.failed}개 실패`);
+  return `서브에이전트 ${parts.join(", ")}`;
+}
+
+export interface Doing {
+  /** What is done; the whole sentence when there is no target. */
+  text: string;
+  /** A command, a file, an address: shown in a fixed-width face. */
+  target: string;
+  /** The target is a file: when there is no room its folders go first. */
+  file?: boolean;
+  /** Since when, for a call that takes time. */
+  since?: number;
+}
+
+/** What the work is at now. */
+export function doingOf(s: ProgressSummary): Doing {
+  if (s.wait?.kind === "retry") return { text: "모델 요청을 다시 시도", target: "" };
+  if (s.wait?.kind === "job") return { text: "백그라운드 명령", target: s.wait.text ?? "", since: s.since };
+  if (s.phase === "agents") return { text: agentsText(s.agents) || "서브에이전트의 결과를 받는 중", target: "" };
+  if (s.phase === "tool" && s.tool) {
+    const { verb, target } = toolWords(s.tool);
+    return { text: verb, target, file: isFileTool(s.tool), since: s.tool.started };
+  }
+  return { text: PHASE_WORDS[s.phase ?? ""] ?? PHASE_WORDS.model, target: "" };
+}
+
+/** How many requests of the session, and of the agents below it, wait for an answer. */
+export function asksOf(s: ProgressSummary): number {
+  return s.asks ?? (s.ask ? 1 : 0);
+}
+
+/** What a session that asks waits for. */
+export function askText(ask: ProgressAsk): string {
+  const what = ask.kind === "permission" ? "승인 요청" : ask.kind === "form" ? "입력 양식" : "질문";
+  const whose = ask.agent ? "서브에이전트의 " : "";
+  return ask.text ? `${whose}${what}: ${ask.text}` : `${whose}${what}`;
+}
+
+/** Why the work ended without a result. */
+export function failureText(s: ProgressSummary): string {
+  if (s.outcome === "cut") return "Provider가 꺼져 작업이 중단되었습니다";
+  return s.note?.text || "실행이 실패했습니다";
+}
+
+/** What came of the work: "파일 5개 변경, 6분 걸림". */
+export function resultText(s: ProgressSummary): string {
+  const parts = [];
+  if (s.files) parts.push(`파일 ${s.files}개 변경`);
+  if (s.started && s.ended && s.ended > s.started) parts.push(`${durationText(s.ended - s.started)} 걸림`);
+  return parts.join(", ") || "답변을 마쳤습니다";
+}
+
+/** "8초", "1분 12초" and from five minutes on "6분", "1시간 5분". */
+export function durationText(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  if (seconds < 60) return `${seconds}초`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 5) return seconds % 60 ? `${minutes}분 ${seconds % 60}초` : `${minutes}분`;
+  if (minutes < 60) return `${minutes}분`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return minutes % 60 ? `${hours}시간 ${minutes % 60}분` : `${hours}시간`;
+  const days = Math.floor(hours / 24);
+  return hours % 24 ? `${days}일 ${hours % 24}시간` : `${days}일`;
+}
+
+/** Work that has given no sign for this long is worth a look. */
+export const QUIET_AFTER_MS = 3 * 60_000;
+
+/** "4분째 새 신호 없음"; empty while the work gives signs. */
+export function quietText(s: ProgressSummary, now: number): string {
+  if (!s.signal || !atWork(s) || s.wait) return "";
+  const quiet = now - s.signal;
+  return quiet < QUIET_AFTER_MS ? "" : `${durationText(quiet).split(" ")[0]}째 새 신호 없음`;
+}
+
+export interface Remark {
+  id: "agents" | "jobs" | "repeat" | "queued" | "note";
+  text: string;
+  warn?: boolean;
+}
+
+/** What else is worth knowing of work in progress. Mostly nothing. */
+export function remarksOf(s: ProgressSummary): Remark[] {
+  const out: Remark[] = [];
+  const agents = s.phase === "agents" ? "" : agentsText(s.agents);
+  if (agents) out.push({ id: "agents", text: agents });
+  if (s.jobs && s.wait?.kind !== "job") out.push({ id: "jobs", text: `백그라운드 명령 ${s.jobs}개` });
+  if (s.repeat) out.push({ id: "repeat", text: `같은 호출 ${s.repeat}회 반복`, warn: true });
+  if (s.queued) out.push({ id: "queued", text: `대기열 ${s.queued}` });
+  if (s.note?.text) out.push({ id: "note", text: s.note.text, warn: true });
+  return out;
+}
+
+/** The step of the plan the session is at, or the next one. */
+export function planStep(plan: ProgressPlan): string {
+  return plan.current || plan.next || "";
+}
+
+export interface ProgressLine extends Partial<Doing> {
+  /** "3/7" of the plan. */
+  count?: string;
+  text: string;
+}
+
+/** A session in one line, where there is room for no more: the step of its plan, or else what it is at. */
+export function lineOf(s: ProgressSummary): ProgressLine | null {
+  switch (s.state) {
+    case "reply":
+      return { text: s.ask ? askText(s.ask) : "응답 필요" };
+    case "failed":
+      return { text: failureText(s) };
+    case "done":
+      return { text: resultText(s) };
+    case "idle":
+      return null;
+  }
+  const step = s.plan && s.wait?.kind !== "job" ? planStep(s.plan) : "";
+  if (step) return { count: `${s.plan!.done}/${s.plan!.total}`, text: step };
+  return doingOf(s);
+}
+
+/** The sessions of each group in the group's order; groups without any are left out. */
+export function groupsOf<T extends { key: string }>(
+  sessions: Iterable<T>,
+  places: Readonly<Record<string, ProgressPlace>>,
+): { id: ProgressGroup; label: string; sessions: T[] }[] {
+  const found = new Map<ProgressGroup, T[]>();
+  for (const session of sessions) {
+    const place = places[session.key];
+    if (!place) continue;
+    const group = found.get(place.group);
+    if (group) group.push(session);
+    else found.set(place.group, [session]);
+  }
+  return PROGRESS_GROUPS.flatMap(({ id, label }) => {
+    const group = found.get(id);
+    if (!group) return [];
+    return [{ id, label, sessions: group.sort((a, b) => places[a.key].at - places[b.key].at || a.key.localeCompare(b.key)) }];
+  });
+}

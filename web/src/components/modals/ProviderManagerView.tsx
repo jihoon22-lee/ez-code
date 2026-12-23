@@ -26,6 +26,8 @@ import { Badge, Button, Input, Select, Switch } from "../../ui/primitives";
 import { ProjectScopeLine, SavedGrantRows } from "../ProjectBoundary";
 import { projectScopeView } from "../../lib/project-boundary";
 
+const TODO_TOOL = "에이전트가 할 일 목록을 만들어, 세션마다 3/7처럼 진행 단계가 보입니다.";
+
 export function ProviderManagerView() {
   const hasPaths = useAppStore((s) => s.features.includes("provider-paths-v1") && s.features.includes("session-storage-v1") && s.features.includes("session-store-requests-v1"));
   const [env, setEnv] = useState<Record<string, string>>({});
@@ -66,6 +68,7 @@ export function ProviderManagerView() {
   const [startupPolicy, setStartupPolicy] = useState("auto");
   const [inheritPath, setInheritPath] = useState(true);
   const [enableProjectConfig, setEnableProjectConfig] = useState(true);
+  const [todoTool, setTodoTool] = useState(true);
   const [treatAs, setTreatAs] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -89,6 +92,7 @@ export function ProviderManagerView() {
     setStartupPolicy("auto");
     setInheritPath(true);
     setEnableProjectConfig(true);
+    setTodoTool(true);
     setTreatAs("");
     setFormOpen(true);
   }
@@ -139,6 +143,18 @@ export function ProviderManagerView() {
         }
       }
       toast("Provider 제어 실패", "error", err instanceof ApiError ? err.message : undefined);
+    } finally {
+      setBusyId("");
+    }
+  }
+
+  async function switchTodoTool(p: Provider, on: boolean) {
+    setBusyId(p.id);
+    try {
+      await api(`/api/providers/${encodeURIComponent(p.id)}`, { method: "PATCH", body: { todoTool: on } });
+      toast(p.lifecycle === "running" ? `저장했습니다. Provider를 재시작하면 할 일 도구가 ${on ? "켜집니다" : "꺼집니다"}.` : "저장했습니다.", "success");
+    } catch (err) {
+      toast("저장 실패", "error", err instanceof ApiError ? err.message : undefined);
     } finally {
       setBusyId("");
     }
@@ -254,6 +270,7 @@ export function ProviderManagerView() {
             startupPolicy,
             inheritPath,
             enableProjectConfig,
+            ...(protocol === "v2" ? { todoTool } : {}),
             ...(protocol === "v2" && pinChoices.length > 0 && treatAs ? { treatAs } : {}),
             startNow: true,
           },
@@ -369,6 +386,18 @@ export function ProviderManagerView() {
                     </span>
                   </div>
                 </div>
+
+                {p.protocol === "v2" && (
+                  <div className="rounded-lg border border-border px-2.5 py-2">
+                    <Switch
+                      checked={p.todoTool || Boolean(p.capabilities.todoToolFixed)}
+                      disabled={p.capabilities.todoToolFixed}
+                      onChange={(on) => { if (!busy) void switchTodoTool(p, on); }}
+                      label="할 일 도구"
+                      description={p.capabilities.reasons.todoTool ?? TODO_TOOL}
+                    />
+                  </div>
+                )}
 
                 {/* A saved grant opens another Project: revoked from here. */}
                 {running && projectScopeView(p)?.state === "open" && <SavedGrantRows provider={p.id} />}
@@ -557,6 +586,9 @@ export function ProviderManagerView() {
               label="프로젝트 설정 (opencode.json · MCP) 허용"
               description="각 프로젝트 루트의 opencode.json, MCP 서버, 플러그인 설정을 활성화합니다."
             />
+            {!editTarget && protocol === "v2" && (
+              <Switch checked={todoTool} onChange={setTodoTool} label="할 일 도구" description={`${TODO_TOOL} OpenCode 설정 파일은 바꾸지 않습니다.`} />
+            )}
           </div>
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="ghost" onClick={() => setFormOpen(false)}>취소</Button>

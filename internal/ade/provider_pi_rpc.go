@@ -80,6 +80,7 @@ type piRPCAdapter struct {
 	agents       []obj
 	commands     []obj
 	defaultModel string
+	todoTool     bool // the extension of ez-code, which has one, is loaded
 	sessions     map[string]*piSessionState
 	workers      map[string]*piRPCWorker
 	extraArgs    []string // optional extra CLI args (e.g. MCP/extension bridge in Phase 4)
@@ -177,6 +178,7 @@ func startPiRPCProviderWithSurfaces(ctx context.Context, c Config, workspace str
 			}
 			if extPath, extErr := installPiSurfaceExtension(dir); extErr == nil {
 				adapter.extraArgs = append(adapter.extraArgs, "--extension", extPath)
+				adapter.todoTool = true
 			} else if dir != "" {
 				_, _ = logs.Write([]byte("[ez-code] pi surface extension: " + extErr.Error() + "\n"))
 			}
@@ -1125,13 +1127,9 @@ func (a *piRPCAdapter) buildRoutes() {
 	})
 	registerAdapterRoute(mux, "GET", "/api/config", func(w http.ResponseWriter, _ *http.Request) {
 		a.mu.Lock()
-		def := a.defaultModel
+		def, todo := a.defaultModel, a.todoTool
 		a.mu.Unlock()
-		out := obj{}
-		if def != "" {
-			out["model"] = def
-		}
-		writeWrappedJSON(w, out)
+		writeAdapterConfig(w, def, todo)
 	})
 	registerAdapterRoute(mux, "GET", "/api/command", func(w http.ResponseWriter, _ *http.Request) {
 		a.mu.Lock()
@@ -1341,7 +1339,7 @@ func (a *piRPCAdapter) buildRoutes() {
 			return
 		}
 		if s.Active {
-			http.Error(w, "실행 중인 세션입니다.", http.StatusConflict)
+			http.Error(w, "작업 중인 세션입니다.", http.StatusConflict)
 			return
 		}
 		a.mu.Lock()

@@ -126,7 +126,7 @@ describe("buildSessionMenu (sidebar root)", () => {
     const menu = buildSessionMenu(state({ session: session({ status: "running" }) }), actions());
     for (const id of ["rename", "fork", "archive", "delete"]) {
       expect(entry(menu, id).disabled).toBe(true);
-      expect(entry(menu, id).reason).toMatch(/실행 중/);
+      expect(entry(menu, id).reason).toMatch(/작업 중/);
     }
   });
 
@@ -181,7 +181,7 @@ describe("buildSessionMenu (sidebar root)", () => {
 
   it("mirrors the Daemon's idle rule in one place", () => {
     expect(sessionChangeBlock(session())).toBeUndefined();
-    expect(sessionChangeBlock(session({ status: "running" }))).toMatch(/실행 중/);
+    expect(sessionChangeBlock(session({ status: "running" }))).toMatch(/작업 중/);
     expect(sessionChangeBlock(session({ attention: { known: true, permissions: 0, questions: 1 } }))).toMatch(/1건/);
     expect(sessionChangeBlock(session({ attention: { known: false, permissions: 0, questions: 0 } }))).toMatch(/확인할 수 없습니다/);
     expect(sessionChangeBlock(session(), { subtreeRunning: true })).toBeUndefined();
@@ -447,7 +447,7 @@ describe("대화 압축 in the session menus", () => {
   });
 
   it("is disabled with the reason it cannot run now", () => {
-    for (const reason of ["실행 중에는 압축할 수 없습니다.", "압축하는 중입니다.", "이 OpenCode 버전에서는 확인되지 않았습니다."]) {
+    for (const reason of ["작업 중에는 압축할 수 없습니다.", "압축하는 중입니다.", "이 OpenCode 버전에서는 확인되지 않았습니다."]) {
       const side = entry(buildSessionMenu(state({ compaction: { offered: true, reason } }), { ...actions(), compact: noop }), "compact");
       const tab = entry(buildTabMenu(tabState({ compaction: { offered: true, reason } }), { ...tabActions(), compact: noop }), "compact");
       for (const e of [side, tab]) expect(e).toMatchObject({ disabled: true, reason });

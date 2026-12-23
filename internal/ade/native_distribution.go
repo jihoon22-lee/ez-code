@@ -315,6 +315,7 @@ func (p *Provider) nativeCapabilities() providerCapabilities {
 	if !p.supportsReadOnlyReview() {
 		reasons["readOnlyGitReview"] = "공식 배포 파일로 확인한 OpenCode에서만 사용할 수 있습니다."
 	}
+	todo := p.choices().todo
 	return providerCapabilities{
 		NativeInputs:         p.manageSessions,
 		Reasons:              reasons,
@@ -328,5 +329,35 @@ func (p *Provider) nativeCapabilities() providerCapabilities {
 		Compaction:           controls,
 		BackgroundTools:      controls,
 		ContextUsage:         contextUsage,
+		TodoTool:             todo,
+		TodoToolFixed:        todo && !p.TodoTool && p.Protocol == protocolOpenCodeV2,
 	}
+}
+
+// todoToolReason explains the to-do tool of a running Provider where the
+// stored choice (wanted) does not: p.TodoTool is what the process was started
+// with, and OpenCode's own files can turn the tool on as well.
+func (p *Provider) todoToolReason(wanted bool) string {
+	if p.catalog == nil || p.catalog.Load() == nil {
+		return ""
+	}
+	on := p.choices().todo
+	switch {
+	case p.Protocol != protocolOpenCodeV2:
+		if on {
+			return ""
+		}
+		return "ez-code 도구를 쓰지 않게 등록되어 있어 할 일 목록을 만들 수 없습니다."
+	case on && !p.TodoTool:
+		return "OpenCode 설정 파일에서 켜 두었습니다."
+	case on && !wanted:
+		return "다시 시작하면 꺼집니다."
+	case on:
+		return ""
+	case wanted && !p.TodoTool:
+		return "다시 시작하면 켜집니다."
+	case wanted:
+		return "켰지만 OpenCode가 이 도구를 내놓지 않습니다. 설정 파일을 확인하세요."
+	}
+	return "꺼져 있어 세션의 진행 단계가 보이지 않습니다."
 }

@@ -11,17 +11,13 @@ import {
   ClipboardCopy,
   ChevronUp,
   ListChecks,
-  FileDiff,
   GitBranch,
   GitCompareArrows,
   MessageSquare,
   PanelRight,
   Pencil,
-  Plus,
   RotateCcw,
   Search,
-  Square,
-  Trash2,
   X,
 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
@@ -90,7 +86,7 @@ import {
   type TurnSelection,
 } from "../lib/turn-selection";
 import type { AttentionItem, GeneratedSurfaceEntry, Message, Session } from "../lib/types";
-import { cn, formatClockTime, isRunningStatus, statusMeta, workspaceLabel } from "../lib/utils";
+import { formatClockTime, isRunningStatus, workspaceLabel } from "../lib/utils";
 import { StreamText } from "../stream-text";
 import {
   getCachedSessionDetail,
@@ -113,7 +109,7 @@ import { toast, useToasts } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
 import { ActionMenu } from "../ui/action-menu";
 import { ConfirmDialog } from "../ui/confirm-dialog";
-import { Badge, Button, Input } from "../ui/primitives";
+import { Button } from "../ui/primitives";
 import { BoundaryGrantsChip } from "./ProjectBoundary";
 import { AttentionCard } from "./AttentionCard";
 import { CutRunNotice } from "./CutRunNotice";
@@ -122,23 +118,13 @@ import { DiffReviewModal } from "./DiffReviewModal";
 import { SessionTreeModal } from "./modals/SessionTreeModal";
 import { MessageTurn } from "./MessageTurn";
 import { CompactionBanner, RetryIndicator } from "./SessionActivity";
+import { SessionBar, type WorkspaceChanges } from "./SessionBar";
+import { SessionChecklist, useChecklist } from "./SessionChecklist";
+import { StateBadge } from "./SessionProgress";
 import type { ShellBackground } from "./ShellToolLive";
 import { pendingStatusLabel } from "../lib/pending-status";
 import { isImeEnter, shortcutLabel } from "../lib/shortcuts";
 import { SelectableTurn, SelectionBar } from "./TurnSelection";
-
-interface PlanState {
-  revision: number;
-  items: { text: string; done: boolean }[];
-}
-
-interface GitSummary {
-  available: boolean;
-  branch?: string;
-  staged: number;
-  unstaged: number;
-  total: number;
-}
 
 const EMPTY_SURFACES: GeneratedSurfaceEntry[] = [];
 const EMPTY_PANELS: ScopedSurface[] = [];
@@ -285,19 +271,18 @@ export function ChatPane({
   }, [session]);
 
   const [surfaces, setSurfaces] = useState<GeneratedSurfaceEntry[]>(() => cachedInit?.surfaces ?? []);
-  const [planOpen, setPlanOpen] = useState(false);
+  const checklist = useChecklist(session);
+  const [progressOpen, setProgressOpen] = useState(false);
   const [treeOpen, setTreeOpen] = useState(false);
-  const [plan, setPlan] = useState<PlanState>(() => cachedInit?.plan ?? { revision: 0, items: [] });
-  const [newPlanText, setNewPlanText] = useState("");
   const [checkpoints, setCheckpoints] = useState<SessionCheckpoint[]>([]);
   const [restoreTarget, setRestoreTarget] = useState<{ id: string; label: string } | null>(null);
   // The change bar reads the workspace's shared Git status, which follows
   // changes in the workspace and a stream that came back on its own.
   const git = useWorkspaceGit(session.workspace);
-  const gitSummary = useMemo<GitSummary>(() => {
+  const changes = useMemo<WorkspaceChanges | undefined>(() => {
     const staged = git.data?.staged?.length ?? 0;
-    const unstaged = git.data?.unstaged?.length ?? 0;
-    return { available: Boolean(git.data?.available), branch: git.data?.branch, staged, unstaged, total: staged + unstaged };
+    const total = staged + (git.data?.unstaged?.length ?? 0);
+    return git.data?.available && total > 0 ? { total, staged, branch: git.data.branch } : undefined;
   }, [git.data]);
   const [diffReviewOpen, setDiffReviewOpen] = useState(false);
 
@@ -326,10 +311,8 @@ export function ChatPane({
   const running = isRunningStatus(session.status);
   // The last run ended with its Provider process (a Daemon with the field).
   const runCut = Boolean(session.cut) && session.status === "interrupted";
-  const meta = statusMeta(session.status);
 
   const surfSeqRef = useRef(0);
-  const planSeqRef = useRef(0);
   const wasRunningRef = useRef(running);
   const runningRef = useRef(running);
   runningRef.current = running;
@@ -437,44 +420,24 @@ export function ChatPane({
     };
   }, [session.key, scope, afterCanonical, settleStep]);
 
-  // The surfaces and the plan are read on an event. A read that fails is
-  // tried again by itself: otherwise what is shown stays as it was until the
-  // next event, with nothing to say that it is old.
-  const sessionReads = useMemo(
-    () => ({
-      surfaces: retryingRead(async () => {
-        const seq = ++surfSeqRef.current;
-        const res = await api<{ surfaces?: GeneratedSurfaceEntry[] }>(
-          `/api/sessions/${encodeURIComponent(session.key)}/surfaces`, { sessionStore: scope },
-        );
-        if (seq !== surfSeqRef.current) return;
-        const next = res.surfaces ?? [];
-        setSurfaces(next);
-        setCachedSessionDetail(session.key, { surfaces: next }, scope);
-      }, { again: transient }),
-      plan: retryingRead(async () => {
-        const seq = ++planSeqRef.current;
-        const res = await api<{ plan?: PlanState }>(
-          `/api/sessions/${encodeURIComponent(session.key)}/insights/plan`, { sessionStore: scope },
-        );
-        if (seq !== planSeqRef.current) return;
-        if (res.plan) {
-          setPlan(res.plan);
-          setCachedSessionDetail(session.key, { plan: res.plan }, scope);
-        }
-      }, { again: transient }),
-    }),
+  // The surfaces are read on an event. A read that fails is tried again by
+  // itself: otherwise what is shown stays as it was until the next event,
+  // with nothing to say that it is old.
+  const surfaceRead = useMemo(
+    () => retryingRead(async () => {
+      const seq = ++surfSeqRef.current;
+      const res = await api<{ surfaces?: GeneratedSurfaceEntry[] }>(
+        `/api/sessions/${encodeURIComponent(session.key)}/surfaces`, { sessionStore: scope },
+      );
+      if (seq !== surfSeqRef.current) return;
+      const next = res.surfaces ?? [];
+      setSurfaces(next);
+      setCachedSessionDetail(session.key, { surfaces: next }, scope);
+    }, { again: transient }),
     [session.key, scope],
   );
-  useEffect(
-    () => () => {
-      sessionReads.surfaces.stop();
-      sessionReads.plan.stop();
-    },
-    [sessionReads],
-  );
-  const fetchSurfaces = sessionReads.surfaces.run;
-  const fetchPlan = sessionReads.plan.run;
+  useEffect(() => () => surfaceRead.stop(), [surfaceRead]);
+  const fetchSurfaces = surfaceRead.run;
 
   const fetchCheckpoints = useCallback(async () => {
     // Null when the read failed or a newer read of this session overtook it:
@@ -492,9 +455,8 @@ export function ChatPane({
     transcriptFollow.pinned = true;
     requestHistory();
     void fetchSurfaces();
-    void fetchPlan();
     void fetchCheckpoints();
-  }, [session.key, requestHistory, fetchSurfaces, fetchPlan, fetchCheckpoints, transcriptFollow]);
+  }, [session.key, requestHistory, fetchSurfaces, fetchCheckpoints, transcriptFollow]);
 
   // A session older than the question is refused what it asks its Provider
   // until its Project has the answer. Once it has (from the notice above the
@@ -506,10 +468,9 @@ export function ChatPane({
         if (project !== session.project) return;
         requestHistory();
         void fetchSurfaces();
-        void fetchPlan();
-        void fetchCheckpoints();
+            void fetchCheckpoints();
       }),
-    [session.project, requestHistory, fetchSurfaces, fetchPlan, fetchCheckpoints],
+    [session.project, requestHistory, fetchSurfaces, fetchCheckpoints],
   );
 
   // Run boundaries: a new run opens a new turn for its first live message; on
@@ -690,15 +651,13 @@ export function ChatPane({
     const unsubSurface = streamBus.onSurface((ev) => {
       if (ev.session !== session.key) return;
       void fetchSurfaces();
-      void fetchPlan();
-    });
+      });
 
     const unsubResync = streamBus.onResync(() => {
       requestHistory();
       void recheckReceipts(session.key);
       void fetchSurfaces();
-      void fetchPlan();
-      void fetchCheckpoints();
+        void fetchCheckpoints();
     });
 
     return () => {
@@ -713,7 +672,7 @@ export function ChatPane({
       if (flushTimer !== null) window.clearTimeout(flushTimer);
       if (detailTimer !== null) window.clearTimeout(detailTimer);
     };
-  }, [session.key, requestHistory, fetchSurfaces, fetchPlan, fetchCheckpoints]);
+  }, [session.key, requestHistory, fetchSurfaces, fetchCheckpoints]);
 
   // Persist prompt reconciliation once the new history has rendered.
   useEffect(() => {
@@ -823,19 +782,6 @@ export function ChatPane({
       setOlderError(err instanceof ApiError ? err.message : "이전 메시지를 불러오지 못했습니다.");
     } finally {
       setLoadingOlder(false);
-    }
-  }
-
-  async function savePlan(nextItems: { text: string; done: boolean }[]) {
-    try {
-      const res = await api<PlanState>(`/api/sessions/${encodeURIComponent(session.key)}/plan`, {
-        method: "PUT",
-        body: { revision: plan.revision, items: nextItems },
-      });
-      setPlan(res);
-    } catch (err) {
-      toast("계획 저장 실패", "error", err instanceof ApiError ? err.message : undefined);
-      void fetchPlan();
     }
   }
 
@@ -1304,7 +1250,7 @@ export function ChatPane({
     />
   ), [audio, session, provider, transcriptUserIds, transcriptFollow, fetchCheckpoints]);
 
-  const pendingPlanCount = plan.items.filter((i) => !i.done).length;
+  const openTodos = checklist.items.filter((i) => !i.done).length;
 
   // Keep the controls mounted without redrawing them for every virtual scroll event.
   const exportHeader = !exportReady.available ? exportReady.reason : exportBusy ? CONVERSATION_TERMS.busy : undefined;
@@ -1334,13 +1280,14 @@ export function ChatPane({
       </Button>
       <Button
         size="xs"
-        variant={planOpen ? "secondary" : "ghost"}
-        onClick={() => setPlanOpen((o) => !o)}
+        variant={progressOpen ? "secondary" : "ghost"}
+        aria-expanded={progressOpen}
+        onClick={() => setProgressOpen((o) => !o)}
         title="작업 계획"
       >
         <CheckSquare size={13} />
         <span className="hidden @lg/pane:inline @lg/pane:sr-only @2xl/pane:not-sr-only">계획</span>
-        {pendingPlanCount > 0 && <span className="font-mono text-accent">{pendingPlanCount}</span>}
+        {openTodos > 0 && <span className="font-mono text-accent">{openTodos}</span>}
       </Button>
       <Button
         size="xs"
@@ -1405,7 +1352,7 @@ export function ChatPane({
       </Button>
     </div>
   ), [
-    session, scope, editingTitle, startRename, searchOpen, planOpen, pendingPlanCount,
+    session, scope, editingTitle, startRename, searchOpen, progressOpen, openTodos,
     setCollaborateSessionKey, provider?.protocol, treeOpen, selecting, endSelection,
     handleStartSelect, exportHeader, setMobileToolsOpen,
   ]);
@@ -1454,10 +1401,7 @@ export function ChatPane({
                   .filter(Boolean)
                   .join(" · ")}
               >
-                <Badge className={cn("text-[12px]", meta.badgeClass)}>
-                  <span className={cn("h-1.5 w-1.5 rounded-full", meta.dotClass, running && "ez-living-dot")} />
-                  {meta.label}
-                </Badge>
+                <StateBadge sessionKey={session.key} status={session.status} />
               </span>
               {leading ?? (
                 <div className="text-[12px] text-faint truncate min-w-0" title={workspace?.directory}>
@@ -1535,66 +1479,8 @@ export function ChatPane({
         </div>
       )}
 
-      {/* Collapsible Plan Drawer */}
-      {planOpen && (
-        <div className="px-4 py-2.5 bg-panel border-b border-border space-y-2 shrink-0">
-          <div className="flex items-center justify-between text-[12px] font-semibold text-text">
-            <span>세션 작업 계획 ({plan.items.filter((i) => i.done).length}/{plan.items.length})</span>
-            <button type="button" onClick={() => setPlanOpen(false)} className="text-faint hover:text-text cursor-pointer">
-              <ChevronUp size={14} />
-            </button>
-          </div>
-          {plan.items.length > 0 && (
-            <div className="space-y-1 max-h-36 overflow-y-auto">
-              {plan.items.map((item, idx) => (
-                <div key={idx} className="flex items-center gap-2 text-[12px]">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next = plan.items.map((it, i) => (i === idx ? { ...it, done: !it.done } : it));
-                      void savePlan(next);
-                    }}
-                    className="text-dim hover:text-accent cursor-pointer shrink-0"
-                  >
-                    {item.done ? <CheckSquare size={14} className="text-success" /> : <Square size={14} />}
-                  </button>
-                  <span className={cn("flex-1", item.done ? "line-through text-faint" : "text-text")}>{item.text}</span>
-                  <button
-                    type="button"
-                    onClick={() => void savePlan(plan.items.filter((_, i) => i !== idx))}
-                    className="text-faint hover:text-danger cursor-pointer"
-                  >
-                    <Trash2 size={12} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!newPlanText.trim()) return;
-              void savePlan([...plan.items, { text: newPlanText.trim(), done: false }]);
-              setNewPlanText("");
-            }}
-            className="flex gap-1.5"
-          >
-            <Input
-              value={newPlanText}
-              onChange={(e) => setNewPlanText(e.target.value)}
-              // The Enter that commits an IME syllable must not add half an item.
-              onKeyDown={(e) => { if (e.key === "Enter" && isImeEnter(e)) e.preventDefault(); }}
-              placeholder="할 일 항목 추가…"
-              className="h-7 text-[12px]"
-            />
-            <Button type="submit" size="xs" variant="secondary" disabled={!newPlanText.trim()}>
-              <Plus size={12} /> 추가
-            </Button>
-          </form>
-        </div>
-      )}
-
       {/* Transcript Scroll Region */}
+      <div className="relative flex-1 min-h-0 flex flex-col">
       <div
         ref={scrollRef}
         data-conversation-history
@@ -1808,21 +1694,10 @@ export function ChatPane({
             </div>
           )}
 
-          {/* The latest compaction, then the run: a retry ahead of it, or
-              work in progress (a compaction says so itself). */}
+          {/* What the run is at stands above the composer; here only what
+              belongs to the conversation. */}
           <CompactionBanner compaction={session.compaction} />
-          {session.retry ? (
-            <RetryIndicator retry={session.retry} />
-          ) : (
-            running &&
-            !overlay.current &&
-            session.compaction?.state !== "running" && (
-              <div className="flex items-center gap-2 py-3 pl-7 text-[12px] text-status-running">
-                <span className="h-2 w-2 rounded-full bg-status-running ez-living-dot" />
-                <span>에이전트가 작업하고 있습니다…</span>
-              </div>
-            )
-          )}
+          {session.retry && <RetryIndicator retry={session.retry} />}
         </div>
       </div>
 
@@ -1832,11 +1707,12 @@ export function ChatPane({
           type="button"
           onClick={scrollToBottom}
           aria-label="맨 아래로 이동"
-          className="absolute right-5 bottom-28 z-20 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-panel border border-border2 shadow-lg text-[12px] text-text hover:border-accent cursor-pointer"
+          className="absolute right-5 bottom-3 z-20 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-panel border border-border2 shadow-lg text-[12px] text-text hover:border-accent cursor-pointer"
         >
           <ArrowDown size={13} /> 맨 아래로
         </button>
       )}
+      </div>
 
       {selecting && (
         <SelectionBar
@@ -1853,28 +1729,15 @@ export function ChatPane({
         />
       )}
 
-      {/* Agent Change Set Bar (1-click Center Diff Review Overlay!) */}
-      {gitSummary.available && gitSummary.total > 0 && (
-        <div className="max-w-3xl w-full mx-auto px-3 pt-1">
-          <button
-            type="button"
-            onClick={() => setDiffReviewOpen(true)}
-            className="w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-panel border border-border hover:border-accent/55 text-[12px] transition-colors cursor-pointer"
-          >
-            <span className="flex items-center gap-2 min-w-0">
-              <FileDiff size={13} className="text-accent shrink-0" />
-              <span className="font-medium text-text tabular-nums">{gitSummary.total}개 파일 변경됨</span>
-              {gitSummary.staged > 0 && (
-                <span className="text-[12px] text-success font-mono tabular-nums">스테이지 {gitSummary.staged}</span>
-              )}
-              {gitSummary.branch && (
-                <span className="hidden sm:inline text-[12px] font-mono text-faint truncate">· {gitSummary.branch}</span>
-              )}
-            </span>
-            <span className="text-[12px] font-medium text-accent shrink-0">Diff 리뷰 →</span>
-          </button>
-        </div>
-      )}
+      <SessionBar
+        session={session}
+        open={progressOpen}
+        onOpenChange={setProgressOpen}
+        changes={changes}
+        onReview={() => setDiffReviewOpen(true)}
+      >
+        <SessionChecklist {...checklist} />
+      </SessionBar>
 
       {/* Composer */}
       <div className="max-w-3xl w-full mx-auto">

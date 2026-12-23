@@ -2,9 +2,10 @@
 import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { componentFixture, input, key, pending, provider, session, type Call } from "../../tests/component-fixture";
-import { useAppStore } from "../store/app-store";
+import { streamBus, useAppStore } from "../store/app-store";
 import { readMemory, writeMemory } from "../store/composer-memory";
 import { getPendingPrompts } from "../store/pending-prompts";
+import { progressArrived } from "../store/progress";
 import { selectSessionStores } from "../store/session-storage";
 import { unsettledAdds } from "../store/unsettled-queue";
 import { deleteSession } from "../store/session-actions";
@@ -167,6 +168,41 @@ it("protects a new draft when the previous POST fails later", async () => {
   expect(notices()).toContain("전송 실패");
 });
 
+it("sends what was entered while the message before was on its way, once that one is through", async () => {
+  const first = pending<object>();
+  respond = ({ url }) => url.endsWith("/prompt") ? first.promise : undefined;
+  await show();
+  await type("first");
+  await press("Enter");
+  // The run shows before the POST is answered.
+  await show("running");
+  await type("second");
+  await press("Enter");
+  expect(writes()).toHaveLength(1);
+  expect(field().value).toBe("second");
+  await act(async () => first.resolve(accepted));
+  expect(writes()).toHaveLength(2);
+  expect(writes()[1]).toMatchObject({ url: "/api/sessions/fixture~ses_1/queue", body: { action: "add", text: "second" } });
+  expect(field().value).toBe("");
+});
+
+it("keeps what was entered meanwhile when the message before fails, or when it was changed since", async () => {
+  for (const outcome of ["refused", "changed"]) {
+    const first = pending<object>();
+    respond = ({ url }) => url.endsWith("/prompt") ? first.promise : undefined;
+    await show();
+    await type("first " + outcome);
+    await press("Enter");
+    const sent = writes().length;
+    await type("second");
+    await press("Enter");
+    if (outcome === "changed") await type("second, and");
+    await act(async () => first.resolve(outcome === "refused" ? new Response(null, { status: 400 }) : accepted));
+    expect(writes()).toHaveLength(sent);
+    expect(field().value).toBe(outcome === "changed" ? "second, and" : "second");
+  }
+});
+
 it("never writes a late failed prompt or its references into the next store sharing its key", async () => {
   const rejected = pending<Response>();
   respond = ({ url }) => url.endsWith("/prompt") ? rejected.promise : undefined;
@@ -300,7 +336,7 @@ it("queues plain text, blocks unsupported queue data and sends steer only on a d
   await send();
   expect(notices()).toContain("텍스트만 지원");
   expect(writes()).toHaveLength(1);
-  await click("실행 중 즉시 지시");
+  await click("작업 중 즉시 지시");
   await send();
   expect(writes()[1].body).toMatchObject({ text: "지금 확인", native: { delivery: "steer" } });
   await click("중단");
@@ -319,4 +355,42 @@ it("does not offer non-review commands or attachment input while reviewing or of
   expect(writes()[0].body).toMatchObject({ text: "/lint review" });
   expect(writes()[0].body.native).toBeUndefined();
   expect(calls.some(({ url }) => url.endsWith("/native-choices"))).toBe(false);
+});
+
+it("reads the queue when it opens and when the Daemon says that it changed, and otherwise never", async () => {
+  vi.useFakeTimers();
+  let queueChanged = (_session: string) => {};
+  vi.spyOn(streamBus, "onQueue").mockImplementation((fn) => {
+    queueChanged = fn;
+    return () => {};
+  });
+  await show("running");
+  const reads = () => calls.filter((c) => c.method === "GET" && c.url.endsWith("/queue")).length;
+  expect(reads()).toBe(1);
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  expect(reads()).toBe(1);
+  queue = [queueItem];
+  await act(async () => { queueChanged("fixture~ses_2"); queueChanged(session.key); });
+  expect(reads()).toBe(2);
+  expect(document.body.textContent).toContain("대기 중인 후속 요청 (1)");
+});
+
+it("queues behind the agents of a run that is over, and can stop them", async () => {
+  const agents = { state: "working", started: 10, signal: 10, phase: "agents", agents: { working: 1, done: 0, failed: 0 } } as const;
+  await show("completed");
+  expect(document.body.textContent).not.toContain("완료 후 대기열 전송");
+  await act(async () => progressArrived(session.key, agents));
+  await type("다 되면 요약해 줘");
+  await send();
+  expect(writes()[0]).toMatchObject({ url: "/api/sessions/fixture~ses_1/queue", body: { action: "add", text: "다 되면 요약해 줘" } });
+  // There is no run to steer, so this starts one.
+  await click("작업 중 즉시 지시");
+  await type("지금 요약해 줘");
+  await send();
+  expect(writes()[1]).toMatchObject({ url: "/api/sessions/fixture~ses_1/prompt", body: { text: "지금 요약해 줘" } });
+  expect(JSON.stringify(writes()[1].body)).not.toContain("steer");
+  await click("중단");
+  expect(writes()[2].url).toBe("/api/sessions/fixture~ses_1/interrupt");
+  await act(async () => progressArrived(session.key, { state: "idle", ended: 20 }));
+  expect(document.body.textContent).not.toContain("완료 후 대기열 전송");
 });

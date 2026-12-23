@@ -842,7 +842,7 @@ def after_cut(j, before, model):
         wait_until(lambda: session_row(key)["status"] in ("running", "busy"), timeout=60 * SLOW,
                    message="the resumed prompt's run did not start")
         busy = daemon_request(session_path(key) + "/prompt", {"text": follow, "requestID": secrets.token_hex(16)})
-        assert busy[0] == 409 and "실행 중" in busy[1].decode(), busy
+        assert busy[0] == 409 and "작업 중" in busy[1].decode(), busy
         assert model.turn_count(j["ident"], follow) == 0, "the refused prompt reached the model"
     resumed = wait_run_end(key, known | {cut["id"]}, 90)
     assert resumed["status"] == "succeeded", resumed

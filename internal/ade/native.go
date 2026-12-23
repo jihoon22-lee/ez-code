@@ -94,6 +94,9 @@ type Config struct {
 	NativeConfig                                     string            `json:"nativeConfig,omitempty"`
 	InheritPath                                      *bool             `json:"inheritPath,omitempty"`
 	EnableProjectConfig                              *bool             `json:"enableProjectConfig,omitempty"`
+	// TodoTool turns OpenCode's to-do tool on, whatever its config files say.
+	// Off leaves the choice to them.
+	TodoTool bool `json:"todoTool,omitempty"`
 	// TreatAs names a pinned version whose verified features the operator
 	// wants on an executable that is not that version's official file. It
 	// takes effect only while the Provider's own schema has everything that
@@ -390,6 +393,8 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 			return nil, err
 		}
 		cmd.Env = append(cmd.Env, env...)
+	} else if c.TodoTool {
+		cmd.Env = append(cmd.Env, nativeOverlay(todoOverlay(c)))
 	}
 	cmd.Env = appendProviderPaths(cmd.Env, c)
 	if c.Management == "external" {
@@ -543,6 +548,8 @@ type nativeCatalog struct {
 	// agent (for example a sub-agent session in "general") while Native lists it.
 	listedAgents []string
 	defaultModel string
+	// todo says that the agents have a tool to keep a to-do list with.
+	todo bool
 }
 
 func (p *Provider) choices() nativeCatalog {
@@ -563,7 +570,9 @@ func (p *Provider) discoverChoices(ctx context.Context) (*nativeCatalog, error) 
 		return nil, errors.New("invalid native model catalog")
 	}
 	options := &nativeCatalog{models: p.modelChoices(v), agents: []string{}}
-	options.defaultModel = p.configuredDefaultModel(ctx)
+	docs, _ := nativeConfigDocs(ctx, p)
+	options.defaultModel = p.configuredDefaultModel(docs)
+	options.todo = configuredTodo(docs)
 	if options.defaultModel != "" {
 		options.models = prioritizeModels(options.models, options.defaultModel)
 	} else {
@@ -646,15 +655,27 @@ func (p *Provider) modelChoices(v any) []string {
 	return slices.Compact(ids)
 }
 
-func (p *Provider) configuredDefaultModel(ctx context.Context) string {
-	// 1) Try live OpenCode V2 /api/config
-	if raw, err := p.call(ctx, "GET", "/api/config", nil); err == nil {
-		cfg := object(p.unwrap(raw))
-		if m := str(cfg["model"]); strings.Contains(m, "/") {
+// configuredTodo says whether the config a Provider runs with gives its agents
+// the to-do tool, which every pinned OpenCode leaves out unless asked for.
+func configuredTodo(docs []nativeConfigDoc) bool {
+	for _, doc := range slices.Backward(docs) {
+		if on, set := object(doc.info["experimental"])["todo"].(bool); set {
+			return on
+		}
+	}
+	return false
+}
+
+func (p *Provider) configuredDefaultModel(docs []nativeConfigDoc) string {
+	// 1) The config the Provider runs with
+	for _, doc := range slices.Backward(docs) {
+		if m := str(doc.info["model"]); strings.Contains(m, "/") {
 			return m
 		}
-		if ref := nativeModel(cfg); ref != "" {
-			return ref
+		// Here OpenCode names the model "model", not "id" as elsewhere.
+		ref := object(doc.info["model"])
+		if provider, model := str(ref["providerID"]), str(ref["model"]); provider != "" && model != "" {
+			return provider + "/" + model
 		}
 	}
 	// 2) Fallback: read configured NativeConfig JSON if available

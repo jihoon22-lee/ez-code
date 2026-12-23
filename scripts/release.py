@@ -714,7 +714,8 @@ def require_compatible(gateway, daemon):
     )
     missing = set(gateway["requires"]) - set(daemon["provides"])
     require(
-        not missing, "Daemon lacks Gateway IPC features: " + ", ".join(sorted(missing))
+        not missing,
+        "Daemon lacks Gateway IPC features: " + ", ".join(sorted(missing)) + ". Put the Gateway back first.",
     )
 
 

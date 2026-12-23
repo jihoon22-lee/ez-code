@@ -138,14 +138,16 @@ export function Switch({
   onChange,
   label,
   description,
+  disabled,
 }: {
   checked: boolean;
   onChange: (checked: boolean) => void;
   label: string;
   description?: string;
+  disabled?: boolean;
 }) {
   return (
-    <label className="flex items-start justify-between gap-3 cursor-pointer select-none">
+    <label className={cn("flex items-start justify-between gap-3 select-none", !disabled && "cursor-pointer")}>
       <span className="flex flex-col">
         <span className="text-[13px] font-medium text-text">{label}</span>
         {description && <span className="text-[12px] text-dim mt-0.5">{description}</span>}
@@ -154,9 +156,10 @@ export function Switch({
         type="button"
         role="switch"
         aria-checked={checked}
+        disabled={disabled}
         onClick={() => onChange(!checked)}
         className={cn(
-          "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer mt-0.5",
+          "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 mt-0.5",
           checked ? "bg-accent border-accent" : "bg-panel3 border-border2",
         )}
       >

@@ -191,7 +191,7 @@ test("실행 중이라 거절된 일반 프롬프트는 대기열로 가서 한 
    * is out.
    */
   const refuseNextPrompt = async (key: string, code: string | null, before?: () => Promise<void>) => {
-    const sentence = "세션이 실행 중입니다. 대기열에 넣거나 즉시 전달로 보내세요.";
+    const sentence = "세션이 작업 중입니다. 대기열에 넣거나 즉시 전달로 보내세요.";
     let refused = 0;
     await page.route("**/api/sessions/" + encodeURIComponent(key) + "/prompt", async (route) => {
       if (refused++ > 0) return route.continue();
@@ -211,7 +211,7 @@ test("실행 중이라 거절된 일반 프롬프트는 대기열로 가서 한 
   await composer.fill("거절된 뒤 대기열로 갈 요청");
   await pane.getByRole("button", { name: "메시지 전송" }).click();
   await expect(page.getByText("대기열에 추가했습니다")).toBeVisible();
-  await expect(page.getByText("세션이 실행 중이어서 지금 실행이 끝난 뒤에 보냅니다.")).toBeVisible();
+  await expect(page.getByText("세션이 작업 중이어서 지금 작업이 끝난 뒤에 보냅니다.")).toBeVisible();
   await expect(composer).toHaveValue("");
   await expect.poll(() => userTexts(named), { timeout: 25000 }).toEqual(["거절된 뒤 대기열로 갈 요청", "assistant"]);
   expect(refusals()).toBe(1);
@@ -229,7 +229,7 @@ test("실행 중이라 거절된 일반 프롬프트는 대기열로 가서 한 
   await composer.fill("입력창에 남을 요청");
   await pane.getByRole("button", { name: "메시지 전송" }).click();
   await expect(page.getByText("전송 실패", { exact: true })).toBeVisible();
-  await expect(page.getByText("세션이 실행 중입니다. 대기열에 넣거나 즉시 전달로 보내세요.", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("세션이 작업 중입니다. 대기열에 넣거나 즉시 전달로 보내세요.", { exact: true }).first()).toBeVisible();
   await expect(page.getByText("대기열에 추가했습니다")).toHaveCount(0);
   await expect(composer).toHaveValue("입력창에 남을 요청");
   expect(await userTexts(unnamed)).toEqual([]);
@@ -248,7 +248,7 @@ test("실행 중이라 거절된 일반 프롬프트는 대기열로 가서 한 
   });
   await composer.fill("거절될 요청");
   await pane.getByRole("button", { name: "메시지 전송" }).click();
-  await expect(page.getByText("세션이 실행 중입니다. 대기열에 넣거나 즉시 전달로 보내세요.", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("세션이 작업 중입니다. 대기열에 넣거나 즉시 전달로 보내세요.", { exact: true }).first()).toBeVisible();
   await expect(composer).toHaveValue("그 사이에 새로 쓴 글");
   await expect(page.getByText("대기열에 추가했습니다")).toHaveCount(0);
   expect(await userTexts(typing)).toEqual([]);

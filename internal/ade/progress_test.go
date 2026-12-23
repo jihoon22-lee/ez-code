@@ -268,7 +268,7 @@ func TestAnAgentsQuestionShowsAtTheSessionTheUserKnows(t *testing.T) {
 }
 
 // A form an agent puts up with ez-code's own tool waits for the user as well.
-func TestAGeneratedFormIsAQuestion(t *testing.T) {
+func TestAGeneratedFormWaitsForTheUser(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h, _ := progressHarness(t, "2.4.3", "ses_1")
 		h.send("session.execution.started", obj{"sessionID": "ses_1"})
@@ -277,7 +277,7 @@ func TestAGeneratedFormIsAQuestion(t *testing.T) {
 		h.s.surfaces.pending["srf_1"] = form
 		h.s.emit(h.key, "surface", obj{"session": h.key, "id": "srf_1"})
 		h.s.mu.Unlock()
-		if got := h.summary(h.key); got.State != progress.Reply || got.Ask.Text != "어느 쪽?" || got.Ask.Kind != "question" {
+		if got := h.summary(h.key); got.State != progress.Reply || got.Ask.Text != "어느 쪽?" || got.Ask.Kind != "form" {
 			t.Errorf("form: %+v %+v", got, got.Ask)
 		}
 		h.s.mu.Lock()

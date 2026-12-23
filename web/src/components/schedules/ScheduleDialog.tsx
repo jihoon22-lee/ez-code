@@ -192,7 +192,7 @@ export function ScheduleDialog({
       open={open}
       onOpenChange={(next) => !busy && onOpenChange(next)}
       title={editing ? "예약 편집" : "예약 만들기"}
-      description="정한 시각에 프롬프트를 세션의 대기열에 넣습니다. 세션이 실행 중이면 끝난 뒤에 보냅니다."
+      description="정한 시각에 프롬프트를 세션의 대기열에 넣습니다. 세션이 작업 중이면 끝난 뒤에 보냅니다."
       className="max-w-xl"
     >
       <form

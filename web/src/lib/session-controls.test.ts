@@ -84,7 +84,7 @@ describe("compactionBlock", () => {
 
   it("refuses while the session runs", () => {
     for (const status of ["running", "busy", "retry"]) {
-      expect(compactionBlock(session({ status }), provider())).toBe("실행 중에는 압축할 수 없습니다.");
+      expect(compactionBlock(session({ status }), provider())).toBe("작업 중에는 압축할 수 없습니다.");
     }
   });
 
@@ -102,7 +102,7 @@ describe("compactionMenuState", () => {
   it("offers it for a known session, with the reason it is disabled", () => {
     expect(compactionMenuState("pv~s1")).toEqual({ offered: true, reason: undefined });
     seed(session({ status: "running" }));
-    expect(compactionMenuState("pv~s1")).toEqual({ offered: true, reason: "실행 중에는 압축할 수 없습니다." });
+    expect(compactionMenuState("pv~s1")).toEqual({ offered: true, reason: "작업 중에는 압축할 수 없습니다." });
     expect(compactionMenuState("pv~gone")).toEqual({ offered: false });
   });
 });
@@ -159,11 +159,11 @@ describe("compacting after the question", () => {
   });
 
   it("shows the Daemon's refusal and closes the question; never throws", async () => {
-    stubFetch(() => text(409, "실행 중에는 대화를 압축할 수 없습니다. 실행이 끝난 뒤 다시 시도하세요."));
+    stubFetch(() => text(409, "작업 중에는 대화를 압축할 수 없습니다. 작업이 끝난 뒤 다시 시도하세요."));
     askCompaction("pv~s1");
     await expect(confirmCompaction()).resolves.toBe(false);
     expect(useToasts.getState().items).toMatchObject([
-      { kind: "error", title: "대화 압축 실패", detail: "실행 중에는 대화를 압축할 수 없습니다. 실행이 끝난 뒤 다시 시도하세요." },
+      { kind: "error", title: "대화 압축 실패", detail: "작업 중에는 대화를 압축할 수 없습니다. 작업이 끝난 뒤 다시 시도하세요." },
     ]);
     expect(useSessionControls.getState().confirmCompaction).toBe("");
   });

@@ -1,4 +1,5 @@
 import { useMemo, useRef, type ReactNode } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { Plus } from "lucide-react";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import { copyText } from "../lib/clipboard";
@@ -15,16 +16,15 @@ import { useIsDesktop } from "../ui/use-is-desktop";
 import { ChatPane } from "./ChatPane";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { PaneTabStrip, SubAgentStrip, type TabEntry } from "./PaneTabs";
+import { UNTITLED } from "./SessionRow";
 import type { MenuSource } from "../ui/action-menu";
 import { PANE_TERMS } from "../lib/pane-terms";
 
 export function SessionWorkspace() {
   const isDesktop = useIsDesktop();
   const layout = useUI((s) => s.layout);
-  const sessionsByKey = useAppStore((s) => s.sessionsByKey);
   const openDraftSession = useUI((s) => s.openDraftSession);
-
-  const hasTabs = layout.left.tabs.some((k) => sessionsByKey[k]) || Boolean(layout.right?.tabs.some((k) => sessionsByKey[k]));
+  const hasTabs = useAppStore((s) => [...layout.left.tabs, ...(layout.right?.tabs ?? [])].some((k) => s.sessionsByKey[k]));
   if (!hasTabs) {
     return (
       <div className="h-full flex flex-col items-center justify-center gap-3 text-dim p-6">
@@ -56,8 +56,7 @@ export function SessionWorkspace() {
 
 function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
   const layout = useUI((s) => s.layout);
-  const sessions = useAppStore((s) => s.sessions);
-  const sessionsByKey = useAppStore((s) => s.sessionsByKey);
+  const listed = useAppStore((s) => s.listed);
   const projects = useAppStore((s) => s.projects);
   const providers = useAppStore((s) => s.providers);
   // Keyboard focus handed across the remount of the sub-agent chips.
@@ -77,24 +76,33 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
   const togglePinSession = useUI((s) => s.togglePinSession);
   const revealInSidebar = useUI((s) => s.revealInSidebar);
 
-  const forest = useMemo(() => getSessionForest(sessions), [sessions]);
+  const forest = useMemo(() => getSessionForest(listed), [listed]);
   const projectNames = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
   // Mobile never shows two panes, so it has no focus frame either.
   const split = Boolean(layout.right) && !mobile;
   const focused = !split || layout.focused === pane;
   const state = getPane(layout, pane) ?? layout.left;
 
-  const entries = useMemo(() => {
+  const tabs = useMemo(() => {
     const panes: PaneId[] = mobile && layout.right ? ["left", "right"] : [pane];
-    const out: TabEntry[] = [];
-    for (const p of panes) {
-      for (const key of getPane(layout, p)?.tabs ?? []) {
-        const session = sessionsByKey[key];
-        if (session) out.push({ key, pane: p, session });
-      }
-    }
-    return out;
-  }, [layout, pane, mobile, sessionsByKey]);
+    return panes.flatMap((p) => (getPane(layout, p)?.tabs ?? []).map((key) => ({ key, pane: p })));
+  }, [layout, pane, mobile]);
+  // Only the sessions this pane shows: others may work without drawing it again.
+  const tabSessions = useAppStore(useShallow((s) => tabs.map((t) => s.sessionsByKey[t.key])));
+  const entries = useMemo(
+    () => tabs.flatMap((tab, i): TabEntry[] => (tabSessions[i] ? [{ ...tab, session: tabSessions[i] }] : [])),
+    [tabs, tabSessions],
+  );
+  const viewKey = layout.views[state.active] ?? "";
+  const childKey = viewKey && forest.rootOf(viewKey) === state.active && viewKey !== state.active ? viewKey : "";
+  const [root, child, parent, candidate] = useAppStore(
+    useShallow((s) => [
+      s.sessionsByKey[state.active],
+      childKey ? s.sessionsByKey[childKey] : undefined,
+      childKey ? s.sessionsByKey[forest.parentOf.get(childKey) ?? ""] : undefined,
+      s.sessionsByKey[splitCandidateKey(layout)],
+    ]),
+  );
 
   const providerOf = (provider: string) => providers.find((p) => p.id === provider);
   const canSplitHere = !split && canSplitFocused(layout);
@@ -151,7 +159,6 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
   // The pane shows its active tab and nothing else: SSE, the focused key and
   // the tools all follow the active key, so a stand-in would show one
   // session while another is subscribed.
-  const root = sessionsByKey[state.active];
   if (!root) {
     if (!state.active) return null;
     return (
@@ -181,15 +188,12 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
       />
     );
   }
-  const viewKey = layout.views[root.key] ?? "";
-  const child = viewKey && forest.rootOf(viewKey) === root.key ? sessionsByKey[viewKey] : undefined;
   const shown = child ?? root;
   const canSplit = canSplitHere;
-  const candidate = canSplit ? sessionsByKey[splitCandidateKey(layout)] : undefined;
-  const splitHint = candidate ? `‘${candidate.title || "제목 없는 세션"}’ ${PANE_TERMS.openBeside}` : PANE_TERMS.splitBeside;
+  const splitHint = canSplit && candidate ? `‘${candidate.title || UNTITLED}’ ${PANE_TERMS.openBeside}` : PANE_TERMS.splitBeside;
   const place = sessionPlace(root, projects, providers);
   const chipMenu = (childKey: string): MenuSource => () => {
-    const target = childKey ? sessionsByKey[childKey] : root;
+    const target = childKey ? useAppStore.getState().sessionsByKey[childKey] : root;
     return buildChipMenu(
       { session: target ?? root, provider: providerOf((target ?? root).provider), isMain: !childKey, selected: (child?.key ?? "") === childKey, forms: pendingFormCount(useAppStore.getState().attention, (target ?? root).key), conversation: conversationExportState((target ?? root).key) },
       {
@@ -205,7 +209,7 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
   };
   const chips = forest.descendants(root.key).length > 0 && (
     <SubAgentStrip
-      root={root}
+      root={root.key}
       forest={forest}
       selected={child?.key ?? ""}
       onSelect={(k) => selectSubAgent(root.key, k)}
@@ -256,7 +260,7 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
         <ErrorBoundary key={JSON.stringify([shown.key, shown.storageScope])} scope={split ? (pane === "left" ? "좌측 세션" : "우측 세션") : "세션"} compact>
           <ChatPane
             session={shown}
-            parent={child ? sessionsByKey[forest.parentOf.get(child.key) ?? ""] : undefined}
+            parent={parent}
             leading={chips || undefined}
             focused={focused}
           />

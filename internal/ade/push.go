@@ -928,6 +928,17 @@ func attentionPush(entry inboxEntry, sessionTitle string) pushMessage {
 	}
 }
 
+// formPush tells of a form an agent drew. A hidden browser tab announces the
+// form too, and knows it by its session only, so that is the tag
+// (web/src/components/TabNotifications.tsx).
+func formPush(row Session, title string) pushMessage {
+	body := title
+	if name := strings.TrimSpace(row.Title); name != "" {
+		body = clip(name, 60) + " · " + body
+	}
+	return pushMessage{Kind: "attention", Title: "ez-code 응답 필요", Body: body, Tag: "ez-form-" + row.Key, Session: row.Key}
+}
+
 // providerPush tells that a Provider ended and its automatic restarts gave
 // up: nothing runs on it until someone starts it again. It names the
 // Provider and the limit only, never the cause.

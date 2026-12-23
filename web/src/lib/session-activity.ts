@@ -1,11 +1,9 @@
 // What a session shows besides its run, from the fields the Daemon keeps on
 // a session row while the Native stream reports them (in its memory only):
 // the next retry of a failed model request and the latest conversation
-// compaction. Also which ended runs the open tab announces.
+// compaction.
 
-import { getSessionForest } from "./session-forest";
-import type { Session, SessionCompaction, SessionRetry } from "./types";
-import { isRunningStatus } from "./utils";
+import type { SessionCompaction, SessionRetry } from "./types";
 
 export const ACTIVITY_TERMS = {
   retryWaiting: "다시 시도 예정",
@@ -101,28 +99,4 @@ export function compactionNotice(compaction: SessionCompaction | undefined): Com
     default:
       return null;
   }
-}
-
-/** A run that only compacted the conversation because the user asked: it finished no task. */
-export function manualCompactionRun(session: Pick<Session, "compaction">): boolean {
-  const compaction = session.compaction;
-  return compaction?.reason === "manual" && (compaction.state === "ended" || compaction.state === "failed");
-}
-
-/**
- * The root sessions running now, and those of `before` (the roots that ran at
- * the previous look) whose run has ended since and is announced. A sub-agent
- * finishing is part of its root's run; a run that only compacted the
- * conversation on request is not announced.
- */
-export function finishedRuns(before: ReadonlySet<string> | null, sessions: Session[]): { running: Set<string>; finished: Session[] } {
-  const forest = getSessionForest(sessions);
-  const running = new Set(sessions.filter((s) => isRunningStatus(s.status) && forest.rootOf(s.key) === s.key).map((s) => s.key));
-  const finished: Session[] = [];
-  for (const key of before ?? []) {
-    if (running.has(key)) continue;
-    const done = sessions.find((s) => s.key === key);
-    if (done && !manualCompactionRun(done)) finished.push(done);
-  }
-  return { running, finished };
 }

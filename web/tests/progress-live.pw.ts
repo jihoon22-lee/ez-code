@@ -1,0 +1,169 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { GROUP_LABEL, type ProgressGroup } from "../src/lib/progress";
+import { openPrivateBrowser } from "./private-browser";
+
+// What a user sees of several sessions at once: the browser half of
+// scripts/progress-test.py, on desktop (1440×900) and on a phone (390×844),
+// with real OpenCode binaries. The overview puts every session under its state
+// with what it is at; the conversation says it in full above the composer.
+//
+// Runs only with EZ_CODE_TEST_PROGRESS=1 on the harness's isolated instance.
+// EZ_PROGRESS_LIVE says where the sessions run and what the fixture model
+// asks, prints and refuses. With EZ_PROGRESS_SCREENSHOTS set, desktop-*.png
+// and mobile-*.png are saved there.
+
+interface Live {
+  project: string;
+  workspace: string;
+  directory: string;
+  model: string;
+  /** The registrations: one without a todo tool, one with it. */
+  plain: string;
+  todo: string;
+  question: string;
+  answer: string;
+  refusal: string;
+  /** The two steps of the plan. */
+  steps: string[];
+  /** What the held command prints first. */
+  printed: string;
+}
+
+const shots = process.env.EZ_PROGRESS_SCREENSHOTS;
+
+async function shot(page: Page, name: string) {
+  if (!shots) return;
+  mkdirSync(shots, { recursive: true });
+  await page.screenshot({ path: join(shots, name) });
+}
+
+/** Nothing is cut off at the side, and nothing makes the page scroll sideways. */
+const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+
+for (const [size, viewport] of [
+  ["desktop", { width: 1440, height: 900 }],
+  ["mobile", { width: 390, height: 844 }],
+] as const) {
+  test(`${size}: 여러 세션이 무엇을 하는지 한 화면에서 보고, 대화에서 자세히 본다`, async ({ page }) => {
+    test.skip(process.env.EZ_CODE_TEST_PROGRESS !== "1", "Run scripts/test-stack progress");
+    test.setTimeout(180_000);
+    await page.setViewportSize(viewport);
+    const live: Live = JSON.parse(process.env.EZ_PROGRESS_LIVE!);
+    const { base, post } = await openPrivateBrowser(page);
+    const start = async (provider: string, title: string, scenario: string): Promise<string> => {
+      const { key } = await post("/api/sessions", {
+        project: live.project, workspace: live.workspace, provider, model: live.model, agent: "build", title: `${title} (${size})`,
+      });
+      await post(`/api/sessions/${encodeURIComponent(key)}/prompt`, {
+        text: `ez-journey ${scenario} ${size}-${scenario}`, requestID: crypto.randomUUID().replaceAll("-", ""),
+      });
+      return key;
+    };
+    const group = (id: ProgressGroup) => page.locator(`[data-progress-group="${id}"]`);
+    const row = (at: Locator, key: string) => at.locator(`[data-progress-row="${key}"]`);
+    const overview = async () => {
+      await page.getByRole("button", { name: "전체 프로젝트로 이동" }).first().click();
+      await expect(page.getByRole("heading", { name: "전체 프로젝트", exact: true })).toBeVisible();
+    };
+    const open = async (at: Locator, key: string) => {
+      await at.getByRole("button").first().click();
+      const pane = page.locator(`[data-session-key="${key}"]`);
+      await expect(pane).toBeVisible();
+      return { pane, bar: pane.locator("[data-session-bar]") };
+    };
+
+    // What earlier checks left to look at goes with one press per group.
+    for (const id of ["failed", "done"] as const) {
+      const all = group(id).getByRole("button", { name: "모두 확인" });
+      if (await all.count()) await all.click();
+      await expect(group(id)).toHaveCount(0);
+    }
+
+    const planned = await start(live.todo, "계획대로 고치기", "planned");
+    const agents = await start(live.plain, "둘로 나눠 조사하기", "linger");
+    const refused = await start(live.plain, "거절된 요청", "refuse");
+    const asking = await start(live.plain, "버튼 색 정하기", "ask");
+
+    // Each session stands under its state, with what it is at in words.
+    const atPlan = row(group("working"), planned);
+    await expect(atPlan).toContainText("0/2");
+    await expect(atPlan).toContainText(live.steps[0]);
+    await expect(atPlan).toContainText(live.printed); // the command it runs
+    await expect(atPlan).toContainText(/\d+초/);
+    const atAgents = row(group("working"), agents);
+    await expect(atAgents).toContainText("서브에이전트 2개 실행");
+    // Why this one shows no plan, and the other says nothing of the kind.
+    await expect(atAgents).toContainText("할 일 도구 꺼짐");
+    await expect(atPlan).not.toContainText("할 일 도구 꺼짐");
+    await expect(row(group("failed"), refused)).toContainText(live.refusal);
+    await expect(group("reply")).toContainText(live.question);
+    // What needs the user comes first.
+    expect(await page.locator("[data-progress-group]").evaluateAll((all) => all.map((g) => g.getAttribute("data-progress-group"))))
+      .toEqual(["reply", "failed", "working"]);
+    await expect(group("working").getByRole("heading")).toHaveText(`${GROUP_LABEL.working}2`);
+    expect(await fits(page)).toBe(true);
+    await shot(page, `${size}-overview.png`);
+
+    // The command began before this conversation was opened: what it has
+    // printed is there, and the bar shows how far the plan is.
+    let { pane, bar } = await open(atPlan, planned);
+    await expect(pane.locator("[data-shell-output]")).toContainText(live.printed);
+    await expect(bar).toHaveAttribute("data-session-bar", "working");
+    await expect(bar).toContainText("0/2");
+    await expect(bar).toContainText(live.steps[0]);
+    await bar.getByRole("button", { expanded: false }).click();
+    await expect(bar.getByRole("heading", { name: "에이전트의 계획 (0/2)" })).toBeVisible();
+    await expect(bar.locator("[data-plan-item=in_progress]")).toContainText(live.steps[0]);
+    expect(await fits(page)).toBe(true);
+    await shot(page, `${size}-plan.png`);
+    writeFileSync(join(live.directory, `${size}-planned.go`), "");
+    await expect(bar.getByRole("heading", { name: "에이전트의 계획 (2/2)" })).toBeVisible({ timeout: 30_000 });
+    // The user watched it end: it is over here, and no news in any list.
+    await expect(bar).toHaveAttribute("data-session-bar", "idle", { timeout: 30_000 });
+    await expect(pane.getByText("완료", { exact: true }).first()).toBeVisible();
+    await overview();
+    await expect(row(page.locator("[data-progress-group]"), planned)).toHaveCount(0);
+
+    // Its agents work on, each with a line of its own; one press stops all.
+    ({ pane, bar } = await open(row(group("working"), agents), agents));
+    await expect(bar).toContainText("서브에이전트 2개 실행");
+    await bar.getByRole("button", { expanded: false }).click();
+    await expect(bar.locator("[data-progress-agent]")).toHaveCount(2);
+    await expect(bar.locator("[data-progress-agent]").first()).toContainText("작업 중");
+    await expect(bar.getByRole("button", { name: "Provider 관리에서 켜기" })).toBeVisible();
+    await shot(page, `${size}-agents.png`);
+    await pane.getByRole("button", { name: "중단", exact: true }).click();
+    await expect(bar).toHaveAttribute("data-session-bar", "idle", { timeout: 30_000 });
+    await expect(bar.locator("[data-progress-agent]").first()).toContainText("중단됨");
+    await overview();
+
+    // The question stands at the call that asks it. Its answer lets the run go on.
+    await expect(group("reply").getByText(live.question)).toBeVisible();
+    await page.goto(`${base}/?session=${encodeURIComponent(asking)}`);
+    pane = page.locator(`[data-session-key="${asking}"]`);
+    bar = pane.locator("[data-session-bar]");
+    await expect(pane.locator("[data-tool-card]").filter({ hasText: "답변 대기" })).toHaveCount(1);
+    await expect(bar).toContainText(`질문: ${live.question}`);
+    expect(await fits(page)).toBe(true);
+    await shot(page, `${size}-question.png`);
+    await pane.getByRole("button", { name: new RegExp(live.answer) }).first().click();
+    await pane.getByRole("button", { name: "답변 보내기" }).click();
+    // At rest with nothing to say, the bar keeps no more than the changes to review.
+    await expect(bar.getByRole("status")).toHaveCount(0, { timeout: 30_000 });
+    await overview();
+    await expect(group("reply")).toHaveCount(0);
+
+    // An end nobody watched is news until its conversation was opened.
+    const quiet = await start(live.plain, "혼자 끝낸 일", "plain");
+    await expect(row(group("done"), quiet)).toBeVisible({ timeout: 30_000 });
+    await expect(row(group("failed"), refused)).toBeVisible();
+    await shot(page, `${size}-ends.png`);
+    for (const [id, key] of [["done", quiet], ["failed", refused]] as const) {
+      await open(row(group(id), key), key);
+      await overview();
+      await expect(row(group(id), key)).toHaveCount(0);
+    }
+  });
+}

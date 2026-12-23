@@ -19,8 +19,8 @@ const part = (over: Partial<ConversationPart> = {}): ConversationPart => ({
   ...over,
 });
 
-const card = (p: ConversationPart, background?: ShellBackground) =>
-  renderToStaticMarkup(<ToolOperationCard part={p} workspaceId="ws1" onJump={() => {}} background={background} />);
+const card = (p: ConversationPart, background?: ShellBackground, waitsFor?: "permission" | "form") =>
+  renderToStaticMarkup(<ToolOperationCard part={p} workspaceId="ws1" onJump={() => {}} background={background} waitsFor={waitsFor} />);
 
 const offer = (pending = false): ShellBackground => ({ pending, run: vi.fn() });
 
@@ -41,6 +41,20 @@ describe("ShellOutput", () => {
 
   it("is marked live only while the command runs", () => {
     expect(renderToStaticMarkup(<ShellOutput text="done" live={false} />)).not.toContain("data-shell-output");
+  });
+});
+
+describe("a call that waits for the user", () => {
+  it("does not say it runs, and offers nothing that needs it to", () => {
+    const waiting = card(part({ output: undefined }), offer(), "permission");
+    expect(waiting).toContain("승인 대기");
+    expect(waiting).not.toContain("실행 중");
+    expect(waiting).not.toContain("data-background-tool");
+    expect(waiting).not.toContain("data-shell-output");
+    expect(card(part({ name: "question" }), undefined, "form")).toContain("답변 대기");
+    const running = card(part({ output: undefined }), offer());
+    expect(running).toContain("실행 중");
+    expect(running).toContain("data-background-tool");
   });
 });
 

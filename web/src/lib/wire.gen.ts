@@ -43,7 +43,8 @@ export interface ProviderHealth {
 
 /**
  * providerCapabilities is what a Provider can do. Reasons says why a feature is
- * off, under the feature's key.
+ * off, under the feature's key; for the to-do tool also why it is on when the
+ * stored choice is off.
  */
 export interface ProviderCapabilities {
   nativeInputs: boolean;
@@ -63,6 +64,16 @@ export interface ProviderCapabilities {
    * Native served it.
    */
   contextUsage?: boolean;
+  /**
+   * The agents have a tool to keep a to-do list with: without one, a session
+   * never says how far it is.
+   */
+  todoTool: boolean;
+  /**
+   * OpenCode's own config files turned it on, where the app's switch has no
+   * say.
+   */
+  todoToolFixed?: boolean;
   /**
    * Whether the Project boundary rules hold: "applied", "unverified" or
    * "open" (a saved grant opens another Project). Set by the Daemon, not by
@@ -138,6 +149,11 @@ export interface Provider {
    * value as on.
    */
   enableProjectConfig?: boolean;
+  /**
+   * The stored choice to turn OpenCode's to-do tool on. Whether the running
+   * process has one is in the capabilities.
+   */
+  todoTool: boolean;
   /**
    * The Provider read the config of Projects whose trust came over from
    * before the question ("project-trust-carry-v1").
@@ -424,7 +440,8 @@ export interface ProgressAgent {
 
 /** Ask is a request that waits for the user. */
 export interface ProgressAsk {
-  kind: "permission" | "question";
+  /** A form is one an agent drew in the conversation. */
+  kind: "permission" | "question" | "form";
   text?: string;
   since?: number;
   /** Native ID of the agent's session that asks */
@@ -475,6 +492,8 @@ export interface ProgressSummary {
   /** prompts that wait for the run to end */
   queued?: number;
   ask?: ProgressAsk;
+  /** requests that wait, when several */
+  asks?: number;
   wait?: ProgressWait;
   note?: ProgressNote;
 }

@@ -28,6 +28,7 @@ vi.mock("../lib/api", () => ({
   },
 }));
 
+import { sessionState } from "../../tests/session-state";
 import type { Session } from "../lib/types";
 import { useAppStore } from "./app-store";
 import { setSessionArchived } from "./session-actions";
@@ -53,9 +54,7 @@ describe("setSessionArchived", () => {
   });
 
   it("archives the sub-agents before their root and restores them after it", async () => {
-    useAppStore.setState({
-      sessions: [s("p~r"), s("p~c", { parentNative: "r" }), s("p~g", { parentNative: "c" }), s("p~x")],
-    });
+    useAppStore.setState(sessionState([s("p~r"), s("p~c", { parentNative: "r" }), s("p~g", { parentNative: "c" }), s("p~x")]));
     expect(await setSessionArchived(useAppStore.getState().sessions[0], true)).toBe(true);
     expect(calls).toEqual([
       { key: "p~g", action: "archive" },
@@ -64,9 +63,7 @@ describe("setSessionArchived", () => {
     ]);
 
     calls.length = 0;
-    useAppStore.setState({
-      sessions: [s("p~r", { archived: true }), s("p~c", { archived: true, parentNative: "r" }), s("p~x")],
-    });
+    useAppStore.setState(sessionState([s("p~r", { archived: true }), s("p~c", { archived: true, parentNative: "r" }), s("p~x")]));
     expect(await setSessionArchived(useAppStore.getState().sessions[0], false)).toBe(true);
     expect(calls).toEqual([
       { key: "p~r", action: "restore" },
@@ -75,7 +72,7 @@ describe("setSessionArchived", () => {
   });
 
   it("stops and reports failure when a sub-agent cannot be archived", async () => {
-    useAppStore.setState({ sessions: [s("p~r"), s("p~c", { parentNative: "r" })] });
+    useAppStore.setState(sessionState([s("p~r"), s("p~c", { parentNative: "r" })]));
     failOn = "p~c";
     expect(await setSessionArchived(useAppStore.getState().sessions[0], true)).toBe(false);
     expect(calls.map((c) => c.key)).toEqual(["p~c"]);

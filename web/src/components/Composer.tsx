@@ -27,7 +27,6 @@ import { VoiceControls } from "./VoiceControls";
 import { buildQueueMutation, parseQueueResponse } from "../lib/contracts";
 import {
   addToQueue,
-  queueNeedsPolling,
   queueViews as buildQueueViews,
   resolveQueueAdd,
   settleEditRemove,
@@ -36,13 +35,16 @@ import {
 import { mergeDraft } from "../lib/draft-merge";
 import { pasteDecision } from "../lib/paste-decision";
 import { isImeEnter } from "../lib/shortcuts";
+import { retryingRead, transient } from "../lib/retrying-read";
 import { splitSlashCommand } from "../lib/slash-command";
 import { needsProjectTrust } from "../lib/project-trust";
 import { BOUNDARY_TERMS, hasProjectScope, offersCrossReferences, transferApprovalOf } from "../lib/project-boundary";
 import type { Provider, QueueItem, Session } from "../lib/types";
+import { agentsGoOn } from "../lib/progress";
 import { cn, isRunningStatus } from "../lib/utils";
 import { newRequestID as requestId } from "../request-id";
 import { streamBus, useAppStore } from "../store/app-store";
+import { useProgressStore } from "../store/progress";
 import { retainInactiveAdd, unsettledAdds, useUnsettledAdds } from "../store/unsettled-queue";
 import {
   beginPrompt,
@@ -171,7 +173,11 @@ export function Composer({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // Its own run, and the work as a whole: a run can be over while the agents
+  // it sent go on. Their result starts the next one, so what the user sends
+  // then can wait for it, and there is something to stop.
   const running = isRunningStatus(session.status);
+  const busy = useProgressStore((s) => agentsGoOn(s.summaries[session.key])) || running;
   const offline = !provider || (provider.storageScope ?? "") !== scope || provider.lifecycle !== "running" || !provider.health?.api;
   const hasMultimodal = features.includes("provider-multimodal-v101");
   const isOmp = provider?.protocol === "omp-acp";
@@ -188,6 +194,17 @@ export function Composer({
 
   // Handle inline A2UI card action dispatch (send immediately or prefill draft).
   const sendDirectRef = useRef<(overrideText?: string) => Promise<void>>(async () => {});
+  // What was entered while the message before was still on its way. The run
+  // shows before that one is answered, so a quick second message is normal.
+  const nextRef = useRef<{ key: string; draft: string; text?: string } | null>(null);
+  useEffect(() => {
+    const next = nextRef.current;
+    if (submitting || !next) return;
+    nextRef.current = null;
+    // What the user changed since then is not finished: it stays with them.
+    const unchanged = next.key === session.key && (next.text !== undefined || next.draft === (useUI.getState().drafts[next.key] ?? ""));
+    if (unchanged) void sendDirectRef.current(next.text);
+  }, [submitting, session.key]);
   useEffect(() => {
     if (!pendingInlineAction || pendingInlineAction.sessionKey !== session.key) return;
     const action = pendingInlineAction;
@@ -292,35 +309,33 @@ export function Composer({
     };
   }, [acQuery, session.workspace]);
 
-  // Fetch queue on session change / status change / mutation
-  const queueSeqRef = useRef(0);
-  // Returns the queue it read (null when the read failed).
-  const refreshQueue = useCallback(async (): Promise<QueueItem[] | null> => {
-    const seq = ++queueSeqRef.current;
-    try {
+  // The queue is read when the pane opens, after the page's own changes and
+  // whenever the Daemon says that it changed. A read that fails is tried again
+  // by itself, since nothing else would ask until the next change.
+  const queueRead = useMemo(() => {
+    let latest = 0;
+    return retryingRead(async () => {
+      const seq = ++latest;
       const rows = parseQueueResponse(await queueDeps.request(`/api/sessions/${encodeURIComponent(session.key)}/queue`));
-      if (seq === queueSeqRef.current) setQueue(rows);
-      return rows;
-    } catch {
-      return null;
-    }
+      if (seq === latest) setQueue(rows);
+    }, { again: transient });
   }, [session.key, queueDeps]);
-
+  const refreshQueue = queueRead.run;
   useEffect(() => {
-    void refreshQueue();
-  }, [refreshQueue, session.status, generation, provider?.epoch]);
+    void queueRead.run();
+    const stop = streamBus.onQueue((key) => {
+      if (key === session.key) void queueRead.run();
+    });
+    return () => {
+      stop();
+      queueRead.stop();
+    };
+  }, [queueRead, session.key]);
 
   const queueViews = useMemo(
     () => buildQueueViews(queue, { generation, providerEpoch: provider?.epoch, providerOnline: !offline }),
     [queue, generation, provider?.epoch, offline],
   );
-  // Nothing pushes queue changes: poll only while the Daemon can change them.
-  const pollQueue = queueNeedsPolling(queueViews, { running, providerOnline: !offline });
-  useEffect(() => {
-    if (!pollQueue) return;
-    const timer = window.setInterval(() => void refreshQueue(), 2500);
-    return () => window.clearInterval(timer);
-  }, [pollQueue, refreshQueue]);
 
   // Adds whose outcome is unknown (persisted, see unsettled-queue.ts).
   const unsettled = useUnsettledAdds(session.key);
@@ -574,7 +589,11 @@ export function Composer({
     const text = (direct ? overrideText : draft).trim();
     const pendingAttachments = direct ? [] : attachments;
     const pendingRefs = direct ? [] : references;
-    if ((!text && pendingAttachments.length === 0) || submitting || offline || !provider) return;
+    if ((!text && pendingAttachments.length === 0) || offline || !provider) return;
+    if (submitting) {
+      nextRef.current = { key: session.key, draft, text: overrideText };
+      return;
+    }
     const unavailable = pendingAttachments.find((a) => !fileOptions.types.includes(a.mime));
     if (unavailable) {
       toast("선택한 모델의 첨부 형식을 확인하세요", "error", unavailable.name + " · " + fileOptions.hint);
@@ -582,7 +601,7 @@ export function Composer({
     }
     setSubmitting(true);
     try {
-      await deliver(running, false);
+      await deliver(running, busy, false);
     } catch (err) {
       // The Daemon refused a plain prompt because the session runs, which
       // this page did not show yet. Had it shown it, the text would have
@@ -596,22 +615,32 @@ export function Composer({
       const untouched =
         useUI.getState().drafts[session.key] === draft && same(held.attachments, pendingAttachments) && same(held.references, pendingRefs);
       if (transferApprovalOf(err)) setTransferTick((t) => t + 1);
-      if (!queuesAfterRefusal(err, running, runningSendMode, untouched)) {
-        toastSendFailure(err);
-      } else {
+      let failure: unknown = err;
+      if (queuesAfterRefusal(err, running, runningSendMode, untouched)) {
+        failure = null;
         try {
-          await deliver(true, true);
+          await deliver(true, true, true);
         } catch (again) {
-          toastSendFailure(again);
+          failure = again;
         }
+      }
+      if (failure !== null) {
+        // The user decides about the next one when they know of this.
+        nextRef.current = null;
+        toastSendFailure(failure);
       }
     } finally {
       setSubmitting(false);
     }
 
-    /** One try at sending what the composer holds; `isRunning` is whether the session runs as far as is known. */
-    async function deliver(isRunning: boolean, afterRefusal: boolean) {
+    /**
+     * One try at sending what the composer holds. `isRunning` and `isBusy` are
+     * what is known of the session's run and of its agents: only a run can be
+     * steered, and what is queued waits for both.
+     */
+    async function deliver(isRunning: boolean, isBusy: boolean, afterRefusal: boolean) {
       if (!provider) return;
+      const queues = isBusy && runningSendMode === "queue";
       // The unchanged draft restored from a failed bubble is that bubble's
       // prompt: send it again through the bubble (same request ID), never twice.
       const restored = restoredRef.current;
@@ -621,7 +650,7 @@ export function Composer({
       const resend =
         restored && restoredEntry?.state === "failed" && draft === restored.draft &&
         pendingAttachments === restored.attachments && pendingRefs === restored.references;
-      if (resend && !(isRunning && runningSendMode === "queue")) {
+      if (resend && !queues) {
         restoredRef.current = null;
         clearDraft(session.key);
         setAttachments([]);
@@ -641,8 +670,7 @@ export function Composer({
         onSent?.();
         return;
       }
-      // Queue mode while running
-      if (isRunning && runningSendMode === "queue") {
+      if (queues) {
         // Queueing the text of a prompt that may already have reached the
         // Daemon would run it twice: check the stored receipt first.
         if (resend) {
@@ -666,7 +694,7 @@ export function Composer({
           }
         }
         if (pendingAttachments.length > 0) {
-          toast("실행 중 대기열은 텍스트만 지원합니다. 즉시 전달(Steer)로 전환하거나 완료 후 전송하세요.", "error");
+          toast("작업 중 대기열은 텍스트만 지원합니다. 즉시 전달(Steer)로 전환하거나 완료 후 전송하세요.", "error");
           return;
         }
         // A queued prompt is text: an @path there names the session's own Workspace.
@@ -730,7 +758,7 @@ export function Composer({
         } else if (result.outcome === "delivered") {
           toast("이미 전달된 메시지입니다", "info");
         } else {
-          toast("대기열에 추가했습니다", "info", afterRefusal ? "세션이 실행 중이어서 지금 실행이 끝난 뒤에 보냅니다." : undefined);
+          toast("대기열에 추가했습니다", "info", afterRefusal ? "세션이 작업 중이어서 지금 작업이 끝난 뒤에 보냅니다." : undefined);
         }
         return;
       }
@@ -1058,7 +1086,7 @@ export function Composer({
         )}
 
         {/* Running-State Mode Toggle (Queue vs Steer) */}
-        {running && (
+        {busy && (
           <div className="flex items-center justify-between gap-2 px-3 pt-2 text-[12px]">
             <div className="flex items-center gap-1">
               <button
@@ -1083,7 +1111,7 @@ export function Composer({
                     : "bg-panel2 border-border text-dim hover:text-text",
                 )}
               >
-                <Zap size={11} /> 실행 중 즉시 지시
+                <Zap size={11} /> 작업 중 즉시 지시
               </button>
             </div>
             <span className="text-faint hidden sm:inline">Enter로 전송</span>
@@ -1145,9 +1173,9 @@ export function Composer({
           placeholder={
             offline
               ? "Provider가 오프라인입니다. 설정에서 Provider를 시작하세요."
-              : running
+              : busy
                 ? runningSendMode === "steer"
-                  ? "실행 중인 에이전트에 즉시 지시…"
+                  ? "작업 중인 에이전트에 즉시 지시…"
                   : "이어서 실행할 메시지…"
                 : "메시지 입력… (@ 참조, / 명령)"
           }
@@ -1327,7 +1355,7 @@ export function Composer({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {running && (
+            {busy && (
               <Button size="xs" variant="danger" onClick={() => void interrupt()} className="h-7">
                 <Square size={11} className="fill-current" /> 중단
               </Button>
@@ -1341,7 +1369,7 @@ export function Composer({
               aria-label="메시지 전송"
               className="h-7 px-2.5"
             >
-              {running ? (
+              {busy ? (
                 runningSendMode === "steer" ? (
                   <>
                     <SendHorizontal size={12} /> 지시

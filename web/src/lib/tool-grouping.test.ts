@@ -6,7 +6,7 @@ import {
   formatClusterSummaryParts,
   stepPreviewLabel,
 } from "./tool-grouping";
-import type { ConversationPart, GeneratedSurfaceEntry } from "./types";
+import type { AttentionItem, ConversationPart, GeneratedSurfaceEntry } from "./types";
 
 describe("classifyToolPart", () => {
   it("normalizes provider-specific and namespaced tool names into categories", () => {
@@ -92,6 +92,24 @@ describe("buildAssistantTimeline", () => {
     expect(entries.map((e) => e.kind)).toEqual(["cluster", "step", "step"]);
     expect(entries[1].kind === "step" && entries[1].step.isRunning).toBe(true);
     expect(entries[2].kind === "step" && entries[2].step.isError).toBe(true);
+  });
+
+  it("knows a command that waits for the user from one that runs", () => {
+    const parts: ConversationPart[] = [
+      { id: "t1", kind: "tool", call: "c1", name: "shell", input: { command: "make migrate" }, status: "running" },
+      { id: "t2", kind: "tool", call: "c2", name: "shell", input: { command: "go test" }, status: "running" },
+    ];
+    const ask = { id: "per_1", call: "c1", kind: "permission", title: "shell" } as AttentionItem;
+    const entries = buildAssistantTimeline({
+      parts,
+      turnText: "",
+      stopped: new Map(),
+      cutShort: false,
+      surfaces: [],
+      panels: [],
+      attentionItems: [ask],
+    });
+    expect(entries.map((e) => (e.kind === "step" ? (e.step.waitsFor ?? "runs") : e.kind))).toEqual(["permission", "attention", "runs"]);
   });
 
   it("keeps running non-shell tools clustered with active preview while streaming", () => {

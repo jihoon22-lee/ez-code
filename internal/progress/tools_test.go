@@ -52,7 +52,7 @@ func TestKind(t *testing.T) {
 		"read": "read", "Grep": "read", "glob": "read",
 		"webfetch": "web", "web_search": "web", "websearch": "web",
 		"subagent": "agent", "Task": "agent", "spawn_agent": "agent",
-		"todowrite": "plan", "TodoWrite": "plan", "update_plan": "plan",
+		"todowrite": "plan", "TodoWrite": "plan", "update_plan": "plan", "ez_plan": "plan",
 		"question": "ask", "AskUserQuestion": "ask",
 		"github.get_issue": "mcp", "mcp__github__get_issue": "mcp", "fs.read_file": "mcp",
 		"execute": "tool", "my_tool": "tool", "": "tool",

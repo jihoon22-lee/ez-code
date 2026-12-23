@@ -611,7 +611,7 @@ func (s *State) impact(ctx context.Context, p *Provider) []impact {
 		a := wait[row.Native]
 		why := []string{}
 		if s.submitting[key] || active[row.Native] || executing(row.Status) {
-			why = append(why, "실행 중")
+			why = append(why, "작업 중")
 		}
 		if unknown && row.Attention.Known {
 			a.Permissions = max(a.Permissions, row.Attention.Permissions)
@@ -631,7 +631,7 @@ func (s *State) impact(ctx context.Context, p *Provider) []impact {
 	// A global Native activity feed can contain a session not yet listed locally.
 	for id := range active {
 		if _, ok := found[id]; !ok {
-			found[id] = impact{Title: id, Key: p.ID + "~" + id, Reason: "실행 중"}
+			found[id] = impact{Title: id, Key: p.ID + "~" + id, Reason: "작업 중"}
 		}
 	}
 	for id, a := range wait {
