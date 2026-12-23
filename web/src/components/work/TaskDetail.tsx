@@ -2,7 +2,7 @@
 // What the lists know of it shows at once, the rest when it is read.
 import { useState } from "react";
 import { FileX2, X } from "lucide-react";
-import { draftKey } from "../../store/work-drafts";
+import { draftKey, useWorkDraftKeys } from "../../store/work-drafts";
 import { Button, EmptyState, IconButton } from "../../ui/primitives";
 import { Trouble } from "./detail-parts";
 import { SavedLine } from "./SavedLine";
@@ -99,7 +99,7 @@ function Without({ onClose, children }: { onClose: () => void; children: React.R
 
 /** What the user was writing is still there to be copied. */
 function DeletedTask({ id, onClose }: { id: string; onClose: () => void }) {
-  const unsaved = [textKey(id, "title"), textKey(id, "body"), draftKey("comment", id)].flatMap((key) => textDraft(key)?.text.trim() || []);
+  const unsaved = [...useWorkDraftKeys(textKey(id, "")), draftKey("comment", id)].flatMap((key) => textDraft(key)?.text.trim() || []);
   return (
     <Without onClose={onClose}>
       <EmptyState icon={<FileX2 size={18} />} title="삭제된 작업입니다" description="다른 곳에서 이 작업을 삭제했습니다." action={<Button onClick={onClose}>닫기</Button>} />

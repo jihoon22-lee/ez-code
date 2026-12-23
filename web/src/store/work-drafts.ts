@@ -2,6 +2,7 @@
 // apart from the view it is typed in: closing the panel, opening another
 // task, another screen or a reload of the tab loses none of it. Per tab.
 import { create } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 import { createDebounce } from "../lib/coalesce";
 import { safeStorage, trySetItem } from "../lib/safe-storage";
 
@@ -53,6 +54,9 @@ if (typeof window !== "undefined") {
 export function useWorkDraft(key: string): WorkDraft | undefined {
   return useDrafts((s) => s.drafts[key]);
 }
+
+/** The keys that begin so and have something typed. */
+export const useWorkDraftKeys = (prefix: string): string[] => useDrafts(useShallow((s) => Object.keys(s.drafts).filter((key) => key.startsWith(prefix))));
 
 export const workDraft = (key: string): WorkDraft | undefined => useDrafts.getState().drafts[key];
 

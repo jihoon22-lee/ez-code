@@ -1,11 +1,11 @@
 // The acceptance criteria of an open task. What an agent has marked looks
 // other than what the user has: it still needs the user's eyes.
-import { useReducer, useRef, useState } from "react";
+import { useState } from "react";
 import { Bot, Check, Plus, X } from "lucide-react";
 import type { Task, TaskCriterion } from "../../lib/work";
 import { isImeEnter } from "../../lib/shortcuts";
 import { cn } from "../../lib/utils";
-import { keepWorkDraft } from "../../store/work-drafts";
+import { keepWorkDraft, useWorkDraftKeys } from "../../store/work-drafts";
 import { Ago } from "../../ui/elapsed";
 import { Button } from "../../ui/primitives";
 import { Section, Trouble } from "./detail-parts";
@@ -17,7 +17,13 @@ import { keepText, textDraft, textKey, useTextDraft } from "./use-text-draft";
 
 export function TaskCriteria({ task, editor }: { task: Task; editor: TaskEditor }) {
   const key = (c: TaskCriterion) => textKey(task.id, `criterion-${editor.origin(c.id)}`);
-  const lost = useLost(task.criteria, key);
+  const [problem, setProblem] = useState("");
+  // Texts for a criterion that is no longer there, also from before the panel was closed.
+  const here = new Set(task.criteria.map(key));
+  const lost = useWorkDraftKeys(textKey(task.id, "criterion-")).flatMap((key) => {
+    const draft = here.has(key) ? undefined : textDraft(key);
+    return draft ? [{ key, text: draft.text }] : [];
+  });
   return (
     <Section title="완료 조건" extra={<CriteriaCount task={task} className="text-[12px]" />}>
       <ul className="space-y-0.5">
@@ -25,41 +31,26 @@ export function TaskCriteria({ task, editor }: { task: Task; editor: TaskEditor 
           <Criterion key={editor.origin(c.id)} criterion={c} draft={key(c)} base={task.revision} editor={editor} />
         ))}
       </ul>
-      {lost.drafts.map(({ key, text }) => (
+      {lost.map(({ key, text }) => (
         <div key={key} className="rounded-md border border-warning/45 p-3 space-y-2 text-[12.5px]">
           <p className="break-words text-text">{text}</p>
           <Trouble
             text="고치는 사이 이 조건이 삭제되었거나 다른 내용으로 바뀌었습니다."
             action="새 조건으로 추가"
             onAction={async () => {
-              if ((await editor.addCriterion(text)).ok) lost.drop(key);
+              const outcome = await editor.addCriterion(text);
+              setProblem("problem" in outcome ? outcome.problem : "");
+              if (outcome.ok) keepWorkDraft(key, null);
             }}
             other="버리기"
-            onOther={() => lost.drop(key)}
+            onOther={() => keepWorkDraft(key, null)}
           />
+          {problem && <Trouble text={problem} />}
         </div>
       ))}
       <NewCriterion task={task} editor={editor} />
     </Section>
   );
-}
-
-/** Texts the user was writing for a criterion that is no longer there. */
-function useLost(criteria: readonly TaskCriterion[], key: (c: TaskCriterion) => string) {
-  const [, redraw] = useReducer((n: number) => n + 1, 0);
-  const seen = useRef(new Set<string>());
-  const here = new Set(criteria.map(key));
-  for (const k of here) seen.current.add(k);
-  return {
-    drafts: [...seen.current].flatMap((k) => {
-      const draft = here.has(k) ? undefined : textDraft(k);
-      return draft ? [{ key: k, text: draft.text }] : [];
-    }),
-    drop: (k: string) => {
-      keepWorkDraft(k, null);
-      redraw();
-    },
-  };
 }
 
 function Criterion({ criterion: c, draft, base, editor }: { criterion: TaskCriterion; draft: string; base: number; editor: TaskEditor }) {
@@ -119,7 +110,7 @@ function Criterion({ criterion: c, draft, base, editor }: { criterion: TaskCrite
 
 /** Enter adds and the field is ready for the next; a refused text comes back into it. */
 function NewCriterion({ task, editor }: { task: Task; editor: TaskEditor }) {
-  const key = textKey(task.id, "criterion-new");
+  const key = textKey(task.id, "new-criterion");
   const text = useTextDraft(key)?.text ?? "";
   const [problem, setProblem] = useState("");
   async function add() {

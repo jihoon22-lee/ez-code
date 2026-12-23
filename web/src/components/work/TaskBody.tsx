@@ -71,8 +71,7 @@ function Writing({ task, editor, draft: key, from, onClose }: { task: Task; edit
     if (outcome.ok) {
       textSaved(key, text);
       onClose();
-    }
-    else setFailed(outcome);
+    } else setFailed(outcome);
   }
 
   return (

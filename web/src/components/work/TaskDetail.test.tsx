@@ -30,10 +30,10 @@ const { render, get, button, click, writes } = componentFixture(async ({ url, me
       refuse = false;
       return new Response("잠시 뒤 다시 시도하세요.", { status: 503 });
     }
-    const { revision, marks, criteria: _, comment: __, move: ___, ...fields } = body as unknown as { revision: number } & TaskChange;
+    const { revision, marks, criteria, comment: _, move: __, ...fields } = body as unknown as { revision: number } & TaskChange;
     if (revision !== task.revision) return new Response("그사이 바뀌었습니다.", { status: 409, headers: { "Ez-Error": "task-changed" } });
     if (fields.due && task.starts && fields.due < task.starts) return new Response("시작일은 마감일보다 늦을 수 없습니다.", { status: 400 });
-    changed({ ...fields, criteria: task.criteria.map((c) => (marks?.[0].id === c.id ? { ...c, met: marks[0].met, by: "user", at: ++ids } : c)) });
+    changed({ ...fields, criteria: (criteria ?? task.criteria).map((c) => (marks?.[0].id === c.id ? { ...c, met: marks[0].met, by: "user", at: ++ids } : c)) });
   }
   return task;
 });
@@ -56,7 +56,7 @@ const field = (label: string) => get<HTMLTextAreaElement>(`textarea[aria-label="
 const text = () => document.body.textContent ?? "";
 
 beforeEach(async () => {
-  for (const name of ["title", "body", "criterion-c1", "criterion-new"]) keepWorkDraft(textKey("t", name), null);
+  for (const name of ["title", "body", "criterion-c1", "new-criterion"]) keepWorkDraft(textKey("t", name), null);
   task = {
     id: "t", number: 3, title: "로그인 고치기", status: "review", priority: 0, starts: "2026-12-20", author: "user", revision: 1, created: 1, updated: 1, body: "처음 글",
     links: [{ kind: "session", target: session.key, label: "일정 점검", role: "assigned", created: 5 }],
@@ -190,7 +190,25 @@ it("keeps what was written for a criterion that somebody replaced", async () => 
   await input(field("완료 조건의 내용"), "빌드가 경고 없이 된다");
   await elsewhere({ criteria: [{ id: "c9", text: "다른 조건", met: false }] });
   expect(text()).toContain("빌드가 경고 없이 된다");
+  // Also when the panel is opened anew, where nothing tells what was there before.
+  await render(null);
+  await show();
+  expect(text()).toContain("빌드가 경고 없이 된다");
+  refuse = true;
+  await click("새 조건으로 추가");
+  await settled();
+  expect(text()).toContain("잠시 뒤 다시 시도하세요.");
+  expect(text()).toContain("빌드가 경고 없이 된다");
   await click("버리기");
+  expect(text()).not.toContain("빌드가 경고 없이 된다");
+});
+
+it("leaves nothing of a criterion the user removed", async () => {
+  await show();
+  await input(field("완료 조건의 내용"), "빌드가 경고 없이 된다");
+  await click(get('[aria-label="‘빌드된다’ 조건 삭제"]'));
+  await settled();
+  expect(task!.criteria.map((c) => c.id)).toEqual(["c2"]);
   expect(text()).not.toContain("빌드가 경고 없이 된다");
 });
 
@@ -225,9 +243,11 @@ it("says that the task was deleted and still shows what was not saved", async ()
   await show();
   await click("편집");
   await input(field("내용"), "내 글");
+  await input(field("완료 조건의 내용"), "빌드가 경고 없이 된다");
   task = undefined;
   await act(async () => reloadWork());
   await settled();
   expect(text()).toContain("삭제된 작업입니다");
   expect(text()).toContain("내 글");
+  expect(text()).toContain("빌드가 경고 없이 된다");
 });
