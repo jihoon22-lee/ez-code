@@ -719,13 +719,35 @@ def check_restart_and_missed(ctx):
     )
 
 
+def refused_unregister(project, why):
+    code, data = daemon_request("/api/projects/" + quote(project["id"], safe=""), method="DELETE")
+    assert code == 409 and data.decode().strip() == why, (code, data.decode())
+
+
+def put_worktree_away(project):
+    """Archive the one Worktree a schedule made here. Its session leaves the
+    list with it, and what the task says about it stays."""
+    trees = "/api/workspaces/" + quote(project["workspaces"][0]["id"], safe="") + "/managed-worktrees"
+    (tree,) = api(trees)["items"]
+    assert tree["status"] == "ready", tree
+    revision = api(f"{trees}/{tree['id']}/review")["revision"]
+    assert api(f"{trees}/{tree['id']}/reclaim", {"revision": revision})["status"] == "archived"
+    state = api("/api/state")
+    (now,) = (p for p in state["projects"] if p["id"] == project["id"])
+    assert [w["id"] for w in now["workspaces"]] == [project["workspaces"][0]["id"]], now
+    assert not [s["key"] for s in state["sessions"] if s["workspace"] == tree["workspace"]], tree
+    task = api("/api/projects/" + quote(project["id"], safe="") + "/tasks/1")
+    assert task["status"] == "review" and ("workspace", tree["directory"]) in [(link["kind"], link["target"]) for link in task["links"]], task
+
+
 def check_unregister_and_delete(ctx):
     for provider in ctx.providers:
         project = ctx.projects[provider["id"]]
+        refused_unregister(project, "관리 Worktree를 회수한 뒤 등록을 해제하세요.")
+        put_worktree_away(project)
         mine = [sid for sid, sc in schedules().items() if sc["project"] == project["id"]]
-        code, data = daemon_request("/api/projects/" + quote(project["id"], safe=""), method="DELETE")
-        assert code == 409 and data.decode().strip() == f"예약 {len(mine)}개를 지운 뒤 등록을 해제하세요.", (code, data)
-    print("unregister: refused while the project has schedules, with the count", flush=True)
+        refused_unregister(project, f"예약 {len(mine)}개를 지운 뒤 등록을 해제하세요.")
+    print("unregister: refused while a schedule's Worktree is open, then while the project has schedules, with the count", flush=True)
     for sid in list(schedules()):
         code, data = daemon_request(schedule_path(sid), method="DELETE")
         assert code == 204, (sid, code, data)
