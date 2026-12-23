@@ -22,6 +22,7 @@ const storage = vi.hoisted(() => {
   };
   return s;
 });
+import { sessionState } from "../../../tests/session-state";
 import { openTab, EMPTY_LAYOUT } from "../../lib/pane-layout";
 import type { Project, Provider, Session } from "../../lib/types";
 import { SHARED_UI_KEYS, UI_STORAGE_KEY } from "../../lib/ui-persist";
@@ -141,8 +142,7 @@ let start: State;
 beforeEach(() => {
   useAppStore.setState({
     projects: [project],
-    sessions,
-    sessionsByKey: Object.fromEntries(sessions.map((s) => [s.key, s])),
+    ...sessionState(sessions),
     providers: [{ id: "a" } as Provider],
   });
   useUI.setState({

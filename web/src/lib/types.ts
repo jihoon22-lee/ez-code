@@ -10,6 +10,15 @@ export type {
   McpDefinitionView,
   MessageTiming,
   MessageUsage,
+  ProgressAgent,
+  ProgressAgents,
+  ProgressAsk,
+  ProgressDetail,
+  ProgressEvent,
+  ProgressPlan,
+  ProgressState,
+  ProgressSummary,
+  ProgressTool,
   Project,
   ProviderCapabilities,
   ProviderDistribution,
@@ -246,4 +255,8 @@ export interface StateSnapshot {
   sessions: Session[];
   /** Capabilities of the Daemon, e.g. "terminal-cwd" (an array of names on the wire). */
   features?: string[];
+  /** What each session that did something is at. */
+  progress?: Record<string, wire.ProgressSummary>;
+  /** The Daemon's time, in ms. */
+  now?: number;
 }

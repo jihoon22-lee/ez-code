@@ -36,7 +36,8 @@ import type { UISlice } from "./state";
 export { getFocusedSessionKey } from "./focused-session";
 
 export type MainView = "overview" | "session" | "draft" | "providers" | "collection" | "usage" | "diagnostics" | "schedules";
-export type CollectionFilter = "running" | "attention" | "pinned";
+/** "running": at work or waiting; "review": ended, to be looked at. */
+export type CollectionFilter = "running" | "attention" | "review" | "pinned";
 
 /**
  * What this tab shows: the screen, and the session tabs of its panes (see
@@ -143,7 +144,7 @@ export const createScreenSlice: UISlice<ScreenSlice> = (set, get) => ({
   openSession: (key, target) =>
     set((s) => {
       if (!key) return s;
-      const forest = getSessionForest(useAppStore.getState().sessions);
+      const forest = getSessionForest(useAppStore.getState().listed);
       const root = forest.rootOf(key);
       const layout = openTab(s.layout, root, { target, child: root === key ? null : key });
       return { mainView: "session", layout, ...NAV_DRAWER_CLOSED };
@@ -191,7 +192,7 @@ export const createScreenSlice: UISlice<ScreenSlice> = (set, get) => ({
     // set() call, so compute first and only set when something changed.
     const s = get();
     const known = new Set(existing);
-    const { sessions, providers } = useAppStore.getState();
+    const { listed, providers } = useAppStore.getState();
     // An empty list is no snapshot to prune by. The one thing it can still
     // tell: a provider that stays up and lists nothing has no session.
     // The wait belongs to an open tab, not to the provider: one that has
@@ -229,7 +230,7 @@ export const createScreenSlice: UISlice<ScreenSlice> = (set, get) => ({
     // no provider has listed, so only a removal or an unregistered
     // provider closes a tab here; a merely missing session waits for held().
     const open = (k: string) => exists(k) && held(k);
-    const forest = getSessionForest(sessions);
+    const forest = getSessionForest(listed);
     const pruned = retainViews(
       rehomeTabs(pruneLayout(s.layout, open), (k) => (known.has(k) ? forest.rootOf(k) : k)),
       (child, root) => !known.has(child) || forest.rootOf(child) === root,
@@ -265,8 +266,8 @@ export function splitCandidateKey(layout: PaneLayout): string {
 }
 
 function splitCandidate(layout: PaneLayout): string {
-  const { sessions, sessionsByKey } = useAppStore.getState();
-  const forest = getSessionForest(sessions);
+  const { listed, sessionsByKey } = useAppStore.getState();
+  const forest = getSessionForest(listed);
   const ordered = forest.roots.filter((r) => !r.archived).map((r) => r.key);
   return pickSplitCandidate(layout, ordered, (k) => Boolean(sessionsByKey[k]) && forest.rootOf(k) === k && !sessionsByKey[k].archived);
 }

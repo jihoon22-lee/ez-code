@@ -3,8 +3,7 @@
 
 import { bucketStartOf, isoDate, parseIsoDate, type BucketUnit } from "../ui/charts/chart-math";
 import { preferredTokPerSec } from "./performance";
-import { buildSessionForest, matchWithAncestors, type SessionForest } from "./session-forest";
-import type { Session } from "./types";
+import { buildSessionForest, matchWithAncestors, type ForestSession, type SessionForest } from "./session-forest";
 import type { UsageDimension, UsageMetrics, UsageSessionRow, UsageSummary } from "./usage-api";
 
 export type RangePreset = "today" | "7d" | "30d" | "90d" | "custom";
@@ -256,26 +255,21 @@ export function compareRows(sort: SortState, rollup: boolean) {
   };
 }
 
-function asSession(row: UsageSessionRow): Session {
+function asSession(row: UsageSessionRow): ForestSession {
   const parentNative = row.parent ? row.parent.slice(row.parent.indexOf("~") + 1) : undefined;
   return {
     key: row.key,
-    native: row.key.slice(row.key.indexOf("~") + 1),
     provider: row.provider,
     project: row.project,
     workspace: row.workspace,
-    title: row.title,
-    agent: "",
-    status: "idle",
     updated: row.last ?? 0,
     archived: row.archived,
     parentNative,
-    attention: { known: true, permissions: 0, questions: 0 },
   };
 }
 
 /** Sub-agent structure of the table, built by the same forest as the sidebar. */
-export function usageForest(rows: UsageSessionRow[]): SessionForest {
+export function usageForest(rows: UsageSessionRow[]): SessionForest<ForestSession> {
   return buildSessionForest(rows.map(asSession));
 }
 

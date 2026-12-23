@@ -81,10 +81,11 @@ export async function forkSession(s: Session): Promise<boolean> {
  * archived before the root and restored after it.
  */
 export async function setSessionArchived(s: Session, archived: boolean): Promise<boolean> {
-  const descendants = getSessionForest(useAppStore.getState().sessions)
+  const { listed, sessionsByKey } = useAppStore.getState();
+  const descendants = getSessionForest(listed)
     .descendants(s.key)
-    .map((d) => d.session)
-    .filter((d) => Boolean(d.archived) !== archived);
+    .map((d) => sessionsByKey[d.session.key])
+    .filter((d) => d && Boolean(d.archived) !== archived);
   const order = archived ? [...descendants].reverse() : descendants;
   try {
     if (!archived) await manage(s, { action: "restore" });

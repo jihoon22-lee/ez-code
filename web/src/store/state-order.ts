@@ -12,7 +12,8 @@
 // Keep what changed after the read started, within each store. When REST
 // overtakes SSE across a store switch the snapshot's epoch and revision
 // also tell us which queued frames still belong to the old store.
-import type { Project, Provider, Session, StateSnapshot } from "../lib/types";
+import type { ProgressSummary, Project, Provider, Session, StateSnapshot } from "../lib/types";
+import { providerOfSessionKey } from "./session-storage";
 
 /** What changed between the start of a state read and its answer. */
 export interface ChangesSince {
@@ -20,6 +21,8 @@ export interface ChangesSince {
   snapshot: boolean;
   upserted: ReadonlySet<string>;
   removed: ReadonlySet<string>;
+  /** Sessions whose progress was told. */
+  progressed: ReadonlySet<string>;
   providers: boolean;
   projects: boolean;
 }
@@ -36,6 +39,7 @@ export function createStateJournal() {
   let projectsAt = 0;
   // Kept only while a read is out, so it stays small.
   const rows = new Map<string, { at: number; removed: boolean }>();
+  const progress = new Map<string, number>();
 
   function row(key: string, removed: boolean) {
     seq += 1;
@@ -52,6 +56,7 @@ export function createStateJournal() {
       snapshot: snapshotAt > read.mark,
       upserted,
       removed,
+      progressed: new Set([...progress].flatMap(([key, at]) => (at > read.mark ? [key] : []))),
       providers: providersAt > read.mark,
       projects: projectsAt > read.mark,
     };
@@ -59,7 +64,9 @@ export function createStateJournal() {
 
   function end() {
     out -= 1;
-    if (out === 0) rows.clear();
+    if (out > 0) return;
+    rows.clear();
+    progress.clear();
   }
 
   return {
@@ -94,6 +101,10 @@ export function createStateJournal() {
     removed(key: string) {
       row(key, true);
     },
+    progressed(key: string) {
+      seq += 1;
+      if (out > 0) progress.set(key, seq);
+    },
     providers() {
       seq += 1;
       providersAt = seq;
@@ -115,6 +126,7 @@ export interface CurrentState {
   sessions: Session[];
   providers: Provider[];
   projects: Project[];
+  progress: Readonly<Record<string, ProgressSummary>>;
 }
 
 /**
@@ -134,7 +146,7 @@ export function mergeStateAnswer(
   // A removal or upsert is for one store only. The answer may already
   // show a different store under the same provider and public keys.
   const moved = new Set<string>();
-  if (Array.isArray(answer.providers) && (changes.providers || changes.upserted.size || changes.removed.size)) {
+  if (Array.isArray(answer.providers) && (changes.providers || changes.upserted.size || changes.removed.size || changes.progressed.size)) {
     const before = new Map(current.providers.map((p) => [p.id, p.storageScope ?? ""]));
     for (const p of answer.providers) {
       if (before.has(p.id) && before.get(p.id) !== (p.storageScope ?? "")) moved.add(p.id);
@@ -159,6 +171,16 @@ export function mergeStateAnswer(
       if (row && !moved.has(row.provider) && !seen.has(key)) sessions.push(row);
     }
     merged.sessions = sessions.sort(order);
+  }
+  if (answer.progress && (changes.progressed.size > 0 || changes.removed.size > 0)) {
+    const progress = { ...answer.progress };
+    for (const key of [...changes.progressed, ...changes.removed]) {
+      if (moved.has(providerOfSessionKey(key))) continue;
+      const now = current.progress[key];
+      if (now) progress[key] = now;
+      else delete progress[key];
+    }
+    merged.progress = progress;
   }
   return merged;
 }

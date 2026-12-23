@@ -15,7 +15,9 @@ import {
 } from "lucide-react";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import { cn } from "../lib/utils";
-import { attentionCount, connectEventStream, disconnectEventStream, useAppStore } from "../store/app-store";
+import { connectEventStream, disconnectEventStream, useAppStore } from "../store/app-store";
+import { conversationsShown } from "../store/progress-seen";
+import { useReplyCount } from "../store/session-lists";
 import { shownKey, visibleKeys } from "../lib/pane-layout";
 import { listenForSessionMessages } from "../lib/session-link";
 import { applyDocumentPreferences, getFocusedSessionKey, useUI } from "../store/ui-store";
@@ -35,8 +37,7 @@ import { PairingGate } from "./PairingGate";
 import { StreamBanner, StreamIndicator } from "./StreamStatus";
 import { PANE_TERMS } from "../lib/pane-terms";
 import { shortcutLabel } from "../lib/shortcuts";
-import { showTabNotification } from "../lib/tab-notification";
-import { finishedRuns } from "../lib/session-activity";
+import { TabNotifications } from "./TabNotifications";
 
 const RightSidebar = lazy(() => import("./RightSidebar").then((m) => ({ default: m.RightSidebar })));
 type WorkspaceModule = typeof import("./SessionWorkspace");
@@ -90,16 +91,13 @@ export function AppShell() {
   const authState = useAppStore((s) => s.authState);
   const bootstrapError = useAppStore((s) => s.bootstrapError);
   const projects = useAppStore((s) => s.projects);
-  const sessions = useAppStore((s) => s.sessions);
+  const listed = useAppStore((s) => s.listed);
   const registered = useAppStore((s) => s.providers.map((p) => p.id).join("\n"));
-  const attention = useAppStore((s) => s.attention);
-  // Requests to answer and schedules whose target is gone.
-  const waiting = useAppStore(attentionCount);
+  const waiting = useReplyCount();
   const bootstrap = useAppStore((s) => s.bootstrap);
 
   const theme = useUI((s) => s.theme);
   const reducedMotion = useUI((s) => s.reducedMotion);
-  const desktopNotifications = useUI((s) => s.desktopNotifications);
   const mainView = useUI((s) => s.mainView);
   const collection = useUI((s) => s.collection);
   const leftSidebarOpen = useUI((s) => s.leftSidebarOpen);
@@ -150,42 +148,6 @@ export function AppShell() {
     document.title = waiting > 0 ? `(${waiting}) ez-code` : "ez-code";
   }, [waiting]);
 
-  // Desktop Notification API for completed runs & incoming attention when tab is hidden
-  const prevAttentionIdsRef = useRef<Set<string> | null>(null);
-  const prevRunningKeysRef = useRef<Set<string> | null>(null);
-
-  useEffect(() => {
-    const nextIds = new Set(attention.map((a) => a.id));
-    if (prevAttentionIdsRef.current && desktopNotifications && document.hidden && typeof Notification !== "undefined" && Notification.permission === "granted") {
-      for (const item of attention) {
-        if (!prevAttentionIdsRef.current.has(item.id)) {
-          showTabNotification("ez-code 응답 필요", {
-            body: item.title || (item.kind === "permission" ? "권한 승인 요청이 도착했습니다." : "에이전트 질문이 도착했습니다."),
-            tag: `ez-att-${item.id}`,
-            data: { url: `/?session=${encodeURIComponent(item.session)}`, session: item.session },
-          });
-        }
-      }
-    }
-    prevAttentionIdsRef.current = nextIds;
-  }, [attention, desktopNotifications]);
-
-  useEffect(() => {
-    // Roots only (a sub-agent finishing is part of its root's run), and not a
-    // run that only compacted the conversation on request.
-    const { running, finished } = finishedRuns(prevRunningKeysRef.current, sessions);
-    if (desktopNotifications && document.hidden && typeof Notification !== "undefined" && Notification.permission === "granted") {
-      for (const done of finished) {
-        showTabNotification("ez-code 작업 완료", {
-          body: `"${done.title || done.key}" 세션의 실행이 완료되었습니다.`,
-          tag: `ez-done-${done.key}`,
-          data: { url: `/?session=${encodeURIComponent(done.key)}`, session: done.key },
-        });
-      }
-    }
-    prevRunningKeysRef.current = running;
-  }, [sessions, desktopNotifications]);
-
   // Drop tabs, sub-agent views, pins and expansion of sessions that are gone,
   // and fold tabs of sessions that turned out to be sub-agents into their root.
   // Only an authenticated snapshot is authoritative.
@@ -194,20 +156,20 @@ export function AppShell() {
     // An empty list is not a reason to leave the session view: it can be a
     // snapshot taken while the providers were still listing. pruneSessions
     // decides from the tabs, and drops them only when their sessions are gone.
-    pruneSessions(sessions.map((s) => s.key));
-  }, [authState, sessions, registered, pruneSessions]);
+    pruneSessions(listed.map((s) => s.key));
+  }, [authState, listed, registered, pruneSessions]);
 
   // A tab whose session is not listed is held while its provider may still be
   // listing, and let go after a grace period. Nothing else runs the check
   // again when the list stays as it is, so it is repeated while such a tab is open.
   const hasUnlistedTab = useMemo(() => {
-    const listed = new Set(sessions.map((s) => s.key));
-    return [...layout.left.tabs, ...(layout.right?.tabs ?? [])].some((key) => !listed.has(key));
-  }, [sessions, layout]);
+    const known = new Set(listed.map((s) => s.key));
+    return [...layout.left.tabs, ...(layout.right?.tabs ?? [])].some((key) => !known.has(key));
+  }, [listed, layout]);
   useEffect(() => {
     if (authState !== "authenticated" || !hasUnlistedTab) return;
     const timer = window.setInterval(() => {
-      pruneSessions(useAppStore.getState().sessions.map((s) => s.key));
+      pruneSessions(useAppStore.getState().listed.map((s) => s.key));
     }, 5000);
     return () => window.clearInterval(timer);
   }, [authState, hasUnlistedTab, pruneSessions]);
@@ -232,6 +194,10 @@ export function AppShell() {
     }
     connectEventStream(streamKeys ? streamKeys.split("\n") : []);
   }, [authState, streamKeys]);
+  // The end of work the user watches is no news. On a phone the drawer and the
+  // tools cover the conversation.
+  const covered = !isDesktop && (mobileNavOpen || mobileToolsOpen);
+  useEffect(() => conversationsShown(covered || !streamKeys ? [] : streamKeys.split("\n")), [covered, streamKeys]);
 
   // Terminal-aware global keyboard shortcuts (Cmd/Ctrl + K, B, J, \, `)
   // Never hijack Ctrl+B (tmux), Ctrl+K, Ctrl+J, Ctrl+\ when typing inside xterm!
@@ -281,6 +247,7 @@ export function AppShell() {
     if (rawToolsScope && !scopeValid) clearToolsScope();
   }, [rawToolsScope, scopeValid, clearToolsScope]);
   const focusedWorkspaceId = useToolsWorkspace().workspace?.id ?? "";
+  const quoteSessionKey = useAppStore((s) => (s.sessionsByKey[focusedKey]?.workspace === focusedWorkspaceId ? focusedKey : undefined));
 
   // Preserve mobile RightSidebar state once opened instead of unmounting terminals/files on close
   const [mobileToolsVisited, setMobileToolsVisited] = useState(false);
@@ -356,7 +323,7 @@ export function AppShell() {
         <SessionView />
       </ErrorBoundary>
     ) : (
-      // The overview and the collections (실행 중, 고정됨, ...) are one component:
+      // The overview and the collections (작업 중, 고정됨, ...) are one component:
       // a crash in one is cleared when the user moves to another.
       <ErrorBoundary key="overview" resetKey={`${mainView}:${collection}`} scope="전체 프로젝트 화면" compact>
         <DashboardView />
@@ -516,7 +483,7 @@ export function AppShell() {
                           <TerminalPanel
                             workspaceId={focusedWorkspaceId}
                             dockedBottom
-                            quoteSessionKey={sessions.find((x) => x.key === focusedKey && x.workspace === focusedWorkspaceId)?.key}
+                            quoteSessionKey={quoteSessionKey}
                           />
                         </Suspense>
                       </ErrorBoundary>
@@ -693,6 +660,7 @@ export function AppShell() {
           </ErrorBoundary>
         )}
       </Suspense>
+      <TabNotifications />
       <ToastHost />
       <CopyDialogs />
       <CompactionConfirm />

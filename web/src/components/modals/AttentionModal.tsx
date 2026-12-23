@@ -1,9 +1,11 @@
 import { Bell } from "lucide-react";
 import { useAppStore } from "../../store/app-store";
+import { useRequests } from "../../store/session-lists";
 import { useUI } from "../../store/ui-store";
 import { Modal } from "../../ui/dialog";
 import { EmptyState } from "../../ui/primitives";
 import { AttentionCard } from "../AttentionCard";
+import { FormRows, usePlaceOf } from "../SessionRow";
 import { ScheduleNoticeCard } from "../schedules/ScheduleNoticeCard";
 
 export function AttentionModal() {
@@ -12,12 +14,10 @@ export function AttentionModal() {
   const openSession = useUI((s) => s.openSession);
   const openCollection = useUI((s) => s.openCollection);
   const editSchedule = useUI((s) => s.editSchedule);
-  const attention = useAppStore((s) => s.attention);
-  const notices = useAppStore((s) => s.scheduleNotices);
+  const { attention, notices, forms, count } = useRequests();
   const projects = useAppStore((s) => s.projects);
-
+  const placeOf = usePlaceOf();
   const firstPermissionId = attention.find((a) => a.kind === "permission")?.id ?? "";
-  const count = attention.length + notices.length;
 
   return (
     <Modal
@@ -49,6 +49,7 @@ export function AttentionModal() {
           {notices.map((item) => (
             <ScheduleNoticeCard key={item.id} item={item} projects={projects} onEdit={() => editSchedule(item.id)} />
           ))}
+          <FormRows keys={forms} placeOf={placeOf} onOpen={() => setOpen(false)} />
         </div>
       )}
       <div className="mt-3 flex justify-end">

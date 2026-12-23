@@ -1,12 +1,16 @@
 import { useEffect, useMemo, useRef, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react";
 import { CornerDownRight, List, MoreHorizontal, SquareSplitHorizontal, Workflow, X } from "lucide-react";
 import type { PaneId } from "../lib/pane-layout";
+import { asksOf, IDLE } from "../lib/progress";
 import type { SessionForest } from "../lib/session-forest";
-import { isLiveRunning, pendingOf } from "../lib/session-forest";
+import type { ListedSession } from "../lib/session-list";
 import type { Session } from "../lib/types";
-import { cn, statusMeta } from "../lib/utils";
-import { ActionMenu, ContextMenuArea, type MenuEntry, type MenuSource } from "../ui/action-menu";
-import { CountBadge } from "../ui/primitives";
+import { cn } from "../lib/utils";
+import { useAppStore } from "../store/app-store";
+import { useProgressStore } from "../store/progress";
+import { ActionMenu, ContextMenuArea, type MenuSource } from "../ui/action-menu";
+import { AsksBadge, StateDot } from "./SessionProgress";
+import { UNTITLED } from "./SessionRow";
 import { useScrollEdges } from "../lib/use-scroll-edges";
 import { PANE_TERMS } from "../lib/pane-terms";
 import { shortcutLabel } from "../lib/shortcuts";
@@ -17,21 +21,8 @@ export interface TabEntry {
   session: Session;
 }
 
-/** Status dot of a tab or chip; it pulses while the session (or a sub-agent under it) runs. */
-function StatusDot({ session, subtreeRunning = 0 }: { session: Session; subtreeRunning?: number }) {
-  const meta = statusMeta(session.status);
-  const running = isLiveRunning(session) || subtreeRunning > 0;
-  return (
-    <span
-      title={subtreeRunning > 0 && !isLiveRunning(session) ? `서브에이전트 ${subtreeRunning}개 실행 중` : meta.label}
-      className={cn(
-        "inline-block h-1.5 w-1.5 rounded-full shrink-0",
-        running ? "bg-status-running" : meta.dotClass,
-        running && "ez-living-dot",
-      )}
-    />
-  );
-}
+/** Tabs and chips are small, and so is their dot. */
+const DOT_SIZE = "h-1.5 w-1.5";
 
 function rovingKey(e: KeyboardEvent<HTMLElement>): boolean {
   const list = e.currentTarget.closest('[role="tablist"]');
@@ -65,7 +56,7 @@ function OverflowList({
 }: {
   label: string;
   count: number;
-  items: MenuEntry[];
+  items: MenuSource;
   className?: string;
   icon?: ReactNode;
   /** Name of the entry on screen, announced with the button. */
@@ -173,9 +164,8 @@ export function PaneTabStrip({
         {entries.map((entry) => {
           const s = entry.session;
           const isActive = entry.key === activeKey;
-          const sub = forest.stats(entry.key);
-          const pending = pendingOf(s) + sub.pending;
-          const title = s.title || "제목 없는 세션";
+          const below = forest.descendants(entry.key).length;
+          const title = s.title || UNTITLED;
           const projectName = projectNames.get(s.project);
           return (
             <ContextMenuArea key={entry.key} items={tabMenu(entry)} header={title}>
@@ -204,7 +194,7 @@ export function PaneTabStrip({
                 role="tab"
                 aria-selected={isActive}
                 tabIndex={isActive ? 0 : -1}
-                title={`${title}${projectName ? ` · ${projectName}` : ""}${sub.count ? ` · 서브에이전트 ${sub.count}` : ""}\n두 번 클릭하여 이름 변경 · 가운데 클릭 또는 Delete로 닫기 · 오른쪽 클릭으로 메뉴`}
+                title={`${title}${projectName ? ` · ${projectName}` : ""}${below ? ` · 서브에이전트 ${below}` : ""}\n두 번 클릭하여 이름 변경 · 가운데 클릭 또는 Delete로 닫기 · 오른쪽 클릭으로 메뉴`}
                 onClick={() => onActivate(entry)}
                 onDoubleClick={() => onRename(entry)}
                 onKeyDown={(e) => {
@@ -219,13 +209,13 @@ export function PaneTabStrip({
                   focusRing,
                 )}
               >
-                <StatusDot session={s} subtreeRunning={sub.running} />
+                <StateDot sessionKey={entry.key} className={DOT_SIZE} />
                 <span className={cn("truncate", isActive && "font-medium")}>{title}</span>
                 {/* The context bar under the active tab already names its project. */}
                 {multiProject && !mobile && !isActive && (
                   <span className="hidden @md/pane:inline text-[12px] text-faint truncate max-w-[84px] shrink-[2]">{projectName}</span>
                 )}
-                <CountBadge count={pending} tone="input" title={`응답 대기 ${pending}건`} />
+                <AsksBadge sessionKey={entry.key} />
               </button>
               <button
                 type="button"
@@ -273,8 +263,8 @@ export function PaneTabStrip({
             label="열린 탭 목록"
             count={entries.length}
             items={entries.map((e) => ({
-              label: e.session.title || "제목 없는 세션",
-              icon: <StatusDot session={e.session} subtreeRunning={forest.stats(e.key).running} />,
+              label: e.session.title || UNTITLED,
+              icon: <StateDot sessionKey={e.key} className={DOT_SIZE} />,
               shortcut: e.key === activeKey ? "보는 중" : undefined,
               current: e.key === activeKey,
               onSelect: () => onActivate(e),
@@ -309,7 +299,7 @@ export function PaneTabStrip({
               </button>
             }
             items={tabMenu(active)}
-            header={active.session.title || "제목 없는 세션"}
+            header={active.session.title || UNTITLED}
           />
         )}
       </div>
@@ -317,10 +307,81 @@ export function PaneTabStrip({
   );
 }
 
+const chipTitle = (title: string | undefined) => title || "서브에이전트";
+
+/** The sub-agents below a session, each followed by its own; among siblings those at work come first, then the newest. */
+function useSubAgents(forest: SessionForest, root: string): { session: ListedSession; depth: number }[] {
+  // One text of all that work: the chips are laid out again only when that changes.
+  const working = useProgressStore((s) =>
+    forest.descendants(root).filter((d) => s.places[d.session.key]?.group === "working").map((d) => d.session.key).join("\n"),
+  );
+  return useMemo(() => {
+    const first = new Set(working.split("\n"));
+    const out: { session: ListedSession; depth: number }[] = [];
+    const walk = (key: string, depth: number) => {
+      const children = forest.children.get(key) ?? [];
+      for (const session of [...children].sort((a, b) => Number(first.has(b.key)) - Number(first.has(a.key)))) {
+        out.push({ session, depth });
+        walk(session.key, depth + 1);
+      }
+    };
+    walk(root, 1);
+    return out;
+  }, [forest, root, working]);
+}
+
+const chipClass = (isSelected: boolean) =>
+  cn(
+    "data-[state=open]:border-accent/60 data-[state=open]:bg-panel2 inline-flex items-center gap-1.5 h-6 pointer-coarse:h-8 pl-2 pr-2.5 rounded-full border text-[12px] shrink-0 max-w-[200px] cursor-pointer transition-colors",
+    focusRing,
+    "focus-visible:outline-offset-1",
+    isSelected
+      ? "bg-accent/14 border-accent/45 text-text font-medium"
+      : "border-border text-dim hover:text-text hover:border-border2 hover:bg-panel2/60",
+  );
+
+function SubAgentChip({
+  sessionKey,
+  depth,
+  selected,
+  menu,
+  onSelect,
+  onKeyDown,
+}: {
+  sessionKey: string;
+  depth: number;
+  selected: boolean;
+  menu: MenuSource;
+  onSelect: () => void;
+  onKeyDown: (e: KeyboardEvent<HTMLElement>) => void;
+}) {
+  const title = chipTitle(useAppStore((s) => s.sessionsByKey[sessionKey]?.title));
+  return (
+    <ContextMenuArea items={menu} header={title}>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={selected}
+        tabIndex={selected ? 0 : -1}
+        data-subagent-key={sessionKey}
+        title={`${title}${depth > 1 ? ` · ${depth}단계` : ""}`}
+        onClick={onSelect}
+        onKeyDown={onKeyDown}
+        className={chipClass(selected)}
+      >
+        {depth > 1 && <CornerDownRight size={11} className="text-faint shrink-0 -mr-0.5" style={{ marginLeft: (depth - 2) * 6 }} />}
+        <StateDot sessionKey={sessionKey} className={DOT_SIZE} />
+        <span className="truncate">{title}</span>
+        <AsksBadge sessionKey={sessionKey} />
+      </button>
+    </ContextMenuArea>
+  );
+}
+
 /**
- * Paseo-style sub-agent chips: 메인 + one chip per descendant (running first,
- * then newest; deeper levels follow their parent with a depth hint). Rendered
- * inside the context bar, so a session with sub-agents keeps a two-row header.
+ * Sub-agent chips: 메인 + one chip per descendant (deeper levels follow their
+ * parent with a depth hint). Rendered inside the context bar, so a session
+ * with sub-agents keeps a two-row header.
  */
 export function SubAgentStrip({
   root,
@@ -331,7 +392,7 @@ export function SubAgentStrip({
   place,
   chipMenu,
 }: {
-  root: Session;
+  root: string;
   forest: SessionForest;
   selected: string;
   onSelect: (childKey: string | null) => void;
@@ -347,7 +408,9 @@ export function SubAgentStrip({
   /** Items of a chip's menu; "" is the 메인 chip. */
   chipMenu: (childKey: string) => MenuSource;
 }) {
-  const items = forest.descendants(root.key);
+  const items = useSubAgents(forest, root);
+  const running = useProgressStore((s) => items.filter((i) => s.places[i.session.key]?.group === "working").length);
+  const selectedName = useAppStore((s) => (selected ? chipTitle(s.sessionsByKey[selected]?.title) : "메인"));
   const scrollerRef = useRef<HTMLDivElement>(null);
   const edges = useScrollEdges(scrollerRef, items.length);
   useEffect(() => {
@@ -367,18 +430,24 @@ export function SubAgentStrip({
     if (focusIntent && target !== undefined && target !== selected) focusIntent.current = target;
   };
   if (items.length === 0) return null;
-  const running = items.filter((i) => isLiveRunning(i.session)).length;
-  const chip = (isSelected: boolean) =>
-    cn(
-      "data-[state=open]:border-accent/60 data-[state=open]:bg-panel2 inline-flex items-center gap-1.5 h-6 pointer-coarse:h-8 pl-2 pr-2.5 rounded-full border text-[12px] shrink-0 max-w-[200px] cursor-pointer transition-colors",
-      focusRing,
-      "focus-visible:outline-offset-1",
-      isSelected
-        ? "bg-accent/14 border-accent/45 text-text font-medium"
-        : "border-border text-dim hover:text-text hover:border-border2 hover:bg-panel2/60",
-    );
-  const selectedTitle = selected ? items.find((i) => i.session.key === selected)?.session.title || "서브에이전트" : "메인";
-  const summary = running ? `서브에이전트 ${items.length}개 · ${running}개 실행 중` : `서브에이전트 ${items.length}개`;
+  const summary = `서브에이전트 ${items.length}개${running ? `, ${running}개 작업 중` : ""}`;
+  const listItems: MenuSource = () => {
+    const { sessionsByKey } = useAppStore.getState();
+    const { summaries } = useProgressStore.getState();
+    const shown = (key: string) => ({ shortcut: selected === key ? "보는 중" : undefined, current: selected === key });
+    return [
+      { label: "메인", icon: <StateDot sessionKey={root} className={DOT_SIZE} />, ...shown(""), onSelect: () => onSelect(null) },
+      ...items.map(({ session: { key }, depth }) => {
+        const asks = asksOf(summaries[key] ?? IDLE);
+        return {
+          label: `${depth > 1 ? "↳ " : ""}${chipTitle(sessionsByKey[key]?.title)}${asks ? ` · 응답 대기 ${asks}` : ""}`,
+          icon: <StateDot sessionKey={key} className={DOT_SIZE} />,
+          ...shown(key),
+          onSelect: () => onSelect(key),
+        };
+      }),
+    ];
+  };
   return (
     <div className="flex items-center gap-1.5 flex-1 min-w-0">
       {/* In a narrow pane the list button carries the count. */}
@@ -386,7 +455,7 @@ export function SubAgentStrip({
         <Workflow size={12} aria-hidden />
         <span className="sr-only @3xl/pane:not-sr-only">서브에이전트</span>
         <span className="tabular-nums">{items.length}</span>
-        {running > 0 && <span className="sr-only">, {running}개 실행 중</span>}
+        {running > 0 && <span className="sr-only">, {running}개 작업 중</span>}
       </span>
       <div
         ref={scrollerRef}
@@ -404,45 +473,32 @@ export function SubAgentStrip({
             tabIndex={!selected ? 0 : -1}
             onClick={() => onSelect(null)}
             onKeyDown={onChipKey}
-            className={chip(!selected)}
+            className={chipClass(!selected)}
           >
-            <StatusDot session={root} />
+            <StateDot sessionKey={root} className={DOT_SIZE} />
             메인
           </button>
         </ContextMenuArea>
         <span aria-hidden className="h-4 w-px bg-border shrink-0" />
-        {items.map(({ session, depth }) => {
-          const pending = pendingOf(session);
-          const isSelected = selected === session.key;
-          return (
-            <ContextMenuArea key={session.key} items={chipMenu(session.key)} header={session.title || "서브에이전트"}>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={isSelected}
-                tabIndex={isSelected ? 0 : -1}
-                data-subagent-key={session.key}
-                title={`${session.title || "서브에이전트"}${depth > 1 ? ` · ${depth}단계` : ""}`}
-                onClick={() => onSelect(session.key)}
-                onKeyDown={onChipKey}
-                className={chip(isSelected)}
-              >
-                {depth > 1 && <CornerDownRight size={11} className="text-faint shrink-0 -mr-0.5" style={{ marginLeft: (depth - 2) * 6 }} />}
-                <StatusDot session={session} />
-                <span className="truncate">{session.title || "서브에이전트"}</span>
-                <CountBadge count={pending} tone="input" title={`응답 대기 ${pending}건`} />
-              </button>
-            </ContextMenuArea>
-          );
-        })}
+        {items.map(({ session, depth }) => (
+          <SubAgentChip
+            key={session.key}
+            sessionKey={session.key}
+            depth={depth}
+            selected={selected === session.key}
+            menu={chipMenu(session.key)}
+            onSelect={() => onSelect(session.key)}
+            onKeyDown={onChipKey}
+          />
+        ))}
       </div>
       {/* Touch cannot right-click a chip: a visible button opens the menu of the chip being shown. */}
       <span className="hidden @md/pane:pointer-coarse:inline-flex shrink-0">
         <ActionMenu
           items={chipMenu(selected)}
-          header={selectedTitle}
+          header={selectedName}
           trigger={
-            <button type="button" aria-label={`${selectedTitle} 대화 메뉴`} className="h-8 w-8 inline-flex items-center justify-center rounded-full text-faint hover:text-text hover:bg-panel2 cursor-pointer">
+            <button type="button" aria-label={`${selectedName} 대화 메뉴`} className="h-8 w-8 inline-flex items-center justify-center rounded-full text-faint hover:text-text hover:bg-panel2 cursor-pointer">
               <MoreHorizontal size={13} />
             </button>
           }
@@ -450,28 +506,16 @@ export function SubAgentStrip({
       </span>
       {/* A narrow pane names the shown conversation and lists the rest. */}
       <span className="@md/pane:hidden flex-1 min-w-0 truncate text-[12px] text-text" aria-hidden>
-        {selectedTitle}
+        {selectedName}
       </span>
       <OverflowList
         label="서브에이전트 목록"
         count={items.length}
         icon={<Workflow size={13} />}
-        current={selectedTitle}
+        current={selectedName}
         header={place}
         className={edges.overflowing ? undefined : "@md/pane:hidden"}
-        items={[
-          { label: "메인", icon: <StatusDot session={root} />, shortcut: !selected ? "보는 중" : undefined, current: !selected, onSelect: () => onSelect(null) },
-          ...items.map(({ session, depth }) => {
-            const pending = pendingOf(session);
-            return {
-              label: `${depth > 1 ? "↳ " : ""}${session.title || "서브에이전트"}${pending ? ` · 응답 대기 ${pending}` : ""}`,
-              icon: <StatusDot session={session} />,
-              shortcut: selected === session.key ? "보는 중" : undefined,
-              current: selected === session.key,
-              onSelect: () => onSelect(session.key),
-            };
-          }),
-        ]}
+        items={listItems}
       />
     </div>
   );

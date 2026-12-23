@@ -117,8 +117,7 @@ describe("where the pieces are mounted", () => {
     expect(chatPane).toContain("background={background}");
   });
 
-  it("AppShell asks once for every menu, and skips a compaction-only run in its notification", () => {
+  it("AppShell asks once for every menu", () => {
     expect(appShell).toContain("<CompactionConfirm />");
-    expect(appShell).toContain("finishedRuns(prevRunningKeysRef.current, sessions)");
   });
 });

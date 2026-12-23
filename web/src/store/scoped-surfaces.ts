@@ -21,7 +21,7 @@ import {
 } from "../lib/scoped-surfaces";
 import type { GeneratedSurfaceEntry } from "../lib/types";
 import { newRequestID } from "../request-id";
-import { streamBus, useAppStore } from "./app-store";
+import { streamBus } from "./app-store";
 
 /**
  * One read per Project and Workspace: the Project's panels and that
@@ -49,7 +49,7 @@ export function invalidateProjectPanels(project: string) {
   for (const key of panelKeys) if (key.startsWith(project + "\n")) projectPanels.invalidate(key);
 }
 
-/** The status surface is read at most once a second, however often it changes. */
+/** How many panels and waiting forms each Project has. Read at most once a second, however often they change. */
 const STATUS = "status";
 export const statusSurface = createKeyedQuery<StatusSurface>((_key, signal) => api<StatusSurface>(STATUS_SURFACE_PATH, { signal }), 1_000);
 
@@ -68,12 +68,6 @@ streamBus.onResync(() => {
   projectPanels.invalidateAll();
   statusSurface.invalidateAll();
 });
-// Permission requests, questions and a session's status arrive with the
-// sessions and the attention list.
-useAppStore.subscribe((state, previous) => {
-  if (state.sessions !== previous.sessions || state.attention !== previous.attention) statusSurface.invalidate(STATUS);
-});
-
 /** The panels of a Project and of one of its Workspaces; nothing is read while `enabled` is false. */
 export function useProjectPanels(project: string | undefined, workspace: string | undefined, enabled: boolean): QueryState<ScopedSurface[]> {
   const key = panelQueryKey(project, workspace, enabled);
@@ -82,12 +76,11 @@ export function useProjectPanels(project: string | undefined, workspace: string 
   return useSyncExternalStore(subscribe, read, read);
 }
 
-export function useStatusSurface(enabled: boolean): QueryState<StatusSurface> {
-  const key = enabled ? STATUS : "";
-  const subscribe = useCallback((listener: () => void) => statusSurface.subscribe(key, listener), [key]);
-  const read = () => statusSurface.get(key);
-  return useSyncExternalStore(subscribe, read, read);
+export function useStatusSurface(): QueryState<StatusSurface> {
+  const read = () => statusSurface.get(STATUS);
+  return useSyncExternalStore(watchStatus, read, read);
 }
+const watchStatus = (listener: () => void) => statusSurface.subscribe(STATUS, listener);
 
 export type SurfaceRequestResult = { ok: true; session?: string } | { ok: false; status: number; message: string };
 

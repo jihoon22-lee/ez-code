@@ -2,8 +2,8 @@
 
 import { ChevronsDownUp, ChevronsUpDown, Copy, FileCode2, FolderTree, GitBranch, Plus, Settings2, Star, StarOff, Terminal, Unplug } from "lucide-react";
 import type { MenuNode } from "../../ui/menu-model";
-import { isLiveRunning, pendingOf } from "../session-forest";
 import type { Project, Provider, Session, Workspace } from "../types";
+import { isRunningStatus, pendingOf } from "../utils";
 
 const ICON = 13;
 
@@ -22,7 +22,7 @@ export function unregisterBlock(project: Project, sessions: Session[], providers
   const unready = providers.find((p) => p.lifecycle !== "running" || !p.health?.api);
   if (unready) return `${unready.name}의 작업 상태를 확인할 수 없습니다`;
   const own = sessions.filter((s) => s.project === project.id);
-  const running = own.filter(isLiveRunning).length;
+  const running = own.filter((s) => isRunningStatus(s.status)).length;
   if (running > 0) return `실행 중인 작업이 ${running}개 있습니다`;
   const pending = own.reduce((n, s) => n + pendingOf(s), 0);
   if (pending > 0) return `응답을 기다리는 요청이 ${pending}건 있습니다`;

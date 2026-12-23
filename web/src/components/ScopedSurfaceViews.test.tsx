@@ -1,7 +1,7 @@
 // Static renders of where scoped surfaces show outside the tools tab: a chip
 // on the message that wrote a panel, the scope of a panel form waiting in
-// the writer's timeline, the overview's status card, and the tools tab
-// itself, which a Daemon without the feature token does not get.
+// the writer's timeline, and the tools tab itself, which a Daemon without the
+// feature token does not get.
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -18,13 +18,12 @@ vi.mock("../store/app-store", async (importOriginal) => {
   return { ...actual, useAppStore };
 });
 
-import { SCOPED_SURFACES_FEATURE, type StatusSurface } from "../lib/scoped-surfaces";
+import { SCOPED_SURFACES_FEATURE } from "../lib/scoped-surfaces";
 import { panel } from "../lib/scoped-surfaces-fixture";
 import { groupMessagesIntoTurns } from "../lib/turn-grouping";
 import type { GeneratedSurfaceEntry, Message, Project } from "../lib/types";
 import { useAppStore } from "../store/app-store";
 import { useUI } from "../store/ui-store";
-import { StatusCard } from "./DashboardView";
 import { MessageTurn } from "./MessageTurn";
 import { RichCard } from "./RichCard";
 import { RightSidebar } from "./RightSidebar";
@@ -104,35 +103,6 @@ describe("a panel form waiting in the writer's timeline", () => {
     expect(renderToStaticMarkup(<RichCard entry={form} workspaceId="w1" answerRoute="panel" />)).not.toContain("data-surface-scope");
     const own = { ...form, scope: undefined, slot: undefined };
     expect(renderToStaticMarkup(<RichCard entry={own} workspaceId="w1" />)).not.toContain("data-surface-scope");
-  });
-});
-
-describe("the overview's status card", () => {
-  it("counts what waits and lets each row open its session", () => {
-    const status: StatusSurface = {
-      document: {
-        kind: "panel",
-        title: "전체 상태",
-        fallback: "…",
-        blocks: [
-          { kind: "metric", label: "권한 요청", text: "2" },
-          { kind: "metric", label: "질문", text: "0" },
-          { kind: "metric", label: "입력 대기", text: "1" },
-          { kind: "metric", label: "요청 확인 중", text: "0" },
-          { kind: "status", label: "Release work", text: "app · 권한 2 · 입력 대기 1" },
-          { kind: "text", label: "그 밖의 세션 3개", text: "응답 필요 목록에서 모두 볼 수 있습니다." },
-        ],
-      },
-      targets: { block_4: "oc~ses_a" },
-      revision: 1,
-      projects: {},
-    };
-    const html = renderToStaticMarkup(<StatusCard status={status} stale={false} onOpen={() => {}} />);
-    expect([...html.matchAll(/data-status-count="([^"]+)"/g)].map((m) => m[1])).toEqual(["권한 요청", "질문", "입력 대기", "요청 확인 중"]);
-    expect(html).toContain('data-status-row="oc~ses_a"');
-    expect(html).toContain("그 밖의 세션 3개");
-    expect(html).not.toContain("오래되었을 수 있습니다");
-    expect(renderToStaticMarkup(<StatusCard status={status} stale onOpen={() => {}} />)).toContain("오래되었을 수 있습니다");
   });
 });
 

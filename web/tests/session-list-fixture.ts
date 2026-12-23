@@ -241,7 +241,7 @@ export function serverAt(world: Scenario, elapsed: number): { snapshot: Snapshot
 }
 
 /** The Daemon's status surface (internal/ade/status_surface.go), without marks: a title in it is no session row. */
-function statusSurface(projects: Project[], sessions: Session[], revision: number): StatusSurface {
+function statusSurface(projects: Project[], sessions: Session[], revision: number): StatusSurface & Record<string, unknown> {
   const waiting = sessions
     .filter((row) => row.attention.permissions + row.attention.questions > 0 || !row.attention.known)
     .sort((a, b) => b.attention.permissions - a.attention.permissions || b.updated - a.updated || a.key.localeCompare(b.key))
@@ -261,7 +261,7 @@ function statusSurface(projects: Project[], sessions: Session[], revision: numbe
     document: {
       kind: "panel", layout: "column", title: "전체 상태", blocks,
       fallback: `권한 요청 ${permissions}, 질문 0, 입력 대기 0, 요청 확인 중 ${unknown}`,
-    } as StatusSurface["document"],
+    },
     targets: Object.fromEntries(waiting.map((row, i) => [`block_${i + Object.keys(counts).length}`, row.key])),
     revision,
     projects: Object.fromEntries(projects.map((project) => [project.id, { surfaces: 0, pending: 0 }])),

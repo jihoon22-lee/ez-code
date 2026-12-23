@@ -424,7 +424,8 @@ export interface ProgressAgent {
 
 /** Ask is a request that waits for the user. */
 export interface ProgressAsk {
-  kind: "permission" | "question";
+  /** A form is one an agent drew in the conversation. */
+  kind: "permission" | "question" | "form";
   text?: string;
   since?: number;
   /** Native ID of the agent's session that asks */
@@ -475,6 +476,8 @@ export interface ProgressSummary {
   /** prompts that wait for the run to end */
   queued?: number;
   ask?: ProgressAsk;
+  /** requests that wait, when several */
+  asks?: number;
   wait?: ProgressWait;
   note?: ProgressNote;
 }

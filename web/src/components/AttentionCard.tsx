@@ -1,6 +1,5 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, HelpCircle, ShieldAlert, X } from "lucide-react";
-import { getSessionForest } from "../lib/session-forest";
 import { api, ApiError } from "../lib/api";
 import { buildFormReply, buildPermissionReply } from "../lib/contracts";
 import type { AttentionCondition, AttentionField, AttentionItem } from "../lib/types";
@@ -9,7 +8,9 @@ import { BOUNDARY_TERMS, boundaryMessage, isProjectBoundary, reachesEverywhere }
 import { cn } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
 import { toast } from "../store/toast-store";
+import { Elapsed } from "../ui/elapsed";
 import { Badge, Button, Input } from "../ui/primitives";
+import { useSessionTitle } from "./SessionRow";
 import {
   attentionDraftKey,
   clearAttentionDraft,
@@ -39,14 +40,7 @@ function isFieldVisible(field: AttentionField, values: Record<string, unknown>):
 
 function AttentionSessionBadge({ project, session }: { project: string; session: string }) {
   const projectName = useAppStore((s) => s.projects.find((p) => p.id === project)?.name ?? project);
-  const sessions = useAppStore((s) => s.sessions);
-  const sessionTitle = useMemo(() => {
-    const forest = getSessionForest(sessions);
-    const parentKey = forest.parentOf.get(session);
-    const parentTitle = parentKey ? forest.byKey.get(parentKey)?.title || "제목 없는 세션" : "";
-    const ownTitle = forest.byKey.get(session)?.title ?? session;
-    return parentTitle ? `${parentTitle} › 서브에이전트 · ${ownTitle}` : ownTitle;
-  }, [sessions, session]);
+  const sessionTitle = useSessionTitle(session);
   return (
     <Badge className="text-[12px]">
       {projectName} · {sessionTitle}
@@ -267,6 +261,11 @@ export function AttentionCard({
               {item.status && item.status !== "pending" && (
                 <Badge className="text-[12px]">{item.status}</Badge>
               )}
+              {item.since ? (
+                <span className="text-[12px] text-dim tabular-nums">
+                  <Elapsed since={item.since} />째 기다림
+                </span>
+              ) : null}
             </div>
             {item.prompt && (
               <div className="mt-1 text-[13px] text-text leading-relaxed whitespace-pre-wrap break-words">{item.prompt}</div>

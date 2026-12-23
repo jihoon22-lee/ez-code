@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildSessionForest, getSessionForest, matchWithAncestors, parentKeyOf, runningRoots } from "./session-forest";
+import { buildSessionForest, getSessionForest, matchWithAncestors, parentKeyOf } from "./session-forest";
+import { listAll } from "./session-list";
 import type { Session } from "./types";
 
 let clock = 1000;
@@ -56,30 +57,20 @@ describe("buildSessionForest", () => {
     expect(f.rootOf("p~b")).toBe("p~a");
   });
 
-  it("orders children running first, then newest, keeping roots in input order", () => {
+  it("orders children newest first, keeping roots in input order", () => {
     const f = buildSessionForest([
+      s("later", { updated: 0 }),
       s("root"),
       s("old", { parentNative: "root", updated: 1 }),
       s("new", { parentNative: "root", updated: 5 }),
-      s("busy", { parentNative: "root", updated: 2, status: "running" }),
-      s("busyOlder", { parentNative: "root", updated: 3, status: "running" }),
+      s("busy", { parentNative: "root", updated: 3, status: "running" }),
     ]);
-    expect(f.children.get("p~root")?.map((c) => c.native)).toEqual(["busyOlder", "busy", "new", "old"]);
-  });
-
-  it("aggregates running and pending counts of the subtree", () => {
-    const f = buildSessionForest([
-      s("root", { attention: { known: true, permissions: 1, questions: 0 } }),
-      s("kid", { parentNative: "root", status: "running" }),
-      s("grand", { parentNative: "kid", attention: { known: true, permissions: 1, questions: 2 } }),
-      s("idle"),
-    ]);
-    expect(f.stats("p~root")).toEqual({ count: 2, running: 1, pending: 3 });
-    expect(runningRoots(f).map((r) => r.native)).toEqual(["root"]);
+    expect(f.roots.map((r) => r.native)).toEqual(["later", "root"]);
+    expect(f.children.get("p~root")?.map((c) => c.native)).toEqual(["new", "busy", "old"]);
   });
 
   it("is memoized per array identity", () => {
-    const list = [s("x")];
+    const list = listAll([], [s("x")], {});
     expect(getSessionForest(list)).toBe(getSessionForest(list));
     expect(getSessionForest([...list])).not.toBe(getSessionForest(list));
   });

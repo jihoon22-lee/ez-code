@@ -17,11 +17,9 @@ export function CollaborateModal() {
   const openSession = useUI((s) => s.openSession);
   const setDraft = useUI((s) => s.setDraft);
 
-  const sessions = useAppStore((s) => s.sessions);
+  const session = useAppStore((s) => (sessionKey ? s.sessionsByKey[sessionKey] : undefined));
   const providers = useAppStore((s) => s.providers);
   const generation = useAppStore((s) => s.generation);
-
-  const session = useMemo(() => sessions.find((s) => s.key === sessionKey), [sessions, sessionKey]);
   const onlineProviders = useMemo(() => providers.filter((p) => p.lifecycle === "running" && p.health?.api), [providers]);
 
   const [action, setAction] = useState<CollabAction>("review");
@@ -36,8 +34,8 @@ export function CollaborateModal() {
   // Initialize ONLY when collaborate modal opens for a session (never wipe user input on background SSE ticks).
   useEffect(() => {
     if (!sessionKey) return;
-    const { sessions: curSessions, providers: curProviders } = useAppStore.getState();
-    const curSession = curSessions.find((s) => s.key === sessionKey);
+    const { sessionsByKey, providers: curProviders } = useAppStore.getState();
+    const curSession = sessionsByKey[sessionKey];
     const curOnline = curProviders.filter((p) => p.lifecycle === "running" && p.health?.api);
     const curOthers = curSession ? curOnline.filter((p) => p.id !== curSession.provider) : curOnline;
     const def = (curOthers.length > 0 ? curOthers[0] : curOnline[0]) ?? curOnline[0];

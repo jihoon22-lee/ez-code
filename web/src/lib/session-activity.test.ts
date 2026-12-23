@@ -2,15 +2,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ACTIVITY_TERMS,
   compactionNotice,
-  finishedRuns,
-  manualCompactionRun,
   RETRY_REASON_MAX,
   retryReason,
   retryView,
   secondsUntil,
   startCountdown,
 } from "./session-activity";
-import type { Session, SessionRetry } from "./types";
+import type { SessionRetry } from "./types";
 
 const NOW = 1_800_000_000_000;
 const retry = (over: Partial<SessionRetry> = {}): SessionRetry => ({ attempt: 2, at: NOW + 6000, ...over });
@@ -134,52 +132,5 @@ describe("compactionNotice", () => {
     });
     expect(compactionNotice({ state: "failed" })).toEqual({ tone: "error", text: "대화를 압축하지 못했습니다." });
     expect(compactionNotice({ state: "other" as never })).toBeNull();
-  });
-});
-
-describe("finished runs the tab announces", () => {
-  const row = (key: string, over: Partial<Session> = {}): Session => {
-    const [provider, native] = key.split("~");
-    return { key, native, provider, project: "p1", workspace: "ws1", title: native, status: "idle", agent: "", updated: 1, attention: { known: true, permissions: 0, questions: 0 }, ...over };
-  };
-
-  it("announces a root whose run ended, not before a first look", () => {
-    const running = [row("pv~a", { status: "running" }), row("pv~b", { status: "busy" })];
-    const first = finishedRuns(null, running);
-    expect([...first.running]).toEqual(["pv~a", "pv~b"]);
-    expect(first.finished).toEqual([]);
-    const next = finishedRuns(first.running, [row("pv~a"), row("pv~b", { status: "busy" })]);
-    expect(next.finished.map((s) => s.key)).toEqual(["pv~a"]);
-    expect([...next.running]).toEqual(["pv~b"]);
-  });
-
-  it("leaves out a run that only compacted the conversation on request", () => {
-    const before = new Set(["pv~ended", "pv~failed", "pv~auto", "pv~plain"]);
-    const after = [
-      row("pv~ended", { compaction: { state: "ended", reason: "manual" } }),
-      row("pv~failed", { compaction: { state: "failed", reason: "manual", message: "x" } }),
-      // Compacted on its own during a task: the task still finished.
-      row("pv~auto", { compaction: { state: "ended", reason: "auto" } }),
-      row("pv~plain"),
-    ];
-    expect(finishedRuns(before, after).finished.map((s) => s.key)).toEqual(["pv~auto", "pv~plain"]);
-  });
-
-  it("leaves out sub-agents and sessions that are gone", () => {
-    const parent = row("pv~root", { status: "running" });
-    const child = row("pv~child", { status: "running", parentNative: "root" });
-    const first = finishedRuns(null, [parent, child]);
-    expect([...first.running]).toEqual(["pv~root"]);
-    const next = finishedRuns(new Set([...first.running, "pv~deleted"]), [row("pv~root"), row("pv~child", { parentNative: "root" })]);
-    expect(next.finished.map((s) => s.key)).toEqual(["pv~root"]);
-  });
-
-  it("manualCompactionRun needs a manual compaction that is over", () => {
-    expect(manualCompactionRun({ compaction: { state: "ended", reason: "manual" } })).toBe(true);
-    expect(manualCompactionRun({ compaction: { state: "failed", reason: "manual" } })).toBe(true);
-    expect(manualCompactionRun({ compaction: { state: "running", reason: "manual" } })).toBe(false);
-    expect(manualCompactionRun({ compaction: { state: "ended", reason: "auto" } })).toBe(false);
-    expect(manualCompactionRun({ compaction: { state: "ended" } })).toBe(false);
-    expect(manualCompactionRun({})).toBe(false);
   });
 });

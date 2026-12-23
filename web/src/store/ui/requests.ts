@@ -65,7 +65,7 @@ export const createRequestsSlice: UISlice<RequestsSlice> = (set) => ({
   sidebarReveal: null,
   revealInSidebar: (key) =>
     set((s) => {
-      const { sessions, sessionsByKey } = useAppStore.getState();
+      const { listed, sessionsByKey } = useAppStore.getState();
       const session = sessionsByKey[key];
       if (!session) return s;
       // The user's own search and archive filter stay as they set them; the
@@ -73,7 +73,7 @@ export const createRequestsSlice: UISlice<RequestsSlice> = (set) => ({
       // Crossings: the Project and parent rows unfold (shared preferences)
       // and the sidebar opens (panels).
       return {
-        ...unfoldedFor(s, session.project, getSessionForest(sessions).ancestors(key)),
+        ...unfoldedFor(s, session.project, getSessionForest(listed).ancestors(key)),
         ...sidebarShown(),
         sidebarReveal: { key, seq: ++jumpSeq },
       };

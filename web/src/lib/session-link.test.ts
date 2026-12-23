@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { sessionState } from "../../tests/session-state";
 import { useAppStore } from "../store/app-store";
 import { useUI } from "../store/ui-store";
 import {
@@ -56,7 +57,7 @@ describe("?session= from a notification", () => {
       ({ key, native: key.split("~")[1], provider: "provider-v2", parentNative, project: "p", workspace: "w", title: key, status: "idle", updated: 1 }) as Session;
     const root = session("provider-v2~ses_root");
     const child = session("provider-v2~ses_child", "ses_root");
-    useAppStore.setState({ sessions: [root, child] });
+    useAppStore.setState(sessionState([root, child]));
     useUI.setState({ mainView: "overview" });
     const { location, history } = address(`https://ez.example.ts.net/?session=${encodeURIComponent(child.key)}`);
     captureSessionLink(location, history);

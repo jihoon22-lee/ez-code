@@ -1,0 +1,110 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { expect, it, vi } from "vitest";
+import { componentFixture, session } from "../../tests/component-fixture";
+import { sessionState } from "../../tests/session-state";
+import type { ProgressSummary } from "../lib/types";
+import { useAppStore } from "../store/app-store";
+import { progressArrived } from "../store/progress";
+import { useUI } from "../store/ui-store";
+import { SessionBar } from "./SessionBar";
+
+const detail = {
+  plan: [
+    { text: "만료 규칙 확인", status: "completed" },
+    { text: "만료 검사 테스트 추가", status: "in_progress" },
+    { text: "문서 고치기", status: "pending" },
+    { text: "버린 일", status: "cancelled" },
+  ],
+  agents: [
+    { id: "call_1", session: "child", kind: "explore", task: "인증 코드 찾기", status: "running", started: 1 },
+    { id: "call_2", name: "검토", status: "failed", note: "모델 응답 없음", started: 1000, ended: 9000 },
+  ],
+  calls: [{ name: "bash", kind: "shell", target: "make test", started: 1 }],
+  jobs: [{ id: "j1", text: "npm run dev", started: 1 }],
+  files: ["internal/auth/token.go"],
+  texts: [],
+};
+const path = `/api/sessions/${encodeURIComponent(session.key)}/progress`;
+const { calls, render, get, click, button } = componentFixture(({ url }) => (url === path ? detail : undefined));
+
+const working = (over: Partial<ProgressSummary> = {}): ProgressSummary => ({
+  state: "working", started: Date.now() - 360_000, signal: Date.now(), phase: "tool",
+  tool: { name: "bash", kind: "shell", target: "go test ./internal/auth", started: Date.now() - 8_000 }, ...over,
+});
+const bar = (props: Partial<Parameters<typeof SessionBar>[0]> = {}) => (
+  <SessionBar session={session} open={false} onOpenChange={() => {}} onReview={() => {}} {...props}>직접 적은 목록</SessionBar>
+);
+
+it("is there only when it has something to say", async () => {
+  await render(bar());
+  expect(document.querySelector("[data-session-bar]")).toBeNull();
+  await act(async () => progressArrived(session.key, working()));
+  expect(get("[data-session-bar]").textContent).toContain("작업 중명령go test ./internal/auth8초6분");
+  // A plan that is done says nothing about a session at rest; one that is not does.
+  await act(async () => progressArrived(session.key, { state: "idle", plan: { done: 3, total: 3 } }));
+  expect(document.querySelector("[data-session-bar]")).toBeNull();
+  await act(async () => progressArrived(session.key, { state: "idle", plan: { done: 2, total: 3, next: "문서 고치기" } }));
+  expect(get("[data-session-bar]").textContent).toBe("남은 계획2/3문서 고치기");
+});
+
+it("keeps the changes to review beside the work, and alone when there is none", async () => {
+  const onReview = vi.fn();
+  const changes = { total: 5, staged: 2, branch: "feat/login" };
+  await render(bar({ changes, onReview }));
+  expect(get("[data-session-bar]").textContent).toBe("5개 파일 변경됨스테이지 2feat/loginDiff 리뷰");
+  await act(async () => progressArrived(session.key, { state: "reply", since: Date.now() - 240_000, ask: { kind: "permission", text: "rm -rf build" } }));
+  expect(get("[aria-expanded]").textContent).toBe("응답 필요승인 요청: rm -rf build4분째 기다림");
+  await click(Array.from(document.querySelectorAll("button")).at(-1)!);
+  expect(onReview).toHaveBeenCalledOnce();
+});
+
+it("shows the plan, the agents, the commands and the files when opened, and leads to an agent's conversation", async () => {
+  const openSession = vi.fn();
+  useUI.setState({ openSession });
+  const child = { ...session, key: "fixture~child", native: "child", parentNative: session.native, title: "인증 코드 조사" };
+  useAppStore.setState(sessionState([session, child]));
+  progressArrived(session.key, working({ files: 1, agents: { running: 1, failed: 1 } }));
+  progressArrived(child.key, working({ tool: { name: "grep", kind: "read", target: "expires", started: Date.now() } }));
+  await render(bar({ open: true }));
+  const text = get("[data-session-bar]").textContent!;
+  expect(text).toContain("에이전트의 계획 (1/3)");
+  expect(Array.from(document.querySelectorAll("[data-plan-item]"), (n) => [n.querySelector("[role=img]")!.getAttribute("aria-label"), n.textContent])).toEqual([
+    ["마침", "만료 규칙 확인"], ["하는 중", "만료 검사 테스트 추가"], ["남음", "문서 고치기"],
+  ]);
+  expect(text).toContain("직접 적은 목록");
+  // One call is what the line below says already.
+  expect(text).not.toContain("지금 하는 일");
+  expect(text).toContain("백그라운드 명령 1npm run dev");
+  expect(text).toContain("이번 작업이 고친 파일 1internal/auth/token.go");
+  const failed = get('[data-progress-agent="call_2"]');
+  expect(failed.tagName).toBe("DIV");
+  expect(failed.textContent).toBe("검토실패 8초모델 응답 없음");
+  const running = get('[data-progress-agent="call_1"]');
+  expect(running.textContent).toContain("인증 코드 조사explore작업 중");
+  expect(running.textContent).toContain("찾기expires");
+  await click(running);
+  expect(openSession).toHaveBeenCalledWith(child.key);
+});
+
+it("reads the details while open, at most once a second however often the work changes", async () => {
+  vi.useFakeTimers();
+  progressArrived(session.key, working());
+  const onOpenChange = vi.fn();
+  await render(bar({ onOpenChange }));
+  const reads = () => calls.filter((c) => c.url === path).length;
+  expect(reads()).toBe(0);
+  await click(get("[aria-expanded=false]"));
+  expect(onOpenChange).toHaveBeenCalledWith(true);
+  await render(bar({ open: true, onOpenChange }));
+  expect(reads()).toBe(1);
+  for (let i = 0; i < 5; i++) await act(async () => progressArrived(session.key, working({ calls: i })));
+  expect(reads()).toBe(1);
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(reads()).toBe(2);
+  await render(bar({ onOpenChange }));
+  await act(async () => progressArrived(session.key, working({ calls: 9 })));
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(reads()).toBe(2);
+  expect(button).toBeTruthy();
+});

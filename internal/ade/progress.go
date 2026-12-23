@@ -324,7 +324,7 @@ func (s *State) asksOf(row Session) []progress.Ask {
 		// Read under State.mu alone, as a2aFormsWaitingLocked explains.
 		for _, form := range s.surfaces.pending {
 			if form.owner.Session != "" && (form.ctx == nil || form.ctx.Err() == nil) {
-				add(form.owner.Session, "question", form.surface.Title, form.surface.Created)
+				add(form.owner.Session, "form", form.surface.Title, form.surface.Created)
 			}
 		}
 	}

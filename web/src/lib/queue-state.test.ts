@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "./api";
-import { addToQueue, queueItemView, queueNeedsPolling, queueViews, resolveQueueAdd, settleEditRemove, type QueueDeps } from "./queue-state";
+import { addToQueue, queueItemView, queueViews, resolveQueueAdd, settleEditRemove, type QueueDeps } from "./queue-state";
 import type { QueueItem } from "./types";
 
 function item(patch: Partial<QueueItem> = {}): QueueItem {
@@ -91,17 +91,6 @@ describe("queued prompt state", () => {
     expect(views[1].reason).toContain("앞 항목이 중단");
     expect(views[2].heldBack).toBeUndefined();
     expect(queueViews([item({ id: "a" }), item({ id: "b" })], live)[1].heldBack).toBeUndefined();
-  });
-
-  it("polls only while polling can change something", () => {
-    const idle = { running: false, providerOnline: true };
-    const bound = queueViews([item()], live);
-    expect(queueNeedsPolling(bound, idle)).toBe(true);
-    expect(queueNeedsPolling(bound, { ...idle, running: true })).toBe(false);
-    expect(queueNeedsPolling(bound, { ...idle, providerOnline: false })).toBe(false);
-    // A stuck first row holds every row back: nothing changes on its own.
-    expect(queueNeedsPolling(queueViews([item({ id: "a", epoch: "ep0" }), item({ id: "b" })], live), idle)).toBe(false);
-    expect(queueNeedsPolling(queueViews([item({ state: "sending" })], live), { running: true, providerOnline: true })).toBe(true);
   });
 });
 

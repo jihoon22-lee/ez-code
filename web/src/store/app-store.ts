@@ -3,11 +3,14 @@ import { parseSharedChange, type SharedChange } from "../lib/shared-sync-engine"
 import { api, ApiError } from "../lib/api";
 import { onUnauthorized } from "../lib/auth-events";
 import { latestRequests } from "../lib/latest-request";
+import { daemonTimeIs } from "../lib/daemon-clock";
 import { retryingRead, transient } from "../lib/retrying-read";
 import { hasScheduleNotices } from "../lib/schedule-features";
 import { scheduleNoticesOf, type ScheduleNoticeItem } from "../lib/schedule-notices";
+import { listAll, listOne, type ListedSession } from "../lib/session-list";
 import { createStreamSupervisor, type StreamView } from "../lib/stream-supervisor";
 import { editorBuffers } from "./editor-buffers";
+import { progressArrived, progressReplaced, useProgressStore } from "./progress";
 import { providerOfSessionKey, selectSessionStores, sessionScope } from "./session-storage";
 import { keepsSessionState, sessionRemoved, sessionsListed } from "./session-lifecycle";
 import { createStateJournal, mergeStateAnswer } from "./state-order";
@@ -16,17 +19,7 @@ import "./attention-drafts";
 import "./composer-memory";
 import "./pending-prompts";
 import "./unsettled-queue";
-import type {
-  AttentionItem,
-  GeneratedSurfaceEntry,
-  LiveToolUpdate,
-  McpChangedEvent,
-  Message,
-  Project,
-  Provider,
-  Session,
-  StateSnapshot,
-} from "../lib/types";
+import type { AttentionItem, GeneratedSurfaceEntry, LiveToolUpdate, McpChangedEvent, Message, ProgressSummary, Project, Provider, Session, StateSnapshot } from "../lib/types";
 
 export interface StreamDeltaPayload {
   key: string;
@@ -131,6 +124,7 @@ type StreamListeners = {
   shared: Set<(e: SharedChange | undefined) => void>;
   boundary: Set<(e: BoundaryChangedEvent) => void>;
   schedules: Set<() => void>;
+  queue: Set<(session: string) => void>;
   resync: Set<() => void>;
   trustAnswered: Set<(project: string) => void>;
   sessionAsset: Set<(e: { key?: string; type?: string }) => void>;
@@ -160,6 +154,7 @@ const listeners: StreamListeners = {
   shared: new Set(),
   boundary: new Set(),
   schedules: new Set(),
+  queue: new Set(),
   resync: new Set(),
   trustAnswered: new Set(),
   sessionAsset: new Set(),
@@ -226,6 +221,11 @@ export const streamBus = {
   onSchedules(fn: () => void) {
     listeners.schedules.add(fn);
     return () => { listeners.schedules.delete(fn); };
+  },
+  /** The prompts that wait in one session changed (global `queue` event). */
+  onQueue(fn: (session: string) => void) {
+    listeners.queue.add(fn);
+    return () => { listeners.queue.delete(fn); };
   },
   onResync(fn: () => void) {
     listeners.resync.add(fn);
@@ -358,8 +358,11 @@ interface AppState {
   providers: Provider[];
   /** Capability names the Daemon announced ("terminal-cwd", ...); empty until the first state. */
   features: string[];
+  /** Every change of a session makes a new array: for what looks at all of them at one moment. */
   sessions: Session[];
   sessionsByKey: Record<string, Session>;
+  /** What a list of sessions is made of. It stays the same array while sessions only work. */
+  listed: ListedSession[];
   attention: AttentionItem[];
   /** Schedules whose target is gone; they count with `attention` (see attentionCount). */
   scheduleNotices: ScheduleNoticeItem[];
@@ -396,6 +399,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   features: [],
   sessions: [],
   sessionsByKey: {},
+  listed: [],
   attention: [],
   scheduleNotices: [],
 
@@ -413,6 +417,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const prev = s.sessionsByKey[rawRow.key];
       const row = normalizeSession(rawRow, prev);
       const sessionsByKey = { ...s.sessionsByKey, [row.key]: row };
+      const listed = listOne(s.listed, row, prev);
       const idx = s.sessions.findIndex((x) => x.key === row.key);
       if (idx >= 0) {
         const orderUnchanged =
@@ -425,11 +430,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         if (!orderUnchanged) {
           next.sort(compareSessions);
         }
-        return { sessions: next, sessionsByKey };
+        return { sessions: next, sessionsByKey, listed };
       }
       const next = [row, ...s.sessions];
       next.sort(compareSessions);
-      return { sessions: next, sessionsByKey };
+      return { sessions: next, sessionsByKey, listed };
     }),
 
   removeSessionLocal: (key) =>
@@ -442,6 +447,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       return {
         sessions: s.sessions.filter((x) => x.key !== key),
         sessionsByKey,
+        listed: s.listed.filter((x) => x.key !== key),
       };
     }),
 
@@ -542,6 +548,8 @@ function applyState(snap: StateSnapshot) {
     sessionsListed(sessions.map((s) => s.key), providers.map((p) => p.id));
   }
   if (Array.isArray(snap.projects)) retainEditorWorkspaces(snap.projects);
+  if (typeof snap.now === "number") daemonTimeIs(snap.now);
+  if (snap.progress) progressReplaced(snap.progress);
   useAppStore.setState({
     generation,
     projects: Array.isArray(snap.projects) ? stableList(previous.projects, snap.projects) : previous.projects,
@@ -549,6 +557,7 @@ function applyState(snap: StateSnapshot) {
     features: Array.isArray(snap.features) ? stableList(previous.features, snap.features) : previous.features,
     sessions,
     sessionsByKey: sessions === previous.sessions ? previous.sessionsByKey : indexSessions(sessions),
+    listed: sessions === previous.sessions ? previous.listed : listAll(previous.listed, sessions, previous.sessionsByKey),
   });
 }
 
@@ -569,7 +578,8 @@ async function fetchState(): Promise<void> {
   }
   const changes = stateJournal.land(read);
   const { sessions, providers, projects } = useAppStore.getState();
-  const state = mergeStateAnswer(answer, { sessions, providers, projects }, changes, compareSessions);
+  const progress = useProgressStore.getState().summaries;
+  const state = mergeStateAnswer(answer, { sessions, providers, projects, progress }, changes, compareSessions);
   if (state && typeof state === "object") applyState(state);
 }
 
@@ -855,8 +865,14 @@ function openStream() {
       // Detach the old rows immediately, without reporting deletions or
       // clearing partitioned input. A resync follows the store change.
       stateJournal.snapshot();
-      const sessions = useAppStore.getState().sessions.filter((row) => !changed.has(row.provider));
-      useAppStore.setState({ providers, sessions, sessionsByKey: indexSessions(sessions) });
+      const { sessions: rows, listed } = useAppStore.getState();
+      const sessions = rows.filter((row) => !changed.has(row.provider));
+      useAppStore.setState({
+        providers,
+        sessions,
+        sessionsByKey: indexSessions(sessions),
+        listed: listed.filter((row) => !changed.has(row.provider)),
+      });
     } else {
       stateJournal.providers();
       useAppStore.setState({ providers });
@@ -880,6 +896,19 @@ function openStream() {
     if (typeof data !== "string") return catchUpAfterUnreadable("remove");
     if (predatesSwitch(id, providerOfSessionKey(data))) return;
     useAppStore.getState().removeSessionLocal(data);
+  });
+
+  on("progress", (data, id) => {
+    if (!record(data) || typeof data.key !== "string" || !record(data.summary) || typeof data.summary.state !== "string") {
+      return catchUpAfterUnreadable("progress");
+    }
+    if (predatesSwitch(id, providerOfSessionKey(data.key))) return;
+    stateJournal.progressed(data.key);
+    progressArrived(data.key, data.summary as unknown as ProgressSummary);
+  });
+
+  on("queue", (data) => {
+    if (record(data) && typeof data.session === "string") emit(listeners.queue, data.session);
   });
 
   on("attention", () => {

@@ -4,7 +4,7 @@
 // Project panel; a later write replaces it as the slot's next revision.
 // Kept apart from the components so the tools tab, the overview and the
 // conversation read them the same way.
-import type { GeneratedSurfaceEntry, SurfaceBlock, SurfaceDocument } from "./types";
+import type { GeneratedSurfaceEntry, SurfaceDocument } from "./types";
 
 /** `GET /api/projects/{id}/surfaces`, `/api/surfaces/{id}/…` and `GET /api/surfaces/status`. */
 export const SCOPED_SURFACES_FEATURE = "scoped-surfaces-v1";
@@ -45,11 +45,11 @@ export interface ScopedSurface {
   actions: SurfaceAction[];
 }
 
+/**
+ * What the app shows of the Daemon's status surface. The surface itself, with
+ * the requests of every session, is for A2UI clients: here the lists tell them.
+ */
 export interface StatusSurface {
-  document: SurfaceDocument;
-  /** `block_<index>` of a row -> the session it points to. */
-  targets: Record<string, string>;
-  revision: number;
   /** Per Project: its panels, and its forms that wait for an answer. */
   projects: Record<string, { surfaces: number; pending: number }>;
 }
@@ -134,22 +134,4 @@ export function chipsByMessage(
     else chips.set(panel.message, [panel]);
   }
   return chips;
-}
-
-export interface StatusRow {
-  block: SurfaceBlock;
-  /** The session the row opens; none for a row that only counts. */
-  session?: string;
-}
-
-/** The status surface as the overview card draws it: the counts, then the rows. */
-export function statusView(status: StatusSurface): { counts: SurfaceBlock[]; rows: StatusRow[] } {
-  const blocks = status.document.blocks ?? [];
-  const counts: SurfaceBlock[] = [];
-  const rows: StatusRow[] = [];
-  blocks.forEach((block, index) => {
-    if (block.kind === "metric") counts.push(block);
-    else rows.push({ block, session: status.targets[`block_${index}`] });
-  });
-  return { counts, rows };
 }

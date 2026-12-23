@@ -47,27 +47,9 @@ export function isRunningStatus(status?: string): boolean {
   return status === "running" || status === "busy" || status === "retry";
 }
 
-export function statusMeta(status?: string): {
-  label: string;
-  dotClass: string;
-  badgeClass: string;
-} {
-  switch (status) {
-    case "running":
-    case "busy":
-      return { label: "실행 중", dotClass: "bg-status-running", badgeClass: "text-status-running bg-status-running/12 border-status-running/30" };
-    case "retry":
-      return { label: "재시도", dotClass: "bg-warning", badgeClass: "text-warning bg-warning/12 border-warning/30" };
-    case "succeeded":
-      return { label: "완료", dotClass: "bg-success", badgeClass: "text-success bg-success/12 border-success/30" };
-    case "failed":
-    case "error":
-      return { label: "오류", dotClass: "bg-danger", badgeClass: "text-danger bg-danger/12 border-danger/30" };
-    case "interrupted":
-      return { label: "중단됨", dotClass: "bg-warning", badgeClass: "text-warning bg-warning/12 border-warning/30" };
-    default:
-      return { label: "대기", dotClass: "bg-faint/60", badgeClass: "text-dim bg-panel2 border-border" };
-  }
+/** Requests of the session itself that wait for an answer. */
+export function pendingOf(s: Pick<Session, "attention">): number {
+  return s.attention.permissions + s.attention.questions;
 }
 
 export function formatTokens(n?: number): string {
@@ -88,9 +70,9 @@ export function formatKiB(kib?: number): string {
 let shortDate: Intl.DateTimeFormat | undefined;
 let clock: Intl.DateTimeFormat | undefined;
 
-export function formatRelativeTime(ms?: number): string {
+export function formatRelativeTime(ms?: number, now = Date.now()): string {
   if (!ms) return "";
-  const diff = Math.max(0, Date.now() - ms);
+  const diff = Math.max(0, now - ms);
   const sec = Math.floor(diff / 1000);
   if (sec < 60) return "방금";
   const min = Math.floor(sec / 60);

@@ -1,0 +1,103 @@
+// What each session is at, as the Daemon tells it: the `progress` events of the
+// stream and the `progress` of a whole state.
+//
+// A store of its own. With twenty sessions at work it changes many times a
+// second, and only what shows the one session may draw again. `places` says
+// which group each session belongs to and where in it. It is a new object only
+// when that changes for one of them, so a list can be made from it.
+import { useMemo } from "react";
+import { create } from "zustand";
+import { groupsOf, IDLE, placeOf, type ProgressPlace } from "../lib/progress";
+import type { ProgressSummary } from "../lib/types";
+import { keepsSessionState } from "./session-lifecycle";
+
+type Summaries = Readonly<Record<string, ProgressSummary>>;
+type Places = Readonly<Record<string, ProgressPlace>>;
+
+export const useProgressStore = create<{ summaries: Summaries; places: Places }>(() => ({ summaries: {}, places: {} }));
+
+// An end the user is looking at is no news. Who can tell that says so here
+// (progress-seen.ts), and then the session never shows as one to look at.
+let looking: (key: string, ended: number) => boolean = () => false;
+
+export function endsAreSeenWhen(check: typeof looking) {
+  looking = check;
+}
+
+function news(summary: ProgressSummary): boolean {
+  return summary.state === "done" || summary.state === "failed";
+}
+
+function read(key: string, summary: ProgressSummary): ProgressSummary {
+  return news(summary) && looking(key, summary.ended ?? 0) ? { ...summary, state: "idle" } : summary;
+}
+
+function samePlace(a: ProgressPlace | undefined, b: ProgressPlace | undefined): boolean {
+  return a?.group === b?.group && a?.at === b?.at;
+}
+
+/** The Daemon told what one session is at. */
+export function progressArrived(key: string, told: ProgressSummary) {
+  const summary = read(key, told);
+  useProgressStore.setState(({ summaries, places }) => {
+    const place = placeOf(summary);
+    if (!samePlace(places[key], place)) {
+      places = { ...places };
+      if (place) (places as Record<string, ProgressPlace>)[key] = place;
+      else delete (places as Record<string, ProgressPlace>)[key];
+    }
+    return { summaries: { ...summaries, [key]: summary }, places };
+  });
+}
+
+/** A whole state arrived. What it says again keeps its identity, so nothing draws again for it. */
+export function progressReplaced(all: Summaries) {
+  const before = useProgressStore.getState();
+  const summaries: Record<string, ProgressSummary> = {};
+  const places: Record<string, ProgressPlace> = {};
+  let changed = Object.keys(all).length !== Object.keys(before.summaries).length;
+  let moved = false;
+  for (const [key, told] of Object.entries(all)) {
+    const was = before.summaries[key];
+    const summary = read(key, told);
+    summaries[key] = was && JSON.stringify(was) === JSON.stringify(summary) ? was : summary;
+    changed ||= summaries[key] !== was;
+    const place = placeOf(summary);
+    moved ||= !samePlace(before.places[key], place);
+    if (place) places[key] = place;
+  }
+  moved ||= Object.keys(places).length !== Object.keys(before.places).length;
+  if (changed || moved) useProgressStore.setState({ summaries, places: moved ? places : before.places });
+}
+
+/** The user has looked at how the sessions ended. */
+export function progressSeen(keys: Iterable<string>) {
+  for (const key of keys) {
+    const summary = useProgressStore.getState().summaries[key];
+    if (summary && news(summary)) progressArrived(key, { ...summary, state: "idle" });
+  }
+}
+
+function forget(key: string) {
+  useProgressStore.setState(({ summaries, places }) => {
+    const { [key]: _summary, ...rest } = summaries;
+    const { [key]: place, ...others } = places;
+    return { summaries: rest, places: place ? others : places };
+  });
+}
+
+keepsSessionState({ name: "progress", drop: forget, sessions: () => Object.keys(useProgressStore.getState().summaries) });
+
+export function progressOf(key: string): ProgressSummary {
+  return useProgressStore.getState().summaries[key] ?? IDLE;
+}
+
+export function useProgress(key: string): ProgressSummary {
+  return useProgressStore((s) => s.summaries[key]) ?? IDLE;
+}
+
+/** `sessions` in the groups of the overview. */
+export function useProgressGroups<T extends { key: string }>(sessions: readonly T[]) {
+  const places = useProgressStore((s) => s.places);
+  return useMemo(() => groupsOf(sessions, places), [sessions, places]);
+}

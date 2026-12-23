@@ -5,54 +5,32 @@
 // workspace and archive state; otherwise it is treated as a root, so nothing
 // ever disappears from view. Parent cycles are broken deterministically.
 
-import type { Session } from "./types";
-import { isRunningStatus } from "./utils";
+import { compareListed, type ListedSession } from "./session-list";
 
-export interface SubtreeStats {
-  /** Number of descendants (sub-agent sessions at any depth). */
-  count: number;
-  /** Descendants currently running. */
-  running: number;
-  /** Pending requests of descendants. */
-  pending: number;
-}
+/** What a forest is made of. It changes only when sessions come, go or move, not while they work. */
+export type ForestSession = Pick<ListedSession, "key" | "provider" | "parentNative" | "project" | "workspace" | "archived" | "updated">;
 
-export interface SessionForest {
+export interface SessionForest<T extends ForestSession = ListedSession> {
   /** Root sessions in input order. */
-  roots: Session[];
-  byKey: Map<string, Session>;
+  roots: T[];
+  byKey: Map<string, T>;
   parentOf: Map<string, string>;
-  /** Children per parent: running first, then newest. */
-  children: Map<string, Session[]>;
+  /** Children per parent, newest first. */
+  children: Map<string, T[]>;
   rootOf(key: string): string;
   depthOf(key: string): number;
   /** Ancestors from the parent up to the root. */
   ancestors(key: string): string[];
   /** Depth-first descendants of a session (children order), depth 1 = child. */
-  descendants(key: string): { session: Session; depth: number }[];
-  stats(key: string): SubtreeStats;
+  descendants(key: string): { session: T; depth: number }[];
 }
 
-export function parentKeyOf(s: Pick<Session, "provider" | "parentNative">): string {
+export function parentKeyOf(s: Pick<ForestSession, "provider" | "parentNative">): string {
   return s.parentNative ? `${s.provider}~${s.parentNative}` : "";
 }
 
-export function pendingOf(s: Session): number {
-  return s.attention.permissions + s.attention.questions;
-}
-
-export function isLiveRunning(s: Session): boolean {
-  return isRunningStatus(s.status);
-}
-
-export function compareChildren(a: Session, b: Session): number {
-  const ra = isLiveRunning(a) ? 1 : 0;
-  const rb = isLiveRunning(b) ? 1 : 0;
-  return rb - ra || (b.updated ?? 0) - (a.updated ?? 0) || a.key.localeCompare(b.key);
-}
-
-export function buildSessionForest(sessions: Session[]): SessionForest {
-  const byKey = new Map<string, Session>();
+export function buildSessionForest<T extends ForestSession>(sessions: T[]): SessionForest<T> {
+  const byKey = new Map<string, T>();
   for (const s of sessions) if (!byKey.has(s.key)) byKey.set(s.key, s);
 
   const parentOf = new Map<string, string>();
@@ -86,8 +64,8 @@ export function buildSessionForest(sessions: Session[]): SessionForest {
     }
   }
 
-  const children = new Map<string, Session[]>();
-  const roots: Session[] = [];
+  const children = new Map<string, T[]>();
+  const roots: T[] = [];
   for (const s of byKey.values()) {
     const p = parentOf.get(s.key);
     if (!p) {
@@ -98,7 +76,7 @@ export function buildSessionForest(sessions: Session[]): SessionForest {
     list.push(s);
     children.set(p, list);
   }
-  for (const list of children.values()) list.sort(compareChildren);
+  for (const list of children.values()) list.sort(compareListed);
 
   const ancestors = (key: string): string[] => {
     const out: string[] = [];
@@ -110,8 +88,8 @@ export function buildSessionForest(sessions: Session[]): SessionForest {
     return out;
   };
 
-  const descendants = (key: string): { session: Session; depth: number }[] => {
-    const out: { session: Session; depth: number }[] = [];
+  const descendants = (key: string): { session: T; depth: number }[] => {
+    const out: { session: T; depth: number }[] = [];
     const walk = (k: string, depth: number) => {
       for (const c of children.get(k) ?? []) {
         out.push({ session: c, depth });
@@ -119,20 +97,6 @@ export function buildSessionForest(sessions: Session[]): SessionForest {
       }
     };
     walk(key, 1);
-    return out;
-  };
-
-  const statsCache = new Map<string, SubtreeStats>();
-  const stats = (key: string): SubtreeStats => {
-    const hit = statsCache.get(key);
-    if (hit) return hit;
-    const out = { count: 0, running: 0, pending: 0 };
-    for (const { session } of descendants(key)) {
-      out.count++;
-      if (isLiveRunning(session)) out.running++;
-      out.pending += pendingOf(session);
-    }
-    statsCache.set(key, out);
     return out;
   };
 
@@ -148,14 +112,13 @@ export function buildSessionForest(sessions: Session[]): SessionForest {
     depthOf: (key) => ancestors(key).length,
     ancestors,
     descendants,
-    stats,
   };
 }
 
-const cache = new WeakMap<Session[], SessionForest>();
+const cache = new WeakMap<ListedSession[], SessionForest>();
 
-/** Memoized per session-array identity (the store replaces the array on change). */
-export function getSessionForest(sessions: Session[]): SessionForest {
+/** Memoized per array identity: every list reads the store's `listed`. */
+export function getSessionForest(sessions: ListedSession[]): SessionForest {
   let f = cache.get(sessions);
   if (!f) {
     f = buildSessionForest(sessions);
@@ -168,7 +131,7 @@ export function getSessionForest(sessions: Session[]): SessionForest {
  * Sidebar filtering: the sessions to show for a query are the matches plus
  * their ancestors (as context); ancestors of a matching child are expanded.
  */
-export function matchWithAncestors(forest: SessionForest, match: (s: Session) => boolean): { visible: Set<string>; expand: Set<string> } {
+export function matchWithAncestors<T extends ForestSession>(forest: SessionForest<T>, match: (s: T) => boolean): { visible: Set<string>; expand: Set<string> } {
   const visible = new Set<string>();
   const expand = new Set<string>();
   for (const s of forest.byKey.values()) {
@@ -180,9 +143,4 @@ export function matchWithAncestors(forest: SessionForest, match: (s: Session) =>
     }
   }
   return { visible, expand };
-}
-
-/** A root counts as running when it or any descendant is running. */
-export function runningRoots(forest: SessionForest): Session[] {
-  return forest.roots.filter((r) => isLiveRunning(r) || forest.stats(r.key).running > 0);
 }

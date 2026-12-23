@@ -115,21 +115,6 @@ export function queueViews(items: readonly QueueItem[], ctx: QueueContext): Queu
   return views;
 }
 
-/**
- * True only while the Daemon can change the queue without a session status
- * change: a row is being sent, or the first row is bound, waiting and can be
- * drained now (idle session, Provider online). A stuck first row, a held-back
- * row or an offline Provider never changes on its own.
- */
-export function queueNeedsPolling(
-  views: readonly QueueItemView[],
-  { running, providerOnline }: { running: boolean; providerOnline: boolean },
-): boolean {
-  if (views.some((v) => v.phase === "sending")) return true;
-  const head = views[0];
-  return Boolean(head && head.phase === "waiting" && !running && providerOnline);
-}
-
 export interface QueueDeps {
   request<T>(url: string, options?: { method?: string; body?: unknown }): Promise<T>;
   newId(): string;

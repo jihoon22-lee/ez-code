@@ -309,6 +309,16 @@ func TestStates(t *testing.T) {
 			t.Errorf("%s: %s since %d, want %s since %d", c.name, got.State, got.Since, c.want, c.since)
 		}
 	}
+	// The one that waits longest is shown; how many there are only when there are more.
+	tr := New("")
+	begin(tr, 100)
+	asks := append([]Ask{{Kind: "permission", Text: "make install", Since: 300}}, ask...)
+	if got := tr.Summary(Context{Status: "running", Now: 500, Asks: asks}); got.Ask.Text != ask[0].Text || got.Asks != 2 {
+		t.Errorf("two requests: %+v of %d", got.Ask, got.Asks)
+	}
+	if got := tr.Summary(Context{Status: "running", Now: 500, Asks: ask}); got.Asks != 0 {
+		t.Errorf("one request is counted: %d", got.Asks)
+	}
 }
 
 // A list read can tell what a gap in the stream hid.

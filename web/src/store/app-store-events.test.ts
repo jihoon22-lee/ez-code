@@ -5,7 +5,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { watchMcpChanges } from "../lib/extensions-api";
 import type { McpChangedEvent, Session } from "../lib/types";
+import { daemonNow, daemonTimeIs } from "../lib/daemon-clock";
 import { connectEventStream, disconnectEventStream, streamBus, useAppStore } from "./app-store";
+import { progressOf, progressReplaced } from "./progress";
 
 class FakeEventSource {
   static readonly OPEN = 1;
@@ -48,6 +50,52 @@ afterEach(() => {
   disconnectEventStream();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+describe("the progress of the work", () => {
+  afterEach(() => {
+    progressReplaced({});
+    daemonTimeIs(0, 0);
+  });
+
+  it("comes with the snapshot, with the Daemon's time, and then by itself", () => {
+    const es = open();
+    const state = { generation: "g", projects: [], providers: [{ id: "pv" }], sessions: [] };
+    es.emit("snapshot", { ...state, now: Date.now() + 60_000, progress: { "pv~s1": { state: "working", calls: 1 } } });
+    expect(progressOf("pv~s1").calls).toBe(1);
+    expect(Math.round((daemonNow() - Date.now()) / 1000)).toBe(60);
+    es.emit("progress", { key: "pv~s1", summary: { state: "reply", ask: { kind: "question" } } });
+    expect(progressOf("pv~s1").state).toBe("reply");
+    // A state that says nothing of it (its frame was cut short) clears nothing.
+    es.emit("snapshot", state);
+    expect(progressOf("pv~s1").state).toBe("reply");
+  });
+
+  it("is read again when a frame cannot be", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const fetched = vi.fn(async () => new Response("{}", { status: 200, headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", fetched);
+    const es = open();
+    es.emit("progress", { key: "pv~s1" });
+    await vi.waitFor(() => expect(fetched).toHaveBeenCalledTimes(1));
+    // One read serves a burst; this frame comes after that read.
+    await new Promise((resolve) => setTimeout(resolve));
+    es.emit("progress", "not json");
+    await vi.waitFor(() => expect(fetched).toHaveBeenCalledTimes(2));
+    vi.mocked(console.error).mockRestore();
+  });
+
+  it("names the session whose waiting prompts changed", () => {
+    const es = open();
+    const told: string[] = [];
+    const stop = streamBus.onQueue((session) => told.push(session));
+    es.emit("queue", { session: "pv~s1", count: 2 });
+    es.emit("queue", { count: 2 });
+    es.emit("queue", null);
+    stop();
+    es.emit("queue", { session: "pv~s1", count: 0 });
+    expect(told).toEqual(["pv~s1"]);
+  });
 });
 
 describe("the mcp event", () => {
