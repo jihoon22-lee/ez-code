@@ -113,12 +113,20 @@ func (t *Tracker) child(c *call, meta map[string]any, status string, at int64) b
 }
 
 // Child takes in the status of a session the tracked one started. It reports
-// false for a session it does not know as such.
+// false for a session it does not know as such. An ended agent stays how it
+// ended when a list only says that it does nothing.
 func (t *Tracker) Child(session, status string, at int64) bool {
-	if t.agent(session) == nil {
+	a := t.agent(session)
+	if a == nil || !a.active() && (status == "idle" || status == "unknown") {
 		return false
 	}
 	return t.setAgent(Agent{ID: session, Session: session, Status: status}, at)
+}
+
+// Lost tells that the session of an agent is gone.
+func (t *Tracker) Lost(session string, at int64) bool {
+	a := t.agent(session)
+	return a != nil && a.active() && t.Child(session, "interrupted", at)
 }
 
 // named takes in what a call reports about the agents the CLI runs inside.

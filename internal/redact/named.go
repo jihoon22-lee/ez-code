@@ -6,17 +6,21 @@ import (
 )
 
 // word finds where a name can be that of a secret.
-var word = regexp.MustCompile(`(?i:` + strong + `|token|authorization|cookie)|(?:PASS|KEY|PW)\b|-(?i:pass)\b`)
+var word = regexp.MustCompile(`(?i:` + strong + `|token|authorization|cookie)|(?:PASS|KEY|PW)\b|(?i:-pass)\b`)
+
+const amount = `(?:total|max|maximum|min|minimum|input|output|prompt|completion|context|limit|usage|used|budget|cached?|reasoning|count|per)`
 
 const strong = `passw(?:or)?d|passphrase|secret|credential|(?:api|access|private)[_-]?key|비밀번호|패스워드|암호`
 
 var (
 	strongName = regexp.MustCompile(strong)
-	// variable is a name that says so little that only an assignment counts.
-	variable = regexp.MustCompile(`^(?:[A-Z][A-Z0-9_]*_)?(?:PASS|KEY|PW)$`)
-	// counting names tell how many tokens there are; so can the word before.
-	counting = regexp.MustCompile(`tokens|count|total|max|min|input|output|prompt|completion|context|limit|usage|used|budget|cache|reasoning`)
-	parsing  = regexp.MustCompile(`expected|illegal|invalid|` + counting.String())
+	// variable is a name that says so little that only an assignment counts,
+	// or a header, which has a hyphen.
+	variable = regexp.MustCompile(`(?:PASS|KEY|PW)$`)
+	// counting names tell how many tokens there are, and so can the word
+	// before the name.
+	counting = regexp.MustCompile(`tokens|tokencount|(?:^|[_-])` + amount + `(?:[_-]|$)`)
+	counted  = regexp.MustCompile(`^` + amount + `$`)
 )
 
 // maxValue is how far a quoted value is followed.
@@ -105,13 +109,14 @@ func valueOf(text string, start, end int) (from, to int) {
 	option := name[0] == '-'
 	header := strings.HasSuffix(name, "authorization") || strings.HasSuffix(name, "cookie")
 	weak := variable.MatchString(text[start:end])
-	if !weak && !header && !strongName.MatchString(name) && !strings.Contains(name, "token") && !(option && strings.Trim(name, "-") == "pass") {
+	if !weak && !header && !strongName.MatchString(name) && !strings.Contains(name, "token") && !(option && strings.HasSuffix(name, "-pass")) {
 		return 0, 0
 	}
+	assigned := weak && !strings.Contains(strings.TrimLeft(name, "-"), "-")
 	quote := skip(text, end, `\"'`)
 	i := skip(text, quote, " \t")
 	switch {
-	case i < len(text) && (text[i] == '=' || text[i] == ':' && !weak):
+	case i < len(text) && (text[i] == '=' || text[i] == ':' && !assigned):
 		i = skip(text, skip(text, i, "=:>"), " \t[")
 		if block := skip(text, i, "|>"); block > i {
 			i = skip(text, block, "+- \t\r\n") // of YAML
@@ -156,16 +161,20 @@ func valueOf(text string, start, end int) (from, to int) {
 // which one a parser did not expect.
 func counts(before, name, value string) bool {
 	bare := strings.Trim(value, `\"',;.()[]{}`)
+	number := strings.Trim(bare, "0123456789,._/%kKmM") == ""
+	last := ""
+	if words := strings.Fields(before[max(0, len(before)-32):]); len(words) > 0 {
+		last = strings.ToLower(words[len(words)-1])
+	}
 	switch {
 	case strongName.MatchString(name):
 		return false
 	case strings.Contains(name, "tokeniz"):
 		return true
-	case counting.MatchString(name):
-		return strings.Trim(bare, "0123456789,._/%kKmM") == ""
+	case counting.MatchString(name) || name == "token" && counted.MatchString(last):
+		return number
 	}
-	words := strings.Fields(before[max(0, len(before)-32):])
-	return name == "token" && bare == value && len(words) > 0 && parsing.MatchString(strings.ToLower(words[len(words)-1]))
+	return name == "token" && (last == "unexpected" || last == "expected") && len(value) < 12
 }
 
 // quoted finds the end of a text that a quote with depth backslashes before it

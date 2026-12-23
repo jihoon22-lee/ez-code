@@ -106,7 +106,7 @@ const repeats = 5
 // Summary says where the session stands.
 func (t *Tracker) Summary(c Context) Summary {
 	busy := c.Status == "running" || c.Status == "busy" || c.Status == "retry"
-	delegating := !busy && t.delegating(c.Now)
+	delegating := !busy && t.Delegating(c.Now)
 	s := Summary{
 		Started: t.run.Started, Ended: t.run.Ended, Outcome: t.run.Outcome, Signal: t.signal,
 		Calls: t.count, Files: t.fileCount(), Jobs: len(t.jobs), Queued: c.Queued,

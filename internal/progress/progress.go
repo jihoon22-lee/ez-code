@@ -92,7 +92,14 @@ type job struct {
 }
 
 // New follows a session that works in dir.
-func New(dir string) *Tracker { return &Tracker{dir: strings.TrimRight(dir, "/")} }
+func New(dir string) *Tracker {
+	t := &Tracker{}
+	t.In(dir)
+	return t
+}
+
+// In says where the session works from now on.
+func (t *Tracker) In(dir string) { t.dir = strings.TrimRight(dir, "/") }
 
 func object(v any) map[string]any { m, _ := v.(map[string]any); return m }
 func list(v any) []any            { a, _ := v.([]any); return a }
@@ -136,7 +143,7 @@ func clip(s string, n int) string {
 // Apply takes in a live event and reports whether it changed anything but the
 // time of the last signal.
 func (t *Tracker) Apply(typ string, data map[string]any, at int64) bool {
-	if !signals(typ) {
+	if !Signals(typ) {
 		return false
 	}
 	if t.run.open {
@@ -145,17 +152,20 @@ func (t *Tracker) Apply(typ string, data map[string]any, at int64) bool {
 	return t.apply(typ, data, at)
 }
 
-// signals reports whether an event says something about the work. What the user
+// Signals reports whether an event says something about the work. What the user
 // does to the session does not, nor do changes of its title or model.
-func signals(typ string) bool {
-	switch typ {
-	case "session.notice", "experimental.job.updated", "experimental.job.snapshot":
+func Signals(typ string) bool {
+	if typ == "experimental.job.updated" || typ == "experimental.job.snapshot" {
 		return true
 	}
-	for _, prefix := range []string{"execution.", "step.", "text.", "reasoning.", "tool.", "retry.", "compaction.", "plan.", "subagent.", "extension."} {
-		if strings.HasPrefix(typ, "session."+prefix) {
-			return true
-		}
+	rest, ok := strings.CutPrefix(typ, "session.")
+	if !ok {
+		return false
+	}
+	group, _, _ := strings.Cut(rest, ".")
+	switch group {
+	case "execution", "step", "text", "reasoning", "tool", "retry", "compaction", "plan", "subagent", "extension", "notice":
+		return true
 	}
 	return false
 }
@@ -242,7 +252,7 @@ func (t *Tracker) begin(at int64) {
 		if t.run.Started == 0 {
 			t.run.Started = at
 		}
-	case t.delegating(at):
+	case t.Delegating(at):
 		t.run.Latest, t.run.Ended, t.run.Outcome, t.run.open = at, 0, "", true
 	default:
 		t.run = run{Started: at, Latest: at, open: true}
@@ -256,9 +266,9 @@ func (t *Tracker) begin(at int64) {
 	t.signal = max(t.signal, at)
 }
 
-// delegating reports whether agents work on for the session although its own
+// Delegating reports whether agents work on for the session although its own
 // run ended, or have only just done so: their results start its next run.
-func (t *Tracker) delegating(now int64) bool {
+func (t *Tracker) Delegating(now int64) bool {
 	if t.run.open || t.run.Outcome == "cut" {
 		return false
 	}
@@ -294,7 +304,7 @@ func (t *Tracker) Observe(status string, at int64) bool {
 		if t.run.open {
 			return false
 		}
-		if t.delegating(at) {
+		if t.Delegating(at) {
 			t.run.Ended, t.run.Outcome = 0, ""
 		} else {
 			t.begin(0)
@@ -316,7 +326,7 @@ func (t *Tracker) Observe(status string, at int64) bool {
 func (t *Tracker) Cut(at int64) bool {
 	changed := t.run.open || len(t.jobs) > 0
 	t.jobs = nil
-	if t.run.open || t.delegating(at) {
+	if t.run.open || t.Delegating(at) {
 		t.end("cut", at)
 		changed = true
 	}
