@@ -23,12 +23,19 @@ const (
 func (t *taskService) run(ctx context.Context) {
 	timer := time.NewTimer(0)
 	defer timer.Stop()
+	// The Native lists may still be loading at boot.
+	recovering := true
+	var check time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.again:
 		case <-timer.C:
+		}
+		if recovering && time.Now().After(check) {
+			recovering = t.recoverOpenings(ctx)
+			check = time.Now().Add(followEvery)
 		}
 		timer.Reset(t.follow(ctx))
 	}

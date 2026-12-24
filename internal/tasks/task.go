@@ -143,49 +143,58 @@ func (in Draft) check(by Actor) (Draft, checklist, error) {
 // proposal, linked to the agent's session. name is what the Project is called
 // now, for the export.
 func (s *Store) Create(ctx context.Context, place, name string, by Actor, in Draft) (Task, error) {
-	in, list, err := in.check(by)
-	if err != nil {
-		return Task{}, err
-	}
-	var t stored
-	err = s.write(ctx, place, by, func(w *txn) (bool, error) {
-		if err := w.roomForTask(); err != nil {
-			return false, err
-		}
-		if err := w.enter(name); err != nil {
-			return false, err
-		}
-		number, err := w.number("UPDATE task_places SET next=next+1 WHERE place=? RETURNING next-1", w.place)
-		if err != nil {
-			return false, err
-		}
-		position, _, err := w.placeOf(stored{}, in.Status, "")
-		if err != nil {
-			return false, err
-		}
-		id := newID("tsk_")
-		if err := w.exec(`INSERT INTO tasks(id,place,number,title,status,priority,starts,due,position,revision,author,created,updated,closed,decided,retry,criteria,body)
-			VALUES(?,?,?,?,?,?,?,?,?,1,?,?,?,0,?,?,?,?)`, id, w.place, number, in.Title, in.Status, in.Priority, in.Starts, in.Due, position,
-			by.Kind, w.at, w.at, w.at, in.Retry, list.String(), in.Body); err != nil {
-			return false, err
-		}
-		if err := w.setLinks(id, in.Links...); err != nil {
-			return false, err
-		}
-		kind := "created"
-		if in.Status == Proposed {
-			kind = "proposed"
-		}
-		if err := w.record(id, Entry{Kind: kind}); err != nil {
-			return false, err
-		}
-		t, err = w.task(id)
+	var out Task
+	err := s.WriteWith(ctx, place, by, func(a *Writer, _ *sql.Tx) (bool, error) {
+		var err error
+		out, err = a.Create(name, in)
 		return true, err
 	})
 	if err != nil {
 		return Task{}, err
 	}
-	return t.Task, nil
+	return out, nil
+}
+
+func (a *Writer) Create(name string, in Draft) (Task, error) {
+	w := a.w
+	by := w.by
+	in, list, err := in.check(by)
+	if err != nil {
+		return Task{}, err
+	}
+	if err := w.roomForTask(); err != nil {
+		return Task{}, err
+	}
+	if err := w.enter(name); err != nil {
+		return Task{}, err
+	}
+	number, err := w.number("UPDATE task_places SET next=next+1 WHERE place=? RETURNING next-1", w.place)
+	if err != nil {
+		return Task{}, err
+	}
+	position, _, err := w.placeOf(stored{}, in.Status, "")
+	if err != nil {
+		return Task{}, err
+	}
+	id := newID("tsk_")
+	if err := w.exec(`INSERT INTO tasks(id,place,number,title,status,priority,starts,due,position,revision,author,created,updated,closed,decided,retry,criteria,body)
+			VALUES(?,?,?,?,?,?,?,?,?,1,?,?,?,0,?,?,?,?)`, id, w.place, number, in.Title, in.Status, in.Priority, in.Starts, in.Due, position,
+		by.Kind, w.at, w.at, w.at, in.Retry, list.String(), in.Body); err != nil {
+		return Task{}, err
+	}
+	if err := w.setLinks(id, in.Links...); err != nil {
+		return Task{}, err
+	}
+	kind := "created"
+	if in.Status == Proposed {
+		kind = "proposed"
+	}
+	if err := w.record(id, Entry{Kind: kind}); err != nil {
+		return Task{}, err
+	}
+
+	t, err := w.task(id)
+	return t.Task, err
 }
 
 // roomForTask refuses one task too many.
@@ -508,28 +517,39 @@ func (w *txn) say(id string, e Entry) error {
 // Link ties a task to something. A link it has already gets the new label and
 // role, of which the history says nothing.
 func (s *Store) Link(ctx context.Context, place, ref string, by Actor, link Link) (Task, error) {
-	if err := mayLink(by); err != nil {
-		return Task{}, err
+	return s.changeTask(ctx, place, ref, by, func(w *txn, t *stored) (bool, error) { return w.linkTask(t, link) })
+}
+
+func (a *Writer) Link(id string, link Link) error {
+	t, err := a.w.task(id)
+	if err != nil {
+		return err
+	}
+	_, err = a.w.linkTask(&t, link)
+	return err
+}
+
+func (w *txn) linkTask(t *stored, link Link) (bool, error) {
+	if err := mayLink(w.by); err != nil {
+		return false, err
 	}
 	link, err := link.check()
 	if err != nil {
-		return Task{}, err
+		return false, err
 	}
-	return s.changeTask(ctx, place, ref, by, func(w *txn, t *stored) (bool, error) {
-		if i := t.link(link.Kind, link.Target); i >= 0 {
-			if t.Links[i].Label == link.Label && t.Links[i].Role == link.Role {
-				return false, nil
-			}
-			return true, w.setLinks(t.ID, link)
+	if i := t.link(link.Kind, link.Target); i >= 0 {
+		if t.Links[i].Label == link.Label && t.Links[i].Role == link.Role {
+			return false, nil
 		}
-		if len(t.Links) >= maxLinks {
-			return false, tooManyLinks()
-		}
-		if err := w.setLinks(t.ID, link); err != nil {
-			return false, err
-		}
-		return true, w.say(t.ID, Entry{Kind: "linked", To: link.Kind, Text: link.name()})
-	})
+		return true, w.setLinks(t.ID, link)
+	}
+	if err := t.Row.CheckNewLinks(1); err != nil {
+		return false, err
+	}
+	if err := w.setLinks(t.ID, link); err != nil {
+		return false, err
+	}
+	return true, w.say(t.ID, Entry{Kind: "linked", To: link.Kind, Text: link.name()})
 }
 
 // Unlink takes a link away. A task that does not have it stays as it is.

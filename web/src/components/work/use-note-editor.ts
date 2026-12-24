@@ -9,7 +9,7 @@ import { useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
 import { noteArrived, useWork } from "../../store/work";
 import { refusalText } from "../../store/work-actions";
-import { draftKey, keepWorkDraft, useWorkDraft, workDraft, type WorkDraft } from "../../store/work-drafts";
+import { attemptCreation, draftKey, keepWorkDraft, useWorkDraft, workDraft, type WorkDraft } from "../../store/work-drafts";
 
 /** A note that other changes keep coming to is not tried for ever. */
 const TRIES = 4;
@@ -96,7 +96,8 @@ export function useNoteEditor({ project, id, onMade }: { project: string; id: st
       if (!id || gone) {
         const text = (field: NoteField) => sent.fields[field] ?? latest.current?.[field] ?? "";
         const at = id ? project : home;
-        const made = await createNote(at, { title: text("title"), body: text("body") });
+        const input = { title: text("title"), body: text("body") };
+        const made = await createNote(at, input, attemptCreation(key, at, input).id);
         const left = leftAfter(workDraft(key), sent, made);
         keepWorkDraft(key, null);
         if (left) keepWorkDraft(draftKey("note", made.id), left);

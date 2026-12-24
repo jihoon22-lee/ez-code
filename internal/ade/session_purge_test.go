@@ -157,6 +157,8 @@ func (f *purgeFixture) session(native string) Session {
 	f.exec("INSERT INTO note_deliveries(session,digest,sent) VALUES(?,'digest',1)", row.Key)
 	f.exec("INSERT INTO check_rounds VALUES(?,'tsk_1',1,1,1,1,'',1,'[]',0)", row.Key)
 	f.exec("INSERT INTO task_reviews VALUES(?,'place','tsk_1','base',1,'')", row.Key)
+	f.exec("INSERT INTO work_openings VALUES(?,'gen','owner','req')", row.Key)
+	f.exec("INSERT INTO work_requests VALUES(?,'binding','tsk_1','',?,'ws',0)", "req-"+native, row.Key)
 	f.exec("INSERT INTO session_resume VALUES(?,1,1,'sch_1')", row.Key)
 	f.exec("INSERT INTO session_roles(session,name,text,sent) VALUES(?,'role','be brief',1)", row.Key)
 	f.exec("INSERT INTO task_links(item,kind,target,label,role,created,heard) VALUES('tsk_1','session',?,'','',1,1)", row.Key)
@@ -205,6 +207,7 @@ func (f *purgeFixture) stored(row Session) map[string]int {
 	}
 	for _, table := range append(slices.Clone(purgedSessionTables),
 		struct{ name, where string }{"usage_ledger", "session=:key"}, struct{ name, where string }{"usage_sessions", "session=:key"},
+		struct{ name, where string }{"work_requests", "session=:key"},
 		struct{ name, where string }{"task_history", "session=:key"}) {
 		var n int
 		if err := f.s.registry.db.QueryRow("SELECT count(*) FROM "+table.name+" WHERE "+table.where,

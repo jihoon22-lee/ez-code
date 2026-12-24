@@ -74,3 +74,21 @@ it("takes criteria line by line", async () => {
   await click(button("추가"));
   expect(writes()[0].body.criteria).toEqual(["하나"]);
 });
+
+it("retries an unanswered creation after reopening, and gives the next task another ID", async () => {
+  await open();
+  await input(title(), "한 번");
+  answer = () => new Response("", { status: 503 });
+  await click("추가");
+  await key(title(), "Escape");
+  await open();
+  answer = made;
+  await click("추가");
+  await open();
+  await input(title(), "한 번");
+  await click("추가");
+  const [first, again, other] = writes().map((c) => c.body.requestId);
+  expect(first).toMatch(/^[0-9a-f]{32}$/);
+  expect(again).toBe(first);
+  expect(other).not.toBe(first);
+});

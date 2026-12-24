@@ -3,6 +3,7 @@ package ade
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -89,6 +90,17 @@ func (t *taskService) handoffOf(ctx context.Context, row Session, p *Provider, r
 	if err != nil {
 		return out, err
 	}
+	at := taskScope{project, place}
+	req := requestForWork(request, at, "handoff", row.storedKey())
+	reply := func(got workResult) (handoffAnswer, error) {
+		note, err := t.store.Note(ctx, place, got.note)
+		return handoffAnswer{Note: note, Task: got.task, Asked: got.asked}, err
+	}
+	if got, found, err := req.lookup(ctx, t.db); err != nil {
+		return out, err
+	} else if found {
+		return reply(got)
+	}
 	task, since, err := t.taskOf(ctx, place, row)
 	given := since > 0
 	if err != nil {
@@ -121,24 +133,46 @@ func (t *taskService) handoffOf(ctx context.Context, row Session, p *Provider, r
 		Body:  tasks.Cleaned(handoffText(row, p.Name, ws.Directory, flow, changes, plan, task, t.now())),
 		Links: links,
 	}
-	if out.Note, err = t.store.KeepNote(ctx, place, project.Name, request, byUser, draft); err != nil {
+	release, err := t.s.holdWorkSession(row, p)
+	if err != nil {
 		return out, err
 	}
-	if given {
-		if _, err = t.store.Link(ctx, place, task.ID, byUser, tasks.Link{Kind: tasks.LinkNote, Target: out.Note.ID, Label: out.Note.Title}); err != nil {
-			return out, err
+	defer release()
+	got, err := t.writeWork(ctx, at, req, func(a *tasks.Writer, tx *sql.Tx) (workResult, error) {
+		sent, err := promptQueued(ctx, tx, request)
+		if err != nil {
+			return workResult{}, err
 		}
-		out.Task = task.ID
+		note, err := a.KeepNote(project.Name, request, draft, sent)
+		if err != nil {
+			return workResult{}, err
+		}
+		result := workResult{note: note.ID, asked: p.ezTools}
+		var checked *tasks.Retried
+		if given {
+			if err := a.CheckAssignment(task.Row, row.storedKey(), false); err != nil {
+				return workResult{}, err
+			}
+			if err := a.Link(task.ID, tasks.Link{Kind: tasks.LinkNote, Target: note.ID, Label: note.Title}); err != nil {
+				return workResult{}, err
+			}
+			result.task = task.ID
+			if task.Retry {
+				checked = &tasks.Retried{Place: place, Task: task.ID, Session: row.storedKey(), Since: since}
+			}
+		}
+		if p.ezTools && !sent {
+			err = t.askForHandoff(ctx, tx, row, p, request, note.ID, checked)
+		}
+		return result, err
+	})
+	if err != nil {
+		return out, err
 	}
-	if !p.ezTools {
-		return out, nil
+	if got.asked {
+		t.s.notifyQueue()
 	}
-	out.Asked = true
-	var checked *tasks.Retried
-	if given && task.Retry {
-		checked = &tasks.Retried{Place: place, Task: task.ID, Session: row.storedKey(), Since: since}
-	}
-	return out, t.askForHandoff(ctx, row, p, request, out.Note.ID, checked)
+	return reply(got)
 }
 
 // taskOf is the open task a session works on, the last one it was given, and
@@ -167,32 +201,17 @@ func (t *taskService) taskOf(ctx context.Context, place string, row Session) (ta
 // askForHandoff queues the message that has the session add to the note.
 // checked is the task whose checks go back to the session, if it has one: they
 // are not for a run that writes a note.
-func (t *taskService) askForHandoff(ctx context.Context, row Session, p *Provider, request, note string, checked *tasks.Retried) error {
-	if sent, err := promptQueued(ctx, t.db, request); err != nil || sent {
-		return err
-	}
-	tx, err := t.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
+func (t *taskService) askForHandoff(ctx context.Context, tx *sql.Tx, row Session, p *Provider, request, note string, checked *tasks.Retried) error {
 	text := fmt.Sprintf("이 대화의 일을 다른 세션에서 이어 갈 수 있게 인계 노트를 채워 주세요. 메모 `%s`에 작업 위치, 바뀐 파일, 검사 결과와 남은 조건은 ez-code가 적어 두었습니다. "+
 		"`ez_note_write`에 `note`로 이 ID를, `append`로 true를 넣어 아래 내용을 덧붙여 주세요.\n\n"+
 		"- 무엇을 왜 그렇게 했는지, 해 봤지만 버린 방법과 그 이유\n- 지금 어디까지 됐고 다음에 무엇을 해야 하는지\n- 조심할 점과 아직 확인하지 못한 것\n\n"+
 		"비밀값은 적지 말고, 이 메시지로 새 작업을 시작하지는 마세요.", note)
 	if checked != nil {
-		if err = handedOver(ctx, tx, *checked, time.Now().UnixMilli()); err != nil {
+		if err := handedOver(ctx, tx, *checked, time.Now().UnixMilli()); err != nil {
 			return err
 		}
 	}
-	if err = queuePrompt(ctx, tx, queueItem{ID: request, Session: row.storedKey(), Project: row.Project, Workspace: row.Workspace, Epoch: p.epoch, Generation: t.s.generation, Text: text}); err != nil {
-		return err
-	}
-	if err = tx.Commit(); err != nil {
-		return err
-	}
-	t.s.notifyQueue()
-	return nil
+	return queuePrompt(ctx, tx, queueItem{ID: request, Session: row.storedKey(), Project: row.Project, Workspace: row.Workspace, Epoch: p.epoch, Generation: t.s.generation, Text: text})
 }
 
 // handoffText is what the Daemon knows of the work.

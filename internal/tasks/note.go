@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"strings"
 )
 
@@ -58,54 +59,74 @@ func (s *Store) Note(ctx context.Context, place, id string) (n Note, err error) 
 // CreateNote makes a note. name is what the Project is called now, for the
 // export.
 func (s *Store) CreateNote(ctx context.Context, place, name string, by Actor, in NoteDraft) (Note, error) {
-	return s.createNote(ctx, place, name, newID("nte_"), by, in)
-}
-
-// KeepNote makes a note for a request that can be sent again: the note it made
-// the first time is left as it is by now.
-func (s *Store) KeepNote(ctx context.Context, place, name, request string, by Actor, in NoteDraft) (Note, error) {
-	sum := sha256.Sum256([]byte(request))
-	id := "nte_" + hex.EncodeToString(sum[:8])
-	n, err := s.Note(ctx, place, id)
-	if !errors.Is(err, ErrNotFound) {
-		return n, err
-	}
-	return s.createNote(ctx, place, name, id, by, in)
-}
-
-func (s *Store) createNote(ctx context.Context, place, name, id string, by Actor, in NoteDraft) (Note, error) {
-	in, err := in.check(by)
-	if err != nil {
-		return Note{}, err
-	}
 	var out Note
-	err = s.write(ctx, place, by, func(w *txn) (bool, error) {
-		if count, err := w.number("SELECT count(*) FROM notes WHERE place=?", w.place); err != nil {
-			return false, err
-		} else if count >= maxNotes {
-			return false, refuse(Limit, "한 프로젝트에 메모는 500개까지 둘 수 있습니다.",
-				"This project has 500 notes and takes no more. Add to one that fits, or tell the user, who can delete some.")
-		}
-		if err := w.enter(name); err != nil {
-			return false, err
-		}
-		if err := w.exec("INSERT INTO notes(id,place,title,pinned,revision,author,editor,created,updated,body) VALUES(?,?,?,?,1,?,?,?,?,?)",
-			id, w.place, in.Title, in.Pinned, by.Kind, by.Kind, w.at, w.at, in.Body); err != nil {
-			return false, err
-		}
-		if err := w.setLinks(id, in.Links...); err != nil {
-			return false, err
-		}
-		if err := w.record(id, Entry{Kind: "created"}); err != nil {
-			return false, err
-		}
-		out, err = w.note(id)
+	err := s.WriteWith(ctx, place, by, func(a *Writer, _ *sql.Tx) (bool, error) {
+		var err error
+		out, err = a.CreateNote(name, in)
 		return true, err
 	})
 	if err != nil {
 		return Note{}, err
 	}
 	return out, nil
+}
+
+func (a *Writer) CreateNote(name string, in NoteDraft) (Note, error) {
+	return a.createNote(name, newID("nte_"), in)
+}
+
+// KeepNote also finds a note made by an older Daemon before a retry.
+func (a *Writer) KeepNote(name, request string, in NoteDraft, alreadyQueued bool) (Note, error) {
+	sum := sha256.Sum256([]byte(request))
+	id := "nte_" + hex.EncodeToString(sum[:8])
+	n, err := a.w.note(id)
+	if err == nil {
+		// A note from an earlier version must belong to the same session.
+		if len(in.Links) != 1 || !slices.ContainsFunc(n.Links, func(l Link) bool {
+			return l.Kind == LinkSession && l.Target == in.Links[0].Target
+		}) {
+			return Note{}, ErrConflict
+		}
+		return n, nil
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return Note{}, err
+	}
+	if alreadyQueued {
+		// A legacy queue entry without the matching note is not a retry.
+		return Note{}, ErrConflict
+	}
+	return a.createNote(name, id, in)
+}
+
+func (a *Writer) createNote(name, id string, in NoteDraft) (Note, error) {
+	w := a.w
+	by := w.by
+	in, err := in.check(by)
+	if err != nil {
+		return Note{}, err
+	}
+	if count, err := w.number("SELECT count(*) FROM notes WHERE place=?", w.place); err != nil {
+		return Note{}, err
+	} else if count >= maxNotes {
+		return Note{}, refuse(Limit, "한 프로젝트에 메모는 500개까지 둘 수 있습니다.",
+			"This project has 500 notes and takes no more. Add to one that fits, or tell the user, who can delete some.")
+	}
+	if err := w.enter(name); err != nil {
+		return Note{}, err
+	}
+	if err := w.exec("INSERT INTO notes(id,place,title,pinned,revision,author,editor,created,updated,body) VALUES(?,?,?,?,1,?,?,?,?,?)",
+		id, w.place, in.Title, in.Pinned, by.Kind, by.Kind, w.at, w.at, in.Body); err != nil {
+		return Note{}, err
+	}
+	if err := w.setLinks(id, in.Links...); err != nil {
+		return Note{}, err
+	}
+	if err := w.record(id, Entry{Kind: "created"}); err != nil {
+		return Note{}, err
+	}
+
+	return w.note(id)
 }
 
 // check cleans a draft and refuses what by may not create.

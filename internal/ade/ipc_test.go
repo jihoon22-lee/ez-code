@@ -56,11 +56,9 @@ func TestLegacyProjectRefKeepsWorktree(t *testing.T) {
 }
 
 // The tokens the web uses without checking them: the Gateway requires them, so
-// a Daemon without one is refused with the usual reason. The first nine are
-// announced since v0.8.0. The last two are new in v0.12.0: every list of
-// sessions is drawn from the Daemon's progress, and the composer reads its
-// queue again only when the Daemon says it changed.
-var webUncheckedFeatures = []string{"terminal-cwd", "conversation-export", "diagnostics-v1", "telemetry-otlp-v1", "telemetry-otlp-v2", "push-v1", "session-compact-v1", "session-background-v1", "schedule-v1", "session-progress-v1", "prompt-queue-events-v1", "tasks-v1", "flow-v1", "agents-v1"}
+// a Daemon without one is refused with the usual reason. From v0.12.1
+// the browser sends request IDs when it creates a task or note.
+var webUncheckedFeatures = []string{"terminal-cwd", "conversation-export", "diagnostics-v1", "telemetry-otlp-v1", "telemetry-otlp-v2", "push-v1", "session-compact-v1", "session-background-v1", "schedule-v1", "session-progress-v1", "prompt-queue-events-v1", "tasks-v1", "flow-v1", "agents-v1", "work-requests-v1"}
 
 // What the published Gateways require (gatewayFeatures at their tags): an
 // update switches the Daemon first and a rollback the Gateway first, so each

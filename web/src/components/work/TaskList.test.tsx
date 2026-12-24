@@ -48,7 +48,7 @@ it("adds what was typed and is ready for the next", async () => {
   await key(line(), "Enter", { isComposing: true });
   expect(writes()).toHaveLength(0);
   await key(line(), "Enter");
-  expect(writes().map((c) => [c.url, c.body])).toEqual([["/api/projects/p/tasks", { title: "문서 고치기" }]]);
+  expect(writes().map((c) => [c.url, c.body])).toEqual([["/api/projects/p/tasks", { title: "문서 고치기", requestId: expect.stringMatching(/^[0-9a-f]{32}$/) }]]);
   expect(line().value).toBe("");
   expect(titles()).toEqual(["t1", "t7"]);
 });
@@ -74,6 +74,7 @@ it("keeps a refused title and the next one that was typed meanwhile", async () =
   expect(get("[role=alert]").textContent).toContain("‘첫째’");
   answer = ({ body }) => task(8, { title: String(body.title) });
   await click("다시 시도");
+  expect(writes()[1].body.requestId).toBe(writes()[0].body.requestId);
   expect(titles()).toEqual(["t8"]);
   expect(document.querySelector("[role=alert]")).toBeNull();
 });

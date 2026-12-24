@@ -6,7 +6,7 @@ import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
 import { taskArrived } from "../../store/work";
 import { refusalText } from "../../store/work-actions";
-import { keepWorkDraft, workDraft } from "../../store/work-drafts";
+import { attemptCreation, keepWorkDraft, workDraft } from "../../store/work-drafts";
 import { DialogActions, Modal } from "../../ui/dialog";
 import { Field, FormError, TextArea } from "../../ui/form";
 import { Button, Input, Select } from "../../ui/primitives";
@@ -41,7 +41,9 @@ export function NewTaskDialog({ project = "", draft, onClose }: { project?: stri
     setBusy(true);
     setProblem("");
     try {
-      const task = await createTask(target, draftOf(form, draft));
+      const input = draftOf(form, draft);
+      if (!workDraft(key)) keepWorkDraft(key, keptForm(form));
+      const task = await createTask(target, input, attemptCreation(key, target, input).id);
       keepWorkDraft(key, null);
       taskArrived(target, task);
       const ui = useUI.getState();

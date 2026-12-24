@@ -418,6 +418,12 @@ var registrySteps = []storeStep{
 	{stmt: `CREATE TABLE IF NOT EXISTS check_rounds(session TEXT PRIMARY KEY, task TEXT NOT NULL, since INTEGER NOT NULL,
 		heard INTEGER NOT NULL, ended INTEGER NOT NULL, tries INTEGER NOT NULL, state TEXT NOT NULL,
 		began INTEGER NOT NULL, runs TEXT NOT NULL, handed INTEGER NOT NULL DEFAULT 0)`},
+	// v0.12.1: the result of a work request and the empty sessions awaiting
+	// one. Committing a prompt removes its marker in the same transaction.
+	{stmt: `CREATE TABLE IF NOT EXISTS work_requests(id TEXT PRIMARY KEY, binding TEXT NOT NULL,
+		task TEXT NOT NULL, note TEXT NOT NULL, session TEXT NOT NULL, workspace TEXT NOT NULL, asked INTEGER NOT NULL);
+		CREATE TABLE IF NOT EXISTS work_openings(session TEXT PRIMARY KEY, generation TEXT NOT NULL,
+		owner TEXT NOT NULL, request TEXT NOT NULL)`},
 	// v0.12.0: the sessions that look whether a task meets its criteria
 	// (task_review.go), the commit they compare with, and what became of them.
 	{stmt: `CREATE TABLE IF NOT EXISTS task_reviews(session TEXT PRIMARY KEY, place TEXT NOT NULL, task TEXT NOT NULL,

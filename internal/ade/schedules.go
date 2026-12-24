@@ -650,6 +650,10 @@ func (c *scheduler) discard(ctx context.Context, sc schedule, key string) {
 // and idle, with nothing queued for it; a session used meanwhile is left as it
 // is. scope is the store it was opened in.
 func (s *State) discardSession(ctx context.Context, scope, key string) bool {
+	return s.discardEmpty(ctx, scope, key, "")
+}
+
+func (s *State) discardEmpty(ctx context.Context, scope, key, owner string) bool {
 	s.mu.Lock()
 	row, listed := s.sessions[key]
 	p := s.providers[row.Provider]
@@ -662,8 +666,16 @@ func (s *State) discardSession(ctx context.Context, scope, key string) bool {
 	if lock == nil {
 		return false
 	}
-	lock.RLock()
-	defer lock.RUnlock()
+	if owner != "" {
+		// Do not race a user's first submission or another assignment.
+		if !lock.TryLock() {
+			return false
+		}
+		defer lock.Unlock()
+	} else {
+		lock.RLock()
+		defer lock.RUnlock()
+	}
 	if control := s.control(p.ID); control != nil {
 		if !control.admission.TryRLock() {
 			return false
@@ -677,18 +689,37 @@ func (s *State) discardSession(ctx context.Context, scope, key string) bool {
 	if !listed || busy || row.StorageScope != scope || p.storageScope != scope {
 		return false
 	}
+	if owner != "" && (row.Archived || row.Attention.Permissions+row.Attention.Questions > 0 || openingOwner(row) != owner) {
+		return false
+	}
 	// The Native calls end with the Daemon: a session left behind then is
 	// what a schedule opened when the Daemon stopped, as before.
 	callCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	var queued int
-	if err := s.registry.db.QueryRowContext(callCtx, "SELECT count(*) FROM prompt_queue WHERE session=?", row.storedKey()).Scan(&queued); err != nil || queued > 0 {
+	if err := s.registry.db.QueryRowContext(callCtx, "SELECT count(*) FROM prompt_queue WHERE session=?", row.storedKey()).Scan(&queued); err != nil {
+		return false
+	}
+	if queued > 0 {
+		if owner != "" {
+			s.claimedOpening(callCtx, row)
+		}
+		return false
+	}
+	if owner != "" && !s.unusedOpening(callCtx, row) {
 		return false
 	}
 	scoped := p.inWorkspace(row.Project, ws)
 	path := scoped.sessionPath(row.Native)
 	raw, err := scoped.call(callCtx, http.MethodGet, path+"/message?limit=1&order=desc", nil)
-	if err != nil || len(rows(scoped.unwrap(raw))) > 0 {
+	messages, ok := scoped.unwrap(raw).([]any)
+	if err != nil || !ok {
+		return false
+	}
+	if len(messages) > 0 {
+		if owner != "" {
+			s.claimedOpening(callCtx, row)
+		}
 		return false
 	}
 	if _, err = scoped.call(callCtx, http.MethodDelete, path, nil); err != nil {

@@ -45,12 +45,13 @@ func (t *taskService) review(w http.ResponseWriter, r *http.Request, at taskScop
 	if !valid {
 		return nil, errSessionStoreChanged
 	}
-	return t.once(r, in.RequestID, func(ctx context.Context) (assignedTask, error) {
-		return t.openReview(ctx, at, r.PathValue("task"), store, in)
+	req := requestForWork(in.RequestID, at, "review", []any{r.PathValue("task"), store, in})
+	return t.once(r, at, req, func(ctx context.Context) (assignedTask, error) {
+		return t.openReview(ctx, at, r.PathValue("task"), store, in, req)
 	})
 }
 
-func (t *taskService) openReview(ctx context.Context, at taskScope, ref string, store *string, in taskReview) (out assignedTask, err error) {
+func (t *taskService) openReview(ctx context.Context, at taskScope, ref string, store *string, in taskReview, req workRequest) (out assignedTask, err error) {
 	task, err := t.store.Task(ctx, at.place, ref)
 	if err != nil {
 		return out, err
@@ -59,6 +60,9 @@ func (t *taskService) openReview(ctx context.Context, at taskScope, ref string, 
 		return out, err
 	} else if sent {
 		return out, refuse(http.StatusConflict, "이미 시작한 리뷰입니다. 작업의 관련 세션에서 확인하세요.")
+	}
+	if err = task.Row.CheckNewLinks(1); err != nil {
+		return out, err
 	}
 	if len(task.Criteria) == 0 {
 		return out, refuse(http.StatusConflict, "완료 조건이 없는 작업입니다. 조건을 적은 뒤 리뷰를 맡기세요.")
@@ -100,43 +104,48 @@ func (t *taskService) openReview(ctx context.Context, at taskScope, ref string, 
 	t.s.mu.Lock()
 	opened := t.s.sessions[key]
 	t.s.mu.Unlock()
-	if err = t.askReview(ctx, at, task, opened, p, flow, in.RequestID); err != nil {
-		t.s.discardSession(ctx, opened.StorageScope, key)
+	if err = t.markOpening(ctx, opened, req); err == nil {
+		err = t.askReview(ctx, at, task, opened, p, flow, row.storedKey(), req)
+	}
+	if err != nil {
+		t.s.discardOpening(ctx, opened)
 		return out, err
 	}
-	link := tasks.Link{Kind: tasks.LinkSession, Target: opened.storedKey(), Label: opened.Title}
-	if task, err = t.store.Link(ctx, at.place, task.ID, byUser, link); err != nil {
-		return out, err
-	}
-	_, _ = t.shownTask(task, nil)
-	return assignedTask{Session: key, Workspace: ws.ID, Task: task}, nil
+	return t.assignedResult(ctx, at, workResult{task: task.ID, session: opened.storedKey(), workspace: ws.ID})
 }
 
-// askReview queues the question together with what is to become of the answer.
-func (t *taskService) askReview(ctx context.Context, at taskScope, task tasks.Task, row Session, p *Provider, flow workspaceFlow, request string) error {
+// The question, the task link and the record of where to deliver the
+// answer are indivisible. Only committed questions reach the dispatcher.
+func (t *taskService) askReview(ctx context.Context, at taskScope, task tasks.Task, row Session, p *Provider, flow workspaceFlow, source string, req workRequest) error {
 	lock := t.s.projectLock(at.project.ID)
 	if lock == nil {
 		return refuse(http.StatusConflict, "등록된 프로젝트를 선택하세요.")
 	}
 	lock.RLock()
 	defer lock.RUnlock()
-	tx, err := t.db.BeginTx(ctx, nil)
+	release, err := t.s.holdWorkSession(row, p)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, "INSERT INTO task_reviews(session,place,task,base,began,state) VALUES(?,?,?,?,?,?)",
-		row.storedKey(), at.place, task.ID, flow.Base, t.now().UnixMilli(), reviewPending); err != nil {
-		return err
+	defer release()
+	link := tasks.Link{Kind: tasks.LinkSession, Target: row.storedKey(), Label: row.Title}
+	prompt := queueItem{ID: req.id, Session: row.storedKey(), Project: row.Project, Workspace: row.Workspace, Epoch: p.epoch, Generation: t.s.generation, Text: reviewPrompt(task, flow)}
+	_, err = t.writeWork(ctx, at, req, func(a *tasks.Writer, tx *sql.Tx) (workResult, error) {
+		if err := a.CheckAssignment(task.Row, source, true); err != nil {
+			return workResult{}, err
+		}
+		if err := a.Link(task.ID, link); err != nil {
+			return workResult{}, err
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO task_reviews(session,place,task,base,began,state) VALUES(?,?,?,?,?,?)", row.storedKey(), at.place, task.ID, flow.Base, t.now().UnixMilli(), reviewPending); err != nil {
+			return workResult{}, err
+		}
+		return workResult{task: task.ID, session: row.storedKey(), workspace: row.Workspace}, queuePrompt(ctx, tx, prompt)
+	})
+	if err == nil {
+		t.s.notifyQueue()
 	}
-	if err = queuePrompt(ctx, tx, queueItem{ID: request, Session: row.storedKey(), Project: row.Project, Workspace: row.Workspace, Epoch: p.epoch, Generation: t.s.generation, Text: reviewPrompt(task, flow)}); err != nil {
-		return err
-	}
-	if err = tx.Commit(); err != nil {
-		return err
-	}
-	t.s.notifyQueue()
-	return nil
+	return err
 }
 
 // reviewPrompt asks whether the changes meet the criteria of a task.

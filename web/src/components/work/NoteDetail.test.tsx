@@ -25,6 +25,7 @@ const { get, writes, render, click: press } = componentFixture(async ({ url, met
   if (url.startsWith("/api/work")) return { projects: [{ project: "p", tasks: [], notes: kept ? [kept] : [], closed: 0 }] };
   if (!url.includes("/notes")) return undefined;
   if (method === "POST") {
+    if (refused) return new Response(refused, { status: 503 });
     await hold;
     kept = note({ id: "n2", title: String(body.title || "첫 줄"), body: String(body.body) });
     return kept;
@@ -222,4 +223,18 @@ it("keeps the text and says why when the save is refused", async () => {
   expect(get('[role="alert"]').textContent).toContain("제목을 적어야 합니다.");
   expect(workDraft(NOTE)?.fields.title).toBe("");
   expect(button("저장").disabled).toBe(false);
+});
+
+it("reuses the request when saving a new note whose first answer was lost", async () => {
+  await show("");
+  await input(field("메모 내용"), "남은 일");
+  refused = "저장 결과를 확인할 수 없습니다.";
+  await click("저장");
+  const id = writes()[0].body.requestId;
+  expect(id).toMatch(/^[a-f0-9]{32}$/);
+  expect(workDraft(NEW)?.creation?.id).toBe(id);
+  refused = "";
+  await click("저장");
+  expect(writes()[1].body.requestId).toBe(id);
+  expect(workDraft(NEW)).toBeUndefined();
 });
