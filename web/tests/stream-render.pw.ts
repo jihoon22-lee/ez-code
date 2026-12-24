@@ -25,7 +25,7 @@ declare global {
   }
 }
 
-async function serve(page: Page) {
+async function serve(page: Page, diagram = false) {
   const dist = resolve(process.env.EZ_CODE_WEB_DIST ?? "dist");
   if (!existsSync(join(dist, "index.html"))) throw Error(`No built app in ${dist}`);
   const session = {
@@ -50,6 +50,12 @@ async function serve(page: Page) {
     role: index % 2 ? "assistant" : "user",
     text: `Line ${index + 1} of the conversation, with \`inline code\` in it.` + (index % 6 === 5 ? "\n\n```txt\nA block.\n```" : ""),
   }));
+  if (diagram) {
+    messages[messages.length - 1].text = [
+      "검사 순서", "```mermaid", "flowchart LR", "  A[Client] --> B[Gateway]", "  B --> C[Daemon]", "  C --> D[Provider]", "  D --> E[SQLite]", "```",
+      "", "```typescript", "const order = ['build', 'test'];", "```",
+    ].join("\n");
+  }
   const work = workFixture(state.projects);
   const api = (route: Route, url: URL) => {
     const path = url.pathname;
@@ -161,4 +167,24 @@ test(`스트리밍: ${TURNS}턴 대화에서 글 한 묶음이 올 때 다시 �
   // The live turn, not the rows on screen with it. Before turns kept their
   // identity across a batch this was 13.55 with 15 rows mounted.
   expect(report.turnRendersPerEvent).toBeLessThanOrEqual(2);
+});
+
+test("긴 대화에서 다이어그램과 코드를 열 때 모듈 오류나 새로고침이 없다", async ({ page }) => {
+  test.skip(process.env.EZ_CODE_TEST_RENDER !== "1", "Run scripts/test-stack experience");
+  const failures: string[] = [];
+  let documents = 0;
+  page.on("framenavigated", (frame) => { if (frame === page.mainFrame()) documents++; });
+  page.on("pageerror", (error) => failures.push(error.message));
+  // A failed lazy import can trigger a successful automatic reload. A ready
+  // SVG in the next document must not conceal that failure.
+  await page.addInitScript(() => {
+    window.addEventListener("vite:preloadError", () => sessionStorage.setItem("fixture-preload-error", "yes"));
+  });
+  await serve(page, true);
+  await page.goto(ORIGIN + "/", { waitUntil: "domcontentloaded" });
+  await expect(page.locator("[data-mermaid-svg] svg").first()).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText("검사 순서", { exact: true }).first()).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem("fixture-preload-error"))).toBeNull();
+  expect(failures).toEqual([]);
+  expect(documents).toBe(1);
 });

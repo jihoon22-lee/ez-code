@@ -500,6 +500,8 @@ make start
 ./scripts/dev status
 ```
 
+웹 빌드는 Node 24의 내장 zstd와 gzip을 사용합니다. 빌드한 `web` 디렉터리를 별도로 옮길 때는 숨김 폴더 `.encoded`도 함께 복사합니다. Gateway는 브라우저가 허용한 방식으로 정적 파일을 보냅니다. 미리 압축한 파일이 없거나 빌드가 맞지 않으면 gzip 또는 원본을 사용합니다.
+
 새 개발 인스턴스에서 준비하는 OpenCode 버전은 명령에 따라 다릅니다.
 
 - `make setup`은 기본 프리셋인 `dual-v2`로 OpenCode 2.2.5와 2.4.3을 준비합니다.
