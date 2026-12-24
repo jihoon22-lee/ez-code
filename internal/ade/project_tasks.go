@@ -319,14 +319,32 @@ func (t *taskService) readTask(_ http.ResponseWriter, r *http.Request, at taskSc
 }
 
 func (t *taskService) createTask(w http.ResponseWriter, r *http.Request, at taskScope) (any, error) {
-	var in tasks.Draft
-	if !decodeInput(w, r, &in, taskRequestLimit) {
+	var in struct {
+		tasks.Draft
+		RequestID string `json:"requestId"`
+	}
+	if !decodeInput(w, r, &in, taskRequestLimit) || in.RequestID != "" && !validPromptID(in.RequestID) {
 		return nil, errTaskRequest
 	}
-	if err := t.keepLinks(r.Context(), at, in.Links); err != nil {
+	ctx := r.Context()
+	req := requestForWork(in.RequestID, at, "task", in.Draft)
+	got, found, err := req.lookup(ctx, t.db)
+	if err != nil {
 		return nil, err
 	}
-	return t.shownTask(t.store.Create(r.Context(), at.place, at.project.Name, byUser, in))
+	if !found {
+		if err := t.keepLinks(ctx, at, in.Links); err != nil {
+			return nil, err
+		}
+		got, err = t.writeWork(ctx, at, req, func(a *tasks.Writer, _ *sql.Tx) (workResult, error) {
+			item, err := a.Create(at.project.Name, in.Draft)
+			return workResult{task: item.ID}, err
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return t.shownTask(t.store.Task(ctx, at.place, got.task))
 }
 
 func (t *taskService) updateTask(w http.ResponseWriter, r *http.Request, at taskScope) (any, error) {
@@ -386,14 +404,32 @@ func (t *taskService) readNote(_ http.ResponseWriter, r *http.Request, at taskSc
 }
 
 func (t *taskService) createNote(w http.ResponseWriter, r *http.Request, at taskScope) (any, error) {
-	var in tasks.NoteDraft
-	if !decodeInput(w, r, &in, taskRequestLimit) {
+	var in struct {
+		tasks.NoteDraft
+		RequestID string `json:"requestId"`
+	}
+	if !decodeInput(w, r, &in, taskRequestLimit) || in.RequestID != "" && !validPromptID(in.RequestID) {
 		return nil, errTaskRequest
 	}
-	if err := t.keepLinks(r.Context(), at, in.Links); err != nil {
+	ctx := r.Context()
+	req := requestForWork(in.RequestID, at, "note", in.NoteDraft)
+	got, found, err := req.lookup(ctx, t.db)
+	if err != nil {
 		return nil, err
 	}
-	return t.shownNote(t.store.CreateNote(r.Context(), at.place, at.project.Name, byUser, in))
+	if !found {
+		if err := t.keepLinks(ctx, at, in.Links); err != nil {
+			return nil, err
+		}
+		got, err = t.writeWork(ctx, at, req, func(a *tasks.Writer, _ *sql.Tx) (workResult, error) {
+			item, err := a.CreateNote(at.project.Name, in.NoteDraft)
+			return workResult{note: item.ID}, err
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return t.shownNote(t.store.Note(ctx, at.place, got.note))
 }
 
 func (t *taskService) updateNote(w http.ResponseWriter, r *http.Request, at taskScope) (any, error) {

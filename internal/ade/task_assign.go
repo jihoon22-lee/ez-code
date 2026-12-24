@@ -50,15 +50,13 @@ type assignedTask struct {
 
 // assigning is a request that is being worked on, or what came of it.
 type assigning struct {
-	done chan struct{}
-	out  assignedTask
-	err  error
+	binding string
+	done    chan struct{}
+	out     assignedTask
+	err     error
 }
 
-const (
-	assignTimeLimit = 2 * time.Minute // a Worktree of a large repository, and a session
-	assignKept      = 64              // answers kept for a browser that asks again
-)
+const assignTimeLimit = 2 * time.Minute // a Worktree of a large repository, and a session
 
 func (t *taskService) assign(w http.ResponseWriter, r *http.Request, at taskScope) (any, error) {
 	var in taskAssignment
@@ -69,50 +67,53 @@ func (t *taskService) assign(w http.ResponseWriter, r *http.Request, at taskScop
 	if !valid {
 		return nil, errSessionStoreChanged
 	}
-	return t.once(r, in.RequestID, func(ctx context.Context) (assignedTask, error) {
-		return t.give(ctx, at, r.PathValue("task"), store, in)
+	req := requestForWork(in.RequestID, at, "assign", []any{r.PathValue("task"), store, in})
+	return t.once(r, at, req, func(ctx context.Context) (assignedTask, error) {
+		return t.give(ctx, at, r.PathValue("task"), store, in, req)
 	})
 }
 
-// once does what a request asks for a single time, however often its browser
-// sends it.
-func (t *taskService) once(r *http.Request, id string, do func(context.Context) (assignedTask, error)) (any, error) {
+// once joins simultaneous calls during Native session creation. Only the
+// requests in flight live here. The database answers even after a restart.
+func (t *taskService) once(r *http.Request, at taskScope, req workRequest, do func(context.Context) (assignedTask, error)) (any, error) {
 	t.mu.Lock()
-	job := t.assigned[id]
-	first := job == nil
-	if first {
-		if t.assigned == nil || len(t.assigned) >= assignKept {
-			t.assigned = map[string]*assigning{}
+	if job := t.assigned[req.id]; job != nil {
+		t.mu.Unlock()
+		if job.binding != req.binding {
+			return nil, errWorkRequestConflict
 		}
-		job = &assigning{done: make(chan struct{})}
-		t.assigned[id] = job
+		select {
+		case <-job.done:
+			return job.out, job.err
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		}
 	}
+	if t.assigned == nil {
+		t.assigned = make(map[string]*assigning)
+	}
+	job := &assigning{done: make(chan struct{}), binding: req.binding}
+	t.assigned[req.id] = job
 	t.mu.Unlock()
-	if first {
-		// The Daemon's lifetime, as for POST /api/sessions: what is made
-		// outlives a browser that stops waiting.
-		ctx, cancel := context.WithTimeout(t.s.lifetime, assignTimeLimit)
-		defer cancel()
-		if job.out, job.err = do(ctx); job.err != nil {
-			t.mu.Lock()
-			delete(t.assigned, id)
-			t.mu.Unlock()
-		}
-		close(job.done)
+	// Native work outlives a browser that gave up waiting.
+	ctx, cancel := context.WithTimeout(t.s.lifetime, assignTimeLimit)
+	defer cancel()
+	if got, found, err := req.lookup(ctx, t.db); err != nil {
+		job.err = err
+	} else if found {
+		job.out, job.err = t.assignedResult(ctx, at, got)
+	} else {
+		job.out, job.err = do(ctx)
 	}
-	select {
-	case <-job.done:
-	case <-r.Context().Done():
-		return nil, r.Context().Err()
-	}
-	if job.err != nil {
-		return nil, job.err
-	}
-	return job.out, nil
+	t.mu.Lock()
+	delete(t.assigned, req.id)
+	close(job.done)
+	t.mu.Unlock()
+	return job.out, job.err
 }
 
 // give does what an assignment asks for, from where an earlier try stopped.
-func (t *taskService) give(ctx context.Context, at taskScope, ref string, store *string, in taskAssignment) (assignedTask, error) {
+func (t *taskService) give(ctx context.Context, at taskScope, ref string, store *string, in taskAssignment, req workRequest) (assignedTask, error) {
 	task, err := t.store.Task(ctx, at.place, ref)
 	if err != nil {
 		return assignedTask{}, err
@@ -121,36 +122,31 @@ func (t *taskService) give(ctx context.Context, at taskScope, ref string, store 
 	if err != nil {
 		return assignedTask{}, err
 	}
-	if !sent {
-		if err = task.Assignable(); err != nil {
-			return assignedTask{}, err
-		}
-		if in.Session != "" {
-			if err = t.takesTasks(at, in.Session); err == nil {
-				err = t.hand(ctx, at, task.ID, in.Session, in)
-			}
-		} else {
-			err = t.handNew(ctx, at, task, store, in)
-		}
-		if err == nil {
-			task, err = t.store.Task(ctx, at.place, task.ID)
-		}
-		if err != nil {
-			return assignedTask{}, err
-		}
+	if sent {
+		// Pre-receipt queues contain no proof of the original task or input.
+		return assignedTask{}, errWorkRequestConflict
 	}
-	// The session the task was given to last.
-	_, _ = t.shownTask(task, nil)
-	out := assignedTask{Task: task}
-	for _, link := range task.Links {
-		if link.Role == tasks.Assigned {
-			out.Session = link.Target
-		}
+	if err = task.Assignable(); err != nil {
+		return assignedTask{}, err
 	}
-	t.s.mu.Lock()
-	out.Workspace = t.s.sessions[out.Session].Workspace
-	t.s.mu.Unlock()
-	return out, nil
+	if in.Session != "" {
+		if err = t.takesTasks(at, in.Session); err == nil {
+			err = t.hand(ctx, at, task.ID, in.Session, store, in, req)
+		}
+	} else {
+		err = t.handNew(ctx, at, task, store, in, req)
+	}
+	if err != nil {
+		return assignedTask{}, err
+	}
+	got, found, err := req.lookup(ctx, t.db)
+	if err != nil {
+		return assignedTask{}, err
+	}
+	if !found {
+		return assignedTask{}, errWorkRequestConflict
+	}
+	return t.assignedResult(ctx, at, got)
 }
 
 // takesTasks refuses a session that cannot be given a task.
@@ -174,12 +170,17 @@ func (t *taskService) takesTasks(at taskScope, key string) error {
 // handNew gives a task to a session it opens. A Worktree it made for that
 // stays when the session does not come about, for the next try with the same
 // ID; the session goes when it does not get the task.
-func (t *taskService) handNew(ctx context.Context, at taskScope, task tasks.Task, store *string, in taskAssignment) error {
+func (t *taskService) handNew(ctx context.Context, at taskScope, task tasks.Task, store *string, in taskAssignment, request workRequest) error {
 	req := sessionRequest{Provider: in.Provider, Agent: in.Agent, Model: in.Model, Variant: in.Variant,
 		Project: at.project.ID, Workspace: in.Workspace, Title: taskSessionTitle(task), Preset: in.Preset}
 	var own *ownWorktree
+	needed := 1
 	if in.Worktree != nil {
+		needed++
 		own = &ownWorktree{id: in.RequestID, branch: in.Worktree.Branch, usual: taskBranch(task)}
+	}
+	if err := task.Row.CheckNewLinks(needed); err != nil {
+		return err
 	}
 	key, tree, err := t.s.openSessionIn(ctx, store, req, own)
 	if err != nil {
@@ -190,10 +191,13 @@ func (t *taskService) handNew(ctx context.Context, at taskScope, task tasks.Task
 		links = append(links, tree.link())
 	}
 	t.s.mu.Lock()
-	scope := t.s.sessions[key].StorageScope
+	opened := t.s.sessions[key]
 	t.s.mu.Unlock()
-	if err = t.hand(ctx, at, task.ID, key, in, links...); err != nil {
-		t.s.discardSession(ctx, scope, key)
+	if err = t.markOpening(ctx, opened, request); err == nil {
+		err = t.hand(ctx, at, task.ID, key, &opened.StorageScope, in, request, links...)
+	}
+	if err != nil {
+		t.s.discardOpening(ctx, opened)
 	}
 	return err
 }
@@ -250,7 +254,7 @@ func cutTitle(title string) string {
 }
 
 // hand gives a task to a session.
-func (t *taskService) hand(ctx context.Context, at taskScope, id, key string, in taskAssignment, links ...tasks.Link) error {
+func (t *taskService) hand(ctx context.Context, at taskScope, id, key string, store *string, in taskAssignment, req workRequest, links ...tasks.Link) error {
 	s := t.s
 	// Serialised with an unregister of the Project, like any queue change.
 	lock := s.projectLock(at.project.ID)
@@ -266,12 +270,23 @@ func (t *taskService) hand(ctx context.Context, at taskScope, id, key string, in
 	if !ok || p == nil || row.Project != at.project.ID {
 		return refuse(http.StatusConflict, "맡길 세션을 찾을 수 없습니다. 다시 시도하세요.")
 	}
+	if store != nil && row.StorageScope != *store {
+		return errSessionStoreChanged
+	}
+	release, err := s.holdWorkSession(row, p)
+	if err != nil {
+		return err
+	}
+	defer release()
 	tx, err := t.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	if err = t.handOver(ctx, tx, at.place, id, byUser, in.RequestID, row, p, in.Text, links...); err != nil {
+		return err
+	}
+	if err = req.save(ctx, tx, workResult{task: id, session: row.storedKey(), workspace: row.Workspace}); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {

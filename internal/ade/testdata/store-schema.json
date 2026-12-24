@@ -544,6 +544,18 @@
     },
     {
       "type": "table",
+      "name": "work_openings",
+      "table": "work_openings",
+      "sql": "CREATE TABLE work_openings(session TEXT PRIMARY KEY, generation TEXT NOT NULL, owner TEXT NOT NULL, request TEXT NOT NULL)"
+    },
+    {
+      "type": "table",
+      "name": "work_requests",
+      "table": "work_requests",
+      "sql": "CREATE TABLE work_requests(id TEXT PRIMARY KEY, binding TEXT NOT NULL, task TEXT NOT NULL, note TEXT NOT NULL, session TEXT NOT NULL, workspace TEXT NOT NULL, asked INTEGER NOT NULL)"
+    },
+    {
+      "type": "table",
       "name": "workspaces",
       "table": "workspaces",
       "sql": "CREATE TABLE workspaces(id TEXT PRIMARY KEY,project TEXT NOT NULL,directory TEXT UNIQUE NOT NULL,git_common TEXT NOT NULL,previous_project TEXT NOT NULL DEFAULT '')"
@@ -2804,6 +2816,65 @@
         "type": "INTEGER",
         "notNull": true,
         "default": "1"
+      }
+    ],
+    "work_openings": [
+      {
+        "name": "session",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "generation",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "owner",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "request",
+        "type": "TEXT",
+        "notNull": true
+      }
+    ],
+    "work_requests": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "binding",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "task",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "note",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "session",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "workspace",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "asked",
+        "type": "INTEGER",
+        "notNull": true
       }
     ],
     "workspaces": [

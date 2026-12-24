@@ -43,6 +43,7 @@ var purgedSessionTables = []struct{ name, where string }{
 	{"session_roles", "session=:key"},
 	{"check_rounds", "session=:key"},
 	{"task_reviews", "session=:key"},
+	{"work_openings", "session=:key"},
 	{"session_resume", "session=:key"},
 	// What the user let the session reach in another Project.
 	{"boundary_grants", "session=:key"},
@@ -79,6 +80,8 @@ var keptSessionTables = map[string]string{
 	// What happened to a task or a note stays true: it names the session by its
 	// title and holds nothing of the conversation.
 	"task_history": "history of a task or a note of the Project",
+	// Retrying a completed assignment after deletion must not open a new session.
+	"work_requests": "request IDs that have already been used",
 	// A Workspace's or a Project's panel outlives the session that wrote it:
 	// it shows the writer as gone, and its buttons are refused (410).
 	"scoped_surfaces": "belongs to its Workspace or Project",

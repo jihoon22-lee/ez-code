@@ -5,18 +5,13 @@ import { createTask } from "../../lib/work";
 import { useAppStore } from "../../store/app-store";
 import { taskArrived } from "../../store/work";
 import { refusalText } from "../../store/work-actions";
-import { draftKey, keepWorkDraft, useWorkDraft, workDraft } from "../../store/work-drafts";
+import { attemptCreation, draftKey, keepWorkDraft, useUnansweredCreations, useWorkDraft, workDraft } from "../../store/work-drafts";
 import { Button, IconButton, Input, Select } from "../../ui/primitives";
 import { useAddProject } from "./use-add-project";
 
 const KEY = draftKey("task", "line");
+const OUTBOX = "pending-task:";
 const keep = (title: string) => keepWorkDraft(KEY, title ? { base: 0, fields: { title } } : null);
-
-interface Refused {
-  title: string;
-  project: string;
-  why: string;
-}
 
 /**
  * The line that adds a task at once and is ready for the next. What the Daemon
@@ -28,22 +23,27 @@ export function QuickAdd({ project, onAdded }: { project: string; onAdded: (id: 
   const [target, setTarget] = useAddProject(project);
   const title = useWorkDraft(KEY)?.fields.title ?? "";
   const [problem, setProblem] = useState("");
-  const [refused, setRefused] = useState<Refused[]>([]);
+  const refused = useUnansweredCreations(OUTBOX);
   const [told, setTold] = useState("");
   // One after another, so that the tasks get the order they were typed in.
   const last = useRef<Promise<void>>(Promise.resolve());
 
-  const send = (text: string, to: string) => {
+  const send = (text: string, to: string, creation: ReturnType<typeof attemptCreation>) => {
+    const key = OUTBOX + creation.id;
+    const fields = { title: text, project: to };
+    keepWorkDraft(key, { base: 0, fields, creation, sending: true });
     last.current = last.current.then(async () => {
       try {
-        const task = await createTask(to, { title: text });
+        const task = await createTask(to, { title: text }, creation.id);
+        keepWorkDraft(key, null);
         taskArrived(to, task);
         setTold(`#${task.number} ${task.title} 작업을 추가했습니다.`);
         onAdded(task.id);
       } catch (err) {
         const why = refusalText(err);
-        if (workDraft(KEY)) return setRefused((list) => [...list, { title: text, project: to, why }]);
-        keep(text);
+        if (workDraft(KEY)) return keepWorkDraft(key, { base: 0, fields: { ...fields, why }, creation });
+        keepWorkDraft(KEY, { base: 0, fields, creation });
+        keepWorkDraft(key, null);
         setProblem(why);
       }
     });
@@ -51,11 +51,11 @@ export function QuickAdd({ project, onAdded }: { project: string; onAdded: (id: 
   const add = () => {
     const text = title.trim();
     if (!text || !target) return;
+    const creation = attemptCreation(KEY, target, { title: text });
+    send(text, target, creation);
     keep("");
     setProblem("");
-    send(text, target);
   };
-  const take = (item: Refused) => setRefused((list) => list.filter((r) => r !== item));
 
   return (
     <div className="space-y-1.5">
@@ -103,25 +103,21 @@ export function QuickAdd({ project, onAdded }: { project: string; onAdded: (id: 
           추가하지 못했습니다. {problem}
         </p>
       )}
-      {refused.map((item, i) => (
-        <div key={i} role="alert" className="flex items-center gap-1 text-[12px]">
-          <p className="flex-1 min-w-0 text-danger break-words">
-            ‘{item.title}’ 작업을 추가하지 못했습니다. {item.why}
-          </p>
-          <Button
-            size="xs"
-            onClick={() => {
-              take(item);
-              send(item.title, item.project);
-            }}
-          >
-            다시 시도
-          </Button>
-          <Button size="xs" variant="ghost" onClick={() => take(item)}>
-            버리기
-          </Button>
-        </div>
-      ))}
+      {refused.map((key) => {
+        const item = workDraft(key);
+        if (!item?.creation) return null;
+        const { fields: { title, project: to, why }, creation } = item;
+        if ((project && project !== to) || !projects.some((p) => p.id === to)) return null;
+        return (
+          <div key={key} role="alert" className="flex items-center gap-1 text-[12px]">
+            <p className="flex-1 min-w-0 text-danger break-words">
+              ‘{title}’ {why ? `작업을 추가하지 못했습니다. ${why}` : "작업의 저장 결과를 확인하지 못했습니다."}
+            </p>
+            <Button size="xs" onClick={() => send(title, to, creation)}>다시 시도</Button>
+            <Button size="xs" variant="ghost" onClick={() => keepWorkDraft(key, null)}>버리기</Button>
+          </div>
+        );
+      })}
       <p role="status" className="sr-only">
         {told}
       </p>

@@ -39,3 +39,25 @@ it("begins without what it cannot read", async () => {
   sessionStorage.setItem(STORAGE_KEY, "{");
   expect((await loaded()).workDraft("good")).toBeUndefined();
 });
+
+it("reuses the saved ID only for the same creation in the same project", async () => {
+  const s = await loaded();
+  const key = s.draftKey("note", "");
+  const body = { title: "메모" };
+  s.keepWorkDraft(key, { base: 0, fields: body });
+  const first = s.attemptCreation(key, "p", body);
+  const after = await loaded();
+  expect(after.attemptCreation(key, "p", body)).toEqual(first);
+  const moved = after.attemptCreation(key, "q", body);
+  expect(moved.id).not.toBe(first.id);
+  expect(after.attemptCreation(key, "q", { title: "새 메모" }).id).not.toBe(moved.id);
+});
+
+it("keeps a pending line across reload, but only the live tab can be sending it", async () => {
+  const { keepWorkDraft, attemptCreation } = await loaded();
+  const fields = { title: "결과를 기다리는 중", project: "p" };
+  const creation = attemptCreation("task:line", "p", { title: fields.title });
+  keepWorkDraft("pending-task:" + creation.id, { base: 0, fields, creation, sending: true });
+  const { workDraft } = await loaded();
+  expect(workDraft("pending-task:" + creation.id)).toEqual({ base: 0, fields, creation });
+});

@@ -169,6 +169,29 @@ func assertTerminalFixtureGone(t *testing.T, pid int, identity terminalChildIden
 	}
 }
 
+// Adoption of a detached process can precede Bash reclaiming the foreground
+// and starting Readline. An EOF typed in canonical mode in that interval can
+// be consumed by the mode change, before the shell starts reading the line.
+func waitForShellInput(t *testing.T, f *terminalProcessFixture) {
+	t.Helper()
+	master, err := f.terminalProcess.(*workspacePTY).master.SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	terminalFixtureWait(t, func() bool {
+		var ready bool
+		if err := master.Control(func(fd uintptr) {
+			sid, sidErr := unix.IoctlGetInt(int(fd), unix.TIOCGSID)
+			group, groupErr := unix.IoctlGetInt(int(fd), unix.TIOCGPGRP)
+			mode, modeErr := unix.IoctlGetTermios(int(fd), unix.TCGETS)
+			ready = sidErr == nil && groupErr == nil && sid == group && modeErr == nil && mode.Lflag&unix.ICANON == 0
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return ready
+	}, "shell did not resume reading input")
+}
+
 func TestWorkspacePTYControlsAndOwnedDescendants(t *testing.T) {
 	base := t.TempDir()
 	aDir, bDir := filepath.Join(base, "a"), filepath.Join(base, "b")
@@ -248,6 +271,7 @@ time.sleep(60)
 
 	c := startTerminalFixture(t, aDir)
 	pid, identity := detachedTerminalFixture(t, c, fixture, filepath.Join(base, "pid-c"))
+	waitForShellInput(t, c)
 	c.send(t, "\x04")
 	if rc := c.finish(t); rc != 0 {
 		t.Fatalf("terminal EOF exit status = %d", rc)

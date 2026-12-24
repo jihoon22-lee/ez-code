@@ -75,8 +75,8 @@ export function fetchTask(project: string, ref: string, signal?: AbortSignal): P
   return api<Task>(taskPath(project, ref), { signal });
 }
 
-export function createTask(project: string, draft: TaskDraft): Promise<Task> {
-  return api<Task>(of(project, "tasks"), { body: draft });
+export function createTask(project: string, draft: TaskDraft, requestId: string): Promise<Task> {
+  return api<Task>(of(project, "tasks"), { body: { ...draft, requestId } });
 }
 
 /** `revision` is that of the task the change was made from. Refused with TASK_CHANGED when it is not the latest. */
@@ -130,8 +130,8 @@ export function fetchNote(project: string, id: string, signal?: AbortSignal): Pr
   return api<Note>(notePath(project, id), { signal });
 }
 
-export function createNote(project: string, draft: NoteDraft): Promise<Note> {
-  return api<Note>(of(project, "notes"), { body: draft });
+export function createNote(project: string, draft: NoteDraft, requestId: string): Promise<Note> {
+  return api<Note>(of(project, "notes"), { body: { ...draft, requestId } });
 }
 
 /** Refused with TASK_CHANGED, as updateTask. */
