@@ -54,20 +54,22 @@ func (c *codexCard) add(label, text string) {
 // path adds a path and, when links lead it elsewhere, the place it really is.
 func (c *codexCard) path(label, path, dir string) {
 	c.add(label, path)
-	c.leads(path, dir)
+	c.leads(path, dir, dir)
 }
 
-func (c *codexCard) leads(path, dir string) {
-	ends := codexEnds(dir, path)
+// leads takes a path from the folder at. Only for the session's own folder it
+// goes without saying where a link to it leads.
+func (c *codexCard) leads(path, at, dir string) {
+	ends := codexEnds(at, path)
 	if len(ends) == 0 {
 		c.note("→ 이 경로가 실제로 어디를 가리키는지 확인하지 못했습니다.")
 	}
 	plain := path
 	if !filepath.IsAbs(path) {
-		plain = dir + "/" + path
+		plain = at + "/" + path
 	}
 	plain = filepath.Clean(plain)
-	folder, _ := linkEnd(dir) // every file is behind a link to the folder itself
+	folder, _ := linkEnd(dir)
 	below, inside := strings.CutPrefix(plain+"/", filepath.Clean(dir)+"/")
 	for _, end := range ends {
 		if end != plain && (!inside || end != filepath.Join(folder, below)) {
@@ -100,7 +102,7 @@ var codexKey = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}$`)
 // place shows where a request applies when that is not the session's folder.
 func (c *codexCard) place(p obj, dir string) {
 	if cwd := str(p["cwd"]); cwd != "" && (dir == "" || filepath.Clean(cwd) != filepath.Clean(dir)) {
-		c.add("폴더", cwd)
+		c.path("폴더", cwd, dir)
 	}
 	if where := str(p["environmentId"]); where != "local" {
 		c.add("실행 환경", where)
@@ -191,7 +193,7 @@ func codexCommandApproval(c *codexCard, p, payload obj, dir string) func(pending
 	c.add(label, command)
 	c.place(p, dir)
 	if extra := object(p["additionalPermissions"]); extra != nil {
-		codexAccess(c, extra, cmp.Or(str(p["cwd"]), dir))
+		codexAccess(c, extra, cmp.Or(str(p["cwd"]), dir), dir)
 	}
 	c.add("이유", str(p["reason"]))
 	// The actions are Codex' reading of the command above. The amendments are
@@ -258,7 +260,7 @@ func codexEnds(dir, path string) []string {
 
 func codexPermissionApproval(c *codexCard, p, payload obj, dir string) func(pendingAttentionAnswer) obj {
 	payload["action"], payload["save"] = "추가 권한", []any{"이 세션 동안 위의 권한"}
-	shown := codexAccess(c, object(p["permissions"]), cmp.Or(str(p["cwd"]), dir))
+	shown := codexAccess(c, object(p["permissions"]), cmp.Or(str(p["cwd"]), dir), dir)
 	if len(shown) == 0 {
 		c.refuse("내용이 없는 권한 요청")
 	}
@@ -278,9 +280,9 @@ func codexPermissionApproval(c *codexCard, p, payload obj, dir string) func(pend
 }
 
 // codexAccess shows permissions and returns those it has shown, which is all
-// that is ever granted. One it does not know refuses the request. dir is where
+// that is ever granted. One it does not know refuses the request. at is where
 // the request applies, which need not be the session's folder.
-func codexAccess(c *codexCard, wants obj, dir string) obj {
+func codexAccess(c *codexCard, wants obj, at, dir string) obj {
 	shown := obj{}
 	unknown := func(key string, value any) {
 		c.refuse("ez-code가 모르는 권한 ‘" + codexLine(clippedText(key+" "+codexExact(value), 200)) + "’")
@@ -303,7 +305,7 @@ func codexAccess(c *codexCard, wants obj, dir string) obj {
 				shown[key] = obj{"enabled": true}
 			}
 		case key == "fileSystem":
-			if files := codexFileAccess(c, object(value), dir, unknown); len(files) > 0 {
+			if files := codexFileAccess(c, object(value), at, dir, unknown); len(files) > 0 {
 				shown[key] = files
 			} else if object(value) == nil {
 				unknown(key, value)
@@ -315,7 +317,7 @@ func codexAccess(c *codexCard, wants obj, dir string) obj {
 	return shown
 }
 
-func codexFileAccess(c *codexCard, wants obj, dir string, unknown func(string, any)) obj {
+func codexFileAccess(c *codexCard, wants obj, at, dir string, unknown func(string, any)) obj {
 	names := map[string]string{"read": "읽기", "write": "쓰기", "deny": "접근 금지"}
 	shown := obj{}
 	for _, key := range slices.Sorted(maps.Keys(wants)) {
@@ -341,7 +343,7 @@ func codexFileAccess(c *codexCard, wants obj, dir string, unknown func(string, a
 				}
 				c.add(names[access]+kind, place)
 				if from != "" {
-					c.leads(from, dir)
+					c.leads(from, at, dir)
 				}
 			}
 			if len(list) > 0 {

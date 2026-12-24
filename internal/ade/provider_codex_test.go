@@ -854,7 +854,7 @@ func TestCodexSaysWhereALinkLeads(t *testing.T) {
 		glob := func(pattern string) obj {
 			return obj{"access": "read", "path": obj{"type": "glob_pattern", "pattern": pattern}}
 		}
-		shown := codexAccess(card, obj{"fileSystem": obj{"entries": []any{root("away"), root("src"), glob(in + "away/x*/**"), glob("away/*.go"), glob("*.go"), glob(in + "src/*")}}}, at(folder))
+		shown := codexAccess(card, obj{"fileSystem": obj{"entries": []any{root("away"), root("src"), glob(in + "away/x*/**"), glob("away/*.go"), glob("*.go"), glob(in + "src/*")}}}, at(folder), at(folder))
 		want = []any{"쓰기 (프로젝트 폴더 기준): away", "→ 실제 위치: " + at("out"), "쓰기 (프로젝트 폴더 기준): src",
 			"읽기 (패턴): " + in + "away/x*/**", "→ 실제 위치: " + at("out"), "읽기 (패턴): away/*.go", "→ 실제 위치: " + at("out"), "읽기 (패턴): *.go", "읽기 (패턴): " + in + "src/*"}
 		if !slices.Equal(card.lines, want) || card.problem != "" || len(shown) != 1 {
@@ -872,9 +872,17 @@ func TestCodexSaysWhereALinkLeads(t *testing.T) {
 			if !slices.Contains(card.lines, any("→ 실제 위치: "+at("out"))) {
 				t.Errorf("%s: another folder's = %q", folder, card.lines)
 			}
+			card = &codexCard{} // or be about one behind a link
+			whole := obj{"access": "write", "path": obj{"type": "path", "path": in + "away/x"}}
+			ask(card, obj{"environmentId": "local", "cwd": in + "away", "more": obj{"fileSystem": obj{"entries": []any{root("y"), whole}}}})
+			for _, want := range []string{"→ 실제 위치: " + at("out"), "→ 실제 위치: " + at("out/x"), "→ 실제 위치: " + at("out/y")} {
+				if !slices.Contains(card.lines, any(want)) {
+					t.Errorf("%s: a folder behind a link = %q, want %s", folder, card.lines, want)
+				}
+			}
 		}
 		card = &codexCard{}
-		codexAccess(card, obj{"fileSystem": obj{"entries": []any{root("/etc")}}}, at(folder))
+		codexAccess(card, obj{"fileSystem": obj{"entries": []any{root("/etc")}}}, at(folder), at(folder))
 		if card.problem == "" {
 			t.Errorf("%s: a place outside passed as one of the project", folder)
 		}
