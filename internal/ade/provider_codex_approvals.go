@@ -51,6 +51,27 @@ func (c *codexCard) add(label, text string) {
 	}
 }
 
+// path adds a path and, when links lead it elsewhere, the place it really is.
+func (c *codexCard) path(label, path, dir string) {
+	c.add(label, path)
+	ends := codexEnds(dir, path)
+	if len(ends) == 0 {
+		c.note("→ 이 경로가 실제로 어디를 가리키는지 확인하지 못했습니다.")
+	}
+	plain := path
+	if !filepath.IsAbs(path) {
+		plain = dir + "/" + path
+	}
+	plain = filepath.Clean(plain)
+	folder, _ := linkEnd(dir) // every file is behind a link to the folder itself
+	below, inside := strings.CutPrefix(plain, filepath.Clean(dir)+"/")
+	for _, end := range ends {
+		if end != plain && (!inside || end != filepath.Join(folder, below)) {
+			c.add("→ 실제 위치", end)
+		}
+	}
+}
+
 // note is a line of ez-code's own.
 func (c *codexCard) note(text string) { c.lines = append(c.lines, text) }
 
@@ -189,11 +210,11 @@ func codexChangeApproval(c *codexCard, p, payload obj, change *codexItem, dir st
 			if codexWithin(dir, edit.path) {
 				inside = append(inside, edit)
 			} else {
-				c.add("세션 폴더 밖 "+change.label(edit), edit.path)
+				c.path("세션 폴더 밖 "+change.label(edit), edit.path, dir)
 			}
 		}
 		for _, edit := range inside {
-			c.add(change.label(edit), edit.path)
+			c.path(change.label(edit), edit.path, dir)
 		}
 		if object(object(change.part["state"])["metadata"])["truncated"] == true {
 			c.note("변경 내용이 길어 대화에는 앞부분만 보입니다.")
@@ -201,7 +222,7 @@ func codexChangeApproval(c *codexCard, p, payload obj, change *codexItem, dir st
 	}
 	covers := "이 세션에서 위의 파일을 다시 변경"
 	if root := str(p["grantRoot"]); root != "" {
-		c.add("쓰기 허용 범위", root)
+		c.path("쓰기 허용 범위", root, dir)
 		covers = "이 세션에서 위의 파일과 쓰기 허용 범위 전체를 변경"
 	}
 	c.place(p, dir)
@@ -210,13 +231,25 @@ func codexChangeApproval(c *codexCard, p, payload obj, change *codexItem, dir st
 	return codexDecision(p, payload, covers)
 }
 
-// codexWithin is true for a path below the folder. An unknown folder has none.
+// codexWithin is true for a path that ends below the folder, whatever links are
+// on the way. An unknown folder has none, and neither has an unknown end.
 func codexWithin(dir, path string) bool {
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(dir, path)
+	folder, known := linkEnd(dir)
+	ends := codexEnds(dir, path)
+	return dir != "" && known && len(ends) > 0 && !slices.ContainsFunc(ends, func(end string) bool {
+		rel, err := filepath.Rel(folder, end)
+		return err != nil || !filepath.IsLocal(rel)
+	})
+}
+
+func codexEnds(dir, path string) []string {
+	switch {
+	case filepath.IsAbs(path):
+		return pathEnds(path)
+	case dir == "":
+		return nil
 	}
-	rel, err := filepath.Rel(dir, path)
-	return dir != "" && err == nil && filepath.IsLocal(rel)
+	return pathEnds(dir + "/" + path)
 }
 
 func codexPermissionApproval(c *codexCard, p, payload obj, dir string) func(pendingAttentionAnswer) obj {
@@ -301,7 +334,11 @@ func codexFileAccess(c *codexCard, wants obj, unknown func(string, any)) obj {
 					unknown(key, v)
 					continue
 				}
-				c.add(names[access]+kind, place)
+				if kind == "" {
+					c.path(names[access], place, "")
+				} else {
+					c.add(names[access]+kind, place)
+				}
 			}
 			if len(list) > 0 {
 				shown[key] = list

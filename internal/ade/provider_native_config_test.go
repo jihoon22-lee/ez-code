@@ -344,6 +344,7 @@ func TestProviderCreateRefusesAnOverlappingProfile(t *testing.T) {
 		filepath.Join(home, ".local", "share", "opencode"),
 		filepath.Join(home, ".opencode"),
 		filepath.Join(home, ".codex"),
+		filepath.Join(home, ".claude", "nested"),
 	} {
 		w := f.call("POST", "/api/providers", obj{"id": "p2" + string(rune('a'+i)), "executable": executable, "profile": profile})
 		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "프로필") {
@@ -384,5 +385,45 @@ func TestProviderCreateRefusesAnOverlappingProfile(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(fresh, "home")); err != nil {
 		t.Fatal("the accepted profile was not prepared")
+	}
+}
+
+// The CLIs of the user's own work in the user's own profile, one Provider in
+// each. Another account of theirs is another profile.
+func TestProviderCreateTakesTheUsersOwnProfile(t *testing.T) {
+	f := newNativeConfigFixture(t, Config{})
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, cli := range []struct{ protocol, folder, variable, version string }{
+		{protocolCodex, ".codex", codexHome, "codex-cli " + codexVerified},
+		{protocolClaude, ".claude", claudeHome, claudeVerified + " (Claude Code)"},
+	} {
+		t.Setenv(cli.variable, "")
+		executable := filepath.Join(t.TempDir(), "cli")
+		if err := os.WriteFile(executable, []byte("#!/bin/sh\necho '"+cli.version+"'\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		add := func(id string, env obj, want int) {
+			t.Helper()
+			w := f.call("POST", "/api/providers", obj{"id": id, "protocol": cli.protocol, "executable": executable, "management": "external", "startupPolicy": "manual", "env": env})
+			if w.Code != want {
+				t.Errorf("%s: %d %s", id, w.Code, w.Body.String())
+			}
+		}
+		one, two := strings.Trim(cli.folder, "."), strings.Trim(cli.folder, ".")+"-work"
+		work := filepath.Join(home, two)
+		add(one, nil, http.StatusOK)
+		add("again", nil, http.StatusConflict)
+		add(two, obj{cli.variable: work}, http.StatusOK)
+		add("again", obj{cli.variable: work}, http.StatusConflict)
+		configs, err := readProvidersJSON()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range configs {
+			if want := map[string]string{one: filepath.Join(home, cli.folder), two: work}[c.ID]; want != "" && c.Profile != want {
+				t.Errorf("%s works in %s", c.ID, c.Profile)
+			}
+		}
 	}
 }

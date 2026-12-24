@@ -211,10 +211,8 @@ func (c *acpCard) file(name, path string) {
 	}
 }
 
-// leads is where a path ends, or nothing when only the CLI knows. Behind a link
-// ".." has two meanings: some programs take the name before it away without a
-// look, for others it is the folder above the one the link leads to.
-func (c *acpCard) leads(path string) (ends []string) {
+// leads is where a path ends, or nothing when only the CLI knows.
+func (c *acpCard) leads(path string) []string {
 	if path != strings.TrimSpace(path) {
 		return nil
 	}
@@ -224,16 +222,7 @@ func (c *acpCard) leads(path string) (ends []string) {
 		}
 		path = c.dir + "/" + path
 	}
-	for _, form := range []string{path, filepath.Clean(path)} {
-		end, ok := linkEnd(form)
-		if !ok {
-			return nil
-		}
-		if !slices.Contains(ends, end) {
-			ends = append(ends, end)
-		}
-	}
-	return ends
+	return pathEnds(path)
 }
 
 // content shows what the agent adds to the call. The type of a block tells

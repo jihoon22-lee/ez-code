@@ -65,35 +65,49 @@ func pathsOverlap(a, b string) bool {
 	return a == b || strings.HasPrefix(a, strings.TrimSuffix(b, sep)+sep) || strings.HasPrefix(b, strings.TrimSuffix(a, sep)+sep)
 }
 
-// userNativeDirs lists the user's own OpenCode and Codex directories. Both the
-// variable and the default location are listed, since either may be what the
-// user's own tools read.
-func userNativeDirs() []string {
+// userNativeDirs lists the user's own directories of OpenCode, Codex and Claude
+// Code. Both the variable and the default location are listed, since either may
+// be what the user's own tools read. The CLI that c is of the user's own uses
+// its directory as they do, so that one is not among them.
+func userNativeDirs(c Config) []string {
 	var dirs []string
 	home, _ := os.UserHomeDir()
 	if home != "" {
 		dirs = append(dirs,
 			filepath.Join(home, ".config", "opencode"),
 			filepath.Join(home, ".local", "share", "opencode"),
-			filepath.Join(home, ".opencode"),
-			filepath.Join(home, ".codex"))
+			filepath.Join(home, ".opencode"))
+	}
+	for _, own := range []struct{ protocol, folder, variable string }{{protocolCodex, ".codex", codexHome}, {protocolClaude, ".claude", claudeHome}} {
+		if ownsProfile(c) && c.Protocol == own.protocol {
+			continue
+		}
+		if home != "" {
+			dirs = append(dirs, filepath.Join(home, own.folder))
+		}
+		if dir := os.Getenv(own.variable); filepath.IsAbs(dir) {
+			dirs = append(dirs, dir)
+		}
 	}
 	for _, key := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME"} {
 		if base := os.Getenv(key); filepath.IsAbs(base) {
 			dirs = append(dirs, filepath.Join(base, "opencode"))
 		}
 	}
-	if codex := os.Getenv("CODEX_HOME"); filepath.IsAbs(codex) {
-		dirs = append(dirs, codex)
-	}
 	return dirs
+}
+
+// ownsProfile: the user's own CLI, which works in the user's own profile and
+// has no other there.
+func ownsProfile(c Config) bool {
+	return c.Management == "external" && (c.Protocol == protocolCodex || c.Protocol == protocolClaude)
 }
 
 // profileConflict explains why profile cannot be a new provider's profile, or
 // returns "". The Daemon would otherwise find the overlap only at its next
 // start and then mark both providers invalid; a profile that holds the
-// instance root or the user's own OpenCode or Codex files would let the
-// provider rewrite them.
+// instance root or the files of the user's own CLIs would let the provider
+// rewrite them.
 func profileConflict(c Config, configs []Config) string {
 	profile := c.Profile
 	path := resolveExistingPath(profile)
@@ -111,9 +125,9 @@ func profileConflict(c Config, configs []Config) string {
 	if home, _ := os.UserHomeDir(); home != "" && path == resolveExistingPath(home) {
 		return "홈 디렉터리는 프로필 경로로 쓸 수 없습니다. 다른 프로필 경로를 입력하세요."
 	}
-	for _, dir := range userNativeDirs() {
+	for _, dir := range userNativeDirs(c) {
 		if pathsOverlap(path, resolveExistingPath(dir)) {
-			return "프로필 경로가 사용자의 OpenCode 또는 Codex 디렉터리와 겹칩니다. 다른 프로필 경로를 입력하세요."
+			return "프로필 경로가 사용자의 OpenCode, Codex 또는 Claude Code 디렉터리와 겹칩니다. 다른 프로필 경로를 입력하세요."
 		}
 	}
 	return ""
@@ -249,6 +263,9 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 		if in.Profile == "" {
 			if isAgentProtocol(in.Protocol) && mgmt == "external" {
 				in.Profile = defaultAgentProfile(in.Protocol)
+				if c := (Config{Protocol: in.Protocol, Management: mgmt, Profile: in.Profile, Env: in.Env}); ownsProfile(c) {
+					in.Profile = resolveAgentDir(c) // another account is another profile
+				}
 			}
 			if in.Profile == "" {
 				in.Profile = filepath.Join(Root(), "profiles", in.ID)

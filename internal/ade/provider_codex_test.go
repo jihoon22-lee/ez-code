@@ -796,7 +796,7 @@ func TestCodexSaysWhatAChangeOverwrites(t *testing.T) {
 		{"path": at("from"), "kind": obj{"type": "update", "move_path": at("target")}, "diff": "@@ -1 +1 @@\n-mine\n+b\n"}}}
 	c.says("item/started", obj{"threadId": "s1", "turnId": "turn-0", "item": item})
 	c.asks("call", "item/fileChange/requestApproval", obj{"threadId": "s1", "turnId": "turn-0", "itemId": "call"})
-	want := []any{"세션 폴더 밖 덮어쓰기 (이미 있는 파일): " + at("old"), "세션 폴더 밖 덮어쓰기 (이미 있는 파일): " + at("link"), "세션 폴더 밖 추가: " + at("new"),
+	want := []any{"세션 폴더 밖 덮어쓰기 (이미 있는 파일): " + at("old"), "세션 폴더 밖 덮어쓰기 (이미 있는 파일): " + at("link"), "→ 실제 위치: " + at("nowhere"), "세션 폴더 밖 추가: " + at("new"),
 		"세션 폴더 밖 수정: " + at("from"), "세션 폴더 밖 이동 대상, 덮어쓰기 (이미 있는 파일): " + at("target")}
 	if got := rows(c.list("permission/request")[0]["resources"]); !slices.Equal(got, want) {
 		t.Errorf("card = %q", got)
@@ -811,6 +811,41 @@ func TestCodexSaysWhatAChangeOverwrites(t *testing.T) {
 		diff := str(object(object(object(rows(c.list("session/s1/message")[0]["content"])[0])["state"])["metadata"])["diff"])
 		if strings.Count(diff, "덮어쓰기 (이미 있는 파일): ") != 3 || strings.Count(diff, "--- /dev/null") != 1 {
 			t.Errorf("done %v: diff = %s", done, diff)
+		}
+	}
+}
+
+// A link inside the folder can lead out of it, also to where nothing is yet.
+func TestCodexSaysWhereALinkLeads(t *testing.T) {
+	root := t.TempDir()
+	at := func(name string) string { return filepath.Join(root, name) }
+	for _, dir := range []string{"work/src", "out"} {
+		if err := os.MkdirAll(at(dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, to := range map[string]string{"work/away": "../out", "work/new": at("out/later"), "work/near": "src", "work/loop": "loop", "alias": "work"} {
+		if err := os.Symlink(to, at(link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, folder := range []string{"work", "alias"} { // the folder itself may be a link
+		card := &codexCard{}
+		item := &codexItem{part: obj{}}
+		var changes []any
+		in := at(folder) + "/"
+		for _, path := range []string{in + "away/a", in + "new", in + "near/b", in + "loop", in + "src/c", in + "away/../d", "away/e"} {
+			changes = append(changes, obj{"path": path, "kind": obj{"type": "update"}, "diff": "@@ -1 +1 @@\n-a\n+b\n"})
+		}
+		item.change(changes, at(folder))
+		codexChangeApproval(card, obj{"environmentId": "local", "grantRoot": at(folder + "/away")}, obj{}, item, at(folder))
+		want := []any{"세션 폴더 밖 수정: " + in + "away/a", "→ 실제 위치: " + at("out/a"), "세션 폴더 밖 수정: " + in + "new", "→ 실제 위치: " + at("out/later"),
+			"세션 폴더 밖 수정: " + in + "loop", "→ 이 경로가 실제로 어디를 가리키는지 확인하지 못했습니다.",
+			"세션 폴더 밖 수정: " + in + "away/../d", "→ 실제 위치: " + at("d"), "세션 폴더 밖 수정: away/e", "→ 실제 위치: " + at("out/e"),
+			"수정: " + in + "near/b", "→ 실제 위치: " + at("work/src/b"), "수정: " + in + "src/c",
+			"쓰기 허용 범위: " + in + "away", "→ 실제 위치: " + at("out")}
+		if !slices.Equal(card.lines, want) || card.problem != "" {
+			t.Errorf("%s: card = %q (%s)", folder, card.lines, card.problem)
 		}
 	}
 }
