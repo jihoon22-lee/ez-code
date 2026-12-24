@@ -2,6 +2,7 @@ package ade
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -104,9 +105,11 @@ func startPiRPCProviderWithSurfaces(ctx context.Context, c Config, workspace str
 		}
 	}
 
+	// Pi says its version nowhere in its protocol, and a file outside the
+	// instance may have been replaced since it was registered.
 	version := c.Version
-	if version == "" {
-		version = detectProviderVersion(ctx, protocolPiRPC, c.Executable)
+	if version == "" || c.Management == "external" {
+		version = cmp.Or(detectProviderVersion(ctx, protocolPiRPC, c.Executable), version)
 	}
 
 	adapter := &piRPCAdapter{

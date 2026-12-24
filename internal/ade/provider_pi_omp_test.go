@@ -335,6 +335,33 @@ func TestPiThinkingLevels(t *testing.T) {
 	}
 }
 
+// A Pi outside the instance may have been replaced since it was registered.
+func TestPiExternalVersionIsReadAtEachStart(t *testing.T) {
+	for management, want := range map[string]string{"external": "1.11.0", "managed": "1.10.0"} {
+		t.Run(management, func(t *testing.T) {
+			dir := t.TempDir()
+			bin := filepath.Join(dir, "mock-pi")
+			script := "#!/bin/sh\n[ \"$1\" = --version ] && { echo 1.11.0; exit 0; }\nexec cat >/dev/null\n"
+			if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			p, err := startPiRPCProvider(ctx, Config{
+				ID: "pi-mock", Name: "Pi Mock", Version: "1.10.0", Protocol: protocolPiRPC,
+				Executable: bin, Profile: filepath.Join(dir, "profile"), Management: management,
+			}, dir, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { cancel(); <-p.exited }()
+			if p.Version != want {
+				t.Fatalf("version = %q, want %q", p.Version, want)
+			}
+		})
+	}
+}
+
 func TestPiRPCAdapterMockEndToEnd(t *testing.T) {
 	dir := t.TempDir()
 	profile := filepath.Join(dir, "pi-profile")

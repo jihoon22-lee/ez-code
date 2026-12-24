@@ -358,6 +358,7 @@ func TestRoundsAfterAFailureAndARestart(t *testing.T) {
 	f.s.tasks.follow(t.Context())
 	f.idle(t)
 	// The Daemon ends here; the next one finds the checks through.
+	f.end()
 	next := newTaskService(f.s, f.db, f.gate)
 	next.now = later
 	f.s.tasks = next
