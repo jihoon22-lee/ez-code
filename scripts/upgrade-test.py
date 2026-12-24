@@ -567,6 +567,8 @@ def main():
     # Gateway answers for its state without asking that service.)
     has_pairs = "usage-provider-model-v1" in published["ipc"]["provides"]
     bench_file = '{"enabled":true,"port":12345}' if has_pairs else None
+    # v0.12.0 brought repeats by an interval, together with the tasks.
+    knows_repeats = "tasks-v1" in published["ipc"]["provides"]
     if bench_file:
         (ROOT / "bench.json").write_text(bench_file)
     supervisor = None
@@ -1121,10 +1123,10 @@ def main():
             message="The published release did not notify the registered browser",
         )
         notified = len(pushes.got)
-        # It sees no time in the schedule it does not know.
+        # A release before v0.12.0 sees no time in the schedule it does not know.
         kept = ledger("SELECT id, next, last_at FROM prompt_schedules")
         assert sorted(kept) == sorted([(planned["id"], planned["next"], 0), (weekly["id"], 0, 0)]), kept
-        assert {row["id"]: row["next"] for row in api("/api/schedules")["schedules"]} == {planned["id"]: planned["next"], weekly["id"]: 0}
+        assert {row["id"]: row["next"] for row in api("/api/schedules")["schedules"]} == {planned["id"]: planned["next"], weekly["id"]: weekly["next"] if knows_repeats else 0}
         # The token the candidate issued opens the same Project there, and
         # its row is left alone.
         assert served(card, bearer) == (200, "application/json"), served(card, bearer)

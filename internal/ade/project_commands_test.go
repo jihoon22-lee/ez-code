@@ -22,18 +22,20 @@ import (
 type commandsFixture struct {
 	*assignFixture
 	inbox chan pushMessage
+	end   func() // ends the runs and what follows from them
 }
 
 func newCommandsFixture(t *testing.T) *commandsFixture {
 	t.Helper()
 	t.Setenv("EZ_TERMINAL_CLEAN_SHELL", "1")
-	f := &commandsFixture{newAssignFixture(t), make(chan pushMessage, 16)}
+	f := &commandsFixture{assignFixture: newAssignFixture(t), inbox: make(chan pushMessage, 16)}
 	f.s.push = &pushService{inbox: f.inbox, now: time.Now}
 	f.s.commands = newCommandService(f.s, f.db, f.gate)
 	f.s.commands.routes(f.mux)
 	ctx, stop := context.WithCancel(context.Background())
 	f.s.commands.run(ctx)
-	t.Cleanup(func() { stop(); f.s.commands.loop.Wait() })
+	f.end = func() { stop(); f.s.commands.loop.Wait() }
+	t.Cleanup(f.end)
 	return f
 }
 
