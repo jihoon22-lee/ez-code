@@ -417,6 +417,10 @@ var registrySteps = []storeStep{
 	{stmt: `CREATE TABLE IF NOT EXISTS check_rounds(session TEXT PRIMARY KEY, task TEXT NOT NULL, since INTEGER NOT NULL,
 		heard INTEGER NOT NULL, ended INTEGER NOT NULL, tries INTEGER NOT NULL, state TEXT NOT NULL,
 		began INTEGER NOT NULL, runs TEXT NOT NULL)`},
+	// v0.12.0: the sessions that look whether a task meets its criteria
+	// (task_review.go), the commit they compare with, and what became of them.
+	{stmt: `CREATE TABLE IF NOT EXISTS task_reviews(session TEXT PRIMARY KEY, place TEXT NOT NULL, task TEXT NOT NULL,
+		base TEXT NOT NULL, began INTEGER NOT NULL, state TEXT NOT NULL)`},
 	// v0.12.0: the user's presets (presets.go), and the role that a session was
 	// opened with.
 	{stmt: `CREATE TABLE IF NOT EXISTS agent_presets(id TEXT PRIMARY KEY, name TEXT NOT NULL,

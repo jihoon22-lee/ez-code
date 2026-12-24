@@ -851,6 +851,15 @@ export interface HandoffAnswer {
   asked: boolean;
 }
 
+/** taskReview is what a browser asks for. */
+export interface TaskReviewRequest {
+  /** 32 hex digits */
+  requestId: string;
+  provider: string;
+  model: string;
+  variant?: string;
+}
+
 /** Named is a task by its number and title. */
 export interface TaskName {
   id: string;

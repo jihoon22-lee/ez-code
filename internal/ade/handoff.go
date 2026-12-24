@@ -237,9 +237,30 @@ func handoffText(row Session, provider, directory string, flow workspaceFlow, ch
 		}
 	}
 	if len(flow.Checks) > 0 {
-		say("\n## 검사\n")
+		say("\n## 검사\n\n%s", checkLines(flow.Checks))
 	}
-	for _, c := range flow.Checks {
+	var left []string
+	for _, c := range task.Criteria {
+		if !c.Met {
+			left = append(left, "- [ ] "+c.ID+": "+flat(c.Text))
+		}
+	}
+	for _, item := range plan {
+		if item.Status == "pending" || item.Status == "in_progress" {
+			left = append(left, "- [ ] "+flat(item.Text)+" (세션의 계획)")
+		}
+	}
+	if len(left) > 0 {
+		say("\n## 남은 일\n\n%s", strings.Join(left, "\n"))
+	}
+	b.WriteString("\n## 세션의 설명")
+	return b.String()
+}
+
+// checkLines says how the user's checks went in a Workspace.
+func checkLines(checks []flowCheck) string {
+	lines := make([]string, len(checks))
+	for i, c := range checks {
 		how := "실행한 적 없음"
 		if c.Run != nil {
 			switch c.Run.State {
@@ -258,24 +279,9 @@ func handoffText(row Session, provider, directory string, flow workspaceFlow, ch
 				how += ", 그 뒤 파일이 바뀜"
 			}
 		}
-		say("- %s: %s", flat(c.Name), how)
+		lines[i] = "- " + flat(c.Name) + ": " + how
 	}
-	var left []string
-	for _, c := range task.Criteria {
-		if !c.Met {
-			left = append(left, "- [ ] "+c.ID+": "+flat(c.Text))
-		}
-	}
-	for _, item := range plan {
-		if item.Status == "pending" || item.Status == "in_progress" {
-			left = append(left, "- [ ] "+flat(item.Text)+" (세션의 계획)")
-		}
-	}
-	if len(left) > 0 {
-		say("\n## 남은 일\n\n%s", strings.Join(left, "\n"))
-	}
-	b.WriteString("\n## 세션의 설명")
-	return b.String()
+	return strings.Join(lines, "\n")
 }
 
 // flat puts a name on one line of a text in Markdown.

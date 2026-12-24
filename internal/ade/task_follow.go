@@ -50,6 +50,9 @@ func (t *taskService) look() {
 // again.
 func (t *taskService) follow(ctx context.Context) time.Duration {
 	now, next := t.now().UnixMilli(), followEvery
+	if err := t.reviewed(ctx, now); err != nil {
+		roundsFailed(ctx, err)
+	}
 	rounds, err := t.rounds(ctx, now)
 	if err != nil {
 		roundsFailed(ctx, err)

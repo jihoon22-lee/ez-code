@@ -125,9 +125,16 @@ func (f *scheduleFixture) openNative(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f.created = append(f.created, body)
-	id := fmt.Sprintf("ses_new%d", len(f.created))
+	id := str(body["id"]) // a review brings its own
+	if id == "" {
+		id = fmt.Sprintf("ses_new%d", len(f.created))
+	}
 	f.native.sessions[id] = true
 	body["id"] = id
+	if f.native.opened == nil {
+		f.native.opened = map[string]obj{}
+	}
+	f.native.opened[id] = body
 	_ = json.NewEncoder(w).Encode(obj{"data": body})
 }
 

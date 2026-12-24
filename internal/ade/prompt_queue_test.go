@@ -36,7 +36,8 @@ type queueNative struct {
 	status   int            // answer to a prompt POST; 0 accepts it
 	stored   map[string]obj // messages Native holds, by ID
 	sessions map[string]bool
-	deleted  []string // sessions deleted, in order
+	deleted  []string       // sessions deleted, in order
+	opened   map[string]obj // those opened here, as they were asked for
 }
 
 func (n *queueNative) serve(w http.ResponseWriter, r *http.Request) {
@@ -51,6 +52,10 @@ func (n *queueNative) serve(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && len(parts) == 1:
 		if !n.sessions[session] {
 			http.NotFound(w, r)
+			return
+		}
+		if opened := n.opened[session]; opened != nil {
+			reply(opened)
 			return
 		}
 		reply(obj{"id": session})

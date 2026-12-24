@@ -303,32 +303,56 @@ func (s *State) showChanges(w http.ResponseWriter, r *http.Request) {
 var errNoCommit = errors.New("the repository has no such commit")
 
 // changesSince compares the files of a Workspace with a commit.
-func changesSince(ctx context.Context, ws Workspace, base string) (flowChanges, error) {
-	out := flowChanges{Base: base}
+func changesSince(ctx context.Context, ws Workspace, base string) (out flowChanges, err error) {
+	out.Base = base
+	err = sinceBase(ctx, ws, base, func(side *sideGit, tree string) (err error) {
+		out.Tree = tree
+		if out.Files, out.More, err = side.changes(ctx, base, tree); len(out.Files) > gitChangeLimit {
+			out.Files, out.More = out.Files[:gitChangeLimit], true
+		}
+		return err
+	})
+	return out, err
+}
+
+// patchSince is the same as one patch, of which at most limit bytes are read.
+func patchSince(ctx context.Context, ws Workspace, base string, limit int) (patch string, more bool, err error) {
+	err = sinceBase(ctx, ws, base, func(side *sideGit, tree string) error {
+		out, err := side.run(ctx, limit, "diff-tree", "-r", "-p", "--no-color", "--no-renames", "--no-ext-diff", "--no-textconv", "--relative", base, tree, "--")
+		if more = errors.Is(err, errGitOutputLimit); more {
+			err = nil
+		}
+		patch = strings.ToValidUTF8(string(out), "\uFFFD")
+		return err
+	})
+	return patch, more, err
+}
+
+// sinceBase calls do with the files of a Workspace as a tree, if it has the
+// commit they are to be compared with.
+func sinceBase(ctx context.Context, ws Workspace, base string, do func(side *sideGit, tree string) error) error {
 	root, err := openWorkspaceRoot(ws.Directory)
 	if err != nil {
-		return out, err
+		return err
 	}
 	defer root.Close()
 	g, available, err := discoverGit(ctx, root)
 	if err != nil {
-		return out, err
+		return err
 	}
 	if !available || !g.hasCommit(ctx, base) {
-		return out, errNoCommit
+		return errNoCommit
 	}
 	side, err := openSideGit(ctx, workspaceFDPath(root))
 	if err != nil {
-		return out, err
+		return err
 	}
 	defer side.close()
-	if out.Tree, err = side.tree(ctx); err != nil {
-		return out, err
+	tree, err := side.tree(ctx)
+	if err != nil {
+		return err
 	}
-	if out.Files, out.More, err = side.changes(ctx, base, out.Tree); len(out.Files) > gitChangeLimit {
-		out.Files, out.More = out.Files[:gitChangeLimit], true
-	}
-	return out, err
+	return do(side, tree)
 }
 
 func (g gitWorkspace) hasCommit(ctx context.Context, commit string) bool {

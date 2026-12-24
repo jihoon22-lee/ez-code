@@ -860,7 +860,7 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 		if len(files) > 0 || len(opt.References) > 0 {
 			return rec, errReadOnlyReview
 		}
-		evidence, err := p.reviewEvidence(ctx, row.Native)
+		evidence, err := s.reviewEvidence(ctx, p, row)
 		if err != nil {
 			return rec, err
 		}

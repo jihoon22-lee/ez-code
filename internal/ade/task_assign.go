@@ -69,15 +69,23 @@ func (t *taskService) assign(w http.ResponseWriter, r *http.Request, at taskScop
 	if !valid {
 		return nil, errSessionStoreChanged
 	}
+	return t.once(r, in.RequestID, func(ctx context.Context) (assignedTask, error) {
+		return t.give(ctx, at, r.PathValue("task"), store, in)
+	})
+}
+
+// once does what a request asks for a single time, however often its browser
+// sends it.
+func (t *taskService) once(r *http.Request, id string, do func(context.Context) (assignedTask, error)) (any, error) {
 	t.mu.Lock()
-	job := t.assigned[in.RequestID]
+	job := t.assigned[id]
 	first := job == nil
 	if first {
 		if t.assigned == nil || len(t.assigned) >= assignKept {
 			t.assigned = map[string]*assigning{}
 		}
 		job = &assigning{done: make(chan struct{})}
-		t.assigned[in.RequestID] = job
+		t.assigned[id] = job
 	}
 	t.mu.Unlock()
 	if first {
@@ -85,9 +93,9 @@ func (t *taskService) assign(w http.ResponseWriter, r *http.Request, at taskScop
 		// outlives a browser that stops waiting.
 		ctx, cancel := context.WithTimeout(t.s.lifetime, assignTimeLimit)
 		defer cancel()
-		if job.out, job.err = t.give(ctx, at, r.PathValue("task"), store, in); job.err != nil {
+		if job.out, job.err = do(ctx); job.err != nil {
 			t.mu.Lock()
-			delete(t.assigned, in.RequestID)
+			delete(t.assigned, id)
 			t.mu.Unlock()
 		}
 		close(job.done)
