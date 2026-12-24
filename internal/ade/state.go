@@ -1418,10 +1418,20 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 	switch typ {
 	case "session.step.started":
 		if mid := eventMessageID(data); mid != "" {
-			s.timings.noteStepStarted(row.storedKey(), mid, eventAt)
+			at := eventAt
+			// An adapter hears of an answer with its first word, and says since
+			// when the agent has been at it.
+			if asked, ok := data["asked"].(float64); ok && asked > 0 {
+				at = min(at, int64(asked))
+			}
+			s.timings.noteStepStarted(row.storedKey(), mid, at)
 		}
 	case "session.tool.input.started":
 		s.noteToolName(key, data)
+		if mid := eventMessageID(data); mid != "" {
+			s.timings.noteDelta(row.storedKey(), mid, eventAt, false, s.liveGap[key])
+		}
+	case "session.reasoning.started":
 		if mid := eventMessageID(data); mid != "" {
 			s.timings.noteDelta(row.storedKey(), mid, eventAt, false, s.liveGap[key])
 		}

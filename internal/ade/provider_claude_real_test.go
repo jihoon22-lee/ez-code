@@ -391,7 +391,7 @@ func TestRealClaudeDoesWhatTheCardSays(t *testing.T) {
 	c.send(sid, "msg_0000000000000000000000000a", "RUN files")
 	notes := filepath.Join(c.home, "notes.txt")
 	card("external_directory", notes, "경로: "+notes, "파일 읽기: Read", "limit: 5", outside)
-	card("파일 변경", notes, "파일: "+notes, "도구: Edit", "위치: 세션 폴더 밖", "변경:\n    -old\n    +new", "replace_all: false", outside)
+	card("파일 변경", notes, "파일: "+notes, "도구: Edit", "위치: 세션 폴더 밖", "변경:\n    -old\n    +new", outside)
 	made := filepath.Join(c.work, "~nobody/made.txt")
 	card("파일 변경", made, "파일: "+made, "도구: Write", "대상: 새 파일을 만듦", "변경: +made")
 	c.ends(sid)

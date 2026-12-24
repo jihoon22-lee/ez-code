@@ -786,8 +786,16 @@ func (l *claudeLog) messages(since int64) []obj {
 	user, shell := "", -1
 	answers := map[string]int{}
 	last := -1 // the last answer
+	// When the model was last given something to go on. An answer is filed when
+	// some of it is there, and counted from then its first word would always
+	// have come at once.
+	asked := int64(0)
 	open := func(id string, at int64) int {
-		m := obj{"id": id, "type": "assistant", "text": "", "content": []any{}, "time": obj{"created": float64(at), "completed": float64(at)}}
+		began := at
+		if asked > 0 && asked < at {
+			began = asked
+		}
+		m := obj{"id": id, "type": "assistant", "text": "", "content": []any{}, "time": obj{"created": float64(began), "completed": float64(at)}}
 		if user != "" {
 			m["parentID"] = user
 		}
@@ -799,7 +807,7 @@ func (l *claudeLog) messages(since int64) []obj {
 		clock := obj{"created": float64(e.at)}
 		switch e.kind {
 		case claudeUser:
-			user = e.message
+			user, asked = e.message, max(asked, e.at)
 			m := obj{"id": user, "type": "user", "text": e.text, "time": clock}
 			if len(e.files) > 0 {
 				m["content"] = e.files
@@ -815,6 +823,8 @@ func (l *claudeLog) messages(since int64) []obj {
 				answers[e.message] = i
 			}
 			l.answer(out[i], e, since)
+			done, _ := object(out[i]["time"])["completed"].(float64)
+			asked = max(asked, int64(done))
 		case claudeProgram:
 			m := out[open(e.id, e.at)]
 			if e.failure != nil {
@@ -835,7 +845,7 @@ func (l *claudeLog) messages(since int64) []obj {
 				out[shell]["output"], shell = e.text, -1
 			}
 		case claudeCompacted:
-			clock["completed"] = clock["created"]
+			clock["completed"], asked = clock["created"], max(asked, e.at)
 			out = append(out, obj{"id": e.id, "type": "compaction", "status": "completed", "summary": "", "time": clock})
 		case claudeSummary:
 			for i := len(out) - 1; i >= 0; i-- {

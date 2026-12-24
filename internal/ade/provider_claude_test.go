@@ -638,7 +638,7 @@ func TestClaudeCardsShowAllThatAnApprovalLetsHappen(t *testing.T) {
 		{name: "a new file that is given more than it takes", request: obj{"tool_name": "Write", "input": obj{"file_path": in("b.txt"), "content": "three\n", "new_string": "four\n", "replace_all": false}},
 			title: "파일 변경", on: []string{in("b.txt")}, details: []string{"도구: Write", "대상: 새 파일을 만듦", "변경: +three", "new_string:\n    four\n    ", "replace_all: false"}, answers: []string{"once"}},
 		{name: "a change that is given a whole file", request: obj{"tool_name": "Edit", "input": obj{"file_path": in("a.txt"), "old_string": "five", "new_string": "six", "content": "seven", "replace_all": false}},
-			title: "파일 변경", on: []string{in("a.txt")}, details: []string{"도구: Edit", "변경:\n    -five\n    +six", "content: seven", "replace_all: false"}, answers: []string{"once"}},
+			title: "파일 변경", on: []string{in("a.txt")}, details: []string{"도구: Edit", "변경:\n    -five\n    +six", "content: seven"}, answers: []string{"once"}},
 		{name: "a change that takes the end of a line", request: obj{"tool_name": "Edit", "input": obj{"file_path": in("a.txt"), "old_string": "# all\n", "new_string": "# none"}},
 			title: "파일 변경", on: []string{in("a.txt")}, details: []string{"도구: Edit", "변경:\n    -# all\n    +# none", "줄 바꿈: 바꾼 내용 뒤의 하나를 없애 다음 줄과 이어짐"}, answers: []string{"once"}},
 		{name: "a file that is there already", request: obj{"tool_name": "Write", "input": obj{"file_path": in("README.md"), "content": "eight\n"}},

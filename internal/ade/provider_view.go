@@ -34,10 +34,10 @@ type providerView struct {
 	// before the question ("project-trust-carry-v1").
 	ConfigTrustCarrier bool `json:"configTrustCarrier" ts:"?"`
 	// No config file of the user's: an isolated demo Provider.
-	DemoProfile  bool                        `json:"demoProfile"`
-	DefaultModel string                      `json:"defaultModel"`
-	Models       []string                    `json:"models"`
-	Agents       []string                    `json:"agents"`
+	DemoProfile  bool     `json:"demoProfile"`
+	DefaultModel string   `json:"defaultModel"`
+	Models       []string `json:"models"`
+	Agents       []string `json:"agents"`
 	// Agents by the names their CLI gives them, where those are not the IDs.
 	AgentTexts   map[string]agentText        `json:"agentTexts,omitempty"`
 	Variants     map[string][]string         `json:"variants" ts:"Record<string, string[]> | null"`

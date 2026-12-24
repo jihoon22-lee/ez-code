@@ -232,7 +232,7 @@ export function DraftSessionPane() {
           <div className="space-y-1.5">
             <h1 className="text-[20px] font-semibold tracking-tight text-text">첫 프로젝트를 등록해 보세요</h1>
             <p className="text-[13px] text-dim leading-relaxed">
-              로컬 폴더나 Git 저장소를 등록하면 바로 프롬프트를 입력해 OpenCode 에이전트 세션을 시작할 수 있습니다.
+              로컬 폴더나 Git 저장소를 등록하면 바로 프롬프트를 입력해 에이전트 세션을 시작할 수 있습니다.
             </p>
           </div>
           <Button variant="primary" size="md" onClick={() => setAddProjectOpen(true)}>

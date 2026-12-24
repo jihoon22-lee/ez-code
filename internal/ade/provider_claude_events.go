@@ -377,12 +377,21 @@ func (a *claudeAdapter) compacted(c *claudeChat, m obj) {
 	run.compacting = ""
 }
 
-// step announces the answer the following events are about.
+// step announces the answer the following events are about, and since when the
+// model has been at it.
 func (a *claudeAdapter) step(c *claudeChat, message string) {
-	if c.step != message {
-		c.step = message
-		a.hub.emit("session.step.started", c.id, obj{"assistantMessageID": message})
+	if c.step == message {
+		return
 	}
+	c.step = message
+	data := obj{"assistantMessageID": message}
+	for _, m := range slices.Backward(c.log.messages(c.since())) {
+		if m["id"] == message {
+			data["asked"] = object(m["time"])["created"]
+			break
+		}
+	}
+	a.hub.emit("session.step.started", c.id, data)
 }
 
 // claudeStream is a piece of the answer the model is writing, in the words of
@@ -424,6 +433,9 @@ func (a *claudeAdapter) stream(c *claudeChat, line []byte) {
 		d.blocks = append(d.blocks, &e.Block)
 		if e.Block.tool() {
 			a.hub.emit("session.tool.input.started", c.id, obj{"assistantMessageID": d.message, "id": e.Block.ID, "name": e.Block.Name})
+		} else if strings.HasSuffix(e.Block.Type, "thinking") {
+			// Its words may never come, and its tokens are counted all the same.
+			a.hub.emit("session.reasoning.started", c.id, obj{"assistantMessageID": d.message})
 		}
 	case "content_block_delta":
 		if len(d.blocks) == 0 {

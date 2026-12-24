@@ -303,7 +303,9 @@ export function buildSessionMenu(s: SessionMenuState, a: SessionMenuActions): Me
   if (allowed.has("delete")) {
     const deleteBlock =
       block ??
-      (s.provider?.capabilities.sessionDelete === false ? "이 CLI는 세션 삭제를 지원하지 않습니다. 보관하거나 CLI에서 직접 삭제하세요" : undefined) ??
+      (s.provider?.capabilities.sessionDelete === false
+        ? s.provider.capabilities.reasons.sessionDelete || "이 CLI는 세션 삭제를 지원하지 않습니다. 보관하거나 CLI에서 직접 삭제하세요"
+        : undefined) ??
       sessionChangeBlock(session, { subtreeRunning: s.subtreeRunning, subtree: true, forms: s.forms, action: "delete" });
     items.push("separator", {
       id: "delete",

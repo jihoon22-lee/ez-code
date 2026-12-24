@@ -579,7 +579,11 @@ func (c *claudeChat) given(card *claudeCard, r obj, files, made bool) {
 	if tool == "Skill" {
 		shown = append(shown, "skill")
 	}
-	card.rest(input, claudeFilled(input, shown...)...)
+	shown = claudeFilled(input, shown...)
+	if tool == "Edit" && input["replace_all"] == false {
+		shown = append(shown, "replace_all") // as without it
+	}
+	card.rest(input, shown...)
 	if !files {
 		card.add("도구의 설명", str(r["description"]))
 	}
