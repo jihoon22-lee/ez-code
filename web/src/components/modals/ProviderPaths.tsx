@@ -11,7 +11,8 @@ export function providerPathKeys(protocol: string) {
   switch (protocol) {
     case "pi-rpc": return [agent, sessions, "HOME"];
     case "omp-acp": return [agent, "HOME", ...xdg];
-    default: return ["HOME", "XDG_CONFIG_HOME", ...xdg, "OPENCODE_DB"];
+    case "v2": return ["HOME", "XDG_CONFIG_HOME", ...xdg, "OPENCODE_DB"];
+    default: return [];
   }
 }
 

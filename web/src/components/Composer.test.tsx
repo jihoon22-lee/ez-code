@@ -427,3 +427,17 @@ it("queues behind the agents of a run that is over, and can stop them", async ()
   await act(async () => progressArrived(session.key, { state: "idle", ended: 20 }));
   expect(document.body.textContent).not.toContain("완료 후 대기열 전송");
 });
+
+it("only queues for a CLI that takes nothing during a run, and hides the choices it does not offer", async () => {
+  useUI.setState({ runningSendMode: "steer" });
+  const steering = "이 CLI는 실행 중에 지시를 더 받지 않습니다. 대기열에 추가하세요.";
+  const cli = { ...provider, capabilities: { ...provider.capabilities, steering: false, modelSelection: false, modeSelection: false, reasons: { steering } } };
+  const running = { ...session, status: "running" as const, model: "gemini/default" };
+  await render(<Composer session={running} provider={cli} />);
+  expect(document.body.textContent).toContain(steering);
+  expect(document.body.textContent).not.toContain("작업 중 즉시 지시");
+  expect(document.body.textContent).not.toContain("gemini/default");
+  await type("다음에 할 일");
+  await send();
+  expect(writes()[0].body).toMatchObject({ action: "add", text: "다음에 할 일" });
+});

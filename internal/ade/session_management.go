@@ -185,6 +185,10 @@ func (s *State) managementRoutes(mux *http.ServeMux, lookup func(http.ResponseWr
 			}
 			s.save(p, m, "", nil)
 		case "fork":
+			if !p.sessionAbilities().fork {
+				http.Error(w, "이 CLI는 세션 분기를 지원하지 않습니다.", http.StatusConflict)
+				return
+			}
 			raw, err := p.call(ctx, "POST", path+"/fork", obj{})
 			if err != nil {
 				if nativeStatus(err) == 400 {
@@ -224,6 +228,10 @@ func (s *State) managementRoutes(mux *http.ServeMux, lookup func(http.ResponseWr
 			writeJSON(w, obj{"key": p.ID + "~" + id})
 			return
 		case "delete":
+			if !p.sessionAbilities().remove {
+				http.Error(w, "이 CLI는 세션 삭제를 지원하지 않습니다. 보관하거나 CLI에서 직접 삭제하세요.", http.StatusConflict)
+				return
+			}
 			if in.Title == "" || in.Title != str(m["title"]) {
 				http.Error(w, "현재 세션 이름을 정확히 입력하세요.", http.StatusConflict)
 				return

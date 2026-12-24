@@ -288,7 +288,7 @@ func (s *State) attentionRoutes(mux *http.ServeMux, ctx context.Context) {
 
 func (s *State) dispatchAttention(ctx, readCtx context.Context, p *Provider, key attentionKey, original AttentionRequest, reply AttentionReply) (string, error) {
 	requests, err := p.attentionRequests(readCtx)
-	if err != nil {
+	if err != nil && !errors.Is(err, errAttentionItems) {
 		return "pending", errors.New("Provider 대기 목록을 확인할 수 없습니다.")
 	}
 	var target *AttentionRequest

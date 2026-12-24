@@ -216,7 +216,7 @@
       "type": "table",
       "name": "agent_session_settings",
       "table": "agent_session_settings",
-      "sql": "CREATE TABLE agent_session_settings( session TEXT PRIMARY KEY,native TEXT UNIQUE NOT NULL,directory TEXT NOT NULL, model TEXT NOT NULL,mode TEXT NOT NULL,thinking TEXT NOT NULL,review INTEGER NOT NULL)"
+      "sql": "CREATE TABLE agent_session_settings( session TEXT PRIMARY KEY,native TEXT UNIQUE NOT NULL,directory TEXT NOT NULL, model TEXT NOT NULL,mode TEXT NOT NULL,thinking TEXT NOT NULL,review INTEGER NOT NULL, title TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL DEFAULT 0, forked_from TEXT NOT NULL DEFAULT '')"
     },
     {
       "type": "table",
@@ -621,6 +621,30 @@
         "name": "review",
         "type": "INTEGER",
         "notNull": true
+      },
+      {
+        "name": "title",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "created",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
+      },
+      {
+        "name": "updated",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
+      },
+      {
+        "name": "forked_from",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
       }
     ],
     "attention_delivery": [

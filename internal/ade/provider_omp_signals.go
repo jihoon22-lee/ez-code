@@ -7,61 +7,9 @@ import (
 	"io"
 	"os"
 	"strings"
+
+	"ez-code/internal/acp"
 )
-
-// ompCall is a tool call of the running turn: ACP names the message and the
-// tool at most when the call starts, and only the call in later updates.
-type ompCall struct{ message, name string }
-
-// storedMessage is the session file's entry for a message.
-type storedMessage struct {
-	id string
-	// spoken: it holds text or reasoning, which the stream sent before the
-	// message's tool calls.
-	spoken bool
-}
-
-func (s *ompSessionState) beginMessage(id string) {
-	s.ActiveMsgID, s.activeEntry, s.ActiveStepSet = id, "", false
-}
-
-// callMessage is the message a starting tool call belongs to. OMP announces a
-// message with its first text or reasoning. One that only calls tools is not
-// announced, so its first call begins it here under an ID of our own.
-// learned: the call is the first to tell the message's stored ID.
-func (s *ompSessionState) callMessage(entry storedMessage) (id string, learned bool) {
-	same := entry.id == "" || entry.id == s.activeEntry || s.activeEntry == "" && entry.spoken
-	if s.ActiveMsgID == "" || !same {
-		s.beginMessage("omp-msg-" + token()[:12])
-	}
-	learned = entry.id != "" && s.activeEntry == ""
-	if learned {
-		s.activeEntry = entry.id
-	}
-	return s.ActiveMsgID, learned
-}
-
-// storedCall finds the message a call of the running turn is part of. OMP
-// writes the message to the session file before it starts the message's tools.
-func (a *ompACPAdapter) storedCall(sid, callID string) storedMessage {
-	a.mu.Lock()
-	sess := a.sessions[sid]
-	if sess == nil || !sess.Active {
-		a.mu.Unlock()
-		return storedMessage{}
-	}
-	file, native, search := sess.FilePath, sess.acpSessionID(), !sess.fileSought
-	sess.fileSought = true
-	a.mu.Unlock()
-	if file == "" && search {
-		if file = findAgentSessionFile(sessionStorage(a.cfg), native); file != "" {
-			a.mu.Lock()
-			sess.FilePath = file
-			a.mu.Unlock()
-		}
-	}
-	return findStoredCall(file, callID)
-}
 
 // findStoredCall looks for the latest message with this call. It reads the end
 // of the file first: a call that is only now starting is among the last lines.
@@ -136,9 +84,9 @@ func storedCallMessage(line []byte, callID string) storedMessage {
 }
 
 // ompSubagents is what a task call reports about the agents it runs.
-func ompSubagents(update obj) []obj {
+func ompSubagents(rawOutput any) []obj {
 	var out []obj
-	for _, raw := range rows(object(object(update["rawOutput"])["details"])["progress"]) {
+	for _, raw := range rows(object(object(rawOutput)["details"])["progress"]) {
 		p := object(raw)
 		id := str(p["id"])
 		if id == "" {
@@ -175,22 +123,21 @@ func ompSubagents(update obj) []obj {
 // ompReminder reports whether a plan only repeats what is left of the one
 // before it. OMP sends that when a run ends with open items; taken as the
 // whole plan, it would drop the finished ones.
-func ompReminder(plan, next []any) bool {
+func ompReminder(plan, next []acp.PlanEntry) bool {
 	if len(next) == 0 || len(next) >= len(plan) {
 		return false
 	}
-	left := make(map[any]any, len(plan))
-	for _, raw := range plan {
-		if entry := object(raw); entry["status"] != "completed" {
-			left[entry["content"]] = entry["status"]
+	left := make(map[string]string, len(plan))
+	for _, entry := range plan {
+		if entry.Status != "completed" {
+			left[entry.Content] = entry.Status
 		}
 	}
-	for _, raw := range next {
-		entry := object(raw)
-		if status, ok := left[entry["content"]]; !ok || status != entry["status"] {
+	for _, entry := range next {
+		if status, ok := left[entry.Content]; !ok || status != entry.Status {
 			return false
 		}
-		delete(left, entry["content"])
+		delete(left, entry.Content)
 	}
 	return len(left) == 0
 }

@@ -6,20 +6,22 @@ package ade
 
 // providerView is one Provider as the screens see it.
 type providerView struct {
-	StorageScope  string            `json:"storageScope" ts:"?"`
-	ID            string            `json:"id"`
-	Name          string            `json:"name"`
-	Version       string            `json:"version"`
-	Protocol      string            `json:"protocol"`
-	Management    string            `json:"management"`
-	Executable    string            `json:"executable"`
-	Profile       string            `json:"profile"`
-	NativeConfig  string            `json:"nativeConfig"`
-	Env           map[string]string `json:"env" ts:"?Record<string, string> | null"`
-	SessionPath   string            `json:"sessionPath" ts:"?"`
-	AllowEnv      []string          `json:"allowEnv" ts:"string[] | null"`
-	StartupPolicy string            `json:"startupPolicy"`
-	PluginPolicy  string            `json:"pluginPolicy"`
+	StorageScope string            `json:"storageScope" ts:"?"`
+	ID           string            `json:"id"`
+	Name         string            `json:"name"`
+	Version      string            `json:"version"`
+	Protocol     string            `json:"protocol"`
+	Management   string            `json:"management"`
+	Executable   string            `json:"executable"`
+	Profile      string            `json:"profile"`
+	NativeConfig string            `json:"nativeConfig"`
+	Env          map[string]string `json:"env" ts:"?Record<string, string> | null"`
+	SessionPath  string            `json:"sessionPath" ts:"?"`
+	AllowEnv     []string          `json:"allowEnv" ts:"string[] | null"`
+	// The user's arguments for the executable of an "acp" registration.
+	Args          []string `json:"args,omitempty"`
+	StartupPolicy string   `json:"startupPolicy"`
+	PluginPolicy  string   `json:"pluginPolicy"`
 	// What the Daemon applies, its default included.
 	InheritPath bool `json:"inheritPath"`
 	// What the Daemon applies, its default included. The web reads a missing
@@ -53,6 +55,9 @@ type providerView struct {
 	// starts (unix ms) while it waits. Absent from Daemons before v0.8.0.
 	Restarts      int   `json:"restarts,omitempty"`
 	NextRestartAt int64 `json:"nextRestartAt,omitempty"`
+	// The last start failed because the CLI is not signed in, which only the
+	// user can change, in a terminal.
+	SignInRequired bool `json:"signInRequired,omitempty"`
 }
 
 // providerManagement is what the Daemon knows from managing the process.
@@ -82,6 +87,15 @@ type providerCapabilities struct {
 	// A session's context window usage (`GET …/context-usage`); true once
 	// Native served it.
 	ContextUsage bool `json:"contextUsage" ts:"?"`
+	// A prompt can be sent into a running turn. The web reads a missing value
+	// of this and the next five as true.
+	Steering bool `json:"steering" ts:"?"`
+	// False where the agent offers no such choice or request.
+	ModelSelection    bool `json:"modelSelection" ts:"?"`
+	ModeSelection     bool `json:"modeSelection" ts:"?"`
+	ThinkingSelection bool `json:"thinkingSelection" ts:"?"`
+	SessionFork       bool `json:"sessionFork" ts:"?"`
+	SessionDelete     bool `json:"sessionDelete" ts:"?"`
 	// The agents have a tool to keep a to-do list with: without one, a session
 	// never says how far it is.
 	TodoTool bool `json:"todoTool"`

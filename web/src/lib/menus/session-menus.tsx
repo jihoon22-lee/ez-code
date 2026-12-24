@@ -280,6 +280,7 @@ export function buildSessionMenu(s: SessionMenuState, a: SessionMenuActions): Me
   if (allowed.has("fork")) {
     const forkBlock =
       block ??
+      (s.provider?.capabilities.sessionFork === false ? "이 CLI는 세션 분기를 지원하지 않습니다" : undefined) ??
       (session.readOnlyReview ? "읽기 전용 리뷰 세션은 분기할 수 없습니다" : session.archived ? "보관된 세션은 먼저 복원하세요" : sessionChangeBlock(session, { forms: s.forms, action: "fork" }));
     items.push({ id: "fork", label: "세션 분기", icon: <GitFork size={ICON} />, disabled: Boolean(forkBlock), reason: forkBlock, onSelect: a.fork });
   }
@@ -300,7 +301,10 @@ export function buildSessionMenu(s: SessionMenuState, a: SessionMenuActions): Me
   items.push({ id: "copy-id", label: "세션 ID 복사", icon: <Copy size={ICON} />, onSelect: a.copyId });
   if (allowed.has("archive")) items.push(archiveEntry(s, a, block));
   if (allowed.has("delete")) {
-    const deleteBlock = block ?? sessionChangeBlock(session, { subtreeRunning: s.subtreeRunning, subtree: true, forms: s.forms, action: "delete" });
+    const deleteBlock =
+      block ??
+      (s.provider?.capabilities.sessionDelete === false ? "이 CLI는 세션 삭제를 지원하지 않습니다. 보관하거나 CLI에서 직접 삭제하세요" : undefined) ??
+      sessionChangeBlock(session, { subtreeRunning: s.subtreeRunning, subtree: true, forms: s.forms, action: "delete" });
     items.push("separator", {
       id: "delete",
       label: "세션 영구 삭제",

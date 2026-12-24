@@ -17,11 +17,11 @@ export EZ_CODE_TEST_MODEL_CONTROL=1
 release_token=${EZ_RELEASE_API_TOKEN:-}
 unset EZ_RELEASE_API_TOKEN
 tests=("$@")
-if [[ $# -eq 0 ]]; then tests=(v2 v2-251 v2-263 v2-267 recovery choices shell experience history usage workspace extensions attention surfaces read-only scope dual-v2 faults push native schedule a2a journey trust contract progress flow); fi
+if [[ $# -eq 0 ]]; then tests=(v2 v2-251 v2-263 v2-267 recovery choices shell experience history usage workspace extensions attention surfaces read-only scope dual-v2 faults push native schedule a2a journey trust contract progress flow agents); fi
 for test in "${tests[@]}"; do
   case "$test" in
-    v2|v2-251|v2-263|v2-267|recovery|choices|shell|experience|workspace|extensions|read-only|scope|attention|history|usage|surfaces|dual-v2|dual-attention|dual-surfaces|faults|push|native|schedule|a2a|journey|trust|contract|progress|flow) ;;
-    *) echo "Usage: $0 [v2|v2-251|v2-263|v2-267|recovery|choices|shell|experience|workspace|extensions|read-only|scope|attention|history|usage|surfaces|dual-v2|dual-attention|dual-surfaces|faults|push|native|schedule|a2a|journey|trust|contract|progress|flow ...]" >&2; exit 2 ;;
+    v2|v2-251|v2-263|v2-267|recovery|choices|shell|experience|workspace|extensions|read-only|scope|attention|history|usage|surfaces|dual-v2|dual-attention|dual-surfaces|faults|push|native|schedule|a2a|journey|trust|contract|progress|flow|agents) ;;
+    *) echo "Usage: $0 [v2|v2-251|v2-263|v2-267|recovery|choices|shell|experience|workspace|extensions|read-only|scope|attention|history|usage|surfaces|dual-v2|dual-attention|dual-surfaces|faults|push|native|schedule|a2a|journey|trust|contract|progress|flow|agents ...]" >&2; exit 2 ;;
   esac
 done
 # What a developer may leave out on a machine of their own (WebKit) or run
@@ -181,6 +181,14 @@ run_stack() (
     EZ_CODE_INSTANCE_ROOT=$(mktemp -d "$suite/flow-root.XXXXXX")
     ln -s "$suite/build" "$EZ_CODE_INSTANCE_ROOT/build"
     env -u EZ_CODE_TEST_MODEL_CONTROL python3 scripts/flow-test.py "$suite/runtimes/opencode-v2.6.7/opencode"
+    exit
+  fi
+  if [[ $test == agents ]]; then
+    # A CLI of the user's own that speaks ACP: a scripted one, registered in
+    # the browser.
+    EZ_CODE_INSTANCE_ROOT=$(mktemp -d "$suite/agents-root.XXXXXX")
+    ln -s "$suite/build" "$EZ_CODE_INSTANCE_ROOT/build"
+    env -u EZ_CODE_TEST_MODEL_CONTROL python3 scripts/agents-test.py
     exit
   fi
   if [[ $test == read-only ]]; then

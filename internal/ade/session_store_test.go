@@ -167,7 +167,8 @@ func TestStoreAdapterDeletionAndRename(t *testing.T) {
 					a.buildRoutes()
 					return a.mux
 				}
-				a := &ompACPAdapter{cfg: cfg, hub: newProviderSSEHub(), attn: newPendingAttentionStore(), sessions: map[string]*ompSessionState{"id": {Directory: dir, ID: "id", FilePath: file}}}
+				a := newACPAdapter(ompCLI, cfg)
+				a.sessions["id"] = &acpSession{Directory: dir, ID: "id", FilePath: file}
 				if err := a.store.open(cfg, broker); err != nil {
 					t.Fatal(err)
 				}

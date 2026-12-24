@@ -1,4 +1,5 @@
 import MarkdownIt from "markdown-it";
+import { fileLink, type FileLink } from "./file-link";
 
 // Fix CommonMark right-flanking emphasis failure when Korean Hangul immediately
 // follows closing punctuation inside **...**, e.g. "**방법 3 (반복문)**이 가장..."
@@ -42,6 +43,12 @@ interface MarkdownRenderEnv {
   skipHighlight?: boolean;
   /** Skip Shiki highlighting for oversized fenced blocks (e.g. in CPU Saver Mode). */
   maxHighlightChars?: number;
+  /** The folder of the workspace the text is about. Links to files in it open them. */
+  folder?: string;
+}
+
+function fileButton(path: string, line: string, label: string): string {
+  return `<button type="button" class="ez-file-ref" data-file-path="${escapeHtml(path)}"${line ? ` data-file-line="${escapeHtml(line)}"` : ""} title="클릭하여 파일 열기">${label}`;
 }
 
 const FILE_REF_RE = /^([a-zA-Z0-9_.\-/@]+?\.(?:ts|tsx|js|jsx|mjs|cjs|go|py|rs|java|kt|c|cc|cpp|h|hpp|css|scss|html|json|yaml|yml|toml|md|sql|sh|bash|zsh|svelte|vue|rb|php|swift|xml))(?::(\d+)(?:-\d+)?)?$/;
@@ -60,9 +67,38 @@ function createParser() {
   md.validateLink = (url: string) => {
     const trimmed = url.trim().toLowerCase();
     if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://") && !trimmed.startsWith("mailto:")) {
-      return false;
+      return fileLink(url) !== null; // file_links makes no address of it
     }
     return defaultValidate(url);
+  };
+
+  // A link to a file becomes a button that opens it here. One outside the
+  // workspace cannot be opened, so the path stands behind the words.
+  md.core.ruler.push("file_links", (state) => {
+    const folder = (state.env as MarkdownRenderEnv | undefined)?.folder;
+    for (const { children } of state.tokens) {
+      let file: FileLink | null = null;
+      for (const token of children ?? []) {
+        if (token.type === "link_open") {
+          const href = String(token.attrGet("href") ?? "");
+          file = /^(?:https?|mailto):/i.test(href) ? null : fileLink(href, folder);
+          if (file) [token.type, token.meta] = ["file_open", file];
+        } else if (file && token.type === "link_close") {
+          [token.type, token.meta] = ["file_close", file];
+          file = null;
+        } else if (file && token.type === "code_inline") {
+          token.meta = file;
+        }
+      }
+    }
+  });
+  md.renderer.rules.file_open = (tokens, idx) => {
+    const file = tokens[idx].meta as FileLink;
+    return file.inside ? fileButton(file.path, file.line ? String(file.line) : "", "") : "";
+  };
+  md.renderer.rules.file_close = (tokens, idx) => {
+    const file = tokens[idx].meta as FileLink;
+    return file.inside ? "</button>" : ` <code>${escapeHtml(file.path + (file.line ? `:${file.line}` : ""))}</code>`;
   };
 
   const defaultLinkOpen =
@@ -80,14 +116,13 @@ function createParser() {
   md.renderer.rules.code_inline = (tokens, idx) => {
     const content = tokens[idx].content;
     const trimmed = content.trim();
-    const m = FILE_REF_RE.exec(trimmed);
+    const m = tokens[idx].meta ? null : FILE_REF_RE.exec(trimmed); // not a button in the button of a link
     if (m && !trimmed.startsWith("http") && !trimmed.includes("..")) {
       const path = m[1];
       const line = m[2] ?? "";
       // Require either a path separator or explicit :line so bare words like "foo.json" still work nicely when cited
       if (path.includes("/") || line !== "") {
-        const lineAttr = line ? ` data-file-line="${escapeHtml(line)}"` : "";
-        return `<button type="button" class="ez-file-ref" data-file-path="${escapeHtml(path)}"${lineAttr} title="클릭하여 파일 열기">${escapeHtml(trimmed)}</button>`;
+        return fileButton(path, line, escapeHtml(trimmed)) + "</button>";
       }
     }
     return `<code>${escapeHtml(content)}</code>`;
@@ -319,12 +354,12 @@ const MARKDOWN_CACHE_LIMIT = 256;
 const MARKDOWN_CACHE_MAX_SOURCE = 48_000;
 const markdownHtmlCache = new Map<string, string>();
 
-export function renderMarkdownHtml(source: string, opts?: { skipHighlight?: boolean; maxHighlightChars?: number }): string {
+export function renderMarkdownHtml(source: string, opts?: MarkdownRenderEnv): string {
   if (!source) return "";
   const skip = opts?.skipHighlight ? 1 : 0;
   const maxChars = opts?.maxHighlightChars ?? 0;
   const cacheable = source.length <= MARKDOWN_CACHE_MAX_SOURCE;
-  const key = cacheable ? `${shikiLangEpoch}:${skip}:${maxChars}\u0000${source}` : "";
+  const key = cacheable ? `${shikiLangEpoch}:${skip}:${maxChars}:${opts?.folder ?? ""}\u0000${source}` : "";
   if (cacheable) {
     const hit = markdownHtmlCache.get(key);
     if (hit !== undefined) {
@@ -333,7 +368,7 @@ export function renderMarkdownHtml(source: string, opts?: { skipHighlight?: bool
       return hit;
     }
   }
-  const html = parser.render(source, opts ? { skipHighlight: opts.skipHighlight, maxHighlightChars: opts.maxHighlightChars } : undefined);
+  const html = parser.render(source, opts && { ...opts });
   if (cacheable) {
     markdownHtmlCache.set(key, html);
     if (markdownHtmlCache.size > MARKDOWN_CACHE_LIMIT) {

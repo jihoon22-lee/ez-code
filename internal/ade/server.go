@@ -1045,7 +1045,7 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 			// A repeat of a prompt that already has a receipt is answered
 			// from it: the run in the way may be that prompt's own.
 			if running && !s.promptSeen(ctx, p, row, in.RequestID) {
-				refuseWithCode(w, codeSessionRunning, errSessionRunning.Error(), 409)
+				refuseWithCode(w, codeSessionRunning, p.errRunning().Error(), 409)
 				return
 			}
 			untitled := s.awaitsFirstPromptTitle(ctx, p, row, in.Text)
@@ -1075,6 +1075,10 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 			}
 			if errors.Is(err, errDispatchInFlight) {
 				refuseWithCode(w, codePromptInFlight, err.Error(), 409)
+				return
+			}
+			if errors.Is(err, errNoSteering) {
+				refuseWithCode(w, codeSessionRunning, err.Error(), 409)
 				return
 			}
 			if errors.Is(err, errPromptConflict) || errors.Is(err, errSteerIdle) {
@@ -1107,7 +1111,7 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 		// like any plain prompt, rather than folded into the running turn.
 		if running {
 			s.mu.Unlock()
-			refuseWithCode(w, codeSessionRunning, errSessionRunning.Error(), 409)
+			refuseWithCode(w, codeSessionRunning, p.errRunning().Error(), 409)
 			return
 		}
 		turn := s.markSubmittingLocked(row.Key)

@@ -42,6 +42,7 @@ import { BOUNDARY_TERMS, hasProjectScope, offersCrossReferences, transferApprova
 import type { Provider, QueueItem, Session } from "../lib/types";
 import { WORKSPACE_PREPARING } from "../lib/flow";
 import { agentsGoOn } from "../lib/progress";
+import { choosesMode, choosesModel } from "../lib/provider-protocols";
 import { cn, isRunningStatus } from "../lib/utils";
 import { newRequestID as requestId } from "../request-id";
 import { streamBus, useAppStore } from "../store/app-store";
@@ -146,7 +147,10 @@ export function Composer({
   const draft = useUI((s) => s.drafts[session.key] ?? "");
   const setDraft = useUI((s) => s.setDraft);
   const clearDraft = useUI((s) => s.clearDraft);
-  const runningSendMode = useUI((s) => s.runningSendMode);
+  // Some CLIs take nothing more once they are at work: everything waits in the queue then, whatever was chosen.
+  const steers = provider?.capabilities.steering !== false;
+  const chosenSendMode = useUI((s) => s.runningSendMode);
+  const runningSendMode = steers ? chosenSendMode : "queue";
   const setRunningSendMode = useUI((s) => s.setRunningSendMode);
   const pendingQuote = useUI((s) => s.pendingQuote);
   const clearQuote = useUI((s) => s.clearQuote);
@@ -706,7 +710,7 @@ export function Composer({
           toast(
             preparing
               ? "Worktree를 준비하는 동안에는 텍스트만 대기열에 넣을 수 있습니다. 첨부 파일은 준비가 끝난 뒤 전송하세요."
-              : "작업 중 대기열은 텍스트만 지원합니다. 즉시 전달(Steer)로 전환하거나 완료 후 전송하세요.",
+              : `작업 중 대기열은 텍스트만 지원합니다. ${steers ? "즉시 전달(Steer)로 전환하거나 완료 후 전송하세요." : "첨부 파일은 작업이 끝난 뒤 전송하세요."}`,
             "error",
           );
           return;
@@ -1104,7 +1108,8 @@ export function Composer({
         {/* Running-State Mode Toggle (Queue vs Steer) */}
         {busy && (
           <div className="flex items-center justify-between gap-2 px-3 pt-2 text-[12px]">
-            <div className="flex items-center gap-1">
+            {!steers && <span className="text-dim">{provider?.capabilities.reasons.steering ?? "실행 중에는 지시를 더 받지 않습니다. 대기열에 추가하세요."}</span>}
+            {steers && <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => setRunningSendMode("queue")}
@@ -1129,7 +1134,7 @@ export function Composer({
               >
                 <Zap size={11} /> 작업 중 즉시 지시
               </button>
-            </div>
+            </div>}
             <span className="text-faint hidden sm:inline">Enter로 전송</span>
           </div>
         )}
@@ -1252,7 +1257,7 @@ export function Composer({
             )}
 
             {/* Inline Model Popover */}
-            {provider && (
+            {provider && choosesModel(provider) && (
               <ActionMenu
                 align="start"
                 trigger={
@@ -1277,7 +1282,7 @@ export function Composer({
             )}
 
             {/* Inline Agent Mode Popover */}
-            {provider && provider.agents.length > 0 && (
+            {provider && choosesMode(provider) && provider.agents.length > 0 && (
               <ActionMenu
                 align="start"
                 trigger={

@@ -121,6 +121,9 @@ func buildProviderPATH(c Config) string {
 }
 
 func useProjectConfig(c Config) bool {
+	if plainACP(c.Protocol) {
+		return true // the CLI reads a repository's settings on its own, and nothing here can tell it not to
+	}
 	if c.EnableProjectConfig != nil {
 		return *c.EnableProjectConfig
 	}

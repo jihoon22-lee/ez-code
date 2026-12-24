@@ -55,11 +55,72 @@ type AttentionReply struct {
 	Answers obj    `json:"answers,omitempty"`
 }
 
+// attentionDetails is the kind of metadata with which an adapter tells what
+// belongs to a request besides its resources: all that a tool is given, in
+// lines (attentionLines). The resources of some requests are read as paths
+// (boundary_grants.go), so it cannot stand among them.
+const attentionDetails = "tool-details"
+
+const attentionHidden = "이 요청에는 있는 그대로 표시할 수 없는 내용이 있어 거절만 할 수 있습니다."
+
+// attentionLines makes those lines of a text. What one line cannot hold goes
+// on in the next, which says so.
+func attentionLines(text string) (lines []string) {
+	const most = 12 << 10 // the Daemon takes 16 KiB (attentionText)
+	for line := range strings.SplitSeq(visibleText(text), "\n") {
+		for len(line) > most {
+			part := strings.TrimSuffix(clippedText(line, most), "…")
+			lines, line = append(lines, part), "(이어서) "+line[len(part):]
+		}
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+// attentionDetailText puts the lines together again. The user decides by them,
+// so each has to look like what it is, and one of them has to say something.
+func attentionDetailText(value any) (string, bool) {
+	lines, ok := attentionStrings(value)
+	odd := func(line string) bool {
+		return !attentionText(line) || strings.Contains(line, "\n") || line != visibleText(line)
+	}
+	said := func(line string) bool { return strings.TrimSpace(line) != "" }
+	if !ok || slices.ContainsFunc(lines, odd) || !slices.ContainsFunc(lines, said) {
+		return "", false
+	}
+	return strings.Join(lines, "\n"), true
+}
+
+// visibleText writes out what a screen would not show, or would show in another
+// order than it is: control characters, direction marks, odd spaces, and the
+// letters, marks and signs that have no shape.
+func visibleText(text string) string {
+	const blank = "\u2800\U00016fe4\U0001d159"
+	var out strings.Builder
+	for _, r := range text {
+		switch {
+		case r == '\n' || r == '\t' || unicode.IsPrint(r) && !strings.ContainsRune(blank, r) &&
+			!unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector):
+			out.WriteRune(r)
+		case r < 0x80:
+			fmt.Fprintf(&out, `\x%02x`, r)
+		default:
+			fmt.Fprintf(&out, `\u{%x}`, r)
+		}
+	}
+	return out.String()
+}
+
+// errAttentionItems comes with the requests that could be read. The user can
+// answer those, but what else waits is not known.
+var errAttentionItems = errors.New("some native attention items could not be read")
+
 func (p *Provider) attentionRequests(ctx context.Context) ([]AttentionRequest, error) {
 	location := "?location%5Bdirectory%5D=" + url.QueryEscape(p.workspace)
 	paths := []string{"/api/permission/request" + location, "/api/form" + location}
 	result := []AttentionRequest{}
 	seen := map[[2]string]bool{}
+	var odd error
 	for i, path := range paths {
 		raw, err := p.call(ctx, http.MethodGet, path, nil)
 		if err != nil {
@@ -77,14 +138,12 @@ func (p *Provider) attentionRequests(ctx context.Context) ([]AttentionRequest, e
 			data := object(value)
 			id, sessionID := str(data["id"]), str(data["sessionID"])
 			key := [2]string{kind, id}
-			if !attentionID(id) || !attentionID(sessionID) || seen[key] {
-				return nil, errors.New("invalid native attention ownership")
+			canonical, err := json.Marshal(data)
+			if !attentionID(id) || !attentionID(sessionID) || seen[key] || err != nil {
+				odd = errAttentionItems
+				continue
 			}
 			seen[key] = true
-			canonical, err := json.Marshal(data)
-			if err != nil {
-				return nil, errors.New("invalid native attention payload")
-			}
 			request := AttentionRequest{
 				ID: id, Native: sessionID, Kind: kind, Resources: []string{}, Fields: []obj{}, Decisions: []string{},
 				digest: sha256.Sum256(canonical),
@@ -121,10 +180,19 @@ func (p *Provider) attentionRequests(ctx context.Context) ([]AttentionRequest, e
 					}
 				}
 			}
+			if about := object(data["metadata"]); about["kind"] == attentionDetails {
+				text, ok := attentionDetailText(about["lines"])
+				if !ok {
+					// Nobody can allow what the request does not show.
+					text = attentionHidden
+					request.Decisions = slices.DeleteFunc(request.Decisions, func(decision string) bool { return decision != "reject" })
+				}
+				request.Prompt = text
+			}
 			result = append(result, request)
 		}
 	}
-	return result, nil
+	return result, odd
 }
 
 func attentionID(id string) bool {
@@ -160,6 +228,7 @@ func (p *Provider) normalizeAttentionPermission(request *AttentionRequest, data 
 	title := str(data["action"])
 	resources, ok := attentionResources(data["resources"])
 	if title == "" || !attentionText(title) || !ok {
+		request.Decisions, request.Prompt = []string{"reject"}, attentionHidden
 		return
 	}
 	request.Title, request.Resources = title, resources
@@ -167,6 +236,9 @@ func (p *Provider) normalizeAttentionPermission(request *AttentionRequest, data 
 	if saved, ok := attentionResources(data["save"]); ok && len(saved) != 0 {
 		request.SaveResources = saved
 		request.Decisions = []string{"once", "always", "reject"}
+	}
+	if data["once"] == false { // an agent CLI that offers no one-time permission
+		request.Decisions = request.Decisions[1:]
 	}
 }
 
@@ -181,6 +253,8 @@ func normalizeAttentionFields(request *AttentionRequest, data obj) {
 			request.Title = title
 		}
 	}
+	// Until each field is known to be one the user can fill in.
+	request.Decisions, request.Prompt = []string{"reject"}, attentionHidden
 	items, ok := data[fieldKey].([]any)
 	if !ok || len(items) == 0 {
 		return
@@ -226,7 +300,7 @@ func normalizeAttentionFields(request *AttentionRequest, data obj) {
 	} else {
 		request.Fields = fields
 	}
-	request.Decisions = []string{"reject"}
+	request.Prompt = ""
 	if answerable {
 		request.Decisions = []string{"answer", "reject"}
 	}

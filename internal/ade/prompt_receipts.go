@@ -57,6 +57,19 @@ var errPromptConflict = errors.New("다른 세션 또는 메시지에 사용된 
 // say something during a run are the queue and an immediate instruction.
 var errSessionRunning = errors.New("세션이 작업 중입니다. 대기열에 넣거나 즉시 전달로 보내세요.")
 
+// errNoSteering is errSessionRunning for an agent that drops its turn when it
+// gets another prompt (see acpRun), so that only the queue is left.
+var errNoSteering = errors.New("세션이 실행 중입니다. 이 CLI는 실행 중에 지시를 더 받지 않으므로 대기열에 추가하세요.")
+
+func (p *Provider) steers() bool { return acpCLIs[p.Protocol] == nil }
+
+func (p *Provider) errRunning() error {
+	if !p.steers() {
+		return errNoSteering
+	}
+	return errSessionRunning
+}
+
 // errDispatchInFlight refuses a prompt for an idle session that another
 // prompt is on its way to (see reserveDispatch).
 var errDispatchInFlight = errors.New("이 세션에 먼저 보낸 요청을 전달하는 중입니다. 실행이 시작된 뒤 다시 보내세요.")
@@ -840,6 +853,9 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 	if opt.Delivery == "steer" && !executing(row.Status) {
 		return rec, errSteerIdle
 	}
+	if opt.Delivery == "steer" && !p.steers() {
+		return rec, errNoSteering
+	}
 	if row.ReadOnlyReview {
 		if len(files) > 0 || len(opt.References) > 0 {
 			return rec, errReadOnlyReview
@@ -906,17 +922,26 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 	// above). If another prompt took the session since dispatchHeld looked,
 	// nothing is sent and the row just written is taken back, so the same
 	// ID can be sent later.
-	turn, free := s.reserveDispatch(row.Key)
-	if !free {
+	takeBack := func() {
 		if _, err := db.ExecContext(ctx, `DELETE FROM prompt_receipts WHERE request_id=? AND message_id=? AND status='uncertain'`, id, rec.Message); err != nil {
 			_ = rec.settle(ctx, db, "rejected")
 		}
+	}
+	turn, free := s.reserveDispatch(row.Key)
+	if !free {
+		takeBack()
 		return rec, errDispatchInFlight
 	}
 	if opt.Delivery != "steer" && !row.ReadOnlyReview {
 		s.recordTurnCheckpoint(ctx, row, rec.Message, text)
 	}
 	value, err := p.dispatchNativeInput(ctx, row.Native, text, row.Agent, row.Model, row.Variant, rec.Message, body, command, files...)
+	if !p.steers() && nativeStatus(err) == http.StatusConflict {
+		// The adapter's own word: a run came first and nothing was sent.
+		s.endSubmitting(row.Key, turn)
+		takeBack()
+		return rec, errNoSteering
+	}
 	// The Provider value belongs to the request; what follows outlives it.
 	followed := *p
 	if err != nil && !errors.Is(handoffWriteError(err), errHandoffRejected) {

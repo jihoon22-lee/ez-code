@@ -87,10 +87,6 @@ type piRPCAdapter struct {
 	tools        *toolBridge // ez-code's tools, nil when the Provider gets none
 }
 
-func startPiRPCProvider(ctx context.Context, c Config, workspace string, logs *nativeLogBuffer) (*Provider, error) {
-	return startPiRPCProviderWithSurfaces(ctx, c, workspace, nil, logs)
-}
-
 func startPiRPCProviderWithSurfaces(ctx context.Context, c Config, workspace string, surfaces *surfaceBroker, logs *nativeLogBuffer) (*Provider, error) {
 	if logs == nil {
 		logs = newNativeLogBuffer()

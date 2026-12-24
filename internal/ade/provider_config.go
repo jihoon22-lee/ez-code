@@ -199,6 +199,8 @@ func writeAtomicPrivateFile(path string, data []byte) error {
 func resolveAgentEditableConfig(c Config, requestedFile string) (path, format, defaultContent string, files []string, err error) {
 	agentDir := resolveAgentDir(c)
 	switch c.Protocol {
+	case protocolAntigravity, protocolACP:
+		return "", "", "", nil, errors.New("이 CLI의 설정은 CLI에서 직접 바꾸세요.")
 	case protocolOMPACP:
 		files = []string{"models.yml", "config.yml"}
 		name := strings.TrimSpace(requestedFile)

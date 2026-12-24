@@ -56,7 +56,7 @@ func (s *State) sessionTreeRoutes(mux *http.ServeMux) {
 		if p == nil {
 			return
 		}
-		if !isAgentProtocol(p.Protocol) {
+		if !keepsSessionFiles(p.Protocol) {
 			writeJSON(w, obj{
 				"supported": false,
 				"protocol":  p.Protocol,
@@ -140,7 +140,7 @@ func (s *State) sessionTreeRoutes(mux *http.ServeMux) {
 			http.Error(w, "읽기 전용 리뷰를 일반 세션으로 분기할 수 없습니다.", http.StatusConflict)
 			return
 		}
-		if !isAgentProtocol(p.Protocol) {
+		if !keepsSessionFiles(p.Protocol) {
 			http.Error(w, "트리 분기는 OMP/Pi 세션에서만 지원합니다.", http.StatusBadRequest)
 			return
 		}

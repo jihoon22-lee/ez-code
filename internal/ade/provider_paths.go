@@ -35,13 +35,13 @@ func validatePathEnv(c Config) error {
 		allowed := false
 		switch k {
 		case "HOME":
-			allowed = true
+			allowed = !plainACP(c.Protocol)
 		case "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME":
-			allowed = c.Protocol != protocolPiRPC
+			allowed = c.Protocol != protocolPiRPC && !plainACP(c.Protocol)
 		case "XDG_CONFIG_HOME", "OPENCODE_DB":
 			allowed = !isAgentProtocol(c.Protocol)
 		case agentHome:
-			allowed = isAgentProtocol(c.Protocol)
+			allowed = keepsSessionFiles(c.Protocol)
 		case piSessions:
 			allowed = c.Protocol == protocolPiRPC
 		}
@@ -79,7 +79,7 @@ func providerPaths(c Config) map[string]string {
 	for key := range c.Env {
 		paths[key] = pathValue(c, key)
 	}
-	if isAgentProtocol(c.Protocol) {
+	if keepsSessionFiles(c.Protocol) {
 		paths[agentHome] = resolveAgentDir(c)
 	}
 	return paths
@@ -101,6 +101,10 @@ func defaultStorage(c Config) string {
 			return db
 		}
 		return filepath.Join(paths["XDG_DATA_HOME"], "opencode", "opencode.db")
+	}
+	if plainACP(c.Protocol) {
+		// Its sessions are where only the CLI knows. This stands for them.
+		return filepath.Join(c.Profile, "sessions")
 	}
 	if dir := paths[piSessions]; dir != "" {
 		return dir
@@ -198,6 +202,9 @@ func storageConflict(c Config, configs []Config) string {
 		if other.ID == c.ID || other.Protocol == "v1" {
 			continue
 		}
+		if sameACPAgent(c, other) {
+			return fmt.Sprintf("Provider %s (%s)가 같은 CLI를 쓰고 있습니다. 한 CLI는 한 번만 등록할 수 있습니다.", other.Name, other.ID)
+		}
 		old := resolveExistingPath(sessionStorage(other))
 		if pathsOverlap(path, old) || sameStorageFile(path, old) {
 			return fmt.Sprintf("Provider %s (%s)와 세션 저장소가 겹칩니다. 다른 저장 위치를 지정하세요.", other.Name, other.ID)
@@ -216,7 +223,7 @@ func sameStorageFile(a, b string) bool {
 }
 
 func sharedAgentProfile(a, b Config) bool {
-	return isAgentProtocol(a.Protocol) && isAgentProtocol(b.Protocol) && a.Management == "external" && b.Management == "external" && resolveExistingPath(a.Profile) == resolveExistingPath(b.Profile)
+	return keepsSessionFiles(a.Protocol) && keepsSessionFiles(b.Protocol) && a.Management == "external" && b.Management == "external" && resolveExistingPath(a.Profile) == resolveExistingPath(b.Profile)
 }
 
 // Keep legacy cache keys for registrations whose storage didn't move.

@@ -38,6 +38,28 @@ function isFieldVisible(field: AttentionField, values: Record<string, unknown>):
   });
 }
 
+/** Beyond this the text of a request scrolls in a box of its own. */
+const LONG_PROMPT_LINES = 24;
+
+/** How many answers a question with several takes. */
+function choiceCount({ minItems = 0, maxItems }: AttentionField): string {
+  if (maxItems !== undefined) return minItems === maxItems ? `${maxItems}개 선택` : `${minItems || 1}~${maxItems}개 선택`;
+  return minItems > 1 ? `${minItems}개 이상 선택` : "여러 개 선택 가능";
+}
+
+/** The text as it is, with the lines a change adds and removes in their colours. */
+function ChangedLines({ text }: { text: string }) {
+  return text.split("\n").map((line, i) => {
+    const sign = /^\s+([+-])(?!\1\1)/.exec(line)?.[1];
+    return (
+      <span key={i} className={sign === "+" ? "text-success" : sign === "-" ? "text-danger" : undefined}>
+        {i > 0 && "\n"}
+        {line}
+      </span>
+    );
+  });
+}
+
 function AttentionSessionBadge({ project, session }: { project: string; session: string }) {
   const projectName = useAppStore((s) => s.projects.find((p) => p.id === project)?.name ?? project);
   const sessionTitle = useSessionTitle(session);
@@ -239,6 +261,8 @@ export function AttentionCard({
   }, [hotkeyEnabled, item.kind]);
 
   const scope = alwaysScope(item);
+  const promptLines = item.prompt?.split("\n").length ?? 0;
+  const long = promptLines > LONG_PROMPT_LINES || (item.prompt?.length ?? 0) > LONG_PROMPT_LINES * 80;
 
   return (
     <div ref={cardRef} className="rounded-lg bg-panel border border-status-input/45 p-3.5 space-y-3 shadow-sm">
@@ -268,7 +292,23 @@ export function AttentionCard({
               ) : null}
             </div>
             {item.prompt && (
-              <div className="mt-1 text-[13px] text-text leading-relaxed whitespace-pre-wrap break-words">{item.prompt}</div>
+              <div
+                // A CLI's whole change can be in it: that scrolls here, with the buttons in reach, and a keyboard can scroll it too.
+                tabIndex={long ? 0 : undefined}
+                role={long ? "region" : undefined}
+                aria-label={long ? "요청 내용" : undefined}
+                className={cn(
+                  "mt-1 text-text leading-relaxed whitespace-pre-wrap break-words",
+                  // What a permission is about in several lines are paths, commands and changes.
+                  item.kind === "permission" && promptLines > 1 ? "font-mono text-[12px]" : "text-[13px]",
+                  long && "max-h-[45dvh] overflow-y-auto overscroll-contain rounded-md border border-border bg-code-bg px-2.5 py-2",
+                )}
+              >
+                {item.kind === "permission" ? <ChangedLines text={item.prompt} /> : item.prompt}
+              </div>
+            )}
+            {long && (
+              <div className="mt-1 text-[12px] text-dim">전체 {promptLines}줄입니다. 끝까지 확인한 뒤 답하세요.</div>
             )}
             {item.unsure && (
               <div className="mt-1 text-[12px] text-dim leading-relaxed">
@@ -349,6 +389,7 @@ export function AttentionCard({
                   <div className="text-[12px] font-medium text-text">
                     {field.title}
                     {field.required && <span className="text-danger ml-1">*</span>}
+                    {isMulti && <span className="ml-1.5 font-normal text-dim">{choiceCount(field)}</span>}
                   </div>
                   {field.description && <div className="text-[12px] text-dim whitespace-pre-wrap">{field.description}</div>}
                   <div className="grid grid-cols-1 gap-1.5">

@@ -396,6 +396,13 @@ var registrySteps = []storeStep{
 	// (commands.Schema).
 	{stmt: commands.Schema},
 	{table: "projects", column: "github_login", stmt: `ALTER TABLE projects ADD COLUMN github_login INTEGER NOT NULL DEFAULT 0`},
+	// v0.12.0: what an agent CLI that keeps its sessions to itself does not
+	// tell again after a restart (agentRecord). Releases before it name the
+	// columns they read and write.
+	{table: "agent_session_settings", column: "title", stmt: "ALTER TABLE agent_session_settings ADD COLUMN title TEXT NOT NULL DEFAULT ''"},
+	{table: "agent_session_settings", column: "created", stmt: "ALTER TABLE agent_session_settings ADD COLUMN created INTEGER NOT NULL DEFAULT 0"},
+	{table: "agent_session_settings", column: "updated", stmt: "ALTER TABLE agent_session_settings ADD COLUMN updated INTEGER NOT NULL DEFAULT 0"},
+	{table: "agent_session_settings", column: "forked_from", stmt: "ALTER TABLE agent_session_settings ADD COLUMN forked_from TEXT NOT NULL DEFAULT ''"},
 	// v0.9.1: applyProjectConfigCarry follows these steps (applyStoreSchema).
 	// It reads the Provider configs, which no step here does.
 }

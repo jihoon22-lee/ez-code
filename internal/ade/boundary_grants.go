@@ -319,9 +319,13 @@ func (st *projectScopeState) classify(request *AttentionRequest, project string)
 		names = append(names[:3], fmt.Sprintf("외 %d개", len(names)-3))
 	}
 	request.Boundary, request.BoundaryProject = "project", strings.Join(names, ", ")
-	request.Decisions = []string{"once", "reject"}
-	if grantable {
+	switch {
+	case !slices.Contains(request.Decisions, "once"):
+		request.Decisions = []string{"reject"} // "session" is answered as once
+	case grantable:
 		request.Decisions = []string{"once", "session", "reject"}
+	default:
+		request.Decisions = []string{"once", "reject"}
 	}
 }
 

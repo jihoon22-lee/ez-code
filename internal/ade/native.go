@@ -102,9 +102,13 @@ type Config struct {
 	// takes effect only while the Provider's own schema has everything that
 	// version's contract needs (see examineDistribution).
 	TreatAs string `json:"treatAs,omitempty"`
+	// Args are the user's arguments for the executable of an "acp"
+	// registration, one list entry each. No shell reads them.
+	Args []string `json:"args,omitempty"`
 }
 type Provider struct {
 	agentFiles      map[string]agentMedia
+	acp             *acpAdapter // of a running agent that speaks ACP
 	upstream        bool
 	treatedAs       string
 	comparison      *schemaComparison
@@ -243,10 +247,10 @@ func startProvider(ctx context.Context, c Config, workspace, base string, surfac
 	return startProviderWithLogs(ctx, c, workspace, base, surfaces, nil)
 }
 func startProviderWithLogs(ctx context.Context, c Config, workspace, base string, surfaces *surfaceBroker, logs *nativeLogBuffer) (*Provider, error) {
-	switch c.Protocol {
-	case protocolOMPACP:
-		return startOMPACPProviderWithSurfaces(ctx, c, workspace, surfaces, logs)
-	case protocolPiRPC:
+	if cli := acpCLIs[c.Protocol]; cli != nil {
+		return startACPProvider(ctx, cli, c, workspace, surfaces, logs)
+	}
+	if c.Protocol == protocolPiRPC {
 		return startPiRPCProviderWithSurfaces(ctx, c, workspace, surfaces, logs)
 	}
 	if surfaces == nil {
@@ -267,10 +271,6 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 		},
 	}
 	switch c.Protocol {
-	case protocolOMPACP:
-		return startOMPACPProvider(ctx, c, workspace, logs)
-	case protocolPiRPC:
-		return startPiRPCProvider(ctx, c, workspace, logs)
 	case protocolOpenCodeV2, "":
 	default:
 		return nil, errors.New("지원하지 않는 Provider 프로토콜입니다")

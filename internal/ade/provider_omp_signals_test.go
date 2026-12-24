@@ -11,7 +11,7 @@ import (
 
 // ompSignalAdapter is an adapter with one running session. Its updates have the
 // shapes OMP 19.8.0 and 19.8.11 sent while a scripted local model used tools.
-func ompSignalAdapter(t *testing.T, stored ...string) (*ompACPAdapter, func(string), func() []obj) {
+func ompSignalAdapter(t *testing.T, stored ...string) (*acpAdapter, func(string), func() []obj) {
 	t.Helper()
 	file := filepath.Join(t.TempDir(), "2026-12-23T00-00-00-000Z_native.jsonl")
 	lines := append([]string{`{"type":"session","version":3,"id":"native","timestamp":"2026-12-23T00:00:00.000Z","cwd":"/work"}`,
@@ -19,15 +19,15 @@ func ompSignalAdapter(t *testing.T, stored ...string) (*ompACPAdapter, func(stri
 	if err := os.WriteFile(file, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	sess := &ompSessionState{ID: "public", ACPID: "native", Active: true, TurnID: "msg_turn", FilePath: file}
-	a := &ompACPAdapter{hub: newProviderSSEHub(), sessions: map[string]*ompSessionState{"public": sess, "native": sess}}
+	sess := &acpSession{ID: "public", ACPID: "native", Active: true, TurnID: "msg_turn", FilePath: file}
+	a := newACPAdapter(ompCLI, Config{})
+	a.sessions["public"], a.sessions["native"] = sess, sess
 	send := func(update string) {
 		t.Helper()
-		var body obj
-		if err := json.Unmarshal([]byte(update), &body); err != nil {
-			t.Fatal(err)
+		if !json.Valid([]byte(update)) {
+			t.Fatalf("invalid update: %s", update)
 		}
-		a.handleSessionUpdate(obj{"sessionId": "native", "update": body})
+		a.Notified("session/update", json.RawMessage(`{"sessionId":"native","update":`+update+`}`))
 	}
 	return a, send, hubEvents(t, a.hub)
 }

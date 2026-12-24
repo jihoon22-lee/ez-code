@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CalendarPlus, ChevronRight, FolderGit2, Send } from "lucide-react";
 import { needsProjectTrust } from "../../lib/project-trust";
+import { choosesMode, choosesModel } from "../../lib/provider-protocols";
 import { isRefusal } from "../../lib/refusal";
 import { onlineProviders, rememberChoice, settleChoice, type SessionChoice } from "../../lib/session-choice";
 import type { Project, Provider, Session } from "../../lib/types";
@@ -214,8 +215,8 @@ function NewSession({
   return (
     <div className="grid gap-2 sm:grid-cols-2">
       {select("Provider", "provider", providers.map((p) => ({ id: p.id, label: p.name })))}
-      {select("모델", "model", same(provider?.models))}
-      {select("에이전트 모드", "agent", same(provider?.agents))}
+      {(!provider || choosesModel(provider)) && select("모델", "model", same(provider?.models))}
+      {(!provider || choosesMode(provider)) && select("에이전트 모드", "agent", same(provider?.agents))}
       {variants.length > 0 && select("추론 강도", "variant", [{ id: "", label: "기본 강도" }, ...same(variants)])}
       {project.workspaces.length > 1 && select("작업 경로", "workspace", project.workspaces.map((w) => ({ id: w.id, label: workspaceLabel(w) })))}
     </div>

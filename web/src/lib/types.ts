@@ -112,6 +112,8 @@ export interface AttentionField {
   custom?: boolean;
   placeholder?: string;
   format?: string;
+  minItems?: number;
+  maxItems?: number;
   minLength?: number;
   maxLength?: number;
   minimum?: number;
