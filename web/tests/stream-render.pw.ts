@@ -1,6 +1,7 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { existsSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { fixtureRead, workFixture } from "./render-fixture";
 
 // How much of a long conversation is worked through again for each batch of
 // streamed text. The app is the built bundle, served from disk; the Daemon is
@@ -49,8 +50,11 @@ async function serve(page: Page) {
     role: index % 2 ? "assistant" : "user",
     text: `Line ${index + 1} of the conversation, with \`inline code\` in it.` + (index % 6 === 5 ? "\n\n```txt\nA block.\n```" : ""),
   }));
+  const work = workFixture(state.projects);
   const api = (route: Route, url: URL) => {
     const path = url.pathname;
+    const reply = fixtureRead(url, work);
+    if (reply) return route.fulfill({ json: reply });
     if (path === "/api/state") return route.fulfill({ json: state });
     if (path.endsWith("/messages")) return route.fulfill({ json: { epoch: EPOCH, revision: 0, messages } });
     if (path === "/api/attention" || path === "/api/tasks" || path.endsWith("/execution") || path.endsWith("/queue")) {
