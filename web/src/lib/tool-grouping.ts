@@ -259,6 +259,12 @@ export function formatClusterSummaryParts(summary: ClusterSummary): string[] {
   return bits;
 }
 
+/** The command of a shell call. Antigravity has a name of its own for it. */
+export function commandOf(input: ConversationPart["input"]): string {
+  const command = input?.command ?? input?.CommandLine;
+  return typeof command === "string" ? command : "";
+}
+
 export function stepPreviewLabel(part: ConversationPart, workspaceDir?: string): string {
   const cat = classifyToolPart(part);
   if (cat === "reasoning") {
@@ -270,8 +276,7 @@ export function stepPreviewLabel(part: ConversationPart, workspaceDir?: string):
     ? part.path.slice(cleanDir.length).replace(/^\/+/, "")
     : part.path ?? "";
   if (cat === "shell") {
-    const cmd = typeof part.input?.command === "string" ? part.input.command.trim() : "";
-    return cmd || part.title || part.name || "셸 명령";
+    return commandOf(part.input).trim() || part.title || part.name || "셸 명령";
   }
   if (cat === "edit") {
     return relPath || part.title || part.name || "파일 수정";

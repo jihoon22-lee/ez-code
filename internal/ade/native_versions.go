@@ -158,10 +158,15 @@ func (p *Provider) verifiedPin() nativePin {
 // distributionView is what the Provider's row says about its binary.
 func (p *Provider) distributionView(treatAs string) providerDistribution {
 	_, pinned := pinnedNative(p.Version)
+	pins := nativePinVersions()
+	if plainACP(p.Protocol) {
+		pins = nonNilSlice(verifiedACP[p.Protocol])
+		pinned = slices.Contains(pins, p.Version)
+	}
 	view := providerDistribution{
 		Verified: p.upstream,
 		Pinned:   pinned,
-		Pins:     nativePinVersions(),
+		Pins:     pins,
 		TreatAs:  treatAs,
 		Applied:  p.treatedAs,
 	}

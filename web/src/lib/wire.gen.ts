@@ -70,6 +70,17 @@ export interface ProviderCapabilities {
    */
   contextUsage?: boolean;
   /**
+   * A prompt can be sent into a running turn. The web reads a missing value
+   * of this and the next five as true.
+   */
+  steering?: boolean;
+  /** False where the agent offers no such choice or request. */
+  modelSelection?: boolean;
+  modeSelection?: boolean;
+  thinkingSelection?: boolean;
+  sessionFork?: boolean;
+  sessionDelete?: boolean;
+  /**
    * The agents have a tool to keep a to-do list with: without one, a session
    * never says how far it is.
    */
@@ -145,6 +156,8 @@ export interface Provider {
   env?: Record<string, string> | null;
   sessionPath?: string;
   allowEnv: string[] | null;
+  /** The user's arguments for the executable of an "acp" registration. */
+  args?: string[];
   startupPolicy: string;
   pluginPolicy: string;
   /** What the Daemon applies, its default included. */
@@ -191,6 +204,11 @@ export interface Provider {
    */
   restarts?: number;
   nextRestartAt?: number;
+  /**
+   * The last start failed because the CLI is not signed in, which only the
+   * user can change, in a terminal.
+   */
+  signInRequired?: boolean;
 }
 
 export interface SessionAttention {

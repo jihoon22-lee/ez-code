@@ -148,7 +148,7 @@ func (f *purgeFixture) session(native string) Session {
 	f.exec("INSERT INTO session_plans(project,workspace,session,revision,items) VALUES(?,?,?,1,'[]'),('old-project','old-ws',?,1,'[]')", row.Project, row.Workspace, row.Key, row.Key)
 	f.exec("INSERT INTO shared_values(kind,session,value,revision,updated) VALUES('draft',?,'unsent words',1,1),('pin',?,'1',2,1)", row.Key, row.Key)
 	f.exec("INSERT INTO agent_message_links(session,public_id,turn,after_id,digest,sent) VALUES(?,'user','','','hash',1)", row.Key)
-	f.exec("INSERT INTO agent_session_settings VALUES(?,?,'dir','model','mode','high',0)", row.Key, row.Key)
+	f.exec("INSERT INTO agent_session_settings(session,native,directory,model,mode,thinking,review) VALUES(?,?,'dir','model','mode','high',0)", row.Key, row.Key)
 	f.exec("INSERT INTO agent_session_names(session,title) VALUES(?,'renamed')", row.Key)
 	f.exec("INSERT INTO a2a_task_state(session,state,since) VALUES(?,'TASK_STATE_COMPLETED',1)", row.Key)
 	f.exec("INSERT INTO session_progress(session,seen,run) VALUES(?,1,'{}')", row.Key)

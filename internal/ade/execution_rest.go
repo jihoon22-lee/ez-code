@@ -16,7 +16,11 @@ func (p *Provider) executionHistory(ctx context.Context, session Session) ([]obj
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	snapshot, snapshotErr := p.v2ExecutionSnapshot(ctx, session)
-	messages, messageErr := p.v2ExecutionMessages(ctx, session.Native)
+	var messages []obj
+	var messageErr error
+	if p.followed(session.Native) {
+		messages, messageErr = p.v2ExecutionMessages(ctx, session.Native)
+	}
 	jobs, jobErr := p.executionJobs(ctx, session.Native)
 	return append(append(snapshot, messages...), jobs...), errors.Join(snapshotErr, messageErr, jobErr)
 }
@@ -89,7 +93,7 @@ func (p *Provider) v2ExecutionMessages(ctx context.Context, sessionID string) ([
 		clock := object(message["time"])
 		created, ok := clock["created"].(float64)
 		if !ok {
-			return nil, errors.New("invalid native execution step time")
+			continue // of a run nobody saw here, so there is nothing to recover
 		}
 		contents, ok := message["content"].([]any)
 		if !ok {
@@ -99,7 +103,7 @@ func (p *Provider) v2ExecutionMessages(ctx context.Context, sessionID string) ([
 		history = append(history, v2ExecutionEvent("session.step.started", created, step))
 		for _, value := range contents {
 			tool := object(value)
-			if tool["type"] != "tool" {
+			if times := object(object(tool["state"])["time"]); tool["type"] != "tool" || tool["time"] == nil && times["start"] == nil {
 				continue
 			}
 			events, err := v2ExecutionTool(sessionID, messageID, tool)

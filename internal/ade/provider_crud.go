@@ -208,6 +208,7 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			EnableProjectConfig *bool             `json:"enableProjectConfig"`
 			TodoTool            *bool             `json:"todoTool"`
 			TreatAs             string            `json:"treatAs"`
+			Args                []string          `json:"args"`
 			StartNow            bool              `json:"startNow"`
 		}
 		if !input(w, r, &in) {
@@ -220,7 +221,7 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			in.Protocol = protocolOpenCodeV2
 		}
 		if !validProviderProtocol(in.Protocol) {
-			http.Error(w, "지원하는 프로토콜은 v2, omp-acp, pi-rpc입니다.", 400)
+			http.Error(w, "지원하는 프로토콜은 v2, omp-acp, pi-rpc, antigravity-acp, acp입니다.", 400)
 			return
 		}
 		in.Executable = strings.TrimSpace(in.Executable)
@@ -267,13 +268,13 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 		in.Profile = filepath.Clean(in.Profile)
 		if !preview && in.Version == "" {
 			in.Version = detectProviderVersion(r.Context(), in.Protocol, in.Executable)
-			if in.Version == "" {
+			if in.Version == "" && in.Protocol != protocolACP { // that one says it when it starts
 				http.Error(w, "실행 파일의 버전을 확인할 수 없습니다.", 400)
 				return
 			}
 		}
 		if in.Name == "" {
-			in.Name = defaultProviderName(in.Protocol, in.Version)
+			in.Name = defaultProviderName(in.Protocol, in.Executable, in.Version)
 		}
 		cfg := Config{
 			ID:                  in.ID,
@@ -290,6 +291,7 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			InheritPath:         in.InheritPath,
 			EnableProjectConfig: in.EnableProjectConfig,
 			TreatAs:             in.TreatAs,
+			Args:                in.Args,
 		}
 		if in.Protocol == protocolOpenCodeV2 {
 			// A profile of ez-code's own has nobody else to say it. One the
@@ -420,6 +422,7 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			EnableProjectConfig *bool              `json:"enableProjectConfig"`
 			TodoTool            *bool              `json:"todoTool"`
 			TreatAs             *string            `json:"treatAs"`
+			Args                *[]string          `json:"args"`
 		}
 		if !input(w, r, &in) {
 			return
@@ -496,6 +499,9 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 		}
 		if in.TreatAs != nil {
 			next.TreatAs = *in.TreatAs
+		}
+		if in.Args != nil {
+			next.Args = *in.Args
 		}
 		if _, err := externalEnvironment(next); err != nil {
 			http.Error(w, err.Error(), 400)

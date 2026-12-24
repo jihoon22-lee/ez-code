@@ -67,6 +67,7 @@ type Event struct {
 type scopeRefresh struct {
 	sync.Mutex
 	changed map[string]bool // guarded by State.mu while a REST refresh is in flight
+	odd     bool            // the last refresh could not read every request
 }
 type State struct {
 	// trust is the set of directories a config-reading Provider may be
@@ -372,6 +373,7 @@ func (s *State) providerViewConfig(k string, p *Provider) Config {
 		cfg.TodoTool = c.config.TodoTool
 		cfg.Env = c.config.Env
 		cfg.Executable = c.config.Executable
+		cfg.Args = c.config.Args
 		if c.config.SessionPath != "" {
 			cfg.SessionPath = c.config.SessionPath
 		}
@@ -431,6 +433,9 @@ func (s *State) providerViews() []providerView {
 			PID:                 p.pid,
 			Epoch:               p.epoch,
 		}
+		if cfg.Protocol == protocolACP {
+			v.Args = nonNilSlice(cfg.Args)
+		}
 		if cfg.Profile != "" {
 			directory := filepath.Join(cfg.Profile, "config")
 			v.ConfigDirectory = directory
@@ -451,6 +456,9 @@ func (s *State) providerViews() []providerView {
 			}
 			if reason := p.todoToolReason(cfg.TodoTool); reason != "" && c.lifecycle == "running" {
 				v.Capabilities.Reasons["todoTool"] = reason
+			}
+			if c.signedOut {
+				v.SignInRequired = true
 			}
 		}
 		result = append(result, v)
@@ -664,6 +672,7 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 	}()
 	list, err := p.list(ctx)
 	if err != nil {
+		s.syncWaiting(ctx, p, lock)
 		return err
 	}
 	for _, item := range list {
@@ -673,6 +682,7 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 	}
 	active, err := p.activity(ctx)
 	if err != nil {
+		s.syncWaiting(ctx, p, lock)
 		return err
 	}
 	requests, requestsErr := p.attentionRequests(ctx)
@@ -688,6 +698,13 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 	s.placeGlobalRequests(p, requests, shown, len(running)-len(shown))
 	s.mu.Unlock()
 	pending, known := attentionCounts(requests), requestsErr == nil
+	if !strict && errors.Is(requestsErr, errAttentionItems) {
+		known = true // the others can be answered
+		if !lock.odd {
+			s.note("warn", "attention.unreadable", diagEvent{Provider: p.ID, Message: "Provider가 보낸 요청 중 읽을 수 없는 것이 있어 표시하지 못했습니다."})
+		}
+	}
+	lock.odd = requestsErr != nil
 	if strict {
 		if !known {
 			return fmt.Errorf("%s 대기 요청을 확인할 수 없습니다", p.ID)
@@ -799,6 +816,45 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 		_ = s.clearReceipt(p, key)
 	}
 	return nil
+}
+
+// syncWaiting shows what the known sessions ask although the sessions could not
+// be read: a run waits for the answer until then.
+func (s *State) syncWaiting(ctx context.Context, p *Provider, lock *scopeRefresh) {
+	requests, err := p.attentionRequests(ctx)
+	if err != nil && !errors.Is(err, errAttentionItems) {
+		return
+	}
+	s.mu.Lock()
+	if current := s.providers[p.ID]; s.scopeLocks[p.ID+"~"+p.workspaceID] != lock || current == nil || current.epoch != p.epoch {
+		s.mu.Unlock()
+		return
+	}
+	s.placeGlobalRequests(p, requests, nil, 1) // which sessions run is not known
+	counts := attentionCounts(requests)
+	for key, row := range s.sessions {
+		if row.Provider != p.ID || row.Workspace != p.workspaceID || lock.changed[row.Native] {
+			continue
+		}
+		next := row
+		next.Attention = counts[row.Native]
+		next.Attention.Known = true
+		if next != row {
+			s.sessions[key] = next
+			s.emit("", "session", next)
+			if !row.Attention.Known {
+				s.notifyQueue()
+			}
+		}
+	}
+	stale, fresh := s.syncAttentionLocked(p, requests, true, lock.changed)
+	s.mu.Unlock()
+	for _, msg := range fresh {
+		s.push.post(msg)
+	}
+	for _, key := range stale {
+		_ = s.clearReceipt(p, key)
+	}
 }
 
 // removeSession forgets a session in memory. Most callers only stop showing a

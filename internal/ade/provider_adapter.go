@@ -26,16 +26,27 @@ const (
 	protocolPiRPC      = "pi-rpc"
 )
 
+// isAgentProtocol: an adapter in this process stands in for the OpenCode server.
 func isAgentProtocol(protocol string) bool {
+	return keepsSessionFiles(protocol) || plainACP(protocol)
+}
+
+// keepsSessionFiles: the agent writes JSONL files the Daemon reads itself, below
+// a folder of its own that a registration may move.
+func keepsSessionFiles(protocol string) bool {
 	return protocol == protocolOMPACP || protocol == protocolPiRPC
 }
 
 func validProviderProtocol(protocol string) bool {
-	return protocol == "" || protocol == protocolOpenCodeV2 || protocol == protocolOMPACP || protocol == protocolPiRPC
+	return protocol == "" || protocol == protocolOpenCodeV2 || isAgentProtocol(protocol)
 }
 
-func defaultProviderName(protocol, version string) string {
+func defaultProviderName(protocol, executable, version string) string {
 	switch protocol {
+	case protocolAntigravity:
+		return "Antigravity " + version
+	case protocolACP:
+		return strings.TrimSpace(filepath.Base(executable) + " " + version)
 	case protocolOMPACP:
 		return "OMP " + version
 	case protocolPiRPC:
@@ -65,6 +76,8 @@ func detectProviderVersion(ctx context.Context, protocol, executable string) str
 		v = strings.TrimSpace(v[:nl])
 	}
 	switch protocol {
+	case protocolAntigravity, protocolACP:
+		return plainVersion.FindString(string(out))
 	case protocolOMPACP:
 		v = strings.TrimPrefix(v, "omp/")
 		v = strings.TrimPrefix(v, "omp v")
@@ -98,6 +111,9 @@ func defaultAgentProfile(protocol string) string {
 // Explicit agent directories take precedence over HOME-derived defaults.
 // Keep the existing external or isolated profile when no override is set.
 func resolveAgentDir(c Config) string {
+	if plainACP(c.Protocol) {
+		return filepath.Join(c.Profile, "cwd")
+	}
 	if dir := pathValue(c, agentHome); dir != "" {
 		return filepath.Clean(dir)
 	}
@@ -130,7 +146,7 @@ func buildAgentEnv(c Config) ([]string, error) {
 }
 
 // providerSSEHub fans out V2-compatible SSE events from an in-process provider
-// adapter (OMP ACP or Pi RPC) to Provider.subscribe readers.
+// adapter (ACP or Pi RPC) to Provider.subscribe readers.
 type providerSSEHub struct {
 	mu     sync.Mutex
 	subs   map[chan []byte]struct{}
@@ -213,7 +229,7 @@ func (h *providerSSEHub) subscribe() (chan []byte, func()) {
 }
 
 // inProcessTransport implements http.RoundTripper directly against an in-process
-// http.Handler + SSE hub so OMP ACP and Pi RPC providers need no loopback TCP port.
+// http.Handler + SSE hub so ACP and Pi RPC providers need no loopback TCP port.
 type inProcessTransport struct {
 	handler http.Handler
 	hub     *providerSSEHub
@@ -267,8 +283,9 @@ type pendingAttentionItem struct {
 }
 
 type pendingAttentionAnswer struct {
-	Action  string
-	Answers obj
+	Action    string
+	Answers   obj
+	Cancelled bool // the run ended, the user did not answer
 }
 
 type pendingAttentionStore struct {
@@ -338,7 +355,7 @@ func (a *pendingAttentionStore) cancelSession(sessionID string) {
 	a.mu.Unlock()
 	for _, it := range canceled {
 		select {
-		case it.replyCh <- pendingAttentionAnswer{Action: "reject"}:
+		case it.replyCh <- pendingAttentionAnswer{Action: "reject", Cancelled: true}:
 		default:
 		}
 	}
@@ -351,7 +368,7 @@ func (a *pendingAttentionStore) cancelAll() {
 	a.mu.Unlock()
 	for _, it := range items {
 		select {
-		case it.replyCh <- pendingAttentionAnswer{Action: "reject"}:
+		case it.replyCh <- pendingAttentionAnswer{Action: "reject", Cancelled: true}:
 		default:
 		}
 	}

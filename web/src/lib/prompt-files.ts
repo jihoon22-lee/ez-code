@@ -29,7 +29,8 @@ export function attachmentOptions(
   model: string | undefined,
   features: readonly string[],
 ) {
-  const agent = provider?.protocol === "pi-rpc" || provider?.protocol === "omp-acp";
+  // An adapter of the Daemon's stands between the page and the CLI.
+  const agent = Boolean(provider) && provider!.protocol !== "v2";
   // Earlier agent adapters accepted text files but never sent their contents.
   if (agent && !features.includes("agent-dispatch-v1")) {
     return { accept: "", types: [], hint: "첨부 파일 전송을 위해 Daemon을 업데이트하세요." };

@@ -115,6 +115,12 @@ func TestARequestWhosePatternCoversAnotherProjectIsMarked(t *testing.T) {
 	if w := f.answer(entry, "always"); w.Code != http.StatusBadRequest || len(f.replies()) != 0 {
 		t.Fatalf("always: %d, replies %v", w.Code, f.replies())
 	}
+	// "session" reaches Native as "once", so both need the agent to offer it.
+	request := AttentionRequest{Kind: "permission", Title: "external_directory", Resources: []string{f.b1 + "/*"}, SaveResources: []string{f.b1 + "/*"}, Decisions: []string{"always", "reject"}}
+	f.s.projectScope.classify(&request, "a")
+	if request.Boundary != "project" || !slices.Equal(request.Decisions, []string{"reject"}) {
+		t.Fatalf("without a one-time permission: %q %v", request.Boundary, request.Decisions)
+	}
 }
 
 // A grant sorts at its own folder's depth, after the rules of that depth, so

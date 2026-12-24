@@ -568,7 +568,7 @@ func TestAProviderWhoseFirstStartFailsIsStartedAgain(t *testing.T) {
 	v := h.waitFor("the failed first start was not followed by another attempt", 10*time.Second, func(v providerView) bool {
 		return v.Lifecycle == "restarting" && v.NextRestartAt != 0
 	})
-	if problem := v.Error; !strings.Contains(problem, "OpenCode를 시작할 수 없습니다") || !strings.Contains(problem, "exited before readiness") {
+	if problem := v.Error; !strings.Contains(problem, "Provider를 시작할 수 없습니다") || !strings.Contains(problem, "exited before readiness") {
 		t.Fatalf("the reason of the failed start is not shown while the next attempt waits: %q", problem)
 	}
 	if blockers := readinessBlockers(t, h.s); !slices.Equal(blockers, []string{"Native 자동 재시작 중"}) {

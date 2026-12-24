@@ -86,11 +86,15 @@ func (a *agentSessions) beginTurn(ctx context.Context, sid, native, dir, file, i
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	link := agentMessageLink{public: id, attachments: attachmentSummary(input), digest: handoffDigest(strings.TrimSpace(text)), sent: time.Now().UnixMilli()}
+	link := promptLink(id, text, input)
 	if n := len(history); n > 0 {
 		link.after = str(history[n-1]["id"])
 	}
 	return a.recordLink(ctx, sid, link)
+}
+
+func promptLink(id, text string, input obj) agentMessageLink {
+	return agentMessageLink{public: id, attachments: attachmentSummary(input), digest: handoffDigest(strings.TrimSpace(text)), sent: time.Now().UnixMilli()}
 }
 
 // step records a message of the running turn. Its Native ID is empty until

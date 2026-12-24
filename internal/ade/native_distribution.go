@@ -259,6 +259,9 @@ func externalEnvironment(c Config) ([]string, error) {
 	if c.Management == "external" && c.NativeConfig != "" && !filepath.IsAbs(c.NativeConfig) {
 		return nil, errors.New("external Native config requires an absolute path")
 	}
+	if err := validateACPConfig(c); err != nil {
+		return nil, err
+	}
 	var env []string
 	for _, key := range c.AllowEnv {
 		if strings.HasPrefix(key, "OPENCODE_") || strings.HasPrefix(key, "EZ_") {
@@ -312,6 +315,16 @@ func (p *Provider) nativeCapabilities() providerCapabilities {
 		}
 		reasons["compaction"], reasons["backgroundTools"] = reason, reason
 	}
+	abilities := p.sessionAbilities()
+	if isAgentProtocol(p.Protocol) {
+		reasons["backgroundTools"] = "이 CLI에는 해당 기능이 없습니다."
+		if !abilities.compact {
+			reasons["compaction"] = "이 CLI가 대화 압축 명령을 알려 주지 않았습니다."
+		}
+	}
+	if !p.steers() {
+		reasons["steering"] = "이 CLI는 실행 중에 지시를 더 받지 않습니다. 대기열에 추가하세요."
+	}
 	if !p.supportsReadOnlyReview() {
 		reasons["readOnlyGitReview"] = "공식 배포 파일로 확인한 OpenCode에서만 사용할 수 있습니다."
 	}
@@ -326,11 +339,17 @@ func (p *Provider) nativeCapabilities() providerCapabilities {
 		ManageSessions:       p.manageSessions,
 		VerifiedDistribution: p.upstream,
 		ReadOnlyGitReview:    p.supportsReadOnlyReview(),
-		Compaction:           controls,
-		BackgroundTools:      controls,
+		Compaction:           abilities.compact,
+		BackgroundTools:      controls && !isAgentProtocol(p.Protocol),
 		ContextUsage:         contextUsage,
 		TodoTool:             todo,
 		TodoToolFixed:        todo && !p.TodoTool && p.Protocol == protocolOpenCodeV2,
+		Steering:             p.steers(),
+		ModelSelection:       abilities.model,
+		ModeSelection:        abilities.mode,
+		ThinkingSelection:    abilities.thinking,
+		SessionFork:          abilities.fork,
+		SessionDelete:        abilities.remove,
 	}
 }
 
@@ -346,6 +365,9 @@ func (p *Provider) todoToolReason(wanted bool) string {
 	case p.Protocol != protocolOpenCodeV2:
 		if on {
 			return ""
+		}
+		if p.Protocol == protocolACP {
+			return "이 CLI가 계획을 알려 줄 때만 진행 단계가 보입니다."
 		}
 		return "ez-code 도구를 쓰지 않게 등록되어 있어 할 일 목록을 만들 수 없습니다."
 	case on && !p.TodoTool:

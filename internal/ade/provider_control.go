@@ -32,6 +32,7 @@ type providerControl struct {
 	unsavedIntent *bool
 	// lifecycle, problem and lastSeen are published under State.mu.
 	catalogError       bool
+	signedOut          bool // the last start failed for want of a sign-in, which only the user can do
 	lifecycle, problem string
 	lastSeen           int64
 	// Automatic restarts after an unexpected end, also under State.mu.
@@ -254,9 +255,10 @@ func (c *providerControl) readLaunchConfig(ctx context.Context) (Config, error) 
 // last output line, which an event never carries.
 var providerStartProblems = map[string]string{
 	"provider.config":        "Provider 설정을 읽지 못해 시작하지 않았습니다.",
-	"provider.start":         "OpenCode를 시작하지 못했습니다. Provider 관리 화면의 진단 로그를 확인하세요.",
+	"provider.start":         "Provider를 시작하지 못했습니다. Provider 관리 화면의 진단 로그를 확인하세요.",
 	"provider.start.missing": "실행 파일 또는 프로필 설정 파일을 찾을 수 없어 시작하지 못했습니다.",
-	"provider.start.exited":  "OpenCode가 준비 중 종료되었습니다.",
+	"provider.start.exited":  "Provider가 준비 중 종료되었습니다.",
+	"provider.start.signin":  "CLI에 로그인되어 있지 않아 시작하지 않았습니다.",
 	"provider.catalog":       "Native 모델·Agent 목록을 조회하지 못해 시작을 마치지 못했습니다.",
 }
 
@@ -316,6 +318,9 @@ func (s *State) launch(ctx context.Context, c *providerControl, workspace, model
 		}
 		return errors.New(msg)
 	}
+	s.mu.Lock()
+	c.signedOut = false
+	s.mu.Unlock()
 	if c.invalid != "" {
 		return fail(nil, "provider.config", c.invalid)
 	}
@@ -344,8 +349,14 @@ func (s *State) launch(ctx context.Context, c *providerControl, workspace, model
 	p, err := startProviderWithLogs(runCtx, cfg, workspace, model, s.surfaces, c.logs)
 	if err != nil {
 		_, _ = c.logs.Write([]byte("[ez-code] provider start error: " + redact.Secrets(err.Error()) + "\n"))
-		msg, code := "OpenCode를 시작할 수 없습니다. 실행 파일, 프로필 설정과 버전을 확인하세요.", "provider.start"
-		if errors.Is(err, os.ErrNotExist) {
+		msg, code := "Provider를 시작할 수 없습니다. 실행 파일, 프로필 설정과 버전을 확인하세요.", "provider.start"
+		var signIn *signInError
+		if errors.As(err, &signIn) {
+			msg, code = err.Error(), "provider.start.signin"
+			s.mu.Lock()
+			c.signedOut = true
+			s.mu.Unlock()
+		} else if errors.Is(err, os.ErrNotExist) {
 			msg, code = "실행 파일 또는 프로필 설정 파일을 찾을 수 없습니다.", "provider.start.missing"
 		} else if detail := c.logs.LastLine(); detail != "" {
 			msg = msg + " (" + detail + ")"
@@ -371,7 +382,7 @@ func (s *State) launch(ctx context.Context, c *providerControl, workspace, model
 			return fail(p, "provider.catalog", "Native 모델·Agent 목록을 조회하지 못했습니다.")
 		case <-p.exited:
 			finish()
-			return fail(p, "provider.start.exited", "OpenCode가 준비 중 종료되었습니다.")
+			return fail(p, "provider.start.exited", "Provider가 준비 중 종료되었습니다.")
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
@@ -395,9 +406,9 @@ func (s *State) launch(ctx context.Context, c *providerControl, workspace, model
 	s.publish(c, p, "running", "", Health{Process: true, API: true})
 	s.savedGrants.queue(p.ID)
 	go func() {
-		cause, code := "OpenCode가 예기치 않게 종료되었습니다.", "provider.ended"
+		cause, code := "Provider가 예기치 않게 종료되었습니다.", "provider.ended"
 		if s.monitor(runCtx, p) {
-			cause, code = "OpenCode가 응답하지 않아 종료했습니다.", "provider.hung"
+			cause, code = "Provider가 응답하지 않아 종료했습니다.", "provider.hung"
 		}
 		s.mu.Lock()
 		// A stop or restart by the user cancels runCtx, or has already

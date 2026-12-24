@@ -153,7 +153,7 @@ jobs:
           - shard: c
             suites: v2 v2-251 v2-263 v2-267 native usage
           - shard: d
-            suites: recovery extensions
+            suites: recovery extensions agents
           - shard: e
             suites: trust dual-v2 history surfaces attention
           - shard: f

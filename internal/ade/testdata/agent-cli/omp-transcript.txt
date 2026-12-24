@@ -1,0 +1,650 @@
+## start
+route POST session {"location":{"directory":"<dir>/work"},"title":"Barrier"}
+   -> 200 {"data":{"agent":"default","id":"barrier","location":{"directory":"<dir>/work"},"model":{"id":"m1","providerID":"mock"},"time":{"created":"<now>","updated":"<now>"},"title":"Barrier"}}
+sent  {"id":1,"jsonrpc":"2.0","method":"initialize","params":{"clientCapabilities":{"elicitation":{"form":{}}},"clientInfo":{"name":"ez-code","version":"<version>"},"protocolVersion":1}}
+sent  {"id":2,"jsonrpc":"2.0","method":"session/new","params":{"cwd":"<probe>","mcpServers":[]}}
+sent  {"id":3,"jsonrpc":"2.0","method":"session/close","params":{"sessionId":"native-1"}}
+sent  {"id":4,"jsonrpc":"2.0","method":"session/new","params":{"cwd":"<dir>/work","mcpServers":[{"headers":[{"name":"Authorization","value":"Bearer <secret>"}],"name":"ez-code-surface","type":"http","url":"<bridge>"}]}}
+
+version 19.8.11, workspace <dir>/work, files {"mock/m1":{"audio":false,"image":true},"mock/m2":{"audio":false,"image":true},"omp/bare":{"audio":false,"image":true}}
+## catalog
+route GET info
+   -> 200 {"data":{"protocol":"omp-acp","version":"19.8.11"}}
+route GET model
+   -> 200 {"data":[{"enabled":true,"id":"m1","limit":{"context":128000},"providerID":"mock","variants":[{"id":"off"},{"id":"low"},{"id":"high"}]},{"enabled":true,"id":"m2","providerID":"mock","variants":[{"id":"off"},{"id":"low"},{"id":"high"}]},{"enabled":true,"id":"bare","providerID":"omp","variants":[{"id":"off"},{"id":"low"},{"id":"high"}]}]}
+route GET agent
+   -> 200 {"data":[{"hidden":false,"id":"default","mode":"primary"},{"hidden":false,"id":"plan","mode":"primary"}]}
+route GET config
+   -> 200 [{"info":{"experimental":{"todo":true},"model":"mock/m1"},"type":"document"}]
+route GET command
+   -> 200 {"data":[]}
+route GET skill
+   -> 200 {"data":[]}
+route GET mcp
+   -> 200 {"data":[]}
+route GET project
+   -> 200 {"data":[]}
+route GET shell
+   -> 200 {"data":[]}
+route GET permission/saved
+   -> 200 {"data":[]}
+route GET experimental/job
+   -> 200 {"data":[]}
+route GET session/active
+   -> 200 {"data":{}}
+route GET permission/request
+   -> 200 {"data":[]}
+route GET form
+   -> 200 {"data":[]}
+
+## create
+route POST session {"agent":"plan","location":{"directory":"<dir>/work"},"metadata":{"note":"kept"},"model":{"id":"m2","providerID":"mock","variant":"low"},"permissions":[{"action":"*","effect":"ask","resource":"*"}],"title":"Session s1"}
+   -> 200 {"data":{"agent":"plan","id":"s1","location":{"directory":"<dir>/work"},"metadata":{"note":"kept"},"model":{"id":"m2","providerID":"mock","variant":"low"},"permissions":[{"action":"*","effect":"ask","resource":"*"}],"time":{"created":"<now>","updated":"<now>"},"title":"Session s1"}}
+route GET session/s1
+   -> 200 {"data":{"agent":"plan","id":"s1","location":{"directory":"<dir>/work"},"metadata":{"note":"kept"},"model":{"id":"m2","providerID":"mock","variant":"low"},"permissions":[{"action":"*","effect":"ask","resource":"*"}],"time":{"created":"<now>","updated":"<now>"},"title":"Session s1"}}
+route GET session/missing
+   -> 404 404 page not found
+sent  {"id":5,"jsonrpc":"2.0","method":"session/new","params":{"cwd":"<dir>/work","mcpServers":[{"headers":[{"name":"Authorization","value":"Bearer <secret>"}],"name":"ez-code-surface","type":"http","url":"<bridge>"}]}}
+sent  {"id":6,"jsonrpc":"2.0","method":"session/set_config_option","params":{"configId":"mode","sessionId":"s1","value":"plan"}}
+sent  {"id":7,"jsonrpc":"2.0","method":"session/set_config_option","params":{"configId":"model","sessionId":"s1","value":"mock/m2"}}
+sent  {"id":8,"jsonrpc":"2.0","method":"session/set_config_option","params":{"configId":"thinking","sessionId":"s1","value":"low"}}
+event session.created {"info":{"agent":"plan","id":"s1","location":{"directory":"<dir>/work"},"metadata":{"note":"kept"},"model":{"id":"m2","providerID":"mock","variant":"low"},"permissions":[{"action":"*","effect":"ask","resource":"*"}],"time":{"created":"<now>","updated":"<now>"},"title":"Session s1"},"sessionID":"s1"}
+
+## create with the CLI's own choices
+route POST session {"location":{"directory":"<dir>/work"}}
+   -> 200 {"data":{"agent":"plan","id":"s2","location":{"directory":"<dir>/work"},"model":{"id":"m2","providerID":"mock"},"time":{"created":"<now>","updated":"<now>"},"title":"새 세션"}}
+sent  {"id":9,"jsonrpc":"2.0","method":"session/new","params":{"cwd":"<dir>/work","mcpServers":[{"headers":[{"name":"Authorization","value":"Bearer <secret>"}],"name":"ez-code-surface","type":"http","url":"<bridge>"}]}}
+event session.created {"info":{"agent":"plan","id":"s2","location":{"directory":"<dir>/work"},"model":{"id":"m2","providerID":"mock"},"time":{"created":"<now>","updated":"<now>"},"title":"새 세션"},"sessionID":"s2"}
+
+## create a read-only review
+route POST session {"id":"review","location":{"directory":"<dir>/work"},"metadata":{"ezCodeReadOnlyReview":true},"model":{"id":"m1","providerID":"mock"},"permissions":[{"action":"*","effect":"deny","resource":"*"}],"title":"Review"}
+   -> 200 {"data":{"agent":"plan","id":"review","location":{"directory":"<dir>/work"},"metadata":{"ezCodeReadOnlyReview":true},"model":{"id":"m1","providerID":"mock"},"permissions":[{"action":"*","effect":"deny","resource":"*"}],"time":{"created":"<now>","updated":"<now>"},"title":"Review"}}
+route POST session/review/prompt {"id":"msg_r1","text":"Read this"}
+   -> 400 고정 Native의 읽기 전용 리뷰 권한 또는 작업 경로를 확인할 수 없습니다
+sent  {"id":10,"jsonrpc":"2.0","method":"session/new","params":{"cwd":"<dir>/work","mcpServers":[{"headers":[{"name":"Authorization","value":"Bearer <secret>"}],"name":"ez-code-surface","type":"http","url":"<bridge>"}]}}
+sent  {"id":11,"jsonrpc":"2.0","method":"session/set_config_option","params":{"configId":"model","sessionId":"review-native","value":"mock/m1"}}
+event session.created {"info":{"agent":"plan","id":"review","location":{"directory":"<dir>/work"},"metadata":{"ezCodeReadOnlyReview":true},"model":{"id":"m1","providerID":"mock"},"permissions":[{"action":"*","effect":"deny","resource":"*"}],"time":{"created":"<now>","updated":"<now>"},"title":"Review"},"sessionID":"review"}
+
+## create fails
+route POST session {
+   -> 400 invalid json
+route POST session {"agent":"default","location":{"directory":"<dir>/work"},"model":{"id":"unknown","providerID":"mock"},"title":"Session bad-model"}
+   -> 422 {"message":"Provider가 선택한 모델과 모드의 적용을 확인하지 못했습니다. 세션 설정을 다시 선택하세요."}
+route POST session {"agent":"plan","location":{"directory":"<dir>/work"},"model":{"id":"m1","providerID":"mock"},"title":"Session bad-mode"}
+   -> 422 {"message":"Provider가 선택한 모델과 모드의 적용을 확인하지 못했습니다. 세션 설정을 다시 선택하세요."}
+route POST session {"agent":"default","location":{"directory":"<dir>/work"},"model":{"id":"m1","providerID":"mock"},"title":"Session "}
+   -> 502 ACP error -32000: no session
+route POST session {"agent":"default","location":{"directory":"<dir>/work"},"model":{"id":"m1","providerID":"mock"},"title":"Session "}
+   -> 502 omp acp did not return sessionId
+sent  {"id":12,"jsonrpc":"2.0","method":"session/new","params":{"cwd":"<dir>/work","mcpServers":[{"headers":[{"name":"Authorization","value":"Bearer <secret>"}],"name":"ez-code-surface","type":"http","url":"<bridge>"}]}}
+sent  {"id":13,"jsonrpc":"2.0","method":"session/set_config_option","params":{"configId":"mode","sessionId":"bad-model","value":"default"}}
+sent  {"id":14,"jsonrpc":"2.0","method":"session/close","params":{"sessionId":"bad-model"}}
+sent  {"id":15,"jsonrpc":"2.0","method":"session/new","params":{"cwd":"<dir>/work","mcpServers":[{"headers":[{"name":"Authorization","value":"Bearer <secret>"}],"name":"ez-code-surface","type":"http","url":"<bridge>"}]}}
+sent  {"id":16,"jsonrpc":"2.0","method":"session/set_config_option","params":{"configId":"mode","sessionId":"bad-mode","value":"plan"}}
+sent  {"id":17,"jsonrpc":"2.0","method":"session/close","params":{"sessionId":"bad-mode"}}
+sent  {"id":18,"jsonrpc":"2.0","method":"session/new","params":{"cwd":"<dir>/work","mcpServers":[{"headers":[{"name":"Authorization","value":"Bearer <secret>"}],"name":"ez-code-surface","type":"http","url":"<bridge>"}]}}
+sent  {"id":19,"jsonrpc":"2.0","method":"session/new","params":{"cwd":"<dir>/work","mcpServers":[{"headers":[{"name":"Authorization","value":"Bearer <secret>"}],"name":"ez-code-surface","type":"http","url":"<bridge>"}]}}
+
+## list
+route GET session?directory=<dir>/work&limit=100
+   -> 200 {"data":[{"agent":"default","id":"barrier","location":{"directory":"<dir>/work"},"model":{"id":"m1","providerID":"mock"},"time":{"created":"<now>","updated":"<now>"},"title":"Barrier"},{"agent":"default","id":"old","location":{"directory":"<dir>/work"},"model":{"id":"m1","providerID":"mock"},"time":{"created":1761991200000,"updated":"<now>"},"title":"First question"},{"agent":"plan","id":"review","location":{"directory":"<dir>/work"},"metadata":{"ezCodeReadOnlyReview":true},"model":{"id":"m1","providerID":"mock"},"permissions":[{"action":"*","effect":"deny","resource":"*"}],"time":{"created":"<now>","updated":"<now>"},"title":"Review"},{"agent":"plan","id":"s1","location":{"directory":"<dir>/work"},"metadata":{"note":"kept"},"model":{"id":"m2","providerID":"mock","variant":"low"},"permissions":[{"action":"*","effect":"ask","resource":"*"}],"time":{"created":"<now>","updated":"<now>"},"title":"Session s1"},{"agent":"plan","id":"s2","location":{"directory":"<dir>/work"},"model":{"id":"m2","providerID":"mock"},"time":{"created":"<now>","updated":"<now>"},"title":"새 세션"}]}
+route GET session?location[directory]=<dir>/other
+   -> 200 {"data":[{"agent":"default","id":"elsewhere","location":{"directory":"<dir>/other"},"time":{"created":1761991200000,"updated":"<now>"},"title":"Another folder"}]}
+route GET session
+   -> 200 {"data":[{"agent":"default","id":"barrier","location":{"directory":"<dir>/work"},"model":{"id":"m1","providerID":"mock"},"time":{"created":"<now>","updated":"<now>"},"title":"Barrier"},{"agent":"default","id":"elsewhere","location":{"directory":"<dir>/other"},"time":{"created":1761991200000,"updated":"<now>"},"title":"Another folder"},{"agent":"default","id":"old","location":{"directory":"<dir>/work"},"model":{"id":"m1","providerID":"mock"},"time":{"created":1761991200000,"updated":"<now>"},"title":"First question"},{"agent":"plan","id":"review","location":{"directory":"<dir>/work"},"metadata":{"ezCodeReadOnlyReview":true},"model":{"id":"m1","providerID":"mock"},"permissions":[{"action":"*","effect":"deny","resource":"*"}],"time":{"created":"<now>","updated":"<now>"},"title":"Review"},{"agent":"plan","id":"s1","location":{"directory":"<dir>/work"},"metadata":{"note":"kept"},"model":{"id":"m2","providerID":"mock","variant":"low"},"permissions":[{"action":"*","effect":"ask","resource":"*"}],"time":{"created":"<now>","updated":"<now>"},"title":"Session s1"},{"agent":"plan","id":"s2","location":{"directory":"<dir>/work"},"model":{"id":"m2","providerID":"mock"},"time":{"created":"<now>","updated":"<now>"},"title":"새 세션"}]}
+
+## history of a stored session
+route GET session/old
+   -> 200 {"data":{"agent":"default","id":"old","location":{"directory":"<dir>/work"},"model":{"id":"m1","providerID":"mock"},"time":{"created":1761991200000,"updated":"<now>"},"title":"First question"}}
+route GET session/old/message?limit=2&order=desc
+   -> 200 {"cursor":{"next":"u2"},"data":[{"content":[{"id":"a3-text-0","text":"Any time.","type":"text"}],"finish":"stop","id":"a3","model":{"id":"m1","providerID":"mock"},"text":"","time":{"completed":1762000005000,"created":1762000005000},"tokens":{"cache":{"read":7},"input":20,"output":5,"total":32},"type":"assistant"},{"content":[{"id":"u2-t-0","text":"Thanks","type":"text"}],"id":"u2","text":"","time":{"created":1762000004000},"type":"user"}]}
+route GET session/old/message?limit=2&cursor=a3
+   -> 200 {"cursor":{"next":"a2"},"data":[{"content":[{"id":"u2-t-0","text":"Thanks","type":"text"}],"id":"u2","text":"","time":{"created":1762000004000},"type":"user"},{"content":[{"id":"a2-text-0","text":"It is package a.","type":"text"}],"finish":"stop","id":"a2","model":{"id":"m1","providerID":"mock"},"text":"","time":{"completed":1762000003000,"created":1762000003000},"tokens":{"cache":{"read":7},"input":20,"output":5,"total":32},"type":"assistant"}]}
+route GET session/old/message?type=user
+   -> 200 {"cursor":{},"data":[{"content":[{"id":"u1-t-0","text":"First question","type":"text"}],"id":"u1","text":"","time":{"created":1762000000000},"type":"user"},{"content":[{"id":"u2-t-0","text":"Thanks","type":"text"}],"id":"u2","text":"","time":{"created":1762000004000},"type":"user"}]}
+route GET session/old/message/a1
+   -> 200 {"data":{"content":[{"id":"a1-think-0","text":"Hm.","type":"reasoning"},{"id":"a1-text-1","text":"Reading.","type":"text"},{"id":"call-old","name":"read","state":{"input":{"path":"a.go"},"output":"package a","status":"completed","time":{"end":1762000002000,"start":1762000001000}},"type":"tool"}],"finish":"stop","id":"a1","model":{"id":"m1","providerID":"mock"},"text":"","time":{"completed":1762000001000,"created":1762000001000},"tokens":{"cache":{"read":7},"input":20,"output":5,"total":32},"type":"assistant"}}
+route GET session/old/message/none
+   -> 404 404 page not found
+route GET session/old/message?limit=0
+   -> 400 invalid history limit
+route GET session/old/message?cursor=none
+   -> 400 missing history anchor
+route GET session/s1/message
+   -> 200 {"cursor":{},"data":[]}
+route GET session/missing/message
+   -> 404 404 page not found
+route GET session/old/context
+   -> 200 {"data":{"limit":0,"used":0}}
+route GET session/old/inbox
+   -> 200 {"data":[]}
+
+## load a stored session for a prompt
+route POST session/old/prompt {"id":"msg_old","text":"Go on"}
+   -> 200 {"data":{"id":"msg_old","payload":{"text":"Go on"},"sessionID":"old","status":"accepted","type":"user"}}
+route GET session/old/message
+   -> 200 {"cursor":{},"data":[{"content":[{"id":"u1-t-0","text":"First question","type":"text"}],"id":"u1","text":"","time":{"created":1762000000000},"type":"user"},{"content":[{"id":"a1-think-0","text":"Hm.","type":"reasoning"},{"id":"a1-text-1","text":"Reading.","type":"text"},{"id":"call-old","name":"read","state":{"input":{"path":"a.go"},"metadata":{"intent":"Look at a.go","locations":[{"line":3,"path":"/src/a.go"}]},"output":"package a","status":"completed","time":{"end":1762000002000,"start":1762000001000}},"type":"tool"}],"finish":"stop","id":"a1","model":{"id":"m1","providerID":"mock"},"text":"","time":{"completed":1762000001000,"created":1762000001000},"tokens":{"cache":{"read":7},"input":20,"output":5,"total":32},"type":"assistant"},{"content":[{"id":"a2-text-0","text":"It is package a.","type":"text"}],"finish":"stop","id":"a2","model":{"id":"m1","providerID":"mock"},"text":"","time":{"completed":1762000003000,"created":1762000003000},"tokens":{"cache":{"read":7},"input":20,"output":5,"total":32},"type":"assistant"},{"content":[{"id":"u2-t-0","text":"Thanks","type":"text"}],"id":"u2","text":"","time":{"created":1762000004000},"type":"user"},{"content":[{"id":"a3-text-0","text":"Any time.","type":"text"}],"finish":"stop","id":"a3","model":{"id":"m1","providerID":"mock"},"text":"","time":{"completed":1762000005000,"created":1762000005000},"tokens":{"cache":{"read":7},"input":20,"output":5,"total":32},"type":"assistant"},{"content":[{"id":"u3-t-0","text":"Go on","type":"text"}],"id":"msg_old","nativeID":"u3","text":"","time":{"created":"<now>"},"type":"user"},{"content":[{"id":"a4-text-0","text":"Going on.","type":"text"}],"finish":"stop","id":"live-old","model":{"id":"m1","providerID":"mock"},"nativeID":"a4","text":"","time":{"completed":"<now>","created":"<now>"},"tokens":{"cache":{"read":7},"input":20,"output":5,"total":32},"type":"assistant"}]}
+sent  {"id":20,"jsonrpc":"2.0","method":"session/load","params":{"cwd":"<dir>/work","mcpServers":[{"headers":[{"name":"Authorization","value":"Bearer <secret>"}],"name":"ez-code-surface","type":"http","url":"<bridge>"}],"sessionId":"old"}}
+sent  {"id":21,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Go on","type":"text"}],"sessionId":"old"}}
+event session.execution.started {"sessionID":"old"}
+event session.step.started {"assistantMessageID":"live-old","sessionID":"old"}
+event session.text.delta {"assistantMessageID":"live-old","delta":"Going on.","sessionID":"old"}
+event session.execution.succeeded {"sessionID":"old"}
+event session.updated {"sessionID":"old"}
+
+## a run with text, thinking, tools, a plan and subagents
+route POST session/s1/prompt {"id":"msg_1","selection":{"agent":"plan","model":"mock/m2","variant":"low"},"text":"Do the steps"}
+   -> 200 {"data":{"id":"msg_1","payload":{"text":"Do the steps"},"sessionID":"s1","status":"accepted","type":"user"}}
+route GET session/active
+   -> 200 {"data":{"s1":{"type":"busy"}}}
+route DELETE session/s1
+   -> 409 작업 중인 세션입니다.
+route POST session/s1/agent {"agent":"default"}
+   -> 422 {"message":"Provider가 선택한 모델과 모드의 적용을 확인하지 못했습니다. 세션 설정을 다시 선택하세요."}
+route GET session/s1/context
+   -> 200 {"data":{"limit":128000,"used":4200}}
+route GET session/s1
+   -> 200 {"data":{"agent":"plan","id":"s1","location":{"directory":"<dir>/work"},"metadata":{"note":"kept"},"model":{"id":"m2","providerID":"mock","variant":"low"},"permissions":[{"action":"*","effect":"ask","resource":"*"}],"time":{"created":"<now>","updated":"<now>"},"title":"Named by OMP"}}
+sent  {"id":22,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Do the steps","type":"text"}],"sessionId":"s1"}}
+event session.execution.started {"sessionID":"s1"}
+event session.step.started {"assistantMessageID":"live-1","sessionID":"s1"}
+event session.reasoning.delta {"assistantMessageID":"live-1","delta":"Plan ","sessionID":"s1"}
+event session.reasoning.delta {"assistantMessageID":"live-1","delta":"first.","sessionID":"s1"}
+event session.text.delta {"assistantMessageID":"live-1","delta":"Starting.","sessionID":"s1"}
+event session.plan.updated {"entries":[{"content":"Write notes","priority":"medium","status":"in_progress"},{"content":"Run checks","priority":"medium","status":"pending"},{"content":"Report","priority":"medium","status":"pending"}],"sessionID":"s1"}
+event session.tool.called {"assistantMessageID":"live-1","id":"c1","input":{"content":"hello\n","path":"notes.txt"},"metadata":{"intent":"Keep a note","locations":[{"line":1,"path":"notes.txt"}]},"name":"write","sessionID":"s1","title":"Write notes.txt"}
+event session.tool.success {"assistantMessageID":"live-1","id":"c1","metadata":{"intent":"Keep a note","locations":[{"line":1,"path":"notes.txt"}]},"name":"write","output":"wrote 6 bytes","sessionID":"s1"}
+event session.plan.updated {"entries":[{"content":"Write notes","priority":"medium","status":"completed"},{"content":"Run checks","priority":"medium","status":"in_progress"},{"content":"Report","priority":"medium","status":"pending"}],"sessionID":"s1"}
+event session.step.started {"assistantMessageID":"omp-msg-<1>","sessionID":"s1"}
+event session.tool.called {"assistantMessageID":"omp-msg-<1>","id":"c2","input":{"command":"go test ./..."},"name":"bash","sessionID":"s1","title":"go test ./..."}
+event session.tool.progress {"assistantMessageID":"omp-msg-<1>","id":"c2","name":"bash","output":"ok a","sessionID":"s1"}
+event session.tool.failed {"assistantMessageID":"omp-msg-<1>","error":"ok a\nFAIL b","id":"c2","name":"bash","sessionID":"s1"}
+event session.tool.called {"assistantMessageID":"omp-msg-<1>","id":"c3","input":null,"name":"other","sessionID":"s1","title":"Delegate"}
+event session.subagent.updated {"agents":[{"agent":"explore","cost":0.5,"durationMs":12,"id":"Reader","model":"mock/m1","name":"Reader","note":"queued","status":"queued","task":"Look at README","tokens":32,"toolCount":1}],"assistantMessageID":"omp-msg-<1>","id":"c3","sessionID":"s1"}
+event session.tool.progress {"assistantMessageID":"omp-msg-<1>","id":"c3","name":"other","output":"","sessionID":"s1"}
+event session.subagent.updated {"agents":[{"agent":"explore","cost":0.5,"durationMs":12,"id":"Reader","model":"mock/m1","name":"Reader","note":"","status":"running","target":"README.md","task":"Look at README","tokens":32,"tool":"read","toolCount":1,"toolStarted":1762000000000}],"assistantMessageID":"omp-msg-<1>","id":"c3","sessionID":"s1"}
+event session.tool.progress {"assistantMessageID":"omp-msg-<1>","id":"c3","name":"other","output":"","sessionID":"s1"}
+event session.subagent.updated {"agents":[{"agent":"explore","cost":0.5,"durationMs":12,"id":"Reader","model":"mock/m1","name":"Reader","note":"","status":"retry","task":"Look at README","tokens":32,"toolCount":1}],"assistantMessageID":"omp-msg-<1>","id":"c3","sessionID":"s1"}
+event session.tool.progress {"assistantMessageID":"omp-msg-<1>","id":"c3","name":"other","output":"","sessionID":"s1"}
+event session.subagent.updated {"agents":[{"agent":"explore","cost":0.5,"durationMs":12,"id":"Reader","model":"mock/m1","name":"Reader","note":"","status":"succeeded","task":"Look at README","tokens":32,"toolCount":1}],"assistantMessageID":"omp-msg-<1>","id":"c3","sessionID":"s1"}
+event session.tool.progress {"assistantMessageID":"omp-msg-<1>","id":"c3","name":"other","output":"","sessionID":"s1"}
+event session.subagent.updated {"agents":[{"agent":"explore","cost":0.5,"durationMs":12,"id":"Reader","model":"mock/m1","name":"Reader","note":"","status":"interrupted","task":"Look at README","tokens":32,"toolCount":1}],"assistantMessageID":"omp-msg-<1>","id":"c3","sessionID":"s1"}
+event session.tool.progress {"assistantMessageID":"omp-msg-<1>","id":"c3","name":"other","output":"","sessionID":"s1"}
+event session.tool.success {"assistantMessageID":"omp-msg-<1>","id":"unknown","name":"","output":"","sessionID":"s1"}
+event session.notice {"level":"info","message":"Background job Reader finished","sessionID":"s1","source":"omp"}
+event session.updated {"sessionID":"s1","title":"Named by OMP"}
+event session.step.started {"assistantMessageID":"live-4","sessionID":"s1"}
+event session.text.delta {"assistantMessageID":"live-4","delta":"Done.","sessionID":"s1"}
+event session.plan.updated {"entries":[{"content":"Write notes","priority":"medium","status":"completed"},{"content":"Run checks","priority":"medium","status":"completed"},{"content":"Report","priority":"medium","status":"pending"}],"sessionID":"s1"}
+event session.execution.succeeded {"sessionID":"s1"}
+event session.updated {"sessionID":"s1"}
+
+## history of that run
+route GET session/s1/message
+   -> 200 {"cursor":{},"data":[{"content":[{"id":"e1-t-0","text":"Do the steps","type":"text"}],"id":"msg_1","nativeID":"e1","text":"","time":{"created":"<now>"},"type":"user"},{"content":[{"id":"e2-think-0","text":"Plan first.","type":"reasoning"},{"id":"e2-text-1","text":"Starting.","type":"text"},{"id":"c1","name":"write","state":{"input":{},"metadata":{"intent":"Keep a note","locations":[{"line":1,"path":"notes.txt"}]},"status":"completed","time":{"start":"<now>"}},"type":"tool"}],"finish":"stop","id":"live-1","model":{"id":"m1","providerID":"mock"},"nativeID":"e2","text":"","time":{"completed":"<now>","created":"<now>"},"tokens":{"cache":{"read":7},"input":20,"output":5,"total":32},"type":"assistant"},{"content":[{"id":"c2","name":"bash","state":{"input":{},"status":"completed","time":{"start":"<now>"}},"type":"tool"},{"id":"c3","name":"task","state":{"input":{},"status":"completed","time":{"start":"<now>"}},"type":"tool"}],"finish":"stop","id":"omp-msg-<1>","model":{"id":"m1","providerID":"mock"},"nativeID":"e3","text":"","time":{"completed":"<now>","created":"<now>"},"tokens":{"cache":{"read":7},"input":20,"output":5,"total":32},"type":"assistant"},{"content":[{"id":"e4-text-0","text":"Done.","type":"text"}],"finish":"stop","id":"live-4","model":{"id":"m1","providerID":"mock"},"nativeID":"e4","text":"","time":{"completed":"<now>","created":"<now>"},"tokens":{"cache":{"read":7},"input":20,"output":5,"total":32},"type":"assistant"}]}
+route GET session/s1/message/e3
+   -> 200 {"data":{"content":[{"id":"c2","name":"bash","state":{"input":{},"status":"completed","time":{"start":"<now>"}},"type":"tool"},{"id":"c3","name":"task","state":{"input":{},"status":"completed","time":{"start":"<now>"}},"type":"tool"}],"finish":"stop","id":"omp-msg-<1>","model":{"id":"m1","providerID":"mock"},"nativeID":"e3","text":"","time":{"completed":"<now>","created":"<now>"},"tokens":{"cache":{"read":7},"input":20,"output":5,"total":32},"type":"assistant"}}
+
+## a run with files
+route POST session/s1/prompt {"files":[{"name":"notes.md","uri":"data:text/markdown;base64,IyBOb3Rlcw=="},{"name":"dot.png","uri":"data:image/png;base64,iVBORw0KGgo="}],"id":"msg_2","text":"See these"}
+   -> 200 {"data":{"id":"msg_2","payload":{"text":"See these"},"sessionID":"s1","status":"accepted","type":"user"}}
+route POST session/s1/prompt {"files":[{"name":"a.wav","uri":"data:audio/wav;base64,AAAA"}],"id":"msg_3","text":"Listen"}
+   -> 400 이 모델에서 지원하지 않는 첨부 파일입니다. UTF-8 텍스트, Markdown 또는 JSON 파일을 사용하세요.
+sent  {"id":23,"jsonrpc":"2.0","method":"session/set_config_option","params":{"configId":"model","sessionId":"s1","value":"mock/m2"}}
+sent  {"id":24,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"See these\n\n--- BEGIN FILE 0c7a769735bd2f1f name=\"notes.md\" type=text/markdown bytes=7 ---\n# Notes\n--- END FILE 0c7a769735bd2f1f ---","type":"text"},{"data":"iVBORw0KGgo=","mimeType":"image/png","type":"image"}],"sessionId":"s1"}}
+event session.execution.started {"sessionID":"s1"}
+event session.execution.succeeded {"sessionID":"s1"}
+event session.updated {"sessionID":"s1"}
+
+## prompts that are refused
+route POST session/s1/prompt {
+   -> 400 invalid json
+route POST session/s1/prompt {"id":"msg_4","text":" "}
+   -> 400 현재 작업 경로의 Native 명령·참조와 전달 방식을 확인하세요.
+route POST session/s1/prompt {"id":"msg_4","selection":{"model":"mock/m1"},"text":"Hi"}
+   -> 422 {"message":"Provider가 선택한 모델과 모드의 적용을 확인하지 못했습니다. 세션 설정을 다시 선택하세요."}
+route POST session/s1/prompt {"id":"bad/id","text":"Hi"}
+   -> 503 메시지 식별자를 기록하지 못했습니다.
+route POST session/missing/prompt {"text":"Hi"}
+   -> 404 404 page not found
+
+## permission: allowed once
+route POST session/s1/prompt {"id":"msg_p","text":"Ask me"}
+   -> 200 {"data":{"id":"msg_p","payload":{"text":"Ask me"},"sessionID":"s1","status":"accepted","type":"user"}}
+route GET permission/request?location[directory]=<dir>/work
+   -> 200 {"data":[{"action":"Run shell","id":"acp-perm-<1>","metadata":{"kind":"tool-details","lines":["command: ls","이번만 허용 → CLI의 ‘yes’","항상 허용 → CLI의 ‘always’","거절 → CLI의 ‘no’"]},"resources":["ls"],"save":["CLI의 ‘always’"],"sessionID":"s1"}]}
+route GET permission/request?location[directory]=<dir>/other
+   -> 200 {"data":[]}
+route POST session/s2/permission/acp-perm-<1>/reply {"decision":"once"}
+   -> 404 404 page not found
+route POST session/s1/permission/acp-perm-<1>/reply {"decision":"once"}
+   -> 204 
+route POST session/s1/permission/acp-perm-<1>/reply {"decision":"once"}
+   -> 404 404 page not found
+sent  {"id":25,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Ask me","type":"text"}],"sessionId":"s1"}}
+sent  {"id":"perm","jsonrpc":"2.0","result":{"outcome":{"optionId":"yes","outcome":"selected"}}}
+event session.execution.started {"sessionID":"s1"}
+event permission.asked {"action":"Run shell","id":"acp-perm-<1>","metadata":{"kind":"tool-details","lines":["command: ls","이번만 허용 → CLI의 ‘yes’","항상 허용 → CLI의 ‘always’","거절 → CLI의 ‘no’"]},"resources":["ls"],"save":["CLI의 ‘always’"],"sessionID":"s1"}
+event permission.replied {"decision":"once","id":"acp-perm-<1>","sessionID":"s1"}
+event session.execution.succeeded {"sessionID":"s1"}
+event session.updated {"sessionID":"s1"}
+
+## permission: always allowed
+route POST session/s1/prompt {"id":"msg_p","text":"Ask me"}
+   -> 200 {"data":{"id":"msg_p","payload":{"text":"Ask me"},"sessionID":"s1","status":"accepted","type":"user"}}
+route GET permission/request?location[directory]=<dir>/work
+   -> 200 {"data":[{"action":"bash","id":"acp-perm-<2>","metadata":{"kind":"tool-details","lines":["CLI가 제목 말고는 무엇을 하려는지 알리지 않았습니다.","도구: bash","이번만 허용 → CLI의 ‘yes’","항상 허용 → CLI의 ‘always’","거절 → CLI의 ‘no’"]},"resources":[],"save":["CLI의 ‘always’"],"sessionID":"s1"}]}
+route GET permission/request?location[directory]=<dir>/other
+   -> 200 {"data":[]}
+route POST session/s2/permission/acp-perm-<2>/reply {"decision":"always"}
+   -> 404 404 page not found
+route POST session/s1/permission/acp-perm-<2>/reply {"decision":"always"}
+   -> 204 
+route POST session/s1/permission/acp-perm-<2>/reply {"decision":"always"}
+   -> 404 404 page not found
+sent  {"id":26,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Ask me","type":"text"}],"sessionId":"s1"}}
+sent  {"id":"perm","jsonrpc":"2.0","result":{"outcome":{"optionId":"always","outcome":"selected"}}}
+event session.execution.started {"sessionID":"s1"}
+event permission.asked {"action":"bash","id":"acp-perm-<2>","metadata":{"kind":"tool-details","lines":["CLI가 제목 말고는 무엇을 하려는지 알리지 않았습니다.","도구: bash","이번만 허용 → CLI의 ‘yes’","항상 허용 → CLI의 ‘always’","거절 → CLI의 ‘no’"]},"resources":[],"save":["CLI의 ‘always’"],"sessionID":"s1"}
+event permission.replied {"decision":"always","id":"acp-perm-<2>","sessionID":"s1"}
+event session.execution.succeeded {"sessionID":"s1"}
+event session.updated {"sessionID":"s1"}
+
+## permission: always, which the CLI does not offer
+route POST session/s1/prompt {"id":"msg_p","text":"Ask me"}
+   -> 200 {"data":{"id":"msg_p","payload":{"text":"Ask me"},"sessionID":"s1","status":"accepted","type":"user"}}
+route GET permission/request?location[directory]=<dir>/work
+   -> 200 {"data":[{"action":"도구 실행 승인","id":"acp-perm-<3>","metadata":{"kind":"tool-details","lines":["CLI가 제목 말고는 무엇을 하려는지 알리지 않았습니다.","이번만 허용 → CLI의 ‘yes’","거절 → CLI의 ‘no’"]},"resources":[],"sessionID":"s1"}]}
+route GET permission/request?location[directory]=<dir>/other
+   -> 200 {"data":[]}
+route POST session/s2/permission/acp-perm-<3>/reply {"decision":"always"}
+   -> 404 404 page not found
+route POST session/s1/permission/acp-perm-<3>/reply {"decision":"always"}
+   -> 204 
+route POST session/s1/permission/acp-perm-<3>/reply {"decision":"always"}
+   -> 404 404 page not found
+sent  {"id":27,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Ask me","type":"text"}],"sessionId":"s1"}}
+sent  {"id":"perm","jsonrpc":"2.0","result":{"outcome":{"optionId":"yes","outcome":"selected"}}}
+event session.execution.started {"sessionID":"s1"}
+event permission.asked {"action":"도구 실행 승인","id":"acp-perm-<3>","metadata":{"kind":"tool-details","lines":["CLI가 제목 말고는 무엇을 하려는지 알리지 않았습니다.","이번만 허용 → CLI의 ‘yes’","거절 → CLI의 ‘no’"]},"resources":[],"sessionID":"s1"}
+event permission.replied {"decision":"always","id":"acp-perm-<3>","sessionID":"s1"}
+event session.execution.succeeded {"sessionID":"s1"}
+event session.updated {"sessionID":"s1"}
+
+## permission: refused
+route POST session/s1/prompt {"id":"msg_p","text":"Ask me"}
+   -> 200 {"data":{"id":"msg_p","payload":{"text":"Ask me"},"sessionID":"s1","status":"accepted","type":"user"}}
+route GET permission/request?location[directory]=<dir>/work
+   -> 200 {"data":[{"action":"Run shell","id":"acp-perm-<4>","metadata":{"kind":"tool-details","lines":["CLI가 제목 말고는 무엇을 하려는지 알리지 않았습니다.","이번만 허용 → CLI의 ‘yes’","거절 → CLI의 ‘no’"]},"resources":[],"sessionID":"s1"}]}
+route GET permission/request?location[directory]=<dir>/other
+   -> 200 {"data":[]}
+route POST session/s2/permission/acp-perm-<4>/reply {"decision":"reject"}
+   -> 404 404 page not found
+route POST session/s1/permission/acp-perm-<4>/reply {"decision":"reject"}
+   -> 204 
+route POST session/s1/permission/acp-perm-<4>/reply {"decision":"reject"}
+   -> 404 404 page not found
+sent  {"id":28,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Ask me","type":"text"}],"sessionId":"s1"}}
+sent  {"id":"perm","jsonrpc":"2.0","result":{"outcome":{"optionId":"no","outcome":"selected"}}}
+event session.execution.started {"sessionID":"s1"}
+event permission.asked {"action":"Run shell","id":"acp-perm-<4>","metadata":{"kind":"tool-details","lines":["CLI가 제목 말고는 무엇을 하려는지 알리지 않았습니다.","이번만 허용 → CLI의 ‘yes’","거절 → CLI의 ‘no’"]},"resources":[],"sessionID":"s1"}
+event permission.replied {"decision":"reject","id":"acp-perm-<4>","sessionID":"s1"}
+event session.execution.succeeded {"sessionID":"s1"}
+event session.updated {"sessionID":"s1"}
+
+## permission: refused without such an option
+route POST session/s1/prompt {"id":"msg_p","text":"Ask me"}
+   -> 200 {"data":{"id":"msg_p","payload":{"text":"Ask me"},"sessionID":"s1","status":"accepted","type":"user"}}
+route GET permission/request?location[directory]=<dir>/work
+   -> 200 {"data":[{"action":"Run shell","id":"acp-perm-<5>","metadata":{"kind":"tool-details","lines":["CLI가 제목 말고는 무엇을 하려는지 알리지 않았습니다.","거절 → 요청 취소","버튼이 없는 CLI의 선택지: ‘other’"]},"once":false,"resources":[],"sessionID":"s1"}]}
+route GET permission/request?location[directory]=<dir>/other
+   -> 200 {"data":[]}
+route POST session/s2/permission/acp-perm-<5>/reply {"decision":"reject"}
+   -> 404 404 page not found
+route POST session/s1/permission/acp-perm-<5>/reply {"decision":"reject"}
+   -> 204 
+route POST session/s1/permission/acp-perm-<5>/reply {"decision":"reject"}
+   -> 404 404 page not found
+sent  {"id":29,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Ask me","type":"text"}],"sessionId":"s1"}}
+sent  {"id":"perm","jsonrpc":"2.0","result":{"outcome":{"outcome":"cancelled"}}}
+event session.execution.started {"sessionID":"s1"}
+event permission.asked {"action":"Run shell","id":"acp-perm-<5>","metadata":{"kind":"tool-details","lines":["CLI가 제목 말고는 무엇을 하려는지 알리지 않았습니다.","거절 → 요청 취소","버튼이 없는 CLI의 선택지: ‘other’"]},"once":false,"resources":[],"sessionID":"s1"}
+event permission.replied {"decision":"reject","id":"acp-perm-<5>","sessionID":"s1"}
+event session.execution.succeeded {"sessionID":"s1"}
+event session.updated {"sessionID":"s1"}
+
+## form: answered
+route POST session/s1/prompt {"id":"msg_f","text":"Ask me"}
+   -> 200 {"data":{"id":"msg_f","payload":{"text":"Ask me"},"sessionID":"s1","status":"accepted","type":"user"}}
+route GET form?location[directory]=<dir>/work
+   -> 200 {"data":[{"fields":[{"description":"Go ahead","key":"confirm","required":false,"title":"confirm","type":"boolean"},{"default":"Approve","description":"","key":"decision","options":[{"label":"Approve","value":"Approve"},{"label":"Reject","value":"Reject"}],"required":true,"title":"Decision","type":"string"},{"description":"","key":"level","options":[{"label":"Level A","value":"a"},{"label":"b","value":"b"}],"required":false,"title":"level","type":"string"},{"description":"","key":"limit","required":false,"title":"Limit","type":"integer"},{"description":"","key":"ratio","required":false,"title":"ratio","type":"number"}],"id":"acp-form-<1>","sessionID":"s1","title":"Approve the plan?"}]}
+route POST session/s1/form/acp-form-<1>/reply {"answer":{"confirm":"yes","decision":"Approve","level":"b","limit":"5","ratio":0.5}}
+   -> 204 
+sent  {"id":30,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Ask me","type":"text"}],"sessionId":"s1"}}
+sent  {"id":7,"jsonrpc":"2.0","result":{"action":"accept","content":{"confirm":true,"decision":"Approve","level":"b","limit":5,"ratio":0.5}}}
+event session.execution.started {"sessionID":"s1"}
+event form.created {"fields":[{"description":"Go ahead","key":"confirm","required":false,"title":"confirm","type":"boolean"},{"default":"Approve","description":"","key":"decision","options":[{"label":"Approve","value":"Approve"},{"label":"Reject","value":"Reject"}],"required":true,"title":"Decision","type":"string"},{"description":"","key":"level","options":[{"label":"Level A","value":"a"},{"label":"b","value":"b"}],"required":false,"title":"level","type":"string"},{"description":"","key":"limit","required":false,"title":"Limit","type":"integer"},{"description":"","key":"ratio","required":false,"title":"ratio","type":"number"}],"id":"acp-form-<1>","sessionID":"s1","title":"Approve the plan?"}
+event form.replied {"id":"acp-form-<1>","sessionID":"s1"}
+event session.execution.succeeded {"sessionID":"s1"}
+event session.updated {"sessionID":"s1"}
+
+## form: answered with values of another type
+route POST session/s1/prompt {"id":"msg_f","text":"Ask me"}
+   -> 200 {"data":{"id":"msg_f","payload":{"text":"Ask me"},"sessionID":"s1","status":"accepted","type":"user"}}
+route GET form?location[directory]=<dir>/work
+   -> 200 {"data":[{"fields":[{"description":"Go ahead","key":"confirm","required":false,"title":"confirm","type":"boolean"},{"default":"Approve","description":"","key":"decision","options":[{"label":"Approve","value":"Approve"},{"label":"Reject","value":"Reject"}],"required":true,"title":"Decision","type":"string"},{"description":"","key":"level","options":[{"label":"Level A","value":"a"},{"label":"b","value":"b"}],"required":false,"title":"level","type":"string"},{"description":"","key":"limit","required":false,"title":"Limit","type":"integer"},{"description":"","key":"ratio","required":false,"title":"ratio","type":"number"}],"id":"acp-form-<2>","sessionID":"s1","title":"Approve the plan?"}]}
+route POST session/s1/form/acp-form-<2>/reply {"answer":{"confirm":1,"limit":"many","ratio":true}}
+   -> 204 
+sent  {"id":31,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Ask me","type":"text"}],"sessionId":"s1"}}
+sent  {"id":7,"jsonrpc":"2.0","result":{"action":"accept","content":{"confirm":false,"limit":"many","ratio":true}}}
+event session.execution.started {"sessionID":"s1"}
+event form.created {"fields":[{"description":"Go ahead","key":"confirm","required":false,"title":"confirm","type":"boolean"},{"default":"Approve","description":"","key":"decision","options":[{"label":"Approve","value":"Approve"},{"label":"Reject","value":"Reject"}],"required":true,"title":"Decision","type":"string"},{"description":"","key":"level","options":[{"label":"Level A","value":"a"},{"label":"b","value":"b"}],"required":false,"title":"level","type":"string"},{"description":"","key":"limit","required":false,"title":"Limit","type":"integer"},{"description":"","key":"ratio","required":false,"title":"ratio","type":"number"}],"id":"acp-form-<2>","sessionID":"s1","title":"Approve the plan?"}
+event form.replied {"id":"acp-form-<2>","sessionID":"s1"}
+event session.execution.succeeded {"sessionID":"s1"}
+event session.updated {"sessionID":"s1"}
+
+## form: declined
+route POST session/s1/prompt {"id":"msg_f","text":"Ask me"}
+   -> 200 {"data":{"id":"msg_f","payload":{"text":"Ask me"},"sessionID":"s1","status":"accepted","type":"user"}}
+route GET form?location[directory]=<dir>/work
+   -> 200 {"data":[{"fields":[{"description":"Go ahead","key":"confirm","required":false,"title":"confirm","type":"boolean"},{"default":"Approve","description":"","key":"decision","options":[{"label":"Approve","value":"Approve"},{"label":"Reject","value":"Reject"}],"required":true,"title":"Decision","type":"string"},{"description":"","key":"level","options":[{"label":"Level A","value":"a"},{"label":"b","value":"b"}],"required":false,"title":"level","type":"string"},{"description":"","key":"limit","required":false,"title":"Limit","type":"integer"},{"description":"","key":"ratio","required":false,"title":"ratio","type":"number"}],"id":"acp-form-<3>","sessionID":"s1","title":"입력 요청"}]}
+route DELETE session/s1/form/acp-form-<3>
+   -> 204 
+sent  {"id":32,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Ask me","type":"text"}],"sessionId":"s1"}}
+sent  {"id":7,"jsonrpc":"2.0","result":{"action":"decline"}}
+event session.execution.started {"sessionID":"s1"}
+event form.created {"fields":[{"description":"Go ahead","key":"confirm","required":false,"title":"confirm","type":"boolean"},{"default":"Approve","description":"","key":"decision","options":[{"label":"Approve","value":"Approve"},{"label":"Reject","value":"Reject"}],"required":true,"title":"Decision","type":"string"},{"description":"","key":"level","options":[{"label":"Level A","value":"a"},{"label":"b","value":"b"}],"required":false,"title":"level","type":"string"},{"description":"","key":"limit","required":false,"title":"Limit","type":"integer"},{"description":"","key":"ratio","required":false,"title":"ratio","type":"number"}],"id":"acp-form-<3>","sessionID":"s1","title":"입력 요청"}
+event form.cancelled {"id":"acp-form-<3>","sessionID":"s1"}
+event session.execution.succeeded {"sessionID":"s1"}
+event session.updated {"sessionID":"s1"}
+
+## form: without fields
+route POST session/s1/prompt {"id":"msg_f","text":"Ask me"}
+   -> 200 {"data":{"id":"msg_f","payload":{"text":"Ask me"},"sessionID":"s1","status":"accepted","type":"user"}}
+route GET form?location[directory]=<dir>/work
+   -> 200 {"data":[{"fields":[{"description":"","key":"value","required":false,"title":"Say something","type":"string"}],"id":"acp-form-<4>","sessionID":"s1","title":"Say something"}]}
+route POST session/s1/form/acp-form-<4>/reply {"answer":{"value":"hello"}}
+   -> 204 
+sent  {"id":33,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Ask me","type":"text"}],"sessionId":"s1"}}
+sent  {"id":7,"jsonrpc":"2.0","result":{"action":"accept","content":{"value":"hello"}}}
+event session.execution.started {"sessionID":"s1"}
+event form.created {"fields":[{"description":"","key":"value","required":false,"title":"Say something","type":"string"}],"id":"acp-form-<4>","sessionID":"s1","title":"Say something"}
+event form.replied {"id":"acp-form-<4>","sessionID":"s1"}
+event session.execution.succeeded {"sessionID":"s1"}
+event session.updated {"sessionID":"s1"}
+
+## interrupt while a permission waits
+route POST session/s1/prompt {"id":"msg_i","text":"Take long"}
+   -> 200 {"data":{"id":"msg_i","payload":{"text":"Take long"},"sessionID":"s1","status":"accepted","type":"user"}}
+route POST session/s1/interrupt
+   -> 204 
+route GET permission/request
+   -> 200 {"data":[]}
+route POST session/missing/interrupt
+   -> 404 404 page not found
+sent  {"id":"perm","jsonrpc":"2.0","result":{"outcome":{"outcome":"cancelled"}}}
+sent  {"id":34,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Take long","type":"text"}],"sessionId":"s1"}}
+sent  {"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s1"}}
+event session.execution.started {"sessionID":"s1"}
+event permission.asked {"action":"Run shell","id":"acp-perm-<6>","metadata":{"kind":"tool-details","lines":["CLI가 제목 말고는 무엇을 하려는지 알리지 않았습니다.","이번만 허용 → CLI의 ‘yes’","거절 → CLI의 ‘no’"]},"resources":[],"sessionID":"s1"}
+event permission.replied {"decision":"reject","id":"acp-perm-<6>","sessionID":"s1"}
+event session.execution.interrupted {"sessionID":"s1"}
+event session.updated {"sessionID":"s1"}
+
+## model, thinking level and mode
+route POST session/s2/model {"model":{"id":"m2","providerID":"mock","variant":"high"}}
+   -> 204 
+route POST session/s2/agent {"agent":"plan"}
+   -> 204 
+route POST session/s2/agent {"agent":"ghost"}
+   -> 422 {"message":"Provider가 선택한 모델과 모드의 적용을 확인하지 못했습니다. 세션 설정을 다시 선택하세요."}
+route POST session/s2/model {
+   -> 400 invalid json
+route POST session/s2/agent {
+   -> 400 invalid json
+route POST session/missing/model {}
+   -> 404 404 page not found
+route POST session/missing/agent {}
+   -> 404 404 page not found
+route GET session/s2
+   -> 200 {"data":{"agent":"plan","id":"s2","location":{"directory":"<dir>/work"},"model":{"id":"m2","providerID":"mock","variant":"high"},"time":{"created":"<now>","updated":"<now>"},"title":"새 세션"}}
+sent  {"id":35,"jsonrpc":"2.0","method":"session/set_config_option","params":{"configId":"thinking","sessionId":"s2","value":"high"}}
+event session.model.selected {"model":{"id":"m2","providerID":"mock","variant":"high"},"sessionID":"s2"}
+event session.agent.selected {"agent":"plan","sessionID":"s2"}
+
+## a selection the CLI refuses
+route POST session/s2/model {"model":{"id":"m1","providerID":"mock"}}
+   -> 422 {"message":"Provider가 선택한 모델과 모드의 적용을 확인하지 못했습니다. 세션 설정을 다시 선택하세요."}
+route POST session/s2/prompt {"id":"msg_s","text":"Not sent"}
+   -> 422 {"message":"Provider가 선택한 모델과 모드의 적용을 확인하지 못했습니다. 세션 설정을 다시 선택하세요."}
+route GET session/s2
+   -> 200 {"data":{"agent":"plan","id":"s2","location":{"directory":"<dir>/work"},"model":{"id":"m2","providerID":"mock","variant":"high"},"time":{"created":"<now>","updated":"<now>"},"title":"새 세션"}}
+sent  {"id":36,"jsonrpc":"2.0","method":"session/set_config_option","params":{"configId":"model","sessionId":"s2","value":"mock/m1"}}
+sent  {"id":37,"jsonrpc":"2.0","method":"session/set_config_option","params":{"configId":"model","sessionId":"s2","value":"mock/m2"}}
+
+## the next prompt confirms the selection first
+route POST session/s2/prompt {"id":"msg_s2","text":"Sent"}
+   -> 200 {"data":{"id":"msg_s2","payload":{"text":"Sent"},"sessionID":"s2","status":"accepted","type":"user"}}
+sent  {"id":38,"jsonrpc":"2.0","method":"session/set_config_option","params":{"configId":"model","sessionId":"s2","value":"mock/m2"}}
+sent  {"id":39,"jsonrpc":"2.0","method":"session/set_config_option","params":{"configId":"mode","sessionId":"s2","value":"plan"}}
+sent  {"id":40,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Sent","type":"text"}],"sessionId":"s2"}}
+event session.execution.started {"sessionID":"s2"}
+event session.execution.succeeded {"sessionID":"s2"}
+event session.updated {"sessionID":"s2"}
+
+## rename
+route PATCH session/s2 {"metadata":{"a":1},"permissions":[],"title":" My name "}
+   -> 200 {"data":{"agent":"plan","id":"s2","location":{"directory":"<dir>/work"},"metadata":{"a":1},"model":{"id":"m2","providerID":"mock","variant":"high"},"permissions":[],"time":{"created":"<now>","updated":"<now>"},"title":"My name"}}
+route PATCH session/s2 {
+   -> 400 invalid json
+route PATCH session/missing {"title":"x"}
+   -> 404 404 page not found
+route GET session/s2
+   -> 200 {"data":{"agent":"plan","id":"s2","location":{"directory":"<dir>/work"},"metadata":{"a":1},"model":{"id":"m2","providerID":"mock","variant":"high"},"permissions":[],"time":{"created":"<now>","updated":"<now>"},"title":"My name"}}
+event session.updated {"info":{"agent":"plan","id":"s2","location":{"directory":"<dir>/work"},"metadata":{"a":1},"model":{"id":"m2","providerID":"mock","variant":"high"},"permissions":[],"time":{"created":"<now>","updated":"<now>"},"title":"My name"},"sessionID":"s2","title":"My name"}
+event session.updated {"sessionID":"s2","title":"OMP's name"}
+
+## requests and lines the adapter does not know
+sent  {"error":{"code":-32601,"message":"method not supported: fs/read_text_file"},"id":41,"jsonrpc":"2.0"}
+
+## retry and compaction reported by OMP
+event session.retry.scheduled {"at":"<now>","attempt":2,"error":{"message":"503 rate limited"},"sessionID":"s1"}
+event session.step.started {"sessionID":"s1"}
+event session.step.failed {"error":{"message":"gave up"},"sessionID":"s1"}
+event session.compaction.started {"reason":"threshold","sessionID":"s1"}
+event session.compaction.started {"reason":"compact","sessionID":"s1"}
+event session.compaction.ended {"reason":"compact","sessionID":"s1"}
+event session.compaction.failed {"error":{"message":"컴팩션이 중단되었습니다."},"reason":"compact","sessionID":"s1"}
+event session.compaction.failed {"error":{"message":"too large"},"reason":"compact","sessionID":"s1"}
+
+## command
+route POST session/s1/command {"name":"review","text":"the diff"}
+   -> 200 {"data":{"status":"accepted"}}
+sent  {"id":41,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"/review the diff","type":"text"}],"sessionId":"s1"}}
+event session.execution.started {"sessionID":"s1"}
+event session.execution.succeeded {"sessionID":"s1"}
+event session.updated {"sessionID":"s1"}
+
+## compact
+route POST session/s1/compact
+   -> 200 {"data":{"status":"started"}}
+sent  {"id":42,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"/compact","type":"text"}],"sessionId":"s1"}}
+event session.execution.started {"sessionID":"s1"}
+event session.compaction.started {"reason":"manual","sessionID":"s1"}
+event session.compaction.ended {"reason":"manual","sessionID":"s1"}
+event session.execution.succeeded {"sessionID":"s1"}
+event session.updated {"sessionID":"s1"}
+
+## compact
+route POST session/s1/compact
+   -> 200 {"data":{"status":"started"}}
+sent  {"id":43,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"/compact","type":"text"}],"sessionId":"s1"}}
+event session.execution.started {"sessionID":"s1"}
+event session.compaction.started {"reason":"manual","sessionID":"s1"}
+event session.compaction.failed {"error":{"message":"ACP error -32000: nothing to compact","type":"agent_error"},"reason":"manual","sessionID":"s1"}
+event session.execution.failed {"error":{"message":"ACP error -32000: nothing to compact","type":"agent_error"},"sessionID":"s1"}
+event session.updated {"sessionID":"s1"}
+
+## speed
+route POST session/s1/speed {"tier":"fast"}
+   -> 200 {"data":{"ok":true,"result":{"stopReason":"end_turn"},"tier":"fast"}}
+route POST session/s1/speed {"tier":"ultrafast"}
+   -> 200 {"data":{"ok":true,"result":{"stopReason":"end_turn"},"tier":"ultrafast"}}
+route POST session/s1/speed {"tier":"normal"}
+   -> 200 {"data":{"ok":true,"result":{"stopReason":"end_turn"},"tier":"standard"}}
+route POST session/s1/speed {"tier":"other"}
+   -> 400 tier must be standard, fast, or ultrafast
+route POST session/s1/speed {"tier":"fast"}
+   -> 409 ACP error -32000: not available
+route POST session/s1/speed {
+   -> 400 invalid json
+route POST session/missing/speed {}
+   -> 404 404 page not found
+route POST session/missing/compact
+   -> 404 404 page not found
+sent  {"id":44,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"/fast","type":"text"}],"sessionId":"s1"}}
+sent  {"id":45,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"/ultrafast","type":"text"}],"sessionId":"s1"}}
+sent  {"id":46,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"/fast off","type":"text"}],"sessionId":"s1"}}
+sent  {"id":47,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"/fast","type":"text"}],"sessionId":"s1"}}
+
+## fork
+route POST session/s2/fork {}
+   -> 200 {"data":{"agent":"plan","fork":{"sessionID":"s2"},"id":"forked","location":{"directory":"<dir>/work"},"model":{"id":"m2","providerID":"mock","variant":"high"},"time":{"created":"<now>","updated":"<now>"},"title":"OMP's name (분기)"}}
+route POST session/s2/fork {}
+   -> 502 fork did not return sessionId
+route POST session/s2/fork {}
+   -> 502 ACP error -32000: cannot fork
+route POST session/missing/fork {}
+   -> 404 404 page not found
+sent  {"id":48,"jsonrpc":"2.0","method":"session/fork","params":{"cwd":"<dir>/work","mcpServers":[{"headers":[{"name":"Authorization","value":"Bearer <secret>"}],"name":"ez-code-surface","type":"http","url":"<bridge>"}],"sessionId":"s2"}}
+sent  {"id":49,"jsonrpc":"2.0","method":"session/fork","params":{"cwd":"<dir>/work","mcpServers":[{"headers":[{"name":"Authorization","value":"Bearer <secret>"}],"name":"ez-code-surface","type":"http","url":"<bridge>"}],"sessionId":"s2"}}
+sent  {"id":50,"jsonrpc":"2.0","method":"session/fork","params":{"cwd":"<dir>/work","mcpServers":[{"headers":[{"name":"Authorization","value":"Bearer <secret>"}],"name":"ez-code-surface","type":"http","url":"<bridge>"}],"sessionId":"s2"}}
+event session.created {"info":{"agent":"plan","fork":{"sessionID":"s2"},"id":"forked","location":{"directory":"<dir>/work"},"model":{"id":"m2","providerID":"mock","variant":"high"},"time":{"created":"<now>","updated":"<now>"},"title":"OMP's name (분기)"},"sessionID":"forked"}
+
+## OMP's extension methods
+route GET plugin?location[directory]=<dir>/work
+   -> 200 {"data":[{"description":"Servers","enabled":true,"id":"mcp","name":"MCP","providerId":"mcp","source":"builtin"},{"description":"","enabled":false,"id":"skills","name":"skills","providerId":"skills","source":""}]}
+route GET plugin?cwd=<dir>/work
+   -> 200 {"data":[{"description":"Servers","enabled":true,"id":"mcp","name":"MCP","providerId":"mcp","source":"builtin"},{"description":"","enabled":false,"id":"skills","name":"skills","providerId":"skills","source":""}]}
+route POST plugin/toggle {"enabled":false,"providerId":"mcp"}
+   -> 200 {"data":{"changed":true}}
+route POST plugin/toggle {}
+   -> 400 providerId required
+route POST plugin/toggle {
+   -> 400 invalid json
+route GET usage/quota
+   -> 200 {"data":{"reports":[{"provider":"mock","used":0.25}]}}
+route GET plugin
+   -> 200 {"data":[]}
+route POST plugin/toggle {"enabled":true,"providerId":"mcp"}
+   -> 502 ACP error -32601: unknown method
+route GET usage/quota
+   -> 200 {"data":{"reports":[]}}
+sent  {"id":51,"jsonrpc":"2.0","method":"_omp/extensions","params":{"cwd":"<dir>/work"}}
+sent  {"id":52,"jsonrpc":"2.0","method":"_omp/extensions","params":{"cwd":"<dir>/work"}}
+sent  {"id":53,"jsonrpc":"2.0","method":"_omp/extensions/toggle","params":{"enabled":false,"providerId":"mcp"}}
+sent  {"id":54,"jsonrpc":"2.0","method":"_omp/usage","params":{}}
+sent  {"id":55,"jsonrpc":"2.0","method":"_omp/extensions","params":{}}
+sent  {"id":56,"jsonrpc":"2.0","method":"_omp/extensions/toggle","params":{"enabled":true,"providerId":"mcp"}}
+sent  {"id":57,"jsonrpc":"2.0","method":"_omp/usage","params":{}}
+
+## tree
+tree  {"activeLeafId":"a4","nodes":[{"id":"u1","onBranch":true,"parentId":"c0","preview":"First question","role":"user","timestamp":1762000000000,"type":"message"},{"id":"a1","model":"mock/m1","onBranch":true,"parentId":"u1","preview":"Reading.","role":"assistant","timestamp":1762000001000,"type":"message"},{"id":"a2","model":"mock/m1","onBranch":true,"parentId":"r1","preview":"It is package a.","role":"assistant","timestamp":1762000003000,"type":"message"},{"id":"u2","onBranch":true,"parentId":"a2","preview":"Thanks","role":"user","timestamp":1762000004000,"type":"message"},{"id":"a3","model":"mock/m1","onBranch":true,"parentId":"u2","preview":"Any time.","role":"assistant","timestamp":1762000005000,"type":"message"},{"id":"u3","onBranch":true,"parentId":"a3","preview":"Go on","role":"user","timestamp":"<now>","type":"message"},{"id":"a4","model":"mock/m1","onBranch":true,"parentId":"u3","preview":"Going on.","role":"assistant","timestamp":"<now>","type":"message"}],"protocol":"omp-acp","supported":true}
+
+## a run that fails
+route POST session/s1/prompt {"id":"msg_x","text":"Fail"}
+   -> 200 {"data":{"id":"msg_x","payload":{"text":"Fail"},"sessionID":"s1","status":"accepted","type":"user"}}
+route POST session/s1/prompt {"id":"msg_y","text":"Refuse"}
+   -> 200 {"data":{"id":"msg_y","payload":{"text":"Refuse"},"sessionID":"s1","status":"accepted","type":"user"}}
+sent  {"id":58,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Fail","type":"text"}],"sessionId":"s1"}}
+sent  {"id":59,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Refuse","type":"text"}],"sessionId":"s1"}}
+event session.execution.started {"sessionID":"s1"}
+event session.execution.failed {"error":{"message":"ACP error -32603: model refused","type":"agent_error"},"sessionID":"s1"}
+event session.updated {"sessionID":"s1"}
+event session.execution.started {"sessionID":"s1"}
+event session.execution.failed {"error":{"message":"모델이 요청을 거절하여 답변이 끝났습니다.","type":"refusal"},"sessionID":"s1"}
+event session.updated {"sessionID":"s1"}
+
+## a session that cannot be loaded
+route POST session/broken/prompt {"id":"msg_b","text":"Hi"}
+   -> 422 {"message":"Provider가 선택한 모델과 모드의 적용을 확인하지 못했습니다. 세션 설정을 다시 선택하세요."}
+route POST session/broken/fork
+   -> 502 ACP error -32002: not found
+route POST session/broken/compact
+   -> 502 ACP error -32002: not found
+route POST session/broken/speed {"tier":"fast"}
+   -> 502 ACP error -32002: not found
+sent  {"id":60,"jsonrpc":"2.0","method":"session/load","params":{"cwd":"<dir>/work","mcpServers":[{"headers":[{"name":"Authorization","value":"Bearer <secret>"}],"name":"ez-code-surface","type":"http","url":"<bridge>"}],"sessionId":"broken"}}
+sent  {"id":61,"jsonrpc":"2.0","method":"session/load","params":{"cwd":"<dir>/work","mcpServers":[{"headers":[{"name":"Authorization","value":"Bearer <secret>"}],"name":"ez-code-surface","type":"http","url":"<bridge>"}],"sessionId":"broken"}}
+sent  {"id":62,"jsonrpc":"2.0","method":"session/load","params":{"cwd":"<dir>/work","mcpServers":[{"headers":[{"name":"Authorization","value":"Bearer <secret>"}],"name":"ez-code-surface","type":"http","url":"<bridge>"}],"sessionId":"broken"}}
+sent  {"id":63,"jsonrpc":"2.0","method":"session/load","params":{"cwd":"<dir>/work","mcpServers":[{"headers":[{"name":"Authorization","value":"Bearer <secret>"}],"name":"ez-code-surface","type":"http","url":"<bridge>"}],"sessionId":"broken"}}
+
+## delete
+route DELETE session/s2
+   -> 502 세션 파일을 삭제할 수 없습니다. 저장소와 파일 권한을 확인하세요.
+route DELETE session/s2
+   -> 204 
+route GET session/s2
+   -> 404 404 page not found
+route DELETE session/broken
+   -> 204 
+route DELETE session/missing
+   -> 404 404 page not found
+sent  {"id":64,"jsonrpc":"2.0","method":"session/close","params":{"sessionId":"s2"}}
+sent  {"id":65,"jsonrpc":"2.0","method":"session/close","params":{"sessionId":"s2"}}
+event session.deleted {"sessionID":"s2"}
+event session.deleted {"sessionID":"broken"}
+
+## restart on the same store
+route POST session {"location":{"directory":"<dir>/work"},"title":"Barrier"}
+   -> 200 {"data":{"agent":"default","id":"barrier","location":{"directory":"<dir>/work"},"model":{"id":"m1","providerID":"mock"},"time":{"created":"<now>","updated":"<now>"},"title":"Barrier"}}
+route PATCH session/old {"title":"Renamed"}
+   -> 200 {"data":{"agent":"default","id":"old","location":{"directory":"<dir>/work"},"model":{"id":"m1","providerID":"mock"},"time":{"created":1761991200000,"updated":"<now>"},"title":"Renamed"}}
+route GET session?directory=<dir>/work
+   -> 200 {"data":[{"agent":"default","id":"barrier","location":{"directory":"<dir>/work"},"model":{"id":"m1","providerID":"mock"},"time":{"created":"<now>","updated":"<now>"},"title":"Barrier"},{"agent":"default","id":"old","location":{"directory":"<dir>/work"},"model":{"id":"m1","providerID":"mock"},"time":{"created":1761991200000,"updated":"<now>"},"title":"Renamed"},{"agent":"plan","id":"s1","location":{"directory":"<dir>/work"},"model":{"id":"m2","providerID":"mock","variant":"low"},"time":{"created":1761991200000,"updated":"<now>"},"title":"Do the steps"}]}
+route GET session/s1/message?type=user
+   -> 200 {"cursor":{},"data":[{"content":[{"id":"e1-t-0","text":"Do the steps","type":"text"}],"id":"msg_1","nativeID":"e1","text":"","time":{"created":"<now>"},"type":"user"}]}
+route GET session/old/message?limit=2&order=desc
+   -> 200 {"cursor":{"next":"msg_old"},"data":[{"content":[{"id":"a4-text-0","text":"Going on.","type":"text"}],"finish":"stop","id":"live-old","model":{"id":"m1","providerID":"mock"},"nativeID":"a4","text":"","time":{"completed":"<now>","created":"<now>"},"tokens":{"cache":{"read":7},"input":20,"output":5,"total":32},"type":"assistant"},{"content":[{"id":"u3-t-0","text":"Go on","type":"text"}],"id":"msg_old","nativeID":"u3","text":"","time":{"created":"<now>"},"type":"user"}]}
+sent  {"id":1,"jsonrpc":"2.0","method":"initialize","params":{"clientCapabilities":{"elicitation":{"form":{}}},"clientInfo":{"name":"ez-code","version":"<version>"},"protocolVersion":1}}
+sent  {"id":2,"jsonrpc":"2.0","method":"session/new","params":{"cwd":"<probe>","mcpServers":[]}}
+sent  {"id":3,"jsonrpc":"2.0","method":"session/close","params":{"sessionId":"native-10"}}
+sent  {"id":4,"jsonrpc":"2.0","method":"session/new","params":{"cwd":"<dir>/work","mcpServers":[{"headers":[{"name":"Authorization","value":"Bearer <secret>"}],"name":"ez-code-surface","type":"http","url":"<bridge>"}]}}
+event session.updated {"info":{"agent":"default","id":"old","location":{"directory":"<dir>/work"},"model":{"id":"m1","providerID":"mock"},"time":{"created":1761991200000,"updated":"<now>"},"title":"Renamed"},"sessionID":"old","title":"Renamed"}
+
+## the CLI exits during a run
+route POST session/s1/prompt {"id":"msg_e","text":"Crash"}
+   -> 200 {"data":{"id":"msg_e","payload":{"text":"Crash"},"sessionID":"s1","status":"accepted","type":"user"}}
+route GET session/active
+   -> 200 {"data":{}}
+route GET permission/request
+   -> 200 {"data":[]}
+route GET session/s1
+   -> 200 {"data":{"agent":"plan","id":"s1","location":{"directory":"<dir>/work"},"model":{"id":"m2","providerID":"mock","variant":"low"},"time":{"created":1761991200000,"updated":"<now>"},"title":"Do the steps"}}
+route POST session/broken/fork
+   -> 404 404 page not found
+route GET usage/quota
+   -> 200 {"data":{"reports":[]}}
+sent  {"id":5,"jsonrpc":"2.0","method":"session/load","params":{"cwd":"<dir>/work","mcpServers":[{"headers":[{"name":"Authorization","value":"Bearer <secret>"}],"name":"ez-code-surface","type":"http","url":"<bridge>"}],"sessionId":"s1"}}
+sent  {"id":6,"jsonrpc":"2.0","method":"session/set_config_option","params":{"configId":"mode","sessionId":"s1","value":"plan"}}
+sent  {"id":7,"jsonrpc":"2.0","method":"session/set_config_option","params":{"configId":"model","sessionId":"s1","value":"mock/m2"}}
+sent  {"id":8,"jsonrpc":"2.0","method":"session/set_config_option","params":{"configId":"thinking","sessionId":"s1","value":"low"}}
+sent  {"id":9,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Crash","type":"text"}],"sessionId":"s1"}}
+event session.execution.started {"sessionID":"s1"}
+event permission.asked {"action":"Run shell","id":"acp-perm-<7>","metadata":{"kind":"tool-details","lines":["CLI가 제목 말고는 무엇을 하려는지 알리지 않았습니다.","거절 → 요청 취소"]},"once":false,"resources":[],"sessionID":"s1"}
+
+## the CLI refuses to start
+error omp acp initialize: ACP error -32600: wrong version
+sent  {"id":1,"jsonrpc":"2.0","method":"initialize","params":{"clientCapabilities":{"elicitation":{"form":{}}},"clientInfo":{"name":"ez-code","version":"<version>"},"protocolVersion":1}}
+
+## the CLI has no catalog
+route GET model
+   -> 200 {"data":[]}
+route GET agent
+   -> 200 {"data":[]}
+route GET config
+   -> 200 [{"info":{"experimental":{"todo":true}},"type":"document"}]
+logs  [ez-code] omp acp catalog probe warning: ACP error -32000: sign in first
+sent  {"id":1,"jsonrpc":"2.0","method":"initialize","params":{"clientCapabilities":{"elicitation":{"form":{}}},"clientInfo":{"name":"ez-code","version":"<version>"},"protocolVersion":1}}
+sent  {"id":2,"jsonrpc":"2.0","method":"session/new","params":{"cwd":"<probe>","mcpServers":[]}}
+

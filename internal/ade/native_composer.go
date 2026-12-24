@@ -40,7 +40,8 @@ func (p *Provider) workspaceChoices(ctx context.Context) (workspaceChoices, erro
 		if err != nil {
 			return nil, err
 		}
-		if str(object(object(resp)["location"])["directory"]) != p.workspace {
+		// The adapter of an agent CLI answers for the folder it is asked about.
+		if !isAgentProtocol(p.Protocol) && str(object(object(resp)["location"])["directory"]) != p.workspace {
 			return nil, errors.New("Native catalog location changed")
 		}
 		list, ok := p.unwrap(resp).([]any)

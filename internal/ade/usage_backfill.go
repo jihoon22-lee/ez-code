@@ -136,7 +136,7 @@ func readUsageFork(ctx context.Context, p *Provider, native string) (usageFork, 
 // it safe to repeat.
 func (s *State) ingestUsageHead(ctx context.Context, key string) (bool, error) {
 	row, scope, provider, ok := s.usageTarget(key)
-	if !ok {
+	if !ok || !provider.followed(row.Native) {
 		return false, nil
 	}
 	p := provider.inWorkspace(row.Project, Workspace{ID: row.Workspace, Directory: scope.Directory})
@@ -264,6 +264,11 @@ func (s *State) ingestUsagePage(ctx context.Context, key string, prev usageProgr
 	next := prev
 	if prev.Owner != owner {
 		next = usageProgress{Owner: owner, Fork: prev.Fork}
+	}
+	if !provider.followed(row.Native) {
+		// Read through: its history tells no usage that is not stored yet.
+		next.Updated, next.Complete, next.Cursor, next.StopAt = row.Updated, true, historyCursor{}, ""
+		return true, s.usage.save(ctx, row, &next, nil)
 	}
 	if next.Complete {
 		// Something changed since the last complete walk: read newest pages

@@ -68,6 +68,14 @@ const state = (over: Partial<SessionMenuState> = {}): SessionMenuState => {
 const ids = (nodes: MenuNode[]) => flattenEntries(nodes).map((e) => e.id);
 const entry = (nodes: MenuNode[], id: string) => findEntry(nodes, id)!;
 
+it("says what the CLI of a session cannot do with it", () => {
+  const cli = { ...provider(), capabilities: { ...provider().capabilities, sessionFork: false, sessionDelete: false } };
+  const menu = buildSessionMenu(state({ provider: cli }), actions());
+  expect(entry(menu, "fork")).toMatchObject({ disabled: true, reason: "이 CLI는 세션 분기를 지원하지 않습니다" });
+  expect(entry(menu, "delete").reason).toContain("보관하거나 CLI에서 직접 삭제하세요");
+  expect(entry(menu, "archive").disabled).toBe(false);
+});
+
 describe("buildSessionMenu (sidebar root)", () => {
   it("offers the full set for an idle root session", () => {
     const menu = buildSessionMenu(state(), actions());

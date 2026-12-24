@@ -133,6 +133,90 @@ func TestAQuestionIsShownInItsOwnWordsAtItsCall(t *testing.T) {
 	}
 }
 
+// What an adapter tells about a tool is longer than one text may be, and part
+// of the question. A line that looks like something else than it is, or a card
+// that says nothing, leaves only the refusal.
+func TestAttentionNativeToolDetails(t *testing.T) {
+	long := strings.Repeat("a", 12<<10)
+	for name, tc := range map[string]struct {
+		lines any
+		shown bool
+	}{
+		"plain":              {[]string{long, long, "", "\tthe end, 끝 é 🙂 \\u{202e}"}, true},
+		"a control sequence": {[]string{"ls", "\x1b[8m"}, false},
+		"a bidi override":    {[]string{"ls \u202e# txt.sh"}, false},
+		"a bidi isolate":     {[]string{"ls \u2066# txt.sh"}, false},
+		"a zero-width space": {[]string{"rm\u200b -rf ~"}, false},
+		"a joiner":           {[]string{"ls", "rm\u200d -rf ~"}, false},
+		"a line separator":   {[]string{"ls # list\u2028rm -rf ~"}, false},
+		"a paragraph":        {[]string{"ls # list\u2029rm -rf ~"}, false},
+		"a line break":       {[]string{"ls\nOverwrite: false"}, false},
+		"a filler":           {[]string{"ls \u3164 rm"}, false},
+		"a blank sign":       {[]string{"ls \u2800 rm"}, false},
+		"an odd space":       {[]string{"ls\u00a0rm"}, false},
+		"too long":           {[]string{long + long}, false},
+		"no line":            {[]string{}, false},
+		"empty lines":        {[]string{"", " \t"}, false},
+		"no lines":           {nil, false},
+		"no texts":           {[]any{"ls", 1}, false},
+	} {
+		p := attentionNativeTestProvider(t, "v2", func(w http.ResponseWriter, r *http.Request) {
+			details := obj{"kind": attentionDetails, "lines": tc.lines}
+			item := obj{"id": "per_1", "sessionID": "ses_1", "action": "Run", "resources": []string{"ls"}, "save": []string{"ls"}, "metadata": details}
+			if r.URL.Path == "/api/form" {
+				item = obj{"id": "form_1", "sessionID": "ses_1", "title": "Run", "fields": []obj{{"key": "a", "type": "string"}}, "metadata": details}
+			}
+			_ = json.NewEncoder(w).Encode(obj{"data": []obj{item}})
+		})
+		items, err := p.attentionRequests(t.Context())
+		if err != nil || len(items) != 2 {
+			t.Fatalf("%s: %v, %v", name, items, err)
+		}
+		for i, offered := range [][]string{{"once", "always", "reject"}, {"answer", "reject"}} {
+			if !tc.shown {
+				offered = []string{"reject"}
+			}
+			if !slices.Equal(items[i].Decisions, offered) {
+				t.Errorf("%s: offered %v", name, items[i].Decisions)
+			}
+			if lines, _ := tc.lines.([]string); tc.shown && items[i].Prompt != strings.Join(lines, "\n") {
+				t.Errorf("%s: shown %.300q", name, items[i].Prompt)
+			} else if !tc.shown && !strings.Contains(items[i].Prompt, "거절만") {
+				t.Errorf("%s: no reason, but %.300q", name, items[i].Prompt)
+			}
+		}
+	}
+}
+
+// An adapter writes such characters out, so that a command that has one can be
+// allowed for what it is.
+func TestAttentionLinesShowWhatIsHidden(t *testing.T) {
+	hidden := []rune{0, 0x07, 0x1b, 0x7f, '\r', 0x85, 0xa0, 0xad, 0x034f, 0x061c, 0x115f, 0x1160, 0x180e, 0x2028, 0x2029, 0x2060, 0x2800, 0x3000, 0x3164, 0xfe0f, 0xfeff, 0xffa0, 0x16fe4, 0x1d159, 0xe0001, 0xe0061, 0xe0100}
+	for _, span := range [][2]rune{{0x200b, 0x200f}, {0x202a, 0x202e}, {0x2066, 0x2069}} {
+		for r := span[0]; r <= span[1]; r++ {
+			hidden = append(hidden, r)
+		}
+	}
+	for _, r := range hidden {
+		written := fmt.Sprintf(`a\u{%x}b`, r)
+		if r < 0x80 {
+			written = fmt.Sprintf(`a\x%02xb`, r)
+		}
+		if got := attentionLines("a" + string(r) + "b"); !slices.Equal(got, []string{written}) {
+			t.Errorf("%U: %q", r, got)
+		}
+	}
+	plain := "for f in *; do\n\techo \"$f\" # 끝 é 🙂\n\ndone"
+	if got := attentionLines(plain); strings.Join(got, "\n") != plain || len(got) != 4 {
+		t.Errorf("%q", got)
+	}
+	long := "x" + strings.Repeat("가", 10<<10)
+	lines := attentionLines("first\n" + long + "\u202e\nlast")
+	if text, ok := attentionDetailText(lines); !ok || strings.ReplaceAll(text, "\n(이어서) ", "") != "first\n"+long+"\\u{202e}\nlast" || len(lines) != 5 {
+		t.Errorf("%d lines, taken %v", len(lines), ok)
+	}
+}
+
 func attentionNativeTestProvider(t *testing.T, protocol string, handler http.HandlerFunc) *Provider {
 	t.Helper()
 	server := httptest.NewServer(handler)

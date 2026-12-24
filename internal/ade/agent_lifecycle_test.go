@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"ez-code/internal/acp"
 )
 
 // Feed replies through the normal JSON-line reader. A transport-level
@@ -89,7 +92,7 @@ func TestAgentManagementAndIsolation(t *testing.T) {
 				native = "acp"
 				mode = "plan"
 			}
-			set := agentSettings{sid, native, dir, "mock/selected", mode, "high", true}
+			set := agentSettings{id: sid, native: native, dir: dir, model: "mock/selected", mode: mode, thinking: "high", review: true}
 			if err := seed.saveSettings(t.Context(), set); err != nil {
 				t.Fatal(err)
 			}
@@ -120,7 +123,8 @@ func TestAgentManagementAndIsolation(t *testing.T) {
 				a.buildRoutes()
 				h = a.mux
 			} else {
-				a := &ompACPAdapter{cfg: cfg, hub: hub, attn: attn, sessions: map[string]*ompSessionState{}}
+				a := newACPAdapter(ompCLI, cfg)
+				a.hub, a.attn = hub, attn
 				store = &a.store
 				a.buildRoutes()
 				h = a.mux
@@ -172,7 +176,7 @@ func TestAgentManagementAndIsolation(t *testing.T) {
 }
 
 func TestOMPNeverDispatchesUnconfirmedConfig(t *testing.T) {
-	a := &ompACPAdapter{cfg: Config{ID: "p", Protocol: protocolOMPACP, SessionPath: t.TempDir()}, sessions: map[string]*ompSessionState{}, pending: map[int64]chan jsonRPCResponse{}, hub: newProviderSSEHub(), attn: newPendingAttentionStore()}
+	a := newACPAdapter(ompCLI, Config{ID: "p", Protocol: protocolOMPACP, SessionPath: t.TempDir()})
 	t.Cleanup(a.hub.close)
 	a.buildRoutes()
 	mode, model, level := "default", "mock/m1", "high"
@@ -186,6 +190,8 @@ func TestOMPNeverDispatchesUnconfirmedConfig(t *testing.T) {
 		}
 		return obj{"id": key, "currentValue": current, "options": opts}
 	}
+	stdout, answers := io.Pipe()
+	t.Cleanup(func() { _ = answers.Close() })
 	a.proc = agentPipe(t, func(req obj) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -223,8 +229,9 @@ func TestOMPNeverDispatchesUnconfirmedConfig(t *testing.T) {
 		if omit != method {
 			result["configOptions"] = []obj{option("mode", mode, "default", "plan"), option("model", model, "mock/m1", "mock/m2"), option("thinking", level, "low", "high")}
 		}
-		a.handleLine(t.Context(), agentLine(reply))
+		_, _ = io.WriteString(answers, agentLine(reply)+"\n")
 	})
+	a.conn = acp.Connect(t.Context(), stdout, a.proc.stdin, a, func(string) {})
 	set := func(field string, value string) obj {
 		if field == "model" {
 			return obj{"model": obj{"providerID": "mock", "id": value}}
@@ -392,9 +399,13 @@ func TestPiWorkerChecksConfigAndLifecycle(t *testing.T) {
 }
 
 func TestAgentEmptyCatalogRefusesPlaceholderChoices(t *testing.T) {
-	a := &ompACPAdapter{}
+	a := &acpAdapter{}
 	for _, config := range []obj{nil, {"configOptions": []any{obj{"id": "model", "currentValue": "p/m"}}}} {
-		if _, err := a.selectConfig(t.Context(), "sid", acpOptions(config), agentSettings{mode: "default", model: "p/m"}); err == nil {
+		var opened acp.Session
+		if err := json.Unmarshal([]byte(agentLine(config)), &opened); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.selectConfig(t.Context(), "sid", a.choices(opened), agentSettings{mode: "default", model: "p/m"}); err == nil {
 			t.Fatalf("accepted invalid catalog: %s", fmt.Sprint(config))
 		}
 	}

@@ -93,6 +93,18 @@ func files(dir string, input map[string]any) []string {
 	return out
 }
 
+// places are the files an agent says a call works on, beside its input. An agent
+// ez-code knows only over ACP names its inputs as it likes.
+func places(dir string, data map[string]any) []string {
+	var out []string
+	for _, v := range list(object(data["metadata"])["locations"]) {
+		if name := clip(relative(dir, strings.TrimSpace(text(object(v)["path"]))), maxText); name != "" && !slices.Contains(out, name) && len(out) < maxFiles {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 // target says in a few words what a call works on.
 func target(dir string, input map[string]any) string {
 	if words := list(input["command"]); len(words) > 0 {

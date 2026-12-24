@@ -1,6 +1,7 @@
 package progress
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -42,6 +43,32 @@ func TestTarget(t *testing.T) {
 		if got := target("/w", c.input); got != c.want {
 			t.Errorf("target(%v) = %q, want %q", c.input, got, c.want)
 		}
+	}
+}
+
+// An agent known only over ACP names the inputs of its tools as it likes. What
+// a call works on stands beside them.
+func TestFilesNamedBesideTheInput(t *testing.T) {
+	at := func(paths ...string) map[string]any {
+		var out []any
+		for _, p := range paths {
+			out = append(out, map[string]any{"path": p})
+		}
+		return map[string]any{"locations": out}
+	}
+	tr := New("/w")
+	tr.Apply("session.execution.started", nil, 1)
+	tr.Apply("session.tool.called", map[string]any{"id": "a", "name": "edit_file", "title": "File a.go", "input": map[string]any{"Path": "/w/a.go"}, "metadata": at("/w/a.go")}, 2)
+	if tool := tr.Summary(Context{Status: "running", Now: 2}).Tool; tool == nil || tool.Target != "a.go" {
+		t.Errorf("tool = %+v", tool)
+	}
+	tr.Apply("session.tool.success", map[string]any{"id": "a", "metadata": at("/w/a.go")}, 3)
+	tr.Apply("session.tool.called", map[string]any{"id": "b", "name": "edit", "title": "Edit"}, 4)
+	tr.Apply("session.tool.success", map[string]any{"id": "b", "metadata": at("/w/b.go", "/w/c.go")}, 5)
+	tr.Apply("session.tool.called", map[string]any{"id": "c", "name": "read_file", "metadata": at("/w/d.go")}, 6)
+	tr.Apply("session.tool.success", map[string]any{"id": "c", "metadata": at("/w/d.go")}, 7)
+	if got := tr.Detail().Files; !slices.Equal(got, []string{"a.go", "b.go", "c.go"}) {
+		t.Errorf("files = %q", got)
 	}
 }
 

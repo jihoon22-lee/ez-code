@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-type jsonlSessionSummary struct {
+type agentSessionSummary struct {
 	ID            string
 	FilePath      string
 	CWD           string
@@ -45,7 +45,7 @@ type jsonlTreeNode struct {
 }
 
 type jsonlParsedSession struct {
-	Summary      jsonlSessionSummary
+	Summary      agentSessionSummary
 	Entries      []jsonlEntry
 	ActiveBranch []jsonlEntry
 	ActiveLeafID string
@@ -190,7 +190,7 @@ func readJSONLFile(path string, mode jsonlReadMode) (*jsonlParsedSession, error)
 	}
 
 	parsed := &jsonlParsedSession{
-		Summary: jsonlSessionSummary{
+		Summary: agentSessionSummary{
 			FilePath:  path,
 			UpdatedMs: mtimeMs,
 		},
@@ -835,12 +835,12 @@ func extractToolDetailsLocations(details obj) []obj {
 
 type agentFileSummary struct {
 	info    os.FileInfo
-	summary jsonlSessionSummary
+	summary agentSessionSummary
 }
 
 // Called under agentSessions.mutations. The list cache holds only
 // summaries and never includes messages or conversation trees.
-func (a *agentSessions) list(root, directory string) ([]jsonlSessionSummary, error) {
+func (a *agentSessions) list(root, directory string) ([]agentSessionSummary, error) {
 	files, err := agentSessionFiles(root)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -853,7 +853,7 @@ func (a *agentSessions) list(root, directory string) ([]jsonlSessionSummary, err
 		normDir = resolveExistingPath(directory)
 	}
 	next := make(map[string]agentFileSummary, len(files))
-	out := make([]jsonlSessionSummary, 0, len(files))
+	out := make([]agentSessionSummary, 0, len(files))
 	for _, file := range files {
 		info, err := os.Lstat(file)
 		if err != nil || !info.Mode().IsRegular() {

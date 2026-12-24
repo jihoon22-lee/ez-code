@@ -447,12 +447,17 @@ func (t *Tracker) called(running bool, data map[string]any, at int64) {
 	}
 	c.started = at
 	c.target = target(t.dir, input)
+	if at := places(t.dir, data); c.target == "" && len(at) > 0 {
+		c.target = at[0]
+	}
 	if c.target == "" {
 		c.target = clip(text(data["title"]), maxText)
 	}
 	switch c.kind {
 	case "edit":
-		c.files = files(t.dir, input)
+		if c.files = files(t.dir, input); len(c.files) == 0 {
+			c.files = places(t.dir, data)
+		}
 	case "agent":
 		for _, key := range []string{"agent", "subagent_type"} {
 			if c.agent == "" {
@@ -507,6 +512,9 @@ func (t *Tracker) ended(ok bool, data map[string]any, at int64) {
 	c := t.call(id)
 	if c != nil {
 		if ok {
+			if c.kind == "edit" && len(c.files) == 0 {
+				c.files = places(t.dir, data)
+			}
 			for _, name := range c.files {
 				if t.files == nil {
 					t.files = map[string]bool{}

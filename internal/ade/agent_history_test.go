@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"ez-code/internal/acp"
 )
 
 // Synthetic entries with the title preamble of OMP 19.8.0 and the message
@@ -114,7 +116,7 @@ func TestAgentHistoryAndExportByNativeID(t *testing.T) {
 					a.buildRoutes()
 					handler = a.mux
 				} else {
-					a := &ompACPAdapter{cfg: cfg, sessions: map[string]*ompSessionState{}}
+					a := newACPAdapter(ompCLI, cfg)
 					if err := a.store.open(cfg, s.surfaces); err != nil {
 						t.Fatal(err)
 					}
@@ -614,9 +616,9 @@ func TestMultiPageAgentHistoryNeverReusesAnotherOwnerOrMutation(t *testing.T) {
 }
 
 func TestAgentHistoryToolMetadataIsPrivateToEachReader(t *testing.T) {
-	a := &ompACPAdapter{sessions: map[string]*ompSessionState{"x": {}}}
-	a.recordACPToolMeta("x", "call1", obj{"_meta": obj{"intent": "read"}, "locations": []any{obj{"path": "a.go", "line": float64(3)}}})
-	a.recordACPToolMeta("x", "call2", obj{"_meta": obj{"intent": "write"}})
+	a := &acpAdapter{sessions: map[string]*acpSession{"x": {}}}
+	a.recordToolMeta("x", &acp.Update{ToolCall: acp.ToolCall{ID: "call1", Meta: obj{"intent": "read"}, Locations: []acp.Location{{Path: "a.go", Line: 3}}}})
+	a.recordToolMeta("x", &acp.Update{ToolCall: acp.ToolCall{ID: "call2", Meta: obj{"intent": "write"}}})
 	parts := []any{obj{"type": "tool", "id": "call1", "state": obj{"metadata": obj{"tag": "prior"}}}, obj{"type": "tool", "id": "call2", "state": obj{}}}
 	native := obj{"content": parts}
 	done := make(chan []obj, 8)

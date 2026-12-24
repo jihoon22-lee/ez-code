@@ -60,7 +60,7 @@ func TestDiagnosticsCarryNoTextFromOutside(t *testing.T) {
 	s.startedAt = time.Now().UnixMilli()
 	p := &Provider{Config: Config{ID: "p1", Name: account, Executable: "/home/" + account + "/bin/opencode"}}
 	s.providers["p1"] = p
-	s.controls = map[string]*providerControl{"p1": {config: p.Config, lifecycle: "failed", problem: "OpenCode를 시작할 수 없습니다. (" + prompt + " " + key + ")"}}
+	s.controls = map[string]*providerControl{"p1": {config: p.Config, lifecycle: "failed", problem: "Provider를 시작할 수 없습니다. (" + prompt + " " + key + ")"}}
 	runningDaemon.Store(s)
 	t.Cleanup(func() { runningDaemon.Store(nil) })
 

@@ -1,4 +1,3 @@
-import { ProviderPaths } from "./ProviderPaths";
 import { useState } from "react";
 import {
   ArrowLeft,
@@ -12,8 +11,9 @@ import {
   Trash2,
 } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
-import { distributionNotice, treatAsChoices, versionWith } from "../../lib/provider-distribution";
+import { distributionNotice } from "../../lib/provider-distribution";
 import { lifecycleToast } from "../../lib/provider-lifecycle";
+import { protocolOf } from "../../lib/provider-protocols";
 import { autoRestartNotice, autoRestartWaiting } from "../../lib/provider-restart";
 import type { Provider } from "../../lib/types";
 import { cn, formatRelativeTime } from "../../lib/utils";
@@ -22,21 +22,18 @@ import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Modal } from "../../ui/dialog";
-import { Badge, Button, Input, Select, Switch } from "../../ui/primitives";
+import { Badge, Button, Switch } from "../../ui/primitives";
 import { ProjectScopeLine, SavedGrantRows } from "../ProjectBoundary";
+import { ProviderForm, TODO_TOOL } from "./ProviderForm";
 import { projectScopeView } from "../../lib/project-boundary";
 
-const TODO_TOOL = "에이전트가 할 일 목록을 만들어, 세션마다 3/7처럼 진행 단계가 보입니다.";
-
 export function ProviderManagerView() {
-  const hasPaths = useAppStore((s) => s.features.includes("provider-paths-v1") && s.features.includes("session-storage-v1") && s.features.includes("session-store-requests-v1"));
-  const [env, setEnv] = useState<Record<string, string>>({});
   const providers = useAppStore((s) => s.providers);
   const openOverview = useUI((s) => s.openOverview);
 
   const [busyId, setBusyId] = useState("");
-  const [formOpen, setFormOpen] = useState(false);
-  const [editTarget, setEditTarget] = useState<Provider | null>(null);
+  // Kept while the dialog closes: what it shows does not change on its way out.
+  const [form, setForm] = useState<{ open: boolean; target: Provider | null }>({ open: false, target: null });
   const [deleteTarget, setDeleteTarget] = useState<Provider | null>(null);
   const [logModal, setLogModal] = useState<{ title: string; logs: string } | null>(null);
   const [configModal, setConfigModal] = useState<{
@@ -55,65 +52,6 @@ export function ProviderManagerView() {
     message: string;
     affected: { project?: string; title?: string; key?: string; reason?: string }[];
   } | null>(null);
-
-  // Add/Edit form fields
-  const [id, setId] = useState("");
-  const [name, setName] = useState("");
-  const [protocol, setProtocol] = useState("v2");
-  const [management, setManagement] = useState("external");
-  const [profilePath, setProfilePath] = useState("");
-  const [executable, setExecutable] = useState("");
-  const [nativeConfig, setNativeConfig] = useState("");
-  const [allowEnv, setAllowEnv] = useState("");
-  const [startupPolicy, setStartupPolicy] = useState("auto");
-  const [inheritPath, setInheritPath] = useState(true);
-  const [enableProjectConfig, setEnableProjectConfig] = useState(true);
-  const [todoTool, setTodoTool] = useState(true);
-  const [treatAs, setTreatAs] = useState("");
-  const [saving, setSaving] = useState(false);
-
-  function protocolLabel(proto?: string) {
-    if (proto === "omp-acp") return "OMP · ACP";
-    if (proto === "pi-rpc") return "Pi · RPC";
-    return "OpenCode";
-  }
-
-  function openAdd() {
-    setEditTarget(null);
-    setId("");
-    setName("");
-    setProtocol("v2");
-    setManagement("external");
-    setProfilePath("");
-    setExecutable("");
-    setNativeConfig("");
-    setAllowEnv("");
-    setEnv({});
-    setStartupPolicy("auto");
-    setInheritPath(true);
-    setEnableProjectConfig(true);
-    setTodoTool(true);
-    setTreatAs("");
-    setFormOpen(true);
-  }
-
-  function openEdit(p: Provider) {
-    setEditTarget(p);
-    setId(p.id);
-    setName(p.name);
-    setProtocol(p.protocol || "v2");
-    setManagement(p.management || "external");
-    setProfilePath(p.profile ?? "");
-    setEnv(p.env ?? {});
-    setExecutable(p.executable ?? "");
-    setNativeConfig(p.nativeConfig ?? "");
-    setAllowEnv((p.allowEnv ?? []).join(", "));
-    setStartupPolicy(p.startupPolicy || "auto");
-    setInheritPath(p.inheritPath ?? true);
-    setEnableProjectConfig(p.enableProjectConfig ?? true);
-    setTreatAs(p.distribution?.treatAs ?? "");
-    setFormOpen(true);
-  }
 
   async function lifecycleAction(p: Provider, action: "start" | "restart" | "stop", confirmation?: string) {
     setBusyId(p.id);
@@ -169,17 +107,15 @@ export function ProviderManagerView() {
     }
   }
 
-  async function openConfigEditor(p: Provider, file?: string) {
+  async function openConfigEditor(p: Provider, file: string) {
     try {
-      const qs = file ? `?file=${encodeURIComponent(file)}` : "";
       const res = await api<{ path: string; content: string; format?: "json" | "yaml" }>(
-        `/api/providers/${encodeURIComponent(p.id)}/config${qs}`,
+        `/api/providers/${encodeURIComponent(p.id)}/config?file=${encodeURIComponent(file)}`,
       );
       const format = res.format === "yaml" ? "yaml" : "json";
-      const fileName = file || (p.protocol === "omp-acp" ? "models.yml" : p.protocol === "pi-rpc" ? "models.json" : "opencode.json");
       setConfigModal({
         provider: p,
-        file: fileName,
+        file,
         format,
         path: res.path,
         content: res.content || (format === "yaml" ? "" : "{}\n"),
@@ -227,65 +163,6 @@ export function ProviderManagerView() {
     }
   }
 
-  const pinChoices = treatAsChoices(editTarget, providers);
-
-  async function saveProvider(e: React.FormEvent) {
-    e.preventDefault();
-    setSaving(true);
-    const envList = allowEnv
-      .split(/[,\s]+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-    try {
-      if (editTarget) {
-        await api(`/api/providers/${encodeURIComponent(editTarget.id)}`, {
-          method: "PATCH",
-          body: {
-            name: name.trim(),
-            executable: executable.trim(),
-            nativeConfig: nativeConfig.trim(),
-            ...(hasPaths ? { env } : {}),
-            allowEnv: envList,
-            startupPolicy,
-            inheritPath,
-            enableProjectConfig,
-            // Sent only when the form offered it (a Daemon before v0.9.0 does not).
-            ...(pinChoices.length > 0 ? { treatAs } : {}),
-          },
-        });
-        toast("Provider 설정을 저장했습니다. 재시작하면 적용됩니다.", "success");
-      } else {
-        const created = await api<{ lifecycle: string; error?: string }>("/api/providers", {
-          method: "POST",
-          body: {
-            id: id.trim(),
-            name: name.trim(),
-            protocol,
-            management,
-            ...(profilePath.trim() ? { profile: profilePath.trim() } : {}),
-            executable: executable.trim(),
-            ...(protocol === "v2" && nativeConfig.trim() ? { nativeConfig: nativeConfig.trim() } : {}),
-            ...(hasPaths ? { env } : {}),
-            allowEnv: envList,
-            startupPolicy,
-            inheritPath,
-            enableProjectConfig,
-            ...(protocol === "v2" ? { todoTool } : {}),
-            ...(protocol === "v2" && pinChoices.length > 0 && treatAs ? { treatAs } : {}),
-            startNow: true,
-          },
-        });
-        if (created?.lifecycle === "failed") toast("Provider를 등록했지만 시작하지 못했습니다.", "error", created.error);
-        else toast(`새 ${protocolLabel(protocol)} Provider를 등록했습니다`, "success");
-      }
-      setFormOpen(false);
-    } catch (err) {
-      toast("저장 실패", "error", err instanceof ApiError ? err.message : undefined);
-    } finally {
-      setSaving(false);
-    }
-  }
-
   async function confirmDelete() {
     if (!deleteTarget) return;
     try {
@@ -307,11 +184,11 @@ export function ProviderManagerView() {
             <div>
               <h1 className="text-[20px] font-bold text-text">Provider 관리</h1>
               <p className="text-[12px] text-dim">
-                OpenCode V2, OMP(ACP), Pi(RPC) 바이너리와 각자의 프로필·설정을 독립적으로 등록하고 실행합니다.
+                설치한 코딩 에이전트 CLI를 등록하고 실행합니다. 프로필과 설정은 Provider마다 따로 관리합니다.
               </p>
             </div>
           </div>
-          <Button variant="primary" onClick={openAdd}>
+          <Button variant="primary" onClick={() => setForm({ open: true, target: null })}>
             <Plus size={14} /> Provider 추가
           </Button>
         </div>
@@ -340,13 +217,13 @@ export function ProviderManagerView() {
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="font-semibold text-[15px] text-text truncate">{p.name}</span>
-                      <Badge className="font-mono">{protocolLabel(p.protocol)}</Badge>
+                      <Badge className="font-mono">{protocolOf(p.protocol).badge}</Badge>
                       <Badge className="font-mono">{p.version}</Badge>
                     </div>
                     <div className="text-[12px] font-mono text-faint mt-0.5 truncate">{p.id}</div>
                   </div>
                   <Badge className={lifecycleBadge}>
-                    {p.lifecycle === "running" ? "실행 중" : p.lifecycle === "failed" ? "오류" : p.lifecycle === "stopped" ? "정지됨" : "전환 중…"}
+                    {p.lifecycle === "running" ? "실행 중" : p.lifecycle === "failed" ? (p.signInRequired ? "로그인 필요" : "오류") : p.lifecycle === "stopped" ? "정지됨" : "전환 중…"}
                   </Badge>
                 </div>
 
@@ -359,7 +236,8 @@ export function ProviderManagerView() {
                     <span className="text-faint">사용 가능 모델</span>
                     <span className="font-mono tabular-nums text-text">{p.models?.length ?? 0}개 · 에이전트 {p.agents?.length ?? 0}개</span>
                   </div>
-                  {p.sessionPath && (
+                  {/* Where a CLI of the user's own keeps its sessions only it knows. */}
+                  {p.sessionPath && !protocolOf(p.protocol).sharedOnly && (
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-faint shrink-0">세션 저장소</span>
                       <span className="font-mono text-text truncate" title={p.sessionPath}>{p.sessionPath}</span>
@@ -439,35 +317,12 @@ export function ProviderManagerView() {
                   <Button size="xs" variant="ghost" onClick={() => void viewLogs(p)}>
                     <FileTerminal size={12} /> 로그
                   </Button>
-                  {(p.protocol === "v2" || !p.protocol) && (
-                    <Button size="xs" variant="ghost" onClick={() => void openConfigEditor(p)}>
-                      <FileCode2 size={12} /> opencode.json
+                  {protocolOf(p.protocol).files.map((file) => (
+                    <Button key={file} size="xs" variant="ghost" onClick={() => void openConfigEditor(p, file)}>
+                      <FileCode2 size={12} /> {file}
                     </Button>
-                  )}
-                  {p.protocol === "omp-acp" && (
-                    <>
-                      <Button size="xs" variant="ghost" onClick={() => void openConfigEditor(p, "models.yml")}>
-                        <FileCode2 size={12} /> models.yml
-                      </Button>
-                      <Button size="xs" variant="ghost" onClick={() => void openConfigEditor(p, "config.yml")}>
-                        <FileCode2 size={12} /> config.yml
-                      </Button>
-                    </>
-                  )}
-                  {p.protocol === "pi-rpc" && (
-                    <>
-                      <Button size="xs" variant="ghost" onClick={() => void openConfigEditor(p, "models.json")}>
-                        <FileCode2 size={12} /> models.json
-                      </Button>
-                      <Button size="xs" variant="ghost" onClick={() => void openConfigEditor(p, "settings.json")}>
-                        <FileCode2 size={12} /> settings.json
-                      </Button>
-                      <Button size="xs" variant="ghost" onClick={() => void openConfigEditor(p, "mcp.json")}>
-                        <FileCode2 size={12} /> mcp.json
-                      </Button>
-                    </>
-                  )}
-                  <Button size="xs" variant="ghost" onClick={() => openEdit(p)}>
+                  ))}
+                  <Button size="xs" variant="ghost" onClick={() => setForm({ open: true, target: p })}>
                     <Settings size={12} /> 편집
                   </Button>
                   {!running && (
@@ -482,122 +337,7 @@ export function ProviderManagerView() {
         </div>
       </div>
 
-      {/* Add / Edit Provider Modal */}
-      <Modal
-        open={formOpen}
-        onOpenChange={setFormOpen}
-        title={editTarget ? `${editTarget.name} 설정 편집` : "Provider 추가"}
-        description="OpenCode V2, OMP(ACP) 또는 Pi(RPC) 실행 파일과 프로필 방식을 지정하세요."
-      >
-        <form onSubmit={saveProvider} className="space-y-3">
-          {!editTarget && (
-            <>
-              <div className="grid grid-cols-2 gap-2.5">
-                <div className="space-y-1">
-                  <label htmlFor="provider-protocol" className="text-[12px] font-medium text-dim">에이전트 프로토콜</label>
-                  <Select id="provider-protocol" value={protocol} onChange={(e) => { setProtocol(e.target.value); setEnv({}); setProfilePath(""); }} className="w-full">
-                    <option value="v2">OpenCode (V2)</option>
-                    <option value="omp-acp">OMP (ACP)</option>
-                    <option value="pi-rpc">Pi (RPC)</option>
-                  </Select>
-                </div>
-                <div className="space-y-1">
-                  <label htmlFor="provider-management" className="text-[12px] font-medium text-dim">프로필 방식</label>
-                  <Select id="provider-management" value={management} onChange={(e) => setManagement(e.target.value)} className="w-full">
-                    <option value="external">기존 사용자 프로필 공유</option>
-                    <option value="managed">격리 프로필 새로 생성</option>
-                  </Select>
-                </div>
-              </div>
-              <div className="space-y-1">
-                <label className="text-[12px] font-medium text-dim">Provider ID</label>
-                <Input value={id} onChange={(e) => setId(e.target.value)} placeholder={protocol === "omp-acp" ? "예: omp-local" : protocol === "pi-rpc" ? "예: pi-local" : "예: team-opencode"} required />
-              </div>
-            </>
-          )}
-          <div className="space-y-1">
-            <label className="text-[12px] font-medium text-dim">표시 이름</label>
-            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={protocol === "omp-acp" ? "예: OMP" : protocol === "pi-rpc" ? "예: Pi" : "예: OpenCode 2.5.1 (사내)"} />
-          </div>
-          <div className="space-y-1">
-            <label className="text-[12px] font-medium text-dim">실행 파일 절대 경로</label>
-            <Input value={executable} onChange={(e) => setExecutable(e.target.value)} placeholder={protocol === "omp-acp" ? "/home/user/.local/bin/omp" : protocol === "pi-rpc" ? "/home/user/.local/bin/pi" : "/usr/local/bin/opencode"} className="font-mono" required />
-          </div>
-          {!editTarget && (protocol === "omp-acp" || protocol === "pi-rpc") && (
-            <div className="space-y-1">
-              <label className="text-[12px] font-medium text-dim">에이전트 프로필 경로 (선택)</label>
-              <Input
-                value={profilePath}
-                onChange={(e) => setProfilePath(e.target.value)}
-                placeholder={management === "external" ? (protocol === "omp-acp" ? "비우면 ~/.omp/agent 사용" : "비우면 ~/.pi/agent 사용") : "비우면 ez-code 격리 프로필 자동 생성"}
-                className="font-mono"
-              />
-            </div>
-          )}
-          {(protocol === "v2" || (!editTarget && !protocol)) && (
-            <div className="space-y-1">
-              <label className="text-[12px] font-medium text-dim">설정 파일 (opencode.json) 경로 (선택)</label>
-              <Input value={nativeConfig} onChange={(e) => setNativeConfig(e.target.value)} placeholder="/opt/team/config/opencode.json" className="font-mono" />
-              <p className="text-[12px] text-faint">
-                .json 또는 .jsonc 파일의 절대 경로, 또는 이 Provider 프로필의 config 폴더 안에 있는 파일 이름을 입력합니다.
-              </p>
-            </div>
-          )}
-          {hasPaths && (
-            <ProviderPaths input={{ id: id.trim(), protocol, management, profile: profilePath.trim(), executable: executable.trim(), env }} onChange={setEnv} />
-          )}
-          <div className="grid grid-cols-2 gap-2.5">
-            <div className="space-y-1">
-              <label className="text-[12px] font-medium text-dim">허용 환경변수 (쉼표 구분)</label>
-              <Input value={allowEnv} onChange={(e) => setAllowEnv(e.target.value)} placeholder="HTTPS_PROXY, TEAM_API_KEY" className="font-mono" />
-            </div>
-            <div className="space-y-1">
-              <label className="text-[12px] font-medium text-dim">시작 정책</label>
-              <Select value={startupPolicy} onChange={(e) => setStartupPolicy(e.target.value)} className="w-full">
-                <option value="auto">자동 시작</option>
-                <option value="manual">수동 시작</option>
-              </Select>
-            </div>
-          </div>
-          {pinChoices.length > 0 && (
-            <div className="space-y-1">
-              <label htmlFor="provider-treat-as" className="text-[12px] font-medium text-dim">고정 버전과 같게 취급</label>
-              <Select id="provider-treat-as" value={treatAs} onChange={(e) => setTreatAs(e.target.value)} className="w-full">
-                <option value="">취급하지 않음</option>
-                {pinChoices.map((pin) => (
-                  <option key={pin} value={pin}>OpenCode {versionWith(pin)} 같게</option>
-                ))}
-              </Select>
-              <p className="text-[12px] text-faint">
-                공식 배포 파일이 아닌 실행 파일(직접 빌드, 확인하지 않은 버전)에서 대화 압축과 백그라운드 전환을 켭니다. 시작할 때 이 Provider의 API를 고른 버전과 비교해, 빠진 것이 없을 때만 적용합니다. 읽기 전용 리뷰는 공식 파일에서만 켜집니다.
-              </p>
-            </div>
-          )}
-          <div className="space-y-2.5 pt-1">
-            <Switch
-              checked={inheritPath}
-              onChange={setInheritPath}
-              label="호스트 개발 도구 PATH 전달"
-              description="에이전트가 go, node, pnpm, python 등 사용자 개발 도구를 실행할 수 있도록 PATH를 전달합니다."
-            />
-            <Switch
-              checked={enableProjectConfig}
-              onChange={setEnableProjectConfig}
-              label="프로젝트 설정 (opencode.json · MCP) 허용"
-              description="각 프로젝트 루트의 opencode.json, MCP 서버, 플러그인 설정을 활성화합니다."
-            />
-            {!editTarget && protocol === "v2" && (
-              <Switch checked={todoTool} onChange={setTodoTool} label="할 일 도구" description={`${TODO_TOOL} OpenCode 설정 파일은 바꾸지 않습니다.`} />
-            )}
-          </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <Button variant="ghost" onClick={() => setFormOpen(false)}>취소</Button>
-            <Button type="submit" variant="primary" disabled={saving}>
-              {saving ? "저장 중…" : editTarget ? "저장" : "등록 및 시작"}
-            </Button>
-          </div>
-        </form>
-      </Modal>
+      <ProviderForm open={form.open} target={form.target} onClose={() => setForm({ ...form, open: false })} />
 
       {/* Provider Config Editor Modal */}
       <Modal
@@ -707,7 +447,7 @@ export function ProviderManagerView() {
         open={Boolean(deleteTarget)}
         onOpenChange={(o) => { if (!o) setDeleteTarget(null); }}
         title="Provider 등록 삭제"
-        description={`"${deleteTarget?.name ?? ""}" 등록을 제거합니다. 기존 OpenCode 바이너리와 대화 이력 파일은 삭제되지 않습니다.`}
+        description={`"${deleteTarget?.name ?? ""}" 등록을 제거합니다. 실행 파일과 대화 이력은 삭제하지 않습니다.`}
         confirmLabel="등록 삭제"
         danger
         onConfirm={confirmDelete}

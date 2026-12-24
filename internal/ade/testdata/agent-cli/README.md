@@ -9,3 +9,5 @@ Short recordings of real CLIs, reduced to what the adapters read. Each line is `
 | `antigravity-1.6.3.jsonl` | `agy acp` | Model and thinking level, a step list sent as a tool call, an approved write, a cancel. |
 
 Recorded on 2026-12-23 in an empty scratch repository. Accounts, plans, usage windows, hooks, plugins, MCP servers, user commands, chat lists and real paths and IDs were removed or replaced before the files were added. Do not add a raw recording here.
+
+`omp-transcript.txt` is no recording of a real CLI. `TestOMPTranscript` writes it with a scripted one: what OMP is sent, the events and the answers of the Provider. `EZ_CODE_UPDATE_GOLDEN=1` writes it anew; a changed line is a changed behaviour.

@@ -8,6 +8,7 @@ import { followHeldRequest, retainInactiveFirstPrompt } from "../store/held-requ
 import { restoreInactiveDraft } from "../store/ui/drafts";
 import { newSessionDraftKey, writeDraft } from "../lib/new-session-draft";
 import { needsProjectTrust } from "../lib/project-trust";
+import { choosesMode, choosesModel } from "../lib/provider-protocols";
 import { onlineProviders as onlineOf, rememberChoice, rememberedChoice } from "../lib/session-choice";
 import { isImeEnter } from "../lib/shortcuts";
 import { cn, shortPath, workspaceLabel } from "../lib/utils";
@@ -252,7 +253,7 @@ export function DraftSessionPane() {
           <div className="space-y-1.5">
             <h1 className="text-[18px] font-semibold text-text">실행 중인 Provider가 없습니다</h1>
             <p className="text-[13px] text-dim leading-relaxed">
-              세션을 시작하려면 먼저 Provider 관리에서 OpenCode를 시작하거나 새로 등록하세요.
+              세션을 시작하려면 먼저 Provider 관리에서 Provider를 시작하거나 새로 등록하세요.
             </p>
           </div>
           <Button variant="primary" size="md" onClick={openProviders}>
@@ -347,19 +348,21 @@ export function DraftSessionPane() {
               </select>
             )}
 
-            <select
-              aria-label="모델 선택"
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-              disabled={busy}
-              className="h-7 max-w-[180px] rounded-md bg-panel2 border border-border hover:border-border2 px-2 text-[12px] font-mono text-text outline-none cursor-pointer"
-            >
-              {(provider?.models ?? []).map((m) => (
-                <option key={m} value={m}>
-                  {m === provider?.defaultModel ? `★ ${m}` : m}
-                </option>
-              ))}
-            </select>
+            {(!provider || choosesModel(provider)) && (
+              <select
+                aria-label="모델 선택"
+                value={model}
+                onChange={(e) => setModel(e.target.value)}
+                disabled={busy}
+                className="h-7 max-w-[180px] rounded-md bg-panel2 border border-border hover:border-border2 px-2 text-[12px] font-mono text-text outline-none cursor-pointer"
+              >
+                {(provider?.models ?? []).map((m) => (
+                  <option key={m} value={m}>
+                    {m === provider?.defaultModel ? `★ ${m}` : m}
+                  </option>
+                ))}
+              </select>
+            )}
 
             {variants.length > 0 && (
               <select
@@ -380,7 +383,7 @@ export function DraftSessionPane() {
               <BenchSummary provider={provider} model={model} thinking={variant} />
             )}
 
-            {provider && provider.agents.length > 0 && (
+            {provider && choosesMode(provider) && provider.agents.length > 0 && (
               <select
                 aria-label="에이전트 모드 선택"
                 value={agent}

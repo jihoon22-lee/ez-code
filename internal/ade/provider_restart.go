@@ -103,7 +103,7 @@ func (c *providerControl) cancelRestart() {
 // user. The persisted intent is checked separately, outside State.mu.
 // Callers hold State.mu.
 func (s *State) restartAllowed(ctx context.Context, c *providerControl) bool {
-	return ctx.Err() == nil && !s.providersClosing && s.controls[c.config.ID] == c && c.invalid == "" && c.config.StartupPolicy != "manual"
+	return ctx.Err() == nil && !s.providersClosing && s.controls[c.config.ID] == c && c.invalid == "" && !c.signedOut && c.config.StartupPolicy != "manual"
 }
 
 // settledRunning reports whether p is the running process of its Provider

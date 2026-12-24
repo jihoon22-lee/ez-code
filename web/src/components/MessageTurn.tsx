@@ -39,12 +39,14 @@ import {
 import {
   buildAssistantTimeline,
   classifyToolPart,
+  commandOf,
   countDiffLines,
   formatClusterSummaryParts,
   stepPreviewLabel,
   type ClusterSummary,
   type StepItem,
 } from "../lib/tool-grouping";
+import { workspaceFolder } from "../lib/file-link";
 import { hasInlineUIFences, splitInlineUISegments } from "../lib/inline-ui";
 import { extractFencedLangs, renderMarkdownHtml, subscribeShikiReady } from "../lib/markdown";
 import { formatDurationShort, formatLatencyMs, formatTokPerSec, type LiveStreamTiming, type TurnPerformance } from "../lib/performance";
@@ -52,6 +54,7 @@ import type { GroupedTurn } from "../lib/turn-grouping";
 import type { AttentionItem, ConversationPart, GeneratedSurfaceEntry } from "../lib/types";
 import type { ScopedSurface } from "../lib/scoped-surfaces";
 import { cn, formatClockTime, formatTokens } from "../lib/utils";
+import { useAppStore } from "../store/app-store";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
 import { ActionMenu, ContextMenuArea, type MenuSource } from "../ui/action-menu";
@@ -67,10 +70,8 @@ const LazyMermaidDiagram = lazy(() => import("./MermaidDiagram"));
 
 function toRelativePath(rawPath: string | undefined, workspaceDir?: string): string {
   if (!rawPath) return "";
-  if (workspaceDir && rawPath.startsWith(workspaceDir)) {
-    return rawPath.slice(workspaceDir.length).replace(/^\/+/, "");
-  }
-  return rawPath;
+  const folder = workspaceDir?.replace(/\/+$/, "");
+  return folder && rawPath.startsWith(`${folder}/`) ? rawPath.slice(folder.length + 1) : rawPath;
 }
 
 // Split long streaming markdown into stable completed prefix blocks + live tail
@@ -110,6 +111,7 @@ export const MarkdownChunk = memo(function MarkdownChunk({
   const jumpToFile = useUI((s) => s.jumpToFile);
   const runInTerminal = useUI((s) => s.runInTerminal);
   const reducedMotion = useUI((s) => s.reducedMotion);
+  const folder = useAppStore((s) => workspaceFolder(s.projects, workspaceId));
   const [shikiRev, setShikiRev] = useState(0);
   const fencedLangs = useMemo(() => (text.includes("```") || text.includes("~~~") ? extractFencedLangs(text) : null), [text]);
 
@@ -152,11 +154,11 @@ export const MarkdownChunk = memo(function MarkdownChunk({
     () =>
       renderMarkdownHtml(
         text,
-        skipHighlight || maxHighlightChars ? { skipHighlight, maxHighlightChars } : undefined,
+        { skipHighlight, maxHighlightChars, folder },
       ),
     // shikiRev is not read: the highlighter loads outside React, and its revision renders the text again once it is ready.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [text, shikiRev, skipHighlight, maxHighlightChars],
+    [text, shikiRev, skipHighlight, maxHighlightChars, folder],
   );
 
   const onClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
@@ -1443,7 +1445,7 @@ export function ToolOperationCard({
   const diffStats = useMemo(() => countDiffLines(part.diff), [part.diff]);
 
   const relPath = toRelativePath(part.path, workspaceDir);
-  const commandLine = typeof part.input?.command === "string" ? part.input.command : "";
+  const commandLine = commandOf(part.input);
   const readPattern = typeof part.input?.pattern === "string" ? part.input.pattern : typeof part.input?.query === "string" ? part.input.query : "";
   const headerText = isShell
     ? commandLine || part.title || part.name || "셸 명령"
