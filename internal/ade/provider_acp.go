@@ -67,6 +67,9 @@ type acpCLI struct {
 	todo  bool // its agents have a tool to keep a to-do list with
 	// routes adds what only this agent can be asked.
 	routes func(*acpAdapter)
+	// own tells a call of one of ez-code's tools, which the agent need not ask
+	// for. Without it every request is shown to the user.
+	own func(*acp.Update) bool
 }
 
 // acpHistory is where the sessions of an agent and their messages are read.

@@ -439,7 +439,9 @@ func checkRealSurfaceCalls(t *testing.T, s *State, cli realCLI) {
 			time.Sleep(20 * time.Millisecond)
 		}
 	}()
-	client.prompt(native, cli.agent, "msg_signals", "Show it")
+	if asked := eventsOf(client.prompt(native, cli.agent, "msg_signals", "Show it"), "permission.asked"); len(asked) > 0 {
+		t.Errorf("ez-code's own tools are for the user to allow: %v", asked)
+	}
 	model.mu.Lock()
 	system, results := model.system, strings.Join(model.results, "\n")
 	count := len(model.results)

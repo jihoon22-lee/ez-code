@@ -24,6 +24,7 @@ var ompCLI = &acpCLI{
 	update:   ompUpdate,
 	notified: ompNotified,
 	routes:   ompRoutes,
+	own:      ompOwnCall,
 }
 
 // ompHistory reads the files OMP writes.
