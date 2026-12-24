@@ -782,6 +782,16 @@ func (t *worktreeService) find(w http.ResponseWriter, r *http.Request, source st
 	http.NotFound(w, r)
 	return managedWorkspace{}, false
 }
+
+// moved reports whether a cleanup stopped after the folder was archived.
+func (w managedWorkspace) moved() bool {
+	if w.Status != "reclaiming" {
+		return false
+	}
+	_, err := os.Lstat(w.Directory)
+	return errors.Is(err, os.ErrNotExist)
+}
+
 func (t *worktreeService) review(w http.ResponseWriter, r *http.Request) {
 	_, ws, release, ok := t.state.acquireWorkspace(w, r)
 	if !ok {
@@ -792,7 +802,11 @@ func (t *worktreeService) review(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if item.Status != "ready" && item.Status != "applying" && item.Status != "applied" {
+	if item.moved() {
+		writeJSON(w, obj{"moved": true})
+		return
+	}
+	if item.Status != "ready" && item.Status != "applying" && item.Status != "applied" && item.Status != "reclaiming" {
 		http.Error(w, "이 Worktree의 변경을 읽을 수 없습니다.", http.StatusConflict)
 		return
 	}
@@ -843,6 +857,22 @@ func (t *worktreeService) change(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, item)
 		return
 	}
+	if action == "reclaim" && item.moved() {
+		// Only the registration is left to take away, so there is no change to
+		// review either.
+		ctx, cancel := managedTimeout(r.Context())
+		defer cancel()
+		if t.state.surfaces.hasPending(pr.ID, item.Workspace) || len(t.state.terminals.active(item.Workspace)) != 0 {
+			http.Error(w, "작업 경로를 아직 사용하고 있습니다.", http.StatusConflict)
+			return
+		}
+		if err := t.finishReclaim(ctx, &item); err != nil {
+			http.Error(w, "보관한 Worktree 등록을 확인할 수 없습니다.", http.StatusConflict)
+			return
+		}
+		writeJSON(w, item)
+		return
+	}
 	if !reviewed {
 		http.Error(w, "검토한 변경 버전이 필요합니다.", 400)
 		return
@@ -854,23 +884,6 @@ func (t *worktreeService) change(w http.ResponseWriter, r *http.Request) {
 	if item.Status == "removed" || item.Status == "archived" || action == "apply" && item.Status == "applied" {
 		writeJSON(w, item)
 		return
-	}
-	if item.Status == "reclaiming" && action == "reclaim" {
-		// The directory can already be archived when SQLite finalization is retried.
-		if _, err := os.Lstat(item.Directory); errors.Is(err, os.ErrNotExist) {
-			ctx, cancel := managedTimeout(r.Context())
-			defer cancel()
-			if t.state.surfaces.hasPending(pr.ID, item.Workspace) || len(t.state.terminals.active(item.Workspace)) != 0 {
-				http.Error(w, "작업 경로를 아직 사용하고 있습니다.", http.StatusConflict)
-				return
-			}
-			if err = t.finishReclaim(ctx, &item); err != nil {
-				http.Error(w, "보관한 Worktree 등록을 확인할 수 없습니다.", http.StatusConflict)
-				return
-			}
-			writeJSON(w, item)
-			return
-		}
 	}
 	child, registered := pr.workspace(item.Workspace)
 	if !registered || child.Directory != item.Directory || item.Workspace == "" {

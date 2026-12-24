@@ -6,7 +6,8 @@ it("offers to put away what is registered and rests in a state that can be looke
   expect(worktreeState({ status: "ready", workspace: "w" })).toEqual({ text: "사용 중", can: true });
   expect(worktreeState({ status: "applied", workspace: "w" }).can).toBe(true);
   expect(worktreeState({ status: "ready" })).toMatchObject({ text: "등록 해제됨", can: false, why: expect.stringContaining("다시 추가") });
-  for (const status of ["creating", "reclaiming", "archived"] as const) expect(worktreeState({ status, workspace: "w" }).can, status).toBe(false);
+  expect(worktreeState({ status: "reclaiming" })).toMatchObject({ can: true, why: expect.stringContaining("다시 정리") });
+  for (const status of ["creating", "archived"] as const) expect(worktreeState({ status, workspace: "w" }).can, status).toBe(false);
 });
 
 it("counts the open ones of each source as the Daemon does", () => {

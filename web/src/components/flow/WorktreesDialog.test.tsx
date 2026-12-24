@@ -67,6 +67,15 @@ it("says what is only in the folder before it is put away, and afterwards where 
   expect(text()).toContain("/data/archived-worktrees/0a1b");
 });
 
+it("finishes a cleanup that had moved the folder already", async () => {
+  answers = (call) => (call.url.endsWith("/review") ? { moved: true } : daemon()(call));
+  await render(<ReclaimDialog worktree={tree({ status: "reclaiming" })} onClose={onClose} />);
+  await vi.waitFor(() => expect(text()).toContain("이미 옮겼습니다"));
+  await click("정리");
+  expect(writes()).toMatchObject([{ body: { revision: "" } }]);
+  expect(text()).toContain("/data/archived-worktrees/0a1b");
+});
+
 it("goes on with what was looked at when the answer got lost and there is nothing to look at any more", async () => {
   answers = daemon(() => {
     // It was put away all the same: its changes cannot be read any more.

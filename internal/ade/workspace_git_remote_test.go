@@ -332,17 +332,11 @@ func TestGitHubCLICommandsIgnoreRepositoryPrograms(t *testing.T) {
 	}
 	fixtureGit(t, f.work, "config", "credential.helper", "!touch "+f.mark("helper"))
 
-	post := func(route string, body any) {
-		t.Helper()
-		w := httptest.NewRecorder()
-		raw := strings.NewReader(string(mustJSON(body)))
-		f.mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/workspaces/ws-0/github/pulls/"+route, raw))
-		if w.Code != http.StatusOK {
-			t.Fatalf("%s returned %d: %s", route, w.Code, w.Body)
-		}
+	w := httptest.NewRecorder()
+	f.mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/workspaces/ws-0/github/pulls/checkout", strings.NewReader(`{"number":7}`)))
+	if w.Code != http.StatusOK {
+		t.Fatalf("checkout returned %d: %s", w.Code, w.Body)
 	}
-	post("checkout", obj{"number": 7})
-	post("create", obj{"title": "A change"})
 	if got := f.marked(t); len(got) != 0 {
 		t.Fatalf("repository programs ran under gh: %v", got)
 	}
@@ -761,26 +755,23 @@ func overridePairs(env []string) []string {
 }
 
 // gh starts git for its fetch and push. A setting that refuses Pull and Push
-// refuses a checkout or a creation of a pull request before gh runs; the
-// user's own does not.
+// refuses the checkout of a pull request before gh runs; the user's own does
+// not. (Its creation pushes with ez-code's own Git: see pull_routes.go.)
 func TestGitHubCLICommandsAreRefusedWhereTheRepositoryChangesTheConnection(t *testing.T) {
 	f := newRemoteFixture(t)
 	called := filepath.Join(f.home, "gh.called")
 	bin := filepath.Join(f.home, "fakebin")
 	writeScript(t, filepath.Join(bin, "gh"), ": > "+called+"\n")
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	post := func(route string, body any) *httptest.ResponseRecorder {
-		t.Helper()
+	checkout := func() *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
-		f.mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/workspaces/ws-0/github/pulls/"+route, strings.NewReader(mustJSON(body))))
+		f.mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/workspaces/ws-0/github/pulls/checkout", strings.NewReader(`{"number":7}`)))
 		return w
 	}
 	for _, setting := range [][2]string{{"url.ssh://localhost/elsewhere.git.insteadOf", "ssh://localhost/"}, {"http.proxy", "http://127.0.0.1:9"}, {"remote.origin.proxy", "http://127.0.0.1:9"}} {
 		fixtureGit(t, f.work, "config", setting[0], setting[1])
-		for route, body := range map[string]any{"checkout": obj{"number": 7}, "create": obj{"title": "A change"}} {
-			if w := post(route, body); w.Code != http.StatusConflict || !strings.Contains(strings.ToLower(w.Body.String()), strings.ToLower(setting[0])) {
-				t.Errorf("%s with %s in the repository = %d %s", route, setting[0], w.Code, w.Body)
-			}
+		if w := checkout(); w.Code != http.StatusConflict || !strings.Contains(strings.ToLower(w.Body.String()), strings.ToLower(setting[0])) {
+			t.Errorf("with %s in the repository = %d %s", setting[0], w.Code, w.Body)
 		}
 		fixtureGit(t, f.work, "config", "--unset-all", setting[0])
 	}
@@ -788,10 +779,8 @@ func TestGitHubCLICommandsAreRefusedWhereTheRepositoryChangesTheConnection(t *te
 		t.Fatalf("gh was started for a refused command: %v", err)
 	}
 	f.global(t, "[http]\n\tproxy = http://127.0.0.1:9\n")
-	for route, body := range map[string]any{"checkout": obj{"number": 7}, "create": obj{"title": "A change"}} {
-		if w := post(route, body); w.Code != http.StatusOK {
-			t.Fatalf("%s with the user's own proxy = %d %s", route, w.Code, w.Body)
-		}
+	if w := checkout(); w.Code != http.StatusOK {
+		t.Fatalf("with the user's own proxy = %d %s", w.Code, w.Body)
 	}
 	if _, err := os.Stat(called); err != nil {
 		t.Fatalf("gh did not run with the user's own setting: %v", err)
@@ -829,7 +818,6 @@ func TestRefusedRemoteCommandsShowNoUserinfoOfTheSetting(t *testing.T) {
 		{"git/remote", `{"action":"pull"}`},
 		{"git/remote", `{"action":"push"}`},
 		{"github/pulls/checkout", `{"number":7}`},
-		{"github/pulls/create", `{"title":"A change"}`},
 	}
 	for _, setting := range [][3]string{
 		{"url.https://user:secret@example.invalid/.insteadOf", "ssh://localhost/", "url.https://***@example.invalid/.insteadof"},

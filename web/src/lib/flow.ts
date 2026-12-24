@@ -113,6 +113,8 @@ export interface WorktreeReview {
   patch: string;
   applicable: boolean;
   reason?: string;
+  /** An earlier cleanup stopped after it had moved the folder: only the registration is left, and nothing to look at. */
+  moved?: boolean;
 }
 
 export const reviewWorktree = (tree: Pick<ProjectWorktree, "source" | "id">, signal?: AbortSignal) => api<WorktreeReview>(managed(tree, "review"), { signal });

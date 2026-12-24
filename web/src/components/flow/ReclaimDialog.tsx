@@ -24,7 +24,7 @@ export function ReclaimDialog({ worktree, onClose }: { worktree: ProjectWorktree
   const [error, setError] = useState("");
 
   async function reclaim() {
-    if (busy || !review.revision) return;
+    if (busy || !review.read) return;
     setBusy(true);
     setError("");
     try {
@@ -46,7 +46,9 @@ export function ReclaimDialog({ worktree, onClose }: { worktree: ProjectWorktree
         ) : (
           <>
             <p>폴더를 작업 경로 목록에서 빼고 보관합니다. 파일과 커밋은 지우지 않습니다.</p>
-            {review.revision ? (
+            {review.moved ? (
+              <p>폴더는 지난번에 이미 옮겼습니다. 등록만 지우면 끝납니다.</p>
+            ) : review.read ? (
               worktree.workspace && <Contents workspace={worktree.workspace} />
             ) : review.error ? (
               <Trouble text={review.error} action="다시 시도" onAction={() => void review.again()} />
@@ -66,7 +68,7 @@ export function ReclaimDialog({ worktree, onClose }: { worktree: ProjectWorktree
             {kept ? "닫기" : "취소"}
           </Button>
           {!kept && (
-            <Button variant="primary" disabled={busy || !review.revision} onClick={() => void reclaim()}>
+            <Button variant="primary" disabled={busy || !review.read} onClick={() => void reclaim()}>
               <FolderArchive size={13} aria-hidden /> {busy ? "정리하는 중…" : "정리"}
             </Button>
           )}
@@ -111,13 +113,13 @@ function Kept({ directory }: { directory: string }) {
 
 /** What is there, as the Daemon will compare it when the Worktree is put away. An old answer stays while a newer one cannot be had. */
 function useReview(tree: ProjectWorktree) {
-  const [state, setState] = useState({ revision: "", error: "" });
+  const [state, setState] = useState({ read: false, moved: false, revision: "", error: "" });
   const { source, id } = tree;
   const read = useCallback(
     async (signal?: AbortSignal) => {
       try {
-        const { revision } = await reviewWorktree({ source, id }, signal);
-        setState({ revision, error: "" });
+        const { revision = "", moved = false } = await reviewWorktree({ source, id }, signal);
+        setState({ read: true, moved, revision, error: "" });
       } catch (err) {
         if (!signal?.aborted) setState((now) => ({ ...now, error: refusalText(err) }));
       }

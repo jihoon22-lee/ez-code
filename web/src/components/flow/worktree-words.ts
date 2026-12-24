@@ -15,7 +15,7 @@ interface WorktreeState {
 export function worktreeState({ status, workspace }: Pick<ProjectWorktree, "status" | "workspace">): WorktreeState {
   if (status === "archived") return { text: "정리함", can: false };
   if (status === "creating") return { text: "만드는 중", can: false };
-  if (status === "reclaiming") return { text: "정리가 끝나지 않음", can: false, why: "정리하다가 멈췄습니다. 폴더의 내용은 지우지 않았습니다." };
+  if (status === "reclaiming") return { text: "정리가 끝나지 않음", can: true, why: "정리하다가 멈췄습니다. 폴더의 내용은 지우지 않았으니 다시 정리하세요." };
   if (!workspace) return { text: "등록 해제됨", can: false, why: "프로젝트 설정에서 이 폴더를 작업 경로로 다시 추가하면 정리할 수 있습니다." };
   return { text: status === "applied" ? "원본에 적용함" : status === "applying" ? "원본에 적용하는 중" : "사용 중", can: true };
 }
