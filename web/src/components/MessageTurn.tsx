@@ -28,6 +28,7 @@ import { copyTurn } from "../lib/turn-actions";
 import { writeClipboard, type CopyFormat } from "../lib/conversation-actions";
 import { buildTurnMenu } from "../lib/menus/conversation-menus";
 import {
+  attachmentName,
   CUT_RUN,
   INTERRUPTED,
   partFailed,
@@ -1008,7 +1009,7 @@ export const MessageTurn = memo(function MessageTurn({
                 {chipParts.map((p) => (
                   <span key={p.id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-panel border border-border text-[12px] font-mono text-dim">
                     <FileCode2 size={11} className="text-accent" />
-                    {toRelativePath(p.name || p.path || p.kind, workspaceDir)}
+                    {attachmentName(p, workspaceDir)}
                   </span>
                 ))}
               </div>

@@ -186,7 +186,7 @@ function Editor({ project, id, onClose }: { project: string; id: string; onClose
         <span className="flex-1" />
         {note && !gone && (
           <>
-            <IconButton aria-label="고정" aria-pressed={Boolean(note.pinned)} title={note.pinned ? "고정 풀기" : "고정"} onClick={() => void editor.pin(!note.pinned)} active={note.pinned}>
+            <IconButton aria-label="고정" aria-pressed={Boolean(note.pinned)} title={note.pinned ? "고정 풀기" : "고정: 새 세션의 첫 메시지에 붙여 보내고, 대화를 압축한 뒤 다시 보냅니다"} onClick={() => void editor.pin(!note.pinned)} active={note.pinned}>
               <Pin size={15} className={note.pinned ? "text-accent" : undefined} />
             </IconButton>
             <IconButton aria-label="메모 삭제" title="삭제" onClick={() => useUI.getState().setWorkDialog({ kind: "remove-note", note: { project, id, title: note.title } })}>
@@ -220,7 +220,11 @@ function Writers({ note }: { note: NonNullable<ReturnType<typeof useNoteEditor>[
           , {who(last.actor)} <Ago at={last.at} /> 수정
         </span>
       )}
-      {(note.editor === "user" || note.pinned) && <span>. 에이전트는 이 메모에 덧붙일 수만 있습니다.</span>}
+      {note.pinned ? (
+        <span>. 고정한 메모는 에이전트가 바꾸지 못합니다. 새 세션의 첫 메시지와 대화 압축 뒤에 함께 보냅니다.</span>
+      ) : (
+        note.editor === "user" && <span>. 에이전트는 이 메모에 덧붙일 수만 있습니다.</span>
+      )}
     </p>
   );
 }

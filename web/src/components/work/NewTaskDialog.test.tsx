@@ -9,7 +9,7 @@ import { draftKey, keepWorkDraft } from "../../store/work-drafts";
 import { WorkDialogs } from "./WorkDialogs";
 
 let answer: (call: Call) => unknown;
-const { render, get, button, click, writes } = componentFixture((call) => answer(call));
+const { render, get, button, click, writes } = componentFixture((call) => (call.url === "/api/presets" ? [] : call.url.endsWith("/commands") ? { commands: [] } : answer(call)));
 const open = (dialog: Partial<Extract<WorkDialog, { kind: "new" }>> = {}) => act(async () => useUI.getState().setWorkDialog({ kind: "new", ...dialog }));
 const title = () => get<HTMLInputElement>("[role=dialog] input");
 const made = ({ body }: Call) => ({ id: "t9", number: 9, status: "todo", priority: 0, author: "user", revision: 1, created: 1, updated: 1, links: [], history: [], ...body });

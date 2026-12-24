@@ -66,6 +66,11 @@ export function setTaskPriority(task: ListedTask, priority: TaskRow["priority"])
   return run(task, `#${task.number} 우선순위를 바꾸지 못했습니다`, { priority }, () => true);
 }
 
+/** Whether failed checks go back to its session. Throws what was refused. */
+export async function saveTaskRetry(task: ListedTask, retry: boolean): Promise<void> {
+  taskArrived(task.project, await step(task, { retry }, () => true));
+}
+
 /** Puts a task before another one, or at the end, in a state. */
 export function moveTask(task: ListedTask, status: TaskStatus, before?: string): Promise<boolean> {
   return run(task, `#${task.number} 작업을 옮기지 못했습니다`, { move: { status, before } }, (now) => now.status === task.status);

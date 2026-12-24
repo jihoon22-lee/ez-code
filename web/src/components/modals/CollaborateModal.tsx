@@ -198,7 +198,7 @@ export function CollaborateModal() {
   const actions: { id: CollabAction; label: string; desc: string; icon: React.ReactNode }[] = [
     { id: "review", label: "Git 변경 리뷰", desc: "도구 실행을 차단하고 현재 Git diff를 전달", icon: <SearchCode size={14} /> },
     { id: "compare", label: "같은 질문 비교", desc: "다른 모델에 같은 질문을 보내 비교", icon: <GitCompareArrows size={14} /> },
-    { id: "handoff", label: "세션 이어가기", desc: "다른 OpenCode로 작업을 인계", icon: <MessageSquareShare size={14} /> },
+    { id: "handoff", label: "세션 이어가기", desc: "다른 Provider로 작업을 인계", icon: <MessageSquareShare size={14} /> },
     { id: "worktree", label: "워크트리 병렬 작업", desc: "별도 브랜치 Worktree에서 독립 실행", icon: <GitBranch size={14} /> },
   ];
 
@@ -206,7 +206,7 @@ export function CollaborateModal() {
     <Modal
       open={Boolean(session)}
       onOpenChange={(o) => { if (!o) setSessionKey(null); }}
-      title="다른 OpenCode와 협업"
+      title="다른 Provider와 협업"
       description="두 OpenCode V2 바이너리 간 1클릭 리뷰·비교·이어가기·병렬 실행을 시작합니다."
       className="max-w-lg"
     >
@@ -235,7 +235,7 @@ export function CollaborateModal() {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <div className="space-y-1">
-            <label className="text-[12px] font-medium text-dim">대상 OpenCode</label>
+            <label className="text-[12px] font-medium text-dim">대상 Provider</label>
             <Select value={provider?.id ?? ""} onChange={(e) => setTargetProvider(e.target.value)} className="w-full">
               {available.length === 0 && <option value="">사용 가능한 OpenCode 없음</option>}
               {available.map((p) => (

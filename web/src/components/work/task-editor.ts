@@ -36,6 +36,8 @@ export interface TaskValues {
   starts: string;
   due: string;
   status: TaskStatus;
+  /** Failed checks go back to its session. */
+  retry: boolean;
 }
 
 /** `theirs` is what somebody else made of it: nothing was written. */
@@ -55,7 +57,7 @@ type Step<T> = (now: Task) => { change: TaskChange; saved?: (task: Task) => void
 /** More changes than this between a read and a write are no accident. */
 const TRIES = 5;
 
-export const valueOf = <F extends keyof TaskValues>(task: Partial<Pick<Task, keyof TaskValues>>, field: F) => (task[field] ?? "") as TaskValues[F];
+export const valueOf = <F extends keyof TaskValues>(task: Partial<Pick<Task, keyof TaskValues>>, field: F) => (task[field] ?? (field === "retry" ? false : "")) as TaskValues[F];
 
 const lastEntry = (task: Task) => task.history.at(-1)?.id ?? 0;
 const hasCode = (err: unknown, status: number, code?: string) => err instanceof ApiError && err.status === status && (!code || err.code === code);

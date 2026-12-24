@@ -37,7 +37,7 @@ export function unprepared(s: ProgressSummary): boolean {
 
 /** What the session waits for is no step of its plan. */
 export function besidePlan(s: ProgressSummary): boolean {
-  return s.wait?.kind === "job" || unprepared(s);
+  return s.wait !== undefined && s.wait.kind !== "retry";
 }
 
 /** When the work of a session ended, or when it was found that it cannot begin. */
@@ -135,6 +135,8 @@ export function doingOf(s: ProgressSummary): Doing {
   if (s.wait?.kind === "retry") return { text: "모델 요청을 다시 시도", target: "" };
   if (s.wait?.kind === "job") return { text: "백그라운드 명령", target: s.wait.text ?? "", since: s.since };
   if (unprepared(s)) return { text: "준비 명령 실행 중", target: "" };
+  if (s.wait?.kind === "checks") return { text: "마친 일을 검사하는 중", target: "" };
+  if (s.wait?.kind === "limit") return { text: s.wait.until ? `사용 한도가 풀리면 이어감 (${whenText(s.wait.until)})` : "사용 한도가 풀리면 이어감", target: "" };
   if (s.phase === "agents") return { text: agentsText(s.agents) || "서브에이전트의 결과를 받는 중", target: "" };
   if (s.phase === "tool" && s.tool) {
     const { verb, target } = toolWords(s.tool);
@@ -181,6 +183,13 @@ export function durationText(ms: number): string {
   if (hours < 24) return minutes % 60 ? `${hours}시간 ${minutes % 60}분` : `${hours}시간`;
   const days = Math.floor(hours / 24);
   return hours % 24 ? `${days}일 ${hours % 24}시간` : `${days}일`;
+}
+
+/** "14:30" today, "12월 26일 14:30" on another day; on the clock of this browser. */
+export function whenText(at: number, now = Date.now()): string {
+  const day = (ms: number) => new Date(ms).toLocaleDateString("ko-KR", { month: "long", day: "numeric" });
+  const clock = new Date(at).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  return day(at) === day(now) ? clock : `${day(at)} ${clock}`;
 }
 
 /** Work that has given no sign for this long is worth a look. */

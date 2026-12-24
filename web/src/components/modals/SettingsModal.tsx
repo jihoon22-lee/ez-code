@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bell, ChevronRight, Cpu, Keyboard, Laptop, LayoutGrid, LogOut, Monitor, Moon, Server, Sun, Trash2 } from "lucide-react";
+import { Bell, ChevronRight, Cpu, Keyboard, Laptop, LayoutGrid, LogOut, Monitor, Moon, Server, Sun, Trash2, UserCog } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import { cn } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
@@ -32,6 +32,7 @@ export function SettingsModal() {
   const setRichUIGuide = useUI((s) => s.setRichUIGuide);
   const features = useAppStore((s) => s.features);
   const openProviders = useUI((s) => s.openProviders);
+  const setPresetsDialog = useUI((s) => s.setPresetsDialog);
 
   function toggleRichUIGuide(next: boolean) {
     setRichUIGuide(next);
@@ -119,21 +120,18 @@ export function SettingsModal() {
   return (
     <Modal open={open} onOpenChange={setOpen} title="설정" className="max-w-md">
       <div className="space-y-5">
-        {/* Provider Manager Entry */}
-        <button
-          type="button"
-          onClick={openProviders}
-          className="w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg bg-panel2 border border-border hover:border-border2 text-left cursor-pointer transition-colors"
-        >
-          <span className="flex items-center gap-2.5">
-            <Server size={15} className="text-accent" />
-            <span>
-              <span className="block text-[13px] font-semibold text-text">Provider 관리</span>
-              <span className="block text-[12px] text-dim">에이전트 CLI 등록, 시작/재시작, 진단 로그</span>
-            </span>
-          </span>
-          <ChevronRight size={15} className="text-dim" />
-        </button>
+        <div className="space-y-2">
+          <Entry icon={<Server size={15} className="text-accent" />} title="Provider 관리" detail="에이전트 CLI 등록, 시작/재시작, 진단 로그" onOpen={openProviders} />
+          <Entry
+            icon={<UserCog size={15} className="text-accent" />}
+            title="역할 프리셋"
+            detail="Provider, 모델, 에이전트와 지침을 묶어 이름 붙이기"
+            onOpen={() => {
+              setOpen(false);
+              setPresetsDialog({});
+            }}
+          />
+        </div>
 
         {/* Theme */}
         <div className="space-y-2">
@@ -254,5 +252,25 @@ export function SettingsModal() {
         )}
       </div>
     </Modal>
+  );
+}
+
+/** A row that opens a screen of its own. */
+function Entry({ icon, title, detail, onOpen }: { icon: React.ReactNode; title: string; detail: string; onOpen: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg bg-panel2 border border-border hover:border-border2 text-left cursor-pointer transition-colors"
+    >
+      <span className="flex items-center gap-2.5">
+        {icon}
+        <span>
+          <span className="block text-[13px] font-semibold text-text">{title}</span>
+          <span className="block text-[12px] text-dim">{detail}</span>
+        </span>
+      </span>
+      <ChevronRight size={15} className="text-dim" />
+    </button>
   );
 }

@@ -82,6 +82,7 @@ const ProjectSettingsModal = lazy(() =>
   import("./modals/ProjectSettingsModal").then((m) => ({ default: m.ProjectSettingsModal })),
 );
 const SettingsModal = lazy(() => import("./modals/SettingsModal").then((m) => ({ default: m.SettingsModal })));
+const PresetsDialog = lazy(() => import("./presets/PresetsDialog").then((m) => ({ default: m.PresetsDialog })));
 const FlowDialogs = lazy(() => import("./flow/FlowDialogs").then((m) => ({ default: m.FlowDialogs })));
 const WorkDialogs = lazy(() => import("./work/WorkDialogs").then((m) => ({ default: m.WorkDialogs })));
 
@@ -129,6 +130,8 @@ export function AppShell() {
   const setAddProjectOpen = useUI((s) => s.setAddProjectOpen);
   const setProjectSettingsId = useUI((s) => s.setProjectSettingsId);
   const setCollaborateSessionKey = useUI((s) => s.setCollaborateSessionKey);
+  const setPresetsDialog = useUI((s) => s.setPresetsDialog);
+  const presetsDialogOpen = useUI((s) => s.presetsDialog !== null);
   const setWorkDialog = useUI((s) => s.setWorkDialog);
   const setFlowDialog = useUI((s) => s.setFlowDialog);
   const commandPaletteOpen = useUI((s) => s.commandPaletteOpen);
@@ -680,6 +683,12 @@ export function AppShell() {
         {flowDialogOpen && (
           <ErrorBoundary scope="흐름" onClose={() => setFlowDialog(null)}>
             <FlowDialogs />
+          </ErrorBoundary>
+        )}
+        {/* After the dialogs it is opened from: it lies over them. */}
+        {presetsDialogOpen && (
+          <ErrorBoundary scope="역할 프리셋" onClose={() => setPresetsDialog(null)}>
+            <PresetsDialog />
           </ErrorBoundary>
         )}
       </Suspense>

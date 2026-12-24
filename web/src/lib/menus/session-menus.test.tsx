@@ -505,6 +505,14 @@ describe("예약 만들기", () => {
     expect(ids(menu)).not.toContain("schedule");
   });
 
+  it("offers a note to go on with for a root session that works, and says why another has none", () => {
+    const handOff = (over = {}) => buildSessionMenu(state(over), { ...actions(), handOff: noop });
+    expect(entry(handOff(), "hand-off")).toMatchObject({ label: "인계 노트 만들기…", disabled: false });
+    expect(entry(handOff({ session: session({ readOnlyReview: true }) }), "hand-off")).toMatchObject({ disabled: true, reason: "읽기 전용 리뷰 세션에는 인계할 일이 없습니다" });
+    expect(entry(handOff({ session: session({ archived: true }) }), "hand-off").disabled).toBe(true);
+    expect(ids(handOff({ isChild: true, parent: session({ key: "p~root" }) }))).not.toContain("hand-off");
+  });
+
   it("says why an archived or read-only review session cannot be scheduled", () => {
     const archived = entry(buildSessionMenu(state({ session: session({ archived: true }) }), { ...actions(), schedule: noop }), "schedule");
     expect(archived.disabled).toBe(true);

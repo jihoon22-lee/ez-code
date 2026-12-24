@@ -13,7 +13,10 @@ const final = (word: string) => {
 const object = (word: string) => `${word}${final(word) ? "을" : "를"}`;
 const into = (word: string) => `${word}${final(word) && final(word) !== RIEUL ? "으로" : "로"}`;
 
-const FIELDS: Record<string, string> = { title: "제목", body: "내용", priority: "우선순위", starts: "시작일", due: "마감일", criteria: "완료 조건" };
+/** How often failed checks go back for one assignment (check_rounds.go). */
+export const RETRIES = 3;
+
+const FIELDS: Record<string, string> = { title: "제목", body: "내용", priority: "우선순위", starts: "시작일", due: "마감일", criteria: "완료 조건", retry: "검사 재시도 설정" };
 
 export const LINK_KIND: Record<TaskLink["kind"], string> = { session: "세션", workspace: "작업 경로", issue: "이슈", pr: "PR", schedule: "예약", note: "메모" };
 
@@ -63,6 +66,20 @@ export function foldEdits(history: readonly TaskEntry[]): ShownEntry[] {
   return out;
 }
 
+/** What became of checks that ran by themselves after the session was through. */
+function retried(e: TaskEntry): string {
+  switch (e.to) {
+    case "sent":
+      return `실패한 검사 ${quoted(e.text)}결과를 맡은 세션에 돌려보냈습니다 (${RETRIES}번 중 ${e.from}번째)`;
+    case "spent":
+      return `검사를 더 돌려보내지 않았습니다. ${RETRIES}번 고친 뒤에도 실패했습니다${e.text ? `: ${e.text}` : ""}`;
+    case "shared":
+      return "검사를 실행하지 않았습니다. 같은 작업 경로에서 다른 세션도 일하고 있습니다";
+    default:
+      return "검사가 끝까지 실행되지 않아 결과를 돌려보내지 않았습니다";
+  }
+}
+
 function deed(e: TaskEntry): string {
   switch (e.kind) {
     case "created":
@@ -83,6 +100,8 @@ function deed(e: TaskEntry): string {
       return `${quoted(e.text)}${linkKind(e.to)} 연결을 끊었습니다`;
     case "assigned":
       return `${quoted(e.text)}세션에 맡겼습니다`;
+    case "retry":
+      return retried(e);
     case "comment":
     case "run":
     case "check":

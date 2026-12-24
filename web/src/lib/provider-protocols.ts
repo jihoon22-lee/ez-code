@@ -16,6 +16,8 @@ export interface ProviderProtocol {
   profile?: string;
   /** Its files the app can edit; the first is what opens without a choice. */
   files: string[];
+  /** It says when a used-up limit of the account is over, so a session can go on by itself then. */
+  tellsLimit?: boolean;
   /** The user names the arguments it is started with. */
   takesArguments?: boolean;
 }
@@ -40,12 +42,12 @@ export const providerProtocols: readonly ProviderProtocol[] = [
     example: { id: "pi-local", name: "Pi", executable: "/home/user/.local/bin/pi" },
   },
   {
-    id: CLAUDE_CODE, label: "Claude Code", badge: "Claude Code", files: [], sharedOnly: true,
+    id: CLAUDE_CODE, label: "Claude Code", badge: "Claude Code", files: [], sharedOnly: true, tellsLimit: true,
     note: `${signedInCLI} 저장소의 Hook과 MCP 서버를 실행해도 되는지는 프로젝트마다 따로 묻습니다.`,
     example: { id: "claude-code", name: "Claude Code", executable: "/home/user/.local/bin/claude" },
   },
   {
-    id: CODEX, label: "Codex", badge: "Codex", files: [], sharedOnly: true, note: signedInCLI,
+    id: CODEX, label: "Codex", badge: "Codex", files: [], sharedOnly: true, tellsLimit: true, note: signedInCLI,
     example: { id: "codex", name: "Codex", executable: "/home/user/.local/bin/codex" },
   },
   {

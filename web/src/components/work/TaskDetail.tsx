@@ -13,6 +13,7 @@ import { TaskFlow } from "./TaskFlow";
 import { TaskHead } from "./TaskHead";
 import { TaskHistory } from "./TaskHistory";
 import { TaskLinks } from "./TaskLinks";
+import { TaskRetry } from "./TaskRetry";
 import { TaskSchedules } from "./TaskSchedules";
 import { TaskSessions } from "./TaskSessions";
 import { useTaskEditor } from "./use-task-editor";
@@ -50,11 +51,12 @@ export function TaskDetail({ project, id, onClose }: { project: string; id: stri
         </div>
         <TaskSessions task={head} />
         <TaskFlow task={head} />
+        <TaskRetry task={head} editor={editor} onTrouble={setTrouble} />
         <TaskSchedules task={id} />
         {task ? (
           <>
             {error && <Trouble text={`새로 읽지 못해 이전에 받은 내용을 보여 줍니다. ${error}`} action="다시 시도" onAction={editor.reload} />}
-            <TaskCriteria task={task} editor={editor} />
+            <TaskCriteria task={task} editor={editor} project={head.project} />
             <TaskBody task={task} editor={editor} project={head.project} />
             <TaskLinks task={task} editor={editor} project={head.project} />
             <TaskHistory task={task} editor={editor} project={head.project} />

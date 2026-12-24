@@ -69,7 +69,7 @@ func Tools() []Tool {
 			},"additionalProperties":false}`),
 	}, {
 		Name:        "ez_note_write",
-		Description: "Keep something a later session on this project should know, such as a decision with its reason or how to run something. Not for progress (use ez_task_update) and never for secrets. Without `note`, creates one; with `note`, replaces its text, or adds to the end with `append`.",
+		Description: "Keep something a later session on this project should know, such as a decision with its reason or how to run something. Not for progress (use ez_task_update) and never for secrets. Without `note`, creates one; with `note`, replaces its text, or adds to the end with `append`. A note the user wrote can only be added to, a pinned one not at all.",
 		Input: json.RawMessage(`{"type":"object","properties":{
 			"note":{"type":"string","description":"ID of the note to change."},
 			"title":{"type":"string","description":"The first line of the text when left out."},

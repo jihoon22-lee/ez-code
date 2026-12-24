@@ -14,6 +14,7 @@ import {
 } from "../../lib/schedules";
 import type { Project, Session } from "../../lib/types";
 import { cn, workspaceLabel } from "../../lib/utils";
+import { usePresets } from "../../store/presets";
 import type { ListedTask } from "../../store/work";
 import { Badge, Button } from "../../ui/primitives";
 import { StatusMark } from "../work/parts";
@@ -88,10 +89,12 @@ function ScheduleCard({
 }: SchedulesListProps & { sc: Schedule }) {
   const project = projects.find((p) => p.id === sc.project);
   const workspace = project?.workspaces.find((w) => w.id === sc.workspace);
+  const { data: roles } = usePresets();
   const target = targetText(sc, {
     sessionTitle: sessionsByKey[sc.session]?.title,
     projectName: project?.name,
     workspaceName: workspace ? workspaceLabel(workspace) : undefined,
+    roleName: roles?.find((r) => r.id === sc.preset)?.name,
   });
   const next = sc.enabled ? nextRunText(sc.next, browser, daemon, now) : null;
   const tone = statusTone(sc.lastStatus);

@@ -3,6 +3,7 @@ import fixtureSource from "./export-fixture/conversation.json?raw";
 import expectedPlain from "./export-fixture/expected.md?raw";
 import expectedTools from "./export-fixture/expected-tools.md?raw";
 import {
+  attachmentName,
   balanceMarkdown,
   conversationDocument,
   UNFINISHED,
@@ -108,6 +109,11 @@ describe("single turn", () => {
     expect(turnPlainText(turns[0], opts)).toBe(
       "README의 설치 절차를 정리해 줘 🙏\n`make install` 대신 쓸 방법도 알려 줘.\n\n첨부: README.md",
     );
+  });
+
+  test("names what ez-code sent along by what it is, and a file of the user's by its path", () => {
+    const named = (name: string) => attachmentName({ id: "p1", kind: "file", name }, "/w");
+    expect([named("project-notes.md"), named("role-instructions.md"), named("docs/project-notes.md"), named("/w/a.md")]).toEqual(["고정 메모", "역할 지침", "docs/project-notes.md", "a.md"]);
   });
 
   test("a stopped reply reads 중단됨, not as an error and without naming who stopped it", () => {

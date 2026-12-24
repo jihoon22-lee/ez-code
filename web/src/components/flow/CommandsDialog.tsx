@@ -121,7 +121,7 @@ export function CommandsDialog({ project, onClose }: { project: string; onClose:
               onChange={(prepare) => put({ ...form, prepare })}
             />
           </Part>
-          <Part title="검사" when="‘실행’을 누를 때만 실행합니다. 시험이나 린트처럼 변경이 괜찮은지 알려 주는 명령을 등록하세요.">
+          <Part title="검사" when="‘실행’을 누를 때와, ‘검사가 실패하면 세션에 돌려보내기’를 켠 작업의 세션이 일을 마쳤을 때 실행합니다. 시험이나 린트처럼 변경이 괜찮은지 알려 주는 명령을 등록하세요.">
             {form.checks.map((row) => (
               <Check
                 key={row.key}

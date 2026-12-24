@@ -1,5 +1,5 @@
 // Who works on an open task: the session that has it, and others that took part.
-import { MessageSquare } from "lucide-react";
+import { MessageSquare, NotebookPen } from "lucide-react";
 import { assignedSession, type TaskLink } from "../../lib/work";
 import { useAppStore } from "../../store/app-store";
 import { providerOfSessionKey, wasSessionRemoved } from "../../store/removed-sessions";
@@ -49,9 +49,14 @@ function Assigned({ link }: { link: TaskLink }) {
         {known ? <SessionLine sessionKey={link.target} /> : <p className="text-dim">{missing}</p>}
       </div>
       {known && (
-        <Button onClick={() => useUI.getState().openSession(link.target)}>
-          <MessageSquare size={13} aria-hidden /> 열기
-        </Button>
+        <div className="flex shrink-0 flex-col gap-1.5 @md/task:flex-row">
+          <Button title="다른 세션이 이어서 할 수 있게 인계 노트를 만듭니다" onClick={() => useUI.getState().setWorkDialog({ kind: "handoff", session: link.target })}>
+            <NotebookPen size={13} aria-hidden /> 인계
+          </Button>
+          <Button onClick={() => useUI.getState().openSession(link.target)}>
+            <MessageSquare size={13} aria-hidden /> 열기
+          </Button>
+        </div>
       )}
     </div>
   );

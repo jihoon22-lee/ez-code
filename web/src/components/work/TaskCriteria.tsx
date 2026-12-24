@@ -1,10 +1,12 @@
 // The acceptance criteria of an open task. What an agent has marked looks
 // other than what the user has: it still needs the user's eyes.
 import { useState } from "react";
-import { Bot, Check, Plus, X } from "lucide-react";
-import type { Task, TaskCriterion } from "../../lib/work";
+import { Bot, Check, Plus, SearchCheck, X } from "lucide-react";
+import { assignedSession, type Task, type TaskCriterion } from "../../lib/work";
 import { isImeEnter } from "../../lib/shortcuts";
 import { cn } from "../../lib/utils";
+import { useAppStore } from "../../store/app-store";
+import { useUI } from "../../store/ui-store";
 import { keepWorkDraft, useWorkDraftKeys } from "../../store/work-drafts";
 import { Ago } from "../../ui/elapsed";
 import { Button } from "../../ui/primitives";
@@ -15,7 +17,7 @@ import { SavedLine } from "./SavedLine";
 import type { TaskEditor } from "./task-editor";
 import { keepText, textDraft, textKey, useTextDraft } from "./use-text-draft";
 
-export function TaskCriteria({ task, editor }: { task: Task; editor: TaskEditor }) {
+export function TaskCriteria({ task, editor, project }: { task: Task; editor: TaskEditor; project: string }) {
   const key = (c: TaskCriterion) => textKey(task.id, `criterion-${editor.origin(c.id)}`);
   const [problem, setProblem] = useState("");
   // Texts for a criterion that is no longer there, also from before the panel was closed.
@@ -25,7 +27,13 @@ export function TaskCriteria({ task, editor }: { task: Task; editor: TaskEditor 
     return draft ? [{ key, text: draft.text }] : [];
   });
   return (
-    <Section title="완료 조건" extra={<CriteriaCount task={task} className="text-[12px]" />}>
+    <Section title="완료 조건" extra={
+        <>
+          <CriteriaCount task={task} className="text-[12px]" />
+          <ReviewButton task={task} project={project} />
+        </>
+      }
+    >
       <ul className="space-y-0.5">
         {task.criteria.map((c) => (
           <Criterion key={editor.origin(c.id)} criterion={c} draft={key(c)} base={task.revision} editor={editor} />
@@ -50,6 +58,18 @@ export function TaskCriteria({ task, editor }: { task: Task; editor: TaskEditor 
       ))}
       <NewCriterion task={task} editor={editor} />
     </Section>
+  );
+}
+
+/** Once a session has worked on the task, another one can hold the result against the criteria. */
+function ReviewButton({ task, project }: { task: Task; project: string }) {
+  const session = assignedSession(task)?.target;
+  const known = useAppStore((s) => Boolean(session && s.sessionsByKey[session]));
+  if (!known || !task.criteria.length || (task.status !== "doing" && task.status !== "review")) return null;
+  return (
+    <Button size="xs" className="touch-hit ml-auto" title="다른 세션이 변경을 완료 조건에 맞춰 봅니다" onClick={() => useUI.getState().setWorkDialog({ kind: "review", task: { ...task, project } })}>
+      <SearchCheck size={12} aria-hidden /> 리뷰 맡기기
+    </Button>
   );
 }
 

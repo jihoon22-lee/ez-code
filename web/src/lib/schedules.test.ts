@@ -180,10 +180,10 @@ describe("the form", () => {
   it("sends every target field, so switching targets clears the other one", () => {
     expect(formBody(newSession(), SEOUL)).toEqual({
       title: "", text: "점검해 줘", project: "proj", workspace: "ws", session: "", provider: "p", agent: "build", model: "fixture/local",
-      variant: "", worktree: false, task: "", repeat: "daily", days: 0, minute: 540, at: 0, every: 0, maxRuns: 0, until: "", enabled: true,
+      variant: "", preset: "", worktree: false, task: "", repeat: "daily", days: 0, minute: 540, at: 0, every: 0, maxRuns: 0, until: "", enabled: true,
     });
-    const session = formBody(newSession({ target: "session", session: "p~s1", title: "  아침 ", variant: "high", worktree: true }), SEOUL);
-    expect(session).toMatchObject({ session: "p~s1", provider: "", agent: "", model: "", variant: "", worktree: false, title: "아침" });
+    const session = formBody(newSession({ target: "session", session: "p~s1", title: "  아침 ", variant: "high", preset: "r1", worktree: true }), SEOUL);
+    expect(session).toMatchObject({ session: "p~s1", provider: "", agent: "", model: "", variant: "", preset: "", worktree: false, title: "아침" });
   });
 
   it("turns weekly and once into the Daemon's fields", () => {

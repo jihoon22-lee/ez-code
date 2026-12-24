@@ -2,10 +2,13 @@
 import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { componentFixture, input, pending, provider, type Call } from "../../../tests/component-fixture";
+import type { AgentPreset } from "../../lib/presets";
 import { rememberedChoice } from "../../lib/session-choice";
 import { useAppStore } from "../../store/app-store";
 import { useToasts } from "../../store/toast-store";
 import { getFocusedSessionKey, useUI } from "../../store/ui-store";
+import { projectCommands } from "../../store/flow";
+import { reloadPresets } from "../../store/presets";
 import type { ListedTask } from "../../store/work";
 import { AssignDialog } from "./AssignDialog";
 
@@ -15,7 +18,10 @@ const assigned = (session = "fixture~ses_new") => ({ session, workspace: "w", ta
 const lost = () => Promise.reject(new TypeError("Failed to fetch"));
 
 let answer: (call: Call) => unknown;
-const { render, get, button, click, writes, calls } = componentFixture((call) => answer(call));
+let checks: string[];
+let presets: AgentPreset[];
+const commands = () => ({ commands: checks.map((name) => ({ id: name, kind: "check", name, script: "make", timeout: 60 })) });
+const { render, get, button, click, writes, calls } = componentFixture((call) => (call.url.endsWith("/commands") ? commands() : call.url === "/api/presets" ? presets : answer(call)));
 const onClose = vi.fn();
 const show = (over: ListedTask = task) => render(<AssignDialog task={over} onClose={onClose} />);
 const select = async (field: HTMLSelectElement, value: string) =>
@@ -23,11 +29,14 @@ const select = async (field: HTMLSelectElement, value: string) =>
     field.value = value;
     field.dispatchEvent(new Event("change", { bubbles: true }));
   });
+const open = (trigger: HTMLElement) => act(async () => void trigger.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 })));
 const alert = () => get("[role=alert]").textContent;
 
 beforeEach(() => {
   onClose.mockReset();
   answer = () => assigned();
+  checks = [];
+  presets = [];
   useAppStore.setState({ providers: [{ ...provider, storageScope: "store" }] });
 });
 
@@ -115,7 +124,8 @@ it("says that no Provider is running, for a new session and for one that is ther
 it("shows what the chosen session will read", async () => {
   answer = ({ url }) => ({ text: `글 ${url.split("?")[1]}` });
   await show();
-  expect(calls).toHaveLength(0);
+  const read = () => calls.filter(({ url }) => url.includes("/prompt"));
+  expect(read()).toHaveLength(0);
   await click("보낼 내용 보기");
   expect(get("[role=dialog] pre").textContent).toBe("글 provider=fixture");
   await click("기존 세션");
@@ -134,4 +144,41 @@ it("leads to the Worktrees of the Project when a new one is refused, and to noth
   expect(useUI.getState().flowDialog).toEqual({ kind: "worktrees", project: "p" });
   // What was chosen here stays while the user puts one away.
   expect(onClose).not.toHaveBeenCalled();
+});
+
+it("opens the session with the role that is picked, whose choice stays the user's to change", async () => {
+  presets = [
+    { id: "r1", name: "검토자", provider: "fixture", model: "mock/two", agent: "plan", instructions: "고치지 말고 찾기", revision: 1, updated: 1 },
+    { id: "r2", name: "없는 모델", provider: "fixture", model: "mock/gone", agent: "", instructions: "", revision: 1, updated: 1 },
+  ];
+  await show();
+  await act(reloadPresets);
+  const menu = () => get("[aria-label^=역할]");
+  await open(menu());
+  const [none, reviewer, gone] = document.querySelectorAll<HTMLElement>("[role^=menuitem]");
+  expect([none.textContent, reviewer.textContent]).toEqual(["역할 없음", "검토자Local, mock/two, plan"]);
+  expect(gone.getAttribute("aria-disabled")).toBe("true");
+  expect(gone.textContent).toContain("mock/gone 모델이 목록에 없습니다");
+  await click(reviewer);
+  expect(menu().getAttribute("aria-label")).toBe("역할: 검토자, 바꾸기");
+  const [, model] = document.querySelectorAll<HTMLSelectElement>("[role=dialog] select");
+  expect(model.value).toBe("mock/two");
+  await select(model, "mock/one");
+  await click("맡기기");
+  expect(writes()[0].body).toMatchObject({ preset: "r1", provider: "fixture", model: "mock/one", agent: "plan" });
+});
+
+it("has failed checks go back to the session when that is asked for, before the task is given", async () => {
+  checks = ["시험"];
+  answer = ({ method, body }) => (method === "PATCH" ? { ...task, ...body, revision: 4, history: [] } : assigned());
+  await show();
+  await act(() => projectCommands.reload("p"));
+  const box = Array.from(document.querySelectorAll("[role=dialog] label")).find((l) => l.textContent?.includes("돌려보내기"))!;
+  expect(box.textContent).toBe("일을 마치면 검사하고, 실패하면 3번까지 돌려보내기");
+  await click(box.querySelector("input")!);
+  await click("맡기기");
+  expect(writes().map(({ url, method, body }) => [method, url, body.retry])).toEqual([
+    ["PATCH", "/api/projects/p/tasks/t1", true],
+    ["POST", "/api/projects/p/tasks/t1/assign", undefined],
+  ]);
 });

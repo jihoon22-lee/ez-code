@@ -11,6 +11,8 @@ export interface DraftLaunch {
   agent: string;
   /** "" keeps the model's default. */
   variant: string;
+  /** ID of the role preset whose instructions the session gets; "" for none. */
+  preset?: string;
   /** Trimmed; "" opens the session without sending. */
   prompt: string;
 }
@@ -104,6 +106,7 @@ export async function launchDraft(deps: DraftLaunchDeps, draft: DraftLaunch): Pr
       provider: draft.provider.id,
       model,
       agent: draft.agent,
+      ...(draft.preset ? { preset: draft.preset } : {}),
       title: prompt ? prompt.slice(0, 60) : "",
     },
   });
