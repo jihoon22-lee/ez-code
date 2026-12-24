@@ -507,19 +507,19 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 }));
 
-/** Whether a Project's answer covers every Provider (not one carried over from before the question). */
-function answered(project: Project): boolean {
-  return project.configTrusted === true && project.configTrustCarried !== true;
+/** How many of the questions about a Project are answered. One carried over from before the question is not. */
+function answers(project: Project): number {
+  return Number(project.configTrusted === true && project.configTrustCarried !== true) + Number(project.configTrustClaude === true);
 }
 
 // Whichever way the Projects changed (the stream, a state read, this page's
-// own PATCH), one that now has the answer it lacked is told to its listeners.
+// own PATCH), one that now has an answer it lacked is told to its listeners.
 useAppStore.subscribe((state, prev) => {
   if (state.projects === prev.projects) return;
   const before = new Map(prev.projects.map((project) => [project.id, project]));
   for (const project of state.projects) {
     const was = before.get(project.id);
-    if (!was || answered(was) || !answered(project)) continue;
+    if (!was || answers(project) <= answers(was)) continue;
     for (const fn of listeners.trustAnswered) {
       try {
         fn(project.id);

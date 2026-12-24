@@ -512,7 +512,7 @@ func TestClaudeIsTrustedByAnAnswerOfItsOwn(t *testing.T) {
 	if now, _ := answer(second, `{"configTrustClaude":true}`); now.ConfigTrusted || askedThrough(t, f, claude, second) != nil {
 		t.Errorf("accepted for Claude Code alone: %+v", now)
 	}
-	if err := askedThrough(t, f, f.reads, second); !errors.Is(err, errConfigUntrusted) || !strings.Contains(err.Error(), "OpenCode") {
+	if err := askedThrough(t, f, f.reads, second); !errors.Is(err, errConfigUntrusted) || strings.Contains(err.Error(), "Claude") {
 		t.Errorf("OpenCode there: %v", err)
 	}
 

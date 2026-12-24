@@ -1009,19 +1009,41 @@ func TestClaudeRulesForAProjectAround(t *testing.T) {
 		}
 	}
 
-	c, _ := startStagedClaude(t)
-	c.p.boundary, c.p.upstream = true, true
-	if err := c.state.readSavedGrants(t.Context(), c.p); err != nil {
-		t.Fatal(err)
-	}
-	for name, want := range map[string]string{"in": "applied", "in [1]": "unverified"} {
-		c.register(Project{ID: "p2", Name: "Other", Directory: filepath.Join(c.work, name), ConfigTrustClaude: true, Workspaces: []Workspace{{ID: "w2", Directory: filepath.Join(c.work, name)}}})
-		c.state.mu.Lock()
-		status, reason := c.state.projectScopeStatus(c.p)
-		c.state.mu.Unlock()
-		if status != want || strings.Contains(reason, "다른 Project 안에") != (want != "applied") {
-			t.Errorf("%s: %s, %q", name, status, reason)
+	// Where no pattern can tell them apart, all of the Project around is asked
+	// about, the session's own files with it.
+	for inner, want := range map[string]string{"/o/p/in [1]": "Read(//o/p/**)", `/o/d\e/f?`: "Read(//o/d*e/**)"} {
+		c := &claudeChat{dir: inner, permissions: []any{
+			obj{"action": "external_directory", "resource": filepath.Dir(inner) + "/*", "effect": "ask"},
+			obj{"action": "external_directory", "resource": inner + "/*", "effect": "allow"},
+		}}
+		if ask := c.rules(true)["ask"].([]string); !slices.Contains(ask, want) || !slices.Contains(ask, strings.Replace(want, "Read", "Edit", 1)) {
+			t.Errorf("a session in %s asks about %q", inner, ask)
 		}
+	}
+}
+
+// While it plans, an agent draws and reads without a question, and is asked
+// about what it would write into the Project's tasks and notes.
+func TestClaudeAsksBeforeItKeepsSomethingWhilePlanning(t *testing.T) {
+	c, stage := startStagedClaude(t)
+	sid := c.create(claudePlan, "anthropic/haiku")
+	p := c.turn(stage, sid, "Plan")
+	use := func(call, tool string, input obj) string {
+		name := "mcp__" + claudeTools + "__" + tool
+		p.says(claudeAnswers("msg_"+call, claudeCallsAs(call, name, input)))
+		p.says(obj{"type": "control_request", "request_id": "r_" + call, "request": obj{"subtype": "can_use_tool", "tool_name": name, "input": input,
+			"tool_use_id": call, "mcp_server": obj{"source": "sdk", "name": claudeTools}}})
+		return "r_" + call
+	}
+	for call, tool := range map[string]string{"toolu_1": "ez_surface", "toolu_2": "ez_tasks", "toolu_3": "ez_notes"} {
+		id := use(call, tool, obj{})
+		if answer := object(p.hears(t, "control_response")["response"]); answer["request_id"] != id || object(answer["response"])["behavior"] != "allow" {
+			t.Errorf("%s: %v", tool, answer)
+		}
+	}
+	use("toolu_4", "ez_note_write", obj{"text": "What I found"})
+	if card := c.asked("permission.asked"); !strings.Contains(agentLine(obj{"": card.Title + card.Prompt}), "ez_note_write") {
+		t.Errorf("the card says %+v", card)
 	}
 }
 

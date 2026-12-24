@@ -545,6 +545,11 @@ type nativeModelSpeed struct {
 	Faster bool   `json:"faster"`
 }
 
+type agentText struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
+
 type nativeCatalog struct {
 	speeds         map[string]nativeModelSpeed
 	variants       map[string][]string
@@ -554,6 +559,8 @@ type nativeCatalog struct {
 	// only primary agents; an existing session may keep using its own stored
 	// agent (for example a sub-agent session in "general") while Native lists it.
 	listedAgents []string
+	// agentTexts is what a CLI calls its modes, where that is not their ID.
+	agentTexts   map[string]agentText
 	defaultModel string
 	// todo says that the agents have a tool to keep a to-do list with.
 	todo bool
@@ -635,6 +642,12 @@ func (p *Provider) discoverChoices(ctx context.Context) (*nativeCatalog, error) 
 			continue
 		}
 		options.agents = append(options.agents, id)
+		if name := clippedText(str(m["name"]), 60); name != "" && !strings.EqualFold(name, id) {
+			if options.agentTexts == nil {
+				options.agentTexts = map[string]agentText{}
+			}
+			options.agentTexts[id] = agentText{name, clippedText(str(m["description"]), 400)}
+		}
 	}
 	slices.Sort(options.agents)
 	slices.Sort(options.listedAgents)

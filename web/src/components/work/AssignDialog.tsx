@@ -3,8 +3,8 @@
 // starts from what the Project was last used with.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CalendarPlus, ChevronRight, FolderGit2, Send } from "lucide-react";
-import { needsProjectTrust } from "../../lib/project-trust";
-import { choosesMode, choosesModel } from "../../lib/provider-protocols";
+import { pendingTrust } from "../../lib/project-trust";
+import { choosesMode, choosesModel, modeName } from "../../lib/provider-protocols";
 import { isRefusal } from "../../lib/refusal";
 import { onlineProviders, rememberChoice, settleChoice, type SessionChoice } from "../../lib/session-choice";
 import type { Project, Provider, Session } from "../../lib/types";
@@ -59,7 +59,7 @@ export function AssignDialog({ task: given, onClose }: { task: ListedTask; onClo
   const provider = online.find((p) => p.id === (target === "session" ? chosen?.provider : choice?.provider));
   const workspace = project?.workspaces.find((w) => w.id === choice?.workspace);
   const ownTree = worktree && Boolean(workspace?.branch);
-  const untrusted = needsProjectTrust(useAppStore((s) => s.features), project, provider ? [provider] : []);
+  const untrusted = pendingTrust(useAppStore((s) => s.features), project, provider ? [provider] : [])[0];
   const ready = Boolean(project && provider && !untrusted && (target === "session" ? chosen : choice?.model && choice.agent));
 
   async function give() {
@@ -113,7 +113,7 @@ export function AssignDialog({ task: given, onClose }: { task: ListedTask; onClo
           </div>
         )}
 
-        {untrusted && project && <ProjectTrustNotice project={project} />}
+        {untrusted && project && <ProjectTrustNotice project={project} question={untrusted} />}
         {target === "session" ? (
           <ExistingSession sessions={sessions} providers={providers} chosen={chosen} assigned={before} disabled={busy} onChange={setSession} />
         ) : online.length === 0 || !project || !choice ? (
@@ -216,7 +216,7 @@ function NewSession({
     <div className="grid gap-2 sm:grid-cols-2">
       {select("Provider", "provider", providers.map((p) => ({ id: p.id, label: p.name })))}
       {(!provider || choosesModel(provider)) && select("모델", "model", same(provider?.models))}
-      {(!provider || choosesMode(provider)) && select("에이전트 모드", "agent", same(provider?.agents))}
+      {(!provider || choosesMode(provider)) && select("에이전트 모드", "agent", (provider?.agents ?? []).map((id) => ({ id, label: modeName(provider, id) })))}
       {variants.length > 0 && select("추론 강도", "variant", [{ id: "", label: "기본 강도" }, ...same(variants)])}
       {project.workspaces.length > 1 && select("작업 경로", "workspace", project.workspaces.map((w) => ({ id: w.id, label: workspaceLabel(w) })))}
     </div>

@@ -4,9 +4,10 @@
 // without growing the main bundle.
 
 import { ApiError } from "./api";
+import { CLAUDE_CODE } from "./provider-protocols";
 import type { Project, Provider } from "./types";
 
-/** The Daemon keeps a per-Project answer about the repository's own OpenCode config. */
+/** The Daemon keeps a per-Project answer about the repository's own agent config. */
 export const PROJECT_TRUST_FEATURE = "project-trust-v1";
 /**
  * The Daemon tells a trust that came over from before the question
@@ -19,21 +20,23 @@ export const PROJECT_UNTRUSTED_CODE = "project-untrusted";
 /** The refusal of a path that is too wide to register without a confirmation. */
 export const PROJECT_PATH_WIDE_CODE = "project-path-wide";
 
-export const TRUST_ANSWER_LABEL = "이 저장소의 OpenCode 설정을 신뢰합니다";
+export const TRUST_ANSWER_LABEL = "이 저장소의 에이전트 설정을 신뢰합니다";
 export const TRUST_ANSWER_HELP =
-  "신뢰하면 등록하는 즉시 저장소의 .opencode 플러그인과 MCP 명령이 이 계정 권한으로 실행되고, 저장소의 권한 규칙에 따라 승인 요청 없이 진행되는 작업이 생길 수 있습니다.";
+  "신뢰하면 등록하는 즉시 저장소에 든 플러그인과 MCP 명령(.opencode 등)이 이 계정 권한으로 실행되고, 저장소의 권한 규칙에 따라 승인 요청 없이 진행되는 작업이 생길 수 있습니다.";
 export const TRUST_ANSWER_LATER =
-  "선택하지 않아도 프로젝트는 등록되지만, 프로젝트 설정에서 신뢰하기 전까지 OpenCode 세션을 시작할 수 없습니다.";
+  "선택하지 않아도 프로젝트는 등록되지만, 프로젝트 설정에서 신뢰하기 전까지 저장소 설정을 읽는 에이전트의 세션은 시작할 수 없습니다.";
 export const TRUST_ANSWER_LATER_IMPORT =
-  "선택하지 않으면 기존 세션은 가져올 수 없습니다. 프로젝트 폴더는 등록되지만, 프로젝트 설정에서 신뢰하기 전까지 OpenCode 세션을 시작할 수 없습니다.";
-export const TRUST_NOTICE_TITLE = "이 저장소의 OpenCode 설정을 아직 신뢰하지 않았습니다";
+  "선택하지 않으면 기존 세션은 가져올 수 없습니다. 프로젝트 폴더는 등록되지만, 프로젝트 설정에서 신뢰하기 전까지 저장소 설정을 읽는 에이전트의 세션은 시작할 수 없습니다.";
+export const TRUST_NOTICE_TITLE = "이 저장소의 에이전트 설정을 아직 신뢰하지 않았습니다";
 export const TRUST_NOTICE_BODY =
-  "신뢰하면 저장소의 .opencode 플러그인과 MCP 명령이 이 계정 권한으로 실행되고, 저장소의 권한 규칙이 적용됩니다. 신뢰하기 전에는 OpenCode 세션을 시작할 수 없습니다.";
-export const TRUST_CARRIED_TITLE = "이 Provider로는 이 저장소의 OpenCode 설정을 아직 확인하지 않았습니다";
+  "신뢰하면 저장소에 든 플러그인과 MCP 명령(.opencode 등)이 이 계정 권한으로 실행되고, 저장소의 권한 규칙이 적용됩니다. 신뢰하기 전에는 저장소 설정을 읽는 에이전트의 세션을 시작할 수 없습니다.";
+export const TRUST_CLAUDE_TITLE = "이 저장소의 Claude Code 설정을 아직 신뢰하지 않았습니다";
+export const TRUST_CLAUDE_BODY =
+  "신뢰하면 Claude Code가 이 폴더와 상위 폴더의 .claude/settings.json, .claude/settings.local.json, .mcp.json을 따릅니다. 여기에 적힌 Hook과 MCP 서버는 첫 메시지를 보내기 전부터 이 계정 권한으로 실행됩니다. 권한 모드, 허용 규칙, 저장소의 에이전트와 스킬에 따라 승인 요청 없이 진행되는 작업이 생길 수 있습니다. 신뢰하기 전에는 이 저장소에서 Claude Code 세션을 시작할 수 없습니다.";
+export const TRUST_CARRIED_TITLE = "이 Provider로는 이 저장소의 에이전트 설정을 아직 확인하지 않았습니다";
 export const TRUST_CARRIED_BODY =
-  "이전 버전에서 신뢰한 저장소지만, 이 Provider는 그 설정을 아직 읽은 적이 없습니다. 신뢰를 확인하면 저장소의 .opencode 플러그인과 MCP 명령이 이 계정 권한으로 실행되고, 저장소의 권한 규칙이 적용됩니다.";
+  "이전 버전에서 신뢰한 저장소지만, 이 Provider는 그 설정을 아직 읽은 적이 없습니다. 신뢰를 확인하면 저장소에 든 플러그인과 MCP 명령(.opencode 등)이 이 계정 권한으로 실행되고, 저장소의 권한 규칙이 적용됩니다.";
 export const TRUST_ACCEPT_LABEL = "저장소 설정 신뢰";
-export const TRUSTED_LINE = "이 저장소의 OpenCode 설정을 신뢰합니다. 신뢰를 거두려면 프로젝트 등록을 해제하세요.";
 export const WIDE_CONFIRM_LABEL = "그대로 등록";
 export const WIDE_CONFIRM_ADD_LABEL = "그대로 추가";
 export const WIDE_CONFIRM_IMPORT_LABEL = "그대로 가져오기";
@@ -42,22 +45,42 @@ export function hasProjectTrust(features: readonly string[]): boolean {
   return features.includes(PROJECT_TRUST_FEATURE);
 }
 
-/** True when the Provider reads a repository's own config, which only `enableProjectConfig: false` turns off. */
-export function readsProjectConfig(provider: Pick<Provider, "enableProjectConfig">): boolean {
-  return provider.enableProjectConfig !== false;
+/**
+ * What the user is asked about. Claude Code runs hooks and servers the usual
+ * question does not name, so it has an answer of its own.
+ */
+export type TrustQuestion = "repository" | "claude";
+
+type AsksFor = Pick<Provider, "enableProjectConfig" | "configTrustCarrier"> & Partial<Pick<Provider, "protocol">>;
+
+/** True when the usual question is about the Provider: it reads a repository's own config, which only `enableProjectConfig: false` turns off. */
+export function readsProjectConfig(provider: AsksFor): boolean {
+  return provider.enableProjectConfig !== false && provider.protocol !== CLAUDE_CODE;
+}
+
+/** The questions about the Project that these Providers still wait for. */
+export function pendingTrust(
+  features: readonly string[],
+  project: Pick<Project, "configTrusted" | "configTrustCarried" | "configTrustClaude"> | undefined,
+  providers: readonly AsksFor[],
+): TrustQuestion[] {
+  const due: TrustQuestion[] = [];
+  if (repositoryTrustDue(features, project, providers)) due.push("repository");
+  if (project && project.configTrustClaude !== true && providers.some((p) => p.protocol === CLAUDE_CODE)) due.push("claude");
+  return due;
 }
 
 /**
- * Whether the Project still waits for the answer. An older Daemon sends no
+ * Whether the Project still waits for the usual answer. An older Daemon sends no
  * `configTrusted` and no token, and then nothing is asked. A Project whose
  * Providers all skip project config has nothing to trust either. A trust
  * that came over from before the question covers only the Providers that
  * read the config then, so it is asked about for any other.
  */
-export function needsProjectTrust(
+function repositoryTrustDue(
   features: readonly string[],
   project: Pick<Project, "configTrusted" | "configTrustCarried"> | undefined,
-  providers: readonly Pick<Provider, "enableProjectConfig" | "configTrustCarrier">[],
+  providers: readonly AsksFor[],
 ): boolean {
   if (!project || !hasProjectTrust(features)) return false;
   if (project.configTrusted === false) return providers.some(readsProjectConfig);
@@ -66,9 +89,13 @@ export function needsProjectTrust(
   return providers.some((provider) => readsProjectConfig(provider) && provider.configTrustCarrier !== true);
 }
 
-/** Whether the Project has the answer, as far as this Daemon says. */
-export function projectTrusted(features: readonly string[], project: Pick<Project, "configTrusted"> | undefined): boolean {
-  return Boolean(project) && hasProjectTrust(features) && project?.configTrusted === true;
+/** What the user has trusted of the Project, and how to take it back; "" for nothing. */
+export function trustedLine(features: readonly string[], project: Pick<Project, "configTrusted" | "configTrustClaude"> | undefined): string {
+  const what = [
+    hasProjectTrust(features) && project?.configTrusted === true && "에이전트 설정",
+    project?.configTrustClaude === true && "Claude Code 설정",
+  ].filter(Boolean);
+  return what.length ? `이 저장소의 ${what.join("과 ")}을 신뢰합니다. 신뢰를 거두려면 프로젝트 등록을 해제하세요.` : "";
 }
 
 export interface TrustAnswer {

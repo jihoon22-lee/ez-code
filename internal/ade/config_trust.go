@@ -298,14 +298,14 @@ func (t *configTrust) refusal(provider, directory string) error {
 		return errConfigUntrusted
 	}
 	name := folder.name
-	return &configRefusal{above: true, sentence: "상위 폴더의 Project(" + name + ")가 저장소 설정(OpenCode 플러그인, MCP 명령, 권한 규칙)의 신뢰를 기다리고 있습니다. OpenCode는 상위 폴더의 설정도 함께 읽으므로 그 Project를 신뢰한 뒤 사용하세요."}
+	return &configRefusal{above: true, sentence: "상위 폴더의 Project(" + name + ")가 저장소 설정(플러그인, MCP 명령, 권한 규칙)의 신뢰를 기다리고 있습니다. 에이전트는 상위 폴더의 설정도 함께 읽으므로 그 Project를 신뢰한 뒤 사용하세요."}
 }
 
 // errConfigUntrusted is what a request scoped to an untrusted directory ends
 // with, before anything is sent to Native (codeProjectUntrusted). Every
 // refusal of the gate is this error (errors.Is), some with a sentence of
 // their own (configRefusal).
-var errConfigUntrusted = errors.New("이 Project의 저장소 설정(OpenCode 플러그인, MCP 명령, 권한 규칙)을 아직 신뢰하지 않았습니다. Project 설정에서 신뢰한 뒤 사용하세요.")
+var errConfigUntrusted = errors.New("이 Project의 저장소 설정(플러그인, MCP 명령, 권한 규칙)을 아직 신뢰하지 않았습니다. Project 설정에서 신뢰한 뒤 사용하세요.")
 
 // configRefusal is errConfigUntrusted with the sentence that says why.
 type configRefusal struct {
@@ -321,7 +321,7 @@ func (e *configRefusal) Is(target error) bool { return target == errConfigUntrus
 // errConfigCarried refuses a Provider the Project's trust does not cover:
 // the trust came over from before the question, and this Provider did not
 // read the config then (applyProjectConfigCarry).
-var errConfigCarried = &configRefusal{sentence: "이 Project의 저장소 설정(OpenCode 플러그인, MCP 명령, 권한 규칙)은 이전 버전에서 신뢰한 것으로 이어졌지만, 이 Provider는 아직 그 설정을 읽은 적이 없습니다. Project 설정에서 신뢰를 확인한 뒤 사용하세요."}
+var errConfigCarried = &configRefusal{sentence: "이 Project의 저장소 설정(플러그인, MCP 명령, 권한 규칙)은 이전 버전에서 신뢰한 것으로 이어졌지만, 이 Provider는 아직 그 설정을 읽은 적이 없습니다. Project 설정에서 신뢰를 확인한 뒤 사용하세요."}
 
 // errConfigLeft refuses a folder that left the registry, and those below it,
 // until it is registered again: a request about it was looked up before it
@@ -381,9 +381,9 @@ func (p *Provider) worded(err error) error {
 		return err
 	}
 	if err == error(errConfigCarried) {
-		err = errConfigUntrusted // the answer that is there is about OpenCode
+		err = errConfigUntrusted // the answer that is there is about other files
 	}
-	words := strings.NewReplacer("OpenCode 플러그인, MCP 명령, 권한 규칙", claudeRepository, "OpenCode는", "Claude Code는")
+	words := strings.NewReplacer("플러그인, MCP 명령, 권한 규칙", claudeRepository, "에이전트는", "Claude Code는")
 	return &configRefusal{above: heldAbove(err), sentence: words.Replace(trustSentence(err))}
 }
 

@@ -170,6 +170,7 @@ function EntryRow({ parts, entry }: { parts: MenuParts; entry: MenuEntry }) {
       {entry.icon && <span className={cn("shrink-0", entry.disabled ? "opacity-40" : "opacity-80")}>{entry.icon}</span>}
       <span className="flex-1 min-w-0">
         <span className={cn("block truncate", entry.disabled && "opacity-50")}>{entry.label}</span>
+        {entry.detail && <span className="block max-w-[320px] text-[12px] text-dim whitespace-normal">{entry.detail}</span>}
         {entry.disabled && entry.reason && <span className="block text-[12px] text-dim whitespace-normal">{entry.reason}</span>}
       </span>
       {hint && <span className={cn("text-[12px] font-mono text-faint shrink-0", entry.disabled && "opacity-50")}>{hint}</span>}

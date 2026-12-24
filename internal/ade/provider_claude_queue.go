@@ -23,6 +23,7 @@ type claudeQueued struct {
 	files         []any  // the images, for the conversation
 	content       []obj  // for Claude Code
 	command       bool
+	button        bool // ez-code's own command for a summary; an ID of a client's could look like its
 	link          *agentMessageLink
 
 	stopped  bool       // the user does not want it sent any more
@@ -162,7 +163,7 @@ func (a *claudeAdapter) hand(c *claudeChat, q *claudeQueued) error {
 		c.halt = nil
 		a.mu.Unlock()
 	}()
-	if q.command && !claudeButton(q.uuid) {
+	if q.command && !q.button {
 		if err := a.permitted(ctx, c, q); err != nil {
 			return err
 		}
@@ -237,7 +238,7 @@ func (a *claudeAdapter) send(c *claudeChat, p *claudeProcess, q *claudeQueued) e
 	defer a.mu.Unlock()
 	if err != nil {
 		c.queue = slices.DeleteFunc(c.queue, func(o *claudeQueued) bool { return o == q })
-	} else if c.title == "" && !claudeButton(q.uuid) {
+	} else if c.title == "" && !q.button {
 		c.title = claudeTitle(q.text)
 		a.titled(c)
 	}
@@ -367,7 +368,7 @@ func (a *claudeAdapter) compact(c *claudeChat) error {
 	if empty {
 		return errClaudeEmpty
 	}
-	return a.submit(c, &claudeQueued{uuid: claudeNewID()[:32] + claudeMark, text: claudeCompact, written: claudeCompact, command: true,
+	return a.submit(c, &claudeQueued{uuid: claudeNewID()[:32] + claudeMark, text: claudeCompact, written: claudeCompact, command: true, button: true,
 		content: []obj{{"type": "text", "text": claudeCompact}}})
 }
 

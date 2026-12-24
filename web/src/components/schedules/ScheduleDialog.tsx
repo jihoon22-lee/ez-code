@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ApiError } from "../../lib/api";
 import { createSchedule, formBody, formProblem, updateSchedule, type ScheduleForm, type ZoneSpec } from "../../lib/schedules";
 import type { ScheduleNotice } from "../../lib/schedule-notices";
-import { choosesMode, choosesModel } from "../../lib/provider-protocols";
+import { choosesMode, choosesModel, modeName } from "../../lib/provider-protocols";
 import type { Project, Provider, Session } from "../../lib/types";
 import { workspaceLabel } from "../../lib/utils";
 import { isOpen, STATUS_LABEL } from "../../lib/work";
@@ -315,7 +315,7 @@ function NewSessionFields({
         {(gone.model || !provider || choosesModel(provider)) &&
           select("모델", shown.model, (model) => ({ model }), [...kept(gone.model, shown.model), ...named(provider?.models)])}
         {(gone.agent || !provider || choosesMode(provider)) &&
-          select("에이전트 모드", shown.agent, (agent) => ({ agent }), [...kept(gone.agent, shown.agent), ...named(provider?.agents)])}
+          select("에이전트 모드", shown.agent, (agent) => ({ agent }), [...kept(gone.agent, shown.agent), ...(provider?.agents ?? []).map((id) => ({ id, label: modeName(provider, id) }))])}
         {(variants.length > 0 || gone.variant) &&
           select("추론 강도", shown.variant, (variant) => ({ variant }), [{ id: "", label: "기본 강도" }, ...kept(gone.variant, shown.variant), ...named(variants)])}
       </div>

@@ -680,30 +680,8 @@ func (s *State) projectScopeStatus(p *Provider) (string, string) {
 		return "unverified", "저장된 ‘항상 허용’을 아직 확인하지 못했습니다."
 	case s.projectScope.failing(p.ID):
 		return "unverified", "일부 세션에 Project 경계 규칙을 적용하지 못했습니다. 그 세션에는 프롬프트를 보내지 않습니다."
-	case p.Protocol == protocolClaude && s.claudeUnsaid():
-		return "unverified", "다른 Project 안에 등록된 폴더의 이름에 Claude Code의 규칙으로 구분할 수 없는 문자가 있습니다. 그 폴더의 세션이 바깥 Project의 파일을 묻지 않고 사용할 수 있습니다."
 	}
 	return "applied", ""
-}
-
-// claudeUnsaid reports whether a registered folder lies in one of another
-// Project in a way the rules of Claude Code cannot tell (see claudeBeside).
-// Called with s.mu held.
-func (s *State) claudeUnsaid() bool {
-	registry := s.scopeRegistryLocked()
-	for _, outer := range registry {
-		for _, inner := range registry {
-			for _, out := range outer.directories {
-				if inner.id != outer.id && slices.ContainsFunc(inner.directories, func(in string) bool {
-					_, ok := claudeBeside(out, in)
-					return in != out && claudeWithin(out, in) && !ok
-				}) {
-					return true
-				}
-			}
-		}
-	}
-	return false
 }
 
 // providerCapabilities is p's capabilities with the ones the Daemon decides

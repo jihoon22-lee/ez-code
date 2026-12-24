@@ -674,8 +674,9 @@ func claudeLasting(r obj, home, dir string) (g claudeGrant) {
 // match, whatever their order; among the Daemon's the last one decides. A
 // folder that is allowed again later therefore gets no rule to ask. One that has
 // the session's own folder in it gets them for what lies beside that: with a
-// rule for all of it Claude Code would ask for every file. Monitor goes by the
-// rules for Bash and takes no pattern of its own, PowerShell does.
+// rule for all of it Claude Code would ask for every file. It does where no
+// pattern can tell the two apart. Monitor goes by the rules for Bash and takes
+// no pattern of its own, PowerShell does.
 //
 // Claude Code itself lets an agent write to other chats, and loads a skill
 // whose text runs commands. In the mode that asks nobody it refuses whatever a
@@ -703,15 +704,15 @@ func (c *claudeChat) rules(tools bool) obj {
 			above, ok := strings.CutSuffix(str(later["resource"]), "/*")
 			return ok && later["action"] == "external_directory" && later["effect"] == "allow" && claudeWithin(above, dir)
 		}):
-			if claudeWithin(dir, c.dir) {
-				beside, _ := claudeBeside(dir, c.dir)
+			if beside, ok := claudeBeside(dir, c.dir); ok {
 				for _, pattern := range beside {
 					ask = append(ask, "Read("+pattern+")", "Edit("+pattern+")")
 				}
 				continue
 			}
-			// A bracket would start a choice of letters in such a pattern.
-			dir = strings.NewReplacer("[", "*", "]", "*").Replace(dir)
+			// A bracket would start a choice of letters in such a pattern, and
+			// a backslash would take the letter after it for itself.
+			dir = strings.NewReplacer("[", "*", "]", "*", `\`, "*").Replace(dir)
 			ask = append(ask, "Read(/"+dir+"/**)", "Edit(/"+dir+"/**)")
 		}
 	}

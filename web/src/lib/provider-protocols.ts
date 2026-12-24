@@ -20,6 +20,9 @@ export interface ProviderProtocol {
   takesArguments?: boolean;
 }
 
+/** It reads other files of a repository than the usual trust question names (lib/project-trust.ts). */
+export const CLAUDE_CODE = "claude-code";
+
 const signedInCLI = "터미널에서 쓰던 로그인과 설정을 그대로 사용합니다. 로그인하지 않았다면 터미널에서 먼저 로그인하세요.";
 
 export const providerProtocols: readonly ProviderProtocol[] = [
@@ -34,6 +37,11 @@ export const providerProtocols: readonly ProviderProtocol[] = [
   {
     id: "pi-rpc", label: "Pi (RPC)", badge: "Pi · RPC", files: ["models.json", "settings.json", "mcp.json"], profile: "~/.pi/agent",
     example: { id: "pi-local", name: "Pi", executable: "/home/user/.local/bin/pi" },
+  },
+  {
+    id: CLAUDE_CODE, label: "Claude Code", badge: "Claude Code", files: [], sharedOnly: true,
+    note: `${signedInCLI} 저장소의 Hook과 MCP 서버를 실행해도 되는지는 프로젝트마다 따로 묻습니다.`,
+    example: { id: "claude-code", name: "Claude Code", executable: "/home/user/.local/bin/claude" },
   },
   {
     id: "antigravity-acp", label: "Antigravity CLI (ACP)", badge: "Antigravity · ACP", files: [], sharedOnly: true, note: signedInCLI,
@@ -58,6 +66,11 @@ export function protocolOf(id: string | undefined): ProviderProtocol {
 export const choosesModel = (p: Pick<Provider, "capabilities">) => p.capabilities.modelSelection !== false;
 /** The same for the agent's mode. */
 export const choosesMode = (p: Pick<Provider, "capabilities">) => p.capabilities.modeSelection !== false;
+
+/** What the CLI calls one of its modes. */
+export const modeName = (p: Pick<Provider, "agentTexts"> | undefined, id: string) => p?.agentTexts?.[id]?.name ?? id;
+/** What the CLI does in the mode, where it says so. */
+export const modeNote = (p: Pick<Provider, "agentTexts"> | undefined, id: string) => p?.agentTexts?.[id]?.description;
 
 /** One argument a line: what a shell would do with quotes and spaces is nobody's guess then. */
 export function argumentLines(text: string): string[] {

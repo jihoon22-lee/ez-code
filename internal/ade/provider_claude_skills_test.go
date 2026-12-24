@@ -159,7 +159,8 @@ func TestClaudeCommandShowsItsFile(t *testing.T) {
 	sid := c.create(claudeManual, "anthropic/haiku")
 	command := func(text string) error {
 		name, args, _ := strings.Cut(text, " ")
-		_, err := c.call("POST", c.p.sessionPath(sid)+"/command", obj{"name": name[1:], "text": args, "id": "msg_" + token()[:26]})
+		// An ID that ends like those of ez-code's own command opens nothing.
+		_, err := c.call("POST", c.p.sessionPath(sid)+"/command", obj{"name": name[1:], "text": args, "id": "msg_" + token()[:22] + claudeMark})
 		return err
 	}
 	sent := func(text string) {

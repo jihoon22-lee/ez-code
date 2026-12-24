@@ -37,12 +37,12 @@ import { pasteDecision } from "../lib/paste-decision";
 import { isImeEnter } from "../lib/shortcuts";
 import { retryingRead, transient } from "../lib/retrying-read";
 import { splitSlashCommand } from "../lib/slash-command";
-import { needsProjectTrust } from "../lib/project-trust";
+import { pendingTrust } from "../lib/project-trust";
 import { BOUNDARY_TERMS, hasProjectScope, offersCrossReferences, transferApprovalOf } from "../lib/project-boundary";
 import type { Provider, QueueItem, Session } from "../lib/types";
 import { WORKSPACE_PREPARING } from "../lib/flow";
 import { agentsGoOn } from "../lib/progress";
-import { choosesMode, choosesModel } from "../lib/provider-protocols";
+import { choosesMode, choosesModel, modeName, modeNote } from "../lib/provider-protocols";
 import { cn, isRunningStatus } from "../lib/utils";
 import { newRequestID as requestId } from "../request-id";
 import { streamBus, useAppStore } from "../store/app-store";
@@ -135,7 +135,7 @@ export function Composer({
   // prompts are refused until the answer is given, so it is asked here too.
   const features = useAppStore((s) => s.features);
   const sessionProject = useAppStore((s) => s.projects.find((p) => p.id === session.project));
-  const untrusted = needsProjectTrust(features, sessionProject, provider ? [provider] : []);
+  const untrusted = pendingTrust(features, sessionProject, provider ? [provider] : [])[0];
   // References to other Workspaces and to session results exist only with a
   // Daemon that keeps the Project boundary (lib/project-boundary.ts); it
   // takes them only from a Provider whose sessions it manages.
@@ -886,7 +886,7 @@ export function Composer({
 
   return (
     <div className="shrink-0 px-3 pb-3 pt-1.5 bg-bg">
-      {untrusted && sessionProject && <ProjectTrustNotice project={sessionProject} className="mb-2" />}
+      {untrusted && sessionProject && <ProjectTrustNotice project={sessionProject} question={untrusted} className="mb-2" />}
       {scoped && <BoundaryTransfers session={session} tick={transferTick} />}
       <PrepareStrip workspace={session.workspace} session={session.key} />
       {/* Queued follow-up messages */}
@@ -1292,11 +1292,12 @@ export function Composer({
                     className="inline-flex items-center gap-1 px-2 h-7 rounded-md bg-panel2/70 hover:bg-panel3 border border-border text-[12px] text-dim hover:text-text cursor-pointer disabled:opacity-50"
                   >
                     <Sparkles size={11} className="text-violet shrink-0" />
-                    <span>{session.agent || provider.agents[0]}</span>
+                    <span>{modeName(provider, session.agent || provider.agents[0])}</span>
                   </button>
                 }
                 items={provider.agents.map((a) => ({
-                  label: a,
+                  label: modeName(provider, a),
+                  detail: modeNote(provider, a),
                   onSelect: () => void switchOption("agent", a),
                 }))}
               />

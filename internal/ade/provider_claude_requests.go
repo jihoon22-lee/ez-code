@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"ez-code/internal/tasks"
 )
 
 // claudeAsked is a request of the process that waits for the user.
@@ -32,9 +34,10 @@ func (a *claudeAdapter) request(p *claudeProcess, id string, r obj) {
 	case kind == "mcp_message" && a.bridge != nil && r["server_name"] == claudeTools:
 		a.relay(p, id, object(r["message"]))
 		return
-	case kind == "can_use_tool" && server["source"] == "sdk" && server["name"] == claudeTools:
-		// The tools only draw in ez-code. Their rule covers every mode but the
-		// one for plans.
+	case kind == "can_use_tool" && server["source"] == "sdk" && server["name"] == claudeTools && !claudeKeeps(str(r["tool_name"])):
+		// The rule for ez-code's tools covers every mode but the one for plans.
+		// There an agent may draw and read; what it would write down, the user
+		// is asked about.
 		go p.answer(id, claudeAllow(r))
 		return
 	case kind == "can_use_tool" || kind == "elicitation":
@@ -42,6 +45,13 @@ func (a *claudeAdapter) request(p *claudeProcess, id string, r obj) {
 		return
 	}
 	go p.refuse(id, "ez-code does not answer "+kind)
+}
+
+// claudeKeeps is true for a tool that changes the tasks or notes of the Project.
+func claudeKeeps(name string) bool {
+	return slices.ContainsFunc(tasks.Tools(), func(tool tasks.Tool) bool {
+		return tool.Writes && name == "mcp__"+claudeTools+"__"+tool.Name
+	})
 }
 
 func (a *claudeAdapter) asks(p *claudeProcess, id string, r obj) {
