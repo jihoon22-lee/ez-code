@@ -40,7 +40,7 @@ async function serve(page: Page) {
     }],
     providers: [{
       id: session.provider, name: "Render fixture", version: "fixture", lifecycle: "running", epoch: EPOCH,
-      models: ["demo/demo"], agents: ["build"], health: { api: true, stream: true, process: true },
+      models: ["demo/demo"], agents: ["build"], health: { api: true, stream: true, process: true }, capabilities: { reasons: {} },
     }],
     sessions: [session],
   };

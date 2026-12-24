@@ -94,7 +94,7 @@ async function openBenchPage(
       epoch: "bench-epoch",
       models: ["demo/demo"],
       agents: ["build"],
-      health: { api: true, stream: true, process: true },
+      health: { api: true, stream: true, process: true }, capabilities: { reasons: {} },
     }],
     sessions: opts.sessions,
   };

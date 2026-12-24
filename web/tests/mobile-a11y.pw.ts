@@ -39,7 +39,7 @@ async function serve(page: Page) {
     ],
     providers: [{
       id: "prov", name: "Fixture", version: "fixture", lifecycle: "running", epoch: EPOCH,
-      models: ["demo/demo"], agents: ["build"], health: { api: true, stream: true, process: true },
+      models: ["demo/demo"], agents: ["build"], health: { api: true, stream: true, process: true }, capabilities: { reasons: {} },
     }],
     sessions,
   };

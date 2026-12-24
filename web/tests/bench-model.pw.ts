@@ -37,7 +37,7 @@ for (const mobile of [false, true]) for (const draft of [false, true]) {
       const provider = {
         id: "lab-pi", protocol: "v2", name: "Lab", version: "1.10.0", lifecycle: "running", epoch: "e",
         models: [model, "lab/another"], defaultModel: model, agents: ["build"], variants: { [model]: ["low", "medium", "high"] },
-        health: { api: true, stream: true, process: true },
+        health: { api: true, stream: true, process: true }, capabilities: { reasons: {} },
       };
       const state = {
         epoch: "gen", revision: 1, features: ["provider-catalog-v1"], providers: [provider], sessions: [session],

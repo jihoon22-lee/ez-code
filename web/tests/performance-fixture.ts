@@ -83,7 +83,7 @@ export async function installBrowserOnlyFixture(page: Page) {
     status: index < 2 ? "running" : "idle", attention: { known: true, permissions: 0, questions: 0 },
   }));
   const providers = [{ id: provider, name: "Performance fixture", version: "fixture", lifecycle: "running", epoch,
-    models: ["demo/demo"], agents: ["build"], health: { api: true, stream: true, process: true } }];
+    models: ["demo/demo"], agents: ["build"], health: { api: true, stream: true, process: true }, capabilities: { reasons: {} } }];
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
     const path = url.pathname;

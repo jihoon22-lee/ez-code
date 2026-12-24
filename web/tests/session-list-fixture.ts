@@ -107,7 +107,7 @@ function world(now: number, features: string[]): Snapshot {
   });
   const providers = ["2.6.3", "2.4.3"].map((version, i) => ({
     id: `provider-${i + 1}`, name: `OpenCode ${version}`, version, protocol: "v2", lifecycle: "running", epoch: `provider-epoch-${i + 1}`,
-    models: ["fixture/large", "fixture/small"], agents: ["build", "plan"], health: { process: true, api: true, stream: true },
+    models: ["fixture/large", "fixture/small"], agents: ["build", "plan"], health: { process: true, api: true, stream: true }, capabilities: { reasons: {} },
   }) as Provider);
   const sessions = Array.from({ length: SESSIONS }, (_, i): Session => {
     const project = projects[i % projects.length];
