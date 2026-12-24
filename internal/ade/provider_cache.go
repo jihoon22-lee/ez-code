@@ -50,7 +50,7 @@ func (cached providerSnapshot) apply(s *State, p *Provider, c *providerControl) 
 		if _, registered := s.projects[row.Project].workspace(row.Workspace); registered {
 			row.StorageScope = p.storageScope
 			row.storageProfile = p.storageKey()
-			row.Archived = s.archives[archiveKey{row.Project, row.Workspace, row.storedKey()}]
+			row.Archived = s.archives[archiveKey{row.Project, row.Workspace, row.storedKey()}] || p.Protocol == protocolCodex && row.Archived
 			s.sessions[row.Key] = row
 			s.trust.place(row.Key, row.Workspace)
 		}

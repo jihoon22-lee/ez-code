@@ -560,6 +560,9 @@ func (s *State) saveSession(p *Provider, key string, m obj, status string, obser
 	next.ReadOnlyReview = old.ReadOnlyReview || s.reviews[archiveKey{p.projectID, p.workspaceID, next.storedKey()}] || object(m["metadata"])["ezCodeReadOnlyReview"] == true
 	next.Workspace = p.workspaceID
 	next.Archived = s.archives[archiveKey{next.Project, next.Workspace, next.storedKey()}]
+	if p.Protocol == protocolCodex && object(m["time"])["archived"] != nil {
+		next.Archived = true // archived in Codex itself
+	}
 	next.ParentNative = str(m["parentID"])
 	if next.ParentNative == "" {
 		next.ParentNative = old.ParentNative

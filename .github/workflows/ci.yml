@@ -74,6 +74,20 @@ jobs:
             19.8.0 202ea9bf9120e897755d125a5082f43dc6a6843af80dc6f82bbaff201611ab41
           check 1.11.0 347e2f9f2a33eca08b60587e227ea9262772bf1f344708a9b7fc31f7d2bcb6ba \
             19.8.11 9cd33b371410ebbffb362b85fe7243161371a7c3810ce663a2216bc57e8e1936
+      # Its sandbox needs user namespaces, which Ubuntu keeps from programs it
+      # does not know. A test that found no Codex skips itself.
+      - name: Check the real Codex release against a local model fixture
+        run: |
+          set -euo pipefail
+          codex="$RUNNER_TEMP/codex"
+          mkdir "$codex"
+          curl --retry 3 --retry-all-errors -fsSL https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-package-x86_64-unknown-linux-musl.tar.gz -o "$codex/codex.tar.gz"
+          echo "2cb8bcc392ab7d5a18e767bbd7350fbd88d499ada25d6ba7baaf33dc10b70cb2  $codex/codex.tar.gz" | sha256sum -c -
+          tar -xzf "$codex/codex.tar.gz" -C "$codex"
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          EZ_CODE_TEST_CODEX="$codex/bin/codex" go test -race -tags sqlite_fts5 ./internal/ade -run '^TestRealCodex' -count=1 -v > "$codex/tests.log" 2>&1 || { cat "$codex/tests.log"; exit 1; }
+          grep -- '--- PASS: TestRealCodex' "$codex/tests.log"
+          ! grep -- '--- SKIP: TestRealCodex' "$codex/tests.log"
       # Without the tag the same code takes its fallback for a SQLite that has
       # no FTS5, which is what a plain `go build` gives.
       - name: Run the suite without FTS5

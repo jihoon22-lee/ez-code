@@ -672,6 +672,8 @@ func (s *State) projectScopeStatus(p *Provider) (string, string) {
 		return "unverified", "이 CLI에는 Project 경계 규칙을 전달할 방법이 없습니다. CLI의 실행 모드와 권한 요청으로 확인하세요."
 	case !p.upstream && p.Protocol == protocolClaude:
 		return "unverified", "Claude Code " + claudeVerified + "에서만 적용을 확인했습니다."
+	case p.Protocol == protocolCodex:
+		return "unverified", "Codex에는 Project 경계 규칙을 적용할 수 없습니다. 선택한 모드의 샌드박스와 승인이 접근 범위를 정합니다."
 	case !p.upstream:
 		return "unverified", "공식 배포 파일로 확인한 OpenCode에서만 적용을 확인할 수 있습니다."
 	case s.savedGrants.status(p.ID) == "open":

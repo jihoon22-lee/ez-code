@@ -447,7 +447,8 @@ export function AttentionCard({
                 </label>
                 {field.description && <div className="text-[12px] text-dim">{field.description}</div>}
                 <Input
-                  type={field.type === "number" || field.type === "integer" ? "number" : "text"}
+                  type={field.format === "password" ? "password" : field.type === "number" || field.type === "integer" ? "number" : "text"}
+                  autoComplete={field.format === "password" ? "off" : undefined}
                   step={field.type === "integer" ? "1" : "any"}
                   value={current !== undefined && current !== null ? String(current) : ""}
                   onChange={(e) => editValues((prev) => ({ ...prev, [field.key]: e.target.value }))}

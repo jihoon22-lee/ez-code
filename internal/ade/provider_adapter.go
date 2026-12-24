@@ -25,11 +25,12 @@ const (
 	protocolOMPACP     = "omp-acp"
 	protocolPiRPC      = "pi-rpc"
 	protocolClaude     = "claude-code"
+	protocolCodex      = "codex-app-server"
 )
 
 // isAgentProtocol: an adapter in this process stands in for the OpenCode server.
 func isAgentProtocol(protocol string) bool {
-	return keepsSessionFiles(protocol) || plainACP(protocol) || protocol == protocolClaude
+	return keepsSessionFiles(protocol) || plainACP(protocol) || protocol == protocolClaude || protocol == protocolCodex
 }
 
 // keepsSessionFiles: the agent writes JSONL files the Daemon reads itself, below
@@ -54,6 +55,8 @@ func defaultProviderName(protocol, executable, version string) string {
 		return "Pi " + version
 	case protocolClaude:
 		return "Claude Code " + version
+	case protocolCodex:
+		return "Codex " + version
 	default:
 		return "OpenCode " + version
 	}
@@ -91,6 +94,8 @@ func detectProviderVersion(ctx context.Context, protocol, executable string) str
 		v = strings.TrimPrefix(v, "pi ")
 	case protocolClaude:
 		v = strings.TrimSuffix(v, " (Claude Code)")
+	case protocolCodex:
+		v = strings.TrimPrefix(v, "codex-cli ")
 	default:
 		v = strings.TrimPrefix(v, "opencode v")
 	}
@@ -100,6 +105,9 @@ func detectProviderVersion(ctx context.Context, protocol, executable string) str
 
 func defaultAgentProfile(protocol string) string {
 	if dir := os.Getenv(claudeHome); protocol == protocolClaude && filepath.IsAbs(dir) {
+		return filepath.Clean(dir) // the user keeps it elsewhere
+	}
+	if dir := os.Getenv(codexHome); protocol == protocolCodex && filepath.IsAbs(dir) {
 		return filepath.Clean(dir) // the user keeps it elsewhere
 	}
 	home, _ := os.UserHomeDir()
@@ -113,6 +121,8 @@ func defaultAgentProfile(protocol string) string {
 		return filepath.Join(home, ".pi", "agent")
 	case protocolClaude:
 		return filepath.Join(home, ".claude")
+	case protocolCodex:
+		return filepath.Join(home, ".codex")
 	default:
 		return ""
 	}
@@ -133,6 +143,9 @@ func resolveAgentDir(c Config) string {
 		}
 		if c.Protocol == protocolClaude {
 			return filepath.Join(home, ".claude")
+		}
+		if c.Protocol == protocolCodex {
+			return filepath.Join(home, ".codex")
 		}
 		return filepath.Join(home, ".pi", "agent")
 	}

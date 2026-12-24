@@ -127,7 +127,7 @@ type Provider struct {
 	client                              *http.Client
 	logs                                *nativeLogBuffer
 	requests                            *uncontractedRequests
-	signIn                              *atomic.Pointer[string] // what the user must do to sign in (Claude Code)
+	signIn                              *atomic.Pointer[string] // what the user must do to sign in (Claude Code, Codex)
 	// trust is the Daemon's set of accepted directories, and trustSaid the
 	// user's word for one that is not registered yet (see configTrust).
 	trust     *configTrust
@@ -256,6 +256,8 @@ func startProviderWithLogs(ctx context.Context, c Config, workspace, base string
 		return startPiRPCProviderWithSurfaces(ctx, c, workspace, surfaces, logs)
 	case protocolClaude:
 		return startClaudeProvider(ctx, c, surfaces, logs)
+	case protocolCodex:
+		return startCodexProvider(ctx, c, workspace, surfaces, logs)
 	}
 	if surfaces == nil {
 		return startProviderWithBridgeAndLogs(ctx, c, workspace, base, nil, logs)

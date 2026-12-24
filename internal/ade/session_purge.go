@@ -33,6 +33,7 @@ var purgedSessionTables = []struct{ name, where string }{
 	{"agent_session_settings", "session=:key"},
 	{"agent_message_links", "session=:key"},
 	{"claude_drafts", "session=:key"},
+	{"agent_session_baselines", "session=:key"},
 	// When the session's A2A task state last changed.
 	{"a2a_task_state", "session=:key"},
 	// What the session's last run did and whether the user has seen it.

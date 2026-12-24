@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -39,4 +40,21 @@ func linkEnd(path string) (string, bool) {
 		rest = append(strings.Split(to, "/"), rest...)
 	}
 	return at, true
+}
+
+// pathEnds is where an absolute path ends, or nothing when that cannot be
+// known. Behind a link ".." has two meanings: some programs take the name
+// before it away without a look, for others it is the folder above the one the
+// link leads to.
+func pathEnds(path string) (ends []string) {
+	for _, form := range []string{path, filepath.Clean(path)} {
+		end, ok := linkEnd(form)
+		if !ok {
+			return nil
+		}
+		if !slices.Contains(ends, end) {
+			ends = append(ends, end)
+		}
+	}
+	return ends
 }

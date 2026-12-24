@@ -5,6 +5,8 @@ Short recordings of real CLIs, reduced to what the adapters read. Each line is `
 | File | CLI | What happens |
 |---|---|---|
 | `codex-0.180.0.jsonl` | `codex app-server` | Three approved commands, an interrupt during `sleep`, a second turn. The interrupted command reports its result 41 s later, inside the second turn. |
+| `codex-0.180.0-work.jsonl` | `codex app-server` with a local fixture model | One conversation: a plan, a change, a command approved and one withdrawn by a stop, a command that ends after its turn, a cut answer and a failed one, a question, a compaction, a web search. Then a second process reads it back. |
+| `codex-0.180.0-agents.jsonl` | `codex app-server` with a local fixture model | A sub-agent that reads a file and reports. |
 | `claude-code-2.1.357.jsonl` | `claude -p` with stream-json in both directions | A task list, an approved write, an interrupt, a mode change, a question answered by the user. |
 | `claude-code-2.1.357-work.jsonl` | the same, with a scripted local model | One chat over two processes: a plan, tools side by side, approvals once, for the session and refused, a question, messages during a run, an interrupt, a command left behind, a compaction, a retry, a refused request. |
 | `claude-code-2.1.357-agents.jsonl` | the same, with a scripted local model | A sub-agent that asks, a plan that is approved, a copy of the chat, a stop at a question and a copy after it. |

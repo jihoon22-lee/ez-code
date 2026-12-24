@@ -166,6 +166,15 @@ func (s *State) managementRoutes(mux *http.ServeMux, lookup func(http.ResponseWr
 		}
 		switch in.Action {
 		case "archive", "restore":
+			if p.Protocol == protocolCodex {
+				// Codex has an archive of its own, which its other programs see.
+				res, err := p.requestAgentAdapter(ctx, "POST", path+"/"+in.Action, nil)
+				if err != nil {
+					nativeError(w, err)
+					return
+				}
+				res.Body.Close()
+			}
 			if err = s.archiveSession(ctx, row, in.Action == "archive"); err != nil {
 				http.Error(w, "보관 상태를 저장하지 못했습니다.", 500)
 				return

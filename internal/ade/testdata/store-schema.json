@@ -208,6 +208,12 @@
     },
     {
       "type": "table",
+      "name": "agent_session_baselines",
+      "table": "agent_session_baselines",
+      "sql": "CREATE TABLE agent_session_baselines(session TEXT PRIMARY KEY, baseline TEXT NOT NULL)"
+    },
+    {
+      "type": "table",
       "name": "agent_session_names",
       "table": "agent_session_names",
       "sql": "CREATE TABLE agent_session_names(session TEXT PRIMARY KEY, title TEXT NOT NULL)"
@@ -584,6 +590,18 @@
         "type": "TEXT",
         "notNull": true,
         "default": "''"
+      }
+    ],
+    "agent_session_baselines": [
+      {
+        "name": "session",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "baseline",
+        "type": "TEXT",
+        "notNull": true
       }
     ],
     "agent_session_names": [

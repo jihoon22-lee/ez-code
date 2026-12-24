@@ -16,11 +16,15 @@ import (
 const agentHome = "PI_CODING_AGENT_DIR"
 const piSessions = "PI_CODING_AGENT_SESSION_DIR"
 const claudeHome = "CLAUDE_CONFIG_DIR"
+const codexHome = "CODEX_HOME"
 
 // agentHomeVariable tells the CLI where its profile is.
 func agentHomeVariable(protocol string) string {
-	if protocol == protocolClaude {
+	switch protocol {
+	case protocolClaude:
 		return claudeHome
+	case protocolCodex:
+		return codexHome
 	}
 	return agentHome
 }
@@ -46,13 +50,15 @@ func validatePathEnv(c Config) error {
 		case "HOME":
 			allowed = !plainACP(c.Protocol)
 		case "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME":
-			allowed = c.Protocol != protocolPiRPC && c.Protocol != protocolClaude && !plainACP(c.Protocol)
+			allowed = c.Protocol != protocolPiRPC && c.Protocol != protocolClaude && c.Protocol != protocolCodex && !plainACP(c.Protocol)
 		case "XDG_CONFIG_HOME", "OPENCODE_DB":
 			allowed = !isAgentProtocol(c.Protocol)
 		case agentHome:
 			allowed = keepsSessionFiles(c.Protocol)
 		case claudeHome:
 			allowed = c.Protocol == protocolClaude
+		case codexHome:
+			allowed = c.Protocol == protocolCodex
 		case piSessions:
 			allowed = c.Protocol == protocolPiRPC
 		}
@@ -90,7 +96,7 @@ func providerPaths(c Config) map[string]string {
 	for key := range c.Env {
 		paths[key] = pathValue(c, key)
 	}
-	if keepsSessionFiles(c.Protocol) || c.Protocol == protocolClaude {
+	if keepsSessionFiles(c.Protocol) || c.Protocol == protocolClaude || c.Protocol == protocolCodex {
 		paths[agentHomeVariable(c.Protocol)] = resolveAgentDir(c)
 	}
 	return paths
