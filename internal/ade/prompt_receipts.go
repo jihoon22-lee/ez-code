@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -120,6 +121,30 @@ func handoffWriteError(err error) error {
 	default:
 		return errHandoffUncertain
 	}
+}
+
+// receiptDoubt says why it is open whether Native took a prompt. The error's
+// own text is not kept: it can repeat what was sent.
+func receiptDoubt(err error) string {
+	var transport *nativeTransportError
+	status := nativeStatus(err)
+	switch {
+	case status != 0:
+		return fmt.Sprintf("HTTP %d", status)
+	case errors.Is(err, context.Canceled):
+		return "요청 취소"
+	case errors.As(err, &transport) && transport.timeout():
+		return "응답 시간 초과"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "연결 거부"
+	case errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.EPIPE):
+		return "연결 재설정"
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return "답 없이 연결 종료"
+	case transport != nil:
+		return "연결 실패"
+	}
+	return "읽을 수 없는 답"
 }
 
 func validPromptID(id string) bool {
@@ -956,6 +981,7 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 	followed := *p
 	if err != nil && !errors.Is(handoffWriteError(err), errHandoffRejected) {
 		following = true
+		s.note("warn", "receipt.uncertain", diagEvent{Provider: p.ID, Session: row.Key, Status: nativeStatus(err), Message: "보낸 프롬프트를 Native가 받았는지 알 수 없어 다시 확인합니다 (" + receiptDoubt(err) + ")."})
 		go s.followReceipt(&followed, row, rec, turn, receiptFollow{answered: nativeStatus(err) != 0, rejectable: absenceCloses(command)}, release)
 		return rec, nil
 	}

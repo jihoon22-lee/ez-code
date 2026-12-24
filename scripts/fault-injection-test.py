@@ -107,8 +107,14 @@ def telemetry(enabled, value=None):
     return api("/api/telemetry", {"enabled": enabled, "endpoint": COLLECTOR, "headers": [header]}, method="PUT")
 
 
-def diagnostic_events():
-    return api("/api/diagnostics")["events"]
+# The latest event of each Provider and code.
+EVENTS = {}
+
+
+def keep_events():
+    """Take over what the API lists now: its latest 100 events are fewer than the faults of all versions leave."""
+    for event in reversed(api("/api/diagnostics")["events"]):
+        EVENTS[event.get("provider", ""), event["code"]] = event
 
 
 def log_events(role):
@@ -145,11 +151,10 @@ def check_diagnostics(providers):
     wanted = {(p["id"], "native.request") for p in providers} | {("", "telemetry.export")}
 
     def shown():
-        events = diagnostic_events()
-        seen = {(e.get("provider", ""), e["code"]) for e in events}
-        return events if wanted <= seen else None
+        keep_events()
+        return wanted <= EVENTS.keys()
 
-    events = wait_until(shown, timeout=60, message="the injected faults did not reach the diagnostics events")
+    wait_until(shown, timeout=60, message="the injected faults did not reach the diagnostics events")
     report = api("/api/diagnostics")
     leaked = secrets_in(json.dumps(report, ensure_ascii=False), [])
     assert not leaked, f"GET /api/diagnostics holds {leaked}"
@@ -212,7 +217,7 @@ def check_diagnostics(providers):
     # Each fault with its reason, in the API and in the Daemon's log.
     picked = []
     for provider_id, code in sorted(wanted):
-        event = next(e for e in events if e["code"] == code and e.get("provider", "") == provider_id)
+        event = EVENTS[provider_id, code]
         if code == "native.request":
             assert event["status"] == 500 and event["level"] == "error", event
             assert event["message"] == "Provider 요청이 실패했습니다: POST /api/session (HTTP 500)", event
@@ -780,7 +785,8 @@ def main():
         )
 
         # 8. A Native error whose answer holds outside text, and a prompt that
-        # holds it, while usage is sent to a collector that does not answer.
+        # holds it; with the last version, while usage is sent to a collector
+        # that does not answer (the browser step looks for that event too).
         code, detail = daemon_request(
             "/ipc/test-model/native-faults",
             {
@@ -809,7 +815,8 @@ def main():
             clear_faults()
         assert code == 502 and SECRET_ACCOUNT in detail.decode(), (version, code, detail)
         RECORDED["error"] += detail.decode()
-        if not api("/api/telemetry")["enabled"]:
+        keep_events()
+        if provider is providers[-1]:
             telemetry(True, "Bearer " + SECRET_KEY)
         path = fresh("diagnostics")
         receipt, _ = post(path, body(SECRET_PROMPT))

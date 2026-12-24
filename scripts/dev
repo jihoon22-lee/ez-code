@@ -13,6 +13,7 @@ import io
 import json
 import math
 import os
+import random
 import re
 import secrets
 import signal
@@ -112,17 +113,34 @@ def serve_status():
     return get_json("tailscale", "serve", "status", "--json") or {}
 
 
-def free_port(avoid):
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        result = sock.getsockname()[1]
-    return free_port(avoid) if result in avoid else result
+KERNEL_PORTS = Path("/proc/sys/net/ipv4/ip_local_port_range")
+
+
+def free_port():
+    """Choose the port the Gateway keeps from its first start on.
+
+    Not one of those the kernel gives to outgoing connections: such a
+    connection could hold the port while the Gateway is down. Those of Windows
+    begin at 49152, and WSL can share them.
+    """
+    try:
+        low, high = map(int, KERNEL_PORTS.read_text().split())
+    except (OSError, ValueError):
+        low, high = 32768, 60999
+    ports = [port for port in range(20000, 49152) if not low <= port <= high]
+    # 0 is for a host that gives nearly every port to connections.
+    for port in [*random.sample(ports, len(ports)), 0]:
+        with socket.socket() as sock:
+            with contextlib.suppress(OSError):
+                sock.bind(("127.0.0.1", port))
+                return sock.getsockname()[1]
+    raise RuntimeError("No port is free on localhost")
 
 
 def access():
     if (root / "access.json").exists():
         return read("access.json")
-    cfg = dict(Local=free_port(set()), Public=0)
+    cfg = dict(Local=free_port(), Public=0)
     save("access.json", cfg)
     return cfg
 

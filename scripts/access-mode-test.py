@@ -2,6 +2,7 @@
 import contextlib
 import io
 import runpy
+import socket
 import tempfile
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -9,6 +10,23 @@ from unittest.mock import Mock, patch
 import unused_root  # noqa: F401  Before the launcher is loaded.
 
 scope = runpy.run_path(str(Path(__file__).with_name("dev")))["access"].__globals__
+
+# The port is kept for good, so no outgoing connection may be given it.
+free_port = scope["free_port"]
+low, high = map(int, scope["KERNEL_PORTS"].read_text().split())
+for _ in range(50):
+    port = free_port()
+    assert 20000 <= port < 49152 and not low <= port <= high, port
+with tempfile.TemporaryDirectory() as directory:
+    ports = Path(directory) / "ports"
+    with patch.dict(scope, KERNEL_PORTS=ports):
+        assert 20000 <= free_port() < 32768  # the range cannot be read
+        ports.write_text("20001\t65535\n")
+        with socket.socket() as other:
+            with contextlib.suppress(OSError):
+                other.bind(("127.0.0.1", 20000))
+            assert free_port() > 20000  # the only other port is taken
+
 with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
     root = Path(directory)
     calls = Mock(side_effect=AssertionError("Local mode must not require tailscaled"))
