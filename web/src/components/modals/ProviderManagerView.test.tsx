@@ -62,4 +62,6 @@ it("offers session overrides only for the protocols that can reopen them", () =>
   expect(providerPathKeys("omp-acp")).toContain("PI_CODING_AGENT_DIR");
   expect(providerPathKeys("omp-acp")).not.toContain("PI_CODING_AGENT_SESSION_DIR");
   expect(providerPathKeys("pi-rpc")).not.toContain("OPENCODE_DB");
+  expect(providerPathKeys("claude-code")).toEqual(["CLAUDE_CONFIG_DIR"]);
+  expect(providerPathKeys("acp")).toEqual([]);
 });

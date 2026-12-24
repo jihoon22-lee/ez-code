@@ -247,7 +247,7 @@ OpenCode 2.5.1, 2.6.3, 2.6.7 Provider의 세션은 **사용량** 도구에 컨�
 
 이미 설치해서 로그인한 Claude Code를 그대로 연결합니다. **+ Provider 추가**의 **에이전트**에서 **Claude Code**를 고르고 실행 파일의 절대 경로(보통 `~/.local/bin/claude`)를 적습니다. 실제 2.1.357로 확인했고, 다른 버전은 카드에 **미검증**으로 나옵니다.
 
-- **본인 PC에서 본인 계정으로 쓰는 연결입니다.** 공식 실행 파일을 고치지 않고 띄우며, 로그인 화면을 만들거나 인증 파일을 읽지 않습니다. 사용 조건은 Anthropic의 [약관 안내](https://code.claude.com/docs/en/legal-and-compliance)를 따릅니다. 다른 프로필을 쓰려면 **허용 환경변수**에 `CLAUDE_CONFIG_DIR`을 적습니다.
+- **본인 PC에서 본인 계정으로 쓰는 연결입니다.** 공식 실행 파일을 고치지 않고 띄우며, 로그인 화면을 만들거나 인증 파일을 읽지 않습니다. 사용 조건은 Anthropic의 [약관 안내](https://code.claude.com/docs/en/legal-and-compliance)를 따릅니다. 다른 계정이나 설정으로 쓰려면 **실행 환경 변수**의 `CLAUDE_CONFIG_DIR`에 그 폴더를 지정합니다.
 - **저장소의 Claude Code 설정은 따로 묻습니다.** Claude Code는 작업 경로의 `.claude/`와 `.mcp.json`에 적힌 Hook과 MCP 서버를 실행합니다. 그래서 Project마다 이 질문에 한 번 더 답하기 전에는 그 경로에서 Claude Code를 띄우지 않습니다. OpenCode의 저장소 설정을 신뢰했다는 답은 여기에 쓰이지 않습니다.
 - **모드**는 Claude Code의 권한 모드입니다. 새 세션은 사용자의 Claude Code 설정에 적힌 모드로 시작하고, 화면에서 바꿀 수 있습니다.
 - **승인 카드**에는 바뀌는 내용 전체, 명령, 세션 폴더 밖의 경로가 나옵니다. **항상**은 Provider를 다시 시작하면 끝납니다. 256 KiB가 넘는 변경은 카드에 다 담을 수 없어 자동으로 거절합니다.
