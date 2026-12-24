@@ -126,6 +126,10 @@ class Interrupted(BaseException):
 # one that was just started is given to answer at all.
 READY_WAIT = 65
 ANSWER_WAIT = 20
+# How long a role that was told to end is given. The Daemon ends its Providers
+# one after another, up to 3 s each, and writes its registry last; on a host
+# with a busy disk that has taken 13 s.
+STOP_WAIT = 60
 # A Provider the Daemon starts again by itself, after a start that failed or
 # an unexpected end, shows as "restarting" until an attempt works or the
 # Daemon gives up on it. Its attempts follow each other 1 to 16 s apart, and
@@ -1427,6 +1431,21 @@ def recover(dev):
         report_readiness(restored)
 
 
+def ended(dev):
+    """Whether the Daemon an interrupted switch may have told to end is gone.
+
+    Such a Daemon closes its socket first and ends its Providers after that:
+    for a while it is still owned and answers nobody.
+    """
+    settled = wait(
+        lambda: not dev.owned("daemon") or read_daemon(dev),
+        STOP_WAIT,
+        "The previous Daemon neither answers nor ends. End its process "
+        f"({dev.owned('daemon')}) and run the recovery again",
+    )
+    return settled is True
+
+
 def recover_switch(dev):
     root = dev.root
     if not pending(root):
@@ -1452,12 +1471,11 @@ def recover_switch(dev):
         if checkpoint()["frozen"]:
             wait(lambda: admission("thaw", tx["token"]), 12, message)
 
-    if tx["phase"] in ("draining", "stopping") and dev.owned("daemon"):
+    if tx["phase"] in ("draining", "stopping") and not ended(dev):
         require(
             Path(dev.read("daemon.pid").get("exe", dev.exe)) == previous,
             "Daemon no longer matches the previous release",
         )
-        read_daemon(dev)
         thaw("Previous Daemon remains frozen")
         clear_transaction(root)
         return
