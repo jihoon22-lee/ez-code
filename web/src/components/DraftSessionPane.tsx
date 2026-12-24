@@ -105,6 +105,7 @@ export function DraftSessionPane() {
       const modelVariants = defProv.variants?.[preferredModel] ?? [];
       setVariant(remembered.variant && modelVariants.includes(remembered.variant) ? remembered.variant : "");
     }
+    setPreset(""); // its choices are gone with the rest
     textareaRef.current?.focus();
   }, [draftProjectId, draftWorkspaceId, projects.length, onlineProviders.length]);
 

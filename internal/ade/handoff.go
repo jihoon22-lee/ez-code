@@ -89,7 +89,8 @@ func (t *taskService) handoffOf(ctx context.Context, row Session, p *Provider, r
 	if err != nil {
 		return out, err
 	}
-	task, given, err := t.taskOf(ctx, place, row)
+	task, since, err := t.taskOf(ctx, place, row)
+	given := since > 0
 	if err != nil {
 		return out, err
 	}
@@ -133,34 +134,40 @@ func (t *taskService) handoffOf(ctx context.Context, row Session, p *Provider, r
 		return out, nil
 	}
 	out.Asked = true
-	return out, t.askForHandoff(ctx, row, p, request, out.Note.ID)
+	var checked *tasks.Retried
+	if given && task.Retry {
+		checked = &tasks.Retried{Place: place, Task: task.ID, Session: row.storedKey(), Since: since}
+	}
+	return out, t.askForHandoff(ctx, row, p, request, out.Note.ID, checked)
 }
 
-// taskOf is the open task a session works on: the last one it was given.
-func (t *taskService) taskOf(ctx context.Context, place string, row Session) (task tasks.Task, given bool, err error) {
+// taskOf is the open task a session works on, the last one it was given, and
+// when that was: 0 for none.
+func (t *taskService) taskOf(ctx context.Context, place string, row Session) (task tasks.Task, since int64, err error) {
 	list, err := t.store.LinkedTo(ctx, tasks.LinkSession, row.storedKey())
 	if err != nil {
-		return task, false, err
+		return task, 0, err
 	}
-	var latest int64 = -1
 	for _, ref := range list {
 		if ref.Place != place || ref.Role != tasks.Assigned || ref.Status == tasks.Done {
 			continue
 		}
 		one, err := t.store.Task(ctx, place, ref.ID)
 		if err != nil {
-			return task, false, err
+			return task, 0, err
 		}
 		at := slices.IndexFunc(one.Links, func(l tasks.Link) bool { return l.Kind == tasks.LinkSession && l.Target == row.storedKey() })
-		if at >= 0 && one.Links[at].Created > latest {
-			task, given, latest = one, true, one.Links[at].Created
+		if at >= 0 && one.Links[at].Created > since {
+			task, since = one, one.Links[at].Created
 		}
 	}
-	return task, given, nil
+	return task, since, nil
 }
 
 // askForHandoff queues the message that has the session add to the note.
-func (t *taskService) askForHandoff(ctx context.Context, row Session, p *Provider, request, note string) error {
+// checked is the task whose checks go back to the session, if it has one: they
+// are not for a run that writes a note.
+func (t *taskService) askForHandoff(ctx context.Context, row Session, p *Provider, request, note string, checked *tasks.Retried) error {
 	if sent, err := promptQueued(ctx, t.db, request); err != nil || sent {
 		return err
 	}
@@ -173,6 +180,11 @@ func (t *taskService) askForHandoff(ctx context.Context, row Session, p *Provide
 		"`ez_note_write`에 `note`로 이 ID를, `append`로 true를 넣어 아래 내용을 덧붙여 주세요.\n\n"+
 		"- 무엇을 왜 그렇게 했는지, 해 봤지만 버린 방법과 그 이유\n- 지금 어디까지 됐고 다음에 무엇을 해야 하는지\n- 조심할 점과 아직 확인하지 못한 것\n\n"+
 		"비밀값은 적지 말고, 이 메시지로 새 작업을 시작하지는 마세요.", note)
+	if checked != nil {
+		if err = handedOver(ctx, tx, *checked, time.Now().UnixMilli()); err != nil {
+			return err
+		}
+	}
 	if err = queuePrompt(ctx, tx, queueItem{ID: request, Session: row.storedKey(), Project: row.Project, Workspace: row.Workspace, Epoch: p.epoch, Generation: t.s.generation, Text: text}); err != nil {
 		return err
 	}

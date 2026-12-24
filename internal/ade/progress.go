@@ -415,12 +415,16 @@ func (s *State) keepProgress(row Session) {
 
 // announceEnd posts one notification for a run that began on the stream of
 // this Provider process, when the work is really over: agents it started may
-// go on after the run itself ended. An agent's own run is part of its
-// parent's, and one that was cut off is no result.
+// go on after the run itself ended, and so may the checks of its task. An
+// agent's own run is part of its parent's, and one that was cut off is no
+// result.
 func (s *State) announceEnd(row Session, now progress.Summary) {
 	armed := s.pushArmed[row.Key]
 	if armed == "" || now.Ended == 0 || now.State == progress.Working || now.State == progress.Reply {
 		return
+	}
+	if mark, checked := s.rounds[row.storedKey()]; checked && now.State != progress.Failed && now.Outcome != "cut" && mark.holds(now.Ended) {
+		return // showChecking asks again
 	}
 	delete(s.pushArmed, row.Key)
 	p := s.providers[row.Provider]

@@ -204,7 +204,8 @@ type State struct {
 	// checking has the sessions whose work the checks of a task look at
 	// (check_rounds.go), by stored key.
 	checking   map[string]*progress.Hold
-	resumes    map[string]int64 // when sessions go on after a usage limit, by stored key
+	rounds     map[string]roundMark // of the sessions with such a task
+	resumes    map[string]int64     // when sessions go on after a usage limit, by stored key
 	queueSight queueSight
 }
 

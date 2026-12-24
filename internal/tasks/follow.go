@@ -157,8 +157,9 @@ type Retried struct {
 	Since                int64 // when the session was given the task
 }
 
-// Retried lists those the user turned that on for. As in Follow, a session
-// works on the last task it was given.
+// Retried lists those the user turned that on for, each with the session that
+// has it now: the last one it was given to. As in Follow, a session works on
+// the last task it was given.
 func (s *Store) Retried(ctx context.Context) ([]Retried, error) {
 	var out []Retried
 	err := view{ctx: ctx, q: s.db}.each(func(scan func(...any) error) error {
@@ -168,7 +169,7 @@ func (s *Store) Retried(ctx context.Context) ([]Retried, error) {
 		return err
 	}, `SELECT t.place,t.id,l.target,l.created FROM task_links l JOIN tasks t ON t.id=l.item
 		WHERE t.retry AND l.kind='session' AND l.role='assigned' AND t.status IN ('todo','doing','review')
-		AND NOT EXISTS (SELECT 1 FROM task_links o WHERE o.kind='session' AND o.target=l.target AND o.role='assigned' AND o.created>l.created)
+		AND NOT EXISTS (SELECT 1 FROM task_links o WHERE o.kind='session' AND o.role='assigned' AND o.created>l.created AND (o.target=l.target OR o.item=l.item))
 		ORDER BY t.id,l.target`)
 	return out, err
 }

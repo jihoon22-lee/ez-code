@@ -92,6 +92,13 @@ func TestASessionGoesOnAfterTheLimitOnce(t *testing.T) {
 	if err := f.db.QueryRow("SELECT count(*) FROM prompt_schedules").Scan(&count); err != nil || count != 1 {
 		t.Errorf("%d schedules, %v", count, err)
 	}
+	// The switch beside the button takes up the same limit, at the same time.
+	if got := f.state(t, "PUT", obj{"auto": true}, 200); got.At != at {
+		t.Errorf("switched on after the button: %+v", got)
+	}
+	if planned = f.state(t, "PUT", obj{"auto": false}, 200); planned.At != at {
+		t.Errorf("switched off again: %+v", planned)
+	}
 	f.step(t)
 	if got := f.shown(); got.State != progress.Waiting || got.Wait == nil || *got.Wait != (progress.Wait{Kind: "limit", Until: at}) {
 		t.Errorf("waits for the limit: %+v", got)

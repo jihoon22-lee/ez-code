@@ -235,7 +235,7 @@ func (t *taskService) reviewed(ctx context.Context, now int64) (next time.Durati
 				continue
 			}
 			state = reviewFailed
-		case run.Outcome != "succeeded":
+		case run.Outcome != "succeeded" && run.Outcome != "unknown": // its end was missed, not its answer
 			state = reviewFailed
 		}
 		if state == reviewTold {

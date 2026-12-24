@@ -196,10 +196,40 @@ func TestWhatEndsARound(t *testing.T) {
 	if got := look(); got.Status != tasks.Review || len(tried(got)) != 2 || tried(got)[1] != retryShared {
 		t.Errorf("beside another session at work: %s, %q", got.Status, tried(got))
 	}
+	// A review only reads.
+	f.s.mu.Lock()
+	other.ReadOnlyReview = true
+	f.s.sessions[other.Key] = other
+	f.s.mu.Unlock()
+	f.works(t, "succeeded")
+	if got := look(); len(tried(got)) != 2 || !f.s.isChecked(f.chat.Key) {
+		t.Errorf("beside a review at work: %s, %q", got.Status, tried(got))
+	}
 	f.s.mu.Lock()
 	delete(f.s.sessions, other.Key)
 	delete(f.s.queued, other.storedKey())
 	f.s.mu.Unlock()
+
+	// The user archives the session while the check runs.
+	archive := func(on bool) {
+		f.s.mu.Lock()
+		defer f.s.mu.Unlock()
+		row := f.s.sessions[f.chat.Key]
+		row.Archived = on
+		f.s.sessions[f.chat.Key] = row
+	}
+	archive(true)
+	if err := os.WriteFile(gate, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.idle(t)
+	if got := look(); got.Status != tasks.Review || len(tried(got)) != 2 || f.sent(t) != "" {
+		t.Errorf("after the session was archived: %s, %q", got.Status, tried(got))
+	}
+	archive(false)
+	if err := os.Remove(gate); err != nil {
+		t.Fatal(err)
+	}
 
 	// Nothing is sent once the switch is off.
 	f.works(t, "succeeded")
@@ -213,9 +243,98 @@ func TestWhatEndsARound(t *testing.T) {
 	if got := look(); got.Status != tasks.Review || len(tried(got)) != 2 || f.s.isChecked(f.chat.Key) || f.sent(t) != "" {
 		t.Errorf("with the switch off: %s, %q", got.Status, tried(got))
 	}
+}
+
+// What the switch goes by belongs to the assignment: switched off and on it
+// buys no more tries and checks nothing twice, and each message is one of its own.
+func TestTheSwitchKeepsTheCount(t *testing.T) {
+	f := newRoundsFixture(t)
+	turn := func(change obj) {
+		t.Helper()
+		decoded[tasks.Task](t, f.call(t, "PATCH", "/api/projects/home/tasks/"+f.task.ID, change), 200)
+		f.s.tasks.follow(t.Context())
+	}
+	f.through(t)
+	f.sent(t)
+	for _, change := range []obj{{"retry": false}, {"retry": true}, {"status": "held"}, {"status": "doing"}} {
+		turn(change)
+	}
+	if got := f.through(t); len(tried(got)) != 2 || tried(got)[1] != retrySent+" 2 시험" {
+		t.Errorf("after off and on: %q", tried(got))
+	}
+	f.sent(t)
+	if err := os.WriteFile(filepath.Join(f.repo, "fixed"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.through(t)
+	turn(obj{"status": "done"})
+	turn(obj{"status": "doing"})
+	if f.s.isChecked(f.chat.Key) {
+		t.Error("a task that was opened again is checked without a new run")
+	}
+	// The row goes with the assignment.
+	if _, err := f.db.Exec("DELETE FROM task_links"); err != nil {
+		t.Fatal(err)
+	}
+	f.s.tasks.follow(t.Context())
 	var kept int
 	if err := f.db.QueryRow("SELECT count(*) FROM check_rounds").Scan(&kept); err != nil || kept != 0 {
 		t.Errorf("%d rounds are kept: %v", kept, err)
+	}
+}
+
+// The run that writes a handoff note is no work to check.
+func TestAHandoffIsNotChecked(t *testing.T) {
+	f := newRoundsFixture(t)
+	f.through(t)
+	f.sent(t)
+	if got := decoded[handoffAnswer](t, f.call(t, "POST", "/api/sessions/"+f.chat.Key+"/handoff", obj{"requestId": managedRequestID(7)}), 200); !got.Asked {
+		t.Fatalf("%+v", got)
+	}
+	f.sent(t)
+	time.Sleep(2 * time.Millisecond)
+	f.works(t, "succeeded")
+	f.s.tasks.follow(t.Context())
+	if got := f.read(t, f.task); f.s.isChecked(f.chat.Key) || got.Status != tasks.Review || len(tried(got)) != 1 {
+		t.Errorf("after the note: %s, %q", got.Status, tried(got))
+	}
+	if got := f.through(t); len(tried(got)) != 2 || tried(got)[1] != retrySent+" 2 시험" {
+		t.Errorf("the run after it: %q", tried(got))
+	}
+}
+
+// One notification for the work, once nothing more follows from its checks.
+func TestTheEndIsToldAfterTheChecks(t *testing.T) {
+	f := newRoundsFixture(t)
+	inbox := make(chan pushMessage, 8)
+	f.s.push = &pushService{inbox: inbox, now: time.Now}
+	f.s.tasks.follow(t.Context())
+	f.through(t)
+	if len(inbox) != 0 {
+		t.Error("told although what failed goes back")
+	}
+	f.sent(t)
+	if err := os.WriteFile(filepath.Join(f.repo, "fixed"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.through(t)
+	if len(inbox) != 1 {
+		t.Fatalf("told %d times after the checks passed", len(inbox))
+	}
+	<-inbox
+	f.works(t, "failed")
+	if len(inbox) != 1 {
+		t.Errorf("told %d times of a failed run", len(inbox))
+	}
+	<-inbox
+	f.works(t, "succeeded")
+	if len(inbox) != 0 {
+		t.Error("told before the checks")
+	}
+	decoded[tasks.Task](t, f.call(t, "PATCH", "/api/projects/home/tasks/"+f.task.ID, obj{"retry": false}), 200)
+	f.s.tasks.follow(t.Context())
+	if len(inbox) != 1 {
+		t.Errorf("told %d times once the switch is off", len(inbox))
 	}
 }
 

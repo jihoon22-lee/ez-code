@@ -198,6 +198,25 @@ func TestReviewWithoutAnAnswer(t *testing.T) {
 	}
 }
 
+// The end of a run can be missed while the answer is there.
+func TestReviewWhoseEndWasMissed(t *testing.T) {
+	f := newReviewFixture(t)
+	f.changes(t)
+	key := f.opens(t, managedRequestID(2))
+	f.ended(t)
+	f.runs(t, key, "조건을 만족합니다.", "started")
+	f.s.mu.Lock()
+	f.s.progress[key].tracker.Observe("idle", time.Now().UnixMilli())
+	row := f.s.sessions[key]
+	row.Status = "idle"
+	f.s.sessions[key] = row
+	f.s.mu.Unlock()
+	f.s.tasks.follow(t.Context())
+	if got := opinions(f.read(t, f.task)); len(got) != 1 {
+		t.Errorf("the task has %+v", got)
+	}
+}
+
 func TestReviewRefused(t *testing.T) {
 	f := newReviewFixture(t)
 	says := func(id int, code int, sentence string) {

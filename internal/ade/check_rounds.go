@@ -12,6 +12,7 @@ import (
 	"log"
 	"slices"
 	"strings"
+	"time"
 
 	"ez-code/internal/commands"
 	"ez-code/internal/logtext"
@@ -58,10 +59,16 @@ type checkRound struct {
 	state string   // roundOver, roundChecking or roundSent
 	began int64    // when the checks began
 	runs  []string // of the checks
+	// when the session was asked for a handoff note: the run that writes it is
+	// no work on the task
+	handed int64
+	given  bool // the session still has the assignment the row is about
 }
 
 func (t *taskService) storedRounds(ctx context.Context) (map[string]checkRound, error) {
-	rows, err := t.db.QueryContext(ctx, "SELECT task,session,since,heard,ended,tries,state,began,runs FROM check_rounds")
+	rows, err := t.db.QueryContext(ctx, `SELECT task,session,since,heard,ended,tries,state,began,runs,handed,
+		EXISTS (SELECT 1 FROM task_links l WHERE l.item=r.task AND l.kind='session' AND l.role='assigned' AND l.target=r.session AND l.created=r.since)
+		FROM check_rounds r`)
 	if err != nil {
 		return nil, err
 	}
@@ -70,7 +77,7 @@ func (t *taskService) storedRounds(ctx context.Context) (map[string]checkRound, 
 	for rows.Next() {
 		var r checkRound
 		var runs string
-		if err = rows.Scan(&r.Task, &r.Session, &r.Since, &r.heard, &r.ended, &r.tries, &r.state, &r.began, &runs); err != nil {
+		if err = rows.Scan(&r.Task, &r.Session, &r.Since, &r.heard, &r.ended, &r.tries, &r.state, &r.began, &runs, &r.handed, &r.given); err != nil {
 			return nil, err
 		}
 		if err = json.Unmarshal([]byte(runs), &r.runs); err != nil {
@@ -118,21 +125,37 @@ func (t *taskService) rounds(ctx context.Context, now int64) (map[string]checkRo
 			return nil, err
 		}
 	}
-	var gone []string
-	for session := range stored {
-		if _, ok := out[session]; !ok {
-			gone = append(gone, session)
+	for session, r := range stored {
+		if _, ok := out[session]; ok || r.given && r.state == roundOver {
+			continue
+		}
+		// The switch is off, or the task has gone to another session or is
+		// closed. As long as the assignment is there its count stays: the switch
+		// buys no more tries, and what was checked is not checked again.
+		r.state, r.ended, r.runs = roundOver, 0, nil
+		if err = t.write(ctx, func() error {
+			if r.given {
+				return r.save(ctx, t.db)
+			}
+			_, err := t.db.ExecContext(ctx, "DELETE FROM check_rounds WHERE session=?", session)
+			return err
+		}); err != nil {
+			return nil, err
 		}
 	}
-	if len(gone) > 0 {
-		err = t.write(ctx, func() error {
-			raw, _ := json.Marshal(gone)
-			_, err := t.db.ExecContext(ctx, "DELETE FROM check_rounds WHERE session IN (SELECT value FROM json_each(?))", string(raw))
-			return err
-		})
-	}
 	t.showChecking(out)
-	return out, err
+	return out, nil
+}
+
+// handedOver notes, with the message that asks a session for a handoff note,
+// that its next run is no work on the task it has.
+func handedOver(ctx context.Context, tx *sql.Tx, r tasks.Retried, now int64) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM check_rounds WHERE session=? AND NOT (task=? AND since=?)", r.Session, r.Task, r.Since); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO check_rounds(session,task,since,heard,ended,tries,state,began,runs,handed) VALUES(?,?,?,0,0,0,'',0,'[]',?)
+		ON CONFLICT(session) DO UPDATE SET handed=excluded.handed`, r.Session, r.Task, r.Since, now)
+	return err
 }
 
 // write does what no request asks for, unless an update holds the store.
@@ -166,7 +189,7 @@ func (t *taskService) round(ctx context.Context, r checkRound, now int64) (check
 	}
 	next := r
 	next.heard, next.ended, next.state, next.runs = run.Ended, 0, roundOver, nil
-	if run.Outcome != "succeeded" && run.Outcome != "unknown" {
+	if run.Outcome != "succeeded" && run.Outcome != "unknown" || r.handed > r.heard {
 		return next, t.write(ctx, func() error { return next.save(ctx, t.db) })
 	}
 	return t.check(ctx, r, next, now)
@@ -295,9 +318,12 @@ func (t *taskService) sendBack(ctx context.Context, r checkRound, failed []faile
 	}
 	lock.RLock()
 	defer lock.RUnlock()
+	if row.Archived { // while the checks ran
+		return r, t.write(ctx, func() error { return r.save(ctx, t.db) })
+	}
 	next := r
 	next.state, next.tries = roundSent, r.tries+1
-	sum := sha256.Sum256(fmt.Appendf(nil, "%s\x00%s\x00%d\x00%d", r.Task, r.Session, r.Since, next.tries))
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s\x00%s\x00%d\x00%d\x00%d", r.Task, r.Session, r.Since, r.heard, next.tries))
 	item := queueItem{ID: hex.EncodeToString(sum[:16]), Session: row.storedKey(), Project: row.Project, Workspace: row.Workspace, Epoch: p.epoch, Generation: s.generation,
 		Text: failedChecksPrompt(failed, next.tries, rand.Text()[:12])}
 	err := t.write(ctx, func() error {
@@ -353,12 +379,12 @@ func failedChecksPrompt(failed []failedCheck, try int, mark string) string {
 }
 
 // sharedWork reports whether another session than row works in its folder: a
-// check would tell of the files of both.
+// check would tell of the files of both. A review only reads them.
 func (s *State) sharedWork(row Session, now int64) bool {
 	s.mu.Lock()
 	var others []string
 	for key, other := range s.sessions {
-		if key != row.Key && other.Workspace == row.Workspace && other.ParentNative == "" && !other.Archived {
+		if key != row.Key && other.Workspace == row.Workspace && other.ParentNative == "" && !other.Archived && !other.ReadOnlyReview {
 			others = append(others, other.storedKey())
 		}
 	}
@@ -369,18 +395,31 @@ func (s *State) sharedWork(row Session, now int64) bool {
 	})
 }
 
-// showChecking shows on the sessions whose work is being checked that it is.
+// roundMark is what the notification at the end of a run goes by.
+type roundMark struct {
+	heard int64 // end of the last run that a round began or was over with
+	open  bool  // more follows from that run: checks, or their failure
+}
+
+// holds reports whether a run that ended well is not yet the end of the work.
+func (m roundMark) holds(ended int64) bool { return m.open || ended > m.heard }
+
+// showChecking shows on the sessions whose work is being checked that it is,
+// and has those tell of their end that are through with it.
 func (t *taskService) showChecking(rounds map[string]checkRound) {
 	s := t.s
-	now := map[string]*progress.Hold{}
+	now, marks := map[string]*progress.Hold{}, map[string]roundMark{}
 	for session, r := range rounds {
-		if r.state == roundChecking || r.state == roundWaits {
+		checking := r.state == roundChecking || r.state == roundWaits
+		if checking {
 			now[session] = &progress.Hold{Since: r.began}
 		}
+		marks[session] = roundMark{r.heard, checking || r.state == roundSent}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	before := s.checking
+	before, marked := s.checking, s.rounds
+	s.rounds = marks
 	for session, hold := range before {
 		if now[session] != nil {
 			now[session] = hold
@@ -392,6 +431,11 @@ func (t *taskService) showChecking(rounds map[string]checkRound) {
 			if key, ok := s.activeKey(session); ok && (before[session] == nil) != (now[session] == nil) {
 				s.showProgress(key)
 			}
+		}
+	}
+	for session := range marked {
+		if key, ok := s.activeKey(session); ok && s.pushArmed[key] != "" && s.progress[key] != nil {
+			s.announceEnd(s.sessions[key], s.summary(s.sessions[key], s.progress[key], time.Now().UnixMilli()))
 		}
 	}
 }

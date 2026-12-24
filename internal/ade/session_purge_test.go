@@ -155,7 +155,7 @@ func (f *purgeFixture) session(native string) Session {
 	f.exec("INSERT INTO a2a_task_state(session,state,since) VALUES(?,'TASK_STATE_COMPLETED',1)", row.Key)
 	f.exec("INSERT INTO session_progress(session,seen,run) VALUES(?,1,'{}')", row.Key)
 	f.exec("INSERT INTO note_deliveries(session,digest,sent) VALUES(?,'digest',1)", row.Key)
-	f.exec("INSERT INTO check_rounds VALUES(?,'tsk_1',1,1,1,1,'',1,'[]')", row.Key)
+	f.exec("INSERT INTO check_rounds VALUES(?,'tsk_1',1,1,1,1,'',1,'[]',0)", row.Key)
 	f.exec("INSERT INTO task_reviews VALUES(?,'place','tsk_1','base',1,'')", row.Key)
 	f.exec("INSERT INTO session_resume VALUES(?,1,1,'sch_1')", row.Key)
 	f.exec("INSERT INTO session_roles(session,name,text,sent) VALUES(?,'role','be brief',1)", row.Key)

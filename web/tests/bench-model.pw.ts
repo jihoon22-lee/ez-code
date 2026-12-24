@@ -70,6 +70,7 @@ for (const mobile of [false, true]) for (const draft of [false, true]) {
         const path = url.pathname;
         if (!path.startsWith("/api/")) return route.fulfill({ path: join(dist, path === "/" ? "index.html" : path) });
         if (path === "/api/state") return route.fulfill({ json: state });
+        if (path === "/api/presets") return route.fulfill({ json: [] });
         if (path.endsWith("/commands")) return route.fulfill({ json: { version: "", commands: [] } });
         if (path.endsWith("/messages")) return route.fulfill({ json: { epoch: "e", revision: 0, messages: [
           { id: "m1", role: "user", text: "테스트 대화", created: 1000 },

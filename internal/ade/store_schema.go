@@ -413,10 +413,11 @@ var registrySteps = []storeStep{
 	// and when.
 	{stmt: `CREATE TABLE IF NOT EXISTS note_deliveries(session TEXT PRIMARY KEY, digest TEXT NOT NULL, sent INTEGER NOT NULL)`},
 	// v0.12.0: where the checks of the tasks stand whose failures go back to
-	// the session (check_rounds.go).
+	// the session (check_rounds.go), and when the session was last asked for a
+	// handoff note (handed).
 	{stmt: `CREATE TABLE IF NOT EXISTS check_rounds(session TEXT PRIMARY KEY, task TEXT NOT NULL, since INTEGER NOT NULL,
 		heard INTEGER NOT NULL, ended INTEGER NOT NULL, tries INTEGER NOT NULL, state TEXT NOT NULL,
-		began INTEGER NOT NULL, runs TEXT NOT NULL)`},
+		began INTEGER NOT NULL, runs TEXT NOT NULL, handed INTEGER NOT NULL DEFAULT 0)`},
 	// v0.12.0: the sessions that look whether a task meets its criteria
 	// (task_review.go), the commit they compare with, and what became of them.
 	{stmt: `CREATE TABLE IF NOT EXISTS task_reviews(session TEXT PRIMARY KEY, place TEXT NOT NULL, task TEXT NOT NULL,

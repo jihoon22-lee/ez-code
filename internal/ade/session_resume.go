@@ -200,8 +200,9 @@ func (c *scheduler) planResume(ctx context.Context, row Session, until int64, au
 	now, stored := c.now(), row.storedKey()
 	var id string
 	var before, last int64
+	// Only a message that was sent keeps the next one at a distance.
 	err := c.db.QueryRowContext(ctx, `SELECT r.schedule,r.until,coalesce(sc.at,0) FROM session_resume r
-		LEFT JOIN prompt_schedules sc ON sc.id=r.schedule WHERE r.session=?`, stored).Scan(&id, &before, &last)
+		LEFT JOIN prompt_schedules sc ON sc.id=r.schedule AND sc.enabled=0 AND sc.last_at>0 WHERE r.session=?`, stored).Scan(&id, &before, &last)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return failed
 	}

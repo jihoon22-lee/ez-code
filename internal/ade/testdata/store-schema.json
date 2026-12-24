@@ -246,7 +246,7 @@
       "type": "table",
       "name": "check_rounds",
       "table": "check_rounds",
-      "sql": "CREATE TABLE check_rounds(session TEXT PRIMARY KEY, task TEXT NOT NULL, since INTEGER NOT NULL, heard INTEGER NOT NULL, ended INTEGER NOT NULL, tries INTEGER NOT NULL, state TEXT NOT NULL, began INTEGER NOT NULL, runs TEXT NOT NULL)"
+      "sql": "CREATE TABLE check_rounds(session TEXT PRIMARY KEY, task TEXT NOT NULL, since INTEGER NOT NULL, heard INTEGER NOT NULL, ended INTEGER NOT NULL, tries INTEGER NOT NULL, state TEXT NOT NULL, began INTEGER NOT NULL, runs TEXT NOT NULL, handed INTEGER NOT NULL DEFAULT 0)"
     },
     {
       "type": "table",
@@ -884,6 +884,12 @@
         "name": "runs",
         "type": "TEXT",
         "notNull": true
+      },
+      {
+        "name": "handed",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
       }
     ],
     "checkpoint_failures": [
