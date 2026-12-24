@@ -106,7 +106,7 @@ function Day({ field, label, extra, ...props }: FieldsProps & { field: "starts" 
             }}
           />
           {day && (
-            <button type="button" aria-label={`${label} 지우기`} onClick={() => commit("")} className="touch-hit inline-flex items-center justify-center h-8 w-7 text-faint hover:text-text cursor-pointer">
+            <button type="button" aria-label={`${label} 지우기`} onClick={() => commit("")} className="touch-hit shrink-0 inline-flex items-center justify-center h-8 w-7 text-faint hover:text-text cursor-pointer">
               <X size={13} />
             </button>
           )}

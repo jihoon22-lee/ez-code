@@ -125,7 +125,7 @@ with instance() as (root, roles, watch):
         def poll(self):
             return None
 
-    def ended(role, hard=False):
+    def ended(role, **_):
         (root / f"{role}.ended.json").write_text(json.dumps({"pid": Started.pid, "start": "1", "boot": "b"}))
 
     def unanswered(*_, **__):
@@ -298,7 +298,7 @@ with instance() as (root, roles, watch):
 with instance() as (root, roles, watch):
     seen = []
 
-    def stop(role, hard=False):
+    def stop(role, **_):
         seen.append((role, json.loads((root / scope["INTENT"]).read_text())[role]))
 
     def start(role, cfg, **_):
@@ -374,7 +374,7 @@ class Daemon:
             return {"ok": True, "pid": self.pid}
         raise RuntimeError(f"{path} returned HTTP 404")
 
-    def stop(self, role, hard=False):
+    def stop(self, role, hard=False, **_):
         self.stops.append((role, hard))
         if self.stubborn and not hard:
             raise RuntimeError(f"{role} did not stop")

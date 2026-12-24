@@ -399,7 +399,7 @@ export function UsageView() {
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-[1280px] space-y-4 px-4 py-5 sm:px-6 lg:px-8 lg:py-7">
-        <header className="flex items-start justify-between gap-3">
+        <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h1 className="text-[22px] font-bold tracking-tight text-text">사용량</h1>
             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-dim">
@@ -420,7 +420,7 @@ export function UsageView() {
               <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
             </IconButton>
           </div>
-        </header>
+        </div>
 
         {/* Wraps into rows on narrow screens so every control stays visible. */}
         <div className="flex flex-wrap items-center gap-x-2 gap-y-2" role="toolbar" aria-label="사용량 필터">

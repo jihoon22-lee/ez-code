@@ -474,7 +474,7 @@ export function AppShell() {
         <Group orientation="horizontal" className="h-full w-full">
           {isDesktop && leftSidebarOpen && (
             <>
-              <Panel id="left-sidebar" defaultSize="20%" minSize="15%" maxSize="32%" className="min-w-0 h-full">
+              <Panel id="left-sidebar" role="complementary" aria-label="프로젝트와 세션" defaultSize="20%" minSize="15%" maxSize="32%" className="min-w-0 h-full">
                 <ErrorBoundary scope="사이드바" compact>
                   <LeftSidebar />
                 </ErrorBoundary>
@@ -484,7 +484,7 @@ export function AppShell() {
           )}
 
           {/* Center Pane (+ optional Bottom Docked Terminal) */}
-          <Panel id="center-main" minSize="32%" className="min-w-0 h-full">
+          <Panel id="center-main" role="main" minSize="32%" className="min-w-0 h-full">
             {terminalDockedBottom ? (
               <Group orientation="vertical" className="h-full">
                 <Panel id="center-top" defaultSize="66%" minSize="35%" className="min-h-0">
@@ -515,7 +515,7 @@ export function AppShell() {
           {isDesktop && showDesktopRightSidebar && (
             <>
               <Separator className="w-1 bg-border hover:bg-accent/60 transition-colors cursor-col-resize" />
-              <Panel id="right-sidebar" defaultSize="28%" minSize="20%" maxSize="45%" className="min-w-0 h-full">
+              <Panel id="right-sidebar" role="complementary" aria-label="도구" defaultSize="28%" minSize="20%" maxSize="45%" className="min-w-0 h-full">
                 <ErrorBoundary resetKey={focusedWorkspaceId} scope="도구" compact>
                   <Suspense fallback={<LazyFallback />}>
                     <RightSidebar />

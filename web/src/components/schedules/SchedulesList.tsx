@@ -108,9 +108,9 @@ function ScheduleCard({
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <h3 className="min-w-0 truncate text-[13.5px] font-semibold text-text" title={name}>
+            <h2 className="min-w-0 truncate text-[13.5px] font-semibold text-text" title={name}>
               {name}
-            </h3>
+            </h2>
             <span data-schedule-field="repeat" className="inline-flex">
               <Badge className="text-cyan border-cyan/35 bg-cyan/10">{repeatText(sc, daemon, now)}</Badge>
             </span>

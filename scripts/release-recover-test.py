@@ -29,6 +29,7 @@ IPC = {"version": 1, "provides": ["a", "b"]}
 # The stand-in Providers never become ready; do not wait a minute for them.
 release.READY_WAIT = 0.3
 release.ANSWER_WAIT = 3
+release.STOP_WAIT = 3
 release.RETRY_LOOK = 0.05
 
 
@@ -45,6 +46,7 @@ class Instance:
         self.features = IPC["provides"]
         self.watermark = 7  # What the registry holds when a Daemon starts on it.
         self.refusals = 0  # IPC calls a Daemon that is still coming up refuses.
+        self.leaving = 0  # IPC calls a Daemon that is ending misses until it is gone.
         # What the Daemon says about its Providers. The reason of the one
         # that failed ends with the last line of its own log.
         self.state = {"providers": [
@@ -90,6 +92,11 @@ class Instance:
         if self.refusals:
             self.refusals -= 1
             raise ConnectionRefusedError("not listening yet")
+        if self.leaving:
+            self.leaving -= 1
+            if not self.leaving:
+                self.daemon = None
+            raise FileNotFoundError(2, "No such file or directory")
         if path == "/ipc":
             return {
                 "pid": self.daemon["pid"],
@@ -318,6 +325,33 @@ with interrupted_switch("stopping") as instance:
     release.recover(instance)
     assert instance.events == [("start", "old", True), ("thaw",)], instance.events
     assert marker(instance.root / "projects.sqlite") == "migrated by the candidate"
+    assert not release.pending(instance.root)
+# On a busy host the Daemon takes longer to end than the switch waited: its
+# socket is gone and its process is not. Recovery waits for the end as well
+# and then starts it again.
+with interrupted_switch("stopping") as instance:
+    held(instance, "old")
+    instance.leaving = 3
+    release.recover(instance)
+    assert instance.events == [("start", "old", True), ("thaw",)], instance.events
+    assert marker(instance.root / "projects.sqlite") == "migrated by the candidate"
+    assert not release.pending(instance.root)
+# One that never ends is named, and the recovery can be run again.
+with interrupted_switch("stopping") as instance:
+    held(instance, "old")
+    instance.leaving = 1000
+    try:
+        release.recover(instance)
+    except RuntimeError as error:
+        assert f"({instance.daemon['pid']}) and run the recovery again" in str(error), error
+    else:
+        raise AssertionError("a Daemon that never ended was passed over")
+    assert not instance.events and release.pending(instance.root)
+# One that was never told to end still answers and only needs the thaw.
+with interrupted_switch("stopping") as instance:
+    held(instance, "old")
+    release.recover(instance)
+    assert instance.events == [("thaw",)], instance.events
     assert not release.pending(instance.root)
 with interrupted_switch("accept") as instance:
     instance.watermark = 9

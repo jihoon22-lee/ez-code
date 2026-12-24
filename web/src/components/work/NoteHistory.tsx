@@ -14,7 +14,7 @@ export function NoteHistory({ history }: { history: readonly TaskEntry[] }) {
   const newest = useMemo(() => [...history].reverse(), [history]);
   return (
     <section aria-label="기록" className="space-y-1.5">
-      <h3 className="text-[12.5px] font-semibold text-text">기록</h3>
+      <h2 className="text-[12.5px] font-semibold text-text">기록</h2>
       <ul className="space-y-1 text-[12.5px] text-dim">
         {(all ? newest : newest.slice(0, SHOWN)).map((entry) => (
           <li key={entry.id} className="flex items-baseline gap-3">

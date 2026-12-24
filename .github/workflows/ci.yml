@@ -357,7 +357,7 @@ jobs:
     timeout-minutes: 25
     strategy:
       fail-fast: false
-      # Seven published baselines, each upgraded and rolled back by one shard:
+      # Eight published baselines, each upgraded and rolled back by one shard:
       # a version pinned with fetch_bundle below must be named by exactly one
       # here, and the Go job checks that. The shard that names none builds the
       # fixture releases instead, installs every preset, and updates and rolls
@@ -367,7 +367,7 @@ jobs:
           - shard: upgrade-a
             baselines: v0.9.1 v0.10.1 v0.10.2 v0.10.3
           - shard: upgrade-b
-            baselines: v0.10.4 v0.10.5 v0.11.0
+            baselines: v0.10.4 v0.10.5 v0.11.0 v0.12.0
           - shard: fixtures
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -402,7 +402,7 @@ jobs:
             test -x "$previous/${archive%.tar.gz}/scripts/dev"
           }
           # Retain the legacy registry fixture and cover the releases before
-          # and after support for configurable session storage, up through v0.11.0.
+          # and after support for configurable session storage, up through v0.12.0.
           fetch_bundle v0.9.1 0366be31190a57b38f398100429749dffe7a2a8318fb67b97810b9077a97c6b0
           fetch_bundle v0.10.1 2aededbca4f0a664338204070ac0e480165222285a214be1cd51023ab4c86ac9
           fetch_bundle v0.10.2 01b0ba46bb2a8c1d189a8cc58760e1fb10326d496d3ae4534a267d382f4bc2bf
@@ -410,6 +410,7 @@ jobs:
           fetch_bundle v0.10.4 0523ceba4fe091d86622c866f123ad536c8ae28b51b6606fc83b859d4acfcd0d
           fetch_bundle v0.10.5 dd3a63d46faca002aed8c078b965f2d957eb2929540de4b98d7e0768f8fd42c4
           fetch_bundle v0.11.0 bbcbabbc356b8cdfd538cd5190f6325411b74b00308aded12c59f43b57102771
+          fetch_bundle v0.12.0 9c268c4db9c1c2b3df148cd2dacdfef6a6b2b1ca71a01df633150cb23e03113b
       - name: Exercise release packages in private instances
         env:
           EZ_RELEASE_API_TOKEN: ${{ github.token }}
