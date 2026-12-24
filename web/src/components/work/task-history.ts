@@ -35,6 +35,10 @@ export function entryWords(e: TaskEntry): EntryWords {
     if (e.to === "failed") return { lead, rest: ` 세션의 실행이 실패했습니다${e.text ? `: ${e.text}` : ""}` };
     return { lead, rest: ` 세션의 실행이 ${e.to === "interrupted" || e.to === "cut" ? "중단되었습니다" : "끝났습니다"}` };
   }
+  if (e.kind === "check") {
+    const how = e.to === "passed" ? "검사를 통과했습니다" : e.to === "timeout" ? "검사가 제한 시간을 넘겨 멈췄습니다" : "검사가 실패했습니다";
+    return { lead: `‘${e.text ?? ""}’`, rest: ` ${how}` };
+  }
   // The app gives a task to a session only for a schedule.
   if (e.kind === "assigned" && e.actor === "app") return { lead: "예약", rest: `이 ${quoted(e.text)}세션에 맡겼습니다` };
   const [lead, particle] = { user: ["내", "가"], agent: ["에이전트", "가"], app: ["ez-code", "가"] }[e.actor];
@@ -81,6 +85,7 @@ function deed(e: TaskEntry): string {
       return `${quoted(e.text)}세션에 맡겼습니다`;
     case "comment":
     case "run":
+    case "check":
       return e.text ?? "";
   }
 }

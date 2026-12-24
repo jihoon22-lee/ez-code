@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, GitBranch, GitCompareArrows, MessageSquareShare, SearchCode } from "lucide-react";
 import { api, ApiError, assertSessionStore } from "../../lib/api";
-import { buildNativePromptBody } from "../../lib/contracts";
+import { buildNativePromptBody, buildQueueMutation } from "../../lib/contracts";
+import { WORKSPACE_PREPARING } from "../../lib/flow";
 import { cn } from "../../lib/utils";
 import { newRequestID } from "../../request-id";
 import { useAppStore } from "../../store/app-store";
@@ -150,6 +151,7 @@ export function CollaborateModal() {
       assertSessionStore(created.key, scope);
       const messageToSend = promptText.trim() || defaultPrompt[action];
       if (action === "review" || promptText.trim() || (action === "compare" && Boolean(lastUserMsg))) {
+        const target = { project: session.project, workspace: targetWorkspace };
         await api(`/api/sessions/${encodeURIComponent(created.key)}/prompt`, {
           method: "POST",
           // Nothing here reads the receipt afterwards: giving up early would
@@ -160,10 +162,18 @@ export function CollaborateModal() {
           body: buildNativePromptBody({
             text: messageToSend,
             requestId: newRequestID(),
-            session: { project: session.project, workspace: targetWorkspace },
+            session: target,
             epoch: provider.epoch,
             generation,
           }),
+        }).catch((err) => {
+          if (!(err instanceof ApiError && err.code === WORKSPACE_PREPARING)) throw err;
+          // The new Worktree is prepared first; the prompt waits for that.
+          return api(`/api/sessions/${encodeURIComponent(created.key)}/queue`, {
+            method: "POST",
+            sessionStore: scope,
+            body: buildQueueMutation({ id: newRequestID(), session: target, epoch: provider.epoch, generation, action: "add", text: messageToSend }),
+          });
         });
       } else {
         setDraft(created.key, messageToSend);

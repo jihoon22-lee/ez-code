@@ -21,12 +21,12 @@ import (
 )
 
 // The test binary doubles as the ez-code executable, so the role start in
-// main() and the terminal helper the Daemon re-executes are the real ones.
+// main() and the helpers the Daemon re-executes are the real ones.
 // The role is recognised by its argument, not by the environment: the Daemon
-// starts its helper with an allowlisted environment, and a helper that fell
+// starts its helpers with an allowlisted environment, and one that fell
 // through to the tests would start Daemons of its own.
 func TestMain(m *testing.M) {
-	if len(os.Args) == 2 && (os.Args[1] == "daemon" || os.Args[1] == "terminal-helper") || len(os.Args) > 1 && os.Args[1] == "native-gate" {
+	if len(os.Args) == 2 && (os.Args[1] == "daemon" || os.Args[1] == "terminal-helper") || len(os.Args) > 1 && (os.Args[1] == "native-gate" || os.Args[1] == "command-helper") {
 		main()
 		return
 	}

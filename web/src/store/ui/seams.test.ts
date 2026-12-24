@@ -112,6 +112,7 @@ const CASES: Record<ActionName, { args: unknown[]; changes: string[]; updates: n
   setWorkProject: { args: ["p1"], changes: ["workProject"], updates: 1, stores: false },
   showWorkItem: { args: [null], changes: ["workItem"], updates: 1, stores: false },
   setWorkTab: { args: ["board"], changes: ["workTab"], updates: 1, stores: false },
+  setFlowDialog: { args: [{ kind: "commands", project: "p1" }], changes: ["flowDialog"], updates: 1, stores: false },
   setWorkDialog: { args: [{ kind: "new", project: "p1" }], changes: ["workDialog"], updates: 1, stores: false },
 
   setSidebarQuery: { args: ["x"], changes: ["sidebarQuery"], updates: 1, stores: false },

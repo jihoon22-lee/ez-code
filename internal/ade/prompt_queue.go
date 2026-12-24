@@ -24,7 +24,9 @@ type queueItem struct {
 	Revision   int64  `json:"revision"`
 	// Why a blocked item cannot be sent, when the Daemon can tell:
 	// "choices" means the session's model or agent mode is no longer offered,
-	// "scope" that the Project boundary rules could not be confirmed.
+	// "scope" that the Project boundary rules could not be confirmed. A
+	// waiting item has "prepare" while the Worktree is being prepared, and
+	// "prepare-failed" when that failed and the user has to decide.
 	Reason string `json:"reason,omitempty"`
 }
 
@@ -121,6 +123,11 @@ func (s *State) queueRoutes(mux *http.ServeMux, lookup func(http.ResponseWriter,
 			q.Reason = queueBlockReason(p, row, q)
 			if q.Reason == "" && q.State == "blocked" && s.projectScope.sessionFailed(row.Key) {
 				q.Reason = "scope" // see project_scope.go
+			}
+			if hold := s.commands.hold(row.Workspace); hold != nil && q.State == "waiting" {
+				if q.Reason = "prepare"; hold.Failed {
+					q.Reason = "prepare-failed"
+				}
 			}
 			out = append(out, q)
 		}
@@ -547,6 +554,11 @@ func (s *State) drainQueueItem(ctx context.Context, db *sql.DB, q queueItem) {
 // same Provider bound to the row's workspace.
 func (s *State) sendQueueItem(ctx context.Context, db *sql.DB, p, scoped *Provider, key string, q queueItem) {
 	if q.Generation != s.generation || q.Epoch != p.epoch {
+		return
+	}
+	// Not a failure of the row's own: it can wait for the preparation of its
+	// Worktree as long as that takes.
+	if s.commands.hold(q.Workspace) != nil {
 		return
 	}
 	// Read the session again now that the project lock and the Provider's

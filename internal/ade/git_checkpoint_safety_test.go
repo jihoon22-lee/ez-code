@@ -294,6 +294,8 @@ func TestGitIsStartedOnlyWhereItsProgramsAreTakenAway(t *testing.T) {
 		"hasPrePushHook":            "resolves a path",
 		"remoteGit":                 "runs under remoteGitEnv's overrides",
 		"gitAuthorIdentity":         "reads the user's name and e-mail",
+		"pushesTo":                  "lists configuration, which runs nothing",
+		"userExcludes":              "reads one setting outside any repository",
 		"clone":                     "clones into a new directory, which has no configuration yet, and reads neither the user's files nor those of the directory it is started in",
 	}
 	files, err := filepath.Glob("*.go")

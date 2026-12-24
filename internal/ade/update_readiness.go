@@ -75,6 +75,13 @@ func (s *State) updateReadiness(w http.ResponseWriter, r *http.Request) {
 	if s.surfaces.hasPending("", "") {
 		blockers = append(blockers, "화면 입력 대기 중")
 	}
+	runs, err := s.commands.active(r.Context(), "", "")
+	if err != nil {
+		blockers = append(blockers, "실행 중인 명령 확인 필요")
+	}
+	for _, run := range runs {
+		blockers = append(blockers, "명령 실행 중 · "+run.Name)
+	}
 	slices.Sort(blockers)
 	writeJSON(w, obj{"ready": len(blockers) == 0, "blockers": blockers})
 }

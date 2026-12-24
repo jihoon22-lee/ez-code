@@ -18,7 +18,7 @@ const queueItem = {
   id: "first", text: "첫 요청", state: "waiting", revision: 4, generation: "gen", epoch: "ep",
   session: session.key, project: session.project, workspace: session.workspace,
 };
-let queue: (typeof queueItem)[] = [];
+let queue: (typeof queueItem & { reason?: string })[] = [];
 let respond: (req: Call) => unknown;
 const { get, writes, calls, render, click, button } = componentFixture((req) => {
   const override = respond(req);
@@ -373,6 +373,39 @@ it("reads the queue when it opens and when the Daemon says that it changed, and 
   await act(async () => { queueChanged("fixture~ses_2"); queueChanged(session.key); });
   expect(reads()).toBe(2);
   expect(document.body.textContent).toContain("대기 중인 후속 요청 (1)");
+});
+
+it("queues a prompt that is refused until the Worktree is prepared, and says so, also where a run would be steered", async () => {
+  useUI.setState({ runningSendMode: "steer" });
+  respond = ({ url }) => url.endsWith("/prompt") ? new Response("준비 중", { status: 409, headers: { "Ez-Error": "workspace-preparing" } }) : undefined;
+  await show();
+  await type("로그인 고치기");
+  await send();
+  expect(writes().map(({ url }) => url.split("/").at(-1))).toEqual(["prompt", "queue"]);
+  expect(writes().at(-1)!.body).toMatchObject({ action: "add", text: "로그인 고치기" });
+  expect(field().value).toBe("");
+  expect(getPendingPrompts(session.key).pending).toHaveLength(0);
+  expect(useToasts.getState().items).toMatchObject([{ kind: "info", detail: "Worktree 준비가 끝난 뒤에 보냅니다." }]);
+
+  // A queue holds text only: what is attached stays with the user.
+  await type("이 화면처럼");
+  await attach(new File(["hello"], "summary.txt"));
+  await send();
+  expect(notices()).toContain("첨부 파일은 준비가 끝난 뒤 전송하세요");
+  expect(field().value).toBe("이 화면처럼");
+  expect(readMemory(session.key).attachments).toHaveLength(1);
+});
+
+it("reads why the prompts wait again when the preparation of the Worktree goes on", async () => {
+  const heard: Parameters<typeof streamBus.onCommandRun>[0][] = [];
+  vi.spyOn(streamBus, "onCommandRun").mockImplementation((fn) => (heard.push(fn), () => {}));
+  queue = [{ ...queueItem, reason: "prepare" }];
+  await show();
+  expect(get("[data-queue-phase]").textContent).toContain("준비 명령이 끝나면 보냅니다");
+  queue = [{ ...queueItem, reason: "prepare-failed" }];
+  const run = { id: "r", project: "p", workspace: "w", command: "c", kind: "prepare", name: "준비", state: "failed", created: 1 } as const;
+  await act(async () => { for (const fn of heard) fn(run); });
+  expect(get("[data-queue-phase]").textContent).toContain("건너뛰면 보냅니다");
 });
 
 it("queues behind the agents of a run that is over, and can stop them", async () => {

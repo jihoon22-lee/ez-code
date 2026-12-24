@@ -11,10 +11,10 @@ type State string
 
 const (
 	Reply   State = "reply"   // it waits for the user's answer
-	Failed  State = "failed"  // its run failed or was cut off, and nobody looked yet
+	Failed  State = "failed"  // its run failed or was cut off, and nobody looked yet; or it cannot begin
 	Done    State = "done"    // its run ended, and nobody looked yet
 	Working State = "working" // it or an agent of its works
-	Waiting State = "waiting" // it goes on by itself: a retry or a background job
+	Waiting State = "waiting" // it goes on by itself: a retry, a background job, a Worktree that is being prepared
 	Idle    State = "idle"
 )
 
@@ -25,6 +25,15 @@ type Context struct {
 	Seen   int64  // when the user last looked at the session
 	Queued int    // prompts that wait for the run to end
 	Asks   []Ask  // requests of the session and of the agents below it
+	Hold   *Hold  // what else keeps its prompts waiting
+}
+
+// Hold keeps the prompts of a session waiting although it is free: the
+// preparation of its Worktree.
+type Hold struct {
+	Text   string
+	Since  int64
+	Failed bool // it does not go on by itself
 }
 
 // Ask is a request that waits for the user.
@@ -89,8 +98,10 @@ type Agents struct {
 	Done    int `json:"done,omitempty"`
 }
 
+// Wait is what a waiting session waits for, or what one that cannot begin
+// would need.
 type Wait struct {
-	Kind    string `json:"kind" ts:"'retry' | 'job'"`
+	Kind    string `json:"kind" ts:"'retry' | 'job' | 'prepare'"`
 	Until   int64  `json:"until,omitempty"`
 	Attempt int    `json:"attempt,omitempty"`
 	Text    string `json:"text,omitempty"`
@@ -127,6 +138,7 @@ func (t *Tracker) Summary(c Context) Summary {
 		}
 	}
 	unseen := !busy && s.Ended > c.Seen && !t.run.chore
+	held := c.Hold != nil && c.Queued > 0 && !busy && !delegating
 	switch {
 	case len(c.Asks) > 0:
 		first := c.Asks[0]
@@ -140,6 +152,9 @@ func (t *Tracker) Summary(c Context) Summary {
 		if len(c.Asks) > 1 {
 			s.Asks = len(c.Asks)
 		}
+	case held && c.Hold.Failed:
+		// No look takes this away: the prompts wait until the user decides.
+		s.State, s.Since, s.Wait = Failed, c.Hold.Since, &Wait{Kind: "prepare", Text: c.Hold.Text}
 	case unseen && (s.Outcome == "failed" || s.Outcome == "cut"):
 		s.State, s.Since = Failed, s.Ended
 	case unseen && !delegating && (s.Outcome == "succeeded" || s.Outcome == "unknown"):
@@ -148,6 +163,8 @@ func (t *Tracker) Summary(c Context) Summary {
 		s.State, s.Since, s.Wait = Waiting, t.signal, t.retry
 	case busy || delegating:
 		s.State, s.Since = Working, s.Started
+	case held:
+		s.State, s.Since, s.Wait = Waiting, c.Hold.Since, &Wait{Kind: "prepare", Text: c.Hold.Text}
 	case len(t.jobs) > 0:
 		s.State, s.Since = Waiting, t.jobs[0].started
 		s.Wait = &Wait{Kind: "job", Text: t.jobs[0].text}

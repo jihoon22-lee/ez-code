@@ -64,6 +64,10 @@ const CALL_LIMITS: { method: string; path: RegExp; ms: number }[] = [
   { method: "POST", path: /^\/api\/providers\/[^/]+\/[^/]+$/, ms: 120_000 },
   // Push, pull and fetch talk to a remote (45 s on the Daemon).
   { method: "POST", path: /^\/api\/workspaces\/[^/]+\/git\/remote$/, ms: 90_000 },
+  // Making a pull request commits, pushes and then asks GitHub a few times.
+  { method: "POST", path: /^\/api\/workspaces\/[^/]+\/pull$/, ms: 180_000 },
+  { method: "POST", path: /^\/api\/workspaces\/[^/]+\/pull\/[^/]+$/, ms: 90_000 },
+  { method: "GET", path: /^\/api\/workspaces\/[^/]+\/pull(\/failure)?$/, ms: 60_000 },
   // A prompt: the user is watching "보내는 중…". Giving up early is safe, the
   // Daemon keeps a receipt per request ID and the client reads it afterwards.
   { method: "POST", path: /^\/api\/sessions\/[^/]+\/prompt$/, ms: 30_000 },

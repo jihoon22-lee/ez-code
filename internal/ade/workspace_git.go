@@ -683,7 +683,7 @@ func (s *State) workspaceDiff(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "검토한 변경을 선택하세요.", 400)
 			return
 		}
-	} else if !validGitPath(path) || side != "staged" && side != "unstaged" {
+	} else if !validGitPath(path) || side != "staged" && side != "unstaged" && (side != "base" || !validGitOID(r.URL.Query().Get("base"))) {
 		http.Error(w, "변경 경로와 종류를 확인하세요.", http.StatusBadRequest)
 		return
 	}
@@ -702,6 +702,15 @@ func (s *State) workspaceDiff(w http.ResponseWriter, r *http.Request) {
 	}
 	if !available {
 		http.NotFound(w, r)
+		return
+	}
+	if side == "base" {
+		diff, err := g.diffSince(ctx, r.URL.Query().Get("base"), path)
+		if err != nil {
+			gitDiffError(w, err)
+			return
+		}
+		writeJSON(w, diff)
 		return
 	}
 	diff, err := g.diff(ctx, path, side)

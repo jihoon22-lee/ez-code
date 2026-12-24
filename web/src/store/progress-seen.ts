@@ -2,7 +2,7 @@
 // in a window that is visible and has the focus, the end of its work counts as
 // looked at. The Daemon is told, and tells the other browsers.
 import { api } from "../lib/api";
-import { endsAreSeenWhen, progressOf, progressSeen } from "./progress";
+import { endsAreSeenWhen, isNews, progressOf, progressSeen } from "./progress";
 import { keepsSessionState } from "./session-lifecycle";
 
 let shown: readonly string[] = [];
@@ -33,8 +33,8 @@ endsAreSeenWhen((key, ended) => {
 /** The user has looked at how these sessions ended. */
 export function seeEnds(keys: readonly string[]) {
   for (const key of keys) {
-    const { state, ended } = progressOf(key);
-    if ((state === "done" || state === "failed") && ended) tell(key, ended);
+    const summary = progressOf(key);
+    if (isNews(summary) && summary.ended) tell(key, summary.ended);
   }
   progressSeen(keys);
 }

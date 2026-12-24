@@ -373,39 +373,40 @@ func (s *State) gitCommit(w http.ResponseWriter, r *http.Request) {
 		gitUnavailable(w, err)
 		return
 	}
-	// Every command here pins commit.gpgSign off. A commit the repository or
-	// the user wants signed is refused, not made without its signature.
-	drivers, err := readGitDrivers(ctx, workspaceFDPath(root))
-	reason := ""
-	if drivers.signing {
-		reason = gitSigningReason
-	}
-	if gitRefused(w, reason, err) {
-		return
-	}
-	if outside, err := g.stagedOutside(ctx); err != nil {
-		gitUnavailable(w, err)
-		return
-	} else if outside {
-		http.Error(w, "작업 경로 밖에 스테이징된 변경이 있어 커밋하지 않았습니다. 저장소 루트에서 확인하세요.", http.StatusConflict)
-		return
-	}
-	authorName, authorEmail := gitAuthorIdentity(ctx, workspace.Directory)
-	extraEnv := []string{
-		"GIT_AUTHOR_NAME=" + authorName,
-		"GIT_AUTHOR_EMAIL=" + authorEmail,
-		"GIT_COMMITTER_NAME=" + authorName,
-		"GIT_COMMITTER_EMAIL=" + authorEmail,
-	}
-	fdDir := workspaceFDPath(root)
-	if _, err = gitCommand(ctx, fdDir, 16<<10, extraEnv, "commit", "-m", msg); err != nil {
-		http.Error(w, "커밋을 완료하지 못했습니다. 스테이징된 변경이 있는지 확인하세요.", http.StatusConflict)
+	if reason, err := g.commitStaged(ctx, workspace.Directory, msg); gitRefused(w, reason, err) {
 		return
 	}
 	hash, _ := g.git(ctx, 128, "rev-parse", "--short", "HEAD")
 	s.emitWorkspaceChanged(workspace.ID, "git")
 	writeJSON(w, obj{"ok": true, "commit": strings.TrimSpace(string(hash))})
 }
+
+// commitStaged commits what is staged below the Workspace's folder. A reason
+// says why it was not done.
+func (g gitWorkspace) commitStaged(ctx context.Context, directory, message string) (reason string, err error) {
+	// Every command here pins commit.gpgSign off. A commit the repository or
+	// the user wants signed is refused, not made without its signature.
+	drivers, err := readGitDrivers(ctx, workspaceFDPath(g.root))
+	if err != nil {
+		return "", err
+	}
+	if drivers.signing {
+		return gitSigningReason, nil
+	}
+	if outside, err := g.stagedOutside(ctx); err != nil {
+		return "", err
+	} else if outside {
+		return "작업 경로 밖에 스테이징된 변경이 있어 커밋하지 않았습니다. 저장소 루트에서 확인하세요.", nil
+	}
+	name, email := gitAuthorIdentity(ctx, directory)
+	identity := []string{"GIT_AUTHOR_NAME=" + name, "GIT_AUTHOR_EMAIL=" + email, "GIT_COMMITTER_NAME=" + name, "GIT_COMMITTER_EMAIL=" + email}
+	if _, err = gitCommand(ctx, workspaceFDPath(g.root), 16<<10, identity, "commit", "-m", message); err != nil {
+		return "커밋을 완료하지 못했습니다. 스테이징된 변경이 있는지 확인하세요.", nil
+	}
+	return "", nil
+}
+
+const prePushHookReason = "이 저장소에는 pre-push 훅이 있습니다. ez-code의 Push는 저장소 훅을 실행하지 않으므로, 훅이 필요한 Push(Git LFS, 푸시 전 검사 등)는 터미널에서 git push로 실행하세요."
 
 func (s *State) gitCheckout(w http.ResponseWriter, r *http.Request) {
 	var in struct {
@@ -1255,7 +1256,7 @@ func (s *State) gitRemote(w http.ResponseWriter, r *http.Request) {
 		// Hooks are off for remote commands. A push that skipped this one
 		// without a word would leave Git LFS objects behind or go around a
 		// check the user installed.
-		http.Error(w, "이 저장소에는 pre-push 훅이 있습니다. ez-code의 Push는 저장소 훅을 실행하지 않으므로, 훅이 필요한 Push(Git LFS, 푸시 전 검사 등)는 터미널에서 git push로 실행하세요.", http.StatusConflict)
+		http.Error(w, prePushHookReason, http.StatusConflict)
 		return
 	}
 	var out []byte

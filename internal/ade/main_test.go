@@ -18,6 +18,10 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == nativeGateArg {
 		os.Exit(RunNativeGate(os.Args[2:]))
 	}
+	// And so do the registered commands.
+	if len(os.Args) == 3 && os.Args[1] == commandHelperArg {
+		os.Exit(RunCommandHelper(os.Args[2]))
+	}
 	os.Exit(runIsolated(m))
 }
 

@@ -206,7 +206,13 @@ func TestManagedWorktreeAppliesReviewedCommitAndPreservesUntrackedOnReclaim(t *t
 	s.controls = map[string]*providerControl{reads.ID: {config: reads.Config, lifecycle: "running"}}
 	s.health[reads.ID] = Health{Process: true, API: true, Stream: true}
 	s.mu.Unlock()
-	call("POST", scoped+"/reclaim", obj{"revision": review.Revision}, 200, &same)
+	// What is left needs no review, and there is nothing to review.
+	var left obj
+	call("GET", scoped+"/review", nil, 200, &left)
+	if left["moved"] != true {
+		t.Fatalf("a review of what was moved: %v", left)
+	}
+	call("POST", scoped+"/reclaim", obj{}, 200, &same)
 	if got := native.sent("DELETE /api/debug/location"); len(got) != 1 || !strings.Contains(got[0], "location[directory]="+held+" ") {
 		t.Fatalf("the archived worktree's folder was not taken from the Provider: %q", native.seen)
 	}

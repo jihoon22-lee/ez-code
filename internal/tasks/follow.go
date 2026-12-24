@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"slices"
 
 	"ez-code/internal/redact"
@@ -145,6 +146,118 @@ func (s *Store) follow(ctx context.Context, g given, runs map[string]Run) error 
 		}
 		return w.update(&t, Change{Status: &status})
 	})
+}
+
+// Work is the folder of a Workspace with what goes on in it.
+type Work struct {
+	Directory string
+	Sessions  []string // stored keys of those that work in the folder
+}
+
+// Checked is how a check of the user's went.
+type Checked struct {
+	Run, Name, Outcome string
+}
+
+// Check adds the outcome of a check to the tasks that are worked on where it
+// ran.
+func (s *Store) Check(ctx context.Context, place string, work Work, c Checked, let func() (func(), error)) error {
+	return s.workedOn(ctx, place, work, let, func(w *txn, id string) (bool, error) {
+		return true, w.say(id, Entry{Kind: "check", From: c.Run, To: c.Outcome, Text: clip(oneLine(c.Name), maxLabel)})
+	})
+}
+
+// LinkWork ties what came out of the work in a folder, a pull request, to the
+// tasks that are worked on there. One that has all the links it can have goes
+// without.
+func (s *Store) LinkWork(ctx context.Context, place string, work Work, link Link, let func() (func(), error)) error {
+	link, err := link.check()
+	if err != nil {
+		return err
+	}
+	return s.workedOn(ctx, place, work, let, func(w *txn, id string) (bool, error) {
+		t, err := w.task(id)
+		if err != nil || t.link(link.Kind, link.Target) >= 0 || len(t.Links) >= maxLinks {
+			return false, err
+		}
+		if err := w.setLinks(id, link); err != nil {
+			return false, err
+		}
+		return true, w.say(id, Entry{Kind: "linked", To: link.Kind, Text: link.name()})
+	})
+}
+
+// workedOn has add write to the open tasks that the work in a folder is about:
+// those tied to the folder, and those whose sessions work in it. let is as in
+// Follow, and is asked only when there is such a task.
+func (s *Store) workedOn(ctx context.Context, place string, work Work, let func() (func(), error), add func(*txn, string) (bool, error)) error {
+	sessions, err := json.Marshal(orNone(work.Sessions))
+	if err != nil {
+		return err
+	}
+	about := func(v view) (ids []string, err error) {
+		err = v.each(func(scan func(...any) error) error {
+			var id string
+			err := scan(&id)
+			ids = append(ids, id)
+			return err
+		}, `SELECT t.id FROM tasks t WHERE t.place=?1 AND t.status IN ('todo','doing','review') AND EXISTS (
+			SELECT 1 FROM task_links l WHERE l.item=t.id AND (l.kind='workspace' AND l.target=?2
+				OR t.status<>'todo' AND l.kind='session' AND l.role='assigned' AND l.target IN (SELECT value FROM json_each(?3))
+				AND NOT EXISTS (SELECT 1 FROM task_links o WHERE o.kind='session' AND o.target=l.target AND o.role='assigned' AND o.created>l.created)))
+			ORDER BY t.number`, place, work.Directory, string(sessions))
+		return ids, err
+	}
+	if ids, err := about(view{ctx, s.db, place}); err != nil || len(ids) == 0 {
+		return err
+	}
+	done, err := let()
+	if err != nil {
+		return err
+	}
+	defer done()
+	return s.write(ctx, place, Actor{Kind: App}, func(w *txn) (bool, error) {
+		ids, err := about(w.view)
+		if err != nil {
+			return false, err
+		}
+		some := false
+		for _, id := range ids {
+			added, err := add(w, id)
+			if err != nil {
+				return false, err
+			}
+			some = some || added
+		}
+		return some, nil
+	})
+}
+
+// Named is a task by its number and title.
+type Named struct {
+	ID     string `json:"id"`
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	Status string `json:"status" ts:"TaskRow['status']"`
+}
+
+// Linked finds the tasks that are tied to things of one kind: by target the
+// one that was tied to it last, a closed one too.
+func (s *Store) Linked(ctx context.Context, place, kind string, targets []string) (map[string]Named, error) {
+	wanted, err := json.Marshal(orNone(targets))
+	if err != nil {
+		return nil, err
+	}
+	found := map[string]Named{}
+	v := view{ctx, s.db, place}
+	return found, v.each(func(scan func(...any) error) error {
+		var target string
+		var t Named
+		err := scan(&target, &t.ID, &t.Number, &t.Title, &t.Status)
+		found[target] = t
+		return err
+	}, `SELECT l.target,t.id,t.number,t.title,t.status FROM task_links l JOIN tasks t ON t.id=l.item
+		WHERE t.place=? AND l.kind=? AND l.target IN (SELECT value FROM json_each(?)) ORDER BY l.created,t.number`, place, kind, string(wanted))
 }
 
 // Assignable refuses a task that nobody can be given.

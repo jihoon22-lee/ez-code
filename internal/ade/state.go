@@ -166,6 +166,11 @@ type State struct {
 	schedules *scheduler
 	// tasks has the tasks and notes that are kept for the Projects.
 	tasks *taskService
+	// commands runs what the user registered for the Projects.
+	commands *commandService
+	// pulls watches the pull requests of the branches that are worked on.
+	pulls       *pullService
+	flowNumbers flowCache
 	// pushArmed holds the sessions whose run started on the live stream of
 	// a Provider process (its epoch); the end of that work is announced once
 	// (announceEnd).

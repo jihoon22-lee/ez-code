@@ -952,16 +952,28 @@ func providerPush(cfg Config, restarts int) pushMessage {
 }
 
 func turnEndPush(row Session, failed bool) pushMessage {
+	if failed {
+		return failedPush(row, "ez-code 작업 실패", "세션의 실행이 실패했습니다.")
+	}
+	return pushMessage{Kind: "completed", Title: "ez-code 작업 완료", Body: pushName(row) + " 세션의 실행이 완료되었습니다.", Tag: "ez-done-" + row.Key, Session: row.Key}
+}
+
+// prepareFailedPush is for a session whose prompt waits for a Worktree that
+// could not be prepared: nothing goes on there until the user decides.
+func prepareFailedPush(row Session) pushMessage {
+	return failedPush(row, "ez-code 준비 명령 실패", "세션을 시작하지 못했습니다.")
+}
+
+func failedPush(row Session, title, what string) pushMessage {
+	return pushMessage{Kind: "failed", Title: title, Body: pushName(row) + " " + what, Tag: "ez-done-" + row.Key, Session: row.Key}
+}
+
+func pushName(row Session) string {
 	name := strings.TrimSpace(row.Title)
 	if name == "" {
 		name = row.Key
 	}
-	quoted := "\"" + clip(name, 80) + "\""
-	msg := pushMessage{Kind: "completed", Title: "ez-code 작업 완료", Body: quoted + " 세션의 실행이 완료되었습니다.", Tag: "ez-done-" + row.Key, Session: row.Key}
-	if failed {
-		msg.Kind, msg.Title, msg.Body = "failed", "ez-code 작업 실패", quoted+" 세션의 실행이 실패했습니다."
-	}
-	return msg
+	return "\"" + clip(name, 80) + "\""
 }
 
 // errPushAddress is a connection the push client refused to make: the push

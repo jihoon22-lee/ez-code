@@ -1021,6 +1021,15 @@ def main():
             },
         )
         assert weekly["enabled"] and weekly["next"] == planned["next"] and weekly["task"] == task["id"], weekly
+        # A check of the Project with one run of it, and the leave to ask
+        # GitHub about it: a column of a table the published release writes to.
+        # (The Project has no origin, so nothing is asked.)
+        listed = api(work + "/commands")
+        commands = api(work + "/commands", {"version": listed["version"], "commands": [{"id": "", "kind": "check", "name": "Kept", "script": "echo checked", "minutes": 5}]}, method="PUT")
+        checked = api("/api/workspaces/" + quote(again["workspaces"][0]["id"], safe="") + "/commands/" + commands["commands"][0]["id"] + "/run", {})
+        checked = wait_until(lambda: (now := api("/api/command-runs/" + checked["id"]))["run"].get("ended") and now, timeout=30, message="The check did not end")
+        assert checked["run"]["state"] == "passed" and "checked" in checked["output"], checked
+        api(work, {"githubLogin": True}, method="PATCH")
         # The read-only A2A endpoint, turned on for this Project: the token's
         # row is in a table the published release has never seen.
         shown = run(new_control, "a2a", "enable", again["id"])
@@ -1160,6 +1169,8 @@ def main():
         # as a missed run. So are the task and the note.
         assert {row["id"]: row for row in api("/api/schedules")["schedules"]} == {planned["id"]: planned, weekly["id"]: weekly}, api("/api/schedules")
         assert api(work + "/tasks/" + task["id"]) == task and api(work + "/notes/" + memo["id"]) == memo
+        assert api(work + "/commands") == commands and api("/api/command-runs/" + checked["run"]["id"]) == checked
+        assert ledger("SELECT github_login FROM projects WHERE id='" + again["id"] + "'") == [(1,)]
         assert served(card, bearer) == (200, "application/json"), "the A2A token did not survive the round trip"
         run(new_control, "a2a", "disable", again["id"])
         assert served(card, bearer)[0] == 401 and ledger("SELECT count(*) FROM a2a_tokens")[0][0] == 0

@@ -5,7 +5,9 @@ import {
   asksOf,
   askText,
   atWork,
+  besidePlan,
   doingOf,
+  endedAt,
   failureText,
   GROUP_LABEL,
   planStep,
@@ -185,7 +187,7 @@ export function StateTime({ summary, updated, className }: { summary: ProgressSu
     }
     case "done":
     case "failed":
-      return summary.ended ? <Ago at={summary.ended} className={classes} /> : null;
+      return endedAt(summary) ? <Ago at={endedAt(summary)} className={classes} /> : null;
     default:
       return updated ? <Ago at={updated} className={classes} /> : null;
   }
@@ -204,8 +206,7 @@ export function ProgressLines({ summary }: { summary: ProgressSummary }) {
   if (summary.state === "idle") return null;
   const sentence = outcomeText(summary);
   if (sentence) return <span className="block text-text line-clamp-2 break-words">{sentence}</span>;
-  // A command left in the background is no step of the plan the run left behind.
-  const plan = summary.wait?.kind === "job" ? undefined : summary.plan;
+  const plan = besidePlan(summary) ? undefined : summary.plan;
   return (
     <>
       {plan && <PlanLine plan={plan} className="text-text" />}

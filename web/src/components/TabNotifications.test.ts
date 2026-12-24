@@ -4,12 +4,17 @@ import { newsOf } from "./TabNotifications";
 
 const working: ProgressSummary = { state: "working", started: 1 };
 const done = (ended: number): ProgressSummary => ({ state: "done", started: 1, ended, outcome: "succeeded" });
+const unprepared = (since: number): ProgressSummary => ({ state: "failed", since, ended: 1, outcome: "cut", queued: 1, wait: { kind: "prepare", text: "준비" } });
 
 describe("what a hidden tab notifies of", () => {
   it.each<[string, ProgressSummary | undefined, ProgressSummary, string]>([
     ["work that ends", working, done(5), "done"],
     ["work that fails", working, { state: "failed", ended: 5, outcome: "failed" }, "failed"],
     ["the end of the next work", done(5), done(9), "done"],
+    // Nothing of the work failed: it could not begin.
+    ["a preparation that failed", { state: "waiting", since: 5, wait: { kind: "prepare" } }, unprepared(9), "unprepared"],
+    ["a preparation that failed again", unprepared(5), unprepared(9), "unprepared"],
+    ["the same failed preparation told again", unprepared(9), { ...unprepared(9), queued: 2 }, ""],
     ["the same end told again", done(5), done(5), ""],
     ["an end that was there when the page met the session", undefined, done(5), ""],
     // All sessions of a Provider end at once when it goes down.

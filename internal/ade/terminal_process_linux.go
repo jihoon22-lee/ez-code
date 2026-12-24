@@ -351,7 +351,7 @@ func terminateTerminalSurvivors(known []terminalSurvivor) []terminalSurvivor {
 			return nil
 		}
 		for _, survivor := range live {
-			signalTerminalSurvivor(survivor)
+			signalTerminalSurvivor(survivor, unix.SIGKILL)
 		}
 		deadline := time.Now().Add(2 * time.Second)
 		for time.Now().Before(deadline) && slices.ContainsFunc(live, terminalSurvivorAlive) {
@@ -398,7 +398,7 @@ func expandTerminalSurvivors(table map[int]terminalChildIdentity, known []termin
 	return live
 }
 
-func signalTerminalSurvivor(survivor terminalSurvivor) {
+func signalTerminalSurvivor(survivor terminalSurvivor, signal unix.Signal) {
 	if !terminalSurvivorAlive(survivor) {
 		return
 	}
@@ -408,7 +408,7 @@ func signalTerminalSurvivor(survivor terminalSurvivor) {
 	}
 	defer unix.Close(fd)
 	if terminalSurvivorAlive(survivor) {
-		_ = unix.PidfdSendSignal(fd, unix.SIGKILL, nil, 0)
+		_ = unix.PidfdSendSignal(fd, signal, nil, 0)
 	}
 }
 

@@ -102,6 +102,13 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, fmt.Sprintf("이 작업 경로의 터미널 %d개를 종료한 후 등록을 해제하세요.", len(active)), http.StatusConflict)
 			return
 		}
+		if runs, err := s.commands.active(r.Context(), project.ID, workspace.ID); err != nil {
+			http.Error(w, "실행 중인 명령을 확인한 뒤 등록을 해제하세요.", http.StatusConflict)
+			return
+		} else if len(runs) > 0 {
+			http.Error(w, fmt.Sprintf("이 작업 경로에서 실행 중인 명령 %d개를 종료한 후 등록을 해제하세요.", len(runs)), http.StatusConflict)
+			return
+		}
 	}
 	// A schedule would be left pointing at a workspace that is no longer
 	// registered; the user deletes it first, on or off.
@@ -224,6 +231,7 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 	s.emit("", "projects", s.projectList())
 	s.mu.Unlock()
 	s.forgetLeft(r.Context())
+	s.commands.forget(r.Context())
 	w.WriteHeader(204)
 }
 

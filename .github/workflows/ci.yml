@@ -157,7 +157,7 @@ jobs:
           - shard: e
             suites: trust dual-v2 history surfaces attention
           - shard: f
-            suites: schedule a2a
+            suites: schedule a2a flow
           - shard: g
             suites: faults contract choices
     steps:

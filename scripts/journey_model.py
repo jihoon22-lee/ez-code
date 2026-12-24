@@ -30,6 +30,10 @@ The progress suite (scripts/progress-test.py) adds:
   ask        QUESTION, then the answer once the user chose
   refuse     HTTP 400 with REFUSAL
 
+The flow suite (scripts/flow-test.py) adds:
+
+  fix        writes FIX_FILE as FIXES has it under the nonce, then the answer
+
 Any other request (a title, a summary) gets a short plain answer. Tools are
 called by the names and parameters the request offers (`tools`), the way
 OpenCode sends them; when a scenario's tool is not offered the model answers
@@ -48,7 +52,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MARKER = "ez-journey"
 SCENARIOS = ("plain", "reasoning", "approval", "parallel", "edit", "long", "slow", "slowthink", "slowtool", "sleep",
-             "work", "delegate", "hand", "linger", "errand", "todo", "planned", "ask", "refuse")
+             "work", "delegate", "hand", "linger", "errand", "todo", "planned", "ask", "refuse", "fix")
 REPLY = "The journey fixture finished."
 REASONING = ("Thinking about the journey: ", "the files are in place, ", "so the answer can follow.")
 EDIT_FILE = "journey.txt"
@@ -72,6 +76,15 @@ TODO_STEPS = (("in_progress", "pending"), ("completed", "in_progress"), ("comple
 QUESTION = {"question": "Which colour should the button have?", "header": "Colour", "options": [
     {"label": "Blue", "description": "As the other buttons"}, {"label": "Green", "description": "It stands out"}]}
 REFUSAL = "The fixture has no credit left"
+# A small change in three goes. The path is relative: the session's own folder,
+# which is a Worktree of its own for a task that was given to it.
+FIX_FILE = "src/limit.js"
+FIX_START = "export function allowed(count) {\n  return true;\n}\n"
+FIXES = {
+    "first": FIX_START.replace("true", "count < 10"),
+    "second": FIX_START.replace("true", "count <= 10").replace("return", "debugger;\n  return"),
+    "third": FIX_START.replace("true", "count <= 10"),
+}
 LONG_SIZE = 72 * 1024
 LONG_CHUNK = 512
 SLOW_TICK = 0.25
@@ -215,6 +228,8 @@ class _Handler(BaseHTTPRequestHandler):
                                                  for text, status in zip(TODO, TODO_STEPS[results], strict=True)]})]
         elif scenario == "ask" and results == 0:
             calls = [call(QUESTION_TOOLS, {"questions": [QUESTION]})]
+        elif scenario == "fix" and results == 0 and nonce in FIXES:
+            calls = [call(WRITE_TOOLS, {"path": FIX_FILE, "content": FIXES[nonce]})]
         elif scenario == "refuse":
             self._json({"error": {"message": REFUSAL, "type": "invalid_request_error"}}, 400)
             return

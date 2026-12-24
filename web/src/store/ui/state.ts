@@ -2,6 +2,7 @@ import type { StateCreator, StoreApi } from "zustand";
 import type { SharedUI } from "../../lib/ui-persist";
 import type { DialogsSlice } from "./dialogs";
 import type { DraftsSlice } from "./drafts";
+import type { FlowSlice } from "./flow";
 import type { ListFiltersSlice } from "./list-filters";
 import type { PanelsSlice } from "./panels";
 import type { RequestsSlice } from "./requests";
@@ -10,10 +11,10 @@ import type { SharedPreferencesSlice } from "./shared-preferences";
 import type { WorkSlice } from "./work";
 
 /** The slices of the UI store, one per concern; ui-store.ts composes them. */
-type Slices = [SharedPreferencesSlice, PanelsSlice, RequestsSlice, DialogsSlice, ListFiltersSlice, DraftsSlice, ScreenSlice, WorkSlice];
+type Slices = [SharedPreferencesSlice, PanelsSlice, RequestsSlice, DialogsSlice, ListFiltersSlice, DraftsSlice, ScreenSlice, WorkSlice, FlowSlice];
 
 /** The UI store's state: the intersection of its slices. */
-export type UIState = SharedPreferencesSlice & PanelsSlice & RequestsSlice & DialogsSlice & ListFiltersSlice & DraftsSlice & ScreenSlice & WorkSlice;
+export type UIState = SharedPreferencesSlice & PanelsSlice & RequestsSlice & DialogsSlice & ListFiltersSlice & DraftsSlice & ScreenSlice & WorkSlice & FlowSlice;
 
 /** A slice of the UI store; its `set` is the persisting one. */
 export type UISlice<T> = StateCreator<UIState, [["zustand/persist", unknown]], [], T>;

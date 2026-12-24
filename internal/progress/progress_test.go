@@ -278,6 +278,8 @@ func finish(tr *Tracker, at int64, message, id string) {
 
 func TestStates(t *testing.T) {
 	ask := []Ask{{Kind: "question", Text: "재시도를 몇 번까지 할까요?", Since: 150}}
+	under, broken := &Hold{Text: "pnpm install", Since: 250}, &Hold{Text: "pnpm install", Since: 260, Failed: true}
+	ended := func(tr *Tracker) { begin(tr, 100); end(tr, 200, "succeeded") }
 	for _, c := range []struct {
 		name  string
 		after func(*Tracker)
@@ -301,12 +303,21 @@ func TestStates(t *testing.T) {
 			begin(tr, 300)
 			end(tr, 400, "succeeded")
 		}, Context{Status: "idle", Seen: 250}, Done, 400},
+		{"held", func(*Tracker) {}, Context{Status: "idle", Queued: 1, Hold: under}, Waiting, 250},
+		{"held with nothing to send", func(*Tracker) {}, Context{Status: "idle", Hold: under}, Idle, 0},
+		{"held while its run goes on", func(tr *Tracker) { begin(tr, 100) }, Context{Status: "running", Queued: 1, Hold: broken}, Working, 100},
+		{"held after a run nobody saw", ended, Context{Status: "idle", Queued: 1, Hold: under}, Done, 200},
+		{"held for good", func(*Tracker) {}, Context{Status: "idle", Queued: 1, Hold: broken}, Failed, 260},
+		{"held for good, and seen", ended, Context{Status: "idle", Seen: 400, Queued: 1, Hold: broken}, Failed, 260},
+		{"asks although it is held", ended, Context{Status: "idle", Queued: 1, Hold: broken, Asks: ask}, Reply, 150},
 	} {
 		tr := New("")
 		c.after(tr)
 		c.ctx.Now = 500
 		if got := tr.Summary(c.ctx); got.State != c.want || got.Since != c.since {
 			t.Errorf("%s: %s since %d, want %s since %d", c.name, got.State, got.Since, c.want, c.since)
+		} else if by := got.Wait != nil && *got.Wait == (Wait{Kind: "prepare", Text: "pnpm install"}); by != (c.since == 250 || c.since == 260) {
+			t.Errorf("%s: waits for %+v", c.name, got.Wait)
 		}
 	}
 	// The one that waits longest is shown; how many there are only when there are more.
@@ -349,6 +360,31 @@ func TestObserve(t *testing.T) {
 	tr.Observe("idle", 600)
 	if got := tr.Summary(Context{Status: "idle", Now: 600}); got.Ended != 500 || got.State != Idle {
 		t.Errorf("a later list read changes how it ended: %+v", got)
+	}
+}
+
+// The session's own record and the stream tell of the same end, and not at the
+// same millisecond. Whichever comes first, an end that was seen stays seen.
+func TestAnEndToldTwice(t *testing.T) {
+	for _, apart := range []int64{-3, 0, 3} {
+		var tr Tracker
+		begin(&tr, 100)
+		tr.Apply("session.execution.snapshot", map[string]any{"status": "succeeded", "started": 100.0, "ended": 500.0}, 500)
+		tr.Apply("session.execution.succeeded", nil, 500+apart)
+		if got := tr.Summary(Context{Status: "idle", Now: 600}); got.State != Done || got.Ended != 500 {
+			t.Fatalf("%d ms apart: %+v", apart, got)
+		}
+		if got := tr.Summary(Context{Status: "idle", Now: 600, Seen: 500}); got.State != Idle {
+			t.Fatalf("%d ms apart, seen: %+v", apart, got)
+		}
+	}
+	// An end long after it is the end of a run whose start the stream lost.
+	var tr Tracker
+	begin(&tr, 100)
+	tr.Apply("session.execution.succeeded", nil, 500)
+	tr.Apply("session.execution.succeeded", nil, 5000)
+	if got := tr.Summary(Context{Status: "idle", Now: 6000, Seen: 500}); got.State != Done || got.Ended != 5000 {
+		t.Fatalf("a later end: %+v", got)
 	}
 }
 

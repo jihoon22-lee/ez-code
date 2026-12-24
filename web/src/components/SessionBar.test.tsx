@@ -58,6 +58,15 @@ it("is there only when it has something to say", async () => {
   expect(get("[data-session-bar]").textContent).toBe("남은 계획2/3문서 고치기");
 });
 
+it("says that the Worktree is prepared first, not what the run before left", async () => {
+  const wait = { kind: "prepare", text: "준비" } as const;
+  await render(bar());
+  await act(async () => progressArrived(session.key, { state: "waiting", since: Date.now() - 8_000, queued: 1, plan: { done: 1, total: 3 }, wait }));
+  expect(get("[data-session-bar]").textContent).toBe("기다리는 중준비 명령 실행 중8초");
+  await act(async () => progressArrived(session.key, { state: "failed", since: Date.now() - 180_000, ended: 1, outcome: "cut", queued: 1, wait }));
+  expect(get("[data-session-bar]").textContent).toBe("실패·중단준비 명령이 실패해 시작하지 못했습니다3분 전");
+});
+
 it("keeps the changes to review beside the work, and alone when there is none", async () => {
   const onReview = vi.fn();
   const changes = { total: 5, staged: 2, branch: "feat/login" };

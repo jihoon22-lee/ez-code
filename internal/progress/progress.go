@@ -21,6 +21,10 @@ import (
 // starts the next one with the agents' results.
 const settle = 2000
 
+// sameEnd is how far apart, in milliseconds, two reports of one run's end can
+// be. No run begins and ends in so short a time after another.
+const sameEnd = 100
+
 // What a session keeps at most. Everything here comes from an agent.
 const (
 	maxCalls  = 64
@@ -302,6 +306,11 @@ func (t *Tracker) Stopped(at int64) {
 }
 
 func (t *Tracker) end(outcome string, at int64) {
+	if !t.run.open && t.run.Outcome == outcome && max(at-t.run.Ended, t.run.Ended-at) < sameEnd {
+		// The session and the stream each tell of an end, a few ms apart. The
+		// first one stands, or an end the user has seen would be news again.
+		at = t.run.Ended
+	}
 	t.run.open, t.run.found, t.run.Ended, t.run.Outcome = false, false, at, outcome
 	t.phase, t.message, t.calls, t.retry = "", "", nil, nil
 	for i := range t.agents {

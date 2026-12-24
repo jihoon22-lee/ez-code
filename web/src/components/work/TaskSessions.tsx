@@ -90,7 +90,7 @@ function Other({ link }: { link: TaskLink }) {
 /** Why the page may not know a session. */
 function useMissing(key: string): string {
   const provider = useAppStore((s) => s.providers.find((p) => p.id === providerOfSessionKey(key)));
-  if (wasSessionRemoved(key)) return "이 세션은 삭제되었습니다.";
+  if (wasSessionRemoved(key)) return "이 세션은 목록에서 빠졌습니다. 삭제했거나 작업 경로를 정리했습니다.";
   if (provider && provider.lifecycle !== "running") return `${provider.name} Provider가 실행 중이 아니어서 이 세션을 볼 수 없습니다.`;
   return "이 세션은 목록에 없습니다. 삭제했거나 Provider의 등록 또는 저장소가 바뀌었을 수 있습니다.";
 }

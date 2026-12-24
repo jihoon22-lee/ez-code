@@ -21,10 +21,13 @@ func main() {
 		role = os.Args[1]
 	}
 	// Before anything is created or any child is started: the Daemon and its
-	// terminal helper run with the user's umask, every other role with 077.
+	// helpers run with the user's umask, every other role with 077.
 	ade.ApplyRoleUmask(role)
 	if len(os.Args) == 2 && os.Args[1] == "terminal-helper" {
 		os.Exit(ade.RunTerminalHelper())
+	}
+	if len(os.Args) == 3 && os.Args[1] == "command-helper" {
+		os.Exit(ade.RunCommandHelper(os.Args[2]))
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer cancel()

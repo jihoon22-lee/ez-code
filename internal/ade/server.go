@@ -140,14 +140,15 @@ func userUmask(launcher string, observed int) int {
 // writes into a Workspace; otherwise an agent's files, a checkout or a
 // checkpoint restore would turn the user's 0644 files into 0600. What the
 // Daemon creates in the instance root is owner-only by explicit mode instead,
-// inside a root that prepareInstanceRoot keeps at 0700. The terminal helper is
-// started by that Daemon and keeps the mask for its shell. The Gateway and the
-// one-shot commands only create instance state and stay at 077.
+// inside a root that prepareInstanceRoot keeps at 0700. The helpers of a
+// terminal and of a registered command are started by that Daemon and keep the
+// mask for their shell. The Gateway and the one-shot commands only create
+// instance state and stay at 077.
 func ApplyRoleUmask(role string) {
 	observed := syscall.Umask(0o077)
 	launcher := os.Getenv(userUmaskEnv)
 	os.Unsetenv(userUmaskEnv)
-	if role == "daemon" || role == "terminal-helper" {
+	if role == "daemon" || role == "terminal-helper" || role == commandHelperArg {
 		syscall.Umask(userUmask(launcher, observed))
 	}
 }
@@ -316,11 +317,18 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	}
 	s.schedules = newScheduler(s, registry.db, admission)
 	s.tasks = newTaskService(s, registry.db, admission)
+	s.commands = newCommandService(s, registry.db, admission)
+	s.pulls = newPullService(s, admission)
+	// Beside the Providers, which end first: a command may take a moment too.
+	defer s.commands.loop.Wait()
 	for _, project := range projects {
 		s.projects[project.ID] = project
 	}
 	s.projectsChanged()
 	if err := s.recoverCheckpointRefs(ctx); err != nil {
+		return err
+	}
+	if err := s.commands.recover(ctx); err != nil {
 		return err
 	}
 	s.managedTrees.recoverReservations(ctx)
@@ -417,6 +425,9 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.push.routes(mux)
 	s.schedules.routes(mux)
 	s.tasks.routes(mux)
+	s.commands.routes(mux)
+	s.flowRoutes(mux)
+	s.pulls.routes(mux)
 	s.a2a.version = releaseVersion()
 	s.a2aRoutes(mux)
 	s.terminalRoutes(mux)
@@ -531,6 +542,8 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.background.Go(func() { s.schedules.run(ctx) })
 	s.background.Go(func() { s.schedules.watch(ctx) })
 	s.background.Go(func() { s.tasks.run(ctx) })
+	s.commands.run(ctx)
+	s.background.Go(func() { s.pulls.run(ctx) })
 	s.background.Go(func() { KeepRoleLogSmall(ctx, "daemon") })
 	s.background.Go(func() { s.keepStore(ctx) })
 	// A handler or goroutine stuck holding the state lock ends the Daemon
@@ -994,6 +1007,10 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 				refuseWithCode(w, codeProjectScopeUnverified, errProjectScopeUnverified.Error(), http.StatusConflict)
 				return
 			}
+		}
+		if in.Native.Delivery != "steer" && s.commands.hold(row.Workspace) != nil {
+			refuseWithCode(w, codeWorkspacePreparing, "작업 경로의 준비 명령이 끝나지 않아 보내지 않았습니다. 대기열에 넣거나 준비를 건너뛰세요.", http.StatusConflict)
+			return
 		}
 		s.mu.Lock()
 		row, ok := s.sessions[row.Key]

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 
+	"ez-code/internal/commands"
 	"ez-code/internal/tasks"
 )
 
@@ -12,8 +13,8 @@ import (
 // keeps in projects.sqlite (the registry) and in gateway-sessions.sqlite (the
 // Gateway's browser sessions), and the order in which they are brought up.
 // No other file of this package declares schema
-// (TestOnlyTheStoreSchemaDeclaresSchema); internal/tasks declares its own
-// tables, which a step here creates.
+// (TestOnlyTheStoreSchemaDeclaresSchema); internal/tasks and
+// internal/commands declare their own tables, which steps here create.
 //
 // The registry has two parts:
 //
@@ -391,6 +392,10 @@ var registrySteps = []storeStep{
 	// v0.12.0: the tasks and notes the user keeps for a Project. The package
 	// that owns their rules declares the tables (tasks.Schema).
 	{stmt: tasks.Schema},
+	// v0.12.0: the commands the user registered for a Project, and their runs
+	// (commands.Schema).
+	{stmt: commands.Schema},
+	{table: "projects", column: "github_login", stmt: `ALTER TABLE projects ADD COLUMN github_login INTEGER NOT NULL DEFAULT 0`},
 	// v0.9.1: applyProjectConfigCarry follows these steps (applyStoreSchema).
 	// It reads the Provider configs, which no step here does.
 }

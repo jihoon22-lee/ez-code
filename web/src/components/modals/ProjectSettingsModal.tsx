@@ -11,6 +11,7 @@ import { useUI } from "../../store/ui-store";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Modal } from "../../ui/dialog";
 import { Button, Input, Select } from "../../ui/primitives";
+import { ProjectCommandsSection } from "../flow/ProjectCommandsSection";
 import { ProjectTrustNotice, WideNotice } from "../ProjectTrust";
 import { ProjectBoundarySection } from "../ProjectBoundary";
 
@@ -201,7 +202,12 @@ export function ProjectSettingsModal() {
 
             {/* Worktrees */}
             <div className="space-y-2 pt-3 border-t border-border">
-              <div className="text-[12px] font-semibold text-dim">연결된 워크트리 / 작업 경로</div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[12px] font-semibold text-dim">연결된 워크트리 / 작업 경로</div>
+                <Button size="xs" variant="ghost" className="touch-hit" onClick={() => useUI.getState().setFlowDialog({ kind: "worktrees", project: project.id })}>
+                  Worktree 목록
+                </Button>
+              </div>
               <div className="space-y-1.5">
                 {project.workspaces.map((ws) => (
                   <div key={ws.id} className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-md bg-panel2 border border-border text-[12px]">
@@ -238,6 +244,8 @@ export function ProjectSettingsModal() {
               </div>
               {worktreeWide && <WideNotice sentence={worktreeWide} />}
             </div>
+
+            <ProjectCommandsSection project={project.id} />
 
             <ProjectBoundarySection project={project} />
 

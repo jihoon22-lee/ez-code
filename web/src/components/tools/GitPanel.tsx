@@ -29,6 +29,7 @@ import { useUI } from "../../store/ui-store";
 import { ActionMenu, ContextMenuArea, type MenuSource } from "../../ui/action-menu";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Badge, Button, Input, Select } from "../../ui/primitives";
+import { FlowFold } from "../flow/FlowFold";
 import { buildSplitDiffRows, parseUnifiedDiff } from "./git-diff";
 import { commitDrafts, gitOperations, type RemoteAction } from "./git-panel-state";
 import { latestRequests } from "./terminal-state";
@@ -423,6 +424,7 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
       {/* Commit Box + Change Lists */}
       {!showMobileDiff && (
         <div className={cn("overflow-y-auto p-2.5 space-y-3", selected && !mobile ? "h-[42%] border-b border-border" : "flex-1")}>
+          <FlowFold workspace={workspaceId} session={quoteSessionKey} />
           {stagedList.length > 0 && (
             <form onSubmit={commit} className="flex gap-1">
               <Input

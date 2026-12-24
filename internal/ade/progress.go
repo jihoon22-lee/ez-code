@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"ez-code/internal/commands"
 	"ez-code/internal/progress"
 )
 
@@ -47,6 +48,7 @@ type sessionProgress struct {
 	sent    int64            // when they got it
 	due     int64            // time of the next planned look; 0: none
 	timer   *time.Timer
+	held    int64 // when the preparation failed that the user was told of
 	stored  storedProgress
 }
 
@@ -273,7 +275,7 @@ func (s *State) lookAgain(key string, r *sessionProgress, at, now int64) {
 
 // summary says where a session stands.
 func (s *State) summary(row Session, r *sessionProgress, now int64) progress.Summary {
-	c := progress.Context{Now: now, Status: row.Status, Seen: r.seen, Queued: s.queued[row.storedKey()], Asks: s.asksOf(row)}
+	c := progress.Context{Now: now, Status: row.Status, Seen: r.seen, Queued: s.queued[row.storedKey()], Asks: s.asksOf(row), Hold: s.commands.hold(row.Workspace)}
 	if r.cut {
 		c.Status = "interrupted"
 	}
@@ -396,6 +398,7 @@ func (s *State) showProgress(key string) {
 		s.tasks.look()
 	}
 	s.announceEnd(row, next)
+	s.announceHeld(row, r, next)
 }
 
 // keepProgress has the Provider cache store what outlives the Daemon.
@@ -423,9 +426,23 @@ func (s *State) announceEnd(row Session, now progress.Summary) {
 	if p == nil || armed != p.epoch || row.ParentNative != "" || now.Outcome == "cut" {
 		return
 	}
-	switch now.State {
-	case progress.Done, progress.Failed:
+	// A session that cannot begin its next run is failed too, whatever became
+	// of its last one (announceHeld).
+	if now.State == progress.Done || now.State == progress.Failed && now.Outcome == "failed" {
 		s.push.post(turnEndPush(row, now.State == progress.Failed))
+	}
+}
+
+// announceHeld posts one notification for a session that cannot begin, because
+// its Worktree could not be prepared. Of what failed before this Daemon started
+// the earlier one has told, and one who stopped the command knows.
+func (s *State) announceHeld(row Session, r *sessionProgress, now progress.Summary) {
+	if now.State != progress.Failed || now.Wait == nil || now.Since == r.held || now.Since < s.startedAt {
+		return
+	}
+	r.held = now.Since
+	if gate, closed := s.commands.runs.Gate(row.Workspace); closed && gate.Run.State != commands.Cancelled {
+		s.push.post(prepareFailedPush(row))
 	}
 }
 

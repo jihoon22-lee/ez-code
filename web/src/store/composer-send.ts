@@ -3,6 +3,7 @@
 // back when the Daemon refuses it (a 409 while the session runs, or while an
 // earlier prompt is still on its way), with the Daemon's sentence shown.
 import { ApiError } from "../lib/api";
+import { WORKSPACE_PREPARING } from "../lib/flow";
 import { useAppStore } from "./app-store";
 import { toast } from "./toast-store";
 import { sessionScope } from "./session-storage";
@@ -48,18 +49,20 @@ export async function sendTakenDraft(
 
 /**
  * After a plain send failed: whether the same text goes to the queue by
- * itself. Only when the Daemon names the refusal as a running session, the
- * page showed that session idle, and the user's choice for a running session
- * is the queue. Immediate delivery is not done on the user's behalf: it puts
- * the text into a turn the user did not know was under way. Any other 409,
- * and the same sentence without the code, is shown and nothing more.
+ * itself. Only when the page showed the session idle and the Daemon names one
+ * of two refusals. The session runs, and the user's choice for that is the
+ * queue: immediate delivery is not done on the user's behalf, it puts the text
+ * into a turn the user did not know was under way. Or its Worktree is not
+ * prepared: there is no turn then, and the queue is the only way. Any other
+ * 409, and the same sentence without the code, is shown and nothing more.
  *
  * `untouched` says the composer holds exactly what was refused. What the
  * user typed or attached while the request was out is not what was sent, and
  * queueing would take it out of the composer with it.
  */
-export function queuesAfterRefusal(err: unknown, shownRunning: boolean, runningSendMode: "queue" | "steer", untouched: boolean): boolean {
-  return untouched && !shownRunning && runningSendMode === "queue" && err instanceof ApiError && err.code === "session-running";
+export function queuesAfterRefusal(err: unknown, shownRunning: boolean, runningSendMode: "queue" | "steer", untouched: boolean): err is ApiError {
+  if (!untouched || shownRunning || !(err instanceof ApiError)) return false;
+  return err.code === WORKSPACE_PREPARING || (err.code === "session-running" && runningSendMode === "queue");
 }
 
 /** The toast for a send that failed: the Daemon's own sentence when it gave one. */

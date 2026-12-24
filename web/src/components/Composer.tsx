@@ -40,6 +40,7 @@ import { splitSlashCommand } from "../lib/slash-command";
 import { needsProjectTrust } from "../lib/project-trust";
 import { BOUNDARY_TERMS, hasProjectScope, offersCrossReferences, transferApprovalOf } from "../lib/project-boundary";
 import type { Provider, QueueItem, Session } from "../lib/types";
+import { WORKSPACE_PREPARING } from "../lib/flow";
 import { agentsGoOn } from "../lib/progress";
 import { cn, isRunningStatus } from "../lib/utils";
 import { newRequestID as requestId } from "../request-id";
@@ -79,6 +80,7 @@ import { ActionMenu } from "../ui/action-menu";
 import { Button } from "../ui/primitives";
 import { ProjectTrustNotice } from "./ProjectTrust";
 import { BoundaryTransfers, ReferencePicker } from "./ProjectBoundary";
+import { PrepareStrip } from "./flow/PrepareStrip";
 
 
 const sameReference = (a: ComposerReference, b: ComposerReference) =>
@@ -323,14 +325,21 @@ export function Composer({
   const refreshQueue = queueRead.run;
   useEffect(() => {
     void queueRead.run();
-    const stop = streamBus.onQueue((key) => {
-      if (key === session.key) void queueRead.run();
-    });
+    const stops = [
+      streamBus.onQueue((key) => {
+        if (key === session.key) void queueRead.run();
+      }),
+      // Why the prompts wait is part of the answer, and changes with the
+      // preparation of the Worktree while the queue itself stays the same.
+      streamBus.onCommandRun((run) => {
+        if (run.kind === "prepare" && run.workspace === session.workspace) void queueRead.run();
+      }),
+    ];
     return () => {
-      stop();
+      for (const stop of stops) stop();
       queueRead.stop();
     };
-  }, [queueRead, session.key]);
+  }, [queueRead, session.key, session.workspace]);
 
   const queueViews = useMemo(
     () => buildQueueViews(queue, { generation, providerEpoch: provider?.epoch, providerOnline: !offline }),
@@ -601,12 +610,12 @@ export function Composer({
     }
     setSubmitting(true);
     try {
-      await deliver(running, busy, false);
+      await deliver(running, busy && runningSendMode === "queue");
     } catch (err) {
       // The Daemon refused a plain prompt because the session runs, which
-      // this page did not show yet. Had it shown it, the text would have
-      // gone to the queue: it goes there now, through the same steps as a
-      // failed prompt sent again while a run is under way.
+      // this page did not show yet, or because its Worktree is not prepared.
+      // The text goes to the queue now, through the same steps as a failed
+      // prompt sent again while a run is under way.
       if (sessionScope(session.key) !== scope) return;
       const held = readMemory(session.key);
       const same = <T,>(a: readonly T[], b: readonly T[]) => a === b || (a.length === 0 && b.length === 0);
@@ -619,7 +628,7 @@ export function Composer({
       if (queuesAfterRefusal(err, running, runningSendMode, untouched)) {
         failure = null;
         try {
-          await deliver(true, true, true);
+          await deliver(false, true, err);
         } catch (again) {
           failure = again;
         }
@@ -634,13 +643,13 @@ export function Composer({
     }
 
     /**
-     * One try at sending what the composer holds. `isRunning` and `isBusy` are
-     * what is known of the session's run and of its agents: only a run can be
-     * steered, and what is queued waits for both.
+     * One try at sending what the composer holds: into the queue, or to the
+     * session. Only a run that is known of can be steered (`isRunning`).
+     * `refusal` is why the prompt goes to the queue instead.
      */
-    async function deliver(isRunning: boolean, isBusy: boolean, afterRefusal: boolean) {
+    async function deliver(isRunning: boolean, queues: boolean, refusal?: ApiError) {
       if (!provider) return;
-      const queues = isBusy && runningSendMode === "queue";
+      const preparing = refusal?.code === WORKSPACE_PREPARING;
       // The unchanged draft restored from a failed bubble is that bubble's
       // prompt: send it again through the bubble (same request ID), never twice.
       const restored = restoredRef.current;
@@ -694,7 +703,12 @@ export function Composer({
           }
         }
         if (pendingAttachments.length > 0) {
-          toast("작업 중 대기열은 텍스트만 지원합니다. 즉시 전달(Steer)로 전환하거나 완료 후 전송하세요.", "error");
+          toast(
+            preparing
+              ? "Worktree를 준비하는 동안에는 텍스트만 대기열에 넣을 수 있습니다. 첨부 파일은 준비가 끝난 뒤 전송하세요."
+              : "작업 중 대기열은 텍스트만 지원합니다. 즉시 전달(Steer)로 전환하거나 완료 후 전송하세요.",
+            "error",
+          );
           return;
         }
         // A queued prompt is text: an @path there names the session's own Workspace.
@@ -758,7 +772,8 @@ export function Composer({
         } else if (result.outcome === "delivered") {
           toast("이미 전달된 메시지입니다", "info");
         } else {
-          toast("대기열에 추가했습니다", "info", afterRefusal ? "세션이 작업 중이어서 지금 작업이 끝난 뒤에 보냅니다." : undefined);
+          const until = preparing ? "Worktree 준비가 끝난 뒤에 보냅니다." : "세션이 작업 중이어서 지금 작업이 끝난 뒤에 보냅니다.";
+          toast("대기열에 추가했습니다", "info", refusal && until);
         }
         return;
       }
@@ -869,6 +884,7 @@ export function Composer({
     <div className="shrink-0 px-3 pb-3 pt-1.5 bg-bg">
       {untrusted && sessionProject && <ProjectTrustNotice project={sessionProject} className="mb-2" />}
       {scoped && <BoundaryTransfers session={session} tick={transferTick} />}
+      <PrepareStrip workspace={session.workspace} session={session.key} />
       {/* Queued follow-up messages */}
       {(queue.length > 0 || unsettled.length > 0) && (
         <div className="mb-2 rounded-lg bg-panel border border-border p-2 space-y-1" aria-label="대기 중인 후속 요청">

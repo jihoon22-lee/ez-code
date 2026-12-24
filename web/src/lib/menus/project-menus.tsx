@@ -1,6 +1,6 @@
 // Menu builders for sidebar project and workspace rows.
 
-import { ChevronsDownUp, ChevronsUpDown, Copy, FileCode2, FolderTree, GitBranch, Plus, Settings2, Star, StarOff, Terminal, Unplug } from "lucide-react";
+import { ChevronsDownUp, ChevronsUpDown, Copy, FileCode2, FolderGit2, FolderTree, GitBranch, Plus, Settings2, Star, StarOff, Terminal, Unplug } from "lucide-react";
 import type { MenuNode } from "../../ui/menu-model";
 import type { Project, Provider, Session, Workspace } from "../types";
 import { isRunningStatus, pendingOf } from "../utils";
@@ -45,6 +45,7 @@ export interface ProjectMenuActions {
   openTerminal: () => void;
   openFiles: () => void;
   openGit: () => void;
+  showWorktrees: () => void;
   toggleFavorite: () => void;
   collapseAll: () => void;
   expandAll: () => void;
@@ -64,6 +65,7 @@ export function buildProjectMenu(s: ProjectMenuState, a: ProjectMenuActions): Me
     { id: "terminal", label: "터미널 열기", icon: <Terminal size={ICON} />, disabled: !hasWorkspace, reason: noWorkspace, onSelect: a.openTerminal },
     { id: "files", label: "파일 보기", icon: <FileCode2 size={ICON} />, disabled: !hasWorkspace, reason: noWorkspace, onSelect: a.openFiles },
     { id: "git", label: "Git 변경 보기", icon: <GitBranch size={ICON} />, disabled: !hasWorkspace, reason: noWorkspace, onSelect: a.openGit },
+    { id: "worktrees", label: "Worktree 목록", icon: <FolderGit2 size={ICON} />, onSelect: a.showWorktrees },
     "separator",
     { id: "favorite", label: favorite ? "즐겨찾기 해제" : "즐겨찾기", icon: favorite ? <StarOff size={ICON} /> : <Star size={ICON} />, onSelect: a.toggleFavorite },
     // Only the bulk actions that would change something are offered.

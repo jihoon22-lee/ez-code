@@ -283,3 +283,90 @@ func TestTextOfARun(t *testing.T) {
 		}
 	}
 }
+
+// The outcome of a check goes to the tasks that are worked on in its folder.
+func TestCheck(t *testing.T) {
+	s := newStore(t)
+	const folder = "/work/task-1"
+	tree := Link{Kind: LinkWorkspace, Target: folder, Label: "task-1"}
+	s.set(100)
+	linked := s.create(user, Draft{Title: "Worktree의 작업", Links: []Link{tree}})
+	earlier, given := s.assigned(user, Draft{Title: "먼저 맡은 작업"}, "a"), Task{}
+	s.set(110)
+	given = s.assigned(user, Draft{Title: "지금 맡은 작업"}, "a")
+	open := s.update(s.assigned(user, Draft{Title: "다시 할 일"}, "b"), user, Change{Status: ptr(Todo)})
+	others := []Task{earlier, open,
+		s.update(s.create(user, Draft{Title: "끝난 작업", Links: []Link{tree}}), user, Change{Status: ptr(Done)}),
+		s.update(s.create(user, Draft{Title: "보류한 작업", Links: []Link{tree}}), user, Change{Status: ptr(Held)}),
+		s.create(user, Draft{Title: "다른 경로", Links: []Link{{Kind: LinkWorkspace, Target: folder + "-2"}}}),
+		s.assigned(user, Draft{Title: "다른 세션"}, "c")}
+	asked, made := 0, 0
+	let := func() (func(), error) { asked++; return func() { made++ }, nil }
+	work, check := Work{Directory: folder, Sessions: []string{"a", "b"}}, Checked{Run: "run_1", Name: "단위\n시험", Outcome: "passed"}
+	if told := s.toldOf(func() {
+		if err := s.Check(ctx, here, work, check, let); err != nil {
+			t.Fatal(err)
+		}
+	}); len(told) != 1 || asked != 1 || made != 1 {
+		t.Fatal(told, asked, made)
+	}
+	for _, task := range []Task{linked, given} {
+		history := s.reload(task).History
+		if last := history[len(history)-1]; last.Kind != "check" || last.From != "run_1" || last.To != "passed" || last.Text != "단위 시험" || last.Actor != App {
+			t.Errorf("%s: %+v", task.Title, last)
+		}
+	}
+	for _, task := range others {
+		if got := s.reload(task); len(got.History) != len(task.History) {
+			t.Errorf("%s: %v", got.Title, steps(got.History))
+		}
+	}
+	never := func() (func(), error) { t.Error("asked although no task is about it"); return func() {}, nil }
+	no := errors.New("not now")
+	s.unchanged(func() {
+		if err := s.Check(ctx, here, Work{Directory: "/elsewhere"}, check, never); err != nil {
+			t.Error(err)
+		}
+		if err := s.Check(ctx, "/other", work, check, never); err != nil {
+			t.Error(err)
+		}
+		if err := s.Check(ctx, here, work, check, func() (func(), error) { return nil, no }); !errors.Is(err, no) {
+			t.Error(err)
+		}
+	})
+}
+
+// A pull request goes once to the tasks that are worked on where it came from,
+// and a task the user has cut it from does not get it back with the same news.
+func TestLinkWork(t *testing.T) {
+	s := newStore(t)
+	const folder = "/work/task-1"
+	s.set(100)
+	task := s.create(user, Draft{Title: "Worktree의 작업", Links: []Link{{Kind: LinkWorkspace, Target: folder}}})
+	other := s.create(user, Draft{Title: "다른 작업"})
+	let := func() (func(), error) { return func() {}, nil }
+	pull := Link{Kind: LinkPR, Target: "owner/name#12", Label: "로그인 고치기"}
+	link := func() {
+		if err := s.LinkWork(ctx, here, Work{Directory: folder}, pull, let); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if told := s.toldOf(link); len(told) != 1 {
+		t.Fatal(told)
+	}
+	got := s.reload(task)
+	if at := slices.IndexFunc(got.Links, func(l Link) bool { return l.Kind == LinkPR }); at < 0 || got.Links[at].Target != pull.Target || got.Links[at].Label != pull.Label {
+		t.Error(got.Links)
+	}
+	if last := got.History[len(got.History)-1]; last.Kind != "linked" || last.To != LinkPR || last.Actor != App {
+		t.Errorf("%+v", last)
+	}
+	if got := s.reload(other); len(got.Links) != 0 {
+		t.Error(got.Links)
+	}
+	s.unchanged(link)
+	found, err := s.Linked(ctx, here, LinkPR, []string{pull.Target, "owner/name#13"})
+	if err != nil || len(found) != 1 || found[pull.Target] != (Named{task.ID, task.Number, task.Title, task.Status}) {
+		t.Error(found, err)
+	}
+}

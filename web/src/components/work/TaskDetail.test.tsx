@@ -21,6 +21,7 @@ let refuse = false;
 
 const { render, get, button, click, writes } = componentFixture(async ({ url, method, body }) => {
   if (url.startsWith("/api/schedules")) return { timezone: "Asia/Seoul", offset: 540, now: Date.now(), schedules: [] };
+  if (url.startsWith("/api/workspaces/")) return { git: false, changed: {}, open: {}, checks: [] };
   if (url.startsWith("/api/work")) return { projects: [{ project: "p", tasks: task ? [task] : [], notes: [], closed: 0 }] };
   if (!url.startsWith("/api/projects/p/tasks/t")) return undefined;
   if (!task) return new Response("찾을 수 없습니다.", { status: 404 });
@@ -68,6 +69,14 @@ beforeEach(async () => {
   };
   useAppStore.setState({ authState: "authenticated" });
   await act(async () => reloadWork());
+});
+
+it("leads from a check in the history to what it printed", async () => {
+  task!.history.push({ id: 2, at: 2, actor: "app", kind: "check", from: "run_1", to: "failed", text: "단위 시험" });
+  await show();
+  expect(text()).toContain("‘단위 시험’ 검사가 실패했습니다");
+  await click("출력 보기");
+  expect(useUI.getState().flowDialog).toEqual({ kind: "output", run: "run_1" });
 });
 
 it("shows both versions of a text that was changed elsewhere, and saves the user's only when told to", async () => {

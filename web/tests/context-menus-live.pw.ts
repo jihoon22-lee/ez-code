@@ -295,7 +295,7 @@ for (const scheme of schemes)
   const header = sidebar.getByRole("button", { name: /Mobile Client/ }).first();
   await header.click({ button: "right" });
   expect(await labels()).toEqual([
-    "새 세션", "터미널 열기", "파일 보기", "Git 변경 보기", "즐겨찾기", "모든 프로젝트 접기", "경로 복사", "프로젝트 설정", "등록 해제",
+    "새 세션", "터미널 열기", "파일 보기", "Git 변경 보기", "Worktree 목록", "즐겨찾기", "모든 프로젝트 접기", "경로 복사", "프로젝트 설정", "등록 해제",
   ]);
   await s.shot("project-menu");
   await menu().getByRole("menuitem", { name: "파일 보기" }).click();

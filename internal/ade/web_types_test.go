@@ -24,6 +24,8 @@ import (
 	"time"
 
 	"ez-code/internal/ade/testdata/webtypes"
+	"ez-code/internal/commands"
+	"ez-code/internal/forge"
 	"ez-code/internal/progress"
 	"ez-code/internal/tasks"
 )
@@ -88,6 +90,25 @@ var webTypes = []webType{
 	exported[workHit]("WorkHit"),
 	exported[taskAssignment]("TaskAssignment"),
 	exported[assignedTask]("AssignedTask"),
+	exported[tasks.Named]("TaskName"),
+	exported[commands.Command]("ProjectCommand"),
+	exported[commands.Run]("CommandRun"),
+	exported[projectCommands]("ProjectCommands"),
+	exported[commandOutput]("CommandOutput"),
+	exported[workspaceFlow]("WorkspaceFlow"),
+	exported[flowNumbers]("FlowNumbers"),
+	exported[flowCheck]("FlowCheck"),
+	exported[baseChange]("BaseChange"),
+	exported[flowChanges]("FlowChanges"),
+	exported[projectWorktree]("ProjectWorktree"),
+	exported[forge.Check]("PullCheck"),
+	exported[forge.Pull]("PullRequest"),
+	exported[repositoryView]("PullRepository"),
+	exported[pullView]("PullView"),
+	exported[pullUpdate]("PullUpdate"),
+	exported[pullDraft]("PullDraft"),
+	exported[pullMerge]("PullMerge"),
+	exported[checkFailure]("CheckFailure"),
 	exported[scheduleRepeat]("ScheduleRepeat"),
 	exported[scheduleStatus]("ScheduleStatus"),
 	exported[scheduleNotice]("ScheduleNotice"),
