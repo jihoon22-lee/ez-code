@@ -1,6 +1,7 @@
 import { expect, test, type Browser, type Page, type Route } from "@playwright/test";
 import { existsSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { fixtureRead, workFixture } from "./render-fixture";
 
 // Reproducible GPU-disabled CPU-only rendering benchmark comparing Normal Mode
 // vs CPU Saver Mode (reducedMotion=true) on Desktop (1440x900) and Mobile (390x844).
@@ -99,6 +100,12 @@ async function openBenchPage(
     sessions: opts.sessions,
   };
 
+  const work = workFixture(state.projects);
+  const problems = new Set<string>();
+  page.on("pageerror", (error) => problems.add(error.message));
+  page.on("console", (msg) => {
+    if (msg.type() === "error" && msg.text().includes("ErrorBoundary")) problems.add(msg.text());
+  });
   await page.route("**/*", (route: Route) => {
     const url = new URL(route.request().url());
     if (url.origin !== ORIGIN) return route.abort();
@@ -114,10 +121,12 @@ async function openBenchPage(
     }
     if (path.endsWith("/plan")) return route.fulfill({ json: { revision: 0, items: [] } });
     if (path.endsWith("/git/status")) return route.fulfill({ json: { available: true, branch: "main", staged: [], unstaged: [] } });
-    if (path === "/api/ui-guide") return route.fulfill({ json: { enabled: true } });
+    const reply = fixtureRead(url, work);
+    if (reply) return route.fulfill({ json: reply });
     if (path.startsWith("/api/")) {
       if (route.request().method() !== "GET") return route.fulfill({ status: 204, body: "" });
-      return route.fulfill({ json: {} });
+      problems.add("missing fixture: " + path);
+      return route.fulfill({ status: 404, body: "missing fixture" });
     }
     const file = join(DIST, path);
     return route.fulfill({ path: existsSync(file) && statSync(file).isFile() ? file : join(DIST, "index.html") });
@@ -236,10 +245,15 @@ async function openBenchPage(
     for (const m of metrics) map[m.name] = m.value;
     return map;
   };
-  return { context, page, cdp, getMetrics };
+  const close = async () => {
+    await context.close();
+    expect([...problems]).toEqual([]);
+  };
+  return { close, page, cdp, getMetrics };
 }
 
 test.use({
+  trace: "off",
   launchOptions: {
     args: ["--disable-gpu", "--disable-gpu-compositing", "--disable-accelerated-2d-canvas", "--disable-webgl"],
   },
@@ -258,7 +272,7 @@ test("GPU 비활성 CPU 렌더링 벤치마크: 일반 모드 vs CPU 절약 모�
   for (const [label, viewport] of [["plain-stream-2000t-desktop-4x", DESKTOP], ["plain-stream-2000t-mobile-4x", MOBILE]] as const) {
     for (const reducedMotion of [false, true]) {
       const key = "s-plain";
-      const { context, page, cdp, getMetrics } = await openBenchPage(browser, {
+      const { close, page, cdp, getMetrics } = await openBenchPage(browser, {
         viewport,
         reducedMotion,
         sessions: [{ key, native: "n1", project: "proj-1", workspace: "ws-1", provider: "prov-1", model: "demo/demo", agent: "build", title: "Long", updated: 1000, status: "running", attention: { known: true, permissions: 0, questions: 0 } }],
@@ -278,6 +292,7 @@ test("GPU 비활성 CPU 렌더링 벤치마크: 일반 모드 vs CPU 절약 모�
           await page.waitForTimeout(90);
         };
         for (let n = 1; n <= 3; n++) await send(n);
+        await expect(pane.getByText("Streamed text of the answer with details.").last()).toBeVisible();
         const m0 = await getMetrics();
         const r0 = await page.evaluate(() => ({ ...(window as unknown as { __ezRenders: Record<string, number> }).__ezRenders }));
         await page.evaluate(() => (window as unknown as { __benchProbe: { start(): void } }).__benchProbe.start());
@@ -300,7 +315,7 @@ test("GPU 비활성 CPU 렌더링 벤치마크: 일반 모드 vs CPU 절약 모�
           domNodes: probe.domNodes,
         });
       } finally {
-        await context.close();
+        await close();
       }
     }
   }
@@ -308,7 +323,7 @@ test("GPU 비활성 CPU 렌더링 벤치마크: 일반 모드 vs CPU 절약 모�
   // 2. Scroll + Mermaid/A2UI remount (Desktop 4x)
   for (const reducedMotion of [false, true]) {
     const key = "s-scroll";
-    const { context, page, cdp, getMetrics } = await openBenchPage(browser, {
+    const { close, page, cdp, getMetrics } = await openBenchPage(browser, {
       viewport: DESKTOP,
       reducedMotion,
       sessions: [{ key, native: "n2", project: "proj-1", workspace: "ws-1", provider: "prov-1", model: "demo/demo", agent: "build", title: "Scroll", updated: 1000, status: "idle", attention: { known: true, permissions: 0, questions: 0 } }],
@@ -317,15 +332,16 @@ test("GPU 비활성 CPU 렌더링 벤치마크: 일반 모드 vs CPU 절약 모�
     try {
       await page.goto(ORIGIN + "/", { waitUntil: "domcontentloaded" });
       await expect(page.locator(`[data-session-key="${key}"] textarea`)).toBeVisible({ timeout: 30_000 });
+      await expect(page.locator("[data-conversation-history] [data-transcript-row]").first()).toBeAttached();
       await page.waitForTimeout(400);
       await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
       const m0 = await getMetrics();
       await page.evaluate(() => (window as unknown as { __benchProbe: { start(): void } }).__benchProbe.start());
       for (let i = 0; i < 20; i++) {
         await page.evaluate((step) => {
-          const sc = document.querySelector("[data-session-key] .overflow-y-auto");
-          if (!sc) return;
-          const max = Math.max(0, sc.scrollHeight - sc.clientHeight);
+          const sc = document.querySelector("[data-conversation-history]");
+          if (!sc || sc.scrollHeight <= sc.clientHeight) throw Error("No scrollable conversation");
+          const max = sc.scrollHeight - sc.clientHeight;
           const ratio = step < 10 ? 1 - step / 10 : (step - 10) / 10;
           sc.scrollTop = Math.round(max * ratio);
         }, i);
@@ -345,7 +361,7 @@ test("GPU 비활성 CPU 렌더링 벤치마크: 일반 모드 vs CPU 절약 모�
         longTaskTotalMs: round2(probe.longTasks.reduce((a, b) => a + b, 0)),
       });
     } finally {
-      await context.close();
+      await close();
     }
   }
 
@@ -353,7 +369,7 @@ test("GPU 비활성 CPU 렌더링 벤치마크: 일반 모드 vs CPU 절약 모�
   for (const reducedMotion of [false, true]) {
     const k1 = "s-left";
     const k2 = "s-right";
-    const { context, page, cdp, getMetrics } = await openBenchPage(browser, {
+    const { close, page, cdp, getMetrics } = await openBenchPage(browser, {
       viewport: DESKTOP,
       reducedMotion,
       splitMode: true,
@@ -385,6 +401,7 @@ test("GPU 비활성 CPU 렌더링 벤치마크: 일반 모드 vs CPU 절약 모�
       await page.waitForTimeout(100);
       const probe = await page.evaluate(() => (window as unknown as { __benchProbe: { stop(): { frameTimes: number[]; longTasks: number[]; typingLatencies: number[] } } }).__benchProbe.stop());
       const m1 = await getMetrics();
+      expect(probe.typingLatencies.length).toBeGreaterThan(0);
       results.push({
         scenario: "split-typing-under-stream-desktop-4x",
         reducedMotion,
@@ -396,7 +413,7 @@ test("GPU 비활성 CPU 렌더링 벤치마크: 일반 모드 vs CPU 절약 모�
         scriptTotalMs: round2((m1.ScriptDuration - m0.ScriptDuration) * 1000),
       });
     } finally {
-      await context.close();
+      await close();
     }
   }
 

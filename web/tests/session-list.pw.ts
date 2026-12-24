@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { cpus, loadavg } from "node:os";
 import { join, resolve } from "node:path";
+import { fixtureRead, workFixture } from "./render-fixture";
 import { percentiles } from "./performance-probe";
 import { daemonFeatures, GENERATION, RUNNING, scenario, serverAt, SESSIONS, withFramesFrom, type ReplayFrame, type Scenario } from "./session-list-fixture";
 import { installListProbe, probe, type PhaseResult, type ReplayResult } from "./session-list-probe";
@@ -21,6 +22,7 @@ import { installListProbe, probe, type PhaseResult, type ReplayResult } from "./
 // EZ_CODE_LIST_BENCH_REPORT    writes /tmp/run.desktop.json and /tmp/run.phone.json
 // EZ_CODE_LIST_BENCH_EVERY_MS  how often each running session changes (1000)
 // EZ_CODE_LIST_BENCH_SECONDS   length of the replay (30)
+// EZ_CODE_LIST_BENCH_TASKS     tasks across the eight Projects (0)
 // EZ_CODE_LIST_BENCH_FRAMES    a JSON file of more frames for the same replay (withFramesFrom)
 // EZ_CODE_LIST_BENCH_FEATURES  the Daemon's capabilities, comma-separated (this checkout's Daemon's)
 // EZ_CODE_LIST_BENCH_FAULT     checks the measurement itself: "block" stops the page for 100 ms
@@ -35,6 +37,7 @@ const DIST = resolve(process.env.EZ_CODE_WEB_DIST ?? "dist");
 const SECONDS = Number(process.env.EZ_CODE_LIST_BENCH_SECONDS ?? 30);
 const EVERY_MS = Number(process.env.EZ_CODE_LIST_BENCH_EVERY_MS ?? 1000);
 const FAULT = process.env.EZ_CODE_LIST_BENCH_FAULT ?? "";
+const TASKS = Number(process.env.EZ_CODE_LIST_BENCH_TASKS ?? 0);
 const CPU_RATE = 4;
 const IDLE_MS = 10_000;
 /** The part of the replay played once more to count frames. */
@@ -60,6 +63,7 @@ test.use({
 
 /** Serves the built app and answers its reads the way the Daemon would at that moment of the replay. */
 async function serve(page: Page, world: Scenario, elapsed: () => number) {
+  const work = workFixture(world.snapshot.projects, TASKS);
   const requests: string[] = [];
   const unanswered = new Set<string>();
   await page.route("**/*", (route: Route) => {
@@ -76,11 +80,8 @@ async function serve(page: Page, world: Scenario, elapsed: () => number) {
     if (path === "/api/state") return route.fulfill({ json: now.snapshot });
     if (path === "/api/attention") return route.fulfill({ json: { items: now.inbox, revision: now.snapshot.revision } });
     if (path === "/api/surfaces/status") return route.fulfill({ json: now.status });
-    if (path === "/api/schedules") return route.fulfill({ json: { schedules: [] } });
-    if (path === "/api/shared") return route.fulfill({ json: { stores: {}, drafts: [], pins: [] } });
-    if (path === "/api/ui-guide") return route.fulfill({ json: { enabled: true } });
-    // Reported, so that a release that asks for something new gets a real
-    // answer here instead of being measured on an empty one.
+    const reply = fixtureRead(url, work);
+    if (reply) return route.fulfill({ json: reply });
     unanswered.add(`${request.method()} ${path}`);
     if (request.method() !== "GET") return route.fulfill({ status: 204, body: "" });
     return route.fulfill({ json: {} });
@@ -94,6 +95,9 @@ async function open(browser: Browser, viewport: { width: number; height: number 
   const page = await context.newPage();
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (msg) => {
+    if (msg.type() === "error" && msg.text().includes("ErrorBoundary")) errors.push(msg.text());
+  });
   const clock = { replayFrom: Infinity };
   // The Daemon is ahead of the frame it sent: a read that follows one finds
   // what it announced, also when the clocks of page and test differ a little.
@@ -112,6 +116,7 @@ async function open(browser: Browser, viewport: { width: number; height: number 
   await page.goto(ORIGIN + "/", { waitUntil: "domcontentloaded" });
   await expect(page.getByRole("heading", { name: "전체 프로젝트" })).toBeVisible({ timeout: 30_000 });
   await expect.poll(() => probe(page, "ready")).toBe(true);
+  if (TASKS) await expect(page.getByRole("region", { name: "확인할 작업" }).locator("[data-task-row]").first()).toBeVisible();
   // A row that is not laid out shows no change, whatever the numbers say.
   const running = world.snapshot.sessions.filter((row) => row.status === "running").map((row) => row.native.slice(-3));
   expect(running).toHaveLength(RUNNING);
@@ -238,6 +243,7 @@ for (const [name, viewport] of Object.entries(VIEWPORTS)) {
     const shown = latencies(frames, result);
     const perChange = (ms: number) => round(ms / Math.max(1, shown.expected));
     const problems = [
+      ...new Set([...list.unanswered, ...second.unanswered].map((path) => "missing fixture: " + path)),
       ...[...list.errors, ...second.errors].map((message) => `page error: ${message}`),
       ...(shown.expected === shown.missed ? [`none of the ${shown.expected} changes reached the page`] : []),
       ...(shown.missed > shown.expected * MISSED_ALLOWED ? [`${shown.missed} of ${shown.expected} changes never reached the page`] : []),
@@ -256,7 +262,7 @@ for (const [name, viewport] of Object.entries(VIEWPORTS)) {
       memory: { before: memoryBefore, after: memoryAfter },
       replay: played, idle,
       scenario: {
-        sessions: SESSIONS, running: RUNNING, seconds: SECONDS, everyMs: EVERY_MS, cpuRate: CPU_RATE, frames: tally(frames.map((frame) => frame.kind)),
+        sessions: SESSIONS, running: RUNNING, tasks: TASKS, seconds: SECONDS, everyMs: EVERY_MS, cpuRate: CPU_RATE, frames: tally(frames.map((frame) => frame.kind)),
         // The same for every run with the same frames, whatever the time.
         framesSha256: createHash("sha256").update(JSON.stringify(build(0).frames)).digest("hex").slice(0, 16),
       },

@@ -34,8 +34,8 @@ func filled(b *testing.B, open int) *Store {
 			status, closed = Done, i+1
 		}
 		id := fmt.Sprintf("tsk_%016x", i)
-		exec(`INSERT INTO tasks(id,place,number,title,status,priority,starts,due,position,revision,author,created,updated,closed,decided,criteria,body)
-			VALUES(?,?,?,?,?,0,'','',?,1,'user',1,?,?,1,?,?)`, id, "/place", i+1, fmt.Sprintf("작업 %d의 제목", i+1), status, int64(i)*gap, i, closed, list.String(), task)
+		exec(`INSERT INTO tasks(id,place,number,title,status,priority,starts,due,position,revision,author,created,updated,closed,decided,retry,criteria,body)
+			VALUES(?,?,?,?,?,0,'','',?,1,'user',1,?,?,1,0,?,?)`, id, "/place", i+1, fmt.Sprintf("작업 %d의 제목", i+1), status, int64(i)*gap, i, closed, list.String(), task)
 		for range 2 {
 			exec("INSERT INTO task_history(item,at,actor,session,kind,detail) VALUES(?,1,'agent','codex~1','comment',?)", id, `{"text":"시험을 돌렸고 모두 통과했다. See the log for details."}`)
 		}
@@ -70,11 +70,15 @@ func BenchmarkList(b *testing.B) {
 
 func BenchmarkSearch(b *testing.B) {
 	s := filled(b, maxTasks)
-	for name, query := range map[string]string{"every task": "token 로그인이", "one task": "1234의", "none": "없는말"} {
-		b.Run(name, func(b *testing.B) {
+	for _, tc := range []struct {
+		name, query string
+		want        int
+	}{{"every task", "token 로그인이", 50}, {"one task", "1234의", 1}, {"none", "없는말", 0}} {
+		b.Run(tc.name, func(b *testing.B) {
 			for b.Loop() {
-				if _, err := s.Search(context.Background(), []string{"/place"}, query, 50); err != nil {
-					b.Fatal(err)
+				hits, err := s.Search(context.Background(), []string{"/place"}, tc.query, 50)
+				if err != nil || len(hits) != tc.want {
+					b.Fatalf("got %d hits, want %d: %v", len(hits), tc.want, err)
 				}
 			}
 		})

@@ -45,6 +45,8 @@ jobs:
       # on that build, the one that ships.
       - name: Race tests as the release binary is built
         run: go vet -tags sqlite_fts5 ./... && go test -race -tags sqlite_fts5 ./...
+      - name: Every Go benchmark must still run on the release schema
+        run: go test -tags sqlite_fts5 -run '^$' -bench . -benchtime=1x ./internal/...
       - name: Verify OpenTelemetry Weaver registry, codegen parity and live-check
         run: python3 scripts/weaver-check.py
       # The two releases of each that ez-code supports: the newest, and the one
@@ -348,6 +350,18 @@ jobs:
       # The warning count is a ceiling (web/package.json): a new warning fails.
       - run: pnpm -C web lint
       - run: pnpm -C web build && pnpm -C web test:coverage
+      # Shared runners check the fixtures, never gate on wall-clock percentiles.
+      - name: Check entry size and exercise the rendering benchmarks
+        working-directory: web
+        env:
+          EZ_CODE_CPU_BENCH: '1'
+          EZ_CODE_LIST_BENCH: '1'
+          EZ_CODE_LIST_BENCH_SECONDS: '5'
+          EZ_CODE_LIST_BENCH_TASKS: '650'
+        run: |
+          node tests/entry-size.mjs
+          pnpm exec playwright install --with-deps --only-shell chromium
+          pnpm exec playwright test cpu-rendering.pw.ts session-list.pw.ts --output "$RUNNER_TEMP/benchmarks"
 
   packages:
     name: Release packages (${{ matrix.shard }})
