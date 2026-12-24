@@ -223,6 +223,8 @@ def step_merged(ctx, task, ws, directory, tree, old, pull):
     assert view["pull"]["state"] == "merged", view
     merged = ctx["hub"].git(ctx["hub"].bare(ctx["name"]), "show", f"main:{fixture.FIX_FILE}")
     assert merged.strip() == fixture.FIXES["third"].strip(), merged
+    # A run counts as over for good a few seconds after its end.
+    wait_until(lambda: task_of(project, task["id"])["status"] != "doing", message="the task did not follow the end of the run")
     now = task_of(project, task["id"])
     assert now["status"] == "review", ("only the user completes a task", now["status"])
     done = api(project_path(project, f"tasks/{task['id']}"), {"revision": now["revision"], "status": "done"}, method="PATCH")
