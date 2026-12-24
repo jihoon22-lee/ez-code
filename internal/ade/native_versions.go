@@ -159,9 +159,8 @@ func (p *Provider) verifiedPin() nativePin {
 func (p *Provider) distributionView(treatAs string) providerDistribution {
 	_, pinned := pinnedNative(p.Version)
 	pins := nativePinVersions()
-	if plainACP(p.Protocol) {
-		pins = nonNilSlice(verifiedACP[p.Protocol])
-		pinned = slices.Contains(pins, p.Version)
+	if own, ok := verifiedCLIs[p.Protocol]; ok {
+		pins, pinned = nonNilSlice(own), slices.Contains(own, p.Version)
 	}
 	view := providerDistribution{
 		Verified: p.upstream,

@@ -356,6 +356,17 @@ var registrySteps = []storeStep{
 	// for a Project (see configTrust).
 	{run: applyProjectConfigTrust},
 
+	// v0.12.0: the Projects whose user accepted what Claude Code takes from the
+	// repository. It starts empty: config_trusted is about the files of
+	// OpenCode. Releases before v0.12.0 neither know nor read the table, and
+	// leave the rows of the Projects they unregister.
+	{stmt: `CREATE TABLE IF NOT EXISTS config_trust_claude(project TEXT PRIMARY KEY);
+	DELETE FROM config_trust_claude WHERE project NOT IN (SELECT id FROM projects)`},
+	// v0.12.0: the Claude Code sessions nothing was sent in yet. Claude Code
+	// has no file of them. Releases before v0.12.0 neither know nor read it.
+	{stmt: `CREATE TABLE IF NOT EXISTS claude_drafts(
+		session TEXT PRIMARY KEY, source TEXT NOT NULL, until TEXT NOT NULL, created INTEGER NOT NULL)`},
+
 	// v0.9.1: what agents show in a Workspace's or a Project's panel, one row
 	// per slot (scoped_surface.go); workspace is '' for a Project's. Releases
 	// before v0.9.1 neither know nor read the table, and leave the rows of a

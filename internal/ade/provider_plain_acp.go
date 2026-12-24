@@ -26,9 +26,9 @@ func plainACP(protocol string) bool {
 	return protocol == protocolAntigravity || protocol == protocolACP
 }
 
-// verifiedACP are the versions of a plain agent whose real output the adapter
-// was checked against.
-var verifiedACP = map[string][]string{protocolAntigravity: {"1.6.3"}}
+// verifiedCLIs are the versions of the user's own CLIs whose real output the
+// adapter was checked against.
+var verifiedCLIs = map[string][]string{protocolAntigravity: {"1.6.3"}, protocolACP: nil, protocolClaude: {claudeVerified}}
 
 var acpCLIs = map[string]*acpCLI{
 	protocolOMPACP:      ompCLI,
@@ -163,7 +163,7 @@ type sessionAbilities struct{ model, mode, thinking, fork, remove, compact bool 
 func (p *Provider) sessionAbilities() sessionAbilities {
 	if !plainACP(p.Protocol) {
 		on := p.manageSessions
-		return sessionAbilities{on, on, on, on, on, p.supportsSessionControls()}
+		return sessionAbilities{on, on, on, on, on && p.Protocol != protocolClaude, p.supportsSessionControls()}
 	}
 	if p.acp == nil { // it is not running, so nothing is known
 		return sessionAbilities{}

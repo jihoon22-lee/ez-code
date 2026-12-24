@@ -450,6 +450,11 @@ func (s *State) providerViews() []providerView {
 		}
 		if c := s.controls[k]; c != nil {
 			v.providerManagement = &providerManagement{CatalogState: c.catalogState(choices), Lifecycle: c.lifecycle, Error: c.problem, LastSeen: c.lastSeen}
+			if p.signIn != nil && c.problem == "" {
+				if text := p.signIn.Load(); text != nil && *text != "" {
+					v.Error, v.SignInRequired = *text, true
+				}
+			}
 			v.Restarts = c.recentRestarts(time.Now())
 			if !c.nextRestart.IsZero() {
 				v.NextRestartAt = c.nextRestart.UnixMilli()

@@ -69,6 +69,9 @@ type configTrust struct {
 	// carriers are the Providers a trust that came over from before the
 	// question covers (applyProjectConfigCarry).
 	carriers map[string]bool
+	// claude are the Providers that run Claude Code. They read other files
+	// than the usual question names, so they go by an answer of their own.
+	claude map[string]bool
 	// workspaces maps a workspace ID to its folder, and sessions a session
 	// key (provider~native) to its workspace ID.
 	workspaces map[string]string
@@ -92,11 +95,29 @@ type trustFolder struct {
 	// carried: the answer came over from before the question, and covers
 	// only the carriers.
 	carried bool
+	// claude is the answer about the files of Claude Code.
+	claude bool
 }
 
 // accepts reports whether provider may read the folder's config.
 func (t *configTrust) accepts(folder trustFolder, provider string) bool {
+	if t.claude[provider] {
+		return folder.claude
+	}
 	return folder.answered && (!folder.carried || t.carriers[provider])
+}
+
+// guard has p ask t before each of its requests.
+func (t *configTrust) guard(p *Provider) {
+	if p.trust = t; t == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.claude == nil {
+		t.claude = map[string]bool{}
+	}
+	t.claude[p.ID] = p.Protocol == protocolClaude
 }
 
 // carry replaces the Providers a carried trust covers.
@@ -142,7 +163,7 @@ func (t *configTrust) follow(projects map[string]Project) {
 		for _, ws := range project.Workspaces {
 			if filepath.IsAbs(ws.Directory) {
 				folders[filepath.Clean(ws.Directory)] = trustFolder{project: project.ID, name: project.Name, answered: project.ConfigTrusted,
-					carried: project.ConfigTrustCarried}
+					carried: project.ConfigTrustCarried, claude: project.ConfigTrustClaude}
 				workspaces[ws.ID] = filepath.Clean(ws.Directory)
 			}
 		}
@@ -344,11 +365,30 @@ func (p *Provider) untrusted() error {
 		return nil
 	}
 	if err := p.trust.refusal(p.ID, p.workspace); err != nil {
-		return err
+		return p.worded(err)
 	}
 	// Not registered, or not copied yet.
-	return errConfigUntrusted
+	return p.worded(errConfigUntrusted)
 }
+
+// worded has a refusal name what p would read. Claude Code takes hooks, the
+// permission mode, allow rules and MCP servers from .claude/settings.json,
+// .claude/settings.local.json and .mcp.json, and starts the hooks and servers
+// before the first message. Its agents and skills bring modes, rules and hooks
+// of their own.
+func (p *Provider) worded(err error) error {
+	if err == nil || p.Protocol != protocolClaude {
+		return err
+	}
+	if err == error(errConfigCarried) {
+		err = errConfigUntrusted // the answer that is there is about OpenCode
+	}
+	words := strings.NewReplacer("OpenCode 플러그인, MCP 명령, 권한 규칙", claudeRepository, "OpenCode는", "Claude Code는")
+	return &configRefusal{above: heldAbove(err), sentence: words.Replace(trustSentence(err))}
+}
+
+// claudeRepository is what a repository can bring for Claude Code.
+const claudeRepository = "Claude Code Hook, MCP 서버, 권한 모드, 허용 규칙, 에이전트, 스킬"
 
 // withholds reports whether p would read the config of a directory that
 // belongs to a Project without the answer, or lies below the folder of one,
@@ -363,7 +403,7 @@ func (p *Provider) withholding(directory string) error {
 	if p.trust == nil || p.trustSaid || !useProjectConfig(p.Config) {
 		return nil
 	}
-	return p.trust.refusal(p.ID, directory)
+	return p.worded(p.trust.refusal(p.ID, directory))
 }
 
 // withheld answers the refusal for a route that would ask p about a session
@@ -510,6 +550,13 @@ func (p *Provider) trusting() *Provider {
 	return &scoped
 }
 
+// keepsFolders reports that p is not told to drop a folder: an external serve
+// is the operator's. The processes of Claude Code are ez-code's own even when
+// they work in the user's profile.
+func (p *Provider) keepsFolders() bool {
+	return p.Management == "external" && p.Protocol != protocolClaude
+}
+
 // flight is a request on its way to Native, on record by the folders it
 // names until it lands; nil for one that names none or of a Provider whose
 // folders are not dropped (forgetLocations).
@@ -523,7 +570,7 @@ type flight struct {
 // (Provider.request): the folders of its scope, of its query and body, and
 // of the Daemon's row for a session it names.
 func (p *Provider) fly(path string, body []byte) *flight {
-	if p.trust == nil || p.Management == "external" || !useProjectConfig(p.Config) {
+	if p.trust == nil || p.keepsFolders() || !useProjectConfig(p.Config) {
 		return nil
 	}
 	folders := bodyFolders(body)
@@ -652,7 +699,7 @@ func (t *configTrust) landed(ctx context.Context, provider string, dropped func(
 // operator's, other clients may be working in those folders, and the Daemon
 // sends it no reload.
 func (s *State) forgetLocations(ctx context.Context, p *Provider) error {
-	if p == nil || p.trust == nil || p.Management == "external" || !useProjectConfig(p.Config) {
+	if p == nil || p.trust == nil || p.keepsFolders() || !useProjectConfig(p.Config) {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)

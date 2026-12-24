@@ -205,7 +205,7 @@ func startACPProvider(ctx context.Context, cli *acpCLI, c Config, workspace stri
 	p := &Provider{
 		agentFiles:      files,
 		Config:          c,
-		upstream:        !a.plain() || slices.Contains(verifiedACP[c.Protocol], a.version),
+		upstream:        !a.plain() || slices.Contains(verifiedCLIs[c.Protocol], a.version),
 		acp:             a,
 		manageSessions:  true,
 		jobSupport:      new(atomic.Int32),

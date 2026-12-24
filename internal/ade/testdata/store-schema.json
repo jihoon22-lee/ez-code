@@ -244,6 +244,12 @@
     },
     {
       "type": "table",
+      "name": "claude_drafts",
+      "table": "claude_drafts",
+      "sql": "CREATE TABLE claude_drafts( session TEXT PRIMARY KEY, source TEXT NOT NULL, until TEXT NOT NULL, created INTEGER NOT NULL)"
+    },
+    {
+      "type": "table",
       "name": "command_runs",
       "table": "command_runs",
       "sql": "CREATE TABLE command_runs( id TEXT PRIMARY KEY, project TEXT NOT NULL, workspace TEXT NOT NULL, command TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, state TEXT NOT NULL, exit INTEGER NOT NULL, reason TEXT NOT NULL, head TEXT NOT NULL, tree TEXT NOT NULL, created INTEGER NOT NULL, started INTEGER NOT NULL, ended INTEGER NOT NULL, cut INTEGER NOT NULL, output TEXT NOT NULL)"
@@ -259,6 +265,12 @@
       "name": "config_trust_carriers",
       "table": "config_trust_carriers",
       "sql": "CREATE TABLE config_trust_carriers(provider TEXT PRIMARY KEY)"
+    },
+    {
+      "type": "table",
+      "name": "config_trust_claude",
+      "table": "config_trust_claude",
+      "sql": "CREATE TABLE config_trust_claude(project TEXT PRIMARY KEY)"
     },
     {
       "type": "table",
@@ -807,6 +819,28 @@
         "notNull": true
       }
     ],
+    "claude_drafts": [
+      {
+        "name": "session",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "source",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "until",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "created",
+        "type": "INTEGER",
+        "notNull": true
+      }
+    ],
     "command_runs": [
       {
         "name": "id",
@@ -899,6 +933,13 @@
     "config_trust_carriers": [
       {
         "name": "provider",
+        "type": "TEXT",
+        "pk": 1
+      }
+    ],
+    "config_trust_claude": [
+      {
+        "name": "project",
         "type": "TEXT",
         "pk": 1
       }

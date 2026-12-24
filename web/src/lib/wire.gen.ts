@@ -37,6 +37,11 @@ export interface Project {
    * covers only the Providers marked configTrustCarrier.
    */
   configTrustCarried?: boolean;
+  /**
+   * ConfigTrustClaude says that the user accepted what Claude Code takes
+   * from the repository (hooks, MCP servers). ConfigTrusted does not say so.
+   */
+  configTrustClaude?: boolean;
 }
 
 export interface ProviderHealth {

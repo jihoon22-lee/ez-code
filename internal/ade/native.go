@@ -127,6 +127,7 @@ type Provider struct {
 	client                              *http.Client
 	logs                                *nativeLogBuffer
 	requests                            *uncontractedRequests
+	signIn                              *atomic.Pointer[string] // what the user must do to sign in (Claude Code)
 	// trust is the Daemon's set of accepted directories, and trustSaid the
 	// user's word for one that is not registered yet (see configTrust).
 	trust     *configTrust
@@ -250,8 +251,11 @@ func startProviderWithLogs(ctx context.Context, c Config, workspace, base string
 	if cli := acpCLIs[c.Protocol]; cli != nil {
 		return startACPProvider(ctx, cli, c, workspace, surfaces, logs)
 	}
-	if c.Protocol == protocolPiRPC {
+	switch c.Protocol {
+	case protocolPiRPC:
 		return startPiRPCProviderWithSurfaces(ctx, c, workspace, surfaces, logs)
+	case protocolClaude:
+		return startClaudeProvider(ctx, c, surfaces, logs)
 	}
 	if surfaces == nil {
 		return startProviderWithBridgeAndLogs(ctx, c, workspace, base, nil, logs)
@@ -634,6 +638,11 @@ func (p *Provider) discoverChoices(ctx context.Context) (*nativeCatalog, error) 
 	}
 	slices.Sort(options.agents)
 	slices.Sort(options.listedAgents)
+	if i := slices.Index(options.agents, claudeDefault); p.Protocol == protocolClaude && i > 0 {
+		// The screens start with the first one. That has to be the mode the user
+		// has set in Claude Code, not one that accepts edits without asking.
+		options.agents = slices.Insert(slices.Delete(options.agents, i, i+1), 0, claudeDefault)
+	}
 	return options, nil
 }
 
