@@ -164,6 +164,24 @@ func TestReviewByCriteria(t *testing.T) {
 }
 
 // A review that ends in a failure, or says nothing, leaves nothing behind.
+// The end of a run is only believed a few seconds later: the look at that
+// moment has to say when the next one is due.
+func TestReviewIsLookedAtAgainSoon(t *testing.T) {
+	f := newReviewFixture(t)
+	f.changes(t)
+	key := f.opens(t, managedRequestID(2))
+	f.ended(t)
+	f.s.tasks.now = time.Now
+	f.runs(t, key, "조건을 만족합니다.", "succeeded")
+	if wait := f.s.tasks.follow(t.Context()); wait <= 0 || wait > followSettle || len(opinions(f.read(t, f.task))) != 0 {
+		t.Fatalf("looks again in %v", wait)
+	}
+	f.s.tasks.now = later
+	if wait := f.s.tasks.follow(t.Context()); wait != followEvery || len(opinions(f.read(t, f.task))) != 1 {
+		t.Fatalf("looks again in %v, with %+v", wait, f.read(t, f.task).History)
+	}
+}
+
 func TestReviewWithoutAnAnswer(t *testing.T) {
 	for name, outcome := range map[string]string{"failed": "failed", "silent": "succeeded"} {
 		t.Run(name, func(t *testing.T) {

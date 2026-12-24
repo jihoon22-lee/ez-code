@@ -107,7 +107,7 @@ describe("single turn", () => {
 
   test("user turn plain text lists attachments by name", () => {
     expect(turnPlainText(turns[0], opts)).toBe(
-      "README의 설치 절차를 정리해 줘 🙏\n`make install` 대신 쓸 방법도 알려 줘.\n\n첨부: README.md",
+      "README의 설치 절차를 정리해 줘 🙏\n`make install` 대신 쓸 방법도 알려 줘.\n\n첨부: README.md, 고정 메모",
     );
   });
 

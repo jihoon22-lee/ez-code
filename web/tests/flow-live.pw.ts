@@ -34,6 +34,38 @@ async function shot(page: Page, name: string) {
 
 const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 
+function screens(page: Page, size: "desktop" | "mobile") {
+  const dialog = (of: string) => page.getByRole("dialog", { name: of, exact: true });
+  const press = (at: string | RegExp, within: Locator = page.locator("body")) => within.getByRole("button", { name: at, exact: typeof at === "string" }).click();
+  const card = page.locator("[data-task-detail]");
+  return {
+    dialog,
+    press,
+    card,
+    row: (of: string) => card.locator(`[data-flow-row="${of}"]`),
+    status: card.locator("[data-task-status]").first(),
+    look: async (as: string) => {
+      expect(await fits(page), as).toBe(true);
+      await shot(page, `${size}-${as}.png`);
+    },
+    /** A new task with one condition, as far as the dialog that gives it to a session. */
+    write: async (project: string, title: string) => {
+      if (size === "mobile") await press("세션", page.getByRole("navigation", { name: "모바일 하단 탐색" }));
+      await press(/^작업과 메모/);
+      // Beside it is the one of the line for a title alone.
+      await page.getByRole("button", { name: "작업 추가", exact: true }).first().click();
+      const draft = dialog("작업 추가");
+      await draft.getByLabel("제목", { exact: true }).fill(title);
+      const where = draft.getByLabel("프로젝트");
+      if (await where.count()) await where.selectOption({ label: project });
+      await draft.getByLabel("내용 (Markdown)").fill("한도는 열 개다.\n\nez-journey fix first");
+      await press("조건 추가", draft);
+      await draft.getByLabel("완료 조건 1", { exact: true }).fill("열 개까지 허용한다");
+      await press("추가하고 맡기기", draft);
+    },
+  };
+}
+
 for (const [size, viewport] of [
   ["desktop", { width: 1440, height: 900 }],
   ["mobile", { width: 390, height: 844 }],
@@ -47,36 +79,17 @@ for (const [size, viewport] of [
     const { name } = live.projects[size];
     const title = "열 개까지 허용";
     await openPrivateBrowser(page);
+    const { dialog, press, card, row, status, look, write } = screens(page, size);
 
-    const dialog = (of: string) => page.getByRole("dialog", { name: of, exact: true });
-    const press = (at: string | RegExp, within: Locator = page.locator("body")) => within.getByRole("button", { name: at, exact: typeof at === "string" }).click();
-    const card = page.locator("[data-task-detail]");
-    const row = (of: string) => card.locator(`[data-flow-row="${of}"]`);
-    const status = card.locator("[data-task-status]").first();
     // ez-code asks GitHub every two minutes; the user need not wait for that.
     const untilCI = (says: string) =>
       expect(async () => {
         await press("GitHub에서 새로고침", row("PR"));
         await expect(row("CI").getByText(says).first()).toBeVisible({ timeout: 2_000 });
       }).toPass(slow);
-    const look = async (as: string) => {
-      expect(await fits(page), as).toBe(true);
-      await shot(page, `${size}-${as}.png`);
-    };
 
     // A task with a condition, given to a session in a Worktree of its own.
-    if (size === "mobile") await press("세션", page.getByRole("navigation", { name: "모바일 하단 탐색" }));
-    await press(/^작업과 메모/);
-    // Beside it is the one of the line for a title alone.
-    await page.getByRole("button", { name: "작업 추가", exact: true }).first().click();
-    const draft = dialog("작업 추가");
-    await draft.getByLabel("제목", { exact: true }).fill(title);
-    const where = draft.getByLabel("프로젝트");
-    if (await where.count()) await where.selectOption({ label: name });
-    await draft.getByLabel("내용 (Markdown)").fill("한도는 열 개다.\n\nez-journey fix first");
-    await press("조건 추가", draft);
-    await draft.getByLabel("완료 조건 1", { exact: true }).fill("열 개까지 허용한다");
-    await press("추가하고 맡기기", draft);
+    await write(name, title);
     const give = dialog("작업 맡기기");
     await give.getByLabel("새 Worktree를 만들어 맡기기").check();
     await look("1-give");
@@ -173,5 +186,76 @@ for (const [size, viewport] of [
     await away.getByText("닫기", { exact: true }).click();
     await expect(card).toContainText(title);
     await look("10-done");
+  });
+
+  test(`${size}: 역할을 정해 맡기면 실패한 검사를 스스로 고치고, 리뷰와 인계 노트로 이어진다`, async ({ page }) => {
+    test.skip(process.env.EZ_CODE_TEST_FLOW !== "1", "Run scripts/test-stack flow");
+    test.setTimeout(300_000);
+    page.setDefaultTimeout(20_000);
+    await page.setViewportSize(viewport);
+    const live: Live = JSON.parse(process.env.EZ_FLOW_LIVE!);
+    const { name } = live.projects[size];
+    const [title, role] = ["한도 검사 고치기", `꼼꼼한 구현자 ${size}`];
+    await openPrivateBrowser(page);
+    const { dialog, press, card, row, status, look, write } = screens(page, size);
+    await write(name, title);
+
+    // A role is made of what is chosen, and picked.
+    const give = dialog("작업 맡기기");
+    await press(/^역할:/, give);
+    await page.getByRole("menuitem", { name: "지금 설정으로 프리셋 만들기…" }).click();
+    const preset = dialog("프리셋 만들기");
+    await preset.getByLabel("이름").fill(role);
+    await preset.getByLabel("지침 (선택)").fill("바꾸기 전에 이유를 한 줄로 적어 주세요.");
+    await look("11-preset");
+    await press("저장", preset);
+    await expect(preset).toHaveCount(0);
+    await press(/^역할:/, give);
+    await page.getByRole("menuitemcheckbox", { name: new RegExp(role) }).or(page.getByRole("menuitem", { name: new RegExp(role) })).first().click();
+    await expect(give.getByRole("button", { name: `역할: ${role}, 바꾸기` })).toBeVisible();
+    await give.getByLabel("새 Worktree를 만들어 맡기기").check();
+    await give.getByLabel(/실패하면 3번까지 돌려보내기$/).check();
+    await look("12-give");
+    await press("맡기기", give);
+    await expect(give).toHaveCount(0, slow);
+
+    // Nobody runs the check or answers it: the session gets what failed and mends it.
+    await page.locator("[data-task-row]").filter({ hasText: name }).getByRole("button", { name: new RegExp(`^#\\d+${title}`) }).click();
+    await expect(card).toContainText("결과를 맡은 세션에 돌려보냈습니다 (3번 중 1번째)", slow);
+    await expect(row("검사")).toContainText("통과", slow);
+    await expect(status).toHaveAttribute("data-task-status", "review", slow);
+    await expect(card.getByRole("switch", { name: /^검사가 실패하면 세션에 돌려보내기/ })).toBeChecked();
+    await look("13-mended");
+
+    // Another session that can only read says what it thinks of it, and decides nothing.
+    await press("리뷰 맡기기", card);
+    const review = dialog("완료 조건에 맞춰 리뷰");
+    await look("14-review");
+    await press("리뷰 맡기기", review);
+    await expect(review).toHaveCount(0, slow);
+    await expect(card.getByText("The journey fixture finished.")).toBeVisible(slow);
+    await expect(status).toHaveAttribute("data-task-status", "review");
+    await expect(card.getByRole("checkbox", { name: /^열 개까지 허용한다/ })).not.toBeChecked();
+    await look("15-reviewed");
+
+    // Where the work stands goes into a note, and with it to a new session.
+    await press("인계", card);
+    const handoff = dialog("인계 노트");
+    await press("인계 노트 만들기", handoff);
+    await expect(handoff).toContainText("메모를 만들었습니다.", slow);
+    await look("16-handoff");
+    await press("새 세션에 이어서", handoff);
+    await expect(give.getByRole("radio", { name: "새 세션" })).toBeChecked();
+    await press("취소", give);
+
+    // The conversation tells what ez-code sent along.
+    await press("열기", card.locator("section, div").filter({ has: page.getByRole("button", { name: "인계", exact: true }) }).last());
+    await expect(page.getByText("The journey fixture finished.").last()).toBeVisible(slow);
+    await page.getByText("The journey fixture finished.").last().hover();
+    await expect(async () => {
+      await page.mouse.wheel(0, -3000);
+      await expect(page.getByText("역할 지침", { exact: true }).first()).toBeVisible({ timeout: 1_000 });
+    }).toPass(slow);
+    await look("17-conversation");
   });
 }

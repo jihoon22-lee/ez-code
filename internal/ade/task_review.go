@@ -214,13 +214,19 @@ func (t *taskService) openReviews(ctx context.Context) (out []openedReview, err 
 }
 
 // reviewed keeps the answers of the reviews that have ended with their tasks.
-func (t *taskService) reviewed(ctx context.Context, now int64) error {
+// next is when to look again at the latest: sooner after one that has just
+// ended (runOf).
+func (t *taskService) reviewed(ctx context.Context, now int64) (next time.Duration, err error) {
+	next = followEvery
 	open, err := t.openReviews(ctx)
 	if err != nil {
-		return err
+		return next, err
 	}
 	for _, r := range open {
-		run, _, ok := t.s.runOf(r.session, now)
+		run, wait, ok := t.s.runOf(r.session, now)
+		if wait > 0 {
+			next = min(next, wait)
+		}
 		state := reviewTold
 		switch {
 		case !ok || run.Working || run.Ended == 0:
@@ -240,17 +246,17 @@ func (t *taskService) reviewed(ctx context.Context, now int64) error {
 			if answer == "" {
 				state = reviewFailed
 			} else if err = t.tell(ctx, r, answer); err != nil {
-				return err
+				return next, err
 			}
 		}
 		if err = t.write(ctx, func() error {
 			_, err := t.db.ExecContext(ctx, "UPDATE task_reviews SET state=? WHERE session=?", state, r.session)
 			return err
 		}); err != nil {
-			return err
+			return next, err
 		}
 	}
-	return nil
+	return next, nil
 }
 
 // tell adds the answer to the task. One that is there already, from before the

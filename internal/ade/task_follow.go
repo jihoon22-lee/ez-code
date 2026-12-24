@@ -49,8 +49,9 @@ func (t *taskService) look() {
 // follow tells the tasks what their sessions did, and returns when to look
 // again.
 func (t *taskService) follow(ctx context.Context) time.Duration {
-	now, next := t.now().UnixMilli(), followEvery
-	if err := t.reviewed(ctx, now); err != nil {
+	now := t.now().UnixMilli()
+	next, err := t.reviewed(ctx, now)
+	if err != nil {
 		roundsFailed(ctx, err)
 	}
 	rounds, err := t.rounds(ctx, now)

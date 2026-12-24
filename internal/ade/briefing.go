@@ -17,6 +17,9 @@ const (
 	pinnedNotesFile = "project-notes.md"
 )
 
+// briefingNames is what an export calls them, as the web does (attachmentName).
+var briefingNames = map[string]string{roleFile: "역할 지침", pinnedNotesFile: "고정 메모"}
+
 // briefing returns what a session is to be told with the message that is about
 // to go to it, and what to call once that has arrived. It is told with its first
 // message, again when what it was told has changed, and again after its

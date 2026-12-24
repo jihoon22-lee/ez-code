@@ -2,6 +2,7 @@ package ade
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 )
 
@@ -19,6 +20,29 @@ func TestConversationPartsPreserveNativeOrderAndSeparateToolCalls(t *testing.T) 
 	legacy, ok := p.conversationMessage(raw, false)
 	if !ok || len(legacy.Parts) != 0 || legacy.Text != got.Text {
 		t.Fatal("legacy projection changed")
+	}
+}
+
+// OpenCode V2 keeps the files of a prompt beside its text, with their content,
+// which the conversation does not carry (recorded from 2.6.7).
+func TestConversationShowsTheFilesOfAPrompt(t *testing.T) {
+	var raw obj
+	err := json.Unmarshal([]byte(`{"id":"msg_one","type":"user","time":{"created":100},"text":"해 줘","files":[
+	  {"data":"IyDsnbQ=","mime":"text/plain","source":{"type":"inline"},"name":"role-instructions.md"},
+	  {"data":"iVBORw0=","mime":"image/png","source":{"type":"uri","uri":"data:image/png;base64,iVBORw0="},"name":"shot.png"},
+	  {"data":"eA==","mime":"text/plain","source":{"type":"uri","uri":"file:///w/a.go"},"name":"a.go"}]}`), &raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &Provider{Config: Config{Protocol: "v2"}}
+	got, ok := p.conversationMessage(raw, true)
+	want := []conversationPart{
+		{ID: "user-file-0", Kind: "file", Name: "role-instructions.md", Detail: "text/plain"},
+		{ID: "user-file-1", Kind: "image", Name: "shot.png", Detail: "image/png"},
+		{ID: "user-file-2", Kind: "file", Name: "a.go", Path: "file:///w/a.go", Detail: "text/plain"},
+	}
+	if !ok || !reflect.DeepEqual(got.Parts, want) {
+		t.Errorf("parts = %+v, want %+v", got.Parts, want)
 	}
 }
 
