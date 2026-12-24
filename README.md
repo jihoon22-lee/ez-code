@@ -2,13 +2,19 @@
 
 ez-code는 PC와 모바일에서 여러 프로젝트의 OpenCode V2, Pi, OMP, Codex, Claude Code, Antigravity와 그 밖의 ACP 지원 CLI 세션을 한 화면에서 관리합니다. Daemon이 각 Provider와 세션, 터미널, 워크트리의 실행 상태를 관리합니다.
 
-[v0.11.0 설치 및 운영](#v0110-설치-및-운영) · [릴리스 노트](release-notes/v0.11.0.md) · [변경과 검증 결과](ROADMAP.md)
+[v0.12.0 설치 및 운영](#v0120-설치-및-운영) · [릴리스 노트](release-notes/v0.12.0.md) · [변경과 검증 결과](ROADMAP.md)
+
+## v0.12.0 · 세션 진행 상태, 작업과 메모, 작업에서 PR까지
+
+- **[세션 진행 상태](#세션의-진행-상태)** · 전체 프로젝트, 사이드바, 대화가 같은 상태를 보여 줍니다. 작업 중인 세션에는 계획의 진행(3/7)과 지금 하는 일, 걸린 시간이 나옵니다.
+- **[작업과 메모](#작업과-메모)** · 할 일을 목록, 보드, 달력으로 관리하고 세션에 맡깁니다. 고정한 메모는 새 세션에 함께 전합니다.
+- **[작업에서 PR까지](#작업에서-pr까지)** · 줄 코멘트, 검사 명령, PR, CI, 병합을 앱 안에서 이어서 합니다.
+- **새 연결** · Codex, Claude Code, Antigravity와 그 밖의 ACP 지원 CLI를 Provider로 등록합니다. 본인이 설치하고 로그인한 공식 CLI를 그대로 실행합니다.
+- **v0.11.0에서 업데이트**할 때는 작업이 끝났는지 확인하고 Daemon, Gateway 순으로 교체합니다. 이전에 등록한 OpenCode Provider는 **할 일 도구**를 켜야 계획의 진행이 나옵니다. 자세한 순서는 [릴리스 노트](release-notes/v0.12.0.md)에 있습니다.
 
 ## v0.11.0 · Provider와 모델별 사용량, 선택적 벤치마크 조회
 
-- **사용량 → 분류 → 조합**에서 같은 모델을 쓰는 여러 Provider의 사용량과 응답 성능을 구분합니다. [사용량 화면과 읽기 전용 API](#사용량)는 ez-code만 설치해도 동작합니다.
-- **모델 선택 옆의 벤치**에서 선택한 모델과 추론 강도에 맞는 최근 결과를 확인합니다. 기본값은 꺼짐입니다. [로컬 연결을 설정](#ez-bench-결과-조회-설정-선택)한 경우에만 조회하며 새 실행 화면으로 이동해도 자동 실행하지 않습니다.
-- **v0.10.5에서 업데이트**할 때는 작업이 끝났는지 확인하고 Daemon, Gateway 순으로 교체합니다. 되돌릴 때는 [롤백 가능 여부](#로컬-릴리스-설치와-업데이트)를 확인하고 Gateway부터 되돌립니다.
+사용량을 Provider와 모델의 조합으로 나누고, 모델 선택 옆에서 로컬 벤치마크 결과를 볼 수 있게 했습니다. 자세한 내용은 [v0.11.0 릴리스 노트](release-notes/v0.11.0.md)에 있습니다.
 
 ## v0.10.5 · 안정성과 성능 개선
 
@@ -159,14 +165,14 @@ v0.7.0 전체 코드 리뷰에서 찾은 결함을 고쳤습니다.
 - **실시간 컴패니언 엔진 & 대화 전문 검색** · `fsnotify` 기반 워크스페이스 실시간 감시(`workspace-changed` SSE)로 Git·파일·Change Set 바가 자동 갱신됩니다. Git 원격(`fetch`/`pull`/`push`)·스태시·Ahead/Behind, GitHub PR 체크아웃·생성, **영속 멀티 터미널 탭**(스크롤백 보존·WebSocket 오프셋 재연결·출력 대화 인용·`` Ctrl+` `` 토글), 경량 항상-편집 파일 뷰어(최근 파일 스위처·선택 줄 범위 `@path:L12-L28` 인용), SQLite FTS5 대화 전문 검색(`⌘K` 통합 검색)을 추가했습니다.
 - **백엔드·프런트엔드 아키텍처 & 보안 강화** · 세션별 Scoped SSE Pub/Sub 브로커(`PUT /api/events/subscription` 동적 전환), Go 데이터 레이스 3건·락 경합·레거시 OpenCode V1 분기 83건+ 제거, `/auth/pair` 속도 제한, 격리 `--version` 프로브, `rg --no-config --no-follow` 스트리밍 검색, CSP `connect-src 'self'`, 프런트엔드 정규화 스토어·SWR 캐시·`ErrorBoundary`·통합 가상화를 완료했습니다. [검증 기록과 지원 범위](docs/roadmap/v0.6.md)
 
-## v0.11.0 설치 및 운영
+## v0.12.0 설치 및 운영
 
 배포 대상은 x86_64 Linux이며 Ubuntu WSL2에서 검증합니다. 배포 바이너리에는 Daemon, Gateway와 로컬 정적 웹 앱(CDN 의존성 0)이 들어 있습니다. 설치에는 Python 3.12 이상, Git, curl, tar 및 sha256sum이 필요합니다. Tailscale은 모바일 HTTPS 접속을 사용할 때 추가합니다.
 
 ```sh
 # 같은 릴리스의 SHA256SUMS와 압축 파일을 같은 폴더에 두고 실행합니다.
-sha256sum -c SHA256SUMS && tar -xzf ez-code-v0.11.0-linux-amd64.tar.gz
-cd ez-code-v0.11.0-linux-amd64
+sha256sum -c SHA256SUMS && tar -xzf ez-code-v0.12.0-linux-amd64.tar.gz
+cd ez-code-v0.12.0-linux-amd64
 ```
 
 **처음 설치할 때**는 인스턴스 경로를 지정하고 프리셋을 선택합니다. 기본값은 `dual-v2`입니다. 별도 벤치마크 서비스나 `bench.json`은 필요하지 않습니다. Pi, OMP, Codex, Claude Code, Antigravity 등 다른 CLI는 설치 후 Provider 관리 화면에서 별도로 등록합니다.
@@ -192,7 +198,7 @@ export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
 ./scripts/dev pair
 ```
 
-**기존 인스턴스를 업데이트할 때**는 [v0.11.0 릴리스 노트](release-notes/v0.11.0.md)와 [업데이트·롤백 절차](#로컬-릴리스-설치와-업데이트)를 확인하세요. 새 압축 파일을 푼 폴더에서 기존 인스턴스를 지정하고 활성 작업을 확인한 뒤 Daemon, Gateway 순서로 교체합니다. 저장소 변경은 해당 Provider를 정지한 뒤 진행하며 기존 세션 파일은 자동으로 옮겨지지 않습니다.
+**기존 인스턴스를 업데이트할 때**는 [v0.12.0 릴리스 노트](release-notes/v0.12.0.md)와 [업데이트·롤백 절차](#로컬-릴리스-설치와-업데이트)를 확인하세요. 새 압축 파일을 푼 폴더에서 기존 인스턴스를 지정하고 활성 작업을 확인한 뒤 Daemon, Gateway 순서로 교체합니다. 저장소 변경은 해당 Provider를 정지한 뒤 진행하며 기존 세션 파일은 자동으로 옮겨지지 않습니다.
 
 v0.7.1 이하에서 직접 업데이트하는 경로는 지원하지 않습니다. [v0.9.0의 안내](release-notes/v0.9.0.md)에 따라 먼저 v0.9.0으로 올리세요.
 
@@ -624,7 +630,7 @@ make start
 
 - `make setup`은 기본 프리셋인 `dual-v2`로 OpenCode 2.2.5와 2.4.3을 준비합니다.
 - `make setup PROVIDERS=penta-v2`는 고정한 다섯 버전을 모두 준비합니다. `quad-v2`는 2.6.3까지 네 버전, `triple-v2`는 2.5.1까지 세 버전을 사용합니다.
-- 한 버전만 준비할 때는 `make setup PROVIDERS=v2-263`처럼 [프리셋 표](#v0110-설치-및-운영)의 단독 프리셋을 선택하세요.
+- 한 버전만 준비할 때는 `make setup PROVIDERS=v2-263`처럼 [프리셋 표](#v0120-설치-및-운영)의 단독 프리셋을 선택하세요.
 
 기존 인스턴스에서 `make setup`을 다시 실행하면 등록된 Provider 구성을 유지합니다.
 
@@ -712,18 +718,18 @@ make start
 
 실행 파일과 정적 웹 번들은 Git 커밋 단위로 묶습니다. `manifest.json`에는 버전, 커밋·트리 ID, IPC 버전과 지원 기능, 파일별 SHA-256이 들어갑니다. 실행할 때는 Go Gateway가 웹 자산을 직접 제공합니다. 프런트엔드와 Go 라이브러리의 라이선스 고지는 번들의 `web/`에 포함됩니다.
 
-**이전 버전에서 업데이트할 때**는 새 압축 파일을 푼 디렉터리에서 현재 운영 중인 인스턴스를 지정합니다. Daemon을 교체하기 전에 활성 작업이 끝났는지 확인합니다. 기본 경로에서 v0.11.0으로 올린다면 다음과 같습니다.
+**이전 버전에서 업데이트할 때**는 새 압축 파일을 푼 디렉터리에서 현재 운영 중인 인스턴스를 지정합니다. Daemon을 교체하기 전에 활성 작업이 끝났는지 확인합니다. 기본 경로에서 v0.12.0으로 올린다면 다음과 같습니다.
 
 ```sh
 export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
 ./scripts/dev release stage ./app
 ./scripts/dev check-idle
-./scripts/dev release activate daemon v0.11.0
-./scripts/dev release activate gateway v0.11.0
+./scripts/dev release activate daemon v0.12.0
+./scripts/dev release activate gateway v0.12.0
 ./scripts/dev release status
 ```
 
-v0.10.5 Gateway는 새 Daemon에서도 기존 네 사용량 분류를 사용합니다. 반대로 v0.11.0 Gateway를 구형 Daemon과 사용하면 조합과 벤치 버튼을 숨깁니다. 두 역할을 교체한 뒤 열어 둔 탭을 새로고침하세요. `bench.json`을 두지 않으면 계속 꺼져 있습니다.
+v0.11.0 Gateway는 새 Daemon과 함께 동작합니다. v0.12.0 Gateway는 이전 Daemon과 함께 쓸 수 없으므로 Daemon을 먼저 교체합니다. 두 역할을 교체한 뒤 열어 둔 탭을 새로고침하세요.
 
 Gateway만 교체할 때는 활성 터미널이나 Agent 작업이 계속 진행됩니다. 실행 중인 Daemon에 새 Gateway가 쓰는 기능이 없으면 이유를 보이고 교체를 거절하며, 쓰던 Gateway는 그대로 둡니다. v0.12.0 Gateway는 진행 상태를 계산하는 v0.12.0 Daemon으로 먼저 교체한 뒤에 시작할 수 있습니다. Daemon 교체는 접수를 잠그고 Native 실행·백그라운드 Job·대기 요청·PTY·워크플로를 확인한 뒤 SQLite를 백업합니다. 이전 버전으로 두 역할을 되돌릴 때는 Gateway를 먼저 롤백합니다.
 
