@@ -3,12 +3,12 @@ module ez-code
 go 1.27.5
 
 require (
-	github.com/coder/websocket v1.8.16
+	github.com/coder/websocket v1.8.17
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/mattn/go-sqlite3 v1.14.55
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	golang.org/x/sys v0.51.0
-	tailscale.com v1.106.5
+	tailscale.com v1.106.7
 )
 
 require (
