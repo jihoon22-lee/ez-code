@@ -196,7 +196,7 @@ export function SchedulesView() {
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-[960px] space-y-4 px-4 py-5 sm:px-6 lg:px-8 lg:py-7">
-        <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <h1 className="text-[22px] font-bold tracking-tight text-text">예약</h1>
             <p className="mt-1 text-[12.5px] text-dim break-words">
@@ -226,7 +226,7 @@ export function SchedulesView() {
               </Button>
             </div>
           )}
-        </header>
+        </div>
         {showNativeAutomations && (
           <div className="inline-flex rounded-lg border border-border bg-panel2 p-0.5" role="tablist" aria-label="예약 유형">
             <button

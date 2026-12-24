@@ -64,10 +64,10 @@ export function TaskMenuButton({ task }: { task: ListedTask }) {
 export function ProposalAnswer({ task }: { task: ListedTask }) {
   return (
     <>
-      <Button size="xs" className="touch-hit" aria-label={`#${task.number} 받아들이기`} onClick={() => void setTaskStatus(task, "todo")}>
+      <Button size="xs" className="touch-hit h-7" aria-label={`#${task.number} 받아들이기`} onClick={() => void setTaskStatus(task, "todo")}>
         받아들이기
       </Button>
-      <Button size="xs" variant="ghost" className="touch-hit" aria-label={`#${task.number} 거절`} onClick={() => useUI.getState().setWorkDialog({ kind: "remove", task })}>
+      <Button size="xs" variant="ghost" className="touch-hit h-7" aria-label={`#${task.number} 거절`} onClick={() => useUI.getState().setWorkDialog({ kind: "remove", task })}>
         거절
       </Button>
     </>

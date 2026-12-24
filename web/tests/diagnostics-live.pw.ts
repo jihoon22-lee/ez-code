@@ -272,8 +272,7 @@ test("진단: 모바일 390×844에서 한 열로 보인다", async ({ browser }
   // its controls as tall as the screen's refresh button.
   const store = await storeRegion(page);
   await expect(store.getByRole("link", { name: "다운로드" })).toHaveCount(1);
-  const header = page.locator("header").filter({ has: page.getByRole("heading", { name: "진단", exact: true }) });
-  const refresh = await header.getByRole("button", { name: "새로고침", exact: true }).boundingBox();
+  const refresh = await page.getByRole("main").getByRole("button", { name: "새로고침", exact: true }).boundingBox();
   const make = await store.getByRole("button", { name: "백업 만들기", exact: true }).boundingBox();
   const link = await store.getByRole("link", { name: "다운로드" }).boundingBox();
   expect(refresh && make && link).toBeTruthy();

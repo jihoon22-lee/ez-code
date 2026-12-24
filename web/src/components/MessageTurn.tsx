@@ -717,7 +717,7 @@ function TurnCopyControl({ turn, control }: { turn: GroupedTurn; control: TurnCo
         onClick={() => copy("markdown")}
         title={copied || `${turn.kind === "user" ? "내 메시지를" : "응답을"} Markdown으로 복사`}
         aria-label={`${who} 복사 (Markdown)`}
-        className="inline-flex items-center gap-1 h-6 pointer-coarse:h-[38px] pl-1.5 pr-1 pointer-coarse:pl-2.5 pointer-coarse:pr-2 rounded-l-md text-[12px] hover:text-text hover:bg-panel2 cursor-pointer whitespace-nowrap"
+        className="inline-flex items-center gap-1 h-7 pointer-coarse:h-[38px] pl-1.5 pr-1 pointer-coarse:pl-2.5 pointer-coarse:pr-2 rounded-l-md text-[12px] hover:text-text hover:bg-panel2 cursor-pointer whitespace-nowrap"
       >
         {copied ? <Check size={12} className="text-success" /> : <Copy size={12} />}
         <span className="min-w-[3.6em] text-left">{copied ? "복사됨" : "복사"}</span>
@@ -731,7 +731,7 @@ function TurnCopyControl({ turn, control }: { turn: GroupedTurn; control: TurnCo
             data-turn-menu
             aria-label={`${who} 복사 옵션`}
             title="복사 옵션"
-            className="inline-flex items-center justify-center h-6 w-5.5 pointer-coarse:h-[38px] pointer-coarse:w-[38px] rounded-r-md hover:text-text hover:bg-panel2 data-[state=open]:bg-panel2 data-[state=open]:text-text cursor-pointer"
+            className="inline-flex items-center justify-center h-7 w-7 pointer-coarse:h-[38px] pointer-coarse:w-[38px] rounded-r-md hover:text-text hover:bg-panel2 data-[state=open]:bg-panel2 data-[state=open]:text-text cursor-pointer"
           >
             <MoreHorizontal size={13} />
           </button>

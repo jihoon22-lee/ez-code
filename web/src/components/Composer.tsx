@@ -1114,7 +1114,7 @@ export function Composer({
                 type="button"
                 onClick={() => setRunningSendMode("queue")}
                 className={cn(
-                  "inline-flex items-center gap-1 px-2 py-0.5 rounded border cursor-pointer",
+                  "inline-flex items-center gap-1 h-7 px-2 rounded border cursor-pointer",
                   runningSendMode === "queue"
                     ? "bg-accent/15 border-accent/45 text-accent font-medium"
                     : "bg-panel2 border-border text-dim hover:text-text",
@@ -1126,7 +1126,7 @@ export function Composer({
                 type="button"
                 onClick={() => setRunningSendMode("steer")}
                 className={cn(
-                  "inline-flex items-center gap-1 px-2 py-0.5 rounded border cursor-pointer",
+                  "inline-flex items-center gap-1 h-7 px-2 rounded border cursor-pointer",
                   runningSendMode === "steer"
                     ? "bg-warning/15 border-warning/45 text-warning font-medium"
                     : "bg-panel2 border-border text-dim hover:text-text",
