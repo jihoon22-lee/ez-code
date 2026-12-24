@@ -104,20 +104,24 @@ func (c *Conn) Call(ctx context.Context, method string, params, result any) erro
 		delete(c.calls, id)
 		c.mu.Unlock()
 	}()
-	if err := c.send(ctx, c.ctx.Done(), message{ID: fmt.Append(nil, id), Method: method}, params, nil); err != nil {
-		return err
-	}
 	var msg message
-	select {
-	case msg = <-answer:
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-c.ctx.Done():
-		// The last lines may hold the answer.
+	err := c.send(ctx, c.ctx.Done(), message{ID: fmt.Append(nil, id), Method: method}, params, nil)
+	if err == nil {
+		select {
+		case msg = <-answer:
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-c.ctx.Done():
+			err = ErrClosed
+		}
+	}
+	if err != nil {
+		// The last lines may hold the answer, even before the request is
+		// known to be written.
 		select {
 		case msg = <-answer:
 		default:
-			return ErrClosed
+			return err
 		}
 	}
 	if msg.Error != nil {
