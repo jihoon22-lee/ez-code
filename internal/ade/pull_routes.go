@@ -176,7 +176,7 @@ func (p *pullService) create(w http.ResponseWriter, r *http.Request) {
 		}
 		// GitHub can need a moment until its list has the new one.
 		for range 4 {
-			err = p.readHeld(ctx, repo, repository, []string{branch}, admitted)
+			_ = p.readHeld(ctx, repo, repository, []string{branch}, admitted)
 			if _, view = p.known(repository, branch); view.Pull != nil && view.Pull.Number == number || ctx.Err() != nil {
 				break
 			}

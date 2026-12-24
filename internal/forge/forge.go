@@ -290,15 +290,15 @@ func (c Client) graphql(ctx context.Context, query string, variables map[string]
 		return nil
 	}
 	e := &Error{Problem: Refused, Status: http.StatusOK}
-	for _, item := range answer.Errors {
-		e.Message = line(item.Message, 300)
-		switch item.Type {
+	if len(answer.Errors) > 0 {
+		first := answer.Errors[0]
+		e.Message = line(first.Message, 300)
+		switch first.Type {
 		case "NOT_FOUND":
 			e.Problem = NotFound
 		case "RATE_LIMITED":
 			e.Problem, e.Until = Limited, time.Now().Add(10*time.Minute)
 		}
-		break
 	}
 	return e
 }
