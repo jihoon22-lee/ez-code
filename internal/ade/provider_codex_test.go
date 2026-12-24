@@ -817,8 +817,8 @@ func TestCodexSaysWhatAChangeOverwrites(t *testing.T) {
 
 // A link inside the folder can lead out of it, also to where nothing is yet.
 func TestCodexSaysWhereALinkLeads(t *testing.T) {
-	root := t.TempDir()
-	at := func(name string) string { return filepath.Join(root, name) }
+	top := t.TempDir()
+	at := func(name string) string { return filepath.Join(top, name) }
 	for _, dir := range []string{"work/src", "out"} {
 		if err := os.MkdirAll(at(dir), 0o700); err != nil {
 			t.Fatal(err)
@@ -860,6 +860,20 @@ func TestCodexSaysWhereALinkLeads(t *testing.T) {
 		if !slices.Equal(card.lines, want) || card.problem != "" || len(shown) != 1 {
 			t.Errorf("%s: permissions = %q (%s)", folder, card.lines, card.problem)
 		}
+		for _, ask := range []func(*codexCard, obj){
+			func(c *codexCard, p obj) { p["permissions"] = p["more"]; codexPermissionApproval(c, p, obj{}, top) },
+			func(c *codexCard, p obj) {
+				p["command"], p["additionalPermissions"] = "ls", p["more"]
+				codexCommandApproval(c, p, obj{}, top)
+			},
+		} { // the request can be about another folder than the session's
+			card = &codexCard{}
+			ask(card, obj{"environmentId": "local", "cwd": at(folder), "more": obj{"fileSystem": obj{"entries": []any{root("away")}}}})
+			if !slices.Contains(card.lines, any("→ 실제 위치: "+at("out"))) {
+				t.Errorf("%s: another folder's = %q", folder, card.lines)
+			}
+		}
+		card = &codexCard{}
 		codexAccess(card, obj{"fileSystem": obj{"entries": []any{root("/etc")}}}, at(folder))
 		if card.problem == "" {
 			t.Errorf("%s: a place outside passed as one of the project", folder)

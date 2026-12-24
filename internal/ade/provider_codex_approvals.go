@@ -191,7 +191,7 @@ func codexCommandApproval(c *codexCard, p, payload obj, dir string) func(pending
 	c.add(label, command)
 	c.place(p, dir)
 	if extra := object(p["additionalPermissions"]); extra != nil {
-		codexAccess(c, extra, dir)
+		codexAccess(c, extra, cmp.Or(str(p["cwd"]), dir))
 	}
 	c.add("이유", str(p["reason"]))
 	// The actions are Codex' reading of the command above. The amendments are
@@ -258,7 +258,7 @@ func codexEnds(dir, path string) []string {
 
 func codexPermissionApproval(c *codexCard, p, payload obj, dir string) func(pendingAttentionAnswer) obj {
 	payload["action"], payload["save"] = "추가 권한", []any{"이 세션 동안 위의 권한"}
-	shown := codexAccess(c, object(p["permissions"]), dir)
+	shown := codexAccess(c, object(p["permissions"]), cmp.Or(str(p["cwd"]), dir))
 	if len(shown) == 0 {
 		c.refuse("내용이 없는 권한 요청")
 	}
@@ -278,7 +278,8 @@ func codexPermissionApproval(c *codexCard, p, payload obj, dir string) func(pend
 }
 
 // codexAccess shows permissions and returns those it has shown, which is all
-// that is ever granted. One it does not know refuses the request.
+// that is ever granted. One it does not know refuses the request. dir is where
+// the request applies, which need not be the session's folder.
 func codexAccess(c *codexCard, wants obj, dir string) obj {
 	shown := obj{}
 	unknown := func(key string, value any) {
