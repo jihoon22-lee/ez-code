@@ -53,7 +53,8 @@ func (a *claudeAdapter) event(p *claudeProcess, f *claudeFrame, line []byte) {
 		a.taken(c, str(m["command_uuid"]), str(m["state"]))
 	case "rate_limit_event":
 		if info := object(m["rate_limit_info"]); info != nil {
-			a.limits[str(info["rateLimitType"])] = info
+			a.limitTold = str(info["rateLimitType"])
+			a.limits[a.limitTold] = info
 		}
 	case "tool_progress", "tool_use_summary", "prompt_suggestion", "auth_status":
 	default:
@@ -219,11 +220,25 @@ func (a *claudeAdapter) end(c *claudeChat) {
 	case run.stopped || run.outcome == "interrupted":
 		a.hub.emit("session.execution.interrupted", c.id, obj{})
 	case run.outcome == "failed":
-		a.hub.emit("session.execution.failed", c.id, obj{"error": run.failure})
+		failure := maps.Clone(run.failure)
+		if until := a.limitOver(); failure["type"] == "rate_limit" && until > 0 {
+			failure["resumeAt"] = until
+		}
+		a.hub.emit("session.execution.failed", c.id, obj{"error": failure})
 	default:
 		a.hub.emit("session.execution.succeeded", c.id, obj{})
 	}
 	a.hub.emit("session.updated", c.id, obj{"info": a.view(c)})
+}
+
+// limitOver is when the limit is over that a run has just failed at: Claude Code
+// reports how the account stands before it tells of the failure. 0: unknown.
+func (a *claudeAdapter) limitOver() float64 {
+	info := a.limits[a.limitTold]
+	if at, _ := info["resetsAt"].(float64); info["status"] == "rejected" && at*1000 > float64(time.Now().UnixMilli()) {
+		return at * 1000
+	}
+	return 0
 }
 
 // ready is the start of a turn.

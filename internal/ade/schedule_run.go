@@ -58,6 +58,9 @@ func passedRun(detail string) *scheduleOutcome {
 // on the same thing side by side. "지금 실행" (due 0) and a run for a certain
 // moment are what the user asked for.
 func (c *scheduler) excused(ctx context.Context, sc schedule, due int64) *scheduleOutcome {
+	if out := c.wentOn(ctx, sc, due); out != nil {
+		return out
+	}
 	repeats := due > 0 && sc.Repeat != repeatOnce
 	sessions := []string{sc.ran}
 	if sc.Session != "" {

@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -66,7 +67,10 @@ func newCodexFixture(t *testing.T, script func(user string, step int) []obj) *co
 			items = script(user, step)
 		}
 		if status, ok := items[0]["status"].(int); ok {
-			http.Error(w, `{"error":{"message":"the fixture refuses","type":"server_error"}}`, status)
+			for name, value := range object(items[0]["headers"]) {
+				w.Header().Set(name, str(value))
+			}
+			http.Error(w, cmp.Or(str(items[0]["body"]), `{"error":{"message":"the fixture refuses","type":"server_error"}}`), status)
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -1181,6 +1185,26 @@ func TestRealCodexShowsItsSubagents(t *testing.T) {
 	}
 	if got := codexOutline(c.messages(str(last["id"]))); !strings.Contains(got, "[tool shell completed]") {
 		t.Errorf("the helper's conversation:\n%s", got)
+	}
+}
+
+// Codex reports how the account stands before it says that a run has failed at
+// the limit, so the failure can say when that is over.
+func TestRealCodexSaysWhenALimitIsOver(t *testing.T) {
+	until := time.Now().Add(2 * time.Hour).Unix()
+	model := newCodexFixture(t, func(string, int) []obj {
+		return []obj{{"status": http.StatusTooManyRequests, "body": fmt.Sprintf(`{"error":{"type":"usage_limit_reached","message":"used up","plan_type":"pro","resets_at":%d}}`, until),
+			"headers": obj{"x-codex-primary-used-percent": "100", "x-codex-primary-window-minutes": "300", "x-codex-primary-reset-at": strconv.FormatInt(until, 10)}}}
+	})
+	c := startRealCodex(t, model, "")
+	sid := c.create(codexWorkspace, "gpt-5.5")
+	c.send(sid, "msg_1", "RUN limited")
+	if how := c.ends(sid); how != "failed" {
+		t.Fatalf("the run %s", how)
+	}
+	failure := object(eventsOf(c.events, "session.execution.failed")[0]["error"])
+	if at, _ := failure["resumeAt"].(float64); failure["type"] != "usageLimitExceeded" || int64(at) != until*1000 {
+		t.Errorf("failure = %v, want the end of the limit %d", failure, until*1000)
 	}
 }
 

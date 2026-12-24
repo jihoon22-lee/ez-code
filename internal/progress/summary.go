@@ -14,7 +14,7 @@ const (
 	Failed  State = "failed"  // its run failed or was cut off, and nobody looked yet; or it cannot begin
 	Done    State = "done"    // its run ended, and nobody looked yet
 	Working State = "working" // it or an agent of its works
-	Waiting State = "waiting" // it goes on by itself: a retry, a background job, a Worktree that is being prepared, checks of its work
+	Waiting State = "waiting" // it goes on by itself: a retry, a background job, a Worktree that is being prepared, checks of its work, the end of a usage limit
 	Idle    State = "idle"
 )
 
@@ -27,6 +27,7 @@ type Context struct {
 	Asks   []Ask  // requests of the session and of the agents below it
 	Hold   *Hold  // what else keeps its prompts waiting
 	Checks *Hold  // the checks that look at what it did, and may send it back to work
+	Resume int64  // when it is told to go on after the usage limit its run failed at
 }
 
 // Hold keeps the prompts of a session waiting although it is free: the
@@ -69,6 +70,9 @@ type Summary struct {
 	Asks    int    `json:"asks,omitempty"` // requests that wait, when several
 	Wait    *Wait  `json:"wait,omitempty"`
 	Note    *Note  `json:"note,omitempty"`
+	// Limit is when the account's usage limit is over that the run failed at,
+	// as far as the CLI says.
+	Limit int64 `json:"limit,omitempty"`
 
 	// Recheck is when the state changes with no event. 0: not by itself.
 	Recheck int64 `json:"-"`
@@ -102,7 +106,7 @@ type Agents struct {
 // Wait is what a waiting session waits for, or what one that cannot begin
 // would need.
 type Wait struct {
-	Kind    string `json:"kind" ts:"'retry' | 'job' | 'prepare' | 'checks'"`
+	Kind    string `json:"kind" ts:"'retry' | 'job' | 'prepare' | 'checks' | 'limit'"`
 	Until   int64  `json:"until,omitempty"`
 	Attempt int    `json:"attempt,omitempty"`
 	Text    string `json:"text,omitempty"`
@@ -138,6 +142,9 @@ func (t *Tracker) Summary(c Context) Summary {
 			s.Ended = max(s.Ended, a.Ended)
 		}
 	}
+	if !busy && !delegating && s.Outcome == "failed" {
+		s.Limit = t.run.limit
+	}
 	unseen := !busy && s.Ended > c.Seen && !t.run.chore
 	held := c.Hold != nil && c.Queued > 0 && !busy && !delegating
 	switch {
@@ -156,6 +163,8 @@ func (t *Tracker) Summary(c Context) Summary {
 	case held && c.Hold.Failed:
 		// No look takes this away: the prompts wait until the user decides.
 		s.State, s.Since, s.Wait = Failed, c.Hold.Since, &Wait{Kind: "prepare", Text: c.Hold.Text}
+	case s.Limit > 0 && c.Resume > 0:
+		s.State, s.Since, s.Wait = Waiting, s.Ended, &Wait{Kind: "limit", Until: c.Resume}
 	case unseen && (s.Outcome == "failed" || s.Outcome == "cut"):
 		s.State, s.Since = Failed, s.Ended
 	case c.Checks != nil && !busy && !delegating:
@@ -353,20 +362,25 @@ type Saved struct {
 	Plan    []Item `json:"plan,omitempty"`
 	// Compacted is when the conversation was last cut down to a summary.
 	Compacted int64 `json:"compacted,omitempty"`
+	Limit     int64 `json:"limit,omitempty"`
 }
+
+// Limit is when the account's usage limit is over that the last run failed at;
+// 0: it did not, or that is not known.
+func (t *Tracker) Limit() int64 { return t.run.limit }
 
 // Compacted is when the conversation was last cut down to a summary; 0: never.
 func (t *Tracker) Compacted() int64 { return t.compacted }
 
 func (t *Tracker) Save() Saved {
 	return Saved{Started: t.run.Started, Latest: t.run.Latest, Ended: t.run.Ended, Outcome: t.run.Outcome,
-		Chore: t.run.chore, Files: t.fileCount(), Plan: slices.Clone(t.plan), Compacted: t.compacted}
+		Chore: t.run.chore, Files: t.fileCount(), Plan: slices.Clone(t.plan), Compacted: t.compacted, Limit: t.run.limit}
 }
 
 // Restore puts a new tracker where the saved one was. A run that had not ended
 // is still open: Observe or Recover tells what became of it.
 func (t *Tracker) Restore(s Saved) {
-	t.run = run{Started: s.Started, Latest: s.Latest, Ended: s.Ended, Outcome: s.Outcome, chore: s.Chore, open: s.Started > 0 && s.Ended == 0}
+	t.run = run{Started: s.Started, Latest: s.Latest, Ended: s.Ended, Outcome: s.Outcome, chore: s.Chore, limit: s.Limit, open: s.Started > 0 && s.Ended == 0}
 	t.oldFiles, t.plan, t.compacted = s.Files, slices.Clone(s.Plan), s.Compacted
 }
 

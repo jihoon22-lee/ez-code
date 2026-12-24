@@ -488,7 +488,7 @@ export interface ProgressAsk {
  * would need.
  */
 export interface ProgressWait {
-  kind: "retry" | "job" | "prepare" | "checks";
+  kind: "retry" | "job" | "prepare" | "checks" | "limit";
   until?: number;
   attempt?: number;
   text?: string;
@@ -535,6 +535,11 @@ export interface ProgressSummary {
   asks?: number;
   wait?: ProgressWait;
   note?: ProgressNote;
+  /**
+   * Limit is when the account's usage limit is over that the run failed at,
+   * as far as the CLI says.
+   */
+  limit?: number;
 }
 
 export interface ProgressEvent {
@@ -849,6 +854,17 @@ export interface HandoffAnswer {
    * ez-code's tools cannot.
    */
   asked: boolean;
+}
+
+/** sessionResume is how a session stands with the limit. */
+export interface SessionResume {
+  auto: boolean;
+  /** when the limit is over that its last run failed at */
+  limit?: number;
+  /** the message that waits for that */
+  schedule?: string;
+  /** when it is sent */
+  at?: number;
 }
 
 /** taskReview is what a browser asks for. */

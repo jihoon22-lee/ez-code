@@ -775,6 +775,20 @@ func TestSaved(t *testing.T) {
 	if got := next.Summary(Context{Status: "idle", Now: 1000}); got.State != Done || got.Ended != 900 {
 		t.Errorf("ended while the Daemon was down: %+v", got)
 	}
+	// So is the limit a run failed at, until the next one begins.
+	apply(tr, 1000, "session.execution.failed", map[string]any{"error": map[string]any{"message": "used up", "resumeAt": float64(9000)}})
+	next = New("")
+	next.Restore(tr.Save())
+	if got := next.Summary(Context{Status: "failed", Now: 1050}); got.State != Failed || got.Limit != 9000 {
+		t.Errorf("stopped by a limit: %+v", got)
+	}
+	if got := next.Summary(Context{Status: "failed", Now: 1050, Seen: 1040, Resume: 9500}); got.State != Waiting || got.Since != 1000 || *got.Wait != (Wait{Kind: "limit", Until: 9500}) {
+		t.Errorf("goes on after the limit: %+v", got)
+	}
+	begin(next, 1060)
+	if got := next.Summary(Context{Status: "running", Now: 1070, Resume: 9500}); got.State != Working || got.Limit != 0 || next.Limit() != 0 {
+		t.Errorf("went on: %+v", got)
+	}
 	// Compacting on request is no result, for the next Daemon as well.
 	begin(tr, 1100)
 	apply(tr, 1110, "session.compaction.started", map[string]any{"reason": "manual"})

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -27,6 +28,7 @@ func (a *codexAdapter) notification(method string, p obj) {
 		return
 	case "account/rateLimits/updated":
 		a.keepLimits(object(p["rateLimits"]))
+		a.limitTold = cmp.Or(str(object(p["rateLimits"])["limitId"]), "codex")
 		return
 	case "thread/started":
 		// Sub-agents of some models are announced; others only appear.
@@ -236,7 +238,11 @@ func (a *codexAdapter) end(t *codexThread, raw obj) {
 	}
 	switch turn.status {
 	case "failed":
-		a.hub.emit("session.execution.failed", t.id, obj{"error": turn.failure})
+		failure := maps.Clone(turn.failure)
+		if until := a.limitOver(); failure["type"] == "usageLimitExceeded" && until > 0 {
+			failure["resumeAt"] = until
+		}
+		a.hub.emit("session.execution.failed", t.id, obj{"error": failure})
 		a.worked(t, "failed", str(turn.failure["message"]))
 	case "interrupted":
 		a.hub.emit("session.execution.interrupted", t.id, obj{})

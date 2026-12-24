@@ -280,6 +280,7 @@ func (c *scheduler) run(ctx context.Context) {
 // in flight, as far as the slots go, and returns how long the loop may wait
 // before the next step. A run goes on after step returns.
 func (c *scheduler) step(ctx context.Context) time.Duration {
+	c.followLimits(ctx)
 	now := c.now()
 	rows, err := c.read(ctx, "WHERE enabled=1 AND "+scheduleDue+">0 ORDER BY "+scheduleDue+",id")
 	if err != nil {
@@ -1316,6 +1317,7 @@ func (c *scheduler) routes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /api/schedules/{id}", c.update)
 	mux.HandleFunc("DELETE /api/schedules/{id}", c.remove)
 	mux.HandleFunc("POST /api/schedules/{id}/run", c.runNow)
+	c.resumeRoutes(mux)
 }
 
 func (c *scheduler) read(ctx context.Context, tail string, args ...any) ([]schedule, error) {
@@ -1600,6 +1602,25 @@ func (sc schedule) values() []any {
 		sc.Repeat, sc.Days, sc.Minute, sc.At, sc.Every, sc.MaxRuns, sc.Runs, sc.Until, sc.Preset, sc.Enabled, next, due, sc.Updated, sc.storageScope}
 }
 
+// addSchedule stores a new schedule that check let pass, with scheduler.mu held.
+func addSchedule(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, sc schedule) *requestError {
+	var count int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM prompt_schedules").Scan(&count); err != nil {
+		return refuse(http.StatusInternalServerError, "예약을 저장하지 못했습니다.")
+	}
+	if count >= scheduleLimit {
+		return refuse(http.StatusConflict, fmt.Sprintf("예약은 %d개까지 만들 수 있습니다.", scheduleLimit))
+	}
+	if _, err := db.ExecContext(ctx, "INSERT INTO prompt_schedules(id,created,"+strings.Join(scheduleSet, ",")+") VALUES(?,?"+strings.Repeat(",?", len(scheduleSet))+")",
+		append([]any{sc.ID, sc.Created}, sc.values()...)...); err != nil {
+		return refuse(http.StatusInternalServerError, "예약을 저장하지 못했습니다.")
+	}
+	return nil
+}
+
 func (c *scheduler) create(w http.ResponseWriter, r *http.Request) {
 	var in scheduleInput
 	if !inputLimit(w, r, &in, 256<<10) {
@@ -1616,19 +1637,8 @@ func (c *scheduler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer unlock()
-	var count int
-	if err := c.db.QueryRowContext(r.Context(), "SELECT count(*) FROM prompt_schedules").Scan(&count); err != nil {
-		http.Error(w, "예약을 저장하지 못했습니다.", 500)
-		return
-	}
-	if count >= scheduleLimit {
-		http.Error(w, fmt.Sprintf("예약은 %d개까지 만들 수 있습니다.", scheduleLimit), http.StatusConflict)
-		return
-	}
-	_, err := c.db.ExecContext(r.Context(), "INSERT INTO prompt_schedules(id,created,"+strings.Join(scheduleSet, ",")+") VALUES(?,?"+strings.Repeat(",?", len(scheduleSet))+")",
-		append([]any{sc.ID, sc.Created}, sc.values()...)...)
-	if err != nil {
-		http.Error(w, "예약을 저장하지 못했습니다.", 500)
+	if refusal := addSchedule(r.Context(), c.db, sc); refusal != nil {
+		http.Error(w, refusal.message, refusal.status)
 		return
 	}
 	c.poke()

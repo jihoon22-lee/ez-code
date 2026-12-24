@@ -91,6 +91,7 @@ var webTypes = []webType{
 	exported[taskAssignment]("TaskAssignment"),
 	exported[assignedTask]("AssignedTask"),
 	exported[handoffAnswer]("HandoffAnswer"),
+	exported[sessionResume]("SessionResume"),
 	exported[taskReview]("TaskReviewRequest"),
 	exported[tasks.Named]("TaskName"),
 	exported[commands.Command]("ProjectCommand"),

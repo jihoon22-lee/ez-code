@@ -421,6 +421,10 @@ var registrySteps = []storeStep{
 	// (task_review.go), the commit they compare with, and what became of them.
 	{stmt: `CREATE TABLE IF NOT EXISTS task_reviews(session TEXT PRIMARY KEY, place TEXT NOT NULL, task TEXT NOT NULL,
 		base TEXT NOT NULL, began INTEGER NOT NULL, state TEXT NOT NULL)`},
+	// v0.12.0: the sessions that go on after the account's usage limit
+	// (session_resume.go): by themselves (auto), the limit last planned for,
+	// and its schedule.
+	{stmt: `CREATE TABLE IF NOT EXISTS session_resume(session TEXT PRIMARY KEY, auto INTEGER NOT NULL, until INTEGER NOT NULL, schedule TEXT NOT NULL)`},
 	// v0.12.0: the user's presets (presets.go), and the role that a session was
 	// opened with.
 	{stmt: `CREATE TABLE IF NOT EXISTS agent_presets(id TEXT PRIMARY KEY, name TEXT NOT NULL,

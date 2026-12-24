@@ -531,6 +531,20 @@ func (a *codexAdapter) keepLimits(report obj) {
 	}
 }
 
+// limitOver is when the limit is over that a run has just failed at: Codex
+// reports how the account stands before it tells of the failure. 0: unknown.
+func (a *codexAdapter) limitOver() float64 {
+	until := 0.0
+	for _, window := range []string{"primary", "secondary"} {
+		w := object(a.limits[a.limitTold][window])
+		used, _ := w["usedPercent"].(float64)
+		if at, _ := w["resetsAt"].(float64); used >= 100 && at*1000 > float64(time.Now().UnixMilli()) {
+			until = max(until, at*1000)
+		}
+	}
+	return until
+}
+
 const codexLimitsFor = time.Minute
 
 // quota lists the windows of the account's limits, without the account.
