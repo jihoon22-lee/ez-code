@@ -1,7 +1,6 @@
 package ade
 
 import (
-	"bytes"
 	"encoding/base64"
 	"io"
 	"log"
@@ -791,7 +790,7 @@ func TestGitHubCLICommandsAreRefusedWhereTheRepositoryChangesTheConnection(t *te
 // masked, so a token written into the repository's URL rewrite stays out of
 // the response the Gateway passes on, the diagnostics events and the log.
 func TestRefusedRemoteCommandsShowNoUserinfoOfTheSetting(t *testing.T) {
-	var logs bytes.Buffer
+	var logs logSink
 	log.SetOutput(&logs)
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))

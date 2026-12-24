@@ -197,7 +197,7 @@ func TestGatewayA2AOnTheTailnetNeedsTheOwner(t *testing.T) {
 }
 
 func TestGatewayA2ADaemonUnreachableIsNamedWithoutTheProject(t *testing.T) {
-	var buffer strings.Builder
+	var buffer logSink
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&buffer, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })

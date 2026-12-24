@@ -83,7 +83,7 @@ func TestGatewayGuardsDiagnosticsAndTelemetry(t *testing.T) {
 // The method a page sent is its own text: only known methods are named.
 // One event per 10 s, on the monotonic clock.
 func TestGatewayUnreachableEventNamesKnownMethodsOnly(t *testing.T) {
-	var buffer strings.Builder
+	var buffer logSink
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&buffer, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
