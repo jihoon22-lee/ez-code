@@ -336,6 +336,9 @@ func (p *Provider) nativeCapabilities() providerCapabilities {
 	if p.Protocol == protocolClaude {
 		return p.claudeCapabilities(reasons)
 	}
+	if p.Protocol == protocolCodex {
+		return p.codexCapabilities(reasons)
+	}
 	todo := p.choices().todo
 	return providerCapabilities{
 		NativeInputs:         p.manageSessions,

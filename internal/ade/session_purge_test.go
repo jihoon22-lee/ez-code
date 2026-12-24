@@ -151,6 +151,7 @@ func (f *purgeFixture) session(native string) Session {
 	f.exec("INSERT INTO agent_session_settings(session,native,directory,model,mode,thinking,review) VALUES(?,?,'dir','model','mode','high',0)", row.Key, row.Key)
 	f.exec("INSERT INTO agent_session_names(session,title) VALUES(?,'renamed')", row.Key)
 	f.exec("INSERT INTO claude_drafts VALUES(?,'','',1)", row.Key)
+	f.exec("INSERT INTO agent_session_baselines(session,baseline) VALUES(?,'{}')", row.Key)
 	f.exec("INSERT INTO a2a_task_state(session,state,since) VALUES(?,'TASK_STATE_COMPLETED',1)", row.Key)
 	f.exec("INSERT INTO session_progress(session,seen,run) VALUES(?,1,'{}')", row.Key)
 	f.exec("INSERT INTO task_links(item,kind,target,label,role,created,heard) VALUES('tsk_1','session',?,'','',1,1)", row.Key)

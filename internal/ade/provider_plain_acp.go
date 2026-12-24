@@ -28,7 +28,7 @@ func plainACP(protocol string) bool {
 
 // verifiedCLIs are the versions of the user's own CLIs whose real output the
 // adapter was checked against.
-var verifiedCLIs = map[string][]string{protocolAntigravity: {"1.6.3"}, protocolACP: nil, protocolClaude: {claudeVerified}}
+var verifiedCLIs = map[string][]string{protocolAntigravity: {"1.6.3"}, protocolACP: nil, protocolClaude: {claudeVerified}, protocolCodex: {codexVerified}}
 
 var acpCLIs = map[string]*acpCLI{
 	protocolOMPACP:      ompCLI,

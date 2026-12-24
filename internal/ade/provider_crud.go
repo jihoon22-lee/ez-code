@@ -221,7 +221,7 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			in.Protocol = protocolOpenCodeV2
 		}
 		if !validProviderProtocol(in.Protocol) {
-			http.Error(w, "지원하는 프로토콜은 v2, omp-acp, pi-rpc, claude-code, antigravity-acp, acp입니다.", 400)
+			http.Error(w, "지원하는 프로토콜은 v2, omp-acp, pi-rpc, claude-code, codex-app-server, antigravity-acp, acp입니다.", 400)
 			return
 		}
 		in.Executable = strings.TrimSpace(in.Executable)

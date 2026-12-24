@@ -36,6 +36,12 @@ func (p *Provider) requestAgentAdapter(ctx context.Context, method, path string,
 	}
 	return resp, nil
 }
+
+// reportsQuota: the CLI says how much of the account's limits is used.
+func reportsQuota(protocol string) bool {
+	return protocol == protocolOMPACP || protocol == protocolClaude || protocol == protocolCodex
+}
+
 func (s *State) providerUXRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/providers/{id}/agent-extensions", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -134,12 +140,12 @@ func (s *State) providerUXRoutes(mux *http.ServeMux) {
 				return
 			}
 			s.mu.Lock()
-			supported := ctrl.config.Protocol == protocolOMPACP || ctrl.config.Protocol == protocolClaude
+			supported := reportsQuota(ctrl.config.Protocol)
 			s.mu.Unlock()
 			writeJSON(w, obj{"supported": supported, "online": false, "provider": id, "reports": []any{}})
 			return
 		}
-		if p.Protocol != protocolOMPACP && p.Protocol != protocolClaude {
+		if !reportsQuota(p.Protocol) {
 			writeJSON(w, obj{"supported": false, "online": true, "provider": id, "reports": []any{}})
 			return
 		}

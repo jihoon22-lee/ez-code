@@ -32,8 +32,11 @@ var (
 )
 
 func contextUsageReason(p *Provider) string {
-	if p.Protocol == protocolClaude {
+	switch p.Protocol {
+	case protocolClaude:
 		return "Claude Code가 이 세션에서 실행 중일 때 확인할 수 있습니다."
+	case protocolCodex:
+		return "Codex는 컨텍스트 구성을 제공하지 않습니다."
 	}
 	if p.contextUsage != nil && p.contextUsage.Load() < 0 {
 		return "이 OpenCode 버전에서는 컨텍스트 사용량 API가 확인되지 않았습니다."

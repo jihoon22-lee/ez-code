@@ -22,6 +22,7 @@ export interface ProviderProtocol {
 
 /** It reads other files of a repository than the usual trust question names (lib/project-trust.ts). */
 export const CLAUDE_CODE = "claude-code";
+export const CODEX = "codex-app-server";
 
 const signedInCLI = "터미널에서 쓰던 로그인과 설정을 그대로 사용합니다. 로그인하지 않았다면 터미널에서 먼저 로그인하세요.";
 
@@ -42,6 +43,10 @@ export const providerProtocols: readonly ProviderProtocol[] = [
     id: CLAUDE_CODE, label: "Claude Code", badge: "Claude Code", files: [], sharedOnly: true,
     note: `${signedInCLI} 저장소의 Hook과 MCP 서버를 실행해도 되는지는 프로젝트마다 따로 묻습니다.`,
     example: { id: "claude-code", name: "Claude Code", executable: "/home/user/.local/bin/claude" },
+  },
+  {
+    id: CODEX, label: "Codex", badge: "Codex", files: [], sharedOnly: true, note: signedInCLI,
+    example: { id: "codex", name: "Codex", executable: "/home/user/.local/bin/codex" },
   },
   {
     id: "antigravity-acp", label: "Antigravity CLI (ACP)", badge: "Antigravity · ACP", files: [], sharedOnly: true, note: signedInCLI,

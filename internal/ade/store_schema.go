@@ -395,6 +395,8 @@ var registrySteps = []storeStep{
         after_id TEXT NOT NULL, digest TEXT NOT NULL, sent INTEGER NOT NULL,
         PRIMARY KEY(session,public_id), UNIQUE(session,native_id)
     )`},
+	// v0.12.0: the settings a Codex thread had before a mode changed them.
+	{stmt: `CREATE TABLE IF NOT EXISTS agent_session_baselines(session TEXT PRIMARY KEY, baseline TEXT NOT NULL)`},
 	{table: "agent_message_links", column: "attachments", stmt: "ALTER TABLE agent_message_links ADD COLUMN attachments TEXT NOT NULL DEFAULT ''"},
 	// v0.12.0: what each session's last run did (progress.Saved as JSON) and
 	// the end of the latest one the user has seen, stored with the Provider
