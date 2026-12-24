@@ -4,6 +4,7 @@
 import { api } from "./api";
 import type {
   AssignedTask,
+  HandoffAnswer,
   Note,
   NoteChange,
   NoteDraft,
@@ -14,12 +15,14 @@ import type {
   TaskChange,
   TaskDraft,
   TaskLink,
+  TaskReviewRequest,
   TaskRow,
   WorkHit,
 } from "./wire.gen";
 
 export type {
   AssignedTask,
+  HandoffAnswer,
   Note,
   NoteChange,
   NoteDraft,
@@ -111,6 +114,16 @@ export async function fetchTaskPrompt(project: string, id: string, to: { session
  */
 export function assignTask(project: string, id: string, assignment: TaskAssignment, sessionStore: string): Promise<AssignedTask> {
   return api<AssignedTask>(taskPath(project, id, "/assign"), { body: assignment, sessionStore });
+}
+
+/** Has a session that has not worked on the task hold what changed against its criteria. The answer becomes a comment. */
+export function reviewTask(project: string, id: string, review: TaskReviewRequest, sessionStore: string): Promise<AssignedTask> {
+  return api<AssignedTask>(taskPath(project, id, "/review"), { body: review, sessionStore });
+}
+
+/** Writes down where the work of a session stands, for another one to go on with. The same `requestId` makes no second note. */
+export function handOff(session: string, requestId: string): Promise<HandoffAnswer> {
+  return api<HandoffAnswer>(`/api/sessions/${encodeURIComponent(session)}/handoff`, { body: { requestId } });
 }
 
 export function fetchNote(project: string, id: string, signal?: AbortSignal): Promise<Note> {

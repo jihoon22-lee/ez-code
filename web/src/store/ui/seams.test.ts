@@ -140,6 +140,7 @@ const CASES: Record<ActionName, { args: unknown[]; changes: string[]; updates: n
   setDiffReviewOpen: { args: [true], changes: ["diffReviewOpen"], updates: 1, stores: false },
   setAddProjectOpen: { args: [true], changes: ["addProjectOpen"], updates: 1, stores: false },
   setProjectSettingsId: { args: ["p1"], changes: ["projectSettingsId"], updates: 1, stores: false },
+  setPresetsDialog: { args: [{}], changes: ["presetsDialog"], updates: 1, stores: false },
   setCollaborateSessionKey: { args: ["a~1", "compare"], changes: ["collaborateSessionKey", "collaborateAction"], updates: 1, stores: false },
 };
 

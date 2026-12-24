@@ -181,7 +181,7 @@ func TestManagedMCPWritePreservesUnknownKeysAndWritesV2Shape(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "opencode.json"), []byte(original), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	var logs bytes.Buffer
+	var logs logSink
 	log.SetOutput(&logs)
 	defer log.SetOutput(os.Stderr)
 	code, body := f.do(t, http.MethodPut, "/api/providers/prov/mcp/fixture", map[string]any{

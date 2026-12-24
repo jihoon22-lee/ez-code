@@ -29,6 +29,12 @@
      "name": "README.md",
      "path": "/work/demo/README.md",
      "detail": "text/markdown"
+    },
+    {
+     "id": "user-file-0",
+     "kind": "file",
+     "name": "project-notes.md",
+     "detail": "text/plain"
     }
    ]
   },

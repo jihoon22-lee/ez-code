@@ -130,6 +130,9 @@ func (c *commandService) Changed(run commands.Run) {
 	case run.State == commands.Passed || run.State == commands.TimedOut || run.State == commands.Failed && run.Exit != 0:
 		c.tellTasks(run)
 	}
+	if !run.Active() {
+		c.s.tasks.look() // a round of checks may be over
+	}
 }
 
 // tellTasks puts how a check went into the tasks that are worked on in its

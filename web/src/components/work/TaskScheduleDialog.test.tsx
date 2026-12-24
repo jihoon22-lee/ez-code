@@ -13,7 +13,7 @@ const nightly = { id: "s1", project: "p", task: "t1", repeat: "daily", minute: 1
 let schedules: Schedule[];
 let answer: (call: Call) => unknown;
 const { render, click, writes } = componentFixture((call) =>
-  call.method === "GET" && call.url === "/api/schedules" ? { timezone: "Asia/Seoul", offset: 540, now: NOW, schedules } : answer(call),
+  call.url === "/api/presets" ? [] : call.method === "GET" && call.url === "/api/schedules" ? { timezone: "Asia/Seoul", offset: 540, now: NOW, schedules } : answer(call),
 );
 const onClose = vi.fn();
 const shown = () => document.querySelector("[role=dialog]")?.textContent ?? "";

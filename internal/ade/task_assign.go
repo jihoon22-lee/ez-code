@@ -30,6 +30,7 @@ type taskAssignment struct {
 	Agent     string `json:"agent,omitempty"`
 	Model     string `json:"model,omitempty"`
 	Variant   string `json:"variant,omitempty"`
+	Preset    string `json:"preset,omitempty"` // whose instructions the session gets
 	Workspace string `json:"workspace,omitempty"`
 	// Makes a Worktree of the Workspace for the new session.
 	Worktree *taskWorktree `json:"worktree,omitempty"`
@@ -68,15 +69,23 @@ func (t *taskService) assign(w http.ResponseWriter, r *http.Request, at taskScop
 	if !valid {
 		return nil, errSessionStoreChanged
 	}
+	return t.once(r, in.RequestID, func(ctx context.Context) (assignedTask, error) {
+		return t.give(ctx, at, r.PathValue("task"), store, in)
+	})
+}
+
+// once does what a request asks for a single time, however often its browser
+// sends it.
+func (t *taskService) once(r *http.Request, id string, do func(context.Context) (assignedTask, error)) (any, error) {
 	t.mu.Lock()
-	job := t.assigned[in.RequestID]
+	job := t.assigned[id]
 	first := job == nil
 	if first {
 		if t.assigned == nil || len(t.assigned) >= assignKept {
 			t.assigned = map[string]*assigning{}
 		}
 		job = &assigning{done: make(chan struct{})}
-		t.assigned[in.RequestID] = job
+		t.assigned[id] = job
 	}
 	t.mu.Unlock()
 	if first {
@@ -84,9 +93,9 @@ func (t *taskService) assign(w http.ResponseWriter, r *http.Request, at taskScop
 		// outlives a browser that stops waiting.
 		ctx, cancel := context.WithTimeout(t.s.lifetime, assignTimeLimit)
 		defer cancel()
-		if job.out, job.err = t.give(ctx, at, r.PathValue("task"), store, in); job.err != nil {
+		if job.out, job.err = do(ctx); job.err != nil {
 			t.mu.Lock()
-			delete(t.assigned, in.RequestID)
+			delete(t.assigned, id)
 			t.mu.Unlock()
 		}
 		close(job.done)
@@ -167,7 +176,7 @@ func (t *taskService) takesTasks(at taskScope, key string) error {
 // ID; the session goes when it does not get the task.
 func (t *taskService) handNew(ctx context.Context, at taskScope, task tasks.Task, store *string, in taskAssignment) error {
 	req := sessionRequest{Provider: in.Provider, Agent: in.Agent, Model: in.Model, Variant: in.Variant,
-		Project: at.project.ID, Workspace: in.Workspace, Title: taskSessionTitle(task)}
+		Project: at.project.ID, Workspace: in.Workspace, Title: taskSessionTitle(task), Preset: in.Preset}
 	var own *ownWorktree
 	if in.Worktree != nil {
 		own = &ownWorktree{id: in.RequestID, branch: in.Worktree.Branch, usual: taskBranch(task)}
@@ -281,7 +290,7 @@ func (t *taskService) handOver(ctx context.Context, tx *sql.Tx, place, id string
 	if err != nil {
 		return err
 	}
-	text, err := task.Prompt(note, p.ezTools)
+	text, err := t.promptFor(ctx, place, task, note, p.ezTools)
 	if err != nil {
 		return err
 	}
@@ -302,7 +311,7 @@ func (t *taskService) promptOf(_ http.ResponseWriter, r *http.Request, at taskSc
 	t.s.mu.Lock()
 	p := t.s.providers[provider]
 	t.s.mu.Unlock()
-	text, err := task.Prompt("", p != nil && p.ezTools)
+	text, err := t.promptFor(r.Context(), at.place, task, "", p != nil && p.ezTools)
 	if err != nil {
 		return nil, err
 	}

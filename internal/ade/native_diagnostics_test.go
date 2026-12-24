@@ -1,7 +1,6 @@
 package ade
 
 import (
-	"bytes"
 	"context"
 	"log"
 	"net/http"
@@ -24,7 +23,7 @@ func TestNativeDiagnosticsKeepPrivateRequestAndResponseValuesOut(t *testing.T) {
 	defer server.Close()
 	p := &Provider{address: server.URL, client: server.Client(), password: credentialSentinel}
 	path := "/api/session?location=" + url.QueryEscape(querySentinel)
-	var logfile bytes.Buffer
+	var logfile logSink
 	writer := log.Writer()
 	log.SetOutput(&logfile)
 	t.Cleanup(func() { log.SetOutput(writer) })

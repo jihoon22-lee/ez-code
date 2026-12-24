@@ -20,6 +20,7 @@ import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
 import { EzMark } from "../ui/brand";
 import { Button } from "../ui/primitives";
+import { PresetMenu } from "./presets/PresetMenu";
 import { ProjectTrustNotice } from "./ProjectTrust";
 
 const STARTER_PROMPTS = [
@@ -47,6 +48,7 @@ export function DraftSessionPane() {
   const [model, setModel] = useState("");
   const [variant, setVariant] = useState("");
   const [agent, setAgent] = useState("");
+  const [preset, setPreset] = useState("");
   // Kept with the drafts, not in this component: leaving the screen, another
   // tab or a reload must not lose what was typed.
   const draftKey = newSessionDraftKey(draftProjectId);
@@ -103,6 +105,7 @@ export function DraftSessionPane() {
       const modelVariants = defProv.variants?.[preferredModel] ?? [];
       setVariant(remembered.variant && modelVariants.includes(remembered.variant) ? remembered.variant : "");
     }
+    setPreset(""); // its choices are gone with the rest
     textareaRef.current?.focus();
   }, [draftProjectId, draftWorkspaceId, projects.length, onlineProviders.length]);
 
@@ -203,6 +206,7 @@ export function DraftSessionPane() {
           model,
           agent,
           variant,
+          preset,
           prompt: promptToSend,
         },
       );
@@ -333,6 +337,20 @@ export function DraftSessionPane() {
                 </select>
               </label>
             )}
+
+            <PresetMenu
+              value={preset}
+              choice={{ provider: provider?.id ?? "", model, agent, variant }}
+              disabled={busy}
+              onPick={(id, choice) => {
+                setPreset(id);
+                if (!choice) return;
+                setProviderId(choice.provider);
+                setModel(choice.model);
+                setAgent(choice.agent);
+                setVariant(choice.variant);
+              }}
+            />
 
             {onlineProviders.length > 1 && (
               <select

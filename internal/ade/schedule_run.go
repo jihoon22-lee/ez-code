@@ -58,6 +58,9 @@ func passedRun(detail string) *scheduleOutcome {
 // on the same thing side by side. "지금 실행" (due 0) and a run for a certain
 // moment are what the user asked for.
 func (c *scheduler) excused(ctx context.Context, sc schedule, due int64) *scheduleOutcome {
+	if out := c.wentOn(ctx, sc, due); out != nil {
+		return out
+	}
 	repeats := due > 0 && sc.Repeat != repeatOnce
 	sessions := []string{sc.ran}
 	if sc.Session != "" {
@@ -90,7 +93,7 @@ func (c *scheduler) excused(ctx context.Context, sc schedule, due int64) *schedu
 		return nil
 	}
 	for _, key := range sessions {
-		if run, _, ok := c.s.runOf(key, time.Now().UnixMilli()); ok && run.Working {
+		if run, _, ok := c.s.runOf(key, time.Now().UnixMilli()); ok && run.Working || c.s.isChecked(key) {
 			return passedRun("세션이 아직 작업 중이라 건너뛰었습니다.")
 		}
 	}
@@ -132,7 +135,7 @@ func (c *scheduler) open(ctx context.Context, sc schedule, id string) (string, e
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	key, _, err := c.s.openSessionIn(ctx, &sc.storageScope, sessionRequest{Provider: sc.Provider, Agent: sc.Agent, Model: sc.Model, Variant: sc.Variant,
-		Project: sc.Project, Workspace: sc.Workspace, Title: title}, own)
+		Project: sc.Project, Workspace: sc.Workspace, Title: title, Preset: sc.Preset}, own)
 	return key, err
 }
 

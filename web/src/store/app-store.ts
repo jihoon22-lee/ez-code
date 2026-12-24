@@ -128,6 +128,7 @@ type StreamListeners = {
   work: Set<(project: string) => void>;
   commandRun: Set<(run: CommandRun) => void>;
   commands: Set<(project: string) => void>;
+  presets: Set<() => void>;
   pulls: Set<(update: PullUpdate) => void>;
   queue: Set<(session: string) => void>;
   resync: Set<() => void>;
@@ -162,6 +163,7 @@ const listeners: StreamListeners = {
   work: new Set(),
   commandRun: new Set(),
   commands: new Set(),
+  presets: new Set(),
   pulls: new Set(),
   queue: new Set(),
   resync: new Set(),
@@ -245,6 +247,11 @@ export const streamBus = {
   onCommands(fn: (project: string) => void) {
     listeners.commands.add(fn);
     return () => { listeners.commands.delete(fn); };
+  },
+  /** The role presets changed (global `presets` event). */
+  onPresets(fn: () => void) {
+    listeners.presets.add(fn);
+    return () => { listeners.presets.delete(fn); };
   },
   /** GitHub was asked about branches of a repository (global `pulls` event). */
   onPulls(fn: (update: PullUpdate) => void) {
@@ -1023,6 +1030,7 @@ function openStream() {
   on("commands", (data) => {
     if (record(data) && typeof data.project === "string") emit(listeners.commands, data.project);
   });
+  on("presets", () => emit(listeners.presets, undefined));
   on("pulls", (data) => {
     if (record(data) && record(data.repository) && Array.isArray(data.pulls)) emit(listeners.pulls, data as unknown as PullUpdate);
   });

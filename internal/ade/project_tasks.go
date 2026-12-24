@@ -129,6 +129,8 @@ func (t *taskService) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/projects/{project}/tasks/{task}/prompt", t.at(t.promptOf))
 	mux.HandleFunc("POST /api/projects/{project}/tasks/{task}/assign", t.at(t.assign))
 	mux.HandleFunc("POST /api/projects/{project}/notes", t.at(t.createNote))
+	t.handoffRoutes(mux)
+	mux.HandleFunc("POST /api/projects/{project}/tasks/{task}/review", t.at(t.review))
 	mux.HandleFunc("GET /api/projects/{project}/notes/{note}", t.at(t.readNote))
 	mux.HandleFunc("PATCH /api/projects/{project}/notes/{note}", t.at(t.updateNote))
 	mux.HandleFunc("DELETE /api/projects/{project}/notes/{note}", t.at(t.deleteNote))

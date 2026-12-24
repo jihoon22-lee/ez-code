@@ -21,8 +21,13 @@ export type WorkDialog =
   /** A new task, filled with what is known; without a Project the dialog asks for it. */
   | { kind: "new"; project?: string; draft?: Partial<TaskDraft> }
   /** Give the task to a session, or schedule that; ask before it is deleted. */
-  | { kind: "assign"; task: ListedTask }
+  /** `fresh`: to a new session, also when one has it already. */
+  | { kind: "assign"; task: ListedTask; fresh?: boolean }
   | { kind: "schedule"; task: ListedTask }
+  /** Have the work of its session held against its criteria. */
+  | { kind: "review"; task: ListedTask }
+  /** Write down where the work of a session stands. */
+  | { kind: "handoff"; session: string }
   | { kind: "remove"; task: ListedTask }
   | { kind: "remove-note"; note: Pick<ListedNote, "project" | "id" | "title"> };
 

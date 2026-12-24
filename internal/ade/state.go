@@ -18,6 +18,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"ez-code/internal/progress"
 )
 
 type Session struct {
@@ -199,7 +201,12 @@ type State struct {
 	progress      map[string]*sessionProgress
 	progressDirty map[string]bool
 	queued        map[string]int
-	queueSight    queueSight
+	// checking has the sessions whose work the checks of a task look at
+	// (check_rounds.go), by stored key.
+	checking   map[string]*progress.Hold
+	rounds     map[string]roundMark // of the sessions with such a task
+	resumes    map[string]int64     // when sessions go on after a usage limit, by stored key
+	queueSight queueSight
 }
 
 func newState() *State {

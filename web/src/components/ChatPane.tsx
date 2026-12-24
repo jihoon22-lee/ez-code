@@ -1291,7 +1291,7 @@ export function ChatPane({
         size="xs"
         variant="ghost"
         onClick={() => setCollaborateSessionKey(session.key)}
-        title="다른 OpenCode와 협업 (리뷰·비교·이어가기)"
+        title="다른 Provider와 협업 (리뷰·비교·이어가기)"
       >
         <GitCompareArrows size={13} />
         <span className="hidden @lg/pane:inline @lg/pane:sr-only @2xl/pane:not-sr-only">협업</span>

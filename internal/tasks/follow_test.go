@@ -111,6 +111,38 @@ func TestAssign(t *testing.T) {
 	}
 }
 
+// The failures go to the session that has the task now, and to nobody when it
+// has gone on to another one.
+func TestRetriedIsTheLastSession(t *testing.T) {
+	s := newStore(t)
+	now := func() (sessions []string) {
+		t.Helper()
+		list, err := s.Retried(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range list {
+			sessions = append(sessions, r.Session)
+		}
+		return sessions
+	}
+	task := s.create(user, Draft{Title: "하나", Retry: true})
+	other := s.create(user, Draft{Title: "둘"})
+	for i, to := range []struct {
+		task    Task
+		session string
+		want    []string
+	}{{task, "a", []string{"a"}}, {task, "b", []string{"b"}}, {task, "a", []string{"a"}}, {other, "a", nil}} {
+		s.set(100 + i)
+		if err := s.assign(s.reload(to.task), user, to.session); err != nil {
+			t.Fatal(err)
+		}
+		if got := now(); !slices.Equal(got, to.want) {
+			t.Errorf("after step %d: %q, want %q", i, got, to.want)
+		}
+	}
+}
+
 func TestAssignRefusals(t *testing.T) {
 	s := newStore(t)
 	done := s.inStatus(Done)

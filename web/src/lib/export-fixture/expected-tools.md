@@ -10,7 +10,7 @@
 README의 설치 절차를 정리해 줘 🙏
 `make install` 대신 쓸 방법도 알려 줘.
 
-첨부: `README.md`
+첨부: `README.md` · `고정 메모`
 
 ## 어시스턴트 (demo/demo) · 2025-12-09 06:00
 

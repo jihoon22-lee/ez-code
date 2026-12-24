@@ -197,6 +197,24 @@ func (p *Provider) conversationMessage(item obj, timeline bool) (historyMessage,
 				Detail: clippedText(str(part["mime"]), 120),
 			})
 		}
+		// OpenCode V2 keeps what a prompt was sent with beside its text.
+		for i, raw := range rows(info["files"]) {
+			file, kind := object(raw), "file"
+			mime, path := str(file["mime"]), str(object(file["source"])["uri"])
+			if strings.HasPrefix(path, "data:") {
+				path = ""
+			}
+			if strings.HasPrefix(mime, "image/") {
+				kind = "image"
+			}
+			message.Parts = append(message.Parts, conversationPart{
+				ID:     "user-file-" + strconv.Itoa(i),
+				Kind:   kind,
+				Name:   clippedText(str(file["name"]), 240),
+				Path:   clippedText(path, 2048),
+				Detail: clippedText(mime, 120),
+			})
+		}
 		return message, true
 	}
 	if message.Role != "assistant" {
@@ -373,6 +391,9 @@ func (p *Provider) conversationMessage(item obj, timeline bool) (historyMessage,
 		label := str(e["name"])
 		if label == "" {
 			label = str(e["type"])
+		}
+		if label == "rate_limit" || label == "usageLimitExceeded" {
+			label = "사용 한도 초과"
 		}
 		message.Parts = append(message.Parts, conversationPart{ID: "error", Kind: "error", Name: clippedText(label, 240), Detail: clippedText(errMsg, 4096), Error: clippedText(errMsg, 4096)})
 	}

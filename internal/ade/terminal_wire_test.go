@@ -643,7 +643,7 @@ func TestTerminalHistoryFeatureIsOptionalForGateway(t *testing.T) {
 // log, nor its diagnostics, which go into the diagnose bundle.
 func TestTerminalOutputReachesNoLog(t *testing.T) {
 	const secret = "TERMINAL-SECRET-41c7f0"
-	var logs bytes.Buffer
+	var logs logSink
 	log.SetOutput(&logs)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 	t.Setenv("EZ_CODE_INSTANCE_ROOT", t.TempDir())

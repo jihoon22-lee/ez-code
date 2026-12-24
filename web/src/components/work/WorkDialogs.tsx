@@ -4,7 +4,9 @@ import { useUI } from "../../store/ui-store";
 import { removeNote, removeTask } from "../../store/work-actions";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { AssignDialog } from "./AssignDialog";
+import { HandoffDialog } from "./HandoffDialog";
 import { NewTaskDialog } from "./NewTaskDialog";
+import { TaskReviewDialog } from "./TaskReviewDialog";
 import { TaskScheduleDialog } from "./TaskScheduleDialog";
 
 export function WorkDialogs() {
@@ -14,7 +16,11 @@ export function WorkDialogs() {
     case "new":
       return <NewTaskDialog project={dialog.project} draft={dialog.draft} onClose={close} />;
     case "assign":
-      return <AssignDialog task={dialog.task} onClose={close} />;
+      return <AssignDialog task={dialog.task} fresh={dialog.fresh} onClose={close} />;
+    case "review":
+      return <TaskReviewDialog task={dialog.task} onClose={close} />;
+    case "handoff":
+      return <HandoffDialog session={dialog.session} onClose={close} />;
     case "schedule":
       return <TaskScheduleDialog task={dialog.task} onClose={close} />;
     case "remove":

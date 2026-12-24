@@ -10,6 +10,7 @@ import { useWork, type ListedTask } from "../../store/work";
 import { DialogActions, Modal } from "../../ui/dialog";
 import { Choice, Field, FormError, TextArea } from "../../ui/form";
 import { Button, Input, Select } from "../../ui/primitives";
+import { PresetField } from "../presets/PresetMenu";
 import { RepeatFields } from "./RepeatFields";
 import { ALL_AVAILABLE, GONE, schedulableSessions, settleEdit, unavailableNotes, unavailableProviderLabel, type Unavailable } from "./schedule-choices";
 
@@ -304,6 +305,13 @@ function NewSessionFields({
   return (
     <div className="space-y-2">
       <div className="grid gap-2 sm:grid-cols-2">
+        <PresetField
+          className="sm:col-span-2"
+          value={shown.preset}
+          choice={{ provider: shown.provider, model: shown.model, agent: shown.agent, variant: shown.variant }}
+          disabled={disabled}
+          onPick={(preset, choice) => set({ preset, ...choice })}
+        />
         {/* A task says which Project it is. */}
         {form.kind === "message" &&
           select("프로젝트", shown.project, (project) => ({ project, workspace: "" }), projects.map((p) => ({ id: p.id, label: p.name })))}

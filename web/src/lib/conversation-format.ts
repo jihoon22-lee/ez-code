@@ -386,10 +386,19 @@ export function messageBlocks(message: Message, opts: FormatOptions = {}): strin
   return blocks;
 }
 
+/** What the Daemon itself puts beside a message, by the name of the file it goes in. */
+const BRIEFINGS: Record<string, string> = { "project-notes.md": "고정 메모", "role-instructions.md": "역할 지침" };
+
+/** What an attachment of a user's message is called. */
+export function attachmentName(part: ConversationPart, dir?: string) {
+  const name = part.name || part.path || part.kind;
+  return (part.kind === "file" && BRIEFINGS[name]) || relative(name, dir);
+}
+
 function attachmentNames(message: Message, dir?: string) {
   return (message.parts ?? [])
     .filter((p) => p.kind === "file" || p.kind === "image" || p.kind === "agent" || p.kind === "skill")
-    .map((p) => relative(p.name || p.path || p.kind, dir))
+    .map((p) => attachmentName(p, dir))
     .filter(Boolean);
 }
 

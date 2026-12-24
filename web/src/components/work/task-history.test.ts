@@ -26,6 +26,8 @@ it("says every entry in one plain sentence, with the particles of the words in i
   expect(says({ actor: "app", kind: "assigned", text: "토큰" })).toBe("예약이 ‘토큰’ 세션에 맡겼습니다");
   expect(says({ actor: "app", kind: "run", label: "토큰", to: "failed", text: "사용량 초과" })).toBe("‘토큰’ 세션의 실행이 실패했습니다: 사용량 초과");
   expect(says({ actor: "app", kind: "run", to: "succeeded" })).toBe("맡은 세션의 실행이 끝났습니다");
+  expect(says({ actor: "app", kind: "retry", to: "sent", from: "2", text: "시험, 린트" })).toBe("ez-code가 실패한 검사 ‘시험, 린트’ 결과를 맡은 세션에 돌려보냈습니다 (3번 중 2번째)");
+  expect(says({ actor: "app", kind: "retry", to: "spent", from: "3", text: "시험" })).toBe("ez-code가 검사를 더 돌려보내지 않았습니다. 3번 고친 뒤에도 실패했습니다: 시험");
 });
 
 it("tells edits of the same thing in a row once, with the last time", () => {

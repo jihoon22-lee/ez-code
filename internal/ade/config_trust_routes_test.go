@@ -117,6 +117,7 @@ func TestEveryRouteReachesNativeOnlyThroughTheGate(t *testing.T) {
 	s.commands.routes(mux)
 	s.flowRoutes(mux)
 	s.pulls.routes(mux)
+	s.presetRoutes(mux)
 	s.a2aRoutes(mux)
 	s.terminalRoutes(mux)
 	s.fileRoutes(mux)

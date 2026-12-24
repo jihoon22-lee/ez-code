@@ -1,3 +1,4 @@
+import type { PresetDraft } from "../../lib/presets";
 import type { UISlice } from "./state";
 
 export type CollabAction = "review" | "compare" | "handoff" | "worktree";
@@ -10,6 +11,8 @@ export interface DialogsSlice {
   diffReviewOpen: boolean;
   addProjectOpen: boolean;
   projectSettingsId: string | null;
+  /** The role presets; with a draft, the form of a new one that begins with it. */
+  presetsDialog: { draft?: Partial<PresetDraft> } | null;
   collaborateSessionKey: string | null;
   /** Which collaboration the dialog starts on. */
   collaborateAction: CollabAction;
@@ -19,6 +22,7 @@ export interface DialogsSlice {
   setDiffReviewOpen: (open: boolean) => void;
   setAddProjectOpen: (open: boolean) => void;
   setProjectSettingsId: (projectId: string | null) => void;
+  setPresetsDialog: (dialog: { draft?: Partial<PresetDraft> } | null) => void;
   setCollaborateSessionKey: (sessionKey: string | null, action?: CollabAction) => void;
 }
 
@@ -29,6 +33,7 @@ export const createDialogsSlice: UISlice<DialogsSlice> = (set) => ({
   diffReviewOpen: false,
   addProjectOpen: false,
   projectSettingsId: null,
+  presetsDialog: null,
   collaborateSessionKey: null,
   collaborateAction: "review",
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
@@ -37,6 +42,7 @@ export const createDialogsSlice: UISlice<DialogsSlice> = (set) => ({
   setDiffReviewOpen: (diffReviewOpen) => set({ diffReviewOpen }),
   setAddProjectOpen: (addProjectOpen) => set({ addProjectOpen }),
   setProjectSettingsId: (projectSettingsId) => set({ projectSettingsId }),
+  setPresetsDialog: (presetsDialog) => set({ presetsDialog }),
   setCollaborateSessionKey: (collaborateSessionKey, action) => set({ collaborateSessionKey, collaborateAction: action ?? "review" }),
 });
 

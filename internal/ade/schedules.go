@@ -151,6 +151,8 @@ type schedule struct {
 	MaxRuns int    `json:"maxRuns,omitempty"`
 	Runs    int    `json:"runs,omitempty"`
 	Until   string `json:"until,omitempty"`
+	// Preset is the ID of the preset that each new session gets its role from.
+	Preset string `json:"preset,omitempty"`
 	// Attention says that the schedule's target is gone (see review); the
 	// API sets it, it is not stored.
 	Attention *scheduleNotice `json:"attention,omitempty"`
@@ -160,14 +162,14 @@ type schedule struct {
 const scheduleDue = "CASE WHEN next>0 THEN next ELSE due END"
 
 const scheduleColumns = "id,project,workspace,session,provider,agent,model,title,text,repeat,days,minute,at,enabled," + scheduleDue + ",created,updated,last_at,last_status,last_detail,last_session,storage_scope," +
-	"task,note,worktree,variant,every,max_runs,runs,until,ran"
+	"task,note,worktree,variant,every,max_runs,runs,until,ran,preset"
 
 func scanSchedule(row interface{ Scan(...any) error }) (schedule, error) {
 	var sc schedule
 	var note string
 	err := row.Scan(&sc.ID, &sc.Project, &sc.Workspace, &sc.Session, &sc.Provider, &sc.Agent, &sc.Model, &sc.Title, &sc.Text,
 		&sc.Repeat, &sc.Days, &sc.Minute, &sc.At, &sc.Enabled, &sc.Next, &sc.Created, &sc.Updated, &sc.LastAt, &sc.LastStatus, &sc.LastDetail, &sc.LastSession, &sc.storageScope,
-		&sc.Task, &note, &sc.Worktree, &sc.Variant, &sc.Every, &sc.MaxRuns, &sc.Runs, &sc.Until, &sc.ran)
+		&sc.Task, &note, &sc.Worktree, &sc.Variant, &sc.Every, &sc.MaxRuns, &sc.Runs, &sc.Until, &sc.ran, &sc.Preset)
 	if sc.Task != "" {
 		sc.Text = note
 	}
@@ -182,7 +184,7 @@ func scanSchedule(row interface{ Scan(...any) error }) (schedule, error) {
 // registry: "release activate" puts an older Daemon on it as it is. So the due
 // time of any other schedule is in a column of its own.
 func (sc schedule) plain() bool {
-	return sc.Task == "" && !sc.Worktree && sc.Variant == "" && sc.Repeat != repeatInterval && sc.MaxRuns == 0 && sc.Until == ""
+	return sc.Task == "" && !sc.Worktree && sc.Variant == "" && sc.Preset == "" && sc.Repeat != repeatInterval && sc.MaxRuns == 0 && sc.Until == ""
 }
 
 // dueColumns are the values of next and due for a due time.
@@ -278,6 +280,7 @@ func (c *scheduler) run(ctx context.Context) {
 // in flight, as far as the slots go, and returns how long the loop may wait
 // before the next step. A run goes on after step returns.
 func (c *scheduler) step(ctx context.Context) time.Duration {
+	c.followLimits(ctx)
 	now := c.now()
 	rows, err := c.read(ctx, "WHERE enabled=1 AND "+scheduleDue+">0 ORDER BY "+scheduleDue+",id")
 	if err != nil {
@@ -1314,6 +1317,7 @@ func (c *scheduler) routes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /api/schedules/{id}", c.update)
 	mux.HandleFunc("DELETE /api/schedules/{id}", c.remove)
 	mux.HandleFunc("POST /api/schedules/{id}/run", c.runNow)
+	c.resumeRoutes(mux)
 }
 
 func (c *scheduler) read(ctx context.Context, tail string, args ...any) ([]schedule, error) {
@@ -1362,7 +1366,7 @@ func (c *scheduler) list(w http.ResponseWriter, r *http.Request) {
 }
 
 type scheduleInput struct {
-	Project, Workspace, Session, Provider, Agent, Model, Variant, Title, Text, Task, Until *string
+	Project, Workspace, Session, Provider, Agent, Model, Variant, Title, Text, Task, Until, Preset *string
 
 	Repeat                       *scheduleRepeat
 	Days, Minute, Every, MaxRuns *int
@@ -1393,6 +1397,7 @@ func (in scheduleInput) apply(sc *schedule) (target, timing bool) {
 	text(&sc.Model, in.Model, &target)
 	text(&sc.Variant, in.Variant, &target)
 	text(&sc.Task, in.Task, &target)
+	text(&sc.Preset, in.Preset, &target)
 	var unused bool
 	text(&sc.Title, in.Title, &unused)
 	text(&sc.Text, in.Text, &unused)
@@ -1499,7 +1504,7 @@ func (c *scheduler) check(ctx context.Context, sc *schedule, target, timing bool
 		return fail(400, "등록된 프로젝트와 작업 경로를 선택하세요.")
 	}
 	if sc.Session != "" {
-		if sc.Provider != "" || sc.Agent != "" || sc.Model != "" || sc.Variant != "" || sc.Worktree {
+		if sc.Provider != "" || sc.Agent != "" || sc.Model != "" || sc.Variant != "" || sc.Worktree || sc.Preset != "" {
 			return fail(400, "대상 세션과 새 세션 설정을 함께 지정할 수 없습니다.")
 		}
 		if target || (sc.Enabled && timing) {
@@ -1560,6 +1565,9 @@ func (c *scheduler) check(ctx context.Context, sc *schedule, target, timing bool
 			if sc.Variant != "" && !slices.Contains(choices.variants[sc.Model], sc.Variant) {
 				return fail(400, "선택한 모델에서 쓸 수 있는 Variant를 다시 선택하세요.")
 			}
+			if _, err := s.presetRole(ctx, sc.Preset); err != nil {
+				return fail(409, err.Error())
+			}
 		}
 	}
 	if sc.Task != "" {
@@ -1582,7 +1590,7 @@ func (c *scheduler) check(ctx context.Context, sc *schedule, target, timing bool
 
 // scheduleSet are the columns that a request sets, in the order of values.
 var scheduleSet = []string{"project", "workspace", "session", "provider", "agent", "model", "variant", "title", "text", "note", "task", "worktree",
-	"repeat", "days", "minute", "at", "every", "max_runs", "runs", "until", "enabled", "next", "due", "updated", "storage_scope"}
+	"repeat", "days", "minute", "at", "every", "max_runs", "runs", "until", "preset", "enabled", "next", "due", "updated", "storage_scope"}
 
 func (sc schedule) values() []any {
 	text, note := sc.Text, ""
@@ -1591,7 +1599,26 @@ func (sc schedule) values() []any {
 	}
 	next, due := sc.dueColumns(sc.Next)
 	return []any{sc.Project, sc.Workspace, sc.Session, sc.Provider, sc.Agent, sc.Model, sc.Variant, sc.Title, text, note, sc.Task, sc.Worktree,
-		sc.Repeat, sc.Days, sc.Minute, sc.At, sc.Every, sc.MaxRuns, sc.Runs, sc.Until, sc.Enabled, next, due, sc.Updated, sc.storageScope}
+		sc.Repeat, sc.Days, sc.Minute, sc.At, sc.Every, sc.MaxRuns, sc.Runs, sc.Until, sc.Preset, sc.Enabled, next, due, sc.Updated, sc.storageScope}
+}
+
+// addSchedule stores a new schedule that check let pass, with scheduler.mu held.
+func addSchedule(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, sc schedule) *requestError {
+	var count int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM prompt_schedules").Scan(&count); err != nil {
+		return refuse(http.StatusInternalServerError, "예약을 저장하지 못했습니다.")
+	}
+	if count >= scheduleLimit {
+		return refuse(http.StatusConflict, fmt.Sprintf("예약은 %d개까지 만들 수 있습니다.", scheduleLimit))
+	}
+	if _, err := db.ExecContext(ctx, "INSERT INTO prompt_schedules(id,created,"+strings.Join(scheduleSet, ",")+") VALUES(?,?"+strings.Repeat(",?", len(scheduleSet))+")",
+		append([]any{sc.ID, sc.Created}, sc.values()...)...); err != nil {
+		return refuse(http.StatusInternalServerError, "예약을 저장하지 못했습니다.")
+	}
+	return nil
 }
 
 func (c *scheduler) create(w http.ResponseWriter, r *http.Request) {
@@ -1610,19 +1637,8 @@ func (c *scheduler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer unlock()
-	var count int
-	if err := c.db.QueryRowContext(r.Context(), "SELECT count(*) FROM prompt_schedules").Scan(&count); err != nil {
-		http.Error(w, "예약을 저장하지 못했습니다.", 500)
-		return
-	}
-	if count >= scheduleLimit {
-		http.Error(w, fmt.Sprintf("예약은 %d개까지 만들 수 있습니다.", scheduleLimit), http.StatusConflict)
-		return
-	}
-	_, err := c.db.ExecContext(r.Context(), "INSERT INTO prompt_schedules(id,created,"+strings.Join(scheduleSet, ",")+") VALUES(?,?"+strings.Repeat(",?", len(scheduleSet))+")",
-		append([]any{sc.ID, sc.Created}, sc.values()...)...)
-	if err != nil {
-		http.Error(w, "예약을 저장하지 못했습니다.", 500)
+	if refusal := addSchedule(r.Context(), c.db, sc); refusal != nil {
+		http.Error(w, refusal.message, refusal.status)
 		return
 	}
 	c.poke()

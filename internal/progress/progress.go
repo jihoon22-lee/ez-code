@@ -64,6 +64,8 @@ type Tracker struct {
 	note     *Note
 	texts    []Text
 	signal   int64
+	// compacted is when the conversation was last cut down to a summary.
+	compacted int64
 }
 
 // run is the work on one request of the user. It can take several runs of the
@@ -75,8 +77,9 @@ type run struct {
 	Ended   int64
 	Outcome string // succeeded, failed, interrupted, cut or unknown
 	open    bool
-	found   bool // a list read found it; its start may still arrive
-	chore   bool // so far it only compacted the conversation on request
+	found   bool  // a list read found it; its start may still arrive
+	chore   bool  // so far it only compacted the conversation on request
+	limit   int64 // when the account's usage limit is over that it failed at
 }
 
 type call struct {
@@ -183,6 +186,9 @@ func (t *Tracker) apply(typ string, data map[string]any, at int64) bool {
 			t.note = &Note{Level: "error", Text: reason, At: at}
 		}
 		t.end(strings.TrimPrefix(typ, "session.execution."), at)
+		if until := number(object(data["error"])["resumeAt"]); until > 0 {
+			t.run.limit = until
+		}
 	case "session.execution.snapshot":
 		return t.snapshot(data)
 	case "session.step.started":
@@ -217,6 +223,9 @@ func (t *Tracker) apply(typ string, data map[string]any, at int64) bool {
 		t.run.chore = t.run.open && t.message == "" && text(data["reason"]) == "manual"
 	case "session.compaction.ended", "session.compaction.failed":
 		t.phase = "model"
+		if typ == "session.compaction.ended" {
+			t.compacted = at
+		}
 	case "session.plan.updated":
 		t.plan = items(list(data["entries"]))
 	case "session.subagent.updated":
@@ -257,7 +266,7 @@ func (t *Tracker) begin(at int64) {
 			t.run.Started = at
 		}
 	case t.Delegating(at):
-		t.run.Latest, t.run.Ended, t.run.Outcome, t.run.open = at, 0, "", true
+		t.run.Latest, t.run.Ended, t.run.Outcome, t.run.open, t.run.limit = at, 0, "", true, 0
 	default:
 		t.run = run{Started: at, Latest: at, open: true}
 		t.count, t.files, t.oldFiles, t.last, t.repeat, t.note = 0, nil, 0, "", 0, nil

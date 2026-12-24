@@ -67,7 +67,7 @@ func TestCreateNote(t *testing.T) {
 // What an agent may do depends on whose words are in the note.
 func TestWhoChangesANote(t *testing.T) {
 	const (
-		pinned = "The user pinned this note. Add to its end with append and without a title, or create a new note."
+		pinned = "The user pinned this note, and only the user changes it. Create a new note instead."
 		theirs = "The user wrote this note. Add to its end with append and without a title, or create a new note."
 	)
 	s := newStore(t)
@@ -99,7 +99,7 @@ func TestWhoChangesANote(t *testing.T) {
 		{edited, NoteChange{Append: "덧붙임"}, "", "고친 메모", "사용자가 고친 글\n\n덧붙임"},
 		{fixed, NoteChange{Body: ptr("새 글")}, pinned, "", ""},
 		{fixed, NoteChange{Title: ptr("새 제목")}, pinned, "", ""},
-		{fixed, NoteChange{Append: "덧붙임"}, "", "고정한 메모", "에이전트의 글\n\n덧붙임"},
+		{fixed, NoteChange{Append: "덧붙임"}, pinned, "", ""},
 		{ofAgent, NoteChange{Pinned: ptr(true)}, "Only the user pins notes. Leave it as it is.", "", ""},
 		{fixed, NoteChange{Pinned: ptr(false)}, "Only the user pins notes. Leave it as it is.", "", ""},
 		{fixed, NoteChange{Pinned: ptr(true), Append: "덧붙임"}, "Only the user pins notes. Leave it as it is.", "", ""},

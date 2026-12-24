@@ -4,6 +4,7 @@ import {
   askText,
   atWork,
   doingOf,
+  whenText,
   durationText,
   failureText,
   groupsOf,
@@ -93,6 +94,15 @@ describe("what a session is at", () => {
   it("names a retry and a command left in the background", () => {
     expect(doingOf({ state: "waiting", wait: { kind: "retry", until: 5 } }).text).toBe("모델 요청을 다시 시도");
     expect(doingOf({ state: "waiting", since: 4, wait: { kind: "job", text: "npm run dev" } })).toEqual({ text: "백그라운드 명령", target: "npm run dev", since: 4 });
+  });
+
+  it("names the checks that follow the work, and when a session goes on after its usage limit", () => {
+    const at = new Date(2026, 11, 24, 0, 5).getTime();
+    expect(doingOf({ state: "waiting", wait: { kind: "checks" }, plan: { done: 1, total: 2, next: "문서" } }).text).toBe("마친 일을 검사하는 중");
+    expect(whenText(at, at - 60_000 * 4)).toBe("00:05");
+    expect(whenText(at, at - 60_000 * 6)).toBe("12월 24일 00:05");
+    expect(doingOf({ state: "waiting", wait: { kind: "limit", until: at } }).text).toBe(`사용 한도가 풀리면 이어감 (${whenText(at)})`);
+    expect(doingOf({ state: "waiting", wait: { kind: "limit" } }).text).toBe("사용 한도가 풀리면 이어감");
   });
 
   it("says in one line the step of the plan, or else the call", () => {

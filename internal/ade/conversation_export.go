@@ -754,6 +754,9 @@ func (e *markdownExport) message(m historyMessage) error {
 				if name == "" {
 					name = part.Kind
 				}
+				if known := briefingNames[name]; part.Kind == "file" && known != "" {
+					name = known
+				}
 				names = append(names, exportInlineCode(exportRelative(name, e.dir)))
 			}
 		}

@@ -123,6 +123,7 @@ func (s *State) observeProgressEvent(ctx context.Context, p *Provider, row Sessi
 		}
 	}
 	changed := r.tracker.Apply(typ, data, at)
+	s.limitHit(typ, r)
 	if !changed {
 		s.lookAgain(row.Key, r, r.sent+progressSignalEvery, now)
 	}
@@ -275,7 +276,7 @@ func (s *State) lookAgain(key string, r *sessionProgress, at, now int64) {
 
 // summary says where a session stands.
 func (s *State) summary(row Session, r *sessionProgress, now int64) progress.Summary {
-	c := progress.Context{Now: now, Status: row.Status, Seen: r.seen, Queued: s.queued[row.storedKey()], Asks: s.asksOf(row), Hold: s.commands.hold(row.Workspace)}
+	c := progress.Context{Now: now, Status: row.Status, Seen: r.seen, Queued: s.queued[row.storedKey()], Asks: s.asksOf(row), Hold: s.commands.hold(row.Workspace), Checks: s.checking[row.storedKey()], Resume: s.resumes[row.storedKey()]}
 	if r.cut {
 		c.Status = "interrupted"
 	}
@@ -414,12 +415,16 @@ func (s *State) keepProgress(row Session) {
 
 // announceEnd posts one notification for a run that began on the stream of
 // this Provider process, when the work is really over: agents it started may
-// go on after the run itself ended. An agent's own run is part of its
-// parent's, and one that was cut off is no result.
+// go on after the run itself ended, and so may the checks of its task. An
+// agent's own run is part of its parent's, and one that was cut off is no
+// result.
 func (s *State) announceEnd(row Session, now progress.Summary) {
 	armed := s.pushArmed[row.Key]
 	if armed == "" || now.Ended == 0 || now.State == progress.Working || now.State == progress.Reply {
 		return
+	}
+	if mark, checked := s.rounds[row.storedKey()]; checked && now.State != progress.Failed && now.Outcome != "cut" && mark.holds(now.Ended) {
+		return // showChecking asks again
 	}
 	delete(s.pushArmed, row.Key)
 	p := s.providers[row.Provider]

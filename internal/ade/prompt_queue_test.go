@@ -36,7 +36,8 @@ type queueNative struct {
 	status   int            // answer to a prompt POST; 0 accepts it
 	stored   map[string]obj // messages Native holds, by ID
 	sessions map[string]bool
-	deleted  []string // sessions deleted, in order
+	deleted  []string       // sessions deleted, in order
+	opened   map[string]obj // those opened here, as they were asked for
 }
 
 func (n *queueNative) serve(w http.ResponseWriter, r *http.Request) {
@@ -51,6 +52,10 @@ func (n *queueNative) serve(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && len(parts) == 1:
 		if !n.sessions[session] {
 			http.NotFound(w, r)
+			return
+		}
+		if opened := n.opened[session]; opened != nil {
+			reply(opened)
 			return
 		}
 		reply(obj{"id": session})
@@ -79,7 +84,7 @@ func (n *queueNative) serve(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		var body obj
 		_ = json.Unmarshal(raw, &body)
-		message := obj{"id": body["id"], "sessionID": session, "type": "user", "text": body["text"], "payload": obj{"text": body["text"]}}
+		message := obj{"id": body["id"], "sessionID": session, "type": "user", "text": body["text"], "files": body["files"], "payload": obj{"text": body["text"]}}
 		if n.status != 0 {
 			if n.status == http.StatusBadGateway {
 				// The write arrived; only its answer was lost.

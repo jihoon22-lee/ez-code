@@ -8,6 +8,7 @@ import {
   CalendarClock,
   ArrowLeftRight,
   ListTodo,
+  NotebookPen,
   Plus,
   Columns2,
   CornerLeftUp,
@@ -151,6 +152,8 @@ export interface SessionMenuActions {
   conversation?: ConversationExportActions;
   /** Asks to compact the conversation (the question comes first). */
   compact?: () => void;
+  /** "인계 노트 만들기": only for root sessions. */
+  handOff?: () => void;
   /** "예약 만들기": only on a Daemon with scheduled prompts, and only for root sessions. */
   schedule?: () => void;
   tasks?: {
@@ -286,6 +289,7 @@ export function buildSessionMenu(s: SessionMenuState, a: SessionMenuActions): Me
   }
   if (!s.isChild) items.push(collabMenu(s, a));
   if (!s.isChild && s.tasks && a.tasks) items.push(taskMenu(session, s.tasks, a.tasks));
+  if (!s.isChild && a.handOff) items.push(handOffEntry(session, a.handOff));
   if (!s.isChild && a.schedule) items.push(scheduleEntry(session, a.schedule));
   items.push("separator");
   if (s.childCount > 0) {
@@ -348,6 +352,12 @@ function taskMenu(session: Session, tasks: NonNullable<SessionMenuState["tasks"]
 /** Why nothing can be sent to a session later on, if so. */
 function notGivable(session: Session, review: string): string | undefined {
   return session.readOnlyReview ? review : session.archived ? "보관된 세션은 먼저 복원하세요" : undefined;
+}
+
+/** Writes down where its work stands, for another session to go on with. */
+function handOffEntry(session: Session, onSelect: () => void): MenuNode {
+  const reason = notGivable(session, "읽기 전용 리뷰 세션에는 인계할 일이 없습니다");
+  return { id: "hand-off", label: "인계 노트 만들기…", icon: <NotebookPen size={ICON} />, disabled: Boolean(reason), reason, onSelect };
 }
 
 /** Opens the schedules screen with a new schedule for this session. */

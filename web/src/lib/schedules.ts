@@ -299,6 +299,8 @@ export interface ScheduleForm {
   model: string;
   agent: string;
   variant: string;
+  /** ID of the role preset of every new session; "" for none. */
+  preset: string;
   /** Every new session works in a Worktree of its own. */
   worktree: boolean;
   repeat: ScheduleRepeat;
@@ -329,6 +331,7 @@ export interface ScheduleBody {
   agent: string;
   model: string;
   variant: string;
+  preset: string;
   worktree: boolean;
   task: string;
   repeat: ScheduleRepeat;
@@ -362,6 +365,7 @@ export function blankForm(daemon: ZoneSpec, now: number, target: Partial<Schedul
     model: "",
     agent: "",
     variant: "",
+    preset: "",
     worktree: false,
     repeat: "daily",
     days: MONDAY_TO_FRIDAY,
@@ -400,6 +404,7 @@ export function formFromSchedule(sc: Schedule, daemon: ZoneSpec, now: number): S
     model: sc.model,
     agent: sc.agent,
     variant: sc.variant ?? "",
+    preset: sc.preset ?? "",
     worktree: sc.worktree ?? false,
     repeat: sc.repeat,
     days: sc.repeat === "weekly" ? sc.days : form.days,
@@ -478,6 +483,7 @@ export function formBody(form: ScheduleForm, daemon: ZoneSpec): ScheduleBody {
     agent: session ? "" : form.agent,
     model: session ? "" : form.model,
     variant: session ? "" : form.variant,
+    preset: session ? "" : form.preset,
     worktree: !session && form.worktree,
     task: form.kind === "task" ? form.task : "",
     repeat: form.repeat,
@@ -501,10 +507,12 @@ export interface TargetNames {
   sessionTitle?: string;
   projectName?: string;
   workspaceName?: string;
+  /** Of the role its new sessions get. */
+  roleName?: string;
 }
 
 /** "세션 · 결제 리팩터링" or "새 세션 · ez-code · main · fixture/local". */
 export function targetText(sc: Pick<Schedule, "session" | "model" | "variant" | "project" | "worktree">, names: TargetNames): string {
   if (sc.session) return `세션 · ${names.sessionTitle ?? "목록에 없는 세션"}`;
-  return [sc.worktree ? "새 Worktree의 새 세션" : "새 세션", names.projectName ?? sc.project, names.workspaceName, sc.model, sc.variant].filter(Boolean).join(" · ");
+  return [sc.worktree ? "새 Worktree의 새 세션" : "새 세션", names.projectName ?? sc.project, names.workspaceName, sc.model, sc.variant, names.roleName && `역할 ${names.roleName}`].filter(Boolean).join(" · ");
 }

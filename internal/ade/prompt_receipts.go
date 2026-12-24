@@ -860,7 +860,7 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 		if len(files) > 0 || len(opt.References) > 0 {
 			return rec, errReadOnlyReview
 		}
-		evidence, err := p.reviewEvidence(ctx, row.Native)
+		evidence, err := s.reviewEvidence(ctx, p, row)
 		if err != nil {
 			return rec, err
 		}
@@ -874,6 +874,16 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 	body, command, err := s.nativeInput(ctx, p, row, opt)
 	if err != nil {
 		return rec, err
+	}
+	var told func()
+	if command == "" && opt.Delivery != "steer" {
+		more, sent, err := s.briefing(ctx, row)
+		if err != nil {
+			return rec, err
+		}
+		if len(more) > 0 {
+			files, told = append(slices.Clone(files), more...), sent
+		}
 	}
 	if isAgentProtocol(p.Protocol) {
 		if len(rows(body["agents"])) > 0 || len(rows(body["skills"])) > 0 {
@@ -968,6 +978,9 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 		s.note("info", "receipt.unshown", diagEvent{Provider: p.ID, Session: row.Key, Message: "Native가 프롬프트를 받았지만 만든 메시지를 보여 주지 않았습니다."})
 	}
 	go s.endSubmittingOnceIdle(&followed, row, message, turn, time.Now())
+	if told != nil {
+		told()
+	}
 	err = rec.settle(ctx, db, "accepted")
 	return rec, err
 }

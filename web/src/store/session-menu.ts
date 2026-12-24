@@ -72,6 +72,7 @@ export function sessionMenuActions(key: string): Omit<SessionMenuActions, "renam
     setArchived: (archived) => void setSessionArchived(session, archived),
     conversation: conversationExportActions(key, session.storageScope ?? ""),
     compact: () => askCompaction(key),
+    handOff: () => ui.setWorkDialog({ kind: "handoff", session: key }),
     schedule: () => ui.openSchedules(key),
     tasks: {
       open: ({ project, id }) => ui.openWork(undefined, { kind: "task", project, id }),

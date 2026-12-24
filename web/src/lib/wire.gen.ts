@@ -488,7 +488,7 @@ export interface ProgressAsk {
  * would need.
  */
 export interface ProgressWait {
-  kind: "retry" | "job" | "prepare";
+  kind: "retry" | "job" | "prepare" | "checks" | "limit";
   until?: number;
   attempt?: number;
   text?: string;
@@ -535,6 +535,11 @@ export interface ProgressSummary {
   asks?: number;
   wait?: ProgressWait;
   note?: ProgressNote;
+  /**
+   * Limit is when the account's usage limit is over that the run failed at,
+   * as far as the CLI says.
+   */
+  limit?: number;
 }
 
 export interface ProgressEvent {
@@ -577,6 +582,8 @@ export interface TaskRow {
   total?: number;
   /** those of them that are met */
   met?: number;
+  /** a failed check goes back to the session, a few times */
+  retry?: boolean;
   author: "user" | "agent";
   /**
    * Counts the changes an edit can collide with. Comments, links and what a
@@ -607,6 +614,8 @@ export interface Task {
   total?: number;
   /** those of them that are met */
   met?: number;
+  /** a failed check goes back to the session, a few times */
+  retry?: boolean;
   author: "user" | "agent";
   /**
    * Counts the changes an edit can collide with. Comments, links and what a
@@ -657,18 +666,20 @@ export interface TaskEntry {
   session?: string;
   /** title of that session then: it outlives the session */
   label?: string;
-  kind: "created" | "proposed" | "accepted" | "status" | "edited" | "criterion" | "comment" | "linked" | "unlinked" | "assigned" | "run" | "check";
+  kind: "created" | "proposed" | "accepted" | "status" | "edited" | "criterion" | "comment" | "linked" | "unlinked" | "assigned" | "run" | "check" | "retry";
   /**
    * accepted and status: the statuses. criterion: its text, and met or open.
    * linked and unlinked: the kind of link in to. run: how it went, in to.
    * check: how the user's check went, in to, and the ID of its run, in from.
+   * retry: what became of checks that failed, in to, and the how manieth time
+   * they went back to the session, in from.
    */
   from?: string;
   to?: string;
   /**
    * edited: the names of the changed fields, separated by commas. criterion:
    * the note. linked, unlinked and assigned: the label. run: what went wrong.
-   * check: its name.
+   * check: its name. retry: the names of the checks, or why it ended.
    */
   text?: string;
 }
@@ -684,6 +695,7 @@ export interface TaskDraft {
   status?: "todo" | "doing" | "held";
   criteria?: string[];
   links?: TaskLink[];
+  retry?: boolean;
 }
 
 /**
@@ -699,6 +711,7 @@ export interface TaskChange {
   /** "" for none */
   due?: string;
   status?: "todo" | "doing" | "review" | "done" | "held";
+  retry?: boolean;
   /**
    * The whole list in its order, new ones without an ID. Only id, text and
    * met are read.
@@ -813,6 +826,8 @@ export interface TaskAssignment {
   agent?: string;
   model?: string;
   variant?: string;
+  /** whose instructions the session gets */
+  preset?: string;
   workspace?: string;
   /** Makes a Worktree of the Workspace for the new session. */
   worktree?: {
@@ -828,6 +843,37 @@ export interface AssignedTask {
   session: string;
   workspace: string;
   task: Task;
+}
+
+export interface HandoffAnswer {
+  note: Note;
+  /** the task it is linked to */
+  task?: string;
+  /**
+   * Asked: the session was asked to add what it knows. One without
+   * ez-code's tools cannot.
+   */
+  asked: boolean;
+}
+
+/** sessionResume is how a session stands with the limit. */
+export interface SessionResume {
+  auto: boolean;
+  /** when the limit is over that its last run failed at */
+  limit?: number;
+  /** the message that waits for that */
+  schedule?: string;
+  /** when it is sent */
+  at?: number;
+}
+
+/** taskReview is what a browser asks for. */
+export interface TaskReviewRequest {
+  /** 32 hex digits */
+  requestId: string;
+  provider: string;
+  model: string;
+  variant?: string;
 }
 
 /** Named is a task by its number and title. */
@@ -1168,11 +1214,29 @@ export interface Schedule {
   maxRuns?: number;
   runs?: number;
   until?: string;
+  /** Preset is the ID of the preset that each new session gets its role from. */
+  preset?: string;
   /**
    * Attention says that the schedule's target is gone (see review); the
    * API sets it, it is not stored.
    */
   attention?: ScheduleNotice;
+}
+
+export interface AgentPreset {
+  id: string;
+  name: string;
+  provider: string;
+  model: string;
+  variant?: string;
+  agent: string;
+  instructions?: string;
+  /**
+   * Revision is that of the preset a change was made to: one that another
+   * browser changed meanwhile is not overwritten.
+   */
+  revision: number;
+  updated: number;
 }
 
 export interface ScheduleList {

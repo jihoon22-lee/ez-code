@@ -2,7 +2,9 @@ package tasks
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"strings"
 )
@@ -56,6 +58,22 @@ func (s *Store) Note(ctx context.Context, place, id string) (n Note, err error) 
 // CreateNote makes a note. name is what the Project is called now, for the
 // export.
 func (s *Store) CreateNote(ctx context.Context, place, name string, by Actor, in NoteDraft) (Note, error) {
+	return s.createNote(ctx, place, name, newID("nte_"), by, in)
+}
+
+// KeepNote makes a note for a request that can be sent again: the note it made
+// the first time is left as it is by now.
+func (s *Store) KeepNote(ctx context.Context, place, name, request string, by Actor, in NoteDraft) (Note, error) {
+	sum := sha256.Sum256([]byte(request))
+	id := "nte_" + hex.EncodeToString(sum[:8])
+	n, err := s.Note(ctx, place, id)
+	if !errors.Is(err, ErrNotFound) {
+		return n, err
+	}
+	return s.createNote(ctx, place, name, id, by, in)
+}
+
+func (s *Store) createNote(ctx context.Context, place, name, id string, by Actor, in NoteDraft) (Note, error) {
 	in, err := in.check(by)
 	if err != nil {
 		return Note{}, err
@@ -71,7 +89,6 @@ func (s *Store) CreateNote(ctx context.Context, place, name string, by Actor, in
 		if err := w.enter(name); err != nil {
 			return false, err
 		}
-		id := newID("nte_")
 		if err := w.exec("INSERT INTO notes(id,place,title,pinned,revision,author,editor,created,updated,body) VALUES(?,?,?,?,1,?,?,?,?,?)",
 			id, w.place, in.Title, in.Pinned, by.Kind, by.Kind, w.at, w.at, in.Body); err != nil {
 			return false, err
@@ -132,8 +149,9 @@ func onlyUserPins() error {
 }
 
 // UpdateNote changes a note. revision is the one the change was made from, as
-// in Update. An agent never takes away what the user wrote or pinned: it only
-// adds to such a note, and the note stays the user's.
+// in Update. An agent never takes away what the user wrote: it only adds to
+// such a note, and the note stays the user's. A pinned one it leaves alone:
+// every new session is told what stands there (Store.Pinned).
 func (s *Store) UpdateNote(ctx context.Context, place, id string, by Actor, revision int64, in NoteChange) (Note, error) {
 	in, err := in.check(by)
 	if err != nil {
@@ -195,8 +213,9 @@ func (in NoteChange) check(by Actor) (NoteChange, error) {
 }
 
 func (w *txn) updateNote(n Note, in NoteChange) (bool, error) {
-	if w.by.Kind == Agent && (in.Title != nil && *in.Title != n.Title || in.Body != nil && *in.Body != n.Body) {
-		if err := mayReplace(n); err != nil {
+	if w.by.Kind == Agent {
+		replaces := in.Title != nil && *in.Title != n.Title || in.Body != nil && *in.Body != n.Body
+		if err := agentMay(n, replaces); err != nil && (replaces || in.Append != "") {
 			return false, err
 		}
 	}
@@ -230,13 +249,14 @@ func (w *txn) updateNote(n Note, in NoteChange) (bool, error) {
 	return true, w.record(n.ID, Entry{Kind: "edited", Text: strings.Join(fields, ",")})
 }
 
-// mayReplace refuses an agent another title or text for a note it may only add to.
-func mayReplace(n Note) error {
+// agentMay refuses an agent any change of a pinned note, and another title or
+// text for one the user wrote.
+func agentMay(n Note, replace bool) error {
 	switch {
 	case n.Pinned:
-		return refuse(Forbidden, "고정한 메모에 에이전트는 덧붙일 수만 있습니다.",
-			"The user pinned this note. Add to its end with append and without a title, or create a new note.")
-	case n.Editor != Agent:
+		return refuse(Forbidden, "고정한 메모는 사용자만 바꿀 수 있습니다.",
+			"The user pinned this note, and only the user changes it. Create a new note instead.")
+	case replace && n.Editor != Agent:
 		return refuse(Forbidden, "사용자가 쓴 메모에 에이전트는 덧붙일 수만 있습니다.",
 			"The user wrote this note. Add to its end with append and without a title, or create a new note.")
 	}

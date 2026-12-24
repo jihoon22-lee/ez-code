@@ -208,6 +208,12 @@
     },
     {
       "type": "table",
+      "name": "agent_presets",
+      "table": "agent_presets",
+      "sql": "CREATE TABLE agent_presets(id TEXT PRIMARY KEY, name TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, variant TEXT NOT NULL, agent TEXT NOT NULL, instructions TEXT NOT NULL, revision INTEGER NOT NULL, updated INTEGER NOT NULL)"
+    },
+    {
+      "type": "table",
       "name": "agent_session_baselines",
       "table": "agent_session_baselines",
       "sql": "CREATE TABLE agent_session_baselines(session TEXT PRIMARY KEY, baseline TEXT NOT NULL)"
@@ -235,6 +241,12 @@
       "name": "boundary_grants",
       "table": "boundary_grants",
       "sql": "CREATE TABLE boundary_grants( id TEXT PRIMARY KEY, session TEXT NOT NULL, origin TEXT NOT NULL, project TEXT NOT NULL, workspace TEXT NOT NULL, target TEXT NOT NULL, action TEXT NOT NULL, pattern TEXT NOT NULL, created INTEGER NOT NULL)"
+    },
+    {
+      "type": "table",
+      "name": "check_rounds",
+      "table": "check_rounds",
+      "sql": "CREATE TABLE check_rounds(session TEXT PRIMARY KEY, task TEXT NOT NULL, since INTEGER NOT NULL, heard INTEGER NOT NULL, ended INTEGER NOT NULL, tries INTEGER NOT NULL, state TEXT NOT NULL, began INTEGER NOT NULL, runs TEXT NOT NULL, handed INTEGER NOT NULL DEFAULT 0)"
     },
     {
       "type": "table",
@@ -328,6 +340,12 @@
     },
     {
       "type": "table",
+      "name": "note_deliveries",
+      "table": "note_deliveries",
+      "sql": "CREATE TABLE note_deliveries(session TEXT PRIMARY KEY, digest TEXT NOT NULL, sent INTEGER NOT NULL)"
+    },
+    {
+      "type": "table",
       "name": "notes",
       "table": "notes",
       "sql": "CREATE TABLE notes( id TEXT PRIMARY KEY, place TEXT NOT NULL, title TEXT NOT NULL, pinned INTEGER NOT NULL, revision INTEGER NOT NULL, author TEXT NOT NULL, editor TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL, body TEXT NOT NULL)"
@@ -360,7 +378,7 @@
       "type": "table",
       "name": "prompt_schedules",
       "table": "prompt_schedules",
-      "sql": "CREATE TABLE prompt_schedules(id TEXT PRIMARY KEY, project TEXT NOT NULL, workspace TEXT NOT NULL, session TEXT NOT NULL DEFAULT '', provider TEXT NOT NULL DEFAULT '', agent TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '', text TEXT NOT NULL, repeat TEXT NOT NULL, days INTEGER NOT NULL DEFAULT 0, minute INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1, next INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, updated INTEGER NOT NULL, last_at INTEGER NOT NULL DEFAULT 0, last_status TEXT NOT NULL DEFAULT '', last_detail TEXT NOT NULL DEFAULT '', last_session TEXT NOT NULL DEFAULT '', storage_scope TEXT NOT NULL DEFAULT '', task TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', worktree INTEGER NOT NULL DEFAULT 0, variant TEXT NOT NULL DEFAULT '', every INTEGER NOT NULL DEFAULT 0, max_runs INTEGER NOT NULL DEFAULT 0, runs INTEGER NOT NULL DEFAULT 0, until TEXT NOT NULL DEFAULT '', due INTEGER NOT NULL DEFAULT 0, ran TEXT NOT NULL DEFAULT '')"
+      "sql": "CREATE TABLE prompt_schedules(id TEXT PRIMARY KEY, project TEXT NOT NULL, workspace TEXT NOT NULL, session TEXT NOT NULL DEFAULT '', provider TEXT NOT NULL DEFAULT '', agent TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '', text TEXT NOT NULL, repeat TEXT NOT NULL, days INTEGER NOT NULL DEFAULT 0, minute INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1, next INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, updated INTEGER NOT NULL, last_at INTEGER NOT NULL DEFAULT 0, last_status TEXT NOT NULL DEFAULT '', last_detail TEXT NOT NULL DEFAULT '', last_session TEXT NOT NULL DEFAULT '', storage_scope TEXT NOT NULL DEFAULT '', task TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', worktree INTEGER NOT NULL DEFAULT 0, variant TEXT NOT NULL DEFAULT '', every INTEGER NOT NULL DEFAULT 0, max_runs INTEGER NOT NULL DEFAULT 0, runs INTEGER NOT NULL DEFAULT 0, until TEXT NOT NULL DEFAULT '', due INTEGER NOT NULL DEFAULT 0, ran TEXT NOT NULL DEFAULT '', preset TEXT NOT NULL DEFAULT '')"
     },
     {
       "type": "table",
@@ -448,6 +466,18 @@
     },
     {
       "type": "table",
+      "name": "session_resume",
+      "table": "session_resume",
+      "sql": "CREATE TABLE session_resume(session TEXT PRIMARY KEY, auto INTEGER NOT NULL, until INTEGER NOT NULL, schedule TEXT NOT NULL)"
+    },
+    {
+      "type": "table",
+      "name": "session_roles",
+      "table": "session_roles",
+      "sql": "CREATE TABLE session_roles(session TEXT PRIMARY KEY, name TEXT NOT NULL, text TEXT NOT NULL, sent INTEGER NOT NULL)"
+    },
+    {
+      "type": "table",
       "name": "shared_values",
       "table": "shared_values",
       "sql": "CREATE TABLE shared_values( kind TEXT NOT NULL, session TEXT NOT NULL, value TEXT NOT NULL, revision INTEGER NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY(kind, session))"
@@ -472,9 +502,15 @@
     },
     {
       "type": "table",
+      "name": "task_reviews",
+      "table": "task_reviews",
+      "sql": "CREATE TABLE task_reviews(session TEXT PRIMARY KEY, place TEXT NOT NULL, task TEXT NOT NULL, base TEXT NOT NULL, began INTEGER NOT NULL, state TEXT NOT NULL)"
+    },
+    {
+      "type": "table",
       "name": "tasks",
       "table": "tasks",
-      "sql": "CREATE TABLE tasks( id TEXT PRIMARY KEY, place TEXT NOT NULL, number INTEGER NOT NULL, title TEXT NOT NULL, status TEXT NOT NULL, priority INTEGER NOT NULL, starts TEXT NOT NULL, due TEXT NOT NULL, position INTEGER NOT NULL, revision INTEGER NOT NULL, author TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL, closed INTEGER NOT NULL, decided INTEGER NOT NULL, criteria TEXT NOT NULL, body TEXT NOT NULL)"
+      "sql": "CREATE TABLE tasks( id TEXT PRIMARY KEY, place TEXT NOT NULL, number INTEGER NOT NULL, title TEXT NOT NULL, status TEXT NOT NULL, priority INTEGER NOT NULL, starts TEXT NOT NULL, due TEXT NOT NULL, position INTEGER NOT NULL, revision INTEGER NOT NULL, author TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL, closed INTEGER NOT NULL, decided INTEGER NOT NULL, retry INTEGER NOT NULL, criteria TEXT NOT NULL, body TEXT NOT NULL)"
     },
     {
       "type": "table",
@@ -590,6 +626,53 @@
         "type": "TEXT",
         "notNull": true,
         "default": "''"
+      }
+    ],
+    "agent_presets": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "name",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "provider",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "model",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "variant",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "agent",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "instructions",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "revision",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "updated",
+        "type": "INTEGER",
+        "notNull": true
       }
     ],
     "agent_session_baselines": [
@@ -754,6 +837,59 @@
         "name": "created",
         "type": "INTEGER",
         "notNull": true
+      }
+    ],
+    "check_rounds": [
+      {
+        "name": "session",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "task",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "since",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "heard",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "ended",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "tries",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "state",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "began",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "runs",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "handed",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
       }
     ],
     "checkpoint_failures": [
@@ -1182,6 +1318,23 @@
         "default": "0"
       }
     ],
+    "note_deliveries": [
+      {
+        "name": "session",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "digest",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "sent",
+        "type": "INTEGER",
+        "notNull": true
+      }
+    ],
     "notes": [
       {
         "name": "id",
@@ -1605,6 +1758,12 @@
         "type": "TEXT",
         "notNull": true,
         "default": "''"
+      },
+      {
+        "name": "preset",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
       }
     ],
     "provider_intent": [
@@ -2015,6 +2174,50 @@
         "notNull": true
       }
     ],
+    "session_resume": [
+      {
+        "name": "session",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "auto",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "until",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "schedule",
+        "type": "TEXT",
+        "notNull": true
+      }
+    ],
+    "session_roles": [
+      {
+        "name": "session",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "name",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "text",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "sent",
+        "type": "INTEGER",
+        "notNull": true
+      }
+    ],
     "shared_values": [
       {
         "name": "kind",
@@ -2138,6 +2341,38 @@
         "notNull": true
       }
     ],
+    "task_reviews": [
+      {
+        "name": "session",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "place",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "task",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "base",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "began",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "state",
+        "type": "TEXT",
+        "notNull": true
+      }
+    ],
     "tasks": [
       {
         "name": "id",
@@ -2211,6 +2446,11 @@
       },
       {
         "name": "decided",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "retry",
         "type": "INTEGER",
         "notNull": true
       },

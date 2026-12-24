@@ -67,13 +67,28 @@ func readOnlyPolicy(session obj) bool {
 	return rule["action"] == "*" && rule["resource"] == "*" && rule["effect"] == "deny"
 }
 
-// Native receives a bounded snapshot as data, so reviewing a diff needs no
-// filesystem, shell, plugin or delegation tool permission in the model session.
-func (p *Provider) reviewEvidence(ctx context.Context, id string) (promptAttachment, error) {
+// reviewSession refuses a session that Native does not hold to reading.
+func (p *Provider) reviewSession(ctx context.Context, id string) error {
 	raw, err := p.call(ctx, http.MethodGet, p.sessionPath(id), nil)
 	m := object(p.unwrap(raw))
 	if err != nil || !p.supportsReadOnlyReview() || m["id"] != id || p.sessionDirectory(m) != p.workspace || !readOnlyPolicy(m) {
-		return promptAttachment{}, errReadOnlyReview
+		return errReadOnlyReview
+	}
+	return nil
+}
+
+// reviewFile is the one file a review session is given.
+func reviewFile(text string) promptAttachment {
+	return promptAttachment{Name: "workspace-review.diff", Mime: "text/plain", Data: base64.StdEncoding.EncodeToString([]byte(text))}
+}
+
+const reviewBudget = 96 << 10
+
+// Native receives a bounded snapshot as data, so reviewing a diff needs no
+// filesystem, shell, plugin or delegation tool permission in the model session.
+func (p *Provider) reviewEvidence(ctx context.Context, id string) (promptAttachment, error) {
+	if err := p.reviewSession(ctx, id); err != nil {
+		return promptAttachment{}, err
 	}
 	root, err := openWorkspaceRoot(p.workspace)
 	if err != nil {
@@ -90,7 +105,7 @@ func (p *Provider) reviewEvidence(ctx context.Context, id string) (promptAttachm
 	if err != nil {
 		return promptAttachment{}, err
 	}
-	const budget = 96 << 10
+	const budget = reviewBudget
 	var text strings.Builder
 	text.WriteString(reviewHeading)
 	truncated := state.Truncated
@@ -132,5 +147,5 @@ func (p *Provider) reviewEvidence(ctx context.Context, id string) (promptAttachm
 	if truncated {
 		text.WriteString("\n[Diff truncated]\n")
 	}
-	return promptAttachment{Name: "workspace-review.diff", Mime: "text/plain", Data: base64.StdEncoding.EncodeToString([]byte(text.String()))}, nil
+	return reviewFile(text.String()), nil
 }

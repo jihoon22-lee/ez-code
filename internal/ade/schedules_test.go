@@ -125,9 +125,16 @@ func (f *scheduleFixture) openNative(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f.created = append(f.created, body)
-	id := fmt.Sprintf("ses_new%d", len(f.created))
+	id := str(body["id"]) // a review brings its own
+	if id == "" {
+		id = fmt.Sprintf("ses_new%d", len(f.created))
+	}
 	f.native.sessions[id] = true
 	body["id"] = id
+	if f.native.opened == nil {
+		f.native.opened = map[string]obj{}
+	}
+	f.native.opened[id] = body
 	_ = json.NewEncoder(w).Encode(obj{"data": body})
 }
 
@@ -1249,7 +1256,7 @@ func TestScheduleTableIsAdditive(t *testing.T) {
 		t.Fatalf("existing schema changed (user_version %d -> %d):\n%s\n---\n%s", beforeVersion, afterVersion, beforeSchema, afterSchema)
 	}
 	var columns int
-	if err = db.QueryRow("SELECT count(*) FROM pragma_table_info('prompt_schedules')").Scan(&columns); err != nil || columns != 32 {
+	if err = db.QueryRow("SELECT count(*) FROM pragma_table_info('prompt_schedules')").Scan(&columns); err != nil || columns != 33 {
 		t.Fatalf("prompt_schedules has %d columns: %v", columns, err)
 	}
 }

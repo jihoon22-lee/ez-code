@@ -54,15 +54,16 @@ type codexAdapter struct {
 	nextID  int64
 	pending map[int64]chan codexReply // nil once the process has gone
 
-	mu       sync.Mutex
-	threads  map[string]*codexThread
-	cold     *codexThread // the one closed thread whose history is kept
-	catalog  codexCatalog
-	asked    map[string]codexQuestion // by the server's request ID
-	limits   map[string]obj           // the account's limits by their ID
-	folders  map[string]string        // listed ones, with the path without links
-	indexed  bool                     // Codex's index is good enough for a list
-	limitsAt time.Time
+	mu        sync.Mutex
+	threads   map[string]*codexThread
+	cold      *codexThread // the one closed thread whose history is kept
+	catalog   codexCatalog
+	asked     map[string]codexQuestion // by the server's request ID
+	limits    map[string]obj           // the account's limits by their ID
+	folders   map[string]string        // listed ones, with the path without links
+	indexed   bool                     // Codex's index is good enough for a list
+	limitsAt  time.Time
+	limitTold string // the limit Codex last reported on by itself
 }
 
 type codexReply struct {

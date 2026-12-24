@@ -12,9 +12,31 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
+
+// logSink takes what is logged while a test looks on. The log is of the whole
+// process, so what an earlier test left running may still write to it.
+type logSink struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (s *logSink) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.buf.Write(p)
+}
+
+func (s *logSink) Bytes() []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return bytes.Clone(s.buf.Bytes())
+}
+
+func (s *logSink) String() string { return string(s.Bytes()) }
 
 func TestDiagnosticEventsKeepTheLatest(t *testing.T) {
 	var d diagEvents
@@ -51,7 +73,7 @@ func TestDiagnosticsCarryNoTextFromOutside(t *testing.T) {
 	const prompt = "PROMPT-SENTINEL please refactor the billing module"
 	const key = "sk-diagnostic0123456789abcdef"
 	const account = "someone@example.com"
-	var logs bytes.Buffer
+	var logs logSink
 	log.SetOutput(&logs)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 

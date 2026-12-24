@@ -27,7 +27,10 @@ GitHub. Over the API of the Daemon:
   g. once the pull request is merged GitHub is left alone
 
 Last, the browser half (web/tests/flow-live.pw.ts): the same way with the
-screens alone, on a desktop and on a phone.
+screens alone, on a desktop and on a phone. Then a second task there, which
+ez-code carries on by itself as far as the user let it: a role for the
+session, the failed check sent back to it, a review against the criteria and
+a note for the session after it.
 """
 
 import importlib.util
@@ -55,9 +58,11 @@ spec.loader.exec_module(journey)
 PROVIDER, MODEL = "flow", "fixture/local"
 READY = ".cache/ready"
 PREPARE = f"echo 'getting ready'; sleep 3; mkdir -p .cache; date > {READY}; echo 'ready'"
-# What the check says of the first go, and of the others.
+# What the check says of the first go, and of the others. A session that is
+# sent the first one by ez-code does the second.
 WRONG, RIGHT = "not ok 1 - ten are allowed", "ok 1 - ten are allowed"
-CHECK = f"test -f {READY} || {{ echo 'not prepared'; exit 3; }}; if grep -q 'count <= 10' {fixture.FIX_FILE}; then echo '{RIGHT}'; else echo '{WRONG}'; exit 1; fi"
+MEND = fixture.prompt("fix", "second")
+CHECK = f"test -f {READY} || {{ echo 'not prepared'; exit 3; }}; if grep -q 'count <= 10' {fixture.FIX_FILE}; then echo '{RIGHT}'; else echo '{WRONG}'; echo '{MEND}'; exit 1; fi"
 LONG_CHECK = "echo started; sleep 60; echo ended"
 # "CI" does not take a debugger statement, which the check here says nothing of.
 CI_SAYS = "Unexpected 'debugger' statement"

@@ -1,7 +1,6 @@
 package ade
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -621,7 +620,7 @@ func TestTelemetryStopsWithTheDaemon(t *testing.T) {
 }
 
 func TestTelemetryDownReceiverIsReportedNotLogged(t *testing.T) {
-	var logs bytes.Buffer
+	var logs logSink
 	log.SetOutput(&logs)
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))

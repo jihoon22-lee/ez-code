@@ -8,7 +8,7 @@ import { Input, Select } from "../../ui/primitives";
 import { DueLabel } from "./parts";
 import { valueOf, type TaskEditor, type TaskValues } from "./task-editor";
 
-interface FieldsProps {
+export interface FieldsProps {
   task: ListedTask;
   editor: TaskEditor;
   /** Why a change was not made; "" when it was. */
@@ -37,7 +37,7 @@ export function TaskFields(props: FieldsProps) {
 }
 
 /** A value that shows as chosen while it is being saved, and as it is again when it was refused. */
-function useChoice<F extends "priority" | "starts" | "due">({ task, editor, onTrouble }: FieldsProps, field: F, subject: string) {
+export function useChoice<F extends "priority" | "starts" | "due" | "retry">({ task, editor, onTrouble }: FieldsProps, field: F, subject: string) {
   const saved = valueOf(task, field);
   const [chosen, setChosen] = useState<{ value: TaskValues[F] }>();
   const shown = chosen ? chosen.value : saved;

@@ -795,7 +795,7 @@ func TestA2ATaskStateFollowsTheSessionState(t *testing.T) {
 
 // The token reaches the operator once, in the enable answer, and nowhere else.
 func TestA2ATokenNeverReachesLogsStateOrEvents(t *testing.T) {
-	var logs bytes.Buffer
+	var logs logSink
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
 	log.SetOutput(&logs)

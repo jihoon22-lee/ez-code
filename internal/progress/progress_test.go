@@ -309,6 +309,8 @@ func TestStates(t *testing.T) {
 		{"held after a run nobody saw", ended, Context{Status: "idle", Queued: 1, Hold: under}, Done, 200},
 		{"held for good", func(*Tracker) {}, Context{Status: "idle", Queued: 1, Hold: broken}, Failed, 260},
 		{"held for good, and seen", ended, Context{Status: "idle", Seen: 400, Queued: 1, Hold: broken}, Failed, 260},
+		{"its work is checked", ended, Context{Status: "idle", Checks: &Hold{Since: 270}}, Waiting, 270},
+		{"checked while it works again", func(tr *Tracker) { begin(tr, 100) }, Context{Status: "running", Checks: &Hold{Since: 270}}, Working, 100},
 		{"asks although it is held", ended, Context{Status: "idle", Queued: 1, Hold: broken, Asks: ask}, Reply, 150},
 	} {
 		tr := New("")
@@ -772,6 +774,20 @@ func TestSaved(t *testing.T) {
 	next.Observe("idle", 900)
 	if got := next.Summary(Context{Status: "idle", Now: 1000}); got.State != Done || got.Ended != 900 {
 		t.Errorf("ended while the Daemon was down: %+v", got)
+	}
+	// So is the limit a run failed at, until the next one begins.
+	apply(tr, 1000, "session.execution.failed", map[string]any{"error": map[string]any{"message": "used up", "resumeAt": float64(9000)}})
+	next = New("")
+	next.Restore(tr.Save())
+	if got := next.Summary(Context{Status: "failed", Now: 1050}); got.State != Failed || got.Limit != 9000 {
+		t.Errorf("stopped by a limit: %+v", got)
+	}
+	if got := next.Summary(Context{Status: "failed", Now: 1050, Seen: 1040, Resume: 9500}); got.State != Waiting || got.Since != 1000 || *got.Wait != (Wait{Kind: "limit", Until: 9500}) {
+		t.Errorf("goes on after the limit: %+v", got)
+	}
+	begin(next, 1060)
+	if got := next.Summary(Context{Status: "running", Now: 1070, Resume: 9500}); got.State != Working || got.Limit != 0 || next.Limit() != 0 {
+		t.Errorf("went on: %+v", got)
 	}
 	// Compacting on request is no result, for the next Daemon as well.
 	begin(tr, 1100)

@@ -73,15 +73,16 @@ type claudeAdapter struct {
 
 	probing sync.Mutex // one probe at a time
 
-	mu       sync.Mutex
-	catalog  claudeCatalog
-	commands map[string]claudeCommands // by folder
-	chats    map[string]*claudeChat
-	files    map[string]claudeFile  // what is known of a transcript, by path
-	drafts   map[string]claudeBlank // sessions Claude Code has no file of yet
-	limits   map[string]obj         // the account's limits by their window
-	heard    map[string]bool        // messages this version does not know, noted once
-	told     string                 // the version a change to was told of
+	mu        sync.Mutex
+	catalog   claudeCatalog
+	commands  map[string]claudeCommands // by folder
+	chats     map[string]*claudeChat
+	files     map[string]claudeFile  // what is known of a transcript, by path
+	drafts    map[string]claudeBlank // sessions Claude Code has no file of yet
+	limits    map[string]obj         // the account's limits by their window
+	limitTold string                 // the one it last reported on
+	heard     map[string]bool        // messages this version does not know, noted once
+	told      string                 // the version a change to was told of
 }
 
 type claudeCatalog struct {

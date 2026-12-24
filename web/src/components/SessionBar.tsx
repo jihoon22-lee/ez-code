@@ -6,6 +6,7 @@ import { Check, ChevronDown, ChevronUp, FileDiff } from "lucide-react";
 import { api } from "../lib/api";
 import { createCoalescedTask, createThrottle } from "../lib/coalesce";
 import { atWork, besidePlan, durationText, isFileTool, toolWords } from "../lib/progress";
+import { protocolOf } from "../lib/provider-protocols";
 import type { ProgressAgent, ProgressDetail, ProgressSummary, ProgressTool, Session } from "../lib/types";
 import { cn } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
@@ -15,6 +16,7 @@ import { useUI } from "../store/ui-store";
 import { useSessionTask } from "../store/work";
 import { Elapsed } from "../ui/elapsed";
 import { DoingLine, outcomeText, PlanLine, ProgressDot, QuietNote, Remarks, stateLabel, StateTime, Target } from "./SessionProgress";
+import { AutoResumeSwitch, LimitLine } from "./SessionLimit";
 import { SessionTaskLine } from "./work/SessionTaskLine";
 
 export interface WorkspaceChanges {
@@ -65,11 +67,12 @@ export function SessionBar({
   const panel = useId();
   const told = tells(summary);
   const line = told || open || Boolean(changes);
-  if (!line && !task) return null;
+  if (!line && !task && summary.limit === undefined) return null;
   return (
     <div className="max-w-3xl w-full mx-auto px-3 pt-1">
       <div data-session-bar={summary.state} className="rounded-lg bg-panel border border-border text-[12px] overflow-hidden">
         {task && <SessionTaskLine task={task} />}
+        {summary.limit !== undefined && <LimitLine sessionKey={session.key} summary={{ ...summary, limit: summary.limit }} />}
         {open && (
           <div id={panel} className="max-h-[45dvh] overflow-y-auto px-3 py-2.5 space-y-3 border-b border-border">
             <Panel session={session} summary={summary}>{children}</Panel>
@@ -168,6 +171,7 @@ function Panel({ session, summary, children }: { session: Session; summary: Prog
   const calls = detail && detail.calls.length > 1 ? detail.calls : [];
   const files = detail?.files ?? [];
   const planless = useLacksTodoTool(session.key);
+  const tellsLimit = useAppStore((s) => protocolOf(s.providers.find((p) => p.id === session.provider)?.protocol).tellsLimit);
   return (
     <>
       {planless && detail && plan.length === 0 && (
@@ -225,6 +229,7 @@ function Panel({ session, summary, children }: { session: Session; summary: Prog
       {detail?.texts.map((line) => (
         <p key={line.key} className="text-dim break-words">{line.text}</p>
       ))}
+      {tellsLimit && summary.limit === undefined && !session.readOnlyReview && !session.parentNative && <AutoResumeSwitch sessionKey={session.key} />}
     </>
   );
 }
