@@ -134,12 +134,12 @@ func (s *State) providerUXRoutes(mux *http.ServeMux) {
 				return
 			}
 			s.mu.Lock()
-			supported := ctrl.config.Protocol == protocolOMPACP
+			supported := ctrl.config.Protocol == protocolOMPACP || ctrl.config.Protocol == protocolClaude
 			s.mu.Unlock()
 			writeJSON(w, obj{"supported": supported, "online": false, "provider": id, "reports": []any{}})
 			return
 		}
-		if p.Protocol != protocolOMPACP {
+		if p.Protocol != protocolOMPACP && p.Protocol != protocolClaude {
 			writeJSON(w, obj{"supported": false, "online": true, "provider": id, "reports": []any{}})
 			return
 		}

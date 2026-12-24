@@ -15,6 +15,15 @@ import (
 
 const agentHome = "PI_CODING_AGENT_DIR"
 const piSessions = "PI_CODING_AGENT_SESSION_DIR"
+const claudeHome = "CLAUDE_CONFIG_DIR"
+
+// agentHomeVariable tells the CLI where its profile is.
+func agentHomeVariable(protocol string) string {
+	if protocol == protocolClaude {
+		return claudeHome
+	}
+	return agentHome
+}
 
 var userVariable = regexp.MustCompile(`\$USER\b|\$\{USER\}`)
 
@@ -37,11 +46,13 @@ func validatePathEnv(c Config) error {
 		case "HOME":
 			allowed = !plainACP(c.Protocol)
 		case "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME":
-			allowed = c.Protocol != protocolPiRPC && !plainACP(c.Protocol)
+			allowed = c.Protocol != protocolPiRPC && c.Protocol != protocolClaude && !plainACP(c.Protocol)
 		case "XDG_CONFIG_HOME", "OPENCODE_DB":
 			allowed = !isAgentProtocol(c.Protocol)
 		case agentHome:
 			allowed = keepsSessionFiles(c.Protocol)
+		case claudeHome:
+			allowed = c.Protocol == protocolClaude
 		case piSessions:
 			allowed = c.Protocol == protocolPiRPC
 		}
@@ -79,14 +90,20 @@ func providerPaths(c Config) map[string]string {
 	for key := range c.Env {
 		paths[key] = pathValue(c, key)
 	}
-	if keepsSessionFiles(c.Protocol) {
-		paths[agentHome] = resolveAgentDir(c)
+	if keepsSessionFiles(c.Protocol) || c.Protocol == protocolClaude {
+		paths[agentHomeVariable(c.Protocol)] = resolveAgentDir(c)
 	}
 	return paths
 }
 
 func appendProviderPaths(env []string, c Config) []string {
-	for k, v := range providerPaths(c) {
+	paths := providerPaths(c)
+	if paths[claudeHome] == filepath.Join(paths["HOME"], ".claude") {
+		// Naming even the default folder makes the CLI look for its main settings
+		// in that folder and not beside it: another profile, not signed in.
+		delete(paths, claudeHome)
+	}
+	for k, v := range paths {
 		if v != "" {
 			env = append(env, k+"="+v)
 		}
@@ -109,7 +126,10 @@ func defaultStorage(c Config) string {
 	if dir := paths[piSessions]; dir != "" {
 		return dir
 	}
-	agent := paths[agentHome]
+	agent := paths[agentHomeVariable(c.Protocol)]
+	if c.Protocol == protocolClaude {
+		return filepath.Join(agent, "projects")
+	}
 	// OMP switches to XDG only for its default agent after init-xdg.
 	if c.Protocol == protocolOMPACP && filepath.Clean(agent) == filepath.Join(paths["HOME"], ".omp", "agent") && paths["XDG_DATA_HOME"] != "" {
 		base := filepath.Join(paths["XDG_DATA_HOME"], "omp")

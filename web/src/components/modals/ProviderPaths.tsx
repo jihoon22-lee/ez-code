@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Trash2 } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
+import { CLAUDE_CODE } from "../../lib/provider-protocols";
 import { Button, Input, Select } from "../../ui/primitives";
 
 const xdg = ["XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"];
@@ -11,6 +12,7 @@ export function providerPathKeys(protocol: string) {
   switch (protocol) {
     case "pi-rpc": return [agent, sessions, "HOME"];
     case "omp-acp": return [agent, "HOME", ...xdg];
+    case CLAUDE_CODE: return ["CLAUDE_CONFIG_DIR"];
     case "v2": return ["HOME", "XDG_CONFIG_HOME", ...xdg, "OPENCODE_DB"];
     default: return [];
   }
@@ -59,6 +61,7 @@ export function ProviderPaths({ input, onChange }: {
         <p className="text-dim leading-relaxed">
           {protocol === "v2" ? "세션을 분리하려면 XDG_DATA_HOME 또는 OPENCODE_DB를 지정하세요. 기존 DB는 OPENCODE_DB로 직접 선택하세요."
             : protocol === "pi-rpc" ? "에이전트 프로필 전체 또는 세션 폴더만 따로 지정할 수 있습니다."
+            : protocol === CLAUDE_CODE ? "다른 계정이나 설정으로 쓰려면 CLAUDE_CONFIG_DIR에 그 폴더를 지정하고, 터미널에서 같은 폴더로 로그인하세요."
             : "PI_CODING_AGENT_DIR로 프로필을 분리하세요. XDG 경로는 기본 프로필에서 해당 omp 폴더가 있을 때 적용됩니다."}
           {" "}절대 경로의 <code>$USER</code>는 실행 계정명으로 바뀝니다.
         </p>

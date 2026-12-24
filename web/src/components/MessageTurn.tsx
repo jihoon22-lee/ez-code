@@ -1027,17 +1027,17 @@ export const MessageTurn = memo(function MessageTurn({
                 onResend={onPendingResend ? () => onPendingResend(turn.key) : undefined}
               />
             ) : (
-              <div className="flex items-center justify-end gap-1 pointer-coarse:gap-1.5 -mr-1.5 select-none">
+              <div className="flex flex-wrap items-center justify-end gap-1 pointer-coarse:gap-1.5 -mr-1.5 select-none whitespace-nowrap">
                 <div className="flex items-center gap-1 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                   {onRetry && message.text && (
                     <button
                       type="button"
                       onClick={() => onRetry(message.id, message.text)}
                       title="다시 보내기 (입력창에 불러오기)"
-                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[12px] text-faint hover:text-accent hover:bg-panel2 cursor-pointer"
+                      className="inline-flex items-center justify-center gap-1 px-1.5 py-0.5 pointer-coarse:min-h-[38px] pointer-coarse:min-w-[38px] rounded text-[12px] text-faint hover:text-accent hover:bg-panel2 cursor-pointer"
                     >
                       <RotateCcw size={11} />
-                      <span>다시 시도</span>
+                      <span className="max-sm:sr-only">다시 시도</span>
                     </button>
                   )}
                   {checkpointId && onRestoreCheckpoint && (
@@ -1046,10 +1046,10 @@ export const MessageTurn = memo(function MessageTurn({
                       onClick={() => onRestoreCheckpoint(checkpointId, message.text.slice(0, 60))}
                       disabled={Boolean(checkpointUnavailable)}
                       title={checkpointUnavailable || "이 턴 이전 워크스페이스 상태로 복원"}
-                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[12px] text-faint hover:text-warning hover:bg-panel2 cursor-pointer"
+                      className="inline-flex items-center justify-center gap-1 px-1.5 py-0.5 pointer-coarse:min-h-[38px] pointer-coarse:min-w-[38px] rounded text-[12px] text-faint hover:text-warning hover:bg-panel2 cursor-pointer"
                     >
                       <History size={11} />
-                      <span>{checkpointUnavailable || "이전으로 복원"}</span>
+                      <span className={checkpointUnavailable ? "whitespace-normal" : "max-sm:sr-only"}>{checkpointUnavailable || "이전으로 복원"}</span>
                     </button>
                   )}
                 </div>

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { GitBranch, Star, Trash2, Unlink } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
-import { needsProjectTrust, projectTrusted, TRUSTED_LINE, WIDE_CONFIRM_ADD_LABEL, wideRefusal, withTrustAnswer } from "../../lib/project-trust";
+import { modeName } from "../../lib/provider-protocols";
+import { pendingTrust, trustedLine, WIDE_CONFIRM_ADD_LABEL, wideRefusal, withTrustAnswer } from "../../lib/project-trust";
 import { workspaceLabel } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
 import { unsavedLossNotice, useDirtyEditors } from "../../store/editor-buffers";
@@ -49,6 +50,7 @@ export function ProjectSettingsModal() {
   // The target outlives the open flag so the text does not blank while closing.
   const [detachTarget, setDetachTarget] = useState<{ id: string; label: string; loss: string } | null>(null);
   const [detachOpen, setDetachOpen] = useState(false);
+  const trusted = trustedLine(features, project);
 
   // Initialize ONLY when projectId changes (never reset user edits on background SSE project refreshes).
   useEffect(() => {
@@ -147,7 +149,9 @@ export function ProjectSettingsModal() {
         {project && (
           <div className="space-y-5">
             {/* Read from the live project, not the form copy, so the answer shows as soon as it lands. */}
-            {needsProjectTrust(features, project, providers) && <ProjectTrustNotice project={project} />}
+            {pendingTrust(features, project, providers).map((question) => (
+              <ProjectTrustNotice key={question} project={project} question={question} />
+            ))}
             <form onSubmit={save} className="space-y-3">
               <div className="flex items-end gap-2">
                 <div className="flex-1 space-y-1">
@@ -187,7 +191,7 @@ export function ProjectSettingsModal() {
                   <Select value={defAgent} onChange={(e) => setDefAgent(e.target.value)} className="w-full">
                     <option value="">지정 안 함</option>
                     {(selectedProv?.agents ?? []).map((a) => (
-                      <option key={a} value={a}>{a}</option>
+                      <option key={a} value={a}>{modeName(selectedProv, a)}</option>
                     ))}
                   </Select>
                 </div>
@@ -255,9 +259,7 @@ export function ProjectSettingsModal() {
                 <div className="text-[12px] text-dim">
                   등록을 해제해도 로컬 폴더, Git 저장소, 에이전트 대화 기록은 보존됩니다. 작업과 메모는 같은 폴더를 다시 등록하면 다시 보입니다.
                 </div>
-                {projectTrusted(features, project) && (
-                  <div data-project-trust="trusted" className="text-[12px] text-faint">{TRUSTED_LINE}</div>
-                )}
+                {trusted && <div data-project-trust="trusted" className="text-[12px] text-faint">{trusted}</div>}
               </div>
               <Button variant="danger" size="sm" onClick={() => setConfirmUnregister(true)}>
                 <Trash2 size={13} /> 등록 해제

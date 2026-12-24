@@ -11,8 +11,11 @@ import {
   TRUST_ANSWER_LATER_IMPORT,
   TRUST_CARRIED_BODY,
   TRUST_CARRIED_TITLE,
+  TRUST_CLAUDE_BODY,
+  TRUST_CLAUDE_TITLE,
   TRUST_NOTICE_BODY,
   TRUST_NOTICE_TITLE,
+  type TrustQuestion,
 } from "../lib/project-trust";
 import type { Project } from "../lib/types";
 import { cn } from "../lib/utils";
@@ -60,22 +63,30 @@ export function TrustAnswerField({
  */
 export function ProjectTrustNotice({
   project,
+  question,
   className,
 }: {
   project: Pick<Project, "id" | "name" | "configTrusted" | "configTrustCarried">;
+  question: TrustQuestion;
   className?: string;
 }) {
   const [busy, setBusy] = useState(false);
-  const carried = project.configTrusted === true && project.configTrustCarried === true;
+  const [title, body] =
+    question === "claude"
+      ? [TRUST_CLAUDE_TITLE, TRUST_CLAUDE_BODY]
+      : project.configTrusted === true && project.configTrustCarried === true
+        ? [TRUST_CARRIED_TITLE, TRUST_CARRIED_BODY]
+        : [TRUST_NOTICE_TITLE, TRUST_NOTICE_BODY];
   return (
     <div
       data-project-trust="notice"
+      data-trust-question={question}
       className={cn("flex flex-col sm:flex-row sm:items-center gap-2.5 rounded-lg bg-panel2 border border-warning/35 px-3 py-2.5", className)}
     >
       <ShieldCheck size={16} className="hidden sm:block shrink-0 text-warning" />
       <div className="min-w-0 flex-1 space-y-0.5 text-left">
-        <div className="text-[12.5px] font-medium text-text">{carried ? TRUST_CARRIED_TITLE : TRUST_NOTICE_TITLE}</div>
-        <div className="text-[12px] text-dim leading-relaxed">{carried ? TRUST_CARRIED_BODY : TRUST_NOTICE_BODY}</div>
+        <div className="text-[12.5px] font-medium text-text">{title}</div>
+        <div className="text-[12px] text-dim leading-relaxed">{body}</div>
       </div>
       <Button
         size="sm"
@@ -85,7 +96,7 @@ export function ProjectTrustNotice({
         onClick={async () => {
           setBusy(true);
           try {
-            await trustProjectConfig(project);
+            await trustProjectConfig(project, question);
           } finally {
             setBusy(false);
           }

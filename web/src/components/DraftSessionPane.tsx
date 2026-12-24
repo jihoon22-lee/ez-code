@@ -7,8 +7,8 @@ import { holdPrompt } from "../lib/held-prompt";
 import { followHeldRequest, retainInactiveFirstPrompt } from "../store/held-requests";
 import { restoreInactiveDraft } from "../store/ui/drafts";
 import { newSessionDraftKey, writeDraft } from "../lib/new-session-draft";
-import { needsProjectTrust } from "../lib/project-trust";
-import { choosesMode, choosesModel } from "../lib/provider-protocols";
+import { pendingTrust } from "../lib/project-trust";
+import { choosesMode, choosesModel, modeName, modeNote } from "../lib/provider-protocols";
 import { onlineProviders as onlineOf, rememberChoice, rememberedChoice } from "../lib/session-choice";
 import { isImeEnter } from "../lib/shortcuts";
 import { cn, shortPath, workspaceLabel } from "../lib/utils";
@@ -146,8 +146,8 @@ export function DraftSessionPane() {
   // Asked of the selected Project and Provider: a Provider that reads no
   // project config starts sessions in an untrusted Project as before, and the
   // project and Provider pickers stay usable so the user can switch.
-  const untrusted = needsProjectTrust(features, project, provider ? [provider] : []);
-  const inputClosed = busy || untrusted;
+  const untrusted = pendingTrust(features, project, provider ? [provider] : [])[0];
+  const inputClosed = busy || Boolean(untrusted);
 
   async function launch(initialPrompt?: string) {
     if (!project || !workspaceId || !provider || busy || untrusted) return;
@@ -232,7 +232,7 @@ export function DraftSessionPane() {
           <div className="space-y-1.5">
             <h1 className="text-[20px] font-semibold tracking-tight text-text">첫 프로젝트를 등록해 보세요</h1>
             <p className="text-[13px] text-dim leading-relaxed">
-              로컬 폴더나 Git 저장소를 등록하면 바로 프롬프트를 입력해 OpenCode 에이전트 세션을 시작할 수 있습니다.
+              로컬 폴더나 Git 저장소를 등록하면 바로 프롬프트를 입력해 에이전트 세션을 시작할 수 있습니다.
             </p>
           </div>
           <Button variant="primary" size="md" onClick={() => setAddProjectOpen(true)}>
@@ -287,7 +287,7 @@ export function DraftSessionPane() {
           )}
         </div>
 
-        {untrusted && project && <ProjectTrustNotice project={project} />}
+        {untrusted && project && <ProjectTrustNotice project={project} question={untrusted} />}
 
         {/* Hero Prompt-First Composer Card */}
         <div className="rounded-2xl bg-panel border border-border2 shadow-sm focus-within:border-accent/65 transition-colors">
@@ -386,13 +386,14 @@ export function DraftSessionPane() {
             {provider && choosesMode(provider) && provider.agents.length > 0 && (
               <select
                 aria-label="에이전트 모드 선택"
+                title={modeNote(provider, agent)}
                 value={agent}
                 onChange={(e) => setAgent(e.target.value)}
                 disabled={busy}
                 className="h-7 rounded-md bg-panel2 border border-border hover:border-border2 px-2 text-[12px] text-dim hover:text-text outline-none cursor-pointer"
               >
                 {provider.agents.map((a) => (
-                  <option key={a} value={a}>{a}</option>
+                  <option key={a} value={a}>{modeName(provider, a)}</option>
                 ))}
               </select>
             )}

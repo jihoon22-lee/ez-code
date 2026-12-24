@@ -127,6 +127,7 @@ type Provider struct {
 	client                              *http.Client
 	logs                                *nativeLogBuffer
 	requests                            *uncontractedRequests
+	signIn                              *atomic.Pointer[string] // what the user must do to sign in (Claude Code)
 	// trust is the Daemon's set of accepted directories, and trustSaid the
 	// user's word for one that is not registered yet (see configTrust).
 	trust     *configTrust
@@ -250,8 +251,11 @@ func startProviderWithLogs(ctx context.Context, c Config, workspace, base string
 	if cli := acpCLIs[c.Protocol]; cli != nil {
 		return startACPProvider(ctx, cli, c, workspace, surfaces, logs)
 	}
-	if c.Protocol == protocolPiRPC {
+	switch c.Protocol {
+	case protocolPiRPC:
 		return startPiRPCProviderWithSurfaces(ctx, c, workspace, surfaces, logs)
+	case protocolClaude:
+		return startClaudeProvider(ctx, c, surfaces, logs)
 	}
 	if surfaces == nil {
 		return startProviderWithBridgeAndLogs(ctx, c, workspace, base, nil, logs)
@@ -541,6 +545,11 @@ type nativeModelSpeed struct {
 	Faster bool   `json:"faster"`
 }
 
+type agentText struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
+
 type nativeCatalog struct {
 	speeds         map[string]nativeModelSpeed
 	variants       map[string][]string
@@ -550,6 +559,8 @@ type nativeCatalog struct {
 	// only primary agents; an existing session may keep using its own stored
 	// agent (for example a sub-agent session in "general") while Native lists it.
 	listedAgents []string
+	// agentTexts is what a CLI calls its modes, where that is not their ID.
+	agentTexts   map[string]agentText
 	defaultModel string
 	// todo says that the agents have a tool to keep a to-do list with.
 	todo bool
@@ -631,9 +642,20 @@ func (p *Provider) discoverChoices(ctx context.Context) (*nativeCatalog, error) 
 			continue
 		}
 		options.agents = append(options.agents, id)
+		if name := clippedText(str(m["name"]), 60); name != "" && !strings.EqualFold(name, id) {
+			if options.agentTexts == nil {
+				options.agentTexts = map[string]agentText{}
+			}
+			options.agentTexts[id] = agentText{name, clippedText(str(m["description"]), 400)}
+		}
 	}
 	slices.Sort(options.agents)
 	slices.Sort(options.listedAgents)
+	if i := slices.Index(options.agents, claudeDefault); p.Protocol == protocolClaude && i > 0 {
+		// The screens start with the first one. That has to be the mode the user
+		// has set in Claude Code, not one that accepts edits without asking.
+		options.agents = slices.Insert(slices.Delete(options.agents, i, i+1), 0, claudeDefault)
+	}
 	return options, nil
 }
 

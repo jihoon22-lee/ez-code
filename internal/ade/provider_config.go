@@ -225,6 +225,8 @@ func resolveAgentEditableConfig(c Config, requestedFile string) (path, format, d
 			def = "{\n  \"$schema\": \"https://pi.dev/schemas/mcp.schema.json\",\n  \"mcpServers\": {}\n}\n"
 		}
 		return filepath.Join(agentDir, name), "json", def, files, nil
+	case protocolClaude:
+		return "", "", "", nil, errors.New("Claude Code 설정은 ez-code에서 편집하지 않습니다. Claude Code에서 직접 바꾸세요.")
 	default:
 		p, err := resolveProviderConfigPath(c)
 		return p, "json", "{}\n", []string{"opencode.json"}, err

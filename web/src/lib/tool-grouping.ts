@@ -46,6 +46,7 @@ const EDIT_TOOLS = new Set([
   "multiedit",
   "str_replace",
   "notebook_edit",
+  "notebookedit",
   "delete_file",
   "rm_file",
 ]);
@@ -62,10 +63,13 @@ const SHELL_TOOLS = new Set([
   "command",
   "execute",
   "terminal",
+  "monitor",
+  "powershell",
 ]);
 
 const WEB_TOOLS = new Set([
   "web_search",
+  "websearch",
   "search_web",
   "web_fetch",
   "webfetch",

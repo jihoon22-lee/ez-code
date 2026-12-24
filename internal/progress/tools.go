@@ -12,7 +12,7 @@ import (
 
 var kinds = func() map[string]string {
 	names := map[string]string{
-		"shell": "shell bash exec exec_command shell_command run_command run_shell_command command terminal",
+		"shell": "shell bash exec exec_command shell_command run_command run_shell_command command terminal monitor powershell",
 		"edit":  "edit edit_file write write_file write_to_file create_file apply_patch apply_diff patch multiedit str_replace notebook_edit notebookedit replace_file_content multi_replace_file_content delete_file rm_file",
 		"read":  "read read_file view view_file cat grep grep_search ripgrep rg glob find find_files search search_files codebase_search list ls list_dir list_files",
 		"web":   "webfetch web_fetch websearch web_search fetch fetch_url search_web read_url_content open_url",

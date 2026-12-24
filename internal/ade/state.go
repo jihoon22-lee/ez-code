@@ -426,6 +426,7 @@ func (s *State) providerViews() []providerView {
 			Name:                cfg.Name,
 			Version:             p.Version,
 			Agents:              choices.agents,
+			AgentTexts:          choices.agentTexts,
 			Variants:            choices.variants,
 			AgentFiles:          p.agentFiles,
 			Models:              choices.models,
@@ -450,6 +451,11 @@ func (s *State) providerViews() []providerView {
 		}
 		if c := s.controls[k]; c != nil {
 			v.providerManagement = &providerManagement{CatalogState: c.catalogState(choices), Lifecycle: c.lifecycle, Error: c.problem, LastSeen: c.lastSeen}
+			if p.signIn != nil && c.problem == "" {
+				if text := p.signIn.Load(); text != nil && *text != "" {
+					v.Error, v.SignInRequired = *text, true
+				}
+			}
 			v.Restarts = c.recentRestarts(time.Now())
 			if !c.nextRestart.IsZero() {
 				v.NextRestartAt = c.nextRestart.UnixMilli()
@@ -937,7 +943,7 @@ func (s *State) refreshCatalog(ctx context.Context, p *Provider) time.Duration {
 		return 5 * time.Second
 	}
 	old := p.choices()
-	if current && (statusChanged || !slices.Equal(old.agents, options.agents) || !slices.Equal(old.listedAgents, options.listedAgents) || !slices.Equal(old.models, options.models) || !maps.Equal(old.speeds, options.speeds) || !maps.EqualFunc(old.variants, options.variants, slices.Equal[[]string])) {
+	if current && (statusChanged || !slices.Equal(old.agents, options.agents) || !slices.Equal(old.listedAgents, options.listedAgents) || !maps.Equal(old.agentTexts, options.agentTexts) || !slices.Equal(old.models, options.models) || !maps.Equal(old.speeds, options.speeds) || !maps.EqualFunc(old.variants, options.variants, slices.Equal[[]string])) {
 		p.catalog.Store(options)
 		s.emit("", "providers", s.providerViews())
 	}
@@ -1412,10 +1418,20 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 	switch typ {
 	case "session.step.started":
 		if mid := eventMessageID(data); mid != "" {
-			s.timings.noteStepStarted(row.storedKey(), mid, eventAt)
+			at := eventAt
+			// An adapter hears of an answer with its first word, and says since
+			// when the agent has been at it.
+			if asked, ok := data["asked"].(float64); ok && asked > 0 {
+				at = min(at, int64(asked))
+			}
+			s.timings.noteStepStarted(row.storedKey(), mid, at)
 		}
 	case "session.tool.input.started":
 		s.noteToolName(key, data)
+		if mid := eventMessageID(data); mid != "" {
+			s.timings.noteDelta(row.storedKey(), mid, eventAt, false, s.liveGap[key])
+		}
+	case "session.reasoning.started":
 		if mid := eventMessageID(data); mid != "" {
 			s.timings.noteDelta(row.storedKey(), mid, eventAt, false, s.liveGap[key])
 		}

@@ -24,11 +24,12 @@ const (
 	protocolOpenCodeV2 = "v2"
 	protocolOMPACP     = "omp-acp"
 	protocolPiRPC      = "pi-rpc"
+	protocolClaude     = "claude-code"
 )
 
 // isAgentProtocol: an adapter in this process stands in for the OpenCode server.
 func isAgentProtocol(protocol string) bool {
-	return keepsSessionFiles(protocol) || plainACP(protocol)
+	return keepsSessionFiles(protocol) || plainACP(protocol) || protocol == protocolClaude
 }
 
 // keepsSessionFiles: the agent writes JSONL files the Daemon reads itself, below
@@ -51,6 +52,8 @@ func defaultProviderName(protocol, executable, version string) string {
 		return "OMP " + version
 	case protocolPiRPC:
 		return "Pi " + version
+	case protocolClaude:
+		return "Claude Code " + version
 	default:
 		return "OpenCode " + version
 	}
@@ -86,6 +89,8 @@ func detectProviderVersion(ctx context.Context, protocol, executable string) str
 		v = strings.TrimPrefix(v, "pi/")
 		v = strings.TrimPrefix(v, "pi v")
 		v = strings.TrimPrefix(v, "pi ")
+	case protocolClaude:
+		v = strings.TrimSuffix(v, " (Claude Code)")
 	default:
 		v = strings.TrimPrefix(v, "opencode v")
 	}
@@ -94,6 +99,9 @@ func detectProviderVersion(ctx context.Context, protocol, executable string) str
 }
 
 func defaultAgentProfile(protocol string) string {
+	if dir := os.Getenv(claudeHome); protocol == protocolClaude && filepath.IsAbs(dir) {
+		return filepath.Clean(dir) // the user keeps it elsewhere
+	}
 	home, _ := os.UserHomeDir()
 	if home == "" {
 		return ""
@@ -103,6 +111,8 @@ func defaultAgentProfile(protocol string) string {
 		return filepath.Join(home, ".omp", "agent")
 	case protocolPiRPC:
 		return filepath.Join(home, ".pi", "agent")
+	case protocolClaude:
+		return filepath.Join(home, ".claude")
 	default:
 		return ""
 	}
@@ -114,12 +124,15 @@ func resolveAgentDir(c Config) string {
 	if plainACP(c.Protocol) {
 		return filepath.Join(c.Profile, "cwd")
 	}
-	if dir := pathValue(c, agentHome); dir != "" {
+	if dir := pathValue(c, agentHomeVariable(c.Protocol)); dir != "" {
 		return filepath.Clean(dir)
 	}
 	if home := pathValue(c, "HOME"); home != "" && (c.Management != "external" || c.Profile == defaultAgentProfile(c.Protocol)) {
 		if c.Protocol == protocolOMPACP {
 			return filepath.Join(home, ".omp", "agent")
+		}
+		if c.Protocol == protocolClaude {
+			return filepath.Join(home, ".claude")
 		}
 		return filepath.Join(home, ".pi", "agent")
 	}
@@ -385,6 +398,27 @@ type gatedSubprocess struct {
 	cancel context.CancelFunc
 }
 
+// gatedOutput is what a process writes, for the one who reads it. What it
+// wrote last is still in the pipe when it has gone.
+type gatedOutput struct {
+	pipe  *os.File
+	once  sync.Once
+	ended chan struct{} // closed once the reader has seen the end
+}
+
+func (o *gatedOutput) Read(b []byte) (int, error) {
+	n, err := o.pipe.Read(b)
+	if err != nil {
+		o.once.Do(func() { close(o.ended) })
+	}
+	return n, err
+}
+
+func (o *gatedOutput) Close() error {
+	o.once.Do(func() { close(o.ended) })
+	return o.pipe.Close()
+}
+
 func startGatedSubprocess(parentCtx context.Context, c Config, args []string, cwd string, env []string, stderr io.Writer) (*gatedSubprocess, error) {
 	ctx, cancel := context.WithCancel(parentCtx)
 	server := exec.Command(c.Executable, args...)
@@ -411,12 +445,16 @@ func startGatedSubprocess(parentCtx context.Context, c Config, args []string, cw
 		cancel()
 		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
+	// Not cmd.StdoutPipe: Wait closes that one as soon as the process has gone,
+	// whether or not somebody has read the end of it.
+	output, written, err := os.Pipe()
 	if err != nil {
 		_ = stdin.Close()
 		cancel()
 		return nil, err
 	}
+	stdout := &gatedOutput{pipe: output, ended: make(chan struct{})}
+	cmd.Stdout = written
 	var ownership sync.Mutex
 	group := 0
 	cmd.Cancel = func() error {
@@ -438,6 +476,7 @@ func startGatedSubprocess(parentCtx context.Context, c Config, args []string, cw
 	if err != nil {
 		_ = stdin.Close()
 		_ = stdout.Close()
+		_ = written.Close()
 		cancel()
 		return nil, err
 	}
@@ -452,6 +491,7 @@ func startGatedSubprocess(parentCtx context.Context, c Config, args []string, cw
 			group = cmd.Process.Pid
 		}
 		ownership.Unlock()
+		_ = written.Close() // the process has its own
 		var recorded string
 		if startErr == nil {
 			gate.started()
@@ -474,6 +514,12 @@ func startGatedSubprocess(parentCtx context.Context, c Config, args []string, cw
 					}
 					group = 0
 					ownership.Unlock()
+					select {
+					case <-stdout.ended:
+					case <-time.After(cmd.WaitDelay):
+						// Nobody reads, or a process that left the group holds the pipe.
+					}
+					_ = stdout.Close()
 					_ = cmd.Wait()
 					if killed {
 						records.reaped(pid, recorded)
@@ -485,6 +531,7 @@ func startGatedSubprocess(parentCtx context.Context, c Config, args []string, cw
 		close(exited)
 	}()
 	if err := <-started; err != nil {
+		_ = stdout.Close()
 		cancel()
 		if cmd.Process != nil {
 			<-exited

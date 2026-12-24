@@ -267,6 +267,11 @@ func externalEnvironment(c Config) ([]string, error) {
 		if strings.HasPrefix(key, "OPENCODE_") || strings.HasPrefix(key, "EZ_") {
 			return nil, errors.New("reserved Native environment")
 		}
+		if c.Protocol == protocolClaude && (strings.HasPrefix(key, "ANTHROPIC_") || strings.HasPrefix(key, "CLAUDE")) {
+			// Claude Code finds its own sign-in. These variables would replace it,
+			// or be those of a Claude Code session the Daemon was started from.
+			return nil, errors.New("Claude Code는 터미널에서 로그인한 계정과 설정을 그대로 사용합니다. " + key + " 환경 변수는 전달할 수 없습니다.")
+		}
 		switch key {
 		case "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "ALL_PROXY",
 			"SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
@@ -327,6 +332,9 @@ func (p *Provider) nativeCapabilities() providerCapabilities {
 	}
 	if !p.supportsReadOnlyReview() {
 		reasons["readOnlyGitReview"] = "공식 배포 파일로 확인한 OpenCode에서만 사용할 수 있습니다."
+	}
+	if p.Protocol == protocolClaude {
+		return p.claudeCapabilities(reasons)
 	}
 	todo := p.choices().todo
 	return providerCapabilities{

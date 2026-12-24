@@ -577,7 +577,7 @@ export function UsageView() {
             {!empty && <PerformanceSection key={summary.range.by === "provider_model" ? "pair" : "base"} summary={summary} />}
 
             {quotas.length > 0 && (
-              <Card title="OMP 프로바이더 쿼터" sub="실행 중인 OMP ACP 프로바이더가 보고한 실시간 사용 한도">
+              <Card title="구독 사용 한도" sub="실행 중인 Provider가 보고한 실시간 사용 한도">
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" data-omp-quotas>
                   {quotas.flatMap((q) =>
                     q.reports.map((rep, idx) => {

@@ -364,7 +364,7 @@ func (s *State) launch(ctx context.Context, c *providerControl, workspace, model
 		return fail(nil, code, msg)
 	}
 	// Before the first request: every scoped copy of p carries them.
-	p.trust = s.trust
+	s.trust.guard(p)
 	p.boundary = true
 	ready, finish := context.WithTimeout(runCtx, 40*time.Second)
 	// V2 may report an empty catalog before applying the profile. Custom

@@ -8,6 +8,8 @@ import type { ReactNode } from "react";
 export interface MenuEntry {
   label: string;
   icon?: ReactNode;
+  /** What choosing it means, under the label. */
+  detail?: string;
   /** A real keyboard shortcut or a short hint such as "보는 중"; never invented. */
   shortcut?: string;
   danger?: boolean;

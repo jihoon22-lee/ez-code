@@ -8,7 +8,7 @@ import { toast } from "../../store/toast-store";
 import { Modal } from "../../ui/dialog";
 import { Field, FormError, TextArea } from "../../ui/form";
 import { Button, Input, Select, Switch } from "../../ui/primitives";
-import { ProviderPaths } from "./ProviderPaths";
+import { ProviderPaths, providerPathKeys } from "./ProviderPaths";
 
 export const TODO_TOOL = "에이전트가 할 일 목록을 만들어, 세션마다 3/7처럼 진행 단계가 보입니다.";
 
@@ -57,7 +57,8 @@ function Fields({ target, onClose }: { target: Provider | null; onClose: () => v
   const protocol = protocolOf(form.protocol);
   const openCode = protocol.id === "v2";
   const pins = openCode ? treatAsChoices(target, providers) : [];
-  const paths = hasPaths && !protocol.sharedOnly;
+  const paths = hasPaths && providerPathKeys(protocol.id).length > 0;
+  const management = protocol.sharedOnly ? "external" : form.management;
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -92,7 +93,7 @@ function Fields({ target, onClose }: { target: Provider | null; onClose: () => v
             ...both,
             id: form.id.trim(),
             protocol: protocol.id,
-            management: protocol.sharedOnly ? "external" : form.management,
+            management,
             ...(form.profile.trim() ? { profile: form.profile.trim() } : {}),
             ...(openCode && form.nativeConfig.trim() ? { nativeConfig: form.nativeConfig.trim() } : {}),
             ...(openCode ? { todoTool: form.todoTool } : {}),
@@ -178,7 +179,7 @@ function Fields({ target, onClose }: { target: Provider | null; onClose: () => v
       )}
       {paths && (
         <ProviderPaths
-          input={{ id: form.id.trim(), protocol: protocol.id, management: form.management, profile: form.profile.trim(), executable: form.executable.trim(), env: form.env }}
+          input={{ id: form.id.trim(), protocol: protocol.id, management, profile: form.profile.trim(), executable: form.executable.trim(), env: form.env }}
           onChange={(env) => set({ env })}
         />
       )}

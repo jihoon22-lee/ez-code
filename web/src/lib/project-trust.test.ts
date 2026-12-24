@@ -3,11 +3,11 @@ import { ApiError } from "./api";
 import { buildImportApplyBody } from "./contracts";
 import {
   hasProjectTrust,
-  needsProjectTrust,
+  pendingTrust,
   PROJECT_TRUST_CARRY_FEATURE,
   PROJECT_TRUST_FEATURE,
-  projectTrusted,
   registrationRequest,
+  trustedLine,
   wideConfirmable,
   wideRefusal,
   withTrustAnswer,
@@ -17,40 +17,50 @@ const ON = [PROJECT_TRUST_FEATURE];
 const OFF: string[] = [];
 const fields = { directory: " /home/u/app ", repository: " owner/repo ", useGitHubLogin: true };
 
-describe("needsProjectTrust", () => {
+describe("pendingTrust", () => {
   it("asks only with the token, an untrusted Project and a config-reading Provider", () => {
     expect(hasProjectTrust(ON)).toBe(true);
     expect(hasProjectTrust(OFF)).toBe(false);
-    expect(needsProjectTrust(ON, { configTrusted: false }, [{}])).toBe(true);
-    expect(needsProjectTrust(ON, { configTrusted: false }, [{ enableProjectConfig: true }])).toBe(true);
-    expect(needsProjectTrust(OFF, { configTrusted: false }, [{}])).toBe(false);
-    expect(needsProjectTrust(ON, { configTrusted: true }, [{}])).toBe(false);
+    expect(pendingTrust(ON, { configTrusted: false }, [{}])).toEqual(["repository"]);
+    expect(pendingTrust(ON, { configTrusted: false }, [{ enableProjectConfig: true }])).toEqual(["repository"]);
+    expect(pendingTrust(OFF, { configTrusted: false }, [{}])).toEqual([]);
+    expect(pendingTrust(ON, { configTrusted: true }, [{}])).toEqual([]);
     // An older Daemon sends no field: absent means nothing is shown.
-    expect(needsProjectTrust(ON, {}, [{}])).toBe(false);
-    expect(needsProjectTrust(ON, undefined, [{}])).toBe(false);
-    expect(needsProjectTrust(ON, { configTrusted: false }, [])).toBe(false);
-    expect(needsProjectTrust(ON, { configTrusted: false }, [{ enableProjectConfig: false }])).toBe(false);
-    expect(needsProjectTrust(ON, { configTrusted: false }, [{ enableProjectConfig: false }, {}])).toBe(true);
+    expect(pendingTrust(ON, {}, [{}])).toEqual([]);
+    expect(pendingTrust(ON, undefined, [{}])).toEqual([]);
+    expect(pendingTrust(ON, { configTrusted: false }, [])).toEqual([]);
+    expect(pendingTrust(ON, { configTrusted: false }, [{ enableProjectConfig: false }])).toEqual([]);
+    expect(pendingTrust(ON, { configTrusted: false }, [{ enableProjectConfig: false }, {}])).toEqual(["repository"]);
   });
 
   it("asks about a trust that came over from before the question for a Provider that did not read the config then", () => {
     const CARRY = [PROJECT_TRUST_FEATURE, PROJECT_TRUST_CARRY_FEATURE];
     const carried = { configTrusted: true, configTrustCarried: true };
-    expect(needsProjectTrust(CARRY, carried, [{ configTrustCarrier: true }])).toBe(false);
-    expect(needsProjectTrust(CARRY, carried, [{}])).toBe(true);
-    expect(needsProjectTrust(CARRY, carried, [{ configTrustCarrier: true }, {}])).toBe(true);
-    expect(needsProjectTrust(CARRY, carried, [{ enableProjectConfig: false }])).toBe(false);
+    expect(pendingTrust(CARRY, carried, [{ configTrustCarrier: true }])).toEqual([]);
+    expect(pendingTrust(CARRY, carried, [{}])).toEqual(["repository"]);
+    expect(pendingTrust(CARRY, carried, [{ configTrustCarrier: true }, {}])).toEqual(["repository"]);
+    expect(pendingTrust(CARRY, carried, [{ enableProjectConfig: false }])).toEqual([]);
     // An answer given since covers every Provider.
-    expect(needsProjectTrust(CARRY, { configTrusted: true }, [{}])).toBe(false);
+    expect(pendingTrust(CARRY, { configTrusted: true }, [{}])).toEqual([]);
     // A Daemon that does not announce it is not asked about it.
-    expect(needsProjectTrust(ON, carried, [{}])).toBe(false);
+    expect(pendingTrust(ON, carried, [{}])).toEqual([]);
   });
 
-  it("calls a Project trusted only when the Daemon says so", () => {
-    expect(projectTrusted(ON, { configTrusted: true })).toBe(true);
-    expect(projectTrusted(OFF, { configTrusted: true })).toBe(false);
-    expect(projectTrusted(ON, { configTrusted: false })).toBe(false);
-    expect(projectTrusted(ON, {})).toBe(false);
+  it("asks about Claude Code on its own, whatever the usual answer is", () => {
+    const claude = { protocol: "claude-code" };
+    expect(pendingTrust(ON, { configTrusted: true }, [claude])).toEqual(["claude"]);
+    expect(pendingTrust(ON, { configTrusted: false, configTrustClaude: true }, [claude])).toEqual([]);
+    expect(pendingTrust(ON, { configTrusted: false }, [claude, { protocol: "v2" }])).toEqual(["repository", "claude"]);
+    expect(pendingTrust(ON, { configTrusted: false }, [{ protocol: "acp" }])).toEqual(["repository"]);
+  });
+
+  it("names what is trusted only when the Daemon says so", () => {
+    expect(trustedLine(ON, { configTrusted: true })).toMatch(/^이 저장소의 에이전트 설정을 신뢰합니다/);
+    expect(trustedLine(ON, { configTrusted: true, configTrustClaude: true })).toMatch(/^이 저장소의 에이전트 설정과 Claude Code 설정을 신뢰합니다/);
+    expect(trustedLine(ON, { configTrusted: false, configTrustClaude: true })).toMatch(/^이 저장소의 Claude Code 설정을 신뢰합니다/);
+    expect(trustedLine(OFF, { configTrusted: true })).toBe("");
+    expect(trustedLine(ON, { configTrusted: false })).toBe("");
+    expect(trustedLine(ON, {})).toBe("");
   });
 });
 

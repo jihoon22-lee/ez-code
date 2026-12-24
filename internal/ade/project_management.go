@@ -116,6 +116,9 @@ type projectPatch struct {
 	// ConfigTrusted can only be set to true (see applyProjectPatch).
 	ConfigTrusted projectEdit[bool]
 	GitHubLogin   projectEdit[bool]
+	// ConfigTrustClaude too. Only a question that names what Claude Code runs
+	// may set it.
+	ConfigTrustClaude projectEdit[bool]
 }
 
 func applyProjectPatch(project *Project, patch projectPatch, catalogs map[string]nativeCatalog) error {
@@ -156,6 +159,12 @@ func applyProjectPatch(project *Project, patch projectPatch, catalogs map[string
 	if patch.GitHubLogin.set {
 		project.GitHubLogin = patch.GitHubLogin.value
 	}
+	if patch.ConfigTrustClaude.set {
+		if !patch.ConfigTrustClaude.value && project.ConfigTrustClaude {
+			return errors.New("저장소 설정의 신뢰는 거둘 수 없습니다. Project 등록을 해제한 뒤 다시 등록하세요.")
+		}
+		project.ConfigTrustClaude = patch.ConfigTrustClaude.value
+	}
 	catalog := catalogs[project.DefaultProvider]
 	if patch.DefaultModel.set {
 		model := patch.DefaultModel.value
@@ -195,6 +204,11 @@ func (r *projectRegistry) updateProject(id string, patch projectPatch, catalogs 
 	// The user's answer, given now, about every Provider.
 	if patch.ConfigTrusted.set && patch.ConfigTrusted.value {
 		if _, err = tx.Exec("DELETE FROM config_trust_carried WHERE project=?", id); err != nil {
+			return Project{}, err
+		}
+	}
+	if patch.ConfigTrustClaude.set && patch.ConfigTrustClaude.value {
+		if _, err = tx.Exec("INSERT OR IGNORE INTO config_trust_claude(project) VALUES(?)", id); err != nil {
 			return Project{}, err
 		}
 	}

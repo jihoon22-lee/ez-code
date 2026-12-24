@@ -40,7 +40,7 @@ func (s *State) providerCatalog(w http.ResponseWriter, _ *http.Request) {
 		p := s.providers[id]
 		cfg, choices := s.providerViewConfig(id, p), p.choices()
 		env := map[string]string{}
-		for _, name := range []string{"HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", agentHome} {
+		for _, name := range []string{"HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", agentHome, claudeHome} {
 			if path := catalogPath(cfg.Env[name], false); path != "" {
 				env[name] = path
 			}

@@ -49,6 +49,9 @@ func (p *Provider) supportsReadOnlyReview() bool {
 	if p.Protocol == protocolPiRPC {
 		return true
 	}
+	if p.Protocol == protocolClaude {
+		return false // the user's own hooks and MCP servers run in every chat
+	}
 	return p.verifiedPin().readOnlyReview
 }
 

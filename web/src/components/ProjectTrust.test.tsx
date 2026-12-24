@@ -98,6 +98,32 @@ describe("new-session trust notice", () => {
     expect(after).not.toMatch(/<textarea[^>]*disabled=""/);
   });
 
+  it("asks about Claude Code by the files it reads, and sends that answer", async () => {
+    const claude = provider({ id: "cc", name: "Claude Code", protocol: "claude-code" });
+    const html = render({ projects: [project({ configTrusted: true })], providers: [claude] });
+    expect(html).toContain('data-trust-question="claude"');
+    for (const name of [".claude/settings.json", ".claude/settings.local.json", ".mcp.json", "상위 폴더", "Hook", "MCP 서버"]) expect(html).toContain(name);
+    expect(html).toMatch(/<textarea[^>]*disabled=""/);
+
+    const sent: unknown[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+      sent.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify(project({ configTrusted: true, configTrustClaude: true })), { status: 200, headers: { "content-type": "application/json" } });
+    });
+    expect(await trustProjectConfig(project(), "claude")).toBe(true);
+    expect(sent).toEqual([{ configTrustClaude: true }]);
+    expect(renderToStaticMarkup(<DraftSessionPane />)).not.toContain(NOTICE);
+  });
+
+  it("names the modes as the CLI does", () => {
+    const html = render({
+      projects: [project({ configTrusted: true, configTrustClaude: true })],
+      providers: [provider({ protocol: "claude-code", agents: ["default", "acceptEdits"], agentTexts: { acceptEdits: { name: "파일 수정 자동 승인", description: "묻지 않고 고칩니다." } } })],
+    });
+    expect(html).toContain(">default</option>");
+    expect(html).toContain('<option value="acceptEdits">파일 수정 자동 승인</option>');
+  });
+
   it("keeps the notice when the PATCH is refused", async () => {
     render({ projects: [project({ configTrusted: false })], providers: [provider()] });
     vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ message: "거부" }), { status: 409, headers: { "content-type": "application/json" } }));

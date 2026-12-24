@@ -37,6 +37,11 @@ export interface Project {
    * covers only the Providers marked configTrustCarrier.
    */
   configTrustCarried?: boolean;
+  /**
+   * ConfigTrustClaude says that the user accepted what Claude Code takes
+   * from the repository (hooks, MCP servers). ConfigTrusted does not say so.
+   */
+  configTrustClaude?: boolean;
 }
 
 export interface ProviderHealth {
@@ -182,6 +187,11 @@ export interface Provider {
   defaultModel: string;
   models: string[];
   agents: string[];
+  /** Agents by the names their CLI gives them, where those are not the IDs. */
+  agentTexts?: Record<string, {
+    name: string;
+    description?: string;
+  }>;
   variants: Record<string, string[]> | null;
   agentFiles?: Record<string, AgentFileSupport> | null;
   modelSpeeds: Record<string, ModelSpeed> | null;

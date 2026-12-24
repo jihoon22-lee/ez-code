@@ -410,3 +410,37 @@ func TestAgentEmptyCatalogRefusesPlaceholderChoices(t *testing.T) {
 		}
 	}
 }
+
+// A process that ends at once is gone before anybody has read what it said.
+func TestAgentProcessKeepsLastLine(t *testing.T) {
+	c := Config{ID: "quick", Executable: filepath.Join(t.TempDir(), "quick"), Profile: t.TempDir()}
+	run := func(script string) *gatedSubprocess {
+		t.Helper()
+		if err := os.WriteFile(c.Executable, []byte("#!/bin/sh\n"+script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		p, err := startGatedSubprocess(t.Context(), c, nil, c.Profile, os.Environ(), io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(p.stop)
+		return p
+	}
+	p := run("echo last words\n")
+	time.Sleep(300 * time.Millisecond)
+	if said, err := io.ReadAll(p.stdout); err != nil || string(said) != "last words\n" {
+		t.Fatalf("read %q, %v", said, err)
+	}
+	select {
+	case <-p.exited:
+	case <-time.After(time.Second):
+		t.Fatal("the process has not ended with its output")
+	}
+	// Nobody reads this one, and what it left behind holds the pipe.
+	p = run("setsid sleep 5 &\necho unread\n")
+	select {
+	case <-p.exited:
+	case <-time.After(4500 * time.Millisecond):
+		t.Fatal("an unread output holds the end of the process")
+	}
+}

@@ -129,7 +129,7 @@ export function SettingsModal() {
             <Server size={15} className="text-accent" />
             <span>
               <span className="block text-[13px] font-semibold text-text">Provider 관리</span>
-              <span className="block text-[12px] text-dim">OpenCode · OMP · Pi 등록, 시작/재시작, 진단 로그</span>
+              <span className="block text-[12px] text-dim">에이전트 CLI 등록, 시작/재시작, 진단 로그</span>
             </span>
           </span>
           <ChevronRight size={15} className="text-dim" />
@@ -177,7 +177,7 @@ export function SettingsModal() {
               checked={richUIGuide}
               onChange={toggleRichUIGuide}
               label="채팅 응답에 A2UI 카드·차트·다이어그램 가이드 기본 사용"
-              description="OpenCode·Pi·OMP가 표·비교·계획·리뷰·차트를 리치 UI로 그리도록 안내합니다. 각 세션 입력창의 A2UI 버튼에서 개별적으로 켜고 끌 수 있습니다."
+              description="에이전트가 표·비교·계획·리뷰·차트를 리치 UI로 그리도록 안내합니다. 각 세션 입력창의 A2UI 버튼에서 개별적으로 켜고 끌 수 있습니다."
             />
           </div>
           <div className="pt-2 border-t border-border/70">

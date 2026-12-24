@@ -69,7 +69,9 @@ describe("the answer about a Project's repository config", () => {
     es.emit("projects", [project({ configTrusted: true }), project({ id: "p2", configTrusted: true })]);
     // Nothing changed: nothing is heard.
     es.emit("projects", [project({ configTrusted: true }), project({ id: "p2", configTrusted: true })]);
+    // The answer about Claude Code opens what it kept closed, too.
+    es.emit("projects", [project({ configTrusted: true, configTrustClaude: true }), project({ id: "p2", configTrusted: true })]);
     stop();
-    expect(heard).toEqual(["p1", "p2"]);
+    expect(heard).toEqual(["p1", "p2", "p1"]);
   });
 });

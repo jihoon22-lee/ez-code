@@ -180,7 +180,7 @@ func (b *benchGateway) registered(ctx context.Context, q benchQuery) (string, st
 	if json.Unmarshal(data, &catalog) != nil || catalog.Providers == nil {
 		return "", "catalog_unavailable"
 	}
-	harness := map[string]string{protocolOpenCodeV2: "opencode", protocolPiRPC: "pi", protocolOMPACP: "omp"}
+	harness := map[string]string{protocolOpenCodeV2: "opencode", protocolPiRPC: "pi", protocolOMPACP: "omp", protocolClaude: "claude-code"}
 	found, version := false, ""
 	for _, p := range catalog.Providers {
 		if p.ID != q.provider {

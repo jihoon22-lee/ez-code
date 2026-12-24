@@ -221,7 +221,7 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			in.Protocol = protocolOpenCodeV2
 		}
 		if !validProviderProtocol(in.Protocol) {
-			http.Error(w, "지원하는 프로토콜은 v2, omp-acp, pi-rpc, antigravity-acp, acp입니다.", 400)
+			http.Error(w, "지원하는 프로토콜은 v2, omp-acp, pi-rpc, claude-code, antigravity-acp, acp입니다.", 400)
 			return
 		}
 		in.Executable = strings.TrimSpace(in.Executable)
@@ -351,7 +351,9 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			s.providerFileMu.Unlock()
 			return
 		}
-		if isAgentProtocol(cfg.Protocol) && cfg.Management == "external" {
+		if cfg.Protocol == protocolClaude && cfg.Management == "external" {
+			// Claude Code makes its folder itself when the user first runs it.
+		} else if isAgentProtocol(cfg.Protocol) && cfg.Management == "external" {
 			if err := os.MkdirAll(resolveAgentDir(cfg), 0700); err != nil {
 				s.providerFileMu.Unlock()
 				http.Error(w, "프로필 디렉터리를 준비할 수 없습니다.", 500)

@@ -49,6 +49,9 @@ type Project struct {
 	// release asked about each Provider (see applyProjectConfigCarry). It
 	// covers only the Providers marked configTrustCarrier.
 	ConfigTrustCarried bool `json:"configTrustCarried,omitempty"`
+	// ConfigTrustClaude says that the user accepted what Claude Code takes
+	// from the repository (hooks, MCP servers). ConfigTrusted does not say so.
+	ConfigTrustClaude bool `json:"configTrustClaude,omitempty"`
 }
 
 func (p Project) workspace(id string) (Workspace, bool) {
@@ -73,6 +76,7 @@ type projectReader interface {
 func listProjects(db projectReader, id string) ([]Project, error) {
 	rows, err := db.Query(`SELECT p.id,p.name,p.directory,p.repository,p.favorite,p.sort_order,p.default_provider,p.default_model,p.default_agent,p.config_trusted,p.github_login,
 EXISTS(SELECT 1 FROM config_trust_carried c WHERE c.project=p.id),
+EXISTS(SELECT 1 FROM config_trust_claude c WHERE c.project=p.id),
 w.id,w.directory,w.previous_project,(SELECT id FROM registry_host LIMIT 1)
 FROM projects p JOIN workspaces w ON p.id=w.project
 WHERE (?='' OR p.id=?) ORDER BY p.favorite DESC,p.sort_order,p.name,p.directory,p.id,(w.directory=p.directory) DESC,w.directory`, id, id)
@@ -84,7 +88,7 @@ WHERE (?='' OR p.id=?) ORDER BY p.favorite DESC,p.sort_order,p.name,p.directory,
 	for rows.Next() {
 		var p Project
 		var w Workspace
-		if err := rows.Scan(&p.ID, &p.Name, &p.Directory, &p.Repository, &p.Favorite, &p.Order, &p.DefaultProvider, &p.DefaultModel, &p.DefaultAgent, &p.ConfigTrusted, &p.GitHubLogin, &p.ConfigTrustCarried, &w.ID, &w.Directory, &w.PreviousProject, &w.Host); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Directory, &p.Repository, &p.Favorite, &p.Order, &p.DefaultProvider, &p.DefaultModel, &p.DefaultAgent, &p.ConfigTrusted, &p.GitHubLogin, &p.ConfigTrustCarried, &p.ConfigTrustClaude, &w.ID, &w.Directory, &w.PreviousProject, &w.Host); err != nil {
 			return nil, err
 		}
 		if len(projects) == 0 || projects[len(projects)-1].ID != p.ID {
@@ -685,6 +689,9 @@ func (r *projectRegistry) unlink(id string, checked ...Workspace) error {
 		return err
 	}
 	if _, err = tx.Exec("DELETE FROM config_trust_carried WHERE project=?", id); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("DELETE FROM config_trust_claude WHERE project=?", id); err != nil {
 		return err
 	}
 	if _, err = tx.Exec("DELETE FROM projects WHERE id=?", id); err != nil {
