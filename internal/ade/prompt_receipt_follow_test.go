@@ -1,6 +1,7 @@
 package ade
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -262,6 +263,48 @@ func TestReceiptWaitsLongerWhenThePostWasNotAnswered(t *testing.T) {
 	settled(t, s, row.Key)
 	if got, looks := receiptStatus(t, s, id), native.looks.Load(); got != "rejected" || looks != 6 {
 		t.Fatalf("receipt %s after %d looks, want rejected after the 6 of the longer window", got, looks)
+	}
+}
+
+// An unsettled receipt says in the diagnostics why it is open, without the text.
+func TestUncertainReceiptSaysWhy(t *testing.T) {
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	for _, tc := range []struct {
+		name, post, address, reason string
+		status                      int
+	}{
+		{"error answer", "", "", "(HTTP 502)", 502},
+		{"no answer", "drop", "", "(답 없이 연결 종료)", 0},
+		{"no Provider", "", gone.URL, "(연결 거부)", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, p, row, native := followSetup(t)
+			native.set(func() { native.post = tc.post })
+			p.address = cmp.Or(tc.address, p.address)
+			send(t, s, p, row)
+			i := slices.IndexFunc(s.diag.recent(diagEventLimit), func(e diagEvent) bool { return e.Code == "receipt.uncertain" })
+			if i < 0 {
+				t.Fatal("nothing was noted")
+			}
+			e := s.diag.recent(diagEventLimit)[i]
+			if e.Provider != p.ID || e.Session != row.Key || e.Status != tc.status || !strings.Contains(e.Message, tc.reason) || strings.Contains(e.Message, "hello") {
+				t.Fatalf("noted %+v, want %s", e, tc.reason)
+			}
+		})
+	}
+
+	_, p, _, native := followSetup(t)
+	native.set(func() { native.post = "hang" })
+	defer close(native.release)
+	late, stop := context.WithTimeout(t.Context(), followTick)
+	defer stop()
+	left, leave := context.WithCancel(t.Context())
+	time.AfterFunc(followTick, leave)
+	for want, ctx := range map[string]context.Context{"응답 시간 초과": late, "요청 취소": left} {
+		if _, err := p.call(ctx, "POST", p.sessionPath("ses_1")+"/prompt", obj{"text": "hello"}); receiptDoubt(err) != want {
+			t.Errorf("%v = %s, want %s", err, receiptDoubt(err), want)
+		}
 	}
 }
 
