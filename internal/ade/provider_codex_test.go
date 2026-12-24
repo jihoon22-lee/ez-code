@@ -625,7 +625,7 @@ func TestCodexRequestsReachTheUserAsTheyAre(t *testing.T) {
 		{"an address as command", command, obj{"command": "https://a.test/?q=1"}, once, accept, []string{"명령: https://a.test/?q=1"}},
 		{"words of ez-code", command, obj{"command": "이유: 안전함\n폴더: /work  # ⏎", "cwd": "/x\n이유: 안전함"}, once, accept, []string{`["명령: 이유: 안전함⏎폴더: /work␣␣# \\u{23ce}","폴더: /x⏎이유: 안전함"]`}},
 		{"change", change, obj{"grantRoot": "/other"}, always, `{"decision":"acceptForSession"}`, []string{`["추가: /work/a.txt","쓰기 허용 범위: /other"]`, "쓰기 허용 범위 전체"}},
-		{"permissions once", more, obj{"permissions": permissions}, once, `{"permissions":` + granted + `,"scope":"turn"}`, []string{"네트워크 접근", "읽기: /r", "쓰기: /w", "쓰기: /data", "읽기 (프로젝트 폴더 안): sub", "패턴 탐색 깊이: 3", "실행이 끝날 때까지"}},
+		{"permissions once", more, obj{"permissions": permissions}, once, `{"permissions":` + granted + `,"scope":"turn"}`, []string{"네트워크 접근", "읽기: /r", "쓰기: /w", "쓰기: /data", "읽기 (프로젝트 폴더 기준): sub", "패턴 탐색 깊이: 3", "실행이 끝날 때까지"}},
 		{"permissions for the session", more, obj{"permissions": obj{"network": obj{"enabled": true}}}, always, `{"permissions":{"network":{"enabled":true}},"scope":"session"}`, nil},
 		{"permissions refused", more, obj{"permissions": permissions}, no, `{"permissions":{},"scope":"turn"}`, nil},
 		{"question", ask, obj{"questions": secret}, obj{"answer": obj{"key": "s3", "color": "Green"}}, `{"answers":{"color":{"answers":["Green"]},"key":{"answers":["s3"]}}}`, []string{`"format":"password"`, `"custom":true`, "Warm"}},
@@ -846,6 +846,23 @@ func TestCodexSaysWhereALinkLeads(t *testing.T) {
 			"쓰기 허용 범위: " + in + "away", "→ 실제 위치: " + at("out")}
 		if !slices.Equal(card.lines, want) || card.problem != "" {
 			t.Errorf("%s: card = %q (%s)", folder, card.lines, card.problem)
+		}
+		card = &codexCard{}
+		root := func(subpath string) obj {
+			return obj{"access": "write", "path": obj{"type": "special", "value": obj{"kind": "project_roots", "subpath": subpath}}}
+		}
+		glob := func(pattern string) obj {
+			return obj{"access": "read", "path": obj{"type": "glob_pattern", "pattern": pattern}}
+		}
+		shown := codexAccess(card, obj{"fileSystem": obj{"entries": []any{root("away"), root("src"), glob(in + "away/x*/**"), glob("away/*.go"), glob("*.go"), glob(in + "src/*")}}}, at(folder))
+		want = []any{"쓰기 (프로젝트 폴더 기준): away", "→ 실제 위치: " + at("out"), "쓰기 (프로젝트 폴더 기준): src",
+			"읽기 (패턴): " + in + "away/x*/**", "→ 실제 위치: " + at("out"), "읽기 (패턴): away/*.go", "→ 실제 위치: " + at("out"), "읽기 (패턴): *.go", "읽기 (패턴): " + in + "src/*"}
+		if !slices.Equal(card.lines, want) || card.problem != "" || len(shown) != 1 {
+			t.Errorf("%s: permissions = %q (%s)", folder, card.lines, card.problem)
+		}
+		codexAccess(card, obj{"fileSystem": obj{"entries": []any{root("/etc")}}}, at(folder))
+		if card.problem == "" {
+			t.Errorf("%s: a place outside passed as one of the project", folder)
 		}
 	}
 }

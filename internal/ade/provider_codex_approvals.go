@@ -54,6 +54,10 @@ func (c *codexCard) add(label, text string) {
 // path adds a path and, when links lead it elsewhere, the place it really is.
 func (c *codexCard) path(label, path, dir string) {
 	c.add(label, path)
+	c.leads(path, dir)
+}
+
+func (c *codexCard) leads(path, dir string) {
 	ends := codexEnds(dir, path)
 	if len(ends) == 0 {
 		c.note("→ 이 경로가 실제로 어디를 가리키는지 확인하지 못했습니다.")
@@ -64,7 +68,7 @@ func (c *codexCard) path(label, path, dir string) {
 	}
 	plain = filepath.Clean(plain)
 	folder, _ := linkEnd(dir) // every file is behind a link to the folder itself
-	below, inside := strings.CutPrefix(plain, filepath.Clean(dir)+"/")
+	below, inside := strings.CutPrefix(plain+"/", filepath.Clean(dir)+"/")
 	for _, end := range ends {
 		if end != plain && (!inside || end != filepath.Join(folder, below)) {
 			c.add("→ 실제 위치", end)
@@ -187,7 +191,7 @@ func codexCommandApproval(c *codexCard, p, payload obj, dir string) func(pending
 	c.add(label, command)
 	c.place(p, dir)
 	if extra := object(p["additionalPermissions"]); extra != nil {
-		codexAccess(c, extra)
+		codexAccess(c, extra, dir)
 	}
 	c.add("이유", str(p["reason"]))
 	// The actions are Codex' reading of the command above. The amendments are
@@ -254,7 +258,7 @@ func codexEnds(dir, path string) []string {
 
 func codexPermissionApproval(c *codexCard, p, payload obj, dir string) func(pendingAttentionAnswer) obj {
 	payload["action"], payload["save"] = "추가 권한", []any{"이 세션 동안 위의 권한"}
-	shown := codexAccess(c, object(p["permissions"]))
+	shown := codexAccess(c, object(p["permissions"]), dir)
 	if len(shown) == 0 {
 		c.refuse("내용이 없는 권한 요청")
 	}
@@ -275,7 +279,7 @@ func codexPermissionApproval(c *codexCard, p, payload obj, dir string) func(pend
 
 // codexAccess shows permissions and returns those it has shown, which is all
 // that is ever granted. One it does not know refuses the request.
-func codexAccess(c *codexCard, wants obj) obj {
+func codexAccess(c *codexCard, wants obj, dir string) obj {
 	shown := obj{}
 	unknown := func(key string, value any) {
 		c.refuse("ez-code가 모르는 권한 ‘" + codexLine(clippedText(key+" "+codexExact(value), 200)) + "’")
@@ -298,7 +302,7 @@ func codexAccess(c *codexCard, wants obj) obj {
 				shown[key] = obj{"enabled": true}
 			}
 		case key == "fileSystem":
-			if files := codexFileAccess(c, object(value), unknown); len(files) > 0 {
+			if files := codexFileAccess(c, object(value), dir, unknown); len(files) > 0 {
 				shown[key] = files
 			} else if object(value) == nil {
 				unknown(key, value)
@@ -310,7 +314,7 @@ func codexAccess(c *codexCard, wants obj) obj {
 	return shown
 }
 
-func codexFileAccess(c *codexCard, wants obj, unknown func(string, any)) obj {
+func codexFileAccess(c *codexCard, wants obj, dir string, unknown func(string, any)) obj {
 	names := map[string]string{"read": "읽기", "write": "쓰기", "deny": "접근 금지"}
 	shown := obj{}
 	for _, key := range slices.Sorted(maps.Keys(wants)) {
@@ -329,15 +333,14 @@ func codexFileAccess(c *codexCard, wants obj, unknown func(string, any)) obj {
 				if key == "entries" {
 					access, where = str(object(v)["access"]), object(v)["path"]
 				}
-				kind, place := codexPlace(where)
+				kind, place, from := codexPlace(where)
 				if place == "" || names[access] == "" || key == "entries" && len(object(v)) != 2 {
 					unknown(key, v)
 					continue
 				}
-				if kind == "" {
-					c.path(names[access], place, "")
-				} else {
-					c.add(names[access]+kind, place)
+				c.add(names[access]+kind, place)
+				if from != "" {
+					c.leads(from, dir)
 				}
 			}
 			if len(list) > 0 {
@@ -359,19 +362,25 @@ func codexFileAccess(c *codexCard, wants obj, unknown func(string, any)) obj {
 
 // codexPlace names the place of a permission and, for the label, its kind. It
 // returns nothing for one it does not know. Only a real path has no kind, so
-// that a folder cannot be called like one of the special places.
-func codexPlace(v any) (kind, place string) {
+// that a folder cannot be called like one of the special places. from is the
+// path that says where it is, for a pattern the folder it begins in.
+func codexPlace(v any) (kind, place, from string) {
 	where := object(v)
 	if len(where) != 2 {
-		return "", ""
+		return "", "", ""
 	}
 	switch where["type"] {
 	case "path":
 		if path := str(where["path"]); filepath.IsAbs(path) {
-			return "", path
+			return "", path, path
 		}
 	case "glob_pattern":
-		return " (패턴)", str(where["pattern"])
+		pattern := str(where["pattern"])
+		from = pattern
+		if i := strings.IndexAny(pattern, `*?[{\`); i >= 0 {
+			from = pattern[:strings.LastIndexByte(pattern[:i], '/')+1]
+		}
+		return " (패턴)", pattern, cmp.Or(from, ".")
 	case "special":
 		special := object(where["value"])
 		inside := ""
@@ -381,16 +390,19 @@ func codexPlace(v any) (kind, place string) {
 			case key == "subpath" && special["kind"] == "project_roots" && str(v) != "":
 				inside = str(v)
 			default:
-				return "", ""
+				return "", "", ""
 			}
 		}
+		if filepath.IsAbs(inside) { // which place that means is up to Codex
+			return "", "", ""
+		}
 		if inside != "" {
-			return " (프로젝트 폴더 안)", inside
+			return " (프로젝트 폴더 기준)", inside, "./" + inside
 		}
 		return " (범위)", map[string]string{"root": "파일 시스템 전체 (/)", "minimal": "실행에 필요한 시스템 파일", "project_roots": "프로젝트 폴더",
-			"tmpdir": "임시 폴더 ($TMPDIR)", "slash_tmp": "/tmp"}[str(special["kind"])]
+			"tmpdir": "임시 폴더 ($TMPDIR)", "slash_tmp": "/tmp"}[str(special["kind"])], ""
 	}
-	return "", ""
+	return "", "", ""
 }
 
 // codexToolApproval asks whether a tool of an MCP server may run. Codex sends
