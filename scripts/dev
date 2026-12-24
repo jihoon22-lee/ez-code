@@ -76,15 +76,15 @@ def owned(role):
     return None
 
 
-def stop(role, hard=False):
+def stop(role, hard=False, within=release.STOP_WAIT):
     # A release switch that is told to end while its role is stopping would
     # recover against a process that is gone a moment later. The signal takes
     # effect once the role has stopped, or has failed to.
     with release.shielded():
-        halt(role, hard)
+        halt(role, hard, within)
 
 
-def halt(role, hard):
+def halt(role, hard, within):
     pid = owned(role)
     if not pid:
         return
@@ -100,7 +100,8 @@ def halt(role, hard):
         return
     finally:
         os.close(descriptor)
-    for _ in range(100):
+    deadline = time.monotonic() + within
+    while time.monotonic() < deadline:
         if owned(role) is None:
             return
         time.sleep(0.05)
@@ -708,11 +709,11 @@ def stopped_work(pid):
 
 def end_stuck(pid):
     """End the Daemon whose work stopped: SIGTERM, and SIGKILL when it does
-    not end in time, as stopped work may keep it from ending in order. Ended
+    not end in 5 s, as stopped work may keep it from ending in order. Ended
     by the supervisor and not by the operator: a record of being told to end
     must not keep the supervisor from starting it again."""
     try:
-        stop("daemon")
+        stop("daemon", within=5)
     except RuntimeError:
         stop("daemon", hard=True)
     forget_ended("daemon", pid)

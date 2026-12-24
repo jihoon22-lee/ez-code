@@ -158,7 +158,7 @@ export const ProjectHeaderRow = memo(function ProjectHeaderRow({
             onClick={() => openDraftSession(project.id)}
             title={`${project.name}에 새 세션`}
             aria-label={`${project.name} 새 세션`}
-            className="h-6 w-6 inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel3 cursor-pointer"
+            className="h-7 w-7 inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel3 cursor-pointer"
           >
             <Plus size={13} />
           </button>
@@ -167,7 +167,7 @@ export const ProjectHeaderRow = memo(function ProjectHeaderRow({
             onClick={() => setProjectSettingsId(project.id)}
             title={`${project.name} 프로젝트 설정`}
             aria-label={`${project.name} 설정`}
-            className="h-6 w-6 inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel3 cursor-pointer"
+            className="h-7 w-7 inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel3 cursor-pointer"
           >
             <Settings2 size={12} />
           </button>
@@ -178,7 +178,7 @@ export const ProjectHeaderRow = memo(function ProjectHeaderRow({
               <button
                 type="button"
                 aria-label={`${project.name} 메뉴`}
-                className="h-6 w-6 pointer-coarse:h-8 pointer-coarse:w-8 inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel3 cursor-pointer pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
+                className="h-7 w-7 pointer-coarse:h-8 pointer-coarse:w-8 inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel3 cursor-pointer pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
               >
                 <MoreHorizontal size={13} />
               </button>

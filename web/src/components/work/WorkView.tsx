@@ -91,7 +91,7 @@ export function WorkView() {
   return (
     <div className="@container/work relative h-full flex min-h-0" data-work-view={tab}>
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="shrink-0 px-4 @2xl/work:px-6 pt-4 space-y-3 border-b border-border">
+        <div className="shrink-0 px-4 @2xl/work:px-6 pt-4 space-y-3 border-b border-border">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <h1 className="text-[20px] font-bold tracking-tight text-text">작업과 메모</h1>
@@ -170,7 +170,7 @@ export function WorkView() {
               />
             </div>
           </div>
-        </header>
+        </div>
         {loaded && error && (
           <p role="alert" className="shrink-0 px-4 @2xl/work:px-6 py-2 text-[12px] text-warning bg-warning/10 border-b border-warning/35 break-words">
             새로 읽지 못해 이전에 받은 내용을 보여 줍니다. {error}

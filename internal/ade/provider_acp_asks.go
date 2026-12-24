@@ -85,7 +85,11 @@ var acpGrants = map[string]string{
 
 func (a *acpAdapter) askPermission(ctx context.Context, p acp.PermissionParams) acp.Outcome {
 	sid, dir := a.publicSession(p.SessionID)
-	card := newACPCard(a.known(p.SessionID, &p.ToolCall), dir)
+	call := a.known(p.SessionID, &p.ToolCall)
+	if option := a.grantOwn(sid, call, p.Options); option != "" {
+		return acp.Selected(option)
+	}
+	card := newACPCard(call, dir)
 	var options []acp.PermissionOption
 	byKind, several := map[string][]string{}, false
 	for _, option := range p.Options {
@@ -165,6 +169,31 @@ func (a *acpAdapter) askPermission(ctx context.Context, p acp.PermissionParams) 
 		return acp.Cancelled
 	}
 	return acp.Selected(option)
+}
+
+// grantOwn is the option that allows a call of one of ez-code's tools this once,
+// if that is what the agent asks about.
+func (a *acpAdapter) grantOwn(sid string, call *acp.Update, options []acp.PermissionOption) (option string) {
+	if a.cli.own == nil || !a.cli.own(call) {
+		return ""
+	}
+	a.mu.Lock()
+	s := a.sessions[sid]
+	offered := s != nil && s.toolKey != "" && (s.run == nil || !s.run.stopping)
+	a.mu.Unlock()
+	if !offered {
+		return ""
+	}
+	for _, o := range options {
+		if o.Kind != "allow_once" {
+			continue
+		}
+		if option != "" {
+			return ""
+		}
+		option = o.ID
+	}
+	return option
 }
 
 // askOption lets the user choose by name when the agent has several options of
