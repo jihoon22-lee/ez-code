@@ -102,11 +102,13 @@ export const MarkdownChunk = memo(function MarkdownChunk({
   text,
   workspaceId,
   skipHighlight,
+  streaming,
   className = "text-[14px]",
 }: {
   text: string;
   workspaceId: string;
   skipHighlight?: boolean;
+  streaming?: boolean;
   className?: string;
 }) {
   const jumpToFile = useUI((s) => s.jumpToFile);
@@ -155,11 +157,11 @@ export const MarkdownChunk = memo(function MarkdownChunk({
     () =>
       renderMarkdownHtml(
         text,
-        { skipHighlight, maxHighlightChars, folder },
+        { skipHighlight, maxHighlightChars, folder, streaming },
       ),
     // shikiRev is not read: the highlighter loads outside React, and its revision renders the text again once it is ready.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [text, shikiRev, skipHighlight, maxHighlightChars, folder],
+    [text, shikiRev, skipHighlight, maxHighlightChars, folder, streaming],
   );
 
   const onClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
@@ -304,8 +306,8 @@ const MarkdownBlock = memo(function MarkdownBlock({
               if (prefix) {
                 return (
                   <span key={`md:${idx}`}>
-                    <MarkdownChunk text={prefix} workspaceId={workspaceId} skipHighlight={skipHighlight} />
-                    {tail ? <MarkdownChunk text={tail} workspaceId={workspaceId} skipHighlight={skipHighlight} /> : null}
+                    <MarkdownChunk text={prefix} workspaceId={workspaceId} skipHighlight={skipHighlight} streaming />
+                    {tail ? <MarkdownChunk text={tail} workspaceId={workspaceId} skipHighlight={skipHighlight} streaming /> : null}
                   </span>
                 );
               }
@@ -316,6 +318,7 @@ const MarkdownBlock = memo(function MarkdownBlock({
                 text={seg.text}
                 workspaceId={workspaceId}
                 skipHighlight={skipHighlight}
+                streaming={streaming && idx === lastIdx}
               />
             );
           }
@@ -347,12 +350,12 @@ const MarkdownBlock = memo(function MarkdownBlock({
   }
   const [prefix, tail] = splitStreamingMarkdown(text);
   if (!prefix) {
-    return <MarkdownChunk text={tail} workspaceId={workspaceId} skipHighlight={skipHighlight} />;
+    return <MarkdownChunk text={tail} workspaceId={workspaceId} skipHighlight={skipHighlight} streaming />;
   }
   return (
     <>
-      <MarkdownChunk text={prefix} workspaceId={workspaceId} skipHighlight={skipHighlight} />
-      {tail ? <MarkdownChunk text={tail} workspaceId={workspaceId} skipHighlight={skipHighlight} /> : null}
+      <MarkdownChunk text={prefix} workspaceId={workspaceId} skipHighlight={skipHighlight} streaming />
+      {tail ? <MarkdownChunk text={tail} workspaceId={workspaceId} skipHighlight={skipHighlight} streaming /> : null}
     </>
   );
 });

@@ -45,8 +45,9 @@ try {
         super(...params);
         const url = new URL(String(params[0]), location.href);
         if (url.pathname !== "/api/events" || !tabs.every(key => url.searchParams.getAll("session").includes(key))) return;
+        const tails = new Map();
         this.addEventListener("open", () => stats.opens++);
-        this.addEventListener("error", () => stats.errors++);
+        this.addEventListener("error", () => { tails.clear(); stats.errors++; });
         this.addEventListener("snapshot", () => stats.resets++);
         const receive = event => {
           const receivedAt = performance.timeOrigin + performance.now();
@@ -56,7 +57,11 @@ try {
           const protocol = slots[index];
           const ids = stats.assistantIds[protocol];
           if (!ids.includes(packet.id)) ids.push(packet.id);
-          const text = packet.delta ?? packet.text;
+          // A single FX000000| marker can span successive text deltas.
+          const last = tails.get(protocol);
+          const prefix = event.type === "text-delta" && last?.id === packet.id ? last.tail : "";
+          const text = prefix + (packet.delta ?? packet.text);
+          tails.set(protocol, { id: packet.id, tail: text.slice(1 - "FX000000|".length) });
           for (const match of text.matchAll(/FX(\d{6})\|/g)) {
             stats.received[protocol][Number(match[1])] ??= receivedAt;
           }
@@ -71,10 +76,6 @@ try {
   await page.waitForFunction(() => Object.values(window.__nativeSoak.received).every(rows => Object.keys(rows).length > 0), null, { timeout: 30000 });
   writeFileSync(join(fixtureRoot, "browser-soak-ready"), "", { mode: 0o600 });
   while (!existsSync(join(fixtureRoot, "browser-soak-stop"))) await wait(500);
-  const stats = await page.evaluate(() => window.__nativeSoak);
-  if (stats.opens < 2 || stats.errors < 1 || Object.values(stats.assistantIds).some(ids => ids.length !== 1)) {
-    throw Error("Browser did not recover both live panes across the Gateway outage");
-  }
   for (const { key } of sessions) {
     const response = await context.request.get(base + "/api/sessions/" + encodeURIComponent(key) + "/messages?limit=6");
     if (!response.ok()) throw Error("Canonical Native history could not be loaded");
@@ -98,6 +99,10 @@ try {
       },target);
       throw new Error("Canonical Native message did not reconcile: "+JSON.stringify(report),{cause:error});
     }
+  }
+  const stats = await page.evaluate(() => window.__nativeSoak);
+  if (stats.opens < 2 || stats.errors < 1 || Object.values(stats.assistantIds).some(ids => ids.length !== 1)) {
+    throw Error("Browser did not recover both live panes across the Gateway outage");
   }
   delete stats.assistantIds;
   writeFileSync(join(fixtureRoot, "browser-soak.json"), JSON.stringify(stats) + "\n", { mode: 0o600 });

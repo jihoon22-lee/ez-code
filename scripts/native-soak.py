@@ -8,6 +8,7 @@ import fcntl
 import hashlib
 import http.client
 import importlib.util
+from itertools import pairwise
 import json
 import math
 import os
@@ -32,6 +33,7 @@ from provider_registry import selected_versions
 VERSIONS = selected_versions("dual-v2")
 LONG_TITLES = {"v2-225": "OpenCode 2.2.5 indexed history fixture", "v1": "V1 indexed history fixture", "v2": "V2 indexed history fixture"}
 MARKERS = re.compile(r"FX(\d{6})\|")
+MARKER_TAIL = len("FX000000|") - 1
 
 
 def load_script(path, name):
@@ -316,8 +318,10 @@ def percentiles(rows):
 
 
 class SSEObserver:
-    def __init__(self, name, connect, convert):
+    def __init__(self, name, connect, convert, *, native=False):
         self.name, self.connect, self.convert = name, connect, convert
+        self.native = native
+        self.reading = None
         self.stop = threading.Event()
         self.disconnect = threading.Event()
         self.ready = threading.Event()
@@ -327,6 +331,8 @@ class SSEObserver:
         self.message_ids = collections.defaultdict(set)
         self.opens = 0
         self.closed = 0
+        self.interruptions = collections.Counter()
+        self.split_markers = 0
         self.resets = 0
         self.revision = 0
         self.error = None
@@ -336,23 +342,42 @@ class SSEObserver:
         self.thread.start()
         return self
 
+    def close(self):
+        self.stop.set()
+        with self.lock:
+            reading = self.reading
+        if reading is not None:
+            with contextlib.suppress(OSError):
+                reading.shutdown(socket.SHUT_RDWR)
+
     def listen(self):
         while not self.stop.is_set():
             conn = None
+            reason = "eof"
             try:
                 conn, path, headers = self.connect()
                 if self.cursor:
                     headers["Last-Event-ID"] = self.cursor
                 conn.request("GET", path, headers=headers)
-                stream = conn.getresponse()
-                if stream.status != 200:
-                    raise OSError(f"stream HTTP {stream.status}")
-                with self.lock:
-                    self.opens += 1
-                self.ready.set()
-                self.read(stream)
-            except (OSError, http.client.HTTPException):
-                pass
+                # Keep the socket even if getresponse hands ownership to a
+                # close-delimited response. Native cannot replay missed deltas.
+                transport = conn.sock
+                with conn.getresponse() as stream:
+                    if stream.status != 200:
+                        raise OSError(f"stream HTTP {stream.status}")
+                    with self.lock:
+                        if self.stop.is_set():
+                            return
+                        if self.native:
+                            # Bound the handshake, then observe idle periods
+                            # until the measurement ends or the peer closes.
+                            transport.settimeout(None)
+                            self.reading = transport
+                        self.opens += 1
+                    self.ready.set()
+                    self.read(stream)
+            except (OSError, http.client.HTTPException) as exc:
+                reason = type(exc).__name__
             except (ValueError, KeyError, TypeError) as exc:
                 self.error = type(exc).__name__
                 return
@@ -360,13 +385,17 @@ class SSEObserver:
                 if conn:
                     conn.close()
                 with self.lock:
+                    self.reading = None
                     self.closed += 1
+                    if not self.stop.is_set():
+                        self.interruptions["test" if self.disconnect.is_set() else reason] += 1
                 if self.disconnect.is_set():
                     self.disconnect.clear()
             self.stop.wait(.15)
 
     def read(self, stream):
         packet = {}
+        tails = {}
         while not self.stop.is_set() and not self.disconnect.is_set():
             line = stream.readline()
             if not line:
@@ -389,24 +418,40 @@ class SSEObserver:
                         self.revision = int(cursor.rpartition(":")[2])
                 if packet.get("event") in ("snapshot", "resync"):
                     self.resets += 1
-            converted = self.convert(packet.get("event"), json.loads(packet["data"]))
+            event = packet.get("event")
+            converted = self.convert(event, json.loads(packet["data"]))
             packet.clear()
             if converted:
                 protocol, message, content = converted
+                # A delta may end halfway through a marker. Never join two
+                # sessions, messages, connections or a replacement snapshot.
+                previous = "" if event == "text" else tails.get((protocol, message), "")
+                content = previous + content
+                tails[protocol, message] = content[-MARKER_TAIL:]
                 # An initial or reset snapshot can include markers missed during disconnection.
                 with self.lock:
                     self.message_ids[protocol].add(message)
                     for match in MARKERS.finditer(content):
+                        self.split_markers += match.start() < len(previous)
                         self.markers[protocol].setdefault(int(match[1]), now)
+
+    def counts(self):
+        with self.lock:
+            return {
+                "opens": self.opens, "interruptions": dict(self.interruptions), "split": self.split_markers,
+                "received": {p: len(items) for p, items in self.markers.items()},
+            }
 
     def summary(self, model):
         with self.lock:
             return {
                 "opens": self.opens, "disconnects": self.closed, "snapshots_or_resyncs": self.resets,
+                "interruptions": dict(self.interruptions), "split_markers": self.split_markers,
                 "providers": {
                     protocol: {
                         "text_ordinals_observed": len(self.markers[protocol]),
                         "assistant_ids": len(self.message_ids[protocol]),
+                        **text_gaps(self.markers[protocol]),
                         "model_emit_to_receipt_ms": percentiles([
                             max(0, received - model[protocol]["sent"][ordinal])
                             for ordinal, received in self.markers[protocol].items()
@@ -415,6 +460,13 @@ class SSEObserver:
                     } for protocol in VERSIONS if self.markers[protocol]
                 },
             }
+
+
+def text_gaps(markers):
+    # First observations in arrival order, including batched output and replay.
+    gaps = [b - a for a, b in pairwise(markers.values())]
+    return {"longest_text_gap_ms": round(max(gaps, default=0), 2),
+            "text_gaps_over_30s": sum(gap > 30_000 for gap in gaps)}
 
 
 def native_projection(protocol, expected_session, event, packet):
@@ -483,12 +535,41 @@ def proc_sample(pid):
             "cpu_ms": 1000 * (int(stat[11]) + int(stat[12])) / os.sysconf("SC_CLK_TCK")}
 
 
-def sample_processes(instance):
+def sample_processes(instance, original):
     root = instance.ROOT
     identities = json.loads((root / "daemon.pid").read_text()), json.loads((root / "gateway.pid").read_text())
+    # The Gateway is deliberately replaced. The Daemon and providers must
+    # keep their original identities, which we also recheck over IPC at each
+    # recovery and at the end. Don't fetch every session just to read a PID.
+    assert identities[0]["pid"] == original[0], "Daemon changed during streaming"
     processes = {"daemon": identities[0]["pid"], "gateway": identities[1]["pid"]}
-    processes.update({p["id"]: p["pid"] for p in instance.daemon_json("/api/state")["providers"]})
+    processes.update({name: pid for name, pid, _ in original[2]})
     return {role: proc_sample(pid) for role, pid in processes.items()}
+
+
+def record_runtime(instance, workspace, samples, observers):
+    """Write counters only. Keep the series even if the long run is interrupted."""
+    path = "/api/workspaces/" + quote(workspace, safe="") + "/insights/performance?delta=1"
+    # Use the same busy/total tick definition as progress-latency.py.
+    with Path("/proc/stat").open() as stats:
+        user, nice, system, idle, _, irq = map(int, stats.readline().split()[1:7])
+    busy = user + nice + system + irq
+    measurement = {
+        "timestamp": time.time(), "busy_ticks": busy, "total_ticks": busy + idle,
+        "process": {role: {k: v for k, v in item.items() if k != "pid"} for role, item in samples.items()},
+        "streams": {name: observer.counts() for name, observer in observers.items()},
+    }
+    try:
+        rows = dict(instance.daemon_json(path)["messages"][-1]["updateDataModel"]["value"])
+        measurement.update(goroutines=int(rows["Goroutine"]), heap_mib=float(rows["사용 중인 Go 힙"].split()[0]),
+                           sessions=int(rows["전체 세션"]), events=int(rows["재생 버퍼 이벤트"]))
+    except TimeoutError:
+        # An optional sample must not end the stream before we can check
+        # for data loss. Report the missing measurement, never a zero.
+        measurement["error"] = "TimeoutError"
+    with (instance.ROOT / "measured.jsonl").open("a") as telemetry:
+        print(json.dumps(measurement), file=telemetry)
+    return "error" in measurement
 
 
 def summarize_samples(samples):
@@ -596,7 +677,7 @@ def observer_difference(before, after, protocol):
 
 def native_connection(item, protocol):
     u = item["native"]
-    return http.client.HTTPConnection("127.0.0.1", u.port, timeout=10), (
+    return http.client.HTTPConnection("127.0.0.1", u.port, timeout=30), (
         "/global/event" if protocol == "v1" else "/api/event"
     ), u.headers.copy()
 
@@ -610,15 +691,17 @@ def run_measurement(root, instance, seeded, data, model, args, control):
         **{protocol: SSEObserver(
             protocol, lambda p=protocol: native_connection(seeded[p], p),
             lambda kind, packet, p=protocol: native_projection(p, seeded[p]["session"], kind, packet),
+            native=True,
         ) for protocol in VERSIONS},
     }
-    baseline = sample_processes(instance)
+    original = instance.identities()
+    baseline = sample_processes(instance, original)
     terminal_path = lambda item: "/api/workspaces/" + quote(item["workspace"], safe="") + "/terminals"
     for item in seeded.values():
         assert not instance.daemon_json(terminal_path(item))["items"]
-    original = instance.identities()
     children = []
     samples = []
+    runtime_timeouts = 0
     app_gaps = []
     overload_observed = False
     stalled_bytes = 0
@@ -681,7 +764,11 @@ def run_measurement(root, instance, seeded, data, model, args, control):
                 assert not data.errors, data.errors
                 assert elapsed < args.duration + 45, "Streaming model exceeded verification deadline"
                 if elapsed - last_stats >= args.telemetry_interval:
-                    samples.append(sample_processes(instance))
+                    samples.append(sample_processes(instance, original))
+                    if args.track_runtime:
+                        if record_runtime(instance, seeded[next(iter(VERSIONS))]["workspace"], samples[-1], observers):
+                            runtime_timeouts += 1
+                            print(f"Daemon performance sample timed out at {elapsed:.1f}s", flush=True)
                     last_stats = elapsed
                 if not direct_restart and elapsed >= args.duration * .38:
                     opens = observers["daemon"].opens
@@ -716,6 +803,7 @@ def run_measurement(root, instance, seeded, data, model, args, control):
             assert not args.native_reconnect or upstream_restart, "Native upstream recovery did not complete"
         assert data.calls == dict.fromkeys(VERSIONS,1), "Native model invocations were duplicated"
         expected = len(data.schedule())
+        ordinals = set(range(expected))
         result = "".join(data.output(i) for i in range(expected))
         def final_text_available():
             for p in VERSIONS:
@@ -728,12 +816,8 @@ def run_measurement(root, instance, seeded, data, model, args, control):
         overlap = min(row["complete"] for row in data.model.values()) - max(row["first_output"] for row in data.model.values())
         assert overlap >= args.duration, "Both real Native streams did not overlap for the requested wall time"
         for p in VERSIONS:
+            assert data.model[p]["sent"].keys() == ordinals, (p, "Model output schedule mismatch")
             assert data.model[p]["complete"] - data.model[p]["first_output"] >= args.duration, "Measured Native stream ran shorter than requested"
-            for name in ("daemon", "gateway", p):
-                observer = observers[name]
-                assert not observer.error, (name, observer.error)
-                assert len(observer.message_ids[p]) == 1, (name, p, "assistant ID changed")
-                assert len(observer.markers[p]) == expected, (name, p, "missing indexed stream text", len(observer.markers[p]), expected)
         assert instance.identities() == original and not data.errors
         with concurrent.futures.ThreadPoolExecutor(2) as pool:
             history = dict(zip(VERSIONS, pool.map(
@@ -741,13 +825,24 @@ def run_measurement(root, instance, seeded, data, model, args, control):
         (root / "browser-soak-stop").touch()
         for proc in children:
             assert proc.wait(timeout=40) == 0, "Browser benchmark failed"
+        # Collect history and the browser's independent observations even
+        # when an observer missed part of a long run. Log no payloads.
+        for p in VERSIONS:
+            for name in ("daemon", "gateway", p):
+                observer = observers[name]
+                assert not observer.error, (name, observer.error)
+                assert len(observer.message_ids[p]) == 1, (name, p, "assistant ID changed")
+                seen = set(observer.markers[p])
+                assert seen == ordinals, (
+                    name, p, "indexed stream text mismatch", observer.counts(), "expected", expected,
+                    "first differences", sorted(seen ^ ordinals)[:20])
     finally:
         data.cancel.set()
         for observer in observers.values():
-            observer.stop.set()
+            observer.close()
         for observer in observers.values():
             if observer.thread.is_alive():
-                observer.thread.join(timeout=12)
+                observer.thread.join(timeout=32 if observer.name in VERSIONS else 12)
         for proc in children:
             if proc.poll() is None:
                 proc.terminate()
@@ -757,7 +852,8 @@ def run_measurement(root, instance, seeded, data, model, args, control):
                     proc.kill()
                     proc.wait()
     time.sleep(12)
-    settled = sample_processes(instance)
+    assert instance.identities() == original, "Provider/Daemon changed after closing the streams"
+    settled = sample_processes(instance, original)
     assert all(not observer.thread.is_alive() for observer in observers.values()), "A benchmark SSE subscription did not close"
     for item in seeded.values():
         assert not instance.daemon_json(terminal_path(item))["items"]
@@ -777,6 +873,7 @@ def run_measurement(root, instance, seeded, data, model, args, control):
         "native_upstream_resume": upstream_restart,
         "slow_reader_unread_bytes_at_overflow": stalled_bytes, "idle_terminals_before_and_after": 0,
         "model_calls": dict(data.calls), "history": history, "resource_samples": len(samples), "resources": summarize_samples(samples),
+        "runtime_timeouts": runtime_timeouts,
         "idle_fds_before": {role: sample["fds"] for role, sample in baseline.items()},
         "idle_fds_after": {role: sample["fds"] for role, sample in settled.items()},
         "seed_seconds": {p: round(seeded[p]["seed_seconds"], 2) for p in VERSIONS},
@@ -798,7 +895,9 @@ def run_measurement(root, instance, seeded, data, model, args, control):
     browser = root / "browser-soak.json"
     if args.browser_soak:
         captured = json.loads(browser.read_text())
-        assert all(str(expected - 1) in captured["received"][p] for p in VERSIONS), "Chromium did not receive both final stream markers"
+        for p in VERSIONS:
+            seen = set(map(int, captured["received"][p]))
+            assert seen == ordinals, (p, "Chromium stream marker mismatch", len(seen), expected)
         summary["browser_soak"] = {
             "opens": captured["opens"], "errors": captured["errors"], "providers": {
                 p: {"text_ordinals_observed": len(captured["received"][p]),
@@ -918,6 +1017,7 @@ if __name__ == "__main__":
     parser.add_argument("--burst", type=int, default=520)
     parser.add_argument("--outage-seconds", type=float, default=4.0)
     parser.add_argument("--telemetry-interval", type=float, default=10)
+    parser.add_argument("--track-runtime", action="store_true", help="Sample Daemon performance, process and host counters in measured.jsonl")
     parser.add_argument("--sessions", type=int, default=100)
     parser.add_argument("--messages", type=int, default=5000)
     parser.add_argument("--files", type=int, default=1100)

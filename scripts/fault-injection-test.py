@@ -257,6 +257,11 @@ def expect(ok, what):
 
 def main():
     assert ISOLATED and os.environ.get("EZ_CODE_TEST_MODEL_CONTROL") == "1"
+    # The longer release check drops the reply repeatedly. Each trial
+    # creates its own session, request ID and one-shot transport fault.
+    losses = int(os.environ.get("EZ_CODE_TEST_LOST_REPLIES", "1"))
+    if not 1 <= losses <= 100:
+        raise ValueError("EZ_CODE_TEST_LOST_REPLIES must be between 1 and 100 per Provider")
     registered = registered_providers()
 
     def ready_providers():
@@ -508,10 +513,9 @@ def main():
         )
 
         # 4 and 5. Native takes the prompt, the Daemon sees a 503 or no answer.
-        for mode, extra, label in (
-            ("replace", {"status": 503}, "a 503 after Native accepted"),
-            ("lose", {}, "a lost answer after Native accepted"),
-        ):
+        accepted_faults = [("replace", {"status": 503}, "a 503 after Native accepted")]
+        accepted_faults.extend(("lose", {}, "a lost answer after Native accepted") for _ in range(losses))
+        for mode, extra, label in accepted_faults:
             path = fresh(mode)
             try:
                 arm(mode, **extra)

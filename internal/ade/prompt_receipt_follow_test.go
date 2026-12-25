@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -238,6 +239,98 @@ func TestReceiptClosesWhenNativeNeverTookThePrompt(t *testing.T) {
 	again, err := s.submitIdentifiedPrompt(context.Background(), p, row, id, "hello")
 	if err != nil || again.Status != "rejected" || native.posts.Load() != 1 {
 		t.Fatalf("after close: %+v %v, Native writes %d", again, err, native.posts.Load())
+	}
+}
+
+// A user can submit a new prompt as soon as GET reports that the previous
+// one was rejected. Hold the diagnostic write to make the interval between
+// the SQLite commit and the end of the follow-up deterministic.
+func TestRejectedReceiptDoesNotHoldTheNextPrompt(t *testing.T) {
+	s, p, row, native := followSetup(t)
+	resume := make(chan struct{})
+	release := sync.OnceFunc(func() { close(resume) })
+	defer release()
+	native.set(func() { native.firstActivity = resume })
+	id := send(t, s, p, row)
+	next := token()[:32]
+	func() {
+		s.diag.mu.Lock()
+		defer s.diag.mu.Unlock()
+		release()
+		eventually(t, "rejection was not saved", func() bool { return receiptStatus(t, s, id) == "rejected" })
+		r := httptest.NewRequest(http.MethodGet, "/api/sessions/"+row.Key+"/prompt-receipts/"+id, nil)
+		r.SetPathValue("key", row.Key)
+		r.SetPathValue("id", id)
+		w := httptest.NewRecorder()
+		s.promptReceiptRoute(s.sessionLookup)(w, r)
+		var rec promptReceipt
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &rec) != nil || rec.ID != id || rec.Status != "rejected" {
+			t.Fatalf("receipt read = %d %s", w.Code, w.Body)
+		}
+		if s.dispatchHeld(row.Key, next) {
+			t.Error("rejection was visible while the previous send still blocked the next prompt")
+		}
+	}()
+	settled(t, s, row.Key)
+	native.set(func() { native.post = "ok" })
+	rec, err := s.submitIdentifiedPrompt(t.Context(), p, row, next, "another prompt")
+	if err != nil || rec.Status != "accepted" || native.posts.Load() != 2 {
+		t.Fatalf("next send = %+v %v, Native writes %d", rec, err, native.posts.Load())
+	}
+}
+
+func TestOnlyTheRejectionBeingPublishedWaits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ready := make(chan struct{})
+		s := &State{dispatches: map[string]*openDispatch{"first": {rejectionReady: ready}}}
+		result := make(chan promptReceipt, 1)
+		first := promptReceipt{ID: "first", Status: "rejected"}
+		go func() { result <- s.described(first) }()
+		synctest.Wait()
+		select {
+		case <-result:
+			t.Fatal("rejection read overtook the dispatch")
+		default:
+		}
+		for _, rec := range []promptReceipt{
+			{ID: "first", Status: "uncertain"},
+			{ID: "first", Status: "accepted"},
+			{ID: "other", Status: "rejected"},
+		} {
+			if got := s.described(rec); got != rec {
+				t.Fatalf("unrelated receipt changed: %+v", got)
+			}
+		}
+		close(ready)
+		if got := <-result; got != first {
+			t.Fatalf("published receipt changed: %+v", got)
+		}
+	})
+}
+
+func TestFailedRejectionSaveKeepsTheTurnReserved(t *testing.T) {
+	s := promptTestState(t, filepath.Join(t.TempDir(), "receipts.sqlite"))
+	rec := promptReceipt{ID: token()[:32], Status: "uncertain"}
+	if _, err := s.registry.db.Exec("INSERT INTO prompt_receipts(request_id,binding,body_hash,message_id,status) VALUES(?,?,?,?,'uncertain')",
+		rec.ID, "session", "hash", "msg_test"); err != nil {
+		t.Fatal(err)
+	}
+	release := s.holdDispatch(rec.ID, "session", "first")
+	defer release()
+	turn := s.markSubmitting("session")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := s.rejectAbsent(ctx, &rec, "session", turn); !errors.Is(err, context.Canceled) {
+		t.Fatalf("saving with canceled context: %v", err)
+	}
+	if !s.holdsSubmitting("session", turn) || receiptStatus(t, s, rec.ID) != "uncertain" {
+		t.Fatal("failed save released the session or changed its receipt")
+	}
+	if err := s.rejectAbsent(t.Context(), &rec, "session", turn); err != nil {
+		t.Fatal(err)
+	}
+	if s.described(rec).Status != "rejected" || sending(s, "session") {
+		t.Fatal("successful retry did not close the receipt and release the session")
 	}
 }
 

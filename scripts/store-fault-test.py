@@ -110,14 +110,17 @@ def refused():
         def status(path):
             return api(path)["session"]["status"]
 
-        # Two for this check and two for the browser's, one of each pair to
-        # rename and one to stop.
+        # Desktop and mobile must not share a pair. The first successful
+        # rename would make the second browser submit an unchanged title.
         _, renamed = session(f"Store rename {version}")
         _, stopped = session(f"Store stop {version}")
-        browser_rename, _ = session(f"저장소 이름 {version}")
-        browser_stop, _ = session(f"저장소 중단 {version}")
-        pairs.append({"provider": provider["id"], "version": version, "rename": browser_rename["key"], "stop": browser_stop["key"],
-                      "renameTitle": f"저장소 이름 {version}", "stopTitle": f"저장소 중단 {version}"})
+        labels = (version, f"{version} 모바일") if len(providers) == 1 else (version,)
+        for label in labels:
+            rename_title, stop_title = f"저장소 이름 {label}", f"저장소 중단 {label}"
+            browser_rename, _ = session(rename_title)
+            browser_stop, _ = session(stop_title)
+            pairs.append({"provider": provider["id"], "version": version, "rename": browser_rename["key"], "stop": browser_stop["key"],
+                          "renameTitle": rename_title, "stopTitle": stop_title})
 
         unsaved = len(events("store.unsaved"))
         before = int(time.time() * 1000)

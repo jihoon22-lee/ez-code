@@ -510,6 +510,38 @@ def live_work_across_switches(new_control, project, refused, switches, old, new,
     )
 
 
+def published_work(project, paths):
+    """Record the published Gateway's view of a task and the user's unsent input."""
+    work = "/api/projects/" + quote(project["id"], safe="")
+    note = api(work + "/notes", {"title": "Before upgrade", "body": "이전 버전의 메모"})
+    task = api(work + "/tasks", {
+        "title": "Published task",
+        "criteria": ["Keep my changes"],
+        "links": [{"kind": "note", "target": note["id"]}, {"kind": "session", "target": next(iter(paths))}],
+    })
+    task_path = work + "/tasks/" + task["id"]
+    task = api(task_path + "/comments", {"text": "Written by the previous release."})
+    assert len(task["links"]) == 2 and task["history"][-1]["kind"] == "comment"
+    saved = {task_path: task, work + "/notes/" + note["id"]: note}
+    for i, (key, path) in enumerate(paths.items()):
+        draft = f"Unsent input {i + 1}\n아직 보내지 않은 글"
+        api(path + "/draft", {"text": draft}, method="PUT")
+        if i == 0:
+            api(path + "/pin", {"pinned": True}, method="PUT")
+        query = "/api/shared?" + urlencode({"session": key})
+        result = gateway_json(query)
+        assert [(r["session"], r["text"]) for r in result["drafts"]] == [(key, draft)]
+        pins = [(r["session"], r["pinned"]) for r in result["pins"]]
+        assert pins == ([(key, True)] if i == 0 else [])
+        saved[query] = result  # Includes the Provider storage scopes and revisions.
+    return saved
+
+
+def check_published_work(saved):
+    for path, expected in saved.items():
+        assert gateway_json(path) == expected, ("Published work or input changed", path)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("previous", type=Path, help="unpacked published bundle")
@@ -633,6 +665,8 @@ def main():
             for key, path in paths.items()
         }
         assert all(len(rows) == 1 for rows in recorded.values()), recorded
+        saved = published_work(project, paths) if knows_repeats else {}
+        check_published_work(saved)
         left_by_previous = registry()
 
         # The documented operator steps, from the candidate bundle.
@@ -715,6 +749,7 @@ def main():
         # The published Gateway and web client keep working on the new Daemon.
         assert served_index() == old_index
         assert {key: texts(path) for key, path in paths.items()} == before
+        check_published_work(saved)
         if asks_usage:
             assert published_usage() == prior_total
             pairs = usage_pairs()
@@ -725,6 +760,7 @@ def main():
         assert served_index() == (candidate / "app/web/index.html").read_bytes()
         # texts() reuses the browser session paired with the published Gateway.
         assert {key: texts(path) for key, path in paths.items()} == before
+        check_published_work(saved)
         if asks_usage:
             assert usage_pairs() == pairs, (usage_pairs(), pairs)
             assert bench() == (prior_bench or ("disabled", 0)), bench()
@@ -816,6 +852,7 @@ def main():
         assert running_release("gateway") == old
         assert served_index() == old_index
         assert {key: texts(path) for key, path in paths.items()} == before
+        check_published_work(saved)
         assert registry() == left_by_previous
         # The rollback put back the registry as the published release left
         # it. That release asks too and keeps its column, and a folder
@@ -829,6 +866,9 @@ def main():
         run(new_control, "release", "activate", "gateway", new)
         assert running_release("daemon") == new and running_release("gateway") == new
         wait_until(providers_ready, timeout=75, message="Providers lost by reactivation")
+        check_published_work(saved)
+        if saved:
+            print(f"{old}: task, linked note, comment, input scopes, drafts and pins match through rollback and reactivation", flush=True)
         came_back = next(row for row in api("/api/state")["projects"] if row["id"] == during_project["id"])
         assert came_back["configTrusted"] is False, came_back
         # It is left again, so that what follows compares the same registry.
@@ -1007,8 +1047,13 @@ def main():
         # A task, a note, and a schedule of a kind the published release does
         # not know: it gives the task again every week.
         work = "/api/projects/" + quote(again["id"], safe="")
-        task = api(work + "/tasks", {"title": "Kept by the candidate", "criteria": ["It is still there"]})
-        memo = api(work + "/notes", {"title": "Kept", "body": "Written by the candidate."})
+        new_task = {"title": "Kept by the candidate", "criteria": ["It is still there"]}
+        new_note = {"title": "Kept", "body": "Written by the candidate."}
+        if "work-requests-v1" in wanted["ipc"]["provides"]:
+            new_task["requestId"] = secrets.token_hex(16)
+            new_note["requestId"] = secrets.token_hex(16)
+        task = api(work + "/tasks", new_task)
+        memo = api(work + "/notes", new_note)
         weekly = api(
             "/api/schedules",
             {
@@ -1171,6 +1216,12 @@ def main():
         # as a missed run. So are the task and the note.
         assert {row["id"]: row for row in api("/api/schedules")["schedules"]} == {planned["id"]: planned, weekly["id"]: weekly}, api("/api/schedules")
         assert api(work + "/tasks/" + task["id"]) == task and api(work + "/notes/" + memo["id"]) == memo
+        if "requestId" in new_task:
+            # The published Daemon wrote to this DB in between. Reply with
+            # the original items now, including their exact history.
+            assert api(work + "/tasks", new_task) == task
+            assert api(work + "/notes", new_note) == memo
+            print("Candidate task and note receipts survived the published Daemon", flush=True)
         assert api(work + "/commands") == commands and api("/api/command-runs/" + checked["run"]["id"]) == checked
         assert ledger("SELECT github_login FROM projects WHERE id='" + again["id"] + "'") == [(1,)]
         assert served(card, bearer) == (200, "application/json"), "the A2A token did not survive the round trip"

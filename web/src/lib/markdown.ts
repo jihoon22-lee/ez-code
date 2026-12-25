@@ -41,6 +41,8 @@ function escapeHtml(text: string): string {
 
 interface MarkdownRenderEnv {
   skipHighlight?: boolean;
+  /** Intermediate answers belong to the mounted turn, not the shared scroll cache. */
+  streaming?: boolean;
   /** Skip Shiki highlighting for oversized fenced blocks (e.g. in CPU Saver Mode). */
   maxHighlightChars?: number;
   /** The folder of the workspace the text is about. Links to files in it open them. */
@@ -157,31 +159,44 @@ let shikiCorePromise: Promise<ShikiHighlighter | null> | null = null;
 const loadingLangs = new Set<string>();
 const shikiListeners = new Map<(lang: string) => void, Set<string> | null>();
 
-// Bounded LRU cache (count + approximate byte budget) for highlighted code
-// blocks so streaming and re-renders never re-run Shiki over unchanged blocks.
-const HIGHLIGHT_CACHE_LIMIT = 256;
-const HIGHLIGHT_CACHE_MAX_BYTES = 2 * 1024 * 1024;
-const highlightCache = new Map<string, string>();
-let highlightCacheBytes = 0;
+// Independent budgets for highlighted blocks and completed messages. Count
+// both the source in the key and the HTML, at two bytes per UTF-16 unit.
+const CACHE_LIMIT = 256;
+const CACHE_MAX_BYTES = 2 * 1024 * 1024;
 
-function setHighlightCache(key: string, html: string) {
-  const existing = highlightCache.get(key);
-  if (existing !== undefined) {
-    highlightCacheBytes -= existing.length * 2;
-    highlightCache.delete(key);
+class HtmlCache {
+  private readonly items = new Map<string, string>();
+  private bytes = 0;
+
+  get(key: string) {
+    const html = this.items.get(key);
+    if (html !== undefined) {
+      this.items.delete(key);
+      this.items.set(key, html);
+    }
+    return html;
   }
-  const entryBytes = html.length * 2;
-  if (entryBytes > HIGHLIGHT_CACHE_MAX_BYTES / 2) return;
-  highlightCache.set(key, html);
-  highlightCacheBytes += entryBytes;
-  while (highlightCache.size > HIGHLIGHT_CACHE_LIMIT || highlightCacheBytes > HIGHLIGHT_CACHE_MAX_BYTES) {
-    const oldestKey = highlightCache.keys().next().value;
-    if (oldestKey === undefined) break;
-    const oldestVal = highlightCache.get(oldestKey);
-    highlightCache.delete(oldestKey);
-    if (oldestVal !== undefined) highlightCacheBytes -= oldestVal.length * 2;
+
+  set(key: string, html: string) {
+    const size = (key.length + html.length) * 2;
+    if (size > CACHE_MAX_BYTES / 2) return;
+    const prior = this.items.get(key);
+    if (prior !== undefined) {
+      this.items.delete(key);
+      this.bytes -= (key.length + prior.length) * 2;
+    }
+    this.items.set(key, html);
+    this.bytes += size;
+    while (this.items.size > CACHE_LIMIT || this.bytes > CACHE_MAX_BYTES) {
+      const oldest = this.items.entries().next().value;
+      if (!oldest) break;
+      this.items.delete(oldest[0]);
+      this.bytes -= (oldest[0].length + oldest[1].length) * 2;
+    }
   }
 }
+
+const highlightCache = new HtmlCache();
 
 const LANG_ALIASES: Record<string, string> = {
   ts: "typescript",
@@ -318,12 +333,7 @@ export function highlightCodeSync(code: string, rawLang: string): string | null 
   }
   const cacheKey = `${grammar}\u0000${code}`;
   const cached = highlightCache.get(cacheKey);
-  if (cached !== undefined) {
-    // Refresh LRU position
-    highlightCache.delete(cacheKey);
-    highlightCache.set(cacheKey, cached);
-    return cached;
-  }
+  if (cached !== undefined) return cached;
   if (!shikiInstance) {
     requestGrammar(grammar);
     return null;
@@ -339,7 +349,7 @@ export function highlightCodeSync(code: string, rawLang: string): string | null 
       themes: { dark: "tokyo-night", light: "github-light" },
       defaultColor: false,
     });
-    setHighlightCache(cacheKey, html);
+    highlightCache.set(cacheKey, html);
     return html;
   } catch {
     return null;
@@ -350,31 +360,20 @@ const parser = createParser();
 
 // Bounded LRU cache for rendered markdown HTML so virtualized scroll remounts
 // avoid re-running MarkdownIt over unchanged messages.
-const MARKDOWN_CACHE_LIMIT = 256;
 const MARKDOWN_CACHE_MAX_SOURCE = 48_000;
-const markdownHtmlCache = new Map<string, string>();
+const markdownHtmlCache = new HtmlCache();
 
 export function renderMarkdownHtml(source: string, opts?: MarkdownRenderEnv): string {
   if (!source) return "";
   const skip = opts?.skipHighlight ? 1 : 0;
   const maxChars = opts?.maxHighlightChars ?? 0;
-  const cacheable = source.length <= MARKDOWN_CACHE_MAX_SOURCE;
+  const cacheable = !opts?.streaming && source.length <= MARKDOWN_CACHE_MAX_SOURCE;
   const key = cacheable ? `${shikiLangEpoch}:${skip}:${maxChars}:${opts?.folder ?? ""}\u0000${source}` : "";
   if (cacheable) {
     const hit = markdownHtmlCache.get(key);
-    if (hit !== undefined) {
-      markdownHtmlCache.delete(key);
-      markdownHtmlCache.set(key, hit);
-      return hit;
-    }
+    if (hit !== undefined) return hit;
   }
   const html = parser.render(source, opts && { ...opts });
-  if (cacheable) {
-    markdownHtmlCache.set(key, html);
-    if (markdownHtmlCache.size > MARKDOWN_CACHE_LIMIT) {
-      const oldest = markdownHtmlCache.keys().next().value;
-      if (oldest !== undefined) markdownHtmlCache.delete(oldest);
-    }
-  }
+  if (cacheable) markdownHtmlCache.set(key, html);
   return html;
 }
