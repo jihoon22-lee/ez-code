@@ -253,6 +253,13 @@ func runWatchdog(t *testing.T, mu *sync.Mutex) (context.CancelFunc, <-chan struc
 
 func TestStateLockStallEndsTheDaemon(t *testing.T) {
 	exits, crash := recordExits(t)
+	// This case requires uninterrupted probes. On a busy test host a
+	// scheduling gap over three ticks counts as a process pause, resetting
+	// the wait. Run the watchdog's clock one interval per actual probe.
+	previous, start := watchNow, time.Now()
+	var probes atomic.Int64
+	watchNow = func() time.Time { return start.Add(time.Duration(probes.Add(1)) * stateLockProbeEvery) }
+	t.Cleanup(func() { watchNow = previous }) // after runWatchdog has stopped
 	var mu sync.Mutex
 	mu.Lock()
 	defer mu.Unlock()
@@ -266,6 +273,9 @@ func TestStateLockStallEndsTheDaemon(t *testing.T) {
 		t.Fatal("a state lock held past the limit did not end the process")
 	}
 	<-done
+	if elapsed := time.Duration(probes.Load()-1) * stateLockProbeEvery; elapsed <= stateLockStallLimit || elapsed > stateLockStallLimit+stateLockProbeEvery {
+		t.Errorf("exit after %s of uninterrupted probes, limit %s", elapsed, stateLockStallLimit)
+	}
 	if got := crash(); !strings.Contains(got, "state lock held for") || !strings.Contains(got, "goroutine ") || !strings.Contains(got, "TestStateLockStallEndsTheDaemon") {
 		t.Fatalf("crash record:\n%s", got)
 	}

@@ -59,7 +59,6 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
   const workspaceDirectory = useAppStore(
     (s) => s.projects.flatMap((p) => p.workspaces).find((w) => w.id === workspaceId)?.directory ?? "",
   );
-  // Paths Git reports as changed, for the row menu's "Diff 보기".
   // Which files Git reports as changed, from the workspace's shared status.
   const git = useWorkspaceGit(workspaceId);
   const changedPaths = useMemo(() => new Set(changedPathsOf(git.data)), [git.data]);
@@ -130,7 +129,6 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
         selection: { main: { from: number; to: number } };
       };
     };
-    reconfigureEditable: (nextEditable: boolean) => void;
     reconfigureTheme: (nextLight: boolean) => void;
     scrollToLine: (lineNo: number) => void;
   } | null>(null);
@@ -251,12 +249,13 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
     [workspaceId, dirty, saving, selectedPath, file],
   );
 
-  // A save that finished after a remount can make the kept buffer clean.
+  // A save from an earlier mount may make the buffer clean or move the
+  // baseline past a manual undo. Follow changes in either direction.
   useEffect(() => editorBuffers.subscribe(() => {
     const kept = editorBuffers.get(workspaceId);
-    if (!kept?.saved || kept.buffer !== null || kept.path !== savedFile.current?.path) return;
+    if (!kept?.saved || kept.path !== savedFile.current?.path) return;
     savedFile.current = kept.saved;
-    setDirty(false);
+    setDirty(kept.buffer !== null);
   }), [workspaceId]);
 
   // Reload a clean restored selection once (a dirty one was restored above).
@@ -302,7 +301,7 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
 
   // The line to show once the editor is up; a later jump has its own effect below.
   const mountedLine = useEffectEvent(() => targetLine);
-  // Mount lazy CodeMirror 6 ONCE per opened file; reconfigure editable & theme via Compartments (zero destructive remounts!)
+  // Mount CodeMirror once per opened file. Theme changes keep the view.
   useEffect(() => {
     if (!file || file.binary || !cmHostRef.current) return;
     let disposed = false;
@@ -374,7 +373,6 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
         syntaxHighlighting(classHighlighter, { fallback: true }),
       ];
 
-      const editableComp = new Compartment();
       const themeComp = new Compartment();
       const initialLight = resolveLight(themeRef.current);
 
@@ -390,14 +388,16 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
           lineNumbers(),
           highlightActiveLine(),
           EditorView.lineWrapping,
+          EditorView.contentAttributes.of({ "aria-label": `${path} 파일 내용` }),
           themeComp.of(makeThemeExts(initialLight) as never),
           ...(langExt as never[]),
-          editableComp.of([EditorState.readOnly.of(!canEdit), EditorView.editable.of(canEdit)]),
+          EditorState.readOnly.of(!canEdit),
+          EditorView.editable.of(canEdit),
           EditorView.updateListener.of((u) => {
             if (u.docChanged && !suppressDirtyRef.current) {
               // Written through on every edit so nothing is lost on unmount.
               editorBuffers.edit(workspaceId, path, u.state.doc.toString());
-              setDirty(true);
+              setDirty(editorBuffers.get(workspaceId)?.buffer != null);
             }
           }),
         ],
@@ -406,14 +406,6 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
       const view = new EditorView({ state, parent: host });
       cmApiRef.current = {
         view: view as unknown as NonNullable<typeof cmApiRef.current>["view"],
-        reconfigureEditable: (nextEditable: boolean) => {
-          view.dispatch({
-            effects: editableComp.reconfigure([
-              EditorState.readOnly.of(!nextEditable),
-              EditorView.editable.of(nextEditable),
-            ]),
-          });
-        },
         reconfigureTheme: (nextLight: boolean) => {
           view.dispatch({
             effects: themeComp.reconfigure(makeThemeExts(nextLight) as never),
@@ -460,13 +452,17 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
     cmApiRef.current?.scrollToLine?.(targetLine);
   }, [targetLine]);
 
-  const saveEditedFile = useCallback(async () => {
-    const editor = cmApiRef.current;
-    // A save of an earlier mount of this panel may have completed since this
-    // one restored the buffer: the kept baseline is the current one.
+  // If a late save leaves the file dirty, the dirty list did not change
+  // and the subscription did not run. Both save and undo need its new ETag.
+  const currentBaseline = useCallback(() => {
     const kept = editorBuffers.get(workspaceId);
     if (kept?.saved && savedFile.current && kept.saved.path === savedFile.current.path) savedFile.current = kept.saved;
-    const baseline = savedFile.current;
+    return savedFile.current;
+  }, [workspaceId]);
+
+  const saveEditedFile = useCallback(async () => {
+    const editor = cmApiRef.current;
+    const baseline = currentBaseline();
     if (!editor || !baseline || saving) return;
     // Never a save without the ETag the file was opened with: it would
     // replace whatever is on disk now.
@@ -505,7 +501,7 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
     } finally {
       if (request === fileRequest.current) setSaving(false);
     }
-  }, [saving, workspaceId]);
+  }, [saving, workspaceId, currentBaseline]);
 
   // Cmd/Ctrl+S saves active edited file (only while FilesPanel is visible)
   useEffect(() => {
@@ -525,10 +521,19 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
     return idx >= 0 ? p.slice(0, idx) : "";
   }
 
+  // The filesystem change may finish after another selection, a remount,
+  // or edits to the same file. Only follow it in the original editor state.
+  function trackSelection() {
+    const request = fileRequest.current;
+    const buffer = editorBuffers.get(workspaceId)?.buffer;
+    return () => request === fileRequest.current && editorBuffers.get(workspaceId)?.buffer === buffer;
+  }
+
   async function submitCreate(e: React.FormEvent) {
     e.preventDefault();
     if (!createMode || !createPath.trim()) return;
     const target = createPath.trim().replace(/^\/+/, "");
+    const stillSelected = trackSelection();
     try {
       await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/file`, {
         method: "POST",
@@ -539,7 +544,7 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
       setCreatePath("");
       await loadDir(parentDirOf(target));
       if (parentDirOf(target) !== "") await loadDir("");
-      if (createMode === "file") {
+      if (createMode === "file" && stillSelected()) {
         await openFile(target);
       }
     } catch (err) {
@@ -555,6 +560,7 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
       toast("저장하지 않은 변경이 있습니다", "error", "먼저 저장하거나 되돌린 뒤 이름을 바꾸세요.");
       return;
     }
+    const stillSelected = trackSelection();
     try {
       await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/rename`, {
         method: "POST",
@@ -566,7 +572,7 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
       setRenameTo("");
       await loadDir(parentDirOf(oldPath));
       if (parentDirOf(to) !== parentDirOf(oldPath)) await loadDir(parentDirOf(to));
-      if (selectedPath === oldPath) void openFile(to, undefined, true);
+      if (selectedPath === oldPath && stillSelected()) void openFile(to, undefined, true);
     } catch (err) {
       toast("이름 변경 실패", "error", err instanceof ApiError ? err.message : undefined);
     }
@@ -575,12 +581,13 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
   async function confirmDelete() {
     if (!deleteTarget) return;
     const path = deleteTarget.path;
+    const stillSelected = trackSelection();
     try {
       await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/file?path=${encodeURIComponent(path)}`, {
         method: "DELETE",
       });
       toast(`삭제 완료: ${path}`, "info");
-      if (selectedPath === path || selectedPath.startsWith(path + "/")) {
+      if (stillSelected() && (selectedPath === path || selectedPath.startsWith(path + "/"))) {
         void openFile("", undefined, true);
       }
       await loadDir(parentDirOf(path));
@@ -682,6 +689,7 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
             <div className="relative flex-1">
               <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-faint pointer-events-none" />
               <input
+                aria-label={searchMode === "name" ? "파일명 검색" : "파일 내용 검색"}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={searchMode === "name" ? "파일명 검색…" : "파일 내용 검색…"}
@@ -690,6 +698,7 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
               {query && (
                 <button
                   type="button"
+                  aria-label="검색어 지우기"
                   onClick={() => setQuery("")}
                   className="absolute right-1.5 top-1/2 -translate-y-1/2 text-faint hover:text-text cursor-pointer"
                 >
@@ -736,6 +745,7 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
           {createMode && (
             <form onSubmit={submitCreate} className="flex items-center gap-1.5">
               <Input
+                aria-label={createMode === "directory" ? "새 폴더 경로" : "새 파일 경로"}
                 value={createPath}
                 onChange={(e) => setCreatePath(e.target.value)}
                 placeholder={createMode === "directory" ? "새 폴더 경로 (예: src/utils)" : "새 파일 경로 (예: src/new.ts)"}
@@ -750,6 +760,7 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
           {renameTarget && (
             <form onSubmit={submitRename} className="flex items-center gap-1.5">
               <Input
+                aria-label="새 경로"
                 value={renameTo}
                 onChange={(e) => setRenameTo(e.target.value)}
                 placeholder="새 경로 입력…"
@@ -1002,13 +1013,15 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
                       size="xs"
                       variant="ghost"
                       onClick={() => {
+                        const baseline = currentBaseline();
+                        if (!baseline) return;
                         setDirty(false);
-                        if (savedFile.current) editorBuffers.edit(workspaceId, savedFile.current.path, savedFile.current.content);
-                        if (cmApiRef.current && savedFile.current) {
+                        editorBuffers.edit(workspaceId, baseline.path, baseline.content);
+                        if (cmApiRef.current) {
                           suppressDirtyRef.current = true;
                           try {
                             const curLen = cmApiRef.current.view.state.doc.toString().length;
-                            cmApiRef.current.view.dispatch({ changes: { from: 0, to: curLen, insert: savedFile.current.content } });
+                            cmApiRef.current.view.dispatch({ changes: { from: 0, to: curLen, insert: baseline.content } });
                           } finally {
                             suppressDirtyRef.current = false;
                           }

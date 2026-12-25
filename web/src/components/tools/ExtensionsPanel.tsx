@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 import { AlertTriangle, Bot, Lock, Plug, Plus, Puzzle, RefreshCw, RotateCw, Search, Sparkles, TerminalSquare } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import { applySummary, matchesQuery, pluginSourceLabel, skillOriginLabel, type ApplyResult, type SkillDetail } from "../../lib/extensions";
@@ -15,8 +15,9 @@ import { McpServerCard } from "./extensions/McpServerCard";
 import { McpServerDialog, type McpChange } from "./extensions/McpServerDialog";
 import { SkillEditDialog, SkillViewDialog } from "./extensions/SkillDialogs";
 
-const mcpPollDelay = 3000;
+const catalogPollDelay = 3000;
 const mcpPollLimit = 10;
+const skillPollLimit = 2;
 
 type Section = "mcp" | "skills" | "agents" | "commands" | "plugins";
 
@@ -38,22 +39,63 @@ export function ExtensionsPanel({
   providerId?: string;
 }) {
   const providers = useAppStore((s) => s.providers);
-  const features = useAppStore((s) => s.features);
   const [chosen, setChosen] = useState("");
-  const selectedId = chosen || providerId || providers[0]?.id || "";
+  const selectedId = providers.some(p => p.id === chosen) ? chosen : providerId || providers[0]?.id || "";
+  const [section, setSection] = useState<Section>("mcp");
+  const [query, setQuery] = useState("");
+  const panel = useRef<HTMLDivElement>(null);
+  const focusPicker = useRef(false);
+  useLayoutEffect(() => {
+    if (focusPicker.current) panel.current?.querySelector<HTMLSelectElement>("header select")?.focus();
+    focusPicker.current = false;
+  }, [selectedId]);
+
+  if (!sessionKey && !workspaceId) {
+    return <div className="p-4 text-[12.5px] text-faint">세션이나 프로젝트를 선택하면 MCP 서버와 스킬을 관리할 수 있습니다.</div>;
+  }
+
+  // Retain the user's filter, not pending actions, dialogs or provider
+  // data. Replies to a previous mount cannot change the current controls.
+  return (
+    <ProviderExtensions
+      key={JSON.stringify([workspaceId, selectedId])}
+      panel={panel}
+      workspaceId={workspaceId}
+      selectedId={selectedId}
+      setChosen={(id) => { focusPicker.current = true; setChosen(id); }}
+      section={section}
+      setSection={setSection}
+      query={query}
+      setQuery={setQuery}
+    />
+  );
+}
+
+function ProviderExtensions({
+  panel, workspaceId, selectedId, setChosen, section, setSection, query, setQuery,
+}: {
+  panel: Ref<HTMLDivElement>;
+  workspaceId?: string;
+  selectedId: string;
+  setChosen: (id: string) => void;
+  section: Section;
+  setSection: (section: Section) => void;
+  query: string;
+  setQuery: (query: string) => void;
+}) {
+  const providers = useAppStore((s) => s.providers);
+  const agentExtensions = useAppStore((s) => s.features.includes("provider-ux-v101"));
   const provider = providers.find((p) => p.id === selectedId);
   const isOmpProvider = provider?.protocol === "omp-acp";
   const [ompExts, setOmpExts] = useState<AgentExtensionItem[]>([]);
   const [ompToggling, setOmpToggling] = useState("");
   const [data, setData] = useState<ExtensionsResponse | null>(null);
   const [loadError, setLoadError] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [section, setSection] = useState<Section>("mcp");
-  const [query, setQuery] = useState("");
+  const [reading, setReading] = useState<"idle" | "refresh" | "quiet">("idle");
+  const loading = reading === "refresh";
   const [toggling, setToggling] = useState("");
   // An apply result belongs to the provider it was made on; switching hides it.
-  const [lastApplyFor, setLastApplyFor] = useState<{ providerId: string; apply: ApplyResult } | null>(null);
-  const lastApply = lastApplyFor?.providerId === selectedId ? lastApplyFor.apply : null;
+  const [lastApply, setLastApply] = useState<ApplyResult | null>(null);
   const [applying, setApplying] = useState(false);
   // A snapshot taken when the dialog opens, so re-renders and polls do not reset the form.
   const [serverDialog, setServerDialog] = useState<{ open: boolean; editing?: { name: string; definition: McpDefinitionView } }>({ open: false });
@@ -64,46 +106,52 @@ export function ExtensionsPanel({
   const [showBuiltinPlugins, setShowBuiltinPlugins] = useState(false);
   const impact = useImpactDialog();
 
-  // Only the newest request for the current provider and workspace may set
-  // state: a slow answer for a provider the user left is dropped.
-  const scope = `${workspaceId ?? ""}\u0000${selectedId}`;
-  const scopeRef = useRef(scope);
-  scopeRef.current = scope;
-  const sequence = useRef(0);
+  const live = useRef(true);
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+      request.current?.abort();
+    };
+  }, []);
   const [pollCount, setPollCount] = useState(0);
 
   const fetchExtensions = useCallback(
     async (quiet: boolean) => {
-      if (!workspaceId || !selectedId) return;
-      const requested = scope;
-      const id = ++sequence.current;
-      const current = () => scopeRef.current === requested && sequence.current === id;
-      if (!quiet) setLoading(true);
+      if (!live.current || !workspaceId || !selectedId) return;
+      request.current?.abort();
+      const controller = new AbortController();
+      request.current = controller;
+      const { signal } = controller;
+      // A background notification can supersede a refresh during a save.
+      // Keep the old list unavailable until its replacement arrives.
+      setReading(current => !quiet || current === "refresh" ? "refresh" : "quiet");
       try {
-        const next = await api<ExtensionsResponse>(`/api/workspaces/${encodeURIComponent(workspaceId)}/extensions?provider=${encodeURIComponent(selectedId)}`);
-        if (!current()) return;
+        const next = await api<ExtensionsResponse>(`/api/workspaces/${encodeURIComponent(workspaceId)}/extensions?provider=${encodeURIComponent(selectedId)}`, { signal });
+        if (signal.aborted) return;
         setData(next);
         setLoadError("");
-        if (isOmpProvider && features.includes("provider-ux-v101")) {
+        if (isOmpProvider && agentExtensions) {
           try {
             const ompRes = await api<{ supported: boolean; extensions: AgentExtensionItem[] }>(
-              `/api/providers/${encodeURIComponent(selectedId)}/agent-extensions`,
+              `/api/providers/${encodeURIComponent(selectedId)}/agent-extensions`, { signal },
             );
-            if (current()) setOmpExts(ompRes.extensions ?? []);
+            if (!signal.aborted) setOmpExts(ompRes.extensions ?? []);
           } catch {
-            if (current()) setOmpExts([]);
+            if (!signal.aborted) setOmpExts([]);
           }
         } else {
           setOmpExts([]);
         }
       } catch (err) {
-        if (!current() || quiet) return;
+        if (signal.aborted || quiet) return;
         setLoadError(err instanceof ApiError ? err.message : "확장 정보를 불러오지 못했습니다.");
       } finally {
-        if (!quiet && scopeRef.current === requested) setLoading(false);
+        if (!signal.aborted) setReading("idle");
       }
     },
-    [workspaceId, selectedId, scope, isOmpProvider, features],
+    [workspaceId, selectedId, isOmpProvider, agentExtensions],
   );
   const load = useCallback(() => {
     setPollCount(0);
@@ -133,10 +181,11 @@ export function ExtensionsPanel({
     return watchMcpChanges(selectedId, () => void fetchExtensions(true));
   }, [selectedId, fetchExtensions]);
 
-  // A server can still be starting after a save returns. Re-read quietly while
-  // any server shows "연결 중" and the page is visible, a bounded number of
-  // times per change; a save or a manual refresh starts a new round.
+  // A reload can initially omit built-in skills. Only poll for them on the
+  // skills tab. Never let a timer abort a slow read or start another one.
   const connecting = Boolean(data?.online && data.mcp?.some((item) => item.status === "pending"));
+  const partialSkills = section === "skills" && data?.online && data.incomplete;
+  const pollLimit = connecting ? mcpPollLimit : partialSkills ? skillPollLimit : 0;
   const [hidden, setHidden] = useState(() => typeof document !== "undefined" && document.hidden);
   useEffect(() => {
     const onVisibility = () => setHidden(document.hidden);
@@ -144,17 +193,17 @@ export function ExtensionsPanel({
     return () => document.removeEventListener("visibilitychange", onVisibility);
   }, []);
   useEffect(() => {
-    if (!connecting) {
+    if (!pollLimit) {
       setPollCount(0);
       return;
     }
-    if (hidden || pollCount >= mcpPollLimit) return;
+    if (hidden || reading !== "idle" || pollCount >= pollLimit) return;
     const timer = window.setTimeout(() => {
       setPollCount((n) => n + 1);
       void fetchExtensions(true);
-    }, mcpPollDelay);
+    }, catalogPollDelay);
     return () => window.clearTimeout(timer);
-  }, [connecting, hidden, pollCount, fetchExtensions]);
+  }, [pollLimit, hidden, reading, pollCount, fetchExtensions]);
 
   const editable = Boolean(data?.management?.editable);
   const online = Boolean(data?.online);
@@ -184,8 +233,9 @@ export function ExtensionsPanel({
   function afterSave(providerId: string, what: string, apply?: ApplyResult) {
     const summary = applySummary(apply, what);
     toast(summary.title, summary.kind, summary.detail);
-    setLastApplyFor(apply ? { providerId, apply } : null);
-    if (providerId === scopeRef.current.split("\u0000")[1]) void load();
+    if (!live.current || providerId !== selectedId) return;
+    setLastApply(apply ?? null);
+    void load();
   }
 
   const askMcpChange = (name: string, action: McpChange) => {
@@ -239,7 +289,7 @@ export function ExtensionsPanel({
       );
       if (res !== null) {
         toast(`${provider.name}을(를) 다시 시작했습니다`, "success");
-        setLastApplyFor(null);
+        setLastApply(null);
         void load();
       }
     } catch (err) {
@@ -247,10 +297,6 @@ export function ExtensionsPanel({
     } finally {
       setApplying(false);
     }
-  }
-
-  if (!sessionKey && !workspaceId) {
-    return <div className="p-4 text-[12.5px] text-faint">세션이나 프로젝트를 선택하면 MCP 서버와 스킬을 관리할 수 있습니다.</div>;
   }
 
   const addAction =
@@ -268,7 +314,7 @@ export function ExtensionsPanel({
   const listed = section === "plugins" && !showBuiltinPlugins && !query ? visible.filter((p) => p.source !== "builtin") : visible;
 
   return (
-    <div className="flex h-full flex-col" data-testid="extensions-panel">
+    <div ref={panel} className="flex h-full flex-col" data-testid="extensions-panel">
       <header className="space-y-2.5 border-b border-border px-3 pb-3 pt-3">
         <div className="flex items-center gap-2">
           <div className="min-w-0 flex-1">
@@ -442,8 +488,9 @@ export function ExtensionsPanel({
               <li key={item.id || item.name}>
                 <button
                   type="button"
+                  disabled={loading}
                   onClick={() => setViewSkill(item.id || item.name)}
-                  className="group w-full rounded-md border border-border bg-panel2/40 px-3 py-2 text-left transition-colors hover:border-border2 hover:bg-panel2 cursor-pointer"
+                  className="group w-full rounded-md border border-border bg-panel2/40 px-3 py-2 text-left transition-colors hover:border-border2 hover:bg-panel2 cursor-pointer disabled:cursor-wait disabled:opacity-60"
                 >
                   <span className="flex items-center justify-between gap-2">
                     <span className="truncate text-[12.5px] font-medium text-text">{item.name}</span>

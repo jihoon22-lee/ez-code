@@ -40,11 +40,20 @@ type terminalProcessFixture struct {
 }
 
 func terminalHelperCommand(home string) *exec.Cmd {
+	// Integration runs can exercise the packaged entry point, including
+	// its private descriptors and exit status. Ordinary tests re-exec Go.
 	command := exec.Command(os.Args[0], "-test.run=^TestTerminalPrivateHelper$")
-	command.Env = []string{
-		"EZ_TERMINAL_PRIVATE_HELPER_TEST=1", "HOME=" + home,
-		"PATH=/usr/bin:/bin", "LANG=C.UTF-8", "GORACE=atexit_sleep_ms=0", "SHOULD_NOT_REACH_SHELL=fixture-secret",
+	if binary := os.Getenv("EZ_CODE_TEST_TERMINAL_BINARY"); binary != "" {
+		command = exec.Command(binary, "terminal-helper")
+		if directory := os.Getenv("GOCOVERDIR"); directory != "" {
+			command.Env = []string{"GOCOVERDIR=" + directory}
+		}
+	} else {
+		command.Env = []string{"EZ_TERMINAL_PRIVATE_HELPER_TEST=1"}
 	}
+	command.Env = append(command.Env, "HOME="+home,
+		"PATH=/usr/bin:/bin", "LANG=C.UTF-8", "GORACE=atexit_sleep_ms=0", "SHOULD_NOT_REACH_SHELL=fixture-secret",
+	)
 	command.Stderr = os.Stderr
 	return command
 }

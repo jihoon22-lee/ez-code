@@ -6,9 +6,10 @@ import type { Provider } from "../lib/types";
 import { forgetRemovedSessions, wasSessionRemoved } from "./removed-sessions";
 import { sessionScope } from "./session-storage";
 import { READ_RETRY_MS as ATTENTION_RETRY_MS } from "../lib/retrying-read";
-import { connectEventStream, disconnectEventStream, streamBus, useAppStore } from "./app-store";
+import { connectEventStream, disconnectEventStream, reconnectEventStreamNow, requestStreamSnapshot, streamBus, useAppStore } from "./app-store";
 
 class FakeEventSource {
+  static readonly CONNECTING = 0;
   static readonly OPEN = 1;
   static last: FakeEventSource | null = null;
   readyState = 0;
@@ -54,6 +55,114 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   errors.mockRestore();
+});
+
+describe("changing watched sessions while a request is in flight", () => {
+  const a = "pv~s1", b = "pv~s2", c = "pv~s3";
+  const params = (es: FakeEventSource) => new URL(es.url, "http://localhost").searchParams;
+  const ready = (es: FakeEventSource) => {
+    es.readyState = FakeEventSource.OPEN;
+    es.onopen?.();
+    return es;
+  };
+  function holdUpdates() {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", globalThis);
+    const updates: { sessions: string[]; clientId: string; signal: AbortSignal; finish: (code?: number) => Promise<void> }[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string, init: RequestInit) => {
+      if (url !== "/api/events/subscription") return Promise.resolve(json({}));
+      return new Promise<Response>((resolve) => {
+        const data = JSON.parse(String(init.body)) as { sessions: string[]; clientId: string };
+        updates.push({ ...data, signal: init.signal!, finish: async (status = 204) => {
+          resolve(new Response(null, { status }));
+          await vi.advanceTimersByTimeAsync(0);
+        } });
+      });
+    }));
+    return updates;
+  }
+
+  it("keeps B after B → C → B and never submits the stale C", async () => {
+    const updates = holdUpdates();
+    const first = ready(open());
+    for (const key of [b, c, b]) connectEventStream([key]);
+    expect(updates.map(u => u.sessions)).toEqual([[b]]);
+    await updates[0].finish();
+    expect(updates.map(u => u.sessions)).toEqual([[b]]);
+    expect(FakeEventSource.last).toBe(first);
+  });
+
+  it("coalesces both panes, including selections made before the initial open", async () => {
+    const updates = holdUpdates();
+    const first = open();
+    connectEventStream([b]);
+    connectEventStream([c, c, "", b, a]);
+    expect(updates).toHaveLength(0);
+    ready(first);
+    expect(updates.map(u => u.sessions)).toEqual([[c, b]]);
+    connectEventStream([a, b]);
+    connectEventStream([]);
+    await updates[0].finish();
+    expect(updates.map(u => u.sessions)).toEqual([[c, b], []]);
+    expect(updates[1].clientId).toBe(params(first).get("clientId"));
+    await updates[1].finish();
+  });
+
+  it.each([204, 503])("does not lose a pane change during a text recovery (%d)", async (code) => {
+    const updates = holdUpdates();
+    ready(open());
+    expect(requestStreamSnapshot()).toBe(true);
+    expect(requestStreamSnapshot()).toBe(false);
+    connectEventStream([b, c]);
+    await updates[0].finish(code);
+    expect(updates.map(u => u.sessions)).toEqual([[a], [b, c]]);
+    await updates[1].finish();
+  });
+
+  it("reopens only the latest selection if the previous change fails", async () => {
+    const updates = holdUpdates();
+    const first = ready(open());
+    connectEventStream([b]);
+    connectEventStream([c]);
+    await updates[0].finish(404);
+    const replacement = FakeEventSource.last!;
+    expect(replacement).not.toBe(first);
+    expect(params(replacement).getAll("session")).toEqual([c]);
+    expect(params(replacement).get("clientId")).not.toBe(params(first).get("clientId"));
+    expect(updates).toHaveLength(1);
+  });
+
+  it("does not leave a newer pane behind a hung subscription change", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", (_: string, init: RequestInit) => new Promise((_, reject) => {
+      init.signal!.addEventListener("abort", () => reject(new DOMException("closed", "AbortError")), { once: true });
+    }));
+    const first = ready(open());
+    connectEventStream([b]);
+    connectEventStream([c]);
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(FakeEventSource.last).toBe(first);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(params(FakeEventSource.last!).getAll("session")).toEqual([c]);
+  });
+
+  it("retains the latest selection through a transport failure and ignores late replies", async () => {
+    const updates = holdUpdates();
+    const first = ready(open());
+    connectEventStream([b]);
+    connectEventStream([a, c]);
+    first.onerror?.();
+    expect(updates[0].signal.aborted).toBe(true);
+    reconnectEventStreamNow();
+    await vi.advanceTimersByTimeAsync(0);
+    const replacement = ready(FakeEventSource.last!);
+    expect(params(replacement).getAll("session")).toEqual([a, c]);
+    connectEventStream([c]);
+    await updates[0].finish(503);
+    expect(FakeEventSource.last).toBe(replacement);
+    expect(updates.map(u => u.sessions)).toEqual([[b], [c]]);
+    await updates[1].finish();
+  });
 });
 
 describe("a store switch while the stream catches up with REST", () => {

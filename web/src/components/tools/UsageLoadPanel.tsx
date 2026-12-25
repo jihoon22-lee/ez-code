@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Activity, ArrowRight, Cpu, RefreshCw, Server } from "lucide-react";
 import { api } from "../../lib/api";
 import { targetFromPointer } from "../../lib/pane-layout";
+import { useRead } from "../../lib/use-read";
 import type { ProjectUsageResponse } from "../../lib/types";
 import { fetchTopUsageSessions, fetchUsageSession, type UsageMetrics, type UsageSessionRow } from "../../lib/usage-api";
 import { browserZone, cacheHitRate, formatPercent, presetRange } from "../../lib/usage-model";
@@ -70,25 +71,26 @@ function ProjectUsagePanel({ projectId, active }: { projectId: string; active: b
   const query = useMemo(() => ({ from: week.from, to: week.to, tz: zone, projects: projectId ? [projectId] : [] }), [week.from, week.to, zone, projectId]);
   // Only what the panel shows: the 7-day summary, the top five roots, and the
   // focused session's row. Lists are re-read only when the ledger changed.
-  const usage = useUsageData(query, "day", "model", false, active);
+  const usage = useUsageData(query, "day", "model", false, active && Boolean(projectId));
   const stamp = usage.summary ? `${usage.summary.coverage.updatedAt ?? 0}:${usage.summary.totals.total}` : "";
   const [top, setTop] = useState<UsageSessionRow[]>([]);
   const [focused, setFocused] = useState<UsageSessionRow | null>(null);
-  const [load, setLoad] = useState<ProjectUsageResponse | null>(null);
-  const [loadBusy, setLoadBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const reading = useRead(active ? projectId : "", refresh, (signal) =>
+    api<ProjectUsageResponse>(`/api/projects/${encodeURIComponent(projectId)}/usage`, { signal }));
+  const load = reading.error ? undefined : reading.data;
   // Where the Provider measures the window itself, the estimate from the
   // usage ledger's last turn is not shown beside it.
   const [measured, setMeasured] = useState(false);
 
   useEffect(() => {
-    if (!stamp || !projectId) return;
+    if (!active || !stamp || !projectId) return;
     const controller = new AbortController();
     fetchTopUsageSessions(query, 5, controller.signal)
       .then((rows) => { if (!controller.signal.aborted) setTop(rows); })
       .catch(() => undefined);
     return () => controller.abort();
-  }, [query, stamp, projectId]);
+  }, [active, query, stamp, projectId]);
 
   // The focused session's whole recorded usage (the ledger keeps two years).
   useEffect(() => {
@@ -96,6 +98,9 @@ function ProjectUsagePanel({ projectId, active }: { projectId: string; active: b
       setFocused(null);
       return;
     }
+    // This row is only shown alongside the summary. Without its initial
+    // stamp we'd ask twice for the same two-year history on every open.
+    if (!active || !stamp) return;
     const controller = new AbortController();
     const since = new Date();
     since.setDate(since.getDate() - 729);
@@ -103,24 +108,8 @@ function ProjectUsagePanel({ projectId, active }: { projectId: string; active: b
       .then((row) => { if (!controller.signal.aborted) setFocused(row); })
       .catch(() => undefined);
     return () => controller.abort();
-  }, [focusedKey, projectId, week.to, zone, stamp]);
+  }, [active, focusedKey, projectId, week.to, zone, stamp]);
   useEffect(() => setFocused((f) => (f && f.key === focusedKey ? f : null)), [focusedKey]);
-
-  const loadData = useCallback(async () => {
-    if (!projectId) return;
-    setLoadBusy(true);
-    try {
-      setLoad(await api<ProjectUsageResponse>(`/api/projects/${encodeURIComponent(projectId)}/usage`));
-    } catch {
-      setLoad(null);
-    } finally {
-      setLoadBusy(false);
-    }
-  }, [projectId]);
-  useEffect(() => {
-    if (!active) return;
-    void loadData();
-  }, [loadData, active]);
 
   if (!projectId) {
     return <div className="p-4 text-[12.5px] text-faint">프로젝트나 세션을 선택하면 사용량과 부하를 볼 수 있습니다.</div>;
@@ -145,11 +134,10 @@ function ProjectUsagePanel({ projectId, active }: { projectId: string; active: b
             aria-label="새로고침"
             onClick={() => {
               usage.reload();
-              void loadData();
               setRefresh((n) => n + 1);
             }}
           >
-            <RefreshCw size={12} className={usage.loading || loadBusy ? "animate-spin" : ""} />
+            <RefreshCw size={12} className={usage.loading || reading.loading ? "animate-spin" : ""} />
           </Button>
         </div>
       </div>

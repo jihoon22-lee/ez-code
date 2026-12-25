@@ -207,6 +207,10 @@ function TranscriptRows({
   );
 }
 
+function requestKey(item: AttentionItem) {
+  return JSON.stringify([item.session, item.kind, item.id, item.epoch, item.version]);
+}
+
 function sameAttentionList(a: AttentionItem[], b: AttentionItem[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
@@ -836,11 +840,19 @@ export function ChatPane({
     }
   }
 
+  // A request can appear before the message that asked it. Moving a card
+  // into the timeline during an interaction would unmount its focused input
+  // or confirmation. Keep only those cards here, for this request version.
+  const [heldRequests, setHeldRequests] = useState<string[]>([]);
+  function keepRequest(key: string) {
+    setHeldRequests((held) => held.includes(key) ? held :
+      [...sessionAttention.map(requestKey).filter((id) => held.includes(id)), key]);
+  }
   const unattachedAttention = useMemo(() => {
     if (!sessionAttention.length) return EMPTY_ATTENTION;
     const known = new Set(displayMessages.map((m) => m.id));
-    return sessionAttention.filter((a) => !a.message || !known.has(a.message));
-  }, [sessionAttention, displayMessages]);
+    return sessionAttention.filter((a) => !a.message || !known.has(a.message) || heldRequests.includes(requestKey(a)));
+  }, [sessionAttention, displayMessages, heldRequests]);
 
   // Pre-index surfaces and attention by message ID so MessageTurn React.memo gets stable references!
   const surfacesByMsg = useMemo(() => {
@@ -865,13 +877,13 @@ export function ChatPane({
   const attentionByMsg = useMemo(() => {
     const map = new Map<string, AttentionItem[]>();
     for (const a of sessionAttention) {
-      if (!a.message) continue;
+      if (!a.message || heldRequests.includes(requestKey(a))) continue;
       const list = map.get(a.message);
       if (list) list.push(a);
       else map.set(a.message, [a]);
     }
     return map;
-  }, [sessionAttention]);
+  }, [sessionAttention, heldRequests]);
 
   // One grouper for the pane's lifetime: a turn whose messages did not change
   // stays the object it was, so a streamed batch draws only the live turn.
@@ -1709,9 +1721,15 @@ export function ChatPane({
           {/* Unattached session-level attention requests */}
           {unattachedAttention.length > 0 && (
             <div className="my-3 space-y-2">
-              {unattachedAttention.map((item) => (
-                <AttentionCard key={item.id} item={item} inline />
-              ))}
+              {unattachedAttention.map((item) => {
+                const key = requestKey(item);
+                const keep = () => keepRequest(key);
+                return (
+                  <div key={key} onPointerDownCapture={keep} onFocusCapture={keep}>
+                    <AttentionCard item={item} inline />
+                  </div>
+                );
+              })}
             </div>
           )}
 

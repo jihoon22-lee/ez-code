@@ -1,0 +1,140 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { beforeEach, expect, it, vi } from "vitest";
+import { componentFixture, input, pending, session, type Call } from "../../../tests/component-fixture";
+import { useAppStore } from "../../store/app-store";
+import { useToasts } from "../../store/toast-store";
+import { useUI } from "../../store/ui-store";
+import { SchedulesView } from "./SchedulesView";
+
+const clock = Date.UTC(2026, 9, 8, 4);
+const schedule = {
+  id: "weekly", project: session.project, workspace: session.workspace, session: session.key,
+  title: "주간 검사", text: "결과 확인", repeat: "weekly", days: 2, minute: 540, at: 0, enabled: true,
+  next: clock + 86400000, lastSession: session.key, lastStatus: "failed", lastDetail: "실패 사유", lastAt: clock - 86400000,
+};
+const list = { timezone: "Asia/Seoul", offset: 540, now: clock, schedules: [schedule] };
+let reply: (call: Call) => unknown;
+// All actions end at this fixture. Nothing is scheduled outside the component.
+const { button, click, render, get, calls, writes } = componentFixture(req => {
+  if (!req.url.startsWith("/api/schedules")) return;
+  return reply(req);
+});
+beforeEach(() => {
+  useUI.getState().openSchedules();
+  reply = () => list;
+});
+const dialog = () => get('[role="dialog"]');
+const message = () => get<HTMLTextAreaElement>('[aria-label="예약할 메시지"]');
+const reads = () => calls.filter(c => c.url === "/api/schedules" && c.method === "GET");
+
+it("recovers from a failed first read and keeps the last known data on refresh failure", async () => {
+  let n = 0;
+  reply = () => ++n === 2 ? list : new Response("일시 중단", { status: 503 });
+  await render(<SchedulesView />);
+  expect(button("예약 만들기").disabled).toBe(true);
+  await click("다시 시도");
+  expect(get("h2").textContent).toContain(schedule.title);
+  await click("새로고침");
+  expect(get('[role="alert"]').textContent).toContain("일시 중단");
+  expect(get("h2").textContent).toContain(schedule.title);
+  expect(writes()).toHaveLength(0);
+});
+
+it("retains a newer result when an older read finishes and suspends refreshes in the background", async () => {
+  vi.useFakeTimers();
+  const old = pending<unknown>();
+  let readsStarted = 0;
+  reply = () => ++readsStarted === 1 ? old.promise : list;
+  await render(<SchedulesView />);
+  await click("새로고침");
+  await act(async () => { old.resolve({ ...list, schedules: [] }); });
+  expect(reads()[0].signal?.aborted).toBe(true);
+  expect(get("h2").textContent).toContain(schedule.title);
+  const state = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  const later = () => act(async () => { await vi.advanceTimersByTimeAsync(15001); });
+  await later();
+  expect(reads()).toHaveLength(2);
+  state.mockReturnValue("visible");
+  await later();
+  expect(reads()).toHaveLength(3);
+  await render(null);
+  await later();
+  expect(reads()).toHaveLength(3);
+});
+
+it("shows a denied action, prevents a duplicate run while pending and asks before deletion", async () => {
+  const delayed = pending<unknown>();
+  reply = ({ url, method }) => {
+    if (method === "PATCH") return new Response("보류됨", { status: 409 });
+    if (url.endsWith("/run")) return delayed.promise;
+    return list;
+  };
+  await render(<SchedulesView />);
+  await click("예약 끄기");
+  expect(useToasts.getState().items.at(-1)?.detail).toBe("보류됨");
+  await click("지금 실행");
+  expect(button("지금 실행").disabled).toBe(true);
+  expect(button("삭제").disabled).toBe(true);
+  await act(async () => { delayed.resolve({ schedule, session: session.key }); });
+  expect(useToasts.getState().items.at(-1)?.title).toContain("대기열");
+  await click("삭제");
+  expect(dialog().textContent).toContain(schedule.title);
+  expect(writes()).toHaveLength(2);
+  await click(button("삭제", dialog()));
+  expect(writes().map(c => [c.url, c.method])).toEqual([
+    ["/api/schedules/weekly", "PATCH"], ["/api/schedules/weekly/run", "POST"], ["/api/schedules/weekly", "DELETE"],
+  ]);
+  expect(writes()[0].body).toEqual({ enabled: false });
+  await click("세션 열기");
+  expect(useUI.getState().layout.left.active).toBe(session.key);
+});
+
+it("opens the requested edit only once and retains the changed text after a save error", async () => {
+  useUI.getState().editSchedule(schedule.id);
+  let fail = true;
+  reply = ({ method }) => method === "PATCH" && fail ? new Response("저장하지 못함", { status: 409 }) : list;
+  await render(<SchedulesView />);
+  expect(useUI.getState().scheduleEdit).toBe("");
+  expect(message().value).toBe(schedule.text);
+  await input(message(), "수정된 메시지");
+  await click("저장");
+  expect(dialog().textContent).toContain("저장하지 못함");
+  expect(message().value).toBe("수정된 메시지");
+  fail = false;
+  await click("저장");
+  expect(writes()[1]).toMatchObject({ method: "PATCH", body: { session: session.key, text: "수정된 메시지", project: "p", workspace: "w" } });
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  await click("편집");
+  expect(message().value).toBe(schedule.text);
+  await click("취소");
+});
+
+it("honours the session target and never posts an empty message", async () => {
+  useUI.getState().openSchedules(session.key);
+  await render(<SchedulesView />);
+  expect(useUI.getState().scheduleFor).toBe("");
+  expect(get<HTMLSelectElement>('[aria-label="세션 선택"]').value).toBe(session.key);
+  await click(button("예약 만들기", dialog()));
+  expect(writes()).toHaveLength(0);
+  await input(message(), "새 확인");
+  await input(get<HTMLInputElement>('input[placeholder*="메시지 첫 줄"]'), "대상 확인");
+  await click(button("예약 만들기", dialog()));
+  expect(writes()[0]).toMatchObject({ method: "POST", url: "/api/schedules", body: { text: "새 확인", session: session.key, title: "대상 확인" } });
+});
+
+it("notifies a stale edit and does not show native controls after the provider goes offline", async () => {
+  useUI.getState().editSchedule("removed");
+  useAppStore.setState({ features: ["opencode-media-v2"] });
+  await render(<SchedulesView />);
+  expect(useToasts.getState().items.at(-1)?.title).toContain("예약을 찾을 수 없습니다");
+  await click("OpenCode 자동화");
+  expect(button("OpenCode 자동화").getAttribute("aria-selected")).toBe("true");
+  await click("ez-code 예약 실행");
+  act(() => useAppStore.setState({ providers: [] }));
+  expect(document.querySelector('[role="tablist"]')).toBeNull();
+  await click("예약 만들기");
+  expect(dialog().textContent).toContain("예약 만들기");
+  await click("취소");
+  expect(writes()).toHaveLength(0);
+});

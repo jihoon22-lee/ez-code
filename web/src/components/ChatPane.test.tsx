@@ -3,7 +3,7 @@ import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { componentFixture, input, key, pending, project, provider, session, type Call } from "../../tests/component-fixture";
 import type { HistoryResponse } from "../lib/conversation-state";
-import type { Message, Session } from "../lib/types";
+import type { AttentionItem, Message, Session } from "../lib/types";
 import { connectEventStream, disconnectEventStream, getCachedSessionDetail, useAppStore } from "../store/app-store";
 import { selectSessionStores } from "../store/session-storage";
 import { useToasts } from "../store/toast-store";
@@ -71,6 +71,47 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(110);
 });
 afterEach(() => { disconnectEventStream(); });
+
+const grant: AttentionItem = {
+  kind: "permission", id: "permit-tool", version: "original", session: session.key, native: session.native,
+  project: session.project, workspace: session.workspace, provider: session.provider, epoch: "ep",
+  title: "명령 확인", status: "pending", since: 0, resources: ["git status"], saveResources: ["git *"],
+  decisions: ["once", "always", "reject"], fields: [], message: tool.id, call: "call_shell",
+};
+
+it("keeps an active permission confirmation in place when its tool message arrives later", async () => {
+  const late = pending<HistoryResponse>();
+  respond = ({ url }) => url.includes("/messages?") ? late.promise : undefined;
+  useAppStore.setState({ attention: [grant] });
+  await show();
+  const arm = get<HTMLButtonElement>("[data-always-arm]");
+  await act(async () => arm.focus());
+  await click(arm);
+  const confirm = get<HTMLElement>('[role="group"][aria-label="항상 허용 확인"]');
+  await act(async () => late.resolve(head));
+  expect(turns()).toContain(tool.id);
+  expect(confirm.isConnected).toBe(true);
+  expect(history().querySelectorAll("[data-always-arm]")).toHaveLength(1);
+  await click(button("취소", confirm));
+  expect(writes()).toHaveLength(0);
+  expect(document.activeElement).toBe(arm);
+  await click(arm);
+  await act(async () => useAppStore.setState({ attention: [{ ...grant, version: "changed", saveResources: ["new scope"] }] }));
+  expect(history().querySelector('[aria-label="항상 허용 확인"]')).toBeNull();
+  expect(get("[data-always-arm]").closest("[data-message-id]")?.getAttribute("data-message-id")).toBe(tool.id);
+  expect(writes()).toHaveLength(0);
+});
+
+it("attaches an untouched request to its message as soon as history arrives", async () => {
+  const late = pending<HistoryResponse>();
+  respond = ({ url }) => url.includes("/messages?") ? late.promise : undefined;
+  useAppStore.setState({ attention: [grant] });
+  await show();
+  expect(get("[data-always-arm]").closest("[data-message-id]")).toBeNull();
+  await act(async () => late.resolve(head));
+  expect(history().querySelectorAll("[data-always-arm]")).toHaveLength(1);
+  expect(get("[data-always-arm]").closest("[data-message-id]")?.getAttribute("data-message-id")).toBe(tool.id);
+});
 
 it("separates live first-answer latency from estimated throughput for a tool and a short answer", async () => {
   await show();

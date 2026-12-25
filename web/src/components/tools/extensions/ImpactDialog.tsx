@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ImpactItem } from "../../../lib/extensions";
 import { Modal } from "../../../ui/dialog";
 import { Button } from "../../../ui/primitives";
@@ -15,9 +15,20 @@ export function useImpactDialog() {
   const [pending, setPending] = useState<Pending | null>(null);
   const resolver = useRef<((ok: boolean) => void) | null>(null);
 
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+      resolver.current?.(false);
+      resolver.current = null;
+    };
+  }, []);
+
   const ask = useCallback((title: string, description: string, confirmLabel: string) => {
     return (affected: ImpactItem[]) =>
       new Promise<boolean>((resolve) => {
+        if (!live.current) return resolve(false);
         // A second question settles the first as declined instead of leaving it hanging.
         resolver.current?.(false);
         resolver.current = resolve;

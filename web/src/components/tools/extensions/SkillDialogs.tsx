@@ -27,13 +27,15 @@ export function SkillViewDialog({
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (!skillId) return;
-    const ac = new AbortController();
     setSkill(null);
     setError("");
+    if (!skillId) return;
+    const ac = new AbortController();
     const scope = workspaceId ? `?workspace=${encodeURIComponent(workspaceId)}` : "";
     api<SkillDetail>(providerPath(providerId, "skills", skillId) + scope, { signal: ac.signal })
-      .then(setSkill)
+      .then((detail) => {
+        if (!ac.signal.aborted) setSkill(detail);
+      })
       .catch((err) => {
         if (!ac.signal.aborted) setError(err instanceof ApiError ? err.message : "스킬을 불러오지 못했습니다.");
       });

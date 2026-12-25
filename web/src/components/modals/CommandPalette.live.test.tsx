@@ -1,0 +1,112 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { beforeEach, expect, it, vi } from "vitest";
+import { componentFixture, input, key, pending, project, session, type Call } from "../../../tests/component-fixture";
+import { sessionState } from "../../../tests/session-state";
+import { useAppStore } from "../../store/app-store";
+import { PANE_TERMS } from "../../lib/pane-terms";
+import { useUI } from "../../store/ui-store";
+import { CommandPalette } from "./CommandPalette";
+
+const device = vi.hoisted(() => ({ desktop: true }));
+vi.mock("../../ui/use-is-desktop", () => ({ useIsDesktop: () => device.desktop }));
+let response: (req: Call) => unknown;
+const { render, click, get, calls, writes } = componentFixture(req => response(req));
+
+beforeEach(() => {
+  device.desktop = true;
+  useUI.getState().openSession(session.key);
+  useUI.setState({ commandPaletteOpen: true, rightSidebarOpen: false, terminalDockedBottom: false });
+  response = () => undefined;
+});
+const query = () => get<HTMLInputElement>("[cmdk-input]");
+const choose = async (label: string) => {
+  const row = Array.from(document.querySelectorAll<HTMLElement>("[cmdk-item]")).find(n => n.textContent?.startsWith(label));
+  expect(row, label).toBeTruthy();
+  await click(row!);
+  expect(useUI.getState().commandPaletteOpen).toBe(false);
+};
+
+it.each([
+  ["새 에이전트 세션", { mainView: "draft" }],
+  ["프로젝트 등록", { addProjectOpen: true }],
+  ["전체 프로젝트 개요", { mainView: "overview" }],
+  ["작업 추가", { workDialog: { kind: "new" } }],
+  ["작업과 메모 열기", { mainView: "work" }],
+  ["응답 필요 열기", { attentionOpen: true }],
+  ["작업 중인 세션 보기", { mainView: "collection", collection: "running" }],
+  ["확인할 세션 보기", { mainView: "collection", collection: "review" }],
+  ["Provider 관리", { mainView: "providers" }],
+  ["사용량 보기", { mainView: "usage" }],
+  ["예약 열기", { mainView: "schedules" }],
+  ["진단 열기", { mainView: "diagnostics" }],
+  ["설정 열기", { settingsOpen: true }],
+  [project.name, { mainView: "draft", draftProjectId: project.id }],
+] as const)("opens %s without writing or changing the sidebar search", async (label, expected) => {
+  useUI.setState({ sidebarQuery: "일정" });
+  await render(<CommandPalette />);
+  await choose(label);
+  expect(useUI.getState()).toMatchObject({ ...expected, sidebarQuery: "일정" });
+  expect(writes()).toEqual([]);
+});
+
+it.each([
+  ["파일 탐색기", "files"], ["Git 변경", "git"], ["GitHub 이슈", "github"], ["터미널", "terminal"],
+  ["토큰 사용량", "usage"], ["확장", "extensions"],
+])("opens %s in the phone overlay and keeps the selected conversation", async (label, rightTab) => {
+  device.desktop = false;
+  await render(<CommandPalette />);
+  await choose("도구: " + label);
+  expect(useUI.getState()).toMatchObject({ rightTab, mobileToolsOpen: true, mainView: "session" });
+});
+
+it("keeps the split, theme and CPU preferences when the palette is reopened", async () => {
+  const second = { ...session, key: "fixture~ses_2", native: "ses_2", title: "다음" };
+  useAppStore.setState(sessionState([session, second]));
+  useUI.setState({ theme: "dark", reducedMotion: false });
+  const reopen = () => act(() => useUI.getState().setCommandPaletteOpen(true));
+  await render(<CommandPalette />);
+  await choose("라이트 테마로 전환");
+  expect(useUI.getState().theme).toBe("light");
+  reopen();
+  await choose("CPU 절약 모드 켜기");
+  expect(useUI.getState().reducedMotion).toBe(true);
+  reopen();
+  await choose(PANE_TERMS.toggleSplit);
+  expect(useUI.getState().layout.right).toBeTruthy();
+  reopen();
+  await choose(PANE_TERMS.closeSplit);
+  expect(useUI.getState().layout.right).toBeFalsy();
+  expect(useUI.getState().layout.left.tabs).toContain(session.key);
+});
+
+it("holds network hits during pointer selection, then resolves the file in the focused workspace", async () => {
+  vi.useFakeTimers();
+  const delayed = pending<unknown>();
+  response = ({ url }) => url.includes("mode=name") ? delayed.promise : url.startsWith("/api/search?")
+    ? { messages: [{ session: session.key, project: project.id, snippet: "지연 기록" }], messageCoverage: { complete: 1, sessions: 2, characters: 4000 } }
+    : undefined;
+  await render(<CommandPalette />);
+  await input(query(), "지연");
+  const list = get("[cmdk-list]");
+  act(() => { list.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true })); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+  await act(async () => { delayed.resolve({ matches: [{ path: "src/지연.ts" }] }); });
+  expect(document.body.textContent).not.toContain("src/지연.ts");
+  act(() => { list.dispatchEvent(new PointerEvent("pointerup", { bubbles: true })); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+  expect(document.body.textContent).toContain("대화 색인 1/2");
+  expect(document.body.textContent).toContain("지연 기록");
+  await choose("src/지연.ts");
+  expect(useUI.getState().fileTarget).toMatchObject({ path: "src/지연.ts", workspaceId: session.workspace });
+  expect(calls.filter(c => c.url.includes("/search?"))).toHaveLength(2);
+});
+
+it("opens the chosen session in the other pane when the selection carries the modifier", async () => {
+  const openSession = vi.fn();
+  useUI.setState({ openSession });
+  await render(<CommandPalette />);
+  await key(window, "Control", { ctrlKey: true });
+  await choose(session.title);
+  expect(openSession).toHaveBeenCalledWith(session.key, "other");
+});

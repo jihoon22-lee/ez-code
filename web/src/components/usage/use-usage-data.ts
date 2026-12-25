@@ -27,14 +27,13 @@ export function useUsageData(query: UsageQuery, bucket: UsageBucketUnit, by: Usa
     { summary: fetchUsageSummary, sessions: fetchUsageSessions },
     (next) => setData({ owner, snapshot: next }),
   ), [owner]);
-  useEffect(() => () => loader.dispose(), [loader]);
-
   // The query may be a new object every render: its content decides.
   const key = JSON.stringify([query, bucket, by, withSessions]);
   const applySpec = useEffectEvent(() => loader.setSpec({ query, bucket, by, withSessions }));
   useEffect(() => {
     if (!active) return;
     applySpec();
+    return () => loader.dispose();
   }, [key, loader, active]);
 
   const inProgress = snapshot.summary?.coverage.inProgress ?? false;

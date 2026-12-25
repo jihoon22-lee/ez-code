@@ -155,106 +155,116 @@ export function PaneTabStrip({
     >
       <div
         ref={scrollerRef}
-        role="tablist"
-        aria-label={split ? `${paneLabel} 패널 세션 탭` : "세션 탭"}
         data-fade-start={edges.start ? "true" : undefined}
         data-fade-end={edges.end ? "true" : undefined}
-        className="ez-tab-scroller flex items-stretch flex-1 min-w-0 overflow-x-auto overflow-y-hidden"
+        className="ez-tab-scroller flex pointer-coarse:grid pointer-coarse:justify-start flex-1 min-w-0 overflow-x-auto overflow-y-hidden"
+        style={{ gridTemplateColumns: `repeat(${Math.max(1, entries.length)}, max-content)` }}
       >
-        {entries.map((entry) => {
-          const s = entry.session;
-          const isActive = entry.key === activeKey;
-          const below = forest.descendants(entry.key).length;
-          const title = s.title || UNTITLED;
-          const projectName = projectNames.get(s.project);
-          return (
-            <ContextMenuArea key={entry.key} items={tabMenu(entry)} header={title}>
-            <div
-              role="presentation"
-              data-tab-key={entry.key}
-              className={cn(
-                "group/tab relative data-[state=open]:bg-panel2 data-[state=open]:text-text data-[state=open]:ring-1 data-[state=open]:ring-inset data-[state=open]:ring-accent/55 flex items-center min-w-[96px] max-w-[220px] shrink-0 border-r border-border text-[12px] select-none transition-colors",
-                isActive
-                  ? cn("-mb-px border-b border-b-bg", split && !focused ? "bg-panel2/40 text-faint" : "bg-bg text-text")
-                  : cn("text-dim hover:text-text hover:bg-panel2/60", split && !focused && "text-faint"),
-              )}
-              onAuxClick={(e) => {
-                if (e.button === 1) {
-                  e.preventDefault();
-                  onClose(entry.key);
-                }
-              }}
-              onMouseDown={(e) => {
-                if (e.button === 1) e.preventDefault();
-              }}
-            >
-              {isActive && (focused || !split) && <span aria-hidden className="absolute inset-x-0 top-0 h-[2px] bg-accent" />}
-              <button
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                tabIndex={isActive ? 0 : -1}
-                title={`${title}${projectName ? ` · ${projectName}` : ""}${below ? ` · 서브에이전트 ${below}` : ""}\n두 번 클릭하여 이름 변경 · 가운데 클릭 또는 Delete로 닫기 · 오른쪽 클릭으로 메뉴`}
-                onClick={() => onActivate(entry)}
-                onDoubleClick={() => onRename(entry)}
-                onKeyDown={(e) => {
-                  if (rovingKey(e)) return;
-                  if (e.key === "Delete" || e.key === "Backspace") {
-                    e.preventDefault();
-                    closeFromKeyboard(entry.key);
-                  }
-                }}
-                className={cn(
-                  "flex items-center gap-1.5 min-w-0 flex-1 h-full pl-3 pr-1 cursor-pointer -outline-offset-2",
-                  focusRing,
-                )}
-              >
-                <StateDot sessionKey={entry.key} className={DOT_SIZE} />
-                <span className={cn("truncate", isActive && "font-medium")}>{title}</span>
-                {/* The context bar under the active tab already names its project. */}
-                {multiProject && !mobile && !isActive && (
-                  <span className="hidden @md/pane:inline text-[12px] text-faint truncate max-w-[84px] shrink-[2]">{projectName}</span>
-                )}
-                <AsksBadge sessionKey={entry.key} />
-              </button>
-              <button
-                type="button"
-                tabIndex={-1}
-                aria-hidden
-                title="탭 닫기"
-                onClick={() => onClose(entry.key)}
-                className={cn(
-                  "mr-1 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0",
-                  mobile ? "h-9 w-9" : "h-5 w-5",
-                  isActive || mobile ? "opacity-100" : "opacity-0 group-hover/tab:opacity-100",
-                  // Touch: a tab that is not active has its "…" menu (탭 닫기 is in it); two buttons would squeeze its name.
-                  !isActive && "pointer-coarse:hidden",
-                )}
-              >
-                <X size={mobile ? 14 : 11} />
-              </button>
-              {/* Touch cannot right-click: the strip's own button serves the active tab, this one the others. */}
-              {!isActive && (
-                <span className="pointer-fine:hidden shrink-0">
-                  <ActionMenu
-                    items={tabMenu(entry)}
-                    header={title}
-                    trigger={
-                      <button
-                        type="button"
-                        aria-label={`${title} 탭 작업`}
-                        className="h-9 w-7 inline-flex items-center justify-center rounded text-faint hover:text-text cursor-pointer"
-                      >
-                        <MoreHorizontal size={13} />
-                      </button>
+        <div
+          role="tablist"
+          aria-label={split ? `${paneLabel} 패널 세션 탭` : "세션 탭"}
+          className="flex shrink-0 pointer-coarse:grid pointer-coarse:grid-cols-subgrid col-span-full row-start-1"
+        >
+          {entries.map((entry) => {
+            const s = entry.session;
+            const isActive = entry.key === activeKey;
+            const below = forest.descendants(entry.key).length;
+            const title = s.title || UNTITLED;
+            const projectName = projectNames.get(s.project);
+            return (
+              <ContextMenuArea key={entry.key} items={tabMenu(entry)} header={title}>
+                <div
+                  role="presentation"
+                  data-tab-key={entry.key}
+                  className={cn(
+                    "group/tab relative data-[state=open]:bg-panel2 data-[state=open]:text-text data-[state=open]:ring-1 data-[state=open]:ring-inset data-[state=open]:ring-accent/55 flex items-center min-w-[96px] max-w-[220px] shrink-0 border-r border-border text-[12px] select-none transition-colors",
+                    isActive
+                      ? cn("-mb-px border-b border-b-bg", split && !focused ? "bg-panel2/40 text-faint" : "bg-bg text-text")
+                      : cn("text-dim hover:text-text hover:bg-panel2/60 pointer-coarse:pr-7", split && !focused && "text-faint"),
+                  )}
+                  onAuxClick={(e) => {
+                    if (e.button === 1) {
+                      e.preventDefault();
+                      onClose(entry.key);
                     }
-                  />
-                </span>
-              )}
-            </div>
-            </ContextMenuArea>
-          );
-        })}
+                  }}
+                  onMouseDown={(e) => {
+                    if (e.button === 1) e.preventDefault();
+                  }}
+                >
+                  {isActive && (focused || !split) && <span aria-hidden className="absolute inset-x-0 top-0 h-[2px] bg-accent" />}
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    tabIndex={isActive ? 0 : -1}
+                    title={`${title}${projectName ? ` · ${projectName}` : ""}${below ? ` · 서브에이전트 ${below}` : ""}\n두 번 클릭하여 이름 변경 · 가운데 클릭 또는 Delete로 닫기 · 오른쪽 클릭으로 메뉴`}
+                    onClick={() => onActivate(entry)}
+                    onDoubleClick={() => onRename(entry)}
+                    onKeyDown={(e) => {
+                      if (rovingKey(e)) return;
+                      if (e.key === "Delete" || e.key === "Backspace") {
+                        e.preventDefault();
+                        closeFromKeyboard(entry.key);
+                      }
+                    }}
+                    className={cn(
+                      "flex items-center gap-1.5 min-w-0 flex-1 h-full pl-3 pr-1 cursor-pointer -outline-offset-2",
+                      focusRing,
+                    )}
+                  >
+                    <StateDot sessionKey={entry.key} className={DOT_SIZE} />
+                    <span className={cn("truncate", isActive && "font-medium")}>{title}</span>
+                    {/* The context bar under the active tab already names its project. */}
+                    {multiProject && !mobile && !isActive && (
+                      <span className="hidden @md/pane:inline text-[12px] text-faint truncate max-w-[84px] shrink-[2]">{projectName}</span>
+                    )}
+                    <AsksBadge sessionKey={entry.key} />
+                  </button>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-hidden
+                    title="탭 닫기"
+                    onClick={() => onClose(entry.key)}
+                    className={cn(
+                      "mr-1 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0",
+                      mobile ? "h-9 w-9" : "h-5 w-5",
+                      isActive || mobile ? "opacity-100" : "opacity-0 group-hover/tab:opacity-100",
+                      // Touch: a tab that is not active has its "…" menu (탭 닫기 is in it); two buttons would squeeze its name.
+                      !isActive && "pointer-coarse:hidden",
+                    )}
+                  >
+                    <X size={mobile ? 14 : 11} />
+                  </button>
+                </div>
+              </ContextMenuArea>
+            );
+          })}
+        </div>
+        {/* Keep non-tab controls outside the tablist. On touch devices
+            the grid aligns each menu with the end of its own tab. */}
+        {entries.map((entry, i) => entry.key !== activeKey && (
+          <span
+            key={entry.key}
+            className="relative hidden pointer-coarse:inline-flex row-start-1 self-center justify-self-end"
+            style={{ gridColumn: i + 1 }}
+          >
+            <ActionMenu
+              items={tabMenu(entry)}
+              header={entry.session.title || UNTITLED}
+              trigger={
+                <button
+                  type="button"
+                  aria-label={`${entry.session.title || UNTITLED} 탭 작업`}
+                  className="h-9 w-7 inline-flex items-center justify-center rounded text-faint hover:text-text cursor-pointer"
+                >
+                  <MoreHorizontal size={13} />
+                </button>
+              }
+            />
+          </span>
+        ))}
       </div>
 
       <div className="flex items-center gap-0.5 px-1 border-l border-border shrink-0">

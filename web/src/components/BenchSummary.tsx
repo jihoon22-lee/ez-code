@@ -6,10 +6,15 @@ import {
   type BenchResponse, type BenchResult,
 } from "../lib/bench";
 import { formatLatencyMs, formatTokPerSec } from "../lib/performance";
+import type { StreamView } from "../lib/stream-supervisor";
 import type { Provider } from "../lib/types";
+import { useAppStore } from "../store/app-store";
 import { Modal } from "../ui/dialog";
 
 const endpoint = "/api/integrations/bench/";
+// The Gateway reads this setting once at start. A reconnect replaces the
+// stream object. Never reuse a failed check or a result for a different model.
+const disabledConnections = new WeakSet<StreamView>();
 const warnings: Record<string, string> = {
   verifier_invalid: "검증 무효", compile_error: "제출 코드 컴파일 오류", build_failed: "빌드 실패 관측",
   nonzero_exit: "비정상 종료", input_required: "입력 필요", partial_metering: "일부 계측 누락",
@@ -83,9 +88,13 @@ export const BenchSummary = memo(function BenchSummary({ provider, model, thinki
   const query = benchQuery(provider, model, thinking);
   const key = JSON.stringify([query, provider.version, provider.epoch, retry]);
   useEffect(() => {
+    const { stream } = useAppStore.getState();
+    if (!retry && disabledConnections.has(stream)) return;
     const controller = new AbortController();
     void api<BenchResponse>(endpoint + "status", { signal: controller.signal, timeoutMs: 3000 }).then((data) => {
-      if (!controller.signal.aborted) setConfig({ attempt: retry, data });
+      if (controller.signal.aborted) return;
+      if (stream.status === "open" && data.state === "disabled" && !data.enabled) disabledConnections.add(stream);
+      setConfig({ attempt: retry, data });
     }).catch((err) => {
       // A Gateway predating this integration does not provide status.
       if (controller.signal.aborted) return;

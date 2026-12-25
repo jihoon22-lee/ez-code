@@ -157,12 +157,9 @@ func startACPProvider(ctx context.Context, cli *acpCLI, c Config, workspace stri
 	if err != nil {
 		return nil, err
 	}
-	cwd, startup := workspace, 20*time.Second
+	cwd := workspace
 	if cwd == "" || a.plain() {
 		cwd = a.home
-	}
-	if a.plain() {
-		startup = time.Minute // it may be a package runner that has to download it
 	}
 	if a.proc, err = startGatedSubprocess(ctx, c, append(slices.Clone(cli.args), c.Args...), cwd, env, logs); err != nil {
 		return nil, err
@@ -174,31 +171,10 @@ func startACPProvider(ctx context.Context, cli *acpCLI, c Config, workspace stri
 	a.buildRoutes()
 	a.conn = acp.Connect(ctx, a.proc.stdout, a.proc.stdin, a, a.log)
 
-	initCtx, cancel := context.WithTimeout(ctx, startup)
-	defer cancel()
-	var agent acp.InitializeResult
-	err = a.call(initCtx, "initialize", acp.InitializeParams{ProtocolVersion: 1, ClientInfo: acp.Implementation{Name: "ez-code", Version: productVersion}}, &agent)
-	if err != nil {
-		err = fmt.Errorf("%s acp initialize: %w", cli.name, err)
-	} else if v := agent.ProtocolVersion; v > 1 {
-		// The agent answers with another version if it does not speak ours.
-		err = fmt.Errorf("이 CLI는 ACP 버전 %d로 통신합니다. ez-code는 버전 1만 지원합니다.", v)
-	}
-	if err != nil {
+	if err := a.initialize(ctx); err != nil {
 		a.proc.stop()
 		a.hub.close()
 		return nil, err
-	}
-	if v := strings.TrimSpace(agent.AgentInfo.Version); v != "" {
-		a.version = v
-	}
-	a.can, a.media = agent.AgentCapabilities, agentMedia(agent.AgentCapabilities.Prompt)
-	if err := a.discoverCatalog(initCtx); err != nil && a.plain() {
-		a.proc.stop()
-		a.hub.close()
-		return nil, err
-	} else if err != nil {
-		a.log("catalog probe warning: " + err.Error())
 	}
 
 	files := map[string]agentMedia{}
@@ -263,6 +239,44 @@ func startACPProvider(ctx context.Context, cli *acpCLI, c Config, workspace stri
 		close(p.exited)
 	}()
 	return p, nil
+}
+
+func (a *acpAdapter) initialize(ctx context.Context) error {
+	startup := 20 * time.Second
+	if a.plain() {
+		startup = time.Minute // it may be a package runner that has to download it
+	}
+	initCtx, cancel := context.WithTimeout(ctx, startup)
+	defer cancel()
+	var agent acp.InitializeResult
+	if err := a.call(initCtx, "initialize", acp.InitializeParams{ProtocolVersion: 1, ClientInfo: acp.Implementation{Name: "ez-code", Version: productVersion}}, &agent); err != nil {
+		return fmt.Errorf("%s acp initialize: %w", a.cli.name, err)
+	}
+	if v := agent.ProtocolVersion; v > 1 {
+		// The agent answers with another version if it does not speak ours.
+		return fmt.Errorf("이 CLI는 ACP 버전 %d로 통신합니다. ez-code는 버전 1만 지원합니다.", v)
+	}
+	if v := strings.TrimSpace(agent.AgentInfo.Version); v != "" {
+		a.version = v
+	}
+	a.can, a.media = agent.AgentCapabilities, agentMedia(agent.AgentCapabilities.Prompt)
+	if a.plain() {
+		return a.discoverCatalog(initCtx)
+	}
+
+	// OMP opens its first session to report the models. A slow process
+	// start must not consume that session's entire time budget.
+	probe, finish := context.WithTimeout(ctx, 20*time.Second)
+	defer finish()
+	if err := a.discoverCatalog(probe); err != nil {
+		// A timed-out probe cannot populate the adapter later. Let the
+		// supervisor recover instead of polling an empty catalog.
+		if probe.Err() != nil {
+			return fmt.Errorf("%s acp catalog: %w", a.cli.name, probe.Err())
+		}
+		a.log("catalog probe warning: " + err.Error())
+	}
+	return nil
 }
 
 // awaitRuns lets the runs tell that they are over before their events have

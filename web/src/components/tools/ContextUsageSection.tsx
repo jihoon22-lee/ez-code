@@ -53,11 +53,14 @@ export function ContextUsageSection({
 
   const ask = shouldAskContextUsage(features, provider, refused);
   const providerKey = provider ? `${provider.id}:${provider.epoch}` : "";
+  const key = JSON.stringify([sessionKey, providerKey]);
   useEffect(() => {
     if (!ask || !active) return;
     const controller = new AbortController();
     api<ContextUsage>(`/api/sessions/${encodeURIComponent(sessionKey)}/context-usage`, { signal: controller.signal })
-      .then((usage) => setLoad({ key: sessionKey, usage }))
+      .then((usage) => {
+        if (!controller.signal.aborted) setLoad({ key, usage });
+      })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
         if (err instanceof ApiError && err.status === 409) {
@@ -65,12 +68,12 @@ export function ContextUsageSection({
           setLoad(null);
           return;
         }
-        setLoad({ key: sessionKey, error: err instanceof ApiError ? err.message : undefined });
+        setLoad({ key, error: err instanceof ApiError ? err.message : undefined });
       });
     return () => controller.abort();
-  }, [ask, active, sessionKey, providerKey, runs, refresh]);
+  }, [ask, active, sessionKey, providerKey, key, runs, refresh]);
 
-  const current = load?.key === sessionKey ? load : null;
+  const current = load?.key === key ? load : null;
   const capability = provider?.capabilities?.contextUsage;
   const visible = ask && contextUsageVisible(capability, Boolean(current?.usage));
   const measured = visible && Boolean(current?.usage);

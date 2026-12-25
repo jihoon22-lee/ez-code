@@ -1231,6 +1231,46 @@ func TestCodexStopsWhatHasNotBegun(t *testing.T) {
 	}
 }
 
+func TestCodexShutdownWaitsForBothKindsOfWork(t *testing.T) {
+	c := newCodexSession(t)
+	c.a.mu.Lock()
+	c.a.learn(codexThreadView("active", "/work", nil), "")
+	c.a.learn(codexThreadView("idle", "/work", nil), "")
+	c.a.mu.Unlock()
+	// The first turn is over, but a command it started is still running.
+	c.says("turn/started", obj{"threadId": "s1", "turn": obj{"id": "previous"}})
+	item := func(status string) obj {
+		return obj{"threadId": "s1", "turnId": "previous", "item": obj{"id": "server", "type": "commandExecution", "status": status, "command": "sleep 60"}}
+	}
+	c.says("item/started", item("inProgress"))
+	c.says("turn/completed", obj{"threadId": "s1", "turn": obj{"id": "previous", "status": "completed"}})
+	c.says("turn/started", obj{"threadId": "active", "turn": obj{"id": "now"}})
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.a.goodbye()
+	}()
+	const clean = "thread/backgroundTerminals/clean"
+	eventually(t, "both kinds of work must be told to stop", func() bool {
+		return len(c.sent(clean)) > 0 && len(c.sent("turn/interrupt")) > 0
+	})
+	c.says("turn/completed", obj{"threadId": "active", "turn": obj{"id": "now", "status": "interrupted"}})
+	select {
+	case <-done:
+		t.Fatal("the server has not reported the end of its background command")
+	default:
+	}
+	c.says("item/completed", item("completed"))
+	<-done
+	if calls := c.sent(clean); len(calls) != 1 || calls[0]["threadId"] != "s1" {
+		t.Errorf("background stop: %v", calls)
+	}
+	if calls := c.sent("turn/interrupt"); len(calls) != 1 || calls[0]["threadId"] != "active" || calls[0]["turnId"] != "now" {
+		t.Errorf("turn stop: %v", calls)
+	}
+}
+
 // The Daemon has a few seconds to end every Provider.
 func TestCodexDoesNotWaitLongForItsEnd(t *testing.T) {
 	c := newCodexSession(t)

@@ -32,7 +32,7 @@ import { Badge, Button, Input, Select } from "../../ui/primitives";
 import { FlowFold } from "../flow/FlowFold";
 import { buildSplitDiffRows, parseUnifiedDiff } from "./git-diff";
 import { commitDrafts, gitOperations, type RemoteAction } from "./git-panel-state";
-import { latestRequests } from "./terminal-state";
+import { latestRequests } from "../../lib/latest-request";
 
 interface GitDiffResponse {
   path: string;
@@ -74,7 +74,8 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
   const status = git.data ?? null;
   const loading = git.loading;
   const [selected, setSelected] = useState<{ path: string; staged: boolean; commitHash?: string } | null>(null);
-  const [diff, setDiff] = useState<GitDiffResponse | null>(null);
+  // Undefined while a selection is loading, null after a failed read.
+  const [diff, setDiff] = useState<GitDiffResponse | null>();
   // An unfinished message, and a commit or remote action still running, stay
   // with their workspace while the panel shows another (see git-panel-state.ts).
   const commitMsg = useSyncExternalStore(commitDrafts.subscribe, () => commitDrafts.get(workspaceId));
@@ -95,6 +96,7 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
   // reloads nothing and writes nothing.
   const aliveRef = useRef(true);
   const [stashRequests] = useState(latestRequests);
+  const [messageRequests] = useState(latestRequests);
 
   const loadStatus = useCallback(async () => {
     if (!workspaceId || !aliveRef.current) return;
@@ -133,12 +135,16 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
 
   async function generateCommitMsg() {
     if (!workspaceId) return;
+    const request = messageRequests.begin();
+    const draft = commitDrafts.get(workspaceId);
     try {
       const res = await api<{ message?: string }>(
         `/api/workspaces/${encodeURIComponent(workspaceId)}/git/commit-message`,
         { method: "POST", body: {} },
       );
-      if (res.message && aliveRef.current) setCommitMsg(res.message);
+      if (res.message && aliveRef.current && messageRequests.isLatest(request) && commitDrafts.get(workspaceId) === draft) {
+        setCommitMsg(res.message);
+      }
     } catch { /* ignore */ }
   }
 
@@ -169,12 +175,20 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
     }
   }
 
+  function closeDiff() {
+    diffAbortRef.current?.abort();
+    diffAbortRef.current = null;
+    setSelected(null);
+    setDiff(undefined);
+  }
+
   const openDiff = useCallback(
     async (path: string, staged: boolean) => {
       if (!workspaceId) return;
       diffAbortRef.current?.abort();
       const ac = new AbortController();
       diffAbortRef.current = ac;
+      setDiff(undefined);
       setSelected({ path, staged });
       try {
         const res = await api<GitDiffResponse>(
@@ -183,8 +197,8 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
         );
         if (ac.signal.aborted) return;
         setDiff(res);
-      } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") return;
+      } catch {
+        if (ac.signal.aborted) return;
         setDiff(null);
       }
     },
@@ -197,6 +211,7 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
       diffAbortRef.current?.abort();
       const ac = new AbortController();
       diffAbortRef.current = ac;
+      setDiff(undefined);
       setSelected({ path: `${hash.slice(0, 7)} · ${subject}`, staged: false, commitHash: hash });
       try {
         const res = await api<{ hash: string; diff: string; truncated?: boolean }>(
@@ -206,7 +221,7 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
         if (ac.signal.aborted) return;
         setDiff({ path: res.hash, diff: res.diff, staged: false, truncated: res.truncated });
       } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (ac.signal.aborted) return;
         reportFailure("커밋 Diff 조회 실패", err);
         setDiff(null);
       }
@@ -224,13 +239,14 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
   const unstagedList: GitChange[] = status?.unstaged ?? (status?.changes ?? []).filter((c) => !c.staged);
 
   async function toggleStage(path: string, stage: boolean) {
+    const view = diffAbortRef.current;
     try {
       await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/diff`, {
         method: "POST",
         body: { path, action: stage ? "stage" : "unstage" },
       });
       await loadStatus();
-      if (selected?.path === path) {
+      if (aliveRef.current && view === diffAbortRef.current && selected?.path === path) {
         void openDiff(path, stage);
       }
     } catch (err) {
@@ -255,6 +271,8 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
     const message = commitMsg.trim();
     const workspace = workspaceId;
     if (!message) return;
+    const view = diffAbortRef.current;
+    messageRequests.begin();
     let committed = false;
     await gitOperations.run(workspace, "commit", async () => {
       try {
@@ -271,10 +289,7 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
         reportFailure("커밋 실패", err);
       }
     });
-    if (committed && aliveRef.current) {
-      setSelected(null);
-      setDiff(null);
-    }
+    if (committed && aliveRef.current && view === diffAbortRef.current) closeDiff();
   }
 
   async function switchBranch(branch: string) {
@@ -293,15 +308,13 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
 
   async function confirmDiscard() {
     if (!discardTarget) return;
+    const view = diffAbortRef.current;
     try {
       await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/git/discard`, {
         method: "POST",
         body: { path: discardTarget },
       });
-      if (selected?.path === discardTarget) {
-        setSelected(null);
-        setDiff(null);
-      }
+      if (aliveRef.current && view === diffAbortRef.current && selected?.path === discardTarget) closeDiff();
       await loadStatus();
       toast(`${discardTarget} 변경을 되돌렸습니다`, "info");
     } catch (err) {
@@ -344,6 +357,7 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
             <GitBranch size={13} className="text-accent shrink-0" />
             {status?.branches && status.branches.length > 1 ? (
               <Select
+                aria-label="Git 브랜치"
                 value={status.branch ?? ""}
                 onChange={(e) => void switchBranch(e.target.value)}
                 className="h-7 text-[12px] font-mono max-w-[140px]"
@@ -396,6 +410,12 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
         </div>
       )}
 
+      {!showMobileDiff && status?.truncated && (
+        <div role="status" className="px-2.5 py-1.5 border-b border-border text-[12px] text-warning shrink-0">
+          변경 목록의 일부만 표시됩니다.
+        </div>
+      )}
+
       {!showMobileDiff && stashOpen && (
         <div className="px-2.5 py-2 border-b border-border bg-panel2/40 space-y-1.5 shrink-0">
           <div className="flex items-center justify-between text-[12px] font-semibold text-dim">
@@ -428,6 +448,7 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
           {stagedList.length > 0 && (
             <form onSubmit={commit} className="flex gap-1">
               <Input
+                aria-label="커밋 메시지"
                 value={commitMsg}
                 onChange={(e) => setCommitMsg(e.target.value)}
                 placeholder="커밋 메시지 입력…"
@@ -519,7 +540,7 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
           <div className="px-2.5 py-1.5 bg-panel border-b border-border flex items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-1.5 min-w-0">
               {mobile && (
-                <Button size="xs" variant="ghost" onClick={() => setSelected(null)}>
+                <Button size="xs" variant="ghost" onClick={closeDiff}>
                   <ArrowLeft size={13} /> 목록
                 </Button>
               )}
@@ -546,7 +567,12 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
           </div>
 
           <div className="flex-1 overflow-auto bg-code-bg font-mono text-[12px] leading-relaxed">
-            {diff?.binary ? (
+            {diff?.truncated && <div role="status" className="p-2 text-warning">차이의 일부만 표시됩니다.</div>}
+            {diff === undefined ? (
+              <div role="status" className="p-4 text-dim">불러오는 중…</div>
+            ) : diff === null ? (
+              <div role="alert" className="p-4 text-danger">차이를 읽지 못했습니다. 목록에서 다시 선택하세요.</div>
+            ) : diff.binary ? (
               <div className="p-4 text-dim">바이너리 변경 사항</div>
             ) : parsedLines.length === 0 ? (
               <div className="p-4 text-faint">표시할 diff가 없습니다.</div>

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { expect, it } from "vitest";
-import { componentFixture, pending } from "../../../../tests/component-fixture";
+import { componentFixture, pending } from "../../tests/component-fixture";
 import { useRead, type Read } from "./use-read";
 
 const { render } = componentFixture();

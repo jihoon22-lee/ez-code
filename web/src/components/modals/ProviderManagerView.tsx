@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   FileCode2,
@@ -31,7 +31,25 @@ export function ProviderManagerView() {
   const providers = useAppStore((s) => s.providers);
   const openOverview = useUI((s) => s.openOverview);
 
-  const [busyId, setBusyId] = useState("");
+  const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set());
+  function setBusy(id: string, busy: boolean) {
+    setBusyIds((prev) => {
+      const next = new Set(prev);
+      if (busy) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
+  // Both reads open a dialog. Only the user's last selection may do that.
+  const reading = useRef<AbortController | null>(null);
+  useEffect(() => () => reading.current?.abort(), []);
+  function chooseFile() {
+    reading.current?.abort();
+    reading.current = new AbortController();
+    return reading.current.signal;
+  }
+
   // Kept while the dialog closes: what it shows does not change on its way out.
   const [form, setForm] = useState<{ open: boolean; target: Provider | null }>({ open: false, target: null });
   const [deleteTarget, setDeleteTarget] = useState<Provider | null>(null);
@@ -54,7 +72,7 @@ export function ProviderManagerView() {
   } | null>(null);
 
   async function lifecycleAction(p: Provider, action: "start" | "restart" | "stop", confirmation?: string) {
-    setBusyId(p.id);
+    setBusy(p.id, true);
     try {
       const answer = await api(`/api/providers/${encodeURIComponent(p.id)}/${action}`, {
         method: "POST",
@@ -82,36 +100,42 @@ export function ProviderManagerView() {
       }
       toast("Provider 제어 실패", "error", err instanceof ApiError ? err.message : undefined);
     } finally {
-      setBusyId("");
+      setBusy(p.id, false);
     }
   }
 
   async function switchTodoTool(p: Provider, on: boolean) {
-    setBusyId(p.id);
+    setBusy(p.id, true);
     try {
       await api(`/api/providers/${encodeURIComponent(p.id)}`, { method: "PATCH", body: { todoTool: on } });
       toast(p.lifecycle === "running" ? `저장했습니다. Provider를 재시작하면 할 일 도구가 ${on ? "켜집니다" : "꺼집니다"}.` : "저장했습니다.", "success");
     } catch (err) {
       toast("저장 실패", "error", err instanceof ApiError ? err.message : undefined);
     } finally {
-      setBusyId("");
+      setBusy(p.id, false);
     }
   }
 
   async function viewLogs(p: Provider) {
+    const signal = chooseFile();
     try {
-      const res = await api<{ logs: string; error?: string }>(`/api/providers/${encodeURIComponent(p.id)}/logs`);
+      const res = await api<{ logs: string; error?: string }>(`/api/providers/${encodeURIComponent(p.id)}/logs`, { signal });
+      if (signal.aborted) return;
       setLogModal({ title: `${p.name} 진단 로그`, logs: res.logs || res.error || "(출력된 로그가 없습니다)" });
     } catch (err) {
+      if (signal.aborted) return;
       toast("로그를 불러올 수 없습니다", "error", err instanceof ApiError ? err.message : undefined);
     }
   }
 
   async function openConfigEditor(p: Provider, file: string) {
+    const signal = chooseFile();
     try {
       const res = await api<{ path: string; content: string; format?: "json" | "yaml" }>(
         `/api/providers/${encodeURIComponent(p.id)}/config?file=${encodeURIComponent(file)}`,
+        { signal },
       );
+      if (signal.aborted) return;
       const format = res.format === "yaml" ? "yaml" : "json";
       setConfigModal({
         provider: p,
@@ -123,6 +147,7 @@ export function ProviderManagerView() {
         saving: false,
       });
     } catch (err) {
+      if (signal.aborted) return;
       toast("설정 파일을 불러올 수 없습니다", "error", err instanceof ApiError ? err.message : undefined);
     }
   }
@@ -201,7 +226,7 @@ export function ProviderManagerView() {
             const waiting = autoRestartWaiting(p);
             const restartNotice = autoRestartNotice(p);
             const notice = distributionNotice(p);
-            const busy = busyId === p.id || p.lifecycle === "starting" || (p.lifecycle === "restarting" && !waiting) || p.lifecycle === "stopping";
+            const busy = busyIds.has(p.id) || p.lifecycle === "starting" || (p.lifecycle === "restarting" && !waiting) || p.lifecycle === "stopping";
             const lifecycleBadge =
               p.lifecycle === "running"
                 ? "text-success bg-success/12 border-success/35"
@@ -269,7 +294,7 @@ export function ProviderManagerView() {
                   <div className="rounded-lg border border-border px-2.5 py-2">
                     <Switch
                       checked={p.todoTool || Boolean(p.capabilities.todoToolFixed)}
-                      disabled={p.capabilities.todoToolFixed}
+                      disabled={busy || p.capabilities.todoToolFixed}
                       onChange={(on) => { if (!busy) void switchTodoTool(p, on); }}
                       label="할 일 도구"
                       description={p.capabilities.reasons.todoTool ?? TODO_TOOL}
@@ -326,7 +351,7 @@ export function ProviderManagerView() {
                     <Settings size={12} /> 편집
                   </Button>
                   {!running && (
-                    <Button size="xs" variant="ghost" className="ml-auto text-danger hover:text-danger" onClick={() => setDeleteTarget(p)}>
+                    <Button size="xs" variant="ghost" aria-label={`${p.name} 등록 삭제`} disabled={busy} className="ml-auto text-danger hover:text-danger" onClick={() => setDeleteTarget(p)}>
                       <Trash2 size={12} />
                     </Button>
                   )}
@@ -342,7 +367,7 @@ export function ProviderManagerView() {
       {/* Provider Config Editor Modal */}
       <Modal
         open={Boolean(configModal)}
-        onOpenChange={(o) => { if (!o) setConfigModal(null); }}
+        onOpenChange={(o) => { if (!o && !configModal?.saving) setConfigModal(null); }}
         title={`${configModal?.provider.name ?? ""} ${configModal?.file ?? "opencode.json"} 편집`}
         description={configModal?.path}
         className="max-w-2xl"
@@ -351,6 +376,8 @@ export function ProviderManagerView() {
           <div className="space-y-3">
             <textarea
               rows={16}
+              aria-label={`${configModal.provider.name} ${configModal.file} 내용`}
+              readOnly={configModal.saving}
               spellCheck={false}
               value={configModal.content}
               onChange={(e) => setConfigModal((m) => (m ? { ...m, content: e.target.value, error: "" } : null))}
@@ -366,6 +393,7 @@ export function ProviderManagerView() {
                 <Button
                   size="xs"
                   variant="ghost"
+                  disabled={configModal.saving}
                   onClick={() => {
                     try {
                       const formatted = JSON.stringify(JSON.parse(configModal.content), null, 2) + "\n";
@@ -386,6 +414,7 @@ export function ProviderManagerView() {
                     <Button
                       size="xs"
                       variant="ghost"
+                      disabled={configModal.saving}
                       onClick={() => {
                         const snippet = [
                           "# 사내 게이트웨이 프롬프트 캐시·확장 헤더 예시 (OMP 19.8+ compat)",
@@ -416,12 +445,12 @@ export function ProviderManagerView() {
                 </div>
               )}
               <div className="flex items-center gap-2">
-                <Button variant="ghost" onClick={() => setConfigModal(null)}>취소</Button>
+                <Button variant="ghost" disabled={configModal.saving} onClick={() => setConfigModal(null)}>취소</Button>
                 <Button variant="secondary" disabled={configModal.saving} onClick={() => void saveConfigEditor(false)}>
                   저장
                 </Button>
                 {configModal.provider.lifecycle === "running" && (
-                  <Button variant="primary" disabled={configModal.saving} onClick={() => void saveConfigEditor(true)}>
+                  <Button variant="primary" disabled={configModal.saving || busyIds.has(configModal.provider.id)} onClick={() => void saveConfigEditor(true)}>
                     <RotateCw size={12} /> 저장 후 재시작
                   </Button>
                 )}
@@ -477,7 +506,7 @@ export function ProviderManagerView() {
             <Button variant="ghost" onClick={() => setImpactConfirm(null)}>취소</Button>
             <Button
               variant="danger"
-              disabled={busyId !== ""}
+              disabled={Boolean(impactConfirm && busyIds.has(impactConfirm.provider.id))}
               onClick={() => {
                 if (!impactConfirm) return;
                 const { provider: target, action: act, token } = impactConfirm;

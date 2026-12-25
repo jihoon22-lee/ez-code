@@ -741,16 +741,20 @@ const REQUEST_TTL_MS = 8000;
 // Not "닫기" (the dialog's own X) and not a tab's "터미널 N 닫기".
 const CLOSE_CONFIRM_LABEL = "터미널 닫기";
 
-export function TerminalPanel({
-  workspaceId,
-  dockedBottom,
-  quoteSessionKey,
-}: {
+interface TerminalPanelProps {
   workspaceId: string;
   dockedBottom?: boolean;
   /** The focused session when it belongs to this workspace: the only conversation output may be quoted into. */
   quoteSessionKey?: string;
-}) {
+}
+
+export function TerminalPanel(props: TerminalPanelProps) {
+  // A create or close can finish after navigation and start another list
+  // read. Keep those requests, handles and queued input in their own mount.
+  return <WorkspaceTerminals key={props.workspaceId} {...props} />;
+}
+
+function WorkspaceTerminals({ workspaceId, dockedBottom, quoteSessionKey }: TerminalPanelProps) {
   const toggleTerminalDockedBottom = useUI((s) => s.toggleTerminalDockedBottom);
   const theme = useUI((s) => s.theme);
   const reducedMotion = useUI((s) => s.reducedMotion);

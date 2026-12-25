@@ -59,7 +59,9 @@ func (t *Tracker) setAgent(next Agent, at int64) bool {
 		return false
 	}
 	a := t.agent(next.ID)
-	if a == nil {
+	// A new worker is a change even before its name or tool arrives.
+	added := a == nil
+	if added {
 		if len(t.agents) == maxAgents {
 			done := slices.IndexFunc(t.agents, func(a Agent) bool { return !a.active() })
 			if done < 0 {
@@ -96,7 +98,7 @@ func (t *Tracker) setAgent(next Agent, at int64) bool {
 	same := before.Tool == nil && a.Tool == nil || before.Tool != nil && a.Tool != nil && *before.Tool == *a.Tool
 	tool := a.Tool
 	before.Tool, a.Tool = nil, nil
-	changed := before != *a || !same
+	changed := added || before != *a || !same
 	a.Tool = tool
 	return changed
 }

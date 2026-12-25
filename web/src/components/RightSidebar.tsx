@@ -138,6 +138,7 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
           </div>
           {project && project.workspaces.length > 1 && workspace && (
             <Select
+              aria-label="도구 작업 경로"
               value={workspace.id}
               onChange={(e) => pickToolsWorkspace(project.id, e.target.value)}
               className="mt-1 h-6.5 w-full text-[12px] font-mono"

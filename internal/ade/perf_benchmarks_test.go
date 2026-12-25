@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -239,6 +240,30 @@ func BenchmarkCoreSharedWriteDraft1000Rows(b *testing.B) {
 		if _, _, err := reg.writeShared(context.Background(), sharedDrafts, "oc~s0000", payload+fmt.Sprintf("%d", i), false); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+// A directory with no regular files cannot reach the suggestions limit.
+// Pages beyond the visit limit must not increase the cost of the lookup.
+func BenchmarkCoreSparseFileSuggestions(b *testing.B) {
+	for _, size := range []int{workspaceTreeScanLimit, workspaceTreeScanLimit * 2} {
+		b.Run(fmt.Sprintf("entries=%d", size), func(b *testing.B) {
+			dir := b.TempDir()
+			for i := range size {
+				if err := os.Symlink("missing", filepath.Join(dir, fmt.Sprintf("link-%05d", i))); err != nil {
+					b.Fatal(err)
+				}
+			}
+			mux := workspaceFileTestState(b, dir)
+			b.ReportAllocs()
+			for b.Loop() {
+				w := httptest.NewRecorder()
+				mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/workspaces/ws-0/files?limit=25", nil))
+				if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"entries":[]}` {
+					b.Fatalf("%d: %.150s", w.Code, w.Body.String())
+				}
+			}
+		})
 	}
 }
 
