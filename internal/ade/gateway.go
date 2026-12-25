@@ -209,14 +209,14 @@ var assetTypes = map[string]string{
 }
 
 // Fonts and raster images are already compressed.
-var gzipAssetTypes = map[string]bool{".js": true, ".mjs": true, ".css": true, ".svg": true, ".json": true, ".map": true, ".wasm": true, ".txt": true}
+var compressibleAssetTypes = map[string]bool{".js": true, ".mjs": true, ".css": true, ".svg": true, ".json": true, ".map": true, ".wasm": true, ".txt": true}
 
 const (
-	immutableAsset = "public, max-age=31536000, immutable"
-	maxGzipAsset   = 16 << 20
+	immutableAsset  = "public, max-age=31536000, immutable"
+	maxEncodedAsset = 16 << 20
 )
 
-type gzipAsset struct {
+type encodedAsset struct {
 	once     sync.Once
 	size     int64
 	modified time.Time
@@ -224,7 +224,7 @@ type gzipAsset struct {
 }
 
 // staticAssets serves the built web client. Content-hashed files under
-// /assets/ are cacheable for good and gzip-compressed once per file; every
+// /assets/ are immutable and can have zstd and gzip representations; every
 // other path, the index page included, keeps the Gateway's no-store.
 //
 // It is mounted only for static paths. /api/ goes straight to the reverse
@@ -233,7 +233,8 @@ type staticAssets struct {
 	dist         http.Dir
 	files        http.Handler
 	mu           sync.Mutex
-	gzip         map[string]*gzipAsset
+	manifest     map[string]packedAsset
+	cache        map[string]*encodedAsset
 	writers      chan *gzip.Writer
 	compressions atomic.Int64
 }
@@ -242,7 +243,11 @@ func newStaticAssets(dist string) *staticAssets {
 	// A cold browser requests many distinct chunks at once. Share a
 	// bounded number of compressors across files, independent of the
 	// per-asset once and without blocking cache hits or the API proxy.
-	h := &staticAssets{dist: http.Dir(dist), files: http.FileServer(http.Dir(dist)), gzip: map[string]*gzipAsset{}, writers: make(chan *gzip.Writer, 2)}
+	root := http.Dir(dist)
+	h := &staticAssets{
+		dist: root, files: http.FileServer(root), manifest: assetManifest(root),
+		cache: map[string]*encodedAsset{}, writers: make(chan *gzip.Writer, 2),
+	}
 	for range cap(h.writers) {
 		writer, err := gzip.NewWriterLevel(io.Discard, gzip.BestCompression)
 		if err != nil {
@@ -268,46 +273,19 @@ func (w noStoreErrors) ReadFrom(r io.Reader) (int64, error) { return io.Copy(w.R
 
 func (w noStoreErrors) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-func acceptsGzip(r *http.Request) bool {
-	for _, value := range r.Header.Values("Accept-Encoding") {
-		for _, item := range strings.Split(value, ",") {
-			coding, params, _ := strings.Cut(item, ";")
-			coding = strings.ToLower(strings.TrimSpace(coding))
-			if coding != "gzip" && coding != "x-gzip" && coding != "*" {
-				continue
-			}
-			quality := 1.0
-			for _, param := range strings.Split(params, ";") {
-				if name, raw, ok := strings.Cut(strings.TrimSpace(param), "="); ok && strings.EqualFold(strings.TrimSpace(name), "q") {
-					if parsed, err := strconv.ParseFloat(strings.TrimSpace(raw), 64); err == nil {
-						quality = parsed
-					} else {
-						quality = 0
-					}
-				}
-			}
-			if quality > 0 {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // compressed returns the gzip form of a file, compressing it at most once for
 // a given size and modification time.
 func (h *staticAssets) compressed(name string, info os.FileInfo, file io.Reader) []byte {
-	if info.Size() > maxGzipAsset {
+	if info.Size() > maxEncodedAsset {
 		return nil
 	}
-	h.mu.Lock()
-	entry := h.gzip[name]
-	if entry == nil || entry.size != info.Size() || !entry.modified.Equal(info.ModTime()) {
-		entry = &gzipAsset{size: info.Size(), modified: info.ModTime()}
-		h.gzip[name] = entry
-	}
-	h.mu.Unlock()
-	entry.once.Do(func() {
+	return h.cached("gzip:"+name, info, func() []byte {
+		meta := h.manifest[name]
+		if meta.Gzip != "" {
+			if data := h.prebuilt(file, info, meta.Source, meta.Gzip); data != nil {
+				return data
+			}
+		}
 		h.compressions.Add(1)
 		writer := <-h.writers
 		defer func() {
@@ -320,13 +298,18 @@ func (h *staticAssets) compressed(name string, info os.FileInfo, file io.Reader)
 		// or a file that grew after Stat must not populate the cache.
 		n, err := io.Copy(writer, io.LimitReader(file, info.Size()+1))
 		if closeErr := writer.Close(); err == nil && closeErr == nil && n == info.Size() && int64(packed.Len()) < n {
-			entry.data = packed.Bytes()
+			return packed.Bytes()
 		}
+		return nil
 	})
-	return entry.data
 }
 
 func (h *staticAssets) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Compression metadata and variants are internal to content negotiation.
+	if clean := path.Clean("/" + r.URL.Path); clean == "/.encoded" || strings.HasPrefix(clean, "/.encoded/") {
+		http.NotFound(w, r)
+		return
+	}
 	if (r.Method != http.MethodGet && r.Method != http.MethodHead) || !hashedAsset.MatchString(r.URL.Path) {
 		// The service worker, the manifest and the icons sit at the root
 		// unhashed; their types must not depend on the host's MIME table.
@@ -356,9 +339,10 @@ func (h *staticAssets) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		header.Set("Content-Type", contentType)
 	}
 	// A byte range addresses the file itself, so it is served uncompressed.
-	if gzipAssetTypes[extension] && r.Header.Get("Range") == "" && acceptsGzip(r) {
-		if data := h.compressed(r.URL.Path, info, file); data != nil {
-			header.Set("Content-Encoding", "gzip")
+	pref := assetPreferences(r)
+	if compressibleAssetTypes[extension] && r.Header.Get("Range") == "" {
+		if encoding, data := h.representation(r.URL.Path, info, file, pref); data != nil {
+			header.Set("Content-Encoding", encoding)
 			header.Set("Content-Length", strconv.Itoa(len(data)))
 			header.Set("Last-Modified", info.ModTime().UTC().Format(http.TimeFormat))
 			w.WriteHeader(http.StatusOK)
@@ -367,6 +351,11 @@ func (h *staticAssets) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
+	}
+	if pref.identity == 0 {
+		header.Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusNotAcceptable)
+		return
 	}
 	// ServeContent seeks before it reads, so a file the compressor consumed
 	// is served from its start, and it answers Range requests itself.

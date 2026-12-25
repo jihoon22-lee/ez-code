@@ -409,7 +409,7 @@ func TestGatewayStreamsEventsAndUpgradesWithoutAWrapper(t *testing.T) {
 	inner := g.api
 	g.api = func(w http.ResponseWriter, r *http.Request) { reached = w }
 	recorder := httptest.NewRecorder()
-	g.handler.ServeHTTP(recorder, g.request("GET", "/api/events", map[string]string{"Accept-Encoding": "gzip"}))
+	g.handler.ServeHTTP(recorder, g.request("GET", "/api/events", map[string]string{"Accept-Encoding": "gzip, zstd"}))
 	if reached != http.ResponseWriter(recorder) {
 		t.Fatalf("the API handler received a wrapped response writer %T", reached)
 	}
@@ -436,7 +436,7 @@ func TestGatewayStreamsEventsAndUpgradesWithoutAWrapper(t *testing.T) {
 		return response
 	}
 
-	events := call("/api/events", map[string]string{"Accept-Encoding": "gzip", "Accept": "text/event-stream"})
+	events := call("/api/events", map[string]string{"Accept-Encoding": "gzip, zstd", "Accept": "text/event-stream"})
 	defer events.Body.Close()
 	if events.Header.Get("Content-Encoding") != "" || events.Header.Get("Cache-Control") != "no-store" || events.Header.Get("Content-Length") != "" {
 		t.Fatalf("event stream headers: %v", events.Header)
@@ -448,7 +448,7 @@ func TestGatewayStreamsEventsAndUpgradesWithoutAWrapper(t *testing.T) {
 	}
 
 	upgrade := call("/api/workspaces/w/terminals/t/ws", map[string]string{
-		"Connection": "Upgrade", "Upgrade": "websocket", "Origin": "https://" + staticTestHost, "Accept-Encoding": "gzip",
+		"Connection": "Upgrade", "Upgrade": "websocket", "Origin": "https://" + staticTestHost, "Accept-Encoding": "gzip, zstd",
 	})
 	defer upgrade.Body.Close()
 	if upgrade.StatusCode != http.StatusSwitchingProtocols {
