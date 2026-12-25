@@ -1,9 +1,8 @@
 // A session in the lists of the overview and of the collections. It reads its
 // session and its progress by key, so a list draws again only when sessions
 // come, go or change their group, and a row only when what it shows changed.
-import { memo, useCallback, useMemo, type ReactNode } from "react";
+import { memo, useCallback, useMemo, type ComponentPropsWithRef, type ReactNode } from "react";
 import { MoreHorizontal } from "lucide-react";
-import { useShallow } from "zustand/react/shallow";
 import { buildDashboardSessionMenu } from "../lib/menus/session-menus";
 import { targetFromPointer, type OpenTarget } from "../lib/pane-layout";
 import { PANE_TERMS } from "../lib/pane-terms";
@@ -61,6 +60,55 @@ export function RowBox({ children }: { children: ReactNode }) {
   return <div className="rounded-lg border border-border bg-panel divide-y divide-border overflow-hidden">{children}</div>;
 }
 
+// The session's progress changes much more often than the menus around
+// it. Read the title in a menu only while open, and in the trigger itself
+// for its accessible name. The trigger forwards Radix's handlers and ref.
+function MenuTitle({ sessionKey }: { sessionKey: string }) {
+  const title = useSessionTitle(sessionKey);
+  return <span title={title}>{title}</span>;
+}
+
+function MenuButton({ sessionKey, ...props }: { sessionKey: string } & ComponentPropsWithRef<"button">) {
+  const title = useSessionTitle(sessionKey);
+  return (
+    <button
+      {...props}
+      type="button"
+      aria-label={`${title} 메뉴`}
+      className="mt-1.5 mr-1.5 h-7 w-7 pointer-coarse:mt-0.5 pointer-coarse:h-9 pointer-coarse:w-9 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0 pointer-fine:opacity-0 pointer-fine:group-hover/row:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
+    >
+      <MoreHorizontal size={14} />
+    </button>
+  );
+}
+
+function SessionBody({ sessionKey, place }: { sessionKey: string; place: string }) {
+  const title = useSessionTitle(sessionKey);
+  const summary = useProgress(sessionKey);
+  const updated = useAppStore((s) => s.sessionsByKey[sessionKey]?.updated ?? 0);
+  return (
+    <>
+      <ProgressDot summary={summary} className="mt-[6px]" />
+      <span className="flex-1 min-w-0 flex flex-col gap-1 text-[12.5px] leading-[1.45]">
+        <span className="flex items-baseline gap-3">
+          <span className="flex-1 min-w-0 line-clamp-2 break-words">
+            <span className="text-[13.5px] font-semibold text-text">{title}</span>{" "}
+            <span className="ml-1 text-dim">
+              {place}
+              {atWork(summary) && !summary.plan && <NoTodoTool sessionKey={sessionKey} />}
+            </span>
+          </span>
+          <span className="shrink-0 text-dim">
+            <StateTime summary={summary} updated={updated} />
+            {summary.state === "reply" && "째 기다림"}
+          </span>
+        </span>
+        <ProgressLines summary={summary} />
+      </span>
+    </>
+  );
+}
+
 export const SessionRow = memo(function SessionRow({
   sessionKey,
   place,
@@ -75,11 +123,8 @@ export const SessionRow = memo(function SessionRow({
   /** Also done when the conversation opens. */
   onOpen?: () => void;
 }) {
-  const { known, updated } = useAppStore(
-    useShallow((s) => ({ known: Boolean(s.sessionsByKey[sessionKey]), updated: s.sessionsByKey[sessionKey]?.updated ?? 0 })),
-  );
-  const title = useSessionTitle(sessionKey);
-  const summary = useProgress(sessionKey);
+  const known = useAppStore((s) => Boolean(s.sessionsByKey[sessionKey]));
+  const header = <MenuTitle sessionKey={sessionKey} />;
   const menu = useMenu(sessionKey);
   if (!known) return null;
   const open = (target?: OpenTarget) => {
@@ -88,7 +133,7 @@ export const SessionRow = memo(function SessionRow({
   };
 
   return (
-    <ContextMenuArea items={menu} header={title}>
+    <ContextMenuArea items={menu} header={header}>
       <div
         data-progress-row={sessionKey}
         className="group/row flex items-start hover:bg-panel2/60 data-[state=open]:bg-panel2 has-[[data-state=open]]:bg-panel2 transition-colors"
@@ -102,36 +147,12 @@ export const SessionRow = memo(function SessionRow({
           title={`${clickShortcutLabel()}: ${PANE_TERMS.openBeside}`}
           className="flex-1 min-w-0 flex items-start gap-3 pl-3.5 pr-1 py-2.5 text-left cursor-pointer -outline-offset-2"
         >
-          <ProgressDot summary={summary} className="mt-[6px]" />
-          <span className="flex-1 min-w-0 flex flex-col gap-1 text-[12.5px] leading-[1.45]">
-            <span className="flex items-baseline gap-3">
-              <span className="flex-1 min-w-0 line-clamp-2 break-words">
-                <span className="text-[13.5px] font-semibold text-text">{title}</span>{" "}
-                <span className="ml-1 text-dim">
-                  {place}
-                  {atWork(summary) && !summary.plan && <NoTodoTool sessionKey={sessionKey} />}
-                </span>
-              </span>
-              <span className="shrink-0 text-dim">
-                <StateTime summary={summary} updated={updated} />
-                {summary.state === "reply" && "째 기다림"}
-              </span>
-            </span>
-            <ProgressLines summary={summary} />
-          </span>
+          <SessionBody sessionKey={sessionKey} place={place} />
         </button>
         <ActionMenu
           items={menu}
-          header={title}
-          trigger={
-            <button
-              type="button"
-              aria-label={`${title} 메뉴`}
-              className="mt-1.5 mr-1.5 h-7 w-7 pointer-coarse:mt-0.5 pointer-coarse:h-9 pointer-coarse:w-9 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0 pointer-fine:opacity-0 pointer-fine:group-hover/row:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
-            >
-              <MoreHorizontal size={14} />
-            </button>
-          }
+          header={header}
+          trigger={<MenuButton sessionKey={sessionKey} />}
         />
       </div>
     </ContextMenuArea>

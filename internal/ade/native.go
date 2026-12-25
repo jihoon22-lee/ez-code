@@ -203,6 +203,11 @@ func (p *Provider) request(ctx context.Context, method, path string, body io.Rea
 	req.SetBasicAuth("opencode", p.password)
 	req.Header.Set("Content-Type", "application/json")
 	endpoint, _, _ := strings.Cut(path, "?")
+	if method == http.MethodGet && endpoint == "/api/event" {
+		// The local Native stream carries small latency-sensitive frames.
+		// Let each one through without waiting for a gzip flush.
+		req.Header.Set("Accept-Encoding", "identity")
+	}
 	p.requests.note(method, endpoint)
 	if observeNativeRequest != nil {
 		observeNativeRequest(method, endpoint)

@@ -139,3 +139,27 @@ it("says that a session at work shows no plan because its Provider has no to-do 
   await act(async () => progressArrived("fixture~plain", { state: "working", started: Date.now(), plan: { done: 1, total: 2, current: "둘째" } }));
   expect(get('[data-progress-row="fixture~plain"]').textContent).not.toContain("할 일 도구");
 });
+
+it("updates a running session and its accessible name without rebuilding the closed menus", async () => {
+  const menu = vi.spyOn(menus, "ActionMenu");
+  const popup = vi.spyOn(menus, "ContextMenuArea");
+  const running = row("steady", "처음", { status: "running", updated: 10 });
+  useAppStore.setState(sessionState([running]));
+  useUI.setState({ mainView: "overview" });
+  progressReplaced({ [running.key]: { state: "working", started: 10 } });
+  await render(<DashboardView />);
+  const selector = '[data-progress-row="fixture~steady"]';
+  const button = get(selector + " button[aria-haspopup]");
+  menu.mockClear();
+  popup.mockClear();
+  for (let n = 1; n <= 10; n++) {
+    await act(async () => {
+      useAppStore.getState().upsertSession({ ...running, title: "제목 " + n, updated: n + 10 });
+      progressArrived(running.key, { state: "working", started: 10, phase: "tool", calls: n, tool: { name: "bash", kind: "shell", target: "실행 " + n } });
+    });
+  }
+  expect(get(selector).textContent).toContain("실행 10");
+  expect(button.getAttribute("aria-label")).toBe("제목 10 메뉴");
+  expect(menu).not.toHaveBeenCalled();
+  expect(popup).not.toHaveBeenCalled();
+});

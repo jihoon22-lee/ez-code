@@ -446,6 +446,14 @@
   contain: layout style;
 }
 
+/* Running rows update their titles, elapsed times and actions in quick
+   succession. Keep repainting local to each row near the top of the list.
+   Bound the hint even if a provider lists hundreds of running sessions. */
+[data-progress-group="working"] [data-progress-row]:nth-child(-n + 24) {
+  contain: content;
+  will-change: transform;
+}
+
 [data-rich-card],
 [data-mermaid-diagram],
 [data-transcript-row] {

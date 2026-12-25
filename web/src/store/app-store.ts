@@ -452,6 +452,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       stateJournal.upserted(rawRow.key);
       const prev = s.sessionsByKey[rawRow.key];
       const row = normalizeSession(rawRow, prev);
+      // A replay still belongs to the journal above. Only skip publishing
+      // after comparing the normalized row, including every optional field.
+      if (prev && prev.updated === row.updated && prev.title === row.title && prev.status === row.status &&
+          JSON.stringify(prev) === JSON.stringify(row)) return s;
       const sessionsByKey = { ...s.sessionsByKey, [row.key]: row };
       const listed = listOne(s.listed, row, prev);
       const idx = s.sessions.findIndex((x) => x.key === row.key);

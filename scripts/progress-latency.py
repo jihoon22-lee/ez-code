@@ -15,10 +15,14 @@ to several sessions side by side. Per run, for its start and for its end:
   received  the arrival of that event on this script's own subscription to
             the Provider's event stream, which is the soonest that anybody
             outside the Provider can know
+  daemon    the arrival of a session event at a local Daemon SSE subscriber
   page      the arrival of the Daemon's `session` event in the page
   row       the change of the session's row in the page's DOM
 
-All are times of one machine's wall clock. Afterwards a session with a queued
+All are times of one machine's wall clock. The Provider, Daemon and page
+subscribers are independent: under load one can run later than the next.
+Compare cumulative times from creation, not one subscriber against another.
+Afterwards a session with a queued
 prompt stays open, and the page's reads of the queue are counted: behind a
 running answer, and in an idle session whose folder is gone, which is when the
 page of v0.11.0 asks again and again.
@@ -251,13 +255,13 @@ def drive(journey, board, session, rounds, seconds):
         # The end is the first one an observer sees after its own start: a row
         # read before the run can still arrive between the Provider's start
         # and the page's, and it says finished.
-        since = dict.fromkeys(("provider", "page", "row"), sent)
+        since = dict.fromkeys(("provider", "daemon", "page", "row"), sent)
         for phase, state in PHASES:
             event = board.wait("provider", session["native"], state, since["provider"])
             assert event, f"{session['title']}: the Provider reported no {phase} of run {number}"
             created = since["provider"] = event["at"]
             sample[phase] = {"createdMs": round(created - sent, 1), "receivedMs": round(event["received"] - created, 1)}
-            for where, name in (("page", session["key"]), ("row", session["title"])):
+            for where, name in (("daemon", session["key"]), ("page", session["key"]), ("row", session["title"])):
                 shown = board.wait(where, name, state, since[where])
                 since[where] = shown["at"] if shown else created
                 sample[phase][where + "Ms"] = shown and round(shown["at"] - created, 1)
@@ -288,6 +292,7 @@ def latencies(samples, phase):
         "withinTarget": round(sum(ms <= TARGET_MS for ms in counted) / len(counted), 3) if counted else None,
         # The same way in steps.
         "created_received": percentiles([change["receivedMs"] for change in changes]),
+        "created_daemon": percentiles([change["daemonMs"] for change in changes if change["daemonMs"] is not None]),
         "created_page": percentiles([change["pageMs"] for change in changes if change["pageMs"] is not None]),
         "page_row": percentiles([round(change["rowMs"] - change["pageMs"], 1) for change in both]),
     }
@@ -336,10 +341,17 @@ def queue_reads(journey, board, page, ident, project, workspace, sessions, secon
     return result
 
 
-def cpu_times():
-    """(busy, all) of every CPU together, counted as Node's os.cpus() does for the other benchmark."""
-    user, nice, system, idle, _, irq = map(int, Path("/proc/stat").read_text().split(maxsplit=7)[1:7])
-    return user + nice + system + irq, user + nice + system + irq + idle
+def cpu_times(cpus=None):
+    """Busy and all ticks, as in Node's os.cpus(). Include the CPUs used by other work."""
+    names = {"cpu"} if cpus is None else {f"cpu{n}" for n in cpus}
+    busy, total = 0, 0
+    for line in Path("/proc/stat").read_text().splitlines():
+        name, *values = line.split(maxsplit=7)
+        if name in names:
+            user, nice, system, idle, _, irq = map(int, values[:6])
+            busy += user + nice + system + irq
+            total += user + nice + system + irq + idle
+    return busy, total
 
 
 def sha256(path):
@@ -364,8 +376,10 @@ def report(args, journey, history, ident, version, model_name, workspace):
         if state:
             board.add("provider", event["data"]["sessionID"], state, event["created"], received=at)
 
-    def from_daemon(kind, _, __):
+    def from_daemon(kind, event, at):
         board.daemon_events[kind] += 1
+        if kind == "session":
+            board.add("daemon", event["key"], ROW_STATUS.get(event["status"], event["status"]), at)
 
     native = history.Native(provider, instance.registered_providers()[0], workspace)
     streams = [
@@ -387,12 +401,17 @@ def report(args, journey, history, ident, version, model_name, workspace):
         renamed = [session["title"] for session in sessions if journey.session_row(session["key"])["title"] != session["title"]]
         assert not renamed, f"rows are found by title, and these sessions were renamed: {renamed}"
 
+        # taskset can constrain this isolated process tree without loading
+        # unrelated host CPUs. Keep both loads; one cannot stand for the other.
+        affinity = os.sched_getaffinity(0)
+        local_cpu = cpu_times(affinity)
         started, load, cpu, clocks = wall_ms(), os.getloadavg(), cpu_times(), [page.clock()]
         events, asked = board.daemon_events.copy(), len(board.requests)
         samples = measure(journey, board, sessions, math.ceil(args.samples / args.sessions), args.run_seconds)
         minutes = (wall_ms() - started) / 60_000
         clocks.append(page.clock())
         busy, total = (after - before for before, after in zip(cpu, cpu_times(), strict=True))
+        active, ticks = (after - before for before, after in zip(local_cpu, cpu_times(affinity), strict=True))
         load_after = os.getloadavg()
         events = board.daemon_events - events
         requests = collections.Counter(f"{r['method']} {r['request']}" for r in board.requests[asked:])
@@ -407,6 +426,9 @@ def report(args, journey, history, ident, version, model_name, workspace):
 
     problems = list(board.problems)
     for phase, found in phases.items():
+        for at in ("created_daemon", "created_page"):
+            if found[at]["samples"] != found["samples"]:
+                problems.append(f"{at} observed {found[at]['samples']} of {found['samples']} {phase}s")
         if found["missed"] == found["samples"]:
             states = {entry["state"] for (where, _), entries in board.seen.items() if where == "row" for entry in entries}
             problems.append(f"no row showed any of the {found['samples']} {phase}s; states seen: {sorted(states)}")
@@ -427,6 +449,7 @@ def report(args, journey, history, ident, version, model_name, workspace):
         },
         "machine": {
             "chromium": page.chromium, "cpus": os.cpu_count(), "cpuBusy": round(busy / max(1, total), 2),
+            "allowedCpus": len(affinity), "allowedCpuBusy": round(active / max(1, ticks), 2),
             "loadBefore": [round(x, 2) for x in load], "loadAfter": [round(x, 2) for x in load_after], "clock": clocks,
         },
         "startedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started / 1000)),

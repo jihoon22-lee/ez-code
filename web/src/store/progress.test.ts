@@ -26,6 +26,16 @@ describe("what each session is at", () => {
     expect(Object.keys(now().places)).toEqual(["p~b"]);
   });
 
+  it("skips repeated frames and keeps a changed queue at the same signal time", () => {
+    progressArrived("p~a", working({ queued: 1 }));
+    const before = now();
+    for (let i = 0; i < 25; i++) progressArrived("p~a", working({ queued: 1 }));
+    expect(now()).toBe(before);
+    progressArrived("p~a", working({ queued: 2 }));
+    expect(now().summaries["p~a"].queued).toBe(2);
+    expect(now().places).toBe(before.places);
+  });
+
   it("draws nothing again for a whole state that says the same", () => {
     progressArrived("p~a", working());
     progressArrived("p~b", { state: "idle", ended: 5 });

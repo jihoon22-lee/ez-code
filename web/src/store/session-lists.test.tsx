@@ -5,7 +5,7 @@ import { componentFixture, provider, session } from "../../tests/component-fixtu
 import { sessionState } from "../../tests/session-state";
 import type { AttentionItem, ProgressSummary, Session } from "../lib/types";
 import { useAppStore } from "./app-store";
-import { progressReplaced } from "./progress";
+import { progressArrived, progressReplaced } from "./progress";
 import { useGroupCounts, useLacksTodoTool, useReplyCount, useRequests } from "./session-lists";
 
 const { get, render } = componentFixture();
@@ -53,4 +53,17 @@ it("knows that no plan will show only once the Daemon has said why", async () =>
   expect(get("output").textContent).toBe("false");
   await set(false, "다른 이유", "omp-acp");
   expect(get("output").textContent).toBe("false");
+});
+
+it("follows the kind of request even if the session stays at the same place in the reply group", async () => {
+  useAppStore.setState({ ...sessionState([row("asks")]), attention: [] });
+  const question: ProgressSummary = { state: "reply", since: 5, ask: { kind: "question", since: 5 } };
+  await act(async () => progressReplaced({ "fixture~asks": question }));
+  await render(<Counts />);
+  expect(get("output").dataset.forms).toBe("");
+  await act(async () => progressArrived("fixture~asks", form(5)));
+  expect(get("output").dataset).toMatchObject({ reply: "1", requests: "1", forms: "fixture~asks" });
+  await act(async () => progressReplaced({ "fixture~asks": question }));
+  expect(get("output").dataset).toMatchObject({ reply: "0", requests: "0" });
+  expect(get("output").dataset.forms).toBe("");
 });

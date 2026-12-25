@@ -96,19 +96,21 @@ type sseBroker struct {
 	mu      sync.Mutex
 	clients map[*sseClient]struct{}
 	byID    map[string]*sseClient
-	signal  chan struct{}
+	signal  chan struct{} // present only while a test waits for a publication
 }
 
 func newSSEBroker() *sseBroker {
 	return &sseBroker{
 		clients: map[*sseClient]struct{}{},
 		byID:    map[string]*sseClient{},
-		signal:  make(chan struct{}),
 	}
 }
 
 func (b *sseBroker) nextSignal() <-chan struct{} {
 	b.mu.Lock()
+	if b.signal == nil {
+		b.signal = make(chan struct{})
+	}
 	ch := b.signal
 	b.mu.Unlock()
 	return ch
@@ -138,30 +140,31 @@ func (b *sseBroker) publish(entry Event, currentEpoch string) {
 	b.mu.Lock()
 	if b.signal != nil {
 		close(b.signal)
-		b.signal = make(chan struct{})
+		b.signal = nil
 	}
 	if len(b.clients) == 0 {
 		b.mu.Unlock()
 		return
 	}
-	var cachedDelta, cachedFull *wireEvent
+	// Most events already have the same bytes for both protocols. Keep
+	// the views on the stack and only capture the legacy text prefix
+	// when a client that actually needs it is listening.
+	delta := entry.forClient(true)
+	var full wireEvent
+	haveFull := false
 	for c := range b.clients {
 		if !c.accepts(entry, currentEpoch) {
 			continue
 		}
-		if c.deltas {
-			if cachedDelta == nil {
-				we := entry.forClient(true)
-				cachedDelta = &we
-			}
-			c.enqueue(*cachedDelta)
-		} else {
-			if cachedFull == nil {
-				we := entry.forClient(false)
-				cachedFull = &we
-			}
-			c.enqueue(*cachedFull)
+		if c.deltas || entry.preview == nil {
+			c.enqueue(delta)
+			continue
 		}
+		if !haveFull {
+			full = entry.forClient(false)
+			haveFull = true
+		}
+		c.enqueue(full)
 	}
 	b.mu.Unlock()
 }
