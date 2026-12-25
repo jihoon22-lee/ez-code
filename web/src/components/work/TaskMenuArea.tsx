@@ -8,7 +8,7 @@ import { StatusMark } from "./parts";
 import { taskActions } from "./task-actions";
 import { taskName } from "./task-controls";
 
-const TASK = "[data-task-row], [data-board-card]";
+const TASK = "[data-task-row], [data-board-card], [data-calendar-task]";
 
 const statusMenu = (task: ListedTask): MenuNode[] =>
   statusChoices(task.status).map((status) => ({
@@ -31,7 +31,7 @@ export function TaskMenuArea({ find, className, children }: { find: (id: string)
   const aim = (e: SyntheticEvent<HTMLElement>) => {
     const target = e.target instanceof Element && e.currentTarget.contains(e.target) ? e.target : null;
     const row = target?.closest<HTMLElement>(TASK);
-    const task = row && find(row.dataset.taskRow ?? row.dataset.boardCard ?? "");
+    const task = row && find(row.dataset.taskRow ?? row.dataset.boardCard ?? row.dataset.calendarTask ?? "");
     if (!row || !task) {
       // Beside the tasks the browser's own menu opens.
       if (e.type === "contextmenu") e.stopPropagation();

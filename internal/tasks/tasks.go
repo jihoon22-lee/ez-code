@@ -221,9 +221,12 @@ type NoteChange struct {
 
 // List is what a place holds.
 type List struct {
-	Tasks  []Row     `json:"tasks"`  // the open ones in their order, then the last ones done, newest first
-	Notes  []NoteRow `json:"notes"`  // pinned ones first, then newest first
-	Closed int       `json:"closed"` // how many tasks are done in all
+	// The overview reads a subset. These are counts outside that subset.
+	OmittedReview int       `json:"omittedReview,omitempty"`
+	OmittedDue    int       `json:"omittedDue,omitempty"`
+	Tasks         []Row     `json:"tasks"`  // the open ones in their order, then the last ones done, newest first
+	Notes         []NoteRow `json:"notes"`  // pinned ones first, then newest first
+	Closed        int       `json:"closed"` // how many tasks are done in all
 }
 
 // Ref is a task that is linked to something.

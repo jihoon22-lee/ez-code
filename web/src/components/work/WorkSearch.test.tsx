@@ -5,7 +5,7 @@ import { componentFixture, key } from "../../../tests/component-fixture";
 import type { WorkHit } from "../../lib/work";
 import { useAppStore } from "../../store/app-store";
 import { useUI } from "../../store/ui-store";
-import { reloadWork } from "../../store/work";
+import { reloadWork, useWorkStore } from "../../store/work";
 import { WorkSearch } from "./WorkSearch";
 import { WorkView } from "./WorkView";
 
@@ -71,4 +71,20 @@ it("goes from the search box into the results and back with the arrow keys, and 
   get('[data-work-hit="a"]').focus();
   await key(document.activeElement!, "ArrowUp");
   expect(document.activeElement).toBe(box);
+});
+
+it("repeats a project search for its own changes only", async () => {
+  answer = () => ({ hits: [] });
+  const p = { project: "p", tasks: [], closed: 0, notes: [] };
+  useWorkStore.setState({ projects: { p } });
+  await render(<WorkSearch query="다음" project="p" />);
+  await wait(300);
+  for (let i = 1; i <= 6; i++) {
+    await act(async () => useWorkStore.setState({ projects: { p, q: { ...p, project: "q", closed: i } }, tasks: [], notes: [] }));
+    await wait(300);
+  }
+  expect(searches()).toHaveLength(1);
+  await act(async () => useWorkStore.setState({ projects: { p: { ...p, closed: 1 } }, tasks: [], notes: [] }));
+  await wait(300);
+  expect(searches()).toHaveLength(2);
 });

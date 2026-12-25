@@ -55,8 +55,11 @@ const taskPath = (project: string, task: string, rest = "") => of(project, `task
 const notePath = (project: string, note: string) => of(project, `notes/${encodeURIComponent(note)}`);
 
 /** Everything kept for one Project, or for all of them. */
-export async function fetchWork(project?: string, signal?: AbortSignal): Promise<ProjectWork[]> {
-  const query = project ? `?project=${encodeURIComponent(project)}` : "";
+export async function fetchWork(project?: string, signal?: AbortSignal, overview?: string): Promise<ProjectWork[]> {
+  const params = new URLSearchParams();
+  if (project) params.set("project", project);
+  if (overview) params.set("overview", overview);
+  const query = params.size ? "?" + params : "";
   return (await api<{ projects: ProjectWork[] }>(`/api/work${query}`, { signal })).projects;
 }
 

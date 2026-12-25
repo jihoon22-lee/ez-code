@@ -184,6 +184,12 @@
     },
     {
       "type": "index",
+      "name": "tasks_overview",
+      "table": "tasks",
+      "sql": "CREATE INDEX tasks_overview ON tasks(place, status, position, due, priority, updated, id)"
+    },
+    {
+      "type": "index",
       "name": "workspace_common",
       "table": "workspaces",
       "sql": "CREATE INDEX workspace_common ON workspaces(git_common)"
@@ -508,6 +514,12 @@
     },
     {
       "type": "table",
+      "name": "task_revisions",
+      "table": "task_revisions",
+      "sql": "CREATE TABLE task_revisions(place TEXT NOT NULL, revision INTEGER NOT NULL, item TEXT NOT NULL, PRIMARY KEY(place,revision)) WITHOUT ROWID"
+    },
+    {
+      "type": "table",
       "name": "tasks",
       "table": "tasks",
       "sql": "CREATE TABLE tasks( id TEXT PRIMARY KEY, place TEXT NOT NULL, number INTEGER NOT NULL, title TEXT NOT NULL, status TEXT NOT NULL, priority INTEGER NOT NULL, starts TEXT NOT NULL, due TEXT NOT NULL, position INTEGER NOT NULL, revision INTEGER NOT NULL, author TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL, closed INTEGER NOT NULL, decided INTEGER NOT NULL, retry INTEGER NOT NULL, criteria TEXT NOT NULL, body TEXT NOT NULL)"
@@ -559,6 +571,84 @@
       "name": "workspaces",
       "table": "workspaces",
       "sql": "CREATE TABLE workspaces(id TEXT PRIMARY KEY,project TEXT NOT NULL,directory TEXT UNIQUE NOT NULL,git_common TEXT NOT NULL,previous_project TEXT NOT NULL DEFAULT '')"
+    },
+    {
+      "type": "trigger",
+      "name": "revision_limit",
+      "table": "task_revisions",
+      "sql": "CREATE TRIGGER revision_limit AFTER INSERT ON task_revisions BEGIN DELETE FROM task_revisions WHERE place=NEW.place AND revision\u003c=NEW.revision-64; END"
+    },
+    {
+      "type": "trigger",
+      "name": "revision_notes_DELETE",
+      "table": "notes",
+      "sql": "CREATE TRIGGER revision_notes_DELETE AFTER DELETE ON notes BEGIN INSERT INTO task_revisions(place,revision,item) SELECT location,coalesce((SELECT max(revision) FROM task_revisions WHERE place=location),0)+1,changed FROM (SELECT OLD.place AS location, OLD.id AS changed); END"
+    },
+    {
+      "type": "trigger",
+      "name": "revision_notes_INSERT",
+      "table": "notes",
+      "sql": "CREATE TRIGGER revision_notes_INSERT AFTER INSERT ON notes BEGIN INSERT INTO task_revisions(place,revision,item) SELECT location,coalesce((SELECT max(revision) FROM task_revisions WHERE place=location),0)+1,changed FROM (SELECT NEW.place AS location, NEW.id AS changed); END"
+    },
+    {
+      "type": "trigger",
+      "name": "revision_notes_UPDATE",
+      "table": "notes",
+      "sql": "CREATE TRIGGER revision_notes_UPDATE AFTER UPDATE ON notes BEGIN INSERT INTO task_revisions(place,revision,item) SELECT location,coalesce((SELECT max(revision) FROM task_revisions WHERE place=location),0)+1,changed FROM (SELECT NEW.place AS location, NEW.id AS changed); INSERT INTO task_revisions(place,revision,item) SELECT location,coalesce((SELECT max(revision) FROM task_revisions WHERE place=location),0)+1,changed FROM (SELECT OLD.place AS location, OLD.id AS changed) WHERE OLD.place \u003c\u003e NEW.place OR OLD.id \u003c\u003e NEW.id; END"
+    },
+    {
+      "type": "trigger",
+      "name": "revision_task_history_DELETE",
+      "table": "task_history",
+      "sql": "CREATE TRIGGER revision_task_history_DELETE AFTER DELETE ON task_history BEGIN INSERT INTO task_revisions(place,revision,item) SELECT location,coalesce((SELECT max(revision) FROM task_revisions WHERE place=location),0)+1,changed FROM (SELECT place AS location,id AS changed FROM tasks WHERE id=OLD.item UNION ALL SELECT place,id FROM notes WHERE id=OLD.item); END"
+    },
+    {
+      "type": "trigger",
+      "name": "revision_task_history_INSERT",
+      "table": "task_history",
+      "sql": "CREATE TRIGGER revision_task_history_INSERT AFTER INSERT ON task_history BEGIN INSERT INTO task_revisions(place,revision,item) SELECT location,coalesce((SELECT max(revision) FROM task_revisions WHERE place=location),0)+1,changed FROM (SELECT place AS location,id AS changed FROM tasks WHERE id=NEW.item UNION ALL SELECT place,id FROM notes WHERE id=NEW.item); END"
+    },
+    {
+      "type": "trigger",
+      "name": "revision_task_history_UPDATE",
+      "table": "task_history",
+      "sql": "CREATE TRIGGER revision_task_history_UPDATE AFTER UPDATE ON task_history BEGIN INSERT INTO task_revisions(place,revision,item) SELECT location,coalesce((SELECT max(revision) FROM task_revisions WHERE place=location),0)+1,changed FROM (SELECT place AS location,id AS changed FROM tasks WHERE id=NEW.item UNION ALL SELECT place,id FROM notes WHERE id=NEW.item); INSERT INTO task_revisions(place,revision,item) SELECT location,coalesce((SELECT max(revision) FROM task_revisions WHERE place=location),0)+1,changed FROM (SELECT place AS location,id AS changed FROM tasks WHERE id=OLD.item UNION ALL SELECT place,id FROM notes WHERE id=OLD.item) WHERE OLD.item \u003c\u003e NEW.item; END"
+    },
+    {
+      "type": "trigger",
+      "name": "revision_task_links_DELETE",
+      "table": "task_links",
+      "sql": "CREATE TRIGGER revision_task_links_DELETE AFTER DELETE ON task_links BEGIN INSERT INTO task_revisions(place,revision,item) SELECT location,coalesce((SELECT max(revision) FROM task_revisions WHERE place=location),0)+1,changed FROM (SELECT place AS location,id AS changed FROM tasks WHERE id=OLD.item UNION ALL SELECT place,id FROM notes WHERE id=OLD.item); END"
+    },
+    {
+      "type": "trigger",
+      "name": "revision_task_links_INSERT",
+      "table": "task_links",
+      "sql": "CREATE TRIGGER revision_task_links_INSERT AFTER INSERT ON task_links BEGIN INSERT INTO task_revisions(place,revision,item) SELECT location,coalesce((SELECT max(revision) FROM task_revisions WHERE place=location),0)+1,changed FROM (SELECT place AS location,id AS changed FROM tasks WHERE id=NEW.item UNION ALL SELECT place,id FROM notes WHERE id=NEW.item); END"
+    },
+    {
+      "type": "trigger",
+      "name": "revision_task_links_UPDATE",
+      "table": "task_links",
+      "sql": "CREATE TRIGGER revision_task_links_UPDATE AFTER UPDATE ON task_links BEGIN INSERT INTO task_revisions(place,revision,item) SELECT location,coalesce((SELECT max(revision) FROM task_revisions WHERE place=location),0)+1,changed FROM (SELECT place AS location,id AS changed FROM tasks WHERE id=NEW.item UNION ALL SELECT place,id FROM notes WHERE id=NEW.item); INSERT INTO task_revisions(place,revision,item) SELECT location,coalesce((SELECT max(revision) FROM task_revisions WHERE place=location),0)+1,changed FROM (SELECT place AS location,id AS changed FROM tasks WHERE id=OLD.item UNION ALL SELECT place,id FROM notes WHERE id=OLD.item) WHERE OLD.item \u003c\u003e NEW.item; END"
+    },
+    {
+      "type": "trigger",
+      "name": "revision_tasks_DELETE",
+      "table": "tasks",
+      "sql": "CREATE TRIGGER revision_tasks_DELETE AFTER DELETE ON tasks BEGIN INSERT INTO task_revisions(place,revision,item) SELECT location,coalesce((SELECT max(revision) FROM task_revisions WHERE place=location),0)+1,changed FROM (SELECT OLD.place AS location, OLD.id AS changed); END"
+    },
+    {
+      "type": "trigger",
+      "name": "revision_tasks_INSERT",
+      "table": "tasks",
+      "sql": "CREATE TRIGGER revision_tasks_INSERT AFTER INSERT ON tasks BEGIN INSERT INTO task_revisions(place,revision,item) SELECT location,coalesce((SELECT max(revision) FROM task_revisions WHERE place=location),0)+1,changed FROM (SELECT NEW.place AS location, NEW.id AS changed); END"
+    },
+    {
+      "type": "trigger",
+      "name": "revision_tasks_UPDATE",
+      "table": "tasks",
+      "sql": "CREATE TRIGGER revision_tasks_UPDATE AFTER UPDATE ON tasks BEGIN INSERT INTO task_revisions(place,revision,item) SELECT location,coalesce((SELECT max(revision) FROM task_revisions WHERE place=location),0)+1,changed FROM (SELECT NEW.place AS location, NEW.id AS changed); INSERT INTO task_revisions(place,revision,item) SELECT location,coalesce((SELECT max(revision) FROM task_revisions WHERE place=location),0)+1,changed FROM (SELECT OLD.place AS location, OLD.id AS changed) WHERE OLD.place \u003c\u003e NEW.place OR OLD.id \u003c\u003e NEW.id; END"
     }
   ],
   "columns": {
@@ -2381,6 +2471,25 @@
       },
       {
         "name": "state",
+        "type": "TEXT",
+        "notNull": true
+      }
+    ],
+    "task_revisions": [
+      {
+        "name": "place",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 1
+      },
+      {
+        "name": "revision",
+        "type": "INTEGER",
+        "notNull": true,
+        "pk": 2
+      },
+      {
+        "name": "item",
         "type": "TEXT",
         "notNull": true
       }

@@ -84,3 +84,42 @@ func BenchmarkSearch(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkWorkOverview(b *testing.B) {
+	s := filled(b, maxTasks)
+	sessions := make([]string, 200)
+	for i := range sessions {
+		sessions[i] = fmt.Sprint("codex~", i)
+	}
+	for b.Loop() {
+		brief, err := s.Overview(b.Context(), "/place", "2026-12-25", sessions)
+		if err != nil || len(brief.Tasks) < 200 || len(brief.Tasks) > 213 || len(brief.Notes) != 0 {
+			b.Fatal(len(brief.Tasks), err)
+		}
+	}
+}
+
+// Also measure the first read after moving one of the inputs. A fast
+// repeated query must not hide a full reload after every edit.
+func BenchmarkWorkAfterEdit(b *testing.B) {
+	s := filled(b, maxTasks)
+	places := []string{"/place"}
+	look := func() {
+		if _, err := s.List(b.Context(), places[0]); err != nil {
+			b.Fatal(err)
+		}
+		if _, err := s.Search(b.Context(), places, "release", 50); err != nil {
+			b.Fatal(err)
+		}
+	}
+	look()
+	i := 0
+	for b.Loop() {
+		title := fmt.Sprintf("release-%d", i)
+		if _, err := s.Update(b.Context(), places[0], "1", user, 0, Change{Title: &title}); err != nil {
+			b.Fatal(err)
+		}
+		look()
+		i++
+	}
+}

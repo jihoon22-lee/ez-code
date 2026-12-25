@@ -383,3 +383,34 @@ func TestTheTaskStoreIsUnavailable(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkOverviewIncludesMenuRowsAndOmitsNoteBodies(t *testing.T) {
+	f := newTaskFixture(t)
+	const list = "/api/work?project=home&overview=2026-12-25"
+	one := answer[tasks.Task](f, "POST", "/api/projects/home/tasks", obj{"title": "세션에 연결", "links": []obj{{"kind": "session", "target": "oc~ses_home"}}})
+	answer[tasks.Note](f, "POST", "/api/projects/home/notes", obj{"title": "메모", "body": "unneeded-text"})
+	for i := range 25 {
+		answer[tasks.Task](f, "POST", "/api/projects/home/tasks", obj{"title": "기한 작업 " + strconv.Itoa(i), "due": "2026-12-25"})
+	}
+	w := f.ask("GET", list, nil)
+	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || strings.Contains(w.Body.String(), "unneeded-text") {
+		t.Fatal(w.Code, w.Body.Len())
+	}
+	var reply struct {
+		Projects []projectWork `json:"projects"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil || len(reply.Projects) != 1 {
+		t.Fatal(err)
+	}
+	p := reply.Projects[0]
+	if p.Project != "home" || p.Tasks[0].ID != one.ID || p.Notes == nil || len(p.Notes) != 0 || len(p.Tasks) > 14 || p.OmittedDue+len(p.Tasks) != 26 {
+		t.Fatalf("links %d omitted due %d", len(p.Tasks), p.OmittedDue)
+	}
+	full := f.lists()["home"]
+	if len(full.Tasks) != 26 || len(full.Notes) != 1 || full.OmittedDue != 0 {
+		t.Fatal("brief response replaced full list")
+	}
+	if w := f.ask("GET", "/api/work?overview=2026-02-29", nil); w.Code != 400 {
+		t.Fatal(w.Code)
+	}
+}

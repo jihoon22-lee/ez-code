@@ -794,6 +794,9 @@ export interface NoteChange {
 /** projectWork is what is kept for one Project. */
 export interface ProjectWork {
   project: string;
+  /** The overview reads a subset. These are counts outside that subset. */
+  omittedReview?: number;
+  omittedDue?: number;
   /** the open ones in their order, then the last ones done, newest first */
   tasks: TaskRow[];
   /** pinned ones first, then newest first */

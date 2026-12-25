@@ -5,7 +5,7 @@ import { STATUS_LABEL, type TaskStatus } from "../../lib/work";
 import { cn } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
 import { useUI } from "../../store/ui-store";
-import { useWork, type ListedTask } from "../../store/work";
+import { useListedTasks, type ListedTask } from "../../store/work";
 import { moveTask } from "../../store/work-actions";
 import { Button, EmptyState } from "../../ui/primitives";
 import { CarriedCard } from "./BoardCard";
@@ -36,8 +36,7 @@ function useMoves() {
 
 /** The tasks of a Project, or of all, as columns to move them between. */
 export function TaskBoard({ project }: { project: string }) {
-  const all = useWork((s) => s.tasks);
-  const tasks = useMemo(() => (project ? all.filter((t) => t.project === project) : all), [all, project]);
+  const tasks = useListedTasks(project);
   if (tasks.length === 0) {
     return (
       <EmptyState

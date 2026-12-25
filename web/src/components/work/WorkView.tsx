@@ -1,7 +1,7 @@
 // The 작업과 메모 screen: a list, a board, a calendar and the notes of all
 // Projects or of one, and beside them the task or the note that is open.
 // Where there is no room for both, what is open covers the rest.
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, CalendarDays, Columns3, FileDown, ListTodo, MoreHorizontal, NotebookPen, Plus, RefreshCw, Search, StickyNote, X } from "lucide-react";
 import { isImeEnter } from "../../lib/shortcuts";
 import { STATUS_LABEL, workExportUrl, type TaskStatus } from "../../lib/work";
@@ -9,7 +9,7 @@ import { cn } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
 import { useKnownProject, type WorkTab } from "../../store/ui/work";
 import { useUI } from "../../store/ui-store";
-import { reloadWork, useWork } from "../../store/work";
+import { reloadWork, useListedTasks, useWork } from "../../store/work";
 import { ActionMenu, type MenuNode } from "../../ui/action-menu";
 import { Button, EmptyState, IconButton, Input, Select } from "../../ui/primitives";
 import { NoteDetail } from "./NoteDetail";
@@ -17,9 +17,8 @@ import { NoteList } from "./NoteList";
 import { TaskBoard } from "./TaskBoard";
 import { TaskDetail } from "./TaskDetail";
 import { TaskList } from "./TaskList";
+import { WorkCalendar } from "./WorkCalendar";
 import { enterResults, WorkSearch } from "./WorkSearch";
-
-const WorkCalendar = lazy(() => import("./WorkCalendar").then((m) => ({ default: m.WorkCalendar })));
 
 const TABS: { id: WorkTab; label: string; icon: ReactNode }[] = [
   { id: "list", label: "목록", icon: <ListTodo size={14} /> },
@@ -77,11 +76,7 @@ export function WorkView() {
   } else if (tab === "board") {
     body = <TaskBoard project={project} />;
   } else if (tab === "calendar") {
-    body = (
-      <Suspense fallback={<p className="py-16 text-center text-[12.5px] text-faint">달력을 불러오는 중…</p>}>
-        <WorkCalendar project={project} />
-      </Suspense>
-    );
+    body = <WorkCalendar project={project} />;
   } else if (tab === "notes") {
     body = <NoteList project={project} />;
   } else {
@@ -176,7 +171,7 @@ export function WorkView() {
             새로 읽지 못해 이전에 받은 내용을 보여 줍니다. {error}
           </p>
         )}
-        <div className="flex-1 min-h-0 overflow-y-auto">{body}</div>
+        <div data-work-scroll className="flex-1 min-h-0 overflow-y-auto">{body}</div>
       </div>
       {item && (
         <Beside label={item.kind === "task" ? "작업 상세" : "메모"} onClose={close}>
@@ -200,13 +195,11 @@ function download(url: string) {
 
 /** "확인 필요 2, 진행 중 1": what there is to do, in the order to look at it. */
 function Counts({ project }: { project: string }) {
-  const text = useWork((s) => {
-    const own = project ? s.tasks.filter((t) => t.project === project) : s.tasks;
-    return COUNTED.map((status) => [STATUS_LABEL[status], own.filter((t) => t.status === status).length] as const)
-      .filter(([, count]) => count > 0)
-      .map(([label, count]) => `${label} ${count}`)
-      .join(", ");
-  });
+  const own = useListedTasks(project);
+  const text = COUNTED.map((status) => [STATUS_LABEL[status], own.filter((t) => t.status === status).length] as const)
+    .filter(([, count]) => count > 0)
+    .map(([label, count]) => `${label} ${count}`)
+    .join(", ");
   return <p className="mt-0.5 text-[12.5px] text-dim tabular-nums">{text || "열린 작업이 없습니다"}</p>;
 }
 

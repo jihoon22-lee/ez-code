@@ -25,8 +25,7 @@ interface Asked {
 
 export function WorkSearch({ query, project }: { query: string; project: string }) {
   // Searched again when something changed: a result can be done or gone by now.
-  const tasks = useWork((s) => s.tasks);
-  const notes = useWork((s) => s.notes);
+  const source = useWork((s) => project ? s.projects[project] : s.projects);
   const [found, setFound] = useState<Asked & { hits: WorkHit[] }>();
   const [failed, setFailed] = useState<Asked & { why: string }>();
   const [attempt, setAttempt] = useState(0);
@@ -48,7 +47,7 @@ export function WorkSearch({ query, project }: { query: string; project: string 
       clearTimeout(timer);
       abort.abort();
     };
-  }, [query, project, tasks, notes, attempt]);
+  }, [query, project, source, attempt]);
 
   const names = useAppStore((s) => s.projects);
   const placeOf = useMemo(() => (project ? undefined : new Map(names.map((p) => [p.id, p.name]))), [names, project]);

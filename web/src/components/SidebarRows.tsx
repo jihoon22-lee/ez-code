@@ -13,7 +13,8 @@ import { useProgress, useProgressStore } from "../store/progress";
 import { useGroupCounts, useReplyCount } from "../store/session-lists";
 import { sessionMenuActions, sessionMenuState } from "../store/session-menu";
 import { useUI } from "../store/ui-store";
-import { useWork } from "../store/work";
+import { useBriefWork } from "../store/work";
+import { useToday } from "./work/parts";
 import { ActionMenu, ContextMenuArea, type MenuNode, type MenuSource } from "../ui/action-menu";
 import { CountBadge } from "../ui/primitives";
 import { AsksBadge, GROUP_DOT, ProgressDot, StateTime, Target } from "./SessionProgress";
@@ -87,7 +88,7 @@ export function NavButton({ active, icon, label, count, onClick }: { active: boo
 
 /** The tasks and notes; the number is of the tasks that wait for the user's look. */
 export function WorkNav({ active }: { active: boolean }) {
-  const review = useWork((s) => s.tasks.filter((t) => t.status === "review" || t.status === "proposed").length);
+  const review = useBriefWork(useToday(), (s) => s.omittedReview + s.tasks.filter((t) => t.status === "review" || t.status === "proposed").length);
   return <NavButton active={active} icon={<ListTodo size={14} />} label="작업과 메모" count={review || undefined} onClick={() => useUI.getState().openWork()} />;
 }
 
