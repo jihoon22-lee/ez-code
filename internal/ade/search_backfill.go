@@ -70,7 +70,7 @@ func (idx *messageSearchIndex) savePage(ctx context.Context, row Session, p inde
 			return err
 		}
 	}
-	if err = idx.writeMessages(tx, row, msgs); err != nil {
+	if err = idx.writeMessages(tx, row, msgs, reset); err != nil {
 		return err
 	}
 	_, err = tx.Exec(`INSERT OR REPLACE INTO message_index_progress(session,owner,updated,cursor,anchor,newest,stop_at,complete)

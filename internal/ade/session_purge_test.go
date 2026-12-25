@@ -133,7 +133,7 @@ func (f *purgeFixture) session(native string) Session {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	if err = f.s.searchIndex.writeMessages(tx, row, []historyMessage{{ID: "msg_" + native, Role: "user", Text: "private words of " + native}}); err == nil {
+	if err = f.s.searchIndex.writeMessages(tx, row, []historyMessage{{ID: "msg_" + native, Role: "user", Text: "private words of " + native}}, false); err == nil {
 		err = tx.Commit()
 	}
 	if err != nil {

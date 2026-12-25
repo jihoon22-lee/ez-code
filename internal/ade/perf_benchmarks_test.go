@@ -46,7 +46,8 @@ func BenchmarkCoreSSEBrokerPublish(b *testing.B) {
 	}
 }
 
-func BenchmarkCoreParseJSONLFile(b *testing.B) {
+func benchmarkJSONLHistory(b *testing.B) string {
+	b.Helper()
 	dir := b.TempDir()
 	path := filepath.Join(dir, "session-1000.jsonl")
 	var sb strings.Builder
@@ -67,12 +68,30 @@ func BenchmarkCoreParseJSONLFile(b *testing.B) {
 	if err := os.WriteFile(path, []byte(sb.String()), 0o600); err != nil {
 		b.Fatal(err)
 	}
+	return path
+}
+
+func BenchmarkCoreParseJSONLFile(b *testing.B) {
+	path := benchmarkJSONLHistory(b)
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		parsed, err := parseJSONLFile(path)
-		if err != nil || len(parsed.Entries) < 1000 {
+		if err != nil || len(parsed.Entries) != 1000 || len(parsed.TreeNodes) != 1000 ||
+			len(parsed.ActiveBranch) != 1000 || parsed.ActiveLeafID != "e-1000" ||
+			parsed.TreeNodes[999].Preview != "Answer for step 1000 with code and markdown details." {
 			b.Fatalf("parse failed: %v", err)
+		}
+	}
+}
+
+func BenchmarkCoreJSONLSummary(b *testing.B) {
+	path := benchmarkJSONLHistory(b)
+	b.ReportAllocs()
+	for b.Loop() {
+		got, err := readJSONLFile(path, summaryOnly)
+		if err != nil || got.Summary.ID != "sess-1" || got.Summary.Title != "Prompt turn 1 analyzing internal/ade/state.go" ||
+			len(got.Entries) != 0 || len(got.TreeNodes) != 0 {
+			b.Fatalf("summary failed: %v", err)
 		}
 	}
 }
@@ -242,21 +261,28 @@ func BenchmarkCoreWorkspaceGitStatus(b *testing.B) {
 	}
 	run("add", ".")
 	run("commit", "-q", "-m", "init")
-	_ = os.WriteFile(filepath.Join(dir, "file_001.go"), []byte("package main\nfunc f() { println(1) }\n"), 0o644)
-	_ = os.WriteFile(filepath.Join(dir, "untracked.go"), []byte("package main\n"), 0o644)
+	for _, name := range []string{"file_001.go", "file_002.go", "untracked.go"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("package main\nfunc f() { println(1) }\n"), 0o644); err != nil {
+			b.Fatal(err)
+		}
+	}
+	run("add", "file_002.go")
 
 	root, err := os.Open(dir)
 	if err != nil {
 		b.Fatal(err)
 	}
 	b.Cleanup(func() { _ = root.Close() })
-	gw := gitWorkspace{root: root}
-
+	// Follow the handler: failing to discover HEAD would make all
+	// tracked files look newly staged and skip the history reads.
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		st, err := gw.status(context.Background())
-		if err != nil || !st.Available {
+	for b.Loop() {
+		gw, available, err := discoverGit(b.Context(), root)
+		if err != nil || !available || gw.head == "" {
+			b.Fatalf("discovery: %v", err)
+		}
+		st, err := gw.status(b.Context())
+		if err != nil || !st.Available || st.Truncated || st.Branch == "" || len(st.Changes) != 3 || len(st.Staged) != 1 || len(st.Unstaged) != 2 || len(st.Commits) != 1 {
 			b.Fatalf("status failed: %v %+v", err, st)
 		}
 	}

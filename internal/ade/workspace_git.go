@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -476,12 +477,33 @@ func (g gitWorkspace) fileChange(path string, entry gitEntry, fileMode bool, bud
 func (g gitWorkspace) status(ctx context.Context) (gitStatus, error) {
 	g.populateReadConfig(ctx)
 	result := gitStatus{Available: true, Changes: []gitChange{}, Staged: []gitFlatChange{}, Unstaged: []gitFlatChange{}}
-	out, err := g.git(ctx, 4096, "symbolic-ref", "--quiet", "--short", "HEAD")
-	if err == nil {
-		result.Branch = strings.TrimSuffix(string(out), "\n")
-	} else if !gitExit(err, 1) {
-		return result, err
-	}
+	// Share the pinned root and the read-only configuration. Keep at most
+	// three Git reads in flight. Both helpers finish before the caller can
+	// release the directory, even on cancellation or a malformed index.
+	ctx, cancel := context.WithCancel(ctx)
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	defer cancel()
+	var refs gitStatus
+	var branchErr, otherErr error
+	var others []byte
+	workers.Go(func() {
+		out, err := g.git(ctx, 4096, "symbolic-ref", "--quiet", "--short", "HEAD")
+		if err == nil {
+			refs.Branch = strings.TrimSuffix(string(out), "\n")
+		} else if !gitExit(err, 1) {
+			branchErr = err
+			return
+		}
+		refs.Branches = g.branches(ctx)
+		refs.Ahead, refs.Behind = g.aheadBehind(ctx)
+	})
+	workers.Go(func() {
+		others, otherErr = g.git(ctx, gitIndexLimit, "ls-files", "--others", "--exclude-standard", "-z", "--", ".")
+		if otherErr == nil || errors.Is(otherErr, errGitOutputLimit) {
+			refs.Commits = g.recentCommits(ctx, 12)
+		}
+	})
 	index, truncated, err := g.index(ctx, ".")
 	if err != nil {
 		return result, err
@@ -522,7 +544,14 @@ func (g gitWorkspace) status(ctx context.Context) (gitStatus, error) {
 			changes[path] = gitChange{Path: path, Staged: staged[path], Unstaged: change}
 		}
 	}
-	out, err = g.git(ctx, gitIndexLimit, "ls-files", "--others", "--exclude-standard", "-z", "--", ".")
+	workers.Wait()
+	if branchErr != nil {
+		return result, branchErr
+	}
+	if ctx.Err() != nil {
+		return result, ctx.Err()
+	}
+	out, err := others, otherErr
 	if err != nil && !errors.Is(err, errGitOutputLimit) {
 		return result, err
 	}
@@ -557,9 +586,8 @@ func (g gitWorkspace) status(ctx context.Context) (gitStatus, error) {
 			result.Unstaged = append(result.Unstaged, gitFlatChange{Path: change.Path, Status: change.Unstaged, Staged: false})
 		}
 	}
-	result.Branches = g.branches(ctx)
-	result.Commits = g.recentCommits(ctx, 12)
-	result.Ahead, result.Behind = g.aheadBehind(ctx)
+	result.Branch, result.Branches, result.Commits = refs.Branch, refs.Branches, refs.Commits
+	result.Ahead, result.Behind = refs.Ahead, refs.Behind
 	return result, nil
 }
 
@@ -572,8 +600,9 @@ func gitUnavailable(w http.ResponseWriter, err error) {
 }
 
 func (s *State) gitRoutes(mux *http.ServeMux) {
+	var statuses gitStatusReads
 	mux.HandleFunc("GET /api/workspaces/{workspace}/git", func(w http.ResponseWriter, r *http.Request) {
-		_, workspace, release, ok := s.acquireWorkspace(w, r)
+		project, workspace, release, ok := s.acquireWorkspace(w, r)
 		if !ok {
 			return
 		}
@@ -586,16 +615,12 @@ func (s *State) gitRoutes(mux *http.ServeMux) {
 		defer root.Close()
 		ctx, cancel := context.WithTimeout(r.Context(), gitReadTimeout)
 		defer cancel()
-		g, available, err := discoverGit(ctx, root)
+		key, err := statusKey(project.ID, workspace, root)
 		if err != nil {
 			gitUnavailable(w, err)
 			return
 		}
-		if !available {
-			writeJSON(w, gitStatus{Changes: []gitChange{}, Staged: []gitFlatChange{}, Unstaged: []gitFlatChange{}})
-			return
-		}
-		status, err := g.status(ctx)
+		status, err := statuses.get(ctx, key, func() (gitStatus, error) { return readWorkspaceStatus(ctx, root) })
 		if err != nil {
 			gitUnavailable(w, err)
 			return

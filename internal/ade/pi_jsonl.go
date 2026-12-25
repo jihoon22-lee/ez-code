@@ -2,7 +2,9 @@ package ade
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,7 +27,7 @@ type agentSessionSummary struct {
 }
 
 type jsonlEntry struct {
-	Raw       obj
+	Data      obj // message payload for a message, otherwise the original record
 	Type      string
 	ID        string
 	ParentID  string
@@ -74,9 +76,7 @@ func parseISOOrMs(v any) int64 {
 		if parsed, err := time.Parse(time.RFC3339Nano, s); err == nil {
 			return parsed.UnixMilli()
 		}
-		if parsed, err := time.Parse(time.RFC3339, s); err == nil {
-			return parsed.UnixMilli()
-		}
+
 	}
 	return 0
 }
@@ -128,26 +128,62 @@ func parseJSONLFile(path string) (*jsonlParsedSession, error) {
 // jsonlSummaryLine is a lightweight typed decoder for summaryOnly scans,
 // avoiding generic map[string]any allocations across every JSONL record.
 type jsonlSummaryLine struct {
-	Type          string          `json:"type"`
-	Timestamp     any             `json:"timestamp"`
-	UpdatedAt     any             `json:"updatedAt"`
-	Title         string          `json:"title"`
-	ID            string          `json:"id"`
-	CWD           string          `json:"cwd"`
-	ParentSession string          `json:"parentSession"`
-	Name          string          `json:"name"`
-	Model         string          `json:"model"`
-	Provider      string          `json:"provider"`
-	ModelID       string          `json:"modelId"`
-	ThinkingLevel string          `json:"thinkingLevel"`
-	Message       json.RawMessage `json:"message"`
+	Type          string `json:"type"`
+	Timestamp     any    `json:"timestamp"`
+	UpdatedAt     any    `json:"updatedAt"`
+	Title         string `json:"title"`
+	ID            string `json:"id"`
+	CWD           string `json:"cwd"`
+	ParentSession string `json:"parentSession"`
+	Name          string `json:"name"`
+	Model         string `json:"model"`
+	Provider      string `json:"provider"`
+	ModelID       string `json:"modelId"`
+	ThinkingLevel string `json:"thinkingLevel"`
 }
 
 type jsonlSummaryMessage struct {
-	Role     string          `json:"role"`
-	Provider string          `json:"provider"`
-	Model    string          `json:"model"`
-	Content  json.RawMessage `json:"content"`
+	Role     string `json:"role"`
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+}
+
+type jsonlSummaryRecord struct {
+	jsonlSummaryLine
+	Message jsonlSummaryMessage `json:"message"`
+}
+
+// Most list scans only need timestamps and model names. Skip the message
+// body entirely except for the first user text that can become the title.
+// Match the original case folding, and keep the two-stage decoder for
+// unusual records (e.g. a duplicate field or non-object message).
+func decodeSummaryRecord(line []byte, firstText *string) (jsonlSummaryRecord, bool) {
+	var rec jsonlSummaryRecord
+	if err := jsonv2.Unmarshal(line, &rec, jsonv2.MatchCaseInsensitiveNames(true), json.MatchCaseSensitiveDelimiter(true)); err == nil &&
+		(rec.Type != "message" || rec.Message.Role != "user" || *firstText != "") {
+		return rec, true
+	}
+	var raw struct {
+		jsonlSummaryLine
+		Message json.RawMessage `json:"message"`
+	}
+	if json.Unmarshal(line, &raw) != nil {
+		return jsonlSummaryRecord{}, false
+	}
+	rec = jsonlSummaryRecord{jsonlSummaryLine: raw.jsonlSummaryLine}
+	if rec.Type == "message" {
+		var msg struct {
+			jsonlSummaryMessage
+			Content json.RawMessage `json:"content"`
+		}
+		if json.Unmarshal(raw.Message, &msg) == nil {
+			rec.Message = msg.jsonlSummaryMessage
+			if msg.Role == "user" && *firstText == "" {
+				*firstText = extractSummaryUserText(msg.Content)
+			}
+		}
+	}
+	return rec, true
 }
 
 func extractSummaryUserText(raw json.RawMessage) string {
@@ -177,6 +213,33 @@ func extractSummaryUserText(raw json.RawMessage) string {
 	return ""
 }
 
+// Read the common message envelope into fixed fields. JSON v2 matches
+// the provider's exact, case-sensitive property names. Non-message rows
+// and unusual shapes (including duplicates) take the original map decoder.
+type jsonlMessageRecord struct {
+	Type      string `json:"type"`
+	ID        string `json:"id"`
+	ParentID  string `json:"parentId"`
+	Timestamp any    `json:"timestamp"`
+	Message   obj    `json:"message"`
+}
+
+func decodeJSONLRecord(line []byte, order int) (jsonlEntry, error) {
+	var record jsonlMessageRecord
+	if err := jsonv2.Unmarshal(line, &record); err == nil && record.Type == "message" {
+		return jsonlEntry{Data: record.Message, Type: record.Type, ID: record.ID, ParentID: record.ParentID, Timestamp: parseISOOrMs(record.Timestamp), Order: order}, nil
+	}
+	var raw obj
+	if err := json.Unmarshal(line, &raw); err != nil {
+		return jsonlEntry{}, err
+	}
+	e := jsonlEntry{Data: raw, Type: str(raw["type"]), ID: str(raw["id"]), ParentID: str(raw["parentId"]), Timestamp: parseISOOrMs(raw["timestamp"]), Order: order}
+	if e.Type == "message" {
+		e.Data = object(raw["message"])
+	}
+	return e, nil
+}
+
 func readJSONLFile(path string, mode jsonlReadMode) (*jsonlParsedSession, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -203,12 +266,12 @@ func readJSONLFile(path string, mode jsonlReadMode) (*jsonlParsedSession, error)
 
 	if mode == summaryOnly {
 		for scanner.Scan() {
-			line := strings.TrimSpace(scanner.Text())
-			if line == "" {
+			line := bytes.TrimSpace(scanner.Bytes())
+			if len(line) == 0 {
 				continue
 			}
-			var rec jsonlSummaryLine
-			if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			rec, ok := decodeSummaryRecord(line, &firstUserText)
+			if !ok {
 				continue
 			}
 			ts := parseISOOrMs(rec.Timestamp)
@@ -255,16 +318,8 @@ func readJSONLFile(path string, mode jsonlReadMode) (*jsonlParsedSession, error)
 					parsed.Summary.ThinkingLevel = rec.ThinkingLevel
 				}
 			case "message":
-				if len(rec.Message) > 0 {
-					var msg jsonlSummaryMessage
-					if json.Unmarshal(rec.Message, &msg) == nil {
-						if msg.Role == "user" && firstUserText == "" {
-							firstUserText = extractSummaryUserText(msg.Content)
-						}
-						if msg.Role == "assistant" && msg.Provider != "" && msg.Model != "" {
-							parsed.Summary.Model = msg.Provider + "/" + msg.Model
-						}
-					}
+				if msg := rec.Message; msg.Role == "assistant" && msg.Provider != "" && msg.Model != "" {
+					parsed.Summary.Model = msg.Provider + "/" + msg.Model
 				}
 			}
 		}
@@ -272,24 +327,29 @@ func readJSONLFile(path string, mode jsonlReadMode) (*jsonlParsedSession, error)
 			return nil, err
 		}
 	} else {
-		// Stream with 1-line lookahead so we never buffer the entire file as
-		// []string while still knowing whether an invalid line is the final line.
-		validLines := 0
-		var pending []byte
-		processLine := func(line []byte, isLast bool) error {
-			var raw obj
-			if err := json.Unmarshal(line, &raw); err != nil {
-				// A concurrent agent write or mid-line crash can leave a partial
-				// trailing line; skip that trailing line only if earlier valid
-				// JSONL records exist so completely corrupt files still error.
-				if validLines > 0 && isLast {
-					return nil
-				}
-				return err
+		// The scanner storage is valid until the next Scan. Decode in
+		// place, delaying only a possible error: a partial last record is
+		// tolerated when the file contains an earlier valid one.
+		valid := false
+		var pending error
+		for scanner.Scan() {
+			line := bytes.TrimSpace(scanner.Bytes())
+			if len(line) == 0 {
+				continue
 			}
-			validLines++
-			typ := str(raw["type"])
-			ts := parseISOOrMs(raw["timestamp"])
+			if pending != nil {
+				return nil, pending
+			}
+			entry, err := decodeJSONLRecord(line, order)
+			if err != nil {
+				if !valid {
+					return nil, err
+				}
+				pending = err
+				continue
+			}
+			valid = true
+			raw, typ, ts := entry.Data, entry.Type, entry.Timestamp
 			switch typ {
 			case "title":
 				if t := strings.TrimSpace(str(raw["title"])); t != "" {
@@ -298,7 +358,7 @@ func readJSONLFile(path string, mode jsonlReadMode) (*jsonlParsedSession, error)
 				if u := parseISOOrMs(raw["updatedAt"]); u > parsed.Summary.UpdatedMs {
 					parsed.Summary.UpdatedMs = u
 				}
-				return nil
+				continue
 			case "session":
 				if id := str(raw["id"]); id != "" {
 					parsed.Summary.ID = id
@@ -312,15 +372,12 @@ func readJSONLFile(path string, mode jsonlReadMode) (*jsonlParsedSession, error)
 				if ts > 0 {
 					parsed.Summary.CreatedMs = ts
 				}
-				return nil
+				continue
 			}
-			entry := jsonlEntry{
-				Raw:       raw,
-				Type:      typ,
-				ID:        str(raw["id"]),
-				ParentID:  str(raw["parentId"]),
-				Timestamp: ts,
-				Order:     order,
+
+			if order == 0 && info != nil {
+				// A rough initial capacity, capped even for multi-megabyte tool output.
+				parsed.Entries = make([]jsonlEntry, 0, min(info.Size()/192, 4096))
 			}
 			order++
 			parsed.Entries = append(parsed.Entries, entry)
@@ -341,7 +398,7 @@ func readJSONLFile(path string, mode jsonlReadMode) (*jsonlParsedSession, error)
 					parsed.Summary.ThinkingLevel = lvl
 				}
 			case "message":
-				msg := object(raw["message"])
+				msg := raw
 				role := str(msg["role"])
 				if role == "user" && firstUserText == "" {
 					firstUserText = extractPiMessageText(msg)
@@ -352,27 +409,9 @@ func readJSONLFile(path string, mode jsonlReadMode) (*jsonlParsedSession, error)
 					}
 				}
 			}
-			return nil
-		}
-		for scanner.Scan() {
-			trimmed := strings.TrimSpace(scanner.Text())
-			if trimmed == "" {
-				continue
-			}
-			if pending != nil {
-				if err := processLine(pending, false); err != nil {
-					return nil, err
-				}
-			}
-			pending = []byte(trimmed)
 		}
 		if err := scanner.Err(); err != nil {
 			return nil, err
-		}
-		if pending != nil {
-			if err := processLine(pending, true); err != nil {
-				return nil, err
-			}
 		}
 	}
 
@@ -420,14 +459,14 @@ func resolveJSONLActiveBranch(entries []jsonlEntry, targetLeafID string) ([]json
 	if len(entries) == 0 {
 		return nil, ""
 	}
-	byID := make(map[string]jsonlEntry, len(entries))
+	byID := make(map[string]int, len(entries))
 	hasTree := false
 	var lastTreeID string
-	for _, e := range entries {
+	for i, e := range entries {
 		if e.ID != "" {
-			byID[e.ID] = e
+			byID[e.ID] = i
 			hasTree = true
-			if e.Type != "custom" || str(e.Raw["customType"]) != "session_exit" {
+			if e.Type != "custom" || str(e.Data["customType"]) != "session_exit" {
 				lastTreeID = e.ID
 			}
 		}
@@ -436,7 +475,7 @@ func resolveJSONLActiveBranch(entries []jsonlEntry, targetLeafID string) ([]json
 		return entries, ""
 	}
 	leafID := targetLeafID
-	if leafID == "" || byID[leafID].ID == "" {
+	if _, ok := byID[leafID]; leafID == "" || !ok {
 		if lastTreeID != "" {
 			leafID = lastTreeID
 		} else {
@@ -448,15 +487,15 @@ func resolveJSONLActiveBranch(entries []jsonlEntry, targetLeafID string) ([]json
 			}
 		}
 	}
-	var branch []jsonlEntry
-	visited := map[string]bool{}
-	cur := leafID
-	for cur != "" && !visited[cur] {
-		visited[cur] = true
-		e, ok := byID[cur]
+	branch := make([]jsonlEntry, 0, len(byID))
+	for cur := leafID; cur != ""; {
+		index, ok := byID[cur]
 		if !ok {
 			break
 		}
+		// An ID is followed at most once, even in a malformed cycle.
+		delete(byID, cur)
+		e := entries[index]
 		branch = append(branch, e)
 		cur = e.ParentID
 	}
@@ -489,7 +528,7 @@ func buildJSONLTreeNodes(entries []jsonlEntry, activeBranch []jsonlEntry) []json
 			OnBranch:  onBranch[e.ID],
 		}
 		if e.Type == "message" {
-			msg := object(e.Raw["message"])
+			msg := e.Data
 			role := str(msg["role"])
 			if role == "system" || role == "toolResult" {
 				continue
@@ -500,7 +539,7 @@ func buildJSONLTreeNodes(entries []jsonlEntry, activeBranch []jsonlEntry) []json
 				node.Model = prov + "/" + mod
 			}
 		} else if e.Type == "compaction" || e.Type == "branch_summary" {
-			node.Preview = clippedText(strings.ReplaceAll(strings.TrimSpace(str(e.Raw["summary"])), "\n", " "), 120)
+			node.Preview = clippedText(strings.ReplaceAll(strings.TrimSpace(str(e.Data["summary"])), "\n", " "), 120)
 		}
 		nodes = append(nodes, node)
 	}
@@ -511,12 +550,25 @@ func extractPiMessageText(msg obj) string {
 	if s, ok := msg["content"].(string); ok {
 		return s
 	}
+	// A single text block among the tool calls is the common case.
+	var first string
 	var sb strings.Builder
 	for _, raw := range rows(msg["content"]) {
 		block := object(raw)
-		if str(block["type"]) == "text" {
-			sb.WriteString(str(block["text"]))
+		if str(block["type"]) != "text" {
+			continue
 		}
+		if first == "" {
+			first = str(block["text"])
+			continue
+		}
+		if sb.Len() == 0 {
+			sb.WriteString(first)
+		}
+		sb.WriteString(str(block["text"]))
+	}
+	if sb.Len() == 0 {
+		return first
 	}
 	return sb.String()
 }
@@ -558,13 +610,13 @@ func jsonlToV2Messages(entries []jsonlEntry) []obj {
 				"id":      id,
 				"type":    "compaction",
 				"status":  "completed",
-				"summary": str(entry.Raw["summary"]),
+				"summary": str(entry.Data["summary"]),
 				"time":    obj{"created": float64(entry.Timestamp), "completed": float64(entry.Timestamp)},
 			}
-			attachPiUsageFields(cm, object(entry.Raw["usage"]), str(entry.Raw["provider"]), str(entry.Raw["model"]))
+			attachPiUsageFields(cm, object(entry.Data["usage"]), str(entry.Data["provider"]), str(entry.Data["model"]))
 			messages = append(messages, cm)
 		case "usage", "branch_summary":
-			if usage := object(entry.Raw["usage"]); usage != nil {
+			if usage := object(entry.Data["usage"]); usage != nil {
 				id := entry.ID
 				if id == "" {
 					id = entry.Type + "-" + strconv.Itoa(idx)
@@ -572,14 +624,14 @@ func jsonlToV2Messages(entries []jsonlEntry) []obj {
 				um := obj{
 					"id":   id,
 					"type": entry.Type,
-					"kind": str(entry.Raw["kind"]),
+					"kind": str(entry.Data["kind"]),
 					"time": obj{"created": float64(entry.Timestamp), "completed": float64(entry.Timestamp)},
 				}
-				attachPiUsageFields(um, usage, str(entry.Raw["provider"]), str(entry.Raw["model"]))
+				attachPiUsageFields(um, usage, str(entry.Data["provider"]), str(entry.Data["model"]))
 				messages = append(messages, um)
 			}
 		case "message":
-			msg := object(entry.Raw["message"])
+			msg := entry.Data
 			role := str(msg["role"])
 			if role == "system" {
 				continue

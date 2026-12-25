@@ -35,7 +35,7 @@ func initMessageSearchIndex(db *sql.DB) (*messageSearchIndex, error) {
 
 const searchMessageLimit = 4000
 
-func (idx *messageSearchIndex) writeMessages(tx *sql.Tx, row Session, msgs []historyMessage) error {
+func (idx *messageSearchIndex) writeMessages(tx *sql.Tx, row Session, msgs []historyMessage, reset bool) error {
 	if len(msgs) == 0 {
 		return nil
 	}
@@ -48,7 +48,7 @@ func (idx *messageSearchIndex) writeMessages(tx *sql.Tx, row Session, msgs []his
 	}
 	defer upsertStmt.Close()
 	var ftsStmt *sql.Stmt
-	if idx.useFTS {
+	if idx.useFTS && !reset {
 		ftsStmt, err = tx.Prepare(`INSERT OR REPLACE INTO message_search_terms(rowid,title,body)
 			SELECT rowid,title,body FROM session_messages_index WHERE session=? AND message_id=?`)
 		if err != nil {
@@ -63,8 +63,16 @@ func (idx *messageSearchIndex) writeMessages(tx *sql.Tx, row Session, msgs []his
 			continue
 		}
 		text := strings.TrimSpace(m.Text)
-		if runes := []rune(text); len(runes) > searchMessageLimit {
-			text = string(runes[:searchMessageLimit])
+		// Cap characters, not bytes. Most messages fit without a copy.
+		if len(text) > searchMessageLimit {
+			chars := 0
+			for offset := range text {
+				if chars == searchMessageLimit {
+					text = text[:offset]
+					break
+				}
+				chars++
+			}
 		}
 		msgUpdated := m.Completed
 		if msgUpdated <= 0 {
@@ -80,15 +88,25 @@ func (idx *messageSearchIndex) writeMessages(tx *sql.Tx, row Session, msgs []his
 		if err != nil {
 			return err
 		}
+		if ftsStmt == nil {
+			continue
+		}
 		changed, err := result.RowsAffected()
 		if err != nil {
 			return err
 		}
-		if ftsStmt != nil && changed != 0 {
+		if changed != 0 {
 			if _, err = ftsStmt.Exec(storedKey, m.ID); err != nil {
 				return err
 			}
 		}
+	}
+	if reset && idx.useFTS {
+		// The previous page and its terms were removed in this transaction.
+		// Index each final row once, even if a Native page repeated an ID.
+		_, err = tx.Exec(`INSERT OR REPLACE INTO message_search_terms(rowid,title,body)
+			SELECT rowid,title,body FROM session_messages_index WHERE session=?`, storedKey)
+		return err
 	}
 	return nil
 }
@@ -133,15 +151,14 @@ func (idx *messageSearchIndex) search(ctx context.Context, query string, limit i
 	if len(owners) == 0 || len([]rune(query)) < 2 {
 		return nil, 0, nil
 	}
-	data, err := json.Marshal(owners)
+	allowed, err := json.Marshal(owners)
 	if err != nil {
 		return nil, 0, err
 	}
 	// Share the encoding across the coverage, FTS and substring queries
 	// within this request. Recompute visibility on every request.
-	const visible = `json_each(?) j JOIN message_index_progress p
+	const visible = `json_each(CAST(? AS TEXT)) j JOIN message_index_progress p
 		ON p.session=j.key AND p.owner=j.value`
-	allowed := string(data)
 	var complete int
 	err = idx.db.QueryRowContext(ctx, "SELECT count(*) FROM "+visible+" WHERE p.complete=1", allowed).Scan(&complete)
 	if err != nil {
@@ -149,17 +166,8 @@ func (idx *messageSearchIndex) search(ctx context.Context, query string, limit i
 	}
 	seen := map[string]bool{}
 	var out []messageSearchHit
-	collect := func(source string, args ...any) error {
-		// Rank only IDs and timestamps. In a long thread most matching
-		// bodies are neither returned nor needed in the sort buffer.
-		sqlText := `WITH ranked AS (
-			SELECT m.rowid AS rid,m.session,m.updated,
-			row_number() OVER (PARTITION BY m.session ORDER BY m.updated DESC,m.message_id) AS n
-			FROM ` + source + `)
-			SELECT m.session,m.project,m.title,m.body FROM ranked r
-			JOIN session_messages_index m ON m.rowid=r.rid
-			WHERE r.n=1 ORDER BY r.updated DESC,r.session LIMIT ?`
-		rows, err := idx.db.QueryContext(ctx, sqlText, append(args, limit)...)
+	collect := func(querySQL string, args ...any) error {
+		rows, err := idx.db.QueryContext(ctx, querySQL, args...)
 		if err != nil {
 			return err
 		}
@@ -182,18 +190,47 @@ func (idx *messageSearchIndex) search(ctx context.Context, query string, limit i
 		}
 		return rows.Err()
 	}
+	// Walk each visible session newest first with its existing ordering
+	// index. Stop on the first matching row, with message ID as the tie
+	// breaker. Only those representatives enter the global ranking.
+	bySession := func(filter string, args ...any) error {
+		sqlText := `SELECT hit.session,hit.project,hit.title,hit.body FROM ` + visible + `
+			JOIN session_messages_index hit ON hit.rowid=(
+				SELECT m.rowid FROM session_messages_index m INDEXED BY idx_session_messages_order
+				WHERE m.session=p.session AND ` + filter + `
+				ORDER BY m.updated DESC,m.message_id LIMIT 1
+			) ORDER BY hit.updated DESC,hit.session LIMIT ?`
+		values := append([]any{allowed}, args...)
+		// Leave room for sessions already collected by the FTS query.
+		return collect(sqlText, append(values, limit+len(seen))...)
+	}
 	if words := strings.Fields(query); idx.useFTS && len(words) > 0 {
 		var terms []string
 		for _, w := range words {
 			terms = append(terms, `"`+strings.ReplaceAll(w, `"`, `""`)+`"*`)
 		}
-		// MATCH drives this join one hit at a time. SQLite builds the
-		// uncorrelated IN list once, checking each session's owner once.
-		const fullText = `session_messages_index m
-			JOIN message_search_terms ON message_search_terms.rowid=m.rowid
-			WHERE message_search_terms MATCH ?
-			AND m.session IN (SELECT p.session FROM ` + visible + `)`
-		if err := collect(fullText, strings.Join(terms, " AND "), allowed); err != nil {
+		match := strings.Join(terms, " AND ")
+		// A sparse match is cheaper to look up by row ID than by probing
+		// every visible session. The bounded probe only chooses a plan. Both
+		// statements apply MATCH and ownership again, even after a write.
+		var many bool
+		const probe = `SELECT EXISTS(SELECT 1 FROM message_search_terms WHERE message_search_terms MATCH ? LIMIT 1 OFFSET 32)`
+		if err := idx.db.QueryRowContext(ctx, probe, match).Scan(&many); err != nil {
+			return nil, 0, err
+		}
+		if many {
+			const fullText = `m.rowid IN (SELECT rowid FROM message_search_terms WHERE message_search_terms MATCH ?)`
+			err = bySession(fullText, match)
+		} else {
+			// Order the few rows directly. The collector picks the first of
+			// each session and stops once it has enough distinct sessions.
+			const few = `SELECT m.session,m.project,m.title,m.body FROM session_messages_index m
+				JOIN message_search_terms ON message_search_terms.rowid=m.rowid
+				WHERE message_search_terms MATCH ? AND m.session IN (SELECT p.session FROM ` + visible + `)
+				ORDER BY m.updated DESC,m.session,m.message_id`
+			err = collect(few, match, allowed)
+		}
+		if err != nil {
 			return nil, 0, err
 		}
 	}
@@ -210,45 +247,46 @@ func (idx *messageSearchIndex) search(ctx context.Context, query string, limit i
 			words = words[:6]
 		}
 		var conds []string
-		subArgs := []any{allowed}
+		var subArgs []any
 		for _, w := range words {
-			conds = append(conds, `(instr(lower(m.body),?)>0 OR instr(lower(m.title),?)>0)`)
-			subArgs = append(subArgs, w, w)
-		}
-		substring := visible + ` JOIN session_messages_index m ON m.session=p.session
-			WHERE ` + strings.Join(conds, " AND ")
-		fetchLimit := limit + len(seen)
-		sqlText := `WITH ranked AS (
-			SELECT m.rowid AS rid,m.session,m.updated,
-			row_number() OVER (PARTITION BY m.session ORDER BY m.updated DESC,m.message_id) AS n
-			FROM ` + substring + `)
-			SELECT m.session,m.project,m.title,m.body FROM ranked r
-			JOIN session_messages_index m ON m.rowid=r.rid
-			WHERE r.n=1 ORDER BY r.updated DESC,r.session LIMIT ?`
-		rows, err := idx.db.QueryContext(ctx, sqlText, append(subArgs, fetchLimit)...)
-		if err != nil {
-			return nil, 0, err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var hit messageSearchHit
-			var body string
-			if err := rows.Scan(&hit.Session, &hit.Project, &hit.Title, &body); err != nil {
-				return nil, 0, err
-			}
-			if seen[hit.Session] {
-				continue
-			}
-			seen[hit.Session] = true
-			hit.Snippet = makeExcerpt(body, query)
-			out = append(out, hit)
-			if len(out) == limit {
-				break
+			// lower() only folds ASCII letters. For mixed words first
+			// require the longest unchanged part literally, so we do not
+			// lowercase a whole message to rule out a missing identifier.
+			switch fixed := literalPart(w); {
+			case fixed == w:
+				conds = append(conds, "(instr(m.body,?)>0 OR instr(m.title,?)>0)")
+				subArgs = append(subArgs, w, w)
+			case len(fixed) >= 3:
+				conds = append(conds, `((instr(m.body,?)>0 AND instr(lower(m.body),?)>0)
+					OR (instr(m.title,?)>0 AND instr(lower(m.title),?)>0))`)
+				subArgs = append(subArgs, fixed, w, fixed, w)
+			default:
+				conds = append(conds, "(instr(lower(m.body),?)>0 OR instr(lower(m.title),?)>0)")
+				subArgs = append(subArgs, w, w)
 			}
 		}
-		if err := rows.Err(); err != nil {
+		if err := bySession(strings.Join(conds, " AND "), subArgs...); err != nil {
 			return nil, 0, err
 		}
 	}
 	return out, complete, nil
+}
+
+// literalPart returns the longest stretch of a lowercased search word
+// that cannot have changed under SQLite's built-in lower().
+func literalPart(word string) string {
+	var best string
+	start := 0
+	for i, r := range word {
+		if r >= 'a' && r <= 'z' {
+			if i-start > len(best) {
+				best = word[start:i]
+			}
+			start = i + 1
+		}
+	}
+	if len(word)-start > len(best) {
+		best = word[start:]
+	}
+	return best
 }
