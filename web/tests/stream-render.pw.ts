@@ -138,6 +138,12 @@ test(`스트리밍: ${TURNS}턴 대화에서 글 한 묶음이 올 때 다시 �
     await page.evaluate((n) => window.__ezStream.text("Streamed text of the answer. ".repeat(n)), n);
     // One event per batch: the pane gathers what arrives within 50 ms.
     await page.waitForTimeout(120);
+    // A blocked browser can merge two updates. Do not report less than
+    // one render by counting a batch whose text was never displayed.
+    await page.waitForFunction((n) => {
+      const row = document.querySelector("[data-transcript-row]:last-child");
+      return row?.textContent?.includes("Streamed text of the answer. ".repeat(n).trim());
+    }, n);
   };
 
   // The first events open the live turn; they are not what is measured.
@@ -157,13 +163,18 @@ test(`스트리밍: ${TURNS}턴 대화에서 글 한 묶음이 올 때 다시 �
     mountedRows: mounted,
     turnRendersPerEvent: per("turn"),
     paneRendersPerEvent: per("pane"),
+    windowRendersPerEvent: per("window"),
     scriptMsPerEvent: Math.round(((scriptAfter - scriptBefore) * 1000 / EVENTS) * 100) / 100,
   };
   console.log("stream render: " + JSON.stringify(report));
   if (process.env.EZ_CODE_RENDER_REPORT) writeFileSync(process.env.EZ_CODE_RENDER_REPORT, JSON.stringify(report));
 
   expect(mounted).toBeGreaterThan(10);
-  expect(report.paneRendersPerEvent).toBeGreaterThan(0);
+  expect(report.paneRendersPerEvent).toBeGreaterThanOrEqual(1);
+  // Row measurement and following the growing answer used to render
+  // the whole pane a second time. Leave headroom for other UI updates.
+  expect(report.paneRendersPerEvent).toBeLessThanOrEqual(1.5);
+  expect(report.turnRendersPerEvent).toBeGreaterThanOrEqual(1);
   // The live turn, not the rows on screen with it. Before turns kept their
   // identity across a batch this was 13.55 with 15 rows mounted.
   expect(report.turnRendersPerEvent).toBeLessThanOrEqual(2);
@@ -188,3 +199,39 @@ test("긴 대화에서 다이어그램과 코드를 열 때 모듈 오류나 새
   expect(failures).toEqual([]);
   expect(documents).toBe(1);
 });
+
+for (const small of [false, true]) {
+  test(`스트리밍 중 대화가 자라거나 위로 스크롤해도 행이 겹치지 않는다 · ${small ? "모바일" : "데스크톱"}`, async ({ page }) => {
+    test.skip(process.env.EZ_CODE_TEST_RENDER !== "1", "Run scripts/test-stack experience");
+    await page.setViewportSize(small ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+    await serve(page);
+    await page.goto(ORIGIN, { waitUntil: "domcontentloaded" });
+    const box = page.locator("[data-conversation-history]");
+    await expect(box.getByText(`Line ${TURNS * 2} of the conversation`)).toBeVisible({ timeout: 30_000 });
+    await page.waitForFunction(() => window.__ezStream.open);
+    const layout = () => box.evaluate((el) => {
+      const rows = Array.from(el.querySelectorAll("[data-transcript-row]"), (row) => row.getBoundingClientRect());
+      return {
+        overlap: rows.some((row, i) => i > 0 && row.top + 1 < rows[i - 1].bottom),
+        visible: rows.some((row) => row.top < el.getBoundingClientRect().bottom && row.bottom > el.getBoundingClientRect().top),
+        bottom: el.scrollHeight - el.clientHeight - el.scrollTop <= 2,
+        rows: rows.length,
+      };
+    });
+    const send = (n: number) => page.evaluate((n) => window.__ezStream.text("응답 줄입니다. ".repeat(n) + `끝 ${n}`), n);
+    for (const n of [10, 80, 160]) {
+      await send(n);
+      await expect(box.getByText(`끝 ${n}`, { exact: false }).last()).toBeVisible();
+      await expect.poll(layout).toMatchObject({ overlap: false, visible: true, bottom: true });
+    }
+    await box.hover();
+    await page.mouse.wheel(0, -1100);
+    await expect.poll(layout).toMatchObject({ overlap: false, visible: true, bottom: false });
+    await send(230);
+    await page.waitForTimeout(400);
+    await expect.poll(layout).toMatchObject({ overlap: false, visible: true, bottom: false });
+    await box.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await expect(box.getByText("끝 230", { exact: false }).last()).toBeVisible();
+    await expect.poll(layout).toMatchObject({ overlap: false, visible: true, bottom: true });
+  });
+}

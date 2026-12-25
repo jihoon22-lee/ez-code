@@ -6,7 +6,7 @@ import { ChevronDown, ChevronRight, Folder, GitBranch, ListTodo, MoreHorizontal,
 import { buildSessionMenu } from "../lib/menus/session-menus";
 import { targetFromPointer, type OpenTarget } from "../lib/pane-layout";
 import { GROUP_LABEL, lineOf, type ProgressGroup } from "../lib/progress";
-import type { ProgressSummary, Project } from "../lib/types";
+import type { Project } from "../lib/types";
 import { cn } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
 import { useProgress, useProgressStore } from "../store/progress";
@@ -17,7 +17,7 @@ import { useBriefWork } from "../store/work";
 import { useToday } from "./work/parts";
 import { ActionMenu, ContextMenuArea, type MenuNode, type MenuSource } from "../ui/action-menu";
 import { CountBadge } from "../ui/primitives";
-import { AsksBadge, GROUP_DOT, ProgressDot, StateTime, Target } from "./SessionProgress";
+import { AsksBadge, GROUP_DOT, StateDot, StateTime, Target } from "./SessionProgress";
 import { UNTITLED } from "./SessionRow";
 
 /** Deeper sub-agent levels stop indenting after this many steps. */
@@ -220,7 +220,9 @@ export function WorkspaceRow({ label, directory, menu }: { label: string; direct
 }
 
 /** Below the title: the step of the plan or what is done now, else where it runs, and the time that belongs to it. */
-function SecondLine({ summary, provider, updated }: { summary: ProgressSummary; provider: string; updated: number }) {
+function SecondLine({ sessionKey, provider }: { sessionKey: string; provider: string }) {
+  const updated = useAppStore((s) => s.sessionsByKey[sessionKey]?.updated ?? 0);
+  const summary = useProgress(sessionKey);
   const line = lineOf(summary);
   return (
     <span className="flex items-baseline gap-2 mt-0.5 text-[12px] text-faint">
@@ -278,8 +280,6 @@ export const SessionItemRow = memo(function SessionItemRow({
 }) {
   const child = depth > 0;
   const title = useAppStore((s) => s.sessionsByKey[sessionKey]?.title) || (child ? "서브에이전트" : UNTITLED);
-  const updated = useAppStore((s) => s.sessionsByKey[sessionKey]?.updated ?? 0);
-  const summary = useProgress(sessionKey);
   const indent = Math.min(depth, MAX_INDENT_DEPTH) * INDENT_STEP;
   const menu = useCallback(() => {
     const state = sessionMenuState(sessionKey, splitAvailable);
@@ -336,7 +336,7 @@ export const SessionItemRow = memo(function SessionItemRow({
           }}
           className="flex items-start gap-2 flex-1 min-w-0 text-left cursor-pointer"
         >
-          <ProgressDot summary={summary} className={child ? "mt-[5px]" : "mt-1.5"} />
+          <StateDot sessionKey={sessionKey} className={child ? "mt-[5px]" : "mt-1.5"} />
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-1">
               {pinned && <Pin size={10} className="text-accent shrink-0" />}
@@ -347,7 +347,7 @@ export const SessionItemRow = memo(function SessionItemRow({
                 </span>
               )}
             </span>
-            {!child && <SecondLine summary={summary} provider={provider} updated={updated} />}
+            {!child && <SecondLine sessionKey={sessionKey} provider={provider} />}
           </span>
         </button>
 

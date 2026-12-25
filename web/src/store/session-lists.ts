@@ -44,10 +44,7 @@ export function useGroupCounts(): Record<ProgressGroup, number> {
 export function useWaitingForms(): string[] {
   const roots = useActiveRoots();
   const places = useProgressStore((s) => s.places);
-  return useMemo(() => {
-    const { summaries } = useProgressStore.getState();
-    return roots.filter(({ key }) => places[key]?.group === "reply" && summaries[key]?.ask?.kind === "form").map((r) => r.key);
-  }, [roots, places]);
+  return useMemo(() => roots.filter(({ key }) => places[key]?.form).map((r) => r.key), [roots, places]);
 }
 
 /** What the user has to answer: requests on their cards, schedules without a target, forms in a conversation. */

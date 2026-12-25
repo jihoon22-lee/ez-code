@@ -33,6 +33,7 @@
 import * as ContextMenu from "@radix-ui/react-context-menu";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Check, ChevronRight } from "lucide-react";
+import { useId } from "react";
 import type { ElementType, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { cn } from "../lib/utils";
 import { isGroupLabel, isSubmenu, normalizeMenu, resolveMenu, type MenuEntry, type MenuNode, type MenuSource } from "./menu-model";
@@ -179,7 +180,7 @@ function EntryRow({ parts, entry }: { parts: MenuParts; entry: MenuEntry }) {
   );
 }
 
-function Header({ parts, header }: { parts: MenuParts; header: ReactNode }) {
+function Header({ parts, header, id }: { parts: MenuParts; header: ReactNode; id: string }) {
   return (
     <>
       <parts.Label
@@ -187,7 +188,7 @@ function Header({ parts, header }: { parts: MenuParts; header: ReactNode }) {
         className="px-2.5 pt-1 pb-1.5 text-[12px] text-dim max-w-[280px] break-words"
       >
         {/* The clamp sits on an inner box: on a padded one the next line peeks out below the second. */}
-        <span className="line-clamp-2">{header}</span>
+        <span id={id} className="line-clamp-2">{header}</span>
       </parts.Label>
       <parts.Separator className="my-1 h-px bg-border" />
     </>
@@ -211,7 +212,13 @@ function keepMovedFocus(e: Event) {
   if (keepsMovedFocus(document.activeElement, document.body, content)) e.preventDefault();
 }
 
-const menuLabel = (header: ReactNode) => (typeof header === "string" ? header : undefined);
+// A dynamic header can carry the menu name even when its text changes
+// without rendering the surrounding menu again.
+function useMenuLabel(header: ReactNode) {
+  const id = useId();
+  const label = typeof header === "string" ? { "aria-label": header } : header ? { "aria-labelledby": id } : {};
+  return { id, label };
+}
 
 /** The "…" menu: the trigger is the button the caller supplies. */
 export function ActionMenu({
@@ -226,6 +233,7 @@ export function ActionMenu({
   /** Read-only context shown above the entries (reachable without hover). */
   header?: ReactNode;
 }) {
+  const { id, label } = useMenuLabel(header);
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>{trigger}</DropdownMenu.Trigger>
@@ -234,7 +242,7 @@ export function ActionMenu({
           align={align}
           sideOffset={4}
           collisionPadding={8}
-          aria-label={menuLabel(header)}
+          {...label}
           onCloseAutoFocus={keepMovedFocus}
           className={cn(surface, "max-h-[min(var(--radix-dropdown-menu-content-available-height),420px)] pointer-coarse:max-h-[var(--radix-dropdown-menu-content-available-height)]")}
           // The menu is portalled, but React events still bubble to the row it
@@ -249,7 +257,7 @@ export function ActionMenu({
             if (e.pointerType !== "mouse") e.stopPropagation();
           }}
         >
-          {header && <Header parts={dropdownParts} header={header} />}
+          {header && <Header id={id} parts={dropdownParts} header={header} />}
           <SourceBody parts={dropdownParts} items={items} />
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
@@ -309,6 +317,7 @@ export function ContextMenuArea({
   children: ReactNode;
   disabled?: boolean;
 }) {
+  const { id, label } = useMenuLabel(header);
   return (
     <ContextMenu.Root>
       <ContextMenu.Trigger
@@ -329,11 +338,11 @@ export function ContextMenuArea({
       <ContextMenu.Portal>
         <ContextMenu.Content
           collisionPadding={8}
-          aria-label={menuLabel(header)}
+          {...label}
           onCloseAutoFocus={keepMovedFocus}
           className={cn(surface, "max-h-[min(var(--radix-context-menu-content-available-height),420px)] pointer-coarse:max-h-[var(--radix-context-menu-content-available-height)]")}
         >
-          {header && <Header parts={contextParts} header={header} />}
+          {header && <Header id={id} parts={contextParts} header={header} />}
           <SourceBody parts={contextParts} items={items} />
         </ContextMenu.Content>
       </ContextMenu.Portal>

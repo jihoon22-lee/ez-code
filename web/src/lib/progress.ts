@@ -23,6 +23,8 @@ export const GROUP_LABEL = Object.fromEntries(PROGRESS_GROUPS.map((g) => [g.id, 
 export interface ProgressPlace {
   group: ProgressGroup;
   at: number;
+  /** Unlike a permission or question, a form has no separate inbox item. */
+  form?: true;
 }
 
 /**
@@ -53,7 +55,7 @@ export function endedAt(s: ProgressSummary): number {
 export function placeOf(s: ProgressSummary): ProgressPlace | undefined {
   switch (s.state) {
     case "reply":
-      return { group: "reply", at: s.since ?? 0 };
+      return { group: "reply", at: s.since ?? 0, ...(s.ask?.kind === "form" && { form: true as const }) };
     case "failed":
     case "done":
       return { group: s.state, at: -endedAt(s) };

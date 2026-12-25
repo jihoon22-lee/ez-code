@@ -194,6 +194,17 @@ describe("app-store v0.6.0 M2 hardening", () => {
 describe("stale state in the session rows and the attention list", () => {
   const base = { project: "p1", workspace: "ws1", provider: "pv", title: "T", agent: "", status: "idle", updated: 1, attention: { known: true, permissions: 0, questions: 0 } };
 
+  it("skips identical session replays but keeps requests at the same timestamp", () => {
+    const row = { ...base, key: "pv~repeat", native: "repeat" };
+    useAppStore.getState().upsertSession(row);
+    const before = useAppStore.getState();
+    for (let i = 0; i < 25; i++) before.upsertSession(structuredClone(row));
+    expect(useAppStore.getState()).toBe(before);
+    before.upsertSession({ ...row, attention: { ...row.attention, questions: 1 } });
+    expect(useAppStore.getState().sessionsByKey[row.key].attention.questions).toBe(1);
+    expect(useAppStore.getState().listed).toBe(before.listed);
+  });
+
   it("a row without the fields the Daemon omits clears them from the previous row", () => {
     // Go sends archived, readOnlyReview, variant and parentNative with
     // omitempty, retry and compaction with omitzero.

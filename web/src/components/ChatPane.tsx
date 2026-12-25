@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
+import { defaultRangeExtractor, useVirtualizer, type Virtualizer } from "@tanstack/react-virtual";
 import {
   AlertTriangle,
   ArrowDown,
@@ -153,6 +153,59 @@ const transcriptRangeNormal: typeof defaultRangeExtractor = (range) =>
   defaultRangeExtractor(range.endIndex === range.count - 1 ? { ...range, overscan: 8 } : range);
 const transcriptRangeReduced: typeof defaultRangeExtractor = (range) =>
   defaultRangeExtractor(range.endIndex === range.count - 1 ? { ...range, overscan: 2 } : range);
+
+type TurnWindow = Virtualizer<HTMLDivElement, HTMLDivElement, string | number>;
+
+// A growing message can resize a row, change the visible range, and scroll
+// the transcript. Only the window of rows needs those updates. The pane
+// uses the handle when prepending history or jumping to a search result.
+function TranscriptRows({
+  ref, scrollRef, turnKeys, reducedMotion, children,
+}: {
+  ref: Ref<TurnWindow>;
+  scrollRef: RefObject<HTMLDivElement | null>;
+  turnKeys: readonly string[];
+  reducedMotion: boolean;
+  children: (index: number) => ReactNode;
+}) {
+  countRender("window");
+  const getItemKey = useCallback((index: number) => turnKeys[index] ?? index, [turnKeys]);
+  const rows = useVirtualizer<HTMLDivElement, HTMLDivElement, string | number>({
+    // Measuring a growing answer changes the height on every batch.
+    // Let the virtualizer own the positions without rendering the pane
+    // a second time when the visible range stayed the same.
+    directDomUpdates: true,
+    count: turnKeys.length,
+    getScrollElement: () => scrollRef.current,
+    getItemKey,
+    // Keep the visible row at its offset during the same layout commit as
+    // the prepend. A queued animation frame can run before React commits.
+    anchorTo: "end",
+    // Only anchor key changes. The virtualizer's end gap is nonnegative,
+    // so this disables its independent bottom pin on row resize. Our
+    // follower distinguishes streaming growth from a card the reader opens.
+    scrollEndThreshold: -1,
+    estimateSize: () => 150,
+    overscan: 1,
+    rangeExtractor: reducedMotion ? transcriptRangeReduced : transcriptRangeNormal,
+  });
+  useImperativeHandle(ref, () => rows, [rows]);
+  return (
+    <div ref={rows.containerRef} style={{ position: "relative", width: "100%" }}>
+      {rows.getVirtualItems().map(({ key, index }) => (
+        <div
+          key={key}
+          data-index={index}
+          data-transcript-row
+          ref={rows.measureElement}
+          style={{ position: "absolute", top: 0, left: 0, width: "100%" }}
+        >
+          {children(index)}
+        </div>
+      ))}
+    </div>
+  );
+}
 
 function sameAttentionList(a: AttentionItem[], b: AttentionItem[]): boolean {
   if (a.length !== b.length) return false;
@@ -762,8 +815,8 @@ export function ChatPane({
         // Only a leading assistant answer can acquire a different key when
         // the preceding page supplies its first step. Read the position now,
         // not at the click, since the reader could move during the fetch.
-        const atStart = first?.kind === "assistant" && rowVirtualizer.getVirtualItemForOffset(el.scrollTop)?.index === 0;
-        const next = atStart && rowVirtualizer.getVirtualItems().find((row) => row.index === 1);
+        const atStart = first?.kind === "assistant" && rowVirtualizer.current?.getVirtualItemForOffset(el.scrollTop)?.index === 0;
+        const next = atStart && rowVirtualizer.current?.getVirtualItems().find((row) => row.index === 1);
         prepend.current = {
           page,
           firstKey: atStart ? first.key : undefined,
@@ -783,11 +836,11 @@ export function ChatPane({
     }
   }
 
-  const knownMsgIds = useMemo(() => new Set(displayMessages.map((m) => m.id)), [displayMessages]);
-  const unattachedAttention = useMemo(
-    () => sessionAttention.filter((a) => !a.message || !knownMsgIds.has(a.message)),
-    [sessionAttention, knownMsgIds],
-  );
+  const unattachedAttention = useMemo(() => {
+    if (!sessionAttention.length) return EMPTY_ATTENTION;
+    const known = new Set(displayMessages.map((m) => m.id));
+    return sessionAttention.filter((a) => !a.message || !known.has(a.message));
+  }, [sessionAttention, displayMessages]);
 
   // Pre-index surfaces and attention by message ID so MessageTurn React.memo gets stable references!
   const surfacesByMsg = useMemo(() => {
@@ -958,23 +1011,7 @@ export function ChatPane({
   // Stable per key list: a new function on every render would invalidate the
   // virtualizer's measurement memo on every streamed delta.
   const turnKeys = useMemo(() => turnLists.keys("all", groupedTurns.map((t) => t.key)), [groupedTurns, turnLists]);
-  const getItemKey = useCallback((index: number) => turnKeys[index] ?? index, [turnKeys]);
-  // Unified virtualizer across all grouped turns (no >30 remount cliff).
-  const rowVirtualizer = useVirtualizer({
-    count: groupedTurns.length,
-    getScrollElement: () => scrollRef.current,
-    getItemKey,
-    // Keep the visible row at its offset during the same layout commit as
-    // the prepend. A queued animation frame can run before React commits.
-    anchorTo: "end",
-    // Only anchor key changes. The virtualizer's end gap is nonnegative,
-    // so this disables its independent bottom pin on row resize. Our
-    // follower distinguishes streaming growth from a card the reader opens.
-    scrollEndThreshold: -1,
-    estimateSize: () => 150,
-    overscan: 1,
-    rangeExtractor: reducedMotion ? transcriptRangeReduced : transcriptRangeNormal,
-  });
+  const rowVirtualizer = useRef<TurnWindow | null>(null);
   useLayoutEffect(() => {
     const saved = prepend.current;
     if (!saved) return;
@@ -990,7 +1027,7 @@ export function ChatPane({
       const input = scrollInput.current;
       const adjust = () => {
         if (input !== scrollInput.current || historyRef.current !== history) return;
-        const offset = index >= 0 ? rowVirtualizer.getOffsetForIndex(index, "start")?.[0] : undefined;
+        const offset = index >= 0 ? rowVirtualizer.current?.getOffsetForIndex(index, "start")?.[0] : undefined;
         el.scrollTop = saved.top + (offset !== undefined && saved.next
           ? offset - saved.next.start - saved.removedHeader
           : el.scrollHeight - saved.height);
@@ -1147,7 +1184,7 @@ export function ChatPane({
       setSearchCursor(wrapped);
       const turnIdx = searchMatchIndices[wrapped];
       if (!groupedTurns[turnIdx]) return;
-      rowVirtualizer.scrollToIndex(turnIdx, { align: "center" });
+      rowVirtualizer.current?.scrollToIndex(turnIdx, { align: "center" });
     },
     [searchMatchIndices, groupedTurns, rowVirtualizer],
   );
@@ -1598,9 +1635,9 @@ export function ChatPane({
               </div>
             </div>
           ) : (
-            <div style={{ height: `${rowVirtualizer.getTotalSize()}px`, position: "relative", width: "100%" }}>
-              {rowVirtualizer.getVirtualItems().map((vRow) => {
-                const turn = groupedTurns[vRow.index];
+            <TranscriptRows ref={rowVirtualizer} scrollRef={scrollRef} turnKeys={turnKeys} reducedMotion={reducedMotion}>
+              {(index) => {
+                const turn = groupedTurns[index];
                 if (!turn) return null;
                 // The same list object while its items are the same, so a
                 // turn with a Surface or a request is not drawn again for
@@ -1631,7 +1668,7 @@ export function ChatPane({
                     panels={turnPanels}
                     attentionItems={turnAttention}
                     streaming={isTurnStreaming}
-                    cutShort={runCut && turn.kind === "assistant" && vRow.index === groupedTurns.length - 1}
+                    cutShort={runCut && turn.kind === "assistant" && index === groupedTurns.length - 1}
                     highlighted={Boolean(activeMatchTurnId && turn.id === activeMatchTurnId)}
                     checkpointId={turn.kind === "user" ? checkpointByUserTurn.get(turn.id)?.id : undefined}
                     checkpointUnavailable={turn.kind === "user" ? checkpointByUserTurn.get(turn.id)?.unavailable : undefined}
@@ -1651,33 +1688,19 @@ export function ChatPane({
                   />
                 );
                 return (
-                  <div
-                    key={turn.key}
-                    data-index={vRow.index}
-                    data-transcript-row
-                    ref={rowVirtualizer.measureElement}
-                    style={{
-                      position: "absolute",
-                      top: 0,
-                      left: 0,
-                      width: "100%",
-                      transform: `translateY(${vRow.start}px)`,
-                    }}
+                  <SelectableTurn
+                    turnKey={turn.key}
+                    selecting={selecting}
+                    selected={selecting && selection.keys.has(turn.key)}
+                    selectable={selecting && selectableSet.has(turn.key)}
+                    label={selecting ? checkboxLabel(turn) : ""}
+                    onToggle={handleToggleTurn}
                   >
-                    <SelectableTurn
-                      turnKey={turn.key}
-                      selecting={selecting}
-                      selected={selecting && selection.keys.has(turn.key)}
-                      selectable={selecting && selectableSet.has(turn.key)}
-                      label={selecting ? checkboxLabel(turn) : ""}
-                      onToggle={handleToggleTurn}
-                    >
-                      {content}
-                    </SelectableTurn>
-                  </div>
+                    {content}
+                  </SelectableTurn>
                 );
-              })}
-            </div>
+              }}
+            </TranscriptRows>
           )}
 
           {/* Nobody stopped the last run: it ended with its Provider process. */}

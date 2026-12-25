@@ -160,13 +160,16 @@ function latency(rows: { at: number; shown: number | null }[]) {
 
 function latencies(frames: ReplayFrame[], result: ReplayResult) {
   const marked = frames.flatMap(({ at, kind, mark, label }, i) =>
-    (mark ? [{ at, mark, label: label ?? kind, shown: result.overview[i], sidebar: result.sidebar[i] }] : []));
+    (mark ? [{ at, sent: result.sent[i], mark, label: label ?? kind, shown: result.overview[i], sidebar: result.sidebar[i] }] : []));
   const missed = marked.filter((row) => row.shown === null);
   return {
     expected: marked.length,
     missed: missed.length,
     missedMarks: missed.slice(0, 20).map((row) => row.mark),
     overview: latency(marked),
+    // Keep the end-to-end latency above. A busy main thread may receive
+    // an event late even though displaying the mark itself costs little.
+    receivedToOverview: latency(marked.map(({ sent, shown }) => ({ at: sent, shown }))),
     byLabel: Object.fromEntries([...new Set(marked.map((row) => row.label))].map((label) => [label, latency(marked.filter((row) => row.label === label))])),
     // The sidebar only has the rows it has room for: no row there is no miss.
     sidebar: latency(marked.filter((row) => row.sidebar !== null).map(({ at, sidebar }) => ({ at, shown: sidebar }))),
@@ -289,3 +292,28 @@ for (const [name, viewport] of Object.entries(VIEWPORTS)) {
     }
   });
 }
+
+test("세션 제목이 바뀌면 메뉴 이름과 키보드 포커스도 그 행을 따라간다", async ({ page }) => {
+  test.skip(process.env.EZ_CODE_LIST_BENCH !== "1", "Set EZ_CODE_LIST_BENCH=1");
+  const world = scenario({ now: Date.now(), seconds: 5, every: 1000, features: daemonFeatures() });
+  const { unanswered } = await serve(page, world, () => 0);
+  await installListProbe(page, GENERATION, world.snapshot);
+  await page.goto(ORIGIN, { waitUntil: "domcontentloaded" });
+  await expect.poll(() => probe(page, "ready")).toBe(true);
+  const target = world.snapshot.sessions.find((s) => s.status === "running" && !s.attention.permissions)!;
+  const row = page.locator(`[data-progress-row="${target.key}"]`);
+  const trigger = row.getByRole("button", { name: `${target.title} 메뉴`, exact: true });
+  await trigger.click();
+  const menu = page.getByRole("menu").first();
+  await expect(menu).toHaveAccessibleName(target.title);
+  const title = "새 제목 · 실행 상태";
+  await probe(page, "replay", [{ at: 0, kind: "session", data: JSON.stringify({ ...target, title }) }], null);
+  await expect(menu).toHaveAccessibleName(title);
+  await page.keyboard.press("Escape");
+  const now = row.getByRole("button", { name: `${title} 메뉴`, exact: true });
+  await expect(now).toBeFocused();
+  await row.click({ button: "right" });
+  await expect(menu).toHaveAccessibleName(title);
+  await page.keyboard.press("Escape");
+  expect([...unanswered]).toEqual([]);
+});

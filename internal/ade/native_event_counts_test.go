@@ -198,6 +198,9 @@ var unparsableFrames = []string{"{" + countedText, "null", `["` + countedSession
 // comment or a frame without data is neither.
 func TestTheEventStreamReportsFramesItCannotRead(t *testing.T) {
 	native := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Accept-Encoding"); got != "identity" {
+			t.Errorf("event stream wanted %q", got)
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		fmt.Fprint(w, "data: {\"type\":\"session.created\"}\n\n")
 		for _, frame := range unparsableFrames {

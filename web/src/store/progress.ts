@@ -34,13 +34,18 @@ function read(key: string, summary: ProgressSummary): ProgressSummary {
 }
 
 function samePlace(a: ProgressPlace | undefined, b: ProgressPlace | undefined): boolean {
-  return a?.group === b?.group && a?.at === b?.at;
+  return a?.group === b?.group && a?.at === b?.at && a?.form === b?.form;
 }
 
 /** The Daemon told what one session is at. */
 export function progressArrived(key: string, told: ProgressSummary) {
   const summary = read(key, told);
-  useProgressStore.setState(({ summaries, places }) => {
+  useProgressStore.setState((state) => {
+    const { summaries } = state;
+    let { places } = state;
+    const was = summaries[key];
+    if (was && was.signal === summary.signal && was.state === summary.state &&
+        JSON.stringify(was) === JSON.stringify(summary)) return state;
     const place = placeOf(summary);
     if (!samePlace(places[key], place)) {
       places = { ...places };
