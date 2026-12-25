@@ -1,11 +1,14 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, GitBranch, GitCompareArrows, MessageSquareShare, SearchCode } from "lucide-react";
 import { api, ApiError, assertSessionStore } from "../../lib/api";
 import { buildNativePromptBody, buildQueueMutation } from "../../lib/contracts";
 import { WORKSPACE_PREPARING } from "../../lib/flow";
+import { onlineProviders } from "../../lib/session-choice";
+import type { Session } from "../../lib/types";
 import { cn } from "../../lib/utils";
 import { newRequestID } from "../../request-id";
 import { useAppStore } from "../../store/app-store";
+import { providerOfSessionKey } from "../../store/session-storage";
 import { toast } from "../../store/toast-store";
 import { useUI, type CollabAction } from "../../store/ui-store";
 import { Modal } from "../../ui/dialog";
@@ -14,66 +17,63 @@ import { Button, Input, Select } from "../../ui/primitives";
 
 export function CollaborateModal() {
   const sessionKey = useUI((s) => s.collaborateSessionKey);
+  const session = useAppStore((s) => (sessionKey ? s.sessionsByKey[sessionKey] : undefined));
+  return session ? <Collaboration key={session.key} session={session} /> : null;
+}
+
+function Collaboration({ session }: { session: Session }) {
   const setSessionKey = useUI((s) => s.setCollaborateSessionKey);
   const openSession = useUI((s) => s.openSession);
   const setDraft = useUI((s) => s.setDraft);
-
-  const session = useAppStore((s) => (sessionKey ? s.sessionsByKey[sessionKey] : undefined));
   const providers = useAppStore((s) => s.providers);
   const generation = useAppStore((s) => s.generation);
-  const onlineProviders = useMemo(() => providers.filter((p) => p.lifecycle === "running" && p.health?.api), [providers]);
-
-  const [action, setAction] = useState<CollabAction>("review");
-  const [targetProvider, setTargetProvider] = useState("");
-  const [targetModel, setTargetModel] = useState("");
-  const [branchName, setBranchName] = useState("");
+  const online = useMemo(() => onlineProviders(providers), [providers]);
+  const [action, setAction] = useState<CollabAction>(() => useUI.getState().collaborateAction);
+  const [targetProvider, setTargetProvider] = useState(() => online.find((p) => p.id !== session.provider)?.id ?? "");
+  const [pickedModel, setTargetModel] = useState("");
+  const [branchName, setBranchName] = useState(() => `feat/parallel-${Math.random().toString(36).slice(2, 6)}`);
   const [promptText, setPromptText] = useState("");
   const [busy, setBusy] = useState(false);
-
-  const available = action === "review" ? onlineProviders.filter((p) => p.capabilities?.readOnlyGitReview) : onlineProviders;
-
-  // Initialize ONLY when collaborate modal opens for a session (never wipe user input on background SSE ticks).
-  useEffect(() => {
-    if (!sessionKey) return;
-    const { sessionsByKey, providers: curProviders } = useAppStore.getState();
-    const curSession = sessionsByKey[sessionKey];
-    const curOnline = curProviders.filter((p) => p.lifecycle === "running" && p.health?.api);
-    const curOthers = curSession ? curOnline.filter((p) => p.id !== curSession.provider) : curOnline;
-    const def = (curOthers.length > 0 ? curOthers[0] : curOnline[0]) ?? curOnline[0];
-    setTargetProvider(def?.id ?? "");
-    setTargetModel(def?.defaultModel || def?.models[0] || "");
-    setBranchName(`feat/parallel-${Math.random().toString(36).slice(2, 6)}`);
-    setPromptText("");
-    setAction(useUI.getState().collaborateAction);
-  }, [sessionKey]);
-
+  const available = action === "review" ? online.filter((p) => p.capabilities.readOnlyGitReview) : online;
   const provider = available.find((p) => p.id === targetProvider) ?? available[0];
+  const targetModel = provider && [pickedModel, provider.defaultModel, provider.models[0]]
+    .find((model) => model && provider.models.includes(model));
+  const agent = action === "review" && provider?.agents.includes("plan") ? "plan" : provider?.agents[0];
+  const ready = Boolean(provider && targetModel && agent);
 
+  // A request already sent can still finish. Closing the dialog must not
+  // start the next operation or navigate away from another session.
+  const live = useRef(true);
   useEffect(() => {
-    if (!provider) return;
-    if (!provider.models.includes(targetModel)) {
-      setTargetModel(provider.defaultModel || provider.models[0] || "");
-    }
-  }, [provider, targetModel]);
+    live.current = true;
+    return () => { live.current = false; };
+  }, []);
+  const current = () => live.current && useUI.getState().collaborateSessionKey === session.key;
+  const worktree = useRef({ branch: "", requestId: "" });
 
   async function execute(e: React.FormEvent) {
     e.preventDefault();
-    if (!session || !provider || busy) return;
+    if (!provider || !targetModel || !agent || busy || !current()) return;
     const scope = provider.storageScope ?? "";
     const source = session.storageScope ?? "";
     setBusy(true);
     try {
+      assertSessionStore(session.key, source);
       let targetWorkspace = session.workspace;
 
       // Optional: create a dedicated git worktree for parallel work
       if (action === "worktree") {
+        const branch = branchName.trim();
+        if (!worktree.current.requestId || worktree.current.branch !== branch) {
+          worktree.current = { branch, requestId: newRequestID() };
+        }
         const wt = await api<{ workspace: string }>(
           `/api/workspaces/${encodeURIComponent(session.workspace)}/managed-worktrees`,
           {
             method: "POST",
             body: {
-              requestId: newRequestID(),
-              branch: branchName.trim() || undefined,
+              requestId: worktree.current.requestId,
+              branch: branch || undefined,
             },
           },
         );
@@ -81,6 +81,7 @@ export function CollaborateModal() {
         targetWorkspace = wt.workspace;
       }
 
+      if (!current()) return;
       const titles: Record<CollabAction, string> = {
         review: `[리뷰] ${session.title}`,
         compare: `[비교] ${session.title}`,
@@ -89,7 +90,7 @@ export function CollaborateModal() {
       };
 
       assertSessionStore(session.key, source);
-      const created = await api<import("../../lib/types").Session>("/api/sessions", {
+      const created = await api<Session>("/api/sessions", {
         sessionStore: scope,
         method: "POST",
         body: {
@@ -100,11 +101,17 @@ export function CollaborateModal() {
             ? { reviewSourceStore: source } : {}),
           provider: provider.id,
           model: targetModel,
-          agent: action === "review" && provider.agents.includes("plan") ? "plan" : provider.agents[0] || "build",
+          agent,
           title: titles[action],
         },
       });
       assertSessionStore(session.key, source);
+      if (!current()) return;
+      if (!created.key || providerOfSessionKey(created.key) !== provider.id || created.key === session.key ||
+          (created.storageScope !== undefined && created.storageScope !== scope) ||
+          (action === "review" && !created.readOnlyReview)) {
+        throw new Error("협업 세션을 확인할 수 없습니다.");
+      }
       assertSessionStore(created.key, scope);
       useAppStore.getState().upsertSession({
         ...created,
@@ -147,6 +154,7 @@ export function CollaborateModal() {
         worktree: "이 독립 Git 워크트리에서 요청한 변경 작업을 안전하게 진행하고 테스트까지 검증해줘.",
       };
 
+      if (!current()) return;
       assertSessionStore(session.key, source);
       assertSessionStore(created.key, scope);
       const messageToSend = promptText.trim() || defaultPrompt[action];
@@ -168,6 +176,9 @@ export function CollaborateModal() {
           }),
         }).catch((err) => {
           if (!(err instanceof ApiError && err.code === WORKSPACE_PREPARING)) throw err;
+          if (!current()) return;
+          assertSessionStore(session.key, source);
+          assertSessionStore(created.key, scope);
           // The new Worktree is prepared first; the prompt waits for that.
           return api(`/api/sessions/${encodeURIComponent(created.key)}/queue`, {
             method: "POST",
@@ -179,6 +190,7 @@ export function CollaborateModal() {
         setDraft(created.key, messageToSend);
       }
 
+      if (!current()) return;
       assertSessionStore(created.key, scope);
       setSessionKey(null);
       // Auto-open side-by-side split view for Compare & Git Review on desktop!
@@ -189,7 +201,7 @@ export function CollaborateModal() {
       }
       toast(`${provider.name}에서 협업 세션을 열었습니다`, "success");
     } catch (err) {
-      toast("협업 세션 실행 실패", "error", err instanceof ApiError ? err.message : undefined);
+      if (current()) toast("협업 세션 실행 실패", "error", err instanceof ApiError ? err.message : undefined);
     } finally {
       setBusy(false);
     }
@@ -204,7 +216,7 @@ export function CollaborateModal() {
 
   return (
     <Modal
-      open={Boolean(session)}
+      open
       onOpenChange={(o) => { if (!o) setSessionKey(null); }}
       title="다른 Provider와 협업"
       description="두 OpenCode V2 바이너리 간 1클릭 리뷰·비교·이어가기·병렬 실행을 시작합니다."
@@ -216,6 +228,7 @@ export function CollaborateModal() {
             <button
               key={a.id}
               type="button"
+              disabled={busy}
               onClick={() => setAction(a.id)}
               className={cn(
                 "text-left p-2.5 rounded-lg border transition-colors cursor-pointer space-y-1",
@@ -236,18 +249,18 @@ export function CollaborateModal() {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <div className="space-y-1">
             <label className="text-[12px] font-medium text-dim">대상 Provider</label>
-            <Select value={provider?.id ?? ""} onChange={(e) => setTargetProvider(e.target.value)} className="w-full">
+            <Select aria-label="대상 Provider" disabled={busy} value={provider?.id ?? ""} onChange={(e) => setTargetProvider(e.target.value)} className="w-full">
               {available.length === 0 && <option value="">사용 가능한 OpenCode 없음</option>}
               {available.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name} ({p.version}){p.id === session?.provider ? " · 현재" : ""}
+                  {p.name} ({p.version}){p.id === session.provider ? " · 현재" : ""}
                 </option>
               ))}
             </Select>
           </div>
           <div className="space-y-1">
             <label className="text-[12px] font-medium text-dim">대상 모델</label>
-            <Select value={targetModel} onChange={(e) => setTargetModel(e.target.value)} className="w-full font-mono">
+            <Select aria-label="대상 모델" disabled={busy} value={targetModel ?? ""} onChange={(e) => setTargetModel(e.target.value)} className="w-full font-mono">
               {(provider?.models ?? []).map((m) => (
                 <option key={m} value={m}>{m}</option>
               ))}
@@ -258,7 +271,7 @@ export function CollaborateModal() {
         {action === "worktree" && (
           <div className="space-y-1">
             <label className="text-[12px] font-medium text-dim">새 Worktree 브랜치 이름</label>
-            <Input value={branchName} onChange={(e) => setBranchName(e.target.value)} className="font-mono" placeholder="feat/my-experiment" />
+            <Input aria-label="새 Worktree 브랜치 이름" disabled={busy} value={branchName} onChange={(e) => setBranchName(e.target.value)} className="font-mono" placeholder="feat/my-experiment" />
           </div>
         )}
 
@@ -266,6 +279,8 @@ export function CollaborateModal() {
           <label className="text-[12px] font-medium text-dim">전달할 지시 (선택)</label>
           <textarea
             rows={3}
+            aria-label="전달할 지시"
+            disabled={busy}
             value={promptText}
             onChange={(e) => setPromptText(e.target.value)}
             placeholder="비워두면 선택한 협업 유형에 맞는 기본 프롬프트를 사용합니다."
@@ -275,7 +290,7 @@ export function CollaborateModal() {
 
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={() => setSessionKey(null)}>취소</Button>
-          <Button type="submit" variant="primary" disabled={busy || !provider}>
+          <Button type="submit" variant="primary" disabled={busy || !ready}>
             <span>{busy ? "실행 중…" : "협업 시작"}</span>
             <ArrowRight size={13} />
           </Button>

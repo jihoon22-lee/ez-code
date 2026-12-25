@@ -1,0 +1,125 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { componentFixture, input, pending, project, provider, session, type Call } from "../../../tests/component-fixture";
+import { PROJECT_TRUST_FEATURE } from "../../lib/project-trust";
+import { useAppStore } from "../../store/app-store";
+import { editorBuffers } from "../../store/editor-buffers";
+import { useToasts } from "../../store/toast-store";
+import { useUI } from "../../store/ui-store";
+import { ProjectSettingsModal } from "./ProjectSettingsModal";
+
+const another = { ...project, id: "q", name: "도구", workspaces: [{ id: "q1", directory: "/q", host: "h" }] };
+const nextProvider = { ...provider, id: "other", name: "Other", models: ["other/model"], agents: ["plan"] };
+let answer: (req: Call) => unknown;
+const { render, button, click, get, writes } = componentFixture(c => c.url.endsWith("/commands") ? { commands: [] } : answer(c));
+
+beforeEach(() => {
+  answer = () => ({});
+  useAppStore.setState({
+    providers: [provider, nextProvider], features: [PROJECT_TRUST_FEATURE],
+    projects: [{ ...project, defaultProvider: provider.id, defaultAgent: "build", defaultModel: "mock/one",
+      workspaces: [...project.workspaces, { id: "branch", host: "h", directory: "/branch", branch: "review" }] }, another],
+  });
+  useUI.getState().openSession(session.key);
+  useUI.setState({ projectSettingsId: project.id });
+});
+afterEach(() => editorBuffers.retain([]));
+const open = () => render(<ProjectSettingsModal />);
+async function choose(i: number, value: string) {
+  const select = document.querySelectorAll<HTMLSelectElement>("form select")[i];
+  await act(async () => { select.value = value; select.dispatchEvent(new Event("change", { bubbles: true })); });
+}
+const confirmation = () => Array.from(document.querySelectorAll('[role="dialog"]')).at(-1)!;
+
+it("never saves the previous provider's unavailable model or mode", async () => {
+  await open();
+  await input(get<HTMLInputElement>("form input"), " 테스트 ");
+  await click("즐겨찾기");
+  await choose(0, nextProvider.id);
+  await click("설정 저장");
+  expect(writes()[0]).toMatchObject({ method: "PATCH", url: "/api/projects/p", body: {
+    name: "테스트", favorite: true, defaultProvider: "other", defaultModel: "", defaultAgent: "",
+  } });
+  expect(useUI.getState().projectSettingsId).toBeNull();
+});
+
+it("persists the reported model and mode and keeps a rejected change editable", async () => {
+  answer = () => new Response("요청 확인", { status: 409 });
+  await open();
+  await choose(1, "mock/two");
+  await choose(2, "plan");
+  await click("설정 저장");
+  expect(writes()[0].body).toMatchObject({ defaultProvider: provider.id, defaultModel: "mock/two", defaultAgent: "plan" });
+  expect(useToasts.getState().items.at(-1)).toMatchObject({ title: "저장 실패", detail: "요청 확인" });
+  expect(button("설정 저장").disabled).toBe(false);
+  expect(useUI.getState().projectSettingsId).toBe(project.id);
+  await click("Worktree 목록");
+  expect(useUI.getState().flowDialog).toMatchObject({ kind: "worktrees", project: project.id });
+});
+
+it("leaves a new project open when the previous save finishes", async () => {
+  const old = pending<unknown>();
+  answer = () => old.promise;
+  await open();
+  await click("설정 저장");
+  act(() => useUI.setState({ projectSettingsId: another.id }));
+  await act(async () => { old.resolve({}); });
+  expect(useUI.getState().projectSettingsId).toBe(another.id);
+  expect(get<HTMLInputElement>("form input").value).toBe(another.name);
+});
+
+it("closes a pending removal confirmation when selecting a different project", async () => {
+  await open();
+  await click("등록 해제");
+  expect(confirmation().textContent).toContain("프로젝트 등록 해제");
+  act(() => useUI.setState({ projectSettingsId: another.id }));
+  expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+  expect(writes()).toHaveLength(0);
+});
+
+it("preserves a dirty buffer on a blocked detach and lists it in the unregister confirmation", async () => {
+  editorBuffers.select("w", "changed.ts");
+  editorBuffers.loaded("w", { path: "changed.ts", content: "old", size: 3 });
+  editorBuffers.edit("w", "changed.ts", "new");
+  answer = () => new Response("작업 중", { status: 409 });
+  await open();
+  await click("경로 연결 해제");
+  expect(confirmation().textContent).toContain("changed.ts");
+  expect(writes()).toHaveLength(0);
+  await click(button("연결 해제", confirmation()));
+  expect(writes()[0]).toMatchObject({ url: "/api/projects/p/workspaces/w", method: "DELETE" });
+  expect(editorBuffers.get("w")?.buffer).toBe("new");
+  await click("등록 해제");
+  expect(confirmation().textContent).toContain("changed.ts");
+  await click(button("등록 해제", confirmation()));
+  expect(writes()[1]).toMatchObject({ url: "/api/projects/p", method: "DELETE" });
+  expect(useUI.getState()).toMatchObject({ mainView: "session", projectSettingsId: project.id });
+  expect(useToasts.getState().items.at(-1)).toMatchObject({ title: "등록 해제 차단됨", detail: "작업 중" });
+});
+
+it("returns to the overview only after the server confirms removal", async () => {
+  await open();
+  await click("등록 해제");
+  expect(writes()).toHaveLength(0);
+  await click(button("등록 해제", confirmation()));
+  expect(writes().map(c => c.url)).toEqual(["/api/projects/p"]);
+  expect(useUI.getState()).toMatchObject({ mainView: "overview", projectSettingsId: null });
+});
+
+it("binds a wide-folder confirmation to the submitted worktree path", async () => {
+  const wait = pending<unknown>();
+  answer = () => wait.promise;
+  await open();
+  const field = get<HTMLInputElement>('input[placeholder*="Worktree"]');
+  await input(field, "/work");
+  await click("추가");
+  expect(button("추가").disabled).toBe(true);
+  await act(async () => { wait.resolve(new Response("확인 필요", { status: 409, headers: { "Ez-Error": "project-path-wide" } })); });
+  expect(get('[data-project-wide="confirm"]')).toBeTruthy();
+  await input(field, "/work/topic");
+  answer = () => ({});
+  await click("추가");
+  expect(writes().map(c => c.body)).toEqual([{ directory: "/work" }, { directory: "/work/topic" }]);
+  expect(field.value).toBe("");
+});

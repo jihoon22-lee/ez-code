@@ -1,0 +1,320 @@
+// @vitest-environment happy-dom
+import { EditorView } from "@codemirror/view";
+import { act } from "react";
+import { beforeEach, expect, it, vi } from "vitest";
+import { componentFixture, input, key, pending, session, type Call } from "../../../tests/component-fixture";
+import { streamBus, type WorkspaceChangedEvent } from "../../store/app-store";
+import { editorBuffers } from "../../store/editor-buffers";
+import { useToasts } from "../../store/toast-store";
+import { useUI } from "../../store/ui-store";
+import { FilesPanel } from "./FilesPanel";
+
+const doc = (path: string, content = "one\ntwo\n") => ({ path, content, size: content.length, etag: "v1" });
+const row = (path: string, kind = "file") => ({ name: path.split("/").pop(), path, kind });
+let respond: (r: Call) => unknown;
+const { button, get, calls, render, click, writes } = componentFixture((r) => {
+  const result = respond(r);
+  if (result !== undefined) return result;
+  const { pathname, searchParams } = new URL(r.url, "http://localhost");
+  const path = searchParams.get("path") || "";
+  if (r.method === "PUT") return { size: String(r.body.content).length, etag: "v2" };
+  if (r.method !== "GET") return {};
+  if (pathname.endsWith("/tree")) {
+    if (path) return { entries: [row("dir/file.txt")] };
+    if (searchParams.has("cursor")) return { entries: [row("end.txt")] };
+    return { entries: [row(".git", "directory"), row("dir", "directory"), row("a.txt"), row("b.txt")], nextCursor: "more&" };
+  }
+  if (pathname.endsWith("/file")) return doc(path);
+  return {};
+});
+let change: (ev: WorkspaceChangedEvent) => void;
+beforeEach(() => {
+  respond = () => undefined;
+  editorBuffers.retain(["other"]);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(400);
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(34);
+  vi.spyOn(streamBus, "onWorkspaceChanged").mockImplementation((fn) => {
+    change = fn;
+    return () => {};
+  });
+});
+const refresh = (paths?: string[]) => act(async () => change({ paths, workspace: "w", kinds: ["files"] }));
+const show = (mobile = false, active = true) => render(<FilesPanel key="w" workspaceId="w" mobile={mobile}
+  active={active} quoteSessionKey={session.key} />);
+const kept = () => editorBuffers.get("w");
+const edit = async (view: EditorView, text: string) => act(async () => {
+  view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
+});
+const field = () => get<HTMLInputElement>("form input");
+const didRead = (path: string) => calls.filter((r) => r.method === "GET" && r.url.endsWith("/file?path=" + encodeURIComponent(path)));
+async function editor() {
+  await vi.waitFor(() => expect(document.querySelector(".cm-content")).toBeTruthy(), { timeout: 3000 });
+  return EditorView.findFromDOM(get(".cm-content"))!;
+}
+async function open() {
+  await show();
+  await click("a.txt");
+  return editor();
+}
+
+it("paginates the visible tree and creates nested paths without exposing Git metadata", async () => {
+  await show();
+  expect(document.querySelector('[data-tree-path=".git"]')).toBeNull();
+  await click("더 보기…");
+  expect(calls.at(-1)?.url).toContain("cursor=more%26");
+  expect(button("end.txt")).toBeTruthy();
+  await click("dir");
+  expect(button("file.txt")).toBeTruthy();
+  await click("dir");
+  expect(document.querySelector('[data-tree-path="dir/file.txt"]')).toBeNull();
+  await click("새 폴더");
+  expect(button("생성").disabled).toBe(true);
+  await input(field(), " /dir/sub ");
+  await click("생성");
+  expect(writes()[0].body).toEqual({ path: "dir/sub", kind: "directory", content: "" });
+  expect(calls.slice(-2).map((x) => x.url)).toEqual(["/api/workspaces/w/tree?path=dir", "/api/workspaces/w/tree?path="]);
+  await click("새 파일");
+  await input(field(), "dir/new.txt");
+  await click("생성");
+  expect(kept()?.path).toBe("dir/new.txt");
+  expect(didRead("dir/new.txt")).toHaveLength(1);
+});
+
+it("keeps the selected buffer if a file creation completes after typing began", async () => {
+  const reply = pending<unknown>();
+  respond = ({ method }) => method === "POST" ? reply.promise : undefined;
+  const view = await open();
+  await click("새 파일");
+  await input(field(), "created.txt");
+  await click("생성");
+  await edit(view, "new text");
+  await act(async () => { reply.resolve({}); });
+  expect(kept()).toMatchObject({ path: "a.txt", buffer: "new text" });
+  expect(didRead("created.txt")).toHaveLength(0);
+});
+
+it("does not replace a newer selection when a rename or a previous read completes", async () => {
+  const reply = pending<unknown>();
+  const read = pending<unknown>();
+  respond = ({ url, method }) => method === "POST" ? reply.promise : url.endsWith("path=a.txt") ? read.promise : undefined;
+  await show();
+  await click("a.txt");
+  await click("a.txt 이름 변경");
+  await input(field(), "/dir/after.txt");
+  await click("변경");
+  await click("b.txt");
+  await act(async () => { read.resolve(doc("a.txt")); reply.resolve({}); });
+  expect(writes()[0].body).toEqual({ from: "a.txt", to: "dir/after.txt" });
+  expect(kept()?.saved?.path).toBe("b.txt");
+  expect(didRead("dir/after.txt")).toHaveLength(0);
+});
+
+it("preserves edits on failed save and advances the ETag without discarding later typing", async () => {
+  const saving = pending<unknown>();
+  let count = 0;
+  respond = ({ method }) => {
+    if (method !== "PUT") return;
+    if (++count === 1) return new Response("outside edit", { status: 409 });
+    if (count === 2) return saving.promise;
+  };
+  const view = await open();
+  await edit(view, "first");
+  await click("저장*");
+  expect(useToasts.getState().items.at(-1)?.title).toBe("파일 저장 실패");
+  expect(kept()?.buffer).toBe("first");
+  expect((await key(window, "s", { ctrlKey: true })).defaultPrevented).toBe(true);
+  await key(window, "s", { metaKey: true });
+  expect(writes()).toHaveLength(2);
+  await edit(view, "later");
+  await act(async () => { saving.resolve({ etag: "next", size: 5 }); });
+  expect(kept()).toMatchObject({ buffer: "later", saved: { content: "first", etag: "next" } });
+  await click("저장*");
+  expect(writes()[2].body).toEqual({ path: "a.txt", content: "later", etag: "next" });
+  expect(kept()?.buffer).toBeNull();
+  await edit(view, "discard this");
+  await click("되돌리기");
+  expect(view.state.doc.toString()).toBe("later");
+  expect(kept()?.buffer).toBeNull();
+  expect(document.body.textContent).not.toContain("저장 안 됨");
+});
+
+it("marks a manual undo clean and prevents a stale reload from overwriting an edit", async () => {
+  const view = await open();
+  const result = pending<unknown>();
+  respond = ({ url }) => url.endsWith("path=a.txt") ? result.promise : undefined;
+  await refresh(["elsewhere/file.txt"]);
+  expect(didRead("a.txt")).toHaveLength(1);
+  await refresh(["a.txt"]);
+  await edit(view, "my version");
+  await act(async () => { result.resolve(doc("a.txt", "outside")); });
+  await refresh();
+  expect(didRead("a.txt")).toHaveLength(2);
+  expect(view.state.doc.toString()).toBe("my version");
+  await edit(view, doc("a.txt").content);
+  expect(kept()?.buffer).toBeNull();
+  expect(document.body.textContent).not.toContain("저장 안 됨");
+});
+
+it("discards neither the open file nor the newest refresh on out-of-order changes", async () => {
+  await open();
+  const first = pending<unknown>();
+  respond = ({ url }) => url.endsWith("path=a.txt") ? first.promise : undefined;
+  await refresh(["."]);
+  respond = ({ url }) => url.endsWith("path=a.txt") ? doc("a.txt", "second") : undefined;
+  await refresh();
+  await act(async () => { first.resolve(new Response("", { status: 404 })); });
+  expect(kept()?.saved?.content).toBe("second");
+  expect((await editor()).state.doc.toString()).toBe("second");
+  respond = ({ url }) => url.endsWith("path=a.txt") ? new Response("", { status: 404 }) : undefined;
+  await refresh(["a.txt"]);
+  expect(kept()?.path).toBe("");
+  expect(useToasts.getState().items.at(-1)?.title).toContain("삭제");
+});
+
+it("follows search lines and quotes selections without reloading the edited file or losing its theme", async () => {
+  respond = ({ url }) => url.includes("/search?") ? { entries: [{ path: "a.txt", text: "two", line: 2 }] } : undefined;
+  await show();
+  await click("내용");
+  const search = get<HTMLInputElement>("input[placeholder*=검색]");
+  vi.useFakeTimers();
+  await input(search, "two");
+  await act(async () => { await vi.advanceTimersByTimeAsync(201); });
+  vi.useRealTimers();
+  await click(get("[data-index] button"));
+  const view = await editor();
+  expect(view.state.selection.main.from).toBe(4);
+  const quote = get("button[title^='선택한 코드']");
+  await click(quote);
+  expect(useUI.getState().pendingQuote).toMatchObject({ sessionKey: session.key, text: "@a.txt:L2 " });
+  await edit(view, "a\nb\nc");
+  await act(async () => {
+    useUI.setState({ theme: "light" });
+    useUI.getState().jumpToFile("w", "a.txt", { line: 3 });
+  });
+  expect(view.state.selection.main.from).toBe(4);
+  expect(await editor()).toBe(view);
+  expect(didRead("a.txt")).toHaveLength(1);
+  view.dispatch({ selection: { anchor: 0, head: 3 } });
+  await click(quote);
+  expect(useUI.getState().pendingQuote?.text).toBe("@a.txt:L1-L2 ");
+  await input(search, "");
+  await click("파일");
+  await click("a.txt 이름 변경");
+  await input(field(), "next.txt");
+  await click("변경");
+  expect(writes()).toHaveLength(0);
+  expect(useToasts.getState().items.at(-1)?.title).toContain("저장하지 않은 변경");
+  await click("취소");
+});
+
+it("offers an explicit discard when switching or leaving a dirty mobile editor", async () => {
+  const view = await open();
+  await edit(view, "do not lose");
+  await click("b.txt");
+  expect(get("[role=dialog]").textContent).toContain("b.txt");
+  await click("취소");
+  expect(kept()?.buffer).toBe("do not lose");
+  await show(true, false);
+  expect((await key(window, "s", { ctrlKey: true })).defaultPrevented).toBe(false);
+  expect(writes()).toHaveLength(0);
+  await click("목록");
+  await click("저장 안 하고 닫기");
+  expect(kept()?.path).toBe("");
+  await click("b.txt");
+  expect(kept()?.saved?.path).toBe("b.txt");
+});
+
+it("can discard a still-open file after explicit confirmation and distinguishes read-only previews", async () => {
+  respond = ({ url }) => url.endsWith("path=b.txt") ? { ...doc("b.txt"), truncated: true } : undefined;
+  const view = await open();
+  await edit(view, "unsaved");
+  await click("b.txt");
+  await click("저장 안 하고 이동");
+  expect(get("[role=note]").textContent).toContain("읽기 전용");
+  expect((await editor()).state.readOnly).toBe(true);
+  expect((await key(window, "s", { metaKey: true })).defaultPrevented).toBe(false);
+  respond = ({ url }) => url.endsWith("path=a.txt") ? { path: "a.txt", size: 10, binary: true } : undefined;
+  const recent = get<HTMLSelectElement>("[aria-label='최근 파일 전환']");
+  await act(async () => {
+    recent.value = "a.txt";
+    recent.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(document.body.textContent).toContain("바이너리 파일");
+  expect(document.querySelector(".cm-editor")).toBeNull();
+  expect(writes()).toHaveLength(0);
+});
+
+it("propagates a delayed save across a remount without forgetting the next edit", async () => {
+  const result = pending<unknown>();
+  respond = ({ method }) => method === "PUT" ? result.promise : undefined;
+  const view = await open();
+  await edit(view, "in flight");
+  await click("저장*");
+  await render(null);
+  await show();
+  const next = await editor();
+  expect(next.state.doc.toString()).toBe("in flight");
+  expect(didRead("a.txt")).toHaveLength(1);
+  await edit(next, "further edit");
+  await act(async () => { result.resolve({ etag: "updated", size: 9 }); });
+  expect(kept()).toMatchObject({ buffer: "further edit", saved: { content: "in flight", etag: "updated" } });
+  await click("되돌리기");
+  expect(next.state.doc.toString()).toBe("in flight");
+  expect(kept()?.buffer).toBeNull();
+});
+
+it("requires confirmation to delete a modified file and closes only the affected selection", async () => {
+  const view = await open();
+  await edit(view, "unsaved");
+  await click("a.txt 삭제");
+  const dialog = get("[role=dialog]");
+  expect(dialog.textContent).toContain("저장하지 않은 변경도");
+  expect(writes()).toHaveLength(0);
+  await click(button("삭제", dialog));
+  expect(writes()[0]).toMatchObject({ url: "/api/workspaces/w/file?path=a.txt", method: "DELETE" });
+  expect(kept()?.path).toBe("");
+  expect(document.querySelector(".cm-editor")).toBeNull();
+});
+
+async function choose(name: string, action: string) {
+  await act(async () => { button(name + " 메뉴").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 })); });
+  const item = Array.from(document.querySelectorAll<HTMLElement>('[role=menuitem]')).find((el) => el.textContent === action);
+  expect(item, action).toBeTruthy();
+  await click(item!);
+}
+
+it("targets the right directory when invoking actions from the row menu", async () => {
+  await show();
+  await choose("dir", "여기에 새 파일");
+  expect(field().value).toBe("dir/");
+  await click("취소");
+  await choose("dir", "여기에 새 폴더");
+  expect(field().value).toBe("dir/");
+  await click("취소");
+  await choose("dir", "폴더 펼치기");
+  await choose("file.txt", "대화에 인용");
+  expect(useUI.getState().pendingQuote).toMatchObject({ sessionKey: session.key, text: "@dir/file.txt " });
+  await choose("file.txt", "열기");
+  expect(kept()?.path).toBe("dir/file.txt");
+  await choose("file.txt", "이 폴더에서 터미널 열기");
+  expect(useUI.getState().pendingTerminalOpen).toMatchObject({ workspaceId: "w", cwd: "dir" });
+  expect(writes()).toHaveLength(0);
+});
+
+it("shows a restored undo as unsaved when a previous save later advances the baseline", async () => {
+  const result = pending<unknown>();
+  respond = ({ method }) => method === "PUT" ? result.promise : undefined;
+  const view = await open();
+  await edit(view, "sending");
+  await click("저장*");
+  await render(null);
+  await show();
+  const next = await editor();
+  await click("되돌리기");
+  expect(kept()?.buffer).toBeNull();
+  await act(async () => { result.resolve({ etag: "new", size: 7 }); });
+  expect(next.state.doc.toString()).toBe(doc("a.txt").content);
+  expect(button("저장*").disabled).toBe(false);
+  expect(kept()).toMatchObject({ buffer: doc("a.txt").content, saved: { content: "sending", etag: "new" } });
+});

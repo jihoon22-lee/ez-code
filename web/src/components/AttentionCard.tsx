@@ -106,6 +106,7 @@ export function AttentionCard({
     writeAttentionDraft(draftKey, { values: valuesRef.current, custom: next });
   }
   const [busy, setBusy] = useState(false);
+  const sending = useRef(false);
   // "Always allow" saves a rule beyond this request: both the button and the
   // A key first show the scope and wait for an explicit confirmation.
   const [alwaysArmed, setAlwaysArmedState] = useState(false);
@@ -148,7 +149,7 @@ export function AttentionCard({
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [alwaysArmed]);
   function grantAlways() {
-    if (!alwaysGrantAllowed(performance.now() - armedAt.current)) return;
+    if (!decisions.includes("always") || !alwaysGrantAllowed(performance.now() - armedAt.current)) return;
     void submitReply(buildPermissionReply(item, "always") as unknown as Record<string, unknown>);
   }
 
@@ -173,20 +174,23 @@ export function AttentionCard({
   );
 
   async function submitReply(body: Record<string, unknown>) {
-    if (busy) return;
+    if (sending.current) return;
+    sending.current = true;
+    const submitted = readAttentionDraft(draftKey);
     setBusy(true);
     try {
       await api(
         `/api/sessions/${encodeURIComponent(item.session)}/attention/${encodeURIComponent(item.kind)}/${encodeURIComponent(item.id)}`,
         { method: "POST", body },
       );
-      // Only a reply that went through ends the draft; a failed one keeps the answers.
-      clearAttentionDraft(draftKey);
+      // A newer version of the question may already have its own edits.
+      if (readAttentionDraft(draftKey) === submitted) clearAttentionDraft(draftKey);
       await refreshAttention();
     } catch (err) {
       toast("응답 전송 실패", "error", err instanceof ApiError ? err.message : undefined);
       await refreshAttention();
     } finally {
+      sending.current = false;
       setBusy(false);
     }
   }
@@ -196,7 +200,7 @@ export function AttentionCard({
     for (const field of visibleFields) {
       if (field.type === "external") continue;
       let val = values[field.key];
-      const custom = customInput[field.key]?.trim();
+      const custom = field.custom ? customInput[field.key]?.trim() : undefined;
       if (field.type === "multiselect" || field.multiple) {
         const list = Array.isArray(val) ? [...(val as string[])] : [];
         if (custom && !list.includes(custom)) list.push(custom);
@@ -402,6 +406,7 @@ export function AttentionCard({
                         <button
                           key={optVal}
                           type="button"
+                          aria-pressed={selected}
                           onClick={() => {
                             editValues((prev) => {
                               if (isMulti) {
@@ -429,6 +434,7 @@ export function AttentionCard({
                   </div>
                   {field.custom && (
                     <Input
+                      aria-label={`${field.title} 직접 입력`}
                       value={customInput[field.key] ?? ""}
                       onChange={(e) => editCustom((prev) => ({ ...prev, [field.key]: e.target.value }))}
                       placeholder={field.placeholder ?? "직접 입력 (선택)…"}
@@ -447,6 +453,7 @@ export function AttentionCard({
                 </label>
                 {field.description && <div className="text-[12px] text-dim">{field.description}</div>}
                 <Input
+                  aria-label={field.title}
                   type={field.format === "password" ? "password" : field.type === "number" || field.type === "integer" ? "number" : "text"}
                   autoComplete={field.format === "password" ? "off" : undefined}
                   step={field.type === "integer" ? "1" : "any"}

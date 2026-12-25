@@ -19,7 +19,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func workspaceFileTestState(t *testing.T, directories ...string) *http.ServeMux {
+func workspaceFileTestState(t testing.TB, directories ...string) *http.ServeMux {
 	t.Helper()
 	state := newState()
 	for index, directory := range directories {

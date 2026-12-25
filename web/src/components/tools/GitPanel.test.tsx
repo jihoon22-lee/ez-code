@@ -1,0 +1,179 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { beforeEach, expect, it } from "vitest";
+import { componentFixture, input, pending, type Call } from "../../../tests/component-fixture";
+import { flowOf, forgetFlows } from "../../../tests/flow-fixture";
+import { useToasts } from "../../store/toast-store";
+import { workspaceGit, type GitStatus } from "../../store/workspace-git";
+import { GitPanel } from "./GitPanel";
+import { commitDrafts } from "./git-panel-state";
+
+const staged = { path: "one.txt", status: "modified", staged: true };
+const unstaged = { path: "two.txt", status: "modified", staged: false };
+const commit = { hash: "abcdef1234", subject: "기록 수정", author: "test", date: "2026-01-01" };
+const status: GitStatus = { available: true, branch: "main", branches: ["main", "work"], ahead: 1, behind: 2,
+  staged: [staged], unstaged: [unstaged], commits: [commit] };
+const diff = (name: string) => ({ path: name, diff: "@@ -1,2 +1,2 @@\n context\n-before\n+" + name + " added\n", staged: false });
+let override: (req: Call) => unknown;
+const { button, calls, get, render, click, writes } = componentFixture(req => {
+  const next = override(req);
+  if (next !== undefined) return next;
+  if (req.url.endsWith("/git")) return status;
+  if (req.url.endsWith("/flow")) return flowOf({ login: false });
+  if (req.url.includes("/diff?")) return diff(new URL(req.url, "http://localhost").searchParams.get("path")!);
+  if (req.url.endsWith("/git/stash")) return { items: [{ ref: "stash@{0}", message: "임시", date: "2026-01-01" }] };
+  if (req.url.endsWith(commit.hash)) return { ...diff("committed"), hash: commit.hash };
+  return {};
+});
+beforeEach(() => {
+  forgetFlows();
+  workspaceGit.invalidate("w");
+  commitDrafts.set("w", "");
+  override = () => undefined;
+});
+const field = () => get<HTMLInputElement>('input[placeholder*="커밋"]');
+const show = (mobile = false) => render(<GitPanel workspaceId="w" mobile={mobile} />);
+
+it("removes the old diff while waiting for a different file and identifies partial results", async () => {
+  const next = pending<unknown>();
+  override = ({ url }) => url.includes("path=two.txt") ? next.promise : url.endsWith("/git") ? { ...status, truncated: true } : undefined;
+  await show();
+  await click(staged.path);
+  expect(document.body.textContent).toContain("one.txt added");
+  await click(unstaged.path);
+  expect(document.body.textContent).not.toContain("one.txt added");
+  expect(document.body.textContent).toContain("불러오는 중");
+  await act(async () => { next.resolve({ ...diff("two.txt"), truncated: true }); });
+  expect(document.body.textContent).toContain("변경 목록의 일부");
+  expect(document.body.textContent).toContain("차이의 일부");
+  await click("Unified");
+  expect(get("table").textContent).toContain("two.txt added");
+  await click("Split");
+  expect(get("table").querySelector("td[colspan='4']")).toBeNull();
+});
+
+it("ignores the failure of a superseded request and distinguishes a failed read from an empty diff", async () => {
+  const first = pending<Response>();
+  override = ({ url }) => url.includes("path=one.txt") ? first.promise : undefined;
+  await show();
+  await click(staged.path);
+  await click(unstaged.path);
+  await act(async () => { first.resolve(new Response("오래된 요청", { status: 500 })); });
+  expect(document.body.textContent).toContain("two.txt added");
+  await click(staged.path);
+  expect(document.body.textContent).toContain("차이를 읽지 못했습니다");
+  expect(document.body.textContent).not.toContain("표시할 diff가 없습니다");
+});
+
+it("respects user edits during message generation and during commit", async () => {
+  const message = pending<unknown>();
+  const submitted = pending<unknown>();
+  override = ({ url }) => url.endsWith("commit-message") ? message.promise : url.endsWith("/commit") ? submitted.promise : undefined;
+  await show();
+  await click("커밋 메시지 자동 생성");
+  await input(field(), "확인 후 저장");
+  await act(async () => { message.resolve({ message: "오래된 제안" }); });
+  expect(field().value).toBe("확인 후 저장");
+  await click("커밋");
+  expect(button("커밋").disabled).toBe(true);
+  await input(field(), "다음 커밋");
+  await act(async () => { submitted.resolve({}); });
+  expect(field().value).toBe("다음 커밋");
+  expect(writes().filter(r => r.url.endsWith("/commit")).map(r => r.body)).toEqual([{ message: "확인 후 저장" }]);
+});
+
+it("refreshes status after stage, unstage or checkout and asks before discarding a file", async () => {
+  await show();
+  await click(unstaged.path);
+  await click("스테이징");
+  expect(calls.some(c => c.url.endsWith("diff?path=two.txt&staged=1"))).toBe(true);
+  await click("스테이징 해제");
+  await click("모두 해제");
+  await click("모두 스테이징");
+  expect(writes().map(c => c.body)).toEqual([
+    { path: "two.txt", action: "stage" }, { path: "one.txt", action: "unstage" }, { action: "unstage" }, { action: "stage" },
+  ]);
+  const branch = get<HTMLSelectElement>("select");
+  await act(async () => { branch.value = "work"; branch.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(writes().at(-1)?.body).toEqual({ branch: "work" });
+  await click("변경 되돌리기");
+  expect(get('[role="dialog"]').textContent).toContain(unstaged.path);
+  expect(calls.some(c => c.url.includes("discard"))).toBe(false);
+  await click("되돌리기");
+  expect(writes().at(-1)).toMatchObject({ url: "/api/workspaces/w/git/discard", body: { path: "two.txt" } });
+  expect(calls.filter(c => c.url.endsWith("/git")).length).toBeGreaterThan(5);
+});
+
+it("keeps the stash reference on confirmation and drops the confirmation when changing workspaces", async () => {
+  await show();
+  await click("Stash 관리");
+  await click("현재 변경 저장");
+  await click("복원");
+  await click("삭제");
+  expect(get('[role="dialog"]').textContent).toContain("stash@{0}");
+  await click("스태시 삭제");
+  expect(writes().filter(c => c.body.action !== "list").map(c => c.body)).toEqual([
+    { action: "push", ref: "" }, { action: "pop", ref: "stash@{0}" }, { action: "drop", ref: "stash@{0}" },
+  ]);
+  await click("삭제");
+  await render(<GitPanel workspaceId="next" />);
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+
+it("returns to the list on mobile, distinguishes binary content and shows a committed diff", async () => {
+  override = ({ url }) => url.includes("/diff?") ? { ...diff("binary"), binary: true } : undefined;
+  await show(true);
+  await click(staged.path);
+  expect(document.body.textContent).toContain("바이너리 변경 사항");
+  await click("목록");
+  const entry = Array.from(document.querySelectorAll("button")).find(b => b.textContent?.includes(commit.subject));
+  await click(entry!);
+  expect(document.body.textContent).toContain("committed added");
+  expect(writes()).toEqual([]);
+});
+
+it("keeps the previous list with a warning after a failed refresh and unlocks remote actions after errors", async () => {
+  await show();
+  override = () => new Response("처리 실패", { status: 503 });
+  await click("Push");
+  expect(button("Pull (--ff-only)").disabled).toBe(false);
+  expect(useToasts.getState().items.at(-1)?.title).toContain("Git push 실패");
+  await click("새로고침");
+  expect(document.body.textContent).toContain("이전 상태일 수 있습니다");
+  expect(button(staged.path)).toBeTruthy();
+  override = () => undefined;
+  await click("Pull (--ff-only)");
+  expect(writes().map(c => c.body.action)).toEqual(["push", "pull"]);
+  expect(document.body.textContent).not.toContain("이전 상태일 수 있습니다");
+});
+
+it("does not navigate back to an earlier selection once a stage operation finishes", async () => {
+  const done = pending<unknown>();
+  override = ({ method, url }) => method === "POST" && url.endsWith("/diff") ? done.promise : undefined;
+  await show();
+  await click(unstaged.path);
+  await click("스테이징");
+  await click(staged.path);
+  await act(async () => { done.resolve({}); });
+  expect(document.body.textContent).toContain("one.txt added");
+  expect(calls.filter(c => c.url.includes("/diff?"))).toHaveLength(2);
+});
+
+it("keeps the newest generated proposal and clears its draft only after a successful commit", async () => {
+  const delayed = pending<unknown>();
+  let asks = 0;
+  override = ({ url }) => {
+    if (url.endsWith("/commit-message")) return ++asks === 1 ? delayed.promise : { message: "두 번째 제안" };
+    if (url.endsWith("/commit")) return new Response("실패", { status: 409 });
+  };
+  await show();
+  await click("커밋 메시지 자동 생성");
+  await click("커밋 메시지 자동 생성");
+  await act(async () => { delayed.resolve({ message: "첫 번째 제안" }); });
+  expect(field().value).toBe("두 번째 제안");
+  await click("커밋");
+  expect(field().value).toBe("두 번째 제안");
+  override = () => undefined;
+  await click("커밋");
+  expect(field().value).toBe("");
+});

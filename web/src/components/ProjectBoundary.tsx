@@ -4,8 +4,9 @@
 // grants, and the saved grants in the Project settings and the Provider
 // manager. Each shows only with a Daemon that announces `project-scope-v1`.
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { FileText, MessageSquare, ShieldAlert, ShieldCheck, X } from "lucide-react";
+import { useRead } from "../lib/use-read";
 import { api, ApiError } from "../lib/api";
 import {
   activeGrants,
@@ -41,24 +42,14 @@ const failure = (err: unknown) => (err instanceof ApiError ? err.message : undef
  * allows it here once. `tick` reads them again (after a refused send).
  */
 export function BoundaryTransfers({ session, tick }: { session: Pick<Session, "key">; tick: number }) {
-  const [items, setItems] = useState<TransferApproval[]>([]);
   const [busy, setBusy] = useState("");
-  const load = useCallback(async () => {
-    try {
-      const res = await api<{ transfers?: TransferApproval[] }>(transfersPath(session.key));
-      setItems(Array.isArray(res?.transfers) ? res.transfers : []);
-    } catch {
-      // What is shown stays; the next event reads them again.
-    }
-  }, [session.key]);
-  useEffect(() => {
-    setItems([]);
-  }, [session.key]);
-  useEffect(() => {
-    void load();
-  }, [load, tick]);
-  useEffect(() => streamBus.onBoundary((e) => { if (e.session === session.key) void load(); }), [load, session.key]);
-  useEffect(() => streamBus.onResync(() => void load()), [load]);
+  const path = transfersPath(session.key);
+  const { data, again: load } = useRead(path, tick, (signal) =>
+    api<{ transfers?: TransferApproval[] }>(path, { signal }),
+  );
+  const items = Array.isArray(data?.transfers) ? data.transfers : [];
+  useEffect(() => streamBus.onBoundary((e) => { if (e.session === session.key) load(); }), [load, session.key]);
+  useEffect(() => streamBus.onResync(load), [load]);
 
   async function answer(t: TransferApproval, action: "once" | "reject") {
     if (busy) return;
@@ -73,7 +64,7 @@ export function BoundaryTransfers({ session, tick }: { session: Pick<Session, "k
       toast(BOUNDARY_TERMS.transferFailed, "error", failure(err));
     } finally {
       setBusy("");
-      void load();
+      load();
     }
   }
 
@@ -159,25 +150,29 @@ function ReferencePickerModal({
   const [workspaceId, setWorkspaceId] = useState("");
   const place = places.find((x) => x.workspace.id === workspaceId) ?? places[0];
   const [term, setTerm] = useState("");
-  const [files, setFiles] = useState<string[]>([]);
   const [filter, setFilter] = useState("");
-
+  // Bind the visible paths to their source even during the debounce:
+  // switching workspaces must not turn an old path into a new reference.
+  const [page, setPage] = useState<{ url: string; files: string[] }>();
+  const q = term.trim();
+  const id = place && encodeURIComponent(place.workspace.id);
+  const url = !open || tab !== "files" || !id ? ""
+    : q ? `/api/workspaces/${id}/search?mode=name&q=${encodeURIComponent(q)}&limit=20`
+      : `/api/workspaces/${id}/files?limit=25`;
+  const files = page?.url === url ? page.files : [];
   useEffect(() => {
-    if (!open || tab !== "files" || !place) return;
+    if (!url) return;
     const ac = new AbortController();
-    const q = term.trim();
-    const id = encodeURIComponent(place.workspace.id);
     const timer = window.setTimeout(() => {
-      const url = q ? `/api/workspaces/${id}/search?mode=name&q=${encodeURIComponent(q)}&limit=20` : `/api/workspaces/${id}/files?limit=25`;
       void api<{ matches?: { path: string }[]; entries?: { path: string; kind: string }[] }>(url, { signal: ac.signal })
-        .then((res) => { if (!ac.signal.aborted) setFiles(fileList(res)); })
-        .catch(() => { if (!ac.signal.aborted) setFiles([]); });
+        .then((res) => { if (!ac.signal.aborted) setPage({ url, files: fileList(res) }); })
+        .catch(() => { if (!ac.signal.aborted) setPage(undefined); });
     }, q ? 150 : 0);
     return () => {
       window.clearTimeout(timer);
       ac.abort();
     };
-  }, [open, tab, place, term]);
+  }, [url, q]);
 
   const results = useMemo(() => {
     const q = filter.trim().toLowerCase();
@@ -291,28 +286,16 @@ function ReferencePickerModal({
 export function BoundaryGrantsChip({ session }: { session: Pick<Session, "key"> }) {
   const features = useAppStore((s) => s.features);
   const scoped = hasProjectScope(features);
-  const [data, setData] = useState<BoundaryGrants | null>(null);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState("");
-  const load = useCallback(async () => {
-    if (!scoped) return;
-    try {
-      const res = await api<BoundaryGrants>(grantsPath(session.key));
-      setData(res && Array.isArray(res.grants) ? res : null);
-    } catch {
-      // What is shown stays; the next event reads it again.
-    }
-  }, [scoped, session.key]);
-  useEffect(() => {
-    setData(null);
-    void load();
-  }, [load]);
+  const path = scoped ? grantsPath(session.key) : "";
+  const { data, again: load } = useRead(path, 0, (signal) => api<BoundaryGrants>(path, { signal }));
   const root = data?.session;
   useEffect(
-    () => streamBus.onBoundary((e) => { if (e.session && (e.session === session.key || e.session === root)) void load(); }),
+    () => streamBus.onBoundary((e) => { if (e.session && (e.session === session.key || e.session === root)) load(); }),
     [load, session.key, root],
   );
-  useEffect(() => streamBus.onResync(() => void load()), [load]);
+  useEffect(() => streamBus.onResync(load), [load]);
 
   async function revoke(g: BoundaryGrant) {
     if (busy) return;
@@ -323,11 +306,11 @@ export function BoundaryGrantsChip({ session }: { session: Pick<Session, "key"> 
       toast(BOUNDARY_TERMS.revokeFailed, "error", failure(err));
     } finally {
       setBusy("");
-      void load();
+      load();
     }
   }
 
-  if (!scoped || !data || data.grants.length === 0) return null;
+  if (!scoped || !data || !Array.isArray(data.grants) || data.grants.length === 0) return null;
   const active = activeGrants(data.grants).length;
   return (
     <>
@@ -379,22 +362,11 @@ export function BoundaryGrantsChip({ session }: { session: Pick<Session, "key"> 
 export function SavedGrantRows({ project, provider }: { project?: string; provider?: string }) {
   const providers = useAppStore((s) => s.providers);
   const projects = useAppStore((s) => s.projects);
-  const [data, setData] = useState<SavedGrants | null>(null);
-  const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState("");
-  const load = useCallback(async () => {
-    try {
-      const res = await api<SavedGrants>(SAVED_GRANTS_PATH);
-      setData({ open: res?.open ?? [], removed: res?.removed ?? [] });
-      setFailed(false);
-    } catch {
-      setFailed(true);
-    }
-  }, []);
-  useEffect(() => {
-    void load();
-  }, [load]);
-  useEffect(() => streamBus.onBoundary((e) => { if (e.provider) void load(); }), [load]);
+  const { data, error: failed, again: load } = useRead(SAVED_GRANTS_PATH, 0, (signal) =>
+    api<SavedGrants>(SAVED_GRANTS_PATH, { signal }),
+  );
+  useEffect(() => streamBus.onBoundary((e) => { if (e.provider) load(); }), [load]);
 
   async function revoke(g: SavedGrant) {
     if (busy) return;
@@ -405,7 +377,7 @@ export function SavedGrantRows({ project, provider }: { project?: string; provid
       toast(BOUNDARY_TERMS.savedRevokeFailed, "error", failure(err));
     } finally {
       setBusy("");
-      void load();
+      load();
     }
   }
 

@@ -70,31 +70,32 @@ func (s *State) writeWorkspaceFile(w http.ResponseWriter, r *http.Request) {
 	// The ETag names the content this save replaces. A save without one has
 	// not read the file (a preview over the read limit carries no ETag), so
 	// it may only create a file that is not there yet.
-	creating := in.ETag == ""
-	if creating {
-		info, statErr := workspaceLstat(root, in.Path)
-		if statErr == nil && info.Mode&unix.S_IFMT != unix.S_IFLNK {
-			http.Error(w, "이미 있는 파일입니다. 최신 내용을 다시 불러온 뒤 저장하세요.", http.StatusConflict)
-			return
-		}
-		if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
-			writeWorkspaceFileError(w, statErr)
-			return
-		}
-	} else {
+	var previous *unix.Stat_t
+	info, statErr := workspaceLstat(root, in.Path)
+	switch {
+	case statErr == nil && info.Mode&unix.S_IFMT == unix.S_IFLNK:
+		http.Error(w, "심볼릭 링크는 편집할 수 없습니다.", http.StatusBadRequest)
+		return
+	case statErr != nil && !errors.Is(statErr, os.ErrNotExist):
+		writeWorkspaceFileError(w, statErr)
+		return
+	case in.ETag == "" && statErr == nil:
+		http.Error(w, "이미 있는 파일입니다. 최신 내용을 다시 불러온 뒤 저장하세요.", http.StatusConflict)
+		return
+	case in.ETag != "" && statErr != nil:
+		http.Error(w, "파일이 외부에서 삭제되었습니다. 새로고침 후 다시 시도하세요.", http.StatusConflict)
+		return
+	case in.ETag != "":
 		existing, _, readErr := readWorkspaceBytes(root, in.Path, maxWorkspaceWriteBytes)
-		if readErr != nil {
-			if errors.Is(readErr, unix.ENOENT) {
-				http.Error(w, "파일이 외부에서 삭제되었습니다. 새로고침 후 다시 시도하세요.", http.StatusConflict)
-				return
-			}
+		if readErr != nil && !errors.Is(readErr, os.ErrNotExist) && !errors.Is(readErr, errWorkspaceLarge) {
 			writeWorkspaceFileError(w, readErr)
 			return
 		}
-		if fileContentETag(existing) != in.ETag {
+		if readErr != nil || fileContentETag(existing) != in.ETag {
 			http.Error(w, "파일이 외부에서 변경되었습니다. 최신 내용을 다시 불러온 뒤 저장하세요.", http.StatusConflict)
 			return
 		}
+		previous = &info
 	}
 
 	// Open parent directory safely via openat2 (no symlink escape)
@@ -111,70 +112,21 @@ func (s *State) writeWorkspaceFile(w http.ResponseWriter, r *http.Request) {
 	parentFile := os.NewFile(uintptr(parentFD), "workspace parent")
 	defer parentFile.Close()
 
-	// A new file gets what the user's umask leaves of 0666, as an editor
-	// would give it. An existing file keeps its mode exactly.
-	mode := os.FileMode(0666)
-	existing := false
-	if info, statErr := workspaceLstat(root, in.Path); statErr == nil {
-		if info.Mode&unix.S_IFMT == unix.S_IFLNK {
-			http.Error(w, "심볼릭 링크는 편집할 수 없습니다.", http.StatusBadRequest)
-			return
-		}
-		mode = os.FileMode(info.Mode & 0777)
-		existing = true
-	}
-
-	// Atomic write via temp file in the pinned parent directory + renameat
-	tmpName := ".ez-edit-" + token()[:12]
-	tmpFD, err := unix.Openat(parentFD, tmpName, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC, uint32(mode))
-	if err != nil {
-		http.Error(w, "임시 파일을 생성할 수 없습니다.", http.StatusInternalServerError)
-		return
-	}
-	tmpFile := os.NewFile(uintptr(tmpFD), tmpName)
 	data := []byte(in.Content)
-	if existing {
-		// The umask applied to the temporary file. A 0664 file saved under
-		// 022 must not come back as 0644.
-		if err := unix.Fchmod(tmpFD, uint32(mode)); err != nil {
-			_ = tmpFile.Close()
-			_ = unix.Unlinkat(parentFD, tmpName, 0)
-			http.Error(w, "임시 파일을 생성할 수 없습니다.", http.StatusInternalServerError)
-			return
-		}
-	}
-	_, writeErr := tmpFile.Write(data)
-	syncErr := tmpFile.Sync()
-	closeErr := tmpFile.Close()
-	if writeErr != nil || syncErr != nil || closeErr != nil {
-		_ = unix.Unlinkat(parentFD, tmpName, 0)
-		http.Error(w, "파일을 저장하지 못했습니다.", http.StatusInternalServerError)
-		return
-	}
-	err = unix.ENOSYS
-	if creating {
-		// Never replace a file that appeared after the check above.
-		err = unix.Renameat2(parentFD, tmpName, parentFD, basePart, unix.RENAME_NOREPLACE)
-		if errors.Is(err, unix.EEXIST) {
-			_ = unix.Unlinkat(parentFD, tmpName, 0)
+	if err := publishWorkspaceFile(parentFD, basePart, data, previous); err != nil {
+		switch {
+		case errors.Is(err, unix.EEXIST):
 			http.Error(w, "이미 있는 파일입니다. 최신 내용을 다시 불러온 뒤 저장하세요.", http.StatusConflict)
-			return
+		case errors.Is(err, errWorkspaceChanged):
+			http.Error(w, "파일이 외부에서 변경되었습니다. 최신 내용을 다시 불러온 뒤 저장하세요.", http.StatusConflict)
+		default:
+			http.Error(w, "파일을 저장하지 못했습니다.", http.StatusInternalServerError)
 		}
-	}
-	// A filesystem without RENAME_NOREPLACE falls back to the plain rename.
-	if errors.Is(err, unix.ENOSYS) || errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOTSUP) {
-		err = unix.Renameat(parentFD, tmpName, parentFD, basePart)
-	}
-	if err != nil {
-		_ = unix.Unlinkat(parentFD, tmpName, 0)
-		http.Error(w, "파일을 교체하지 못했습니다.", http.StatusInternalServerError)
 		return
 	}
 
-	var st unix.Stat_t
 	var mtime int64
-	if info, err := workspaceLstat(root, in.Path); err == nil {
-		st = info
+	if st, err := workspaceLstat(root, in.Path); err == nil {
 		mtime = st.Mtim.Sec*1000 + st.Mtim.Nsec/1e6
 	}
 	writeJSON(w, obj{
@@ -183,6 +135,65 @@ func (s *State) writeWorkspaceFile(w http.ResponseWriter, r *http.Request) {
 		"etag":  fileContentETag(data),
 		"mtime": mtime,
 	})
+}
+
+// publishWorkspaceFile exposes only a complete file, both for New file
+// and for Save. The parent stays pinned until the name is installed.
+func publishWorkspaceFile(parent int, name string, data []byte, previous *unix.Stat_t) error {
+	mode := uint32(0666) // a new file follows the user's umask
+	if previous != nil {
+		mode = previous.Mode & 0777
+	}
+	tmp := ".ez-edit-" + token()[:12]
+	fd, err := unix.Openat(parent, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC, mode)
+	if err != nil {
+		return err
+	}
+	file := os.NewFile(uintptr(fd), tmp)
+	if previous != nil {
+		// The umask on the temporary file must not change an existing mode.
+		err = unix.Fchmod(fd, mode)
+	}
+	if err == nil {
+		_, err = file.Write(data)
+	}
+	if err == nil {
+		err = file.Sync()
+	}
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = installWorkspaceFile(parent, tmp, name, previous)
+	}
+	if err != nil {
+		_ = unix.Unlinkat(parent, tmp, 0)
+	}
+	return err
+}
+
+func installWorkspaceFile(parent int, tmp, name string, previous *unix.Stat_t) error {
+	if previous == nil {
+		err := unix.Renameat2(parent, tmp, parent, name, unix.RENAME_NOREPLACE)
+		if errors.Is(err, unix.ENOSYS) || errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOTSUP) {
+			// Link creates a new name exclusively too. A plain rename here
+			// could silently replace a file created while we wrote the data.
+			err = unix.Linkat(parent, tmp, parent, name, 0)
+			if err == nil {
+				_ = unix.Unlinkat(parent, tmp, 0)
+			}
+		}
+		return err
+	}
+	// The project lock serializes editors in this Daemon. Check again for
+	// outside changes made since the ETag check, including during fsync.
+	var current unix.Stat_t
+	if err := unix.Fstatat(parent, name, &current, unix.AT_SYMLINK_NOFOLLOW); err != nil ||
+		current.Dev != previous.Dev || current.Ino != previous.Ino || current.Size != previous.Size ||
+		current.Mtim != previous.Mtim || current.Ctim != previous.Ctim {
+		return errWorkspaceChanged
+	}
+	return unix.Renameat(parent, tmp, parent, name)
 }
 
 func (s *State) listWorkspaceFilesFlat(w http.ResponseWriter, r *http.Request) {
@@ -207,7 +218,7 @@ func (s *State) listWorkspaceFilesFlat(w http.ResponseWriter, r *http.Request) {
 	dirs := []string{""}
 	entries := []workspaceEntry{}
 	visited := 0
-	for len(dirs) > 0 && len(entries) < limit && visited < 4096 {
+	for len(dirs) > 0 && len(entries) < limit && visited < workspaceTreeScanLimit {
 		dir := dirs[0]
 		dirs = dirs[1:]
 		var cursor *workspaceTreeCursor
@@ -221,7 +232,7 @@ func (s *State) listWorkspaceFilesFlat(w http.ResponseWriter, r *http.Request) {
 			}
 			for _, e := range page {
 				visited++
-				if visited > 4096 || len(entries) >= limit {
+				if visited > workspaceTreeScanLimit || len(entries) >= limit {
 					break
 				}
 				if e.Kind == "directory" {
@@ -234,7 +245,7 @@ func (s *State) listWorkspaceFilesFlat(w http.ResponseWriter, r *http.Request) {
 					entries = append(entries, e)
 				}
 			}
-			if next == nil || len(entries) >= limit {
+			if next == nil || len(entries) >= limit || visited >= workspaceTreeScanLimit {
 				break
 			}
 			cursor = next
@@ -335,29 +346,22 @@ func (s *State) createWorkspaceEntry(w http.ResponseWriter, r *http.Request) {
 			writeWorkspaceFileError(w, err)
 			return
 		}
+		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
 		writeJSON(w, obj{"path": in.Path, "kind": "directory"})
 		return
 	}
 
-	fd, err := unix.Openat(parentFD, basePart, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC, 0o666)
-	if err != nil {
+	data := []byte(in.Content)
+	if err := publishWorkspaceFile(parentFD, basePart, data, nil); err != nil {
 		if errors.Is(err, unix.EEXIST) {
 			http.Error(w, "같은 이름의 파일이 이미 존재합니다.", http.StatusConflict)
-			return
+		} else {
+			http.Error(w, "파일을 생성하지 못했습니다.", http.StatusInternalServerError)
 		}
-		writeWorkspaceFileError(w, err)
 		return
 	}
-	f := os.NewFile(uintptr(fd), basePart)
-	data := []byte(in.Content)
-	_, writeErr := f.Write(data)
-	closeErr := f.Close()
-	if writeErr != nil || closeErr != nil {
-		_ = unix.Unlinkat(parentFD, basePart, 0)
-		http.Error(w, "파일을 생성하지 못했습니다.", http.StatusInternalServerError)
-		return
-	}
+	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	writeJSON(w, obj{"path": in.Path, "kind": "file", "size": len(data), "etag": fileContentETag(data)})
 }
@@ -440,7 +444,8 @@ func (s *State) renameWorkspaceEntry(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *State) deleteWorkspaceEntry(w http.ResponseWriter, r *http.Request) {
-	path := strings.TrimSpace(r.URL.Query().Get("path"))
+	// Spaces, including leading and trailing ones, are part of the filename.
+	path := r.URL.Query().Get("path")
 	if !validWorkspacePath(path) || isGitMetadataPath(path) {
 		http.Error(w, "올바른 삭제 경로를 입력하세요.", http.StatusBadRequest)
 		return

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FolderOpen, FolderPlus, Import, Search } from "lucide-react";
 import { GithubIcon } from "../GithubIcon";
 import { api, ApiError } from "../../lib/api";
@@ -61,6 +61,11 @@ export function AddProjectModal() {
   const [importEpoch, setImportEpoch] = useState("");
   const [importQuery, setImportQuery] = useState("");
   const [importNextCursor, setImportNextCursor] = useState("");
+  // A cursor belongs to the submitted query. The text box may already
+  // contain the next query while the old results are still visible.
+  const [pageQuery, setPageQuery] = useState("");
+  const preview = useRef<AbortController | null>(null);
+  useEffect(() => () => preview.current?.abort(), []);
   const [importSessions, setImportSessions] = useState<ImportCandidate[]>([]);
   const [importProjects, setImportProjects] = useState<ImportCandidate[]>([]);
   const [selectedKeys, setSelectedKeys] = useState<Record<string, { directory: string; native?: string }>>({});
@@ -100,21 +105,31 @@ export function AddProjectModal() {
   }
 
   async function loadImportPreview(pid: string, opts?: { q?: string; cursor?: string; append?: boolean }) {
-    if (!pid) {
-      setImportProvider("");
+    if (busy) return;
+    preview.current?.abort();
+    setImportProvider(pid);
+    setError("");
+    setWide("");
+    if (pid !== importProvider) setTrust(false);
+    if (!opts?.append) {
+      // Never let a failed provider switch leave the previous list or
+      // its selection eligible for an import under the new provider.
+      setImportEpoch("");
       setImportSessions([]);
       setImportProjects([]);
       setImportNextCursor("");
       setSelectedKeys({});
+    }
+    if (!pid) {
+      setLoadingImport(false);
       return;
     }
-    setImportProvider(pid);
+    const controller = new AbortController();
+    preview.current = controller;
     setLoadingImport(true);
-    setError("");
-    setWide("");
     try {
       const params = new URLSearchParams({ provider: pid });
-      const q = (opts?.q ?? importQuery).trim();
+      const q = opts?.append ? pageQuery : (opts?.q ?? importQuery).trim();
       if (q) params.set("q", q);
       if (opts?.cursor) params.set("cursor", opts.cursor);
       const res = await api<{
@@ -122,20 +137,21 @@ export function AddProjectModal() {
         items?: ImportCandidate[];
         projects?: ImportCandidate[];
         nextCursor?: string;
-      }>(`/api/import?${params.toString()}`);
+      }>(`/api/import?${params.toString()}`, { signal: controller.signal });
+      if (controller.signal.aborted) return;
       setImportEpoch(res.epoch ?? "");
       setImportNextCursor(res.nextCursor ?? "");
       if (opts?.append) {
         setImportSessions((prev) => [...prev, ...(res.items ?? [])]);
       } else {
+        setPageQuery(q);
         setImportSessions(res.items ?? []);
         setImportProjects(res.projects ?? []);
-        setSelectedKeys({});
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "기존 세션을 불러오지 못했습니다.");
+      if (!controller.signal.aborted) setError(err instanceof ApiError ? err.message : "기존 세션을 불러오지 못했습니다.");
     } finally {
-      setLoadingImport(false);
+      if (!controller.signal.aborted) setLoadingImport(false);
     }
   }
 
@@ -151,7 +167,7 @@ export function AddProjectModal() {
   }
 
   async function applyImport() {
-    if (!importProvider || !importEpoch || busy) return;
+    if (!importProvider || !importEpoch || loadingImport || busy) return;
     const items = Object.values(selectedKeys);
     if (items.length === 0) return;
     setBusy(true);
@@ -193,6 +209,7 @@ export function AddProjectModal() {
           {tabs.map((t) => (
             <button
               key={t.id}
+              disabled={busy}
               type="button"
               onClick={() => { setTab(t.id); setError(""); setTrust(false); setWide(""); }}
               className={cn(
@@ -214,6 +231,7 @@ export function AddProjectModal() {
                   <label className="text-[12px] font-medium text-dim">저장소 (owner/repo 또는 HTTPS URL)</label>
                   <Input
                     value={repository}
+                    disabled={busy}
                     onChange={(e) => { setRepository(e.target.value); setWide(""); }}
                     placeholder="예: owner/my-repo"
                     className="font-mono"
@@ -225,6 +243,7 @@ export function AddProjectModal() {
                   <input
                     type="checkbox"
                     checked={useGitHubLogin}
+                    disabled={busy}
                     onChange={(e) => setUseGitHubLogin(e.target.checked)}
                     className="accent-accent"
                   />
@@ -238,6 +257,7 @@ export function AddProjectModal() {
                 </label>
                 <Input
                   value={directory}
+                  disabled={busy}
                   onChange={(e) => { setDirectory(e.target.value); setWide(""); }}
                   placeholder="/home/user/projects/my-app"
                   className="font-mono"
@@ -270,6 +290,7 @@ export function AddProjectModal() {
               <label className="text-[12px] font-medium text-dim">가져올 OpenCode Provider</label>
               <Select
                 value={importProvider}
+                disabled={busy}
                 onChange={(e) => void loadImportPreview(e.target.value, { q: importQuery })}
                 className="w-full"
               >
@@ -290,11 +311,12 @@ export function AddProjectModal() {
               >
                 <Input
                   value={importQuery}
+                  disabled={busy}
                   onChange={(e) => setImportQuery(e.target.value)}
                   placeholder="세션 제목 검색…"
                   className="h-8 text-[12px]"
                 />
-                <Button type="submit" size="sm" variant="secondary" disabled={loadingImport}>
+                <Button type="submit" size="sm" variant="secondary" disabled={busy || loadingImport}>
                   <Search size={13} /> 조회
                 </Button>
               </form>
@@ -327,7 +349,7 @@ export function AddProjectModal() {
                         >
                           <input
                             type="checkbox"
-                            disabled={disabled}
+                            disabled={busy || disabled}
                             checked={checked}
                             onChange={() => toggleCandidate(item)}
                             className="mt-0.5 accent-accent"
@@ -351,7 +373,7 @@ export function AddProjectModal() {
                         <Button
                           size="xs"
                           variant="secondary"
-                          disabled={loadingImport}
+                          disabled={busy || loadingImport}
                           onClick={() => void loadImportPreview(importProvider, { cursor: importNextCursor, append: true })}
                         >
                           {loadingImport ? "불러오는 중…" : "더 불러오기"}
@@ -378,7 +400,7 @@ export function AddProjectModal() {
                         >
                           <input
                             type="checkbox"
-                            disabled={disabled}
+                            disabled={busy || disabled}
                             checked={checked}
                             onChange={() => toggleCandidate(item)}
                             className="mt-0.5 accent-accent"
@@ -410,7 +432,7 @@ export function AddProjectModal() {
               <Button variant="ghost" onClick={() => setOpen(false)}>취소</Button>
               <Button
                 variant="primary"
-                disabled={busy || selectedCount === 0}
+                disabled={busy || loadingImport || !importEpoch || selectedCount === 0}
                 onClick={() => void applyImport()}
                 {...(wide ? { "data-project-wide": "confirm" } : {})}
               >

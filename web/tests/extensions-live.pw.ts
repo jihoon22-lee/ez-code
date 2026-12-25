@@ -48,6 +48,19 @@ test("확장 탭에서 MCP 서버와 스킬을 추가·확인·삭제하고 외�
   const project = await post("/api/projects", { directory: dir, trust: true });
   const { providers } = await (await page.request.get(base + "/api/state")).json();
   const managed = providers.find((p: { version: string; management?: string }) => p.version === "2.4.3" && p.management !== "external");
+  const providerUrl = `${base}/api/providers/${encodeURIComponent(managed.id)}`;
+  // Changes wait for Native to connect a server or rediscover skills.
+  // A modal temporarily hides the list from role selectors, so also verify
+  // the write before checking that the row was added or removed.
+  async function save(dialog: Locator, label: string, path: string, method: "PUT" | "DELETE" = "PUT") {
+    const [response] = await Promise.all([
+      page.waitForResponse((r) => r.request().method() === method && r.url() === providerUrl + path, { timeout: 20000 }),
+      dialog.getByRole("button", { name: label }).click(),
+    ]);
+    expect(response.ok()).toBe(true);
+    await expect(dialog).toBeHidden();
+  }
+
   // Start from a clean managed profile when the spec is re-run on one instance.
   await page.request.delete(`${base}/api/providers/${managed.id}/mcp/fixture`, { headers });
   await page.request.delete(`${base}/api/providers/${managed.id}/skills/release-notes`, { headers });
@@ -76,8 +89,7 @@ test("확장 탭에서 MCP 서버와 스킬을 추가·확인·삭제하고 외�
   await expect(dialog.getByText("연결됨 · 도구 3개")).toBeVisible({ timeout: 20000 });
   await expect(dialog.getByText("fixture_environment")).toBeVisible();
   await shot(page, "desktop-add-dialog-tested");
-  await dialog.getByRole("button", { name: "서버 추가" }).click();
-  await expect(dialog).toBeHidden();
+  await save(dialog, "서버 추가", "/mcp/fixture");
 
   const card = panel.getByTestId("mcp-fixture");
   await expect(card.getByText("연결됨")).toBeVisible({ timeout: 25000 });
@@ -112,8 +124,7 @@ test("확장 탭에서 MCP 서버와 스킬을 추가·확인·삭제하고 외�
   await editDialog.getByRole("button", { name: "추가", exact: true }).click();
   await editDialog.getByLabel("2번째 이름").fill("FIXTURE_MODE");
   await editDialog.getByLabel("2번째 값").fill("edited");
-  await editDialog.getByRole("button", { name: "변경 저장" }).click();
-  await expect(editDialog).toBeHidden();
+  await save(editDialog, "변경 저장", "/mcp/fixture");
   expect(storedServer("fixture").environment).toEqual({ FIXTURE_TOKEN: "ui-secret-value", FIXTURE_MODE: "edited" });
   // The card was remounted for the new definition: the old tool list is gone.
   await expect(card.getByText("연결됨")).toBeVisible({ timeout: 25000 });
@@ -147,8 +158,7 @@ test("확장 탭에서 MCP 서버와 스킬을 추가·확인·삭제하고 외�
   await expect(keyedDialog.getByText(/서버 주소가 바뀌어/).first()).toBeVisible();
   await expect(keyedDialog.getByRole("button", { name: "변경 저장" })).toBeDisabled();
   await keyedDialog.getByLabel("서버 URL").fill("http://127.0.0.1:9/mcp?api_key=•••&region=eu");
-  await keyedDialog.getByRole("button", { name: "변경 저장" }).click();
-  await expect(keyedDialog).toBeHidden();
+  await save(keyedDialog, "변경 저장", "/mcp/keyed");
   expect(storedServer("keyed").url).toBe(keyedUrl);
   expect(storedServer("keyed").headers.Authorization).toBe("Bearer ui-header-secret");
   await keyed.getByRole("button", { name: "도구 불러오기" }).click();
@@ -161,7 +171,6 @@ test("확장 탭에서 MCP 서버와 스킬을 추가·확인·삭제하고 외�
 
   // Deferred apply → confirmation with token → failed apply → restart. The
   // Daemon responses are stubbed; the live suite covers the real decisions.
-  const providerUrl = `${base}/api/providers/${encodeURIComponent(managed.id)}`;
   const deferred = "응답을 기다리는 세션이 있어 적용을 미뤘습니다.";
   await page.route(`${providerUrl}/mcp/fixture`, (route) =>
     route.request().method() === "PATCH" ? route.fulfill({ json: { apply: { state: "pending", message: deferred } } }) : route.fallback(),
@@ -213,8 +222,7 @@ test("확장 탭에서 MCP 서버와 스킬을 추가·확인·삭제하고 외�
   await skillDialog.getByLabel("설명").fill("릴리스 노트를 작성할 때 사용합니다.");
   await skillDialog.getByLabel("본문 (Markdown)").fill("# 릴리스 노트\n\n1. 변경 내역을 모읍니다.\n2. 사용자에게 보이는 변화만 씁니다.\n\n`git log` 결과를 참고하세요.");
   await shot(page, "desktop-skill-add");
-  await skillDialog.getByRole("button", { name: "스킬 추가" }).click();
-  await expect(skillDialog).toBeHidden();
+  await save(skillDialog, "스킬 추가", "/skills/release-notes");
   const skillRow = panel.getByRole("button", { name: /release-notes/ });
   await expect(skillRow).toBeVisible({ timeout: 20000 });
   await expect(skillRow).toContainText("ez-code 관리");
@@ -224,7 +232,7 @@ test("확장 탭에서 MCP 서버와 스킬을 추가·확인·삭제하고 외�
   await expect(view.getByRole("heading", { name: "릴리스 노트" })).toBeVisible();
   await shot(page, "desktop-skill-view");
   await view.getByRole("button", { name: "삭제" }).click();
-  await page.getByRole("dialog", { name: /release-notes 스킬을 삭제할까요/ }).getByRole("button", { name: "삭제" }).click();
+  await save(page.getByRole("dialog", { name: /release-notes 스킬을 삭제할까요/ }), "삭제", "/skills/release-notes", "DELETE");
   await expect(skillRow).toHaveCount(0, { timeout: 20000 });
   const builtin = panel.getByRole("button", { name: /기본 제공/ }).first();
   await builtin.click();

@@ -339,3 +339,42 @@ test("화면 선택과 목록 필터는 서로를 바꾸지 않고, 다시 불�
   await page.reload({ waitUntil: "domcontentloaded" });
   await expect(page.locator('[data-session-key="s-gamma"]')).toBeVisible({ timeout: 30_000 });
 });
+
+test.describe("터치로 비활성 탭 조작", () => {
+  test.use({ hasTouch: true });
+
+  test("탭 목록 밖의 동작 버튼이 옆 탭으로 전환하지 않고 해당 탭을 닫는다", async ({ page }) => {
+    test.skip(process.env.EZ_CODE_TEST_MOBILE !== "1", "Run scripts/test-stack experience");
+    await open(page);
+    const strip = page.getByRole("tablist", { name: "세션 탭" });
+    await expect(strip.getByRole("button")).toHaveCount(0);
+    const current = strip.getByRole("tab", { name: /Session alpha/ });
+    await expect(current).toHaveAttribute("aria-selected", "true");
+    await page.getByRole("button", { name: "Session beta 탭 작업" }).tap();
+    await page.getByRole("menuitem", { name: "탭 닫기", exact: true }).tap();
+    await expect(strip.getByRole("tab", { name: /Session beta/ })).toHaveCount(0);
+    await expect(current).toHaveAttribute("aria-selected", "true");
+  });
+});
+
+test("작업 경로와 브랜치 및 편집기로 연 파일을 보조 기술에서 구별한다", async ({ page }) => {
+  test.skip(process.env.EZ_CODE_TEST_MOBILE !== "1", "Run scripts/test-stack experience");
+  await page.setViewportSize(PHONE);
+  await serve(page);
+  await page.route("**/api/workspaces/w-atlas/*", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/git")) return route.fulfill({ json: { available: true, branch: "main", branches: ["main", "test"] } });
+    if (path.endsWith("/tree")) return route.fulfill({ json: { entries: [{ path: "a.txt", name: "a.txt", kind: "file" }] } });
+    if (path.endsWith("/file")) return route.fulfill({ json: { path: "a.txt", content: "abc", size: 3, etag: "one" } });
+    return route.fallback();
+  });
+  await page.goto(ORIGIN + "/", { waitUntil: "domcontentloaded" });
+  await nav(page, "변경").click();
+  const sheet = page.getByRole("dialog", { name: "작업 경로 도구" });
+  await expect(sheet.getByRole("combobox", { name: "도구 작업 경로" })).toHaveValue("w-atlas");
+  await sheet.getByRole("tab", { name: "Git", exact: true }).click();
+  await expect(sheet.getByRole("combobox", { name: "Git 브랜치" })).toHaveValue("main");
+  await sheet.getByRole("tab", { name: "파일" }).click();
+  await sheet.getByRole("button", { name: "a.txt", exact: true }).click();
+  await expect(sheet.getByRole("textbox", { name: "a.txt 파일 내용" })).toContainText("abc");
+});

@@ -33,6 +33,10 @@ function loadMermaid() {
 // Bounded LRU SVG cache so virtual scroll remounts restore diagrams in O(1)
 // without re-running Mermaid layout + DOM measurement on the main thread.
 const MERMAID_CACHE_LIMIT = 96;
+// Count source keys and SVG text in UTF-16 code units. One unusually
+// large graph must not retain an unbounded amount of text across remounts.
+const MAX_CACHE_CHARS = 4 * 1024 * 1024;
+let cachedChars = 0;
 const mermaidSvgCache = new Map<string, string>();
 
 function getCachedSvg(key: string): string | undefined {
@@ -45,11 +49,16 @@ function getCachedSvg(key: string): string | undefined {
 }
 
 function setCachedSvg(key: string, svg: string) {
-  mermaidSvgCache.delete(key);
+  const size = key.length + svg.length;
+  if (size > MAX_CACHE_CHARS) return;
+  // Called only for cache misses inside the serial rendering queue.
   mermaidSvgCache.set(key, svg);
-  if (mermaidSvgCache.size > MERMAID_CACHE_LIMIT) {
+  cachedChars += size;
+  while (mermaidSvgCache.size > MERMAID_CACHE_LIMIT || cachedChars > MAX_CACHE_CHARS) {
     const oldest = mermaidSvgCache.keys().next().value;
-    if (oldest !== undefined) mermaidSvgCache.delete(oldest);
+    if (oldest === undefined) break;
+    cachedChars -= oldest.length + mermaidSvgCache.get(oldest)!.length;
+    mermaidSvgCache.delete(oldest);
   }
 }
 
@@ -76,10 +85,11 @@ function MermaidDiagram({
 
   const dark = theme === "system" ? systemDark : resolveIsDark(theme);
   const cacheKey = `${dark ? "d" : "l"}\u0000${source}`;
-  const cachedSvg = incomplete ? undefined : getCachedSvg(cacheKey);
-
-  const [svg, setSvg] = useState<string>(() => cachedSvg ?? "");
-  const [error, setError] = useState<string>("");
+  const [result, setResult] = useState<{ key: string; svg?: string }>(() => ({
+    key: cacheKey, svg: incomplete ? "" : getCachedSvg(cacheKey) ?? "",
+  }));
+  const svg = result.key === cacheKey ? result.svg : "";
+  const error = svg === undefined;
   const [showSource, setShowSource] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -87,15 +97,21 @@ function MermaidDiagram({
     if (incomplete || !source.trim()) return;
     const hit = getCachedSvg(cacheKey);
     if (hit !== undefined) {
-      setError("");
-      setSvg(hit);
+      setResult((old) => old.key === cacheKey && old.svg === hit ? old : { key: cacheKey, svg: hit });
       return;
     }
     let cancelled = false;
-    setError("");
+    setResult((old) => old.key === cacheKey && old.svg === "" ? old : { key: cacheKey, svg: "" });
     const targetTheme: "dark" | "default" = dark ? "dark" : "default";
     // Serialize initialize+render because mermaid holds global theme state.
     const run = async () => {
+      if (cancelled) return;
+      // Another copy in the same frame can have finished before our turn.
+      const ready = getCachedSvg(cacheKey);
+      if (ready !== undefined) {
+        setResult({ key: cacheKey, svg: ready });
+        return;
+      }
       const mod = await loadMermaid();
       if (cancelled) return;
       const m = mod.default;
@@ -112,25 +128,28 @@ function MermaidDiagram({
       const rendered = await m.render(id, source);
       if (cancelled) return;
       setCachedSvg(cacheKey, rendered.svg);
-      setSvg(rendered.svg);
+      setResult({ key: cacheKey, svg: rendered.svg });
     };
     const job = renderSerial.then(run, run);
     renderSerial = job.catch(() => undefined);
-    job.catch((err: unknown) => {
-      if (cancelled) return;
-      setSvg("");
-      setError(err instanceof Error ? err.message : "Mermaid 다이어그램을 그리지 못했습니다.");
+    job.catch(() => {
+      if (!cancelled) setResult({ key: cacheKey });
     });
     return () => {
       cancelled = true;
     };
   }, [source, dark, cacheKey, incomplete, uid]);
 
+  useEffect(() => {
+    if (!copied) return;
+    const id = window.setTimeout(() => setCopied(false), 1400);
+    return () => window.clearTimeout(id);
+  }, [copied]);
+
   async function copySource() {
     const ok = await writeClipboard(source, "Mermaid 원본 복사");
     if (!ok) return;
     setCopied(true);
-    window.setTimeout(() => setCopied(false), 1400);
   }
 
   if (incomplete) {

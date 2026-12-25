@@ -62,6 +62,7 @@ export const LeftSidebar = memo(function LeftSidebar({ mobile }: { mobile?: bool
 
   const [renameTarget, setRenameTarget] = useState<Session | null>(null);
   const [renameText, setRenameText] = useState("");
+  const [renaming, setRenaming] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Session | null>(null);
   const [unregisterTarget, setUnregisterTarget] = useState<Project | null>(null);
   // Unregistering drops the unsaved editor buffers of the project's workspaces.
@@ -202,8 +203,13 @@ export const LeftSidebar = memo(function LeftSidebar({ mobile }: { mobile?: bool
 
   async function submitRename(e: React.FormEvent) {
     e.preventDefault();
-    if (!renameTarget || !renameText.trim()) return;
-    if (await renameSession(renameTarget, renameText)) setRenameTarget(null);
+    if (!renameTarget || !renameText.trim() || renaming) return;
+    setRenaming(true);
+    try {
+      if (await renameSession(renameTarget, renameText)) setRenameTarget(null);
+    } finally {
+      setRenaming(false);
+    }
   }
 
   const dialogs = useMemo<SessionRowDialogs>(() => {
@@ -436,11 +442,13 @@ export const LeftSidebar = memo(function LeftSidebar({ mobile }: { mobile?: bool
       {/* Rename Modal */}
       <Modal
         open={Boolean(renameTarget)}
-        onOpenChange={(open) => { if (!open) setRenameTarget(null); }}
+        onOpenChange={(open) => { if (!open && !renaming) setRenameTarget(null); }}
         title="세션 이름 변경"
       >
         <form onSubmit={submitRename} className="space-y-3">
           <Input
+            aria-label="새 세션 이름"
+            disabled={renaming}
             value={renameText}
             onChange={(e) => setRenameText(e.target.value)}
             onKeyDown={renameKeyDown}
@@ -448,8 +456,8 @@ export const LeftSidebar = memo(function LeftSidebar({ mobile }: { mobile?: bool
             autoFocus
           />
           <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => setRenameTarget(null)}>취소</Button>
-            <Button type="submit" variant="primary" disabled={!renameText.trim()}>저장</Button>
+            <Button variant="ghost" disabled={renaming} onClick={() => setRenameTarget(null)}>취소</Button>
+            <Button type="submit" variant="primary" disabled={renaming || !renameText.trim()}>저장</Button>
           </div>
         </form>
       </Modal>

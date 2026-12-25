@@ -1,0 +1,198 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { beforeEach, expect, it, vi } from "vitest";
+import { componentFixture, input, pending, project, provider, session, type Call } from "../../tests/component-fixture";
+import { BOUNDARY_TERMS as text, grantsPath, PROJECT_SCOPE_FEATURE, SAVED_GRANTS_PATH, transfersPath } from "../lib/project-boundary";
+import { connectEventStream, disconnectEventStream, useAppStore } from "../store/app-store";
+import { hasApprovals } from "../store/boundary-transfers";
+import { useToasts } from "../store/toast-store";
+import { BoundaryGrantsChip, BoundaryTransfers, ReferencePicker, SavedGrantRows } from "./ProjectBoundary";
+
+const other = {
+  ...project, id: "other", name: "수첩",
+  workspaces: [{ id: "old", host: "h", directory: "/old" }, { id: "new", host: "h", directory: "/new" }],
+};
+const second = { ...session, title: "정리", key: "fixture~ses_2", native: "ses_2", project: other.id, workspace: "old" };
+const request = {
+  id: "ask", session: session.key, kind: "file", value: "readme.txt", sourceWorkspace: "old",
+  targetName: other.name, target: other.id, status: "pending",
+};
+const grant = { id: "g1", session: session.key, origin: session.key, target: other.id, targetName: other.name, pattern: "docs/*", created: Date.now() };
+let response: (r: Call) => unknown;
+const { get, click, render, writes, calls } = componentFixture(req => response(req));
+
+beforeEach(() => {
+  useAppStore.setState({ projects: [project, other], features: [PROJECT_SCOPE_FEATURE], sessions: [session, second, { ...second, key: "review", readOnlyReview: true }] });
+  response = () => ({});
+});
+
+it("never restores a previous session's transfer or grant when both reads finish late", async () => {
+  const delayed = pending<unknown>();
+  response = ({ url }) => url === grantsPath(session.key) || url === transfersPath(session.key)
+    ? delayed.promise : { transfers: [], grants: [], session: second.key };
+  const show = (key: string) => render(<>
+    <BoundaryTransfers session={{ key }} tick={0} />
+    <BoundaryGrantsChip session={{ key }} />
+  </>);
+  await show(session.key);
+  await show(second.key);
+  await act(async () => { delayed.resolve({ transfers: [request], grants: [grant], session: session.key }); });
+  expect(document.querySelectorAll("[data-boundary]")).toHaveLength(0);
+  expect(writes()).toEqual([]);
+});
+
+it("keeps the latest transfer after an older refresh and records only a confirmed answer", async () => {
+  const delayed = pending<unknown>();
+  let reads = 0;
+  response = ({ method }) => {
+    if (method === "POST") return { ...request, status: "approved" };
+    if (++reads === 1) return delayed.promise;
+    return { transfers: reads === 2 ? [request] : [] };
+  };
+  await render(<BoundaryTransfers session={session} tick={0} />);
+  await render(<BoundaryTransfers session={session} tick={1} />);
+  await act(async () => { delayed.resolve({ transfers: [] }); });
+  expect(get('[data-boundary="transfer"]').textContent).toContain(request.value);
+  expect(hasApprovals(session.key)).toBe(false);
+  await click(text.once);
+  expect(writes()[0]).toMatchObject({ url: transfersPath(session.key, request.id), method: "POST", body: { action: "once" } });
+  expect(hasApprovals(session.key)).toBe(true);
+  expect(document.querySelector('[data-boundary="transfer"]')).toBeNull();
+});
+
+it("keeps a refused answer readable and lets the user reject without sending the content", async () => {
+  let attempts = 0;
+  response = ({ method }) => {
+    if (method === "POST") return ++attempts === 1 ? new Response("재시도", { status: 409 }) : {};
+    return { transfers: attempts < 2 ? [{ ...request, kind: "session", sourceName: second.title }] : [] };
+  };
+  await render(<BoundaryTransfers session={session} tick={0} />);
+  await click(text.once);
+  expect(get('[data-boundary="transfer"]').textContent).toContain(second.title);
+  expect(useToasts.getState().items.at(-1)?.title).toBe(text.transferFailed);
+  await click(text.reject);
+  expect(writes().map(c => c.body)).toEqual([{ action: "once" }, { action: "reject" }]);
+  expect(hasApprovals(session.key)).toBe(false);
+});
+
+it("counts only active grants, shows a child session and reloads the ledger after revocation", async () => {
+  let revoked = false;
+  response = ({ method }) => {
+    if (method === "DELETE") revoked = true;
+    return { session: session.key, grants: revoked ? [] : [grant, { ...grant, id: "g2", origin: "child", invalid: "gone" }] };
+  };
+  await render(<BoundaryGrantsChip session={session} />);
+  const chip = get('[data-boundary="grants"]');
+  expect(chip.textContent).toContain(text.chip + " 1");
+  await click(chip);
+  const list = get('[data-boundary="grant-list"]');
+  expect(list.textContent).toContain(text.invalid);
+  expect(list.textContent).toContain(text.subagent);
+  await click(list.querySelector("button")!);
+  expect(writes()[0]).toMatchObject({ url: grantsPath(session.key) + "/g1", method: "DELETE" });
+  expect(document.querySelector('[data-boundary="grants"]')).toBeNull();
+});
+
+it("filters saved entries by both project and provider and leaves failed revocations visible", async () => {
+  const saved = { id: "item", provider: provider.id, project: project.id, action: "read", resource: "notes", opens: [other.name], found: Date.now() };
+  response = ({ method }) => method === "DELETE" ? new Response("다시", { status: 503 }) : {
+    open: [saved, { ...saved, id: "wrong", provider: "missing" }, { ...saved, id: "other", project: "else" }],
+    removed: [{ ...saved, id: "old", removed: Date.now() }],
+  };
+  await render(<SavedGrantRows project={project.id} provider={provider.id} />);
+  expect(document.querySelectorAll('[data-boundary="saved-revoke"]')).toHaveLength(1);
+  expect(document.body.textContent).toContain(text.savedRemovedTitle);
+  await click(get('[data-boundary="saved-revoke"]'));
+  expect(writes()[0]).toMatchObject({ method: "DELETE", url: SAVED_GRANTS_PATH + "/" + provider.id + "/item" });
+  expect(useToasts.getState().items.at(-1)?.title).toBe(text.savedRevokeFailed);
+  expect(document.body.textContent).toContain(other.name);
+});
+
+it("removes previous paths before the next workspace's file list has arrived", async () => {
+  vi.useFakeTimers();
+  const pick = vi.fn();
+  const close = vi.fn();
+  response = ({ url }) => url.includes("mode=name") ? { matches: [{ path: "new.ts" }] }
+    : { entries: [{ kind: "file", path: "old.ts" }, { kind: "directory", path: "skip" }] };
+  await render(<ReferencePicker session={session} open onOpenChange={close} onPick={pick} />);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(document.body.textContent).toContain("old.ts");
+  const select = get<HTMLSelectElement>("select");
+  act(() => {
+    select.value = "new";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(document.body.textContent).not.toContain("old.ts");
+  await input(get<HTMLInputElement>("input"), "new");
+  await act(async () => { await vi.advanceTimersByTimeAsync(160); });
+  await click("new.ts");
+  expect(pick).toHaveBeenCalledWith(expect.objectContaining({ kind: "file", workspace: "new", value: "new.ts" }));
+  expect(close).toHaveBeenCalledWith(false);
+});
+
+it("offers another session's result but omits this session and read-only reviews", async () => {
+  const pick = vi.fn();
+  await render(<ReferencePicker session={session} open onOpenChange={vi.fn()} onPick={pick} />);
+  await click(text.pickerSessions);
+  await input(get<HTMLInputElement>("input"), "없음");
+  expect(document.body.textContent).toContain(text.pickerNoSessions);
+  await input(get<HTMLInputElement>("input"), second.title);
+  const results = Array.from(document.querySelectorAll("button")).filter(e => e.textContent?.includes(second.title));
+  expect(results).toHaveLength(1);
+  await click(results[0]);
+  expect(pick).toHaveBeenCalledWith(expect.objectContaining({ kind: "session", workspace: second.workspace, value: second.key }));
+  expect(writes()).toEqual([]);
+});
+
+it("refreshes only affected ledgers on a session, root-session or provider event", async () => {
+  let stream!: EventTarget;
+  vi.stubGlobal("EventSource", class extends EventTarget {
+    static OPEN = 1;
+    readyState = 1;
+    constructor() { super(); stream = this; }
+    close() { this.readyState = 2; }
+  });
+  response = ({ url }) => url === grantsPath(session.key) ? { session: "parent", grants: [grant] } : {};
+  connectEventStream([session.key]);
+  try {
+    await render(<>
+      <BoundaryGrantsChip session={session} />
+      <BoundaryTransfers session={session} tick={0} />
+      <SavedGrantRows provider={provider.id} />
+    </>);
+    const publish = async (info: object) => {
+      const before = calls.length;
+      await act(async () => { stream.dispatchEvent(new MessageEvent("boundary", { data: JSON.stringify(info) })); });
+      return calls.slice(before).map(c => c.url).sort();
+    };
+    expect(await publish({ session: second.key })).toEqual([]);
+    expect(await publish({ session: "parent" })).toEqual([grantsPath(session.key)]);
+    expect(await publish({ session: session.key })).toEqual([transfersPath(session.key), grantsPath(session.key)]);
+    expect(await publish({ provider: provider.id })).toEqual([SAVED_GRANTS_PATH]);
+  } finally {
+    disconnectEventStream();
+  }
+});
+
+it("distinguishes a saved grant read error from an empty list", async () => {
+  response = () => new Response("확인 실패", { status: 503 });
+  await render(<SavedGrantRows project={project.id} />);
+  expect(document.body.textContent).toContain(text.savedReadFailed);
+  expect(writes()).toEqual([]);
+});
+
+it("keeps the newest non-review results first even without another eligible directory", async () => {
+  const pick = vi.fn();
+  useAppStore.setState({ projects: [project], sessions: [session, { ...session, key: "a", title: "이전", updated: 1 },
+    { ...session, key: "b", title: "", updated: 2 }] });
+  const picker = (open: boolean) => <ReferencePicker session={session} open={open} onOpenChange={vi.fn()} onPick={pick} />;
+  await render(picker(false));
+  expect(document.querySelector("select")).toBeNull();
+  await render(picker(true));
+  expect(document.body.textContent).toContain(text.pickerNoWorkspaces);
+  await click(text.pickerSessions);
+  const rows = Array.from(document.querySelectorAll("button")).filter(b => b.textContent?.includes(project.name));
+  expect(rows.map(b => b.textContent)).toEqual(["제목 없는 세션" + project.name, "이전" + project.name]);
+  await click(rows[0]);
+  expect(pick).toHaveBeenCalledWith(expect.objectContaining({ kind: "session", workspace: "w", value: "b" }));
+});

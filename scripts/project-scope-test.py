@@ -398,8 +398,17 @@ def answer(item, action):
     return request(path, {"epoch": item["epoch"], "version": item["version"], "action": action})
 
 
-def finished(model, key, nonce, timeout=60):
+def completed_runs(key):
+    rows = api(session_path(key) + "/execution")["items"]
+    return {row["id"] for row in rows if row["kind"] == "run" and row["status"] == "succeeded"}
+
+
+def finished(model, key, nonce, timeout=60, *, after=None):
     wait_until(lambda: model.answered(nonce), timeout=timeout, message=f"the model never answered {nonce}")
+    # A one-shot model can finish while the Daemon still sees the idle
+    # session from before this turn. Wait for this run before the next POST.
+    if after is not None:
+        wait_until(lambda: completed_runs(key) - after, timeout=timeout, message=f"{key}: no completed run for {nonce}")
     idle(key)
 
 
@@ -764,7 +773,7 @@ def transfer(model, p, version, at):
     key = new_session(p, at["a"]["id"], at["main"], f"Scope transfer {version}")
     source = new_session(p, at["b"]["id"], at["bws"], f"Scope source {version}")
     said = prompt(model, source, "say")
-    finished(model, source, said)
+    finished(model, source, said, after=set())
     for kind, value, workspace, mark in (("file", "secret.txt", at["bws"], "secret"),
                                          ("session", source, at["bws"], "result")):
         refs = {"references": [{"kind": kind, "value": value, "workspace": workspace}]}
@@ -780,14 +789,15 @@ def transfer(model, p, version, at):
         assert [(t["id"], t["kind"], t["targetName"]) for t in pending] == [(approval, kind, at["betaName"])], pending
         answered = api(f"{session_path(key)}/boundary/{quote(approval, safe='')}", {"action": "once"})
         assert answered["status"] == "approved", answered
+        before = completed_runs(key)
         status, _, data = send(key, f"{MARKER} {nonce} plain", {**refs, "grants": [approval]})
         assert status == 202, (status, data[:300])
-        finished(model, key, nonce)
+        finished(model, key, nonce, after=before)
         seen = model.saw(nonce, "secret") if mark == "secret" else any(said in s["results"] for s in model.of(nonce))
         assert seen, f"the approved {kind} did not reach the model"
         # The approval was used once.
         status, headers, _ = send(key, f"{MARKER} {secrets.token_hex(4)} plain", {**refs, "grants": [approval]})
-        assert status == 409 and headers.get("ez-error") == "project-boundary", status
+        assert status == 409 and headers.get("ez-error") == "project-boundary", (status, headers.get("ez-error"))
         api(f"{session_path(key)}/boundary/{quote(headers['ez-approval'], safe='')}", {"action": "reject"})
     nonce = prompt(model, key, "plain", "", {"references": [{"kind": "file", "value": "w2.txt", "workspace": at["w2"]}]})
     finished(model, key, nonce)
@@ -853,9 +863,10 @@ def latency(model, version, p, keys, timings):
     for key in keys:
         for _ in range(3):
             nonce = secrets.token_hex(4)
+            before = completed_runs(key)
             status, _, data = send(key, f"{MARKER} {nonce} plain", timings=accepts)
             assert status == 202, (status, data[:200])
-            finished(model, key, nonce)
+            finished(model, key, nonce, after=before)
     note(version, "latency: the check's Native read of a session median {:.1f} ms (n={}); a prompt accepted median "
                   "{:.1f} ms (n={}); the first prompt of a session without the rules (read, PATCH, read back) {:.1f} ms".format(
                       statistics.median(reads) * 1000, len(reads), statistics.median(accepts) * 1000, len(accepts),

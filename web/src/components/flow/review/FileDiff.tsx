@@ -16,7 +16,7 @@ import { HunkView } from "./HunkView";
 import type { HunkAction } from "./hunk-actions";
 import { useReview } from "./review-context";
 import { focusLine, useLinePicking } from "./use-line-picking";
-import { useRead } from "./use-read";
+import { useRead } from "../../../lib/use-read";
 import type { Staging } from "./use-staging";
 
 /** GET /api/workspaces/{id}/diff */

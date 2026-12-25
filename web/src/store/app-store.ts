@@ -414,8 +414,8 @@ interface AppState {
 
 let activeES: EventSource | null = null;
 let activeClientId = "";
-let subscribedKeys: string[] = [];
-let updatingSubscription: EventSource | null = null;
+let watchedKeys: string[] = [];
+let subscriptionUpdate: AbortController | null = null;
 let hasReceivedSnapshot = false;
 
 function generateStreamClientId(): string {
@@ -738,64 +738,48 @@ export function reconnectEventStreamNow() {
   supervisor.retryNow();
 }
 
+// Keep the current selection even while a PUT is waiting for a reply.
+// A retry, a new EventSource and the next PUT all use these same keys.
+function sameSelection(keys: string[]) {
+  return keys.length === watchedKeys.length && keys.every((key, i) => key === watchedKeys[i]);
+}
+
 export function connectEventStream(sessionKeys: string[]) {
-  const unique = Array.from(new Set(sessionKeys.filter(Boolean))).slice(0, 2);
-  const sig = unique.join("|");
-  // Waiting out a backoff: the next attempt uses the latest keys.
-  if (!activeES && supervisor.status === "reconnecting") {
-    subscribedKeys = unique;
-    return;
-  }
-  if (activeES && sig === subscribedKeys.join("|")) {
-    return;
-  }
-
-  // Keep the existing EventSource alive and update watched session keys dynamically
-  // via PUT /api/events/subscription (zero teardown, zero redundant snapshot storm).
+  const next = Array.from(new Set(sessionKeys.filter(Boolean))).slice(0, 2);
+  if (activeES && sameSelection(next)) return;
+  watchedKeys = next;
+  if (!activeES && supervisor.status === "reconnecting") return;
+  if (activeES && activeES.readyState === EventSource.CONNECTING) return;
   if (activeES && activeES.readyState === EventSource.OPEN && activeClientId) {
-    if (updatingSubscription === activeES) {
-      pendingSubscription = unique;
-      return;
-    }
-    flushSubscriptionUpdate(activeES, unique);
+    if (!subscriptionUpdate) updateSubscription(activeES);
     return;
   }
-  if (activeES && activeES.readyState === EventSource.CONNECTING) {
-    subscribedKeys = unique;
-    pendingSubscription = unique;
-    return;
-  }
-
-  subscribedKeys = unique;
-  pendingSubscription = null;
   supervisor.start();
 }
 
-let pendingSubscription: string[] | null = null;
-
-function flushSubscriptionUpdate(stream: EventSource, keys: string[]) {
-  updatingSubscription = stream;
-  subscribedKeys = keys;
+// A changed selection and a request to recover missing text both use the
+// same endpoint. Only one request may change the stream at a time.
+function updateSubscription(stream: EventSource, recoverText = false) {
+  const keys = watchedKeys;
+  const request = new AbortController();
+  subscriptionUpdate = request;
   void api("/api/events/subscription", {
     method: "PUT",
     body: { clientId: activeClientId, sessions: keys },
+    signal: request.signal,
+    // A local subscription change makes no Native calls. Bound the time
+    // the next selection waits behind it like the reconnect probe.
+    timeoutMs: 10_000,
   }).catch(() => {
-    // Fallback to clean reconnect if daemon restarted or stream wasn't registered.
-    if (activeES === stream) {
-      pendingSubscription = null;
-      closeStream();
-      subscribedKeys = keys;
-      supervisor.start();
-    }
+    if (activeES !== stream) return;
+    // The Daemon may no longer know the stream's client ID.
+    if (!recoverText) supervisor.start();
+    notifyResyncListeners();
   }).finally(() => {
-    if (updatingSubscription !== stream) return;
-    updatingSubscription = null;
-    const queued = pendingSubscription;
-    pendingSubscription = null;
-    if (queued && activeES === stream && activeES.readyState === EventSource.OPEN && activeClientId) {
-      if (queued.join("|") !== subscribedKeys.join("|")) {
-        flushSubscriptionUpdate(stream, queued);
-      }
+    if (subscriptionUpdate !== request) return;
+    subscriptionUpdate = null;
+    if (activeES === stream && stream.readyState === EventSource.OPEN && !sameSelection(keys)) {
+      updateSubscription(stream);
     }
   });
 }
@@ -806,17 +790,16 @@ function closeStream() {
     activeES = null;
   }
   activeClientId = "";
-  updatingSubscription = null;
-  pendingSubscription = null;
+  subscriptionUpdate?.abort();
+  subscriptionUpdate = null;
   hasReceivedSnapshot = false;
 }
 
-// Creates the EventSource for `subscribedKeys`. Only the supervisor calls
+// Creates the EventSource for `watchedKeys`. Only the supervisor calls
 // this, so there is never more than one stream.
 function openStream() {
   closeStream();
-  const unique = subscribedKeys;
-  const sig = unique.join("|");
+  const initial = watchedKeys;
   activeClientId = generateStreamClientId();
 
   const params = new URLSearchParams({
@@ -824,7 +807,7 @@ function openStream() {
     textDelta: "1",
     clientId: activeClientId,
   });
-  for (const key of unique) {
+  for (const key of initial) {
     params.append("session", key);
   }
   const url = `/api/events?${params.toString()}`;
@@ -848,22 +831,8 @@ function openStream() {
 
   es.onopen = () => {
     if (activeES !== es) return;
-    // Native EventSource reconnects to its original URL after a Gateway outage.
-    if (pendingSubscription && activeClientId) {
-      const queued = pendingSubscription;
-      pendingSubscription = null;
-      supervisor.opened();
-      if (queued.join("|") !== sig) {
-        flushSubscriptionUpdate(es, queued);
-      }
-      return;
-    }
-    if (subscribedKeys.join("|") !== sig) {
-      supervisor.start();
-      notifyResyncListeners();
-      return;
-    }
     supervisor.opened();
+    if (!sameSelection(initial) && !subscriptionUpdate) updateSubscription(es);
   };
 
   on("heartbeat", () => {});
@@ -1054,25 +1023,14 @@ function openStream() {
  * stream after a delta gap. Returns false when no stream can be updated.
  */
 export function requestStreamSnapshot(): boolean {
-  if (!activeES || activeES.readyState !== EventSource.OPEN || !activeClientId || updatingSubscription) return false;
-  const stream = activeES;
-  updatingSubscription = stream;
-  void api("/api/events/subscription", {
-    method: "PUT",
-    body: { clientId: activeClientId, sessions: subscribedKeys },
-  })
-    .catch(() => {
-      if (activeES === stream) notifyResyncListeners();
-    })
-    .finally(() => {
-      if (updatingSubscription === stream) updatingSubscription = null;
-    });
+  if (!activeES || activeES.readyState !== EventSource.OPEN || !activeClientId || subscriptionUpdate) return false;
+  updateSubscription(activeES, true);
   return true;
 }
 
 export function disconnectEventStream() {
   supervisor.stop();
-  subscribedKeys = [];
+  watchedKeys = [];
 }
 
 /** How many things wait for the user: requests to answer and schedules whose target is gone. */

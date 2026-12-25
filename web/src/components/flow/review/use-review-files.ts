@@ -5,7 +5,7 @@ import { fetchChanges } from "../../../lib/flow";
 import { useWorkspaceFlow, workspaceFlow } from "../../../store/flow";
 import { useWorkspaceGit, workspaceGit, type GitChange } from "../../../store/workspace-git";
 import type { ReviewFile } from "./FileList";
-import { useRead } from "./use-read";
+import { useRead } from "../../../lib/use-read";
 
 export type ReviewView = "base" | "open";
 
