@@ -7,7 +7,7 @@ import { changeOf, clashes, givenUp, keptOver, leftAfter, typed, type NoteField 
 import { createNote, fetchNote, TASK_CHANGED, updateNote, type Note, type NoteChange } from "../../lib/work";
 import { useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
-import { noteArrived, useWork } from "../../store/work";
+import { noteArrived, useListedNotes } from "../../store/work";
 import { refusalText } from "../../store/work-actions";
 import { attemptCreation, draftKey, keepWorkDraft, useWorkDraft, workDraft, type WorkDraft } from "../../store/work-drafts";
 
@@ -17,7 +17,7 @@ const TRIES = 4;
 export function useNoteEditor({ project, id, onMade }: { project: string; id: string; onMade: (project: string, id: string) => void }) {
   const key = draftKey("note", id);
   const draft = useWorkDraft(key);
-  const row = useWork((s) => s.notes.find((n) => n.id === id));
+  const row = useListedNotes(project).find((n) => n.id === id);
   const [note, setNote] = useState<Note>();
   const [problem, setProblem] = useState<{ gone: boolean; text: string }>();
   const [refusal, setRefusal] = useState("");

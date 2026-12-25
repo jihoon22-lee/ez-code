@@ -215,8 +215,29 @@ func (t *taskService) lists(w http.ResponseWriter, r *http.Request) {
 	out := struct {
 		Projects []projectWork `json:"projects"`
 	}{make([]projectWork, 0, len(placed))}
+	// An overview has no note text or closed tasks. Keep the menu and the
+	// tasks of visible sessions exact even when the browser hides repeats.
+	today := r.URL.Query().Get("overview")
+	var sessions []string
+	if today != "" {
+		if _, err := time.Parse(time.DateOnly, today); err != nil {
+			refuseTask(w, errTaskRequest)
+			return
+		}
+		t.s.mu.Lock()
+		sessions = make([]string, 0, len(t.s.sessions))
+		for _, row := range t.s.sessions {
+			sessions = append(sessions, row.storedKey())
+		}
+		t.s.mu.Unlock()
+	}
 	for _, p := range placed {
-		list, err := t.store.List(r.Context(), p.place)
+		var list tasks.List
+		if today != "" {
+			list, err = t.store.Overview(r.Context(), p.place, today, sessions)
+		} else {
+			list, err = t.store.List(r.Context(), p.place)
+		}
 		if err != nil {
 			refuseTask(w, err)
 			return

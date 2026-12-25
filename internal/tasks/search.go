@@ -3,7 +3,6 @@ package tasks
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"slices"
 	"strings"
 	"unicode"
@@ -56,7 +55,8 @@ func newQuery(text string) (query, error) {
 // first word that is not in the title stands in texts[in], behind at runes. in
 // is 0 when the title has them all.
 func (q query) find(texts []string) (in, at int, ok bool) {
-	words := slices.Clone(q.words)
+	var small [8]string
+	words := append(small[:0], q.words...)
 	for i, text := range texts {
 		if q.cased {
 			text = fold(text)
@@ -106,93 +106,110 @@ func (s *Store) Search(ctx context.Context, places []string, query string, limit
 	return s.search(ctx, places, "", "", query, limit)
 }
 
+type found struct {
+	Hit
+	rank    int
+	updated int64
+}
+
+func compareHits(a, b found) int {
+	return cmp.Or(cmp.Compare(a.rank, b.rank), cmp.Compare(b.updated, a.updated), cmp.Compare(a.ID, b.ID))
+}
+
 // search is Search among one kind of item and, of tasks, one status. "" is any.
 func (s *Store) search(ctx context.Context, places []string, kind, status, text string, limit int) ([]Hit, error) {
 	q, err := newQuery(text)
-	if err != nil || len(q.words) == 0 {
+	if err != nil || len(q.words) == 0 || len(places) == 0 {
 		return []Hit{}, err
 	}
-	names, err := json.Marshal(places)
-	if err != nil {
-		return nil, err
+	if limit <= 0 || limit > maxHits {
+		limit = maxHits
 	}
-	type found struct {
-		Hit
-		rank    int
-		updated int64
-		text    string // the excerpt is made from
-		at      int
-	}
-	var all []found
-	add := func(h Hit, updated int64, texts ...string) {
-		in, at, ok := q.find(texts)
-		if !ok {
-			return
+	best := make([]found, 0, limit)
+	cased := q.cased
+	q.cased = false // fields are folded once, on demand
+	visit := func(d *document) error {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		rank := min(in, 1)
-		if h.Status == Done {
-			rank += 2
+		if status != "" && d.Kind == "task" && d.Status != status {
+			return nil
 		}
-		all = append(all, found{h, rank, updated, texts[max(in, 1)], at})
-	}
-	tasks := func(v view) error {
-		return v.each(func(scan func(...any) error) error {
-			h := Hit{Kind: "task"}
-			var updated int64
-			var body, criteria, comments string
-			if err := scan(&h.Place, &h.ID, &h.Number, &h.Title, &h.Status, &updated, &body, &criteria, &comments); err != nil {
-				return err
+		candidate := found{Hit: d.Hit, updated: d.updated}
+		if d.Status == Done {
+			candidate.rank = 2
+		}
+		var in, at int
+		if len(best) == limit {
+			worst := best[limit-1]
+			if compareHits(candidate, worst) >= 0 {
+				return nil
 			}
-			list, err := readChecklist(criteria)
+			body := candidate
+			body.rank++
+			if compareHits(body, worst) >= 0 {
+				title := d.Title
+				if cased {
+					title = fold(title)
+				}
+				if _, _, ok := q.find([]string{title}); !ok {
+					return nil
+				}
+				in = -1
+			}
+		}
+		if in == 0 {
+			var ok bool
+			in, at, ok = q.find(d.fields(cased))
+			if !ok {
+				return nil
+			}
+			if in > 0 {
+				candidate.rank++
+			}
+		}
+		slot, _ := slices.BinarySearchFunc(best, candidate, compareHits)
+		if slot == limit {
+			return nil
+		}
+		candidate.Excerpt = strings.Clone(around(d.texts[max(in, 1)], at))
+		if len(best) == limit {
+			best = best[:limit-1]
+		}
+		best = slices.Insert(best, slot, candidate)
+		return nil
+	}
+	err = s.read(ctx, "", func(v view) error {
+		seen := make(map[string]bool, len(places))
+		for _, place := range places {
+			if seen[place] {
+				continue
+			}
+			seen[place] = true
+			v.place = place
+			ver, err := v.version()
 			if err != nil {
 				return err
 			}
-			texts := []string{h.Title, body, comments}
-			for _, c := range list.Items {
-				texts = append(texts, c.Text)
+			if kind != "note" {
+				if err := s.documents(v, ver, "task", visit); err != nil {
+					return err
+				}
 			}
-			add(h, updated, texts...)
-			return nil
-		}, `SELECT place,id,number,title,status,updated,body,criteria,
-			coalesce((SELECT group_concat(detail->>'text', char(10)) FROM task_history WHERE item=tasks.id AND kind='comment'),'')
-			FROM tasks WHERE place IN (SELECT value FROM json_each(?1)) AND (?2='' OR status=?2)`, string(names), status)
-	}
-	notes := func(v view) error {
-		return v.each(func(scan func(...any) error) error {
-			h := Hit{Kind: "note"}
-			var updated int64
-			var body string
-			if err := scan(&h.Place, &h.ID, &h.Title, &updated, &body); err != nil {
-				return err
+			if kind != "task" {
+				if err := s.documents(v, ver, "note", visit); err != nil {
+					return err
+				}
 			}
-			add(h, updated, h.Title, body)
-			return nil
-		}, "SELECT place,id,title,updated,body FROM notes WHERE place IN (SELECT value FROM json_each(?))", string(names))
-	}
-	err = s.read(ctx, "", func(v view) error {
-		if kind != "note" {
-			if err := tasks(v); err != nil {
-				return err
-			}
-		}
-		if kind != "task" {
-			return notes(v)
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	slices.SortFunc(all, func(a, b found) int {
-		return cmp.Or(cmp.Compare(a.rank, b.rank), cmp.Compare(b.updated, a.updated), cmp.Compare(a.ID, b.ID))
-	})
-	if limit <= 0 || limit > maxHits {
-		limit = maxHits
+	out := make([]Hit, len(best))
+	for i := range out {
+		out[i] = best[i].Hit
 	}
-	hits := make([]Hit, min(limit, len(all)))
-	for i := range hits {
-		hits[i] = all[i].Hit
-		hits[i].Excerpt = around(all[i].text, all[i].at)
-	}
-	return hits, nil
+	return out, nil
 }

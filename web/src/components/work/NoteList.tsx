@@ -6,19 +6,19 @@ import { excerptText } from "../../lib/note-text";
 import { cn } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
 import { useUI } from "../../store/ui-store";
-import { useWork, type ListedNote } from "../../store/work";
+import { useListedNotes, type ListedNote } from "../../store/work";
 import { Ago } from "../../ui/elapsed";
 import { Button, EmptyState } from "../../ui/primitives";
 import { useGrowing } from "./use-growing";
 
 export function NoteList({ project }: { project: string }) {
-  const all = useWork((s) => s.notes);
+  const all = useListedNotes(project);
   const projects = useAppStore((s) => s.projects);
   const open = useUI((s) => (s.workItem?.kind === "note" ? s.workItem.id : ""));
   // The store has them in this order for each Project; here it is one for all.
   const notes = useMemo(
-    () => all.filter((n) => !project || n.project === project).sort((a, b) => Number(b.pinned ?? false) - Number(a.pinned ?? false) || b.updated - a.updated),
-    [all, project],
+    () => [...all].sort((a, b) => Number(b.pinned ?? false) - Number(a.pinned ?? false) || b.updated - a.updated),
+    [all],
   );
   const shown = useGrowing(notes.length);
   const names = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);

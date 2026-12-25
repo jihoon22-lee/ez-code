@@ -19,7 +19,8 @@ type Store struct {
 	changed func(place string)
 	// turn is held by the one change under way. The others wait here and not
 	// in SQLite, where each would keep a connection from the rest of ez-code.
-	turn chan struct{}
+	turn  chan struct{}
+	cache snapshots
 }
 
 // New returns the store in db, which the caller has given the tables of Schema

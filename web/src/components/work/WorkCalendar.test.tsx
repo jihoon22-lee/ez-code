@@ -13,13 +13,14 @@ const task = (id: string, over: Partial<TaskRow>): TaskRow => ({
   id, number: 1, title: id, status: "todo", priority: 0, author: "user", revision: 1, created: 1, updated: 1, links: [], ...over,
 });
 const schedule = (id: string, where: string, title: string) => ({ id, project: where, title, text: "", repeat: "daily", days: 0, minute: 540, at: 0 });
+let extra: TaskRow[] = [];
 let calendar: (from: string) => ScheduleCalendar | Response;
 
 const { calls, get, button, render, click } = componentFixture(({ url }) => {
   if (url.startsWith("/api/work")) {
     return {
       projects: [
-        { project: "p", tasks: [task("마감 작업", { due: "2026-12-24" }), task("시작 작업", { starts: "2026-12-25", due: "2027-01-05" })], notes: [], closed: 0 },
+        { project: "p", tasks: [...extra, task("마감 작업", { due: "2026-12-24" }), task("시작 작업", { starts: "2026-12-25", due: "2027-01-05" })], notes: [], closed: 0 },
         { project: "q", tasks: [task("다른 작업", { due: "2026-12-24" })], notes: [], closed: 0 },
       ],
     };
@@ -31,6 +32,7 @@ const shown = () => Array.from(document.querySelectorAll<HTMLElement>("[data-cal
 const chosen = () => get('[role="gridcell"][aria-selected="true"]');
 
 beforeEach(async () => {
+  extra = [];
   vi.useFakeTimers({ now: NOW });
   // The Daemon's clock is a day's part away from any browser's.
   const offset = -new Date(NOW).getTimezoneOffset() + 90;
@@ -82,4 +84,19 @@ it("adds a task that is due on the chosen day", async () => {
   await click(get('[data-day="2026-12-30"]'));
   await click(button("마감일이 12월 30일 (수)인 작업 추가"));
   expect(useUI.getState().workDialog).toEqual({ kind: "new", project: "p", draft: { due: "2026-12-30" } });
+});
+
+it("draws a busy day a page at a time and continues the keyboard on the next row", async () => {
+  extra = Array.from({ length: 649 }, (_, i) => task("t" + i, { number: i + 3, due: "2026-12-24" }));
+  await act(async () => reloadWork());
+  await render(<WorkCalendar project="p" />);
+  expect(shown()).toHaveLength(24);
+  await click("더 보기 · 627개 남음");
+  expect(shown()).toHaveLength(48);
+  expect((document.activeElement as HTMLElement).dataset.calendarItem).toBe(shown()[24]);
+  chosen().focus();
+  await key(chosen(), "ArrowRight");
+  expect(shown()).toEqual(["start-시작 작업"]);
+  await key(chosen(), "ArrowLeft");
+  expect(shown()).toHaveLength(24);
 });

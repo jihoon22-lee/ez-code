@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, ListTodo } from "lucide-react";
 import { groupTasks, type TaskStatus } from "../../lib/work";
-import { useWork, type ListedTask } from "../../store/work";
+import { useListedTasks, type ListedTask } from "../../store/work";
 import { EmptyState } from "../../ui/primitives";
 import { OlderDone } from "./OlderDone";
 import { StatusMark } from "./parts";
@@ -15,8 +15,7 @@ import { usePlaces } from "./use-places";
 
 /** The tasks of a Project, or of all, by their state. */
 export function TaskList({ project }: { project: string }) {
-  const all = useWork((s) => s.tasks);
-  const tasks = useMemo(() => (project ? all.filter((t) => t.project === project) : all), [all, project]);
+  const tasks = useListedTasks(project);
   const groups = useMemo(() => groupTasks(tasks).filter((g) => g.status !== "done"), [tasks]);
   const done = useDoneTasks(tasks);
   const places = usePlaces(project);

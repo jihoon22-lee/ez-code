@@ -1,17 +1,18 @@
 // Everything on the day that is chosen in the calendar.
+import { memo, useEffect, useRef, useState } from "react";
 import { Plus } from "lucide-react";
-import { buildTaskMenu } from "../../lib/menus/task-menus";
 import { repeatText, type Schedule, type ZoneSpec } from "../../lib/schedules";
 import { cn } from "../../lib/utils";
 import { dayText, dueState } from "../../lib/work";
 import type { CalendarItem } from "../../lib/work-calendar";
 import type { ListedTask } from "../../store/work";
-import { ContextMenuArea } from "../../ui/action-menu";
 import { Button } from "../../ui/primitives";
 import { RowBox } from "../SessionRow";
 import { PriorityMark, StatusMark } from "./parts";
-import { taskActions } from "./task-actions";
+import { TaskMenuArea } from "./TaskMenuArea";
 import { runTime } from "./use-scheduled-runs";
+
+const PAGE = 24;
 
 export function CalendarDayList({
   day,
@@ -36,8 +37,29 @@ export function CalendarDayList({
   onOpen: (item: CalendarItem<ListedTask>) => void;
   onAdd: () => void;
 }) {
+  const [shown, setShown] = useState(PAGE);
+  const section = useRef<HTMLElement>(null);
+  const edge = useRef<HTMLDivElement>(null);
+  const focusNext = useRef(false);
+  const more = items.length > shown;
+  useEffect(() => {
+    // Keyboard users can request another page and continue at its first row.
+    if (focusNext.current) {
+      focusNext.current = false;
+      section.current?.querySelectorAll<HTMLElement>("[data-calendar-item]")[shown - PAGE]?.focus();
+    }
+    const target = edge.current;
+    if (!target || !more || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting && !target.contains(document.activeElement)) setShown(shown + PAGE);
+    }, { root: target.closest("[data-work-scroll]"), rootMargin: "0px 0px 240px" });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [more, shown]);
+
+  const rows = items.slice(0, shown);
   return (
-    <section aria-labelledby="calendar-day" className="space-y-2">
+    <section ref={section} aria-labelledby="calendar-day" className="space-y-2">
       <div className="flex items-center justify-between gap-3">
         <h3 id="calendar-day" className="text-[13.5px] font-semibold text-text">
           {dayText(day, today)}
@@ -50,24 +72,30 @@ export function CalendarDayList({
       {items.length === 0 ? (
         <p className="py-2 text-[12.5px] text-dim">이날은 마감이나 예약이 없습니다.</p>
       ) : (
-        <RowBox>
-          {items.map((item) => {
-            const row = <Row item={item} today={today} schedule={item.kind === "run" ? schedules.get(item.schedule) : undefined} zone={zone} placeOf={placeOf} open={item.kind !== "run" && item.task.id === open} onOpen={onOpen} />;
-            return item.kind === "run" ? (
-              <div key={item.id}>{row}</div>
-            ) : (
-              <ContextMenuArea key={item.id} items={() => buildTaskMenu(item.task, taskActions(item.task))} header={`#${item.task.number} ${item.task.title}`}>
-                <div>{row}</div>
-              </ContextMenuArea>
-            );
-          })}
-        </RowBox>
+        <TaskMenuArea find={(id) => {
+          const item = rows.find((entry) => entry.kind !== "run" && entry.task.id === id);
+          return item && item.kind !== "run" ? item.task : undefined;
+        }}>
+          <RowBox>
+            {rows.map((item) => (
+              <Row key={item.id} item={item} today={today} schedule={item.kind === "run" ? schedules.get(item.schedule) : undefined} zone={zone} placeOf={placeOf} open={item.kind !== "run" && item.task.id === open} onOpen={onOpen} />
+            ))}
+          </RowBox>
+          {more && (
+            <div ref={edge} className="flex justify-center pt-2">
+              <Button onClick={() => {
+                focusNext.current = true;
+                setShown(shown + PAGE);
+              }}>더 보기 · {items.length - shown}개 남음</Button>
+            </div>
+          )}
+        </TaskMenuArea>
       )}
     </section>
   );
 }
 
-function Row({
+const Row = memo(function Row({
   item,
   today,
   schedule,
@@ -92,6 +120,7 @@ function Row({
     <button
       type="button"
       data-calendar-item={item.id}
+      data-calendar-task={task?.id}
       aria-current={open || undefined}
       onClick={() => onOpen(item)}
       className={cn("w-full flex items-start gap-2.5 px-3.5 py-2.5 text-left text-[12.5px] leading-[1.45] cursor-pointer transition-colors -outline-offset-2", open ? "bg-panel2" : "hover:bg-panel2/60")}
@@ -112,4 +141,4 @@ function Row({
       </span>
     </button>
   );
-}
+});

@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 import { assignedSession, dueNow, type TaskRow } from "../../lib/work";
 import { useUI } from "../../store/ui-store";
-import { useWork, type ListedTask } from "../../store/work";
+import { useBriefWork, useWorkStore, type ListedTask } from "../../store/work";
 import { Heading, MoreRows } from "../overview-parts";
 import { useToday } from "./parts";
 import { TaskListRow } from "./TaskListRow";
@@ -22,22 +22,24 @@ export function overviewTasks<T extends TaskRow>(tasks: readonly T[], told: Read
 }
 
 export function OverviewTasks({ told }: { told: ReadonlySet<string> }) {
-  const tasks = useWork((s) => s.tasks);
   const today = useToday();
+  const tasks = useBriefWork(today, (s) => s.tasks);
+  const omittedReview = useWorkStore((s) => s.omittedReview);
+  const omittedDue = useWorkStore((s) => s.omittedDue);
   const places = usePlaces("");
   const { answer, due } = useMemo(() => overviewTasks(tasks, told, today), [tasks, told, today]);
   if (answer.length + due.length === 0) return null;
   return (
     <TaskMenuArea find={(id) => tasks.find((t) => t.id === id)} className="@container/list space-y-6">
-      <Part label="확인할 작업" tasks={answer} places={places} />
-      <Part label="오늘과 지난 마감" tasks={due} places={places} />
+      <Part label="확인할 작업" tasks={answer} omitted={omittedReview} places={places} />
+      <Part label="오늘과 지난 마감" tasks={due} omitted={omittedDue} places={places} />
     </TaskMenuArea>
   );
 }
 
-function Part({ label, tasks, places }: { label: string; tasks: readonly ListedTask[]; places: ReadonlyMap<string, string> }) {
+function Part({ label, tasks, omitted, places }: { label: string; tasks: readonly ListedTask[]; omitted: number; places: ReadonlyMap<string, string> }) {
   if (tasks.length === 0) return null;
-  const rest = tasks.length - ROWS;
+  const rest = tasks.length + omitted - ROWS;
   return (
     <section aria-label={label} className="space-y-2">
       <Heading label={label} />

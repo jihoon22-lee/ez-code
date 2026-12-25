@@ -29,25 +29,31 @@ interface WorkState {
   notes: readonly ListedNote[];
   /** The tasks of a session, by its key: the open one it was given last comes first. */
   bySession: Readonly<Record<string, readonly ListedTask[]>>;
+  /** Rows outside the overview, counted once per shared repository. */
+  omittedReview: number;
+  omittedDue: number;
   /** Everything was read once. */
   loaded: boolean;
   /** Why the last read failed; what is shown may be old. */
   error: string;
 }
 
-const EMPTY: WorkState = { projects: {}, tasks: [], notes: [], bySession: {}, loaded: false, error: "" };
+const EMPTY: WorkState = { projects: {}, tasks: [], notes: [], bySession: {}, omittedReview: 0, omittedDue: 0, loaded: false, error: "" };
 
 export const useWorkStore = create<WorkState>(() => EMPTY);
 
-function once<T extends { id: string }>(projects: readonly ProjectWork[], pick: (p: ProjectWork) => readonly T[]) {
-  const seen = new Set<string>();
-  return projects.flatMap((p) =>
-    pick(p).flatMap((item) => {
-      if (seen.has(item.id)) return [];
-      seen.add(item.id);
-      return [{ ...item, project: p.project }];
-    }),
-  );
+// Keep unchanged projects' row identities across a refresh of another
+// project. A project no longer registered does not keep a cache entry alive.
+const mapped = new WeakMap<ProjectWork, { tasks: ListedTask[]; notes: ListedNote[] }>();
+
+function listed(work: ProjectWork) {
+  let rows = mapped.get(work);
+  if (!rows) {
+    const { project } = work;
+    rows = { tasks: work.tasks.map((t) => ({ ...t, project })), notes: work.notes.map((n) => ({ ...n, project })) };
+    mapped.set(work, rows);
+  }
+  return rows;
 }
 
 function sessionsOf(tasks: readonly ListedTask[]): Record<string, ListedTask[]> {
@@ -63,25 +69,49 @@ function sessionsOf(tasks: readonly ListedTask[]): Record<string, ListedTask[]> 
 }
 
 /** The state with `projects`, in the order of the page's list of Projects. */
-function derived(projects: Record<string, ProjectWork>): Pick<WorkState, "projects" | "tasks" | "notes" | "bySession"> {
-  const order = useAppStore.getState().projects.map((p) => p.id);
-  const listed = order.flatMap((id) => (projects[id] ? [projects[id]] : []));
-  const tasks = once(listed, (p) => p.tasks);
-  return { projects, tasks, notes: once(listed, (p) => p.notes), bySession: sessionsOf(tasks) };
+function derived(projects: Record<string, ProjectWork>) {
+  const seen = new Set<string>();
+  const tasks: ListedTask[] = [];
+  const notes: ListedNote[] = [];
+  let omittedReview = 0;
+  let omittedDue = 0;
+  for (const { id } of useAppStore.getState().projects) {
+    const work = projects[id];
+    if (!work) continue;
+    const rows = listed(work);
+    // Two registrations sharing an overview share its first task too.
+    if (rows.tasks.length && !seen.has(rows.tasks[0].id)) {
+      omittedReview += work.omittedReview ?? 0;
+      omittedDue += work.omittedDue ?? 0;
+    }
+    for (const task of rows.tasks) {
+      if (!seen.has(task.id)) tasks.push(task);
+      seen.add(task.id);
+    }
+    for (const note of rows.notes) {
+      if (!seen.has(note.id)) notes.push(note);
+      seen.add(note.id);
+    }
+  }
+  return { projects, tasks, notes, omittedReview, omittedDue, bySession: sessionsOf(tasks) };
 }
 
-/** What was read; `all` when nothing else exists. The same answer again changes nothing. */
-function arrived(read: readonly ProjectWork[], all: boolean) {
+/** What was read; `all` when nothing else exists. An overview never
+ * satisfies a request from the full task view, even for an empty project. */
+function arrived(read: readonly ProjectWork[], all: boolean, brief = false) {
   useWorkStore.setState((s) => {
     const projects: Record<string, ProjectWork> = all ? {} : { ...s.projects };
     let changed = all && Object.keys(s.projects).length !== read.length;
     for (const work of read) {
       const was = s.projects[work.project];
-      const same = was !== undefined && JSON.stringify(was) === JSON.stringify(work);
+      const same = was !== undefined && was.tasks.length === work.tasks.length && was.notes.length === work.notes.length &&
+        JSON.stringify(was) === JSON.stringify(work);
       projects[work.project] = same ? was : work;
       changed ||= !same;
     }
-    return { ...(changed ? derived(projects) : {}), loaded: s.loaded || all, error: "" };
+    const loaded = s.loaded || (all && !brief);
+    if (!changed && loaded === s.loaded && !s.error) return s;
+    return { ...(changed ? derived(projects) : {}), loaded, error: "" };
   });
 }
 
@@ -90,6 +120,8 @@ function arrived(read: readonly ProjectWork[], all: boolean) {
 /** Projects to read again; "" stands for all. */
 let wanted = new Set<string>();
 let asked = false;
+let overviewDay: string | undefined;
+let generation = 0;
 let failures = 0;
 let retry: ReturnType<typeof setTimeout> | undefined;
 
@@ -100,14 +132,20 @@ const reading = createCoalescedTask(async (signal) => {
   wanted = new Set();
   if (!now.size || !signedIn()) return;
   clearTimeout(retry);
+  const run = generation;
+  const day = overviewDay;
   try {
-    if (now.has("")) {
-      arrived(await fetchWork(undefined, signal), true);
-    } else {
-      for (const project of now) arrived(await fetchWork(project, signal), false);
+    const all = now.has("");
+    const changes: ProjectWork[] = [];
+    for (const project of all ? [""] : now) {
+      const fetched = await fetchWork(project || undefined, signal, day);
+      if (generation !== run || !signedIn()) return;
+      changes.push(...fetched);
     }
+    arrived(changes, all, Boolean(day));
     failures = 0;
   } catch (err) {
+    if (generation !== run || !signedIn()) return;
     for (const project of now) wanted.add(project);
     useWorkStore.setState({ error: err instanceof ApiError ? err.message : "작업과 메모를 불러오지 못했습니다." });
     const wait = READ_RETRY_MS[failures];
@@ -125,24 +163,40 @@ function changed(project: string) {
   soon.call();
 }
 
-/** Reads everything again, now. */
-export function reloadWork() {
+function requestLists(day?: string) {
+  if (overviewDay !== day) generation++;
+  overviewDay = day;
   asked = true;
   failures = 0;
   wanted.add("");
   reading.request();
 }
 
+/** A tool needs complete tasks and notes from now on. */
+export function reloadWork() {
+  requestLists();
+}
+
 streamBus.onWork((project) => changed(project));
 streamBus.onResync(() => changed(""));
 useAppStore.subscribe((state, before) => {
   if (!asked) return;
-  if (state.authState !== before.authState && signedIn()) return reloadWork();
+  if (state.authState !== before.authState) {
+    generation++;
+    if (signedIn()) return requestLists(overviewDay);
+    clearTimeout(retry);
+    wanted.clear();
+    useWorkStore.setState(EMPTY);
+    return;
+  }
+  // A session that just appeared may have linked tasks outside the preview.
+  if (overviewDay && state.listed !== before.listed &&
+    (state.listed.length !== before.listed.length || state.listed.some((row) => !before.sessionsByKey[row.key]))) changed("");
   if (state.projects === before.projects) return;
   // One that is new here is read; one that went is no longer listed; and the
   // lists follow the order of the Projects.
   const { projects, loaded } = useWorkStore.getState();
-  for (const { id } of state.projects) if (loaded && !projects[id]) changed(id);
+  for (const { id } of state.projects) if ((loaded || overviewDay) && !projects[id]) changed(id);
   const kept = Object.fromEntries(state.projects.flatMap(({ id }) => (projects[id] ? [[id, projects[id]]] : [])));
   useWorkStore.setState(derived(kept));
 });
@@ -159,10 +213,12 @@ function placed(tasks: readonly TaskRow[], row: TaskRow, before?: string): TaskR
  * again. `move` when the change gave the task a place.
  */
 export function taskArrived(project: string, task: TaskRow, move?: { before?: string }) {
+  // A completion from the overview must still be available to Undo.
+  if (overviewDay) reloadWork();
   const work = useWorkStore.getState().projects[project];
   if (!work) return changed(project);
-  const { id, number, title, status, priority, starts, due, hasBody, total, met, author, revision, created, updated, closed, links } = task;
-  const row: TaskRow = { id, number, title, status, priority, starts, due, hasBody, total, met, author, revision, created, updated, closed, links };
+  const { id, number, title, status, priority, starts, due, hasBody, total, met, retry, author, revision, created, updated, closed, links } = task;
+  const row: TaskRow = { id, number, title, status, priority, starts, due, hasBody, total, met, retry, author, revision, created, updated, closed, links };
   const was = work.tasks.find((t) => t.id === id);
   const stays = !move && was?.status === status;
   const count = was ? Number(status === "done") - Number(was.status === "done") : 0;
@@ -193,7 +249,7 @@ export function noteGone(project: string, id: string) {
 /** Starts the reading. Every view that shows tasks or notes calls it, or one of the hooks below. */
 export function useWorkRead() {
   useEffect(() => {
-    if (!asked) reloadWork();
+    if (!asked || overviewDay) reloadWork();
   }, []);
 }
 
@@ -201,6 +257,31 @@ export function useWorkRead() {
 export function useWork<T>(select: (s: WorkState) => T): T {
   useWorkRead();
   return useWorkStore(select);
+}
+
+/** The overview and sidebar need only the rows they can show. The first
+ * tool request supersedes any pending brief response. */
+export function useBriefWork<T>(day: string, select: (s: WorkState) => T): T {
+  useEffect(() => {
+    if (!asked || (overviewDay && overviewDay !== day)) requestLists(day);
+  }, [day]);
+  return useWorkStore(select);
+}
+
+export function useListedTasks(project: string): readonly ListedTask[] {
+  return useWork((s) => {
+    if (!project) return s.tasks;
+    const work = s.projects[project];
+    return work ? listed(work).tasks : EMPTY.tasks;
+  });
+}
+
+export function useListedNotes(project: string): readonly ListedNote[] {
+  return useWork((s) => {
+    if (!project) return s.notes;
+    const work = s.projects[project];
+    return work ? listed(work).notes : EMPTY.notes;
+  });
 }
 
 /** The open task a session was given last, unless the task went to another one since. */

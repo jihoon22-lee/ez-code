@@ -7,7 +7,7 @@ import { scheduleName } from "../../lib/schedules";
 import { addMonths, itemsByDay, monthOf, weeksOf, type CalendarItem } from "../../lib/work-calendar";
 import { useAppStore } from "../../store/app-store";
 import { useUI } from "../../store/ui-store";
-import { useWork, type ListedTask } from "../../store/work";
+import { useListedTasks, type ListedTask } from "../../store/work";
 import { Button, IconButton } from "../../ui/primitives";
 import { CalendarDayList } from "./CalendarDayList";
 import { CalendarGrid } from "./CalendarGrid";
@@ -26,14 +26,14 @@ export function WorkCalendar({ project }: { project: string }) {
   const month = monthOf(day);
   const weeks = useMemo(() => weeksOf(month), [month]);
   const { days, schedules, zone, otherZone, error, retry } = useScheduledRuns(weeks[0][0], weeks[weeks.length - 1][6]);
-  const tasks = useWork((s) => s.tasks);
+  const tasks = useListedTasks(project);
   const projects = useAppStore((s) => s.projects);
   const open = useUI((s) => (s.workItem?.kind === "task" ? s.workItem.id : undefined));
 
   const items = useMemo(() => {
     const known = new Map(tasks.map((t) => [t.id, t]));
     const names = new Map([...schedules.values()].filter((sc) => !project || sc.project === project).map((sc) => [sc.id, scheduleName(sc, known.get(sc.task ?? ""))]));
-    return itemsByDay(project ? tasks.filter((t) => t.project === project) : tasks, days, names);
+    return itemsByDay(tasks, days, names);
   }, [tasks, days, schedules, project]);
   const placeOf = useMemo(() => (project ? undefined : new Map(projects.map((p) => [p.id, p.name]))), [projects, project]);
 
@@ -63,6 +63,7 @@ export function WorkCalendar({ project }: { project: string }) {
         <CalendarGrid label="calendar-month" weeks={weeks} month={month} day={day} today={today} items={items} zone={zone} onDay={setDay} onOpen={openItem} />
         {otherZone && <p className="text-[12px] text-dim">예약의 날짜와 시각은 ez-code가 실행되는 컴퓨터의 시간대({otherZone})를 따릅니다.</p>}
         <CalendarDayList
+          key={JSON.stringify([day, project])}
           day={day}
           today={today}
           items={items.get(day) ?? []}

@@ -1,19 +1,25 @@
-import { useEffect, useState } from "react";
+import { startTransition, useEffect, useState } from "react";
 
 const STEP = 12;
 
 /**
- * How many of `total` rows to draw now. Hundreds at once would hold the page
- * for a moment: the first ones fill the screen and the rest follows a few at a
- * time. All of them are there in the end, so searching the page and a screen
- * reader find each.
+ * Draw enough rows for the first screen and let it paint. The rest
+ * follows in interruptible batches, so switching tabs or typing takes
+ * priority. Add at most one batch per frame. A screen reader and page
+ * search can still reach every row.
  */
-export function useGrowing(total: number): number {
-  const [shown, setShown] = useState(STEP);
+export function useGrowing(total: number, first = STEP): number {
+  const [shown, setShown] = useState(first);
   useEffect(() => {
-    if (shown === Infinity) return;
-    const timer = setTimeout(() => setShown(shown + STEP >= total ? Infinity : shown + STEP), 0);
-    return () => clearTimeout(timer);
+    if (shown >= total) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const frame = requestAnimationFrame(() => {
+      timer = setTimeout(() => startTransition(() => setShown(shown + STEP)), 0);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
   }, [shown, total]);
   return shown;
 }

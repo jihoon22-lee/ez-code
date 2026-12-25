@@ -35,7 +35,8 @@ export function BoardColumn({
   /** Below the cards. */
   children?: ReactNode;
 }) {
-  const shown = useGrowing(tasks.length);
+  // A card is taller than a list row and several columns fill at once.
+  const shown = useGrowing(tasks.length, 8);
   return (
     <section
       data-board-column={status}
