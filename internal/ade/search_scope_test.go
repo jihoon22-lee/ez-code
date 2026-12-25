@@ -257,3 +257,124 @@ func BenchmarkSearchDistribution(b *testing.B) {
 		})
 	}
 }
+
+func TestSearchUsesTheSameOrderOnEitherSideOfTheProbe(t *testing.T) {
+	s, _ := searchFixture(t)
+	idx := s.searchIndex
+	owners := map[string]string{"a": "mine", "b": "mine", "c": "mine", "hidden": "old"}
+	save := func(name string, updated int64, text string, n int) {
+		t.Helper()
+		row := Session{Key: name, Project: "work", Title: "제목", Updated: updated}
+		var msgs []historyMessage
+		for i := n - 1; i >= 0; i-- {
+			msgs = append(msgs, historyMessage{ID: fmt.Sprintf("%04d", i), Role: "assistant", Text: fmt.Sprintf("%s part%04d", text, i)})
+		}
+		if err := idx.savePage(t.Context(), row, indexProgress{Owner: "mine", Complete: true}, true, msgs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("a", 9, "token 한글", 1)
+	// FTS5's tokenization splits a hyphen, so use a compound with no
+	// separator to exercise the substring path.
+	save("c", 20, "otherTokenSuffix 바른한글", 1)
+	save("hidden", 100, "token 한글", 1)
+	for _, n := range []int{1, 30, 31, 150} {
+		save("b", 9, "token 한글", n)
+		for _, q := range []string{"token", "한글", "TOKEN 글"} {
+			hits, complete, err := idx.search(t.Context(), q, 3, owners)
+			if err != nil || complete != 3 || len(hits) != 3 {
+				t.Fatalf("%d %q: %v, complete %d: %v", n, q, hits, complete, err)
+			}
+			order := []string{"c", "a", "b"}
+			if idx.useFTS && q != "TOKEN 글" {
+				order = []string{"a", "b", "c"}
+			}
+			for i, hit := range hits {
+				if hit.Session != order[i] || !strings.Contains(hit.Snippet, "part0000") {
+					t.Fatalf("%d %q: %+v", n, q, hits)
+				}
+			}
+		}
+	}
+}
+
+func TestSearchRebuildsOnlyCommittedFinalRows(t *testing.T) {
+	s, _ := searchFixture(t)
+	idx := s.searchIndex
+	row := Session{Key: "one", Project: "p", Updated: 500}
+	page := indexProgress{Owner: "owner", Complete: true}
+	owners := map[string]string{row.Key: page.Owner}
+	check := func(q string, count int) {
+		t.Helper()
+		got, complete, err := idx.search(t.Context(), q, 10, owners)
+		if err != nil || complete != 1 || len(got) != count {
+			t.Errorf("%q returned %d hits, %d indexed: %v", q, len(got), complete, err)
+		}
+	}
+	save := func(reset bool, msgs ...historyMessage) error {
+		return idx.savePage(t.Context(), row, page, reset, msgs)
+	}
+	full := strings.Repeat("한", searchMessageLimit-2) + "끝글잘림"
+	if err := save(true, historyMessage{ID: "", Text: "missingid"}, historyMessage{ID: "m", Text: "oldword"}, historyMessage{ID: "m", Text: "newword"}, historyMessage{ID: "long", Text: full}); err != nil {
+		t.Fatal(err)
+	}
+	check("missingid", 0)
+	check("oldword", 0)
+	check("newword", 1)
+	check("끝글", 1)
+	check("잘림", 0)
+	// The last write of a page fails. Both the terms and the source rows
+	// must still describe the previously committed page.
+	if _, err := idx.db.Exec(`CREATE TRIGGER refuse_progress BEFORE INSERT ON message_index_progress BEGIN SELECT RAISE(ABORT,'fixture'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := save(true, historyMessage{ID: "n", Text: "rejected"}); err == nil {
+		t.Fatal("ignored progress error")
+	}
+	check("rejected", 0)
+	check("newword", 1)
+	if _, err := idx.db.Exec("DROP TRIGGER refuse_progress"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := save(false, historyMessage{ID: "m", Text: "edited", Completed: 600}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("edited", 1)
+	check("newword", 0)
+	if err := save(true); err != nil {
+		t.Fatal(err)
+	}
+	check("edited", 0)
+	check("끝글", 0)
+}
+
+func TestSearchLiteralPrefilterDoesNotChangeSubstringMatches(t *testing.T) {
+	s, _ := searchFixture(t)
+	idx := s.searchIndex
+	row := Session{Key: "one", Project: "p", Title: "첫제목DB42X끝", Updated: 50}
+	err := idx.savePage(t.Context(), row, indexProgress{Owner: "mine"}, true, []historyMessage{
+		{ID: "m", Text: "앞한글검증X0001뒤 경로a_B%Z지점 one12345TWO nextA7last b확인C"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Exercise substrings independently of the FTS tokenizer. The fixed
+	// part may be a prefix, a suffix or between two ASCII letters.
+	idx.useFTS = false
+	for _, test := range []struct {
+		query string
+		want  bool
+	}{
+		{"한글검증x0001", true}, {"한글검증X0002", false},
+		{"한글검증x0001 제목db42x", true}, {"한글검증x0001 제목XX", false},
+		{"a_B%z", true}, {"aXb%z", false}, {"e12345t", true}, {"tA7L", true},
+		{"목DB42", true}, {"b확인c", true}, {"b확인D", false}, {"확인", true},
+	} {
+		got, complete, err := idx.search(t.Context(), test.query, 10, map[string]string{"one": "mine"})
+		if err != nil || complete != 0 || (len(got) == 1) != test.want {
+			t.Errorf("%q: %v, complete=%d, err=%v", test.query, got, complete, err)
+		}
+	}
+}
