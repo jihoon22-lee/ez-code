@@ -103,14 +103,19 @@ func (c *schemaComparison) agrees() bool {
 // coreContractError refuses to start an outside-range OpenCode server whose
 // core or permissions API contract is missing or unreadable.
 type coreContractError struct {
+	name    string
 	version string
 	problem string
 	missing []string
 }
 
 func (e *coreContractError) Error() string {
+	label := e.name
+	if label == "" {
+		label = "OpenCode"
+	}
 	if e.problem != "" {
-		return fmt.Sprintf("OpenCode %s은(는) 지원 범위 밖이며 API 스키마를 확인할 수 없어 시작하지 않았습니다: %s", e.version, e.problem)
+		return fmt.Sprintf("%s %s은(는) 지원 범위 밖이며 핵심 계약을 확인할 수 없어 시작하지 않았습니다: %s", label, e.version, e.problem)
 	}
 	shown := e.missing
 	suffix := ""
@@ -118,7 +123,7 @@ func (e *coreContractError) Error() string {
 		suffix = fmt.Sprintf(" 외 %d개", len(shown)-3)
 		shown = shown[:3]
 	}
-	return fmt.Sprintf("OpenCode %s은(는) 지원 범위 밖이며 핵심 API 계약(%s%s)이 없어 시작하지 않았습니다.", e.version, strings.Join(shown, ", "), suffix)
+	return fmt.Sprintf("%s %s은(는) 지원 범위 밖이며 핵심 API 계약(%s%s)이 없어 시작하지 않았습니다.", label, e.version, strings.Join(shown, ", "), suffix)
 }
 
 func (p *Provider) fetchNativeSchema(ctx context.Context) (nativeSchema, string) {
@@ -211,7 +216,7 @@ func (p *Provider) examineDistribution(ctx context.Context) error {
 				missing = append(missing, f.Missing...)
 			}
 		}
-		return &coreContractError{version: p.Version, problem: p.compatProblem, missing: missing}
+		return &coreContractError{name: "OpenCode", version: p.Version, problem: p.compatProblem, missing: missing}
 	}
 	return nil
 }
@@ -263,6 +268,9 @@ func (p *Provider) securityBoundaryTrusted() bool {
 	if p == nil {
 		return false
 	}
+	if keepsSessionFiles(p.Protocol) {
+		return compat.Default().EvaluateVersion(p.Protocol, p.Version, false).InSupportedRange
+	}
 	if p.Protocol != "" && p.Protocol != protocolOpenCodeV2 {
 		return p.upstream
 	}
@@ -286,10 +294,29 @@ func (p *Provider) compatibilityReport(trustBoundaries bool, trustMajor int, inc
 	}
 	m := compat.Default()
 	if proto != protocolOpenCodeV2 {
+		obs := maps.Clone(p.compatObs)
+		if proto == protocolOMPACP && includeCatalog && p.catalog != nil && p.catalog.Load() != nil {
+			if obs == nil {
+				obs = map[string]compat.Observation{}
+			}
+			hasPlan := slices.Contains(p.choices().agents, "plan")
+			obs["readOnlyGitReview"] = compat.Observation{
+				Observed: true,
+				OK:       hasPlan,
+				Source:   compat.SourceACPProbe,
+				Reason:   "OMP 카탈로그에서 plan 모드를 확인하지 못했습니다.",
+			}
+			if hasPlan {
+				entry := obs["readOnlyGitReview"]
+				entry.Reason = ""
+				obs["readOnlyGitReview"] = entry
+			}
+		}
 		return m.EvaluateProvider(compat.EvaluationInput{
 			Protocol:     proto,
 			Version:      p.Version,
 			OfficialHash: p.upstream,
+			Observations: obs,
 		})
 	}
 
@@ -367,10 +394,19 @@ func (p *Provider) verifiedPin() nativePin {
 
 // distributionView is what the Provider's row says about its binary.
 func (p *Provider) distributionView(treatAs string) providerDistribution {
-	_, pinned := pinnedNative(p.Version)
+	proto := p.Protocol
+	if proto == "" {
+		proto = protocolOpenCodeV2
+	}
 	pins := nativePinVersions()
-	if own, ok := verifiedCLIs[p.Protocol]; ok {
+	pinned := false
+	if spec, ok := compat.Default().Provider(proto); ok {
+		pins = nonNilSlice(spec.AnchorVersions())
+		pinned = slices.Contains(pins, p.Version)
+	} else if own, ok := verifiedCLIs[proto]; ok {
 		pins, pinned = nonNilSlice(own), slices.Contains(own, p.Version)
+	} else {
+		_, pinned = pinnedNative(p.Version)
 	}
 	view := providerDistribution{
 		Verified: p.upstream,
@@ -386,4 +422,11 @@ func (p *Provider) distributionView(treatAs string) providerDistribution {
 		view.distributionComparison = &distributionComparison{Compared: c.Pin, Missing: append([]string{}, c.Missing...), Problem: c.Problem}
 	}
 	return view
+}
+
+func condReason(ok bool, reason string) string {
+	if ok {
+		return ""
+	}
+	return reason
 }

@@ -2058,6 +2058,84 @@ def diagnose(output=None):
     return path
 
 
+COMPAT_TIER_LABELS = {
+    "verified_anchor": "공식 검증됨",
+    "verified_range": "지원됨 · 검증 구간",
+    "compatible_newer": "호환 확인 · 최신",
+    "outside_range": "지원 범위 밖",
+    "dynamic": "동적 확인",
+}
+
+COMPAT_STATE_LABELS = {
+    "enabled": "활성",
+    "unsupported": "미지원",
+    "opt_in_required": "신뢰 필요",
+    "probe_failed": "확인 실패",
+    "disabled": "꺼짐",
+}
+
+
+def format_compat_summary(provider):
+    compat = provider.get("compatibility")
+    if not isinstance(compat, dict):
+        return ""
+    tier = COMPAT_TIER_LABELS.get(compat.get("tier", ""), compat.get("tier", ""))
+    enabled = compat.get("enabledCount", 0)
+    total = compat.get("totalCount", 0)
+    limited = compat.get("limitedCount", 0)
+    note = f"{tier} · 기능 {enabled}/{total}"
+    if limited:
+        note += f" ({limited}개 제한)"
+    return note
+
+
+def print_provider_compat(providers, target_id=None, as_json=False):
+    selected = providers
+    if target_id is not None:
+        selected = [p for p in providers if p["id"] == target_id]
+        if not selected:
+            raise RuntimeError(f"Provider {target_id!r} is not registered")
+    if as_json:
+        payload = selected[0].get("compatibility") if target_id is not None else [
+            {
+                "id": p["id"],
+                "protocol": p.get("protocol", ""),
+                "version": p.get("version", ""),
+                "lifecycle": p.get("lifecycle", ""),
+                "compatibility": p.get("compatibility"),
+            }
+            for p in selected
+        ]
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return
+    if target_id is None:
+        for p in selected:
+            summary = format_compat_summary(p) or "호환성 정보 없음"
+            print(f"{p['id']}\t{p.get('protocol', '')}\t{p.get('version', '')}\t{p.get('lifecycle', '')}\t{summary}")
+        return
+    p = selected[0]
+    compat = p.get("compatibility") or {}
+    tier = COMPAT_TIER_LABELS.get(compat.get("tier", ""), compat.get("tier", ""))
+    print(f"{p['id']} ({p.get('protocol', '')} {p.get('version', '')}) — {tier}")
+    if compat.get("minSupported") and compat.get("maxMajorExclusive"):
+        print(
+            f"지원 범위: >= {compat['minSupported']}, < {compat['maxMajorExclusive']}.0.0"
+            f" (최신 검증: {compat.get('latestVerified', '')})"
+        )
+    print(f"기능 요약: {compat.get('enabledCount', 0)}/{compat.get('totalCount', 0)} 활성")
+    if compat.get("securityTrustMode"):
+        print(f"보안 경계 신뢰: {compat['securityTrustMode']}")
+    if compat.get("trustRevoked") and compat.get("trustRevokedReason"):
+        print(f"보안 신뢰 해제: {compat['trustRevokedReason']}")
+    for feat in compat.get("features") or []:
+        state = COMPAT_STATE_LABELS.get(feat.get("state", ""), feat.get("state", ""))
+        since = f" ({feat['sinceVersion']}+)" if feat.get("sinceVersion") else ""
+        line = f"  [{state}] {feat.get('label', feat.get('id', ''))} [{feat.get('id', '')}]{since} · {feat.get('source', '')}"
+        if feat.get("reason"):
+            line += f" — {feat['reason']}"
+        print(line)
+
+
 def provider_control(args):
     providers = daemon_json("/api/state", timeout=5)["providers"]
     if args.action == "list":
@@ -2065,7 +2143,13 @@ def provider_control(args):
             detail = provider.get("error") or (
                 f"PID {provider['pid']}" if provider.get("pid") else ""
             )
+            summary = format_compat_summary(provider)
+            if summary:
+                detail = f"{detail} · {summary}" if detail else summary
             print(provider["id"], provider["version"], provider["lifecycle"], detail)
+        return
+    if args.action == "compat":
+        print_provider_compat(providers, args.id, as_json=args.json)
         return
     provider = next((item for item in providers if item["id"] == args.id), None)
     if provider is None:
@@ -2192,6 +2276,9 @@ def main():
     )
     actions = provider.add_subparsers(dest="action", required=True)
     actions.add_parser("list", help="show registered Providers and their state")
+    compat_cmd = actions.add_parser("compat", help="show version support tier and per-feature compatibility")
+    compat_cmd.add_argument("id", nargs="?", metavar="ID", help="show detailed feature breakdown for one Provider")
+    compat_cmd.add_argument("--json", action="store_true", help="output raw compatibility JSON")
     for action in ("start", "stop", "restart"):
         operation = actions.add_parser(action)
         operation.add_argument("id", metavar="ID")

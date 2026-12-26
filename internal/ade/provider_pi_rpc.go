@@ -17,6 +17,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"ez-code/internal/compat"
 )
 
 type piSessionState struct {
@@ -75,17 +77,20 @@ type piRPCAdapter struct {
 	logs     *nativeLogBuffer
 	mux      *http.ServeMux
 
-	mu           sync.Mutex
-	models       []obj
-	media        map[string]agentMedia
-	agents       []obj
-	commands     []obj
-	defaultModel string
-	todoTool     bool // the extension of ez-code, which has one, is loaded
-	sessions     map[string]*piSessionState
-	workers      map[string]*piRPCWorker
-	extraArgs    []string    // optional extra CLI args (e.g. MCP/extension bridge in Phase 4)
-	tools        *toolBridge // ez-code's tools, nil when the Provider gets none
+	mu              sync.Mutex
+	models          []obj
+	media           map[string]agentMedia
+	agents          []obj
+	commands        []obj
+	defaultModel    string
+	todoTool        bool // the extension of ez-code, which has one, is loaded
+	sessions        map[string]*piSessionState
+	workers         map[string]*piRPCWorker
+	extraArgs       []string    // optional extra CLI args (e.g. MCP/extension bridge in Phase 4)
+	tools           *toolBridge // ez-code's tools, nil when the Provider gets none
+	probeStateOK    bool
+	probeModelsOK   bool
+	probeCommandsOK bool
 }
 
 func startPiRPCProviderWithSurfaces(ctx context.Context, c Config, workspace string, surfaces *surfaceBroker, logs *nativeLogBuffer) (*Provider, error) {
@@ -135,10 +140,15 @@ func startPiRPCProviderWithSurfaces(ctx context.Context, c Config, workspace str
 		return nil, fmt.Errorf("pi rpc catalog probe: %w", err)
 	}
 
+	assess := compat.Default().EvaluateVersion(protocolPiRPC, version, false)
+	if !assess.InSupportedRange && !adapter.probeStateOK {
+		return nil, &coreContractError{name: "Pi", version: version, problem: "Pi RPC get_state 핸드셰이크를 확인하지 못했습니다."}
+	}
+
 	p := &Provider{
 		agentFiles:      adapter.media,
 		Config:          c,
-		upstream:        true,
+		upstream:        assess.Tier == compat.TierVerifiedAnchor,
 		manageSessions:  true,
 		jobSupport:      new(atomic.Int32),
 		contextUsage:    new(atomic.Int32),
@@ -162,7 +172,10 @@ func startPiRPCProviderWithSurfaces(ctx context.Context, c Config, workspace str
 	if adapter.version != "" {
 		p.Config.Version = adapter.version
 	}
-	if surfaces != nil && c.PluginPolicy != "disabled" {
+	var ezToolsObs compat.Observation
+	if c.PluginPolicy == "disabled" {
+		ezToolsObs = compat.Observation{Observed: true, Disabled: true, Source: compat.SourceRPCProbe, Reason: "pluginPolicy가 disabled로 설정되어 있습니다."}
+	} else if surfaces != nil {
 		if bridge, err := surfaces.startMCPBridge(ctx, p); err == nil {
 			adapter.mu.Lock()
 			adapter.tools = bridge
@@ -176,11 +189,23 @@ func startPiRPCProviderWithSurfaces(ctx context.Context, c Config, workspace str
 				adapter.extraArgs = append(adapter.extraArgs, "--extension", extPath)
 				adapter.todoTool = true
 				p.ezTools = true
+				ezToolsObs = compat.Observation{Observed: true, OK: true, Source: compat.SourceRPCProbe}
 			} else if dir != "" {
 				_, _ = logs.Write([]byte("[ez-code] pi surface extension: " + extErr.Error() + "\n"))
+				ezToolsObs = compat.Observation{Observed: true, OK: false, Source: compat.SourceRPCProbe, Reason: "ez-code 확장(--extension)을 준비하지 못했습니다."}
 			}
 			adapter.mu.Unlock()
+		} else {
+			ezToolsObs = compat.Observation{Observed: true, OK: false, Source: compat.SourceRPCProbe, Reason: "ez-code 도구 브리지를 시작하지 못했습니다."}
 		}
+	} else {
+		ezToolsObs = compat.Observation{Observed: true, Disabled: true, Source: compat.SourceRPCProbe, Reason: "ez-code 도구 브리지가 비활성화되어 있습니다."}
+	}
+	p.compatObs = map[string]compat.Observation{
+		"core":           {Observed: true, OK: adapter.probeStateOK, Source: compat.SourceRPCProbe, Reason: condReason(adapter.probeStateOK, "Pi RPC get_state 응답을 확인하지 못했습니다.")},
+		"modelSelection": {Observed: true, OK: adapter.probeModelsOK, Source: compat.SourceRPCProbe, Reason: condReason(adapter.probeModelsOK, "Pi RPC 모델 목록(get_available_models)을 확인하지 못했습니다.")},
+		"commands":       {Observed: true, OK: adapter.probeCommandsOK, Source: compat.SourceRPCProbe, Reason: condReason(adapter.probeCommandsOK, "Pi RPC 슬래시 명령(get_commands)을 확인하지 못했습니다.")},
+		"ezTools":        ezToolsObs,
 	}
 
 	go func() {
@@ -278,6 +303,7 @@ func (a *piRPCAdapter) discoverCatalog(ctx context.Context, workspace string) er
 	var commands []obj
 
 	if st, err := w.call(ctx, obj{"type": "get_state"}); err == nil {
+		a.probeStateOK = true
 		if m := object(st["model"]); m != nil {
 			if prov, id := str(m["provider"]), str(m["id"]); prov != "" && id != "" {
 				defaultModel = prov + "/" + id
@@ -290,6 +316,7 @@ func (a *piRPCAdapter) discoverCatalog(ctx context.Context, workspace string) er
 		}
 	}
 	if res, err := w.call(ctx, obj{"type": "get_available_models"}); err == nil {
+		a.probeModelsOK = true
 		for _, raw := range rows(res["models"]) {
 			m := object(raw)
 			prov, id := str(m["provider"]), str(m["id"])
@@ -323,6 +350,7 @@ func (a *piRPCAdapter) discoverCatalog(ctx context.Context, workspace string) er
 		}
 	}
 	if res, err := w.call(ctx, obj{"type": "get_commands"}); err == nil {
+		a.probeCommandsOK = true
 		for _, raw := range rows(res["commands"]) {
 			if cmd := object(raw); cmd != nil {
 				if name := str(cmd["name"]); name != "" {

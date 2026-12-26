@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"ez-code/internal/acp"
+	"ez-code/internal/compat"
 )
 
 // ompCLI is OMP. It speaks ACP, keeps its sessions in JSONL files and has
@@ -25,6 +26,25 @@ var ompCLI = &acpCLI{
 	notified: ompNotified,
 	routes:   ompRoutes,
 	own:      ompOwnCall,
+	probe:    ompProbe,
+}
+
+// ompProbe checks OMP-specific _omp/* RPC endpoints sequentially at startup
+// with bounded per-call timeouts so capability status reflects actual binary
+// support deterministically without blocking startup on minimal servers.
+func ompProbe(ctx context.Context, a *acpAdapter) map[string]compat.Observation {
+	probe := func(method string) bool {
+		probeCtx, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		var res obj
+		return a.call(probeCtx, method, obj{}, &res) == nil
+	}
+	extOK := probe("_omp/extensions")
+	quotaOK := probe("_omp/usage")
+	return map[string]compat.Observation{
+		"agentExtensions": {Observed: true, OK: extOK, Source: compat.SourceACPProbe, Reason: condReason(extOK, "이 OMP 버전에서 _omp/extensions 요청을 확인하지 못했습니다.")},
+		"quota":           {Observed: true, OK: quotaOK, Source: compat.SourceACPProbe, Reason: condReason(quotaOK, "이 OMP 버전에서 _omp/usage 요청을 확인하지 못했습니다.")},
+	}
 }
 
 // ompHistory reads the files OMP writes.

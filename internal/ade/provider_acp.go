@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"ez-code/internal/acp"
+	"ez-code/internal/compat"
 )
 
 // An acpAdapter presents an agent CLI that speaks the Agent Client Protocol as
@@ -70,6 +71,8 @@ type acpCLI struct {
 	// own tells a call of one of ez-code's tools, which the agent need not ask
 	// for. Without it every request is shown to the user.
 	own func(*acp.Update) bool
+	// probe runs optional feature probes after initialize succeeds.
+	probe func(context.Context, *acpAdapter) map[string]compat.Observation
 }
 
 // acpHistory is where the sessions of an agent and their messages are read.
@@ -181,10 +184,11 @@ func startACPProvider(ctx context.Context, cli *acpCLI, c Config, workspace stri
 	for _, m := range a.models {
 		files[str(m["providerID"])+"/"+str(m["id"])] = a.media
 	}
+	assess := compat.Default().EvaluateVersion(c.Protocol, a.version, false)
 	p := &Provider{
 		agentFiles:      files,
 		Config:          c,
-		upstream:        !a.plain() || slices.Contains(verifiedCLIs[c.Protocol], a.version),
+		upstream:        assess.Tier == compat.TierVerifiedAnchor,
 		acp:             a,
 		manageSessions:  true,
 		jobSupport:      new(atomic.Int32),
@@ -209,14 +213,39 @@ func startACPProvider(ctx context.Context, cli *acpCLI, c Config, workspace stri
 	if a.version != "" {
 		p.Config.Version = a.version
 	}
-	if surfaces != nil && c.PluginPolicy != "disabled" && (!a.plain() || a.can.MCP.HTTP) {
+	var ezToolsObs compat.Observation
+	if c.PluginPolicy == "disabled" {
+		ezToolsObs = compat.Observation{Observed: true, Disabled: true, Source: compat.SourceACPProbe, Reason: "pluginPolicy가 disabled로 설정되어 있습니다."}
+	} else if surfaces != nil && (!a.plain() || a.can.MCP.HTTP) {
 		if bridge, err := surfaces.startMCPBridge(ctx, p); err == nil {
 			a.mu.Lock()
 			a.tools = bridge
 			a.mu.Unlock()
 			p.ezTools = true
+			ezToolsObs = compat.Observation{Observed: true, OK: true, Source: compat.SourceACPProbe}
+		} else {
+			ezToolsObs = compat.Observation{Observed: true, OK: false, Source: compat.SourceACPProbe, Reason: "ez-code MCP 브리지를 시작하지 못했습니다."}
+		}
+	} else {
+		ezToolsObs = compat.Observation{Observed: true, Disabled: true, Source: compat.SourceACPProbe, Reason: "ez-code 도구 브리지가 비활성화되어 있습니다."}
+	}
+	obs := map[string]compat.Observation{
+		"core": {Observed: true, OK: true, Source: compat.SourceACPProbe},
+	}
+	if c.Protocol == protocolOMPACP {
+		hasModels := len(a.models) > 0
+		hasPlan := slices.ContainsFunc(a.agents, func(ag obj) bool { return str(ag["id"]) == "plan" })
+		obs["modelSelection"] = compat.Observation{Observed: true, OK: hasModels, Source: compat.SourceACPProbe, Reason: condReason(hasModels, "OMP 카탈로그에서 사용 가능한 모델을 확인하지 못했습니다.")}
+		obs["todoTool"] = compat.Observation{Observed: true, OK: a.cli.todo, Source: compat.SourceACPProbe}
+		obs["readOnlyGitReview"] = compat.Observation{Observed: true, OK: hasPlan, Source: compat.SourceACPProbe, Reason: condReason(hasPlan, "OMP 카탈로그에서 plan 모드를 확인하지 못했습니다.")}
+		obs["ezTools"] = ezToolsObs
+	}
+	if cli.probe != nil {
+		for k, v := range cli.probe(ctx, a) {
+			obs[k] = v
 		}
 	}
+	p.compatObs = obs
 	go func() {
 		<-a.conn.Done()
 		select {

@@ -15,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"ez-code/internal/compat"
 )
 
 func TestPiJSONLParsingAndV2MessageConversion(t *testing.T) {
@@ -1099,5 +1101,236 @@ func TestPiBlockedKindPermissionAndUsageEntryJSONL(t *testing.T) {
 	}
 	if got := pickPermissionSelectOption([]string{"Allow", "Deny"}, false); got != "Deny" {
 		t.Fatalf("expected Deny, got %q", got)
+	}
+}
+
+func pyBool(v bool) string {
+	if v {
+		return "True"
+	}
+	return "False"
+}
+
+func TestPiContinuousRangeAndStartupProbes(t *testing.T) {
+	dir := t.TempDir()
+	work := filepath.Join(dir, "work")
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	makeMockPi := func(name, version string, failState, failCommands bool) string {
+		path := filepath.Join(dir, name)
+		script := fmt.Sprintf(`#!/usr/bin/env python3
+import json, sys
+if "--version" in sys.argv:
+    print("pi/%s")
+    sys.exit(0)
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    mid = msg.get("id")
+    typ = msg.get("type")
+    if typ == "get_state":
+        if %s:
+            print(json.dumps({"id": mid, "type": "response", "success": False, "error": "unsupported"}), flush=True)
+        else:
+            print(json.dumps({"id": mid, "type": "response", "success": True, "data": {"model": {"provider": "mock", "id": "m1"}}}), flush=True)
+    elif typ == "get_available_thinking_levels":
+        print(json.dumps({"id": mid, "type": "response", "success": True, "data": {"levels": ["off", "high"]}}), flush=True)
+    elif typ == "get_available_models":
+        print(json.dumps({"id": mid, "type": "response", "success": True, "data": {"models": [{"provider": "mock", "id": "m1", "reasoning": True}]}}), flush=True)
+    elif typ == "get_commands":
+        if %s:
+            print(json.dumps({"id": mid, "type": "response", "success": False, "error": "no commands"}), flush=True)
+        else:
+            print(json.dumps({"id": mid, "type": "response", "success": True, "data": {"commands": [{"name": "compact", "description": "compact"}]}}), flush=True)
+`, version, pyBool(failState), pyBool(failCommands))
+		if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	cases := []struct {
+		version      string
+		wantTier     string
+		wantUpstream bool
+		wantInRange  bool
+		failCommands bool
+	}{
+		{"1.9.0", compat.TierOutsideRange, false, false, false},
+		{"1.10.0", compat.TierVerifiedAnchor, true, true, false},
+		{"1.10.5", compat.TierVerifiedRange, false, true, false},
+		{"1.11.0", compat.TierVerifiedAnchor, true, true, false},
+		{"1.12.0", compat.TierCompatibleNewer, false, true, true},
+		{"2.0.0", compat.TierOutsideRange, false, false, false},
+	}
+	for _, tc := range cases {
+		t.Run("pi-"+tc.version, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			profile := filepath.Join(dir, "pi-prof-"+tc.version)
+			bin := makeMockPi("mock-pi-"+tc.version, tc.version, false, tc.failCommands)
+			p, err := startPiRPCProviderWithSurfaces(ctx, Config{
+				ID: "pi-" + tc.version, Name: "Pi " + tc.version, Version: tc.version,
+				Protocol: protocolPiRPC, Executable: bin, Profile: profile, Management: "managed", PluginPolicy: "disabled",
+			}, work, nil, nil)
+			if err != nil {
+				t.Fatalf("startPiRPCProvider(%s): %v", tc.version, err)
+			}
+			defer func() {
+				cancel()
+				<-p.exited
+			}()
+			if p.upstream != tc.wantUpstream {
+				t.Fatalf("upstream=%v, want %v", p.upstream, tc.wantUpstream)
+			}
+			dist := p.distributionView("")
+			if !slices.Equal(dist.Pins, []string{"1.10.0", "1.11.0"}) {
+				t.Fatalf("Pi distribution pins leaked: %v", dist.Pins)
+			}
+			rep := p.compatibilityReport(false, 0, true)
+			if rep.Tier != tc.wantTier || rep.InSupportedRange != tc.wantInRange || !rep.CoreOK {
+				t.Fatalf("report = %+v", rep)
+			}
+			if cmd, _ := rep.Feature("commands"); cmd.Source != compat.SourceRPCProbe || (cmd.State == compat.StateEnabled) == tc.failCommands {
+				t.Fatalf("commands feature = %+v", cmd)
+			}
+			if ez, _ := rep.Feature("ezTools"); ez.State != compat.StateDisabled {
+				t.Fatalf("ezTools feature = %+v, want disabled", ez)
+			}
+			if p.securityBoundaryTrusted() != tc.wantInRange {
+				t.Fatalf("securityBoundaryTrusted=%v, want %v", p.securityBoundaryTrusted(), tc.wantInRange)
+			}
+		})
+	}
+
+	// Outside range + broken core get_state refuses to start.
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	badBin := makeMockPi("mock-pi-bad", "1.9.0", true, false)
+	if _, err := startPiRPCProviderWithSurfaces(ctx, Config{
+		ID: "pi-bad", Version: "1.9.0", Protocol: protocolPiRPC, Executable: badBin,
+		Profile: filepath.Join(dir, "pi-bad"), Management: "managed",
+	}, work, nil, nil); err == nil {
+		t.Fatal("expected outside-range Pi with failed get_state to refuse startup")
+	}
+}
+
+func TestOMPContinuousRangeAndStartupProbes(t *testing.T) {
+	dir := t.TempDir()
+	work := filepath.Join(dir, "work")
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	makeMockOMP := func(name, version string, hasPlan, hasExt, hasUsage bool) string {
+		path := filepath.Join(dir, name)
+		modes := `[{"value":"default"}]`
+		if hasPlan {
+			modes = `[{"value":"default"},{"value":"plan"}]`
+		}
+		script := fmt.Sprintf(`#!/usr/bin/env python3
+import json, sys
+if "--version" in sys.argv:
+    print("omp/%s")
+    sys.exit(0)
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    mid = msg.get("id")
+    method = msg.get("method", "")
+    if method == "initialize":
+        send({"jsonrpc":"2.0","id":mid,"result":{"protocolVersion":1,"agentInfo":{"name":"omp","version":"%s"}}})
+    elif method == "session/new":
+        send({"jsonrpc":"2.0","id":mid,"result":{"sessionId":"probe-1","configOptions":[
+            {"id":"mode","options":%s,"currentValue":"default"},
+            {"id":"model","options":[{"value":"mock/m1","name":"M1"}],"currentValue":"mock/m1"}
+        ]}})
+    elif method == "session/close":
+        send({"jsonrpc":"2.0","id":mid,"result":{}})
+    elif method == "_omp/extensions":
+        if %s:
+            send({"jsonrpc":"2.0","id":mid,"result":{"extensions":[]}})
+        else:
+            send({"jsonrpc":"2.0","id":mid,"error":{"code":-32601,"message":"method not found"}})
+    elif method == "_omp/usage":
+        if %s:
+            send({"jsonrpc":"2.0","id":mid,"result":{"reports":[]}})
+        else:
+            send({"jsonrpc":"2.0","id":mid,"error":{"code":-32601,"message":"method not found"}})
+`, version, version, modes, pyBool(hasExt), pyBool(hasUsage))
+		if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	cases := []struct {
+		version       string
+		wantTier      string
+		wantUpstream  bool
+		wantInRange   bool
+		wantSubNotice bool
+		hasPlan       bool
+		hasExt        bool
+		hasUsage      bool
+	}{
+		{"19.7.0", compat.TierOutsideRange, false, false, false, true, true, true},
+		{"19.8.0", compat.TierVerifiedAnchor, true, true, false, true, true, true},
+		{"19.8.5", compat.TierVerifiedRange, false, true, false, true, true, false},
+		{"19.8.11", compat.TierVerifiedAnchor, true, true, true, true, true, true},
+		{"19.9.0", compat.TierCompatibleNewer, false, true, true, false, false, true},
+		{"20.0.0", compat.TierOutsideRange, false, false, false, true, true, true},
+	}
+	for _, tc := range cases {
+		t.Run("omp-"+tc.version, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			bin := makeMockOMP("mock-omp-"+tc.version, tc.version, tc.hasPlan, tc.hasExt, tc.hasUsage)
+			p, err := startOMPACPProvider(ctx, Config{
+				ID: "omp-" + tc.version, Name: "OMP " + tc.version, Version: tc.version,
+				Protocol: protocolOMPACP, Executable: bin, Profile: filepath.Join(dir, "omp-prof-"+tc.version),
+				Management: "managed", PluginPolicy: "disabled",
+			}, work, nil)
+			if err != nil {
+				t.Fatalf("startOMPACPProvider(%s): %v", tc.version, err)
+			}
+			defer func() {
+				cancel()
+				<-p.exited
+			}()
+			if p.upstream != tc.wantUpstream {
+				t.Fatalf("upstream=%v, want %v", p.upstream, tc.wantUpstream)
+			}
+			dist := p.distributionView("")
+			if !slices.Equal(dist.Pins, []string{"19.8.0", "19.8.11"}) {
+				t.Fatalf("OMP distribution pins leaked: %v", dist.Pins)
+			}
+			rep := p.compatibilityReport(false, 0, true)
+			if rep.Tier != tc.wantTier || rep.InSupportedRange != tc.wantInRange || !rep.CoreOK {
+				t.Fatalf("report = %+v", rep)
+			}
+			if notice, _ := rep.Feature("subagentCompletionNotice"); notice.Source != compat.SourceVersionMetadata || (notice.State == compat.StateEnabled) != tc.wantSubNotice {
+				t.Fatalf("subagentCompletionNotice = %+v, want enabled=%v", notice, tc.wantSubNotice)
+			}
+			if ext, _ := rep.Feature("agentExtensions"); ext.Source != compat.SourceACPProbe || (ext.State == compat.StateEnabled) != tc.hasExt {
+				t.Fatalf("agentExtensions = %+v, want enabled=%v", ext, tc.hasExt)
+			}
+			if quota, _ := rep.Feature("quota"); quota.Source != compat.SourceACPProbe || (quota.State == compat.StateEnabled) != tc.hasUsage {
+				t.Fatalf("quota = %+v, want enabled=%v", quota, tc.hasUsage)
+			}
+			if ro, _ := rep.Feature("readOnlyGitReview"); ro.Source != compat.SourceACPProbe || (ro.State == compat.StateEnabled) != tc.hasPlan {
+				t.Fatalf("readOnlyGitReview = %+v, want enabled=%v", ro, tc.hasPlan)
+			}
+			if p.securityBoundaryTrusted() != tc.wantInRange {
+				t.Fatalf("securityBoundaryTrusted=%v, want %v", p.securityBoundaryTrusted(), tc.wantInRange)
+			}
+		})
 	}
 }
