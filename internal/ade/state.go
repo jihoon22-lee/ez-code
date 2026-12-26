@@ -1007,6 +1007,7 @@ func (s *State) refreshNative(ctx context.Context, p *Provider, queue *refreshQu
 	// checks and the time since the process last answered a check or sent
 	// an event (see providerHangAfter).
 	failed, answered := 0, time.Now()
+	var stalls providerStalls
 	// Each batch is a step of the Daemon's work (see workWatch); waiting
 	// for the next one is not.
 	var step *workStep
@@ -1038,18 +1039,22 @@ func (s *State) refreshNative(ctx context.Context, p *Provider, queue *refreshQu
 			s.setHealth(p, func(h *Health) { h.API = online; h.Process = true })
 			if online {
 				failed, answered = 0, time.Now()
+				stalls = providerStalls{}
 			} else {
 				failed++
 				if queue.hung != nil && failed >= providerHangChecks {
+					heard := queue.heard.Load()
 					silent := time.Since(answered)
-					if heard := queue.heard.Load(); heard != 0 {
+					if heard != 0 {
 						silent = min(silent, time.Since(time.Unix(0, heard)))
 					}
 					after := providerHangAfter
 					if after < providerHangBusyAfter && silent >= after && s.responding(p) {
-						after = providerHangBusyAfter
+						after = stalls.busyLimit(heard, silent, readHostStalls)
 					}
-					if silent >= after && s.settledRunning(p) {
+					// A new event may have arrived while we checked the host or
+					// waited for the Provider and State locks.
+					if silent >= after && s.settledRunning(p) && queue.heard.Load() == heard {
 						log.Printf("provider %s: no answer for %s, ending the process", p.ID, silent.Round(time.Second))
 						queue.hung <- struct{}{}
 						return
