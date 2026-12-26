@@ -229,6 +229,9 @@ func TestCompatibilityRouteAndIPCFeature(t *testing.T) {
 	if !slices.Contains(daemonFeatures, "provider-compatibility-v1") {
 		t.Fatal("daemonFeatures missing provider-compatibility-v1")
 	}
+	if !slices.Contains(gatewayFeatures, "provider-compatibility-v1") {
+		t.Fatal("gatewayFeatures missing provider-compatibility-v1")
+	}
 	s := newState()
 	mux := http.NewServeMux()
 	s.providerConfigRoutes(mux)

@@ -459,6 +459,40 @@ describe("the Provider's distribution line", () => {
     expect(providers).not.toContain("공식");
     expect(providers).not.toContain("배포 확인");
   });
+
+  it("shows v0.13.0 compatibility badges and feature summary links when compatibility is present", async () => {
+    const [first, second] = sample.providers!;
+    const compat = {
+      protocol: "v2",
+      version: "2.9.0",
+      parsedVersion: "2.9.0",
+      major: 2,
+      tier: "compatible_newer",
+      continuous: true,
+      inSupportedRange: true,
+      aboveLatestVerified: true,
+      anchor: false,
+      minSupported: "2.2.5",
+      latestVerified: "2.6.7",
+      maxMajorExclusive: 3,
+      coreOk: true,
+      partial: false,
+      securityTrusted: false,
+      enabledCount: 8,
+      totalCount: 10,
+      limitedCount: 2,
+      features: [
+        { id: "core", label: "핵심 API", category: "core", state: "enabled", source: "openapi", required: true },
+        { id: "readOnlyGitReview", label: "읽기 전용 Git 리뷰", category: "security", state: "opt_in_required", source: "policy" },
+      ],
+    };
+    await load({ ...sample, providers: [{ ...first, protocol: "v2", compatibility: compat }, second] });
+    const html = render(BOTH);
+    const providers = region(html, "Provider");
+    expect(providers).toContain("호환 확인 · 최신");
+    expect(providers).toContain("기능 8/10 · 2개 제한");
+    expect(html).toContain(`aria-label="${first.id} 호환성 상세 보기"`);
+  });
 });
 
 describe("the entries and the missing route", () => {

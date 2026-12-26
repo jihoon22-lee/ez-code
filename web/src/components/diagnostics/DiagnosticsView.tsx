@@ -1,5 +1,5 @@
-import { AlertTriangle, RefreshCw, Stethoscope } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { AlertTriangle, ChevronRight, RefreshCw, Stethoscope } from "lucide-react";
+import { lazy, Suspense, useState, type ReactNode } from "react";
 import {
   catalogLabel,
   crashKindLabel,
@@ -22,7 +22,7 @@ import {
   type LevelFilter,
 } from "../../lib/diagnostics";
 import { hasNativeEventCounts, hasStoreStatus } from "../../lib/diagnostics-features";
-import { distributionNotice } from "../../lib/provider-distribution";
+import { distributionNotice, noticeToneClass } from "../../lib/provider-distribution";
 import type { Provider } from "../../lib/types";
 import { cn } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
@@ -36,6 +36,8 @@ import { NativeEventsSection } from "./NativeEventsSection";
 import { StoreSection } from "./StoreSection";
 import { TelemetrySection } from "./TelemetrySection";
 import { diagnosticsLoader, useDiagnostics, useNow } from "./use-diagnostics";
+
+const ProviderCompatibilityModal = lazy(() => import("../modals/ProviderCompatibilityModal"));
 
 /** A supervisor that wrote nothing for this long has probably stopped (it writes every 5 s). */
 const SUPERVISOR_STALE_MS = 60_000;
@@ -314,19 +316,50 @@ function HealthDots({ health, stopped }: { health?: DiagnosticsHealth; stopped: 
   );
 }
 
-/** What the Provider manager says about the binary, from the diagnostics answer. */
-function Distribution({ provider, className }: { provider: DiagnosticsProvider; className?: string }) {
+/** What the Provider manager says about version support and binary verification, from the diagnostics answer. */
+function Distribution({
+  provider,
+  className,
+  onInspect,
+}: {
+  provider: DiagnosticsProvider;
+  className?: string;
+  onInspect?: (provider: DiagnosticsProvider) => void;
+}) {
   const notice = distributionNotice({
     version: provider.version ?? "",
     // Only "running" changes the wording; anything else reads as not running.
     lifecycle: (provider.lifecycle ?? "stopped") as Provider["lifecycle"],
     distribution: provider.distribution,
+    compatibility: provider.compatibility,
   });
   if (!notice) return null;
+  if (!provider.compatibility) {
+    return (
+      <span className={cn(notice.tone === "warn" ? "text-warning" : "text-dim", className)} title={notice.detail}>
+        {notice.label}
+      </span>
+    );
+  }
   return (
-    <span className={cn(notice.tone === "warn" ? "text-warning" : "text-dim", className)} title={notice.detail}>
-      {notice.label}
-    </span>
+    <div className={cn("inline-flex flex-wrap items-center gap-1.5", className)}>
+      <Badge className={cn("text-[12px]", noticeToneClass(notice.tone))} title={notice.detail}>
+        {notice.label}
+      </Badge>
+      {onInspect ? (
+        <button
+          type="button"
+          onClick={() => onInspect(provider)}
+          aria-label={`${provider.id} 호환성 상세 보기`}
+          className="inline-flex items-center gap-0.5 text-[12px] text-accent hover:underline cursor-pointer tabular-nums"
+        >
+          <span>{notice.summary || "상세"}</span>
+          <ChevronRight size={11} />
+        </button>
+      ) : (
+        notice.summary && <span className="text-[12px] text-dim tabular-nums">{notice.summary}</span>
+      )}
+    </div>
   );
 }
 
@@ -335,20 +368,47 @@ const PROVIDER_TABLE_MIN = 760;
 
 function ProvidersSection({ providers, now, desktop }: { providers: DiagnosticsProvider[]; now: number; desktop: boolean }) {
   const [ref, width] = useElementWidth<HTMLDivElement>();
+  const [inspectTarget, setInspectTarget] = useState<DiagnosticsProvider | null>(null);
   // Until the section is measured: the table on a desktop screen, cards on a phone.
   const table = width > 0 ? width >= PROVIDER_TABLE_MIN : desktop;
   let content: ReactNode;
   if (providers.length === 0) content = <p className="text-[12.5px] text-faint">등록된 Provider가 없습니다.</p>;
-  else if (table) content = <ProviderTable providers={providers} now={now} />;
-  else content = <ProviderCards providers={providers} now={now} />;
+  else if (table) content = <ProviderTable providers={providers} now={now} onInspect={setInspectTarget} />;
+  else content = <ProviderCards providers={providers} now={now} onInspect={setInspectTarget} />;
+  const currentTarget = inspectTarget ? providers.find((item) => item.id === inspectTarget.id) ?? inspectTarget : null;
   return (
     <Section title="Provider" sub="자동 재시작 횟수는 최근 10분 동안의 횟수입니다.">
       <div ref={ref}>{content}</div>
+      {currentTarget && (
+        <Suspense fallback={null}>
+          <ProviderCompatibilityModal
+            open={Boolean(currentTarget)}
+            provider={{
+              id: currentTarget.id,
+              name: currentTarget.id,
+              protocol: currentTarget.protocol ?? currentTarget.compatibility?.protocol ?? "v2",
+              version: currentTarget.version ?? "",
+              lifecycle: (currentTarget.lifecycle ?? "stopped") as Provider["lifecycle"],
+              distribution: currentTarget.distribution,
+              compatibility: currentTarget.compatibility,
+            }}
+            onClose={() => setInspectTarget(null)}
+          />
+        </Suspense>
+      )}
     </Section>
   );
 }
 
-function ProviderTable({ providers, now }: { providers: DiagnosticsProvider[]; now: number }) {
+function ProviderTable({
+  providers,
+  now,
+  onInspect,
+}: {
+  providers: DiagnosticsProvider[];
+  now: number;
+  onInspect: (provider: DiagnosticsProvider) => void;
+}) {
   return (
     <div className="overflow-x-auto">
       <table className="w-full min-w-[760px] border-collapse text-[12.5px]">
@@ -374,7 +434,7 @@ function ProviderTable({ providers, now }: { providers: DiagnosticsProvider[]; n
               </th>
               <td className="py-2 pr-3">
                 <div className="font-mono text-dim">{p.version || "—"}</div>
-                <Distribution provider={p} className="block text-[12px]" />
+                <Distribution provider={p} onInspect={onInspect} className="mt-0.5 text-[12px]" />
               </td>
               <td className="py-2 pr-3">
                 <Badge className={toneOfLifecycle(p.lifecycle)}>{lifecycleLabel(p.lifecycle)}</Badge>
@@ -396,7 +456,15 @@ function ProviderTable({ providers, now }: { providers: DiagnosticsProvider[]; n
   );
 }
 
-function ProviderCards({ providers, now }: { providers: DiagnosticsProvider[]; now: number }) {
+function ProviderCards({
+  providers,
+  now,
+  onInspect,
+}: {
+  providers: DiagnosticsProvider[];
+  now: number;
+  onInspect: (provider: DiagnosticsProvider) => void;
+}) {
   return (
     <ul className="space-y-2">
       {providers.map((p) => (
@@ -420,9 +488,9 @@ function ProviderCards({ providers, now }: { providers: DiagnosticsProvider[]; n
             ) : null}
             <Field label="마지막 응답">{p.lastSeen ? <When at={p.lastSeen} now={now} /> : "—"}</Field>
             <Field label="모델 목록">{catalogLabel(p.catalogState)}</Field>
-            {p.distribution && (
-              <Field label="배포 확인">
-                <Distribution provider={p} />
+            {(p.compatibility || p.distribution) && (
+              <Field label={p.compatibility ? "호환성" : "배포 확인"}>
+                <Distribution provider={p} onInspect={onInspect} />
               </Field>
             )}
           </dl>

@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
+  ChevronRight,
   FileCode2,
   FileTerminal,
   Play,
@@ -11,7 +12,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
-import { distributionNotice } from "../../lib/provider-distribution";
+import { distributionNotice, noticeToneClass } from "../../lib/provider-distribution";
 import { lifecycleToast } from "../../lib/provider-lifecycle";
 import { protocolOf } from "../../lib/provider-protocols";
 import { autoRestartNotice, autoRestartWaiting } from "../../lib/provider-restart";
@@ -26,6 +27,8 @@ import { Badge, Button, Switch } from "../../ui/primitives";
 import { ProjectScopeLine, SavedGrantRows } from "../ProjectBoundary";
 import { ProviderForm, TODO_TOOL } from "./ProviderForm";
 import { projectScopeView } from "../../lib/project-boundary";
+
+const ProviderCompatibilityModal = lazy(() => import("./ProviderCompatibilityModal"));
 
 export function ProviderManagerView() {
   const providers = useAppStore((s) => s.providers);
@@ -52,6 +55,7 @@ export function ProviderManagerView() {
 
   // Kept while the dialog closes: what it shows does not change on its way out.
   const [form, setForm] = useState<{ open: boolean; target: Provider | null }>({ open: false, target: null });
+  const [compatTarget, setCompatTarget] = useState<Provider | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Provider | null>(null);
   const [logModal, setLogModal] = useState<{ title: string; logs: string } | null>(null);
   const [configModal, setConfigModal] = useState<{
@@ -275,9 +279,24 @@ export function ProviderManagerView() {
                     </div>
                   )}
                   {notice && (
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-faint shrink-0">배포 확인</span>
-                      <span className={cn("truncate", notice.tone === "warn" ? "text-warning" : "text-text")} title={notice.detail}>{notice.label}</span>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-faint shrink-0">호환성</span>
+                      <div className="flex flex-wrap items-center justify-end gap-1.5 min-w-0">
+                        <Badge className={cn("text-[12px]", noticeToneClass(notice.tone))} title={notice.detail}>
+                          {notice.label}
+                        </Badge>
+                        {p.compatibility ? (
+                          <button
+                            type="button"
+                            onClick={() => setCompatTarget(p)}
+                            aria-label={`${p.name} 호환성 상세 보기`}
+                            className="inline-flex items-center gap-0.5 text-[12px] text-accent hover:underline cursor-pointer tabular-nums"
+                          >
+                            <span>{notice.summary || "상세 보기"}</span>
+                            <ChevronRight size={12} />
+                          </button>
+                        ) : null}
+                      </div>
                     </div>
                   )}
                   {running && <ProjectScopeLine provider={p} />}
@@ -363,6 +382,20 @@ export function ProviderManagerView() {
       </div>
 
       <ProviderForm open={form.open} target={form.target} onClose={() => setForm({ ...form, open: false })} />
+
+      {compatTarget && (
+        <Suspense fallback={null}>
+          <ProviderCompatibilityModal
+            open={Boolean(compatTarget)}
+            provider={providers.find((item) => item.id === compatTarget.id) ?? compatTarget}
+            onClose={() => setCompatTarget(null)}
+            onEdit={() => {
+              const latest = providers.find((item) => item.id === compatTarget.id) ?? compatTarget;
+              setForm({ open: true, target: latest });
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* Provider Config Editor Modal */}
       <Modal

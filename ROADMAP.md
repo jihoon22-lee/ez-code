@@ -101,3 +101,25 @@ OpenCode V2, Pi, OMP의 버전을 몇 개 고정 핀으로만 끊어서 지원�
 **한계**
 
 - 앱 UI의 새 호환성 배지·상세 모달·버전별 타임라인·보안 경계 신뢰 스위치와 프런트 `isOpenCode263Provider`·`treatAs` 제거는 Phase 3에서 반영한다.
+
+## v0.13.0 · Phase 3 · 웹 UI 호환성 개편, 상세 모달·타임라인과 보안 신뢰 옵트인
+
+**변경**
+
+- 프런트엔드의 하드코딩된 버전 분기(`web/src/lib/provider-version.ts` 및 `isOpenCode263Provider`)를 제거하고, `RightSidebar`(세션 자산), `SchedulesView`(네이티브 자동화), `session-audio`(오디오 생성·전사)가 모두 Daemon의 `capabilities`를 단일 진실 원천으로 읽도록 전환했다.
+- `web/src/lib/provider-distribution.ts`를 v0.13.0 공통 `compatibility` 리포트 기준으로 개편해 5단계 상태 배지(`공식 검증됨`, `지원됨 · 검증 구간`, `호환 확인 · 최신`, `일부 기능 제한`, `지원 범위 밖`)와 압축 기능 요약(`기능 X/Y · Z개 제한`), 라벨·범위·보안 신뢰 요약 헬퍼를 제공한다(구버전 Daemon 응답을 위한 레거시 `distribution` 폴백 유지).
+- 지연 로딩되는 호환성 상세 모달(`web/src/components/modals/ProviderCompatibilityModal.tsx`)을 추가해 Provider 관리 카드와 진단 화면(`DiagnosticsView`) 모두에서 열 수 있게 했다. **현재 기능 상태** 탭은 기능별 상태·판정 출처·도입 버전(`sinceVersion`)·제한 사유·누락 계약·보안 경계 신뢰 상태를 보여 주고, **버전별 변경 이력** 탭은 `GET /api/compatibility` 기준표를 불러와 연속 지원 범위, CI 검증 기준 버전, 현재 버전 대비 포함/업그레이드 추가 기능을 표시한다.
+- `ProviderForm`에서 레거시 `#provider-treat-as` 선택 UI를 제거하고, 공식 해시가 확인되지 않은 OpenCode V2에 한해 **보안 경계 기능 신뢰 (읽기 전용 리뷰 · 프로젝트 경계)** 옵트인 스위치와 자동 해제 경고 배너를 추가했다.
+- `gatewayFeatures`와 `ipc_test.go`에 `provider-compatibility-v1`을 선언해 구버전 Daemon과 새 Gateway의 불일치를 IPC 핸드셰이크 단계에서 차단한다.
+- `web/tests/contract-live.pw.ts`를 새 호환성 배지·상세 모달(기능 상태/버전 타임라인)·보안 신뢰 옵트인 스위치 검증(데스크톱 1440×900, 모바일 390×844)으로 갱신했다.
+
+**검증**
+
+- `tsc --noEmit`, `eslint .`, `vite build`, `node tests/entry-size.mjs`(첫 화면 엔트리 `gzip 242KB / zstd 210KB`, 예산 `300KB / 270KB` 이내 — 모달 지연 로딩 청크 분리 확인).
+- 전체 Vitest 커버리지 스위트 241개 파일(2,209개 테스트) 통과(Statements 85.10%, Branches 77.52%, Functions 81.44%, 최소 12px 텍스트 크기 검사 포함).
+- `go test -race -tags sqlite_fts5 ./internal/ade -run '^Test(Gateway|CompatibilityRouteAndIPCFeature|WebTypes)'`, `gofmt`, `staticcheck`, `python3 scripts/check-release-docs.py`, `ruff check .` 통과.
+- 격리된 로컬 번들에서 데스크톱(1440×900)·모바일(390×844) 스크린샷 8장(Provider 관리, 호환성 상세 기능/타임라인 탭, 보안 신뢰 편집 폼)을 캡처·육안 확인했고 가로 넘침 없음을 검증했다(CI `contract` 샤드에서 실제 OpenCode 5종·래퍼·2.99.0 프록시로 브라우저 E2E 추가 검증).
+
+**한계**
+
+- 매니페스트 기반 `docs/compatibility.md` 자동 생성 및 드리프트 CI 검사, `README.md`·`latest` 프리셋 정리, 주간 업스트림 카나리 워크플로는 Phase 4에서 반영한다.
