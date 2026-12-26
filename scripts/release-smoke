@@ -183,7 +183,7 @@ def main():
             )
         # A fresh instance of every preset an operator can choose, including
         # the pin that only "pins" in the manifest names.
-        presets = ("dual-v2", "external", "triple-v2", "quad-v2", "penta-v2", "v2-251", "v2-263", "v2-267")
+        presets = ("latest", "dual-v2", "external", "triple-v2", "quad-v2", "penta-v2", "v2-251", "v2-263", "v2-267")
         for preset in presets if args.providers == "all" and not args.upgrade_only else ():
             instance = root / ("install-" + preset)
             subprocess.run(
@@ -202,6 +202,7 @@ def main():
             )
             rows = json.loads((instance / "providers.json").read_text())
             assert sorted(row["version"] for row in rows) == {
+                "latest": ["2.6.7"],
                 "dual-v2": ["2.2.5", "2.4.3"],
                 "triple-v2": ["2.2.5", "2.4.3", "2.5.1"],
                 "quad-v2": ["2.2.5", "2.4.3", "2.5.1", "2.6.3"],

@@ -15,7 +15,11 @@ TARGETS = {
 }
 # dual-v2 stays 2.2.5 and 2.4.3: it is what installations up to v0.8.1 chose,
 # and what their control programs expect a release manifest to name.
+# New installations should prefer `latest` (newest verified anchor) or
+# `external` (operator-managed binary); multi-version presets stay frozen for
+# existing upgrades and CI matrices without adding new N-tuple presets.
 PRESETS = {
+    "latest": ("v2-267",),
     "v2": ("v2",),
     "v2-225": ("v2-225",),
     "v2-251": ("v2-251",),

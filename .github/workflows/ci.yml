@@ -51,9 +51,10 @@ jobs:
         run: go test -tags sqlite_fts5 -run '^$' -bench . -benchtime=1x ./internal/...
       - name: Verify OpenTelemetry Weaver registry, codegen parity and live-check
         run: python3 scripts/weaver-check.py
-      # The two releases of each that ez-code supports: the newest, and the one
-      # an installation may still run. A test that found no CLI on its PATH
-      # skips itself, so each has to be named as passed.
+      # Verification anchors (floor + latest verified) for Pi and OMP.
+      # Latest upstream releases beyond these anchors are checked weekly and
+      # on demand by .github/workflows/provider-canary.yml. A test that found
+      # no CLI on its PATH skips itself, so each has to be named as passed.
       - name: Check real Pi and OMP releases against local model fixtures
         run: |
           set -euo pipefail
