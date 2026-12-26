@@ -527,13 +527,17 @@ func startGatedSubprocess(parentCtx context.Context, c Config, args []string, cw
 					}
 					group = 0
 					ownership.Unlock()
+					// Wait may spend WaitDelay draining stderr. Start the
+					// deadline for our own stdout pipe at the same time: a
+					// descendant outside the group can keep both writers.
+					// Wait does not close the reader we made with os.Pipe.
+					deadline := time.After(cmd.WaitDelay)
+					_ = cmd.Wait()
 					select {
 					case <-stdout.ended:
-					case <-time.After(cmd.WaitDelay):
-						// Nobody reads, or a process that left the group holds the pipe.
+					case <-deadline:
 					}
 					_ = stdout.Close()
-					_ = cmd.Wait()
 					if killed {
 						records.reaped(pid, recorded)
 					}

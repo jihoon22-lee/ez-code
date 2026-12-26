@@ -436,8 +436,20 @@ func TestAgentProcessKeepsLastLine(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("the process has not ended with its output")
 	}
-	// Nobody reads this one, and what it left behind holds the pipe.
-	p = run("setsid sleep 5 &\necho unread\n")
+	// Keep both writers open, just as a descendant outside the process
+	// group would. Wait for our signal before exiting so the fixture can't
+	// race the group cleanup and accidentally leave neither writer open.
+	p = run("read line || exit 1\necho unread\n")
+	for _, fd := range []int{1, 2} {
+		writer, err := os.OpenFile(fmt.Sprintf("/proc/%d/fd/%d", p.pid, fd), os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = writer.Close() })
+	}
+	if _, err := io.WriteString(p.stdin, "exit\n"); err != nil {
+		t.Fatal(err)
+	}
 	select {
 	case <-p.exited:
 	case <-time.After(4500 * time.Millisecond):
