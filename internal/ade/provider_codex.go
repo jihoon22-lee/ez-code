@@ -17,6 +17,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"ez-code/internal/compat"
 )
 
 // The Codex Provider runs one `codex app-server` for every Workspace and shows
@@ -210,6 +212,10 @@ func startCodexProvider(ctx context.Context, c Config, workspace string, surface
 	a.checkSignIn(ready)
 
 	p.Config.Version, p.upstream = a.version, a.version == codexVerified
+	p.compatObs = map[string]compat.Observation{
+		"core":  {Observed: true, OK: true, Source: compat.SourceRPCProbe},
+		"quota": {Observed: true, OK: true, Source: compat.SourceRPCProbe},
+	}
 	p.agentFiles = map[string]agentMedia{}
 	for _, m := range a.catalog.models {
 		p.agentFiles[str(m["providerID"])+"/"+str(m["id"])] = agentMedia{Image: m["image"] == true}

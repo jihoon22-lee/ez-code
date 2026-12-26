@@ -674,6 +674,8 @@ func (s *State) projectScopeStatus(p *Provider) (string, string) {
 		return "unverified", "Claude Code " + claudeVerified + "에서만 적용을 확인했습니다."
 	case p.Protocol == protocolCodex:
 		return "unverified", "Codex에는 Project 경계 규칙을 적용할 수 없습니다. 선택한 모드의 샌드박스와 승인이 접근 범위를 정합니다."
+	case !p.securityBoundaryTrusted() && keepsSessionFiles(p.Protocol):
+		return "unverified", "지원 범위 밖의 버전에서는 Project 경계 규칙 적용을 확인하지 못했습니다."
 	case !p.securityBoundaryTrusted():
 		if p.trustRevokedReason != "" {
 			return "unverified", p.trustRevokedReason

@@ -16,6 +16,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"ez-code/internal/compat"
 )
 
 // The Claude Code Provider runs the user's own `claude`, signed in as in their
@@ -195,9 +197,13 @@ func (a *claudeAdapter) serve(surfaces *surfaceBroker) (*Provider, error) {
 		files[claudeProvider+"/"+m.value] = agentMedia{Image: true}
 	}
 	p := &Provider{
-		agentFiles:      files,
-		Config:          c,
-		upstream:        a.version == claudeVerified,
+		agentFiles: files,
+		Config:     c,
+		upstream:   a.version == claudeVerified,
+		compatObs: map[string]compat.Observation{
+			"core":  {Observed: true, OK: true, Source: compat.SourceRPCProbe},
+			"quota": {Observed: true, OK: true, Source: compat.SourceRPCProbe},
+		},
 		signIn:          a.signIn,
 		manageSessions:  true,
 		jobSupport:      new(atomic.Int32),

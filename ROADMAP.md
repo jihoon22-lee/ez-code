@@ -82,3 +82,22 @@ OpenCode V2, Pi, OMP의 버전을 몇 개 고정 핀으로만 끊어서 지원�
 **한계**
 
 - Pi·OMP의 시작 프로브 보강과 `upstream` 고정 해제·`scripts/dev` 호환성 조회는 Phase 2에서, 앱 UI의 새 상태 배지·호환성 상세 모달·`isOpenCode263Provider`·`treatAs` UI 제거와 `gatewayFeatures` 선언은 Phase 3에서 반영한다.
+
+## v0.13.0 · Phase 2 · Pi · OMP 연속 범위 판정, 시작 프로브와 CLI 조회
+
+**변경**
+
+- Pi(`pi-rpc`)와 OMP(`omp-acp`)가 버전에 관계없이 `upstream: true`를 고정하고 `distribution.pins`에 OpenCode 고정 버전 목록을 내보내던 문제를 고쳤다(`provider_pi_rpc.go`, `provider_acp.go`, `native_versions.go`). 이제 모든 Provider의 `distribution.pins`와 `upstream` 판정이 `internal/compat/manifest.json`을 따른다.
+- **Pi 시작 프로브 정식화**: `get_state`·`get_available_models`·`get_commands`·ez-code 확장(`--extension`, `pluginPolicy`) 로드 결과를 `rpc_probe` 관측치로 기록하고, 지원 범위 밖(`< 1.10.0`, `>= 2.0.0`)에서 `get_state` 핵심 핸드셰이크가 실패하면 시작을 거부한다. 프로브 불가능한 런타임 특성(`steering`, `compaction`, `sessionFork`, `extensionSignals`, `readOnlyGitReview`)은 `version_metadata`로 구분 표시한다.
+- **OMP 시작 프로브 정식화**: ACP `initialize`·카탈로그(`models`, `plan` 모드→읽기 전용 리뷰)·`ezTools`에 더해, `startACPProvider`에서 짧은 2초 제한으로 `_omp/extensions`와 `_omp/usage`를 병렬 프로브해 `acp_probe` 결과로 기록한다. 프로브 불가능한 버전 차이(`19.8.11+` 서브에이전트 완료 안내 `subagentCompletionNotice`)는 `version_metadata`로 구분 표시한다.
+- Codex·Claude Code·Antigravity·일반 ACP도 시작 관측치를 채워 `compatibility` 응답 구조를 통일했다.
+- `scripts/dev provider compat [ID] [--json]` 명령을 추가하고 `scripts/dev provider list`에 호환성 등급·기능 요약을 함께 표시한다.
+
+**검증**
+
+- `TestPiContinuousRangeAndStartupProbes`(Pi `1.9.0`·`1.10.0`·`1.10.5`·`1.11.0`·`1.12.0`·`2.0.0` 및 핵심 프로브 실패 거절), `TestOMPContinuousRangeAndStartupProbes`(OMP `19.7.0`·`19.8.0`·`19.8.5`·`19.8.11`·`19.9.0`·`20.0.0` 및 `_omp/*`·`plan`·`19.8.11+` 분기), 기존 Pi·OMP·ACP·Codex·Claude·UX·경계 `-race` 및 `lockcheck` 테스트 통과.
+- `gofmt`, `go vet`, `staticcheck`, `ruff check .`, `python3 scripts/check-release-docs.py` 통과(CI의 Go 작업에서 실제 Pi `1.10.0`/`1.11.0`, OMP `19.8.0`/`19.8.11` 바이너리로 추가 검증).
+
+**한계**
+
+- 앱 UI의 새 호환성 배지·상세 모달·버전별 타임라인·보안 경계 신뢰 스위치와 프런트 `isOpenCode263Provider`·`treatAs` 제거는 Phase 3에서 반영한다.

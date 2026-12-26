@@ -120,6 +120,7 @@ type Provider struct {
 	treatedAs          string
 	comparison         *schemaComparison
 	compatChecks       map[string]compat.ContractCheck
+	compatObs          map[string]compat.Observation
 	compatProblem      string
 	trustRevoked       bool
 	trustRevokedReason string
