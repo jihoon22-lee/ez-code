@@ -175,3 +175,19 @@ OpenCode V2, Pi, OMP의 버전을 몇 개 고정 핀으로만 끊어서 지원�
 **한계**
 
 - Claude Code 공식 바이너리는 사용자 인증 없이 로컬 모의 모델로 구동하는 무인증 배포 경로가 없어 자동 카나리 대상에서 제외하며, 정제된 실제 트래픽 fixture와 시작 제어 요청 프로브로 호환성을 검증한다. Antigravity CLI(`1.6.3`)는 단일 앵커를 유지한다.
+
+## v0.13.0 · 릴리스 준비
+
+**변경**
+
+- 릴리스 버전을 `0.13.0`으로 올리고(`internal/ade/version.go`, `web/package.json`, `telemetry/registry/manifest.yaml`, `telemetry/registry/attributes.yaml`), [v0.13.0 릴리스 노트](release-notes/v0.13.0.md)와 `README.md`의 설치·업데이트·호환성 안내를 정리했다.
+- `.github/workflows/ci.yml`의 게시된 업그레이드·원복 기준선에 `v0.12.1`(`sha256:760f3f1d…04bd`)을 추가해 9개 기준선을 3개 샤드(`upgrade-a`/`upgrade-b`/`upgrade-c`)로 검증하도록 확장했다.
+
+**검증**
+
+- `main`(`59ccfa0`)에서 `.github/workflows/provider-canary.yml`을 수동 실행(`run #51981903231`, 2m30s)해 최신 업스트림 OpenCode `v2.6.7`, Pi `v1.12.0`, OMP `v19.8.14`, Codex `rust-v0.180.0` 4종 카나리가 모두 통과함을 확인했다.
+- `python3 scripts/check-release-docs.py`, `gofmt`, `go vet`, `go test -race -tags sqlite_fts5 ./internal/compat ./internal/ade`, OpenTelemetry Weaver 스키마·코드젠 검증, `ruff check .`, `pnpm -C web lint && pnpm -C web build && pnpm -C web test`, CI 기준선 샤드 매핑 검사를 실행했다.
+
+**한계**
+
+- v0.13.0의 기능별·Provider별 한계는 위 Phase별 기록과 [v0.13.0 릴리스 노트](release-notes/v0.13.0.md)에 적힌 범위를 유지한다.
