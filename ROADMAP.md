@@ -123,3 +123,22 @@ OpenCode V2, Pi, OMP의 버전을 몇 개 고정 핀으로만 끊어서 지원�
 **한계**
 
 - 매니페스트 기반 `docs/compatibility.md` 자동 생성 및 드리프트 CI 검사, `README.md`·`latest` 프리셋 정리, 주간 업스트림 카나리 워크플로는 Phase 4에서 반영한다.
+
+## v0.13.0 · Phase 4 · 자동 생성 호환성 문서, 드리프트 CI, 프리셋 정리와 주간 카나리
+
+**변경**
+
+- `internal/compat/manifest.json`에서 [Provider 버전 호환성 매트릭스](docs/compatibility.md)를 자동 생성하고, `TestCompatibilityDocUpToDate`가 파일 누락이나 드리프트를 CI에서 즉시 실패시키도록 강화했다(`internal/compat/eval_test.go`).
+- 릴리스 아카이브 패키징(`scripts/package-release.py`)과 문서 검증(`scripts/check-release-docs.py`)에 `docs/compatibility.md`를 포함시켜 오프라인 릴리스 번들에서도 로컬 링크와 호환성 기준표가 함께 제공·검증되도록 했다.
+- 신규 설치 안내를 단순화하기 위해 `scripts/provider_registry.py`에 최신 검증 버전 프리셋 `latest`(`v2-267`)를 추가하고 `scripts/release-smoke` 프리셋 설치 검증에 포함했다. 기존 설치와 업그레이드·롤백 호환을 위해 `dual-v2`..`penta-v2`는 변경 없이 유지하며, `README.md`에 `docs/compatibility.md` 링크·`latest`/`external` 권장 안내·연속 지원 정책·보안 경계 신뢰 옵트인·`scripts/dev provider compat` CLI 사용법을 반영했다.
+- 주간(`0 2 * * 1`) + 수동(`workflow_dispatch`) 업스트림 카나리 워크플로(`.github/workflows/provider-canary.yml`)와 격리된 OpenCode 카나리 테스트(`internal/ade/native_canary_test.go`)를 추가했다. 사용자 인증이나 유료 모델 없이 최신 업스트림 OpenCode(`/openapi.json` 계약 검증), Pi·OMP(로컬 목 모델 `TestReal(OMP|Pi)` 검증)를 정기 점검하고 GitHub Step Summary로 보고한다.
+
+**검증**
+
+- `go test -race -tags sqlite_fts5 ./internal/compat ./internal/ade -run 'Test(CompatibilityDocUpToDate|RenderMarkdown|CanaryOpenCode|CompatManifest)'`, `go test ./...`, `lockcheck`, `gofmt`, `go vet`, `staticcheck`, `python3 scripts/check-release-docs.py`, `ruff check .` 통과.
+- `README.md`·`ROADMAP.md`·`docs/compatibility.md` 35개 문서 86개 로컬 링크와 11개 프리셋 검사 통과(CI `Release packages`에서 `latest` 포함 전 프리셋 설치와 v0.12.1 업그레이드·롤백 추가 검증).
+- `main` 병합 후 `.github/workflows/provider-canary.yml`을 `workflow_dispatch`로 수동 실행해 최신 업스트림 OpenCode·Pi·OMP 카나리 엔드투엔드 동작을 확인한다.
+
+**한계**
+
+- 현재 지원 하한(`OpenCode 2.2.5`, `Pi 1.10.0`, `OMP 19.8.0`)은 기존 설치 호환성을 위해 유지했으며, Codex(`0.180.0`)·Claude Code(`2.1.357`)·Antigravity(`1.6.3`)는 공통 매니페스트에 단일 앵커로 편입된 상태이고 추후 같은 모델로 연속 범위 지원으로 확장할 수 있다.

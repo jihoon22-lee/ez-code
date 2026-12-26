@@ -1,0 +1,139 @@
+name: Provider Upstream Canary
+
+on:
+  schedule:
+    # Weekly Monday 02:00 UTC (11:00 KST) check against latest upstream releases.
+    - cron: '0 2 * * 1'
+  workflow_dispatch:
+    inputs:
+      opencode_tag:
+        description: 'OpenCode release tag (or "latest")'
+        required: false
+        default: 'latest'
+      pi_tag:
+        description: 'Pi release tag (or "latest")'
+        required: false
+        default: 'latest'
+      omp_tag:
+        description: 'OMP release tag (or "latest")'
+        required: false
+        default: 'latest'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: provider-canary-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  opencode-canary:
+    name: OpenCode latest upstream contract canary
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Fetch latest upstream OpenCode binary and verify OpenAPI compatibility
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OPENCODE_TAG: ${{ inputs.opencode_tag || 'latest' }}
+        run: |
+          set -euo pipefail
+          dir=$(mktemp -d "$RUNNER_TEMP/canary-opencode-XXXXXXXX")
+          api_url="https://api.github.com/repos/anomalyco/opencode/releases/latest"
+          if [[ "$OPENCODE_TAG" != "latest" ]]; then
+            api_url="https://api.github.com/repos/anomalyco/opencode/releases/tags/${OPENCODE_TAG}"
+          fi
+          curl --retry 3 --retry-all-errors -fsSL \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "$api_url" -o "$dir/release.json"
+          read -r tag asset_url < <(python3 - "$dir/release.json" <<'PY'
+          import json, sys
+          rel = json.load(open(sys.argv[1]))
+          assets = {a["name"]: a["browser_download_url"] for a in rel.get("assets", [])}
+          for name in ("opencode-linux-x64.tar.gz", "opencode-linux-x64-baseline.tar.gz"):
+              if name in assets:
+                  print(rel["tag_name"], assets[name])
+                  raise SystemExit(0)
+          raise SystemExit(f"No linux-x64 archive found in {rel.get('tag_name')}: {sorted(assets)}")
+          PY
+          )
+          echo "Resolved OpenCode release: $tag ($asset_url)"
+          curl --retry 3 --retry-all-errors -fsSL "$asset_url" -o "$dir/opencode.tar.gz"
+          tar -xzf "$dir/opencode.tar.gz" -C "$dir"
+          bin=$(find "$dir" -maxdepth 3 -type f -name opencode -perm -u+x | head -n 1)
+          test -n "$bin"
+          EZ_CANARY_OPENCODE_BIN="$bin" \
+          EZ_CANARY_SUMMARY_FILE="$GITHUB_STEP_SUMMARY" \
+            go test -tags sqlite_fts5 -v -count=1 ./internal/ade -run '^TestCanaryOpenCodeBinary$'
+
+  pi-omp-canary:
+    name: Pi & OMP latest upstream local-mock canary
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Fetch latest upstream Pi and OMP binaries and verify with local mock LLM
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PI_TAG: ${{ inputs.pi_tag || 'latest' }}
+          OMP_TAG: ${{ inputs.omp_tag || 'latest' }}
+        run: |
+          set -euo pipefail
+          dir=$(mktemp -d "$RUNNER_TEMP/canary-agents-XXXXXXXX")
+
+          resolve_asset() {
+            local repo="$1" tag_in="$2" asset="$3" out_json="$4"
+            local url="https://api.github.com/repos/${repo}/releases/latest"
+            if [[ "$tag_in" != "latest" ]]; then
+              url="https://api.github.com/repos/${repo}/releases/tags/${tag_in}"
+            fi
+            curl --retry 3 --retry-all-errors -fsSL \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "$url" -o "$out_json"
+            python3 - "$out_json" "$asset" <<'PY'
+          import json, sys
+          rel = json.load(open(sys.argv[1]))
+          want = sys.argv[2]
+          for a in rel.get("assets", []):
+              if a["name"] == want:
+                  print(rel["tag_name"], a["browser_download_url"])
+                  raise SystemExit(0)
+          raise SystemExit(f"Asset {want} not found in {rel.get('tag_name')}")
+          PY
+          }
+
+          read -r pi_tag pi_url < <(resolve_asset "earendil-works/pi" "$PI_TAG" "pi-linux-x64.tar.gz" "$dir/pi-rel.json")
+          read -r omp_tag omp_url < <(resolve_asset "can1357/oh-my-pi" "$OMP_TAG" "omp-linux-x64" "$dir/omp-rel.json")
+          echo "Resolved Pi=$pi_tag OMP=$omp_tag"
+
+          curl --retry 3 --retry-all-errors -fsSL "$pi_url" -o "$dir/pi.tar.gz"
+          curl --retry 3 --retry-all-errors -fsSL "$omp_url" -o "$dir/omp"
+          mkdir -p "$dir/pi-extract"
+          tar -xzf "$dir/pi.tar.gz" -C "$dir/pi-extract"
+          pi_bin=$(find "$dir/pi-extract" -maxdepth 3 -type f -name pi -perm -u+x | head -n 1)
+          test -n "$pi_bin"
+          chmod 700 "$dir/omp"
+
+          go test -race -tags sqlite_fts5 -c -o "$dir/ade.test" ./internal/ade
+          (cd internal/ade && PATH="$(dirname "$pi_bin"):$dir:$PATH" "$dir/ade.test" -test.run '^TestReal(OMP|Pi)' -test.v) | tee "$dir/tests.log"
+          for passed in TestRealOMPACPAndPiRPCWithLocalMockLLM/real-{pi-rpc,omp-acp} TestReal{OMP,Pi}ReportsItsProgress; do
+            grep -F -- "--- PASS: $passed " "$dir/tests.log"
+          done
+
+          {
+            echo "## Pi & OMP Upstream Canary"
+            echo ""
+            echo "| Provider | Resolved Tag | Suite | Result |"
+            echo "|---|---|---|---|"
+            echo "| Pi (\`pi-rpc\`) | \`${pi_tag}\` | \`TestRealPi*\` (local mock LLM) | PASS |"
+            echo "| OMP (\`omp-acp\`) | \`${omp_tag}\` | \`TestRealOMP*\` (local mock LLM) | PASS |"
+          } >> "$GITHUB_STEP_SUMMARY"

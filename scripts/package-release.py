@@ -41,7 +41,7 @@ def package(artifact, output):
     # Include the local targets of the README links even when the operator
     # reads the unpacked release offline. Older commits may lack the archive.
     docs = subprocess.check_output(
-        [*git, "ls-tree", "-rz", "--name-only", commit, "--", "ROADMAP.md", "docs/roadmap", "release-notes"]
+        [*git, "ls-tree", "-rz", "--name-only", commit, "--", "ROADMAP.md", "docs/compatibility.md", "docs/roadmap", "release-notes"]
     ).decode().split("\0")
     optional = (*OPTIONAL, *(name for name in docs if name.endswith(".md")))
     listing = subprocess.check_output(

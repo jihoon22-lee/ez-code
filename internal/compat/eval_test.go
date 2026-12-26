@@ -485,13 +485,8 @@ func TestCompatibilityDocUpToDate(t *testing.T) {
 		return
 	}
 	got, err := os.ReadFile(docPath)
-	if os.IsNotExist(err) {
-		// docs/compatibility.md is published and linked in Phase 4; until then
-		// TestRenderMarkdownDeterministicAndComplete verifies rendering itself.
-		return
-	}
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("read docs/compatibility.md (run %s): %v", UpdateCompatDocCommand, err)
 	}
 	if string(got) != want {
 		t.Fatalf("docs/compatibility.md is out of date; run:\n  %s", UpdateCompatDocCommand)

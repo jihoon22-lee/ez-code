@@ -2,7 +2,7 @@
 
 ez-code는 PC와 모바일에서 여러 프로젝트의 OpenCode V2, Pi, OMP, Codex, Claude Code, Antigravity와 그 밖의 ACP 지원 CLI 세션을 한 화면에서 관리합니다. Daemon이 각 Provider와 세션, 터미널, 워크트리의 실행 상태를 관리합니다.
 
-[v0.12.1 설치 및 운영](#v0121-설치-및-운영) · [릴리스 노트](release-notes/v0.12.1.md) · [변경과 검증 결과](ROADMAP.md)
+[v0.12.1 설치 및 운영](#v0121-설치-및-운영) · [Provider 버전 호환성](docs/compatibility.md) · [릴리스 노트](release-notes/v0.12.1.md) · [변경과 검증 결과](ROADMAP.md)
 
 ## v0.12.1 · 대화와 작업 조회, 연결 복구, 안전한 재시도
 
@@ -28,10 +28,12 @@ sha256sum -c SHA256SUMS && tar -xzf ez-code-v0.12.1-linux-amd64.tar.gz
 cd ez-code-v0.12.1-linux-amd64
 ```
 
-**처음 설치할 때**는 인스턴스 경로를 지정하고 프리셋을 선택합니다. 기본값은 `dual-v2`입니다. 별도 벤치마크 서비스나 `bench.json`은 필요하지 않습니다. Pi, OMP, Codex, Claude Code, Antigravity 등 다른 CLI는 설치 후 Provider 관리 화면에서 별도로 등록합니다.
+**처음 설치할 때**는 인스턴스 경로를 지정하고 프리셋을 선택합니다. 신규 설치에는 최신 검증 버전을 설치하는 `latest` 또는 직접 관리하는 CLI만 등록하는 `external`을 권장합니다(기존 설치와의 호환을 위해 기본값 `dual-v2`와 다중 버전 프리셋을 유지합니다). 별도 벤치마크 서비스나 `bench.json`은 필요하지 않습니다. Pi, OMP, Codex, Claude Code, Antigravity 등 다른 CLI는 설치 후 Provider 관리 화면에서 별도로 등록합니다. Provider별 지원 Semver 범위와 버전별 기능 변화는 [Provider 버전 호환성 매트릭스](docs/compatibility.md)에서 확인하세요.
 
 | 프리셋 | 실행하는 OpenCode |
 |---|---|
+| `latest` | 2.6.7 단독 (신규 설치 권장) |
+| `external` | 사내·커스텀 바이너리 전용 |
 | `dual-v2` | OpenCode 2.2.5 + 2.4.3 |
 | `triple-v2` | 2.2.5 + 2.4.3 + 2.5.1 |
 | `quad-v2` | 2.2.5 + 2.4.3 + 2.5.1 + 2.6.3 |
@@ -41,7 +43,6 @@ cd ez-code-v0.12.1-linux-amd64
 | `v2-251` | 2.5.1 단독 |
 | `v2-263` | 2.6.3 단독 |
 | `v2-267` | 2.6.7 단독 |
-| `external` | 사내·커스텀 바이너리 전용 |
 
 ```sh
 export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
@@ -66,31 +67,26 @@ Gateway를 교체한 뒤 열려 있던 브라우저 탭이 이전 버전의 화�
 
 > 기존 `providers.json`에 남아 있는 레거시 OpenCode V1(`protocol: "v1"`) 항목은 부팅을 중단시키지 않고 안전하게 정지(deprecated) 상태로 표시됩니다.
 
-### 다중 OpenCode V2 및 사내 바이너리
+### 다중 Provider 버전 호환성 및 사내 바이너리
 
-웹 UI **설정 → Provider 관리 → + Provider 추가** 또는 CLI로 N개의 OpenCode V2 바이너리를 독립 프로필과 함께 등록할 수 있습니다.
+웹 UI **설정 → Provider 관리 → + Provider 추가** 또는 CLI로 N개의 OpenCode V2, Pi, OMP 등 바이너리를 독립 프로필과 함께 등록할 수 있습니다. ez-code는 특정 몇 개 버전만 고정 허용하는 대신, 지원 Semver 범위 안에서 시작 시 기능별 계약(`/openapi.json`, RPC·ACP 프로브)을 자동으로 검증해 통과한 기능을 활성화합니다. 전체 지원 범위와 버전별 변경 이력은 자동 생성 문서 [Provider 버전 호환성 매트릭스](docs/compatibility.md)에서 확인할 수 있습니다.
 
 ```sh
 ./scripts/setup-dev-providers.py --external team-agent --name "Team Agent" \
-  --executable /opt/team/bin/opencode --native-version 2.4.3 --protocol v2 \
+  --executable /opt/team/bin/opencode --native-version 2.6.7 --protocol v2 \
   --config /opt/team/config/opencode.json --startup auto --allow-env TEAM_API_KEY
 ./scripts/dev provider start team-agent
+./scripts/dev provider compat team-agent
 ```
 
-Provider 카드의 **배포 확인**은 실행 파일이 무엇인지 알려 줍니다.
+Provider 카드와 **진단** 화면의 **호환성** 항목은 상태 배지와 기능 요약(`기능 X/Y · Z개 제한`)을 표시하며, 요약을 누르면 기능별 판정 출처·제한 사유와 버전별 변경 이력(`GET /api/compatibility`)을 모달에서 확인할 수 있습니다.
 
-- **고정한 버전(2.2.5, 2.4.3, 2.5.1, 2.6.3, 2.6.7)의 공식 배포 파일** · 등록 방식(관리형·외부)과 관계없이 그 버전에서 확인한 기능이 모두 켜집니다.
-- **공식 배포 파일이 아닐 때(사내 빌드, 래퍼 스크립트, 고정하지 않은 버전)** · 재시도·압축 표시, 백그라운드 전환, 대화 압축이 꺼진 채로 시작합니다. 카드에는 가장 가까운 고정 버전과 API를 비교한 결과가 나옵니다.
+- **공식 검증됨** · CI 검증 앵커 버전(OpenCode는 공식 SHA-256 일치 포함)입니다. 해당 버전에서 제공하는 기능과 보안 경계가 자동으로 활성화됩니다.
+- **지원됨 · 검증 구간 / 호환 확인 · 최신** · 지원 Semver 범위(`OpenCode >= 2.2.5 < 3.0.0`, `Pi >= 1.10.0 < 2.0.0`, `OMP >= 19.8.0 < 20.0.0`) 안의 중간·신규·사내 빌드입니다. 시작 시 기능별 계약·프로브를 통과한 일반 기능(대화 압축, 백그라운드 전환, Job, 컨텍스트 사용량, 자동화·미디어·오디오 등)을 자동으로 켭니다.
+- **일부 기능 제한 / 지원 범위 밖** · 일부 기능 계약·프로브를 확인하지 못했거나 지원 범위 밖일 때 제한된 항목과 사유를 표시합니다. 지원 범위 밖에서 핵심 계약이 실패하면 시작을 거부합니다.
+- **보안 경계 신뢰 (OpenCode 비공식 빌드)** · 읽기 전용 Git 리뷰와 프로젝트 경계 확인은 공식 SHA-256 배포 파일에서 자동 신뢰되며, 비공식·사내 빌드에서는 Provider 편집 화면의 **보안 경계 기능 신뢰** 스위치로 명시적 옵트인할 수 있습니다. 같은 지원 메이저 내 업데이트에서는 유지되고, 메이저 버전이 바뀌거나 권한 API 계약이 맞지 않으면 자동으로 해제됩니다.
 
-이 확인은 시작할 때마다 지금의 파일로 다시 합니다. 등록한 실행 파일을 제자리에서 바꾸면(CLI `--external` 등록 포함) 다시 등록하지 않아도 다음 시작에서 새 파일로 판단합니다.
-
-사내 빌드가 어느 고정 버전을 바탕으로 했는지 안다면 Provider 편집 양식의 **고정 버전과 같게 취급**(CLI는 `--treat-as 2.4.3`)에서 그 버전을 고릅니다. 다음 시작부터 Daemon이 그 Provider의 `/openapi.json`을 읽어, ez-code가 그 버전에서 쓰는 호출과 이벤트(`internal/ade/native_contract.json`)가 모두 있을 때만 그 버전의 기능을 켭니다.
-
-- 하나라도 없으면 켜지 않고 빠진 항목을 카드에 적습니다.
-- 바탕보다 높은 버전을 고르면 그 버전에만 있는 호출이 없어 거부됩니다.
-- 읽기 전용 Git 리뷰는 도구 권한을 강제하는 방식을 공식 배포 파일에서만 확인했으므로 이 지정으로는 켜지지 않습니다.
-
-OpenCode 2.5.1, 2.6.3, 2.6.7 Provider의 세션은 **사용량** 도구에 컨텍스트 사용량(측정값과 한도, 자동 압축 지점, 큰 구성 항목)을 보여 줍니다. 이 API가 없는 버전에서는 표시하지 않습니다.
+이 확인은 시작할 때마다 지금의 파일로 다시 합니다. 등록한 실행 파일을 제자리에서 바꾸면(CLI `--external` 등록 포함) 다시 등록하지 않아도 다음 시작에서 새 파일로 판단합니다. CLI에서는 `./scripts/dev provider compat [ID] [--json]`으로 같은 리포트를 조회합니다.
 
 ### Antigravity와 ACP를 지원하는 CLI
 
