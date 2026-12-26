@@ -55,7 +55,7 @@ func (p *Provider) supportsReadOnlyReview() bool {
 	if p.Protocol == protocolCodex {
 		return false // its sandbox still lets a turn read outside the review
 	}
-	return p.verifiedPin().readOnlyReview
+	return p.securityBoundaryTrusted()
 }
 
 func readOnlyPolicy(session obj) bool {

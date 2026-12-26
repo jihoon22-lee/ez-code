@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"ez-code/internal/compat"
 )
 
 const maxProviderConfigBytes = 256 << 10
@@ -364,6 +366,10 @@ func (s *State) providerConfigRoutes(mux *http.ServeMux) {
 		writeJSON(w, obj{"ok": true, "path": path, "restartRequired": true})
 	})
 
+	mux.HandleFunc("GET /api/compatibility", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, compat.Default())
+	})
 	s.extensionRoutes(mux)
 	s.providerUXRoutes(mux)
 	s.providerMultimodalRoutes(mux)

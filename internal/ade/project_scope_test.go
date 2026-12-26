@@ -14,6 +14,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"ez-code/internal/compat"
 )
 
 // scopeNative is a Native double that keeps each session's rules and
@@ -719,10 +721,23 @@ func TestTheProviderShowsWhetherTheBoundaryIsApplied(t *testing.T) {
 	if got, _ := status(); got != "applied" {
 		t.Fatalf("after the check passed again: %v", got)
 	}
-	// treatAs does not raise it: only an official pinned binary was verified.
+	// treatAs does not raise it: only an official pinned binary or an explicit
+	// security boundary trust opt-in with a valid permission contract verifies it.
 	f.p.upstream, f.p.treatedAs = false, "2.4.3"
 	if got, _ := status(); got != "unverified" {
 		t.Fatalf("a binary treated as a pin: %v", got)
+	}
+	schema := loadSchemaSummary(t, "2.4.3")
+	f.p.compatChecks = compat.Default().EvaluateOpenAPISchema(protocolOpenCodeV2, schema.Operations, schema.Events, nil)
+	f.p.Version = "2.6.8"
+	f.p.TrustSecurityBoundaries, f.p.TrustSecurityMajor = true, 2
+	if got, reason := status(); got != "applied" || reason != "" {
+		t.Fatalf("unpinned binary with explicit trust opt-in: %v %q", got, reason)
+	}
+	// Moving to the next major revokes trust automatically.
+	f.p.Version = "3.0.0"
+	if got, _ := status(); got != "unverified" {
+		t.Fatalf("after moving to major 3: %v", got)
 	}
 }
 

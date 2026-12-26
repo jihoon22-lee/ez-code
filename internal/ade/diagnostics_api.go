@@ -37,7 +37,7 @@ func (s *State) diagnosticsRoutes(mux *http.ServeMux) {
 // distribution says whether the executable is a pinned official file, which
 // pinned version it is treated as and what its schema lacks: contract entry
 // names and fixed texts, no paths.
-var diagnosticProviderFields = []string{"id", "version", "lifecycle", "health", "restarts", "nextRestartAt", "lastSeen", "catalogState", "distribution"}
+var diagnosticProviderFields = []string{"id", "protocol", "version", "lifecycle", "health", "restarts", "nextRestartAt", "lastSeen", "catalogState", "distribution", "compatibility"}
 
 func (s *State) diagnostics(w http.ResponseWriter, r *http.Request) {
 	out := obj{"generatedAt": time.Now().UnixMilli()}

@@ -4,16 +4,19 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
+
+	"ez-code/internal/compat"
 )
 
 // nativePin is what ez-code verified about one pinned OpenCode release, on
-// the official binary whose hash native_releases.json records. Every branch
-// on an OpenCode version reads this table; a pin without a row here does not
-// build (see TestNativePinsMatchTheCatalog).
+// the official binary whose hash native_releases.json records. Every pin in
+// native_releases.json must match this table and internal/compat/manifest.json
+// (see TestNativePinsMatchTheCatalog and TestCompatManifestMatchesNativeReleasesAndContract).
 type nativePin struct {
 	// The typed generation, automation and session-asset contracts are checked together.
 	mediaContracts bool
@@ -97,47 +100,254 @@ func (c *schemaComparison) agrees() bool {
 	return c != nil && c.Problem == "" && len(c.Missing) == 0
 }
 
-func (p *Provider) compareSchema(ctx context.Context, pin string) *schemaComparison {
-	comparison := &schemaComparison{Pin: pin}
+// coreContractError refuses to start an outside-range OpenCode server whose
+// core or permissions API contract is missing or unreadable.
+type coreContractError struct {
+	version string
+	problem string
+	missing []string
+}
+
+func (e *coreContractError) Error() string {
+	if e.problem != "" {
+		return fmt.Sprintf("OpenCode %s은(는) 지원 범위 밖이며 API 스키마를 확인할 수 없어 시작하지 않았습니다: %s", e.version, e.problem)
+	}
+	shown := e.missing
+	suffix := ""
+	if len(shown) > 3 {
+		suffix = fmt.Sprintf(" 외 %d개", len(shown)-3)
+		shown = shown[:3]
+	}
+	return fmt.Sprintf("OpenCode %s은(는) 지원 범위 밖이며 핵심 API 계약(%s%s)이 없어 시작하지 않았습니다.", e.version, strings.Join(shown, ", "), suffix)
+}
+
+func (p *Provider) fetchNativeSchema(ctx context.Context) (nativeSchema, string) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	r, err := p.request(ctx, http.MethodGet, nativeSchemaPath, nil)
 	if err != nil {
-		comparison.Problem = "Provider의 API 스키마를 읽지 못했습니다."
-		return comparison
+		return nativeSchema{}, "Provider의 API 스키마를 읽지 못했습니다."
 	}
 	defer r.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 16<<20))
 	if err != nil {
-		comparison.Problem = "Provider의 API 스키마를 읽지 못했습니다."
-		return comparison
+		return nativeSchema{}, "Provider의 API 스키마를 읽지 못했습니다."
 	}
 	schema, err := parseNativeSchema(raw)
 	if err != nil {
-		comparison.Problem = "Provider의 API 스키마를 해석하지 못했습니다."
-		return comparison
+		return nativeSchema{}, "Provider의 API 스키마를 해석하지 못했습니다."
 	}
-	comparison.Missing = nativeContract.missing(schema, pin)
-	return comparison
+	return schema, ""
 }
 
-// examineDistribution settles, once the server answers, which pinned version
-// ez-code may treat this Provider as. The official file of a pinned version
-// needs no comparison. Any other executable is compared with the pin the
-// operator named (treatAs), or with the nearest pin so the Provider's row can
-// say what differs.
-func (p *Provider) examineDistribution(ctx context.Context) {
+// examineDistribution settles, once an OpenCode server answers, its per-feature
+// compatibility and security boundary trust. Official pinned files need no
+// schema fetch; any other binary is evaluated feature-by-feature against
+// /openapi.json so every passing general feature activates automatically.
+func (p *Provider) examineDistribution(ctx context.Context) error {
+	m := compat.Default()
 	if p.upstream {
-		return
+		if spec, ok := m.Provider(protocolOpenCodeV2); ok {
+			if f, ok := spec.Feature("jobs"); ok && p.jobSupport != nil {
+				if compat.AtLeast(p.Version, f.SinceVersion) {
+					p.jobSupport.CompareAndSwap(0, 1)
+				} else {
+					p.jobSupport.CompareAndSwap(0, -1)
+				}
+			}
+			if f, ok := spec.Feature("contextUsage"); ok && p.contextUsage != nil {
+				if compat.AtLeast(p.Version, f.SinceVersion) {
+					p.contextUsage.CompareAndSwap(0, 1)
+				} else {
+					p.contextUsage.CompareAndSwap(0, -1)
+				}
+			}
+		}
+		return nil
 	}
+
 	pin := p.TreatAs
 	if _, ok := pinnedNative(pin); !ok {
 		pin = nearestPin(p.Version)
 	}
-	p.comparison = p.compareSchema(ctx, pin)
+	schema, problem := p.fetchNativeSchema(ctx)
+	comparison := &schemaComparison{Pin: pin, Problem: problem}
+	if problem == "" {
+		comparison.Missing = nativeContract.missing(schema, pin)
+		p.compatProblem = ""
+		p.compatChecks = m.EvaluateOpenAPISchema(protocolOpenCodeV2, schema.Operations, schema.Events, schema.groupProblems)
+		if p.jobSupport != nil {
+			if p.compatChecks["jobs"].OK {
+				p.jobSupport.CompareAndSwap(0, 1)
+			} else {
+				p.jobSupport.CompareAndSwap(0, -1)
+			}
+		}
+		if p.contextUsage != nil {
+			if p.compatChecks["contextUsage"].OK {
+				p.contextUsage.CompareAndSwap(0, 1)
+			} else {
+				p.contextUsage.CompareAndSwap(0, -1)
+			}
+		}
+	} else {
+		p.compatProblem = problem
+		p.compatChecks = nil
+	}
+	p.comparison = comparison
 	if p.TreatAs == pin && p.comparison.agrees() {
 		p.treatedAs = pin
 	}
+
+	rep := p.compatibilityReport(p.TrustSecurityBoundaries, p.TrustSecurityMajor, false)
+	if rep.TrustRevoked {
+		p.trustRevoked = true
+		p.trustRevokedReason = rep.TrustRevokedReason
+	}
+	if !rep.InSupportedRange && !rep.CoreOK {
+		var missing []string
+		for _, f := range rep.Features {
+			if f.Required && f.State != compat.StateEnabled {
+				missing = append(missing, f.Missing...)
+			}
+		}
+		return &coreContractError{version: p.Version, problem: p.compatProblem, missing: missing}
+	}
+	return nil
+}
+
+// openCodeFeatureOK reports whether one OpenCode V2 feature passed its
+// contract (or is confirmed on a verified official anchor).
+func (p *Provider) openCodeFeatureOK(featureID string) bool {
+	if p == nil || (p.Protocol != "" && p.Protocol != protocolOpenCodeV2) {
+		return false
+	}
+	if p.upstream {
+		if _, pinned := pinnedNative(p.Version); !pinned {
+			return false
+		}
+		spec, ok := compat.Default().Provider(protocolOpenCodeV2)
+		if !ok {
+			return false
+		}
+		f, ok := spec.Feature(featureID)
+		return ok && compat.AtLeast(p.Version, f.SinceVersion)
+	}
+	if p.compatProblem != "" {
+		return false
+	}
+	if p.compatChecks != nil {
+		check, ok := p.compatChecks[featureID]
+		return ok && check.OK
+	}
+	// Fallback for synthetic unit tests that configure treatedAs without
+	// invoking examineDistribution.
+	pin := p.verifiedPin()
+	switch featureID {
+	case "automations", "sessionAssets", "audioGeneration":
+		return pin.mediaContracts
+	case "jobs":
+		return p.jobSupport != nil && p.jobSupport.Load() == 1
+	case "contextUsage":
+		return p.contextUsage != nil && p.contextUsage.Load() == 1
+	default:
+		return pin.features
+	}
+}
+
+// securityBoundaryTrusted reports whether OpenCode's security boundaries
+// (read-only Git review and verified Project scope) are trusted for p:
+// automatically for official SHA-256 anchors, or when the operator explicitly
+// opted in and the permission contract holds within the trusted major.
+func (p *Provider) securityBoundaryTrusted() bool {
+	if p == nil {
+		return false
+	}
+	if p.Protocol != "" && p.Protocol != protocolOpenCodeV2 {
+		return p.upstream
+	}
+	if p.upstream {
+		return p.verifiedPin().readOnlyReview
+	}
+	if !p.TrustSecurityBoundaries || p.trustRevoked {
+		return false
+	}
+	rep := p.compatibilityReport(p.TrustSecurityBoundaries, p.TrustSecurityMajor, false)
+	return rep.SecurityTrusted
+}
+
+// compatibilityReport builds the evaluated compat.Report for p.
+// trustBoundaries/trustMajor reflect the stored registration choice (so a
+// pending change in providers.json is visible when evaluating views).
+func (p *Provider) compatibilityReport(trustBoundaries bool, trustMajor int, includeCatalog bool) compat.Report {
+	proto := p.Protocol
+	if proto == "" {
+		proto = protocolOpenCodeV2
+	}
+	m := compat.Default()
+	if proto != protocolOpenCodeV2 {
+		return m.EvaluateProvider(compat.EvaluationInput{
+			Protocol:     proto,
+			Version:      p.Version,
+			OfficialHash: p.upstream,
+		})
+	}
+
+	var checks map[string]compat.ContractCheck
+	if p.compatChecks != nil {
+		checks = maps.Clone(p.compatChecks)
+		if p.jobSupport != nil && p.jobSupport.Load() < 0 {
+			c := checks["jobs"]
+			c.OK = false
+			checks["jobs"] = c
+		}
+		if p.contextUsage != nil && p.contextUsage.Load() < 0 {
+			c := checks["contextUsage"]
+			c.OK = false
+			checks["contextUsage"] = c
+		}
+	}
+	obs := map[string]compat.Observation{}
+	if includeCatalog && p.catalog != nil && p.catalog.Load() != nil {
+		on := p.choices().todo
+		obs["todoTool"] = compat.Observation{
+			Observed: true,
+			OK:       on,
+			Disabled: !on,
+			Source:   compat.SourceCatalog,
+			Reason:   p.todoToolReason(p.TodoTool),
+		}
+	}
+	if p.upstream {
+		if p.jobSupport != nil && p.jobSupport.Load() < 0 {
+			obs["jobs"] = compat.Observation{Observed: true, OK: false, Source: compat.SourceOpenAPI}
+		}
+		if p.contextUsage != nil && p.contextUsage.Load() < 0 {
+			obs["contextUsage"] = compat.Observation{Observed: true, OK: false, Source: compat.SourceOpenAPI}
+		}
+	}
+
+	effectiveTrust := trustBoundaries && !p.trustRevoked
+	rep := m.EvaluateProvider(compat.EvaluationInput{
+		Protocol:                protocolOpenCodeV2,
+		Version:                 p.Version,
+		OfficialHash:            p.upstream,
+		SchemaProblem:           p.compatProblem,
+		OpenAPIChecks:           checks,
+		Observations:            obs,
+		TrustSecurityBoundaries: effectiveTrust,
+		TrustSecurityMajor:      trustMajor,
+	})
+	if p.trustRevoked && !rep.SecurityTrusted {
+		rep.TrustRevoked = true
+		rep.TrustRevokedReason = p.trustRevokedReason
+		for i := range rep.Features {
+			if rep.Features[i].Category == "security" && rep.Features[i].State == compat.StateOptInRequired && p.trustRevokedReason != "" {
+				rep.Features[i].Reason = p.trustRevokedReason
+			}
+		}
+	}
+	return rep
 }
 
 // verifiedPin is the row whose observed behaviour applies to this Provider:
@@ -176,13 +386,4 @@ func (p *Provider) distributionView(treatAs string) providerDistribution {
 		view.distributionComparison = &distributionComparison{Compared: c.Pin, Missing: append([]string{}, c.Missing...), Problem: c.Problem}
 	}
 	return view
-}
-
-// versionWith appends the particle a version takes when its last digit is
-// read aloud: "2.4.3과", "2.2.5와".
-func versionWith(version string) string {
-	if version != "" && strings.ContainsRune("2459", rune(version[len(version)-1])) {
-		return version + "와"
-	}
-	return version + "과"
 }

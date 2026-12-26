@@ -77,7 +77,7 @@ func (s *State) sessionAssetRoutes(mux *http.ServeMux, lookup func(http.Response
 			return
 		}
 		unavailable := func(reason string) { writeJSON(w, obj{"supported": false, "reason": reason, "assets": []obj{}}) }
-		if !p.supportsMediaContracts() {
+		if !p.supportsSessionAssets() {
 			unavailable("이 Provider에서는 세션 미디어 자산을 지원하지 않습니다.")
 			return
 		}
@@ -114,7 +114,7 @@ func (s *State) sessionAssetRoutes(mux *http.ServeMux, lookup func(http.Response
 		if p == nil {
 			return
 		}
-		if !p.supportsMediaContracts() {
+		if !p.supportsSessionAssets() {
 			http.NotFound(w, r)
 			return
 		}

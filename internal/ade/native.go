@@ -25,6 +25,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"ez-code/internal/compat"
 )
 
 type nativeHTTPError struct {
@@ -98,25 +100,34 @@ type Config struct {
 	// Off leaves the choice to them.
 	TodoTool bool `json:"todoTool,omitempty"`
 	// TreatAs names a pinned version whose verified features the operator
-	// wants on an executable that is not that version's official file. It
-	// takes effect only while the Provider's own schema has everything that
-	// version's contract needs (see examineDistribution).
+	// wants on an executable that is not that version's official file. Kept
+	// for upgrade/rollback backward compatibility with older Gateways and
+	// providers.json registrations.
 	TreatAs string `json:"treatAs,omitempty"`
+	// TrustSecurityBoundaries opts an unpinned OpenCode V2 binary into
+	// read-only Git review and verified Project scope status while its
+	// permission contract holds within TrustSecurityMajor.
+	TrustSecurityBoundaries bool `json:"trustSecurityBoundaries,omitempty"`
+	TrustSecurityMajor      int  `json:"trustSecurityMajor,omitempty"`
 	// Args are the user's arguments for the executable of an "acp"
 	// registration, one list entry each. No shell reads them.
 	Args []string `json:"args,omitempty"`
 }
 type Provider struct {
-	agentFiles      map[string]agentMedia
-	acp             *acpAdapter // of a running agent that speaks ACP
-	upstream        bool
-	treatedAs       string
-	comparison      *schemaComparison
-	manageSessions  bool
-	jobSupport      *atomic.Int32
-	contextUsage    *atomic.Int32 // 0 not yet known, 1 served, -1 not served by this process
-	recovery        chan struct{}
-	refreshRequests chan *Provider
+	agentFiles         map[string]agentMedia
+	acp                *acpAdapter // of a running agent that speaks ACP
+	upstream           bool
+	treatedAs          string
+	comparison         *schemaComparison
+	compatChecks       map[string]compat.ContractCheck
+	compatProblem      string
+	trustRevoked       bool
+	trustRevokedReason string
+	manageSessions     bool
+	jobSupport         *atomic.Int32
+	contextUsage       *atomic.Int32 // 0 not yet known, 1 served, -1 not served by this process
+	recovery           chan struct{}
+	refreshRequests    chan *Provider
 	Config
 	workspace, address, password, epoch string
 	projectID                           string
@@ -528,7 +539,11 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 				<-p.exited
 				return nil, err
 			}
-			p.examineDistribution(probe)
+			if err := p.examineDistribution(probe); err != nil {
+				_ = cmd.Process.Kill()
+				<-p.exited
+				return nil, err
+			}
 			return p, nil
 		}
 		select {

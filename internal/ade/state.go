@@ -377,6 +377,8 @@ func (s *State) providerViewConfig(k string, p *Provider) Config {
 		// The stored choice; the running Provider keeps the one it
 		// started with until it is started again.
 		cfg.TreatAs = c.config.TreatAs
+		cfg.TrustSecurityBoundaries = c.config.TrustSecurityBoundaries
+		cfg.TrustSecurityMajor = c.config.TrustSecurityMajor
 		cfg.TodoTool = c.config.TodoTool
 		cfg.Env = c.config.Env
 		cfg.Executable = c.config.Executable
@@ -408,38 +410,41 @@ func (s *State) providerViews() []providerView {
 	for k, p := range s.providers {
 		choices := p.choices()
 		cfg := s.providerViewConfig(k, p)
+		compatReport := p.compatibilityReport(p.TrustSecurityBoundaries, p.TrustSecurityMajor, true)
 		v := providerView{
-			StorageScope:        cfg.storageScope,
-			ID:                  k,
-			Management:          cfg.Management,
-			Protocol:            cfg.Protocol,
-			Executable:          cfg.Executable,
-			Profile:             cfg.Profile,
-			Env:                 cfg.Env,
-			SessionPath:         sessionStorage(cfg),
-			NativeConfig:        cfg.NativeConfig,
-			StartupPolicy:       cfg.StartupPolicy,
-			PluginPolicy:        cfg.PluginPolicy,
-			AllowEnv:            cfg.AllowEnv,
-			InheritPath:         cfg.InheritPath == nil || *cfg.InheritPath,
-			EnableProjectConfig: useProjectConfig(cfg),
-			TodoTool:            cfg.TodoTool,
-			ConfigTrustCarrier:  useProjectConfig(cfg) && s.trust.carrier(k),
-			DemoProfile:         cfg.NativeConfig == "",
-			DefaultModel:        choices.defaultModel,
-			ModelSpeeds:         choices.speeds,
-			Capabilities:        s.providerCapabilities(p),
-			Distribution:        p.distributionView(cfg.TreatAs),
-			Name:                cfg.Name,
-			Version:             p.Version,
-			Agents:              choices.agents,
-			AgentTexts:          choices.agentTexts,
-			Variants:            choices.variants,
-			AgentFiles:          p.agentFiles,
-			Models:              choices.models,
-			Health:              s.health[k],
-			PID:                 p.pid,
-			Epoch:               p.epoch,
+			StorageScope:            cfg.storageScope,
+			ID:                      k,
+			Management:              cfg.Management,
+			Protocol:                cfg.Protocol,
+			Executable:              cfg.Executable,
+			Profile:                 cfg.Profile,
+			Env:                     cfg.Env,
+			SessionPath:             sessionStorage(cfg),
+			NativeConfig:            cfg.NativeConfig,
+			StartupPolicy:           cfg.StartupPolicy,
+			PluginPolicy:            cfg.PluginPolicy,
+			AllowEnv:                cfg.AllowEnv,
+			InheritPath:             cfg.InheritPath == nil || *cfg.InheritPath,
+			EnableProjectConfig:     useProjectConfig(cfg),
+			TodoTool:                cfg.TodoTool,
+			TrustSecurityBoundaries: cfg.TrustSecurityBoundaries,
+			ConfigTrustCarrier:      useProjectConfig(cfg) && s.trust.carrier(k),
+			DemoProfile:             cfg.NativeConfig == "",
+			DefaultModel:            choices.defaultModel,
+			ModelSpeeds:             choices.speeds,
+			Capabilities:            s.providerCapabilities(p),
+			Distribution:            p.distributionView(cfg.TreatAs),
+			Compatibility:           &compatReport,
+			Name:                    cfg.Name,
+			Version:                 p.Version,
+			Agents:                  choices.agents,
+			AgentTexts:              choices.agentTexts,
+			Variants:                choices.variants,
+			AgentFiles:              p.agentFiles,
+			Models:                  choices.models,
+			Health:                  s.health[k],
+			PID:                     p.pid,
+			Epoch:                   p.epoch,
 		}
 		if cfg.Protocol == protocolACP {
 			v.Args = nonNilSlice(cfg.Args)

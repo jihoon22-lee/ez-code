@@ -42,18 +42,35 @@ type SessionCompaction struct {
 	Message string `json:"message,omitempty"`
 }
 
-// nativeFeaturesVerified reports whether the Native features of v0.8.0 were
-// observed on this Provider's version (see docs/roadmap/v0.8.0.md, v0.8.0 · Native 기능): the
-// official binary of a pinned version. On any other they stay hidden.
+// nativeFeaturesVerified reports whether core OpenCode stream activity
+// (retry, compaction events, shell follow, MCP change events) is backed by a
+// verified official anchor or a passing /openapi.json core contract.
 func (p *Provider) nativeFeaturesVerified() bool {
 	if isAgentProtocol(p.Protocol) {
 		return true
 	}
-	return p.verifiedPin().features
+	return p.openCodeFeatureOK("core")
+}
+
+func (p *Provider) supportsCompaction() bool {
+	if !p.manageSessions {
+		return false
+	}
+	if isAgentProtocol(p.Protocol) {
+		return true
+	}
+	return p.openCodeFeatureOK("compaction")
+}
+
+func (p *Provider) supportsBackgroundTools() bool {
+	if !p.manageSessions || isAgentProtocol(p.Protocol) {
+		return false
+	}
+	return p.openCodeFeatureOK("backgroundTools")
 }
 
 func (p *Provider) supportsSessionControls() bool {
-	return p.manageSessions && p.nativeFeaturesVerified()
+	return p.supportsCompaction() || p.supportsBackgroundTools()
 }
 
 // sessionActivity applies a stream event's retry and compaction to a session
@@ -541,7 +558,7 @@ func (s *State) mcpChanged(p *Provider, server string) {
 // and moving blocking tools to the background.
 func (s *State) sessionControlRoutes(ctx context.Context, mux *http.ServeMux, lookup func(http.ResponseWriter, *http.Request) (Session, *Provider)) {
 	mux.HandleFunc("POST /api/sessions/{key}/compact", func(w http.ResponseWriter, r *http.Request) {
-		row, p, current, release := s.sessionControl(w, r, lookup, "이 Provider에서는 대화 압축을 쓸 수 없습니다.")
+		row, p, current, release := s.sessionControl(w, r, lookup, func(c *Provider) bool { return c.supportsCompaction() }, "이 Provider에서는 대화 압축을 쓸 수 없습니다.")
 		if current == nil {
 			return
 		}
@@ -586,7 +603,7 @@ func (s *State) sessionControlRoutes(ctx context.Context, mux *http.ServeMux, lo
 		json.NewEncoder(w).Encode(obj{"id": str(object(p.unwrap(value))["id"])})
 	})
 	mux.HandleFunc("POST /api/sessions/{key}/background", func(w http.ResponseWriter, r *http.Request) {
-		row, p, current, release := s.sessionControl(w, r, lookup, "이 Provider에서는 도구를 백그라운드로 옮길 수 없습니다.")
+		row, p, current, release := s.sessionControl(w, r, lookup, func(c *Provider) bool { return c.supportsBackgroundTools() }, "이 Provider에서는 도구를 백그라운드로 옮길 수 없습니다.")
 		if current == nil {
 			return
 		}
@@ -601,9 +618,9 @@ func (s *State) sessionControlRoutes(ctx context.Context, mux *http.ServeMux, lo
 }
 
 // sessionControl admits a session control request: its session, the
-// Provider's admission, the state the browser saw and whether this process has
-// the session controls (compaction and backgroundTools are on or off together).
-func (s *State) sessionControl(w http.ResponseWriter, r *http.Request, lookup func(http.ResponseWriter, *http.Request) (Session, *Provider), refusal string) (Session, *Provider, *Provider, func()) {
+// Provider's admission, the state the browser saw and whether this process
+// supports the requested session control.
+func (s *State) sessionControl(w http.ResponseWriter, r *http.Request, lookup func(http.ResponseWriter, *http.Request) (Session, *Provider), supported func(*Provider) bool, refusal string) (Session, *Provider, *Provider, func()) {
 	// Held like a prompt's: unregistering the Project waits for the request
 	// and then sees the run it started.
 	s.mu.Lock()
@@ -639,7 +656,7 @@ func (s *State) sessionControl(w http.ResponseWriter, r *http.Request, lookup fu
 		http.Error(w, "Provider 상태가 변경되었습니다.", http.StatusConflict)
 		return row, nil, nil, nil
 	}
-	if !current.supportsSessionControls() {
+	if !supported(current) {
 		done()
 		http.Error(w, refusal, http.StatusConflict)
 		return row, nil, nil, nil

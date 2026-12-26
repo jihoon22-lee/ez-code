@@ -59,3 +59,26 @@ OpenCode V2, Pi, OMP의 버전을 몇 개 고정 핀으로만 끊어서 지원�
 **한계**
 
 - Phase 0에서는 런타임 동작과 와이어·UI·문서를 아직 변경하지 않았다. 실제 OpenCode·Pi·OMP 런타임 판정 전환은 Phase 1~2, UI 개편은 Phase 3, `docs/compatibility.md` 게시와 주간 카나리 워크플로는 Phase 4에서 반영한다.
+
+## v0.13.0 · Phase 1 · OpenCode 기능별 자동 계약 프로브와 보안 경계 옵트인
+
+**변경**
+
+- OpenCode V2의 `/openapi.json` 검증을 단일 핀 묶음(`nativePins` · `mediaContracts`)에서 기능 단위(`core`, `permissions`, `compaction`, `backgroundTools`, `jobs`, `firstToken`, `contextUsage`, `automations`, `sessionAssets`, `audioGeneration`)로 분해했다(`native_media_contract.go`, `native_contract.go`, `native_versions.go`).
+  - 공식 SHA-256 앵커 바이너리는 기존처럼 추가 스키마 조회 없이 앵커 정보를 적용하고 `jobs`·`contextUsage` 초기 상태를 채운다.
+  - 비고정(중간·신규·사내) OpenCode는 시작 시 `/openapi.json`을 한 번 읽어 계약이 통과한 일반 기능을 수동 `treatAs` 없이 자동으로 켠다. 지원 범위 밖(`< 2.2.5`, `>= 3.0.0`)에서 핵심 계약(`core`·`permissions`)이 실패하거나 스키마를 읽지 못하면 시작을 거부한다.
+  - `jobs`·`contextUsage`는 시작 시 스키마 기준으로 1차 판정하고 런타임 404/405 폴백이 기능 비활성화를 안전하게 반영하게 했다.
+- 비고정 OpenCode용 보안 경계 신뢰 옵트인(`trustSecurityBoundaries` · `trustSecurityMajor`)을 `Config`와 `POST/PATCH /api/providers`에 추가했다.
+  - 공식 SHA-256 앵커는 읽기 전용 Git 리뷰와 프로젝트 경계 검증 상태를 자동으로 확인한다.
+  - 비고정 OpenCode는 기본 미검증이며, 사용자가 신뢰 옵트인을 켜고 같은 지원 메이저 안에서 권한 계약이 유지될 때 활성화한다. 다음 메이저 진입 또는 권한 계약 불일치 시 자동 해제하고 `providers.json`에서 비운다.
+- `providerView`에 하위 호환(additive) 필드 `trustSecurityBoundaries`, `compatibility`와 `capabilities`의 `automations`, `sessionAssets`, `audioGeneration`을 추가하고 `web/src/lib/wire.gen.ts`를 재생성했다. `GET /api/compatibility`, 진단 응답의 `protocol`·`compatibility`, IPC 토큰 `provider-compatibility-v1`(`daemonFeatures`)을 추가했다. 기존 `treatAs` 저장·API와 `distribution` 필드는 구버전 Gateway·업그레이드 호환을 위해 유지했다.
+
+**검증**
+
+- `go test -race -tags sqlite_fts5 ./internal/compat ./internal/ade` 관련 계약·치환·보안 신뢰·경계·진단·와이어 타입 테스트 및 전체 `go test -tags sqlite_fts5 ./...` 통과.
+- `lockcheck` 빌드, `gofmt`, `go vet`, `staticcheck@2026.2.2`, `ruff check .`, `python3 scripts/check-release-docs.py`, 웹 타입 검사·린트 통과.
+- `scripts/native-contract-test.py`를 기능별 자동 활성화와 `trustSecurityBoundaries` 옵트인 검증으로 갱신했다(CI의 `contract` 샤드에서 고정 OpenCode 5종·래퍼·버전 프록시로 실행).
+
+**한계**
+
+- Pi·OMP의 시작 프로브 보강과 `upstream` 고정 해제·`scripts/dev` 호환성 조회는 Phase 2에서, 앱 UI의 새 상태 배지·호환성 상세 모달·`isOpenCode263Provider`·`treatAs` UI 제거와 `gatewayFeatures` 선언은 Phase 3에서 반영한다.

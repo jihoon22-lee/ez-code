@@ -254,12 +254,13 @@ func (c *providerControl) readLaunchConfig(ctx context.Context) (Config, error) 
 // ez-code's words: the published problem can end with the Provider's own
 // last output line, which an event never carries.
 var providerStartProblems = map[string]string{
-	"provider.config":        "Provider 설정을 읽지 못해 시작하지 않았습니다.",
-	"provider.start":         "Provider를 시작하지 못했습니다. Provider 관리 화면의 진단 로그를 확인하세요.",
-	"provider.start.missing": "실행 파일 또는 프로필 설정 파일을 찾을 수 없어 시작하지 못했습니다.",
-	"provider.start.exited":  "Provider가 준비 중 종료되었습니다.",
-	"provider.start.signin":  "CLI에 로그인되어 있지 않아 시작하지 않았습니다.",
-	"provider.catalog":       "Native 모델·Agent 목록을 조회하지 못해 시작을 마치지 못했습니다.",
+	"provider.config":         "Provider 설정을 읽지 못해 시작하지 않았습니다.",
+	"provider.start":          "Provider를 시작하지 못했습니다. Provider 관리 화면의 진단 로그를 확인하세요.",
+	"provider.start.missing":  "실행 파일 또는 프로필 설정 파일을 찾을 수 없어 시작하지 못했습니다.",
+	"provider.start.exited":   "Provider가 준비 중 종료되었습니다.",
+	"provider.start.signin":   "CLI에 로그인되어 있지 않아 시작하지 않았습니다.",
+	"provider.start.contract": "Provider가 핵심 API 계약을 만족하지 않아 시작하지 않았습니다.",
+	"provider.catalog":        "Native 모델·Agent 목록을 조회하지 못해 시작을 마치지 못했습니다.",
 }
 
 // bootLaunch is a Provider's start when the Daemon starts. Nobody waits on
@@ -351,17 +352,37 @@ func (s *State) launch(ctx context.Context, c *providerControl, workspace, model
 		_, _ = c.logs.Write([]byte("[ez-code] provider start error: " + redact.Secrets(err.Error()) + "\n"))
 		msg, code := "Provider를 시작할 수 없습니다. 실행 파일, 프로필 설정과 버전을 확인하세요.", "provider.start"
 		var signIn *signInError
+		var contractErr *coreContractError
 		if errors.As(err, &signIn) {
 			msg, code = err.Error(), "provider.start.signin"
 			s.mu.Lock()
 			c.signedOut = true
 			s.mu.Unlock()
+		} else if errors.As(err, &contractErr) {
+			msg, code = contractErr.Error(), "provider.start.contract"
 		} else if errors.Is(err, os.ErrNotExist) {
 			msg, code = "실행 파일 또는 프로필 설정 파일을 찾을 수 없습니다.", "provider.start.missing"
 		} else if detail := c.logs.LastLine(); detail != "" {
 			msg = msg + " (" + detail + ")"
 		}
 		return fail(nil, code, msg)
+	}
+	if cfg.TrustSecurityBoundaries && p.trustRevoked {
+		s.providerFileMu.Lock()
+		if configs, readErr := readProvidersJSON(); readErr == nil {
+			for i := range configs {
+				if configs[i].ID == cfg.ID {
+					configs[i].TrustSecurityBoundaries = false
+					configs[i].TrustSecurityMajor = 0
+				}
+			}
+			_ = writeProvidersJSON(configs)
+		}
+		s.providerFileMu.Unlock()
+		s.mu.Lock()
+		c.config.TrustSecurityBoundaries = false
+		c.config.TrustSecurityMajor = 0
+		s.mu.Unlock()
 	}
 	// Before the first request: every scoped copy of p carries them.
 	s.trust.guard(p)
