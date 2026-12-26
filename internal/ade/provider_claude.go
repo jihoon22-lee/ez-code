@@ -196,14 +196,11 @@ func (a *claudeAdapter) serve(surfaces *surfaceBroker) (*Provider, error) {
 	for _, m := range a.catalog.models {
 		files[claudeProvider+"/"+m.value] = agentMedia{Image: true}
 	}
+	assessment := compat.Default().EvaluateVersion(protocolClaude, a.version, false)
 	p := &Provider{
-		agentFiles: files,
-		Config:     c,
-		upstream:   a.version == claudeVerified,
-		compatObs: map[string]compat.Observation{
-			"core":  {Observed: true, OK: true, Source: compat.SourceRPCProbe},
-			"quota": {Observed: true, OK: true, Source: compat.SourceRPCProbe},
-		},
+		agentFiles:      files,
+		Config:          c,
+		upstream:        assessment.Tier == compat.TierVerifiedAnchor,
 		signIn:          a.signIn,
 		manageSessions:  true,
 		jobSupport:      new(atomic.Int32),
@@ -240,6 +237,27 @@ func (a *claudeAdapter) serve(surfaces *surfaceBroker) (*Provider, error) {
 				state.emit("", "providers", state.providerViews())
 			}
 		}
+	}
+	ezObs := compat.Observation{Observed: true, OK: p.ezTools, Source: compat.SourceRPCProbe}
+	if c.PluginPolicy == "disabled" {
+		ezObs = compat.Observation{Observed: true, Disabled: true, Source: compat.SourceRPCProbe, Reason: "pluginPolicy가 disabled로 설정되어 있습니다."}
+	} else if !p.ezTools {
+		ezObs.Reason = "ez-code MCP 브리지를 초기화하지 못했습니다."
+	}
+	hasModels := len(a.catalog.models) > 0 && len(a.catalog.modes) > 1
+	scopeObs := compat.Observation{
+		Observed: true,
+		OK:       p.upstream,
+		Source:   compat.SourcePolicy,
+		Reason:   condReason(p.upstream, "Claude Code "+claudeVerified+"에서만 적용을 확인했습니다."),
+	}
+	p.compatObs = map[string]compat.Observation{
+		"core":           {Observed: true, OK: true, Source: compat.SourceRPCProbe},
+		"modelSelection": {Observed: true, OK: hasModels, Source: compat.SourceRPCProbe, Reason: condReason(hasModels, "Claude Code 모델 또는 권한 모드 목록을 확인하지 못했습니다.")},
+		"contextUsage":   {Observed: true, OK: true, Source: compat.SourceRPCProbe},
+		"commands":       {Observed: true, OK: true, Source: compat.SourceRPCProbe},
+		"ezTools":        ezObs,
+		"projectScope":   scopeObs,
 	}
 	go func() {
 		a.tend()

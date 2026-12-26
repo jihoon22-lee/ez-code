@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"ez-code/internal/compat"
 )
 
 // claudeScript is a program in place of Claude Code. It answers what the files
@@ -347,5 +349,57 @@ func TestClaudeOfTheDaemonWaitsForItsAnswer(t *testing.T) {
 		if dir, _, _ := strings.Cut(line, "\t"); dir == c.work {
 			t.Errorf("a process was started in the folder: %s", line)
 		}
+	}
+}
+
+func TestClaudeContinuousRangeAndStartupProbes(t *testing.T) {
+	cases := []struct {
+		version      string
+		wantTier     string
+		wantUpstream bool
+		wantInRange  bool
+	}{
+		{"2.1.356", compat.TierOutsideRange, false, false},
+		{claudeVerified, compat.TierVerifiedAnchor, true, true},
+		{"2.1.358", compat.TierCompatibleNewer, false, true},
+		{"2.2.0", compat.TierCompatibleNewer, false, true},
+		{"3.0.0", compat.TierOutsideRange, false, false},
+	}
+	for _, tc := range cases {
+		t.Run("claude-"+tc.version, func(t *testing.T) {
+			c := newScriptedClaude(t)
+			hello := claudeScriptedHello()
+			hello["claude_code_version"] = tc.version
+			c.note("hello", agentLine(hello))
+			c.start()
+
+			if c.p.upstream != tc.wantUpstream {
+				t.Fatalf("upstream=%v, want %v", c.p.upstream, tc.wantUpstream)
+			}
+			dist := c.p.distributionView("")
+			if !slices.Equal(dist.Pins, []string{claudeVerified}) {
+				t.Fatalf("Claude distribution pins = %v, want [%s]", dist.Pins, claudeVerified)
+			}
+			rep := c.p.compatibilityReport(false, 0, true)
+			if rep.Tier != tc.wantTier || rep.InSupportedRange != tc.wantInRange || !rep.CoreOK {
+				t.Fatalf("report = %+v", rep)
+			}
+			for _, id := range []string{"core", "modelSelection", "contextUsage", "commands"} {
+				if feat, _ := rep.Feature(id); feat.Source != compat.SourceRPCProbe || feat.State != compat.StateEnabled {
+					t.Fatalf("feature %s = %+v, want enabled via rpc_probe", id, feat)
+				}
+			}
+			ps, _ := rep.Feature("projectScope")
+			if tc.wantUpstream {
+				if ps.State != compat.StateEnabled {
+					t.Fatalf("verified anchor projectScope = %+v, want enabled", ps)
+				}
+			} else if ps.State != compat.StateOptInRequired || !strings.Contains(ps.Reason, claudeVerified) {
+				t.Fatalf("non-anchor projectScope = %+v, want opt_in_required naming %s", ps, claudeVerified)
+			}
+			if quota, _ := rep.Feature("quota"); quota.Source != compat.SourceVersionMetadata || (quota.State == compat.StateEnabled) != tc.wantInRange {
+				t.Fatalf("quota = %+v, want enabled=%v", quota, tc.wantInRange)
+			}
+		})
 	}
 }

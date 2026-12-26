@@ -211,10 +211,22 @@ func startCodexProvider(ctx context.Context, c Config, workspace string, surface
 	}
 	a.checkSignIn(ready)
 
-	p.Config.Version, p.upstream = a.version, a.version == codexVerified
+	assessment := compat.Default().EvaluateVersion(protocolCodex, a.version, false)
+	p.Config.Version = a.version
+	p.upstream = assessment.Tier == compat.TierVerifiedAnchor
+	ezObs := compat.Observation{Observed: true, OK: p.ezTools, Source: compat.SourceRPCProbe}
+	if c.PluginPolicy == "disabled" {
+		ezObs = compat.Observation{Observed: true, Disabled: true, Source: compat.SourceRPCProbe, Reason: "pluginPolicy가 disabled로 설정되어 있습니다."}
+	} else if !p.ezTools {
+		ezObs.Reason = "ez-code MCP 브리지를 초기화하지 못했습니다."
+	}
+	hasModels := len(a.catalog.models) > 0
+	hasExtraModes := len(a.catalog.modes) > 1
 	p.compatObs = map[string]compat.Observation{
-		"core":  {Observed: true, OK: true, Source: compat.SourceRPCProbe},
-		"quota": {Observed: true, OK: true, Source: compat.SourceRPCProbe},
+		"core":           {Observed: true, OK: true, Source: compat.SourceRPCProbe},
+		"modelSelection": {Observed: true, OK: hasModels, Source: compat.SourceRPCProbe, Reason: condReason(hasModels, "Codex 모델 카탈로그가 비어 있습니다.")},
+		"modeSelection":  {Observed: true, OK: hasExtraModes, Source: compat.SourceRPCProbe, Reason: condReason(hasExtraModes, "기본 모드 외 협업·샌드박스 모드를 확인하지 못했습니다.")},
+		"ezTools":        ezObs,
 	}
 	p.agentFiles = map[string]agentMedia{}
 	for _, m := range a.catalog.models {
