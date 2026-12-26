@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"ez-code/internal/compat"
 )
 
 // A release in native_releases.json without a row in nativePins would run
@@ -215,6 +217,98 @@ func TestNearestPinAndTreatAsValidation(t *testing.T) {
 		w := httptest.NewRecorder()
 		if got := validTreatAs(w, value); got != want || (w.Code == 400) == want {
 			t.Errorf("validTreatAs(%q) = %v, status %d", value, got, w.Code)
+		}
+	}
+}
+
+// Keep internal/compat/manifest.json strictly synchronized with native_releases.json,
+// native_contract.json, recorded OpenCode schema summaries, and verifiedCLIs.
+func TestCompatManifestMatchesNativeReleasesAndContract(t *testing.T) {
+	m := compat.Default()
+	oc, ok := m.Provider(protocolOpenCodeV2)
+	if !ok {
+		t.Fatal("compat manifest missing OpenCode v2")
+	}
+	pins := nativePinVersions()
+	if got := oc.AnchorVersions(); !slices.Equal(got, pins) {
+		t.Fatalf("compat OpenCode anchors %v != native_releases pins %v", got, pins)
+	}
+
+	compatOps := map[string]string{}
+	compatEvents := map[string]string{}
+	for _, f := range oc.Features {
+		if f.Contract == nil {
+			continue
+		}
+		for _, op := range f.Contract.Operations {
+			compatOps[op.Name()] = op.SinceVersion
+		}
+		for _, ev := range f.Contract.Events {
+			compatEvents[ev.Type] = ev.SinceVersion
+		}
+	}
+
+	if len(compatOps) != len(nativeContract.Operations) {
+		t.Fatalf("compat OpenCode ops count %d != native_contract ops count %d", len(compatOps), len(nativeContract.Operations))
+	}
+	for _, o := range nativeContract.Operations {
+		since, exists := compatOps[o.name()]
+		if !exists {
+			t.Errorf("native_contract op %q missing from compat manifest", o.name())
+			continue
+		}
+		for _, pin := range pins {
+			want := contractHolds(o.Pins, pin)
+			got := compat.AtLeast(pin, since)
+			if got != want {
+				t.Errorf("op %s on %s: compat sinceVersion=%q gives %v, native_contract pins=%v gives %v", o.name(), pin, since, got, o.Pins, want)
+			}
+		}
+	}
+
+	if len(compatEvents) != len(nativeContract.Events) {
+		t.Fatalf("compat OpenCode events count %d != native_contract events count %d", len(compatEvents), len(nativeContract.Events))
+	}
+	for _, e := range nativeContract.Events {
+		since, exists := compatEvents[e.Type]
+		if !exists {
+			t.Errorf("native_contract event %q missing from compat manifest", e.Type)
+			continue
+		}
+		for _, pin := range pins {
+			want := contractHolds(e.Pins, pin)
+			got := compat.AtLeast(pin, since)
+			if got != want {
+				t.Errorf("event %s on %s: compat sinceVersion=%q gives %v, native_contract pins=%v gives %v", e.Type, pin, since, got, e.Pins, want)
+			}
+		}
+	}
+
+	// Verify per-feature OpenAPI evaluation against every recorded pinned schema summary.
+	for _, version := range pins {
+		schema := loadSchemaSummary(t, version)
+		checks := m.EvaluateOpenAPISchema(protocolOpenCodeV2, schema.Operations, schema.Events, nil)
+		for _, f := range oc.Features {
+			if f.Contract == nil {
+				continue
+			}
+			want := compat.AtLeast(version, f.SinceVersion)
+			if got := checks[f.ID].OK; got != want {
+				t.Errorf("OpenCode %s feature %s: EvaluateOpenAPISchema OK=%v (missing=%v), want %v (since %s)",
+					version, f.ID, got, checks[f.ID].Missing, want, f.SinceVersion)
+			}
+		}
+	}
+
+	// Single-anchor CLIs stay aligned with verifiedCLIs.
+	for proto, versions := range verifiedCLIs {
+		spec, ok := m.Provider(proto)
+		if !ok {
+			t.Errorf("compat manifest missing verifiedCLI protocol %q", proto)
+			continue
+		}
+		if got := spec.AnchorVersions(); !slices.Equal(got, nonNilSlice(versions)) {
+			t.Errorf("%s anchors %v != verifiedCLIs %v", proto, got, versions)
 		}
 	}
 }
