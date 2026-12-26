@@ -89,7 +89,7 @@ OpenCode V2, Pi, OMP의 버전을 몇 개 고정 핀으로만 끊어서 지원�
 
 - Pi(`pi-rpc`)와 OMP(`omp-acp`)가 버전에 관계없이 `upstream: true`를 고정하고 `distribution.pins`에 OpenCode 고정 버전 목록을 내보내던 문제를 고쳤다(`provider_pi_rpc.go`, `provider_acp.go`, `native_versions.go`). 이제 모든 Provider의 `distribution.pins`와 `upstream` 판정이 `internal/compat/manifest.json`을 따른다.
 - **Pi 시작 프로브 정식화**: `get_state`·`get_available_models`·`get_commands`·ez-code 확장(`--extension`, `pluginPolicy`) 로드 결과를 `rpc_probe` 관측치로 기록하고, 지원 범위 밖(`< 1.10.0`, `>= 2.0.0`)에서 `get_state` 핵심 핸드셰이크가 실패하면 시작을 거부한다. 프로브 불가능한 런타임 특성(`steering`, `compaction`, `sessionFork`, `extensionSignals`, `readOnlyGitReview`)은 `version_metadata`로 구분 표시한다.
-- **OMP 시작 프로브 정식화**: ACP `initialize`·카탈로그(`models`, `plan` 모드→읽기 전용 리뷰)·`ezTools`에 더해, `startACPProvider`에서 짧은 2초 제한으로 `_omp/extensions`와 `_omp/usage`를 병렬 프로브해 `acp_probe` 결과로 기록한다. 프로브 불가능한 버전 차이(`19.8.11+` 서브에이전트 완료 안내 `subagentCompletionNotice`)는 `version_metadata`로 구분 표시한다.
+- **OMP 시작 프로브 정식화**: ACP `initialize`·카탈로그(`models`, `plan` 모드→읽기 전용 리뷰)·`ezTools`에 더해, `startACPProvider`에서 호출당 1초 제한으로 `_omp/extensions`와 `_omp/usage`를 순차 프로브해 `acp_probe` 결과로 기록한다. 프로브 불가능한 버전 차이(`19.8.11+` 서브에이전트 완료 안내 `subagentCompletionNotice`)는 `version_metadata`로 구분 표시한다.
 - Codex·Claude Code·Antigravity·일반 ACP도 시작 관측치를 채워 `compatibility` 응답 구조를 통일했다.
 - `scripts/dev provider compat [ID] [--json]` 명령을 추가하고 `scripts/dev provider list`에 호환성 등급·기능 요약을 함께 표시한다.
 
