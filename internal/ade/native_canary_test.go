@@ -66,8 +66,10 @@ func TestCanaryOpenCodeBinary(t *testing.T) {
 	dir := t.TempDir()
 	profile := filepath.Join(dir, "profile")
 	work := filepath.Join(dir, "work")
-	if err := os.MkdirAll(filepath.Join(profile, "config"), 0o700); err != nil {
-		t.Fatal(err)
+	for _, sub := range []string{"home", "config", "data", "cache", "state", "runtime", "tmp"} {
+		if err := os.MkdirAll(filepath.Join(profile, sub), 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := os.MkdirAll(work, 0o700); err != nil {
 		t.Fatal(err)
@@ -85,11 +87,11 @@ func TestCanaryOpenCodeBinary(t *testing.T) {
 		ID:           "canary-opencode",
 		Name:         "OpenCode Canary",
 		Protocol:     "v2",
-		Management:   "managed",
+		Management:   "external",
 		PluginPolicy: "disabled",
 		Executable:   bin,
 		Profile:      profile,
-		NativeConfig: "offline.json",
+		NativeConfig: cfgPath,
 	}, work, "", nil)
 	if err != nil {
 		t.Fatalf("start canary OpenCode %s: %v", bin, err)
