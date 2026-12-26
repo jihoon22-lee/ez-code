@@ -872,27 +872,28 @@ func TestShellFollowSkipsToTheEndWhenFarBehind(t *testing.T) {
 
 func TestSessionControlCapabilities(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		p        Provider
-		want     bool
-		reasonIs string
+		name               string
+		p                  Provider
+		want               bool
+		compactReason, bgR string
 	}{
-		{"2.2.5", Provider{Config: Config{Version: "2.2.5"}, manageSessions: true, upstream: true}, true, ""},
-		{"2.4.3", Provider{Config: Config{Version: "2.4.3"}, manageSessions: true, upstream: true}, true, ""},
-		{"2.5.1", Provider{Config: Config{Version: "2.5.1"}, manageSessions: true, upstream: true}, true, ""},
-		{"other version", Provider{Config: Config{Version: "2.5.0"}, manageSessions: true, upstream: true}, false, "이 OpenCode 버전에서는 확인되지 않았습니다."},
-		{"not the official build", Provider{Config: Config{Version: "2.4.3"}, manageSessions: true}, false, "이 OpenCode 버전에서는 확인되지 않았습니다."},
-		{"not ready", Provider{Config: Config{Version: "2.4.3"}, upstream: true}, false, "OpenCode V2 서버가 준비되면 활성화됩니다."},
+		{"2.2.5", Provider{Config: Config{Version: "2.2.5"}, manageSessions: true, upstream: true}, true, "", ""},
+		{"2.4.3", Provider{Config: Config{Version: "2.4.3"}, manageSessions: true, upstream: true}, true, "", ""},
+		{"2.5.1", Provider{Config: Config{Version: "2.5.1"}, manageSessions: true, upstream: true}, true, "", ""},
+		{"other version", Provider{Config: Config{Version: "2.5.0"}, manageSessions: true, upstream: true}, false, "이 OpenCode 버전에서는 대화 압축 API가 확인되지 않았습니다.", "이 OpenCode 버전에서는 백그라운드 전환 API가 확인되지 않았습니다."},
+		{"not the official build without schema", Provider{Config: Config{Version: "2.4.3"}, manageSessions: true}, false, "이 OpenCode 버전에서는 대화 압축 API가 확인되지 않았습니다.", "이 OpenCode 버전에서는 백그라운드 전환 API가 확인되지 않았습니다."},
+		{"not ready", Provider{Config: Config{Version: "2.4.3"}, upstream: true}, false, "OpenCode V2 서버가 준비되면 활성화됩니다.", "OpenCode V2 서버가 준비되면 활성화됩니다."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := tc.p
 			p.jobSupport = new(atomic.Int32)
 			p.catalog = new(atomic.Pointer[nativeCatalog])
 			caps := p.nativeCapabilities()
-			for name, on := range map[string]bool{"compaction": caps.Compaction, "backgroundTools": caps.BackgroundTools} {
-				if on != tc.want || caps.Reasons[name] != tc.reasonIs {
-					t.Fatalf("%s = %v (%q)", name, on, caps.Reasons[name])
-				}
+			if caps.Compaction != tc.want || caps.Reasons["compaction"] != tc.compactReason {
+				t.Fatalf("compaction = %v (%q), want %v (%q)", caps.Compaction, caps.Reasons["compaction"], tc.want, tc.compactReason)
+			}
+			if caps.BackgroundTools != tc.want || caps.Reasons["backgroundTools"] != tc.bgR {
+				t.Fatalf("backgroundTools = %v (%q), want %v (%q)", caps.BackgroundTools, caps.Reasons["backgroundTools"], tc.want, tc.bgR)
 			}
 		})
 	}
