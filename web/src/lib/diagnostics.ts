@@ -6,7 +6,7 @@
 // titles, paths) out of that answer, so nothing here joins it with the app
 // store's providers or sessions.
 import { api, ApiError } from "./api";
-import type { ProviderDistribution } from "./types";
+import type { ProviderCompatibility, ProviderDistribution } from "./types";
 
 export interface DiagnosticsDaemon {
   version?: string;
@@ -25,6 +25,7 @@ export interface DiagnosticsHealth {
 
 export interface DiagnosticsProvider {
   id: string;
+  protocol?: string;
   version?: string;
   lifecycle?: string;
   health?: DiagnosticsHealth;
@@ -36,6 +37,8 @@ export interface DiagnosticsProvider {
   catalogState?: string;
   /** Whether the executable is a pinned official file (v0.9.0 Daemons and later). */
   distribution?: ProviderDistribution;
+  /** Continuous version support tier and per-feature compatibility (v0.13.0 Daemons and later). */
+  compatibility?: ProviderCompatibility;
 }
 
 export interface DiagnosticsActivity {

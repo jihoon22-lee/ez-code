@@ -1,7 +1,6 @@
 import { AlertTriangle, Plus, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "../../lib/api";
-import { isOpenCode263Provider } from "../../lib/provider-version";
 import { cn } from "../../lib/utils";
 import {
   blankForm,
@@ -101,8 +100,8 @@ export function SchedulesView() {
   const daemon = useMemo(() => (list ? daemonZone(list) : { name: "", offset: 0 }), [list]);
   const browser = useMemo(() => browserZone(), []);
   const online = useMemo(() => providers.filter((p) => p.lifecycle === "running" && p.health?.api), [providers]);
-  const oc263Providers = useMemo(() => online.filter((p) => isOpenCode263Provider(p)), [online]);
-  const showNativeAutomations = features.includes("opencode-media-v2") && oc263Providers.length > 0;
+  const automationProviders = useMemo(() => online.filter((p) => Boolean(p.capabilities.automations)), [online]);
+  const showNativeAutomations = features.includes("opencode-media-v2") && automationProviders.length > 0;
   const activeTab = showNativeAutomations ? sectionTab : "schedules";
   const differs = list ? zonesDiffer(browser, daemon, now) : false;
 
@@ -256,7 +255,7 @@ export function SchedulesView() {
           </div>
         )}
         {activeTab === "automations" ? (
-          <NativeAutomationsSection providers={oc263Providers} projects={projects} sessions={sessions} />
+          <NativeAutomationsSection providers={automationProviders} projects={projects} sessions={sessions} />
         ) : (
           body
         )}

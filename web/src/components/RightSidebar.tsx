@@ -10,7 +10,6 @@ import {
   X,
 } from "lucide-react";
 import { hasScopedSurfaces } from "../lib/scoped-surfaces";
-import { isOpenCode263Provider } from "../lib/provider-version";
 import { GithubIcon } from "./GithubIcon";
 import { cn, workspaceLabel } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
@@ -54,7 +53,7 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
     [focusedSession, providers],
   );
   const supportsMediaAssets = useMemo(
-    () => Boolean(features.includes("opencode-media-v2") && focusedSession && isOpenCode263Provider(focusedProvider)),
+    () => Boolean(features.includes("opencode-media-v2") && focusedSession && focusedProvider?.capabilities.sessionAssets),
     [features, focusedSession, focusedProvider],
   );
   const pickToolsWorkspace = useUI((s) => s.pickToolsWorkspace);

@@ -12,6 +12,7 @@ vi.mock("../store/toast-store", () => ({ toast: notify }));
 
 const provider: Provider = {
   ...baseProvider, id: "oc", protocol: "v2", name: "local", version: "2.6.3", epoch: "a",
+  capabilities: { ...baseProvider.capabilities, audioGeneration: true },
   models: [], agents: [], lifecycle: "running", health: { process: true, api: true, stream: false }, storageScope: "one",
 };
 const session: Session = {

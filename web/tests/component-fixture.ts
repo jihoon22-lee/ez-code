@@ -20,6 +20,7 @@ export const project: Project = {
 };
 export const provider: Provider = {
   ...baseProvider, id: "fixture", protocol: "v2", name: "Local", version: "2.6.3", epoch: "ep",
+  capabilities: { ...baseProvider.capabilities, automations: true, sessionAssets: true, audioGeneration: true },
   models: ["mock/one", "mock/two"], agents: ["build", "plan"], lifecycle: "running", health: { process: true, api: true, stream: false },
   variants: { "mock/one": ["low", "high"] },
 };

@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "./api";
-import { isOpenCode263Provider } from "./provider-version";
 import type { Provider, Session } from "./types";
 
 export type VoiceKind = "speech" | "transcription";
@@ -10,7 +9,7 @@ type Selected = Record<VoiceKind, string>;
 const empty: Catalog = { speech: [], transcription: [] };
 
 export function useSessionAudio(session: Session, provider: Provider | undefined, enabled: boolean) {
-  const ready = enabled && isOpenCode263Provider(provider) && provider?.lifecycle === "running" && provider.health?.api;
+  const ready = enabled && Boolean(provider?.capabilities.audioGeneration) && provider?.lifecycle === "running" && provider.health?.api;
   const { project, workspace, storageScope = "" } = session;
   const scope = ready ? JSON.stringify([session.key, project, workspace, storageScope, provider?.epoch]) : "";
   const url = `/api/providers/${encodeURIComponent(session.provider)}/audio/models?${new URLSearchParams({ project, workspace })}`;

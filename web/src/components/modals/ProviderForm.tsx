@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, ApiError } from "../../lib/api";
-import { treatAsChoices, versionWith } from "../../lib/provider-distribution";
+import { needsSecurityTrustOptIn } from "../../lib/provider-distribution";
 import { argumentLines, protocolOf, providerProtocols } from "../../lib/provider-protocols";
 import type { Provider } from "../../lib/types";
 import { useAppStore } from "../../store/app-store";
@@ -42,13 +42,12 @@ function initial(target: Provider | null) {
     inheritPath: target?.inheritPath ?? true,
     enableProjectConfig: target?.enableProjectConfig ?? true,
     todoTool: true,
-    treatAs: target?.distribution?.treatAs ?? "",
+    trustSecurityBoundaries: target?.trustSecurityBoundaries ?? false,
   };
 }
 
 function Fields({ target, onClose }: { target: Provider | null; onClose: () => void }) {
   const hasPaths = useAppStore((s) => ["provider-paths-v1", "session-storage-v1", "session-store-requests-v1"].every((f) => s.features.includes(f)));
-  const providers = useAppStore((s) => s.providers);
   const [form, setForm] = useState(() => initial(target));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -56,7 +55,7 @@ function Fields({ target, onClose }: { target: Provider | null; onClose: () => v
 
   const protocol = protocolOf(form.protocol);
   const openCode = protocol.id === "v2";
-  const pins = openCode ? treatAsChoices(target, providers) : [];
+  const showSecurityTrust = needsSecurityTrustOptIn(protocol.id, target);
   const paths = hasPaths && providerPathKeys(protocol.id).length > 0;
   const management = protocol.sharedOnly ? "external" : form.management;
 
@@ -81,8 +80,7 @@ function Fields({ target, onClose }: { target: Provider | null; onClose: () => v
           body: {
             ...both,
             nativeConfig: form.nativeConfig.trim(),
-            // Sent only when the form offered it (a Daemon before v0.9.0 does not).
-            ...(pins.length > 0 ? { treatAs: form.treatAs } : {}),
+            ...(showSecurityTrust ? { trustSecurityBoundaries: form.trustSecurityBoundaries } : {}),
           },
         });
         toast("Provider 설정을 저장했습니다. 재시작하면 적용됩니다.", "success");
@@ -97,7 +95,7 @@ function Fields({ target, onClose }: { target: Provider | null; onClose: () => v
             ...(form.profile.trim() ? { profile: form.profile.trim() } : {}),
             ...(openCode && form.nativeConfig.trim() ? { nativeConfig: form.nativeConfig.trim() } : {}),
             ...(openCode ? { todoTool: form.todoTool } : {}),
-            ...(pins.length > 0 && form.treatAs ? { treatAs: form.treatAs } : {}),
+            ...(showSecurityTrust && form.trustSecurityBoundaries ? { trustSecurityBoundaries: true } : {}),
             startNow: true,
           },
         });
@@ -122,7 +120,7 @@ function Fields({ target, onClose }: { target: Provider | null; onClose: () => v
                 id="provider-protocol"
                 value={protocol.id}
                 // What is typed about one CLI's profile means nothing to another.
-                onChange={(e) => set({ protocol: e.target.value, env: {}, profile: "", treatAs: "" })}
+                onChange={(e) => set({ protocol: e.target.value, env: {}, profile: "", trustSecurityBoundaries: false })}
                 className="w-full"
               >
                 {providerProtocols.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
@@ -194,19 +192,19 @@ function Fields({ target, onClose }: { target: Provider | null; onClose: () => v
           </Select>
         </Field>
       </div>
-      {pins.length > 0 && (
-        <div className="space-y-1">
-          <Field label="고정 버전과 같게 취급">
-            <Select id="provider-treat-as" value={form.treatAs} onChange={(e) => set({ treatAs: e.target.value })} className="w-full">
-              <option value="">취급하지 않음</option>
-              {pins.map((pin) => (
-                <option key={pin} value={pin}>OpenCode {versionWith(pin)} 같게</option>
-              ))}
-            </Select>
-          </Field>
-          <p className="text-[12px] text-faint">
-            공식 배포 파일이 아닌 실행 파일(직접 빌드, 확인하지 않은 버전)에서 대화 압축과 백그라운드 전환을 켭니다. 시작할 때 이 Provider의 API를 고른 버전과 비교해, 빠진 것이 없을 때만 적용합니다. 읽기 전용 리뷰는 공식 파일에서만 켜집니다.
-          </p>
+      {showSecurityTrust && (
+        <div className="space-y-1.5 rounded-lg border border-border bg-panel2/40 p-2.5">
+          <Switch
+            checked={form.trustSecurityBoundaries}
+            onChange={(trustSecurityBoundaries) => set({ trustSecurityBoundaries })}
+            label="보안 경계 기능 신뢰 (읽기 전용 리뷰 · 프로젝트 경계)"
+            description="공식 검증 파일이 아닌 OpenCode에서도 권한 API 계약이 확인되면 읽기 전용 Git 리뷰와 프로젝트 경계 확인을 켭니다. 같은 지원 메이저 내 업데이트에서는 유지되며, 메이저가 바뀌거나 권한 계약이 맞지 않으면 자동으로 해제됩니다."
+          />
+          {target?.compatibility?.trustRevoked && target.compatibility.trustRevokedReason && (
+            <p role="alert" className="text-[12px] text-warning bg-warning/10 border border-warning/30 rounded-md px-2.5 py-1.5 break-words">
+              {target.compatibility.trustRevokedReason}
+            </p>
+          )}
         </div>
       )}
       <div className="space-y-2.5 pt-1">
