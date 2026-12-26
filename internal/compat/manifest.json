@@ -388,7 +388,7 @@
       "requireHashForAnchor": false,
       "range": {
         "minSupported": "1.10.0",
-        "latestVerified": "1.11.0",
+        "latestVerified": "1.12.0",
         "maxMajorExclusive": 2
       },
       "securityBoundaryPolicy": "Pi는 격리된 CLI 워커 인자(읽기 전용 도구 정책)로 읽기 전용 리뷰를 적용하며, 프로젝트 경계 규칙은 등록된 도구·경로 범위에서 확인합니다.",
@@ -400,10 +400,10 @@
           "note": "최소 지원 하한. RPC 모드, 모델·thinkingLevelMap·명령 조회, JSONL 이력, ez-code 확장 로드 검증."
         },
         {
-          "version": "1.11.0",
+          "version": "1.12.0",
           "role": "latest",
           "verifiedInCI": true,
-          "note": "최신 검증 앵커. 확장 알림·상태 신호와 ez-code Surface·ez_plan 도구 연동 검증."
+          "note": "최신 검증 앵커. semver 보안 수정, bash 타임아웃 보정 및 ez-code 확장·Surface·진행 상태 연동 검증."
         }
       ],
       "features": [
@@ -502,10 +502,18 @@
         },
         {
           "version": "1.11.0",
-          "summary": "최신 검증 앵커 · 외부 프로필 확장·신호 검증",
+          "summary": "외부 프로필 확장·신호 검증",
           "changed": [
             "사용자 프로필을 수정하지 않고 인스턴스 경로의 --extension으로 ez_plan·Surface 도구 주입 검증",
             "외부 설치 바이너리는 시작할 때마다 --version을 다시 조회"
+          ]
+        },
+        {
+          "version": "1.12.0",
+          "summary": "최신 검증 앵커 · 런타임 안정화 및 카나리 검증",
+          "changed": [
+            "semver 파싱 보안 수정(7.8.6) 및 bash 도구 타임아웃 계산 보정",
+            "로컬 목 모델 기반 실시간 스트리밍·진행 상태·Surface·읽기 전용 리뷰 CI 검증 통과"
           ]
         }
       ]
@@ -517,7 +525,7 @@
       "requireHashForAnchor": false,
       "range": {
         "minSupported": "19.8.0",
-        "latestVerified": "19.8.11",
+        "latestVerified": "19.8.14",
         "maxMajorExclusive": 20
       },
       "securityBoundaryPolicy": "OMP 읽기 전용 Git 리뷰는 카탈로그에 plan 모드가 확인될 때 활성화됩니다. _omp/* 확장 기능은 시작 시 ACP 프로브로 확인합니다.",
@@ -530,9 +538,15 @@
         },
         {
           "version": "19.8.11",
+          "role": "milestone",
+          "verifiedInCI": false,
+          "note": "주요 기능 분기. 서브에이전트 완료 안내 이벤트 추가(fixture 및 이전 CI 검증)."
+        },
+        {
+          "version": "19.8.14",
           "role": "latest",
           "verifiedInCI": true,
-          "note": "최신 검증 앵커. 서브에이전트 완료 안내 이벤트 추가 검증."
+          "note": "최신 검증 앵커. 기본 모델 카탈로그 보정 및 ACP/_omp/*·진행 상태·Surface 연동 검증."
         }
       ],
       "features": [
@@ -639,12 +653,20 @@
         },
         {
           "version": "19.8.11",
-          "summary": "최신 검증 앵커 · 서브에이전트 완료 안내 추가",
+          "summary": "주요 분기 · 서브에이전트 완료 안내 추가",
           "added": [
             "subagentCompletionNotice"
           ],
           "changed": [
             "서브에이전트 종료 안내를 진행 상태와 대화에 반영"
+          ]
+        },
+        {
+          "version": "19.8.14",
+          "summary": "최신 검증 앵커 · 카탈로그 보정 및 카나리 검증",
+          "changed": [
+            "기본 모델 카탈로그 및 구독 로그인 기본값 보정",
+            "로컬 목 모델 기반 ACP/_omp/*·진행 상태·Surface·읽기 전용 리뷰 CI 검증 통과"
           ]
         }
       ]

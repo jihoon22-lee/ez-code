@@ -142,3 +142,18 @@ OpenCode V2, Pi, OMP의 버전을 몇 개 고정 핀으로만 끊어서 지원�
 **한계**
 
 - 현재 지원 하한(`OpenCode 2.2.5`, `Pi 1.10.0`, `OMP 19.8.0`)은 기존 설치 호환성을 위해 유지했으며, Codex(`0.180.0`)·Claude Code(`2.1.357`)·Antigravity(`1.6.3`)는 공통 매니페스트에 단일 앵커로 편입된 상태이고 추후 같은 모델로 연속 범위 지원으로 확장할 수 있다.
+
+## v0.13.0 · 후속 · Pi 1.12.0 · OMP 19.8.14 최신 검증 앵커 승격
+
+**변경**
+
+- 업스트림 카나리 실행(`51959562447`)에서 로컬 목 모델 테스트 전체 통과가 확인된 **Pi `1.12.0`**(`sha256:993e539e…0966`)과 **OMP `19.8.14`**(`sha256:91383cac…725a`)를 최신 검증 앵커로 승격했다(`internal/compat/manifest.json`, `.github/workflows/ci.yml`, `docs/compatibility.md`).
+- OMP `19.8.11`은 `subagentCompletionNotice` 도입 분기(`milestone`, fixture)로 유지하고, PR CI는 최소 하한(`1.10.0`/`19.8.0`)과 최신 앵커(`1.12.0`/`19.8.14`) 2쌍을 실제 바이너리 해시 검증으로 실행한다.
+
+**검증**
+
+- `go test -race -tags sqlite_fts5 ./internal/compat ./internal/ade -run 'Test(PiContinuousRange|OMPContinuousRange|CompatManifest)'`, `TestCompatibilityDocUpToDate`, `python3 scripts/check-release-docs.py`, 워크플로 YAML 검증 통과(PR CI `Go race tests`에서 실제 Pi `1.10.0`/`1.12.0` 및 OMP `19.8.0`/`19.8.14` 바이너리로 추가 검증).
+
+**한계**
+
+- Pi `1.10.0`과 OMP `19.8.0` 하한은 기존 설치 호환을 위해 유지한다.
