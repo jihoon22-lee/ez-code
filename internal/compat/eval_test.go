@@ -140,8 +140,9 @@ func TestEvaluateVersionBoundaries(t *testing.T) {
 		{"pi-rpc", "1.9.9", false, TierOutsideRange, false},
 		{"pi-rpc", "1.10.0", false, TierVerifiedAnchor, true},
 		{"pi-rpc", "1.10.4", false, TierVerifiedRange, true},
-		{"pi-rpc", "1.11.0", false, TierVerifiedAnchor, true},
-		{"pi-rpc", "1.12.0", false, TierCompatibleNewer, true},
+		{"pi-rpc", "1.11.0", false, TierVerifiedRange, true},
+		{"pi-rpc", "1.12.0", false, TierVerifiedAnchor, true},
+		{"pi-rpc", "1.13.0", false, TierCompatibleNewer, true},
 		{"pi-rpc", "2.0.0", false, TierOutsideRange, false},
 
 		// OMP (continuous, requireHashForAnchor=false)
@@ -149,6 +150,8 @@ func TestEvaluateVersionBoundaries(t *testing.T) {
 		{"omp-acp", "19.8.0", false, TierVerifiedAnchor, true},
 		{"omp-acp", "19.8.5", false, TierVerifiedRange, true},
 		{"omp-acp", "19.8.11", false, TierVerifiedAnchor, true},
+		{"omp-acp", "19.8.12", false, TierVerifiedRange, true},
+		{"omp-acp", "19.8.14", false, TierVerifiedAnchor, true},
 		{"omp-acp", "19.9.0", false, TierCompatibleNewer, true},
 		{"omp-acp", "20.0.0", false, TierOutsideRange, false},
 
@@ -344,9 +347,9 @@ func TestEvaluateProviderPiAndOMPMixedProbeAndMetadata(t *testing.T) {
 		t.Fatalf("omp 19.9.0 = %+v", omp1990)
 	}
 
-	pi112 := m.EvaluateProvider(EvaluationInput{
+	pi113 := m.EvaluateProvider(EvaluationInput{
 		Protocol: "pi-rpc",
-		Version:  "1.12.0",
+		Version:  "1.13.0",
 		Observations: map[string]Observation{
 			"core":           {Observed: true, OK: true, Source: SourceRPCProbe},
 			"modelSelection": {Observed: true, OK: true, Source: SourceRPCProbe},
@@ -354,10 +357,10 @@ func TestEvaluateProviderPiAndOMPMixedProbeAndMetadata(t *testing.T) {
 			"ezTools":        {Observed: true, Disabled: true, Reason: "pluginPolicy가 disabled입니다.", Source: SourceRPCProbe},
 		},
 	})
-	if pi112.Tier != TierCompatibleNewer || !pi112.CoreOK || pi112.Partial || !pi112.Enabled("steering") {
-		t.Fatalf("pi 1.12.0 = %+v", pi112)
+	if pi113.Tier != TierCompatibleNewer || !pi113.CoreOK || pi113.Partial || !pi113.Enabled("steering") {
+		t.Fatalf("pi 1.13.0 = %+v", pi113)
 	}
-	if ez, _ := pi112.Feature("ezTools"); ez.State != StateDisabled {
+	if ez, _ := pi113.Feature("ezTools"); ez.State != StateDisabled {
 		t.Fatalf("pi ezTools = %+v, want disabled", ez)
 	}
 }

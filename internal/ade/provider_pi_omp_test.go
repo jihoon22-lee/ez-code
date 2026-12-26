@@ -1161,9 +1161,9 @@ for line in sys.stdin:
 	}{
 		{"1.9.0", compat.TierOutsideRange, false, false, false},
 		{"1.10.0", compat.TierVerifiedAnchor, true, true, false},
-		{"1.10.5", compat.TierVerifiedRange, false, true, false},
-		{"1.11.0", compat.TierVerifiedAnchor, true, true, false},
-		{"1.12.0", compat.TierCompatibleNewer, false, true, true},
+		{"1.11.0", compat.TierVerifiedRange, false, true, false},
+		{"1.12.0", compat.TierVerifiedAnchor, true, true, false},
+		{"1.13.0", compat.TierCompatibleNewer, false, true, true},
 		{"2.0.0", compat.TierOutsideRange, false, false, false},
 	}
 	for _, tc := range cases {
@@ -1187,7 +1187,7 @@ for line in sys.stdin:
 				t.Fatalf("upstream=%v, want %v", p.upstream, tc.wantUpstream)
 			}
 			dist := p.distributionView("")
-			if !slices.Equal(dist.Pins, []string{"1.10.0", "1.11.0"}) {
+			if !slices.Equal(dist.Pins, []string{"1.10.0", "1.12.0"}) {
 				t.Fatalf("Pi distribution pins leaked: %v", dist.Pins)
 			}
 			rep := p.compatibilityReport(false, 0, true)
@@ -1285,6 +1285,7 @@ for line in sys.stdin:
 		{"19.8.0", compat.TierVerifiedAnchor, true, true, false, true, true, true},
 		{"19.8.5", compat.TierVerifiedRange, false, true, false, true, true, false},
 		{"19.8.11", compat.TierVerifiedAnchor, true, true, true, true, true, true},
+		{"19.8.14", compat.TierVerifiedAnchor, true, true, true, true, true, true},
 		{"19.9.0", compat.TierCompatibleNewer, false, true, true, false, false, true},
 		{"20.0.0", compat.TierOutsideRange, false, false, false, true, true, true},
 	}
@@ -1309,7 +1310,7 @@ for line in sys.stdin:
 				t.Fatalf("upstream=%v, want %v", p.upstream, tc.wantUpstream)
 			}
 			dist := p.distributionView("")
-			if !slices.Equal(dist.Pins, []string{"19.8.0", "19.8.11"}) {
+			if !slices.Equal(dist.Pins, []string{"19.8.0", "19.8.11", "19.8.14"}) {
 				t.Fatalf("OMP distribution pins leaked: %v", dist.Pins)
 			}
 			rep := p.compatibilityReport(false, 0, true)
