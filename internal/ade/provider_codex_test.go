@@ -19,6 +19,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"ez-code/internal/compat"
 )
 
 // codexPeer is an adapter with a server made of answers.
@@ -1465,5 +1467,112 @@ func TestCodexProfilePaths(t *testing.T) {
 	c.Protocol, c.Env = protocolPiRPC, map[string]string{"CODEX_HOME": "/other"}
 	if validatePathEnv(c) == nil {
 		t.Error("Pi takes the folder of Codex")
+	}
+}
+
+func TestCodexContinuousRangeAndStartupProbes(t *testing.T) {
+	dir := t.TempDir()
+	work := filepath.Join(dir, "work")
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	makeMockCodex := func(name, version string, allowExtraModes bool) string {
+		path := filepath.Join(dir, name)
+		modesJSON := `[]`
+		reqJSON := `{"allowedApprovalsReviewers":["policy"]}`
+		if allowExtraModes {
+			modesJSON = `[{"mode":"plan"}]`
+			reqJSON = `{}`
+		}
+		script := fmt.Sprintf(`#!/usr/bin/env python3
+import json, sys
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    mid = msg.get("id")
+    method = msg.get("method", "")
+    if mid is None:
+        continue
+    if method == "initialize":
+        res = {"userAgent": "ez_code/%s (linux)"}
+    elif method == "config/read":
+        res = {"config": {"model_provider": "openai", "model": "gpt-6.2-sol"}}
+    elif method == "model/list":
+        res = {"data": [{"id": "gpt-6.2-sol", "displayName": "GPT 6.2", "isDefault": True, "inputModalities": ["text", "image"], "supportedReasoningEfforts": [{"reasoningEffort": "high"}]}]}
+    elif method == "collaborationMode/list":
+        res = {"data": %s}
+    elif method == "configRequirements/read":
+        res = {"requirements": %s}
+    elif method == "account/read":
+        res = {"requiresOpenaiAuth": False, "account": None}
+    elif method == "thread/list":
+        res = {"data": []}
+    else:
+        res = {}
+    sys.stdout.write(json.dumps({"id": mid, "result": res}) + "\n")
+    sys.stdout.flush()
+`, version, modesJSON, reqJSON)
+		if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	cases := []struct {
+		version         string
+		wantTier        string
+		wantUpstream    bool
+		wantInRange     bool
+		allowExtraModes bool
+	}{
+		{"0.179.0", compat.TierOutsideRange, false, false, true},
+		{"0.180.0", compat.TierVerifiedAnchor, true, true, true},
+		{"0.181.0", compat.TierCompatibleNewer, false, true, false},
+		{"1.0.0", compat.TierOutsideRange, false, false, true},
+	}
+	for _, tc := range cases {
+		t.Run("codex-"+tc.version, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			bin := makeMockCodex("mock-codex-"+tc.version, tc.version, tc.allowExtraModes)
+			codexHomeDir := filepath.Join(dir, "codex-home-"+tc.version)
+			p, err := startCodexProvider(ctx, Config{
+				ID: "codex-" + tc.version, Name: "Codex " + tc.version, Version: tc.version,
+				Protocol: protocolCodex, Executable: bin, Profile: codexHomeDir,
+				Management: "external", PluginPolicy: "disabled", Env: map[string]string{codexHome: codexHomeDir},
+			}, work, nil, nil)
+			if err != nil {
+				t.Fatalf("startCodexProvider(%s): %v", tc.version, err)
+			}
+			defer func() {
+				cancel()
+				<-p.exited
+			}()
+			if p.upstream != tc.wantUpstream {
+				t.Fatalf("upstream=%v, want %v", p.upstream, tc.wantUpstream)
+			}
+			dist := p.distributionView("")
+			if !slices.Equal(dist.Pins, []string{codexVerified}) {
+				t.Fatalf("Codex distribution pins = %v, want [%s]", dist.Pins, codexVerified)
+			}
+			rep := p.compatibilityReport(false, 0, true)
+			if rep.Tier != tc.wantTier || rep.InSupportedRange != tc.wantInRange || !rep.CoreOK {
+				t.Fatalf("report = %+v", rep)
+			}
+			if ms, _ := rep.Feature("modelSelection"); ms.Source != compat.SourceRPCProbe || ms.State != compat.StateEnabled {
+				t.Fatalf("modelSelection = %+v", ms)
+			}
+			if modes, _ := rep.Feature("modeSelection"); modes.Source != compat.SourceRPCProbe || (modes.State == compat.StateEnabled) != tc.allowExtraModes {
+				t.Fatalf("modeSelection = %+v, want enabled=%v", modes, tc.allowExtraModes)
+			}
+			if ez, _ := rep.Feature("ezTools"); ez.State != compat.StateDisabled {
+				t.Fatalf("ezTools = %+v, want disabled", ez)
+			}
+			if quota, _ := rep.Feature("quota"); quota.Source != compat.SourceVersionMetadata || (quota.State == compat.StateEnabled) != tc.wantInRange {
+				t.Fatalf("quota = %+v, want enabled=%v", quota, tc.wantInRange)
+			}
+		})
 	}
 }

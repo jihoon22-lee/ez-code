@@ -155,11 +155,20 @@ func TestEvaluateVersionBoundaries(t *testing.T) {
 		{"omp-acp", "19.9.0", false, TierCompatibleNewer, true},
 		{"omp-acp", "20.0.0", false, TierOutsideRange, false},
 
-		// Single-anchor providers (continuous=false)
+		// Codex (continuous, requireHashForAnchor=false)
+		{"codex-app-server", "0.179.9", false, TierOutsideRange, false},
 		{"codex-app-server", "0.180.0", false, TierVerifiedAnchor, true},
-		{"codex-app-server", "0.181.0", false, TierOutsideRange, false},
+		{"codex-app-server", "0.181.0", false, TierCompatibleNewer, true},
+		{"codex-app-server", "1.0.0", false, TierOutsideRange, false},
+
+		// Claude Code (continuous, requireHashForAnchor=false)
+		{"claude-code", "2.1.356", false, TierOutsideRange, false},
 		{"claude-code", "2.1.357", false, TierVerifiedAnchor, true},
-		{"claude-code", "2.1.358", false, TierOutsideRange, false},
+		{"claude-code", "2.1.358", false, TierCompatibleNewer, true},
+		{"claude-code", "2.2.0", false, TierCompatibleNewer, true},
+		{"claude-code", "3.0.0", false, TierOutsideRange, false},
+
+		// Single-anchor provider (continuous=false)
 		{"antigravity-acp", "1.6.3", false, TierVerifiedAnchor, true},
 		{"antigravity-acp", "1.6.4", false, TierOutsideRange, false},
 
@@ -362,6 +371,42 @@ func TestEvaluateProviderPiAndOMPMixedProbeAndMetadata(t *testing.T) {
 	}
 	if ez, _ := pi113.Feature("ezTools"); ez.State != StateDisabled {
 		t.Fatalf("pi ezTools = %+v, want disabled", ez)
+	}
+
+	codex0181 := m.EvaluateProvider(EvaluationInput{
+		Protocol: "codex-app-server",
+		Version:  "0.181.0",
+		Observations: map[string]Observation{
+			"core":           {Observed: true, OK: true, Source: SourceRPCProbe},
+			"modelSelection": {Observed: true, OK: true, Source: SourceRPCProbe},
+			"modeSelection":  {Observed: true, OK: false, Source: SourceRPCProbe, Reason: "모드 제한"},
+			"ezTools":        {Observed: true, Disabled: true, Source: SourceRPCProbe},
+		},
+	})
+	if codex0181.Tier != TierCompatibleNewer || !codex0181.CoreOK || !codex0181.Partial || !codex0181.Enabled("quota") {
+		t.Fatalf("codex 0.181.0 = %+v", codex0181)
+	}
+	if ms, _ := codex0181.Feature("modeSelection"); ms.State != StateUnsupported {
+		t.Fatalf("codex modeSelection = %+v, want unsupported", ms)
+	}
+
+	claude220 := m.EvaluateProvider(EvaluationInput{
+		Protocol: "claude-code",
+		Version:  "2.2.0",
+		Observations: map[string]Observation{
+			"core":           {Observed: true, OK: true, Source: SourceRPCProbe},
+			"modelSelection": {Observed: true, OK: true, Source: SourceRPCProbe},
+			"contextUsage":   {Observed: true, OK: true, Source: SourceRPCProbe},
+			"commands":       {Observed: true, OK: true, Source: SourceRPCProbe},
+			"ezTools":        {Observed: true, OK: true, Source: SourceRPCProbe},
+			"projectScope":   {Observed: true, OK: false, Source: SourcePolicy, Reason: "Claude Code 2.1.357에서만 적용을 확인했습니다."},
+		},
+	})
+	if claude220.Tier != TierCompatibleNewer || !claude220.CoreOK || claude220.Partial || !claude220.Enabled("contextUsage") {
+		t.Fatalf("claude 2.2.0 = %+v", claude220)
+	}
+	if ps, _ := claude220.Feature("projectScope"); ps.State != StateOptInRequired {
+		t.Fatalf("claude 2.2.0 projectScope = %+v, want opt_in_required", ps)
 	}
 }
 

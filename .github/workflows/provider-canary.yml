@@ -18,6 +18,10 @@ on:
         description: 'OMP release tag (or "latest")'
         required: false
         default: 'latest'
+      codex_tag:
+        description: 'Codex release tag (or "latest")'
+        required: false
+        default: 'latest'
 
 permissions:
   contents: read
@@ -136,4 +140,56 @@ jobs:
             echo "|---|---|---|---|"
             echo "| Pi (\`pi-rpc\`) | \`${pi_tag}\` | \`TestRealPi*\` (local mock LLM) | PASS |"
             echo "| OMP (\`omp-acp\`) | \`${omp_tag}\` | \`TestRealOMP*\` (local mock LLM) | PASS |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  codex-canary:
+    name: Codex latest upstream local-mock canary
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Fetch latest upstream Codex binary and verify with local mock Responses API
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CODEX_TAG: ${{ inputs.codex_tag || 'latest' }}
+        run: |
+          set -euo pipefail
+          dir=$(mktemp -d "$RUNNER_TEMP/canary-codex-XXXXXXXX")
+          api_url="https://api.github.com/repos/openai/codex/releases/latest"
+          if [[ "$CODEX_TAG" != "latest" ]]; then
+            api_url="https://api.github.com/repos/openai/codex/releases/tags/${CODEX_TAG}"
+          fi
+          curl --retry 3 --retry-all-errors -fsSL \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "$api_url" -o "$dir/release.json"
+          read -r codex_tag codex_url < <(python3 - "$dir/release.json" <<'PY'
+          import json, sys
+          rel = json.load(open(sys.argv[1]))
+          want = "codex-package-x86_64-unknown-linux-musl.tar.gz"
+          for a in rel.get("assets", []):
+              if a["name"] == want:
+                  print(rel["tag_name"], a["browser_download_url"])
+                  raise SystemExit(0)
+          raise SystemExit(f"Asset {want} not found in {rel.get('tag_name')}")
+          PY
+          )
+          echo "Resolved Codex=$codex_tag ($codex_url)"
+          curl --retry 3 --retry-all-errors -fsSL "$codex_url" -o "$dir/codex.tar.gz"
+          tar -xzf "$dir/codex.tar.gz" -C "$dir"
+          codex_bin=$(find "$dir" -maxdepth 3 -type f -name codex -perm -u+x | head -n 1)
+          test -n "$codex_bin"
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          EZ_CODE_TEST_CODEX="$codex_bin" go test -race -tags sqlite_fts5 ./internal/ade -run '^TestRealCodex' -count=1 -v > "$dir/tests.log" 2>&1 || { cat "$dir/tests.log"; exit 1; }
+          grep -- '--- PASS: TestRealCodex' "$dir/tests.log"
+          ! grep -- '--- SKIP: TestRealCodex' "$dir/tests.log"
+          {
+            echo "## Codex Upstream Canary"
+            echo ""
+            echo "| Provider | Resolved Tag | Suite | Result |"
+            echo "|---|---|---|---|"
+            echo "| Codex (\`codex-app-server\`) | \`${codex_tag}\` | \`TestRealCodex*\` (local mock Responses API) | PASS |"
           } >> "$GITHUB_STEP_SUMMARY"

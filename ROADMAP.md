@@ -157,3 +157,21 @@ OpenCode V2, Pi, OMP의 버전을 몇 개 고정 핀으로만 끊어서 지원�
 **한계**
 
 - Pi `1.10.0`과 OMP `19.8.0` 하한은 기존 설치 호환을 위해 유지한다.
+
+## v0.13.0 · 후속 · Codex · Claude Code 연속 지원 범위 확장 및 Codex 카나리
+
+**변경**
+
+- **Codex(`codex-app-server`)**와 **Claude Code(`claude-code`)**를 단일 앵커에서 공통 연속 Semver 범위 지원 모델(`Codex >= 0.180.0, < 1.0.0`, `Claude Code >= 2.1.357, < 3.0.0`)로 편입하고 `docs/compatibility.md`와 `README.md`를 갱신했다(`internal/compat/manifest.json`, `provider_codex.go`, `provider_claude.go`).
+- **Codex 시작 프로브 관측치 연동**: `initialize`·`config/read`·`model/list`·`collaborationMode/list`·`configRequirements/read`·MCP 브리지 결과를 `core`, `modelSelection`, `modeSelection`, `ezTools` (`rpc_probe`)로 기록하고, `steering`·`compaction`·`sessionFork`·`quota`는 `version_metadata`로 구분 표시한다.
+- **Claude Code 시작 프로브 관측치 연동**: `stream-json` `initialize`·필수 제어 요청·`set_model`/`set_permission_mode`·`get_context_usage`·`commands`·MCP 브리지 결과를 `rpc_probe`로 기록하고, `projectScope`는 검증 앵커(`2.1.357`)에서만 자동 적용 확인(`enabled`), 지원 범위 내 최신 버전에서는 미검증 안내(`opt_in_required`)로 안전하게 구분한다.
+- `.github/workflows/provider-canary.yml`에 `codex-canary` 작업을 추가해 최신 업스트림 `openai/codex` 릴리스를 로컬 모의 Responses API(`TestRealCodex`)로 주간·수동 검증한다(사용자 인증·유료 API 미사용).
+
+**검증**
+
+- `TestCodexContinuousRangeAndStartupProbes`(`0.179.0`/`0.180.0`/`0.181.0`/`1.0.0` 및 조직 모드 제한 분기), `TestClaudeContinuousRangeAndStartupProbes`(`2.1.356`/`2.1.357`/`2.1.358`/`2.2.0`/`3.0.0` 및 `projectScope` 앵커/최신 구분), `internal/compat` 드리프트 검사, `gofmt`, `go vet`, `staticcheck`, `check-release-docs.py`, `ruff`, 워크플로 YAML 검증 통과.
+- `main` 병합 후 `.github/workflows/provider-canary.yml`을 수동 실행해 OpenCode·Pi·OMP·Codex 4개 업스트림 카나리를 일괄 확인한다.
+
+**한계**
+
+- Claude Code 공식 바이너리는 사용자 인증 없이 로컬 모의 모델로 구동하는 무인증 배포 경로가 없어 자동 카나리 대상에서 제외하며, 정제된 실제 트래픽 fixture와 시작 제어 요청 프로브로 호환성을 검증한다. Antigravity CLI(`1.6.3`)는 단일 앵커를 유지한다.
