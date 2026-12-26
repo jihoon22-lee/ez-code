@@ -109,28 +109,29 @@ func schemaDouble(t *testing.T, document []byte, status int) (*Provider, *atomic
 	return p, asked
 }
 
-func TestTreatAsAppliesOnlyWhileTheSchemaAgrees(t *testing.T) {
+func TestPerFeatureOpenAPICompatibilityAndTreatAsCompat(t *testing.T) {
 	full := loadSchemaSummary(t, "2.4.3")
 	without := func(name string) nativeSchema {
 		return nativeSchema{Operations: slices.DeleteFunc(slices.Clone(full.Operations), func(o string) bool { return o == name }), Events: full.Events}
 	}
-	const differs = "Provider의 API가 OpenCode 2.4.3과 달라 켜지 않았습니다."
-	const unverified = "이 OpenCode 버전에서는 확인되지 않았습니다."
 	for _, c := range []struct {
-		name             string
-		version, treatAs string
-		document         []byte
-		status           int
-		features         bool
-		reason           string
-		compared         string
-		missing          []string
-		problem          bool
+		name               string
+		version, treatAs   string
+		document           []byte
+		status             int
+		compaction, bg     bool
+		jobs, contextUsage bool
+		wantErr            bool
+		compared           string
+		missing            []string
+		problem            bool
+		wantApplied        string
+		wantTier           string
 	}{
-		{"a newer build named as 2.4.3", "2.4.6", "2.4.3", schemaDocument(full), 200, true, "", "2.4.3", nil, false},
-		{"a rebuild of the pinned version", "2.4.3", "2.4.3", schemaDocument(full), 200, true, "", "2.4.3", nil, false},
-		{"the schema lacks an operation", "2.4.6", "2.4.3", schemaDocument(without("POST /api/session/{}/compact")), 200, false, differs, "2.4.3", []string{"POST /api/session/{}/compact"}, false},
-		{"an older schema named as 2.4.3", "2.2.9", "2.4.3", schemaDocument(loadSchemaSummary(t, "2.2.5")), 200, false, differs, "2.4.3",
+		{"newer build with treatAs 2.4.3", "2.4.6", "2.4.3", schemaDocument(full), 200, true, true, true, false, false, "2.4.3", nil, false, "2.4.3", compat.TierVerifiedRange},
+		{"rebuild of pinned 2.4.3", "2.4.3", "2.4.3", schemaDocument(full), 200, true, true, true, false, false, "2.4.3", nil, false, "2.4.3", compat.TierVerifiedRange},
+		{"missing only compact leaves backgroundTools on", "2.4.6", "2.4.3", schemaDocument(without("POST /api/session/{}/compact")), 200, false, true, true, false, false, "2.4.3", []string{"POST /api/session/{}/compact"}, false, "", compat.TierVerifiedRange},
+		{"2.2.5 schema still gets compaction/background without jobs", "2.2.9", "2.4.3", schemaDocument(loadSchemaSummary(t, "2.2.5")), 200, true, true, false, false, false, "2.4.3",
 			[]string{
 				"GET /api/experimental/automation",
 				"POST /api/experimental/automation",
@@ -141,38 +142,43 @@ func TestTreatAsAppliesOnlyWhileTheSchemaAgrees(t *testing.T) {
 				"POST /api/experimental/job/{}/cancel",
 				"event experimental.job.updated",
 				"event session.step.first-token",
-			}, false},
-		{"no schema", "2.4.6", "2.4.3", []byte("not found"), 404, false, differs, "2.4.3", nil, true},
-		{"not a schema", "2.4.6", "2.4.3", []byte("<html></html>"), 200, false, differs, "2.4.3", nil, true},
-		{"no choice: compared with the nearest pin, nothing turned on", "2.4.6", "", schemaDocument(full), 200, false, unverified, "2.4.3", nil, false},
-		{"no choice, path summary lacks request and response schemas", "2.9.0", "", schemaDocument(loadSchemaSummary(t, "2.6.7")), 200, false, unverified, "2.6.7", []string{"OpenCode media schemas"}, false},
-		{"no choice, older than every pin", "2.1.0", "", schemaDocument(loadSchemaSummary(t, "2.2.5")), 200, false, unverified, "2.2.5", nil, false},
+			}, false, "", compat.TierVerifiedRange},
+		{"no schema", "2.4.6", "2.4.3", []byte("not found"), 404, false, false, false, false, false, "2.4.3", nil, true, "", compat.TierVerifiedRange},
+		{"not a schema", "2.4.6", "2.4.3", []byte("<html></html>"), 200, false, false, false, false, false, "2.4.3", nil, true, "", compat.TierVerifiedRange},
+		{"no treatAs: passing features auto-enable", "2.4.6", "", schemaDocument(full), 200, true, true, true, false, false, "2.4.3", nil, false, "", compat.TierVerifiedRange},
+		{"newer compatible 2.9.0 path summary auto-enables contextUsage & jobs", "2.9.0", "", schemaDocument(loadSchemaSummary(t, "2.6.7")), 200, true, true, true, true, false, "2.6.7", []string{"OpenCode media schemas"}, false, "", compat.TierCompatibleNewer},
+		{"older than floor 2.1.0 with valid core starts with outside_range", "2.1.0", "", schemaDocument(loadSchemaSummary(t, "2.2.5")), 200, true, true, false, false, false, "2.2.5", nil, false, "", compat.TierOutsideRange},
+		{"outside range 3.0.0 without core refuses to start", "3.0.0", "", schemaDocument(without("POST /api/session/{}/prompt")), 200, false, false, false, false, true, "2.6.7", nil, false, "", compat.TierOutsideRange},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p, asked := schemaDouble(t, c.document, c.status)
-			p.Config = Config{ID: "fixture", Version: c.version, Management: "external", TreatAs: c.treatAs}
-			p.examineDistribution(context.Background())
+			p.contextUsage = new(atomic.Int32)
+			p.Config = Config{ID: "fixture", Protocol: protocolOpenCodeV2, Version: c.version, Management: "external", TreatAs: c.treatAs}
+			err := p.examineDistribution(context.Background())
 			if asked.Load() != 1 {
 				t.Fatalf("the schema was asked for %d times", asked.Load())
 			}
+			if (err != nil) != c.wantErr {
+				t.Fatalf("examineDistribution err=%v, wantErr=%v", err, c.wantErr)
+			}
+			if c.wantErr {
+				return
+			}
 			caps := p.nativeCapabilities()
-			reasons := caps.Reasons
-			if caps.Compaction != c.features || caps.BackgroundTools != c.features || p.nativeFeaturesVerified() != c.features {
-				t.Fatalf("features %v, want %v", caps.Compaction, c.features)
+			if caps.Compaction != c.compaction || caps.BackgroundTools != c.bg || caps.Jobs != c.jobs || caps.ContextUsage != c.contextUsage {
+				t.Fatalf("caps={compaction:%v bg:%v jobs:%v contextUsage:%v}, want {%v %v %v %v}",
+					caps.Compaction, caps.BackgroundTools, caps.Jobs, caps.ContextUsage, c.compaction, c.bg, c.jobs, c.contextUsage)
 			}
-			if reasons["compaction"] != c.reason {
-				t.Fatalf("reason %q, want %q", reasons["compaction"], c.reason)
-			}
-			// Naming a version never opens read-only review.
-			if caps.ReadOnlyGitReview || caps.VerifiedDistribution || reasons["readOnlyGitReview"] == "" {
+			// Unpinned binaries never open read-only review without explicit security trust opt-in.
+			if caps.ReadOnlyGitReview || caps.VerifiedDistribution || caps.Reasons["readOnlyGitReview"] == "" {
 				t.Fatalf("read-only review %v, verified %v", caps.ReadOnlyGitReview, caps.VerifiedDistribution)
 			}
-			view := p.distributionView(c.treatAs)
-			applied := ""
-			if c.features {
-				applied = c.treatAs
+			rep := p.compatibilityReport(false, 0, false)
+			if rep.Tier != c.wantTier {
+				t.Fatalf("tier=%q, want %q", rep.Tier, c.wantTier)
 			}
-			if view.Applied != applied || view.distributionComparison == nil || view.Compared != c.compared || (view.Problem != "") != c.problem || view.Verified {
+			view := p.distributionView(c.treatAs)
+			if view.Applied != c.wantApplied || view.distributionComparison == nil || view.Compared != c.compared || (view.Problem != "") != c.problem || view.Verified {
 				t.Fatalf("view %+v", view)
 			}
 			if got := view.Missing; !slices.Equal(got, c.missing) && (len(got) > 0 || len(c.missing) > 0) {
@@ -182,6 +188,61 @@ func TestTreatAsAppliesOnlyWhileTheSchemaAgrees(t *testing.T) {
 				t.Fatalf("asking for the schema was recorded as uncontracted: %v", p.requests.list())
 			}
 		})
+	}
+}
+
+func TestSecurityBoundaryOptInAndRevocation(t *testing.T) {
+	full := loadSchemaSummary(t, "2.6.7")
+	p, _ := schemaDouble(t, schemaDocument(full), 200)
+	p.contextUsage = new(atomic.Int32)
+	p.Config = Config{
+		ID: "fixture", Protocol: protocolOpenCodeV2, Version: "2.6.8", Management: "external",
+		TrustSecurityBoundaries: true, TrustSecurityMajor: 2,
+	}
+	if err := p.examineDistribution(context.Background()); err != nil {
+		t.Fatalf("2.6.8 examineDistribution: %v", err)
+	}
+	caps := p.nativeCapabilities()
+	if !caps.ReadOnlyGitReview || !p.securityBoundaryTrusted() || p.trustRevoked {
+		t.Fatalf("2.6.8 trusted caps=%+v revoked=%v", caps, p.trustRevoked)
+	}
+
+	// Next major (3.0.0) revokes trust automatically even when core passes.
+	pNext, _ := schemaDouble(t, schemaDocument(full), 200)
+	pNext.contextUsage = new(atomic.Int32)
+	pNext.Config = Config{
+		ID: "fixture", Protocol: protocolOpenCodeV2, Version: "3.0.0", Management: "external",
+		TrustSecurityBoundaries: true, TrustSecurityMajor: 2,
+	}
+	if err := pNext.examineDistribution(context.Background()); err != nil {
+		t.Fatalf("3.0.0 with valid core should start conservatively, got err=%v", err)
+	}
+	if pNext.securityBoundaryTrusted() || !pNext.trustRevoked || pNext.trustRevokedReason == "" {
+		t.Fatalf("3.0.0 expected trust revoked, trusted=%v revoked=%v reason=%q", pNext.securityBoundaryTrusted(), pNext.trustRevoked, pNext.trustRevokedReason)
+	}
+	if caps := pNext.nativeCapabilities(); caps.ReadOnlyGitReview || !strings.Contains(caps.Reasons["readOnlyGitReview"], "자동 해제") {
+		t.Fatalf("3.0.0 readOnlyGitReview caps=%+v", caps)
+	}
+}
+
+func TestCompatibilityRouteAndIPCFeature(t *testing.T) {
+	if !slices.Contains(daemonFeatures, "provider-compatibility-v1") {
+		t.Fatal("daemonFeatures missing provider-compatibility-v1")
+	}
+	s := newState()
+	mux := http.NewServeMux()
+	s.providerConfigRoutes(mux)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/compatibility", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /api/compatibility = %d", w.Code)
+	}
+	var got compat.Manifest
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal compatibility manifest: %v", err)
+	}
+	if err := got.Validate(); err != nil {
+		t.Fatalf("served manifest invalid: %v", err)
 	}
 }
 

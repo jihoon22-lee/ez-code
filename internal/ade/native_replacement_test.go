@@ -92,9 +92,9 @@ func TestCLIRegistrationSurvivesAnInPlaceReplacement(t *testing.T) {
 		t.Fatal("the 2.4.3 schema has everything 2.5.1 needs")
 	}
 	type facts struct {
-		features, review, verified bool
-		applied                    any
-		missing                    []string
+		features, contextUsage, review, verified bool
+		applied                                  any
+		missing                                  []string
 	}
 	start := func(c Config) facts {
 		t.Helper()
@@ -116,28 +116,29 @@ func TestCLIRegistrationSurvivesAnInPlaceReplacement(t *testing.T) {
 		if view.distributionComparison != nil {
 			missing = view.Missing
 		}
-		return facts{features: caps.Compaction && caps.BackgroundTools, review: caps.ReadOnlyGitReview,
-			verified: caps.VerifiedDistribution || view.Verified, applied: view.Applied, missing: missing}
+		return facts{features: caps.Compaction && caps.BackgroundTools, contextUsage: caps.ContextUsage,
+			review: caps.ReadOnlyGitReview, verified: caps.VerifiedDistribution || view.Verified,
+			applied: view.Applied, missing: missing}
 	}
 	expect := func(step string, c Config, want facts) {
 		t.Helper()
 		got := start(c)
-		if got.features != want.features || got.review || got.verified || got.applied != want.applied || !slices.Equal(got.missing, want.missing) {
+		if got.features != want.features || got.contextUsage != want.contextUsage || got.review || got.verified || got.applied != want.applied || !slices.Equal(got.missing, want.missing) {
 			t.Errorf("%s, %s: %+v, want %+v", step, c.ID, got, want)
 		}
 	}
 	plain, treated := rows[0], rows[1]
-	// Neither build is an official file: without a named version nothing is
-	// on, and with one the features follow what the build's schema has. Both
-	// rows say what the build lacks against 2.5.1.
-	expect("as registered", plain, facts{applied: ""})
-	expect("as registered", treated, facts{features: true, applied: "2.5.1"})
+	// Neither build is an official file: every feature whose contract passes in
+	// /openapi.json activates automatically (with or without treatAs), while
+	// read-only review stays off until explicitly trusted.
+	expect("as registered", plain, facts{features: true, contextUsage: true, applied: ""})
+	expect("as registered", treated, facts{features: true, contextUsage: true, applied: "2.5.1"})
 	install("2.4.3", "a build without what 2.5.1 needs")
-	expect("replaced by a build that lacks entries", plain, facts{applied: "", missing: lacking})
-	expect("replaced by a build that lacks entries", treated, facts{applied: "", missing: lacking})
+	expect("replaced by a build that lacks 2.5.1 contextUsage", plain, facts{features: true, contextUsage: false, applied: "", missing: lacking})
+	expect("replaced by a build that lacks 2.5.1 contextUsage", treated, facts{features: true, contextUsage: false, applied: "", missing: lacking})
 	install("2.5.1", "a later build with everything 2.5.1 needs")
-	expect("replaced again", plain, facts{applied: ""})
-	expect("replaced again", treated, facts{features: true, applied: "2.5.1"})
+	expect("replaced again", plain, facts{features: true, contextUsage: true, applied: ""})
+	expect("replaced again", treated, facts{features: true, contextUsage: true, applied: "2.5.1"})
 }
 
 // TestProviderReplacementFixture is the build the test above installs: it

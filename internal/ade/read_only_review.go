@@ -52,10 +52,13 @@ func (p *Provider) supportsReadOnlyReview() bool {
 	if p.Protocol == protocolClaude {
 		return false // the user's own hooks and MCP servers run in every chat
 	}
-	if p.Protocol == protocolCodex {
-		return false // its sandbox still lets a turn read outside the review
+	if p.Protocol == protocolCodex || plainACP(p.Protocol) {
+		return false // its sandbox/ACP protocol does not guarantee tool denial
 	}
-	return p.verifiedPin().readOnlyReview
+	if p.Protocol != "" && p.Protocol != protocolOpenCodeV2 {
+		return false
+	}
+	return p.securityBoundaryTrusted()
 }
 
 func readOnlyPolicy(session obj) bool {

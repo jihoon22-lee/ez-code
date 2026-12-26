@@ -129,10 +129,8 @@ func (p *Provider) readContextUsage(ctx context.Context, sessionID string) (*con
 				unavailable = getErr == nil && object(p.unwrap(value))["id"] == sessionID
 			}
 			if unavailable {
-				p.contextUsage.CompareAndSwap(0, -1)
-				if p.contextUsage.Load() < 0 {
-					return nil, errContextUsageUnsupported
-				}
+				p.contextUsage.Store(-1)
+				return nil, errContextUsageUnsupported
 			}
 		}
 		return nil, err

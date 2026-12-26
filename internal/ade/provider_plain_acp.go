@@ -163,7 +163,7 @@ type sessionAbilities struct{ model, mode, thinking, fork, remove, compact bool 
 func (p *Provider) sessionAbilities() sessionAbilities {
 	if !plainACP(p.Protocol) {
 		on := p.manageSessions
-		return sessionAbilities{on, on, on, on, on && p.Protocol != protocolClaude, p.supportsSessionControls()}
+		return sessionAbilities{on, on, on, on, on && p.Protocol != protocolClaude, p.supportsCompaction()}
 	}
 	if p.acp == nil { // it is not running, so nothing is known
 		return sessionAbilities{}

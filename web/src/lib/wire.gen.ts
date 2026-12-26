@@ -71,9 +71,16 @@ export interface ProviderCapabilities {
   backgroundTools?: boolean;
   /**
    * A session's context window usage (`GET …/context-usage`); true once
-   * Native served it.
+   * Native served it or its OpenAPI schema declared it.
    */
   contextUsage?: boolean;
+  /**
+   * Native automations (`GET/POST/PATCH …/automation`), session media assets
+   * (`GET …/asset`), and audio generation (`POST …/generate/{speech,transcription}`).
+   */
+  automations?: boolean;
+  sessionAssets?: boolean;
+  audioGeneration?: boolean;
   /**
    * A prompt can be sent into a running turn. The web reads a missing value
    * of this and the next five as true.
@@ -131,6 +138,51 @@ export interface ProviderDistribution {
   problem?: string;
 }
 
+/** FeatureStatus is the evaluated status of one feature for a running Provider. */
+export interface ProviderFeatureStatus {
+  id: string;
+  label: string;
+  category: string;
+  state: string;
+  source: string;
+  sinceVersion?: string;
+  required?: boolean;
+  reason?: string;
+  missing?: string[];
+}
+
+/** Report is the complete evaluated compatibility report for one Provider instance. */
+export interface ProviderCompatibility {
+  protocol: string;
+  version: string;
+  parsedVersion?: string;
+  major?: number;
+  tier: string;
+  continuous: boolean;
+  inSupportedRange: boolean;
+  aboveLatestVerified?: boolean;
+  belowMinSupported?: boolean;
+  aboveMaxMajor?: boolean;
+  anchor: boolean;
+  officialHash?: boolean;
+  minSupported?: string;
+  latestVerified?: string;
+  maxMajorExclusive?: number;
+  anchors?: string[];
+  coreOk: boolean;
+  partial: boolean;
+  securityTrusted: boolean;
+  /** "official_hash" | "user_trust" | "" */
+  securityTrustMode?: string;
+  trustRevoked?: boolean;
+  trustRevokedReason?: string;
+  schemaProblem?: string;
+  enabledCount: number;
+  totalCount: number;
+  limitedCount: number;
+  features: ProviderFeatureStatus[];
+}
+
 /**
  * Media blocks require an advertised capability. Text files can always be
  * represented by the text field, including on Pi RPC which takes only
@@ -178,6 +230,11 @@ export interface Provider {
    */
   todoTool: boolean;
   /**
+   * The stored choice to trust security boundaries (read-only Git review and
+   * Project scope verification) on an unpinned OpenCode V2 binary.
+   */
+  trustSecurityBoundaries?: boolean;
+  /**
    * The Provider read the config of Projects whose trust came over from
    * before the question ("project-trust-carry-v1").
    */
@@ -198,6 +255,7 @@ export interface Provider {
   health: ProviderHealth;
   capabilities: ProviderCapabilities;
   distribution?: ProviderDistribution;
+  compatibility?: ProviderCompatibility;
   pid: number;
   epoch: string;
   /** Only for a Provider with a profile directory. */

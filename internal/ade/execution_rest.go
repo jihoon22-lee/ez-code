@@ -190,7 +190,8 @@ func (p *Provider) executionJobs(ctx context.Context, sessionID string) ([]obj, 
 				value, getErr := p.call(ctx, http.MethodGet, p.sessionPath(sessionID), nil)
 				unavailable = getErr == nil && object(p.unwrap(value))["id"] == sessionID
 			}
-			if unavailable && p.jobSupport.CompareAndSwap(0, -1) {
+			if unavailable {
+				p.jobSupport.Store(-1)
 				return nil, nil
 			}
 		}

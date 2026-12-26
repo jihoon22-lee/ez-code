@@ -16,16 +16,24 @@ import (
 	"time"
 )
 
-func (p *Provider) supportsMediaContracts() bool {
-	return p != nil && p.Protocol == "v2" && p.verifiedPin().mediaContracts
+func (p *Provider) supportsAutomations() bool {
+	return p != nil && (p.Protocol == "" || p.Protocol == protocolOpenCodeV2) && p.openCodeFeatureOK("automations")
+}
+
+func (p *Provider) supportsSessionAssets() bool {
+	return p != nil && (p.Protocol == "" || p.Protocol == protocolOpenCodeV2) && p.openCodeFeatureOK("sessionAssets")
+}
+
+func (p *Provider) supportsAudioGeneration() bool {
+	return p != nil && (p.Protocol == "" || p.Protocol == protocolOpenCodeV2) && p.openCodeFeatureOK("audioGeneration")
 }
 
 // Hold the registration through both the ownership check and the Native
 // request. A worktree and a sibling worktree can have the same Native project.
-func (s *State) mediaProvider(w http.ResponseWriter, r *http.Request, project, workspace string) (*Provider, func()) {
+func (s *State) mediaProvider(w http.ResponseWriter, r *http.Request, project, workspace string, check func(*Provider) bool, refusal string) (*Provider, func()) {
 	p := s.onlineProvider(r.PathValue("id"))
-	if !p.supportsMediaContracts() {
-		http.Error(w, "실행 중인 Provider에서 OpenCode 2.6.3 이상의 기능을 확인할 수 없습니다.", http.StatusConflict)
+	if !check(p) {
+		http.Error(w, refusal, http.StatusConflict)
 		return nil, nil
 	}
 	if !acceptSessionStore(w, r, p.storageScope) {
@@ -143,7 +151,7 @@ func (s *State) providerMultimodalRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/providers/{id}/audio/models", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		q := r.URL.Query()
-		p, done := s.mediaProvider(w, r, q.Get("project"), q.Get("workspace"))
+		p, done := s.mediaProvider(w, r, q.Get("project"), q.Get("workspace"), (*Provider).supportsAudioGeneration, "실행 중인 Provider에서 음성 생성 기능을 확인할 수 없습니다.")
 		if p == nil {
 			return
 		}
@@ -174,7 +182,7 @@ func (s *State) audioHandler(kind string) http.HandlerFunc {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		p, done := s.mediaProvider(w, r, in.Project, in.Workspace)
+		p, done := s.mediaProvider(w, r, in.Project, in.Workspace, (*Provider).supportsAudioGeneration, "실행 중인 Provider에서 음성 생성 기능을 확인할 수 없습니다.")
 		if p == nil {
 			return
 		}

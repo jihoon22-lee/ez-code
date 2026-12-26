@@ -25,6 +25,7 @@ import (
 
 	"ez-code/internal/ade/testdata/webtypes"
 	"ez-code/internal/commands"
+	"ez-code/internal/compat"
 	"ez-code/internal/forge"
 	"ez-code/internal/progress"
 	"ez-code/internal/tasks"
@@ -47,6 +48,8 @@ var webTypes = []webType{
 	exported[Health]("ProviderHealth"),
 	exported[providerCapabilities]("ProviderCapabilities"),
 	exported[providerDistribution]("ProviderDistribution"),
+	exported[compat.FeatureStatus]("ProviderFeatureStatus"),
+	exported[compat.Report]("ProviderCompatibility"),
 	exported[agentMedia]("AgentFileSupport"),
 	exported[nativeModelSpeed]("ModelSpeed"),
 	exported[providerView]("Provider"),

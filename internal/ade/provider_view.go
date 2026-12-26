@@ -1,5 +1,7 @@
 package ade
 
+import "ez-code/internal/compat"
+
 // The Provider rows of the state snapshot and of its "providers" event. Older
 // browsers read them: a key must not vanish or change its type. The web's types
 // are generated from these structs (TestWebTypes).
@@ -30,6 +32,9 @@ type providerView struct {
 	// The stored choice to turn OpenCode's to-do tool on. Whether the running
 	// process has one is in the capabilities.
 	TodoTool bool `json:"todoTool"`
+	// The stored choice to trust security boundaries (read-only Git review and
+	// Project scope verification) on an unpinned OpenCode V2 binary.
+	TrustSecurityBoundaries bool `json:"trustSecurityBoundaries,omitempty" ts:"?"`
 	// The Provider read the config of Projects whose trust came over from
 	// before the question ("project-trust-carry-v1").
 	ConfigTrustCarrier bool `json:"configTrustCarrier" ts:"?"`
@@ -39,15 +44,16 @@ type providerView struct {
 	Models       []string `json:"models"`
 	Agents       []string `json:"agents"`
 	// Agents by the names their CLI gives them, where those are not the IDs.
-	AgentTexts   map[string]agentText        `json:"agentTexts,omitempty"`
-	Variants     map[string][]string         `json:"variants" ts:"Record<string, string[]> | null"`
-	AgentFiles   map[string]agentMedia       `json:"agentFiles" ts:"?Record<string, AgentFileSupport> | null"`
-	ModelSpeeds  map[string]nativeModelSpeed `json:"modelSpeeds" ts:"Record<string, ModelSpeed> | null"`
-	Health       Health                      `json:"health"`
-	Capabilities providerCapabilities        `json:"capabilities"`
-	Distribution providerDistribution        `json:"distribution" ts:"?"`
-	PID          int                         `json:"pid"`
-	Epoch        string                      `json:"epoch"`
+	AgentTexts    map[string]agentText        `json:"agentTexts,omitempty"`
+	Variants      map[string][]string         `json:"variants" ts:"Record<string, string[]> | null"`
+	AgentFiles    map[string]agentMedia       `json:"agentFiles" ts:"?Record<string, AgentFileSupport> | null"`
+	ModelSpeeds   map[string]nativeModelSpeed `json:"modelSpeeds" ts:"Record<string, ModelSpeed> | null"`
+	Health        Health                      `json:"health"`
+	Capabilities  providerCapabilities        `json:"capabilities"`
+	Distribution  providerDistribution        `json:"distribution" ts:"?"`
+	Compatibility *compat.Report              `json:"compatibility,omitempty" ts:"?"`
+	PID           int                         `json:"pid"`
+	Epoch         string                      `json:"epoch"`
 	// Only for a Provider with a profile directory.
 	ConfigDirectory  string `json:"configDirectory,omitempty"`
 	ConfigRegistry   string `json:"configRegistry,omitempty"`
@@ -87,8 +93,13 @@ type providerCapabilities struct {
 	// Moving a run's blocking tool to the background (`POST …/background`).
 	BackgroundTools bool `json:"backgroundTools" ts:"?"`
 	// A session's context window usage (`GET …/context-usage`); true once
-	// Native served it.
+	// Native served it or its OpenAPI schema declared it.
 	ContextUsage bool `json:"contextUsage" ts:"?"`
+	// Native automations (`GET/POST/PATCH …/automation`), session media assets
+	// (`GET …/asset`), and audio generation (`POST …/generate/{speech,transcription}`).
+	Automations     bool `json:"automations" ts:"?"`
+	SessionAssets   bool `json:"sessionAssets" ts:"?"`
+	AudioGeneration bool `json:"audioGeneration" ts:"?"`
 	// A prompt can be sent into a running turn. The web reads a missing value
 	// of this and the next five as true.
 	Steering bool `json:"steering" ts:"?"`

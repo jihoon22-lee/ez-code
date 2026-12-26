@@ -308,20 +308,37 @@ func (p *Provider) nativeCapabilities() providerCapabilities {
 	if len(speeds) == 0 {
 		reasons["modelSpeed"] = "속도 메타데이터를 보고한 모델이 없습니다."
 	}
-	controls := p.supportsSessionControls()
-	if !controls {
-		reason := "이 OpenCode 버전에서는 확인되지 않았습니다."
-		if c := p.comparison; c != nil && p.TreatAs == c.Pin && !c.agrees() {
-			// The operator asked for this pin and the schema did not agree.
-			reason = "Provider의 API가 OpenCode " + versionWith(c.Pin) + " 달라 켜지 않았습니다."
-		}
-		if !p.manageSessions {
-			reason = reasons["manageSessions"]
-		}
-		reasons["compaction"], reasons["backgroundTools"] = reason, reason
-	}
 	abilities := p.sessionAbilities()
-	if isAgentProtocol(p.Protocol) {
+	if !isAgentProtocol(p.Protocol) {
+		if !p.manageSessions {
+			reasons["compaction"] = reasons["manageSessions"]
+			reasons["backgroundTools"] = reasons["manageSessions"]
+		} else {
+			if !p.supportsCompaction() {
+				if p.compatProblem != "" {
+					reasons["compaction"] = p.compatProblem
+				} else {
+					reasons["compaction"] = "이 OpenCode 버전에서는 대화 압축 API가 확인되지 않았습니다."
+				}
+			}
+			if !p.supportsBackgroundTools() {
+				if p.compatProblem != "" {
+					reasons["backgroundTools"] = p.compatProblem
+				} else {
+					reasons["backgroundTools"] = "이 OpenCode 버전에서는 백그라운드 전환 API가 확인되지 않았습니다."
+				}
+			}
+		}
+		if !p.supportsAutomations() {
+			reasons["automations"] = "이 OpenCode 버전에서는 네이티브 자동화 API가 확인되지 않았습니다."
+		}
+		if !p.supportsSessionAssets() {
+			reasons["sessionAssets"] = "이 OpenCode 버전에서는 세션 미디어 자산 API가 확인되지 않았습니다."
+		}
+		if !p.supportsAudioGeneration() {
+			reasons["audioGeneration"] = "이 OpenCode 버전에서는 음성 생성 API가 확인되지 않았습니다."
+		}
+	} else {
 		reasons["backgroundTools"] = "이 CLI에는 해당 기능이 없습니다."
 		if !abilities.compact {
 			reasons["compaction"] = "이 CLI가 대화 압축 명령을 알려 주지 않았습니다."
@@ -331,7 +348,11 @@ func (p *Provider) nativeCapabilities() providerCapabilities {
 		reasons["steering"] = "이 CLI는 실행 중에 지시를 더 받지 않습니다. 대기열에 추가하세요."
 	}
 	if !p.supportsReadOnlyReview() {
-		reasons["readOnlyGitReview"] = "공식 배포 파일로 확인한 OpenCode에서만 사용할 수 있습니다."
+		if p.trustRevokedReason != "" {
+			reasons["readOnlyGitReview"] = p.trustRevokedReason
+		} else {
+			reasons["readOnlyGitReview"] = "공식 배포 파일로 확인한 OpenCode이거나 설정에서 보안 경계 적용 신뢰를 켠 경우에만 사용할 수 있습니다."
+		}
 	}
 	if p.Protocol == protocolClaude {
 		return p.claudeCapabilities(reasons)
@@ -351,8 +372,11 @@ func (p *Provider) nativeCapabilities() providerCapabilities {
 		VerifiedDistribution: p.upstream,
 		ReadOnlyGitReview:    p.supportsReadOnlyReview(),
 		Compaction:           abilities.compact,
-		BackgroundTools:      controls && !isAgentProtocol(p.Protocol),
+		BackgroundTools:      p.supportsBackgroundTools(),
 		ContextUsage:         contextUsage,
+		Automations:          p.supportsAutomations(),
+		SessionAssets:        p.supportsSessionAssets(),
+		AudioGeneration:      p.supportsAudioGeneration(),
 		TodoTool:             todo,
 		TodoToolFixed:        todo && !p.TodoTool && p.Protocol == protocolOpenCodeV2,
 		Steering:             p.steers(),

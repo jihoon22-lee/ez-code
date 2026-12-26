@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"ez-code/internal/compat"
 )
 
 var validProviderID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
@@ -206,24 +208,25 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 	register := func(w http.ResponseWriter, r *http.Request) {
 		preview := r.URL.Path == "/api/providers/preview"
 		var in struct {
-			ID                  string            `json:"id"`
-			Name                string            `json:"name"`
-			Version             string            `json:"version"`
-			Protocol            string            `json:"protocol"`
-			Executable          string            `json:"executable"`
-			Profile             string            `json:"profile"`
-			NativeConfig        string            `json:"nativeConfig"`
-			Management          string            `json:"management"`
-			PluginPolicy        string            `json:"pluginPolicy"`
-			StartupPolicy       string            `json:"startupPolicy"`
-			Env                 map[string]string `json:"env"`
-			AllowEnv            []string          `json:"allowEnv"`
-			InheritPath         *bool             `json:"inheritPath"`
-			EnableProjectConfig *bool             `json:"enableProjectConfig"`
-			TodoTool            *bool             `json:"todoTool"`
-			TreatAs             string            `json:"treatAs"`
-			Args                []string          `json:"args"`
-			StartNow            bool              `json:"startNow"`
+			ID                      string            `json:"id"`
+			Name                    string            `json:"name"`
+			Version                 string            `json:"version"`
+			Protocol                string            `json:"protocol"`
+			Executable              string            `json:"executable"`
+			Profile                 string            `json:"profile"`
+			NativeConfig            string            `json:"nativeConfig"`
+			Management              string            `json:"management"`
+			PluginPolicy            string            `json:"pluginPolicy"`
+			StartupPolicy           string            `json:"startupPolicy"`
+			Env                     map[string]string `json:"env"`
+			AllowEnv                []string          `json:"allowEnv"`
+			InheritPath             *bool             `json:"inheritPath"`
+			EnableProjectConfig     *bool             `json:"enableProjectConfig"`
+			TodoTool                *bool             `json:"todoTool"`
+			TreatAs                 string            `json:"treatAs"`
+			TrustSecurityBoundaries *bool             `json:"trustSecurityBoundaries"`
+			Args                    []string          `json:"args"`
+			StartNow                bool              `json:"startNow"`
 		}
 		if !input(w, r, &in) {
 			return
@@ -316,6 +319,12 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			cfg.TodoTool = mgmt == "managed"
 			if in.TodoTool != nil {
 				cfg.TodoTool = *in.TodoTool
+			}
+			if in.TrustSecurityBoundaries != nil && *in.TrustSecurityBoundaries {
+				cfg.TrustSecurityBoundaries = true
+				if sv, ok := compat.ParseSemver(cfg.Version); ok && sv.Major > 0 {
+					cfg.TrustSecurityMajor = sv.Major
+				}
 			}
 		}
 		if preview {
@@ -430,18 +439,19 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			return
 		}
 		var in struct {
-			Name                *string            `json:"name"`
-			Executable          *string            `json:"executable"`
-			NativeConfig        *string            `json:"nativeConfig"`
-			PluginPolicy        *string            `json:"pluginPolicy"`
-			StartupPolicy       *string            `json:"startupPolicy"`
-			Env                 *map[string]string `json:"env"`
-			AllowEnv            *[]string          `json:"allowEnv"`
-			InheritPath         *bool              `json:"inheritPath"`
-			EnableProjectConfig *bool              `json:"enableProjectConfig"`
-			TodoTool            *bool              `json:"todoTool"`
-			TreatAs             *string            `json:"treatAs"`
-			Args                *[]string          `json:"args"`
+			Name                    *string            `json:"name"`
+			Executable              *string            `json:"executable"`
+			NativeConfig            *string            `json:"nativeConfig"`
+			PluginPolicy            *string            `json:"pluginPolicy"`
+			StartupPolicy           *string            `json:"startupPolicy"`
+			Env                     *map[string]string `json:"env"`
+			AllowEnv                *[]string          `json:"allowEnv"`
+			InheritPath             *bool              `json:"inheritPath"`
+			EnableProjectConfig     *bool              `json:"enableProjectConfig"`
+			TodoTool                *bool              `json:"todoTool"`
+			TreatAs                 *string            `json:"treatAs"`
+			TrustSecurityBoundaries *bool              `json:"trustSecurityBoundaries"`
+			Args                    *[]string          `json:"args"`
 		}
 		if !input(w, r, &in) {
 			return
@@ -518,6 +528,23 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 		}
 		if in.TreatAs != nil {
 			next.TreatAs = *in.TreatAs
+		}
+		if in.TrustSecurityBoundaries != nil {
+			if *in.TrustSecurityBoundaries && (next.Protocol == "" || next.Protocol == protocolOpenCodeV2) {
+				next.TrustSecurityBoundaries = true
+				version := next.Version
+				s.mu.Lock()
+				if running := s.providers[id]; running != nil && running.Version != "" {
+					version = running.Version
+				}
+				s.mu.Unlock()
+				if sv, ok := compat.ParseSemver(version); ok && sv.Major > 0 {
+					next.TrustSecurityMajor = sv.Major
+				}
+			} else {
+				next.TrustSecurityBoundaries = false
+				next.TrustSecurityMajor = 0
+			}
 		}
 		if in.Args != nil {
 			next.Args = *in.Args

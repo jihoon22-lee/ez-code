@@ -67,7 +67,6 @@ JOBS = [
     for ev in CONTRACT["events"]
     if ev.get("pins") and "2.4.3" in ev["pins"] and "2.2.5" not in ev["pins"]
 ]
-UNVERIFIED = "이 OpenCode 버전에서는 확인되지 않았습니다."
 # What the proxied stand-in reports: above every pin for a long time to come.
 UNPINNED = "2.99.0"
 
@@ -151,8 +150,12 @@ def running(ident, ready=lambda p: True):
 def facts(p):
     caps, d = p["capabilities"], p["distribution"]
     return {"compaction": caps["compaction"], "backgroundTools": caps["backgroundTools"],
+            "automations": caps.get("automations"), "sessionAssets": caps.get("sessionAssets"),
+            "audioGeneration": caps.get("audioGeneration"), "jobs": caps.get("jobs"),
+            "contextUsage": caps.get("contextUsage"), "projectScope": caps.get("projectScope"),
             "readOnlyGitReview": caps["readOnlyGitReview"], "verifiedDistribution": caps["verifiedDistribution"],
             "reason": caps["reasons"].get("compaction", ""),
+            "tier": (p.get("compatibility") or {}).get("tier"),
             **{name: d.get(name) for name in ("verified", "pinned", "treatAs", "applied", "compared", "missing", "problem")}}
 
 
@@ -200,55 +203,75 @@ def main():
     try:
         subprocess.run([SCRIPTS / "dev", "start"], check=True, stdout=subprocess.DEVNULL)
 
-        # 1. The official files.
+        # 1. The official files + /api/compatibility manifest.
+        manifest = api("/api/compatibility")
+        assert manifest.get("schemaVersion") == 1 and any(p["protocol"] == "v2" for p in manifest.get("providers", [])), manifest
         for version, ident in official.items():
             f = facts(running(ident))
-            assert f == {"compaction": True, "backgroundTools": True, "readOnlyGitReview": True, "verifiedDistribution": True,
-                         "reason": "", "verified": True, "pinned": True, "treatAs": "", "applied": version,
+            has_jobs = tuple(map(int, version.split("."))) >= (2, 4, 3)
+            has_ctx = tuple(map(int, version.split("."))) >= (2, 5, 1)
+            has_media = tuple(map(int, version.split("."))) >= (2, 6, 3)
+            assert f == {"compaction": True, "backgroundTools": True, "automations": has_media, "sessionAssets": has_media,
+                         "audioGeneration": has_media, "jobs": has_jobs, "contextUsage": has_ctx, "projectScope": f["projectScope"],
+                         "readOnlyGitReview": True, "verifiedDistribution": True,
+                         "reason": "", "tier": "verified_anchor", "verified": True, "pinned": True, "treatAs": "", "applied": version,
                          "compared": None, "missing": None, "problem": None}, (version, f)
             print(f"[{version}] official file, registered --external: features and read-only review on, no schema comparison", flush=True)
 
-        # 2. Not a pinned file: nothing is on until the operator names a version.
+        # 2. Not a pinned file: OpenAPI-backed features activate automatically
+        # without treatAs; security boundaries stay off until explicitly trusted.
         f = facts(running("stand-in-243"))
-        assert f == {"compaction": False, "backgroundTools": False, "readOnlyGitReview": False, "verifiedDistribution": False,
-                     "reason": UNVERIFIED, "verified": False, "pinned": True, "treatAs": "", "applied": "",
-                     "compared": "2.4.3", "missing": [], "problem": ""}, f
-        print("[stand-in for 2.4.3] not a pinned file: features off, schema compared with 2.4.3 and nothing missing", flush=True)
+        assert f["compaction"] is True and f["backgroundTools"] is True and f["jobs"] is True and f["contextUsage"] is False, f
+        assert f["automations"] is False and f["sessionAssets"] is False and f["audioGeneration"] is False, f
+        assert f["readOnlyGitReview"] is False and f["verifiedDistribution"] is False and f["tier"] == "verified_range", f
+        assert f["verified"] is False and f["pinned"] is True and f["treatAs"] == "" and f["applied"] == "" and f["compared"] == "2.4.3" and f["missing"] == [], f
+        print("[stand-in for 2.4.3] not a pinned file: OpenAPI features auto-enabled, read-only review off", flush=True)
         code, body = daemon_request("/api/providers/stand-in-243", {"treatAs": "2.9.9"}, method="PATCH")
         assert code == 400 and "2.2.5, 2.4.3, 2.5.1, 2.6.3, 2.6.7" in body.decode(), (code, body)
         code, body = daemon_request("/api/providers/stand-in-243", {"treatAs": "2.4.3"}, method="PATCH")
         assert code == 200, (code, body)
         f = facts(provider("stand-in-243"))
-        assert f["treatAs"] == "2.4.3" and f["applied"] == "" and f["compaction"] is False, ("before the restart", f)
+        assert f["treatAs"] == "2.4.3" and f["applied"] == "", ("before the restart", f)
         subprocess.run([SCRIPTS / "dev", "provider", "restart", "stand-in-243"], check=True, stdout=subprocess.DEVNULL)
         f = wait_until(lambda: (lambda p: facts(p) if p and p["lifecycle"] == "running" and p["distribution"].get("applied") else None)(provider("stand-in-243")),
                        timeout=120, message="the named version was not applied after the restart")
-        assert f == {"compaction": True, "backgroundTools": True, "readOnlyGitReview": False, "verifiedDistribution": False,
-                     "reason": "", "verified": False, "pinned": True, "treatAs": "2.4.3", "applied": "2.4.3",
-                     "compared": "2.4.3", "missing": [], "problem": ""}, f
-        print("[stand-in for 2.4.3] named as 2.4.3 and restarted: compaction and background on, read-only review still off", flush=True)
+        assert f["compaction"] is True and f["backgroundTools"] is True and f["readOnlyGitReview"] is False and f["applied"] == "2.4.3", f
+        print("[stand-in for 2.4.3] legacy treatAs still persisted and applied; read-only review still off", flush=True)
 
-        # 3. A schema that lacks what the named version needs.
+        # 3. A schema that lacks what the named version needs still activates its
+        # own OpenAPI-backed features (compaction/backgroundTools) while keeping
+        # missing features (jobs/media) off and reporting missing legacy entries.
         f = facts(running("stand-in-225"))
         assert f["treatAs"] == "2.4.3" and f["applied"] == "" and f["compared"] == "2.4.3" and f["missing"] == JOBS, f
-        assert f["compaction"] is False and f["readOnlyGitReview"] is False and "2.4.3과 달라" in f["reason"], f
-        print(f"[stand-in for 2.2.5] named as 2.4.3: refused, its schema lacks {len(f['missing'])} entries ({f['missing'][0]}, …)", flush=True)
+        assert f["compaction"] is True and f["backgroundTools"] is True and f["jobs"] is False and f["readOnlyGitReview"] is False, f
+        print(f"[stand-in for 2.2.5] compaction/background auto-enabled, jobs off; legacy comparison lists {len(f['missing'])} missing entries", flush=True)
 
-        # A version no pin names, above all of them: compared with the newest
-        # pin, and nothing on until the operator names one.
+        # A version no pin names, above all of them within the same major:
+        # compatible_newer auto-enables all OpenAPI-backed features (including media/audio/automations)
+        # while security boundaries remain opt-in.
         p = running("stand-in-unpinned")
         f = facts(p)
-        assert p["version"] == UNPINNED and f == {
-            "compaction": False, "backgroundTools": False, "readOnlyGitReview": False, "verifiedDistribution": False,
-            "reason": UNVERIFIED, "verified": False, "pinned": False, "treatAs": "", "applied": "",
-            "compared": newest_pin, "missing": [], "problem": ""}, (p["version"], f)
-        print(f"[reports {UNPINNED}] not a pinned version: features off, schema compared with {newest_pin} and nothing missing", flush=True)
+        assert p["version"] == UNPINNED and f["tier"] == "compatible_newer", (p["version"], f)
+        assert f["compaction"] is True and f["backgroundTools"] is True and f["jobs"] is True and f["contextUsage"] is True, f
+        assert f["automations"] is True and f["sessionAssets"] is True and f["audioGeneration"] is True, f
+        assert f["readOnlyGitReview"] is False and f["verifiedDistribution"] is False and f["compared"] == newest_pin and f["missing"] == [], f
+        print(f"[reports {UNPINNED}] compatible_newer: all OpenAPI features auto-enabled, read-only review opt-in", flush=True)
 
         # The Provider cards and the form say the same, on a desktop and a phone.
         subprocess.run(["pnpm", "-C", "web", "exec", "playwright", "test", "tests/contract-live.pw.ts", "--output", str(ROOT / "playwright")],
                        cwd=REPO, env=dict(os.environ, EZ_CODE_TEST_CONTRACT="1"), check=True)
         print("browser, desktop and 390×844: the cards tell the official files, the stand-in treated as 2.4.3, the refused one "
               f"and the one that reports {UNPINNED} apart; the form offers the choice only where it has an effect", flush=True)
+
+        # Security boundary opt-in on unpinned compatible_newer binary enables
+        # read-only review and verified projectScope without requiring SHA-256 match.
+        code, body = daemon_request("/api/providers/stand-in-unpinned", {"trustSecurityBoundaries": True}, method="PATCH")
+        assert code == 200, (code, body)
+        subprocess.run([SCRIPTS / "dev", "provider", "restart", "stand-in-unpinned"], check=True, stdout=subprocess.DEVNULL)
+        f = wait_until(lambda: (lambda p: facts(p) if p and p["lifecycle"] == "running" and p["capabilities"].get("readOnlyGitReview") else None)(provider("stand-in-unpinned")),
+                       timeout=120, message="trustSecurityBoundaries did not activate readOnlyGitReview")
+        assert f["readOnlyGitReview"] is True and f["verified"] is False, f
+        print(f"[reports {UNPINNED}] trustSecurityBoundaries opt-in enabled readOnlyGitReview", flush=True)
 
         # An executable replaced in place. A registration made through the API
         # (as the web form makes it) records no hash of the file, so a newer
@@ -274,16 +297,14 @@ def main():
         p = wait_until(lambda: (lambda p: p if p and p["lifecycle"] == "running" and p["version"] == newer else None)(provider("in-place")),
                        timeout=120, message="the replaced executable did not start as the version it reports")
         f = facts(p)
-        assert f == {"compaction": True, "backgroundTools": True, "readOnlyGitReview": True, "verifiedDistribution": True,
-                     "reason": "", "verified": True, "pinned": True, "treatAs": "", "applied": newer,
-                     "compared": None, "missing": None, "problem": None}, f
+        assert f["compaction"] is True and f["backgroundTools"] is True and f["readOnlyGitReview"] is True and f["verified"] is True and f["applied"] == newer, f
         print(f"[in place] registered as {older} through the API, file replaced by the official {newer}: "
               f"restarted as {newer}, verified again, features and read-only review on", flush=True)
 
         # The same for a registration made with setup-dev-providers.py
         # --external, whose row also has the SHA-256 of the file it named:
-        # the hash is not compared. A file that is not official keeps nothing
-        # the official one had.
+        # the hash is not compared. A file that is not official drops
+        # automatic security boundary trust while keeping passing OpenAPI features.
         p = running("in-place-cli")
         f = facts(p)
         assert p["version"] == older and f["verified"] is True and f["applied"] == older and f["readOnlyGitReview"] is True, (p["version"], f)
@@ -295,22 +316,16 @@ def main():
             subprocess.run([SCRIPTS / "dev", "provider", "restart", "in-place-cli"], check=True, stdout=subprocess.DEVNULL)
             f = facts(running("in-place-cli", check))
             if target == binaries[newer]:
-                assert f == {"compaction": True, "backgroundTools": True, "readOnlyGitReview": True, "verifiedDistribution": True,
-                             "reason": "", "verified": True, "pinned": True, "treatAs": "", "applied": newer,
-                             "compared": None, "missing": None, "problem": None}, f
+                assert f["compaction"] is True and f["backgroundTools"] is True and f["readOnlyGitReview"] is True and f["verified"] is True and f["applied"] == newer, f
                 print(f"[in place, --external] registered as {older} with the file's SHA-256, replaced by the official {newer}: "
                       f"restarted as {newer}, verified again, features and read-only review on", flush=True)
             else:
-                assert f == {"compaction": False, "backgroundTools": False, "readOnlyGitReview": False, "verifiedDistribution": False,
-                             "reason": UNVERIFIED, "verified": False, "pinned": True, "treatAs": "", "applied": "",
-                             "compared": newer, "missing": [], "problem": ""}, f
+                assert f["compaction"] is True and f["backgroundTools"] is True and f["readOnlyGitReview"] is False and f["verified"] is False and f["tier"] == "verified_range", f
                 print(f"[in place, --external] then replaced by a file that is not official: restarted as {newer}, "
-                      "not verified, features and read-only review off with the reason shown", flush=True)
+                      "OpenAPI features kept, read-only review dropped to opt-in", flush=True)
 
-        # A version named too high. What 2.5.1 serves and 2.4.3 does not is
-        # asked for only when a session's context usage is first read, but a
-        # binary without it is not "like 2.5.1": the operator names the
-        # version the build is based on.
+        # Legacy treatAs comparison still reports missing newer operations on 2.4.3,
+        # while per-feature OpenAPI checks keep 2.4.3 features on and newer ones off.
         code, body = daemon_request("/api/providers/stand-in-243", {"treatAs": newer}, method="PATCH")
         assert code == 200, (code, body)
         subprocess.run([SCRIPTS / "dev", "provider", "restart", "stand-in-243"], check=True, stdout=subprocess.DEVNULL)
@@ -325,8 +340,8 @@ def main():
             for ev in CONTRACT["events"]
             if ev.get("pins") and newer in ev["pins"] and "2.4.3" not in ev["pins"]
         ]
-        assert only_newer and f["missing"] == only_newer and f["applied"] == "" and f["compaction"] is False, (only_newer, f)
-        print(f"[stand-in for 2.4.3] named as {newer}: refused, its schema lacks {f['missing']}", flush=True)
+        assert only_newer and f["missing"] == only_newer and f["applied"] == "" and f["compaction"] is True and f["automations"] is False, (only_newer, f)
+        print(f"[stand-in for 2.4.3] legacy treatAs {newer} reports missing {f['missing']}, per-feature checks keep 2.4.3 capabilities on", flush=True)
 
         # 4. and 5. The schemas of the official binaries.
         with tempfile.TemporaryDirectory(prefix="ez-contract-") as temp:

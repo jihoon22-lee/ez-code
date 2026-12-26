@@ -105,12 +105,12 @@ func (s *State) nativeAutomation(w http.ResponseWriter, r *http.Request) {
 	delete(body, "workspace")
 	list := r.Method == http.MethodGet
 	if list {
-		if p := s.onlineProvider(r.PathValue("id")); !p.supportsMediaContracts() {
+		if p := s.onlineProvider(r.PathValue("id")); !p.supportsAutomations() {
 			writeJSON(w, obj{"supported": false, "reason": "실행 중인 Provider에서 자동화 기능을 확인할 수 없습니다.", "automations": []obj{}})
 			return
 		}
 	}
-	p, done := s.mediaProvider(w, r, project, workspace)
+	p, done := s.mediaProvider(w, r, project, workspace, (*Provider).supportsAutomations, "실행 중인 Provider에서 자동화 기능을 확인할 수 없습니다.")
 	if p == nil {
 		return
 	}

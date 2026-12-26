@@ -106,6 +106,7 @@ type nativeSchema struct {
 	Events     []string `json:"events"`
 	// Only evaluated against a full OpenAPI document, not a recorded path summary.
 	mediaProblems []string
+	groupProblems map[string][]string
 }
 
 func parseNativeSchema(raw []byte) (nativeSchema, error) {
@@ -157,6 +158,7 @@ func parseNativeSchema(raw []byte) (nativeSchema, error) {
 		}
 	}
 	walk(subscribe.Parameters)
+	schema.groupProblems = mediaContractProblemsByGroup(doc.Paths, doc.Components.Schemas)
 	schema.mediaProblems = mediaContractProblems(doc.Paths, doc.Components.Schemas)
 	slices.Sort(schema.Operations)
 	slices.Sort(schema.Events)
