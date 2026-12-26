@@ -68,6 +68,17 @@ with client, peer:
 
 assert soak["text_gaps"]({0: 10, 2: 31010, 1: 31011}) == {"longest_text_gap_ms": 31000, "text_gaps_over_30s": 1}
 
+# The first two ordinals arrived together. The third arrived later but was
+# already sent before that first receipt. Only the final two are new output.
+delivery = soak["browser_delivery"](
+    {"2": 5001, "0": 5000, "1": 5000, "3": 5020, "4": 9500},
+    {0: 10, 1: 20, 2: 4998, 3: 5010, 4: 5500},
+)
+assert delivery["first_receipt_ordinals"] == 2 and delivery["text_ordinals_observed"] == 5
+assert delivery["model_emit_to_receipt_ms"] == soak["percentiles"]([4990, 4980, 3, 10, 4000])
+assert delivery["emitted_after_first_receipt_ms"] == soak["percentiles"]([10, 4000])
+assert soak["browser_delivery"]({"0": 100}, {0: 100})["emitted_after_first_receipt_ms"] == {"samples": 0}
+
 with TemporaryDirectory() as directory:
     root = Path(directory)
     for role in ("daemon", "gateway"):

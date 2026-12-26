@@ -317,6 +317,27 @@ def percentiles(rows):
     return result
 
 
+def browser_delivery(received, sent):
+    # Chromium starts after both replies. Its first event may contain the
+    # whole burst so far. Keep it in the overall latency and also measure the
+    # output produced after the browser's first receipt, including reconnects.
+    first = min(received.values(), default=0)
+    all_delays = []
+    later = []
+    for index, arrival in received.items():
+        emitted = sent[int(index)]
+        delay = max(0, arrival - emitted)
+        all_delays.append(delay)
+        if emitted > first:
+            later.append(delay)
+    return {
+        "text_ordinals_observed": len(received),
+        "first_receipt_ordinals": sum(t == first for t in received.values()),
+        "model_emit_to_receipt_ms": percentiles(all_delays),
+        "emitted_after_first_receipt_ms": percentiles(later),
+    }
+
+
 class SSEObserver:
     def __init__(self, name, connect, convert, *, native=False):
         self.name, self.connect, self.convert = name, connect, convert
@@ -900,11 +921,7 @@ def run_measurement(root, instance, seeded, data, model, args, control):
             assert seen == ordinals, (p, "Chromium stream marker mismatch", len(seen), expected)
         summary["browser_soak"] = {
             "opens": captured["opens"], "errors": captured["errors"], "providers": {
-                p: {"text_ordinals_observed": len(captured["received"][p]),
-                    "model_emit_to_receipt_ms": percentiles([
-                        max(0, received - data.model[p]["sent"][int(index)])
-                        for index, received in captured["received"][p].items()
-                    ])} for p in VERSIONS
+                p: browser_delivery(captured["received"][p], data.model[p]["sent"]) for p in VERSIONS
             }}
     (root / "native-soak-summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps(summary, indent=2), flush=True)
