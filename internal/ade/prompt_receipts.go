@@ -42,10 +42,22 @@ type promptReceipt struct {
 // described is rec as an answer gives it: an uncertain receipt says whether
 // a dispatch of this process still follows it.
 func (s *State) described(rec promptReceipt) promptReceipt {
+	if rec.Status != "uncertain" && rec.Status != "rejected" {
+		return rec
+	}
+	s.mu.Lock()
+	d := s.dispatches[rec.ID]
+	var ready <-chan struct{}
 	if rec.Status == "uncertain" {
-		s.mu.Lock()
-		rec.Unresolved = s.dispatches[rec.ID] == nil
-		s.mu.Unlock()
+		rec.Unresolved = d == nil
+	} else if d != nil {
+		ready = d.rejectionReady
+	}
+	s.mu.Unlock()
+	if ready != nil {
+		// SQLite has made the rejection visible. Let this dispatch
+		// finish releasing its turn before inviting a new send.
+		<-ready
 	}
 	return rec
 }
@@ -429,6 +441,7 @@ func absenceCloses(command string) bool { return command == "" }
 type openDispatch struct {
 	session, epoch string
 	holds          int
+	rejectionReady <-chan struct{}
 }
 
 func (s *State) holdDispatch(id, key, epoch string) (release func()) {
@@ -580,6 +593,24 @@ func (s *State) followEnded(p *Provider, key string, turn uint64) {
 	}
 }
 
+// rejectAbsent keeps the session reserved if saving the decision fails.
+// Coordinate only readers of this rejection, without holding the state
+// lock during SQLite I/O or waiting for a diagnostic write.
+func (s *State) rejectAbsent(ctx context.Context, rec *promptReceipt, key string, turn uint64) error {
+	ready := make(chan struct{})
+	defer close(ready)
+	s.mu.Lock()
+	if d := s.dispatches[rec.ID]; d != nil {
+		d.rejectionReady = ready
+	}
+	s.mu.Unlock()
+	if err := rec.settle(ctx, s.registry.db, "rejected"); err != nil {
+		return err
+	}
+	s.endSubmitting(key, turn)
+	return nil
+}
+
 // followReceipt ends the wait that a dispatch without a usable answer starts.
 // The Daemon's own request is over by now. It looks for the message until
 // Native has it (accepted), or, for a send whose absence closes it, until
@@ -661,7 +692,7 @@ func (s *State) followReceipt(p *Provider, row Session, rec promptReceipt, turn 
 			cancel()
 			continue
 		case how.rejectable:
-			err = rec.settle(ctx, db, "rejected")
+			err = s.rejectAbsent(ctx, &rec, row.Key, turn)
 			cancel()
 			if err != nil {
 				continue
@@ -670,6 +701,7 @@ func (s *State) followReceipt(p *Provider, row Session, rec promptReceipt, turn 
 				log.Printf("prompt receipt %s: Native answered that it does not have the message; closed as rejected", rec.ID)
 				s.note("warn", "receipt.rejected", diagEvent{Provider: p.ID, Session: row.Key, Message: "Native에 없는 프롬프트를 전달되지 않은 것으로 닫았습니다."})
 			}
+			return
 		default:
 			cancel()
 		}

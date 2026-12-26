@@ -110,6 +110,34 @@ it("does not replace a newer selection when a rename or a previous read complete
   expect(didRead("dir/after.txt")).toHaveLength(0);
 });
 
+it("keeps the new editor and its edits when the previous file's language loads late", async () => {
+  const started = pending<void>();
+  const ready = pending<void>();
+  vi.doMock("@codemirror/lang-go", async () => {
+    started.resolve();
+    await ready.promise;
+    return { go: () => [] };
+  });
+  try {
+    await show();
+    await act(async () => useUI.getState().jumpToFile("w", "main.go"));
+    await started.promise;
+    expect(document.querySelector(".cm-content")).toBeNull();
+    await click("b.txt");
+    const current = await editor();
+    await edit(current, "keep this edit");
+    ready.resolve();
+    await vi.dynamicImportSettled();
+    expect(document.querySelectorAll(".cm-content")).toHaveLength(1);
+    expect(await editor()).toBe(current);
+    expect(current.state.doc.toString()).toBe("keep this edit");
+    expect(kept()).toMatchObject({ path: "b.txt", buffer: "keep this edit" });
+  } finally {
+    ready.resolve();
+    vi.doUnmock("@codemirror/lang-go");
+  }
+});
+
 it("preserves edits on failed save and advances the ETag without discarding later typing", async () => {
   const saving = pending<unknown>();
   let count = 0;

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-# These load the launcher and put stand-ins in the place of its instance root.
-# They get an empty root of their own, so that a call one of them forgot to
-# redirect neither reaches the operating instance nor goes unnoticed.
+# These tests use stand-ins for the launcher or the running instance. Give
+# them an empty root so an accidental write cannot reach the operating
+# instance or go unnoticed.
 unused=$(mktemp -d)
-for check in access-mode launcher-env release-recover supervisor diagnose; do
+for check in access-mode launcher-env release-recover supervisor diagnose native-soak; do
   EZ_CODE_INSTANCE_ROOT="$unused" python3 "scripts/$check-test.py"
 done
 if [[ -n $(ls -A "$unused") ]]; then

@@ -2,30 +2,30 @@
 
 ez-code는 PC와 모바일에서 여러 프로젝트의 OpenCode V2, Pi, OMP, Codex, Claude Code, Antigravity와 그 밖의 ACP 지원 CLI 세션을 한 화면에서 관리합니다. Daemon이 각 Provider와 세션, 터미널, 워크트리의 실행 상태를 관리합니다.
 
-[v0.12.0 설치 및 운영](#v0120-설치-및-운영) · [릴리스 노트](release-notes/v0.12.0.md) · [변경과 검증 결과](ROADMAP.md)
+[v0.12.1 설치 및 운영](#v0121-설치-및-운영) · [릴리스 노트](release-notes/v0.12.1.md) · [변경과 검증 결과](ROADMAP.md)
 
-## v0.12.0 · 세션 진행 상태, 작업과 메모, 작업에서 PR까지
+## v0.12.1 · 대화와 작업 조회, 연결 복구, 안전한 재시도
 
-- **[세션 진행 상태](#세션의-진행-상태)** · 전체 프로젝트, 사이드바, 대화가 같은 상태를 보여 줍니다. 작업 중인 세션에는 계획의 진행(3/7)과 지금 하는 일, 걸린 시간이 나옵니다.
-- **[작업과 메모](#작업과-메모)** · 할 일을 목록, 보드, 달력으로 관리하고 세션에 맡깁니다. 고정한 메모는 새 세션에 함께 전합니다.
-- **[작업에서 PR까지](#작업에서-pr까지)** · 줄 코멘트, 검사 명령, PR, CI, 병합을 앱 안에서 이어서 합니다.
-- **새 연결** · Codex, Claude Code, Antigravity와 그 밖의 ACP 지원 CLI를 Provider로 등록합니다. 본인이 설치하고 로그인한 공식 CLI를 그대로 실행합니다.
-- **v0.11.0에서 업데이트**할 때는 작업이 끝났는지 확인하고 Daemon, Gateway 순으로 교체합니다. 이전에 등록한 OpenCode Provider는 **할 일 도구**를 켜야 계획의 진행이 나옵니다. 자세한 순서는 [릴리스 노트](release-notes/v0.12.0.md)에 있습니다.
+- **[작업과 메모](#작업과-메모)** · 생성 요청을 재시도해도 같은 요청 번호에는 한 건만 저장합니다. 리뷰나 인계를 거절하면 실행 대기열이나 미연결 메모가 남지 않습니다.
+- **첫 화면과 검색** · 다이어그램이 필요할 때 관련 파일을 불러오고 지원 브라우저에 zstd를 사용합니다. 작업·메모 검색과 달력 표시, 긴 대화 이력과 Git 상태 조회를 개선했습니다.
+- **[세션 진행 상태](#세션의-진행-상태)** · 빠르게 탭을 바꿔도 마지막 선택을 구독합니다. 늦게 도착한 이력이 입력 중인 요청이나 승인 확인창을 닫지 않습니다.
+- **기존 인스턴스 업데이트** · 활성 작업을 확인한 뒤 Daemon, Gateway 순서로 전환하고 열어 둔 탭을 새로고침하세요. [업데이트와 원복](#로컬-릴리스-설치와-업데이트)
 
 ## 이전 버전
 
+- **v0.12.0** · 세션의 진행 상태와 작업·메모를 한곳에서 보고, [작업에서 PR까지](#작업에서-pr까지) 이어서 진행합니다. Codex, Claude Code와 ACP 지원 CLI를 등록할 수 있습니다. [릴리스 노트](release-notes/v0.12.0.md)
 - **v0.11.0** · 사용량을 Provider와 모델의 조합으로 나누고, 모델 선택 옆에서 로컬 벤치마크 결과를 봅니다. [릴리스 노트](release-notes/v0.11.0.md)
 - **v0.10.5** · 프로젝트 경계, 응답 시간 집계, CPU 절약 모드와 저장소 성능을 개선했습니다. [릴리스 노트](release-notes/v0.10.5.md)
 - **v0.10.4 이하** · 버전마다 바뀐 점은 [이전 버전의 주요 변화](docs/roadmap/changes.md)에 모았습니다.
 
-## v0.12.0 설치 및 운영
+## v0.12.1 설치 및 운영
 
 배포 대상은 x86_64 Linux이며 Ubuntu WSL2에서 검증합니다. 배포 바이너리에는 Daemon, Gateway와 로컬 정적 웹 앱(CDN 의존성 0)이 들어 있습니다. 설치에는 Python 3.12 이상, Git, curl, tar 및 sha256sum이 필요합니다. Tailscale은 모바일 HTTPS 접속을 사용할 때 추가합니다.
 
 ```sh
 # 같은 릴리스의 SHA256SUMS와 압축 파일을 같은 폴더에 두고 실행합니다.
-sha256sum -c SHA256SUMS && tar -xzf ez-code-v0.12.0-linux-amd64.tar.gz
-cd ez-code-v0.12.0-linux-amd64
+sha256sum -c SHA256SUMS && tar -xzf ez-code-v0.12.1-linux-amd64.tar.gz
+cd ez-code-v0.12.1-linux-amd64
 ```
 
 **처음 설치할 때**는 인스턴스 경로를 지정하고 프리셋을 선택합니다. 기본값은 `dual-v2`입니다. 별도 벤치마크 서비스나 `bench.json`은 필요하지 않습니다. Pi, OMP, Codex, Claude Code, Antigravity 등 다른 CLI는 설치 후 Provider 관리 화면에서 별도로 등록합니다.
@@ -51,7 +51,7 @@ export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
 ./scripts/dev pair
 ```
 
-**기존 인스턴스를 업데이트할 때**는 [v0.12.0 릴리스 노트](release-notes/v0.12.0.md)와 [업데이트·롤백 절차](#로컬-릴리스-설치와-업데이트)를 확인하세요. 새 압축 파일을 푼 폴더에서 기존 인스턴스를 지정하고 활성 작업을 확인한 뒤 Daemon, Gateway 순서로 교체합니다. 저장소 변경은 해당 Provider를 정지한 뒤 진행하며 기존 세션 파일은 자동으로 옮겨지지 않습니다.
+**기존 인스턴스를 업데이트할 때**는 [v0.12.1 릴리스 노트](release-notes/v0.12.1.md)와 [업데이트·롤백 절차](#로컬-릴리스-설치와-업데이트)를 확인하세요. 새 압축 파일을 푼 폴더에서 기존 인스턴스를 지정하고 활성 작업을 확인한 뒤 Daemon, Gateway 순서로 교체합니다. 저장소 변경은 해당 Provider를 정지한 뒤 진행하며 기존 세션 파일은 자동으로 옮겨지지 않습니다.
 
 v0.7.1 이하에서 직접 업데이트하는 경로는 지원하지 않습니다. [v0.9.0의 안내](release-notes/v0.9.0.md)에 따라 먼저 v0.9.0으로 올리세요.
 
@@ -506,7 +506,7 @@ make start
 
 - `make setup`은 기본 프리셋인 `dual-v2`로 OpenCode 2.2.5와 2.4.3을 준비합니다.
 - `make setup PROVIDERS=penta-v2`는 고정한 다섯 버전을 모두 준비합니다. `quad-v2`는 2.6.3까지 네 버전, `triple-v2`는 2.5.1까지 세 버전을 사용합니다.
-- 한 버전만 준비할 때는 `make setup PROVIDERS=v2-263`처럼 [프리셋 표](#v0120-설치-및-운영)의 단독 프리셋을 선택하세요.
+- 한 버전만 준비할 때는 `make setup PROVIDERS=v2-263`처럼 [프리셋 표](#v0121-설치-및-운영)의 단독 프리셋을 선택하세요.
 
 기존 인스턴스에서 `make setup`을 다시 실행하면 등록된 Provider 구성을 유지합니다.
 
@@ -584,7 +584,7 @@ make start
   - TLS 인증서는 tailscaled의 로컬 API를 통해 메모리에서 사용합니다.
   - 포트·주소 재사용 정보는 `access.json`에 있습니다.
   - Tailscale Serve나 Funnel 등록, sudo, 시스템 서비스 설치는 필요하지 않습니다.
-- Native SSE 텍스트와 완료된 REST 기록을 결합합니다. Daemon은 최대 512개 이벤트를 재생하며 누락 범위를 넘으면 새 스냅샷을 제공합니다. 대화 패널은 최근 기록부터 표시하며 **이전 메시지 불러오기**로 과거 대화를 조회합니다. 세션 이력은 OpenCode가 보관하고, Daemon 재기동 시 Native API에서 다시 조회합니다.
+- Native SSE 텍스트와 완료된 REST 기록을 결합합니다. Daemon은 재생을 위해 최대 2,048개 이벤트를 보관합니다. 이벤트 데이터와 본문 버퍼가 16MiB를 넘으면 오래된 항목부터 내보냅니다. 연결을 복구할 때 보관한 범위를 벗어나면 새 스냅샷을 제공합니다. 대화 패널은 최근 기록부터 표시하며 **이전 메시지 불러오기**로 과거 대화를 조회합니다. 세션 이력은 OpenCode가 보관하고, Daemon 재기동 시 Native API에서 다시 조회합니다.
 
 진행 중인 릴리스의 계획과 검증은 [로드맵](ROADMAP.md)에, 게시한 릴리스의 기록은 [docs/roadmap/](docs/roadmap/)에 둡니다. 버전별 API 계약의 근거는 [OpenCode V1 스키마](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/openapi.json), [V2 스키마](https://github.com/anomalyco/opencode/blob/v2.4.3/packages/protocol/openapi.json), [A2UI 규격](https://github.com/a2ui-project/a2ui/tree/main/specification/v1_0)입니다.
 
@@ -592,27 +592,29 @@ make start
 
 - `make perf-native`는 전용 프로필의 두 실제 OpenCode와 로컬 결정적 모델을 사용해 세션 100개, 표시할 메시지 1만 개와 파일 1,100개에서 측정합니다.
 - `make perf-soak`는 두 모델 스트림이 동시에 열린 시점부터 1시간 동안 실행하며 Native 이벤트 연결과 Gateway를 중단하고 복구합니다. 결과는 명령이 출력한 사용자 캐시의 전용 디렉터리에 저장합니다. 기존 세션을 그대로 두고 실행할 수 있습니다.
+- `python3 scripts/native-soak.py --duration 28800 --pace 3 --native-reconnect --browser-checkout . --browser-soak --browser-soak-only --track-runtime`은 8시간 동안 두 대화를 열고 재연결과 출력 순번을 검사합니다. `--track-runtime`은 10초마다 힙, 고루틴, 세션, 재생 이벤트 수와 프로세스·호스트 사용량을 시험 디렉터리의 `measured.jsonl`에 기록합니다. 성능 조회가 시간 안에 끝나지 않으면 해당 표본에 오류를 남기고 결과의 `runtime_timeouts`에 횟수를 표시합니다.
 - `make perf-stream`은 두 실제 Provider의 128KiB 한글 응답과 Gateway 재접속 후 본문 복구를 검증합니다.
+- `EZ_CODE_TEST_LOST_REPLIES=20 ./scripts/test-stack faults`는 고정한 다섯 OpenCode 버전에서 각각 20번씩 접수 후 응답 유실을 재현합니다. Daemon이 접수를 확인한 뒤 같은 요청을 다시 보내도 메시지 ID가 같고 모델이 한 번만 호출되는지 검사합니다. 기본값은 버전별 1번입니다.
 - `scripts/test-stack recovery`는 두 실제 Provider를 각각 강제 종료하고 한 Provider를 멈춰 세운 뒤, Daemon을 강제 종료해 자동 재시작, 남은 프로세스 정리와 감시의 재시작을 확인합니다(`scripts/self-recovery-test.py`).
 
 ## 로컬 릴리스 설치와 업데이트
 
 실행 파일과 정적 웹 번들은 Git 커밋 단위로 묶습니다. `manifest.json`에는 버전, 커밋·트리 ID, IPC 버전과 지원 기능, 파일별 SHA-256이 들어갑니다. 실행할 때는 Go Gateway가 웹 자산을 직접 제공합니다. 프런트엔드와 Go 라이브러리의 라이선스 고지는 번들의 `web/`에 포함됩니다.
 
-**이전 버전에서 업데이트할 때**는 새 압축 파일을 푼 디렉터리에서 현재 운영 중인 인스턴스를 지정합니다. Daemon을 교체하기 전에 활성 작업이 끝났는지 확인합니다. 기본 경로에서 v0.12.0으로 올린다면 다음과 같습니다.
+**이전 버전에서 업데이트할 때**는 새 압축 파일을 푼 디렉터리에서 현재 운영 중인 인스턴스를 지정합니다. Daemon을 교체하기 전에 활성 작업이 끝났는지 확인합니다. 기본 경로에서 v0.12.1로 올린다면 다음과 같습니다.
 
 ```sh
 export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
 ./scripts/dev release stage ./app
 ./scripts/dev check-idle
-./scripts/dev release activate daemon v0.12.0
-./scripts/dev release activate gateway v0.12.0
+./scripts/dev release activate daemon v0.12.1
+./scripts/dev release activate gateway v0.12.1
 ./scripts/dev release status
 ```
 
-v0.11.0 Gateway는 새 Daemon과 함께 동작합니다. v0.12.0 Gateway는 이전 Daemon과 함께 쓸 수 없으므로 Daemon을 먼저 교체합니다. 두 역할을 교체한 뒤 열어 둔 탭을 새로고침하세요.
+v0.12.0 Gateway는 새 Daemon과 함께 동작합니다. v0.12.1 Gateway는 작업 요청 번호와 개요 조회 기능을 지원하는 Daemon이 필요합니다. 두 역할을 교체한 뒤 열어 둔 탭을 새로고침하세요.
 
-Gateway만 교체할 때는 활성 터미널이나 Agent 작업이 계속 진행됩니다. 실행 중인 Daemon에 새 Gateway가 쓰는 기능이 없으면 이유를 보이고 교체를 거절하며, 쓰던 Gateway는 그대로 둡니다. v0.12.0 Gateway는 진행 상태를 계산하는 v0.12.0 Daemon으로 먼저 교체한 뒤에 시작할 수 있습니다. Daemon 교체는 접수를 잠그고 Native 실행·백그라운드 Job·대기 요청·PTY·워크플로를 확인한 뒤 SQLite를 백업합니다. 이전 버전으로 두 역할을 되돌릴 때는 Gateway를 먼저 롤백합니다.
+Gateway만 교체할 때는 활성 터미널이나 Agent 작업이 계속 진행됩니다. 실행 중인 Daemon에 새 Gateway가 쓰는 기능이 없으면 이유를 보이고 교체를 거절하며, 쓰던 Gateway는 그대로 둡니다. Daemon 교체는 접수를 잠그고 Native 실행·백그라운드 Job·대기 요청·PTY·워크플로를 확인한 뒤 SQLite를 백업합니다. 이전 버전으로 두 역할을 되돌릴 때는 Gateway를 먼저 롤백합니다.
 
 ```sh
 ./scripts/dev release rollback gateway
@@ -669,7 +671,8 @@ gh attestation verify ez-code-v<버전>-linux-amd64.tar.gz --repo jihoon22-lee/e
 - 첫 재시작은 1초 뒤이고 이후 두 배씩 늘어납니다(1·2·4·8·16초). 10분 안에 5회 재시작한 뒤에도 끝나면 `failed`로 두고 이유를 Provider 관리 화면에 보여 줍니다.
 - Daemon이 시작할 때 Provider의 시작이 실패해도 같은 간격과 횟수로 다시 시도합니다(등록 자체가 잘못된 경우는 바로 `failed`).
 - 사용자가 시작·중지·재시작하면 횟수를 지웁니다. 사용자가 중지했거나 시작 정책이 `manual`인 Provider는 다시 시작하지 않습니다.
-- 프로세스는 살아 있는데 상태 확인(5초마다, 응답 대기 20초)에 3회 연속, 30초 넘게 응답하지 않으면 끝내고 같은 방식으로 다시 시작합니다.
+- 프로세스가 살아 있어도 상태 확인(5초 간격, 응답 대기 20초)에 3회 연속 실패하고 30초 이상 상태 응답과 이벤트가 모두 없으면 종료한 뒤 같은 방식으로 다시 시작합니다.
+- 해당 Provider에서 응답·재시도·대화 압축이 진행 중이면 3분간 기다립니다. 그동안 Linux에서 측정한 호스트 전체의 메모리 또는 입출력 정지 시간이 20초 이상이면 둘 중 더 긴 시간만큼 최대 90초를 더 기다립니다. 값을 확인할 수 없으면 기존 3분을 적용합니다. 종료 여부는 다음 상태 확인에서 판단합니다.
 - 재시작을 기다리는 동안 Provider는 `restarting`이고 `check-idle`과 Daemon 교체는 거절합니다.
 
 **Daemon과 Gateway.** 요청 처리 중의 panic은 그 요청만 끝내지 않고 역할 전체를 끝냅니다. 상태를 반쯤 바꾼 채 계속 응답하는 것보다 다시 시작하는 편이 안전하기 때문입니다.

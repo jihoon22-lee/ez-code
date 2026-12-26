@@ -36,13 +36,23 @@ test("분할 대화의 이력 조회·입력 지연과 Workspace 검색·파일 
   const cdp = await context.newCDPSession(page);
   await cdp.send("Emulation.setCPUThrottlingRate", { rate: fixture.cpuThrottleRate ?? 1 });
   const historyMs: number[] = [];
-  for (const pane of panes) {
+  for (const [index, pane] of panes.entries()) {
+    const path = `/api/sessions/${encodeURIComponent(keys[index])}/messages`;
     const older = pane.getByRole("button", { name: "이전 메시지 불러오기" });
-    for (let i = 0; i < (fixture.historyPages ?? 1) && await older.isVisible(); i++) {
+    for (let i = 0; i < (fixture.historyPages ?? 1); i++) {
+      // Each page has at most 100 messages. A slow render must not silently
+      // shorten the sample when we know this pane has more history.
+      if (fixture.knownMessageCounts[index] > (i + 1) * 100) await expect(older).toBeVisible();
+      else if (!await older.isVisible()) break;
       const start = performance.now();
-      const response = page.waitForResponse(r => r.url().includes("/messages?") && new URL(r.url()).searchParams.has("cursor"));
+      const response = page.waitForResponse(r => {
+        const url = new URL(r.url());
+        return url.pathname === path && url.searchParams.has("cursor");
+      });
       await older.click();
-      expect((await (await response).json()).messages.length).toBeGreaterThan(0);
+      const result = await response;
+      expect(result.ok()).toBeTruthy();
+      expect((await result.json()).messages.length).toBeGreaterThan(0);
       historyMs.push(performance.now() - start);
     }
   }
@@ -76,6 +86,7 @@ test("분할 대화의 이력 조회·입력 지연과 Workspace 검색·파일 
   const result = await page.request.get(workspace + "/search", { params: { mode: "name", q: "entry-0000" } });
   expect((await result.json()).matches[0].path).toBe("entry-0000.md");
   const report = { typingMs: percentiles(sample.typingMs), historyMs: percentiles(historyMs),
-    treeMs: percentiles(treeMs), searchMs: performance.now() - start, entries, mountedRows: sample.historyArticles };
+    treeMs: percentiles(treeMs), searchMs: performance.now() - start, entries, mountedRows: sample.historyArticles,
+    samplesMs: { typing: sample.typingMs, history: historyMs, tree: treeMs } };
   writeFileSync(join(root, "browser-performance.json"), JSON.stringify(report));
 });

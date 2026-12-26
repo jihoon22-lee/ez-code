@@ -195,6 +195,8 @@ func localHostID() (string, error) {
 	return fmt.Sprintf("host-%x", sha256.Sum256(append([]byte("ez-code/local-host/"), data...)))[:29], nil
 }
 
+const registryIdleTime = 8 * time.Second
+
 // openProjects opens the registry under root. A non-empty demo registers that
 // directory as the Project "demo" when the registry is created; the Daemon
 // passes none (see openDaemonRegistry), tests use it for a ready Project.
@@ -207,6 +209,9 @@ func openProjects(root, demo string) (*projectRegistry, []Project, error) {
 		db.Close()
 		return nil, nil, err
 	}
+	// Keep all eight readers available during a burst, then retire unused
+	// connections and their per-connection page caches and WAL descriptors.
+	db.SetConnMaxIdleTime(registryIdleTime)
 	host, err := localHostID()
 	if err != nil {
 		db.Close()

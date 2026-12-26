@@ -38,7 +38,8 @@ var (
 	providerHangChecks    = 3
 	// Ending the process also ends the responses running on it, and a busy
 	// process answers late. While a session of the Provider is responding,
-	// the time without any answer that counts as a hang is this one.
+	// give it this long with no answer, plus a bounded allowance for
+	// measured host stalls (providerStalls.busyLimit).
 	providerHangBusyAfter = 3 * time.Minute
 )
 

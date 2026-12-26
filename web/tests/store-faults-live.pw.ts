@@ -92,7 +92,9 @@ for (const [label, viewport] of [["데스크톱", DESKTOP], ["모바일", MOBILE
     const { context, page } = await newPage(browser, mobile);
     const { root, base } = await openPrivateBrowser(page);
     const { sessions } = JSON.parse(readFileSync(join(root, "store-refused-browser.json"), "utf8")) as { sessions: Pair[] };
-    // One version on the desktop and another on the phone.
+    // Even on a single Provider these browsers need separate sessions.
+    expect(sessions[0].rename).not.toBe(sessions[sessions.length - 1].rename);
+    expect(sessions[0].stop).not.toBe(sessions[sessions.length - 1].stop);
     const pair = mobile ? sessions[sessions.length - 1] : sessions[0];
     const renamed = `${pair.renameTitle} 바꿈`;
 

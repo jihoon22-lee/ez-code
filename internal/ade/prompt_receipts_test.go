@@ -219,6 +219,68 @@ func TestPromptReceiptFenceRacesOriginal(t *testing.T) {
 	}
 }
 
+// Put the winning row between the lookup and the reservation. A replay
+// gets the original message, a conflicting body gets an error, and neither
+// can send a second prompt to Native.
+func TestPromptReceiptRaceDuringReservation(t *testing.T) {
+	for _, tc := range []struct {
+		name, hashSQL string
+		want          error
+	}{
+		{"same body", "NEW.body_hash", nil},
+		{"different body", "'other-body'", errPromptConflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, p, row, writes := fenceTestSetup(t)
+			db := s.registry.db
+			if _, err := db.Exec(`CREATE TEMP TRIGGER win_reservation BEFORE INSERT ON prompt_receipts
+				WHEN NEW.status = 'uncertain' BEGIN
+					INSERT INTO prompt_receipts(request_id,binding,body_hash,message_id,status,created)
+					VALUES(NEW.request_id,NEW.binding,` + tc.hashSQL + `,'msg_winner','accepted',NEW.created);
+				END`); err != nil {
+				t.Fatal(err)
+			}
+			id := token()[:32]
+			rec, err := s.submitIdentifiedPrompt(t.Context(), p, row, id, "new body")
+			if !errors.Is(err, tc.want) || rec.Message != "msg_winner" || rec.fresh || writes.Load() != 0 {
+				t.Fatalf("retry: receipt %+v, err %v, Native writes %d", rec, err, writes.Load())
+			}
+			stored, err := findPromptReceipt(t.Context(), db, id, mustBinding(t, p, row))
+			if err != nil || stored.Status != "accepted" || stored.Message != rec.Message || stored.bodyHash != rec.bodyHash {
+				t.Fatalf("winning receipt after retry: %+v, %v", stored, err)
+			}
+		})
+	}
+}
+
+func TestPromptReceiptPruningRecoversAfterDeleteFails(t *testing.T) {
+	db := promptTestState(t, ":memory:").registry.db
+	now := time.Now()
+	if _, err := db.Exec(`INSERT INTO prompt_receipts(request_id,binding,body_hash,message_id,status,created)
+		VALUES('done','binding','body','msg_done','accepted',1),
+		      ('pending','binding','body','msg_pending','uncertain',1);
+		CREATE TEMP TRIGGER abort_prune AFTER DELETE ON prompt_receipts BEGIN
+			SELECT RAISE(ABORT, 'prune refused');
+		END`); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := pruneReceipts(t.Context(), db, now); err == nil || !strings.Contains(err.Error(), "prune refused") || n != 0 {
+		t.Fatalf("failed cleanup: dropped %d, err %v", n, err)
+	}
+	if rec, err := findPromptReceipt(t.Context(), db, "done", "binding"); err != nil || rec.Status != "accepted" {
+		t.Fatalf("lost the settled receipt after a failed delete: %+v, %v", rec, err)
+	}
+	if _, err := db.Exec("DROP TRIGGER abort_prune"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := pruneReceipts(t.Context(), db, now); err != nil || n != 1 {
+		t.Fatalf("cleanup retry: dropped %d, err %v", n, err)
+	}
+	if rec, err := findPromptReceipt(t.Context(), db, "pending", "binding"); err != nil || rec.Status != "uncertain" {
+		t.Fatalf("lost the pending receipt after retry: %+v, %v", rec, err)
+	}
+}
+
 func TestPromptReceiptAbandonRoute(t *testing.T) {
 	s, p, row, _ := fenceTestSetup(t)
 	other := Session{Key: "one~ses_2", Native: "ses_2", Project: p.projectID, Workspace: p.workspaceID}
