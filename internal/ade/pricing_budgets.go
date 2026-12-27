@@ -35,12 +35,12 @@ type usageBudget struct {
 }
 
 type budgetPeriodStatus struct {
-	LimitUSD    float64 `json:"limitUsd"`
-	ReportedUSD float64 `json:"reportedUsd"`
+	LimitUSD     float64 `json:"limitUsd"`
+	ReportedUSD  float64 `json:"reportedUsd"`
 	EstimatedUSD float64 `json:"estimatedUsd"`
-	TotalUSD    float64 `json:"totalUsd"`
-	Ratio       float64 `json:"ratio"`
-	State       string  `json:"state"` // "none" | "ok" | "warning" | "exceeded"
+	TotalUSD     float64 `json:"totalUsd"`
+	Ratio        float64 `json:"ratio"`
+	State        string  `json:"state"` // "none" | "ok" | "warning" | "exceeded"
 }
 
 type budgetStatusView struct {
