@@ -1,5 +1,5 @@
-import { memo, useEffect, useMemo, useState } from "react";
-import { Activity, Bell, CircleCheck, Folder, FolderPlus, GitBranch, LayoutPanelTop, MessageSquarePlus, Pin, Plus, Server, Settings2 } from "lucide-react";
+import { lazy, memo, Suspense, useEffect, useMemo, useState } from "react";
+import { Activity, Bell, CircleCheck, Folder, FolderPlus, GitBranch, LayoutPanelTop, MessageSquarePlus, Pin, Plus, Server, Settings2, Sparkles } from "lucide-react";
 import { primaryWorkspace } from "../lib/menus/project-menus";
 import { GROUP_LABEL, type ProgressGroup } from "../lib/progress";
 import { sameNameHints } from "../lib/project-names";
@@ -21,6 +21,10 @@ import { GroupCount } from "./SessionProgress";
 import { FormRows, RequestRow, RowBox, SessionRow, UNTITLED, usePlaceOf } from "./SessionRow";
 import { ScheduleNoticeCard } from "./schedules/ScheduleNoticeCard";
 import { OverviewTasks } from "./work/OverviewTasks";
+
+const OnboardingWizard = lazy(() =>
+  import("./modals/OnboardingWizard").then((m) => ({ default: m.OnboardingWizard })),
+);
 
 /** Rows of a group the overview shows before "모두 보기". Work in progress is shown whole. */
 const GROUP_ROWS = 5;
@@ -48,6 +52,8 @@ function Overview() {
   const groups = useProgressGroups(roots);
   const placeOf = usePlaceOf();
 
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+
   // What is in a group is not told again below.
   const told = useMemo(() => new Set(groups.flatMap((g) => g.sessions.map((s) => s.key))), [groups]);
   const resting = useMemo(() => roots.filter((s) => !told.has(s.key)).slice(0, RECENT_ROWS), [roots, told]);
@@ -72,6 +78,23 @@ function Overview() {
           <FolderPlus size={14} /> 프로젝트 등록
         </Button>
       </div>
+
+      {(projects.length === 0 || online === 0) && (
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-lg bg-accent/10 border border-accent/30 text-[12.5px]">
+          <div className="flex items-center gap-2 text-text">
+            <Sparkles size={15} className="text-accent shrink-0" />
+            <span>처음 시작하시나요? 설치된 공식 CLI와 로컬 저장소를 한 번에 찾아 등록할 수 있습니다.</span>
+          </div>
+          <Button size="xs" variant="primary" onClick={() => setOnboardingOpen(true)}>
+            초기 설정 시작
+          </Button>
+        </div>
+      )}
+      {onboardingOpen && (
+        <Suspense fallback={null}>
+          <OnboardingWizard open={onboardingOpen} onOpenChange={setOnboardingOpen} />
+        </Suspense>
+      )}
 
       {online === 0 && (
         <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-lg bg-warning/10 border border-warning/35 text-[12.5px]">

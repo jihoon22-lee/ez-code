@@ -502,6 +502,24 @@ var registrySteps = []storeStep{
 	{table: "agent_session_settings", column: "created", stmt: "ALTER TABLE agent_session_settings ADD COLUMN created INTEGER NOT NULL DEFAULT 0"},
 	{table: "agent_session_settings", column: "updated", stmt: "ALTER TABLE agent_session_settings ADD COLUMN updated INTEGER NOT NULL DEFAULT 0"},
 	{table: "agent_session_settings", column: "forked_from", stmt: "ALTER TABLE agent_session_settings ADD COLUMN forked_from TEXT NOT NULL DEFAULT ''"},
+	// v0.14.0: local editable per-1M-token pricing table and personal spend
+	// budgets (daily/monthly warning + pause automatic runs on 100% cap).
+	{stmt: `CREATE TABLE IF NOT EXISTS model_pricing(
+		model TEXT PRIMARY KEY,
+		input_per_m REAL NOT NULL DEFAULT 0,
+		output_per_m REAL NOT NULL DEFAULT 0,
+		cache_read_per_m REAL NOT NULL DEFAULT 0,
+		cache_write_per_m REAL NOT NULL DEFAULT 0,
+		updated INTEGER NOT NULL
+	);
+	CREATE TABLE IF NOT EXISTS usage_budgets(
+		scope TEXT PRIMARY KEY,
+		daily_usd REAL NOT NULL DEFAULT 0,
+		monthly_usd REAL NOT NULL DEFAULT 0,
+		warn_pct INTEGER NOT NULL DEFAULT 80,
+		pause_auto_on_cap INTEGER NOT NULL DEFAULT 1,
+		updated INTEGER NOT NULL
+	)`},
 	// v0.9.1: applyProjectConfigCarry follows these steps (applyStoreSchema).
 	// It reads the Provider configs, which no step here does.
 }

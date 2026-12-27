@@ -283,7 +283,13 @@ func (t *taskService) checked(ctx context.Context, r checkRound) (checkRound, er
 	}
 	r.state, r.ended, r.runs = roundOver, ended, nil
 	if !cut && len(failed) > 0 && r.tries < roundTries {
-		return t.sendBack(ctx, r, failed, strings.Join(names, ", "))
+		t.s.mu.Lock()
+		key, _ := t.s.activeKey(r.Session)
+		projID := t.s.sessions[key].Project
+		t.s.mu.Unlock()
+		if !t.s.isAutoBudgetPaused(ctx, projID) {
+			return t.sendBack(ctx, r, failed, strings.Join(names, ", "))
+		}
 	}
 	return r, t.write(ctx, func() error {
 		if err := r.save(ctx, t.db); err != nil {

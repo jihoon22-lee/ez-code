@@ -164,3 +164,24 @@
 **한계**
 
 - 멀티 탭의 코드 편집기 상태는 페이지 새로고침 시까지 브라우저 메모리에 유지된다(디스크 임시 자동 저장은 하지 않으며, 이탈 시 `beforeunload` 경고를 유지한다). 설치된 CLI 자동 감지 온보딩, `scripts/dev open`·QR 페어링, 앱 내 업데이터, 로컬 단가표·예산 경고는 Phase 5에서 구현한다.
+
+## v0.14.0 · Phase 5 · 1분 온보딩, QR 모바일 페어링, 앱 내 업데이터와 개인 지출 예산
+
+**변경**
+
+- **읽기 전용 CLI 자동 감지 온보딩 (`onboarding-v1`)**: `internal/ade/onboarding.go`, `web/src/components/modals/OnboardingWizard.tsx`, `DashboardView.tsx`에 설치된 공식 Agent CLI(`opencode`, `claude`, `codex`, `pi`, `omp`, `agy`, `gemini`)의 PATH 탐색·`--version` 조회(2초 타임아웃, 인증 파일 무접근)와 `EZ_CODE_LAUNCH_CWD` Git 저장소 제안(`GET /api/onboarding/detect`), 비차단 온보딩 배너 및 지연 로드 3단계 마법사(Provider 등록 → 프로젝트 등록 → 첫 세션 시작)를 추가했다.
+- **1-Click 로컬 접속 & 로컬 SVG QR 모바일 페어링**: `internal/ade/browser_sessions.go`, `gateway.go`, `scripts/dev`, `web/src/lib/qr-svg.ts`, `PairingGate.tsx`, `QrPairSection.tsx`, `SettingsModal.tsx`에 60초 단발 `open-token` 자동 인증(`./scripts/dev open`, `GET /auth/open?token=...`)과 10분 일회용 페어링 코드·접속 URL 발급(`POST /auth/pair-code`), 무의존성 로컬 ISO/IEC 18004 SVG QR 코드 렌더링 및 `/#pair=<code>` 해시 즉시 제거·자동 페어링을 추가했다.
+- **앱 내 업데이터 상태 · Drain 모드 (`updater-v1`)**: `internal/ade/updater_routes.go`, `update_admission.go`, `web/src/components/settings/UpdateSection.tsx`, `SettingsModal.tsx`에 현재 버전·로컬 staged 릴리스·교체 준비 상태·Detached 터미널 유지 수 조회(`GET /api/system/updates`), 명시적 opt-in 원격 최신 릴리스 확인(`?checkRemote=1`), 릴리스 스테이징 검증(`POST /api/system/updates/stage`), Drain 모드 전환(`POST /api/system/updates/drain`) 및 교체 명령 복사 UI를 추가했다.
+- **로컬 모델 단가표 & 개인 지출 예산 경고 (`budget-v1`)**: `internal/ade/store_schema.go`(additive `model_pricing`, `usage_budgets`, `user_version=6` 유지), `internal/ade/pricing_budgets.go`, `schedules.go`, `check_rounds.go`, `web/src/components/usage/BudgetPricingSection.tsx`, `UsageView.tsx`, `Composer.tsx`에 Provider 보고 비용과 미보고 턴 로컬 추정 비용 분리 집계, 일/월 개인 지출 예산(경고 임계치 기본 80%, 100% 도달 시 자동 예약 실행 및 자동 검사 재시도만 일시 중지하고 수동 프롬프트는 비차단 경고 표시 후 계속 허용), 편집 가능한 로컬 모델 단가표를 추가했다.
+
+**검증**
+
+- `go vet -tags sqlite_fts5 ./...`, `go test -race -tags sqlite_fts5 -run 'TestOnboardingDetect|TestUpdaterRoutes|TestPricingAndPersonalBudget|TestGatewayOpenToken|TestANewStoreDeclares|TestTheStoreKeeps|TestAStoreOfAPreviousRelease|TestOnlyTheStoreSchema|TestOnlyTheV090Record|TestEveryRouteReachesNative|TestGatewayRequiresTheFeatures|TestSessionPurge|TestWebTypes' ./internal/ade/...` 및 비-FTS5 스키마·예산 테스트 통과:
+  - 가짜 CLI 바이너리·Git 디렉터리 기반 `detectOnboarding`, opt-in 원격 릴리스 확인·Drain 모드 토글·스테이징 검증, `usage_ledger` Provider 보고/로컬 추정 분리 집계·80% 경고·100% 자동 실행 일시 중지, `open-token` 단발 소비(재사용 `401`)·`POST /auth/pair-code` 검증.
+  - `store-schema.json` 갱신 및 이전 6개 릴리스(`0.8.1`~`0.13.0`) 무손실 업그레이드·롤백 호환 검증, `TestEveryRouteReachesNativeOnlyThroughTheGate`(189개 라우트), `TestGatewayRequiresTheFeaturesTheWebDoesNotCheck`(`onboarding-v1`, `updater-v1`, `budget-v1`), `TestWebTypes` 통과.
+- `pnpm -C web run build && pnpm -C web run lint && (cd web && node tests/entry-size.mjs)` 및 `Phase5Features.test.tsx`, `qr-svg.test.ts`, `UsageView.test.tsx`, `Composer.test.tsx`, `DashboardView.test.tsx`, `text-size.test.ts`, `pane-terms.test.tsx`, `seams.test.ts` 통과(ESLint 경고 0건). 초기 JS `raw 772,650B / gzip 244,421B (<=250KB) / zstd 211,605B (<=220KB)`.
+- `ruff check scripts/`, `python3 scripts/check-release-docs.py` 통과.
+
+**한계**
+
+- 앱 내 업데이터는 원격 바이너리를 자동 다운로드·실행하지 않고 opt-in 최신 버전 확인, 로컬 staged 릴리스 검증, Drain 모드 전환 및 교체 CLI 명령 안내까지 담당한다. 경량 `en`/`ko` i18n, 구조화 에러 코드, 5분 Quickstart 문서는 Phase 6에서 구현한다.

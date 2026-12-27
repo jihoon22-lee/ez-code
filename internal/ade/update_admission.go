@@ -71,7 +71,7 @@ func validReleaseToken(token string) bool {
 // any handler can change state, including when a handler loses a Native reply.
 func (a *releaseAdmission) wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == "GET" || r.Method == "HEAD" || r.Method == "OPTIONS" || r.URL.Path == "/ipc/update/admission" || r.URL.Path == "/ipc/update/drain" || releaseReadOnlyLookup(r) || a2aLookup(next, r) {
+		if r.Method == "GET" || r.Method == "HEAD" || r.Method == "OPTIONS" || r.URL.Path == "/ipc/update/admission" || r.URL.Path == "/ipc/update/drain" || r.URL.Path == "/api/system/updates/drain" || releaseReadOnlyLookup(r) || a2aLookup(next, r) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -155,6 +155,15 @@ func (a *releaseAdmission) isDraining() bool {
 	}
 	defer a.gate.RUnlock()
 	return a.draining
+}
+
+func (a *releaseAdmission) setDrainState(enabled bool) {
+	a.gate.Lock()
+	a.draining = enabled
+	if !enabled {
+		a.drainToken = ""
+	}
+	a.gate.Unlock()
 }
 
 func (a *releaseAdmission) status(w http.ResponseWriter, r *http.Request) {

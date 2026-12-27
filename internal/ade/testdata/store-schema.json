@@ -30,7 +30,7 @@
       "type": "index",
       "name": "generated_surfaces_call",
       "table": "generated_surfaces",
-      "sql": "CREATE UNIQUE INDEX generated_surfaces_call ON generated_surfaces(provider,epoch,native,message,call_id) WHERE call_id\u003c\u003e''"
+      "sql": "CREATE UNIQUE INDEX generated_surfaces_call ON generated_surfaces(provider,epoch,native,message,call_id) WHERE call_id<>''"
     },
     {
       "type": "index",
@@ -388,6 +388,12 @@
     },
     {
       "type": "table",
+      "name": "model_pricing",
+      "table": "model_pricing",
+      "sql": "CREATE TABLE model_pricing( model TEXT PRIMARY KEY, input_per_m REAL NOT NULL DEFAULT 0, output_per_m REAL NOT NULL DEFAULT 0, cache_read_per_m REAL NOT NULL DEFAULT 0, cache_write_per_m REAL NOT NULL DEFAULT 0, updated INTEGER NOT NULL )"
+    },
+    {
+      "type": "table",
       "name": "note_deliveries",
       "table": "note_deliveries",
       "sql": "CREATE TABLE note_deliveries(session TEXT PRIMARY KEY, digest TEXT NOT NULL, sent INTEGER NOT NULL)"
@@ -408,7 +414,7 @@
       "type": "table",
       "name": "projects",
       "table": "projects",
-      "sql": "CREATE TABLE projects(id TEXT PRIMARY KEY,name TEXT NOT NULL,directory TEXT NOT NULL UNIQUE,repository TEXT NOT NULL, favorite INTEGER NOT NULL DEFAULT 0 CHECK(favorite IN (0,1)), sort_order INTEGER NOT NULL DEFAULT 0 CHECK(sort_order \u003e= 0), default_provider TEXT NOT NULL DEFAULT '', default_model TEXT NOT NULL DEFAULT '', default_agent TEXT NOT NULL DEFAULT '', config_trusted INTEGER NOT NULL DEFAULT 0 CHECK(config_trusted IN (0,1)), github_login INTEGER NOT NULL DEFAULT 0)"
+      "sql": "CREATE TABLE projects(id TEXT PRIMARY KEY,name TEXT NOT NULL,directory TEXT NOT NULL UNIQUE,repository TEXT NOT NULL, favorite INTEGER NOT NULL DEFAULT 0 CHECK(favorite IN (0,1)), sort_order INTEGER NOT NULL DEFAULT 0 CHECK(sort_order >= 0), default_provider TEXT NOT NULL DEFAULT '', default_model TEXT NOT NULL DEFAULT '', default_agent TEXT NOT NULL DEFAULT '', config_trusted INTEGER NOT NULL DEFAULT 0 CHECK(config_trusted IN (0,1)), github_login INTEGER NOT NULL DEFAULT 0)"
     },
     {
       "type": "table",
@@ -580,6 +586,12 @@
     },
     {
       "type": "table",
+      "name": "usage_budgets",
+      "table": "usage_budgets",
+      "sql": "CREATE TABLE usage_budgets( scope TEXT PRIMARY KEY, daily_usd REAL NOT NULL DEFAULT 0, monthly_usd REAL NOT NULL DEFAULT 0, warn_pct INTEGER NOT NULL DEFAULT 80, pause_auto_on_cap INTEGER NOT NULL DEFAULT 1, updated INTEGER NOT NULL )"
+    },
+    {
+      "type": "table",
       "name": "usage_export",
       "table": "usage_export",
       "sql": "CREATE TABLE usage_export( session TEXT NOT NULL, message_id TEXT NOT NULL, exported INTEGER NOT NULL, accepted INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(session, message_id))"
@@ -630,7 +642,7 @@
       "type": "trigger",
       "name": "revision_limit",
       "table": "task_revisions",
-      "sql": "CREATE TRIGGER revision_limit AFTER INSERT ON task_revisions BEGIN DELETE FROM task_revisions WHERE place=NEW.place AND revision\u003c=NEW.revision-64; END"
+      "sql": "CREATE TRIGGER revision_limit AFTER INSERT ON task_revisions BEGIN DELETE FROM task_revisions WHERE place=NEW.place AND revision<=NEW.revision-64; END"
     },
     {
       "type": "trigger",
@@ -648,7 +660,7 @@
       "type": "trigger",
       "name": "revision_notes_UPDATE",
       "table": "notes",
-      "sql": "CREATE TRIGGER revision_notes_UPDATE AFTER UPDATE ON notes BEGIN INSERT INTO task_revisions(place,revision,item) SELECT location,coalesce((SELECT max(revision) FROM task_revisions WHERE place=location),0)+1,changed FROM (SELECT NEW.place AS location, NEW.id AS changed); INSERT INTO task_revisions(place,revision,item) SELECT location,coalesce((SELECT max(revision) FROM task_revisions WHERE place=location),0)+1,changed FROM (SELECT OLD.place AS location, OLD.id AS changed) WHERE OLD.place \u003c\u003e NEW.place OR OLD.id \u003c\u003e NEW.id; END"
+      "sql": "CREATE TRIGGER revision_notes_UPDATE AFTER UPDATE ON notes BEGIN INSERT INTO task_revisions(place,revision,item) SELECT location,coalesce((SELECT max(revision) FROM task_revisions WHERE place=location),0)+1,changed FROM (SELECT NEW.place AS location, NEW.id AS changed); INSERT INTO task_revisions(place,revision,item) SELECT location,coalesce((SELECT max(revision) FROM task_revisions WHERE place=location),0)+1,changed FROM (SELECT OLD.place AS location, OLD.id AS changed) WHERE OLD.place <> NEW.place OR OLD.id <> NEW.id; END"
     },
     {
       "type": "trigger",
@@ -666,7 +678,7 @@
       "type": "trigger",
       "name": "revision_task_history_UPDATE",
       "table": "task_history",
-      "sql": "CREATE TRIGGER revision_task_history_UPDATE AFTER UPDATE ON task_history BEGIN INSERT INTO task_revisions(place,revision,item) SELECT location,coalesce((SELECT max(revision) FROM task_revisions WHERE place=location),0)+1,changed FROM (SELECT place AS location,id AS changed FROM tasks WHERE id=NEW.item UNION ALL SELECT place,id FROM notes WHERE id=NEW.item); INSERT INTO task_revisions(place,revision,item) SELECT location,coalesce((SELECT max(revision) FROM task_revisions WHERE place=location),0)+1,changed FROM (SELECT place AS location,id AS changed FROM tasks WHERE id=OLD.item UNION ALL SELECT place,id FROM notes WHERE id=OLD.item) WHERE OLD.item \u003c\u003e NEW.item; END"
+      "sql": "CREATE TRIGGER revision_task_history_UPDATE AFTER UPDATE ON task_history BEGIN INSERT INTO task_revisions(place,revision,item) SELECT location,coalesce((SELECT max(revision) FROM task_revisions WHERE place=location),0)+1,changed FROM (SELECT place AS location,id AS changed FROM tasks WHERE id=NEW.item UNION ALL SELECT place,id FROM notes WHERE id=NEW.item); INSERT INTO task_revisions(place,revision,item) SELECT location,coalesce((SELECT max(revision) FROM task_revisions WHERE place=location),0)+1,changed FROM (SELECT place AS location,id AS changed FROM tasks WHERE id=OLD.item UNION ALL SELECT place,id FROM notes WHERE id=OLD.item) WHERE OLD.item <> NEW.item; END"
     },
     {
       "type": "trigger",
@@ -684,7 +696,7 @@
       "type": "trigger",
       "name": "revision_task_links_UPDATE",
       "table": "task_links",
-      "sql": "CREATE TRIGGER revision_task_links_UPDATE AFTER UPDATE ON task_links BEGIN INSERT INTO task_revisions(place,revision,item) SELECT location,coalesce((SELECT max(revision) FROM task_revisions WHERE place=location),0)+1,changed FROM (SELECT place AS location,id AS changed FROM tasks WHERE id=NEW.item UNION ALL SELECT place,id FROM notes WHERE id=NEW.item); INSERT INTO task_revisions(place,revision,item) SELECT location,coalesce((SELECT max(revision) FROM task_revisions WHERE place=location),0)+1,changed FROM (SELECT place AS location,id AS changed FROM tasks WHERE id=OLD.item UNION ALL SELECT place,id FROM notes WHERE id=OLD.item) WHERE OLD.item \u003c\u003e NEW.item; END"
+      "sql": "CREATE TRIGGER revision_task_links_UPDATE AFTER UPDATE ON task_links BEGIN INSERT INTO task_revisions(place,revision,item) SELECT location,coalesce((SELECT max(revision) FROM task_revisions WHERE place=location),0)+1,changed FROM (SELECT place AS location,id AS changed FROM tasks WHERE id=NEW.item UNION ALL SELECT place,id FROM notes WHERE id=NEW.item); INSERT INTO task_revisions(place,revision,item) SELECT location,coalesce((SELECT max(revision) FROM task_revisions WHERE place=location),0)+1,changed FROM (SELECT place AS location,id AS changed FROM tasks WHERE id=OLD.item UNION ALL SELECT place,id FROM notes WHERE id=OLD.item) WHERE OLD.item <> NEW.item; END"
     },
     {
       "type": "trigger",
@@ -702,7 +714,7 @@
       "type": "trigger",
       "name": "revision_tasks_UPDATE",
       "table": "tasks",
-      "sql": "CREATE TRIGGER revision_tasks_UPDATE AFTER UPDATE ON tasks BEGIN INSERT INTO task_revisions(place,revision,item) SELECT location,coalesce((SELECT max(revision) FROM task_revisions WHERE place=location),0)+1,changed FROM (SELECT NEW.place AS location, NEW.id AS changed); INSERT INTO task_revisions(place,revision,item) SELECT location,coalesce((SELECT max(revision) FROM task_revisions WHERE place=location),0)+1,changed FROM (SELECT OLD.place AS location, OLD.id AS changed) WHERE OLD.place \u003c\u003e NEW.place OR OLD.id \u003c\u003e NEW.id; END"
+      "sql": "CREATE TRIGGER revision_tasks_UPDATE AFTER UPDATE ON tasks BEGIN INSERT INTO task_revisions(place,revision,item) SELECT location,coalesce((SELECT max(revision) FROM task_revisions WHERE place=location),0)+1,changed FROM (SELECT NEW.place AS location, NEW.id AS changed); INSERT INTO task_revisions(place,revision,item) SELECT location,coalesce((SELECT max(revision) FROM task_revisions WHERE place=location),0)+1,changed FROM (SELECT OLD.place AS location, OLD.id AS changed) WHERE OLD.place <> NEW.place OR OLD.id <> NEW.id; END"
     }
   ],
   "columns": {
@@ -1544,6 +1556,42 @@
         "type": "INTEGER",
         "notNull": true,
         "default": "0"
+      }
+    ],
+    "model_pricing": [
+      {
+        "name": "model",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "input_per_m",
+        "type": "REAL",
+        "notNull": true,
+        "default": "0"
+      },
+      {
+        "name": "output_per_m",
+        "type": "REAL",
+        "notNull": true,
+        "default": "0"
+      },
+      {
+        "name": "cache_read_per_m",
+        "type": "REAL",
+        "notNull": true,
+        "default": "0"
+      },
+      {
+        "name": "cache_write_per_m",
+        "type": "REAL",
+        "notNull": true,
+        "default": "0"
+      },
+      {
+        "name": "updated",
+        "type": "INTEGER",
+        "notNull": true
       }
     ],
     "note_deliveries": [
@@ -2795,6 +2843,42 @@
       {
         "name": "body",
         "type": "TEXT",
+        "notNull": true
+      }
+    ],
+    "usage_budgets": [
+      {
+        "name": "scope",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "daily_usd",
+        "type": "REAL",
+        "notNull": true,
+        "default": "0"
+      },
+      {
+        "name": "monthly_usd",
+        "type": "REAL",
+        "notNull": true,
+        "default": "0"
+      },
+      {
+        "name": "warn_pct",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "80"
+      },
+      {
+        "name": "pause_auto_on_cap",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "1"
+      },
+      {
+        "name": "updated",
+        "type": "INTEGER",
         "notNull": true
       }
     ],
