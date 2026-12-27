@@ -4,6 +4,7 @@ import { noteSharedEdit } from "../../lib/shared-edits";
 import { safeStorage, trySetItem, type StorageLike } from "../../lib/safe-storage";
 import { mergeStoredUI, readPersistedUI, sharedUIChanges, UI_STORAGE_KEY, type SharedUI } from "../../lib/ui-persist";
 import type { ExternalEditorPreset } from "../../lib/external-editor";
+import { resolveLocale, type LocalePreference } from "../../lib/i18n";
 import { toast } from "../toast-store";
 import type { UISlice, UIStore } from "./state";
 
@@ -17,14 +18,16 @@ export type ThemeMode = "system" | "dark" | "light";
  * another's change is the merge and adoption of this shared part.
  */
 export interface SharedPreferencesSlice {
-  // Appearance, CPU rendering saver mode, browser notifications, Rich UI guide & External Editor
+  // Appearance, Language, CPU rendering saver mode, browser notifications, Rich UI guide & External Editor
   theme: ThemeMode;
+  locale: LocalePreference;
   reducedMotion: boolean;
   desktopNotifications: boolean;
   richUIGuide: boolean;
   externalEditor: ExternalEditorPreset;
   externalEditorTemplate: string;
   setTheme: (theme: ThemeMode) => void;
+  setLocale: (locale: LocalePreference) => void;
   setReducedMotion: (reduced: boolean) => void;
   setDesktopNotifications: (enabled: boolean) => void;
   setRichUIGuide: (enabled: boolean) => void;
@@ -62,12 +65,14 @@ export const createSharedPreferencesSlice: UISlice<SharedPreferencesSlice> = (se
   store = api;
   return {
     theme: "system",
+    locale: "auto",
     reducedMotion: defaultReducedMotion(),
     desktopNotifications: false,
     richUIGuide: true,
     externalEditor: "vscode",
     externalEditorTemplate: "",
     setTheme: (theme) => set({ theme }),
+    setLocale: (locale) => set({ locale }),
     setReducedMotion: (reducedMotion) => set({ reducedMotion }),
     setDesktopNotifications: (desktopNotifications) => set({ desktopNotifications }),
     setRichUIGuide: (richUIGuide) => set({ richUIGuide }),
@@ -293,7 +298,7 @@ export const uiStateStorage: StateStorage = {
   },
 };
 
-export function applyDocumentPreferences(theme: ThemeMode, reducedMotion: boolean) {
+export function applyDocumentPreferences(theme: ThemeMode, reducedMotion: boolean, locale: LocalePreference = "auto") {
   const root = document.documentElement;
   const resolved =
     theme === "system"
@@ -302,6 +307,7 @@ export function applyDocumentPreferences(theme: ThemeMode, reducedMotion: boolea
         : "dark"
       : theme;
   root.dataset.theme = resolved;
+  root.lang = resolveLocale(locale);
   if (reducedMotion) {
     root.dataset.motion = "reduced";
   } else {

@@ -267,7 +267,7 @@ func (s *State) gitConflictResolve(w http.ResponseWriter, r *http.Request) {
 	data := []byte(in.Content)
 	if err := publishWorkspaceFile(parentFD, basePart, data, previous); err != nil {
 		if errors.Is(err, errWorkspaceChanged) {
-			http.Error(w, "파일이 외부에서 변경되었습니다. 충돌 내용을 다시 불러온 뒤 저장하세요.", http.StatusConflict)
+			refuseWithCodeParams(w, codeGitConflict, "파일이 외부에서 변경되었습니다. 충돌 내용을 다시 불러온 뒤 저장하세요.", http.StatusConflict, map[string]string{"path": in.Path})
 			return
 		}
 		http.Error(w, "해결된 파일을 저장하지 못했습니다.", http.StatusInternalServerError)

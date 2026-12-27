@@ -185,3 +185,22 @@
 **한계**
 
 - 앱 내 업데이터는 원격 바이너리를 자동 다운로드·실행하지 않고 opt-in 최신 버전 확인, 로컬 staged 릴리스 검증, Drain 모드 전환 및 교체 CLI 명령 안내까지 담당한다. 경량 `en`/`ko` i18n, 구조화 에러 코드, 5분 Quickstart 문서는 Phase 6에서 구현한다.
+
+## v0.14.0 · Phase 6 · 경량 `en`/`ko` i18n, 구조화 에러 코드와 5분 Quickstart 문서
+
+**변경**
+
+- **구조화 에러 코드 · 파라미터 계약 (`i18n-codes-v1`)**: `internal/ade/error_codes.go`, `gateway.go`(롤백 호환을 위해 `daemonFeatures`에만 선언), `provider_control.go`, `browser_sessions.go`, `workspace_git_advanced.go`에 `Ez-Error-Params` JSON 헤더와 `refuseWithCodeParams` 헬퍼, 신규 코드(`provider-offline`, `budget-auto-paused`, `git-conflict`, `git-dirty`, `project-delete-active`, `invalid-open-token`, `invalid-pair-code`)를 추가했다. 기존 HTTP 상태 코드와 한국어 본문은 변경하지 않아 구버전 클라이언트 호환을 유지한다.
+- **무의존성 경량 `en`/`ko` i18n & 브라우저 언어 자동 감지**: `web/src/lib/i18n/`(`ko.ts`, 지연 로드 `en.ts`, `index.ts`, `error-codes.ts`), `web/src/lib/use-t.ts`, `web/src/lib/api.ts`, `ui-persist.ts`, `shared-preferences.ts`, `ui-store.ts`, `seams.test.ts`에 `locale` 공유 설정(`auto` 기본값 = 브라우저 언어 자동 감지, `ko`/`en` 수동 전환, `<html lang>` 동기화), `Intl` 날짜·숫자·통화 포매터, `Ez-Error`+`Ez-Error-Params` 기반 1클릭 해결 액션 매퍼(`describeApiError`, `toastApiError`)를 추가했다. `AppShell`, `DashboardView`, `SettingsModal`, `Composer`, `PairingGate`의 주요 UI와 설정 언어 선택기를 연결했고, 기존 한국어 테스트 안정성을 위해 `web/vitest.config.ts`·`vitest.coverage.ts`·`playwright.config.ts`의 기본 테스트 브라우저 로케일을 `ko-KR`로 고정했다.
+- **영문·한국어 5분 Quickstart & 가이드 문서**: `README.en.md`, `docs/compatibility.en.md`, `docs/guides/`(`getting-started.md`, `providers.md`, `mobile-tailscale.md`, `troubleshooting.md`)를 작성하고 `README.md` 상단 링크, `scripts/package-release.py`(오프라인 배포 아카이브 포함), `scripts/check-release-docs.py`(43개 문서 119개 로컬 링크 검증)를 갱신했다.
+
+**검증**
+
+- `gofmt -l .`, `go vet -tags sqlite_fts5 ./...`, `go test -race -tags sqlite_fts5 -run 'TestI18nErrorCodes|TestAdmitOfflineProvider|TestRedeemInvalidOpenToken|TestTheDaemonAnnouncesErrorCodes|TestPromptRefusals' ./internal/ade/...` 통과.
+- `ruff check .`, `python3 scripts/check-release-docs.py` 통과(43개 문서 119개 로컬 링크·11개 프리셋 검증).
+- `pnpm -C web run build && pnpm -C web run lint && (cd web && node tests/entry-size.mjs)` 통과(ESLint 경고 0건, 초기 JS `raw 779,576B / gzip 247,448B (<=250KB) / zstd 213,807B (<=220KB)`).
+- `vitest run` (`i18n.test.tsx`, `seams.test.ts`, `text-size.test.ts`, `pane-terms.test.tsx`, `DashboardView.test.tsx`, `AppShell.test.tsx`, `Phase5Features.test.tsx` — 7개 파일 117개 테스트 통과: `ko`/`en` 100% 키·플레이스홀더 대칭, 자동 감지·수동 전환·실시간 재렌더, `Ez-Error` 액션 토스트 검증).
+
+**한계**
+
+- 상세 도구 패널(Git·진단·작업 보드 등)의 일부 보조 레이블은 한국어 폴백을 유지하며 핵심 내비게이션·개요·설정·페어링·예산·구조화 에러 중심으로 `en`/`ko` 전환을 우선 적용했다. Firefox 3-브라우저 CI, WCAG 2.1 AA 전 화면 접근성·고대비 테마·단축키 치트시트, Go 파서 퍼징, 일괄 스크린샷 검토와 `v0.14.0` 릴리스 마무리는 Phase 7에서 진행한다.

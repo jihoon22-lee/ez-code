@@ -1,13 +1,19 @@
 package ade
 
-import "net/http"
+import (
+	"encoding/json"
+	"net/http"
+)
 
 // errorCodeHeader names, beside the Korean sentence of a refusal, which
 // refusal it is, so a client can tell them apart without reading the
 // sentence. The status and the plain-text body stay what they always were:
 // a client that does not read the header shows the body as before, and a
 // Daemon without the error-codes-v1 feature sends no header at all.
-const errorCodeHeader = "Ez-Error"
+const (
+	errorCodeHeader   = "Ez-Error"
+	errorParamsHeader = "Ez-Error-Params"
+)
 
 // The codes a refusal carries in Ez-Error. Each is sent only where its
 // sentence says.
@@ -55,11 +61,38 @@ const (
 	// A plain prompt for a session whose Worktree is not prepared yet (409).
 	// The queue takes it, and sends it then.
 	codeWorkspacePreparing = "workspace-preparing"
+	// The selected Provider is offline and must be started before accepting requests.
+	codeProviderOffline = "provider-offline"
+	// Automatic runs paused because personal spend budget cap (100%) was reached.
+	codeBudgetAutoPaused = "budget-auto-paused"
+	// A file or workspace changed concurrently during Git conflict resolution (409).
+	codeGitConflict = "git-conflict"
+	// A Git action was refused because uncommitted changes exist (409).
+	codeGitDirty = "git-dirty"
+	// Project unregistration was blocked because active runs or pending requests exist (409).
+	codeProjectDeleteActive = "project-delete-active"
+	// A single-use browser open token was missing, expired, or invalid (401).
+	codeInvalidOpenToken = "invalid-open-token"
+	// A browser pairing code was expired or invalid (401).
+	codeInvalidPairCode = "invalid-pair-code"
 )
 
 // refuseWithCode answers a refusal with its code and then, unchanged, its
 // sentence and status.
 func refuseWithCode(w http.ResponseWriter, code, message string, status int) {
 	w.Header().Set(errorCodeHeader, code)
+	http.Error(w, message, status)
+}
+
+// refuseWithCodeParams answers a refusal with its code, optional structured
+// parameters for client-side localization (Ez-Error-Params), and its unchanged
+// plain-text sentence and status.
+func refuseWithCodeParams(w http.ResponseWriter, code, message string, status int, params map[string]string) {
+	w.Header().Set(errorCodeHeader, code)
+	if len(params) > 0 {
+		if raw, err := json.Marshal(params); err == nil {
+			w.Header().Set(errorParamsHeader, string(raw))
+		}
+	}
 	http.Error(w, message, status)
 }

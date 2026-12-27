@@ -46,6 +46,7 @@ import { WORKSPACE_PREPARING } from "../lib/flow";
 import { agentsGoOn } from "../lib/progress";
 import { choosesMode, choosesModel, modeName, modeNote } from "../lib/provider-protocols";
 import { cn, isRunningStatus } from "../lib/utils";
+import { useT } from "../lib/use-t";
 import { newRequestID as requestId } from "../request-id";
 import { streamBus, useAppStore } from "../store/app-store";
 import { useProgressStore } from "../store/progress";
@@ -180,6 +181,7 @@ export function Composer({
   const [snippets, setSnippets] = useState<PromptSnippet[]>([]);
   const [budgetNotice, setBudgetNotice] = useState<"warning" | "exceeded" | null>(null);
   const [budgetDismissed, setBudgetDismissed] = useState(false);
+  const { t } = useT();
 
   const hasBudget = features.includes("budget-v1");
   useEffect(() => {
@@ -967,8 +969,8 @@ export function Composer({
         >
           <span>
             {budgetNotice === "exceeded"
-              ? "개인 지출 예산(100%)에 도달했습니다. 예약·자동 검사 재시도는 일시 중지되었으며, 수동 전송은 계속할 수 있습니다."
-              : "개인 지출 예산 경고 기준에 도달했습니다."}
+              ? t("budget.composerExceeded")
+              : t("budget.composerWarning")}
           </span>
           <button
             type="button"

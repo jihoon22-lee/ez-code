@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { api, ApiError } from "../lib/api";
+import { useT } from "../lib/use-t";
 import { useAppStore } from "../store/app-store";
 import { EzMark } from "../ui/brand";
 import { Button, Input } from "../ui/primitives";
@@ -12,6 +13,7 @@ export function PairingGate() {
   const [error, setError] = useState("");
   const bootstrap = useAppStore((s) => s.bootstrap);
   const autoTried = useRef(false);
+  const { t } = useT();
 
   // Support scanning a local QR link (`/#pair=<code>`) while immediately stripping
   // the secret from the address bar so it never stays in browser history.
@@ -74,7 +76,7 @@ export function PairingGate() {
         <form onSubmit={submit} className="space-y-3">
           <div className="space-y-1">
             <label htmlFor="pair-code" className="block text-[12px] font-medium text-dim">
-              페어링 코드
+              {t("pairing.codeLabel")}
             </label>
             <Input
               id="pair-code"
@@ -104,7 +106,7 @@ export function PairingGate() {
             </div>
           )}
           <Button type="submit" variant="primary" size="md" className="w-full" disabled={busy || !code.trim()}>
-            <span>{busy ? "연결 중…" : "연결하기"}</span>
+            <span>{busy ? t("pairing.connecting") : t("pairing.submit")}</span>
             <ArrowRight size={14} />
           </Button>
         </form>

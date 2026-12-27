@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
-import { Bell, ChevronRight, Code2, Cpu, Keyboard, Laptop, LayoutGrid, LogOut, Monitor, Moon, Server, Sun, Trash2, UserCog } from "lucide-react";
+import { Bell, ChevronRight, Code2, Cpu, Globe, Keyboard, Laptop, LayoutGrid, LogOut, Monitor, Moon, Server, Sun, Trash2, UserCog } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import { EXTERNAL_EDITOR_OPTIONS, type ExternalEditorPreset } from "../../lib/external-editor";
+import type { LocalePreference } from "../../lib/i18n";
+import { useT } from "../../lib/use-t";
 import { cn } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
@@ -27,6 +29,9 @@ export function SettingsModal() {
   const setOpen = useUI((s) => s.setSettingsOpen);
   const theme = useUI((s) => s.theme);
   const setTheme = useUI((s) => s.setTheme);
+  const localePref = useUI((s) => s.locale);
+  const setLocale = useUI((s) => s.setLocale);
+  const { t } = useT();
   const reducedMotion = useUI((s) => s.reducedMotion);
   const setReducedMotion = useUI((s) => s.setReducedMotion);
   const desktopNotifications = useUI((s) => s.desktopNotifications);
@@ -119,20 +124,26 @@ export function SettingsModal() {
   }
 
   const themeOptions: { id: ThemeMode; label: string; icon: React.ReactNode }[] = [
-    { id: "system", label: "시스템", icon: <Monitor size={13} /> },
-    { id: "dark", label: "다크", icon: <Moon size={13} /> },
-    { id: "light", label: "라이트", icon: <Sun size={13} /> },
+    { id: "system", label: t("settings.theme.system"), icon: <Monitor size={13} /> },
+    { id: "dark", label: t("settings.theme.dark"), icon: <Moon size={13} /> },
+    { id: "light", label: t("settings.theme.light"), icon: <Sun size={13} /> },
+  ];
+
+  const localeOptions: { id: LocalePreference; label: string }[] = [
+    { id: "auto", label: t("settings.language.auto") },
+    { id: "ko", label: t("settings.language.ko") },
+    { id: "en", label: t("settings.language.en") },
   ];
 
   return (
-    <Modal open={open} onOpenChange={setOpen} title="설정" className="max-w-md">
+    <Modal open={open} onOpenChange={setOpen} title={t("settings.title")} className="max-w-md">
       <div className="space-y-5">
         <div className="space-y-2">
-          <Entry icon={<Server size={15} className="text-accent" />} title="Provider 관리" detail="에이전트 CLI 등록, 시작/재시작, 진단 로그" onOpen={openProviders} />
+          <Entry icon={<Server size={15} className="text-accent" />} title={t("settings.providers.title")} detail={t("settings.providers.detail")} onOpen={openProviders} />
           <Entry
             icon={<UserCog size={15} className="text-accent" />}
-            title="역할 프리셋"
-            detail="Provider, 모델, 에이전트와 지침을 묶어 이름 붙이기"
+            title={t("settings.presets.title")}
+            detail={t("settings.presets.detail")}
             onOpen={() => {
               setOpen(false);
               setPresetsDialog({});
@@ -140,9 +151,35 @@ export function SettingsModal() {
           />
         </div>
 
+        {/* Display Language */}
+        <div className="space-y-2">
+          <div className="flex items-center gap-1.5 text-[12px] font-semibold text-dim">
+            <Globe size={13} /> {t("settings.language.title")}
+          </div>
+          <div className="grid grid-cols-3 gap-1.5">
+            {localeOptions.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={localePref === opt.id}
+                onClick={() => setLocale(opt.id)}
+                className={cn(
+                  "flex items-center justify-center gap-1 h-8 px-2 rounded-md text-[12px] font-medium border transition-colors cursor-pointer truncate",
+                  localePref === opt.id
+                    ? "bg-accent/15 text-accent border-accent/45"
+                    : "bg-panel2 text-dim border-border hover:text-text",
+                )}
+              >
+                <span>{opt.label}</span>
+              </button>
+            ))}
+          </div>
+          <p className="text-[12px] text-faint">{t("settings.language.hint")}</p>
+        </div>
+
         {/* Theme */}
         <div className="space-y-2">
-          <div className="text-[12px] font-semibold text-dim">화면 테마</div>
+          <div className="text-[12px] font-semibold text-dim">{t("settings.theme.title")}</div>
           <div className="grid grid-cols-3 gap-1.5">
             {themeOptions.map((opt) => (
               <button
@@ -166,34 +203,34 @@ export function SettingsModal() {
         {/* CPU Rendering Saver Mode */}
         <div className="p-3 rounded-lg bg-panel2/70 border border-border space-y-3">
           <div className="flex items-center gap-1.5 text-[12px] font-semibold text-accent">
-            <Cpu size={13} /> 성능 · 저사양 / CPU 렌더링
+            <Cpu size={13} /> {t("settings.perf.title")}
           </div>
           <Switch
             checked={reducedMotion}
             onChange={setReducedMotion}
-            label="CPU 절약 모드 (애니메이션·블러·그림자 끄기)"
-            description="GPU가 없는 사내 PC나 원격 환경에서 CSS 애니메이션, 전환 효과, 블러, 그림자, 터미널 커서 깜빡임과 스트리밍 중 실시간 문법 강조를 꺼서 CPU 부하를 줄입니다."
+            label={t("settings.perf.cpuLabel")}
+            description={t("settings.perf.cpuDesc")}
           />
           <div className="pt-2 border-t border-border/70">
             <div className="flex items-center gap-1.5 text-[12px] font-semibold text-dim mb-2">
-              <LayoutGrid size={13} /> 리치 UI 가이드 (A2UI · Mermaid)
+              <LayoutGrid size={13} /> {t("settings.richUI.title")}
             </div>
             <Switch
               checked={richUIGuide}
               onChange={toggleRichUIGuide}
-              label="채팅 응답에 A2UI 카드·차트·다이어그램 가이드 기본 사용"
-              description="에이전트가 표·비교·계획·리뷰·차트를 리치 UI로 그리도록 안내합니다. 각 세션 입력창의 A2UI 버튼에서 개별적으로 켜고 끌 수 있습니다."
+              label={t("settings.richUI.label")}
+              description={t("settings.richUI.desc")}
             />
           </div>
           <div className="pt-2 border-t border-border/70">
             <div className="flex items-center gap-1.5 text-[12px] font-semibold text-dim mb-2">
-              <Bell size={13} /> 데스크톱 알림
+              <Bell size={13} /> {t("settings.notify.title")}
             </div>
             <Switch
               checked={desktopNotifications}
               onChange={(v) => void toggleNotifications(v)}
-              label="작업 완료 및 승인 요청 브라우저 알림"
-              description="다른 탭을 보고 있을 때 에이전트 실행 완료 또는 승인·질문 요청이 도착하면 알림을 표시합니다."
+              label={t("settings.notify.label")}
+              description={t("settings.notify.desc")}
             />
           </div>
         </div>
@@ -210,7 +247,7 @@ export function SettingsModal() {
         {/* External Editor Launch */}
         <div className="space-y-2">
           <div className="flex items-center gap-1.5 text-[12px] font-semibold text-dim">
-            <Code2 size={13} /> 외부 에디터에서 열기
+            <Code2 size={13} /> {t("settings.externalEditor.title")}
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
             {EXTERNAL_EDITOR_OPTIONS.map((opt) => (

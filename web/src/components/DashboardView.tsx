@@ -7,6 +7,7 @@ import { hasScopedSurfaces } from "../lib/scoped-surfaces";
 import type { ListedSession } from "../lib/session-list";
 import type { AttentionItem, Project } from "../lib/types";
 import { cn, shortPath, workspaceLabel } from "../lib/utils";
+import { useT } from "../lib/use-t";
 import { useAppStore } from "../store/app-store";
 import { isNews, useProgressGroups, useProgressStore } from "../store/progress";
 import { seeEnds } from "../store/progress-seen";
@@ -51,6 +52,7 @@ function Overview() {
   const roots = useActiveRoots();
   const groups = useProgressGroups(roots);
   const placeOf = usePlaceOf();
+  const { t } = useT();
 
   const [onboardingOpen, setOnboardingOpen] = useState(false);
 
@@ -62,20 +64,20 @@ function Overview() {
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-[22px] font-bold text-text tracking-tight">전체 프로젝트</h1>
+          <h1 className="text-[22px] font-bold text-text tracking-tight">{t("overview.title")}</h1>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-[12.5px] text-dim tabular-nums">
-            <span>프로젝트 {projects.length}</span>
-            <span>세션 {roots.length}</span>
+            <span>{t("overview.projectsCount", { count: projects.length })}</span>
+            <span>{t("overview.sessionsCount", { count: roots.length })}</span>
             <button type="button" onClick={openProviders} className="inline-flex items-center gap-1.5 hover:text-text cursor-pointer">
               <span className={cn("h-2 w-2 rounded-full", online > 0 ? "bg-success" : "bg-danger")} />
               <span>
-                Provider {online}/{registered} 실행 중
+                {t("overview.providersRunning", { online, registered })}
               </span>
             </button>
           </div>
         </div>
         <Button variant="secondary" onClick={() => setAddProjectOpen(true)}>
-          <FolderPlus size={14} /> 프로젝트 등록
+          <FolderPlus size={14} /> {t("overview.addProject")}
         </Button>
       </div>
 
@@ -83,10 +85,10 @@ function Overview() {
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-lg bg-accent/10 border border-accent/30 text-[12.5px]">
           <div className="flex items-center gap-2 text-text">
             <Sparkles size={15} className="text-accent shrink-0" />
-            <span>처음 시작하시나요? 설치된 공식 CLI와 로컬 저장소를 한 번에 찾아 등록할 수 있습니다.</span>
+            <span>{t("overview.onboardingBanner")}</span>
           </div>
           <Button size="xs" variant="primary" onClick={() => setOnboardingOpen(true)}>
-            초기 설정 시작
+            {t("overview.onboardingStart")}
           </Button>
         </div>
       )}
@@ -100,10 +102,10 @@ function Overview() {
         <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-lg bg-warning/10 border border-warning/35 text-[12.5px]">
           <div className="flex items-center gap-2 text-warning">
             <Server size={15} />
-            <span>실행 중인 Provider가 없습니다. Provider를 시작하거나 새로 등록하세요.</span>
+            <span>{t("overview.noProviders")}</span>
           </div>
           <Button size="xs" variant="secondary" onClick={openProviders}>
-            Provider 관리
+            {t("overview.manageProviders")}
           </Button>
         </div>
       )}
@@ -117,15 +119,15 @@ function Overview() {
       <OverviewTasks told={told} />
 
       <section className="space-y-2">
-        <Heading label="프로젝트" />
+        <Heading label={t("overview.projectsHeading")} />
         {projects.length === 0 ? (
           <EmptyState
             icon={<Folder size={18} />}
-            title="첫 프로젝트를 등록해 보세요"
-            description="로컬 Git 저장소나 폴더를 등록하면 여러 에이전트를 동시에 실행할 수 있습니다."
+            title={t("overview.emptyProjectsTitle")}
+            description={t("overview.emptyProjectsDesc")}
             action={
               <Button variant="primary" onClick={() => setAddProjectOpen(true)}>
-                <FolderPlus size={14} /> 프로젝트 등록
+                <FolderPlus size={14} /> {t("overview.addProject")}
               </Button>
             }
           />
@@ -137,15 +139,15 @@ function Overview() {
       {/* Without a Project one empty state is enough. */}
       {projects.length > 0 && (roots.length === 0 || resting.length > 0) && (
         <section className="space-y-2">
-          <Heading label="최근 세션" />
+          <Heading label={t("overview.recentSessions")} />
           {roots.length === 0 ? (
             <EmptyState
               icon={<MessageSquarePlus size={18} />}
-              title="첫 세션을 시작해 보세요"
-              description="프롬프트를 바로 입력해 코드 분석, 수정, 리뷰 세션을 즉시 시작할 수 있습니다."
+              title={t("overview.emptySessionsTitle")}
+              description={t("overview.emptySessionsDesc")}
               action={
                 <Button variant="primary" onClick={() => openDraftSession()} disabled={online === 0}>
-                  <Plus size={14} /> 새 세션 시작
+                  <Plus size={14} /> {t("overview.startSession")}
                 </Button>
               }
             />

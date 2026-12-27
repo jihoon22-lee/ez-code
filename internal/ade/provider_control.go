@@ -540,6 +540,10 @@ func (s *State) providerList() []*Provider {
 func (s *State) admit(w http.ResponseWriter, id string) (*Provider, func()) {
 	p, release, refusal := s.admitProvider(id)
 	if refusal != nil {
+		if refusal.status == http.StatusConflict && strings.Contains(refusal.message, "오프라인") {
+			refuseWithCodeParams(w, codeProviderOffline, refusal.message, refusal.status, map[string]string{"provider": id})
+			return nil, nil
+		}
 		http.Error(w, refusal.message, refusal.status)
 		return nil, nil
 	}

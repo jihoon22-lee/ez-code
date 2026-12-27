@@ -578,7 +578,7 @@ func (b *browserSessions) issuePairCode(w http.ResponseWriter, _ *http.Request, 
 func (b *browserSessions) redeemOpenToken(w http.ResponseWriter, r *http.Request) {
 	tok := strings.TrimSpace(r.URL.Query().Get("token"))
 	if len(tok) < 16 || len(tok) > 128 {
-		http.Error(w, "유효한 일회용 열기 토큰이 없습니다.", http.StatusUnauthorized)
+		refuseWithCode(w, codeInvalidOpenToken, "유효한 일회용 열기 토큰이 없습니다.", http.StatusUnauthorized)
 		return
 	}
 	lock, err := os.OpenFile(filepath.Join(b.root, "pair.lock"), os.O_CREATE|os.O_RDWR, 0600)
@@ -601,7 +601,7 @@ func (b *browserSessions) redeemOpenToken(w http.ResponseWriter, r *http.Request
 		usable = false
 	}
 	if !usable || !equal(tok, strings.TrimSpace(string(raw))) {
-		http.Error(w, "일회용 열기 토큰이 만료되었거나 일치하지 않습니다. ./scripts/dev open을 다시 실행하세요.", http.StatusUnauthorized)
+		refuseWithCode(w, codeInvalidOpenToken, "일회용 열기 토큰이 만료되었거나 일치하지 않습니다. ./scripts/dev open을 다시 실행하세요.", http.StatusUnauthorized)
 		return
 	}
 	if err = os.Remove(path); err != nil {

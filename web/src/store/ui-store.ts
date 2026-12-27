@@ -97,6 +97,7 @@ export const useUI = create<UIState>()(
       merge: (persisted, current) => ({ ...current, ...(migratePersistedUI(persisted, UI_STORAGE_VERSION) as Partial<UIState>) }),
       partialize: (s): PersistedUI => ({
         theme: s.theme,
+        locale: s.locale,
         reducedMotion: s.reducedMotion,
         desktopNotifications: s.desktopNotifications,
         richUIGuide: s.richUIGuide,

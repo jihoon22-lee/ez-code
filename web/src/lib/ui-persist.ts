@@ -6,6 +6,7 @@
 
 import { layoutFromV4, sanitizeLayout, type PaneLayout } from "./pane-layout";
 import type { ExternalEditorPreset } from "./external-editor";
+import type { LocalePreference } from "./i18n";
 
 export const UI_STORAGE_KEY = "ez-code-ui-v5";
 export const LEGACY_UI_STORAGE_KEY = "ez-code-ui-v4";
@@ -19,6 +20,7 @@ export type PersistedRightTab = "files" | "git" | "github" | "usage" | "extensio
 
 export interface PersistedUI {
   theme: PersistedTheme;
+  locale?: LocalePreference;
   reducedMotion?: boolean;
   desktopNotifications: boolean;
   richUIGuide?: boolean;
@@ -68,6 +70,7 @@ export function sanitizePersistedUI(raw: unknown, layout?: PaneLayout): Partial<
   const s = raw as Record<string, unknown>;
   const out: Partial<PersistedUI> = {};
   if (s.theme === "system" || s.theme === "dark" || s.theme === "light") out.theme = s.theme;
+  if (s.locale === "auto" || s.locale === "ko" || s.locale === "en") out.locale = s.locale;
   if (typeof s.reducedMotion === "boolean") out.reducedMotion = s.reducedMotion;
   if (typeof s.desktopNotifications === "boolean") out.desktopNotifications = s.desktopNotifications;
   if (typeof s.richUIGuide === "boolean") out.richUIGuide = s.richUIGuide;
@@ -108,6 +111,7 @@ export function sanitizePersistedUI(raw: unknown, layout?: PaneLayout): Partial<
  */
 export const SHARED_UI_KEYS = [
   "theme",
+  "locale",
   "reducedMotion",
   "desktopNotifications",
   "richUIGuide",
