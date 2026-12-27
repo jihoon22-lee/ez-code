@@ -231,7 +231,7 @@ test("진단: 저장소 무결성이 보이고, 백업을 만들어 내려받으
   const links = store.getByRole("link", { name: "다운로드" });
   await expect(links).toHaveCount(1, { timeout: 15_000 });
   await expect(store.getByRole("alert")).toHaveCount(0);
-  await expect(store.getByText("최근 3개를 보관", { exact: false })).toBeVisible();
+  await expect(store.getByText("최근 7개를 보관", { exact: false })).toBeVisible();
 
   const [download] = await Promise.all([page.waitForEvent("download"), links.first().click()]);
   expect(download.suggestedFilename()).toMatch(/^projects-\d{8}T\d{6}Z\.sqlite$/);

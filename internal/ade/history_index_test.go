@@ -242,3 +242,35 @@ func TestHistoryPageCacheEvictionAndInvalidation(t *testing.T) {
 		t.Fatal("invalidated provider stayed in cache")
 	}
 }
+
+func TestApplyResolvedLinksProjectsAttachments(t *testing.T) {
+	fullText := "Read this diff\n\n--- BEGIN FILE 7fd707282c3d6438 name=\"workspace-review.diff\" type=text/plain bytes=12 ---\n+probe-diff\n--- END FILE 7fd707282c3d6438 ---"
+	meta := attachmentSummary(obj{
+		"id":   "msg_diff",
+		"text": "Read this diff",
+		"files": []any{
+			obj{"name": "workspace-review.diff", "uri": "data:text/plain;base64,K3Byb2JlLWRpZmYK"},
+		},
+	})
+	items := []obj{
+		{"id": "native-1", "type": "user", "text": fullText},
+	}
+	links := []agentMessageLink{
+		{
+			public:      "msg_diff",
+			native:      "native-1",
+			digest:      handoffDigest(fullText),
+			attachments: meta,
+		},
+	}
+	applyResolvedLinks(items, links)
+	if items[0]["id"] != "msg_diff" || items[0]["nativeID"] != "native-1" {
+		t.Fatalf("unexpected id rewrite: %+v", items[0])
+	}
+	if items[0]["text"] != "Read this diff" {
+		t.Fatalf("attachments were not projected out of text: %q", items[0]["text"])
+	}
+	if len(rows(items[0]["content"])) != 1 {
+		t.Fatalf("expected 1 projected attachment part, got %+v", items[0]["content"])
+	}
+}

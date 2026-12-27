@@ -2,7 +2,10 @@ package ade
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -156,14 +159,138 @@ func TestDetachedPTYFeatureTokenAdvertised(t *testing.T) {
 	}
 }
 
+func TestDetachedPTYExitCodesOutputDrainAndLargePaste(t *testing.T) {
+	root, err := os.MkdirTemp("/tmp", "ez-pty-exit-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	wsDir := filepath.Join(root, "ws")
+	if err := os.MkdirAll(wsDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	ws := Workspace{ID: "ws-1", Directory: wsDir}
+	reg := newTerminalRegistry("epoch-1", startWorkspacePTY)
+	reg.enableDetached(root)
+	t.Cleanup(func() { reg.closeAll() })
+
+	// 1. Clean exit 0 reports exact exitCode 0.
+	v0, err := reg.start("proj-1", ws, "", "", 80, 24)
+	if err != nil {
+		t.Fatalf("start exit-0 terminal: %v", err)
+	}
+	t0 := reg.lookup(ws.ID, v0.ID)
+	if err := t0.input([]byte("exit 0\n")); err != nil {
+		t.Fatalf("input exit 0: %v", err)
+	}
+	select {
+	case <-t0.done:
+	case <-time.After(8 * time.Second):
+		t.Fatal("timed out waiting for exit 0")
+	}
+	snap0 := t0.snapshot()
+	if snap0.Status != "exited" || snap0.ExitCode == nil || *snap0.ExitCode != 0 {
+		t.Fatalf("exit 0 snapshot = %+v", snap0)
+	}
+
+	// 2. Non-zero exit preserves final output line AND exact exit code 21.
+	v21, err := reg.start("proj-1", ws, "", "", 80, 24)
+	if err != nil {
+		t.Fatalf("start exit-21 terminal: %v", err)
+	}
+	t21 := reg.lookup(ws.ID, v21.ID)
+	if err := t21.input([]byte("echo completed-21; exit 21\n")); err != nil {
+		t.Fatalf("input exit 21: %v", err)
+	}
+	select {
+	case <-t21.done:
+	case <-time.After(8 * time.Second):
+		t.Fatal("timed out waiting for exit 21")
+	}
+	snap21 := t21.snapshot()
+	t21.mu.Lock()
+	_, _, out21, _ := t21.history.read(0, 256<<10)
+	t21.mu.Unlock()
+	if snap21.Status != "exited" || snap21.ExitCode == nil || *snap21.ExitCode != 21 || !strings.Contains(string(out21), "completed-21") {
+		t.Fatalf("exit 21 mismatch: snap=%+v out=%q", snap21, string(out21))
+	}
+
+	// 3. 1 MiB paste arrives byte-for-byte in exact order without drops.
+	vp, err := reg.start("proj-1", ws, "", "", 80, 24)
+	if err != nil {
+		t.Fatalf("start paste terminal: %v", err)
+	}
+	tp := reg.lookup(ws.ID, vp.ID)
+	unit := "paste 붙여넣기 한글 확인 0123456789 "
+	reps := ((1 << 20) + len(unit) - 1) / len(unit)
+	payload := []byte(strings.Repeat(unit, reps))
+	wantSum := sha256.Sum256(payload)
+	wantHex := hex.EncodeToString(wantSum[:])
+	cmd := fmt.Sprintf("stty raw -echo; printf 'pas%%s\\n' te-ready; head -c %d > paste.bin; sha256sum paste.bin > paste.sum; stty sane\n", len(payload))
+	if err := tp.input([]byte(cmd)); err != nil {
+		t.Fatalf("input paste setup: %v", err)
+	}
+	readyDeadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(readyDeadline) {
+		tp.mu.Lock()
+		_, _, snap, _ := tp.history.read(0, 256<<10)
+		tp.mu.Unlock()
+		if strings.Contains(string(snap), "paste-ready") {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	for off := 0; off < len(payload); off += terminalInputLimit {
+		end := min(off+terminalInputLimit, len(payload))
+		if err := tp.input(payload[off:end]); err != nil {
+			t.Fatalf("paste chunk at %d: %v", off, err)
+		}
+	}
+	sumPath := filepath.Join(wsDir, "paste.sum")
+	sumDeadline := time.Now().Add(20 * time.Second)
+	var gotHex string
+	for time.Now().Before(sumDeadline) {
+		if raw, err := os.ReadFile(sumPath); err == nil {
+			fields := strings.Fields(string(raw))
+			if len(fields) > 0 {
+				gotHex = fields[0]
+				break
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if gotHex != wantHex {
+		t.Fatalf("1 MiB paste sha256 mismatch: got %q want %q", gotHex, wantHex)
+	}
+	if err := tp.input([]byte("exit 0\n")); err != nil {
+		t.Fatalf("paste exit 0: %v", err)
+	}
+	select {
+	case <-tp.done:
+	case <-time.After(8 * time.Second):
+		t.Fatal("timed out waiting for paste terminal exit 0")
+	}
+	if s := tp.snapshot(); s.Status != "exited" || s.ExitCode == nil || *s.ExitCode != 0 {
+		t.Fatalf("paste terminal exit = %+v", s)
+	}
+}
+
 func TestStoreAutoBackupCreatesVerifiedCopy(t *testing.T) {
 	s, root := storeFixture(t)
 	t.Setenv("EZ_CODE_AUTO_BACKUP_HOURS", "24")
-	s.upkeepStore(context.Background())
 
+	// Initial upkeep on a brand-new root does not create a surprise t=0 backup.
+	s.upkeepStore(context.Background())
+	if got := len(storeBackups(root)); got != 0 {
+		t.Fatalf("expected 0 backups after fresh boot upkeep, got %d", got)
+	}
+
+	// Scheduled auto-backup pass creates 1 verified backup.
+	now := time.Now()
+	s.maybeAutoBackup(context.Background(), now)
 	backups := storeBackups(root)
 	if len(backups) != 1 {
-		t.Fatalf("expected 1 automatic backup after first upkeep, got %d", len(backups))
+		t.Fatalf("expected 1 automatic backup after scheduled pass, got %d", len(backups))
 	}
 	if err := verifyStoreCopy(context.Background(), filepath.Join(root, storeBackupDir, backups[0].Name)); err != nil {
 		t.Fatalf("automatic backup failed verification: %v", err)
@@ -173,8 +300,8 @@ func TestStoreAutoBackupCreatesVerifiedCopy(t *testing.T) {
 		t.Fatalf("unexpected storeStatus: %+v", status)
 	}
 
-	// Second upkeep within 24 hours does not duplicate backup.
-	s.upkeepStore(context.Background())
+	// Second call within 24 hours does not duplicate backup.
+	s.maybeAutoBackup(context.Background(), now.Add(time.Hour))
 	if got := len(storeBackups(root)); got != 1 {
 		t.Fatalf("expected still 1 backup within interval, got %d", got)
 	}

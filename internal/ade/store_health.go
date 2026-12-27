@@ -149,8 +149,18 @@ func (s *State) checkStore(ctx context.Context) {
 func (s *State) keepStore(ctx context.Context) {
 	every := time.NewTicker(24 * time.Hour)
 	defer every.Stop()
+	first := true
 	for {
 		s.upkeepStore(ctx)
+		if ctx.Err() == nil && s.store.intact() {
+			// On startup of a brand-new instance (no prior backups yet), wait
+			// for the scheduled daily tick instead of creating a surprise t=0
+			// copy. Once backups exist, an overdue daily backup runs right away.
+			if !first || len(storeBackups(Root())) > 0 {
+				s.maybeAutoBackup(ctx, time.Now())
+			}
+		}
+		first = false
 		select {
 		case <-ctx.Done():
 			return
@@ -177,10 +187,6 @@ func (s *State) upkeepStore(ctx context.Context) {
 	if ctx.Err() == nil {
 		_, _ = s.registry.db.ExecContext(ctx, "PRAGMA wal_checkpoint(PASSIVE)")
 		_, _ = s.registry.db.ExecContext(ctx, "PRAGMA incremental_vacuum(64)")
-	}
-	// Automatic verified backup (VACUUM INTO + integrity_check, keeps newest 7).
-	if ctx.Err() == nil {
-		s.maybeAutoBackup(ctx, time.Now())
 	}
 }
 

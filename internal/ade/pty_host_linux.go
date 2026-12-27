@@ -32,12 +32,31 @@ const (
 )
 
 const (
-	ptyFrameOutput byte = 'O'
-	ptyFrameExit   byte = 'E'
-	ptyFrameInput  byte = 'I'
-	ptyFrameResize byte = 'R'
-	ptyFrameKill   byte = 'K'
+	ptyFrameOutput   byte = 'O'
+	ptyFrameExit     byte = 'E'
+	ptyFrameInput    byte = 'I'
+	ptyFrameInputAck byte = 'A'
+	ptyFrameResize   byte = 'R'
+	ptyFrameKill     byte = 'K'
 )
+
+const (
+	ptyAckOK      byte = 0
+	ptyAckTimeout byte = 1
+	ptyAckClosed  byte = 2
+)
+
+type ptyHostExitPayload struct {
+	Code      int                `json:"code"`
+	Failure   string             `json:"failure,omitempty"`
+	Survivors []terminalSurvivor `json:"survivors,omitempty"`
+	Scanned   bool               `json:"scanned,omitempty"`
+}
+
+type ptyInputAck struct {
+	written int
+	status  byte
+}
 
 var errTerminalDetached = errors.New("terminal detached for daemon restart")
 
@@ -326,11 +345,19 @@ func RunPTYHost(args []string) int {
 		var shutdownErr error
 		select {
 		case <-shellDone:
+			// Give readDone a brief moment to hit EIO naturally after draining
+			// the kernel PTY output buffer before any teardown touches master.
+			select {
+			case <-readDone:
+			case <-time.After(300 * time.Millisecond):
+			}
 		case <-killReq:
 			shutdownErr = stopTerminalShell(shellDone, pidfd)
+			select {
+			case <-readDone:
+			case <-time.After(150 * time.Millisecond):
+			}
 		}
-		_ = master.Close()
-		<-readDone
 		code := -1
 		failure := ""
 		var survivors []terminalSurvivor
@@ -345,6 +372,15 @@ func RunPTYHost(args []string) int {
 				survivors, scanned = terminalDescendants(os.Getpid())
 			}
 		}
+		// If a child kept the slave open until terminateTerminalChildren reaped it,
+		// allow readDone to finish draining the remaining buffered bytes.
+		select {
+		case <-readDone:
+		case <-time.After(200 * time.Millisecond):
+			_ = master.Close()
+			<-readDone
+		}
+		_ = master.Close()
 		ring.finish(code, failure, survivors, scanned)
 
 		// Give an attached or shortly re-attaching Daemon time to observe exit + final bytes.
@@ -407,6 +443,13 @@ func RunPTYHost(args []string) int {
 			return
 		}
 
+		var connWriteMu sync.Mutex
+		sendFrame := func(kind byte, payload []byte) error {
+			connWriteMu.Lock()
+			defer connWriteMu.Unlock()
+			return writeFrame(conn, kind, payload)
+		}
+
 		connClosed := make(chan struct{})
 		// Reader goroutine: input / resize / kill frames from Daemon.
 		go func() {
@@ -432,9 +475,22 @@ func RunPTYHost(args []string) int {
 					}
 					writeMasterMu.Lock()
 					_ = master.SetWriteDeadline(time.Now().Add(500 * time.Millisecond))
-					_, _ = master.Write(payload)
+					nw, werr := master.Write(payload)
 					_ = master.SetWriteDeadline(time.Time{})
 					writeMasterMu.Unlock()
+					var ack [5]byte
+					binary.BigEndian.PutUint32(ack[0:4], uint32(nw))
+					switch {
+					case werr == nil:
+						ack[4] = ptyAckOK
+					case errors.Is(werr, os.ErrDeadlineExceeded):
+						ack[4] = ptyAckTimeout
+					default:
+						ack[4] = ptyAckClosed
+					}
+					if err := sendFrame(ptyFrameInputAck, ack[:]); err != nil {
+						return
+					}
 				case ptyFrameResize:
 					var hdr [4]byte
 					if _, err := io.ReadFull(br, hdr[:]); err != nil {
@@ -474,7 +530,7 @@ func RunPTYHost(args []string) int {
 				// Split large replay chunks cleanly.
 				for len(chunk) > 0 {
 					step := min(len(chunk), terminalReadChunk)
-					if err := writeFrame(conn, ptyFrameOutput, chunk[:step]); err != nil {
+					if err := sendFrame(ptyFrameOutput, chunk[:step]); err != nil {
 						return
 					}
 					chunk = chunk[step:]
@@ -483,9 +539,17 @@ func RunPTYHost(args []string) int {
 				continue
 			}
 			if isExited {
-				var payload [4]byte
-				binary.BigEndian.PutUint32(payload[:], uint32(int32(exitCode)))
-				_ = writeFrame(conn, ptyFrameExit, payload[:])
+				_, _, _, finalCode, finalFailure, finalSurv, finalScanned := ring.snapshot()
+				if finalCode == 0 && exitCode != 0 {
+					finalCode = exitCode
+				}
+				payload, _ := json.Marshal(ptyHostExitPayload{
+					Code:      finalCode,
+					Failure:   finalFailure,
+					Survivors: finalSurv,
+					Scanned:   finalScanned,
+				})
+				_ = sendFrame(ptyFrameExit, payload)
 				markExitDelivered()
 				return
 			}
@@ -518,6 +582,7 @@ type detachedPTY struct {
 	conn       net.Conn
 	br         *bufio.Reader
 	writeMu    sync.Mutex
+	ackCh      chan ptyInputAck
 	mu         sync.Mutex
 	pending    []byte
 	detached   bool
@@ -600,11 +665,49 @@ func (d *detachedPTY) Read(p []byte) (int, error) {
 				d.mu.Unlock()
 			}
 			return n, nil
+		case ptyFrameInputAck:
+			if val != 5 {
+				d.setWait(-1, errors.New("invalid pty input ack frame"))
+				return 0, io.EOF
+			}
+			var ack [5]byte
+			if _, err := io.ReadFull(d.br, ack[:]); err != nil {
+				d.setWait(-1, err)
+				return 0, io.EOF
+			}
+			select {
+			case d.ackCh <- ptyInputAck{written: int(binary.BigEndian.Uint32(ack[0:4])), status: ack[4]}:
+			default:
+			}
+			continue
 		case ptyFrameExit:
-			code := int(int32(val))
+			if val > 1<<20 {
+				d.setWait(-1, errors.New("oversized pty exit frame"))
+				return 0, io.EOF
+			}
+			var ep ptyHostExitPayload
+			if val > 0 {
+				buf := make([]byte, val)
+				if _, err := io.ReadFull(d.br, buf); err != nil {
+					d.setWait(-1, err)
+					return 0, io.EOF
+				}
+				if err := json.Unmarshal(buf, &ep); err != nil {
+					d.setWait(-1, err)
+					return 0, io.EOF
+				}
+			}
 			_ = os.Remove(d.metaPath)
 			_ = os.Remove(d.sockPath)
-			d.setWait(code, nil)
+			if ep.Failure != "" {
+				d.mu.Lock()
+				d.survivors = dedupeTerminalSurvivors(ep.Survivors)
+				d.unknown = !ep.Scanned
+				d.mu.Unlock()
+				d.setWait(ep.Code, errors.New("terminal descendant cleanup is unconfirmed"))
+			} else {
+				d.setWait(ep.Code, nil)
+			}
 			return 0, io.EOF
 		default:
 			d.setWait(-1, errors.New("invalid pty frame"))
@@ -616,12 +719,37 @@ func (d *detachedPTY) Read(p []byte) (int, error) {
 func (d *detachedPTY) Write(data []byte) (int, error) {
 	d.writeMu.Lock()
 	defer d.writeMu.Unlock()
-	_ = d.conn.SetWriteDeadline(time.Now().Add(500 * time.Millisecond))
-	defer d.conn.SetWriteDeadline(time.Time{})
-	if err := writeFrame(d.conn, ptyFrameInput, data); err != nil {
+	select {
+	case <-d.waitDone:
+		return 0, errTerminalClosed
+	default:
+	}
+	_ = d.conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+	err := writeFrame(d.conn, ptyFrameInput, data)
+	_ = d.conn.SetWriteDeadline(time.Time{})
+	if err != nil {
 		return 0, err
 	}
-	return len(data), nil
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
+	select {
+	case ack := <-d.ackCh:
+		if ack.written > len(data) {
+			ack.written = len(data)
+		}
+		switch ack.status {
+		case ptyAckOK:
+			return ack.written, nil
+		case ptyAckTimeout:
+			return ack.written, os.ErrDeadlineExceeded
+		default:
+			return ack.written, errTerminalClosed
+		}
+	case <-d.waitDone:
+		return 0, errTerminalClosed
+	case <-timer.C:
+		return 0, os.ErrDeadlineExceeded
+	}
 }
 
 func (d *detachedPTY) Resize(cols, rows uint16) error {
@@ -672,26 +800,22 @@ func (d *detachedPTY) Wait() (int, error) {
 
 func (d *detachedPTY) Cleanup() error {
 	d.mu.Lock()
-	unknown := d.unknown
-	survivors := append([]terminalSurvivor(nil), d.survivors...)
-	d.mu.Unlock()
-	if unknown {
+	defer d.mu.Unlock()
+	if d.unknown {
 		return errTerminalUnconfirmable
 	}
-	if len(survivors) == 0 {
+	d.survivors = terminateTerminalSurvivors(d.survivors)
+	if len(d.survivors) == 0 {
 		return nil
 	}
-	var left []terminalSurvivor
-	for _, s := range survivors {
-		if processMatchesIdentity(s.PID, s.Start) {
-			_ = syscall.Kill(s.PID, syscall.SIGKILL)
-			left = append(left, s)
+	names := make([]string, len(d.survivors))
+	for i, survivor := range d.survivors {
+		names[i] = strconv.Itoa(survivor.PID)
+		if survivor.Name != "" {
+			names[i] += " " + survivor.Name
 		}
 	}
-	if len(left) > 0 {
-		return fmt.Errorf("%w: %d processes remaining", errTerminalCleanup, len(left))
-	}
-	return nil
+	return fmt.Errorf("%w: 프로세스 %d개(PID %s)가 종료되지 않았습니다", errTerminalCleanup, len(d.survivors), strings.Join(names, ", "))
 }
 
 func dialDetachedPTY(meta ptyHostMeta, metaPath string, since int64) (*detachedPTY, error) {
@@ -725,6 +849,7 @@ func dialDetachedPTY(meta ptyHostMeta, metaPath string, since int64) (*detachedP
 		sockPath:  meta.Socket,
 		conn:      conn,
 		br:        br,
+		ackCh:     make(chan ptyInputAck, 1),
 		waitDone:  make(chan struct{}),
 		survivors: resp.Survivors,
 	}, nil
