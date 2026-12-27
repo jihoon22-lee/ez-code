@@ -134,6 +134,7 @@ func TestJSONLOffsetIndexAppendPersistenceAndToolResultParity(t *testing.T) {
 	if err := restarted.recordLink(context.Background(), "ses_idx", agentMessageLink{
 		public: "pub_turn_60",
 		native: "u_00060",
+		digest: handoffDigest("appended turn"),
 		sent:   time.Now().UnixMilli(),
 	}); err != nil {
 		t.Fatal(err)
