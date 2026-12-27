@@ -37,6 +37,78 @@ function samePlace(a: ProgressPlace | undefined, b: ProgressPlace | undefined): 
   return a?.group === b?.group && a?.at === b?.at && a?.form === b?.form;
 }
 
+function sameSummary(a: ProgressSummary | undefined, b: ProgressSummary): boolean {
+  if (a === b) return true;
+  if (!a) return false;
+  if (
+    a.state !== b.state ||
+    a.since !== b.since ||
+    a.started !== b.started ||
+    a.ended !== b.ended ||
+    a.outcome !== b.outcome ||
+    a.signal !== b.signal ||
+    a.phase !== b.phase ||
+    a.tools !== b.tools ||
+    a.calls !== b.calls ||
+    a.files !== b.files ||
+    a.repeat !== b.repeat ||
+    a.jobs !== b.jobs ||
+    a.queued !== b.queued ||
+    a.asks !== b.asks ||
+    a.limit !== b.limit
+  ) {
+    return false;
+  }
+  if (
+    a.plan?.done !== b.plan?.done ||
+    a.plan?.total !== b.plan?.total ||
+    a.plan?.current !== b.plan?.current ||
+    a.plan?.next !== b.plan?.next
+  ) {
+    return false;
+  }
+  if (
+    a.tool?.name !== b.tool?.name ||
+    a.tool?.kind !== b.tool?.kind ||
+    a.tool?.target !== b.tool?.target ||
+    a.tool?.started !== b.tool?.started
+  ) {
+    return false;
+  }
+  if (
+    a.agents?.running !== b.agents?.running ||
+    a.agents?.waiting !== b.agents?.waiting ||
+    a.agents?.failed !== b.agents?.failed ||
+    a.agents?.done !== b.agents?.done
+  ) {
+    return false;
+  }
+  if (
+    a.ask?.kind !== b.ask?.kind ||
+    a.ask?.text !== b.ask?.text ||
+    a.ask?.since !== b.ask?.since ||
+    a.ask?.agent !== b.ask?.agent
+  ) {
+    return false;
+  }
+  if (
+    a.wait?.kind !== b.wait?.kind ||
+    a.wait?.until !== b.wait?.until ||
+    a.wait?.attempt !== b.wait?.attempt ||
+    a.wait?.text !== b.wait?.text
+  ) {
+    return false;
+  }
+  if (
+    a.note?.level !== b.note?.level ||
+    a.note?.text !== b.note?.text ||
+    a.note?.at !== b.note?.at
+  ) {
+    return false;
+  }
+  return true;
+}
+
 /** The Daemon told what one session is at. */
 export function progressArrived(key: string, told: ProgressSummary) {
   const summary = read(key, told);
@@ -44,8 +116,7 @@ export function progressArrived(key: string, told: ProgressSummary) {
     const { summaries } = state;
     let { places } = state;
     const was = summaries[key];
-    if (was && was.signal === summary.signal && was.state === summary.state &&
-        JSON.stringify(was) === JSON.stringify(summary)) return state;
+    if (sameSummary(was, summary)) return state;
     const place = placeOf(summary);
     if (!samePlace(places[key], place)) {
       places = { ...places };
@@ -66,7 +137,7 @@ export function progressReplaced(all: Summaries) {
   for (const [key, told] of Object.entries(all)) {
     const was = before.summaries[key];
     const summary = read(key, told);
-    summaries[key] = was && JSON.stringify(was) === JSON.stringify(summary) ? was : summary;
+    summaries[key] = sameSummary(was, summary) ? was : summary;
     changed ||= summaries[key] !== was;
     const place = placeOf(summary);
     moved ||= !samePlace(before.places[key], place);

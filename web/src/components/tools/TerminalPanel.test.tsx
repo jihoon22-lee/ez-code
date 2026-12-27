@@ -5,7 +5,7 @@ import { componentFixture, pending, session, type Call } from "../../../tests/co
 import { useAppStore } from "../../store/app-store";
 import { useToasts } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
-import { TerminalPanel } from "./TerminalPanel";
+import { TERMINAL_DORMANT_MS, TerminalPanel } from "./TerminalPanel";
 import { TERMINAL_HISTORY_FEATURE } from "./terminal-history";
 import { dismissedTerminals, STREAM_RETRY_LIMIT, type TerminalRecord } from "./terminal-state";
 
@@ -352,4 +352,40 @@ it("removes clean exits and surfaces failed ones, with no automatic retry of a f
   await click("닫기");
   expect(tab("broken").dataset.active).toBe("true");
   expect(writes().filter(c => c.url.includes("/broken?"))).toHaveLength(1);
+});
+
+it("hibernates hidden terminal instances after the idle window and rehydrates losslessly when re-selected", async () => {
+  items = [first, { workspace: "w", id: "t2", status: "running" }];
+  await mount();
+  expect(screens).toHaveLength(2);
+  expect(sockets).toHaveLength(2);
+  act(() => {
+    sockets[0].open();
+    sockets[0].frame({ type: "replay", start: 0, end: 4, oldest: 0, resumed: false });
+    sockets[0].output("tab1");
+    sockets[1].open();
+    sockets[1].frame({ type: "replay", start: 0, end: 4, oldest: 0, resumed: false });
+    sockets[1].output("tab2");
+  });
+  // Switch to terminal 2, making terminal 1 hidden.
+  await click("터미널 2");
+  expect(tab("t2").dataset.active).toBe("true");
+  // Advance past TERMINAL_DORMANT_MS: terminal 1 disposes its xterm instance and socket.
+  await tick(TERMINAL_DORMANT_MS + 50);
+  expect(screens[0].dispose).toHaveBeenCalledTimes(1);
+  expect(sockets[0].close).toHaveBeenCalledTimes(1);
+  expect(document.querySelector('[data-terminal-dormant="t1"]')).not.toBeNull();
+  // Switching back to terminal 1 wakes it and reconnects to replay output cleanly.
+  await click("터미널 1");
+  await act(async () => { await vi.dynamicImportSettled(); });
+  await tick();
+  expect(document.querySelector('[data-terminal-dormant="t1"]')).toBeNull();
+  expect(screens).toHaveLength(3);
+  expect(sockets).toHaveLength(3);
+  act(() => {
+    sockets[2].open();
+    sockets[2].frame({ type: "replay", start: 0, end: 9, oldest: 0, resumed: false });
+    sockets[2].output("tab1+more");
+  });
+  expect(screens[2].output).toBe("tab1+more");
 });

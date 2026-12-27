@@ -80,6 +80,8 @@ export function nextTailSeq() {
 export interface HistoryPage {
   messages: Message[];
   olderCursor: string;
+  /** True when the cached tail was trimmed while inactive; next head read replaces it cleanly. */
+  trimmed?: boolean;
 }
 
 export interface HistoryResponse {
@@ -114,7 +116,7 @@ export function applyHistoryHead(prev: HistoryPage, res: HistoryResponse): Histo
   if (res.offline) return { ...prev, offline: true };
   const head = dedupeMessages(res.messages ?? []);
   const headCursor = res.older ?? res.next ?? "";
-  if (head.length > 0) {
+  if (head.length > 0 && !prev.trimmed) {
     const at = prev.messages.findIndex((m) => m.id === head[0].id);
     if (at > 0) {
       const inHead = new Set(head.map((m) => m.id));

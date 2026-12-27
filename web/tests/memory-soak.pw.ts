@@ -217,6 +217,7 @@ test("메모리 하네스: 36세션 전환과 다중 터미널 탭에서 JS 힙�
       }
     }
     window.WebSocket = MockWebSocket as unknown as typeof WebSocket;
+    (window as { __ezTerminalDormantMs?: number }).__ezTerminalDormantMs = 200;
 
     localStorage.setItem("ez-code-ui-v4", JSON.stringify({
       version: 0,
@@ -279,8 +280,14 @@ test("메모리 하네스: 36세션 전환과 다중 터미널 탭에서 JS 힙�
     await page.waitForTimeout(120);
   }
   await expect.poll(() => page.locator(".xterm").count(), { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
-  await page.waitForTimeout(200);
+  // Wait past the configured dormant threshold so hidden terminal viewports release xterm DOM.
+  await page.waitForTimeout(350);
   const afterTerminals = await sampleMemory(page, cdp);
+
+  // Re-activating the first dormant terminal tab must remount xterm cleanly.
+  await page.locator(`[data-terminal-id="term-1"] button`).first().click();
+  await expect.poll(() => page.locator(`[data-terminal-dormant="term-1"]`).count(), { timeout: 5_000 }).toBe(0);
+  await expect.poll(() => page.locator(".xterm").count(), { timeout: 5_000 }).toBeGreaterThanOrEqual(1);
 
   const growthPct = afterWarmup.jsHeapMB > 0
     ? round2(((afterSessions.jsHeapMB - afterWarmup.jsHeapMB) / afterWarmup.jsHeapMB) * 100)

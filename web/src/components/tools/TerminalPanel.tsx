@@ -738,6 +738,16 @@ function TerminalInstance({
 // within this time is dropped, so it can never fire in a later, different context.
 const REQUEST_TTL_MS = 8000;
 
+// Unmount hidden xterm instances after 5 minutes of inactivity to release canvas
+// buffers and up to 25,000 lines of scrollback; re-activating the tab reconnects
+// losslessly to the Daemon's 4 MiB ring buffer.
+export const TERMINAL_DORMANT_MS = 5 * 60 * 1000;
+
+function terminalDormantDelayMs(): number {
+  const custom = typeof window !== "undefined" ? (window as { __ezTerminalDormantMs?: unknown }).__ezTerminalDormantMs : undefined;
+  return typeof custom === "number" && Number.isFinite(custom) && custom > 0 ? custom : TERMINAL_DORMANT_MS;
+}
+
 // Not "닫기" (the dialog's own X) and not a tab's "터미널 N 닫기".
 const CLOSE_CONFIRM_LABEL = "터미널 닫기";
 
@@ -780,6 +790,36 @@ function WorkspaceTerminals({ workspaceId, dockedBottom, quoteSessionKey }: Term
   const [epoch, setEpoch] = useState("");
   const [creating, setCreating] = useState(false);
   const [closeErrors, setCloseErrors] = useState<Record<string, string>>({});
+  const [dormantIds, setDormantIds] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    const valid = new Set(terminals.map((t) => t.id));
+    setDormantIds((prev) => {
+      let changed = false;
+      const next: Record<string, boolean> = {};
+      for (const [id, flag] of Object.entries(prev)) {
+        if (!flag || !valid.has(id) || id === activeId) {
+          changed = true;
+          continue;
+        }
+        next[id] = true;
+      }
+      return changed ? next : prev;
+    });
+    const delay = terminalDormantDelayMs();
+    const timers: number[] = [];
+    for (const t of terminals) {
+      if (t.id === activeId || dormantIds[t.id]) continue;
+      timers.push(
+        window.setTimeout(() => {
+          setDormantIds((prev) => (prev[t.id] ? prev : { ...prev, [t.id]: true }));
+        }, delay),
+      );
+    }
+    return () => {
+      for (const timer of timers) window.clearTimeout(timer);
+    };
+  }, [terminals, activeId, dormantIds]);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const epochRef = useRef("");
@@ -1038,10 +1078,24 @@ function WorkspaceTerminals({ workspaceId, dockedBottom, quoteSessionKey }: Term
     [workspaceId, creating, terminals, postTerminal, dismissTerminal, loadList, setActiveId],
   );
 
-  function quoteOutputToChat(id = activeId) {
+  async function quoteOutputToChat(id = activeId) {
     if (!quoteSessionKey || !id) return;
     const handle = handlesRef.current.get(id);
-    const recent = handle?.readRecentOutput(35) ?? "";
+    let recent = handle?.readRecentOutput(35) ?? "";
+    if (!recent && dormantIds[id] && workspaceId && epochRef.current) {
+      try {
+        const params = new URLSearchParams({ epoch: epochRef.current, limit: String(64 * 1024) });
+        const res = await api<{ data?: string }>(`/api/workspaces/${encodeURIComponent(workspaceId)}/terminals/${encodeURIComponent(id)}/history?${params}`);
+        if (res.data) {
+          const text = new TextDecoder().decode(base64Bytes(res.data));
+          const lines = text.replace(/\r/g, "").split("\n");
+          while (lines.length > 0 && lines[lines.length - 1].trim() === "") lines.pop();
+          recent = lines.slice(-35).join("\n").trim();
+        }
+      } catch {
+        // Fall through to the empty output toast below.
+      }
+    }
     if (!recent) {
       toast("인용할 터미널 출력이 없습니다", "info");
       return;
@@ -1190,20 +1244,24 @@ function WorkspaceTerminals({ workspaceId, dockedBottom, quoteSessionKey }: Term
       ) : (
         <>
           <div className="flex-1 min-h-0 relative overflow-hidden">
-            {terminals.map((t) => (
-              <TerminalInstance
-                key={t.id}
-                workspaceId={workspaceId}
-                terminalId={t.id}
-                epoch={epoch}
-                active={activeId === t.id}
-                theme={theme}
-                reducedMotion={reducedMotion}
-                onRegister={registerHandle}
-                onExited={handleExited}
-                onRecheck={handleExited}
-              />
-            ))}
+            {terminals.map((t) =>
+              dormantIds[t.id] && activeId !== t.id ? (
+                <div key={t.id} hidden data-terminal-dormant={t.id} />
+              ) : (
+                <TerminalInstance
+                  key={t.id}
+                  workspaceId={workspaceId}
+                  terminalId={t.id}
+                  epoch={epoch}
+                  active={activeId === t.id}
+                  theme={theme}
+                  reducedMotion={reducedMotion}
+                  onRegister={registerHandle}
+                  onExited={handleExited}
+                  onRecheck={handleExited}
+                />
+              ),
+            )}
           </div>
           {terminals.map((t) => {
             if (t.id !== activeId || !isEnded(t)) return null;

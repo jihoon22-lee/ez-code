@@ -35,6 +35,7 @@ import {
 import { mergeDraft } from "../lib/draft-merge";
 import { pasteDecision } from "../lib/paste-decision";
 import { isImeEnter } from "../lib/shortcuts";
+import { noteUserTyping } from "../lib/input-priority";
 import { retryingRead, transient } from "../lib/retrying-read";
 import { splitSlashCommand } from "../lib/slash-command";
 import { pendingTrust } from "../lib/project-trust";
@@ -1146,6 +1147,7 @@ export function Composer({
           disabled={offline}
           value={draft}
           onChange={(e) => {
+            noteUserTyping();
             setDraft(session.key, e.target.value);
             updateAutocomplete(e.target.value, e.target.selectionStart ?? e.target.value.length);
           }}

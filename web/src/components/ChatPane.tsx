@@ -93,8 +93,10 @@ import {
   requestStreamSnapshot,
   setCachedSessionDetail,
   streamBus,
+  trimInactiveSessionDetails,
   useAppStore,
 } from "../store/app-store";
+import { isUserTyping } from "../lib/input-priority";
 import {
   discardPending,
   getPendingPrompts,
@@ -279,7 +281,12 @@ export function ChatPane({
   const [history, setHistory] = useState<HistoryPage>(() => ({
     messages: cachedInit?.messages ?? [],
     olderCursor: cachedInit?.olderCursor ?? "",
+    trimmed: cachedInit?.trimmed,
   }));
+  useEffect(() => {
+    const layout = useUI.getState().layout;
+    trimInactiveSessionDetails([session.key, layout.left.active ?? "", layout.right?.active ?? ""]);
+  }, [session.key]);
   const historyRef = useRef(history);
   const olderHeader = useRef<HTMLDivElement>(null);
   const scrollInput = useRef(0);
@@ -606,11 +613,24 @@ export function ChatPane({
       });
     };
 
+    let flushFrame: number | null = null;
     const scheduleFlush = () => {
-      if (flushTimer !== null) return;
-      // In CPU Saver Mode, relax delta batching from 50 ms (~20 Hz) to 130 ms (~8 Hz)
-      // to reduce markdown re-parse and software repaint frequency while streaming.
-      flushTimer = window.setTimeout(flushStreams, reducedMotionRef.current ? 130 : 50);
+      if (flushTimer !== null || flushFrame !== null) return;
+      // In CPU Saver Mode, relax delta batching from 50 ms (~20 Hz) to 130 ms (~8 Hz).
+      // While the user is actively typing, yield slightly longer and align to rAF
+      // so keystroke paint frames are never preempted by incoming assistant deltas.
+      const delay = reducedMotionRef.current ? 114 : isUserTyping() ? 95 : 34;
+      flushTimer = window.setTimeout(() => {
+        flushTimer = null;
+        if (typeof window.requestAnimationFrame === "function" && document.visibilityState !== "hidden") {
+          flushFrame = window.requestAnimationFrame(() => {
+            flushFrame = null;
+            flushStreams();
+          });
+        } else {
+          flushStreams();
+        }
+      }, delay);
     };
 
     // A gap cannot be repaired from REST mid-run (text is empty until idle):
@@ -725,6 +745,7 @@ export function ChatPane({
       unsubResync();
       gapRefetch.cancel();
       if (flushTimer !== null) window.clearTimeout(flushTimer);
+      if (flushFrame !== null && typeof window.cancelAnimationFrame === "function") window.cancelAnimationFrame(flushFrame);
       if (detailTimer !== null) window.clearTimeout(detailTimer);
     };
   }, [session.key, requestHistory, fetchSurfaces, fetchCheckpoints]);
@@ -1280,22 +1301,42 @@ export function ChatPane({
     [],
   );
 
+  const handleComposerSending = useCallback(() => {
+    transcriptFollow.pinned = true;
+  }, [transcriptFollow]);
+  const handleComposerSent = useCallback(() => {
+    void fetchCheckpoints();
+  }, [fetchCheckpoints]);
+
+  // Keep Composer's session prop stable across session.updated/title ticks while streaming.
+  const composerSession = useMemo(
+    () => session,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      session.key,
+      session.project,
+      session.workspace,
+      session.agent,
+      session.model,
+      session.variant,
+      session.status,
+      session.readOnlyReview,
+      session.storageScope,
+    ],
+  );
+
   // Loading history and virtual scrolling do not change the input.
   // Its own subscriptions still handle edits, queues and attachments.
   const composer = useMemo(() => (
     <Composer
       audio={audio}
-      session={session}
+      session={composerSession}
       provider={provider}
       transcriptUserIds={transcriptUserIds}
-      onSending={() => {
-        transcriptFollow.pinned = true;
-      }}
-      onSent={() => {
-        void fetchCheckpoints();
-      }}
+      onSending={handleComposerSending}
+      onSent={handleComposerSent}
     />
-  ), [audio, session, provider, transcriptUserIds, transcriptFollow, fetchCheckpoints]);
+  ), [audio, composerSession, provider, transcriptUserIds, handleComposerSending, handleComposerSent]);
 
   const openTodos = checklist.items.filter((i) => !i.done).length;
 
