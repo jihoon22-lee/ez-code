@@ -729,8 +729,9 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
           {commitsToShow.length > 0 && (
             <div className="space-y-1 pt-2 border-t border-border">
               <div className="flex items-center justify-between">
-                <span className="text-[12px] font-semibold uppercase tracking-wider text-faint">
-                  최근 커밋 ({commitsToShow.length}{logHasMore ? "+" : ""})
+                <span className="inline-flex items-center gap-1 text-[12px] font-semibold uppercase tracking-wider text-faint">
+                  <span>최근 커밋</span>
+                  <span className="tabular-nums">({commitsToShow.length}{logHasMore ? "+" : ""})</span>
                 </span>
                 {(logCommits.length === 0 || logHasMore) && (
                   <button
