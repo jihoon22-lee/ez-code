@@ -113,10 +113,15 @@ func startCommand(directory *os.File, name, script string, env []string) (*comma
 		return nil, err
 	}
 
-	helper := exec.Command(executable, commandHelperArg, name)
+	cmdBin, cmdArgs, limitEnv := wrapWithResourceLimits(currentResourcePolicy(), executable, []string{commandHelperArg, name})
+	helper := exec.Command(cmdBin, cmdArgs...)
 	// A signal for the Daemon's group is not for the command.
 	helper.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	helper.Env = env
+	if len(limitEnv) > 0 {
+		helper.Env = append(slices.Clone(env), limitEnv...)
+	} else {
+		helper.Env = env
+	}
 	helper.ExtraFiles = []*os.File{outputEnd, controlEnd, directory, statusEnd, textEnd}
 	if err := helper.Start(); err != nil {
 		return nil, err
@@ -200,6 +205,7 @@ func RunCommandHelper(name string) int {
 	if err := unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0); err != nil {
 		return failed()
 	}
+	applyChildRLimits()
 	shutdown := make(chan os.Signal, 1)
 	signal.Notify(shutdown, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT)
 	shell := exec.Command("/bin/bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", commandLoader, name)

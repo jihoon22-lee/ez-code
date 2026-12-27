@@ -26,6 +26,9 @@ const (
 	codeTerminalDirectoryInvalid = "terminal-directory-invalid"
 	// A change refused because an update holds the Daemon (503).
 	codeUpdateHeld = "update-held"
+	// A new run, queue addition or command refused because the Daemon is
+	// draining active work before an update (503).
+	codeUpdateDraining = "update-draining"
 	// A change refused because the activity watermark it is counted in could
 	// not be written to the store (503).
 	codeStoreUnavailable = "store-unavailable"

@@ -221,7 +221,7 @@ func startPiRPCProviderWithSurfaces(ctx context.Context, c Config, workspace str
 				close(p.exited)
 				return
 			case <-reaper.C:
-				adapter.reapIdleWorkers(15 * time.Minute)
+				adapter.reapIdleWorkers(configuredWorkerIdle())
 			}
 		}
 	}()

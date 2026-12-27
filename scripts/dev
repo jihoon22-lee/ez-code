@@ -2247,6 +2247,34 @@ def a2a_control(args):
     )
 
 
+def stop_detached_ptys():
+    """Terminate detached pty-host sockets/processes owned by this instance on stop-all."""
+    ptys_dir = root / "ptys"
+    if not ptys_dir.is_dir():
+        return
+    for meta_file in sorted(ptys_dir.glob("*.json")):
+        try:
+            meta = json.loads(meta_file.read_text())
+        except Exception:
+            meta_file.unlink(missing_ok=True)
+            continue
+        sock_path = meta.get("socket") or ""
+        if sock_path and os.path.exists(sock_path):
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+                    conn.settimeout(2.0)
+                    conn.connect(sock_path)
+                    conn.sendall(b'{"op":"kill"}\n')
+                    conn.recv(4096)
+            except OSError:
+                pass
+            try:
+                os.unlink(sock_path)
+            except OSError:
+                pass
+        meta_file.unlink(missing_ok=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -2256,12 +2284,22 @@ def main():
         "stop",
         "stop-all",
         "stop-daemon",
-        "check-idle",
         "pair",
         "sample-projects",
         "status",
     ):
         commands.add_parser(name)
+    idle_cmd = commands.add_parser("check-idle")
+    idle_cmd.add_argument(
+        "--allow-detached-terminals",
+        action="store_true",
+        help="ignore running detached pty-host terminals when checking update readiness",
+    )
+    idle_cmd.add_argument(
+        "--strict-terminals",
+        action="store_true",
+        help="treat detached terminals as update blockers (default)",
+    )
     commands.add_parser("supervise", help="keep the roles the operator started running")
     unit_cmd = commands.add_parser("supervisor-unit", help="copy the control scripts into the instance and print a systemd user unit")
     unit_cmd.add_argument(
@@ -2368,7 +2406,10 @@ def main():
         change_access(args.mode)
         return
     if command == "check-idle":
-        info = daemon_json("/ipc/update-readiness")
+        path = "/ipc/update-readiness"
+        if getattr(args, "allow_detached_terminals", False) and not getattr(args, "strict_terminals", False):
+            path += "?allowDetachedTerminals=1"
+        info = daemon_json(path)
         if not info["ready"]:
             parser.exit(1, "업데이트 대기 · " + ", ".join(info["blockers"]) + "\n")
         print("Daemon 업데이트 가능")
@@ -2435,6 +2476,7 @@ def main():
         intend(gateway=False, daemon=False)
         stop("gateway")
         stop("daemon")
+        stop_detached_ptys()
         return
     cfg = access()
     if command == "status":

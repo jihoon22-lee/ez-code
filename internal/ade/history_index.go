@@ -9,6 +9,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -513,7 +514,8 @@ func readJSONLRange(file string, expectedStamp jsonlFileStamp, branch []jsonlInd
 var errHistoryFileChanged = errors.New("history file changed during indexed read")
 
 // applyResolvedLinks rewrites native IDs to public IDs and restores attachment
-// summaries for a page of messages when all links for sid are already resolved.
+// summaries for a page of messages when all links for sid are already resolved,
+// matching linkAgentMessages identically.
 func applyResolvedLinks(items []obj, links []agentMessageLink) {
 	if len(items) == 0 || len(links) == 0 {
 		return
@@ -524,40 +526,31 @@ func applyResolvedLinks(items []obj, links []agentMessageLink) {
 			byNative[l.native] = l
 		}
 	}
-	for _, item := range items {
+	for i, item := range items {
 		nid := str(item["id"])
 		l, ok := byNative[nid]
 		if !ok {
 			continue
 		}
-		if l.public != nid {
-			item["nativeID"] = nid
-			item["id"] = l.public
+		role := "user"
+		if l.turn != "" {
+			role = "assistant"
 		}
-		if l.attachments != "" {
-			if raw, err := json.Marshal(item); err == nil {
-				var copied obj
-				if json.Unmarshal(raw, &copied) == nil {
-					attachSavedSummary(copied, l.attachments)
-					for k, v := range copied {
-						item[k] = v
-					}
-				}
+		if str(item["type"]) != role {
+			continue
+		}
+		if role == "user" {
+			if handoffDigest(strings.TrimSpace(projectMessageText(item))) != l.digest {
+				continue
+			}
+			if l.attachments != "" {
+				item = projectAgentAttachments(item, l.attachments)
 			}
 		}
-	}
-}
-
-func attachSavedSummary(item obj, summary string) {
-	if summary == "" {
-		return
-	}
-	if _, ok := item["attachments"]; ok {
-		return
-	}
-	var parsed any
-	if json.Unmarshal([]byte(summary), &parsed) == nil {
-		item["attachments"] = parsed
+		cloned := maps.Clone(item)
+		cloned["nativeID"] = nid
+		cloned["id"] = l.public
+		items[i] = cloned
 	}
 }
 

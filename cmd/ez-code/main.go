@@ -26,6 +26,9 @@ func main() {
 	if len(os.Args) == 2 && os.Args[1] == "terminal-helper" {
 		os.Exit(ade.RunTerminalHelper())
 	}
+	if len(os.Args) > 1 && os.Args[1] == "pty-host" {
+		os.Exit(ade.RunPTYHost(os.Args[2:]))
+	}
 	if len(os.Args) == 3 && os.Args[1] == "command-helper" {
 		os.Exit(ade.RunCommandHelper(os.Args[2]))
 	}

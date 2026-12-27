@@ -35,6 +35,11 @@ function expire(set: (fn: (s: ToastState) => Partial<ToastState>) => void, id: s
 export const useToasts = create<ToastState>((set, get) => ({
   items: [],
   push: (item, sticky = false) => {
+    // Collapse identical error toast bursts (e.g. concurrent polls failing during a brief mobile handoff).
+    if (item.kind === "error" && !item.key) {
+      const existing = get().items.find((t) => t.kind === "error" && t.title === item.title && t.detail === item.detail);
+      if (existing) return existing.id;
+    }
     const id = `toast-${++seq}`;
     set((s) => {
       const rest = item.key ? s.items.filter((t) => t.key !== item.key) : s.items;

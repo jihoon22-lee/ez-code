@@ -100,6 +100,7 @@ type State struct {
 	watcher         *workspaceWatcher
 	treeCache       *workspaceTreeCache
 	historyCache    *historyPageCache
+	admission       *releaseAdmission
 	searchIndex     *messageSearchIndex
 	usage           *usageLedger
 	wakeQueue       chan struct{}

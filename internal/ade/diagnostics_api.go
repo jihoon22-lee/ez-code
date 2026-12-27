@@ -107,6 +107,7 @@ func (s *State) diagnostics(w http.ResponseWriter, r *http.Request) {
 		out["store"] = s.storeStatus()
 	}
 	out["crashes"] = crashRecords(Root())
+	out["resources"] = resourceLimiterStatus()
 	if report := supervisorReport(Root()); report != nil {
 		out["supervisor"] = report
 	}

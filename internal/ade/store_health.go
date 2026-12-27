@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -24,21 +25,35 @@ import (
 // Nothing here reads a row of user data.
 
 const (
-	storeFile       = "projects.sqlite"
-	storeBackupDir  = "store-backups"
-	storeBackupKeep = 3
+	storeFile              = "projects.sqlite"
+	storeBackupDir         = "store-backups"
+	storeBackupKeep        = 7
+	defaultAutoBackupHours = 24
 )
 
 var storeBackupName = regexp.MustCompile(`^projects-\d{8}T\d{6}Z\.sqlite$`)
 
 type storeHealth struct {
-	mu        sync.Mutex
-	integrity string // "checking", "ok", "damaged" or "unreadable"
-	findings  int    // lines quick_check reported when damaged
-	checkedAt int64
-	failedAt  int64
-	failure   string // class of the last refused write
-	copying   sync.Mutex
+	mu               sync.Mutex
+	integrity        string // "checking", "ok", "damaged" or "unreadable"
+	findings         int    // lines quick_check reported when damaged
+	checkedAt        int64
+	failedAt         int64
+	failure          string // class of the last refused write
+	lastAutoBackupAt int64
+	copying          sync.Mutex
+}
+
+func configuredAutoBackupHours() int {
+	raw := strings.TrimSpace(os.Getenv("EZ_CODE_AUTO_BACKUP_HOURS"))
+	if raw == "" {
+		return defaultAutoBackupHours
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 {
+		return defaultAutoBackupHours
+	}
+	return n
 }
 
 // storeFailure names the kind of SQLite error without its text, which can
@@ -134,8 +149,18 @@ func (s *State) checkStore(ctx context.Context) {
 func (s *State) keepStore(ctx context.Context) {
 	every := time.NewTicker(24 * time.Hour)
 	defer every.Stop()
+	first := true
 	for {
 		s.upkeepStore(ctx)
+		if ctx.Err() == nil && s.store.intact() {
+			// On startup of a brand-new instance (no prior backups yet), wait
+			// for the scheduled daily tick instead of creating a surprise t=0
+			// copy. Once backups exist, an overdue daily backup runs right away.
+			if !first || len(storeBackups(Root())) > 0 {
+				s.maybeAutoBackup(ctx, time.Now())
+			}
+		}
+		first = false
 		select {
 		case <-ctx.Done():
 			return
@@ -158,6 +183,39 @@ func (s *State) upkeepStore(ctx context.Context) {
 	case dropped > 0:
 		log.Printf("store upkeep: dropped %d settled prompt receipts older than %d days", dropped, int(receiptKeep.Hours()/24))
 	}
+	// Best-effort WAL checkpoint and incremental freelist reclaim while intact.
+	if ctx.Err() == nil {
+		_, _ = s.registry.db.ExecContext(ctx, "PRAGMA wal_checkpoint(PASSIVE)")
+		_, _ = s.registry.db.ExecContext(ctx, "PRAGMA incremental_vacuum(64)")
+	}
+}
+
+func (s *State) maybeAutoBackup(ctx context.Context, now time.Time) {
+	hours := configuredAutoBackupHours()
+	if hours <= 0 {
+		return
+	}
+	root := Root()
+	// Skip when the registry file does not exist on disk (e.g. in-memory test DB).
+	if _, err := os.Stat(filepath.Join(root, storeFile)); err != nil {
+		return
+	}
+	backups := storeBackups(root)
+	interval := time.Duration(hours) * time.Hour
+	if len(backups) > 0 && now.Sub(time.UnixMilli(backups[0].At)) < interval {
+		return
+	}
+	made, err := s.backupStore(ctx)
+	if err != nil {
+		if ctx.Err() == nil && !errors.Is(err, errStoreBackupBusy) {
+			s.note("warn", "store.auto-backup", diagEvent{Message: "자동 저장소 백업을 만들지 못했습니다 (" + storeFailure(err) + ")."})
+		}
+		return
+	}
+	s.store.mu.Lock()
+	s.store.lastAutoBackupAt = made.At
+	s.store.mu.Unlock()
+	log.Printf("store upkeep: created verified automatic backup %s (%d bytes)", made.Name, made.Size)
 }
 
 func (h *storeHealth) intact() bool {
@@ -194,7 +252,11 @@ func storeBackups(root string) []storeBackup {
 // times, counts and fixed words only.
 func (s *State) storeStatus() obj {
 	root := Root()
-	out := obj{"backups": storeBackups(root), "backupKeep": storeBackupKeep}
+	out := obj{
+		"backups":         storeBackups(root),
+		"backupKeep":      storeBackupKeep,
+		"autoBackupHours": configuredAutoBackupHours(),
+	}
 	if info, err := os.Stat(filepath.Join(root, storeFile)); err == nil {
 		out["size"] = info.Size()
 	}
@@ -217,6 +279,9 @@ func (s *State) storeStatus() obj {
 	out["integrity"] = integrity
 	if h.failedAt != 0 {
 		out["writeRefused"] = obj{"at": h.failedAt, "kind": h.failure}
+	}
+	if h.lastAutoBackupAt != 0 {
+		out["lastAutoBackupAt"] = h.lastAutoBackupAt
 	}
 	h.mu.Unlock()
 	return out

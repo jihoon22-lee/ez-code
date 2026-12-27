@@ -854,6 +854,24 @@ export function reconnectEventStreamNow() {
   supervisor.retryNow();
 }
 
+// Fast mobile Wi-Fi <-> 5G handoff & wake-from-sleep recovery: skip remaining
+// backoff when the OS reports a route change or tab foreground return.
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  const onNetworkChange = () => {
+    if (useAppStore.getState().authState === "authenticated") {
+      supervisor.nudge();
+    }
+  };
+  window.addEventListener("online", onNetworkChange);
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") onNetworkChange();
+    });
+  }
+  const navConn = (navigator as Navigator & { connection?: EventTarget }).connection;
+  navConn?.addEventListener?.("change", onNetworkChange);
+}
+
 // Keep the current selection even while a PUT is waiting for a reply.
 // A retry, a new EventSource and the next PUT all use these same keys.
 function sameSelection(keys: string[]) {

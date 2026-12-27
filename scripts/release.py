@@ -828,11 +828,50 @@ def checkpoint():
     return row
 
 
-def update_ready():
-    ready = daemon_json("/ipc/update-readiness", timeout=25)
+def update_ready(allow_detached=False):
+    path = "/ipc/update-readiness"
+    if allow_detached:
+        path += "?allowDetachedTerminals=1"
+    ready = daemon_json(path, timeout=25)
     if not ready["ready"]:
         raise RuntimeError("Daemon update blocked: " + "; ".join(ready["blockers"]))
     return True
+
+
+def drain_control(action, token):
+    status, _ = daemon_request(
+        "/ipc/update/drain", {"action": action, "token": token}, timeout=4
+    )
+    if status == 409:
+        return False
+    require(status == 204, f"Daemon refused drain {action} (HTTP {status})")
+    return True
+
+
+def drain_until_ready(token, timeout_sec, allow_detached=False):
+    require(drain_control("start", token), "Daemon is already draining for another update")
+    path = "/ipc/update/drain" + ("?allowDetachedTerminals=1" if allow_detached else "")
+    deadline = time.monotonic() + max(1, timeout_sec)
+    last_msg = None
+    try:
+        while True:
+            info = daemon_json(path, timeout=25)
+            if info.get("ready"):
+                return
+            blockers = info.get("blockers") or []
+            msg = "Drain waiting for active work: " + "; ".join(blockers)
+            if msg != last_msg:
+                print(msg, flush=True)
+                last_msg = msg
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Daemon drain timed out: " + "; ".join(blockers))
+            time.sleep(1)
+    except BaseException:
+        try:
+            drain_control("stop", token)
+        except Exception:
+            pass
+        raise
 
 
 def provider_states():
@@ -1272,7 +1311,14 @@ def report_readiness(what):
         print(error, flush=True)
 
 
-def activate_daemon(dev, version, rollback=False):
+def activate_daemon(
+    dev,
+    version,
+    rollback=False,
+    drain=False,
+    drain_timeout=300,
+    strict_terminals=False,
+):
     root = dev.root
     previous = role_selection(root, "daemon")
     old = previous["current"]
@@ -1292,8 +1338,16 @@ def activate_daemon(dev, version, rollback=False):
     )
     read_before = checkpoint()
     require(not read_before["frozen"], "Daemon admission is already frozen")
+    allow_detached = (
+        not strict_terminals
+        and "detached-pty-v1" in current_ipc["provides"]
+        and "detached-pty-v1" in ipc["provides"]
+    )
+    token = secrets.token_hex(32)
+    if drain and "update-drain-v1" in current_ipc["provides"]:
+        drain_until_ready(token, drain_timeout, allow_detached=allow_detached)
     # Check before a write fence so an active job is never interrupted.
-    update_ready()
+    update_ready(allow_detached=allow_detached)
     if rollback:
         receipt = previous.get("rollback")
         require(
@@ -1312,7 +1366,6 @@ def activate_daemon(dev, version, rollback=False):
             "Newer activity was recorded. Keep this release and apply a forward fix.",
         )
     durable_directory(root / "release-backups")
-    token = secrets.token_hex(32)
     backup = secrets.token_hex(16) + ".sqlite"
     transaction = {
         "role": "daemon",
@@ -1343,7 +1396,7 @@ def activate_daemon(dev, version, rollback=False):
                 "Newer activity was recorded after the rollback checkpoint",
             )
         transaction["watermark"] = frozen["watermark"]
-        update_ready()
+        update_ready(allow_detached=allow_detached)
         save_transaction(root, transaction, "stopping")
         dev.stop("daemon")
         with database_exclusion(root):
@@ -1602,6 +1655,22 @@ def add_commands(commands):
         operation.add_argument("role", choices=("gateway", "daemon"))
         if action == "activate":
             operation.add_argument("version")
+        operation.add_argument(
+            "--drain",
+            action="store_true",
+            help="reject new work and wait for active runs to finish before switching the Daemon",
+        )
+        operation.add_argument(
+            "--drain-timeout",
+            type=int,
+            default=300,
+            help="seconds to wait for active runs during --drain (default: 300)",
+        )
+        operation.add_argument(
+            "--strict-terminals",
+            action="store_true",
+            help="block Daemon updates when detached terminals are running",
+        )
 
 
 def run(dev, args):
@@ -1661,7 +1730,14 @@ def run(dev, args):
     if args.role == "gateway":
         gateway_switch(dev, version)
     else:
-        activate_daemon(dev, version, rollback)
+        activate_daemon(
+            dev,
+            version,
+            rollback,
+            drain=getattr(args, "drain", False),
+            drain_timeout=getattr(args, "drain_timeout", 300),
+            strict_terminals=getattr(args, "strict_terminals", False),
+        )
         try:
             removed = prune_backups(root)
         except OSError as error:

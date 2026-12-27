@@ -194,4 +194,31 @@ describe("stream supervisor", () => {
     h.sup.start();
     expect(h.last().status).toBe("connecting");
   });
+
+  it("recovers immediately on mobile network handoff via nudge()", async () => {
+    const h = harness(["ok", "ok"]);
+    h.sup.start();
+    h.sup.opened();
+    h.sup.received("snapshot");
+    h.log.length = 0;
+
+    // During backoff, nudge() skips remaining delay immediately (0ms).
+    h.sup.fail();
+    expect(h.last().status).toBe("reconnecting");
+    h.sup.nudge();
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    expect(h.log).toEqual(["close", "probe", "connect"]);
+    h.sup.opened();
+    expect(h.sup.received("snapshot")).toBe(true);
+
+    // On a quiet half-open stream (> 4s since last frame), nudge() probes and
+    // proactively re-establishes with resync without waiting 45s for STALE_MS.
+    h.log.length = 0;
+    await h.advance(5_000);
+    h.sup.nudge();
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    expect(h.log).toEqual(["probe", "connect"]);
+    h.sup.opened();
+    expect(h.sup.received("snapshot")).toBe(true);
+  });
 });
