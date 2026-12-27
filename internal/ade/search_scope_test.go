@@ -315,14 +315,18 @@ func TestSearchRebuildsOnlyCommittedFinalRows(t *testing.T) {
 		return idx.savePage(t.Context(), row, page, reset, msgs)
 	}
 	full := strings.Repeat("한", searchMessageLimit-2) + "끝글잘림"
-	if err := save(true, historyMessage{ID: "", Text: "missingid"}, historyMessage{ID: "m", Text: "oldword"}, historyMessage{ID: "m", Text: "newword"}, historyMessage{ID: "long", Text: full}); err != nil {
+	oversized := strings.Repeat("a", searchMessageMaxBytes-4) + "경계초과잘림"
+	if err := save(true, historyMessage{ID: "", Text: "missingid"}, historyMessage{ID: "m", Text: "oldword"}, historyMessage{ID: "m", Text: "newword"}, historyMessage{ID: "long", Text: full}, historyMessage{ID: "huge", Text: oversized}); err != nil {
 		t.Fatal(err)
 	}
 	check("missingid", 0)
 	check("oldword", 0)
 	check("newword", 1)
 	check("끝글", 1)
-	check("잘림", 0)
+	// Overflow chunks index up to 128 KiB, including phrases crossing 4,000 runes,
+	// while text beyond searchMessageMaxBytes is capped.
+	check("잘림", 1)
+	check("초과잘림", 0)
 	// The last write of a page fails. Both the terms and the source rows
 	// must still describe the previously committed page.
 	if _, err := idx.db.Exec(`CREATE TRIGGER refuse_progress BEFORE INSERT ON message_index_progress BEGIN SELECT RAISE(ABORT,'fixture'); END`); err != nil {

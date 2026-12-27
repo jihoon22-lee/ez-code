@@ -114,6 +114,7 @@ func (s *State) sessionActivity(row Session, typ string, data, event obj) Sessio
 	case "session.compaction.ended":
 		next.Compaction = SessionCompaction{State: "ended", Reason: clippedText(str(data["reason"]), 40),
 			Started: row.Compaction.Started, Ended: eventTime(event)}
+		s.historyCache.invalidateSession(row.Key)
 	case "session.compaction.failed":
 		next.Compaction = SessionCompaction{State: "failed", Reason: clippedText(str(data["reason"]), 40),
 			Started: row.Compaction.Started, Ended: eventTime(event),

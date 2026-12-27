@@ -246,6 +246,7 @@ type workspaceDirectoryStamp struct {
 type workspaceTreeCursor struct {
 	Directory workspaceDirectoryStamp
 	Offset    int64
+	Cached    bool `json:",omitempty"`
 }
 
 func workspaceStamp(fd int) (workspaceDirectoryStamp, error) {
@@ -320,14 +321,14 @@ func workspaceTreePage(root *os.File, fd int, path string, stamp workspaceDirect
 			}
 			data = data[consumed:]
 			if scanned == workspaceTreeScanLimit {
-				return entries, &workspaceTreeCursor{stamp, offset}, nil
+				return entries, &workspaceTreeCursor{Directory: stamp, Offset: offset}, nil
 			}
 			scanned++
 			if name != "" && validWorkspacePath(name) && !strings.Contains(name, "/") {
 				var info unix.Stat_t
 				if err := unix.Fstatat(fd, name, &info, unix.AT_SYMLINK_NOFOLLOW); err == nil {
 					if len(entries) == workspaceTreePageSize {
-						return entries, &workspaceTreeCursor{stamp, offset}, nil
+						return entries, &workspaceTreeCursor{Directory: stamp, Offset: offset}, nil
 					}
 					itemPath := name
 					if path != "" {
@@ -483,7 +484,7 @@ func (s *State) fileRoutes(mux *http.ServeMux) {
 			return
 		}
 		defer root.Close()
-		entries, next, err := workspaceTree(root, path, cursor)
+		entries, next, err := workspaceTreeCached(s.treeCache, workspace, root, path, cursor)
 		if err != nil {
 			writeWorkspaceFileError(w, err)
 			return

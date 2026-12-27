@@ -1555,6 +1555,14 @@ func (a *piRPCAdapter) buildRoutes() {
 			http.NotFound(w, r)
 			return
 		}
+		if !s.filePending {
+			if handled, err := a.store.serveIndexedHistory(w, r, s.ID, s.ID, s.Directory, s.FilePath, nil); handled {
+				return
+			} else if err != nil {
+				serveAgentHistory(w, r, nil, err)
+				return
+			}
+		}
 		msgs, err := a.store.readHistory(s.ID, s.Directory, s.FilePath)
 		if s.filePending && s.FilePath != "" {
 			// Only a new session may have a reserved path without a file.

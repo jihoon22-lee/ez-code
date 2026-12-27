@@ -13,6 +13,7 @@ export interface DialogsSlice {
   projectSettingsId: string | null;
   /** The role presets; with a draft, the form of a new one that begins with it. */
   presetsDialog: { draft?: Partial<PresetDraft> } | null;
+  snippetsOpen: boolean;
   collaborateSessionKey: string | null;
   /** Which collaboration the dialog starts on. */
   collaborateAction: CollabAction;
@@ -23,6 +24,7 @@ export interface DialogsSlice {
   setAddProjectOpen: (open: boolean) => void;
   setProjectSettingsId: (projectId: string | null) => void;
   setPresetsDialog: (dialog: { draft?: Partial<PresetDraft> } | null) => void;
+  setSnippetsOpen: (open: boolean) => void;
   setCollaborateSessionKey: (sessionKey: string | null, action?: CollabAction) => void;
 }
 
@@ -34,6 +36,7 @@ export const createDialogsSlice: UISlice<DialogsSlice> = (set) => ({
   addProjectOpen: false,
   projectSettingsId: null,
   presetsDialog: null,
+  snippetsOpen: false,
   collaborateSessionKey: null,
   collaborateAction: "review",
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
@@ -43,6 +46,7 @@ export const createDialogsSlice: UISlice<DialogsSlice> = (set) => ({
   setAddProjectOpen: (addProjectOpen) => set({ addProjectOpen }),
   setProjectSettingsId: (projectSettingsId) => set({ projectSettingsId }),
   setPresetsDialog: (presetsDialog) => set({ presetsDialog }),
+  setSnippetsOpen: (snippetsOpen) => set({ snippetsOpen }),
   setCollaborateSessionKey: (collaborateSessionKey, action) => set({ collaborateSessionKey, collaborateAction: action ?? "review" }),
 });
 

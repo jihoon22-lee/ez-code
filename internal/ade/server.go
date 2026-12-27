@@ -429,6 +429,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.flowRoutes(mux)
 	s.pulls.routes(mux)
 	s.presetRoutes(mux)
+	s.snippetRoutes(mux)
 	s.a2a.version = releaseVersion()
 	s.a2aRoutes(mux)
 	s.terminalRoutes(mux)

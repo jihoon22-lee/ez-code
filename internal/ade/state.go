@@ -98,6 +98,8 @@ type State struct {
 	surfaces        *surfaceBroker
 	terminals       *terminalRegistry
 	watcher         *workspaceWatcher
+	treeCache       *workspaceTreeCache
+	historyCache    *historyPageCache
 	searchIndex     *messageSearchIndex
 	usage           *usageLedger
 	wakeQueue       chan struct{}
@@ -213,6 +215,8 @@ func newState() *State {
 	s := &State{store: &storeHealth{}, archives: map[archiveKey]bool{}, reviews: map[archiveKey]bool{}, attentionSecret: []byte(token()), inbox: map[attentionKey]*inboxEntry{}, deliveries: map[attentionKey]string{}, dirtyExecutions: map[string]bool{}, executions: map[string]*sessionExecution{}, cacheDirty: map[string]bool{}, projectLife: map[string]*orderedRWMutex[projectLifeLock]{}, scopeLocks: map[string]*scopeRefresh{}, submitting: map[string]bool{}, pushArmed: map[string]string{}, projects: map[string]Project{}, live: map[string]*textPreview{}, liveReasoning: map[string]*textPreview{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, broker: newSSEBroker(), wakeQueue: make(chan struct{}, 1)}
 	s.lifetime = context.Background()
 	s.trust = &configTrust{}
+	s.treeCache = newWorkspaceTreeCache(workspaceTreeCacheMaxEntries)
+	s.historyCache = newHistoryPageCache(historyPageCacheMaxBytes)
 	s.projectScope = newProjectScopeState()
 	s.savedGrants = newSavedGrantState()
 	s.projectScope.changed = func(string) {

@@ -20,7 +20,7 @@ export type { CollabAction } from "./ui/dialogs";
 export { adoptSharedDrafts } from "./ui/drafts";
 export type { SidebarFilter } from "./ui/list-filters";
 export { toolsWorkspaceInput, type RightTab } from "./ui/panels";
-export type { FileFocusTarget } from "./ui/requests";
+export type { FileFocusTarget, MessageFocusTarget } from "./ui/requests";
 export { canSplitFocused, getFocusedSessionKey, splitCandidateKey, type CollectionFilter, type MainView } from "./ui/screen";
 export { adoptSharedPins, applyDocumentPreferences, type ThemeMode } from "./ui/shared-preferences";
 
@@ -127,6 +127,7 @@ onStoreSwitch((changed) => {
   const ui = useUI.getState();
   const switched = (key?: string | null) => key && changed.has(providerOfSessionKey(key));
   if (switched(ui.pendingQuote?.sessionKey)) ui.clearQuote();
+  if (switched(ui.messageTarget?.sessionKey)) ui.clearMessageTarget();
   if (switched(ui.renamingKey)) ui.stopRename();
   if (switched(ui.collaborateSessionKey)) ui.setCollaborateSessionKey(null);
 }, "before");

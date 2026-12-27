@@ -133,12 +133,13 @@ func (f *purgeFixture) session(native string) Session {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	if err = f.s.searchIndex.writeMessages(tx, row, []historyMessage{{ID: "msg_" + native, Role: "user", Text: "private words of " + native}}, false); err == nil {
+	if err = f.s.searchIndex.writeMessages(tx, row, []historyMessage{{ID: "msg_" + native, Role: "user", Text: "private words of " + native + " " + strings.Repeat("x", searchMessageLimit+64) + " tail_" + native}}, false); err == nil {
 		err = tx.Commit()
 	}
 	if err != nil {
 		f.t.Fatal(err)
 	}
+	f.exec("INSERT INTO agent_history_offsets(file_path,dev,ino,size,mtime_ns,ctime_ns,native,cwd,leaf_id,entries,updated) VALUES(?,1,1,10,1,1,?,'','','[]',1)", "/tmp/"+native+".jsonl", native)
 	binding, err := promptBinding(f.scoped(), native)
 	if err != nil {
 		f.t.Fatal(err)
@@ -224,6 +225,11 @@ func (f *purgeFixture) stored(row Session) map[string]int {
 			f.t.Fatal(err)
 		}
 		counts["message_search_terms"] = terms
+		var chunkTerms int
+		if err := f.s.registry.db.QueryRow("SELECT count(*) FROM message_chunks_fts WHERE message_chunks_fts MATCH ?", `"tail_`+row.Native+`"`).Scan(&chunkTerms); err != nil {
+			f.t.Fatal(err)
+		}
+		counts["message_chunks_fts"] = chunkTerms
 	}
 	f.s.mu.Lock()
 	defer f.s.mu.Unlock()

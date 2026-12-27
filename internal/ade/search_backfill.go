@@ -65,8 +65,14 @@ func (idx *messageSearchIndex) savePage(ctx context.Context, row Session, p inde
 			if _, err = tx.Exec("DELETE FROM message_search_terms WHERE rowid IN (SELECT rowid FROM session_messages_index WHERE session=?)", row.storedKey()); err != nil {
 				return err
 			}
+			if _, err = tx.Exec("DELETE FROM message_chunks_fts WHERE rowid IN (SELECT rowid FROM session_message_chunks WHERE session=?)", row.storedKey()); err != nil {
+				return err
+			}
 		}
 		if _, err = tx.Exec("DELETE FROM session_messages_index WHERE session=?", row.storedKey()); err != nil {
+			return err
+		}
+		if _, err = tx.Exec("DELETE FROM session_message_chunks WHERE session=?", row.storedKey()); err != nil {
 			return err
 		}
 	}

@@ -1056,6 +1056,7 @@ func (s *State) checkpointRoutes(mux *http.ServeMux) {
 			reverted := restoreCheckpointTree(back, dir, before, true) == nil
 			stop()
 			invalidateBranchCache(dir)
+			s.treeCache.invalidateWorkspace(cp.Workspace)
 			s.emitWorkspaceChanged(cp.Workspace, "files", "git")
 			if reverted {
 				http.Error(w, "체크포인트로 복원하지 못해 복원 전 상태로 되돌렸습니다: "+err.Error(), http.StatusConflict)
@@ -1072,6 +1073,8 @@ func (s *State) checkpointRoutes(mux *http.ServeMux) {
 			writeJSON(w, obj{"message": mixedRestoreMessage(undo, err.Error()), "mixed": true, "undo": undo})
 			return
 		}
+		s.treeCache.invalidateWorkspace(cp.Workspace)
+		s.historyCache.invalidateSession(row.Key)
 		s.clearMixedRestore(row.storedKey())
 		invalidateBranchCache(dir)
 		s.emitWorkspaceChanged(cp.Workspace, "files", "git")

@@ -27,6 +27,7 @@ import {
   Search,
   Server,
   Settings,
+  Sparkles,
   Stethoscope,
   StickyNote,
   Sun,
@@ -61,6 +62,7 @@ export function CommandPalette() {
   const setOpen = useUI((s) => s.setCommandPaletteOpen);
 
   const projects = useAppStore((s) => s.projects);
+  const providers = useAppStore((s) => s.providers);
   const sessions = useAppStore((s) => (open ? s.sessions : NO_SESSIONS));
 
   const openOverview = useUI((s) => s.openOverview);
@@ -75,6 +77,7 @@ export function CommandPalette() {
   const setWorkDialog = useUI((s) => s.setWorkDialog);
   const setAddProjectOpen = useUI((s) => s.setAddProjectOpen);
   const setSettingsOpen = useUI((s) => s.setSettingsOpen);
+  const setSnippetsOpen = useUI((s) => s.setSnippetsOpen);
   const setAttentionOpen = useUI((s) => s.setAttentionOpen);
   const toggleLeftSidebar = useUI((s) => s.toggleLeftSidebar);
   const toggleTools = useUI((s) => s.toggleTools);
@@ -90,12 +93,16 @@ export function CommandPalette() {
   const terminalDockedBottom = useUI((s) => s.terminalDockedBottom);
   const openTool = useUI((s) => s.openTool);
   const jumpToFile = useUI((s) => s.jumpToFile);
+  const jumpToMessage = useUI((s) => s.jumpToMessage);
   const theme = useUI((s) => s.theme);
   const setTheme = useUI((s) => s.setTheme);
   const reducedMotion = useUI((s) => s.reducedMotion);
   const setReducedMotion = useUI((s) => s.setReducedMotion);
 
   const [query, setQuery] = useState("");
+  const [filterProject, setFilterProject] = useState("");
+  const [filterProvider, setFilterProvider] = useState("");
+  const [filterPeriod, setFilterPeriod] = useState<"" | "1d" | "7d" | "30d">("");
   const [files, setFiles] = useState<{ lookup: string; hits: QuickFileHit[] }>();
   const [results, setResults] = useState<{ lookup: string; data: PaletteSearch }>();
   const owners = useAppStore((s) => s.providers.map((p) => [p.id, p.epoch, p.storageScope].join("/")).join("|"));
@@ -104,16 +111,33 @@ export function CommandPalette() {
   const focusedWorkspaceId = useToolsWorkspace().workspace?.id ?? "";
 
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
-  // Scope results to the active query, workspace and provider stores,
+  // Scope results to the active query, filters, workspace and provider stores,
   // including during debounce and while waiting for pointerup.
   const q = query.trim();
-  const lookup = JSON.stringify([q, focusedWorkspaceId, owners]);
+  const lookup = JSON.stringify([q, filterProject, filterProvider, filterPeriod, focusedWorkspaceId, owners]);
   const response = results?.lookup === lookup ? results.data : undefined;
   const coverage = response?.messageCoverage;
   const fileHits = files?.lookup === lookup ? files.hits : [];
+  const filteredSessions = useMemo(() => {
+    if (!filterProject && !filterProvider && !filterPeriod) return sessions;
+    const cutoff =
+      filterPeriod === "1d"
+        ? Date.now() - 86_400_000
+        : filterPeriod === "7d"
+          ? Date.now() - 7 * 86_400_000
+          : filterPeriod === "30d"
+            ? Date.now() - 30 * 86_400_000
+            : 0;
+    return sessions.filter((s) => {
+      if (filterProject && s.project !== filterProject) return false;
+      if (filterProvider && s.provider !== filterProvider) return false;
+      if (cutoff > 0 && (s.updated ?? 0) < cutoff) return false;
+      return true;
+    });
+  }, [sessions, filterProject, filterProvider, filterPeriod]);
   const hits = useMemo(
-    () => paletteResults(sessions, projectMap, q, response),
-    [sessions, projectMap, q, response],
+    () => paletteResults(filteredSessions, projectMap, q, response),
+    [filteredSessions, projectMap, q, response],
   );
   const tasks = useWork((s) => s.tasks);
   const notes = useWork((s) => s.notes);
@@ -123,6 +147,9 @@ export function CommandPalette() {
   useEffect(() => {
     if (!open) {
       setQuery("");
+      setFilterProject("");
+      setFilterProvider("");
+      setFilterPeriod("");
       setFiles(undefined);
       setResults(undefined);
     }
@@ -178,7 +205,14 @@ export function CommandPalette() {
           })
           .catch(() => { /* ignore aborted or unavailable */ });
       }
-      void api<PaletteSearch>(`/api/search?q=${encodeURIComponent(q)}`, { signal: controller.signal })
+      const searchParams = new URLSearchParams({ q });
+      if (filterProject) searchParams.set("project", filterProject);
+      if (filterProvider) searchParams.set("provider", filterProvider);
+      if (filterPeriod) {
+        const days = filterPeriod === "1d" ? 1 : filterPeriod === "7d" ? 7 : 30;
+        searchParams.set("from", String(Date.now() - days * 86_400_000));
+      }
+      void api<PaletteSearch>(`/api/search?${searchParams.toString()}`, { signal: controller.signal })
         .then((res) => {
           if (controller.signal.aborted) return;
           showResults(() => {
@@ -192,7 +226,7 @@ export function CommandPalette() {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [open, q, lookup, focusedWorkspaceId]);
+  }, [open, q, lookup, focusedWorkspaceId, filterProject, filterProvider, filterPeriod]);
 
   const run = (fn: () => void) => {
     setOpen(false);
@@ -214,7 +248,11 @@ export function CommandPalette() {
       window.removeEventListener("pointerdown", track, true);
     };
   }, [open]);
-  const openFromPalette = (key: string) => run(() => openSession(key, modifierRef.current ? "other" : undefined));
+  const openFromPalette = (key: string, messageId?: string) =>
+    run(() => {
+      openSession(key, modifierRef.current ? "other" : undefined);
+      if (messageId) jumpToMessage(key, messageId, q);
+    });
   const { parentOf } = getSessionForest(useAppStore((s) => s.listed));
   const sessionContext = (key: string, project: string) => {
     const parent = parentOf.get(key);
@@ -252,9 +290,70 @@ export function CommandPalette() {
               </button>
             </div>
 
+            {(q.length >= 2 || filterProject || filterProvider || filterPeriod) && (
+              <div className="flex flex-wrap items-center gap-1.5 px-3 py-2 border-b border-border bg-panel2/30 text-[12px]">
+                {projects.length > 1 && (
+                  <select
+                    aria-label="프로젝트 필터"
+                    value={filterProject}
+                    onChange={(e) => setFilterProject(e.target.value)}
+                    className="h-6 rounded border border-border bg-panel px-1.5 text-[12px] text-text outline-none"
+                  >
+                    <option value="">전체 프로젝트</option>
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {providers.length > 1 && (
+                  <select
+                    aria-label="Provider 필터"
+                    value={filterProvider}
+                    onChange={(e) => setFilterProvider(e.target.value)}
+                    className="h-6 rounded border border-border bg-panel px-1.5 text-[12px] text-text outline-none"
+                  >
+                    <option value="">전체 Provider</option>
+                    {providers.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name || p.id}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <select
+                  aria-label="기간 필터"
+                  value={filterPeriod}
+                  onChange={(e) => setFilterPeriod(e.target.value as "" | "1d" | "7d" | "30d")}
+                  className="h-6 rounded border border-border bg-panel px-1.5 text-[12px] text-text outline-none"
+                >
+                  <option value="">전체 기간</option>
+                  <option value="1d">최근 24시간</option>
+                  <option value="7d">최근 7일</option>
+                  <option value="30d">최근 30일</option>
+                </select>
+                {(filterProject || filterProvider || filterPeriod) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFilterProject("");
+                      setFilterProvider("");
+                      setFilterPeriod("");
+                    }}
+                    className="text-[12px] text-accent hover:underline cursor-pointer px-1"
+                  >
+                    필터 초기화
+                  </button>
+                )}
+              </div>
+            )}
+
             {coverage && (
               <p className="px-3 pt-2 text-[12px] text-dim">
-                대화 색인 {coverage.complete}/{coverage.sessions}세션 · 메시지당 처음 {coverage.characters.toLocaleString()}자
+                {coverage.chunked
+                  ? `대화 색인 ${coverage.complete}/${coverage.sessions}세션 · 메시지당 최대 ${Math.round((coverage.maxBytes ?? 131072) / 1024)}KB 본문`
+                  : `대화 색인 ${coverage.complete}/${coverage.sessions}세션 · 메시지당 처음 ${coverage.characters.toLocaleString()}자`}
               </p>
             )}
             <Command.List
@@ -300,15 +399,15 @@ export function CommandPalette() {
 
               {hits.messages.length > 0 && (
                 <Command.Group heading="대화 내용 일치" className={GROUP_HEADING_CLS}>
-                  {hits.messages.map(({ session: s, label, score }) => (
+                  {hits.messages.map(({ session: s, label, score, messageId }) => (
                     <CmdItem
-                      key={s.key}
+                      key={`${s.key}:${messageId ?? "msg"}`}
                       icon={<MessageSquare size={14} />}
                       label={label}
                       meta={s.title || projectMap.get(s.project) || s.key}
                       searchValue={s.key}
                       match={[q, score]}
-                      onSelect={() => openFromPalette(s.key)}
+                      onSelect={() => openFromPalette(s.key, messageId)}
                     />
                   ))}
                 </Command.Group>
@@ -342,6 +441,7 @@ export function CommandPalette() {
                 <CmdItem icon={<Server size={14} />} label="Provider 관리" onSelect={() => run(openProviders)} />
                 <CmdItem icon={<BarChart3 size={14} />} label="사용량 보기 (토큰 차트 · 세션별 표)" onSelect={() => run(openUsage)} />
                 <CmdItem icon={<CalendarClock size={14} />} label="예약 열기" onSelect={() => run(() => openSchedules())} />
+                <CmdItem icon={<Sparkles size={14} />} label="프롬프트 스니펫 관리" onSelect={() => run(() => setSnippetsOpen(true))} />
                 <CmdItem icon={<Stethoscope size={14} />} label="진단 열기" onSelect={() => run(openDiagnostics)} />
                 <CmdItem icon={<Settings size={14} />} label="설정 열기" onSelect={() => run(() => setSettingsOpen(true))} />
               </Command.Group>

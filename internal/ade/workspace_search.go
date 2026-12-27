@@ -320,7 +320,27 @@ func (s *State) workspaceSearch(w http.ResponseWriter, r *http.Request) {
 	var matches []reviewMatch
 	var partial bool
 	if mode == "name" {
-		matches, partial, err = workspaceNameMatches(r.Context(), root, q, limit)
+		if s.treeCache != nil {
+			files, flatPartial, flatErr := workspaceFlatFilesCached(r.Context(), s.treeCache, ws, root)
+			if flatErr != nil {
+				err = flatErr
+			} else {
+				needle := strings.ToLower(q)
+				matches = []reviewMatch{}
+				partial = flatPartial
+				for _, e := range files {
+					if strings.Contains(strings.ToLower(e.Path), needle) {
+						if len(matches) >= limit {
+							partial = true
+							break
+						}
+						matches = append(matches, reviewMatch{Path: e.Path})
+					}
+				}
+			}
+		} else {
+			matches, partial, err = workspaceNameMatches(r.Context(), root, q, limit)
+		}
 	} else {
 		matches, partial, err = workspaceTextSearch(r.Context(), ws.Directory, root, q, limit)
 	}

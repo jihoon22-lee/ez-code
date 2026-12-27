@@ -1210,6 +1210,41 @@ export function ChatPane({
       ? groupedTurns[searchMatchIndices[searchCursor % searchMatchIndices.length]]?.id ?? ""
       : "";
 
+  // Global search jump-to-message: auto-pages older history (up to 20 pages)
+  // until the target messageId enters displayMessages, then scrolls & flashes.
+  const messageTarget = useUI((s) => (s.messageTarget?.sessionKey === session.key ? s.messageTarget : null));
+  const [jumpedTurnId, setJumpedTurnId] = useState("");
+  const jumpPagesRef = useRef<{ seq: number; loaded: number }>({ seq: 0, loaded: 0 });
+  const loadOlderRef = useRef(loadOlder);
+  loadOlderRef.current = loadOlder;
+  useEffect(() => {
+    if (!messageTarget) return;
+    if (jumpPagesRef.current.seq !== messageTarget.seq) {
+      jumpPagesRef.current = { seq: messageTarget.seq, loaded: 0 };
+    }
+    const targetId = messageTarget.messageId;
+    const turnIdx = groupedTurns.findIndex(
+      (t) => t.id === targetId || (t.kind === "assistant" && t.messageIds.includes(targetId)),
+    );
+    if (turnIdx >= 0) {
+      const turn = groupedTurns[turnIdx];
+      rowVirtualizer.current?.scrollToIndex(turnIdx, { align: "center" });
+      setJumpedTurnId(turn.id);
+      useUI.getState().clearMessageTarget();
+      const timer = window.setTimeout(() => {
+        setJumpedTurnId((cur) => (cur === turn.id ? "" : cur));
+      }, 3000);
+      return () => window.clearTimeout(timer);
+    }
+    if (loading || loadingOlder) return;
+    if (olderCursor && jumpPagesRef.current.loaded < 20) {
+      jumpPagesRef.current.loaded += 1;
+      void loadOlderRef.current();
+    } else {
+      useUI.getState().clearMessageTarget();
+    }
+  }, [messageTarget, groupedTurns, loading, loadingOlder, olderCursor]);
+
   const jumpToSearchMatch = useCallback(
     (nextCursor: number) => {
       if (searchMatchIndices.length === 0) return;
@@ -1722,7 +1757,7 @@ export function ChatPane({
                     attentionItems={turnAttention}
                     streaming={isTurnStreaming}
                     cutShort={runCut && turn.kind === "assistant" && index === groupedTurns.length - 1}
-                    highlighted={Boolean(activeMatchTurnId && turn.id === activeMatchTurnId)}
+                    highlighted={Boolean((activeMatchTurnId && turn.id === activeMatchTurnId) || (jumpedTurnId && turn.id === jumpedTurnId))}
                     checkpointId={turn.kind === "user" ? checkpointByUserTurn.get(turn.id)?.id : undefined}
                     checkpointUnavailable={turn.kind === "user" ? checkpointByUserTurn.get(turn.id)?.unavailable : undefined}
                     onRetry={handleRetryMessage}

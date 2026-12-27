@@ -12,10 +12,26 @@ export interface SearchItem {
   provider?: string;
 }
 
+export interface PaletteMessageHit {
+  session: string;
+  project: string;
+  provider?: string;
+  messageId?: string;
+  title?: string;
+  snippet: string;
+  updated?: number;
+}
+
 export interface PaletteSearch {
   items?: SearchItem[];
-  messages?: { session: string; project: string; title?: string; snippet: string }[];
-  messageCoverage?: { complete: number; sessions: number; characters: number };
+  messages?: PaletteMessageHit[];
+  messageCoverage?: {
+    complete: number;
+    sessions: number;
+    characters: number;
+    maxBytes?: number;
+    chunked?: boolean;
+  };
 }
 
 interface PaletteHit {
@@ -23,6 +39,7 @@ interface PaletteHit {
   session: Session;
   label: string;
   score: number;
+  messageId?: string;
 }
 
 // One destination per session. A server hit may match a path, a task or
@@ -61,7 +78,7 @@ export function paletteResults(
     for (const item of response?.messages ?? []) {
       const s = visible.get(item.session);
       if (s && s.project === item.project && item.snippet) {
-        add({ kind: "message", session: s, label: item.snippet, score: 0.9 });
+        add({ kind: "message", session: s, label: item.snippet, score: 0.9, messageId: item.messageId });
       }
     }
   }

@@ -129,6 +129,7 @@ func (s *State) writeWorkspaceFile(w http.ResponseWriter, r *http.Request) {
 	if st, err := workspaceLstat(root, in.Path); err == nil {
 		mtime = st.Mtim.Sec*1000 + st.Mtim.Nsec/1e6
 	}
+	s.treeCache.invalidatePaths(workspace.ID, []string{in.Path})
 	writeJSON(w, obj{
 		"path":  in.Path,
 		"size":  len(data),
@@ -215,41 +216,17 @@ func (s *State) listWorkspaceFilesFlat(w http.ResponseWriter, r *http.Request) {
 	}
 	defer root.Close()
 
-	dirs := []string{""}
-	entries := []workspaceEntry{}
-	visited := 0
-	for len(dirs) > 0 && len(entries) < limit && visited < workspaceTreeScanLimit {
-		dir := dirs[0]
-		dirs = dirs[1:]
-		var cursor *workspaceTreeCursor
-		for {
-			if r.Context().Err() != nil {
-				return
-			}
-			page, next, err := workspaceTree(root, dir, cursor)
-			if err != nil {
-				break
-			}
-			for _, e := range page {
-				visited++
-				if visited > workspaceTreeScanLimit || len(entries) >= limit {
-					break
-				}
-				if e.Kind == "directory" {
-					if !skipSearchDirs[e.Name] {
-						dirs = append(dirs, e.Path)
-					}
-					continue
-				}
-				if e.Kind == "file" {
-					entries = append(entries, e)
-				}
-			}
-			if next == nil || len(entries) >= limit || visited >= workspaceTreeScanLimit {
-				break
-			}
-			cursor = next
-		}
+	files, _, err := workspaceFlatFilesCached(r.Context(), s.treeCache, workspace, root)
+	if err != nil {
+		writeWorkspaceFileError(w, err)
+		return
+	}
+	entries := files
+	if len(entries) > limit {
+		entries = entries[:limit]
+	}
+	if entries == nil {
+		entries = []workspaceEntry{}
 	}
 	writeJSON(w, obj{"entries": entries})
 }
@@ -347,6 +324,7 @@ func (s *State) createWorkspaceEntry(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		s.treeCache.invalidatePaths(workspace.ID, []string{in.Path})
 		w.WriteHeader(http.StatusCreated)
 		writeJSON(w, obj{"path": in.Path, "kind": "directory"})
 		return
@@ -361,6 +339,7 @@ func (s *State) createWorkspaceEntry(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	s.treeCache.invalidatePaths(workspace.ID, []string{in.Path})
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	writeJSON(w, obj{"path": in.Path, "kind": "file", "size": len(data), "etag": fileContentETag(data)})
@@ -440,6 +419,7 @@ func (s *State) renameWorkspaceEntry(w http.ResponseWriter, r *http.Request) {
 		writeWorkspaceFileError(w, err)
 		return
 	}
+	s.treeCache.invalidatePaths(workspace.ID, []string{in.From, in.To})
 	writeJSON(w, obj{"from": in.From, "to": in.To})
 }
 
@@ -496,5 +476,6 @@ func (s *State) deleteWorkspaceEntry(w http.ResponseWriter, r *http.Request) {
 		writeWorkspaceFileError(w, err)
 		return
 	}
+	s.treeCache.invalidatePaths(workspace.ID, []string{path})
 	w.WriteHeader(http.StatusNoContent)
 }

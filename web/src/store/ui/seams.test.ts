@@ -121,6 +121,8 @@ const CASES: Record<ActionName, { args: unknown[]; changes: string[]; updates: n
 
   jumpToFile: { args: ["w2", "a.go", { line: 3 }], changes: ["rightSidebarOpen", "toolsScope", "fileTarget"], updates: 1, stores: true },
   clearFileTarget: { args: [], changes: ["fileTarget"], updates: 1, stores: false },
+  jumpToMessage: { args: ["a~1", "msg_9", "needle"], changes: ["messageTarget"], updates: 1, stores: false },
+  clearMessageTarget: { args: [], changes: ["messageTarget"], updates: 1, stores: false },
   insertQuote: { args: ["a~1", "@a.go"], changes: ["pendingQuote"], updates: 1, stores: false },
   clearQuote: { args: [], changes: ["pendingQuote"], updates: 1, stores: false },
   triggerInlineAction: { args: ["a~1", "send", "hello"], changes: ["pendingInlineAction"], updates: 1, stores: false },
@@ -141,6 +143,7 @@ const CASES: Record<ActionName, { args: unknown[]; changes: string[]; updates: n
   setAddProjectOpen: { args: [true], changes: ["addProjectOpen"], updates: 1, stores: false },
   setProjectSettingsId: { args: ["p1"], changes: ["projectSettingsId"], updates: 1, stores: false },
   setPresetsDialog: { args: [{}], changes: ["presetsDialog"], updates: 1, stores: false },
+  setSnippetsOpen: { args: [true], changes: ["snippetsOpen"], updates: 1, stores: false },
   setCollaborateSessionKey: { args: ["a~1", "compare"], changes: ["collaborateSessionKey", "collaborateAction"], updates: 1, stores: false },
 };
 
@@ -173,6 +176,7 @@ beforeEach(() => {
     workItem: { kind: "task", project: "p2", id: "t0" },
     workDialog: { kind: "remove-note", note: { project: "p2", id: "n0", title: "n" } },
     fileTarget: { workspaceId: "w1", path: "b.go", seq: 1 },
+    messageTarget: { sessionKey: "a~1", messageId: "msg_1", seq: 6 },
     pendingQuote: { sessionKey: "a~1", text: "@b.go", seq: 2 },
     pendingInlineAction: { sessionKey: "a~1", mode: "prefill", text: "draft", seq: 5 },
     pendingTerminalCommand: { workspaceId: "w1", command: "pwd", seq: 3, at: 1 },
