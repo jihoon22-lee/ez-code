@@ -142,3 +142,25 @@
 **한계**
 
 - v0.13.0 이하 이전 릴리스로의 롤백 시에는 이전 바이너리가 `detached-pty-v1`을 알지 못하므로 안전을 위해 기존처럼 열린 터미널이 있으면 롤백을 차단한다. Git Hunk 부분 스테이징·3-Way 충돌 해결·멀티 탭 파일 뷰어·외부 에디터 열기는 Phase 4에서 구현한다.
+
+## v0.14.0 · Phase 4 · Git 실전 마감, 멀티 탭 파일 뷰어와 외부 에디터 열기
+
+**변경**
+
+- **Git 고급 API (`git-advanced-v1`)**: `internal/ade/workspace_git_advanced.go`, `workspace_git.go`, `gateway.go`, `ipc_test.go`에 3-Way 병합 충돌 조회·해결(`GET /git/conflicts`, `GET /git/conflicts/file` `:1:`/`:2:`/`:3:` + 작업 트리 ETag, `POST /git/conflicts/resolve` 원자적 저장·스테이징), 브랜치 목록·생성·안전/강제 삭제(`GET/POST/DELETE /git/branches`), 확장 커밋 이력 페이징(`GET /git/log?limit=60&skip=...`)을 추가하고 `GET /git` 응답에 `conflicts` 목록을 포함했다.
+- **Git 패널 실전 마감**: `web/src/components/tools/git-diff.ts`, `GitConflictResolver.tsx`, `GitPanel.tsx`에 Unified/Split Diff 뷰어 블록별 `이 블록 스테이징`·`이 블록 해제`·`이 블록 되돌리기`(기존 `/git/hunk` 연동), 충돌 배너 및 3-Way 충돌 해결기(블록별 `현재(Ours)`/`상대(Theirs)`/`둘 다`/`직접 편집`, 3-Way 원본 비교, 1클릭 `에이전트에게 맡기기` 프롬프트 삽입), 브랜치 생성·삭제 패널과 60건 이상 커밋 이력 확장 보기를 추가했다.
+- **멀티 탭 파일 뷰어, 파일 내 검색과 추가 문법 강조**: `web/src/store/editor-buffers.ts`, `EditorTabs.tsx`, `editor-search.ts`, `editor-languages.ts`, `FilesPanel.tsx`에 워크스페이스당 최대 12개 멀티 탭(미저장 버퍼·스크롤·커서 위치 독립 보존, 미저장 탭 닫기 확인, 중클릭/버튼/`Alt+W` 닫기), CodeMirror 6 기반 파일 내 검색(`Ctrl/Cmd+F`, 대소문자 구분, 일치 강조·이전/다음 이동)과 지연 로드 추가 언어 하이라이팅(Shell, SQL, TOML, C/C++, Dockerfile — 신규 npm 의존성 0개)을 추가했다.
+- **외부 에디터에서 열기**: `web/src/lib/external-editor.ts`, `ui-persist.ts`, `shared-preferences.ts`, `SettingsModal.tsx`, `file-menus.tsx`, `FilesPanel.tsx`에 `VS Code`(`vscode://`), `Cursor`(`cursor://`), `Zed`(`zed://`) 및 사용자 지정 URI 템플릿(위험 스킴 차단) 설정과 파일 헤더(현재 줄 번호 포함)·파일 트리 메뉴 1클릭 실행 버튼을 추가했다.
+
+**검증**
+
+- `go vet -tags sqlite_fts5 ./...`, `go test -race -tags sqlite_fts5 -run 'TestGit|TestWorkspaceGit|TestEveryRoute|TestGatewayRequires|TestIPC' ./internal/ade/...` 및 비-FTS5 테스트 통과:
+  - 실제 Git 병합 충돌 생성 → `GET /git` `conflicts` → `GET /git/conflicts/file`(`:1:`/`:2:`/`:3:`+ETag) → 오래된 ETag `409`/`.git` 경로 `400` 거절 → `POST /git/conflicts/resolve` 원자적 저장·스테이징 및 충돌 해제 검증.
+  - 슬래시 포함 브랜치 생성·전환·현재/미병합 브랜치 삭제 거절(`409`)·강제 삭제(`204`) 및 커밋 이력 페이징(`limit`/`skip`/`hasMore`) 검증.
+  - `TestEveryRouteReachesNativeOnlyThroughTheGate`(179개 라우트), `TestGatewayRequiresTheFeaturesTheWebDoesNotCheck`(`git-advanced-v1`) 통과.
+- `pnpm -C web run build && pnpm -C web run lint && pnpm -C web test && (cd web && node tests/entry-size.mjs)`: 250개 파일 2,237개 테스트 통과(ESLint 경고 0건). 초기 JS `raw 771,262B / gzip 243,917B (<=250KB) / zstd 211,275B (<=220KB)`.
+- `python3 scripts/check-release-docs.py` 통과.
+
+**한계**
+
+- 멀티 탭의 코드 편집기 상태는 페이지 새로고침 시까지 브라우저 메모리에 유지된다(디스크 임시 자동 저장은 하지 않으며, 이탈 시 `beforeunload` 경고를 유지한다). 설치된 CLI 자동 감지 온보딩, `scripts/dev open`·QR 페어링, 앱 내 업데이터, 로컬 단가표·예산 경고는 Phase 5에서 구현한다.

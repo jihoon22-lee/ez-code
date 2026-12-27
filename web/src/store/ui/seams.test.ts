@@ -58,6 +58,8 @@ const CASES: Record<ActionName, { args: unknown[]; changes: string[]; updates: n
   setReducedMotion: { args: [true], changes: ["reducedMotion"], updates: 1, stores: true },
   setDesktopNotifications: { args: [true], changes: ["desktopNotifications"], updates: 1, stores: true },
   setRichUIGuide: { args: [false], changes: ["richUIGuide"], updates: 1, stores: true },
+  setExternalEditor: { args: ["cursor"], changes: ["externalEditor"], updates: 1, stores: true },
+  setExternalEditorTemplate: { args: ["zed://file{path}:{line}"], changes: ["externalEditorTemplate"], updates: 1, stores: true },
   setRunningSendMode: { args: ["steer"], changes: ["runningSendMode"], updates: 1, stores: true },
   setProjectsCollapsed: { args: [["p2"], true], changes: ["collapsedProjects"], updates: 1, stores: true },
   toggleProjectCollapsed: { args: ["p1"], changes: ["collapsedProjects"], updates: 1, stores: true },
@@ -219,7 +221,7 @@ describe("every action of the UI store", () => {
 describe("the shared preferences", () => {
   // Only these actions are meant to reach the state every browser tab shares.
   const REACHES_SHARED = new Set<ActionName>([
-    "setTheme", "setReducedMotion", "setDesktopNotifications", "setRichUIGuide", "setRunningSendMode",
+    "setTheme", "setReducedMotion", "setDesktopNotifications", "setRichUIGuide", "setExternalEditor", "setExternalEditorTemplate", "setRunningSendMode",
     "setProjectsCollapsed", "toggleProjectCollapsed", "togglePinSession", "toggleSessionExpanded",
     // Crossings: a pick of the tools' worktree is remembered for the Project,
     // pruning drops pins and unfolded rows of gone sessions, and revealing a

@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
-import { Bell, ChevronRight, Cpu, Keyboard, Laptop, LayoutGrid, LogOut, Monitor, Moon, Server, Sun, Trash2, UserCog } from "lucide-react";
+import { Bell, ChevronRight, Code2, Cpu, Keyboard, Laptop, LayoutGrid, LogOut, Monitor, Moon, Server, Sun, Trash2, UserCog } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
+import { EXTERNAL_EDITOR_OPTIONS, type ExternalEditorPreset } from "../../lib/external-editor";
 import { cn } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
 import { useUI, type ThemeMode } from "../../store/ui-store";
 import { Modal } from "../../ui/dialog";
-import { Button, Kbd, Switch } from "../../ui/primitives";
+import { Button, Input, Kbd, Switch } from "../../ui/primitives";
 import { PANE_TERMS } from "../../lib/pane-terms";
 import { shortcutLabel } from "../../lib/shortcuts";
 import { PushSection } from "../settings/PushSection";
@@ -30,6 +31,10 @@ export function SettingsModal() {
   const setDesktopNotifications = useUI((s) => s.setDesktopNotifications);
   const richUIGuide = useUI((s) => s.richUIGuide);
   const setRichUIGuide = useUI((s) => s.setRichUIGuide);
+  const externalEditor = useUI((s) => s.externalEditor);
+  const setExternalEditor = useUI((s) => s.setExternalEditor);
+  const externalEditorTemplate = useUI((s) => s.externalEditorTemplate);
+  const setExternalEditorTemplate = useUI((s) => s.setExternalEditorTemplate);
   const features = useAppStore((s) => s.features);
   const openProviders = useUI((s) => s.openProviders);
   const setPresetsDialog = useUI((s) => s.setPresetsDialog);
@@ -193,6 +198,48 @@ export function SettingsModal() {
 
         {/* Web Push to this device (Daemon feature push-v1) */}
         <PushSection />
+
+        {/* External Editor Launch */}
+        <div className="space-y-2">
+          <div className="flex items-center gap-1.5 text-[12px] font-semibold text-dim">
+            <Code2 size={13} /> 외부 에디터에서 열기
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+            {EXTERNAL_EDITOR_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setExternalEditor(opt.id as ExternalEditorPreset)}
+                className={cn(
+                  "h-8 px-2 rounded-md text-[12px] font-medium border transition-colors cursor-pointer",
+                  externalEditor === opt.id
+                    ? "bg-accent/15 text-accent border-accent/45"
+                    : "bg-panel2 text-dim border-border hover:text-text",
+                )}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          {externalEditor === "custom" ? (
+            <div className="space-y-1">
+              <Input
+                aria-label="사용자 지정 외부 에디터 URI 템플릿"
+                value={externalEditorTemplate}
+                onChange={(e) => setExternalEditorTemplate(e.target.value)}
+                placeholder="예: subl://open?url=file://{path}&line={line}"
+                className="h-8 text-[12px] font-mono"
+              />
+              <div className="text-[12px] text-faint">
+                사용 가능한 자리 표시자: <code>{"{path}"}</code>, <code>{"{line}"}</code>, <code>{"{col}"}</code>
+              </div>
+            </div>
+          ) : (
+            <div className="text-[12px] text-faint">
+              파일 패널 헤더와 컨텍스트 메뉴에서 한 번의 클릭으로 현재 파일과 줄 번호를 로컬 에디터로 엽니다.
+            </div>
+          )}
+        </div>
 
         {/* Shortcuts */}
         <div className="space-y-2">

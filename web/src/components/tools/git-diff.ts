@@ -137,3 +137,240 @@ export function buildSplitDiffRows(lines: GitDiffRow[]): SplitDiffRow[] {
   }
   return rows;
 }
+
+export interface GitDiffHunk {
+  index: number;
+  header: string;
+  patch: string;
+  /** Row index inside parseUnifiedDiff(raw) where this hunk starts. */
+  rowIndex: number;
+}
+
+/**
+ * Splits a single-file unified diff into standalone patches, one per `@@` hunk,
+ * suitable for `POST /api/workspaces/{workspace}/git/hunk`. Returns `[]` for
+ * multi-file diffs or merge combined diffs where per-hunk apply is not defined.
+ */
+export function parseUnifiedDiffHunks(raw: string): GitDiffHunk[] {
+  if (!raw) return [];
+  const lines = raw.split("\n");
+  if (lines[lines.length - 1] === "") lines.pop();
+
+  const headerLines: string[] = [];
+  const hunks: GitDiffHunk[] = [];
+  let diffHeaders = 0;
+  let sawFirstHunk = false;
+  let oldLeft = 0;
+  let newLeft = 0;
+  let afterContent = false;
+  let rowIndex = 0;
+  let current: { index: number; header: string; lines: string[]; rowIndex: number } | null = null;
+
+  const flush = () => {
+    if (!current || headerLines.length === 0) return;
+    hunks.push({
+      index: current.index,
+      header: current.header,
+      patch: [...headerLines, ...current.lines].join("\n") + "\n",
+      rowIndex: current.rowIndex,
+    });
+    current = null;
+  };
+
+  for (const line of lines) {
+    if (COMBINED_HEADER.test(line)) return [];
+    if (line.startsWith("\\") && (afterContent || oldLeft > 0 || newLeft > 0)) {
+      current?.lines.push(line);
+      rowIndex++;
+      continue;
+    }
+    if (oldLeft > 0 || newLeft > 0) {
+      const mark = line[0];
+      if (mark === "+" && newLeft > 0) {
+        current?.lines.push(line);
+        newLeft--;
+        rowIndex++;
+        continue;
+      }
+      if (mark === "-" && oldLeft > 0) {
+        current?.lines.push(line);
+        oldLeft--;
+        rowIndex++;
+        continue;
+      }
+      if ((mark === " " || line === "") && oldLeft > 0 && newLeft > 0) {
+        current?.lines.push(line === "" ? " " : line);
+        oldLeft--;
+        newLeft--;
+        rowIndex++;
+        continue;
+      }
+      oldLeft = 0;
+      newLeft = 0;
+    }
+    afterContent = false;
+    const hunk = HUNK_HEADER.exec(line);
+    if (hunk) {
+      flush();
+      sawFirstHunk = true;
+      oldLeft = hunk[2] === undefined ? 1 : Number(hunk[2]);
+      newLeft = hunk[4] === undefined ? 1 : Number(hunk[4]);
+      current = { index: hunks.length, header: line, lines: [line], rowIndex };
+      rowIndex++;
+      afterContent = true;
+      continue;
+    }
+    if (line.startsWith("diff --git ")) {
+      diffHeaders++;
+      if (diffHeaders > 1) return [];
+    }
+    if (!sawFirstHunk) {
+      headerLines.push(line);
+    }
+  }
+  flush();
+  // Require at least `---` and `+++` headers for a valid git apply patch.
+  const hasOld = headerLines.some((l) => l.startsWith("--- "));
+  const hasNew = headerLines.some((l) => l.startsWith("+++ "));
+  return hasOld && hasNew ? hunks : [];
+}
+
+export type ConflictChoice = "unresolved" | "ours" | "theirs" | "both" | "custom";
+
+export interface ConflictCommonBlock {
+  kind: "common";
+  id: string;
+  text: string;
+}
+
+export interface ConflictRegionBlock {
+  kind: "conflict";
+  id: string;
+  oursLabel: string;
+  theirsLabel: string;
+  ours: string;
+  base?: string;
+  theirs: string;
+  raw: string;
+  choice: ConflictChoice;
+  customText: string;
+}
+
+export type ConflictBlock = ConflictCommonBlock | ConflictRegionBlock;
+
+export function hasConflictMarkers(text: string): boolean {
+  return /^<{7}\s/m.test(text) && /^={7}$/m.test(text) && /^>{7}\s/m.test(text);
+}
+
+/**
+ * Parses standard Git (`<<<<<<<` / `=======` / `>>>>>>>`) and diff3 (`|||||||`)
+ * conflict blocks from a working-tree file so each block can be resolved independently.
+ */
+export function parseConflictBlocks(working: string): ConflictBlock[] {
+  if (!working) return [];
+  const lines = working.split("\n");
+  const blocks: ConflictBlock[] = [];
+  let common: string[] = [];
+  let seq = 0;
+
+  const flushCommon = () => {
+    if (common.length === 0) return;
+    blocks.push({ kind: "common", id: `common-${seq++}`, text: common.join("\n") });
+    common = [];
+  };
+
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.startsWith("<<<<<<<")) {
+      common.push(line);
+      i++;
+      continue;
+    }
+    const start = i;
+    const oursLabel = line.slice(7).trim() || "HEAD";
+    const oursLines: string[] = [];
+    const baseLines: string[] = [];
+    const theirsLines: string[] = [];
+    let hasBase = false;
+    let phase: "ours" | "base" | "theirs" = "ours";
+    let closed = false;
+    let theirsLabel = "incoming";
+    i++;
+    while (i < lines.length) {
+      const cur = lines[i];
+      if (phase === "ours" && cur.startsWith("|||||||")) {
+        hasBase = true;
+        phase = "base";
+        i++;
+        continue;
+      }
+      if ((phase === "ours" || phase === "base") && cur === "=======") {
+        phase = "theirs";
+        i++;
+        continue;
+      }
+      if (phase === "theirs" && cur.startsWith(">>>>>>>")) {
+        theirsLabel = cur.slice(7).trim() || "incoming";
+        closed = true;
+        i++;
+        break;
+      }
+      if (phase === "ours") oursLines.push(cur);
+      else if (phase === "base") baseLines.push(cur);
+      else theirsLines.push(cur);
+      i++;
+    }
+    if (!closed) {
+      // Malformed / unclosed marker: preserve verbatim as common text.
+      for (let k = start; k < i; k++) common.push(lines[k]);
+      continue;
+    }
+    flushCommon();
+    const raw = lines.slice(start, i).join("\n");
+    blocks.push({
+      kind: "conflict",
+      id: `conflict-${seq++}`,
+      oursLabel,
+      theirsLabel,
+      ours: oursLines.join("\n"),
+      base: hasBase ? baseLines.join("\n") : undefined,
+      theirs: theirsLines.join("\n"),
+      raw,
+      choice: "unresolved",
+      customText: oursLines.join("\n"),
+    });
+  }
+  flushCommon();
+  return blocks;
+}
+
+export function assembleConflictResolution(blocks: ConflictBlock[]): string {
+  const parts: string[] = [];
+  for (const b of blocks) {
+    if (b.kind === "common") {
+      parts.push(b.text);
+      continue;
+    }
+    switch (b.choice) {
+      case "ours":
+        if (b.ours !== "") parts.push(b.ours);
+        break;
+      case "theirs":
+        if (b.theirs !== "") parts.push(b.theirs);
+        break;
+      case "both":
+        if (b.ours !== "" && b.theirs !== "") parts.push(`${b.ours}\n${b.theirs}`);
+        else if (b.ours !== "") parts.push(b.ours);
+        else if (b.theirs !== "") parts.push(b.theirs);
+        break;
+      case "custom":
+        parts.push(b.customText);
+        break;
+      default:
+        parts.push(b.raw);
+        break;
+    }
+  }
+  return parts.join("\n");
+}

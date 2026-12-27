@@ -48,7 +48,7 @@ test("늦은 파일 응답과 저장 응답이 현재 편집 내용을 덮어쓰
   await (await late).finished();
   await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
   await expect.soft(editor).toHaveText("original B");
-  await expect(panel.getByLabel("최근 파일 전환")).toHaveValue("b.txt");
+  await expect(panel.getByRole("tab", { name: "b.txt" })).toHaveAttribute("aria-selected", "true");
 
   const save = await holdResponse(fileURL);
   await editor.fill("first save");
@@ -107,12 +107,15 @@ test("저장하지 않은 편집은 작업 경로·세션 전환 뒤에도 남�
   await expect(panel.getByText("저장 안 됨", { exact: true })).toBeVisible();
   await expect(filesTab).toHaveAttribute("title", /^저장 안 됨: first\.txt \(unsaved-first-/);
 
-  // Replacing the dirty file asks first.
+  // Opening another file keeps the dirty tab intact; closing the dirty tab asks first.
   await panel.getByRole("button", { name: "first-other.txt", exact: true }).click();
+  await expect(editor).toHaveText("other");
+  await panel.getByRole("button", { name: "first.txt 탭 닫기" }).click();
   const confirm = page.getByRole("dialog", { name: "저장하지 않은 변경 사항" });
-  await expect(confirm).toContainText("first-other.txt");
+  await expect(confirm).toContainText("first.txt");
   if (shots) await page.screenshot({ path: join(shots, "desktop-unsaved-confirm.png") });
   await confirm.getByRole("button", { name: "취소" }).click();
+  await panel.getByRole("tab", { name: "first.txt" }).click();
   await expect(editor).toHaveText("unsaved first edit");
 
   // Focus another session: the panel follows its workspace and unmounts the editor.

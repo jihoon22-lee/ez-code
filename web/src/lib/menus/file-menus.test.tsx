@@ -75,6 +75,14 @@ describe("buildFileMenu", () => {
   it("marks delete as dangerous", () => {
     expect(entry(buildFileMenu(fileState(), fileActions), "delete").danger).toBe(true);
   });
+
+  it("includes external editor launch when openExternal action is provided", () => {
+    const menu = buildFileMenu(fileState({ externalEditorLabel: "Cursor" }), { ...fileActions, openExternal: noop });
+    expect(entry(menu, "external-editor").label).toBe("Cursor에서 열기");
+    expect(entry(menu, "external-editor").disabled).toBe(false);
+    const noDir = buildFileMenu(fileState({ workspaceDirectory: "" }), { ...fileActions, openExternal: noop });
+    expect(entry(noDir, "external-editor").disabled).toBe(true);
+  });
 });
 
 const gitActions: GitChangeMenuActions = { showDiff: noop, toggleStage: noop, discard: noop, openFile: noop, quote: noop, copyRelative: noop, copyAbsolute: noop };

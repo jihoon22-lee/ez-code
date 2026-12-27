@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  ExternalLink,
   FileDiff,
   FileCode2,
   FilePlus2,
@@ -28,6 +29,8 @@ export interface FileMenuState {
   changed: boolean;
   /** A session of this workspace is focused, so there is a conversation to quote into. */
   canQuote: boolean;
+  /** Optional display name of the configured external editor (e.g. "VS Code"). */
+  externalEditorLabel?: string;
 }
 
 export interface FileMenuActions {
@@ -37,6 +40,7 @@ export interface FileMenuActions {
   copyRelative: () => void;
   copyAbsolute: () => void;
   openTerminal: () => void;
+  openExternal?: () => void;
   showDiff: () => void;
   newFile: () => void;
   newFolder: () => void;
@@ -99,6 +103,18 @@ export function buildFileMenu(s: FileMenuState, a: FileMenuActions): MenuNode[] 
       reason: "심볼릭 링크는 터미널을 열 폴더로 쓸 수 없습니다",
       onSelect: a.openTerminal,
     },
+    ...(a.openExternal
+      ? [
+          {
+            id: "external-editor",
+            label: `${s.externalEditorLabel || "외부 에디터"}에서 열기`,
+            icon: <ExternalLink size={ICON} />,
+            disabled: !s.workspaceDirectory,
+            reason: noRoot,
+            onSelect: a.openExternal,
+          },
+        ]
+      : []),
     "separator",
     { id: "rename", label: "이름 변경", icon: <Pencil size={ICON} />, onSelect: a.rename },
     { id: "delete", label: "삭제", icon: <Trash2 size={ICON} />, danger: true, onSelect: a.remove },
