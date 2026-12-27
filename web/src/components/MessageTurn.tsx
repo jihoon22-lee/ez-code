@@ -1,5 +1,5 @@
 import { pendingOffersResend, pendingStatusLabel, type PendingState } from "../lib/pending-status";
-import { createContext, lazy, memo, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { createContext, lazy, memo, startTransition, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   AlertTriangle,
   Brain,
@@ -49,7 +49,8 @@ import {
 } from "../lib/tool-grouping";
 import { workspaceFolder } from "../lib/file-link";
 import { hasInlineUIFences, splitInlineUISegments } from "../lib/inline-ui";
-import { extractFencedLangs, renderMarkdownHtml, subscribeShikiReady } from "../lib/markdown";
+import { extractFencedLangs, getWorkerCachedMarkdownHtml, putWorkerCachedMarkdownHtml, renderMarkdownHtml, subscribeShikiReady } from "../lib/markdown";
+import { hasMarkdownWorkerSupport, renderMarkdownInWorker } from "../lib/markdown-worker-client";
 import { formatDurationShort, formatLatencyMs, formatTokPerSec, type LiveStreamTiming, type TurnPerformance } from "../lib/performance";
 import type { GroupedTurn } from "../lib/turn-grouping";
 import type { AttentionItem, ConversationPart, GeneratedSurfaceEntry } from "../lib/types";
@@ -116,10 +117,36 @@ export const MarkdownChunk = memo(function MarkdownChunk({
   const reducedMotion = useUI((s) => s.reducedMotion);
   const folder = useAppStore((s) => workspaceFolder(s.projects, workspaceId));
   const [shikiRev, setShikiRev] = useState(0);
+  const [workerResult, setWorkerResult] = useState<{ key: string; html: string } | null>(null);
   const fencedLangs = useMemo(() => (text.includes("```") || text.includes("~~~") ? extractFencedLangs(text) : null), [text]);
+  const maxHighlightChars = reducedMotion ? 16_000 : undefined;
+  const workerKey = `${skipHighlight ? 1 : 0}:${maxHighlightChars ?? 0}:${folder ?? ""}\u0000${text}`;
+  const workerCached = !streaming && !skipHighlight ? getWorkerCachedMarkdownHtml(text, { maxHighlightChars, folder }) : undefined;
+  // Offload uncached fenced code blocks (Shiki tokenization) or oversized prose
+  // to the dedicated Web Worker so syntax highlighting never blocks typing frames.
+  const shouldOffload =
+    !streaming &&
+    !skipHighlight &&
+    !workerCached &&
+    hasMarkdownWorkerSupport() &&
+    Boolean((fencedLangs && fencedLangs.size > 0) || text.length >= 6_000);
 
   useEffect(() => {
-    if (!fencedLangs || fencedLangs.size === 0 || skipHighlight) return;
+    if (!shouldOffload) return;
+    const controller = new AbortController();
+    void renderMarkdownInWorker(text, { folder, maxHighlightChars }, controller.signal).then((rendered) => {
+      if (controller.signal.aborted || !rendered) return;
+      putWorkerCachedMarkdownHtml(text, rendered, { folder, maxHighlightChars });
+      startTransition(() => {
+        setWorkerResult({ key: workerKey, html: rendered });
+      });
+    });
+    return () => controller.abort();
+  }, [shouldOffload, text, folder, maxHighlightChars, workerKey]);
+
+  useEffect(() => {
+    // When the worker handles Shiki highlighting, main-thread Shiki doesn't need to wake up.
+    if (shouldOffload || !fencedLangs || fencedLangs.size === 0 || skipHighlight) return;
     let idleId: number | null = null;
     let timerId: number | null = null;
     const trigger = () => {
@@ -150,19 +177,18 @@ export const MarkdownChunk = memo(function MarkdownChunk({
       if (idleId !== null && typeof cic === "function") cic(idleId);
       if (timerId !== null) window.clearTimeout(timerId);
     };
-  }, [fencedLangs, skipHighlight, reducedMotion]);
+  }, [shouldOffload, fencedLangs, skipHighlight, reducedMotion]);
 
-  const maxHighlightChars = reducedMotion ? 16_000 : undefined;
-  const html = useMemo(
-    () =>
-      renderMarkdownHtml(
-        text,
-        { skipHighlight, maxHighlightChars, folder, streaming },
-      ),
+  const html = useMemo(() => {
+    if (workerCached) return workerCached;
+    if (workerResult && workerResult.key === workerKey) return workerResult.html;
+    return renderMarkdownHtml(
+      text,
+      { skipHighlight: skipHighlight || shouldOffload, maxHighlightChars, folder, streaming },
+    );
     // shikiRev is not read: the highlighter loads outside React, and its revision renders the text again once it is ready.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [text, shikiRev, skipHighlight, maxHighlightChars, folder, streaming],
-  );
+  }, [text, shikiRev, skipHighlight, shouldOffload, maxHighlightChars, folder, streaming, workerCached, workerResult, workerKey]);
 
   const onClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement | null;

@@ -49,6 +49,7 @@ function encodedAssets(): Plugin {
 
 export default defineConfig({
   plugins: [tailwindcss(), encodedAssets()],
+  worker: { format: "es" },
   // Preserve dynamic import boundaries. A manual vendor chunk can pull
   // entire optional tools into the entry via a shared helper.
   build: { license: { fileName: "web-third-party-licenses.txt" } },

@@ -71,3 +71,28 @@
 **한계**
 
 - Phase 0은 기준선 고정과 측정 하네스 구축 단계이며 런타임 동작·와이어·UI는 변경하지 않았다. 브라우저 메모리 상한과 Web Worker 렌더링·INP 개선은 Phase 1에서 반영한다.
+
+## v0.14.0 · Phase 1 · 브라우저 렌더러 메모리 상한과 Web Worker·입력 우선 렌더링
+
+**변경**
+
+- **바이트 상한 세션 캐시**: `web/src/store/app-store.ts`와 `web/src/lib/conversation-state.ts`에 총 16 MiB 바이트 LRU 상한과 비활성 세션 100메시지(50턴) 꼬리 절단을 도입했다. 절단된 캐시를 다시 열면 `applyHistoryHead`가 최신 페이지와 실제 `olderCursor`로 매끄럽게 교체한다.
+- **비활성 터미널 자동 해제·재수화**: `web/src/components/tools/TerminalPanel.tsx`에서 5분 이상 숨겨진 탭의 xterm.js 인스턴스와 WebSocket을 자동 해제하고, 탭을 다시 선택하면 Daemon 4 MiB 링 버퍼(`/history`)에서 손실 없이 재수화한다. 비활성 탭의 출력 인용도 `/history` 폴백으로 동작한다.
+- **Web Worker 기반 Markdown/Shiki 오프로딩**: `web/src/lib/markdown-shiki.ts`·`markdown-worker.ts`·`markdown-worker-client.ts`를 분리하고 `vite.config.ts`에 `worker: { format: "es" }`를 설정해 비스트리밍 코드 펜스·장문(`>= 6,000자`) Markdown 강조를 로컬 정적 ES 모듈 워커(`106 KB`, CSP `'self'`, CDN 0건)로 오프로딩했다.
+- **입력 우선 렌더링과 zero-alloc 진행률 비교**: `web/src/lib/input-priority.ts`로 `Composer` 타이핑 중 스트리밍 플러시를 95ms+rAF로 양보하고, `ChatPane.tsx`의 `Composer` props/콜백을 안정화했으며, `web/src/store/progress.ts`의 `JSON.stringify` 비교를 필드 직접 비교(`sameSummary`)로 교체했다.
+
+**검증**
+
+- `pnpm -C web lint && pnpm -C web build && (cd web && node tests/entry-size.mjs) && pnpm -C web test:coverage`: 244개 파일 2,218개 테스트 통과(Statements 84.79%, Branches 77.36%, Functions 81.39%, Lines 87.04%). 초기 JS `raw 766,933B / gzip 242,636B (<=250KB) / zstd 210,109B (<=220KB)`, 별도 워커 청크 `106 KB`.
+- `EZ_CODE_MEMORY_BENCH=1 EZ_CODE_MEMORY_BENCH_CYCLES=40 pnpm -C web exec playwright test memory-soak.pw.ts` (v0.13.0 기준선 → Phase 1):
+  - 예열 후 JS 힙: `16.63 → 12.75 MB (-23.3%)`, 40회 세션 전환 후 JS 힙: `19.39 → 14.86 MB (-23.4%, 증가 +16.55%)`.
+  - 터미널 탭 4개(각 1,200줄) 후: JS 힙 `23.95 → 17.58 MB (-26.6%)`, DOM 노드 `3,055 → 2,427 (-20.6%)`, 리스너 `676 → 567 (-16.1%)`, 활성 `.xterm` 화면 `4 → 1개 (-75%)`, 첫 탭 재활성화 시 출력 손실 없음 확인.
+- `EZ_CODE_CPU_BENCH=1 EZ_CODE_LIST_BENCH=1 EZ_CODE_LIST_BENCH_SECONDS=5 EZ_CODE_LIST_BENCH_TASKS=650 EZ_CODE_TEST_RENDER=1 pnpm -C web exec playwright test cpu-rendering.pw.ts session-list.pw.ts stream-render.pw.ts`: 8/8 통과.
+  - 2,000턴 스트림 렌더링: `turnRendersPerEvent 1.0`, `paneRendersPerEvent 1.025`, `scriptMsPerEvent 2.3ms`.
+  - 200세션·20실행·650작업 목록(4x CPU 감속): 데스크톱 `overview p50 5.3ms / p95 48.9ms`, 모바일 `p50 4.3ms / p95 53.4ms`, Long Task `0건`.
+  - 4x CPU 감속 분할 타이핑: 일반 모드 `p50 38.5ms / p95 72.8ms`, CPU 절약 모드 `p50 29.5ms / p95 45.2ms (Long Task 0건)`.
+- `go test -race ./internal/ade -run "TestGatewayServes|TestWebTypes"`, `python3 scripts/check-release-docs.py`, `ruff check .` 통과.
+
+**한계**
+
+- 24시간 장기 연속 메모리 Soak은 Phase 7 종합 Soak에서 최종 검증한다. 서버 측 긴 대화 JSONL 페이징·파일 트리 캐시·본문 전체 청크 검색은 Phase 2에서 구현한다.

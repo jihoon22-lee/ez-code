@@ -1,265 +1,24 @@
-import MarkdownIt from "markdown-it";
-import { fileLink, type FileLink } from "./file-link";
+import {
+  createMarkdownParser,
+  createShikiCore,
+  extractFencedLangs,
+  GRAMMAR_LOADERS,
+  grammarOf,
+  HtmlCache,
+  koreanBoldPlugin,
+  LANGS_PER_GRAMMAR,
+  normalizeCodeLang,
+  type MarkdownRenderEnv,
+  type ShikiHighlighter,
+} from "./markdown-shiki";
 
-// Fix CommonMark right-flanking emphasis failure when Korean Hangul immediately
-// follows closing punctuation inside **...**, e.g. "**방법 3 (반복문)**이 가장..."
-// Sticky (/y) avoids O(N^2) substring slices on every "**".
-const KOREAN_BOLD_INLINE_RE = /\*\*([^*\n]+?[)\]}'"”’`%.!?~>』」》】℃$])\*\*(?=[가-힣])/y;
-
-export function koreanBoldPlugin(md: InstanceType<typeof MarkdownIt>) {
-  md.inline.ruler.before("emphasis", "korean_bold", (state, silent) => {
-    if (state.src.charCodeAt(state.pos) !== 0x2a || state.src.charCodeAt(state.pos + 1) !== 0x2a) {
-      return false;
-    }
-    KOREAN_BOLD_INLINE_RE.lastIndex = state.pos;
-    const match = KOREAN_BOLD_INLINE_RE.exec(state.src);
-    if (!match) return false;
-    if (!silent) {
-      const open = state.push("strong_open", "strong", 1);
-      open.markup = "**";
-      // Parse nested inline markup (such as `code` or links) inside the bold span.
-      const innerTokens: typeof state.tokens = [];
-      md.inline.parse(match[1], md, state.env, innerTokens);
-      for (const tok of innerTokens) {
-        state.tokens.push(tok);
-      }
-      const close = state.push("strong_close", "strong", -1);
-      close.markup = "**";
-    }
-    state.pos += match[0].length;
-    return true;
-  });
-}
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
-interface MarkdownRenderEnv {
-  skipHighlight?: boolean;
-  /** Intermediate answers belong to the mounted turn, not the shared scroll cache. */
-  streaming?: boolean;
-  /** Skip Shiki highlighting for oversized fenced blocks (e.g. in CPU Saver Mode). */
-  maxHighlightChars?: number;
-  /** The folder of the workspace the text is about. Links to files in it open them. */
-  folder?: string;
-}
-
-function fileButton(path: string, line: string, label: string): string {
-  return `<button type="button" class="ez-file-ref" data-file-path="${escapeHtml(path)}"${line ? ` data-file-line="${escapeHtml(line)}"` : ""} title="클릭하여 파일 열기">${label}`;
-}
-
-const FILE_REF_RE = /^([a-zA-Z0-9_.\-/@]+?\.(?:ts|tsx|js|jsx|mjs|cjs|go|py|rs|java|kt|c|cc|cpp|h|hpp|css|scss|html|json|yaml|yml|toml|md|sql|sh|bash|zsh|svelte|vue|rb|php|swift|xml))(?::(\d+)(?:-\d+)?)?$/;
-
-function createParser() {
-  const md = new MarkdownIt({
-    html: false,
-    linkify: true,
-    breaks: true,
-    typographer: false,
-  })
-    .disable(["image"])
-    .use(koreanBoldPlugin);
-
-  const defaultValidate = md.validateLink;
-  md.validateLink = (url: string) => {
-    const trimmed = url.trim().toLowerCase();
-    if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://") && !trimmed.startsWith("mailto:")) {
-      return fileLink(url) !== null; // file_links makes no address of it
-    }
-    return defaultValidate(url);
-  };
-
-  // A link to a file becomes a button that opens it here. One outside the
-  // workspace cannot be opened, so the path stands behind the words.
-  md.core.ruler.push("file_links", (state) => {
-    const folder = (state.env as MarkdownRenderEnv | undefined)?.folder;
-    for (const { children } of state.tokens) {
-      let file: FileLink | null = null;
-      for (const token of children ?? []) {
-        if (token.type === "link_open") {
-          const href = String(token.attrGet("href") ?? "");
-          file = /^(?:https?|mailto):/i.test(href) ? null : fileLink(href, folder);
-          if (file) [token.type, token.meta] = ["file_open", file];
-        } else if (file && token.type === "link_close") {
-          [token.type, token.meta] = ["file_close", file];
-          file = null;
-        } else if (file && token.type === "code_inline") {
-          token.meta = file;
-        }
-      }
-    }
-  });
-  md.renderer.rules.file_open = (tokens, idx) => {
-    const file = tokens[idx].meta as FileLink;
-    return file.inside ? fileButton(file.path, file.line ? String(file.line) : "", "") : "";
-  };
-  md.renderer.rules.file_close = (tokens, idx) => {
-    const file = tokens[idx].meta as FileLink;
-    return file.inside ? "</button>" : ` <code>${escapeHtml(file.path + (file.line ? `:${file.line}` : ""))}</code>`;
-  };
-
-  const defaultLinkOpen =
-    md.renderer.rules.link_open ??
-    ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options));
-
-  md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
-    tokens[idx].attrSet("target", "_blank");
-    tokens[idx].attrSet("rel", "noopener noreferrer");
-    // A link keeps the browser's own menu (open in a new tab, copy the address).
-    tokens[idx].attrSet("data-native-menu", "");
-    return defaultLinkOpen(tokens, idx, options, env, self);
-  };
-
-  md.renderer.rules.code_inline = (tokens, idx) => {
-    const content = tokens[idx].content;
-    const trimmed = content.trim();
-    const m = tokens[idx].meta ? null : FILE_REF_RE.exec(trimmed); // not a button in the button of a link
-    if (m && !trimmed.startsWith("http") && !trimmed.includes("..")) {
-      const path = m[1];
-      const line = m[2] ?? "";
-      // Require either a path separator or explicit :line so bare words like "foo.json" still work nicely when cited
-      if (path.includes("/") || line !== "") {
-        return fileButton(path, line, escapeHtml(trimmed)) + "</button>";
-      }
-    }
-    return `<code>${escapeHtml(content)}</code>`;
-  };
-
-  md.renderer.rules.fence = (tokens, idx, _options, env) => {
-    const token = tokens[idx];
-    const lang = (token.info ?? "").trim().split(/\s+/)[0] || "text";
-    const code = token.content;
-    const renderEnv = env as MarkdownRenderEnv | undefined;
-    const tooLarge = Boolean(renderEnv?.maxHighlightChars && code.length > renderEnv.maxHighlightChars);
-    const highlighted = renderEnv?.skipHighlight || tooLarge ? null : highlightCodeSync(code, lang);
-    const body = highlighted ?? `<pre><code>${escapeHtml(code)}</code></pre>`;
-    const isShell = ["sh", "bash", "shell", "zsh", "shellscript", "console"].includes(lang.toLowerCase());
-    const runBtn = isShell
-      ? `<button type="button" class="ez-code-run" data-run-code="1" title="터미널에서 실행">실행</button>`
-      : "";
-    return `<div class="ez-code-block" data-lang="${escapeHtml(lang)}"><div class="ez-code-header"><span>${escapeHtml(lang)}</span><span class="ez-code-actions" data-native-menu>${runBtn}<button type="button" class="ez-code-copy" data-copy-code="1">복사</button></span></div>${body}</div>`;
-  };
-
-  return md;
-}
-
-type ShikiHighlighter = {
-  codeToHtml: (code: string, opts: { lang: string; themes: { dark: string; light: string }; defaultColor: false }) => string;
-  getLoadedLanguages: () => string[];
-  loadLanguage: (...langs: unknown[]) => Promise<void>;
-};
+export { extractFencedLangs, koreanBoldPlugin, normalizeCodeLang, type MarkdownRenderEnv };
 
 let shikiInstance: ShikiHighlighter | null = null;
 let shikiCorePromise: Promise<ShikiHighlighter | null> | null = null;
 const loadingLangs = new Set<string>();
 const shikiListeners = new Map<(lang: string) => void, Set<string> | null>();
-
-// Independent budgets for highlighted blocks and completed messages. Count
-// both the source in the key and the HTML, at two bytes per UTF-16 unit.
-const CACHE_LIMIT = 256;
-const CACHE_MAX_BYTES = 2 * 1024 * 1024;
-
-class HtmlCache {
-  private readonly items = new Map<string, string>();
-  private bytes = 0;
-
-  get(key: string) {
-    const html = this.items.get(key);
-    if (html !== undefined) {
-      this.items.delete(key);
-      this.items.set(key, html);
-    }
-    return html;
-  }
-
-  set(key: string, html: string) {
-    const size = (key.length + html.length) * 2;
-    if (size > CACHE_MAX_BYTES / 2) return;
-    const prior = this.items.get(key);
-    if (prior !== undefined) {
-      this.items.delete(key);
-      this.bytes -= (key.length + prior.length) * 2;
-    }
-    this.items.set(key, html);
-    this.bytes += size;
-    while (this.items.size > CACHE_LIMIT || this.bytes > CACHE_MAX_BYTES) {
-      const oldest = this.items.entries().next().value;
-      if (!oldest) break;
-      this.items.delete(oldest[0]);
-      this.bytes -= (oldest[0].length + oldest[1].length) * 2;
-    }
-  }
-}
-
 const highlightCache = new HtmlCache();
-
-const LANG_ALIASES: Record<string, string> = {
-  ts: "typescript",
-  js: "javascript",
-  py: "python",
-  sh: "shellscript",
-  bash: "shellscript",
-  shell: "shellscript",
-  zsh: "shellscript",
-  yml: "yaml",
-  md: "markdown",
-  rs: "rust",
-  golang: "go",
-};
-
-// Share the single TSX superset grammar across TS/JS/JSX/TSX so Vite doesn't
-// bundle 4 separate ~175 KB grammar chunks (~520 KB saved) while keeping
-// extractFencedLangs() returning canonical language IDs.
-const GRAMMAR_FOR_LANG: Record<string, string> = {
-  typescript: "tsx",
-  javascript: "tsx",
-  jsx: "tsx",
-  tsx: "tsx",
-};
-const LANGS_PER_GRAMMAR: Record<string, string[]> = {
-  tsx: ["tsx", "typescript", "javascript", "jsx"],
-};
-
-const GRAMMAR_LOADERS: Record<string, () => Promise<{ default: unknown }>> = {
-  tsx: () => import("shiki/langs/tsx.mjs"),
-  go: () => import("shiki/langs/go.mjs"),
-  python: () => import("shiki/langs/python.mjs"),
-  shellscript: () => import("shiki/langs/shellscript.mjs"),
-  json: () => import("shiki/langs/json.mjs"),
-  yaml: () => import("shiki/langs/yaml.mjs"),
-  markdown: () => import("shiki/langs/markdown.mjs"),
-  css: () => import("shiki/langs/css.mjs"),
-  html: () => import("shiki/langs/html.mjs"),
-  rust: () => import("shiki/langs/rust.mjs"),
-  sql: () => import("shiki/langs/sql.mjs"),
-  diff: () => import("shiki/langs/diff.mjs"),
-};
-
-function grammarOf(lang: string): string | undefined {
-  const g = GRAMMAR_FOR_LANG[lang] ?? lang;
-  return GRAMMAR_LOADERS[g] ? g : undefined;
-}
-
-export function normalizeCodeLang(rawLang: string): string {
-  const lower = rawLang.trim().toLowerCase();
-  return LANG_ALIASES[lower] ?? lower;
-}
-
-export function extractFencedLangs(source: string): Set<string> {
-  const langs = new Set<string>();
-  const re = /^[ \t]{0,3}(?:`{3,}|~{3,})[ \t]*([a-zA-Z0-9_+-]+)/gm;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(source)) !== null) {
-    const norm = normalizeCodeLang(m[1]);
-    if (grammarOf(norm)) langs.add(norm);
-  }
-  return langs;
-}
 
 let shikiLangEpoch = 0;
 
@@ -281,25 +40,11 @@ export function subscribeShikiReady(fn: (lang: string) => void, wantedLangs?: Se
 function ensureShikiCore(): Promise<ShikiHighlighter | null> {
   if (shikiInstance) return Promise.resolve(shikiInstance);
   if (shikiCorePromise) return shikiCorePromise;
-  shikiCorePromise = Promise.all([
-    import("shiki/core"),
-    import("shiki/engine/javascript"),
-    import("shiki/themes/tokyo-night.mjs"),
-    import("shiki/themes/github-light.mjs"),
-  ])
-    .then(async ([core, engine, darkTheme, lightTheme]) => {
-      const h = await core.createHighlighterCore({
-        themes: [darkTheme.default, lightTheme.default],
-        langs: [],
-        engine: engine.createJavaScriptRegexEngine(),
-      });
-      shikiInstance = h as unknown as ShikiHighlighter;
-      return shikiInstance;
-    })
-    .catch(() => {
-      shikiCorePromise = null;
-      return null;
-    });
+  shikiCorePromise = createShikiCore().then((h) => {
+    if (h) shikiInstance = h;
+    else shikiCorePromise = null;
+    return h;
+  });
   return shikiCorePromise;
 }
 
@@ -356,15 +101,36 @@ export function highlightCodeSync(code: string, rawLang: string): string | null 
   }
 }
 
-const parser = createParser();
+const parser = createMarkdownParser(highlightCodeSync);
 
 // Bounded LRU cache for rendered markdown HTML so virtualized scroll remounts
 // avoid re-running MarkdownIt over unchanged messages.
 const MARKDOWN_CACHE_MAX_SOURCE = 48_000;
 const markdownHtmlCache = new HtmlCache();
+const workerHtmlCache = new HtmlCache();
+
+function workerCacheKey(source: string, opts?: Pick<MarkdownRenderEnv, "maxHighlightChars" | "folder" | "skipHighlight">): string {
+  const skip = opts?.skipHighlight ? 1 : 0;
+  const maxChars = opts?.maxHighlightChars ?? 0;
+  return `w:${skip}:${maxChars}:${opts?.folder ?? ""}\u0000${source}`;
+}
+
+export function getWorkerCachedMarkdownHtml(source: string, opts?: MarkdownRenderEnv): string | undefined {
+  if (!source || opts?.streaming || source.length > MARKDOWN_CACHE_MAX_SOURCE) return undefined;
+  return workerHtmlCache.get(workerCacheKey(source, opts));
+}
+
+export function putWorkerCachedMarkdownHtml(source: string, html: string, opts?: MarkdownRenderEnv): void {
+  if (!source || !html || opts?.streaming || source.length > MARKDOWN_CACHE_MAX_SOURCE) return;
+  workerHtmlCache.set(workerCacheKey(source, opts), html);
+}
 
 export function renderMarkdownHtml(source: string, opts?: MarkdownRenderEnv): string {
   if (!source) return "";
+  if (!opts?.streaming && !opts?.skipHighlight && source.length <= MARKDOWN_CACHE_MAX_SOURCE) {
+    const workerHit = workerHtmlCache.get(workerCacheKey(source, opts));
+    if (workerHit !== undefined) return workerHit;
+  }
   const skip = opts?.skipHighlight ? 1 : 0;
   const maxChars = opts?.maxHighlightChars ?? 0;
   const cacheable = !opts?.streaming && source.length <= MARKDOWN_CACHE_MAX_SOURCE;

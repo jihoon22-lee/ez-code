@@ -64,10 +64,71 @@ export interface CachedSessionDetail {
   surfaces: GeneratedSurfaceEntry[];
   plan: { revision: number; items: { text: string; done: boolean }[] } | null;
   updatedAt: number;
+  /** True when the cached tail was trimmed while inactive; next head read replaces it cleanly. */
+  trimmed?: boolean;
 }
 
-const SESSION_CACHE_LIMIT = 32;
+export const SESSION_CACHE_LIMIT = 32;
+export const SESSION_CACHE_MAX_BYTES = 16 * 1024 * 1024;
+export const SESSION_CACHE_INACTIVE_MESSAGES = 100;
+
 const sessionDetailCache = new Map<string, CachedSessionDetail>();
+const sessionCacheBytes = new Map<string, number>();
+let totalSessionCacheBytes = 0;
+
+function estimateMessageBytes(m: Message): number {
+  let bytes = 256 + (m.id.length + (m.text?.length ?? 0)) * 2;
+  if (m.parts) {
+    for (const part of m.parts) {
+      bytes += 128 + ((part.detail?.length ?? 0) + (part.output?.length ?? 0) + (part.error?.length ?? 0) + (part.diff?.length ?? 0) + (part.path?.length ?? 0)) * 2;
+      if (part.input) {
+        try {
+          bytes += JSON.stringify(part.input).length * 2;
+        } catch {
+          bytes += 256;
+        }
+      }
+    }
+  }
+  return bytes;
+}
+
+export function estimateSessionDetailBytes(detail: CachedSessionDetail): number {
+  let bytes = 512 + detail.olderCursor.length * 2;
+  for (const m of detail.messages) bytes += estimateMessageBytes(m);
+  for (const s of detail.surfaces) {
+    bytes += 256 + (s.id.length + (s.fallback?.length ?? 0)) * 2;
+    if (s.document) {
+      try {
+        bytes += JSON.stringify(s.document).length * 2;
+      } catch {
+        bytes += 1024;
+      }
+    }
+  }
+  if (detail.plan) {
+    for (const item of detail.plan.items) bytes += 64 + item.text.length * 2;
+  }
+  return bytes;
+}
+
+function evictSessionCache(preserve?: Set<string>) {
+  for (const key of sessionDetailCache.keys()) {
+    if (sessionDetailCache.size <= SESSION_CACHE_LIMIT && totalSessionCacheBytes <= SESSION_CACHE_MAX_BYTES) break;
+    if (preserve?.has(key) && sessionDetailCache.size <= SESSION_CACHE_LIMIT) continue;
+    deleteCachedSessionDetail(key);
+  }
+  // If preserved active sessions alone still exceed the hard count limit, evict oldest anyway.
+  while (sessionDetailCache.size > SESSION_CACHE_LIMIT) {
+    const oldest = sessionDetailCache.keys().next().value;
+    if (!oldest) break;
+    deleteCachedSessionDetail(oldest);
+  }
+}
+
+export function getSessionCacheStats(): { count: number; bytes: number } {
+  return { count: sessionDetailCache.size, bytes: totalSessionCacheBytes };
+}
 
 export function getCachedSessionDetail(key: string): CachedSessionDetail | undefined {
   const hit = sessionDetailCache.get(key);
@@ -88,17 +149,65 @@ export function setCachedSessionDetail(key: string, patch: Partial<CachedSession
     plan: null,
     updatedAt: 0,
   };
-  const next: CachedSessionDetail = { ...prev, ...patch, updatedAt: Date.now() };
+  let next: CachedSessionDetail = {
+    ...prev,
+    ...patch,
+    // A fresh authoritative history write clears any prior trimmed flag unless explicitly set.
+    trimmed: patch.trimmed !== undefined ? patch.trimmed : patch.messages !== undefined ? false : prev.trimmed,
+    updatedAt: Date.now(),
+  };
+  let bytes = estimateSessionDetailBytes(next);
+  // Keep a single huge session from blowing the whole 16 MiB budget on its own.
+  if (bytes > SESSION_CACHE_MAX_BYTES / 2 && next.messages.length > SESSION_CACHE_INACTIVE_MESSAGES) {
+    next = {
+      ...next,
+      messages: next.messages.slice(-SESSION_CACHE_INACTIVE_MESSAGES),
+      olderCursor: "",
+      trimmed: true,
+    };
+    bytes = estimateSessionDetailBytes(next);
+  }
+  const prevBytes = sessionCacheBytes.get(key) ?? 0;
+  totalSessionCacheBytes = Math.max(0, totalSessionCacheBytes - prevBytes + bytes);
   sessionDetailCache.delete(key);
   sessionDetailCache.set(key, next);
-  if (sessionDetailCache.size > SESSION_CACHE_LIMIT) {
-    const oldest = sessionDetailCache.keys().next().value;
-    if (oldest) sessionDetailCache.delete(oldest);
+  sessionCacheBytes.set(key, bytes);
+  evictSessionCache(new Set([key]));
+}
+
+/**
+ * Trims inactive cached sessions down to their recent tail so switching across
+ * dozens of long conversations stays well within the 16 MiB cache budget.
+ */
+export function trimInactiveSessionDetails(activeKeys: Iterable<string>) {
+  const active = new Set<string>();
+  for (const key of activeKeys) {
+    if (key) active.add(key);
   }
+  for (const [key, detail] of sessionDetailCache.entries()) {
+    if (active.has(key)) continue;
+    if (detail.messages.length <= SESSION_CACHE_INACTIVE_MESSAGES) continue;
+    const trimmed: CachedSessionDetail = {
+      ...detail,
+      messages: detail.messages.slice(-SESSION_CACHE_INACTIVE_MESSAGES),
+      olderCursor: "",
+      trimmed: true,
+    };
+    const prevBytes = sessionCacheBytes.get(key) ?? 0;
+    const nextBytes = estimateSessionDetailBytes(trimmed);
+    totalSessionCacheBytes = Math.max(0, totalSessionCacheBytes - prevBytes + nextBytes);
+    sessionDetailCache.set(key, trimmed);
+    sessionCacheBytes.set(key, nextBytes);
+  }
+  evictSessionCache(active);
 }
 
 export function deleteCachedSessionDetail(key: string) {
-  sessionDetailCache.delete(key);
+  const prevBytes = sessionCacheBytes.get(key) ?? 0;
+  if (sessionDetailCache.delete(key)) {
+    sessionCacheBytes.delete(key);
+    totalSessionCacheBytes = Math.max(0, totalSessionCacheBytes - prevBytes);
+  }
 }
 
 keepsSessionState({ name: "session detail cache", drop: deleteCachedSessionDetail, sessions: () => sessionDetailCache.keys() });
