@@ -511,7 +511,7 @@ func (s *State) gitBranchDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err := g.git(ctx, 16<<10, "branch", flag, "--", name); err != nil {
 		if !force {
-			http.Error(w, "병합되지 않은 변경이 있는 브랜치입니다. 강제 삭제가 필요하면 확인 후 다시 시도하세요.", http.StatusConflict)
+			refuseWithCode(w, codeGitDirty, "병합되지 않은 변경이 있는 브랜치입니다. 강제 삭제가 필요하면 확인 후 다시 시도하세요.", http.StatusConflict)
 			return
 		}
 		http.Error(w, "브랜치를 삭제하지 못했습니다. 다른 Worktree에서 사용 중인지 확인하세요.", http.StatusConflict)

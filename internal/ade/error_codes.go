@@ -63,14 +63,10 @@ const (
 	codeWorkspacePreparing = "workspace-preparing"
 	// The selected Provider is offline and must be started before accepting requests.
 	codeProviderOffline = "provider-offline"
-	// Automatic runs paused because personal spend budget cap (100%) was reached.
-	codeBudgetAutoPaused = "budget-auto-paused"
 	// A file or workspace changed concurrently during Git conflict resolution (409).
 	codeGitConflict = "git-conflict"
-	// A Git action was refused because uncommitted changes exist (409).
+	// A Git action was refused because uncommitted or unmerged changes exist (409).
 	codeGitDirty = "git-dirty"
-	// Project unregistration was blocked because active runs or pending requests exist (409).
-	codeProjectDeleteActive = "project-delete-active"
 	// A single-use browser open token was missing, expired, or invalid (401).
 	codeInvalidOpenToken = "invalid-open-token"
 	// A browser pairing code was expired or invalid (401).
