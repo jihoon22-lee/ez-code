@@ -25,7 +25,12 @@ stop-all:
 smoke:
 	./scripts/test-stack
 
-.PHONY: perf-native perf-soak
+.PHONY: perf-native perf-soak perf-check
+perf-check:
+	go test -tags sqlite_fts5 -run '^$$' -bench . -benchtime=1x ./internal/...
+	pnpm -C web build
+	cd web && node tests/entry-size.mjs
+	EZ_CODE_CPU_BENCH=1 EZ_CODE_LIST_BENCH=1 EZ_CODE_LIST_BENCH_SECONDS=5 EZ_CODE_LIST_BENCH_TASKS=650 EZ_CODE_TEST_RENDER=1 EZ_CODE_MEMORY_BENCH=1 EZ_CODE_MEMORY_BENCH_CYCLES=40 pnpm -C web exec playwright test cpu-rendering.pw.ts session-list.pw.ts stream-render.pw.ts memory-soak.pw.ts
 perf-native:
 	python3 scripts/native-soak.py --duration 110 --browser-checkout . --browser-soak --bounded
 perf-soak:

@@ -287,6 +287,11 @@ def latencies(samples, phase):
     shown = [change["rowMs"] for change in changes if change["rowMs"] is not None]
     counted = shown + [PATIENCE * 1000] * (len(changes) - len(shown))
     both = [change for change in changes if change["rowMs"] is not None and change["pageMs"] is not None]
+    daemon_row = [
+        round(change["rowMs"] - change["daemonMs"], 1)
+        for change in changes
+        if change["rowMs"] is not None and change["daemonMs"] is not None and change["rowMs"] >= change["daemonMs"]
+    ]
     return {
         **percentiles(counted), "missed": len(changes) - len(shown),
         "withinTarget": round(sum(ms <= TARGET_MS for ms in counted) / len(counted), 3) if counted else None,
@@ -295,6 +300,8 @@ def latencies(samples, phase):
         "created_daemon": percentiles([change["daemonMs"] for change in changes if change["daemonMs"] is not None]),
         "created_page": percentiles([change["pageMs"] for change in changes if change["pageMs"] is not None]),
         "page_row": percentiles([round(change["rowMs"] - change["pageMs"], 1) for change in both]),
+        # Observational delta across independent subscribers (non-negative pairs only).
+        "daemon_row_observed": percentiles(daemon_row),
     }
 
 
