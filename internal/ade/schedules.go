@@ -452,6 +452,11 @@ func scheduleRunID(id string, due int64) string {
 // opens it first. Every outcome other than queued or deferred is recorded; a
 // deferred one names the session the run opened, if it did.
 func (c *scheduler) queue(ctx context.Context, sc schedule, id string, due int64) scheduleOutcome {
+	// Automatic scheduled runs pause when personal budget cap (100%) is reached
+	// with pauseAutoOnCap enabled; manual "지금 실행" (due == 0) remains allowed.
+	if due > 0 && c.s.isAutoBudgetPaused(ctx, sc.Project) {
+		return *deferredRun("개인 지출 예산(100%)에 도달해 자동 예약 실행을 일시 중지했습니다.")
+	}
 	row, out := c.target(ctx, sc)
 	if out != nil {
 		if out.status != runDeferred {

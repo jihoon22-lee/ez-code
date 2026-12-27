@@ -11,6 +11,8 @@ import { Button, Input, Kbd, Switch } from "../../ui/primitives";
 import { PANE_TERMS } from "../../lib/pane-terms";
 import { shortcutLabel } from "../../lib/shortcuts";
 import { PushSection } from "../settings/PushSection";
+import { QrPairSection } from "../settings/QrPairSection";
+import { UpdateSection } from "../settings/UpdateSection";
 
 interface BrowserEntry {
   id: string;
@@ -198,6 +200,12 @@ export function SettingsModal() {
 
         {/* Web Push to this device (Daemon feature push-v1) */}
         <PushSection />
+
+        {/* Mobile / Secondary Browser Local SVG QR Pairing */}
+        <QrPairSection />
+
+        {/* In-App Updater & Drain Control */}
+        <UpdateSection />
 
         {/* External Editor Launch */}
         <div className="space-y-2">

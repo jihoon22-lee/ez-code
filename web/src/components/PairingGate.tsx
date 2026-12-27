@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import { useAppStore } from "../store/app-store";
@@ -11,6 +11,28 @@ export function PairingGate() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const bootstrap = useAppStore((s) => s.bootstrap);
+  const autoTried = useRef(false);
+
+  // Support scanning a local QR link (`/#pair=<code>`) while immediately stripping
+  // the secret from the address bar so it never stays in browser history.
+  useEffect(() => {
+    if (autoTried.current || typeof window === "undefined") return;
+    const hash = window.location.hash || "";
+    const match = /^#pair=([a-fA-F0-9]{16,64})$/.exec(hash);
+    if (!match) return;
+    autoTried.current = true;
+    const scanned = match[1];
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    setCode(scanned);
+    setBusy(true);
+    setError("");
+    void api("/auth/pair", { method: "POST", body: { code: scanned, name: "" } })
+      .then(() => bootstrap())
+      .catch((err) => {
+        setError(err instanceof ApiError ? err.message : "QR 페어링에 실패했습니다. 새 코드를 발급해 시도하세요.");
+      })
+      .finally(() => setBusy(false));
+  }, [bootstrap]);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -44,7 +66,8 @@ export function PairingGate() {
         <div className="space-y-1">
           <h1 className="text-[16px] font-semibold text-text">로컬 브라우저 연결</h1>
           <p className="text-[12.5px] text-dim leading-relaxed">
-            터미널에서 <code className="px-1.5 py-0.5 rounded bg-panel2 border border-border text-text">./scripts/dev pair</code> 를 실행하고 발급된 일회용 코드를 10분 안에 입력하세요.
+            터미널에서 <code className="px-1.5 py-0.5 rounded bg-panel2 border border-border text-text">./scripts/dev open</code>으로 바로 열거나,{" "}
+            <code className="px-1.5 py-0.5 rounded bg-panel2 border border-border text-text">./scripts/dev pair</code>로 발급된 코드를 10분 안에 입력하세요.
           </p>
         </div>
 

@@ -41,6 +41,7 @@ import { Sparkline } from "../../ui/charts/Sparkline";
 import { Button, EmptyState, IconButton } from "../../ui/primitives";
 import { useIsDesktop } from "../../ui/use-is-desktop";
 import { ProjectPicker, Segmented } from "./controls";
+import { BudgetPricingSection } from "./BudgetPricingSection";
 import { PerformanceSection } from "./PerformanceSection";
 import { UsageSessionTable } from "./UsageSessionTable";
 import { useUsageData } from "./use-usage-data";
@@ -631,6 +632,8 @@ export function UsageView() {
                 onSort={setTableSort}
               />
             )}
+
+            <BudgetPricingSection scope={validProjects.length === 1 ? validProjects[0] : "global"} />
 
             <p className="max-w-3xl pb-2 text-[12px] leading-relaxed text-faint">
               집계 범위: 등록된 프로젝트의 세션 기록에서 읽은 응답별 토큰입니다. 오프라인 Provider의 세션과 아직 읽지 않은 기록은 빠지며,

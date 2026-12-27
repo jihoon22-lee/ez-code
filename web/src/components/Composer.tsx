@@ -178,6 +178,29 @@ export function Composer({
   const [acQuery, setAcQuery] = useState<{ trigger: "@" | "/"; term: string; start: number } | null>(null);
   const [acIndex, setAcIndex] = useState(0);
   const [snippets, setSnippets] = useState<PromptSnippet[]>([]);
+  const [budgetNotice, setBudgetNotice] = useState<"warning" | "exceeded" | null>(null);
+  const [budgetDismissed, setBudgetDismissed] = useState(false);
+
+  const hasBudget = features.includes("budget-v1");
+  useEffect(() => {
+    if (!hasBudget) {
+      setBudgetNotice(null);
+      return;
+    }
+    let cancelled = false;
+    api<{ state?: string }>("/api/usage/budget/status?scope=global")
+      .then((res) => {
+        if (cancelled) return;
+        if (res?.state === "exceeded" || res?.state === "warning") setBudgetNotice(res.state);
+        else setBudgetNotice(null);
+      })
+      .catch(() => {
+        if (!cancelled) setBudgetNotice(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasBudget, session.key]);
   const snippetsLoadedRef = useRef(false);
 
   // Lazily fetch user prompt snippets only when "/" autocomplete opens, and
@@ -931,6 +954,32 @@ export function Composer({
 
   return (
     <div className="shrink-0 px-3 pb-3 pt-1.5 bg-bg">
+      {budgetNotice && !budgetDismissed && (
+        <div
+          role="status"
+          data-budget-notice={budgetNotice}
+          className={cn(
+            "mb-2 flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[12px]",
+            budgetNotice === "exceeded"
+              ? "border-danger/40 bg-danger/10 text-danger"
+              : "border-warning/40 bg-warning/10 text-warning",
+          )}
+        >
+          <span>
+            {budgetNotice === "exceeded"
+              ? "개인 지출 예산(100%)에 도달했습니다. 예약·자동 검사 재시도는 일시 중지되었으며, 수동 전송은 계속할 수 있습니다."
+              : "개인 지출 예산 경고 기준에 도달했습니다."}
+          </span>
+          <button
+            type="button"
+            onClick={() => setBudgetDismissed(true)}
+            aria-label="예산 안내 닫기"
+            className="shrink-0 text-current opacity-80 hover:opacity-100 cursor-pointer"
+          >
+            <X size={13} />
+          </button>
+        </div>
+      )}
       {untrusted && sessionProject && <ProjectTrustNotice project={sessionProject} question={untrusted} className="mb-2" />}
       {scoped && <BoundaryTransfers session={session} tick={transferTick} />}
       <PrepareStrip workspace={session.workspace} session={session.key} />

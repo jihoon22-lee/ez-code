@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -20,6 +21,7 @@ import (
 
 const browserLifetime = 30 * 24 * time.Hour
 const pairLifetime = 10 * time.Minute
+const openTokenLifetime = 60 * time.Second
 
 // Every local client reaches the Gateway as 127.0.0.1, so the per-source limit
 // cannot tell another OS user from the owner. A wrong guess is answered after
@@ -468,7 +470,7 @@ func (b *browserSessions) revoke(ctx context.Context, id string) error {
 	return nil
 }
 
-func (b *browserSessions) handle(w http.ResponseWriter, r *http.Request, current string) {
+func (b *browserSessions) handle(w http.ResponseWriter, r *http.Request, current string, cfg Access) {
 	const browsers = "/auth/browsers"
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == browsers:
@@ -478,6 +480,8 @@ func (b *browserSessions) handle(w http.ResponseWriter, r *http.Request, current
 			return
 		}
 		writeJSON(w, obj{"current": current, "browsers": list})
+	case r.Method == http.MethodPost && r.URL.Path == "/auth/pair-code":
+		b.issuePairCode(w, r, cfg)
 	case r.Method == http.MethodGet && r.URL.Path == "/auth/session":
 		writeJSON(w, obj{"current": current})
 	case r.Method == http.MethodPost && r.URL.Path == "/auth/logout" && current != "":
@@ -525,4 +529,105 @@ func (b *browserSessions) list(ctx context.Context) ([]browserSession, error) {
 		result = append(result, item)
 	}
 	return result, rows.Err()
+}
+
+// issuePairCode generates a fresh 10-minute one-time pairing code (matching
+// `scripts/dev pair`) for an already-authenticated browser so mobile or
+// secondary browsers can scan a local QR code.
+func (b *browserSessions) issuePairCode(w http.ResponseWriter, _ *http.Request, cfg Access) {
+	lock, err := os.OpenFile(filepath.Join(b.root, "pair.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		http.Error(w, "페어링 코드를 발급할 수 없습니다.", http.StatusServiceUnavailable)
+		return
+	}
+	defer lock.Close()
+	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		http.Error(w, "페어링 코드를 발급할 수 없습니다.", http.StatusServiceUnavailable)
+		return
+	}
+	code := token()[:24]
+	path := filepath.Join(b.root, "pair-code")
+	if err = writePrivateFile(path, []byte(code)); err != nil {
+		http.Error(w, "페어링 코드를 저장하지 못했습니다.", http.StatusInternalServerError)
+		return
+	}
+	now := time.Now()
+	out := obj{
+		"code":      code,
+		"expiresAt": now.Add(pairLifetime).UnixMilli(),
+	}
+	if cfg.Local > 0 {
+		out["localUrl"] = "http://localhost:" + strconv.Itoa(cfg.Local)
+	}
+	if cfg.DNS != "" && cfg.Public > 0 {
+		if cfg.Public == 443 {
+			out["tailnetUrl"] = "https://" + cfg.DNS
+		} else {
+			out["tailnetUrl"] = "https://" + net.JoinHostPort(cfg.DNS, strconv.Itoa(cfg.Public))
+		}
+	}
+	if ext := strings.TrimRight(strings.TrimSpace(cfg.ExternalURL), "/"); ext != "" {
+		out["externalUrl"] = ext
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, out)
+}
+
+// redeemOpenToken consumes a 60-second single-use token written by `scripts/dev open`,
+// mints a regular signed browser session cookie, and redirects to `/`.
+func (b *browserSessions) redeemOpenToken(w http.ResponseWriter, r *http.Request) {
+	tok := strings.TrimSpace(r.URL.Query().Get("token"))
+	if len(tok) < 16 || len(tok) > 128 {
+		http.Error(w, "유효한 일회용 열기 토큰이 없습니다.", http.StatusUnauthorized)
+		return
+	}
+	lock, err := os.OpenFile(filepath.Join(b.root, "pair.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		http.Error(w, "토큰을 확인할 수 없습니다.", http.StatusServiceUnavailable)
+		return
+	}
+	defer lock.Close()
+	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		http.Error(w, "토큰을 확인할 수 없습니다.", http.StatusServiceUnavailable)
+		return
+	}
+	path := filepath.Join(b.root, "open-token")
+	raw, err := os.ReadFile(path)
+	info, statErr := os.Stat(path)
+	now := time.Now()
+	usable := err == nil && statErr == nil
+	if usable && (now.Before(info.ModTime()) || !now.Before(info.ModTime().Add(openTokenLifetime))) {
+		_ = os.Remove(path)
+		usable = false
+	}
+	if !usable || !equal(tok, strings.TrimSpace(string(raw))) {
+		http.Error(w, "일회용 열기 토큰이 만료되었거나 일치하지 않습니다. ./scripts/dev open을 다시 실행하세요.", http.StatusUnauthorized)
+		return
+	}
+	if err = os.Remove(path); err != nil {
+		http.Error(w, "일회용 열기 토큰이 이미 사용되었습니다.", http.StatusConflict)
+		return
+	}
+	id := token()[:24]
+	expiresAt := now.Add(browserLifetime)
+	cookieValue, err := b.signer.Sign(signedCookieClaims{
+		SID: id,
+		IAT: now.Unix(),
+		EXP: expiresAt.Unix(),
+	})
+	if err != nil {
+		http.Error(w, "브라우저 세션을 발급하지 못했습니다.", http.StatusServiceUnavailable)
+		return
+	}
+	_, err = b.db.ExecContext(r.Context(), "DELETE FROM browser_sessions WHERE expires<=?", now.Unix())
+	if err == nil {
+		_, err = b.db.ExecContext(r.Context(), `INSERT INTO browser_sessions(id,digest,name,created,expires,legacy) VALUES(?,?,?,?,?,0)`,
+			id, browserDigest(cookieValue), browserName("", r.UserAgent()), now.Unix(), expiresAt.Unix())
+	}
+	if err != nil {
+		http.Error(w, "브라우저 세션을 저장하지 못했습니다.", http.StatusServiceUnavailable)
+		return
+	}
+	b.setCookie(w, r, cookieValue, int(browserLifetime.Seconds()))
+	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
