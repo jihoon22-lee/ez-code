@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
+  AlertTriangle,
   Archive,
   ArrowDown,
   ArrowLeft,
@@ -14,9 +15,10 @@ import {
   RefreshCw,
   RotateCcw,
   Sparkles,
+  Trash2,
   Upload,
 } from "lucide-react";
-import { api } from "../../lib/api";
+import { api, ApiError } from "../../lib/api";
 import { reportFailure } from "../../lib/refusal";
 import { copyText } from "../../lib/clipboard";
 import { absolutePath, quoteText } from "../../lib/menus/file-menus";
@@ -30,7 +32,8 @@ import { ActionMenu, ContextMenuArea, type MenuSource } from "../../ui/action-me
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Badge, Button, Input, Select } from "../../ui/primitives";
 import { FlowFold } from "../flow/FlowFold";
-import { buildSplitDiffRows, parseUnifiedDiff } from "./git-diff";
+import { buildSplitDiffRows, parseUnifiedDiff, parseUnifiedDiffHunks, type GitDiffHunk } from "./git-diff";
+import { GitConflictResolver } from "./GitConflictResolver";
 import { commitDrafts, gitOperations, type RemoteAction } from "./git-panel-state";
 import { latestRequests } from "../../lib/latest-request";
 
@@ -90,6 +93,15 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
   const [dropTarget, setDropTarget] = useState<{ ref: string; message: string } | null>(null);
   const [dropOpen, setDropOpen] = useState(false);
   const [diffStyle, setDiffStyle] = useState<"unified" | "split">("unified");
+  const [conflictsOpen, setConflictsOpen] = useState(false);
+  const [branchPanelOpen, setBranchPanelOpen] = useState(false);
+  const [newBranchName, setNewBranchName] = useState("");
+  const [branchBusy, setBranchBusy] = useState(false);
+  const [deleteBranchTarget, setDeleteBranchTarget] = useState<{ name: string; force: boolean } | null>(null);
+  const [logCommits, setLogCommits] = useState<{ hash: string; subject: string; author: string; date: string }[]>([]);
+  const [logHasMore, setLogHasMore] = useState(false);
+  const [logLoading, setLogLoading] = useState(false);
+  const [hunkBusy, setHunkBusy] = useState<number | null>(null);
 
   const diffAbortRef = useRef<AbortController | null>(null);
   // False once this workspace's panel is gone: an action that finishes later
@@ -299,10 +311,109 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
         method: "POST",
         body: { branch },
       });
+      setLogCommits([]);
+      setLogHasMore(false);
       await loadStatus();
       toast(`브랜치를 ${branch}(으)로 전환했습니다`, "success");
     } catch (err) {
       reportFailure("브랜치 전환 실패", err);
+    }
+  }
+
+  async function createBranch(e: React.FormEvent) {
+    e.preventDefault();
+    const name = newBranchName.trim();
+    if (!name || branchBusy) return;
+    setBranchBusy(true);
+    try {
+      await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/git/branches`, {
+        method: "POST",
+        body: { name, checkout: true },
+      });
+      setNewBranchName("");
+      setBranchPanelOpen(false);
+      setLogCommits([]);
+      setLogHasMore(false);
+      await loadStatus();
+      toast(`브랜치 ${name}을(를) 생성하고 전환했습니다`, "success");
+    } catch (err) {
+      reportFailure("브랜치 생성 실패", err);
+    } finally {
+      setBranchBusy(false);
+    }
+  }
+
+  async function confirmDeleteBranch() {
+    if (!deleteBranchTarget) return;
+    const { name, force } = deleteBranchTarget;
+    try {
+      await api(
+        `/api/workspaces/${encodeURIComponent(workspaceId)}/git/branches?name=${encodeURIComponent(name)}${force ? "&force=1" : ""}`,
+        { method: "DELETE" },
+      );
+      setDeleteBranchTarget(null);
+      await loadStatus();
+      toast(`브랜치 ${name}을(를) 삭제했습니다`, "info");
+    } catch (err) {
+      if (!force && err instanceof ApiError && err.status === 409) {
+        setDeleteBranchTarget({ name, force: true });
+        toast("병합되지 않은 브랜치입니다", "info", "강제 삭제를 진행하려면 한 번 더 확인하세요.");
+        return;
+      }
+      reportFailure("브랜치 삭제 실패", err);
+    }
+  }
+
+  async function loadMoreCommits() {
+    if (!workspaceId || logLoading) return;
+    setLogLoading(true);
+    try {
+      const skip = logCommits.length > 0 ? logCommits.length : 0;
+      const res = await api<{
+        commits?: { hash: string; subject: string; author: string; date: string }[];
+        hasMore?: boolean;
+      }>(`/api/workspaces/${encodeURIComponent(workspaceId)}/git/log?limit=60&skip=${skip}`);
+      const next = res.commits ?? [];
+      setLogCommits((prev) => {
+        if (skip === 0) return next;
+        const seen = new Set(prev.map((c) => c.hash));
+        return [...prev, ...next.filter((c) => !seen.has(c.hash))];
+      });
+      setLogHasMore(Boolean(res.hasMore));
+    } catch (err) {
+      reportFailure("커밋 이력 조회 실패", err);
+    } finally {
+      setLogLoading(false);
+    }
+  }
+
+  async function applyHunk(action: "stage" | "unstage" | "discard", hunk: GitDiffHunk) {
+    if (!selected || selected.commitHash || hunkBusy !== null) return;
+    const view = diffAbortRef.current;
+    const targetPath = selected.path;
+    const targetStaged = selected.staged;
+    setHunkBusy(hunk.index);
+    try {
+      await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/git/hunk`, {
+        method: "POST",
+        body: { action, patch: hunk.patch },
+      });
+      await loadStatus();
+      if (aliveRef.current && view === diffAbortRef.current && selected.path === targetPath) {
+        await openDiff(targetPath, targetStaged);
+      }
+      toast(
+        action === "stage"
+          ? "선택한 블록을 스테이징했습니다"
+          : action === "unstage"
+            ? "선택한 블록의 스테이징을 해제했습니다"
+            : "선택한 블록의 변경을 되돌렸습니다",
+        action === "discard" ? "info" : "success",
+      );
+    } catch (err) {
+      reportFailure("블록 작업 실패", err);
+    } finally {
+      if (aliveRef.current) setHunkBusy(null);
     }
   }
 
@@ -342,11 +453,41 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
 
   // Strip raw git plumbing header lines and compute real old/new file line numbers (memoized!)
   const parsedLines = useMemo(() => parseUnifiedDiff(diff?.diff ?? ""), [diff?.diff]);
+  const diffHunks = useMemo(
+    () => (selected && !selected.commitHash && diff?.diff ? parseUnifiedDiffHunks(diff.diff) : []),
+    [selected, diff?.diff],
+  );
+  const hunkByRow = useMemo(() => new Map(diffHunks.map((h) => [h.rowIndex, h])), [diffHunks]);
   const splitRows = useMemo(
     () => (diffStyle === "split" ? buildSplitDiffRows(parsedLines) : []),
     [diffStyle, parsedLines],
   );
+  const splitHunkByRow = useMemo(() => {
+    const map = new Map<number, GitDiffHunk>();
+    let hi = 0;
+    splitRows.forEach((row, idx) => {
+      if (row.hunk !== undefined) {
+        if (diffHunks[hi]) map.set(idx, diffHunks[hi]);
+        hi++;
+      }
+    });
+    return map;
+  }, [splitRows, diffHunks]);
+  const conflicts = status?.conflicts ?? [];
+  const commitsToShow = logCommits.length > 0 ? logCommits : (status?.commits ?? []).slice(0, 10);
   const showMobileDiff = mobile && Boolean(selected);
+
+  if (conflictsOpen && conflicts.length > 0) {
+    return (
+      <GitConflictResolver
+        workspaceId={workspaceId}
+        conflicts={conflicts}
+        quoteSessionKey={quoteSessionKey}
+        onResolved={loadStatus}
+        onClose={() => setConflictsOpen(false)}
+      />
+    );
+  }
 
   return (
     <div className="flex flex-col h-full min-h-0">
@@ -379,6 +520,17 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
             ) : null}
           </div>
           <div className="flex items-center gap-0.5 shrink-0">
+            {status?.available && (
+              <Button
+                size="xs"
+                variant={branchPanelOpen ? "secondary" : "ghost"}
+                title="브랜치 관리"
+                aria-label="브랜치 관리"
+                onClick={() => setBranchPanelOpen((v) => !v)}
+              >
+                <Plus size={12} />
+              </Button>
+            )}
             <Button size="xs" variant="ghost" title="Pull (--ff-only)" disabled={remoteBusy !== ""} onClick={() => void runRemote("pull")}>
               <Download size={12} />
             </Button>
@@ -413,6 +565,68 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
       {!showMobileDiff && status?.truncated && (
         <div role="status" className="px-2.5 py-1.5 border-b border-border text-[12px] text-warning shrink-0">
           변경 목록의 일부만 표시됩니다.
+        </div>
+      )}
+
+      {!showMobileDiff && branchPanelOpen && (
+        <div className="px-2.5 py-2 border-b border-border bg-panel2/40 space-y-2 shrink-0">
+          <form onSubmit={createBranch} className="flex items-center gap-1.5">
+            <Input
+              aria-label="새 브랜치 이름"
+              value={newBranchName}
+              onChange={(e) => setNewBranchName(e.target.value)}
+              placeholder="새 브랜치 이름 (예: feat/login)…"
+              className="h-7 text-[12px] font-mono flex-1"
+            />
+            <Button type="submit" size="xs" variant="primary" disabled={branchBusy || !newBranchName.trim()}>
+              생성
+            </Button>
+          </form>
+          {status?.branches && status.branches.length > 0 && (
+            <div className="space-y-1 max-h-28 overflow-y-auto">
+              {status.branches.map((b) => {
+                const isCurrent = b === status.branch;
+                return (
+                  <div key={b} className="flex items-center justify-between gap-1.5 text-[12px]">
+                    <button
+                      type="button"
+                      disabled={isCurrent}
+                      onClick={() => void switchBranch(b)}
+                      className={cn(
+                        "flex-1 min-w-0 text-left font-mono truncate",
+                        isCurrent ? "text-accent font-semibold" : "text-text hover:underline cursor-pointer",
+                      )}
+                    >
+                      {b}{isCurrent ? " (현재)" : ""}
+                    </button>
+                    {!isCurrent && (
+                      <button
+                        type="button"
+                        aria-label={`${b} 브랜치 삭제`}
+                        title="브랜치 삭제"
+                        onClick={() => setDeleteBranchTarget({ name: b, force: false })}
+                        className="p-0.5 rounded text-faint hover:text-danger cursor-pointer shrink-0"
+                      >
+                        <Trash2 size={11} />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {!showMobileDiff && conflicts.length > 0 && (
+        <div role="status" className="px-2.5 py-2 border-b border-border bg-warning/12 flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 text-[12px] text-warning font-medium min-w-0">
+            <AlertTriangle size={13} className="shrink-0" />
+            <span className="truncate">병합 충돌 파일 {conflicts.length}개</span>
+          </div>
+          <Button size="xs" variant="primary" onClick={() => setConflictsOpen(true)}>
+            충돌 해결기 열기
+          </Button>
         </div>
       )}
 
@@ -512,10 +726,25 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
           </div>
 
           {/* Recent Commits (clickable to view commit diff!) */}
-          {status?.commits && status.commits.length > 0 && (
+          {commitsToShow.length > 0 && (
             <div className="space-y-1 pt-2 border-t border-border">
-              <div className="text-[12px] font-semibold uppercase tracking-wider text-faint">최근 커밋</div>
-              {status.commits.slice(0, 10).map((cm) => (
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1 text-[12px] font-semibold uppercase tracking-wider text-faint">
+                  <span>최근 커밋</span>
+                  <span className="tabular-nums">({commitsToShow.length}{logHasMore ? "+" : ""})</span>
+                </span>
+                {(logCommits.length === 0 || logHasMore) && (
+                  <button
+                    type="button"
+                    disabled={logLoading}
+                    onClick={() => void loadMoreCommits()}
+                    className="text-[12px] text-accent hover:underline cursor-pointer disabled:opacity-50"
+                  >
+                    {logLoading ? "불러오는 중…" : logCommits.length === 0 ? "더 보기 (60)" : "이전 커밋 더 보기"}
+                  </button>
+                )}
+              </div>
+              {commitsToShow.map((cm) => (
                 <button
                   key={cm.hash}
                   type="button"
@@ -583,7 +812,44 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
                     row.hunk !== undefined || row.meta !== undefined ? (
                       <tr key={idx} className={row.hunk !== undefined ? "bg-accent/10 text-accent" : "text-faint italic"}>
                         <td colSpan={4} className="px-2.5 py-0.5 whitespace-pre">
-                          {row.hunk ?? row.meta}
+                          {row.hunk !== undefined && splitHunkByRow.has(idx) && !selected.commitHash ? (
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="truncate">{row.hunk}</span>
+                              <span className="inline-flex items-center gap-1 font-sans shrink-0">
+                                {selected.staged ? (
+                                  <button
+                                    type="button"
+                                    disabled={hunkBusy !== null}
+                                    onClick={() => void applyHunk("unstage", splitHunkByRow.get(idx)!)}
+                                    className="px-1.5 py-0.5 rounded bg-panel border border-border text-[12px] text-text hover:border-accent cursor-pointer disabled:opacity-50"
+                                  >
+                                    이 블록 해제
+                                  </button>
+                                ) : (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={hunkBusy !== null}
+                                      onClick={() => void applyHunk("stage", splitHunkByRow.get(idx)!)}
+                                      className="px-1.5 py-0.5 rounded bg-panel border border-border text-[12px] text-accent hover:border-accent cursor-pointer disabled:opacity-50"
+                                    >
+                                      이 블록 스테이징
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={hunkBusy !== null}
+                                      onClick={() => void applyHunk("discard", splitHunkByRow.get(idx)!)}
+                                      className="px-1.5 py-0.5 rounded bg-panel border border-border text-[12px] text-danger hover:border-danger cursor-pointer disabled:opacity-50"
+                                    >
+                                      이 블록 되돌리기
+                                    </button>
+                                  </>
+                                )}
+                              </span>
+                            </div>
+                          ) : (
+                            row.hunk ?? row.meta
+                          )}
                         </td>
                       </tr>
                     ) : (
@@ -641,7 +907,44 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
                           row.type === "meta" && "text-faint italic",
                         )}
                       >
-                        {row.text}
+                        {row.type === "hunk" && hunkByRow.has(idx) && !selected.commitHash ? (
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate">{row.text}</span>
+                            <span className="inline-flex items-center gap-1 font-sans shrink-0">
+                              {selected.staged ? (
+                                <button
+                                  type="button"
+                                  disabled={hunkBusy !== null}
+                                  onClick={() => void applyHunk("unstage", hunkByRow.get(idx)!)}
+                                  className="px-1.5 py-0.5 rounded bg-panel border border-border text-[12px] text-text hover:border-accent cursor-pointer disabled:opacity-50"
+                                >
+                                  이 블록 해제
+                                </button>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={hunkBusy !== null}
+                                    onClick={() => void applyHunk("stage", hunkByRow.get(idx)!)}
+                                    className="px-1.5 py-0.5 rounded bg-panel border border-border text-[12px] text-accent hover:border-accent cursor-pointer disabled:opacity-50"
+                                  >
+                                    이 블록 스테이징
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={hunkBusy !== null}
+                                    onClick={() => void applyHunk("discard", hunkByRow.get(idx)!)}
+                                    className="px-1.5 py-0.5 rounded bg-panel border border-border text-[12px] text-danger hover:border-danger cursor-pointer disabled:opacity-50"
+                                  >
+                                    이 블록 되돌리기
+                                  </button>
+                                </>
+                              )}
+                            </span>
+                          </div>
+                        ) : (
+                          row.text
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -672,6 +975,20 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
         onConfirm={async () => {
           if (dropTarget) await runStash("drop", dropTarget.ref);
         }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteBranchTarget)}
+        onOpenChange={(o) => { if (!o) setDeleteBranchTarget(null); }}
+        title={deleteBranchTarget?.force ? "미병합 브랜치 강제 삭제" : "브랜치 삭제"}
+        description={
+          deleteBranchTarget?.force
+            ? `"${deleteBranchTarget.name}" 브랜치에 아직 병합되지 않은 커밋이 있습니다. 강제로 삭제할까요?`
+            : `"${deleteBranchTarget?.name ?? ""}" 로컬 브랜치를 삭제합니다.`
+        }
+        confirmLabel={deleteBranchTarget?.force ? "강제 삭제" : "브랜치 삭제"}
+        danger
+        onConfirm={confirmDeleteBranch}
       />
     </div>
   );

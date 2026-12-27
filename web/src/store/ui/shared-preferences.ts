@@ -3,6 +3,7 @@ import type { StateStorage } from "zustand/middleware";
 import { noteSharedEdit } from "../../lib/shared-edits";
 import { safeStorage, trySetItem, type StorageLike } from "../../lib/safe-storage";
 import { mergeStoredUI, readPersistedUI, sharedUIChanges, UI_STORAGE_KEY, type SharedUI } from "../../lib/ui-persist";
+import type { ExternalEditorPreset } from "../../lib/external-editor";
 import { toast } from "../toast-store";
 import type { UISlice, UIStore } from "./state";
 
@@ -16,15 +17,19 @@ export type ThemeMode = "system" | "dark" | "light";
  * another's change is the merge and adoption of this shared part.
  */
 export interface SharedPreferencesSlice {
-  // Appearance, CPU rendering saver mode, browser notifications & Rich UI guide
+  // Appearance, CPU rendering saver mode, browser notifications, Rich UI guide & External Editor
   theme: ThemeMode;
   reducedMotion: boolean;
   desktopNotifications: boolean;
   richUIGuide: boolean;
+  externalEditor: ExternalEditorPreset;
+  externalEditorTemplate: string;
   setTheme: (theme: ThemeMode) => void;
   setReducedMotion: (reduced: boolean) => void;
   setDesktopNotifications: (enabled: boolean) => void;
   setRichUIGuide: (enabled: boolean) => void;
+  setExternalEditor: (preset: ExternalEditorPreset) => void;
+  setExternalEditorTemplate: (template: string) => void;
 
   // Sidebar pins & collapse
   collapsedProjects: Record<string, boolean>;
@@ -60,10 +65,14 @@ export const createSharedPreferencesSlice: UISlice<SharedPreferencesSlice> = (se
     reducedMotion: defaultReducedMotion(),
     desktopNotifications: false,
     richUIGuide: true,
+    externalEditor: "vscode",
+    externalEditorTemplate: "",
     setTheme: (theme) => set({ theme }),
     setReducedMotion: (reducedMotion) => set({ reducedMotion }),
     setDesktopNotifications: (desktopNotifications) => set({ desktopNotifications }),
     setRichUIGuide: (richUIGuide) => set({ richUIGuide }),
+    setExternalEditor: (externalEditor) => set({ externalEditor }),
+    setExternalEditorTemplate: (externalEditorTemplate) => set({ externalEditorTemplate }),
 
     collapsedProjects: {},
     pinnedSessions: {},

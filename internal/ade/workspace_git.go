@@ -52,6 +52,7 @@ type gitStatus struct {
 	Changes   []gitChange        `json:"changes"`
 	Staged    []gitFlatChange    `json:"staged"`
 	Unstaged  []gitFlatChange    `json:"unstaged"`
+	Conflicts []string           `json:"conflicts,omitempty"`
 	Truncated bool               `json:"truncated,omitempty"`
 }
 
@@ -114,7 +115,7 @@ func gitChangesState(args []string) bool {
 	switch args[i] {
 	case "stash":
 		return i+1 >= len(args) || args[i+1] != "list" && args[i+1] != "show"
-	case "add", "rm", "reset", "commit", "switch", "checkout", "clean", "apply", "merge",
+	case "add", "rm", "reset", "commit", "switch", "checkout", "branch", "clean", "apply", "merge",
 		"update-index", "update-ref", "read-tree", "worktree", "init":
 		return true
 	}
@@ -581,6 +582,9 @@ func (g gitWorkspace) status(ctx context.Context) (gitStatus, error) {
 	for _, change := range result.Changes {
 		if change.Staged != "" {
 			result.Staged = append(result.Staged, gitFlatChange{Path: change.Path, Status: change.Staged, Staged: true})
+			if change.Staged == "conflicted" {
+				result.Conflicts = append(result.Conflicts, change.Path)
+			}
 		}
 		if change.Unstaged != "" {
 			result.Unstaged = append(result.Unstaged, gitFlatChange{Path: change.Path, Status: change.Unstaged, Staged: false})
@@ -638,6 +642,13 @@ func (s *State) gitRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/workspaces/{workspace}/git/remote", s.gitRemote)
 	mux.HandleFunc("POST /api/workspaces/{workspace}/git/stash", s.gitStash)
 	mux.HandleFunc("GET /api/workspaces/{workspace}/git/commit/{hash}", s.gitCommitDiff)
+	mux.HandleFunc("GET /api/workspaces/{workspace}/git/conflicts", s.gitConflicts)
+	mux.HandleFunc("GET /api/workspaces/{workspace}/git/conflicts/file", s.gitConflictFile)
+	mux.HandleFunc("POST /api/workspaces/{workspace}/git/conflicts/resolve", s.gitConflictResolve)
+	mux.HandleFunc("GET /api/workspaces/{workspace}/git/branches", s.gitBranchesList)
+	mux.HandleFunc("POST /api/workspaces/{workspace}/git/branches", s.gitBranchCreate)
+	mux.HandleFunc("DELETE /api/workspaces/{workspace}/git/branches", s.gitBranchDelete)
+	mux.HandleFunc("GET /api/workspaces/{workspace}/git/log", s.gitLog)
 }
 func (s *State) workspaceDiff(w http.ResponseWriter, r *http.Request) {
 	_, workspace, release, ok := s.lockWorkspace(w, r, r.Method == http.MethodPost)

@@ -5,6 +5,7 @@
 // still finds its own untouched state.
 
 import { layoutFromV4, sanitizeLayout, type PaneLayout } from "./pane-layout";
+import type { ExternalEditorPreset } from "./external-editor";
 
 export const UI_STORAGE_KEY = "ez-code-ui-v5";
 export const LEGACY_UI_STORAGE_KEY = "ez-code-ui-v4";
@@ -21,6 +22,8 @@ export interface PersistedUI {
   reducedMotion?: boolean;
   desktopNotifications: boolean;
   richUIGuide?: boolean;
+  externalEditor?: ExternalEditorPreset;
+  externalEditorTemplate?: string;
   leftSidebarOpen: boolean;
   rightSidebarOpen: boolean;
   rightTab: PersistedRightTab;
@@ -68,6 +71,12 @@ export function sanitizePersistedUI(raw: unknown, layout?: PaneLayout): Partial<
   if (typeof s.reducedMotion === "boolean") out.reducedMotion = s.reducedMotion;
   if (typeof s.desktopNotifications === "boolean") out.desktopNotifications = s.desktopNotifications;
   if (typeof s.richUIGuide === "boolean") out.richUIGuide = s.richUIGuide;
+  if (s.externalEditor === "vscode" || s.externalEditor === "cursor" || s.externalEditor === "zed" || s.externalEditor === "custom") {
+    out.externalEditor = s.externalEditor;
+  }
+  if (typeof s.externalEditorTemplate === "string" && s.externalEditorTemplate.length <= 512) {
+    out.externalEditorTemplate = s.externalEditorTemplate;
+  }
   if (typeof s.leftSidebarOpen === "boolean") out.leftSidebarOpen = s.leftSidebarOpen;
   if (typeof s.rightSidebarOpen === "boolean") out.rightSidebarOpen = s.rightSidebarOpen;
   if (typeof s.rightTab === "string" && RIGHT_TABS.includes(s.rightTab as PersistedRightTab)) {
@@ -102,6 +111,8 @@ export const SHARED_UI_KEYS = [
   "reducedMotion",
   "desktopNotifications",
   "richUIGuide",
+  "externalEditor",
+  "externalEditorTemplate",
   "collapsedProjects",
   "pinnedSessions",
   "expandedSessions",

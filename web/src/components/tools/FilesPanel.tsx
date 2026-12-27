@@ -4,7 +4,9 @@ import {
   ArrowLeft,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   Copy,
+  ExternalLink,
   FileCode2,
   FilePlus2,
   Folder,
@@ -20,6 +22,8 @@ import {
 import { importFailureText } from "../../lib/import-failure";
 import { api, ApiError } from "../../lib/api";
 import { copyText } from "../../lib/clipboard";
+import { externalEditorLabel, openInExternalEditor } from "../../lib/external-editor";
+import { shortcutLabel } from "../../lib/shortcuts";
 import { absolutePath, buildFileMenu, quoteText, terminalFolder, type FileMenuState } from "../../lib/menus/file-menus";
 import { cn } from "../../lib/utils";
 import { streamBus, useAppStore } from "../../store/app-store";
@@ -30,6 +34,8 @@ import { useUI } from "../../store/ui-store";
 import { ActionMenu, ContextMenuArea } from "../../ui/action-menu";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Button, Input } from "../../ui/primitives";
+import { EditorTabs, type OpenEditorTab } from "./EditorTabs";
+import { findEditorMatches, type EditorSearchMatch } from "./editor-search";
 import { fileEditBlock } from "./files-state";
 
 interface TreeEntry {
@@ -56,6 +62,8 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
   const jumpToFile = useUI((s) => s.jumpToFile);
   const openTerminalIn = useUI((s) => s.openTerminalIn);
   const theme = useUI((s) => s.theme);
+  const externalEditor = useUI((s) => s.externalEditor);
+  const externalEditorTemplate = useUI((s) => s.externalEditorTemplate);
   const workspaceDirectory = useAppStore(
     (s) => s.projects.flatMap((p) => p.workspaces).find((w) => w.id === workspaceId)?.directory ?? "",
   );
@@ -86,12 +94,24 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
   const [renameTarget, setRenameTarget] = useState<TreeEntry | null>(null);
   const [renameTo, setRenameTo] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<TreeEntry | null>(null);
-  const [pendingOpen, setPendingOpen] = useState<{ path: string; line?: number } | null>(null);
+  const [pendingCloseTab, setPendingCloseTab] = useState<{ path: string; closeAll?: boolean } | null>(null);
 
-  // Editor state: editable when the whole text came with its ETag (see fileEditBlock); Cmd/Ctrl+S saves
-  const [recentFiles, setRecentFiles] = useState<string[]>(restored.entry?.recent ?? []);
+  // Multi-tab state + in-file search state
+  const [openTabs, setOpenTabs] = useState<OpenEditorTab[]>(() =>
+    editorBuffers.tabs(workspaceId).map((t) => ({ path: t.path, dirty: t.buffer !== null })),
+  );
   const [dirty, setDirty] = useState(restored.dirty);
   const [saving, setSaving] = useState(false);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [findCaseSensitive, setFindCaseSensitive] = useState(false);
+  const [findMatches, setFindMatches] = useState<EditorSearchMatch[]>([]);
+  const [findIndex, setFindIndex] = useState(0);
+  const findInputRef = useRef<HTMLInputElement>(null);
+
+  const syncOpenTabs = useCallback(() => {
+    setOpenTabs(editorBuffers.tabs(workspaceId).map((t) => ({ path: t.path, dirty: t.buffer !== null })));
+  }, [workspaceId]);
 
   // Search state
   const [searchMode, setSearchMode] = useState<"name" | "text">("name");
@@ -128,9 +148,12 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
         };
         selection: { main: { from: number; to: number } };
       };
+      scrollDOM: HTMLElement;
     };
     reconfigureTheme: (nextLight: boolean) => void;
     scrollToLine: (lineNo: number) => void;
+    applySearchHighlights: (matches: EditorSearchMatch[], activeIdx: number) => void;
+    scrollToRange: (from: number, to: number) => void;
   } | null>(null);
   const themeRef = useRef(theme);
   themeRef.current = theme;
@@ -193,9 +216,19 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
         }).catch((err) => {
           if (!stillClean() || !(err instanceof ApiError) || err.status !== 404) return;
           savedFile.current = null;
-          editorBuffers.close(workspaceId);
-          setFile(null);
-          setSelectedPath("");
+          const nextPath = editorBuffers.closeTab(workspaceId, base.path);
+          syncOpenTabs();
+          if (nextPath) {
+            const tab = editorBuffers.getTab(workspaceId, nextPath);
+            savedFile.current = tab?.saved ?? null;
+            setFile(tab?.saved ?? null);
+            setSelectedPath(nextPath);
+            setDirty(tab?.buffer != null);
+          } else {
+            setFile(null);
+            setSelectedPath("");
+            setDirty(false);
+          }
           toast(`${base.path} 파일이 삭제되었습니다`, "info");
         });
     };
@@ -204,7 +237,14 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
     });
     const offResync = streamBus.onResync(() => refresh());
     return () => { active = false; offChange(); offResync(); };
-  }, [workspaceId, loadDir, expanded, dirty, saving]);
+  }, [workspaceId, loadDir, expanded, dirty, saving, syncOpenTabs]);
+
+  const saveCurrentViewState = useCallback(() => {
+    const cm = cmApiRef.current;
+    const curPath = savedFile.current?.path;
+    if (!cm || !curPath) return;
+    editorBuffers.saveViewState(workspaceId, curPath, cm.view.scrollDOM.scrollTop, cm.view.state.selection.main.from);
+  }, [workspaceId]);
 
   const openFile = useCallback(
     async (path: string, line?: number, force = false) => {
@@ -214,21 +254,51 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
         if (line) cmApiRef.current?.scrollToLine(line);
         return;
       }
-      if (!force && dirty && path !== selectedPath) {
-        setPendingOpen({ path, line });
+      if (!path) {
+        if (!force && dirty && selectedPath) {
+          setPendingCloseTab({ path: selectedPath, closeAll: true });
+          return;
+        }
+        saveCurrentViewState();
+        fileRequest.current++;
+        savedFile.current = null;
+        editorBuffers.close(workspaceId);
+        syncOpenTabs();
+        setFile(null);
+        setSaving(false);
+        setSelectedPath("");
+        setTargetLine(undefined);
+        setDirty(false);
+        setLoadingFile(false);
         return;
       }
+
+      saveCurrentViewState();
       const request = ++fileRequest.current;
+      editorBuffers.openTab(workspaceId, path);
+      syncOpenTabs();
+
+      // If this tab already has a loaded file in memory (including unsaved edits!),
+      // restore it immediately without losing buffers or refetching.
+      const existingTab = editorBuffers.getTab(workspaceId, path);
+      if (!force && existingTab?.saved) {
+        savedFile.current = existingTab.saved;
+        setFile(existingTab.saved);
+        setSaving(false);
+        setSelectedPath(path);
+        setTargetLine(line);
+        setDirty(existingTab.buffer !== null);
+        setLoadingFile(false);
+        return;
+      }
+
       savedFile.current = null;
-      editorBuffers.select(workspaceId, path);
       setFile(null);
       setSaving(false);
       setSelectedPath(path);
       setTargetLine(line);
       setDirty(false);
-      setLoadingFile(Boolean(path));
-      if (!path) return;
-      setRecentFiles((prev) => [path, ...prev.filter((p) => p !== path)].slice(0, 8));
+      setLoadingFile(true);
       try {
         const res = await api<FileContent>(
           `/api/workspaces/${encodeURIComponent(workspaceId)}/file?path=${encodeURIComponent(path)}`,
@@ -236,6 +306,7 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
         if (fileRequest.current !== request) return;
         savedFile.current = res;
         editorBuffers.loaded(workspaceId, res);
+        syncOpenTabs();
         setFile(res);
         setDirty(false);
       } catch (err) {
@@ -246,17 +317,55 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
         if (fileRequest.current === request) setLoadingFile(false);
       }
     },
-    [workspaceId, dirty, saving, selectedPath, file],
+    [workspaceId, dirty, saving, selectedPath, file, saveCurrentViewState, syncOpenTabs],
+  );
+
+  const closeTab = useCallback(
+    (path: string, force = false) => {
+      const tab = editorBuffers.getTab(workspaceId, path);
+      if (!force && tab?.buffer !== null && tab?.buffer !== undefined) {
+        setPendingCloseTab({ path });
+        return;
+      }
+      if (path === selectedPath) saveCurrentViewState();
+      const nextPath = editorBuffers.closeTab(workspaceId, path);
+      syncOpenTabs();
+      if (path !== selectedPath) return;
+      fileRequest.current++;
+      if (!nextPath) {
+        savedFile.current = null;
+        setFile(null);
+        setSelectedPath("");
+        setTargetLine(undefined);
+        setDirty(false);
+        setLoadingFile(false);
+        return;
+      }
+      const nextTab = editorBuffers.getTab(workspaceId, nextPath);
+      if (nextTab?.saved) {
+        savedFile.current = nextTab.saved;
+        setFile(nextTab.saved);
+        setSelectedPath(nextPath);
+        setTargetLine(undefined);
+        setDirty(nextTab.buffer !== null);
+        setLoadingFile(false);
+      } else {
+        void openFile(nextPath, undefined, true);
+      }
+    },
+    [workspaceId, selectedPath, saveCurrentViewState, syncOpenTabs, openFile],
   );
 
   // A save from an earlier mount may make the buffer clean or move the
   // baseline past a manual undo. Follow changes in either direction.
   useEffect(() => editorBuffers.subscribe(() => {
-    const kept = editorBuffers.get(workspaceId);
+    syncOpenTabs();
+    const active = savedFile.current?.path;
+    const kept = active ? editorBuffers.getTab(workspaceId, active) : editorBuffers.get(workspaceId);
     if (!kept?.saved || kept.path !== savedFile.current?.path) return;
     savedFile.current = kept.saved;
     setDirty(kept.buffer !== null);
-  }), [workspaceId]);
+  }), [workspaceId, syncOpenTabs]);
 
   // Reload a clean restored selection once (a dirty one was restored above).
   const reloadRestored = useEffectEvent(() => {
@@ -328,13 +437,15 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
           if (ext === "html" || ext === "htm" || ext === "xml") return [(await import("@codemirror/lang-html")).html()];
           if (ext === "md" || ext === "markdown") return [(await import("@codemirror/lang-markdown")).markdown()];
           if (ext === "yml" || ext === "yaml") return [(await import("@codemirror/lang-yaml")).yaml()];
+          const { loadExtraEditorLanguage } = await import("./editor-languages");
+          return loadExtraEditorLanguage(file!.path);
         } catch { /* fallback to plain text */ }
         return [];
       };
 
       const [
-        { Compartment, EditorState },
-        { EditorView, lineNumbers, highlightActiveLine },
+        { Compartment, EditorState, StateEffect, StateField },
+        { Decoration, EditorView, lineNumbers, highlightActiveLine },
         { syntaxHighlighting },
         { classHighlighter },
         langExt,
@@ -347,6 +458,26 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
       ]);
 
       if (disposed) return;
+
+      const setSearchDeco = StateEffect.define<{ matches: EditorSearchMatch[]; activeIdx: number }>();
+      const matchMark = Decoration.mark({ class: "cm-ez-find-match" });
+      const activeMatchMark = Decoration.mark({ class: "cm-ez-find-active" });
+      const searchHighlightField = StateField.define({
+        create: () => Decoration.none,
+        update(decos, tr) {
+          for (const e of tr.effects) {
+            if (e.is(setSearchDeco)) {
+              const { matches: found, activeIdx } = e.value;
+              const ranges = found
+                .filter((m) => m.from >= 0 && m.to <= tr.state.doc.length && m.to > m.from)
+                .map((m, idx) => (idx === activeIdx ? activeMatchMark : matchMark).range(m.from, m.to));
+              return Decoration.set(ranges, true);
+            }
+          }
+          return tr.docChanged ? decos.map(tr.changes) : decos;
+        },
+        provide: (f) => EditorView.decorations.from(f),
+      });
 
       const makeThemeExts = (isLight: boolean) => [
         EditorView.theme(
@@ -366,6 +497,15 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
             ".cm-activeLine": {
               backgroundColor: isLight ? "rgba(44, 91, 208, 0.06)" : "rgba(122, 162, 247, 0.08)",
             },
+            ".cm-ez-find-match": {
+              backgroundColor: isLight ? "rgba(234, 179, 8, 0.3)" : "rgba(250, 204, 21, 0.25)",
+              borderRadius: "2px",
+            },
+            ".cm-ez-find-active": {
+              backgroundColor: isLight ? "rgba(234, 179, 8, 0.65)" : "rgba(250, 204, 21, 0.55)",
+              outline: "1px solid var(--color-accent)",
+              borderRadius: "2px",
+            },
             ".cm-scroller": { overflow: "auto", lineHeight: "1.55" },
           },
           { dark: !isLight },
@@ -378,7 +518,8 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
 
       const canEdit = !fileEditBlock(file!);
       // The unsaved buffer belongs to exactly this baseline object.
-      const kept = editorBuffers.get(workspaceId);
+      const keptTab = editorBuffers.getTab(workspaceId, file!.path);
+      const kept = keptTab ?? editorBuffers.get(workspaceId);
       // Over the read limit the Daemon sends no text at all.
       const doc = kept && kept.saved === file && kept.buffer !== null ? kept.buffer : (file!.content ?? "");
       const path = file!.path;
@@ -390,6 +531,7 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
           EditorView.lineWrapping,
           EditorView.contentAttributes.of({ "aria-label": `${path} 파일 내용` }),
           themeComp.of(makeThemeExts(initialLight) as never),
+          searchHighlightField,
           ...(langExt as never[]),
           EditorState.readOnly.of(!canEdit),
           EditorView.editable.of(canEdit),
@@ -397,7 +539,9 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
             if (u.docChanged && !suppressDirtyRef.current) {
               // Written through on every edit so nothing is lost on unmount.
               editorBuffers.edit(workspaceId, path, u.state.doc.toString());
-              setDirty(editorBuffers.get(workspaceId)?.buffer != null);
+              const tabNow = editorBuffers.getTab(workspaceId, path);
+              setDirty((tabNow ? tabNow.buffer : editorBuffers.get(workspaceId)?.buffer) != null);
+              syncOpenTabs();
             }
           }),
         ],
@@ -419,12 +563,29 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
             effects: EditorView.scrollIntoView(lineInfo.from, { y: "center" }),
           });
         },
+        applySearchHighlights: (found: EditorSearchMatch[], activeIdx: number) => {
+          view.dispatch({ effects: setSearchDeco.of({ matches: found, activeIdx }) });
+        },
+        scrollToRange: (from: number, to: number) => {
+          if (from < 0 || to > view.state.doc.length) return;
+          view.dispatch({
+            selection: { anchor: from, head: to },
+            effects: EditorView.scrollIntoView(from, { y: "center" }),
+          });
+        },
       };
 
-      // Scroll and highlight target line when jumping from search!
+      // Scroll and highlight target line when jumping from search, or restore saved tab view state.
       const line = mountedLine();
       if (line && line > 0 && line <= view.state.doc.lines) {
         cmApiRef.current.scrollToLine(line);
+      } else if (keptTab) {
+        if (typeof keptTab.cursor === "number" && keptTab.cursor >= 0 && keptTab.cursor <= view.state.doc.length) {
+          view.dispatch({ selection: { anchor: keptTab.cursor } });
+        }
+        if (typeof keptTab.scrollTop === "number" && keptTab.scrollTop > 0) {
+          view.scrollDOM.scrollTop = keptTab.scrollTop;
+        }
       }
     }
 
@@ -433,10 +594,48 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
     });
     return () => {
       disposed = true;
+      if (cmApiRef.current) {
+        editorBuffers.saveViewState(
+          workspaceId,
+          file.path,
+          cmApiRef.current.view.scrollDOM.scrollTop,
+          cmApiRef.current.view.state.selection.main.from,
+        );
+      }
       cmApiRef.current?.view.destroy();
       cmApiRef.current = null;
     };
-  }, [file, workspaceId, editorAttempt]);
+  }, [file, workspaceId, editorAttempt, syncOpenTabs]);
+
+  // In-file search recomputation & CodeMirror match decoration sync
+  useEffect(() => {
+    const cm = cmApiRef.current;
+    if (!findOpen || !findQuery || !cm) {
+      setFindMatches([]);
+      setFindIndex(0);
+      cm?.applySearchHighlights([], -1);
+      return;
+    }
+    const found = findEditorMatches(cm.view.state.doc.toString(), findQuery, findCaseSensitive);
+    setFindMatches(found);
+    setFindIndex(0);
+    cm.applySearchHighlights(found, found.length > 0 ? 0 : -1);
+    if (found.length > 0) {
+      cm.scrollToRange(found[0].from, found[0].to);
+    }
+  }, [findOpen, findQuery, findCaseSensitive, file]);
+
+  const stepFindMatch = useCallback(
+    (delta: number) => {
+      const cm = cmApiRef.current;
+      if (!cm || findMatches.length === 0) return;
+      const next = (findIndex + delta + findMatches.length) % findMatches.length;
+      setFindIndex(next);
+      cm.applySearchHighlights(findMatches, next);
+      cm.scrollToRange(findMatches[next].from, findMatches[next].to);
+    },
+    [findIndex, findMatches],
+  );
 
   // Reconfigure theme without recreating CodeMirror!
   useEffect(() => {
@@ -486,12 +685,16 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
       // The panel may be gone (or on another file): still move the kept
       // buffer onto the new baseline so a later save is not a false conflict.
       if (request !== fileRequest.current) {
-        const kept = editorBuffers.get(workspaceId);
-        if (kept?.saved === baseline) editorBuffers.saved(workspaceId, stored, kept.buffer ?? baseline.content);
+        const kept = editorBuffers.getTab(workspaceId, baseline.path) ?? editorBuffers.get(workspaceId);
+        if (kept?.saved === baseline) {
+          editorBuffers.saved(workspaceId, stored, kept.buffer ?? baseline.content);
+          syncOpenTabs();
+        }
         return;
       }
       savedFile.current = stored;
       editorBuffers.saved(workspaceId, stored, editor.view.state.doc.toString());
+      syncOpenTabs();
       setDirty(editor.view.state.doc.toString() !== currentText);
       toast(`${baseline.path} 저장 완료`, "success");
     } catch (err) {
@@ -501,7 +704,7 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
     } finally {
       if (request === fileRequest.current) setSaving(false);
     }
-  }, [saving, workspaceId, currentBaseline]);
+  }, [saving, workspaceId, currentBaseline, syncOpenTabs]);
 
   // Cmd/Ctrl+S saves active edited file (only while FilesPanel is visible)
   useEffect(() => {
@@ -587,6 +790,11 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
         method: "DELETE",
       });
       toast(`삭제 완료: ${path}`, "info");
+      for (const tab of editorBuffers.tabs(workspaceId)) {
+        if (tab.path === path || tab.path.startsWith(path + "/")) {
+          closeTab(tab.path, true);
+        }
+      }
       if (stillSelected() && (selectedPath === path || selectedPath.startsWith(path + "/"))) {
         void openFile("", undefined, true);
       }
@@ -602,6 +810,21 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
     if (next && !entriesByDir[entry.path]) void loadDir(entry.path);
   };
 
+  const launchExternalEditor = useCallback(
+    (relPath: string, line?: number) => {
+      if (!workspaceDirectory) {
+        toast("작업 경로를 확인할 수 없습니다", "error");
+        return;
+      }
+      const abs = absolutePath(workspaceDirectory, relPath);
+      const url = openInExternalEditor(externalEditor, externalEditorTemplate, abs, line);
+      if (!url) {
+        toast("외부 에디터 URI 설정을 확인하세요", "error", "설정 > 외부 에디터에서 열기에서 템플릿을 확인하세요.");
+      }
+    },
+    [workspaceDirectory, externalEditor, externalEditorTemplate],
+  );
+
   const fileMenu = (entry: TreeEntry) => () => {
     const state: FileMenuState = {
       path: entry.path,
@@ -610,6 +833,7 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
       workspaceDirectory,
       changed: changedPaths.has(entry.path),
       canQuote: Boolean(quoteSessionKey),
+      externalEditorLabel: externalEditorLabel(externalEditor),
     };
     return buildFileMenu(state, {
       open: () => void openFile(entry.path),
@@ -623,6 +847,7 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
       copyAbsolute: () => void copyText(absolutePath(workspaceDirectory, entry.path), "절대 경로를"),
       // A new terminal that starts in the folder; nothing is typed into any shell.
       openTerminal: () => openTerminalIn(workspaceId, terminalFolder(entry.path, entry.kind)),
+      openExternal: () => launchExternalEditor(entry.path),
       showDiff: () => jumpToFile(workspaceId, entry.path, { diff: true }),
       newFile: () => {
         setCreateMode("file");
@@ -942,7 +1167,28 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
         )}
 
         {selectedPath && (
-          <div className="flex-1 min-h-0 flex flex-col">
+          <div
+            className="flex-1 min-h-0 flex flex-col"
+            onKeyDown={(e) => {
+              if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f" && file && !file.binary) {
+                e.preventDefault();
+                e.stopPropagation();
+                setFindOpen(true);
+                window.setTimeout(() => findInputRef.current?.focus(), 0);
+              } else if (e.altKey && e.key.toLowerCase() === "w" && selectedPath) {
+                e.preventDefault();
+                closeTab(selectedPath);
+              }
+            }}
+          >
+            {!mobile && (
+              <EditorTabs
+                tabs={openTabs}
+                activePath={selectedPath}
+                onSelect={(p) => void openFile(p)}
+                onClose={(p) => closeTab(p)}
+              />
+            )}
             <div className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 bg-panel border-b border-border shrink-0">
               <div className="flex items-center gap-1.5 min-w-0">
                 {mobile && (
@@ -950,15 +1196,15 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
                     <ArrowLeft size={13} /> 목록
                   </Button>
                 )}
-                {recentFiles.length > 1 ? (
+                {mobile && openTabs.length > 1 ? (
                   <select
                     aria-label="최근 파일 전환"
                     value={selectedPath}
                     onChange={(e) => void openFile(e.target.value)}
                     className="h-6 max-w-[190px] bg-transparent font-mono text-[12px] text-text outline-none cursor-pointer truncate"
                   >
-                    {recentFiles.map((rp) => (
-                      <option key={rp} value={rp}>{rp}</option>
+                    {openTabs.map((t) => (
+                      <option key={t.path} value={t.path}>{t.path}</option>
                     ))}
                   </select>
                 ) : (
@@ -973,6 +1219,38 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
                 )}
               </div>
               <div className="flex items-center gap-1 shrink-0">
+                {file && !file.binary && (
+                  <Button
+                    size="xs"
+                    variant={findOpen ? "secondary" : "ghost"}
+                    title={`파일 내 검색 (${shortcutLabel("F")})`}
+                    aria-label="파일 내 검색"
+                    onClick={() => {
+                      const next = !findOpen;
+                      setFindOpen(next);
+                      if (next) window.setTimeout(() => findInputRef.current?.focus(), 0);
+                    }}
+                  >
+                    <Search size={12} />
+                  </Button>
+                )}
+                {workspaceDirectory && (
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    title={`${externalEditorLabel(externalEditor)}에서 열기`}
+                    aria-label={`${externalEditorLabel(externalEditor)}에서 열기`}
+                    onClick={() => {
+                      const cm = cmApiRef.current;
+                      const currentLine = cm
+                        ? cm.view.state.doc.lineAt(cm.view.state.selection.main.from).number
+                        : targetLine;
+                      launchExternalEditor(selectedPath, currentLine);
+                    }}
+                  >
+                    <ExternalLink size={12} />
+                  </Button>
+                )}
                 {quoteSessionKey && (
                   <Button
                     size="xs"
@@ -1039,6 +1317,55 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
                 )}
               </div>
             </div>
+            {findOpen && file && !file.binary && (
+              <div className="px-2.5 py-1.5 bg-panel2/80 border-b border-border flex items-center gap-1.5 shrink-0">
+                <input
+                  ref={findInputRef}
+                  aria-label="파일 내 검색어"
+                  value={findQuery}
+                  onChange={(e) => {
+                    setFindQuery(e.target.value);
+                    setFindIndex(0);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      stepFindMatch(e.shiftKey ? -1 : 1);
+                    } else if (e.key === "Escape") {
+                      e.preventDefault();
+                      setFindOpen(false);
+                    }
+                  }}
+                  placeholder="현재 파일에서 찾기…"
+                  className="flex-1 min-w-0 h-6.5 px-2 rounded bg-bg border border-border text-[12px] font-mono text-text outline-none focus:border-accent"
+                />
+                <button
+                  type="button"
+                  title="대소문자 구분"
+                  aria-label="대소문자 구분"
+                  aria-pressed={findCaseSensitive}
+                  onClick={() => setFindCaseSensitive((v) => !v)}
+                  className={cn(
+                    "px-1.5 h-6 rounded border text-[12px] font-mono cursor-pointer",
+                    findCaseSensitive ? "bg-accent/15 text-accent border-accent/45" : "bg-bg text-dim border-border hover:text-text",
+                  )}
+                >
+                  Aa
+                </button>
+                <span className="text-[12px] font-mono text-dim tabular-nums min-w-[44px] text-center">
+                  {findQuery ? (findMatches.length > 0 ? `${findIndex + 1}/${findMatches.length}` : "0/0") : ""}
+                </span>
+                <Button size="xs" variant="ghost" aria-label="이전 찾기" disabled={findMatches.length === 0} onClick={() => stepFindMatch(-1)}>
+                  <ChevronUp size={12} />
+                </Button>
+                <Button size="xs" variant="ghost" aria-label="다음 찾기" disabled={findMatches.length === 0} onClick={() => stepFindMatch(1)}>
+                  <ChevronDown size={12} />
+                </Button>
+                <Button size="xs" variant="ghost" aria-label="파일 내 검색 닫기" onClick={() => setFindOpen(false)}>
+                  <X size={12} />
+                </Button>
+              </div>
+            )}
             {readOnlyReason && !loadingFile && (
               <div role="note" className="px-2.5 py-1 text-[12px] leading-snug text-warning bg-warning/10 border-b border-border shrink-0">
                 {readOnlyReason}
@@ -1075,19 +1402,21 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
       />
 
       <ConfirmDialog
-        open={Boolean(pendingOpen)}
-        onOpenChange={(o) => { if (!o) setPendingOpen(null); }}
+        open={Boolean(pendingCloseTab)}
+        onOpenChange={(o) => { if (!o) setPendingCloseTab(null); }}
         title="저장하지 않은 변경 사항"
-        description={pendingOpen?.path
-          ? `${selectedPath}의 편집 중인 변경 내용을 저장하지 않고 ${pendingOpen.path} 파일을 열까요? 저장하지 않은 변경은 사라집니다.`
-          : `${selectedPath}의 편집 중인 변경 내용을 저장하지 않고 닫을까요? 저장하지 않은 변경은 사라집니다.`}
-        confirmLabel={pendingOpen?.path ? "저장 안 하고 이동" : "저장 안 하고 닫기"}
+        description={`${pendingCloseTab?.path ?? selectedPath}의 편집 중인 변경 내용을 저장하지 않고 닫을까요? 저장하지 않은 변경은 사라집니다.`}
+        confirmLabel="저장 안 하고 닫기"
         danger
         onConfirm={() => {
-          if (!pendingOpen) return;
-          const next = pendingOpen;
-          setPendingOpen(null);
-          void openFile(next.path, next.line, true);
+          if (!pendingCloseTab) return;
+          const target = pendingCloseTab;
+          setPendingCloseTab(null);
+          if (target.closeAll) {
+            void openFile("", undefined, true);
+          } else {
+            closeTab(target.path, true);
+          }
         }}
       />
     </div>

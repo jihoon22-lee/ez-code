@@ -236,13 +236,21 @@ it("follows search lines and quotes selections without reloading the edited file
   await click("취소");
 });
 
-it("offers an explicit discard when switching or leaving a dirty mobile editor", async () => {
+it("keeps dirty tabs intact when opening another file and asks before closing a dirty tab or leaving mobile", async () => {
   const view = await open();
   await edit(view, "do not lose");
   await click("b.txt");
-  expect(get("[role=dialog]").textContent).toContain("b.txt");
+  // Multi-tab preserves a.txt's unsaved edit while opening b.txt in a second tab!
+  expect(editorBuffers.getTab("w", "a.txt")?.buffer).toBe("do not lose");
+  expect(kept()?.saved?.path).toBe("b.txt");
+  // Closing the dirty a.txt tab asks for explicit discard confirmation.
+  await click("a.txt 탭 닫기");
+  expect(get("[role=dialog]").textContent).toContain("a.txt");
   await click("취소");
-  expect(kept()?.buffer).toBe("do not lose");
+  expect(editorBuffers.getTab("w", "a.txt")?.buffer).toBe("do not lose");
+  // Switch back to a.txt tab and test mobile close confirmation.
+  await click(get('[role="tab"][title="a.txt"]'));
+  expect((await editor()).state.doc.toString()).toBe("do not lose");
   await show(true, false);
   expect((await key(window, "s", { ctrlKey: true })).defaultPrevented).toBe(false);
   expect(writes()).toHaveLength(0);
@@ -253,21 +261,19 @@ it("offers an explicit discard when switching or leaving a dirty mobile editor",
   expect(kept()?.saved?.path).toBe("b.txt");
 });
 
-it("can discard a still-open file after explicit confirmation and distinguishes read-only previews", async () => {
+it("can discard a dirty tab after explicit confirmation and distinguishes read-only previews", async () => {
   respond = ({ url }) => url.endsWith("path=b.txt") ? { ...doc("b.txt"), truncated: true } : undefined;
   const view = await open();
   await edit(view, "unsaved");
   await click("b.txt");
-  await click("저장 안 하고 이동");
   expect(get("[role=note]").textContent).toContain("읽기 전용");
   expect((await editor()).state.readOnly).toBe(true);
   expect((await key(window, "s", { metaKey: true })).defaultPrevented).toBe(false);
+  await click("a.txt 탭 닫기");
+  await click("저장 안 하고 닫기");
+  expect(editorBuffers.getTab("w", "a.txt")).toBeUndefined();
   respond = ({ url }) => url.endsWith("path=a.txt") ? { path: "a.txt", size: 10, binary: true } : undefined;
-  const recent = get<HTMLSelectElement>("[aria-label='최근 파일 전환']");
-  await act(async () => {
-    recent.value = "a.txt";
-    recent.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  await click("a.txt");
   expect(document.body.textContent).toContain("바이너리 파일");
   expect(document.querySelector(".cm-editor")).toBeNull();
   expect(writes()).toHaveLength(0);
