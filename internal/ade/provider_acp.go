@@ -130,7 +130,38 @@ type acpSession struct {
 	FilePath      string // of an agent that keeps its sessions in files
 	fileSought    bool
 	ToolMeta      map[string]acpToolMeta
-	toolKey       string // opens ez-code's tools for this session (toolBridge)
+	toolKey       string    // opens ez-code's tools for this session (toolBridge)
+	lastUsed      time.Time // last active timestamp for idle memory reaping
+}
+
+func (a *acpAdapter) reapIdleSessions(idle time.Duration) int {
+	if idle <= 0 {
+		return 0
+	}
+	cutoff := time.Now().Add(-idle)
+	reaped := 0
+	a.mu.Lock()
+	for _, s := range a.sessions {
+		if s.Active || s.run != nil || len(s.Permissions) > 0 {
+			s.lastUsed = time.Now()
+			continue
+		}
+		if s.lastUsed.IsZero() {
+			s.lastUsed = time.Now()
+			continue
+		}
+		if s.lastUsed.Before(cutoff) && (len(s.calls) > 0 || len(s.plan) > 0 || len(s.ToolMeta) > 0) {
+			s.calls = nil
+			s.plan = nil
+			s.ToolMeta = nil
+			reaped++
+		}
+	}
+	a.mu.Unlock()
+	if reaped > 0 {
+		a.store.history.Store(nil)
+	}
+	return reaped
 }
 
 func newACPAdapter(cli *acpCLI, c Config) *acpAdapter {
@@ -253,6 +284,20 @@ func startACPProvider(ctx context.Context, cli *acpCLI, c Config, workspace stri
 		case <-ctx.Done():
 		case <-time.After(time.Second):
 			a.end("CLI가 출력을 닫아 더 통신할 수 없으므로 프로세스를 종료했습니다.")
+		}
+	}()
+	go func() {
+		reaper := time.NewTicker(time.Minute)
+		defer reaper.Stop()
+		for {
+			select {
+			case <-a.proc.exited:
+				return
+			case <-ctx.Done():
+				return
+			case <-reaper.C:
+				a.reapIdleSessions(configuredWorkerIdle())
+			}
 		}
 	}()
 	go func() {

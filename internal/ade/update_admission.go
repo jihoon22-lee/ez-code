@@ -13,12 +13,14 @@ import (
 const releaseHoldEnv = "EZ_CODE_RELEASE_HOLD"
 
 type releaseAdmission struct {
-	gate      orderedRWMutex[updateGateLock]
-	holder    string
-	db        *sql.DB
-	watermark atomic.Int64
-	flushMu   orderedMutex[watermarkLock]
-	persisted int64
+	gate       orderedRWMutex[updateGateLock]
+	holder     string
+	draining   bool
+	drainToken string
+	db         *sql.DB
+	watermark  atomic.Int64
+	flushMu    orderedMutex[watermarkLock]
+	persisted  int64
 	// refused is told of every watermark write the store did not take, and
 	// unsaved of each request that was let through all the same.
 	refused func(error)
@@ -69,7 +71,7 @@ func validReleaseToken(token string) bool {
 // any handler can change state, including when a handler loses a Native reply.
 func (a *releaseAdmission) wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == "GET" || r.Method == "HEAD" || r.Method == "OPTIONS" || r.URL.Path == "/ipc/update/admission" || releaseReadOnlyLookup(r) || a2aLookup(next, r) {
+		if r.Method == "GET" || r.Method == "HEAD" || r.Method == "OPTIONS" || r.URL.Path == "/ipc/update/admission" || r.URL.Path == "/ipc/update/drain" || releaseReadOnlyLookup(r) || a2aLookup(next, r) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -80,6 +82,10 @@ func (a *releaseAdmission) wrap(next http.Handler) http.Handler {
 		defer a.gate.RUnlock()
 		if a.holder != "" {
 			refuseWithCode(w, codeUpdateHeld, "Daemon 업데이트 중입니다.", http.StatusServiceUnavailable)
+			return
+		}
+		if a.draining && isDrainBlockedRequest(next, r) {
+			refuseWithCode(w, codeUpdateDraining, "Daemon 업데이트 준비(Drain) 중입니다. 진행 중인 작업이 끝나면 업데이트됩니다.", http.StatusServiceUnavailable)
 			return
 		}
 		// Volatile workflow previews and high-frequency terminal I/O do not mutate
@@ -121,7 +127,7 @@ func (a *releaseAdmission) enter(ctx context.Context) (release func(), err error
 	if !a.gate.TryRLock() {
 		return nil, errUpdateHeld
 	}
-	if a.holder != "" {
+	if a.holder != "" || a.draining {
 		a.gate.RUnlock()
 		return nil, errUpdateHeld
 	}
@@ -143,6 +149,14 @@ func (a *releaseAdmission) held() bool {
 	return a.holder != ""
 }
 
+func (a *releaseAdmission) isDraining() bool {
+	if !a.gate.TryRLock() {
+		return false
+	}
+	defer a.gate.RUnlock()
+	return a.draining
+}
+
 func (a *releaseAdmission) status(w http.ResponseWriter, r *http.Request) {
 	a.gate.RLock()
 	defer a.gate.RUnlock()
@@ -155,8 +169,52 @@ func (a *releaseAdmission) status(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Daemon 업데이트 상태를 확인할 수 없습니다.", http.StatusServiceUnavailable)
 		return
 	}
-	writeJSON(w, obj{"frozen": a.holder != "", "watermark": watermark})
+	writeJSON(w, obj{"frozen": a.holder != "", "draining": a.draining, "watermark": watermark})
 }
+func (a *releaseAdmission) drainChange(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Action, Token string }
+	if !input(w, r, &in) {
+		return
+	}
+	if !validReleaseToken(in.Token) || in.Action != "start" && in.Action != "stop" {
+		http.Error(w, "Daemon Drain 요청을 확인하세요.", http.StatusBadRequest)
+		return
+	}
+	a.gate.Lock()
+	defer a.gate.Unlock()
+	if a.holder != "" && !equal(a.holder, in.Token) {
+		http.Error(w, "Daemon 업데이트 소유권을 확인하세요.", http.StatusConflict)
+		return
+	}
+	if a.draining && a.drainToken != "" && !equal(a.drainToken, in.Token) {
+		http.Error(w, "다른 업데이트가 Drain을 진행 중입니다.", http.StatusConflict)
+		return
+	}
+	if in.Action == "start" {
+		a.draining = true
+		a.drainToken = in.Token
+	} else {
+		a.draining = false
+		a.drainToken = ""
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func isDrainBlockedRequest(next http.Handler, r *http.Request) bool {
+	switch routePattern(next, r) {
+	case "POST /api/sessions",
+		"POST /api/sessions/{key}/prompt",
+		"POST /api/sessions/{key}/queue",
+		"POST /api/sessions/{key}/fork",
+		"POST /api/sessions/{key}/compact",
+		"POST /api/projects/{project}/commands/{command}/run",
+		"POST /api/workspaces/{workspace}/commands/{command}/run",
+		"POST /api/projects/{project}/work-requests":
+		return true
+	}
+	return false
+}
+
 func (a *releaseAdmission) change(w http.ResponseWriter, r *http.Request) {
 	var in struct{ Action, Token string }
 	if !input(w, r, &in) {
@@ -179,6 +237,10 @@ func (a *releaseAdmission) change(w http.ResponseWriter, r *http.Request) {
 		a.holder = in.Token
 	} else {
 		a.holder = ""
+		if a.drainToken == "" || equal(a.drainToken, in.Token) {
+			a.draining = false
+			a.drainToken = ""
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

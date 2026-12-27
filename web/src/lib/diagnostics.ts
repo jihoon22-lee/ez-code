@@ -146,6 +146,20 @@ export interface StoreStatus {
   backups?: StoreBackup[];
   /** How many backups are kept. */
   backupKeep?: number;
+  /** Automatic verified backup cadence in hours (0 = disabled). */
+  autoBackupHours?: number;
+  /** Timestamp (ms) of the last automatic backup taken by this Daemon. */
+  lastAutoBackupAt?: number;
+}
+
+export interface ResourceLimiterStatus {
+  mode: "cgroup-v2" | "rlimit-fallback" | string;
+  cgroupV2: boolean;
+  systemdUser: boolean;
+  memoryMaxMb: number;
+  cpuQuotaPct: number;
+  tasksMax: number;
+  workerIdleSec: number;
 }
 
 /** What the Daemon does with a type of Native event. */
@@ -188,6 +202,7 @@ export interface Diagnostics {
   providers?: DiagnosticsProvider[];
   /** Absent from Daemons without `native-event-counts-v1`. */
   nativeEvents?: NativeEventCounts;
+  resources?: ResourceLimiterStatus;
   activity?: DiagnosticsActivity;
   usage?: { unreadableSessions?: number };
   telemetry?: TelemetryStatus;

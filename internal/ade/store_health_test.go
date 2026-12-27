@@ -300,6 +300,10 @@ func TestStoreBackupsKeepTheNewestFew(t *testing.T) {
 		"projects-20200101T000000Z.sqlite",
 		"projects-20200102T000000Z.sqlite",
 		"projects-20200103T000000Z.sqlite",
+		"projects-20200104T000000Z.sqlite",
+		"projects-20200105T000000Z.sqlite",
+		"projects-20200106T000000Z.sqlite",
+		"projects-20200107T000000Z.sqlite",
 	}
 	other := []string{"notes.txt", "projects-20200101T000000Z.sqlite.partial", "projects-latest.sqlite"}
 	for _, name := range append(append([]string{}, old...), other...) {
@@ -312,7 +316,7 @@ func TestStoreBackupsKeepTheNewestFew(t *testing.T) {
 		t.Fatal(err)
 	}
 	listed := storeBackups(root)
-	want := []string{made.Name, old[2], old[1]}
+	want := []string{made.Name, old[6], old[5], old[4], old[3], old[2], old[1]}
 	if len(listed) != len(want) {
 		t.Fatalf("backups = %+v, want %v", listed, want)
 	}

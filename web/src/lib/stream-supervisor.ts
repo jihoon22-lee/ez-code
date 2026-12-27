@@ -55,7 +55,7 @@ export function createStreamSupervisor(deps: SupervisorDeps) {
   let retryAt = 0;
   let retryTimer: number | null = null;
   let staleTimer: number | null = null;
-  let lastFrameAt = 0;
+  let lastFrameAt = -1;
   let heartbeats = false;
   let needsResync = false;
   // Invalidates an in-flight probe when the machine is restarted or stopped.
@@ -87,7 +87,7 @@ export function createStreamSupervisor(deps: SupervisorDeps) {
     run++;
     clearTimers();
     heartbeats = false;
-    lastFrameAt = 0;
+    lastFrameAt = -1;
     status = needsResync ? "reconnecting" : "connecting";
     retryAt = 0;
     deps.connect();
@@ -189,12 +189,43 @@ export function createStreamSupervisor(deps: SupervisorDeps) {
     emit();
   }
 
+  /**
+   * Called on mobile network handoff (`online`, `navigator.connection` change)
+   * or tab wake (`visibilitychange`): skips remaining reconnect backoff, or
+   * probes a half-open stream that has been quiet for at least `quietMs`.
+   */
+  function nudge(quietMs = 4_000) {
+    if (status === "reconnecting") {
+      retryNow();
+      return;
+    }
+    if (status !== "open" || lastFrameAt < 0) return;
+    if (deps.now() - lastFrameAt < quietMs) return;
+    const current = run;
+    void deps.probe()
+      .catch((): ProbeResult => "down")
+      .then((result) => {
+        if (current !== run || status !== "open") return;
+        if (result === "unauthorized") {
+          stop();
+          deps.onUnauthorized();
+        } else if (result === "down") {
+          fail();
+        } else {
+          // Network route changed while the old EventSource socket may be half-open.
+          needsResync = true;
+          begin();
+        }
+      });
+  }
+
   return {
     start,
     opened,
     received,
     fail,
     retryNow,
+    nudge,
     stop,
     get status() {
       return status;

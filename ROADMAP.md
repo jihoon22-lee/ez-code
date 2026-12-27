@@ -120,3 +120,25 @@
 **한계**
 
 - v0.13.0 이전에 색인이 완료된 기존 세션의 4,000자 초과 구간은 해당 세션에 새 턴이 추가되거나 재색인될 때 청크 테이블에 채워진다. Detached PTY 무중단 교체·Drain·자원 제한·자동 백업은 Phase 3에서 구현한다.
+
+## v0.14.0 · Phase 3 · Detached PTY 무중단 교체, Drain 모드, 자원 제한, 자동 백업과 모바일 복구
+
+**변경**
+
+- **Detached PTY (`pty-host`, `detached-pty-v1`)**: `cmd/ez-code/main.go`와 `internal/ade/pty_host_linux.go`, `terminal_registry.go`, `server.go`, `update_readiness.go`에 독립 세션(`Setsid`)으로 PTY와 4 MiB 링 버퍼를 소유하고 `<instance-root>/ptys/<id>.sock`(`0700`/`0600`)으로 통신하는 `pty-host`를 구현했다. 새 Daemon 기동 시 같은 부팅 ID·UID·PID 시작 시각이 검증된 `pty-host`를 자동 재접속(`adoptDetached`)해 Daemon 교체 중에도 셸과 버퍼가 유지되며, `scripts/release.py`는 양쪽 릴리스가 모두 `detached-pty-v1`을 선언할 때(`--strict-terminals` 미지정 시) 열린 Detached 터미널을 업데이트 차단에서 제외한다. `scripts/dev stop-all`은 모든 `pty-host`도 함께 정리한다.
+- **업데이트 Drain 모드 (`update-drain-v1`)**: `internal/ade/update_admission.go`, `error_codes.go`, `server.go`, `scripts/release.py`에 `GET/POST /ipc/update/drain`과 `--drain`/`--drain-timeout` 옵션을 추가했다. Drain 중에는 신규 턴·세션·대기열·명령·예약 시작만 `503 (Ez-Error: update-draining)`으로 거절하고, 조회·스트리밍·진행 중 작업 완료·권한/질문 응답·중단은 정상 허용한다.
+- **경량 자원 제한과 통합 10분 유휴 워커 정리**: `internal/ade/resource_limits_linux.go`, `command_process_linux.go`, `diagnostics_api.go`에서 `systemd-run --user --scope`(cgroup v2) 가용 여부를 감지하고 미지원 환경(비-systemd WSL2 등)에서는 `setrlimit(RLIMIT_AS)` 폴백을 적용하며 `GET /api/diagnostics`에 `resources` 상태를 노출한다. Pi(`provider_pi_rpc.go`)와 ACP(`provider_acp.go`)의 유휴 정리 주기를 Claude Code와 동일한 기본 10분(`EZ_CODE_WORKER_IDLE_SECONDS`)으로 통합했다.
+- **자동 검증 SQLite 백업과 유지보수**: `internal/ade/store_health.go`의 보관 개수를 7개로 늘리고 `upkeepStore` 일일 유지보수에 `PRAGMA wal_checkpoint(PASSIVE)`·`PRAGMA incremental_vacuum(64)`와 24시간 주기 자동 검증 백업(`VACUUM INTO` + `integrity_check`, `EZ_CODE_AUTO_BACKUP_HOURS`)을 추가했다.
+- **모바일 망 전환 즉시 복구와 중복 토스트 억제**: `web/src/lib/stream-supervisor.ts`와 `app-store.ts`에 `online`·`visibilitychange`·`navigator.connection.change` 이벤트 시 잔여 백오프를 건너뛰거나 반열림(half-open) 소켓을 즉시 프로브·재연결하는 `nudge()`를 추가하고, `toast-store.ts`에서 동일 오류 토스트 연쇄를 1건으로 병합했다.
+
+**검증**
+
+- `go test -v -race -tags sqlite_fts5 ./internal/ade -run '^Test(DetachedPTY|StoreAutoBackup|UpdateDrain|ResourceLimiter|ACPReapIdle|StoreBackups|Terminal|UpdateReadiness|UpdateAdmission|ProcessUmask|EveryRouteReachesNative|GatewayRequires|GatewayNegotiates|WebTypes)'` 및 `lockcheck` 태그 테스트 모두 통과:
+  - 실제 `pty-host` 프로세스 기동 → 명령 실행 → Daemon 1 종료(`shutdownForExit`) → Daemon 2 `adoptDetached` → 4 MiB 링 버퍼 출력(`detached-before-15`) 재수화 → 리사이즈·후속 입력(`detached-after-27`) → `?allowDetachedTerminals=1` 비차단 확인 → 명시적 `dismiss` 및 소켓/메타 정리 전 과정 통과(`0.65s`).
+  - Drain 모드 신규 요청 `503 (update-draining)` 거절 및 중단·권한 응답·조회 허용, 자동 검증 백업 7개 보관·중복 방지, cgroup v2 / `rlimit-fallback` 정책 래핑, ACP 유휴 세션 캐시 정리 검증 통과.
+- `pnpm -C web lint && pnpm -C web build && (cd web && node tests/entry-size.mjs) && pnpm -C web test:coverage`: 246개 파일 2,224개 테스트 통과(Statements 84.68%, Branches 77.3%, Functions 81.35%, Lines 86.95%). 초기 JS `raw 768,363B / gzip 242,982B / zstd 210,427B`.
+- `python3 scripts/check-release-docs.py`, `ruff check .` 통과.
+
+**한계**
+
+- v0.13.0 이하 이전 릴리스로의 롤백 시에는 이전 바이너리가 `detached-pty-v1`을 알지 못하므로 안전을 위해 기존처럼 열린 터미널이 있으면 롤백을 차단한다. Git Hunk 부분 스테이징·3-Way 충돌 해결·멀티 탭 파일 뷰어·외부 에디터 열기는 Phase 4에서 구현한다.

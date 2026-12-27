@@ -49,6 +49,7 @@ type terminalView struct {
 	Started  int64  `json:"started"`
 	Ended    int64  `json:"ended,omitempty"`
 	ExitCode *int   `json:"exitCode,omitempty"`
+	Detached bool   `json:"detached,omitempty"`
 }
 
 type terminalSession struct {
@@ -71,6 +72,7 @@ type terminalRegistry struct {
 	mu           sync.Mutex
 	epoch        string
 	spawn        terminalFactory
+	detachedRoot string
 	entries      map[string]*terminalSession
 	starting     int
 	startingByWS map[string]int
@@ -84,6 +86,12 @@ type terminalRegistry struct {
 func newTerminalRegistry(epoch string, spawn terminalFactory) *terminalRegistry {
 	return &terminalRegistry{epoch: epoch, spawn: spawn, entries: map[string]*terminalSession{}, startingByWS: map[string]int{},
 		ring: terminalReplayCapacity, segments: newTerminalSegments(terminalSegmentSize, terminalSegmentsEach, terminalSegmentBudget)}
+}
+
+func (r *terminalRegistry) enableDetached(root string) {
+	r.mu.Lock()
+	r.detachedRoot = root
+	r.mu.Unlock()
 }
 
 func (r *terminalRegistry) start(project string, workspace Workspace, session, cwd string, cols, rows uint16) (terminalView, error) {
@@ -109,9 +117,25 @@ func (r *terminalRegistry) start(project string, workspace Workspace, session, c
 	}
 	r.starting++
 	r.startingByWS[workspace.ID]++
+	detachedRoot := r.detachedRoot
 	r.mu.Unlock()
 
-	process, err := r.spawn(workspace, cwd, cols, rows)
+	id := token()[:16]
+	var process terminalProcess
+	var err error
+	detached := false
+	if detachedRoot != "" && os.Getenv("EZ_CODE_DETACHED_PTY") != "0" {
+		process, err = startDetachedWorkspacePTY(detachedRoot, id, project, workspace, session, cwd, cols, rows)
+		if err == nil {
+			detached = true
+		} else if !errors.Is(err, errTerminalCwd) && !errors.Is(err, errTerminalCwdMissing) && strings.Contains(err.Error(), "too long") {
+			// Fall back to inline terminal-helper only when the Unix socket path
+			// exceeds Linux's 108-byte sun_path limit.
+			process, err = r.spawn(workspace, cwd, cols, rows)
+		}
+	} else {
+		process, err = r.spawn(workspace, cwd, cols, rows)
+	}
 
 	r.mu.Lock()
 	r.starting--
@@ -128,9 +152,8 @@ func (r *terminalRegistry) start(project string, workspace Workspace, session, c
 		_ = process.Close()
 		return terminalView{}, errTerminalClosed
 	}
-	id := token()[:24]
 	view := terminalView{ID: id, Epoch: r.epoch, Project: project, Workspace: workspace.ID,
-		Session: session, Cwd: cwd, Status: "running", Started: time.Now().UnixMilli()}
+		Session: session, Cwd: cwd, Status: "running", Started: time.Now().UnixMilli(), Detached: detached}
 	terminal := &terminalSession{view: view, process: process, history: r.segments.history(r.ring),
 		wake: make(chan struct{}), done: make(chan struct{})}
 	r.entries[id] = terminal
@@ -267,6 +290,58 @@ func (r *terminalRegistry) dismiss(terminal *terminalSession) error {
 	return err
 }
 
+// shutdownForExit detaches running detached PTY hosts so their shells survive
+// Daemon restarts and upgrades, while cleanly closing non-detached terminals.
+func (r *terminalRegistry) shutdownForExit() {
+	r.mu.Lock()
+	r.shutdown = true
+	var nonDetached []*terminalSession
+	var detached []*detachedPTY
+	for _, terminal := range r.entries {
+		view := terminal.snapshot()
+		if !isTerminalActive(view) {
+			continue
+		}
+		if d, ok := terminal.process.(*detachedPTY); ok && view.Detached {
+			detached = append(detached, d)
+		} else {
+			nonDetached = append(nonDetached, terminal)
+		}
+	}
+	r.mu.Unlock()
+
+	for _, d := range detached {
+		_ = d.Detach()
+	}
+	if len(nonDetached) == 0 {
+		return
+	}
+	var pending sync.WaitGroup
+	timer := time.NewTimer(8 * time.Second)
+	defer timer.Stop()
+	done := make(chan struct{})
+	for _, terminal := range nonDetached {
+		pending.Go(func() {
+			if terminal.stop(false) == nil {
+				select {
+				case <-terminal.done:
+				case <-done:
+				}
+			}
+		})
+	}
+	settled := make(chan struct{})
+	go func() {
+		pending.Wait()
+		close(settled)
+	}()
+	select {
+	case <-settled:
+	case <-timer.C:
+	}
+	close(done)
+}
+
 func (r *terminalRegistry) closeAll() {
 	r.mu.Lock()
 	r.shutdown = true
@@ -334,6 +409,9 @@ func (t *terminalSession) run(finish func(*terminalSession, bool)) {
 			t.mu.Unlock()
 		}
 		if err != nil {
+			if errors.Is(err, errTerminalDetached) {
+				break
+			}
 			if !errors.Is(err, io.EOF) {
 				_ = t.process.Close()
 			}
@@ -342,6 +420,12 @@ func (t *terminalSession) run(finish func(*terminalSession, bool)) {
 	}
 
 	exit := <-wait
+	if errors.Is(exit.err, errTerminalDetached) {
+		t.mu.Lock()
+		close(t.done)
+		t.mu.Unlock()
+		return
+	}
 	t.mu.Lock()
 	if exit.err == nil {
 		t.view.Status, t.view.Ended, t.view.ExitCode = "exited", time.Now().UnixMilli(), &exit.code

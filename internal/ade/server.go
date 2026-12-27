@@ -148,7 +148,7 @@ func ApplyRoleUmask(role string) {
 	observed := syscall.Umask(0o077)
 	launcher := os.Getenv(userUmaskEnv)
 	os.Unsetenv(userUmaskEnv)
-	if role == "daemon" || role == "terminal-helper" || role == commandHelperArg {
+	if role == "daemon" || role == "terminal-helper" || role == ptyHostArg || role == commandHelperArg {
 		syscall.Umask(userUmask(launcher, observed))
 	}
 }
@@ -261,7 +261,8 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		}
 		s.note("error", "daemon.crashed", diagEvent{Message: "이전 Daemon이 비정상 종료됐습니다 (" + kind + "). 기록: daemon-crash.log.1"})
 	}
-	defer s.terminals.closeAll()
+	s.terminals.enableDetached(Root())
+	defer s.terminals.shutdownForExit()
 	// SQLite would create the registry 0644 under the user's umask.
 	if err := preparePrivateSQLite(filepath.Join(Root(), "projects.sqlite")); err != nil {
 		return err
@@ -311,6 +312,8 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	if err != nil {
 		return err
 	}
+	s.admission = admission
+	s.terminals.adoptDetached(Root(), projects)
 	admission.refused = s.store.writeRefused
 	admission.unsaved = func(error) {
 		s.note("warn", "store.unsaved", diagEvent{Message: "저장소에 기록하지 못한 채 멈춤 요청을 받았습니다."})
@@ -434,6 +437,8 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.a2aRoutes(mux)
 	s.terminalRoutes(mux)
 	mux.HandleFunc("GET /ipc/update-readiness", s.updateReadiness)
+	mux.HandleFunc("GET /ipc/update/drain", s.updateReadiness)
+	mux.HandleFunc("POST /ipc/update/drain", admission.drainChange)
 	s.fileRoutes(mux)
 	s.gitRoutes(mux)
 	s.checkpointRoutes(mux)

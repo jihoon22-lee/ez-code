@@ -141,7 +141,10 @@ export function StoreSectionView({
               </ul>
             )}
             <p className="mt-2 text-[12px] text-faint break-words">
-              최근 {store.backupKeep ?? 3}개를 보관하고 더 오래된 백업은 지웁니다. 위치: <code className="whitespace-nowrap font-mono">&lt;인스턴스 루트&gt;/store-backups</code>
+              {store.autoBackupHours && store.autoBackupHours > 0
+                ? `${store.autoBackupHours}시간마다 검증된 자동 백업을 만들고 `
+                : ""}
+              최근 {store.backupKeep ?? 7}개를 보관하고 더 오래된 백업은 지웁니다. 위치: <code className="whitespace-nowrap font-mono">&lt;인스턴스 루트&gt;/store-backups</code>
             </p>
           </div>
         </div>

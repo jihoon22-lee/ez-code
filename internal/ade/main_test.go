@@ -18,9 +18,12 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == nativeGateArg {
 		os.Exit(RunNativeGate(os.Args[2:]))
 	}
-	// And so do the registered commands.
+	// And so do the registered commands and detached PTY hosts.
 	if len(os.Args) == 3 && os.Args[1] == commandHelperArg {
 		os.Exit(RunCommandHelper(os.Args[2]))
+	}
+	if len(os.Args) > 1 && os.Args[1] == ptyHostArg {
+		os.Exit(RunPTYHost(os.Args[2:]))
 	}
 	os.Exit(runIsolated(m))
 }
