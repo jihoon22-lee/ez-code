@@ -22,7 +22,9 @@ var purgedSessionTables = []struct{ name, where string }{
 	{"checkpoint_failures", "session=:key"},
 	{"checkpoint_restore_failures", "session=:key"},
 	{"session_messages_index", "session=:key"},
+	{"session_message_chunks", "session=:key"},
 	{"message_index_progress", "session=:key"},
+	{"agent_history_offsets", "native=:native"},
 	{"session_plans", "session=:key"},
 	{"prompt_queue", "session=:key"},
 	{"session_archives", "session=:key"},
@@ -171,6 +173,18 @@ func (s *State) purgeSession(ctx context.Context, row Session, binding string) e
 				}
 			}
 		}
+		if table.name == "session_message_chunks" {
+			var terms bool
+			if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='message_chunks_fts')
+				AND EXISTS(SELECT 1 FROM pragma_module_list WHERE name='fts5')`).Scan(&terms); err != nil {
+				return err
+			}
+			if terms {
+				if _, err = tx.Exec("DELETE FROM message_chunks_fts WHERE rowid IN (SELECT rowid FROM session_message_chunks WHERE session=?)", row.storedKey()); err != nil {
+					return err
+				}
+			}
+		}
 		gone, err := tx.Exec("DELETE FROM "+table.name+" WHERE "+table.where, args...)
 		if err != nil {
 			return fmt.Errorf("purge %s: %w", table.name, err)
@@ -186,6 +200,7 @@ func (s *State) purgeSession(ctx context.Context, row Session, binding string) e
 	if linked && s.tasks != nil {
 		s.tasks.refresh(ctx, row.Project)
 	}
+	s.historyCache.invalidateSession(row.Key)
 
 	s.mu.Lock()
 	for _, set := range []map[archiveKey]bool{s.archives, s.reviews} {

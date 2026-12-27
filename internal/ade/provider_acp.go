@@ -943,6 +943,18 @@ func (a *acpAdapter) buildRoutes() {
 			http.NotFound(w, r)
 			return
 		}
+		if indexed, ok := a.history.(interface {
+			serveIndexed(http.ResponseWriter, *http.Request, *acpSession, func([]obj)) (bool, error)
+		}); ok {
+			if handled, err := indexed.serveIndexed(w, r, s, func(msgs []obj) {
+				a.enrichMessagesWithToolMeta(sid, msgs)
+			}); handled {
+				return
+			} else if err != nil {
+				serveAgentHistory(w, r, nil, err)
+				return
+			}
+		}
 		msgs, err := a.history.messages(r.Context(), s)
 		if err == nil {
 			err = a.store.resolveLinks(r.Context(), s.ID, msgs)

@@ -83,6 +83,9 @@ const ProjectSettingsModal = lazy(() =>
 );
 const SettingsModal = lazy(() => import("./modals/SettingsModal").then((m) => ({ default: m.SettingsModal })));
 const PresetsDialog = lazy(() => import("./presets/PresetsDialog").then((m) => ({ default: m.PresetsDialog })));
+const SnippetManagerModal = lazy(() =>
+  import("./modals/SnippetManagerModal").then((m) => ({ default: m.SnippetManagerModal })),
+);
 const FlowDialogs = lazy(() => import("./flow/FlowDialogs").then((m) => ({ default: m.FlowDialogs })));
 const WorkDialogs = lazy(() => import("./work/WorkDialogs").then((m) => ({ default: m.WorkDialogs })));
 
@@ -132,6 +135,8 @@ export function AppShell() {
   const setCollaborateSessionKey = useUI((s) => s.setCollaborateSessionKey);
   const setPresetsDialog = useUI((s) => s.setPresetsDialog);
   const presetsDialogOpen = useUI((s) => s.presetsDialog !== null);
+  const setSnippetsOpen = useUI((s) => s.setSnippetsOpen);
+  const snippetsOpen = useUI((s) => s.snippetsOpen);
   const setWorkDialog = useUI((s) => s.setWorkDialog);
   const setFlowDialog = useUI((s) => s.setFlowDialog);
   const commandPaletteOpen = useUI((s) => s.commandPaletteOpen);
@@ -689,6 +694,11 @@ export function AppShell() {
         {presetsDialogOpen && (
           <ErrorBoundary scope="역할 프리셋" onClose={() => setPresetsDialog(null)}>
             <PresetsDialog />
+          </ErrorBoundary>
+        )}
+        {snippetsOpen && (
+          <ErrorBoundary scope="프롬프트 스니펫" onClose={() => setSnippetsOpen(false)}>
+            <SnippetManagerModal />
           </ErrorBoundary>
         )}
       </Suspense>

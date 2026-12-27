@@ -302,7 +302,9 @@ func expectedStoreSchema(t *testing.T, name string) storeSchema {
 	t.Helper()
 	schema := recordedStoreSchema(t, name)
 	if !storeHasFTS5 {
-		schema.Objects = slices.DeleteFunc(schema.Objects, func(o storeObject) bool { return o.Name == "message_search_terms" })
+		schema.Objects = slices.DeleteFunc(schema.Objects, func(o storeObject) bool {
+			return o.Name == "message_search_terms" || o.Name == "message_chunks_fts"
+		})
 	}
 	return schema
 }
@@ -321,6 +323,13 @@ func checkSearchBackend(t *testing.T, db *sql.DB) {
 	}
 	if current != storeHasFTS5 {
 		t.Fatalf("message_search_backend.terms_current = %v, want %v", current, storeHasFTS5)
+	}
+	var chunksCurrent bool
+	if err := db.QueryRow("SELECT chunks_current FROM message_chunks_backend WHERE id=1").Scan(&chunksCurrent); err != nil {
+		t.Fatal(err)
+	}
+	if chunksCurrent != storeHasFTS5 {
+		t.Fatalf("message_chunks_backend.chunks_current = %v, want %v", chunksCurrent, storeHasFTS5)
 	}
 }
 

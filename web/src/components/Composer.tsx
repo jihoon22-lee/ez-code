@@ -38,6 +38,7 @@ import { isImeEnter } from "../lib/shortcuts";
 import { noteUserTyping } from "../lib/input-priority";
 import { retryingRead, transient } from "../lib/retrying-read";
 import { splitSlashCommand } from "../lib/slash-command";
+import { fetchSnippets, type PromptSnippet } from "../lib/snippets";
 import { pendingTrust } from "../lib/project-trust";
 import { BOUNDARY_TERMS, hasProjectScope, offersCrossReferences, transferApprovalOf } from "../lib/project-boundary";
 import type { Provider, QueueItem, Session } from "../lib/types";
@@ -176,6 +177,33 @@ export function Composer({
   // Floating @ / / autocomplete state with full keyboard nav
   const [acQuery, setAcQuery] = useState<{ trigger: "@" | "/"; term: string; start: number } | null>(null);
   const [acIndex, setAcIndex] = useState(0);
+  const [snippets, setSnippets] = useState<PromptSnippet[]>([]);
+  const snippetsLoadedRef = useRef(false);
+
+  // Lazily fetch user prompt snippets only when "/" autocomplete opens, and
+  // keep them synchronized when another tab or modal changes snippets.
+  useEffect(() => {
+    const refresh = (signal?: AbortSignal) => {
+      void fetchSnippets(signal)
+        .then((list) => {
+          snippetsLoadedRef.current = true;
+          setSnippets(Array.isArray(list) ? list : []);
+        })
+        .catch(() => undefined);
+    };
+    const unsub = streamBus.onSnippets(() => {
+      if (snippetsLoadedRef.current) refresh();
+    });
+    if (acQuery?.trigger === "/" && !snippetsLoadedRef.current) {
+      const controller = new AbortController();
+      refresh(controller.signal);
+      return () => {
+        unsub();
+        controller.abort();
+      };
+    }
+    return unsub;
+  }, [acQuery?.trigger]);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -413,14 +441,23 @@ export function Composer({
     });
   }, [session.key, clearDraft, restoredRef, setAttachments, setReferences]);
 
-  // Compute autocomplete suggestions (with smart server file hits + @git-diff / @terminal context chips)
+  // Compute autocomplete suggestions (with smart server file hits + @git-diff / @terminal context chips + "/" prompt snippets)
   const acItems = useMemo(() => {
     if (!acQuery) return [];
     const term = acQuery.term.toLowerCase();
     if (acQuery.trigger === "/") {
+      const snippetItems = snippets.map((s) => ({
+        kind: "snippet" as const,
+        value: s.shortcut,
+        label: s.title,
+        desc: `스니펫 · ${s.title}`,
+        body: s.body,
+      }));
       const cmds = catalog.commands.map((c) => ({ kind: "command" as const, value: c.id, label: c.name, desc: c.description || "명령" }));
       const skills = catalog.skills.map((s) => ({ kind: "skill" as const, value: s.id, label: s.name, desc: s.description || "Skill" }));
-      return [...cmds, ...skills].filter((i) => i.value.toLowerCase().includes(term) || i.label.toLowerCase().includes(term)).slice(0, 10);
+      return [...snippetItems, ...cmds, ...skills]
+        .filter((i) => i.value.toLowerCase().includes(term) || i.label.toLowerCase().includes(term))
+        .slice(0, 12);
     }
     const quickCtx = [
       { kind: "context" as const, value: "git-diff", label: "git-diff", desc: "현재 워크스페이스 Git 변경 요약 첨부" },
@@ -431,7 +468,7 @@ export function Composer({
       .filter((i) => !term || i.value.toLowerCase().includes(term) || i.label.toLowerCase().includes(term));
     const files = searchedFiles.map((f) => ({ kind: "file" as const, value: f, label: f, desc: "파일" }));
     return [...quickCtx, ...agents, ...files].slice(0, 12);
-  }, [acQuery, catalog, searchedFiles]);
+  }, [acQuery, catalog, searchedFiles, snippets]);
 
   function updateAutocomplete(value: string, cursor: number) {
     if (session.readOnlyReview) return;
@@ -452,6 +489,13 @@ export function Composer({
     if (!acQuery || !item) return;
     const before = draft.slice(0, acQuery.start);
     const after = draft.slice(acQuery.start + acQuery.term.length + 1);
+    if (item.kind === "snippet") {
+      const rest = after.trimStart();
+      setDraft(session.key, `${before}${item.body}${rest ? ` ${rest}` : ""}`);
+      setAcQuery(null);
+      textareaRef.current?.focus();
+      return;
+    }
     if (item.kind === "command") {
       setDraft(session.key, `${before}/${item.value} ${after.trimStart()}`);
     } else if (item.kind === "context") {
@@ -1035,7 +1079,7 @@ export function Composer({
         )}
       >
         {/* Keyboard-navigable @ / Autocomplete Popover */}
-        {acQuery && acItems.length > 0 && (
+        {acQuery && (acItems.length > 0 || acQuery.trigger === "/") && (
           <div
             role="listbox"
             className="absolute left-2 right-2 bottom-full mb-1.5 z-30 rounded-lg bg-panel border border-border2 shadow-2xl p-1 max-h-56 overflow-y-auto"
@@ -1053,11 +1097,25 @@ export function Composer({
                 )}
               >
                 <span className="font-mono text-text truncate">
-                  {item.kind === "command" ? `/${item.value}` : `@${item.value}`}
+                  {item.kind === "command" || item.kind === "snippet" ? `/${item.value}` : `@${item.value}`}
                 </span>
                 <span className="text-[12px] text-faint truncate max-w-[180px]">{item.desc}</span>
               </button>
             ))}
+            {acQuery.trigger === "/" && (
+              <button
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  setAcQuery(null);
+                  useUI.getState().setSnippetsOpen(true);
+                }}
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 mt-0.5 border-t border-border/70 text-[12px] text-accent hover:bg-panel2 rounded-b-md text-left cursor-pointer"
+              >
+                <span>프롬프트 스니펫 관리…</span>
+                <span className="text-[12px] text-faint">추가·편집</span>
+              </button>
+            )}
           </div>
         )}
 

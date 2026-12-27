@@ -246,6 +246,62 @@ var registrySteps = []storeStep{
 	// The FTS5 terms, when this build has the module.
 	{run: applyMessageSearchTerms},
 
+	// v0.14.0: overflow body chunks (> 4,000 runes up to 128 KiB) for full-body
+	// message search, keeping session_messages_index untouched for rollback.
+	{stmt: `
+		CREATE TABLE IF NOT EXISTS session_message_chunks (
+			session TEXT NOT NULL,
+			message_id TEXT NOT NULL,
+			chunk_index INTEGER NOT NULL,
+			project TEXT NOT NULL,
+			provider TEXT NOT NULL DEFAULT '',
+			title TEXT NOT NULL DEFAULT '',
+			role TEXT NOT NULL DEFAULT '',
+			body TEXT NOT NULL DEFAULT '',
+			updated INTEGER NOT NULL,
+			PRIMARY KEY (session, message_id, chunk_index)
+		);
+		CREATE INDEX IF NOT EXISTS idx_session_message_chunks_order ON session_message_chunks(session, updated DESC, message_id, chunk_index);
+		CREATE INDEX IF NOT EXISTS idx_session_message_chunks_filter ON session_message_chunks(project, provider, updated DESC);
+		CREATE TABLE IF NOT EXISTS message_chunks_backend(
+			id INTEGER PRIMARY KEY CHECK(id=1), chunks_current INTEGER NOT NULL DEFAULT 0
+		);
+		INSERT OR IGNORE INTO message_chunks_backend(id) VALUES(1);
+	`},
+	{run: applyMessageChunkSearchTerms},
+
+	// v0.14.0: byte-offset index for JSONL-backed session histories (Pi/OMP)
+	// keyed by file path and validated against inode/size/mtime/ctime.
+	{stmt: `
+		CREATE TABLE IF NOT EXISTS agent_history_offsets (
+			file_path TEXT PRIMARY KEY,
+			dev INTEGER NOT NULL,
+			ino INTEGER NOT NULL,
+			size INTEGER NOT NULL,
+			mtime_ns INTEGER NOT NULL,
+			ctime_ns INTEGER NOT NULL,
+			native TEXT NOT NULL,
+			cwd TEXT NOT NULL DEFAULT '',
+			leaf_id TEXT NOT NULL DEFAULT '',
+			entries BLOB NOT NULL,
+			updated INTEGER NOT NULL
+		);
+		CREATE INDEX IF NOT EXISTS idx_agent_history_offsets_native ON agent_history_offsets(native);
+	`},
+
+	// v0.14.0: lightweight reusable prompt snippets triggered via "/" in Composer.
+	{stmt: `
+		CREATE TABLE IF NOT EXISTS prompt_snippets (
+			id TEXT PRIMARY KEY,
+			shortcut TEXT NOT NULL,
+			title TEXT NOT NULL,
+			body TEXT NOT NULL,
+			revision INTEGER NOT NULL,
+			updated INTEGER NOT NULL
+		);
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_prompt_snippets_shortcut ON prompt_snippets(shortcut COLLATE NOCASE);
+	`},
+
 	// The usage ledger and how far each session has been read.
 	{stmt: `
 		CREATE TABLE IF NOT EXISTS usage_ledger(
@@ -609,6 +665,39 @@ func applyMessageSearchTerms(db *sql.DB) error {
 		if _, err = tx.Exec(`DELETE FROM message_search_terms;
 			INSERT INTO message_search_terms(rowid,title,body) SELECT rowid,title,body FROM session_messages_index;
 			UPDATE message_search_backend SET terms_current=1 WHERE id=1`); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// applyMessageChunkSearchTerms brings up the FTS5 virtual table for overflow
+// message chunks (> 4,000 runes up to 128 KiB), mirroring applyMessageSearchTerms.
+func applyMessageChunkSearchTerms(db *sql.DB) error {
+	var fts bool
+	if err := db.QueryRow("SELECT EXISTS (SELECT 1 FROM pragma_module_list WHERE name='fts5')").Scan(&fts); err != nil {
+		return err
+	}
+	if !fts {
+		_, err := db.Exec("UPDATE message_chunks_backend SET chunks_current=0 WHERE id=1 AND chunks_current<>0")
+		return err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("CREATE VIRTUAL TABLE IF NOT EXISTS message_chunks_fts USING fts5(title,body,tokenize='unicode61')"); err != nil {
+		return err
+	}
+	var current bool
+	if err = tx.QueryRow("SELECT chunks_current FROM message_chunks_backend WHERE id=1").Scan(&current); err != nil {
+		return err
+	}
+	if !current {
+		if _, err = tx.Exec(`DELETE FROM message_chunks_fts;
+			INSERT INTO message_chunks_fts(rowid,title,body) SELECT rowid,title,body FROM session_message_chunks;
+			UPDATE message_chunks_backend SET chunks_current=1 WHERE id=1`); err != nil {
 			return err
 		}
 	}

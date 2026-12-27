@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -21,12 +22,43 @@ type searchResult struct {
 	score     int
 }
 
+func parseOptionalMillis(raw string) (int64, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, true
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || v < 0 {
+		return 0, false
+	}
+	return v, true
+}
+
 func (s *State) search(w http.ResponseWriter, r *http.Request) {
-	query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+	q := r.URL.Query()
+	query := strings.ToLower(strings.TrimSpace(q.Get("q")))
 	if len(query) > 512 {
-		http.Error(w, "검색어를 줄여 주세요.", 400)
+		http.Error(w, "검색어를 줄여 주세요.", http.StatusBadRequest)
 		return
 	}
+	filterProject := strings.TrimSpace(q.Get("project"))
+	filterProvider := strings.TrimSpace(q.Get("provider"))
+	fromMs, fromOK := parseOptionalMillis(q.Get("from"))
+	toMs, toOK := parseOptionalMillis(q.Get("to"))
+	if !fromOK || !toOK || (fromMs > 0 && toMs > 0 && fromMs > toMs) {
+		http.Error(w, "검색 기간(from/to)을 확인하세요.", http.StatusBadRequest)
+		return
+	}
+	inRange := func(ts int64) bool {
+		if fromMs > 0 && ts < fromMs {
+			return false
+		}
+		if toMs > 0 && ts > toMs {
+			return false
+		}
+		return true
+	}
+
 	words := strings.Fields(query)
 	searchMessages := s.searchIndex != nil && len([]rune(query)) >= 2
 	items := []searchResult{}
@@ -70,14 +102,25 @@ func (s *State) search(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	for _, project := range s.projects {
-		paths := []string{project.Repository, "프로젝트"}
-		for _, ws := range project.Workspaces {
-			paths = append(paths, ws.Directory)
+	if filterProvider == "" && fromMs == 0 && toMs == 0 {
+		for _, project := range s.projects {
+			if filterProject != "" && project.ID != filterProject {
+				continue
+			}
+			paths := []string{project.Repository, "프로젝트"}
+			for _, ws := range project.Workspaces {
+				paths = append(paths, ws.Directory)
+			}
+			match(searchResult{Kind: "project", ID: project.ID, Title: project.Name, Project: project.ID}, paths...)
 		}
-		match(searchResult{Kind: "project", ID: project.ID, Title: project.Name, Project: project.ID}, paths...)
 	}
 	for key, session := range s.sessions {
+		if filterProject != "" && session.Project != filterProject {
+			continue
+		}
+		if filterProvider != "" && session.Provider != filterProvider {
+			continue
+		}
 		project := s.projects[session.Project]
 		ws, ok := project.workspace(session.Workspace)
 		if !ok {
@@ -95,12 +138,17 @@ func (s *State) search(w http.ResponseWriter, r *http.Request) {
 			status = "offline"
 		}
 		base := searchResult{Kind: "session", ID: key, Title: session.Title, Project: project.ID, Session: key, Workspace: ws.ID, Provider: session.Provider, Status: status, updated: session.Updated}
-		match(base, project.Name, ws.Directory, provider.Name, session.Native, searchStatus(status), "세션")
+		if inRange(session.Updated) {
+			match(base, project.Name, ws.Directory, provider.Name, session.Native, searchStatus(status), "세션")
+		}
 		record := s.executions[key]
 		if record == nil {
 			continue
 		}
 		for _, entry := range record.tracker.rows {
+			if !inRange(entry.Observed) {
+				continue
+			}
 			item := base
 			item.Kind, item.ID, item.Epoch, item.Status, item.updated = "task", entry.ID, entry.Epoch, entry.Status, entry.Observed
 			label := searchTaskKind(entry.Kind)
@@ -142,12 +190,24 @@ func (s *State) search(w http.ResponseWriter, r *http.Request) {
 	var messages []messageSearchHit
 	var coverage any
 	if searchMessages {
-		rawHits, done, err := s.searchIndex.search(r.Context(), query, 10, owners)
+		filter := messageSearchFilter{
+			Project:  filterProject,
+			Provider: filterProvider,
+			From:     fromMs,
+			To:       toMs,
+		}
+		rawHits, done, err := s.searchIndex.searchFiltered(r.Context(), query, 10, owners, filter)
 		if err != nil {
-			http.Error(w, "대화 색인을 읽을 수 없습니다.", 500)
+			http.Error(w, "대화 색인을 읽을 수 없습니다.", http.StatusInternalServerError)
 			return
 		}
-		coverage = obj{"complete": done, "sessions": len(owners), "characters": searchMessageLimit}
+		coverage = obj{
+			"complete":   done,
+			"sessions":   len(owners),
+			"characters": searchMessageLimit,
+			"maxBytes":   searchMessageMaxBytes,
+			"chunked":    true,
+		}
 		s.mu.Lock()
 		for _, h := range rawHits {
 			_, public := splitStoredKey(h.Session)
@@ -161,7 +221,7 @@ func (s *State) search(w http.ResponseWriter, r *http.Request) {
 				searchOwner(sess, ws.Directory, p.storageKey()) != owners[h.Session] {
 				continue
 			}
-			h.Session, h.Title = public, sess.Title
+			h.Session, h.Title, h.Provider = public, sess.Title, sess.Provider
 			messages = append(messages, h)
 		}
 		s.mu.Unlock()

@@ -40,6 +40,12 @@
     },
     {
       "type": "index",
+      "name": "idx_agent_history_offsets_native",
+      "table": "agent_history_offsets",
+      "sql": "CREATE INDEX idx_agent_history_offsets_native ON agent_history_offsets(native)"
+    },
+    {
+      "type": "index",
       "name": "idx_checkpoint_failures_session",
       "table": "checkpoint_failures",
       "sql": "CREATE INDEX idx_checkpoint_failures_session ON checkpoint_failures(session, created)"
@@ -58,6 +64,12 @@
     },
     {
       "type": "index",
+      "name": "idx_prompt_snippets_shortcut",
+      "table": "prompt_snippets",
+      "sql": "CREATE UNIQUE INDEX idx_prompt_snippets_shortcut ON prompt_snippets(shortcut COLLATE NOCASE)"
+    },
+    {
+      "type": "index",
       "name": "idx_push_sent_at",
       "table": "push_sent",
       "sql": "CREATE INDEX idx_push_sent_at ON push_sent(at)"
@@ -67,6 +79,18 @@
       "name": "idx_session_checkpoints_session",
       "table": "session_checkpoints",
       "sql": "CREATE INDEX idx_session_checkpoints_session ON session_checkpoints(session, created)"
+    },
+    {
+      "type": "index",
+      "name": "idx_session_message_chunks_filter",
+      "table": "session_message_chunks",
+      "sql": "CREATE INDEX idx_session_message_chunks_filter ON session_message_chunks(project, provider, updated DESC)"
+    },
+    {
+      "type": "index",
+      "name": "idx_session_message_chunks_order",
+      "table": "session_message_chunks",
+      "sql": "CREATE INDEX idx_session_message_chunks_order ON session_message_chunks(session, updated DESC, message_id, chunk_index)"
     },
     {
       "type": "index",
@@ -208,6 +232,12 @@
     },
     {
       "type": "table",
+      "name": "agent_history_offsets",
+      "table": "agent_history_offsets",
+      "sql": "CREATE TABLE agent_history_offsets ( file_path TEXT PRIMARY KEY, dev INTEGER NOT NULL, ino INTEGER NOT NULL, size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, ctime_ns INTEGER NOT NULL, native TEXT NOT NULL, cwd TEXT NOT NULL DEFAULT '', leaf_id TEXT NOT NULL DEFAULT '', entries BLOB NOT NULL, updated INTEGER NOT NULL )"
+    },
+    {
+      "type": "table",
       "name": "agent_message_links",
       "table": "agent_message_links",
       "sql": "CREATE TABLE agent_message_links( session TEXT NOT NULL, public_id TEXT NOT NULL, native_id TEXT, turn TEXT NOT NULL, after_id TEXT NOT NULL, digest TEXT NOT NULL, sent INTEGER NOT NULL, attachments TEXT NOT NULL DEFAULT '', PRIMARY KEY(session,public_id), UNIQUE(session,native_id) )"
@@ -328,6 +358,18 @@
     },
     {
       "type": "table",
+      "name": "message_chunks_backend",
+      "table": "message_chunks_backend",
+      "sql": "CREATE TABLE message_chunks_backend( id INTEGER PRIMARY KEY CHECK(id=1), chunks_current INTEGER NOT NULL DEFAULT 0 )"
+    },
+    {
+      "type": "table",
+      "name": "message_chunks_fts",
+      "table": "message_chunks_fts",
+      "sql": "CREATE VIRTUAL TABLE message_chunks_fts USING fts5(title,body,tokenize='unicode61')"
+    },
+    {
+      "type": "table",
       "name": "message_index_progress",
       "table": "message_index_progress",
       "sql": "CREATE TABLE message_index_progress( session TEXT PRIMARY KEY, owner TEXT NOT NULL, updated INTEGER NOT NULL, cursor TEXT NOT NULL, anchor TEXT NOT NULL, newest TEXT NOT NULL, stop_at TEXT NOT NULL, complete INTEGER NOT NULL )"
@@ -385,6 +427,12 @@
       "name": "prompt_schedules",
       "table": "prompt_schedules",
       "sql": "CREATE TABLE prompt_schedules(id TEXT PRIMARY KEY, project TEXT NOT NULL, workspace TEXT NOT NULL, session TEXT NOT NULL DEFAULT '', provider TEXT NOT NULL DEFAULT '', agent TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '', text TEXT NOT NULL, repeat TEXT NOT NULL, days INTEGER NOT NULL DEFAULT 0, minute INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1, next INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, updated INTEGER NOT NULL, last_at INTEGER NOT NULL DEFAULT 0, last_status TEXT NOT NULL DEFAULT '', last_detail TEXT NOT NULL DEFAULT '', last_session TEXT NOT NULL DEFAULT '', storage_scope TEXT NOT NULL DEFAULT '', task TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', worktree INTEGER NOT NULL DEFAULT 0, variant TEXT NOT NULL DEFAULT '', every INTEGER NOT NULL DEFAULT 0, max_runs INTEGER NOT NULL DEFAULT 0, runs INTEGER NOT NULL DEFAULT 0, until TEXT NOT NULL DEFAULT '', due INTEGER NOT NULL DEFAULT 0, ran TEXT NOT NULL DEFAULT '', preset TEXT NOT NULL DEFAULT '')"
+    },
+    {
+      "type": "table",
+      "name": "prompt_snippets",
+      "table": "prompt_snippets",
+      "sql": "CREATE TABLE prompt_snippets ( id TEXT PRIMARY KEY, shortcut TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, revision INTEGER NOT NULL, updated INTEGER NOT NULL )"
     },
     {
       "type": "table",
@@ -451,6 +499,12 @@
       "name": "session_checkpoints",
       "table": "session_checkpoints",
       "sql": "CREATE TABLE session_checkpoints ( id TEXT PRIMARY KEY, session TEXT NOT NULL, project TEXT NOT NULL, workspace TEXT NOT NULL, message_id TEXT NOT NULL DEFAULT '', label TEXT NOT NULL DEFAULT '', tree_oid TEXT NOT NULL, created INTEGER NOT NULL , unfiltered INTEGER NOT NULL DEFAULT 0)"
+    },
+    {
+      "type": "table",
+      "name": "session_message_chunks",
+      "table": "session_message_chunks",
+      "sql": "CREATE TABLE session_message_chunks ( session TEXT NOT NULL, message_id TEXT NOT NULL, chunk_index INTEGER NOT NULL, project TEXT NOT NULL, provider TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT '', body TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL, PRIMARY KEY (session, message_id, chunk_index) )"
     },
     {
       "type": "table",
@@ -682,6 +736,65 @@
       },
       {
         "name": "created",
+        "type": "INTEGER",
+        "notNull": true
+      }
+    ],
+    "agent_history_offsets": [
+      {
+        "name": "file_path",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "dev",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "ino",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "size",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "mtime_ns",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "ctime_ns",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "native",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "cwd",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "leaf_id",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "entries",
+        "type": "BLOB",
+        "notNull": true
+      },
+      {
+        "name": "updated",
         "type": "INTEGER",
         "notNull": true
       }
@@ -1365,6 +1478,19 @@
         "default": "''"
       }
     ],
+    "message_chunks_backend": [
+      {
+        "name": "id",
+        "type": "INTEGER",
+        "pk": 1
+      },
+      {
+        "name": "chunks_current",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
+      }
+    ],
     "message_index_progress": [
       {
         "name": "session",
@@ -1868,6 +1994,38 @@
         "default": "''"
       }
     ],
+    "prompt_snippets": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "shortcut",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "title",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "body",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "revision",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "updated",
+        "type": "INTEGER",
+        "notNull": true
+      }
+    ],
     "provider_intent": [
       {
         "name": "id",
@@ -2185,6 +2343,60 @@
         "type": "INTEGER",
         "notNull": true,
         "default": "0"
+      }
+    ],
+    "session_message_chunks": [
+      {
+        "name": "session",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 1
+      },
+      {
+        "name": "message_id",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 2
+      },
+      {
+        "name": "chunk_index",
+        "type": "INTEGER",
+        "notNull": true,
+        "pk": 3
+      },
+      {
+        "name": "project",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "provider",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "title",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "role",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "body",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "updated",
+        "type": "INTEGER",
+        "notNull": true
       }
     ],
     "session_messages_index": [

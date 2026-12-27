@@ -84,6 +84,10 @@ func (h ompHistory) messages(_ context.Context, s *acpSession) ([]obj, error) {
 	return h.a.store.readHistory(s.nativeID(), s.Directory, h.file(s))
 }
 
+func (h ompHistory) serveIndexed(w http.ResponseWriter, r *http.Request, s *acpSession, enrich func([]obj)) (bool, error) {
+	return h.a.store.serveIndexedHistory(w, r, s.ID, s.nativeID(), s.Directory, h.file(s), enrich)
+}
+
 func (h ompHistory) remove(_ context.Context, s *acpSession) error {
 	return removeAgentHistory(sessionStorage(h.a.cfg), s.nativeID(), s.Directory, s.FilePath)
 }

@@ -218,6 +218,7 @@ func (ww *workspaceWatcher) sync(projects []Project) {
 		}
 		delete(ww.recent, id)
 		delete(ww.registered, id)
+		ww.state.treeCache.invalidateWorkspace(id)
 	}
 	for id, ws := range desired {
 		if _, ok := ww.registered[id]; !ok {
@@ -430,13 +431,17 @@ func (ww *workspaceWatcher) flush(wsID string, target *pendingWatchEmit) {
 		kinds = append(kinds, "git")
 	}
 	payload := obj{"workspace": wsID, "kinds": kinds}
+	var changedPaths []string
 	if len(p.paths) > 0 {
-		paths := make([]string, 0, len(p.paths))
+		changedPaths = make([]string, 0, len(p.paths))
 		for path := range p.paths {
-			paths = append(paths, path)
+			changedPaths = append(changedPaths, path)
 		}
-		slices.Sort(paths)
-		payload["paths"] = paths
+		slices.Sort(changedPaths)
+		payload["paths"] = changedPaths
+	}
+	if p.files {
+		ww.state.treeCache.invalidatePaths(wsID, changedPaths)
 	}
 	if branch != "" {
 		payload["branch"] = branch

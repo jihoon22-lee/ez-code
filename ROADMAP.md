@@ -96,3 +96,27 @@
 **한계**
 
 - 24시간 장기 연속 메모리 Soak은 Phase 7 종합 Soak에서 최종 검증한다. 서버 측 긴 대화 JSONL 페이징·파일 트리 캐시·본문 전체 청크 검색은 Phase 2에서 구현한다.
+
+## v0.14.0 · Phase 2 · 긴 대화 이력 인덱스, 증분 파일 트리, 전체 본문 청크 검색과 프롬프트 스니펫
+
+**변경**
+
+- **JSONL 바이트 오프셋 인덱스와 OpenCode 확정 페이지 캐시**: `internal/ade/history_index.go`, `agent_sessions.go`, `provider_pi_rpc.go`, `provider_omp_acp.go`, `provider_acp.go`, `history.go`에 추가 테이블 `agent_history_offsets`와 `ReadAt` 기반 `O(page_size)` JSONL 페이지 읽기(추가 전용 증분 인덱싱·파일 변경 즉시 검증·`toolResult` 결합 포함) 및 OpenCode V2 확정 과거 페이지 32 MiB LRU 캐시(빈 EOF 페이지 비캐시·압축/복원/삭제 시 무효화)를 추가했다.
+- **`fsnotify` 무효화 증분 파일 트리 캐시**: `internal/ade/workspace_tree_cache.go`, `workspace_files.go`, `workspace_file_write.go`, `workspace_search.go`, `workspace_watcher.go`에 최대 64,000 엔트리 디렉터리·평면 파일 목록 캐시를 도입했다. `openat2` 커널 경로 검증과 디렉터리 스탬프(`dev/ino/mtime/ctime`) 이중 검사를 유지하면서 `workspaceWatcher` 변경 경로와 쓰기·체크포인트 복원 시 해당 경로만 선택적으로 무효화한다.
+- **128 KiB 청크 FTS5 전체 본문 검색과 필터·점프 (`search-v2`)**: `store_schema.go`에 롤백 호환 테이블(`session_messages_index` 4,000자)을 그대로 둔 채 4,000자 초과 본문을 64자 겹침 청크로 최대 128 KiB까지 색인하는 `session_message_chunks`·`message_chunks_fts`·`message_chunks_backend`를 추가하고 `session_purge.go`에 연결했다. `GET /api/search`에 `project`/`provider`/`from`/`to` 필터와 `messageId` 반환을 추가했고, `CommandPalette.tsx`의 필터 바 및 `ChatPane.tsx`의 자동 이전 페이지 로드(최대 20페이지)·스크롤·3초 강조 점프를 구현했다.
+- **경량 프롬프트 스니펫 (`snippets-v1`)**: `internal/ade/snippets.go`(`prompt_snippets` 테이블, 최대 100개, 단축 이름 대소문자 무시 고유, 16 KB 본문, 낙관적 동시성 `revision`, SSE `snippets` 이벤트)와 `Composer.tsx` `/` 자동완성 지연 로드 즉시 삽입, 지연 로드 `SnippetManagerModal.tsx`를 추가했다.
+- `internal/ade/testdata/store-schema.json`과 IPC 계약(`search-v2`, `snippets-v1`)을 갱신했다.
+
+**검증**
+
+- `go test -v -race -tags sqlite_fts5 ./internal/ade -run '^Test(JSONLOffsetIndex|HistoryPageCache|WorkspaceTreeCache|PromptSnippets|SearchV2)'`:
+  - **5,000메시지 JSONL 인덱스 페이징(`-race`)**: 25페이지 연속 조회 `p50 17.1ms / p95 21.4ms / max 21.4ms` (목표 `<= 200ms`).
+  - **10,000파일 워크스페이스 트리 캐시(`-race`)**: 콜드 `78.8ms`, 웜 `3.08ms` (목표 `<= 100ms`).
+  - 128 KiB 경계·4,000자 걸침 구문 FTS5 및 비-FTS5 부분 문자열 검색, `project`/`provider`/`from`/`to` 필터, 스니펫 CRUD·100개 한도 검증 통과.
+- 스키마 호환성(`0.8.1`~`0.13.0` 손실 0건), 비-FTS5 빌드, `lockcheck`, `session_purge`, `config_trust_routes`, `ipc_test`, `TestWebTypes`, `go vet -tags sqlite_fts5 ./...` 모두 통과.
+- `pnpm -C web lint && pnpm -C web build && (cd web && node tests/entry-size.mjs) && pnpm -C web test:coverage`: 246개 파일 2,223개 테스트 통과(Statements 84.7%, Branches 77.3%, Functions 81.35%, Lines 86.96%). 초기 JS `raw 767,661B / gzip 242,790B / zstd 210,248B`.
+- `python3 scripts/check-release-docs.py`, `ruff check .` 통과.
+
+**한계**
+
+- v0.13.0 이전에 색인이 완료된 기존 세션의 4,000자 초과 구간은 해당 세션에 새 턴이 추가되거나 재색인될 때 청크 테이블에 채워진다. Detached PTY 무중단 교체·Drain·자원 제한·자동 백업은 Phase 3에서 구현한다.

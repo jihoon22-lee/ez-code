@@ -18,17 +18,18 @@ import (
 // persistent rename. Keep the user's display name with the rest of the
 // daemon-owned session metadata, including while the worker is stopped.
 type agentSessions struct {
-	mutations  sync.Mutex
-	linksMu    sync.Mutex
-	links      map[string][]agentMessageLink
-	state      *State
-	db         *sql.DB
-	cfg        Config
-	titles     sync.Map
-	settings   sync.Map
-	settingsMu sync.Mutex // held while one is stored
-	summaries  map[string]agentFileSummary
-	history    atomic.Pointer[agentHistorySnapshot]
+	mutations   sync.Mutex
+	linksMu     sync.Mutex
+	links       map[string][]agentMessageLink
+	state       *State
+	db          *sql.DB
+	cfg         Config
+	titles      sync.Map
+	settings    sync.Map
+	settingsMu  sync.Mutex // held while one is stored
+	summaries   map[string]agentFileSummary
+	history     atomic.Pointer[agentHistorySnapshot]
+	offsetIndex atomic.Pointer[jsonlFileIndex]
 }
 
 func (a *agentSessions) open(c Config, broker *surfaceBroker) error {

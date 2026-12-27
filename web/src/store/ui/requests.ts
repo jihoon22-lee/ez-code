@@ -14,6 +14,13 @@ export interface FileFocusTarget {
   seq: number;
 }
 
+export interface MessageFocusTarget {
+  sessionKey: string;
+  messageId: string;
+  query?: string;
+  seq: number;
+}
+
 /**
  * One-shot requests one part of the app hands to another (a row to show, a
  * file to open, a quote to insert, a command to run). Each carries a `seq`
@@ -33,6 +40,11 @@ export interface RequestsSlice {
   /** Makes the tools show `workspaceId`, so the panel of that workspace serves the request. */
   jumpToFile: (workspaceId: string, path: string, opts?: { line?: number; diff?: boolean }) => void;
   clearFileTarget: () => void;
+
+  // Message jump from global full-body search
+  messageTarget: MessageFocusTarget | null;
+  jumpToMessage: (sessionKey: string, messageId: string, query?: string) => void;
+  clearMessageTarget: () => void;
 
   // Chat quote insertion (e.g. from FilesPanel "@path:L10-L20")
   pendingQuote: { sessionKey: string; text: string; seq: number } | null;
@@ -86,6 +98,11 @@ export const createRequestsSlice: UISlice<RequestsSlice> = (set) => ({
       ...toolShown(s, opts?.diff ? "git" : "files"),
     })),
   clearFileTarget: () => set({ fileTarget: null }),
+
+  messageTarget: null,
+  jumpToMessage: (sessionKey, messageId, query) =>
+    set({ messageTarget: { sessionKey, messageId, query, seq: ++jumpSeq } }),
+  clearMessageTarget: () => set({ messageTarget: null }),
 
   pendingQuote: null,
   insertQuote: (sessionKey, text) =>

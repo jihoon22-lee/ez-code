@@ -270,22 +270,56 @@ func (s *State) historyRoutes(mux *http.ServeMux) {
 			writeJSON(w, obj{"messages": []Message{}, "revision": revision, "epoch": scope.Epoch, "offline": true})
 			return
 		}
+		timeline := r.URL.Query().Get("timeline") == "1"
 		provider := p.inWorkspace(scope.Project, Workspace{ID: scope.Workspace, Directory: scope.Directory})
-		messages, items, older, err := provider.historyPageItems(r.Context(), scope.Session, cursor, limit, r.URL.Query().Get("timeline") == "1")
-		if !s.historyCurrent(scope, p) || errors.Is(err, errHistoryCursor) {
+		cacheKey := historyPageCacheKey{
+			storageScope: scope.StorageScope,
+			provider:     scope.Provider,
+			epoch:        scope.Epoch,
+			session:      scope.Session,
+			cursorNative: cursor.Native,
+			limit:        limit,
+			timeline:     timeline,
+		}
+		var (
+			messages []historyMessage
+			items    []obj
+			older    historyCursor
+			err      error
+		)
+		cachedHit := false
+		cacheable := p.Protocol == protocolOpenCodeV2 && cursor.Native != ""
+		if cacheable {
+			messages, items, older, cachedHit = s.historyCache.get(cacheKey)
+		}
+		if !cachedHit {
+			messages, items, older, err = provider.historyPageItems(r.Context(), scope.Session, cursor, limit, timeline)
+			if errors.Is(err, errHistoryCursor) {
+				s.historyCache.invalidateSession(scope.Key)
+			}
+			if !s.historyCurrent(scope, p) || errors.Is(err, errHistoryCursor) {
+				stale(w)
+				return
+			}
+			if err != nil {
+				if nativeStatus(err) == http.StatusNotFound {
+					http.NotFound(w, r)
+				} else {
+					nativeError(w, err)
+				}
+				return
+			}
+			// Never cache empty EOF pages: V2 distinguishes EOF from a deleted
+			// anchor by probing the anchor message on an empty result.
+			if cacheable && len(items) > 0 {
+				s.historyCache.put(cacheKey, scope.Key, messages, items, older)
+			}
+		} else if !s.historyCurrent(scope, p) {
 			stale(w)
 			return
 		}
-		if err != nil {
-			if nativeStatus(err) == http.StatusNotFound {
-				http.NotFound(w, r)
-			} else {
-				nativeError(w, err)
-			}
-			return
-		}
 		s.recordUsagePage(storedKey(scope.StorageScope, scope.Key), items, older)
-		if r.URL.Query().Get("timeline") == "1" {
+		if timeline {
 			s.enrichHistoryTimings(r.Context(), storedKey(scope.StorageScope, scope.Key), messages)
 			s.shellOutputSoFar(scope.Key, messages)
 		}
