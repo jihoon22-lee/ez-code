@@ -110,12 +110,15 @@ def main():
         {**scope, "project": owner["id"], "workspace": primary["id"], "title": "다른 Project의 원본", "reviewSource": session["key"]},
     )
     assert code == 409 and "원본 리뷰 세션" in detail.decode(), (code, detail)
-    # A plain folder inside a registered repository would put the same files
-    # in two Projects.
+    # A registered checkout and an ordinary directory below it stay independent.
     inner = repo / "docs"
     inner.mkdir()
-    code, detail = daemon_request("/api/projects", {"directory": str(inner)})
-    assert code == 409 and str(repo) in detail.decode(), (code, detail)
+    docs = api("/api/projects", {"directory": str(inner)})
+    assert docs["id"] != owner["id"] and docs["directory"] == str(inner)
+    assert len(docs["workspaces"]) == 1 and docs["configTrusted"] is False
+    assert api("/api/projects", {"directory": str(inner)})["id"] == docs["id"]
+    api("/api/projects/" + docs["id"], method="DELETE")
+    assert inner.is_dir()
     peer = providers["provider-v2-225"]
     one = api(
         "/api/sessions",
