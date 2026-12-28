@@ -3,6 +3,8 @@ import { reportUnauthorized } from "./auth-events";
 
 /** The response header in which the Daemon names a refusal (a Daemon with "error-codes-v1"). */
 export const ERROR_CODE_HEADER = "Ez-Error";
+/** Structured parameters for client-side localization of a refusal (a Daemon with "i18n-codes-v1"). */
+export const ERROR_PARAMS_HEADER = "Ez-Error-Params";
 /** The approval a `project-boundary` refusal waits for (a Daemon with "project-scope-v1"). */
 export const APPROVAL_HEADER = "Ez-Approval";
 
@@ -17,12 +19,20 @@ export type ApiErrorCode =
   | "terminal-directory-missing"
   | "terminal-directory-invalid"
   | "update-held"
+  | "update-draining"
   | "store-unavailable"
   | "session-store-changed"
   | "project-untrusted"
   | "project-path-wide"
   | "project-boundary"
-  | "project-scope-unverified";
+  | "project-scope-unverified"
+  | "provider-offline"
+  | "budget-auto-paused"
+  | "git-conflict"
+  | "git-dirty"
+  | "project-delete-active"
+  | "invalid-open-token"
+  | "invalid-pair-code";
 
 export class ApiError extends Error {
   status: number;
@@ -31,12 +41,22 @@ export class ApiError extends Error {
   code?: ApiErrorCode | (string & {});
   /** The approval a `project-boundary` refusal waits for. */
   approval?: string;
-  constructor(status: number, message: string, payload?: unknown, code?: string, approval?: string) {
+  /** Optional structured parameters for localized error formatting. */
+  params?: Record<string, string>;
+  constructor(
+    status: number,
+    message: string,
+    payload?: unknown,
+    code?: string,
+    approval?: string,
+    params?: Record<string, string>,
+  ) {
     super(message);
     this.status = status;
     this.payload = payload;
     if (code) this.code = code;
     if (approval) this.approval = approval;
+    if (params) this.params = params;
   }
 }
 
@@ -197,12 +217,29 @@ async function exchange<T>(url: string, init: RequestInit): Promise<T> {
       const text = (await res.text().catch(() => "")).trim();
       if (text) message = text;
     }
+    let params: Record<string, string> | undefined;
+    const rawParams = res.headers.get(ERROR_PARAMS_HEADER);
+    if (rawParams) {
+      try {
+        const parsed = JSON.parse(rawParams) as unknown;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          const out: Record<string, string> = {};
+          for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+            if (typeof v === "string") out[k] = v;
+          }
+          if (Object.keys(out).length > 0) params = out;
+        }
+      } catch {
+        /* ignore malformed header */
+      }
+    }
     throw new ApiError(
       res.status,
       message,
       payload,
       res.headers.get(ERROR_CODE_HEADER)?.trim() || undefined,
       res.headers.get(APPROVAL_HEADER)?.trim() || undefined,
+      params,
     );
   }
   if (isJSON) {

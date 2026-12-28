@@ -35,11 +35,15 @@ def check(root, version):
     errors = []
     readme = (root / "README.md").read_text()
     files = [root / "README.md", root / "ROADMAP.md"]
+    for extra in (root / "README.en.md", root / "docs/compatibility.en.md"):
+        if extra.exists():
+            files.append(extra)
     compat_doc = root / "docs/compatibility.md"
     if compat_doc.exists():
         files.append(compat_doc)
     else:
         errors.append("Missing generated compatibility reference docs/compatibility.md")
+    files.extend(sorted((root / "docs/guides").glob("*.md")))
     files.extend((root / "docs/roadmap").glob("*.md"))
     files.extend((root / "release-notes").glob("*.md"))
     links = 0

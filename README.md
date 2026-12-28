@@ -2,7 +2,7 @@
 
 ez-code는 PC와 모바일에서 여러 프로젝트의 OpenCode V2, Pi, OMP, Codex, Claude Code, Antigravity와 그 밖의 ACP 지원 CLI 세션을 한 화면에서 관리합니다. Daemon이 각 Provider와 세션, 터미널, 워크트리의 실행 상태를 관리합니다.
 
-[v0.13.0 설치 및 운영](#v0130-설치-및-운영) · [Provider 버전 호환성](docs/compatibility.md) · [릴리스 노트](release-notes/v0.13.0.md) · [변경과 검증 결과](ROADMAP.md)
+[English README](README.en.md) · [5분 빠른 시작](docs/guides/getting-started.md) · [v0.13.0 설치 및 운영](#v0130-설치-및-운영) · [Provider 버전 호환성](docs/compatibility.md) · [문제 해결](docs/guides/troubleshooting.md) · [릴리스 노트](release-notes/v0.13.0.md) · [변경과 검증 결과](ROADMAP.md)
 
 ## v0.13.0 · 전 Provider 연속 버전 지원, 호환성 상세 모달과 자동 검증
 

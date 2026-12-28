@@ -37,6 +37,7 @@ import { PairingGate } from "./PairingGate";
 import { StreamBanner, StreamIndicator } from "./StreamStatus";
 import { PANE_TERMS } from "../lib/pane-terms";
 import { shortcutLabel } from "../lib/shortcuts";
+import { useT } from "../lib/use-t";
 import { TabNotifications } from "./TabNotifications";
 
 const RightSidebar = lazy(() => import("./RightSidebar").then((m) => ({ default: m.RightSidebar })));
@@ -104,7 +105,9 @@ export function AppShell() {
   const bootstrap = useAppStore((s) => s.bootstrap);
 
   const theme = useUI((s) => s.theme);
+  const locale = useUI((s) => s.locale);
   const reducedMotion = useUI((s) => s.reducedMotion);
+  const { t } = useT();
   const mainView = useUI((s) => s.mainView);
   const collection = useUI((s) => s.collection);
   const leftSidebarOpen = useUI((s) => s.leftSidebarOpen);
@@ -148,15 +151,15 @@ export function AppShell() {
   const workDialogOpen = useUI((s) => s.workDialog !== null);
   const flowDialogOpen = useUI((s) => s.flowDialog !== null);
 
-  // Apply theme & CPU saver motion preferences immediately
+  // Apply theme, language & CPU saver motion preferences immediately
   useEffect(() => {
-    applyDocumentPreferences(theme, reducedMotion);
+    applyDocumentPreferences(theme, reducedMotion, locale);
     if (theme !== "system") return;
     const mq = window.matchMedia?.("(prefers-color-scheme: light)");
-    const listener = () => applyDocumentPreferences("system", reducedMotion);
+    const listener = () => applyDocumentPreferences("system", reducedMotion, locale);
     mq?.addEventListener?.("change", listener);
     return () => mq?.removeEventListener?.("change", listener);
-  }, [theme, reducedMotion]);
+  }, [theme, reducedMotion, locale]);
 
   // Document <title> badge for pending attention items
   useEffect(() => {
@@ -359,9 +362,9 @@ export function AppShell() {
         <div className="flex items-center gap-1.5 min-w-0">
           {isDesktop && (
             <IconButton
-              aria-label="좌측 사이드바 전환"
+              aria-label={t("nav.leftSidebar.aria")}
               aria-pressed={leftSidebarOpen}
-              title={`좌측 사이드바 (${shortcutLabel("B")})`}
+              title={t("nav.leftSidebar.title", { shortcut: shortcutLabel("B") })}
               active={leftSidebarOpen}
               onClick={toggleLeftSidebar}
             >
@@ -373,8 +376,8 @@ export function AppShell() {
           <button
             type="button"
             onClick={openOverview}
-            aria-label="전체 프로젝트로 이동"
-            title="전체 프로젝트"
+            aria-label={t("nav.overview.aria")}
+            title={t("nav.overview")}
             className="inline-flex items-center gap-2 px-1.5 h-7.5 rounded-md hover:bg-panel2 transition-colors cursor-pointer shrink-0"
           >
             <EzMark size={20} />
@@ -386,10 +389,10 @@ export function AppShell() {
 
           {reducedMotion && (
             <span
-              title="CPU 절약 모드 활성화됨 (애니메이션·블러 꺼짐)"
+              title={t("nav.cpuSaver.title")}
               className="hidden lg:inline-flex items-center gap-1 px-2 h-6 rounded-full bg-panel2 border border-border text-[12px] text-accent"
             >
-              <Cpu size={11} /> CPU 절약
+              <Cpu size={11} /> {t("nav.cpuSaver")}
             </span>
           )}
         </div>
@@ -401,7 +404,7 @@ export function AppShell() {
           className="hidden md:flex items-center gap-2 h-7 w-64 lg:w-80 px-2.5 rounded-md bg-bg border border-border hover:border-border2 text-[12px] text-faint cursor-pointer transition-colors"
         >
           <Search size={12} />
-          <span className="flex-1 text-left truncate">세션·프로젝트·파일·명령 검색…</span>
+          <span className="flex-1 text-left truncate">{t("nav.searchPlaceholder")}</span>
           <Kbd>{shortcutLabel("K")}</Kbd>
         </button>
 
@@ -409,7 +412,7 @@ export function AppShell() {
         <div className="flex items-center gap-1 max-md:gap-3 pointer-coarse:gap-3 shrink-0">
           {!isDesktop && (
             <IconButton
-              aria-label="검색"
+              aria-label={t("nav.search")}
               className="touch-target"
               onClick={() => setCommandPaletteOpen(true)}
             >
@@ -422,18 +425,18 @@ export function AppShell() {
             variant="primary"
             className="h-7 px-2.5"
             onClick={() => openDraftSession()}
-            aria-label="새 세션"
+            aria-label={t("nav.newSession")}
           >
             <Plus size={13} />
-            <span className="hidden sm:inline">새 세션</span>
+            <span className="hidden sm:inline">{t("nav.newSession")}</span>
           </Button>
 
           {isDesktop && (
           <button
             type="button"
             onClick={() => setAttentionOpen(true)}
-            aria-label={`응답 필요 (${waiting}건)`}
-            title="응답 필요 — 빠른 보기"
+            aria-label={t("nav.attention.aria", { count: waiting })}
+            title={t("nav.attention.title")}
             className={cn(
               "inline-flex items-center gap-1.5 h-7 px-2 rounded-md border text-[12px] font-medium cursor-pointer transition-colors",
               waiting > 0
@@ -442,14 +445,14 @@ export function AppShell() {
             )}
           >
             <Bell size={14} className={waiting > 0 ? "text-status-input" : undefined} />
-            <span className="hidden sm:inline">응답 필요</span>
+            <span className="hidden sm:inline">{t("nav.attention")}</span>
             <CountBadge count={waiting} tone="input" />
           </button>
           )}
 
           {isDesktop && showRightSidebarAvailable && (
             <IconButton
-              aria-label="우측 도구"
+              aria-label={t("nav.rightTools")}
               aria-pressed={rightSidebarOpen}
               title={`${PANE_TERMS.toggleRightTools} (${shortcutLabel("J")})`}
               active={rightSidebarOpen}
@@ -460,8 +463,8 @@ export function AppShell() {
           )}
 
           <IconButton
-            aria-label="설정"
-            title="설정"
+            aria-label={t("nav.settings")}
+            title={t("nav.settings")}
             className="touch-target"
             onClick={() => setSettingsOpen(true)}
           >

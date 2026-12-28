@@ -15,7 +15,14 @@ export default defineConfig({
   timeout: 60000,
   // A failed live test leaves its trace and last screen in the --output
   // directory; passing tests leave nothing.
-  use: { browserName: browser, trace: "retain-on-failure", screenshot: "only-on-failure" },
+  // Default browser locale is ko-KR for existing Korean E2E specs; English E2E specs
+  // override via EZ_PLAYWRIGHT_LOCALE=en-US or per-context { locale: "en-US" }.
+  use: {
+    browserName: browser,
+    locale: process.env.EZ_PLAYWRIGHT_LOCALE || "ko-KR",
+    trace: "retain-on-failure",
+    screenshot: "only-on-failure",
+  },
   // A skipped test fails the run: see tests/no-skips-reporter.ts.
   reporter: [["list"], ["./tests/no-skips-reporter.ts"]],
 });

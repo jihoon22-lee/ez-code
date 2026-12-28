@@ -55,6 +55,7 @@ const project = { id: "p1", workspaces: [{ id: "w1" }, { id: "w2" }] } as Projec
  */
 const CASES: Record<ActionName, { args: unknown[]; changes: string[]; updates: number; stores: boolean }> = {
   setTheme: { args: ["dark"], changes: ["theme"], updates: 1, stores: true },
+  setLocale: { args: ["en"], changes: ["locale"], updates: 1, stores: true },
   setReducedMotion: { args: [true], changes: ["reducedMotion"], updates: 1, stores: true },
   setDesktopNotifications: { args: [true], changes: ["desktopNotifications"], updates: 1, stores: true },
   setRichUIGuide: { args: [false], changes: ["richUIGuide"], updates: 1, stores: true },
@@ -221,7 +222,7 @@ describe("every action of the UI store", () => {
 describe("the shared preferences", () => {
   // Only these actions are meant to reach the state every browser tab shares.
   const REACHES_SHARED = new Set<ActionName>([
-    "setTheme", "setReducedMotion", "setDesktopNotifications", "setRichUIGuide", "setExternalEditor", "setExternalEditorTemplate", "setRunningSendMode",
+    "setTheme", "setLocale", "setReducedMotion", "setDesktopNotifications", "setRichUIGuide", "setExternalEditor", "setExternalEditorTemplate", "setRunningSendMode",
     "setProjectsCollapsed", "toggleProjectCollapsed", "togglePinSession", "toggleSessionExpanded",
     // Crossings: a pick of the tools' worktree is remembered for the Project,
     // pruning drops pins and unfolded rows of gone sessions, and revealing a
