@@ -896,6 +896,8 @@ def remember(model, p, at):
     refused_read(model, outer, at["a"]["name"], str(at["alpha"] / "README.md"))
     key = new_session(p, a, at["main"], "Nested checkout")
     for op, argument in (("shell", f"cat {at['alpha']}/README.md"), ("read", str(at["alpha"] / "README.md")),
+                         ("shell", f"[ -f {at['alpha']}/README.md ] && printf present"),
+                         ("shell", "for i in 1 2; do echo step-$i; done"),
                          ("shell", f"cat {at['w2dir']}/w2.txt")):
         quietly(model, key, prompt(model, key, op, argument))
     output = at["alpha"] / f"own-{p['id']}.txt"

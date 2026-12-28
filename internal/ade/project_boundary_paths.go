@@ -79,25 +79,43 @@ func scopeShellPaths(command string, add func(string)) bool {
 		return false
 	}
 	ok := true
-	executables := make(map[*syntax.Word]bool)
+	var commandName *syntax.Word
+	printed := make(map[*syntax.Word]bool)
 	syntax.Walk(file, func(node syntax.Node) bool {
 		if !ok {
 			return false
 		}
 		if call, isCall := node.(*syntax.CallExpr); isCall && len(call.Args) > 0 {
-			executables[call.Args[0]] = true
+			commandName = call.Args[0]
+			switch commandName.Lit() {
+			case "echo", "printf":
+				for _, arg := range call.Args[1:] {
+					printed[arg] = true
+				}
+			}
 		}
 		word, isWord := node.(*syntax.Word)
 		if !isWord {
 			return true
 		}
+		// "[" is the test command in "[ -f file ]", not a filename
+		// pattern. Its operands still go through the normal path checks.
+		if commandName == word && word.Lit() == "[" {
+			return false
+		}
 		var buf strings.Builder
-		if !scopeLiteral(&buf, word.Parts, false) {
+		if !scopeLiteral(&buf, word.Parts, false, false) {
+			// Limit interpolation to plain messages. A command may pipe a
+			// printed path into another program, so keep checking paths.
+			buf.Reset()
+			if printed[word] && scopeLiteral(&buf, word.Parts, false, true) && !strings.Contains(buf.String(), "/") {
+				return false
+			}
 			ok = false
 			return false
 		}
 		value := buf.String()
-		if value == "" || executables[word] && !strings.Contains(value, "/") {
+		if value == "" || (commandName == word || printed[word]) && !strings.Contains(value, "/") {
 			// A bare program name is looked up on PATH. A nested workspace
 			// named "git" is not an argument of every git invocation.
 			return false
@@ -143,7 +161,7 @@ func scopeShellPaths(command string, add func(string)) bool {
 	return ok
 }
 
-func scopeLiteral(out *strings.Builder, parts []syntax.WordPart, quoted bool) bool {
+func scopeLiteral(out *strings.Builder, parts []syntax.WordPart, quoted, output bool) bool {
 	for _, part := range parts {
 		switch part := part.(type) {
 		case *syntax.SglQuoted:
@@ -152,7 +170,15 @@ func scopeLiteral(out *strings.Builder, parts []syntax.WordPart, quoted bool) bo
 			}
 			out.WriteString(part.Value)
 		case *syntax.DblQuoted:
-			if part.Dollar || !scopeLiteral(out, part.Parts, true) {
+			if part.Dollar || !scopeLiteral(out, part.Parts, true, output) {
+				return false
+			}
+		case *syntax.ParamExp:
+			// A progress message like "echo step-$i" prints a value. Never
+			// extend that exception to redirections, command substitutions,
+			// or an expression such as ${name:-$(...)}.
+			if !output || part.Param == nil || part.NestedParam != nil || part.Index != nil ||
+				part.Exp != nil || part.Slice != nil || part.Repl != nil || part.Excl {
 				return false
 			}
 		case *syntax.Lit:
