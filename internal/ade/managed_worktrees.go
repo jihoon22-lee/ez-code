@@ -608,15 +608,6 @@ func (t *worktreeService) make(ctx context.Context, pr Project, ws Workspace, id
 		}
 	}
 	item := managedWorkspace{ID: id, Source: ws.ID, Project: pr.ID, Base: base, Branch: strings.TrimSpace(string(head)), VerifiedSource: true, Common: common, Status: "creating", Directory: managedDir(id, false)}
-	// The new worktree is registered once it exists. A registration that
-	// would be refused is refused here, before anything is created.
-	if err = t.state.registry.checkRegistrable(ctx, item.Directory, common); err != nil {
-		var overlap *workspaceOverlapError
-		if errors.As(err, &overlap) {
-			return fail(http.StatusConflict, err.Error())
-		}
-		return fail(500, "Worktree를 예약하지 못했습니다.")
-	}
 	if err = os.MkdirAll(filepath.Dir(item.Directory), 0700); err != nil {
 		return fail(500, "관리 디렉터리를 만들 수 없습니다.")
 	}

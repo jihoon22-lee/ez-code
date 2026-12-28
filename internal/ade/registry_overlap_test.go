@@ -2,7 +2,7 @@ package ade
 
 import (
 	"context"
-	"errors"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -94,56 +94,51 @@ func TestRegistryGroupsWorktreeAfterDeviceNumberChanges(t *testing.T) {
 	}
 }
 
-func TestRegistryRejectsOverlapWithFolderThatIsNotWorktreeRoot(t *testing.T) {
-	overlaps := func(t *testing.T, err error, conflict string) {
-		t.Helper()
-		var overlap *workspaceOverlapError
-		if !errors.As(err, &overlap) || overlap.Directory != conflict || !strings.Contains(err.Error(), conflict) {
-			t.Fatalf("error = %v, want an overlap naming %s", err, conflict)
+func TestRegistryKeepsNestedDirectoriesIndependent(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		parentGit, childGit bool
+	}{
+		{"plain folders", false, false},
+		{"repository inside a plain folder", false, true},
+		{"plain folder inside a repository", true, false},
+	} {
+		for _, parentFirst := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/parentFirst=%t", tc.name, parentFirst), func(t *testing.T) {
+				reg, root := overlapRegistry(t)
+				parent := lifecycleDirectory(t, filepath.Join(root, "projects"))
+				if tc.parentGit {
+					overlapRepo(t, parent)
+				}
+				child := lifecycleDirectory(t, filepath.Join(parent, "app"))
+				if tc.childGit {
+					overlapRepo(t, child)
+				}
+				first, second := parent, child
+				if !parentFirst {
+					first, second = child, parent
+				}
+				one, err := reg.register("one", first, "", registration{trustConfig: true})
+				if err != nil {
+					t.Fatal(err)
+				}
+				two, err := reg.register("two", second, "")
+				if err != nil || two.ID != "two" || two.ConfigTrusted || len(two.Workspaces) != 1 || two.Directory != second {
+					t.Fatalf("second registration = %+v, %v", two, err)
+				}
+				again, err := reg.register("again", first, "")
+				if err != nil || again.ID != one.ID || !again.ConfigTrusted || len(again.Workspaces) != 1 || again.Workspaces[0].ID != one.Workspaces[0].ID {
+					t.Fatalf("original registration = %+v, %v", again, err)
+				}
+				if err := reg.unlink(two.ID); err != nil {
+					t.Fatal(err)
+				}
+				if got, err := getProject(reg.db, one.ID); err != nil || got.Directory != first || got.Workspaces[0].ID != one.Workspaces[0].ID {
+					t.Fatalf("remaining project = %+v, %v", got, err)
+				}
+			})
 		}
 	}
-	t.Run("subfolder of a registered repository", func(t *testing.T) {
-		reg, root := overlapRegistry(t)
-		repo := overlapRepo(t, filepath.Join(root, "repo"))
-		docs := lifecycleDirectory(t, filepath.Join(repo, "docs", "guide"))
-		if _, err := reg.register("repo", repo, ""); err != nil {
-			t.Fatal(err)
-		}
-		_, err := reg.register("docs", docs, "")
-		overlaps(t, err, repo)
-		var count int
-		if err = reg.db.QueryRow("SELECT (SELECT count(*) FROM projects WHERE id='docs')+(SELECT count(*) FROM workspaces WHERE directory=?)", docs).Scan(&count); err != nil || count != 0 {
-			t.Fatalf("rejected registration left %d rows: %v", count, err)
-		}
-	})
-	t.Run("repository above a registered subfolder", func(t *testing.T) {
-		reg, root := overlapRegistry(t)
-		repo := overlapRepo(t, filepath.Join(root, "repo"))
-		docs := lifecycleDirectory(t, filepath.Join(repo, "docs"))
-		if _, err := reg.register("docs", docs, ""); err != nil {
-			t.Fatal(err)
-		}
-		_, err := reg.register("repo", repo, "")
-		overlaps(t, err, docs)
-	})
-	t.Run("plain folders", func(t *testing.T) {
-		reg, root := overlapRegistry(t)
-		parent := lifecycleDirectory(t, filepath.Join(root, "notes"))
-		child := lifecycleDirectory(t, filepath.Join(parent, "2026"))
-		sibling := lifecycleDirectory(t, filepath.Join(root, "notes-2026"))
-		if _, err := reg.register("parent", parent, ""); err != nil {
-			t.Fatal(err)
-		}
-		_, err := reg.register("child", child, "")
-		overlaps(t, err, parent)
-		if _, err = reg.register("sibling", sibling, ""); err != nil {
-			t.Fatalf("a sibling sharing a name prefix was rejected: %v", err)
-		}
-		// Registering the same path again still returns the existing project.
-		if again, err := reg.register("again", parent, ""); err != nil || again.ID != "parent" {
-			t.Fatalf("repeat registration = %+v, %v", again, err)
-		}
-	})
 	t.Run("nested worktree roots stay allowed", func(t *testing.T) {
 		reg, root := overlapRegistry(t)
 		repo := overlapRepo(t, filepath.Join(root, "repo"))
@@ -160,13 +155,6 @@ func TestRegistryRejectsOverlapWithFolderThatIsNotWorktreeRoot(t *testing.T) {
 		}
 		if got, err := reg.register("clone", clone, ""); err != nil || got.ID != "clone" {
 			t.Fatalf("nested independent clone = %+v, %v", got, err)
-		}
-		// A new folder inside a registered path is refused before it is created.
-		inside := filepath.Join(repo, "new-folder")
-		_, err = reg.createProjectDirectory(inside, false)
-		overlaps(t, err, repo)
-		if _, statErr := os.Lstat(inside); !os.IsNotExist(statErr) {
-			t.Fatalf("refused new folder exists: %v", statErr)
 		}
 	})
 	t.Run("unregistered enclosing repository does not matter", func(t *testing.T) {
@@ -204,37 +192,48 @@ INSERT INTO workspaces(id,project,directory,git_common) VALUES('ws-docs','docs',
 	})
 }
 
-func TestOverlappingRegistrationAnswersConflict(t *testing.T) {
+func TestNestedRegistrationRoutesAndImport(t *testing.T) {
 	reg, root := overlapRegistry(t)
-	repo := overlapRepo(t, filepath.Join(root, "repo"))
-	docs := lifecycleDirectory(t, filepath.Join(repo, "docs"))
-	project, err := reg.register("repo", repo, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	parent := lifecycleDirectory(t, filepath.Join(root, "projects"))
+	repo := overlapRepo(t, filepath.Join(parent, "app"))
 	state := newState()
 	state.registry = reg
-	state.projects[project.ID] = project
-	if err = state.initImports(); err != nil {
+	if err := state.initImports(); err != nil {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
 	state.projectRoutes(mux, context.Background())
-	for path, body := range map[string]string{
-		"/api/projects":     `{"directory":"` + docs + `"}`,
-		"/api/projects/new": `{"directory":"` + filepath.Join(repo, "created") + `"}`,
-	} {
+	register := func(route, dir string) Project {
+		t.Helper()
 		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, httptest.NewRequest("POST", path, strings.NewReader(body)))
-		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), repo) {
-			t.Fatalf("POST %s = %d %s, want 409 naming %s", path, rec.Code, rec.Body, repo)
+		mux.ServeHTTP(rec, httptest.NewRequest("POST", route, strings.NewReader(jsonText(obj{"directory": dir}))))
+		var project Project
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &project) != nil || project.ID == "" || project.Directory != dir || len(project.Workspaces) != 1 {
+			t.Fatalf("POST %s = %d %s", route, rec.Code, rec.Body)
 		}
+		return project
 	}
+	app := register("/api/projects", repo)
+	outer := register("/api/projects", parent)
+	made := register("/api/projects/new", filepath.Join(repo, "created"))
+	if info, err := os.Stat(made.Directory); err != nil || !info.IsDir() {
+		t.Fatalf("new project folder: %v", err)
+	}
+	if app.ID == outer.ID || app.ID == made.ID || outer.ID == made.ID {
+		t.Fatal("nested folders were grouped")
+	}
+	docs := lifecycleDirectory(t, filepath.Join(repo, "docs"))
 	selection := importSelections{dirs: []string{docs}, paths: map[string]importLocalPath{docs: {info: importPathInfo(docs)}}}
-	_, err = state.applyImport(&Provider{Config: Config{ID: "v2", Protocol: "v2"}}, selection, false)
-	var overlap *workspaceOverlapError
-	if !errors.As(err, &overlap) || overlap.Directory != repo {
-		t.Fatalf("import of an overlapping folder = %v", err)
+	result, err := state.applyImport(&Provider{Config: Config{ID: "v2", Protocol: "v2"}}, selection, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	imported := result["projects"].([]Project)
+	if len(imported) != 1 || imported[0].Directory != docs || imported[0].ID == app.ID {
+		t.Fatalf("imported = %+v", imported)
+	}
+	if again := register("/api/projects", repo); again.ID != app.ID || again.Workspaces[0].ID != app.Workspaces[0].ID {
+		t.Fatalf("existing project changed: %+v", again)
 	}
 }
 

@@ -438,19 +438,12 @@ def held_sessions(cases):
     return held
 
 
-def failed_import(cases):
-    """An import with the answer whose folder does not get registered.
-
-    The import names its own folder and carries the answer for it. Here the
-    folder lies inside a plain folder registered without the answer, whose
-    config runs commands when OpenCode loads either, so the registration
-    fails as an overlap. Before it the Provider was asked for the session by
-    its ID, which reads no folder.
-    """
+def nested_import(cases):
+    """Accepting an imported folder never accepts an unanswered parent."""
     for case in cases:
         label = "outer-" + case["version"]
         outer = repository(label)
-        # Not a Git checkout: a folder inside it overlaps it.
+        # Exercise a plain parent with a repository-style config.
         shutil.rmtree(outer / ".git")
         project = api("/api/projects", {"directory": str(outer)})
         assert project["configTrusted"] is False, project
@@ -462,17 +455,28 @@ def failed_import(cases):
         assert status == 200, (status, body[:300])
         native_id = json.loads(body)["data"]["id"]
         epoch = api("/api/import?provider=" + quote(case["ident"], safe=""))["epoch"]
-        status, code, sentence = refused("/api/import", {"provider": case["ident"], "epoch": epoch, "trust": True,
-                                                         "items": [{"native": native_id, "directory": str(inner)}]})
-        assert (status, code) == (409, None) and project["directory"] in sentence, (status, code, sentence)
+        item = {"native": native_id, "directory": str(inner)}
+        choice = {"provider": case["ident"], "epoch": epoch, "trust": True}
+        # An invalid second pick must still leave no registration or loaded config.
+        status, _, sentence = refused("/api/import", {**choice, "items": [item, {"directory": str(outer / "missing")}]})
+        assert status == 409, (status, sentence)
         assert not any(p["directory"] == str(inner) for p in J.state()["projects"])
         held = loaded(case["ident"])
         assert str(inner) not in held and str(outer) not in held, held
-        nothing_ran([{"version": label}], 8, "after an import with the answer for a folder inside it failed to register")
-        status, body = daemon_request(f"/api/projects/{project['id']}", method="DELETE")
-        assert 200 <= status < 300, (status, body)
-    print("config trust: an import with the answer for a folder inside a Project without it: the session was read by its ID, "
-          "the registration failed, the Provider held nothing of either folder and nothing ran", flush=True)
+        imported = api("/api/import", {**choice, "items": [item]})
+        child, = imported["projects"]
+        key, = imported["sessions"]
+        assert child["directory"] == str(inner) and child["id"] != project["id"] and child["configTrusted"]
+        assert not next(p for p in J.state()["projects"] if p["id"] == project["id"])["configTrusted"]
+        status, code, sentence = refused(f"/api/sessions/{quote(key, safe='')}/messages", None, method="GET")
+        assert (status, code) == (409, "project-untrusted"), (status, code, sentence)
+        nothing_ran([{"version": label}], 8, "after importing a session below an unanswered parent")
+        held = loaded(case["ident"])
+        assert str(inner) not in held and str(outer) not in held, held
+        for registered in (child, project):
+            status, body = daemon_request(f"/api/projects/{registered['id']}", method="DELETE")
+            assert 200 <= status < 300, (status, body)
+    print("config trust: nested imports preserve the parent's unanswered config and load neither folder", flush=True)
 
 
 def run_commands(case, key):
@@ -562,7 +566,7 @@ def main():
             nothing_ran(cases, 6, "after its extensions and a skill were asked for")
             print("config trust: registered without the answer, refreshed for a full cycle, session refused, extensions and a skill asked for: "
                   "nothing ran; the file tree and Git answered", flush=True)
-            failed_import(cases)
+            nested_import(cases)
 
             # A Provider that is started again, and a Daemon that is.
             for case in cases:
