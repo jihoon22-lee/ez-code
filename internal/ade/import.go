@@ -319,8 +319,12 @@ func (s *State) importSelected(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer done()
+	// Only the verification reads may use the answer in this request.
+	// applyImport queues refreshes after registration, when unanswered
+	// ancestors must still be checked against the updated registry.
+	reader := p
 	if choice.Trust {
-		p = p.trusting()
+		reader = p.trusting()
 	}
 	if choice.Epoch != p.epoch {
 		http.Error(w, "Provider가 다시 시작되었습니다. 가져오기 목록을 새로고침하세요.", http.StatusConflict)
@@ -330,7 +334,7 @@ func (s *State) importSelected(w http.ResponseWriter, r *http.Request) {
 	// asked for by its ID. One the Daemon knows to be in a Project without
 	// the answer is not asked for under another folder's name.
 	for _, item := range choice.Items {
-		if item.Native != "" && p.withholds(s.sessionDirectory(p.ID, item.Native)) {
+		if item.Native != "" && reader.withholds(s.sessionDirectory(p.ID, item.Native)) {
 			nativeError(w, errConfigUntrusted)
 			return
 		}
@@ -349,7 +353,7 @@ func (s *State) importSelected(w http.ResponseWriter, r *http.Request) {
 			}
 		}()
 	}
-	selected, err := p.verifyImport(ctx, choice.Items)
+	selected, err := reader.verifyImport(ctx, choice.Items)
 	if errors.Is(err, errConfigUntrusted) {
 		nativeError(w, err)
 		return

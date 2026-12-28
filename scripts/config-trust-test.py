@@ -473,10 +473,14 @@ def nested_import(cases):
         nothing_ran([{"version": label}], 8, "after importing a session below an unanswered parent")
         held = loaded(case["ident"])
         assert str(inner) not in held and str(outer) not in held, held
+        # Unregistration must wait as well: Native cannot yet report activity.
+        status, body = daemon_request(f"/api/projects/{child['id']}", method="DELETE")
+        assert status == 409 and project["name"] in body.decode(), (status, body)
+        api(f"/api/projects/{project['id']}", {"configTrusted": True}, method="PATCH")
         for registered in (child, project):
             status, body = daemon_request(f"/api/projects/{registered['id']}", method="DELETE")
             assert 200 <= status < 300, (status, body)
-    print("config trust: nested imports preserve the parent's unanswered config and load neither folder", flush=True)
+    print("config trust: nested imports load neither folder until the parent is accepted", flush=True)
 
 
 def run_commands(case, key):

@@ -1099,12 +1099,10 @@ func TestAHomeOrSystemFolderIsRegisteredOnlyWhenConfirmed(t *testing.T) {
 	if confirmed := f.do("POST", "/api/projects/"+project.ID+"/workspaces", jsonText(obj{"directory": "/usr", "confirmWide": true})); confirmed.Header().Get("Ez-Error") == codeProjectPathWide {
 		t.Fatalf("a confirmed wide path is refused as wide: %d %s", confirmed.Code, confirmed.Body)
 	}
-	// Confirmed, it is registered like any other. (The folder inside it has
-	// to go first: two registered paths do not contain each other.)
-	f2 := newTrustFixture(t)
-	home2, _ := filepath.EvalSymlinks(os.Getenv("HOME"))
-	if project := f2.register(t, jsonText(obj{"directory": home2, "confirmWide": true})); project.Directory != home2 || project.ConfigTrusted {
-		t.Fatalf("a confirmed home folder: %+v", project)
+	// Confirmation allows the parent as a separate, untrusted Project.
+	confirmed := f.register(t, jsonText(obj{"directory": home, "confirmWide": true}))
+	if confirmed.Directory != home || confirmed.ConfigTrusted || confirmed.ID == project.ID {
+		t.Fatalf("a confirmed home folder: %+v", confirmed)
 	}
 }
 
