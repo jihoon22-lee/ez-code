@@ -1,6 +1,7 @@
 // What the parts of a flow are at, in words. Plain functions: what a view
 // offers follows from what they say.
 import { isActive, type CommandRun, type FlowCheck, type FlowNumbers, type PullCheck, type PullRepository, type PullRequest, type PullView, type WorkspaceFlow } from "../../lib/flow";
+import { githubHost, githubLoginCommand } from "../../lib/github-host";
 import { formatClockTime } from "../../lib/utils";
 
 /** How a part stands. Each has a shape of its own (FlowRow). */
@@ -62,14 +63,15 @@ export function checkWarnings(checks: readonly FlowCheck[]): string[] {
 // ---- GitHub ----
 
 /** What keeps ez-code from reading a repository, and what to do. */
-export function problemText({ problem, message, until }: Pick<PullRepository, "problem" | "message" | "until">): string {
+export function problemText({ name, problem, message, until }: Pick<PullRepository, "problem" | "message" | "until"> & { name?: string }): string {
+  const login = githubLoginCommand(githubHost(name));
   switch (problem) {
     case undefined:
       return "";
     case "missing":
-      return "이 호스트에 GitHub CLI(gh)가 없습니다. 설치하고 gh auth login으로 로그인한 뒤 새로고침하세요.";
+      return `이 호스트에 GitHub CLI(gh)가 없습니다. 설치하고 ${login}으로 로그인한 뒤 새로고침하세요.`;
     case "signed-out":
-      return "이 호스트의 gh가 로그인되어 있지 않습니다. 터미널에서 gh auth login을 실행한 뒤 새로고침하세요.";
+      return `이 호스트의 gh가 로그인되어 있지 않습니다. 터미널에서 ${login}을 실행한 뒤 새로고침하세요.`;
     case "limited":
       return `GitHub 요청 한도에 걸렸습니다. ${until ? `${formatClockTime(until)} 이후에` : "잠시 뒤"} 다시 확인하세요.`;
     case "unreachable":

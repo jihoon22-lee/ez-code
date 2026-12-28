@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"ez-code/internal/forge"
+	"ez-code/internal/githubhost"
 	"ez-code/internal/tasks"
 )
 
@@ -39,12 +40,6 @@ type pullService struct {
 	mu    sync.Mutex // taken last
 	repos map[string]*pullRepository
 	asked []time.Time // when the watch sent a request, within the last hour
-	names map[string]pullName
-}
-
-type pullName struct {
-	repository string
-	until      time.Time
 }
 
 type pullRepository struct {
@@ -81,8 +76,36 @@ type pullUpdate struct {
 }
 
 func newPullService(s *State, admission *releaseAdmission) *pullService {
-	return &pullService{s: s, admission: admission, github: forge.Client{Command: func(ctx context.Context, args ...string) (*exec.Cmd, error) { return hostGitHubCommand(ctx, args...) }},
-		now: time.Now, wake: make(chan struct{}, 1), repos: map[string]*pullRepository{}, names: map[string]pullName{}}
+	return &pullService{s: s, admission: admission, now: time.Now, wake: make(chan struct{}, 1), repos: map[string]*pullRepository{}}
+}
+
+// Keep the host in every key and link, but send only owner/name in requests
+// to GitHub. The client is copied, never retargeted under another request.
+func (p *pullService) clientFor(repository string) (forge.Client, string) {
+	host, slug := githubhost.Split(repository)
+	client := p.github
+	client.Host = host
+	command := client.Command
+	client.Command = func(ctx context.Context, args ...string) (*exec.Cmd, error) {
+		if !p.s.registry.githubRegistered(ctx, host) {
+			return nil, errGitHubUnregistered
+		}
+		if command != nil {
+			return command(ctx, args...)
+		}
+		return hostGitHubCommand(ctx, host, args...)
+	}
+	return client, slug
+}
+
+func (p *pullService) forgetHost(host string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for name := range p.repos {
+		if h, _ := githubhost.Split(name); h == host {
+			delete(p.repos, name)
+		}
+	}
 }
 
 // look has the watch look for what is due. It is safe without a service.
@@ -147,11 +170,20 @@ func (p *pullService) read(ctx context.Context, repository string, branches []st
 func (p *pullService) readHeld(ctx context.Context, r *pullRepository, repository string, branches []string, let func() (func(), error)) error {
 	ctx, cancel := context.WithTimeout(ctx, pullTimeout)
 	defer cancel()
-	info, pulls, err := p.github.Read(ctx, repository, branches)
+	client, slug := p.clientFor(repository)
+	info, pulls, err := client.Read(ctx, slug, branches)
 	now := p.now()
 	update := pullUpdate{Pulls: []pullView{}}
 	var found []pullView
+	// Publish atomically with host removal. The answer may have been
+	// in flight while the user removed and registered the domain again.
+	p.s.mu.Lock()
 	p.mu.Lock()
+	if p.repos[repository] != r {
+		p.mu.Unlock()
+		p.s.mu.Unlock()
+		return errGitHubUnregistered
+	}
 	if err != nil {
 		r.failed(err, now)
 	} else {
@@ -162,6 +194,8 @@ func (p *pullService) readHeld(ctx context.Context, r *pullRepository, repositor
 		for _, branch := range branches {
 			view := pullView{Repository: name, Branch: branch, Read: now.UnixMilli()}
 			if pull, ok := pulls[branch]; ok {
+				pull.Repository = name
+				pull.URL = githubhost.Web(name) + "/pull/" + itoa(pull.Number)
 				view.Pull = &pull
 				if before := r.branches[branch].Pull; before == nil || before.Number != pull.Number {
 					found = append(found, view)
@@ -173,7 +207,6 @@ func (p *pullService) readHeld(ctx context.Context, r *pullRepository, repositor
 	}
 	update.Repository = r.view
 	p.mu.Unlock()
-	p.s.mu.Lock()
 	p.s.emit("", "pulls", update)
 	p.s.mu.Unlock()
 	for _, view := range found {
@@ -224,9 +257,9 @@ func (p *pullService) link(ctx context.Context, view pullView, let func() (func(
 // pullPlace is a Workspace with a branch checked out that can have a pull
 // request.
 type pullPlace struct {
-	project, repository, branch string
-	workspace                   Workspace
-	worked                      int64 // when a session last did something there
+	project, repository, branch, loginHost string
+	workspace                              Workspace
+	worked                                 int64 // when a session last did something there
 }
 
 // places are those of the Projects whose user lets ez-code ask GitHub.
@@ -239,7 +272,7 @@ func (p *pullService) places() []pullPlace {
 			continue
 		}
 		for _, ws := range project.Workspaces {
-			at := pullPlace{project: project.ID, workspace: ws}
+			at := pullPlace{project: project.ID, workspace: ws, loginHost: project.GitHubLoginHost}
 			for _, row := range s.sessions {
 				if row.Workspace == ws.ID {
 					at.worked = max(at.worked, row.Updated)
@@ -257,7 +290,12 @@ func (p *pullService) located(ctx context.Context) []pullPlace {
 	list := p.places()
 	out := list[:0]
 	for _, at := range list {
-		if at.repository = p.nameOf(ctx, at.workspace); at.repository == "" {
+		// Re-read origin before contacting a host, even if a previous
+		// request to the workspace's old origin is still fresh.
+		at.repository, _ = workspaceRepository(ctx, at.workspace)
+		host, _ := githubhost.Split(at.repository)
+		allowed, err := githubhost.Selected(at.loginHost)
+		if err != nil || at.repository == "" || host != allowed || !p.s.registry.githubRegistered(ctx, host) {
 			continue
 		}
 		if at.branch = checkedOutBranch(ctx, at.workspace); at.branch == "" {
@@ -269,24 +307,6 @@ func (p *pullService) located(ctx context.Context) []pullPlace {
 		out = append(out, at)
 	}
 	return out
-}
-
-// nameOf is the repository of a Workspace on GitHub. The remote hardly ever
-// changes, and to read it takes a process.
-func (p *pullService) nameOf(ctx context.Context, ws Workspace) string {
-	p.mu.Lock()
-	have, now := p.names[ws.ID], p.now()
-	p.mu.Unlock()
-	if now.Before(have.until) {
-		return have.repository
-	}
-	ctx, cancel := context.WithTimeout(ctx, gitReadTimeout)
-	defer cancel()
-	name, _ := workspaceRepository(ctx, ws)
-	p.mu.Lock()
-	p.names[ws.ID] = pullName{name, now.Add(5 * time.Minute)}
-	p.mu.Unlock()
-	return name
 }
 
 // due is when a branch is to be read again, zero for never.

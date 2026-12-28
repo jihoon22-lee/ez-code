@@ -6,6 +6,9 @@ Run through ./scripts/test-stack flow, in a root without providers.json:
 
     flow-test.py <opencode>
 
+Set EZ_CODE_TEST_GITHUB_ENTERPRISE=1 to exercise a registered Enterprise
+domain with the same fixture, including both browser sizes.
+
 The binary is registered the way an operator does (--external). A fixture
 model on the loopback writes the code, and the instance finds a `gh` and an
 `ssh` of the fixture first: no account, no real model, and no way to the real
@@ -56,6 +59,7 @@ journey = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(journey)
 
 PROVIDER, MODEL = "flow", "fixture/local"
+HOST = "git.corp.example" if os.getenv("EZ_CODE_TEST_GITHUB_ENTERPRISE") == "1" else "github.com"
 READY = ".cache/ready"
 PREPARE = f"echo 'getting ready'; sleep 3; mkdir -p .cache; date > {READY}; echo 'ready'"
 # What the check says of the first go, and of the others. A session that is
@@ -74,7 +78,17 @@ def project_path(project, rest):
     return f"/api/projects/{quote(project['id'], safe='')}/{rest}"
 
 
+def repository_key(name):
+    prefix = "" if HOST == "github.com" else HOST + "/"
+    return f"{prefix}{OWNER}/{name}"
+
+
 def workspace_path(ws, rest):
+    if HOST != "github.com" and rest.startswith("pull"):
+        # Pin the origin that the flow card showed, as the browser does.
+        repository = flow_of(ws)["repository"]
+        assert repository.startswith(HOST + "/")
+        rest += ("&" if "?" in rest else "?") + "repository=" + quote(repository, safe="")
     return f"/api/workspaces/{quote(ws, safe='')}/{rest}"
 
 
@@ -191,7 +205,8 @@ def step_pull(ctx, task, ws, title):
     (again,) = api(workspace_path(ws, "pull"), {**draft, "commit": ""})["pulls"]
     assert again["pull"]["number"] == pull["number"], again
     links = [(link["kind"], link["target"]) for link in task_of(ctx["project"], task["id"])["links"]]
-    assert ("pr", f"{OWNER}/{ctx['name']}#{pull['number']}") in links, links
+    assert pull["repository"] == repository_key(ctx["name"])
+    assert ("pr", f"{repository_key(ctx['name'])}#{pull['number']}") in links, links
     print(f"pull request: #{pull['number']} has the commit, the task is tied to it, and a second one is not made", flush=True)
     return pull
 
@@ -283,9 +298,15 @@ def step_sparing(hub):
 
 
 def in_browser(hub, projects):
+    # The external registration here has no opt-in. Every pinned binary must
+    # offer read-only review; an unpinned binary must keep it disabled.
+    provider = journey.provider_row(PROVIDER)
+    review = provider["version"] in journey.PINNED
+    assert provider["capabilities"]["readOnlyGitReview"] is review
     live = {
+        "review": review,
         "provider": PROVIDER, "model": MODEL, "file": fixture.FIX_FILE, "wrong": WRONG, "right": RIGHT, "says": CI_SAYS,
-        "projects": {size: {"id": p["id"], "name": name, "repository": f"{OWNER}/{name}"} for size, (name, p) in projects.items()},
+        "projects": {size: {"id": p["id"], "name": name, "repository": repository_key(name)} for size, (name, p) in projects.items()},
     }
     subprocess.run(["pnpm", "-C", "web", "exec", "playwright", "test", "tests/flow-live.pw.ts", "--output", str(ROOT / "playwright")],
                    cwd=REPO, env=dict(os.environ, EZ_CODE_TEST_FLOW="1", EZ_FLOW_LIVE=json.dumps(live)), check=True)
@@ -302,7 +323,7 @@ def main():
     binary = Path(sys.argv[1]).resolve(strict=True)
     os.umask(0o077)
     began = time.monotonic()
-    hub, passed = GitHub(ROOT / "github").install(), False
+    hub, passed = GitHub(ROOT / "github").install(HOST), False
     with fixture.JourneyModel() as model:
         owned = ROOT / "owned"
         owned.mkdir(mode=0o700)
@@ -312,6 +333,9 @@ def main():
                        cwd=REPO, check=True, stdout=subprocess.DEVNULL)
         try:
             start(hub)
+            if HOST != "github.com":
+                assert api("/api/github/hosts", {"host": HOST})["host"] == HOST
+                assert api(f"/api/github/hosts/{HOST}/check", {})["ok"]
             project, _ = hosted(hub, "flow-api")
             ctx = {"hub": hub, "name": "flow-api", "project": project}
             task, key, ws, directory, tree = step_given(ctx, "열 개까지 허용")

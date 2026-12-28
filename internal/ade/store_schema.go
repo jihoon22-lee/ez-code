@@ -503,6 +503,10 @@ var registrySteps = []storeStep{
 		instructions TEXT NOT NULL, revision INTEGER NOT NULL, updated INTEGER NOT NULL);
 	CREATE TABLE IF NOT EXISTS session_roles(session TEXT PRIMARY KEY, name TEXT NOT NULL, text TEXT NOT NULL, sent INTEGER NOT NULL)`},
 	{table: "projects", column: "github_login", stmt: `ALTER TABLE projects ADD COLUMN github_login INTEGER NOT NULL DEFAULT 0`},
+	// Public logins keep their old encoding. An Enterprise login is tied
+	// to one explicitly registered domain and is cleared on its removal.
+	{stmt: `CREATE TABLE IF NOT EXISTS github_hosts(host TEXT PRIMARY KEY)`},
+	{table: "projects", column: "github_login_host", stmt: `ALTER TABLE projects ADD COLUMN github_login_host TEXT NOT NULL DEFAULT ''`},
 	// v0.12.0: what an agent CLI that keeps its sessions to itself does not
 	// tell again after a restart (agentRecord). Releases before it name the
 	// columns they read and write.

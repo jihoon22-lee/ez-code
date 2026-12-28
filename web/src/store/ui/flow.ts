@@ -16,7 +16,7 @@ export type FlowDialog =
   | { kind: "pull"; workspace: string; task?: string }
   | { kind: "merge"; workspace: string }
   /** A prompt about a failed check, to be looked at and sent. */
-  | { kind: "failure"; workspace: string; number: number; check: PullCheck; session?: string }
+  | { kind: "failure"; workspace: string; repository?: string; number: number; check: PullCheck; session?: string }
   | { kind: "worktrees"; project: string }
   | { kind: "reclaim"; worktree: ProjectWorktree };
 

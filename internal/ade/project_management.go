@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"ez-code/internal/githubhost"
 )
 
 // migrateProjectSettings adds the project settings columns and numbers the
@@ -84,9 +86,16 @@ func (s *State) updatedProject(id string) (Project, error) {
 	if err != nil {
 		return Project{}, err
 	}
+	before := s.projects[id]
 	s.projects[id] = project
 	s.projectsChanged()
 	s.emit("", "projects", s.projectList())
+	if before.GitHubLogin != project.GitHubLogin || before.GitHubLoginHost != project.GitHubLoginHost {
+		for _, ws := range project.Workspaces {
+			s.emit("", "workspace-changed", obj{"workspace": ws.ID, "kinds": []string{"github"}})
+		}
+		s.pulls.look()
+	}
 	return project, nil
 }
 
@@ -116,6 +125,7 @@ type projectPatch struct {
 	// ConfigTrusted can only be set to true (see applyProjectPatch).
 	ConfigTrusted projectEdit[bool]
 	GitHubLogin   projectEdit[bool]
+	GitHubHost    projectEdit[string]
 	// ConfigTrustClaude too. Only a question that names what Claude Code runs
 	// may set it.
 	ConfigTrustClaude projectEdit[bool]
@@ -156,8 +166,18 @@ func applyProjectPatch(project *Project, patch projectPatch, catalogs map[string
 		}
 		project.ConfigTrusted = patch.ConfigTrusted.value
 	}
+	if patch.GitHubHost.set && !patch.GitHubLogin.value {
+		return errors.New("GitHub 로그인 사용을 함께 선택하세요.")
+	}
 	if patch.GitHubLogin.set {
-		project.GitHubLogin = patch.GitHubLogin.value
+		host, err := githubhost.Selected(patch.GitHubHost.value)
+		if err != nil {
+			return err
+		}
+		project.GitHubLogin, project.GitHubLoginHost = patch.GitHubLogin.value, ""
+		if host != githubhost.Public {
+			project.GitHubLoginHost = host
+		}
 	}
 	if patch.ConfigTrustClaude.set {
 		if !patch.ConfigTrustClaude.value && project.ConfigTrustClaude {
@@ -196,8 +216,14 @@ func (r *projectRegistry) updateProject(id string, patch projectPatch, catalogs 
 	if err = applyProjectPatch(&project, patch, catalogs); err != nil {
 		return Project{}, err
 	}
-	_, err = tx.Exec(`UPDATE projects SET name=?,favorite=?,sort_order=?,default_provider=?,default_model=?,default_agent=?,config_trusted=?,github_login=? WHERE id=?`,
-		project.Name, project.Favorite, project.Order, project.DefaultProvider, project.DefaultModel, project.DefaultAgent, project.ConfigTrusted, project.GitHubLogin, id)
+	if project.GitHubLoginHost != "" {
+		var found int
+		if err := tx.QueryRow("SELECT 1 FROM github_hosts WHERE host=?", project.GitHubLoginHost).Scan(&found); err != nil {
+			return Project{}, errGitHubUnregistered
+		}
+	}
+	_, err = tx.Exec(`UPDATE projects SET name=?,favorite=?,sort_order=?,default_provider=?,default_model=?,default_agent=?,config_trusted=?,github_login=?,github_login_host=? WHERE id=?`,
+		project.Name, project.Favorite, project.Order, project.DefaultProvider, project.DefaultModel, project.DefaultAgent, project.ConfigTrusted, project.GitHubLogin && project.GitHubLoginHost == "", project.GitHubLoginHost, id)
 	if err != nil {
 		return Project{}, err
 	}

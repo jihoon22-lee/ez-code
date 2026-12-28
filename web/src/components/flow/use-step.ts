@@ -4,9 +4,9 @@ import { reportFailure } from "../../lib/refusal";
 import { pullsArrived, workspaceFlow } from "../../store/flow";
 
 /** The pull request of the branch as GitHub has it now, for a step nobody knows the end of; nothing when that cannot be read. */
-export async function pullNow(workspace: string): Promise<PullRequest | undefined> {
+export async function pullNow(workspace: string, repository = workspaceFlow.get(workspace).data?.repository): Promise<PullRequest | undefined> {
   try {
-    const update = await fetchPull(workspace, true);
+    const update = await fetchPull(workspace, true, undefined, repository);
     pullsArrived(update);
     return update.pulls[0]?.pull;
   } catch {

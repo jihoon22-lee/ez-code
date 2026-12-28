@@ -31,6 +31,7 @@ export interface Project {
    * the account the host's gh is signed in with, also when nobody looks.
    */
   githubLogin?: boolean;
+  githubLoginHost?: string;
   /**
    * ConfigTrustCarried says that the trust came over from before this
    * release asked about each Provider (see applyProjectConfigCarry). It
@@ -1026,7 +1027,7 @@ export interface CommandOutput {
  */
 export interface WorkspaceFlow {
   git: boolean;
-  /** owner/name of origin on GitHub */
+  /** [host/]owner/name of registered GitHub origin */
   repository?: string;
   /** the user lets ez-code ask GitHub about it */
   login?: boolean;

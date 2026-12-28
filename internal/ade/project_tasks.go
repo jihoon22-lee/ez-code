@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"ez-code/internal/githubhost"
 	"ez-code/internal/tasks"
 )
 
@@ -483,6 +484,11 @@ func (t *taskService) keepLinks(ctx context.Context, at taskScope, links []tasks
 			link.Role = ""
 		}
 		switch link.Kind {
+		case tasks.LinkIssue, tasks.LinkPR:
+			host, _ := githubhost.Split(link.Target)
+			if !t.s.registry.githubRegistered(ctx, host) {
+				return &tasks.Refusal{Kind: tasks.Invalid, Text: errGitHubUnregistered.Error()}
+			}
 		case tasks.LinkSession:
 			if link.Role != "" {
 				// The work it does already is that of the task.

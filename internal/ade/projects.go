@@ -10,12 +10,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+
+	"ez-code/internal/githubhost"
 
 	_ "github.com/mattn/go-sqlite3"
 )
@@ -44,7 +45,8 @@ type Project struct {
 	ConfigTrusted bool `json:"configTrusted" ts:"?"`
 	// GitHubLogin says that ez-code may ask GitHub about this repository with
 	// the account the host's gh is signed in with, also when nobody looks.
-	GitHubLogin bool `json:"githubLogin,omitempty"`
+	GitHubLogin     bool   `json:"githubLogin,omitempty"`
+	GitHubLoginHost string `json:"githubLoginHost,omitempty"`
 	// ConfigTrustCarried says that the trust came over from before this
 	// release asked about each Provider (see applyProjectConfigCarry). It
 	// covers only the Providers marked configTrustCarrier.
@@ -74,7 +76,7 @@ type projectReader interface {
 }
 
 func listProjects(db projectReader, id string) ([]Project, error) {
-	rows, err := db.Query(`SELECT p.id,p.name,p.directory,p.repository,p.favorite,p.sort_order,p.default_provider,p.default_model,p.default_agent,p.config_trusted,p.github_login,
+	rows, err := db.Query(`SELECT p.id,p.name,p.directory,p.repository,p.favorite,p.sort_order,p.default_provider,p.default_model,p.default_agent,p.config_trusted,p.github_login,p.github_login_host,
 EXISTS(SELECT 1 FROM config_trust_carried c WHERE c.project=p.id),
 EXISTS(SELECT 1 FROM config_trust_claude c WHERE c.project=p.id),
 w.id,w.directory,w.previous_project,(SELECT id FROM registry_host LIMIT 1)
@@ -88,8 +90,15 @@ WHERE (?='' OR p.id=?) ORDER BY p.favorite DESC,p.sort_order,p.name,p.directory,
 	for rows.Next() {
 		var p Project
 		var w Workspace
-		if err := rows.Scan(&p.ID, &p.Name, &p.Directory, &p.Repository, &p.Favorite, &p.Order, &p.DefaultProvider, &p.DefaultModel, &p.DefaultAgent, &p.ConfigTrusted, &p.GitHubLogin, &p.ConfigTrustCarried, &p.ConfigTrustClaude, &w.ID, &w.Directory, &w.PreviousProject, &w.Host); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Directory, &p.Repository, &p.Favorite, &p.Order, &p.DefaultProvider, &p.DefaultModel, &p.DefaultAgent, &p.ConfigTrusted, &p.GitHubLogin, &p.GitHubLoginHost, &p.ConfigTrustCarried, &p.ConfigTrustClaude, &w.ID, &w.Directory, &w.PreviousProject, &w.Host); err != nil {
 			return nil, err
+		}
+		// Only a public login sets the legacy bit. On rollback, an older
+		// Daemon must not treat Enterprise consent as consent to github.com.
+		if p.GitHubLogin {
+			p.GitHubLoginHost = ""
+		} else if p.GitHubLoginHost != "" {
+			p.GitHubLogin = true
 		}
 		if len(projects) == 0 || projects[len(projects)-1].ID != p.ID {
 			projects = append(projects, p)
@@ -367,6 +376,7 @@ func registeredProjectDirectory(path string) (string, error) {
 
 // registration is what the user said about the path they register.
 type registration struct {
+	githubHost string // The server chosen by the user for a clone.
 	// trustConfig: they accept the repository's own OpenCode config.
 	trustConfig bool
 	// confirmWide: they were told the path is a wide one and still want it.
@@ -665,30 +675,35 @@ func (r *projectRegistry) unlink(id string, checked ...Workspace) error {
 	return tx.Commit()
 }
 
-var githubRepo = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,38})/[A-Za-z0-9_.-]{1,100}$`)
-
 func repositoryName(input string) (string, error) {
-	value := strings.TrimSpace(input)
-	value = strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(value, "https://github.com/"), "/"), ".git")
-	if !githubRepo.MatchString(value) || strings.HasSuffix(value, "/.") || strings.HasSuffix(value, "/..") {
-		return "", errors.New("GitHub의 소유자/저장소 또는 HTTPS 주소를 입력하세요.")
-	}
-	return strings.ToLower(value), nil
+	return githubhost.Clone(githubhost.Public, input)
 }
+
 func (r *projectRegistry) clone(ctx context.Context, input string, authenticated bool, how registration) (Project, error) {
 	var p Project
-	name, err := repositoryName(input)
+	host, err := githubhost.Selected(how.githubHost)
+	if err != nil {
+		return p, err
+	}
+	name, err := githubhost.Clone(host, input)
 	if err != nil {
 		return p, err
 	}
 	r.cloneMu.Lock()
 	defer r.cloneMu.Unlock()
+	if !r.githubRegistered(ctx, host) {
+		return p, errGitHubUnregistered
+	}
+	address := githubhost.Web(name) + ".git"
 	dest := filepath.Join(r.cloneRoot, filepath.FromSlash(name))
 	err = r.db.QueryRow("SELECT id,name,directory,repository FROM projects WHERE directory=? AND repository=?", dest, name).Scan(&p.ID, &p.Name, &p.Directory, &p.Repository)
 	if err == nil {
 		info, statErr := os.Stat(dest)
 		if statErr != nil || !info.IsDir() {
 			return p, errors.New("기존 프로젝트의 복제 폴더를 찾을 수 없습니다.")
+		}
+		if origin, e := workspaceRepository(ctx, Workspace{Directory: dest}); e != nil || origin != name {
+			return p, errors.New("기존 프로젝트의 origin과 선택한 저장소가 다릅니다.")
 		}
 		return r.register(token()[:24], dest, name, how)
 	}
@@ -702,9 +717,9 @@ func (r *projectRegistry) clone(ctx context.Context, input string, authenticated
 		if real, e := filepath.EvalSymlinks(dest); e == nil && real == dest {
 			// Bounded: cloneMu is held, and a hung Git would stop every clone.
 			check, cancel := context.WithTimeout(ctx, gitReadTimeout)
-			out, e := readGit(check, dest, 4096, "config", "--local", "--get", "remote.origin.url")
+			out, e := readGit(check, dest, 4096, "config", "--local", "--no-includes", "--get", "remote.origin.url")
 			cancel()
-			if e == nil && strings.TrimSpace(string(out)) == "https://github.com/"+name+".git" {
+			if e == nil && strings.TrimSpace(string(out)) == address {
 				return r.register(token()[:24], dest, name, how)
 			}
 		}
@@ -728,14 +743,14 @@ func (r *projectRegistry) clone(ctx context.Context, input string, authenticated
 	// clone is started in, and the user's files are left out
 	// (GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM=1). Its settings are
 	// the options given here.
-	args := []string{"-c", "core.hooksPath=/dev/null", "-c", "credential.helper="}
+	args := []string{"-c", "core.hooksPath=/dev/null", "-c", "credential.helper=", "-c", "http.followRedirects=false"}
 	if authenticated {
 		if _, err := exec.LookPath("gh"); err != nil {
 			return p, errors.New("호스트에 GitHub CLI가 설치되어 있지 않습니다.")
 		}
-		args = append(args, "-c", "credential.https://github.com.helper=!gh auth git-credential")
+		args = append(args, "-c", "credential.https://"+host+".helper=!gh auth git-credential")
 	}
-	args = append(args, "clone", "--no-recurse-submodules", "--", "https://github.com/"+name+".git", stage)
+	args = append(args, "clone", "--no-recurse-submodules", "--", address, stage)
 	cmd := exec.CommandContext(ctx, "git", args...)
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -747,7 +762,7 @@ func (r *projectRegistry) clone(ctx context.Context, input string, authenticated
 		if cfg == "" {
 			cfg = filepath.Join(home, ".config", "gh")
 		}
-		cmd.Env = append(cmd.Env, "GH_CONFIG_DIR="+cfg, "GH_PROMPT_DISABLED=1", "HOME="+home)
+		cmd.Env = append(cmd.Env, "GH_HOST="+host, "GH_CONFIG_DIR="+cfg, "GH_PROMPT_DISABLED=1", "HOME="+home)
 	}
 	if err := cmd.Run(); err != nil {
 		return p, errors.New("복제에 실패했습니다. 저장소 주소와 접근 권한을 확인하세요.")
@@ -783,8 +798,8 @@ func (s *State) projectRoutes(mux *http.ServeMux, ctx context.Context) {
 	s.projectManagementRoutes(mux)
 	mux.HandleFunc("POST /api/projects", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			Directory, Repository string
-			UseGitHubLogin        bool
+			Directory, Repository, GitHubHost string
+			UseGitHubLogin                    bool
 			// Trust and ConfirmWide are what the user answered in the
 			// registration dialog (see registration). A client that does not
 			// know the questions registers an untrusted Project.
@@ -797,7 +812,7 @@ func (s *State) projectRoutes(mux *http.ServeMux, ctx context.Context) {
 			http.Error(w, "등록 방식을 선택하세요.", 400)
 			return
 		}
-		how := registration{trustConfig: in.Trust, confirmWide: in.ConfirmWide}
+		how := registration{trustConfig: in.Trust, confirmWide: in.ConfirmWide, githubHost: in.GitHubHost}
 		var p Project
 		var err error
 		if in.Directory != "" {

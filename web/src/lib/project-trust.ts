@@ -128,6 +128,7 @@ export interface RegistrationFields {
   directory: string;
   repository: string;
   useGitHubLogin: boolean;
+  githubHost?: string;
 }
 
 /**
@@ -145,6 +146,7 @@ export function registrationRequest(
     tab === "github"
       ? { repository: fields.repository.trim(), useGitHubLogin: fields.useGitHubLogin }
       : { directory: fields.directory.trim() };
+  if (tab === "github" && fields.githubHost && features.includes("github-hosts-v1")) base.githubHost = fields.githubHost;
   const scoped = tab === "new" ? { trust: answer.trust } : answer;
   return { endpoint, body: withTrustAnswer(features, base, scoped) };
 }

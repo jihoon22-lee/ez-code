@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"ez-code/internal/forge"
+	"ez-code/internal/githubhost"
 )
 
 func (p *pullService) routes(mux *http.ServeMux) {
@@ -41,15 +42,24 @@ func (p *pullService) answer(w http.ResponseWriter, repository, branch string) {
 }
 
 // refused says why GitHub did not do something.
-func pullRefused(w http.ResponseWriter, err error) {
+func pullRefused(w http.ResponseWriter, repository string, err error) {
+	if errors.Is(err, errGitHubUnregistered) {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
+	host, _ := githubhost.Split(repository)
+	login := "gh auth login"
+	if host != githubhost.Public {
+		login += " --hostname " + host
+	}
 	e := &forge.Error{Problem: forge.Unreachable}
 	errors.As(err, &e)
 	text, status := "", http.StatusBadGateway
 	switch e.Problem {
 	case forge.Missing:
-		text, status = "이 호스트에 GitHub CLI(gh)가 없습니다. 설치하고 gh auth login으로 로그인한 뒤 다시 시도하세요.", http.StatusConflict
+		text, status = "이 호스트에 GitHub CLI(gh)가 없습니다. 설치하고 "+login+"으로 로그인한 뒤 다시 시도하세요.", http.StatusConflict
 	case forge.SignedOut:
-		text, status = "이 호스트의 GitHub CLI가 로그인되어 있지 않습니다. 터미널에서 gh auth login을 실행한 뒤 다시 시도하세요.", http.StatusConflict
+		text, status = "이 호스트의 GitHub CLI가 로그인되어 있지 않습니다. 터미널에서 "+login+"을 실행한 뒤 다시 시도하세요.", http.StatusConflict
 	case forge.Limited:
 		text = "GitHub 요청 한도에 걸렸습니다. " + e.Until.Local().Format("15:04") + " 이후에 다시 시도하세요."
 	case forge.NotFound:
@@ -73,6 +83,13 @@ func (p *pullService) at(w http.ResponseWriter, r *http.Request, project Project
 	repository, err := workspaceRepository(ctx, ws)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
+		return "", "", false
+	}
+	if !project.githubConnected(repository) {
+		http.Error(w, "이 서버의 GitHub 연결을 프로젝트에서 켜세요.", http.StatusConflict)
+		return "", "", false
+	}
+	if !p.s.checkGitHubRepository(w, r, repository, r.URL.Query().Get("repository")) {
 		return "", "", false
 	}
 	if branch = checkedOutBranch(ctx, ws); branch == "" {
@@ -163,15 +180,16 @@ func (p *pullService) create(w http.ResponseWriter, r *http.Request) {
 	repo.reading.Lock()
 	defer repo.reading.Unlock()
 	if err := p.readHeld(ctx, repo, repository, []string{branch}, admitted); err != nil {
-		pullRefused(w, err)
+		pullRefused(w, repository, err)
 		return
 	}
 	if _, view := p.known(repository, branch); view.Pull == nil || view.Pull.State != "open" {
 		limited, cancel := context.WithTimeout(ctx, pullTimeout)
 		defer cancel()
-		number, err := p.github.Create(limited, repository, forge.Draft{Title: in.Title, Body: in.Body, Head: branch, Base: in.Base, Draft: in.Draft})
+		client, slug := p.clientFor(repository)
+		number, err := client.Create(limited, slug, forge.Draft{Title: in.Title, Body: in.Body, Head: branch, Base: in.Base, Draft: in.Draft})
 		if err != nil {
-			pullRefused(w, err)
+			pullRefused(w, repository, err)
 			return
 		}
 		// GitHub can need a moment until its list has the new one.
@@ -210,6 +228,9 @@ func (p *pullService) bring(w http.ResponseWriter, r *http.Request, in pullDraft
 	repository, err := workspaceRepository(ctx, ws)
 	if err != nil {
 		return refuse(err.Error())
+	}
+	if !p.s.checkGitHubRepository(w, r, repository, r.URL.Query().Get("repository")) {
+		return "", "", false
 	}
 	root, err := openWorkspaceRoot(ws.Directory)
 	if err != nil {
@@ -267,8 +288,9 @@ func (p *pullService) bring(w http.ResponseWriter, r *http.Request, in pullDraft
 		gitRemoteFailed(w, out)
 		return "", "", false
 	}
-	if !project.GitHubLogin {
-		patch := projectPatch{GitHubLogin: projectEdit[bool]{value: true, set: true}}
+	if !project.githubConnected(repository) {
+		host, _ := githubhost.Split(repository)
+		patch := projectPatch{GitHubLogin: projectEdit[bool]{value: true, set: true}, GitHubHost: projectEdit[string]{value: host, set: true}}
 		if _, err = p.s.registry.updateProject(project.ID, patch, nil); err == nil {
 			_, err = p.s.updatedProject(project.ID)
 		}
@@ -369,7 +391,7 @@ func (p *pullService) current(w http.ResponseWriter, r *http.Request, number int
 func (p *pullService) changed(ctx context.Context, w http.ResponseWriter, pull forge.Pull) {
 	err := p.read(ctx, pull.Repository, []string{pull.Branch}, admitted)
 	if err != nil {
-		pullRefused(w, err)
+		pullRefused(w, pull.Repository, err)
 		return
 	}
 	p.look()
@@ -389,8 +411,9 @@ func (p *pullService) ready(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), pullTimeout)
 	defer cancel()
-	if err := p.github.Ready(ctx, pull.ID); err != nil {
-		pullRefused(w, err)
+	client, _ := p.clientFor(pull.Repository)
+	if err := client.Ready(ctx, pull.ID); err != nil {
+		pullRefused(w, pull.Repository, err)
 		return
 	}
 	p.changed(r.Context(), w, pull)
@@ -427,18 +450,19 @@ func (p *pullService) merge(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), pullTimeout)
 	defer cancel()
-	if _, err := p.github.Merge(ctx, pull.Repository, pull.Number, forge.Merge{Head: in.Head, Method: in.Method, Title: strings.TrimSpace(in.Title), Body: in.Body}); err != nil {
+	client, slug := p.clientFor(pull.Repository)
+	if _, err := client.Merge(ctx, slug, pull.Number, forge.Merge{Head: in.Head, Method: in.Method, Title: strings.TrimSpace(in.Title), Body: in.Body}); err != nil {
 		if e := new(forge.Error); errors.As(err, &e) && e.Status == http.StatusConflict {
 			http.Error(w, "그사이 PR에 새 커밋이 올라와 병합하지 않았습니다. 새로고침해 확인한 뒤 다시 시도하세요.", http.StatusConflict)
 			_ = p.read(ctx, pull.Repository, []string{pull.Branch}, admitted)
 			return
 		}
-		pullRefused(w, err)
+		pullRefused(w, pull.Repository, err)
 		return
 	}
 	if in.DeleteBranch && !info.Deletes {
 		// The merge stands without it, and GitHub's page still has the button.
-		if err := p.github.DeleteBranch(ctx, pull.Repository, pull.Branch); err != nil {
+		if err := client.DeleteBranch(ctx, slug, pull.Branch); err != nil {
 			p.s.note("warn", "pull.branch", diagEvent{Message: "병합한 PR의 브랜치를 GitHub에서 지우지 못했습니다."})
 		}
 	}
@@ -480,9 +504,10 @@ func (p *pullService) failure(w http.ResponseWriter, r *http.Request) {
 	if check.Job != 0 {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*pullTimeout)
 		defer cancel()
-		text, cut, err := p.github.JobLog(ctx, pull.Repository, check.Job, ciLogLimit)
+		client, slug := p.clientFor(pull.Repository)
+		text, cut, err := client.JobLog(ctx, slug, check.Job, ciLogLimit)
 		if err != nil && !forge.NotFound.Is(err) { // GitHub drops old logs
-			pullRefused(w, err)
+			pullRefused(w, pull.Repository, err)
 			return
 		}
 		said, out.Cut, out.Log = text, cut, text != ""

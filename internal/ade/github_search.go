@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"ez-code/internal/githubhost"
 )
 
 type repositoryMatch struct {
@@ -17,16 +19,20 @@ type repositoryMatch struct {
 	Private     bool   `json:"private"`
 }
 
-func searchRepositories(w http.ResponseWriter, r *http.Request) {
+func (s *State) searchRepositories(w http.ResponseWriter, r *http.Request) {
 	var inputBody struct {
-		Query          string
-		UseGitHubLogin bool
+		Query, GitHubHost string
+		UseGitHubLogin    bool
 	}
 	if !input(w, r, &inputBody) {
 		return
 	}
 	if !inputBody.UseGitHubLogin {
 		http.Error(w, "호스트의 GitHub 로그인을 사용하도록 선택하세요.", http.StatusForbidden)
+		return
+	}
+	host, ok := s.selectedGitHub(w, r, inputBody.GitHubHost)
+	if !ok {
 		return
 	}
 	query := strings.TrimSpace(inputBody.Query)
@@ -40,7 +46,7 @@ func searchRepositories(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	cmd, err := hostGitHubCommand(ctx, args...)
+	cmd, err := hostGitHubCommand(ctx, host, args...)
 	if err != nil {
 		http.Error(w, "GitHub CLI 홈 디렉터리를 찾을 수 없습니다.", http.StatusServiceUnavailable)
 		return
@@ -72,7 +78,10 @@ func searchRepositories(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, obj{"repositories": result})
 }
 
-func hostGitHubCommand(ctx context.Context, args ...string) (*exec.Cmd, error) {
+func hostGitHubCommand(ctx context.Context, host string, args ...string) (*exec.Cmd, error) {
+	if domain, err := githubhost.Domain(host); err != nil || domain != host {
+		return nil, githubhost.ErrHost
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
@@ -82,6 +91,7 @@ func hostGitHubCommand(ctx context.Context, args ...string) (*exec.Cmd, error) {
 		config = filepath.Join(home, ".config", "gh")
 	}
 	cmd := exec.CommandContext(ctx, "gh", args...)
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "GH_CONFIG_DIR=" + config, "GH_HOST=github.com", "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "LANG=C.UTF-8"}
+	cmd.Dir = "/" // No repository may select the account or override the chosen host.
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "GH_CONFIG_DIR=" + config, "GH_HOST=" + host, "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "LANG=C.UTF-8"}
 	return cmd, nil
 }

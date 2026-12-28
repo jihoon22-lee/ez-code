@@ -82,6 +82,13 @@ func newRemoteFixture(t *testing.T) remoteFixture {
 	return f
 }
 
+// Keep the transport local while requiring gh to select a named origin.
+func (f remoteFixture) githubOrigin(t *testing.T) {
+	t.Helper()
+	f.global(t, "[url \"ssh://localhost"+f.bare+"\"]\n\tinsteadOf = git@github.com:owner/repo.git\n")
+	fixtureGit(t, f.work, "remote", "set-url", "origin", "git@github.com:owner/repo.git")
+}
+
 func (f remoteFixture) global(t *testing.T, text string) {
 	t.Helper()
 	file, err := os.OpenFile(filepath.Join(f.home, ".gitconfig"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
@@ -318,6 +325,7 @@ func TestRepositoryConfigOverridesAreRefusedWhenGitIgnoresThem(t *testing.T) {
 // not reach that git either.
 func TestGitHubCLICommandsIgnoreRepositoryPrograms(t *testing.T) {
 	f := newRemoteFixture(t)
+	f.githubOrigin(t)
 	f.upstreamCommit(t, "two\n")
 	envDump := filepath.Join(f.home, "gh.env")
 	bin := filepath.Join(f.home, "fakebin")
@@ -758,6 +766,7 @@ func overridePairs(env []string) []string {
 // not. (Its creation pushes with ez-code's own Git: see pull_routes.go.)
 func TestGitHubCLICommandsAreRefusedWhereTheRepositoryChangesTheConnection(t *testing.T) {
 	f := newRemoteFixture(t)
+	f.githubOrigin(t)
 	called := filepath.Join(f.home, "gh.called")
 	bin := filepath.Join(f.home, "fakebin")
 	writeScript(t, filepath.Join(bin, "gh"), ": > "+called+"\n")
@@ -796,6 +805,7 @@ func TestRefusedRemoteCommandsShowNoUserinfoOfTheSetting(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
 	t.Cleanup(func() { log.SetOutput(os.Stderr); slog.SetDefault(previous) })
 	f := newRemoteFixture(t)
+	f.githubOrigin(t)
 	called := filepath.Join(f.home, "gh.called")
 	bin := filepath.Join(f.home, "fakebin")
 	writeScript(t, filepath.Join(bin, "gh"), ": > "+called+"\n")
@@ -859,6 +869,7 @@ func TestRefusedRemoteCommandsShowNoUserinfoOfTheSetting(t *testing.T) {
 // fetch connects.
 func TestPullAndThePullRequestPreFetchAreRefusedWhereTheRepositoryChangesTheConnection(t *testing.T) {
 	f := remoteWithRepositoryFilter(t)
+	f.githubOrigin(t)
 	f.upstreamFiles(t, "refs/pull/7/head", map[string]string{"plain.txt": "plain\n"})
 	f.markConnections(t)
 	called := filepath.Join(f.home, "gh.called")

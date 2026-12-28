@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { FolderOpen, FolderPlus, Import, Search } from "lucide-react";
+import { GITHUB_HOSTS, PUBLIC_GITHUB } from "../../lib/github-host";
+import { GitHubCloneFields } from "./GitHubCloneFields";
 import { GithubIcon } from "../GithubIcon";
 import { api, ApiError } from "../../lib/api";
 import { buildImportApplyBody } from "../../lib/contracts";
@@ -37,6 +39,7 @@ export function AddProjectModal() {
 
   const [tab, setTab] = useState<Tab>("local");
   const [directory, setDirectory] = useState("");
+  const [githubHost, setGithubHost] = useState(PUBLIC_GITHUB);
   const [repository, setRepository] = useState("");
   const [useGitHubLogin, setUseGitHubLogin] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -51,6 +54,7 @@ export function AddProjectModal() {
   if (open !== seenOpen) {
     setSeenOpen(open);
     if (open) {
+      setUseGitHubLogin(false);
       setTrust(false);
       setWide("");
     }
@@ -81,7 +85,7 @@ export function AddProjectModal() {
     try {
       const { endpoint, body } = registrationRequest(
         formTab,
-        { directory, repository, useGitHubLogin },
+        { directory, repository, useGitHubLogin, githubHost },
         { trust, confirmWide: Boolean(wide) },
         features,
       );
@@ -225,7 +229,23 @@ export function AddProjectModal() {
 
         {tab !== "import" ? (
           <form onSubmit={submitLocalOrGitHub} className="space-y-3">
-            {tab === "github" ? (
+            {tab === "github" && features.includes(GITHUB_HOSTS) ? (
+              <GitHubCloneFields
+                host={githubHost}
+                repository={repository}
+                useLogin={useGitHubLogin}
+                busy={busy}
+                onHost={(host, value) => {
+                  setGithubHost(host);
+                  setUseGitHubLogin(false);
+                  setRepository(value);
+                  setTrust(false);
+                  setError("");
+                }}
+                onRepository={(value) => { setRepository(value); setTrust(false); setError(""); }}
+                onLogin={setUseGitHubLogin}
+              />
+            ) : tab === "github" ? (
               <>
                 <div className="space-y-1">
                   <label className="text-[12px] font-medium text-dim">저장소 (owner/repo 또는 HTTPS URL)</label>

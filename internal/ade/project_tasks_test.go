@@ -268,6 +268,7 @@ func TestLinksNameWhatBelongsToTheProject(t *testing.T) {
 		{"session", "oc~ses_far", "이 프로젝트의 세션"}, {"session", "oc~none", "이 프로젝트의 세션"},
 		{"workspace", f.far.Directory, "이 프로젝트에 등록된"}, {"note", "nte_none", "이 프로젝트의 메모"},
 		{"elsewhere", "x", "연결"},
+		{"pr", "unregistered.example/owner/repo#1", "GitHub 서버"},
 	} {
 		f.refused("POST", links, obj{"kind": refused.kind, "target": refused.target}, http.StatusBadRequest, refused.sentence)
 	}

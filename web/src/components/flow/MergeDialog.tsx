@@ -25,12 +25,12 @@ export function MergeDialog({ workspace, onClose }: { workspace: string; onClose
     if (!flow || !view || !repository) return <Reading>PR을 확인하는 중…</Reading>;
     // The answer to the merge arrives in the store before the dialog is closed.
     if (pull && (pull.state === "open" || busy)) {
-      return <MergeForm key={pull.number} workspace={workspace} flow={flow} repository={repository} pull={pull} busy={busy} setBusy={setBusy} onClose={onClose} />;
+      return <MergeForm key={`${pull.repository}#${pull.number}`} workspace={workspace} flow={flow} repository={repository} pull={pull} busy={busy} setBusy={setBusy} onClose={onClose} />;
     }
     return <p className="text-[13px] text-dim">{pull?.state === "merged" ? "이미 병합한 PR입니다." : "이 브랜치에 열린 PR이 없습니다."}</p>;
   };
   return (
-    <Modal open onOpenChange={() => !busy && onClose()} title="PR 병합" description={pull && `#${pull.number} ${pull.title}`}>
+    <Modal open onOpenChange={() => !busy && onClose()} title="PR 병합" description={pull && `${pull.repository}#${pull.number} ${pull.title}`}>
       {body()}
     </Modal>
   );
@@ -65,10 +65,10 @@ function MergeForm({ workspace, flow, repository, pull, busy, setBusy, onClose }
     setBusy(true);
     setError("");
     try {
-      pullsArrived(await mergePull(workspace, { number: pull.number, head, method, ...(words && { title: title.trim(), body: text.trim() }), deleteBranch: deletes || undefined }));
+      pullsArrived(await mergePull(workspace, { number: pull.number, head, method, ...(words && { title: title.trim(), body: text.trim() }), deleteBranch: deletes || undefined }, pull.repository));
       return done();
     } catch (err) {
-      const now = await pullNow(workspace);
+      const now = await pullNow(workspace, pull.repository);
       if (now?.number === pull.number && now.state === "merged") return done();
       setError(refusalText(err, "응답을 받지 못했습니다. 다시 누르면 병합됐는지 확인하고, 두 번 병합하지 않습니다."));
       setBusy(false);

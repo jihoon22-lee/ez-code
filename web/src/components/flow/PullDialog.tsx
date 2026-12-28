@@ -2,6 +2,7 @@
 // with it if the user wants, and the Daemon pushes the branch.
 import { useEffect, useState, type ReactNode } from "react";
 import { GitPullRequest } from "lucide-react";
+import { githubHost } from "../../lib/github-host";
 import { createPull } from "../../lib/flow";
 import { shortcutLabel } from "../../lib/shortcuts";
 import { fetchTask } from "../../lib/work";
@@ -52,12 +53,12 @@ export function PullDialog({ workspace, task: id, onClose }: { workspace: string
     setBusy(true);
     setError("");
     try {
-      const update = await createPull(workspace, { title: title.trim(), body: text, base, draft: draft || undefined, commit: commit?.trim() });
+      const update = await createPull(workspace, { title: title.trim(), body: text, base, draft: draft || undefined, commit: commit?.trim() }, flow.repository);
       done(update.pulls[0]?.pull);
       pullsArrived(update);
     } catch (err) {
       // It may be there all the same: the answer got lost, or came before GitHub's list had it.
-      const pull = await pullNow(workspace);
+      const pull = await pullNow(workspace, flow.repository);
       if (pull?.state === "open") done(pull);
       else {
         setError(refusalText(err, LOST));
@@ -129,7 +130,7 @@ export function PullDialog({ workspace, task: id, onClose }: { workspace: string
       <Warnings>{checkWarnings(flow.checks)}</Warnings>
       <div className="space-y-1 text-[12.5px] text-dim">
         <p>{stepsText(flow, { commit: commit !== undefined, draft })}</p>
-        {!flow.login && <p>이 프로젝트의 GitHub 연결도 켜집니다. ez-code가 이 호스트의 gh에 로그인한 계정으로 PR과 CI를 확인합니다.</p>}
+        {!flow.login && <p>이 프로젝트의 {githubHost(flow.repository)} 연결도 켜집니다. ez-code가 해당 서버의 gh 로그인으로 PR과 CI를 자동 조회합니다.</p>}
       </div>
       <FormError>{error}</FormError>
       <DialogActions>

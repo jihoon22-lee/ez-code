@@ -13,6 +13,7 @@ import { openPrivateBrowser } from "./private-browser";
 // desktop-*.png and mobile-*.png are saved there.
 
 interface Live {
+  review: boolean;
   file: string;
   /** What the check prints of the first go, and of the later ones. */
   wrong: string;
@@ -76,7 +77,7 @@ for (const [size, viewport] of [
     page.setDefaultTimeout(20_000);
     await page.setViewportSize(viewport);
     const live: Live = JSON.parse(process.env.EZ_FLOW_LIVE!);
-    const { name } = live.projects[size];
+    const { name, repository } = live.projects[size];
     const title = "열 개까지 허용";
     await openPrivateBrowser(page);
     const { dialog, press, card, row, status, look, write } = screens(page, size);
@@ -152,6 +153,7 @@ for (const [size, viewport] of [
     const failure = dialog("실패한 검사 고치게 하기");
     const message = failure.getByLabel("보낼 메시지");
     await expect(message).toHaveValue(new RegExp(live.says), slow);
+    expect(await message.inputValue()).toContain(repository);
     await look("7-failure");
     await message.fill(`${await message.inputValue()}\n\nez-journey fix third`);
     await press("보내기", failure);
@@ -231,9 +233,15 @@ for (const [size, viewport] of [
     await press("리뷰 맡기기", card);
     const review = dialog("완료 조건에 맞춰 리뷰");
     await look("14-review");
-    await press("리뷰 맡기기", review);
-    await expect(review).toHaveCount(0, slow);
-    await expect(card.getByText("The journey fixture finished.")).toBeVisible(slow);
+    if (live.review) {
+      await press("리뷰 맡기기", review);
+      await expect(review).toHaveCount(0, slow);
+      await expect(card.getByText("The journey fixture finished.")).toBeVisible(slow);
+    } else {
+      await expect(review.getByRole("button", { name: "리뷰 맡기기", exact: true })).toBeDisabled();
+      await expect(review).toContainText("읽기 전용 리뷰를 할 수 있는 Provider");
+      await press("취소", review);
+    }
     await expect(status).toHaveAttribute("data-task-status", "review");
     await expect(card.getByRole("checkbox", { name: /^열 개까지 허용한다/ })).not.toBeChecked();
     await look("15-reviewed");

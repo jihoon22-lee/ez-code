@@ -12,6 +12,8 @@ import { Modal } from "../../ui/dialog";
 import { Button, Input, Kbd, Switch } from "../../ui/primitives";
 import { PANE_TERMS } from "../../lib/pane-terms";
 import { shortcutLabel } from "../../lib/shortcuts";
+import { GITHUB_HOSTS } from "../../lib/github-host";
+import { GitHubServers } from "../settings/GitHubServers";
 import { PushSection } from "../settings/PushSection";
 import { QrPairSection } from "../settings/QrPairSection";
 import { UpdateSection } from "../settings/UpdateSection";
@@ -152,6 +154,8 @@ export function SettingsModal() {
             }}
           />
         </div>
+
+        {features.includes(GITHUB_HOSTS) && <GitHubServers />}
 
         {/* Display Language */}
         <div className="space-y-2">

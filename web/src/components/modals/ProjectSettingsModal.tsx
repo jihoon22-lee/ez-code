@@ -15,6 +15,8 @@ import { Modal } from "../../ui/dialog";
 import { Button, Input, Select } from "../../ui/primitives";
 import { ProjectCommandsSection } from "../flow/ProjectCommandsSection";
 import { ProjectTrustNotice, WideNotice } from "../ProjectTrust";
+import { GITHUB_HOSTS } from "../../lib/github-host";
+import { ProjectGitHub } from "../settings/ProjectGitHub";
 import { ProjectBoundarySection } from "../ProjectBoundary";
 
 export function ProjectSettingsModal() {
@@ -250,6 +252,8 @@ function ProjectSettings({ project }: { project: Project }) {
             </div>
             {worktreeWide && <WideNotice sentence={worktreeWide} />}
           </div>
+
+          {features.includes(GITHUB_HOSTS) && <ProjectGitHub project={project} />}
 
           <ProjectCommandsSection project={project.id} />
 

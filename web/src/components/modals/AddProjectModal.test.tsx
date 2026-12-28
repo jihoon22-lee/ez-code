@@ -129,3 +129,41 @@ it("paginates the submitted search, ignores disabled candidates and confirms the
     items: [{ directory: "/a", native: "old" }, { directory: "/tools" }] });
   expect(useUI.getState().addProjectOpen).toBe(false);
 });
+
+it("registers an Enterprise host from the clone tab and scopes search, login and clone to the selected server", async () => {
+  const host = "git.corp.example";
+  const hosts = ["github.com"];
+  reply = ({ method, url }) => {
+    if (url === "/api/github/hosts") {
+      if (method === "POST") {
+        hosts.push(host);
+        return { host };
+      }
+      return { hosts };
+    }
+    if (url === "/api/github/repositories") return { repositories: [{ name: "team/notes", private: true }] };
+    return new Response("복제 시험", { status: 400 });
+  };
+  useAppStore.setState({ features: [PROJECT_TRUST_FEATURE, "github-hosts-v1"] });
+  await render(<AddProjectModal />);
+  await click("GitHub 복제");
+  await click(choices()[0]);
+  await click(trust());
+  await click("서버 등록");
+  await input(get<HTMLInputElement>('[aria-label="GitHub 서버 도메인"]'), "https://Git.corp.example/");
+  await click("서버 추가");
+  expect(get<HTMLSelectElement>("#clone-host").value).toBe(host);
+  expect(choices()[0].checked).toBe(false);
+  expect(trust().checked).toBe(false);
+  expect(writes()).toHaveLength(1);
+  await click(choices()[0]);
+  await input(get<HTMLInputElement>('[aria-label="저장소 검색어"]'), "notes");
+  await click("검색");
+  expect(writes()[1]).toMatchObject({ url: "/api/github/repositories", body: { githubHost: host, useGitHubLogin: true, query: "notes" } });
+  await click("team/notes");
+  await click("복제 및 등록");
+  expect(writes()[2]).toMatchObject({ url: "/api/projects", body: { githubHost: host, repository: "team/notes", useGitHubLogin: true, trust: false } });
+  await input(get<HTMLInputElement>("#clone-repository"), "https://github.com/team/notes");
+  expect(get<HTMLSelectElement>("#clone-host").value).toBe("github.com");
+  expect(choices()[0].checked).toBe(false);
+});
