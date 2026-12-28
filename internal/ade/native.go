@@ -89,6 +89,7 @@ type Config struct {
 	ID, Name, Version, Protocol, Executable, Profile string
 	Management                                       string            `json:"management,omitempty"`
 	PluginPolicy                                     string            `json:"pluginPolicy,omitempty"`
+	BoundaryPlugin                                   bool              `json:"boundaryPlugin,omitempty"`
 	StartupPolicy                                    string            `json:"startupPolicy,omitempty"`
 	Env                                              map[string]string `json:"env,omitempty"`
 	SessionPath                                      string            `json:"sessionPath,omitempty"`
@@ -147,7 +148,8 @@ type Provider struct {
 	// boundary says the Daemon keeps the Project boundary rules in this
 	// Provider's sessions (see project_scope.go). Set, with trust, for every
 	// Provider the Daemon starts.
-	boundary bool
+	boundary  bool
+	scopeHook *workspaceHooks
 	// ezTools: its agents have ez-code's own tools, those for tasks among them.
 	ezTools bool
 	// startDirectory is the folder the process was started in, when it was
@@ -408,7 +410,7 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 		)
 	}
 	cmd.Env = append(cmd.Env, allowedEnv...)
-	if bridge != nil && c.PluginPolicy != "disabled" {
+	if bridge != nil && (c.PluginPolicy != "disabled" || c.BoundaryPlugin) {
 		socketPath, secret, err := bridge(ctx, p)
 		if err != nil {
 			return nil, err
@@ -418,7 +420,8 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 			return nil, err
 		}
 		cmd.Env = append(cmd.Env, env...)
-		p.ezTools = true
+		p.ezTools = c.PluginPolicy != "disabled"
+		p.scopeHook = &workspaceHooks{}
 	} else if c.TodoTool {
 		cmd.Env = append(cmd.Env, nativeOverlay(todoOverlay(c)))
 	}

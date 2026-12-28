@@ -6,6 +6,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"reflect"
@@ -55,7 +56,7 @@ func (s *State) syncAttentionLocked(p *Provider, requests []AttentionRequest, kn
 				continue
 			}
 			// A request into another Project's Workspace (boundary_grants.go).
-			s.projectScope.classify(&req, row.Project)
+			s.projectScope.classifyFor(&req, p, row.Project)
 			key := attentionKey{session, req.Kind, req.ID}
 			seen[key] = true
 			status := s.deliveries[key]
@@ -68,6 +69,9 @@ func (s *State) syncAttentionLocked(p *Provider, requests []AttentionRequest, kn
 			mac := hmac.New(sha256.New, s.attentionSecret)
 			mac.Write([]byte(p.epoch))
 			mac.Write(req.digest[:])
+			if req.BoundaryTarget != nil {
+				_ = json.NewEncoder(mac).Encode(req.BoundaryTarget)
+			}
 			next := inboxEntry{Version: hex.EncodeToString(mac.Sum(nil)), AttentionRequest: req, Session: session, Project: row.Project, Workspace: row.Workspace, Provider: p.ID, Epoch: p.epoch, Status: status, Since: time.Now().UnixMilli()}
 			previous := s.inbox[key]
 			if previous != nil {
@@ -305,7 +309,7 @@ func (s *State) dispatchAttention(ctx, readCtx context.Context, p *Provider, key
 	if target == nil {
 		return "expired", errors.New("이미 처리되었거나 만료된 요청입니다.")
 	}
-	s.projectScope.classify(target, p.projectID)
+	s.projectScope.classifyFor(target, p, p.projectID)
 	if !reflect.DeepEqual(original, *target) {
 		return "changed", errors.New("요청 내용이 변경되었습니다. 새 내용을 확인하세요.")
 	}
@@ -324,6 +328,18 @@ func (s *State) dispatchAttention(ctx, readCtx context.Context, p *Provider, key
 	}
 	if readCtx.Err() != nil {
 		return "pending", errors.New("요청 확인이 취소되었습니다.")
+	}
+	projectReply := reply
+	if reply.Action == "project" {
+		// A child may have asked before the background rules check wrote
+		// its own marker. Verify this session, including the active plugin.
+		s.mu.Lock()
+		row, ok := s.sessions[key.Session]
+		s.mu.Unlock()
+		if !ok || !s.validProjectTarget(p, *target) || s.ensureProjectScope(readCtx, p, row, nil) != nil || !p.hasScopeHook() {
+			return "changed", errors.New("프로젝트 경계가 변경되었습니다. 요청을 다시 확인하세요.")
+		}
+		reply = AttentionReply{Action: "once"}
 	}
 	if reply.Action == "session" {
 		// "이 세션에서 허용": the grant is in the rules of the session and of
@@ -359,6 +375,11 @@ func (s *State) dispatchAttention(ctx, readCtx context.Context, p *Provider, key
 	}
 	err = p.replyAttention(ctx, *target, reply)
 	if err == nil {
+		if projectReply.Action == "project" {
+			if err := s.rememberProjectGrant(ctx, p, *target, projectReply); err != nil {
+				return "accepted", errors.New("이번 요청만 허용했습니다. 프로젝트 권한을 저장하지 못했습니다.")
+			}
+		}
 		return "accepted", nil
 	}
 	// ez-code itself held the answer back: Native did not get it.

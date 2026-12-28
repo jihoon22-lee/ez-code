@@ -43,16 +43,20 @@ type AttentionRequest struct {
 	answerFields   []obj
 	hiddenDefaults obj
 
-	// Boundary is "project" for an external_directory request that reaches
-	// into a Workspace of another registered Project, which BoundaryProject
-	// names (see boundary_grants.go). Other requests carry neither.
-	Boundary        string `json:"boundary,omitempty"`
-	BoundaryProject string `json:"boundaryProject,omitempty"`
+	// A precise hook can bind consent to one registered destination.
+	Boundary        string              `json:"boundary,omitempty"`
+	BoundaryProject string              `json:"boundaryProject,omitempty"`
+	BoundaryReason  string              `json:"boundaryReason,omitempty"`
+	BoundaryTarget  *projectGrantTarget `json:"boundaryTarget,omitempty"`
+	scopeMessage    string
+	scopePaths      scopePaths
 }
 
 type AttentionReply struct {
-	Action  string `json:"action"`
-	Answers obj    `json:"answers,omitempty"`
+	Action     string `json:"action"`
+	Answers    obj    `json:"answers,omitempty"`
+	GrantFiles bool   `json:"grantFiles,omitempty"`
+	GrantShell bool   `json:"grantShell,omitempty"`
 }
 
 // attentionDetails is the kind of metadata with which an adapter tells what
@@ -232,6 +236,15 @@ func (p *Provider) normalizeAttentionPermission(request *AttentionRequest, data 
 		return
 	}
 	request.Title, request.Resources = title, resources
+	if p.scopeHook != nil {
+		switch m := str(data["message"]); m {
+		case scopeAsked, scopeUnavailable:
+			request.scopeMessage = m
+		}
+		if p.hasScopeHook() || request.scopeMessage != "" {
+			request.scopePaths = resolveScopePaths(p.workspace, title, resources)
+		}
+	}
 	request.Decisions = []string{"once", "reject"}
 	if saved, ok := attentionResources(data["save"]); ok && len(saved) != 0 {
 		request.SaveResources = saved
@@ -475,6 +488,14 @@ func validateAttentionReply(request AttentionRequest, reply AttentionReply) erro
 func attentionReplyAnswers(request AttentionRequest, reply AttentionReply) (obj, error) {
 	if !slices.Contains(request.Decisions, reply.Action) {
 		return nil, errors.New("사용할 수 없는 응답입니다")
+	}
+	if reply.Action == "project" {
+		t := request.BoundaryTarget
+		if t == nil || request.Kind != "permission" || request.Boundary != "project" || !(t.Action == "files" && reply.GrantFiles || t.Action == "shell" && reply.GrantShell) {
+			return nil, errors.New("요청한 작업을 포함한 허용 범위를 확인하세요.")
+		}
+	} else if reply.GrantFiles || reply.GrantShell {
+		return nil, errors.New("이 응답은 프로젝트 권한을 저장하지 않습니다.")
 	}
 	if reply.Action != "answer" {
 		if len(reply.Answers) != 0 {

@@ -9,6 +9,11 @@ import type { AttentionItem, Provider } from "./types";
 
 /** The Daemon enforces the Project boundary and serves its routes. */
 export const PROJECT_SCOPE_FEATURE = "project-scope-v1";
+export const PROJECT_GRANTS_FEATURE = "project-scope-v2";
+
+export function projectGrantsPath(project: string): string {
+  return `/api/projects/${encodeURIComponent(project)}/boundary/grants`;
+}
 /** A prompt carried something from another Project without an approval; the approval's ID is in `Ez-Approval`. */
 export const PROJECT_BOUNDARY_CODE = "project-boundary";
 /** The Daemon could not confirm the session's boundary rules and sent nothing. */
@@ -22,6 +27,10 @@ export const BOUNDARY_TERMS = {
   badge: "Project 경계",
   once: "이번만 허용",
   session: "이 세션에서 허용",
+  project: "이 프로젝트에서 계속 허용…",
+  projects: "프로젝트 간 접근 권한",
+  files: "파일 읽기·쓰기",
+  shell: "셸 명령",
   reject: "거절",
   wide: "요청한 범위가 넓어 이 세션 전체에는 허용할 수 없습니다. 이번만 허용하거나 거절하세요.",
   everywhere: "요청한 범위가 모든 경로를 포함합니다.",
@@ -63,6 +72,7 @@ export const BOUNDARY_TERMS = {
 
 /** The approval card's sentence for a request into another Project's Workspace. */
 export function boundaryMessage(project: string): string {
+  if (!project) return "접근할 프로젝트를 확인할 수 없습니다. 요청에 포함된 경로를 확인하세요.";
   return `다른 Project ‘${project || "알 수 없음"}’의 경로에 접근하려고 합니다. 허용하면 그 내용이 이 세션의 모델로 전달됩니다.`;
 }
 

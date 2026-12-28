@@ -3,7 +3,7 @@ import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { componentFixture, input, key, pending, session, type Call } from "../../tests/component-fixture";
 import { ALWAYS_CONFIRM_DELAY_MS } from "../lib/permission-hotkeys";
-import { BOUNDARY_TERMS } from "../lib/project-boundary";
+import { BOUNDARY_TERMS, PROJECT_GRANTS_FEATURE } from "../lib/project-boundary";
 import type { AttentionItem } from "../lib/types";
 import { useAppStore } from "../store/app-store";
 import { attentionDraftKey, readAttentionDraft } from "../store/attention-drafts";
@@ -156,6 +156,47 @@ it("shows the intended project and submits only the offered session decision", a
   expect(open).toHaveBeenCalledOnce();
   await click(BOUNDARY_TERMS.session);
   expect(writes()[0].body.action).toBe("session");
+});
+
+const projectCard: AttentionItem = {
+  ...request, title: "shell", resources: ["cat /library/a"], boundary: "project", boundaryProject: "공통 라이브러리",
+  decisions: ["once", "session", "project", "reject"],
+  boundaryTarget: { project: "library", workspace: "b", directory: "/library", action: "shell" },
+};
+
+it("binds a permanent decision to the displayed target and explicitly selected actions", async () => {
+  vi.useFakeTimers();
+  useAppStore.setState({ features: [PROJECT_GRANTS_FEATURE] });
+  await show(projectCard, true);
+  expect(text()).not.toContain(BOUNDARY_TERMS.everywhere);
+  await click(BOUNDARY_TERMS.project);
+  const scope = get('[data-boundary="confirm-project"]');
+  expect(scope.textContent).toContain("공통 라이브러리");
+  expect(scope.textContent).toContain("/library");
+  const [files, shell] = scope.querySelectorAll<HTMLInputElement>("input");
+  expect(files!.checked).toBe(false);
+  expect(shell!.checked && shell!.disabled).toBe(true);
+  await click("허용하고 기억");
+  await key(document.body, "y");
+  expect(writes()).toHaveLength(0);
+  await click(files!);
+  await act(async () => { vi.advanceTimersByTime(ALWAYS_CONFIRM_DELAY_MS + 10); });
+  await click("허용하고 기억");
+  expect(writes().map((c) => c.body)).toEqual([
+    { action: "project", epoch: "ep", version: "one", grantFiles: true, grantShell: true },
+  ]);
+});
+
+it("never offers a permanent grant without v2 and disarms when an approval changes", async () => {
+  await show(projectCard);
+  expect(text()).not.toContain(BOUNDARY_TERMS.project);
+  useAppStore.setState({ features: [PROJECT_GRANTS_FEATURE] });
+  await show(projectCard);
+  await click(BOUNDARY_TERMS.project);
+  await show({ ...projectCard, version: "two", boundaryTarget: undefined, decisions: ["once", "reject"] });
+  expect(text()).not.toContain("허용하고 기억");
+  expect(text()).not.toContain(BOUNDARY_TERMS.project);
+  expect(writes()).toHaveLength(0);
 });
 
 it("does not send twice while waiting for the reply", async () => {

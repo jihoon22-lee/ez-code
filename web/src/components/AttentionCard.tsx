@@ -1,10 +1,10 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Check, HelpCircle, ShieldAlert, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, Check, HelpCircle, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import { api, ApiError } from "../lib/api";
-import { buildFormReply, buildPermissionReply } from "../lib/contracts";
+import { buildFormReply, buildPermissionReply, buildProjectReply } from "../lib/contracts";
 import type { AttentionCondition, AttentionField, AttentionItem } from "../lib/types";
 import { ALWAYS_CONFIRM_DELAY_MS, alwaysGrantAllowed, alwaysScope, permissionHotkey } from "../lib/permission-hotkeys";
-import { BOUNDARY_TERMS, boundaryMessage, isProjectBoundary, reachesEverywhere } from "../lib/project-boundary";
+import { BOUNDARY_TERMS, PROJECT_GRANTS_FEATURE, boundaryMessage, isProjectBoundary, reachesEverywhere } from "../lib/project-boundary";
 import { cn } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
 import { toast } from "../store/toast-store";
@@ -70,6 +70,42 @@ function AttentionSessionBadge({ project, session }: { project: string; session:
   );
 }
 
+function ProjectPermissionScope({ item, both, setBoth, busy }: {
+  item: AttentionItem; both: boolean; setBoth: (value: boolean) => void; busy: boolean;
+}) {
+  const source = useAppStore((s) => s.projects.find((p) => p.id === item.project)?.name ?? item.project);
+  const provider = useAppStore((s) => s.providers.find((p) => p.id === item.provider)?.name ?? item.provider);
+  const target = item.boundaryTarget;
+  if (!target) return null;
+  return (
+    <div className="space-y-2 text-[13px]" data-boundary="confirm-project">
+      <div className="flex flex-wrap items-center gap-1.5 font-medium text-text break-all">
+        <ShieldCheck size={15} className="text-warning" />
+        <span>{source}</span><ArrowRight size={14} className="text-dim" aria-label="에서" /><span>{item.boundaryProject}</span>
+        <Badge>{provider}</Badge>
+      </div>
+      <code className="block rounded border border-border bg-code-bg px-2 py-1.5 font-mono text-[12px] whitespace-pre-wrap break-all">{target.directory}</code>
+      <fieldset className="flex flex-wrap gap-x-4 gap-y-1">
+        <legend className="sr-only">계속 허용할 작업</legend>
+        {(["files", "shell"] as const).map((action) => {
+          const required = action === target.action;
+          return (
+            <label key={action} className="flex min-h-8 items-center gap-1.5">
+              <input type="checkbox" className="size-4 accent-accent" disabled={busy || required}
+                checked={required || both} onChange={(event) => setBoth(event.currentTarget.checked)} />
+              {BOUNDARY_TERMS[action]}
+              {required && <span className="text-[12px] text-dim">(이번 요청)</span>}
+            </label>
+          );
+        })}
+      </fieldset>
+      <p className="text-[12px] leading-relaxed text-dim break-keep">
+        새 세션에도 같은 방향과 경로에 적용됩니다. 프로젝트 설정에서 철회할 수 있습니다.
+      </p>
+    </div>
+  );
+}
+
 export function AttentionCard({
   item,
   inline,
@@ -82,6 +118,8 @@ export function AttentionCard({
   onOpenSession?: () => void;
 }) {
   const refreshAttention = useAppStore((s) => s.refreshAttention);
+  const hasProjectGrants = useAppStore((s) => s.features.includes(PROJECT_GRANTS_FEATURE));
+  const [both, setBoth] = useState(false);
 
   // What was typed lives in attention-drafts, not only here: this card
   // unmounts when it scrolls out of the list, when the session changes and
@@ -114,6 +152,7 @@ export function AttentionCard({
   const cardRef = useRef<HTMLDivElement>(null);
   const refocusArm = useRef(false);
   function setAlwaysArmed(next: boolean, returnFocus = false) {
+    setBoth(false);
     if (next) armedAt.current = performance.now();
     refocusArm.current = !next && returnFocus;
     setAlwaysArmedState(next);
@@ -149,8 +188,13 @@ export function AttentionCard({
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [alwaysArmed]);
   function grantAlways() {
-    if (!decisions.includes("always") || !alwaysGrantAllowed(performance.now() - armedAt.current)) return;
-    void submitReply(buildPermissionReply(item, "always") as unknown as Record<string, unknown>);
+    if (!alwaysGrantAllowed(performance.now() - armedAt.current)) return;
+    if (projectOption && item.boundaryTarget) {
+      const { action } = item.boundaryTarget;
+      void submitReply({ ...buildProjectReply(item, both || action === "files", both || action === "shell") });
+    } else if (decisions.includes("always")) {
+      void submitReply({ ...buildPermissionReply(item, "always") });
+    }
   }
 
   // A new version of the request (a Provider restart changes it) may offer
@@ -233,9 +277,10 @@ export function AttentionCard({
 
   const decisions = item.decisions && item.decisions.length > 0 ? item.decisions : ["once", "always", "reject"];
 
-  // A request into another Project's Workspace: the Daemon offers once,
-  // this session or reject, and refuses "always".
+  // Project consent is a separate, directed grant. It never sends a
+  // Native "always", even when both file and shell access are selected.
   const boundary = isProjectBoundary(item);
+  const projectOption = boundary && hasProjectGrants && !!item.boundaryTarget && decisions.includes("project");
 
   // Keyboard triage shortcuts (Y = once, A = arm "always", S = this session, N = reject) for the top active permission card
   // The key press reads the card as it is then (decisions, armed, busy).
@@ -322,8 +367,9 @@ export function AttentionCard({
             {boundary && (
               <div data-boundary="project" className="mt-1 text-[12px] text-text leading-relaxed space-y-0.5">
                 <div>{boundaryMessage(item.boundaryProject ?? "")}</div>
-                {reachesEverywhere(item.resources ?? []) && <div className="text-dim">{BOUNDARY_TERMS.everywhere}</div>}
-                {!decisions.includes("session") && <div className="text-dim">{BOUNDARY_TERMS.wide}</div>}
+                {item.title === "external_directory" && reachesEverywhere(item.resources ?? []) && <div className="text-dim">{BOUNDARY_TERMS.everywhere}</div>}
+                {item.boundaryReason && <div className="text-dim">{item.boundaryReason}</div>}
+                {!item.boundaryReason && !decisions.includes("session") && !projectOption && <div className="text-dim">{BOUNDARY_TERMS.wide}</div>}
               </div>
             )}
           </div>
@@ -492,7 +538,13 @@ export function AttentionCard({
                 {hotkeyEnabled && <kbd className="ml-1 hidden sm:inline font-mono text-[12px] text-faint">[S]</kbd>}
               </Button>
             )}
-            {decisions.includes("always") && (
+            {projectOption && (
+              <Button size="sm" variant="secondary" data-always-arm disabled={busy || alwaysArmed} aria-expanded={alwaysArmed}
+                onClick={(e) => { if (e.detail <= 1) setAlwaysArmed(true); }}>
+                <ShieldCheck size={13} /> {BOUNDARY_TERMS.project}
+              </Button>
+            )}
+            {!boundary && decisions.includes("always") && (
               <Button
                 size="sm"
                 variant="secondary"
@@ -539,15 +591,17 @@ export function AttentionCard({
       {alwaysArmed && item.kind === "permission" && (
         <div
           role="group"
-          aria-label="항상 허용 확인"
+          aria-label={projectOption ? "프로젝트 허용 확인" : "항상 허용 확인"}
           className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2.5 space-y-2"
         >
-          <div className="text-[12px] text-text">
+          {projectOption ? (
+            <ProjectPermissionScope item={item} both={both} setBoth={setBoth} busy={busy} />
+          ) : <div className="text-[12px] text-text">
             {scope.length > 0
               ? "다음 범위의 요청은 앞으로 묻지 않고 허용됩니다."
               : "이 종류의 요청은 앞으로 묻지 않고 허용됩니다."}
-          </div>
-          {scope.length > 0 && (
+          </div>}
+          {!projectOption && scope.length > 0 && (
             <div className="flex flex-wrap gap-1">
               {scope.map((pattern) => (
                 <code key={pattern} className="px-2 py-0.5 rounded bg-code-bg border border-border text-[12px] font-mono text-text break-all">
@@ -568,7 +622,7 @@ export function AttentionCard({
               onKeyDown={(e) => { if (e.repeat) e.preventDefault(); }}
               onClick={grantAlways}
             >
-              <Check size={13} /> 항상 허용 저장
+              <Check size={13} /> {projectOption ? "허용하고 기억" : "항상 허용 저장"}
             </Button>
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => setAlwaysArmed(false, true)}>
               취소

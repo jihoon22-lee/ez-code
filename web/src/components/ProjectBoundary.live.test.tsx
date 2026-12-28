@@ -2,11 +2,11 @@
 import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { componentFixture, input, pending, project, provider, session, type Call } from "../../tests/component-fixture";
-import { BOUNDARY_TERMS as text, grantsPath, PROJECT_SCOPE_FEATURE, SAVED_GRANTS_PATH, transfersPath } from "../lib/project-boundary";
+import { BOUNDARY_TERMS as text, grantsPath, PROJECT_GRANTS_FEATURE, projectGrantsPath, PROJECT_SCOPE_FEATURE, SAVED_GRANTS_PATH, transfersPath } from "../lib/project-boundary";
 import { connectEventStream, disconnectEventStream, useAppStore } from "../store/app-store";
 import { hasApprovals } from "../store/boundary-transfers";
 import { useToasts } from "../store/toast-store";
-import { BoundaryGrantsChip, BoundaryTransfers, ReferencePicker, SavedGrantRows } from "./ProjectBoundary";
+import { BoundaryGrantsChip, BoundaryTransfers, ProjectBoundarySection, ReferencePicker, SavedGrantRows } from "./ProjectBoundary";
 
 const other = {
   ...project, id: "other", name: "수첩",
@@ -24,6 +24,80 @@ const { get, click, render, writes, calls } = componentFixture(req => response(r
 beforeEach(() => {
   useAppStore.setState({ projects: [project, other], features: [PROJECT_SCOPE_FEATURE], sessions: [session, second, { ...second, key: "review", readOnlyReview: true }] });
   response = () => ({});
+});
+
+it("lists only the selected project's saved access and revokes it without a provider restart", async () => {
+  const path = projectGrantsPath(project.id);
+  let revoked = false;
+  response = ({ method, url }) => {
+    if (method === "DELETE") revoked = true;
+    return url === path && !revoked ? { grants: [{
+      id: "approved", targetName: other.name, provider: provider.id, directory: "/library", files: true, shell: false, created: 1,
+    }] } : { grants: [] };
+  };
+  await render(<ProjectBoundarySection project={project} />);
+  expect(calls.some((c) => c.url === path)).toBe(false);
+  await act(async () => { useAppStore.setState({ features: [PROJECT_SCOPE_FEATURE, PROJECT_GRANTS_FEATURE] }); });
+  const panel = get('[data-boundary="project-grants"]');
+  expect(panel.textContent).toContain(project.name + " → " + other.name);
+  expect(panel.textContent).toContain(text.files);
+  expect(panel.textContent).not.toContain(text.shell);
+  await click(get('[data-boundary="project-revoke"]'));
+  expect(writes()[0]).toMatchObject({ method: "DELETE", url: path + "/approved" });
+  expect(panel.textContent).toContain("계속 허용한 경로가 없습니다.");
+});
+
+it("distinguishes a disabled hook from a fallback and a workspace awaiting its first turn", async () => {
+  const external = { ...provider, id: "operator", name: "External", pluginPolicy: "disabled" };
+  useAppStore.setState({
+    features: [PROJECT_SCOPE_FEATURE, PROJECT_GRANTS_FEATURE],
+    providers: [external, { ...provider, capabilities: { ...provider.capabilities, projectScope: "applied" } }],
+  });
+  response = ({ url }) => url === projectGrantsPath(project.id) ? { grants: [], checks: [
+    { provider: provider.id, active: 1, basic: 0, pending: 1 },
+    { provider: external.id, active: 0, basic: 2, pending: 0 },
+    { provider: "removed", active: 4, basic: 0, pending: 0 },
+  ] } : {};
+  await render(<ProjectBoundarySection project={project} />);
+  const panel = get('[data-boundary="project-grants"]');
+  expect(panel.textContent).toContain("Local · 정밀 검사 1곳 · 첫 실행 때 확인 1곳");
+  expect(panel.textContent).toContain("External · 기본 검사 2곳");
+  expect(panel.textContent).not.toContain("4곳");
+  expect(panel.textContent).toContain("프로젝트 경계 검사만 켜기");
+  act(() => useAppStore.setState({ providers: [{ ...external, boundaryPlugin: true }, provider] }));
+  expect(panel.textContent).toContain("정밀 검사를 확인하지 못한 작업 경로");
+  expect(panel.textContent).not.toContain("프로젝트 경계 검사만 켜기");
+});
+
+it("retries a failed project read and keeps a shell-only grant visible when revocation fails", async () => {
+  useAppStore.setState({ features: [PROJECT_SCOPE_FEATURE, PROJECT_GRANTS_FEATURE] });
+  const path = projectGrantsPath(project.id);
+  const deletion = pending<Response>();
+  let reads = 0;
+  response = ({ url, method }) => {
+    if (method === "DELETE") return deletion.promise;
+    if (url !== path) return {};
+    if (++reads === 1) return new Response("조회 실패", { status: 503 });
+    return { grants: [{
+      id: "shell", targetName: other.name, provider: "offline", directory: "/library", files: false, shell: true, created: 1,
+    }] };
+  };
+  await render(<ProjectBoundarySection project={project} />);
+  const panel = get('[data-boundary="project-grants"]');
+  expect(panel.querySelector('[role="alert"]')?.textContent).toContain("허용 목록을 불러오지 못했습니다.");
+  expect(panel.textContent).not.toContain("경로가 없습니다.");
+  await click("다시 시도");
+  expect(panel.textContent).toContain("offline");
+  expect(panel.textContent).toContain(text.shell);
+  expect(panel.textContent).not.toContain(text.files);
+  const revoke = get<HTMLButtonElement>('[data-boundary="project-revoke"]');
+  await click(revoke);
+  expect(revoke.disabled).toBe(true);
+  await act(async () => { deletion.resolve(new Response("철회 실패", { status: 503 })); });
+  expect(revoke.disabled).toBe(false);
+  expect(useToasts.getState().items.at(-1)?.title).toBe("접근 권한을 철회하지 못했습니다.");
+  expect(reads).toBe(3);
+  expect(panel.textContent).toContain("/library");
 });
 
 it("never restores a previous session's transfer or grant when both reads finish late", async () => {
@@ -144,7 +218,7 @@ it("offers another session's result but omits this session and read-only reviews
   expect(writes()).toEqual([]);
 });
 
-it("refreshes only affected ledgers on a session, root-session or provider event", async () => {
+it("refreshes only affected ledgers on a session, root-session, project or provider event", async () => {
   let stream!: EventTarget;
   vi.stubGlobal("EventSource", class extends EventTarget {
     static OPEN = 1;
@@ -153,12 +227,13 @@ it("refreshes only affected ledgers on a session, root-session or provider event
     close() { this.readyState = 2; }
   });
   response = ({ url }) => url === grantsPath(session.key) ? { session: "parent", grants: [grant] } : {};
+  useAppStore.setState({ features: [PROJECT_SCOPE_FEATURE, PROJECT_GRANTS_FEATURE] });
   connectEventStream([session.key]);
   try {
     await render(<>
       <BoundaryGrantsChip session={session} />
       <BoundaryTransfers session={session} tick={0} />
-      <SavedGrantRows provider={provider.id} />
+      <ProjectBoundarySection project={project} />
     </>);
     const publish = async (info: object) => {
       const before = calls.length;
@@ -168,6 +243,8 @@ it("refreshes only affected ledgers on a session, root-session or provider event
     expect(await publish({ session: second.key })).toEqual([]);
     expect(await publish({ session: "parent" })).toEqual([grantsPath(session.key)]);
     expect(await publish({ session: session.key })).toEqual([transfersPath(session.key), grantsPath(session.key)]);
+    expect(await publish({ project: other.id })).toEqual([]);
+    expect(await publish({ project: project.id })).toEqual([projectGrantsPath(project.id)]);
     expect(await publish({ provider: provider.id })).toEqual([SAVED_GRANTS_PATH]);
   } finally {
     disconnectEventStream();

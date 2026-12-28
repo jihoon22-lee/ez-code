@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, ApiError } from "../../lib/api";
 import { needsSecurityTrustOptIn } from "../../lib/provider-distribution";
+import { PROJECT_GRANTS_FEATURE } from "../../lib/project-boundary";
 import { argumentLines, protocolOf, providerProtocols } from "../../lib/provider-protocols";
 import type { Provider } from "../../lib/types";
 import { useAppStore } from "../../store/app-store";
@@ -42,6 +43,7 @@ function initial(target: Provider | null) {
     inheritPath: target?.inheritPath ?? true,
     enableProjectConfig: target?.enableProjectConfig ?? true,
     todoTool: true,
+    boundaryPlugin: target?.boundaryPlugin ?? false,
     trustSecurityBoundaries: target?.trustSecurityBoundaries ?? false,
   };
 }
@@ -55,6 +57,8 @@ function Fields({ target, onClose }: { target: Provider | null; onClose: () => v
 
   const protocol = protocolOf(form.protocol);
   const openCode = protocol.id === "v2";
+  const grantSupport = useAppStore((s) => s.features.includes(PROJECT_GRANTS_FEATURE));
+  const boundaryOnly = grantSupport && openCode && target?.pluginPolicy === "disabled";
   const showSecurityTrust = needsSecurityTrustOptIn(protocol.id, target);
   const paths = hasPaths && providerPathKeys(protocol.id).length > 0;
   const management = protocol.sharedOnly ? "external" : form.management;
@@ -80,6 +84,7 @@ function Fields({ target, onClose }: { target: Provider | null; onClose: () => v
           body: {
             ...both,
             nativeConfig: form.nativeConfig.trim(),
+            ...(boundaryOnly ? { boundaryPlugin: form.boundaryPlugin } : {}),
             ...(showSecurityTrust ? { trustSecurityBoundaries: form.trustSecurityBoundaries } : {}),
           },
         });
@@ -192,6 +197,14 @@ function Fields({ target, onClose }: { target: Provider | null; onClose: () => v
           </Select>
         </Field>
       </div>
+      {boundaryOnly && (
+        <Switch
+          checked={form.boundaryPlugin}
+          onChange={(boundaryPlugin) => set({ boundaryPlugin })}
+          label="프로젝트 경계 검사만 켜기"
+          description="등록된 폴더가 겹칠 때 실제 경로로 구분하고 프로젝트 간 허용을 기억합니다. 다른 ez-code 도구는 꺼진 상태로 유지됩니다. Provider를 재시작하면 적용됩니다."
+        />
+      )}
       {showSecurityTrust && (
         <div className="space-y-1.5 rounded-lg border border-border bg-panel2/40 p-2.5">
           <Switch

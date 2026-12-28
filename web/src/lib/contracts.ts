@@ -5,6 +5,13 @@ export interface AttentionReplyBody {
   version: string;
   action: string;
   answers?: Record<string, unknown>;
+  grantFiles?: boolean;
+  grantShell?: boolean;
+}
+
+/** The Daemon binds the destination to the version of the displayed card. */
+export function buildProjectReply(item: Pick<AttentionItem, "epoch" | "version">, grantFiles: boolean, grantShell: boolean): AttentionReplyBody {
+  return { epoch: item.epoch, version: item.version, action: "project", grantFiles, grantShell };
 }
 
 export function buildPermissionReply(

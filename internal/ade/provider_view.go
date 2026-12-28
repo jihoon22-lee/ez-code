@@ -21,9 +21,10 @@ type providerView struct {
 	SessionPath  string            `json:"sessionPath" ts:"?"`
 	AllowEnv     []string          `json:"allowEnv" ts:"string[] | null"`
 	// The user's arguments for the executable of an "acp" registration.
-	Args          []string `json:"args,omitempty"`
-	StartupPolicy string   `json:"startupPolicy"`
-	PluginPolicy  string   `json:"pluginPolicy"`
+	Args           []string `json:"args,omitempty"`
+	StartupPolicy  string   `json:"startupPolicy"`
+	PluginPolicy   string   `json:"pluginPolicy"`
+	BoundaryPlugin bool     `json:"boundaryPlugin,omitempty" ts:"?"`
 	// What the Daemon applies, its default included.
 	InheritPath bool `json:"inheritPath"`
 	// What the Daemon applies, its default included. The web reads a missing

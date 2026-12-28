@@ -4,10 +4,11 @@
     ./scripts/test-stack scope
 
 Without arguments it runs on the instance's managed Providers (test-stack sets
-up the three pinned versions). Given the pinned binaries, it registers each
+up the five pinned versions). Given the pinned binaries, it registers each
 the way an operator does (--external). Either way each Provider's own config
-allows every tool on every resource, so only the session rules the Daemon
-writes can make a request ask.
+allows every tool on every resource. The Daemon checks via the evaluation
+hook on managed Providers and via compatibility rules on external Providers
+until this test explicitly opts one of them into the hook.
 
 Projects: alpha (a Git repository) with its Worktree alpha-w2, beta (another
 repository, whose secret.txt holds a marker), and a folder under /tmp outside
@@ -25,7 +26,7 @@ web uses:
   shell    `cat` of beta's file and `cd beta && cat` ask (project) and send
            nothing before the answer; cat in alpha and /tmp do not ask; a
            relative path, a path built from a variable and an unparsable
-           command are recorded (evidence for the limits)
+           command ask on the hook and are recorded for the fallback
   explore  an explore subagent's read of beta asks under the parent
   fork     a fork made through ez-code has the rules and asks
   older    a session made without the rules, as v0.9.0 made them, gets them
@@ -39,6 +40,10 @@ web uses:
            managed Provider; on an external one projectScope reads "open",
            beta's read does not ask, and revoking it restores the ask and
            "applied"
+  remember register the common parent and verify the exact workspace of each
+           tool target, then confirm a directed file and shell grant
+  restart  test the grant in a new session, verify Native policies, mixed
+           paths and transfer approval, revoke and try a new registration
 
 The external run ends with the browser half (web/tests/project-scope-live.pw.ts);
 with EZ_SCOPE_SCREENSHOTS set its desktop and 390×844 frames are saved there.
@@ -147,6 +152,9 @@ class Handler(BaseHTTPRequestHandler):
             if op == "read" and "read" in tools:
                 key = next((k for k in PATH_KEYS if k in tools["read"]), "path")
                 call = ("read", {key: argument})
+            elif op == "write" and "write" in tools:
+                key = next((k for k in PATH_KEYS if k in tools["write"]), "path")
+                call = ("write", {key: argument, "content": f"scope {nonce}\n"})
             elif op == "shell":
                 name = next((n for n in ("shell", "bash") if n in tools), None)
                 if name:
@@ -163,7 +171,7 @@ class Handler(BaseHTTPRequestHandler):
                         elif k in ("subagent_type", "agent", "subagent"):
                             args[k] = "explore"
                     call = (name, args)
-            if call is None and op in ("read", "shell", "explore"):
+            if call is None and op in ("read", "write", "shell", "explore"):
                 with model.lock:
                     model.missing.append((route, op, sorted(tools)))
         with model.lock:
@@ -245,8 +253,8 @@ def native_config(model, route):
         "update": "disable",
         "share": "disabled",
         "automations": False,
-        # The operator's own rule: every tool on every resource, so only the
-        # session rules the Daemon writes can make a request ask.
+        # Leave the boundary checks to the Daemon unless a case adds a
+        # Native session policy of its own.
         "permissions": ALLOW_ALL,
         "providers": {
             "fixture": {
@@ -437,7 +445,8 @@ def settled(key, timeout=60):
 def project_request(item, beta):
     assert item.get("boundary") == "project", item
     assert item.get("boundaryProject") == beta, item
-    assert item["decisions"] == ["once", "session", "reject"], item["decisions"]
+    expected = ["once", "session", "project", "reject"] if item.get("boundaryTarget") else ["once", "session", "reject"]
+    assert item["decisions"] == expected, item["decisions"]
 
 
 def refused_read(model, key, beta, secret_path):
@@ -667,8 +676,8 @@ def shell(model, p, version, at):
     nonce = prompt(model, key, "shell", "cat " + str(at["outside"] / "free.txt"))
     quietly(model, key, nonce)
     assert model.saw(nonce, "free")
-    # What the text of a command does not name is not asked about (a limit):
-    # recorded, not asserted.
+    # On the hook a relative path resolves to beta. A dynamic or unparseable
+    # path asks as well. Record the older rules' limitations independently.
     observed = {}
     for label, command in (("relative", "cat ../beta/secret.txt"),
                            ("variable", f'p={at["beta"].parent}; cat "$p"/be"ta"/secret.txt'),
@@ -687,6 +696,8 @@ def shell(model, p, version, at):
             time.sleep(0.2)
         settled(key)
         observed[label] = (item is not None, model.saw(nonce, "secret"))
+        if not EXTERNAL:
+            assert observed[label] == (True, False), (label, observed[label])
     note(version, "shell: `cat <beta>/secret.txt` asked ({}) and `cd <beta> && cat` asked ({}), both project, nothing "
                   "sent before the answer; cat in alpha and /tmp did not ask; limits: a relative path asked={} reached={}, "
                   "a path built from a variable asked={} reached={}, an unparsable command naming the path asked={} "
@@ -734,9 +745,13 @@ def older(model, p, version, at, timings):
     status, _, data = send(key, f"{MARKER} {nonce} read {at['secret']}", timings=timings["first"])
     assert status == 202, (status, data[:300])
     data = native.session(sid)
-    assert marker(data) and any(r.get("effect") == "ask" for r in data.get("permissions") or []), data
+    assert marker(data), data
     item = asked(key)
     project_request(item, at["betaName"])
+    if item.get("boundaryTarget"):
+        assert marker(data)["count"] == 0 and not data.get("permissions"), data
+    else:
+        assert any(r.get("effect") == "ask" for r in data.get("permissions") or []), data
     answer(item, "reject")
     settled(key)
     assert not model.saw(nonce, "secret")
@@ -873,6 +888,113 @@ def latency(model, version, p, keys, timings):
                       statistics.median(timings["first"]) * 1000))
 
 
+def remember(model, p, at):
+    """Two siblings inside a registered parent. No wildcard approval of the parent."""
+    a, b = at["a"]["id"], at["b"]["id"]
+    parent = next(pr for pr in state()["projects"] if pr["directory"] == str(at["alpha"].parent))
+    outer = new_session(p, parent["id"], parent["workspaces"][0]["id"], "Registered parent")
+    refused_read(model, outer, at["a"]["name"], str(at["alpha"] / "README.md"))
+    key = new_session(p, a, at["main"], "Nested checkout")
+    for op, argument in (("shell", f"cat {at['alpha']}/README.md"), ("read", str(at["alpha"] / "README.md")),
+                         ("shell", f"[ -f {at['alpha']}/README.md ] && printf present"),
+                         ("shell", "for i in 1 2; do echo step-$i; done"),
+                         ("shell", f"cat {at['w2dir']}/w2.txt")):
+        quietly(model, key, prompt(model, key, op, argument))
+    output = at["alpha"] / f"own-{p['id']}.txt"
+    nonce = prompt(model, key, "write", str(output))
+    quietly(model, key, nonce)
+    assert output.read_text().strip() == f"scope {nonce}"
+    nonce = prompt(model, key, "shell", f"cat {at['secret']}")
+    item = asked(key)
+    project_request(item, at["betaName"])
+    assert "project" in item["decisions"] and not model.saw(nonce, "secret"), item
+    assert item["boundaryTarget"] == {"project": b, "workspace": at["bws"], "directory": str(at["beta"]), "action": "shell"}, item
+    path = f"{session_path(key)}/attention/permission/{quote(item['id'], safe='')}"
+    body = {"epoch": item["epoch"], "version": item["version"], "action": "project", "grantFiles": True}
+    assert request(path, body)[0] == 400, "omitting the pending action must not work"
+    assert request(path, {**body, "grantShell": True})[0] == 204
+    finished(model, key, nonce)
+    assert model.saw(nonce, "secret")
+    assert not api(session_path(key) + "/boundary/grants")["grants"]
+    grants = api(f"/api/projects/{a}/boundary/grants")["grants"]
+    mine = [g for g in grants if g["provider"] == p["id"]]
+    assert len(mine) == 1 and mine[0]["workspace"] == at["bws"] and mine[0]["files"] and mine[0]["shell"], mine
+    note(p["version"], "nested: own paths quiet; directed files and shell grant recorded")
+    return mine[0]["id"]
+
+
+def check_remembered(model, p, at, grant):
+    a, b = at["a"]["id"], at["b"]["id"]
+    key = new_session(p, a, at["main"], "New session, previous consent")
+    for op, arg in (("read", at["secret"]), ("shell", f"cat {at['secret']}")):
+        nonce = prompt(model, key, op, arg)
+        quietly(model, key, nonce)
+        assert model.saw(nonce, "secret")
+    output = at["beta"] / f"allowed-{p['id']}.txt"
+    nonce = prompt(model, key, "write", str(output))
+    quietly(model, key, nonce)
+    assert output.read_text().strip() == f"scope {nonce}"
+    # Consent for beta must not include its parent in a mixed command.
+    mixed = prompt(model, key, "shell", f"cat {at['secret']} {at['alpha'].parent}/another.txt")
+    item = asked(key)
+    assert item["decisions"] == ["once", "reject"] and not item.get("boundaryTarget"), item
+    assert answer(item, "reject")[0] == 204
+    settled(key)
+    assert not model.saw(mixed, "secret")
+    # A non-ez-code session rule is still authoritative in the very same
+    # direction. Neither an explicit ask nor a deny can become an allow.
+    native = Native(p["id"])
+    # Denying * would remove the read tool from the model altogether.
+    sid = native.create(at["alpha"], [{"action": "shell", "resource": "*", "effect": "ask"},
+                                      {"action": "read", "resource": at["secret"], "effect": "deny"}])
+    governed = wait_until(lambda: next((s["key"] for s in state()["sessions"] if s["native"] == sid and s["provider"] == p["id"]), None),
+                          timeout=30, message="session with Native rules was not listed")
+    nonce = prompt(model, governed, "shell", f"cat {at['secret']}")
+    pending = asked(governed)
+    assert pending["decisions"] == ["once", "reject"] and not pending.get("boundaryTarget"), pending
+    assert answer(pending, "reject")[0] == 204
+    settled(governed)
+    assert not model.saw(nonce, "secret")
+    nonce = prompt(model, governed, "read", at["secret"])
+    quietly(model, governed, nonce)
+    assert not model.saw(nonce, "secret")
+    status, headers, _ = send(key, "Attach a reference", {"references": [{"kind": "file", "value": "secret.txt", "workspace": at["bws"]}]})
+    assert status == 409 and headers.get("ez-approval"), "an access grant must not transfer a reference"
+    api(f"{session_path(key)}/boundary/{quote(headers['ez-approval'], safe='')}", {"action": "reject"})
+    reverse = new_session(p, b, at["bws"], "No reverse consent")
+    refused_read(model, reverse, at["a"]["name"], str(at["alpha"] / "README.md"))
+    status, _, _ = request(f"/api/projects/{a}/boundary/grants/{grant}", method="DELETE")
+    assert status == 204
+    refused_read(model, key, at["betaName"], at["secret"])
+    note(p["version"], "project: new session, restart, direction, Native ask/deny and immediate revocation verified")
+
+
+def reregister(model, p, at):
+    """A fresh registration of the same directory cannot revive a grant."""
+    folder = at["alpha"].parent / "reregister"
+    folder.mkdir()
+    source = at["a"]["id"]
+    filename = folder / "check.txt"
+    filename.write_text(SECRET)
+    target = api("/api/projects", accepted({"directory": str(folder)}))
+    key = new_session(p, source, at["main"], "Consent follows a registration")
+    nonce = prompt(model, key, "read", str(filename))
+    item = asked(key)
+    assert item["boundaryTarget"]["project"] == target["id"]
+    path = f"{session_path(key)}/attention/permission/{quote(item['id'], safe='')}"
+    body = {"epoch": item["epoch"], "version": item["version"], "action": "project", "grantFiles": True}
+    assert request(path, body)[0] == 204
+    finished(model, key, nonce)
+    assert model.saw(nonce, "secret")
+    assert any(g["target"] == target["id"] for g in api(f"/api/projects/{source}/boundary/grants")["grants"])
+    api("/api/projects/" + target["id"], method="DELETE")
+    assert not any(g["target"] == target["id"] for g in api(f"/api/projects/{source}/boundary/grants")["grants"])
+    new = api("/api/projects", accepted({"directory": str(folder)}))
+    assert new["id"] != target["id"] and filename.read_text() == SECRET
+    refused_read(model, key, new["name"], str(filename))
+    note(p["version"], "a removed and re-registered directory asked again")
+
+
 def browser(model, at, providers):
     """The browser half on the first Provider, with a saved grant left open on the last."""
     first, last = providers[0], providers[-1]
@@ -889,6 +1011,8 @@ def browser(model, at, providers):
         wait_until(lambda: scope_of(last["id"])[0] == "open", timeout=30, message="projectScope did not read open")
     live = {"request": {"key": request_key, "title": "Scope browser request"},
             "transfer": {"key": transfer_key, "title": "Scope browser transfer"},
+            "remember": {"workspace": at["main"], "provider": first["id"],
+                         "prompt": f"{MARKER} {secrets.token_hex(4)} read {at['secret']}"},
             "project": {"id": at["a"]["id"], "name": at["a"]["name"]}, "beta": at["betaName"],
             "open": last["management"] == "external"}
     env = dict(os.environ, EZ_CODE_TEST_SCOPE="1", EZ_SCOPE_LIVE=json.dumps(live))
@@ -935,7 +1059,22 @@ def main():
             transfer(model, p, version, at)
             saved(model, p, version, at)
             latency(model, version, p, [key, quiet_key], timings)
+        if not EXTERNAL:
+            api("/api/projects", accepted({"directory": str(at["alpha"].parent)}))
+            grants = [remember(model, p, at) for p in providers]
+            subprocess.run([CONTROL, "stop-all"], check=True)
+            subprocess.run([CONTROL, "start"], check=True)
+            wait_until(ready, timeout=150, message="providers did not restart")
+            for p, grant in zip(providers, grants, strict=True):
+                check_remembered(model, p, at, grant)
+            reregister(model, providers[0], at)
         if EXTERNAL:
+            # Verify the policy-only option without enabling the tool bundle.
+            first = providers[0]
+            api("/api/providers/" + first["id"], {"boundaryPlugin": True}, method="PATCH")
+            subprocess.run([CONTROL, "provider", "restart", first["id"]], check=True)
+            wait_until(ready, timeout=150, message="the policy-only Provider did not restart")
+            assert not (ROOT / "profiles" / first["id"] / "config/ez-code-surface-kit").exists()
             browser(model, at, providers)
         if model.missing:
             raise AssertionError(f"the fixture asked for tools that were not offered: {model.missing}")

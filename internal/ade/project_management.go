@@ -372,6 +372,9 @@ func (r *projectRegistry) detachWorkspace(id, workspaceID string) (Project, erro
 	if _, err = tx.Exec("DELETE FROM scoped_surfaces WHERE project=? AND scope='workspace' AND workspace=?", id, workspaceID); err != nil {
 		return Project{}, err
 	}
+	if _, err = tx.Exec("DELETE FROM project_boundary_grants WHERE target=? AND workspace=?", id, workspaceID); err != nil {
+		return Project{}, err
+	}
 	if _, err = tx.Exec("DELETE FROM workspaces WHERE project=? AND id=?", id, workspaceID); err != nil {
 		return Project{}, err
 	}

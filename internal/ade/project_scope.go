@@ -17,7 +17,9 @@ import (
 	"time"
 )
 
-// The Project boundary.
+// The Project boundary. OpenCode locations with our active permission hook
+// use project_scope_hook.go instead of adding a wildcard rule block. Other
+// locations and the adapters keep the original compatibility rules below.
 //
 // Agent work in a session stays inside the session's Project: before a tool
 // reaches into a Workspace of another registered Project, the user is asked
@@ -135,6 +137,7 @@ type scopeProject struct {
 	id          string
 	name        string
 	directories []string
+	workspaces  map[string]string
 }
 
 // scopeRegistryLocked copies what the rules are made from. Called with s.mu
@@ -142,9 +145,10 @@ type scopeProject struct {
 func (s *State) scopeRegistryLocked() []scopeProject {
 	registry := make([]scopeProject, 0, len(s.projects))
 	for _, project := range s.projects {
-		entry := scopeProject{id: project.ID, name: project.Name}
+		entry := scopeProject{id: project.ID, name: project.Name, workspaces: make(map[string]string)}
 		for _, w := range project.Workspaces {
 			entry.directories = append(entry.directories, w.Directory)
+			entry.workspaces[w.Directory] = w.ID
 		}
 		registry = append(registry, entry)
 	}
@@ -161,13 +165,16 @@ func scopeForms(directory string) []string {
 		resolved = ""
 	}
 	for _, form := range []string{filepath.Clean(directory), resolved} {
-		if form == "" || !filepath.IsAbs(form) || form == string(filepath.Separator) ||
-			strings.ContainsAny(form, `*?\`) || slices.Contains(forms, form) {
+		if !literalScopeDirectory(form) || slices.Contains(forms, form) {
 			continue
 		}
 		forms = append(forms, form)
 	}
 	return forms
+}
+
+func literalScopeDirectory(dir string) bool {
+	return filepath.IsAbs(dir) && dir != "/" && filepath.Clean(dir) == dir && !strings.ContainsAny(dir, `*?\`)
 }
 
 // scopeRules is the block for a session of project, in order. grants are
@@ -486,14 +493,20 @@ func (s *State) applyProjectScope(ctx context.Context, p *Provider, row Session,
 	}
 	for range 3 {
 		generation := s.projectScope.generation.Load()
-		block := s.projectScopeRules(row)
+		block := []scopeRule{}
+		active := p.verifyScopeHook(ctx)
+		if !active {
+			block = s.projectScopeRules(row)
+		}
 		want := markerOf(block)
 		current, err := read()
 		if err != nil {
 			return err
 		}
 		if !current.holds(want) {
-			next := current.foreign(hint, block)
+			// A hook replaces the last wildcard block with no Native rules.
+			// PATCH null leaves it in place on some OpenCode versions.
+			next := nonNilSlice(current.foreign(hint, block))
 			for _, rule := range block {
 				next = append(next, rule.native())
 			}
@@ -514,11 +527,19 @@ func (s *State) applyProjectScope(ctx context.Context, p *Provider, row Session,
 			if current, err = read(); err != nil {
 				return err
 			}
-			if !current.holds(want) {
+			if !current.holds(want) || !slices.Equal(current.view, written) {
 				return errors.New("Native did not keep the rules it was sent")
 			}
 		}
 		if s.projectScope.generation.Load() == generation {
+			if p.scopeHook != nil {
+				old, known := p.scopeHook.active.Swap(p.workspaceID, active)
+				if !known || old != active {
+					s.mu.Lock()
+					s.emit("", "boundary", obj{"project": row.Project})
+					s.mu.Unlock()
+				}
+			}
 			return nil
 		}
 	}
@@ -530,6 +551,9 @@ func (s *State) applyProjectScope(ctx context.Context, p *Provider, row Session,
 func (s *State) projectScopeCreate(p *Provider, project string) []scopeRule {
 	if !projectScopeEnforced(p, Session{}) {
 		return nil
+	}
+	if p.hasScopeHook() {
+		return []scopeRule{}
 	}
 	s.mu.Lock()
 	registry := s.scopeRegistryLocked()
@@ -679,6 +703,9 @@ func (s *State) projectScopeStatus(p *Provider) (string, string) {
 	case !p.securityBoundaryTrusted():
 		if p.trustRevokedReason != "" {
 			return "unverified", p.trustRevokedReason
+		}
+		if p.scopeHook != nil {
+			return "unverified", "이 OpenCode 배포판은 자동 검증 대상이 아닙니다. 경로별 검사 상태는 프로젝트 간 접근 권한에서 확인하세요."
 		}
 		return "unverified", "공식 배포 파일로 확인한 OpenCode에서만 자동 확인됩니다. 비고정 바이너리는 Provider 설정에서 보안 경계 적용 신뢰를 켜면 활성화됩니다."
 	case s.savedGrants.status(p.ID) == "open":

@@ -20,6 +20,8 @@ export type {
   ProgressSummary,
   ProgressTool,
   Project,
+  ProjectGrant,
+  ProjectGrantTarget,
   ProviderCapabilities,
   ProviderCompatibility,
   ProviderDistribution,

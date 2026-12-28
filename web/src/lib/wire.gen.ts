@@ -217,6 +217,7 @@ export interface Provider {
   args?: string[];
   startupPolicy: string;
   pluginPolicy: string;
+  boundaryPlugin?: boolean;
   /** What the Daemon applies, its default included. */
   inheritPath: boolean;
   /**
@@ -421,6 +422,34 @@ export interface Message {
   parts?: ConversationPart[];
 }
 
+/**
+ * This is the exact, user-visible scope of a proposed grant. It is included
+ * in the card version and recalculated from Native on reply.
+ */
+export interface ProjectGrantTarget {
+  project: string;
+  workspace: string;
+  directory: string;
+  action: "files" | "shell";
+}
+
+/**
+ * Durable consent belongs to a direction, one provider store and the target
+ * registration. A later Worktree or a path registered again has a new ID.
+ */
+export interface ProjectGrant {
+  id: string;
+  project: string;
+  provider: string;
+  target: string;
+  targetName: string;
+  workspace: string;
+  directory: string;
+  files: boolean;
+  shell: boolean;
+  created: number;
+}
+
 export interface AttentionItem {
   version: string;
   message?: string;
@@ -441,13 +470,11 @@ export interface AttentionItem {
    * another running one may have caused it (attention_global.go).
    */
   unsure?: boolean;
-  /**
-   * Boundary is "project" for an external_directory request that reaches
-   * into a Workspace of another registered Project, which BoundaryProject
-   * names (see boundary_grants.go). Other requests carry neither.
-   */
+  /** A precise hook can bind consent to one registered destination. */
   boundary?: string;
   boundaryProject?: string;
+  boundaryReason?: string;
+  boundaryTarget?: ProjectGrantTarget;
   session: string;
   project: string;
   workspace: string;

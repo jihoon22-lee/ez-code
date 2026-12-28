@@ -249,9 +249,10 @@ type StreamListeners = {
 /**
  * The Project boundary changed (global `boundary` event, `project-scope-v1`):
  * a session's grants or transfer approvals (`session`, the root session for
- * grants), or a Provider's saved grants (`provider`).
+ * grants), persistent access from a Project (`project`), or a Provider's saved grants (`provider`).
  */
 export interface BoundaryChangedEvent {
+  project?: string;
   session?: string;
   provider?: string;
 }
@@ -1119,6 +1120,7 @@ function openStream() {
   on("boundary", (data) => {
     if (!record(data)) return;
     emit(listeners.boundary, {
+      project: typeof data.project === "string" ? data.project : undefined,
       session: typeof data.session === "string" ? data.session : undefined,
       provider: typeof data.provider === "string" ? data.provider : undefined,
     });
