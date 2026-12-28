@@ -24,9 +24,11 @@ import (
 // copies the rules (and, with forkMetadata, as those versions do, the
 // metadata).
 type scopeNative struct {
-	mu       sync.Mutex
-	sessions map[string]obj
-	seen     []string // "METHOD path"
+	mu               sync.Mutex
+	scopePlugin      string
+	emptyPluginLists int
+	sessions         map[string]obj
+	seen             []string // "METHOD path"
 	// ignores makes PATCH answer 204 and keep nothing; fails makes it fail.
 	ignores, fails bool
 	prompts        int
@@ -65,6 +67,15 @@ func (n *scopeNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var out any
 		_ = json.Unmarshal(raw, &out)
 		return out
+	}
+	if r.URL.Path == "/api/plugin" && n.scopePlugin != "" {
+		if n.emptyPluginLists > 0 {
+			n.emptyPluginLists--
+			reply([]obj{})
+			return
+		}
+		reply([]obj{{"id": "ez-code-project-scope", "source": obj{"type": "local", "path": n.scopePlugin}, "state": obj{"status": "active"}}})
+		return
 	}
 	if r.URL.Path == "/api/session/active" {
 		reply(obj{})
@@ -685,6 +696,9 @@ func TestARegistryChangeChecksTheSessionsAgain(t *testing.T) {
 }
 
 func TestTheDaemonAnnouncesProjectScopeAndTheGatewayDoesNotRequireIt(t *testing.T) {
+	if !slices.Contains(daemonFeatures, "project-scope-v2") || slices.Contains(gatewayFeatures, "project-scope-v2") {
+		t.Fatal("project-scope-v2 must be negotiated with the browser")
+	}
 	if !slices.Contains(daemonFeatures, "project-scope-v1") {
 		t.Fatal("project-scope-v1 is not announced")
 	}

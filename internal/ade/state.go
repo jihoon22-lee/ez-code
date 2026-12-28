@@ -385,6 +385,7 @@ func (s *State) providerViewConfig(k string, p *Provider) Config {
 		cfg.TrustSecurityBoundaries = c.config.TrustSecurityBoundaries
 		cfg.TrustSecurityMajor = c.config.TrustSecurityMajor
 		cfg.TodoTool = c.config.TodoTool
+		cfg.BoundaryPlugin = c.config.BoundaryPlugin
 		cfg.Env = c.config.Env
 		cfg.Executable = c.config.Executable
 		cfg.Args = c.config.Args
@@ -428,6 +429,7 @@ func (s *State) providerViews() []providerView {
 			NativeConfig:            cfg.NativeConfig,
 			StartupPolicy:           cfg.StartupPolicy,
 			PluginPolicy:            cfg.PluginPolicy,
+			BoundaryPlugin:          cfg.BoundaryPlugin,
 			AllowEnv:                cfg.AllowEnv,
 			InheritPath:             cfg.InheritPath == nil || *cfg.InheritPath,
 			EnableProjectConfig:     useProjectConfig(cfg),

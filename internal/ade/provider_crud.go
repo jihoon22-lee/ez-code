@@ -217,6 +217,7 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			NativeConfig            string            `json:"nativeConfig"`
 			Management              string            `json:"management"`
 			PluginPolicy            string            `json:"pluginPolicy"`
+			BoundaryPlugin          bool              `json:"boundaryPlugin"`
 			StartupPolicy           string            `json:"startupPolicy"`
 			Env                     map[string]string `json:"env"`
 			AllowEnv                []string          `json:"allowEnv"`
@@ -305,6 +306,7 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			Profile:             in.Profile,
 			Management:          mgmt,
 			PluginPolicy:        in.PluginPolicy,
+			BoundaryPlugin:      in.Protocol == protocolOpenCodeV2 && in.BoundaryPlugin,
 			StartupPolicy:       in.StartupPolicy,
 			Env:                 in.Env,
 			AllowEnv:            in.AllowEnv,
@@ -443,6 +445,7 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			Executable              *string            `json:"executable"`
 			NativeConfig            *string            `json:"nativeConfig"`
 			PluginPolicy            *string            `json:"pluginPolicy"`
+			BoundaryPlugin          *bool              `json:"boundaryPlugin"`
 			StartupPolicy           *string            `json:"startupPolicy"`
 			Env                     *map[string]string `json:"env"`
 			AllowEnv                *[]string          `json:"allowEnv"`
@@ -505,6 +508,9 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 		}
 		if in.PluginPolicy != nil {
 			next.PluginPolicy = strings.TrimSpace(*in.PluginPolicy)
+		}
+		if in.BoundaryPlugin != nil && next.Protocol == protocolOpenCodeV2 {
+			next.BoundaryPlugin = *in.BoundaryPlugin
 		}
 		if in.StartupPolicy != nil {
 			next.StartupPolicy = strings.TrimSpace(*in.StartupPolicy)
@@ -673,6 +679,14 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 		for _, cfg := range configs {
 			if cfg.ID != id {
 				filtered = append(filtered, cfg)
+			}
+		}
+		// Reusing a Provider ID must not revive its old user's grants.
+		if s.registry != nil {
+			if _, err := s.registry.db.ExecContext(r.Context(), "DELETE FROM project_boundary_grants WHERE provider=?", id); err != nil {
+				s.providerFileMu.Unlock()
+				http.Error(w, "Provider의 프로젝트 권한을 정리하지 못했습니다.", 500)
+				return
 			}
 		}
 		if err := writeProvidersJSON(filtered); err != nil {

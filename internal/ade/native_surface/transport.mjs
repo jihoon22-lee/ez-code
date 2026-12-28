@@ -8,7 +8,7 @@ const reasonLimit = 240;
 async function callNativeBroker(path, unavailable, origin, document, signal) {
   const socketPath = process.env.EZ_NATIVE_TOOL_SOCKET;
   const secret = process.env.EZ_NATIVE_TOOL_SECRET;
-  if (!socketPath || !secret || !origin.session || !origin.message || signal?.aborted) {
+  if (!socketPath || !secret || !origin.session || (!origin.message && path !== "/native/project-scope") || signal?.aborted) {
     return unavailable;
   }
   const payload = Buffer.from(JSON.stringify({ ...origin, document }));
@@ -78,3 +78,6 @@ export const callSurfaceRemove = (...args) =>
 
 export const callProjectTool = (origin, signal) =>
   callNativeBroker("/native/tools", "The app could not run this tool.", origin, undefined, signal);
+
+export const checkProjectScope = (origin) =>
+  callNativeBroker("/native/project-scope", "unavailable", origin, undefined, AbortSignal.timeout(4000));

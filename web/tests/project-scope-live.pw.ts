@@ -10,8 +10,9 @@ import { openPrivateBrowser } from "./private-browser";
 // saved "always" that opens another Project.
 //
 // Runs only with EZ_CODE_TEST_SCOPE=1. EZ_SCOPE_LIVE is {request, transfer}
-// (each {key, title}), project {id, name}, beta (the other Project's name)
-// and open (whether a saved grant is left open). With EZ_SCOPE_SCREENSHOTS
+// (each {key, title}), remember {workspace, provider, prompt}, project
+// {id, name}, beta (the other Project's name) and open (whether a saved
+// grant is left open). With EZ_SCOPE_SCREENSHOTS
 // set, desktop-*.png and mobile-*.png (390×844) are saved there.
 
 const enabled = () => process.env.EZ_CODE_TEST_SCOPE === "1";
@@ -22,6 +23,7 @@ const MOBILE = { width: 390, height: 844 };
 interface Live {
   request: { key: string; title: string };
   transfer: { key: string; title: string };
+  remember: { workspace: string; provider: string; prompt: string };
   project: { id: string; name: string };
   beta: string;
   open: boolean;
@@ -78,12 +80,26 @@ async function openSession(page: Page, title: string, key: string) {
   return pane;
 }
 
-test("a read of another Project, its grant, a transfer and the boundary's state", async ({ page }) => {
+async function projectSettings(page: Page, name: string) {
+  await toOverview(page);
+  await page
+    .locator("div")
+    .filter({ has: page.getByText(name, { exact: true }) })
+    .filter({ has: page.getByRole("button", { name: "세션" }) })
+    .last()
+    .getByTitle("프로젝트 설정")
+    .click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.locator('[data-boundary="settings"]')).toBeVisible({ timeout: 30_000 });
+  return dialog;
+}
+
+test("a read of another Project, its grant, a transfer and the boundary's state", async ({ page, browser }) => {
   test.skip(!enabled(), "Run scripts/project-scope-test.py (./scripts/test-stack scope)");
   test.setTimeout(180_000);
-  const { request, transfer, project, beta, open } = live();
+  const { request, transfer, remember, project, beta, open } = live();
   await page.setViewportSize(DESKTOP);
-  await openPrivateBrowser(page);
+  const { base, headers, post } = await openPrivateBrowser(page);
 
   // The request card names the other Project and offers this session.
   let pane = await openSession(page, request.title, request.key);
@@ -127,20 +143,51 @@ test("a read of another Project, its grant, a transfer and the boundary's state"
   await pane.locator('[data-boundary="transfer"]').getByRole("button", { name: "이번만 허용" }).click();
   await expect(page.getByText("허용했습니다. 메시지를 다시 보내면 함께 전달됩니다.")).toBeVisible({ timeout: 30_000 });
   await expect(pane.locator('[data-boundary="transfer"]')).toHaveCount(0, { timeout: 30_000 });
+  if (shots) await expect(page.getByText("허용했습니다. 메시지를 다시 보내면 함께 전달됩니다.")).toBeHidden({ timeout: 10_000 });
+
+  // Only the requesting action is initially selected. Explicitly choose
+  // both scopes, remounting the card when the viewport changes.
+  const title = "공통 라이브러리 검토";
+  const { key } = await post("/api/sessions", {
+    project: project.id, workspace: remember.workspace, provider: remember.provider, model: "fixture/local", agent: "build", title,
+  });
+  const sent = await page.request.post(base + "/api/sessions/" + encodeURIComponent(key) + "/prompt", {
+    headers, data: { text: remember.prompt },
+  });
+  expect(sent.status()).toBe(202);
+  await frames(page, "remember", async () => {
+    pane = await openSession(page, title, key);
+    const choice = pane.getByRole("button", { name: /이 프로젝트에서 계속 허용/ });
+    if (await choice.getAttribute("aria-expanded") !== "true") await choice.click();
+    const confirm = pane.locator('[data-boundary="confirm-project"]');
+    await expect(confirm).toContainText(beta);
+    await expect(confirm.getByLabel(/파일 읽기/)).toBeChecked();
+    await confirm.getByLabel(/셸 명령/).check();
+    await expect(pane.getByRole("button", { name: "허용하고 기억" })).not.toHaveAttribute("aria-disabled", "true");
+    await confirm.scrollIntoViewIfNeeded();
+  });
+  pane = page.locator(`[data-session-key="${key}"]`).filter({ visible: true }).first();
+  const rememberButton = pane.getByRole("button", { name: /이 프로젝트에서 계속 허용/ });
+  if (await rememberButton.getAttribute("aria-expanded") !== "true") await rememberButton.click();
+  await pane.locator('[data-boundary="confirm-project"]').getByLabel(/셸 명령/).check();
+  const save = pane.getByRole("button", { name: "허용하고 기억" });
+  await expect(save).not.toHaveAttribute("aria-disabled", "true");
+
+  // Keep a second paired browser open on settings through both actions.
+  // No reload, click or navigation in that browser may be needed.
+  const observer = await browser.newPage({ viewport: DESKTOP });
+  await openPrivateBrowser(observer);
+  const mirror = (await projectSettings(observer, project.name)).locator('[data-boundary="project-grants"]');
+  const empty = "계속 허용한 경로가 없습니다.";
+  await expect(mirror).toContainText(empty);
+  await save.click();
+  await expect(save).toHaveCount(0, { timeout: 30_000 });
+  await expect(mirror).toContainText(project.name + " → " + beta);
 
   // The Project settings show where the boundary holds and what a saved
   // "always" opens, with its revoke one step away.
   const settings = async () => {
-    await toOverview(page);
-    await page
-      .locator("div")
-      .filter({ has: page.getByText(project.name, { exact: true }) })
-      .filter({ has: page.getByRole("button", { name: "세션" }) })
-      .last()
-      .getByTitle("프로젝트 설정")
-      .click();
-    const dialog = page.getByRole("dialog");
-    await expect(dialog.locator('[data-boundary="settings"]')).toBeVisible({ timeout: 30_000 });
+    const dialog = await projectSettings(page, project.name);
     await expect(dialog.locator('[data-scope="applied"]').first()).toBeVisible();
     if (open) {
       await expect(dialog.locator('[data-scope="open"]')).toBeVisible({ timeout: 30_000 });
@@ -153,6 +200,17 @@ test("a read of another Project, its grant, a transfer and the boundary's state"
   };
   await frames(page, "settings", async () => {
     await page.keyboard.press("Escape");
-    await settings();
+    const dialog = await settings();
+    const saved = dialog.locator('[data-boundary="project-grants"]');
+    await expect(saved).toContainText(project.name + " → " + beta);
+    await expect(saved).toContainText("셸 명령");
+    await expect(saved).toContainText("파일 읽기·쓰기");
+    await saved.evaluate((element) => element.scrollIntoView({ block: "center" }));
   });
+  await page.keyboard.press("Escape");
+  const saved = (await settings()).locator('[data-boundary="project-grants"]');
+  await saved.getByRole("button", { name: "철회", exact: true }).click();
+  await expect(saved).toContainText(empty);
+  await expect(mirror).toContainText(empty);
+  await observer.close();
 });

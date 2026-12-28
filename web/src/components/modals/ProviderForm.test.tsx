@@ -56,3 +56,16 @@ it("shows a CLI nobody is signed in to, and changes its arguments", async () => 
   await click("저장");
   expect(writes().at(-1)).toMatchObject({ method: "PATCH", body: { args: ["--acp", "--sandbox"] } });
 });
+
+it("opts a disabled OpenCode profile into the boundary hook without enabling other tools", async () => {
+  const external: Provider = { ...provider, protocol: "v2", management: "external", pluginPolicy: "disabled", executable: "/opt/bin/opencode" };
+  useAppStore.setState({ providers: [external], features: ["project-scope-v2"] });
+  await render(<ProviderManagerView />);
+  await click("편집");
+  const toggle = dialog().querySelector<HTMLButtonElement>('[role=switch][aria-label="프로젝트 경계 검사만 켜기"]')!;
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  await click(toggle);
+  await click("저장");
+  expect(writes().at(-1)).toMatchObject({ method: "PATCH", body: { boundaryPlugin: true } });
+  expect(writes().at(-1)?.body).not.toHaveProperty("pluginPolicy");
+});

@@ -406,6 +406,12 @@
     },
     {
       "type": "table",
+      "name": "project_boundary_grants",
+      "table": "project_boundary_grants",
+      "sql": "CREATE TABLE project_boundary_grants( id TEXT PRIMARY KEY, project TEXT NOT NULL, provider TEXT NOT NULL, storage TEXT NOT NULL, target TEXT NOT NULL, workspace TEXT NOT NULL, directory TEXT NOT NULL, files INTEGER NOT NULL, shell INTEGER NOT NULL, created INTEGER NOT NULL, UNIQUE(project,provider,storage,target,workspace))"
+    },
+    {
+      "type": "table",
       "name": "project_commands",
       "table": "project_commands",
       "sql": "CREATE TABLE project_commands( id TEXT PRIMARY KEY, project TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, minutes INTEGER NOT NULL, position INTEGER NOT NULL, script TEXT NOT NULL)"
@@ -1660,6 +1666,58 @@
       {
         "name": "body",
         "type": "TEXT",
+        "notNull": true
+      }
+    ],
+    "project_boundary_grants": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "project",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "provider",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "storage",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "target",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "workspace",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "directory",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "files",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "shell",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "created",
+        "type": "INTEGER",
         "notNull": true
       }
     ],

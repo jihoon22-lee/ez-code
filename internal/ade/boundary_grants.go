@@ -18,7 +18,8 @@ import (
 // (external_directory inside a Workspace of another registered Project, or
 // shell for a command whose text names one, see project_scope.go) is marked
 // Boundary "project" with that Project's name.
-// It is answered once, for this session, or rejected; OpenCode's own
+// An active hook also supports the directed consent in project_grants.go.
+// Otherwise it is answered once, for this session, or rejected. OpenCode's own
 // "always" would save a grant for every session of the OpenCode project, so
 // it is not offered for it and is refused (400). Every other request is
 // left exactly as it was.
@@ -77,6 +78,13 @@ type boundaryGrant struct {
 // scopeGrant is a grant as the rules apply it: the permission and the
 // pattern.
 type scopeGrant struct{ action, pattern string }
+
+// These session grants are checked per path in the hook only. A fallback
+// to Native rules must never turn one into a wildcard allow of a subtree.
+const (
+	hookFiles = "scope-v2-files"
+	hookShell = "scope-v2-shell"
+)
 
 func (g boundaryGrant) grant() scopeGrant { return scopeGrant{g.Action, g.Pattern} }
 
@@ -137,7 +145,7 @@ func (s *State) loadBoundaryGrants(ctx context.Context) error {
 }
 
 // scopeOwner is the registered Project a folder form belongs to.
-type scopeOwner struct{ id, name string }
+type scopeOwner struct{ id, name, workspace, directory string }
 
 // index records which Project each form of each registered folder belongs
 // to, for the classification of requests. Called after the registry changed.
@@ -149,8 +157,14 @@ func (st *projectScopeState) index(registry []scopeProject) {
 			name = entry.id
 		}
 		for _, directory := range entry.directories {
+			owner := scopeOwner{entry.id, name, entry.workspaces[directory], directory}
+			// An unusual but literal folder name still owns its files. A
+			// wildcard in its name must not hand them to the parent.
+			if filepath.IsAbs(directory) && directory != "/" {
+				index[filepath.Clean(directory)] = owner
+			}
 			for _, form := range scopeForms(directory) {
-				index[form] = scopeOwner{entry.id, name}
+				index[form] = owner
 			}
 		}
 	}
@@ -192,15 +206,18 @@ func shellGrantPattern(form string) string { return "*" + form + "*" }
 // another shape, or another action.
 func (g scopeGrant) folder() (string, bool) {
 	switch g.action {
+	case hookFiles:
+		dir, ok := strings.CutSuffix(g.pattern, "/*")
+		return dir, ok && literalScopeDirectory(dir)
 	case "external_directory":
 		if !filepath.IsAbs(g.pattern) {
 			return "", false
 		}
 		return literalDirectory(g.pattern), true
-	case "shell":
+	case "shell", hookShell:
 		inner, prefixed := strings.CutPrefix(g.pattern, "*")
 		folder, suffixed := strings.CutSuffix(inner, "*")
-		if !prefixed || !suffixed || !filepath.IsAbs(folder) || strings.ContainsAny(folder, "*?") || filepath.Clean(folder) != folder {
+		if !prefixed || !suffixed || !literalScopeDirectory(folder) {
 			return "", false
 		}
 		return folder, true
@@ -225,6 +242,9 @@ func (st *projectScopeState) commandFormsLocked(commands []string, project strin
 // for shell a grant of shell commands for each folder of another Project
 // the command names, and none for any other.
 func (st *projectScopeState) grantsFor(request AttentionRequest, project string) []scopeGrant {
+	if request.BoundaryTarget != nil {
+		return []scopeGrant{request.sessionGrant()}
+	}
 	var grants []scopeGrant
 	switch request.Title {
 	case "external_directory":
@@ -351,6 +371,11 @@ func (st *projectScopeState) grantProblemLocked(g scopeGrant, project, target st
 	if !found || owner.id == project || target != "" && owner.id != target {
 		return "허용한 경로가 더 이상 그 Project의 Workspace가 아닙니다."
 	}
+	if g.action == hookShell || g.action == hookFiles {
+		// The hook checks the deepest owner on every use. A nested third
+		// project is neither covered by nor a reason to invalidate this grant.
+		return ""
+	}
 	for _, form := range slices.Sorted(maps.Keys(st.owners)) {
 		if other := st.owners[form]; below(form, directory) && other.id != owner.id && other.id != project {
 			return "허용한 경로 안에 다른 Project ‘" + other.name + "’의 Workspace가 등록되었습니다."
@@ -404,6 +429,9 @@ func (s *State) grantBoundary(ctx context.Context, p *Provider, key string, requ
 		}
 		folder, _ := g.folder()
 		target, _ := st.ownerOf(folder)
+		if t := request.BoundaryTarget; t != nil && (t.Project != target.id || t.Workspace != target.workspace) {
+			return errBoundaryGrant
+		}
 		added = append(added, boundaryGrant{ID: "bg_" + token()[:24], Session: owner, Origin: key, Project: row.Project,
 			Workspace: row.Workspace, Target: target.id, Action: g.action, Pattern: g.pattern, Created: now})
 	}
@@ -432,6 +460,9 @@ func (s *State) grantBoundary(ctx context.Context, p *Provider, key string, requ
 	}
 	st.generation.Add(1)
 	err := s.ensureProjectScope(ctx, p, row, nil)
+	if err == nil && request.BoundaryTarget != nil && !s.validProjectTarget(p, request) {
+		err = errBoundaryGrant
+	}
 	rootScoped, rootRow := s.projectScopeTarget(root)
 	if err == nil && root != key {
 		if rootScoped == nil {
@@ -560,6 +591,7 @@ type boundaryGrantView struct {
 }
 
 func (s *State) boundaryRoutes(mux *http.ServeMux) {
+	s.projectGrantRoutes(mux)
 	mux.HandleFunc("GET /api/sessions/{key}/boundary/grants", func(w http.ResponseWriter, r *http.Request) {
 		row, p := s.sessionLookup(w, r)
 		if p == nil {

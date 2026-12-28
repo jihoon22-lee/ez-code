@@ -8,6 +8,7 @@ require (
 	github.com/mattn/go-sqlite3 v1.14.55
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	golang.org/x/sys v0.51.0
+	mvdan.cc/sh/v3 v3.15.0
 	tailscale.com v1.106.7
 )
 

@@ -19,6 +19,8 @@ var nativeSurfaceAssets embed.FS
 
 const managedNativeSurface = "// Managed by ez-code Native Surface integration.\n"
 const nativeSurfaceManifest = `{"name":"ez-code-native-surface-kit","version":"0.0.0","type":"module","exports":{"./server":"./server.mjs"}}`
+const boundaryPluginDir = "config/ez-code-project-scope"
+const boundaryManifest = `{"name":"ez-code-project-scope","version":"0.0.0","type":"module","exports":{"./server":"./boundary.mjs"}}`
 
 // prepareNativeSurfaceTool installs public, credential-free adapter assets in a
 // Daemon-owned Native profile. Only the child environment contains the broker
@@ -38,20 +40,45 @@ func prepareNativeSurfaceTool(c Config, socketPath, secret string) ([]string, er
 	}
 	defer dir.Close()
 
-	const plugin = "config/ez-code-surface-kit"
-	for _, asset := range []string{"transport.mjs", "server.mjs"} {
-		if err := installNativeSurfaceAsset(dir, plugin, asset); err != nil {
+	overlay := todoOverlay(c)
+	plugins := []string{}
+	if c.PluginPolicy != "disabled" {
+		if err := prepareSurfaceBundle(c, dir, overlay); err != nil {
+			return nil, err
+		}
+		plugins = append(plugins, filepath.Join(c.Profile, "config/ez-code-surface-kit"))
+	}
+	// A separate entry point lets external Providers opt in to boundary
+	// checks without exposing any task, note or surface tools.
+	for _, asset := range []string{"transport.mjs", "boundary.mjs"} {
+		if err := installNativeSurfaceAsset(dir, boundaryPluginDir, asset); err != nil {
 			return nil, err
 		}
 	}
-	if err := writeNativeSurfaceAsset(dir, plugin+"/tools.mjs", projectToolsModule()); err != nil {
+	if err := writeNativeSurfaceAsset(dir, boundaryPluginDir+"/package.json", []byte(boundaryManifest+"\n")); err != nil {
 		return nil, err
+	}
+	overlay["plugins"] = append(plugins, filepath.Join(c.Profile, boundaryPluginDir))
+	return []string{
+		nativeOverlay(overlay),
+		"EZ_NATIVE_TOOL_SOCKET=" + socketPath,
+		"EZ_NATIVE_TOOL_SECRET=" + secret,
+	}, nil
+}
+
+func prepareSurfaceBundle(c Config, dir *os.Root, overlay obj) error {
+	const plugin = "config/ez-code-surface-kit"
+	for _, asset := range []string{"transport.mjs", "server.mjs"} {
+		if err := installNativeSurfaceAsset(dir, plugin, asset); err != nil {
+			return err
+		}
+	}
+	if err := writeNativeSurfaceAsset(dir, plugin+"/tools.mjs", projectToolsModule()); err != nil {
+		return err
 	}
 	if err := writeNativeSurfaceAsset(dir, plugin+"/package.json", []byte(nativeSurfaceManifest+"\n")); err != nil {
-		return nil, err
+		return err
 	}
-	overlay := todoOverlay(c)
-	overlay["plugins"] = []string{filepath.Join(c.Profile, plugin)}
 	allowed := []obj{
 		{"action": "ez_surface", "resource": "*", "effect": "allow"},
 		{"action": "ez_surface_remove", "resource": "*", "effect": "allow"},
@@ -60,11 +87,7 @@ func prepareNativeSurfaceTool(c Config, socketPath, secret string) ([]string, er
 		allowed = append(allowed, obj{"action": tool.Name, "resource": "*", "effect": "allow"})
 	}
 	overlay["permissions"] = allowed
-	return []string{
-		nativeOverlay(overlay),
-		"EZ_NATIVE_TOOL_SOCKET=" + socketPath,
-		"EZ_NATIVE_TOOL_SECRET=" + secret,
-	}, nil
+	return nil
 }
 
 // projectToolsModule is the definition of the tools for tasks and notes as a

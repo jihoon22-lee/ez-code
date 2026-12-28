@@ -2,11 +2,11 @@
 import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { componentFixture, input, pending, project, provider, session, type Call } from "../../tests/component-fixture";
-import { BOUNDARY_TERMS as text, grantsPath, PROJECT_SCOPE_FEATURE, SAVED_GRANTS_PATH, transfersPath } from "../lib/project-boundary";
+import { BOUNDARY_TERMS as text, grantsPath, PROJECT_GRANTS_FEATURE, projectGrantsPath, PROJECT_SCOPE_FEATURE, SAVED_GRANTS_PATH, transfersPath } from "../lib/project-boundary";
 import { connectEventStream, disconnectEventStream, useAppStore } from "../store/app-store";
 import { hasApprovals } from "../store/boundary-transfers";
 import { useToasts } from "../store/toast-store";
-import { BoundaryGrantsChip, BoundaryTransfers, ReferencePicker, SavedGrantRows } from "./ProjectBoundary";
+import { BoundaryGrantsChip, BoundaryTransfers, ProjectBoundarySection, ReferencePicker, SavedGrantRows } from "./ProjectBoundary";
 
 const other = {
   ...project, id: "other", name: "수첩",
@@ -24,6 +24,27 @@ const { get, click, render, writes, calls } = componentFixture(req => response(r
 beforeEach(() => {
   useAppStore.setState({ projects: [project, other], features: [PROJECT_SCOPE_FEATURE], sessions: [session, second, { ...second, key: "review", readOnlyReview: true }] });
   response = () => ({});
+});
+
+it("lists only the selected project's saved access and revokes it without a provider restart", async () => {
+  const path = projectGrantsPath(project.id);
+  let revoked = false;
+  response = ({ method, url }) => {
+    if (method === "DELETE") revoked = true;
+    return url === path && !revoked ? { grants: [{
+      id: "approved", targetName: other.name, provider: provider.id, directory: "/library", files: true, shell: false, created: 1,
+    }] } : { grants: [] };
+  };
+  await render(<ProjectBoundarySection project={project} />);
+  expect(calls.some((c) => c.url === path)).toBe(false);
+  await act(async () => { useAppStore.setState({ features: [PROJECT_SCOPE_FEATURE, PROJECT_GRANTS_FEATURE] }); });
+  const panel = get('[data-boundary="project-grants"]');
+  expect(panel.textContent).toContain(project.name + " → " + other.name);
+  expect(panel.textContent).toContain(text.files);
+  expect(panel.textContent).not.toContain(text.shell);
+  await click(get('[data-boundary="project-revoke"]'));
+  expect(writes()[0]).toMatchObject({ method: "DELETE", url: path + "/approved" });
+  expect(panel.textContent).toContain("계속 허용한 경로가 없습니다.");
 });
 
 it("never restores a previous session's transfer or grant when both reads finish late", async () => {
@@ -144,7 +165,7 @@ it("offers another session's result but omits this session and read-only reviews
   expect(writes()).toEqual([]);
 });
 
-it("refreshes only affected ledgers on a session, root-session or provider event", async () => {
+it("refreshes only affected ledgers on a session, root-session, project or provider event", async () => {
   let stream!: EventTarget;
   vi.stubGlobal("EventSource", class extends EventTarget {
     static OPEN = 1;
@@ -153,12 +174,13 @@ it("refreshes only affected ledgers on a session, root-session or provider event
     close() { this.readyState = 2; }
   });
   response = ({ url }) => url === grantsPath(session.key) ? { session: "parent", grants: [grant] } : {};
+  useAppStore.setState({ features: [PROJECT_SCOPE_FEATURE, PROJECT_GRANTS_FEATURE] });
   connectEventStream([session.key]);
   try {
     await render(<>
       <BoundaryGrantsChip session={session} />
       <BoundaryTransfers session={session} tick={0} />
-      <SavedGrantRows provider={provider.id} />
+      <ProjectBoundarySection project={project} />
     </>);
     const publish = async (info: object) => {
       const before = calls.length;
@@ -168,6 +190,8 @@ it("refreshes only affected ledgers on a session, root-session or provider event
     expect(await publish({ session: second.key })).toEqual([]);
     expect(await publish({ session: "parent" })).toEqual([grantsPath(session.key)]);
     expect(await publish({ session: session.key })).toEqual([transfersPath(session.key), grantsPath(session.key)]);
+    expect(await publish({ project: other.id })).toEqual([]);
+    expect(await publish({ project: project.id })).toEqual([projectGrantsPath(project.id)]);
     expect(await publish({ provider: provider.id })).toEqual([SAVED_GRANTS_PATH]);
   } finally {
     disconnectEventStream();

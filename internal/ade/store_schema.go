@@ -395,6 +395,14 @@ var registrySteps = []storeStep{
 		action TEXT NOT NULL, pattern TEXT NOT NULL, created INTEGER NOT NULL);
 		CREATE INDEX IF NOT EXISTS boundary_grants_session ON boundary_grants(session, created)`},
 
+	// Directed user consent. Workspace and storage identities must still
+	// match. No session-scoped or Native permission is migrated into this.
+	{stmt: `CREATE TABLE IF NOT EXISTS project_boundary_grants(
+		id TEXT PRIMARY KEY, project TEXT NOT NULL, provider TEXT NOT NULL, storage TEXT NOT NULL,
+		target TEXT NOT NULL, workspace TEXT NOT NULL, directory TEXT NOT NULL,
+		files INTEGER NOT NULL, shell INTEGER NOT NULL, created INTEGER NOT NULL,
+		UNIQUE(project,provider,storage,target,workspace))`},
+
 	// The Provider cache. The Native conversation remains in OpenCode; only
 	// the user's intent and the last observed session summaries are needed
 	// to present a stopped profile.

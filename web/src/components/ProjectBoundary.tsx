@@ -2,7 +2,7 @@
 // content from another Project above the composer, the composer's picker of
 // other Workspaces' files and session results, the session header's chip of
 // grants, and the saved grants in the Project settings and the Provider
-// manager. Each shows only with a Daemon that announces `project-scope-v1`.
+// manager. These use `project-scope-v1`. Project grants also require v2.
 
 import { useEffect, useMemo, useState } from "react";
 import { FileText, MessageSquare, ShieldAlert, ShieldCheck, X } from "lucide-react";
@@ -13,6 +13,8 @@ import {
   BOUNDARY_TERMS,
   grantsPath,
   hasProjectScope,
+  PROJECT_GRANTS_FEATURE,
+  projectGrantsPath,
   projectScopeView,
   SAVED_GRANTS_PATH,
   savedGrantLine,
@@ -25,7 +27,7 @@ import {
   type SavedGrants,
   type TransferApproval,
 } from "../lib/project-boundary";
-import type { Project, Provider, Session } from "../lib/types";
+import type { Project, ProjectGrant, Provider, Session } from "../lib/types";
 import { cn, formatRelativeTime, workspaceLabel } from "../lib/utils";
 import { streamBus, useAppStore } from "../store/app-store";
 import { rememberApproval } from "../store/boundary-transfers";
@@ -441,6 +443,82 @@ export function ProjectScopeLine({ provider, withName }: { provider: Provider; w
   );
 }
 
+function ProjectGrantRows({ project }: { project: string }) {
+  const providers = useAppStore((s) => s.providers);
+  const projects = useAppStore((s) => s.projects);
+  const [revoking, setRevoking] = useState("");
+  const path = projectGrantsPath(project);
+  const { data, error, again } = useRead(path, projects, (signal) => api<{
+    grants: ProjectGrant[];
+    checks?: { provider: string; active: number; basic: number; pending: number }[];
+  }>(path, { signal }));
+  useEffect(() => streamBus.onBoundary((event) => { if (event.project === project) again(); }), [project, again]);
+  useEffect(() => streamBus.onResync(again), [again]);
+  const source = projects.find((p) => p.id === project)?.name ?? project;
+  async function revoke(grant: ProjectGrant) {
+    if (revoking) return;
+    setRevoking(grant.id);
+    try {
+      await api(path + "/" + encodeURIComponent(grant.id), { method: "DELETE" });
+      toast("권한을 철회했습니다. 다음 접근부터 다시 묻습니다.", "success");
+    } catch (err) {
+      toast("접근 권한을 철회하지 못했습니다.", "error", failure(err));
+    } finally {
+      setRevoking("");
+      again();
+    }
+  }
+  return (
+    <section data-boundary="project-grants" className="space-y-2 text-[12px]">
+      <h4 className="flex items-center gap-1.5 font-semibold text-text"><ShieldCheck size={14} />{BOUNDARY_TERMS.projects}</h4>
+      {data?.checks?.map((check) => {
+        const provider = providers.find((p) => p.id === check.provider);
+        if (!provider) return null;
+        const statuses = [
+          check.active > 0 && `정밀 검사 ${check.active}곳`,
+          check.basic > 0 && `기본 검사 ${check.basic}곳`,
+          check.pending > 0 && `첫 실행 때 확인 ${check.pending}곳`,
+        ].filter(Boolean);
+        return (
+          <div key={check.provider} className="text-dim">
+            <span className="font-medium text-text">{provider.name}</span> · {statuses.join(" · ")}
+            {check.basic > 0 && (
+              <div className="mt-0.5 text-warning break-keep">
+                {provider.pluginPolicy === "disabled" && !provider.boundaryPlugin
+                  ? "허용을 기억하려면 Provider 편집에서 ‘프로젝트 경계 검사만 켜기’를 선택하고 재시작하세요."
+                  : "정밀 검사를 확인하지 못한 작업 경로는 기존 경계 규칙으로 확인합니다."}
+              </div>
+            )}
+          </div>
+        );
+      })}
+      {error ? (
+        <div role="alert" className="flex items-center gap-2 text-danger">
+          허용 목록을 불러오지 못했습니다.<Button size="xs" onClick={again}>다시 시도</Button>
+        </div>
+      ) : data?.grants?.length === 0 && <p className="text-dim">이 프로젝트에서 계속 허용한 경로가 없습니다.</p>}
+      {data?.grants?.map((grant) => (
+        <div key={grant.id} className="space-y-1.5 rounded-lg border border-border bg-panel2/50 p-2.5">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 space-y-1">
+              <div className="break-all font-medium text-text">{source} → {grant.targetName}</div>
+              <div className="text-dim break-all">{providers.find((p) => p.id === grant.provider)?.name ?? grant.provider} · {new Date(grant.created).toLocaleString("ko-KR")}</div>
+            </div>
+            <Button size="xs" variant="ghost" data-boundary="project-revoke" disabled={!!revoking} onClick={() => void revoke(grant)}>
+              {revoking === grant.id ? "철회 중…" : "철회"}
+            </Button>
+          </div>
+          <div className="font-mono whitespace-pre-wrap break-all text-dim">{grant.directory}</div>
+          <div className="flex flex-wrap gap-1">
+            {grant.files && <Badge>{BOUNDARY_TERMS.files}</Badge>}
+            {grant.shell && <Badge>{BOUNDARY_TERMS.shell}</Badge>}
+          </div>
+        </div>
+      ))}
+    </section>
+  );
+}
+
 /** The Project settings' section: the boundary's state on each running Provider, and the saved grants found here. */
 export function ProjectBoundarySection({ project }: { project: Pick<Project, "id"> }) {
   const features = useAppStore((s) => s.features);
@@ -461,6 +539,7 @@ export function ProjectBoundarySection({ project }: { project: Pick<Project, "id
         </div>
       )}
       <SavedGrantRows project={project.id} />
+      {features.includes(PROJECT_GRANTS_FEATURE) && <ProjectGrantRows project={project.id} />}
     </div>
   );
 }
