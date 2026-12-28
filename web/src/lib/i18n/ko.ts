@@ -48,6 +48,7 @@ export const koMessages = {
   "settings.theme.system": "시스템",
   "settings.theme.dark": "다크",
   "settings.theme.light": "라이트",
+  "settings.theme.highContrast": "고대비",
   "settings.perf.title": "성능 · 저사양 / CPU 렌더링",
   "settings.perf.cpuLabel": "CPU 절약 모드 (애니메이션·블러·그림자 끄기)",
   "settings.perf.cpuDesc": "GPU가 없는 사내 PC나 원격 환경에서 CSS 애니메이션, 전환 효과, 블러, 그림자, 터미널 커서 깜빡임과 스트리밍 중 실시간 문법 강조를 꺼서 CPU 부하를 줄입니다.",
@@ -59,6 +60,9 @@ export const koMessages = {
   "settings.notify.desc": "다른 탭을 보고 있을 때 에이전트 실행 완료 또는 승인·질문 요청이 도착하면 알림을 표시합니다.",
   "settings.externalEditor.title": "외부 에디터에서 열기",
   "settings.shortcuts.title": "키보드 단축키",
+  "settings.shortcuts.openCheatSheet": "전체 단축키 치트시트 (?)",
+  "shortcuts.title": "키보드 단축키",
+  "shortcuts.hint": "입력창이나 터미널 밖에서 ? 키를 누르면 언제든 이 창을 열 수 있습니다.",
   "settings.browsers.title": "연결된 로컬 브라우저",
   "settings.browsers.logout": "현재 브라우저 로그아웃",
 

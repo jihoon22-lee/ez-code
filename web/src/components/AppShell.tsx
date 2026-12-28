@@ -87,6 +87,9 @@ const PresetsDialog = lazy(() => import("./presets/PresetsDialog").then((m) => (
 const SnippetManagerModal = lazy(() =>
   import("./modals/SnippetManagerModal").then((m) => ({ default: m.SnippetManagerModal })),
 );
+const ShortcutsModal = lazy(() =>
+  import("./modals/ShortcutsModal").then((m) => ({ default: m.ShortcutsModal })),
+);
 const FlowDialogs = lazy(() => import("./flow/FlowDialogs").then((m) => ({ default: m.FlowDialogs })));
 const WorkDialogs = lazy(() => import("./work/WorkDialogs").then((m) => ({ default: m.WorkDialogs })));
 
@@ -140,6 +143,8 @@ export function AppShell() {
   const presetsDialogOpen = useUI((s) => s.presetsDialog !== null);
   const setSnippetsOpen = useUI((s) => s.setSnippetsOpen);
   const snippetsOpen = useUI((s) => s.snippetsOpen);
+  const setShortcutsOpen = useUI((s) => s.setShortcutsOpen);
+  const shortcutsOpen = useUI((s) => s.shortcutsOpen);
   const setWorkDialog = useUI((s) => s.setWorkDialog);
   const setFlowDialog = useUI((s) => s.setFlowDialog);
   const commandPaletteOpen = useUI((s) => s.commandPaletteOpen);
@@ -217,10 +222,30 @@ export function AppShell() {
   const covered = !isDesktop && (mobileNavOpen || mobileToolsOpen);
   useEffect(() => conversationsShown(covered || !streamKeys ? [] : streamKeys.split("\n")), [covered, streamKeys]);
 
-  // Terminal-aware global keyboard shortcuts (Cmd/Ctrl + K, B, J, \, `)
+  // Terminal-aware global keyboard shortcuts (Cmd/Ctrl + K, B, J, \, `, and ? cheat sheet)
   // Never hijack Ctrl+B (tmux), Ctrl+K, Ctrl+J, Ctrl+\ when typing inside xterm!
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const active = document.activeElement as HTMLElement | null;
+      const inTerminal = Boolean(active?.closest(".xterm"));
+      if (
+        e.key === "?" &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !inTerminal &&
+        !(
+          active &&
+          (active.tagName === "INPUT" ||
+            active.tagName === "TEXTAREA" ||
+            active.tagName === "SELECT" ||
+            active.isContentEditable)
+        )
+      ) {
+        e.preventDefault();
+        setShortcutsOpen(!useUI.getState().shortcutsOpen);
+        return;
+      }
       if (!(e.metaKey || e.ctrlKey)) return;
       const key = e.key.toLowerCase();
       if (key === "`") {
@@ -228,8 +253,6 @@ export function AppShell() {
         toggleTerminalDockedBottom();
         return;
       }
-      const active = document.activeElement as HTMLElement | null;
-      const inTerminal = Boolean(active?.closest(".xterm"));
       if (inTerminal && !e.metaKey) return;
       if (key === "k") {
         e.preventDefault();
@@ -249,7 +272,7 @@ export function AppShell() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isDesktop, setCommandPaletteOpen, toggleLeftSidebar, toggleRightSidebar, toggleSplitMode, toggleTerminalDockedBottom]);
+  }, [isDesktop, setCommandPaletteOpen, setShortcutsOpen, toggleLeftSidebar, toggleRightSidebar, toggleSplitMode, toggleTerminalDockedBottom]);
 
   // The bottom-docked terminal works in the workspace the tools sidebar shows.
   const rawToolsScope = useUI((s) => s.toolsScope);
@@ -702,6 +725,11 @@ export function AppShell() {
         {snippetsOpen && (
           <ErrorBoundary scope="프롬프트 스니펫" onClose={() => setSnippetsOpen(false)}>
             <SnippetManagerModal />
+          </ErrorBoundary>
+        )}
+        {shortcutsOpen && (
+          <ErrorBoundary scope="키보드 단축키" onClose={() => setShortcutsOpen(false)}>
+            <ShortcutsModal />
           </ErrorBoundary>
         )}
       </Suspense>

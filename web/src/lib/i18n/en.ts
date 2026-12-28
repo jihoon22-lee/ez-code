@@ -50,6 +50,7 @@ export const enMessages: MessageCatalog = {
   "settings.theme.system": "System",
   "settings.theme.dark": "Dark",
   "settings.theme.light": "Light",
+  "settings.theme.highContrast": "High Contrast",
   "settings.perf.title": "Performance · Low-Spec / CPU Rendering",
   "settings.perf.cpuLabel": "CPU Saver mode (disable animations, blur, shadows)",
   "settings.perf.cpuDesc": "Reduces CPU load on headless PCs or remote displays by disabling animations, blur, shadows, terminal cursor blink, and live streaming syntax highlights.",
@@ -61,6 +62,9 @@ export const enMessages: MessageCatalog = {
   "settings.notify.desc": "Shows a browser notification when a run finishes or asks for approval while you are in another tab.",
   "settings.externalEditor.title": "Open in External Editor",
   "settings.shortcuts.title": "Keyboard Shortcuts",
+  "settings.shortcuts.openCheatSheet": "Full Cheat Sheet (?)",
+  "shortcuts.title": "Keyboard Shortcuts",
+  "shortcuts.hint": "Press ? anywhere outside text inputs or terminals to toggle this cheat sheet.",
   "settings.browsers.title": "Paired Local Browsers",
   "settings.browsers.logout": "Log out this browser",
 

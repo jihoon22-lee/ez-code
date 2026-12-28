@@ -139,6 +139,54 @@
   --chart-axis: rgba(15, 23, 42, 0.2);
 }
 
+/* WCAG AAA High-Contrast Theme — crisp contrast (>= 10:1 body, visible borders & focus rings) */
+:root[data-theme="high-contrast"] {
+  color-scheme: dark;
+  --bg: #000000;
+  --panel: #0a0a0c;
+  --panel2: #141418;
+  --panel3: #1e1e26;
+  --border: rgba(255, 255, 255, 0.42);
+  --border2: rgba(255, 255, 255, 0.72);
+  --text: #ffffff;
+  --dim: #e5e7eb;
+  --faint: #d1d5db;
+
+  --accent: #7dd3fc;
+  --accent-fg: #000000;
+  --violet: #d8b4fe;
+  --green: #86efac;
+  --red: #fda4af;
+  --yellow: #fde047;
+  --cyan: #67e8f9;
+  --folder: #e2e8f0;
+
+  --code-bg: #050507;
+  --term: #000000;
+  --term-fg: #ffffff;
+  --scrim: rgba(0, 0, 0, 0.82);
+  --scrollbar: rgba(255, 255, 255, 0.42);
+  --scrollbar-hover: rgba(255, 255, 255, 0.72);
+
+  --series-1: #7dd3fc;
+  --series-2: #fdba74;
+  --series-3: #6ee7b7;
+  --series-4: #f0abfc;
+  --series-5: #fde047;
+  --series-6: #c4b5fd;
+  --series-7: #86efac;
+  --series-8: #fda4af;
+  --series-other: #cbd5e1;
+  --chart-neutral: #cbd5e1;
+  --chart-grid: rgba(255, 255, 255, 0.24);
+  --chart-axis: rgba(255, 255, 255, 0.65);
+}
+
+:root[data-theme="high-contrast"] :focus-visible {
+  outline: 2px solid #ffffff !important;
+  outline-offset: 2px !important;
+}
+
 @theme inline {
   --color-bg: var(--bg);
   --color-panel: var(--panel);

@@ -147,6 +147,7 @@ const CASES: Record<ActionName, { args: unknown[]; changes: string[]; updates: n
   setProjectSettingsId: { args: ["p1"], changes: ["projectSettingsId"], updates: 1, stores: false },
   setPresetsDialog: { args: [{}], changes: ["presetsDialog"], updates: 1, stores: false },
   setSnippetsOpen: { args: [true], changes: ["snippetsOpen"], updates: 1, stores: false },
+  setShortcutsOpen: { args: [true], changes: ["shortcutsOpen"], updates: 1, stores: false },
   setCollaborateSessionKey: { args: ["a~1", "compare"], changes: ["collaborateSessionKey", "collaborateAction"], updates: 1, stores: false },
 };
 
