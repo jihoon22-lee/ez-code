@@ -2,16 +2,18 @@
 
 ez-code는 PC와 모바일에서 여러 프로젝트의 OpenCode V2, Pi, OMP, Codex, Claude Code, Antigravity와 그 밖의 ACP 지원 CLI 세션을 한 화면에서 관리합니다. Daemon이 각 Provider와 세션, 터미널, 워크트리의 실행 상태를 관리합니다.
 
-[English README](README.en.md) · [5분 빠른 시작](docs/guides/getting-started.md) · [v0.13.0 설치 및 운영](#v0130-설치-및-운영) · [Provider 버전 호환성](docs/compatibility.md) · [문제 해결](docs/guides/troubleshooting.md) · [릴리스 노트](release-notes/v0.13.0.md) · [변경과 검증 결과](ROADMAP.md)
+[English README](README.en.md) · [5분 빠른 시작](docs/guides/getting-started.md) · [v0.14.0 설치 및 운영](#v0140-설치-및-운영) · [Provider 버전 호환성](docs/compatibility.md) · [문제 해결](docs/guides/troubleshooting.md) · [릴리스 노트](release-notes/v0.14.0.md) · [변경과 검증 결과](ROADMAP.md)
 
-## v0.13.0 · 전 Provider 연속 버전 지원, 호환성 상세 모달과 자동 검증
+## v0.14.0 · 개인·오픈소스 상용화 수준 성능·안정성·Git 마감·온보딩·i18n
 
-- **[다중 Provider 연속 범위 지원](#다중-provider-버전-호환성-및-사내-바이너리)** · OpenCode V2(`>= 2.2.5 < 3.0.0`), Pi(`>= 1.10.0 < 2.0.0`), OMP(`>= 19.8.0 < 20.0.0`), Codex(`>= 0.180.0 < 1.0.0`), Claude Code(`>= 2.1.357 < 3.0.0`)의 지원 범위 안에서 시작 시 기능별 계약·프로브를 자동으로 확인해 통과 기능을 켭니다. Pi `1.12.0`과 OMP `19.8.14`를 최신 검증 앵커로 승격했습니다.
-- **호환성 상세 모달·CLI·자동 생성 문서** · Provider 카드와 진단 화면에서 5단계 호환성 배지, 기능별 판정 출처·도입 버전·제한 사유와 버전별 변경 이력(`GET /api/compatibility`)을 봅니다. CLI는 `./scripts/dev provider compat`로 조회하고, [Provider 버전 호환성 매트릭스](docs/compatibility.md)를 단일 매니페스트에서 자동 생성·CI 검증합니다.
-- **보안 경계 신뢰 옵트인과 주간 카나리** · 비고정·사내 OpenCode 빌드에서는 보안 경계 기능(읽기 전용 리뷰·프로젝트 경계)을 명시적으로 신뢰 옵트인할 수 있고, 메이저 변경 또는 권한 계약 불일치 시 자동 해제합니다. 신규 설치 권장 `latest` 프리셋과 OpenCode·Pi·OMP·Codex 주간 업스트림 카나리를 더했습니다.
-- **기존 인스턴스 업데이트** · 활성 작업을 확인한 뒤 Daemon, Gateway 순서로 전환하고 열어 둔 탭을 새로고침하세요. [업데이트와 원복](#로컬-릴리스-설치와-업데이트)
+- **성능 · 인덱싱 · 검색 고도화** · 16 MiB LRU 세션 캐시, 5분 휴면 터미널 언마운트·재연결, 로컬 Markdown/Shiki Web Worker, JSONL 바이트 오프셋 페이징, `fsnotify` 64K 워크스페이스 트리 캐시, 128 KiB 청크 FTS5 전역 검색(`search-v2`)과 `/` 프롬프트 스니펫(`snippets-v1`)을 더했습니다.
+- **무중단 안정성 · Git 실전 마감 · 멀티 탭 편집기** · Linux Detached PTY(`pty-host`)로 Daemon 재시작 중에도 열린 터미널을 유지하고, Drain 모드(`--drain`), 일간 검증 SQLite 자동 백업(최근 7개)을 도입했습니다. Git Hunk 부분 스테이징·3-Way 충돌 해결기·브랜치 관리, 최대 12개 멀티 탭 파일 편집기(`Ctrl/Cmd+F` 파일 내 검색), VS Code/Cursor/Zed 1클릭 열기를 지원합니다.
+- **1분 온보딩 · QR 모바일 페어링 · 개인 예산 · 경량 `en`/`ko` i18n** · 공식 CLI 읽기 전용 자동 감지 마법사, `./scripts/dev open` 60초 단발 접속, 로컬 SVG QR 모바일 페어링, 앱 내 업데이터/Drain 제어, Provider 보고·로컬 추정 비용 분리 및 개인 지출 예산 경고(100% 도달 시 자동 예약·재시도만 일시 중지), 브라우저 언어 자동 감지 `en`/`ko` i18n, 고대비(WCAG AAA) 테마와 `?` 단축키 치트시트를 추가했습니다.
+- **기존 인스턴스 업데이트** · Drain 모드로 새 작업을 잠시 멈춘 뒤 Daemon, Gateway 순서로 전환하세요(열린 Detached 터미널은 유지됩니다). [업데이트와 원복](#로컬-릴리스-설치와-업데이트)
 
 ## 이전 버전
+
+- **v0.13.0** · OpenCode V2, Pi, OMP, Codex, Claude Code 연속 Semver 지원, 호환성 상세 모달과 자동 생성 매트릭스를 도입했습니다. [릴리스 노트](release-notes/v0.13.0.md)
 
 - **v0.12.1** · 작업·메모 생성 재시도 안전성, 긴 대화·검색·zstd 정적 자산 성능과 장애 복구를 개선했습니다. [릴리스 노트](release-notes/v0.12.1.md)
 - **v0.12.0** · 세션의 진행 상태와 작업·메모를 한곳에서 보고, [작업에서 PR까지](#작업에서-pr까지) 이어서 진행합니다. Codex, Claude Code와 ACP 지원 CLI를 등록할 수 있습니다. [릴리스 노트](release-notes/v0.12.0.md)
@@ -19,14 +21,14 @@ ez-code는 PC와 모바일에서 여러 프로젝트의 OpenCode V2, Pi, OMP, Co
 - **v0.10.5** · 프로젝트 경계, 응답 시간 집계, CPU 절약 모드와 저장소 성능을 개선했습니다. [릴리스 노트](release-notes/v0.10.5.md)
 - **v0.10.4 이하** · 버전마다 바뀐 점은 [이전 버전의 주요 변화](docs/roadmap/changes.md)에 모았습니다.
 
-## v0.13.0 설치 및 운영
+## v0.14.0 설치 및 운영
 
 배포 대상은 x86_64 Linux이며 Ubuntu WSL2에서 검증합니다. 배포 바이너리에는 Daemon, Gateway와 로컬 정적 웹 앱(CDN 의존성 0)이 들어 있습니다. 설치에는 Python 3.12 이상, Git, curl, tar 및 sha256sum이 필요합니다. Tailscale은 모바일 HTTPS 접속을 사용할 때 추가합니다.
 
 ```sh
 # 같은 릴리스의 SHA256SUMS와 압축 파일을 같은 폴더에 두고 실행합니다.
-sha256sum -c SHA256SUMS && tar -xzf ez-code-v0.13.0-linux-amd64.tar.gz
-cd ez-code-v0.13.0-linux-amd64
+sha256sum -c SHA256SUMS && tar -xzf ez-code-v0.14.0-linux-amd64.tar.gz
+cd ez-code-v0.14.0-linux-amd64
 ```
 
 **처음 설치할 때**는 인스턴스 경로를 지정하고 프리셋을 선택합니다. 신규 설치에는 최신 검증 버전을 설치하는 `latest` 또는 직접 관리하는 CLI만 등록하는 `external`을 권장합니다(기존 설치와의 호환을 위해 기본값 `dual-v2`와 다중 버전 프리셋을 유지합니다). 별도 벤치마크 서비스나 `bench.json`은 필요하지 않습니다. Pi, OMP, Codex, Claude Code, Antigravity 등 다른 CLI는 설치 후 Provider 관리 화면에서 별도로 등록합니다. Provider별 지원 Semver 범위와 버전별 기능 변화는 [Provider 버전 호환성 매트릭스](docs/compatibility.md)에서 확인하세요.
@@ -53,7 +55,7 @@ export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
 ./scripts/dev pair
 ```
 
-**기존 인스턴스를 업데이트할 때**는 [v0.13.0 릴리스 노트](release-notes/v0.13.0.md)와 [업데이트·롤백 절차](#로컬-릴리스-설치와-업데이트)를 확인하세요. 새 압축 파일을 푼 폴더에서 기존 인스턴스를 지정하고 활성 작업을 확인한 뒤 Daemon, Gateway 순서로 교체합니다. 저장소 변경은 해당 Provider를 정지한 뒤 진행하며 기존 세션 파일은 자동으로 옮겨지지 않습니다.
+**기존 인스턴스를 업데이트할 때**는 [v0.14.0 릴리스 노트](release-notes/v0.14.0.md)와 [업데이트·롤백 절차](#로컬-릴리스-설치와-업데이트)를 확인하세요. 새 압축 파일을 푼 폴더에서 기존 인스턴스를 지정하고 활성 작업을 확인한 뒤 Daemon, Gateway 순서로 교체합니다. 저장소 변경은 해당 Provider를 정지한 뒤 진행하며 기존 세션 파일은 자동으로 옮겨지지 않습니다.
 
 v0.7.1 이하에서 직접 업데이트하는 경로는 지원하지 않습니다. [v0.9.0의 안내](release-notes/v0.9.0.md)에 따라 먼저 v0.9.0으로 올리세요.
 
@@ -503,7 +505,7 @@ make start
 
 - `make setup`은 기본 프리셋인 `dual-v2`로 OpenCode 2.2.5와 2.4.3을 준비합니다.
 - `make setup PROVIDERS=penta-v2`는 고정한 다섯 버전을 모두 준비합니다. `quad-v2`는 2.6.3까지 네 버전, `triple-v2`는 2.5.1까지 세 버전을 사용합니다.
-- 한 버전만 준비할 때는 `make setup PROVIDERS=v2-263`처럼 [프리셋 표](#v0130-설치-및-운영)의 단독 프리셋을 선택하세요.
+- 한 버전만 준비할 때는 `make setup PROVIDERS=v2-263`처럼 [프리셋 표](#v0140-설치-및-운영)의 단독 프리셋을 선택하세요.
 
 기존 인스턴스에서 `make setup`을 다시 실행하면 등록된 Provider 구성을 유지합니다.
 
@@ -598,18 +600,18 @@ make start
 
 실행 파일과 정적 웹 번들은 Git 커밋 단위로 묶습니다. `manifest.json`에는 버전, 커밋·트리 ID, IPC 버전과 지원 기능, 파일별 SHA-256이 들어갑니다. 실행할 때는 Go Gateway가 웹 자산을 직접 제공합니다. 프런트엔드와 Go 라이브러리의 라이선스 고지는 번들의 `web/`에 포함됩니다.
 
-**이전 버전에서 업데이트할 때**는 새 압축 파일을 푼 디렉터리에서 현재 운영 중인 인스턴스를 지정합니다. Daemon을 교체하기 전에 활성 작업이 끝났는지 확인합니다. 기본 경로에서 v0.13.0으로 올린다면 다음과 같습니다.
+**이전 버전에서 업데이트할 때**는 새 압축 파일을 푼 디렉터리에서 현재 운영 중인 인스턴스를 지정합니다. Daemon을 교체하기 전에 활성 작업이 끝났는지 확인합니다. 기본 경로에서 v0.14.0으로 올린다면 다음과 같습니다.
 
 ```sh
 export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
 ./scripts/dev release stage ./app
 ./scripts/dev check-idle
-./scripts/dev release activate daemon v0.13.0
-./scripts/dev release activate gateway v0.13.0
+./scripts/dev release activate daemon v0.14.0
+./scripts/dev release activate gateway v0.14.0
 ./scripts/dev release status
 ```
 
-v0.12.1 Gateway는 새 Daemon과 함께 동작합니다. v0.13.0 Gateway는 `provider-compatibility-v1` 기능을 지원하는 Daemon이 필요합니다. 두 역할을 교체한 뒤 열어 둔 탭을 새로고침하세요.
+v0.13.0 Gateway는 새 Daemon과 함께 동작합니다. v0.14.0 Gateway는 `search-v2`, `snippets-v1`, `git-advanced-v1`, `onboarding-v1`, `updater-v1`, `budget-v1` 기능을 지원하는 Daemon이 필요합니다. 두 역할을 교체한 뒤 열어 둔 탭을 새로고침하세요.
 
 Gateway만 교체할 때는 활성 터미널이나 Agent 작업이 계속 진행됩니다. 실행 중인 Daemon에 새 Gateway가 쓰는 기능이 없으면 이유를 보이고 교체를 거절하며, 쓰던 Gateway는 그대로 둡니다. Daemon 교체는 접수를 잠그고 Native 실행·백그라운드 Job·대기 요청·PTY·워크플로를 확인한 뒤 SQLite를 백업합니다. 이전 버전으로 두 역할을 되돌릴 때는 Gateway를 먼저 롤백합니다.
 

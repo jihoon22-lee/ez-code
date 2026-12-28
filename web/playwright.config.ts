@@ -1,11 +1,11 @@
 import { defineConfig } from "@playwright/test";
 
-// Chromium unless a run names WebKit (scripts/test-stack does, for the specs
-// whose behavior differs between engines). Anything else is a typo, and a
-// typo must not quietly run Chromium again.
+// Chromium unless a run names WebKit or Firefox (scripts/test-stack and CI
+// exercise all three engines). Anything else is a typo, and a typo must not
+// quietly run Chromium again.
 const browser = process.env.EZ_PLAYWRIGHT_BROWSER || "chromium";
-if (browser !== "chromium" && browser !== "webkit") {
-  throw new Error(`EZ_PLAYWRIGHT_BROWSER must be chromium or webkit, not "${browser}"`);
+if (browser !== "chromium" && browser !== "webkit" && browser !== "firefox") {
+  throw new Error(`EZ_PLAYWRIGHT_BROWSER must be chromium, webkit, or firefox, not "${browser}"`);
 }
 
 export default defineConfig({

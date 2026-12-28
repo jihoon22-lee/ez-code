@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bell, ChevronRight, Code2, Cpu, Globe, Keyboard, Laptop, LayoutGrid, LogOut, Monitor, Moon, Server, Sun, Trash2, UserCog } from "lucide-react";
+import { Bell, ChevronRight, Code2, Contrast, Cpu, Globe, Keyboard, Laptop, LayoutGrid, LogOut, Monitor, Moon, Server, Sun, Trash2, UserCog } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import { EXTERNAL_EDITOR_OPTIONS, type ExternalEditorPreset } from "../../lib/external-editor";
 import type { LocalePreference } from "../../lib/i18n";
@@ -45,6 +45,7 @@ export function SettingsModal() {
   const features = useAppStore((s) => s.features);
   const openProviders = useUI((s) => s.openProviders);
   const setPresetsDialog = useUI((s) => s.setPresetsDialog);
+  const setShortcutsOpen = useUI((s) => s.setShortcutsOpen);
 
   function toggleRichUIGuide(next: boolean) {
     setRichUIGuide(next);
@@ -127,6 +128,7 @@ export function SettingsModal() {
     { id: "system", label: t("settings.theme.system"), icon: <Monitor size={13} /> },
     { id: "dark", label: t("settings.theme.dark"), icon: <Moon size={13} /> },
     { id: "light", label: t("settings.theme.light"), icon: <Sun size={13} /> },
+    { id: "high-contrast", label: t("settings.theme.highContrast"), icon: <Contrast size={13} /> },
   ];
 
   const localeOptions: { id: LocalePreference; label: string }[] = [
@@ -180,7 +182,7 @@ export function SettingsModal() {
         {/* Theme */}
         <div className="space-y-2">
           <div className="text-[12px] font-semibold text-dim">{t("settings.theme.title")}</div>
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-2 gap-1.5">
             {themeOptions.map((opt) => (
               <button
                 key={opt.id}
@@ -288,8 +290,20 @@ export function SettingsModal() {
 
         {/* Shortcuts */}
         <div className="space-y-2">
-          <div className="flex items-center gap-1.5 text-[12px] font-semibold text-dim">
-            <Keyboard size={13} /> 단축키
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-[12px] font-semibold text-dim">
+              <Keyboard size={13} /> {t("settings.shortcuts.title")}
+            </div>
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => {
+                setOpen(false);
+                setShortcutsOpen(true);
+              }}
+            >
+              {t("settings.shortcuts.openCheatSheet")}
+            </Button>
           </div>
           <div className="rounded-lg bg-panel2/60 border border-border divide-y divide-border text-[12px]">
             {[

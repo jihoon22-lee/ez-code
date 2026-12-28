@@ -204,3 +204,27 @@
 **한계**
 
 - 상세 도구 패널(Git·진단·작업 보드 등)의 일부 보조 레이블은 한국어 폴백을 유지하며 핵심 내비게이션·개요·설정·페어링·예산·구조화 에러 중심으로 `en`/`ko` 전환을 우선 적용했다. Firefox 3-브라우저 CI, WCAG 2.1 AA 전 화면 접근성·고대비 테마·단축키 치트시트, Go 파서 퍼징, 일괄 스크린샷 검토와 `v0.14.0` 릴리스 마무리는 Phase 7에서 진행한다.
+
+## v0.14.0 · Phase 7 · Firefox 3-엔진 CI, WCAG 2.1 AA·고대비·단축키, Go 파서 퍼징과 `v0.14.0` 릴리스
+
+**변경**
+
+- **WCAG AAA 고대비 테마, 접근성 수정 & `?` 단축키 치트시트**: `web/src/theme.css`, `ui-persist.ts`, `shared-preferences.ts`, `dialogs.ts`, `seams.test.ts`, `SettingsModal.tsx`, `ShortcutsModal.tsx`(지연 로드), `AppShell.tsx`에 고대비 테마(`high-contrast`, 본문 대비 `>= 10:1`·2px 포커스 링), 입력창/터미널 외부에서 `?`로 여는 키보드 단축키 치트시트 모달을 추가했다. 전 화면 접근성 감사에서 발견한 `Switch`(`role="switch"`) 버튼의 누락된 `aria-label={label}`을 `web/src/ui/primitives.tsx`에서 수정했다.
+- **전 화면 WCAG 2.1 AA 감사 & Firefox 3-브라우저 CI**: `web/tests/a11y-full.pw.ts`(개요·단축키·설정·QR/업데이터·사용량/예산·세션/편집기·Git/3-Way 충돌 해결기 — 데스크톱 `1440×900` 및 모바일 `390×844`, 한국어·영어·고대비 전 구간 검증 + 일괄 스크린샷 캡처), `web/playwright.config.ts`(`firefox` 엔진 허용) 및 `.github/workflows/ci.yml`(`frontend` 잡에서 Chromium + Firefox로 `a11y-full.pw.ts`, `mobile-a11y.pw.ts` 실행 — 기존 WebKit과 합쳐 3-엔진 CI 완성)을 구성했다.
+- **Go 파서 퍼징**: `internal/acp/fuzz_test.go`(`FuzzACPConnRead`)와 `internal/ade/fuzz_parsers_test.go`(`FuzzParseJSONLIndexLine`, `FuzzGitParsers`, `FuzzSplitMessageForIndex`, `FuzzSemverAndPricingMatch`)를 추가해 외부 CLI JSON-RPC·JSONL·Git·UTF-8 청킹·Semver/단가 파서의 패닉·무한루프·UTF-8 손상 없음을 검증했다.
+- **`v0.14.0` 버전 갱신 & 릴리스 노트**: `internal/ade/version.go`, `web/package.json`, `README.md`, `release-notes/v0.14.0.md`를 `v0.14.0`으로 갱신했다.
+
+**검증**
+
+- **Go 퍼징 · 정적 검사**: `gofmt -l .`, `go vet -tags sqlite_fts5 ./...`, `ruff check .`, `python3 scripts/check-release-docs.py`(v0.14.0 설치·11개 프리셋·44개 문서 118개 로컬 링크 통과) 및 5개 Go 퍼저 각 5초 실행 전원 패닉 0건:
+  - `FuzzACPConnRead`: 126,859회 실행(신규 130건) · `FuzzParseJSONLIndexLine`: 6,421회 · `FuzzGitParsers`: 5,169회 · `FuzzSplitMessageForIndex`: 8,633회 · `FuzzSemverAndPricingMatch`: 7,430회.
+- **`make perf-check` 최종 v0.14.0 지표**:
+  - 초기 JS 번들: `raw 780,561B / gzip 247,896B (<=250KB) / zstd 214,314B (<=220KB)`(CDN 0건).
+  - `memory-soak.pw.ts`(36세션×60턴, 40회 전환, 4터미널×1,200줄): 워밍업 후 `12.92 MB` → 세션 전환 후 `14.99 MB`(+16.02% 상한 내) → 터미널 후 `17.75 MB`, 활성 xterm `1`개(`problems: []`).
+  - `session-list.pw.ts`(200세션·20실행·650작업, 4× CPU 스로틀): 데스크톱 `receivedToOverview p50 2.6 ms / p95 12.7 ms`, 모바일 `p50 2.3 ms / p95 10.7 ms`, 유휴 Long Task `0`건.
+  - Go 벤치마크: `BenchmarkCoreSSEBrokerPublish` `0 B/op · 0 allocs/op`, `BenchmarkSearchDistribution(1000)` `19.6~30.9 ms`.
+- **접근성 · UI · 테스트**: `Phase7Polish.test.tsx`, `i18n.test.tsx`, `seams.test.ts`, `text-size.test.ts`, `pane-terms.test.tsx`(5개 스위트 104개 테스트) 및 `a11y-full.pw.ts`(데스크톱 `1440×900` + 모바일 `390×844` 12장 스크린샷 캡처, 미레이블 버튼 0개, 가로 넘침 0px, 고대비 `>= 10:1`, 콘솔 오류 0건) 통과.
+
+**한계**
+
+- 로컬 WSL/Linux 개발 환경에 Playwright Firefox 바이너리가 사전 설치되지 않아 Firefox 3-엔진 실행은 CI(`Web build and tests`)에서 검증한다. `v0.14.0` 배포 태그는 사용자의 일괄 스크린샷 검토 및 최종 PR 병합 승인 후 생성한다.

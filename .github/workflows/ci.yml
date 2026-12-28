@@ -354,7 +354,7 @@ jobs:
       - run: pnpm -C web lint
       - run: pnpm -C web build && pnpm -C web test:coverage
       # Shared runners check the fixtures, never gate on wall-clock percentiles.
-      - name: Check entry size and exercise the rendering benchmarks
+      - name: Check entry size, 3-engine accessibility (Chromium + Firefox) and rendering benchmarks
         working-directory: web
         env:
           EZ_CODE_CPU_BENCH: '1'
@@ -363,10 +363,14 @@ jobs:
           EZ_CODE_LIST_BENCH_TASKS: '650'
           EZ_CODE_MEMORY_BENCH: '1'
           EZ_CODE_MEMORY_BENCH_CYCLES: '30'
+          EZ_CODE_A11Y_FULL: '1'
+          EZ_CODE_TEST_MOBILE: '1'
         run: |
           node tests/entry-size.mjs
           pnpm exec playwright install --with-deps --only-shell chromium
-          pnpm exec playwright test cpu-rendering.pw.ts session-list.pw.ts memory-soak.pw.ts --output "$RUNNER_TEMP/benchmarks"
+          pnpm exec playwright install --with-deps firefox
+          pnpm exec playwright test cpu-rendering.pw.ts session-list.pw.ts memory-soak.pw.ts a11y-full.pw.ts --output "$RUNNER_TEMP/benchmarks"
+          EZ_PLAYWRIGHT_BROWSER=firefox pnpm exec playwright test a11y-full.pw.ts mobile-a11y.pw.ts --output "$RUNNER_TEMP/firefox-a11y"
 
   packages:
     name: Release packages (${{ matrix.shard }})

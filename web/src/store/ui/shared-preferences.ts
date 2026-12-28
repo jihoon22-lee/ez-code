@@ -8,7 +8,7 @@ import { resolveLocale, type LocalePreference } from "../../lib/i18n";
 import { toast } from "../toast-store";
 import type { UISlice, UIStore } from "./state";
 
-export type ThemeMode = "system" | "dark" | "light";
+export type ThemeMode = "system" | "dark" | "light" | "high-contrast";
 
 /**
  * State that is one value for the user, not for a browser tab
@@ -315,6 +315,6 @@ export function applyDocumentPreferences(theme: ThemeMode, reducedMotion: boolea
   }
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) {
-    meta.setAttribute("content", resolved === "light" ? "#f8f7f4" : "#0c0c0e");
+    meta.setAttribute("content", resolved === "light" ? "#f8f7f4" : resolved === "high-contrast" ? "#000000" : "#0c0c0e");
   }
 }

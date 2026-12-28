@@ -14,7 +14,7 @@ export const UI_STORAGE_VERSION = 1;
 export const MAX_FLAG_ENTRIES = 200;
 const MAX_ID_LENGTH = 200;
 
-export type PersistedTheme = "system" | "dark" | "light";
+export type PersistedTheme = "system" | "dark" | "light" | "high-contrast";
 // A web before v0.9.1 does not know "surfaces": it drops the saved value and opens "files".
 export type PersistedRightTab = "files" | "git" | "github" | "usage" | "extensions" | "terminal" | "surfaces" | "media";
 
@@ -69,7 +69,7 @@ export function sanitizePersistedUI(raw: unknown, layout?: PaneLayout): Partial<
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
   const s = raw as Record<string, unknown>;
   const out: Partial<PersistedUI> = {};
-  if (s.theme === "system" || s.theme === "dark" || s.theme === "light") out.theme = s.theme;
+  if (s.theme === "system" || s.theme === "dark" || s.theme === "light" || s.theme === "high-contrast") out.theme = s.theme;
   if (s.locale === "auto" || s.locale === "ko" || s.locale === "en") out.locale = s.locale;
   if (typeof s.reducedMotion === "boolean") out.reducedMotion = s.reducedMotion;
   if (typeof s.desktopNotifications === "boolean") out.desktopNotifications = s.desktopNotifications;
