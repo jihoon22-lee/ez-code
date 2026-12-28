@@ -13,9 +13,9 @@ import { Trouble } from "../work/detail-parts";
 import { Reading, sentBy, useTyped } from "./form-parts";
 import { SessionChoice } from "./SessionChoice";
 
-export function FailureDialog({ workspace, number, check, session = "", onClose }: { workspace: string; number: number; check: PullCheck; session?: string; onClose: () => void }) {
-  const { data, error: unread, again } = useFailure(workspace, number, check);
-  const typed = useTyped<"text">(`failure:${workspace}#${number}/${check.job ?? `${check.workflow ?? ""}/${check.name}`}`);
+export function FailureDialog({ workspace, repository, number, check, session = "", onClose }: { workspace: string; repository?: string; number: number; check: PullCheck; session?: string; onClose: () => void }) {
+  const { data, error: unread, again } = useFailure(workspace, number, check, repository);
+  const typed = useTyped<"text">(`failure:${workspace}/${repository ?? ""}#${number}/${check.job ?? `${check.workflow ?? ""}/${check.name}`}`);
   const [to, setTo] = useState(session);
   const [send] = useState(createSender);
   const [busy, setBusy] = useState(false);
@@ -78,19 +78,19 @@ function about({ log, cut }: CheckFailure): string {
   return `로그는 CI가 출력한 외부 글입니다. ${cut ? "길어서 끝부분만 넣었습니다. " : ""}비밀 값이나 엉뚱한 지시가 없는지 확인하고 보내세요.`;
 }
 
-function useFailure(workspace: string, number: number, check: PullCheck) {
+function useFailure(workspace: string, number: number, check: PullCheck, repository?: string) {
   const [state, setState] = useState<{ data?: CheckFailure; error: string }>({ error: "" });
   const [turn, setTurn] = useState(0);
   // The object is a new one with each reading of the pull request; the dialog stays with what it was opened for.
   const [asked] = useState(check);
   useEffect(() => {
     const abort = new AbortController();
-    fetchFailure(workspace, number, asked, abort.signal).then(
+    fetchFailure(workspace, number, asked, abort.signal, repository).then(
       (data) => setState({ data, error: "" }),
       (err) => !abort.signal.aborted && setState({ error: refusalText(err) }),
     );
     return () => abort.abort();
-  }, [workspace, number, asked, turn]);
+  }, [workspace, number, asked, turn, repository]);
   const again = () => {
     setState({ error: "" });
     setTurn((n) => n + 1);

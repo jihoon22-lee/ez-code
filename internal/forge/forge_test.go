@@ -21,7 +21,7 @@ func answering(t *testing.T, answer string, exit int) (Client, string) {
 	if err := os.WriteFile(filepath.Join(dir, "answer"), []byte(answer), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return Client{func(ctx context.Context, args ...string) (*exec.Cmd, error) {
+	return Client{Command: func(ctx context.Context, args ...string) (*exec.Cmd, error) {
 		script := fmt.Sprintf(`printf '%%s\n' "$@" > args; cat > input; cat answer; exit %d`, exit)
 		cmd := exec.CommandContext(ctx, "/bin/sh", append([]string{"-c", script, "gh"}, args...)...)
 		cmd.Dir = dir
@@ -101,7 +101,7 @@ func TestProblems(t *testing.T) {
 			t.Errorf("until %v", e.Until)
 		}
 	}
-	none := Client{func(ctx context.Context, args ...string) (*exec.Cmd, error) {
+	none := Client{Command: func(ctx context.Context, args ...string) (*exec.Cmd, error) {
 		return exec.CommandContext(ctx, "ez-no-such-gh"), nil
 	}}
 	if _, _, err := none.Read(t.Context(), "o/r", nil); !Missing.Is(err) {

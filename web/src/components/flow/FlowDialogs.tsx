@@ -23,7 +23,7 @@ export function FlowDialogs() {
     case "merge":
       return <MergeDialog workspace={dialog.workspace} onClose={close} />;
     case "failure":
-      return <FailureDialog workspace={dialog.workspace} number={dialog.number} check={dialog.check} session={dialog.session} onClose={close} />;
+      return <FailureDialog workspace={dialog.workspace} repository={dialog.repository} number={dialog.number} check={dialog.check} session={dialog.session} onClose={close} />;
     case "worktrees":
       return <WorktreesDialog project={dialog.project} onClose={close} />;
     case "reclaim":

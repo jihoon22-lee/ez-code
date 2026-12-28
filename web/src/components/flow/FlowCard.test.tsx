@@ -37,7 +37,7 @@ it("leads from a failed CI check to the session, and offers no merge that GitHub
   await vi.waitFor(() => expect(row("CI").textContent).toContain("검사 2개 중 1개 실패"));
   expect(row("병합").querySelector("button")).toBeNull();
   await click("test 고치게 하기");
-  expect(useUI.getState().flowDialog).toEqual({ kind: "failure", workspace: "w", number: 12, check: ciOf("failed", "test"), session: session.key });
+  expect(useUI.getState().flowDialog).toEqual({ kind: "failure", workspace: "w", repository: pullOf({}).repository, number: 12, check: ciOf("failed", "test"), session: session.key });
 });
 
 it("asks GitHub nothing before the user connects the Project", async () => {

@@ -15,10 +15,13 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"ez-code/internal/githubhost"
 )
 
 // Client is GitHub as the user of the host sees it.
 type Client struct {
+	Host string // web host; empty keeps the github.com default
 	// Command prepares the host's gh with arguments.
 	Command func(ctx context.Context, args ...string) (*exec.Cmd, error)
 }
@@ -59,11 +62,18 @@ var errAnswer = &Error{Problem: Unreachable, Message: "the answer is cut or not 
 // send makes one request. Its answer is given to take, status and all; a
 // refusal comes back as an *Error.
 func (c Client) send(ctx context.Context, method, path string, body any, take func(io.Reader) error) error {
-	args := []string{"api", "-i", "--hostname", "github.com", "--method", method,
-		"-H", "Accept: application/vnd.github+json", "-H", "X-GitHub-Api-Version: 2026-03-10"}
+	host, err := githubhost.Selected(c.Host)
+	if err != nil {
+		return err
+	}
+	args := []string{"api", "-i", "--hostname", host, "--method", method, "-H", "Accept: application/vnd.github+json"}
+	// Enterprise Server releases do not necessarily support the public
+	// cloud's pinned API version. Use the appliance's default there.
+	if host == githubhost.Public {
+		args = append(args, "-H", "X-GitHub-Api-Version: 2026-03-10")
+	}
 	var input []byte
 	if body != nil {
-		var err error
 		if input, err = json.Marshal(body); err != nil {
 			return err
 		}

@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"ez-code/internal/commands"
+	"ez-code/internal/githubhost"
 )
 
 // workspaceFlow is how far the work in a Workspace has come: what has changed
@@ -16,7 +17,7 @@ import (
 // GitHub. The pull request of its branch comes on its own (pullView).
 type workspaceFlow struct {
 	Git        bool   `json:"git"`
-	Repository string `json:"repository,omitempty"` // owner/name of origin on GitHub
+	Repository string `json:"repository,omitempty"` // [host/]owner/name of registered GitHub origin
 	Login      bool   `json:"login,omitempty"`      // the user lets ez-code ask GitHub about it
 	Branch     string `json:"branch,omitempty"`     // "" when none is checked out
 	Default    string `json:"default,omitempty"`    // the branch that work goes back to
@@ -114,7 +115,7 @@ func (s *State) showFlow(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *State) flow(ctx context.Context, project Project, ws Workspace) (workspaceFlow, error) {
-	flow := workspaceFlow{Login: project.GitHubLogin, Checks: []flowCheck{}}
+	flow := workspaceFlow{Checks: []flowCheck{}}
 	root, err := openWorkspaceRoot(ws.Directory)
 	if err != nil {
 		return flow, err
@@ -130,6 +131,7 @@ func (s *State) flow(ctx context.Context, project Project, ws Workspace) (worksp
 			return flow, err
 		}
 	}
+	flow.Login = project.githubConnected(flow.Repository)
 	return flow, s.flowChecks(ctx, project, ws, &flow)
 }
 
@@ -145,7 +147,10 @@ func (s *State) flowPlace(ctx context.Context, g gitWorkspace, ws Workspace, flo
 		return err
 	}
 	if repository, err := workspaceRepository(ctx, ws); err == nil {
-		flow.Repository = repository
+		host, _ := githubhost.Split(repository)
+		if s.registry.githubRegistered(ctx, host) {
+			flow.Repository = repository
+		}
 	}
 	source, start := "", ""
 	if s.registry != nil {

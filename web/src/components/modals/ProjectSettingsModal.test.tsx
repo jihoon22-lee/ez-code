@@ -123,3 +123,23 @@ it("binds a wide-folder confirmation to the submitted worktree path", async () =
   expect(writes().map(c => c.body)).toEqual([{ directory: "/work" }, { directory: "/work/topic" }]);
   expect(field.value).toBe("");
 });
+
+it("turns automatic PR and CI reads on only for the origin's host and allows turning them off", async () => {
+  const host = "code.example";
+  useAppStore.setState({ features: ["github-hosts-v1"] });
+  answer = ({ url, body }) => {
+    if (url.endsWith("/github/connection")) return { host, repository: host + "/team/app", registered: true, login: false };
+    if (url === "/api/projects/p") {
+      const saved = { ...project, githubLogin: body.githubLogin === true, githubLoginHost: body.githubLogin ? host : undefined };
+      useAppStore.setState({ projects: [saved] });
+      return saved;
+    }
+    return {};
+  };
+  await open();
+  expect(document.body.textContent).toContain(host + "/team/app");
+  await click("자동 조회 켜기");
+  expect(writes()[0].body).toEqual({ githubLogin: true, githubHost: host });
+  await click("자동 조회 끄기");
+  expect(writes()[1].body).toEqual({ githubLogin: false });
+});

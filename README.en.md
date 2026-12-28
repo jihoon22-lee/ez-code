@@ -4,6 +4,12 @@
 
 [한국어 README](README.md) · [5-Minute Quickstart](docs/guides/getting-started.md) · [Provider Guide](docs/guides/providers.md) · [Mobile & Tailscale](docs/guides/mobile-tailscale.md) · [Troubleshooting](docs/guides/troubleshooting.md) · [Compatibility Matrix](docs/compatibility.en.md)
 
+## GitHub Enterprise
+
+In the next release, add the GitHub web domain under **Settings → GitHub servers**. The default remains `github.com`. For private repositories, use the host PC’s [GitHub CLI login](https://cli.github.com/manual/gh_auth_login) for that domain, for example `gh auth login --hostname git.corp.example`. Check the connection in Settings, then choose the server when cloning over HTTPS or open an existing project with an HTTPS or SSH `origin`.
+
+Automatic PR and CI reads are a separate project setting. Creating a PR also turns them on for the selected server. Removing the server disables those reads, preserves local files and task links, and leaves the CLI login untouched. The server list is shared by browsers paired to the same Daemon. See the [Korean setup guide](README.md#사내-github-서버-연결) for details.
+
 ## Why ez-code?
 
 - **One place for all coding CLIs**: Monitor running runs, pending permission approvals, Git worktrees, files, terminals, and token spend across projects and CLIs from a single Daemon.

@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"ez-code/internal/githubhost"
 )
 
 type githubViewer struct {
@@ -20,27 +22,20 @@ type githubViewer struct {
 }
 
 func publicGitHub() githubViewer {
-	return githubViewer{"https://api.github.com", &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(r *http.Request, via []*http.Request) error {
-		if r.URL.Scheme != "https" || r.URL.Host != "api.github.com" || len(via) > 2 {
-			return http.ErrUseLastResponse
-		}
-		return nil
-	}}}
+	return githubViewer{githubhost.API(githubhost.Public), &http.Client{Timeout: 12 * time.Second}}
 }
 
 func githubOrigin(raw string) (string, error) {
-	raw = strings.TrimSpace(raw)
-	if rest, ok := strings.CutPrefix(raw, "git@github.com:"); ok {
-		return repositoryName(strings.TrimSuffix(rest, ".git"))
+	repo, err := githubhost.Origin(raw)
+	if err != nil {
+		return "", errors.New("origin에서 GitHub 저장소를 확인할 수 없습니다.")
 	}
-	u, err := url.Parse(raw)
-	if err != nil || !strings.EqualFold(u.Hostname(), "github.com") || u.Port() != "" || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && u.Scheme != "ssh" && u.Scheme != "git") {
-		return "", errors.New("연결된 GitHub 저장소가 없습니다.")
-	}
-	return repositoryName(strings.TrimSuffix(strings.TrimPrefix(u.Path, "/"), ".git"))
+	return repo, nil
 }
 
 func workspaceRepository(ctx context.Context, ws Workspace) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, gitReadTimeout)
+	defer cancel()
 	root, err := openWorkspaceRoot(ws.Directory)
 	if err != nil {
 		return "", errors.New("이 작업 경로에서 Git 저장소를 찾을 수 없습니다.")
@@ -60,8 +55,8 @@ func workspaceRepository(ctx context.Context, ws Workspace) (string, error) {
 // as they do for Pull and Push (see repositoryConfigOverrides), and a
 // setting that refuses those refuses the gh command too: the error is then
 // the gitRemoteRefusal.
-func workspaceGitHubCommand(ctx context.Context, dir string, args ...string) (*exec.Cmd, error) {
-	cmd, err := hostGitHubCommand(ctx, args...)
+func workspaceGitHubCommand(ctx context.Context, dir, host string, args ...string) (*exec.Cmd, error) {
+	cmd, err := hostGitHubCommand(ctx, host, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -144,17 +139,21 @@ func (record githubRecord) view(repository, kind string, detail bool) obj {
 	if kind == "pulls" {
 		segment = "pull"
 	}
-	item := obj{"number": record.Number, "title": record.Title, "state": record.State, "updated": record.Updated, "author": record.User.Login, "url": fmt.Sprintf("https://github.com/%s/%s/%d", repository, segment, record.Number)}
+	item := obj{"number": record.Number, "title": record.Title, "state": record.State, "updated": record.Updated, "author": record.User.Login, "url": fmt.Sprintf("%s/%s/%d", githubhost.Web(repository), segment, record.Number)}
 	if detail {
 		item["body"] = record.Body
 	}
 	return item
 }
 
-func (viewer githubViewer) read(ctx context.Context, path string, authenticated bool) ([]byte, error) {
+func (viewer githubViewer) read(ctx context.Context, host, path string, authenticated bool) ([]byte, error) {
 	const maxResponse = 8 << 20
 	if authenticated {
-		cmd, err := hostGitHubCommand(ctx, "api", "--hostname", "github.com", "--method", "GET", "-H", "Accept: application/vnd.github+json", "-H", "X-GitHub-Api-Version: 2026-03-10", path)
+		args := []string{"api", "--hostname", host, "--method", "GET", "-H", "Accept: application/vnd.github+json"}
+		if host == githubhost.Public {
+			args = append(args, "-H", "X-GitHub-Api-Version: 2026-03-10")
+		}
+		cmd, err := hostGitHubCommand(ctx, host, append(args, path)...)
 		if err != nil {
 			return nil, err
 		}
@@ -172,14 +171,26 @@ func (viewer githubViewer) read(ctx context.Context, path string, authenticated 
 		}
 		return data, nil
 	}
+	if host != githubhost.Public {
+		viewer.endpoint = githubhost.API(host)
+	}
 	req, err := http.NewRequestWithContext(ctx, "GET", viewer.endpoint+path, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "ez-code")
 	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2026-03-10")
-	res, err := viewer.client.Do(req)
+	if host == githubhost.Public {
+		req.Header.Set("X-GitHub-Api-Version", "2026-03-10")
+	}
+	client := *viewer.client
+	client.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+		if len(via) > 2 || r.URL.Scheme != "https" || r.URL.Host != req.URL.Host || r.URL.User != nil || !strings.HasPrefix(r.URL.String(), viewer.endpoint+"/") {
+			return http.ErrUseLastResponse
+		}
+		return nil
+	}
+	res, err := client.Do(req)
 	if err != nil {
 		return nil, errors.New("GitHub API에 연결할 수 없습니다.")
 	}
@@ -195,6 +206,7 @@ func (viewer githubViewer) read(ctx context.Context, path string, authenticated 
 }
 
 func (s *State) githubRoutes(mux *http.ServeMux, viewer githubViewer) {
+	s.githubHostRoutes(mux)
 	mux.HandleFunc("POST /api/workspaces/{workspace}/github/{kind}", func(w http.ResponseWriter, r *http.Request) {
 		kind := r.PathValue("kind")
 		if kind != "issues" && kind != "pulls" {
@@ -202,9 +214,9 @@ func (s *State) githubRoutes(mux *http.ServeMux, viewer githubViewer) {
 			return
 		}
 		var in struct {
-			UseGitHubLogin bool
-			Page, Number   int
-			State          string
+			UseGitHubLogin    bool
+			Page, Number      int
+			State, Repository string
 		}
 		if !input(w, r, &in) {
 			return
@@ -231,14 +243,24 @@ func (s *State) githubRoutes(mux *http.ServeMux, viewer githubViewer) {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}
+		if !s.checkGitHubRepository(w, r, repo, in.Repository) {
+			return
+		}
+		host, slug := githubhost.Split(repo)
+		read := func(path string) ([]byte, error) {
+			if !s.registry.githubRegistered(ctx, host) {
+				return nil, errGitHubUnregistered
+			}
+			return viewer.read(ctx, host, "/repos/"+slug+"/"+path, in.UseGitHubLogin)
+		}
 		const perPage = 30
-		path := "/repos/" + repo + "/" + kind
+		path := kind
 		if in.Number != 0 {
 			path += "/" + strconv.Itoa(in.Number)
 		} else {
 			path += "?" + url.Values{"state": {in.State}, "page": {strconv.Itoa(in.Page)}, "per_page": {strconv.Itoa(perPage)}, "sort": {"updated"}, "direction": {"desc"}}.Encode()
 		}
-		data, err := viewer.read(ctx, path, in.UseGitHubLogin)
+		data, err := read(path)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
@@ -254,8 +276,9 @@ func (s *State) githubRoutes(mux *http.ServeMux, viewer githubViewer) {
 				return
 			}
 			view := item.view(repo, kind, true)
-			// Best-effort fetch of comments (up to 20)
-			if rawComments, err := viewer.read(ctx, "/repos/"+repo+"/issues/"+strconv.Itoa(in.Number)+"/comments?per_page=20", in.UseGitHubLogin); err == nil {
+			// One extra row distinguishes exactly 20 from a partial answer.
+			view["commentsUnavailable"] = true
+			if rawComments, err := read("issues/" + strconv.Itoa(in.Number) + "/comments?per_page=21"); err == nil {
 				var rows []struct {
 					User struct {
 						Login string `json:"login"`
@@ -263,7 +286,12 @@ func (s *State) githubRoutes(mux *http.ServeMux, viewer githubViewer) {
 					Body      string `json:"body"`
 					CreatedAt string `json:"created_at"`
 				}
-				if json.Unmarshal(rawComments, &rows) == nil && len(rows) > 0 {
+				if json.Unmarshal(rawComments, &rows) == nil && rows != nil {
+					delete(view, "commentsUnavailable")
+					if len(rows) > 20 {
+						view["moreComments"] = true
+						rows = rows[:20]
+					}
 					comments := make([]obj, 0, len(rows))
 					for _, c := range rows {
 						comments = append(comments, obj{"author": c.User.Login, "body": c.Body, "createdAt": c.CreatedAt})
@@ -273,15 +301,22 @@ func (s *State) githubRoutes(mux *http.ServeMux, viewer githubViewer) {
 			}
 			// Best-effort fetch of PR CI check runs when head SHA is present
 			if kind == "pulls" && validGitOID(item.Head.SHA) {
-				if rawChecks, err := viewer.read(ctx, "/repos/"+repo+"/commits/"+item.Head.SHA+"/check-runs?per_page=20", in.UseGitHubLogin); err == nil {
+				view["checksUnavailable"] = true
+				if rawChecks, err := read("commits/" + item.Head.SHA + "/check-runs?per_page=21"); err == nil {
 					var payload struct {
+						Total     int `json:"total_count"`
 						CheckRuns []struct {
 							Name       string `json:"name"`
 							Status     string `json:"status"`
 							Conclusion string `json:"conclusion"`
 						} `json:"check_runs"`
 					}
-					if json.Unmarshal(rawChecks, &payload) == nil && len(payload.CheckRuns) > 0 {
+					if json.Unmarshal(rawChecks, &payload) == nil && payload.CheckRuns != nil {
+						delete(view, "checksUnavailable")
+						if len(payload.CheckRuns) > 20 || payload.Total > len(payload.CheckRuns) {
+							view["moreChecks"] = true
+							payload.CheckRuns = payload.CheckRuns[:min(20, len(payload.CheckRuns))]
+						}
 						checks := make([]obj, 0, len(payload.CheckRuns))
 						for _, ck := range payload.CheckRuns {
 							checks = append(checks, obj{"name": ck.Name, "status": ck.Status, "conclusion": ck.Conclusion})
@@ -314,7 +349,8 @@ func (s *State) githubRoutes(mux *http.ServeMux, viewer githubViewer) {
 	// Checkout a PR branch locally via host GitHub CLI
 	mux.HandleFunc("POST /api/workspaces/{workspace}/github/pulls/checkout", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			Number int `json:"number"`
+			Number     int    `json:"number"`
+			Repository string `json:"repository"`
 		}
 		if !input(w, r, &in) {
 			return
@@ -335,13 +371,18 @@ func (s *State) githubRoutes(mux *http.ServeMux, viewer githubViewer) {
 		if reason, err := gitBlocked(ctx, ws.Directory, gitGuard{remote: true, whole: true}); gitRefused(w, reason, err) {
 			return
 		}
-		args := []string{"pr", "checkout", strconv.Itoa(in.Number)}
-		if repo, err := workspaceRepository(ctx, ws); err == nil {
-			// The pull requests listed here are origin's, and the head
-			// judged below is fetched from origin: gh does not choose
-			// another of the repository's remotes.
-			args = append(args, "--repo", repo)
+		repo, err := workspaceRepository(ctx, ws)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
 		}
+		if !s.checkGitHubRepository(w, r, repo, in.Repository) {
+			return
+		}
+		host, _ := githubhost.Split(repo)
+		// Never delegate repository selection to gh. The repo must match
+		// the listing and the head judged below, including the host.
+		args := []string{"pr", "checkout", strconv.Itoa(in.Number), "--repo", repo}
 		// gh writes the files of the pull request's head, which is not here
 		// before gh fetches it. Where a filter could refuse one of them, the
 		// head is fetched first and every file of it is judged. gh fetches
@@ -371,7 +412,11 @@ func (s *State) githubRoutes(mux *http.ServeMux, viewer githubViewer) {
 				return
 			}
 		}
-		cmd, err := workspaceGitHubCommand(ctx, ws.Directory, args...)
+		if !s.registry.githubRegistered(ctx, host) {
+			http.Error(w, errGitHubUnregistered.Error(), http.StatusForbidden)
+			return
+		}
+		cmd, err := workspaceGitHubCommand(ctx, ws.Directory, host, args...)
 		if err != nil {
 			http.Error(w, err.Error(), githubCommandStatus(err))
 			return

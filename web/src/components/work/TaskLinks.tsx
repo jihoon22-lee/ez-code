@@ -3,6 +3,7 @@
 import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { CircleDot, ExternalLink, FolderGit2, GitPullRequest, Plus, StickyNote, X } from "lucide-react";
 import type { Task, TaskLink } from "../../lib/work";
+import { useGitHubHosts } from "../../store/github-hosts";
 import { useAppStore } from "../../store/app-store";
 import { useUI } from "../../store/ui-store";
 import { useWork } from "../../store/work";
@@ -74,7 +75,7 @@ function LinkRow({ link, project, onRemove }: { link: ShownLink; project: string
       ) : (
         <span className={look}>
           {inner}
-          <span className="shrink-0 text-faint">{link.kind === "note" ? "삭제됨" : link.kind === "workspace" ? "등록되지 않음" : ""}</span>
+          <span className="shrink-0 text-faint">{link.kind === "note" ? "삭제됨" : link.kind === "workspace" ? "등록되지 않음" : "서버 확인 필요"}</span>
         </span>
       )}
       <button type="button" aria-label={`${LINK_KIND[link.kind]} ${name} 연결 끊기`} title="연결 끊기" onClick={onRemove} className="touch-hit h-7 w-7 shrink-0 inline-flex items-center justify-center text-faint hover:text-danger cursor-pointer">
@@ -89,6 +90,7 @@ function useLinkTarget(link: ShownLink, project: string): { name: string; open?:
   const workspace = useAppStore((s) => (link.kind === "workspace" ? s.projects.find((p) => p.id === project)?.workspaces.find((w) => w.directory === link.target) : undefined));
   const note = useWork((s) => (link.kind === "note" ? s.notes.find((n) => n.id === link.target) : undefined));
   const loaded = useWork((s) => s.loaded);
+  const { data: hosts } = useGitHubHosts((link.kind === "pr" || link.kind === "issue") && link.target.split("/").length === 3);
   const name = link.label || link.target;
   switch (link.kind) {
     case "workspace":
@@ -96,7 +98,7 @@ function useLinkTarget(link: ShownLink, project: string): { name: string; open?:
     case "note":
       return !note && loaded ? { name } : { name: note?.title ?? name, open: () => useUI.getState().showWorkItem({ kind: "note", project, id: link.target }) };
     default:
-      return { name: link.target, open: repoItemAddress(link.kind, link.target) };
+      return { name: link.target, open: repoItemAddress(link.kind, link.target, hosts) };
   }
 }
 
@@ -108,13 +110,14 @@ function AddLink({ project, links, editor, onClose }: { project: string; links: 
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
+  const { data: hosts } = useGitHubHosts(kind !== "note");
   const chosen = notes.some((n) => n.id === note) ? note : (notes[0]?.id ?? "");
 
   async function add(e: FormEvent) {
     e.preventDefault();
     if (busy) return;
-    const item = kind === "note" ? { kind, target: chosen } : readRepoItem(text);
-    if (!item?.target) return setProblem(kind === "note" ? "연결할 메모가 없습니다." : "GitHub 주소나 owner/name#12 형식으로 적으세요.");
+    const item = kind === "note" ? { kind, target: chosen } : readRepoItem(text, hosts ?? []);
+    if (!item?.target) return setProblem(kind === "note" ? "연결할 메모가 없습니다." : "등록된 GitHub 주소나 owner/name#12 형식으로 적으세요.");
     setBusy(true);
     const outcome = await editor.link({ kind: item.kind ?? kind, target: item.target });
     setBusy(false);

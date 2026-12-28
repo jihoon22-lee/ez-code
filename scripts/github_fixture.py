@@ -46,13 +46,18 @@ class Answer(Exception):
 class GitHub:
     def __init__(self, root):
         self.root = Path(root).resolve()
+        self.host = (self.root / "host").read_text() if (self.root / "host").exists() else "github.com"
 
     # -------------------------------------------------------------- set-up
 
-    def install(self):
+    def install(self, host="github.com"):
         """Makes the folder with the two programs and an empty state."""
         for folder in ("bin", "repos", "gh-config", "home"):
             (self.root / folder).mkdir(parents=True, exist_ok=True)
+        if not re.fullmatch(r"[a-z0-9.-]+", host):
+            raise ValueError("Expected a GitHub domain")
+        self.host = host
+        (self.root / "host").write_text(host)
         for name in ("gh", "ssh"):
             program = self.root / "bin" / name
             program.write_text(f'#!/bin/sh\nexec /usr/bin/python3 -I "{Path(__file__).resolve()}" {name} "{self.root}" "$@"\n')
@@ -62,7 +67,7 @@ class GitHub:
         (self.root / "home/.gitconfig").write_text(
             "[user]\n\tname = Fixture User\n\temail = fixture@example.invalid\n[init]\n\tdefaultBranch = main\n"
             f"[core]\n\tsshCommand = {self.root}/bin/ssh\n"
-            '[url "git@github.com:"]\n\tinsteadOf = https://github.com/\n\tinsteadOf = ssh://git@github.com/\n')
+            f'[url "git@{self.host}:"]\n\tinsteadOf = https://{self.host}/\n\tinsteadOf = ssh://git@{self.host}/\n')
         return self
 
     def env(self, path):
@@ -93,12 +98,12 @@ class GitHub:
             state["repositories"][f"{OWNER}/{name}"] = {
                 "default": "main", "permission": "WRITE", "methods": ["squash", "merge", "rebase"], "deleteBranchOnMerge": False,
                 **settings, "ci": list(ci), "items": [], "pushed": {}}
-        return f"git@github.com:{OWNER}/{name}.git"
+        return f"git@{self.host}:{OWNER}/{name}.git"
 
     def clone(self, name, directory):
         """A checkout whose origin is the GitHub address of the repository."""
         self.git(self.root, "clone", "-q", str(self.bare(name)), str(directory))
-        self.git(directory, "remote", "set-url", "origin", f"git@github.com:{OWNER}/{name}.git")
+        self.git(directory, "remote", "set-url", "origin", f"git@{self.host}:{OWNER}/{name}.git")
 
     def issue(self, name, title, body, author="reporter", comments=()):
         with self.changing() as state:
@@ -219,7 +224,7 @@ class GitHub:
         nodes = [{"__typename": "StatusContext", "context": r["name"], "targetUrl": r["url"], "description": "", "createdAt": iso(r["started"]),
                   "state": {None: "PENDING", "SUCCESS": "SUCCESS", "FAILURE": "FAILURE"}[r["conclusion"]]} if r["context"] else
                  {"__typename": "CheckRun", "databaseId": r["id"], "name": r["name"], "status": r["status"], "conclusion": r["conclusion"],
-                  "detailsUrl": f"https://github.com/{OWNER}/{name}/actions/runs/1/job/{r['id']}", "startedAt": iso(r["started"]),
+                  "detailsUrl": f"https://{self.host}/{OWNER}/{name}/actions/runs/1/job/{r['id']}", "startedAt": iso(r["started"]),
                   "completedAt": iso(r["ended"]), "title": None, "summary": None,
                   "checkSuite": {"app": {"slug": "github-actions"}, "workflowRun": {"databaseId": 1, "workflow": {"name": r["workflow"]}}}}
                  for r in rows]
@@ -230,7 +235,7 @@ class GitHub:
                   "CLEAN" if rollup == "SUCCESS" or not rows else "UNSTABLE")
         return {
             "id": f"PR_{name}_{item['number']}", "number": item["number"], "title": item["title"], "body": item["body"],
-            "url": f"https://github.com/{OWNER}/{name}/pull/{item['number']}",
+            "url": f"https://{self.host}/{OWNER}/{name}/pull/{item['number']}",
             "state": "MERGED" if item["merged"] else item["state"].upper(), "isDraft": item["draft"],
             "createdAt": iso(item["created"]), "updatedAt": iso(item["updated"]), "mergedAt": iso(item["merged"]), "closedAt": iso(item["closed"]),
             "headRefName": item["head"], "headRefOid": item["sha"], "baseRefName": item["base"],
@@ -273,7 +278,7 @@ class GitHub:
         segment = "pull" if item["kind"] == "pull" else "issues"
         out = {"number": item["number"], "title": item["title"], "state": "closed" if item["merged"] else item["state"], "body": item["body"],
                "user": {"login": item["author"]}, "created_at": iso(item["created"]), "updated_at": iso(item["updated"]),
-               "html_url": f"https://github.com/{OWNER}/{name}/{segment}/{item['number']}"}
+               "html_url": f"https://{self.host}/{OWNER}/{name}/{segment}/{item['number']}"}
         if item["kind"] == "pull":
             out["head"] = {"sha": item["sha"], "ref": item["head"]}
             out["base"] = {"ref": item["base"]}
@@ -402,7 +407,18 @@ class GitHub:
 
 
 def gh(github, args):
-    """The part of the GitHub CLI that ez-code uses: `gh api`."""
+    """The parts of the GitHub CLI that ez-code uses, on one known server."""
+    if github.host != "github.com" and os.environ.get("GH_HOST") != github.host:
+        raise SystemExit("gh: wrong GH_HOST")
+    if args[:2] in (["repo", "list"], ["search", "repos"]):
+        state = github.state()
+        if state["signedOut"]:
+            return 4
+        search = args[0] == "search"
+        query = args[-1].lower() if search else ""
+        print(json.dumps([{"fullName" if search else "nameWithOwner": name, "isPrivate": True}
+                          for name in state["repositories"] if query in name.lower()][:30]))
+        return 0
     if not args or args[0] != "api":
         print(f"the stand-in for gh has no {' '.join(args[:2])}", file=sys.stderr)
         return 1
@@ -413,8 +429,10 @@ def gh(github, args):
             method = next(rest)
         elif arg in ("--hostname", "-H", "--header"):
             value = next(rest)
-            if arg == "--hostname" and value != "github.com":
+            if arg == "--hostname" and value != github.host:
                 raise SystemExit("gh: another host was named")
+        elif arg == "--silent" and args[-1] == "user":
+            continue
         elif arg in ("-i", "--include"):
             include = True
         elif arg in ("-f", "-F", "--raw-field", "--field"):
@@ -436,6 +454,8 @@ def gh(github, args):
             print("To get started with GitHub CLI, please run:  gh auth login", file=sys.stderr)
             return 4
         try:
+            if url.path == "/user" and "--silent" in args:
+                return 0
             if url.path == "/graphql":
                 status, answer = 200, github.graphql(state, body)
             else:
@@ -457,7 +477,7 @@ def ssh(github, args):
     if args[:1] == ["-G"]:
         return 1  # Git then passes the host and the command, and nothing else.
     match = re.fullmatch(r"git-(upload|receive)-pack '/?([\w.-]+/([\w.-]+?))(?:\.git)?'", args[-1])
-    if "git@github.com" not in args or not match or match.group(2) not in github.state()["repositories"]:
+    if f"git@{github.host}" not in args or not match or match.group(2) not in github.state()["repositories"]:
         print("ERROR: Repository not found.", file=sys.stderr)
         return 128
     name = match.group(3)

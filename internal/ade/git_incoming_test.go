@@ -222,6 +222,10 @@ func TestPullRequestCheckoutIsRefusedWhereItsHeadUsesAFilterOnlyTheRepositoryDef
 		return w
 	}
 
+	if w := checkout(7); w.Code != http.StatusConflict || !absent(t, calls) {
+		t.Fatalf("gh must not choose a repository without a GitHub origin: %d %s", w.Code, w.Body)
+	}
+	f.githubOrigin(t)
 	if w := checkout(7); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "b.theirs 경로는 Git 필터(theirs)") {
 		t.Fatalf("checkout of #7 = %d %s (b.theirs: %s)", w.Code, w.Body, written(filepath.Join(f.work, "b.theirs")))
 	}

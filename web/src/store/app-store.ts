@@ -239,6 +239,7 @@ type StreamListeners = {
   commands: Set<(project: string) => void>;
   presets: Set<() => void>;
   snippets: Set<() => void>;
+  githubHosts: Set<(removed?: string) => void>;
   pulls: Set<(update: PullUpdate) => void>;
   queue: Set<(session: string) => void>;
   resync: Set<() => void>;
@@ -276,6 +277,7 @@ const listeners: StreamListeners = {
   commands: new Set(),
   presets: new Set(),
   snippets: new Set(),
+  githubHosts: new Set(),
   pulls: new Set(),
   queue: new Set(),
   resync: new Set(),
@@ -369,6 +371,10 @@ export const streamBus = {
   onSnippets(fn: () => void) {
     listeners.snippets.add(fn);
     return () => { listeners.snippets.delete(fn); };
+  },
+  onGitHubHosts(fn: (removed?: string) => void) {
+    listeners.githubHosts.add(fn);
+    return () => { listeners.githubHosts.delete(fn); };
   },
   /** GitHub was asked about branches of a repository (global `pulls` event). */
   onPulls(fn: (update: PullUpdate) => void) {
@@ -1141,6 +1147,9 @@ function openStream() {
   });
   on("presets", () => emit(listeners.presets, undefined));
   on("snippets", () => emit(listeners.snippets, undefined));
+  on("github-hosts", (data) => {
+    if (record(data) && typeof data.host === "string") emit(listeners.githubHosts, data.removed ? data.host : undefined);
+  });
   on("pulls", (data) => {
     if (record(data) && record(data.repository) && Array.isArray(data.pulls)) emit(listeners.pulls, data as unknown as PullUpdate);
   });

@@ -340,6 +340,12 @@
     },
     {
       "type": "table",
+      "name": "github_hosts",
+      "table": "github_hosts",
+      "sql": "CREATE TABLE github_hosts(host TEXT PRIMARY KEY)"
+    },
+    {
+      "type": "table",
       "name": "import_sessions",
       "table": "import_sessions",
       "sql": "CREATE TABLE import_sessions(workspace TEXT NOT NULL,provider TEXT NOT NULL,native TEXT NOT NULL,PRIMARY KEY(workspace,provider,native))"
@@ -420,7 +426,7 @@
       "type": "table",
       "name": "projects",
       "table": "projects",
-      "sql": "CREATE TABLE projects(id TEXT PRIMARY KEY,name TEXT NOT NULL,directory TEXT NOT NULL UNIQUE,repository TEXT NOT NULL, favorite INTEGER NOT NULL DEFAULT 0 CHECK(favorite IN (0,1)), sort_order INTEGER NOT NULL DEFAULT 0 CHECK(sort_order >= 0), default_provider TEXT NOT NULL DEFAULT '', default_model TEXT NOT NULL DEFAULT '', default_agent TEXT NOT NULL DEFAULT '', config_trusted INTEGER NOT NULL DEFAULT 0 CHECK(config_trusted IN (0,1)), github_login INTEGER NOT NULL DEFAULT 0)"
+      "sql": "CREATE TABLE projects(id TEXT PRIMARY KEY,name TEXT NOT NULL,directory TEXT NOT NULL UNIQUE,repository TEXT NOT NULL, favorite INTEGER NOT NULL DEFAULT 0 CHECK(favorite IN (0,1)), sort_order INTEGER NOT NULL DEFAULT 0 CHECK(sort_order >= 0), default_provider TEXT NOT NULL DEFAULT '', default_model TEXT NOT NULL DEFAULT '', default_agent TEXT NOT NULL DEFAULT '', config_trusted INTEGER NOT NULL DEFAULT 0 CHECK(config_trusted IN (0,1)), github_login INTEGER NOT NULL DEFAULT 0, github_login_host TEXT NOT NULL DEFAULT '')"
     },
     {
       "type": "table",
@@ -1408,6 +1414,13 @@
         "notNull": true
       }
     ],
+    "github_hosts": [
+      {
+        "name": "host",
+        "type": "TEXT",
+        "pk": 1
+      }
+    ],
     "import_sessions": [
       {
         "name": "workspace",
@@ -1820,6 +1833,12 @@
         "type": "INTEGER",
         "notNull": true,
         "default": "0"
+      },
+      {
+        "name": "github_login_host",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
       }
     ],
     "prompt_queue": [

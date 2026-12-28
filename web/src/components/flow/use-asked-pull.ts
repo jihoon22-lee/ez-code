@@ -25,13 +25,13 @@ export function useAskedPull(workspace: string, flow: WorkspaceFlow | undefined)
       setState({ busy: true, trouble: "" });
       let trouble = "";
       try {
-        await askPull(workspace, fresh);
+        await askPull(workspace, fresh, flow?.repository);
       } catch (err) {
         trouble = refusalText(err);
       }
       setState({ busy: false, trouble });
     },
-    [workspace],
+    [workspace, flow?.repository],
   );
   const about = asks(flow) ? `${flow!.repository}\n${flow!.branch}` : "";
   useEffect(() => {

@@ -14,6 +14,10 @@ export interface GitHubItem {
   url: string;
   /** With the ones below only when it was read by itself. */
   body?: string;
+  moreComments?: boolean;
+  commentsUnavailable?: boolean;
+  moreChecks?: boolean;
+  checksUnavailable?: boolean;
   comments?: { author: string; body: string; createdAt?: string }[];
   checks?: { name: string; status: string; conclusion?: string }[];
 }

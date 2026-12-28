@@ -63,6 +63,15 @@ async function readPulls() {
   }
 }
 
+streamBus.onGitHubHosts((removed) => {
+  workspaceFlow.invalidateAll();
+  if (!removed) return;
+  const prefix = removed + "/";
+  usePullsStore.setState((s) => ({
+    repositories: Object.fromEntries(Object.entries(s.repositories).filter(([key]) => !key.startsWith(prefix))),
+    pulls: Object.fromEntries(Object.entries(s.pulls).filter(([key]) => !key.startsWith(prefix))),
+  }));
+});
 streamBus.onPulls(pullsArrived);
 streamBus.onResync(() => asked && void readPulls());
 
@@ -81,6 +90,6 @@ export function usePull(flow: Pick<WorkspaceFlow, "repository" | "branch"> | und
 }
 
 /** Asks GitHub about the branch of a Workspace; the answer arrives in the store. Throws what the Daemon refused. */
-export async function askPull(workspace: string, fresh = false) {
-  pullsArrived(await fetchPull(workspace, fresh));
+export async function askPull(workspace: string, fresh = false, repository?: string) {
+  pullsArrived(await fetchPull(workspace, fresh, undefined, repository));
 }

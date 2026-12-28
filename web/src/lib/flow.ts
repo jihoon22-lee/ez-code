@@ -3,6 +3,7 @@
 // and the Worktrees. Only the calls and the types are here; what is live is in
 // store/flow.ts.
 import { api } from "./api";
+import { pullTarget } from "./github-host";
 import type {
   CheckFailure,
   CommandOutput,
@@ -85,18 +86,21 @@ export const fetchChanges = (workspace: string, base: string, signal?: AbortSign
 export const fetchPulls = (signal?: AbortSignal) => api<PullUpdate[]>("/api/pulls", { signal });
 
 /** What GitHub says of the Workspace's branch. Without `fresh` an answer of the last half minute will do. */
-export const fetchPull = (workspace: string, fresh = false, signal?: AbortSignal) =>
-  api<PullUpdate>(inWorkspace(workspace, `pull${fresh ? "?fresh=1" : ""}`), { signal });
+export const fetchPull = (workspace: string, fresh = false, signal?: AbortSignal, repository?: string) => {
+  const target = pullTarget(repository);
+  const refresh = fresh ? (target ? "&fresh=1" : "?fresh=1") : "";
+  return api<PullUpdate>(inWorkspace(workspace, `pull${target}${refresh}`), { signal });
+};
 
 /** Commits (when `commit` has a message), pushes, and makes the pull request; an open one of the branch is the answer instead of a second. */
-export const createPull = (workspace: string, draft: PullDraft) => api<PullUpdate>(inWorkspace(workspace, "pull"), { method: "POST", body: draft });
-export const readyPull = (workspace: string, number: number) => api<PullUpdate>(inWorkspace(workspace, "pull/ready"), { method: "POST", body: { number } });
-export const mergePull = (workspace: string, merge: PullMerge) => api<PullUpdate>(inWorkspace(workspace, "pull/merge"), { method: "POST", body: merge });
+export const createPull = (workspace: string, draft: PullDraft, repository?: string) => api<PullUpdate>(inWorkspace(workspace, "pull" + pullTarget(repository)), { method: "POST", body: draft });
+export const readyPull = (workspace: string, number: number, repository?: string) => api<PullUpdate>(inWorkspace(workspace, "pull/ready" + pullTarget(repository)), { method: "POST", body: { number } });
+export const mergePull = (workspace: string, merge: PullMerge, repository?: string) => api<PullUpdate>(inWorkspace(workspace, "pull/merge" + pullTarget(repository)), { method: "POST", body: merge });
 
 /** A prompt about a failed check, with the end of its log set apart as outside text. */
-export const fetchFailure = (workspace: string, number: number, check: PullCheck, signal?: AbortSignal) =>
+export const fetchFailure = (workspace: string, number: number, check: PullCheck, signal?: AbortSignal, repository?: string) =>
   api<CheckFailure>(
-    inWorkspace(workspace, `pull/failure?${new URLSearchParams({ number: String(number), ...(check.job ? { job: String(check.job) } : { name: check.name, workflow: check.workflow ?? "" }) })}`),
+    inWorkspace(workspace, `pull/failure?${new URLSearchParams({ ...(repository && { repository }), number: String(number), ...(check.job ? { job: String(check.job) } : { name: check.name, workflow: check.workflow ?? "" }) })}`),
     { signal },
   );
 

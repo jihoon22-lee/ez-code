@@ -409,7 +409,6 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.contextInspectorRoutes(mux)
 	s.projectRoutes(mux, ctx)
 	s.importRoutes(mux)
-	mux.HandleFunc("POST /api/github/repositories", searchRepositories)
 	mux.HandleFunc("DELETE /api/projects/{project}/workspaces/{workspace}", s.unregister)
 	s.executionRoutes(mux)
 	s.progressRoutes(mux)

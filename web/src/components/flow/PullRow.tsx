@@ -2,6 +2,7 @@
 import type { ReactNode } from "react";
 import { ExternalLink, GitPullRequest, RefreshCw, Upload } from "lucide-react";
 import { api } from "../../lib/api";
+import { githubHost, PUBLIC_GITHUB } from "../../lib/github-host";
 import { readyPull, type PullRepository, type PullRequest, type PullView, type WorkspaceFlow } from "../../lib/flow";
 import type { Project } from "../../lib/types";
 import { pullsArrived } from "../../store/flow";
@@ -44,14 +45,14 @@ export function PullRow({ workspace, project, task, flow, repository, view, aski
         actions={
           <>
             {work && make(false)}
-            <StepButton disabled={Boolean(busy)} onClick={() => void step("login", "GitHub 연결을 켜지 못했습니다", () => connect(project))}>
+            <StepButton disabled={Boolean(busy)} onClick={() => void step("login", "GitHub 연결을 켜지 못했습니다", () => connect(project, githubHost(flow.repository)))}>
               연결 켜기
             </StepButton>
           </>
         }
       >
         <p>GitHub 연결이 꺼져 있습니다.</p>
-        <p className="text-[12px]">켜거나 PR을 만들면 ez-code가 이 호스트의 gh에 로그인한 계정으로 GitHub에 PR과 CI를 묻습니다.</p>
+        <p className="text-[12px]">켜거나 PR을 만들면 ez-code가 {githubHost(flow.repository)}의 gh 로그인으로 PR과 CI를 자동 조회합니다.</p>
       </FlowRow>
     );
   }
@@ -109,7 +110,7 @@ export function PullRow({ workspace, project, task, flow, repository, view, aski
               disabled={Boolean(busy)}
               onClick={() =>
                 void step("ready", "검토 준비로 바꾸지 못했습니다", async () => {
-                  pullsArrived(await readyPull(workspace, pull.number));
+                  pullsArrived(await readyPull(workspace, pull.number, pull.repository));
                 })
               }
             >
@@ -158,8 +159,8 @@ function PullName({ pull }: { pull: PullRequest }) {
   );
 }
 
-async function connect(project: string) {
-  await api<Project>(`/api/projects/${encodeURIComponent(project)}`, { method: "PATCH", body: { githubLogin: true } });
+async function connect(project: string, host: string) {
+  await api<Project>(`/api/projects/${encodeURIComponent(project)}`, { method: "PATCH", body: { githubLogin: true, ...(host !== PUBLIC_GITHUB && { githubHost: host }) } });
 }
 
 /** The same push as in the Git panel: one at a time, wherever it was begun. */

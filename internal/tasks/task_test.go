@@ -458,11 +458,22 @@ func TestAgentsAreLinked(t *testing.T) {
 	}
 }
 
+func TestGitHubTaskTargetsKeepTheHost(t *testing.T) {
+	s := newStore(t)
+	task := s.create(user, Draft{Title: "작업"})
+	for _, target := range []string{"owner/name#1", "git.example/owner/name#1", "more.example/owner/name#1"} {
+		task = must(s.Link(ctx, here, task.ID, user, Link{Kind: LinkPR, Target: target}))(t)
+	}
+	if len(task.Links) != 3 {
+		t.Fatal(task.Links)
+	}
+}
+
 func TestLinkRefusals(t *testing.T) {
 	s := newStore(t)
 	task := s.create(user, Draft{Title: "작업"})
 	const kind, target = "Link a session, workspace, issue, pr, schedule or note.", "Name the target of the link in 1 to 1,024 bytes."
-	const item = "Write an issue or a pull request as owner/name#12."
+	const item = "Write an issue or a pull request as [host/]owner/name#12."
 	for _, test := range []struct {
 		link Link
 		says string
@@ -480,6 +491,9 @@ func TestLinkRefusals(t *testing.T) {
 		{Link{Kind: "issue", Target: "owner/name#1\n"}, item},
 		{Link{Kind: "issue", Target: "owner/name/x#1"}, item},
 		{Link{Kind: "pr", Target: "../name#1"}, item},
+		{Link{Kind: "pr", Target: "a@b.example/owner/name#1"}, item},
+		{Link{Kind: "pr", Target: "example.org/owner/..#1"}, item},
+		{Link{Kind: "pr", Target: "-option.example/owner/name#1"}, item},
 		{Link{Kind: "pr", Target: "owner/..#1"}, item},
 		{Link{Kind: "pr", Target: "https://github.com/owner/name/pull/1"}, item},
 	} {

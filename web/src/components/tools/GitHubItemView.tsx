@@ -15,6 +15,7 @@ import { quotedItem, taskOfItem, taskWithItem, type GitHubItem, type GitHubKind 
 interface Props {
   workspaceId: string;
   projectId: string;
+  repository?: string;
   kind: GitHubKind;
   /** As the list has it, without its text. */
   item: GitHubItem;
@@ -22,8 +23,8 @@ interface Props {
   onBack: () => void;
 }
 
-export function GitHubItemView({ workspaceId, projectId, kind, item: listed, useLogin, onBack }: Props) {
-  const { item: read, error, again } = useItem(workspaceId, kind, listed.number, useLogin);
+export function GitHubItemView({ workspaceId, projectId, kind, repository, item: listed, useLogin, onBack }: Props) {
+  const { item: read, error, again } = useItem(workspaceId, kind, listed.number, useLogin, repository);
   const item = read ?? listed;
   const task = useWork((s) => taskWithItem(s.tasks, kind, item));
   const [busy, setBusy] = useState(false);
@@ -31,7 +32,7 @@ export function GitHubItemView({ workspaceId, projectId, kind, item: listed, use
   async function checkout() {
     setBusy(true);
     try {
-      const res = await api<{ branch?: string }>(`/api/workspaces/${encodeURIComponent(workspaceId)}/github/pulls/checkout`, { method: "POST", body: { number: item.number } });
+      const res = await api<{ branch?: string }>(`/api/workspaces/${encodeURIComponent(workspaceId)}/github/pulls/checkout`, { method: "POST", body: { number: item.number, repository } });
       toast(`PR #${item.number} 체크아웃 완료${res.branch ? ` (${res.branch})` : ""}`, "success");
     } catch (err) {
       toast("PR 체크아웃 실패", "error", err instanceof ApiError ? err.message : undefined);
@@ -74,7 +75,7 @@ export function GitHubItemView({ workspaceId, projectId, kind, item: listed, use
 
       <div>
         <div className="text-[12px] font-mono text-faint">
-          #{item.number} · {item.author}
+          {repository && <span className="break-all">{repository} </span>}#{item.number} · {item.author}
         </div>
         <h3 className="mt-0.5 break-words text-[14px] font-semibold text-text">{item.title}</h3>
         {item.url && (
@@ -84,6 +85,8 @@ export function GitHubItemView({ workspaceId, projectId, kind, item: listed, use
         )}
       </div>
 
+      {item.checksUnavailable && <Trouble text="CI 검사를 읽지 못했습니다." action="다시 시도" onAction={again} />}
+      {item.moreChecks && <p className="text-[12px] text-dim">CI 검사 일부만 표시합니다. 전체 검사는 GitHub에서 확인하세요.</p>}
       {item.checks && item.checks.length > 0 && (
         <div className="space-y-1">
           <div className="text-[12px] font-semibold text-faint">CI 검사</div>
@@ -112,6 +115,8 @@ export function GitHubItemView({ workspaceId, projectId, kind, item: listed, use
         </div>
       )}
 
+      {item.commentsUnavailable && <Trouble text="코멘트를 읽지 못했습니다." action="다시 시도" onAction={again} />}
+      {item.moreComments && <p className="text-[12px] text-dim">코멘트는 처음 20개만 표시합니다. 전체 코멘트는 GitHub에서 확인하세요.</p>}
       {item.comments && item.comments.length > 0 && (
         <div className="space-y-2 pt-2 border-t border-border">
           <div className="text-[12px] font-semibold text-faint">코멘트 ({item.comments.length})</div>
@@ -136,19 +141,19 @@ function Outside({ text, workspaceId }: { text: string; workspaceId: string }) {
   return <MarkdownChunk text={text} workspaceId={workspaceId} className="break-words text-[12.5px] [&_[data-run-code]]:hidden!" />;
 }
 
-function useItem(workspaceId: string, kind: GitHubKind, number: number, useGitHubLogin: boolean) {
+function useItem(workspaceId: string, kind: GitHubKind, number: number, useGitHubLogin: boolean, repository?: string) {
   const [state, setState] = useState<{ item?: GitHubItem; error: string }>({ error: "" });
   const read = useCallback(
     async (signal?: AbortSignal) => {
       setState({ error: "" });
       try {
-        const { item } = await api<{ item?: GitHubItem }>(`/api/workspaces/${encodeURIComponent(workspaceId)}/github/${kind}`, { method: "POST", body: { useGitHubLogin, number }, signal });
-        setState({ item, error: item ? "" : "GitHub 응답을 확인할 수 없습니다." });
+        const { item } = await api<{ item?: GitHubItem }>(`/api/workspaces/${encodeURIComponent(workspaceId)}/github/${kind}`, { method: "POST", body: { useGitHubLogin, number, repository }, signal });
+        if (!signal?.aborted) setState({ item, error: item ? "" : "GitHub 응답을 확인할 수 없습니다." });
       } catch (err) {
         if (!signal?.aborted) setState({ error: err instanceof ApiError ? err.message : "GitHub 정보를 불러올 수 없습니다." });
       }
     },
-    [workspaceId, kind, number, useGitHubLogin],
+    [workspaceId, kind, number, useGitHubLogin, repository],
   );
   useEffect(() => {
     const abort = new AbortController();

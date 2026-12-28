@@ -30,7 +30,7 @@ fi
 	}
 	call := func(body string) *httptest.ResponseRecorder {
 		out := httptest.NewRecorder()
-		searchRepositories(out, httptest.NewRequest("POST", "/api/github/repositories", strings.NewReader(body)))
+		newState().searchRepositories(out, httptest.NewRequest("POST", "/api/github/repositories", strings.NewReader(body)))
 		return out
 	}
 	if out := call(`{"query":"sample"}`); out.Code != 403 {

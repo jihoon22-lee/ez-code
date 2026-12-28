@@ -34,7 +34,7 @@ export function CiRow({ workspace, session, pull }: { workspace: string; session
           <div className="space-y-2">
             <ul className="space-y-2 empty:hidden">
               {(open ? checks : first).map((c) => (
-                <CiLine key={`${c.workflow} ${c.name} ${c.job}`} check={c} onFix={() => useUI.getState().setFlowDialog({ kind: "failure", workspace, number: pull.number, check: c, session })} />
+                <CiLine key={`${c.workflow} ${c.name} ${c.job}`} check={c} onFix={() => useUI.getState().setFlowDialog({ kind: "failure", workspace, repository: pull.repository, number: pull.number, check: c, session })} />
               ))}
             </ul>
             {rest > 0 && (
