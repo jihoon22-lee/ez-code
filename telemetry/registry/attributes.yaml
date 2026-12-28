@@ -13,7 +13,7 @@ groups:
         type: string
         stability: stable
         brief: Version string of the ez-code binary.
-        examples: ["0.14.0"]
+        examples: ["0.14.1"]
 
   - id: registry.error
     type: attribute_group
