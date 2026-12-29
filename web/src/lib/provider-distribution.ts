@@ -184,7 +184,7 @@ export function securityTrustSummary(c: ProviderCompatibility): { tone: "ok" | "
   }
   return {
     tone: "info",
-    text: "공식 해시가 확인되지 않아 읽기 전용 리뷰가 꺼져 있고 프로젝트 경계가 미검증 상태입니다. 설정에서 신뢰를 켤 수 있습니다.",
+    text: "배포 파일의 공식 해시가 확인되지 않아 읽기 전용 리뷰는 꺼져 있습니다. 경계 플러그인 동작은 작업 경로별로 확인할 수 있습니다.",
   };
 }
 

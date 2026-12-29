@@ -461,6 +461,9 @@ export interface AttentionItem {
   title: string;
   resources: string[];
   saveResources?: string[];
+  /** The reply verb alone does not say how long an adapter's grant lasts. */
+  onceScope?: "turn";
+  saveScope?: "session" | "provider";
   fields: Record<string, unknown>[];
   decisions: string[];
   /** Server is the MCP server that asks for input, Prompt what it asks. */
@@ -481,6 +484,7 @@ export interface AttentionItem {
   workspace: string;
   provider: string;
   epoch: string;
+  boundaryExisting?: "shell" | "files";
   status: string;
   /** when this Daemon first saw it, in ms */
   since: number;

@@ -34,6 +34,8 @@ import { streamBus, useAppStore } from "../store/app-store";
 import { transferStatus, type WaitingTransfer } from "../store/boundary-transfers";
 import { forgetTransfer, usePendingPrompts } from "../store/pending-prompts";
 import type { ComposerReference } from "../store/composer-memory";
+import { useUI } from "../store/ui-store";
+import { getFocusedSessionKey } from "../store/ui/focused-session";
 import { toast } from "../store/toast-store";
 import { Modal } from "../ui/dialog";
 import { Badge, Button, Input, Select } from "../ui/primitives";
@@ -474,17 +476,83 @@ export function SavedGrantRows({ project, provider }: { project?: string; provid
   );
 }
 
+interface PathCheck {
+  provider: string;
+  active: number;
+  basic: number;
+  pending: number;
+  locations?: Record<string, "active" | "basic" | "pending">;
+}
+
+function CheckedPaths({ check, project }: { check: PathCheck; project?: Project }) {
+  const labels = { active: "정밀 검사", basic: "기본 검사", pending: "첫 실행 때 확인" };
+  if (!check.locations) return null;
+  return (
+    <ul className="space-y-1 mt-1 text-[12px] text-dim">
+      {project?.workspaces.map((ws) => {
+        const state = check.locations?.[ws.id];
+        return (
+          <li key={ws.id} className="flex items-baseline flex-wrap gap-x-2">
+            <span className={cn("shrink-0", state === "active" && "text-success")}>{state && labels[state] || "상태 확인 필요"}</span>
+            <code className="break-all">{ws.directory}</code>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+// Consult the existing ledger only on demand. Never activate a Workspace
+// or load its repository configuration just to display diagnostics.
+export function ProviderPathChecks({ provider }: { provider: string }) {
+  const [open, setOpen] = useState(false);
+  const [selected, choose] = useState("");
+  const projects = useAppStore((s) => s.projects);
+  const enabled = useAppStore((s) => s.features.includes(PROJECT_GRANTS_FEATURE));
+  const key = useUI(getFocusedSessionKey);
+  const current = useAppStore((s) => s.sessionsByKey[key]?.project);
+  const project = projects.find((p) => p.id === (selected || current)) ?? projects[0];
+  const path = open && enabled && project ? projectGrantsPath(project.id) : "";
+  const { data, loading, error, again } = useRead(path, projects, (signal) => api<{ checks?: PathCheck[] }>(path, { signal }));
+  useEffect(() => {
+    if (!path) return;
+    const stop = streamBus.onBoundary((e) => { if (e.project === project?.id) again(); });
+    const resume = streamBus.onResync(again);
+    return () => { stop(); resume(); };
+  }, [path, project?.id, again]);
+  const check = data?.checks?.find((c) => c.provider === provider);
+  if (!enabled || !project) return null;
+  return (
+    <div className="mt-1 text-[12px]">
+      <Button size="xs" variant="ghost" aria-expanded={open} onClick={() => setOpen(!open)}>작업 경로별 경계 검사</Button>
+      {open && (
+        <div className="space-y-1 mt-1" data-boundary="path-checks">
+          <Select className="w-full" value={project.id} aria-label="검사할 프로젝트" onChange={(e) => choose(e.target.value)}>
+            {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </Select>
+          {loading ? <p>상태 확인 중…</p> : error || !check?.locations ?
+            <p role="alert">검사 상태를 확인하지 못했습니다. <Button size="xs" onClick={again}>다시 시도</Button></p> :
+            <CheckedPaths check={check} project={project} />}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** One line of a Provider's `projectScope`, with its reason when it is not applied. */
 export function ProjectScopeLine({ provider, withName }: { provider: Provider; withName?: boolean }) {
   const view = projectScopeView(provider);
   if (!view) return null;
+  const distribution = provider.protocol === "v2" && view.state === "unverified" &&
+    !provider.capabilities.verifiedDistribution && !provider.compatibility?.securityTrusted;
   return (
     <div className="space-y-0.5" data-boundary="scope" data-scope={view.state}>
       <div className="flex items-center justify-between gap-2">
-        <span className="text-faint shrink-0">{withName ? provider.name : BOUNDARY_TERMS.scopeRow}</span>
-        <span className={cn("truncate", view.state === "applied" ? "text-success" : "text-warning")}>{view.label}</span>
+        <span className="text-faint shrink-0">{withName ? provider.name : distribution ? "배포 파일 자동 검증" : "Provider 권한 규칙"}</span>
+        <span className={cn("truncate", view.state === "applied" ? "text-success" : "text-warning")}>{distribution ? (withName ? "배포 파일 자동 검증 대상 외" : "대상 외") : view.label}</span>
       </div>
       {view.state !== "applied" && view.reason && <div className="text-[12px] text-dim">{view.reason}</div>}
+      {!withName && provider.protocol === "v2" && <ProviderPathChecks provider={provider.id} />}
     </div>
   );
 }
@@ -496,7 +564,7 @@ function ProjectGrantRows({ project }: { project: string }) {
   const path = projectGrantsPath(project);
   const { data, error, again } = useRead(path, projects, (signal) => api<{
     grants: ProjectGrant[];
-    checks?: { provider: string; active: number; basic: number; pending: number }[];
+    checks?: PathCheck[];
   }>(path, { signal }));
   useEffect(() => streamBus.onBoundary((event) => { if (event.project === project) again(); }), [project, again]);
   useEffect(() => streamBus.onResync(again), [again]);
@@ -517,6 +585,7 @@ function ProjectGrantRows({ project }: { project: string }) {
   return (
     <section data-boundary="project-grants" className="space-y-2 text-[12px]">
       <h4 className="flex items-center gap-1.5 font-semibold text-text"><ShieldCheck size={14} />{BOUNDARY_TERMS.projects}</h4>
+      {Boolean(data?.checks?.length) && <div className="font-medium">작업 경로별 경계 검사</div>}
       {data?.checks?.map((check) => {
         const provider = providers.find((p) => p.id === check.provider);
         if (!provider) return null;
@@ -528,6 +597,7 @@ function ProjectGrantRows({ project }: { project: string }) {
         return (
           <div key={check.provider} className="text-dim">
             <span className="font-medium text-text">{provider.name}</span> · {statuses.join(" · ")}
+            <CheckedPaths check={check} project={projects.find((p) => p.id === project)} />
             {check.basic > 0 && (
               <div className="mt-0.5 text-warning break-keep">
                 {provider.pluginPolicy === "disabled" && !provider.boundaryPlugin
@@ -579,6 +649,7 @@ export function ProjectBoundarySection({ project }: { project: Pick<Project, "id
       </div>
       {running.length > 0 && (
         <div className="text-[12px] space-y-1 bg-panel2/50 rounded-lg p-2.5 border border-border">
+          <div className="font-medium">Provider 권한 규칙</div>
           {running.map((p) => (
             <ProjectScopeLine key={p.id} provider={p} withName />
           ))}

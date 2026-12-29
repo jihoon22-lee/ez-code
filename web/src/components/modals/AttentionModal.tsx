@@ -1,3 +1,4 @@
+import { permissionHint } from "../../lib/permission-labels";
 import { Bell } from "lucide-react";
 import { useAppStore } from "../../store/app-store";
 import { useRequests } from "../../store/session-lists";
@@ -18,14 +19,15 @@ export function AttentionModal() {
   const { attention, notices, transfers, forms, count } = useRequests();
   const projects = useAppStore((s) => s.projects);
   const placeOf = usePlaceOf();
-  const firstPermissionId = attention.find((a) => a.kind === "permission")?.id ?? "";
+  const firstPermission = attention.find((a) => a.kind === "permission");
+  const protocol = useAppStore((s) => s.providers.find((p) => p.id === firstPermission?.provider)?.protocol);
 
   return (
     <Modal
       open={open}
       onOpenChange={setOpen}
       title={`응답 필요 (${count})`}
-      description="모든 프로젝트에서 승인이나 답변을 기다리는 요청과, 대상이 사라진 예약입니다. 권한 요청은 Y(이번만) · A(항상) · N(거절) 키로 빠르게 응답할 수 있습니다."
+      description={"모든 프로젝트의 응답 대기 요청과 대상이 사라진 예약입니다." + permissionHint(firstPermission, protocol)}
       className="max-w-xl"
     >
       {count === 0 ? (
@@ -40,7 +42,7 @@ export function AttentionModal() {
             <AttentionCard
               key={`${item.session}:${item.kind}:${item.id}`}
               item={item}
-              hotkeyEnabled={open && item.kind === "permission" && item.id === firstPermissionId}
+              hotkeyEnabled={open && item === firstPermission}
               onOpenSession={() => {
                 setOpen(false);
                 openSession(item.session);

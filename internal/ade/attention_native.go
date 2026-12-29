@@ -29,8 +29,11 @@ type AttentionRequest struct {
 	Title         string   `json:"title"`
 	Resources     []string `json:"resources"`
 	SaveResources []string `json:"saveResources,omitempty"`
-	Fields        []obj    `json:"fields"`
-	Decisions     []string `json:"decisions"`
+	// The reply verb alone does not say how long an adapter's grant lasts.
+	OnceScope string   `json:"onceScope,omitempty" ts:"'turn'"`
+	SaveScope string   `json:"saveScope,omitempty" ts:"'session' | 'provider'"`
+	Fields    []obj    `json:"fields"`
+	Decisions []string `json:"decisions"`
 	// Server is the MCP server that asks for input, Prompt what it asks.
 	Server string `json:"server,omitempty"`
 	Prompt string `json:"prompt,omitempty"`
@@ -248,7 +251,16 @@ func (p *Provider) normalizeAttentionPermission(request *AttentionRequest, data 
 	request.Decisions = []string{"once", "reject"}
 	if saved, ok := attentionResources(data["save"]); ok && len(saved) != 0 {
 		request.SaveResources = saved
+		switch p.Protocol {
+		case protocolCodex, protocolClaude:
+			request.SaveScope = "session"
+		case protocolPiRPC, protocolOMPACP, protocolACP, protocolAntigravity:
+			request.SaveScope = "provider"
+		}
 		request.Decisions = []string{"once", "always", "reject"}
+	}
+	if p.Protocol == protocolCodex && data["onceScope"] == "turn" {
+		request.OnceScope = "turn"
 	}
 	if data["once"] == false { // an agent CLI that offers no one-time permission
 		request.Decisions = request.Decisions[1:]

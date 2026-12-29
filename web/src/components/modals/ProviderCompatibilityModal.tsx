@@ -19,6 +19,7 @@ import { protocolOf } from "../../lib/provider-protocols";
 import type { Provider, ProviderCompatibility, ProviderFeatureStatus } from "../../lib/types";
 import { cn } from "../../lib/utils";
 import { Modal } from "../../ui/dialog";
+import { ProviderPathChecks } from "../ProjectBoundary";
 import { Badge, Button } from "../../ui/primitives";
 
 export type CompatibilitySubject = Pick<Provider, "id" | "name" | "protocol" | "version" | "lifecycle"> & {
@@ -371,8 +372,9 @@ export function ProviderCompatibilityModal({
                   <ShieldOff size={15} className="text-warning shrink-0 mt-0.5" />
                 )}
                 <div className="min-w-0">
-                  <div className="text-[12px] font-medium text-text">보안 경계 신뢰</div>
+                  <div className="text-[12px] font-medium text-text">배포 파일 검증과 보안 경계 신뢰</div>
                   <p className="text-[12px] text-dim leading-relaxed break-words">{trust.text}</p>
+                  {provider?.lifecycle === "running" && <ProviderPathChecks provider={provider.id} />}
                 </div>
               </div>
               {onEdit && compat?.securityTrustMode !== "official_hash" && (

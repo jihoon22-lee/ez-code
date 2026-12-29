@@ -329,7 +329,7 @@ function Requests({ placeOf }: { placeOf: (s: ListedSession) => string }) {
   const openSession = useUI((s) => s.openSession);
   const editSchedule = useUI((s) => s.editSchedule);
   const attentionOpen = useUI((s) => s.attentionOpen);
-  const firstPermission = attention.find((a) => a.kind === "permission")?.id;
+  const firstPermission = attention.find((a) => a.kind === "permission");
   return (
     <>
       <CollectionTitle title={GROUP_LABEL.reply} detail={`${count}건 대기 중`} />
@@ -346,7 +346,7 @@ function Requests({ placeOf }: { placeOf: (s: ListedSession) => string }) {
             <RequestRow key={requestKey(item)} sessionKey={item.session}>
               <AttentionCard
                 item={item}
-                hotkeyEnabled={!attentionOpen && item.kind === "permission" && item.id === firstPermission}
+                hotkeyEnabled={!attentionOpen && item === firstPermission}
                 onOpenSession={() => openSession(item.session)}
               />
             </RequestRow>

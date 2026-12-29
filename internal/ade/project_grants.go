@@ -35,20 +35,27 @@ func (s *State) projectGrantChecksLocked(project Project) []obj {
 			continue
 		}
 		var active, basic int
+		locations := make(map[string]string, len(project.Workspaces))
 		for _, ws := range project.Workspaces {
+			state := "pending"
 			if p.scopeHook == nil {
-				basic++
-				continue
-			}
-			if checked, ok := p.scopeHook.active.Load(ws.ID); ok {
+				state = "basic"
+			} else if checked, ok := p.scopeHook.active.Load(ws.ID); ok {
 				if checked == true {
-					active++
+					state = "active"
 				} else {
-					basic++
+					state = "basic"
 				}
 			}
+			locations[ws.ID] = state
+			switch state {
+			case "active":
+				active++
+			case "basic":
+				basic++
+			}
 		}
-		checks = append(checks, obj{"provider": id, "active": active, "basic": basic, "pending": len(project.Workspaces) - active - basic})
+		checks = append(checks, obj{"provider": id, "active": active, "basic": basic, "pending": len(project.Workspaces) - active - basic, "locations": locations})
 	}
 	return checks
 }
@@ -86,7 +93,7 @@ func (s *State) validProjectTarget(p *Provider, req AttentionRequest) bool {
 		return false
 	}
 	fresh := resolveScopePaths(p.workspace, req.Title, req.Resources)
-	if fresh.uncertain || !slices.Equal(req.scopePaths.paths, fresh.paths) {
+	if fresh.uncertain || fresh.pattern || !slices.Equal(req.scopePaths.paths, fresh.paths) {
 		return false
 	}
 	owners := s.projectScope.scopeTargets(p.projectID, fresh)

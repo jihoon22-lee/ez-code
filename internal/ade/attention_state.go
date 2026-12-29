@@ -18,13 +18,14 @@ type attentionKey struct{ Session, Kind, ID string }
 type inboxEntry struct {
 	Version string `json:"version"`
 	AttentionRequest
-	Session   string `json:"session"`
-	Project   string `json:"project"`
-	Workspace string `json:"workspace"`
-	Provider  string `json:"provider"`
-	Epoch     string `json:"epoch"`
-	Status    string `json:"status"`
-	Since     int64  `json:"since"` // when this Daemon first saw it, in ms
+	Session          string `json:"session"`
+	Project          string `json:"project"`
+	Workspace        string `json:"workspace"`
+	Provider         string `json:"provider"`
+	Epoch            string `json:"epoch"`
+	BoundaryExisting string `json:"boundaryExisting,omitempty" ts:"'shell' | 'files'"`
+	Status           string `json:"status"`
+	Since            int64  `json:"since"` // when this Daemon first saw it, in ms
 }
 
 // Each list is authoritative only for sessions verified in its workspace.
@@ -162,6 +163,7 @@ func (s *State) listAttention(w http.ResponseWriter, r *http.Request) {
 	key := r.URL.Query().Get("session")
 	s.mu.Lock()
 	items := make([]inboxEntry, 0)
+	var sources map[string]Session
 	for _, entry := range s.inbox {
 		if key != "" && entry.Session != key {
 			continue
@@ -171,10 +173,32 @@ func (s *State) listAttention(w http.ResponseWriter, r *http.Request) {
 		if p == nil || p.epoch != item.Epoch || !s.health[item.Provider].API {
 			item.Status = "offline"
 		}
+		if item.BoundaryTarget != nil && item.Status == "pending" {
+			if sources == nil {
+				sources = map[string]Session{}
+			}
+			sources[item.Session] = s.sessions[item.Session]
+		}
 		items = append(items, item)
 	}
 	revision := s.revision
 	s.mu.Unlock()
+	// Look up a complementary grant in the exact same provider store, not
+	// just another row bearing the same project and directory labels.
+	for i, item := range items {
+		row, ok := sources[item.Session]
+		t := item.BoundaryTarget
+		if !ok || t == nil || row.Project != item.Project || row.Provider != item.Provider {
+			continue
+		}
+		owner := scopeOwner{id: t.Project, workspace: t.Workspace, directory: t.Directory}
+		if t.Action == "files" && s.projectGrantCovers(r.Context(), row, owner, "shell") {
+			items[i].BoundaryExisting = "shell"
+		}
+		if t.Action == "shell" && s.projectGrantCovers(r.Context(), row, owner, "read") {
+			items[i].BoundaryExisting = "files"
+		}
+	}
 	slices.SortFunc(items, func(a, b inboxEntry) int {
 		if n := cmp.Compare(a.Project, b.Project); n != 0 {
 			return n
