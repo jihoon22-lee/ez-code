@@ -38,7 +38,10 @@ import { pasteDecision } from "../lib/paste-decision";
 import { isImeEnter } from "../lib/shortcuts";
 import { noteUserTyping } from "../lib/input-priority";
 import { retryingRead, transient } from "../lib/retrying-read";
-import { splitSlashCommand } from "../lib/slash-command";
+import {
+  ATTACHMENT_BYTES, MAX_ATTACHMENTS, MAX_REFERENCES, attachmentBytes, bytes,
+  fileBytes, fileLimit, outgoingMessage, referenceUsage,
+} from "../lib/prompt-limits";
 import { fetchSnippets, type PromptSnippet } from "../lib/snippets";
 import { blockingTrust } from "../lib/project-trust";
 import { BOUNDARY_TERMS, hasProjectScope, offersCrossReferences } from "../lib/project-boundary";
@@ -69,6 +72,8 @@ import {
 } from "../store/pending-prompts";
 import {
   readMemory,
+  readingAttachments,
+  startAttachmentRead,
   subscribeMemory,
   writeMemory,
   type ComposerMemory,
@@ -87,7 +92,7 @@ import { ActionMenu } from "../ui/action-menu";
 import { Button } from "../ui/primitives";
 import { ProjectTrustNotice } from "./ProjectTrust";
 import { BoundaryTransfers, ReferencePicker } from "./ProjectBoundary";
-import { keepReferences, queueWithReferences } from "../lib/composer-references";
+import { keepReferences } from "../lib/composer-references";
 import { missingDraftParts, resolveDraftParts, useMissingDraftParts } from "../store/draft-references";
 import { usePreparation } from "./flow/use-preparation";
 import { PrepareStrip } from "./flow/PrepareStrip";
@@ -168,6 +173,10 @@ export function Composer({
   const effectiveRichUI = guide.enabled;
 
   const [attachments, setAttachments] = useRemembered(session.key, "attachments", scope);
+  const readingFiles = useSyncExternalStore(
+    useCallback((listener) => subscribeMemory(session.key, listener), [session.key]),
+    () => readingAttachments(session.key, scope),
+  );
   const [rememberedRefs, setReferences] = useRemembered(session.key, "references", scope);
   const references = useMemo(() => keepReferences(rememberedRefs, draft), [rememberedRefs, draft]);
   const missingParts = useMissingDraftParts(session.key);
@@ -249,6 +258,15 @@ export function Composer({
   const hasMultimodal = features.includes("provider-multimodal-v101");
   const isOmp = provider?.protocol === "omp-acp";
   const fileOptions = attachmentOptions(provider, session.model, features);
+  const queuing = busy && runningSendMode === "queue";
+  const message = useMemo(
+    () => outgoingMessage(draft.trim(), references, session.readOnlyReview || running ? [] : catalog.commands, queuing),
+    [catalog.commands, draft, queuing, references, running, session.readOnlyReview],
+  );
+  const attached = attachmentBytes(attachments);
+  const needsText = references.length > 0 && !draft.trim() && !attachments.length;
+  const limitsBlock = readingFiles || message.blocked || attached > ATTACHMENT_BYTES;
+  const hasUsage = readingFiles || attachments.length > 0 || message.count > 0 || !!message.usage.hint;
 
   // Insert quoted code/file reference from FilesPanel
   useEffect(() => {
@@ -554,6 +572,10 @@ export function Composer({
       }
       setDraft(session.key, `${before}[터미널 출력 기준] ${after.trimStart()}`);
     } else {
+      if (message.count >= MAX_REFERENCES && !references.some((r) => !r.workspace && r.kind === item.kind && r.value === item.value)) {
+        toast("참조는 명령을 포함해 최대 8개입니다. 기존 참조를 빼고 다시 선택하세요.", "error");
+        return;
+      }
       // Keep inline @value readable inside the sentence instead of deleting it!
       setDraft(session.key, `${before}@${item.value} ${after.trimStart()}`);
       setReferences((prev) =>
@@ -568,48 +590,49 @@ export function Composer({
 
   async function addFiles(fileList: FileList | File[]) {
     if (session.readOnlyReview) return;
-    const files = Array.from(fileList);
-    let currentCount = attachments.length;
-    for (const file of files) {
-      if (currentCount >= 8) {
-        toast("첨부 파일은 최대 8개까지 가능합니다", "error");
-        break;
+    const batch = startAttachmentRead(session.key, scope);
+    try {
+      for (const file of Array.from(fileList)) {
+        const mime = attachmentMime(file);
+        if (!fileOptions.types.includes(mime)) {
+          toast("이 모델에 첨부할 수 없는 파일입니다", "error", file.name + " · " + fileOptions.hint);
+          continue;
+        }
+        if (file.size > ATTACHMENT_BYTES) {
+          toast(file.name, "error", fileLimit([], file.size));
+          continue;
+        }
+        const dataUrl = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = reader.onabort = () => resolve("");
+          reader.readAsDataURL(file);
+        }).catch(() => "");
+        if (!batch.active()) return;
+        if (!dataUrl) {
+          toast("파일을 읽지 못했습니다", "error", file.name);
+          continue;
+        }
+        // A drop or paste may have finished, or the user may have removed a
+        // chip, while this file was being read. Compare against the live list.
+        const current = readMemory(session.key, scope).attachments;
+        const data = dataUrl.slice(dataUrl.indexOf(",") + 1);
+        if (current.some((a) => a.name === file.name && a.mime === mime && a.data === data)) {
+          toast("이미 첨부한 파일입니다", "info", file.name);
+          continue;
+        }
+        const problem = fileLimit(current, fileBytes({ data }));
+        if (problem) {
+          toast(file.name, "error", problem);
+          continue;
+        }
+        setAttachments([...current, {
+          id: requestId(), name: file.name, mime, data,
+          previewUrl: mime.startsWith("image/") ? dataUrl : undefined,
+        }]);
       }
-      if (file.size > 10 * 1024 * 1024) {
-        toast(`${file.name}: 10MB 이하 파일만 첨부할 수 있습니다`, "error");
-        continue;
-      }
-      const mime = attachmentMime(file);
-      if (!fileOptions.types.includes(mime)) {
-        toast("이 모델에 첨부할 수 없는 파일입니다", "error", file.name + " · " + fileOptions.hint);
-        continue;
-      }
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result));
-        reader.onerror = () => reject(new Error("read failed"));
-        reader.readAsDataURL(file);
-      }).catch(() => "");
-      if (!dataUrl) {
-        toast("파일을 읽지 못했습니다", "error", file.name);
-        continue;
-      }
-      currentCount++;
-      const base64 = dataUrl.split(",")[1] ?? "";
-      setAttachments((prev) =>
-        prev.length >= 8
-          ? prev
-          : [
-              ...prev,
-              {
-                id: requestId(),
-                name: file.name,
-                mime,
-                data: base64,
-                previewUrl: mime.startsWith("image/") ? dataUrl : undefined,
-              },
-            ],
-      );
+    } finally {
+      batch.finish();
     }
   }
 
@@ -667,7 +690,7 @@ export function Composer({
   async function send(overrideText?: string) {
     if (sessionScope(session.key) !== scope) return;
     const direct = typeof overrideText === "string";
-    if (!direct && missingDraftParts(session.key)) return;
+    if (!direct && (missingDraftParts(session.key) || limitsBlock || readingAttachments(session.key, scope))) return;
     const text = (direct ? overrideText : draft).trim();
     const pendingAttachments = direct ? [] : attachments;
     const pendingRefs = direct ? [] : references;
@@ -721,6 +744,11 @@ export function Composer({
      */
     async function deliver(isRunning: boolean, queues: boolean, refusal?: ApiError) {
       if (!provider) return;
+      const outgoing = outgoingMessage(text, pendingRefs, session.readOnlyReview || isRunning ? [] : catalog.commands, queues);
+      if (outgoing.blocked) {
+        toast(outgoing.usage.over ? outgoing.usage.hint : referenceUsage(outgoing.count, !!outgoing.command), "error");
+        return;
+      }
       const preparing = preparation || refusal?.code === WORKSPACE_PREPARING || queue.some((row) => row.reason === "prepare" || row.reason === "prepare-failed");
       // The unchanged draft restored from a failed bubble is that bubble's
       // prompt: send it again through the bubble (same request ID), never twice.
@@ -791,7 +819,7 @@ export function Composer({
           toast(`${BOUNDARY_TERMS.queueRefused} ${next}`, "error");
           return;
         }
-        const queuedText = queueWithReferences(pendingRefs, text);
+        const queuedText = outgoing.body;
         if (!queuedText) return;
         const sentDraft = direct ? text : draft;
         if (!direct) {
@@ -852,18 +880,8 @@ export function Composer({
         return;
       }
 
-      // Check slash command (e.g. "/compact ...") -> dispatched via /prompt with native command reference
       const refsToSend: PromptPayload["references"] = pendingRefs.map(({ inline: _inline, ...ref }) => ref);
-      let promptText = text;
-      const slash = !session.readOnlyReview && !isRunning ? splitSlashCommand(text) : null;
-      if (slash) {
-        const matchedCmd = catalog.commands.find((c) => c.id === slash.name || c.name === slash.name);
-        if (matchedCmd) {
-          refsToSend.push({ kind: "command", value: matchedCmd.id });
-          // The argument goes out as typed: line breaks and indentation are part of it.
-          promptText = slash.args.trim() ? slash.args : text;
-        }
-      }
+      if (outgoing.command) refsToSend.push({ kind: "command", value: outgoing.command });
 
       const sentDraft = direct ? text : draft;
       // With shared-state-v2 the prompt asks the Daemon to clear the draft
@@ -877,7 +895,7 @@ export function Composer({
 
       // Standard prompt or Steer while running: the bubble shows before the POST.
       const payload: PromptPayload = {
-        text: promptText,
+        text: outgoing.body,
         attachments: pendingAttachments.map((a) => ({ name: a.name, mime: a.mime, data: a.data })),
         references: refsToSend,
         delivery: isRunning && runningSendMode === "steer" ? "steer" : undefined,
@@ -1205,7 +1223,7 @@ export function Composer({
         )}
         {/* Attachment & Reference Chips */}
         {(attachments.length > 0 || references.length > 0) && (
-          <div className="flex flex-wrap items-center gap-1.5 px-3 pt-2.5">
+          <div className="flex max-h-[20dvh] flex-wrap items-center gap-1.5 overflow-y-auto px-3 pt-2.5">
             {references.map((r) => (
               <span
                 key={`${r.kind}:${r.workspace ?? ""}:${r.value}`}
@@ -1225,7 +1243,7 @@ export function Composer({
             {attachments.map((att) => (
               <div
                 key={att.id}
-                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-panel2 border border-border text-[12px] text-text"
+                className="inline-flex max-w-full items-center gap-1.5 px-2 py-1 rounded-md bg-panel2 border border-border text-[12px] text-text"
               >
                 {att.previewUrl ? (
                   <img src={att.previewUrl} alt={att.name} className="h-6 w-6 rounded object-cover" />
@@ -1234,7 +1252,8 @@ export function Composer({
                 ) : (
                   <FileText size={13} className="text-dim" />
                 )}
-                <span className="max-w-[140px] truncate">{att.name}</span>
+                <span className="max-w-[140px] truncate" title={att.name}>{att.name}</span>
+                <span className="shrink-0 text-dim">{bytes(fileBytes(att))}</span>
                 <button
                   type="button"
                   aria-label={`${att.name} 첨부 삭제`}
@@ -1245,6 +1264,22 @@ export function Composer({
                 </button>
               </div>
             ))}
+          </div>
+        )}
+
+        {hasUsage && (
+          <div role="status" data-composer-limits className="space-y-0.5 px-3 pt-2 text-[12px] text-dim tabular-nums">
+            {readingFiles && <p>첨부 파일을 확인하고 있습니다.</p>}
+            {attachments.length > 0 && (
+              <p className={cn(attached > ATTACHMENT_BYTES && "text-danger")}>
+                첨부 {attachments.length}/{MAX_ATTACHMENTS}개 · {bytes(attached)} / 10 MiB · {bytes(ATTACHMENT_BYTES - attached)} 남음
+              </p>
+            )}
+            {message.count > 0 && (
+              <p className={cn(message.count > MAX_REFERENCES && "text-danger")}>{referenceUsage(message.count, !!message.command)}</p>
+            )}
+            {needsText && <p className="text-warning">참조만 보낼 수 없습니다. 읽거나 비교할 내용을 입력하세요.</p>}
+            {message.usage.hint && <p className={cn(message.usage.over && "text-danger")}>{message.usage.hint}</p>}
           </div>
         )}
 
@@ -1368,7 +1403,7 @@ export function Composer({
               type="button"
               disabled={offline || session.readOnlyReview || !fileOptions.accept}
               onClick={() => fileInputRef.current?.click()}
-              title={fileOptions.hint}
+              title={`${fileOptions.hint} · 최대 8개 · 파일당 및 합계 10 MiB`}
               aria-label="파일 첨부"
               className="h-7 w-7 inline-flex items-center justify-center rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer disabled:opacity-40"
             >
@@ -1400,6 +1435,7 @@ export function Composer({
                 onOpenChange={setPickerOpen}
                 session={session}
                 existing={references}
+                command={!!message.command}
                 onPick={(ref) => setReferences((p) => (p.some((x) => sameReference(x, ref)) ? p : [...p, ref]))}
               />
             )}
@@ -1535,7 +1571,7 @@ export function Composer({
               type="button"
               size="xs"
               variant="primary"
-              disabled={offline || !!untrusted || submitting || missingParts || (!draft.trim() && attachments.length === 0)}
+              disabled={offline || !!untrusted || submitting || missingParts || limitsBlock || (!draft.trim() && attachments.length === 0)}
               onClick={() => void send()}
               aria-label="메시지 전송"
               className="h-7 px-2.5"

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, Folder, FolderPlus, GitBranch, Loader2, Server, Sparkles } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import { mergeDraft } from "../lib/draft-merge";
+import { textUsage } from "../lib/prompt-limits";
 import { holdPrompt } from "../lib/held-prompt";
 import { followHeldRequest, retainInactiveFirstPrompt } from "../store/held-requests";
 import { restoreInactiveDraft } from "../store/ui/drafts";
@@ -151,10 +152,12 @@ export function DraftSessionPane() {
   // project and Provider pickers stay usable so the user can switch.
   const untrusted = blockingTrust(features, projects, project, workspaceId, provider);
   const inputClosed = busy || Boolean(untrusted);
+  const usage = textUsage(text.trim());
 
   async function launch(initialPrompt?: string) {
     if (!project || !workspaceId || !provider || busy || untrusted) return;
     const promptToSend = (initialPrompt ?? text).trim();
+    if (textUsage(promptToSend).over) return;
     // The screen's key when the launch began: the text it cleared is that one.
     const launchedKey = draftKey;
     const scope = provider.storageScope ?? "";
@@ -307,6 +310,10 @@ export function DraftSessionPane() {
             className="w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[14.5px] leading-relaxed text-text placeholder:text-faint outline-none"
           />
 
+          {usage.hint && (
+            <p role="status" className={`px-4 pb-2 text-[12px] ${usage.over ? "text-danger" : "text-dim"}`}>{usage.hint}</p>
+          )}
+
           {/* Compact Inline Configuration Chips + Send */}
           <div className="flex flex-wrap items-center gap-1.5 px-3 py-2.5 border-t border-border/80">
             <select
@@ -427,12 +434,12 @@ export function DraftSessionPane() {
               </button>
               <button
                 type="button"
-                disabled={inputClosed || !text.trim()}
+                disabled={inputClosed || usage.over || !text.trim()}
                 onClick={() => void launch()}
                 aria-label="세션 시작 및 전송"
                 className={cn(
                   "h-8 w-8 rounded-lg inline-flex items-center justify-center transition-colors cursor-pointer",
-                  text.trim() && !inputClosed
+                  text.trim() && !inputClosed && !usage.over
                     ? "bg-accent text-accent-fg hover:bg-accent-hover"
                     : "bg-panel2 text-faint cursor-not-allowed",
                 )}

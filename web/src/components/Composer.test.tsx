@@ -4,7 +4,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { componentFixture, input, key, pending, provider, session, type Call } from "../../tests/component-fixture";
 import { streamBus, useAppStore } from "../store/app-store";
 import { adoptDraftParts } from "../store/draft-references";
-import { readMemory, writeMemory } from "../store/composer-memory";
+import { readMemory, readingAttachments, writeMemory } from "../store/composer-memory";
 import { getPendingPrompts, hasUnsentTransfers } from "../store/pending-prompts";
 import { progressArrived } from "../store/progress";
 import { selectSessionStores } from "../store/session-storage";
@@ -578,4 +578,94 @@ it.each(["unavailable", "allowed", "preparing"])("only offers steering for refer
   expect(field().value).toBe("설명");
   expect(readMemory(session.key).references).toHaveLength(1);
   expect(writes()).toHaveLength(0);
+});
+
+const limits = () => get("[data-composer-limits]").textContent;
+const mixed = "한A🚀".repeat(32768);
+
+it("counts the UTF-8 wire body after a resolved slash command and never clips the draft", async () => {
+  await show();
+  await type("/lint " + mixed + "!");
+  expect(limits()).toContain("262,145 / 262,144바이트 · 1바이트 초과");
+  expect(button("메시지 전송").disabled).toBe(true);
+  await press("Enter");
+  expect(field().value).toBe("/lint " + mixed + "!");
+  expect(writes()).toHaveLength(0);
+  await type("/lint " + mixed);
+  expect(button("메시지 전송").disabled).toBe(false);
+  await send();
+  expect(writes()[0].body.text).toBe(mixed);
+  expect(writes()[0].body.native).toMatchObject({ references: [{ kind: "command" }] });
+});
+
+it("uses the queue's byte limit including any local reference prefix", async () => {
+  writeMemory(session.key, { references: [{ kind: "file", value: "a" }] });
+  await show("running");
+  await type("x".repeat(47998));
+  expect(limits()).toContain("대기열 UTF-8 48,001 / 48,000");
+  await press("Enter");
+  expect(writes()).toHaveLength(0);
+  await type("x".repeat(47997));
+  expect(limits()).toContain("0바이트 남음");
+  await send();
+  expect(writes()[0].body.text).toBe("@a " + "x".repeat(47997));
+});
+
+it("reserves a command slot, prevents the ninth autocomplete and explains references without text", async () => {
+  const refs = Array.from({ length: 8 }, (_, i) => ({ kind: i % 2 ? "file" as const : "session" as const, value: "f" + i, workspace: "other" }));
+  writeMemory(session.key, { references: refs });
+  await show();
+  expect(limits()).toContain("참조만 보낼 수 없습니다");
+  expect(button("메시지 전송").disabled).toBe(true);
+  await type("검토 @pla");
+  await press("Enter");
+  expect(notices()).toContain("최대 8개");
+  expect(readMemory(session.key).references).toEqual(refs);
+  await type("검토");
+  expect(limits()).not.toContain("참조만");
+  expect(button("메시지 전송").disabled).toBe(false);
+  await type("");
+  expect(limits()).toContain("참조만");
+  await type("/lint 검토");
+  expect(limits()).toContain("9/8개 (명령 포함) · 1개 초과");
+  await press("Enter");
+  expect(writes()).toHaveLength(0);
+  await click("참조 빼기");
+  expect(limits()).toContain("8/8개 (명령 포함)");
+  await send();
+  expect(writes()[0].body.native).toMatchObject({ references: [...refs.slice(1), { kind: "command", value: "lint" }] });
+});
+
+async function addVia(method: "select" | "paste" | "drop", ...files: File[]) {
+  const event = new Event(method === "select" ? "change" : method, { bubbles: true, cancelable: true });
+  const target = method === "select" ? get("input[type=file]") : field();
+  if (method === "select") Object.defineProperty(target, "files", { value: files, configurable: true });
+  else if (method === "drop") Object.defineProperty(event, "dataTransfer", { value: { files } });
+  else Object.defineProperty(event, "clipboardData", {
+    value: { getData: () => "", items: files.map((f) => ({ kind: "file", getAsFile: () => f })) },
+  });
+  await act(async () => {
+    target.dispatchEvent(event);
+    await vi.waitFor(() => expect(readingAttachments(session.key, "")).toBe(false));
+  });
+}
+
+it.each(["select", "paste", "drop"] as const)("checks decoded totals for %s and only skips rejected or identical files", async (method) => {
+  const data = "eHh4".repeat(3495252) + "eHg="; // 10 MiB minus two bytes
+  writeMemory(session.key, { attachments: [{ id: "file", name: "large.txt", data, mime: "text/plain" }] });
+  await show();
+  const file = (name: string, value = "x") => new File([value], name + ".txt", { type: "text/plain" });
+  await addVia(method, file("a"));
+  expect(limits()).toContain("1바이트 남음");
+  await addVia(method, file("a"), file("b"));
+  expect(notices()).toContain("이미 첨부");
+  expect(limits()).toContain("10,485,760바이트 / 10 MiB · 0바이트 남음");
+  expect(button("메시지 전송").disabled).toBe(false);
+  await addVia(method, file("c"));
+  expect(useToasts.getState().items.at(-1)).toMatchObject({ title: "c.txt", detail: expect.stringContaining("1바이트 초과") });
+  expect(readMemory(session.key).attachments).toHaveLength(3);
+  await click("a.txt 첨부 삭제");
+  await addVia(method, file("c"));
+  expect(readMemory(session.key).attachments.map((a) => a.name)).toEqual(["large.txt", "b.txt", "c.txt"]);
+  expect(limits()).toContain("0바이트 남음");
 });

@@ -1011,8 +1011,12 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 			http.Error(w, errNativeInput.Error(), 400)
 			return
 		}
-		if !validAttachments(in.Attachments) || len(in.Text) > 256<<10 || len(in.Attachments) > 0 && in.RequestID == "" {
-			http.Error(w, "메시지와 첨부 크기 또는 형식을 확인하세요.", 400)
+		if problem := promptProblem(in.Text, len(in.Native.References), in.Attachments); problem != "" {
+			http.Error(w, problem, http.StatusBadRequest)
+			return
+		}
+		if len(in.Attachments) > 0 && in.RequestID == "" {
+			http.Error(w, "첨부 파일을 보내려면 전송 ID가 필요합니다.", http.StatusBadRequest)
 			return
 		}
 		current, release := s.admit(w, p.ID)

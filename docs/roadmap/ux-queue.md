@@ -643,7 +643,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P2 · 첨부 파일당 크기만 검사해 합계 초과는 전송 후에 드러남**
 
-격리 실행 · 수정 준비 · 관련 M04
+격리 실행 · v0.14.2 수정·검증 · 관련 M04
 
 [`Composer.tsx:566`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/Composer.tsx#L566) · [`composer.go:53`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/composer.go#L53)
 
@@ -656,7 +656,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P2 · 한글 긴 메시지는 몇 글자를 줄여야 하는지 알 수 없음**
 
-격리 실행 · 수정 준비 · 관련 M01
+격리 실행 · v0.14.2 수정·검증 · 관련 M01
 
 [`Composer.tsx:1500`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/Composer.tsx#L1500) · [`server.go:1000`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/server.go#L1000)
 
@@ -669,7 +669,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P2 · 참조 아홉 개를 고른 뒤에야 명령·참조 오류를 받음**
 
-격리 실행 · 수정 준비 · 관련 M05
+격리 실행 · v0.14.2 수정·검증 · 관련 M05
 
 [`Composer.tsx:1366`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/Composer.tsx#L1366) · [`composer-memory.ts:35`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/store/composer-memory.ts#L35)
 
@@ -682,7 +682,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P3 · 참조만 선택하면 이유 없이 전송 버튼이 비활성화됨**
 
-격리 실행 · 수정 준비 · 관련 M03
+격리 실행 · v0.14.2 수정·검증 · 관련 M03
 
 [`Composer.tsx:675`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/Composer.tsx#L675) · [`server.go:1017`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/server.go#L1017)
 

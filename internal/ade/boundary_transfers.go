@@ -350,7 +350,7 @@ func (s *State) nativeInput(ctx context.Context, p *Provider, row Session, opt n
 			own.References = append(own.References, ref)
 			continue
 		}
-		if !p.manageSessions || len(opt.References) > 8 || ref.Value == "" || ref.Kind != "file" && ref.Kind != "session" {
+		if !p.manageSessions || len(opt.References) > referenceLimit || ref.Value == "" || ref.Kind != "file" && ref.Kind != "session" {
 			return nil, "", errNativeInput
 		}
 		from, ok := s.resolveCrossRefTarget(row, ref)

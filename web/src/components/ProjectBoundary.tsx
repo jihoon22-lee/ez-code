@@ -6,6 +6,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { FileText, MessageSquare, ShieldAlert, ShieldCheck, X } from "lucide-react";
+import { MAX_REFERENCES, referenceUsage } from "../lib/prompt-limits";
 import { useRead } from "../lib/use-read";
 import { api, ApiError } from "../lib/api";
 import {
@@ -164,15 +165,17 @@ export function ReferencePicker({
   session,
   onPick,
   existing = [],
+  command = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   session: Pick<Session, "key" | "project" | "workspace">;
   onPick: (ref: ComposerReference) => void;
   existing?: ComposerReference[];
+  command?: boolean;
 }) {
   if (!open) return null;
-  return <ReferencePickerModal open={open} onOpenChange={onOpenChange} session={session} onPick={onPick} existing={existing} />;
+  return <ReferencePickerModal open={open} onOpenChange={onOpenChange} session={session} onPick={onPick} existing={existing} command={command} />;
 }
 
 function ReferencePickerModal({
@@ -181,12 +184,14 @@ function ReferencePickerModal({
   session,
   onPick,
   existing = [],
+  command = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   session: Pick<Session, "key" | "project" | "workspace">;
   onPick: (ref: ComposerReference) => void;
   existing?: ComposerReference[];
+  command?: boolean;
 }) {
   const projects = useAppStore((s) => s.projects);
   const sessions = useAppStore((s) => s.sessions);
@@ -229,12 +234,13 @@ function ReferencePickerModal({
   const [selected, setSelected] = useState<ComposerReference[]>([]);
   const same = (a: ComposerReference, b: ComposerReference) =>
     a.kind === b.kind && a.workspace === b.workspace && a.value === b.value;
+  const count = existing.length + selected.length + Number(command);
   function choice(ref: ComposerReference) {
     const chosen = selected.some((r) => same(ref, r));
     const present = existing.some((r) => same(ref, r));
     return {
       "aria-pressed": chosen || present,
-      disabled: present || (!chosen && existing.length + selected.length >= 8),
+      disabled: present || (!chosen && count >= MAX_REFERENCES),
       onClick: () => setSelected((prev) => chosen ? prev.filter((r) => !same(ref, r)) : [...prev, ref]),
     };
   }
@@ -298,7 +304,7 @@ function ReferencePickerModal({
                           {...props}
                           disabled={props.disabled || large}
                           title={path}
-                          className="w-full flex items-center gap-2 text-left px-2 py-1.5 rounded-md text-[12px] aria-pressed:bg-accent/15 aria-pressed:text-accent disabled:cursor-not-allowed font-mono text-text hover:bg-panel2 cursor-pointer"
+                          className="w-full flex items-center gap-2 text-left px-2 py-1.5 rounded-md text-[12px] aria-pressed:bg-accent/15 aria-pressed:text-accent disabled:opacity-60 disabled:cursor-not-allowed font-mono text-text hover:bg-panel2 cursor-pointer"
                         >
                           <span className="flex-1 truncate">{path}</span>
                           {large && <span className="shrink-0 font-sans text-warning">256 KiB 초과</span>}
@@ -339,8 +345,8 @@ function ReferencePickerModal({
           {selected.map((r, i) => <button type="button" key={i} className="max-w-full truncate rounded bg-panel2 p-1 text-[12px]" onClick={() => setSelected((prev) => prev.filter((x) => x !== r))}>{r.label ?? r.value} ×</button>)}
         </div>
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[12px] text-dim">참조 {existing.length + selected.length}/8개</span>
-          <Button variant="primary" disabled={!selected.length || existing.length + selected.length > 8} onClick={() => {
+          <span role="status" className="text-[12px] text-dim">{referenceUsage(count, command)}</span>
+          <Button variant="primary" className="shrink-0" disabled={!selected.length || count > MAX_REFERENCES} onClick={() => {
             selected.forEach((ref) => onPick(ref));
             onOpenChange(false);
           }}>선택한 {selected.length}개 추가</Button>

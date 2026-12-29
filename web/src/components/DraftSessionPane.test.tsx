@@ -1,14 +1,14 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { expect, it } from "vitest";
-import { componentFixture, provider } from "../../tests/component-fixture";
+import { componentFixture, input, key, provider } from "../../tests/component-fixture";
 import type { AgentPreset } from "../lib/presets";
 import { useAppStore } from "../store/app-store";
 import { reloadPresets } from "../store/presets";
 import { DraftSessionPane } from "./DraftSessionPane";
 
 const planner: AgentPreset = { id: "r1", name: "계획", provider: "fixture", model: "mock/two", agent: "plan", variant: "", instructions: "", revision: 1, updated: 1 };
-const { render, get } = componentFixture((call) => (call.url === "/api/presets" ? [planner] : call.url.endsWith("/commands") ? { commands: [] } : undefined));
+const { render, get, writes, button } = componentFixture((call) => (call.url === "/api/presets" ? [planner] : call.url.endsWith("/commands") ? { commands: [] } : undefined));
 
 it("drops the role together with its choices", async () => {
   await render(<DraftSessionPane />);
@@ -21,4 +21,17 @@ it("drops the role together with its choices", async () => {
   // Another Provider starts: the screen goes back to its usual choices.
   await act(async () => useAppStore.setState({ providers: [provider, { ...provider, id: "second", name: "Second" }] }));
   expect([role(), model()]).toEqual(["역할: 없음, 바꾸기", false]);
+});
+
+it("blocks an oversized first message before creating a session", async () => {
+  await render(<DraftSessionPane />);
+  const field = get<HTMLTextAreaElement>("textarea");
+  await input(field, "한".repeat(88_000));
+  expect(button("세션 시작 및 전송").disabled).toBe(true);
+  expect(document.body.textContent).toContain("1,856바이트 초과");
+  await key(field, "Enter");
+  expect(writes().filter((c) => c.url.endsWith("/sessions"))).toHaveLength(0);
+  expect(field.value.length).toBe(88_000);
+  await input(field, "a".repeat(88_000));
+  expect(button("세션 시작 및 전송").disabled).toBe(false);
 });
