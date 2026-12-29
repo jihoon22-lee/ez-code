@@ -83,6 +83,21 @@ export function parseTerminalControl(text: string): TerminalControl | null {
   return null;
 }
 
+export const TERMINAL_QUOTE_LINES = 35;
+export const TERMINAL_QUOTE_BYTES = 64 * 1024;
+
+/** Empty output, an expired prefix and an incomplete response have different meanings. */
+export function quotePage(page: { start: number; end: number; oldest: number; data: string }) {
+  const { start, end, oldest, data } = page;
+  if (!isOffset(start) || !isOffset(end) || !isOffset(oldest) || start < oldest || end < start || end - start > TERMINAL_QUOTE_BYTES || typeof data !== "string") {
+    throw new Error("터미널 기록 범위를 확인하지 못했습니다.");
+  }
+  const bytes = base64Bytes(data);
+  if (bytes.length !== end - start) throw new Error("터미널 기록이 일부만 도착했습니다.");
+  const lines = new TextDecoder().decode(bytes).replace(/\r/g, "").trimEnd().split("\n");
+  return { text: lines.slice(-TERMINAL_QUOTE_LINES).join("\n").trim(), expired: oldest > 0, earlier: start > oldest };
+}
+
 export function base64Bytes(text: string): Uint8Array {
   const binary = atob(text);
   const bytes = new Uint8Array(binary.length);

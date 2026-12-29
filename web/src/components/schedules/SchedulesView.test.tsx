@@ -110,6 +110,37 @@ it("opens the requested edit only once and retains the changed text after a save
   await click("취소");
 });
 
+it("keeps dirty drafts through a cancelled close and never copies them to another schedule", async () => {
+  const other = { ...schedule, id: "other", title: "야간", text: "추가 메시지" };
+  reply = () => ({ ...list, schedules: [schedule, other] });
+  useUI.getState().editSchedule(schedule.id);
+  await render(<SchedulesView />);
+  const read = () => document.querySelectorAll('[role="dialog"]').length;
+  await input(message(), "임시 입력");
+  await click("취소");
+  expect(read()).toBe(2);
+  await click("계속 편집");
+  expect(message().value).toBe("임시 입력");
+  await input(message(), schedule.text);
+  await click("취소");
+  expect(read()).toBe(0);
+  await act(async () => { useUI.getState().editSchedule(other.id); });
+  expect(message().value).toBe(other.text);
+  await click("간격");
+  expect(dialog().textContent).toContain("건너뜁니다");
+  expect(dialog().textContent).not.toContain("끝난 뒤에");
+  await click("취소");
+  await click("변경사항 버리기");
+  expect(read()).toBe(0);
+  await click("예약 만들기");
+  expect(message().value).toBe("");
+  await input(message(), "저장 전");
+  await click("취소");
+  await click("변경사항 버리기");
+  expect(read()).toBe(0);
+  expect(writes()).toHaveLength(0);
+});
+
 it("honours the session target and never posts an empty message", async () => {
   useUI.getState().openSchedules(session.key);
   await render(<SchedulesView />);

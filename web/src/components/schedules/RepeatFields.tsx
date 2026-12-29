@@ -81,7 +81,6 @@ export function RepeatFields({
           </Field>
         </div>
       )}
-      {repeatNote(form) && <p className="text-[12px] text-faint">{repeatNote(form)}</p>}
     </fieldset>
   );
 }
@@ -109,11 +108,4 @@ function Interval({ form, set, daemon, disabled }: { form: ScheduleForm; set: (p
       {!at && every > 0 && <span className="text-[12px] text-faint">처음에는 저장하고 {everyText(every).replace("마다", "")} 뒤에 실행합니다.</span>}
     </div>
   );
-}
-
-/** Which runs are left out, and what ends the schedule besides its last day. */
-function repeatNote(form: ScheduleForm): string {
-  if (form.repeat === "once") return "";
-  if (form.kind === "task") return "작업을 완료하면 예약도 끝납니다. 맡은 세션이 아직 작업 중이면 그 회차는 건너뜁니다.";
-  return form.repeat === "interval" ? "앞의 실행이 아직 작업 중이면 그 회차는 건너뜁니다." : "";
 }

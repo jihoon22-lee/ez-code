@@ -389,3 +389,100 @@ it("hibernates hidden terminal instances after the idle window and rehydrates lo
   });
   expect(screens[2].output).toBe("tab1+more");
 });
+
+async function menu(index: number, action: "close-others" | "quote-output") {
+  await act(async () => {
+    get(`[aria-label="터미널 ${index} 메뉴"]`).dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+  });
+  await click(get(`[data-menu-id="${action}"]`));
+  await tick();
+}
+
+it("closes other ended tabs directly but does not repeat a close in progress", async () => {
+  items.push({ ...first, id: "broken", status: "failed" }, { ...first, id: "ending", status: "closing" });
+  await mount();
+  await menu(1, "close-others");
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(writes().map((c) => c.url)).toEqual(["/api/workspaces/w/terminals/broken?epoch=one"]);
+});
+
+it("closes only the confirmed mix of running and ended terminals, never a newly opened one", async () => {
+  items.push({ ...first, id: "running" }, { ...first, id: "ended", status: "exited", exitCode: 1 });
+  await mount();
+  await menu(1, "close-others");
+  expect(get('[role="dialog"]').textContent).toMatch(/터미널 2에서.+종료된 터미널 1개.+출력 기록/);
+  expect(writes()).toHaveLength(0);
+  items = [...items, { ...first, id: "late" }];
+  await click("2개 닫기");
+  expect(writes().map((c) => c.url)).toEqual(["/api/workspaces/w/terminals/running?epoch=one", "/api/workspaces/w/terminals/ended?epoch=one"]);
+  expect(tab("late")).toBeTruthy();
+  expect(tab("t1")).toBeTruthy();
+});
+
+it.each(["status", "epoch", "started", "removed", "offline"])("rechecks the batch after a change in %s", async (change) => {
+  items.push({ ...first, id: "second", started: 1 });
+  await mount();
+  await menu(1, "close-others");
+  if (change === "status") items = [first, { ...items[1], status: "exited", exitCode: 1 }];
+  if (change === "started") items = [first, { ...items[1], started: 2 }];
+  if (change === "removed") items = [first];
+  if (change === "epoch") handle = () => ({ epoch: "two", items });
+  if (change === "offline") handle = () => new Response("조회 실패", { status: 503 });
+  await click("1개 닫기");
+  expect(writes()).toHaveLength(0);
+  expect(useToasts.getState().items.at(-1)?.title).toContain("목록을 다시 확인");
+});
+
+async function hiddenTab() {
+  items.push({ ...first, id: "second" });
+  await mount();
+  await tick(TERMINAL_DORMANT_MS + 1);
+  expect(get('[data-terminal-dormant="second"]')).toBeTruthy();
+}
+
+it("offers a single-use retry after a sleeping terminal fails, then inserts its 35 latest lines once", async () => {
+  const insert = vi.spyOn(useUI.getState(), "insertQuote");
+  await hiddenTab();
+  const data = Array.from({ length: 40 }, (_, i) => `line-${i}\r\n`).join("");
+  let n = 0;
+  handle = ({ url }) => {
+    if (url.includes("/history?")) {
+      expect(url).toContain("/second/history?epoch=one&limit=65536");
+      return ++n === 1 ? new Response("일시적 오류", { status: 503 }) : { oldest: 5, start: 10, end: 10 + data.length, data: btoa(data) };
+    }
+  };
+  await menu(2, "quote-output");
+  const err = useToasts.getState().items.at(-1);
+  expect(err?.title).toContain("불러오지 못했습니다");
+  expect(err?.action?.label).toBe("다시 읽기");
+  expect(insert).not.toHaveBeenCalled();
+  await act(async () => { err!.action!.run(); err!.action!.run(); });
+  expect(n).toBe(2);
+  expect(insert).toHaveBeenCalledTimes(1);
+  expect(useUI.getState().pendingQuote?.text).toMatch(/\nline-5\n[\s\S]+line-39\n/);
+  expect(useToasts.getState().items.at(-1)).toMatchObject({ kind: "success", title: expect.stringContaining("35줄"), detail: expect.stringMatching(/64 KiB.+보관 범위/) });
+});
+
+it.each([
+  [{ start: 0, end: 0, oldest: 0, data: "" }, "출력이 없습니다"],
+  [{ start: 8, end: 8, oldest: 8, data: "" }, "보관 범위"],
+  [{ start: 8, end: 9, oldest: 0, data: "" }, "불러오지 못했습니다"],
+  [new Response("사라짐", { status: 404 }), "더 이상 읽을 수 없습니다"],
+  [new Response("바뀜", { status: 409 }), "더 이상 읽을 수 없습니다"],
+] as const)("distinguishes history responses %#", async (page, message) => {
+  await hiddenTab();
+  handle = ({ url }) => url.includes("/history?") ? page : undefined;
+  await menu(2, "quote-output");
+  expect(useToasts.getState().items.at(-1)?.title).toContain(message);
+  expect(useUI.getState().pendingQuote).toBeFalsy();
+});
+
+it("discards a late history read when the quote destination changes", async () => {
+  await hiddenTab();
+  const later = pending<unknown>();
+  handle = ({ url }) => url.includes("/history?") ? later.promise : undefined;
+  await menu(2, "quote-output");
+  await render(<TerminalPanel workspaceId="w" quoteSessionKey="p~other" />);
+  await act(async () => { later.resolve({ start: 0, end: 3, oldest: 0, data: btoa("log") }); });
+  expect(useUI.getState().pendingQuote).toBeFalsy();
+});

@@ -3,7 +3,7 @@ export interface TerminalRecord {
   workspace: string;
   status: string;
   exitCode?: number;
-  created?: number;
+  started?: number;
   /** Folder the shell started in, relative to the workspace ("" = its root). Absent on an older Daemon. */
   cwd?: string;
 }
@@ -166,12 +166,31 @@ export function closeTerminalDescription(position: number, cwd?: string): string
 
 /** What "다른 터미널 닫기" tells the user before it closes `others` (positions come from `all`). */
 export function closeOthersDescription(all: TerminalRecord[], others: TerminalRecord[]): string {
-  const running = others.filter((t) => !isEnded(t));
+  const running = others.filter(closeNeedsConfirm);
   const ended = others.length - running.length;
   if (running.length === 0) return `종료된 터미널 ${others.length}개를 닫습니다.`;
   const names = running.map((t) => all.indexOf(t) + 1).join(", ");
   const base = `터미널 ${names}에서 실행 중인 작업(서버, 빌드 등)이 끝납니다.`;
   return ended > 0 ? `${base} 종료된 터미널 ${ended}개도 함께 닫습니다.` : base;
+}
+
+/** Only the tabs selected when the command was invoked, even if another tab appears before confirmation. */
+export interface TerminalBatch {
+  epoch: string;
+  keep: TerminalRecord;
+  targets: TerminalRecord[];
+  description: string;
+}
+
+export function otherTerminals(all: TerminalRecord[], keep: TerminalRecord, epoch: string): TerminalBatch {
+  const targets = all.filter((t) => t.id !== keep.id && terminalPhase(t) !== "closing");
+  return { epoch, keep, targets, description: closeOthersDescription(all, targets) };
+}
+
+export function stillSelected(batch: TerminalBatch, epoch: string, current: TerminalRecord[]): boolean {
+  return !!epoch && epoch === batch.epoch && [batch.keep, ...batch.targets].every((old) =>
+    current.some((t) => t.id === old.id && t.workspace === old.workspace && t.started === old.started && t.status === old.status),
+  );
 }
 
 // --- Output stream -----------------------------------------------------------

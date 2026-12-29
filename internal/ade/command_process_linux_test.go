@@ -227,3 +227,45 @@ func TestShellPath(t *testing.T) {
 		t.Errorf("a clean shell was asked: %q", got)
 	}
 }
+
+func TestCancelledShellPathDoesNotHoldTheNextLookup(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("EZ_TERMINAL_CLEAN_SHELL", "")
+	t.Setenv("PATH", "/usr/bin:/bin")
+	shell := filepath.Join(dir, "stubborn")
+	if err := os.WriteFile(shell, []byte("#!/bin/bash\ntrap '' TERM\necho $$ > pid\nexec sleep 300\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SHELL", shell)
+	var cache shellPath
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	answer := make(chan string, 1)
+	go func() { answer <- cache.get(ctx) }()
+	pid := writtenPID(t, filepath.Join(dir, "pid"))
+	cancel()
+	select {
+	case path := <-answer:
+		if path != "" {
+			t.Errorf("cancelled lookup returned %q", path)
+		}
+	case <-time.After(commandGrace):
+		t.Error("cancellation waited for a shell that ignored SIGTERM")
+		<-answer
+	}
+	next := filepath.Join(dir, "ready")
+	if err := os.WriteFile(next, []byte("#!/bin/bash\nexport PATH=/next\neval \"$3\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SHELL", next)
+	if got := cache.get(t.Context()); got != "/next" {
+		t.Errorf("cancelled lookup polluted the cache: %q", got)
+	}
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(15 * time.Millisecond) {
+		if processGone(pid) {
+			return
+		}
+	}
+	t.Error("cancelled shell was not reaped")
+}

@@ -15,7 +15,9 @@ import { useIsDesktop } from "../../ui/use-is-desktop";
 import {
   autoDismissTargets,
   closeNeedsConfirm,
-  closeOthersDescription,
+  otherTerminals,
+  stillSelected,
+  type TerminalBatch,
   closeTerminalDescription,
   canRunInTerminal,
   dismissedTerminals,
@@ -48,6 +50,9 @@ import {
   olderOutput,
   parseTerminalControl,
   TERMINAL_HISTORY_FEATURE,
+  TERMINAL_QUOTE_LINES,
+  TERMINAL_QUOTE_BYTES,
+  quotePage,
   TERMINAL_SCROLLBACK,
   TERMINAL_SCROLLBACK_CEILING,
   terminalHistoryPath,
@@ -827,7 +832,12 @@ function WorkspaceTerminals({ workspaceId, dockedBottom, quoteSessionKey }: Term
   const handlesRef = useRef(new Map<string, TerminalHandle>());
   // A command waiting for the terminal created for it (and only that one).
   const pendingRunRef = useRef<{ id: string; command: string; at: number } | null>(null);
-  const [closeOthersFor, setCloseOthersFor] = useState<string | null>(null);
+  const [batch, setBatch] = useState<TerminalBatch | null>(null);
+  const checkingBatch = useRef(false);
+  const liveTerminals = useRef(terminals);
+  liveTerminals.current = terminals;
+  const [quotes] = useState(latestRequests);
+  useEffect(() => () => { quotes.begin(); }, [quotes, quoteSessionKey, epoch]);
 
   const registerHandle = useCallback((id: string, handle: TerminalHandle | null) => {
     if (handle) {
@@ -863,6 +873,7 @@ function WorkspaceTerminals({ workspaceId, dockedBottom, quoteSessionKey }: Term
       }
       const list = resurfaceFailed(res.terminals ?? res.items ?? []);
       setView((prev) => replaceTerminals(prev, list));
+      return { epoch: res.epoch ?? "", list };
     } catch (err) {
       // Nothing answered (Gateway or Daemon down): the shells are most likely
       // still there, so the tabs stay. An answer from the Daemon clears them.
@@ -931,6 +942,30 @@ function WorkspaceTerminals({ workspaceId, dockedBottom, quoteSessionKey }: Term
     },
     [workspaceId, loadList],
   );
+
+  // Revalidate the selected tabs with the Daemon. New tabs never join the batch.
+  async function closeBatch(selection: TerminalBatch) {
+    if (checkingBatch.current) return;
+    checkingBatch.current = true;
+    try {
+      const current = await loadList();
+      if (!rootRef.current) return;
+      if (!current || !stillSelected(selection, current.epoch, current.list) || epochRef.current !== selection.epoch) {
+        toast("터미널 목록을 다시 확인해 주세요", "info", "상태가 바뀌었거나 목록을 확인하지 못해 일괄 닫기를 중단했습니다.");
+        return;
+      }
+      for (const t of selection.targets) void dismissTerminal(t.id);
+    } finally {
+      checkingBatch.current = false;
+    }
+  }
+
+  function requestCloseOthers(keep: TerminalRecord) {
+    const selection = otherTerminals(terminals, keep, epoch);
+    if (!selection.targets.length) return;
+    if (selection.targets.some(closeNeedsConfirm)) setBatch(selection);
+    else void closeBatch(selection);
+  }
 
   // The user's close (X, middle click, menu). A running shell asks first; an
   // ended or failed tab disappears at once.
@@ -1078,36 +1113,62 @@ function WorkspaceTerminals({ workspaceId, dockedBottom, quoteSessionKey }: Term
     [workspaceId, creating, terminals, postTerminal, dismissTerminal, loadList, setActiveId],
   );
 
-  async function quoteOutputToChat(id = activeId) {
-    if (!quoteSessionKey || !id) return;
+  async function quoteOutputToChat(id = activeId, retry = false) {
+    const tab = terminals.find((t) => t.id === id);
+    if (!quoteSessionKey || !tab) return;
+    const request = quotes.begin();
+    const current = () => quotes.isLatest(request) && !!rootRef.current && epochRef.current === epoch &&
+      !dismissedTerminals.has(id) && liveTerminals.current.some((t) => t.id === id && t.started === tab.started);
+    const key = `terminal-quote:${workspaceId}:${id}`;
+    const tell = useToasts.getState().push;
     const handle = handlesRef.current.get(id);
-    let recent = handle?.readRecentOutput(35) ?? "";
-    if (!recent && dormantIds[id] && workspaceId && epochRef.current) {
-      try {
-        const params = new URLSearchParams({ epoch: epochRef.current, limit: String(64 * 1024) });
-        const res = await api<{ data?: string }>(`/api/workspaces/${encodeURIComponent(workspaceId)}/terminals/${encodeURIComponent(id)}/history?${params}`);
-        if (res.data) {
-          const text = new TextDecoder().decode(base64Bytes(res.data));
-          const lines = text.replace(/\r/g, "").split("\n");
-          while (lines.length > 0 && lines[lines.length - 1].trim() === "") lines.pop();
-          recent = lines.slice(-35).join("\n").trim();
-        }
-      } catch {
-        // Fall through to the empty output toast below.
+    const fromHistory = retry || dormantIds[id] || !handle;
+    let recent = "";
+    let range = `화면의 최근 최대 ${TERMINAL_QUOTE_LINES}줄`;
+    if (fromHistory) {
+      if (!current()) return;
+      if (!epoch || !useAppStore.getState().features.includes(TERMINAL_HISTORY_FEATURE)) {
+        tell({ key, title: "터미널 화면에서 다시 인용해 주세요", kind: "info", detail: "이 연결에서는 저장된 출력을 조회할 수 없습니다." });
+        return;
       }
+      range = `보관된 최근 ${TERMINAL_QUOTE_BYTES / 1024} KiB 중 최대 ${TERMINAL_QUOTE_LINES}줄`;
+      try {
+        const params = new URLSearchParams({ epoch, limit: String(TERMINAL_QUOTE_BYTES) });
+        const data = await api<Parameters<typeof quotePage>[0]>(`/api/workspaces/${encodeURIComponent(workspaceId)}/terminals/${encodeURIComponent(id)}/history?${params}`);
+        if (!current()) return;
+        const page = quotePage(data);
+        if (!page.text && (page.expired || page.earlier)) {
+          tell({ key, title: page.expired ? "이전 출력은 보관 범위를 벗어났습니다" : "최근 기록에 인용할 줄이 없습니다", kind: "info", detail: range });
+          return;
+        }
+        recent = page.text;
+        if (page.expired) range += " · 앞부분은 보관 범위를 벗어났습니다.";
+      } catch (err) {
+        if (!current()) return;
+        if (err instanceof ApiError && [404, 409, 410].includes(err.status)) {
+          tell({ key, title: "이 터미널의 출력 기록을 더 이상 읽을 수 없습니다", kind: "info", detail: "터미널이 닫혔거나 연결이 바뀌었습니다. 목록을 새로 확인해 주세요." });
+          void loadList();
+          return;
+        }
+        tell({
+          key, title: "터미널 출력을 불러오지 못했습니다", kind: "error", detail: range,
+          action: { label: "다시 읽기", run: () => { if (current()) void quoteOutputToChat(id, true); } },
+        });
+        return;
+      }
+    } else {
+      recent = handle.readRecentOutput(TERMINAL_QUOTE_LINES);
     }
+    if (!current()) return;
     if (!recent) {
-      toast("인용할 터미널 출력이 없습니다", "info");
+      tell({ key, title: "인용할 터미널 출력이 없습니다", kind: "info", detail: range });
       return;
     }
     insertQuote(quoteSessionKey, `\`\`\`text\n${recent}\n\`\`\`\n`);
-    toast("최근 터미널 출력을 대화 입력창에 인용했습니다", "success");
+    tell({ key, title: `터미널 출력 ${recent.split("\n").length}줄을 입력창에 인용했습니다`, kind: "success", detail: range });
   }
 
   const terminalHeader = (t: TerminalRecord, idx: number) => (t.cwd ? `터미널 ${idx + 1} · ${t.cwd}` : `터미널 ${idx + 1}`);
-
-  const others = closeOthersFor ? terminals.filter((t) => t.id !== closeOthersFor) : [];
-  const runningOthers = others.filter((t) => !isEnded(t));
 
   const terminalMenu = (t: TerminalRecord): MenuSource => () => {
     const phase = terminalPhase(t);
@@ -1125,7 +1186,7 @@ function WorkspaceTerminals({ workspaceId, dockedBottom, quoteSessionKey }: Term
       },
       {
         close: () => requestClose(t.id),
-        closeOthers: () => setCloseOthersFor(t.id),
+        closeOthers: () => requestCloseOthers(t),
         restart: () => void restartTerminal(t.id),
         quoteOutput: () => {
           setActiveId(t.id);
@@ -1213,7 +1274,7 @@ function WorkspaceTerminals({ workspaceId, dockedBottom, quoteSessionKey }: Term
               variant="ghost"
               onClick={() => quoteOutputToChat()}
               aria-label="출력 인용"
-              title="최근 터미널 출력을 대화 입력창에 인용"
+              title={`최근 터미널 출력 최대 ${TERMINAL_QUOTE_LINES}줄을 대화 입력창에 인용`}
             >
               <MessageSquareQuote size={12} />
               <span className="hidden @md/term:inline">출력 인용</span>
@@ -1317,15 +1378,13 @@ function WorkspaceTerminals({ workspaceId, dockedBottom, quoteSessionKey }: Term
         </>
       )}
       <ConfirmDialog
-        open={closeOthersFor !== null}
-        onOpenChange={(o) => { if (!o) setCloseOthersFor(null); }}
+        open={batch !== null}
+        onOpenChange={(o) => { if (!o) setBatch(null); }}
         title="다른 터미널 닫기"
-        description={closeOthersDescription(terminals, others)}
-        confirmLabel={`${others.length}개 닫기`}
-        danger={runningOthers.length > 0}
-        onConfirm={() => {
-          for (const other of others) void dismissTerminal(other.id);
-        }}
+        description={batch ? `${batch.description} 닫은 탭의 출력 기록도 사라집니다.` : ""}
+        confirmLabel={`${batch?.targets.length ?? 0}개 닫기`}
+        danger
+        onConfirm={() => batch ? closeBatch(batch) : undefined}
       />
       <ConfirmDialog
         open={closeOpen}

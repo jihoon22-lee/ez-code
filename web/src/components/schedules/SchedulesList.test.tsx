@@ -6,7 +6,7 @@ import { blankForm, formBody, formFromSchedule, formProblem, type Schedule, type
 import type { Project, Provider, Session } from "../../lib/types";
 import type { ListedTask } from "../../store/work";
 import { ALL_AVAILABLE, schedulableSessions, settleChoices, settleEdit, unavailableNotes, unavailableProviderLabel } from "./schedule-choices";
-import { taskPatch } from "./ScheduleDialog";
+import { schedulePolicy, taskPatch } from "./ScheduleDialog";
 import { SchedulesList, type SchedulesListProps } from "./SchedulesList";
 
 const SEOUL: ZoneSpec = { name: "Asia/Seoul", offset: 540 };
@@ -83,6 +83,21 @@ function render(over: Partial<SchedulesListProps> = {}) {
 }
 
 describe("the schedule list", () => {
+  it("distinguishes automatic skips from queued runs and manual attempts", () => {
+    for (const repeat of ["once", "daily", "weekdays", "weekly"] as const) {
+      expect(schedulePolicy({ kind: "message", target: "session", repeat })).toContain("대기열");
+      expect(schedulePolicy({ kind: "message", target: "new", repeat })).toContain("새 세션");
+      if (repeat !== "once") expect(schedulePolicy({ kind: "task", target: "new", repeat })).toContain("보류 중");
+    }
+    expect(schedulePolicy({ kind: "task", target: "session", repeat: "once" })).toContain("끝난 뒤");
+    expect(schedulePolicy({ kind: "task", target: "session", repeat: "interval" })).toContain("작업을 맡은 세션");
+    expect(schedulePolicy({ kind: "message", target: "new", repeat: "interval" })).toContain("직전 실행");
+    expect(schedulePolicy({ kind: "message", target: "session", repeat: "interval" })).toMatch(/대상 세션.+건너뜁니다/);
+    const interval = schedule({ repeat: "interval", every: 30, lastStatus: "passed", lastDetail: "세션이 아직 작업 중이라 건너뛰었습니다." });
+    expect(render({ schedules: [interval] })).toMatch(/건너뜀.+아직 작업 중.+지금 실행은 세션이 작업 중이어도 대기열/);
+    expect(render({ schedules: [schedule({ session: "", task: "t1" })] })).toContain("이전 실행이 끝나기 전에도 새 세션");
+  });
+
   it("says on the card when the schedule's target is gone, and not otherwise", () => {
     const gone = render({ schedules: [schedule({ attention: { code: "deleted", message: "대상 세션이 삭제되었습니다." } })] });
     expect(gone).toContain('data-schedule-field="attention"');

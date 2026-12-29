@@ -102,6 +102,9 @@ function ScheduleCard({
   const name = scheduleName(sc, task);
   const end = endText(sc, daemon, now);
   const working = busy === sc.id;
+  const manual = sc.session
+    ? "지금 실행은 세션이 작업 중이어도 대기열에 넣습니다."
+    : "지금 실행은 이전 실행이 끝나기 전에도 새 세션을 엽니다.";
   const lastSession = sc.lastSession && sessionsByKey[sc.lastSession] ? sc.lastSession : "";
   return (
     <li className={cn("min-w-0 rounded-xl border border-border bg-panel p-3 sm:p-4", !sc.enabled && "opacity-80")} aria-label={name}>
@@ -195,8 +198,11 @@ function ScheduleCard({
           )}
         </dd>
       </dl>
+      {sc.repeat !== "once" && (sc.task || sc.repeat === "interval") && (
+        <p className="mt-2 text-[12px] text-dim">{manual}</p>
+      )}
       <div className="mt-3 flex flex-wrap items-center justify-end gap-1.5">
-        <Button size="xs" variant="secondary" disabled={working} onClick={() => onRun(sc)}>
+        <Button size="xs" variant="secondary" aria-label="지금 실행" title={manual} disabled={working} onClick={() => onRun(sc)}>
           <Play size={12} /> 지금 실행
         </Button>
         <Button size="xs" variant="secondary" disabled={working} onClick={() => onEdit(sc)}>

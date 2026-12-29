@@ -266,6 +266,14 @@ test.describe("예약", () => {
     await expect(edit.getByRole("textbox", { name: "예약할 메시지" })).toHaveValue(first.text);
     await expect(edit.getByRole("combobox", { name: "세션 선택" })).toHaveValue(first.key);
     await shot(page, "schedule-dialog-desktop");
+    await edit.getByRole("radio", { name: "간격", exact: true }).click();
+    await expect(edit).toContainText("건너뜁니다");
+    await expect(edit).not.toContainText("끝난 뒤에");
+    await shot(page, "schedule-interval-desktop");
+    await page.keyboard.press("Escape");
+    const discard = page.getByRole("dialog", { name: "예약 변경사항을 버릴까요?" });
+    await discard.getByRole("button", { name: "계속 편집" }).click();
+    await expect(edit.getByRole("radio", { name: "간격", exact: true })).toHaveAttribute("aria-checked", "true");
     const weekly = edit.getByRole("radiogroup", { name: "반복" }).getByRole("radio", { name: "매주", exact: true });
     await weekly.click();
     await expect(weekly).toHaveAttribute("aria-checked", "true");
@@ -360,7 +368,16 @@ test.describe("예약", () => {
     expect(dialogOverflow.page, "the page does not scroll sideways with the dialog open").toBeLessThanOrEqual(0);
     expect(dialogOverflow.dialog, "the dialog does not scroll sideways").toBeLessThanOrEqual(0);
     await shot(page, "schedule-dialog-mobile");
+    const draft = phoneDialog.getByRole("textbox", { name: "예약할 메시지" });
+    await draft.fill("휴대폰에서 수정 중인 초안");
+    await page.mouse.click(3, 3);
+    await expect(discard).toBeVisible();
+    await shot(page, "schedule-discard-mobile");
+    await page.keyboard.press("Escape");
+    await expect(discard).toHaveCount(0);
+    await expect(draft).toHaveValue("휴대폰에서 수정 중인 초안");
     await phoneDialog.getByRole("button", { name: "취소", exact: true }).click();
+    await discard.getByRole("button", { name: "변경사항 버리기" }).click();
     await expect(phoneDialog).toHaveCount(0);
 
     // Delete both through the confirm dialog: the empty state again.

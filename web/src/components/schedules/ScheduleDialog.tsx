@@ -7,12 +7,29 @@ import type { Project, Provider, Session } from "../../lib/types";
 import { workspaceLabel } from "../../lib/utils";
 import { isOpen, STATUS_LABEL } from "../../lib/work";
 import { useWork, type ListedTask } from "../../store/work";
+import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { DialogActions, Modal } from "../../ui/dialog";
 import { Choice, Field, FormError, TextArea } from "../../ui/form";
 import { Button, Input, Select } from "../../ui/primitives";
 import { PresetField } from "../presets/PresetMenu";
 import { RepeatFields } from "./RepeatFields";
 import { ALL_AVAILABLE, GONE, schedulableSessions, settleEdit, unavailableNotes, unavailableProviderLabel, type Unavailable } from "./schedule-choices";
+
+/** Matches scheduler.excused for automatic runs. Manual runs have a separate hint on the card. */
+export function schedulePolicy({ kind, repeat, target }: Pick<ScheduleForm, "kind" | "repeat" | "target">): string {
+  const existing = target === "session";
+  const session = existing ? "대상 세션" : "직전 실행의 세션";
+  if (kind === "task" && repeat !== "once") {
+    return `작업이 보류 중이거나 ${session} 또는 작업을 맡은 세션이 작업·검사 중이면 그 회차를 건너뜁니다. 작업을 완료하면 예약도 끝납니다.`;
+  }
+  if (repeat === "interval") {
+    return `${session}이 작업·검사 중이면 그 회차를 건너뜁니다. 다음 간격에 다시 확인합니다.`;
+  }
+  const action = kind === "task" ? "작업을 맡깁니다." : "메시지를 보냅니다.";
+  return existing
+    ? `정한 시각에 대기열에 넣습니다. 세션이 작업 중이면 끝난 뒤에 ${action}`
+    : `정한 시각에 새 세션을 열어 ${action}`;
+}
 
 export function ScheduleDialog({
   open,
@@ -54,10 +71,19 @@ export function ScheduleDialog({
   const [form, setForm] = useState(initial);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [discard, setDiscard] = useState(false);
+
+  function requestClose() {
+    if (busy) return;
+    // "since" is the original interval anchor and never edited in the form.
+    if ((Object.keys(form) as (keyof ScheduleForm)[]).some((key) => form[key] !== initial[key])) setDiscard(true);
+    else onOpenChange(false);
+  }
 
   useEffect(() => {
     if (open) {
       setForm(initial);
+      setDiscard(false);
       setError("");
     }
   }, [open, initial]);
@@ -102,13 +128,9 @@ export function ScheduleDialog({
   return (
     <Modal
       open={open}
-      onOpenChange={(next) => !busy && onOpenChange(next)}
+      onOpenChange={(next) => !next && requestClose()}
       title={editing ? "예약 편집" : "예약 만들기"}
-      description={
-        forTask
-          ? "정한 시각에 작업을 세션에 맡깁니다. 세션이 다른 일을 하고 있으면 끝난 뒤에 전합니다."
-          : "정한 시각에 메시지를 세션의 대기열에 넣습니다. 세션이 작업 중이면 끝난 뒤에 보냅니다."
-      }
+      description={schedulePolicy(form)}
       className="max-w-xl"
     >
       <form
@@ -201,7 +223,7 @@ export function ScheduleDialog({
 
         <FormError>{error}</FormError>
         <DialogActions>
-          <Button variant="ghost" disabled={busy} onClick={() => onOpenChange(false)}>
+          <Button variant="ghost" disabled={busy} onClick={requestClose}>
             취소
           </Button>
           <Button type="submit" variant="primary" disabled={busy}>
@@ -209,6 +231,16 @@ export function ScheduleDialog({
           </Button>
         </DialogActions>
       </form>
+      <ConfirmDialog
+        open={discard}
+        onOpenChange={setDiscard}
+        title="예약 변경사항을 버릴까요?"
+        description="저장하지 않은 메시지와 예약 설정이 사라집니다."
+        confirmLabel="변경사항 버리기"
+        cancelLabel="계속 편집"
+        danger
+        onConfirm={() => onOpenChange(false)}
+      />
     </Modal>
   );
 }
