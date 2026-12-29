@@ -166,6 +166,16 @@ func (s *State) observeProgressRow(row Session) {
 	case executing(row.Status):
 		r = s.progressOf(row, now)
 		r.cut = false
+		// A list can beat the start of a run caused by a stopped
+		// agent returning. Opening it here would discard the agents,
+		// lose the interruption and report a completion on the next
+		// idle list. Let the start event identify and interrupt it.
+		if r.stopped && r.tracker.Woken(now) {
+			if r.again == 0 {
+				r.again = now
+			}
+			return
+		}
 	case r == nil:
 		return
 	case row.Cut:
@@ -288,7 +298,7 @@ func (s *State) lookAgain(key string, r *sessionProgress, at, now int64) {
 
 // summary says where a session stands.
 func (s *State) summary(row Session, r *sessionProgress, now int64) progress.Summary {
-	c := progress.Context{Now: now, Status: row.Status, Seen: r.seen, Queued: s.queued[row.storedKey()], Asks: s.asksOf(row), Hold: s.commands.hold(row.Workspace), Checks: s.checking[row.storedKey()], Resume: s.resumes[row.storedKey()]}
+	c := progress.Context{Now: now, Status: row.Status, Seen: r.seen, StopRequested: r.stopped, Queued: s.queued[row.storedKey()], Asks: s.asksOf(row), Hold: s.commands.hold(row.Workspace), Checks: s.checking[row.storedKey()], Resume: s.resumes[row.storedKey()]}
 	if r.cut {
 		c.Status = "interrupted"
 	}

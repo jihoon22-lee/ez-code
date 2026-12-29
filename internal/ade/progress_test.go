@@ -676,14 +676,28 @@ func TestStoppingASessionStopsWhatItDelegated(t *testing.T) {
 		t.Errorf("a run that does not stop is shown as %s", state)
 	}
 	send("session.execution.interrupted", "ses_a", obj{})
-	// The result of a second agent begins it once more.
+	// The result of a second agent begins it once more. This time a
+	// status read beats the start event and then reports idle first.
+	h.s.save(bound, obj{"id": "ses_a"}, "running", nil)
+	if state, agents := at(0); state != progress.Idle || agents != 1 {
+		t.Errorf("list before wakeup: %s with %d agents", state, agents)
+	}
 	send("session.execution.started", "ses_a", obj{})
 	stopped("ses_a")
+	h.s.save(bound, obj{"id": "ses_a"}, "idle", nil)
+	if state, agents := at(0); state != progress.Idle || agents != 1 {
+		t.Errorf("list before interruption: %s with %d agents", state, agents)
+	}
 	send("session.execution.interrupted", "ses_a", obj{})
 
 	h.s.mu.Lock()
 	h.s.markSubmittingLocked("p~ses_a")
 	h.s.mu.Unlock()
+	// A new prompt, even with the same read order, is always new work.
+	h.s.save(bound, obj{"id": "ses_a"}, "running", nil)
+	if state, _ := at(0); state != progress.Working {
+		t.Errorf("new prompt listed first: %s", state)
+	}
 	send("session.execution.started", "ses_a", obj{})
 	stopped()
 	if state, _ := at(0); state != progress.Working {
@@ -743,6 +757,66 @@ func TestLiveToolOrJobOvertakesList(t *testing.T) {
 			if !lock.changed["ses_live"] {
 				t.Error("an older list could close this run before its tool or agents settle")
 			}
+		})
+	}
+}
+
+// With older OpenCode the parent's run stays open while its agents work.
+// The list can show it idle after they stopped but ahead of the outcome.
+// That gap must not tell the user or a phone that it completed.
+func TestStopWhileWaitingForTheOutcome(t *testing.T) {
+	for _, test := range []struct {
+		result string
+		state  progress.State
+	}{
+		{"interrupted", progress.Idle},
+		{"succeeded", progress.Done},
+		{"failed", progress.Failed},
+		{"stop refused", progress.Done},
+	} {
+		t.Run(test.result, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h, inbox := progressHarness(t, "2.2.5", "ses_parent")
+				parent := obj{"sessionID": "ses_parent"}
+				h.send("session.execution.started", parent)
+				agents := func(status string) {
+					for _, id := range []string{"one", "two"} {
+						h.send("experimental.job.updated", obj{"info": obj{
+							"kind": "subagent", "id": "job_" + id, "sessionID": "ses_parent", "childSessionID": "ses_" + id, "status": status,
+						}})
+					}
+				}
+				agents("running")
+				if got := h.summary(h.key); got.Agents.Running != 2 {
+					t.Fatalf("before stop: %+v", got)
+				}
+				h.s.mu.Lock()
+				row := h.s.sessions[h.key]
+				h.s.mu.Unlock()
+				work := h.s.stopWork(row)
+				agents("cancelled")
+				time.Sleep(time.Millisecond)
+				h.s.save(h.p, obj{"id": "ses_parent"}, "idle", nil)
+				if shown := states(h.shown(t, h.key)); shown != "working idle" || len(inbox) != 0 {
+					t.Errorf("before outcome: %s with %d notifications", shown, len(inbox))
+				}
+				time.Sleep(time.Millisecond)
+				if test.result == "stop refused" {
+					h.s.goesOn(work)
+				} else {
+					h.send("session.execution."+test.result, parent)
+				}
+				if got := h.summary(h.key); got.State != test.state {
+					t.Errorf("result: %+v", got)
+				}
+				if test.result == "interrupted" {
+					if shown := states(h.shown(t, h.key)); shown != "working idle" || len(inbox) != 0 {
+						t.Errorf("after stop: %s with %d notifications", shown, len(inbox))
+					}
+				} else if shown := h.shown(t, h.key); shown[len(shown)-1].State != test.state {
+					t.Errorf("final notification: %s", states(shown))
+				}
+			})
 		})
 	}
 }

@@ -540,7 +540,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P1 · 협업 세션은 만들어졌는데 첫 전송만 거절돼도 재시도마다 세션을 또 만듦**
 
-컴포넌트 · 수정 준비
+컴포넌트 · v0.14.2 수정·검증
 
 [`CollaborateModal.tsx:93`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/modals/CollaborateModal.tsx#L93)
 
@@ -553,7 +553,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P2 · ‘세션 이어가기’가 지시 유무에 따라 전달 맥락과 즉시 실행 여부까지 바뀜**
 
-컴포넌트 · 수정 준비 · 관련 A03
+컴포넌트 · v0.14.2 수정·검증 · 관련 A03
 
 [`CollaborateModal.tsx:130`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/modals/CollaborateModal.tsx#L130)
 
@@ -566,7 +566,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P2 · 리치 UI 가이드를 저장하지 못해도 변경 완료로 보임**
 
-컴포넌트 · 수정 준비
+컴포넌트 · v0.14.2 수정·검증
 
 [`Composer.tsx:660`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/Composer.tsx#L660) · [`SettingsModal.tsx:53`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/modals/SettingsModal.tsx#L53)
 
@@ -579,7 +579,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P3 · 사용 중인 MCP 서버 삭제는 같은 제목의 확인창이 연속으로 뜸**
 
-컴포넌트 · 수정 준비
+컴포넌트 · v0.14.2 수정·검증
 
 [`ExtensionsPanel.tsx:578`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/tools/ExtensionsPanel.tsx#L578) · [`ImpactDialog.tsx:28`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/tools/extensions/ImpactDialog.tsx#L28)
 

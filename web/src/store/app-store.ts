@@ -232,6 +232,7 @@ type StreamListeners = {
   surfaceForms: Set<() => void>;
   workspaceChanged: Set<(e: WorkspaceChangedEvent) => void>;
   mcp: Set<(e: McpChangedEvent) => void>;
+  guide: Set<() => void>;
   shared: Set<(e: SharedChange | undefined) => void>;
   boundary: Set<(e: BoundaryChangedEvent) => void>;
   schedules: Set<() => void>;
@@ -270,6 +271,7 @@ const listeners: StreamListeners = {
   surfaceForms: new Set(),
   workspaceChanged: new Set(),
   mcp: new Set(),
+  guide: new Set(),
   shared: new Set(),
   boundary: new Set(),
   schedules: new Set(),
@@ -335,6 +337,10 @@ export const streamBus = {
     return () => { listeners.mcp.delete(fn); };
   },
   /** A pin or a draft the user's browsers share changed on the Daemon (global `shared` event). */
+  onGuideChange(fn: () => void) {
+    listeners.guide.add(fn);
+    return () => { listeners.guide.delete(fn); };
+  },
   onShared(fn: (e: SharedChange | undefined) => void) {
     listeners.shared.add(fn);
     return () => { listeners.shared.delete(fn); };
@@ -1128,6 +1134,7 @@ function openStream() {
 
   // Which row changed is in the frame, and with shared-state-v2 a pin or a
   // cleared draft itself (shared-state.ts).
+  on("ui-guide", () => { for (const fn of listeners.guide) fn(); });
   on("shared", (data) => emit(listeners.shared, parseSharedChange(data)));
 
   on("boundary", (data) => {

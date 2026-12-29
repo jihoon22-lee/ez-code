@@ -20,14 +20,15 @@ const (
 
 // Context is what the session's events do not tell.
 type Context struct {
-	Now    int64
-	Status string // of the session's row
-	Seen   int64  // when the user last looked at the session
-	Queued int    // prompts that wait for the run to end
-	Asks   []Ask  // requests of the session and of the agents below it
-	Hold   *Hold  // what else keeps its prompts waiting
-	Checks *Hold  // the checks that look at what it did, and may send it back to work
-	Resume int64  // when it is told to go on after the usage limit its run failed at
+	Now           int64
+	Status        string // of the session's row
+	Seen          int64  // when the user last looked at the session
+	Queued        int    // prompts that wait for the run to end
+	Asks          []Ask  // requests of the session and of the agents below it
+	Hold          *Hold  // what else keeps its prompts waiting
+	Checks        *Hold  // the checks that look at what it did, and may send it back to work
+	Resume        int64  // when it is told to go on after the usage limit its run failed at
+	StopRequested bool   // a list alone must not announce completion after a stop
 }
 
 // Hold keeps the prompts of a session waiting although it is free: the
@@ -169,7 +170,9 @@ func (t *Tracker) Summary(c Context) Summary {
 		s.State, s.Since = Failed, s.Ended
 	case c.Checks != nil && !busy && !delegating:
 		s.State, s.Since, s.Wait = Waiting, c.Checks.Since, &Wait{Kind: "checks"}
-	case unseen && !delegating && (s.Outcome == "succeeded" || s.Outcome == "unknown"):
+	case unseen && !delegating && (s.Outcome == "succeeded" || s.Outcome == "unknown" && !c.StopRequested):
+		// A list can see idle before the interruption arrives. A request
+		// to stop is not a result: still show an actual success or failure.
 		s.State, s.Since = Done, s.Ended
 	case busy && t.retry != nil:
 		s.State, s.Since, s.Wait = Waiting, t.signal, t.retry

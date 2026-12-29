@@ -1,3 +1,4 @@
+import { useUIGuide } from "../store/ui-guide";
 import { BenchSummary } from "./BenchSummary";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
@@ -163,11 +164,8 @@ export function Composer({
   const clearQuote = useUI((s) => s.clearQuote);
   const pendingInlineAction = useUI((s) => s.pendingInlineAction);
   const clearInlineAction = useUI((s) => s.clearInlineAction);
-  const globalRichUI = useUI((s) => s.richUIGuide);
-  const sessionRichUIOverride = useUI((s) => s.richUIGuideBySession[session.key]);
-  const setSessionRichUIGuide = useUI((s) => s.setSessionRichUIGuide);
-  const effectiveRichUI = sessionRichUIOverride ?? globalRichUI;
-  const hasRichUIGuide = features.includes("a2ui-rich-v2");
+  const guide = useUIGuide(session.key, !session.readOnlyReview);
+  const effectiveRichUI = guide.enabled;
 
   const [attachments, setAttachments] = useRemembered(session.key, "attachments", scope);
   const [rememberedRefs, setReferences] = useRemembered(session.key, "references", scope);
@@ -664,15 +662,6 @@ export function Composer({
     } catch (err) {
       toast("중단 실패", "error", err instanceof ApiError ? err.message : undefined);
     }
-  }
-
-  function toggleSessionRichUI() {
-    const next = !effectiveRichUI;
-    setSessionRichUIGuide(session.key, next);
-    if (hasRichUIGuide) {
-      void api("/api/ui-guide", { method: "PUT", body: { sessionKey: session.key, enabled: next } }).catch(() => undefined);
-    }
-    toast(next ? "이 세션의 리치 UI(A2UI) 가이드를 켰습니다" : "이 세션의 리치 UI(A2UI) 가이드를 껐습니다", "info");
   }
 
   async function send(overrideText?: string) {
@@ -1509,13 +1498,14 @@ export function Composer({
             )}
 
             {/* Per-session Rich UI Guide quick toggle */}
-            {!session.readOnlyReview && (
+            {!session.readOnlyReview && guide.supported && (
               <button
                 type="button"
                 data-rich-ui-toggle
-                aria-pressed={effectiveRichUI}
-                onClick={toggleSessionRichUI}
-                title={effectiveRichUI ? "리치 UI(A2UI·Mermaid) 가이드 켜짐 — 클릭해 끄기" : "리치 UI(A2UI·Mermaid) 가이드 꺼짐 — 클릭해 켜기"}
+                aria-pressed={guide.ready ? effectiveRichUI : undefined}
+                disabled={guide.busy || (!guide.ready && !guide.failed)}
+                onClick={() => guide.failed ? guide.retry() : void guide.set(!effectiveRichUI)}
+                title={guide.failed ? "리치 UI 가이드 상태 다시 확인" : !guide.ready ? "가이드 상태 확인 중" : effectiveRichUI ? "리치 UI(A2UI·Mermaid) 가이드 켜짐 — 클릭해 끄기" : "리치 UI(A2UI·Mermaid) 가이드 꺼짐 — 클릭해 켜기"}
                 className={cn(
                   "inline-flex items-center gap-1 px-2 h-7 rounded-md border text-[12px] cursor-pointer transition-colors",
                   effectiveRichUI
@@ -1524,7 +1514,7 @@ export function Composer({
                 )}
               >
                 <LayoutGrid size={11} className="shrink-0" />
-                <span>A2UI</span>
+                <span>{guide.failed ? "A2UI 다시 확인" : "A2UI"}</span>
               </button>
             )}
 

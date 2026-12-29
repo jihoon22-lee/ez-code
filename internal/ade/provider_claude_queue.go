@@ -49,7 +49,10 @@ func (a *claudeAdapter) submit(c *claudeChat, q *claudeQueued) error {
 	q.fate = make(chan error, 1)
 	a.mu.Lock()
 	c.held = append(c.held, q)
-	first := len(c.held) == 1
+	// An existing worker can have just settled its last message, but
+	// still be about to pick up the next one. Hand off under the same lock.
+	first := !c.delivering
+	c.delivering = true
 	a.mu.Unlock()
 	if first {
 		go a.deliver(c)
@@ -94,6 +97,7 @@ func (a *claudeAdapter) deliver(c *claudeChat) {
 	for {
 		a.mu.Lock()
 		if len(c.held) == 0 {
+			c.delivering = false
 			a.mu.Unlock()
 			return
 		}
@@ -207,6 +211,11 @@ func (a *claudeAdapter) hand(c *claudeChat, q *claudeQueued) error {
 	}
 	if err == nil {
 		err = a.send(c, p, q)
+		if err == errClaudeDeaf {
+			// A partial line made this process unusable. It is stopping.
+			// Do not give a retry to it while it still appears in c.proc.
+			<-p.done
+		}
 	}
 	return claudeTooSlow(err)
 }
@@ -230,12 +239,21 @@ func (a *claudeAdapter) send(c *claudeChat, p *claudeProcess, q *claudeQueued) e
 		a.mu.Unlock()
 		return errClaudeStopped
 	}
+	if c.proc != p || p.ended() {
+		a.mu.Unlock()
+		return errClaudeGone
+	}
+	// Claude can acknowledge a line before Write returns. Publish the
+	// queue entry now, but let gone wait for the outcome of this write.
+	p.sending = make(chan struct{})
 	c.queue = append(c.queue, q)
 	c.last = time.Now()
 	a.mu.Unlock()
 	err := p.write(message)
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	close(p.sending)
+	p.sending = nil
 	if err != nil {
 		c.queue = slices.DeleteFunc(c.queue, func(o *claudeQueued) bool { return o == q })
 	} else if c.title == "" && !q.button {

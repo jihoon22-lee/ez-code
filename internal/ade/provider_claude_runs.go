@@ -32,6 +32,7 @@ type claudeProcess struct {
 
 	writeLimit time.Duration
 	writing    sync.Mutex
+	broken     bool // a partial line was written, guarded by writing
 
 	mu      sync.Mutex
 	next    int
@@ -40,13 +41,14 @@ type claudeProcess struct {
 	refusal string                        // why it would not start, in its own words
 
 	// Guarded by claudeAdapter.mu.
-	launch   claudeLaunch // what it runs with now
-	standard string       // the mode the process began with, and for a chat that of the user's own settings
-	cost     float64      // so far, those before it included
-	greeted  bool         // its first turn has begun
-	unlike   bool         // it runs with something else than the user's settings say
-	halted   bool         // it did not answer a stop
-	planned  bool         // the user was told where to plan what repeats
+	sending  chan struct{} // non-nil until the pending prompt write is settled
+	launch   claudeLaunch  // what it runs with now
+	standard string        // the mode the process began with, and for a chat that of the user's own settings
+	cost     float64       // so far, those before it included
+	greeted  bool          // its first turn has begun
+	unlike   bool          // it runs with something else than the user's settings say
+	halted   bool          // it did not answer a stop
+	planned  bool          // the user was told where to plan what repeats
 }
 
 type claudeReply struct {
@@ -198,11 +200,15 @@ func (p *claudeProcess) write(message obj) error {
 	}
 	p.writing.Lock()
 	defer p.writing.Unlock()
+	if p.broken {
+		return errClaudeGone
+	}
 	if in, ok := p.sub.stdin.(interface{ SetWriteDeadline(time.Time) error }); ok {
 		_ = in.SetWriteDeadline(time.Now().Add(p.writeLimit))
 	}
 	if _, err = p.sub.stdin.Write(append(raw, '\n')); errors.Is(err, os.ErrDeadlineExceeded) {
 		// It has a part of the line. Nothing that follows could be read.
+		p.broken = true
 		go p.sub.stop()
 		return errClaudeDeaf
 	} else if err != nil {
@@ -573,6 +579,14 @@ func claudeNewID() string {
 // gone settles what a process left when it ended, for whatever reason.
 func (a *claudeAdapter) gone(p *claudeProcess) {
 	a.mu.Lock()
+	// read has marked the process ended, so no new send can start.
+	// A refused write is reported to its caller. Only messages actually
+	// delivered to this process can leave a failed execution behind.
+	if pending := p.sending; pending != nil {
+		a.mu.Unlock()
+		<-pending
+		a.mu.Lock()
+	}
 	defer a.mu.Unlock()
 	c := p.chat
 	for id, q := range c.asked {

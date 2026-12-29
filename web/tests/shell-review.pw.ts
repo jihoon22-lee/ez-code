@@ -113,7 +113,7 @@ test("v0.4.0 3-pane cockpit handles multi-project dual-V2 sessions, files, Git, 
   await dialog.getByRole("button", { name: /워크트리 병렬 작업/ }).click();
   await dialog.getByPlaceholder("feat/my-experiment").fill("feat/review-scope");
   const childResponse = page.waitForResponse(r => new URL(r.url()).pathname === "/api/sessions" && r.request().method() === "POST");
-  await dialog.getByRole("button", { name: "협업 시작" }).click();
+  await dialog.getByRole("button", { name: "초안 열기" }).click();
   const created = await (await childResponse).json();
   const { session: child } = await (await page.request.get(base + "/api/sessions/" + created.key)).json();
   expect(child.project).toBe(projects[0].id);
@@ -149,7 +149,7 @@ test("v0.4.0 3-pane cockpit handles multi-project dual-V2 sessions, files, Git, 
 
   await page.locator(`[data-session-key="${s2.key}"]`).getByRole("button", { name: "협업" }).click();
   const reviewRequest = page.waitForResponse(r => new URL(r.url()).pathname === "/api/sessions" && r.request().method() === "POST");
-  await dialog.getByRole("button", { name: "협업 시작" }).click();
+  await dialog.getByRole("button", { name: "지금 전송" }).click();
   const review = await (await reviewRequest).json();
   expect(review.readOnlyReview).toBe(true);
   const reviewPane = page.locator(`[data-session-key="${review.key}"]`);

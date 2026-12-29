@@ -21,7 +21,7 @@ import { Button, Input } from "../../../ui/primitives";
 import { McpToolList } from "./McpToolList";
 
 /** Changes that ask first while sessions run. */
-export type McpChange = "off" | "edit" | "delete";
+export type McpChange = "off" | "edit";
 
 export function McpServerDialog({
   open,

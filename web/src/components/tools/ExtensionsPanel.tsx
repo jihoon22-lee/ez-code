@@ -10,6 +10,7 @@ import { useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Badge, Button, EmptyState, Select } from "../../ui/primitives";
+import { McpDeleteDialog } from "./extensions/McpDeleteDialog";
 import { useImpactDialog } from "./extensions/ImpactDialog";
 import { McpServerCard } from "./extensions/McpServerCard";
 import { McpServerDialog, type McpChange } from "./extensions/McpServerDialog";
@@ -242,7 +243,6 @@ function ProviderExtensions({
     const [title, label] = {
       off: [`${name} 서버를 끌까요?`, "끄기"],
       edit: [`${name} 서버 설정을 바꿀까요?`, "바꾸기"],
-      delete: [`${name} 서버를 삭제할까요?`, "삭제"],
     }[action];
     return impact.ask(title, "아래 세션이 이 서버의 도구를 쓰고 있을 수 있습니다. 진행하면 실행 중인 작업의 도구 호출이 실패할 수 있습니다.", label);
   };
@@ -575,25 +575,11 @@ function ProviderExtensions({
         ask={askMcpChange}
         onSaved={(providerId, name, apply) => afterSave(providerId, `${name} 서버를`, apply)}
       />
-      <ConfirmDialog
-        open={removeServer !== null}
-        onOpenChange={(open) => !open && setRemoveServer(null)}
-        title={`${removeServer ?? ""} 서버를 삭제할까요?`}
-        description="ez-code 관리 설정에서 정의를 지우고 연결을 끊습니다. 이 Provider를 쓰는 모든 프로젝트에서 사라집니다."
-        confirmLabel="삭제"
-        danger
-        onConfirm={async () => {
-          const name = removeServer;
-          if (!name) return;
-          const providerId = selectedId;
-          try {
-            const res = await sendWithConfirmation<{ apply?: ApplyResult }>("DELETE", providerPath(providerId, "mcp", name), undefined, askMcpChange(name, "delete"));
-            if (res) afterSave(providerId, `${name} 서버를 삭제하고`, res.apply);
-          } catch (err) {
-            toast("서버를 삭제하지 못했습니다", "error", err instanceof ApiError ? err.message : undefined);
-          }
-        }}
-      />
+      {removeServer !== null && (
+        <McpDeleteDialog key={removeServer} provider={selectedId} name={removeServer}
+          close={() => setRemoveServer(null)}
+          saved={(apply) => afterSave(selectedId, `${removeServer} 서버를 삭제하고`, apply)} />
+      )}
       <SkillViewDialog
         providerId={selectedId}
         workspaceId={workspaceId}

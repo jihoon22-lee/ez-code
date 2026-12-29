@@ -140,6 +140,7 @@ type applyResult struct {
 func (s *State) extensionRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/providers/{id}/mcp/{name}", s.putMCPServer)
 	mux.HandleFunc("PATCH /api/providers/{id}/mcp/{name}", s.toggleMCPServer)
+	mux.HandleFunc("GET /api/providers/{id}/mcp/{name}/delete-impact", s.deleteMCPServer)
 	mux.HandleFunc("DELETE /api/providers/{id}/mcp/{name}", s.deleteMCPServer)
 	mux.HandleFunc("POST /api/providers/{id}/mcp/{name}/tools", s.listMCPServerTools)
 	mux.HandleFunc("POST /api/providers/{id}/extensions/mcp-test", s.testMCPServer)
@@ -587,6 +588,52 @@ func (s *State) toggleMCPServer(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, obj{"ok": true, "name": name, "enabled": in.Enabled, "apply": apply})
 }
 
+// The preview and the final deletion compute the same impact under the
+// extension writer lock. Bind the answer to this exact managed definition:
+// replacing a server under the same name requires a new review as well.
+func (s *State) reviewMCPRemoval(w http.ResponseWriter, r *http.Request, c *providerControl, id, name string, definition any) bool {
+	if !c.op.TryLock() {
+		http.Error(w, "다른 Provider 작업이 진행 중입니다. 잠시 후 다시 시도하세요.", http.StatusConflict)
+		return false
+	}
+	defer c.op.Unlock()
+	s.mu.Lock()
+	same := c == s.controls[id]
+	stopped := c.lifecycle == "stopped" || c.lifecycle == "failed"
+	s.mu.Unlock()
+	if !same {
+		http.Error(w, "Provider가 바뀌었습니다. 목록을 다시 확인하세요.", http.StatusConflict)
+		return false
+	}
+	affected := []impact{}
+	epoch := ""
+	if p := s.onlineProvider(id); p != nil {
+		affected = append(affected, s.impact(r.Context(), p)...)
+		epoch = p.epoch
+	} else if !stopped {
+		http.Error(w, "진행 중인 작업을 확인할 수 없습니다.", http.StatusConflict)
+		return false
+	}
+	preview := r.Method != http.MethodDelete
+	submitted := r.URL.Query().Get("confirmation")
+	action := "mcp-delete:" + handoffDigest([]any{id, name, definition})
+	// A client without previews still asks when active sessions are involved.
+	if !preview && (len(affected) == 0 && submitted == "" || c.confirmImpact(action, epoch, submitted, affected, time.Now())) {
+		c.confirm = confirmation{}
+		return true
+	}
+	if preview {
+		c.confirmImpact(action, epoch, "", affected, time.Now())
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	if !preview {
+		w.WriteHeader(http.StatusConflict)
+	}
+	writeJSON(w, obj{"message": "삭제 대상과 영향받는 작업을 확인하세요.", "confirmation": c.confirm.token, "affected": affected})
+	return false
+}
+
 func (s *State) deleteMCPServer(w http.ResponseWriter, r *http.Request) {
 	c, cfg, ok := s.extensionTarget(w, r)
 	if !ok {
@@ -594,9 +641,6 @@ func (s *State) deleteMCPServer(w http.ResponseWriter, r *http.Request) {
 	}
 	name := r.PathValue("name")
 	if !validNameOr400(w, name) {
-		return
-	}
-	if !s.confirmMCPChange(w, r, c, cfg.ID, name, r.URL.Query().Get("confirmation")) {
 		return
 	}
 	lock := s.extensions.writer(cfg.ID)
@@ -618,6 +662,9 @@ func (s *State) deleteMCPServer(w http.ResponseWriter, r *http.Request) {
 		if !s.refuseExternalMCP(w, r, cfg, name) {
 			http.Error(w, "관리 설정에 없는 MCP 서버입니다.", http.StatusNotFound)
 		}
+		return
+	}
+	if !s.reviewMCPRemoval(w, r, c, cfg.ID, name, servers[name]) {
 		return
 	}
 	delete(servers, name)

@@ -44,17 +44,7 @@ export function useImpactDialog() {
 
   const dialog = (
     <Modal open={pending !== null} onOpenChange={(open) => !open && close(false)} title={pending?.title ?? ""} description={pending?.description}>
-      <ul className="space-y-1.5" aria-label="영향을 받는 작업">
-        {pending?.affected.map((item, i) => (
-          <li key={`${item.key ?? item.title}-${i}`} className="flex items-start justify-between gap-3 rounded-md border border-border bg-panel2/60 px-2.5 py-2">
-            <span className="min-w-0">
-              <span className="block truncate text-[12.5px] font-medium text-text">{item.title || "세션"}</span>
-              {item.project && <span className="block truncate text-[12px] text-faint">{item.project}</span>}
-            </span>
-            <span className="shrink-0 text-[12px] text-warning">{item.reason}</span>
-          </li>
-        ))}
-      </ul>
+      <AffectedSessions rows={pending?.affected ?? []} />
       <div className="mt-4 flex justify-end gap-2">
         <Button variant="ghost" onClick={() => close(false)}>
           취소
@@ -67,4 +57,20 @@ export function useImpactDialog() {
   );
 
   return { ask, dialog };
+}
+
+export function AffectedSessions({ rows }: { rows: ImpactItem[] }) {
+  return (
+    <ul className="space-y-1.5" aria-label="영향을 받는 작업">
+      {rows.map((item, i) => (
+        <li key={`${item.key ?? item.title}-${i}`} className="flex items-start justify-between gap-3 rounded-md border border-border bg-panel2/60 px-2.5 py-2">
+          <span className="min-w-0">
+            <span className="block truncate text-[12.5px] font-medium text-text">{item.title || "세션"}</span>
+            {item.project && <span className="block truncate text-[12px] text-faint">{item.project}</span>}
+          </span>
+          <span className="shrink-0 text-[12px] text-warning">{item.reason}</span>
+        </li>
+      ))}
+    </ul>
+  );
 }

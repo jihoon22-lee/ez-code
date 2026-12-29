@@ -739,3 +739,45 @@ func TestMCPEnableWhenAlreadyOnIsNoOp(t *testing.T) {
 		t.Fatalf("enable no-op: %d %s", code, body)
 	}
 }
+
+func TestMCPRemovalRechecksImpactBeforeDeleting(t *testing.T) {
+	f := newExtensionFixture(t, true)
+	path := "/api/providers/prov/mcp/docs"
+	if code, body := f.do(t, http.MethodPut, path, obj{"type": "local", "command": []string{"a"}, "create": true}); code != 200 {
+		t.Fatal(body)
+	}
+	before := mustJSON(f.managedFile(t))
+	type preview struct {
+		Confirmation string   `json:"confirmation"`
+		Affected     []impact `json:"affected"`
+	}
+	check := func(method, path string, status int) preview {
+		t.Helper()
+		code, raw := f.do(t, method, path, nil)
+		var res preview
+		if code != status || json.Unmarshal([]byte(raw), &res) != nil || res.Confirmation == "" || res.Affected == nil {
+			t.Fatalf("preview: %d %s", code, raw)
+		}
+		if mustJSON(f.managedFile(t)) != before {
+			t.Fatal("deleted before review")
+		}
+		return res
+	}
+	first := check("GET", path+"/delete-impact", 200)
+	if len(first.Affected) != 0 {
+		t.Fatalf("unexpected sessions: %v", first.Affected)
+	}
+	f.mu.Lock()
+	f.active = map[string]any{"ses_running": map[string]any{"type": "busy"}}
+	f.mu.Unlock()
+	next := check("DELETE", path+"?confirmation="+first.Confirmation, 409)
+	if next.Confirmation == first.Confirmation || len(next.Affected) == 0 {
+		t.Fatalf("stale approval: %+v", next)
+	}
+	if code, raw := f.do(t, http.MethodDelete, path+"?confirmation="+next.Confirmation, nil); code != 200 {
+		t.Fatalf("confirmed deletion: %d %s", code, raw)
+	}
+	if code, _ := f.do(t, "GET", path+"/delete-impact", nil); code != 404 {
+		t.Fatalf("server exists after deletion: %d", code)
+	}
+}

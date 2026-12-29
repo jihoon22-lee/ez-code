@@ -516,6 +516,11 @@ func (s *State) dispatchHeld(key, id string) bool {
 }
 
 func (s *State) markSubmittingLocked(key string) uint64 {
+	// A new prompt owns its run even if the list sees it first and
+	// clears the submitting flag before its start event arrives.
+	if r := s.progress[key]; r != nil {
+		r.stopped, r.again = false, 0
+	}
 	s.submitting[key] = true
 	s.submitTurn++
 	if s.submitTurns == nil {

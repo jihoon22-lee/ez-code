@@ -36,14 +36,15 @@ type claudeChat struct {
 	read             bool // the log has what the transcript had
 	last             time.Time
 
-	proc    *claudeProcess
-	opening bool // a process is being started for it
-	run     *claudeRun
-	held    []*claudeQueued    // messages the process does not have yet
-	halt    context.CancelFunc // ends what is done to get the first of them there
-	queue   []*claudeQueued    // sent, and not yet taken up
-	asked   map[string]*claudeAsked
-	step    string // the answer the last events were about
+	proc       *claudeProcess
+	opening    bool // a process is being started for it
+	run        *claudeRun
+	delivering bool               // exactly one worker drains held
+	held       []*claudeQueued    // messages the process does not have yet
+	halt       context.CancelFunc // ends what is done to get the first of them there
+	queue      []*claudeQueued    // sent, and not yet taken up
+	asked      map[string]*claudeAsked
+	step       string // the answer the last events were about
 }
 
 const claudeUntitled = "새 세션"

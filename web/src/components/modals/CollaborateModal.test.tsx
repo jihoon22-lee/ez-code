@@ -17,6 +17,7 @@ let reply: (r: Call) => unknown;
 const { render, click, button, get, writes, calls } = componentFixture((req) => {
   const overridden = reply(req);
   if (overridden !== undefined) return overridden;
+  if (req.url === prompt) return { status: "accepted" };
   if (req.url === "/api/sessions") return { ...created, readOnlyReview: !!req.body.reviewSource };
   if (req.url.endsWith("/managed-worktrees")) return { workspace: "worktree" };
   if (req.url === source) return { messages: [
@@ -39,7 +40,7 @@ async function show(action: CollabAction) {
   await render(<CollaborateModal />);
 }
 const field = () => get<HTMLTextAreaElement>("textarea");
-const launch = () => click("협업 시작");
+const launch = () => click("지금 전송");
 const error = () => useToasts.getState().items.at(-1)?.kind;
 
 it("binds a read-only review to the selected model and both session stores", async () => {
@@ -75,10 +76,13 @@ it("compares only the last user question and prepares handoffs as editable draft
 
 it("limits the handoff context and opens a draft without an automatic send", async () => {
   await show("handoff");
-  await launch();
+  await click(get('input[type="checkbox"]'));
+  expect(get("[data-collaboration-preview]").textContent).toContain("최종 질문");
+  expect(document.body.textContent).toContain("뒷부분을 생략");
+  await click("초안 열기");
   const draft = useUI.getState().drafts[created.key];
-  expect(draft).toContain("사용자: 최종 질문");
-  expect(draft).toContain("에이전트: 답");
+  expect(draft).toContain("사용자 · 최종 질문");
+  expect(draft).toContain("에이전트 · 답");
   expect(draft).not.toContain("제외");
   expect(draft).not.toContain("가".repeat(350));
   expect(openSession).toHaveBeenCalledWith(created.key);
@@ -88,7 +92,9 @@ it("limits the handoff context and opens a draft without an automatic send", asy
 it("leaves a comparison in the composer if the source has no readable question", async () => {
   reply = ({ url }) => url === source ? new Response("not available", { status: 404 }) : undefined;
   await show("compare");
-  await launch();
+  expect(button("지금 전송").disabled).toBe(true);
+  await click(get('input[type="checkbox"]'));
+  await click("초안 열기");
   expect(writes()).toHaveLength(1);
   expect(useUI.getState().drafts[created.key]).toContain("대안적 해법");
 });
@@ -137,7 +143,7 @@ it("does not create a worktree if the source store has already switched", async 
 
 it("stops follow-up requests when the target store changes while creating a session", async () => {
   const result = pending<unknown>();
-  reply = () => result.promise;
+  reply = ({ url }) => url === "/api/sessions" ? result.promise : undefined;
   await show("compare");
   await launch();
   expect(button("실행 중…").disabled).toBe(true);
@@ -146,14 +152,14 @@ it("stops follow-up requests when the target store changes while creating a sess
     result.resolve(created);
   });
   expect(writes()).toHaveLength(1);
-  expect(calls.some((r) => r.url === source)).toBe(false);
+  expect(calls.some((r) => r.url === prompt)).toBe(false);
   expect(openSession).not.toHaveBeenCalled();
 });
 
 it("cannot submit a review if the only able provider has no confirmed models or modes", async () => {
   useAppStore.setState({ providers: [provider, { ...peer, models: [], agents: [] }] });
   await show("review");
-  expect(button("협업 시작").disabled).toBe(true);
+  expect(button("지금 전송").disabled).toBe(true);
   await click("취소");
   expect(writes()).toHaveLength(0);
 });
@@ -166,7 +172,7 @@ it("does not send a delayed comparison or take over navigation after the dialog 
   await click("취소");
   await render(null);
   await act(async () => { question.resolve({ messages: [{ role: "user", text: "이전 질문" }] }); });
-  expect(writes()).toHaveLength(1);
+  expect(writes()).toHaveLength(0);
   expect(openSession).not.toHaveBeenCalled();
 });
 
@@ -187,4 +193,103 @@ it("uses a supported model even when an older provider default is unavailable", 
   await launch();
   expect(writes()[0].body.model).toBe(peer.models[0]);
   expect(writes()[1].body.text).toContain("읽기 전용");
+});
+
+it("never expands a handoff without selecting context, and sends exactly the preview", async () => {
+  await show("handoff");
+  await input(field(), "차이를 설명하세요");
+  const preview = () => get("[data-collaboration-preview]").textContent;
+  expect(preview()).toBe("차이를 설명하세요");
+  expect(calls.some((c) => c.url === source)).toBe(false);
+  await click(get('input[type="checkbox"]'));
+  const combined = preview();
+  expect(combined).toContain("사용자 · 최종 질문");
+  expect(combined).toContain("[추가 지시]\n차이를 설명하세요");
+  await launch();
+  expect(writes()[1].body.text).toEqual(combined);
+});
+
+it("recovers a lost session response under the same creation ID", async () => {
+  let attempted = false;
+  reply = ({ url }) => {
+    if (url === "/api/sessions" && !attempted) {
+      attempted = true;
+      return new Response("no response", { status: 504 });
+    }
+  };
+  await show("compare");
+  await launch();
+  await click("세션 생성 다시 확인");
+  expect(writes()[0].body.requestId).toMatch(/^[a-f0-9]{32}$/);
+  expect(writes()[0].body).toEqual(writes()[1].body);
+  expect(writes().filter((r) => r.url === prompt)).toHaveLength(1);
+  expect(openSession).toHaveBeenCalledOnce();
+});
+
+it("retries a known refusal in the existing session, not another one", async () => {
+  await show("review");
+  reply = ({ url }) => url === prompt ? new Response("no result", { status: 409 }) : undefined;
+  await launch();
+  expect(get("[role=alert]").textContent).toContain("no result");
+  expect(openSession).not.toHaveBeenCalled();
+  reply = () => undefined;
+  await click("전송 다시 시도");
+  expect(writes().map((r) => r.url)).toEqual(["/api/sessions", prompt, prompt]);
+  expect(writes()[1].body.requestId).not.toBe(writes()[2].body.requestId);
+  expect(openSession).toHaveBeenCalledOnce();
+});
+
+it("offers an editable draft in the existing session after refusal", async () => {
+  await show("handoff");
+  await input(field(), "내 요청");
+  reply = ({ url }) => url === prompt ? new Response("rejected", { status: 422 }) : undefined;
+  await launch();
+  await click("이 세션에서 초안 열기");
+  expect(useUI.getState().drafts[created.key]).toBe("내 요청");
+  expect(writes()).toHaveLength(2);
+});
+
+it("reads a missing response and never dispatches another prompt during uncertainty", async () => {
+  let state = "uncertain";
+  reply = ({ url }) => url === prompt ? Promise.reject(new Error("lost")) :
+    url.includes("/prompt-receipts/") ? { status: state } : undefined;
+  await show("review");
+  await launch();
+  expect(openSession).not.toHaveBeenCalled();
+  await click("전송 결과 확인");
+  state = "accepted";
+  await click("전송 결과 확인");
+  expect(writes()).toHaveLength(2);
+  expect(calls.filter((c) => c.url.includes("/prompt-receipts/")).every((c) => c.url.endsWith(String(writes()[1].body.requestId)))).toBe(true);
+  expect(openSession).toHaveBeenCalledOnce();
+});
+
+it("fences a delayed unseen prompt before offering a fresh ID", async () => {
+  reply = ({ url }) => url === prompt ? new Response("lost", { status: 502 }) :
+    url.endsWith("/abandon") ? { status: "abandoned" } : url.includes("/prompt-receipts/") ? { status: "unseen" } : undefined;
+  await show("compare");
+  await launch();
+  expect(writes()[2].url).toContain("/prompt-receipts/" + writes()[1].body.requestId + "/abandon");
+  reply = () => undefined;
+  await click("전송 다시 시도");
+  expect(writes()[3].url).toBe(prompt);
+  expect(writes()[3].body.requestId).not.toBe(writes()[1].body.requestId);
+});
+
+it("reconciles a worktree queue response without adding another row", async () => {
+  let id = "";
+  reply = ({ url, method, body }) => {
+    if (url === prompt) return new Response("wait", { status: 409, headers: { "Ez-Error": "workspace-preparing" } });
+    if (!url.endsWith("/queue")) return;
+    if (method === "POST") {
+      id = String(body.id);
+      return new Response("lost", { status: 504 });
+    }
+    return { items: [{ id }] };
+  };
+  await show("worktree");
+  await launch();
+  expect(writes().filter((c) => c.url.endsWith("/queue"))).toHaveLength(1);
+  expect(writes().filter((c) => c.url === prompt)).toHaveLength(1);
+  expect(openSession).toHaveBeenCalledOnce();
 });
