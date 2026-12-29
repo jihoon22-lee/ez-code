@@ -135,6 +135,7 @@ func (s *State) goesOn(work []Session) {
 	for _, at := range work {
 		if r := s.progress[at.Key]; r != nil {
 			r.stopped = false
+			s.showProgress(at.Key)
 		}
 	}
 }

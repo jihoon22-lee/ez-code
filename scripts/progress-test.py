@@ -299,7 +299,8 @@ class Checks:
         time.sleep(1.5)
         runs = [state for state, _ in self.board.runs[key.partition("~")[2]]]
         states, agents = self.board.states(key), [agent["status"] for agent in self.detail(key)["agents"]]
-        assert states == ["working", "idle"] and agents == ["interrupted"] * 2, (states, agents, runs)
+        timeline = [(s["state"], s.get("outcome"), s.get("agents")) for _, s in self.board.summaries[key]]
+        assert states == ["working", "idle"] and agents == ["interrupted"] * 2, (self.ident, timeline, agents, runs)
         said = [part.get("text") for part in journey.parts_of(journey.messages(key), "text")]
         assert fixture.REPLY not in said, (said, runs)
         journey.prompt(key, self.text("plain"))
