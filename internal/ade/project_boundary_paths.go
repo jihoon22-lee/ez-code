@@ -12,8 +12,10 @@ import (
 // permission hook and the approval card must identify exactly the same owners.
 // No shell expansion, command execution or reading file contents here.
 type scopePaths struct {
-	paths     []string
-	uncertain bool
+	paths      []string
+	uncertain  bool
+	expression string
+	pattern    bool
 }
 
 func resolveScopePaths(directory, action string, resources []string) scopePaths {
@@ -54,7 +56,7 @@ func resolveScopePaths(directory, action string, resources []string) scopePaths 
 				add(resource)
 			}
 		case "shell":
-			if !scopeShellPaths(resource, add) {
+			if !out.shellPaths(directory, resource, add) {
 				out.uncertain = true
 			}
 		default:
@@ -70,7 +72,7 @@ func resolveScopePaths(directory, action string, resources []string) scopePaths 
 // Read syntax, never evaluate it. Native sends separate shell resources for
 // subcommands. Dynamic words, unbounded globs and invalid syntax have no
 // definite owner and cannot give rise to a durable grant.
-func scopeShellPaths(command string, add func(string)) bool {
+func (out *scopePaths) shellPaths(directory, command string, add func(string)) bool {
 	if len(command) > 64<<10 {
 		return false
 	}
@@ -81,12 +83,20 @@ func scopeShellPaths(command string, add func(string)) bool {
 	ok := true
 	var commandName *syntax.Word
 	printed := make(map[*syntax.Word]bool)
+	nonPaths := make(map[*syntax.Word]bool)
+	var simple *syntax.CallExpr
+	if len(file.Stmts) == 1 {
+		if call, yes := file.Stmts[0].Cmd.(*syntax.CallExpr); yes && len(call.Assigns) == 0 {
+			simple = call
+		}
+	}
 	syntax.Walk(file, func(node syntax.Node) bool {
 		if !ok {
 			return false
 		}
 		if call, isCall := node.(*syntax.CallExpr); isCall && len(call.Args) > 0 {
 			commandName = call.Args[0]
+			markScopeOperands(call, nonPaths)
 			switch commandName.Lit() {
 			case "echo", "printf":
 				for _, arg := range call.Args[1:] {
@@ -105,13 +115,39 @@ func scopeShellPaths(command string, add func(string)) bool {
 		}
 		var buf strings.Builder
 		if !scopeLiteral(&buf, word.Parts, false, false) {
+			// Only a direct, unmodified invocation has the workspace as a
+			// known current directory. Never run a substitution to find out.
+			start, end := word.Pos().Offset(), word.End().Offset()
+			if start > end || int(end) > len(command) {
+				ok = false
+				return false
+			}
+			literal := command[start:end]
+			if simple != nil && printed[word] {
+				if literal == "$(pwd)" || literal == `"$(pwd)"` {
+					return false
+				}
+				if path, yes := scopePrintedPWD(word); yes {
+					add(path)
+					return false
+				}
+			}
+			if simple != nil && len(simple.Args) == 2 && simple.Args[0].Lit() == "ls" && simple.Args[1] == word &&
+				scopeListSuffix(directory, literal, add) {
+				out.pattern = true
+				return false
+			}
 			// Limit interpolation to plain messages. A command may pipe a
 			// printed path into another program, so keep checking paths.
 			buf.Reset()
 			if printed[word] && scopeLiteral(&buf, word.Parts, false, true) && !strings.Contains(buf.String(), "/") {
 				return false
 			}
+			out.expression = clippedText(literal, 64)
 			ok = false
+			return false
+		}
+		if nonPaths[word] {
 			return false
 		}
 		value := buf.String()
@@ -122,7 +158,9 @@ func scopeShellPaths(command string, add func(string)) bool {
 		}
 		// Paths in assignments, option values and attached option arguments.
 		if strings.HasPrefix(value, "-") {
-			if _, v, found := strings.Cut(value, "="); found {
+			if commandName != nil && commandName.Lit() == "git" && strings.HasPrefix(value, "-C") && len(value) > 2 {
+				value = value[2:]
+			} else if _, v, found := strings.Cut(value, "="); found {
 				value = v
 			} else if strings.Contains(value, "/") {
 				if len(value) < 3 || value[1] == '-' {

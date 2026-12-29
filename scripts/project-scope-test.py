@@ -995,6 +995,28 @@ def reregister(model, p, at):
     note(p["version"], "a removed and re-registered directory asked again")
 
 
+def operand_checks(model, at, providers):
+    """Subcommands, search terms and plain output are not filesystem operands."""
+    targets = {}
+    for name in ("status", "log", "branch", "main"):
+        folder = at["alpha"] / name
+        folder.mkdir()
+        git(folder, "init", "-q")
+        targets[name] = api("/api/projects", accepted({"directory": str(folder)}))
+    for p in providers:
+        key = new_session(p, at["a"]["id"], at["main"], "Arguments and paths")
+        for cmd in ("git status --short", "git log -1 --oneline", "git branch --show-current", "grep -F main README.md",
+                    "ls *.md", "echo $(pwd)", "printf '%s' \"$PWD/README.md\""):
+            quietly(model, key, prompt(model, key, "shell", cmd))
+        for cmd, name in (("ls status", "status"), ("grep -F main main/README.md", "main")):
+            prompt(model, key, "shell", cmd)
+            item = asked(key)
+            assert item.get("boundaryProject") == targets[name]["name"], item
+            assert answer(item, "reject")[0] == 204
+            settled(key)
+        note(p["version"], "operands: 7 local commands quiet, both real nested paths asked")
+
+
 def browser(model, at, providers):
     """The browser half on the first Provider, with a saved grant left open on the last."""
     first, last = providers[0], providers[-1]
@@ -1072,6 +1094,7 @@ def main():
             for p, grant in zip(providers, grants, strict=True):
                 check_remembered(model, p, at, grant)
             reregister(model, providers[0], at)
+            operand_checks(model, at, providers)
         if EXTERNAL:
             # Verify the policy-only option without enabling the tool bundle.
             first = providers[0]

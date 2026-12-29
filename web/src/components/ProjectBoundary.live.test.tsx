@@ -7,7 +7,7 @@ import { connectEventStream, disconnectEventStream, useAppStore } from "../store
 import { useUI } from "../store/ui-store";
 import { AttentionModal } from "./modals/AttentionModal";
 import { useToasts } from "../store/toast-store";
-import { BoundaryGrantsChip, BoundaryTransfers, ProjectBoundarySection, ReferencePicker, SavedGrantRows } from "./ProjectBoundary";
+import { BoundaryGrantsChip, BoundaryTransfers, ProjectBoundarySection, ProjectScopeLine, ProviderPathChecks, ReferencePicker, SavedGrantRows } from "./ProjectBoundary";
 
 const other = {
   ...project, id: "other", name: "수첩",
@@ -294,4 +294,80 @@ it("counts the transfer separately from a Native permission and links only to th
   expect(document.body.textContent).toContain("응답 필요 (1)");
   expect(document.querySelector('[data-transfer-request="ask"]')).toBeNull();
   expect(writes()).toEqual([]);
+});
+
+it("looks up actual hook checks per workspace independently of automatic release verification", async () => {
+  let failed = true;
+  response = ({ url }) => {
+    if (failed) return new Response("failed", { status: 503 });
+    return { checks: [{ provider: provider.id, locations: url === projectGrantsPath(project.id) ?
+      { w: "basic" } : { old: "active", new: "pending" } }] };
+  };
+  await render(<ProviderPathChecks provider={provider.id} />);
+  expect(document.body.textContent).not.toContain("작업 경로별 경계 검사");
+  act(() => useAppStore.setState({ features: [PROJECT_SCOPE_FEATURE, PROJECT_GRANTS_FEATURE] }));
+  expect(calls).toHaveLength(0);
+  await click("작업 경로별 경계 검사");
+  expect(get('[role="alert"]').textContent).toContain("확인하지 못했습니다");
+  failed = false;
+  await click("다시 시도");
+  expect(document.body.textContent).toContain("기본 검사");
+  const select = get<HTMLSelectElement>('select[aria-label="검사할 프로젝트"]');
+  await act(async () => {
+    select.value = other.id;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  const rows = get('[data-boundary="path-checks"]').querySelectorAll("li");
+  expect(Array.from(rows, (li) => li.textContent)).toEqual(["정밀 검사/old", "첫 실행 때 확인/new"]);
+  expect(document.body.textContent).not.toContain("/fixture");
+  await click("작업 경로별 경계 검사");
+  expect(document.querySelector('[data-boundary="path-checks"]')).toBeNull();
+  expect(writes()).toEqual([]);
+});
+
+it("separates an unpinned distribution from its active plugin and does not infer status for a new path", async () => {
+  const external = { ...provider, version: "2.3.2", capabilities: { ...provider.capabilities,
+    projectScope: "unverified" as const, reasons: { projectScope: "비고정 배포 파일입니다." } } };
+  useAppStore.setState({ providers: [external], features: [PROJECT_SCOPE_FEATURE, PROJECT_GRANTS_FEATURE] });
+  response = () => ({ grants: [], checks: [{ provider: provider.id, active: 1, locations: { w: "active" } }] });
+  await render(<ProjectScopeLine provider={external} />);
+  expect(document.body.textContent).toContain("배포 파일 자동 검증");
+  expect(document.body.textContent).toContain("대상 외");
+  await click("작업 경로별 경계 검사");
+  expect(document.body.textContent).toContain("정밀 검사/fixture");
+  await render(<ProjectBoundarySection project={project} />);
+  expect(document.body.textContent).toContain("배포 파일 자동 검증 대상 외");
+  expect(document.body.textContent).toContain("정밀 검사 1곳");
+  await act(async () => useAppStore.setState({ projects: [{ ...project, workspaces: [...project.workspaces, ...other.workspaces] }] }));
+  expect(document.body.textContent).toContain("상태 확인 필요/old");
+  await render(<ProjectScopeLine provider={provider} />);
+  expect(document.querySelector("[data-scope]")).toBeNull();
+  expect(writes()).toEqual([]);
+});
+
+it("shows a single review of the selected batch and sends the displayed count with the decision", async () => {
+  const items = [request, { ...request, value: "docs.md" }, { ...request, kind: "session", value: second.key, sourceName: second.title }];
+  response = ({ method }) => method === "POST" ? {} : { transfers: [{ ...request, preview: "정리 요청", items }] };
+  await render(<BoundaryTransfers session={session} />);
+  expect(get('[data-boundary="transfer"]').textContent).toContain("세션 결과 · 정리");
+  await click("3개 이번만 허용");
+  expect(writes().map((r) => r.body)).toEqual([{ action: "once", count: 3 }]);
+});
+
+it("retains a multi-selection across search tabs and allows individual removals", async () => {
+  vi.useFakeTimers();
+  const pick = vi.fn();
+  response = () => ({ entries: [{ kind: "file", path: "one.ts" }, { kind: "file", path: "two.ts" }] });
+  await render(<ReferencePicker session={session} open onOpenChange={vi.fn()} onPick={pick} />);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  await click("one.ts");
+  await click("two.ts");
+  await click("two.ts");
+  await click(text.pickerSessions);
+  await click(Array.from(document.querySelectorAll("button")).find((e) => e.textContent?.includes(second.title))!);
+  expect(document.body.textContent).toContain("선택한 2개 추가");
+  await click(Array.from(document.querySelectorAll("button")).find((e) => e.textContent?.endsWith("one.ts ×"))!);
+  await click("선택한 1개 추가");
+  expect(pick).toHaveBeenCalledTimes(1);
+  expect(pick).toHaveBeenCalledWith(expect.objectContaining({ kind: "session", value: second.key }));
 });

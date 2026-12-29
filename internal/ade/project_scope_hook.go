@@ -252,10 +252,14 @@ func (st *projectScopeState) classifyFor(req *AttentionRequest, p *Provider, pro
 	req.Decisions = []string{"once", "reject"}
 	// Only a question raised by the active hook can offer new consent.
 	// Otherwise the original Native policy would still ask on every use.
-	if req.scopeMessage != scopeAsked || !p.hasScopeHook() || len(owners) != 1 || req.scopePaths.uncertain || req.Unsure || req.replyTo != "" {
+	if req.scopeMessage != scopeAsked || !p.hasScopeHook() || len(owners) != 1 || req.scopePaths.uncertain || req.scopePaths.pattern || req.Unsure || req.replyTo != "" {
 		switch {
 		case req.scopeMessage == scopeUnavailable:
 			req.BoundaryReason = "프로젝트 경계 검사에 연결하지 못해 이번 요청만 확인합니다."
+		case req.scopePaths.expression != "":
+			req.BoundaryReason = "‘" + req.scopePaths.expression + "’의 실제 경로를 확인할 수 없습니다. 명령에 ./README.md처럼 경로를 직접 쓰면 소속을 확인할 수 있습니다."
+		case req.scopePaths.pattern:
+			req.BoundaryReason = "파일 목록은 바뀔 수 있어 이번 요청만 확인합니다. 경로를 직접 쓰면 허용 범위를 확인할 수 있습니다."
 		case req.scopeMessage == "":
 			req.BoundaryReason = "OpenCode에서도 승인을 요청했습니다. 이 요청은 프로젝트 허용으로 저장할 수 없습니다."
 		default:

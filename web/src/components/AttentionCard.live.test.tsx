@@ -1,13 +1,16 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { componentFixture, input, key, pending, session, type Call } from "../../tests/component-fixture";
+import { componentFixture, input, key, pending, provider, session, type Call } from "../../tests/component-fixture";
 import { ALWAYS_CONFIRM_DELAY_MS } from "../lib/permission-hotkeys";
 import { BOUNDARY_TERMS, PROJECT_GRANTS_FEATURE } from "../lib/project-boundary";
 import type { AttentionItem } from "../lib/types";
 import { useAppStore } from "../store/app-store";
 import { attentionDraftKey, readAttentionDraft } from "../store/attention-drafts";
 import { useToasts } from "../store/toast-store";
+import { permissionHint } from "../lib/permission-labels";
+import { useUI } from "../store/ui-store";
+import { AttentionModal } from "./modals/AttentionModal";
 import { AttentionCard } from "./AttentionCard";
 
 const request: AttentionItem = {
@@ -232,4 +235,64 @@ it("drops a former custom answer when the new version restricts the question to 
   expect(get("[aria-pressed=true]").textContent).toBe("서울");
   await click("답변 보내기");
   expect(writes()[0].body.answers).toEqual({ where: ["seoul"] });
+});
+
+it.each(["codex-app-server", "claude-code"])("names the actual lifetime on %s and still confirms the adapter action", async (protocol) => {
+  vi.useFakeTimers();
+  useAppStore.setState({ providers: [{ ...provider, protocol }] });
+  await show(request);
+  expect(text()).not.toContain("항상 허용");
+  await click("이 세션에서 허용…");
+  expect(get("[role=group]").textContent).toContain("새 세션에서는 다시 확인");
+  expect(text()).not.toContain("앞으로 묻지 않고");
+  await act(async () => { vi.advanceTimersByTime(ALWAYS_CONFIRM_DELAY_MS + 10); });
+  await click("이 세션에서만 허용");
+  expect(writes().map((r) => r.body.action)).toEqual(["always"]);
+  expect(useToasts.getState().items.at(-1)?.title).toBe("이 세션에서만 허용했습니다.");
+});
+
+it("uses the request's own scope for temporary permissions and does not guess the duration of a CLI rule", async () => {
+  await show({ ...request, onceScope: "turn", saveScope: "session" });
+  expect(text()).toContain("이 세션에서 허용…");
+  await click("이번 실행 동안 허용");
+  expect(writes()[0]?.body.action).toBe("once");
+  expect(useToasts.getState().items.at(-1)?.title).toContain("이번 실행 동안");
+  await show({ ...request, version: "cli", saveScope: "provider" });
+  await click("CLI 규칙으로 허용…");
+  expect(text()).toContain("유지 기간은 해당 CLI가 정합니다.");
+});
+
+it("shows what a directory request still needs without extending the shell grant", async () => {
+  useAppStore.setState({ features: [PROJECT_GRANTS_FEATURE] });
+  await show({ ...projectCard, title: "external_directory", boundaryExisting: "shell",
+    boundaryTarget: { ...projectCard.boundaryTarget!, action: "files" } });
+  expect(text()).toContain("이미 허용한 작업 · 셸 명령");
+  expect(text()).toContain("다른 작업 폴더로 이동");
+  await click(BOUNDARY_TERMS.project);
+  const toggles = Array.from(get('[data-boundary="confirm-project"]').querySelectorAll<HTMLInputElement>("input"));
+  expect(toggles).toHaveLength(2);
+  expect(toggles.every((el) => el.disabled && el.checked)).toBe(true);
+  await click("취소");
+  await click("거절");
+  expect(writes().map((r) => r.body.action)).toEqual(["reject"]);
+});
+
+it("explains only live shortcuts and answers only the first request when IDs overlap", async () => {
+  useUI.setState({ attentionOpen: true });
+  useAppStore.setState({ attention: [projectCard, { ...request, session: "other" }] });
+  await render(<AttentionModal />);
+  expect(text()).toContain("S(이 세션에서 허용)");
+  expect(text()).not.toContain("A(");
+  await key(document.body, "a");
+  expect(writes()).toHaveLength(0);
+  expect(document.querySelector("[role=group]")).toBeNull();
+  await key(document.body, "s");
+  expect(writes().map((c) => c.body.action)).toEqual(["session"]);
+  expect(permissionHint(request)).toContain("A(항상 허용 검토)");
+  expect(permissionHint({ ...request, saveScope: "session" })).toContain("A(세션 허용 검토)");
+  expect(permissionHint({ ...request, decisions: ["once", "reject"] })).toBe(" 첫 권한 요청 단축키 · Y(이번만 허용) · N(거절)");
+  expect(permissionHint({ ...request, decisions: ["reject"] })).toBe(" 첫 권한 요청 단축키 · N(거절)");
+  expect(permissionHint({ ...request, decisions: ["project"] })).toBe("");
+  expect(permissionHint(form)).toBe("");
+  expect(permissionHint(undefined)).toBe("");
 });

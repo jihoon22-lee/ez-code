@@ -1132,7 +1132,10 @@ function openStream() {
 
   on("boundary", (data) => {
     if (!record(data)) return;
-    if (data.transfer === true) void useAppStore.getState().refreshAttention();
+    const { attention, refreshAttention } = useAppStore.getState();
+    if (data.transfer === true || attention.some((item) => item.boundaryTarget && item.project === data.project)) {
+      void refreshAttention();
+    }
     emit(listeners.boundary, {
       project: typeof data.project === "string" ? data.project : undefined,
       session: typeof data.session === "string" ? data.session : undefined,

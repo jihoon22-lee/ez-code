@@ -184,7 +184,7 @@ G06은 GitHub 서버 등록과 함께 수정했다. 나머지 63건은 아래 �
 
 **P1 · 하위 프로젝트 이름과 같은 Git 하위 명령이나 검색어를 경로로 인식**
 
-격리 실행 · 수정 준비
+격리 실행 · v0.14.2 수정·검증
 
 [`project_boundary_paths.go:118`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/project_boundary_paths.go#L118) · [`project_scope_hook.go:255`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/project_scope_hook.go#L255)
 
@@ -197,7 +197,7 @@ G06은 GitHub 서버 등록과 함께 수정했다. 나머지 63건은 아래 �
 
 **P2 · 형제 프로젝트만 있어도 단순 동적 표현마다 대상을 모른다고 확인**
 
-격리 실행 · 수정 준비 · 관련 B03
+격리 실행 · v0.14.2 수정·검증 · 관련 B03
 
 [`project_scope_hook.go:142`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/project_scope_hook.go#L142) · [`project_boundary_paths.go:107`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/project_boundary_paths.go#L107)
 
@@ -210,7 +210,7 @@ G06은 GitHub 서버 등록과 함께 수정했다. 나머지 63건은 아래 �
 
 **P2 · 셸을 허용한 경로도 이동하면 별도 파일 접근 승인이 뜰 수 있음**
 
-격리 실행 · 수정 준비 · 관련 B03
+격리 실행 · v0.14.2 수정·검증 · 관련 B03
 
 [`project_scope_hook.go:271`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/project_scope_hook.go#L271) · [`AttentionCard.tsx:90`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/AttentionCard.tsx#L90)
 
@@ -223,7 +223,7 @@ G06은 GitHub 서버 등록과 함께 수정했다. 나머지 63건은 아래 �
 
 **P2 · 일부 Provider에서 ‘항상 허용’의 실제 수명은 현재 세션**
 
-컴포넌트 · 수정 준비 · 추가 재현
+컴포넌트 · v0.14.2 수정·검증 · 추가 재현
 
 [`AttentionCard.tsx:556`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/AttentionCard.tsx#L556) · [`provider_codex_approvals.go:150`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/provider_codex_approvals.go#L150)
 
@@ -236,7 +236,7 @@ G06은 GitHub 서버 등록과 함께 수정했다. 나머지 63건은 아래 �
 
 **P3 · 권한 카드가 제공하지 않는 단축키를 상단에서 안내**
 
-격리 실행 · 수정 준비 · 관련 B09
+격리 실행 · v0.14.2 수정·검증 · 관련 B09
 
 [`AttentionModal.tsx:27`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/modals/AttentionModal.tsx#L27) · [`permission-hotkeys.ts:35`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/lib/permission-hotkeys.ts#L35)
 
@@ -249,7 +249,7 @@ G06은 GitHub 서버 등록과 함께 수정했다. 나머지 63건은 아래 �
 
 **P3 · 배포판 검증과 실제 경로 정밀 검사 결과가 서로 다르게 보임**
 
-격리 API · 수정 준비 · 관련 B03
+격리 API · v0.14.2 수정·검증 · 관련 B03
 
 [`project_scope.go:708`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/project_scope.go#L708) · [`ProjectBoundary.tsx:433`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/ProjectBoundary.tsx#L433)
 

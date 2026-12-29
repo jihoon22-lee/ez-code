@@ -259,6 +259,7 @@ func codexEnds(dir, path string) []string {
 }
 
 func codexPermissionApproval(c *codexCard, p, payload obj, dir string) func(pendingAttentionAnswer) obj {
+	payload["onceScope"] = "turn"
 	payload["action"], payload["save"] = "추가 권한", []any{"이 세션 동안 위의 권한"}
 	shown := codexAccess(c, object(p["permissions"]), cmp.Or(str(p["cwd"]), dir), dir)
 	if len(shown) == 0 {
