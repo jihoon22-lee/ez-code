@@ -72,7 +72,7 @@ func resolveScopePaths(directory, action string, resources []string) scopePaths 
 // Read syntax, never evaluate it. Native sends separate shell resources for
 // subcommands. Dynamic words, unbounded globs and invalid syntax have no
 // definite owner and cannot give rise to a durable grant.
-func (out *scopePaths) shellPaths(directory, command string, add func(string)) bool {
+func (paths *scopePaths) shellPaths(directory, command string, add func(string)) bool {
 	if len(command) > 64<<10 {
 		return false
 	}
@@ -134,7 +134,7 @@ func (out *scopePaths) shellPaths(directory, command string, add func(string)) b
 			}
 			if simple != nil && len(simple.Args) == 2 && simple.Args[0].Lit() == "ls" && simple.Args[1] == word &&
 				scopeListSuffix(directory, literal, add) {
-				out.pattern = true
+				paths.pattern = true
 				return false
 			}
 			// Limit interpolation to plain messages. A command may pipe a
@@ -143,7 +143,7 @@ func (out *scopePaths) shellPaths(directory, command string, add func(string)) b
 			if printed[word] && scopeLiteral(&buf, word.Parts, false, true) && !strings.Contains(buf.String(), "/") {
 				return false
 			}
-			out.expression = clippedText(literal, 64)
+			paths.expression = clippedText(literal, 64)
 			ok = false
 			return false
 		}
