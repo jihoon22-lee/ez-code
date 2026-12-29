@@ -68,14 +68,13 @@ async function toOverview(page: Page) {
 
 async function openSession(page: Page, title: string, key: string) {
   await toOverview(page);
-  // On a phone a session that waits for an answer has no row: it is opened from its request.
-  await page
-    .getByText(title, { exact: true })
-    .or(page.getByRole("button", { name: "세션 열기", exact: true }))
-    .filter({ visible: true })
-    .first()
-    .click();
-  const pane = page.locator(`[data-session-key="${key.replace(/["\\]/g, "\\$&")}"]`);
+  const id = key.replace(/["\\]/g, "\\$&");
+  // A waiting session can have just a request card on mobile. Other cards
+  // can precede the desired row, including one another client just answered.
+  const row = page.locator(`[data-progress-row="${id}"], [data-sidebar-session="${id}"]`).getByText(title, { exact: true });
+  const request = page.getByRole("button", { name: "세션 열기", exact: true }).and(page.locator(`[data-open-session="${id}"]`));
+  await row.or(request).filter({ visible: true }).first().click();
+  const pane = page.locator(`[data-session-key="${id}"]`);
   await expect(pane).toBeVisible({ timeout: 30_000 });
   return pane;
 }
@@ -107,6 +106,11 @@ test("a read of another Project, its grant, a transfer and the boundary's state"
   await expect(card).toContainText(`다른 Project ‘${beta}’의 경로에 접근하려고 합니다.`, { timeout: 30_000 });
   await expect(pane.getByText("Project 경계").first()).toBeVisible();
   await expect(pane.getByRole("button", { name: /항상 허용/ })).toHaveCount(0);
+  // On mobile the pending read's "세션 열기" precedes the transfer's
+  // session row. Open the transfer while the other card is still there.
+  await page.setViewportSize(MOBILE);
+  pane = await openSession(page, transfer.title, transfer.key);
+  await expect(pane.locator('[data-boundary="transfer"]')).toBeVisible({ timeout: 30_000 });
   await frames(page, "request", async () => {
     pane = await openSession(page, request.title, request.key);
     await expect(pane.locator('[data-boundary="project"]')).toBeVisible({ timeout: 30_000 });

@@ -413,6 +413,31 @@ func TestProgressFromTheListsAlone(t *testing.T) {
 	})
 }
 
+// A list refresh can see idle before the stream delivers the outcome.
+// The two reports must describe one run, with the last word from Native.
+func TestProgressOutcomeAfterIdleList(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h, inbox := progressHarness(t, "2.6.7", "ses_1")
+		h.send("session.execution.started", obj{"sessionID": "ses_1"})
+		started := h.summary(h.key).Started
+		time.Sleep(time.Second)
+		h.s.save(h.p, obj{"id": "ses_1", "title": "작업"}, "idle", nil)
+		shown := h.shown(t, h.key)
+		if len(shown) == 0 || shown[len(shown)-1].Outcome != "unknown" || states(shown) != "working done" {
+			t.Fatalf("from the list: %+v", shown)
+		}
+		time.Sleep(time.Millisecond)
+		h.send("session.execution.succeeded", obj{"sessionID": "ses_1"})
+		shown = h.shown(t, h.key)
+		if states(shown) != "working done" || len(inbox) != 1 {
+			t.Fatalf("shown %s, %d notifications", states(shown), len(inbox))
+		}
+		if got := shown[len(shown)-1]; got.Started != started || got.Outcome != "succeeded" {
+			t.Errorf("after the stream: %+v", got)
+		}
+	})
+}
+
 // Nothing of an agent's work is told to a session of another Project.
 func TestProgressStaysInItsProject(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

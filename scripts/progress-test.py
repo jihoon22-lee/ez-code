@@ -163,8 +163,15 @@ class Checks:
     def log(self, letter, text):
         print(f"[{self.ident}] ({letter}) {text}", flush=True)
 
-    def done(self, key, message, agents=0):
-        return self.board.wait(key, lambda s: s["state"] in ("done", "failed") and s.get("agents", {}).get("done", 0) == agents, message)
+    def done(self, key, message, agents=0, *, require_outcome=False):
+        def finished(summary):
+            # A list refresh can report idle before the execution event
+            # supplies the outcome of this run. Keep the original deadline.
+            if require_outcome and summary.get("outcome") == "unknown":
+                return False
+            return summary["state"] in ("done", "failed") and summary.get("agents", {}).get("done", 0) == agents
+
+        return self.board.wait(key, finished, message)
 
     def work(self):
         key, sent = self.session("Work"), wall_ms()
@@ -178,7 +185,8 @@ class Checks:
         later = wait_until(lambda: (s := self.detail(key)["summary"])["signal"] >= first["signal"] + 1000 and s, timeout=10,
                            message=f"the command prints, and the last sign stays: {first}")
         assert later.get("tool") == first["tool"], (self.ident, first, later)
-        end = self.done(key, "the work did not end")
+        end = self.done(key, "the work's outcome did not arrive", require_outcome=True)
+        assert end["started"] == at["started"], (at, end)
         assert (end["state"], end["outcome"], end["calls"], end["files"]) == ("done", "succeeded", 2, 1), end
         assert end["ended"] - end["started"] >= 4000 and "tool" not in end and "plan" not in end, end
         detail = self.detail(key)
