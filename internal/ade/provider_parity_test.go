@@ -303,7 +303,7 @@ func TestAgentEditableConfigRoutes(t *testing.T) {
 
 	// OMP models.yml write & read (YAML format)
 	putOMP := httptest.NewRecorder()
-	mux.ServeHTTP(putOMP, httptest.NewRequest("PUT", "/api/providers/omp-1/config", strings.NewReader(`{"file":"models.yml","content":"providers:\n  pics:\n    models:\n      - id: PICS LLM\n"}`)))
+	mux.ServeHTTP(putOMP, httptest.NewRequest("PUT", "/api/providers/omp-1/config", configWriteBody(t, mux, "/api/providers/omp-1/config", "models.yml", "providers:\n  pics:\n    models:\n      - id: PICS LLM\n")))
 	if putOMP.Code != 200 {
 		t.Fatalf("PUT omp models.yml status = %d: %s", putOMP.Code, putOMP.Body.String())
 	}
@@ -327,7 +327,7 @@ func TestAgentEditableConfigRoutes(t *testing.T) {
 		t.Fatalf("expected 400 for invalid pi settings.json, got %d", badJSON.Code)
 	}
 	putPi := httptest.NewRecorder()
-	mux.ServeHTTP(putPi, httptest.NewRequest("PUT", "/api/providers/pi-1/config", strings.NewReader(`{"file":"settings.json","content":"{\"defaultThinkingLevel\":\"high\"}"}`)))
+	mux.ServeHTTP(putPi, httptest.NewRequest("PUT", "/api/providers/pi-1/config", configWriteBody(t, mux, "/api/providers/pi-1/config", "settings.json", "{\"defaultThinkingLevel\":\"high\"}")))
 	if putPi.Code != 200 {
 		t.Fatalf("PUT pi settings.json status = %d: %s", putPi.Code, putPi.Body.String())
 	}

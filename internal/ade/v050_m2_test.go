@@ -110,7 +110,7 @@ func TestM2ProviderConfigAndMCPToggleRoutes(t *testing.T) {
 	}
 
 	// PUT valid JSON -> 200 and 0600 file permissions
-	goodBody, _ := json.Marshal(obj{"content": `{"model":"pics/PICS LLM","mcp":{"servers":{"docs":{"type":"local","command":["docs-mcp"]}}}}`})
+	goodBody, _ := json.Marshal(obj{"version": testConfigVersion(t, mux, "/api/providers/p1/config"), "content": `{"model":"pics/PICS LLM","mcp":{"servers":{"docs":{"type":"local","command":["docs-mcp"]}}}}`})
 	rec = httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest("PUT", "/api/providers/p1/config", bytes.NewReader(goodBody)))
 	if rec.Code != 200 {

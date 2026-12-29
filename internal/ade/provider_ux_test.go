@@ -235,7 +235,7 @@ func TestProviderUXPiMCPConfigAndSessionAssets(t *testing.T) {
 	if rr.Code != 200 || !strings.Contains(rr.Body.String(), "mcp.schema.json") {
 		t.Fatalf("unexpected pi mcp.json default (%d): %s", rr.Code, rr.Body.String())
 	}
-	putReq := httptest.NewRequest(http.MethodPut, "/api/providers/pi-cfg/config", bytes.NewBufferString(`{"file":"mcp.json","content":"{\"mcpServers\":{\"docs\":{\"url\":\"http://127.0.0.1:9000\"}}}"}`))
+	putReq := httptest.NewRequest(http.MethodPut, "/api/providers/pi-cfg/config", configWriteBody(t, mux, "/api/providers/pi-cfg/config", "mcp.json", "{\"mcpServers\":{\"docs\":{\"url\":\"http://127.0.0.1:9000\"}}}"))
 	putReq.Header.Set("Content-Type", "application/json")
 	rr = httptest.NewRecorder()
 	mux.ServeHTTP(rr, putReq)

@@ -115,7 +115,32 @@ func (edit *projectEdit[T]) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
+// Expected contains only the fields a settings form depends on. Other
+// clients (e.g. the favorite shortcut) send independent, single-field edits.
+type projectExpected struct {
+	Name            projectEdit[string]
+	Favorite        projectEdit[bool]
+	DefaultProvider projectEdit[string]
+	DefaultModel    projectEdit[string]
+	DefaultAgent    projectEdit[string]
+}
+
+func (e *projectExpected) matches(p Project) bool {
+	return e == nil || (settingMatches(e.Name, p.Name) &&
+		settingMatches(e.Favorite, p.Favorite) &&
+		settingMatches(e.DefaultProvider, p.DefaultProvider) &&
+		settingMatches(e.DefaultModel, p.DefaultModel) &&
+		settingMatches(e.DefaultAgent, p.DefaultAgent))
+}
+
+func settingMatches[T comparable](edit projectEdit[T], value T) bool {
+	return !edit.set || edit.value == value
+}
+
+var errProjectSettingsChanged = errors.New("저장된 프로젝트 설정이 바뀌었습니다. 변경한 값을 확인하세요.")
+
 type projectPatch struct {
+	Expected        *projectExpected
 	Name            projectEdit[string]
 	Favorite        projectEdit[bool]
 	Order           projectEdit[int]
@@ -211,6 +236,9 @@ func (r *projectRegistry) updateProject(id string, patch projectPatch, catalogs 
 	project, err := getProject(tx, id)
 	if err != nil {
 		return Project{}, err
+	}
+	if !patch.Expected.matches(project) {
+		return project, errProjectSettingsChanged
 	}
 	if err = applyProjectPatch(&project, patch, catalogs); err != nil {
 		return Project{}, err
@@ -451,6 +479,12 @@ func (s *State) projectManagementRoutes(mux *http.ServeMux) {
 		}
 		s.mu.Unlock()
 		project, err := s.registry.updateProject(id, *patch, catalogs)
+		if errors.Is(err, errProjectSettingsChanged) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			writeJSON(w, obj{"message": err.Error(), "project": project})
+			return
+		}
 		writeProject(w, project, err)
 	})
 	mux.HandleFunc("POST /api/projects/new", func(w http.ResponseWriter, r *http.Request) {

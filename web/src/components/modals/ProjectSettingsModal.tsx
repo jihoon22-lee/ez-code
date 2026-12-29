@@ -19,6 +19,7 @@ import { TrustWithdrawal } from "../settings/TrustWithdrawal";
 import { ProjectTrustNotice, TrustAnswerField, WideNotice } from "../ProjectTrust";
 import { GITHUB_HOSTS } from "../../lib/github-host";
 import { ProjectGitHub } from "../settings/ProjectGitHub";
+import { changeSettings, emptySettings, projectSettings, reviewSettings, settingLabels, settingsDisplay, settingsForm } from "./project-settings-draft";
 import { ProjectBoundarySection } from "../ProjectBoundary";
 
 export function ProjectSettingsModal() {
@@ -38,11 +39,15 @@ function ProjectSettings({ project }: { project: Project }) {
 
   const onlineProviders = useMemo(() => providers.filter((p) => p.lifecycle === "running"), [providers]);
 
-  const [name, setName] = useState(project.name);
-  const [favorite, setFavorite] = useState(Boolean(project.favorite));
-  const [defProvider, setDefProvider] = useState(project.defaultProvider ?? "");
-  const [defModel, setDefModel] = useState(project.defaultModel ?? "");
-  const [defAgent, setDefAgent] = useState(project.defaultAgent ?? "");
+  const [draft, setDraft] = useState(emptySettings);
+  // A conflict response can arrive before its matching live project event.
+  const [review, setReview] = useState<{ seen: Project; current: Project }>();
+  const current = projectSettings(review?.seen === project ? review.current : project);
+  const { values, conflicts, body, dirty } = settingsForm(draft, current);
+  const { name, favorite, defaultProvider: defProvider, defaultModel: defModel, defaultAgent: defAgent } = values;
+  function change(fields: Partial<typeof values>) {
+    setDraft((before) => changeSettings(before, current, fields));
+  }
   const [newWorktreeDir, setNewWorktreeDir] = useState("");
   // The Daemon's sentence after it called the worktree path wide; while set,
   // "추가" resends with `confirmWide`. Editing the path clears it.
@@ -69,32 +74,30 @@ function ProjectSettings({ project }: { project: Project }) {
 
   function chooseProvider(id: string) {
     const next = onlineProviders.find((p) => p.id === id);
-    setDefProvider(id);
-    // The form must not submit an invisible option from the previous provider.
-    if (!next?.models?.includes(defModel)) setDefModel("");
-    if (!next?.agents?.includes(defAgent)) setDefAgent("");
+    change({
+      defaultProvider: id,
+      defaultModel: next?.models?.includes(defModel) ? defModel : "",
+      defaultAgent: next?.agents?.includes(defAgent) ? defAgent : "",
+    });
   }
 
   const selectedProv = providers.find((p) => p.id === defProvider);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
-    if (saving) return;
+    if (saving || conflicts.length || !dirty) return;
     setSaving(true);
     try {
       await api(`/api/projects/${encodeURIComponent(project.id)}`, {
         method: "PATCH",
-        body: {
-          name: name.trim(),
-          favorite,
-          defaultProvider: defProvider,
-          defaultModel: defModel,
-          defaultAgent: defAgent,
-        },
+        body,
       });
       toast("프로젝트 설정을 저장했습니다", "success");
       if (useUI.getState().projectSettingsId === project.id) setProjectId(null);
     } catch (err) {
+      const latest = err instanceof ApiError && err.status === 409
+        ? (err.payload as { project?: Project } | undefined)?.project : undefined;
+      if (latest?.id === project.id) setReview({ seen: project, current: latest });
       toast("저장 실패", "error", err instanceof ApiError ? err.message : undefined);
     } finally {
       setSaving(false);
@@ -193,52 +196,71 @@ function ProjectSettings({ project }: { project: Project }) {
             <ProjectTrustNotice key={question} project={project} question={question} />
           ))}
           <form onSubmit={save} className="space-y-3">
-            <div className="flex items-end gap-2">
-              <div className="flex-1 space-y-1">
-                <label htmlFor={field + "-name"} className="text-[12px] font-medium text-dim">표시 이름</label>
-                <Input id={field + "-name"} value={name} onChange={(e) => setName(e.target.value)} required />
+            <fieldset className="space-y-3 min-w-0" disabled={saving}>
+              <div className="flex items-end gap-2">
+                <div className="flex-1 space-y-1">
+                  <label htmlFor={field + "-name"} className="text-[12px] font-medium text-dim">표시 이름</label>
+                  <Input id={field + "-name"} value={name} onChange={(e) => change({ name: e.target.value })} required />
+                </div>
+                <Button
+                  variant={favorite ? "primary" : "secondary"}
+                  onClick={() => change({ favorite: !favorite })}
+                  title="즐겨찾기"
+                >
+                  <Star size={13} className={favorite ? "fill-current" : ""} /> 즐겨찾기
+                </Button>
               </div>
-              <Button
-                variant={favorite ? "primary" : "secondary"}
-                onClick={() => setFavorite((f) => !f)}
-                title="즐겨찾기"
-              >
-                <Star size={13} className={favorite ? "fill-current" : ""} /> 즐겨찾기
-              </Button>
-            </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <div className="space-y-1">
-                <label htmlFor={field + "-defProvider"} className="text-[12px] font-medium text-dim">기본 Provider</label>
-                <Select id={field + "-defProvider"} value={defProvider} onChange={(e) => chooseProvider(e.target.value)} className="w-full">
-                  <option value="">지정 안 함</option>
-                  {onlineProviders.map((p) => (
-                    <option key={p.id} value={p.id}>{p.name}</option>
-                  ))}
-                </Select>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="space-y-1">
+                  <label htmlFor={field + "-defProvider"} className="text-[12px] font-medium text-dim">기본 Provider</label>
+                  <Select id={field + "-defProvider"} value={defProvider} onChange={(e) => chooseProvider(e.target.value)} className="w-full">
+                    <option value="">지정 안 함</option>
+                    {onlineProviders.map((p) => (
+                      <option key={p.id} value={p.id}>{p.name}</option>
+                    ))}
+                  </Select>
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor={field + "-defModel"} className="text-[12px] font-medium text-dim">기본 모델</label>
+                  <Select id={field + "-defModel"} value={defModel} onChange={(e) => change({ defaultModel: e.target.value })} className="w-full font-mono">
+                    <option value="">지정 안 함</option>
+                    {(selectedProv?.models ?? []).map((m) => (
+                      <option key={m} value={m}>{m}</option>
+                    ))}
+                  </Select>
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor={field + "-defAgent"} className="text-[12px] font-medium text-dim">기본 모드</label>
+                  <Select id={field + "-defAgent"} value={defAgent} onChange={(e) => change({ defaultAgent: e.target.value })} className="w-full">
+                    <option value="">지정 안 함</option>
+                    {(selectedProv?.agents ?? []).map((a) => (
+                      <option key={a} value={a}>{modeName(selectedProv, a)}</option>
+                    ))}
+                  </Select>
+                </div>
               </div>
-              <div className="space-y-1">
-                <label htmlFor={field + "-defModel"} className="text-[12px] font-medium text-dim">기본 모델</label>
-                <Select id={field + "-defModel"} value={defModel} onChange={(e) => setDefModel(e.target.value)} className="w-full font-mono">
-                  <option value="">지정 안 함</option>
-                  {(selectedProv?.models ?? []).map((m) => (
-                    <option key={m} value={m}>{m}</option>
-                  ))}
-                </Select>
-              </div>
-              <div className="space-y-1">
-                <label htmlFor={field + "-defAgent"} className="text-[12px] font-medium text-dim">기본 모드</label>
-                <Select id={field + "-defAgent"} value={defAgent} onChange={(e) => setDefAgent(e.target.value)} className="w-full">
-                  <option value="">지정 안 함</option>
-                  {(selectedProv?.agents ?? []).map((a) => (
-                    <option key={a} value={a}>{modeName(selectedProv, a)}</option>
-                  ))}
-                </Select>
-              </div>
-            </div>
 
+            </fieldset>
+            {conflicts.length > 0 && (
+              <section role="alert" className="space-y-2 rounded-lg border border-warning/40 bg-warning/5 p-3 text-[12px]">
+                <p className="font-medium">같은 설정이 다른 창에서 바뀌었습니다.</p>
+                {conflicts.map((key) => (
+                  <div key={key} className="break-all">
+                    <span className="font-medium">{settingLabels[key]}</span>
+                    <p>현재 저장값 · {settingsDisplay(current[key])}</p>
+                    <p>내 수정값 · {settingsDisplay(values[key])}</p>
+                  </div>
+                ))}
+                {conflicts.includes("defaultProvider") && <p>모델과 모드도 선택한 Provider를 따릅니다.</p>}
+                <div className="flex flex-wrap gap-2">
+                  <Button size="xs" disabled={saving} onClick={() => setDraft(reviewSettings(draft, current, true))}>내 수정값으로 계속</Button>
+                  <Button size="xs" disabled={saving} onClick={() => setDraft(reviewSettings(draft, current, false))}>저장된 값 사용</Button>
+                </div>
+              </section>
+            )}
             <div className="flex justify-end">
-              <Button type="submit" variant="primary" disabled={saving}>
+              <Button type="submit" variant="primary" disabled={saving || conflicts.length > 0 || !dirty}>
                 {saving ? "저장 중…" : "설정 저장"}
               </Button>
             </div>
