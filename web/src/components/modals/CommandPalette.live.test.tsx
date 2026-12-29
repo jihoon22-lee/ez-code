@@ -6,6 +6,7 @@ import { sessionState } from "../../../tests/session-state";
 import { useAppStore } from "../../store/app-store";
 import { PANE_TERMS } from "../../lib/pane-terms";
 import { useUI } from "../../store/ui-store";
+import { useWorkStore } from "../../store/work";
 import { CommandPalette } from "./CommandPalette";
 
 const device = vi.hoisted(() => ({ desktop: true }));
@@ -109,4 +110,104 @@ it("opens the chosen session in the other pane when the selection carries the mo
   await key(window, "Control", { ctrlKey: true });
   await choose(session.title);
   expect(openSession).toHaveBeenCalledWith(session.key, "other");
+});
+
+const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(220); });
+
+it("switches files, notes and the path actually opened together, dropping a late previous error", async () => {
+  vi.useFakeTimers();
+  const late = pending<unknown>();
+  const other = { ...project, id: "second", name: "비교 자료", directory: "/compare", workspaces: [
+    { id: "alt", directory: "/compare", host: "local" }, { id: "docs", directory: "/compare/docs", host: "local" },
+  ] };
+  useAppStore.setState({ projects: [project, other] });
+  const work = useWorkStore.getState();
+  const note = { id: "first-note", title: "점검 노트", project: project.id, updated: 1, created: 1, revision: 1, links: [], author: "user", editor: "user" } as const;
+  useWorkStore.setState({ notes: [{ ...note, links: [] }, { ...note, id: "other-note", project: "second", links: [] }] });
+  response = ({ url }) => url.startsWith("/api/search") ? { items: [], messages: [] }
+    : url.includes("/alt/") ? late.promise : { matches: [{ path: "점검.md" }] };
+  try {
+    await render(<CommandPalette />);
+    await input(query(), "점검");
+    await tick();
+    const select = async (label: string, id: string) => act(async () => {
+      const node = get<HTMLSelectElement>(`[aria-label="${label}"]`);
+      node.value = id;
+      node.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(get('[cmdk-item][data-value*="점검.md"]').textContent).toContain(project.directory);
+    await select("프로젝트 필터", "second");
+    expect(document.body.textContent).not.toContain("점검.md");
+    await tick();
+    expect(calls.at(-1)?.url).toContain("project=second");
+    await select("검색할 작업 경로", "docs");
+    await tick();
+    await act(async () => { late.resolve(new Response("stale", { status: 503 })); });
+    expect(document.body.textContent).not.toContain("stale");
+    expect(get('[cmdk-item][data-value*="점검.md"]').textContent).toContain("/compare/docs");
+    expect(document.querySelectorAll('[cmdk-item][data-value*="점검 노트"]')).toHaveLength(1);
+    expect(get('[cmdk-item][data-value*="점검 노트"]').textContent).toContain("비교 자료");
+    await choose("점검.md");
+    expect(useUI.getState().fileTarget).toMatchObject({ workspaceId: "docs", path: "점검.md" });
+    expect(useUI.getState().toolsScope?.projectId).toBe("second");
+  } finally {
+    act(() => useWorkStore.setState(work, true));
+  }
+});
+
+it("counts Unicode code points and waits for an IME commit before remote search", async () => {
+  vi.useFakeTimers();
+  response = ({ url }) => url.includes("mode=name") ? { matches: [] } : { items: [] };
+  await render(<CommandPalette />);
+  for (const word of ["앱", "🚀"]) {
+    await input(query(), word);
+    await tick();
+    expect(document.body.textContent).toContain("두 글자부터");
+  }
+  await act(async () => { query().dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })); });
+  await input(query(), "앱을");
+  await tick();
+  expect(calls.filter((r) => r.url.includes("/search?"))).toHaveLength(0);
+  await act(async () => { query().dispatchEvent(new CompositionEvent("compositionend", { bubbles: true })); });
+  await tick();
+  expect(calls.filter((r) => r.url.includes("/search?"))).toHaveLength(2);
+});
+
+it("shows loading and failed sources, preserves successful hits and retries one source at a time", async () => {
+  vi.useFakeTimers();
+  let failFiles = true;
+  let failIndex = true;
+  response = ({ url }) => url.includes("mode=name")
+    ? failFiles ? new Response("목록 실패", { status: 503 }) : { matches: [{ path: "needle.txt" }], truncated: true }
+    : failIndex ? new Response("읽기 지연", { status: 503 }) : { items: [], messages: [] };
+  await render(<CommandPalette />);
+  await input(query(), "needle");
+  expect(document.body.textContent).toContain("검색 중");
+  await tick();
+  expect(document.body.textContent).toContain("파일 검색 실패");
+  expect(document.body.textContent).toContain("세션·대화 검색 실패");
+  expect(document.body.textContent).not.toContain("일치하는 항목이 없습니다");
+  failFiles = false;
+  await click("파일 다시 검색");
+  await tick();
+  expect(calls.filter((c) => c.url.startsWith("/api/search?"))).toHaveLength(1);
+  expect(document.body.textContent).toContain("needle.txt");
+  expect(document.body.textContent).toContain("일부만 표시");
+  failIndex = false;
+  await click("세션·대화 다시 검색");
+  await tick();
+  expect(calls.filter((c) => c.url.includes("mode=name"))).toHaveLength(2);
+  expect(document.querySelectorAll('[cmdk-item][data-value*="needle.txt"]')).toHaveLength(1);
+  await choose("needle.txt");
+});
+
+it("restores the query and filters when returning to the results", async () => {
+  vi.useFakeTimers();
+  useUI.getState().setCommandPaletteOpen(true, { query: "미발견항목xyz", project: project.id, period: "7d" });
+  response = ({ url }) => url.includes("mode=name") ? { matches: null } : { items: [] };
+  await render(<CommandPalette />);
+  await tick();
+  expect(query().value).toBe("미발견항목xyz");
+  expect(calls.some((r) => r.url.includes("project=p") && r.url.includes("from="))).toBe(true);
+  expect(document.body.textContent).toContain("일치하는 항목이 없습니다");
 });

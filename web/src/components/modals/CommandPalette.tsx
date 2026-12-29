@@ -42,10 +42,11 @@ import type { Session } from "../../lib/types";
 import { useAppStore } from "../../store/app-store";
 import { useUI } from "../../store/ui-store";
 import { useToolsWorkspace } from "../../store/use-tools-workspace";
-import { useWork } from "../../store/work";
+import { reloadWork, useWork } from "../../store/work";
 import { keepOpenForToast } from "../../ui/dialog";
 import { useIsDesktop } from "../../ui/use-is-desktop";
 import { dockTerm, PANE_TERMS } from "../../lib/pane-terms";
+import { usePaletteRead } from "./use-palette-read";
 import { shortcutLabel } from "../../lib/shortcuts";
 import { StateDot } from "../SessionProgress";
 import { UNTITLED } from "../SessionRow";
@@ -99,25 +100,28 @@ export function CommandPalette() {
   const reducedMotion = useUI((s) => s.reducedMotion);
   const setReducedMotion = useUI((s) => s.setReducedMotion);
 
-  const [query, setQuery] = useState("");
-  const [filterProject, setFilterProject] = useState("");
-  const [filterProvider, setFilterProvider] = useState("");
-  const [filterPeriod, setFilterPeriod] = useState<"" | "1d" | "7d" | "30d">("");
-  const [files, setFiles] = useState<{ lookup: string; hits: QuickFileHit[] }>();
-  const [results, setResults] = useState<{ lookup: string; data: PaletteSearch }>();
+  const seed = useUI((s) => s.paletteQuery);
+  const [query, setQuery] = useState(seed?.query ?? "");
+  const [filterProject, setFilterProject] = useState(seed?.project ?? "");
+  const [filterProvider, setFilterProvider] = useState(seed?.provider ?? "");
+  const [filterPeriod, setFilterPeriod] = useState<"" | "1d" | "7d" | "30d">(seed?.period ?? "");
+  const [chosenWorkspace, chooseWorkspace] = useState(seed?.workspace ?? "");
+  const [composing, setComposing] = useState(false);
   const owners = useAppStore((s) => s.providers.map((p) => [p.id, p.epoch, p.storageScope].join("/")).join("|"));
-
-  // File search runs in the workspace the tools show, which is where a hit opens.
-  const focusedWorkspaceId = useToolsWorkspace().workspace?.id ?? "";
-
+  const remembered = useUI((s) => s.workspaceByProject);
+  const tools = useToolsWorkspace();
+  const fileProject = filterProject ? projects.find((p) => p.id === filterProject) : tools.project;
+  const paths = fileProject?.workspaces ?? [];
+  const workspace = paths.find((w) => w.id === chosenWorkspace) ??
+    paths.find((w) => w.id === tools.workspace?.id) ??
+    paths.find((w) => w.id === remembered[fileProject?.id ?? ""]) ?? paths[0];
+  const workspaceId = workspace?.id;
+  const fileLabel = fileProject && workspace ? `${fileProject.name} · ${workspace.directory}` : "";
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
-  // Scope results to the active query, filters, workspace and provider stores,
-  // including during debounce and while waiting for pointerup.
   const q = query.trim();
-  const lookup = JSON.stringify([q, filterProject, filterProvider, filterPeriod, focusedWorkspaceId, owners]);
-  const response = results?.lookup === lookup ? results.data : undefined;
-  const coverage = response?.messageCoverage;
-  const fileHits = files?.lookup === lookup ? files.hits : [];
+  const enough = [...q].length >= 2;
+  const remote = open && !composing && enough;
+  const visibleProjects = filterProject ? projects.filter((p) => p.id === filterProject) : projects;
   const filteredSessions = useMemo(() => {
     if (!filterProject && !filterProvider && !filterPeriod) return sessions;
     const cutoff =
@@ -135,23 +139,14 @@ export function CommandPalette() {
       return true;
     });
   }, [sessions, filterProject, filterProvider, filterPeriod]);
-  const hits = useMemo(
-    () => paletteResults(filteredSessions, projectMap, q, response),
-    [filteredSessions, projectMap, q, response],
-  );
-  const tasks = useWork((s) => s.tasks);
-  const notes = useWork((s) => s.notes);
-  const works = useMemo(() => (open ? paletteWork(tasks, notes, q) : []), [open, tasks, notes, q]);
-  const matchedProjects = new Set(response?.items?.filter((item) => item.kind === "project").map((item) => item.project));
-
   useEffect(() => {
     if (!open) {
       setQuery("");
       setFilterProject("");
       setFilterProvider("");
       setFilterPeriod("");
-      setFiles(undefined);
-      setResults(undefined);
+      chooseWorkspace("");
+      setComposing(false);
     }
   }, [open]);
 
@@ -187,46 +182,55 @@ export function CommandPalette() {
     };
   }, [open]);
 
-  // Debounced server File Quick-Open + Global Conversation Search when typing >= 2 chars
-  useEffect(() => {
-    if (!open || q.length < 2) return;
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      if (focusedWorkspaceId) {
-        void api<{ matches?: { path: string }[] }>(
-          `/api/workspaces/${encodeURIComponent(focusedWorkspaceId)}/search?mode=name&q=${encodeURIComponent(q)}&limit=12`,
-          { signal: controller.signal },
-        )
-          .then((res) => {
-            if (controller.signal.aborted) return;
-            showResults(() => {
-              if (!controller.signal.aborted) setFiles({ lookup, hits: (res.matches ?? []).slice(0, 12) });
-            });
-          })
-          .catch(() => { /* ignore aborted or unavailable */ });
+  const files = usePaletteRead(
+    remote && workspaceId ? JSON.stringify([q, workspaceId, workspace?.directory]) : "",
+    async (signal) => {
+      const res = await api<{ matches: QuickFileHit[] | null; truncated?: boolean }>(
+        `/api/workspaces/${encodeURIComponent(workspaceId ?? "")}/search?mode=name&q=${encodeURIComponent(q)}&limit=12`,
+        { signal },
+      );
+      if (res?.matches !== null && (!Array.isArray(res?.matches) || !res.matches.every((hit) => typeof hit?.path === "string" && !!hit.path))) {
+        throw new Error("파일 검색 응답 오류");
       }
-      const searchParams = new URLSearchParams({ q });
-      if (filterProject) searchParams.set("project", filterProject);
-      if (filterProvider) searchParams.set("provider", filterProvider);
-      if (filterPeriod) {
-        const days = filterPeriod === "1d" ? 1 : filterPeriod === "7d" ? 7 : 30;
-        searchParams.set("from", String(Date.now() - days * 86_400_000));
+      return { hits: res.matches?.slice(0, 12) ?? [], truncated: res.truncated };
+    },
+    showResults,
+  );
+  const index = usePaletteRead(
+    remote ? JSON.stringify([q, filterProject, filterProvider, filterPeriod, owners]) : "",
+    async (signal) => {
+      const params = new URLSearchParams({ q });
+      if (filterProject) params.set("project", filterProject);
+      if (filterProvider) params.set("provider", filterProvider);
+      if (filterPeriod) params.set("from", String(Date.now() - Number.parseInt(filterPeriod, 10) * 86_400_000));
+      const res = await api<PaletteSearch>(`/api/search?${params}`, { signal });
+      if ((!Array.isArray(res?.items) && !Array.isArray(res?.messages)) ||
+          (res.items != null && !Array.isArray(res.items)) || (res.messages != null && !Array.isArray(res.messages))) {
+        throw new Error("대화 검색 응답 오류");
       }
-      void api<PaletteSearch>(`/api/search?${searchParams.toString()}`, { signal: controller.signal })
-        .then((res) => {
-          if (controller.signal.aborted) return;
-          showResults(() => {
-            if (controller.signal.aborted) return;
-            setResults({ lookup, data: res });
-          });
-        })
-        .catch(() => { /* ignore */ });
-    }, 180);
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [open, q, lookup, focusedWorkspaceId, filterProject, filterProvider, filterPeriod]);
+      return res;
+    },
+    showResults,
+  );
+  const fileHits = files.data?.hits ?? [];
+  const response = index.data;
+  const coverage = response?.messageCoverage;
+  const hits = useMemo(
+    () => paletteResults(filteredSessions, projectMap, q, response),
+    [filteredSessions, projectMap, q, response],
+  );
+  const tasks = useWork((s) => s.tasks);
+  const notes = useWork((s) => s.notes);
+  const workError = useWork((s) => s.error);
+  const works = useMemo(() => open ? paletteWork(
+    filterProject ? tasks.filter((t) => t.project === filterProject) : tasks,
+    filterProject ? notes.filter((n) => n.project === filterProject) : notes,
+    q,
+  ) : [], [open, tasks, notes, q, filterProject]);
+  const matchedProjects = new Set(response?.items?.filter((item) => item.kind === "project").map((item) => item.project));
+
+  const reading = files.loading || index.loading;
+  const failed = files.error || index.error || (!!q && workError);
 
   const run = (fn: () => void) => {
     setOpen(false);
@@ -251,7 +255,9 @@ export function CommandPalette() {
   const openFromPalette = (key: string, messageId?: string) =>
     run(() => {
       openSession(key, modifierRef.current ? "other" : undefined);
-      if (messageId) jumpToMessage(key, messageId, q);
+      if (messageId) jumpToMessage(key, messageId, q, {
+        query: q, project: filterProject, provider: filterProvider, period: filterPeriod, workspace: workspaceId,
+      });
     });
   const { parentOf } = getSessionForest(useAppStore((s) => s.listed));
   const sessionContext = (key: string, project: string) => {
@@ -268,15 +274,17 @@ export function CommandPalette() {
           aria-describedby={undefined}
           // Pressing a toast must not close the palette and lose the query.
           onInteractOutside={keepOpenForToast}
-          className="ez-modal-content fixed left-1/2 top-[12vh] z-50 -translate-x-1/2 w-[calc(100vw-24px)] max-w-lg rounded-xl bg-panel border border-border2 shadow-2xl overflow-hidden text-text outline-none"
+          className="ez-modal-content fixed left-1/2 top-[12vh] z-50 -translate-x-1/2 w-[calc(100vw-24px)] max-w-lg max-h-[82dvh] rounded-xl bg-panel border border-border2 shadow-2xl overflow-hidden text-text outline-none"
         >
           <DialogPrimitive.Title className="sr-only">명령 팔레트</DialogPrimitive.Title>
-          <Command filter={paletteFilter} label="명령 팔레트" className="w-full">
+          <Command filter={paletteFilter} label="명령 팔레트" className="w-full flex flex-col max-h-[82dvh]">
             <div className="flex items-center gap-2 px-3 border-b border-border">
               <Search size={15} className="text-faint shrink-0" />
               <Command.Input
                 value={query}
                 onValueChange={setQuery}
+                onCompositionStart={() => setComposing(true)}
+                onCompositionEnd={(e) => { setComposing(false); setQuery(e.currentTarget.value); }}
                 autoFocus
                 placeholder="세션, 작업, 메모, 파일, 대화 내용 또는 명령 검색…"
                 className="w-full h-11 bg-transparent text-[13.5px] text-text placeholder:text-faint outline-none"
@@ -290,14 +298,14 @@ export function CommandPalette() {
               </button>
             </div>
 
-            {(q.length >= 2 || filterProject || filterProvider || filterPeriod) && (
+            {(q || filterProject || filterProvider || filterPeriod) && (
               <div className="flex flex-wrap items-center gap-1.5 px-3 py-2 border-b border-border bg-panel2/30 text-[12px]">
                 {projects.length > 1 && (
                   <select
                     aria-label="프로젝트 필터"
                     value={filterProject}
-                    onChange={(e) => setFilterProject(e.target.value)}
-                    className="h-6 rounded border border-border bg-panel px-1.5 text-[12px] text-text outline-none"
+                    onChange={(e) => { setFilterProject(e.target.value); chooseWorkspace(""); }}
+                    className="h-7 max-w-full rounded border border-border bg-panel px-1.5 text-[12px] text-text outline-none"
                   >
                     <option value="">전체 프로젝트</option>
                     {projects.map((p) => (
@@ -312,7 +320,7 @@ export function CommandPalette() {
                     aria-label="Provider 필터"
                     value={filterProvider}
                     onChange={(e) => setFilterProvider(e.target.value)}
-                    className="h-6 rounded border border-border bg-panel px-1.5 text-[12px] text-text outline-none"
+                    className="h-7 max-w-full rounded border border-border bg-panel px-1.5 text-[12px] text-text outline-none"
                   >
                     <option value="">전체 Provider</option>
                     {providers.map((p) => (
@@ -326,7 +334,7 @@ export function CommandPalette() {
                   aria-label="기간 필터"
                   value={filterPeriod}
                   onChange={(e) => setFilterPeriod(e.target.value as "" | "1d" | "7d" | "30d")}
-                  className="h-6 rounded border border-border bg-panel px-1.5 text-[12px] text-text outline-none"
+                  className="h-7 max-w-full rounded border border-border bg-panel px-1.5 text-[12px] text-text outline-none"
                 >
                   <option value="">전체 기간</option>
                   <option value="1d">최근 24시간</option>
@@ -338,6 +346,7 @@ export function CommandPalette() {
                     type="button"
                     onClick={() => {
                       setFilterProject("");
+                      chooseWorkspace("");
                       setFilterProvider("");
                       setFilterPeriod("");
                     }}
@@ -349,6 +358,29 @@ export function CommandPalette() {
               </div>
             )}
 
+            {!!q && (
+              <div className="space-y-1 px-3 pt-2 text-[12px] text-dim">
+                {(filterProvider || filterPeriod) && <p>Provider와 기간은 세션·실행 내역·대화에 적용합니다.</p>}
+                {composing ? <p role="status">입력을 마치면 검색합니다.</p> : !enough ? (
+                  <p role="status">제목과 명령을 검색합니다. 파일과 대화 본문은 두 글자부터 검색합니다.</p>
+                ) : workspace && (
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="shrink-0">파일 범위</span>
+                    {paths.length > 1 ? (
+                      <select aria-label="검색할 작업 경로" className="min-w-0 flex-1 rounded border border-border bg-panel p-1"
+                        value={workspace.id} onChange={(e) => chooseWorkspace(e.target.value)}>
+                        {paths.map((w) => <option key={w.id} value={w.id}>{fileProject?.name} · {w.directory}</option>)}
+                      </select>
+                    ) : <span className="truncate" title={fileLabel}>{fileLabel}</span>}
+                  </div>
+                )}
+                {reading && <p role="status">{[files.loading && "파일", index.loading && "세션·대화"].filter(Boolean).join(", ")} 검색 중…</p>}
+                {files.data?.truncated && <p>파일 검색 결과 일부만 표시합니다.</p>}
+                {files.error && <SearchFailure label="파일" error={files.error} retry={files.retry} />}
+                {index.error && <SearchFailure label="세션·대화" error={index.error} retry={index.retry} />}
+                {workError && <SearchFailure label="작업·메모" error={workError} retry={reloadWork} />}
+              </div>
+            )}
             {coverage && (
               <p className="px-3 pt-2 text-[12px] text-dim">
                 {coverage.chunked
@@ -362,20 +394,23 @@ export function CommandPalette() {
                 if (e.button === 0) pressing.current = true;
               }}
             >
-              <Command.Empty className="py-8 text-center text-[12.5px] text-faint">
-                일치하는 항목이 없습니다.
-              </Command.Empty>
+              {!reading && !composing && !failed && (
+                <Command.Empty className="py-8 text-center text-[12.5px] text-faint">
+                  {coverage && coverage.complete < coverage.sessions ? "현재 색인된 범위에 일치하는 항목이 없습니다." :
+                    q && !enough ? "일치하는 제목이나 명령이 없습니다." : "일치하는 항목이 없습니다."}
+                </Command.Empty>
+              )}
 
-              {fileHits.length > 0 && focusedWorkspaceId && (
+              {fileHits.length > 0 && workspaceId && (
                 <Command.Group heading="워크스페이스 파일 열기" className={GROUP_HEADING_CLS}>
                   {fileHits.map((f) => (
                     <CmdItem
                       key={`file:${f.path}`}
                       icon={<FileCode2 size={14} />}
                       label={f.path}
-                      meta="파일"
+                      meta={fileLabel}
                       match={[q, 0.89]}
-                      onSelect={() => run(() => jumpToFile(focusedWorkspaceId, f.path))}
+                      onSelect={() => run(() => jumpToFile(workspaceId, f.path))}
                     />
                   ))}
                 </Command.Group>
@@ -446,9 +481,9 @@ export function CommandPalette() {
                 <CmdItem icon={<Settings size={14} />} label="설정 열기" onSelect={() => run(() => setSettingsOpen(true))} />
               </Command.Group>
 
-              {projects.length > 0 && (
+              {visibleProjects.length > 0 && (
                 <Command.Group heading="프로젝트에서 새 세션" className={GROUP_HEADING_CLS}>
-                  {projects.map((p) => (
+                  {visibleProjects.map((p) => (
                     <CmdItem
                       key={`proj:${p.id}`}
                       icon={<Folder size={14} className="text-folder" />}
@@ -527,6 +562,15 @@ export function CommandPalette() {
 const GROUP_HEADING_CLS =
   "[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[12px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:text-faint";
 
+function SearchFailure({ label, error, retry }: { label: string; error: string; retry: () => void }) {
+  return (
+    <div role="alert" className="flex items-center justify-between gap-2 text-warning">
+      <span className="min-w-0 truncate" title={error}>{label} 검색 실패 · {error}</span>
+      <button type="button" className="shrink-0 text-accent underline" onClick={retry}>{label} 다시 검색</button>
+    </div>
+  );
+}
+
 function CmdItem({
   icon,
   label,
@@ -553,7 +597,7 @@ function CmdItem({
     >
       <span className="flex text-dim shrink-0">{icon}</span>
       <span className="flex-1 truncate">{label}</span>
-      {meta && <span className="text-[12px] text-faint truncate max-w-[140px]">{meta}</span>}
+      {meta && <span title={meta} className="text-[12px] text-faint truncate max-w-[140px]">{meta}</span>}
       {shortcut && <kbd className="text-[12px] font-mono text-faint px-1 py-0.5 rounded bg-panel2 border border-border">{shortcut}</kbd>}
     </Command.Item>
   );

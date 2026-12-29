@@ -830,7 +830,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P2 · 명령 팔레트의 프로젝트 필터와 파일·작업 검색 범위가 다름**
 
-컴포넌트 · 수정 준비
+컴포넌트 · v0.14.2 수정·검증
 
 [`CommandPalette.tsx:144`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/modals/CommandPalette.tsx#L144)
 
@@ -843,7 +843,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P2 · 전체 검색 실패가 검색 결과 없음으로 보임**
 
-컴포넌트 · 수정 준비 · 관련 N01
+컴포넌트 · v0.14.2 수정·검증 · 관련 N01
 
 [`CommandPalette.tsx:206`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/modals/CommandPalette.tsx#L206)
 
@@ -856,7 +856,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P3 · 한 글자로는 파일이나 대화를 검색하지 않는다는 안내가 없음**
 
-컴포넌트 · 수정 준비 · 관련 N01
+컴포넌트 · v0.14.2 수정·검증 · 관련 N01
 
 [`CommandPalette.tsx:192`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/modals/CommandPalette.tsx#L192) · [`search.go:63`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/search.go#L63)
 
@@ -869,7 +869,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P2 · 대화 검색이 불러온 본문만 보고 0건으로 표시함**
 
-컴포넌트 · 수정 준비
+컴포넌트 · v0.14.2 수정·검증
 
 [`ChatPane.tsx:1195`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/ChatPane.tsx#L1195)
 
@@ -882,7 +882,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P2 · 전체 검색에서 오래된 메시지를 고르면 이동을 포기해도 안내가 없음**
 
-컴포넌트 · 수정 준비 · 추가 재현 · 관련 H01, N01
+컴포넌트 · v0.14.2 수정·검증 · 추가 재현 · 관련 H01, N01
 
 [`ChatPane.tsx:1214`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/ChatPane.tsx#L1214)
 

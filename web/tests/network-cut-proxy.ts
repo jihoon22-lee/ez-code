@@ -23,6 +23,8 @@ export async function startNetworkCutProxy(): Promise<NetworkCutProxy> {
   let seen = 0;
   const sockets = new Set<Socket>();
   const track = (socket: Socket) => {
+    // Keep-alive can deliver the same socket on multiple requests.
+    if (sockets.has(socket)) return;
     sockets.add(socket);
     socket.on("close", () => sockets.delete(socket));
     socket.on("error", () => socket.destroy());
