@@ -123,6 +123,10 @@ test("panes own their tabs, restore after reload and nest sub-agent sessions", a
   // Sub-agents are not top-level rows; the parent's toggle reveals them.
   const sidebar = page.getByRole("navigation", { name: "핵심 보기" }).locator("xpath=..");
   const row = (key: string) => sidebar.locator(`[data-sidebar-session="${key}"]`);
+  // Bring the newly registered project into the virtualized list
+  // without filtering out (or expanding) any of its children.
+  await tabs(left).filter({ hasText: "라우트 검토" }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "사이드바에서 보기", exact: true }).click();
   await expect(row(a)).toBeVisible();
   await expect(row(kid1)).toHaveCount(0);
   await row(a).getByRole("button", { name: "서브에이전트 2개 펼치기" }).click();
@@ -248,8 +252,12 @@ test("panes own their tabs, restore after reload and nest sub-agent sessions", a
   await expect(right).toHaveCount(0);
   await expect(page.getByRole("group", { name: "세션 패널" })).toBeVisible();
 
-  // ⌘/Ctrl-click opens in the other pane, creating the split.
-  await row(d).getByRole("button").filter({ hasText: "색상 토큰" }).click({ modifiers: ["ControlOrMeta"] });
+  // Reloading can leave the other project outside the virtualized
+  // sidebar. Locate that session before testing ⌘/Ctrl-click.
+  const filter = page.getByRole("textbox", { name: "프로젝트 및 세션 필터" });
+  await filter.fill("색상 토큰");
+  await row(d).getByText("색상 토큰", { exact: true }).click({ modifiers: ["ControlOrMeta"] });
+  await filter.clear();
   await expect(right.locator(`[data-session-key="${d}"]`)).toBeVisible();
   await expect(left.locator(`[data-session-key="${kid2}"]`)).toBeVisible();
 

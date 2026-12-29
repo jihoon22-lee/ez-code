@@ -38,6 +38,7 @@ const refusal = () => Response.json({ message: "한 프로젝트에 작업은 2,
 beforeEach(() => {
   answer = () => undefined;
   keepWorkDraft("task:line", null);
+  keepWorkDraft("task:line:project:p", null);
   useWorkStore.setState({ projects: {}, tasks: [], notes: [], bySession: {}, loaded: false, error: "" });
 });
 

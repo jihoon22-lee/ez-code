@@ -4,7 +4,8 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { DRAFT_UPLOAD_MS } from "../lib/shared-sync-engine";
 import { connectEventStream, disconnectEventStream, useAppStore } from "./app-store";
-import { writeMemory } from "./composer-memory";
+import { missingDraftParts, resolveDraftParts } from "./draft-references";
+import { forgetComposerMemory, writeMemory } from "./composer-memory";
 import { sessionRemoved } from "./session-lifecycle";
 import { putBackUnfollowedQueueText } from "./composer-send";
 import { SHARED_STATE_FEATURE, sharedSync, startSharedState } from "./shared-state";
@@ -36,7 +37,7 @@ const SESSIONS = ["pv~a", "pv~b"];
 const row = (key: string) => ({ key, provider: "pv", native: key.slice(3), project: "p1", workspace: "ws1", title: key, status: "idle", updated: 1 });
 
 /** The Daemon's rows and every request the page made, in order. */
-let daemon: { revision: number; drafts: Map<string, { text: string; revision: number }>; pins: Map<string, { pinned: boolean; revision: number }>; requests: string[] };
+let daemon: { revision: number; drafts: Map<string, { text: string; revision: number; hasReferences?: boolean }>; pins: Map<string, { pinned: boolean; revision: number }>; requests: string[] };
 
 function answer(url: string, init?: RequestInit): Response {
   const method = init?.method ?? "GET";
@@ -51,12 +52,12 @@ function answer(url: string, init?: RequestInit): Response {
   const write = /^\/api\/sessions\/([^/]+)\/(draft|pin)$/.exec(url);
   if (method === "PUT" && write) {
     const session = decodeURIComponent(write[1]);
-    const body = JSON.parse(String(init?.body)) as { text?: string; pinned?: boolean; ifAbsent?: boolean };
+    const body = JSON.parse(String(init?.body)) as { text?: string; hasReferences?: boolean; pinned?: boolean; ifAbsent?: boolean };
     const rows: Map<string, { revision: number }> = write[2] === "draft" ? daemon.drafts : daemon.pins;
     const held = rows.get(session);
     if (body.ifAbsent && held) return json({ revision: held.revision, taken: false });
     const revision = ++daemon.revision;
-    if (write[2] === "draft") daemon.drafts.set(session, { text: body.text ?? "", revision });
+    if (write[2] === "draft") daemon.drafts.set(session, { text: body.text ?? "", revision, ...(body.hasReferences && { hasReferences: true }) });
     else daemon.pins.set(session, { pinned: Boolean(body.pinned), revision });
     return json({ revision, taken: true });
   }
@@ -98,7 +99,7 @@ afterEach(async () => {
   disconnectEventStream();
   for (const key of [...SESSIONS, "pv~gone"]) {
     sharedSync.forget(key);
-    writeMemory(key, { restored: null });
+    forgetComposerMemory(key);
   }
   useAppStore.setState({ features: [], sessions: [], sessionsByKey: {} });
   vi.useRealTimers();
@@ -296,3 +297,35 @@ describe("the first time this browser meets the Daemon's copy", () => {
   });
 });
 
+
+it("synchronizes a marker when only attachments change and clears it after explicit exclusion", async () => {
+  const key = "pv~a";
+  await settle();
+  useUI.getState().setDraft(key, "검토 부탁드립니다");
+  await settle(DRAFT_UPLOAD_MS + 10);
+  writeMemory(key, { references: [{ kind: "file", value: "not-shared.txt", workspace: "elsewhere" }] });
+  await settle(DRAFT_UPLOAD_MS + 10);
+  expect(daemon.drafts.get(key)).toMatchObject({ text: "검토 부탁드립니다", hasReferences: true });
+  expect(JSON.stringify(daemon.drafts.get(key))).not.toContain("not-shared");
+  expect(missingDraftParts(key)).toBe(false);
+  // Another browser, same text and a newer revision carrying only the bit.
+  forgetComposerMemory(key);
+  daemon.drafts.set(key, { text: "검토 부탁드립니다", hasReferences: true, revision: ++daemon.revision });
+  await sharedSync.sync();
+  expect(missingDraftParts(key)).toBe(true);
+  expect(useUI.getState().drafts[key]).toBe("검토 부탁드립니다");
+  resolveDraftParts(key, false);
+  await settle(DRAFT_UPLOAD_MS + 10);
+  expect(daemon.drafts.get(key)?.hasReferences).toBeUndefined();
+});
+
+it("does not confuse an attachment-only draft with a cleared one", async () => {
+  await settle();
+  const key = "pv~b";
+  writeMemory(key, { attachments: [{ name: "private.txt", data: "private", id: "a", mime: "text/plain" }] });
+  await settle(DRAFT_UPLOAD_MS + 5);
+  expect(daemon.drafts.get(key)).toMatchObject({ text: "", hasReferences: true });
+  writeMemory(key, { attachments: [] });
+  await settle(DRAFT_UPLOAD_MS + 5);
+  expect(daemon.drafts.get(key)?.hasReferences).toBeUndefined();
+});

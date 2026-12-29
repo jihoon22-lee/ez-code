@@ -86,6 +86,9 @@ import { ActionMenu } from "../ui/action-menu";
 import { Button } from "../ui/primitives";
 import { ProjectTrustNotice } from "./ProjectTrust";
 import { BoundaryTransfers, ReferencePicker } from "./ProjectBoundary";
+import { keepReferences, queueWithReferences } from "../lib/composer-references";
+import { missingDraftParts, resolveDraftParts, useMissingDraftParts } from "../store/draft-references";
+import { usePreparation } from "./flow/use-preparation";
 import { PrepareStrip } from "./flow/PrepareStrip";
 
 
@@ -151,7 +154,8 @@ export function Composer({
   const setDraft = useUI((s) => s.setDraft);
   const clearDraft = useUI((s) => s.clearDraft);
   // Some CLIs take nothing more once they are at work: everything waits in the queue then, whatever was chosen.
-  const steers = provider?.capabilities.steering !== false;
+  const preparation = usePreparation(session.project, session.workspace);
+  const steers = !preparation && provider?.capabilities.steering !== false;
   const chosenSendMode = useUI((s) => s.runningSendMode);
   const runningSendMode = steers ? chosenSendMode : "queue";
   const setRunningSendMode = useUI((s) => s.setRunningSendMode);
@@ -166,7 +170,12 @@ export function Composer({
   const hasRichUIGuide = features.includes("a2ui-rich-v2");
 
   const [attachments, setAttachments] = useRemembered(session.key, "attachments", scope);
-  const [references, setReferences] = useRemembered(session.key, "references", scope);
+  const [rememberedRefs, setReferences] = useRemembered(session.key, "references", scope);
+  const references = useMemo(() => keepReferences(rememberedRefs, draft), [rememberedRefs, draft]);
+  const missingParts = useMissingDraftParts(session.key);
+  useEffect(() => {
+    if (references !== rememberedRefs) setReferences((current) => current === rememberedRefs ? references : current);
+  }, [references, rememberedRefs, setReferences]);
   const [catalog, setCatalog] = useState<WorkspaceCatalog>({ commands: [], skills: [], agents: [], files: [] });
   const [searchedFiles, setSearchedFiles] = useState<string[]>([]);
   const [queue, setQueue] = useState<QueueItem[]>([]);
@@ -552,7 +561,7 @@ export function Composer({
       setReferences((prev) =>
         prev.some((r) => !r.workspace && r.kind === item.kind && r.value === item.value)
           ? prev
-          : [...prev, { kind: item.kind, value: item.value }],
+          : [...prev, { kind: item.kind, value: item.value, inline: true }],
       );
     }
     setAcQuery(null);
@@ -669,6 +678,7 @@ export function Composer({
   async function send(overrideText?: string) {
     if (sessionScope(session.key) !== scope) return;
     const direct = typeof overrideText === "string";
+    if (!direct && missingDraftParts(session.key)) return;
     const text = (direct ? overrideText : draft).trim();
     const pendingAttachments = direct ? [] : attachments;
     const pendingRefs = direct ? [] : references;
@@ -722,7 +732,7 @@ export function Composer({
      */
     async function deliver(isRunning: boolean, queues: boolean, refusal?: ApiError) {
       if (!provider) return;
-      const preparing = refusal?.code === WORKSPACE_PREPARING;
+      const preparing = preparation || refusal?.code === WORKSPACE_PREPARING || queue.some((row) => row.reason === "prepare" || row.reason === "prepare-failed");
       // The unchanged draft restored from a failed bubble is that bubble's
       // prompt: send it again through the bubble (same request ID), never twice.
       const restored = restoredRef.current;
@@ -786,11 +796,13 @@ export function Composer({
         }
         // A queued prompt is text: an @path there names the session's own Workspace.
         if (pendingRefs.some((r) => r.workspace || r.kind === "session")) {
-          toast(BOUNDARY_TERMS.queueRefused, "error");
+          const next = preparing ? "참조를 빼거나 Worktree 준비가 끝난 뒤 전송하세요."
+            : steers && busy ? "작업 중 즉시 지시로 전환하거나 완료 후 전송하세요."
+            : "참조를 빼거나 작업이 끝난 뒤 전송하세요.";
+          toast(`${BOUNDARY_TERMS.queueRefused} ${next}`, "error");
           return;
         }
-        const refPrefix = pendingRefs.length > 0 ? pendingRefs.map((r) => `@${r.value}`).join(" ") + " " : "";
-        const queuedText = `${refPrefix}${text}`.trim();
+        const queuedText = queueWithReferences(pendingRefs, text);
         if (!queuedText) return;
         const sentDraft = direct ? text : draft;
         if (!direct) {
@@ -852,7 +864,7 @@ export function Composer({
       }
 
       // Check slash command (e.g. "/compact ...") -> dispatched via /prompt with native command reference
-      const refsToSend: PromptPayload["references"] = [...pendingRefs];
+      const refsToSend: PromptPayload["references"] = pendingRefs.map(({ inline: _inline, ...ref }) => ref);
       let promptText = text;
       const slash = !session.readOnlyReview && !isRunning ? splitSlashCommand(text) : null;
       if (slash) {
@@ -1008,7 +1020,7 @@ export function Composer({
           }}
         />
       )}
-      <PrepareStrip workspace={session.workspace} session={session.key} />
+      <PrepareStrip workspace={session.workspace} session={session.key} run={preparation} />
       {/* Queued follow-up messages */}
       {(queue.length > 0 || unsettled.length > 0) && (
         <div className="mb-2 rounded-lg bg-panel border border-border p-2 space-y-1" aria-label="대기 중인 후속 요청">
@@ -1194,6 +1206,14 @@ export function Composer({
           </div>
         )}
 
+        {missingParts && (
+          <div role="alert" className="m-2 space-y-1.5 rounded-lg border border-warning/40 bg-warning/5 p-2 text-[12px]">
+            <p>이전 초안의 첨부 파일이나 참조가 이 창에 없습니다. 필요한 항목을 다시 선택하거나 제외한 뒤 전송하세요.</p>
+            <Button size="xs" onClick={() => resolveDraftParts(session.key, Boolean(attachments.length || references.length))}>
+              {attachments.length || references.length ? "지금 선택한 항목으로 계속" : "누락된 항목 제외"}
+            </Button>
+          </div>
+        )}
         {/* Attachment & Reference Chips */}
         {(attachments.length > 0 || references.length > 0) && (
           <div className="flex flex-wrap items-center gap-1.5 px-3 pt-2.5">
@@ -1242,7 +1262,7 @@ export function Composer({
         {/* Running-State Mode Toggle (Queue vs Steer) */}
         {busy && (
           <div className="flex items-center justify-between gap-2 px-3 pt-2 text-[12px]">
-            {!steers && <span className="text-dim">{provider?.capabilities.reasons.steering ?? "실행 중에는 지시를 더 받지 않습니다. 대기열에 추가하세요."}</span>}
+            {!steers && !preparation && <span className="text-dim">{provider?.capabilities.reasons.steering ?? "실행 중에는 지시를 더 받지 않습니다. 대기열에 추가하세요."}</span>}
             {steers && <div className="flex items-center gap-1">
               <button
                 type="button"
@@ -1281,7 +1301,10 @@ export function Composer({
           value={draft}
           onChange={(e) => {
             noteUserTyping();
-            setDraft(session.key, e.target.value);
+            const nextText = e.target.value;
+            const remaining = keepReferences(references, nextText);
+            if (remaining !== references) setReferences(remaining);
+            setDraft(session.key, nextText);
             updateAutocomplete(e.target.value, e.target.selectionStart ?? e.target.value.length);
           }}
           onPaste={(e) => {
@@ -1522,7 +1545,7 @@ export function Composer({
               type="button"
               size="xs"
               variant="primary"
-              disabled={offline || !!untrusted || submitting || (!draft.trim() && attachments.length === 0)}
+              disabled={offline || !!untrusted || submitting || missingParts || (!draft.trim() && attachments.length === 0)}
               onClick={() => void send()}
               aria-label="메시지 전송"
               className="h-7 px-2.5"

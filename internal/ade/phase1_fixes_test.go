@@ -217,7 +217,7 @@ func TestSharedStateTransientGonePreservesPin(t *testing.T) {
 	// Simulate session transiently disappearing during a draft PUT.
 	mux := http.NewServeMux()
 	mux.HandleFunc("PUT /api/sessions/{key}/draft", func(w http.ResponseWriter, r *http.Request) {
-		s.putSharedAfter(w, r, sharedDrafts, "transient draft", false, func() {
+		s.putSharedAfter(w, r, sharedDrafts, "transient draft", false, false, func() {
 			s.mu.Lock()
 			s.removeSession("v2~s1")
 			s.mu.Unlock()

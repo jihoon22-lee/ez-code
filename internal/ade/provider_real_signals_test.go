@@ -40,6 +40,21 @@ func useScriptedPiModel(t *testing.T, agentDir string, model *scriptedModel) {
 	makeGitFile(t, agentDir, "models.json", fmt.Sprintf(`{"providers":{"mock":{"baseUrl":"%s/v1","api":"openai-completions","apiKey":"test-key","models":[{"id":"mock-llm","name":"Mock LLM","contextWindow":128000,"maxTokens":4096}]}}}`, model.url))
 }
 
+// A CLI can still be writing its profile when the model has replied.
+// The test context is cancelled before cleanup. Wait for the Provider
+// to reap its workers before TempDir starts removing the profile.
+func realSignalClient(t *testing.T, p *Provider, work string) *scriptedClient {
+	t.Helper()
+	t.Cleanup(func() {
+		select {
+		case <-p.exited:
+		case <-time.After(30 * time.Second):
+			t.Errorf("%s did not exit after the test context ended", p.Name)
+		}
+	})
+	return newScriptedClient(t, p, work)
+}
+
 func TestRealOMPReportsItsProgress(t *testing.T) {
 	bin, err := exec.LookPath("omp")
 	if err != nil {
@@ -81,7 +96,7 @@ func TestRealOMPReportsItsProgress(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("omp %s", p.Version)
-	client := newScriptedClient(t, p, work)
+	client := realSignalClient(t, p, work)
 	sid := client.create("default", "")
 	events := client.prompt(sid, "default", "msg_signals", "Do the steps")
 	checkLiveMessages(t, p, work, sid, events)
@@ -148,7 +163,7 @@ func TestRealPiReportsItsProgress(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("pi %s", p.Version)
-	client := newScriptedClient(t, p, work)
+	client := realSignalClient(t, p, work)
 	sid := client.create("build", "")
 	events := client.prompt(sid, "build", "msg_signals", "Do the steps")
 	checkLiveMessages(t, p, work, sid, events)
@@ -284,7 +299,7 @@ func checkRealReview(t *testing.T, s *State, cli realCLI) {
 		t.Fatal(err)
 	}
 	t.Logf("%s %s", p.Name, p.Version)
-	client := newScriptedClient(t, p, cli.work)
+	client := realSignalClient(t, p, cli.work)
 	sid := client.create(cli.reviewer, "ses_"+token()[:26])
 	keepRealSession(s, p, cli.work, Session{Native: sid, ReadOnlyReview: true})
 	client.prompt(sid, cli.reviewer, "msg_review", "Review it", agentTestFile("workspace-review.diff", "text/plain", reviewHeading+"+one line"))
@@ -326,7 +341,7 @@ func checkRealCopies(t *testing.T, s *State, cli realCLI) {
 		t.Fatal(err)
 	}
 	t.Logf("%s %s", p.Name, p.Version)
-	client := newScriptedClient(t, p, cli.work)
+	client := realSignalClient(t, p, cli.work)
 	first := client.create(cli.agent, "")
 	keepRealSession(s, p, cli.work, Session{Native: first})
 	client.prompt(first, cli.agent, "msg_original", "Propose original")
@@ -343,7 +358,7 @@ func checkRealCopies(t *testing.T, s *State, cli realCLI) {
 		t.Fatal(err)
 	}
 	keepRealSession(s, p, cli.work, Session{Native: first})
-	newScriptedClient(t, p, cli.work).prompt(first, cli.agent, "msg_reopened", "Propose reopened")
+	realSignalClient(t, p, cli.work).prompt(first, cli.agent, "msg_reopened", "Propose reopened")
 	list, err := s.tasks.store.List(t.Context(), cli.work)
 	if err != nil {
 		t.Fatal(err)
@@ -420,7 +435,7 @@ func checkRealSurfaceCalls(t *testing.T, s *State, cli realCLI) {
 		t.Fatal(err)
 	}
 	t.Logf("%s %s", p.Name, p.Version)
-	client := newScriptedClient(t, p, cli.work)
+	client := realSignalClient(t, p, cli.work)
 	native = client.create(cli.agent, "")
 	owner := surfaceOwner{Provider: p.ID, Project: "p1", Workspace: "w1", Directory: cli.work, Native: native}
 	owner.Session = keepRealSession(s, p, cli.work, Session{Native: native})

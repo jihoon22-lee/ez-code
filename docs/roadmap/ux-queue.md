@@ -482,7 +482,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P1 · A에서 쓰던 작업이 B의 새 작업 입력창에 들어감**
 
-컴포넌트 · 수정 준비
+컴포넌트 · v0.14.2 수정·검증
 
 [`NewTaskDialog.tsx:23`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/work/NewTaskDialog.tsx#L23) · [`new-task-form.ts:24`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/work/new-task-form.ts#L24)
 
@@ -495,7 +495,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P1 · 새로고침 뒤 초안 문장만 복원되고 첨부한 참조가 빠짐**
 
-격리 실행 · 수정 준비
+격리 실행 · v0.14.2 수정·검증
 
 [`composer-memory.ts:1`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/store/composer-memory.ts#L1) · [`Composer.tsx:168`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/Composer.tsx#L168)
 
@@ -508,7 +508,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P2 · 자동완성한 파일이 대기열에서 두 번 들어가거나 문장을 지워도 참조가 남음**
 
-컴포넌트 · 수정 준비 · 관련 M04
+컴포넌트 · v0.14.2 수정·검증 · 관련 M04
 
 [`Composer.tsx:551`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/Composer.tsx#L551)
 
@@ -521,7 +521,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P2 · 즉시 전달 미지원 환경에서도 즉시 전달로 바꾸라고 안내**
 
-컴포넌트 · 수정 준비 · 관련 M05
+컴포넌트 · v0.14.2 수정·검증 · 관련 M05
 
 [`Composer.tsx:789`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/Composer.tsx#L789) · [`project-boundary.ts:48`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/lib/project-boundary.ts#L48)
 

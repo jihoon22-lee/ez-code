@@ -8,6 +8,7 @@ import { onSharedEdit } from "../lib/shared-edits";
 import { createSharedSync, type SharedAnswer, type SharedKind, type SharedWriteAnswer } from "../lib/shared-sync-engine";
 import { parseBook, type SyncBook } from "../lib/shared-sync";
 import { streamBus, useAppStore } from "./app-store";
+import { adoptDraftParts, draftsForSync, syncDraft, unpackDraft } from "./draft-references";
 import { readMemory } from "./composer-memory";
 import { heldRequestText } from "./held-requests";
 import { mergeValues, onStoreSwitch, sessionScope, visibleValues } from "./session-storage";
@@ -83,7 +84,10 @@ async function readShared(path: string) {
   if (result.stores && Object.entries(result.stores).some(([id, scope]) => sessionScope(id + "~") !== scope)) {
     throw new Error("세션 저장소 변경 확인 중");
   }
-  return result;
+  return {
+    ...result,
+    drafts: result.drafts?.map((row) => ({ ...row, text: syncDraft(row.text, row.hasReferences) })),
+  };
 }
 
 export const sharedSync = createSharedSync({
@@ -92,26 +96,38 @@ export const sharedSync = createSharedSync({
     return authState === "authenticated" && features.includes(SHARED_STATE_FEATURE);
   },
   read: () => readShared("/api/shared"),
-  writeDraft: (session, text, ifAbsent, leaving) =>
-    api<SharedWriteAnswer>(sessionPath(session, "draft"), {
+  writeDraft: (session, value, ifAbsent, leaving) => {
+    const { text, hasReferences } = unpackDraft(value);
+    return api<SharedWriteAnswer>(sessionPath(session, "draft"), {
       method: "PUT", sessionStore: sessionScope(session),
-      body: { text, ifAbsent },
+      body: { text, ifAbsent, ...(hasReferences && { hasReferences }) },
       // A browser lets a request outlive its page only while all such
       // requests stay under 64 KiB; a longer draft is sent the plain way.
       keepalive: leaving && text.length <= KEEPALIVE_DRAFT_CHARS,
-    }),
+    });
+  },
   writePin: (session, pinned, ifAbsent, leaving) =>
     api<SharedWriteAnswer>(sessionPath(session, "pin"), { method: "PUT", sessionStore: sessionScope(session), body: { pinned, ifAbsent }, keepalive: leaving }),
-  drafts: () => useUI.getState().drafts,
+  drafts: () => draftsForSync(useUI.getState().drafts),
   pins: () => useUI.getState().pinnedSessions,
-  adoptDrafts: adoptSharedDrafts,
+  adoptDrafts: (changes) => {
+    const texts = new Map<string, string>();
+    for (const [key, value] of changes) {
+      const { text, hasReferences } = unpackDraft(value);
+      adoptDraftParts(key, hasReferences);
+      texts.set(key, text);
+    }
+    adoptSharedDrafts(texts);
+  },
   adoptPins: adoptSharedPins,
   // The composer holds the text of a prompt whose send failed, linked to its
   // request ID (in this page, or stored for after a reload), or the text of
   // a queue add whose outcome is unknown and not followed. On another device
   // it would be a plain draft, sent again under a new ID.
-  withheld: (session, draft) =>
-    readMemory(session).restored?.draft === draft || heldRequestText(session) === draft || withheldQueueTexts.withheld(session, draft),
+  withheld: (session, value) => {
+    const { text } = unpackDraft(value);
+    return readMemory(session).restored?.draft === text || heldRequestText(session) === text || withheldQueueTexts.withheld(session, text);
+  },
   known: (session) => session in useAppStore.getState().sessionsByKey,
   loadBooks,
   saveBooks,

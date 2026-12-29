@@ -56,9 +56,11 @@ function screens(page: Page, size: "desktop" | "mobile") {
       // Beside it is the one of the line for a title alone.
       await page.getByRole("button", { name: "작업 추가", exact: true }).first().click();
       const draft = dialog("작업 추가");
+      // Selecting a project opens that project's own draft.
+      const where = draft.getByRole("combobox", { name: "프로젝트", exact: true });
+      await where.selectOption({ label: project });
+      await expect(where.locator("option:checked")).toHaveText(project);
       await draft.getByLabel("제목", { exact: true }).fill(title);
-      const where = draft.getByLabel("프로젝트");
-      if (await where.count()) await where.selectOption({ label: project });
       await draft.getByLabel("내용 (Markdown)").fill("한도는 열 개다.\n\nez-journey fix first");
       await press("조건 추가", draft);
       await draft.getByLabel("완료 조건 1", { exact: true }).fill("열 개까지 허용한다");

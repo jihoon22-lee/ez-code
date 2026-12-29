@@ -7,11 +7,11 @@ import { taskArrived } from "../../store/work";
 import { refusalText } from "../../store/work-actions";
 import { attemptCreation, draftKey, keepWorkDraft, useUnansweredCreations, useWorkDraft, workDraft } from "../../store/work-drafts";
 import { Button, IconButton, Input, Select } from "../../ui/primitives";
+import { TaskDraftImport, taskDraftKey } from "./TaskDraftImport";
 import { useAddProject } from "./use-add-project";
 
-const KEY = draftKey("task", "line");
+const BASE = draftKey("task", "line");
 const OUTBOX = "pending-task:";
-const keep = (title: string) => keepWorkDraft(KEY, title ? { base: 0, fields: { title } } : null);
 
 /**
  * The line that adds a task at once and is ready for the next. What the Daemon
@@ -21,8 +21,11 @@ const keep = (title: string) => keepWorkDraft(KEY, title ? { base: 0, fields: { 
 export function QuickAdd({ project, onAdded }: { project: string; onAdded: (id: string) => void }) {
   const projects = useAppStore((s) => s.projects);
   const [target, setTarget] = useAddProject(project);
-  const title = useWorkDraft(KEY)?.fields.title ?? "";
-  const [problem, setProblem] = useState("");
+  const line = taskDraftKey(BASE, target);
+  const draft = useWorkDraft(line);
+  const title = draft?.fields.title ?? "";
+  const problem = draft?.fields.why;
+  const keep = (title: string) => keepWorkDraft(line, title ? { base: 0, fields: { title, project: target } } : null);
   const refused = useUnansweredCreations(OUTBOX);
   const [told, setTold] = useState("");
   // One after another, so that the tasks get the order they were typed in.
@@ -41,20 +44,20 @@ export function QuickAdd({ project, onAdded }: { project: string; onAdded: (id: 
         onAdded(task.id);
       } catch (err) {
         const why = refusalText(err);
-        if (workDraft(KEY)) return keepWorkDraft(key, { base: 0, fields: { ...fields, why }, creation });
-        keepWorkDraft(KEY, { base: 0, fields, creation });
+        const original = taskDraftKey(BASE, to);
+        const refused = { base: 0, fields: { ...fields, why }, creation };
+        if (workDraft(original)) return keepWorkDraft(key, refused);
+        keepWorkDraft(original, refused);
         keepWorkDraft(key, null);
-        setProblem(why);
       }
     });
   };
   const add = () => {
     const text = title.trim();
-    if (!text || !target) return;
-    const creation = attemptCreation(KEY, target, { title: text });
+    if (!text || !projects.some((p) => p.id === target)) return;
+    const creation = attemptCreation(line, target, { title: text });
     send(text, target, creation);
     keep("");
-    setProblem("");
   };
 
   return (
@@ -70,7 +73,6 @@ export function QuickAdd({ project, onAdded }: { project: string; onAdded: (id: 
           value={title}
           onChange={(e) => {
             keep(e.target.value);
-            setProblem("");
           }}
           onKeyDown={(e) => {
             if (e.key !== "Enter" || isImeEnter(e)) return;
@@ -98,6 +100,7 @@ export function QuickAdd({ project, onAdded }: { project: string; onAdded: (id: 
           <Plus size={15} />
         </IconButton>
       </div>
+      {!title && <TaskDraftImport base={BASE} target={target} />}
       {problem && (
         <p id="quick-add-problem" role="alert" className="text-[12px] text-danger break-words">
           추가하지 못했습니다. {problem}
@@ -107,7 +110,7 @@ export function QuickAdd({ project, onAdded }: { project: string; onAdded: (id: 
         const item = workDraft(key);
         if (!item?.creation) return null;
         const { fields: { title, project: to, why }, creation } = item;
-        if ((project && project !== to) || !projects.some((p) => p.id === to)) return null;
+        if (target !== to || !projects.some((p) => p.id === to)) return null;
         return (
           <div key={key} role="alert" className="flex items-center gap-1 text-[12px]">
             <p className="flex-1 min-w-0 text-danger break-words">
