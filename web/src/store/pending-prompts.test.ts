@@ -7,7 +7,7 @@ import { createPendingStore, type PendingDeps } from "./pending-prompts";
 type Call = { url: string; method: string; body?: Record<string, unknown> };
 type Responder = (call: Call) => unknown;
 
-function harness(responders: Responder[], grants?: PendingDeps["grants"]) {
+function harness(responders: Responder[]) {
   const calls: Call[] = [];
   const sleeps: number[] = [];
   let ids = 0;
@@ -35,7 +35,6 @@ function harness(responders: Responder[], grants?: PendingDeps["grants"]) {
       return `req${++ids}`;
     },
     nextSeq: () => ++seq,
-    grants,
   };
   const resentFrom: string[] = [];
   const store = createPendingStore(deps);
@@ -102,25 +101,28 @@ describe("pending prompt store", () => {
     expect(entry(store, key)).toMatchObject({ state: "failed", failure: "definite", error: "Provider 상태가 변경되었습니다." });
   });
 
-  it("sends again, under a new ID, naming the approval a project-boundary refusal waited for", async () => {
-    const approved: string[] = [];
-    const { store, calls } = harness(
-      [
-        throwing(new ApiError(409, "다른 Project의 내용을 이 세션으로 보내려면 먼저 허락해야 합니다.", undefined, "project-boundary", "bt_1")),
-        () => ({ requestID: "req2", messageID: "msg_2", status: "accepted" }),
-      ],
-      (session, refs) => (session === "s1" && refs.some((r) => r.workspace === "wB") ? approved : []),
-    );
+  it("keeps approval separate from failure and uses the original receipt ID only for this input", async () => {
+    const ask = (id: string) => throwing(new ApiError(409, "허락", undefined, "project-boundary", id));
+    const { store, calls } = harness([
+      ask("bt_1"), () => ({ requestID: "req1", messageID: "msg_1", status: "accepted" }),
+      ask("bt_2"), () => ({ requestID: "req2", messageID: "msg_2", status: "accepted" }),
+    ]);
     const refs = [{ kind: "file" as const, value: "b.ts", workspace: "wB", label: "B · b.ts" }];
-    const key = begin(store, { payload: { ...payload, references: refs } });
-    await expect(store.submitPrompt(key, target)).rejects.toMatchObject({ code: "project-boundary" });
-    expect(entry(store, key)).toMatchObject({ state: "failed", failure: "definite" });
-    expect(calls[0].body?.native).toEqual({ references: [{ kind: "file", value: "b.ts", workspace: "wB" }] });
-    approved.push("bt_1");
-    await store.retryPrompt(key, target, false);
-    expect(calls[1].body).toMatchObject({ requestId: "req2" });
-    expect(calls[1].body?.native).toEqual({ references: [{ kind: "file", value: "b.ts", workspace: "wB" }], grants: ["bt_1"] });
-    expect(entry(store, key)).toMatchObject({ state: "accepted" });
+    for (const i of [1, 2]) {
+      const key = begin(store, { payload: { ...payload, references: refs } });
+      await store.submitPrompt(key, target, { clearDraft: true });
+      expect(entry(store, key)).toBeUndefined();
+      expect(calls.at(-1)?.body?.native).not.toHaveProperty("grants");
+      const id = "bt_" + i;
+      expect(store.read("s1").waiting?.[0].id).toBe(id);
+      await store.sendApproved("wrong", target);
+      await Promise.all([store.sendApproved(id, target), store.sendApproved(id, target)]);
+      expect(calls).toHaveLength(2 * i);
+      expect(calls.at(-1)?.body).toMatchObject({ requestId: "req" + i, native: { grants: [id] } });
+      expect(calls.at(-1)?.body).not.toHaveProperty("clearDraft");
+      expect(store.read("s1").waiting).toEqual([]);
+      expect(entry(store, key)).toMatchObject({ state: "accepted" });
+    }
   });
 
   it("adopts the stored receipt when the response was lost", async () => {

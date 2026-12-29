@@ -805,7 +805,7 @@ def transfer(model, p, version, at):
         answered = api(f"{session_path(key)}/boundary/{quote(approval, safe='')}", {"action": "once"})
         assert answered["status"] == "approved", answered
         before = completed_runs(key)
-        status, _, data = send(key, f"{MARKER} {nonce} plain", {**refs, "grants": [approval]})
+        status, _, data = send(key, f"{MARKER} {nonce} plain", {**refs, "grants": [approval]}, request_id=rid)
         assert status == 202, (status, data[:300])
         finished(model, key, nonce, after=before)
         seen = model.saw(nonce, "secret") if mark == "secret" else any(said in s["results"] for s in model.of(nonce))
@@ -1009,8 +1009,10 @@ def browser(model, at, providers):
     seed(native, at)
     if last["management"] == "external":
         wait_until(lambda: scope_of(last["id"])[0] == "open", timeout=30, message="projectScope did not read open")
+    nonce = secrets.token_hex(4)
     live = {"request": {"key": request_key, "title": "Scope browser request"},
-            "transfer": {"key": transfer_key, "title": "Scope browser transfer"},
+            "transfer": {"key": transfer_key, "title": "Scope browser transfer", "source": at["bws"],
+                         "prompt": f"{MARKER} {nonce} plain"},
             "remember": {"workspace": at["main"], "provider": first["id"],
                          "prompt": f"{MARKER} {secrets.token_hex(4)} read {at['secret']}"},
             "project": {"id": at["a"]["id"], "name": at["a"]["name"]}, "beta": at["betaName"],
@@ -1018,6 +1020,8 @@ def browser(model, at, providers):
     env = dict(os.environ, EZ_CODE_TEST_SCOPE="1", EZ_SCOPE_LIVE=json.dumps(live))
     subprocess.run(["pnpm", "-C", "web", "exec", "playwright", "test", "tests/project-scope-live.pw.ts",
                     "--output", str(ROOT / "playwright")], cwd=REPO, env=env, check=True)
+    finished(model, transfer_key, nonce, after=set())
+    assert model.saw(nonce, "secret") and len(model.of(nonce)) == 1, "cross-device approval delivery"
     print("browser: the request card, the grant chip and its list, the transfer card and the Project settings "
           "on desktop and 390×844", flush=True)
 

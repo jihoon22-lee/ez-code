@@ -562,7 +562,7 @@ export interface ProgressAgent {
 /** Ask is a request that waits for the user. */
 export interface ProgressAsk {
   /** A form is one an agent drew in the conversation. */
-  kind: "permission" | "question" | "form";
+  kind: "permission" | "question" | "form" | "transfer";
   text?: string;
   since?: number;
   /** Native ID of the agent's session that asks */

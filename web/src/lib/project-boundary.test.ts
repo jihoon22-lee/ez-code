@@ -3,8 +3,7 @@ import { ApiError } from "./api";
 import {
   activeGrants,
   boundaryMessage,
-  grantsFor,
-  GRANTS_PER_PROMPT,
+  transferParts,
   hasProjectScope,
   isProjectBoundary,
   offersCrossReferences,
@@ -89,26 +88,12 @@ describe("transfer approvals", () => {
     expect(transferApprovalOf(new Error("x"))).toBe("");
   });
 
-  it("are named for the references they cover, once each, and never more than the Daemon takes", () => {
-    const approved = [
-      { id: "bt_a", kind: "file" as const, value: "a.ts", sourceWorkspace: "wB" },
-      { id: "bt_s", kind: "session" as const, value: "pv~s", sourceWorkspace: "wB" },
-      { id: "bt_other", kind: "file" as const, value: "a.ts", sourceWorkspace: "wC" },
-    ];
-    expect(
-      grantsFor(
-        [
-          { kind: "file", value: "a.ts", workspace: "wB" },
-          { kind: "session", value: "pv~s", workspace: "wB" },
-          { kind: "file", value: "own.ts" },
-          { kind: "agent", value: "build" },
-        ],
-        approved,
-      ),
-    ).toEqual(["bt_a", "bt_s"]);
-    expect(grantsFor([{ kind: "file", value: "a.ts", workspace: "wD" }], approved)).toEqual([]);
-    const many = Array.from({ length: 12 }, (_, i) => ({ id: `bt_${i}`, kind: "file" as const, value: `f${i}`, sourceWorkspace: "wB" }));
-    expect(grantsFor(many.map((a) => ({ kind: "file", value: a.value, workspace: "wB" })), many)).toHaveLength(GRANTS_PER_PROMPT);
+  it("shows all the materials on a batch and the original single-item card", () => {
+    const first = { kind: "file", value: "a", sourceWorkspace: "b", target: "p", targetName: "B" } as const;
+    const one = { ...first, id: "id", created: "", status: "pending", session: "s" } as const;
+    expect(transferParts(one)).toEqual([one]);
+    const items = [first, { ...first, value: "b" }];
+    expect(transferParts({ ...one, items })).toEqual(items);
   });
 });
 

@@ -1061,15 +1061,19 @@ func (f *scopeFixture) lastPrompt() obj {
 
 // referencePrompt sends a prompt with one composer reference.
 func (f *scopeFixture) referencePrompt(ref obj, grants ...string) *httptest.ResponseRecorder {
+	return f.transferPrompt(token()[:32], "이 내용을 참고해", []obj{ref}, grants...)
+}
+
+func (f *scopeFixture) transferPrompt(id, text string, refs []obj, grants ...string) *httptest.ResponseRecorder {
 	f.t.Helper()
 	f.s.mu.Lock()
 	delete(f.s.submitting, f.row.Key)
 	f.s.mu.Unlock()
-	native := obj{"references": []obj{ref}}
+	native := obj{"references": refs}
 	if grants != nil {
 		native["grants"] = grants
 	}
-	return f.prompt(obj{"text": "이 내용을 참고해", "requestId": token()[:32], "project": "a", "workspace": "w1", "epoch": "first", "generation": f.s.generation, "native": native})
+	return f.prompt(obj{"text": text, "requestId": id, "project": "a", "workspace": "w1", "epoch": "first", "generation": f.s.generation, "native": native})
 }
 
 // attached is the text of the files the last prompt carried, by name.
@@ -1106,7 +1110,8 @@ func TestAFileOfAnotherProjectIsSentOnlyWithTheUsersApproval(t *testing.T) {
 	f := newScopeFixture(t)
 	writeFile(t, f.b1, "secret.txt", "B's secret")
 	ref := obj{"kind": "file", "value": "secret.txt", "workspace": "b1"}
-	w := f.referencePrompt(ref)
+	request := token()[:32]
+	w := f.transferPrompt(request, "이 내용을 참고해", []obj{ref})
 	refusedWith(t, w, http.StatusConflict, errProjectBoundary.Error(), codeProjectBoundary)
 	id := w.Header().Get("Ez-Approval")
 	if prompts, _ := f.native.sent(); id == "" || prompts != 0 || f.receipts() != 0 {
@@ -1119,15 +1124,15 @@ func TestAFileOfAnotherProjectIsSentOnlyWithTheUsersApproval(t *testing.T) {
 	if err := json.Unmarshal(r.Body.Bytes(), &item); err != nil || item.TargetName != "B" || item.Status != "pending" || item.Value != "secret.txt" {
 		t.Fatalf("approval %s", r.Body)
 	}
-	if again := f.referencePrompt(ref); again.Header().Get("Ez-Approval") != id {
+	if again := f.transferPrompt(request, "이 내용을 참고해", []obj{ref}); again.Header().Get("Ez-Approval") != id {
 		t.Fatalf("a second refusal opened another approval: %s", again.Header().Get("Ez-Approval"))
 	}
 	// A grant that was not given is not taken.
-	refusedWith(t, f.referencePrompt(ref, id), http.StatusConflict, errProjectBoundary.Error(), codeProjectBoundary)
+	refusedWith(t, f.transferPrompt(request, "이 내용을 참고해", []obj{ref}, id), http.StatusConflict, errProjectBoundary.Error(), codeProjectBoundary)
 	if w := f.post("/api/sessions/"+f.row.Key+"/boundary/"+id, obj{"action": "once"}); w.Code != 200 {
 		t.Fatalf("approve: %d %s", w.Code, w.Body)
 	}
-	if w := f.referencePrompt(ref, id); w.Code != http.StatusAccepted {
+	if w := f.transferPrompt(request, "이 내용을 참고해", []obj{ref}, id); w.Code != http.StatusAccepted {
 		t.Fatalf("with the approval: %d %s", w.Code, w.Body)
 	}
 	if got := f.attached()["secret.txt"]; got != "B's secret" {
@@ -1193,13 +1198,14 @@ func TestASessionResultIsSentFromTheSameProjectAndFromAnotherOnlyWithApproval(t 
 		t.Fatalf("attached %v", f.attached())
 	}
 	ref := obj{"kind": "session", "value": "one~ses_b", "workspace": "b1"}
-	w := f.referencePrompt(ref)
+	request := token()[:32]
+	w := f.transferPrompt(request, "이 내용을 참고해", []obj{ref})
 	refusedWith(t, w, http.StatusConflict, errProjectBoundary.Error(), codeProjectBoundary)
 	id := w.Header().Get("Ez-Approval")
 	if w := f.post("/api/sessions/"+f.row.Key+"/boundary/"+id, obj{"action": "once"}); w.Code != 200 {
 		t.Fatalf("approve: %d %s", w.Code, w.Body)
 	}
-	if w := f.referencePrompt(ref, id); w.Code != http.StatusAccepted {
+	if w := f.transferPrompt(request, "이 내용을 참고해", []obj{ref}, id); w.Code != http.StatusAccepted {
 		t.Fatalf("with the approval: %d %s", w.Code, w.Body)
 	}
 	if got := f.attached()["세션 결과 - B 분석.md"]; got != "B의 결론" {

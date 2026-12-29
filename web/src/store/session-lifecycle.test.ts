@@ -6,7 +6,6 @@ import { getCachedSessionDetail, setCachedSessionDetail, useAppStore } from "./a
 import { selectSessionStores } from "./session-storage";
 import { attentionDraftKey, readAttentionDraft, writeAttentionDraft } from "./attention-drafts";
 import { readMemory, writeMemory } from "./composer-memory";
-import { hasApprovals, rememberApproval } from "./boundary-transfers";
 import { beginPrompt, getPendingPrompts } from "./pending-prompts";
 import { progressArrived, useProgressStore } from "./progress";
 import { forgetRemovedSessions } from "./removed-sessions";
@@ -26,7 +25,6 @@ function keep(key: string) {
   unsettledAdds.add(key, { id: `add-${key}`, text: "대기", at: 1 });
   writeMemory(key, { references: [{ kind: "file", value: "a.txt" }] });
   writeAttentionDraft(`${key}|question|q1`, { values: {} } as never);
-  rememberApproval({ id: `bt_${key}`, session: key, kind: "file", value: "b.txt", sourceWorkspace: "wsB" });
   progressArrived(key, { state: "working", started: 1 });
 }
 
@@ -38,7 +36,6 @@ function held(key: string): Record<string, boolean> {
     "unsettled queue adds": unsettledAdds.list(key).length > 0,
     "composer memory": readMemory(key).references.length > 0,
     "attention answer drafts": readAttentionDraft(`${key}|question|q1`) !== null,
-    "boundary approvals": hasApprovals(key),
     progress: key in useProgressStore.getState().summaries || key in useProgressStore.getState().places,
   };
 }
@@ -89,7 +86,6 @@ describe("what the page keeps per session", () => {
       expect(readAttentionDraft(attentionDraftKey(req))).toBeNull();
       expect(readMemory(key).references).toEqual([]);
       expect(getCachedSessionDetail(key)).toBeUndefined();
-      expect(hasApprovals(key)).toBe(false);
       expect(held(key).progress).toBe(false);
       unsettledAdds.add(key, { id: "different", text: "다른 저장소", at: 2 });
       sessionRemoved(key);

@@ -51,8 +51,9 @@ export function useWaitingForms(): string[] {
 export function useRequests() {
   const attention = useAppStore((s) => s.attention);
   const notices = useAppStore((s) => s.scheduleNotices);
+  const transfers = useAppStore((s) => s.transfers);
   const forms = useWaitingForms();
-  return { attention, notices, forms, count: attention.length + notices.length + forms.length };
+  return { attention, notices, transfers, forms, count: attention.length + transfers.length + notices.length + forms.length };
 }
 
 /** The number at "응답 필요", the same everywhere, for a view that shows only the number. */

@@ -167,6 +167,14 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	var blockers []string
+	for _, item := range s.transfers.pending("") {
+		row := s.sessions[item.Session]
+		if row.Project == id && (target == "" || row.Workspace == target) || slices.ContainsFunc(item.Items, func(part transferPart) bool {
+			return part.Target == id && (target == "" || target == part.SourceWorkspace)
+		}) {
+			blockers = append(blockers, row.Title+" (내용 전달 승인 대기)")
+		}
+	}
 	// A Native instance can list the shells of sibling worktrees or of other
 	// folders: only the commands of these workspaces block.
 	seenShells := map[string]bool{}
@@ -227,6 +235,9 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 		s.projects[id] = updated
 	}
 	s.projectsChanged()
+	for _, key := range s.transfers.forget("", id, target) {
+		s.transferChangedLocked(key)
+	}
 	s.forgetWorkspaceSessions(id, target, workspaces)
 	s.emit("", "projects", s.projectList())
 	s.mu.Unlock()

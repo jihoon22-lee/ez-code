@@ -11,7 +11,8 @@ import {
 } from "../lib/conversation-state";
 import type { ConversationPart, Message, Session } from "../lib/types";
 import { newRequestID, resendRequestID } from "../request-id";
-import { approvedGrants } from "./boundary-transfers";
+import { approvedBody, type WaitingTransfer } from "./boundary-transfers";
+import { transferApprovalOf } from "../lib/project-boundary";
 import { sessionScope } from "./session-storage";
 import { keepsSessionState } from "./session-lifecycle";
 
@@ -55,6 +56,7 @@ export interface PendingEntry extends PendingPrompt {
 
 export interface SessionPending {
   pending: readonly PendingEntry[];
+  waiting?: readonly WaitingTransfer[];
   aliases: ReadonlyMap<string, string>;
 }
 
@@ -71,8 +73,6 @@ export interface PendingDeps {
   /** The ID a request is sent under again once its previous ID was fenced or refused (resendRequestID). */
   resendId(previous: string): string;
   nextSeq(): number;
-  /** The approvals a new request ID's body names for its references from another Project. */
-  grants?(sessionKey: string, references: PromptPayload["references"]): string[];
 }
 
 export interface BeginInit {
@@ -118,7 +118,7 @@ export function createPendingStore(deps: PendingDeps) {
   }
 
   function write(key: string, next: SessionPending) {
-    if (next.pending.length === 0 && next.aliases.size === 0) sessions.delete(key);
+    if (next.pending.length === 0 && !next.waiting?.length && next.aliases.size === 0) sessions.delete(key);
     else sessions.set(key, next);
     for (const fn of listeners.get(key) ?? []) fn();
   }
@@ -196,7 +196,7 @@ export function createPendingStore(deps: PendingDeps) {
       while (merged.size > ALIAS_LIMIT) merged.delete(merged.keys().next().value!);
       nextAliases = merged;
     }
-    write(sessionKey, { pending, aliases: nextAliases });
+    write(sessionKey, { ...cur, pending, aliases: nextAliases });
   }
 
   /** Registers an instant bubble. Returns its render key. */
@@ -413,7 +413,6 @@ export function createPendingStore(deps: PendingDeps) {
         attachments: entry.payload.attachments,
         references: entry.payload.references,
         delivery: entry.payload.delivery,
-        grants: deps.grants?.(sessionKey, entry.payload.references),
       }));
     const posts = (entry.posts ?? 0) + 1;
     update(sessionKey, key, { sentBody: body, posts });
@@ -425,6 +424,20 @@ export function createPendingStore(deps: PendingDeps) {
       const revision = answer && typeof answer === "object" ? (answer as { draftRevision?: unknown }).draftRevision : undefined;
       if (typeof revision === "number" && Number.isFinite(revision) && revision > 0) draftRevision = revision;
     } catch (err) {
+      const approval = transferApprovalOf(err);
+      if (approval) {
+        // The refusal precedes receipt creation. Keep the complete input
+        // off the timeline until the author chooses to send it.
+        const cur = read(sessionKey);
+        const held = find(sessionKey, key);
+        if (held?.requestId === requestId) {
+          write(sessionKey, {
+            ...cur, pending: cur.pending.filter((p) => p.key !== key),
+            waiting: [...(cur.waiting ?? []), { id: approval, entry: held }],
+          });
+        }
+        return undefined;
+      }
       if (posts === 1 && definiteFailure(err) && !entry.chained) {
         update(sessionKey, key, { state: "failed", failure: "definite", error: errorMessage(err) });
         throw err;
@@ -524,6 +537,22 @@ export function createPendingStore(deps: PendingDeps) {
     return entry ? deps.resendId(entry.requestId) : undefined;
   }
 
+  function forgetTransfer(sessionKey: string, id: string) {
+    const cur = read(sessionKey);
+    write(sessionKey, { ...cur, waiting: cur.waiting?.filter((t) => t.id !== id) });
+  }
+
+  async function sendApproved(id: string, target: SubmitTarget) {
+    const session = target.session.key;
+    const cur = read(session);
+    const held = cur.waiting?.find((t) => t.id === id);
+    if (!held) return;
+    const entry = { ...held.entry, sentBody: approvedBody(held), posts: 0, seq: deps.nextSeq() };
+    // Claim synchronously so two panes cannot submit a second copy.
+    write(session, { ...cur, waiting: cur.waiting?.filter((t) => t !== held), pending: [...cur.pending, entry] });
+    await submitPrompt(entry.key, target);
+  }
+
   /** Resolves when background receipt polling has finished (tests). */
   async function settled() {
     while (background.size > 0) await Promise.all([...background]);
@@ -536,6 +565,8 @@ export function createPendingStore(deps: PendingDeps) {
     beginPrompt,
     restoreFailed,
     submitPrompt,
+    sendApproved,
+    forgetTransfer,
     retryPrompt,
     checkFailed,
     nextRequestId,
@@ -564,7 +595,6 @@ function storeFor(sessionKey: string, scope = sessionScope(sessionKey)) {
       newId: newRequestID,
       resendId: resendRequestID,
       nextSeq: nextTailSeq,
-      grants: (key, references) => sessionScope(key) === scope ? approvedGrants(key, references) : [],
     });
     stores.set(scope, store);
   }
@@ -577,6 +607,8 @@ export const submitPrompt: PendingStore["submitPrompt"] = (key, target, options)
   storeFor(target.session.key).submitPrompt(key, target, options);
 export const retryPrompt: PendingStore["retryPrompt"] = (key, target, running) =>
   storeFor(target.session.key).retryPrompt(key, target, running);
+export const sendApproved: PendingStore["sendApproved"] = (id, target) => storeFor(target.session.key).sendApproved(id, target);
+export const forgetTransfer: PendingStore["forgetTransfer"] = (key, id) => storeFor(key).forgetTransfer(key, id);
 export const checkFailed: PendingStore["checkFailed"] = (s, key) => storeFor(s).checkFailed(s, key);
 export const nextRequestId: PendingStore["nextRequestId"] = (s, key) => storeFor(s).nextRequestId(s, key);
 export const recheckReceipts: PendingStore["recheckReceipts"] = (s) => storeFor(s).recheckReceipts(s);
@@ -590,6 +622,12 @@ keepsSessionState({
   drop: (key) => stores.get(sessionScope(key))?.dropSession(key),
   sessions: () => [...stores].flatMap(([scope, store]) => store.heldSessions().filter((s) => sessionScope(s) === scope)),
 });
+
+// The writer alone has the original draft and attachment bytes. Do not
+// silently reload a stale bundle while it still owns an unsent transfer.
+export function hasUnsentTransfers(): boolean {
+  return Array.from(stores.values()).some((store) => store.heldSessions().some((key) => store.read(key).waiting?.length));
+}
 
 export function getPendingPrompts(sessionKey: string, scope?: string): SessionPending {
   return storeFor(sessionKey, scope).read(sessionKey);

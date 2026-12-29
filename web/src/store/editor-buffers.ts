@@ -331,9 +331,9 @@ export function useDirtyEditors(): DirtyEditor[] {
 }
 
 /** Warns before leaving the page while any buffer is unsaved. */
-export function installUnsavedChangesGuard(target: Pick<Window, "addEventListener">) {
+export function installUnsavedChangesGuard(target: Pick<Window, "addEventListener">, more = () => false) {
   target.addEventListener("beforeunload", (e: BeforeUnloadEvent) => {
-    if (editorBuffers.dirty().length === 0) return;
+    if (editorBuffers.dirty().length === 0 && !more()) return;
     e.preventDefault();
     e.returnValue = "";
   });

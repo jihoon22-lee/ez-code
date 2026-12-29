@@ -4,7 +4,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { componentFixture, input, key, pending, provider, session, type Call } from "../../tests/component-fixture";
 import { streamBus, useAppStore } from "../store/app-store";
 import { readMemory, writeMemory } from "../store/composer-memory";
-import { getPendingPrompts } from "../store/pending-prompts";
+import { getPendingPrompts, hasUnsentTransfers } from "../store/pending-prompts";
 import { progressArrived } from "../store/progress";
 import { selectSessionStores } from "../store/session-storage";
 import { unsettledAdds } from "../store/unsettled-queue";
@@ -48,7 +48,8 @@ async function attach(...files: File[]) {
   Object.defineProperty(picker, "files", { value: files, configurable: true });
   await act(async () => {
     picker.dispatchEvent(new Event("change", { bubbles: true }));
-    await vi.waitFor(() => expect(readMemory(session.key).attachments.length).toBeGreaterThan(0));
+    // The last accepted file may finish reading after the first preview.
+    await vi.waitFor(() => expect(readMemory(session.key).attachments.at(-1)?.name).toBe(files.at(-1)?.name));
   });
 }
 beforeEach(() => {
@@ -440,4 +441,83 @@ it("only queues for a CLI that takes nothing during a run, and hides the choices
   await type("다음에 할 일");
   await send();
   expect(writes()[0].body).toMatchObject({ action: "add", text: "다음에 할 일" });
+});
+
+it("keeps approval off the failed timeline and sends only the held prompt using its own grant", async () => {
+  useAppStore.setState({ features: ["project-scope-v1"] });
+  const file = { kind: "file" as const, value: "first.md", workspace: "other" };
+  writeMemory(session.key, { references: [file] });
+  let id = "";
+  let approved = false;
+  respond = ({ url, body }) => {
+    if (url.endsWith("/prompt")) {
+      if (approved) return accepted;
+      id = "bt_first";
+      return new Response("확인", { status: 409, headers: { "Ez-Error": "project-boundary", "Ez-Approval": id } });
+    }
+    if (url.endsWith("/boundary")) return {
+      transfers: id && !approved ? [{ ...file, id, targetName: "자료실", session: session.key }] : [],
+      settled: approved ? { [id]: "approved" } : {},
+    };
+    if (url.endsWith("/boundary/bt_first")) {
+      expect(body).toEqual({ action: "once" });
+      approved = true;
+      return { status: "approved" };
+    }
+  };
+  await show();
+  await type("검토할 내용");
+  await send();
+  expect(getPendingPrompts(session.key).pending).toHaveLength(0);
+  expect(getPendingPrompts(session.key).waiting).toHaveLength(1);
+  expect(hasUnsentTransfers()).toBe(true);
+  expect(notices()).not.toContain("전송 실패");
+  expect(get('[data-boundary="transfer"]').textContent).toContain("검토할 내용");
+  const posts = () => writes().filter((r) => r.url.endsWith("/prompt"));
+  await type("두 번째 초안");
+  await click("이번만 허용");
+  expect(posts()).toHaveLength(1);
+  expect(get('[data-boundary="transfer-result"]').textContent).toContain("검토할 내용");
+  await click("승인한 메시지 전송");
+  expect(posts()).toHaveLength(2);
+  expect(posts()[1].body).toMatchObject({ requestId: posts()[0].body.requestId, text: "검토할 내용",
+    native: { references: [file], grants: ["bt_first"] } });
+  expect(posts()[1].body.clearDraft).toBeUndefined();
+  expect(field().value).toBe("두 번째 초안");
+  expect(getPendingPrompts(session.key).waiting ?? []).toHaveLength(0);
+  expect(document.querySelector('[data-boundary="transfer-result"]')).toBeNull();
+  expect(hasUnsentTransfers()).toBe(false);
+});
+
+it("restores all references on refusal and does not apply approval to the next input", async () => {
+  useAppStore.setState({ features: ["project-scope-v1"] });
+  const refs = ["a", "b", "c"].map((value) => ({ kind: "file" as const, value, workspace: "other" }));
+  writeMemory(session.key, { references: refs });
+  let rejected = false;
+  respond = ({ url, body }) => {
+    if (url.endsWith("/prompt")) return new Response("확인", { status: 409,
+      headers: { "Ez-Error": "project-boundary", "Ez-Approval": "bt_set" } });
+    if (url.endsWith("/boundary/bt_set")) {
+      expect(body).toEqual({ action: "reject", count: 3 });
+      rejected = true;
+      return { status: "rejected" };
+    }
+    if (url.endsWith("/boundary")) return rejected ? { transfers: [], settled: { bt_set: "rejected" } } :
+      { transfers: [{ id: "bt_set", items: refs, session: session.key }] };
+  };
+  await show();
+  await type("세 파일");
+  await send();
+  expect(get('[data-boundary="transfer"]').querySelectorAll("li")).toHaveLength(3);
+  expect(button("3개 이번만 허용").disabled).toBe(false);
+  await click("거절");
+  expect(get('[data-boundary="transfer-result"]').textContent).toContain("거절");
+  await click("입력창에 복원");
+  expect(readMemory(session.key).references).toEqual(refs);
+  expect(field().value).toBe("세 파일");
+  expect(getPendingPrompts(session.key).waiting ?? []).toHaveLength(0);
+  respond = () => undefined;
+  await type("다시 쓴 내용");
+  await send();
+  expect(writes().at(-1)?.body.native).toEqual({ references: refs });
 });

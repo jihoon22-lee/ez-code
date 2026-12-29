@@ -4,7 +4,8 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { componentFixture, input, pending, project, provider, session, type Call } from "../../tests/component-fixture";
 import { BOUNDARY_TERMS as text, grantsPath, PROJECT_GRANTS_FEATURE, projectGrantsPath, PROJECT_SCOPE_FEATURE, SAVED_GRANTS_PATH, transfersPath } from "../lib/project-boundary";
 import { connectEventStream, disconnectEventStream, useAppStore } from "../store/app-store";
-import { hasApprovals } from "../store/boundary-transfers";
+import { useUI } from "../store/ui-store";
+import { AttentionModal } from "./modals/AttentionModal";
 import { useToasts } from "../store/toast-store";
 import { BoundaryGrantsChip, BoundaryTransfers, ProjectBoundarySection, ReferencePicker, SavedGrantRows } from "./ProjectBoundary";
 
@@ -127,10 +128,8 @@ it("keeps the latest transfer after an older refresh and records only a confirme
   await render(<BoundaryTransfers session={session} tick={1} />);
   await act(async () => { delayed.resolve({ transfers: [] }); });
   expect(get('[data-boundary="transfer"]').textContent).toContain(request.value);
-  expect(hasApprovals(session.key)).toBe(false);
   await click(text.once);
   expect(writes()[0]).toMatchObject({ url: transfersPath(session.key, request.id), method: "POST", body: { action: "once" } });
-  expect(hasApprovals(session.key)).toBe(true);
   expect(document.querySelector('[data-boundary="transfer"]')).toBeNull();
 });
 
@@ -146,7 +145,6 @@ it("keeps a refused answer readable and lets the user reject without sending the
   expect(useToasts.getState().items.at(-1)?.title).toBe(text.transferFailed);
   await click(text.reject);
   expect(writes().map(c => c.body)).toEqual([{ action: "once" }, { action: "reject" }]);
-  expect(hasApprovals(session.key)).toBe(false);
 });
 
 it("counts only active grants, shows a child session and reloads the ledger after revocation", async () => {
@@ -200,6 +198,8 @@ it("removes previous paths before the next workspace's file list has arrived", a
   await input(get<HTMLInputElement>("input"), "new");
   await act(async () => { await vi.advanceTimersByTimeAsync(160); });
   await click("new.ts");
+  expect(pick).not.toHaveBeenCalled();
+  await click("선택한 1개 추가");
   expect(pick).toHaveBeenCalledWith(expect.objectContaining({ kind: "file", workspace: "new", value: "new.ts" }));
   expect(close).toHaveBeenCalledWith(false);
 });
@@ -214,6 +214,7 @@ it("offers another session's result but omits this session and read-only reviews
   const results = Array.from(document.querySelectorAll("button")).filter(e => e.textContent?.includes(second.title));
   expect(results).toHaveLength(1);
   await click(results[0]);
+  await click("선택한 1개 추가");
   expect(pick).toHaveBeenCalledWith(expect.objectContaining({ kind: "session", workspace: second.workspace, value: second.key }));
   expect(writes()).toEqual([]);
 });
@@ -271,5 +272,26 @@ it("keeps the newest non-review results first even without another eligible dire
   const rows = Array.from(document.querySelectorAll("button")).filter(b => b.textContent?.includes(project.name));
   expect(rows.map(b => b.textContent)).toEqual(["제목 없는 세션" + project.name, "이전" + project.name]);
   await click(rows[0]);
+  await click("선택한 1개 추가");
   expect(pick).toHaveBeenCalledWith(expect.objectContaining({ kind: "session", workspace: "w", value: "b" }));
+});
+
+it("counts the transfer separately from a Native permission and links only to the right session", async () => {
+  useUI.setState({ attentionOpen: true });
+  const transfers = [{ ...request, kind: "file" as const, created: "now", status: "pending" as const, preview: "작성 기기에서 전송" }];
+  useAppStore.setState({ transfers, attention: [{
+    kind: "permission", id: "native", version: "first", session: session.key, native: session.native,
+    project: session.project, workspace: session.workspace, provider: session.provider, epoch: "ep",
+    title: "명령 확인", status: "pending", since: 0, resources: ["git status"], saveResources: ["git *"],
+    decisions: ["once", "always", "reject"], fields: [],
+  }] });
+  await render(<AttentionModal />);
+  expect(document.body.textContent).toContain("응답 필요 (2)");
+  const row = get('[data-transfer-request="ask"]');
+  expect(row.textContent).toContain("작성 기기에서 전송");
+  expect(row.querySelector("button")?.dataset.openSession).toBe(session.key);
+  act(() => useAppStore.setState({ transfers: [] }));
+  expect(document.body.textContent).toContain("응답 필요 (1)");
+  expect(document.querySelector('[data-transfer-request="ask"]')).toBeNull();
+  expect(writes()).toEqual([]);
 });

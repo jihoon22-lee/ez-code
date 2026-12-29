@@ -897,6 +897,9 @@ func (s *State) removeSession(key string) {
 // A storage switch unloads the row without telling browsers to delete
 // their own unsent drafts and pending queue entries.
 func (s *State) detachSession(key string) {
+	for _, affected := range s.transfers.forget(key, "", "") {
+		s.transferChangedLocked(affected)
+	}
 	s.progressGone(key)
 	s.removeAttention(key)
 	delete(s.executions, key)

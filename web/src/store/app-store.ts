@@ -20,6 +20,7 @@ import "./composer-memory";
 import "./pending-prompts";
 import "./unsettled-queue";
 import type { CommandRun, PullUpdate } from "../lib/wire.gen";
+import type { TransferApproval } from "../lib/project-boundary";
 import type { AttentionItem, GeneratedSurfaceEntry, LiveToolUpdate, McpChangedEvent, Message, ProgressSummary, Project, Provider, Session, StateSnapshot } from "../lib/types";
 
 export interface StreamDeltaPayload {
@@ -428,11 +429,15 @@ async function readAttention() {
   // while the newer read is still out (or after it failed) is still newer
   // than what the list shows, so it is applied.
   const request = attentionRequests.begin();
-  const res = await api<{ items?: AttentionItem[] }>("/api/attention");
+  const res = await api<{ items?: AttentionItem[]; transfers?: TransferApproval[] }>("/api/attention");
   if (request < attentionApplied) return;
   attentionApplied = request;
   const items = res.items ?? [];
-  if (items.length || useAppStore.getState().attention.length) useAppStore.setState({ attention: items });
+  const transfers = res.transfers ?? [];
+  const current = useAppStore.getState();
+  if (items.length || current.attention.length || transfers.length || current.transfers.length) {
+    useAppStore.setState({ attention: items, transfers });
+  }
   // Answer drafts are not pruned by this list. Right after a Daemon
   // restart it is empty until the Providers have reported, and the
   // request a half-typed answer belongs to comes back a moment later.
@@ -523,6 +528,7 @@ interface AppState {
   /** What a list of sessions is made of. It stays the same array while sessions only work. */
   listed: ListedSession[];
   attention: AttentionItem[];
+  transfers: TransferApproval[];
   /** Schedules whose target is gone; they count with `attention` (see attentionCount). */
   scheduleNotices: ScheduleNoticeItem[];
   bootstrap: () => Promise<void>;
@@ -560,6 +566,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   sessionsByKey: {},
   listed: [],
   attention: [],
+  transfers: [],
   scheduleNotices: [],
 
   setAuthState: (authState) => set({ authState }),
@@ -1125,6 +1132,7 @@ function openStream() {
 
   on("boundary", (data) => {
     if (!record(data)) return;
+    if (data.transfer === true) void useAppStore.getState().refreshAttention();
     emit(listeners.boundary, {
       project: typeof data.project === "string" ? data.project : undefined,
       session: typeof data.session === "string" ? data.session : undefined,
@@ -1180,6 +1188,6 @@ export function disconnectEventStream() {
 }
 
 /** How many things wait for the user: requests to answer and schedules whose target is gone. */
-export function attentionCount(s: Pick<AppState, "attention" | "scheduleNotices">): number {
-  return s.attention.length + s.scheduleNotices.length;
+export function attentionCount(s: Pick<AppState, "attention" | "scheduleNotices"> & Partial<Pick<AppState, "transfers">>): number {
+  return s.attention.length + s.scheduleNotices.length + (s.transfers?.length ?? 0);
 }
