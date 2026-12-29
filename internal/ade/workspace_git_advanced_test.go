@@ -70,7 +70,8 @@ func doJSONReq(t *testing.T, mux *http.ServeMux, method, target string, body any
 	return w
 }
 
-func TestGitThreeWayConflictReadAndResolve(t *testing.T) {
+func conflictedRepo(t *testing.T) (*http.ServeMux, string, string) {
+	t.Helper()
 	_, mux, wsID, dir := newAdvancedGitFixture(t)
 
 	// Create a real merge conflict between main and feature branch.
@@ -99,6 +100,96 @@ func TestGitThreeWayConflictReadAndResolve(t *testing.T) {
 		t.Fatal("expected merge conflict")
 	}
 
+	return mux, wsID, dir
+}
+
+func TestGitConflictSnapshotRequired(t *testing.T) {
+	mux, id, dir := conflictedRepo(t)
+	file := filepath.Join(dir, "app.txt")
+	base := "/api/workspaces/" + id + "/git/conflicts/"
+	get := func() obj {
+		w := doJSONReq(t, mux, "GET", base+"file?path=app.txt", nil)
+		var v obj
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &v) != nil {
+			t.Fatalf("GET: %d %s", w.Code, w.Body)
+		}
+		return v
+	}
+	post := func(tag string, want int) {
+		t.Helper()
+		before := fixtureGitOutput(t, dir, "ls-files", "--stage")
+		if w := doJSONReq(t, mux, "POST", base+"resolve", obj{"path": "app.txt", "content": "", "etag": tag}); w.Code != want {
+			t.Fatalf("resolve: %d %s", w.Code, w.Body)
+		}
+		if want != 200 && before != fixtureGitOutput(t, dir, "ls-files", "--stage") {
+			t.Fatal("index changed")
+		}
+	}
+	original := get()["etag"].(string)
+	post("", 409)
+	big := strings.Repeat("x", maxWorkspaceWriteBytes+1)
+	makeGitFile(t, dir, "app.txt", big)
+	if v := get(); v["truncated"] != true || v["etag"] != "" {
+		t.Fatal("incomplete snapshot marked editable")
+	}
+	post(original, 409)
+	post("", 409)
+	if data, err := os.ReadFile(file); err != nil || string(data) != big {
+		t.Fatal("large file replaced")
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if v := get(); v["missing"] != true || v["etag"] != "" {
+		t.Fatal("missing file treated as empty")
+	}
+	post(original, 409)
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Fatal("removed file recreated")
+	}
+	makeGitFile(t, dir, "app.txt", "")
+	empty := get()["etag"].(string)
+	if empty == "" {
+		t.Fatal("real empty file must be editable")
+	}
+	post(original, 409)
+	post(empty, 200)
+	post(empty, 409)
+}
+
+func TestGitStashKeepsIdentityWhenPositionsChange(t *testing.T) {
+	_, mux, id, dir := newAdvancedGitFixture(t)
+	post := func(in obj) *httptest.ResponseRecorder {
+		return doJSONReq(t, mux, "POST", "/api/workspaces/"+id+"/git/stash", in)
+	}
+	push := func(text string) string {
+		makeGitFile(t, dir, "app.txt", text)
+		runGitFixture(t, dir, "stash", "push", "-m", "same")
+		return fixtureGitOutput(t, dir, "rev-parse", "stash@{0}")
+	}
+	first := push("one")
+	var list struct{ Items []struct{ Ref, OID string } }
+	if err := json.Unmarshal(post(obj{"action": "list"}).Body.Bytes(), &list); err != nil || len(list.Items) != 1 || list.Items[0].OID != first {
+		t.Fatalf("list: %+v %v", list, err)
+	}
+	second := push("two")
+	for _, action := range []string{"drop", "apply", "pop"} {
+		for _, oid := range []string{first, ""} {
+			if w := post(obj{"action": action, "ref": list.Items[0].Ref, "oid": oid}); w.Code != 409 {
+				t.Fatalf("stale %s: %d %s", action, w.Code, w.Body)
+			}
+		}
+	}
+	if fixtureGitOutput(t, dir, "rev-parse", "stash@{0}") != second || fixtureGitOutput(t, dir, "rev-parse", "stash@{1}") != first || fixtureGitOutput(t, dir, "status", "--porcelain") != "" {
+		t.Fatal("wrong stash changed")
+	}
+	if w := post(obj{"action": "drop", "ref": "stash@{1}", "oid": first}); w.Code != 200 || fixtureGitOutput(t, dir, "rev-parse", "stash@{0}") != second {
+		t.Fatal("wrong object dropped")
+	}
+}
+
+func TestGitThreeWayConflictReadAndResolve(t *testing.T) {
+	mux, wsID, dir := conflictedRepo(t)
 	// 1. GET /git includes conflicts array.
 	w := doJSONReq(t, mux, "GET", "/api/workspaces/"+wsID+"/git", nil)
 	if w.Code != http.StatusOK {

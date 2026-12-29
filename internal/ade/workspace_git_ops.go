@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -1279,6 +1280,7 @@ func (s *State) gitStash(w http.ResponseWriter, r *http.Request) {
 		Action  string `json:"action"`
 		Message string `json:"message"`
 		Ref     string `json:"ref"`
+		OID     string `json:"oid"`
 	}
 	if !input(w, r, &in) {
 		return
@@ -1305,7 +1307,8 @@ func (s *State) gitStash(w http.ResponseWriter, r *http.Request) {
 		if ref == "" {
 			return true
 		}
-		return strings.HasPrefix(ref, "stash@{") && strings.HasSuffix(ref, "}") && len(ref) <= 16
+		n, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(ref, "stash@{"), "}"))
+		return err == nil && n >= 0 && ref == "stash@{"+strconv.Itoa(n)+"}" && len(ref) <= 16
 	}
 	if !validStashRef(in.Ref) {
 		http.Error(w, "올바른 스태시 참조가 아닙니다.", http.StatusBadRequest)
@@ -1313,7 +1316,7 @@ func (s *State) gitStash(w http.ResponseWriter, r *http.Request) {
 	}
 	switch in.Action {
 	case "list":
-		out, err := g.git(ctx, 64<<10, "stash", "list", "--format=%gd%x1f%gs%x1f%ar")
+		out, err := g.git(ctx, 64<<10, "stash", "list", "--format=%gd%x1f%H%x1f%ar%x1f%gs")
 		if errors.Is(err, errGitOutputLimit) {
 			out, err = out[:bytes.LastIndexByte(out, '\n')+1], nil
 		}
@@ -1326,9 +1329,9 @@ func (s *State) gitStash(w http.ResponseWriter, r *http.Request) {
 			if line == "" {
 				continue
 			}
-			parts := strings.Split(line, "\x1f")
-			if len(parts) >= 3 {
-				items = append(items, obj{"ref": parts[0], "message": parts[1], "date": parts[2]})
+			parts := strings.SplitN(line, "\x1f", 4)
+			if len(parts) == 4 && validGitOID(parts[1]) {
+				items = append(items, obj{"ref": parts[0], "oid": parts[1], "message": parts[3], "date": parts[2]})
 			}
 		}
 		writeJSON(w, obj{"items": items})
@@ -1375,7 +1378,7 @@ func (s *State) gitStash(w http.ResponseWriter, r *http.Request) {
 		// name means changes with every stash pushed or dropped meanwhile.
 		resolved, err := g.git(ctx, 128, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
 		oid := strings.TrimSuffix(string(resolved), "\n")
-		if err != nil || !validGitOID(oid) {
+		if err != nil || !validGitOID(oid) || oid != in.OID {
 			http.Error(w, "스태시를 확인할 수 없습니다. 목록을 새로고침한 뒤 다시 시도하세요.", http.StatusConflict)
 			return
 		}
@@ -1406,22 +1409,27 @@ func (s *State) gitStash(w http.ResponseWriter, r *http.Request) {
 		}
 		// `git stash pop` takes only a name, so a pop is the apply of the
 		// commit and then, as Git's own pop does, the drop of the entry.
-		args := []string{"stash", "apply", oid}
-		if in.Action == "drop" {
-			args = []string{"stash", "drop", ref}
+		if in.Action != "drop" {
+			if _, err := g.git(ctx, 32<<10, "stash", "apply", oid); err != nil {
+				http.Error(w, "스태시 작업에 실패했습니다. 충돌 여부를 확인하세요.", http.StatusConflict)
+				return
+			}
 		}
-		if _, err := g.git(ctx, 32<<10, args...); err != nil {
-			http.Error(w, "스태시 작업에 실패했습니다. 충돌 여부를 확인하세요.", http.StatusConflict)
-			return
-		}
-		if in.Action == "pop" {
-			// An entry that the name no longer means is left in the list.
-			if now, err := g.git(ctx, 128, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err == nil && strings.TrimSuffix(string(now), "\n") == oid {
-				if _, err := g.git(ctx, 32<<10, "stash", "drop", ref); err != nil {
+		if in.Action != "apply" {
+			now, err := g.git(ctx, 128, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+			if err == nil && strings.TrimSpace(string(now)) == oid {
+				_, err = g.git(ctx, 32<<10, "stash", "drop", ref)
+			} else {
+				err = errGitConflict
+			}
+			if err != nil {
+				msg := "스태시 목록이 바뀌었거나 삭제할 수 없습니다. 목록을 다시 확인하세요."
+				if in.Action == "pop" {
 					s.emitWorkspaceChanged(workspace.ID, "files", "git")
-					http.Error(w, "스태시를 적용했지만 목록에서 지우지 못했습니다. 목록을 새로고침한 뒤 확인하세요.", http.StatusConflict)
-					return
+					msg = "스태시는 복원했지만 목록에서 지우지 못했습니다. 다시 복원하지 말고 목록을 확인하세요."
 				}
+				http.Error(w, msg, http.StatusConflict)
+				return
 			}
 		}
 	default:

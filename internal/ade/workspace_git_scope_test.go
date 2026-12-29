@@ -112,7 +112,7 @@ func TestSubfolderWorkspaceStashKeepsFilesOutsideTheFolder(t *testing.T) {
 		t.Fatalf("stash left the Workspace's new file: new.txt = %q", got)
 	}
 	// The Workspace's own stash comes back.
-	if w := gitOpsPost(t, mux, "stash", obj{"action": "pop"}); w.Code != http.StatusOK {
+	if w := gitOpsPost(t, mux, "stash", obj{"action": "pop", "oid": fixtureGitOutput(t, root, "rev-parse", "stash@{0}")}); w.Code != http.StatusOK {
 		t.Fatalf("stash pop = %d: %s", w.Code, w.Body)
 	}
 	if got := readFixture(t, filepath.Join(sub, "in.txt")); got != "inside edited\n" {
@@ -127,7 +127,7 @@ func TestSubfolderWorkspaceRefusesStashesThatReachOutside(t *testing.T) {
 	fixtureGit(t, root, "stash", "push", "--include-untracked")
 	mux := gitOpsTestRoutes(t, sub)
 	for _, action := range []string{"apply", "pop", "drop"} {
-		if w := gitOpsPost(t, mux, "stash", obj{"action": action}); w.Code != http.StatusConflict {
+		if w := gitOpsPost(t, mux, "stash", obj{"action": action, "oid": fixtureGitOutput(t, root, "rev-parse", "stash@{0}")}); w.Code != http.StatusConflict {
 			t.Fatalf("stash %s of a repository-wide stash = %d, want 409: %s", action, w.Code, w.Body)
 		}
 	}

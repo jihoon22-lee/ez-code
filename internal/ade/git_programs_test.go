@@ -446,7 +446,7 @@ func TestGitRoutesWorkWithoutRunningHooksOrDiffPrograms(t *testing.T) {
 	makeGitFile(t, r.dir, "f.txt", "one main\ntwo edited again\nthree\n")
 	done("stashing", gitOpsPost(t, mux, "stash", obj{"action": "push"}))
 	done("listing stashes", gitOpsPost(t, mux, "stash", obj{"action": "list"}))
-	done("applying the stash", gitOpsPost(t, mux, "stash", obj{"action": "pop"}))
+	done("applying the stash", gitOpsPost(t, mux, "stash", obj{"action": "pop", "oid": fixtureGitOutput(t, r.dir, "rev-parse", "stash@{0}")}))
 	done("discarding", gitOpsPost(t, mux, "discard", obj{"path": "f.txt"}))
 	done("switching the branch", gitOpsPost(t, mux, "checkout", obj{"branch": "other"}))
 	done("switching back", gitOpsPost(t, mux, "checkout", obj{"branch": "main"}))

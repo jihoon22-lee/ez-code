@@ -469,14 +469,14 @@ func TestStashIsNotAppliedWhereAMergeDriverIsUsed(t *testing.T) {
 	}
 	makeGitFile(t, r.dir, ".gitattributes", "*.txt diff=mark\n*.go merge=mark\n")
 	for _, action := range []string{"pop", "apply"} {
-		if w := gitOpsPost(t, mux, "stash", obj{"action": action}); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "병합 드라이버(mark)") {
+		if w := gitOpsPost(t, mux, "stash", obj{"action": action, "oid": fixtureGitOutput(t, r.dir, "rev-parse", "stash@{0}")}); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "병합 드라이버(mark)") {
 			t.Fatalf("stash %s = %d %s", action, w.Code, w.Body)
 		}
 	}
 	if w := gitOpsPost(t, mux, "stash", obj{"action": "list"}); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "stash@{0}") {
 		t.Fatalf("stash list = %d %s", w.Code, w.Body)
 	}
-	if w := gitOpsPost(t, mux, "stash", obj{"action": "drop"}); w.Code != http.StatusOK {
+	if w := gitOpsPost(t, mux, "stash", obj{"action": "drop", "oid": fixtureGitOutput(t, r.dir, "rev-parse", "stash@{0}")}); w.Code != http.StatusOK {
 		t.Fatalf("stash drop = %d %s", w.Code, w.Body)
 	}
 	if marked := r.marked(t); len(marked) != 0 {

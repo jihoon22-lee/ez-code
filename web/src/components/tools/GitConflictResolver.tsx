@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, ArrowLeft, Bot, Check, Columns3, RefreshCw } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import { cn } from "../../lib/utils";
 import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
+import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Badge, Button } from "../../ui/primitives";
 import {
   assembleConflictResolution,
@@ -25,7 +26,21 @@ interface ConflictFileData {
   etag: string;
   binary: boolean;
   truncated: boolean;
+  missing?: boolean;
 }
+
+interface Resolution {
+  etag: string;
+  blocks: ConflictBlock[];
+  manual: boolean;
+  // Keep direct edits separate from block choices: not every edit has a
+  // block representation. Undefined means to show the current assembly.
+  text?: string;
+}
+
+// Only edited drafts survive closing the panel. Never persist file contents
+// to browser storage, or silently apply them against a different index.
+const drafts = new Map<string, Resolution>();
 
 export function GitConflictResolver({
   workspaceId,
@@ -42,82 +57,80 @@ export function GitConflictResolver({
 }) {
   const insertQuote = useUI((s) => s.insertQuote);
   const [selectedPath, setSelectedPath] = useState(conflicts[0] ?? "");
-  const [fileData, setFileData] = useState<ConflictFileData | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [blocks, setBlocks] = useState<ConflictBlock[]>([]);
-  const [rawText, setRawText] = useState("");
-  const [manualMode, setManualMode] = useState(false);
-  const [showThreeWay, setShowThreeWay] = useState(false);
-
   const activePath = conflicts.includes(selectedPath) ? selectedPath : (conflicts[0] ?? "");
+  const target = JSON.stringify([workspaceId, activePath]);
+  const [revision, setRevision] = useState(0);
+  const [loaded, setLoaded] = useState<{ target: string; file?: ConflictFileData; error?: string }>();
+  const [draft, setDraft] = useState<Resolution>();
+  const [saving, setSaving] = useState(false);
+  const [showThreeWay, setShowThreeWay] = useState(false);
+  const [confirm, setConfirm] = useState<"discard" | "blocks">();
+  const loading = !!activePath && loaded?.target !== target;
+  const fileData = loaded?.target === target ? loaded.file : undefined;
+  const error = loaded?.target === target ? loaded.error : undefined;
+  const stale = fileData && draft && draft.etag !== fileData.etag;
+  const editable = fileData?.etag && !fileData.binary && !fileData.truncated && !fileData.missing && !stale;
 
-  const loadFile = useCallback(async (path: string) => {
-    if (!workspaceId || !path) {
-      setFileData(null);
-      setBlocks([]);
-      setRawText("");
-      return;
-    }
-    setLoading(true);
-    try {
-      const res = await api<ConflictFileData>(
-        `/api/workspaces/${encodeURIComponent(workspaceId)}/git/conflicts/file?path=${encodeURIComponent(path)}`,
-      );
-      setFileData(res);
-      const parsed = parseConflictBlocks(res.working);
-      setBlocks(parsed);
-      setRawText(res.working);
-      // If Git marked conflict (e.g. modify/delete) without inline markers, allow direct edit immediately.
-      const hasRegions = parsed.some((b) => b.kind === "conflict");
-      setManualMode(!hasRegions);
-    } catch (err) {
-      toast("충돌 파일을 읽지 못했습니다", "error", err instanceof ApiError ? err.message : undefined);
-      setFileData(null);
-    } finally {
-      setLoading(false);
-    }
-  }, [workspaceId]);
+  function reload() {
+    setLoaded(undefined);
+    setRevision((v) => v + 1);
+  }
 
   useEffect(() => {
-    if (activePath) void loadFile(activePath);
-  }, [activePath, loadFile]);
+    const controller = new AbortController();
+    const { signal } = controller;
+    setLoaded(undefined);
+    setConfirm(undefined);
+    if (workspaceId && activePath) {
+      void api<ConflictFileData>(
+        `/api/workspaces/${encodeURIComponent(workspaceId)}/git/conflicts/file?path=${encodeURIComponent(activePath)}`,
+        { signal },
+      ).then((file) => {
+        if (signal.aborted) return;
+        if (file.path !== activePath) throw new Error("wrong conflict path");
+        const blocks = parseConflictBlocks(file.working);
+        setDraft(drafts.get(target) ?? {
+          etag: file.etag, blocks, manual: !blocks.some((b) => b.kind === "conflict"),
+        });
+        setLoaded({ target, file });
+      }).catch((err) => {
+        if (!signal.aborted) setLoaded({ target, error: err instanceof ApiError ? err.message : "충돌 파일을 읽지 못했습니다." });
+      });
+    }
+    return () => controller.abort();
+  }, [workspaceId, activePath, target, revision]);
 
-  const conflictRegions = useMemo(() => blocks.filter((b) => b.kind === "conflict"), [blocks]);
-  const unresolvedCount = useMemo(
-    () => conflictRegions.filter((b) => b.choice === "unresolved").length,
-    [conflictRegions],
-  );
-
-  const resolvedContent = useMemo(
-    () => (manualMode ? rawText : assembleConflictResolution(blocks)),
-    [manualMode, rawText, blocks],
-  );
+  const blocks = draft?.blocks;
+  const manualMode = draft?.manual ?? false;
+  const conflictRegions = useMemo(() => blocks?.filter((b) => b.kind === "conflict") ?? [], [blocks]);
+  const unresolvedCount = conflictRegions.filter((b) => b.choice === "unresolved").length;
+  const assembled = useMemo(() => assembleConflictResolution(blocks ?? []), [blocks]);
+  const rawText = draft?.text ?? assembled;
+  const resolvedContent = manualMode ? rawText : assembled;
+  function edit(next: Partial<Resolution>) {
+    if (!draft || !editable || saving) return;
+    const updated = { ...draft, ...next };
+    drafts.set(target, updated);
+    setDraft(updated);
+  }
 
   function setBlockChoice(id: string, choice: ConflictChoice) {
-    setBlocks((prev) =>
-      prev.map((b) => (b.kind === "conflict" && b.id === id ? { ...b, choice } : b)),
-    );
+    edit({ blocks: blocks?.map((b) => b.kind === "conflict" && b.id === id ? { ...b, choice } : b) });
   }
 
   function setBlockCustomText(id: string, text: string) {
-    setBlocks((prev) =>
-      prev.map((b) => (b.kind === "conflict" && b.id === id ? { ...b, choice: "custom", customText: text } : b)),
-    );
+    edit({ blocks: blocks?.map((b) => b.kind === "conflict" && b.id === id ? { ...b, choice: "custom", customText: text } : b) });
   }
 
   function chooseAll(choice: "ours" | "theirs" | "both") {
-    setManualMode(false);
-    setBlocks((prev) =>
-      prev.map((b) => (b.kind === "conflict" ? { ...b, choice } : b)),
-    );
+    edit({ blocks: blocks?.map((b) => b.kind === "conflict" ? { ...b, choice } : b) });
   }
 
   function switchManualMode(next: boolean) {
-    if (next) {
-      setRawText(assembleConflictResolution(blocks));
-    }
-    setManualMode(next);
+    if (!draft) return;
+    const updated = { ...draft, manual: next };
+    if (drafts.has(target)) drafts.set(target, updated);
+    setDraft(updated);
   }
 
   function delegateToAgent() {
@@ -130,8 +143,12 @@ export function GitConflictResolver({
     toast("충돌 해결 요청을 입력창에 삽입했습니다", "info");
   }
 
-  async function saveResolution() {
-    if (!fileData || saving) return;
+  async function saveResolution(confirmed = false) {
+    if (!fileData || fileData.path !== activePath || !editable || loading || saving) return;
+    if (!confirmed && !manualMode && rawText !== assembled) {
+      setConfirm("blocks");
+      return;
+    }
     if (hasConflictMarkers(resolvedContent)) {
       toast("해결되지 않은 충돌 마커가 남아 있습니다", "error", "모든 충돌 블록을 선택하거나 마커를 제거한 뒤 저장하세요.");
       return;
@@ -145,6 +162,7 @@ export function GitConflictResolver({
           body: { path: fileData.path, content: resolvedContent, etag: fileData.etag, stage: true },
         },
       );
+      if (drafts.get(target) === draft) drafts.delete(target);
       toast(`${fileData.path} 충돌을 해결하고 스테이징했습니다`, "success");
       await onResolved();
       if (res.remainingConflicts === 0) {
@@ -162,10 +180,23 @@ export function GitConflictResolver({
 
   return (
     <div className="flex flex-col h-full min-h-0" aria-label="Git 충돌 해결기">
+      <ConfirmDialog
+        open={!!confirm}
+        onOpenChange={(next) => { if (!next) setConfirm(undefined); }}
+        title={confirm === "blocks" ? "블록 선택 결과를 저장할까요?" : "충돌 편집본을 폐기할까요?"}
+        description={confirm === "blocks" ? "직접 편집한 내용은 저장되지 않습니다. 취소하면 두 편집본을 모두 유지합니다." : `${activePath}의 직접 편집 내용과 블록 선택을 지우고 현재 파일을 불러옵니다.`}
+        confirmLabel={confirm === "blocks" ? "블록 결과 저장" : "폐기"}
+        danger
+        onConfirm={() => {
+          if (confirm === "blocks") return saveResolution(true);
+          drafts.delete(target);
+          reload();
+        }}
+      />
       {/* Header */}
       <div className="px-2.5 py-2 border-b border-border bg-panel flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-1.5 min-w-0">
-          <Button size="xs" variant="ghost" onClick={onClose}>
+          <Button size="xs" variant="ghost" disabled={saving} onClick={onClose}>
             <ArrowLeft size={13} /> 목록
           </Button>
           <AlertTriangle size={13} className="text-warning shrink-0" />
@@ -181,7 +212,7 @@ export function GitConflictResolver({
               <Bot size={12} /> 에이전트에게 맡기기
             </Button>
           )}
-          <Button size="xs" variant="ghost" title="다시 불러오기" disabled={loading || !activePath} onClick={() => void loadFile(activePath)}>
+          <Button size="xs" variant="ghost" title="다시 불러오기" disabled={saving || loading || !activePath} onClick={reload}>
             <RefreshCw size={12} className={loading ? "animate-spin" : ""} />
           </Button>
         </div>
@@ -194,7 +225,7 @@ export function GitConflictResolver({
             <button
               key={path}
               type="button"
-              onClick={() => setSelectedPath(path)}
+              disabled={saving} onClick={() => setSelectedPath(path)}
               className={cn(
                 "px-2 py-1 rounded text-[12px] font-mono whitespace-nowrap cursor-pointer border transition-colors",
                 path === activePath
@@ -209,7 +240,13 @@ export function GitConflictResolver({
       )}
 
       {/* Action Toolbar */}
-      {fileData && !fileData.binary && (
+      {fileData && drafts.has(target) && (
+        <div className="flex items-center justify-between gap-2 px-3 py-1.5 text-[12px] text-dim border-b border-border">
+          <span>{stale ? "파일이 변경되어 이전 편집본을 읽기 전용으로 표시합니다." : !manualMode && draft?.text !== undefined ? "직접 편집본도 보관 중입니다." : "이 탭에 편집본을 보관합니다."}</span>
+          <Button size="xs" variant="ghost" disabled={saving} onClick={() => setConfirm("discard")}>편집본 폐기</Button>
+        </div>
+      )}
+      {editable && (
         <div className="px-2.5 py-1.5 border-b border-border bg-panel flex flex-wrap items-center justify-between gap-1.5 shrink-0">
           <div className="flex flex-wrap items-center gap-1">
             {conflictRegions.length > 0 && !manualMode && (
@@ -229,7 +266,7 @@ export function GitConflictResolver({
             <Button
               size="xs"
               variant={manualMode ? "secondary" : "ghost"}
-              onClick={() => switchManualMode(!manualMode)}
+              disabled={saving || !conflictRegions.length} onClick={() => switchManualMode(!manualMode)}
             >
               {manualMode ? "블록 선택 보기" : "전체 직접 편집"}
             </Button>
@@ -256,13 +293,23 @@ export function GitConflictResolver({
       <div className="flex-1 min-h-0 overflow-auto p-2.5 space-y-3 bg-code-bg font-mono text-[12px]">
         {loading ? (
           <div role="status" className="p-4 text-dim font-sans">충돌 파일 불러오는 중…</div>
+        ) : error ? (
+          <div role="alert" className="p-4 text-danger font-sans">{error} <Button size="xs" onClick={reload}>다시 시도</Button></div>
         ) : !fileData ? (
           <div className="p-4 text-faint font-sans">해결할 충돌 파일이 없습니다.</div>
+        ) : stale ? (
+          <pre className="whitespace-pre-wrap break-all">{resolvedContent}</pre>
+        ) : fileData.missing ? (
+          <p role="alert" className="p-3 font-sans">작업 파일이 삭제되었습니다. Git에서 삭제를 반영하거나 파일을 복구한 뒤 다시 불러오세요.</p>
+        ) : fileData.truncated ? (
+          <p role="alert" className="p-3 font-sans">1 MiB를 넘어 전체 내용을 읽지 못했습니다. 외부 편집기에서 해결한 뒤 Git에서 스테이징하세요.</p>
         ) : fileData.binary ? (
           <div className="p-4 text-dim font-sans space-y-2">
             <div>바이너리 파일 충돌은 텍스트 해결기에서 편집할 수 없습니다.</div>
             <div className="text-[12px] text-faint">터미널에서 `git checkout --ours` 또는 `--theirs`로 선택한 뒤 스테이징하세요.</div>
           </div>
+        ) : !editable ? (
+          <p role="alert" className="p-3 font-sans">전체 내용을 확인하지 못해 저장할 수 없습니다. 다시 불러오세요.</p>
         ) : (
           <>
             {showThreeWay && (
@@ -292,12 +339,12 @@ export function GitConflictResolver({
               <textarea
                 aria-label={`${fileData.path} 충돌 직접 편집`}
                 value={rawText}
-                onChange={(e) => setRawText(e.target.value)}
+                disabled={saving} onChange={(e) => edit({ text: e.target.value })}
                 rows={18}
                 className="w-full min-h-[280px] p-2.5 rounded-md border border-border bg-bg text-text font-mono text-[12px] leading-relaxed outline-none focus:border-accent"
               />
             ) : (
-              blocks.map((block) =>
+              blocks?.map((block) =>
                 block.kind === "common" ? (
                   <pre key={block.id} className="px-2 py-1 text-dim whitespace-pre-wrap leading-relaxed">
                     {block.text}
