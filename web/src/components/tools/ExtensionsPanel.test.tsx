@@ -262,3 +262,37 @@ it("keeps an OMP toggle with the provider the user chose even after a switch", a
   expect(writes()[0].url).toBe("/api/providers/one/agent-extensions/common");
   expect(useToasts.getState().items.at(-1)?.title).toContain("first plugin");
 });
+
+it("presents the affected sessions in one removal dialog and asks again only for a new impact", async () => {
+  const impact = (title: string, confirmation: string) => ({ affected: [{ title, reason: "실행 중" }], confirmation });
+  handle = ({ url, method }) => url.endsWith("/delete-impact") ? impact("이전 세션", "old") :
+    method === "DELETE" ? url.endsWith("=old") ? Response.json(impact("추가 세션", "new"), { status: 409 }) : { ok: true } : undefined;
+  await show();
+  await click(get("article button[aria-expanded]"));
+  await click("삭제");
+  const dialog = get('[role=dialog]');
+  expect(dialog.textContent).toContain("이전 세션");
+  expect(writes()).toHaveLength(0);
+  await click(button("삭제", dialog));
+  expect(document.querySelectorAll('[role=dialog]')).toHaveLength(1);
+  expect(get('[role=dialog]')).toBe(dialog);
+  expect(dialog.textContent).toContain("추가 세션");
+  expect(dialog.textContent).not.toContain("이전 세션");
+  await click(button("삭제", dialog));
+  expect(writes().map((r) => r.url)).toEqual(["/api/providers/fixture/mcp/docs?confirmation=old", "/api/providers/fixture/mcp/docs?confirmation=new"]);
+  expect(document.querySelector('[role=dialog]')).toBeNull();
+});
+
+it("never deletes after a failed impact check or cancellation", async () => {
+  handle = ({ url }) => url.endsWith("/delete-impact") ? new Response("다시 조회", { status: 503 }) : undefined;
+  await show();
+  await click(get("article button[aria-expanded]"));
+  await click("삭제");
+  const dialog = get('[role=dialog]');
+  expect(dialog.textContent).toContain("다시 조회");
+  handle = ({ url }) => url.endsWith("/delete-impact") ? { affected: [], confirmation: "ready" } : undefined;
+  await click("다시 확인");
+  expect(dialog.textContent).toContain("영향을 받는 작업이 없습니다");
+  await click(button("취소", dialog));
+  expect(writes()).toHaveLength(0);
+});

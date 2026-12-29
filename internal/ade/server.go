@@ -716,6 +716,7 @@ const sessionTitleBytes = 240
 // sessionRequest is what POST /api/sessions accepts, and what a schedule
 // asks for when it opens a session of its own.
 type sessionRequest struct {
+	RequestID                                                                string `json:"requestId,omitempty"`
 	Provider, Title, Agent, Model, Variant, Project, Workspace, ReviewSource string
 	ReviewSourceStore                                                        *string
 	// The preset (presets.go) whose instructions the session gets.
@@ -878,6 +879,16 @@ func (s *State) createSessionInStore(ctx context.Context, owner *string, in sess
 		if commonGitDirectory(workspace.Directory) == "" {
 			return "", false, refuse(http.StatusConflict, "Git 리뷰를 시작할 Git 작업 경로를 선택하세요.")
 		}
+	}
+	in.Project, in.Workspace = project.ID, workspace.ID
+	claim, existing, err := s.claimOpening(ctx, p, in)
+	if err != nil {
+		return "", false, err
+	}
+	if existing != "" {
+		return existing, in.ReviewSource != "", nil
+	}
+	if in.ReviewSource != "" {
 		reviewID = "ses_" + token()[:26]
 		if err := s.reserveReview(ctx, archiveKey{project.ID, workspace.ID, p.storedKey(p.ID + "~" + reviewID)}); err != nil {
 			return "", false, refuse(503, "리뷰 권한을 기록할 수 없습니다.")
@@ -917,8 +928,12 @@ func (s *State) createSessionInStore(ctx context.Context, owner *string, in sess
 		return "", false, refuse(500, "Native 세션은 생성됐지만 연결을 저장하지 못했습니다. 가져오기에서 세션을 선택하세요.")
 	}
 	s.save(p, m, "", nil)
-	s.projectScopeCreated(p, p.ID+"~"+str(m["id"]), m, block)
-	return p.ID + "~" + str(m["id"]), reviewID != "", nil
+	key := p.ID + "~" + str(m["id"])
+	s.projectScopeCreated(p, key, m, block)
+	if err := s.finishOpening(ctx, claim, p.storedKey(key)); err != nil {
+		return "", false, err
+	}
+	return key, reviewID != "", nil
 }
 
 // chooseVariant sets the model of a session that Native has just opened in a

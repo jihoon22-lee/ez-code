@@ -68,7 +68,7 @@ func (b *surfaceBroker) mcpBridgeHandler(p *Provider, epoch string, bridge *tool
 		if r.Method == http.MethodGet && r.URL.Path == "/ui-guide" {
 			key := ""
 			if held.session != "" {
-				key = p.ID + "~" + held.session
+				key = p.storedKey(p.ID + "~" + held.session)
 			}
 			enabled := b.guide.effective(key)
 			instructions := ""

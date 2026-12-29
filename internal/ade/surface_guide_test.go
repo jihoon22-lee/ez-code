@@ -114,3 +114,32 @@ func TestTierBReactiveSurfaceBlocksValidation(t *testing.T) {
 		t.Fatalf("expected mcpSurfaceToolDefs to include full Tier B schema: %s", string(raw))
 	}
 }
+
+func TestUIGuideConfirmationIsBoundToTheActiveStore(t *testing.T) {
+	f := newAssignFixture(t)
+	row := f.chat
+	row.StorageScope = "test-scope"
+	f.s.sessions[row.Key] = row
+	guide := newSurfaceBroker(f.s).guide
+	mux := http.NewServeMux()
+	guide.routes(mux)
+	put := func(owner string, data obj) int {
+		t.Helper()
+		b, _ := json.Marshal(data)
+		req := httptest.NewRequest("PUT", "/api/ui-guide", bytes.NewReader(b))
+		req.Header.Set("X-Ez-Session-Store", "v1:"+owner)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		return w.Code
+	}
+	body := obj{"sessionKey": row.Key, "enabled": false}
+	if code := put("old", body); code != 409 || !guide.effective(row.storedKey()) {
+		t.Fatalf("stale session: %d", code)
+	}
+	if code := put(row.StorageScope, body); code != 200 || guide.effective(row.storedKey()) || !guide.effective(row.Key) {
+		t.Fatalf("scope: %d", code)
+	}
+	if code := put(row.StorageScope, obj{"sessionKey": row.Key}); code != 400 {
+		t.Fatalf("no action: %d", code)
+	}
+}

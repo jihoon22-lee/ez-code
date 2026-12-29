@@ -20,6 +20,8 @@ type uiGuideStore struct {
 	mu       sync.RWMutex
 	enabled  bool
 	sessions map[string]bool
+	changed  func()
+	owner    func(string, *http.Request) (string, bool)
 }
 
 func newUIGuideStore() *uiGuideStore {
@@ -55,6 +57,7 @@ func (g *uiGuideStore) snapshot() obj {
 
 func (g *uiGuideStore) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/ui-guide", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, g.snapshot())
 	})
 	mux.HandleFunc("PUT /api/ui-guide", func(w http.ResponseWriter, r *http.Request) {
@@ -71,17 +74,27 @@ func (g *uiGuideStore) routes(mux *http.ServeMux) {
 			http.Error(w, "세션 키가 너무 깁니다.", http.StatusBadRequest)
 			return
 		}
+		if key != "" && g.owner != nil {
+			stored, ok := g.owner(key, r)
+			if !ok {
+				refuseStoreChange(w)
+				return
+			}
+			key = stored
+		}
+		if (in.Enabled != nil) == in.Reset || (in.Reset && key == "") {
+			http.Error(w, "변경할 가이드 설정을 선택하세요.", http.StatusBadRequest)
+			return
+		}
 		g.mu.Lock()
 		if key != "" {
 			if in.Reset {
 				delete(g.sessions, key)
 			} else if in.Enabled != nil {
-				if len(g.sessions) >= 256 {
-					// Evict arbitrarily when over cap to keep memory bounded.
-					for existing := range g.sessions {
-						delete(g.sessions, existing)
-						break
-					}
+				if _, known := g.sessions[key]; !known && len(g.sessions) >= 256 {
+					g.mu.Unlock()
+					http.Error(w, "세션별 가이드 설정 한도에 도달했습니다. 다른 세션의 설정은 유지됩니다.", http.StatusConflict)
+					return
 				}
 				g.sessions[key] = *in.Enabled
 			}
@@ -89,6 +102,9 @@ func (g *uiGuideStore) routes(mux *http.ServeMux) {
 			g.enabled = *in.Enabled
 		}
 		g.mu.Unlock()
+		if g.changed != nil {
+			g.changed()
+		}
 		writeJSON(w, g.snapshot())
 	})
 }

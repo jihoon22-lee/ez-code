@@ -676,14 +676,28 @@ func TestStoppingASessionStopsWhatItDelegated(t *testing.T) {
 		t.Errorf("a run that does not stop is shown as %s", state)
 	}
 	send("session.execution.interrupted", "ses_a", obj{})
-	// The result of a second agent begins it once more.
+	// The result of a second agent begins it once more. This time a
+	// status read beats the start event and then reports idle first.
+	h.s.save(bound, obj{"id": "ses_a"}, "running", nil)
+	if state, agents := at(0); state != progress.Idle || agents != 1 {
+		t.Errorf("list before wakeup: %s with %d agents", state, agents)
+	}
 	send("session.execution.started", "ses_a", obj{})
 	stopped("ses_a")
+	h.s.save(bound, obj{"id": "ses_a"}, "idle", nil)
+	if state, agents := at(0); state != progress.Idle || agents != 1 {
+		t.Errorf("list before interruption: %s with %d agents", state, agents)
+	}
 	send("session.execution.interrupted", "ses_a", obj{})
 
 	h.s.mu.Lock()
 	h.s.markSubmittingLocked("p~ses_a")
 	h.s.mu.Unlock()
+	// A new prompt, even with the same read order, is always new work.
+	h.s.save(bound, obj{"id": "ses_a"}, "running", nil)
+	if state, _ := at(0); state != progress.Working {
+		t.Errorf("new prompt listed first: %s", state)
+	}
 	send("session.execution.started", "ses_a", obj{})
 	stopped()
 	if state, _ := at(0); state != progress.Working {

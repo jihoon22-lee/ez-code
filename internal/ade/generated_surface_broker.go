@@ -102,8 +102,32 @@ type surfaceBroker struct {
 }
 
 func newSurfaceBroker(state *State) *surfaceBroker {
+	guide := newUIGuideStore()
+	if state != nil {
+		guide.owner = func(key string, req *http.Request) (string, bool) {
+			scope, valid := requestedSessionStore(req)
+			if !valid {
+				return "", false
+			}
+			state.mu.Lock()
+			row, ok := state.sessions[key]
+			state.mu.Unlock()
+			if scope != nil && (!ok || row.StorageScope != *scope) {
+				return "", false
+			}
+			if !ok {
+				return key, true
+			}
+			return row.storedKey(), true
+		}
+		guide.changed = func() {
+			state.mu.Lock()
+			state.emit("", "ui-guide", obj{})
+			state.mu.Unlock()
+		}
+	}
 	return &surfaceBroker{state: state, pending: map[string]*pendingSurface{}, native: make(chan struct{}, surfacePendingLimit+surfaceRequestRoom),
-		writes: map[string]*messageWrites{}, guide: newUIGuideStore()}
+		writes: map[string]*messageWrites{}, guide: guide}
 }
 
 func (b *surfaceBroker) startNative(ctx context.Context, p *Provider) (string, string, error) {

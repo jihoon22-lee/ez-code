@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, GitBranch, GitCompareArrows, MessageSquareShare, SearchCode } from "lucide-react";
 import { api, ApiError, assertSessionStore } from "../../lib/api";
-import { buildNativePromptBody, buildQueueMutation } from "../../lib/contracts";
-import { WORKSPACE_PREPARING } from "../../lib/flow";
+import { checkDelivery, collaborationTitle, deliverFirst, previewOf, type Attempt, type ContextPreview, type Destination } from "../../lib/collaboration";
+import { mergeDraft } from "../../lib/draft-merge";
 import { onlineProviders } from "../../lib/session-choice";
 import type { Session } from "../../lib/types";
 import { cn } from "../../lib/utils";
@@ -14,6 +14,31 @@ import { useUI, type CollabAction } from "../../store/ui-store";
 import { Modal } from "../../ui/dialog";
 import { Button, Input, Select } from "../../ui/primitives";
 
+interface Opening {
+  message: string;
+  send: boolean;
+  scope: string;
+  source: string;
+  epoch: string;
+  generation: string;
+  body: {
+    project: string; workspace: string; provider: string; agent: string;
+    model: string; title: string; requestId: string; reviewSource?: string; reviewSourceStore?: string;
+  };
+}
+
+function messageFor(action: CollabAction, instruction: string, context: string) {
+  const defaults = {
+    review: "현재 워크스페이스의 Git 변경 사항을 읽기 전용으로 리뷰해 줘. 버그와 회귀 위험을 우선순위별로 정리해 줘.",
+    worktree: "이 Git Worktree에서 요청한 변경 작업을 진행하고 테스트를 실행해 줘.",
+    compare: "원래 세션과 같은 주제의 대안적 해법을 비교해 줘.",
+    handoff: "현재 작업 경로와 변경 내역을 확인하고 진행하던 작업을 이어서 마무리해 줘.",
+  };
+  if (!context) return instruction || defaults[action];
+  const body = action === "compare" ? context : `[최근 대화]\n${context}`;
+  if (instruction) return `${body}\n\n[추가 지시]\n${instruction}`;
+  return action === "compare" ? body : `${body}\n\n${defaults.handoff}`;
+}
 
 export function CollaborateModal() {
   const sessionKey = useUI((s) => s.collaborateSessionKey);
@@ -51,161 +76,143 @@ function Collaboration({ session }: { session: Session }) {
   const current = () => live.current && useUI.getState().collaborateSessionKey === session.key;
   const worktree = useRef({ branch: "", requestId: "" });
 
-  async function execute(e: React.FormEvent) {
-    e.preventDefault();
-    if (!provider || !targetModel || !agent || busy || !current()) return;
+  const [withContext, setWithContext] = useState(action === "compare");
+  const [read, setRead] = useState<{ source: string; result?: ContextPreview; error?: string }>();
+  const [refresh, setRefresh] = useState(0);
+  const [opening, setOpening] = useState<Opening>();
+  const [created, setCreated] = useState<Destination>();
+  const [uncertain, setUncertain] = useState<Attempt>();
+  const [error, setError] = useState("");
+  const held = busy || Boolean(opening);
+  const source = session.storageScope ?? "";
+  const wantsContext = action === "compare" || action === "handoff";
+  const sourceId = JSON.stringify([source, session.key, action, refresh]);
+  const selected = read?.source === sourceId ? read : undefined;
+  const loaded = !wantsContext || !withContext || Boolean(selected?.result);
+  const message = opening?.message ?? messageFor(action, promptText.trim(), withContext ? selected?.result?.text ?? "" : "");
+
+  useEffect(() => {
+    if (!wantsContext || !withContext || opening) return;
+    const request = new AbortController();
+    void api<{ messages?: { role: string; text?: string }[] }>(`/api/sessions/${encodeURIComponent(session.key)}`,
+      { signal: request.signal, sessionStore: source }).then((page) => {
+      if (request.signal.aborted) return;
+      const result = previewOf(page.messages ?? [], action === "compare");
+      setRead({ source: sourceId, result });
+    }).catch(() => {
+      if (!request.signal.aborted) setRead({ source: sourceId, error: "원래 대화를 읽지 못했습니다. 다시 읽거나 대화 포함을 해제하세요." });
+    });
+    return () => request.abort();
+  }, [action, session.key, source, sourceId, wantsContext, withContext, opening]);
+
+  function showDestination(dst: Destination, draft?: string) {
+    if (!current()) return;
+    assertSessionStore(dst.session.key, dst.scope);
+    if (draft) setDraft(dst.session.key, mergeDraft(useUI.getState().drafts[dst.session.key] ?? "", draft));
+    setSessionKey(null);
+    if ((action === "compare" || action === "review") && window.innerWidth >= 768) openSession(dst.session.key, "other");
+    else openSession(dst.session.key);
+  }
+
+  async function buildOpening(send: boolean): Promise<Opening | undefined> {
+    if (!provider || !targetModel || !agent || !loaded) return;
     const scope = provider.storageScope ?? "";
-    const source = session.storageScope ?? "";
+    let workspace = session.workspace;
+    assertSessionStore(session.key, source);
+    if (action === "worktree") {
+      const branch = branchName.trim();
+      if (!worktree.current.requestId || worktree.current.branch !== branch) {
+        worktree.current = { branch, requestId: newRequestID() };
+      }
+      const result = await api<{ workspace: string }>(
+        `/api/workspaces/${encodeURIComponent(session.workspace)}/managed-worktrees`,
+        { method: "POST", body: { requestId: worktree.current.requestId, branch: branch || undefined } },
+      );
+      if (!result.workspace || result.workspace === session.workspace) throw new Error("새 Worktree의 등록 경로를 확인할 수 없습니다.");
+      workspace = result.workspace;
+    }
+    if (!current()) return;
+    assertSessionStore(session.key, source);
+    const titles = { review: "리뷰", compare: "비교", handoff: "이어가기", worktree: `워크트리 ${branchName.trim() || "병렬"}` };
+    return {
+      message, send, scope, source, epoch: provider.epoch, generation,
+      body: {
+        requestId: newRequestID(), project: session.project, workspace, provider: provider.id, model: targetModel, agent,
+        title: collaborationTitle(`[${titles[action]}] `, session.title),
+        ...(action === "review" && { reviewSource: session.key, reviewSourceStore: source }),
+      },
+    };
+  }
+
+  async function openTarget(plan: Opening): Promise<Destination | undefined> {
+    const { body, scope, source, epoch, generation } = plan;
+    assertSessionStore(session.key, source);
+    if (session.project !== body.project || (action !== "worktree" && session.workspace !== body.workspace)) {
+      throw new Error("원래 세션의 작업 경로가 달라졌습니다.");
+    }
+    const result = await api<Session>("/api/sessions", { method: "POST", sessionStore: scope, body });
+    if (!current()) return;
+    assertSessionStore(session.key, source);
+    if (!result.key || providerOfSessionKey(result.key) !== body.provider || result.key === session.key ||
+        (result.storageScope !== undefined && result.storageScope !== scope) ||
+        (result.project && result.project !== body.project) || (result.workspace && result.workspace !== body.workspace) ||
+        Boolean(result.readOnlyReview) !== (action === "review")) {
+      throw new Error("협업 세션을 확인할 수 없습니다.");
+    }
+    assertSessionStore(result.key, scope);
+    const previous = useAppStore.getState().sessionsByKey[result.key];
+    const target = {
+      ...result,
+      storageScope: scope, project: body.project, workspace: body.workspace, provider: body.provider,
+      model: result.model || body.model, title: result.title || body.title, status: result.status || "idle", updated: result.updated || Date.now(),
+    };
+    if (previous && (previous.project !== target.project || previous.workspace !== target.workspace)) {
+      throw new Error("협업 세션의 소속이 변경되었습니다.");
+    }
+    if (!previous) useAppStore.getState().upsertSession(target);
+    return { session: target, scope, epoch, generation };
+  }
+
+  async function execute(send: boolean) {
+    if (busy || !current()) return;
     setBusy(true);
+    setError("");
     try {
-      assertSessionStore(session.key, source);
-      let targetWorkspace = session.workspace;
-
-      // Optional: create a dedicated git worktree for parallel work
-      if (action === "worktree") {
-        const branch = branchName.trim();
-        if (!worktree.current.requestId || worktree.current.branch !== branch) {
-          worktree.current = { branch, requestId: newRequestID() };
-        }
-        const wt = await api<{ workspace: string }>(
-          `/api/workspaces/${encodeURIComponent(session.workspace)}/managed-worktrees`,
-          {
-            method: "POST",
-            body: {
-              requestId: worktree.current.requestId,
-              branch: branch || undefined,
-            },
-          },
-        );
-        if (!wt.workspace || wt.workspace === session.workspace) throw new Error("새 Worktree의 등록 경로를 확인할 수 없습니다.");
-        targetWorkspace = wt.workspace;
+      const plan = opening ?? await buildOpening(send);
+      if (!plan || !current()) return;
+      setOpening(plan);
+      const dst = created ?? await openTarget(plan);
+      if (!dst || !current()) return;
+      setCreated(dst);
+      assertSessionStore(session.key, plan.source);
+      assertSessionStore(dst.session.key, dst.scope);
+      if (!plan.send) {
+        showDestination(dst, plan.message);
+        return;
       }
-
+      const result = uncertain ? await checkDelivery(dst, uncertain) : await deliverFirst(dst, plan.message, current);
       if (!current()) return;
-      const titles: Record<CollabAction, string> = {
-        review: `[리뷰] ${session.title}`,
-        compare: `[비교] ${session.title}`,
-        handoff: `[이어가기] ${session.title}`,
-        worktree: `[워크트리 ${branchName.trim() || "병렬"}] ${session.title}`,
-      };
-
-      assertSessionStore(session.key, source);
-      const created = await api<Session>("/api/sessions", {
-        sessionStore: scope,
-        method: "POST",
-        body: {
-          project: session.project,
-          workspace: targetWorkspace,
-          ...(action === "review" ? { reviewSource: session.key } : {}),
-          ...(action === "review" && useAppStore.getState().features.includes("session-store-requests-v1")
-            ? { reviewSourceStore: source } : {}),
-          provider: provider.id,
-          model: targetModel,
-          agent,
-          title: titles[action],
-        },
-      });
-      assertSessionStore(session.key, source);
-      if (!current()) return;
-      if (!created.key || providerOfSessionKey(created.key) !== provider.id || created.key === session.key ||
-          (created.storageScope !== undefined && created.storageScope !== scope) ||
-          (action === "review" && !created.readOnlyReview)) {
-        throw new Error("협업 세션을 확인할 수 없습니다.");
-      }
-      assertSessionStore(created.key, scope);
-      useAppStore.getState().upsertSession({
-        ...created,
-        storageScope: scope,
-        project: created.project || session.project,
-        workspace: created.workspace || targetWorkspace,
-        provider: created.provider || provider.id,
-        model: created.model || targetModel,
-        title: created.title || titles[action],
-        status: created.status || "idle",
-        updated: created.updated || Date.now(),
-      });
-
-      let lastUserMsg = "";
-      let recentSummary = "";
-      if ((action === "compare" || action === "handoff") && !promptText.trim()) {
-        try {
-          const detail = await api<{ messages?: { role: string; text: string }[] }>(
-            `/api/sessions/${encodeURIComponent(session.key)}`,
-            { sessionStore: source },
-          );
-          const msgs = detail.messages ?? [];
-          lastUserMsg = [...msgs].reverse().find((m) => m.role === "user")?.text?.trim() ?? "";
-          recentSummary = msgs
-            .slice(-4)
-            .filter((m) => m.role === "user" || m.role === "assistant")
-            .map((m) => `${m.role === "user" ? "사용자" : "에이전트"}: ${m.text.slice(0, 350)}`)
-            .join("\n\n");
-        } catch (err) {
-          if (err instanceof ApiError && err.code === "session-store-changed") throw err;
-        }
-      }
-
-      const defaultPrompt: Record<CollabAction, string> = {
-        review: "현재 워크스페이스의 Git 변경 사항을 읽기 전용으로 꼼꼼히 리뷰해줘. 버그, 회귀 위험, 보안 및 설계 개선점을 우선순위별로 정리해줘.",
-        compare: lastUserMsg || "원래 세션과 동일한 주제로 대안적 해법과 트레이드오프를 비교해줘.",
-        handoff: recentSummary
-          ? `"${session.title}" 세션에서 진행하던 작업을 이어받아 마무리해줘.\n\n[최근 대화 맥락]\n${recentSummary}\n\n먼저 현재 워크스페이스 상태와 변경 내역을 확인해줘.`
-          : `"${session.title}" 세션에서 진행하던 작업을 이어받아 마무리해줘. 먼저 현재 워크스페이스 상태와 변경 내역을 확인해줘.`,
-        worktree: "이 독립 Git 워크트리에서 요청한 변경 작업을 안전하게 진행하고 테스트까지 검증해줘.",
-      };
-
-      if (!current()) return;
-      assertSessionStore(session.key, source);
-      assertSessionStore(created.key, scope);
-      const messageToSend = promptText.trim() || defaultPrompt[action];
-      if (action === "review" || promptText.trim() || (action === "compare" && Boolean(lastUserMsg))) {
-        const target = { project: session.project, workspace: targetWorkspace };
-        await api(`/api/sessions/${encodeURIComponent(created.key)}/prompt`, {
-          method: "POST",
-          // Nothing here reads the receipt afterwards: giving up early would
-          // show a failure for a prompt the Daemon still delivers, and a
-          // second try would open a second session.
-          timeoutMs: false,
-          sessionStore: scope,
-          body: buildNativePromptBody({
-            text: messageToSend,
-            requestId: newRequestID(),
-            session: target,
-            epoch: provider.epoch,
-            generation,
-          }),
-        }).catch((err) => {
-          if (!(err instanceof ApiError && err.code === WORKSPACE_PREPARING)) throw err;
-          if (!current()) return;
-          assertSessionStore(session.key, source);
-          assertSessionStore(created.key, scope);
-          // The new Worktree is prepared first; the prompt waits for that.
-          return api(`/api/sessions/${encodeURIComponent(created.key)}/queue`, {
-            method: "POST",
-            sessionStore: scope,
-            body: buildQueueMutation({ id: newRequestID(), session: target, epoch: provider.epoch, generation, action: "add", text: messageToSend }),
-          });
-        });
+      if (result.state === "unknown") {
+        setUncertain(result.attempt);
+        setError("첫 지시의 전송 여부를 확인하지 못했습니다. 확인 중에는 다시 보내지 않습니다.");
+      } else if (result.state === "rejected") {
+        setUncertain(undefined);
+        setError(result.reason);
       } else {
-        setDraft(created.key, messageToSend);
+        showDestination(dst);
+        toast(result.state === "queued" ? "준비가 끝나면 첫 지시를 전송합니다." : "협업 세션에 첫 지시를 전달했습니다.", "success");
       }
-
-      if (!current()) return;
-      assertSessionStore(created.key, scope);
-      setSessionKey(null);
-      // Auto-open side-by-side split view for Compare & Git Review on desktop!
-      if ((action === "compare" || action === "review") && window.innerWidth >= 768) {
-        openSession(created.key, "other");
-      } else {
-        openSession(created.key);
-      }
-      toast(`${provider.name}에서 협업 세션을 열었습니다`, "success");
     } catch (err) {
-      if (current()) toast("협업 세션 실행 실패", "error", err instanceof ApiError ? err.message : undefined);
+      if (!current()) return;
+      const reason = err instanceof Error ? err.message : "처리 결과를 확인하지 못했습니다.";
+      if (!created && err instanceof ApiError && [400, 403, 422].includes(err.status)) setOpening(undefined);
+      setError(reason);
+      toast("협업 요청을 확인하세요", "error", reason);
     } finally {
       setBusy(false);
     }
   }
+
 
   const actions: { id: CollabAction; label: string; desc: string; icon: React.ReactNode }[] = [
     { id: "review", label: "Git 변경 리뷰", desc: "도구 실행을 차단하고 현재 Git diff를 전달", icon: <SearchCode size={14} /> },
@@ -219,17 +226,23 @@ function Collaboration({ session }: { session: Session }) {
       open
       onOpenChange={(o) => { if (!o) setSessionKey(null); }}
       title="다른 Provider와 협업"
-      description="두 OpenCode V2 바이너리 간 1클릭 리뷰·비교·이어가기·병렬 실행을 시작합니다."
+      description="같은 프로젝트에서 새 세션을 엽니다. 전달할 범위와 첫 지시를 확인하세요."
       className="max-w-lg"
     >
-      <form onSubmit={execute} className="space-y-4">
+      <form onSubmit={(event) => event.preventDefault()} className="space-y-4">
         <div className="grid grid-cols-2 gap-2">
           {actions.map((a) => (
             <button
               key={a.id}
               type="button"
-              disabled={busy}
-              onClick={() => setAction(a.id)}
+              disabled={held}
+              onClick={() => {
+                if (action === a.id) return;
+                setAction(a.id);
+                setWithContext(a.id === "compare");
+                setRead(undefined);
+                setError("");
+              }}
               className={cn(
                 "text-left p-2.5 rounded-lg border transition-colors cursor-pointer space-y-1",
                 action === a.id
@@ -249,7 +262,7 @@ function Collaboration({ session }: { session: Session }) {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <div className="space-y-1">
             <label className="text-[12px] font-medium text-dim">대상 Provider</label>
-            <Select aria-label="대상 Provider" disabled={busy} value={provider?.id ?? ""} onChange={(e) => setTargetProvider(e.target.value)} className="w-full">
+            <Select aria-label="대상 Provider" disabled={held} value={provider?.id ?? ""} onChange={(e) => setTargetProvider(e.target.value)} className="w-full">
               {available.length === 0 && <option value="">사용 가능한 OpenCode 없음</option>}
               {available.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -260,7 +273,7 @@ function Collaboration({ session }: { session: Session }) {
           </div>
           <div className="space-y-1">
             <label className="text-[12px] font-medium text-dim">대상 모델</label>
-            <Select aria-label="대상 모델" disabled={busy} value={targetModel ?? ""} onChange={(e) => setTargetModel(e.target.value)} className="w-full font-mono">
+            <Select aria-label="대상 모델" disabled={held} value={targetModel ?? ""} onChange={(e) => setTargetModel(e.target.value)} className="w-full font-mono">
               {(provider?.models ?? []).map((m) => (
                 <option key={m} value={m}>{m}</option>
               ))}
@@ -271,27 +284,63 @@ function Collaboration({ session }: { session: Session }) {
         {action === "worktree" && (
           <div className="space-y-1">
             <label className="text-[12px] font-medium text-dim">새 Worktree 브랜치 이름</label>
-            <Input aria-label="새 Worktree 브랜치 이름" disabled={busy} value={branchName} onChange={(e) => setBranchName(e.target.value)} className="font-mono" placeholder="feat/my-experiment" />
+            <Input aria-label="새 Worktree 브랜치 이름" disabled={held} value={branchName} onChange={(e) => setBranchName(e.target.value)} className="font-mono" placeholder="feat/my-experiment" />
           </div>
         )}
 
+        {wantsContext && (
+          <div className="space-y-1 text-[12px]">
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={withContext} disabled={held}
+                onChange={(event) => { setWithContext(event.target.checked); setRead(undefined); }} />
+              {action === "compare" ? "마지막 사용자 질문 포함" : "최근 메시지 4개 중 사용자·에이전트 대화 포함"}
+            </label>
+            {!withContext ? <p className="text-dim">이전 대화는 전달하지 않습니다.</p> : selected?.error ? (
+              <div role="alert">{selected.error} <Button size="xs" onClick={() => setRefresh((n) => n + 1)}>다시 읽기</Button></div>
+            ) : selected?.result ? (
+              <p className="text-dim">
+                {selected.result.count ? `대화 ${selected.result.count}개 포함` : "포함할 대화가 없습니다."}
+                {action === "handoff" && " 메시지마다 앞 350자까지 전달합니다."}
+                {selected.result.short && " 긴 메시지의 뒷부분을 생략했습니다."}
+              </p>
+            ) : <p role="status">원래 대화를 확인하고 있습니다.</p>}
+          </div>
+        )}
         <div className="space-y-1">
-          <label className="text-[12px] font-medium text-dim">전달할 지시 (선택)</label>
-          <textarea
-            rows={3}
-            aria-label="전달할 지시"
-            disabled={busy}
-            value={promptText}
-            onChange={(e) => setPromptText(e.target.value)}
-            placeholder="비워두면 선택한 협업 유형에 맞는 기본 프롬프트를 사용합니다."
+          <label className="text-[12px] font-medium text-dim">
+            {withContext && selected?.result?.count ? "포함한 대화에 추가할 지시" : "전달할 지시"} (선택)
+          </label>
+          <textarea rows={2} aria-label="전달할 지시" disabled={held}
+            value={promptText} onChange={(e) => setPromptText(e.target.value)}
+            placeholder="비우면 아래 미리보기에 표시된 내용을 사용합니다."
             className="w-full rounded-md bg-bg border border-border px-2.5 py-2 text-[12.5px] text-text placeholder:text-faint focus:border-accent outline-none resize-none"
           />
         </div>
-
-        <div className="flex justify-end gap-2">
+        {loaded && (
+          <div className="space-y-1 text-[12px]">
+            <div className="font-medium">첫 지시 미리보기</div>
+            <pre data-collaboration-preview className="rounded-md bg-panel2 p-2.5 whitespace-pre-wrap break-all max-h-44 overflow-auto font-sans">{message}</pre>
+            {action === "review" && <p className="text-dim">전송할 때 현재 Git 변경 내역도 읽기 전용으로 전달합니다.</p>}
+          </div>
+        )}
+        {error && (
+          <div role="alert" className="space-y-1 rounded-md border border-warning/40 bg-warning/5 p-2.5 text-[12px] break-words">
+            {created && <p>협업 세션을 만들었습니다. 같은 세션을 사용합니다.</p>}
+            <p>{error}</p>
+            {opening && !created && <p>같은 요청 번호로 세션을 확인합니다. 이전 요청이 도착하지 않았다면 한 번만 생성합니다.</p>}
+          </div>
+        )}
+        <div className="flex flex-wrap justify-end gap-2">
           <Button variant="ghost" onClick={() => setSessionKey(null)}>취소</Button>
-          <Button type="submit" variant="primary" disabled={busy || !ready}>
-            <span>{busy ? "실행 중…" : "협업 시작"}</span>
+          {created && (
+            <Button disabled={busy} onClick={() => {
+              try { showDestination(created, uncertain ? undefined : message); }
+              catch { setError("세션의 저장소가 바뀌었습니다. 세션 목록에서 다시 확인하세요."); }
+            }}>{uncertain ? "만든 세션 열기" : "이 세션에서 초안 열기"}</Button>
+          )}
+          {!opening && <Button disabled={busy || !ready || !loaded} onClick={() => void execute(false)}>초안 열기</Button>}
+          <Button variant="primary" disabled={busy || (!opening && (!ready || !loaded))} onClick={() => void execute(true)}>
+            <span>{busy ? "실행 중…" : uncertain ? "전송 결과 확인" : created ? "전송 다시 시도" : opening ? "세션 생성 다시 확인" : "지금 전송"}</span>
             <ArrowRight size={13} />
           </Button>
         </div>

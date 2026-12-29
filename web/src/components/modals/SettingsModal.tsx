@@ -5,6 +5,7 @@ import { EXTERNAL_EDITOR_OPTIONS, type ExternalEditorPreset } from "../../lib/ex
 import type { LocalePreference } from "../../lib/i18n";
 import { useT } from "../../lib/use-t";
 import { cn } from "../../lib/utils";
+import { useUIGuide } from "../../store/ui-guide";
 import { useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
 import { useUI, type ThemeMode } from "../../store/ui-store";
@@ -38,8 +39,7 @@ export function SettingsModal() {
   const setReducedMotion = useUI((s) => s.setReducedMotion);
   const desktopNotifications = useUI((s) => s.desktopNotifications);
   const setDesktopNotifications = useUI((s) => s.setDesktopNotifications);
-  const richUIGuide = useUI((s) => s.richUIGuide);
-  const setRichUIGuide = useUI((s) => s.setRichUIGuide);
+  const guide = useUIGuide("", open);
   const externalEditor = useUI((s) => s.externalEditor);
   const setExternalEditor = useUI((s) => s.setExternalEditor);
   const externalEditorTemplate = useUI((s) => s.externalEditorTemplate);
@@ -48,13 +48,6 @@ export function SettingsModal() {
   const openProviders = useUI((s) => s.openProviders);
   const setPresetsDialog = useUI((s) => s.setPresetsDialog);
   const setShortcutsOpen = useUI((s) => s.setShortcutsOpen);
-
-  function toggleRichUIGuide(next: boolean) {
-    setRichUIGuide(next);
-    if (features.includes("a2ui-rich-v2")) {
-      void api("/api/ui-guide", { method: "PUT", body: { enabled: next } }).catch(() => undefined);
-    }
-  }
 
   async function toggleNotifications(next: boolean) {
     if (!next) {
@@ -222,11 +215,17 @@ export function SettingsModal() {
               <LayoutGrid size={13} /> {t("settings.richUI.title")}
             </div>
             <Switch
-              checked={richUIGuide}
-              onChange={toggleRichUIGuide}
+              checked={guide.enabled}
+              disabled={!guide.ready || guide.busy}
+              onChange={(next) => void guide.set(next)}
               label={t("settings.richUI.label")}
               description={t("settings.richUI.desc")}
             />
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-dim">
+              {!guide.supported ? "현재 Daemon이 지원하지 않는 설정입니다." :
+                guide.failed ? <><span role="alert">현재 설정을 확인하지 못했습니다.</span><Button size="xs" disabled={guide.busy} onClick={guide.retry}>다시 확인</Button></> :
+                guide.busy ? "가이드 상태 확인 중…" : "현재 Daemon에 적용됩니다. 재시작하면 기본값으로 돌아갑니다."}
+            </div>
           </div>
           <div className="pt-2 border-t border-border/70">
             <div className="flex items-center gap-1.5 text-[12px] font-semibold text-dim mb-2">

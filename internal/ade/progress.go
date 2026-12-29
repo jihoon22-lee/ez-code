@@ -166,6 +166,16 @@ func (s *State) observeProgressRow(row Session) {
 	case executing(row.Status):
 		r = s.progressOf(row, now)
 		r.cut = false
+		// A list can beat the start of a run caused by a stopped
+		// agent returning. Opening it here would discard the agents,
+		// lose the interruption and report a completion on the next
+		// idle list. Let the start event identify and interrupt it.
+		if r.stopped && r.tracker.Woken(now) {
+			if r.again == 0 {
+				r.again = now
+			}
+			return
+		}
 	case r == nil:
 		return
 	case row.Cut:
