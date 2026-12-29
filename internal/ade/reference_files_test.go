@@ -267,3 +267,37 @@ func TestParentPickerCanSelectItsOwnChildSessionFile(t *testing.T) {
 		t.Fatal(w.Code, w.Body)
 	}
 }
+
+// The file and its contents stay put while a child becomes a Project.
+// The parent's approval card can no longer describe the transfer.
+func TestRegisteringAChildWhileAFileTransferIsPending(t *testing.T) {
+	f := newScopeFixture(t)
+	dir := filepath.Join(f.b1, "api")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, dir, "notes", "unchanged")
+	id := token()[:32]
+	refs := []obj{{"kind": "file", "workspace": "b1", "value": "api/notes"}}
+	ask := func(project, workspace, path string) string {
+		t.Helper()
+		w := f.transferPrompt(id, "참조", refs)
+		approval := w.Header().Get("Ez-Approval")
+		card, ok := f.s.transfers.get(f.row.Key, approval)
+		if w.Code != http.StatusConflict || !ok || card.Target != project || card.SourceWorkspace != workspace || card.Value != path {
+			t.Fatalf("expected %s/%s/%s, got %s/%s/%s (%d)", project, workspace, path, card.Target, card.SourceWorkspace, card.Value, w.Code)
+		}
+		return approval
+	}
+	before := ask("b", "b1", "api/notes")
+	f.s.mu.Lock()
+	f.s.projects["nested"] = Project{ID: "nested", Name: "API", Directory: dir, Workspaces: []Workspace{{ID: "inside", Directory: dir}}}
+	f.s.projectScope.index(f.s.scopeRegistryLocked())
+	f.s.mu.Unlock()
+	if w := f.post("/api/sessions/"+f.row.Key+"/boundary/"+before, obj{"action": "once"}); w.Code != http.StatusConflict {
+		t.Fatal("the earlier card was still usable", w.Code)
+	}
+	if after := ask("nested", "inside", "notes"); after == before || f.receipts() != 0 {
+		t.Fatal("a change of owner did not require new consent")
+	}
+}
