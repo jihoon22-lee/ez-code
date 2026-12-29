@@ -4,9 +4,17 @@
 
 [한국어 README](README.md) · [5-Minute Quickstart](docs/guides/getting-started.md) · [Provider Guide](docs/guides/providers.md) · [Mobile & Tailscale](docs/guides/mobile-tailscale.md) · [Troubleshooting](docs/guides/troubleshooting.md) · [Compatibility Matrix](docs/compatibility.en.md)
 
+## New in v0.14.2
+
+OpenCode can distinguish nested projects and registered Git worktrees when its permission hook is active. For access to another project, review the provider, direction and path, then choose which operations to remember. Revoke a grant in the source project's settings. OpenCode policies and separate consent for sharing content remain in effect.
+
+For OpenCode 2.3.2, check the provider’s compatibility report and the boundary status of the workspace. We tested this version separately. It is outside the five releases with pinned checksums. Enabling the boundary plugin alone leaves trust unchanged. Check the binary’s source and your organization’s policy before opting in.
+
+The release also helps protect unsaved edits, shows message and attachment limits, and improves search, budgets, scheduling and terminal history. See the [release notes](release-notes/v0.14.2.md) and [verification record](ROADMAP.md). Upgrade the Daemon first, then the Gateway, and refresh open browser tabs.
+
 ## GitHub Enterprise
 
-In the next release, add the GitHub web domain under **Settings → GitHub servers**. The default remains `github.com`. For private repositories, use the host PC’s [GitHub CLI login](https://cli.github.com/manual/gh_auth_login) for that domain, for example `gh auth login --hostname git.corp.example`. Check the connection in Settings, then choose the server when cloning over HTTPS or open an existing project with an HTTPS or SSH `origin`.
+Add the GitHub web domain under **Settings → GitHub servers**. The default remains `github.com`. For private repositories, use the host PC’s [GitHub CLI login](https://cli.github.com/manual/gh_auth_login) for that domain, for example `gh auth login --hostname git.corp.example`. Check the connection in Settings, then choose the server when cloning over HTTPS or open an existing project with an HTTPS or SSH `origin`.
 
 Automatic PR and CI reads are a separate project setting. Creating a PR also turns them on for the selected server. Removing the server disables those reads, preserves local files and task links, and leaves the CLI login untouched. The server list is shared by browsers paired to the same Daemon. See the [Korean setup guide](README.md#사내-github-서버-연결) for details.
 

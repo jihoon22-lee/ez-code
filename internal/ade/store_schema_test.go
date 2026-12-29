@@ -175,7 +175,7 @@ func storeSchemaLosses(earlier, later storeSchema) []string {
 // The published releases a Daemon may be rolled back to on a registry this
 // tree opened. Each record was read from a database the published Daemon of
 // that release created in a throwaway root (see TestRecordStoreSchema).
-var previousStoreReleases = []string{"0.8.1", "0.9.0", "0.9.1", "0.11.0", "0.12.0", "0.13.0"}
+var previousStoreReleases = []string{"0.8.1", "0.9.0", "0.9.1", "0.11.0", "0.12.0", "0.13.0", "0.14.1"}
 
 func previousStoreSchema(t *testing.T, release string) storeSchema {
 	t.Helper()
@@ -296,16 +296,20 @@ func storeSchemaDiff(want, got storeSchema) []string {
 	return diff
 }
 
-// expectedStoreSchema is the record of this tree as this build declares it:
-// without FTS5 there is no message_search_terms.
+// Only the two FTS5 search indexes are optional. Older releases had
+// message_search_terms alone. Neither the source text nor any other
+// table is optional in the plain SQLite build.
+func omittedSearchTable(o storeObject) bool {
+	return !storeHasFTS5 && o.Type == "table" &&
+		(o.Name == "message_search_terms" || o.Name == "message_chunks_fts") &&
+		strings.HasPrefix(o.SQL, "CREATE VIRTUAL TABLE ") && strings.Contains(o.SQL, " USING fts5(")
+}
+
+// expectedStoreSchema is the record of this tree as this build declares it.
 func expectedStoreSchema(t *testing.T, name string) storeSchema {
 	t.Helper()
 	schema := recordedStoreSchema(t, name)
-	if !storeHasFTS5 {
-		schema.Objects = slices.DeleteFunc(schema.Objects, func(o storeObject) bool {
-			return o.Name == "message_search_terms" || o.Name == "message_chunks_fts"
-		})
-	}
+	schema.Objects = slices.DeleteFunc(schema.Objects, omittedSearchTable)
 	return schema
 }
 
@@ -369,13 +373,14 @@ func openPreviousStore(t *testing.T, previous storeSchema) {
 		t.Fatal(err)
 	}
 	// Tables before the indexes on them; a build without FTS5 cannot create
-	// the virtual table.
-	var tables, indexes []string
+	// virtual search tables. Expect only those absent from this fixture.
+	var tables, indexes, want []string
 	for _, o := range previous.Objects {
 		switch {
 		case o.Type == "index":
 			indexes = append(indexes, o.SQL)
-		case strings.HasPrefix(o.SQL, "CREATE VIRTUAL TABLE") && !storeHasFTS5:
+		case omittedSearchTable(o):
+			want = append(want, "table "+o.Name+" is gone")
 		default:
 			tables = append(tables, o.SQL)
 		}
@@ -404,10 +409,7 @@ func openPreviousStore(t *testing.T, previous storeSchema) {
 	if got.UserVersion != 6 {
 		t.Fatalf("user_version %d: a v0.7.1 Daemon refuses anything above 6", got.UserVersion)
 	}
-	var want []string
-	if !storeHasFTS5 {
-		want = []string{"table message_search_terms is gone"}
-	}
+	slices.Sort(want)
 	if losses := storeSchemaLosses(previous, got); !reflect.DeepEqual(losses, want) {
 		t.Fatalf("the store lost what v%s declares: %q, want %q", previous.Release, losses, want)
 	}

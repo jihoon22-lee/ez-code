@@ -183,6 +183,9 @@ print(json.dumps(g.env("` + os.Getenv("PATH") + `")))`)
 	if err := json.Unmarshal([]byte(raw), &env); err != nil {
 		t.Fatal(err)
 	}
+	if env["HOME"] != filepath.Join(root, "home") {
+		t.Fatal("GitHub fixture must use its own home")
+	}
 	for key, value := range env {
 		t.Setenv(key, value)
 	}
@@ -227,7 +230,9 @@ func TestFromAChangeToAMergedPull(t *testing.T) {
 	if err := errors.Join(os.WriteFile(ignored, []byte("*.local\n"), 0o600), os.WriteFile(filepath.Join(f.repo, "keys.local"), []byte("private\n"), 0o600)); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("git", "config", "--global", "core.excludesFile", "~/ignored")
+	// --global can follow an inherited GIT_CONFIG_GLOBAL outside the fixture.
+	config := filepath.Join(os.Getenv("HOME"), ".gitconfig")
+	cmd := exec.Command("git", "config", "--file", config, "core.excludesFile", "~/ignored")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}

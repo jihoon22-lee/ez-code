@@ -301,12 +301,18 @@ func (c *shellPath) get(ctx context.Context) string {
 	if time.Now().Before(c.until) {
 		return c.path
 	}
-	c.path = askShellPath(ctx)
-	c.until = time.Now().Add(shellPathKept)
-	return c.path
+	path := askShellPath(ctx)
+	// A caller giving up did not establish the next command's PATH.
+	if ctx.Err() == nil {
+		c.path, c.until = path, time.Now().Add(shellPathKept)
+	}
+	return path
 }
 
 func askShellPath(ctx context.Context) string {
+	if ctx.Err() != nil {
+		return ""
+	}
 	if shell, _ := resolveTerminalShell(); shell != os.Getenv("SHELL") {
 		return ""
 	}
@@ -325,13 +331,26 @@ func askShellPath(ctx context.Context) string {
 	}
 	ctx, cancel := context.WithTimeout(ctx, shellPathWait)
 	defer cancel()
-	defer context.AfterFunc(ctx, p.Stop)()
-	var printed strings.Builder
-	_, _ = io.Copy(&printed, io.LimitReader(p, 256<<10))
-	p.Stop()
-	_, _ = p.Wait()
+	// A shell can ignore termination until the helper's grace period
+	// expires. Stop on cancellation and let the reader finish reaping
+	// the helper without holding up the cancelled caller or its cache.
+	result := make(chan string, 1)
+	go func() {
+		var printed strings.Builder
+		_, _ = io.Copy(&printed, io.LimitReader(p, 256<<10))
+		p.Stop()
+		_, _ = p.Wait()
+		result <- printed.String()
+	}()
+	var output string
+	select {
+	case <-ctx.Done():
+		p.Stop()
+		return ""
+	case output = <-result:
+	}
 	// A shell can print more than was asked for, before and after.
-	_, rest, _ := strings.Cut(printed.String(), shellPathMark)
+	_, rest, _ := strings.Cut(output, shellPathMark)
 	path, _, ended := strings.Cut(rest, shellPathMark)
 	if !ended {
 		return ""

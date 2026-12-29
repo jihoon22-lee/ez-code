@@ -84,6 +84,17 @@ for (const [size, viewport] of [
     await openPrivateBrowser(page);
     const { dialog, press, card, row, status, look, write } = screens(page, size);
 
+    if (repository.startsWith("git.corp.example/")) {
+      await press("설정");
+      await press(/^GitHub 서버/);
+      await expect(page.getByRole("button", { name: "github.com 연결 확인", exact: true })).toBeVisible();
+      await press("git.corp.example 연결 확인");
+      await expect(page.getByText("gh 로그인 확인 완료", { exact: true })).toBeVisible();
+      await look("0-github-server");
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+    }
+
     // ez-code asks GitHub every two minutes; the user need not wait for that.
     const untilCI = (says: string) =>
       expect(async () => {

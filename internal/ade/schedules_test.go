@@ -2167,3 +2167,64 @@ func TestScheduleNoticesAreAnnouncedToTheBrowserOnly(t *testing.T) {
 		t.Fatal("the Gateway requires schedule-attention-v1 of its Daemon")
 	}
 }
+
+// A due time just before the previous turn ends. Only automatic interval
+// messages skip it. One-off, calendar and manual sends wait in the queue.
+func TestScheduleBusySessionPolicyAndDelivery(t *testing.T) {
+	for _, mode := range []string{"once", "daily", "interval", "manual"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newScheduleFixture(t)
+			opts := obj{}
+			switch mode {
+			case "once":
+				opts = obj{"repeat": "once", "at": f.now().Add(time.Hour).UnixMilli(), "minute": 0}
+			case "interval", "manual":
+				opts = obj{"repeat": "interval", "every": 30, "minute": 0}
+			}
+			sc := f.create(t, sessionSchedule(opts))
+			f.s.mu.Lock()
+			f.s.submitting[f.queueFixture.row.Key] = true
+			f.s.mu.Unlock()
+			if mode == "manual" {
+				w := f.call(t, http.MethodPost, "/api/schedules/"+sc.ID+"/run", nil)
+				if w.Code != http.StatusOK {
+					t.Fatalf("run: %d %s", w.Code, w.Body)
+				}
+			} else {
+				f.at(time.UnixMilli(sc.Next))
+				f.step(t)
+			}
+			got := f.row(t, sc.ID)
+			rows := f.queueRows(t)
+			if mode == "interval" {
+				if got.LastStatus != "passed" || !strings.Contains(got.LastDetail, "아직 작업 중") || len(rows) > 0 {
+					t.Fatalf("wanted a skipped run: %+v queue %+v", got, rows)
+				}
+				f.turnEnds()
+				f.step(t)
+				if len(f.queueRows(t)) > 0 || f.native.sent() != 0 {
+					t.Fatal("a skipped message was sent late")
+				}
+				f.at(time.UnixMilli(got.Next))
+				f.step(t)
+				got, rows = f.row(t, sc.ID), f.queueRows(t)
+			}
+			if got.LastStatus != "queued" || len(rows) != 1 {
+				t.Fatalf("wanted one queued message: %+v queue %+v", got, rows)
+			}
+			id := rows[0].ID
+			if mode != "interval" {
+				f.drain(t, id)
+				if f.native.sent() != 0 || f.state(t, id) != "waiting" {
+					t.Fatal("sent before the session became free")
+				}
+				f.turnEnds()
+			}
+			f.drain(t, id)
+			f.drain(t, id)
+			if f.native.sent() != 1 || f.receipts(t) != 1 || len(f.queueRows(t)) != 0 {
+				t.Fatalf("writes %d, receipts %d, queue %+v", f.native.sent(), f.receipts(t), f.queueRows(t))
+			}
+		})
+	}
+}

@@ -1,14 +1,14 @@
-# ez-code 사용성 후속 작업
+# ez-code v0.14.2 사용성 조사와 회귀 시험
 
 [조사 기준 0a3d78d](https://github.com/jihoon22-lee/ez-code/commit/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77)에서 13개 영역의 64건을 확인했다. 첫 조사에서 코드만 검토한 B09·B12·B16·U03·H02는 [a433f58](https://github.com/jihoon22-lee/ez-code/commit/a433f58576d329cc7a66e2e1091bf7590544aa83)을 기준으로 추가 시험에서 재현했다. 항목별 주된 확인 방법은 격리 실행 22건, 격리 API 9건, 화면 컴포넌트 33건이다. 컴포넌트와 모의 응답 시험은 해당 조건을 검증하며 다른 환경에서의 발생 빈도를 나타내지 않는다.
 
 OpenCode 2.3.2는 프로젝트 경계 검증에 사용한 환경 중 하나다. B03·B05·B06·B15에는 OpenCode 연동 조건이 있고, B09는 다른 Provider가 처리하는 응답의 수명도 다룬다. Git, 편집기, 프로젝트, 메시지, 예약, 업데이트 등은 기능별로 확인한다. 프로젝트 접근 동의와 파일·대화 내용 전달 동의는 구분한다.
 
-## 착수 순서
+## 변경과 검증 기록
 
-G06은 GitHub 서버 등록과 함께 수정했다. 나머지 63건은 아래 묶음별로 검증 결과를 기록한다. P0는 저장 내용이나 대상을 잃을 수 있는 경우다. P1은 반복이나 덮어쓰기로 작업을 막는 문제, P2는 범위와 결과를 오인하게 하는 문제, P3는 안내와 조작의 일관성 문제다. 원래 조사 번호와 우선순위를 유지한다.
+G06은 GitHub 서버 등록과 함께 수정했다. 나머지 63건은 아래 묶음별로 처리했다. [기능별 변경·검증 결과와 한계](../../ROADMAP.md)를 함께 참조한다. P0는 저장 내용이나 대상을 잃을 수 있는 경우다. P1은 반복이나 덮어쓰기로 작업을 막는 문제, P2는 범위와 결과를 오인하게 하는 문제, P3는 안내와 조작의 일관성 문제다. 원래 조사 번호와 우선순위를 유지한다.
 
-각 묶음은 직전 PR을 병합한 최신 main에서 분기한다. 코드 위치는 조사 시점에 고정한 링크다. 관련 번호는 같이 확인할 동작을 가리킨다. 변경 전 재현을 확인하고 수정한 후 같은 조건과 정상 조건을 모두 시험한다. 화면 변경은 격리 인스턴스의 데스크톱·모바일을 검토한다. 관련 Go race·웹 테스트, 버전별 계약 검증 결과와 한계를 ROADMAP에 남긴다. 병합 전 최신 커밋의 필수 CI를 확인한다.
+코드 위치는 조사 시점에 고정한 링크다. 관련 번호는 같이 확인할 동작을 가리킨다. 각 항목의 관찰은 수정 전 증상이며, 완료 조건과 회귀 시험은 같은 문제의 재발을 확인할 때 사용한다.
 
 - [GH · GitHub 서버와 목록](#gh) — G06
 - [Q01 · Git 파일과 스태시 보존](#q01) — G01 · G04 · G02 · G03
@@ -901,7 +901,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P2 · 예약 시 세션이 바쁘면 기다리는지 건너뛰는지 설명이 충돌함**
 
-컴포넌트 · 수정 준비
+컴포넌트 · v0.14.2 수정·검증
 
 [`ScheduleDialog.tsx:109`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/schedules/ScheduleDialog.tsx#L109) · [`RepeatFields.tsx:117`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/schedules/RepeatFields.tsx#L117)
 
@@ -914,7 +914,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P2 · 예약 메시지를 고치다 창을 닫으면 편집본이 사라짐**
 
-컴포넌트 · 수정 준비 · 관련 S01
+컴포넌트 · v0.14.2 수정·검증 · 관련 S01
 
 [`ScheduleDialog.tsx:58`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/schedules/ScheduleDialog.tsx#L58) · [`SchedulesView.tsx:264`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/schedules/SchedulesView.tsx#L264)
 
@@ -927,7 +927,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P3 · 이미 종료된 터미널 한 개도 ‘다른 터미널 닫기’에서만 재확인**
 
-컴포넌트 · 수정 준비
+컴포넌트 · v0.14.2 수정·검증
 
 [`TerminalPanel.tsx:1320`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/tools/TerminalPanel.tsx#L1320) · [`terminal-state.ts:171`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/tools/terminal-state.ts#L171)
 
@@ -940,7 +940,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P2 · 오래 숨겨 둔 터미널의 출력 조회 오류를 출력 없음으로 표시**
 
-컴포넌트 · 수정 준비
+컴포넌트 · v0.14.2 수정·검증
 
 [`TerminalPanel.tsx:1085`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/tools/TerminalPanel.tsx#L1085)
 
