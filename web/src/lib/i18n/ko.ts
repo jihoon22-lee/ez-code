@@ -82,10 +82,10 @@ export const koMessages = {
   "updater.title": "앱 버전 · 업데이트",
   "updater.checkRemote": "최신 버전 확인",
   "updater.running": "현재 실행 중: {version}",
-  "updater.ready": "교체 가능",
+  "updater.ready": "확인 시점에 차단 항목 없음",
   "updater.waiting": "대기 중 ({count})",
-  "updater.drainHeading": "무중단 교체 준비 (Drain 모드)",
-  "updater.drainLabel": "신규 작업 수락 일시 중지 (Drain)",
+  "updater.drainHeading": "새 작업 관리",
+  "updater.drainLabel": "신규 작업 수락 일시 중지",
 
   // Budget & Pricing
   "budget.title": "개인 지출 예산 · 로컬 비용 추정",

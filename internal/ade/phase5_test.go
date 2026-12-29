@@ -54,13 +54,10 @@ func TestUpdaterRoutesStagedAndOptInRemoteAndDrain(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("EZ_CODE_INSTANCE_ROOT", root)
 	stagedDir := filepath.Join(root, "releases", "v0.14.0")
-	if err := os.MkdirAll(filepath.Join(stagedDir, "bin"), 0755); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.MkdirAll(filepath.Join(stagedDir, "web"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(stagedDir, "bin", "ez-code"), []byte("bin"), 0755); err != nil {
+	if err := os.WriteFile(filepath.Join(stagedDir, "ez-code"), []byte("bin"), 0755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(stagedDir, "web", "index.html"), []byte("<html/>"), 0644); err != nil {
@@ -101,7 +98,7 @@ func TestUpdaterRoutesStagedAndOptInRemoteAndDrain(t *testing.T) {
 
 	// Stage validation verifies staged release and returns switch command.
 	w = doJSONReq(t, mux, "POST", "/api/system/updates/stage", obj{"version": "v0.14.0"})
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `--drain`) {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `release activate daemon v0.14.0 --drain`) || !strings.Contains(w.Body.String(), `release activate gateway v0.14.0`) {
 		t.Fatalf("stage check = %d body=%s", w.Code, w.Body.String())
 	}
 

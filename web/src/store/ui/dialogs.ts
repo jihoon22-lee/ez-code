@@ -7,6 +7,7 @@ export type CollabAction = "review" | "compare" | "handoff" | "worktree";
 export interface DialogsSlice {
   commandPaletteOpen: boolean;
   settingsOpen: boolean;
+  settingsSection: "update" | undefined;
   attentionOpen: boolean;
   diffReviewOpen: boolean;
   addProjectOpen: boolean;
@@ -19,7 +20,7 @@ export interface DialogsSlice {
   /** Which collaboration the dialog starts on. */
   collaborateAction: CollabAction;
   setCommandPaletteOpen: (open: boolean) => void;
-  setSettingsOpen: (open: boolean) => void;
+  setSettingsOpen: (open: boolean, section?: "update") => void;
   setAttentionOpen: (open: boolean) => void;
   setDiffReviewOpen: (open: boolean) => void;
   setAddProjectOpen: (open: boolean) => void;
@@ -33,6 +34,7 @@ export interface DialogsSlice {
 export const createDialogsSlice: UISlice<DialogsSlice> = (set) => ({
   commandPaletteOpen: false,
   settingsOpen: false,
+  settingsSection: undefined,
   attentionOpen: false,
   diffReviewOpen: false,
   addProjectOpen: false,
@@ -43,7 +45,7 @@ export const createDialogsSlice: UISlice<DialogsSlice> = (set) => ({
   collaborateSessionKey: null,
   collaborateAction: "review",
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
-  setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+  setSettingsOpen: (settingsOpen, settingsSection) => set({ settingsOpen, settingsSection }),
   setAttentionOpen: (attentionOpen) => set({ attentionOpen }),
   setDiffReviewOpen: (diffReviewOpen) => set({ diffReviewOpen }),
   setAddProjectOpen: (addProjectOpen) => set({ addProjectOpen }),
@@ -57,6 +59,6 @@ export const createDialogsSlice: UISlice<DialogsSlice> = (set) => ({
 // What other concerns change here, inside their own single update.
 
 /** The providers screen opens from the settings dialog, which closes. */
-export const SETTINGS_CLOSED = { settingsOpen: false } as const satisfies Partial<DialogsSlice>;
+export const SETTINGS_CLOSED = { settingsOpen: false, settingsSection: undefined } as const satisfies Partial<DialogsSlice>;
 /** A schedule's edit dialog opens from its notice in the attention dialog, which closes. */
 export const ATTENTION_CLOSED = { attentionOpen: false } as const satisfies Partial<DialogsSlice>;

@@ -21,7 +21,7 @@ describe("QrPairSection", () => {
 
   it("issues a one-time pair code and renders a local SVG QR code", async () => {
     await render(<QrPairSection />);
-    await click("QR 코드 발급");
+    await click("연결 코드 발급");
     expect(writes()[0].url).toBe("/auth/pair-code");
     expect(document.querySelector('svg[aria-label="브라우저 페어링 QR 코드"] path')).toBeTruthy();
     expect(document.body.textContent).toContain("0123456789abcdef01234567");

@@ -658,7 +658,8 @@ def pending(root):
 
 # A disposable instance can end a switch at a named point to rehearse
 # recovery: EZ_CODE_TEST_RELEASE_INTERRUPT=<role>:<point>:<KILL|TERM|HUP|INT>.
-# The points are the journal phases plus "started" (candidate Daemon is up but
+# The points are the journal phases plus "drained" (ready, before freeze),
+# "started" (candidate Daemon is up but
 # not yet accepted) and, in a recovery, "resumed" (previous Daemon is up and
 # frozen) and "thawed" (it admits work, the journal is still there). The
 # phase "restored" is written by a recovery: the registry is back, no Daemon
@@ -853,25 +854,18 @@ def drain_until_ready(token, timeout_sec, allow_detached=False):
     path = "/ipc/update/drain" + ("?allowDetachedTerminals=1" if allow_detached else "")
     deadline = time.monotonic() + max(1, timeout_sec)
     last_msg = None
-    try:
-        while True:
-            info = daemon_json(path, timeout=25)
-            if info.get("ready"):
-                return
-            blockers = info.get("blockers") or []
-            msg = "Drain waiting for active work: " + "; ".join(blockers)
-            if msg != last_msg:
-                print(msg, flush=True)
-                last_msg = msg
-            if time.monotonic() >= deadline:
-                raise RuntimeError("Daemon drain timed out: " + "; ".join(blockers))
-            time.sleep(1)
-    except BaseException:
-        try:
-            drain_control("stop", token)
-        except Exception:
-            pass
-        raise
+    while True:
+        info = daemon_json(path, timeout=25)
+        if info.get("ready"):
+            return
+        blockers = info.get("blockers") or []
+        msg = "Drain waiting for active work: " + "; ".join(blockers)
+        if msg != last_msg:
+            print(msg, flush=True)
+            last_msg = msg
+        if time.monotonic() >= deadline:
+            raise RuntimeError("Daemon drain timed out: " + "; ".join(blockers))
+        time.sleep(1)
 
 
 def provider_states():
@@ -1344,10 +1338,9 @@ def activate_daemon(
         and "detached-pty-v1" in ipc["provides"]
     )
     token = secrets.token_hex(32)
-    if drain and "update-drain-v1" in current_ipc["provides"]:
-        drain_until_ready(token, drain_timeout, allow_detached=allow_detached)
-    # Check before a write fence so an active job is never interrupted.
-    update_ready(allow_detached=allow_detached)
+    draining = drain and "update-drain-v1" in current_ipc["provides"]
+    if not draining:
+        update_ready(allow_detached=allow_detached)
     if rollback:
         receipt = previous.get("rollback")
         require(
@@ -1379,7 +1372,15 @@ def activate_daemon(
     }
     cfg = dev.access()
     try:
+        # Persist the owner before even starting to wait. If the command
+        # ends between the two readiness checks, recovery must still be
+        # able to release its drain without asking a browser to override it.
+        transaction["drain"] = draining
         save_transaction(root, transaction, "draining")
+        if draining:
+            drain_until_ready(token, drain_timeout, allow_detached=allow_detached)
+            test_interrupt("daemon", "drained")
+            update_ready(allow_detached=allow_detached)
         wait(
             lambda: admission("freeze", token),
             12,
@@ -1530,6 +1531,10 @@ def recover_switch(dev):
             "Daemon no longer matches the previous release",
         )
         thaw("Previous Daemon remains frozen")
+        if tx.get("drain") and checkpoint().get("draining"):
+            # The owner is checked by the old Daemon. A different owner
+            # keeps control of its own update.
+            drain_control("stop", tx["token"])
         clear_transaction(root)
         return
     if tx["phase"] == "restored":

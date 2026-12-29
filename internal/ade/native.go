@@ -160,7 +160,7 @@ type Provider struct {
 
 // observeNativeRequest is set by the package's tests, which fail when a
 // request they drove is not in the contract. It is nil in a running Daemon.
-var observeNativeRequest func(method, endpoint string)
+var observeNativeRequest func(p *Provider, method, endpoint string)
 
 func (p *Provider) call(ctx context.Context, method, path string, body any) (any, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -224,7 +224,7 @@ func (p *Provider) request(ctx context.Context, method, path string, body io.Rea
 	}
 	p.requests.note(method, endpoint)
 	if observeNativeRequest != nil {
-		observeNativeRequest(method, endpoint)
+		observeNativeRequest(p, method, endpoint)
 	}
 	r, err := p.client.Do(req)
 	if err != nil {

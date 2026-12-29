@@ -701,7 +701,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P2 · 업데이트 준비만 켜도 새 요청이 막히며 기다리면 자동 업데이트될 것처럼 보임**
 
-격리 API · 수정 준비
+격리 API · v0.14.2 수정·검증
 
 [`updater_routes.go:227`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/updater_routes.go#L227) · [`update_admission.go:87`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/update_admission.go#L87)
 
@@ -714,7 +714,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P2 · 같은 PC에서만 쓰는 localhost 주소도 스마트폰 연결용 QR로 표시**
 
-컴포넌트 · 수정 준비
+컴포넌트 · v0.14.2 수정·검증
 
 [`QrPairSection.tsx:30`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/settings/QrPairSection.tsx#L30) · [`browser_sessions.go:560`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/browser_sessions.go#L560)
 
@@ -727,7 +727,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P3 · 유효 시간이 지난 연결 코드도 정상인 것처럼 남아 있음**
 
-컴포넌트 · 수정 준비 · 관련 I03
+컴포넌트 · v0.14.2 수정·검증 · 관련 I03
 
 [`QrPairSection.tsx:18`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/settings/QrPairSection.tsx#L18) · [`browser_sessions.go:557`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/browser_sessions.go#L557)
 
@@ -740,7 +740,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P3 · 최신 버전 확인이 실패해도 아무 변화가 없음**
 
-컴포넌트 · 수정 준비 · 관련 I02
+컴포넌트 · v0.14.2 수정·검증 · 관련 I02
 
 [`UpdateSection.tsx:42`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/settings/UpdateSection.tsx#L42)
 
