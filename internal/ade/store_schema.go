@@ -383,6 +383,10 @@ var registrySteps = []storeStep{
 		CREATE INDEX IF NOT EXISTS idx_shared_values_revision ON shared_values(revision);
 		CREATE INDEX IF NOT EXISTS idx_shared_values_session ON shared_values(session)`},
 
+	// The presence bit is part of the draft revision. No paths, attachment
+	// bytes, transfer permissions or session results are kept in this column.
+	{table: "shared_values", column: "has_references", stmt: "ALTER TABLE shared_values ADD COLUMN has_references INTEGER NOT NULL DEFAULT 0"},
+
 	// v0.9.1: what the user let a session reach in another Project ("이 세션에서
 	// 허용", boundary_grants.go). session is the root session the grant holds
 	// in, origin the session that asked, target the other Project, action the

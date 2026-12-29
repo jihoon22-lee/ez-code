@@ -1,8 +1,9 @@
-// Per-session composer state that is not a draft: attachments, references
+// Per-session composer state outside the draft text: attachments, references
 // and the prompt a failed bubble restored. The composer remounts whenever its
 // pane changes (move, merge, split, sub-agent chip), so this lives outside it,
-// like drafts and pending bubbles do. It is not persisted across reloads.
+// like drafts and pending bubbles do. Only a presence flag survives a reload.
 
+import { draftPartsChanged, draftPartsEvicted, dropDraftParts, markedDrafts } from "./draft-references";
 import { onStoreSwitch, storedSession, visibleKey } from "./session-storage";
 import { keepsSessionState } from "./session-lifecycle";
 
@@ -19,7 +20,7 @@ export interface AttachedFile {
  * (`kind: "session"`, the session's key as value); `label` names it on the
  * chip. Both come only from the picker of `project-scope-v1`.
  */
-export type ComposerReference = { kind: "file" | "agent" | "skill" | "session"; value: string; workspace?: string; label?: string };
+export type ComposerReference = { kind: "file" | "agent" | "skill" | "session"; value: string; workspace?: string; label?: string; inline?: boolean };
 
 /** A failed prompt put back into the composer, kept to resend under its own ID. */
 export type RestoredPrompt = { key: string; draft: string; attachments: AttachedFile[]; references: ComposerReference[] };
@@ -59,6 +60,9 @@ export function writeMemory(key: string, patch: Partial<ComposerMemory>, scope?:
   if (next.references.length > MAX_REMEMBERED_REFERENCES) next.references = next.references.slice(-MAX_REMEMBERED_REFERENCES);
   composerMemory.delete(owner);
   if (next.attachments.length > 0 || next.references.length > 0 || next.restored) composerMemory.set(owner, next);
+  if (patch.attachments || patch.references) {
+    draftPartsChanged(key, Boolean(next.attachments.length || next.references.length), scope);
+  }
   // A send that finishes after its composer unmounted writes here; the
   // composer mounted for the same session must see it.
   if (storedSession(key) === owner) notify(key);
@@ -67,6 +71,7 @@ export function writeMemory(key: string, patch: Partial<ComposerMemory>, scope?:
 
 /** Drops a session's entry (the session was deleted). */
 export function forgetComposerMemory(key: string) {
+  dropDraftParts(key);
   if (composerMemory.delete(storedSession(key))) notify(key);
 }
 
@@ -81,6 +86,7 @@ function evict() {
     const key = visibleKey(owner);
     if (key && isOpen(key)) continue;
     composerMemory.delete(owner);
+    draftPartsEvicted(owner);
     if (key) notify(key);
   }
 }
@@ -89,7 +95,7 @@ function evict() {
 // was picked. A delayed file read or refused POST can finish in another store.
 keepsSessionState({
   name: "composer memory", partitioned: true, drop: forgetComposerMemory,
-  sessions: () => [...composerMemory.keys()].map(visibleKey).filter((key) => key !== undefined),
+  sessions: () => [...markedDrafts(), ...[...composerMemory.keys()].map(visibleKey).filter((key) => key !== undefined)],
 });
 onStoreSwitch(() => {
   for (const key of listeners.keys()) notify(key);

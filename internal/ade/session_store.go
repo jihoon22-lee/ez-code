@@ -128,7 +128,7 @@ func (s *State) bindStore(ctx context.Context, c *Config) error {
 	if origin == "unassigned" {
 		var drafts, pins, queue, usage int
 		err := db.QueryRowContext(ctx, `SELECT
-            (SELECT count(*) FROM shared_values WHERE instr(session,?1)=1 AND kind='draft' AND value<>''),
+            (SELECT count(*) FROM shared_values WHERE instr(session,?1)=1 AND kind='draft' AND (value<>'' OR has_references<>0)),
             (SELECT count(*) FROM shared_values WHERE instr(session,?1)=1 AND kind='pin' AND value<>''),
             (SELECT count(*) FROM prompt_queue WHERE instr(session,?1)=1),
             (SELECT count(*) FROM usage_sessions WHERE instr(session,?1)=1)`, c.ID+"~").Scan(&drafts, &pins, &queue, &usage)

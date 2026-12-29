@@ -10,6 +10,7 @@ import { attemptCreation, keepWorkDraft, workDraft } from "../../store/work-draf
 import { DialogActions, Modal } from "../../ui/dialog";
 import { Field, FormError, TextArea } from "../../ui/form";
 import { Button, Input, Select } from "../../ui/primitives";
+import { TaskDraftImport, taskDraftKey } from "./TaskDraftImport";
 import { CriteriaInput } from "./CriteriaInput";
 import { draftOf, keptForm, newTaskKey, openedForm, type NewTaskForm } from "./new-task-form";
 import { useAddProject } from "./use-add-project";
@@ -19,30 +20,38 @@ import { useAddProject } from "./use-add-project";
  * added or thrown away on purpose, so closing the dialog loses nothing.
  */
 export function NewTaskDialog({ project = "", draft, onClose }: { project?: string; draft?: Partial<TaskDraft>; onClose: () => void }) {
+  const [target, remember] = useAddProject(project);
+  const base = newTaskKey(draft);
+  const key = taskDraftKey(base, target);
+  return <TaskForm key={key} draftKey={key} base={base} target={target} fixed={Boolean(project)} draft={draft} onClose={onClose} remember={remember} />;
+}
+
+function TaskForm({ draftKey: key, base, target, fixed, draft, onClose, remember }: {
+  draftKey: string; base: string; target: string; fixed: boolean; draft?: Partial<TaskDraft>;
+  onClose: () => void; remember: (id: string) => void;
+}) {
   const projects = useAppStore((s) => s.projects);
-  const key = newTaskKey(draft);
   const [found, setFound] = useState(() => workDraft(key));
   const [form, setForm] = useState(() => openedForm(draft, found));
-  const [remembered, remember] = useAddProject(project);
-  const target = project || (projects.some((p) => p.id === form.project) ? form.project : remembered);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
 
   const put = (next: NewTaskForm) => {
     setForm(next);
     setProblem("");
-    keepWorkDraft(key, keptForm(next));
+    keepWorkDraft(key, keptForm({ ...next, project: target }));
   };
   const set = (patch: Partial<NewTaskForm>) => put({ ...form, ...patch });
 
   const add = async (assign: boolean) => {
     if (busy) return;
+    if (!target || !projects.some((p) => p.id === target)) return setProblem("등록된 프로젝트를 선택하세요.");
     if (!form.title.trim()) return setProblem("제목을 입력하세요.");
     setBusy(true);
     setProblem("");
     try {
       const input = draftOf(form, draft);
-      if (!workDraft(key)) keepWorkDraft(key, keptForm(form));
+      if (!workDraft(key)) keepWorkDraft(key, keptForm({ ...form, project: target }));
       const task = await createTask(target, input, attemptCreation(key, target, input).id);
       keepWorkDraft(key, null);
       taskArrived(target, task);
@@ -61,7 +70,7 @@ export function NewTaskDialog({ project = "", draft, onClose }: { project?: stri
 
   const name = projects.find((p) => p.id === target)?.name;
   return (
-    <Modal open onOpenChange={(open) => !open && !busy && onClose()} title="작업 추가" description={project && projects.length > 1 ? `${name} 프로젝트에 추가합니다.` : undefined} className="max-w-xl">
+    <Modal open onOpenChange={(open) => !open && !busy && onClose()} title="작업 추가" description={projects.length < 2 ? undefined : fixed ? `${name} 프로젝트에 추가합니다.` : "프로젝트를 바꾸면 작성 중인 초안은 원래 프로젝트에 남습니다."} className="max-w-xl">
       <form
         className="space-y-3.5"
         onSubmit={(e) => e.preventDefault()}
@@ -86,19 +95,13 @@ export function NewTaskDialog({ project = "", draft, onClose }: { project?: stri
             </Button>
           </div>
         )}
-        <Field label="제목">
-          <Input autoFocus value={form.title} disabled={busy} aria-invalid={Boolean(problem) && !form.title.trim()} onChange={(e) => set({ title: e.target.value })} />
-        </Field>
-        {!project && projects.length > 1 && (
+        {!fixed && projects.length > 1 && (
           <Field label="프로젝트">
             <Select
               className="w-full"
               value={target}
               disabled={busy}
-              onChange={(e) => {
-                remember(e.target.value);
-                set({ project: e.target.value });
-              }}
+              onChange={(e) => remember(e.target.value)}
             >
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -107,6 +110,16 @@ export function NewTaskDialog({ project = "", draft, onClose }: { project?: stri
               ))}
             </Select>
           </Field>
+        )}
+        <Field label="제목">
+          <Input autoFocus value={form.title} disabled={busy} aria-invalid={Boolean(problem) && !form.title.trim()} onChange={(e) => set({ title: e.target.value })} />
+        </Field>
+        {!busy && !form.title && !form.body && !form.criteria.some(Boolean) && !draft?.links?.length && (
+          <TaskDraftImport base={base} target={target} onCopy={(copied) => {
+            setFound(copied);
+            setForm(openedForm({}, copied));
+            setProblem("");
+          }} />
         )}
         <Field label="내용 (Markdown)">
           <TextArea

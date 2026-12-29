@@ -3,18 +3,14 @@ import { useState } from "react";
 import { CircleAlert } from "lucide-react";
 import { isActive, prepareWorkspace, stopRun, type CommandRun } from "../../lib/flow";
 import { reportFailure } from "../../lib/refusal";
-import { useAppStore } from "../../store/app-store";
 import { workspaceFlow } from "../../store/flow";
 import { useProgress } from "../../store/progress";
 import { useUI } from "../../store/ui-store";
 import { Elapsed } from "../../ui/elapsed";
 import { Button } from "../../ui/primitives";
 import { runDetail } from "./run-words";
-import { usePreparation } from "./use-preparation";
 
-export function PrepareStrip({ workspace, session }: { workspace: string; session: string }) {
-  const project = useAppStore((s) => s.projects.find((p) => p.workspaces.some((w) => w.id === workspace))?.id ?? "");
-  const run = usePreparation(project, workspace);
+export function PrepareStrip({ workspace, session, run }: { workspace: string; session: string; run?: CommandRun }) {
   const queued = Boolean(useProgress(session).queued);
   const [busy, setBusy] = useState(false);
   if (!run) return null;

@@ -133,7 +133,7 @@ func TestSharedValuesAreNumberedInOneGrowingOrder(t *testing.T) {
 	want := sharedListed{
 		// The cleared draft and the removed pin stay as rows: "cleared" is
 		// newer than the text it cleared.
-		Drafts: []sharedDraftRow{{"v2~a", "", cleared.Revision}, {"v2~b", "다른 세션의 글", revisions[2]}},
+		Drafts: []sharedDraftRow{{"v2~a", "", false, cleared.Revision}, {"v2~b", "다른 세션의 글", false, revisions[2]}},
 		Pins:   []sharedPinRow{{"v2~a", false, revisions[4]}},
 	}
 	if !slices.Equal(got.Drafts, want.Drafts) || !slices.Equal(got.Pins, want.Pins) {
@@ -322,7 +322,7 @@ func TestASharedWriteForASessionThatGoesMeanwhileLeavesNoRow(t *testing.T) {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("PUT /api/sessions/{key}/draft", func(w http.ResponseWriter, r *http.Request) {
-		f.s.putSharedAfter(w, r, sharedDrafts, "지워지는 세션의 글", false, forget)
+		f.s.putSharedAfter(w, r, sharedDrafts, "지워지는 세션의 글", false, false, forget)
 	})
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest("PUT", "/api/sessions/v2~a/draft", strings.NewReader("{}")))
@@ -423,7 +423,7 @@ func TestTheSharedListCanBeReadForOneSession(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(out.Drafts, []sharedDraftRow{{"v2~a", "에이", a.Revision}}) || !slices.Equal(out.Pins, []sharedPinRow{{"v2~a", true, pin.Revision}}) {
+	if !slices.Equal(out.Drafts, []sharedDraftRow{{"v2~a", "에이", false, a.Revision}}) || !slices.Equal(out.Pins, []sharedPinRow{{"v2~a", true, pin.Revision}}) {
 		t.Fatalf("one session's rows = %+v", out)
 	}
 	if rec := f.send("GET", "/api/shared?session=v2~none", nil); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"drafts":[],"pins":[]}` {
@@ -507,5 +507,25 @@ func TestAPromptThatDoesNotAskOrIsRefusedLeavesTheDraft(t *testing.T) {
 	}
 	if events := sharedEventsOf(t, f.s); len(events) != 0 {
 		t.Fatalf("events = %v", events)
+	}
+}
+
+func TestSharedDraftOnlyRecordsPresenceOfUnsentReferences(t *testing.T) {
+	f := newSharedFixture(t)
+	const path = "/api/sessions/v2~a/draft"
+	first := f.put(path, obj{"text": "첨부를 비교해 줘", "hasReferences": true})
+	if got := f.list().Drafts; len(got) != 1 || !got[0].HasReferences || got[0].Revision != first.Revision {
+		t.Fatalf("missing warning: %+v", got)
+	}
+	if got := f.send("PUT", path, obj{"text": "other", "references": []string{"file"}}); got.Code != 400 {
+		t.Fatalf("unexpected reference data accepted: %d", got.Code)
+	}
+	f.put(path, obj{"text": "", "hasReferences": true})
+	if got := f.sharedEvents(); len(got) != 2 || len(got[1]) != 3 || got[1]["cleared"] != nil {
+		t.Fatalf("a draft with attachments alone must be fetched: %+v", got)
+	}
+	f.put(path, obj{"text": ""})
+	if got := f.list().Drafts; len(got) != 1 || got[0].HasReferences || got[0].Text != "" {
+		t.Fatalf("clear left a stale warning: %+v", got)
 	}
 }

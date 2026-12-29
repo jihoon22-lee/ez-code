@@ -45,9 +45,10 @@ var (
 
 // sharedValue is one row: a draft's text, or "1" for a pin; "" when cleared.
 type sharedValue struct {
-	Session  string
-	Value    string
-	Revision int64
+	Session       string
+	Value         string
+	Revision      int64
+	HasReferences bool
 }
 
 // sharedRevisionFloor is the wall clock in microseconds. A revision is the
@@ -61,17 +62,21 @@ func sharedRevisionFloor() int64 { return time.Now().UnixMicro() }
 // kind, and reports whether it did; the revision is then the existing row's.
 // The statement is one write, so two writers cannot be given one revision.
 func (r *projectRegistry) writeShared(ctx context.Context, kind, session, value string, ifAbsent bool) (revision int64, taken bool, err error) {
-	conflict := "DO UPDATE SET value=excluded.value, revision=excluded.revision, updated=excluded.updated"
+	return r.writeSharedValue(ctx, kind, session, value, ifAbsent, false)
+}
+
+func (r *projectRegistry) writeSharedValue(ctx context.Context, kind, session, value string, ifAbsent, hasReferences bool) (revision int64, taken bool, err error) {
+	conflict := "DO UPDATE SET value=excluded.value, revision=excluded.revision, updated=excluded.updated, has_references=excluded.has_references"
 	if ifAbsent {
 		conflict = "DO NOTHING"
 	}
 	now := time.Now()
-	err = r.db.QueryRowContext(ctx, `INSERT INTO shared_values(kind,session,value,revision,updated)
-		SELECT ?1,?2,?3, max(?4, 1+coalesce((SELECT max(revision) FROM shared_values),0)), ?5
+	err = r.db.QueryRowContext(ctx, `INSERT INTO shared_values(kind,session,value,revision,updated,has_references)
+		SELECT ?1,?2,?3, max(?4, 1+coalesce((SELECT max(revision) FROM shared_values),0)), ?5, ?7
 		WHERE EXISTS(SELECT 1 FROM shared_values WHERE kind=?1 AND session=?2)
 			OR (SELECT count(*) FROM shared_values WHERE kind=?1) < ?6
 		ON CONFLICT(kind,session) `+conflict+` RETURNING revision`,
-		kind, session, value, sharedRevisionFloor(), now.UnixMilli(), sharedKeys).Scan(&revision)
+		kind, session, value, sharedRevisionFloor(), now.UnixMilli(), sharedKeys, hasReferences).Scan(&revision)
 	if err == nil {
 		return revision, true, nil
 	}
@@ -96,7 +101,7 @@ func (r *projectRegistry) dropSharedRevision(ctx context.Context, kind, session 
 
 // listShared lists the rows of one kind; of one session only when session is not "".
 func (r *projectRegistry) listShared(ctx context.Context, kind, session string) ([]sharedValue, error) {
-	rows, err := r.db.QueryContext(ctx, "SELECT session,value,revision FROM shared_values WHERE kind=?1 AND (?2='' OR session=?2) ORDER BY session", kind, session)
+	rows, err := r.db.QueryContext(ctx, "SELECT session,value,revision,has_references FROM shared_values WHERE kind=?1 AND (?2='' OR session=?2) ORDER BY session", kind, session)
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +109,7 @@ func (r *projectRegistry) listShared(ctx context.Context, kind, session string) 
 	out := []sharedValue{}
 	for rows.Next() {
 		var v sharedValue
-		if err = rows.Scan(&v.Session, &v.Value, &v.Revision); err != nil {
+		if err = rows.Scan(&v.Session, &v.Value, &v.Revision, &v.HasReferences); err != nil {
 			return nil, err
 		}
 		out = append(out, v)
@@ -113,9 +118,10 @@ func (r *projectRegistry) listShared(ctx context.Context, kind, session string) 
 }
 
 type sharedDraftRow struct {
-	Session  string `json:"session"`
-	Text     string `json:"text"`
-	Revision int64  `json:"revision"`
+	Session       string `json:"session"`
+	Text          string `json:"text"`
+	HasReferences bool   `json:"hasReferences,omitempty"`
+	Revision      int64  `json:"revision"`
 }
 
 type sharedPinRow struct {
@@ -164,7 +170,7 @@ func (s *State) sharedRoutes(mux *http.ServeMux) {
 			if !ok {
 				continue
 			}
-			out.Drafts = append(out.Drafts, sharedDraftRow{public, v.Value, v.Revision})
+			out.Drafts = append(out.Drafts, sharedDraftRow{Session: public, Text: v.Value, Revision: v.Revision, HasReferences: v.HasReferences})
 		}
 		for _, v := range pins {
 			public, ok := s.visibleSharedKey(v.Session)
@@ -180,8 +186,9 @@ func (s *State) sharedRoutes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("PUT /api/sessions/{key}/draft", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			Text     string `json:"text"`
-			IfAbsent bool   `json:"ifAbsent"`
+			Text          string `json:"text"`
+			HasReferences bool   `json:"hasReferences,omitempty"`
+			IfAbsent      bool   `json:"ifAbsent"`
 		}
 		// JSON may write one byte of text as six.
 		if !inputLimit(w, r, &in, 6*sharedDraftBytes+4096) {
@@ -191,7 +198,7 @@ func (s *State) sharedRoutes(mux *http.ServeMux) {
 			http.Error(w, "초안이 너무 길어 다른 기기와 공유하지 않습니다.", http.StatusRequestEntityTooLarge)
 			return
 		}
-		s.putShared(w, r, sharedDrafts, in.Text, in.IfAbsent)
+		s.putSharedAfter(w, r, sharedDrafts, in.Text, in.IfAbsent, in.HasReferences, nil)
 	})
 	mux.HandleFunc("PUT /api/sessions/{key}/pin", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
@@ -205,17 +212,12 @@ func (s *State) sharedRoutes(mux *http.ServeMux) {
 		if in.Pinned {
 			value = "1"
 		}
-		s.putShared(w, r, sharedPins, value, in.IfAbsent)
+		s.putSharedAfter(w, r, sharedPins, value, in.IfAbsent, false, nil)
 	})
 }
 
-func (s *State) putShared(w http.ResponseWriter, r *http.Request, kind, value string, ifAbsent bool) {
-	s.putSharedAfter(w, r, kind, value, ifAbsent, nil)
-}
-
-// putSharedAfter is putShared with a step a test puts between the check of
-// the session and the write of the row.
-func (s *State) putSharedAfter(w http.ResponseWriter, r *http.Request, kind, value string, ifAbsent bool, checked func()) {
+// checked lets tests interleave session removal with the database write.
+func (s *State) putSharedAfter(w http.ResponseWriter, r *http.Request, kind, value string, ifAbsent, hasReferences bool, checked func()) {
 	key := r.PathValue("key")
 	s.mu.Lock()
 	row, known := s.sessions[key]
@@ -232,7 +234,7 @@ func (s *State) putSharedAfter(w http.ResponseWriter, r *http.Request, kind, val
 	if checked != nil {
 		checked()
 	}
-	revision, taken, err := s.registry.writeShared(r.Context(), kind, row.storedKey(), value, ifAbsent)
+	revision, taken, err := s.registry.writeSharedValue(r.Context(), kind, row.storedKey(), value, ifAbsent, hasReferences)
 	switch {
 	case errors.Is(err, errSharedFull):
 		http.Error(w, err.Error(), http.StatusConflict)
@@ -251,7 +253,7 @@ func (s *State) putSharedAfter(w http.ResponseWriter, r *http.Request, kind, val
 		return
 	}
 	if known && taken {
-		s.emitSharedLocked(kind, key, value, revision)
+		s.emitSharedLocked(kind, key, value, revision, hasReferences)
 	}
 	s.mu.Unlock()
 	if !known {
@@ -273,12 +275,12 @@ func (s *State) putSharedAfter(w http.ResponseWriter, r *http.Request, kind, val
 // value itself where it holds no unsent text (shared-state-v2): a pin, and a
 // draft that was cleared. A browser then takes the row over without reading
 // anything; for a draft with text it reads that one session's rows.
-func (s *State) emitSharedLocked(kind, session, value string, revision int64) {
+func (s *State) emitSharedLocked(kind, session, value string, revision int64, hasReferences bool) {
 	data := obj{"kind": kind, "session": session, "revision": revision}
 	switch {
 	case kind == sharedPins:
 		data["pinned"] = value != ""
-	case value == "":
+	case value == "" && !hasReferences:
 		data["cleared"] = true
 	}
 	s.emit("", "shared", data)
@@ -303,7 +305,7 @@ func (s *State) clearDraftForPrompt(ctx context.Context, session string) int64 {
 	}
 	_, known := s.sessions[key]
 	if known {
-		s.emitSharedLocked(sharedDrafts, key, "", revision)
+		s.emitSharedLocked(sharedDrafts, key, "", revision, false)
 	}
 	s.mu.Unlock()
 	if !known {

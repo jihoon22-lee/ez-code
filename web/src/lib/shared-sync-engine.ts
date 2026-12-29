@@ -19,7 +19,7 @@ export type SharedKind = "drafts" | "pins";
 
 /** The Daemon's copy, as GET /api/shared answers. */
 export interface SharedAnswer {
-  drafts?: { session: string; text: string; revision: number }[];
+  drafts?: { session: string; text: string; hasReferences?: boolean; revision: number }[];
   pins?: { session: string; pinned: boolean; revision: number }[];
 }
 

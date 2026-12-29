@@ -3,6 +3,7 @@ import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { componentFixture, input, key, pending, provider, session, type Call } from "../../tests/component-fixture";
 import { streamBus, useAppStore } from "../store/app-store";
+import { adoptDraftParts } from "../store/draft-references";
 import { readMemory, writeMemory } from "../store/composer-memory";
 import { getPendingPrompts, hasUnsentTransfers } from "../store/pending-prompts";
 import { progressArrived } from "../store/progress";
@@ -102,9 +103,9 @@ it("uses extension fallback and the workspace result, deduplicates references an
   await type("/tid");
   await press("Enter");
   expect(field().value).toBe("@tidy ");
-  await type("@h");
+  await type("@tidy @h");
   await press("Enter");
-  await type("@h");
+  await type("@tidy @help @h");
   await press("Tab");
   expect(readMemory(session.key).references.map((r) => r.value)).toEqual(["tidy", "help"]);
   await click("참조 빼기");
@@ -122,7 +123,7 @@ it("uses extension fallback and the workspace result, deduplicates references an
   expect(field().value).toBe("확인 @readme.md ");
   await send();
   expect(writes()[0].body.native).toEqual({ references: [
-    { kind: "agent", value: "help", workspace: "w" }, { kind: "file", value: "readme.md", workspace: "w" },
+    { kind: "file", value: "readme.md", workspace: "w" },
   ] });
 });
 
@@ -520,4 +521,61 @@ it("restores all references on refusal and does not apply approval to the next i
   await type("다시 쓴 내용");
   await send();
   expect(writes().at(-1)?.body.native).toEqual({ references: refs });
+});
+
+it("queues an inline file only once and drops its reference when the token is deleted", async () => {
+  vi.useFakeTimers();
+  respond = ({ url }) => url.includes("q=read") ? { matches: [{ path: "readme.md" }] } : undefined;
+  await show("running");
+  const select = async () => {
+    await type("확인 @read");
+    await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+    await press("Enter");
+    expect(readMemory(session.key).references).toEqual([{ kind: "file", value: "readme.md", inline: true }]);
+  };
+  await select();
+  await send();
+  expect(writes()[0].body).toMatchObject({ action: "add", text: "확인 @readme.md" });
+  await select();
+  await type("전체 교체");
+  expect(readMemory(session.key).references).toEqual([]);
+  await act(async () => writeMemory(session.key, { references: [{ kind: "file", value: "readme.md" }] }));
+  await type("다른 내용");
+  await send();
+  expect(writes()[1].body.text).toBe("@readme.md 다른 내용");
+});
+
+it.each([false, true])("blocks a recovered draft until explicit exclusion or reselection (reselect %s)", async (reselect) => {
+  useUI.getState().setDraft(session.key, "문서를 비교해 주세요.");
+  adoptDraftParts(session.key, true);
+  await show();
+  expect(button("메시지 전송").disabled).toBe(true);
+  await press("Enter");
+  expect(writes()).toHaveLength(0);
+  expect(field().value).toBe("문서를 비교해 주세요.");
+  if (reselect) {
+    await attach(new File(["hello"], "summary.txt"));
+    expect(button("메시지 전송").disabled).toBe(true);
+    await click("지금 선택한 항목으로 계속");
+  } else {
+    await click("누락된 항목 제외");
+  }
+  expect(button("메시지 전송").disabled).toBe(false);
+  await send();
+  expect(writes()).toHaveLength(1);
+  expect(JSON.stringify(writes()[0].body).includes("summary.txt")).toBe(reselect);
+});
+
+it.each(["unavailable", "allowed", "preparing"])("only offers steering for references when available (%s)", async (mode) => {
+  const selected = { ...provider, capabilities: { ...provider.capabilities, steering: mode !== "unavailable" } };
+  if (mode === "preparing") queue = [{ ...queueItem, reason: "prepare" }];
+  await render(<Composer session={{ ...session, status: "running" }} provider={selected} />);
+  await type("설명");
+  await act(async () => writeMemory(session.key, { references: [{ kind: "session", value: "elsewhere" }] }));
+  await send();
+  expect(notices().includes("즉시 지시")).toBe(mode === "allowed");
+  if (mode === "preparing") expect(notices()).toContain("Worktree 준비");
+  expect(field().value).toBe("설명");
+  expect(readMemory(session.key).references).toHaveLength(1);
+  expect(writes()).toHaveLength(0);
 });

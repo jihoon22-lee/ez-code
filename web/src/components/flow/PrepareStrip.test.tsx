@@ -8,6 +8,7 @@ import { projectCommands, workspaceFlow } from "../../store/flow";
 import { progressArrived } from "../../store/progress";
 import { useToasts } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
+import { usePreparation } from "./use-preparation";
 import { PrepareStrip } from "./PrepareStrip";
 
 const run = (over: Partial<CommandRun> = {}): CommandRun => ({
@@ -43,7 +44,10 @@ beforeEach(async () => {
     });
   };
 });
-const show = () => render(<PrepareStrip workspace="w" session={session.key} />);
+function Preparation() {
+  return <PrepareStrip workspace="w" session={session.key} run={usePreparation("p", "w")} />;
+}
+const show = () => render(<Preparation />);
 
 it("says what the first message waits for, and stops it", async () => {
   progressArrived(session.key, { state: "waiting", since: 1, queued: 1, wait: { kind: "prepare" } });
