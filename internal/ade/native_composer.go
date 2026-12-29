@@ -2,15 +2,10 @@ package ade
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"slices"
-	"strings"
-	"unicode/utf8"
 )
 
 type nativeReference struct {
@@ -109,9 +104,9 @@ func (p *Provider) nativeInput(ctx context.Context, opt nativePromptOptions) (ob
 			return nil, "", errNativeInput
 		}
 		if ref.Kind == "file" {
-			file, err := nativeFileReference(p.workspace, ref.Value)
+			file, err := nativeFileReference(p.workspace, ref.Value, "")
 			if err != nil {
-				return nil, "", errNativeInput
+				return nil, "", err
 			}
 			body["files"] = append(rows(body["files"]), file)
 			continue
@@ -141,32 +136,4 @@ func (p *Provider) nativeInput(ctx context.Context, opt nativePromptOptions) (ob
 		}
 	}
 	return body, command, nil
-}
-
-// Snapshot bounded regular files through the Workspace reader before Native
-// dispatch. A path reopened later by Native could refer to a different file.
-func nativeFileReference(directory, path string) (obj, error) {
-	if !validReviewPath(path) {
-		return nil, errNativeInput
-	}
-	root, err := openWorkspaceRoot(directory)
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
-	file, err := openWorkspaceFile(root, path)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 256<<10 {
-		return nil, errNativeInput
-	}
-	data, err := io.ReadAll(io.LimitReader(file, (256<<10)+1))
-	if err != nil || len(data) > 256<<10 || !utf8.Valid(data) || strings.IndexByte(string(data), 0) >= 0 {
-		return nil, errNativeInput
-	}
-	uri := url.URL{Scheme: "file", Path: filepath.Join(directory, path)}
-	return obj{"name": path, "uri": "data:text/plain;base64," + base64.StdEncoding.EncodeToString(data), "source": obj{"type": "uri", "uri": uri.String()}}, nil
 }

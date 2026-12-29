@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -49,12 +50,17 @@ func (e *boundaryRefusal) Is(target error) bool {
 // A batch is exactly what one prompt would carry. Keep identities and a
 // fingerprint, never a second copy of the referenced files or session output.
 type transferPart struct {
-	Kind            string `json:"kind"`
-	Value           string `json:"value"`
-	SourceWorkspace string `json:"sourceWorkspace"`
-	Target          string `json:"target"`
-	TargetName      string `json:"targetName"`
-	SourceName      string `json:"sourceName,omitempty"`
+	Kind            string          `json:"kind"`
+	Value           string          `json:"value"`
+	SourceWorkspace string          `json:"sourceWorkspace"`
+	Target          string          `json:"target"`
+	TargetName      string          `json:"targetName"`
+	SourceName      string          `json:"sourceName,omitempty"`
+	Bytes           int64           `json:"bytes"`
+	Included        int64           `json:"included"`
+	Partial         bool            `json:"partial,omitempty"`
+	selection       nativeReference // as picked, before resolving a nested Workspace
+	stamp           string
 	digest          string
 }
 
@@ -286,32 +292,51 @@ func (s *State) transferChanged(key string) {
 	s.transferChangedLocked(key)
 }
 
-func partOf(ref nativeReference, project Project, ws Workspace, source Session, file obj) transferPart {
-	return transferPart{Kind: ref.Kind, Value: ref.Value, SourceWorkspace: ws.ID, Target: project.ID,
-		TargetName: project.Name, SourceName: source.Title,
-		digest: handoffDigest([]any{ws.Directory, source.storedKey(), file})}
+// describeTransfer never reads a file. A session result is inspected on
+// the Daemon to describe precisely how much of its last reply would fit.
+// Its fingerprint includes the omitted suffix so edits require new consent.
+func (s *State) describeTransfer(ctx context.Context, ref nativeReference, from referenceSource) (transferPart, obj, error) {
+	project, ws, source := from.project, from.workspace, from.session
+	part := transferPart{Kind: ref.Kind, Value: from.value, SourceWorkspace: ws.ID, Target: project.ID, TargetName: project.Name, SourceName: source.Title, selection: ref}
+	var file obj
+	var err error
+	if ref.Kind == "file" {
+		part.Bytes, part.stamp, err = inspectReference(ws.Directory, part.Value)
+		part.Included = part.Bytes
+	} else {
+		file, err = s.sessionResult(ctx, source, &part)
+	}
+	part.digest = handoffDigest([]any{ws.Directory, source.storedKey(), part.stamp})
+	return part, file, err
 }
 
-func (s *State) transferCurrent(ctx context.Context, row Session, item transferApproval) bool {
+func (s *State) transferCurrent(ctx context.Context, row Session, item transferApproval) error {
 	for _, part := range item.Items {
-		ref := nativeReference{Kind: part.Kind, Value: part.Value, Workspace: part.SourceWorkspace}
-		project, ws, source, ok := s.resolveCrossRefTarget(row, ref)
-		if !ok || project.ID == row.Project {
-			return false
+		from, ok := s.resolveCrossRefTarget(row, part.selection)
+		if ok && from.project.ID != row.Project {
+			current, _, err := s.describeTransfer(ctx, part.selection, from)
+			if err == nil && current == part {
+				continue
+			}
+			var problem *referenceProblem
+			if errors.As(err, &problem) {
+				return problem
+			}
 		}
-		file, err := s.readCrossReference(ctx, ref, ws, source)
-		if err != nil || partOf(ref, project, ws, source, file) != part {
-			return false
+		if part.Kind == "file" {
+			return referenceFailure(part.Value, errWorkspaceChanged)
 		}
+		return errors.New("전달할 세션 결과가 변경되었거나 확인할 수 없습니다. 다시 선택하고 새로 승인을 요청하세요.")
 	}
-	return true
+	return nil
 }
 
 // nativeInput is Provider.nativeInput for row, with the references to other
 // Workspaces resolved here: a file of another Workspace of row's Project,
 // the result of a session of row's Project, and, once approved, either of
-// another Project. References to row's own Workspace are left to p.
-func (s *State) nativeInput(ctx context.Context, p *Provider, row Session, opt nativePromptOptions, request, text, attachmentHash string) (obj, string, error) {
+// another Project. Resolve files even for the session's own Workspace:
+// the selected path can belong to a separately registered child Project.
+func (s *State) nativeInput(ctx context.Context, p *Provider, row Session, opt nativePromptOptions, request, text, attachmentHash string, partialResults *int) (obj, string, error) {
 	own := opt
 	own.References = nil
 	if len(opt.Grants) > 8 {
@@ -319,32 +344,62 @@ func (s *State) nativeInput(ctx context.Context, p *Provider, row Session, opt n
 	}
 	var files []any
 	var needed []transferPart
+	var pending []deferredReference
 	for _, ref := range opt.References {
-		if ref.Kind != "session" && ref.Workspace == p.workspaceID {
+		if ref.Kind != "session" && ref.Kind != "file" && ref.Workspace == p.workspaceID {
 			own.References = append(own.References, ref)
 			continue
 		}
 		if !p.manageSessions || len(opt.References) > 8 || ref.Value == "" || ref.Kind != "file" && ref.Kind != "session" {
 			return nil, "", errNativeInput
 		}
-		project, ws, source, ok := s.resolveCrossRefTarget(row, ref)
+		from, ok := s.resolveCrossRefTarget(row, ref)
 		if !ok {
 			return nil, "", errNativeInput
 		}
-		file, err := s.readCrossReference(ctx, ref, ws, source)
+		project, ws := from.project, from.workspace
+		if project.ID == row.Project && ref.Kind == "file" {
+			if ws.ID == p.workspaceID {
+				if ws.Directory != p.workspace {
+					return nil, "", referenceFailure(ref.Value, errWorkspaceChanged)
+				}
+				own.References = append(own.References, nativeReference{Kind: "file", Workspace: ws.ID, Value: from.value})
+				continue
+			}
+			file, err := nativeFileReference(ws.Directory, from.value, "")
+			if err != nil {
+				return nil, "", err
+			}
+			files = append(files, file)
+			continue
+		}
+		part, file, err := s.describeTransfer(ctx, ref, from)
 		if err != nil {
+			if s.transfers.invalidateApproved(row.Key, request, opt.Grants) {
+				s.transferChanged(row.Key)
+			}
 			return nil, "", err
 		}
-		files = append(files, file)
-		if project.ID != row.Project {
-			needed = append(needed, partOf(ref, project, ws, source, file))
+		if part.Partial {
+			*partialResults++
 		}
+		if project.ID != row.Project {
+			needed = append(needed, part)
+			if ref.Kind == "file" {
+				pending = append(pending, deferredReference{len(files), part, ws.Directory})
+			}
+		}
+		files = append(files, file)
+	}
+	// A pending transfer cannot silently become a local attachment when
+	// a nested registration is removed between approval and submission.
+	if len(opt.Grants) > 0 && len(needed) == 0 {
+		return nil, "", &referenceProblem{http.StatusConflict, "전달할 자료의 소속이 변경되었습니다. 다시 선택하세요."}
 	}
 	body, command, err := p.nativeInput(ctx, own)
 	if err != nil || len(files) == 0 {
 		return body, command, err
 	}
-	body["files"] = append(rows(body["files"]), files...)
 	if len(needed) > 0 {
 		first := needed[0]
 		stamps := make([]string, len(needed))
@@ -355,7 +410,7 @@ func (s *State) nativeInput(ctx context.Context, p *Provider, row Session, opt n
 			Session: row.Key, Kind: first.Kind, Value: first.Value, SourceWorkspace: first.SourceWorkspace,
 			Target: first.Target, TargetName: first.TargetName, SourceName: first.SourceName,
 			Items: needed, request: request, Preview: clippedText(text, 160),
-			signature: handoffDigest([]any{row.storedKey(), row.Project, row.Workspace, row.Model, row.Agent, row.Variant, text, attachmentHash, opt.Delivery, opt.References, needed, stamps, body}),
+			signature: handoffDigest([]any{row.storedKey(), row.Project, row.Workspace, row.Model, row.Agent, row.Variant, text, attachmentHash, opt.Delivery, opt.References, needed, stamps, body, files}),
 		}
 		if _, ok := s.transfers.useAll(opt.Grants, []transferApproval{batch}); !ok {
 			id, err := s.transfers.ask(batch, s.transferChanged)
@@ -366,42 +421,81 @@ func (s *State) nativeInput(ctx context.Context, p *Provider, row Session, opt n
 			return nil, "", &boundaryRefusal{id}
 		}
 		s.transferChanged(row.Key)
+		if err := s.fillApprovedFiles(ctx, row, pending, files); err != nil {
+			return nil, "", err
+		}
 	}
+	body["files"] = append(rows(body["files"]), files...)
 	return body, command, nil
 }
 
-func (s *State) resolveCrossRefTarget(row Session, ref nativeReference) (Project, Workspace, Session, bool) {
-	s.mu.Lock()
-	var source Session
-	if ref.Kind == "session" {
-		source = s.sessions[ref.Value]
+type referenceSource struct {
+	project   Project
+	workspace Workspace
+	session   Session
+	value     string
+}
+
+// The picker can start from an ancestor Workspace. Bind the preview and
+// the eventual read to the nearest registered owner of the chosen path.
+// Directories are canonical registrations. The restricted Workspace reader
+// rejects symlinks, so there is no link traversal to resolve here.
+func (s *State) resolveCrossRefTarget(row Session, ref nativeReference) (referenceSource, bool) {
+	if ref.Workspace == "" || ref.Kind == "file" && !validReviewPath(ref.Value) {
+		return referenceSource{}, false
 	}
-	var project Project
-	var ws Workspace
-	found := false
-	for _, candidate := range s.projects {
-		if w, ok := candidate.workspace(ref.Workspace); ok && ref.Workspace != "" {
-			project, ws, found = candidate, w, true
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var from referenceSource
+	for _, project := range s.projects {
+		if ws, ok := project.workspace(ref.Workspace); ok {
+			from = referenceSource{project: project, workspace: ws, value: ref.Value}
 			break
 		}
 	}
-	s.mu.Unlock()
-	if !found || ref.Kind == "session" && (source.Key == "" || source.Key == row.Key || source.Workspace != ws.ID || source.Project != project.ID) {
-		return Project{}, Workspace{}, Session{}, false
+	if from.workspace.ID == "" {
+		return referenceSource{}, false
 	}
-	return project, ws, source, true
+	if ref.Kind == "session" {
+		source := s.sessions[ref.Value]
+		if source.Key == "" || source.Key == row.Key || source.Workspace != from.workspace.ID || source.Project != from.project.ID {
+			return referenceSource{}, false
+		}
+		from.session = source
+		return from, true
+	}
+	path := filepath.Join(from.workspace.Directory, ref.Value)
+	for _, project := range s.projects {
+		for _, ws := range project.Workspaces {
+			if len(ws.Directory) > len(from.workspace.Directory) {
+				if relative, nested := strings.CutPrefix(path, ws.Directory+"/"); nested {
+					from = referenceSource{project: project, workspace: ws, value: relative}
+				}
+			}
+		}
+	}
+	return from, true
 }
 
-func (s *State) readCrossReference(ctx context.Context, ref nativeReference, ws Workspace, source Session) (obj, error) {
-	if ref.Kind == "file" {
-		return nativeFileReference(ws.Directory, ref.Value)
+func (t *transferStore) invalidateApproved(session, request string, grants []string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	changed := false
+	for _, id := range grants {
+		item := t.items[id]
+		if item != nil && item.Session == session && item.request == request && item.Status == "approved" {
+			item.Status = "changed"
+			changed = true
+		}
 	}
-	return s.sessionResult(ctx, source)
+	return changed
 }
+
+const partialResultNote = "[세션 결과 일부 · 256 KiB 한도로 뒷부분을 생략했습니다.]\n\n"
 
 // sessionResult is the last assistant message of source, up to
 // sessionResultLimit, as a file part.
-func (s *State) sessionResult(ctx context.Context, source Session) (obj, error) {
+func (s *State) sessionResult(ctx context.Context, source Session, part *transferPart) (obj, error) {
 	// A result that cannot be read is refused like any other reference
 	// that cannot be taken.
 	scoped, _ := s.projectScopeTarget(source.Key)
@@ -422,22 +516,34 @@ func (s *State) sessionResult(ctx context.Context, source Session) (obj, error) 
 	if text == "" {
 		return nil, errNativeInput
 	}
+	part.Bytes = int64(len(text))
+	part.Included = part.Bytes
+	part.stamp = handoffDigest(text)
+	label := "세션 결과 - "
 	if len(text) > sessionResultLimit {
-		cut := sessionResultLimit
+		label = "세션 결과 일부 - "
+		cut := sessionResultLimit - len(partialResultNote)
 		for cut > 0 && !utf8.RuneStart(text[cut]) {
 			cut--
 		}
-		text = text[:cut]
+		part.Partial = true
+		part.Included = int64(cut)
+		text = partialResultNote + text[:cut]
 	}
 	title := strings.TrimSpace(source.Title)
 	if title == "" {
 		title = source.Native
 	}
-	return obj{"name": "세션 결과 - " + title + ".md", "uri": "data:text/plain;base64," + base64.StdEncoding.EncodeToString([]byte(text))}, nil
+	return obj{"name": label + title + ".md", "uri": "data:text/plain;base64," + base64.StdEncoding.EncodeToString([]byte(text))}, nil
 }
 
 // refuseBoundary answers a prompt refused for its approval.
 func refuseBoundary(w http.ResponseWriter, err error) bool {
+	var problem *referenceProblem
+	if errors.As(err, &problem) {
+		http.Error(w, problem.message, problem.status)
+		return true
+	}
 	var refusal *boundaryRefusal
 	if !errors.As(err, &refusal) {
 		return false
@@ -494,11 +600,11 @@ func (s *State) transferRoutes(mux *http.ServeMux) {
 				http.Error(w, "요청한 항목을 다시 확인하세요.", http.StatusConflict)
 				return
 			}
-			if !s.transferCurrent(r.Context(), row, current) {
+			if err := s.transferCurrent(r.Context(), row, current); err != nil {
 				if _, changed := s.transfers.answer(row.Key, id, "changed"); changed {
 					s.transferChanged(row.Key)
 				}
-				http.Error(w, "전달할 자료가 변경되었습니다. 원문을 다시 확인한 뒤 요청하세요.", http.StatusConflict)
+				http.Error(w, err.Error(), http.StatusConflict)
 				return
 			}
 		}

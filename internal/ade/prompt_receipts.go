@@ -24,9 +24,10 @@ import (
 // before the Native write. Even an unobserved row must survive restarts because
 // an absent Native message does not prove that a previous POST was never read.
 type promptReceipt struct {
-	ID      string `json:"requestID"`
-	Message string `json:"messageID"`
-	Status  string `json:"status"`
+	PartialResults int    `json:"partialResults,omitempty"`
+	ID             string `json:"requestID"`
+	Message        string `json:"messageID"`
+	Status         string `json:"status"`
 	// Unresolved marks an uncertain receipt that nothing in this Daemon
 	// sends or follows any more (prompt-receipt-unresolved-v1): Native could
 	// not be asked about the message (a command does not carry its ID) or did
@@ -935,7 +936,7 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 	if err := s.ensureProjectScope(ctx, p, row, nil); err != nil {
 		return rec, err
 	}
-	body, command, err := s.nativeInput(ctx, p, row, opt, id, text, attachmentHash)
+	body, command, err := s.nativeInput(ctx, p, row, opt, id, text, attachmentHash, &rec.PartialResults)
 	if err != nil {
 		return rec, err
 	}

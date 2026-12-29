@@ -21,6 +21,7 @@ import {
   savedGrantPath,
   transferMessage,
   transferParts,
+  transferSummary,
   transfersPath,
   type BoundaryGrant,
   type BoundaryGrants,
@@ -98,6 +99,12 @@ export function BoundaryTransfers({ session, tick = 0, onSend, onRestore }: {
                   {parts.map((part, i) => <li className="break-all" key={i}>{part.targetName} · {part.kind === "file" ? part.value : `세션 결과 · ${part.sourceName || part.value}`}</li>)}
                 </ul>
               </div>}
+            {parts.map((part, i) => {
+              const summary = transferSummary(part);
+              return summary && <p key={i} className={cn("text-[12px] break-all", part.partial ? "text-warning" : "text-dim")}>
+                {parts.length > 1 && `${part.sourceName || part.value} · `}{summary}
+              </p>;
+            })}
             <div className="flex flex-wrap items-center gap-2">
               <Button size="sm" variant="primary" disabled={Boolean(busy)} onClick={() => void answer(t, "once")}>
                 {parts.length > 1 && parts.length + "개 "}{BOUNDARY_TERMS.once}
@@ -127,11 +134,23 @@ export function BoundaryTransfers({ session, tick = 0, onSend, onRestore }: {
   );
 }
 
-/** Reads a Workspace's file list or name search the way the composer's @ search does. */
-function fileList(res: { matches?: { path: string }[]; entries?: { path: string; kind: string }[] } | null | undefined): string[] {
-  if (!res) return [];
-  if (res.matches) return res.matches.map((m) => m.path);
-  return (res.entries ?? []).filter((e) => e.kind === "file").map((e) => e.path);
+interface ReferenceFile { path: string; size?: number }
+interface ReferenceList { matches?: ReferenceFile[]; entries?: (ReferenceFile & { kind: string })[]; truncated?: boolean }
+
+async function readReferences(url: string, search: boolean, signal: AbortSignal) {
+  if (search) {
+    await new Promise<void>((resolve) => {
+      const timer = window.setTimeout(resolve, 150);
+      signal.addEventListener("abort", () => { window.clearTimeout(timer); resolve(); }, { once: true });
+    });
+    signal.throwIfAborted();
+  }
+  const result = await api<ReferenceList>(url, { signal });
+  const files = search ? result?.matches : result?.entries?.filter((entry) => entry.kind === "file");
+  if (!Array.isArray(files) || !files.every((item) => item && typeof item.path === "string" && item.path)) {
+    throw new Error("파일 목록 형식이 올바르지 않습니다.");
+  }
+  return { files, partial: Boolean(result.truncated) };
 }
 
 /**
@@ -187,26 +206,13 @@ function ReferencePickerModal({
   const [filter, setFilter] = useState("");
   // Bind the visible paths to their source even during the debounce:
   // switching workspaces must not turn an old path into a new reference.
-  const [page, setPage] = useState<{ url: string; files: string[] }>();
   const q = term.trim();
   const id = place && encodeURIComponent(place.workspace.id);
   const url = !open || tab !== "files" || !id ? ""
     : q ? `/api/workspaces/${id}/search?mode=name&q=${encodeURIComponent(q)}&limit=20`
       : `/api/workspaces/${id}/files?limit=25`;
-  const files = page?.url === url ? page.files : [];
-  useEffect(() => {
-    if (!url) return;
-    const ac = new AbortController();
-    const timer = window.setTimeout(() => {
-      void api<{ matches?: { path: string }[]; entries?: { path: string; kind: string }[] }>(url, { signal: ac.signal })
-        .then((res) => { if (!ac.signal.aborted) setPage({ url, files: fileList(res) }); })
-        .catch(() => { if (!ac.signal.aborted) setPage(undefined); });
-    }, q ? 150 : 0);
-    return () => {
-      window.clearTimeout(timer);
-      ac.abort();
-    };
-  }, [url, q]);
+  const { data: list, loading, error, again } = useRead(url, 0, (signal) => readReferences(url, !!q, signal));
+  const files = list?.files ?? [];
 
   const results = useMemo(() => {
     const q = filter.trim().toLowerCase();
@@ -271,27 +277,42 @@ function ReferencePickerModal({
                   ))}
                 </Select>
               </label>
+              <p className="text-[12px] text-dim">UTF-8 텍스트 파일마다 최대 256 KiB입니다. 다른 프로젝트의 파일 내용은 승인 후 전송할 때 확인합니다.</p>
               <Input value={term} onChange={(e) => setTerm(e.target.value)} placeholder={BOUNDARY_TERMS.pickerSearch} aria-label={BOUNDARY_TERMS.pickerSearch} />
               <div className="max-h-64 overflow-y-auto space-y-0.5">
-                {files.length === 0 ? (
-                  <div className="text-[12px] text-faint px-1 py-2">{BOUNDARY_TERMS.pickerNoFiles}</div>
-                ) : (
-                  files.map((path) => (
-                    <button
-                      key={path}
-                      type="button"
-                      {...choice({ kind: "file", value: path, workspace: place.workspace.id, label: `${place.label}: ${path}` })}
-                      className="w-full text-left px-2 py-1.5 rounded-md text-[12px] aria-pressed:bg-accent/15 aria-pressed:text-accent disabled:opacity-50 font-mono text-text hover:bg-panel2 truncate cursor-pointer"
-                    >
-                      {path}
-                    </button>
-                  ))
-                )}
+                {loading ? <p role="status" className="text-[12px] text-dim">파일 목록을 확인하고 있습니다.</p>
+                  : error ? <div role="alert" className="space-y-1 text-[12px] text-danger">
+                    <p>파일 목록을 불러오지 못했습니다. {failure(error)}</p>
+                    <Button size="xs" onClick={again}>다시 시도</Button>
+                  </div>
+                  : files.length === 0 && !list?.partial ? (
+                    <div className="text-[12px] text-faint px-1 py-2">{BOUNDARY_TERMS.pickerNoFiles}</div>
+                  ) : (
+                    files.map(({ path, size }) => {
+                      const large = size !== undefined && size > 256 * 1024;
+                      const props = choice({ kind: "file", value: path, workspace: place.workspace.id, label: `${place.label}: ${path}` });
+                      return (
+                        <button
+                          key={path}
+                          type="button"
+                          {...props}
+                          disabled={props.disabled || large}
+                          title={path}
+                          className="w-full flex items-center gap-2 text-left px-2 py-1.5 rounded-md text-[12px] aria-pressed:bg-accent/15 aria-pressed:text-accent disabled:cursor-not-allowed font-mono text-text hover:bg-panel2 cursor-pointer"
+                        >
+                          <span className="flex-1 truncate">{path}</span>
+                          {large && <span className="shrink-0 font-sans text-warning">256 KiB 초과</span>}
+                        </button>
+                      );
+                    })
+                  )}
+                {!loading && !error && list?.partial && <p className="text-[12px] text-warning">목록 일부만 확인했습니다. 파일 이름으로 더 좁혀 보세요.</p>}
               </div>
             </div>
           )
         ) : (
           <div className="space-y-2">
+            <p className="text-[12px] text-dim">마지막 답변만 전달합니다. 256 KiB를 초과하면 앞부분과 생략 표시를 보냅니다.</p>
             <Input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={BOUNDARY_TERMS.pickerSessionSearch} aria-label={BOUNDARY_TERMS.pickerSessionSearch} />
             <div className="max-h-64 overflow-y-auto space-y-0.5">
               {results.length === 0 ? (

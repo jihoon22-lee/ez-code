@@ -598,7 +598,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P2 · 참조 파일 목록을 못 읽어도 빈 폴더처럼 보임**
 
-격리 실행 · 수정 준비 · 관련 B04
+격리 실행 · v0.14.2 수정·검증 · 관련 B04
 
 [`ProjectBoundary.tsx:171`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/ProjectBoundary.tsx#L171)
 
@@ -611,7 +611,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P2 · 전달 불가 파일도 먼저 허용을 요구한 뒤 모호한 오류가 남음**
 
-격리 API · 수정 준비 · 관련 B04, B10
+격리 API · v0.14.2 수정·검증 · 관련 B04, B10
 
 [`boundary_transfers.go:229`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/boundary_transfers.go#L229) · [`native_composer.go:163`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/native_composer.go#L163)
 
@@ -624,7 +624,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P2 · 긴 세션 결과를 전달할 때 뒷부분이 안내 없이 잘림**
 
-격리 API · 수정 준비 · 추가 재현 · 관련 B04
+격리 API · v0.14.2 수정·검증 · 추가 재현 · 관련 B04
 
 [`boundary_transfers.go:298`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/boundary_transfers.go#L298) · [`ProjectBoundary.tsx:265`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/ProjectBoundary.tsx#L265)
 
