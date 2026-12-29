@@ -423,3 +423,79 @@ it("applies stream frames only to the open session and reconciles a gap from a n
   expect(history().textContent).toContain(complete.text);
   expect(turns()).toEqual([question.id, answer.id]);
 });
+
+it("reports the actual search range, highlights a tool and searches one more page on request", async () => {
+  head = { messages: [tool, answer], older: "page" };
+  respond = ({ url }) => url.includes("cursor=page") ? { messages: [question] } : undefined;
+  await show();
+  await click("대화 내 검색");
+  const search = get<HTMLInputElement>('[placeholder="대화 내용 검색…"]');
+  await input(search, "git status");
+  expect(document.body.textContent).toContain("읽은 범위 0건");
+  expect(document.body.textContent).toContain("이전 기록 남음");
+  await click(get("input[type=checkbox]"));
+  expect(document.body.textContent).toContain("1/1");
+  await input(search, "clean");
+  expect(document.body.textContent).toContain("1/1");
+  await input(search, question.text);
+  expect(document.body.textContent).toContain("읽은 범위 0건");
+  await click("이전 페이지도 검색");
+  expect(document.body.textContent).toContain("처음까지 확인");
+  expect(document.body.textContent).toContain("1/1");
+});
+
+const jump = (id: string) => act(async () => {
+  useUI.getState().jumpToMessage(session.key, id, "오래된 항목", { query: "오래된 항목", project: project.id, period: "7d" });
+});
+
+it.each([20, 21])("reaches page %d only after explicit continuation past page 20", async (depth) => {
+  head = { messages: [answer], older: "1" };
+  respond = ({ url }) => {
+    if (!url.includes("cursor=")) return;
+    const n = Number(url.split("cursor=")[1]);
+    return { messages: [{ ...question, id: "msg_" + n }], older: String(n + 1) };
+  };
+  await show();
+  await jump("msg_" + depth);
+  const fetched = () => queries().filter((r) => r.url.includes("cursor=")).length;
+  expect(fetched()).toBe(20);
+  if (depth === 21) {
+    expect(get("[data-history-target]").textContent).toContain("20페이지");
+    await click("이전 기록 더 찾기");
+    expect(fetched()).toBe(21);
+  }
+  expect(useUI.getState().messageTarget).toBeNull();
+  expect(cache()?.messages[0].id).toBe("msg_" + depth);
+});
+
+it("stops a failed jump, distinguishes a missing result and returns with the original filters", async () => {
+  head = { messages: [answer], older: "1" };
+  respond = ({ url }) => url.includes("cursor=") ? new Response("조회 거절", { status: 403 }) : undefined;
+  await show();
+  await jump("gone");
+  expect(get("[data-history-target]").textContent).toContain("조회 거절");
+  expect(queries().filter((r) => r.url.includes("cursor="))).toHaveLength(1);
+  respond = ({ url }) => url.includes("cursor=") ? { messages: [question] } : undefined;
+  await click("이동 다시 시도");
+  expect(get("[data-history-target]").textContent).toContain("처음까지 확인");
+  await click("검색 결과로 돌아가기");
+  expect(useUI.getState()).toMatchObject({ commandPaletteOpen: true, paletteQuery: { query: "오래된 항목", project: project.id, period: "7d" }, messageTarget: null });
+});
+
+it("ignores the old response after changing sessions and never clears a newer target", async () => {
+  const delayed = pending<HistoryResponse>();
+  head = { messages: [answer], older: "old" };
+  respond = ({ url }) => url.includes("cursor=") ? delayed.promise : undefined;
+  useUI.getState().openSession(session.key);
+  await show();
+  await jump("old");
+  expect(get("[data-history-target]").textContent).toContain("찾고 있습니다");
+  const next = session.key + "2";
+  await act(async () => useUI.getState().openSession(next));
+  expect(useUI.getState().messageTarget).toBeNull();
+  await act(async () => useUI.getState().jumpToMessage(next, "later"));
+  await act(async () => delayed.resolve({ messages: [{ ...question, id: "old" }], older: "another" }));
+  expect(useUI.getState().messageTarget?.messageId).toBe("later");
+  expect(cache()?.messages.map((m) => m.id)).toEqual([answer.id]);
+  expect(queries().filter((r) => r.url.includes("cursor="))).toHaveLength(1);
+});

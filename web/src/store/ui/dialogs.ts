@@ -4,7 +4,16 @@ import type { UISlice } from "./state";
 export type CollabAction = "review" | "compare" | "handoff" | "worktree";
 
 /** The dialogs over the whole app. Nothing of them is stored. */
+export interface PaletteQuery {
+  query: string;
+  project?: string;
+  provider?: string;
+  period?: "" | "1d" | "7d" | "30d";
+  workspace?: string;
+}
+
 export interface DialogsSlice {
+  paletteQuery: PaletteQuery | undefined;
   commandPaletteOpen: boolean;
   settingsOpen: boolean;
   settingsSection: "update" | undefined;
@@ -19,7 +28,7 @@ export interface DialogsSlice {
   collaborateSessionKey: string | null;
   /** Which collaboration the dialog starts on. */
   collaborateAction: CollabAction;
-  setCommandPaletteOpen: (open: boolean) => void;
+  setCommandPaletteOpen: (open: boolean, search?: PaletteQuery) => void;
   setSettingsOpen: (open: boolean, section?: "update") => void;
   setAttentionOpen: (open: boolean) => void;
   setDiffReviewOpen: (open: boolean) => void;
@@ -33,6 +42,7 @@ export interface DialogsSlice {
 
 export const createDialogsSlice: UISlice<DialogsSlice> = (set) => ({
   commandPaletteOpen: false,
+  paletteQuery: undefined,
   settingsOpen: false,
   settingsSection: undefined,
   attentionOpen: false,
@@ -44,7 +54,7 @@ export const createDialogsSlice: UISlice<DialogsSlice> = (set) => ({
   shortcutsOpen: false,
   collaborateSessionKey: null,
   collaborateAction: "review",
-  setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
+  setCommandPaletteOpen: (commandPaletteOpen, paletteQuery) => set({ commandPaletteOpen, paletteQuery }),
   setSettingsOpen: (settingsOpen, settingsSection) => set({ settingsOpen, settingsSection }),
   setAttentionOpen: (attentionOpen) => set({ attentionOpen }),
   setDiffReviewOpen: (diffReviewOpen) => set({ diffReviewOpen }),

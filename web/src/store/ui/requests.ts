@@ -4,6 +4,7 @@ import { useAppStore } from "../app-store";
 import { toast } from "../toast-store";
 import { aimedAt, scopedTo, sidebarShown, toolShown } from "./panels";
 import { unfoldedFor } from "./shared-preferences";
+import type { PaletteQuery } from "./dialogs";
 import type { UISlice } from "./state";
 
 export interface FileFocusTarget {
@@ -18,6 +19,7 @@ export interface MessageFocusTarget {
   sessionKey: string;
   messageId: string;
   query?: string;
+  search?: PaletteQuery;
   seq: number;
 }
 
@@ -43,8 +45,8 @@ export interface RequestsSlice {
 
   // Message jump from global full-body search
   messageTarget: MessageFocusTarget | null;
-  jumpToMessage: (sessionKey: string, messageId: string, query?: string) => void;
-  clearMessageTarget: () => void;
+  jumpToMessage: (sessionKey: string, messageId: string, query?: string, search?: PaletteQuery) => void;
+  clearMessageTarget: (seq?: number) => void;
 
   // Chat quote insertion (e.g. from FilesPanel "@path:L10-L20")
   pendingQuote: { sessionKey: string; text: string; seq: number } | null;
@@ -100,9 +102,9 @@ export const createRequestsSlice: UISlice<RequestsSlice> = (set) => ({
   clearFileTarget: () => set({ fileTarget: null }),
 
   messageTarget: null,
-  jumpToMessage: (sessionKey, messageId, query) =>
-    set({ messageTarget: { sessionKey, messageId, query, seq: ++jumpSeq } }),
-  clearMessageTarget: () => set({ messageTarget: null }),
+  jumpToMessage: (sessionKey, messageId, query, search) =>
+    set({ messageTarget: { sessionKey, messageId, query, search, seq: ++jumpSeq } }),
+  clearMessageTarget: (seq) => set((s) => seq === undefined || seq === s.messageTarget?.seq ? { messageTarget: null } : s),
 
   pendingQuote: null,
   insertQuote: (sessionKey, text) =>

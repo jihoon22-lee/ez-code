@@ -1,3 +1,5 @@
+import { HistoryTarget } from "./HistoryTarget";
+import { conversationMatches } from "../lib/conversation-search";
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { defaultRangeExtractor, useVirtualizer, type Virtualizer } from "@tanstack/react-virtual";
@@ -302,6 +304,9 @@ export function ChatPane({
   const [historyError, setHistoryError] = useState("");
   const [offlineHistory, setOfflineHistory] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
+  const [awaitingHead, setAwaitingHead] = useState(true);
+  const pageFetch = useRef<AbortController | undefined>(undefined);
+  useEffect(() => () => pageFetch.current?.abort(), [session.key, scope]);
   const [olderError, setOlderError] = useState("");
   const messages = history.messages;
   const olderCursor = history.olderCursor;
@@ -357,6 +362,7 @@ export function ChatPane({
   // In-chat search state (Cmd/Ctrl+F)
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchTools, setSearchTools] = useState(false);
   const [searchCursor, setSearchCursor] = useState(0);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -469,6 +475,7 @@ export function ChatPane({
       } finally {
         if (!signal.aborted) {
           setLoading(false);
+          setAwaitingHead(false);
           if (settleRead && !ok) settleStep(false, false);
         }
       }
@@ -816,16 +823,21 @@ export function ChatPane({
     if (scrollRef.current) transcriptFollow.toBottom(scrollRef.current);
   }
 
-  async function loadOlder() {
-    if (!olderCursor || loadingOlder) return;
+  async function loadOlder(targetSeq?: number) {
+    if (!olderCursor || loadingOlder || pageFetch.current) return;
+    const controller = new AbortController();
+    pageFetch.current = controller;
+    const active = () => !controller.signal.aborted &&
+      (targetSeq === undefined || useUI.getState().messageTarget?.seq === targetSeq);
     setLoadingOlder(true);
     setOlderError("");
     const reqKey = session.key;
     const cursor = olderCursor;
     try {
       const res = await api<HistoryResponse>(
-        `/api/sessions/${encodeURIComponent(reqKey)}/messages?timeline=1&cursor=${encodeURIComponent(cursor)}`, { sessionStore: scope },
+        `/api/sessions/${encodeURIComponent(reqKey)}/messages?timeline=1&cursor=${encodeURIComponent(cursor)}`, { sessionStore: scope, signal: controller.signal },
       );
+      if (!active()) return;
       if (res.offline) {
         setOlderError("Provider가 오프라인입니다.");
         return;
@@ -834,6 +846,10 @@ export function ChatPane({
       // prepending this page would leave a hole.
       if (historyRef.current.olderCursor !== cursor) return;
       const page = mergeOlderPage(historyRef.current.messages, res);
+      if (page.olderCursor === cursor) {
+        setOlderError("이전 페이지의 위치가 바뀌지 않았습니다.");
+        return;
+      }
       const el = scrollRef.current;
       const first = groupedTurnsRef.current[0];
       if (el && (!page.olderCursor || first?.kind === "assistant")) {
@@ -855,9 +871,10 @@ export function ChatPane({
       setHistory(page);
       setCachedSessionDetail(reqKey, page, scope);
     } catch (err) {
-      setOlderError(err instanceof ApiError ? err.message : "이전 메시지를 불러오지 못했습니다.");
+      if (active()) setOlderError(err instanceof ApiError ? err.message : "이전 메시지를 불러오지 못했습니다.");
     } finally {
-      setLoadingOlder(false);
+      if (pageFetch.current === controller) pageFetch.current = undefined;
+      if (!controller.signal.aborted) setLoadingOlder(false);
     }
   }
 
@@ -1192,58 +1209,27 @@ export function ChatPane({
   }
 
   // In-chat search matches & Cmd/Ctrl+F shortcut
-  const searchMatchIndices = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return [] as number[];
-    const hits: number[] = [];
-    groupedTurns.forEach((turn, idx) => {
-      const text = turn.kind === "user" ? turn.message.text : turn.text;
-      if ((text ?? "").toLowerCase().includes(q)) {
-        hits.push(idx);
-      }
-    });
-    return hits;
-  }, [groupedTurns, searchQuery]);
+  const searchMatchIndices = useMemo(
+    () => conversationMatches(groupedTurns, searchQuery, searchTools),
+    [groupedTurns, searchQuery, searchTools],
+  );
+  const partialSearch = !!olderCursor || awaitingHead || offlineHistory || !!historyError ||
+    searchOpen && displayMessages.some((m) => m.truncated || m.unverified);
 
   const activeMatchTurnId =
     searchMatchIndices.length > 0
       ? groupedTurns[searchMatchIndices[searchCursor % searchMatchIndices.length]]?.id ?? ""
       : "";
 
-  // Global search jump-to-message: auto-pages older history (up to 20 pages)
-  // until the target messageId enters displayMessages, then scrolls & flashes.
-  const messageTarget = useUI((s) => (s.messageTarget?.sessionKey === session.key ? s.messageTarget : null));
+  const messageTarget = useUI((s) => s.messageTarget?.sessionKey === session.key ? s.messageTarget : null);
+  const targetIndex = messageTarget ? groupedTurns.findIndex((turn) =>
+    turn.id === messageTarget.messageId || (turn.kind === "assistant" && turn.messageIds.includes(messageTarget.messageId))) : -1;
   const [jumpedTurnId, setJumpedTurnId] = useState("");
-  const jumpPagesRef = useRef<{ seq: number; loaded: number }>({ seq: 0, loaded: 0 });
-  const loadOlderRef = useRef(loadOlder);
-  loadOlderRef.current = loadOlder;
   useEffect(() => {
-    if (!messageTarget) return;
-    if (jumpPagesRef.current.seq !== messageTarget.seq) {
-      jumpPagesRef.current = { seq: messageTarget.seq, loaded: 0 };
-    }
-    const targetId = messageTarget.messageId;
-    const turnIdx = groupedTurns.findIndex(
-      (t) => t.id === targetId || (t.kind === "assistant" && t.messageIds.includes(targetId)),
-    );
-    if (turnIdx >= 0) {
-      const turn = groupedTurns[turnIdx];
-      rowVirtualizer.current?.scrollToIndex(turnIdx, { align: "center" });
-      setJumpedTurnId(turn.id);
-      useUI.getState().clearMessageTarget();
-      const timer = window.setTimeout(() => {
-        setJumpedTurnId((cur) => (cur === turn.id ? "" : cur));
-      }, 3000);
-      return () => window.clearTimeout(timer);
-    }
-    if (loading || loadingOlder) return;
-    if (olderCursor && jumpPagesRef.current.loaded < 20) {
-      jumpPagesRef.current.loaded += 1;
-      void loadOlderRef.current();
-    } else {
-      useUI.getState().clearMessageTarget();
-    }
-  }, [messageTarget, groupedTurns, loading, loadingOlder, olderCursor]);
+    if (!jumpedTurnId) return;
+    const timer = window.setTimeout(() => setJumpedTurnId(""), 3000);
+    return () => window.clearTimeout(timer);
+  }, [jumpedTurnId]);
 
   const jumpToSearchMatch = useCallback(
     (nextCursor: number) => {
@@ -1541,64 +1527,100 @@ export function ChatPane({
         {conversationActions}
       </div>
 
+      {messageTarget && (
+        <HistoryTarget
+          key={messageTarget.seq}
+          target={messageTarget}
+          focused={focused}
+          index={targetIndex}
+          waiting={loading || loadingOlder || awaitingHead}
+          cursor={olderCursor}
+          headError={offlineHistory ? "Provider가 오프라인입니다." : historyError}
+          pageError={olderError}
+          retryHead={() => { setAwaitingHead(true); requestHistory(); }}
+          load={() => void loadOlder(messageTarget.seq)}
+          found={(index) => {
+            transcriptFollow.pinned = false;
+            scrollInput.current++;
+            rowVirtualizer.current?.scrollToIndex(index, { align: "center" });
+            setJumpedTurnId(groupedTurns[index].id);
+          }}
+        />
+      )}
+
       {/* In-Chat Search Bar (Cmd/Ctrl+F) */}
       {searchOpen && (
-        <div className="px-3 py-1.5 bg-panel border-b border-border flex items-center gap-1.5 shrink-0">
-          <Search size={13} className="text-faint shrink-0" />
-          <input
-            ref={searchInputRef}
-            value={searchQuery}
-            onChange={(e) => { setSearchQuery(e.target.value); setSearchCursor(0); }}
-            onKeyDown={(e) => {
-              // The Enter that commits an IME syllable is not a jump with a half-typed query.
-              if (isImeEnter(e)) return;
-              if (e.key === "Enter") {
-                e.preventDefault();
-                jumpToSearchMatch(e.shiftKey ? searchCursor - 1 : searchCursor + 1);
-              } else if (e.key === "Escape") {
-                // One Esc closes the search only, not selection mode as well.
-                e.preventDefault();
-                e.stopPropagation();
-                setSearchOpen(false);
-                setSearchQuery("");
-              }
-            }}
-            placeholder="대화 내용 검색…"
-            className="flex-1 h-7 px-2 rounded bg-bg border border-border text-[12px] text-text placeholder:text-faint focus:border-accent outline-none"
-          />
-          {searchQuery.trim() && (
-            <span className="text-[12px] font-mono text-dim shrink-0">
-              {searchMatchIndices.length === 0
-                ? "0건"
-                : `${(searchCursor % searchMatchIndices.length) + 1}/${searchMatchIndices.length}`}
-            </span>
-          )}
-          <button
-            type="button"
-            disabled={searchMatchIndices.length === 0}
-            onClick={() => jumpToSearchMatch(searchCursor - 1)}
-            aria-label="이전 일치 항목"
-            className="h-7 w-7 inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel2 disabled:opacity-30 cursor-pointer"
-          >
-            <ChevronUp size={13} />
-          </button>
-          <button
-            type="button"
-            disabled={searchMatchIndices.length === 0}
-            onClick={() => jumpToSearchMatch(searchCursor + 1)}
-            aria-label="다음 일치 항목"
-            className="h-7 w-7 inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel2 disabled:opacity-30 cursor-pointer"
-          >
-            <ChevronDown size={13} />
-          </button>
-          <button
-            type="button"
-            onClick={() => { setSearchOpen(false); setSearchQuery(""); }}
-            aria-label="검색 닫기"
-            className="h-7 w-7 inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel2 cursor-pointer"
-          >
-            <X size={13} />
-          </button>
+        <div className="shrink-0 border-b border-border bg-panel px-3 py-1.5">
+          <div className="flex items-center gap-1.5">
+            <Search size={13} className="text-faint shrink-0" />
+            <input
+              ref={searchInputRef}
+              value={searchQuery}
+              onChange={(e) => { setSearchQuery(e.target.value); setSearchCursor(0); }}
+              onKeyDown={(e) => {
+                // The Enter that commits an IME syllable is not a jump with a half-typed query.
+                if (isImeEnter(e)) return;
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  jumpToSearchMatch(e.shiftKey ? searchCursor - 1 : searchCursor + 1);
+                } else if (e.key === "Escape") {
+                  // One Esc closes the search only, not selection mode as well.
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setSearchOpen(false);
+                  setSearchQuery("");
+                }
+              }}
+              placeholder="대화 내용 검색…"
+              className="min-w-0 flex-1 h-7 px-2 rounded bg-bg border border-border text-[12px] text-text placeholder:text-faint focus:border-accent outline-none"
+            />
+            {searchQuery.trim() && (
+              <span className="text-[12px] font-mono text-dim shrink-0">
+                {searchMatchIndices.length === 0
+                  ? (partialSearch ? "읽은 범위 0건" : "0건")
+                  : `${(searchCursor % searchMatchIndices.length) + 1}/${searchMatchIndices.length}`}
+              </span>
+            )}
+            <button
+              type="button"
+              disabled={searchMatchIndices.length === 0}
+              onClick={() => jumpToSearchMatch(searchCursor - 1)}
+              aria-label="이전 일치 항목"
+              className="h-7 w-7 inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel2 disabled:opacity-30 cursor-pointer"
+            >
+              <ChevronUp size={13} />
+            </button>
+            <button
+              type="button"
+              disabled={searchMatchIndices.length === 0}
+              onClick={() => jumpToSearchMatch(searchCursor + 1)}
+              aria-label="다음 일치 항목"
+              className="h-7 w-7 inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel2 disabled:opacity-30 cursor-pointer"
+            >
+              <ChevronDown size={13} />
+            </button>
+            <button
+              type="button"
+              onClick={() => { setSearchOpen(false); setSearchQuery(""); }}
+              aria-label="검색 닫기"
+              className="h-7 w-7 inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel2 cursor-pointer"
+            >
+              <X size={13} />
+            </button>
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-dim">
+            <span role="status">{partialSearch ? "불러온 본문에서 검색" : "대화 본문에서 검색"}{olderCursor ? " · 이전 기록 남음" : partialSearch ? " · 일부 내용 미확인" : " · 처음까지 확인"}</span>
+            <label className="inline-flex items-center gap-1">
+              <input type="checkbox" checked={searchTools} onChange={(e) => { setSearchTools(e.target.checked); setSearchCursor(0); }} />
+              도구 입력·출력 포함
+            </label>
+            {olderCursor && (
+              <Button size="xs" disabled={loadingOlder} onClick={() => void loadOlder()}>
+                {loadingOlder ? "이전 기록 조회 중…" : olderError ? "이전 기록 다시 검색" : "이전 페이지도 검색"}
+              </Button>
+            )}
+            {olderError && <span role="alert" className="text-warning">이전 기록을 확인하지 못했습니다. {olderError}</span>}
+          </div>
         </div>
       )}
 
