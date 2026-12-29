@@ -34,6 +34,7 @@ import { DashboardView } from "./DashboardView";
 import { DraftSessionPane } from "./DraftSessionPane";
 import { LeftSidebar } from "./LeftSidebar";
 import { PairingGate } from "./PairingGate";
+import { UpdateBanner } from "./settings/UpdateBanner";
 import { StreamBanner, StreamIndicator } from "./StreamStatus";
 import { PANE_TERMS } from "../lib/pane-terms";
 import { shortcutLabel } from "../lib/shortcuts";
@@ -498,6 +499,7 @@ export function AppShell() {
 
       {/* Mobile & Desktop Offline / Reconnecting Banner */}
       <StreamBanner />
+      <UpdateBanner />
 
       {/* Keep the centre mounted across viewport changes so a pending edit
           or a recording isn't discarded when only the sidebars change. */}

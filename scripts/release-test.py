@@ -951,6 +951,17 @@ def main():
                 for path, messages in timeline.items()
             )
 
+        if "update-drain-v1" in api("/ipc")["features"]:
+            # At this point the old Daemon owns all work and still accepts
+            # interrupts. Recovery must lift the controller's pause even
+            # when the process died before freezing admission.
+            ended = interrupt("daemon:drained:KILL", "activate", "daemon", candidate, "--drain")
+            assert ended.returncode == -9, ended
+            assert api("/ipc/update/admission")["draining"] is True
+            command("recover")
+            assert api("/ipc/update/admission")["draining"] is False
+            previous_daemon_is_back()
+
         # A switch that is told to end puts the previous Daemon back before it
         # does, and reports the signal as the reason it ended.
         for point, name in (("starting", "TERM"), ("started", "HUP")):

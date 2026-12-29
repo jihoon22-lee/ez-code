@@ -24,8 +24,8 @@ const CATALOG: Record<ResolvedLocale, Partial<Record<ApiErrorCode, ErrorCopy>>> 
       action: { kind: "providers", label: "Provider 관리" },
     },
     "update-draining": {
-      title: "업데이트 전환 준비 중(Drain 모드)",
-      detail: "새 작업 수락이 일시 중지되었습니다. 업데이트가 끝나거나 Drain 모드를 해제한 뒤 다시 시도하세요.",
+      title: "새 작업 일시 중지",
+      detail: "설정에서 일시 중지를 해제한 뒤 다시 시도하세요. 버전 교체를 시작한 경우에는 교체가 끝날 때까지 기다리세요.",
       action: { kind: "settings", label: "설정 열기" },
     },
     "update-held": {
@@ -102,8 +102,8 @@ const CATALOG: Record<ResolvedLocale, Partial<Record<ApiErrorCode, ErrorCopy>>> 
       action: { kind: "providers", label: "Manage Providers" },
     },
     "update-draining": {
-      title: "Daemon is draining for update",
-      detail: "New runs are paused for a safe upgrade. Wait for the switch or turn off Drain mode in Settings.",
+      title: "New work is paused",
+      detail: "Resume work in Settings. If a release switch has started, wait for it to finish.",
       action: { kind: "settings", label: "Open Settings" },
     },
     "update-held": {

@@ -107,6 +107,7 @@ class Instance:
         if path == "/ipc/update/admission":
             return {
                 "frozen": self.daemon["frozen"],
+                "draining": bool(self.daemon.get("drain")),
                 "watermark": self.daemon["watermark"],
             }
         if path == "/ipc/update-readiness":
@@ -120,6 +121,13 @@ class Instance:
         raise AssertionError(path)
 
     def request(self, path, body=None, **_):
+        if path == "/ipc/update/drain":
+            assert self.daemon and body["action"] == "stop"
+            if self.daemon.get("drain") != body["token"]:
+                return 409, b""
+            self.daemon["drain"] = ""
+            self.events.append(("drain-stop",))
+            return 204, b""
         assert path == "/ipc/update/admission" and self.daemon
         if body["token"] != self.daemon["token"]:
             return 409, b""
@@ -179,6 +187,19 @@ def interrupted_switch(phase):
 def held(instance, version):
     instance.start("daemon", None, hold="t" * 64, version=version)
     instance.events.clear()
+
+
+# An interrupted wait has no freeze to undo yet. Release only its own pause.
+for same in (True, False):
+    with interrupted_switch("draining") as instance:
+        held(instance, "old")
+        instance.daemon["frozen"] = False
+        instance.daemon["drain"] = ("t" if same else "u") * 64
+        journal = instance.root / release.JOURNAL
+        journal.write_text(json.dumps({**json.loads(journal.read_text()), "drain": True}))
+        release.recover(instance)
+        assert not journal.exists() and bool(instance.daemon["drain"]) != same
+        assert instance.events == ([("drain-stop",)] if same else [])
 
 
 # A candidate whose Providers never become ready is the usual reason a switch

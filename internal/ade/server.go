@@ -313,6 +313,11 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		return err
 	}
 	s.admission = admission
+	admission.changed = func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.emit("", "update-mode", obj{})
+	}
 	s.terminals.adoptDetached(Root(), projects)
 	admission.refused = s.store.writeRefused
 	admission.unsaved = func(error) {

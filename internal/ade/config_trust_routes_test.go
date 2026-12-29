@@ -10,8 +10,9 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"ez-code/internal/tasks"
 )
@@ -69,10 +70,17 @@ func daemonRoutes(t *testing.T) []string {
 // is: the Native double hears of no request the gate did not see. Every
 // route of the Daemon is sent, with each method, for a session and a
 // workspace of a Project without the answer, and none of them reaches
-// Native about that Project; the same routes for a Project with the answer
-// do reach it, so the sweep is not empty.
+// a config-reading Provider about that Project. The same routes with
+// the answer do reach it, so the sweep is not empty.
 func TestEveryRouteReachesNativeOnlyThroughTheGate(t *testing.T) {
 	f := newTrustFixture(t)
+	// Readiness checks all running Providers. Give the one started
+	// without project config a separate recorder, so its status probes
+	// cannot be mistaken for requests to the config-reading Provider.
+	plain := &trustNative{}
+	server := httptest.NewServer(plain)
+	t.Cleanup(server.Close)
+	f.plain.address, f.plain.client = server.URL, server.Client()
 	root := t.TempDir()
 	held := f.register(t, jsonText(obj{"directory": lifecycleDirectory(t, filepath.Join(root, "held"))}))
 	mine := f.register(t, jsonText(obj{"directory": lifecycleDirectory(t, filepath.Join(root, "mine")), "trust": true}))
@@ -140,19 +148,27 @@ func TestEveryRouteReachesNativeOnlyThroughTheGate(t *testing.T) {
 	mux.HandleFunc("POST /api/sessions/{key}/prompt", s.promptRoute(ctx, lookup))
 	s.stopRoutes(ctx, mux, lookup)
 
-	// What the gate saw go out, next to what the double heard.
-	var gateMu sync.Mutex
-	var passed []string
-	was := observeNativeRequest
-	observeNativeRequest = func(method, endpoint string) {
-		if was != nil {
-			was(method, endpoint)
-		}
-		gateMu.Lock()
-		passed = append(passed, method+" "+endpoint)
-		gateMu.Unlock()
+	// Only count requests using this fixture's clients. Wait for the
+	// async idle checks before comparing what each route sent.
+	s.lifetime = ctx
+	s.receiptIdle = time.Millisecond
+	var passed atomic.Int64
+	for _, p := range []*Provider{f.reads, f.plain} {
+		observedNativeClients.Store(p.client, &passed)
+		t.Cleanup(func() { observedNativeClients.Delete(p.client) })
 	}
-	t.Cleanup(func() { observeNativeRequest = was })
+
+	// The banner and opening Settings are local reads. Only the
+	// explicit readiness check in the sweep should contact Native.
+	for _, path := range []string{"/api/system/updates/state", "/api/system/updates?summary=1"} {
+		f.native.forget()
+		plain.forget()
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK || passed.Load() != 0 || len(f.native.sent(""))+len(plain.sent("")) != 0 {
+			t.Errorf("%s: status %d, Native requests %d", path, rec.Code, passed.Load())
+		}
+	}
 
 	type target struct {
 		project Project
@@ -212,21 +228,42 @@ func TestEveryRouteReachesNativeOnlyThroughTheGate(t *testing.T) {
 					continue
 				}
 				f.native.forget()
-				gateMu.Lock()
-				before := len(passed)
-				gateMu.Unlock()
+				plain.forget()
+				before := passed.Load()
 				rec := httptest.NewRecorder()
 				req := httptest.NewRequest(method, path+query, strings.NewReader(body)).WithContext(ctx)
 				req.Header.Set("Content-Type", "application/json")
 				mux.ServeHTTP(rec, req)
-				f.native.mu.Lock()
-				got := len(f.native.seen)
-				f.native.mu.Unlock()
-				gateMu.Lock()
-				gated += len(passed) - before
-				gateMu.Unlock()
+				eventually(t, "route's Native follow-up to end", func() bool {
+					s.mu.Lock()
+					defer s.mu.Unlock()
+					return len(s.submitting) == 0
+				})
+				// Check every variant before clearing either recorder, including
+				// reads of global state made while a trusted project is selected.
+				if about := append(f.native.about(held.Directory), f.native.about("ses_held")...); len(about) != 0 {
+					t.Errorf("%s reached the config reader without trust:\n%s", route, strings.Join(about, "\n"))
+				}
+				if route == "GET /api/system/updates" {
+					probes := plain.about(held.Directory)
+					if len(probes) == 0 {
+						t.Error("readiness did not check pending requests of the config-free Provider")
+					}
+					for _, probe := range probes {
+						if !strings.HasPrefix(probe, "GET /api/permission/request?") && !strings.HasPrefix(probe, "GET /api/form?") {
+							t.Errorf("unexpected readiness request: %s", probe)
+						}
+					}
+				}
+				read := len(f.native.sent(""))
+				got := read + len(plain.sent(""))
+				count := int(passed.Load() - before)
+				if got != count {
+					t.Errorf("%s: Native heard %d requests and the gate saw %d", route, got, count)
+				}
+				gated += count
 				heard += got
-				reached = reached || got > 0
+				reached = reached || read > 0
 			}
 		}
 		return reached
@@ -249,11 +286,8 @@ func TestEveryRouteReachesNativeOnlyThroughTheGate(t *testing.T) {
 			reachedForMine = append(reachedForMine, route)
 		}
 		send(route, target{held, "reads~ses_held"})
-		if about := append(f.native.about(held.Directory), f.native.about("ses_held")...); len(about) != 0 {
-			t.Errorf("%s reached Native about a Project without the answer:\n%s", route, strings.Join(about, "\n"))
-		}
 	}
-	// Each request the double heard passed the gate.
+	// Each request the two doubles heard passed the gate.
 	if heard == 0 || heard != gated {
 		t.Errorf("Native heard %d requests and the gate saw %d", heard, gated)
 	}

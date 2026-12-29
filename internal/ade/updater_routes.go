@@ -61,19 +61,30 @@ func isNewerSemver(candidate, current string) bool {
 	return false
 }
 
+// Keep copied arguments within the label syntax accepted by scripts/release.py.
+// release activate verifies the manifest and its checksums before switching.
+func stagedLabel(v string) bool {
+	return validReleaseLabel(v) && !strings.Contains(v, "+") && !strings.HasSuffix(v, "-") && !strings.Contains(v, "..") && semverTagPattern.MatchString(v)
+}
+
+func stagedFile(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
 func listStagedReleases(root, currentVer string) []stagedReleaseInfo {
 	relDir := filepath.Join(root, "releases")
 	entries, err := os.ReadDir(relDir)
 	if err != nil {
 		return []stagedReleaseInfo{}
 	}
-	var out []stagedReleaseInfo
+	out := []stagedReleaseInfo{}
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
 		}
 		name := entry.Name()
-		if !semverTagPattern.MatchString(name) {
+		if !stagedLabel(name) {
 			continue
 		}
 		full := filepath.Join(relDir, name)
@@ -81,15 +92,14 @@ func listStagedReleases(root, currentVer string) []stagedReleaseInfo {
 		if err != nil {
 			continue
 		}
-		_, binErr := os.Stat(filepath.Join(full, "bin", "ez-code"))
-		_, webErr := os.Stat(filepath.Join(full, "web", "index.html"))
+		web, webErr := os.Lstat(filepath.Join(full, "web"))
 		normName := strings.TrimPrefix(name, "v")
 		normCur := strings.TrimPrefix(currentVer, "v")
 		out = append(out, stagedReleaseInfo{
 			Version: name,
 			Current: normName == normCur,
-			HasBin:  binErr == nil,
-			HasWeb:  webErr == nil,
+			HasBin:  stagedFile(filepath.Join(full, "ez-code")),
+			HasWeb:  webErr == nil && web.IsDir() && stagedFile(filepath.Join(full, "web", "index.html")),
 			ModTime: info.ModTime().UnixMilli(),
 		})
 	}
@@ -135,6 +145,9 @@ func checkRemoteLatestRelease(ctx context.Context, currentVer string) remoteRele
 	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil || payload.TagName == "" {
 		return remoteReleaseInfo{Error: "릴리스 응답 형식을 해석하지 못했습니다."}
 	}
+	if _, ok := parseSemverTuple(payload.TagName); !ok {
+		return remoteReleaseInfo{Error: "릴리스 버전을 해석하지 못했습니다."}
+	}
 	baseline := currentVer
 	if _, ok := parseSemverTuple(baseline); !ok {
 		baseline = productVersion
@@ -147,22 +160,25 @@ func checkRemoteLatestRelease(ctx context.Context, currentVer string) remoteRele
 	}
 }
 
-func (s *State) updateStatusSummary(allowDetached bool) obj {
+func (s *State) updateStatusSummary(ctx context.Context, allowDetached, inspect bool) obj {
 	current := releaseVersion()
 	if current == "" {
 		current = "v" + productVersion
 	}
-	draining := false
-	if s.admission != nil {
-		draining = s.admission.isDraining()
+	// Checking active work contacts every Provider. The global banner and
+	// settings opening use a local read only. Ask explicitly for readiness.
+	blockers, detached := []string{}, 0
+	if inspect {
+		blockers, _, detached = s.collectUpdateBlockers(ctx, allowDetached)
 	}
-	// Reuse existing readiness logic via internal check.
-	ready, blockers, detached := s.readinessSnapshot(allowDetached)
+	mode := s.admission.mode()
 	return obj{
 		"currentVersion":    current,
 		"productVersion":    productVersion,
-		"draining":          draining,
-		"ready":             ready,
+		"mode":              mode,
+		"draining":          mode == "paused" || mode == "draining",
+		"readinessChecked":  inspect,
+		"ready":             inspect && len(blockers) == 0,
 		"blockers":          blockers,
 		"detachedTerminals": detached,
 		"detachedSupported": true,
@@ -170,53 +186,14 @@ func (s *State) updateStatusSummary(allowDetached bool) obj {
 	}
 }
 
-func (s *State) readinessSnapshot(allowDetached bool) (ready bool, blockers []string, detached int) {
-	if s.terminals != nil {
-		for _, t := range s.terminals.active() {
-			if t.Detached {
-				detached++
-			}
-		}
-	}
-	s.mu.Lock()
-	activeSessions := 0
-	pendingAttn := 0
-	for _, row := range s.sessions {
-		if row.Status == "running" {
-			activeSessions++
-		}
-		if row.Attention.Permissions > 0 || row.Attention.Questions > 0 {
-			pendingAttn++
-		}
-	}
-	s.mu.Unlock()
-	if activeSessions > 0 {
-		blockers = append(blockers, "실행 중인 세션 "+strconv.Itoa(activeSessions)+"개")
-	}
-	if pendingAttn > 0 {
-		blockers = append(blockers, "응답 대기 요청 "+strconv.Itoa(pendingAttn)+"개")
-	}
-	if s.terminals != nil {
-		nonDetached := 0
-		for _, t := range s.terminals.active() {
-			if !allowDetached || !t.Detached {
-				nonDetached++
-			}
-		}
-		if nonDetached > 0 {
-			blockers = append(blockers, "열린 터미널 "+strconv.Itoa(nonDetached)+"개")
-		}
-	}
-	if blockers == nil {
-		blockers = []string{}
-	}
-	return len(blockers) == 0, blockers, detached
-}
-
 func (s *State) updaterRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/system/updates/state", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, obj{"mode": s.admission.mode()})
+	})
 	mux.HandleFunc("GET /api/system/updates", func(w http.ResponseWriter, r *http.Request) {
 		allowDetached := r.URL.Query().Get("allowDetachedTerminals") != "0"
-		out := s.updateStatusSummary(allowDetached)
+		out := s.updateStatusSummary(r.Context(), allowDetached, r.URL.Query().Get("summary") != "1")
 		if r.URL.Query().Get("checkRemote") == "1" {
 			cur := str(out["currentVersion"])
 			out["remote"] = checkRemoteLatestRelease(r.Context(), cur)
@@ -226,15 +203,20 @@ func (s *State) updaterRoutes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("POST /api/system/updates/drain", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			Enabled bool `json:"enabled"`
+			Enabled *bool `json:"enabled"`
 		}
 		if !input(w, r, &in) {
 			return
 		}
-		if s.admission != nil {
-			s.admission.setDrainState(in.Enabled)
+		if in.Enabled == nil {
+			http.Error(w, "일시 중지 여부를 선택하세요.", http.StatusBadRequest)
+			return
 		}
-		writeJSON(w, s.updateStatusSummary(true))
+		if !s.admission.setDrainState(*in.Enabled) {
+			http.Error(w, "다른 요청이나 버전 교체가 진행 중입니다. 상태를 확인한 뒤 다시 시도하세요.", http.StatusConflict)
+			return
+		}
+		writeJSON(w, s.updateStatusSummary(r.Context(), true, false))
 	})
 	mux.HandleFunc("POST /api/system/updates/stage", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
@@ -244,7 +226,7 @@ func (s *State) updaterRoutes(mux *http.ServeMux) {
 			return
 		}
 		ver := strings.TrimSpace(in.Version)
-		if !semverTagPattern.MatchString(ver) || strings.ContainsAny(ver, `/\..`) && strings.Contains(ver, "..") {
+		if !stagedLabel(ver) {
 			http.Error(w, "올바른 시맨틱 버전 태그(예: v0.14.0)를 입력하세요.", http.StatusBadRequest)
 			return
 		}
@@ -255,14 +237,14 @@ func (s *State) updaterRoutes(mux *http.ServeMux) {
 					http.Error(w, "스테이징된 릴리스에 바이너리 또는 웹 번들이 누락되었습니다.", http.StatusConflict)
 					return
 				}
-				summary := s.updateStatusSummary(true)
+				summary := s.updateStatusSummary(r.Context(), true, false)
 				summary["targetVersion"] = item.Version
-				summary["compatible"] = true
-				summary["command"] = "./scripts/dev release switch " + item.Version + " --drain"
+				summary["staged"] = true
+				summary["command"] = "./scripts/dev release activate daemon " + item.Version + " --drain && ./scripts/dev release activate gateway " + item.Version
 				writeJSON(w, summary)
 				return
 			}
 		}
-		http.Error(w, "로컬 releases 디렉터리에서 해당 버전을 찾지 못했습니다. 먼저 ./scripts/dev release install로 설치하세요.", http.StatusNotFound)
+		http.Error(w, "로컬 releases 디렉터리에서 해당 버전을 찾지 못했습니다. 먼저 ./scripts/dev release stage로 릴리스를 준비하세요.", http.StatusNotFound)
 	})
 }

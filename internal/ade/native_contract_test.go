@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -19,10 +20,16 @@ import (
 var (
 	uncontractedInTests   = map[string]bool{}
 	uncontractedInTestsMu sync.Mutex
+	// Only the sweep registers counters, keyed by its own HTTP clients.
+	// Never swap the global hook while another request is still returning.
+	observedNativeClients sync.Map // *http.Client -> *atomic.Int64
 )
 
 func runObservingNativeRequests(m *testing.M) int {
-	observeNativeRequest = func(method, endpoint string) {
+	observeNativeRequest = func(p *Provider, method, endpoint string) {
+		if count, ok := observedNativeClients.Load(p.client); ok {
+			count.(*atomic.Int64).Add(1)
+		}
 		if contractedRequest(method, endpoint) || strings.HasPrefix(endpoint, "/fixture/") {
 			return
 		}

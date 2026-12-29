@@ -86,8 +86,8 @@ export const enMessages: MessageCatalog = {
   "updater.running": "Running: {version}",
   "updater.ready": "Ready to switch",
   "updater.waiting": "Waiting ({count})",
-  "updater.drainHeading": "Zero-Downtime Upgrade (Drain Mode)",
-  "updater.drainLabel": "Pause accepting new work (Drain)",
+  "updater.drainHeading": "New work",
+  "updater.drainLabel": "Pause accepting new work",
 
   // Budget & Pricing
   "budget.title": "Personal Spend Budget · Local Cost Estimates",

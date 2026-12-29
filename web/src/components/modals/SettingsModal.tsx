@@ -29,6 +29,7 @@ interface BrowserEntry {
 
 export function SettingsModal() {
   const open = useUI((s) => s.settingsOpen);
+  const updatesFirst = useUI((s) => s.settingsSection === "update");
   const setOpen = useUI((s) => s.setSettingsOpen);
   const theme = useUI((s) => s.theme);
   const setTheme = useUI((s) => s.setTheme);
@@ -135,6 +136,7 @@ export function SettingsModal() {
   return (
     <Modal open={open} onOpenChange={setOpen} title={t("settings.title")} className="max-w-md">
       <div className="space-y-5">
+        {updatesFirst && <UpdateSection />}
         <div className="space-y-2">
           <Entry icon={<Server size={15} className="text-accent" />} title={t("settings.providers.title")} detail={t("settings.providers.detail")} onOpen={openProviders} />
           <Entry
@@ -247,7 +249,7 @@ export function SettingsModal() {
         <QrPairSection />
 
         {/* In-App Updater & Drain Control */}
-        <UpdateSection />
+        {!updatesFirst && <UpdateSection />}
 
         {/* External Editor Launch */}
         <div className="space-y-2">

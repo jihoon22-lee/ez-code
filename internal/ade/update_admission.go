@@ -16,7 +16,9 @@ type releaseAdmission struct {
 	gate       orderedRWMutex[updateGateLock]
 	holder     string
 	draining   bool
+	paused     bool // user pause to restore when the controller cancels
 	drainToken string
+	changed    func() // broadcast an invalidation after releasing the gate, never the owner token
 	db         *sql.DB
 	watermark  atomic.Int64
 	flushMu    orderedMutex[watermarkLock]
@@ -85,7 +87,11 @@ func (a *releaseAdmission) wrap(next http.Handler) http.Handler {
 			return
 		}
 		if a.draining && isDrainBlockedRequest(next, r) {
-			refuseWithCode(w, codeUpdateDraining, "Daemon 업데이트 준비(Drain) 중입니다. 진행 중인 작업이 끝나면 업데이트됩니다.", http.StatusServiceUnavailable)
+			message := "새 작업이 일시 중지됐습니다. 자동으로 업데이트되지 않습니다. 설정에서 일시 중지를 해제하세요."
+			if a.drainToken != "" {
+				message = "버전 교체를 위해 진행 중인 작업을 기다리고 있습니다. 교체 절차가 끝난 뒤 다시 시도하세요."
+			}
+			refuseWithCode(w, codeUpdateDraining, message, http.StatusServiceUnavailable)
 			return
 		}
 		// Volatile workflow previews and high-frequency terminal I/O do not mutate
@@ -157,13 +163,47 @@ func (a *releaseAdmission) isDraining() bool {
 	return a.draining
 }
 
-func (a *releaseAdmission) setDrainState(enabled bool) {
-	a.gate.Lock()
-	a.draining = enabled
-	if !enabled {
-		a.drainToken = ""
+// mode exposes only what a browser needs to decide whether the user can
+// resume. The release controller retains ownership from drain through thaw.
+func (a *releaseAdmission) mode() string {
+	if a == nil {
+		return "unavailable"
 	}
+	a.gate.RLock()
+	defer a.gate.RUnlock()
+	switch {
+	case a.holder != "":
+		return "switching"
+	case a.drainToken != "":
+		return "draining"
+	case a.draining:
+		return "paused"
+	default:
+		return "open"
+	}
+}
+
+func (a *releaseAdmission) notify() {
+	if a.changed != nil {
+		a.changed()
+	}
+}
+
+func (a *releaseAdmission) setDrainState(enabled bool) bool {
+	if a == nil || !a.gate.TryLock() {
+		return false
+	}
+	if a.holder != "" || a.drainToken != "" {
+		a.gate.Unlock()
+		return false
+	}
+	changed := a.draining != enabled
+	a.draining, a.paused = enabled, enabled
 	a.gate.Unlock()
+	if changed {
+		a.notify()
+	}
+	return true
 }
 
 func (a *releaseAdmission) status(w http.ResponseWriter, r *http.Request) {
@@ -190,7 +230,13 @@ func (a *releaseAdmission) drainChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.gate.Lock()
-	defer a.gate.Unlock()
+	changed := false
+	defer func() {
+		a.gate.Unlock()
+		if changed {
+			a.notify()
+		}
+	}()
 	if a.holder != "" && !equal(a.holder, in.Token) {
 		http.Error(w, "Daemon 업데이트 소유권을 확인하세요.", http.StatusConflict)
 		return
@@ -203,9 +249,10 @@ func (a *releaseAdmission) drainChange(w http.ResponseWriter, r *http.Request) {
 		a.draining = true
 		a.drainToken = in.Token
 	} else {
-		a.draining = false
+		a.draining = a.paused
 		a.drainToken = ""
 	}
+	changed = true
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -237,8 +284,14 @@ func (a *releaseAdmission) change(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Daemon 요청이 진행 중입니다.", http.StatusConflict)
 		return
 	}
-	defer a.gate.Unlock()
-	if a.holder != "" && !equal(a.holder, in.Token) || a.holder == "" && in.Action == "thaw" {
+	changed := false
+	defer func() {
+		a.gate.Unlock()
+		if changed {
+			a.notify()
+		}
+	}()
+	if a.holder != "" && !equal(a.holder, in.Token) || a.drainToken != "" && !equal(a.drainToken, in.Token) || a.holder == "" && in.Action == "thaw" {
 		http.Error(w, "Daemon 업데이트 소유권을 확인하세요.", http.StatusConflict)
 		return
 	}
@@ -247,10 +300,11 @@ func (a *releaseAdmission) change(w http.ResponseWriter, r *http.Request) {
 	} else {
 		a.holder = ""
 		if a.drainToken == "" || equal(a.drainToken, in.Token) {
-			a.draining = false
+			a.draining = a.paused
 			a.drainToken = ""
 		}
 	}
+	changed = true
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -258,7 +312,7 @@ func releaseReadOnlyLookup(r *http.Request) bool {
 	if r.Method != http.MethodPost {
 		return false
 	}
-	if r.URL.Path == "/api/github/repositories" {
+	if r.URL.Path == "/api/github/repositories" || r.URL.Path == "/api/system/updates/stage" {
 		return true
 	}
 	parts := strings.Split(r.URL.EscapedPath(), "/")
