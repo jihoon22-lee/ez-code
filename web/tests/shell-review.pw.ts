@@ -79,7 +79,15 @@ test("v0.4.0 3-pane cockpit handles multi-project dual-V2 sessions, files, Git, 
   const s1 = await createSess(0, 0, "세션 라우트 검토");
   const s2 = await createSess(1, 1, "모바일 탐색 개선");
 
-  await page.getByText("세션 라우트 검토").first().click();
+  // Other live specs have already registered projects in this private
+  // instance. Find each row through the sidebar even when it is virtualized.
+  const selectFromSidebar = async (key: string, title: string) => {
+    const filter = page.getByRole("textbox", { name: "프로젝트 및 세션 필터" });
+    await filter.fill(title);
+    await page.locator(`[data-sidebar-session="${key}"]`).getByText(title, { exact: true }).click();
+    await filter.clear();
+  };
+  await selectFromSidebar(s1.key, "세션 라우트 검토");
   await expect(page.locator(`[data-session-key="${s1.key}"]`)).toBeVisible();
 
   // Open Git diff in Right Sidebar (v0.6.0 starts collapsed on desktop until toggled)
@@ -122,7 +130,7 @@ test("v0.4.0 3-pane cockpit handles multi-project dual-V2 sessions, files, Git, 
   await expect(quote).toBeHidden();
 
   // Open second session and verify tab bar appears
-  await page.getByText("모바일 탐색 개선").first().click();
+  await selectFromSidebar(s2.key, "모바일 탐색 개선");
   await expect(page.locator(`[data-session-key="${s2.key}"]`)).toBeVisible();
 
   await page.reload();
@@ -214,10 +222,13 @@ test("v0.4.0 3-pane cockpit handles multi-project dual-V2 sessions, files, Git, 
   await expectTouchArea(drawerClose, "사이드바 닫기");
   await shot4("mobile-drawer-dialog");
   // Escape that closes a menu opened in the drawer leaves the drawer open.
+  const drawerFilter = drawer.getByRole("textbox", { name: "프로젝트 및 세션 필터" });
+  await drawerFilter.fill("Atlas API");
   await drawer.getByRole("button", { name: "Atlas API 메뉴" }).first().click();
   await expect(page.getByRole("menu")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
+  await drawerFilter.clear();
   await expect(drawer).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(drawer).toHaveCount(0);

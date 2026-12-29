@@ -1275,6 +1275,30 @@ func (s *State) gitRemote(w http.ResponseWriter, r *http.Request) {
 }
 
 // gitStash manages Git stash entries (list, push, pop, apply, drop).
+func writeStashList(w http.ResponseWriter, out []byte, err error) {
+	truncated := errors.Is(err, errGitOutputLimit)
+	if truncated {
+		out = out[:bytes.LastIndexByte(out, '\n')+1]
+	}
+	if err != nil && (!truncated || len(out) == 0) {
+		http.Error(w, "Git에서 스태시 목록을 읽지 못했습니다. 저장소 상태를 확인한 뒤 다시 시도하세요.", http.StatusServiceUnavailable)
+		return
+	}
+	items := []obj{}
+	for line := range strings.SplitSeq(strings.TrimSuffix(string(out), "\n"), "\n") {
+		if line == "" {
+			continue
+		}
+		parts := strings.SplitN(line, "\x1f", 4)
+		if len(parts) != 4 || parts[0] == "" || !validGitOID(parts[1]) {
+			http.Error(w, "Git 스태시 항목을 확인하지 못했습니다.", http.StatusBadGateway)
+			return
+		}
+		items = append(items, obj{"ref": parts[0], "oid": parts[1], "message": parts[3], "date": parts[2]})
+	}
+	writeJSON(w, obj{"items": items, "truncated": truncated})
+}
+
 func (s *State) gitStash(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Action  string `json:"action"`
@@ -1317,24 +1341,7 @@ func (s *State) gitStash(w http.ResponseWriter, r *http.Request) {
 	switch in.Action {
 	case "list":
 		out, err := g.git(ctx, 64<<10, "stash", "list", "--format=%gd%x1f%H%x1f%ar%x1f%gs")
-		if errors.Is(err, errGitOutputLimit) {
-			out, err = out[:bytes.LastIndexByte(out, '\n')+1], nil
-		}
-		if err != nil {
-			writeJSON(w, obj{"items": []obj{}})
-			return
-		}
-		items := []obj{}
-		for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
-			if line == "" {
-				continue
-			}
-			parts := strings.SplitN(line, "\x1f", 4)
-			if len(parts) == 4 && validGitOID(parts[1]) {
-				items = append(items, obj{"ref": parts[0], "oid": parts[1], "message": parts[3], "date": parts[2]})
-			}
-		}
-		writeJSON(w, obj{"items": items})
+		writeStashList(w, out, err)
 		return
 	case "push":
 		// A stash of a sub-folder Workspace holds only that folder.

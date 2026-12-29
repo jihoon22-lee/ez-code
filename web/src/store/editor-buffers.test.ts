@@ -150,3 +150,29 @@ describe("unsavedLossNotice", () => {
     expect(unsavedLossNotice(b.dirty(), ["w1"])).toContain("a.txt");
   });
 });
+
+it("does not save a moved tab under a reused old filename or discard edits made while deleting", () => {
+  const b = createEditorBuffers();
+  for (const name of ["a", "a1", "keep"]) {
+    b.openTab("w", name);
+    b.loaded("w", file(name, "original"));
+  }
+  b.edit("w", "a", "mine");
+  b.saveViewState("w", "a", 152, 9);
+  b.renamed("w", "a", "other");
+  b.openTab("w", "a");
+  b.loaded("w", file("a", "reused name", "e2"));
+  expect(b.getTab("w", "other")).toMatchObject({ buffer: "mine", saved: { path: "other", etag: "e1" }, cursor: 9, scrollTop: 152 });
+  b.saved("w", file("other", "mine", "e3"), "mine");
+  expect(b.getTab("w", "a")?.saved?.content).toBe("reused name");
+  expect(b.getTab("w", "a1")?.saved?.path).toBe("a1");
+  b.edit("w", "a", "started");
+  const snapshot = new Map([["a", "started"]]);
+  b.edit("w", "a", "newer");
+  b.removed("w", "a", snapshot);
+  expect(b.get("w")?.buffer).toBe("newer");
+  expect(b.getTab("w","a")?.stale).toBeTruthy();
+  b.removed("w", "a", new Map([["a", "newer"]]));
+  expect(b.getTab("w", "a")).toBeUndefined();
+  expect(b.getTab("w", "a1")?.saved?.path).toBe("a1");
+});

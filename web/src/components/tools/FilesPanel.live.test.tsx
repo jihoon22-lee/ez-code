@@ -47,7 +47,7 @@ const edit = async (view: EditorView, text: string) => act(async () => {
   view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
 });
 const field = () => get<HTMLInputElement>("form input");
-const didRead = (path: string) => calls.filter((r) => r.method === "GET" && r.url.endsWith("/file?path=" + encodeURIComponent(path)));
+const didRead = (path: string) => calls.filter((r) => r.method === "GET" && r.url.endsWith("/file?view=edit&path=" + encodeURIComponent(path)));
 async function editor() {
   await vi.waitFor(() => expect(document.querySelector(".cm-content")).toBeTruthy(), { timeout: 3000 });
   return EditorView.findFromDOM(get(".cm-content"))!;
@@ -231,9 +231,10 @@ it("follows search lines and quotes selections without reloading the edited file
   await click("a.txt 이름 변경");
   await input(field(), "next.txt");
   await click("변경");
-  expect(writes()).toHaveLength(0);
-  expect(useToasts.getState().items.at(-1)?.title).toContain("저장하지 않은 변경");
-  await click("취소");
+  expect(writes()).toHaveLength(1);
+  expect(kept()?.path).toBe("next.txt");
+  expect(kept()?.buffer).not.toBeNull();
+  expect(kept()?.saved?.path).toBe("next.txt");
 });
 
 it("keeps dirty tabs intact when opening another file and asks before closing a dirty tab or leaving mobile", async () => {
@@ -289,7 +290,9 @@ it("propagates a delayed save across a remount without forgetting the next edit"
   await show();
   const next = await editor();
   expect(next.state.doc.toString()).toBe("in flight");
-  expect(didRead("a.txt")).toHaveLength(1);
+  // Revalidate once after the panel was closed, preserving the dirty text and ETag.
+  expect(didRead("a.txt")).toHaveLength(2);
+  expect(kept()?.buffer).toBe("in flight");
   await edit(next, "further edit");
   await act(async () => { result.resolve({ etag: "updated", size: 9 }); });
   expect(kept()).toMatchObject({ buffer: "further edit", saved: { content: "in flight", etag: "updated" } });
@@ -351,4 +354,84 @@ it("shows a restored undo as unsaved when a previous save later advances the bas
   expect(next.state.doc.toString()).toBe(doc("a.txt").content);
   expect(button("저장*").disabled).toBe(false);
   expect(kept()).toMatchObject({ buffer: doc("a.txt").content, saved: { content: "sending", etag: "new" } });
+});
+
+it("lists every covered edit, keeps unrelated edits and moves a dirty subtree with its original ETags", async () => {
+  respond = ({ url }) => url.endsWith("/tree?path=dir") ? { entries: [row("dir/one.txt"), row("dir/two.txt")] } : undefined;
+  const outside = await open();
+  await edit(outside, "outside");
+  await click("dir");
+  for (const name of ["one", "two"]) {
+    await click(name + ".txt");
+    await edit(await editor(), "edit " + name);
+  }
+  await click("b.txt");
+  await click("dir 삭제");
+  const warning = get('[role="dialog"]').textContent;
+  expect(warning).toContain("dir/one.txt");
+  expect(warning).toContain("dir/two.txt");
+  expect(warning).not.toContain("a.txt");
+  await click("취소");
+  await click("dir 이름 변경");
+  await input(field(), "docs");
+  await click("변경");
+  expect(kept()?.path).toBe("b.txt");
+  expect(editorBuffers.getTab("w","dir/one.txt")).toBeUndefined();
+  expect(editorBuffers.getTab("w","docs/two.txt")).toMatchObject({ saved: { path: "docs/two.txt", etag: "v1" }, buffer: "edit two" });
+  await click(get('[role=tab][title="docs/one.txt"]'));
+  expect((await editor()).state.doc.toString()).toBe("edit one");
+  await click("저장*");
+  expect(writes().at(-1)?.body).toMatchObject({ path: "docs/one.txt", etag: "v1", content: "edit one" });
+  expect(editorBuffers.getTab("w","a.txt")?.buffer).toBe("outside");
+});
+
+it("invalidates inactive files, re-reads clean tabs and compares a dirty tab without discarding it", async () => {
+  await open();
+  await click("b.txt");
+  respond = ({ url }) => url.endsWith("path=a.txt") ? { ...doc("a.txt","second"), etag: "v2" } : undefined;
+  await refresh(["a.txt"]);
+  expect(didRead("a.txt")).toHaveLength(1);
+  await click(get('[role=tab][title="a.txt"]'));
+  expect((await editor()).state.doc.toString()).toBe("second");
+  await edit(await editor(), "my change");
+  await click("b.txt");
+  respond = ({ url }) => url.endsWith("path=a.txt") ? { ...doc("a.txt","third"), etag: "v3" } : undefined;
+  await refresh();
+  await click(get('[role=tab][title="a.txt"]'));
+  expect((await editor()).state.doc.toString()).toBe("my change");
+  await click("디스크 내용 비교");
+  expect(get('[role="dialog"]').textContent).toContain("third");
+  expect(get('[role="dialog"]').textContent).toContain("my change");
+  expect(kept()).toMatchObject({ saved: { etag: "v2" }, buffer: "my change" });
+  expect(writes()).toHaveLength(0);
+});
+
+it("distinguishes an empty tree from an unavailable one and retires old delete actions", async () => {
+  let fail = true;
+  respond = ({ url }) => url.includes("/tree?") && fail ? new Response("offline", { status: 503 }) : undefined;
+  await show();
+  expect(get('[role=alert]').textContent).toContain("파일 목록을 불러오지 못했습니다.");
+  expect(document.body.textContent).not.toContain("표시할 파일이 없습니다.");
+  fail = false;
+  await click("다시 시도");
+  expect(button("a.txt 삭제")).toBeTruthy();
+  fail = true;
+  await refresh();
+  expect(get('[role=alert]').textContent).toContain("마지막 확인");
+  expect(document.querySelector('[aria-label="a.txt 삭제"]')).toBeNull();
+  respond = ({ url }) => url.includes("tree?") ? { entries: [] } : undefined;
+  await click("다시 시도");
+  expect(document.body.textContent).toContain("표시할 파일이 없습니다.");
+  expect(document.querySelector('[role=alert]')).toBeNull();
+});
+
+it("keeps a dirty unrelated tab open when deleting the selected file", async () => {
+  const view = await open();
+  await edit(view, "keep this");
+  await click("b.txt");
+  await click("b.txt 삭제");
+  expect(get("[role=dialog]").textContent).not.toContain("저장하지 않은 변경도");
+  await click(button("삭제", get("[role=dialog]")));
+  expect(kept()?.path).toBe("a.txt");
+  expect((await editor()).state.doc.toString()).toBe("keep this");
 });

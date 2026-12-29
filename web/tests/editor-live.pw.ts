@@ -37,13 +37,13 @@ test("늦은 파일 응답과 저장 응답이 현재 편집 내용을 덮어쓰
     return { ready, release };
   };
   const fileURL = base + "/api/workspaces/" + project.workspaces[0].id + "/file";
-  const a = await holdResponse(fileURL + "?path=a.txt");
+  const a = await holdResponse(fileURL + "?view=edit&path=a.txt");
   await panel.getByRole("button", { name: "a.txt", exact: true }).click();
   await a.ready;
   await panel.getByRole("button", { name: "b.txt", exact: true }).click();
   const editor = panel.locator(".cm-content");
   await expect(editor).toHaveText("original B");
-  const late = page.waitForResponse(fileURL + "?path=a.txt");
+  const late = page.waitForResponse(fileURL + "?view=edit&path=a.txt");
   a.release();
   await (await late).finished();
   await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
@@ -185,4 +185,72 @@ test("편집기가 TypeScript 파일을 문법에 따라 칠한다", async ({ pa
   await expect(editor.locator(".tok-keyword").first()).toHaveText("export");
   await expect(editor.locator(".tok-number")).toHaveText("42");
   await expect(editor.locator(".tok-comment")).toHaveText("// the answer");
+});
+
+test("다른 브라우저의 저장을 비활성 탭이 확인하고 로컬 수정과 비교한다", async ({ page, browser }) => {
+  test.skip(process.env.EZ_CODE_TEST_SHELL !== "1", "Run scripts/test-stack shell");
+  test.setTimeout(120_000);
+  const { base, root, post } = await openPrivateBrowser(page);
+  const dir = mkdtempSync(join(root, "test-workspaces/editor-tabs-"));
+  writeFileSync(join(dir, "guide.txt"), "처음 저장한 안내");
+  writeFileSync(join(dir, "other.txt"), "진행 중인 작업");
+  const project = await post("/api/projects", { directory: dir, trust: true });
+  const title = "안내 문구 점검 " + project.id;
+  const { providers } = await (await page.request.get(base + "/api/state")).json();
+  await post("/api/sessions", { project: project.id, workspace: project.workspaces[0].id, provider: providers[0].id, model: "demo/demo", agent: "build", title });
+  const other = await browser.newPage();
+  const shots = process.env.EZ_PHASE3_SHOTS;
+  try {
+    await openPrivateBrowser(other);
+    const open = async (view: typeof page) => {
+      await view.setViewportSize({ width: 1440, height: 900 });
+      await view.getByText(title, { exact: true }).first().click();
+      const panel = view.locator("#right-sidebar");
+      if (!(await panel.isVisible())) await view.getByRole("button", { name: "우측 도구", exact: true }).click();
+      await panel.getByRole("tab", { name: "파일", exact: true }).click();
+      await panel.getByRole("button", { name: "guide.txt", exact: true }).click();
+      await expect(panel.locator(".cm-content")).toHaveText("처음 저장한 안내");
+      return panel;
+    };
+    const a = await open(page);
+    const b = await open(other);
+    const saveOther = async (value: string, name: string) => {
+      await b.locator(".cm-content").fill(value);
+      await b.getByRole("button", { name: "저장*" }).click();
+      await expect.poll(() => readFileSync(join(dir, "guide.txt"), "utf8")).toBe(value);
+      writeFileSync(join(dir, name), "트리 변경");
+      await expect(a.getByRole("button", { name, exact: true })).toBeVisible();
+    };
+    await a.getByRole("button", { name: "other.txt", exact: true }).click();
+    await saveOther("다른 브라우저에서 수정한 첫 번째 안내", "update.txt");
+    await a.getByRole("tab", { name: "guide.txt" }).click();
+    await expect(a.locator(".cm-content")).toHaveText("다른 브라우저에서 수정한 첫 번째 안내");
+    await a.locator(".cm-content").fill("이 탭에서 작성 중인 안내");
+    await a.getByRole("button", { name: "other.txt", exact: true }).click();
+    await saveOther("다른 브라우저에서 저장한 최종 안내", "latest.txt");
+    await a.getByRole("button", { name: "guide.txt 삭제" }).click();
+    const warning = page.getByRole("dialog", { name: "파일 / 폴더 삭제" });
+    await expect(warning).toContainText("저장하지 않은 변경도");
+    if (shots) await page.screenshot({ path: join(shots, "desktop-delete-inactive.png") });
+    await warning.getByRole("button", { name: "취소" }).click();
+    await a.getByRole("tab", { name: "guide.txt" }).click();
+    await expect(a.locator(".cm-content")).toHaveText("이 탭에서 작성 중인 안내");
+    await a.getByRole("button", { name: "디스크 내용 비교" }).click();
+    const dialog = page.getByRole("dialog", { name: /파일 비교/ });
+    await expect(dialog).toContainText("이 탭에서 작성 중인 안내");
+    await expect(dialog).toContainText("다른 브라우저에서 저장한 최종 안내");
+    if (shots) {
+      await page.screenshot({ path: join(shots, "desktop-compare.png") });
+      await page.keyboard.press("Escape");
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.getByRole("navigation", { name: "모바일 하단 탐색" }).getByRole("button", { name: "변경" }).click();
+      await page.getByRole("tab", { name: "파일", exact: true }).click();
+      await page.getByRole("button", { name: "디스크 내용 비교" }).click();
+      await expect(dialog).toContainText("이 탭에서 작성 중인 안내");
+      await page.screenshot({ path: join(shots, "mobile-compare.png") });
+    }
+    expect(readFileSync(join(dir, "guide.txt"), "utf8")).toBe("다른 브라우저에서 저장한 최종 안내");
+  } finally {
+    await other.close();
+  }
 });

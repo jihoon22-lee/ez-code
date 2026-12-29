@@ -14,7 +14,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const maxWorkspaceWriteBytes = 1 << 20
+const maxWorkspaceWriteBytes = workspaceFileLimit
+
+// In JSON one byte can take six bytes (e.g. form feed or an escaped
+// ampersand). Bound the envelope separately from the decoded UTF-8 file.
+const maxWorkspaceWriteRequest = 6*maxWorkspaceWriteBytes + 32<<10
 
 var skipSearchDirs = map[string]bool{
 	".git":         true,
@@ -41,11 +45,15 @@ func (s *State) writeWorkspaceFile(w http.ResponseWriter, r *http.Request) {
 		Content string `json:"content"`
 		ETag    string `json:"etag"`
 	}
-	if !inputLimit(w, r, &in, maxWorkspaceWriteBytes+16384) {
+	if !inputLimit(w, r, &in, maxWorkspaceWriteRequest) {
 		return
 	}
-	if !validWorkspacePath(in.Path) || !utf8.ValidString(in.Content) || len(in.Content) > maxWorkspaceWriteBytes {
-		http.Error(w, "파일 경로와 내용 크기(최대 1 MiB UTF-8)를 확인하세요.", http.StatusBadRequest)
+	if len(in.Content) > maxWorkspaceWriteBytes {
+		http.Error(w, "파일 내용은 UTF-8 기준 1 MiB까지 저장할 수 있습니다.", http.StatusBadRequest)
+		return
+	}
+	if !validWorkspacePath(in.Path) || !utf8.ValidString(in.Content) {
+		http.Error(w, "파일 경로와 UTF-8 내용을 확인하세요.", http.StatusBadRequest)
 		return
 	}
 	// Reject writes into Git metadata at any depth, as create, rename and
@@ -246,7 +254,7 @@ func (s *State) createWorkspaceEntry(w http.ResponseWriter, r *http.Request) {
 		Kind    string `json:"kind"` // "file" or "directory"
 		Content string `json:"content"`
 	}
-	if !inputLimit(w, r, &in, maxWorkspaceWriteBytes+4096) {
+	if !inputLimit(w, r, &in, maxWorkspaceWriteRequest) {
 		return
 	}
 	if in.Kind == "" {
