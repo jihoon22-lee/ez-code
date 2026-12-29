@@ -94,7 +94,9 @@ export const koMessages = {
   "budget.daily": "오늘 지출",
   "budget.monthly": "이번 달 지출",
   "budget.autoPaused": "설정한 개인 예산 100%에 도달해 예약 실행과 검사 자동 재시도가 일시 중지되었습니다. 수동 프롬프트는 계속 보낼 수 있습니다.",
-  "budget.composerExceeded": "개인 지출 예산(100%)에 도달했습니다. 예약·자동 검사 재시도는 일시 중지되었으며, 수동 전송은 계속할 수 있습니다.",
+  "budget.global": "전체 프로젝트",
+  "budget.previous": "확인 기준",
+  "budget.composerExceeded": "개인 지출 예산에 도달했습니다. 이 한도는 자동 실행을 중지하지 않습니다.",
   "budget.composerWarning": "개인 지출 예산 경고 기준에 도달했습니다.",
 
   // Common actions

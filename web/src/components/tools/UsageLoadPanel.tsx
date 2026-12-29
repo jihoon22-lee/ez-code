@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Activity, ArrowRight, Cpu, RefreshCw, Server } from "lucide-react";
 import { api } from "../../lib/api";
 import { targetFromPointer } from "../../lib/pane-layout";
 import { useRead } from "../../lib/use-read";
 import type { ProjectUsageResponse } from "../../lib/types";
-import { fetchTopUsageSessions, fetchUsageSession, type UsageMetrics, type UsageSessionRow } from "../../lib/usage-api";
+import { fetchTopUsageSessions, fetchUsageSession, type UsageMetrics } from "../../lib/usage-api";
 import { browserZone, cacheHitRate, formatPercent, presetRange } from "../../lib/usage-model";
 import { cn, formatKiB } from "../../lib/utils";
 import { getFocusedSessionKey, useUI } from "../../store/ui-store";
@@ -23,6 +23,15 @@ function Section({ title, children, action }: { title: string; children: React.R
       </div>
       {children}
     </section>
+  );
+}
+
+function SessionLoadError({ label, at, retry }: { label: string; at?: number; retry: () => void }) {
+  return (
+    <div role="alert" className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-warning">
+      <span>{label} 사용량을 불러오지 못했습니다. {at && `이전 조회 결과 · ${new Date(at).toLocaleString()}`}</span>
+      <Button size="xs" onClick={retry}>{label} 다시 확인</Button>
+    </div>
   );
 }
 
@@ -73,8 +82,6 @@ function ProjectUsagePanel({ projectId, active }: { projectId: string; active: b
   // focused session's row. Lists are re-read only when the ledger changed.
   const usage = useUsageData(query, "day", "model", false, active && Boolean(projectId));
   const stamp = usage.summary ? `${usage.summary.coverage.updatedAt ?? 0}:${usage.summary.totals.total}` : "";
-  const [top, setTop] = useState<UsageSessionRow[]>([]);
-  const [focused, setFocused] = useState<UsageSessionRow | null>(null);
   const [refresh, setRefresh] = useState(0);
   const reading = useRead(active ? projectId : "", refresh, (signal) =>
     api<ProjectUsageResponse>(`/api/projects/${encodeURIComponent(projectId)}/usage`, { signal }));
@@ -83,33 +90,24 @@ function ProjectUsagePanel({ projectId, active }: { projectId: string; active: b
   // usage ledger's last turn is not shown beside it.
   const [measured, setMeasured] = useState(false);
 
-  useEffect(() => {
-    if (!active || !stamp || !projectId) return;
-    const controller = new AbortController();
-    fetchTopUsageSessions(query, 5, controller.signal)
-      .then((rows) => { if (!controller.signal.aborted) setTop(rows); })
-      .catch(() => undefined);
-    return () => controller.abort();
-  }, [active, query, stamp, projectId]);
-
-  // The focused session's whole recorded usage (the ledger keeps two years).
-  useEffect(() => {
-    if (!focusedKey || !projectId) {
-      setFocused(null);
-      return;
-    }
-    // This row is only shown alongside the summary. Without its initial
-    // stamp we'd ask twice for the same two-year history on every open.
-    if (!active || !stamp) return;
-    const controller = new AbortController();
+  const visible = active && !!stamp && !!projectId;
+  const revision = `${stamp}:${refresh}`;
+  const topRead = useRead(visible ? JSON.stringify(query) : "", revision, async (signal) => ({
+    rows: await fetchTopUsageSessions(query, 5, signal),
+    at: Date.now(),
+  }));
+  const top = topRead.data?.rows;
+  // A loaded session row is independent of the top-five request, and is
+  // never displayed as another session's usage while the focus changes.
+  const focus = useRead(visible && focusedKey ? JSON.stringify([projectId, focusedKey, week.to, zone]) : "", revision, async (signal) => {
     const since = new Date();
     since.setDate(since.getDate() - 729);
-    fetchUsageSession({ from: isoDate(since), to: week.to, tz: zone, projects: [projectId] }, focusedKey, controller.signal)
-      .then((row) => { if (!controller.signal.aborted) setFocused(row); })
-      .catch(() => undefined);
-    return () => controller.abort();
-  }, [active, focusedKey, projectId, week.to, zone, stamp]);
-  useEffect(() => setFocused((f) => (f && f.key === focusedKey ? f : null)), [focusedKey]);
+    return {
+      row: await fetchUsageSession({ from: isoDate(since), to: week.to, tz: zone, projects: [projectId] }, focusedKey!, signal),
+      at: Date.now(),
+    };
+  });
+  const focused = focus.data?.row;
 
   if (!projectId) {
     return <div className="p-4 text-[12.5px] text-faint">프로젝트나 세션을 선택하면 사용량과 부하를 볼 수 있습니다.</div>;
@@ -170,6 +168,9 @@ function ProjectUsagePanel({ projectId, active }: { projectId: string; active: b
             )}
           </div>
 
+          {!!focus.error && (
+            <SessionLoadError label="현재 세션" at={focus.data?.at} retry={focus.again} />
+          )}
           {focused && (
             <Section title="이 세션">
               <div className="space-y-2.5 rounded-lg border border-border p-3">
@@ -201,9 +202,12 @@ function ProjectUsagePanel({ projectId, active }: { projectId: string; active: b
           )}
 
           <Section title="많이 쓴 세션 · 7일">
-            {top.length === 0 ? (
+            {!!topRead.error && <SessionLoadError label="상위 세션" at={topRead.data?.at} retry={topRead.again} />}
+            {topRead.loading && <p role="status" className="text-[12px] text-dim">상위 세션 확인 중…</p>}
+            {top?.length === 0 && !topRead.error && !topRead.loading && (
               <p className="text-[12px] text-faint">최근 7일에 기록된 사용량이 없습니다.</p>
-            ) : (
+            )}
+            {!!top?.length && (
               <ol className="space-y-1">
                 {top.map((r) => {
                   const total = r.rollup?.total ?? r.total;

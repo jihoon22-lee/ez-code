@@ -1,3 +1,4 @@
+import { useBudget } from "../store/budget";
 import { useUIGuide } from "../store/ui-guide";
 import { BenchSummary } from "./BenchSummary";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -195,32 +196,17 @@ export function Composer({
   const [acQuery, setAcQuery] = useState<{ trigger: "@" | "/"; term: string; start: number } | null>(null);
   const [acIndex, setAcIndex] = useState(0);
   const [snippets, setSnippets] = useState<PromptSnippet[]>([]);
-  const [budgetNotice, setBudgetNotice] = useState<"warning" | "exceeded" | null>(null);
-  const [budgetDismissed, setBudgetDismissed] = useState(false);
+  const [dismissedBudget, setDismissedBudget] = useState("");
   const { t } = useT();
-
   const hasBudget = features.includes("budget-v1");
-  useEffect(() => {
-    if (!hasBudget) {
-      setBudgetNotice(null);
-      return;
-    }
-    let cancelled = false;
-    api<{ state?: string }>("/api/usage/budget/status?scope=global")
-      .then((res) => {
-        if (cancelled) return;
-        if (res?.state === "exceeded" || res?.state === "warning") setBudgetNotice(res.state);
-        else setBudgetNotice(null);
-      })
-      .catch(() => {
-        if (!cancelled) setBudgetNotice(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [hasBudget, session.key]);
-  const snippetsLoadedRef = useRef(false);
+  const globalBudget = useBudget(hasBudget ? "global" : "");
+  const projectBudget = useBudget(hasBudget ? session.project : "");
+  const alerts = [globalBudget, projectBudget].flatMap(({ data, error }) =>
+    data && (data.state === "warning" || data.state === "exceeded") ? [{ ...data, stale: Boolean(error) }] : []);
+  const budgetNotice = alerts.some((item) => item.state === "exceeded") ? "exceeded" : "warning";
+  const budgetKey = JSON.stringify([session.key, ...alerts.map((item) => [item.scope, item.state, item.autoPaused, item.stale, item.budget.updated])]);
 
+  const snippetsLoadedRef = useRef(false);
   // Lazily fetch user prompt snippets only when "/" autocomplete opens, and
   // keep them synchronized when another tab or modal changes snippets.
   useEffect(() => {
@@ -974,7 +960,7 @@ export function Composer({
 
   return (
     <div className="shrink-0 px-3 pb-3 pt-1.5 bg-bg">
-      {budgetNotice && !budgetDismissed && (
+      {alerts.length > 0 && dismissedBudget !== budgetKey && (
         <div
           role="status"
           data-budget-notice={budgetNotice}
@@ -985,14 +971,19 @@ export function Composer({
               : "border-warning/40 bg-warning/10 text-warning",
           )}
         >
-          <span>
-            {budgetNotice === "exceeded"
-              ? t("budget.composerExceeded")
-              : t("budget.composerWarning")}
-          </span>
+          <div className="min-w-0 space-y-1">
+            {alerts.map((item) => (
+              <p key={item.scope}>
+                {item.scope === "global" ? t("budget.global") : sessionProject?.name ?? item.scope} · {" "}
+                {item.autoPaused ? t("budget.autoPaused") : item.state === "exceeded"
+                  ? t("budget.composerExceeded") : t("budget.composerWarning")}
+                {item.stale && ` · ${new Date(item.at).toLocaleString()} ${t("budget.previous")}`}
+              </p>
+            ))}
+          </div>
           <button
             type="button"
-            onClick={() => setBudgetDismissed(true)}
+            onClick={() => setDismissedBudget(budgetKey)}
             aria-label="예산 안내 닫기"
             className="shrink-0 text-current opacity-80 hover:opacity-100 cursor-pointer"
           >

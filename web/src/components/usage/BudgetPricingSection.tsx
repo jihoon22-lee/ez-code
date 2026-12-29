@@ -1,47 +1,20 @@
-import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, Coins, Plus, ShieldAlert, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { AlertTriangle, Coins, ShieldAlert } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import { formatCost } from "../../lib/usage-model";
 import { cn } from "../../lib/utils";
+import { useAppStore } from "../../store/app-store";
+import { useBudget, type BudgetStatus, type BudgetPeriodStatus } from "../../store/budget";
 import { toast } from "../../store/toast-store";
 import { Badge, Button, Input, Switch } from "../../ui/primitives";
+import { LocalPricing } from "./LocalPricing";
 
-interface ModelPrice {
-  model: string;
-  inputPerM: number;
-  outputPerM: number;
-  cacheReadPerM: number;
-  cacheWritePerM: number;
-  updated: number;
-  builtin?: boolean;
-}
-
-interface BudgetPeriodStatus {
-  limitUsd: number;
-  reportedUsd: number;
-  estimatedUsd: number;
-  totalUsd: number;
-  ratio: number;
-  state: "none" | "ok" | "warning" | "exceeded";
-}
-
-export interface BudgetStatus {
-  scope: string;
-  budget: {
-    scope: string;
-    dailyUsd: number;
-    monthlyUsd: number;
-    warnPct: number;
-    pauseAutoOnCap: boolean;
-  };
-  daily: BudgetPeriodStatus;
-  monthly: BudgetPeriodStatus;
-  state: "none" | "ok" | "warning" | "exceeded";
-  autoPaused: boolean;
-}
-
-function PeriodBar({ label, period }: { label: string; period: BudgetPeriodStatus }) {
-  const pct = period.limitUsd > 0 ? Math.min(100, Math.round(period.ratio * 100)) : 0;
+function PeriodBar({ label, period, warnPct }: { label: string; period: BudgetPeriodStatus; warnPct: number }) {
+  const percent = period.limitUsd > 0 ? period.ratio * 100 : 0;
+  const rounded = Math.round(percent);
+  // Rounding must not claim a threshold the Daemon has not reached.
+  const below = (rounded === 100 && period.state !== "exceeded") || (rounded === warnPct && period.state === "ok");
+  const percentText = below ? `${rounded}% 미만` : `${rounded}%`;
   const tone =
     period.state === "exceeded"
       ? "bg-danger"
@@ -54,249 +27,199 @@ function PeriodBar({ label, period }: { label: string; period: BudgetPeriodStatu
         <span className="text-dim font-medium">{label}</span>
         <span className="font-mono tabular-nums text-text">
           {formatCost(period.totalUsd)}
-          {period.limitUsd > 0 ? ` / ${formatCost(period.limitUsd)} (${Math.round(period.ratio * 100)}%)` : " (한도 없음)"}
+          {period.limitUsd > 0 ? ` / ${formatCost(period.limitUsd)} (${percentText})` : " (한도 없음)"}
         </span>
       </div>
       <div className="h-2 rounded-full bg-panel2 overflow-hidden">
-        <div className={cn("h-full transition-all", tone)} style={{ width: `${pct}%` }} />
+        <div className={cn("h-full transition-all", tone)} style={{ width: `${Math.min(100, percent)}%` }} />
       </div>
       <div className="text-[12px] text-faint tabular-nums">
         Provider 보고 {formatCost(period.reportedUsd)} · 로컬 추정 {formatCost(period.estimatedUsd)}
       </div>
+      {period.estimate && (
+        <details className="text-[12px] text-dim">
+          <summary className="cursor-pointer">추정 내역{period.estimate.partial && " · 단가 미지정 항목 제외"}</summary>
+          <p className="tabular-nums">입력 {formatCost(period.estimate.input)} · 출력과 추론 {formatCost(period.estimate.output)}</p>
+          <p className="tabular-nums">캐시 읽기 {formatCost(period.estimate.cacheRead)} · 캐시 쓰기 {formatCost(period.estimate.cacheWrite)}</p>
+        </details>
+      )}
     </div>
   );
 }
 
-export function BudgetPricingSection({ scope = "global" }: { scope?: string }) {
-  const [status, setStatus] = useState<BudgetStatus | null>(null);
-  const [prices, setPrices] = useState<ModelPrice[]>([]);
-  const [editOpen, setEditOpen] = useState(false);
-  const [pricingOpen, setPricingOpen] = useState(false);
-  const [savingBudget, setSavingBudget] = useState(false);
-  const [savingPrice, setSavingPrice] = useState(false);
+interface BudgetDraft {
+  daily: string;
+  monthly: string;
+  warn: string;
+  pause: boolean;
+  expectedUpdated: number;
+  error?: string;
+}
 
-  const [dailyInput, setDailyInput] = useState("0");
-  const [monthlyInput, setMonthlyInput] = useState("0");
-  const [warnPctInput, setWarnPctInput] = useState("80");
-  const [pauseAuto, setPauseAuto] = useState(true);
+function budgetDraft(budget: BudgetStatus["budget"]): BudgetDraft {
+  return {
+    daily: String(budget.dailyUsd), monthly: String(budget.monthlyUsd), warn: String(budget.warnPct),
+    pause: budget.pauseAutoOnCap, expectedUpdated: budget.updated ?? 0,
+  };
+}
 
-  const [newModel, setNewModel] = useState("");
-  const [newIn, setNewIn] = useState("3");
-  const [newOut, setNewOut] = useState("15");
-  const [newCacheRead, setNewCacheRead] = useState("0.3");
+function BudgetProblem({ label, retry }: { label: string; retry: () => void }) {
+  return (
+    <div role="alert" className="flex flex-wrap items-center gap-2 text-[12px] text-warning">
+      <span>{label} 예산을 확인하지 못했습니다.</span>
+      <Button size="xs" onClick={retry}>{label} 예산 다시 확인</Button>
+    </div>
+  );
+}
 
-  const load = useCallback(async () => {
-    try {
-      const [st, pr] = await Promise.all([
-        api<BudgetStatus>(`/api/usage/budget/status?scope=${encodeURIComponent(scope)}`),
-        api<{ items: ModelPrice[] }>("/api/usage/pricing"),
-      ]);
-      if (!st?.budget || !st.daily || !st.monthly) return;
-      setStatus(st);
-      setDailyInput(String(st.budget.dailyUsd || 0));
-      setMonthlyInput(String(st.budget.monthlyUsd || 0));
-      setWarnPctInput(String(st.budget.warnPct || 80));
-      setPauseAuto(st.budget.pauseAutoOnCap);
-      setPrices(pr?.items ?? []);
-    } catch {
-      /* older Daemon without budget-v1 */
-    }
-  }, [scope]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+export function BudgetPricingSection({ scope = "global", selected = [] }: { scope?: string; selected?: string[] }) {
+  const projects = useAppStore((s) => s.projects);
+  const [choice, setChoice] = useState<{ filter: string; id: string }>();
+  const [drafts, setDrafts] = useState<Record<string, BudgetDraft>>({});
+  const [saving, setSaving] = useState("");
+  const filter = JSON.stringify([scope, selected]);
+  const target = choice?.filter === filter ? choice.id : scope;
+  const project = projects.find((p) => p.id === target);
+  const label = target === "global" ? "전체 프로젝트" : project?.name ?? target;
+  const all = useBudget("global");
+  const single = useBudget(target === "global" ? "" : target);
+  const current = target === "global" ? all : single;
+  const status = current.data;
+  const draft = drafts[target];
+  const conflict = !!draft && !!status && draft.expectedUpdated !== (status.budget.updated ?? 0);
+  const pending = !!saving;
+  const otherDrafts = Object.keys(drafts).filter((id) => id !== target);
+  const updateDraft = (next?: BudgetDraft) => {
+    setDrafts((prev) => {
+      const changed = { ...prev };
+      if (next) changed[target] = next;
+      else delete changed[target];
+      return changed;
+    });
+  };
+  const select = (id: string) => setChoice({ filter, id });
+  const refreshTotals = () => {
+    all.again();
+    if (target !== "global") single.again();
+  };
 
   async function saveBudget(e: React.FormEvent) {
     e.preventDefault();
-    if (savingBudget) return;
-    setSavingBudget(true);
+    if (!draft || pending || !status || conflict || current.loading || current.error) return;
+    setSaving(target);
     try {
-      const res = await api<BudgetStatus>("/api/usage/budget", {
+      const saved = await api<BudgetStatus>("/api/usage/budget", {
         method: "PUT",
         body: {
-          scope,
-          dailyUsd: Number(dailyInput) || 0,
-          monthlyUsd: Number(monthlyInput) || 0,
-          warnPct: Number(warnPctInput) || 80,
-          pauseAutoOnCap: pauseAuto,
+          scope: target, dailyUsd: Number(draft.daily), monthlyUsd: Number(draft.monthly),
+          warnPct: Number(draft.warn), pauseAutoOnCap: draft.pause, expectedUpdated: draft.expectedUpdated,
         },
       });
-      setStatus(res);
-      setEditOpen(false);
-      toast("개인 지출 예산 설정을 저장했습니다", "success");
+      if (saved?.scope !== target || saved.budget?.scope !== target) throw new Error();
+      updateDraft();
+      toast(`${label} 예산을 저장했습니다`, "success");
     } catch (err) {
-      toast("예산 저장 실패", "error", err instanceof ApiError ? err.message : undefined);
+      updateDraft({ ...draft, error: err instanceof ApiError ? err.message : "예산 저장을 확인하지 못했습니다. 저장된 값을 확인하세요." });
     } finally {
-      setSavingBudget(false);
+      setSaving("");
+      current.again();
     }
   }
-
-  async function savePrice(e: React.FormEvent) {
-    e.preventDefault();
-    const model = newModel.trim();
-    if (!model || savingPrice) return;
-    setSavingPrice(true);
-    try {
-      const res = await api<{ items: ModelPrice[] }>("/api/usage/pricing", {
-        method: "PUT",
-        body: {
-          model,
-          inputPerM: Number(newIn) || 0,
-          outputPerM: Number(newOut) || 0,
-          cacheReadPerM: Number(newCacheRead) || 0,
-          cacheWritePerM: 0,
-        },
-      });
-      setPrices(res.items ?? []);
-      setNewModel("");
-      await load();
-      toast(`${model} 단가를 저장했습니다`, "success");
-    } catch (err) {
-      toast("단가 저장 실패", "error", err instanceof ApiError ? err.message : undefined);
-    } finally {
-      setSavingPrice(false);
-    }
-  }
-
-  async function removePrice(model: string) {
-    try {
-      await api(`/api/usage/pricing?model=${encodeURIComponent(model)}`, { method: "DELETE" });
-      await load();
-      toast(`${model} 사용자 단가를 삭제했습니다`, "info");
-    } catch (err) {
-      toast("단가 삭제 실패", "error", err instanceof ApiError ? err.message : undefined);
-    }
-  }
-
-  if (!status) return null;
 
   return (
-    <section aria-label="개인 지출 예산 및 추정 단가" className="rounded-xl border border-border bg-panel p-4 space-y-3">
+    <section aria-label="개인 지출 예산 및 추정 단가" className="space-y-3 rounded-xl border border-border bg-panel p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Coins size={15} className="text-accent" />
-          <h2 className="text-[14px] font-semibold text-text">개인 지출 예산 · 로컬 비용 추정</h2>
-          {status.state === "warning" && (
-            <Badge className="text-warning">
-              <AlertTriangle size={11} className="mr-1" /> 경고 ({status.budget.warnPct}%+)
-            </Badge>
-          )}
-          {status.state === "exceeded" && (
-            <Badge className="text-danger">
-              <ShieldAlert size={11} className="mr-1" /> 한도 도달 (100%)
-            </Badge>
-          )}
-          {status.autoPaused && (
-            <Badge className="text-warning">자동 예약·재시도 일시 중지됨</Badge>
-          )}
-        </div>
-        <div className="flex items-center gap-1.5">
-          <Button size="xs" variant={editOpen ? "secondary" : "ghost"} onClick={() => setEditOpen((v) => !v)}>
-            예산 설정
-          </Button>
-          <Button size="xs" variant={pricingOpen ? "secondary" : "ghost"} onClick={() => setPricingOpen((v) => !v)}>
-            로컬 단가표 ({prices.length})
-          </Button>
-        </div>
+        <h2 className="flex min-w-0 items-center gap-2 text-[14px] font-semibold">
+          <Coins size={15} className="shrink-0 text-accent" />
+          <span className="break-all">개인 지출 예산 · {label}</span>
+        </h2>
+        <select aria-label="예산 적용 범위" className="h-8 max-w-full rounded border border-border bg-panel2 px-2 text-[12px]"
+          value={target} onChange={(e) => select(e.target.value)}>
+          <option value="global">전체 프로젝트</option>
+          {projects.map((p) => <option key={p.id} value={p.id}>{p.name} · {p.directory}</option>)}
+        </select>
       </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <PeriodBar label="오늘 지출" period={status.daily} />
-        <PeriodBar label="이번 달 지출" period={status.monthly} />
-      </div>
-
-      {status.autoPaused && (
-        <div role="status" className="px-3 py-2 rounded-lg bg-warning/10 border border-warning/35 text-[12px] text-warning">
-          설정한 개인 예산 100%에 도달해 예약 실행과 검사 자동 재시도가 일시 중지되었습니다. 수동 프롬프트는 계속 보낼 수 있습니다.
+      <p className="break-all text-[12px] text-dim">
+        {target === "global"
+          ? (selected.length > 1 ? `사용량 필터는 ${selected.length}개입니다. 이 예산은 모든 프로젝트의 지출을 합산합니다.` : "모든 프로젝트의 지출을 합산합니다.")
+          : `${project?.directory ?? target} · 이 프로젝트에만 적용합니다. 전체 예산도 함께 적용됩니다.`}
+      </p>
+      {otherDrafts.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1 text-[12px] text-dim">수정 중인 다른 예산
+          {otherDrafts.map((id) => {
+            const name = id === "global" ? "전체 프로젝트" : projects.find((p) => p.id === id)?.name;
+            return name && <Button key={id} size="xs" onClick={() => select(id)}>{name} 이어서 편집</Button>;
+          })}
         </div>
       )}
-
-      {editOpen && (
-        <form onSubmit={saveBudget} className="p-3 rounded-lg bg-panel2/60 border border-border space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            <label className="space-y-1 text-[12px] text-dim">
-              <span>일일 한도 (USD, 0=무제한)</span>
-              <Input type="number" step="any" min="0" value={dailyInput} onChange={(e) => setDailyInput(e.target.value)} className="h-8 font-mono" />
-            </label>
-            <label className="space-y-1 text-[12px] text-dim">
-              <span>월간 한도 (USD, 0=무제한)</span>
-              <Input type="number" step="any" min="0" value={monthlyInput} onChange={(e) => setMonthlyInput(e.target.value)} className="h-8 font-mono" />
-            </label>
-            <label className="space-y-1 text-[12px] text-dim">
-              <span>경고 임계치 (%)</span>
-              <Input type="number" min="10" max="99" value={warnPctInput} onChange={(e) => setWarnPctInput(e.target.value)} className="h-8 font-mono" />
-            </label>
+      {target !== "global" && (
+        <>
+          {!!all.error && <BudgetProblem label="전체 프로젝트" retry={all.again} />}
+          {all.data?.autoPaused && (
+            <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded border border-warning/40 bg-warning/10 p-2 text-[12px] text-warning">
+              <span>전체 프로젝트 예산 한도로 자동 예약·재시도 일시 중지됨 · {new Date(all.data.at).toLocaleString()} 확인</span>
+              <Button size="xs" onClick={() => select("global")}>전체 예산 확인</Button>
+            </div>
+          )}
+        </>
+      )}
+      {!!current.error && <BudgetProblem label={label} retry={current.again} />}
+      {!status && current.loading && <p role="status" className="text-[12px]">예산 확인 중…</p>}
+      {status && (
+        <>
+          <div className="flex flex-wrap items-center gap-2 text-[12px]">
+            <span className="text-faint">{current.error ? "이전 조회 결과" : "최근 확인"} · {new Date(status.at).toLocaleString()}</span>
+            {status.state === "warning" && <Badge className="text-warning"><AlertTriangle size={11} className="mr-1" />경고 ({status.budget.warnPct}% 이상)</Badge>}
+            {status.state === "exceeded" && <Badge className="text-danger"><ShieldAlert size={11} className="mr-1" />한도 도달 (100%)</Badge>}
+            <Button size="xs" onClick={refreshTotals} disabled={current.loading}>금액 새로고침</Button>
+            {!draft && <Button size="xs" onClick={() => updateDraft(budgetDraft(status.budget))}>예산 설정</Button>}
           </div>
-          <Switch
-            checked={pauseAuto}
-            onChange={setPauseAuto}
-            label="100% 도달 시 자동 실행(예약·검사 자동 재시도)만 일시 중지"
-            description="수동 채팅 전송은 경고 표시 후 계속 허용됩니다."
-          />
-          <div className="flex justify-end gap-1.5">
-            <Button type="button" size="xs" variant="ghost" onClick={() => setEditOpen(false)}>취소</Button>
-            <Button type="submit" size="xs" variant="primary" disabled={savingBudget}>
-              {savingBudget ? "저장 중…" : "예산 저장"}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <PeriodBar label="오늘 지출" period={status.daily} warnPct={status.budget.warnPct} />
+            <PeriodBar label="이번 달 지출" period={status.monthly} warnPct={status.budget.warnPct} />
+          </div>
+          {status.autoPaused && (
+            <p role="status" className="rounded-lg border border-warning/35 bg-warning/10 px-3 py-2 text-[12px] text-warning">
+              {label} 한도 도달 · 자동 예약·재시도 일시 중지됨. 수동 프롬프트는 계속 보낼 수 있습니다.
+            </p>
+          )}
+        </>
+      )}
+      {draft && (
+        <form onSubmit={saveBudget} className="space-y-3 rounded-lg border border-border bg-panel2/60 p-3 text-[12px]">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+            {([["daily", "일일 한도 (USD, 0=무제한)"], ["monthly", "월간 한도 (USD, 0=무제한)"], ["warn", "경고 임계치 (%)"]] as const)
+              .map(([field, title]) => (
+                <label key={field} className="space-y-1 text-dim">
+                  <span>{title}</span>
+                  <Input type="number" required min={field === "warn" ? 10 : 0} max={field === "warn" ? 99 : 1_000_000}
+                    step={field === "warn" ? 1 : "any"} value={draft[field]} disabled={saving === target}
+                    onChange={(e) => updateDraft({ ...draft, [field]: e.target.value })} className="h-8 font-mono" />
+                </label>
+              ))}
+          </div>
+          <Switch checked={draft.pause} onChange={(pause) => updateDraft({ ...draft, pause })} disabled={saving === target}
+            label="100% 도달 시 예약·검사 자동 재시도 일시 중지"
+            description="수동 프롬프트는 계속 보낼 수 있습니다." />
+          {draft.error && <p role="alert" className="text-warning">{draft.error}</p>}
+          {conflict && status && (
+            <div role="alert" className="space-y-1 text-warning">
+              <p>다른 창에서 예산을 변경했습니다. 저장된 값은 일일 {formatCost(status.budget.dailyUsd)}, 월간 {formatCost(status.budget.monthlyUsd)}, 경고 {status.budget.warnPct}%, 자동 중지 {status.budget.pauseAutoOnCap ? "사용" : "해제"}입니다.</p>
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" size="xs" onClick={() => updateDraft(budgetDraft(status.budget))}>저장된 예산 불러오기</Button>
+                <Button type="button" size="xs" onClick={() => updateDraft({ ...draft, expectedUpdated: status.budget.updated ?? 0, error: undefined })}>내 예산 입력 유지</Button>
+              </div>
+            </div>
+          )}
+          <div className="flex flex-wrap justify-end gap-1.5">
+            <Button type="button" size="xs" variant="ghost" disabled={saving === target} onClick={() => updateDraft()}>취소</Button>
+            <Button type="submit" size="xs" variant="primary" className="max-w-full" disabled={pending || !status || conflict || current.loading || !!current.error}>
+              <span className="truncate">{saving === target ? "저장 중…" : `${label} 예산 저장`}</span>
             </Button>
           </div>
         </form>
       )}
-
-      {pricingOpen && (
-        <div className="p-3 rounded-lg bg-panel2/60 border border-border space-y-3">
-          <p className="text-[12px] text-dim">
-            Provider가 직접 비용을 보고하지 않는 턴에 대해서만 아래 단가표(1M 토큰당 USD)로 추정 비용을 계산합니다.
-          </p>
-          <form onSubmit={savePrice} className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 items-end">
-            <label className="col-span-2 sm:col-span-2 space-y-1 text-[12px] text-dim">
-              <span>모델명 또는 접두사</span>
-              <Input value={newModel} onChange={(e) => setNewModel(e.target.value)} placeholder="예: claude-sonnet-4" className="h-7.5 font-mono text-[12px]" />
-            </label>
-            <label className="space-y-1 text-[12px] text-dim">
-              <span>입력 $/1M</span>
-              <Input type="number" step="any" min="0" value={newIn} onChange={(e) => setNewIn(e.target.value)} className="h-7.5 font-mono text-[12px]" />
-            </label>
-            <label className="space-y-1 text-[12px] text-dim">
-              <span>출력 $/1M</span>
-              <Input type="number" step="any" min="0" value={newOut} onChange={(e) => setNewOut(e.target.value)} className="h-7.5 font-mono text-[12px]" />
-            </label>
-            <div className="flex items-end gap-1">
-              <label className="flex-1 space-y-1 text-[12px] text-dim">
-                <span>캐시읽기</span>
-                <Input type="number" step="any" min="0" value={newCacheRead} onChange={(e) => setNewCacheRead(e.target.value)} className="h-7.5 font-mono text-[12px]" />
-              </label>
-              <Button type="submit" size="xs" variant="primary" disabled={savingPrice || !newModel.trim()} aria-label="단가 추가">
-                <Plus size={12} />
-              </Button>
-            </div>
-          </form>
-          <div className="max-h-48 overflow-y-auto divide-y divide-border text-[12px] font-mono">
-            {prices.map((p) => (
-              <div key={p.model} className="flex items-center justify-between gap-2 py-1.5">
-                <div className="min-w-0 flex items-center gap-1.5">
-                  <span className="text-text truncate">{p.model}</span>
-                  {p.builtin ? <Badge>기본</Badge> : <Badge className="text-accent">사용자</Badge>}
-                </div>
-                <div className="flex items-center gap-2 text-dim tabular-nums shrink-0">
-                  <span>입력 ${p.inputPerM}</span>
-                  <span>출력 ${p.outputPerM}</span>
-                  {!p.builtin && (
-                    <button
-                      type="button"
-                      aria-label={`${p.model} 단가 삭제`}
-                      onClick={() => void removePrice(p.model)}
-                      className="text-faint hover:text-danger cursor-pointer"
-                    >
-                      <Trash2 size={12} />
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+      <LocalPricing onChange={refreshTotals} />
     </section>
   );
 }

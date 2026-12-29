@@ -156,7 +156,8 @@ describe("BudgetPricingSection", () => {
     expect(document.body.textContent).toContain("수동 프롬프트는 계속 보낼 수 있습니다");
     await click("로컬 단가표 (1)");
     await input(get<HTMLInputElement>('input[placeholder*="claude-sonnet-4"]'), "custom-llm");
-    const submitBtn = get<HTMLButtonElement>('button[aria-label="단가 추가"]');
+    await input(get<HTMLInputElement>('input[placeholder="미지정"]'), "3");
+    const submitBtn = get<HTMLButtonElement>('button[type="submit"]');
     expect(submitBtn.disabled).toBe(false);
     await click(submitBtn);
     expect(writes().find((w) => w.url === "/api/usage/pricing")?.body).toMatchObject({ model: "custom-llm" });
