@@ -21,7 +21,7 @@ const { button, calls, get, render, click, writes } = componentFixture(req => {
   if (req.url.endsWith("/git")) return status;
   if (req.url.endsWith("/flow")) return flowOf({ login: false });
   if (req.url.includes("/diff?")) return diff(new URL(req.url, "http://localhost").searchParams.get("path")!);
-  if (req.url.endsWith("/git/stash")) return { items: [{ ref: "stash@{0}", message: "임시", date: "2026-01-01" }] };
+  if (req.url.endsWith("/git/stash")) return { items: [{ ref: "stash@{0}", oid: "a".repeat(40), message: "임시", date: "2026-01-01" }] };
   if (req.url.endsWith(commit.hash)) return { ...diff("committed"), hash: commit.hash };
   return {};
 });
@@ -113,7 +113,7 @@ it("keeps the stash reference on confirmation and drops the confirmation when ch
   expect(get('[role="dialog"]').textContent).toContain("stash@{0}");
   await click("스태시 삭제");
   expect(writes().filter(c => c.body.action !== "list").map(c => c.body)).toEqual([
-    { action: "push", ref: "" }, { action: "pop", ref: "stash@{0}" }, { action: "drop", ref: "stash@{0}" },
+    { action: "push", ref: "" }, { action: "pop", ref: "stash@{0}", oid: "a".repeat(40) }, { action: "drop", ref: "stash@{0}", oid: "a".repeat(40) },
   ]);
   await click("삭제");
   await render(<GitPanel workspaceId="next" />);

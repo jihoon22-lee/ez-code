@@ -136,7 +136,7 @@ func TestV060M5GitStashPushListPop(t *testing.T) {
 	if listRec.Code != 200 || !strings.Contains(listRec.Body.String(), "wip-m5") {
 		t.Fatalf("stash list unexpected: %d %s", listRec.Code, listRec.Body.String())
 	}
-	if rec := postStash(obj{"action": "pop", "ref": "stash@{0}"}); rec.Code != 200 {
+	if rec := postStash(obj{"action": "pop", "oid": fixtureGitOutput(t, dir, "rev-parse", "stash@{0}"), "ref": "stash@{0}"}); rec.Code != 200 {
 		t.Fatalf("stash pop failed: %d %s", rec.Code, rec.Body.String())
 	}
 	got, err := os.ReadFile(filepath.Join(dir, "keep.txt"))

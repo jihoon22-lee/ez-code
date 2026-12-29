@@ -105,22 +105,92 @@ func isBinaryText(data []byte) bool {
 	return bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data)
 }
 
-func (g gitWorkspace) readConflictStage(ctx context.Context, stage int, rel string) (text string, present bool, binary bool, truncated bool) {
-	spec := fmt.Sprintf(":%d:%s%s", stage, g.prefix, rel)
-	raw, err := g.git(ctx, gitBlobLimit, "show", spec)
+// The index and the work file together identify a conflict. An absent stage
+// (add/add or modify/delete) is different from a blob we failed to read.
+type gitConflictSnapshot struct {
+	Path      string `json:"path"`
+	Base      string `json:"base"`
+	HasBase   bool   `json:"hasBase"`
+	Ours      string `json:"ours"`
+	HasOurs   bool   `json:"hasOurs"`
+	Theirs    string `json:"theirs"`
+	HasTheirs bool   `json:"hasTheirs"`
+	Working   string `json:"working"`
+	ETag      string `json:"etag"`
+	Binary    bool   `json:"binary"`
+	Truncated bool   `json:"truncated"`
+	Missing   bool   `json:"missing,omitempty"`
+	stat      unix.Stat_t
+}
+
+func (g gitWorkspace) conflictSnapshot(ctx context.Context, path string) (gitConflictSnapshot, error) {
+	f := gitConflictSnapshot{Path: path}
+	index, err := g.git(ctx, 32<<10, "ls-files", "--unmerged", "-z", "--full-name", "--", path)
 	if err != nil {
-		if errors.Is(err, errGitOutputLimit) {
-			if isBinaryText(raw) {
-				return "", true, true, true
-			}
-			return string(raw), true, false, true
+		return f, err
+	}
+	for entry := range bytes.SplitSeq(index, []byte{0}) {
+		if len(entry) == 0 {
+			continue
 		}
-		return "", false, false, false
+		header, name, ok := strings.Cut(string(entry), "\t")
+		parts := strings.Fields(header)
+		if !ok || name != g.prefix+path || len(parts) != 3 || !validGitOID(parts[1]) {
+			return f, errGitConflict
+		}
+		var dest *string
+		switch parts[2] {
+		case "1":
+			f.HasBase, dest = true, &f.Base
+		case "2":
+			f.HasOurs, dest = true, &f.Ours
+		case "3":
+			f.HasTheirs, dest = true, &f.Theirs
+		default:
+			return f, errGitConflict
+		}
+		if parts[0] != "100644" && parts[0] != "100755" {
+			f.Binary = true
+			continue
+		}
+		raw, err := g.git(ctx, maxWorkspaceWriteBytes, "cat-file", "blob", parts[1])
+		switch {
+		case errors.Is(err, errGitOutputLimit):
+			f.Truncated = true
+		case err != nil:
+			return f, err
+		case isBinaryText(raw):
+			f.Binary = true
+		default:
+			*dest = string(raw)
+		}
 	}
-	if isBinaryText(raw) {
-		return "", true, true, false
+	if !f.HasOurs && !f.HasTheirs {
+		return f, errGitConflict
 	}
-	return string(raw), true, false, false
+	f.stat, err = workspaceLstat(g.root, path)
+	if errors.Is(err, os.ErrNotExist) {
+		f.Missing = true
+		return f, nil
+	}
+	if err != nil {
+		return f, err
+	}
+	raw, size, err := readWorkspaceBytes(g.root, path, maxWorkspaceWriteBytes)
+	switch {
+	case errors.Is(err, errWorkspaceLarge):
+		f.Truncated = true
+	case err != nil:
+		return f, err
+	case size != f.stat.Size || int64(len(raw)) != size:
+		return f, errWorkspaceChanged
+	case isBinaryText(raw):
+		f.Binary = true
+	case !f.Binary && !f.Truncated:
+		f.Working = string(raw)
+		f.ETag = fileContentETag(append(index, raw...))
+	}
+	return f, nil
 }
 
 func (s *State) gitConflictFile(w http.ResponseWriter, r *http.Request) {
@@ -147,44 +217,12 @@ func (s *State) gitConflictFile(w http.ResponseWriter, r *http.Request) {
 		gitUnavailable(w, err)
 		return
 	}
-	base, hasBase, baseBin, baseTrunc := g.readConflictStage(ctx, 1, rel)
-	ours, hasOurs, oursBin, oursTrunc := g.readConflictStage(ctx, 2, rel)
-	theirs, hasTheirs, theirsBin, theirsTrunc := g.readConflictStage(ctx, 3, rel)
-
-	var working string
-	var etag string
-	workingBin := false
-	workingTrunc := false
-	info, statErr := workspaceLstat(root, rel)
-	if statErr == nil && info.Mode&unix.S_IFMT == unix.S_IFREG {
-		data, size, readErr := readWorkspaceBytes(root, rel, maxWorkspaceWriteBytes)
-		if errors.Is(readErr, errWorkspaceLarge) {
-			workingTrunc = true
-		} else if readErr == nil {
-			workingTrunc = int64(len(data)) < size
-			if isBinaryText(data) {
-				workingBin = true
-			} else {
-				working = string(data)
-				etag = fileContentETag(data)
-			}
-		}
+	file, err := g.conflictSnapshot(ctx, rel)
+	if err != nil {
+		http.Error(w, "충돌 파일 전체를 읽지 못했습니다. 충돌 상태와 파일을 다시 확인하세요.", http.StatusConflict)
+		return
 	}
-	binary := baseBin || oursBin || theirsBin || workingBin
-	truncated := baseTrunc || oursTrunc || theirsTrunc || workingTrunc
-	writeJSON(w, obj{
-		"path":      rel,
-		"base":      base,
-		"hasBase":   hasBase,
-		"ours":      ours,
-		"hasOurs":   hasOurs,
-		"theirs":    theirs,
-		"hasTheirs": hasTheirs,
-		"working":   working,
-		"etag":      etag,
-		"binary":    binary,
-		"truncated": truncated,
-	})
+	writeJSON(w, file)
 }
 
 func (s *State) gitConflictResolve(w http.ResponseWriter, r *http.Request) {
@@ -194,7 +232,7 @@ func (s *State) gitConflictResolve(w http.ResponseWriter, r *http.Request) {
 		ETag    string `json:"etag"`
 		Stage   *bool  `json:"stage"`
 	}
-	if !inputLimit(w, r, &in, maxWorkspaceWriteBytes+16384) {
+	if !inputLimit(w, r, &in, 6*maxWorkspaceWriteBytes+16384) {
 		return
 	}
 	if !validWorkspacePath(in.Path) || isGitMetadataPath(in.Path) {
@@ -231,24 +269,10 @@ func (s *State) gitConflictResolve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var previous *unix.Stat_t
-	info, statErr := workspaceLstat(root, in.Path)
-	switch {
-	case statErr == nil && info.Mode&unix.S_IFMT == unix.S_IFLNK:
-		http.Error(w, "심볼릭 링크는 편집할 수 없습니다.", http.StatusBadRequest)
+	current, err := g.conflictSnapshot(ctx, in.Path)
+	if err != nil || in.ETag == "" || in.ETag != current.ETag {
+		refuseWithCodeParams(w, codeGitConflict, "충돌 파일 전체를 읽을 수 없거나 파일 또는 Git 인덱스가 변경되었습니다. 다시 불러온 뒤 확인하세요.", http.StatusConflict, map[string]string{"path": in.Path})
 		return
-	case statErr != nil && !errors.Is(statErr, os.ErrNotExist):
-		writeWorkspaceFileError(w, statErr)
-		return
-	case statErr == nil:
-		if in.ETag != "" {
-			existing, _, readErr := readWorkspaceBytes(root, in.Path, maxWorkspaceWriteBytes)
-			if readErr != nil || fileContentETag(existing) != in.ETag {
-				http.Error(w, "파일이 외부에서 변경되었습니다. 충돌 내용을 다시 불러온 뒤 저장하세요.", http.StatusConflict)
-				return
-			}
-		}
-		previous = &info
 	}
 
 	dirPart := filepath.Dir(in.Path)
@@ -265,7 +289,7 @@ func (s *State) gitConflictResolve(w http.ResponseWriter, r *http.Request) {
 	defer parentFile.Close()
 
 	data := []byte(in.Content)
-	if err := publishWorkspaceFile(parentFD, basePart, data, previous); err != nil {
+	if err := publishWorkspaceFile(parentFD, basePart, data, &current.stat); err != nil {
 		if errors.Is(err, errWorkspaceChanged) {
 			refuseWithCodeParams(w, codeGitConflict, "파일이 외부에서 변경되었습니다. 충돌 내용을 다시 불러온 뒤 저장하세요.", http.StatusConflict, map[string]string{"path": in.Path})
 			return

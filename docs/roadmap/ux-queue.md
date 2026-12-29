@@ -6,7 +6,7 @@ OpenCode 2.3.2는 프로젝트 경계 검증에 사용한 환경 중 하나다. 
 
 ## 착수 순서
 
-G06은 GitHub 서버 등록과 함께 이 변경에서 검증한다. 나머지 63건은 아래 묶음별로 검토한다. P0는 저장 내용이나 대상을 잃을 수 있는 경우다. P1은 반복이나 덮어쓰기로 작업을 막는 문제, P2는 범위와 결과를 오인하게 하는 문제, P3는 안내와 조작의 일관성 문제다. 원래 조사 번호와 우선순위를 유지한다.
+G06은 GitHub 서버 등록과 함께 수정했다. 나머지 63건은 아래 묶음별로 검증 결과를 기록한다. P0는 저장 내용이나 대상을 잃을 수 있는 경우다. P1은 반복이나 덮어쓰기로 작업을 막는 문제, P2는 범위와 결과를 오인하게 하는 문제, P3는 안내와 조작의 일관성 문제다. 원래 조사 번호와 우선순위를 유지한다.
 
 각 묶음은 직전 PR을 병합한 최신 main에서 분기한다. 코드 위치는 조사 시점에 고정한 링크다. 관련 번호는 같이 확인할 동작을 가리킨다. 변경 전 재현을 확인하고 수정한 후 같은 조건과 정상 조건을 모두 시험한다. 화면 변경은 격리 인스턴스의 데스크톱·모바일을 검토한다. 관련 Go race·웹 테스트, 버전별 계약 검증 결과와 한계를 ROADMAP에 남긴다. 병합 전 최신 커밋의 필수 CI를 확인한다.
 
@@ -36,7 +36,7 @@ G06은 GitHub 서버 등록과 함께 이 변경에서 검증한다. 나머지 6
 
 **P2 · GitHub 목록이 첫 페이지에서 끝나는데 이슈가 전혀 없다고 보일 수 있음**
 
-컴포넌트 · 이번 변경 검증
+컴포넌트 · v0.14.2 수정·검증
 
 [`GitHubPanel.tsx:43`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/tools/GitHubPanel.tsx#L43) · [`workspace_github.go:309`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/workspace_github.go#L309)
 
@@ -55,7 +55,7 @@ G06은 GitHub 서버 등록과 함께 이 변경에서 검증한다. 나머지 6
 
 **P0 · 큰 Git 충돌 파일을 빈 내용으로 저장할 수 있음**
 
-격리 실행 · 수정 준비
+격리 실행 · v0.14.2 수정·검증
 
 [`GitConflictResolver.tsx:67`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/tools/GitConflictResolver.tsx#L67) · [`workspace_git_advanced.go:160`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/workspace_git_advanced.go#L160)
 
@@ -68,7 +68,7 @@ G06은 GitHub 서버 등록과 함께 이 변경에서 검증한다. 나머지 6
 
 **P0 · 스태시 삭제 확인창에 표시된 항목과 실제 삭제 대상이 달라짐**
 
-격리 실행 · 수정 준비
+격리 실행 · v0.14.2 수정·검증
 
 [`GitPanel.tsx:976`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/tools/GitPanel.tsx#L976) · [`workspace_git_ops.go:1329`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/workspace_git_ops.go#L1329)
 
@@ -81,7 +81,7 @@ G06은 GitHub 서버 등록과 함께 이 변경에서 검증한다. 나머지 6
 
 **P1 · 충돌 파일 전환 중 이전 파일로 저장 요청이 감**
 
-컴포넌트 · 수정 준비 · 관련 G01
+컴포넌트 · v0.14.2 수정·검증 · 관련 G01
 
 [`GitConflictResolver.tsx:55`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/tools/GitConflictResolver.tsx#L55)
 
@@ -94,7 +94,7 @@ G06은 GitHub 서버 등록과 함께 이 변경에서 검증한다. 나머지 6
 
 **P1 · 충돌 해결 중 보기 방식이나 파일을 바꾸면 입력이 사라짐**
 
-격리 실행 · 수정 준비 · 관련 G01, G02
+격리 실행 · v0.14.2 수정·검증 · 관련 G01, G02
 
 [`GitConflictResolver.tsx:70`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/tools/GitConflictResolver.tsx#L70)
 

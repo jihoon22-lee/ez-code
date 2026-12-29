@@ -154,7 +154,7 @@ func TestStashIsNotAppliedWhereItBringsAPathUnderAFilter(t *testing.T) {
 			stash := fixtureGitOutput(t, dir, "rev-parse", "stash@{0}")
 			mux := gitOpsTestRoutes(t, dir)
 			for _, action := range []string{"apply", "pop"} {
-				if w := gitOpsPost(t, mux, "stash", obj{"action": action}); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), c.refused+" 경로는 Git 필터(up)") {
+				if w := gitOpsPost(t, mux, "stash", obj{"action": action, "oid": fixtureGitOutput(t, dir, "rev-parse", "stash@{0}")}); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), c.refused+" 경로는 Git 필터(up)") {
 					t.Fatalf("stash %s = %d %s (%s: %s)", action, w.Code, w.Body, c.refused, written(filepath.Join(dir, c.refused)))
 				}
 			}
@@ -184,7 +184,7 @@ func TestStashIsNotAppliedWhereItBringsAPathUnderAFilter(t *testing.T) {
 	makeGitFile(t, dir, "new.py", "print(3)\n")
 	fixtureGit(t, dir, "stash", "push", "-q", "--include-untracked")
 	mux := gitOpsTestRoutes(t, dir)
-	if w := gitOpsPost(t, mux, "stash", obj{"action": "pop"}); w.Code != http.StatusOK {
+	if w := gitOpsPost(t, mux, "stash", obj{"action": "pop", "oid": fixtureGitOutput(t, dir, "rev-parse", "stash@{0}")}); w.Code != http.StatusOK {
 		t.Fatalf("stash pop = %d %s", w.Code, w.Body)
 	}
 	for name, want := range map[string]string{"calc.py": "print(2)\n", "new.py": "print(3)\n"} {

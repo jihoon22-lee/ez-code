@@ -51,6 +51,8 @@ interface GitPanelProps {
   quoteSessionKey?: string;
 }
 
+type StashEntry = { ref: string; oid: string; message: string; date: string };
+
 /**
  * One mount per workspace. Status, stash list, selection, diff and every open
  * confirmation belong to the workspace they were loaded for: switching the
@@ -86,11 +88,11 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
   const running = useSyncExternalStore(gitOperations.subscribe, () => gitOperations.get(workspaceId));
   const committing = running.commit;
   const remoteBusy = running.remote;
-  const [stashItems, setStashItems] = useState<{ ref: string; message: string; date: string }[]>([]);
+  const [stashItems, setStashItems] = useState<StashEntry[]>([]);
   const [stashOpen, setStashOpen] = useState(false);
   const [discardTarget, setDiscardTarget] = useState<string | null>(null);
   // The target outlives the open flag so the text does not blank while closing.
-  const [dropTarget, setDropTarget] = useState<{ ref: string; message: string } | null>(null);
+  const [dropTarget, setDropTarget] = useState<StashEntry | null>(null);
   const [dropOpen, setDropOpen] = useState(false);
   const [diffStyle, setDiffStyle] = useState<"unified" | "split">("unified");
   const [conflictsOpen, setConflictsOpen] = useState(false);
@@ -165,7 +167,7 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
     // Stash refs are positions (stash@{0}): only the newest list may be shown.
     const request = stashRequests.begin();
     try {
-      const res = await api<{ items?: { ref: string; message: string; date: string }[] }>(
+      const res = await api<{ items?: StashEntry[] }>(
         `/api/workspaces/${encodeURIComponent(workspaceId)}/git/stash`,
         { method: "POST", body: { action: "list" } },
       );
@@ -173,17 +175,18 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
     } catch { /* ignore */ }
   }, [workspaceId, stashRequests]);
 
-  async function runStash(action: "push" | "pop" | "drop", ref = "") {
+  async function runStash(action: "push" | "pop" | "drop", item?: StashEntry) {
     try {
       await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/git/stash`, {
         method: "POST",
-        body: { action, ref },
+        body: { action, ref: item?.ref ?? "", oid: item?.oid },
       });
       toast(action === "push" ? "변경 사항을 스태시에 저장했습니다" : action === "pop" ? "스태시를 복원했습니다" : "스태시를 삭제했습니다", "success");
       await loadStatus();
       await loadStash();
     } catch (err) {
       reportFailure("스태시 작업 실패", err);
+      await Promise.all([loadStash(), loadStatus()]);
     }
   }
 
@@ -643,10 +646,10 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
           ) : (
             <div className="space-y-1 max-h-28 overflow-y-auto">
               {stashItems.map((st) => (
-                <div key={st.ref} className="flex items-center gap-1.5 text-[12px]">
+                <div key={st.oid + st.ref} className="flex items-center gap-1.5 text-[12px]">
                   <span className="font-mono text-accent shrink-0">{st.ref}</span>
                   <span className="truncate flex-1 text-text">{st.message}</span>
-                  <button type="button" onClick={() => void runStash("pop", st.ref)} className="text-accent hover:underline cursor-pointer shrink-0">복원</button>
+                  <button type="button" onClick={() => void runStash("pop", st)} className="text-accent hover:underline cursor-pointer shrink-0">복원</button>
                   <button type="button" onClick={() => { setDropTarget(st); setDropOpen(true); }} className="text-faint hover:text-danger cursor-pointer shrink-0">삭제</button>
                 </div>
               ))}
@@ -969,11 +972,11 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
         open={dropOpen}
         onOpenChange={setDropOpen}
         title="스태시 삭제"
-        description={`${dropTarget?.ref ?? ""} "${dropTarget?.message ?? ""}" 스태시에 저장된 변경을 삭제합니다. 복원하지 않은 변경은 되찾을 수 없습니다.`}
+        description={`${dropTarget?.ref ?? ""} (${dropTarget?.oid.slice(0, 8) ?? ""}) "${dropTarget?.message ?? ""}" 스태시에 저장된 변경을 삭제합니다. 복원하지 않은 변경은 되찾을 수 없습니다.`}
         confirmLabel="스태시 삭제"
         danger
         onConfirm={async () => {
-          if (dropTarget) await runStash("drop", dropTarget.ref);
+          if (dropTarget) await runStash("drop", dropTarget);
         }}
       />
 
