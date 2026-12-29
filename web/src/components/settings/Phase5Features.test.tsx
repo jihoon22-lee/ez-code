@@ -117,10 +117,10 @@ describe("OnboardingWizard", () => {
     await click("다음 단계");
     expect(document.body.textContent).toContain("/home/dev/app");
     await click("프로젝트 등록");
-    expect(writes().find((w) => w.url === "/api/projects")?.body).toMatchObject({
-      directory: "/home/dev/app",
-      trust: true,
-    });
+    // The older fixture does not advertise project-trust-v1. No checkbox
+    // was shown, so registration must not imply consent on this user's behalf.
+    expect(document.querySelector('[data-project-trust="answer"]')).toBeNull();
+    expect(writes().find((w) => w.url === "/api/projects")?.body).toEqual({ directory: "/home/dev/app" });
   });
 });
 
