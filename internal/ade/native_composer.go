@@ -91,7 +91,7 @@ func (p *Provider) nativeInput(ctx context.Context, opt nativePromptOptions) (ob
 	if opt.Delivery == "" && len(opt.References) == 0 {
 		return body, "", nil
 	}
-	if !p.manageSessions || len(opt.References) > 8 || (opt.Delivery != "" && opt.Delivery != "steer") {
+	if !p.manageSessions || len(opt.References) > referenceLimit || (opt.Delivery != "" && opt.Delivery != "steer") {
 		return nil, "", errNativeInput
 	}
 	if opt.Delivery != "" {

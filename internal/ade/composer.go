@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"hash/crc32"
 	"net/http"
 	"net/url"
@@ -50,51 +51,67 @@ func intactPNG(data []byte) bool {
 	return false
 }
 
-func validAttachments(files []promptAttachment) bool {
-	size := 0
-	if len(files) > 8 {
-		return false
+const (
+	promptByteLimit     = 256 << 10
+	attachmentByteLimit = 10 << 20
+	attachmentLimit     = 8
+	referenceLimit      = 8
+)
+
+func promptProblem(text string, references int, files []promptAttachment) string {
+	switch {
+	case len(text) > promptByteLimit:
+		return fmt.Sprintf("메시지 UTF-8 한도 256 KiB를 %d바이트 초과합니다.", len(text)-promptByteLimit)
+	case references > referenceLimit:
+		return "참조는 명령을 포함해 최대 8개까지 보낼 수 있습니다."
+	case len(files) > attachmentLimit:
+		return "첨부 파일은 최대 8개까지 보낼 수 있습니다."
 	}
+	const invalidAttachment = "첨부 파일의 이름과 형식을 확인하세요."
+	size := 0
 	for _, file := range files {
 		if !surfaceLabel(file.Name) || filepath.Base(file.Name) != file.Name {
-			return false
+			return invalidAttachment
 		}
 		data, e := base64.StdEncoding.Strict().DecodeString(file.Data)
 		size += len(data)
-		if e != nil || size > 10<<20 {
-			return false
+		if e != nil {
+			return invalidAttachment
+		}
+		if size > attachmentByteLimit {
+			return "첨부 파일의 합계가 10 MiB를 초과합니다. 첨부를 줄이세요."
 		}
 		switch file.Mime {
 		case "image/png", "image/jpeg", "image/gif", "image/webp":
 			if http.DetectContentType(data) != file.Mime || (file.Mime == "image/png" && !intactPNG(data)) {
-				return false
+				return invalidAttachment
 			}
 		case "application/pdf":
 			if !strings.HasPrefix(http.DetectContentType(data), "application/pdf") {
-				return false
+				return invalidAttachment
 			}
 		case "text/plain", "text/markdown", "application/json":
 			if !utf8.Valid(data) || strings.IndexByte(string(data), 0) >= 0 {
-				return false
+				return invalidAttachment
 			}
 		case "audio/wav", "audio/x-wav":
 			if len(data) < 12 || string(data[:4]) != "RIFF" || string(data[8:12]) != "WAVE" {
-				return false
+				return invalidAttachment
 			}
 		case "audio/mpeg", "audio/mp3":
 			if len(data) < 3 {
-				return false
+				return invalidAttachment
 			}
 			isID3 := string(data[:3]) == "ID3"
 			isFrameSync := data[0] == 0xFF && (data[1]&0xE0) == 0xE0
 			if !isID3 && !isFrameSync {
-				return false
+				return invalidAttachment
 			}
 		default:
-			return false
+			return invalidAttachment
 		}
 	}
-	return true
+	return ""
 }
 
 // modelRef names a model the way Native does.

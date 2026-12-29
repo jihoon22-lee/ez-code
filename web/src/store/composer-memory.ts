@@ -3,6 +3,7 @@
 // pane changes (move, merge, split, sub-agent chip), so this lives outside it,
 // like drafts and pending bubbles do. Only a presence flag survives a reload.
 
+import { MAX_ATTACHMENTS } from "../lib/prompt-limits";
 import { draftPartsChanged, draftPartsEvicted, dropDraftParts, markedDrafts } from "./draft-references";
 import { onStoreSwitch, storedSession, visibleKey } from "./session-storage";
 import { keepsSessionState } from "./session-lifecycle";
@@ -31,8 +32,8 @@ export interface ComposerMemory {
   restored: RestoredPrompt | null;
 }
 
-/** Per session: the composer itself allows 8 attachments (10 MB each). */
-export const MAX_REMEMBERED_ATTACHMENTS = 8;
+/** Per session: files together may hold up to 10 MiB. */
+export const MAX_REMEMBERED_ATTACHMENTS = MAX_ATTACHMENTS;
 export const MAX_REMEMBERED_REFERENCES = 64;
 /** Sessions with remembered state; open ones are never evicted. */
 export const MAX_REMEMBERED_SESSIONS = 16;
@@ -45,6 +46,31 @@ let isOpen: (key: string) => boolean = () => false;
 export function setOpenSessionCheck(check: (key: string) => boolean) {
   isOpen = check;
 }
+// Reads can span a pane remount. While a selection is still being read,
+// sending the draft from any pane would silently leave out those files.
+const reading = new Map<string, Set<symbol>>();
+
+export function readingAttachments(key: string, scope: string) {
+  return reading.has(storedSession(key, scope));
+}
+
+export function startAttachmentRead(key: string, scope: string) {
+  const owner = storedSession(key, scope);
+  const token = Symbol();
+  const current = reading.get(owner) ?? new Set<symbol>();
+  current.add(token);
+  reading.set(owner, current);
+  notify(key);
+  return {
+    active: () => reading.get(owner)?.has(token) === true,
+    finish: () => {
+      if (!reading.get(owner)?.delete(token)) return;
+      if (!current.size) reading.delete(owner);
+      notify(key);
+    },
+  };
+}
+
 const listeners = new Map<string, Set<() => void>>();
 const EMPTY_MEMORY: ComposerMemory = { attachments: [], references: [], restored: null };
 
@@ -72,7 +98,8 @@ export function writeMemory(key: string, patch: Partial<ComposerMemory>, scope?:
 /** Drops a session's entry (the session was deleted). */
 export function forgetComposerMemory(key: string) {
   dropDraftParts(key);
-  if (composerMemory.delete(storedSession(key))) notify(key);
+  const stopped = reading.delete(storedSession(key));
+  if (composerMemory.delete(storedSession(key)) || stopped) notify(key);
 }
 
 function notify(key: string) {
@@ -95,7 +122,7 @@ function evict() {
 // was picked. A delayed file read or refused POST can finish in another store.
 keepsSessionState({
   name: "composer memory", partitioned: true, drop: forgetComposerMemory,
-  sessions: () => [...markedDrafts(), ...[...composerMemory.keys()].map(visibleKey).filter((key) => key !== undefined)],
+  sessions: () => [...markedDrafts(), ...[...composerMemory.keys(), ...reading.keys()].map(visibleKey).filter((key) => key !== undefined)],
 });
 onStoreSwitch(() => {
   for (const key of listeners.keys()) notify(key);

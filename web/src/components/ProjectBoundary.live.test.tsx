@@ -426,3 +426,20 @@ it("refuses a malformed list, and explains the exact source bytes in the card be
   expect(warning).toContain("뒷부분을 생략");
   expect(writes()).toEqual([]);
 });
+
+it("counts a slash command with mixed files and sessions, releasing a slot immediately", async () => {
+  const pick = vi.fn();
+  response = () => ({ entries: [{ kind: "file", path: "one.ts" }] });
+  const refs = Array.from({ length: 6 }, (_, i) => ({ kind: "file" as const, value: "a" + i }));
+  await render(<ReferencePicker session={session} command existing={refs} open onOpenChange={vi.fn()} onPick={pick} />);
+  await click("one.ts");
+  expect(document.body.textContent).toContain("8/8개 (명령 포함) · 한도");
+  await click(text.pickerSessions);
+  const result = () => Array.from(document.querySelectorAll("button")).find((e) => e.textContent?.includes(second.title))!;
+  expect(result().disabled).toBe(true);
+  await click(Array.from(document.querySelectorAll("button")).find((e) => e.textContent?.endsWith("one.ts ×"))!);
+  expect(result().disabled).toBe(false);
+  await click(result());
+  await click("선택한 1개 추가");
+  expect(pick).toHaveBeenCalledWith(expect.objectContaining({ kind: "session", value: second.key }));
+});

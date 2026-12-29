@@ -1,6 +1,7 @@
 // Comments on the lines of a diff: which lines one is about, where those
 // lines are in a newer diff, and the message that takes the comments to a
 // session.
+import { byteLength, QUEUE_BYTES } from "./prompt-limits";
 import type { DiffHunk, DiffLine } from "./turn-grouping";
 
 /** What a file is compared with: the commit the work began at, the index, or (what is staged) HEAD. */
@@ -143,9 +144,8 @@ export function inOrder(comments: readonly ReviewComment[]): ReviewComment[] {
 // ---- the message ----
 
 /** What a queued message may hold (queueTextLimit in internal/ade/prompt_queue.go). */
-export const MESSAGE_BYTES = 48_000;
-
-export const byteLength = (text: string) => new TextEncoder().encode(text).length;
+export const MESSAGE_BYTES = QUEUE_BYTES;
+export { byteLength };
 
 export const REVIEW_INTRO =
   "변경한 내용을 검토하고 코멘트를 남겼습니다. 하나씩 확인해 고쳐 주세요. 고치지 않는 편이 낫다면 이유를 알려 주세요. 줄 번호가 달라졌으면 인용한 코드로 위치를 찾아 주세요.";
