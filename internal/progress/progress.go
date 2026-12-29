@@ -295,7 +295,9 @@ func (t *Tracker) Delegating(now int64) bool {
 		}
 		last = max(last, a.Ended)
 	}
-	return t.run.Outcome == "succeeded" && last > t.run.Ended && now < last+settle
+	// A list can end the parent before the stream tells its outcome.
+	// Give its agents the same chance to return their results then.
+	return (t.run.Outcome == "succeeded" || t.run.Outcome == "unknown") && last > t.run.Ended && now < last+settle
 }
 
 // Woken reports whether a run that begins now begins with what an agent of the

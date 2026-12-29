@@ -122,6 +122,12 @@ func (s *State) observeProgressEvent(ctx context.Context, p *Provider, row Sessi
 			return false
 		}
 	}
+	// Don't let an in-flight list close a run mid-call. The active
+	// sessions and outcomes in that refresh are two separate reads.
+	switch typ {
+	case "session.tool.called", "session.tool.success", "session.tool.failed", "experimental.job.updated":
+		s.markNativeChange(row.Provider, row.Workspace, row.Native)
+	}
 	changed := r.tracker.Apply(typ, data, at)
 	s.limitHit(typ, r)
 	if !changed {
@@ -179,6 +185,12 @@ func (s *State) observeProgressChange(key, kind string, data any) {
 			return
 		}
 		for parent := range s.above(row) {
+			// A newly listed child is initially idle, even when the parent
+			// has already received the job's running event. Only its own
+			// run (or a definite outcome) can turn that into a completion.
+			if row.Status == "idle" && s.progress[row.Key] == nil {
+				break
+			}
 			if r := s.progress[parent.Key]; r != nil && r.tracker.Child(row.Native, row.Status, time.Now().UnixMilli()) {
 				s.showProgress(parent.Key)
 			}
