@@ -396,7 +396,7 @@
       "type": "table",
       "name": "model_pricing",
       "table": "model_pricing",
-      "sql": "CREATE TABLE model_pricing( model TEXT PRIMARY KEY, input_per_m REAL NOT NULL DEFAULT 0, output_per_m REAL NOT NULL DEFAULT 0, cache_read_per_m REAL NOT NULL DEFAULT 0, cache_write_per_m REAL NOT NULL DEFAULT 0, updated INTEGER NOT NULL )"
+      "sql": "CREATE TABLE model_pricing( model TEXT PRIMARY KEY, input_per_m REAL NOT NULL DEFAULT 0, output_per_m REAL NOT NULL DEFAULT 0, cache_read_per_m REAL NOT NULL DEFAULT 0, cache_write_per_m REAL NOT NULL DEFAULT 0, updated INTEGER NOT NULL , missing_rates INTEGER NOT NULL DEFAULT 0)"
     },
     {
       "type": "table",
@@ -1611,6 +1611,12 @@
         "name": "updated",
         "type": "INTEGER",
         "notNull": true
+      },
+      {
+        "name": "missing_rates",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
       }
     ],
     "note_deliveries": [

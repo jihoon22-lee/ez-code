@@ -96,7 +96,9 @@ export const enMessages: MessageCatalog = {
   "budget.daily": "Today's Spend",
   "budget.monthly": "This Month's Spend",
   "budget.autoPaused": "Personal budget cap (100%) reached. Scheduled runs and automatic check retries are paused; manual prompts remain allowed.",
-  "budget.composerExceeded": "Personal spend budget (100%) reached. Scheduled and auto-retry runs are paused; manual prompts are still allowed.",
+  "budget.global": "All projects",
+  "budget.previous": "last checked",
+  "budget.composerExceeded": "Personal budget reached. This limit allows automatic runs to continue.",
   "budget.composerWarning": "Personal spend budget warning threshold reached.",
 
   // Common actions

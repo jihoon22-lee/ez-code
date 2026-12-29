@@ -536,6 +536,8 @@ var registrySteps = []storeStep{
 		pause_auto_on_cap INTEGER NOT NULL DEFAULT 1,
 		updated INTEGER NOT NULL
 	)`},
+	// Previous versions stored every rate as a number, including zero.
+	{table: "model_pricing", column: "missing_rates", stmt: "ALTER TABLE model_pricing ADD COLUMN missing_rates INTEGER NOT NULL DEFAULT 0"},
 	// v0.9.1: applyProjectConfigCarry follows these steps (applyStoreSchema).
 	// It reads the Provider configs, which no step here does.
 }

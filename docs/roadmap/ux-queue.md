@@ -759,7 +759,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P2 · 단가표 하나만 조회에 실패해도 자동 실행 중지 이유가 사라짐**
 
-컴포넌트 · 수정 준비
+컴포넌트 · v0.14.2 수정·검증
 
 [`BudgetPricingSection.tsx:90`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/usage/BudgetPricingSection.tsx#L90) · [`schedules.go:457`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/schedules.go#L457)
 
@@ -772,7 +772,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P2 · 단가를 저장하면 함께 수정 중인 예산이 원래 값으로 돌아감**
 
-컴포넌트 · 수정 준비 · 관련 U01
+컴포넌트 · v0.14.2 수정·검증 · 관련 U01
 
 [`BudgetPricingSection.tsx:96`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/usage/BudgetPricingSection.tsx#L96)
 
@@ -785,7 +785,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P2 · 프로젝트 필터 개수에 따라 예산 편집 범위가 조용히 바뀜**
 
-격리 실행 · 수정 준비 · 추가 재현 · 관련 U01, U02
+격리 실행 · v0.14.2 수정·검증 · 추가 재현 · 관련 U01, U02
 
 [`UsageView.tsx:636`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/usage/UsageView.tsx#L636) · [`BudgetPricingSection.tsx:179`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/usage/BudgetPricingSection.tsx#L179)
 
@@ -798,7 +798,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P2 · 상위 사용량 조회가 실패해도 사용 기록이 전혀 없다고 표시**
 
-컴포넌트 · 수정 준비 · 관련 U01
+컴포넌트 · v0.14.2 수정·검증 · 관련 U01
 
 [`UsageLoadPanel.tsx:89`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/tools/UsageLoadPanel.tsx#L89)
 
@@ -811,7 +811,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P2 · 사용자 단가에서 캐시 쓰기 비용을 입력하지 못함**
 
-컴포넌트 · 수정 준비 · 관련 U02
+컴포넌트 · v0.14.2 수정·검증 · 관련 U02
 
 [`BudgetPricingSection.tsx:148`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/usage/BudgetPricingSection.tsx#L148) · [`pricing_budgets.go:159`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/pricing_budgets.go#L159)
 

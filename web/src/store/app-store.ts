@@ -234,6 +234,7 @@ type StreamListeners = {
   mcp: Set<(e: McpChangedEvent) => void>;
   guide: Set<() => void>;
   updateMode: Set<() => void>;
+  budget: Set<(scope: string) => void>;
   shared: Set<(e: SharedChange | undefined) => void>;
   boundary: Set<(e: BoundaryChangedEvent) => void>;
   schedules: Set<() => void>;
@@ -274,6 +275,7 @@ const listeners: StreamListeners = {
   mcp: new Set(),
   guide: new Set(),
   updateMode: new Set(),
+  budget: new Set(),
   shared: new Set(),
   boundary: new Set(),
   schedules: new Set(),
@@ -339,6 +341,10 @@ export const streamBus = {
     return () => { listeners.mcp.delete(fn); };
   },
   /** A pin or a draft the user's browsers share changed on the Daemon (global `shared` event). */
+  onBudgetChange(fn: (scope: string) => void) {
+    listeners.budget.add(fn);
+    return () => { listeners.budget.delete(fn); };
+  },
   onUpdateMode(fn: () => void) {
     listeners.updateMode.add(fn);
     return () => { listeners.updateMode.delete(fn); };
@@ -1140,6 +1146,10 @@ function openStream() {
 
   // Which row changed is in the frame, and with shared-state-v2 a pin or a
   // cleared draft itself (shared-state.ts).
+  on("budget-changed", (data) => {
+    const { scope } = data as { scope?: string };
+    if (typeof scope === "string") for (const fn of listeners.budget) fn(scope);
+  });
   on("update-mode", () => { for (const fn of listeners.updateMode) fn(); });
   on("ui-guide", () => { for (const fn of listeners.guide) fn(); });
   on("shared", (data) => emit(listeners.shared, parseSharedChange(data)));

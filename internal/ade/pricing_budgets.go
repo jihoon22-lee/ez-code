@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -14,13 +15,14 @@ import (
 // (exact match or longest case-insensitive prefix). It is used ONLY when a
 // Provider did not report an exact cost for a turn (cost == 0).
 type modelPrice struct {
-	Model          string  `json:"model"`
-	InputPerM      float64 `json:"inputPerM"`
-	OutputPerM     float64 `json:"outputPerM"`
-	CacheReadPerM  float64 `json:"cacheReadPerM"`
-	CacheWritePerM float64 `json:"cacheWritePerM"`
-	Updated        int64   `json:"updated"`
-	Builtin        bool    `json:"builtin,omitempty"`
+	Model          string   `json:"model"`
+	InputPerM      float64  `json:"inputPerM"`
+	OutputPerM     float64  `json:"outputPerM"`
+	CacheReadPerM  float64  `json:"cacheReadPerM"`
+	CacheWritePerM float64  `json:"cacheWritePerM"`
+	Updated        int64    `json:"updated"`
+	Builtin        bool     `json:"builtin,omitempty"`
+	Unspecified    []string `json:"unspecified,omitempty"`
 }
 
 // usageBudget defines personal daily/monthly spend alert caps.
@@ -34,13 +36,62 @@ type usageBudget struct {
 	Updated        int64   `json:"updated"`
 }
 
+// Each component is in USD. A missing rate excludes only that part from
+// the estimate. Explicitly pricing a component at zero does not mark a gap.
+type costItems struct {
+	Input      float64 `json:"input"`
+	Output     float64 `json:"output"`
+	CacheRead  float64 `json:"cacheRead"`
+	CacheWrite float64 `json:"cacheWrite"`
+	Partial    bool    `json:"partial,omitempty"`
+}
+
+// Accumulate unrounded charges with Kahan summation. Repeated small
+// charges (e.g. ten $0.10 turns) must still reach a $1 budget.
+type costSum struct{ value, correction float64 }
+
+func (s *costSum) add(amount float64) {
+	if amount == 0 {
+		return
+	}
+	y := amount - s.correction
+	next := s.value + y
+	s.correction = (next - s.value) - y
+	s.value = next
+}
+
+type budgetTotals struct {
+	reported, estimated, input, output, cacheRead, cacheWrite costSum
+	partial                                                   bool
+}
+
+func (b *budgetTotals) add(reported, estimated float64, items costItems) {
+	b.reported.add(reported)
+	b.estimated.add(estimated)
+	b.input.add(items.Input)
+	b.output.add(items.Output)
+	b.cacheRead.add(items.CacheRead)
+	b.cacheWrite.add(items.CacheWrite)
+	b.partial = b.partial || items.Partial
+}
+
+func (b *budgetTotals) period(limit float64, warnPct int) budgetPeriodStatus {
+	period := evaluatePeriod(limit, b.reported.value, b.estimated.value, warnPct)
+	period.Estimate = costItems{
+		Input: b.input.value, Output: b.output.value, CacheRead: b.cacheRead.value,
+		CacheWrite: b.cacheWrite.value, Partial: b.partial,
+	}
+	return period
+}
+
 type budgetPeriodStatus struct {
-	LimitUSD     float64 `json:"limitUsd"`
-	ReportedUSD  float64 `json:"reportedUsd"`
-	EstimatedUSD float64 `json:"estimatedUsd"`
-	TotalUSD     float64 `json:"totalUsd"`
-	Ratio        float64 `json:"ratio"`
-	State        string  `json:"state"` // "none" | "ok" | "warning" | "exceeded"
+	Estimate     costItems `json:"estimate"`
+	LimitUSD     float64   `json:"limitUsd"`
+	ReportedUSD  float64   `json:"reportedUsd"`
+	EstimatedUSD float64   `json:"estimatedUsd"`
+	TotalUSD     float64   `json:"totalUsd"`
+	Ratio        float64   `json:"ratio"`
+	State        string    `json:"state"` // "none" | "ok" | "warning" | "exceeded"
 }
 
 type budgetStatusView struct {
@@ -67,12 +118,15 @@ var builtinModelPrices = []modelPrice{
 	{Model: "gemini-2.5-flash", InputPerM: 0.15, OutputPerM: 0.6, CacheReadPerM: 0.0375, CacheWritePerM: 0, Builtin: true},
 }
 
+// Bit order is part of the additive model_pricing migration.
+var rateFields = [...]string{"inputPerM", "outputPerM", "cacheReadPerM", "cacheWritePerM"}
+
 func (s *State) loadModelPricing(ctx context.Context) ([]modelPrice, error) {
 	if s.registry == nil || s.registry.db == nil {
 		return slices.Clone(builtinModelPrices), nil
 	}
 	rows, err := s.registry.db.QueryContext(ctx,
-		`SELECT model, input_per_m, output_per_m, cache_read_per_m, cache_write_per_m, updated FROM model_pricing ORDER BY model`)
+		`SELECT model, input_per_m, output_per_m, cache_read_per_m, cache_write_per_m, updated, missing_rates FROM model_pricing ORDER BY model`)
 	if err != nil {
 		return nil, err
 	}
@@ -81,8 +135,14 @@ func (s *State) loadModelPricing(ctx context.Context) ([]modelPrice, error) {
 	var out []modelPrice
 	for rows.Next() {
 		var p modelPrice
-		if err := rows.Scan(&p.Model, &p.InputPerM, &p.OutputPerM, &p.CacheReadPerM, &p.CacheWritePerM, &p.Updated); err != nil {
+		var missing int
+		if err := rows.Scan(&p.Model, &p.InputPerM, &p.OutputPerM, &p.CacheReadPerM, &p.CacheWritePerM, &p.Updated, &missing); err != nil {
 			return nil, err
+		}
+		for i, name := range rateFields {
+			if missing&(1<<i) != 0 {
+				p.Unspecified = append(p.Unspecified, name)
+			}
 		}
 		custom[strings.ToLower(p.Model)] = p
 		out = append(out, p)
@@ -145,22 +205,30 @@ func matchModelPrice(modelID string, prices []modelPrice) (modelPrice, bool) {
 	return best, bestScore >= 0
 }
 
-func estimateRowCost(row ledgerRow, prices []modelPrice) (float64, bool) {
+func estimateRowCost(row ledgerRow, prices []modelPrice) (float64, costItems) {
 	if row.Cost > 0 {
-		return 0, false
+		return 0, costItems{}
 	}
-	p, ok := matchModelPrice(row.Model, prices)
-	if !ok {
-		return 0, false
+	p, matched := matchModelPrice(row.Model, prices)
+	var items costItems
+	charge := func(tokens int64, rate float64, field string) float64 {
+		if tokens != 0 && (!matched || slices.Contains(p.Unspecified, field)) {
+			items.Partial = true
+			return 0
+		}
+		return float64(tokens) * rate
 	}
-	est := (float64(row.Input)*p.InputPerM +
-		float64(row.Output+row.Reasoning)*p.OutputPerM +
-		float64(row.CacheRead)*p.CacheReadPerM +
-		float64(row.CacheWrite)*p.CacheWritePerM) / 1_000_000.0
-	if est <= 0 || math.IsNaN(est) || math.IsInf(est, 0) {
-		return 0, false
+	input := charge(row.Input, p.InputPerM, "inputPerM")
+	output := charge(row.Output+row.Reasoning, p.OutputPerM, "outputPerM")
+	read := charge(row.CacheRead, p.CacheReadPerM, "cacheReadPerM")
+	write := charge(row.CacheWrite, p.CacheWritePerM, "cacheWritePerM")
+	total := (input + output + read + write) / 1_000_000
+	if total < 0 || math.IsNaN(total) || math.IsInf(total, 0) {
+		return 0, costItems{Partial: true}
 	}
-	return est, true
+	items.Input, items.Output = input/1_000_000, output/1_000_000
+	items.CacheRead, items.CacheWrite = read/1_000_000, write/1_000_000
+	return total, items
 }
 
 func defaultBudget(scope string) usageBudget {
@@ -216,7 +284,7 @@ func evaluatePeriod(limit, reported, estimated float64, warnPct int) budgetPerio
 	switch {
 	case ratio >= 1.0:
 		st.State = "exceeded"
-	case ratio*100.0 >= float64(warnPct):
+	case ratio >= float64(warnPct)/100:
 		st.State = "warning"
 	default:
 		st.State = "ok"
@@ -257,16 +325,13 @@ func (s *State) computeBudgetStatus(ctx context.Context, scope string, now time.
 		projectFilter = []string{scope}
 	}
 
-	var dayRep, dayEst, monthRep, monthEst float64
+	var day, month budgetTotals
 	if s.usage != nil && s.usage.db != nil {
 		err = s.usage.rows(ctx, monthStartMs, nowMs, projectFilter, func(row ledgerRow) {
-			rep := row.Cost
-			est, _ := estimateRowCost(row, prices)
-			monthRep += rep
-			monthEst += est
+			est, items := estimateRowCost(row, prices)
+			month.add(row.Cost, est, items)
 			if row.Created >= dayStartMs {
-				dayRep += rep
-				dayEst += est
+				day.add(row.Cost, est, items)
 			}
 		})
 		if err != nil {
@@ -274,8 +339,8 @@ func (s *State) computeBudgetStatus(ctx context.Context, scope string, now time.
 		}
 	}
 
-	daily := evaluatePeriod(budget.DailyUSD, dayRep, dayEst, budget.WarnPct)
-	monthly := evaluatePeriod(budget.MonthlyUSD, monthRep, monthEst, budget.WarnPct)
+	daily := day.period(budget.DailyUSD, budget.WarnPct)
+	monthly := month.period(budget.MonthlyUSD, budget.WarnPct)
 	overall := worstBudgetState(daily.State, monthly.State)
 	return budgetStatusView{
 		Scope:      scope,
@@ -307,6 +372,31 @@ func (s *State) isAutoBudgetPaused(ctx context.Context, projectID string) bool {
 	return false
 }
 
+// Browsers that read a revision write against that revision. The condition
+// belongs to the same SQLite statement as the change, including creation.
+// Earlier Gateways do not send expectedUpdated.
+func (s *State) budgetSaved(w http.ResponseWriter, result sql.Result, err error, scope string, conditional bool) bool {
+	if err != nil {
+		http.Error(w, "예산이나 단가 변경을 저장할 수 없습니다.", http.StatusInternalServerError)
+		return false
+	}
+	changes, err := result.RowsAffected()
+	if err != nil {
+		http.Error(w, "변경 결과를 확인할 수 없습니다. 다시 불러오세요.", http.StatusInternalServerError)
+		return false
+	}
+	if changes == 0 && conditional {
+		http.Error(w, "다른 창에서 변경하거나 삭제했습니다. 저장된 값을 먼저 확인하세요.", http.StatusConflict)
+		return false
+	}
+	if changes > 0 {
+		s.mu.Lock()
+		s.emit("", "budget-changed", obj{"scope": scope})
+		s.mu.Unlock()
+	}
+	return true
+}
+
 func (s *State) pricingBudgetRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/usage/pricing", func(w http.ResponseWriter, r *http.Request) {
 		items, err := s.loadModelPricing(r.Context())
@@ -318,11 +408,12 @@ func (s *State) pricingBudgetRoutes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("PUT /api/usage/pricing", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			Model          string  `json:"model"`
-			InputPerM      float64 `json:"inputPerM"`
-			OutputPerM     float64 `json:"outputPerM"`
-			CacheReadPerM  float64 `json:"cacheReadPerM"`
-			CacheWritePerM float64 `json:"cacheWritePerM"`
+			ExpectedUpdated *int64   `json:"expectedUpdated"`
+			Model           string   `json:"model"`
+			InputPerM       *float64 `json:"inputPerM"`
+			OutputPerM      *float64 `json:"outputPerM"`
+			CacheReadPerM   *float64 `json:"cacheReadPerM"`
+			CacheWritePerM  *float64 `json:"cacheWritePerM"`
 		}
 		if !input(w, r, &in) {
 			return
@@ -332,31 +423,47 @@ func (s *State) pricingBudgetRoutes(mux *http.ServeMux) {
 			http.Error(w, "올바른 모델 이름을 입력하세요.", http.StatusBadRequest)
 			return
 		}
-		for _, v := range []float64{in.InputPerM, in.OutputPerM, in.CacheReadPerM, in.CacheWritePerM} {
-			if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > 10000 {
+		var rates [4]float64
+		missing := 0
+		for i, v := range []*float64{in.InputPerM, in.OutputPerM, in.CacheReadPerM, in.CacheWritePerM} {
+			if v == nil {
+				missing |= 1 << i
+				continue
+			}
+			if math.IsNaN(*v) || math.IsInf(*v, 0) || *v < 0 || *v > 10000 {
 				http.Error(w, "단가는 0 이상 10,000 이하의 숫자여야 합니다.", http.StatusBadRequest)
 				return
 			}
+			rates[i] = *v
+		}
+		if missing == (1<<len(rates))-1 {
+			http.Error(w, "단가를 하나 이상 입력하세요.", http.StatusBadRequest)
+			return
 		}
 		if s.registry == nil || s.registry.db == nil {
 			http.Error(w, "저장소를 사용할 수 없습니다.", http.StatusServiceUnavailable)
 			return
 		}
 		now := time.Now().UnixMilli()
-		_, err := s.registry.db.ExecContext(r.Context(),
-			`INSERT INTO model_pricing(model, input_per_m, output_per_m, cache_read_per_m, cache_write_per_m, updated)
-			 VALUES(?,?,?,?,?,?)
+		result, err := s.registry.db.ExecContext(r.Context(),
+			`INSERT INTO model_pricing(model, input_per_m, output_per_m, cache_read_per_m, cache_write_per_m, updated, missing_rates)
+			 SELECT ?1,?2,?3,?4,?5,?6,?7
+			 WHERE ?8 IS NULL OR ?8=0 OR EXISTS(SELECT 1 FROM model_pricing WHERE model=?1 AND updated=?8)
 			 ON CONFLICT(model) DO UPDATE SET
 			   input_per_m=excluded.input_per_m, output_per_m=excluded.output_per_m,
 			   cache_read_per_m=excluded.cache_read_per_m, cache_write_per_m=excluded.cache_write_per_m,
-			   updated=excluded.updated`,
-			model, in.InputPerM, in.OutputPerM, in.CacheReadPerM, in.CacheWritePerM, now,
+			   updated=max(model_pricing.updated+1,excluded.updated), missing_rates=excluded.missing_rates
+			 WHERE ?8 IS NULL OR model_pricing.updated=?8`,
+			model, rates[0], rates[1], rates[2], rates[3], now, missing, in.ExpectedUpdated,
 		)
-		if err != nil {
-			http.Error(w, "단가표를 저장하지 못했습니다.", http.StatusInternalServerError)
+		if !s.budgetSaved(w, result, err, "", in.ExpectedUpdated != nil) {
 			return
 		}
-		items, _ := s.loadModelPricing(r.Context())
+		items, err := s.loadModelPricing(r.Context())
+		if err != nil {
+			http.Error(w, "단가를 저장했지만 목록을 다시 읽지 못했습니다.", http.StatusInternalServerError)
+			return
+		}
 		writeJSON(w, obj{"ok": true, "items": items})
 	})
 	mux.HandleFunc("DELETE /api/usage/pricing", func(w http.ResponseWriter, r *http.Request) {
@@ -369,8 +476,17 @@ func (s *State) pricingBudgetRoutes(mux *http.ServeMux) {
 			http.Error(w, "저장소를 사용할 수 없습니다.", http.StatusServiceUnavailable)
 			return
 		}
-		if _, err := s.registry.db.ExecContext(r.Context(), `DELETE FROM model_pricing WHERE model=?`, model); err != nil {
-			http.Error(w, "단가를 삭제하지 못했습니다.", http.StatusInternalServerError)
+		var expected *int64
+		if r.URL.Query().Has("expectedUpdated") {
+			v, err := strconv.ParseInt(r.URL.Query().Get("expectedUpdated"), 10, 64)
+			if err != nil || v <= 0 {
+				http.Error(w, "삭제할 단가의 저장 시각을 확인하세요.", http.StatusBadRequest)
+				return
+			}
+			expected = &v
+		}
+		result, err := s.registry.db.ExecContext(r.Context(), `DELETE FROM model_pricing WHERE model=?1 AND (?2 IS NULL OR updated=?2)`, model, expected)
+		if !s.budgetSaved(w, result, err, "", expected != nil) {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -389,11 +505,12 @@ func (s *State) pricingBudgetRoutes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("PUT /api/usage/budget", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			Scope          string  `json:"scope"`
-			DailyUSD       float64 `json:"dailyUsd"`
-			MonthlyUSD     float64 `json:"monthlyUsd"`
-			WarnPct        int     `json:"warnPct"`
-			PauseAutoOnCap *bool   `json:"pauseAutoOnCap"`
+			ExpectedUpdated *int64  `json:"expectedUpdated"`
+			Scope           string  `json:"scope"`
+			DailyUSD        float64 `json:"dailyUsd"`
+			MonthlyUSD      float64 `json:"monthlyUsd"`
+			WarnPct         int     `json:"warnPct"`
+			PauseAutoOnCap  *bool   `json:"pauseAutoOnCap"`
 		}
 		if !input(w, r, &in) {
 			return
@@ -438,22 +555,23 @@ func (s *State) pricingBudgetRoutes(mux *http.ServeMux) {
 			pauseInt = 1
 		}
 		now := time.Now().UnixMilli()
-		_, err := s.registry.db.ExecContext(r.Context(),
+		result, err := s.registry.db.ExecContext(r.Context(),
 			`INSERT INTO usage_budgets(scope, daily_usd, monthly_usd, warn_pct, pause_auto_on_cap, updated)
-			 VALUES(?,?,?,?,?,?)
+			 SELECT ?1,?2,?3,?4,?5,?6
+			 WHERE ?7 IS NULL OR ?7=0 OR EXISTS(SELECT 1 FROM usage_budgets WHERE scope=?1 AND updated=?7)
 			 ON CONFLICT(scope) DO UPDATE SET
 			   daily_usd=excluded.daily_usd, monthly_usd=excluded.monthly_usd,
 			   warn_pct=excluded.warn_pct, pause_auto_on_cap=excluded.pause_auto_on_cap,
-			   updated=excluded.updated`,
-			scope, in.DailyUSD, in.MonthlyUSD, warnPct, pauseInt, now,
+			   updated=max(usage_budgets.updated+1,excluded.updated)
+			 WHERE ?7 IS NULL OR usage_budgets.updated=?7`,
+			scope, in.DailyUSD, in.MonthlyUSD, warnPct, pauseInt, now, in.ExpectedUpdated,
 		)
-		if err != nil {
-			http.Error(w, "예산 설정을 저장하지 못했습니다.", http.StatusInternalServerError)
+		if !s.budgetSaved(w, result, err, scope, in.ExpectedUpdated != nil) {
 			return
 		}
 		status, err := s.computeBudgetStatus(r.Context(), scope, time.Now())
 		if err != nil {
-			http.Error(w, "예산 상태를 계산하지 못했습니다.", http.StatusInternalServerError)
+			http.Error(w, "예산을 저장했지만 적용 상태를 확인하지 못했습니다. 다시 불러오세요.", http.StatusInternalServerError)
 			return
 		}
 		writeJSON(w, status)

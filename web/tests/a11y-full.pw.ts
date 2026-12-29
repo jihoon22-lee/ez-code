@@ -25,6 +25,7 @@ const FEATURES = [
   "updater-v1",
   "update-mode-v1",
   "budget-v1",
+  "budget-details-v1",
   "i18n-codes-v1",
   "detached-pty-v1",
   "update-drain-v1",
@@ -310,10 +311,11 @@ async function serveApp(page: Page, initialUI?: Record<string, unknown>) {
       });
     }
     if (path === "/api/usage/budget/status") {
+      const scope = url.searchParams.get("scope") || "global";
       return route.fulfill({
         json: {
-          scope: "global",
-          budget: { scope: "global", dailyUsd: 10, monthlyUsd: 120, warnPct: 80, pauseAutoOnCap: true },
+          scope,
+          budget: { scope, dailyUsd: 10, monthlyUsd: 120, warnPct: 80, pauseAutoOnCap: true },
           daily: { limitUsd: 10, reportedUsd: 4.2, estimatedUsd: 4.1, totalUsd: 8.3, ratio: 0.83, state: "warning" },
           monthly: { limitUsd: 120, reportedUsd: 38.5, estimatedUsd: 19.2, totalUsd: 57.7, ratio: 0.48, state: "ok" },
           state: "warning",
@@ -578,7 +580,9 @@ test("WCAG 2.1 AA full-surface audit across KO, EN, High-Contrast on Desktop and
   const usageBtn = page.getByRole("button", { name: "사용량", exact: true }).first();
   if (await usageBtn.isVisible().catch(() => false)) {
     await usageBtn.click();
-    const budgetHeading = page.getByText("개인 지출 예산 · 로컬 비용 추정");
+    const budget = page.getByRole("region", { name: "개인 지출 예산 및 추정 단가" });
+    const budgetHeading = budget.getByRole("heading", { name: "개인 지출 예산 · 전체 프로젝트" });
+    await expect(budget.getByLabel("예산 적용 범위")).toHaveValue("global");
     await expect(budgetHeading).toBeVisible({ timeout: 15_000 });
     await budgetHeading.scrollIntoViewIfNeeded();
     await auditWCAG(page, 4.5);

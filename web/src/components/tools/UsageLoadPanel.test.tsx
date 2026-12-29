@@ -130,3 +130,27 @@ it("does not poll a refusing process until its epoch changes", async () => {
   expect(reads("context-usage")).toHaveLength(2);
   expect(content()).not.toContain("컨텍스트 창 (마지막 턴)");
 });
+
+it("retries only the failed list and shows no usage only after a successful empty response", async () => {
+  await show();
+  expect(content()).toContain("처리 기록");
+  answer = ({ url }) => url.includes("limit=5") ? new Response(null, { status: 503 }) : undefined;
+  await show(true, "other");
+  expect(content()).not.toContain("처리 기록");
+  expect(content()).not.toContain("기록된 사용량이 없습니다");
+  expect(content()).toContain("상위 세션 사용량을 불러오지 못했습니다");
+  expect(content()).toContain("서브에이전트 2개 포함");
+  const previous = calls.length;
+  answer = ({ url }) => url.includes("limit=5") ? { rows: [] } : undefined;
+  await click("상위 세션 다시 확인");
+  expect(calls.slice(previous).map((call) => call.url)).toEqual([expect.stringContaining("limit=5")]);
+  expect(content()).toContain("기록된 사용량이 없습니다");
+});
+
+it("marks cached results when only a refresh failed", async () => {
+  await show();
+  answer = ({ url }) => url.includes("limit=5") ? new Response(null, { status: 500 }) : undefined;
+  await click("새로고침");
+  expect(content()).toContain("이전 조회 결과");
+  expect(content()).toContain("처리 기록");
+});

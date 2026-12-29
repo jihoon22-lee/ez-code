@@ -633,14 +633,15 @@ export function UsageView() {
               />
             )}
 
-            <BudgetPricingSection scope={validProjects.length === 1 ? validProjects[0] : "global"} />
-
             <p className="max-w-3xl pb-2 text-[12px] leading-relaxed text-faint">
               집계 범위: 등록된 프로젝트의 세션 기록에서 읽은 응답별 토큰입니다. 오프라인 Provider의 세션과 아직 읽지 않은 기록은 빠지며,
               삭제된 세션의 사용량은 남습니다. 합계는 입력·출력·추론·캐시 읽기·캐시 쓰기의 합입니다.
               {truncated && " 세션이 많아 표에는 일부만 표시됩니다."}
             </p>
           </div>
+        )}
+        {features.includes("budget-v1") && (
+          <BudgetPricingSection selected={validProjects} scope={validProjects.length === 1 ? validProjects[0] : "global"} />
         )}
       </div>
     </div>

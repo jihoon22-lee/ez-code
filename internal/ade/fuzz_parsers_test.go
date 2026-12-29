@@ -89,12 +89,12 @@ func FuzzSemverAndPricingMatch(f *testing.F) {
 		if outTok < 0 {
 			outTok = 0
 		}
-		est, ok := estimateRowCost(ledgerRow{
+		est, _ := estimateRowCost(ledgerRow{
 			Model:  model,
 			Input:  inTok,
 			Output: outTok,
 		}, builtinModelPrices)
-		if ok && est < 0 {
+		if est < 0 {
 			t.Fatalf("negative estimated cost %f for %q", est, model)
 		}
 	})
