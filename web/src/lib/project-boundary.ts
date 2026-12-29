@@ -43,7 +43,7 @@ export const BOUNDARY_TERMS = {
   revokeFailed: "경계 허용 취소 실패",
   subagent: "서브에이전트",
   transferTitle: "다른 Project의 내용 전달",
-  transferApproved: "허용했습니다. 메시지를 다시 보내면 함께 전달됩니다.",
+  transferApproved: "허용했습니다. 작성한 기기에서 승인한 메시지를 전송하세요.",
   transferFailed: "응답 전송 실패",
   queueRefused: "다른 작업 경로나 세션에서 가져온 참조는 작업 중 대기열에 넣을 수 없습니다. 즉시 전달(Steer)로 보내거나 완료 후 전송하세요.",
   scopeRow: "Project 경계",
@@ -142,9 +142,7 @@ export function activeGrants(grants: readonly BoundaryGrant[]): BoundaryGrant[] 
 }
 
 /** A pending or answered approval of content from another Project (`GET /api/sessions/{key}/boundary`). */
-export interface TransferApproval {
-  id: string;
-  session: string;
+export interface TransferPart {
   kind: "file" | "session";
   /** The file's path in its Workspace, or the key of the session whose result it is. */
   value: string;
@@ -152,7 +150,14 @@ export interface TransferApproval {
   target: string;
   targetName: string;
   sourceName?: string;
-  status: "pending" | "approved" | "rejected" | "used";
+}
+
+export interface TransferApproval extends TransferPart {
+  id: string;
+  session: string;
+  preview?: string;
+  items?: TransferPart[];
+  status: "pending" | "approved" | "rejected" | "changed" | "used";
   created: string;
 }
 
@@ -193,24 +198,9 @@ export interface CrossReference {
   workspace: string;
 }
 
-/** The most grants one prompt may name (the Daemon refuses more). */
-export const GRANTS_PER_PROMPT = 8;
-
-/**
- * The approved approvals that cover these references, for the prompt that
- * carries them. Each approval is for one reference of one session.
- */
-export function grantsFor(
-  references: readonly { kind: string; value: string; workspace?: string }[],
-  approved: readonly Pick<TransferApproval, "id" | "kind" | "value" | "sourceWorkspace">[],
-): string[] {
-  const out: string[] = [];
-  for (const ref of references) {
-    if (ref.kind !== "file" && ref.kind !== "session") continue;
-    const match = approved.find((a) => a.kind === ref.kind && a.value === ref.value && a.sourceWorkspace === ref.workspace && !out.includes(a.id));
-    if (match) out.push(match.id);
-  }
-  return out.slice(0, GRANTS_PER_PROMPT);
+/** A single review covers exactly the displayed materials. */
+export function transferParts(t: TransferApproval): TransferPart[] {
+  return t.items?.length ? t.items : [t];
 }
 
 /** A saved OpenCode grant that opens another Project (`GET /api/boundary/saved`). */

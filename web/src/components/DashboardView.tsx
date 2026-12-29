@@ -19,6 +19,7 @@ import { Badge, Button, EmptyState } from "../ui/primitives";
 import { AttentionCard } from "./AttentionCard";
 import { Heading, MoreRows } from "./overview-parts";
 import { GroupCount } from "./SessionProgress";
+import { TransferRow } from "./TransferRow";
 import { FormRows, RequestRow, RowBox, SessionRow, UNTITLED, usePlaceOf } from "./SessionRow";
 import { ScheduleNoticeCard } from "./schedules/ScheduleNoticeCard";
 import { OverviewTasks } from "./work/OverviewTasks";
@@ -207,7 +208,7 @@ function SessionGroup({
 const requestKey = (item: AttentionItem) => `${item.session}:${item.kind}:${item.id}`;
 
 function RequestGroup({ placeOf }: { placeOf: (s: ListedSession) => string }) {
-  const { attention, notices, forms, count } = useRequests();
+  const { attention, notices, transfers, forms, count } = useRequests();
   const projects = useAppStore((s) => s.projects);
   const openSession = useUI((s) => s.openSession);
   const openCollection = useUI((s) => s.openCollection);
@@ -215,8 +216,9 @@ function RequestGroup({ placeOf }: { placeOf: (s: ListedSession) => string }) {
   if (count === 0) return null;
   // The requests first, then the schedules; the forms are one line each.
   const cards = attention.slice(0, REQUEST_CARDS);
-  const shownNotices = notices.slice(0, REQUEST_CARDS - cards.length);
-  const rest = attention.length + notices.length - cards.length - shownNotices.length;
+  const shownTransfers = transfers.slice(0, REQUEST_CARDS - cards.length);
+  const shownNotices = notices.slice(0, REQUEST_CARDS - cards.length - shownTransfers.length);
+  const rest = attention.length + notices.length + transfers.length - cards.length - shownNotices.length - shownTransfers.length;
   return (
     <section data-progress-group="reply" className="space-y-2">
       <Heading
@@ -233,6 +235,7 @@ function RequestGroup({ placeOf }: { placeOf: (s: ListedSession) => string }) {
           <AttentionCard item={item} onOpenSession={() => openSession(item.session)} />
         </RequestRow>
       ))}
+      {shownTransfers.map((item) => <TransferRow key={item.id} item={item} />)}
       {shownNotices.map((item) => (
         <ScheduleNoticeCard key={item.id} item={item} projects={projects} onEdit={() => editSchedule(item.id)} />
       ))}
@@ -321,7 +324,7 @@ function NewSession() {
 }
 
 function Requests({ placeOf }: { placeOf: (s: ListedSession) => string }) {
-  const { attention, notices, forms, count } = useRequests();
+  const { attention, notices, transfers, forms, count } = useRequests();
   const projects = useAppStore((s) => s.projects);
   const openSession = useUI((s) => s.openSession);
   const editSchedule = useUI((s) => s.editSchedule);
@@ -348,6 +351,7 @@ function Requests({ placeOf }: { placeOf: (s: ListedSession) => string }) {
               />
             </RequestRow>
           ))}
+          {transfers.map((item) => <TransferRow key={item.id} item={item} />)}
           {notices.map((item) => (
             <ScheduleNoticeCard key={item.id} item={item} projects={projects} onEdit={() => editSchedule(item.id)} />
           ))}

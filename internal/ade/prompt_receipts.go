@@ -888,8 +888,10 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 		return promptReceipt{}, err
 	}
 	rec := promptReceipt{ID: id, binding: binding, bodyHash: handoffDigest(text), Status: "uncertain"}
+	var attachmentHash string
 	if len(files) > 0 {
-		rec.bodyHash += ":" + handoffDigest(files)
+		attachmentHash = handoffDigest(files)
+		rec.bodyHash += ":" + attachmentHash
 	}
 	if opt.Delivery != "" || len(opt.References) > 0 {
 		rec.bodyHash += ":" + handoffDigest(opt)
@@ -928,7 +930,7 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 	if err := s.ensureProjectScope(ctx, p, row, nil); err != nil {
 		return rec, err
 	}
-	body, command, err := s.nativeInput(ctx, p, row, opt)
+	body, command, err := s.nativeInput(ctx, p, row, opt, id, text, attachmentHash)
 	if err != nil {
 		return rec, err
 	}

@@ -154,7 +154,7 @@ export function asksOf(s: ProgressSummary): number {
 
 /** What a session that asks waits for. */
 export function askText(ask: ProgressAsk): string {
-  const what = ask.kind === "permission" ? "승인 요청" : ask.kind === "form" ? "입력 양식" : "질문";
+  const what = ask.kind === "transfer" ? "내용 전달" : ask.kind === "permission" ? "승인 요청" : ask.kind === "form" ? "입력 양식" : "질문";
   const whose = ask.agent ? "서브에이전트의 " : "";
   return ask.text ? `${whose}${what}: ${ask.text}` : `${whose}${what}`;
 }

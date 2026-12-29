@@ -113,7 +113,7 @@ G06은 GitHub 서버 등록과 함께 수정했다. 나머지 63건은 아래 �
 
 **P1 · 같은 파일을 다시 전달하면 새 승인을 해도 계속 다시 물음**
 
-격리 실행 · 수정 준비
+격리 실행 · v0.14.2 수정·검증
 
 [`boundary-transfers.ts:23`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/store/boundary-transfers.ts#L23) · [`project-boundary.ts:210`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/lib/project-boundary.ts#L210)
 
@@ -126,7 +126,7 @@ G06은 GitHub 서버 등록과 함께 수정했다. 나머지 63건은 아래 �
 
 **P1 · 다른 기기에서 승인하면 작성 화면에서 다시 승인해야 함**
 
-격리 실행 · 수정 준비 · 관련 B01
+격리 실행 · v0.14.2 수정·검증 · 관련 B01
 
 [`ProjectBoundary.tsx:60`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/ProjectBoundary.tsx#L60) · [`boundary-transfers.ts:13`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/store/boundary-transfers.ts#L13)
 
@@ -139,7 +139,7 @@ G06은 GitHub 서버 등록과 함께 수정했다. 나머지 63건은 아래 �
 
 **P1 · 파일 세 개를 전달하려면 네 번 보내고 세 번 승인해야 함**
 
-격리 실행 · 수정 준비 · 관련 B01, B02
+격리 실행 · v0.14.2 수정·검증 · 관련 B01, B02
 
 [`boundary_transfers.go:229`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/boundary_transfers.go#L229) · [`ProjectBoundary.tsx:191`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/ProjectBoundary.tsx#L191)
 
@@ -152,7 +152,7 @@ G06은 GitHub 서버 등록과 함께 수정했다. 나머지 63건은 아래 �
 
 **P1 · 실제 전달 승인 카드가 남았는데 ‘응답 필요’는 0건**
 
-격리 실행 · 수정 준비 · 관련 B01
+격리 실행 · v0.14.2 수정·검증 · 관련 B01
 
 [`Composer.tsx:986`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/Composer.tsx#L986) · [`ProjectBoundary.tsx:49`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/ProjectBoundary.tsx#L49)
 
@@ -165,7 +165,7 @@ G06은 GitHub 서버 등록과 함께 수정했다. 나머지 63건은 아래 �
 
 **P2 · 처음으로 내용 전달 동의를 기다리는 정상 절차가 ‘전송 실패’로 두 번 표시됨**
 
-격리 실행 · 수정 준비 · 관련 B01, B13
+격리 실행 · v0.14.2 수정·검증 · 관련 B01, B13
 
 [`Composer.tsx:700`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/Composer.tsx#L700) · [`pending-prompts.ts:426`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/store/pending-prompts.ts#L426)
 

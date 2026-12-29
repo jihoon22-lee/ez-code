@@ -46,7 +46,20 @@ func (e *boundaryRefusal) Is(target error) bool {
 	return target == errProjectBoundary
 }
 
-// transferApproval is one transfer the user is asked about.
+// A batch is exactly what one prompt would carry. Keep identities and a
+// fingerprint, never a second copy of the referenced files or session output.
+type transferPart struct {
+	Kind            string `json:"kind"`
+	Value           string `json:"value"`
+	SourceWorkspace string `json:"sourceWorkspace"`
+	Target          string `json:"target"`
+	TargetName      string `json:"targetName"`
+	SourceName      string `json:"sourceName,omitempty"`
+	digest          string
+}
+
+// The first reference remains visible to clients reading the old fields.
+// Approving a batch also requires acknowledging the number of items shown.
 type transferApproval struct {
 	ID string `json:"id"`
 	// Session is the session the content would be sent to.
@@ -58,10 +71,14 @@ type transferApproval struct {
 	SourceWorkspace string `json:"sourceWorkspace"`
 	// Target is the Project the content comes from, TargetName its name;
 	// SourceName the session's title for a result.
-	Target     string `json:"target"`
-	TargetName string `json:"targetName"`
-	SourceName string `json:"sourceName,omitempty"`
-	// Status is pending, approved (once), rejected or used.
+	Target     string         `json:"target"`
+	TargetName string         `json:"targetName"`
+	SourceName string         `json:"sourceName,omitempty"`
+	Items      []transferPart `json:"items,omitempty"`
+	Preview    string         `json:"preview,omitempty"`
+	request    string
+	signature  string
+	// Status is pending, approved (once), rejected, changed or used.
 	Status  string    `json:"status"`
 	Created time.Time `json:"created"`
 	expires time.Time
@@ -80,9 +97,14 @@ func (t *transferStore) prune(now time.Time) {
 	}
 }
 
-// ask returns the pending approval for this reference of session, opening
-// one when there is none.
-func (t *transferStore) ask(item transferApproval) (string, error) {
+func (item transferApproval) matches(ref transferApproval) bool {
+	return item.Session == ref.Session && item.Target == ref.Target && item.Kind == ref.Kind &&
+		item.Value == ref.Value && item.SourceWorkspace == ref.SourceWorkspace &&
+		item.request == ref.request && item.signature == ref.signature
+}
+
+// ask coalesces only retries of this exact message, never another draft.
+func (t *transferStore) ask(item transferApproval, notify func(string)) (string, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := time.Now()
@@ -90,24 +112,54 @@ func (t *transferStore) ask(item transferApproval) (string, error) {
 		t.items = map[string]*transferApproval{}
 	}
 	t.prune(now)
-	pendingCount := 0
+	active := 0
+	var oldest *transferApproval
 	for id, open := range t.items {
-		if open.Status == "pending" {
-			pendingCount++
-			if open.Session == item.Session && open.Kind == item.Kind && open.Value == item.Value && open.SourceWorkspace == item.SourceWorkspace {
-				return id, nil
+		if open.Status == "pending" && open.matches(item) {
+			return id, nil
+		}
+		if open.Status == "pending" || open.Status == "approved" {
+			if open.Session != item.Session || item.request == "" || open.request != item.request {
+				active++
+				continue
 			}
+			// A different selection on this input supersedes even an
+			// answered review. Switching back must not resurrect consent.
+			open.Status = "changed"
+		}
+		if oldest == nil || open.Created.Before(oldest.Created) {
+			oldest = open
 		}
 	}
-	if pendingCount >= transferLimit {
+	// Keep enough recent answers to explain a refusal on the writer's
+	// device, but do not keep unbounded previews for completed transfers.
+	if len(t.items) >= 2*transferLimit && oldest != nil {
+		delete(t.items, oldest.ID)
+	}
+	if active >= transferLimit {
 		return "", errors.New("확인을 기다리는 전송 요청이 너무 많습니다. 요청에 답한 뒤 다시 시도하세요.")
 	}
 	item.ID, item.Status, item.Created, item.expires = "bt_"+token()[:24], "pending", now, now.Add(transferLife)
 	t.items[item.ID] = &item
+	if notify != nil {
+		// A quiet session may have no other event to refresh either browser.
+		key, id := item.Session, item.ID
+		time.AfterFunc(transferLife, func() {
+			t.mu.Lock()
+			expired := t.items[id]
+			delete(t.items, id)
+			// An intervening list may have pruned this entry already.
+			changed := expired == nil || expired.Status == "pending" || expired.Status == "approved"
+			t.mu.Unlock()
+			if changed {
+				notify(key)
+			}
+		})
+	}
 	return item.ID, nil
 }
 
-// checkAll verifies that every required cross-project transfer has a distinct
+// useAll verifies that every required cross-project transfer has a distinct
 // approved grant in ids, returning the index of the first unapproved item if not.
 // On success, it atomically marks all matched grants as "used" so a prompt with
 // multiple cross-project references never consumes grant #1 while failing on #2.
@@ -127,7 +179,7 @@ func (t *transferStore) useAll(ids []string, refs []transferApproval) (missingId
 				continue
 			}
 			item := t.items[id]
-			if item != nil && item.Status == "approved" && item.Session == ref.Session && item.Kind == ref.Kind && item.Value == ref.Value && item.SourceWorkspace == ref.SourceWorkspace {
+			if item != nil && item.Status == "approved" && item.matches(ref) {
 				hit = item
 				usedIDs[id] = true
 				break
@@ -167,43 +219,106 @@ func (t *transferStore) answer(session, id, action string) (transferApproval, bo
 	item.Status = "rejected"
 	if action == "once" {
 		item.Status = "approved"
+	} else if action == "changed" {
+		item.Status = "changed"
 	}
 	return *item, true
 }
 
-func (t *transferStore) pending(session string) []transferApproval {
+// list returns a single snapshot so answering on another device cannot
+// put the same item in both the pending and the settled list.
+func (t *transferStore) list(session string, includeAnswers bool) ([]transferApproval, map[string]string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.prune(time.Now())
-	out := []transferApproval{}
-	for _, item := range t.items {
-		if item.Session == session && item.Status == "pending" {
+	var out []transferApproval
+	var answers map[string]string
+	for id, item := range t.items {
+		if session != "" && item.Session != session {
+			continue
+		}
+		if item.Status == "pending" {
 			out = append(out, *item)
+		} else if includeAnswers && session != "" {
+			if answers == nil {
+				answers = map[string]string{}
+			}
+			answers[id] = item.Status
 		}
 	}
 	slices.SortFunc(out, func(a, b transferApproval) int { return a.Created.Compare(b.Created) })
-	return out
+	return out, answers
+}
+
+func (t *transferStore) pending(session string) []transferApproval {
+	items, _ := t.list(session, false)
+	return items
+}
+
+// Remove grants together with either owner. Re-registering the directory
+// must not restore an approval made before it was detached.
+func (t *transferStore) forget(session, project, workspace string) []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var changed []string
+	for id, item := range t.items {
+		if item.Session == session || slices.ContainsFunc(item.Items, func(p transferPart) bool {
+			return (p.Kind == "session" && p.Value == session) || p.Target == project && (workspace == "" || p.SourceWorkspace == workspace)
+		}) {
+			changed = append(changed, item.Session)
+			delete(t.items, id)
+		}
+	}
+	return changed
+}
+
+func (s *State) transferChangedLocked(key string) {
+	if row, ok := s.sessions[key]; ok {
+		s.progressOf(row, time.Now().UnixMilli())
+		s.showProgress(key)
+	}
+	s.emit("", "boundary", obj{"session": key, "transfer": true})
+}
+
+func (s *State) transferChanged(key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.transferChangedLocked(key)
+}
+
+func partOf(ref nativeReference, project Project, ws Workspace, source Session, file obj) transferPart {
+	return transferPart{Kind: ref.Kind, Value: ref.Value, SourceWorkspace: ws.ID, Target: project.ID,
+		TargetName: project.Name, SourceName: source.Title,
+		digest: handoffDigest([]any{ws.Directory, source.storedKey(), file})}
+}
+
+func (s *State) transferCurrent(ctx context.Context, row Session, item transferApproval) bool {
+	for _, part := range item.Items {
+		ref := nativeReference{Kind: part.Kind, Value: part.Value, Workspace: part.SourceWorkspace}
+		project, ws, source, ok := s.resolveCrossRefTarget(row, ref)
+		if !ok || project.ID == row.Project {
+			return false
+		}
+		file, err := s.readCrossReference(ctx, ref, ws, source)
+		if err != nil || partOf(ref, project, ws, source, file) != part {
+			return false
+		}
+	}
+	return true
 }
 
 // nativeInput is Provider.nativeInput for row, with the references to other
 // Workspaces resolved here: a file of another Workspace of row's Project,
 // the result of a session of row's Project, and, once approved, either of
 // another Project. References to row's own Workspace are left to p.
-func (s *State) nativeInput(ctx context.Context, p *Provider, row Session, opt nativePromptOptions) (obj, string, error) {
+func (s *State) nativeInput(ctx context.Context, p *Provider, row Session, opt nativePromptOptions, request, text, attachmentHash string) (obj, string, error) {
 	own := opt
 	own.References = nil
 	if len(opt.Grants) > 8 {
 		return nil, "", errNativeInput
 	}
-	type resolvedRef struct {
-		ref     nativeReference
-		project Project
-		ws      Workspace
-		source  Session
-		cross   bool
-	}
-	var external []resolvedRef
-	var needed []transferApproval
+	var files []any
+	var needed []transferPart
 	for _, ref := range opt.References {
 		if ref.Kind != "session" && ref.Workspace == p.workspaceID {
 			own.References = append(own.References, ref)
@@ -216,40 +331,42 @@ func (s *State) nativeInput(ctx context.Context, p *Provider, row Session, opt n
 		if !ok {
 			return nil, "", errNativeInput
 		}
-		rr := resolvedRef{ref: ref, project: project, ws: ws, source: source, cross: project.ID != row.Project}
-		if rr.cross {
-			needed = append(needed, transferApproval{
-				Session: row.Key, Kind: ref.Kind, Value: ref.Value,
-				SourceWorkspace: ws.ID, Target: project.ID, TargetName: project.Name, SourceName: source.Title,
-			})
-		}
-		external = append(external, rr)
-	}
-	if len(needed) > 0 {
-		if missingIdx, ok := s.transfers.useAll(opt.Grants, needed); !ok {
-			id, err := s.transfers.ask(needed[missingIdx])
-			if err != nil {
-				return nil, "", err
-			}
-			s.mu.Lock()
-			s.emit("", "boundary", obj{"session": row.Key})
-			s.mu.Unlock()
-			return nil, "", &boundaryRefusal{id}
-		}
-	}
-	var files []any
-	for _, rr := range external {
-		file, err := s.readCrossReference(ctx, rr.ref, rr.ws, rr.source)
+		file, err := s.readCrossReference(ctx, ref, ws, source)
 		if err != nil {
 			return nil, "", err
 		}
 		files = append(files, file)
+		if project.ID != row.Project {
+			needed = append(needed, partOf(ref, project, ws, source, file))
+		}
 	}
 	body, command, err := p.nativeInput(ctx, own)
 	if err != nil || len(files) == 0 {
 		return body, command, err
 	}
 	body["files"] = append(rows(body["files"]), files...)
+	if len(needed) > 0 {
+		first := needed[0]
+		stamps := make([]string, len(needed))
+		for i, part := range needed {
+			stamps[i] = part.digest
+		}
+		batch := transferApproval{
+			Session: row.Key, Kind: first.Kind, Value: first.Value, SourceWorkspace: first.SourceWorkspace,
+			Target: first.Target, TargetName: first.TargetName, SourceName: first.SourceName,
+			Items: needed, request: request, Preview: clippedText(text, 160),
+			signature: handoffDigest([]any{row.storedKey(), row.Project, row.Workspace, row.Model, row.Agent, row.Variant, text, attachmentHash, opt.Delivery, opt.References, needed, stamps, body}),
+		}
+		if _, ok := s.transfers.useAll(opt.Grants, []transferApproval{batch}); !ok {
+			id, err := s.transfers.ask(batch, s.transferChanged)
+			if err != nil {
+				return nil, "", err
+			}
+			s.transferChanged(row.Key)
+			return nil, "", &boundaryRefusal{id}
+		}
+		s.transferChanged(row.Key)
+	}
 	return body, command, nil
 }
 
@@ -336,7 +453,11 @@ func (s *State) transferRoutes(mux *http.ServeMux) {
 		if p == nil {
 			return
 		}
-		writeJSON(w, obj{"transfers": s.transfers.pending(row.Key)})
+		pending, settled := s.transfers.list(row.Key, true)
+		if pending == nil {
+			pending = []transferApproval{}
+		}
+		writeJSON(w, obj{"transfers": pending, "settled": settled})
 	})
 	mux.HandleFunc("GET /api/sessions/{key}/boundary/{id}", func(w http.ResponseWriter, r *http.Request) {
 		row, p := s.sessionLookup(w, r)
@@ -351,7 +472,10 @@ func (s *State) transferRoutes(mux *http.ServeMux) {
 		writeJSON(w, item)
 	})
 	mux.HandleFunc("POST /api/sessions/{key}/boundary/{id}", func(w http.ResponseWriter, r *http.Request) {
-		var in struct{ Action string }
+		var in struct {
+			Action string
+			Count  int
+		}
 		if !input(w, r, &in) {
 			return
 		}
@@ -363,14 +487,27 @@ func (s *State) transferRoutes(mux *http.ServeMux) {
 		if p == nil {
 			return
 		}
-		item, ok := s.transfers.answer(row.Key, r.PathValue("id"), in.Action)
+		id := r.PathValue("id")
+		if in.Action == "once" {
+			current, ok := s.transfers.get(row.Key, id)
+			if !ok || current.Status != "pending" || len(current.Items) > 1 && len(current.Items) != in.Count {
+				http.Error(w, "요청한 항목을 다시 확인하세요.", http.StatusConflict)
+				return
+			}
+			if !s.transferCurrent(r.Context(), row, current) {
+				if _, changed := s.transfers.answer(row.Key, id, "changed"); changed {
+					s.transferChanged(row.Key)
+				}
+				http.Error(w, "전달할 자료가 변경되었습니다. 원문을 다시 확인한 뒤 요청하세요.", http.StatusConflict)
+				return
+			}
+		}
+		item, ok := s.transfers.answer(row.Key, id, in.Action)
 		if !ok {
 			http.Error(w, "이미 처리되었거나 만료된 요청입니다.", http.StatusConflict)
 			return
 		}
-		s.mu.Lock()
-		s.emit("", "boundary", obj{"session": row.Key})
-		s.mu.Unlock()
+		s.transferChanged(row.Key)
 		writeJSON(w, item)
 	})
 }

@@ -41,7 +41,7 @@ type Hold struct {
 // Ask is a request that waits for the user.
 type Ask struct {
 	// A form is one an agent drew in the conversation.
-	Kind  string `json:"kind" ts:"'permission' | 'question' | 'form'"`
+	Kind  string `json:"kind" ts:"'permission' | 'question' | 'form' | 'transfer'"`
 	Text  string `json:"text,omitempty"`
 	Since int64  `json:"since,omitempty"`
 	Agent string `json:"agent,omitempty"` // Native ID of the agent's session that asks

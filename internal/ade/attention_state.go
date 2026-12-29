@@ -187,7 +187,7 @@ func (s *State) listAttention(w http.ResponseWriter, r *http.Request) {
 		}
 		return cmp.Compare(a.ID, b.ID)
 	})
-	writeJSON(w, obj{"items": items, "revision": revision})
+	writeJSON(w, obj{"items": items, "revision": revision, "transfers": s.transfers.pending(key)})
 }
 
 func (s *State) attentionRoutes(mux *http.ServeMux, ctx context.Context) {

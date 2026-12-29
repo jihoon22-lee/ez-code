@@ -40,7 +40,7 @@ import { retryingRead, transient } from "../lib/retrying-read";
 import { splitSlashCommand } from "../lib/slash-command";
 import { fetchSnippets, type PromptSnippet } from "../lib/snippets";
 import { pendingTrust } from "../lib/project-trust";
-import { BOUNDARY_TERMS, hasProjectScope, offersCrossReferences, transferApprovalOf } from "../lib/project-boundary";
+import { BOUNDARY_TERMS, hasProjectScope, offersCrossReferences } from "../lib/project-boundary";
 import type { Provider, QueueItem, Session } from "../lib/types";
 import { WORKSPACE_PREPARING } from "../lib/flow";
 import { agentsGoOn } from "../lib/progress";
@@ -55,6 +55,8 @@ import {
   beginPrompt,
   checkFailed,
   discardPending,
+  forgetTransfer,
+  sendApproved,
   getPendingPrompts,
   nextRequestId,
   onPendingChange,
@@ -145,8 +147,6 @@ export function Composer({
   const scoped = hasProjectScope(features);
   const crossReferences = offersCrossReferences(features, provider, session);
   const [pickerOpen, setPickerOpen] = useState(false);
-  // Read the approvals the prompt waits for again after a refused send.
-  const [transferTick, setTransferTick] = useState(0);
   const draft = useUI((s) => s.drafts[session.key] ?? "");
   const setDraft = useUI((s) => s.setDraft);
   const clearDraft = useUI((s) => s.clearDraft);
@@ -697,7 +697,6 @@ export function Composer({
       // typed or attached while the request was out.
       const untouched =
         useUI.getState().drafts[session.key] === draft && same(held.attachments, pendingAttachments) && same(held.references, pendingRefs);
-      if (transferApprovalOf(err)) setTransferTick((t) => t + 1);
       let failure: unknown = err;
       if (queuesAfterRefusal(err, running, runningSendMode, untouched)) {
         failure = null;
@@ -983,7 +982,32 @@ export function Composer({
         </div>
       )}
       {untrusted && sessionProject && <ProjectTrustNotice project={sessionProject} question={untrusted} className="mb-2" />}
-      {scoped && <BoundaryTransfers session={session} tick={transferTick} />}
+      {scoped && (
+        <BoundaryTransfers
+          session={session}
+          onSend={!submitting && !offline && provider ? async (id) => {
+            if (sessionScope(session.key) !== scope) return;
+            try {
+              await sendApproved(id, { session, epoch: provider.epoch, generation });
+            } catch (err) {
+              toastSendFailure(err);
+            }
+          } : undefined}
+          onRestore={({ entry, id }) => {
+            if (sessionScope(session.key) !== scope) return;
+            const memory = readMemory(session.key, scope);
+            if (useUI.getState().drafts[session.key] || memory.attachments.length || memory.references.length) {
+              toast("입력창에 작성 중인 내용이 있습니다", "info", "현재 내용을 정리한 뒤 복원하세요.");
+              return;
+            }
+            setDraft(session.key, entry.text);
+            setAttachments(entry.payload.attachments.map((file) => ({ ...file, id: requestId() })));
+            setReferences(entry.payload.references.filter((r): r is ComposerReference => r.kind !== "command"));
+            forgetTransfer(session.key, id);
+            textareaRef.current?.focus();
+          }}
+        />
+      )}
       <PrepareStrip workspace={session.workspace} session={session.key} />
       {/* Queued follow-up messages */}
       {(queue.length > 0 || unsettled.length > 0) && (
@@ -1363,6 +1387,7 @@ export function Composer({
                 open={pickerOpen}
                 onOpenChange={setPickerOpen}
                 session={session}
+                existing={references}
                 onPick={(ref) => setReferences((p) => (p.some((x) => sameReference(x, ref)) ? p : [...p, ref]))}
               />
             )}

@@ -65,6 +65,11 @@ func (s *State) collectUpdateBlockers(ctx context.Context, allowDetachedTerminal
 		control.admission.RUnlock()
 	}
 	s.mu.Lock()
+	for _, item := range s.transfers.pending("") {
+		title := s.sessions[item.Session].Title
+		blockers = append(blockers, "내용 전달 승인 대기 · "+title)
+		addActiveSession(title)
+	}
 	for key, record := range s.executions {
 		row, ok := s.sessions[key]
 		if !ok {

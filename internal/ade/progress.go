@@ -313,6 +313,9 @@ func (s *State) asksOf(row Session) []progress.Ask {
 			asks = append(asks, progress.Ask{Kind: kind, Text: text, Since: since, Agent: agent})
 		}
 	}
+	for _, transfer := range s.transfers.pending(row.Key) {
+		add(row.Key, "transfer", "다른 프로젝트의 내용 전달", transfer.Created.UnixMilli())
+	}
 	for _, entry := range s.inbox {
 		if entry.Provider != row.Provider || entry.Status == "sending" {
 			continue

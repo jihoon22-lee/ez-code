@@ -20,6 +20,7 @@ import {
   savedGrantLine,
   savedGrantPath,
   transferMessage,
+  transferParts,
   transfersPath,
   type BoundaryGrant,
   type BoundaryGrants,
@@ -30,7 +31,8 @@ import {
 import type { Project, ProjectGrant, Provider, Session } from "../lib/types";
 import { cn, formatRelativeTime, workspaceLabel } from "../lib/utils";
 import { streamBus, useAppStore } from "../store/app-store";
-import { rememberApproval } from "../store/boundary-transfers";
+import { transferStatus, type WaitingTransfer } from "../store/boundary-transfers";
+import { forgetTransfer, usePendingPrompts } from "../store/pending-prompts";
 import type { ComposerReference } from "../store/composer-memory";
 import { toast } from "../store/toast-store";
 import { Modal } from "../ui/dialog";
@@ -38,16 +40,20 @@ import { Badge, Button, Input, Select } from "../ui/primitives";
 
 const failure = (err: unknown) => (err instanceof ApiError ? err.message : undefined);
 
-/**
- * The approvals a session's prompt waits for, above its composer: content
- * from another Project goes to the session's model only after the user
- * allows it here once. `tick` reads them again (after a refused send).
- */
-export function BoundaryTransfers({ session, tick }: { session: Pick<Session, "key">; tick: number }) {
+// A decision may be made from any paired device. Only the writer holds
+// the actual attachments, input and request ID for a separate send.
+export function BoundaryTransfers({ session, tick = 0, onSend, onRestore }: {
+  session: Pick<Session, "key">;
+  tick?: number;
+  onSend?: (id: string) => Promise<void>;
+  onRestore?: (held: WaitingTransfer) => void;
+}) {
   const [busy, setBusy] = useState("");
+  const { waiting = [] } = usePendingPrompts(session.key);
   const path = transfersPath(session.key);
-  const { data, again: load } = useRead(path, tick, (signal) =>
-    api<{ transfers?: TransferApproval[] }>(path, { signal }),
+  const revision = path + ":" + waiting.map((t) => t.id).join(",");
+  const { data, loading, error, again: load } = useRead(revision, tick, (signal) =>
+    api<{ transfers?: TransferApproval[]; settled?: Record<string, string> }>(path, { signal }),
   );
   const items = Array.isArray(data?.transfers) ? data.transfers : [];
   useEffect(() => streamBus.onBoundary((e) => { if (e.session === session.key) load(); }), [load, session.key]);
@@ -57,11 +63,9 @@ export function BoundaryTransfers({ session, tick }: { session: Pick<Session, "k
     if (busy) return;
     setBusy(t.id);
     try {
-      const answered = await api<TransferApproval>(transfersPath(session.key, t.id), { method: "POST", body: { action } });
-      if (action === "once") {
-        rememberApproval({ ...t, ...(answered ?? {}), session: session.key });
-        toast(BOUNDARY_TERMS.transferApproved, "info");
-      }
+      const count = transferParts(t).length;
+      await api(transfersPath(session.key, t.id), { method: "POST", body: { action, ...(count > 1 && { count }) } });
+      if (action === "once") toast(BOUNDARY_TERMS.transferApproved, "info");
     } catch (err) {
       toast(BOUNDARY_TERMS.transferFailed, "error", failure(err));
     } finally {
@@ -70,31 +74,53 @@ export function BoundaryTransfers({ session, tick }: { session: Pick<Session, "k
     }
   }
 
-  if (items.length === 0) return null;
+  if (!items.length && !waiting.length && !error) return null;
   return (
-    <div className="mb-2 space-y-2" aria-label={BOUNDARY_TERMS.transferTitle}>
-      {items.map((t) => (
-        <div key={t.id} data-boundary="transfer" className="rounded-lg bg-panel border border-status-input/45 p-3 space-y-2 shadow-sm">
-          <div className="flex items-start gap-2">
-            <ShieldAlert size={16} className="mt-0.5 shrink-0 text-status-input" />
-            <div className="min-w-0 space-y-1">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[13px] font-semibold text-text">{BOUNDARY_TERMS.transferTitle}</span>
-                <Badge className="text-[12px] text-warning bg-warning/12 border-warning/35">{BOUNDARY_TERMS.badge}</Badge>
-              </div>
-              <div className="text-[12px] text-text leading-relaxed break-words">{transferMessage(t)}</div>
+    <div className="mb-2 max-h-[38dvh] overflow-y-auto space-y-2" aria-label={BOUNDARY_TERMS.transferTitle}>
+      {error != null && <p role="alert" className="text-[12px] text-danger">전달 상태를 확인하지 못했습니다. <Button size="xs" onClick={load}>다시 시도</Button></p>}
+      {items.map((t) => {
+        const parts = transferParts(t);
+        const original = waiting.find((item) => item.id === t.id)?.entry.text ?? t.preview;
+        return (
+          <div key={t.id} data-boundary="transfer" className="rounded-lg bg-panel border border-status-input/45 p-3 space-y-2 shadow-sm">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <ShieldAlert size={16} className="text-status-input" />
+              <span className="text-[13px] font-semibold text-text">{BOUNDARY_TERMS.transferTitle}</span>
+              <Badge className="text-[12px] text-warning bg-warning/12 border-warning/35">{BOUNDARY_TERMS.badge}</Badge>
+            </div>
+            {original && <p className="max-h-20 overflow-auto whitespace-pre-wrap break-words text-[13px]">{original}</p>}
+            {parts.length === 1 ? <div className="text-[12px] break-words">{transferMessage(t)}</div> :
+              <div className="text-[12px] space-y-1">
+                <p>다음 {parts.length}개 자료를 이 메시지와 함께 모델로 전달합니다.</p>
+                <ul className="space-y-1">
+                  {parts.map((part, i) => <li className="break-all" key={i}>{part.targetName} · {part.kind === "file" ? part.value : `세션 결과 · ${part.sourceName || part.value}`}</li>)}
+                </ul>
+              </div>}
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" variant="primary" disabled={Boolean(busy)} onClick={() => void answer(t, "once")}>
+                {parts.length > 1 && parts.length + "개 "}{BOUNDARY_TERMS.once}
+              </Button>
+              <Button size="sm" variant="danger" disabled={Boolean(busy)} onClick={() => void answer(t, "reject")}>
+                <X size={13} /> {BOUNDARY_TERMS.reject}
+              </Button>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="primary" disabled={Boolean(busy)} onClick={() => void answer(t, "once")}>
-              {BOUNDARY_TERMS.once}
-            </Button>
-            <Button size="sm" variant="danger" disabled={Boolean(busy)} onClick={() => void answer(t, "reject")}>
-              <X size={13} /> {BOUNDARY_TERMS.reject}
-            </Button>
+        );
+      })}
+      {waiting.filter((held) => !items.some((t) => t.id === held.id)).map((held) => {
+        const status = data?.settled?.[held.id];
+        const checking = loading || !!error || !data;
+        return (
+          <div key={held.id} className="rounded-lg border border-border bg-panel px-3 py-2 space-y-2 text-[12px]" data-boundary="transfer-result">
+            <p className="max-h-20 overflow-auto whitespace-pre-wrap break-words text-[13px]">{held.entry.text}</p>
+            <p className="break-all text-dim">{held.entry.payload.references.map((r) => r.label ?? r.value).join(" · ")}</p>
+            <p role="status">{checking ? "전달 상태 확인 중…" : transferStatus(status)}</p>
+            {!checking && status === "approved" && <Button size="sm" variant="primary" disabled={!onSend} onClick={() => void onSend?.(held.id)}>승인한 메시지 전송</Button>}
+            {!checking && onRestore && <Button size="sm" variant="ghost" onClick={() => onRestore(held)}>입력창에 복원</Button>}
+            {!checking && status !== "approved" && <Button size="sm" variant="ghost" onClick={() => forgetTransfer(session.key, held.id)}>대기 원문 삭제</Button>}
           </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
@@ -116,14 +142,16 @@ export function ReferencePicker({
   onOpenChange,
   session,
   onPick,
+  existing = [],
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   session: Pick<Session, "key" | "project" | "workspace">;
   onPick: (ref: ComposerReference) => void;
+  existing?: ComposerReference[];
 }) {
   if (!open) return null;
-  return <ReferencePickerModal open={open} onOpenChange={onOpenChange} session={session} onPick={onPick} />;
+  return <ReferencePickerModal open={open} onOpenChange={onOpenChange} session={session} onPick={onPick} existing={existing} />;
 }
 
 function ReferencePickerModal({
@@ -131,11 +159,13 @@ function ReferencePickerModal({
   onOpenChange,
   session,
   onPick,
+  existing = [],
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   session: Pick<Session, "key" | "project" | "workspace">;
   onPick: (ref: ComposerReference) => void;
+  existing?: ComposerReference[];
 }) {
   const projects = useAppStore((s) => s.projects);
   const sessions = useAppStore((s) => s.sessions);
@@ -188,9 +218,17 @@ function ReferencePickerModal({
   const projectName = (id: string) => projects.find((p) => p.id === id)?.name ?? id;
   const crossing = (projectId: string) => projectId !== session.project;
 
-  function pick(ref: ComposerReference) {
-    onPick(ref);
-    onOpenChange(false);
+  const [selected, setSelected] = useState<ComposerReference[]>([]);
+  const same = (a: ComposerReference, b: ComposerReference) =>
+    a.kind === b.kind && a.workspace === b.workspace && a.value === b.value;
+  function choice(ref: ComposerReference) {
+    const chosen = selected.some((r) => same(ref, r));
+    const present = existing.some((r) => same(ref, r));
+    return {
+      "aria-pressed": chosen || present,
+      disabled: present || (!chosen && existing.length + selected.length >= 8),
+      onClick: () => setSelected((prev) => chosen ? prev.filter((r) => !same(ref, r)) : [...prev, ref]),
+    };
   }
 
   return (
@@ -240,8 +278,8 @@ function ReferencePickerModal({
                     <button
                       key={path}
                       type="button"
-                      onClick={() => pick({ kind: "file", value: path, workspace: place.workspace.id, label: `${place.label}: ${path}` })}
-                      className="w-full text-left px-2 py-1.5 rounded-md text-[12px] font-mono text-text hover:bg-panel2 truncate cursor-pointer"
+                      {...choice({ kind: "file", value: path, workspace: place.workspace.id, label: `${place.label}: ${path}` })}
+                      className="w-full text-left px-2 py-1.5 rounded-md text-[12px] aria-pressed:bg-accent/15 aria-pressed:text-accent disabled:opacity-50 font-mono text-text hover:bg-panel2 truncate cursor-pointer"
                     >
                       {path}
                     </button>
@@ -261,10 +299,8 @@ function ReferencePickerModal({
                   <button
                     key={s.key}
                     type="button"
-                    onClick={() =>
-                      pick({ kind: "session", value: s.key, workspace: s.workspace, label: `${BOUNDARY_TERMS.sessionResult} · ${s.title || "제목 없는 세션"}` })
-                    }
-                    className="w-full flex items-center justify-between gap-2 text-left px-2 py-1.5 rounded-md text-[12px] hover:bg-panel2 cursor-pointer"
+                    {...choice({ kind: "session", value: s.key, workspace: s.workspace, label: `${BOUNDARY_TERMS.sessionResult} · ${s.title || "제목 없는 세션"}` })}
+                    className="w-full flex items-center justify-between gap-2 text-left aria-pressed:bg-accent/15 disabled:opacity-50 px-2 py-1.5 rounded-md text-[12px] hover:bg-panel2 cursor-pointer"
                   >
                     <span className="truncate text-text">{s.title || "제목 없는 세션"}</span>
                     <span className={cn("shrink-0 text-[12px]", crossing(s.project) ? "text-warning" : "text-faint")}>
@@ -276,6 +312,16 @@ function ReferencePickerModal({
             </div>
           </div>
         )}
+        <div className="flex flex-wrap items-center gap-2">
+          {selected.map((r, i) => <button type="button" key={i} className="max-w-full truncate rounded bg-panel2 p-1 text-[12px]" onClick={() => setSelected((prev) => prev.filter((x) => x !== r))}>{r.label ?? r.value} ×</button>)}
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[12px] text-dim">참조 {existing.length + selected.length}/8개</span>
+          <Button variant="primary" disabled={!selected.length || existing.length + selected.length > 8} onClick={() => {
+            selected.forEach((ref) => onPick(ref));
+            onOpenChange(false);
+          }}>선택한 {selected.length}개 추가</Button>
+        </div>
       </div>
     </Modal>
   );

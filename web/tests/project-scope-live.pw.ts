@@ -22,7 +22,7 @@ const MOBILE = { width: 390, height: 844 };
 
 interface Live {
   request: { key: string; title: string };
-  transfer: { key: string; title: string };
+  transfer: { key: string; title: string; source: string; prompt: string };
   remember: { workspace: string; provider: string; prompt: string };
   project: { id: string; name: string };
   beta: string;
@@ -145,9 +145,43 @@ test("a read of another Project, its grant, a transfer and the boundary's state"
     await expect(pane.locator('[data-boundary="transfer"]')).toBeVisible({ timeout: 30_000 });
   });
   await pane.locator('[data-boundary="transfer"]').getByRole("button", { name: "이번만 허용" }).click();
-  await expect(page.getByText("허용했습니다. 메시지를 다시 보내면 함께 전달됩니다.")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("허용했습니다. 작성한 기기에서 승인한 메시지를 전송하세요.")).toBeVisible({ timeout: 30_000 });
   await expect(pane.locator('[data-boundary="transfer"]')).toHaveCount(0, { timeout: 30_000 });
-  if (shots) await expect(page.getByText("허용했습니다. 메시지를 다시 보내면 함께 전달됩니다.")).toBeHidden({ timeout: 10_000 });
+  if (shots) await expect(page.getByText("허용했습니다. 작성한 기기에서 승인한 메시지를 전송하세요.")).toBeHidden({ timeout: 10_000 });
+
+  // Attach the same file again. The writer holds the new prompt in this
+  // page. The phone may review but must never be able to post that draft.
+  pane = page.locator(`[data-session-key="${transfer.key}"]`).filter({ visible: true }).first();
+  await pane.locator('[data-boundary="picker-open"]').click();
+  const picker = page.locator('[data-boundary="picker"]');
+  await picker.locator("select").selectOption(transfer.source);
+  await picker.getByRole("button", { name: "secret.txt", exact: true }).click();
+  await picker.getByRole("button", { name: "선택한 1개 추가" }).click();
+  const draft = pane.locator("textarea").filter({ visible: true }).last();
+  await draft.fill(transfer.prompt);
+  await pane.getByRole("button", { name: "메시지 전송" }).click();
+  await expect(pane.locator('[data-boundary="transfer"]')).toContainText(transfer.prompt);
+  await expect(page.getByText("전송 실패", { exact: true })).toHaveCount(0);
+  const phone = await browser.newPage({ viewport: MOBILE });
+  await openPrivateBrowser(phone);
+  await toOverview(phone);
+  const row = phone.locator(`[data-transfer-request]:has([data-open-session="${transfer.key}"])`).filter({ visible: true }).first();
+  await expect(row).toContainText(transfer.prompt);
+  await shot(phone, "mobile-transfer-request.png");
+  await row.getByRole("button", { name: "세션 열기" }).click();
+  const approval = phone.locator('[data-boundary="transfer"]').filter({ visible: true }).first();
+  await expect(approval).toContainText(transfer.prompt);
+  await approval.getByRole("button", { name: "이번만 허용" }).click();
+  await expect(approval).toHaveCount(0);
+  await expect(phone.getByRole("button", { name: "승인한 메시지 전송" })).toHaveCount(0);
+  await phone.close();
+  const resume = pane.getByRole("button", { name: "승인한 메시지 전송" });
+  await expect(resume).toBeVisible({ timeout: 30_000 });
+  await draft.fill("다른 메시지 초안");
+  await shot(page, "desktop-transfer-approved.png");
+  await resume.click();
+  await expect(resume).toHaveCount(0);
+  await expect(draft).toHaveValue("다른 메시지 초안");
 
   // Only the requesting action is initially selected. Explicitly choose
   // both scopes, remounting the card when the viewport changes.

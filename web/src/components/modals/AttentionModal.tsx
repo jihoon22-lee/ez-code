@@ -4,6 +4,7 @@ import { useRequests } from "../../store/session-lists";
 import { useUI } from "../../store/ui-store";
 import { Modal } from "../../ui/dialog";
 import { EmptyState } from "../../ui/primitives";
+import { TransferRow } from "../TransferRow";
 import { AttentionCard } from "../AttentionCard";
 import { FormRows, usePlaceOf } from "../SessionRow";
 import { ScheduleNoticeCard } from "../schedules/ScheduleNoticeCard";
@@ -14,7 +15,7 @@ export function AttentionModal() {
   const openSession = useUI((s) => s.openSession);
   const openCollection = useUI((s) => s.openCollection);
   const editSchedule = useUI((s) => s.editSchedule);
-  const { attention, notices, forms, count } = useRequests();
+  const { attention, notices, transfers, forms, count } = useRequests();
   const projects = useAppStore((s) => s.projects);
   const placeOf = usePlaceOf();
   const firstPermissionId = attention.find((a) => a.kind === "permission")?.id ?? "";
@@ -46,6 +47,7 @@ export function AttentionModal() {
               }}
             />
           ))}
+          {transfers.map((item) => <TransferRow key={item.id} item={item} onOpen={() => setOpen(false)} />)}
           {notices.map((item) => (
             <ScheduleNoticeCard key={item.id} item={item} projects={projects} onEdit={() => editSchedule(item.id)} />
           ))}

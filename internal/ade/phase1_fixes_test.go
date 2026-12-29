@@ -138,7 +138,7 @@ func TestBoundaryTransferMultiRefAndCapacityAfterUse(t *testing.T) {
 	ref1 := transferApproval{Session: "s1", Kind: "file", Value: "a.go", SourceWorkspace: "ws-b", Target: "p-b"}
 	ref2 := transferApproval{Session: "s1", Kind: "file", Value: "b.go", SourceWorkspace: "ws-b", Target: "p-b"}
 
-	id1, err := ts.ask(ref1)
+	id1, err := ts.ask(ref1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestBoundaryTransferMultiRefAndCapacityAfterUse(t *testing.T) {
 		t.Fatalf("expected missing index 1, got missing=%d ok=%v", missing, ok)
 	}
 	// Approve ref2 and retry with [id1, id2] -> both succeed atomically.
-	id2, err := ts.ask(ref2)
+	id2, err := ts.ask(ref2, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func TestBoundaryTransferMultiRefAndCapacityAfterUse(t *testing.T) {
 	// Settling > transferLimit (64) approvals must NOT block new pending requests.
 	for i := range transferLimit + 10 {
 		r := transferApproval{Session: "s1", Kind: "file", Value: fmt.Sprintf("f%d.go", i), SourceWorkspace: "ws-b", Target: "p-b"}
-		id, err := ts.ask(r)
+		id, err := ts.ask(r, nil)
 		if err != nil {
 			t.Fatalf("ask %d unexpectedly blocked by settled history: %v", i, err)
 		}

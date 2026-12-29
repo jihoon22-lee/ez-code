@@ -1,42 +1,27 @@
-// Approvals of content from another Project that the user gave in this page
-// (lib/project-boundary.ts). The Daemon refuses a prompt that carries such
-// content until the user approves it once; the prompt sent again names the
-// approval. They are kept per session until the Daemon would drop them.
-import { grantsFor, type TransferApproval } from "../lib/project-boundary";
-import { keepsSessionState } from "./session-lifecycle";
+import type { PendingEntry } from "./pending-prompts";
 
-/** How long the Daemon keeps an approval (transferLife). */
-export const APPROVAL_LIFE_MS = 15 * 60_000;
-
-type Approved = Pick<TransferApproval, "id" | "kind" | "value" | "sourceWorkspace"> & { at: number };
-
-const approved = new Map<string, Approved[]>();
-
-function live(session: string, now: number): Approved[] {
-  const list = (approved.get(session) ?? []).filter((a) => now - a.at < APPROVAL_LIFE_MS);
-  if (list.length > 0) approved.set(session, list);
-  else approved.delete(session);
-  return list;
+// Only the browser which held the original prompt can resume it. A paired
+// browser can approve or reject the batch without inheriting that draft.
+export interface WaitingTransfer {
+  id: string;
+  entry: PendingEntry;
 }
 
-/** Notes an approval the user gave on a session's card. */
-export function rememberApproval(t: Pick<TransferApproval, "id" | "session" | "kind" | "value" | "sourceWorkspace">, now = Date.now()) {
-  const list = live(t.session, now).filter((a) => a.id !== t.id);
-  list.push({ id: t.id, kind: t.kind, value: t.value, sourceWorkspace: t.sourceWorkspace, at: now });
-  approved.set(t.session, list);
+export function approvedBody({ id, entry }: WaitingTransfer): Record<string, unknown> {
+  const first = entry.sentBody;
+  if (!first || first.requestId !== entry.requestId || !first.native) throw new Error("전달 요청 원문을 찾을 수 없습니다.");
+  const body = { ...first, native: { ...first.native, grants: [id] } };
+  // The user may have written a new draft while permission was pending.
+  Reflect.deleteProperty(body, "clearDraft");
+  return body;
 }
 
-/** The approvals a prompt of the session names for its references. */
-export function approvedGrants(
-  session: string,
-  references: readonly { kind: string; value: string; workspace?: string }[],
-  now = Date.now(),
-): string[] {
-  return grantsFor(references, live(session, now));
+export function transferStatus(status?: string) {
+  switch (status) {
+    case "approved": return "허용됨 · 이 메시지만 한 번 전송할 수 있습니다.";
+    case "rejected": return "전달을 거절했습니다.";
+    case "changed": return "자료가 바뀌었습니다. 다시 확인한 뒤 요청하세요.";
+    case "used": return "이미 사용한 승인입니다.";
+    default: return "요청이 만료됐거나 등록 상태가 변경되었습니다.";
+  }
 }
-
-export function hasApprovals(session: string, now = Date.now()): boolean {
-  return live(session, now).length > 0;
-}
-
-keepsSessionState({ name: "boundary approvals", drop: (key) => void approved.delete(key), sessions: () => approved.keys() });
