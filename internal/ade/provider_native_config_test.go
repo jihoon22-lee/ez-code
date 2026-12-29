@@ -182,7 +182,7 @@ func TestStoredAbsoluteNativeConfigKeepsWorking(t *testing.T) {
 	if got := f.stored(); got != external {
 		t.Fatalf("stored nativeConfig became %q", got)
 	}
-	if w := f.call("PUT", "/api/providers/p1/config", obj{"content": `{"model":"team/next"}`}); w.Code != http.StatusOK {
+	if w := f.call("PUT", "/api/providers/p1/config", obj{"version": testConfigVersion(t, f.mux, "/api/providers/p1/config"), "content": `{"model":"team/next"}`}); w.Code != http.StatusOK {
 		t.Fatalf("PUT stored absolute config: %d %s", w.Code, w.Body.String())
 	}
 	if raw, err := os.ReadFile(external); err != nil || !strings.Contains(string(raw), "team/next") {

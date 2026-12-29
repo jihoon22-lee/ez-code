@@ -8,7 +8,7 @@ import { ProviderManagerView } from "./ProviderManagerView";
 
 // All changes are intercepted by the fixture. No CLI or profile is involved.
 const second = { ...provider, name: "Other", id: "second", epoch: "second-epoch", protocol: "omp-acp" as const };
-const config = { content: '{"display":1}', path: "/fixture/settings" };
+const config = { version: "initial", content: '{"display":1}', path: "/fixture/settings" };
 let reply: (req: Call) => unknown;
 const { render, click, get, button, writes } = componentFixture((req) => {
   const response = reply(req);
@@ -94,6 +94,9 @@ it("shows syntax and server errors without losing the new text, then saves once 
   expect(writes()).toHaveLength(1);
   const saving = pending<unknown>();
   reply = ({ method }) => method === "PUT" ? saving.promise : undefined;
+  expect(button("저장 후 재시작").disabled).toBe(true);
+  await click("최신 설정과 비교");
+  await click("내 편집본으로 계속");
   await click("저장 후 재시작");
   expect(edit().readOnly || edit().disabled).toBe(true);
   expect(button("저장").disabled).toBe(true);
@@ -142,4 +145,73 @@ it("removes only the selected stopped registration after confirmation", async ()
   await click("등록 삭제");
   expect(writes()).toHaveLength(1);
   expect(writes()[0]).toMatchObject({ method: "DELETE", url: "/api/providers/fixture" });
+});
+
+it("preserves JSONC and CRLF, requires comparison after conflict, and keeps edits in memory only", async () => {
+  const source = '{\r\n// project\r\n"z":"https://example.test/", /* keep */ "a":1,\r\n}\r\n';
+  const first = { ...config, name: "team.jsonc", path: "/team.jsonc", format: "jsonc", content: source };
+  useAppStore.setState({ providers: [{ ...provider, nativeConfigFile: "team.jsonc" }] });
+  reply = () => first;
+  await show();
+  await click("team.jsonc");
+  expect(get("[role=dialog]").textContent).toContain("JSONC");
+  expect(document.body.textContent).not.toContain("JSON 포맷 정리");
+  await input(edit(), source.replace(":1", ":2").replaceAll("\r\n", "\n"));
+  const leaving = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(leaving);
+  expect(leaving.defaultPrevented).toBe(true);
+  await click("취소");
+  await click("계속 편집");
+  expect(edit().value).toContain('"a":2');
+  reply = () => new Response("changed", { status: 409 });
+  await click("저장");
+  expect(writes()[0].body).toEqual({ version: first.version, file: "opencode.json", content: source.replace(":1", ":2") });
+  await click("최신 설정과 비교");
+  expect(edit().value).toContain("keep");
+  reply = () => ({ ...first, path: "/elsewhere.jsonc", version: "unrelated" });
+  await click("최신 설정과 비교");
+  expect(get("[role=alert]").textContent).toContain("경로");
+  expect(button("저장").disabled).toBe(true);
+  reply = () => ({ ...first, version: "new", content: '{"latest":true}' });
+  await click("최신 설정과 비교");
+  expect(get("pre").textContent).toContain("latest");
+  await click("내 편집본으로 계속");
+  await click("저장");
+  expect(writes()[1].body).toEqual({ ...writes()[0].body, version: "new" });
+  expect(document.querySelector("textarea")).toBeNull();
+  expect(JSON.stringify(localStorage)).not.toContain("example.test");
+});
+
+it("lets users discard for the new version, and closes an unmodified editor without a prompt", async () => {
+  await show();
+  await click("opencode.json");
+  await input(edit(), "{}");
+  reply = ({ method }) => method === "PUT" ? new Response("changed", { status: 409 }) :
+    { ...config, version: "updated", content: '{"latest":2}' };
+  await click("저장");
+  await click("최신 설정과 비교");
+  await click("편집본 버리고 최신 설정 열기");
+  expect(edit().value).toBe('{"latest":2}');
+  await click("취소");
+  expect(document.querySelector("textarea")).toBeNull();
+  expect(writes()).toHaveLength(1);
+});
+
+it("retains failed edits until an explicit discard, and never replaces an unversioned file", async () => {
+  await show();
+  await click("opencode.json");
+  await input(edit(), "{}");
+  reply = () => new Response("offline", { status: 503 });
+  await click("저장");
+  await click("닫기");
+  await click("계속 편집");
+  expect(edit().value).toBe("{}");
+  await click("취소");
+  await click("편집본 버리기");
+  expect(document.querySelector("textarea")).toBeNull();
+  reply = () => ({ ...config, version: undefined });
+  await click("opencode.json");
+  expect(edit().readOnly).toBe(true);
+  expect(button("저장").disabled).toBe(true);
+  expect(writes()).toHaveLength(1);
 });

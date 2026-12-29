@@ -115,6 +115,20 @@ func TestProjectManagementPatchAndNewDirectory(t *testing.T) {
 		unchanged.DefaultModel != saved.DefaultModel || unchanged.DefaultAgent != saved.DefaultAgent {
 		t.Fatalf("invalid partial patch applied: %+v %v", unchanged, err)
 	}
+	// Independent edits merge. A conflict rolls back the entire second edit.
+	call("PATCH", path, `{"name":"First browser","expected":{"name":"Saved label"}}`, 200)
+	both := call("PATCH", path, `{"favorite":false,"expected":{"favorite":true}}`, 200)
+	if both.Name != "First browser" || both.Favorite {
+		t.Fatal("independent changes lost")
+	}
+	call("PATCH", path, `{"name":"Second","favorite":true,"expected":{"name":"Saved label","favorite":false}}`, 409)
+	call("PATCH", path, `{"defaultModel":"","expected":{"defaultProvider":"stopped","defaultModel":"test/available"}}`, 409)
+	call("PATCH", path, `{"defaultProvider":"","expected":{"defaultProvider":"ready","defaultAgent":"other"}}`, 409)
+	call("PATCH", path, `{"name":"Other","expected":{"name":null}}`, 400)
+	restored := call("PATCH", path, `{"favorite":true,"expected":{"name":"First browser","favorite":false,"defaultAgent":"build","defaultModel":"test/available"}}`, 200)
+	if restored.Name != both.Name {
+		t.Fatal("conflict wrote a partial update")
+	}
 	running.catalog.Store(nil)
 	offline := call("PATCH", path, `{"name":"Still editable"}`, 200)
 	if offline.DefaultProvider != "ready" || offline.DefaultModel != "test/available" || offline.DefaultAgent != "build" {

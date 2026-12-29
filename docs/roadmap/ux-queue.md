@@ -424,7 +424,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P1 · 두 창에서 서로 다른 설정을 바꾸면 먼저 저장한 값이 되돌아감**
 
-격리 실행 · 수정 준비
+격리 실행 · v0.14.2 수정·검증
 
 [`ProjectSettingsModal.tsx:37`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/modals/ProjectSettingsModal.tsx#L37) · [`project_management.go:125`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/project_management.go#L125)
 
@@ -437,7 +437,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P1 · 두 화면에서 설정을 편집하면 나중 저장이 먼저 저장한 변경을 덮을 수 있음**
 
-컴포넌트 · 수정 준비 · 관련 N04
+컴포넌트 · v0.14.2 수정·검증 · 관련 N04
 
 [`ProviderManagerView.tsx:177`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/modals/ProviderManagerView.tsx#L177) · [`provider_config.go:283`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/provider_config.go#L283)
 
@@ -450,7 +450,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P2 · 등록할 수 있는 JSONC 설정도 주석이 있으면 앱에서 저장할 수 없음**
 
-컴포넌트 · 수정 준비 · 관련 P01
+컴포넌트 · v0.14.2 수정·검증 · 관련 P01
 
 [`ProviderForm.tsx:179`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/modals/ProviderForm.tsx#L179) · [`ProviderManagerView.tsx:163`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/modals/ProviderManagerView.tsx#L163)
 
@@ -463,7 +463,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P2 · Provider 설정 편집 도중 창을 닫으면 입력이 사라짐**
 
-컴포넌트 · 수정 준비 · 관련 P01
+컴포넌트 · v0.14.2 수정·검증 · 관련 P01
 
 [`ProviderManagerView.tsx:403`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/modals/ProviderManagerView.tsx#L403)
 

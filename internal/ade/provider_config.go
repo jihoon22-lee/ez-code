@@ -2,14 +2,20 @@ package ade
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"ez-code/internal/compat"
+
+	"github.com/tailscale/hujson"
 )
 
 const maxProviderConfigBytes = 256 << 10
@@ -234,8 +240,73 @@ func resolveAgentEditableConfig(c Config, requestedFile string) (path, format, d
 		return "", "", "", nil, errors.New("Codex 설정은 ez-code에서 편집하지 않습니다. Codex에서 직접 바꾸세요.")
 	default:
 		p, err := resolveProviderConfigPath(c)
-		return p, "json", "{}\n", []string{"opencode.json"}, err
+		format := "json"
+		if strings.EqualFold(filepath.Ext(p), ".jsonc") {
+			format = "jsonc"
+		}
+		return p, format, "{}\n", []string{filepath.Base(p)}, err
 	}
+}
+
+// The version is scoped to the selected file, including its absence. A
+// default template and an existing file with the same bytes are different.
+func readEditableConfig(w http.ResponseWriter, path string) (raw []byte, exists bool, version string) {
+	file, err := os.Open(path)
+	target := path
+	switch {
+	case err == nil:
+		defer file.Close()
+		exists = true
+		target, err = filepath.EvalSymlinks(path)
+		if err == nil {
+			raw, err = io.ReadAll(io.LimitReader(file, maxProviderConfigBytes+1))
+		}
+	case errors.Is(err, os.ErrNotExist):
+		err = nil
+	}
+	if err != nil {
+		http.Error(w, "설정 파일을 읽을 수 없습니다.", http.StatusInternalServerError)
+		return nil, false, ""
+	}
+	if len(raw) > maxProviderConfigBytes {
+		http.Error(w, "설정 파일이 256 KiB를 초과합니다.", http.StatusRequestEntityTooLarge)
+		return nil, false, ""
+	}
+	if !utf8.Valid(raw) {
+		http.Error(w, "UTF-8 설정 파일만 편집할 수 있습니다.", http.StatusBadRequest)
+		return nil, false, ""
+	}
+	hash := sha256.New()
+	hash.Write([]byte(target))
+	hash.Write([]byte{0})
+	if exists {
+		hash.Write([]byte{1})
+		hash.Write(raw)
+	}
+	return raw, exists, hex.EncodeToString(hash.Sum(nil))
+}
+
+// Validate a copy. The bytes committed to disk must retain comments,
+// ordering, whitespace and the exact spelling of JSON numbers.
+func validateEditableConfig(raw []byte, format string) error {
+	if format == "yaml" {
+		if strings.ContainsRune(string(raw), '\x00') {
+			return errors.New("설정 파일에 제어 문자를 포함할 수 없습니다.")
+		}
+		return nil
+	}
+	if format == "jsonc" {
+		clean, err := hujson.Standardize(bytes.Clone(raw))
+		if err != nil {
+			return errors.New("JSONC 문법을 확인하세요. 주석을 포함한 단일 객체를 입력할 수 있습니다.")
+		}
+		raw = clean
+	}
+	var parsed map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &parsed); err != nil || parsed == nil {
+		return errors.New("유효한 JSON 객체 하나를 입력하세요.")
+	}
+	return nil
 }
 
 func (s *State) providerConfigRoutes(mux *http.ServeMux) {
@@ -256,20 +327,15 @@ func (s *State) providerConfigRoutes(mux *http.ServeMux) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		raw, err := os.ReadFile(path)
-		if errors.Is(err, os.ErrNotExist) {
-			writeJSON(w, obj{"id": id, "path": path, "exists": false, "content": defContent, "format": format, "files": files})
+		raw, exists, version := readEditableConfig(w, path)
+		if version == "" {
 			return
 		}
-		if err != nil {
-			http.Error(w, "설정 파일을 읽을 수 없습니다.", http.StatusInternalServerError)
-			return
+		if !exists {
+			raw = []byte(defContent)
 		}
-		if len(raw) > maxProviderConfigBytes {
-			http.Error(w, "설정 파일이 256KB를 초과합니다.", http.StatusRequestEntityTooLarge)
-			return
-		}
-		writeJSON(w, obj{"id": id, "path": path, "exists": true, "content": string(raw), "format": format, "files": files})
+		writeJSON(w, obj{"id": id, "path": path, "name": filepath.Base(path), "exists": exists,
+			"content": string(raw), "format": format, "files": files, "version": version})
 	})
 
 	mux.HandleFunc("PUT /api/providers/{id}/config", func(w http.ResponseWriter, r *http.Request) {
@@ -280,14 +346,15 @@ func (s *State) providerConfigRoutes(mux *http.ServeMux) {
 			return
 		}
 		var in struct {
+			Version string `json:"version"`
 			Content string `json:"content"`
 			File    string `json:"file"`
 		}
-		if !inputLimit(w, r, &in, maxProviderConfigBytes+4096) {
+		if !inputLimit(w, r, &in, 6*maxProviderConfigBytes+4096) {
 			return
 		}
 		if len(in.Content) > maxProviderConfigBytes {
-			http.Error(w, "설정 내용이 256KB를 초과합니다.", http.StatusRequestEntityTooLarge)
+			http.Error(w, "설정 내용이 256 KiB를 초과합니다.", http.StatusRequestEntityTooLarge)
 			return
 		}
 		reqFile := strings.TrimSpace(in.File)
@@ -297,6 +364,10 @@ func (s *State) providerConfigRoutes(mux *http.ServeMux) {
 
 		s.providerFileMu.Lock()
 		defer s.providerFileMu.Unlock()
+		if s.control(id) != ctrl {
+			http.Error(w, "Provider 등록이 변경되었습니다. 설정을 다시 여세요.", http.StatusConflict)
+			return
+		}
 		// The same file can be the managed extension config; share its writer
 		// lock so an extension save and a raw save cannot lose each other.
 		extensionWriter := s.extensions.writer(id)
@@ -310,38 +381,23 @@ func (s *State) providerConfigRoutes(mux *http.ServeMux) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		var toWrite []byte
-		if format == "json" {
-			var parsed map[string]any
-			dec := json.NewDecoder(strings.NewReader(in.Content))
-			if err := dec.Decode(&parsed); err != nil || parsed == nil {
-				http.Error(w, "유효한 JSON 객체 형식이어야 합니다.", http.StatusBadRequest)
-				return
-			}
-			var trailing any
-			if dec.Decode(&trailing) == nil {
-				http.Error(w, "단일 JSON 객체만 입력할 수 있습니다.", http.StatusBadRequest)
-				return
-			}
-			var pretty bytes.Buffer
-			enc := json.NewEncoder(&pretty)
-			enc.SetEscapeHTML(false)
-			enc.SetIndent("", "  ")
-			if err := enc.Encode(parsed); err != nil {
-				http.Error(w, "JSON을 직렬화할 수 없습니다.", http.StatusBadRequest)
-				return
-			}
-			toWrite = pretty.Bytes()
-		} else {
-			if strings.ContainsRune(in.Content, '\x00') {
-				http.Error(w, "설정 파일에 제어 문자를 포함할 수 없습니다.", http.StatusBadRequest)
-				return
-			}
-			content := in.Content
-			if content != "" && !strings.HasSuffix(content, "\n") {
-				content += "\n"
-			}
-			toWrite = []byte(content)
+		toWrite := []byte(in.Content)
+		if err := validateEditableConfig(toWrite, format); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if in.Version == "" {
+			http.Error(w, "설정 파일 버전이 필요합니다. 화면을 새로고침한 뒤 다시 여세요.", http.StatusPreconditionRequired)
+			return
+		}
+		// Compare under both writer locks, immediately before the atomic write.
+		_, _, current := readEditableConfig(w, path)
+		if current == "" {
+			return
+		}
+		if current != in.Version {
+			http.Error(w, "저장된 설정이 바뀌었습니다. 내 수정본과 최신 설정을 비교하세요.", http.StatusConflict)
+			return
 		}
 		if err := writeAtomicPrivateFile(path, toWrite); err != nil {
 			http.Error(w, "설정 파일을 저장하지 못했습니다.", http.StatusInternalServerError)

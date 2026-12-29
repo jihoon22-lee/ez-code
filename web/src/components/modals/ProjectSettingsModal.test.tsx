@@ -50,7 +50,8 @@ it("persists the reported model and mode and keeps a rejected change editable", 
   await choose(1, "mock/two");
   await choose(2, "plan");
   await click("설정 저장");
-  expect(writes()[0].body).toMatchObject({ defaultProvider: provider.id, defaultModel: "mock/two", defaultAgent: "plan" });
+  expect(writes()[0].body).toEqual({ defaultModel: "mock/two", defaultAgent: "plan",
+    expected: { defaultProvider: provider.id, defaultModel: "mock/one", defaultAgent: "build" } });
   expect(useToasts.getState().items.at(-1)).toMatchObject({ title: "저장 실패", detail: "요청 확인" });
   expect(button("설정 저장").disabled).toBe(false);
   expect(useUI.getState().projectSettingsId).toBe(project.id);
@@ -62,6 +63,7 @@ it("leaves a new project open when the previous save finishes", async () => {
   const old = pending<unknown>();
   answer = () => old.promise;
   await open();
+  await click("즐겨찾기");
   await click("설정 저장");
   act(() => useUI.setState({ projectSettingsId: another.id }));
   await act(async () => { old.resolve({}); });
@@ -205,4 +207,68 @@ it("does not claim trust withdrawal before Native release is confirmed", async (
   expect(useAppStore.getState().projects[0]?.configTrusted).toBe(false);
   expect(useUI.getState().projectSettingsId).toBe("p");
   expect(get("[data-project-trust=notice]")).toBeTruthy();
+});
+
+it("tracks renamed projects and only submits the current browser's favorite edit", async () => {
+  await open();
+  expect(button("설정 저장").disabled).toBe(true);
+  await click("즐겨찾기");
+  const [first] = useAppStore.getState().projects;
+  act(() => useAppStore.setState({ projects: [{ ...first, name: "First browser" }] }));
+  expect(get<HTMLInputElement>("form input").value).toBe("First browser");
+  await click("설정 저장");
+  expect(writes()[0].body).toEqual({ favorite: true, expected: { favorite: false } });
+});
+
+it("keeps the draft during a live conflict and saves only after reviewing the new value", async () => {
+  await open();
+  const name = get<HTMLInputElement>("form input");
+  await input(name, "Mine");
+  const [first] = useAppStore.getState().projects;
+  act(() => useAppStore.setState({ projects: [{ ...first, name: "Theirs" }] }));
+  expect(name.value).toBe("Mine");
+  expect(get("form [role=alert]").textContent).toContain("Theirs");
+  expect(button("설정 저장").disabled).toBe(true);
+  await click("내 수정값으로 계속");
+  expect(writes()).toHaveLength(0);
+  await click("설정 저장");
+  expect(writes()[0].body).toEqual({ name: "Mine", expected: { name: "Theirs" } });
+});
+
+it("also handles a conflict before a live event and drops only the rejected fields", async () => {
+  await open();
+  const [original] = useAppStore.getState().projects;
+  const name = get<HTMLInputElement>("form input");
+  await input(name, "Mine");
+  await click("즐겨찾기");
+  answer = () => Response.json({ message: "변경됨", project: { ...original, name: "Server" } }, { status: 409 });
+  await click("설정 저장");
+  expect(name.value).toBe("Mine");
+  await click("저장된 값 사용");
+  expect(name.value).toBe("Server");
+  answer = () => ({});
+  await click("설정 저장");
+  expect(writes()[1].body).toEqual({ favorite: true, expected: { favorite: false } });
+});
+
+it("never moves a model selection to another provider without review", async () => {
+  await open();
+  await choose(1, "mock/two");
+  const [current] = useAppStore.getState().projects;
+  act(() => useAppStore.setState({ projects: [{ ...current, defaultProvider: "other", defaultModel: "other/model", defaultAgent: "plan" }] }));
+  expect(button("설정 저장").disabled).toBe(true);
+  await click("저장된 값 사용");
+  expect(get<HTMLSelectElement>("form select").value).toBe("other");
+  expect(button("설정 저장").disabled).toBe(true);
+  expect(writes()).toHaveLength(0);
+});
+
+it("accepts another browser choosing an identical name without looping on an old expectation", async () => {
+  await open();
+  const [project] = useAppStore.getState().projects;
+  await input(get<HTMLInputElement>("form input"), "Same");
+  act(() => useAppStore.setState({ projects: [{ ...project, name: "Same" }] }));
+  expect(button("설정 저장").disabled).toBe(false);
+  await click("설정 저장");
+  expect(writes()[0].body).toEqual({ name: "Same", expected: { name: "Same" } });
 });

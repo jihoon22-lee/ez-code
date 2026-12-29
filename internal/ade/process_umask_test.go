@@ -129,12 +129,23 @@ func TestDaemonStateStaysOwnerOnlyUnderAPermissiveUmask(t *testing.T) {
 		}
 	}
 	send("POST", "/api/providers", obj{"id": "fixture", "executable": executable})
-	send("PUT", "/api/providers/fixture/config", obj{"content": `{"model":"a/b"}`})
+	const path = "/api/providers/fixture/config"
+	response, err := client.Get("http://daemon" + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snapshot struct{ Version string }
+	err = json.NewDecoder(response.Body).Decode(&snapshot)
+	response.Body.Close()
+	if err != nil || snapshot.Version == "" {
+		t.Fatalf("no config version: %v", err)
+	}
+	send("PUT", path, obj{"content": `{"model":"a/b"}`, "version": snapshot.Version})
 
 	// The walk runs while the Daemon holds its database open, so the journal
 	// files are checked rather than assumed.
 	seen := map[string]bool{}
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
