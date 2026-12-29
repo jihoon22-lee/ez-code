@@ -145,6 +145,20 @@ it("disarms when permission details change and ignores shortcuts in another edit
   expect(writes().map((r) => r.body)).toEqual([{ action: "reject", epoch: "ep", version: "two" }]);
 });
 
+it("identifies each session opener when two cards have the same title", async () => {
+  const first = vi.fn();
+  const second = vi.fn();
+  const other = { ...request, id: "q/2", session: "fixture~ses_2", native: "ses_2" };
+  await render(<>
+    <AttentionCard item={request} onOpenSession={first} />
+    <AttentionCard item={other} onOpenSession={second} />
+  </>);
+  await click(get(`button[data-open-session="${other.session}"]`));
+  expect(second).toHaveBeenCalledOnce();
+  expect(first).not.toHaveBeenCalled();
+  expect(writes()).toHaveLength(0);
+});
+
 it("shows the intended project and submits only the offered session decision", async () => {
   const open = vi.fn();
   const scoped: AttentionItem = { ...request, boundary: "project", boundaryProject: "다른 폴더",

@@ -375,7 +375,7 @@ export function AttentionCard({
           </div>
         </div>
         {!inline && onOpenSession && (
-          <Button size="xs" variant="ghost" onClick={onOpenSession}>
+          <Button size="xs" variant="ghost" data-open-session={item.session} onClick={onOpenSession}>
             세션 열기
           </Button>
         )}
