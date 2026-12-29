@@ -2,7 +2,7 @@
 // only read, and what it answers is an opinion among the comments.
 import { useMemo, useRef, useState } from "react";
 import { SearchCheck } from "lucide-react";
-import { pendingTrust } from "../../lib/project-trust";
+import { blockingTrust } from "../../lib/project-trust";
 import { onlineProviders, settleChoice, type SessionChoice } from "../../lib/session-choice";
 import { reviewTask } from "../../lib/work";
 import { newRequestID } from "../../request-id";
@@ -30,7 +30,7 @@ export function TaskReviewDialog({ task, onClose }: { task: ListedTask; onClose:
 
   const choice = project && settleChoice(project, able, picked);
   const provider = able.find((p) => p.id === choice?.provider);
-  const untrusted = pendingTrust(features, project, provider ? [provider] : [])[0];
+  const untrusted = blockingTrust(features, useAppStore((s) => s.projects), project, choice?.workspace, provider);
   const ready = Boolean(provider && choice?.model && !untrusted);
 
   async function ask() {
@@ -63,7 +63,7 @@ export function TaskReviewDialog({ task, onClose }: { task: ListedTask; onClose:
         <p className="text-[12.5px] leading-relaxed text-dim">
           새 읽기 전용 세션이 작업을 시작한 뒤의 변경 전체를 완료 조건 {task.total}개에 맞춰 봅니다. 답은 작업에 댓글로 남습니다. 의견일 뿐이라 작업의 상태나 조건 표시는 바뀌지 않습니다.
         </p>
-        {untrusted && project && <ProjectTrustNotice project={project} question={untrusted} />}
+        {untrusted && <ProjectTrustNotice {...untrusted} />}
         {!project || !choice || !able.length ? (
           <NoProvider>읽기 전용 리뷰를 할 수 있는 Provider가 실행 중이 아닙니다.</NoProvider>
         ) : (

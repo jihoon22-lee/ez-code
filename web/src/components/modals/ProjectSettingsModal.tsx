@@ -1,12 +1,13 @@
+import { removalImpact, removalNote, useRemovalImpact } from "../../store/removal-impact";
 import { useId, useMemo, useState } from "react";
 import { GitBranch, Star, Trash2, Unlink } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import type { Project } from "../../lib/types";
 import { modeName } from "../../lib/provider-protocols";
-import { pendingTrust, trustedLine, WIDE_CONFIRM_ADD_LABEL, wideRefusal, withTrustAnswer } from "../../lib/project-trust";
+import { REGISTRATION_CONTROLS, pendingTrust, trustedLine, WIDE_CONFIRM_ADD_LABEL, wideRefusal, withTrustAnswer } from "../../lib/project-trust";
 import { workspaceLabel } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
-import { unsavedLossNotice, useDirtyEditors } from "../../store/editor-buffers";
+import { editorBuffers, unsavedLossNotice, useDirtyEditors } from "../../store/editor-buffers";
 import { unregisterProject as unregister } from "../../store/project-actions";
 import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
@@ -14,7 +15,8 @@ import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Modal } from "../../ui/dialog";
 import { Button, Input, Select } from "../../ui/primitives";
 import { ProjectCommandsSection } from "../flow/ProjectCommandsSection";
-import { ProjectTrustNotice, WideNotice } from "../ProjectTrust";
+import { TrustWithdrawal } from "../settings/TrustWithdrawal";
+import { ProjectTrustNotice, TrustAnswerField, WideNotice } from "../ProjectTrust";
 import { GITHUB_HOSTS } from "../../lib/github-host";
 import { ProjectGitHub } from "../settings/ProjectGitHub";
 import { ProjectBoundarySection } from "../ProjectBoundary";
@@ -46,8 +48,13 @@ function ProjectSettings({ project }: { project: Project }) {
   // "추가" resends with `confirmWide`. Editing the path clears it.
   const [worktreeWide, setWorktreeWide] = useState("");
   const [attaching, setAttaching] = useState(false);
+  const [separate, setSeparate] = useState(false);
+  const [trustSeparate, setTrustSeparate] = useState(false);
+  const [detaching, setDetaching] = useState("");
+  const controls = features.includes(REGISTRATION_CONTROLS);
   const [saving, setSaving] = useState(false);
   const [confirmUnregister, setConfirmUnregister] = useState(false);
+  const unregisterImpact = useRemovalImpact(confirmUnregister ? { project: project.id } : null);
   // Unregistering or detaching drops the unsaved editor buffers of those workspaces.
   const unsaved = useDirtyEditors();
   const workspaceName = (id: string) => {
@@ -98,13 +105,31 @@ function ProjectSettings({ project }: { project: Project }) {
     if (attaching || !newWorktreeDir.trim()) return;
     setAttaching(true);
     try {
-      // No `trust` here: a worktree follows the answer of its Project.
-      const body = withTrustAnswer(features, { directory: newWorktreeDir.trim() }, { confirmWide: Boolean(worktreeWide) });
-      await api("/api/projects", { method: "POST", body });
+      // A Worktree always follows its own Project. Only the separate
+      // registration can carry a new answer about repository settings.
+      const body = withTrustAnswer(features, { directory: newWorktreeDir.trim() },
+        { confirmWide: Boolean(worktreeWide), ...(separate && { trust: trustSeparate }) });
+      const target = controls && !separate ? `/api/projects/${encodeURIComponent(project.id)}/workspaces` : "/api/projects";
+      const before = useAppStore.getState().projects;
+      const actual = await api<Project>(target, { method: "POST", body });
+      if (controls && (!actual?.id || !actual.workspaces?.length)) throw new Error("등록 결과 확인 필요");
+      const prior = before.find((p) => p.id === actual?.id)?.workspaces;
+      const location = actual?.workspaces?.find((ws) => ws.directory === body.directory) ??
+        actual?.workspaces?.find((ws) => !prior?.some((known) => known.id === ws.id));
+      if (actual?.id && actual.id !== project.id) {
+        toast(`‘${actual.name}’에 별도 등록했습니다`, "success", location?.directory ?? body.directory);
+      } else {
+        toast("워크트리를 연결했습니다", "success", location?.directory ?? body.directory);
+      }
+      setSeparate(false);
+      setTrustSeparate(false);
       setNewWorktreeDir("");
       setWorktreeWide("");
-      toast("워크트리를 연결했습니다", "success");
     } catch (err) {
+      if (controls && err instanceof ApiError && err.code === "workspace-separate-project") {
+        setSeparate(true);
+        return;
+      }
       const sentence = wideRefusal(features, err);
       if (sentence) setWorktreeWide(sentence);
       else toast("워크트리 추가 실패", "error", err instanceof ApiError ? err.message : undefined);
@@ -113,9 +138,22 @@ function ProjectSettings({ project }: { project: Project }) {
     }
   }
 
-  // Asks first only when the workspace has unsaved edits: they go with it.
-  function requestDetach(wsId: string) {
-    const loss = unsavedLossNotice(unsaved, [wsId]);
+  // Keep the one-click action for a clean Workspace with nothing to lose.
+  async function requestDetach(wsId: string) {
+    if (detaching) return;
+    let note = "";
+    if (controls) {
+      setDetaching(wsId);
+      try {
+        note = removalNote(await removalImpact({ project: project.id, workspace: wsId }));
+      } catch {
+        note = "관련 허용 건수를 확인하지 못했습니다." + removalNote();
+      } finally {
+        setDetaching("");
+      }
+      if (useUI.getState().projectSettingsId !== project.id) return;
+    }
+    const loss = unsavedLossNotice(editorBuffers.dirty(), [wsId]) + note;
     if (!loss) {
       void detachWorkspace(wsId);
       return;
@@ -225,7 +263,7 @@ function ProjectSettings({ project }: { project: Project }) {
                     <div className="text-[12px] font-mono text-faint truncate">{ws.directory}</div>
                   </div>
                   {project.workspaces.length > 1 && (
-                    <Button size="xs" variant="ghost" title="경로 연결 해제" onClick={() => requestDetach(ws.id)}>
+                    <Button size="xs" variant="ghost" title="경로 연결 해제" disabled={Boolean(detaching)} onClick={() => void requestDetach(ws.id)}>
                       <Unlink size={12} />
                     </Button>
                   )}
@@ -237,20 +275,28 @@ function ProjectSettings({ project }: { project: Project }) {
                 aria-label="추가할 Git Worktree 경로"
                 disabled={attaching}
                 value={newWorktreeDir}
-                onChange={(e) => { setNewWorktreeDir(e.target.value); setWorktreeWide(""); }}
+                onChange={(e) => { setNewWorktreeDir(e.target.value); setWorktreeWide(""); setSeparate(false); setTrustSeparate(false); }}
                 placeholder="같은 저장소의 Git Worktree 절대 경로 추가"
                 className="font-mono"
               />
-              <Button
+              {!separate && <Button
                 variant="secondary"
                 onClick={() => void attachWorktree()}
                 disabled={attaching || !newWorktreeDir.trim()}
                 {...(worktreeWide ? { "data-project-wide": "confirm" } : {})}
               >
                 {worktreeWide ? WIDE_CONFIRM_ADD_LABEL : "추가"}
-              </Button>
+              </Button>}
             </div>
             {worktreeWide && <WideNotice sentence={worktreeWide} />}
+            {separate && <div className="rounded-lg border border-border bg-panel2/50 p-2.5 space-y-2">
+              <p className="text-[12px] break-all">{newWorktreeDir}는 {project.name}과 같은 Git 저장소의 Worktree가 아닙니다. 별도 프로젝트로 등록할 수 있습니다. 이미 등록한 저장소라면 해당 프로젝트에 추가됩니다.</p>
+              <TrustAnswerField checked={trustSeparate} onChange={setTrustSeparate} disabled={attaching} />
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" disabled={attaching} onClick={() => void attachWorktree()}>별도 프로젝트로 등록</Button>
+                <Button size="sm" variant="ghost" disabled={attaching} onClick={() => { setSeparate(false); setTrustSeparate(false); }}>취소</Button>
+              </div>
+            </div>}
           </div>
 
           {features.includes(GITHUB_HOSTS) && <ProjectGitHub project={project} />}
@@ -258,6 +304,7 @@ function ProjectSettings({ project }: { project: Project }) {
           <ProjectCommandsSection project={project.id} />
 
           <ProjectBoundarySection project={project} />
+          {controls && <TrustWithdrawal project={project} />}
 
           {/* Danger Zone */}
           <div className="flex items-center justify-between gap-3 pt-3 border-t border-border">
@@ -278,7 +325,8 @@ function ProjectSettings({ project }: { project: Project }) {
         open={confirmUnregister}
         onOpenChange={setConfirmUnregister}
         title="프로젝트 등록 해제"
-        description={`"${project.name}" 프로젝트를 ez-code 목록에서 해제합니다.\n실행 중인 작업이나 응답이 필요한 요청, 열린 터미널이 있으면 안전하게 차단됩니다.${unregisterLoss ? `\n\n${unregisterLoss}` : ""}`}
+        description={`"${project.name}" 프로젝트를 ez-code 목록에서 해제합니다.\n실행 중인 작업이나 응답이 필요한 요청, 열린 터미널이 있으면 안전하게 차단됩니다.${unregisterLoss ? `\n\n${unregisterLoss}` : ""}${unregisterImpact.note}`}
+        disabled={unregisterImpact.loading}
         confirmLabel="등록 해제"
         danger
         onConfirm={unregisterProject}

@@ -170,6 +170,10 @@ func sameGitCommon(a, b string) bool {
 // refuseRegistration answers a registration that was refused, with the code
 // of the refusals a client can act on.
 func refuseRegistration(w http.ResponseWriter, err error) {
+	if errors.Is(err, errSeparateWorkspace) {
+		refuseWithCode(w, "workspace-separate-project", err.Error(), http.StatusBadRequest)
+		return
+	}
 	if errors.Is(err, errWideProjectDirectory) {
 		refuseWithCode(w, codeProjectPathWide, err.Error(), http.StatusConflict)
 		return

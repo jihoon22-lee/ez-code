@@ -158,11 +158,10 @@ func applyProjectPatch(project *Project, patch projectPatch, catalogs map[string
 		}
 	}
 	if patch.ConfigTrusted.set {
-		// Trust is given, not taken back: a request for a session of an
-		// untrusted Project is refused, a stop among them, so withdrawing it
-		// under a running session would leave that run without a way to end.
+		// Withdrawal needs the dedicated idle and location checks. A
+		// general settings edit must never take away a running job's stop.
 		if !patch.ConfigTrusted.value && project.ConfigTrusted {
-			return errors.New("저장소 설정의 신뢰는 거둘 수 없습니다. Project 등록을 해제한 뒤 다시 등록하세요.")
+			return errors.New("프로젝트 설정의 신뢰 철회에서 실행 상태를 확인한 뒤 거둘 수 있습니다.")
 		}
 		project.ConfigTrusted = patch.ConfigTrusted.value
 	}
@@ -181,7 +180,7 @@ func applyProjectPatch(project *Project, patch projectPatch, catalogs map[string
 	}
 	if patch.ConfigTrustClaude.set {
 		if !patch.ConfigTrustClaude.value && project.ConfigTrustClaude {
-			return errors.New("저장소 설정의 신뢰는 거둘 수 없습니다. Project 등록을 해제한 뒤 다시 등록하세요.")
+			return errors.New("프로젝트 설정의 신뢰 철회에서 실행 상태를 확인한 뒤 거둘 수 있습니다.")
 		}
 		project.ConfigTrustClaude = patch.ConfigTrustClaude.value
 	}
@@ -296,6 +295,8 @@ func (r *projectRegistry) createProjectDirectory(path string, trustConfig bool) 
 	return project, err
 }
 
+var errSeparateWorkspace = errors.New("같은 Git 저장소의 Worktree가 아닙니다. 별도 프로젝트로 등록할 수 있습니다.")
+
 func (r *projectRegistry) attachWorkspace(id, path string, confirmWide bool) (Project, error) {
 	path, err := registeredProjectDirectory(path)
 	if err != nil {
@@ -306,7 +307,7 @@ func (r *projectRegistry) attachWorkspace(id, path string, confirmWide bool) (Pr
 	}
 	common := commonGitDirectory(path)
 	if common == "" {
-		return Project{}, errors.New("프로젝트와 같은 Git 저장소의 Worktree를 선택하세요.")
+		return Project{}, errSeparateWorkspace
 	}
 	tx, err := r.db.Begin()
 	if err != nil {
@@ -324,7 +325,7 @@ func (r *projectRegistry) attachWorkspace(id, path string, confirmWide bool) (Pr
 		}
 	}
 	if len(matching) == 0 {
-		return Project{}, errors.New("프로젝트와 같은 Git 저장소의 Worktree를 선택하세요.")
+		return Project{}, errSeparateWorkspace
 	}
 	var otherProject bool
 	err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM workspaces WHERE git_common=? AND project<>?)", common, id).Scan(&otherProject)
@@ -408,6 +409,8 @@ func (r *projectRegistry) detachWorkspace(id, workspaceID string) (Project, erro
 }
 
 func (s *State) projectManagementRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("DELETE /api/projects/{project}/config-trust/{kind}", s.withdrawConfigTrust)
+	mux.HandleFunc("GET /api/boundary/removal-impact", s.boundaryRemovalImpact)
 	writeProject := func(w http.ResponseWriter, project Project, err error) {
 		if errors.Is(err, sql.ErrNoRows) {
 			http.Error(w, "등록된 프로젝트를 찾을 수 없습니다.", http.StatusNotFound)

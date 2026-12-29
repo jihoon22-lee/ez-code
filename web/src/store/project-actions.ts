@@ -8,7 +8,7 @@ import { toast } from "./toast-store";
 
 /**
  * Records that the user accepts the repository's own agent config. Only
- * `true` is ever sent: the Daemon refuses `false`, trust ends by unregistering.
+ * `true` is sent here. Withdrawal has a separate idle check.
  * The returned Project goes into the store at once, so the notices close
  * without waiting for the `projects` event.
  */

@@ -9,6 +9,7 @@ import type { Project, Provider } from "./types";
 
 /** The Daemon keeps a per-Project answer about the repository's own agent config. */
 export const PROJECT_TRUST_FEATURE = "project-trust-v1";
+export const REGISTRATION_CONTROLS = "registration-controls-v1";
 /**
  * The Daemon tells a trust that came over from before the question
  * (`configTrustCarried`) and the Providers it covers (`configTrustCarrier`).
@@ -95,7 +96,9 @@ export function trustedLine(features: readonly string[], project: Pick<Project, 
     hasProjectTrust(features) && project?.configTrusted === true && "에이전트 설정",
     project?.configTrustClaude === true && "Claude Code 설정",
   ].filter(Boolean);
-  return what.length ? `이 저장소의 ${what.join("과 ")}을 신뢰합니다. 신뢰를 거두려면 프로젝트 등록을 해제하세요.` : "";
+  if (!what.length) return "";
+  const how = features.includes(REGISTRATION_CONTROLS) ? "" : " 신뢰를 거두려면 프로젝트 등록을 해제하세요.";
+  return `이 저장소의 ${what.join("과 ")}을 신뢰합니다.${how}`;
 }
 
 export interface TrustAnswer {
@@ -165,4 +168,30 @@ export function wideRefusal(features: readonly string[], err: unknown): string {
   if (!hasProjectTrust(features)) return "";
   if (err instanceof ApiError && err.status === 409 && err.code === PROJECT_PATH_WIDE_CODE) return err.message;
   return "";
+}
+
+/** The daemon checks the selected workspace and every registered parent
+ * folder. Match path components, never a sibling with the same prefix. */
+export function blockingTrust(
+  features: readonly string[], projects: readonly Project[], project: Project | undefined,
+  workspace: string | undefined, provider: Provider | undefined,
+) {
+  if (!project || !provider) return;
+  const own = pendingTrust(features, project, [provider])[0];
+  if (own) return { project, question: own };
+  const directory = project.workspaces.find((w) => w.id === workspace)?.directory;
+  if (!directory?.startsWith("/") || !features.includes(REGISTRATION_CONTROLS)) return;
+  let parent: { project: Project; question: TrustQuestion; above: { path: string; provider: string; alternative: boolean } } | undefined;
+  for (const candidate of projects) {
+    if (candidate.id === project.id) continue;
+    const question = pendingTrust(features, candidate, [provider])[0];
+    if (!question) continue;
+    for (const w of candidate.workspaces) {
+      const path = w.directory.replace(/\/+$/, "") || "/";
+      if (directory.startsWith(path === "/" ? "/" : path + "/") && (!parent || path.length > parent.above.path.length)) {
+        parent = { project: candidate, question, above: { path, provider: provider.name, alternative: provider.protocol === "v2" } };
+      }
+    }
+  }
+  return parent;
 }

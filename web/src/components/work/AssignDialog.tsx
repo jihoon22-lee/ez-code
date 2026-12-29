@@ -3,7 +3,7 @@
 // starts from what the Project was last used with.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CalendarPlus, ChevronRight, FolderGit2, Send } from "lucide-react";
-import { pendingTrust } from "../../lib/project-trust";
+import { blockingTrust } from "../../lib/project-trust";
 import { isRefusal } from "../../lib/refusal";
 import { onlineProviders, rememberChoice, settleChoice, type SessionChoice } from "../../lib/session-choice";
 import type { Provider, Session } from "../../lib/types";
@@ -65,7 +65,7 @@ export function AssignDialog({ task: given, fresh = false, onClose }: { task: Li
   const provider = online.find((p) => p.id === (target === "session" ? chosen?.provider : choice?.provider));
   const workspace = project?.workspaces.find((w) => w.id === choice?.workspace);
   const ownTree = worktree && Boolean(workspace?.branch);
-  const untrusted = pendingTrust(useAppStore((s) => s.features), project, provider ? [provider] : [])[0];
+  const untrusted = blockingTrust(useAppStore((s) => s.features), useAppStore((s) => s.projects), project, target === "session" ? chosen?.workspace : choice?.workspace, provider);
   const ready = Boolean(project && provider && !untrusted && (target === "session" ? chosen : choice?.model && choice.agent));
 
   async function give() {
@@ -120,7 +120,7 @@ export function AssignDialog({ task: given, fresh = false, onClose }: { task: Li
           </div>
         )}
 
-        {untrusted && project && <ProjectTrustNotice project={project} question={untrusted} />}
+        {untrusted && <ProjectTrustNotice {...untrusted} />}
         {target === "session" ? (
           <ExistingSession sessions={sessions} providers={providers} chosen={chosen} assigned={before} disabled={busy} onChange={setSession} />
         ) : online.length === 0 || !project || !choice ? (

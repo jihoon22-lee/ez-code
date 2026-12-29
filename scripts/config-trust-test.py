@@ -631,15 +631,35 @@ def main():
             print("config trust: accepted, every mechanism of the same repositories ran (control): the load, both commands "
                   "through the Daemon, the identity on 2.5.1; the LSP server and .opencode/tool(s) did not", flush=True)
 
-            # Trust ends by leaving. From here only the managed Providers
+            # Here only the managed Providers
             # read project config, and each holds the repositories that ran.
             # One more repository stays trusted: it shows what a reload runs.
             stays = {"version": "stays", "workspace": repository("stays")}
-            api("/api/projects", {"directory": str(stays["workspace"]), "trust": True})
+            stays["project"] = api("/api/projects", {"directory": str(stays["workspace"]), "trust": True})
             wait_until(lambda: ran(stays) == sorted(MECHANISMS), timeout=REFRESH_CYCLE + 30,
                        message=f"the repository that stays trusted ran only {ran(stays)}")
             for case in cases:
                 reads_project_config(case, False)
+
+            # Withdraw the answer independently. The same registration must
+            # remain usable, with no settings held on any managed Provider.
+            for ident in managed:
+                wait_until(lambda: str(stays["workspace"]) in loaded(ident), timeout=REFRESH_CYCLE + 30,
+                           message=f"{ident} does not hold the control workspace")
+            wait_update_ready(60, "not idle before withdrawing trust")
+            trust_path = f"/api/projects/{stays['project']['id']}"
+            withdrawn = api(trust_path + "/config-trust/repository", method="DELETE")
+            assert not withdrawn["configTrusted"] and not project_row(stays)["configTrusted"]
+            assert withdrawn["workspaces"][0]["id"] == stays["project"]["workspaces"][0]["id"]
+            for ident in managed:
+                assert str(stays["workspace"]) not in loaded(ident), f"{ident} retained a withdrawn location"
+            for name in EVERY:
+                marker("stays", name).unlink(missing_ok=True)
+            nothing_ran([stays], 5, "after withdrawal without unregistering")
+            assert api(trust_path, {"configTrusted": True}, method="PATCH")["configTrusted"]
+            wait_until(lambda: ran(stays) == sorted(MECHANISMS), timeout=REFRESH_CYCLE + 30,
+                       message=f"after granting trust again only {ran(stays)} ran")
+            print("config trust: withdrawal unloaded the settings on all managed Providers and retained the Workspace", flush=True)
             for case in cases:
                 for ident in managed:
                     wait_until(lambda: str(case["workspace"]) in loaded(ident), timeout=REFRESH_CYCLE + 30,

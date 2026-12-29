@@ -12,7 +12,7 @@ import { ProjectSettingsModal } from "./ProjectSettingsModal";
 const another = { ...project, id: "q", name: "도구", workspaces: [{ id: "q1", directory: "/q", host: "h" }] };
 const nextProvider = { ...provider, id: "other", name: "Other", models: ["other/model"], agents: ["plan"] };
 let answer: (req: Call) => unknown;
-const { render, button, click, get, writes } = componentFixture(c => c.url.endsWith("/commands") ? { commands: [] } : answer(c));
+const { render, button, click, get, writes, calls } = componentFixture(c => c.url.endsWith("/commands") ? { commands: [] } : answer(c));
 
 beforeEach(() => {
   answer = () => ({});
@@ -24,7 +24,7 @@ beforeEach(() => {
   useUI.getState().openSession(session.key);
   useUI.setState({ projectSettingsId: project.id });
 });
-afterEach(() => editorBuffers.retain([]));
+afterEach(() => editorBuffers.retain(["outside-fixture"]));
 const open = () => render(<ProjectSettingsModal />);
 async function choose(i: number, value: string) {
   const select = document.querySelectorAll<HTMLSelectElement>("form select")[i];
@@ -142,4 +142,67 @@ it("turns automatic PR and CI reads on only for the origin's host and allows tur
   expect(writes()[0].body).toEqual({ githubLogin: true, githubHost: host });
   await click("자동 조회 끄기");
   expect(writes()[1].body).toEqual({ githubLogin: false });
+});
+
+it("attaches a real Worktree to the selected project only and asks before registering a clone", async () => {
+  useAppStore.setState({ features: [PROJECT_TRUST_FEATURE, "registration-controls-v1"] });
+  answer = ({ url, body }) => {
+    if (url === "/api/projects/p/workspaces") return body.directory === "/clone"
+      ? new Response("별도 저장소", { status: 400, headers: { "Ez-Error": "workspace-separate-project" } })
+      : { ...project, workspaces: [...project.workspaces, { id: "t", directory: "/topic" }] };
+    return { ...another, workspaces: [{ id: "q1", directory: "/clone" }] };
+  };
+  await open();
+  const field = get<HTMLInputElement>('input[placeholder*="Worktree"]');
+  await input(field, "/topic");
+  await click("추가");
+  expect(writes()[0]).toMatchObject({ url: "/api/projects/p/workspaces", body: { directory: "/topic" } });
+  expect(useToasts.getState().items.at(-1)?.detail).toContain("/topic");
+  await input(field, "/clone");
+  await click("추가");
+  expect(writes()).toHaveLength(2);
+  expect(field.value).toBe("/clone");
+  expect(document.body.textContent).toContain("별도 프로젝트로 등록");
+  await click("취소");
+  expect(writes()).toHaveLength(2);
+  await click("추가");
+  await click("별도 프로젝트로 등록");
+  expect(writes().at(-1)).toMatchObject({ url: "/api/projects", body: { directory: "/clone", trust: false } });
+  expect(useToasts.getState().items.at(-1)).toMatchObject({ title: "‘도구’에 별도 등록했습니다", detail: "/clone" });
+});
+
+it("shows the number of consents lost before removal and uses the existing detach confirmation", async () => {
+  useAppStore.setState({ features: [PROJECT_TRUST_FEATURE, "registration-controls-v1"] });
+  answer = ({ url }) => ({ grants: url.endsWith("workspace=w") ? 1 : 3 });
+  await open();
+  await click("경로 연결 해제");
+  expect(confirmation().textContent).toContain("접근 권한 1건");
+  await click(button("취소", confirmation()));
+  await click("등록 해제");
+  expect(confirmation().textContent).toContain("접근 권한 3건");
+  expect(confirmation().textContent).toContain("새로 허용");
+  await click(button("취소", confirmation()));
+  expect(writes()).toEqual([]);
+  answer = () => ({ grants: 0 });
+  await click("경로 연결 해제");
+  expect(calls.map((call) => call.url)).toContain("/api/boundary/removal-impact?project=p&workspace=w");
+  expect(writes()[0]?.url).toBe("/api/projects/p/workspaces/w");
+});
+
+it("does not claim trust withdrawal before Native release is confirmed", async () => {
+  useAppStore.setState({ features: [PROJECT_TRUST_FEATURE, "registration-controls-v1"] });
+  let allowed = false;
+  answer = () => allowed ? { ...project, configTrusted: false } : new Response("작업 종료 후 다시 시도하세요", { status: 409 });
+  await open();
+  await click("에이전트 설정 신뢰 철회…");
+  await click("신뢰 철회");
+  expect(document.body.textContent).toContain("작업 종료 후 다시 시도하세요");
+  expect(useAppStore.getState().projects[0]?.configTrusted).toBe(true);
+  allowed = true;
+  await click("신뢰 철회");
+  expect(writes().every((c) => c.method === "DELETE" && c.url === "/api/projects/p/config-trust/repository")).toBe(true);
+  expect(writes()).toHaveLength(2);
+  expect(useAppStore.getState().projects[0]?.configTrusted).toBe(false);
+  expect(useUI.getState().projectSettingsId).toBe("p");
+  expect(get("[data-project-trust=notice]")).toBeTruthy();
 });

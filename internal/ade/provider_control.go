@@ -574,6 +574,10 @@ func (s *State) impact(ctx context.Context, p *Provider) []impact {
 	s.mu.Lock()
 	projects := s.projectList()
 	s.mu.Unlock()
+	return s.impactIn(ctx, p, projects)
+}
+
+func (s *State) impactIn(ctx context.Context, p *Provider, projects []Project) []impact {
 	active := map[string]bool{}
 	wait := map[string]Attention{}
 	// Native session -> shell commands running for it; a tool moved to the

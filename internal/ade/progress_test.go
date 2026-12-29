@@ -694,3 +694,55 @@ func TestStoppingASessionStopsWhatItDelegated(t *testing.T) {
 	send("session.execution.started", "ses_a", obj{})
 	stopped()
 }
+
+// The first list of the new child can arrive after the job announced it,
+// before that child's execution starts. Neither the initial idle row nor
+// the parent's first idle list is a result of the child.
+func TestDelegatedWorkWaitsForChildAndParentStreams(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h, inbox := progressHarness(t, "2.6.7", "ses_parent")
+		parent := obj{"sessionID": "ses_parent"}
+		h.send("session.execution.started", parent)
+		h.send("experimental.job.updated", obj{"info": obj{
+			"kind": "subagent", "sessionID": "ses_parent", "childSessionID": "ses_child", "status": "running",
+		}})
+		h.s.save(h.p, obj{"id": "ses_child", "parentID": "ses_parent"}, "idle", nil)
+		time.Sleep(time.Millisecond)
+		h.s.save(h.p, obj{"id": "ses_parent"}, "idle", nil)
+		if got := h.summary(h.key); got.State != progress.Working || got.Agents.Running != 1 {
+			t.Errorf("child waiting to start: %+v", got)
+		}
+		child := obj{"sessionID": "ses_child"}
+		h.send("session.execution.started", child)
+		time.Sleep(time.Second)
+		h.send("session.execution.succeeded", child)
+		if got := h.summary(h.key); got.State != progress.Working || got.Agents.Done != 1 || !h.s.agentsAtWork(h.key) {
+			t.Errorf("parent's stream has not caught up: %+v", got)
+		}
+		h.send("session.execution.started", parent)
+		time.Sleep(time.Millisecond)
+		h.send("session.execution.succeeded", parent)
+		if got := states(h.shown(t, h.key)); got != "working done" || len(inbox) != 1 {
+			t.Fatalf("shown %s with %d notifications", got, len(inbox))
+		}
+	})
+}
+
+func TestLiveToolOrJobOvertakesList(t *testing.T) {
+	for _, typ := range []string{"session.tool.called", "session.tool.success", "experimental.job.updated"} {
+		t.Run(typ, func(t *testing.T) {
+			h, _ := progressHarness(t, "2.6.7", "ses_live")
+			h.send("session.execution.started", obj{"sessionID": "ses_live"})
+			lock := &scopeRefresh{changed: map[string]bool{}}
+			h.s.scopeLocks[h.p.ID+"~"+h.p.workspaceID] = lock
+			data := obj{"sessionID": "ses_live", "name": "write", "id": "call_1"}
+			if typ == "experimental.job.updated" {
+				data = obj{"info": obj{"kind": "subagent", "sessionID": "ses_live", "childSessionID": "ses_child", "status": "running"}}
+			}
+			h.send(typ, data)
+			if !lock.changed["ses_live"] {
+				t.Error("an older list could close this run before its tool or agents settle")
+			}
+		})
+	}
+}
