@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -299,5 +300,38 @@ func TestRegisteringAChildWhileAFileTransferIsPending(t *testing.T) {
 	}
 	if after := ask("nested", "inside", "notes"); after == before || f.receipts() != 0 {
 		t.Fatal("a change of owner did not require new consent")
+	}
+}
+
+func TestReferencePickerReportsWhenListingIsPartial(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		files   []string
+		want    int
+		partial bool
+	}{
+		{"empty", nil, 0, false},
+		{"at limit", []string{"one"}, 1, false},
+		{"more available", []string{"one", "two"}, 1, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for _, name := range test.files {
+				writeFile(t, dir, name, "한")
+			}
+			var page struct {
+				Entries   []workspaceEntry
+				Truncated *bool
+			}
+			workspaceFileTestRequest(t, workspaceFileTestState(t, dir), "ws-0", "files", url.Values{"limit": {"1"}}, http.StatusOK, &page)
+			if page.Entries == nil || len(page.Entries) != test.want || page.Truncated == nil || *page.Truncated != test.partial {
+				t.Fatalf("listing %v, truncated %v", page.Entries, page.Truncated)
+			}
+			for _, file := range page.Entries {
+				if file.Size == nil || *file.Size != 3 {
+					t.Errorf("expected the size in UTF-8 bytes, got %+v", file)
+				}
+			}
+		})
 	}
 }
