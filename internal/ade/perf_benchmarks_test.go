@@ -244,7 +244,8 @@ func BenchmarkCoreSharedWriteDraft1000Rows(b *testing.B) {
 }
 
 // A directory with no regular files cannot reach the suggestions limit.
-// Pages beyond the visit limit must not increase the cost of the lookup.
+// The visit limit (including . and ..) still makes the result partial.
+// Pages beyond it must not increase the cost of the lookup.
 func BenchmarkCoreSparseFileSuggestions(b *testing.B) {
 	for _, size := range []int{workspaceTreeScanLimit, workspaceTreeScanLimit * 2} {
 		b.Run(fmt.Sprintf("entries=%d", size), func(b *testing.B) {
@@ -259,7 +260,7 @@ func BenchmarkCoreSparseFileSuggestions(b *testing.B) {
 			for b.Loop() {
 				w := httptest.NewRecorder()
 				mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/workspaces/ws-0/files?limit=25", nil))
-				if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"entries":[]}` {
+				if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"entries":[],"truncated":true}` {
 					b.Fatalf("%d: %.150s", w.Code, w.Body.String())
 				}
 			}

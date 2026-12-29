@@ -38,7 +38,7 @@ function harness(responders: Responder[]) {
   };
   const resentFrom: string[] = [];
   const store = createPendingStore(deps);
-  return { store, calls, sleeps, control, resentFrom };
+  return { store, calls, sleeps, control, resentFrom, deps };
 }
 
 const target = { session: { key: "s1", project: "p", workspace: "w" }, epoch: "e", generation: "g" };
@@ -627,4 +627,13 @@ describe("pending prompt store", () => {
     store.dropSession("s2");
     expect(store.read("s2").pending).toEqual([]);
   });
+});
+
+it("notifies only for a confirmed partial result and leaves whole replies alone", async () => {
+  const { store, deps } = harness([() => ({ status: "accepted", partialResults: 1 }), () => ({ status: "accepted" })]);
+  const notices: [string, number][] = [];
+  deps.partialResults = (key, count) => notices.push([key, count]);
+  await store.submitPrompt(begin(store), target);
+  await store.submitPrompt(begin(store), target);
+  expect(notices).toEqual([["s1", 1]]);
 });

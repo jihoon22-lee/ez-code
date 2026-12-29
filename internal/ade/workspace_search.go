@@ -32,6 +32,7 @@ func inSkippedSearchDir(path string) bool {
 }
 
 type reviewMatch struct {
+	Size *int64 `json:"size,omitempty"`
 	Path string `json:"path"`
 	Line int    `json:"line"`
 	Text string `json:"text"`
@@ -77,7 +78,7 @@ func workspaceNameMatches(ctx context.Context, root *os.File, query string, limi
 					if len(matches) >= limit {
 						return matches, true, nil
 					}
-					matches = append(matches, reviewMatch{Path: e.Path})
+					matches = append(matches, reviewMatch{Path: e.Path, Size: e.Size})
 				}
 			}
 			if next == nil {
@@ -334,7 +335,7 @@ func (s *State) workspaceSearch(w http.ResponseWriter, r *http.Request) {
 							partial = true
 							break
 						}
-						matches = append(matches, reviewMatch{Path: e.Path})
+						matches = append(matches, reviewMatch{Path: e.Path, Size: e.Size})
 					}
 				}
 			}

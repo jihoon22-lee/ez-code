@@ -224,7 +224,7 @@ func (s *State) listWorkspaceFilesFlat(w http.ResponseWriter, r *http.Request) {
 	}
 	defer root.Close()
 
-	files, _, err := workspaceFlatFilesCached(r.Context(), s.treeCache, workspace, root)
+	files, partial, err := workspaceFlatFilesCached(r.Context(), s.treeCache, workspace, root)
 	if err != nil {
 		writeWorkspaceFileError(w, err)
 		return
@@ -236,7 +236,7 @@ func (s *State) listWorkspaceFilesFlat(w http.ResponseWriter, r *http.Request) {
 	if entries == nil {
 		entries = []workspaceEntry{}
 	}
-	writeJSON(w, obj{"entries": entries})
+	writeJSON(w, obj{"entries": entries, "truncated": partial || len(files) > limit})
 }
 
 func isGitMetadataPath(p string) bool {

@@ -448,6 +448,11 @@ func (s *State) announceEnd(row Session, now progress.Summary) {
 	if armed == "" || now.Ended == 0 || now.State == progress.Working || now.State == progress.Reply {
 		return
 	}
+	// An idle list says only that the run ended. Its result can still be
+	// a refusal. Keep the notification for the actual execution outcome.
+	if now.Outcome == "unknown" {
+		return
+	}
 	if mark, checked := s.rounds[row.storedKey()]; checked && now.State != progress.Failed && now.Outcome != "cut" && mark.holds(now.Ended) {
 		return // showChecking asks again
 	}

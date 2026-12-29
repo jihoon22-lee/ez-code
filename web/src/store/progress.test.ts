@@ -11,6 +11,18 @@ afterEach(() => {
 });
 
 describe("what each session is at", () => {
+  it("lets notifications observe an outcome even with the same end time", () => {
+    const row = { state: "done", started: 1, ended: 5 } as const;
+    progressArrived("p~a", { ...row, outcome: "unknown" });
+    const first = now().places["p~a"];
+    progressArrived("p~a", { ...row, outcome: "succeeded" });
+    const known = now().places["p~a"];
+    expect(known).not.toBe(first);
+    progressReplaced({ "p~a": { ...row, outcome: "succeeded" } });
+    expect(now().places["p~a"]).toBe(known);
+  });
+
+
   it("changes the groups only when a session moves, not with every call", () => {
     progressArrived("p~a", working());
     progressArrived("p~b", working({ started: 20 }));

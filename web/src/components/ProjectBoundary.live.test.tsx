@@ -371,3 +371,58 @@ it("retains a multi-selection across search tabs and allows individual removals"
   expect(pick).toHaveBeenCalledTimes(1);
   expect(pick).toHaveBeenCalledWith(expect.objectContaining({ kind: "session", value: second.key }));
 });
+
+it("keeps the search and selection through a failed list and retry, including partial and oversized entries", async () => {
+  vi.useFakeTimers();
+  const pick = vi.fn();
+  let retries = 0;
+  response = ({ url }) => {
+    if (!url.includes("mode=name")) return { entries: [{ kind: "file", path: "first.md", size: 37 }] };
+    if (++retries === 1) return new Response("조회 중단", { status: 503 });
+    return { matches: [{ path: "large.log", size: 262145 }, { path: "equal.log", size: 262144 }], truncated: true };
+  };
+  await render(<ReferencePicker session={session} open onOpenChange={vi.fn()} onPick={pick} />);
+  await click("first.md");
+  const search = get<HTMLInputElement>("input");
+  await input(search, "log");
+  expect(get('[role=status]').textContent).toContain("확인");
+  expect(document.body.textContent).not.toContain(text.pickerNoFiles);
+  await act(async () => { await vi.advanceTimersByTimeAsync(160); });
+  expect(get('[role=alert]').textContent).toContain("조회 중단");
+  expect(document.body.textContent).not.toContain(text.pickerNoFiles);
+  await click("다시 시도");
+  await act(async () => { await vi.advanceTimersByTimeAsync(160); });
+  expect(search.value).toBe("log");
+  expect(get<HTMLButtonElement>('[title="large.log"]').disabled).toBe(true);
+  expect(get('[title="large.log"]').textContent).toContain("256 KiB 초과");
+  expect(document.body.textContent).toContain("목록 일부");
+  await click("equal.log");
+  await click("선택한 2개 추가");
+  expect(pick.mock.calls.map(([r]) => r.value)).toEqual(["first.md", "equal.log"]);
+});
+
+it("ignores a delayed failure after switching workspaces and distinguishes an empty list", async () => {
+  const previous = pending<Response>();
+  response = ({ url }) => url.includes("/old/") ? previous.promise : { entries: [] };
+  await render(<ReferencePicker session={session} open onOpenChange={vi.fn()} onPick={vi.fn()} />);
+  const select = get<HTMLSelectElement>("select");
+  await act(async () => { select.value = "new"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  await act(async () => previous.resolve(new Response("too late", { status: 503 })));
+  expect(document.body.textContent).toContain(text.pickerNoFiles);
+  expect(document.querySelector("[role=alert]")).toBeNull();
+});
+
+it("refuses a malformed list, and explains the exact source bytes in the card before consent", async () => {
+  response = () => ({});
+  await render(<ReferencePicker session={session} open onOpenChange={vi.fn()} onPick={vi.fn()} />);
+  expect(get('[role=alert]').textContent).toContain("불러오지 못했습니다");
+  const output = { ...request, kind: "session", value: second.key, sourceName: second.title, bytes: 262145, included: 262068, partial: true };
+  response = () => ({ transfers: [{ ...request, items: [{ ...request, bytes: 45 }, output, { ...output, partial: false, bytes: 262144 }] }] });
+  await render(<BoundaryTransfers session={session} />);
+  const warning = get('[data-boundary="transfer"]').textContent;
+  expect(warning).toContain("45바이트");
+  expect(warning).toContain("앞 262,068바이트");
+  expect(warning).toContain("마지막 답변 전체 · 262,144바이트");
+  expect(warning).toContain("뒷부분을 생략");
+  expect(writes()).toEqual([]);
+});

@@ -11,6 +11,7 @@ import {
 } from "../lib/conversation-state";
 import type { ConversationPart, Message, Session } from "../lib/types";
 import { newRequestID, resendRequestID } from "../request-id";
+import { toast } from "./toast-store";
 import { approvedBody, type WaitingTransfer } from "./boundary-transfers";
 import { transferApprovalOf } from "../lib/project-boundary";
 import { sessionScope } from "./session-storage";
@@ -73,6 +74,7 @@ export interface PendingDeps {
   /** The ID a request is sent under again once its previous ID was fenced or refused (resendRequestID). */
   resendId(previous: string): string;
   nextSeq(): number;
+  partialResults?(session: string, count: number): void;
 }
 
 export interface BeginInit {
@@ -421,6 +423,8 @@ export function createPendingStore(deps: PendingDeps) {
     try {
       const answer = await deps.request<unknown>(`/api/sessions/${encodeURIComponent(sessionKey)}/prompt`, { method: "POST", body });
       outcome = receiptOutcome(answer);
+      const partial = (answer as { partialResults?: unknown } | undefined)?.partialResults;
+      if (outcome.state === "accepted" && typeof partial === "number" && partial > 0) deps.partialResults?.(sessionKey, partial);
       const revision = answer && typeof answer === "object" ? (answer as { draftRevision?: unknown }).draftRevision : undefined;
       if (typeof revision === "number" && Number.isFinite(revision) && revision > 0) draftRevision = revision;
     } catch (err) {
@@ -595,6 +599,9 @@ function storeFor(sessionKey: string, scope = sessionScope(sessionKey)) {
       newId: newRequestID,
       resendId: resendRequestID,
       nextSeq: nextTailSeq,
+      partialResults: (session, count) => {
+        if (sessionScope(session) === scope) toast(`세션 결과 ${count}개는 앞부분만 전달했습니다.`, "info", "256 KiB 한도에 따라 생략 표시를 함께 보냈습니다.");
+      },
     });
     stores.set(scope, store);
   }

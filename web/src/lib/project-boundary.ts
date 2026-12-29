@@ -143,6 +143,9 @@ export function activeGrants(grants: readonly BoundaryGrant[]): BoundaryGrant[] 
 
 /** A pending or answered approval of content from another Project (`GET /api/sessions/{key}/boundary`). */
 export interface TransferPart {
+  bytes?: number;
+  included?: number;
+  partial?: boolean;
   kind: "file" | "session";
   /** The file's path in its Workspace, or the key of the session whose result it is. */
   value: string;
@@ -196,6 +199,13 @@ export interface CrossReference {
   kind: "file" | "session";
   value: string;
   workspace: string;
+}
+
+export function transferSummary(part: TransferPart) {
+  const size = typeof part.bytes === "number" ? `${part.bytes.toLocaleString("ko-KR")}바이트` : "";
+  if (part.kind === "file") return size ? `텍스트 · ${size} · 승인 후 형식 확인` : "";
+  if (!part.partial) return size ? `마지막 답변 전체 · ${size}` : "마지막 답변을 256 KiB까지 전달합니다.";
+  return `마지막 답변 일부 · ${size} 중 앞 ${part.included?.toLocaleString("ko-KR")}바이트만 전달합니다. 256 KiB 한도로 뒷부분을 생략합니다.`;
 }
 
 /** A single review covers exactly the displayed materials. */

@@ -310,6 +310,11 @@ func Compare(a, b Summary) Change {
 	if reflect.DeepEqual(a, b) {
 		return SignalOnly
 	}
+	// The first tool's input and result can arrive in one stream batch.
+	// Show its target once before pacing later detail changes.
+	if b.Calls == 1 && b.Tool != nil && b.Tool.Target != "" && (a.Tool == nil || a.Tool.Target == "") {
+		return Now
+	}
 	for _, s := range []*Summary{&a, &b} {
 		s.Phase, s.Tool, s.Tools, s.Calls, s.Files, s.Repeat = "", nil, 0, 0, 0, 0
 	}

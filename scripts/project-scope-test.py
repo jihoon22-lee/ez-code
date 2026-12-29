@@ -802,6 +802,8 @@ def transfer(model, p, version, at):
         assert not model.of(nonce), "a refused prompt reached the model"
         pending = api(session_path(key) + "/boundary")["transfers"]
         assert [(t["id"], t["kind"], t["targetName"]) for t in pending] == [(approval, kind, at["betaName"])], pending
+        part = pending[0]["items"][0]
+        assert part["kind"] == kind and 0 < part["bytes"] == part["included"] <= 256 * 1024 and not part.get("partial"), part
         answered = api(f"{session_path(key)}/boundary/{quote(approval, safe='')}", {"action": "once"})
         assert answered["status"] == "approved", answered
         before = completed_runs(key)
@@ -894,6 +896,14 @@ def remember(model, p, at):
     parent = next(pr for pr in state()["projects"] if pr["directory"] == str(at["alpha"].parent))
     outer = new_session(p, parent["id"], parent["workspaces"][0]["id"], "Registered parent")
     refused_read(model, outer, at["a"]["name"], str(at["alpha"] / "README.md"))
+    # A file selected from the parent's listing is still the child's content.
+    refs = {"references": [{"kind": "file", "value": "alpha/README.md", "workspace": parent["workspaces"][0]["id"]}]}
+    status, headers, _ = send(outer, "Nested file reference", refs)
+    assert status == 409 and headers.get("ez-error") == "project-boundary"
+    approval = headers["ez-approval"]
+    pending = api(session_path(outer) + "/boundary")["transfers"]
+    assert [(t["id"], t["target"], t["sourceWorkspace"], t["value"]) for t in pending] == [(approval, a, at["main"], "README.md")]
+    api(f"{session_path(outer)}/boundary/{approval}", {"action": "reject"})
     key = new_session(p, a, at["main"], "Nested checkout")
     for op, argument in (("shell", f"cat {at['alpha']}/README.md"), ("read", str(at["alpha"] / "README.md")),
                          ("shell", f"[ -f {at['alpha']}/README.md ] && printf present"),

@@ -16,6 +16,7 @@ export function TransferRow({ item, onOpen }: { item: TransferApproval; onOpen?:
         }}>세션 열기</Button>
       </div>
       <p className="text-[12px] break-words text-dim">{Array.from(new Set(parts.map((p) => p.targetName))).join(", ")} → {title || item.session}</p>
+      {parts.some((part) => part.partial) && <p className="text-[12px] text-warning">일부만 전달하는 세션 결과가 있습니다.</p>}
       {item.preview && <p className="text-[12px] line-clamp-2 break-words">{item.preview}</p>}
     </div>
   );
