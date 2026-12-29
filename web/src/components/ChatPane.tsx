@@ -768,10 +768,33 @@ export function ChatPane({
   // The builder keeps what depends on history alone, so a batch of streamed
   // text does not cost the length of the conversation.
   const [buildDisplay] = useState(() => createDisplayBuilder());
-  const displayMessages = useMemo(
+  const latestMessages = useMemo(
     () => buildDisplay(messages, overlay, pendingPrompts.pending, pendingPrompts.aliases),
     [buildDisplay, messages, overlay, pendingPrompts],
   );
+
+  // A tool can arrive between pointerdown and pointerup on its approval
+  // card. Keep the history above that button still for the press. The
+  // request itself stays live: a version change or dismissal takes effect
+  // immediately. Only a native click can submit the reply.
+  const [press, setPress] = useState<{ key: string; pointer: number; messages: Message[] }>();
+  const displayMessages = press && sessionAttention.some((item) => requestKey(item) === press.key)
+    ? press.messages : latestMessages;
+  useLayoutEffect(() => {
+    if (!press) return;
+    const events = new AbortController();
+    const options = { capture: true, signal: events.signal };
+    const release = () => setPress(undefined);
+    const end = (event: PointerEvent) => {
+      if (event.pointerId === press.pointer && (event.type !== "pointermove" || !event.buttons)) release();
+    };
+    window.addEventListener("pointerup", end, options);
+    window.addEventListener("pointercancel", end, options);
+    // A mouse can leave the window pressed and re-enter after release.
+    window.addEventListener("pointermove", end, options);
+    window.addEventListener("blur", release, { signal: events.signal });
+    return () => events.abort();
+  }, [press]);
 
   // Auto-follow bottom during streaming when user hasn't scrolled up
   useEffect(() => {
@@ -1822,8 +1845,15 @@ export function ChatPane({
               {unattachedAttention.map((item) => {
                 const key = requestKey(item);
                 const keep = () => keepRequest(key);
+                const onPress = (event: React.PointerEvent<HTMLDivElement>) => {
+                  keep();
+                  if (item.kind === "permission" && event.button === 0 && event.isPrimary &&
+                      event.target instanceof Element && event.target.closest("button")) {
+                    setPress({ key, pointer: event.pointerId, messages: displayMessages });
+                  }
+                };
                 return (
-                  <div key={key} onPointerDownCapture={keep} onFocusCapture={keep}>
+                  <div key={key} onPointerDownCapture={onPress} onFocusCapture={keep}>
                     <AttentionCard item={item} inline />
                   </div>
                 );

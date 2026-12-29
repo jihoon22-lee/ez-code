@@ -102,6 +102,33 @@ it("keeps an active permission confirmation in place when its tool message arriv
   expect(writes()).toHaveLength(0);
 });
 
+it.each(["pointercancel", "pointerup", "pointermove", "blur", "replace", "remove"])("ends a held permission press on %s without sending", async (end) => {
+  const late = pending<HistoryResponse>();
+  respond = ({ url }) => url.includes("/messages?") ? late.promise : undefined;
+  useAppStore.setState({ attention: [grant] });
+  await show();
+  const allow = paneButton("이번만 허용");
+  await act(async () => {
+    allow.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, buttons: 1, pointerId: 7, isPrimary: true }));
+  });
+  await act(async () => late.resolve(head));
+  await act(async () => {
+    window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 8 }));
+    window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 7, buttons: 1 }));
+  });
+  expect(turns()).not.toContain(tool.id);
+  expect(allow.isConnected).toBe(true);
+  await act(async () => {
+    if (end === "replace") useAppStore.setState({ attention: [{ ...grant, version: "next" }] });
+    else if (end === "remove") useAppStore.setState({ attention: [] });
+    else if (end === "blur") window.dispatchEvent(new Event("blur"));
+    else window.dispatchEvent(new PointerEvent(end, { pointerId: 7 }));
+  });
+  expect(turns()).toContain(tool.id);
+  if (end === "replace" || end === "remove") expect(allow.isConnected).toBe(false);
+  expect(writes()).toHaveLength(0);
+});
+
 it("attaches an untouched request to its message as soon as history arrives", async () => {
   const late = pending<HistoryResponse>();
   respond = ({ url }) => url.includes("/messages?") ? late.promise : undefined;

@@ -293,6 +293,8 @@ run_stack() (
         echo "WebKit was left out of this run (EZ_SKIP_WEBKIT=1). CI runs it." >&2
       else
         EZ_CODE_TEST_MOBILE=1 EZ_CODE_WEB_DIST="$suite/build/web" EZ_PLAYWRIGHT_BROWSER=webkit pnpm -C web exec playwright test mobile-a11y.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright/mobile-webkit"
+        # A late tool message once moved an approval during a WebKit click.
+        EZ_CODE_TEST_RENDER=1 EZ_CODE_WEB_DIST="$suite/build/web" EZ_PLAYWRIGHT_BROWSER=webkit pnpm -C web exec playwright test stream-render.pw.ts --grep @permission-press --output "$EZ_CODE_INSTANCE_ROOT/playwright/webkit-press"
         EZ_EXPERIENCE_TEST=1 EZ_PLAYWRIGHT_BROWSER=webkit pnpm -C web exec playwright test input-preservation-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright/webkit"
         EZ_EXPERIENCE_TEST=1 EZ_PLAYWRIGHT_BROWSER=webkit pnpm -C web exec playwright test conversation-rendering-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright/webkit-rendering"
       fi

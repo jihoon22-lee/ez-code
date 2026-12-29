@@ -201,6 +201,49 @@ test("긴 대화에서 다이어그램과 코드를 열 때 모듈 오류나 새
 });
 
 for (const small of [false, true]) {
+  test(`승인 버튼을 누르는 사이 도착한 메시지가 클릭을 가로채지 않는다 · ${small ? "모바일" : "데스크톱"}`, { tag: "@permission-press" }, async ({ page }) => {
+    test.skip(process.env.EZ_CODE_TEST_RENDER !== "1", "Run scripts/test-stack experience");
+    await page.setViewportSize(small ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+    await serve(page);
+    const item = {
+      kind: "permission", id: "ask", session: KEY, epoch: EPOCH, version: "first", message: LIVE,
+      native: "native-render", project: "render-project", workspace: "render-workspace", provider: "render-provider",
+      status: "pending", title: "명령 확인", since: Date.now(), resources: ["echo example"], decisions: ["once", "reject"],
+    };
+    const replies: unknown[] = [];
+    await page.route("**/api/attention", (r) => r.fulfill({ json: { items: replies.length ? [] : [item] } }));
+    await page.route(`**/api/sessions/${KEY}/messages?*`, (r) => r.fulfill({
+      json: { epoch: EPOCH, revision: 0, messages: [{ id: "question", role: "user", text: "승인 시험" }] },
+    }));
+    await page.route(`**/api/sessions/${KEY}/attention/permission/ask`, (r) => {
+      replies.push(r.request().postDataJSON());
+      return r.fulfill({ status: 204 });
+    });
+    await page.goto(ORIGIN, { waitUntil: "domcontentloaded" });
+    const history = page.locator("[data-conversation-history]");
+    const allow = history.getByRole("button", { name: /이번만 허용/ });
+    await expect(history.getByText("승인 시험")).toBeVisible();
+    await expect(allow).toBeInViewport();
+    await page.waitForFunction(() => window.__ezStream.open);
+    // Releasing outside the button must not submit anything.
+    await allow.hover();
+    await page.mouse.down();
+    await page.mouse.move(1, 1);
+    await page.mouse.up();
+    await allow.hover();
+    await page.mouse.down();
+    const previous = await page.evaluate(() => {
+      window.__ezStream.text("새 메시지 ".repeat(30) + "대화 끝");
+      return window.__ezRenders.pane;
+    });
+    await page.waitForFunction((previous) => window.__ezRenders.pane > previous, previous);
+    expect(replies).toEqual([]);
+    await page.mouse.up();
+    await expect(history.getByText(/대화 끝/)).toBeVisible();
+    await expect(allow).toHaveCount(0);
+    expect(replies).toEqual([{ epoch: EPOCH, version: "first", action: "once" }]);
+  });
+
   test(`스트리밍 중 대화가 자라거나 위로 스크롤해도 행이 겹치지 않는다 · ${small ? "모바일" : "데스크톱"}`, async ({ page }) => {
     test.skip(process.env.EZ_CODE_TEST_RENDER !== "1", "Run scripts/test-stack experience");
     await page.setViewportSize(small ? { width: 390, height: 844 } : { width: 1440, height: 900 });
