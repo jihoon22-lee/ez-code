@@ -9,6 +9,9 @@ const unprepared = (since: number): ProgressSummary => ({ state: "failed", since
 describe("what a hidden tab notifies of", () => {
   it.each<[string, ProgressSummary | undefined, ProgressSummary, string]>([
     ["work that ends", working, done(5), "done"],
+    ["an end without its outcome", working, { ...done(5), outcome: "unknown" }, ""],
+    ["success confirms that end", { ...done(5), outcome: "unknown" }, done(5), "done"],
+    ["failure confirms that end", { ...done(5), outcome: "unknown" }, { state: "failed", ended: 5, outcome: "failed" }, "failed"],
     ["work that fails", working, { state: "failed", ended: 5, outcome: "failed" }, "failed"],
     ["the end of the next work", done(5), done(9), "done"],
     // Nothing of the work failed: it could not begin.

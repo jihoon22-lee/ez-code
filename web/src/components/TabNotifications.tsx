@@ -27,7 +27,8 @@ export function newsOf(was: ProgressSummary | undefined, now: ProgressSummary): 
   if (now.state === "reply") return now.ask?.kind === "form" && was.ask?.kind !== "form" ? "form" : "";
   if (now.state !== "done" && now.state !== "failed") return "";
   if (unprepared(now)) return unprepared(was) && was.state === "failed" && was.since === now.since ? "" : "unprepared";
-  if (now.outcome === "cut" || (now.state === was.state && now.ended === was.ended)) return "";
+  if (now.outcome === "cut" || now.outcome === "unknown") return "";
+  if (now.state === was.state && now.ended === was.ended && was.outcome !== "unknown") return "";
   return now.state;
 }
 

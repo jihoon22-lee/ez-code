@@ -426,6 +426,9 @@ func TestProgressOutcomeAfterIdleList(t *testing.T) {
 		if len(shown) == 0 || shown[len(shown)-1].Outcome != "unknown" || states(shown) != "working done" {
 			t.Fatalf("from the list: %+v", shown)
 		}
+		if len(inbox) != 0 {
+			t.Errorf("unknown outcome announced as %+v", <-inbox)
+		}
 		time.Sleep(time.Millisecond)
 		h.send("session.execution.succeeded", obj{"sessionID": "ses_1"})
 		shown = h.shown(t, h.key)
@@ -819,4 +822,48 @@ func TestStopWhileWaitingForTheOutcome(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A terminal failure can arrive just after an idle list at the same
+// timestamp. Keep the one notification for the confirmed outcome.
+func TestFailureAfterIdleListIsNotAnnouncedAsSuccess(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h, inbox := progressHarness(t, "2.6.7", "ses_refused")
+		h.send("session.execution.started", obj{"sessionID": "ses_refused"})
+		time.Sleep(time.Second)
+		h.s.save(h.p, obj{"id": "ses_refused"}, "idle", nil)
+		if got := h.summary(h.key); got.Outcome != "unknown" || len(inbox) != 0 {
+			t.Errorf("before failure: %+v, %d notifications", got, len(inbox))
+		}
+		h.send("session.execution.failed", obj{"sessionID": "ses_refused", "error": obj{"message": "fixture refusal"}})
+		if got := h.summary(h.key); got.State != progress.Failed || got.Outcome != "failed" || got.Note == nil || got.Note.Text != "fixture refusal" {
+			t.Fatalf("after failure: %+v", got)
+		}
+		if len(inbox) != 1 || (<-inbox).Kind != "failed" {
+			t.Fatal("expected only a failure notification")
+		}
+	})
+}
+
+// Even when an agent's start, input and result are delivered together,
+// its first concrete action must reach the session list.
+func TestFirstToolIsVisibleInABatch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h, _ := progressHarness(t, "2.4.3", "ses_child")
+		row := obj{"sessionID": "ses_child"}
+		h.send("session.execution.started", row)
+		call := obj{"sessionID": "ses_child", "id": "call_1", "name": "shell", "assistantMessageID": "msg_1"}
+		h.send("session.tool.input.started", call)
+		h.send("session.tool.called", obj{"sessionID": "ses_child", "id": "call_1", "name": "shell", "assistantMessageID": "msg_1", "input": obj{"command": "pwd"}})
+		h.send("session.tool.success", call)
+		h.send("session.execution.succeeded", row)
+		shown := h.shown(t, h.key)
+		if !slices.ContainsFunc(shown, func(v progress.Summary) bool { return v.Tool != nil && v.Tool.Target == "pwd" }) {
+			t.Fatalf("first call was never shown: %+v", shown)
+		}
+		last := shown[len(shown)-1]
+		if last.Tool != nil || last.Calls != 1 || last.Outcome != "succeeded" {
+			t.Fatalf("last: %+v", last)
+		}
+	})
 }

@@ -34,7 +34,7 @@ function read(key: string, summary: ProgressSummary): ProgressSummary {
 }
 
 function samePlace(a: ProgressPlace | undefined, b: ProgressPlace | undefined): boolean {
-  return a?.group === b?.group && a?.at === b?.at && a?.form === b?.form;
+  return a?.group === b?.group && a?.at === b?.at && a?.form === b?.form && a?.unconfirmed === b?.unconfirmed;
 }
 
 function sameSummary(a: ProgressSummary | undefined, b: ProgressSummary): boolean {

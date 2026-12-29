@@ -641,6 +641,8 @@ func TestCompare(t *testing.T) {
 		{"equal", func(s *Summary) { s.Tool = &Tool{Name: "shell"}; s.Recheck = 5 }, Same},
 		{"signal", func(s *Summary) { s.Signal = 2 }, SignalOnly},
 		{"tool", func(s *Summary) { s.Tool = nil; s.Phase = "model" }, Details},
+		{"first tool target", func(s *Summary) { s.Calls = 1; s.Tool = &Tool{Name: "shell", Target: "pwd"} }, Now},
+		{"later tool target", func(s *Summary) { s.Calls = 2; s.Tool = &Tool{Name: "shell", Target: "pwd"} }, Details},
 		{"plan", func(s *Summary) { s.Plan = &Plan{Done: 1, Total: 2} }, Now},
 		{"state", func(s *Summary) { s.State = Reply }, Now},
 	} {

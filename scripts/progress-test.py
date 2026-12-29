@@ -163,15 +163,19 @@ class Checks:
     def log(self, letter, text):
         print(f"[{self.ident}] ({letter}) {text}", flush=True)
 
-    def done(self, key, message, agents=0, *, require_outcome=False):
+    def done(self, key, message, agents=0, *, outcome="succeeded"):
         def finished(summary):
             # A list refresh can report idle before the execution event
             # supplies the outcome of this run. Keep the original deadline.
-            if require_outcome and summary.get("outcome") == "unknown":
+            if summary.get("outcome") in (None, "unknown"):
+                return False
+            if outcome == "failed" and summary["outcome"] == "failed" and not summary.get("note", {}).get("text"):
                 return False
             return summary["state"] in ("done", "failed") and summary.get("agents", {}).get("done", 0) == agents
 
-        return self.board.wait(key, finished, message)
+        end = self.board.wait(key, finished, message)
+        assert end["outcome"] == outcome, (self.ident, outcome, end)
+        return end
 
     def work(self):
         key, sent = self.session("Work"), wall_ms()
@@ -185,7 +189,7 @@ class Checks:
         later = wait_until(lambda: (s := self.detail(key)["summary"])["signal"] >= first["signal"] + 1000 and s, timeout=10,
                            message=f"the command prints, and the last sign stays: {first}")
         assert later.get("tool") == first["tool"], (self.ident, first, later)
-        end = self.done(key, "the work's outcome did not arrive", require_outcome=True)
+        end = self.done(key, "the work's outcome did not arrive")
         assert end["started"] == at["started"], (at, end)
         assert (end["state"], end["outcome"], end["calls"], end["files"]) == ("done", "succeeded", 2, 1), end
         assert end["ended"] - end["started"] >= 4000 and "tool" not in end and "plan" not in end, end
@@ -217,7 +221,8 @@ class Checks:
             assert not {"done", "failed"} & set(self.board.states(child)), (child, self.board.states(child))
         since = len(self.board.summaries[key])
         wait_until(lambda: self.model.turn_count(self.ident, queued) == 1, timeout=60, message="the queued prompt was not sent after the work")
-        last = self.board.wait(key, lambda s: s["state"] == "done" and s["started"] > end["ended"] and not s.get("queued"), "the queued prompt's run did not end")
+        last = self.board.wait(key, lambda s: s["state"] == "done" and s.get("outcome") == "succeeded"
+                               and s["started"] > end["ended"] and not s.get("queued"), "the queued prompt's outcome did not arrive")
         assert "agents" not in last, last
         wait_until(lambda: self.board.queues[key][-1:] == [0], timeout=10, message=f"the browsers were not told the queue is empty: {self.board.queues[key]}")
         self.kept["delegate"] = (key, last)
@@ -264,7 +269,7 @@ class Checks:
     def refuse(self):
         key = self.session("Refuse")
         journey.prompt(key, self.text("refuse"))
-        end = self.done(key, "the refused run did not end")
+        end = self.done(key, "the refused run's failure did not arrive", outcome="failed")
         assert end["state"] == "failed" and fixture.REFUSAL in end["note"]["text"], end
         self.kept["refuse"] = (key, end)
         self.log("e", f"refuse: failed with {end['note']['text']!r}")

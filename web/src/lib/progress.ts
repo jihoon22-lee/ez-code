@@ -25,6 +25,8 @@ export interface ProgressPlace {
   at: number;
   /** Unlike a permission or question, a form has no separate inbox item. */
   form?: true;
+  /** The list saw the end before the Provider confirmed its outcome. */
+  unconfirmed?: true;
 }
 
 /**
@@ -58,7 +60,7 @@ export function placeOf(s: ProgressSummary): ProgressPlace | undefined {
       return { group: "reply", at: s.since ?? 0, ...(s.ask?.kind === "form" && { form: true as const }) };
     case "failed":
     case "done":
-      return { group: s.state, at: -endedAt(s) };
+      return { group: s.state, at: -endedAt(s), ...(s.outcome === "unknown" && { unconfirmed: true as const }) };
     case "working":
       return { group: "working", at: s.started ?? 0 };
     case "waiting":
@@ -168,6 +170,7 @@ export function failureText(s: ProgressSummary): string {
 
 /** What came of the work: "파일 5개 변경, 6분 걸림". */
 export function resultText(s: ProgressSummary): string {
+  if (s.outcome === "unknown") return "실행 종료 · 결과 미확인";
   const parts = [];
   if (s.files) parts.push(`파일 ${s.files}개 변경`);
   if (s.started && s.ended && s.ended > s.started) parts.push(`${durationText(s.ended - s.started)} 걸림`);
