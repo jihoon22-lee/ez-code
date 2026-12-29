@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ArrowRight, CheckCircle2, FolderGit2, RefreshCw, Rocket, Server, Sparkles } from "lucide-react";
+import { hasProjectTrust, registrationRequest, wideRefusal, WIDE_CONFIRM_LABEL } from "../../lib/project-trust";
+import { TrustAnswerField, WideNotice } from "../ProjectTrust";
 import { api, ApiError } from "../../lib/api";
 import { useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
@@ -39,6 +41,14 @@ export function OnboardingWizard({
   const [busyCLI, setBusyCLI] = useState<string | null>(null);
   const [projectDir, setProjectDir] = useState("");
   const [registeringProject, setRegisteringProject] = useState(false);
+  const features = useAppStore((s) => s.features);
+  const [trust, setTrust] = useState(false);
+  const [wide, setWide] = useState("");
+  function chooseDirectory(path: string) {
+    setProjectDir(path);
+    setTrust(false);
+    setWide("");
+  }
 
   const bootstrap = useAppStore((s) => s.bootstrap);
   const openProviders = useUI((s) => s.openProviders);
@@ -62,6 +72,8 @@ export function OnboardingWizard({
   useEffect(() => {
     if (open) {
       setStep(1);
+      setTrust(false);
+      setWide("");
       void detect();
     }
   }, [open, detect]);
@@ -97,16 +109,19 @@ export function OnboardingWizard({
     if (!dir || registeringProject) return;
     setRegisteringProject(true);
     try {
-      await api("/api/projects", {
-        method: "POST",
-        body: { directory: dir, trust: true },
-      });
+      const { endpoint, body } = registrationRequest("local", { directory: dir, repository: "", useGitHubLogin: false },
+        { trust, confirmWide: Boolean(wide) }, features);
+      await api(endpoint, { method: "POST", body });
+      setTrust(false);
+      setWide("");
       await bootstrap();
       await detect();
       toast("프로젝트를 등록했습니다", "success");
       setStep(3);
     } catch (err) {
-      toast("프로젝트 등록 실패", "error", err instanceof ApiError ? err.message : undefined);
+      const message = wideRefusal(features, err);
+      if (message) setWide(message);
+      else toast("프로젝트 등록 실패", "error", err instanceof ApiError ? err.message : undefined);
     } finally {
       setRegisteringProject(false);
     }
@@ -233,7 +248,8 @@ export function OnboardingWizard({
                   type="button"
                   size="xs"
                   variant="secondary"
-                  onClick={() => setProjectDir(data.suggestedProject!.directory)}
+                  disabled={registeringProject}
+                  onClick={() => chooseDirectory(data.suggestedProject!.directory)}
                 >
                   선택
                 </Button>
@@ -246,11 +262,14 @@ export function OnboardingWizard({
               <Input
                 id="onboarding-project-dir"
                 value={projectDir}
-                onChange={(e) => setProjectDir(e.target.value)}
+                onChange={(e) => chooseDirectory(e.target.value)}
+                disabled={registeringProject}
                 placeholder="/home/user/projects/my-app"
                 className="font-mono text-[12.5px]"
               />
             </div>
+            {hasProjectTrust(features) && <TrustAnswerField checked={trust} onChange={setTrust} disabled={registeringProject} />}
+            {wide && <WideNotice sentence={wide} />}
             <div className="flex items-center justify-between pt-2 border-t border-border">
               <Button type="button" size="sm" variant="ghost" onClick={() => setStep(1)}>
                 이전
@@ -260,7 +279,7 @@ export function OnboardingWizard({
                   건너뛰기
                 </Button>
                 <Button type="submit" size="sm" variant="primary" disabled={registeringProject || !projectDir.trim()}>
-                  {registeringProject ? "등록 중…" : "프로젝트 등록"}
+                  {registeringProject ? "등록 중…" : wide ? WIDE_CONFIRM_LABEL : "프로젝트 등록"}
                 </Button>
               </div>
             </div>

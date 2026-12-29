@@ -147,10 +147,9 @@ jobs:
   native:
     name: Native providers (${{ matrix.shard }})
     runs-on: ubuntu-24.04
-    # A shard takes about 16 minutes. The rest is for a runner whose package
-    # mirror is slow: installing WebKit's system libraries has taken 16 minutes
-    # instead of one, and the limit then ended a run that was passing.
-    timeout-minutes: 40
+    # Allow both a slow package mirror (19 min for browser dependencies)
+    # and the full dual-provider matrix, including the new live checks.
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       # The suites are split so that every shard has about as many minutes of
@@ -195,11 +194,12 @@ jobs:
           echo "$RUNNER_TEMP/ez-tools/node_modules/.bin" >> "$GITHUB_PATH"
           export PATH="$RUNNER_TEMP/ez-tools/node_modules/.bin:$PATH"
           pnpm -C web install --frozen-lockfile
-          pnpm -C web exec playwright install --with-deps --only-shell chromium
-          # The suites with browser steps on WebKit as well (experience, shell, journey).
+          # Resolve OS packages once for all browsers used by this shard.
+          browsers=(chromium)
           if [[ " $SUITES " == *" experience "* || " $SUITES " == *" shell "* || " $SUITES " == *" journey "* ]]; then
-            pnpm -C web exec playwright install --with-deps webkit
+            browsers+=(webkit)
           fi
+          pnpm -C web exec playwright install --with-deps --only-shell "${browsers[@]}"
       # The live browser specs skip themselves unless their harness enabled
       # them. Such a run must fail, or a harness that lost its variable would
       # pass without checking anything. It runs here because a spec asks for

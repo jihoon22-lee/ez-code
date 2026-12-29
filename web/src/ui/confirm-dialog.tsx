@@ -11,6 +11,7 @@ export function ConfirmDialog({
   cancelLabel = "취소",
   danger = false,
   requireText,
+  disabled = false,
   onConfirm,
 }: {
   open: boolean;
@@ -21,12 +22,13 @@ export function ConfirmDialog({
   cancelLabel?: string;
   danger?: boolean;
   requireText?: string;
+  disabled?: boolean;
   onConfirm: () => Promise<void> | void;
 }) {
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const canSubmit = !busy && (!requireText || typed.trim() === requireText.trim());
+  const canSubmit = !disabled && !busy && (!requireText || typed.trim() === requireText.trim());
 
   return (
     <Modal open={open} onOpenChange={(next) => { if (!busy) { setTyped(""); onOpenChange(next); } }} title={title}>

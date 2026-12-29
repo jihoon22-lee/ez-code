@@ -19,6 +19,7 @@ import {
 } from "../lib/project-trust";
 import type { Project } from "../lib/types";
 import { cn } from "../lib/utils";
+import { useUI } from "../store/ui-store";
 import { trustProjectConfig } from "../store/project-actions";
 import { Button } from "../ui/primitives";
 
@@ -64,13 +65,24 @@ export function TrustAnswerField({
 export function ProjectTrustNotice({
   project,
   question,
+  above,
   className,
 }: {
   project: Pick<Project, "id" | "name" | "configTrusted" | "configTrustCarried">;
   question: TrustQuestion;
+  above?: { path: string; provider: string; alternative: boolean };
   className?: string;
 }) {
   const [busy, setBusy] = useState(false);
+  if (above) return (
+    <div data-project-trust="parent" className={cn("rounded-lg bg-panel2 border border-warning/35 p-3 text-left text-[12px] space-y-1", className)}>
+      <div className="font-medium break-all">{above.provider}에서 상위 프로젝트 ‘{project.name}’의 설정 신뢰가 필요합니다.</div>
+      <code className="block text-dim break-all">{above.path}</code>
+      <p>{question === "claude" ? "Claude Code는 상위 폴더의 Hook과 MCP 설정도 읽습니다." : "에이전트는 상위 폴더의 플러그인과 권한 규칙도 읽습니다."}</p>
+      {above.alternative && <p>신뢰하지 않으려면 저장소 설정을 읽지 않도록 구성한 Provider를 선택하세요.</p>}
+      <Button size="xs" onClick={() => useUI.getState().setProjectSettingsId(project.id)}>상위 프로젝트 설정 열기</Button>
+    </div>
+  );
   const [title, body] =
     question === "claude"
       ? [TRUST_CLAUDE_TITLE, TRUST_CLAUDE_BODY]

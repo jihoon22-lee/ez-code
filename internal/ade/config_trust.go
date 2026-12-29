@@ -66,6 +66,9 @@ import (
 type configTrust struct {
 	mu      sync.RWMutex
 	folders map[string]trustFolder
+	// During withdrawal, do not let the refresh loop reload locations
+	// between the Native check and publication of the new registry row.
+	withdrawing map[trustWithdrawal]bool
 	// carriers are the Providers a trust that came over from before the
 	// question covers (applyProjectConfigCarry).
 	carriers map[string]bool
@@ -101,6 +104,9 @@ type trustFolder struct {
 
 // accepts reports whether provider may read the folder's config.
 func (t *configTrust) accepts(folder trustFolder, provider string) bool {
+	if t.withdrawing[trustWithdrawal{folder.project, t.claude[provider]}] {
+		return false
+	}
 	if t.claude[provider] {
 		return folder.claude
 	}

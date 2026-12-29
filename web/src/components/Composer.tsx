@@ -39,7 +39,7 @@ import { noteUserTyping } from "../lib/input-priority";
 import { retryingRead, transient } from "../lib/retrying-read";
 import { splitSlashCommand } from "../lib/slash-command";
 import { fetchSnippets, type PromptSnippet } from "../lib/snippets";
-import { pendingTrust } from "../lib/project-trust";
+import { blockingTrust } from "../lib/project-trust";
 import { BOUNDARY_TERMS, hasProjectScope, offersCrossReferences } from "../lib/project-boundary";
 import type { Provider, QueueItem, Session } from "../lib/types";
 import { WORKSPACE_PREPARING } from "../lib/flow";
@@ -140,7 +140,7 @@ export function Composer({
   // prompts are refused until the answer is given, so it is asked here too.
   const features = useAppStore((s) => s.features);
   const sessionProject = useAppStore((s) => s.projects.find((p) => p.id === session.project));
-  const untrusted = pendingTrust(features, sessionProject, provider ? [provider] : [])[0];
+  const untrusted = blockingTrust(features, useAppStore((s) => s.projects), sessionProject, session.workspace, provider);
   // References to other Workspaces and to session results exist only with a
   // Daemon that keeps the Project boundary (lib/project-boundary.ts); it
   // takes them only from a Provider whose sessions it manages.
@@ -672,7 +672,7 @@ export function Composer({
     const text = (direct ? overrideText : draft).trim();
     const pendingAttachments = direct ? [] : attachments;
     const pendingRefs = direct ? [] : references;
-    if ((!text && pendingAttachments.length === 0) || offline || !provider) return;
+    if ((!text && pendingAttachments.length === 0) || offline || untrusted || !provider) return;
     if (submitting) {
       nextRef.current = { key: session.key, draft, text: overrideText };
       return;
@@ -981,11 +981,11 @@ export function Composer({
           </button>
         </div>
       )}
-      {untrusted && sessionProject && <ProjectTrustNotice project={sessionProject} question={untrusted} className="mb-2" />}
+      {untrusted && <ProjectTrustNotice {...untrusted} className="mb-2" />}
       {scoped && (
         <BoundaryTransfers
           session={session}
-          onSend={!submitting && !offline && provider ? async (id) => {
+          onSend={!submitting && !offline && !untrusted && provider ? async (id) => {
             if (sessionScope(session.key) !== scope) return;
             try {
               await sendApproved(id, { session, epoch: provider.epoch, generation });
@@ -1522,7 +1522,7 @@ export function Composer({
               type="button"
               size="xs"
               variant="primary"
-              disabled={offline || submitting || (!draft.trim() && attachments.length === 0)}
+              disabled={offline || !!untrusted || submitting || (!draft.trim() && attachments.length === 0)}
               onClick={() => void send()}
               aria-label="메시지 전송"
               className="h-7 px-2.5"

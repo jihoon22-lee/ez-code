@@ -1,3 +1,4 @@
+import { useRemovalImpact } from "../../store/removal-impact";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -57,6 +58,7 @@ export function ProviderManagerView() {
   const [form, setForm] = useState<{ open: boolean; target: Provider | null }>({ open: false, target: null });
   const [compatTarget, setCompatTarget] = useState<Provider | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Provider | null>(null);
+  const removeImpact = useRemovalImpact(deleteTarget ? { provider: deleteTarget.id } : null);
   const [logModal, setLogModal] = useState<{ title: string; logs: string } | null>(null);
   const [configModal, setConfigModal] = useState<{
     provider: Provider;
@@ -509,7 +511,8 @@ export function ProviderManagerView() {
         open={Boolean(deleteTarget)}
         onOpenChange={(o) => { if (!o) setDeleteTarget(null); }}
         title="Provider 등록 삭제"
-        description={`"${deleteTarget?.name ?? ""}" 등록을 제거합니다. 실행 파일과 대화 이력은 삭제하지 않습니다.`}
+        description={`"${deleteTarget?.name ?? ""}" 등록을 제거합니다. 실행 파일과 대화 이력은 삭제하지 않습니다.${removeImpact.note}`}
+        disabled={removeImpact.loading}
         confirmLabel="등록 삭제"
         danger
         onConfirm={confirmDelete}

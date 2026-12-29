@@ -114,7 +114,7 @@ export function AddProjectModal() {
     setImportProvider(pid);
     setError("");
     setWide("");
-    if (pid !== importProvider) setTrust(false);
+    if (pid !== importProvider || !opts?.append) setTrust(false);
     if (!opts?.append) {
       // Never let a failed provider switch leave the previous list or
       // its selection eligible for an import under the new provider.
@@ -161,6 +161,7 @@ export function AddProjectModal() {
 
   function toggleCandidate(item: ImportCandidate) {
     const key = candidateKey(item);
+    setTrust(false);
     setWide("");
     setSelectedKeys((prev) => {
       const next = { ...prev };
@@ -252,7 +253,7 @@ export function AddProjectModal() {
                   <Input
                     value={repository}
                     disabled={busy}
-                    onChange={(e) => { setRepository(e.target.value); setWide(""); }}
+                    onChange={(e) => { setRepository(e.target.value); setTrust(false); setWide(""); }}
                     placeholder="예: owner/my-repo"
                     className="font-mono"
                     autoFocus
@@ -278,7 +279,7 @@ export function AddProjectModal() {
                 <Input
                   value={directory}
                   disabled={busy}
-                  onChange={(e) => { setDirectory(e.target.value); setWide(""); }}
+                  onChange={(e) => { setDirectory(e.target.value); setTrust(false); setWide(""); }}
                   placeholder="/home/user/projects/my-app"
                   className="font-mono"
                   autoFocus

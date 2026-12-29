@@ -44,7 +44,8 @@ it("submits explicit trust, requires another answer after editing the path and o
   await input(directory, "/fixture");
   expect(document.querySelector('[data-project-wide="confirm"]')).toBeNull();
   await click("등록하기");
-  expect(writes()[1].body).toEqual({ directory: "/fixture", trust: true });
+  expect(writes()[1].body).toEqual({ directory: "/fixture", trust: false });
+  await click(trust());
   await click(get('[data-project-wide="confirm"]'));
   expect(writes()[2].body).toEqual({ directory: "/fixture", trust: true, confirmWide: true });
   expect(useUI.getState()).toMatchObject({ addProjectOpen: false, mainView: "draft" });

@@ -269,7 +269,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P1 · 처음 등록하는 경로에 따라 저장소 설정 신뢰 선택이 달라짐**
 
-컴포넌트 · 수정 준비
+컴포넌트 · v0.14.2 수정·검증
 
 [`OnboardingWizard.tsx:102`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/modals/OnboardingWizard.tsx#L102) · [`AddProjectModal.tsx:273`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/modals/AddProjectModal.tsx#L273)
 
@@ -282,7 +282,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P2 · 자식 프로젝트 신뢰를 마쳤는데 시작 시점에 부모 설정 신뢰로 막힘**
 
-격리 API · 수정 준비 · 관련 I01
+격리 API · v0.14.2 수정·검증 · 관련 I01
 
 [`config_trust.go:301`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/config_trust.go#L301) · [`DraftSessionPane.tsx:152`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/DraftSessionPane.tsx#L152)
 
@@ -295,7 +295,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P2 · 등록 해제 시 함께 사라지는 접근 허용을 미리 알기 어려움**
 
-격리 API · 수정 준비 · 관련 W02
+격리 API · v0.14.2 수정·검증 · 관련 W02
 
 [`projects.go:650`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/projects.go#L650) · [`project_management.go:375`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/project_management.go#L375)
 
@@ -308,7 +308,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P2 · 저장소 설정 신뢰만 거두려 해도 프로젝트를 해제하고 다시 등록해야 함**
 
-격리 API · 수정 준비 · 추가 재현 · 관련 I01, B07
+격리 API · v0.14.2 수정·검증 · 추가 재현 · 관련 I01, B07
 
 [`project-trust.ts:98`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/lib/project-trust.ts#L98) · [`project_management.go:155`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/project_management.go#L155)
 
@@ -321,7 +321,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P2 · 다른 저장소가 별도 프로젝트로 추가됐는데 Worktree가 연결됐다고 안내**
 
-격리 실행 · 수정 준비
+격리 실행 · v0.14.2 수정·검증
 
 [`ProjectSettingsModal.tsx:101`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/modals/ProjectSettingsModal.tsx#L101) · [`projects.go:523`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/projects.go#L523)
 

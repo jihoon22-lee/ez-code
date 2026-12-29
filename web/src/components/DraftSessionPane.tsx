@@ -7,7 +7,7 @@ import { holdPrompt } from "../lib/held-prompt";
 import { followHeldRequest, retainInactiveFirstPrompt } from "../store/held-requests";
 import { restoreInactiveDraft } from "../store/ui/drafts";
 import { newSessionDraftKey, writeDraft } from "../lib/new-session-draft";
-import { pendingTrust } from "../lib/project-trust";
+import { blockingTrust } from "../lib/project-trust";
 import { choosesMode, choosesModel, modeName, modeNote } from "../lib/provider-protocols";
 import { onlineProviders as onlineOf, rememberChoice, rememberedChoice } from "../lib/session-choice";
 import { isImeEnter } from "../lib/shortcuts";
@@ -149,7 +149,7 @@ export function DraftSessionPane() {
   // Asked of the selected Project and Provider: a Provider that reads no
   // project config starts sessions in an untrusted Project as before, and the
   // project and Provider pickers stay usable so the user can switch.
-  const untrusted = pendingTrust(features, project, provider ? [provider] : [])[0];
+  const untrusted = blockingTrust(features, projects, project, workspaceId, provider);
   const inputClosed = busy || Boolean(untrusted);
 
   async function launch(initialPrompt?: string) {
@@ -291,7 +291,7 @@ export function DraftSessionPane() {
           )}
         </div>
 
-        {untrusted && project && <ProjectTrustNotice project={project} question={untrusted} />}
+        {untrusted && <ProjectTrustNotice {...untrusted} />}
 
         {/* Hero Prompt-First Composer Card */}
         <div className="rounded-2xl bg-panel border border-border2 shadow-sm focus-within:border-accent/65 transition-colors">
