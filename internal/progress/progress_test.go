@@ -825,3 +825,29 @@ func TestLimits(t *testing.T) {
 		t.Errorf("detail holds %d bytes, %v", len(detail), err)
 	}
 }
+
+// A list can report the end while the terminal stream event is still
+// queued. The timestamp of that event can be much earlier than receipt.
+func TestDelayedTerminalEventPreservesSeenAndRestart(t *testing.T) {
+	tr := New("")
+	begin(tr, 1494)
+	tr.Observe("succeeded", 1865)
+	before := tr.Summary(Context{Status: "idle", Now: 1900})
+	tr.Apply("session.execution.succeeded", nil, 1741)
+	after := New("")
+	after.Restore(tr.Save())
+	for _, tracker := range []*Tracker{tr, after} {
+		older := tracker.Summary(Context{Status: "idle", Now: 2200, Seen: before.Ended - 1})
+		if older.State != Done || older.Ended != before.Ended || older.Started != before.Started || older.Outcome != before.Outcome {
+			t.Errorf("stale seen marker changed the result: before %+v, now %+v", before, older)
+		}
+		if got := tracker.Summary(Context{Status: "idle", Now: 2200, Seen: before.Ended}); got.State != Idle {
+			t.Errorf("seen result is news again: %+v", got)
+		}
+		begin(tracker, 2220)
+		tracker.Apply("session.execution.succeeded", nil, 2230)
+		if got := tracker.Summary(Context{Status: "idle", Now: 2240, Seen: before.Ended}); got.Ended != 2230 || got.State != Done {
+			t.Errorf("lost a new run: %+v", got)
+		}
+	}
+}
