@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -164,5 +165,71 @@ func TestClaudeNoticesATerminalWhileItWaits(t *testing.T) {
 	stage.sessions = "[]"
 	if c.turn(stage, sid, "Go on") != p {
 		t.Error("the process was given up")
+	}
+}
+
+// The child can exit between queuing a line and learning whether it was
+// written. Hold Write until the reader has observed that exit.
+type claudeClosingPipe struct {
+	started, release chan struct{}
+	err              error
+}
+
+func (w *claudeClosingPipe) Write(b []byte) (int, error) {
+	close(w.started)
+	<-w.release
+	if w.err != nil {
+		return 0, w.err
+	}
+	return len(b), nil
+}
+
+func (w *claudeClosingPipe) Close() error { return nil }
+
+func TestClaudeExitDuringPromptWrite(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		err         error
+		wantFailure bool
+	}{
+		{"not delivered", io.ErrClosedPipe, false},
+		{"delivered but unanswered", nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				a := &claudeAdapter{ctx: t.Context(), hub: newProviderSSEHub()}
+				events, unsubscribe := a.hub.subscribe()
+				defer unsubscribe()
+				pipe := &claudeClosingPipe{make(chan struct{}), make(chan struct{}), tc.err}
+				c := &claudeChat{id: "session", title: "Fixture", log: &claudeLog{}}
+				p := &claudeProcess{chat: c, sub: &gatedSubprocess{stdin: pipe}, words: newNativeLogBuffer(), waiting: map[string]chan claudeReply{}}
+				c.proc = p
+				result := make(chan error, 1)
+				go func() { result <- a.send(c, p, &claudeQueued{uuid: "first", text: "fixture"}) }()
+				<-pipe.started
+				p.mu.Lock()
+				p.waiting = nil
+				p.mu.Unlock()
+				go a.gone(p)
+				synctest.Wait()
+				close(pipe.release)
+				if err := <-result; (err == nil) != (tc.err == nil) {
+					t.Fatalf("write returned %v", err)
+				}
+				synctest.Wait()
+				if c.proc != nil || len(c.queue) != 0 || c.run != nil {
+					t.Fatal("the closed process kept a message")
+				}
+				var failures int
+				for len(events) > 0 {
+					if strings.Contains(string(<-events), "session.execution.failed") {
+						failures++
+					}
+				}
+				if (tc.wantFailure && failures != 1) || (!tc.wantFailure && failures != 0) {
+					t.Fatalf("%d failures for a write that returned %v", failures, tc.err)
+				}
+			})
+		})
 	}
 }
