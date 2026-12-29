@@ -28,6 +28,7 @@ export function fixtureRead(url: URL, work: ProjectWork[]) {
   if (path.endsWith("/git")) return { available: true, branch: "main", changes: [] };
   if (path === "/api/schedules") return { schedules: [] };
   if (path === "/api/shared") return { stores: {}, drafts: [], pins: [] };
+  if (path === "/api/system/updates/state") return { mode: "open" };
   if (path === "/api/ui-guide") return { enabled: true };
   return undefined;
 }

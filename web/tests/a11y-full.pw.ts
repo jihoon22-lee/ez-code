@@ -23,6 +23,7 @@ const FEATURES = [
   "git-advanced-v1",
   "onboarding-v1",
   "updater-v1",
+  "update-mode-v1",
   "budget-v1",
   "i18n-codes-v1",
   "detached-pty-v1",
@@ -155,13 +156,17 @@ async function serveApp(page: Page, initialUI?: Record<string, unknown>) {
         },
       });
     }
+    if (path === "/api/system/updates/state") return route.fulfill({ json: { mode: "open" } });
     if (path === "/api/system/updates") {
+      const inspect = url.searchParams.get("summary") !== "1";
       return route.fulfill({
         json: {
           currentVersion: "v0.14.0",
           productVersion: "0.14.0",
+          mode: "open",
           draining: false,
-          ready: true,
+          readinessChecked: inspect,
+          ready: inspect,
           blockers: [],
           detachedTerminals: 2,
           detachedSupported: true,
@@ -532,8 +537,15 @@ test("WCAG 2.1 AA full-surface audit across KO, EN, High-Contrast on Desktop and
   // Open Settings Modal, generate local SVG QR code, switch to English + High-Contrast
   await page.getByRole("button", { name: "설정", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "설정" })).toBeVisible();
-  await page.getByRole("button", { name: "QR 코드 발급" }).click();
-  await expect(page.locator('svg[aria-label="브라우저 페어링 QR 코드"]')).toBeVisible();
+  await page.getByRole("button", { name: "연결 코드 발급" }).click();
+  const qr = page.getByRole("img", { name: "브라우저 페어링 QR 코드" });
+  await expect(qr).toBeVisible();
+  await page.getByRole("button", { name: "이 PC", exact: true }).click();
+  await expect(qr).toHaveCount(0);
+  await expect(page.getByText(/스마트폰에서는 연결할 수 없습니다/)).toBeVisible();
+  await page.getByRole("button", { name: "Tailscale", exact: true }).click();
+  await expect(qr).toBeVisible();
+  await expect(page.getByRole("switch", { name: "신규 작업 수락 일시 중지" })).not.toBeChecked();
   await auditWCAG(page, 4.5);
   await snap(page, "03-desktop-settings-qr-updater-ko");
 
