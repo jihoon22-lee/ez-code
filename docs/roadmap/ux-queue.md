@@ -340,7 +340,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P1 · 뒤에 열린 탭의 미저장 편집본이 삭제 경고에서 빠짐**
 
-컴포넌트 · 수정 준비
+컴포넌트 · v0.14.2 수정·검증
 
 [`FilesPanel.tsx:1394`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/tools/FilesPanel.tsx#L1394)
 
@@ -353,7 +353,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P1 · 비활성 편집본이 이름 변경 전 경로에 남음**
 
-컴포넌트 · 수정 준비 · 관련 F01
+컴포넌트 · v0.14.2 수정·검증 · 관련 F01
 
 [`FilesPanel.tsx:762`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/tools/FilesPanel.tsx#L762)
 
@@ -366,7 +366,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P2 · 다른 탭에서 변경된 파일을 다시 열어도 옛 내용이 보임**
 
-컴포넌트 · 수정 준비 · 관련 F01, F02
+컴포넌트 · v0.14.2 수정·검증 · 관련 F01, F02
 
 [`FilesPanel.tsx:202`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/tools/FilesPanel.tsx#L202)
 
@@ -379,7 +379,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P2 · 저장에 성공한 파일이 다시 열 때 읽기 전용으로 바뀜**
 
-격리 API · 수정 준비
+격리 API · v0.14.2 수정·검증
 
 [`workspace_file_write.go:44`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/workspace_file_write.go#L44) · [`workspace_files.go:217`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/workspace_files.go#L217)
 
@@ -392,7 +392,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P2 · 같은 용량이라도 줄바꿈이 많은 파일만 형식 오류로 거절됨**
 
-격리 API · 수정 준비 · 관련 F04
+격리 API · v0.14.2 수정·검증 · 관련 F04
 
 [`workspace_file_write.go:44`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/workspace_file_write.go#L44) · [`server.go:164`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/server.go#L164)
 
@@ -405,7 +405,7 @@ Git 공통 디렉터리를 공유하는 Worktree, 독립 복제본과 일반 폴
 
 **P2 · 스태시 목록과 파일 트리 조회 실패가 비어 있는 상태처럼 보임**
 
-격리 실행 · 수정 준비 · 관련 G04
+격리 실행 · v0.14.2 수정·검증 · 관련 G04
 
 [`GitPanel.tsx:173`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/web/src/components/tools/GitPanel.tsx#L173) · [`workspace_git_ops.go:1320`](https://github.com/jihoon22-lee/ez-code/blob/0a3d78dee9c6b153b718aced1dd1d8f1e8c1ad77/internal/ade/workspace_git_ops.go#L1320)
 

@@ -20,6 +20,8 @@ export interface EditorTabState {
   path: string;
   saved: EditorFile | null;
   buffer: string | null;
+  /** A later filesystem event or reconnect requires a new disk snapshot. */
+  stale?: number;
   scrollTop?: number;
   cursor?: number;
   touched: number;
@@ -43,6 +45,10 @@ export interface DirtyEditor {
   path: string;
 }
 
+export function inEditorTree(path: string, root: string): boolean {
+  return root === "." || root === "" || path === root || path.startsWith(root + "/");
+}
+
 export const EDITOR_ENTRY_LIMIT = 24;
 export const EDITOR_TAB_LIMIT = 12;
 
@@ -50,6 +56,7 @@ export function createEditorBuffers(now: () => number = () => Date.now()) {
   const entries = new Map<string, EditorEntry>();
   const listeners = new Set<() => void>();
   let dirtyList: DirtyEditor[] = [];
+  let change = 0;
 
   function entryDirtyPaths(e: EditorEntry): string[] {
     const out: string[] = [];
@@ -204,6 +211,45 @@ export function createEditorBuffers(now: () => number = () => Date.now()) {
       });
       return fallback.path;
     },
+    invalidate(workspace: string, paths?: readonly string[]) {
+      const e = entries.get(workspace);
+      if (!e) return;
+      const tabs = e.tabs.map((t) => !paths || paths.some((p) => inEditorTree(t.path, p)) ? { ...t, stale: ++change } : t);
+      if (tabs.some((t, i) => t !== e.tabs[i])) patch(workspace, { tabs });
+    },
+    /** Accept the current disk version only if no later notification arrived. */
+    verified(workspace: string, path: string, stale?: number) {
+      const e = entries.get(workspace);
+      if (!e || !stale) return;
+      patch(workspace, { tabs: e.tabs.map((t) => t.path === path && t.stale === stale ? { ...t, stale: undefined } : t) });
+    },
+    /** Move every tab, including its exact ETag and unsaved text, after
+     * the server has renamed the file or directory. */
+    renamed(workspace: string, from: string, to: string) {
+      const e = entries.get(workspace);
+      if (!e || from === to) return;
+      const move = (path: string) => inEditorTree(path, from) ? to + path.slice(from.length) : path;
+      const tabs = e.tabs.map((tab) => {
+        const path = move(tab.path);
+        return path === tab.path ? tab : { ...tab, path, saved: tab.saved && { ...tab.saved, path } };
+      });
+      const path = move(e.path);
+      const active = tabs.find((tab) => tab.path === path);
+      patch(workspace, { tabs, path, saved: active?.saved ?? null, buffer: active?.buffer ?? null,
+        recent: [...new Set(e.recent.map(move))] });
+    },
+    /** An edit made after the delete was submitted was never confirmed. */
+    removed(workspace: string, path: string, confirmed: ReadonlyMap<string, string | null>) {
+      const e = entries.get(workspace);
+      if (!e) return;
+      const tabs = e.tabs.flatMap((tab) => {
+        if (!inEditorTree(tab.path, path)) return [tab];
+        return tab.buffer !== null && confirmed.get(tab.path) !== tab.buffer ? [{ ...tab, stale: ++change }] : [];
+      });
+      const active = tabs.find((tab) => tab.path === e.path) ?? tabs.slice().sort((a,b) => b.touched - a.touched)[0];
+      patch(workspace, { tabs, path: active?.path ?? "", saved: active?.saved ?? null, buffer: active?.buffer ?? null,
+        recent: e.recent.filter((p) => !inEditorTree(p, path)) });
+    },
     /** Remembers viewport scroll position and cursor offset for a tab. */
     saveViewState(workspace: string, path: string, scrollTop: number, cursor: number) {
       const prev = entries.get(workspace);
@@ -226,7 +272,7 @@ export function createEditorBuffers(now: () => number = () => Date.now()) {
       const ts = now();
       const nextTabs =
         tabIdx >= 0
-          ? e.tabs.map((t, i) => (i === tabIdx ? { ...t, saved: file, buffer: null, touched: ts } : t))
+          ? e.tabs.map((t, i) => (i === tabIdx ? { ...t, saved: file, buffer: null, stale: undefined, touched: ts } : t))
           : [...e.tabs, { path: file.path, saved: file, buffer: null, touched: ts }];
       patch(workspace, {
         ...(isSelected ? { saved: file, buffer: null } : {}),
@@ -264,7 +310,7 @@ export function createEditorBuffers(now: () => number = () => Date.now()) {
       const ts = now();
       const nextTabs =
         tabIdx >= 0
-          ? e.tabs.map((t, i) => (i === tabIdx ? { ...t, saved: file, buffer: nextBuf, touched: ts } : t))
+          ? e.tabs.map((t, i) => (i === tabIdx ? { ...t, saved: file, buffer: nextBuf, stale: undefined, touched: ts } : t))
           : e.tabs;
       patch(workspace, {
         ...(isSelected ? { saved: file, buffer: nextBuf } : {}),

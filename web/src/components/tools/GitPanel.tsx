@@ -24,7 +24,7 @@ import { copyText } from "../../lib/clipboard";
 import { absolutePath, quoteText } from "../../lib/menus/file-menus";
 import { buildGitChangeMenu } from "../../lib/menus/git-menus";
 import { cn } from "../../lib/utils";
-import { useAppStore } from "../../store/app-store";
+import { streamBus, useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
 import { useWorkspaceGit, workspaceGit, type GitChange } from "../../store/workspace-git";
 import { useUI } from "../../store/ui-store";
@@ -90,6 +90,9 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
   const remoteBusy = running.remote;
   const [stashItems, setStashItems] = useState<StashEntry[]>([]);
   const [stashOpen, setStashOpen] = useState(false);
+  const [stashState, setStashState] = useState<{ loading?: boolean; checked?: number; error?: string; truncated?: boolean }>({});
+  const [stashBusy, setStashBusy] = useState(false);
+  const stashDisabled = stashBusy || Boolean(stashState.error || stashState.loading || !stashState.checked);
   const [discardTarget, setDiscardTarget] = useState<string | null>(null);
   // The target outlives the open flag so the text does not blank while closing.
   const [dropTarget, setDropTarget] = useState<StashEntry | null>(null);
@@ -166,16 +169,36 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
     if (!workspaceId || !aliveRef.current) return;
     // Stash refs are positions (stash@{0}): only the newest list may be shown.
     const request = stashRequests.begin();
+    setStashState((s) => ({ ...s, loading: true }));
     try {
-      const res = await api<{ items?: StashEntry[] }>(
+      const res = await api<{ items?: StashEntry[]; truncated?: boolean }>(
         `/api/workspaces/${encodeURIComponent(workspaceId)}/git/stash`,
         { method: "POST", body: { action: "list" } },
       );
-      if (stashRequests.isLatest(request)) setStashItems(res.items ?? []);
-    } catch { /* ignore */ }
+      if (!stashRequests.isLatest(request)) return;
+      if (!Array.isArray(res.items)) throw new Error("목록 형식 오류");
+      setStashItems(res.items);
+      setStashState({ checked: Date.now(), truncated: res.truncated });
+    } catch (err) {
+      if (!stashRequests.isLatest(request)) return;
+      setStashState((old) => ({ checked: old.checked, error: err instanceof ApiError ? err.message : "저장소 상태를 확인하세요." }));
+    }
   }, [workspaceId, stashRequests]);
 
+  useEffect(() => {
+    if (!stashOpen) return;
+    const off = streamBus.onWorkspaceChanged((e) => {
+      if (e.workspace === workspaceId && e.kinds.includes("git")) void loadStash();
+    });
+    const synced = streamBus.onResync(() => void loadStash());
+    return () => { off(); synced(); };
+  }, [stashOpen, workspaceId, loadStash]);
+
+  const currentStash = (item: StashEntry) => stashItems.some((s) => s.ref === item.ref && s.oid === item.oid);
+
   async function runStash(action: "push" | "pop" | "drop", item?: StashEntry) {
+    if (stashDisabled || (item && !currentStash(item))) return;
+    setStashBusy(true);
     try {
       await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/git/stash`, {
         method: "POST",
@@ -187,6 +210,8 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
     } catch (err) {
       reportFailure("스태시 작업 실패", err);
       await Promise.all([loadStash(), loadStatus()]);
+    } finally {
+      setStashBusy(false);
     }
   }
 
@@ -552,7 +577,7 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
             >
               <Archive size={12} />
             </Button>
-            <Button size="xs" variant="ghost" title="새로고침" onClick={() => void loadStatus()} disabled={loading}>
+            <Button size="xs" variant="ghost" title="새로고침" onClick={() => { void loadStatus(); if (stashOpen) void loadStash(); }} disabled={loading}>
               <RefreshCw size={12} className={loading ? "animate-spin" : ""} />
             </Button>
           </div>
@@ -636,21 +661,30 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
       {!showMobileDiff && stashOpen && (
         <div className="px-2.5 py-2 border-b border-border bg-panel2/40 space-y-1.5 shrink-0">
           <div className="flex items-center justify-between text-[12px] font-semibold text-dim">
-            <span>스태시 ({stashItems.length})</span>
-            <Button size="xs" variant="secondary" disabled={stagedList.length === 0 && unstagedList.length === 0} onClick={() => void runStash("push")}>
+            <span>스태시{stashState.checked && ` (${stashItems.length}${stashState.truncated ? "+" : ""})`}</span>
+            <Button size="xs" variant="secondary" disabled={stashDisabled || (stagedList.length === 0 && unstagedList.length === 0)} onClick={() => void runStash("push")}>
               현재 변경 저장
             </Button>
           </div>
+          {stashState.error && (
+            <div role="alert" className="text-[12px] text-danger space-y-1">
+              <p>스태시 목록을 불러오지 못했습니다. {stashState.error}</p>
+              {stashState.checked && <p className="text-dim">마지막 확인 {new Date(stashState.checked).toLocaleTimeString()}</p>}
+              <Button size="xs" disabled={stashState.loading} onClick={() => void loadStash()}>다시 시도</Button>
+            </div>
+          )}
+          {stashState.loading && <div className="text-[12px] text-dim">스태시 목록 확인 중…</div>}
+          {stashState.truncated && <p className="text-[12px] text-dim">최근 항목만 표시합니다.</p>}
           {stashItems.length === 0 ? (
-            <div className="text-[12px] text-faint">저장된 스태시가 없습니다.</div>
+            !stashState.error && !stashState.loading && stashState.checked && <div className="text-[12px] text-faint">저장된 스태시가 없습니다.</div>
           ) : (
             <div className="space-y-1 max-h-28 overflow-y-auto">
               {stashItems.map((st) => (
                 <div key={st.oid + st.ref} className="flex items-center gap-1.5 text-[12px]">
                   <span className="font-mono text-accent shrink-0">{st.ref}</span>
                   <span className="truncate flex-1 text-text">{st.message}</span>
-                  <button type="button" onClick={() => void runStash("pop", st)} className="text-accent hover:underline cursor-pointer shrink-0">복원</button>
-                  <button type="button" onClick={() => { setDropTarget(st); setDropOpen(true); }} className="text-faint hover:text-danger cursor-pointer shrink-0">삭제</button>
+                  <button type="button" disabled={stashDisabled} onClick={() => void runStash("pop", st)} className="text-accent hover:underline cursor-pointer shrink-0">복원</button>
+                  <button type="button" disabled={stashDisabled} onClick={() => { setDropTarget(st); setDropOpen(true); }} className="text-faint hover:text-danger cursor-pointer shrink-0">삭제</button>
                 </div>
               ))}
             </div>
@@ -972,8 +1006,11 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
         open={dropOpen}
         onOpenChange={setDropOpen}
         title="스태시 삭제"
-        description={`${dropTarget?.ref ?? ""} (${dropTarget?.oid.slice(0, 8) ?? ""}) "${dropTarget?.message ?? ""}" 스태시에 저장된 변경을 삭제합니다. 복원하지 않은 변경은 되찾을 수 없습니다.`}
+        description={dropTarget && (stashState.error || !currentStash(dropTarget))
+          ? "목록이 달라졌거나 현재 상태를 확인할 수 없습니다. 창을 닫고 목록을 다시 확인하세요."
+          : `${dropTarget?.ref ?? ""} (${dropTarget?.oid.slice(0, 8) ?? ""}) "${dropTarget?.message ?? ""}" 스태시에 저장된 변경을 삭제합니다. 복원하지 않은 변경은 되찾을 수 없습니다.`}
         confirmLabel="스태시 삭제"
+        disabled={stashDisabled || !dropTarget || !currentStash(dropTarget)}
         danger
         onConfirm={async () => {
           if (dropTarget) await runStash("drop", dropTarget);

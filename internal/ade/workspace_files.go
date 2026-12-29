@@ -196,7 +196,7 @@ type workspaceFilePreview struct {
 	Truncated bool    `json:"truncated,omitempty"`
 }
 
-func workspaceFile(root *os.File, path string) (workspaceFilePreview, error) {
+func workspaceFile(root *os.File, path string, edit bool) (workspaceFilePreview, error) {
 	data, size, err := readWorkspaceBytes(root, path, workspaceFileLimit)
 	result := workspaceFilePreview{Path: path, Size: size}
 	if errors.Is(err, errWorkspaceLarge) {
@@ -214,7 +214,7 @@ func workspaceFile(root *os.File, path string) (workspaceFilePreview, error) {
 		return result, nil
 	}
 	etag := fileContentETag(data)
-	if len(data) > workspaceTextPreview {
+	if !edit && len(data) > workspaceTextPreview {
 		size := workspaceTextPreview
 		for !utf8.RuneStart(data[size]) {
 			size--
@@ -223,7 +223,12 @@ func workspaceFile(root *os.File, path string) (workspaceFilePreview, error) {
 		result.Truncated = true
 	}
 	text := string(data)
-	result.Kind, result.Text, result.Content = "text", &text, &text
+	result.Kind, result.Content = "text", &text
+	// Normal previews retain the original response. The editor needs one
+	// complete copy, not two copies of a potentially 1 MiB document.
+	if !edit {
+		result.Text = &text
+	}
 	if !result.Truncated {
 		result.ETag = etag
 	}
@@ -423,7 +428,7 @@ func workspaceFileQuery(r *http.Request, tree bool) (path, cursor string, err er
 		return "", "", errWorkspacePath
 	}
 	for key, values := range query {
-		if len(values) != 1 || (key != "path" && !(tree && key == "cursor")) {
+		if len(values) != 1 || (key != "path" && !(tree && key == "cursor") && !(!tree && key == "view" && values[0] == "edit")) {
 			return "", "", errWorkspacePath
 		}
 	}
@@ -518,7 +523,7 @@ func (s *State) fileRoutes(mux *http.ServeMux) {
 			return
 		}
 		defer root.Close()
-		preview, err := workspaceFile(root, path)
+		preview, err := workspaceFile(root, path, r.URL.Query().Get("view") == "edit")
 		if err != nil {
 			writeWorkspaceFileError(w, err)
 			return

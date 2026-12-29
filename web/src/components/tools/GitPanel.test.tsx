@@ -177,3 +177,26 @@ it("keeps the newest generated proposal and clears its draft only after a succes
   await click("커밋");
   expect(field().value).toBe("");
 });
+
+it("distinguishes a failed stash read from empty, refreshes with status and disables stale operations", async () => {
+  let mode = "fail";
+  override = ({ url }) => !url.endsWith("/git/stash") ? undefined :
+    mode === "fail" ? new Response("offline", { status: 503 }) : mode === "empty" ? { items: [] } : undefined;
+  await show();
+  await click("Stash 관리");
+  expect(get('[role=alert]').textContent).toContain("스태시 목록을 불러오지 못했습니다");
+  expect(document.body.textContent).not.toContain("저장된 스태시가 없습니다");
+  mode="ready";
+  await click("다시 시도");
+  expect(button("복원").disabled).toBe(false);
+  mode="fail";
+  await click("새로고침");
+  expect(get('[role=alert]').textContent).toContain("마지막 확인");
+  expect(document.body.textContent).toContain("임시");
+  expect(button("복원").disabled && button("삭제").disabled).toBe(true);
+  await click("삭제");
+  expect(writes().filter((c) => c.body.action !== "list")).toHaveLength(0);
+  mode="empty";
+  await click("다시 시도");
+  expect(document.body.textContent).toContain("저장된 스태시가 없습니다.");
+});
