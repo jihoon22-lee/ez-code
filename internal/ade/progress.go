@@ -30,8 +30,10 @@ const progressStopTime = 15_000
 
 // progressListLag is how long, in ms, a Provider may go on listing a session as
 // active after it told the end of its run. OpenCode takes it from the list when
-// all that belongs to the run is over, which takes a moment on a busy machine.
-const progressListLag = 3000
+// all that belongs to the run is over, the command of a stopped agent too. That
+// has taken more than 8 s on a busy machine. A new run is told by the stream, so
+// the list only counts sooner when the stream could have missed that.
+const progressListLag = 30_000
 
 // progressLookLimit bounds how long a planned look is put off, so that a clock
 // set back does not stop the updates for as long.
@@ -182,8 +184,9 @@ func (s *State) heardProgress(key string) {
 // justEnded reports whether a session that a list read since the time given
 // names as active had ended by then: the stream would have told of a new run.
 func (s *State) justEnded(key string, since int64) bool {
-	r := s.progress[key]
-	return r != nil && since-r.over < progressListLag && !executing(s.sessions[key].Status)
+	r, row := s.progress[key], s.sessions[key]
+	// Nothing is heard of a session without a row.
+	return r != nil && row.Key != "" && since-r.over < progressListLag && !executing(row.Status)
 }
 
 // observeProgressRow takes in the status a list read gave a session, before
