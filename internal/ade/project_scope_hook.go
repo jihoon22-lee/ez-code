@@ -94,7 +94,19 @@ func (b *surfaceBroker) nativeProjectScope(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "scope unavailable", http.StatusConflict)
 		return
 	}
+	// OpenCode names the parts of a command, without the "cd" between them. The
+	// plugin sends the whole one. An earlier file of it does not, and it keeps
+	// the latest ones only.
+	call := toolCall{in.Session, in.Message, in.Call}
+	known := p.calls.get(call)
+	if in.Action == "shell" && in.Command == "" {
+		known = p.calledWith(r.Context(), call)
+		in.Command, in.Workdir = known.command, known.workdir
+	}
 	paths := resolveScopePaths(shellpaths.Place{Dir: in.Directory, Home: p.toolHome(), Command: in.Command, Workdir: in.Workdir}, in.Action, in.Resources)
+	if in.Action == "shell" && in.Command == "" {
+		paths.uncertain = true
+	}
 	// External file tools already made a separate external_directory
 	// request for absolute paths outside the location. Check relative and
 	// nested paths here (including symlinks leading out of the location).
@@ -102,8 +114,11 @@ func (b *surfaceBroker) nativeProjectScope(w http.ResponseWriter, r *http.Reques
 		paths = paths.internalFiles(in.Directory, in.Resources)
 	}
 	decision := "pass"
-	if b.state.boundaryRequired(r.Context(), row, root, in.Action, paths) {
+	if b.state.boundaryRequired(r.Context(), row, root, in.Action, paths, known.once) {
 		decision = "ask"
+		if in.Command != "" {
+			p.calls.know(call, in.Command, in.Workdir)
+		}
 	}
 	writeJSON(w, obj{"text": decision})
 }
@@ -144,33 +159,57 @@ func (paths scopePaths) internalFiles(directory string, resources []string) scop
 	return paths
 }
 
-func (s *State) boundaryRequired(ctx context.Context, row Session, root, action string, paths scopePaths) bool {
+// boundaryNeeds are the other Projects a request uses that nothing the user
+// allowed covers, and whether nobody can tell if it uses more. once has what
+// the user allowed for this one call of a tool, "" for folders nobody can tell.
+// The question to the user and the answer to the hook both follow from it.
+func (s *State) boundaryNeeds(ctx context.Context, row Session, root, action string, paths scopePaths, once []string) (targets []scopeOwner, unknown bool) {
 	st := s.projectScope
-	generation := st.generation.Load()
-	if paths.uncertain {
-		st.mu.Lock()
-		defer st.mu.Unlock()
-		for _, owner := range st.owners {
-			if owner.id != row.Project {
-				return true
-			}
-		}
-		return false
-	}
 	session := st.applied(root)
-	for _, path := range paths.paths {
-		target, ok := st.ownerOf(path)
-		if !ok || target.id == row.Project {
-			continue
-		}
-		if sessionCovers(session, action, target, path) {
-			continue
-		}
-		if !s.projectGrantCovers(ctx, row, target, action) {
-			return true
+	st.mu.Lock()
+	allowed := func(target, kind string) bool {
+		return !row.ReadOnlyReview && st.allowedLocked(row.Project, target, kind)
+	}
+	uses := st.foreignUsesLocked(row.Project, paths)
+	// The consent for what nobody can tell is one for commands.
+	if paths.uncertain && !slices.Contains(once, "") && !(action == "shell" && allowed("", accessUnknown)) {
+		for _, owner := range st.owners {
+			unknown = unknown || owner.id != row.Project
 		}
 	}
-	return st.generation.Load() != generation
+	uses = slices.DeleteFunc(uses, func(use foreignUse) bool {
+		return slices.Contains(once, use.owner.id) || allowed(use.owner.id, accessUse)
+	})
+	st.mu.Unlock()
+	covered := map[scopeOwner]bool{}
+	for _, use := range uses {
+		if slices.Contains(targets, use.owner) || sessionCovers(session, action, use.owner, use.path) {
+			continue
+		}
+		given, looked := covered[use.owner]
+		if !looked {
+			given = s.projectGrantCovers(ctx, row, use.owner, action)
+			covered[use.owner] = given
+		}
+		if !given {
+			targets = append(targets, use.owner)
+		}
+	}
+	return targets, unknown
+}
+
+// boundaryRequired reports whether the user has to be asked before a tool is
+// used. A consent that is taken back at the same time counts.
+func (s *State) boundaryRequired(ctx context.Context, row Session, root, action string, paths scopePaths, once []string) bool {
+	st := s.projectScope
+	for range 3 {
+		generation := st.generation.Load()
+		targets, unknown := s.boundaryNeeds(ctx, row, root, action, paths, once)
+		if st.generation.Load() == generation {
+			return unknown || len(targets) > 0
+		}
+	}
+	return true
 }
 
 func sessionCovers(grants []scopeGrant, action string, target scopeOwner, path string) bool {

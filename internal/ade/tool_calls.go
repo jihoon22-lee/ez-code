@@ -67,12 +67,26 @@ func (m *callMemory) know(call toolCall, command, workdir string) {
 	m.change(call, func(known *calledTool) { known.command, known.workdir, known.read = command, workdir, true })
 }
 
-// allow lets one call use what the user was asked about. nil takes it back.
-func (m *callMemory) allow(call toolCall, once []string) {
-	m.change(call, func(known *calledTool) { known.once = once })
+// allow lets one call use what the user was just asked about, besides what it
+// may already. undo takes that back.
+func (m *callMemory) allow(call toolCall, once ...string) (undo func()) {
+	var added []string
+	m.change(call, func(known *calledTool) {
+		for _, target := range once {
+			if !slices.Contains(known.once, target) {
+				added = append(added, target)
+			}
+		}
+		known.once = slices.Concat(known.once, added)
+	})
+	return func() {
+		m.change(call, func(known *calledTool) {
+			known.once = slices.DeleteFunc(slices.Clone(known.once), func(target string) bool { return slices.Contains(added, target) })
+		})
+	}
 }
 
-// command is the whole command of a call of the shell tool. The plugin sends it
+// calledWith is the whole command of a call of the shell tool. The plugin sends it
 // with its question. Without the plugin, or after a restart, it is in the
 // message, which Native has written by the time it asks.
 func (p *Provider) calledWith(ctx context.Context, call toolCall) calledTool {

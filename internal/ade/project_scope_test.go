@@ -152,6 +152,14 @@ func (n *scopeNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			listed = append(listed, copyOf(message))
 		}
 		reply(listed)
+	case len(parts) == 4 && parts[2] == "message" && r.Method == http.MethodGet:
+		for _, message := range n.messages[parts[1]] {
+			if message["id"] == parts[3] {
+				reply(copyOf(message))
+				return
+			}
+		}
+		http.NotFound(w, r)
 	case len(parts) == 3 && parts[2] == "prompt" && r.Method == http.MethodPost:
 		n.bodies = append(n.bodies, copyOf(body).(obj))
 		n.prompts++

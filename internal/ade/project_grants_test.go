@@ -96,7 +96,7 @@ func TestProjectConsentRequiresAConfirmedCardAndIsDirectional(t *testing.T) {
 		t.Fatal("reused an old card")
 	}
 	mustAsk := func(row Session, action, resource string) bool {
-		return f.s.boundaryRequired(t.Context(), row, row.Key, action, resolveScopePaths(shellpaths.Place{Dir: f.w1}, action, []string{resource}))
+		return f.s.boundaryRequired(t.Context(), row, row.Key, action, resolveScopePaths(shellpaths.Place{Dir: f.w1}, action, []string{resource}), nil)
 	}
 	other := f.row
 	other.Key = "one~other"
@@ -162,7 +162,7 @@ func TestHookSessionGrantKeepsItsFolderWhenAnotherProjectIsAdded(t *testing.T) {
 	}
 	st := f.s.projectScope
 	mustAsk := func(path string) bool {
-		return f.s.boundaryRequired(t.Context(), f.row, f.row.Key, "read", scopePaths{paths: []string{path}})
+		return f.s.boundaryRequired(t.Context(), f.row, f.row.Key, "read", scopePaths{paths: []string{path}}, nil)
 	}
 	third := filepath.Join(dir, "nested")
 	f.s.projects["c"] = Project{ID: "c", Workspaces: []Workspace{{ID: "c1", Directory: third}}}
