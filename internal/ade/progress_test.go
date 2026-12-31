@@ -1051,6 +1051,28 @@ func TestFailureAfterIdleListIsNotAnnouncedAsSuccess(t *testing.T) {
 	})
 }
 
+// On a busy computer the list that finds a session at work can be taken in when
+// the run is over, and before the stream has told of either. The user has not
+// seen that end.
+func TestAnEndToldLateIsNews(t *testing.T) {
+	for outcome, want := range map[string]progress.State{"failed": progress.Failed, "succeeded": progress.Done} {
+		h, inbox := progressHarness(t, "2.4.3", "ses_late")
+		now := time.Now().UnixMilli()
+		tell := func(typ string, at int64) {
+			h.s.nativeEvent(context.Background(), h.p, obj{"type": typ, "created": float64(at), "data": obj{"sessionID": "ses_late", "error": obj{"message": "fixture refusal"}}})
+		}
+		h.s.save(h.p, obj{"id": "ses_late", "title": "작업"}, "running", nil)
+		tell("session.execution.started", now-285)
+		tell("session.execution."+outcome, now-146)
+		if got := h.summary(h.key); got.State != want || got.Outcome != outcome || got.Started != now-285 || got.Ended != now-146 {
+			t.Errorf("%s: %+v", outcome, got)
+		}
+		if len(inbox) != 1 {
+			t.Errorf("%s: %d notifications", outcome, len(inbox))
+		}
+	}
+}
+
 // Even when an agent's start, input and result are delivered together,
 // its first concrete action must reach the session list.
 func TestFirstToolIsVisibleInABatch(t *testing.T) {

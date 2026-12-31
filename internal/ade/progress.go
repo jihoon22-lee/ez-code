@@ -192,7 +192,9 @@ func (s *State) observeProgressRow(row Session) {
 	r, now := s.progress[row.Key], time.Now().UnixMilli()
 	switch {
 	case executing(row.Status):
-		r = s.progressOf(row, now)
+		// The end of the run it is at is news. On a busy computer that can be
+		// before now, and the stream is yet to tell of it.
+		r = s.progressOf(row, 1)
 		r.cut = false
 		// A list can beat the start of a run caused by a stopped
 		// agent returning. Opening it here would discard the agents,
