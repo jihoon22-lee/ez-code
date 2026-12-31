@@ -24,6 +24,11 @@ export function workspaceLabel(ws: Workspace): string {
   return ws.branch && ws.branch !== base ? `${ws.branch} · ${base}` : base;
 }
 
+/** The workspace at the project's own directory, else the first. */
+export function primaryWorkspace(project: Project): Workspace | undefined {
+  return project.workspaces.find((w) => w.directory === project.directory) ?? project.workspaces[0];
+}
+
 /** The name of a model without its provider's: "anthropic/claude-sonnet-4-5" reads "claude-sonnet-4-5". */
 export function modelLabel(id: string): string {
   return id.includes("/") ? id.slice(id.indexOf("/") + 1) : id;

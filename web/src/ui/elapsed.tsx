@@ -2,7 +2,7 @@
 // is its text, so it draws again only when that text changes.
 import { useSyncExternalStore } from "react";
 import { daemonNow } from "../lib/daemon-clock";
-import { durationText } from "../lib/progress";
+import { durationText, shortDuration } from "../lib/progress";
 import { formatRelativeTime } from "../lib/utils";
 
 const readers = new Set<() => void>();
@@ -37,9 +37,9 @@ export function useTimeText(text: (now: number) => string): string {
   return useSyncExternalStore(onTick, read, read);
 }
 
-/** How long something has gone on. */
-export function Elapsed({ since, className }: { since: number; className?: string }) {
-  const text = useTimeText((time) => durationText(time - since));
+/** How long something has gone on. `short`: only the largest unit, as in "6분". */
+export function Elapsed({ since, short, className }: { since: number; short?: boolean; className?: string }) {
+  const text = useTimeText((time) => (short ? shortDuration : durationText)(time - since));
   return <span className={className}>{text}</span>;
 }
 

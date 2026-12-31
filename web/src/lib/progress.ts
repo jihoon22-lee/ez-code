@@ -19,6 +19,9 @@ export type ProgressGroup = (typeof PROGRESS_GROUPS)[number]["id"];
 
 export const GROUP_LABEL = Object.fromEntries(PROGRESS_GROUPS.map((g) => [g.id, g.label])) as Record<ProgressGroup, string>;
 
+/** What ended, well or not, and was not looked at yet. */
+export const DONE_LABEL = "확인할 결과";
+
 /** A session's group and its place there: the smaller `at` comes first. */
 export interface ProgressPlace {
   group: ProgressGroup;
@@ -69,6 +72,14 @@ export function placeOf(s: ProgressSummary): ProgressPlace | undefined {
     default:
       return undefined;
   }
+}
+
+/**
+ * Whether the row of a session says more than its title: what it does, asks or
+ * waits for, or why it stopped. That it is done is told by its dot.
+ */
+export function hasSecondLine(place: ProgressPlace): boolean {
+  return place.group !== "done";
 }
 
 /** Whether the session works, whatever it waits for meanwhile. */
@@ -190,6 +201,11 @@ export function durationText(ms: number): string {
   return hours % 24 ? `${days}일 ${hours % 24}시간` : `${days}일`;
 }
 
+/** Its largest unit: "8초", "1분", "6분", "1시간". */
+export function shortDuration(ms: number): string {
+  return durationText(ms).split(" ")[0];
+}
+
 /** "14:30" today, "12월 26일 14:30" on another day; on the clock of this browser. */
 export function whenText(at: number, now = Date.now()): string {
   const day = (ms: number) => new Date(ms).toLocaleDateString("ko-KR", { month: "long", day: "numeric" });
@@ -204,7 +220,7 @@ export const QUIET_AFTER_MS = 3 * 60_000;
 export function quietText(s: ProgressSummary, now: number): string {
   if (!s.signal || !atWork(s) || s.wait) return "";
   const quiet = now - s.signal;
-  return quiet < QUIET_AFTER_MS ? "" : `${durationText(quiet).split(" ")[0]}째 새 신호 없음`;
+  return quiet < QUIET_AFTER_MS ? "" : `${shortDuration(quiet)}째 새 신호 없음`;
 }
 
 export interface Remark {

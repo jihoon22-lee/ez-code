@@ -5,7 +5,7 @@ import { componentFixture, pending, project } from "../../../tests/component-fix
 import type { ProjectWork, TaskRow } from "../../lib/work";
 import { useAppStore } from "../../store/app-store";
 import { useBriefWork, useListedTasks, useListedNotes, useWork, useWorkStore } from "../../store/work";
-import { WorkNav } from "../SidebarRows";
+import { SidebarViews } from "../SidebarHead";
 import { OverviewTasks } from "./OverviewTasks";
 
 const tasks: TaskRow[] = Array.from({ length: 6 }, (_, i) => ({
@@ -38,7 +38,7 @@ function Brief({ day }: { day: string }) {
 
 it("shares a brief read between the sidebar and overview and promotes it only when a tool opens", async () => {
   useAppStore.setState({ authState: "authenticated", projects: [project, { ...project, id: "q" }] });
-  await render(<><WorkNav active={false} /><OverviewTasks told={new Set(["seen"])} /></>);
+  await render(<><SidebarViews touch={false} /><OverviewTasks told={new Set(["seen"])} /></>);
   expect(reads()).toHaveLength(1);
   expect(reads()[0].url).toMatch(/^\/api\/work\?overview=\d{4}-\d{2}-\d{2}$/);
   await act(async () => answer.resolve({ projects: [compact, duplicate] }));

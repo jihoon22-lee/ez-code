@@ -4,7 +4,6 @@ import type { Project, Provider, Session, Workspace } from "../types";
 import {
   buildProjectMenu,
   buildWorkspaceMenu,
-  primaryWorkspace,
   unregisterBlock,
   type ProjectMenuActions,
   type ProjectMenuState,
@@ -86,16 +85,6 @@ describe("unregisterBlock", () => {
     expect(unregisterBlock(project(), [], [ready])).toBeUndefined();
     expect(unregisterBlock(project(), [], [{ ...ready, lifecycle: "restarting" } as Provider])).toMatch(/OpenCode/);
     expect(unregisterBlock(project(), [], [{ ...ready, health: { api: false } } as Provider])).toMatch(/확인할 수 없습니다/);
-  });
-});
-
-describe("primaryWorkspace", () => {
-  it("prefers the project's own directory, then the first", () => {
-    const a = ws({ id: "a", directory: "/r/wt" });
-    const b = ws({ id: "b", directory: "/r/app" });
-    expect(primaryWorkspace(project({ workspaces: [a, b] }))?.id).toBe("b");
-    expect(primaryWorkspace(project({ workspaces: [a] }))?.id).toBe("a");
-    expect(primaryWorkspace(project({ workspaces: [] }))).toBeUndefined();
   });
 });
 

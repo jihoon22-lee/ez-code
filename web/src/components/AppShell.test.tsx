@@ -60,14 +60,15 @@ it("restores a session and returns to the overview without changing the user's s
   await settle();
   expect(connectEventStream).toHaveBeenLastCalledWith([session.key]);
   expect(get("[data-session-key]").getAttribute("data-session-key")).toBe(session.key);
-  const filter = get<HTMLInputElement>('[aria-label="프로젝트 및 세션 필터"]');
+  await click("찾기");
+  const filter = get<HTMLInputElement>('[aria-label="프로젝트와 세션 찾기"]');
   await input(filter, "점검");
   await click("전체 프로젝트로 이동");
   expect(useUI.getState().mainView).toBe("overview");
   expect(connectEventStream).toHaveBeenLastCalledWith([]);
   expect(filter.value).toBe("점검");
-  await click("검색어 지우기");
-  expect(filter.value).toBe("");
+  await click("찾기 끝내기");
+  expect(useUI.getState().sidebarQuery).toBe("");
   await click("새 세션");
   expect(useUI.getState().mainView).toBe("draft");
   await click("전체 프로젝트로 이동");

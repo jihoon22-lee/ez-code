@@ -1,51 +1,37 @@
-import { useRemovalImpact } from "../store/removal-impact";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { BarChart3, CalendarClock, FolderPlus, LayoutGrid, Pin, Search, Stethoscope, X } from "lucide-react";
 import { focusedView, visibleKeys } from "../lib/pane-layout";
-import { buildSessionForest, matchWithAncestors } from "../lib/session-forest";
-import type { ListedSession } from "../lib/session-list";
-import type { Project, Workspace } from "../lib/types";
+import { buildSessionForest } from "../lib/session-forest";
+import { hasWords, inPlace, rowHeight, searchText, searchWords, shiftOf, sidebarRows, sortProjects } from "../lib/sidebar-rows";
+import type { Project } from "../lib/types";
 import { cn, workspaceLabel } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
 import { unsavedLossNotice, useDirtyEditors } from "../store/editor-buffers";
 import { unregisterProject } from "../store/project-actions";
-import { projectMenu, workspaceMenu } from "../store/project-menu";
+import { projectMenu } from "../store/project-menu";
+import { useRemovalImpact } from "../store/removal-impact";
+import { useTallRows } from "../store/session-lists";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
 import { ConfirmDialog } from "../ui/confirm-dialog";
-import { NavButton, ProjectHeaderRow, SessionItemRow, StatusStrip, WorkNav, WorkspaceRow } from "./SidebarRows";
-
-type SidebarRow =
-  | { kind: "project"; key: string; project: Project; rootCount: number; roots: string; collapsed: boolean }
-  | { kind: "workspace"; key: string; label: string; directory: string; projectId: string; workspace: Workspace }
-  | { kind: "session"; key: string; session: string; provider: string; depth: number; childCount: number; below: number; expanded: boolean }
-  | { kind: "empty"; key: string };
+import { useCoarsePointer } from "../ui/use-coarse-pointer";
+import { useHeld } from "../ui/use-held";
+import { SidebarFoot, SidebarTools, SidebarViews } from "./SidebarHead";
+import { EmptyRow, PinnedHeading, ProjectRow, SessionItemRow } from "./SidebarRows";
 
 export const LeftSidebar = memo(function LeftSidebar({ mobile }: { mobile?: boolean }) {
   const projects = useAppStore((s) => s.projects);
-  const providers = useAppStore((s) => s.providers);
-  // Which sessions there are and in which order; what each is at is up to its row.
-  const listed = useAppStore((s) => s.listed);
+  const coarse = useCoarsePointer();
+  const touch = Boolean(mobile) || coarse;
 
   const mainView = useUI((s) => s.mainView);
-  const collection = useUI((s) => s.collection);
   const layout = useUI((s) => s.layout);
-  const sidebarQuery = useUI((s) => s.sidebarQuery);
-  const sidebarFilter = useUI((s) => s.sidebarFilter);
-  const collapsedProjects = useUI((s) => s.collapsedProjects);
-  const pinnedSessions = useUI((s) => s.pinnedSessions);
-  const expandedSessions = useUI((s) => s.expandedSessions);
-
-  const openOverview = useUI((s) => s.openOverview);
-  const openCollection = useUI((s) => s.openCollection);
-  const openUsage = useUI((s) => s.openUsage);
-  const openDiagnostics = useUI((s) => s.openDiagnostics);
-  const openSchedules = useUI((s) => s.openSchedules);
-  const setSidebarQuery = useUI((s) => s.setSidebarQuery);
-  const setSidebarFilter = useUI((s) => s.setSidebarFilter);
-  const setAddProjectOpen = useUI((s) => s.setAddProjectOpen);
-  const sidebarReveal = useUI((s) => s.sidebarReveal);
+  const query = useUI((s) => s.sidebarQuery);
+  const archived = useUI((s) => s.sidebarFilter === "archived");
+  const folded = useUI((s) => s.collapsedProjects);
+  const pinned = useUI((s) => s.pinnedSessions);
+  const unfolded = useUI((s) => s.expandedSessions);
+  const reveal = useUI((s) => s.sidebarReveal);
 
   const [unregisterTarget, setUnregisterTarget] = useState<Project | null>(null);
   const unregisterImpact = useRemovalImpact(unregisterTarget ? { project: unregisterTarget.id } : null);
@@ -63,11 +49,7 @@ export const LeftSidebar = memo(function LeftSidebar({ mobile }: { mobile?: bool
           : undefined,
       )
     : "";
-  /** Row shown by "사이드바에서 보기", flashed for a moment. */
-  const [flashKey, setFlashKey] = useState("");
-
-  const providerNames = useMemo(() => new Map(providers.map((p) => [p.id, p.name])), [providers]);
-  const treeScrollRef = useRef<HTMLDivElement>(null);
+  const menuOf = useCallback((project: Project) => projectMenu(project, setUnregisterTarget), []);
 
   // Sessions on screen: the focused pane's is highlighted strongly, the other
   // pane's subtly.
@@ -77,277 +59,152 @@ export const LeftSidebar = memo(function LeftSidebar({ mobile }: { mobile?: bool
     [mainView, layout, focusedKey],
   );
 
-  const pinnedCount = useMemo(() => listed.filter((s) => !s.archived && pinnedSessions[s.key]).length, [listed, pinnedSessions]);
+  // Which sessions there are and in which order, and which have a second line;
+  // what each is at is up to its row. Both stay as they are while the user's
+  // hand is on the list, so that no row slips under the pointer.
+  const listed = useAppStore((s) => s.listed);
+  const tall = useTallRows();
+  const now = useMemo(() => ({ listed, tall }), [listed, tall]);
+  const listRef = useRef<HTMLDivElement>(null);
+  const seen = useHeld(listRef, now);
+  // What the user does to a session shows at once all the same.
+  const sessions = useMemo(() => (seen.listed === listed ? listed : inPlace(seen.listed, listed)), [seen, listed]);
 
-  const sortedProjects = useMemo(() => {
-    return [...projects].sort((a, b) => {
-      if (Boolean(a.favorite) !== Boolean(b.favorite)) return a.favorite ? -1 : 1;
-      if ((a.order ?? 0) !== (b.order ?? 0)) return (a.order ?? 0) - (b.order ?? 0);
-      return a.name.localeCompare(b.name);
-    });
-  }, [projects]);
-
-  const query = sidebarQuery.trim().toLowerCase();
-  const showArchived = sidebarFilter === "archived";
-
-  // The tree is built from the active or archived partition first, then the
-  // query keeps matches together with their ancestors.
-  const forest = useMemo(() => buildSessionForest(listed.filter((s) => Boolean(s.archived) === showArchived)), [listed, showArchived]);
-  // Titles change while a session works; the list only when that changes who matches.
-  const matching = useAppStore((s) => {
-    if (!query) return "";
-    const names = new Map(s.projects.map((p) => [p.id, p.name]));
+  const forest = useMemo(() => buildSessionForest(sessions.filter((s) => Boolean(s.archived) === archived)), [sessions, archived]);
+  const words = useMemo(() => searchWords(query), [query]);
+  // Titles change while a session works; the list only when that changes who is found.
+  const foundKeys = useAppStore((s) => {
+    if (!words.length) return "";
+    const project = new Map(s.projects.map((p) => [p.id, p]));
+    const provider = new Map(s.providers.map((p) => [p.id, p.name]));
     return s.sessions
-      .filter((x) => `${x.title} ${names.get(x.project) ?? ""} ${x.model ?? ""} ${x.provider}`.toLowerCase().includes(query))
+      .filter((x) => hasWords(searchText(x, project.get(x.project), provider.get(x.provider) ?? ""), words))
       .map((x) => x.key)
       .join("\n");
   });
-  const filter = useMemo(() => {
-    if (!query) return null;
-    const keys = new Set(matching.split("\n"));
-    return matchWithAncestors(forest, (s) => keys.has(s.key));
-  }, [forest, query, matching]);
-
-  const rootsByProject = useMemo(() => {
-    const map = new Map<string, ListedSession[]>();
-    for (const r of forest.roots) {
-      if (filter && !filter.visible.has(r.key)) continue;
-      const list = map.get(r.project) ?? [];
-      list.push(r);
-      map.set(r.project, list);
-    }
-    return map;
-  }, [forest, filter]);
-
-  const visibleProjects = useMemo(() => {
-    if (!query) return sortedProjects;
-    return sortedProjects.filter((p) => p.name.toLowerCase().includes(query) || (rootsByProject.get(p.id)?.length ?? 0) > 0);
-  }, [sortedProjects, query, rootsByProject]);
-
-  const flatRows = useMemo<SidebarRow[]>(() => {
-    const out: SidebarRow[] = [];
-    const pushSession = (s: ListedSession, depth: number) => {
-      const kids = (forest.children.get(s.key) ?? []).filter((c) => !filter || filter.visible.has(c.key));
-      const expanded = kids.length > 0 && (Boolean(expandedSessions[s.key]) || Boolean(filter?.expand.has(s.key)));
-      const below = kids.length > 0 ? forest.descendants(s.key).length : 0;
-      out.push({ kind: "session", key: `s:${s.key}`, session: s.key, provider: s.provider, depth, childCount: kids.length, below, expanded });
-      if (expanded) for (const c of kids) pushSession(c, depth + 1);
-    };
-    for (const project of visibleProjects) {
-      const roots = rootsByProject.get(project.id) ?? [];
-      const collapsed = Boolean(collapsedProjects[project.id]);
-      out.push({
-        kind: "project",
-        key: `p:${project.id}`,
-        project,
-        rootCount: roots.length,
-        roots: collapsed ? roots.map((r) => r.key).join("\n") : "",
-        collapsed,
-      });
-      if (collapsed) continue;
-      if (roots.length === 0) {
-        out.push({ kind: "empty", key: `e:${project.id}` });
-        continue;
-      }
-      const multiWS = project.workspaces.length > 1;
-      for (const ws of project.workspaces) {
-        if (multiWS) {
-          out.push({ kind: "workspace", key: `w:${ws.id}`, label: workspaceLabel(ws), directory: ws.directory, projectId: project.id, workspace: ws });
-        }
-        for (const r of roots) if (r.workspace === ws.id) pushSession(r, 0);
-      }
-    }
-    return out;
-  }, [visibleProjects, rootsByProject, collapsedProjects, forest, filter, expandedSessions]);
+  const found = useMemo(() => new Set(foundKeys.split("\n")), [foundKeys]);
+  const sorted = useMemo(() => sortProjects(projects), [projects]);
+  const rows = useMemo(
+    () => sidebarRows({ projects: sorted, forest, archived, words, found, pinned, folded, unfolded, tall: seen.tall }),
+    [sorted, forest, archived, words, found, pinned, folded, unfolded, seen.tall],
+  );
 
   // A shown sub-agent hidden in a collapsed parent highlights the nearest
   // visible ancestor instead.
   const highlight = useMemo(() => {
     const shown = new Set<string>();
-    for (const r of flatRows) if (r.kind === "session") shown.add(r.session);
+    for (const r of rows) if (r.kind === "session") shown.add(r.session);
     const resolve = (key: string) => {
       if (!key || shown.has(key)) return key;
       return forest.ancestors(key).find((a) => shown.has(a)) ?? key;
     };
     return { focused: resolve(focusedKey), others: new Set([...otherVisible].map(resolve)) };
-  }, [flatRows, forest, focusedKey, otherVisible]);
+  }, [rows, forest, focusedKey, otherVisible]);
 
-  const rowKey = useCallback((i: number) => flatRows[i]?.key ?? i, [flatRows]);
-  const sidebarVirtualizer = useVirtualizer({
-    count: flatRows.length,
-    getScrollElement: () => treeScrollRef.current,
-    estimateSize: (i) => {
-      const row = flatRows[i];
-      if (row?.kind === "session") return row.depth > 0 ? 30 : 48;
-      return row?.kind === "project" ? 36 : 26;
-    },
+  // Every row has the height it is told to have, so the places of all are
+  // known before any is drawn. They are worked out anew when this changes.
+  const rowKey = useCallback((i: number) => (touch ? "touch " : "") + (rows[i]?.key ?? i), [rows, touch]);
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => listRef.current,
+    estimateSize: (i) => (rows[i] ? rowHeight(rows[i], touch) : 0),
     getItemKey: rowKey,
     overscan: 4,
   });
 
-  const menuOf = useCallback((project: Project) => projectMenu(project, setUnregisterTarget), []);
+  // Sessions that start, end or come above what the user looks at do not move
+  // it. Folding does: what was pressed stays, and the rest makes room.
+  const drawn = useRef({ rows, touch, folded, unfolded, query, archived });
+  useLayoutEffect(() => {
+    const was = drawn.current;
+    drawn.current = { rows, touch, folded, unfolded, query, archived };
+    const list = listRef.current;
+    if (!list || was.rows === rows) return;
+    if (was.query !== query || was.archived !== archived) list.scrollTop = 0;
+    else if (list.scrollTop > 0 && was.touch === touch && was.folded === folded && was.unfolded === unfolded) {
+      const by = shiftOf(was.rows, rows, touch, list.scrollTop, list.scrollTop + list.clientHeight);
+      if (by) list.scrollTop += by;
+    }
+  }, [rows, touch, folded, unfolded, query, archived]);
 
-  // "사이드바에서 보기": scroll to the row and flash it.
+  // "사이드바에서 보기": scroll to the row and flash it for a moment.
+  const [flashKey, setFlashKey] = useState("");
   const handledReveal = useRef(0);
   const flashTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(flashTimer.current), []);
   useEffect(() => {
-    if (!sidebarReveal || sidebarReveal.seq === handledReveal.current) return;
-    const index = flatRows.findIndex((r) => r.kind === "session" && r.session === sidebarReveal.key);
+    if (!reveal || reveal.seq === handledReveal.current) return;
+    const index = rows.findIndex((r) => r.kind === "session" && r.session === reveal.key);
     if (index < 0) {
-      // The user's own search or archive filter hides the row. Say so and let
-      // them decide; their filter is never reset for them.
-      handledReveal.current = sidebarReveal.seq;
-      const revealed = useAppStore.getState().sessionsByKey[sidebarReveal.key];
-      if (!revealed) return;
-      const byArchive = Boolean(revealed.archived) !== showArchived;
+      // It came while the list is held: its row will be there in a moment.
+      if (seen !== now && !seen.listed.some((s) => s.key === reveal.key)) return;
+      // The user's own search or the archive hides the row. Say so and let
+      // them decide; what they set is never reset for them.
+      handledReveal.current = reveal.seq;
+      const session = useAppStore.getState().sessionsByKey[reveal.key];
+      if (!session) return;
+      const elsewhere = Boolean(session.archived) !== archived;
       toast(
-        "목록 필터 때문에 사이드바에서 보이지 않습니다",
+        "지금 목록에는 보이지 않는 세션입니다",
         "info",
-        byArchive ? "보관함 보기와 활성 보기 중 다른 쪽에 있는 세션입니다." : "검색어와 일치하지 않는 세션입니다.",
+        !elsewhere ? "찾는 말과 맞지 않습니다." : session.archived ? "보관함에 있습니다." : "지금은 보관한 세션만 보고 있습니다.",
         {
-          label: "필터 해제하고 보기",
+          label: "목록에서 보기",
           run: () => {
-            useUI.getState().setSidebarQuery("");
-            useUI.getState().setSidebarFilter(revealed.archived ? "archived" : "all");
-            useUI.getState().revealInSidebar(revealed.key);
+            const ui = useUI.getState();
+            ui.setSidebarQuery("");
+            ui.setSidebarFilter(session.archived ? "archived" : "all");
+            ui.revealInSidebar(session.key);
           },
         },
       );
       return;
     }
-    handledReveal.current = sidebarReveal.seq;
-    sidebarVirtualizer.scrollToIndex(index, { align: "center" });
-    setFlashKey(sidebarReveal.key);
+    handledReveal.current = reveal.seq;
+    virtualizer.scrollToIndex(index, { align: "center" });
+    setFlashKey(reveal.key);
     window.clearTimeout(flashTimer.current);
     flashTimer.current = window.setTimeout(() => setFlashKey(""), 1800);
-  }, [sidebarReveal, flatRows, sidebarVirtualizer, showArchived]);
+  }, [reveal, rows, virtualizer, archived, seen, now]);
 
   return (
     <div className={cn("flex flex-col h-full bg-panel select-none", !mobile && "border-r border-border")}>
-      {/* Quick top views */}
-      <nav aria-label="핵심 보기" className="px-2 pt-2 pb-2 space-y-0.5 border-b border-border shrink-0">
-        <StatusStrip />
-        <NavButton active={mainView === "overview"} icon={<LayoutGrid size={14} />} label="전체 개요" onClick={openOverview} />
-        <WorkNav active={mainView === "work"} />
-        <NavButton
-          active={mainView === "collection" && collection === "pinned"}
-          icon={<Pin size={14} />}
-          label="고정됨"
-          count={pinnedCount}
-          onClick={() => openCollection("pinned")}
-        />
-        <NavButton active={mainView === "usage"} icon={<BarChart3 size={14} />} label="사용량" onClick={openUsage} />
-        <NavButton active={mainView === "schedules"} icon={<CalendarClock size={14} />} label="예약" onClick={() => openSchedules()} />
-        <NavButton active={mainView === "diagnostics"} icon={<Stethoscope size={14} />} label="진단" onClick={openDiagnostics} />
-      </nav>
+      <SidebarViews touch={touch} />
+      <SidebarTools projects={projects.length} touch={touch} />
 
-      {/* Compact Project Header + Search + Active/Archived Toggle */}
-      <div className="px-2.5 pt-2.5 pb-2 space-y-2 border-b border-border shrink-0">
-        <div className="flex items-center justify-between gap-1">
-          <span className="text-[12px] font-semibold uppercase tracking-wider text-faint">
-            프로젝트 <span className="font-mono text-dim tabular-nums">{projects.length}</span>
-          </span>
-          <div className="flex items-center gap-1">
-            <div className="inline-flex rounded-md bg-bg border border-border p-0.5 text-[12px]">
-              <button
-                type="button"
-                onClick={() => setSidebarFilter("all")}
-                className={cn(
-                  "px-1.5 py-0.5 rounded-[4px] font-medium cursor-pointer transition-colors",
-                  !showArchived ? "bg-panel2 text-text" : "text-faint hover:text-text",
-                )}
-              >
-                활성
-              </button>
-              <button
-                type="button"
-                onClick={() => setSidebarFilter("archived")}
-                className={cn(
-                  "px-1.5 py-0.5 rounded-[4px] font-medium cursor-pointer transition-colors",
-                  showArchived ? "bg-panel2 text-text" : "text-faint hover:text-text",
-                )}
-              >
-                보관
-              </button>
-            </div>
-            <button
-              type="button"
-              onClick={() => setAddProjectOpen(true)}
-              title="프로젝트 등록"
-              aria-label="프로젝트 등록"
-              className="h-6 w-6 inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel2 cursor-pointer"
-            >
-              <FolderPlus size={13} />
-            </button>
-          </div>
-        </div>
-
-        <div className="relative">
-          <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-faint pointer-events-none" />
-          <input
-            value={sidebarQuery}
-            onChange={(e) => setSidebarQuery(e.target.value)}
-            placeholder="프로젝트·세션 필터"
-            aria-label="프로젝트 및 세션 필터"
-            className="w-full h-7 pl-7 pr-6 rounded-md bg-bg border border-border text-[12px] text-text placeholder:text-faint focus:border-accent outline-none"
-          />
-          {sidebarQuery && (
-            <button
-              type="button"
-              aria-label="검색어 지우기"
-              onClick={() => setSidebarQuery("")}
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 text-faint hover:text-text cursor-pointer"
-            >
-              <X size={12} />
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Multi-project session tree (virtualized) */}
-      <div ref={treeScrollRef} className="flex-1 overflow-y-auto px-1.5 py-1.5">
-        {visibleProjects.length === 0 ? (
-          <div className="px-3 py-8 text-center text-[12px] text-faint">
-            {projects.length === 0 ? "등록된 프로젝트가 없습니다." : "일치하는 항목이 없습니다."}
-          </div>
+      {/* The browser is not to keep a row in place by itself as well. */}
+      <div ref={listRef} className="flex-1 overflow-y-auto px-[8px] pb-[8px] [overflow-anchor:none]">
+        {rows.length === 0 ? (
+          <div className="px-3 py-8 text-center text-12 text-faint">{projects.length === 0 ? "등록된 프로젝트가 없습니다." : "일치하는 항목이 없습니다."}</div>
         ) : (
-          <div style={{ height: `${sidebarVirtualizer.getTotalSize()}px`, position: "relative", width: "100%" }}>
-            {sidebarVirtualizer.getVirtualItems().map((vRow) => {
-              const item = flatRows[vRow.index];
-              if (!item) return null;
+          <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
+            {virtualizer.getVirtualItems().map(({ index, start, size }) => {
+              const row = rows[index];
+              if (!row) return null;
               return (
-                <div
-                  key={item.key}
-                  data-index={vRow.index}
-                  ref={sidebarVirtualizer.measureElement}
-                  style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${vRow.start}px)` }}
-                >
-                  {item.kind === "project" ? (
-                    <div className={cn(vRow.index > 0 && "pt-1.5")}>
-                      <ProjectHeaderRow project={item.project} rootCount={item.rootCount} roots={item.roots} collapsed={item.collapsed} menu={menuOf} />
-                    </div>
-                  ) : item.kind === "workspace" ? (
-                    <WorkspaceRow label={item.label} directory={item.directory} menu={() => workspaceMenu(item.projectId, item.workspace, () => {})} />
-                  ) : item.kind === "empty" ? (
-                    <div className="pl-5 pr-2 py-1 text-[12px] text-faint">세션 없음</div>
+                <div key={row.key} data-index={index} style={{ position: "absolute", top: 0, left: 0, width: "100%", height: size, transform: `translateY(${start}px)` }}>
+                  {row.kind === "pinned" ? (
+                    <PinnedHeading />
+                  ) : row.kind === "empty" ? (
+                    <EmptyRow>{row.text}</EmptyRow>
+                  ) : row.kind === "project" ? (
+                    <ProjectRow project={row.project} count={row.count} roots={row.roots} folded={row.folded} searching={words.length > 0} touch={touch} menu={menuOf} />
                   ) : (
-                    <div className="pl-2 pb-0.5">
-                      <SessionItemRow
-                        sessionKey={item.session}
-                        depth={item.depth}
-                        childCount={item.childCount}
-                        below={item.below}
-                        expanded={item.expanded}
-                        active={highlight.focused === item.session}
-                        visibleElsewhere={!mobile && highlight.others.has(item.session)}
-                        pinned={Boolean(pinnedSessions[item.session])}
-                        flash={flashKey === item.session}
-                        filtering={Boolean(filter)}
-                        provider={providerNames.get(item.provider) ?? item.provider}
-                        splitAvailable={!mobile}
-                      />
-                    </div>
+                    <SessionItemRow
+                      sessionKey={row.session}
+                      lines={row.lines}
+                      branch={row.branch}
+                      depth={row.depth}
+                      childCount={row.children}
+                      below={row.below}
+                      unfolded={row.unfolded}
+                      active={highlight.focused === row.session}
+                      visibleElsewhere={!mobile && highlight.others.has(row.session)}
+                      flash={flashKey === row.session}
+                      searching={words.length > 0}
+                      touch={touch}
+                      splitAvailable={!mobile}
+                    />
                   )}
                 </div>
               );
@@ -355,6 +212,8 @@ export const LeftSidebar = memo(function LeftSidebar({ mobile }: { mobile?: bool
           </div>
         )}
       </div>
+
+      <SidebarFoot touch={touch} />
 
       <ConfirmDialog
         open={Boolean(unregisterTarget)}
@@ -368,7 +227,6 @@ export const LeftSidebar = memo(function LeftSidebar({ mobile }: { mobile?: bool
           if (unregisterTarget) await unregisterProject(unregisterTarget);
         }}
       />
-
     </div>
   );
 });

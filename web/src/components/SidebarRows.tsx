@@ -1,94 +1,41 @@
-// What the sidebar's lists are made of. A row gets the key of its session and
-// reads the rest by it, so a session at work draws its own row again and
-// nothing else (LeftSidebar.tsx makes the list).
+// The rows of the sidebar's list. A row gets the key of its session and reads
+// the rest by it, so a session at work draws its own row again and nothing
+// else. Each fills the height that lib/sidebar-rows.ts tells for it.
+//
+// With a mouse the controls of a row come up where it is pointed at or
+// focused. On a touch screen its menu has a place of its own.
 import { memo, useCallback, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, Folder, GitBranch, ListTodo, MoreHorizontal, Pin, Plus, Settings2 } from "lucide-react";
+import { ChevronDown, ChevronRight, GitBranch, MoreHorizontal, Plus } from "lucide-react";
 import { targetFromPointer, type OpenTarget } from "../lib/pane-layout";
 import { GROUP_LABEL, lineOf, type ProgressGroup } from "../lib/progress";
 import type { Project } from "../lib/types";
-import { cn } from "../lib/utils";
+import { cn, sessionFacts } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
 import { useProgress, useProgressStore } from "../store/progress";
-import { useGroupCounts, useReplyCount } from "../store/session-lists";
 import { sessionMenu } from "../store/session-menu";
 import { useUI } from "../store/ui-store";
-import { useBriefWork } from "../store/work";
-import { useToday } from "./work/parts";
-import { ActionMenu, ContextMenuArea, type MenuNode, type MenuSource } from "../ui/action-menu";
+import { ActionMenu, ContextMenuArea, type MenuNode } from "../ui/action-menu";
 import { CountBadge } from "../ui/primitives";
 import { AsksBadge, GROUP_DOT, StateDot, StateTime, Target } from "./SessionProgress";
 import { SessionFacts, UNTITLED } from "./SessionRow";
 
 /** Deeper sub-agent levels stop indenting after this many steps. */
 const MAX_INDENT_DEPTH = 3;
-/** One indent step puts a child's guide line under its parent's chevron. */
+/** One step puts a sub-agent's guide line under the dot of the session that sent it. */
 const INDENT_STEP = 16;
 
-/** What the user should look at, in three numbers; each opens its list. */
-export function StatusStrip() {
-  const reply = useReplyCount();
-  const { working, failed, done } = useGroupCounts();
-  const open = useUI((s) => (s.mainView === "collection" ? s.collection : ""));
-  const openCollection = useUI((s) => s.openCollection);
-  return (
-    <div className="grid grid-cols-3 gap-1 pb-1.5">
-      <StatusCell label="응답" name={`${GROUP_LABEL.reply} ${reply}`} count={reply} dot="reply" active={open === "attention"} onClick={() => openCollection("attention")} />
-      <StatusCell label="작업 중" name={`${GROUP_LABEL.working} ${working}`} count={working} dot="working" active={open === "running"} onClick={() => openCollection("running")} />
-      <StatusCell
-        label="확인"
-        name={`확인할 세션 ${failed + done}${failed ? `, ${GROUP_LABEL.failed} ${failed}` : ""}`}
-        count={failed + done}
-        dot={failed ? "failed" : "done"}
-        active={open === "review"}
-        onClick={() => openCollection("review")}
-      />
-    </div>
-  );
+const CONTROL = "inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel3 cursor-pointer shrink-0";
+/** Not there for the eye until it is of use; the keyboard finds it all the same. */
+const ON_HOVER = "opacity-0 focus-visible:opacity-100 data-[state=open]:opacity-100";
+const CONTROL_SIZE = (touch: boolean) => (touch ? "h-full w-[44px]" : "h-24px w-24px");
+
+/** The name of the group above the Projects. */
+export function PinnedHeading() {
+  return <div className="h-full flex items-end pl-[9px] pb-[4px] text-12 font-semibold text-text">고정</div>;
 }
 
-function StatusCell({ label, name, count, dot, active, onClick }: { label: string; name: string; count: number; dot: ProgressGroup; active: boolean; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      aria-label={name}
-      title={name}
-      aria-pressed={active}
-      onClick={onClick}
-      className={cn(
-        "flex flex-col items-start gap-0.5 rounded-md border px-2 py-1.5 text-left cursor-pointer transition-colors",
-        active ? "bg-panel2 border-border2" : "bg-bg border-border hover:bg-panel2/70",
-      )}
-    >
-      <span className="flex items-center gap-1.5 text-[12px] text-dim">
-        <span aria-hidden className={cn("h-2 w-2 rounded-full shrink-0", count > 0 ? GROUP_DOT[dot] : "bg-faint/40")} />
-        {label}
-      </span>
-      <span className={cn("text-[15px] leading-none font-semibold tabular-nums", count > 0 ? "text-text" : "text-faint")}>{count}</span>
-    </button>
-  );
-}
-
-export function NavButton({ active, icon, label, count, onClick }: { active: boolean; icon: ReactNode; label: string; count?: number; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn(
-        "w-full flex items-center gap-2 px-2.5 h-8 rounded-md text-[12.5px] font-medium transition-colors cursor-pointer touch-target",
-        active ? "bg-panel2 text-text border border-border" : "text-dim hover:text-text hover:bg-panel2/60 border border-transparent",
-      )}
-    >
-      <span className={cn("shrink-0", active ? "text-accent" : "text-faint")}>{icon}</span>
-      <span className="flex-1 text-left truncate">{label}</span>
-      {count !== undefined && <CountBadge count={count} />}
-    </button>
-  );
-}
-
-/** The tasks and notes; the number is of the tasks that wait for the user's look. */
-export function WorkNav({ active }: { active: boolean }) {
-  const review = useBriefWork(useToday(), (s) => s.omittedReview + s.tasks.filter((t) => t.status === "review" || t.status === "proposed").length);
-  return <NavButton active={active} icon={<ListTodo size={14} />} label="작업과 메모" count={review || undefined} onClick={() => useUI.getState().openWork()} />;
+export function EmptyRow({ children }: { children: ReactNode }) {
+  return <div className="h-full flex items-center pl-[26px] text-12 text-faint">{children}</div>;
 }
 
 /** What the sessions of a folded Project are at. `roots`: their keys, one per line. */
@@ -104,179 +51,158 @@ function FoldedState({ roots }: { roots: string }) {
   const [reply, failed, working, done] = counts.split(",").map(Number);
   const rest = [["failed", failed], ["working", working], ["done", done]] as const;
   return (
-    <>
+    <span className="flex items-center gap-2 mr-[4px] shrink-0">
       <CountBadge count={reply} tone="input" title={`${GROUP_LABEL.reply} ${reply}`} />
       {rest.map(
         ([group, count]) =>
           count > 0 && (
-            <span key={group} role="img" aria-label={`${GROUP_LABEL[group]} ${count}`} title={`${GROUP_LABEL[group]} ${count}`} className="inline-flex items-center gap-1 text-[12px] text-dim tabular-nums shrink-0">
+            <span key={group} role="img" aria-label={`${GROUP_LABEL[group]} ${count}`} title={`${GROUP_LABEL[group]} ${count}`} className="inline-flex items-center gap-1 text-12 text-dim tabular-nums">
               <span className={cn("h-2 w-2 rounded-full", GROUP_DOT[group])} />
               {count}
             </span>
           ),
       )}
-    </>
+    </span>
   );
 }
 
-export const ProjectHeaderRow = memo(function ProjectHeaderRow({
+export const ProjectRow = memo(function ProjectRow({
   project,
-  rootCount,
+  count,
   roots,
-  collapsed,
+  folded,
+  searching,
+  touch,
   menu,
 }: {
   project: Project;
-  rootCount: number;
+  count: number;
   /** Keys of its sessions, one per line; only for a folded Project. */
   roots: string;
-  collapsed: boolean;
+  folded: boolean;
+  /** A search shows what it found in every Project. */
+  searching: boolean;
+  touch: boolean;
   menu: (project: Project) => MenuNode[];
 }) {
-  const { toggleProjectCollapsed, openDraftSession, setProjectSettingsId } = useUI.getState();
+  const { toggleProjectCollapsed, openDraftSession } = useUI.getState();
   const items = useCallback(() => menu(project), [menu, project]);
+  const Chevron = folded ? ChevronRight : ChevronDown;
   return (
-    <ContextMenuArea items={items} header={project.name}>
-      <div className="group flex items-center gap-1 px-1.5 h-8 rounded-md hover:bg-panel2/70 data-[state=open]:bg-panel2 has-[[data-state=open]]:bg-panel2">
-        <button
-          type="button"
-          onClick={() => toggleProjectCollapsed(project.id)}
-          aria-expanded={!collapsed}
-          className="flex items-center gap-1.5 flex-1 min-w-0 text-left cursor-pointer"
-        >
-          <span className="text-faint shrink-0">{collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}</span>
-          <Folder size={13} className="text-folder shrink-0" />
-          <span className="text-[12.5px] font-semibold text-text truncate">{project.name}</span>
-          {collapsed && rootCount > 0 && <span className="text-[12px] font-mono text-faint tabular-nums">{rootCount}</span>}
-        </button>
-
-        {collapsed && roots && <FoldedState roots={roots} />}
-
-        <div className="flex items-center gap-0.5 opacity-80 group-hover:opacity-100">
+    // Above the box is the room that parts one Project from the next.
+    <div className={cn("h-full", touch ? "pt-[4px]" : "pt-[6px]")}>
+      <ContextMenuArea items={items} header={project.name}>
+        <div className="group/project h-full flex items-center rounded-md hover:bg-panel2/70 data-[state=open]:bg-panel2 has-[[data-state=open]]:bg-panel2">
           <button
             type="button"
-            onClick={() => openDraftSession(project.id)}
-            title={`${project.name}에 새 세션`}
-            aria-label={`${project.name} 새 세션`}
-            className="h-7 w-7 inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel3 cursor-pointer"
+            onClick={() => toggleProjectCollapsed(project.id)}
+            disabled={searching}
+            aria-expanded={!folded}
+            title={searching ? `${project.name}\n찾는 동안에는 모두 펼쳐 보입니다` : project.name}
+            className="group/fold flex-1 min-w-0 h-full flex items-center gap-1 pl-[9px] rounded-md text-left cursor-pointer disabled:cursor-default"
           >
-            <Plus size={13} />
+            <span className="truncate text-13 font-semibold text-text">{project.name}</span>
+            {!searching && (
+              <Chevron
+                size={13}
+                aria-hidden
+                className={cn("shrink-0 text-dim", !folded && (touch ? "hidden" : "opacity-0 group-hover/project:opacity-100 group-focus-visible/fold:opacity-100"))}
+              />
+            )}
+            {folded && count > 0 && <span className="shrink-0 text-12 text-dim tabular-nums">{count}</span>}
           </button>
-          <button
-            type="button"
-            onClick={() => setProjectSettingsId(project.id)}
-            title={`${project.name} 프로젝트 설정`}
-            aria-label={`${project.name} 설정`}
-            className="h-7 w-7 inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel3 cursor-pointer"
-          >
-            <Settings2 size={12} />
-          </button>
+          {roots && <FoldedState roots={roots} />}
+          {!touch && (
+            <button
+              type="button"
+              onClick={() => openDraftSession(project.id)}
+              title={`${project.name}에 새 세션`}
+              aria-label={`${project.name} 새 세션`}
+              className={cn(CONTROL, CONTROL_SIZE(touch), ON_HOVER, "group-hover/project:opacity-100")}
+            >
+              <Plus size={14} />
+            </button>
+          )}
           <ActionMenu
             items={items}
             header={project.name}
             trigger={
-              <button
-                type="button"
-                aria-label={`${project.name} 메뉴`}
-                className="h-7 w-7 pointer-coarse:h-8 pointer-coarse:w-8 inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel3 cursor-pointer pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
-              >
-                <MoreHorizontal size={13} />
+              <button type="button" aria-label={`${project.name} 메뉴`} className={cn(CONTROL, CONTROL_SIZE(touch), !touch && [ON_HOVER, "group-hover/project:opacity-100 mr-[5px]"].join(" "))}>
+                <MoreHorizontal size={14} />
               </button>
             }
           />
         </div>
-      </div>
-    </ContextMenuArea>
+      </ContextMenuArea>
+    </div>
   );
 });
 
-export function WorkspaceRow({ label, directory, menu }: { label: string; directory: string; menu: MenuSource }) {
+/** Below the title: the step of the plan or what is done now, what it asks, or why it stopped. */
+function SecondLine({ sessionKey }: { sessionKey: string }) {
+  const line = lineOf(useProgress(sessionKey));
+  // Its place stays while the list is used, although there may be nothing to say by now.
+  if (!line) return <span aria-hidden className="block h-[17px]" />;
   return (
-    <ContextMenuArea items={menu} header={directory}>
-      <div
-        tabIndex={0}
-        title={directory}
-        className="group/ws flex items-center gap-1.5 pl-5 pr-1 py-0.5 rounded-md text-[12px] font-mono text-faint hover:bg-panel2/60 data-[state=open]:bg-panel2 has-[[data-state=open]]:bg-panel2 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-accent -outline-offset-2"
-      >
-        <GitBranch size={11} className="shrink-0 text-dim" />
-        <span className="truncate flex-1">{label}</span>
-        <ActionMenu
-          items={menu}
-          header={directory}
-          trigger={
-            <button
-              type="button"
-              aria-label={`${label} 메뉴`}
-              className="h-5 w-5 pointer-coarse:h-8 pointer-coarse:w-8 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0 pointer-fine:opacity-0 pointer-fine:group-hover/ws:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
-            >
-              <MoreHorizontal size={12} />
-            </button>
-          }
-        />
-      </div>
-    </ContextMenuArea>
+    <span data-progress-line className="flex items-baseline gap-1.5 h-[17px] text-12 leading-[17px] text-dim">
+      {line.count && <span className="shrink-0 tabular-nums text-text">{line.count}</span>}
+      <span className={line.target ? "shrink-0" : "truncate"}>{line.text}</span>
+      <Target doing={line} />
+    </span>
   );
 }
 
-/** Below the title: the step of the plan or what is done now, else where it runs, and the time that belongs to it. */
-function SecondLine({ sessionKey, provider }: { sessionKey: string; provider: string }) {
+function RowTime({ sessionKey, className }: { sessionKey: string; className?: string }) {
   const updated = useAppStore((s) => s.sessionsByKey[sessionKey]?.updated ?? 0);
-  const summary = useProgress(sessionKey);
-  const line = lineOf(summary);
   return (
-    <span className="flex items-baseline gap-2 mt-0.5 text-[12px] text-faint">
-      {line ? (
-        <span data-progress-line className="flex-1 min-w-0 flex items-baseline gap-1.5 text-dim">
-          {line.count && <span className="shrink-0 font-semibold tabular-nums text-text">{line.count}</span>}
-          <span className={line.target ? "shrink-0" : "truncate"}>{line.text}</span>
-          <Target doing={line} />
-        </span>
-      ) : (
-        <span className="flex-1 min-w-0 font-mono truncate">{provider}</span>
-      )}
-      <StateTime summary={summary} updated={updated} className="shrink-0" />
+    <span className={cn("shrink-0 min-w-[20px] text-right text-12 text-dim", className)}>
+      <StateTime summary={useProgress(sessionKey)} updated={updated} short />
     </span>
   );
 }
 
 export const SessionItemRow = memo(function SessionItemRow({
   sessionKey,
+  lines,
+  branch,
   depth,
   childCount,
   below,
-  expanded,
+  unfolded,
   active,
   visibleElsewhere,
-  pinned,
   flash,
-  filtering,
-  provider,
+  searching,
+  touch,
   splitAvailable,
 }: {
   sessionKey: string;
+  lines: 1 | 2;
+  /** Where it works, when that is not the Project's own folder. */
+  branch: string;
   depth: number;
   /** Sub-agents directly under it. */
   childCount: number;
   /** All sub-agents below it. */
   below: number;
-  expanded: boolean;
+  unfolded: boolean;
   active: boolean;
   visibleElsewhere: boolean;
-  pinned: boolean;
   /** Just revealed by "사이드바에서 보기". */
   flash: boolean;
-  filtering: boolean;
-  /** Name of its Provider. */
-  provider: string;
+  searching: boolean;
+  touch: boolean;
   splitAvailable: boolean;
 }) {
-  const child = depth > 0;
-  const title = useAppStore((s) => s.sessionsByKey[sessionKey]?.title) || (child ? "서브에이전트" : UNTITLED);
-  const indent = Math.min(depth, MAX_INDENT_DEPTH) * INDENT_STEP;
+  const agent = depth > 0;
+  const title = useAppStore((s) => s.sessionsByKey[sessionKey]?.title) || (agent ? "서브에이전트" : UNTITLED);
+  const facts = useAppStore((s) => sessionFacts(s.sessionsByKey[sessionKey], s.projects, s.providers));
   const items = useCallback(() => sessionMenu(sessionKey, "list", splitAvailable), [sessionKey, splitAvailable]);
   const menu = { items, header: title, detail: <SessionFacts sessionKey={sessionKey} /> };
   const open = (target?: OpenTarget) => useUI.getState().openSession(sessionKey, target);
-  const fold = `서브에이전트 ${childCount}개 ${expanded ? "접기" : "펼치기"}`;
+  const fold = `서브에이전트 ${childCount}개 ${unfolded ? "접기" : "펼치기"}`;
+  const Chevron = unfolded ? ChevronDown : ChevronRight;
+  const indent = Math.min(depth, MAX_INDENT_DEPTH) * INDENT_STEP;
 
   return (
     <ContextMenuArea {...menu}>
@@ -284,70 +210,78 @@ export const SessionItemRow = memo(function SessionItemRow({
         data-sidebar-session={sessionKey}
         style={indent ? { marginLeft: indent } : undefined}
         className={cn(
-          "group/row relative flex items-center gap-1 pr-1.5 rounded-md transition-colors data-[state=open]:ring-1 data-[state=open]:ring-accent/55 data-[state=open]:bg-panel2 has-[[data-state=open]]:ring-1 has-[[data-state=open]]:ring-accent/55",
+          "group/row relative h-full flex items-center rounded-md transition-colors",
+          active ? "bg-accent/14 ez-open-row" : visibleElsewhere ? "bg-panel2/70" : "hover:bg-panel2/80 data-[state=open]:bg-panel2 has-[[data-state=open]]:bg-panel2",
           flash && "ring-2 ring-accent",
-          child ? "py-1 pl-1" : "py-1.5 pl-1",
-          active
-            ? "bg-accent/14 text-text border border-accent/35"
-            : visibleElsewhere
-              ? "bg-panel2/70 text-text border border-border2"
-              : "text-dim hover:text-text hover:bg-panel2/80 border border-transparent",
         )}
       >
-        {child && <span aria-hidden className="absolute -left-[2px] -top-0.5 bottom-0 w-px bg-border2" />}
-        {childCount > 0 ? (
+        {agent && <span aria-hidden className="absolute -left-[3px] inset-y-0 w-px bg-border2" />}
+        {childCount > 0 && (
+          // In the margin, left of the dot. A finger gets the dot's place too.
           <button
             type="button"
             onClick={() => useUI.getState().toggleSessionExpanded(sessionKey)}
-            disabled={filtering}
-            aria-expanded={expanded}
+            disabled={searching}
+            aria-expanded={unfolded}
             aria-label={fold}
-            title={filtering ? "검색 중에는 일치하는 서브에이전트가 자동으로 펼쳐집니다" : fold}
+            title={searching ? "찾는 동안에는 맞는 서브에이전트를 펼쳐 보입니다" : fold}
             className={cn(
-              "h-5 w-5 pointer-coarse:h-8 pointer-coarse:w-8 inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel3 cursor-pointer shrink-0 disabled:cursor-default disabled:hover:bg-transparent",
-              !child && "self-start mt-0.5",
+              "absolute z-10 -left-[8px] inset-y-0 flex items-center pl-[5px] rounded text-dim hover:text-text cursor-pointer disabled:cursor-default",
+              touch ? "w-[44px]" : "w-[17px]",
             )}
           >
-            {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+            <Chevron size={12} aria-hidden />
           </button>
-        ) : (
-          <span aria-hidden className="w-5 shrink-0" />
         )}
         <button
           type="button"
           data-open-session={sessionKey}
+          aria-current={active || undefined}
+          title={facts ? `${title}\n${facts}` : title}
           onClick={(e) => open(targetFromPointer(e))}
           onAuxClick={(e) => {
             if (e.button === 1) open("other");
           }}
-          className="flex items-start gap-2 flex-1 min-w-0 text-left cursor-pointer"
+          className={cn("flex-1 min-w-0 h-full flex items-center gap-[9px] pl-[9px] rounded-md text-left cursor-pointer", !touch && "pr-[9px]")}
         >
-          <StateDot sessionKey={sessionKey} className={child ? "mt-[5px]" : "mt-1.5"} />
-          <span className="min-w-0 flex-1">
-            <span className="flex items-center gap-1">
-              {pinned && <Pin size={10} className="text-accent shrink-0" />}
-              <span className={cn("truncate", child ? "text-[12px]" : "text-[12.5px]", active ? "font-semibold text-text" : "font-medium")}>{title}</span>
-              {childCount > 0 && !expanded && (
-                <span className="text-[12px] font-mono text-faint tabular-nums shrink-0" title={`서브에이전트 ${below}개`}>
+          <StateDot sessionKey={sessionKey} />
+          <span className="flex-1 min-w-0">
+            <span className="flex items-center gap-1.5 leading-[18px] text-text">
+              <span className={cn("truncate", agent ? "text-12" : "text-13")}>{title}</span>
+              {childCount > 0 && !unfolded && (
+                <span className="shrink-0 text-12 text-dim tabular-nums" title={`서브에이전트 ${below}개`}>
                   +{below}
                 </span>
               )}
             </span>
-            {!child && <SecondLine sessionKey={sessionKey} provider={provider} />}
+            {lines === 2 && <SecondLine sessionKey={sessionKey} />}
           </span>
+          {/* One request is told by the line below the title. A sub-agent has none. */}
+          <AsksBadge sessionKey={sessionKey} from={agent ? 1 : 2} />
+          {branch && (
+            <span role="img" aria-label={`브랜치 ${branch}`} title={`브랜치 ${branch}`} className="shrink-0 text-dim">
+              <GitBranch size={12} />
+            </span>
+          )}
+          {agent ? (
+            !touch && <span aria-hidden className="shrink-0 w-[20px]" />
+          ) : (
+            <RowTime
+              sessionKey={sessionKey}
+              className={cn(!touch && "group-hover/row:invisible group-has-[[data-row-menu]:focus-visible]/row:invisible group-has-[[data-state=open]]/row:invisible group-data-[state=open]/row:invisible")}
+            />
+          )}
         </button>
-
-        <AsksBadge sessionKey={sessionKey} />
-
         <ActionMenu
           {...menu}
           trigger={
             <button
               type="button"
+              data-row-menu
               aria-label={`${title} 메뉴`}
-              className="h-6 w-6 pointer-coarse:h-8 pointer-coarse:w-8 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 pointer-fine:opacity-0 pointer-fine:group-hover/row:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 cursor-pointer shrink-0"
+              className={cn(CONTROL, CONTROL_SIZE(touch), !touch && ["absolute right-[5px] inset-y-0 my-auto", ON_HOVER, "group-hover/row:opacity-100 group-data-[state=open]/row:opacity-100"].join(" "))}
             >
-              <MoreHorizontal size={13} />
+              <MoreHorizontal size={14} />
             </button>
           }
         />

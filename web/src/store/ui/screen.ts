@@ -37,7 +37,7 @@ export { getFocusedSessionKey } from "./focused-session";
 
 export type MainView = "overview" | "session" | "draft" | "providers" | "collection" | "usage" | "diagnostics" | "schedules" | "work";
 /** "running": at work or waiting; "review": ended, to be looked at. */
-export type CollectionFilter = "running" | "attention" | "review" | "pinned";
+export type CollectionFilter = "running" | "attention" | "review";
 
 /**
  * What this tab shows: the screen, and the session tabs of its panes (see

@@ -1,12 +1,11 @@
 import { lazy, memo, Suspense, useEffect, useMemo, useState } from "react";
-import { Activity, Bell, CircleCheck, Folder, FolderPlus, GitBranch, LayoutPanelTop, MessageSquarePlus, Pin, Plus, Server, Settings2, Sparkles } from "lucide-react";
-import { primaryWorkspace } from "../lib/menus/project-menus";
+import { Activity, Bell, CircleCheck, Folder, FolderPlus, GitBranch, LayoutPanelTop, MessageSquarePlus, Plus, Server, Settings2, Sparkles } from "lucide-react";
 import { GROUP_LABEL, type ProgressGroup } from "../lib/progress";
 import { sameNameHints } from "../lib/project-names";
 import { hasScopedSurfaces } from "../lib/scoped-surfaces";
 import type { ListedSession } from "../lib/session-list";
 import type { AttentionItem, Project } from "../lib/types";
-import { cn, shortPath, workspaceLabel } from "../lib/utils";
+import { cn, primaryWorkspace, shortPath, workspaceLabel } from "../lib/utils";
 import { useT } from "../lib/use-t";
 import { useAppStore } from "../store/app-store";
 import { isNews, useProgressGroups, useProgressStore } from "../store/progress";
@@ -14,6 +13,7 @@ import { seeEnds } from "../store/progress-seen";
 import { useActiveRoots, useRequests } from "../store/session-lists";
 import { useStatusSurface } from "../store/scoped-surfaces";
 import { useUI } from "../store/ui-store";
+import type { CollectionFilter } from "../store/ui/screen";
 import { Ago } from "../ui/elapsed";
 import { Badge, Button, EmptyState } from "../ui/primitives";
 import { AttentionCard } from "./AttentionCard";
@@ -280,12 +280,11 @@ function Unconfirmed() {
   );
 }
 
-function Collection({ kind }: { kind: "running" | "attention" | "review" | "pinned" }) {
+function Collection({ kind }: { kind: CollectionFilter }) {
   const roots = useActiveRoots();
   const groups = useProgressGroups(roots);
   const placeOf = usePlaceOf();
   if (kind === "attention") return <Requests placeOf={placeOf} />;
-  if (kind === "pinned") return <PinnedSessions placeOf={placeOf} />;
   const wanted: ProgressGroup[] = kind === "running" ? ["working", "waiting"] : ["failed", "done"];
   const shown = groups.filter((g) => wanted.includes(g.id));
   const count = shown.reduce((n, g) => n + g.sessions.length, 0);
@@ -357,26 +356,6 @@ function Requests({ placeOf }: { placeOf: (s: ListedSession) => string }) {
           ))}
           <FormRows keys={forms} placeOf={placeOf} />
         </div>
-      )}
-    </>
-  );
-}
-
-function PinnedSessions({ placeOf }: { placeOf: (s: ListedSession) => string }) {
-  const listed = useAppStore((s) => s.listed);
-  const pinnedSessions = useUI((s) => s.pinnedSessions);
-  const pinned = useMemo(() => listed.filter((s) => !s.archived && pinnedSessions[s.key]), [listed, pinnedSessions]);
-  return (
-    <>
-      <CollectionTitle title="고정된 세션" detail={`${pinned.length}개 세션`} />
-      {pinned.length === 0 ? (
-        <EmptyState icon={<Pin size={18} />} title="고정된 세션이 없습니다" description="세션 메뉴의 ‘상단 고정’으로 자주 여는 세션을 모아 두세요." action={<NewSession />} />
-      ) : (
-        <RowBox>
-          {pinned.map((s) => (
-            <SessionRow key={s.key} sessionKey={s.key} place={placeOf(s)} />
-          ))}
-        </RowBox>
       )}
     </>
   );

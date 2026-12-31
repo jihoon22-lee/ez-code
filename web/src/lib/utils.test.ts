@@ -1,11 +1,18 @@
 import { expect, it } from "vitest";
 import type { Project, Provider } from "./types";
-import { sessionFacts, sessionWhere } from "./utils";
+import { primaryWorkspace, sessionFacts, sessionWhere } from "./utils";
 
 const at = (directory: string, branch?: string) => ({ id: directory, host: "h", directory, branch });
 const project = (...workspaces: ReturnType<typeof at>[]) =>
   [{ id: "p", name: "결제 서비스", directory: "/work/pay", workspaces }] as unknown as Project[];
 const session = (workspace: string, model?: string) => ({ project: "p", workspace, provider: "oc", model });
+
+it("takes the folder of the Project itself for its main one, or else the first", () => {
+  const [own, tree] = [at("/work/pay"), at("/trees/retry")];
+  expect(primaryWorkspace(project(tree, own)[0])).toBe(own);
+  expect(primaryWorkspace(project(tree)[0])).toBe(tree);
+  expect(primaryWorkspace(project()[0])).toBeUndefined();
+});
 
 it.each([
   ["a branch", at("/work/pay", "main"), "결제 서비스 / main"],

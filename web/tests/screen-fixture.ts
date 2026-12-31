@@ -102,7 +102,7 @@ export function screenWorld(now: number, features: string[]): ScreenWorld {
     [notes.key]: at("reply", { ask: { kind: "question", text: "이번 노트에 성능 수치를 넣을까요?", since: now - 80_000 } }),
     [passkey.key]: at("working", { phase: "thinking" }),
     [refund.key]: at("done", { ended: now - 9 * MINUTE, outcome: "succeeded" }),
-    [partial.key]: at("done", { ended: now - 48 * MINUTE, outcome: "failed" }),
+    [partial.key]: at("failed", { ended: now - 48 * MINUTE, outcome: "failed" }),
   };
 
   const waiting = { version: "v1", epoch: EPOCH, status: "pending" as const, since: now - 2 * MINUTE };
@@ -179,7 +179,7 @@ export function screenReply(world: ScreenWorld, url: URL): unknown {
     const project = url.searchParams.get("project");
     return { projects: project ? world.work.filter((p) => p.project === project) : world.work };
   }
-  if (path === "/api/shared") return { stores: {}, drafts: [], pins: [focus] };
+  if (path === "/api/shared") return { stores: {}, drafts: [], pins: [{ session: focus, pinned: true, revision: 1 }] };
   if (path === "/api/schedules") return { schedules: [] };
   if (path === "/api/system/updates/state") return { mode: "open" };
   if (path === "/api/ui-guide") return { enabled: true };

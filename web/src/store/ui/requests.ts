@@ -84,10 +84,13 @@ export const createRequestsSlice: UISlice<RequestsSlice> = (set) => ({
       if (!session) return s;
       // The user's own search and archive filter stay as they set them; the
       // sidebar says so when the row is hidden by one of them.
+      const above = getSessionForest(listed).ancestors(key);
+      // A pinned session stands on top, with its sub-agents, and a folded Project does not hide it.
+      const pinned = !session.archived && s.pinnedSessions[above.at(-1) ?? key];
       // Crossings: the Project and parent rows unfold (shared preferences)
       // and the sidebar opens (panels).
       return {
-        ...unfoldedFor(s, session.project, getSessionForest(listed).ancestors(key)),
+        ...unfoldedFor(s, pinned ? undefined : session.project, above),
         ...sidebarShown(),
         sidebarReveal: { key, seq: ++jumpSeq },
       };

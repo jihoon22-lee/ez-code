@@ -375,7 +375,7 @@ export function AppShell() {
         <SessionView />
       </ErrorBoundary>
     ) : (
-      // The overview and the collections (작업 중, 고정됨, ...) are one component:
+      // The overview and its collections (작업 중, 확인할 결과) are one component:
       // a crash in one is cleared when the user moves to another.
       <ErrorBoundary key="overview" resetKey={`${mainView}:${collection}`} scope="전체 프로젝트 화면" compact>
         <DashboardView />

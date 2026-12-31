@@ -1,9 +1,10 @@
 // What the menus of a Project and of its folders are made of, read from the
 // stores when a menu opens.
 import { copyText } from "../lib/clipboard";
-import { buildProjectMenu, buildWorkspaceMenu, primaryWorkspace, unregisterBlock, type WorkspaceMenuActions } from "../lib/menus/project-menus";
+import { buildProjectMenu, buildWorkspaceMenu, unregisterBlock, type WorkspaceMenuActions } from "../lib/menus/project-menus";
 import { onlineProviders } from "../lib/session-choice";
 import type { Project, Workspace } from "../lib/types";
+import { primaryWorkspace } from "../lib/utils";
 import type { MenuNode } from "../ui/menu-model";
 import { useAppStore } from "./app-store";
 import { setProjectFavorite } from "./project-actions";

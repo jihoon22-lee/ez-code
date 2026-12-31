@@ -1,7 +1,7 @@
 // The lists of sessions every view counts the same way: which sessions there
 // are to look at, which group each is in, and what waits for the user.
 import { useMemo } from "react";
-import type { ProgressGroup } from "../lib/progress";
+import { hasSecondLine, type ProgressGroup } from "../lib/progress";
 import { getSessionForest } from "../lib/session-forest";
 import type { ListedSession } from "../lib/session-list";
 import { attentionCount, useAppStore } from "./app-store";
@@ -20,6 +20,21 @@ export function useLacksTodoTool(key: string): boolean {
     // The Daemon gives a reason once it knows what the running process has.
     return Boolean(provider?.protocol === "v2" && !provider.capabilities.todoTool && provider.capabilities.reasons.todoTool);
   });
+}
+
+const tallRows = new WeakMap<object, string>();
+
+/** The sessions whose row has a second line. It is another set only when one gets or loses it. */
+export function useTallRows(): ReadonlySet<string> {
+  const keys = useProgressStore(({ places }) => {
+    let keys = tallRows.get(places);
+    if (keys === undefined) {
+      keys = Object.keys(places).filter((key) => hasSecondLine(places[key])).sort().join("\n");
+      tallRows.set(places, keys);
+    }
+    return keys;
+  });
+  return useMemo(() => new Set(keys.split("\n")), [keys]);
 }
 
 /** How many sessions each group has. */

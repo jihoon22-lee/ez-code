@@ -86,10 +86,10 @@ export function StateBadge({ sessionKey, status }: { sessionKey: string; status:
   );
 }
 
-/** How many answers a session and its agents wait for. */
-export function AsksBadge({ sessionKey }: { sessionKey: string }) {
+/** How many answers a session and its agents wait for, when there are at least `from`. */
+export function AsksBadge({ sessionKey, from = 1 }: { sessionKey: string; from?: number }) {
   const count = asksOf(useProgress(sessionKey));
-  return <CountBadge count={count} tone="input" title={`응답 필요 ${count}건`} />;
+  return <CountBadge count={count < from ? 0 : count} tone="input" title={`응답 필요 ${count}건`} />;
 }
 
 /** How far the plan is. The figure beside it says the same in words. */
@@ -175,15 +175,15 @@ export function Remarks({ summary, without, className }: { summary: ProgressSumm
   );
 }
 
-/** The time that belongs to a state: how long it works or waits, or when it ended. */
-export function StateTime({ summary, updated, className }: { summary: ProgressSummary; updated?: number; className?: string }) {
+/** The time that belongs to a state: how long it works or waits, or when it ended. `short`: only the largest unit. */
+export function StateTime({ summary, updated, short, className }: { summary: ProgressSummary; updated?: number; short?: boolean; className?: string }) {
   const classes = cn("tabular-nums whitespace-nowrap", className);
-  if (atWork(summary)) return summary.started ? <Elapsed since={summary.started} className={classes} /> : null;
+  if (atWork(summary)) return summary.started ? <Elapsed since={summary.started} short={short} className={classes} /> : null;
   switch (summary.state) {
     case "reply":
     case "waiting": {
       const since = summary.ask?.since ?? summary.since;
-      return since ? <Elapsed since={since} className={classes} /> : null;
+      return since ? <Elapsed since={since} short={short} className={classes} /> : null;
     }
     case "done":
     case "failed":
