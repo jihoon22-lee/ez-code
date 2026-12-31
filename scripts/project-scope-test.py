@@ -1310,9 +1310,9 @@ def browser(model, at, providers):
                     "--output", str(ROOT / "playwright")], cwd=REPO, env=env, check=True)
     for nonce in nonces:
         finished(model, transfer_key, nonce, after=set())
-    # Each went out once, and each took the file along anew.
+    # Each went out once and took the file along: the model counts what came with that message alone.
     taken = [[s["secret"] for s in model.of(nonce)] for nonce in nonces]
-    assert all(len(n) == 1 for n in taken) and 0 < taken[0][0] < taken[1][0] < taken[2][0], taken
+    assert taken == [[1]] * len(nonces), taken
     print("browser: the card and what it remembers, a grant of an earlier version, a file sent along after an answer on "
           "another device, with one press and without a question, and the Project settings on desktop and 390×844, and in "
           "a second browser at once", flush=True)

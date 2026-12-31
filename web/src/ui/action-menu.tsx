@@ -297,6 +297,11 @@ function insideNativeMenuArea(target: EventTarget | null): boolean {
   return target instanceof Element && Boolean(target.closest(NATIVE_SELECTOR));
 }
 
+/** A button with a menu of its own opens that on the press, and so has to hear of it. */
+function opensItsOwnMenu(target: EventTarget | null): boolean {
+  return target instanceof Element && Boolean(target.closest('[aria-haspopup="menu"]'));
+}
+
 function selectedTextAt(target: EventTarget | null): boolean {
   const sel = window.getSelection();
   return Boolean(sel && !sel.isCollapsed && target instanceof Node && sel.toString().trim() !== "" && sel.containsNode(target, true));
@@ -330,7 +335,7 @@ export function ContextMenuArea({
         // Long-press opens the menu from a timer started on pointer down, which
         // never passes through the guard above: apply the same rule to touch and pen.
         onPointerDownCapture={(e: ReactPointerEvent) => {
-          if (e.pointerType !== "mouse" && insideNativeMenuArea(e.target)) e.stopPropagation();
+          if (e.pointerType !== "mouse" && insideNativeMenuArea(e.target) && !opensItsOwnMenu(e.target)) e.stopPropagation();
         }}
       >
         {children}

@@ -1,10 +1,8 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Check, HelpCircle, ShieldAlert, X } from "lucide-react";
-import { buildFormReply, buildPermissionReply, type AttentionReplyBody } from "../lib/contracts";
+import { AlertTriangle, Check, HelpCircle } from "lucide-react";
+import { buildFormReply, type AttentionReplyBody } from "../lib/contracts";
 import type { AttentionCondition, AttentionField } from "../lib/types";
-import { permissionLabels } from "../lib/permission-labels";
-import { ALWAYS_CONFIRM_DELAY_MS, alwaysGrantAllowed, alwaysScope, permissionHotkey } from "../lib/permission-hotkeys";
-import { BOUNDARY_TERMS, isProjectBoundary } from "../lib/project-boundary";
+import { isProjectBoundary } from "../lib/project-boundary";
 import { useT } from "../lib/use-t";
 import { cn } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
@@ -12,10 +10,10 @@ import { toast } from "../store/toast-store";
 import { Elapsed } from "../ui/elapsed";
 import { Badge, Button, Input } from "../ui/primitives";
 import type { ApprovalProps } from "./approval/ApprovalCard";
+import { OrdinaryApproval } from "./approval/OrdinaryApproval";
 import { ProjectApproval } from "./approval/ProjectApproval";
 import { RequestText } from "./approval/RequestText";
 import { UnknownPathApproval } from "./approval/UnknownPathApproval";
-import { useApprovalKeys } from "./approval/use-approval-keys";
 import { useAttentionReply } from "./approval/use-attention-reply";
 import { useSessionTitle } from "./SessionRow";
 import {
@@ -64,18 +62,17 @@ function AttentionSessionBadge({ project, session }: { project: string; session:
 /** A request of an agent that waits for the user, as the card for what it asks. */
 export function AttentionCard(props: ApprovalProps) {
   const { item } = props;
+  if (item.kind !== "permission") return <QuestionCard {...props} />;
   // A CLI that knows no "this once" remembers by rules of its own, which have to be confirmed.
   if (isProjectBoundary(item) && !item.decisions.includes("always")) {
     if (item.boundaryTargets?.length) return <ProjectApproval {...props} />;
     if (item.boundaryUnknown) return <UnknownPathApproval {...props} />;
   }
-  return <RequestCard {...props} />;
+  return <OrdinaryApproval {...props} />;
 }
 
-function RequestCard({ item, inline, hotkeyEnabled = false, onOpenSession }: ApprovalProps) {
+function QuestionCard({ item, inline, onOpenSession }: ApprovalProps) {
   const { t } = useT();
-  const protocol = useAppStore((s) => s.providers.find((p) => p.id === item.provider)?.protocol);
-  const { once, repeat, decisions, duration } = permissionLabels(item, protocol);
 
   // What was typed lives in attention-drafts, not only here: this card
   // unmounts when it scrolls out of the list, when the session changes and
@@ -100,52 +97,6 @@ function RequestCard({ item, inline, hotkeyEnabled = false, onOpenSession }: App
     writeAttentionDraft(draftKey, { values: valuesRef.current, custom: next });
   }
   const { busy, reply } = useAttentionReply(item);
-  // "Always allow" saves a rule beyond this request: both the button and the
-  // A key first show the scope and wait for an explicit confirmation.
-  const [alwaysArmed, setAlwaysArmedState] = useState(false);
-  const armedAt = useRef(0);
-  const cardRef = useRef<HTMLDivElement>(null);
-  const refocusArm = useRef(false);
-  function setAlwaysArmed(next: boolean, returnFocus = false) {
-    if (next) armedAt.current = performance.now();
-    refocusArm.current = !next && returnFocus;
-    setAlwaysArmedState(next);
-  }
-  // The confirm button shows itself unavailable for the short guard window,
-  // so a too-fast confirm is visibly not taken rather than silently dropped.
-  const [confirmReady, setConfirmReady] = useState(false);
-  useEffect(() => {
-    setConfirmReady(false);
-    if (!alwaysArmed) return;
-    const timer = window.setTimeout(() => setConfirmReady(true), ALWAYS_CONFIRM_DELAY_MS);
-    return () => window.clearTimeout(timer);
-  }, [alwaysArmed]);
-  useEffect(() => {
-    if (alwaysArmed || !refocusArm.current) return;
-    refocusArm.current = false;
-    cardRef.current?.querySelector<HTMLButtonElement>("[data-always-arm]")?.focus();
-  }, [alwaysArmed]);
-  // Esc while armed and focused in this card cancels only the confirmation:
-  // handled on window in the capture phase, before a surrounding dialog would
-  // close on it. Esc elsewhere (a menu, the composer popup, another dialog)
-  // is left alone.
-  useEffect(() => {
-    if (!alwaysArmed) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.isComposing) return;
-      if (!(e.target instanceof Node) || !cardRef.current?.contains(e.target)) return;
-      e.preventDefault();
-      e.stopPropagation();
-      setAlwaysArmed(false, true);
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [alwaysArmed]);
-  function grantAlways() {
-    if (!alwaysGrantAllowed(performance.now() - armedAt.current)) return;
-    if (decisions.includes("always")) submitReply(buildPermissionReply(item, "always"));
-  }
-
   // A new version of the request (a Provider restart changes it) may offer
   // other options: choices that no longer exist are dropped, free text stays.
   // Only a new version restores: the same request read again keeps what is typed.
@@ -153,9 +104,8 @@ function RequestCard({ item, inline, hotkeyEnabled = false, onOpenSession }: App
     const saved = readAttentionDraft(draftKey);
     setValues(reconcileValues(item.fields, saved?.values));
     setCustomInput(saved?.custom ?? {});
-    setAlwaysArmed(false);
   });
-  useEffect(() => restoreDraft(), [draftKey, item.version, duration]);
+  useEffect(() => restoreDraft(), [draftKey, item.version]);
 
   const visibleFields = useMemo(
     () => (item.fields ?? []).filter((f) => isFieldVisible(f, values)),
@@ -169,8 +119,6 @@ function RequestCard({ item, inline, hotkeyEnabled = false, onOpenSession }: App
   function submitReply(body: AttentionReplyBody) {
     const submitted = readAttentionDraft(draftKey);
     void reply(body, () => {
-      if (body.action === "always" && duration === "session") toast("이 세션에서만 허용했습니다.", "success");
-      if (body.action === "once" && item.onceScope === "turn") toast("이번 실행 동안 허용했습니다.", "success");
       // A newer version of the question may already have its own edits.
       if (readAttentionDraft(draftKey) === submitted) clearAttentionDraft(draftKey);
     });
@@ -212,32 +160,17 @@ function RequestCard({ item, inline, hotkeyEnabled = false, onOpenSession }: App
     submitReply(buildFormReply(item, "answer", answers));
   }
 
-  // Keyboard triage shortcuts (Y = once, A = arm "always", S = this session, N = reject) for the top active permission card
-  // The key press reads the card as it is then (decisions, armed, busy).
-  useApprovalKeys(hotkeyEnabled && item.kind === "permission", cardRef, (e) => {
-    const action = permissionHotkey(e, decisions, alwaysArmed);
-    if (!action) return;
-    e.preventDefault();
-    if (action.kind === "arm-always") setAlwaysArmed(true);
-    else if (action.kind === "cancel-always") setAlwaysArmed(false);
-    else submitReply(buildPermissionReply(item, action.decision));
-  });
-
-  const scope = alwaysScope(item);
-  const boundary = isProjectBoundary(item);
-  const targets = item.boundaryTargets?.map((p) => t("approval.quoted", { name: p.name })).join(", ");
-
   return (
-    <div ref={cardRef} className="rounded-lg bg-panel border border-status-input/45 p-3.5 space-y-3 shadow-sm">
+    <div className="rounded-lg bg-panel border border-status-input/45 p-3.5 space-y-3 shadow-sm">
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-start gap-2 min-w-0">
           <span className="mt-0.5 text-status-input shrink-0">
-            {item.kind === "permission" ? <ShieldAlert size={16} /> : <HelpCircle size={16} />}
+            <HelpCircle size={16} />
           </span>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[13px] font-semibold text-text">
-                {boundary && item.title === "external_directory" ? "외부 폴더 접근" : item.title || (item.kind === "permission" ? "권한 승인 요청" : "에이전트 질문")}
+                {item.title || "에이전트 질문"}
               </span>
               {!inline && <AttentionSessionBadge project={item.project} session={item.session} />}
               {item.status && item.status !== "pending" && (
@@ -251,20 +184,12 @@ function RequestCard({ item, inline, hotkeyEnabled = false, onOpenSession }: App
             </div>
             {item.prompt && (
               <div className="mt-1">
-                {/* What a permission is about in several lines are paths, commands and changes. */}
-                <RequestText parts={[item.prompt]} prose={item.kind !== "permission" || !item.prompt.includes("\n")} />
+                <RequestText parts={[item.prompt]} prose />
               </div>
             )}
             {item.unsure && (
               <div className="mt-1 text-[12px] text-dim leading-relaxed">
                 {t("approval.unsure")}
-              </div>
-            )}
-            {(boundary || item.boundaryHeld) && (
-              <div data-boundary="project" className="mt-1 text-[12px] text-text leading-relaxed">
-                {[targets && t("approval.project.title", { names: targets }), boundary && item.boundaryReason, item.boundaryHeld]
-                  .filter(Boolean)
-                  .map((line) => <div key={String(line)}>{line}</div>)}
               </div>
             )}
           </div>
@@ -275,17 +200,6 @@ function RequestCard({ item, inline, hotkeyEnabled = false, onOpenSession }: App
           </Button>
         )}
       </div>
-
-      {item.resources && item.resources.length > 0 && (
-        <div className="flex flex-wrap gap-1">
-          {item.resources.map((res) => (
-            // A line break stays one: run together, a second command would read as part of the first.
-            <code key={res} className="px-2 py-0.5 rounded bg-code-bg border border-border text-[12px] font-mono text-text whitespace-pre-wrap break-all">
-              {res}
-            </code>
-          ))}
-        </div>
-      )}
 
       {visibleFields.length > 0 && (
         <div className="space-y-3">
@@ -409,113 +323,20 @@ function RequestCard({ item, inline, hotkeyEnabled = false, onOpenSession }: App
       )}
 
       <div className="flex flex-wrap items-center gap-2 pt-1">
-        {item.kind === "permission" ? (
-          <>
-            {decisions.includes("once") && (
-              <Button
-                size="sm"
-                variant="primary"
-                disabled={busy}
-                onClick={() => submitReply(buildPermissionReply(item, "once"))}
-              >
-                <Check size={13} /> {once}
-                {hotkeyEnabled && <kbd className="ml-1 hidden sm:inline font-mono text-[12px] opacity-80">[Y]</kbd>}
-              </Button>
-            )}
-            {decisions.includes("session") && (
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={busy}
-                onClick={() => submitReply(buildPermissionReply(item, "session"))}
-              >
-                {BOUNDARY_TERMS.session}
-                {hotkeyEnabled && <kbd className="ml-1 hidden sm:inline font-mono text-[12px] text-faint">[S]</kbd>}
-              </Button>
-            )}
-            {decisions.includes("always") && (
-              <Button
-                size="sm"
-                variant="secondary"
-                data-always-arm
-                disabled={busy || alwaysArmed}
-                aria-expanded={alwaysArmed}
-                onClick={(e) => { if (e.detail <= 1) setAlwaysArmed(true); }}
-              >
-                {repeat.label}…
-                {hotkeyEnabled && <kbd className="ml-1 hidden sm:inline font-mono text-[12px] text-faint">[A]</kbd>}
-              </Button>
-            )}
-            {decisions.includes("reject") && (
-              <Button
-                size="sm"
-                variant="danger"
-                disabled={busy}
-                onClick={() => submitReply(buildPermissionReply(item, "reject"))}
-              >
-                <X size={13} /> 거절
-                {hotkeyEnabled && <kbd className="ml-1 hidden sm:inline font-mono text-[12px] opacity-80">[N]</kbd>}
-              </Button>
-            )}
-          </>
-        ) : (
-          <>
-            {!hasExternalField && (
-              <Button size="sm" variant="primary" disabled={busy} onClick={submitFormAnswers}>
-                <Check size={13} /> 답변 보내기
-              </Button>
-            )}
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={busy}
-              onClick={() => submitReply(buildFormReply(item, "reject"))}
-            >
-              취소/거절
-            </Button>
-          </>
+        {!hasExternalField && (
+          <Button size="sm" variant="primary" disabled={busy} onClick={submitFormAnswers}>
+            <Check size={13} /> 답변 보내기
+          </Button>
         )}
-      </div>
-
-      {alwaysArmed && item.kind === "permission" && (
-        <div
-          role="group"
-          aria-label={repeat.label + " 확인"}
-          className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2.5 space-y-2"
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={busy}
+          onClick={() => submitReply(buildFormReply(item, "reject"))}
         >
-          <div className="text-[12px] text-text">
-            {duration === "persistent" && !scope.length ? "이 종류의 요청은 앞으로 묻지 않고 허용됩니다." : repeat.help}
-          </div>
-          {scope.length > 0 && (
-            <div className="flex flex-wrap gap-1">
-              {scope.map((pattern) => (
-                <code key={pattern} className="px-2 py-0.5 rounded bg-code-bg border border-border text-[12px] font-mono text-text break-all">
-                  {pattern}
-                </code>
-              ))}
-            </div>
-          )}
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              variant="primary"
-              autoFocus
-              disabled={busy}
-              aria-disabled={!confirmReady || undefined}
-              className={cn(!confirmReady && "opacity-60 cursor-wait")}
-              // A held key keeps repeating into the newly focused button.
-              onKeyDown={(e) => { if (e.repeat) e.preventDefault(); }}
-              onClick={grantAlways}
-            >
-              <Check size={13} /> {repeat.confirm}
-            </Button>
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setAlwaysArmed(false, true)}>
-              취소
-              {hotkeyEnabled && <kbd className="ml-1 hidden sm:inline font-mono text-[12px] text-faint">[Esc]</kbd>}
-            </Button>
-          </div>
-        </div>
-      )}
+          취소/거절
+        </Button>
+      </div>
     </div>
   );
 }

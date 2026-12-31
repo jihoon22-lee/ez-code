@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ALWAYS_CONFIRM_DELAY_MS, alwaysGrantAllowed, alwaysScope, permissionHotkey } from "./permission-hotkeys";
+import { alwaysScope, permissionHotkey } from "./permission-hotkeys";
 
 const all = ["once", "always", "reject"];
 
@@ -46,12 +46,5 @@ describe("permission hotkeys", () => {
   it("names the saved scope, falling back to the request's resources", () => {
     expect(alwaysScope({ saveResources: ["git *"], resources: ["git status"] })).toEqual(["git *"]);
     expect(alwaysScope({ saveResources: [], resources: ["git status"] })).toEqual(["git status"]);
-  });
-
-  it("grants only on a fresh, separate activation after arming", () => {
-    expect(alwaysGrantAllowed(0)).toBe(false);
-    expect(alwaysGrantAllowed(ALWAYS_CONFIRM_DELAY_MS - 1)).toBe(false);
-    expect(alwaysGrantAllowed(ALWAYS_CONFIRM_DELAY_MS)).toBe(true);
-    expect(alwaysGrantAllowed(5000, true)).toBe(false);
   });
 });

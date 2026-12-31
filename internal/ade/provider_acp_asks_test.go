@@ -437,7 +437,7 @@ func TestACPApprovalNamesTheOptionBehindEachAnswer(t *testing.T) {
 	if !slices.Equal(request.Decisions, []string{"once", "always", "reject"}) || len(request.SaveResources) != 1 || !strings.Contains(request.SaveResources[0], "Always allow all tools of github") {
 		t.Errorf("offered %v, always for %q", request.Decisions, request.SaveResources)
 	}
-	before(t, request.Prompt, "title: x\n", "이번만 허용 → CLI의 ‘Yes, and restore the previous mode (yolo)’\n", "항상 허용 → CLI의 ‘Always allow all tools of github’\n", "거절 → CLI의 ‘No’\n", "‘Never’, ‘Ask later’")
+	before(t, request.Prompt, "title: x\n", "이번만 허용 → CLI의 ‘Yes, and restore the previous mode (yolo)’\n", "CLI 규칙으로 허용 → CLI의 ‘Always allow all tools of github’\n", "거절 → CLI의 ‘No’\n", "‘Never’, ‘Ask later’")
 	if outcome := object(a.decide(request, AttentionReply{Action: "always"})["outcome"]); outcome["optionId"] != "server" {
 		t.Errorf("answered %v", outcome)
 	}

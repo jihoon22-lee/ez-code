@@ -75,7 +75,7 @@ afterEach(() => { disconnectEventStream(); });
 const grant: AttentionItem = {
   kind: "permission", id: "permit-tool", version: "original", session: session.key, native: session.native,
   project: session.project, workspace: session.workspace, provider: session.provider, epoch: "ep",
-  title: "명령 확인", status: "pending", since: 0, resources: ["git status"], saveResources: ["git *"],
+  title: "명령 확인", status: "pending", since: 0, resources: ["git status"], saveResources: ["git status *", "git diff *", "git log *"],
   decisions: ["once", "always", "reject"], fields: [], message: tool.id, call: "call_shell",
 };
 
@@ -87,17 +87,16 @@ it("keeps an active permission confirmation in place when its tool message arriv
   const arm = get<HTMLButtonElement>("[data-always-arm]");
   await act(async () => arm.focus());
   await click(arm);
-  const confirm = get<HTMLElement>('[role="group"][aria-label="항상 허용 확인"]');
+  const confirm = get<HTMLElement>('[role="group"][aria-label="계속 허용 확인"]');
   await act(async () => late.resolve(head));
   expect(turns()).toContain(tool.id);
   expect(confirm.isConnected).toBe(true);
-  expect(history().querySelectorAll("[data-always-arm]")).toHaveLength(1);
   await click(button("취소", confirm));
   expect(writes()).toHaveLength(0);
-  expect(document.activeElement).toBe(arm);
-  await click(arm);
-  await act(async () => useAppStore.setState({ attention: [{ ...grant, version: "changed", saveResources: ["new scope"] }] }));
-  expect(history().querySelector('[aria-label="항상 허용 확인"]')).toBeNull();
+  expect(document.activeElement).toBe(get("[data-always-arm]"));
+  await click(get("[data-always-arm]"));
+  await act(async () => useAppStore.setState({ attention: [{ ...grant, version: "changed", saveResources: ["*"] }] }));
+  expect(history().querySelector('[aria-label="계속 허용 확인"]')).toBeNull();
   expect(get("[data-always-arm]").closest("[data-message-id]")?.getAttribute("data-message-id")).toBe(tool.id);
   expect(writes()).toHaveLength(0);
 });

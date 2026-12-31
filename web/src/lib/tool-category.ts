@@ -1,6 +1,6 @@
-// What a tool does, told by its name. An approval card needs this on the
-// first screen, so this file imports nothing: the grouping of a
-// conversation's steps brings the Markdown parser with it.
+// What a tool does, guessed by its name, whichever CLI or MCP server it belongs
+// to. That is good enough to group the steps of a conversation. What the user
+// allows is told more strictly (requestKind in permission-labels.ts).
 export type ToolCategory = "reasoning" | "read" | "edit" | "shell" | "web" | "agent" | "other";
 
 const READ_TOOLS = new Set([

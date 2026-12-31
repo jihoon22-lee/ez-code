@@ -108,7 +108,7 @@ test("what the user allows for another Project, a transfer and the settings", as
   await expect(card()).toContainText(`${project.name}의 모든 세션이 ${beta}의 파일을 읽고 쓰고`);
   await expect(card().getByRole("button", { name: /이번만 허용/ })).toBeVisible();
   await expect(card().getByRole("button", { name: /거절/ })).toBeVisible();
-  await expect(card().getByRole("button", { name: /항상 허용|이 세션에서 허용|계속 허용/ })).toHaveCount(0);
+  await expect(card().getByRole("button", { name: /이 세션에서 허용|계속 허용/ })).toHaveCount(0);
   // On mobile the pending read's "세션 열기" precedes the transfer's
   // session row. Open the transfer while the other card is still there.
   await page.setViewportSize(MOBILE);

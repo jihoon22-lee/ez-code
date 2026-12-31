@@ -30,10 +30,20 @@ async function open(browser: Browser, phone: boolean) {
 /** Runs in the page. */
 function measure() {
   const box = (el: Element) => el.getBoundingClientRect();
+  // What a scrolled part of the screen has moved out of its frame is not seen,
+  // or the numbers would change with how far it is scrolled.
   const visible = (el: Element) => {
-    const { top, bottom, left, right, width, height } = box(el);
     const { visibility, opacity } = getComputedStyle(el);
-    return width > 2 && height > 2 && bottom > 0 && top < innerHeight && right > 0 && left < innerWidth && visibility !== "hidden" && opacity !== "0";
+    if (visibility === "hidden" || opacity === "0") return false;
+    let { top, bottom, left, right } = box(el);
+    const clip = (frame: { top: number; bottom: number; left: number; right: number }) => {
+      top = Math.max(top, frame.top); bottom = Math.min(bottom, frame.bottom); left = Math.max(left, frame.left); right = Math.min(right, frame.right);
+    };
+    clip({ top: 0, bottom: innerHeight, left: 0, right: innerWidth });
+    for (let up = el.parentElement; up && up !== document.body; up = up.parentElement) {
+      if (getComputedStyle(up).overflow !== "visible") clip(box(up));
+    }
+    return right - left > 2 && bottom - top > 2;
   };
   const scroller = (el: Element | null) => {
     while (el && !(/auto|scroll/.test(getComputedStyle(el).overflowY) && el.clientHeight)) el = el.parentElement;

@@ -1,16 +1,11 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { componentFixture, input, key, pending, provider, session, type Call } from "../../tests/component-fixture";
-import { ALWAYS_CONFIRM_DELAY_MS } from "../lib/permission-hotkeys";
-import { BOUNDARY_TERMS } from "../lib/project-boundary";
+import { componentFixture, input, pending, session, type Call } from "../../tests/component-fixture";
 import type { AttentionItem } from "../lib/types";
 import { useAppStore } from "../store/app-store";
 import { attentionDraftKey, readAttentionDraft } from "../store/attention-drafts";
 import { useToasts } from "../store/toast-store";
-import { permissionHint } from "../lib/permission-labels";
-import { useUI } from "../store/ui-store";
-import { AttentionModal } from "./modals/AttentionModal";
 import { AttentionCard } from "./AttentionCard";
 
 const request: AttentionItem = {
@@ -38,7 +33,7 @@ beforeEach(() => {
   reload.mockClear();
   useAppStore.setState({ refreshAttention: reload });
 });
-const show = (item = request, hotkeyEnabled = false) => render(<AttentionCard item={item} hotkeyEnabled={hotkeyEnabled} />);
+const show = (item = request) => render(<AttentionCard item={item} />);
 const field = (placeholder: string) => get<HTMLInputElement>('input[placeholder="' + placeholder + '"]');
 const draft = () => readAttentionDraft(attentionDraftKey(form));
 
@@ -107,47 +102,6 @@ it("never tries an external action and can explicitly decline instead", async ()
   expect(writes()[0].body).toEqual({ epoch: "ep", version: "one", action: "reject" });
 });
 
-it("requires a second deliberate activation to save an always grant", async () => {
-  vi.useFakeTimers();
-  await show(request, true);
-  await key(document.body, "a", { repeat: true });
-  expect(document.querySelector("[role=group]")).toBeNull();
-  await key(document.body, "a");
-  expect(get("[role=group]").textContent).toContain("notes/*");
-  const confirm = get<HTMLButtonElement>("[role=group] button");
-  expect(confirm.getAttribute("aria-disabled")).toBe("true");
-  await click(confirm);
-  await key(document.body, "y");
-  expect(writes()).toHaveLength(0);
-  expect((await key(confirm, "Escape")).defaultPrevented).toBe(true);
-  expect(document.activeElement).toBe(get("[data-always-arm]"));
-  await click(get("[data-always-arm]"));
-  await act(async () => { vi.advanceTimersByTime(ALWAYS_CONFIRM_DELAY_MS + 10); });
-  expect((await key(get("[role=group] button"), "Enter", { repeat: true })).defaultPrevented).toBe(true);
-  await click("항상 허용 저장");
-  expect(writes()).toHaveLength(1);
-  expect(writes()[0].body).toEqual({ epoch: "ep", version: "one", action: "always" });
-});
-
-it("disarms when permission details change and ignores shortcuts in another editor", async () => {
-  await show(request, true);
-  const area = document.createElement("textarea");
-  document.body.appendChild(area);
-  try {
-    await key(area, "y");
-    await key(area, "a");
-    expect(document.querySelector("[role=group]")).toBeNull();
-  } finally {
-    area.remove();
-  }
-  await key(document.body, "a");
-  await show({ ...request, version: "two", decisions: ["reject"] }, true);
-  expect(document.querySelector("[role=group]")).toBeNull();
-  await key(document.body, "y");
-  await key(document.body, "n");
-  expect(writes().map((r) => r.body)).toEqual([{ action: "reject", epoch: "ep", version: "two" }]);
-});
-
 it("identifies each session opener when two cards have the same title", async () => {
   const first = vi.fn();
   const second = vi.fn();
@@ -160,30 +114,6 @@ it("identifies each session opener when two cards have the same title", async ()
   expect(second).toHaveBeenCalledOnce();
   expect(first).not.toHaveBeenCalled();
   expect(writes()).toHaveLength(0);
-});
-
-// The basic check goes by the text of a command: nobody knows whether it uses the project it names.
-const overlap: AttentionItem = {
-  ...request, title: "shell", resources: ["cat /work/api/a"], boundary: "project", boundaryProject: "작업 전체",
-  boundaryReason: "명령에 ‘작업 전체’ 프로젝트의 폴더 이름이 들어 있어 확인합니다.", decisions: ["once", "session", "reject"],
-};
-
-it("shows why a command is asked about without claiming that it uses another project", async () => {
-  const open = vi.fn();
-  await render(<AttentionCard item={overlap} onOpenSession={open} />);
-  expect(get('[data-boundary="project"]').textContent).toBe(overlap.boundaryReason);
-  expect(text()).not.toContain("프로젝트를 쓰려고 합니다");
-  expect(document.querySelector("[data-always-arm]")).toBeNull();
-  await click("세션 열기");
-  expect(open).toHaveBeenCalledOnce();
-  await click(BOUNDARY_TERMS.session);
-  expect(writes()[0].body.action).toBe("session");
-});
-
-it("says why the Daemon left a request that is only about allowed projects to the user", async () => {
-  await show({ ...request, boundaryHeld: "허락한 프로젝트만 쓰지만, 다른 플러그인이 물었을 수도 있어 대신 답하지 않았습니다." });
-  expect(get('[data-boundary="project"]').textContent).toContain("대신 답하지 않았습니다");
-  expect(text()).toContain("항상 허용…");
 });
 
 it("does not send twice while waiting for the reply", async () => {
@@ -207,51 +137,3 @@ it("drops a former custom answer when the new version restricts the question to 
   expect(writes()[0].body.answers).toEqual({ where: ["seoul"] });
 });
 
-it.each(["codex-app-server", "claude-code"])("names the actual lifetime on %s and still confirms the adapter action", async (protocol) => {
-  vi.useFakeTimers();
-  useAppStore.setState({ providers: [{ ...provider, protocol }] });
-  await show(request);
-  expect(text()).not.toContain("항상 허용");
-  await click("이 세션에서 허용…");
-  expect(get("[role=group]").textContent).toContain("새 세션에서는 다시 확인");
-  expect(text()).not.toContain("앞으로 묻지 않고");
-  await act(async () => { vi.advanceTimersByTime(ALWAYS_CONFIRM_DELAY_MS + 10); });
-  await click("이 세션에서만 허용");
-  expect(writes().map((r) => r.body.action)).toEqual(["always"]);
-  expect(useToasts.getState().items.at(-1)?.title).toBe("이 세션에서만 허용했습니다.");
-});
-
-it("uses the request's own scope for temporary permissions and does not guess the duration of a CLI rule", async () => {
-  await show({ ...request, onceScope: "turn", saveScope: "session" });
-  expect(text()).toContain("이 세션에서 허용…");
-  await click("이번 실행 동안 허용");
-  expect(writes()[0]?.body.action).toBe("once");
-  expect(useToasts.getState().items.at(-1)?.title).toContain("이번 실행 동안");
-  await show({ ...request, version: "cli", saveScope: "provider" });
-  await click("CLI 규칙으로 허용…");
-  expect(text()).toContain("유지 기간은 해당 CLI가 정합니다.");
-});
-
-it("explains only live shortcuts and answers only the first request when IDs overlap", async () => {
-  useUI.setState({ attentionOpen: true });
-  useAppStore.setState({ attention: [overlap, { ...request, session: "other" }] });
-  await render(<AttentionModal />);
-  expect(text()).toContain("S(이 세션에서 허용)");
-  expect(text()).not.toContain("A(");
-  await key(document.body, "a");
-  expect(writes()).toHaveLength(0);
-  expect(document.querySelector("[role=group]")).toBeNull();
-  await key(document.body, "s");
-  expect(writes().map((c) => c.body.action)).toEqual(["session"]);
-  expect(permissionHint(request)).toContain("A(항상 허용 검토)");
-  expect(permissionHint({ ...request, saveScope: "session" })).toContain("A(세션 허용 검토)");
-  expect(permissionHint({ ...request, decisions: ["once", "reject"] })).toBe(" 첫 권한 요청 단축키 · Y(이번만 허용) · N(거절)");
-  expect(permissionHint({ ...request, decisions: ["reject"] })).toBe(" 첫 권한 요청 단축키 · N(거절)");
-  expect(permissionHint({ ...request, decisions: ["project"] })).toBe("");
-  const target = { boundary: "project", boundaryTargets: [{ id: "b", name: "B" }] };
-  expect(permissionHint({ ...request, ...target, decisions: ["access", "once", "session", "project", "reject"] }))
-    .toBe(" 첫 권한 요청 단축키 · Y(이번만 허용) · A(허용하고 기억) · N(거절)");
-  expect(permissionHint({ ...request, boundary: "project", decisions: ["unknown", "once", "reject"] })).toContain("A(앞으로 묻지 않기)");
-  expect(permissionHint(form)).toBe("");
-  expect(permissionHint(undefined)).toBe("");
-});

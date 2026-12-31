@@ -5,8 +5,8 @@ import { screenWorld, type ScreenWorld } from "./screen-fixture";
 import { openScreen } from "./screen-page";
 import { daemonFeatures } from "./session-list-fixture";
 
-// The cards that ask for another Project, the one above the composer about what
-// a message takes along, and the list where a permission is taken back, in the
+// The cards that ask for a permission, the one above the composer about what a
+// message takes along, and the list where a permission is taken back, in the
 // built app: with names and commands as long as they get, on a phone, and with
 // the keyboard alone.
 //
@@ -126,6 +126,50 @@ for (const phone of [false, true]) {
     const { context, page, shot } = await openScreen(browser, unknown(), { phone, ready: "앞으로 묻지 않기" });
     await fits(page, page.locator("[data-approval-card]"));
     await shot("approval-unknown");
+    await context.close();
+  });
+
+  test(`a command is allowed for good with the whole range in view ${phone ? "on a phone" : "with the keyboard"}`, async ({ browser }) => {
+    const sent: unknown[] = [];
+    const range = [`cp /work/${UNBROKEN}/${"components/".repeat(6)}* *`, "grep -rn *"];
+    const { context, page, shot } = await openScreen(browser, world({ boundary: undefined, saveResources: range, decisions: ["once", "always", "reject"] }), {
+      phone, ready: "계속 허용…",
+      reply: (request, { pathname }) => {
+        if (request.method() !== "POST" || !pathname.includes("/attention/permission/")) return undefined;
+        sent.push(request.postDataJSON());
+        return {};
+      },
+    });
+    const card = page.locator("[data-approval-card]");
+    const press = (button: Locator) => phone ? button.tap() : button.press("Enter");
+    await expect(card).toContainText("이 명령을 실행할까요?");
+    await fits(page, card);
+    if (phone) await touchable(card);
+    await shot("approval-command");
+    await press(card.getByRole("button", { name: "다른 선택" }));
+    await expect(page.getByRole("menuitem", { name: "승인 설정" })).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    // The first press shows how far it goes, in the place of the answers.
+    await press(card.getByRole("button", { name: "계속 허용…" }));
+    const confirm = card.getByRole("group", { name: "계속 허용 확인" });
+    for (const line of range) await expect(confirm.getByText(line, { exact: true })).toBeVisible();
+    const allow = confirm.getByRole("button", { name: "계속 허용", exact: true });
+    await expect(allow).toBeFocused();
+    await expect(card.getByRole("button", { name: "이번만 허용" })).toHaveCount(0);
+    await fits(page, card);
+    if (phone) await touchable(card);
+    for (const seen of [allow, confirm.getByRole("button", { name: "취소" })]) await expect(seen).toBeInViewport({ ratio: 1 });
+    await shot("approval-command-range");
+    await page.keyboard.press("Escape");
+    await expect(confirm).toHaveCount(0);
+    await expect(card.getByRole("button", { name: "계속 허용…" })).toBeFocused();
+    expect(sent).toEqual([]);
+    await press(card.getByRole("button", { name: "계속 허용…" }));
+    await expect(allow).not.toHaveAttribute("aria-disabled");
+    await press(allow);
+    await expect.poll(() => sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ action: "always" });
     await context.close();
   });
 

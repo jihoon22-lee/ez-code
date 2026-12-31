@@ -733,9 +733,9 @@ func (s *State) projectScopeStatus(p *Provider) (string, string) {
 		}
 		return "unverified", "공식 배포 파일로 확인한 OpenCode에서만 자동 확인됩니다. 비고정 바이너리는 Provider 설정에서 보안 경계 적용 신뢰를 켜면 활성화됩니다."
 	case s.savedGrants.status(p.ID) == "open":
-		return "open", "저장된 ‘항상 허용’이 다른 Project의 경로를 열어 두었습니다. Project 설정에서 취소할 수 있습니다."
+		return "open", "저장된 ‘계속 허용’이 다른 Project의 경로를 열어 두었습니다. Project 설정에서 취소할 수 있습니다."
 	case s.savedGrants.status(p.ID) == "unknown":
-		return "unverified", "저장된 ‘항상 허용’을 아직 확인하지 못했습니다."
+		return "unverified", "저장된 ‘계속 허용’을 아직 확인하지 못했습니다."
 	case s.projectScope.failing(p.ID):
 		return "unverified", "일부 세션에 Project 경계 규칙을 적용하지 못했습니다. 그 세션에는 프롬프트를 보내지 않습니다."
 	}

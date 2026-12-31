@@ -214,7 +214,7 @@ it.each([
   [{ title: "external_directory", resources: ["/work/docs/*"], called: { tool: "shell", input: "make", dir: "/work/docs" } }, "명령 실행", ["make", "시작하는 폴더: /work/docs"]],
   // A command can mention what it is asked about without a word of what that is.
   [{ title: "external_directory", resources: ["/work/docs/*"], called: { tool: "shell", input: "echo /work/docs/*" } }, "명령 실행", ["echo /work/docs/*", "/work/docs/*"]],
-  [{ title: "Read", prompt: "이유: /etc/passwd 는 읽지 않습니다\n경로: /work/docs/a.md", resources: ["/etc/passwd", "/work/docs/a.md"] }, "파일 읽기", ["이유: /etc/passwd 는 읽지 않습니다\n경로: /work/docs/a.md", "/etc/passwd"]],
+  [{ title: "파일 읽기", prompt: "이유: /etc/passwd 는 읽지 않습니다\n경로: /work/docs/a.md", resources: ["/etc/passwd", "/work/docs/a.md"] }, "파일 읽기", ["이유: /etc/passwd 는 읽지 않습니다\n경로: /work/docs/a.md", "/etc/passwd"]],
   [{ title: "shell", resources: ["cat a.md", "rm b.md"], called: { tool: "shell", input: "cd /work/docs && cat a.md" } }, "명령 실행", ["cd /work/docs && cat a.md", "rm b.md"]],
 ] as const)("says what is about to happen: %j", async (request, action, lines) => {
   await show({ ...uses, ...request, resources: [...request.resources] });
@@ -239,11 +239,11 @@ it("shows what the CLI wrote once, with the paths it leaves out, and the lifetim
 
 it("still confirms what a CLI remembers by itself when it offers nothing else", async () => {
   await show({ ...uses, decisions: ["always", "reject"], saveScope: "provider", saveResources: ["CLI의 ‘Always’"] });
-  expect(document.querySelector("[data-approval-card]")).toBeNull();
-  expect(document.body.textContent).toContain("‘문서 포털’ 프로젝트를 쓰려고 합니다");
+  expect(card().textContent).toContain("‘문서 포털’ 프로젝트를 쓰려고 합니다");
   await click("CLI 규칙으로 허용…");
+  expect(card().textContent).toContain("CLI의 ‘Always’");
   await settle();
-  await click("CLI에 허용 전달");
+  await click("CLI 규칙으로 허용");
   expect(answers().map((b) => b.action)).toEqual(["always"]);
 });
 

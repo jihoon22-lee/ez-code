@@ -1,65 +1,103 @@
+// What an approval card says of a request: what it wants to do, which answers
+// it has and what they are called.
+import type { PermissionDecision } from "./contracts";
 import type { MessageKey } from "./i18n";
-import { classifyTool, type ToolCategory } from "./tool-category";
+import { alwaysScope, DECISION_KEYS } from "./permission-hotkeys";
 import type { AttentionItem } from "./types";
 
-const repeat = {
-  persistent: {
-    label: "항상 허용",
-    confirm: "항상 허용 저장",
-    help: "다음 범위의 요청은 앞으로 묻지 않고 허용됩니다.",
-    hint: "항상 허용 검토",
-  },
-  session: {
-    label: "이 세션에서 허용",
-    confirm: "이 세션에서만 허용",
-    help: "이 세션에만 적용됩니다. 새 세션에서는 다시 확인합니다.",
-    hint: "세션 허용 검토",
-  },
-  provider: {
-    label: "CLI 규칙으로 허용",
-    confirm: "CLI에 허용 전달",
-    help: "CLI가 제시한 범위로 허용합니다. 유지 기간은 해당 CLI가 정합니다.",
-    hint: "CLI 허용 검토",
-  },
-};
+type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
 
-const actions: Partial<Record<ToolCategory, MessageKey>> = {
-  shell: "approval.action.shell",
-  read: "approval.action.read",
-  edit: "approval.action.edit",
-};
+export type RequestKind = "shell" | "read" | "edit" | "web" | "folder";
+
+// What OpenCode calls its own actions and tools, and what the adapters of Codex
+// and Claude Code call theirs. Anyone can name an MCP tool or write a title, so
+// everything else stays in view as it is, however much it looks like these.
+const KINDS: ReadonlyMap<string, RequestKind> = new Map([
+  ["shell", "shell"],
+  ["bash", "shell"],
+  ["명령 실행", "shell"],
+  ["read", "read"],
+  ["glob", "read"],
+  ["grep", "read"],
+  ["파일 읽기", "read"],
+  ["edit", "edit"],
+  ["write", "edit"],
+  ["patch", "edit"],
+  ["apply_patch", "edit"],
+  ["파일 변경", "edit"],
+  ["webfetch", "web"],
+  ["websearch", "web"],
+  ["웹 페이지 읽기", "web"],
+  ["웹 검색", "web"],
+  ["네트워크 접근", "web"],
+  ["external_directory", "folder"],
+]);
 
 /** What a request wants to do, if there are words for it: its Provider asks for a folder, a tool reads or changes a file in it. */
-export function requestAction({ title, called }: Pick<AttentionItem, "title" | "called">): MessageKey | undefined {
-  if (!called && title === "external_directory") return "approval.action.folder";
-  return actions[classifyTool(called?.tool ?? title)];
+export function requestKind({ title, called }: Pick<AttentionItem, "title" | "called">): RequestKind | undefined {
+  return KINDS.get(called?.tool ?? title);
 }
 
-// The wire verb "always" maps to different reply contracts. An older
-// response may omit the scope, in which case use the registered adapter.
-export function permissionLabels(item: AttentionItem, protocol?: string) {
-  const duration = item.saveScope ?? (
-    protocol === "codex-app-server" || protocol === "claude-code" ? "session" :
-    protocol && !["v1", "v2"].includes(protocol) ? "provider" : "persistent"
-  );
-  const once = item.onceScope === "turn" ? "이번 실행 동안 허용" : "이번만 허용";
-  // What is allowed for another Project is remembered for the Project. The
-  // Daemon offers the narrower answers there for a page of before v0.15.0.
-  const decisions = (item.decisions?.length ? item.decisions : ["once", "always", "reject"])
-    .filter((d) => d !== "project" && (d !== "session" || !item.boundaryTargets?.length));
-  return { once, decisions, repeat: repeat[duration], duration };
+/**
+ * How long "always" holds: for good, for the session, or as long as rules of
+ * the CLI's own say. An older response may leave it out; the adapter tells then.
+ */
+export function saveDuration({ saveScope }: Pick<AttentionItem, "saveScope">, protocol?: string): "persistent" | "session" | "provider" {
+  if (saveScope) return saveScope;
+  if (protocol === "codex-app-server" || protocol === "claude-code") return "session";
+  return protocol && !["v1", "v2"].includes(protocol) ? "provider" : "persistent";
 }
 
-export function permissionHint(item: AttentionItem | undefined, protocol?: string): string {
-  if (!item || item.kind !== "permission") return "";
-  const { once, decisions, repeat } = permissionLabels(item, protocol);
-  const shortcuts = [
-    decisions.includes("once") && `Y(${once})`,
-    decisions.includes("access") && "A(허용하고 기억)",
-    decisions.includes("unknown") && "A(앞으로 묻지 않기)",
-    decisions.includes("session") && "S(이 세션에서 허용)",
-    decisions.includes("always") && `A(${repeat.hint})`,
-    decisions.includes("reject") && "N(거절)",
-  ].filter(Boolean);
-  return shortcuts.length ? " 첫 권한 요청 단축키 · " + shortcuts.join(" · ") : "";
+/** The longest scope a button has room for, in characters. */
+const BUTTON_SCOPE = 24;
+
+// These run whatever they are given, so their names do not tell what would be allowed.
+const RUNNER = /^(?:(?:ba|da|fi|k|z)?sh|pwsh|env|sudo|doas|su|xargs|eval|exec|nohup|nice|time|timeout|watch|ssh|python[\d.]*|node|deno|bun|ruby|perl|php|npx|pnpx|bunx|uvx)(?: -\S*)* \*$/;
+
+/**
+ * What "always" allows, if a button can say all of it: the commands that begin
+ * with a few words. Everything else is read before it is confirmed.
+ */
+export function buttonScope(item: Pick<AttentionItem, "saveScope" | "saveResources" | "resources">, protocol?: string): string | undefined {
+  if (saveDuration(item, protocol) !== "persistent") return undefined;
+  const patterns = alwaysScope(item);
+  const names = patterns.map((pattern) => pattern.replace(/ \*$/, ""));
+  if (!names.length || patterns.some((pattern) => RUNNER.test(pattern))) return undefined;
+  if (names.some((name) => !name.trim() || /[*?\\\p{C}]|[^\S ]/u.test(name))) return undefined;
+  const scope = names.join(", ");
+  return scope.length <= BUTTON_SCOPE ? scope : undefined;
+}
+
+const ORDER: readonly PermissionDecision[] = ["access", "unknown", "once", "session", "always", "reject"];
+
+/**
+ * The answers to a request, in the order of their buttons. What is allowed for
+ * another Project is remembered for the Project: the Daemon offers the narrower
+ * answers there for a page of before v0.15.0.
+ */
+export function cardAnswers(item: Pick<AttentionItem, "decisions" | "boundaryTargets">): PermissionDecision[] {
+  return ORDER.filter((d) => item.decisions.includes(d) && (d !== "session" || !item.boundaryTargets?.length));
+}
+
+/** What an answer is called, on its button and beside its key. */
+export function answerLabel(item: AttentionItem, decision: PermissionDecision, protocol: string | undefined, t: Translate): string {
+  switch (decision) {
+    case "access": return t("approval.project.remember");
+    case "unknown": return t("approval.unknown.remember");
+    case "once": return t(item.onceScope === "turn" ? "approval.once.turn" : "approval.once");
+    case "session": return t("approval.session");
+    case "reject": return t("approval.reject");
+    case "always": {
+      const scope = buttonScope(item, protocol);
+      if (scope) return t("approval.always.scope", { scope });
+      return t(({ persistent: "approval.always", session: "approval.session", provider: "approval.always.cli" } as const)[saveDuration(item, protocol)]);
+    }
+  }
+}
+
+/** The shortcuts of the card that has them, for the dialog it stands in. */
+export function permissionHint(item: AttentionItem | undefined, protocol: string | undefined, t: Translate): string {
+  if (item?.kind !== "permission") return "";
+  const keys = cardAnswers(item).map((d) => `${DECISION_KEYS[d]}(${answerLabel(item, d, protocol, t)})`);
+  return keys.length ? t("approval.keys", { keys: keys.join(" · ") }) : "";
 }

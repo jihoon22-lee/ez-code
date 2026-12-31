@@ -2,7 +2,7 @@ import { useT } from "../../lib/use-t";
 import { useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
-import { ApprovalCard, ApprovalLimits, ApprovalNote, onceLabel, type ApprovalProps } from "./ApprovalCard";
+import { ApprovalCard, ApprovalLimits, ApprovalNote, type ApprovalProps } from "./ApprovalCard";
 import { RequestDetails } from "./RequestText";
 
 /** A request of which nobody can tell beforehand whether it uses another Project. */
@@ -16,11 +16,6 @@ export function UnknownPathApproval(props: ApprovalProps) {
     <ApprovalCard
       {...props}
       title={t(remembers ? "approval.unknown.title" : "approval.unknown.request")}
-      answers={[
-        { decision: "unknown", label: t("approval.unknown.remember") },
-        { decision: "once", label: t(onceLabel(item)) },
-        { decision: "reject", label: t("approval.reject") },
-      ]}
       onTaken={(decision) => {
         if (decision !== "unknown") return;
         toast(t("approval.unknown.done"), "success", undefined, {

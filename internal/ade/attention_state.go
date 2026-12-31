@@ -74,6 +74,8 @@ func (s *State) syncAttentionLocked(p *Provider, requests []AttentionRequest, kn
 				// An answer is one to these Projects, and to no others.
 				_ = json.NewEncoder(mac).Encode([]any{req.BoundaryProject, req.BoundaryTargets, req.BoundaryUnknown, req.BoundaryExpression, req.BoundaryReason, req.BoundaryTarget, req.Decisions})
 			}
+			// The user decides by what these look like.
+			req.Title, req.Resources, req.SaveResources = visibleText(req.Title), visibleTexts(req.Resources), visibleTexts(req.SaveResources)
 			next := inboxEntry{Version: hex.EncodeToString(mac.Sum(nil)), AttentionRequest: req, Session: session, Project: row.Project, Workspace: row.Workspace, Provider: p.ID, Epoch: p.epoch, Status: status, Since: time.Now().UnixMilli()}
 			previous := s.inbox[key]
 			if previous != nil {

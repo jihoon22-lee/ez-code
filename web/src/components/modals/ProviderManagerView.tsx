@@ -57,6 +57,15 @@ export function ProviderManagerView() {
 
   // Kept while the dialog closes: what it shows does not change on its way out.
   const [form, setForm] = useState<{ open: boolean; target: Provider | null }>({ open: false, target: null });
+  // An approval card sends the user here to change how its Provider asks.
+  const providerEdit = useUI((s) => s.providerEdit);
+  const clearProviderEdit = useUI((s) => s.clearProviderEdit);
+  useEffect(() => {
+    const target = providerEdit && providers.find((p) => p.id === providerEdit);
+    if (!target) return;
+    setForm({ open: true, target });
+    clearProviderEdit();
+  }, [providerEdit, providers, clearProviderEdit]);
   const [compatTarget, setCompatTarget] = useState<Provider | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Provider | null>(null);
   const removeImpact = useRemovalImpact(deleteTarget ? { provider: deleteTarget.id } : null);

@@ -2,7 +2,7 @@ import { useT } from "../../lib/use-t";
 import { useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
-import { ApprovalCard, ApprovalLimits, ApprovalNote, onceLabel, type ApprovalProps } from "./ApprovalCard";
+import { ApprovalCard, ApprovalLimits, ApprovalNote, type ApprovalProps } from "./ApprovalCard";
 import { RequestDetails } from "./RequestText";
 
 /**
@@ -21,11 +21,6 @@ export function ProjectApproval(props: ApprovalProps) {
     <ApprovalCard
       {...props}
       title={t("approval.project.title", { names: quoted })}
-      answers={[
-        { decision: "access", label: t("approval.project.remember") },
-        { decision: "once", label: t(onceLabel(item)) },
-        { decision: "reject", label: t("approval.reject") },
-      ]}
       onTaken={(decision) => {
         if (decision !== "access") return;
         toast(t("approval.project.done", { names: quoted }), "success", undefined, {

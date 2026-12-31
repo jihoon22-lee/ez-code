@@ -74,6 +74,8 @@ export function RequestDetails({ item: { title, prompt = "", called, resources }
     (title === "shell" ? called.input.includes(r) : isPlaceOf(r, called.dir ?? "") || called.tool !== "shell" && isPlaceOf(r, called.input));
   return (
     <RequestText
+      // A question an extension asks in one line, with nothing beside it.
+      prose={!called && !resources?.length && !prompt.includes("\n")}
       parts={[
         prompt,
         called?.input ?? "",
