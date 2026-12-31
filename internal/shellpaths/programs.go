@@ -1,0 +1,750 @@
+package shellpaths
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"mvdan.cc/sh/v3/expand"
+	"mvdan.cc/sh/v3/syntax"
+)
+
+// program says which arguments of a program can name a path. Whatever is
+// not in here can: an argument that is wrongly taken for a path only costs a
+// lookup, or a question when nobody can tell its value.
+type program struct {
+	// text are the options whose value names no path, and code those whose
+	// value is a program: folders are looked for in its text.
+	text, code string
+	// file are the options with a path that come before a leading argument.
+	file string
+	// lead are the first arguments that name no path, such as a pattern, but
+	// for the options in by, which take their place. leadCode is set when they
+	// are a program.
+	lead     int
+	by       string
+	leadCode bool
+	// names is set when the other arguments are names, numbers or addresses
+	// unless they are written as a path.
+	names bool
+	// none is set when no argument is a path.
+	none bool
+}
+
+const (
+	grepText = "-e --regexp -A --after-context -B --before-context -C --context -m --max-count --include --exclude --exclude-dir --color --colour --label"
+	httpText = "-H --header -X --request -d --data --data-raw --data-ascii --data-urlencode --data-binary -F --form --form-string --json -u --user -A --user-agent -e --referer " +
+		"-w --write-out -m --max-time --connect-timeout --retry --retry-delay --retry-max-time -x --proxy -r --range -b --cookie --resolve --limit-rate --url --post-data --method --body-data"
+	logText = "--format --pretty --grep --author --committer --since --until --after --before --date -n --max-count --skip -S -G -L --diff-filter -U --unified --abbrev --stat"
+)
+
+var programs = func() map[string]program {
+	programs := map[string]program{
+		"grep egrep fgrep zgrep ugrep": {text: grepText, file: "-f --file --exclude-from", lead: 1, by: "-e --regexp -f --file"},
+		"rg ag ack": {text: grepText + " -g --glob --iglob -t --type -T --type-not --type-add -r --replace -M --max-columns -j --threads -d --max-depth --sort --sortr",
+			file: "-f --file --ignore-file", lead: 1, by: "-e --regexp -f --file --files --type-list"},
+		"sed gsed":                     {code: "-e --expression", file: "-f --file", lead: 1, by: "-e --expression -f --file", leadCode: true},
+		"awk gawk mawk nawk":           {text: "-F --field-separator -v --assign", code: "-e --source", file: "-f --file", lead: 1, by: "-f --file -e --source", leadCode: true},
+		"jq gojq yq":                   {text: "--arg --argjson --indent", file: "-f --from-file --slurpfile --rawfile", lead: 1, by: "-f --from-file", leadCode: true},
+		"python python2 python3 pypy3": {code: "-c", text: "-m -W -X"},
+		"node nodejs bun deno tsx":     {code: "-e --eval -p --print -pe", text: "-r --require --import"},
+		"ruby perl lua Rscript tclsh":  {code: "-e -E -pe -ne -ane -lne -lane -0pe -pie", text: "-M -m"},
+		"php":                          {code: "-r"},
+		"curl wget http https xh":      {text: httpText, names: true},
+		"ssh":                          {text: "-p -l -o -L -R -D -J -b -c -e -m -O -Q -W -w", none: true},
+		"scp rsync sftp":               {text: "-P -o -l -c -e --rsh --exclude --include --filter -f --bwlimit --chmod --chown"},
+		"docker podman nerdctl": {text: "-e --env --name -p --publish --network --net --entrypoint -l --label --add-host -u --user -w --workdir --platform --memory --cpus --format --filter " +
+			"--restart --hostname -h --build-arg --target --progress --since --until --tail"},
+		"kubectl oc helm":        {text: "-n --namespace -l --selector -o --output --context -c --container --type -p --patch --from-literal --tail --since --timeout --set --image"},
+		"psql":                   {text: "-c --command -d --dbname -h --host -p --port -U --username -v --set --variable -F --field-separator -P", names: true},
+		"mysql mariadb":          {text: "-e --execute -u --user -p --password -h --host -P --port -D --database", names: true},
+		"redis-cli mongosh":      {names: true},
+		"sqlite3":                {text: "-separator -cmd -newline -nullvalue"},
+		"go":                     {text: "-run -bench -benchtime -count -timeout -tags -ldflags -gcflags -asmflags -p -parallel -cpu -skip -fuzz -fuzztime -covermode -coverpkg -vet -mod -shuffle"},
+		"cargo":                  {text: "-p --package -F --features --test --example --bin --target -j --jobs --profile"},
+		"pytest":                 {text: "-k -m -n --maxfail --tb -W --durations -o"},
+		"vitest jest playwright": {text: "-t --testNamePattern -g --grep --reporter --reporters --project --workers --shard --timeout --retries"},
+		"npm pnpm yarn npx bunx": {text: "--filter -F -w --workspace --tag --otp --reporter --loglevel --registry"},
+		"make gmake just ninja":  {text: "-j --jobs -l --load-average", names: true},
+		"systemctl journalctl loginctl service launchctl": {names: true},
+		"gh glab": {text: "--title -t --body -b --repo -R --jq -q --json --label -l --assignee -a --reviewer -r --search -S --head -H --base -B --milestone -m --limit -L --state -s --notes -n " +
+			"-f --raw-field --field --method -X --header --author --workflow -w --branch --event -e --job -j --description -d --commit -c --add-label --remove-label --color", names: true},
+		"head tail":     {text: "-n --lines -c --bytes -s --sleep-interval --pid"},
+		"sort":          {text: "-k --key -t --field-separator -S --buffer-size --parallel"},
+		"cut paste":     {text: "-d --delimiter -f --fields -c --characters -b --bytes"},
+		"uniq fold":     {text: "-f -s -w"},
+		"split csplit":  {text: "-l -b -n -a --lines --bytes --number"},
+		"stat":          {text: "-c --format --printf -f"},
+		"date":          {text: "-d --date -s --set -I --iso-8601", file: "-r --reference -f --file", names: true},
+		"chmod chown":   {lead: 1, by: "--reference"},
+		"chgrp install": {text: "-m --mode -o --owner -g --group"},
+		"touch":         {text: "-d --date -t"},
+		"tree":          {text: "-L -I -P --filelimit"},
+		"du ls":         {text: "-d --max-depth --exclude --block-size --time-style --sort --color"},
+		"tar bsdtar":    {text: "--exclude --transform --strip-components --use-compress-program -I"},
+		"mktemp":        {names: true},
+		"lsof":          {text: "-i -p -u -c", names: true},
+		"tmux screen":   {text: "-t -s -n -F -x -y"},
+		"find fd fdfind": {text: "-name -iname -path -ipath -wholename -iwholename -regex -iregex -regextype -type -xtype -size -mtime -atime -ctime -mmin -amin -cmin " +
+			"-maxdepth -mindepth -perm -user -group -printf -newermt -links -inum -t -e -E -g -d --type --extension --exclude --glob --max-depth"},
+		// What these are given, they show or work out, or it is a process, a
+		// time or a user. They open none of it.
+		"echo printf kill pkill killall pgrep sleep exit return wait seq umask true false tr yes expr which type hash command basename dirname nproc whoami id uname hostname uptime " +
+			"ulimit tput clear reset jobs fg bg disown logger ps top nslookup dig host ping getent groups locale factor": {none: true},
+	}
+	all := map[string]program{}
+	for names, program := range programs {
+		for name := range strings.FieldsSeq(names) {
+			all[name] = program
+		}
+	}
+	return all
+}()
+
+// Git takes files of its own repository only, but for the commands left out
+// here. The other arguments are names of commits and branches.
+var gitCommands = func() map[string]program {
+	programs := map[string]program{
+		"commit": {text: logText + " -m --message -C -c --fixup --squash --trailer --cleanup --reuse-message --reedit-message", names: true},
+		"log show rev-list shortlog blame diff range-diff whatchanged format-patch": {text: logText, names: true},
+		"grep": {text: grepText, file: "-f", lead: 1, by: "-e -f", names: true},
+		"tag merge notes stash revert cherry-pick rebase": {text: "-m --message -u --local-user --onto -X --strategy-option -s --strategy", names: true},
+		"add rm mv restore checkout switch reset branch status rev-parse merge-base describe ls-files ls-tree cat-file show-ref for-each-ref symbolic-ref update-ref " +
+			"reflog bisect cherry name-rev blame gc fsck count-objects var help version": {text: "-b -B -c -C --orphan --format --sort --contains --merged --no-merged --points-at --match --exclude", names: true},
+		"push pull fetch ls-remote": {text: "-o --push-option --depth --refmap -j --jobs"},
+		"worktree":                  {text: "-b -B --reason"},
+		"clone":                     {text: "-b --branch --depth -o --origin -j --jobs --filter"},
+	}
+	all := map[string]program{}
+	for names, program := range programs {
+		for name := range strings.FieldsSeq(names) {
+			all[name] = program
+		}
+	}
+	return all
+}()
+
+func hasOption(options, name string) bool {
+	return name != "" && slices.Contains(strings.Fields(options), name)
+}
+
+// wrappers only start another program. The value has their options that
+// take an argument, and how many arguments come before the program.
+var wrappers = map[string]struct {
+	options string
+	lead    int
+}{
+	"env":     {"-u --unset -S --split-string", 0},
+	"sudo":    {"-u --user -g --group -h --host -p --prompt -C -T -U -R -r -t", 0},
+	"doas":    {"-u -C", 0},
+	"timeout": {"-k --kill-after -s --signal", 1},
+	"nice":    {"-n --adjustment", 0},
+	"ionice":  {"-c -n -p --class --classdata", 0},
+	"stdbuf":  {"-i -o -e --input --output --error", 0},
+	"xargs":   {"-n --max-args -P --max-procs -I --replace -L --max-lines -d --delimiter -s -E", 0},
+	"exec":    {"-a", 0},
+	"time":    {"-f --format", 0},
+	"nohup":   {}, "setsid": {}, "command": {}, "builtin": {}, "unbuffer": {}, "caffeinate": {}, "chronic": {},
+}
+
+// unwrap takes off the programs that only start another one.
+func (v *view) unwrap(args []argument) (*view, []argument) {
+	for range 16 {
+		if len(args) == 0 {
+			return v, args
+		}
+		name := args[0].text
+		wrapper, found := wrappers[filepath.Base(name)]
+		if !found || marked(name) || name == "command" && len(args) > 1 && (args[1].text == "-v" || args[1].text == "-V") {
+			return v, args
+		}
+		rest, lead := args[1:], wrapper.lead
+		for len(rest) > 0 {
+			arg := rest[0]
+			if arg.text == "--" {
+				rest = rest[1:]
+				break
+			}
+			if dir, attached := strings.CutPrefix(arg.text, "--chdir="); name == "env" && (attached || arg.text == "-C" || arg.text == "--chdir") {
+				if !attached && len(rest) > 1 {
+					rest = rest[1:]
+					dir = rest[0].text
+				}
+				v = v.at(argument{dir, arg.word})
+			} else if strings.HasPrefix(arg.text, "-") && len(arg.text) > 1 {
+				if hasOption(wrapper.options, arg.text) && len(rest) > 1 {
+					rest = rest[1:]
+				}
+			} else if key, value, set := strings.Cut(arg.text, "="); set && (name == "env" || name == "sudo") && !strings.Contains(key, "/") {
+				v.operand(argument{value, arg.word})
+			} else if lead > 0 {
+				lead--
+			} else {
+				break
+			}
+			rest = rest[1:]
+		}
+		if name == "xargs" {
+			if len(rest) == 0 {
+				rest = []argument{{text: "echo"}}
+			}
+			// What nobody can tell of the list is not asked about: it is
+			// what another program prints, not a part of the command.
+			if v.io.in != nil {
+				rest = slices.Clone(rest)
+				for _, item := range strings.Fields(*v.io.in)[:min(maxValues, len(strings.Fields(*v.io.in)))] {
+					if !marked(item) {
+						rest = append(rest, argument{text: item})
+					}
+				}
+			}
+		}
+		if args = rest; name == "env" && len(args) == 0 {
+			v.io.out.print(anyText)
+		}
+	}
+	return v, args
+}
+
+// at is the view after a program went to a folder.
+func (v *view) at(dir argument) *view {
+	v.operand(dir)
+	switch {
+	case marked(dir.text) || !filepath.IsAbs(dir.text) && v.dir == "":
+		return v.in("")
+	case filepath.IsAbs(dir.text):
+		return v.in(filepath.Clean(dir.text))
+	}
+	return v.in(filepath.Join(v.dir, dir.text))
+}
+
+// shell follows a shell that is started with a script.
+func (v *view) shell(env *state, args []argument) {
+	inside := v.fixed()
+	for name, values := range env.vars {
+		if _, picked := v.pick[name]; !picked {
+			inside.vars[name] = values
+		}
+	}
+	inside.funcs, inside.been = map[string][]*syntax.Stmt{}, nil
+	script, piped := false, true
+	for i := 0; i < len(args); i++ {
+		text := args[i].text
+		switch {
+		case text == "-" || text == "--":
+			continue
+		case strings.HasPrefix(text, "--") || strings.HasPrefix(text, "+"):
+			continue
+		case strings.HasPrefix(text, "-"):
+			script = script || strings.Contains(text, "c")
+			if strings.HasSuffix(text, "o") || strings.HasSuffix(text, "O") {
+				i++
+			}
+			continue
+		}
+		piped = false
+		if !script {
+			for _, arg := range args[i:] { // a file with a script, and what it gets
+				v.operand(arg)
+			}
+			v.io.out.print(anyText)
+			break
+		}
+		if marked(text) {
+			v.operand(args[i])
+			v.io.out.print(anyText)
+			break
+		}
+		if rest := args[i+1:]; len(rest) > 0 {
+			inside.set("0", stringValue(rest[0].text))
+			inside.set("@", listValue(fieldTexts(rest[1:])))
+		} else {
+			inside.set("@", listValue(nil))
+		}
+		v.r.script(inside, text, v.io)
+		break
+	}
+	if piped && v.io.in != nil && *v.io.in != "" {
+		// A script that another program prints cannot be read here.
+		if marked(*v.io.in) {
+			v.program(*v.io.in)
+			v.io.out.print(anyText)
+			return
+		}
+		v.r.script(inside, *v.io.in, stdio{out: v.io.out})
+	}
+}
+
+// operands goes through what a program is given.
+func (v *view) operands(name string, args []argument) {
+	switch name {
+	case "test", "[":
+		v.test(args)
+		return
+	case "git":
+		v.git(args)
+		return
+	case "find":
+		args = v.finds(args)
+	case "gh":
+		// These take files as well.
+		if len(args) > 1 {
+			switch args[0].text + " " + args[1].text {
+			case "release upload", "release create", "release download", "repo clone", "gist create", "run download":
+				v.arguments(program{text: programs["gh"].text}, args[2:])
+				return
+			}
+		}
+	}
+	v.arguments(programs[name], args)
+	v.reads(name, args)
+}
+
+// reads looks at a program that is written on the input of an interpreter,
+// or of a program that nothing is known about.
+func (v *view) reads(name string, args []argument) {
+	if v.io.in == nil || *v.io.in == "" {
+		return
+	}
+	program, known := programs[name]
+	switch name {
+	case "cat", "tee", "git", "patch", "diff", "cmp", "wc", "dd", "tr", "nl", "rev", "tac", "less", "more", "column", "base64", "xxd", "od", "md5sum", "sha256sum", "sha1sum", "shasum", "xargs", "read":
+		return
+	}
+	if known && program.code == "" || program.leadCode {
+		return
+	}
+	if name == "" || !known || !slices.ContainsFunc(args, func(arg argument) bool { return hasOption(program.code, arg.text) }) {
+		v.program(*v.io.in)
+	}
+}
+
+func (v *view) arguments(program program, args []argument) {
+	if program.none {
+		return
+	}
+	lead := program.lead
+	for _, arg := range args {
+		name, _, _ := strings.Cut(arg.text, "=")
+		if hasOption(program.by, name) || len(name) > 2 && name[0] == '-' && name[1] != '-' && hasOption(program.by, name[:2]) {
+			lead = 0
+		}
+	}
+	take := func(arg argument) {
+		if !program.names || !marked(arg.text) {
+			v.operand(arg)
+		}
+	}
+	options := true
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if options && arg.text == "--" {
+			options = false
+			continue
+		}
+		if !options || len(arg.text) < 2 || arg.text[0] != '-' {
+			if lead == 0 {
+				take(arg)
+				continue
+			}
+			if lead--; program.leadCode {
+				v.program(arg.text)
+			}
+			continue
+		}
+		option, value, attached := splitOption(program, arg.text)
+		field := argument{value, arg.word}
+		if !attached {
+			if !hasOption(program.text, option) && !hasOption(program.code, option) && !hasOption(program.file, option) || i+1 == len(args) {
+				continue
+			}
+			i++
+			field = args[i]
+			if option == "--arg" || option == "--argjson" {
+				i++ // a name, then the value
+			}
+		}
+		switch {
+		case hasOption(program.code, option):
+			if marked(field.text) && !program.leadCode {
+				v.operand(field)
+			}
+			v.program(field.text)
+		case hasOption(program.text, option):
+			// "-d @file" is the one way for these to name a file.
+			if _, file, found := strings.Cut(field.text, "@"); found && program.names && (strings.HasPrefix(field.text, "@") || strings.Contains(field.text, "=@")) {
+				v.operand(argument{file, field.word})
+			}
+		case option == "-C" || option == "--directory" || option == "--dir" || option == "--prefix" || option == "--cwd":
+			v.operand(field)
+		default:
+			take(field)
+		}
+	}
+}
+
+// splitOption takes an option apart from a value written with it:
+// "--name=value", "-nvalue", and "-am", where the last letter takes the next
+// argument.
+func splitOption(program program, text string) (option, value string, attached bool) {
+	if name, value, found := strings.Cut(text, "="); found && !marked(name) && (strings.HasPrefix(text, "--") || hasOption(program.text+" "+program.code, name)) {
+		return name, value, true
+	}
+	takes := program.text + " " + program.code + " " + program.file
+	if strings.HasPrefix(text, "--") || hasOption(takes, text) {
+		return text, "", false
+	}
+	for i := 1; i < len(text) && text[i] < 0x80; i++ {
+		letter := "-" + text[i:i+1]
+		if !hasOption(takes, letter) {
+			if (text[i] < 'a' || text[i] > 'z') && (text[i] < 'A' || text[i] > 'Z') {
+				break
+			}
+			continue
+		}
+		if i+1 == len(text) {
+			return letter, "", false
+		}
+		return letter, text[i+1:], true
+	}
+	// An option that is not known. "-C../docs" and "-I/usr/include" have a
+	// path right behind the letter; "-$N" has nothing but the option.
+	if strings.HasPrefix(text[1:], anyText) {
+		return text, "", true
+	}
+	if _, value, found := strings.Cut(text, "="); found {
+		return text[:2], value, true
+	}
+	if marked(text) || strings.Contains(text, "/") || strings.HasPrefix(text, "-C") {
+		return text[:2], text[2:], true
+	}
+	return text, "", false
+}
+
+// test looks at the files that "[ … ]" asks about.
+func (v *view) test(args []argument) {
+	for i := 0; i < len(args); i++ {
+		if i+2 < len(args) {
+			switch args[i+1].text {
+			case "-nt", "-ot", "-ef":
+				v.operand(args[i])
+				v.operand(args[i+2])
+				i += 2
+				continue
+			case "=", "==", "!=", "<", ">", "=~", "-eq", "-ne", "-lt", "-le", "-gt", "-ge":
+				i += 2
+				continue
+			}
+		}
+		if text := args[i].text; i+1 < len(args) && len(text) == 2 && text[0] == '-' && strings.Contains("abcdefghkprstuwxGLNOS", text[1:]) &&
+			text != "-a" && text != "-o" && text != "-t" {
+			i++
+			v.operand(args[i])
+		}
+	}
+}
+
+// finds goes through the commands "find" runs, and gives the other arguments.
+func (v *view) finds(args []argument) (rest []argument) {
+	for i := 0; i < len(args); i++ {
+		switch args[i].text {
+		case "-exec", "-execdir", "-ok", "-okdir":
+			end := i + 1
+			for end < len(args) && args[end].text != ";" && args[end].text != "+" {
+				end++
+			}
+			inner := *v
+			inner.io = stdio{}
+			v.r.invoke(&inner, v.st, args[i+1:end])
+			i = end
+		default:
+			rest = append(rest, args[i])
+		}
+	}
+	return rest
+}
+
+// gitGlobal follows the options in front of a Git command.
+func (v *view) gitGlobal(args []argument) (*view, []argument) {
+	for len(args) > 0 {
+		text := args[0].text
+		option, value, attached := strings.Cut(text, "=")
+		switch {
+		case text == "-C" && len(args) > 1:
+			v = v.at(args[1])
+			args = args[1:]
+		case strings.HasPrefix(text, "-C") && len(text) > 2:
+			v = v.at(argument{text[2:], args[0].word})
+		case (text == "-c" || text == "--config-env") && len(args) > 1:
+			if _, value, found := strings.Cut(args[1].text, "="); found && strings.Contains(value, "/") {
+				v.operand(argument{value, args[1].word})
+			}
+			args = args[1:]
+		case option == "--git-dir" || option == "--work-tree" || option == "--exec-path" || option == "--namespace" || option == "--super-prefix":
+			if attached {
+				v.operand(argument{value, args[0].word})
+			} else if len(args) > 1 && option != "--exec-path" {
+				v.operand(args[1])
+				args = args[1:]
+			}
+		case strings.HasPrefix(text, "-"):
+		default:
+			return v, args
+		}
+		args = args[1:]
+	}
+	return v, nil
+}
+
+func (v *view) git(args []argument) {
+	v, args = v.gitGlobal(args)
+	if len(args) == 0 {
+		return
+	}
+	program, rest := gitCommands[args[0].text], args[1:]
+	switch args[0].text {
+	case "push", "pull", "fetch":
+		// The first argument can be a folder. Those behind it are branches.
+		seen := false
+		rest = slices.DeleteFunc(slices.Clone(rest), func(arg argument) bool {
+			if strings.HasPrefix(arg.text, "-") {
+				return false
+			}
+			first := !seen
+			seen = true
+			return !first
+		})
+	case "diff":
+		if slices.ContainsFunc(rest, func(arg argument) bool { return arg.text == "--no-index" }) {
+			program.names = false
+		}
+	}
+	v.arguments(program, rest)
+}
+
+// printed is what a program prints, as far as its arguments and what it reads
+// tell. A list has one line for each kind of thing in it: "web/x" stands for
+// any file below web.
+func (v *view) printed(name string, args []argument) string {
+	texts := fieldTexts(args)
+	operands := slices.DeleteFunc(slices.Clone(texts), func(text string) bool { return len(text) > 1 && text[0] == '-' })
+	has := func(options string) bool {
+		return slices.ContainsFunc(texts, func(text string) bool {
+			option, _, _ := strings.Cut(text, "=")
+			return hasOption(options, option)
+		})
+	}
+	each := func(change func(string) string) string {
+		lines := make([]string, len(operands))
+		for i, text := range operands {
+			if lines[i] = change(text); marked(text) {
+				lines[i] = anyText
+			}
+		}
+		return strings.Join(lines, "\n")
+	}
+	switch name {
+	case "cd", "export", "unset", "set", "shopt", "mkdir", "touch", "rm", "cp", "mv", "ln", "chmod", "chown", "sleep", "wait", "test", "[", "kill", "trap", "alias", "umask", "ulimit":
+		return ""
+	case "pwd":
+		return v.Get("PWD").Str
+	case "echo":
+		for len(texts) > 0 && len(texts[0]) > 1 && texts[0][0] == '-' && strings.Trim(texts[0][1:], "neE") == "" {
+			texts = texts[1:]
+		}
+		return strings.Join(texts, " ")
+	case "printf":
+		if len(texts) > 0 && texts[0] == "--" {
+			texts = texts[1:]
+		}
+		if len(texts) == 0 {
+			return ""
+		}
+		var out strings.Builder
+		for rest := texts[1:]; out.Len() < maxText; {
+			text, used, err := expand.Format(v.config(), texts[0], rest)
+			if err != nil {
+				return anyText
+			}
+			out.WriteString(text)
+			if rest = rest[min(used, len(rest)):]; len(rest) == 0 || used == 0 {
+				break
+			}
+		}
+		if text := out.String(); marked(strings.Join(texts, "")) && !marked(text) {
+			return anyText
+		} else {
+			return strings.TrimSuffix(text, "\n")
+		}
+	case "cat", "tee":
+		if name == "tee" || len(operands) == 0 || slices.Equal(operands, []string{"-"}) {
+			return v.input()
+		}
+	case "dirname":
+		return each(filepath.Dir)
+	case "basename":
+		if len(operands) == 2 && !has("-a --multiple -s --suffix") {
+			operands[0] = strings.TrimSuffix(operands[0], operands[1])
+			operands = operands[:1]
+		}
+		return each(filepath.Base)
+	case "realpath", "readlink":
+		if name == "readlink" && !has("-f -e -m --canonicalize") {
+			return anyText
+		}
+		return each(func(text string) string {
+			if filepath.IsAbs(text) || v.dir == "" {
+				return text
+			}
+			return v.dir + "/" + text
+		})
+	case "mktemp":
+		if len(operands) > 0 || has("-p --tmpdir") {
+			return strings.Join(append([]string{"/tmp/" + someName}, operands...), "\n")
+		}
+		return "/tmp/" + someName
+	case "which", "command", "type":
+		return someName
+	case "date", "seq", "nproc", "whoami", "id", "uname", "hostname", "arch", "uptime", "tput", "expr", "wc", "uuidgen", "getconf", "cksum":
+		if name == "wc" && len(operands) > 0 {
+			return each(func(text string) string { return "0 " + text })
+		}
+		return someName
+	case "ls":
+		if len(operands) == 0 {
+			return someName
+		}
+		return each(func(text string) string { return text }) + "\n" + someName
+	case "find":
+		return v.found(texts)
+	case "git":
+		return v.gitPrinted(args)
+	case "go":
+		if len(texts) > 0 && texts[0] == "list" && !has("-f -json") {
+			return someName // names of packages
+		}
+	case "head", "tail", "sort", "uniq", "tac", "shuf", "grep", "egrep", "fgrep", "rg":
+		listing := strings.HasSuffix(name, "grep") || name == "rg"
+		files := operands
+		if listing && !has("-e --regexp -f --file --files") && len(files) > 0 {
+			files = files[1:]
+		}
+		if listing && (slices.ContainsFunc(texts, listsNames) || has("--files-with-matches --files-without-match --files")) {
+			if len(files) == 0 {
+				return someName
+			}
+			operands = files
+			return each(func(text string) string { return text + "\n" + filepath.Join(text, someName) })
+		}
+		if len(files) == 0 || !listing && slices.Equal(files, []string{"-"}) {
+			return v.input() // some of the lines
+		}
+		if !listing && v.io.in != nil && *v.io.in != "" {
+			return v.input() // "head -n 1", where 1 is no file
+		}
+	case "tr", "cut", "sed", "awk", "rev", "nl", "sha256sum", "sha1sum", "md5sum", "shasum", "base64", "xargs", "column":
+		if in := v.input(); plain(in) && !slices.ContainsFunc(texts, func(text string) bool { return !plain(text) }) {
+			return someName
+		}
+	}
+	return anyText
+}
+
+// listsNames is true for the options of grep, written together or alone, that
+// make it print the names of files and no lines.
+func listsNames(option string) bool {
+	if len(option) < 2 || option[0] != '-' || option[1] == '-' {
+		return false
+	}
+	letters, _, _ := strings.Cut(option[1:], "e") // what follows is a pattern
+	return strings.ContainsAny(letters, "lL") && !strings.ContainsAny(letters, "fgtABCm0123456789")
+}
+
+func (v *view) input() string {
+	if v.io.in == nil {
+		return anyText
+	}
+	return strings.TrimSuffix(*v.io.in, "\n")
+}
+
+// found is what "find" prints: files below the folders it starts in.
+func (v *view) found(args []string) string {
+	var roots []string
+	for i, arg := range args {
+		if strings.HasPrefix(arg, "-") && arg != "-L" && arg != "-H" && arg != "-P" || arg == "(" || arg == "!" {
+			for _, action := range args[i:] {
+				switch action {
+				case "-printf", "-fprintf", "-exec", "-execdir", "-ok", "-ls":
+					return anyText
+				case "-delete":
+					return ""
+				}
+			}
+			break
+		}
+		if !strings.HasPrefix(arg, "-") {
+			roots = append(roots, arg)
+		}
+	}
+	if len(roots) == 0 {
+		roots = []string{"."}
+	}
+	for i, root := range roots {
+		if roots[i] = strings.TrimRight(root, "/") + "/" + someName; marked(root) {
+			roots[i] = anyText
+		}
+	}
+	return strings.Join(roots, "\n")
+}
+
+func (v *view) gitPrinted(args []argument) string {
+	at := *v
+	r := *v.r // only to find the folder: what it uses was noted already
+	r.out, r.known = &Result{}, map[string]bool{}
+	at.r = &r
+	in, args := at.gitGlobal(args)
+	if len(args) == 0 {
+		return anyText
+	}
+	texts := fieldTexts(args[1:])
+	has := func(options ...string) bool {
+		return slices.ContainsFunc(texts, func(text string) bool {
+			option, _, _ := strings.Cut(text, "=")
+			return slices.Contains(options, option)
+		})
+	}
+	switch args[0].text {
+	case "rev-parse":
+		switch {
+		case has("--show-toplevel", "--git-dir", "--git-common-dir", "--absolute-git-dir"):
+			for dir := in.dir; dir != "" && v.st.vars["GIT_DIR"] == nil && v.st.vars["GIT_WORK_TREE"] == nil; dir = filepath.Dir(dir) {
+				if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+					return dir
+				}
+				if dir == filepath.Dir(dir) {
+					break
+				}
+			}
+			return anyText
+		case has("--show-cdup", "--show-superproject-working-tree", "--git-path"):
+			return anyText
+		}
+		return someName
+	case "ls-files", "ls-tree", "status", "describe", "merge-base", "symbolic-ref", "rev-list", "branch", "tag", "stash", "for-each-ref", "show-ref", "name-rev", "hash-object", "write-tree":
+		return someName
+	case "diff", "show", "log", "grep":
+		// Names of files are given from the top of the repository, or from
+		// here, and never lead out of it.
+		if has("--name-only", "-l", "--files-with-matches", "--shortstat", "--numstat") {
+			return someName
+		}
+		for _, text := range texts {
+			if _, format, found := strings.Cut(text, "="); found && (strings.HasPrefix(text, "--format=") || strings.HasPrefix(text, "--pretty=")) &&
+				strings.Trim(strings.TrimPrefix(format, "format:"), "%HhTtPpctadisIr -_:") == "" {
+				return someName
+			}
+		}
+	}
+	return anyText
+}

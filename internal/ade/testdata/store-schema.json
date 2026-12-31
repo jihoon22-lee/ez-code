@@ -412,6 +412,12 @@
     },
     {
       "type": "table",
+      "name": "project_access",
+      "table": "project_access",
+      "sql": "CREATE TABLE project_access( project TEXT NOT NULL, target TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('use','send','unknown')), created INTEGER NOT NULL, PRIMARY KEY(project,target,kind))"
+    },
+    {
+      "type": "table",
       "name": "project_boundary_grants",
       "table": "project_boundary_grants",
       "sql": "CREATE TABLE project_boundary_grants( id TEXT PRIMARY KEY, project TEXT NOT NULL, provider TEXT NOT NULL, storage TEXT NOT NULL, target TEXT NOT NULL, workspace TEXT NOT NULL, directory TEXT NOT NULL, files INTEGER NOT NULL, shell INTEGER NOT NULL, created INTEGER NOT NULL, UNIQUE(project,provider,storage,target,workspace))"
@@ -1685,6 +1691,31 @@
       {
         "name": "body",
         "type": "TEXT",
+        "notNull": true
+      }
+    ],
+    "project_access": [
+      {
+        "name": "project",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 1
+      },
+      {
+        "name": "target",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 2
+      },
+      {
+        "name": "kind",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 3
+      },
+      {
+        "name": "created",
+        "type": "INTEGER",
         "notNull": true
       }
     ],

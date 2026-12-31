@@ -245,7 +245,7 @@ func (p *Provider) normalizeAttentionPermission(request *AttentionRequest, data 
 			request.scopeMessage = m
 		}
 		if p.hasScopeHook() || request.scopeMessage != "" {
-			request.scopePaths = resolveScopePaths(p.workspace, title, resources)
+			request.scopePaths = resolveScopePaths(p.scopePlace(), title, resources)
 		}
 	}
 	request.Decisions = []string{"once", "reject"}

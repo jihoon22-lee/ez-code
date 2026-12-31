@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"ez-code/internal/shellpaths"
 )
 
 const (
@@ -73,8 +75,14 @@ func (b *surfaceBroker) nativeProjectScope(w http.ResponseWriter, r *http.Reques
 		Directory string   `json:"directory"`
 		Action    string   `json:"action"`
 		Resources []string `json:"resources"`
+		// The call of the tool, and what it was given when it is a command.
+		Message string `json:"message"`
+		Call    string `json:"call"`
+		Command string `json:"command"`
+		Workdir string `json:"workdir"`
 	}
-	if !input(w, r, &in) {
+	// A command is in it twice: in parts and as a whole.
+	if !inputLimit(w, r, &in, 256<<10) {
 		return
 	}
 	if !historyMessageID(in.Session) || len(in.Resources) == 0 || in.Directory == "" || p.scopeHook == nil {
@@ -86,7 +94,7 @@ func (b *surfaceBroker) nativeProjectScope(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "scope unavailable", http.StatusConflict)
 		return
 	}
-	paths := resolveScopePaths(in.Directory, in.Action, in.Resources)
+	paths := resolveScopePaths(shellpaths.Place{Dir: in.Directory, Home: p.toolHome(), Command: in.Command, Workdir: in.Workdir}, in.Action, in.Resources)
 	// External file tools already made a separate external_directory
 	// request for absolute paths outside the location. Check relative and
 	// nested paths here (including symlinks leading out of the location).

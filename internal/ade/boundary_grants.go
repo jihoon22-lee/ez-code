@@ -170,6 +170,7 @@ func (st *projectScopeState) index(registry []scopeProject) {
 	}
 	st.mu.Lock()
 	st.owners = index
+	st.pruneAccessLocked(registry)
 	st.revalidateLocked()
 	st.mu.Unlock()
 	st.generation.Add(1)
@@ -592,6 +593,7 @@ type boundaryGrantView struct {
 
 func (s *State) boundaryRoutes(mux *http.ServeMux) {
 	s.projectGrantRoutes(mux)
+	s.projectAccessRoutes(mux)
 	mux.HandleFunc("GET /api/sessions/{key}/boundary/grants", func(w http.ResponseWriter, r *http.Request) {
 		row, p := s.sessionLookup(w, r)
 		if p == nil {

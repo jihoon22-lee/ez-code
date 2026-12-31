@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"ez-code/internal/shellpaths"
 )
 
 func TestScopePathsUseTheNearestWorkspace(t *testing.T) {
@@ -43,21 +45,25 @@ func TestScopePathsUseTheNearestWorkspace(t *testing.T) {
 		{"shell", "while [ ! -f " + child + "/ready ]; do sleep 0.1; done; printf done", nil, false},
 		{"shell", "[ -f " + sibling + "/ready ]", []string{"sibling"}, false},
 		{"shell", "[ -f \"$input\" ]", nil, true},
-		{"shell", "cat [ab].txt", nil, true},
+		// A pattern matches names in one folder, which are looked up. Up to
+		// v0.14 only "ls *.ext" was.
+		{"shell", "cat [ab].txt", nil, false},
 		{"shell", "for i in 1 2; do echo probe-$i; sleep 1; done", nil, false},
 		{"shell", `printf '%s' "${message}"`, nil, false},
 		{"shell", `echo $message > "$target"`, nil, true},
 		{"shell", `echo "$message" && cat "$file"`, nil, true},
-		{"shell", `printf '%s' "$root/a"`, nil, true},
+		// What is printed for the user alone is not used as a path.
+		{"shell", `printf '%s' "$root/a"`, nil, false},
 		{"shell", "echo ../api-ui/file | xargs cat", []string{"sibling"}, false},
 		{"shell", "echo 'plain text' > 'other project/out'", []string{"nested"}, false},
-		{"shell", `echo "$(cat ../api-ui/a)"`, nil, true},
-		{"shell", `echo "${name:-$(cat ../api-ui/a)}"`, nil, true},
+		// A command inside another is read as well.
+		{"shell", `echo "$(cat ../api-ui/a)"`, []string{"sibling"}, false},
+		{"shell", `echo "${name:-$(cat ../api-ui/a)}"`, []string{"sibling"}, false},
 		{"shell", "echo probe-$i > " + sibling + "/result", []string{"sibling"}, false},
 		{"shell", "git -C " + worktree + " status", nil, false},
 		{"shell", "git -C../api-ui status", []string{"sibling"}, false},
 		{"shell", "./git/tool", []string{"program"}, false},
-		{"shell", "sh -c 'cat ../api-ui/a'", nil, true},
+		{"shell", "sh -c 'cat ../api-ui/a'", []string{"sibling"}, false},
 		{"shell", "cat " + sibling + "/index.js", []string{"sibling"}, false},
 		{"shell", "cat " + child + "/main.go " + sibling + "/index.js", []string{"sibling"}, false},
 		{"shell", "cat ../api-ui/a " + parent + "/a", []string{"parent", "sibling"}, false},
@@ -76,7 +82,7 @@ func TestScopePathsUseTheNearestWorkspace(t *testing.T) {
 		{"external_directory", sibling + "*/a", nil, true},
 	} {
 		t.Run(tt.action+"_"+tt.input, func(t *testing.T) {
-			paths := resolveScopePaths(child, tt.action, []string{tt.input})
+			paths := resolveScopePaths(shellpaths.Place{Dir: child}, tt.action, []string{tt.input})
 			got := st.scopeTargets("child", paths)
 			var ids []string
 			for _, owner := range got {

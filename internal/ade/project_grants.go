@@ -92,7 +92,7 @@ func (s *State) validProjectTarget(p *Provider, req AttentionRequest) bool {
 	if !ok || row.ReadOnlyReview || row.Project != p.projectID || row.Workspace != p.workspaceID || row.StorageScope != p.storageScope || !registered || ws.Directory != t.Directory {
 		return false
 	}
-	fresh := resolveScopePaths(p.workspace, req.Title, req.Resources)
+	fresh := resolveScopePaths(p.scopePlace(), req.Title, req.Resources)
 	if fresh.uncertain || fresh.pattern || !slices.Equal(req.scopePaths.paths, fresh.paths) {
 		return false
 	}
@@ -145,26 +145,9 @@ func (s *State) projectGrantRoutes(mux *http.ServeMux) {
 			http.NotFound(w, r)
 			return
 		}
-		rows, err := s.registry.db.QueryContext(r.Context(), `SELECT g.id,g.project,g.provider,g.target,p.name,g.workspace,g.directory,g.files,g.shell,g.created
-			FROM project_boundary_grants g JOIN projects p ON g.target=p.id JOIN workspaces w ON g.workspace=w.id AND w.project=p.id AND w.directory=g.directory
-			WHERE g.project=? ORDER BY g.created DESC,g.id`, project)
-		const failed = "프로젝트 접근 권한을 읽지 못했습니다."
+		grants, err := s.projectGrantsOf(r.Context(), project)
 		if err != nil {
-			http.Error(w, failed, 500)
-			return
-		}
-		defer rows.Close()
-		grants := []projectGrant{}
-		for rows.Next() {
-			var g projectGrant
-			if err := rows.Scan(&g.ID, &g.Project, &g.Provider, &g.Target, &g.TargetName, &g.Workspace, &g.Directory, &g.Files, &g.Shell, &g.Created); err != nil {
-				http.Error(w, failed, 500)
-				return
-			}
-			grants = append(grants, g)
-		}
-		if rows.Err() != nil {
-			http.Error(w, failed, 500)
+			http.Error(w, "프로젝트 접근 권한을 읽지 못했습니다.", 500)
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")

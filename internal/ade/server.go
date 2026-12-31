@@ -349,6 +349,9 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	if err = s.loadBoundaryGrants(ctx); err != nil {
 		return err
 	}
+	if err = s.loadProjectAccess(ctx); err != nil {
+		return err
+	}
 	var barrier *modelBarrier
 	var faults *nativeFaultControl
 	var storeWrites *storeWriteTestControl

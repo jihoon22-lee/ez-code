@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"ez-code/internal/shellpaths"
 )
 
 func newHookFixture(t *testing.T) *scopeFixture {
@@ -94,7 +96,7 @@ func TestProjectConsentRequiresAConfirmedCardAndIsDirectional(t *testing.T) {
 		t.Fatal("reused an old card")
 	}
 	mustAsk := func(row Session, action, resource string) bool {
-		return f.s.boundaryRequired(t.Context(), row, row.Key, action, resolveScopePaths(f.w1, action, []string{resource}))
+		return f.s.boundaryRequired(t.Context(), row, row.Key, action, resolveScopePaths(shellpaths.Place{Dir: f.w1}, action, []string{resource}))
 	}
 	other := f.row
 	other.Key = "one~other"

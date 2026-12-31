@@ -1,0 +1,99 @@
+package ade
+
+import (
+	"context"
+	"slices"
+	"sync"
+)
+
+// toolCall names one use of a tool, as a question about it does.
+type toolCall struct{ session, message, id string }
+
+// calledTool is what is known of one: the command and the folder it starts in,
+// which a question gives in parts only, and what the user let it do this once.
+type calledTool struct {
+	command, workdir string
+	agent            string
+	read             bool
+	// once are the Projects it may use, "" for folders nobody can tell. One call
+	// can lead to more than one question: for the folder it starts in, and for
+	// the command.
+	once []string
+}
+
+// callMemory keeps the latest uses of tools that led to a question. All views
+// of a Provider share it. Its methods can be called on nil.
+type callMemory struct {
+	mu    sync.Mutex
+	calls map[toolCall]calledTool
+	order []toolCall
+}
+
+const callsKept = 512
+
+func (m *callMemory) get(call toolCall) calledTool {
+	if m == nil {
+		return calledTool{}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	known := m.calls[call]
+	known.once = slices.Clone(known.once)
+	return known
+}
+
+func (m *callMemory) change(call toolCall, change func(*calledTool)) {
+	if m == nil || call.id == "" {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	known, found := m.calls[call]
+	if !found {
+		if m.calls == nil {
+			m.calls = map[toolCall]calledTool{}
+		}
+		m.order = append(m.order, call)
+		if len(m.order) > callsKept {
+			delete(m.calls, m.order[0])
+			m.order = slices.Delete(m.order, 0, 1)
+		}
+	}
+	change(&known)
+	m.calls[call] = known
+}
+
+func (m *callMemory) know(call toolCall, command, workdir string) {
+	m.change(call, func(known *calledTool) { known.command, known.workdir, known.read = command, workdir, true })
+}
+
+// allow lets one call use what the user was asked about. nil takes it back.
+func (m *callMemory) allow(call toolCall, once []string) {
+	m.change(call, func(known *calledTool) { known.once = once })
+}
+
+// command is the whole command of a call of the shell tool. The plugin sends it
+// with its question. Without the plugin, or after a restart, it is in the
+// message, which Native has written by the time it asks.
+func (p *Provider) calledWith(ctx context.Context, call toolCall) calledTool {
+	known := p.calls.get(call)
+	if known.read || p.Protocol != protocolOpenCodeV2 || call.id == "" || !historyMessageID(call.message) {
+		return known
+	}
+	message, err := p.nativeMessage(ctx, call.session, call.message)
+	if err != nil {
+		return known
+	}
+	for _, value := range rows(message["content"]) {
+		part := object(value)
+		if part["type"] != "tool" || str(part["id"]) != call.id {
+			continue
+		}
+		input := object(object(part["state"])["input"])
+		if command, ok := input["command"].(string); ok && command != "" {
+			workdir, _ := input["workdir"].(string)
+			p.calls.know(call, command, workdir)
+		}
+	}
+	return p.calls.get(call)
+}

@@ -267,11 +267,15 @@ type projectScopeState struct {
 	grants map[string][]boundaryGrant
 	// owners maps each form of each registered folder to its Project.
 	owners map[string]scopeOwner
+	// access has what the user allowed each Project, and since when
+	// (project_access.go).
+	access map[string]map[projectAccess]int64
 }
 
 func newProjectScopeState() *projectScopeState {
 	return &projectScopeState{failed: map[string]string{}, expected: map[string]string{},
-		pending: map[string]*scopeMarker{}, wake: make(chan struct{}, 1), grants: map[string][]boundaryGrant{}}
+		pending: map[string]*scopeMarker{}, wake: make(chan struct{}, 1), grants: map[string][]boundaryGrant{},
+		access: map[string]map[projectAccess]int64{}}
 }
 
 // record keeps the result of one check of session key of provider.

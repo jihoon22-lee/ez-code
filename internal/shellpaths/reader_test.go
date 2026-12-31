@@ -1,0 +1,305 @@
+package shellpaths
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// world is a home folder and a few Projects next to one another. "app" is the
+// one whose Session runs the commands.
+type world struct {
+	root, home, app string
+	projects        map[string]string
+}
+
+func newWorld(t testing.TB) world {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := world{root: root, home: root + "/home", app: root + "/app", projects: map[string]string{
+		root + "/app": "app", root + "/docs": "docs", root + "/auth": "auth", root + "/app/nested": "nested",
+	}}
+	for _, dir := range []string{"home", "app/.git", "app/web/src", "app/nested", "docs/api", "auth"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, file := range []string{"app/a.md", "app/b.md", "app/web/src/x.ts", "docs/a.md", "docs/api/a.md"} {
+		if err := os.WriteFile(filepath.Join(root, file), []byte("fixture\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return w
+}
+
+// read gives the other Projects that a command uses. ROOT in it stands for the
+// folder that holds them all.
+func (w world) read(command string) (string, Result) {
+	return w.at(Place{Dir: w.app, Home: w.home}, command)
+}
+
+func (w world) at(place Place, command string) (string, Result) {
+	result := Read(place, []string{strings.ReplaceAll(command, "ROOT", w.root)})
+	var names []string
+	look := func(path string) {
+		for at := filepath.Clean(path); filepath.IsAbs(at) && at != "/"; at = filepath.Dir(at) {
+			if name, found := w.projects[at]; found {
+				if name != "app" && !slices.Contains(names, name) {
+					names = append(names, name)
+				}
+				return
+			}
+		}
+	}
+	for _, path := range result.Paths {
+		look(path)
+	}
+	for _, text := range result.Texts {
+		for _, token := range Tokens(text, len(text)) {
+			look(token)
+		}
+	}
+	slices.Sort(names)
+	return strings.Join(names, " "), result
+}
+
+// What the text of a command settles is known without running it.
+func TestReaderFollowsACommand(t *testing.T) {
+	w := newWorld(t)
+	for _, tt := range []struct{ command, want string }{
+		// The home folder and the current one.
+		{`cat ~/x.txt`, ""},
+		{`cat "$HOME/x.txt" ${HOME}/y`, ""},
+		{`ls "$PWD"/web $PWD/web`, ""},
+		{`cat "$PWD/../docs/a.md"`, "docs"},
+		{`cat ~/../docs/a.md`, "docs"},
+		{`cat $(pwd)/a.md "$(pwd -P)/b.md"`, ""},
+		{`cat "$(git rev-parse --show-toplevel)/a.md"`, ""},
+		{`cd web/src && cat "$(git rev-parse --show-toplevel)/../docs/a.md"`, "docs"},
+
+		// Variables written in the same command, in their order.
+		{`p=ROOT/docs; cat "$p"/a.md`, "docs"},
+		{`p=ROOT/docs; p=web; cat "$p"/a.md`, ""},
+		{`p=ROOT; q=$p/docs; cat "${q}/a.md"`, "docs"},
+		{`p=ROOT/docs/a.md; cat "${p%/*}/api/a.md"`, "docs"},
+		{`p=ROOT/docs/a.md; cat "$(dirname "$p")/b.md" "$(basename "$p")"`, "docs"},
+		{`p=; cat "$p"a.md`, ""},
+		{`p=web; p+=/src; ls $p`, ""},
+		{`p=(a.md ROOT/docs/a.md); cat "${p[@]}"`, "docs"},
+		{`set -- a.md ROOT/docs/a.md; shift; cat "$1"`, "docs"},
+		{`p=ROOT/docs`, ""},
+		{`export DOCS=ROOT/docs`, "docs"},
+		{`GIT_DIR=ROOT/docs/.git git log`, "docs"},
+		{`NODE_ENV=test pnpm exec vitest run web/src/x.test.ts`, ""},
+		{`PATH="$HOME/.local/bin:$PATH" go test ./...`, ""},
+
+		// Loops and branches: everything that can happen counts.
+		{`for f in a b; do cat ROOT/docs/$f.md; done`, "docs"},
+		{`for d in web ../docs; do ls $d; done`, "docs"},
+		{`for f in *.md; do wc -l "$f"; done`, ""},
+		{`for d in */; do (cd "$d" && ls); done`, "nested"},
+		{`for ((i=0;i<3;i++)); do echo $i; cat a$i.md; done`, ""},
+		{`if [ -f x ]; then d=ROOT/docs; else d=ROOT/app; fi; cat $d/a.md`, "docs"},
+		{`if true; then d=web; fi; ls $d`, ""},
+		{`for d in web ../docs; do cd $d; break; cd ..; done; ls a.md`, ""},
+		{`for d in .. web; do cd $d; [ -f x ] && break; cd ROOT/app; done; ls docs/a.md`, "docs"},
+		{`if [ -d web ]; then d=web; else d=.; fi; ls $d`, ""},
+		{`case x in a) d=web;; *) d=ROOT/docs;; esac; ls $d`, "docs"},
+		{`while true; do cat a.md; sleep 1; done`, ""},
+		{`f() { cat "$1/a.md"; }; f ROOT/docs`, "docs"},
+		{`f() { cat "$1/a.md"; }; f web`, ""},
+		{`d=web; for i in 1 2; do d=$d/..; ls $d; done`, ""},
+
+		// The folder a command runs in.
+		{`cd .. && cat docs/a.md`, "docs"},
+		{`cd web && cat ../a.md`, ""},
+		{`cd web && cat ../../docs/a.md`, "docs"},
+		{`(cd ROOT/docs); cat a.md`, "docs"},
+		{`cd web || exit 1; cat ../a.md`, ""},
+		{`cd web; cd src; cat ../../a.md`, ""},
+		{`cd web && ls && cd - && cat a.md`, ""},
+		{`pushd web >/dev/null && ls ../a.md && popd && cat a.md`, ""},
+		{`cd ROOT/docs/api && ls`, "docs"},
+		{`mkdir -p build/x && cd build/x && cat *.txt ../*.txt`, ""},
+		{`git clone https://example.com/a ../new && cd ../new && cat *.md`, ""},
+		{`git -C web log -- ../a.md`, ""},
+		{`git -C ../docs log`, "docs"},
+		{`DIR="$(cd "$(dirname "$0")" && pwd)"; ls "$DIR/web"`, ""},
+		{`env -C ../docs ls`, "docs"},
+
+		// Commands written inside commands.
+		{`bash -lc 'cat ROOT/docs/a.md'`, "docs"},
+		{`bash -c 'cat "$1"' _ ../docs/a.md`, "docs"},
+		{`sh -c 'cd web && cat ../a.md'`, ""},
+		{`timeout 30 bash -c "cd ../docs && ls"`, "docs"},
+		{`sudo -u nobody env FOO=1 nice -n 5 cat ../docs/a.md`, "docs"},
+		{`x='cat ../docs/a.md'; eval "$x"`, "docs"},
+		{`trap 'rm -f a.tmp' EXIT; cat a.md`, ""},
+		{"bash <<'EOF'\ncd ../docs\nls\nEOF", "docs"},
+		{`echo "cat ../docs/a.md" | sh`, "docs"},
+		{`find . -name '*.md' -exec sh -c 'wc -l "$1"' _ {} \;`, ""},
+		{`find ../docs -name '*.md' -exec wc -l {} +`, "docs"},
+		{`diff <(cat a.md) <(cat ../docs/a.md)`, "docs"},
+		{`tmp=$(mktemp -d); cp a.md "$tmp/"; rm -rf "$tmp"`, ""},
+
+		// Lists that one command hands to the next.
+		{`echo ../docs/a.md | xargs cat`, "docs"},
+		{`git diff --name-only | xargs wc -l`, ""},
+		{`for f in $(git diff --name-only HEAD~1); do wc -l "$f"; done`, ""},
+		{`find . -name '*.md' | while read -r f; do head -1 "$f"; done`, ""},
+		{`while read -r f; do head -1 "$f"; done < <(find ../docs -name '*.md')`, "docs"},
+		{`sed -i 's/a/b/' $(grep -rl fixture web)`, ""},
+		{`cat "$(ls -t *.md | head -1)"`, ""},
+		{`f=$(grep -ln fixture *.md | head -1); sed -n 1p "$f"`, ""},
+		{`f=$(grep -rln fixture ../docs | head -1); sed -n 1p "$f"`, "docs"},
+		{`n=$(wc -l < a.md); dd if=a.md of=b.md bs=1 skip=$((n - $OFF)) count="$((OFF * 2))"`, ""},
+
+		// The text of a program is not a path, but it can name a folder.
+		{"python3 - <<'EOF'\nprint(open('ROOT/docs/a.md').read())\nEOF", "docs"},
+		{`python3 -c "print(open('../docs/a.md').read())"`, "docs"},
+		{`python3 -c "print('a/b', 1/2)"`, ""},
+		{`node -e "console.log(require('./package.json').version)"`, ""},
+		{"cat > a.md <<'EOF'\nsee ROOT/docs/a.md\nEOF", ""},
+		{"cat <<EOF >> a.md\n$NAME: ROOT/docs\nEOF", ""},
+
+		// Words that name no path, whatever they hold.
+		{"git commit -m \"$(cat <<'EOF'\nfix: ROOT/docs\n\ntext\nEOF\n)\"", ""},
+		{`git commit -am "$MESSAGE"`, ""},
+		{`git commit --message="see ROOT/docs"`, ""},
+		{`git checkout "$BRANCH" && git push origin "$BRANCH"`, ""},
+		{`git log --author="$NAME" --format='%h %s' "$FROM..HEAD"`, ""},
+		{`gh pr create --title "$T" --body "see ROOT/docs"`, ""},
+		{`echo "exit: $?"; echo "see ROOT/docs/a.md"; echo "$ANY"`, ""},
+		{`kill $PID; sleep $N; exit $CODE`, ""},
+		{`curl -s -H "Authorization: Bearer $TOKEN" "http://localhost:$PORT/api/x" | jq -r ".items[] | select(.id == \"$ID\")"`, ""},
+		{`[ "$A" = "$B" ] && [[ -n $C ]] && echo same`, ""},
+		{`sed -n '/start/,/end/p' a.md | awk -F/ '{print $2 "/" $3}'`, ""},
+		{`grep -rn "/api/v1/$NAME" web --include='*.ts'`, ""},
+		{`jq --arg v "$V" '.version = $v' package.json`, ""},
+		{`docker run --rm -e TOKEN="$TOKEN" -v "$(pwd)":/app -w /app node:22 npm test`, ""},
+		{`docker run -v ROOT/docs:/docs alpine ls /docs`, "docs"},
+		{`go test ./... -run "$NAME" 2>&1 | tail -n "$N"`, ""},
+		{`psql "postgres://localhost/x" -c "select '$X'"`, ""},
+		{`ssh host "cat /etc/hosts; ls $DIR"`, ""},
+
+		// Where it writes.
+		{`echo a > ../docs/new.md`, "docs"},
+		{`go build ./... 2>/dev/null >&2 || true`, ""},
+		{`dd if=/dev/zero of=../docs/x bs=1 count=1`, "docs"},
+		{`tar czf - web | tar xzf - -C ../docs`, "docs"},
+		{`curl -o ../docs/x https://example.com/a`, "docs"},
+		{`curl file://ROOT/docs/a.md`, "docs"},
+		{`cat ROOT/docs/a.md ../auth/b`, "auth docs"},
+		{`cat nested/a.md`, "nested"},
+	} {
+		targets, result := w.read(tt.command)
+		if targets != tt.want || result.Unknown {
+			t.Errorf("%s\n  projects %q uncertain=%v %q, want %q", tt.command, targets, result.Unknown, result.Expression, tt.want)
+		}
+	}
+}
+
+// What only running the command would tell is asked about, naming the part
+// that nobody can know. The folders it does name are still found.
+func TestReaderDoesNotGuess(t *testing.T) {
+	w := newWorld(t)
+	for _, tt := range []struct{ command, want, expression string }{
+		{`rm -rf "$OUT"`, "", "$OUT"},
+		{`rm -rf "${OUT:-build}"`, "", "${OUT:-build}"},
+		{`cat ROOT/docs/a.md "$OUT"`, "docs", "$OUT"},
+		{`cat "ROOT/docs/$NAME"`, "docs", "$NAME"},
+		{`eval "$X"`, "", "$X"},
+		{`bash -c "$X"`, "", "$X"},
+		{`$X a.md`, "", "$X"},
+		{`read d; cat $d`, "", "$d"},
+		{`cat list | while read f; do cat "$f"; done`, "", "$f"},
+		{`x=ROOT/docs; x=$(pick); cat "$x"`, "", "$x"},
+		{`cat "$x"; x=ROOT/app/a.md`, "", "$x"},
+		{`if [ -f x ]; then d=web; fi; ls $d`, "", "$d"},
+		{`(d=web); ls $d`, "", "$d"},
+		{`echo a | d=web; ls $d`, "", "$d"},
+		{`cd "$OUT" && ls a`, "", "$OUT"},
+		{`source ./env.sh; cat "$DOCS/a"`, "", "$DOCS"},
+		{`d=(web ../docs); for ((i=0;i<2;i++)); do ls "${d[$i]}"; done`, "", "${d[$i]}"},
+		{`cat ~someone/a`, "", "~someone/a"},
+		{`cat $(jq -r .path x.json)`, "", "$(jq -r .path x.json)"},
+		{`cat "$(if a; then echo web/a; else echo ../docs/a; fi)"`, "", ""},
+		{`python3 -c "open('$X')"`, "", "$X"},
+		{`echo a > "$OUT"`, "", "$OUT"},
+		{`GIT_DIR=$X git log`, "", "$X"},
+		{`cat '`, "", ""},
+		{`cat ` + anyText, "", ""},
+	} {
+		targets, result := w.read(tt.command)
+		if targets != tt.want || !result.Unknown {
+			t.Errorf("%s\n  projects %q uncertain=%v, want %q and uncertain", tt.command, targets, result.Unknown, tt.want)
+		}
+		if tt.expression != "" && result.Expression != tt.expression {
+			t.Errorf("%s\n  asked about %q, want %q", tt.command, result.Expression, tt.expression)
+		}
+	}
+	// Without a known home folder "~" is somewhere nobody can tell.
+	for _, command := range []string{`cat ~/x`, `cat "$HOME/x"`, `cd && ls`} {
+		if _, result := w.at(Place{Dir: w.app}, command); !result.Unknown {
+			t.Errorf("%s: known without a home folder", command)
+		}
+	}
+}
+
+// A command can be given the folder it starts in. The pieces that OpenCode
+// asks about do not say so, and leave out "cd".
+func TestReaderUsesTheWholeCommand(t *testing.T) {
+	w := newWorld(t)
+	for _, tt := range []struct {
+		name, command, workdir, piece, want string
+		uncertain                           bool
+	}{
+		{"a folder below", "cat ../a.md", "web", "cat ../a.md", "", false},
+		{"a folder above", "cat docs/a.md", w.root, "cat docs/a.md", "docs", false},
+		{"cd in front", "cd .. && cat docs/a.md", "", "cat docs/a.md", "docs", false},
+		{"an assignment in front", "d=../docs; cat $d/a.md", "", "cat $d/a.md", "docs", false},
+		{"the home folder", "ls", "~/x", "ls", "", false},
+		{"another machine", "ls", "gpu:~/x", "ls", "", true},
+		{"this machine by its name", "cat docs/a.md", "local:" + w.root, "cat docs/a.md", "docs", false},
+		// Another plugin changed the command after it was seen.
+		{"another command", "ls", "", "cat ../docs/a.md", "docs", false},
+	} {
+		place := Place{Dir: w.app, Home: w.home, Command: tt.command, Workdir: tt.workdir}
+		targets, result := w.at(place, tt.piece)
+		if targets != tt.want || result.Unknown != tt.uncertain {
+			t.Errorf("%s: projects %q uncertain=%v, want %q uncertain=%v", tt.name, targets, result.Unknown, tt.want, tt.uncertain)
+		}
+	}
+}
+
+// A command can be made to take very long to read. It is asked about instead.
+func TestReaderGivesUp(t *testing.T) {
+	w := newWorld(t)
+	nested := "cat a.md"
+	for range 40 {
+		nested = "for a in 1 2 3 4 5 6 7 8; do " + nested + "; b=$b$a; done"
+	}
+	for name, command := range map[string]string{
+		"nested loops": nested,
+		"recursion":    `f() { f; f; }; f`,
+		"growing":      `x=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; ` + strings.Repeat(`x=$x$x$x$x$x$x$x$x; `, 30) + `cat $x`,
+		"braces":       `cat {1..1000}{1..1000}{1..1000}`,
+		"long":         "cat " + strings.Repeat("a", 65<<10),
+	} {
+		started := time.Now()
+		if _, result := w.read(command); !result.Unknown {
+			t.Errorf("%s: not asked about", name)
+		}
+		took := time.Since(started)
+		t.Logf("%s: %s", name, took.Round(time.Millisecond))
+		if took > 2*time.Second {
+			t.Errorf("%s: took %s", name, took)
+		}
+	}
+}
