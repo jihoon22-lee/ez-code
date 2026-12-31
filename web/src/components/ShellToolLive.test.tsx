@@ -64,6 +64,15 @@ describe("a call that waits for the user", () => {
     expect(running).toContain("실행 중");
     expect(running).toContain("data-background-tool");
   });
+
+  it("has nothing to open until there is something to see", () => {
+    const waiting = card(part({ output: undefined, input: { command: "sleep 6" } }), undefined, "permission");
+    expect(waiting).not.toContain("<button");
+    expect(waiting).not.toContain("aria-expanded");
+    for (const more of [{ output: "probe-1\n" }, { intent: "세부 내용" }, { name: "read", input: { path: "a.go" } }]) {
+      expect(card(part({ output: undefined, ...more }), undefined, "permission"), JSON.stringify(more)).toContain("aria-expanded");
+    }
+  });
 });
 
 describe("BackgroundButton", () => {

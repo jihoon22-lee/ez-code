@@ -1472,8 +1472,8 @@ export function ToolOperationCard({
     if (liveShell) setOpen(true);
   }, [liveShell]);
   const offerBackground = liveShell && Boolean(background);
-  const inputPreview = useMemo(() => formatToolInputPreview(part.input, Boolean(part.diff)), [part.input, part.diff]);
-  const hasBody = Boolean(part.diff || error || shownOutput || offerBackground || inputPreview);
+  // The head of a command shows it.
+  const inputPreview = useMemo(() => isShell ? "" : formatToolInputPreview(part.input, Boolean(part.diff)), [isShell, part.input, part.diff]);
   const diffStats = useMemo(() => countDiffLines(part.diff), [part.diff]);
 
   const relPath = toRelativePath(part.path, workspaceDir);
@@ -1489,6 +1489,9 @@ export function ToolOperationCard({
   const locations = (part.locations ?? []).filter((loc) => Boolean(loc.path));
   const primaryLoc = locations[0];
   const primaryLine = primaryLoc?.line && primaryLoc.line > 0 ? primaryLoc.line : undefined;
+  // A call that waits for the user mostly has nothing more to show.
+  const hasBody = Boolean(part.diff || error || shownOutput || offerBackground || inputPreview || locations.length > 1 || part.intent);
+  const Head = hasBody ? "button" : "div";
 
   return (
     <div
@@ -1508,11 +1511,9 @@ export function ToolOperationCard({
       )}
     >
       <div className="flex items-center gap-2 px-2.5 py-1.5 text-[12px] min-w-0">
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={() => setOpen((o) => !o)}
-          className="flex items-center gap-2 flex-1 min-w-0 text-left cursor-pointer"
+        <Head
+          {...(hasBody && { type: "button", "aria-expanded": open, onClick: () => setOpen((o) => !o) })}
+          className={cn("flex items-center gap-2 flex-1 min-w-0 text-left", hasBody && "cursor-pointer")}
         >
           <span className="shrink-0">
             {isError ? (
@@ -1537,7 +1538,7 @@ export function ToolOperationCard({
               · {part.intent}
             </span>
           )}
-        </button>
+        </Head>
 
         {(diffStats.added > 0 || diffStats.deleted > 0) && (
           <span className="hidden sm:inline-flex items-center gap-1 font-mono text-[12px] tabular-nums shrink-0 select-none">
@@ -1585,12 +1586,14 @@ export function ToolOperationCard({
           {isError ? "오류" : isRunning ? (waitsFor ? (waitsFor === "permission" ? "승인 대기" : "답변 대기") : "실행 중") : unfinished ? CUT_RUN.step : halted ? INTERRUPTED.label : "완료"}
         </span>
 
-        <button type="button" aria-label={open ? "세부 내용 접기" : "세부 내용 펼치기"} onClick={() => setOpen((o) => !o)} className="text-faint hover:text-text cursor-pointer shrink-0">
-          {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-        </button>
+        {hasBody && (
+          <button type="button" aria-label={open ? "세부 내용 접기" : "세부 내용 펼치기"} onClick={() => setOpen((o) => !o)} className="text-faint hover:text-text cursor-pointer shrink-0">
+            {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+          </button>
+        )}
       </div>
 
-      {open && (hasBody || locations.length > 1 || Boolean(part.intent)) && (
+      {open && hasBody && (
         <div className="px-2.5 pb-2.5 pt-1.5 border-t border-border/60 space-y-2">
           {part.intent && (
             <p className="text-[12px] text-dim leading-snug" data-tool-intent>
@@ -1615,7 +1618,7 @@ export function ToolOperationCard({
               })}
             </div>
           )}
-          {inputPreview && !isShell && (
+          {inputPreview && (
             <pre
               data-tool-input
               className="p-2 rounded bg-panel2/60 border border-border/70 text-[12px] font-mono text-dim whitespace-pre-wrap break-all overflow-x-auto max-h-36"

@@ -1,12 +1,14 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import type { TransferApproval, TransferPart } from "../src/lib/project-boundary";
 import type { AttentionItem, ProjectAccess } from "../src/lib/types";
 import { screenWorld, type ScreenWorld } from "./screen-fixture";
 import { openScreen } from "./screen-page";
 import { daemonFeatures } from "./session-list-fixture";
 
-// The cards that ask for another Project and the list where a permission is
-// taken back, in the built app: with names and commands as long as they get,
-// on a phone, and with the keyboard alone.
+// The cards that ask for a permission, the one above the composer about what a
+// message takes along, and the list where a permission is taken back, in the
+// built app: with names and commands as long as they get, on a phone, and with
+// the keyboard alone.
 //
 // EZ_CODE_SCREEN_SHOTS    a folder for a picture of each screen
 
@@ -37,6 +39,22 @@ const uses = () => world({
 });
 const unknown = () => world({ boundaryUnknown: true, boundaryExpression: `$${"OUTPUT_DIRECTORY_".repeat(5)}ROOT`, decisions: ["unknown", "once", "reject"] });
 
+const part = (target: string, targetName: string, value: string, bytes: number, more: Partial<TransferPart> = {}): TransferPart =>
+  ({ kind: "file", value, sourceWorkspace: `${target}-w0`, target, targetName, bytes, included: bytes, ...more });
+const attached = [
+  part("docs", LONG, `guide/${UNBROKEN}/${"components/".repeat(6)}api.md`, 12 * 1024),
+  part("auth", UNBROKEN, "README.md", 3 * 1024),
+  part("auth", UNBROKEN, "cc~ses_011", 400 * 1024, { kind: "session", sourceName: `${"검색 색인 재구성 ".repeat(8)}결과`, included: 256 * 1024, partial: true }),
+];
+/** The session has nothing to do, so that a message goes out at once. */
+function rested(): ScreenWorld {
+  const made = screenWorld(Date.now(), daemonFeatures());
+  Object.assign(made.snapshot.sessions.find((s) => s.key === made.focus)!, { status: "idle", attention: { known: true, permissions: 0, questions: 0 } });
+  delete made.snapshot.progress[made.focus];
+  made.inbox = made.inbox.filter((item) => item.session !== made.focus);
+  return made;
+}
+
 /** Nothing of a part of the screen is cut off or pushed out at its sides. */
 async function fits(page: Page, part: Locator) {
   await part.scrollIntoViewIfNeeded();
@@ -51,6 +69,15 @@ async function fits(page: Page, part: Locator) {
   });
   expect(out, "wider than the part they stand in").toEqual([]);
   expect(await page.evaluate(() => document.scrollingElement!.scrollWidth - innerWidth), "the page scrolls sideways").toBeLessThanOrEqual(0);
+}
+
+/** A finger that lands a little above or below a button still hits it. */
+async function touchable(part: Locator) {
+  const missed = await part.locator("button").evaluateAll((all) => all.filter((b) => {
+    const { left, width, top, height } = b.getBoundingClientRect();
+    return [-21, 21].some((off) => !b.contains(document.elementFromPoint(left + width / 2, top + height / 2 + off)));
+  }).map((b) => b.textContent));
+  expect(missed).toEqual([]);
 }
 
 for (const phone of [false, true]) {
@@ -68,14 +95,7 @@ for (const phone of [false, true]) {
     });
     const card = page.locator("[data-approval-card]");
     await fits(page, card);
-    if (phone) {
-      // A finger that lands a little above or below a button still hits it.
-      const missed = await card.locator("button").evaluateAll((all) => all.filter((b) => {
-        const { left, width, top, height } = b.getBoundingClientRect();
-        return [-21, 21].some((off) => !b.contains(document.elementFromPoint(left + width / 2, top + height / 2 + off)));
-      }).map((b) => b.textContent));
-      expect(missed).toEqual([]);
-    }
+    if (phone) await touchable(card);
     await shot("approval-project");
     const press = async (button: Locator) => {
       if (phone) return button.tap();
@@ -106,6 +126,93 @@ for (const phone of [false, true]) {
     const { context, page, shot } = await openScreen(browser, unknown(), { phone, ready: "앞으로 묻지 않기" });
     await fits(page, page.locator("[data-approval-card]"));
     await shot("approval-unknown");
+    await context.close();
+  });
+
+  test(`a command is allowed for good with the whole range in view ${phone ? "on a phone" : "with the keyboard"}`, async ({ browser }) => {
+    const sent: unknown[] = [];
+    const range = [`cp /work/${UNBROKEN}/${"components/".repeat(6)}* *`, "grep -rn *"];
+    const { context, page, shot } = await openScreen(browser, world({ boundary: undefined, saveResources: range, decisions: ["once", "always", "reject"] }), {
+      phone, ready: "계속 허용…",
+      reply: (request, { pathname }) => {
+        if (request.method() !== "POST" || !pathname.includes("/attention/permission/")) return undefined;
+        sent.push(request.postDataJSON());
+        return {};
+      },
+    });
+    const card = page.locator("[data-approval-card]");
+    const press = (button: Locator) => phone ? button.tap() : button.press("Enter");
+    await expect(card).toContainText("이 명령을 실행할까요?");
+    await fits(page, card);
+    if (phone) await touchable(card);
+    await shot("approval-command");
+    await press(card.getByRole("button", { name: "다른 선택" }));
+    await expect(page.getByRole("menuitem", { name: "승인 설정" })).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    // The first press shows how far it goes, in the place of the answers.
+    await press(card.getByRole("button", { name: "계속 허용…" }));
+    const confirm = card.getByRole("group", { name: "계속 허용 확인" });
+    for (const line of range) await expect(confirm.getByText(line, { exact: true })).toBeVisible();
+    const allow = confirm.getByRole("button", { name: "계속 허용", exact: true });
+    await expect(allow).toBeFocused();
+    await expect(card.getByRole("button", { name: "이번만 허용" })).toHaveCount(0);
+    await fits(page, card);
+    if (phone) await touchable(card);
+    for (const seen of [allow, confirm.getByRole("button", { name: "취소" })]) await expect(seen).toBeInViewport({ ratio: 1 });
+    await shot("approval-command-range");
+    await page.keyboard.press("Escape");
+    await expect(confirm).toHaveCount(0);
+    await expect(card.getByRole("button", { name: "계속 허용…" })).toBeFocused();
+    expect(sent).toEqual([]);
+    await press(card.getByRole("button", { name: "계속 허용…" }));
+    await expect(allow).not.toHaveAttribute("aria-disabled");
+    await press(allow);
+    await expect.poll(() => sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ action: "always" });
+    await context.close();
+  });
+
+  test(`a message asks once about what it takes along ${phone ? "on a phone" : "on the desktop"}`, async ({ browser }) => {
+    const made = rested();
+    const question: TransferApproval = { id: "bt_1", session: made.focus, status: "pending", preview: "이 문서대로 고쳐 주세요", ...attached[0], items: attached };
+    const messages: Record<string, unknown>[] = [];
+    const { context, page, shot } = await openScreen(browser, made, {
+      phone, ready: "메시지 전송",
+      reply: (request, { pathname }) => {
+        if (pathname.endsWith("/boundary/bt_1")) return question;
+        if (pathname === "/api/workspaces/docs-w0/files") return { entries: [{ kind: "file", path: "guide/api.md", size: 12 * 1024 }] };
+        if (request.method() === "GET") return undefined;
+        if (!pathname.endsWith("/prompt")) return {};
+        if (messages.push(request.postDataJSON()) > 1) return { state: "accepted", messageID: "msg_1" };
+        return new Response(JSON.stringify({ error: "확인" }), { status: 409, headers: { "Ez-Error": "project-boundary", "Ez-Approval": "bt_1" } });
+      },
+    });
+    await page.locator('[data-boundary="picker-open"]').click();
+    const picker = page.locator('[data-boundary="picker"]');
+    await picker.locator("select").selectOption("docs-w0");
+    await picker.getByRole("button", { name: "guide/api.md", exact: true }).click();
+    await picker.getByRole("button", { name: "선택한 1개 추가" }).click();
+    const text = page.locator(`[data-session-key="${made.focus}"] textarea`);
+    await text.fill("이 문서대로 고쳐 주세요. ".repeat(12).trim());
+    await page.getByRole("button", { name: "메시지 전송" }).click();
+    const card = page.locator("[data-transfer-prompt]");
+    const send = card.getByRole("button", { name: "허용하고 보내기" });
+    await expect(send).toBeVisible();
+    await fits(page, card);
+    // All there is to answer is on the screen, together with the composer.
+    for (const seen of [card.getByRole("alert"), send, card.getByRole("button", { name: "취소" }), text]) await expect(seen).toBeInViewport({ ratio: 1 });
+    if (phone) await touchable(card);
+    await shot("transfer");
+    await text.fill("다음에 쓸 말");
+    if (phone) await send.tap(); else await send.click();
+    await expect(card).toHaveCount(0);
+    expect(messages).toHaveLength(2);
+    expect(messages[1]).toMatchObject({
+      requestId: messages[0].requestId, text: messages[0].text,
+      native: { references: [{ kind: "file", value: "guide/api.md", workspace: "docs-w0" }], grants: ["bt_1"], consent: "remember" },
+    });
+    await expect(text).toHaveValue("다음에 쓸 말");
     await context.close();
   });
 }

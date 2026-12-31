@@ -77,7 +77,7 @@ for (const [size, viewport] of [
     const work = await open(await start("제한 시간 바꾸기", "work 제한 시간을 30초로 바꿔 주세요"));
     await expect(work.bar).toHaveAttribute("data-session-bar", "reply", { timeout: 30_000 });
     await expect(work.pane).toContainText("+timeout=30");
-    await expect(work.pane).toContainText("항상 허용 → CLI의 ‘Always allow edits in");
+    await expect(work.pane).toContainText("CLI 규칙으로 허용 → CLI의 ‘Always allow edits in");
     await expect(work.pane).toContainText("이 CLI는 실행 중에 지시를 더 받지 않습니다");
     await expect(work.pane.getByRole("button", { name: "작업 중 즉시 지시" })).toHaveCount(0);
     expect(await fits(page)).toBe(true);

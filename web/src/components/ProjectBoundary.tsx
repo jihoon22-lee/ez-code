@@ -1,11 +1,10 @@
-// The Project boundary's pieces (lib/project-boundary.ts): the approvals of
-// content from another Project above the composer, the composer's picker of
-// other Workspaces' files and session results, the session header's chip of
-// grants, and the saved grants in the Project settings and the Provider
+// The Project boundary's pieces (lib/project-boundary.ts): the composer's
+// picker of other Workspaces' files and session results, the session header's
+// chip of grants, and the saved grants in the Project settings and the Provider
 // manager. These use `project-scope-v1`. Project grants also require v2.
 
 import { useEffect, useMemo, useState } from "react";
-import { FileText, MessageSquare, ShieldAlert, ShieldCheck, X } from "lucide-react";
+import { FileText, MessageSquare, ShieldCheck } from "lucide-react";
 import { MAX_REFERENCES, referenceUsage } from "../lib/prompt-limits";
 import { useRead } from "../lib/use-read";
 import { api, ApiError } from "../lib/api";
@@ -19,20 +18,13 @@ import {
   SAVED_GRANTS_PATH,
   savedGrantLine,
   savedGrantPath,
-  transferMessage,
-  transferParts,
-  transferSummary,
-  transfersPath,
   type BoundaryGrants,
   type SavedGrant,
   type SavedGrants,
-  type TransferApproval,
 } from "../lib/project-boundary";
 import type { BoundaryCheck, BoundaryGrant, Project, Provider, Session } from "../lib/types";
 import { cn, formatRelativeTime, workspaceLabel } from "../lib/utils";
 import { streamBus, useAppStore } from "../store/app-store";
-import { transferStatus, type WaitingTransfer } from "../store/boundary-transfers";
-import { forgetTransfer, usePendingPrompts } from "../store/pending-prompts";
 import type { ComposerReference } from "../store/composer-memory";
 import { useUI } from "../store/ui-store";
 import { getFocusedSessionKey } from "../store/ui/focused-session";
@@ -43,97 +35,6 @@ import { Badge, Button, Input, Select } from "../ui/primitives";
 import { ProjectAccess, useProjectAccess } from "./ProjectAccess";
 
 const failure = (err: unknown) => (err instanceof ApiError ? err.message : undefined);
-
-// A decision may be made from any paired device. Only the writer holds
-// the actual attachments, input and request ID for a separate send.
-export function BoundaryTransfers({ session, tick = 0, onSend, onRestore }: {
-  session: Pick<Session, "key">;
-  tick?: number;
-  onSend?: (id: string) => Promise<void>;
-  onRestore?: (held: WaitingTransfer) => void;
-}) {
-  const [busy, setBusy] = useState("");
-  const { waiting = [] } = usePendingPrompts(session.key);
-  const path = transfersPath(session.key);
-  const revision = path + ":" + waiting.map((t) => t.id).join(",");
-  const { data, loading, error, again: load } = useRead(revision, tick, (signal) =>
-    api<{ transfers?: TransferApproval[]; settled?: Record<string, string> }>(path, { signal }),
-  );
-  const items = Array.isArray(data?.transfers) ? data.transfers : [];
-  useEffect(() => streamBus.onBoundary((e) => { if (e.session === session.key) load(); }), [load, session.key]);
-  useEffect(() => streamBus.onResync(load), [load]);
-
-  async function answer(t: TransferApproval, action: "once" | "reject") {
-    if (busy) return;
-    setBusy(t.id);
-    try {
-      const count = transferParts(t).length;
-      await api(transfersPath(session.key, t.id), { method: "POST", body: { action, ...(count > 1 && { count }) } });
-      if (action === "once") toast(BOUNDARY_TERMS.transferApproved, "info");
-    } catch (err) {
-      toast(BOUNDARY_TERMS.transferFailed, "error", failure(err));
-    } finally {
-      setBusy("");
-      load();
-    }
-  }
-
-  if (!items.length && !waiting.length && !error) return null;
-  return (
-    <div className="mb-2 max-h-[38dvh] overflow-y-auto space-y-2" aria-label={BOUNDARY_TERMS.transferTitle}>
-      {error != null && <p role="alert" className="text-[12px] text-danger">전달 상태를 확인하지 못했습니다. <Button size="xs" onClick={load}>다시 시도</Button></p>}
-      {items.map((t) => {
-        const parts = transferParts(t);
-        const original = waiting.find((item) => item.id === t.id)?.entry.text ?? t.preview;
-        return (
-          <div key={t.id} data-boundary="transfer" className="rounded-lg bg-panel border border-status-input/45 p-3 space-y-2 shadow-sm">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <ShieldAlert size={16} className="text-status-input" />
-              <span className="text-[13px] font-semibold text-text">{BOUNDARY_TERMS.transferTitle}</span>
-              <Badge className="text-[12px] text-warning bg-warning/12 border-warning/35">{BOUNDARY_TERMS.badge}</Badge>
-            </div>
-            {original && <p className="max-h-20 overflow-auto whitespace-pre-wrap break-words text-[13px]">{original}</p>}
-            {parts.length === 1 ? <div className="text-[12px] break-words">{transferMessage(t)}</div> :
-              <div className="text-[12px] space-y-1">
-                <p>다음 {parts.length}개 자료를 이 메시지와 함께 모델로 전달합니다.</p>
-                <ul className="space-y-1">
-                  {parts.map((part, i) => <li className="break-all" key={i}>{part.targetName} · {part.kind === "file" ? part.value : `세션 결과 · ${part.sourceName || part.value}`}</li>)}
-                </ul>
-              </div>}
-            {parts.map((part, i) => {
-              const summary = transferSummary(part);
-              return summary && <p key={i} className={cn("text-[12px] break-all", part.partial ? "text-warning" : "text-dim")}>
-                {parts.length > 1 && `${part.sourceName || part.value} · `}{summary}
-              </p>;
-            })}
-            <div className="flex flex-wrap items-center gap-2">
-              <Button size="sm" variant="primary" disabled={Boolean(busy)} onClick={() => void answer(t, "once")}>
-                {parts.length > 1 && parts.length + "개 "}{BOUNDARY_TERMS.once}
-              </Button>
-              <Button size="sm" variant="danger" disabled={Boolean(busy)} onClick={() => void answer(t, "reject")}>
-                <X size={13} /> {BOUNDARY_TERMS.reject}
-              </Button>
-            </div>
-          </div>
-        );
-      })}
-      {waiting.filter((held) => !items.some((t) => t.id === held.id)).map((held) => {
-        const status = data?.settled?.[held.id];
-        const checking = loading || !!error || !data;
-        return (
-          <div key={held.id} className="rounded-lg border border-border bg-panel px-3 py-2 space-y-2 text-[12px]" data-boundary="transfer-result">
-            <p className="max-h-20 overflow-auto whitespace-pre-wrap break-words text-[13px]">{held.entry.text}</p>
-            <p className="break-all text-dim">{held.entry.payload.references.map((r) => r.label ?? r.value).join(" · ")}</p>
-            <p role="status">{checking ? "전달 상태 확인 중…" : transferStatus(status)}</p>
-            {!checking && status === "approved" && <Button size="sm" variant="primary" disabled={!onSend} onClick={() => void onSend?.(held.id)}>승인한 메시지 전송</Button>}
-            {!checking && onRestore && <Button size="sm" variant="ghost" onClick={() => onRestore(held)}>입력창에 복원</Button>}
-            {!checking && status !== "approved" && <Button size="sm" variant="ghost" onClick={() => forgetTransfer(session.key, held.id)}>대기 원문 삭제</Button>}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
 
 interface ReferenceFile { path: string; size?: number }
 interface ReferenceList { matches?: ReferenceFile[]; entries?: (ReferenceFile & { kind: string })[]; truncated?: boolean }
@@ -278,7 +179,7 @@ function ReferencePickerModal({
                   {places.map((x) => (
                     <option key={x.workspace.id} value={x.workspace.id}>
                       {x.label}
-                      {crossing(x.project.id) ? ` (${BOUNDARY_TERMS.badge})` : ""}
+                      {crossing(x.project.id) ? ` (${BOUNDARY_TERMS.pickerOther})` : ""}
                     </option>
                   ))}
                 </Select>

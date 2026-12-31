@@ -58,6 +58,11 @@ export interface ScreenSlice {
   /** Opens the new-session screen; `workspaceId` preselects one of the project's workspaces. */
   openDraftSession: (projectId?: string, workspaceId?: string) => void;
   openProviders: () => void;
+  /** Opens the Provider screen with the edit dialog of Provider `id`. */
+  editProvider: (id: string) => void;
+  /** Provider whose edit dialog that screen opens next ("" none). */
+  providerEdit: string;
+  clearProviderEdit: () => void;
   openUsage: () => void;
   /** The diagnostics screen. */
   openDiagnostics: () => void;
@@ -130,6 +135,9 @@ export const createScreenSlice: UISlice<ScreenSlice> = (set, get) => ({
       ...DRAWERS_CLOSED,
     })),
   openProviders: () => set({ mainView: "providers", ...SETTINGS_CLOSED, ...DRAWERS_CLOSED }),
+  providerEdit: "",
+  editProvider: (id) => set({ mainView: "providers", providerEdit: id, ...SETTINGS_CLOSED, ...ATTENTION_CLOSED, ...DRAWERS_CLOSED }),
+  clearProviderEdit: () => set({ providerEdit: "" }),
   openUsage: () => set({ mainView: "usage", ...DRAWERS_CLOSED }),
   openDiagnostics: () => set({ mainView: "diagnostics", ...DRAWERS_CLOSED }),
   scheduleFor: "",

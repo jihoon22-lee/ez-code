@@ -1,10 +1,11 @@
 // Keyboard triage for the top permission card: Y = once, N = reject, S =
-// "allow in this session", A = what is remembered. On a card about another
-// Project, or about a command whose folders nobody can tell, the card says what
-// that is and A answers. "Always" is saved by the Provider, so there A only
-// arms an inline confirmation that names the saved scope, and the grant itself
-// needs an explicit activation of the focused confirm button. Held keys
-// (auto-repeat) never act.
+// "allow in this session", A = what is remembered. Where the card says all of
+// what that is, A answers. Otherwise A only arms a confirmation in the card that
+// names the scope, and the grant itself needs an explicit activation of the
+// focused confirm button. Held keys (auto-repeat) never act.
+import type { PermissionDecision } from "./contracts";
+
+export const DECISION_KEYS: Record<PermissionDecision, string> = { access: "A", unknown: "A", always: "A", session: "S", once: "Y", reject: "N" };
 
 export interface HotkeyEvent {
   key: string;
@@ -49,13 +50,8 @@ export function alwaysScope(item: { saveResources?: string[]; resources?: string
 }
 
 /**
- * Minimum time between arming "always" and granting it. Anything faster is
- * the same gesture continuing (a double-click, a held or bounced key), not a
- * second decision.
+ * Minimum time a question stands before a lasting answer to it is taken.
+ * Anything faster is the same gesture continuing (a double-click, a held or
+ * bounced key), not a second decision.
  */
 export const ALWAYS_CONFIRM_DELAY_MS = 350;
-
-/** Whether an activation of the confirm button may grant "always". */
-export function alwaysGrantAllowed(sinceArmedMs: number, repeat = false): boolean {
-  return !repeat && sinceArmedMs >= ALWAYS_CONFIRM_DELAY_MS;
-}

@@ -17,6 +17,17 @@ func (f *scopeFixture) refresh() {
 	}
 }
 
+// What a request asks for is judged as it is, and shown so that nothing in it
+// hides or turns around the rest.
+func TestARequestHidesNothing(t *testing.T) {
+	f := newScopeFixture(t)
+	entry := f.ask("per_1", f.row.Native, "read\u200b", []string{"a\u202etxt.sh", "b\u00a0c"}, []string{"ls \u2066*"})
+	got := strings.Join(slices.Concat([]string{entry.Title}, entry.Resources, entry.SaveResources), " | ")
+	if want := `read\u{200b} | a\u{202e}txt.sh | b\u{a0}c | ls \u{2066}*`; got != want {
+		t.Errorf("shown as %s, want %s", got, want)
+	}
+}
+
 // shown is how a request is shown to the user, nil when it is nowhere: not in
 // the inbox, not counted and not announced.
 func (f *scopeFixture) shown(id string) *inboxEntry {

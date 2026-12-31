@@ -74,16 +74,16 @@ describe("a request that names another Project", () => {
     expect(html).toContain("명령에 ‘B’ 프로젝트의 폴더 이름이 들어 있어 확인합니다.");
     expect(html).toContain("이번만 허용");
     expect(html).toContain("이 세션에서 허용");
-    expect(html).toContain("[S]");
+    expect(html).toContain('aria-keyshortcuts="S"');
     expect(html).toContain("거절");
-    expect(html).not.toContain("항상 허용");
+    expect(html).not.toContain("계속 허용");
   });
 
   it("leaves every other request as it was", () => {
     const html = renderToStaticMarkup(<AttentionCard item={request()} inline hotkeyEnabled />);
     expect(html).not.toContain("data-boundary");
     expect(html).not.toContain("이 세션에서 허용");
-    expect(html).toContain("항상 허용");
+    expect(html).toContain("계속 허용");
   });
 });
 
@@ -96,7 +96,7 @@ describe("the Project settings' boundary section", () => {
         provider({
           id: "two",
           name: "외부",
-          capabilities: { ...baseCapabilities, projectScope: "open", reasons: { projectScope: "저장된 ‘항상 허용’이 다른 Project의 경로를 열어 두었습니다." } },
+          capabilities: { ...baseCapabilities, projectScope: "open", reasons: { projectScope: "저장된 ‘계속 허용’이 다른 Project의 경로를 열어 두었습니다." } },
         }),
         provider({ id: "off", name: "정지", lifecycle: "stopped", capabilities: { ...baseCapabilities, projectScope: "unverified" } }),
       ],
@@ -107,7 +107,7 @@ describe("the Project settings' boundary section", () => {
     expect(html).toContain("적용");
     expect(html).toContain('data-scope="open"');
     expect(html).toContain("저장된 허용으로 열림");
-    expect(html).toContain("저장된 ‘항상 허용’이 다른 Project의 경로를 열어 두었습니다.");
+    expect(html).toContain("저장된 ‘계속 허용’이 다른 Project의 경로를 열어 두었습니다.");
     expect(html).not.toContain("정지");
   });
 

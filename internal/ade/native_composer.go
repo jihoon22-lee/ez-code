@@ -20,6 +20,10 @@ type nativePromptOptions struct {
 	// Grants name the approvals of references from another Project
 	// (boundary_transfers.go).
 	Grants []string `json:"grants,omitempty"`
+	// Consent is the answer to the one approval in Grants, given with the
+	// message: sendOnce or sendRemember. Only the prompt route reads it, which
+	// has the user's own messages.
+	Consent string `json:"consent,omitempty"`
 }
 
 type nativeChoice struct {

@@ -201,7 +201,7 @@ func (s *State) readSavedGrants(ctx context.Context, p *Provider) error {
 			// The event names identifiers only; the path and the Project
 			// names stay in the list Project settings shows.
 			s.note("warn", "boundary.saved.removed", diagEvent{Provider: p.ID,
-				Message: "Project " + g.Project + "에 저장된 ‘항상 허용’(" + g.ID + ")이 다른 Project의 경로를 열어 두어 지웠습니다."})
+				Message: "Project " + g.Project + "에 저장된 ‘계속 허용’(" + g.ID + ")이 다른 Project의 경로를 열어 두어 지웠습니다."})
 		}
 		open = kept
 	}

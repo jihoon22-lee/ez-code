@@ -135,7 +135,7 @@ func (a *acpAdapter) askPermission(ctx context.Context, p acp.PermissionParams) 
 		answers = append(answers, means("이번만 허용", allowOnce))
 	}
 	if allowAlways != "" {
-		answers = append(answers, means("항상 허용", allowAlways))
+		answers = append(answers, means("CLI 규칙으로 허용", allowAlways))
 	}
 	if len(without) > 0 {
 		refusal += "\n버튼이 없는 CLI의 선택지: " + strings.Join(without, ", ")

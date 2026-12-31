@@ -115,6 +115,7 @@ func TestAListThatStillNamesAnEndedRun(t *testing.T) {
 		{"before a Project is unregistered, where only the list counts", func() {}, true, "running"},
 		{"long after the end", func() { s.progress["v2~ses_one"].over -= progressListLag }, false, "running"},
 		{"after a gap in the stream", func() { s.streamConnected(p) }, false, "running"},
+		{"when it was not listed for a while", func() { s.removeSession("v2~ses_one") }, false, "running"},
 		{"in the next run", func() {
 			s.nativeEvent(t.Context(), bound, obj{"type": "session.execution.started", "data": obj{"sessionID": "ses_one"}})
 		}, false, "running"},

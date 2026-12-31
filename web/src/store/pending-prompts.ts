@@ -12,7 +12,7 @@ import {
 import type { ConversationPart, Message, Session } from "../lib/types";
 import { newRequestID, resendRequestID } from "../request-id";
 import { toast } from "./toast-store";
-import { approvedBody, type WaitingTransfer } from "./boundary-transfers";
+import { answeredBody, type SendConsent, type WaitingTransfer } from "./boundary-transfers";
 import { transferApprovalOf } from "../lib/project-boundary";
 import { sessionScope } from "./session-storage";
 import { keepsSessionState } from "./session-lifecycle";
@@ -393,7 +393,11 @@ export function createPendingStore(deps: PendingDeps) {
    * response is checked against the stored receipt before the bubble fails.
    * Throws after marking the bubble failed, so callers can restore drafts.
    */
-  async function submitPrompt(key: string, target: SubmitTarget, options: { clearDraft?: boolean } = {}): Promise<number | undefined> {
+  async function submitPrompt(
+    key: string,
+    target: SubmitTarget,
+    options: { clearDraft?: boolean; answered?: WaitingTransfer } = {},
+  ): Promise<number | undefined> {
     const sessionKey = target.session.key;
     const entry = find(sessionKey, key);
     if (!entry) return undefined;
@@ -429,17 +433,22 @@ export function createPendingStore(deps: PendingDeps) {
       if (typeof revision === "number" && Number.isFinite(revision) && revision > 0) draftRevision = revision;
     } catch (err) {
       const approval = transferApprovalOf(err);
-      if (approval) {
+      const answered = options.answered;
+      // The Daemon could not keep the user's answer. The question is still open.
+      const unsaved = answered && err instanceof ApiError && err.code === "access-unsaved";
+      if (approval || unsaved) {
         // The refusal precedes receipt creation. Keep the complete input
         // off the timeline until the author chooses to send it.
         const cur = read(sessionKey);
         const held = find(sessionKey, key);
         if (held?.requestId === requestId) {
+          const open = unsaved ? answered : { id: approval, again: Boolean(answered) };
           write(sessionKey, {
             ...cur, pending: cur.pending.filter((p) => p.key !== key),
-            waiting: [...(cur.waiting ?? []), { id: approval, entry: held }],
+            waiting: [...(cur.waiting ?? []), { ...open, entry: held }],
           });
         }
+        if (unsaved) throw err;
         return undefined;
       }
       if (posts === 1 && definiteFailure(err) && !entry.chained) {
@@ -546,15 +555,21 @@ export function createPendingStore(deps: PendingDeps) {
     write(sessionKey, { ...cur, waiting: cur.waiting?.filter((t) => t.id !== id) });
   }
 
-  async function sendApproved(id: string, target: SubmitTarget) {
+  /**
+   * Sends a message that waits, with the user's answer. Without one the Daemon
+   * asks about it anew. Reports whether it went out: it waits again when
+   * something has changed since the question.
+   */
+  async function sendWaiting(id: string, target: SubmitTarget, consent?: SendConsent): Promise<boolean> {
     const session = target.session.key;
     const cur = read(session);
     const held = cur.waiting?.find((t) => t.id === id);
-    if (!held) return;
-    const entry = { ...held.entry, sentBody: approvedBody(held), posts: 0, seq: deps.nextSeq() };
+    if (!held) return false;
+    const entry = { ...held.entry, sentBody: answeredBody(held, target, consent), posts: 0, seq: deps.nextSeq() };
     // Claim synchronously so two panes cannot submit a second copy.
     write(session, { ...cur, waiting: cur.waiting?.filter((t) => t !== held), pending: [...cur.pending, entry] });
-    await submitPrompt(entry.key, target);
+    await submitPrompt(entry.key, target, { answered: consent && held });
+    return !read(session).waiting?.some((t) => t.entry.key === entry.key);
   }
 
   /** Resolves when background receipt polling has finished (tests). */
@@ -569,7 +584,7 @@ export function createPendingStore(deps: PendingDeps) {
     beginPrompt,
     restoreFailed,
     submitPrompt,
-    sendApproved,
+    sendWaiting,
     forgetTransfer,
     retryPrompt,
     checkFailed,
@@ -614,7 +629,8 @@ export const submitPrompt: PendingStore["submitPrompt"] = (key, target, options)
   storeFor(target.session.key).submitPrompt(key, target, options);
 export const retryPrompt: PendingStore["retryPrompt"] = (key, target, running) =>
   storeFor(target.session.key).retryPrompt(key, target, running);
-export const sendApproved: PendingStore["sendApproved"] = (id, target) => storeFor(target.session.key).sendApproved(id, target);
+export const sendWaiting: PendingStore["sendWaiting"] = (id, target, consent) =>
+  storeFor(target.session.key).sendWaiting(id, target, consent);
 export const forgetTransfer: PendingStore["forgetTransfer"] = (key, id) => storeFor(key).forgetTransfer(key, id);
 export const checkFailed: PendingStore["checkFailed"] = (s, key) => storeFor(s).checkFailed(s, key);
 export const nextRequestId: PendingStore["nextRequestId"] = (s, key) => storeFor(s).nextRequestId(s, key);

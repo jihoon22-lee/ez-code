@@ -147,6 +147,14 @@ func visibleText(text string) string {
 	return out.String()
 }
 
+func visibleTexts(texts []string) []string {
+	shown := slices.Clone(texts)
+	for i, text := range shown {
+		shown[i] = visibleText(text)
+	}
+	return shown
+}
+
 // errAttentionItems comes with the requests that could be read. The user can
 // answer those, but what else waits is not known.
 var errAttentionItems = errors.New("some native attention items could not be read")

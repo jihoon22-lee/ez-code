@@ -7,7 +7,8 @@ import { connectEventStream, disconnectEventStream, useAppStore } from "../store
 import { useUI } from "../store/ui-store";
 import { AttentionModal } from "./modals/AttentionModal";
 import { useToasts } from "../store/toast-store";
-import { BoundaryGrantsChip, BoundaryTransfers, ProjectBoundarySection, ProjectScopeLine, ProviderPathChecks, ReferencePicker, SavedGrantRows } from "./ProjectBoundary";
+import { BoundaryGrantsChip, ProjectBoundarySection, ProjectScopeLine, ProviderPathChecks, ReferencePicker, SavedGrantRows } from "./ProjectBoundary";
+import { SessionTransfers } from "./TransferPrompt";
 
 const other = {
   ...project, id: "other", name: "수첩",
@@ -49,50 +50,15 @@ it("distinguishes a disabled hook from a fallback and a workspace awaiting its f
   expect(panel.textContent).not.toContain("프로젝트 경계 검사만 켜기");
 });
 
-it("never restores a previous session's transfer or grant when both reads finish late", async () => {
+it("never restores a previous session's grants when they are read late", async () => {
   const delayed = pending<unknown>();
-  response = ({ url }) => url === grantsPath(session.key) || url === transfersPath(session.key)
-    ? delayed.promise : { transfers: [], grants: [], session: second.key };
-  const show = (key: string) => render(<>
-    <BoundaryTransfers session={{ key }} tick={0} />
-    <BoundaryGrantsChip session={{ key }} />
-  </>);
+  response = ({ url }) => url === grantsPath(session.key) ? delayed.promise : { grants: [], session: second.key };
+  const show = (key: string) => render(<BoundaryGrantsChip session={{ key }} />);
   await show(session.key);
   await show(second.key);
-  await act(async () => { delayed.resolve({ transfers: [request], grants: [grant], session: session.key }); });
+  await act(async () => { delayed.resolve({ grants: [grant], session: session.key }); });
   expect(document.querySelectorAll("[data-boundary]")).toHaveLength(0);
   expect(writes()).toEqual([]);
-});
-
-it("keeps the latest transfer after an older refresh and records only a confirmed answer", async () => {
-  const delayed = pending<unknown>();
-  let reads = 0;
-  response = ({ method }) => {
-    if (method === "POST") return { ...request, status: "approved" };
-    if (++reads === 1) return delayed.promise;
-    return { transfers: reads === 2 ? [request] : [] };
-  };
-  await render(<BoundaryTransfers session={session} tick={0} />);
-  await render(<BoundaryTransfers session={session} tick={1} />);
-  await act(async () => { delayed.resolve({ transfers: [] }); });
-  expect(get('[data-boundary="transfer"]').textContent).toContain(request.value);
-  await click(text.once);
-  expect(writes()[0]).toMatchObject({ url: transfersPath(session.key, request.id), method: "POST", body: { action: "once" } });
-  expect(document.querySelector('[data-boundary="transfer"]')).toBeNull();
-});
-
-it("keeps a refused answer readable and lets the user reject without sending the content", async () => {
-  let attempts = 0;
-  response = ({ method }) => {
-    if (method === "POST") return ++attempts === 1 ? new Response("재시도", { status: 409 }) : {};
-    return { transfers: attempts < 2 ? [{ ...request, kind: "session", sourceName: second.title }] : [] };
-  };
-  await render(<BoundaryTransfers session={session} tick={0} />);
-  await click(text.once);
-  expect(get('[data-boundary="transfer"]').textContent).toContain(second.title);
-  expect(useToasts.getState().items.at(-1)?.title).toBe(text.transferFailed);
-  await click(text.reject);
-  expect(writes().map(c => c.body)).toEqual([{ action: "once" }, { action: "reject" }]);
 });
 
 it("counts only active grants, shows a child session and reloads the ledger after revocation", async () => {
@@ -181,7 +147,7 @@ it("refreshes only affected ledgers on a session, root-session, project or provi
   try {
     await render(<>
       <BoundaryGrantsChip session={session} />
-      <BoundaryTransfers session={session} tick={0} />
+      <SessionTransfers session={session} onCancel={vi.fn()} />
       <ProjectBoundarySection project={project} />
     </>);
     const publish = async (info: object) => {
@@ -295,15 +261,6 @@ it("separates an unpinned distribution from its active plugin and does not infer
   expect(writes()).toEqual([]);
 });
 
-it("shows a single review of the selected batch and sends the displayed count with the decision", async () => {
-  const items = [request, { ...request, value: "docs.md" }, { ...request, kind: "session", value: second.key, sourceName: second.title }];
-  response = ({ method }) => method === "POST" ? {} : { transfers: [{ ...request, preview: "정리 요청", items }] };
-  await render(<BoundaryTransfers session={session} />);
-  expect(get('[data-boundary="transfer"]').textContent).toContain("세션 결과 · 정리");
-  await click("3개 이번만 허용");
-  expect(writes().map((r) => r.body)).toEqual([{ action: "once", count: 3 }]);
-});
-
 it("retains a multi-selection across search tabs and allows individual removals", async () => {
   vi.useFakeTimers();
   const pick = vi.fn();
@@ -362,19 +319,11 @@ it("ignores a delayed failure after switching workspaces and distinguishes an em
   expect(document.querySelector("[role=alert]")).toBeNull();
 });
 
-it("refuses a malformed list, and explains the exact source bytes in the card before consent", async () => {
+it("refuses a malformed list", async () => {
   response = () => ({});
   await render(<ReferencePicker session={session} open onOpenChange={vi.fn()} onPick={vi.fn()} />);
   expect(get('[role=alert]').textContent).toContain("불러오지 못했습니다");
-  const output = { ...request, kind: "session", value: second.key, sourceName: second.title, bytes: 262145, included: 262068, partial: true };
-  response = () => ({ transfers: [{ ...request, items: [{ ...request, bytes: 45 }, output, { ...output, partial: false, bytes: 262144 }] }] });
-  await render(<BoundaryTransfers session={session} />);
-  const warning = get('[data-boundary="transfer"]').textContent;
-  expect(warning).toContain("45바이트");
-  expect(warning).toContain("앞 262,068바이트");
-  expect(warning).toContain("마지막 답변 전체 · 262,144바이트");
-  expect(warning).toContain("뒷부분을 생략");
-  expect(writes()).toEqual([]);
+  expect(document.body.textContent).not.toContain(text.pickerNoFiles);
 });
 
 it("counts a slash command with mixed files and sessions, releasing a slot immediately", async () => {

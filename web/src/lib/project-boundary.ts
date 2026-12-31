@@ -5,6 +5,7 @@
 // settings and the Provider manager share. It imports no store or UI.
 
 import { ApiError } from "./api";
+import type { MessageKey } from "./i18n";
 import type { AttentionItem, BoundaryGrant, Provider } from "./types";
 
 /** The Daemon enforces the Project boundary and serves its routes. */
@@ -30,7 +31,6 @@ export function hasProjectScope(features: readonly string[]): boolean {
 }
 
 export const BOUNDARY_TERMS = {
-  badge: "Project 경계",
   once: "이번만 허용",
   session: "이 세션에서 허용",
   reject: "거절",
@@ -41,19 +41,16 @@ export const BOUNDARY_TERMS = {
   revoke: "취소",
   revokeFailed: "경계 허용 취소 실패",
   subagent: "서브에이전트",
-  transferTitle: "다른 Project의 내용 전달",
-  transferApproved: "허용했습니다. 작성한 기기에서 승인한 메시지를 전송하세요.",
-  transferFailed: "응답 전송 실패",
   queueRefused: "다른 작업 경로나 세션에서 가져온 참조는 작업 중 대기열에 넣을 수 없습니다.",
   scopeApplied: "적용",
   scopeUnverified: "확인 안 됨",
   scopeOpen: "저장된 허용으로 열림",
-  savedTitle: "다른 Project를 열어 둔 ‘항상 허용’",
-  savedHelp: "OpenCode에 저장된 ‘항상 허용’이 다른 Project의 경로를 묻지 않고 열어 둡니다. 취소하면 다음 접근부터 다시 묻습니다.",
-  savedRemovedTitle: "자동으로 지운 ‘항상 허용’",
-  savedRemovedHelp: "ez-code가 관리하는 Provider에서 다른 Project의 경로를 열어 두던 ‘항상 허용’을 찾아 지웠습니다.",
-  savedRevokeFailed: "‘항상 허용’ 취소 실패",
-  savedReadFailed: "저장된 ‘항상 허용’을 읽지 못했습니다.",
+  savedTitle: "다른 Project를 열어 둔 ‘계속 허용’",
+  savedHelp: "OpenCode에 저장된 ‘계속 허용’이 다른 Project의 경로를 묻지 않고 열어 둡니다. 취소하면 다음 접근부터 다시 묻습니다.",
+  savedRemovedTitle: "자동으로 지운 ‘계속 허용’",
+  savedRemovedHelp: "ez-code가 관리하는 Provider에서 다른 Project의 경로를 열어 두던 ‘계속 허용’을 찾아 지웠습니다.",
+  savedRevokeFailed: "‘계속 허용’ 취소 실패",
+  savedReadFailed: "저장된 ‘계속 허용’을 읽지 못했습니다.",
   pickerTitle: "다른 작업 경로·세션에서 참조",
   pickerButton: "다른 작업 경로·세션의 내용 참조",
   pickerFiles: "파일",
@@ -64,7 +61,8 @@ export const BOUNDARY_TERMS = {
   pickerNoFiles: "찾은 파일이 없습니다.",
   pickerNoSessions: "참조할 수 있는 세션이 없습니다.",
   pickerNoWorkspaces: "참조할 수 있는 다른 작업 경로가 없습니다.",
-  pickerCrossing: "다른 Project의 내용은 보내기 전에 허락을 받습니다.",
+  pickerCrossing: "허락하지 않은 프로젝트의 내용은 보내기 전에 묻습니다.",
+  pickerOther: "다른 프로젝트",
   sessionResult: "세션 결과",
 } as const;
 
@@ -134,11 +132,6 @@ export function transfersPath(sessionKey: string, id?: string): string {
   return id ? `${base}/${encodeURIComponent(id)}` : base;
 }
 
-export function transferMessage(t: Pick<TransferApproval, "kind" | "value" | "targetName" | "sourceName">): string {
-  const what = t.kind === "session" ? `세션 ‘${t.sourceName || t.value}’ 결과를` : `파일 ‘${t.value}’ 내용을`;
-  return `다른 Project ‘${t.targetName}’의 ${what} 이 세션으로 보내려고 합니다. 허용하면 그 내용이 이 세션의 모델로 전달됩니다.`;
-}
-
 /** The approval a refused prompt needs, or "" for any other failure. */
 export function transferApprovalOf(err: unknown): string {
   if (err instanceof ApiError && err.code === PROJECT_BOUNDARY_CODE) return err.approval ?? "";
@@ -166,16 +159,17 @@ export interface CrossReference {
   workspace: string;
 }
 
-export function transferSummary(part: TransferPart) {
-  const size = typeof part.bytes === "number" ? `${part.bytes.toLocaleString("ko-KR")}바이트` : "";
-  if (part.kind === "file") return size ? `텍스트 · ${size} · 승인 후 형식 확인` : "";
-  if (!part.partial) return size ? `마지막 답변 전체 · ${size}` : "마지막 답변을 256 KiB까지 전달합니다.";
-  return `마지막 답변 일부 · ${size} 중 앞 ${part.included?.toLocaleString("ko-KR")}바이트만 전달합니다. 256 KiB 한도로 뒷부분을 생략합니다.`;
-}
-
 /** A single review covers exactly the displayed materials. */
 export function transferParts(t: TransferApproval): TransferPart[] {
   return t.items?.length ? t.items : [t];
+}
+
+/** What a message takes along, in one sentence: its key and the values in it. */
+export function transferTitle(parts: readonly TransferPart[]) {
+  const files = parts.filter((part) => part.kind === "file").length;
+  const results = parts.length - files;
+  const key: MessageKey = files && results ? "transfer.both" : files ? "transfer.files" : results ? "transfer.results" : "transfer.any";
+  return { key, names: Array.from(new Set(parts.map((part) => part.targetName))).join(", "), files, results };
 }
 
 /** A saved OpenCode grant that opens another Project (`GET /api/boundary/saved`). */

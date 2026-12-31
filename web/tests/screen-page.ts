@@ -19,19 +19,20 @@ export async function openScreen(browser: Browser, world: ScreenWorld, { phone =
   theme?: "dark" | "light";
   /** A button that is there once the session is drawn. */
   ready: string;
-  /** Answers a request before the world does. */
+  /** Answers a request before the world does; with a Response where its status or a header counts. */
   reply?: (request: Request, url: URL) => unknown;
 }) {
   if (!existsSync(join(DIST, "index.html"))) throw Error(`No built app in ${DIST}`);
   const context = await browser.newContext({ viewport: phone ? PHONE : DESKTOP, isMobile: phone, hasTouch: phone, timezoneId: "Asia/Seoul", reducedMotion: "reduce" });
   const page = await context.newPage();
   const unanswered = new Set<string>();
-  await page.route("**/*", (route) => {
+  await page.route("**/*", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin !== ORIGIN) return route.abort();
     if (/^\/(api|auth)\//.test(url.pathname)) {
       const json = reply?.(request, url) ?? (request.method() === "GET" ? screenReply(world, url) : undefined);
+      if (json instanceof Response) return route.fulfill({ status: json.status, headers: Object.fromEntries(json.headers), body: await json.text() });
       if (json !== undefined) return route.fulfill({ json });
       unanswered.add(`${request.method()} ${url.pathname}`);
       return route.fulfill({ status: 404, json: { error: "not in screen-fixture.ts" } });

@@ -5,23 +5,27 @@ import type { PendingEntry } from "./pending-prompts";
 export interface WaitingTransfer {
   id: string;
   entry: PendingEntry;
+  /** The user has answered before, about something that was different by then. */
+  again?: boolean;
 }
 
-export function approvedBody({ id, entry }: WaitingTransfer): Record<string, unknown> {
+/** What the user answers with the message (internal/ade/boundary_transfers.go): for it alone, or for these Projects from now on. */
+export type SendConsent = "once" | "remember";
+
+/**
+ * The body that was refused, now with the user's answer. Without one the Daemon
+ * looks at the message anew. Nothing is stored under its request ID yet, so it
+ * goes to the Provider as the page knows it now.
+ */
+export function answeredBody(
+  { id, entry }: WaitingTransfer,
+  now: { epoch: string; generation: string },
+  consent?: SendConsent,
+): Record<string, unknown> {
   const first = entry.sentBody;
   if (!first || first.requestId !== entry.requestId || !first.native) throw new Error("전달 요청 원문을 찾을 수 없습니다.");
-  const body = { ...first, native: { ...first.native, grants: [id] } };
-  // The user may have written a new draft while permission was pending.
-  Reflect.deleteProperty(body, "clearDraft");
-  return body;
-}
-
-export function transferStatus(status?: string) {
-  switch (status) {
-    case "approved": return "허용됨 · 이 메시지만 한 번 전송할 수 있습니다.";
-    case "rejected": return "전달을 거절했습니다.";
-    case "changed": return "자료가 바뀌었습니다. 다시 확인한 뒤 요청하세요.";
-    case "used": return "이미 사용한 승인입니다.";
-    default: return "요청이 만료됐거나 등록 상태가 변경되었습니다.";
-  }
+  // The user may have written a new draft while the question was open.
+  const { clearDraft: _clear, ...body } = first;
+  const { grants: _grants, consent: _consent, ...native } = first.native as Record<string, unknown>;
+  return { ...body, epoch: now.epoch, generation: now.generation, native: consent ? { ...native, grants: [id], consent } : native };
 }

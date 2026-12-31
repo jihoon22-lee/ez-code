@@ -10,8 +10,8 @@ import { openPrivateBrowser } from "./private-browser";
 // (on an external registration) a saved "always" that opens another Project.
 //
 // Runs only with EZ_CODE_TEST_SCOPE=1. EZ_SCOPE_LIVE is {request, earlier,
-// transfer} (each {key, title}), project {id, name}, beta (the other Project's
-// name) and open (whether a saved grant is left open). With EZ_SCOPE_SCREENSHOTS
+// transfer} (each {key, title}, transfer also the Workspace of the file and
+// three prompts), project {id, name}, beta (the other Project's name) and open (whether a saved grant is left open). With EZ_SCOPE_SCREENSHOTS
 // set, desktop-*.png and mobile-*.png (390×844) are saved there.
 
 const enabled = () => process.env.EZ_CODE_TEST_SCOPE === "1";
@@ -22,7 +22,7 @@ const MOBILE = { width: 390, height: 844 };
 interface Live {
   request: { key: string; title: string };
   earlier: { key: string; title: string };
-  transfer: { key: string; title: string; source: string; prompt: string };
+  transfer: { key: string; title: string; source: string; prompts: string[] };
   project: { id: string; name: string };
   beta: string;
   open: boolean;
@@ -108,7 +108,7 @@ test("what the user allows for another Project, a transfer and the settings", as
   await expect(card()).toContainText(`${project.name}의 모든 세션이 ${beta}의 파일을 읽고 쓰고`);
   await expect(card().getByRole("button", { name: /이번만 허용/ })).toBeVisible();
   await expect(card().getByRole("button", { name: /거절/ })).toBeVisible();
-  await expect(card().getByRole("button", { name: /항상 허용|이 세션에서 허용|계속 허용/ })).toHaveCount(0);
+  await expect(card().getByRole("button", { name: /이 세션에서 허용|계속 허용/ })).toHaveCount(0);
   // On mobile the pending read's "세션 열기" precedes the transfer's
   // session row. Open the transfer while the other card is still there.
   await page.setViewportSize(MOBILE);
@@ -163,53 +163,6 @@ test("what the user allows for another Project, a transfer and the settings", as
   await expect(mirror).not.toContainText("이전 버전에서 허용한 범위", { timeout: 30_000 });
   await page.setViewportSize(DESKTOP);
 
-  // The approval a refused prompt waits for, above the composer.
-  pane = await openSession(page, transfer.title, transfer.key);
-  const waiting = pane.locator('[data-boundary="transfer"]');
-  await expect(waiting).toContainText(`다른 Project ‘${beta}’의 파일 ‘secret.txt’ 내용을`, { timeout: 30_000 });
-  await frames(page, "transfer", async () => {
-    pane = await openSession(page, transfer.title, transfer.key);
-    await expect(pane.locator('[data-boundary="transfer"]')).toBeVisible({ timeout: 30_000 });
-  });
-  await pane.locator('[data-boundary="transfer"]').getByRole("button", { name: "이번만 허용" }).click();
-  await expect(page.getByText("허용했습니다. 작성한 기기에서 승인한 메시지를 전송하세요.")).toBeVisible({ timeout: 30_000 });
-  await expect(pane.locator('[data-boundary="transfer"]')).toHaveCount(0, { timeout: 30_000 });
-  if (shots) await expect(page.getByText("허용했습니다. 작성한 기기에서 승인한 메시지를 전송하세요.")).toBeHidden({ timeout: 10_000 });
-
-  // Attach the same file again. The writer holds the new prompt in this
-  // page. The phone may review but must never be able to post that draft.
-  pane = page.locator(`[data-session-key="${transfer.key}"]`).filter({ visible: true }).first();
-  await pane.locator('[data-boundary="picker-open"]').click();
-  const picker = page.locator('[data-boundary="picker"]');
-  await picker.locator("select").selectOption(transfer.source);
-  await picker.getByRole("button", { name: "secret.txt", exact: true }).click();
-  await picker.getByRole("button", { name: "선택한 1개 추가" }).click();
-  const draft = pane.locator("textarea").filter({ visible: true }).last();
-  await draft.fill(transfer.prompt);
-  await pane.getByRole("button", { name: "메시지 전송" }).click();
-  await expect(pane.locator('[data-boundary="transfer"]')).toContainText(transfer.prompt);
-  await expect(page.getByText("전송 실패", { exact: true })).toHaveCount(0);
-  const phone = await browser.newPage({ viewport: MOBILE });
-  await openPrivateBrowser(phone);
-  await toOverview(phone);
-  const row = phone.locator(`[data-transfer-request]:has([data-open-session="${transfer.key}"])`).filter({ visible: true }).first();
-  await expect(row).toContainText(transfer.prompt);
-  await shot(phone, "mobile-transfer-request.png");
-  await row.getByRole("button", { name: "세션 열기" }).click();
-  const approval = phone.locator('[data-boundary="transfer"]').filter({ visible: true }).first();
-  await expect(approval).toContainText(transfer.prompt);
-  await approval.getByRole("button", { name: "이번만 허용" }).click();
-  await expect(approval).toHaveCount(0);
-  await expect(phone.getByRole("button", { name: "승인한 메시지 전송" })).toHaveCount(0);
-  await phone.close();
-  const resume = pane.getByRole("button", { name: "승인한 메시지 전송" });
-  await expect(resume).toBeVisible({ timeout: 30_000 });
-  await draft.fill("다른 메시지 초안");
-  await shot(page, "desktop-transfer-approved.png");
-  await resume.click();
-  await expect(resume).toHaveCount(0);
-  await expect(draft).toHaveValue("다른 메시지 초안");
-
   // The Project settings show what is allowed and where the boundary holds. A
   // saved "always" of the last Provider opens nothing that is not allowed.
   const settings = async () => {
@@ -228,9 +181,83 @@ test("what the user allows for another Project, a transfer and the settings", as
   await allowed(access).getByRole("button", { name: `${beta} 허락 취소` }).click();
   await expect(access).toContainText("허락한 프로젝트가 없습니다.");
   await expect(mirror).toContainText("허락한 프로젝트가 없습니다.");
+  await page.keyboard.press("Escape");
+
+  // What a message takes along, now that nothing is allowed. This one was
+  // written elsewhere: here it can be allowed, and not sent.
+  pane = await openSession(page, transfer.title, transfer.key);
+  const elsewhere = () => pane.locator('[data-boundary="transfer"]');
+  await expect(elsewhere()).toContainText(`${beta}의 파일 1개를 이 세션에 보냅니다`, { timeout: 30_000 });
+  await expect(elsewhere()).toContainText("secret.txt");
+  await frames(page, "transfer", async () => {
+    pane = await openSession(page, transfer.title, transfer.key);
+    await expect(elsewhere()).toBeVisible({ timeout: 30_000 });
+  });
+  await elsewhere().getByRole("button", { name: "이번만 허용" }).click();
+  await expect(toast).toContainText("허용했습니다. 메시지를 쓴 기기에서 보내세요.");
+  await expect(elsewhere()).toHaveCount(0, { timeout: 30_000 });
+
+  pane = page.locator(`[data-session-key="${transfer.key}"]`).filter({ visible: true }).first();
+  const draft = pane.locator("textarea").filter({ visible: true }).last();
+  const own = pane.locator("[data-transfer-prompt]");
+  const write = async (text: string) => {
+    await pane.locator('[data-boundary="picker-open"]').click();
+    const picker = page.locator('[data-boundary="picker"]');
+    await picker.locator("select").selectOption(transfer.source);
+    await picker.getByRole("button", { name: "secret.txt", exact: true }).click();
+    await picker.getByRole("button", { name: "선택한 1개 추가" }).click();
+    await draft.fill(text);
+    // While the last message is answered, one more would wait in the queue.
+    await expect(pane.getByRole("button", { name: "중단", exact: true })).toHaveCount(0, { timeout: 30_000 });
+    await pane.getByRole("button", { name: "메시지 전송" }).click();
+  };
+  const [first, second, third] = transfer.prompts;
+  // This page holds the message. The phone may allow it, and can never send it.
+  await write(first);
+  await expect(own).toContainText(first);
+  await expect(own.getByRole("button", { name: "허용하고 보내기" })).toBeEnabled({ timeout: 30_000 });
+  await expect(page.getByText("전송 실패", { exact: true })).toHaveCount(0);
+  await shot(page, "desktop-transfer-own.png");
+  const phone = await browser.newPage({ viewport: MOBILE });
+  await openPrivateBrowser(phone);
+  await toOverview(phone);
+  const row = phone.locator(`[data-transfer-request]:has([data-open-session="${transfer.key}"])`).filter({ visible: true }).first();
+  await expect(row).toContainText(first);
+  await shot(phone, "mobile-transfer-request.png");
+  await row.getByRole("button", { name: "세션 열기" }).click();
+  const approval = phone.locator('[data-boundary="transfer"]').filter({ visible: true }).first();
+  await expect(approval).toContainText(first);
+  await approval.getByRole("button", { name: "이번만 허용" }).click();
+  await expect(approval).toHaveCount(0);
+  await expect(phone.locator("[data-transfer-prompt]")).toHaveCount(0);
+  await phone.close();
+  await expect(own).toContainText("다른 기기에서 허용했습니다.", { timeout: 30_000 });
+  await draft.fill("다른 메시지 초안");
+  await shot(page, "desktop-transfer-approved.png");
+  await own.getByRole("button", { name: "보내기", exact: true }).click();
+  await expect(own).toHaveCount(0);
+  await expect(draft).toHaveValue("다른 메시지 초안");
+
+  // Allowed and sent with one press. From then on it goes along unasked, also
+  // for the other browser to see, until it is taken back.
+  await write(second);
+  await own.getByRole("button", { name: "허용하고 보내기" }).click();
+  await expect(own).toHaveCount(0);
+  await expect(toast).toContainText(`앞으로 ${beta}의 내용은 묻지 않고 보냅니다`);
+  await toast.getByRole("button", { name: "프로젝트 설정" }).click();
+  for (const list of [access, mirror]) await expect(list.locator(`[data-access="${beta}"]`)).toContainText("내용 보내기에만", { timeout: 30_000 });
+  await page.keyboard.press("Escape");
+  await write(third);
+  await expect(draft).toHaveValue("");
+  await expect(pane.locator("[data-message-id]").filter({ hasText: third }).first()).toBeVisible({ timeout: 30_000 });
+  await expect(own).toHaveCount(0);
+  await settings();
+  await access.getByRole("button", { name: `${beta} 허락 취소` }).click();
+  await expect(mirror).toContainText("허락한 프로젝트가 없습니다.", { timeout: 30_000 });
+  await page.keyboard.press("Escape");
   await observer.close();
-  // Taken back, that "always" is what still opens the other Project. Its revoke
-  // is one step away.
+  // With all of it taken back, that "always" is what still opens the other
+  // Project. Its revoke is one step away.
   if (open) {
     await frames(page, "settings-open", async () => {
       await page.keyboard.press("Escape");

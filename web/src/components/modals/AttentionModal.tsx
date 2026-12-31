@@ -1,4 +1,5 @@
 import { permissionHint } from "../../lib/permission-labels";
+import { useT } from "../../lib/use-t";
 import { Bell } from "lucide-react";
 import { useAppStore } from "../../store/app-store";
 import { useRequests } from "../../store/session-lists";
@@ -21,13 +22,14 @@ export function AttentionModal() {
   const placeOf = usePlaceOf();
   const firstPermission = attention.find((a) => a.kind === "permission");
   const protocol = useAppStore((s) => s.providers.find((p) => p.id === firstPermission?.provider)?.protocol);
+  const { t } = useT();
 
   return (
     <Modal
       open={open}
       onOpenChange={setOpen}
       title={`응답 필요 (${count})`}
-      description={"모든 프로젝트의 응답 대기 요청과 대상이 사라진 예약입니다." + permissionHint(firstPermission, protocol)}
+      description={"모든 프로젝트의 응답 대기 요청과 대상이 사라진 예약입니다." + permissionHint(firstPermission, protocol, t)}
       className="max-w-xl"
     >
       {count === 0 ? (

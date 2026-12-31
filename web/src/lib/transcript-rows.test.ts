@@ -30,6 +30,8 @@ describe("transcript rows", () => {
       "components/ShellToolLive.tsx",
       "components/TurnSelection.tsx",
       "components/approval/ApprovalCard.tsx",
+      "components/approval/ConfirmAnswer.tsx",
+      "components/approval/OrdinaryApproval.tsx",
       "components/approval/ProjectApproval.tsx",
       "components/approval/RequestText.tsx",
       "components/approval/UnknownPathApproval.tsx",
