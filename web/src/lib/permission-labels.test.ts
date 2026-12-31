@@ -29,15 +29,20 @@ it.each([
   [["git status"], "git status"],
   [["cd *", "npm test *"], "cd, npm test"],
   [["x".repeat(24)], "x".repeat(24)],
+  [["npm run test:unit *"], "npm run test:unit"], [["python3 -m pytest *"], "python3 -m pytest"], [["./gradlew test *"], "./gradlew test"],
   // Not all of it can be read on a button.
   [["x".repeat(25)], undefined],
   [["*"], undefined], [[" *"], undefined], [["src/*"], undefined], [["git ? *"], undefined], [["a\\*b"], undefined], [["a\nb"], undefined],
   [["go test *", "*"], undefined],
   // The Daemon writes out what cannot be seen, with a backslash.
   [["ls \\u{202e}x"], undefined], [["ls \u202ex"], undefined], [["ls\u200b"], undefined], [["ls\u00a0x"], undefined],
-  // Whatever these are given runs.
+  // Their first words do not tell what would be allowed.
   [["bash *"], undefined], [["python3 -c *"], undefined], [["cd *", "sudo *"], undefined], [["env *"], undefined],
-  [["bash build.sh"], "bash build.sh"], [["python -m pytest *"], "python -m pytest"], [["npm run *"], "npm run"], [["shellcheck *"], "shellcheck"],
+  [["/usr/bin/python3 *"], undefined], [["/usr/bin/git status *"], undefined], [["X=1 go test *"], undefined], [["busybox *"], undefined],
+  [["docker run *"], undefined], [["find *"], undefined], [["make *"], undefined], [["git *"], undefined], [["git -c *"], undefined],
+  [["npm run *"], undefined], [["npm exec *"], undefined], [["go run *"], undefined], [["deploy.sh *"], undefined], [["catnip *"], undefined],
+  // This one command and no other.
+  [["bash build.sh"], "bash build.sh"], [["docker compose ps"], "docker compose ps"],
 ])("names %j on the button as %s", (saveResources, scope) => {
   expect(buttonScope({ saveResources, resources: [] }, "v2")).toBe(scope);
 });
