@@ -872,7 +872,7 @@ func TestRealClaudeTakesMessagesStopsAndCompacts(t *testing.T) {
 	}
 
 	// A command takes it along.
-	c.send(sid, "msg_0000000000000000000000000c", "RUN sleep 5")
+	c.send(sid, "msg_0000000000000000000000000c", "RUN sleep 10")
 	c.sees("session.tool.called")
 	c.send(sid, "msg_0000000000000000000000000d", "RUN joined")
 	if how := c.ends(sid); how != "succeeded" || started() != 2 {
@@ -914,7 +914,7 @@ func TestRealClaudeTakesMessagesStopsAndCompacts(t *testing.T) {
 		t.Errorf("after a restart:\n%s\nbefore:\n%s", after, before)
 	}
 	for _, want := range []string{
-		"RUN more\nassistant msg_fixture2 [text Answer to more. <nil>]\nuser msg_0000000000000000000000000c RUN sleep 5\nassistant msg_fixture3 [text Starting. <nil>] [tool Bash completed]\nuser msg_0000000000000000000000000d RUN joined\n",
+		"RUN more\nassistant msg_fixture2 [text Answer to more. <nil>]\nuser msg_0000000000000000000000000c RUN sleep 10\nassistant msg_fixture3 [text Starting. <nil>] [tool Bash completed]\nuser msg_0000000000000000000000000d RUN joined\n",
 		"[text Starting. <nil>] [tool Bash error] error Step interrupted\nuser msg_00000000000000000000000010 RUN slow\nassistant msg_fixture6 [text First part. <nil>] error Step interrupted\nuser",
 		"[text Answer to next. <nil>]\ncompaction ", "/compact keep the names\ncompaction ", " /context\nassistant ",
 	} {

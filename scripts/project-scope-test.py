@@ -395,6 +395,12 @@ def send(key, text, native=None, request_id=None, timings=None):
         body["native"] = native
     started = time.monotonic()
     answered = request(session_path(key) + "/prompt", body)
+    for _ in range(2):
+        if answered[0] != 503:
+            break
+        # The store was busy for too long. As the web does, once more under the same ID: it is delivered once.
+        time.sleep(2)
+        answered = request(session_path(key) + "/prompt", body)
     if timings is not None:
         timings.append(time.monotonic() - started)
     return answered
@@ -421,11 +427,14 @@ def requests_of(key):
             if i["kind"] == "permission" and i["status"] == "pending" and i["session"] in keys]
 
 
-def asked(key, timeout=40):
-    """The one pending request of the session (or its subagents)."""
-    items = wait_until(lambda: requests_of(key), timeout=timeout, message=f"{key} did not ask")
+def asked(key, timeout=40, title=None):
+    """The one pending request of the session (or its subagents). With a title, the one
+    that has it: the Daemon can still be at another that it answers itself."""
+    def those():
+        return [i for i in requests_of(key) if title in (None, i["title"])]
+    wait_until(those, timeout=timeout, message=f"{key} did not ask")
     time.sleep(0.6)  # a second request would be here by now
-    items = requests_of(key)
+    items = those()
     assert len(items) == 1, [(i["title"], i["resources"]) for i in items]
     return items[0]
 
@@ -1164,8 +1173,9 @@ def allowed_once(model, p, at, agent):
                          ("shell", f"cat {at['secret']}"), ("shell", f"cd {at['base']}/docs && cat secret.txt")):
         nonce = prompt(model, later, op, argument)
         if op == "shell" and agent == ASKS_COMMANDS:
-            # The user wants to see every command. That it uses the Project is no question any more.
-            item = asked(later)
+            # The user wants to see every command. That it uses the Project is no question any more:
+            # some versions ask about the folder of a `cd` first, which the Daemon answers.
+            item = asked(later, title="shell")
             assert "access" not in item["decisions"] and not item.get("boundaryTargets"), item
             takes(model, later, nonce, item, "once")
         else:
