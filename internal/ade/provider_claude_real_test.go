@@ -468,7 +468,6 @@ func TestRealClaudeAsksBeforeItLeavesItsProject(t *testing.T) {
 		t.Helper()
 		c.send(sid, id, text)
 		request := c.asked("permission.asked")
-		c.state.projectScope.classify(&request, "p1")
 		if request.Title != title || request.Boundary != "project" || request.BoundaryProject != project {
 			t.Errorf("%s: %+v", text, request)
 		}
@@ -479,7 +478,7 @@ func TestRealClaudeAsksBeforeItLeavesItsProject(t *testing.T) {
 		for j, line := range []string{"RUN write external_directory", "RUN cat shell", "RUN watch shell", "RUN read secret.txt external_directory"} {
 			words := strings.Fields(line)
 			request := crossing(fmt.Sprintf("msg_000000000000000000000001%d%d", i, j), strings.Join(words[:len(words)-1], " "), words[len(words)-1], "Other")
-			if strings.HasPrefix(line, "RUN read") && !slices.Equal(request.Decisions, []string{"once", "reject"}) {
+			if strings.HasPrefix(line, "RUN read") && !slices.Equal(request.Decisions, []string{"access", "once", "reject"}) {
 				t.Errorf("a folder no rule can name is offered for the session: %q", request.Decisions)
 			}
 			c.reply(request, AttentionReply{Action: "reject"})
@@ -535,7 +534,6 @@ func TestRealClaudeAsksForTheProjectAround(t *testing.T) {
 			c.send(sid, fmt.Sprintf("msg_000000000000000000000001%02d", i), "RUN "+line)
 			if i > 1 {
 				request := c.asked("permission.asked")
-				c.state.projectScope.classify(&request, "p1")
 				if request.Title != "external_directory" || request.BoundaryProject != "Outer" {
 					t.Errorf("%s, %s: %+v", name, line, request)
 				}

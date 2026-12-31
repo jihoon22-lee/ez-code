@@ -116,10 +116,12 @@ func TestARequestWhosePatternCoversAnotherProjectIsMarked(t *testing.T) {
 		t.Fatalf("always: %d, replies %v", w.Code, f.replies())
 	}
 	// "session" reaches Native as "once", so both need the agent to offer it.
-	request := AttentionRequest{Kind: "permission", Title: "external_directory", Resources: []string{f.b1 + "/*"}, SaveResources: []string{f.b1 + "/*"}, Decisions: []string{"always", "reject"}}
-	f.s.projectScope.classify(&request, "a")
-	if request.Boundary != "project" || !slices.Equal(request.Decisions, []string{"reject"}) {
-		t.Fatalf("without a one-time permission: %q %v", request.Boundary, request.Decisions)
+	scoped := f.p.inWorkspace("a", Workspace{ID: "w1", Directory: f.w1})
+	requests := []AttentionRequest{{Kind: "permission", Native: "ses_1", Title: "external_directory", Resources: []string{f.b1 + "/*"}, SaveResources: []string{f.b1 + "/*"}, Decisions: []string{"always", "reject"}}}
+	scoped.readScope(t.Context(), &requests[0], obj{})
+	f.s.classifyAttention(t.Context(), scoped, requests, nil)
+	if requests[0].Boundary != "project" || !slices.Equal(requests[0].Decisions, []string{"reject"}) {
+		t.Fatalf("without a one-time permission: %q %v", requests[0].Boundary, requests[0].Decisions)
 	}
 }
 
@@ -271,7 +273,7 @@ func TestARequestForAFolderNeverBecomesAGrantOfShellCommands(t *testing.T) {
 			f := newScopeFixture(t)
 			secret := f.b1 + "/secret.txt"
 			entry := f.ask("per_save", "ses_1", "external_directory", []string{secret}, []string{tc.save(f.b1)})
-			if entry.Boundary != "project" || entry.BoundaryProject != "B" || !slices.Equal(entry.Decisions, []string{"once", "reject"}) {
+			if entry.Boundary != "project" || entry.BoundaryProject != "B" || !slices.Equal(entry.Decisions, []string{"access", "once", "reject"}) {
 				t.Fatalf("classified %q %q %v", entry.Boundary, entry.BoundaryProject, entry.Decisions)
 			}
 			if w := f.answer(entry, "session"); w.Code != http.StatusBadRequest {
@@ -297,7 +299,7 @@ func TestARequestForAFolderNeverBecomesAGrantOfShellCommands(t *testing.T) {
 	// Control: the folder's own pattern is offered and granted as a folder.
 	f := newScopeFixture(t)
 	entry := f.ask("per_folder", "ses_1", "external_directory", []string{f.b1 + "/secret.txt"}, []string{f.b1 + "/*"})
-	if !slices.Equal(entry.Decisions, []string{"once", "session", "reject"}) {
+	if !slices.Equal(entry.Decisions, []string{"access", "once", "session", "reject"}) {
 		t.Fatalf("the folder's own pattern: %v", entry.Decisions)
 	}
 }

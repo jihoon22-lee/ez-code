@@ -1,6 +1,8 @@
 package ade
 
 import (
+	"errors"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -74,8 +76,13 @@ func resolveScopePaths(place shellpaths.Place, action string, resources []string
 	for _, resource := range resources {
 		switch action {
 		case "external_directory":
-			path, ok := strings.CutSuffix(resource, "/*")
-			if !ok || !literalScopeDirectory(path) {
+			path, here := onThisMachine(resource)
+			if !here {
+				continue
+			}
+			// It names no pattern when it does not know what the place is.
+			path = strings.TrimSuffix(path, "/*")
+			if !literalScopeDirectory(path) {
 				out.uncertain = true
 				continue
 			}
@@ -83,6 +90,15 @@ func resolveScopePaths(place shellpaths.Place, action string, resources []string
 		case "read", "edit":
 			if strings.HasPrefix(resource, "skill://") {
 				continue
+			}
+			if path, here := onThisMachine(resource); path != resource || !here {
+				// A folder of the Workspace can have such a name as well.
+				if _, err := os.Lstat(place.Dir + "/" + resource[:strings.IndexByte(resource, ':')+1]); errors.Is(err, fs.ErrNotExist) {
+					if !here {
+						continue
+					}
+					resource = path
+				}
 			}
 			if !filepath.IsAbs(resource) {
 				// Keep ".." after a symlink until pathEnds has checked both spellings.
@@ -94,6 +110,17 @@ func resolveScopePaths(place shellpaths.Place, action string, resources []string
 		}
 	}
 	return out
+}
+
+// onThisMachine takes the machine from the front of a path. OpenCode names the
+// one that a path is on, "local" for this server; no Project is registered on
+// another.
+func onThisMachine(path string) (rest string, here bool) {
+	machine, rest, found := strings.Cut(path, ":")
+	if !found || machine == "" || strings.Contains(machine, "/") || !strings.HasPrefix(rest, "/") && !strings.HasPrefix(rest, "~") {
+		return path, true
+	}
+	return rest, machine == "local"
 }
 
 // namedIn finds the absolute paths in texts and gives where they lead to, since
@@ -206,12 +233,13 @@ func (st *projectScopeState) foreignUsesLocked(project string, paths scopePaths)
 	return uses
 }
 
-// scopeTargets are the other Projects that a request uses.
+// scopeTargets are the other Projects that a request uses and the user has not
+// allowed.
 func (st *projectScopeState) scopeTargets(project string, paths scopePaths) (owners []scopeOwner) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	for _, use := range st.foreignUsesLocked(project, paths) {
-		if !slices.Contains(owners, use.owner) {
+		if !slices.Contains(owners, use.owner) && !st.allowedLocked(project, use.owner.id, accessUse) {
 			owners = append(owners, use.owner)
 		}
 	}

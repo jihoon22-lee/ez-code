@@ -57,6 +57,8 @@ const (
 var (
 	acpFileWords    = []string{"path", "paths", "filepath", "file", "files", "filename", "dir", "directory", "folder", "cwd", "workdir"}
 	acpCommandWords = []string{"command", "commands", "cmd", "script", "code", "args", "argv", "arguments", "url", "urls", "uri"}
+	acpShellWords   = []string{"command", "commands", "cmd"}
+	acpStartWords   = []string{"cwd", "workdir", "dir", "directory", "folder"} // where a command starts
 	acpWordsOfName  = regexp.MustCompile(`[A-Z]?[a-z]+|[A-Z]+`)
 	acpPlainName    = regexp.MustCompile(`^[\w.-]{1,80}$`)
 )
@@ -151,6 +153,45 @@ func newACPCard(call *acp.Update, dir string) *acpCard {
 		c.decides("도구", strings.Join(tool, " · "))
 	}
 	return c
+}
+
+// reach is what the call uses, as far as it says (attention_boundary.go).
+func (c *acpCard) reach(call *acp.Update) attentionReach {
+	reach := attentionReach{Directory: c.dir, Paths: c.files, Texts: []string{call.Title}}
+	input, _ := c.input.(map[string]any)
+	if len(input) == 0 { // then it can stand in the words for the user
+		if c.input != nil {
+			reach.Texts = append(reach.Texts, acpText(c.input))
+		}
+		for _, item := range call.Content {
+			if reach.Texts = append(reach.Texts, item.Text); item.Content != nil {
+				reach.Texts = append(reach.Texts, item.Content.Text)
+			}
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(input)) {
+		text, isText := input[key].(string)
+		switch {
+		case !acpNamed(key, acpCommandWords):
+			if isText && acpNamed(key, acpStartWords) {
+				reach.Workdir = text
+			}
+		case !acpNamed(key, acpShellWords):
+			reach.Texts = append(reach.Texts, acpText(input[key]))
+		case isText:
+			reach.Commands = append(reach.Commands, text)
+		default: // the words of one
+			line, words := "", rows(input[key])
+			for _, word := range words {
+				line += " '" + strings.ReplaceAll(str(word), "'", `'\''`) + "'"
+			}
+			if len(words) == 0 {
+				line = acpText(input[key])
+			}
+			reach.Commands = append(reach.Commands, strings.TrimSpace(line))
+		}
+	}
+	return reach
 }
 
 // value puts a short text with the lines that decide, a long one below them.

@@ -38,6 +38,8 @@ type scopeNative struct {
 	// decisions answered, as "<request> <decision>".
 	requests []obj
 	replies  []string
+	// answers is what a decision is answered with instead of being taken.
+	answers int
 	// bodies are the prompts sent; messages what GET .../message lists,
 	// newest first; forkTo moves a fork to another folder.
 	bodies   []obj
@@ -167,6 +169,8 @@ func (n *scopeNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case len(parts) == 3 && parts[2] == "compact" && r.Method == http.MethodPost:
 		n.compacts++
 		reply(obj{"id": "msg_compaction"})
+	case len(parts) == 5 && parts[2] == "permission" && parts[4] == "reply" && n.answers != 0:
+		http.Error(w, "no", n.answers)
 	case len(parts) == 5 && parts[2] == "permission" && parts[4] == "reply" && r.Method == http.MethodPost:
 		n.replies = append(n.replies, parts[3]+" "+str(body["decision"]))
 		n.requests = slices.DeleteFunc(n.requests, func(request obj) bool { return request["id"] == parts[3] })
@@ -260,6 +264,7 @@ func newScopeFixture(t *testing.T) *scopeFixture {
 	f := &scopeFixture{t: t, s: s, native: native, w1: scopeDirectory(t), w2: scopeDirectory(t), b1: scopeDirectory(t)}
 	f.p = &Provider{Config: Config{ID: "one", Protocol: "v2", Version: "2.4.3", Profile: scopeDirectory(t), Management: "managed"}, epoch: "first",
 		client: server.Client(), address: server.URL, manageSessions: true, upstream: true, boundary: true, jobSupport: new(atomic.Int32)}
+	f.p.calls = &callMemory{}
 	f.p.catalog = new(atomic.Pointer[nativeCatalog])
 	f.p.catalog.Store(&nativeCatalog{agents: []string{"build"}, models: []string{"a/b"}})
 	s.projects["a"] = Project{ID: "a", Name: "A", Directory: f.w1, Workspaces: []Workspace{{ID: "w1", Directory: f.w1}, {ID: "w2", Directory: f.w2}}}
@@ -869,6 +874,25 @@ func TestAnImportedSessionIsCheckedForTheBoundaryRules(t *testing.T) {
 	}
 }
 
+// raise has Native ask for a permission. The message of the agent has the whole
+// command by then, of which the request gives the parts.
+func (f *scopeFixture) raise(request obj) {
+	f.native.mu.Lock()
+	defer f.native.mu.Unlock()
+	f.native.requests = append(f.native.requests, request)
+	if request["action"] != "shell" {
+		return
+	}
+	id, session := str(request["id"]), str(request["sessionID"])
+	command := strings.Join(request["resources"].([]string), " && ")
+	if f.native.messages == nil {
+		f.native.messages = map[string][]obj{}
+	}
+	f.native.messages[session] = append(f.native.messages[session], obj{"id": "msg_" + id, "type": "assistant", "content": []any{
+		obj{"type": "tool", "id": "call_" + id, "name": "shell", "state": obj{"status": "running", "input": obj{"command": command}}}}})
+	request["source"] = obj{"type": "tool", "messageID": "msg_" + id, "id": "call_" + id}
+}
+
 // ask has Native raise a permission request in session (a Native ID) and
 // the Daemon read it, and returns what the inbox shows.
 func (f *scopeFixture) ask(id, session, action string, resources, save []string) inboxEntry {
@@ -877,9 +901,7 @@ func (f *scopeFixture) ask(id, session, action string, resources, save []string)
 	if save != nil {
 		request["save"] = save
 	}
-	f.native.mu.Lock()
-	f.native.requests = append(f.native.requests, request)
-	f.native.mu.Unlock()
+	f.raise(request)
 	scoped := f.p.inWorkspace("a", Workspace{ID: "w1", Directory: f.w1})
 	requests, err := scoped.attentionRequests(context.Background())
 	if err != nil {
@@ -933,9 +955,9 @@ func TestARequestIntoAnotherProjectIsMarkedWithThatProject(t *testing.T) {
 		boundary, named string
 		decisions       []string
 	}{
-		{"a file of B", "external_directory", []string{f.b1 + "/*"}, []string{f.b1 + "/*"}, "project", "B", []string{"once", "session", "reject"}},
-		{"a folder deep in B", "external_directory", []string{deep + "/*"}, []string{deep + "/*"}, "project", "B", []string{"once", "session", "reject"}},
-		{"B without a pattern to save", "external_directory", []string{f.b1 + "/*"}, nil, "project", "B", []string{"once", "reject"}},
+		{"a file of B", "external_directory", []string{f.b1 + "/*"}, []string{f.b1 + "/*"}, "project", "B", []string{"access", "once", "session", "reject"}},
+		{"a folder deep in B", "external_directory", []string{deep + "/*"}, []string{deep + "/*"}, "project", "B", []string{"access", "once", "session", "reject"}},
+		{"B without a pattern to save", "external_directory", []string{f.b1 + "/*"}, nil, "project", "B", []string{"access", "once", "reject"}},
 		// A command OpenCode could not read can reach every folder.
 		{"a command OpenCode could not read", "external_directory", []string{"*"}, []string{"*"}, "project", "B", []string{"once", "reject"}},
 		// Everything else is as it was.
@@ -944,7 +966,7 @@ func TestARequestIntoAnotherProjectIsMarkedWithThatProject(t *testing.T) {
 		{"another permission naming B", "bash", []string{"cat " + f.b1 + "/secret"}, []string{"cat *"}, "", "", []string{"once", "always", "reject"}},
 		// A command whose text names B (the shell rule); its pattern to save
 		// is the command's, which is never what "this session" grants.
-		{"a command naming B", "shell", []string{"cat " + f.b1 + "/secret"}, []string{"cat *"}, "project", "B", []string{"once", "session", "reject"}},
+		{"a command naming B", "shell", []string{"cat " + f.b1 + "/secret"}, []string{"cat *"}, "project", "B", []string{"access", "once", "session", "reject"}},
 		{"a command naming no other Project", "shell", []string{"cat " + f.w1 + "/notes"}, []string{"cat *"}, "", "", []string{"once", "always", "reject"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -954,8 +976,8 @@ func TestARequestIntoAnotherProjectIsMarkedWithThatProject(t *testing.T) {
 			}
 		})
 	}
-	// A Workspace of a third Project inside the folder: the pattern reaches
-	// both, and granting the folder would open C too, so only once is offered.
+	// A Workspace of a third Project inside the folder: the card names it, and
+	// neither the consent for B nor one for the folder may open it.
 	inner := filepath.Join(f.b1, "vendor", "c")
 	if err := os.MkdirAll(inner, 0o700); err != nil {
 		t.Fatal(err)
@@ -964,8 +986,9 @@ func TestARequestIntoAnotherProjectIsMarkedWithThatProject(t *testing.T) {
 	f.s.projects["c"] = Project{ID: "c", Name: "C", Directory: inner, Workspaces: []Workspace{{ID: "c1", Directory: inner}}}
 	f.s.projectScope.index(f.s.scopeRegistryLocked())
 	f.s.mu.Unlock()
-	if entry := f.ask("per_wide", "ses_1", "external_directory", []string{f.b1 + "/*"}, []string{f.b1 + "/*"}); entry.BoundaryProject != "B, C" || !slices.Equal(entry.Decisions, []string{"once", "reject"}) {
-		t.Fatalf("a pattern over a third Project: %q %v", entry.BoundaryProject, entry.Decisions)
+	if entry := f.ask("per_wide", "ses_1", "external_directory", []string{f.b1 + "/*"}, []string{f.b1 + "/*"}); entry.BoundaryProject != "B" || !strings.Contains(entry.BoundaryReason, "‘C’") ||
+		!slices.Equal(entry.BoundaryTargets, []BoundaryProject{{"b", "B"}}) || !slices.Equal(entry.Decisions, []string{"access", "once", "reject"}) {
+		t.Fatalf("a pattern over a third Project: %+v", entry)
 	}
 	if entry := f.ask("per_inner", "ses_1", "external_directory", []string{inner + "/*"}, []string{inner + "/*"}); entry.BoundaryProject != "C" {
 		t.Fatalf("the nearest registered folder decides: %q", entry.BoundaryProject)

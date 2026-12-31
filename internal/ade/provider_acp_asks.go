@@ -150,7 +150,7 @@ func (a *acpAdapter) askPermission(ctx context.Context, p acp.PermissionParams) 
 			resources = append(resources, word)
 		}
 	}
-	payload := obj{"action": card.title, "resources": resources, "metadata": obj{"kind": attentionDetails, "lines": lines}}
+	payload := obj{"action": card.title, "resources": resources, "metadata": obj{"kind": attentionDetails, "lines": lines}, "reach": card.reach(call)}
 	if allowAlways != "" {
 		payload["save"] = []string{strings.TrimPrefix(means("", allowAlways), " → ")}
 	}

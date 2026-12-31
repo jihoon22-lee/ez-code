@@ -562,7 +562,9 @@ func TestCodexReadsAnOlderConversation(t *testing.T) {
 	}
 }
 
-func newCodexSession(t *testing.T) *codexPeer {
+func newCodexSession(t *testing.T) *codexPeer { return newCodexSessionIn(t, "/work") }
+
+func newCodexSessionIn(t *testing.T, dir string) *codexPeer {
 	t.Helper()
 	turns := 0
 	c := newCodexPeer(t, func(method string, p obj) (any, *codexError) {
@@ -579,7 +581,7 @@ func newCodexSession(t *testing.T) *codexPeer {
 		}
 		return obj{}, nil
 	})
-	c.call("POST", "session", obj{"location": obj{"directory": "/work"}}, http.StatusOK)
+	c.call("POST", "session", obj{"location": obj{"directory": dir}}, http.StatusOK)
 	return c
 }
 

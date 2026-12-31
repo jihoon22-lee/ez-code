@@ -1,0 +1,486 @@
+package ade
+
+import (
+	"context"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// asked has Native ask about one use of a tool and gives what the inbox shows.
+// command is the whole one, of which resources can be parts.
+func (f *scopeFixture) asked(request obj, command string) inboxEntry {
+	f.t.Helper()
+	id := str(request["id"])
+	save := any([]string{"*"})
+	if request["action"] == "external_directory" {
+		save = request["resources"]
+	}
+	for key, value := range map[string]any{"sessionID": f.row.Native, "save": save, "source": obj{"type": "tool", "messageID": "msg_" + id, "id": "call_" + id}} {
+		if _, given := request[key]; !given {
+			request[key] = value
+		}
+	}
+	source := object(request["source"])
+	f.native.mu.Lock()
+	if f.native.messages == nil {
+		f.native.messages = map[string][]obj{}
+	}
+	if command != "" {
+		session := str(request["sessionID"])
+		f.native.messages[session] = append(f.native.messages[session], obj{"id": source["messageID"], "type": "assistant", "content": []any{
+			obj{"type": "tool", "id": source["id"], "name": "shell", "state": obj{"status": "running", "input": obj{"command": command}}}}})
+	}
+	f.native.requests = append(f.native.requests, request)
+	f.native.mu.Unlock()
+	f.sync()
+	return f.entry(id)
+}
+
+// sync reads the requests of the first Workspace.
+func (f *scopeFixture) sync() {
+	f.t.Helper()
+	p := f.p.inWorkspace("a", Workspace{ID: "w1", Directory: f.w1})
+	requests, err := p.attentionRequests(f.t.Context())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.s.syncAttention(p, requests, true, nil)
+}
+
+func (f *scopeFixture) entry(id string) inboxEntry {
+	f.t.Helper()
+	f.s.mu.Lock()
+	defer f.s.mu.Unlock()
+	for key, entry := range f.s.inbox {
+		if key.ID == id {
+			return *entry
+		}
+	}
+	f.t.Fatalf("request %s is not listed", id)
+	return inboxEntry{}
+}
+
+// classified is a request of another agent in the session, as its card shows it.
+func (f *scopeFixture) classified(protocol string, request AttentionRequest) AttentionRequest {
+	p := f.p.inWorkspace("a", Workspace{ID: "w1", Directory: f.w1})
+	p.Protocol, request.Native = protocol, f.row.Native
+	requests := []AttentionRequest{request}
+	f.s.classifyAttention(f.t.Context(), p, requests, nil)
+	return requests[0]
+}
+
+func (f *scopeFixture) read(protocol string, payload obj) AttentionRequest {
+	p := f.p.inWorkspace("a", Workspace{ID: "w1", Directory: f.w1})
+	p.Protocol = protocol
+	request := AttentionRequest{ID: "ask", Kind: "permission"}
+	p.normalizeAttentionPermission(&request, payload)
+	p.readScope(f.t.Context(), &request, payload)
+	return f.classified(protocol, request)
+}
+
+func targetsOf(request AttentionRequest) string {
+	var ids []string
+	for _, target := range request.BoundaryTargets {
+		ids = append(ids, target.ID)
+	}
+	return strings.Join(ids, " ")
+}
+
+type cardTest struct {
+	name, action, resource, message string
+	command                         string // the whole one, if it is not the resource
+	targets, unknown, reason        string
+	decisions                       string
+}
+
+func (f *scopeFixture) cards(tests []cardTest, in func(string) string) {
+	f.t.Helper()
+	for i, tt := range tests {
+		id := "per_" + string(rune('a'+i))
+		request := obj{"id": id, "action": tt.action, "resources": []string{in(tt.resource)}}
+		if tt.message != "" {
+			request["message"] = tt.message
+		}
+		command := ""
+		if tt.action == "shell" {
+			if command = tt.command; command == "" {
+				command = tt.resource
+			}
+		}
+		card := f.asked(request, in(command))
+		wants := tt.targets != "" || tt.unknown != "" || tt.reason != ""
+		if got := targetsOf(card.AttentionRequest); got != tt.targets || card.BoundaryUnknown != (tt.unknown != "") || strings.Join(card.Decisions, " ") != tt.decisions ||
+			!strings.Contains(card.BoundaryExpression, strings.TrimPrefix(tt.unknown, "?")) || !strings.Contains(card.BoundaryReason, in(tt.reason)) || (card.Boundary == "project") != wants {
+			f.t.Errorf("%s:\n  Projects %q, unknown %v %q, reason %q, answers %q", tt.name, got, card.BoundaryUnknown, card.BoundaryExpression, card.BoundaryReason, card.Decisions)
+		}
+	}
+}
+
+func TestACardNamesTheProjectsThatARequestUses(t *testing.T) {
+	f := newHookFixture(t)
+	inside := f.nest()
+	in := func(text string) string {
+		return strings.NewReplacer("OWN", f.w1, "TREE", f.w2, "OTHER", f.b1, "INSIDE", inside).Replace(text)
+	}
+	f.cards([]cardTest{
+		{name: "a file", action: "read", resource: "OTHER/a.md", message: scopeAsked, targets: "b", decisions: "access once session project reject"},
+		{name: "a command", action: "shell", resource: "cat OTHER/a.md", message: scopeAsked, targets: "b", decisions: "access once session project reject"},
+		// OpenCode leaves the "cd" out of the parts.
+		{name: "a command that goes there first", action: "shell", resource: "cat a.md", command: "cd OTHER && cat a.md", message: scopeAsked, targets: "b", decisions: "access once session project reject"},
+		{name: "two Projects", action: "shell", resource: "cat OTHER/a.md INSIDE/b.md", message: scopeAsked, targets: "b c", decisions: "access once reject"},
+		{name: "a Project and a folder nobody can tell", action: "shell", resource: `cat OTHER/a.md "$X"`, message: scopeAsked, targets: "b", unknown: "$X", decisions: "access once reject"},
+		{name: "a folder nobody can tell", action: "shell", resource: `rm -rf "$X"`, message: scopeAsked, unknown: "$X", reason: "‘$X’의 실제 경로를", decisions: "unknown once reject"},
+		{name: "every folder", action: "external_directory", resource: "*", message: scopeAsked, unknown: "?", reason: "이 폴더 안에 ‘B, C’", decisions: "once reject"},
+		// It was allowed since, or a link leads elsewhere by now.
+		{name: "nothing left to ask about", action: "shell", resource: "cat TREE/a.md", message: scopeAsked, decisions: "once reject"},
+		{name: "no answer from the Daemon", action: "shell", resource: "cat a.md", message: scopeUnavailable, reason: "연결하지 못해", decisions: "once reject"},
+		// Native asks by itself: only once, and never for every session.
+		{name: "Native, for a command of its own", action: "shell", resource: "cat a.md", decisions: "once always reject"},
+		{name: "Native, for a command there", action: "shell", resource: "cat OTHER/a.md", targets: "b", decisions: "access once reject"},
+		{name: "Native, for a folder there", action: "external_directory", resource: "OTHER/src/*", targets: "b", decisions: "access once reject"},
+		{name: "Native, for a folder with another in it", action: "external_directory", resource: "OTHER/*", targets: "b", reason: "이 폴더 안에 ‘C’", decisions: "access once reject"},
+		{name: "a folder that Native does not know the kind of", action: "external_directory", resource: "OTHER/src", targets: "b", decisions: "access once reject"},
+		{name: "a folder on this server by its name", action: "external_directory", resource: "local:OTHER/src/*", targets: "b", decisions: "access once reject"},
+		{name: "a folder on another machine", action: "external_directory", resource: "gpu:OTHER/src/*", decisions: "once always reject"},
+		{name: "a file on another machine", action: "read", resource: "gpu:OTHER/src/a.md", decisions: "once always reject"},
+		{name: "a tool nobody here can read", action: "deploy", resource: "OTHER/a.md", decisions: "once always reject"},
+	}, in)
+
+	// What the user allowed is not named, and not opened to every session.
+	f.allow("a", accessUse, "b")
+	f.native.requests = nil
+	f.cards([]cardTest{
+		{name: "allowed: a command", action: "shell", resource: "cat OTHER/a.md", decisions: "once always reject"},
+		{name: "allowed: a folder", action: "external_directory", resource: "OTHER/src/*", decisions: "once reject"},
+		{name: "allowed: a folder with another in it", action: "external_directory", resource: "OTHER/*", reason: "이 폴더 안에 ‘C’", decisions: "once reject"},
+		{name: "allowed: one of two Projects", action: "shell", resource: "cat OTHER/a.md INSIDE/b.md", message: scopeAsked, targets: "c", decisions: "access once session project reject"},
+	}, in)
+
+	// A review that may only read has no consents and gets none. Neither has
+	// what it starts.
+	f.s.mu.Lock()
+	row := f.s.sessions[f.row.Key]
+	row.ReadOnlyReview = true
+	f.s.sessions[f.row.Key] = row
+	f.s.sessions["one~ses_child"] = Session{Key: "one~ses_child", Native: "ses_child", Provider: "one", Project: "a", Workspace: "w1", ParentNative: "ses_1"}
+	f.s.mu.Unlock()
+	for id, session := range map[string]string{"per_review": "ses_1", "per_child": "ses_child"} {
+		card := f.asked(obj{"id": id, "sessionID": session, "action": "shell", "resources": []string{"cat " + f.b1 + "/a.md"}, "message": scopeAsked}, "cat "+f.b1+"/a.md")
+		if targetsOf(card.AttentionRequest) != "b" || !slices.Equal(card.Decisions, []string{"once", "reject"}) {
+			t.Errorf("%s: %q, %q", id, targetsOf(card.AttentionRequest), card.Decisions)
+		}
+	}
+}
+
+// Without the plugin a rule asks for each command with the name of a folder in
+// its text. The card tells that from a command that uses the folder.
+func TestACardOfTheBasicCheckTellsANameFromAUse(t *testing.T) {
+	f := newScopeFixture(t)
+	f.inDatabase()
+	in := func(text string) string { return strings.NewReplacer("OTHER", f.b1).Replace(text) }
+	f.cards([]cardTest{
+		{name: "a command there", action: "shell", resource: "cat OTHER/a.md", targets: "b", decisions: "access once session reject"},
+		{name: "a folder with a longer name", action: "shell", resource: "cat OTHER-old/a.md", reason: "명령에 적힌 글자만 봅니다. ‘B’", decisions: "once session reject"},
+		{name: "a command there and nobody knows where", action: "shell", resource: `cp "$X" OTHER/`, targets: "b", decisions: "access once session reject"},
+		{name: "nobody knows where", action: "shell", resource: `rm -rf "$X"`, decisions: "once always reject"},
+	}, in)
+	if reason := f.entry("per_b").BoundaryReason; strings.Contains(reason, "프로젝트 경계 검사만 켜기") {
+		t.Errorf("it points to a setting that is on: %s", reason)
+	}
+	f.p.PluginPolicy = "disabled"
+	if card := f.ask("per_off", "ses_1", "shell", []string{"cat " + f.b1 + "-old/a.md"}, nil); !strings.Contains(card.BoundaryReason, "프로젝트 경계 검사만 켜기") {
+		t.Errorf("it does not say how to be asked less: %s", card.BoundaryReason)
+	}
+	f.allow("a", accessUse, "b")
+	if card := f.ask("per_allowed", "ses_1", "shell", []string{"cat " + f.b1 + "-old/a.md"}, []string{"cat *"}); card.Boundary != "" || !slices.Contains(card.Decisions, "always") {
+		t.Errorf("allowed: %+v", card)
+	}
+}
+
+func TestAConsentIsKeptOnceNativeHasTheAnswer(t *testing.T) {
+	f := newHookFixture(t)
+	inside := f.nest()
+	use := func(id, resource string) inboxEntry {
+		return f.asked(obj{"id": id, "action": "shell", "resources": []string{resource}, "message": scopeAsked}, resource)
+	}
+	kept := func() string {
+		list, out := f.access("a"), []string{}
+		for _, item := range list.Access {
+			out = append(out, item.Target)
+		}
+		if list.Unknown != 0 {
+			out = append(out, "unknown")
+		}
+		return strings.Join(out, " ")
+	}
+
+	// Native did not take the answer, or nobody knows whether it did.
+	for id, status := range map[string]int{"per_gone": http.StatusNotFound, "per_bad": http.StatusBadRequest, "per_lost": http.StatusInternalServerError} {
+		f.native.answers = status
+		if w := f.answer(use(id, "cat "+f.b1+"/a.md"), decideAccess); w.Code == http.StatusNoContent || kept() != "" {
+			t.Errorf("%s: %d %s, kept %q", id, w.Code, w.Body, kept())
+		}
+	}
+	f.native.answers = 0
+	f.native.requests = nil
+	// Another device refused it first.
+	card := use("per_refused", "cat "+f.b1+"/a.md")
+	if w := f.answer(card, "reject"); w.Code != http.StatusNoContent {
+		t.Fatal(w.Code, w.Body)
+	}
+	if w := f.answer(card, decideAccess); w.Code != http.StatusConflict || kept() != "" {
+		t.Errorf("after a refusal: %d %s, kept %q", w.Code, w.Body, kept())
+	}
+	// An answer that is not offered.
+	if w := f.answer(use("per_own", `rm "$X"`), decideAccess); w.Code != http.StatusBadRequest || kept() != "" {
+		t.Errorf("a consent for no Project: %d %s, kept %q", w.Code, w.Body, kept())
+	}
+	f.native.replies = nil
+
+	if w := f.answer(use("per_1", "cat "+f.b1+"/a.md "+inside+"/b.md"), decideAccess); w.Code != http.StatusNoContent || kept() != "b c" {
+		t.Errorf("access: %d %s, kept %q", w.Code, w.Body, kept())
+	}
+	if w := f.answer(use("per_2", `rm "$X"`), decideUnknown); w.Code != http.StatusNoContent || kept() != "b c unknown" {
+		t.Errorf("unknown: %d %s, kept %q", w.Code, w.Body, kept())
+	}
+	if got := f.replies(); !slices.Equal(got, []string{"per_1 once", "per_2 once"}) {
+		t.Errorf("Native got %q", got)
+	}
+	if got := len(f.projectGrants()) + len(f.ledger()); got != 0 {
+		t.Errorf("%d grants of the earlier kinds", got)
+	}
+
+	// It is allowed this once, and the user learns that it was not kept.
+	for _, target := range []string{"b", "c", ""} {
+		kind := accessUse
+		if target == "" {
+			kind = accessUnknown
+		}
+		if _, err := f.s.revokeAccess(t.Context(), "a", target, kind); err != nil {
+			t.Fatal(err)
+		}
+	}
+	card = use("per_3", "cat "+f.b1+"/a.md")
+	if _, err := f.s.registry.db.Exec("ALTER TABLE project_access RENAME TO project_access_away"); err != nil {
+		t.Fatal(err)
+	}
+	if w := f.answer(card, decideAccess); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "허락을 저장하지 못해") || f.s.projectScope.allowed("a", "b", accessUse) {
+		t.Errorf("not kept: %d %s", w.Code, w.Body)
+	}
+	if got := f.replies(); got[len(got)-1] != "per_3 once" {
+		t.Errorf("Native got %q", got)
+	}
+}
+
+// Links and registrations change while a card is on the screen.
+func TestAnAnswerIsOneToTheProjectsOnTheCard(t *testing.T) {
+	f := newHookFixture(t)
+	inside := f.nest()
+	link := filepath.Join(f.w1, "alias")
+	leads := func(to string) {
+		t.Helper()
+		_ = os.Remove(link)
+		if err := os.Symlink(to, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	use := func(id string) inboxEntry {
+		command := "cat alias/a.md " + inside + "/b.md"
+		return f.asked(obj{"id": id, "action": "shell", "resources": []string{command}, "message": scopeAsked}, command)
+	}
+	leads(inside)
+	card := use("per_1")
+	leads(f.b1)
+	for _, answer := range []string{decideAccess, "once"} {
+		if w := f.answer(card, answer); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "변경되었습니다") || len(f.replies()) != 0 || len(f.access("a").Access) != 0 {
+			t.Fatalf("%s, for a Project the card did not name: %d %s, %q", answer, w.Code, w.Body, f.replies())
+		}
+		f.s.mu.Lock()
+		f.s.inbox[attentionKey{f.row.Key, "permission", "per_1"}].Status = "pending"
+		f.s.mu.Unlock()
+	}
+	// What the card showed has another version than what it shows then.
+	f.sync()
+	if now := f.entry("per_1"); now.Version == card.Version || targetsOf(now.AttentionRequest) != "b c" {
+		t.Fatalf("the card stayed the same: %+v", now)
+	}
+	// To refuse it the user need not look again.
+	leads(inside)
+	f.sync()
+	card = f.entry("per_1")
+	leads(f.b1)
+	if w := f.answer(card, "reject"); w.Code != http.StatusNoContent {
+		t.Fatalf("reject: %d %s", w.Code, w.Body)
+	}
+	// Another card can have led to a consent for one of the Projects.
+	card = use("per_2")
+	f.allow("a", accessUse, "b")
+	if w := f.answer(card, decideAccess); w.Code != http.StatusNoContent || !f.s.projectScope.allowed("a", "c", accessUse) {
+		t.Fatalf("one of them is allowed by now: %d %s", w.Code, w.Body)
+	}
+}
+
+// OpenCode asks for the folder a command starts in, and the plugin for the
+// command: it is one use of a tool, and allowed once it is not asked about again.
+func TestWhatIsAllowedOnceHoldsForThatUseOfTheTool(t *testing.T) {
+	f := newHookFixture(t)
+	hook := func(call string) string {
+		return f.hook(obj{"command": "cat a.md", "workdir": f.b1, "message": "msg_x", "call": call})
+	}
+	folder := func(id string) inboxEntry {
+		return f.asked(obj{"id": id, "action": "external_directory", "resources": []string{f.b1 + "/*"}, "source": obj{"type": "tool", "messageID": "msg_x", "id": "call_" + id}}, "")
+	}
+	f.native.answers = http.StatusBadRequest
+	if w := f.answer(folder("per_no"), "once"); w.Code != http.StatusBadRequest || hook("call_per_no") != "ask" {
+		t.Fatalf("Native did not take it: %d %s", w.Code, w.Body)
+	}
+	f.native.answers, f.native.requests = 0, nil
+	if w := f.answer(folder("per_1"), "once"); w.Code != http.StatusNoContent {
+		t.Fatal(w.Code, w.Body)
+	}
+	if got := hook("call_per_1") + " " + hook("call_other"); got != "pass ask" {
+		t.Fatalf("the same use of the tool and another: %s", got)
+	}
+	if len(f.access("a").Access) != 0 {
+		t.Fatal("it was kept")
+	}
+}
+
+// These ask when they see fit. Then the card names the Projects as well.
+func TestRequestsOfOtherAgentsNameTheProjects(t *testing.T) {
+	f := newScopeFixture(t)
+	f.inDatabase()
+	expect := func(name string, card AttentionRequest, targets string, decisions ...string) {
+		t.Helper()
+		if targetsOf(card) != targets || (targets != "") != (card.Boundary == "project") || !slices.Equal(card.Decisions, decisions) {
+			t.Errorf("%s: %q, %q, %q", name, targetsOf(card), card.Decisions, card.BoundaryReason)
+		}
+	}
+
+	codex := newCodexSessionIn(t, f.w1)
+	codex.says("turn/started", obj{"threadId": "s1", "turn": obj{"id": "turn-0"}})
+	codex.says("item/started", obj{"threadId": "s1", "turnId": "turn-0", "item": obj{"id": "change", "type": "fileChange", "status": "inProgress",
+		"changes": []obj{{"path": f.b1 + "/a.txt", "kind": obj{"type": "add"}, "diff": "hello\n"}}}})
+	const command, change, more, elicit = "item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/permissions/requestApproval", "mcpServer/elicitation/request"
+	place := func(value obj, access string) obj {
+		return obj{"permissions": obj{"fileSystem": obj{"entries": []obj{{"path": value, "access": access}}}}}
+	}
+	tool := func(params any) obj {
+		return obj{"serverName": "files", "mode": "form", "_meta": obj{"codex_approval_kind": "mcp_tool_call", "persist": "session", "tool_name": "put", "tool_params": params}}
+	}
+	for _, tt := range []struct {
+		name, method string
+		params       obj
+		targets      string
+	}{
+		{"codex: a command", command, obj{"command": "/bin/bash -lc 'cat " + f.b1 + "/a.md'"}, "b"},
+		{"codex: a command from there", command, obj{"command": "make", "cwd": f.b1}, "b"},
+		{"codex: a command of its own", command, obj{"command": "make", "cwd": f.w2}, ""},
+		{"codex: words for a running program", command, obj{"kind": "writeStdin", "command": "open " + f.b1 + "/a.md"}, "b"},
+		{"codex: a command with more rights", command, obj{"command": "make", "additionalPermissions": obj{"fileSystem": obj{"write": []any{f.b1}}}}, "b"},
+		{"codex: a change", change, obj{"itemId": "change"}, "b"},
+		{"codex: a folder", more, place(obj{"type": "path", "path": f.b1}, "write"), "b"},
+		{"codex: a folder to keep away from", more, place(obj{"type": "path", "path": f.b1}, "deny"), ""},
+		{"codex: a tool", elicit, tool(obj{"file": f.b1 + "/a.md"}), "b"},
+		{"codex: a tool for something else", elicit, tool(obj{"file": f.b1 + "-old/a.md"}), ""},
+	} {
+		params := obj{"threadId": "s1", "turnId": "turn-0", "itemId": "call"}
+		for key, value := range tt.params {
+			params[key] = value
+		}
+		codex.asks(tt.name, tt.method, params)
+		open := codex.list("permission/request")
+		if len(open) != 1 {
+			t.Fatalf("%s: %d requests", tt.name, len(open))
+		}
+		decisions := []string{"access", "once", "reject"}
+		if card := f.read(protocolCodex, open[0]); tt.targets == "" {
+			expect(tt.name, card, "", card.Decisions...)
+			if !slices.Contains(card.Decisions, "once") || slices.Contains(card.Decisions, decideAccess) {
+				t.Errorf("%s: %q", tt.name, card.Decisions)
+			}
+		} else {
+			expect(tt.name, card, tt.targets, decisions...)
+		}
+		codex.answers(`"`+tt.name+`"`, obj{"decision": "reject"})
+	}
+	codex.asks("all", more, func() obj {
+		params := place(obj{"type": "special", "value": obj{"kind": "root"}}, "read")
+		params["threadId"], params["turnId"], params["itemId"] = "s1", "turn-0", "call"
+		return params
+	}())
+	if card := f.read(protocolCodex, codex.list("permission/request")[0]); card.BoundaryProject != "B" || !strings.Contains(card.BoundaryReason, "이 폴더 안에 ‘B’") || !slices.Contains(card.Decisions, "always") {
+		t.Errorf("codex: everything: %+v", card)
+	}
+
+	acp := newPlainAgent(t)
+	acp.work = f.w1
+	acp.open("s1")
+	options := []obj{{"optionId": "yes", "name": "Allow", "kind": "allow_once"}, {"optionId": "all", "name": "Always", "kind": "allow_always"}, {"optionId": "no", "name": "Reject", "kind": "reject_once"}}
+	for _, tt := range []struct {
+		name    string
+		call    obj
+		targets string
+	}{
+		{"acp: a file", obj{"title": "Write", "kind": "edit", "rawInput": obj{"file_path": f.b1 + "/a.md", "content": "x"}}, "b"},
+		{"acp: a place", obj{"title": "Read", "kind": "read", "locations": []obj{{"path": f.b1 + "/a.md"}}}, "b"},
+		{"acp: a command", obj{"title": "Shell", "rawInput": obj{"command": "cat " + f.b1 + "/a.md"}}, "b"},
+		{"acp: a command in words", obj{"title": "Shell", "rawInput": obj{"command": []string{"bash", "-lc", "cd .. && cat '" + f.b1 + "/it''s.md'"}}}, "b"},
+		{"acp: a command from there", obj{"title": "Shell", "rawInput": obj{"command": "make", "directory": f.b1}}, "b"},
+		{"acp: a command from its own folder", obj{"title": "Shell", "rawInput": obj{"command": "make", "directory": f.w1}}, ""},
+		{"acp: only a title", obj{"title": "cat " + f.b1 + "/a.md"}, "b"},
+		{"acp: only words", obj{"title": "Run", "content": []obj{{"type": "content", "content": obj{"type": "text", "text": "Will read " + f.b1 + "/a.md."}}}}, "b"},
+		{"acp: the text of a file", obj{"title": "Write", "kind": "edit", "rawInput": obj{"file_path": "a.md", "content": "See " + f.b1 + "/a.md"}}, ""},
+		{"acp: nothing", obj{"title": "Run"}, ""},
+	} {
+		tt.call["toolCallId"] = tt.name
+		acp.cli.ask(tt.name, "session/request_permission", obj{"sessionId": "s1", "toolCall": tt.call, "options": options})
+		request := acp.inbox(1)[0]
+		decisions := []string{"access", "once", "reject"}
+		if tt.targets == "" {
+			decisions = []string{"once", "always", "reject"}
+		}
+		expect(tt.name, f.classified(protocolACP, request), tt.targets, decisions...)
+		acp.decide(request, AttentionReply{Action: "reject"})
+	}
+
+	a := &piRPCAdapter{hub: newProviderSSEHub(), attn: newPendingAttentionStore(), sessions: map[string]*piSessionState{}}
+	w := &piRPCWorker{sessionID: "ses", adapter: a, directory: f.w1, proc: agentPipe(t, func(obj) {})}
+	for name, tt := range map[string]struct {
+		request obj
+		targets string
+	}{
+		"pi: a question":              {obj{"method": "confirm", "title": "Dangerous", "message": "Run rm -rf " + f.b1 + "/src?"}, "b"},
+		"pi: a choice":                {obj{"method": "select", "blockedKind": "permission", "title": "Write " + f.b1 + "/a.md", "options": []any{"Allow", "Deny"}}, "b"},
+		"pi: a question of something": {obj{"method": "confirm", "title": "Sure?", "message": "Run rm -rf build?"}, ""},
+	} {
+		events := hubEvents(t, a.hub)
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		tt.request["id"] = name
+		go func() {
+			defer close(done)
+			w.handleExtensionUIRequest(ctx, tt.request)
+		}()
+		var payload obj
+		eventually(t, name+" asked for nothing", func() bool {
+			for _, e := range events() {
+				if e["type"] == "permission.asked" {
+					payload = object(e["data"])
+				}
+			}
+			return payload != nil
+		})
+		decisions := []string{"once", "reject"}
+		if tt.targets != "" {
+			decisions = []string{"access", "once", "reject"}
+		}
+		expect(name, f.read(protocolPiRPC, payload), tt.targets, decisions...)
+		cancel()
+		<-done
+	}
+}

@@ -714,6 +714,7 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 		return err
 	}
 	requests, requestsErr := p.attentionRequests(ctx)
+	generation := s.projectScope.current()
 	var running []string
 	for _, v := range list {
 		m := object(v)
@@ -725,6 +726,9 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 	shown := slices.DeleteFunc(slices.Clone(running), func(id string) bool { return !s.importAllows(p.workspaceID, p.ID, id) })
 	s.placeGlobalRequests(p, requests, shown, len(running)-len(shown))
 	s.mu.Unlock()
+	if !strict {
+		s.classifyAttention(ctx, p, requests, list)
+	}
 	pending, known := attentionCounts(requests), requestsErr == nil
 	if !strict && errors.Is(requestsErr, errAttentionItems) {
 		known = true // the others can be answered
@@ -769,6 +773,7 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 			}
 			list = append(list, m)
 		}
+		s.classifyAttention(ctx, p, requests, list)
 	}
 	// An empty Native list for a path that moved while the request was in
 	// flight does not describe the registered workspace.
@@ -836,6 +841,7 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 	}
 	staleReceipts, fresh := s.syncAttentionLocked(p, requests, known, lock.changed)
 	s.mu.Unlock()
+	s.reclassifyAfter(p, requests, generation)
 	for _, msg := range fresh {
 		s.push.post(msg)
 	}
@@ -853,12 +859,16 @@ func (s *State) syncWaiting(ctx context.Context, p *Provider, lock *scopeRefresh
 	if err != nil && !errors.Is(err, errAttentionItems) {
 		return
 	}
+	generation := s.projectScope.current()
+	s.mu.Lock()
+	s.placeGlobalRequests(p, requests, nil, 1) // which sessions run is not known
+	s.mu.Unlock()
+	s.classifyAttention(ctx, p, requests, nil)
 	s.mu.Lock()
 	if current := s.providers[p.ID]; s.scopeLocks[p.ID+"~"+p.workspaceID] != lock || current == nil || current.epoch != p.epoch {
 		s.mu.Unlock()
 		return
 	}
-	s.placeGlobalRequests(p, requests, nil, 1) // which sessions run is not known
 	counts := attentionCounts(requests)
 	for key, row := range s.sessions {
 		if row.Provider != p.ID || row.Workspace != p.workspaceID || lock.changed[row.Native] {
@@ -877,6 +887,7 @@ func (s *State) syncWaiting(ctx context.Context, p *Provider, lock *scopeRefresh
 	}
 	stale, fresh := s.syncAttentionLocked(p, requests, true, lock.changed)
 	s.mu.Unlock()
+	s.reclassifyAfter(p, requests, generation)
 	for _, msg := range fresh {
 		s.push.post(msg)
 	}

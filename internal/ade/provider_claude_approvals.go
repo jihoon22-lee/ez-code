@@ -536,7 +536,7 @@ func (c *claudeChat) approval(card *claudeCard, r, payload obj, home string, pat
 	}
 	card.add("모델의 설명", about)
 	card.into(payload)
-	reach := obj{"directory": c.dir, "home": home, "paths": paths}
+	reach := obj{"directory": c.dir, "paths": paths}
 	if payload["action"] == "shell" {
 		reach["commands"] = []string{command}
 	}

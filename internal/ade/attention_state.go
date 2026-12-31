@@ -31,6 +31,8 @@ type inboxEntry struct {
 // Each list is authoritative only for sessions verified in its workspace.
 // A Native event arriving during the list read schedules another reconciliation.
 func (s *State) syncAttention(p *Provider, requests []AttentionRequest, known bool, changed map[string]bool) {
+	requests = slices.Clone(requests)
+	s.classifyAttention(context.Background(), p, requests, nil)
 	s.mu.Lock()
 	stale, fresh := s.syncAttentionLocked(p, requests, known, changed)
 	s.mu.Unlock()
@@ -42,9 +44,9 @@ func (s *State) syncAttention(p *Provider, requests []AttentionRequest, known bo
 	}
 }
 
-// syncAttentionLocked also returns a notification for each request it sees
-// for the first time since the Daemon started; the push service drops the
-// ones it announced before a restart.
+// syncAttentionLocked takes requests that went through classifyAttention. It
+// also returns a notification for each one it sees for the first time since the
+// Daemon started; the push service drops those it announced before a restart.
 func (s *State) syncAttentionLocked(p *Provider, requests []AttentionRequest, known bool, changed map[string]bool) ([]attentionKey, []pushMessage) {
 	seen := map[attentionKey]bool{}
 	notify := map[string]bool{}
@@ -56,8 +58,6 @@ func (s *State) syncAttentionLocked(p *Provider, requests []AttentionRequest, kn
 			if !ok || row.Project != p.projectID || row.Workspace != p.workspaceID || changed[req.Native] {
 				continue
 			}
-			// A request into another Project's Workspace (boundary_grants.go).
-			s.projectScope.classifyFor(&req, p, row.Project)
 			key := attentionKey{session, req.Kind, req.ID}
 			seen[key] = true
 			status := s.deliveries[key]
@@ -70,8 +70,9 @@ func (s *State) syncAttentionLocked(p *Provider, requests []AttentionRequest, kn
 			mac := hmac.New(sha256.New, s.attentionSecret)
 			mac.Write([]byte(p.epoch))
 			mac.Write(req.digest[:])
-			if req.BoundaryTarget != nil {
-				_ = json.NewEncoder(mac).Encode(req.BoundaryTarget)
+			if req.Boundary != "" {
+				// An answer is one to these Projects, and to no others.
+				_ = json.NewEncoder(mac).Encode([]any{req.BoundaryProject, req.BoundaryTargets, req.BoundaryUnknown, req.BoundaryExpression, req.BoundaryReason, req.BoundaryTarget, req.Decisions})
 			}
 			next := inboxEntry{Version: hex.EncodeToString(mac.Sum(nil)), AttentionRequest: req, Session: session, Project: row.Project, Workspace: row.Workspace, Provider: p.ID, Epoch: p.epoch, Status: status, Since: time.Now().UnixMilli()}
 			previous := s.inbox[key]
@@ -314,7 +315,7 @@ func (s *State) attentionRoutes(mux *http.ServeMux, ctx context.Context) {
 	})
 }
 
-func (s *State) dispatchAttention(ctx, readCtx context.Context, p *Provider, key attentionKey, original AttentionRequest, reply AttentionReply) (string, error) {
+func (s *State) dispatchAttention(ctx, readCtx context.Context, p *Provider, key attentionKey, original AttentionRequest, reply AttentionReply) (status string, err error) {
 	requests, err := p.attentionRequests(readCtx)
 	if err != nil && !errors.Is(err, errAttentionItems) {
 		return "pending", errors.New("Provider 대기 목록을 확인할 수 없습니다.")
@@ -333,8 +334,9 @@ func (s *State) dispatchAttention(ctx, readCtx context.Context, p *Provider, key
 	if target == nil {
 		return "expired", errors.New("이미 처리되었거나 만료된 요청입니다.")
 	}
-	s.projectScope.classifyFor(target, p, p.projectID)
-	if !reflect.DeepEqual(original, *target) {
+	one := []AttentionRequest{*target}
+	s.classifyAttention(readCtx, p, one, nil)
+	if target = &one[0]; !original.covers(*target, reply.Action) {
 		return "changed", errors.New("요청 내용이 변경되었습니다. 새 내용을 확인하세요.")
 	}
 	// V1's request-ID reply path is global. Confirm the owning session still
@@ -353,19 +355,21 @@ func (s *State) dispatchAttention(ctx, readCtx context.Context, p *Provider, key
 	if readCtx.Err() != nil {
 		return "pending", errors.New("요청 확인이 취소되었습니다.")
 	}
-	projectReply := reply
-	if reply.Action == "project" {
+	given := reply
+	switch reply.Action {
+	case decideAccess, decideUnknown:
+		reply = AttentionReply{Action: "once"} // and remembered once Native has it
+	case "project":
 		// A child may have asked before the background rules check wrote
 		// its own marker. Verify this session, including the active plugin.
 		s.mu.Lock()
 		row, ok := s.sessions[key.Session]
 		s.mu.Unlock()
-		if !ok || !s.validProjectTarget(p, *target) || s.ensureProjectScope(readCtx, p, row, nil) != nil || !p.hasScopeHook() {
+		if !ok || !s.validProjectTarget(readCtx, p, *target) || s.ensureProjectScope(readCtx, p, row, nil) != nil || !p.hasScopeHook() {
 			return "changed", errors.New("프로젝트 경계가 변경되었습니다. 요청을 다시 확인하세요.")
 		}
 		reply = AttentionReply{Action: "once"}
-	}
-	if reply.Action == "session" {
+	case "session":
 		// "이 세션에서 허용": the grant is in the rules of the session and of
 		// its root, read back, before the request is answered once.
 		if err := s.grantBoundary(readCtx, p, key.Session, *target); errors.Is(err, errBoundaryGrantLimit) {
@@ -397,15 +401,22 @@ func (s *State) dispatchAttention(ctx, readCtx context.Context, p *Provider, key
 	if !claimed {
 		return "uncertain", errors.New("이전 응답의 전달 여부를 확인 중입니다.")
 	}
+	// The same call can lead to another question, as for the folder a command
+	// starts in and then for the command. What was allowed once holds for both,
+	// and the call can go on before the reply has come back.
+	forget := func() {}
+	if reply.Action == "once" {
+		forget = p.calls.allow(target.toolCall(), target.usesOnce()...)
+	}
 	err = p.replyAttention(ctx, *target, reply)
 	if err == nil {
-		if projectReply.Action == "project" {
-			if err := s.rememberProjectGrant(ctx, p, *target, projectReply); err != nil {
-				return "accepted", errors.New("이번 요청만 허용했습니다. 프로젝트 권한을 저장하지 못했습니다.")
-			}
-		}
-		return "accepted", nil
+		return "accepted", s.rememberAnswer(ctx, p, original, *target, given)
 	}
+	defer func() {
+		if status != "uncertain" {
+			forget()
+		}
+	}()
 	// ez-code itself held the answer back: Native did not get it.
 	if errors.Is(err, errConfigUntrusted) && (!recorded || s.clearReceipt(p, key) == nil) {
 		return "pending", err

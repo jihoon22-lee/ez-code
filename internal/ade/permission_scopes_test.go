@@ -72,7 +72,7 @@ func TestPermissionScopeExplainsSeparateFileGrant(t *testing.T) {
 		t.Fatalf("refusal changed access %+v", grants)
 	}
 	req := f.askHook("ambiguous", "shell", `cat "$target/file"`)
-	if !strings.Contains(req.BoundaryReason, "$target") || req.BoundaryTarget != nil || !slices.Equal(req.Decisions, []string{"once", "reject"}) {
+	if !strings.Contains(req.BoundaryReason, "$target") || req.BoundaryTarget != nil || !req.BoundaryUnknown || !slices.Equal(req.Decisions, []string{"unknown", "once", "reject"}) {
 		t.Fatalf("uncertain %+v", req)
 	}
 }

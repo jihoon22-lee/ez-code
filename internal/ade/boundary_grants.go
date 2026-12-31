@@ -3,7 +3,6 @@ package ade
 import (
 	"context"
 	"errors"
-	"fmt"
 	"maps"
 	"net/http"
 	"path/filepath"
@@ -12,17 +11,8 @@ import (
 	"time"
 )
 
-// Approvals at the Project boundary.
-//
-// A permission request OpenCode raises because of the Daemon's ask rules
-// (external_directory inside a Workspace of another registered Project, or
-// shell for a command whose text names one, see project_scope.go) is marked
-// Boundary "project" with that Project's name.
-// An active hook also supports the directed consent in project_grants.go.
-// Otherwise it is answered once, for this session, or rejected. OpenCode's own
-// "always" would save a grant for every session of the OpenCode project, so
-// it is not offered for it and is refused (400). Every other request is
-// left exactly as it was.
+// Approvals for one session, as pages before v0.15.0 give them. Which request
+// they are offered for is decided in attention_boundary.go.
 //
 // "이 세션에서 허용" (decision "session") writes a row to boundary_grants for
 // the session's root session, then writes the grant into the rules of the
@@ -289,69 +279,14 @@ func below(form, directory string) bool {
 }
 
 // crossingsLocked adds to names the other Projects whose registered folders
-// pattern can reach although the user has not let project use them: the
-// Project of the nearest registered folder at or above the folder it names,
-// and every Project with a registered folder below it.
+// pattern can reach although the user has not let project use them.
 func (st *projectScopeState) crossingsLocked(pattern, project string, names []string) []string {
-	directory := literalDirectory(pattern)
-	add := func(owner scopeOwner) {
-		if owner.id != project && !st.allowedLocked(project, owner.id, accessUse) && !slices.Contains(names, owner.name) {
+	for _, owner := range st.reachedLocked(literalDirectory(pattern), project) {
+		if !st.allowedLocked(project, owner.id, accessUse) && !slices.Contains(names, owner.name) {
 			names = append(names, owner.name)
 		}
 	}
-	if owner, found := st.ownerOfLocked(directory); found {
-		add(owner)
-	}
-	for _, form := range slices.Sorted(maps.Keys(st.owners)) {
-		if below(form, directory) {
-			add(st.owners[form])
-		}
-	}
 	return names
-}
-
-// classify marks request, of a session of project, when a pattern it would
-// allow (its resources) or save reaches a registered folder of another
-// Project (see the top of this file). Such a request is never offered
-// "always"; "session" only when every pattern to save is grantable.
-func (st *projectScopeState) classify(request *AttentionRequest, project string) {
-	if st == nil || request.Kind != "permission" || request.Title != "external_directory" && request.Title != "shell" {
-		return
-	}
-	grants := st.grantsFor(*request, project)
-	st.mu.Lock()
-	var names []string
-	if request.Title == "shell" {
-		// The command's text, as the shell rules match it.
-		for _, form := range st.commandFormsLocked(request.Resources, project) {
-			if name := st.owners[form].name; !slices.Contains(names, name) {
-				names = append(names, name)
-			}
-		}
-	} else {
-		for _, pattern := range slices.Concat(request.Resources, request.SaveResources) {
-			names = st.crossingsLocked(pattern, project, names)
-		}
-	}
-	grantable := len(grants) != 0 && !slices.ContainsFunc(grants, func(g scopeGrant) bool {
-		return st.grantProblemLocked(g, project, "") != ""
-	})
-	st.mu.Unlock()
-	if len(names) == 0 {
-		return
-	}
-	if len(names) > 3 {
-		names = append(names[:3], fmt.Sprintf("외 %d개", len(names)-3))
-	}
-	request.Boundary, request.BoundaryProject = "project", strings.Join(names, ", ")
-	switch {
-	case !slices.Contains(request.Decisions, "once"):
-		request.Decisions = []string{"reject"} // "session" is answered as once
-	case grantable:
-		request.Decisions = []string{"once", "session", "reject"}
-	default:
-		request.Decisions = []string{"once", "reject"}
-	}
 }
 
 // grantable reports whether "이 세션에서 허용" may give g to a session of
@@ -465,7 +400,7 @@ func (s *State) grantBoundary(ctx context.Context, p *Provider, key string, requ
 	}
 	st.generation.Add(1)
 	err := s.ensureProjectScope(ctx, p, row, nil)
-	if err == nil && request.BoundaryTarget != nil && !s.validProjectTarget(p, request) {
+	if err == nil && request.BoundaryTarget != nil && !s.validProjectTarget(ctx, p, request) {
 		err = errBoundaryGrant
 	}
 	rootScoped, rootRow := s.projectScopeTarget(root)

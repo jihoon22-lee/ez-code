@@ -474,10 +474,25 @@ export interface AttentionItem {
    * another running one may have caused it (attention_global.go).
    */
   unsure?: boolean;
-  /** A precise hook can bind consent to one registered destination. */
+  /**
+   * Boundary is "project" when the request has to do with other registered
+   * Projects (attention_boundary.go). BoundaryTargets are those it uses and the
+   * user has not allowed. BoundaryUnknown says that nobody can tell which
+   * folders it uses, and BoundaryExpression what makes it so.
+   */
   boundary?: string;
-  boundaryProject?: string;
+  boundaryTargets?: {
+    id: string;
+    name: string;
+  }[];
+  boundaryUnknown?: boolean;
+  boundaryExpression?: string;
   boundaryReason?: string;
+  /**
+   * BoundaryProject are the names in one line, and BoundaryTarget is what the
+   * answers "session" and "project" of a page before v0.15.0 allow.
+   */
+  boundaryProject?: string;
   boundaryTarget?: ProjectGrantTarget;
   session: string;
   project: string;

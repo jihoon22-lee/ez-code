@@ -46,13 +46,24 @@ type AttentionRequest struct {
 	answerFields   []obj
 	hiddenDefaults obj
 
-	// A precise hook can bind consent to one registered destination.
-	Boundary        string              `json:"boundary,omitempty"`
+	// Boundary is "project" when the request has to do with other registered
+	// Projects (attention_boundary.go). BoundaryTargets are those it uses and the
+	// user has not allowed. BoundaryUnknown says that nobody can tell which
+	// folders it uses, and BoundaryExpression what makes it so.
+	Boundary           string            `json:"boundary,omitempty"`
+	BoundaryTargets    []BoundaryProject `json:"boundaryTargets,omitempty"`
+	BoundaryUnknown    bool              `json:"boundaryUnknown,omitempty"`
+	BoundaryExpression string            `json:"boundaryExpression,omitempty"`
+	BoundaryReason     string            `json:"boundaryReason,omitempty"`
+	// BoundaryProject are the names in one line, and BoundaryTarget is what the
+	// answers "session" and "project" of a page before v0.15.0 allow.
 	BoundaryProject string              `json:"boundaryProject,omitempty"`
-	BoundaryReason  string              `json:"boundaryReason,omitempty"`
 	BoundaryTarget  *projectGrantTarget `json:"boundaryTarget,omitempty"`
-	scopeMessage    string
-	scopePaths      scopePaths
+
+	scopeMessage string     // of ez-code's own plugin, which raised the question
+	scopePaths   scopePaths // the files and folders it uses
+	command      bool       // it is about a command
+	placeOnly    bool       // it is about nothing but the place of the files
 }
 
 type AttentionReply struct {
@@ -163,6 +174,7 @@ func (p *Provider) attentionRequests(ctx context.Context) ([]AttentionRequest, e
 			switch kind {
 			case "permission":
 				p.normalizeAttentionPermission(&request, data)
+				p.readScope(ctx, &request, data)
 			case "form":
 				normalizeAttentionFields(&request, data)
 				switch about := object(data["metadata"]); about["kind"] {
@@ -239,15 +251,6 @@ func (p *Provider) normalizeAttentionPermission(request *AttentionRequest, data 
 		return
 	}
 	request.Title, request.Resources = title, resources
-	if p.scopeHook != nil {
-		switch m := str(data["message"]); m {
-		case scopeAsked, scopeUnavailable:
-			request.scopeMessage = m
-		}
-		if p.hasScopeHook() || request.scopeMessage != "" {
-			request.scopePaths = resolveScopePaths(p.scopePlace(), title, resources)
-		}
-	}
 	request.Decisions = []string{"once", "reject"}
 	if saved, ok := attentionResources(data["save"]); ok && len(saved) != 0 {
 		request.SaveResources = saved

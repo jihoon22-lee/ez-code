@@ -19,6 +19,7 @@ type codexCard struct {
 	size  int
 	// problem is the reason why the request cannot be shown.
 	problem string
+	reach   attentionReach
 }
 
 const (
@@ -55,6 +56,15 @@ func (c *codexCard) add(label, text string) {
 func (c *codexCard) path(label, path, dir string) {
 	c.add(label, path)
 	c.leads(path, dir, dir)
+	c.uses(path, dir)
+}
+
+// uses notes a path for the Daemon, counted from the folder at.
+func (c *codexCard) uses(path, at string) {
+	if !filepath.IsAbs(path) && at != "" {
+		path = at + "/" + path
+	}
+	c.reach.Paths = append(c.reach.Paths, path)
 }
 
 // leads takes a path from the folder at. Only for the session's own folder it
@@ -191,6 +201,12 @@ func codexCommandApproval(c *codexCard, p, payload obj, dir string) func(pending
 		c.refuse("내용이 없는 명령")
 	}
 	c.add(label, command)
+	c.reach.Workdir = str(p["cwd"])
+	if p["kind"] == "writeStdin" { // read by whatever program runs
+		c.reach.Texts = append(c.reach.Texts, command)
+	} else {
+		c.reach.Commands = append(c.reach.Commands, command)
+	}
 	c.place(p, dir)
 	if extra := object(p["additionalPermissions"]); extra != nil {
 		codexAccess(c, extra, cmp.Or(str(p["cwd"]), dir), dir)
@@ -346,6 +362,9 @@ func codexFileAccess(c *codexCard, wants obj, at, dir string, unknown func(strin
 				if from != "" {
 					c.leads(from, at, dir)
 				}
+				if from != "" && access != "deny" {
+					c.uses(from, at)
+				}
 			}
 			if len(list) > 0 {
 				shown[key] = list
@@ -403,8 +422,9 @@ func codexPlace(v any) (kind, place, from string) {
 		if inside != "" {
 			return " (프로젝트 폴더 기준)", inside, "./" + inside
 		}
+		name := str(special["kind"])
 		return " (범위)", map[string]string{"root": "파일 시스템 전체 (/)", "minimal": "실행에 필요한 시스템 파일", "project_roots": "프로젝트 폴더",
-			"tmpdir": "임시 폴더 ($TMPDIR)", "slash_tmp": "/tmp"}[str(special["kind"])], ""
+			"tmpdir": "임시 폴더 ($TMPDIR)", "slash_tmp": "/tmp"}[name], map[string]string{"root": "/", "slash_tmp": "/tmp"}[name]
 	}
 	return "", "", ""
 }
@@ -430,6 +450,7 @@ func codexToolApproval(c *codexCard, p, meta, payload obj) func(pendingAttention
 	}
 	c.add("설명", str(meta["tool_description"]))
 	c.add("이유", str(p["message"]))
+	c.reach.Texts = append(c.reach.Texts, codexExact(meta["tool_params"]), str(p["message"]))
 	c.rest(meta, "codex_approval_kind", "persist", "tool_name", "tool_title", "tool_description", "tool_params",
 		"tool_params_display") // Codex makes this list out of tool_params
 	c.rest(p, "threadId", "turnId", "serverName", "mode", "_meta", "message", "requestedSchema")
@@ -457,6 +478,7 @@ func codexConfirmation(c *codexCard, p, payload obj) func(pendingAttentionAnswer
 	}
 	c.add("서버", str(p["serverName"]))
 	c.add("내용", str(p["message"]))
+	c.reach.Texts = append(c.reach.Texts, str(p["message"]))
 	c.rest(object(p["requestedSchema"]), "type", "properties", "required", "$schema")
 	c.rest(object(p["_meta"]))
 	c.rest(p, "threadId", "turnId", "serverName", "mode", "_meta", "message", "requestedSchema")

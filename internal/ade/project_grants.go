@@ -80,7 +80,7 @@ func (s *State) projectGrantCovers(ctx context.Context, row Session, owner scope
 	return false
 }
 
-func (s *State) validProjectTarget(p *Provider, req AttentionRequest) bool {
+func (s *State) validProjectTarget(ctx context.Context, p *Provider, req AttentionRequest) bool {
 	t := req.BoundaryTarget
 	if t == nil || t.Project == p.projectID || p.Protocol != protocolOpenCodeV2 || req.scopeMessage != scopeAsked || !p.hasScopeHook() || req.Unsure {
 		return false
@@ -92,7 +92,7 @@ func (s *State) validProjectTarget(p *Provider, req AttentionRequest) bool {
 	if !ok || row.ReadOnlyReview || row.Project != p.projectID || row.Workspace != p.workspaceID || row.StorageScope != p.storageScope || !registered || ws.Directory != t.Directory {
 		return false
 	}
-	fresh := resolveScopePaths(p.scopePlace(), req.Title, req.Resources)
+	fresh := p.scopeOf(ctx, req)
 	if fresh.uncertain || fresh.pattern || !slices.Equal(req.scopePaths.paths, fresh.paths) {
 		return false
 	}
@@ -104,7 +104,7 @@ func (s *State) validProjectTarget(p *Provider, req AttentionRequest) bool {
 // The INSERT checks the registration in the same statement as the write,
 // including when the other Project is concurrently being removed.
 func (s *State) rememberProjectGrant(ctx context.Context, p *Provider, req AttentionRequest, reply AttentionReply) error {
-	if !s.validProjectTarget(p, req) || validateAttentionReply(req, reply) != nil || reply.Action != "project" {
+	if !s.validProjectTarget(ctx, p, req) || validateAttentionReply(req, reply) != nil || reply.Action != "project" {
 		return errBoundaryGrant
 	}
 	t := req.BoundaryTarget

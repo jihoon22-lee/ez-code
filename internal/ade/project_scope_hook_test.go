@@ -141,7 +141,7 @@ func TestTheHookAsksForWhatIsNotAllowedYet(t *testing.T) {
 		t.Fatalf("a review was answered %q", got)
 	}
 	paths := resolveScopePaths(shellpaths.Place{Dir: f.w1}, "shell", []string{"cat " + f.b1 + `/a "$X"`})
-	if targets, unknown := f.s.boundaryNeeds(t.Context(), row, row.Key, "shell", paths, nil); len(targets) != 1 || !unknown {
+	if targets, unknown := f.s.boundaryNeeds(t.Context(), asker{row, row.Key}, "shell", paths, nil, true); len(targets) != 1 || !unknown {
 		t.Fatalf("a review used the consents: %v %v", targets, unknown)
 	}
 }

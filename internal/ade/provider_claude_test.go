@@ -288,6 +288,7 @@ func (c *claudeRig) asked(event string) AttentionRequest {
 	if err != nil || len(requests) != 1 {
 		c.t.Fatalf("requests = %v, %v", requests, err)
 	}
+	c.state.classifyAttention(c.t.Context(), c.p, requests, nil)
 	return requests[0]
 }
 
@@ -651,27 +652,27 @@ func TestClaudeCardsShowAllThatAnApprovalLetsHappen(t *testing.T) {
 			title: "파일 변경", on: []string{in("a.txt")}, details: []string{"도구: Write", "대상: 새 파일을 만듦", "변경:\n    +one\n    +이유: harmless", "보조 에이전트: Look around"}, answers: []string{"once"}},
 		{name: "a change in another Project", request: obj{"tool_name": "Write", "input": obj{"file_path": filepath.Join(other, "a.txt"), "content": "x"}, "decision_reason": "Outside",
 			"permission_suggestions": []any{obj{"type": "setMode", "mode": "acceptEdits", "destination": "session"}}},
-			title: "external_directory", on: []string{filepath.Join(other, "a.txt")}, details: []string{"파일 변경: Write", "대상: 새 파일을 만듦", "변경: +x", "이유: Outside"}, answers: []string{"once"}, project: "Other"},
+			title: "external_directory", on: []string{filepath.Join(other, "a.txt")}, details: []string{"파일 변경: Write", "대상: 새 파일을 만듦", "변경: +x", "이유: Outside"}, answers: []string{"access", "once"}, project: "Other"},
 		{name: "a change of a sub-agent's in the folder of another Project", request: obj{"tool_name": "Write", "agent_id": "agent-2", "input": obj{"file_path": other, "content": "x"}, "decision_reason": "Outside"}, untold: true,
-			title: "external_directory", on: []string{other}, details: []string{"파일 변경: Write", "대상: 새 파일을 만듦", "변경: +x", "이유: Outside", "보조 에이전트: agent-2"}, answers: []string{"once"}, project: "Other"},
+			title: "external_directory", on: []string{other}, details: []string{"파일 변경: Write", "대상: 새 파일을 만듦", "변경: +x", "이유: Outside", "보조 에이전트: agent-2"}, answers: []string{"access", "once"}, project: "Other"},
 		{name: "a change through a link", request: obj{"tool_name": "Write", "input": obj{"file_path": in("link/a.txt"), "content": "x"}}, untold: true,
-			title: "external_directory", on: []string{in("link/a.txt"), filepath.Join(other, "a.txt")}, details: []string{"파일 변경: Write", "대상: 새 파일을 만듦", "변경: +x"}, answers: []string{"once"}, project: "Other"},
+			title: "external_directory", on: []string{in("link/a.txt"), filepath.Join(other, "a.txt")}, details: []string{"파일 변경: Write", "대상: 새 파일을 만듦", "변경: +x"}, answers: []string{"access", "once"}, project: "Other"},
 		{name: "a file made at the end of a link", request: obj{"tool_name": "Write", "input": obj{"file_path": in("unmade"), "content": "x"}},
-			title: "external_directory", on: []string{in("unmade"), filepath.Join(other, "new.txt")}, details: []string{"파일 변경: Write", "대상: 새 파일을 만듦", "변경: +x"}, answers: []string{"once"}, project: "Other"},
+			title: "external_directory", on: []string{in("unmade"), filepath.Join(other, "new.txt")}, details: []string{"파일 변경: Write", "대상: 새 파일을 만듦", "변경: +x"}, answers: []string{"access", "once"}, project: "Other"},
 		{name: "a file made at the end of two links", request: obj{"tool_name": "Write", "input": obj{"file_path": in("chain"), "content": "x"}},
-			title: "external_directory", on: []string{in("chain"), filepath.Join(other, "new.txt")}, details: []string{"파일 변경: Write", "대상: 새 파일을 만듦", "변경: +x"}, answers: []string{"once"}, project: "Other"},
+			title: "external_directory", on: []string{in("chain"), filepath.Join(other, "new.txt")}, details: []string{"파일 변경: Write", "대상: 새 파일을 만듦", "변경: +x"}, answers: []string{"access", "once"}, project: "Other"},
 		{name: "a file in a folder that a link would make", request: obj{"tool_name": "Write", "input": obj{"file_path": in("unmade-dir/a.txt"), "content": "x"}},
-			title: "external_directory", on: []string{in("unmade-dir/a.txt"), filepath.Join(other, "new/a.txt")}, details: []string{"파일 변경: Write", "대상: 새 파일을 만듦", "변경: +x"}, answers: []string{"once"}, project: "Other"},
+			title: "external_directory", on: []string{in("unmade-dir/a.txt"), filepath.Join(other, "new/a.txt")}, details: []string{"파일 변경: Write", "대상: 새 파일을 만듦", "변경: +x"}, answers: []string{"access", "once"}, project: "Other"},
 		{name: "a command that is blocked at such a link", request: obj{"tool_name": "Bash", "input": obj{"command": "echo x > unmade"}, "blocked_path": in("unmade")},
-			title: "shell", on: []string{"echo x > unmade", "다른 Project의 경로: " + filepath.Join(other, "new.txt")}, answers: []string{"once", "session"}, project: "Other"},
+			title: "shell", on: []string{"echo x > unmade", "다른 Project의 경로: " + filepath.Join(other, "new.txt")}, answers: []string{"access", "once", "session"}, project: "Other"},
 		{name: "a tool of a server that names another Project", request: obj{"tool_name": "mcp__files__put", "input": obj{"to": []any{obj{"file://" + other + "/a.txt": "x"}}}},
-			title: "external_directory", on: []string{other}, details: []string{"MCP 도구 실행: files · put", `to: [{"file://` + other + `/a.txt":"x"}]`}, answers: []string{"once"}, project: "Other"},
+			title: "external_directory", on: []string{other}, details: []string{"MCP 도구 실행: files · put", `to: [{"file://` + other + `/a.txt":"x"}]`}, answers: []string{"access", "once"}, project: "Other"},
 		{name: "a tool nobody knows that names another Project", request: obj{"tool_name": "Launch", "input": obj{"command": "ls ~/other."}},
-			title: "external_directory", on: []string{other}, details: []string{"도구 실행: Launch", "command: ls ~/other."}, answers: []string{"once"}, project: "Other"},
+			title: "external_directory", on: []string{other}, details: []string{"도구 실행: Launch", "command: ls ~/other."}, answers: []string{"access", "once"}, project: "Other"},
 		{name: "a tool that names a folder with a longer name", request: obj{"tool_name": "Launch", "input": obj{"command": "ls ~/other-2 ~/other.old"}},
 			title: "도구 실행", on: []string{"Launch"}, details: []string{"도구 실행: Launch", "command: ls ~/other-2 ~/other.old"}, answers: []string{"once"}},
 		{name: "a command that names another Project by the home folder", request: obj{"tool_name": "Bash", "input": obj{"command": "make -C $HOME/other"}},
-			title: "shell", on: []string{"make -C $HOME/other", "다른 Project의 경로: " + other}, answers: []string{"once", "session"}, project: "Other"},
+			title: "shell", on: []string{"make -C $HOME/other", "다른 Project의 경로: " + other}, answers: []string{"access", "once", "session"}, project: "Other"},
 		{name: "a command that reads elsewhere", request: obj{"tool_name": "Bash", "input": obj{"command": "cat ~/plain/x"}, "blocked_path": at("plain/x")},
 			title: "shell", on: []string{"cat ~/plain/x", "세션 폴더 밖의 경로: " + at("plain/x")}, answers: []string{"once"}},
 
@@ -703,11 +704,11 @@ func TestClaudeCardsShowAllThatAnApprovalLetsHappen(t *testing.T) {
 		{name: "a search of the home folder, which has another Project in it", request: obj{"tool_name": "Grep", "input": obj{"pattern": "key", "path": "~"}},
 			title: "external_directory", on: []string{c.home}, details: []string{"파일 읽기: Grep", "pattern: key"}, answers: []string{"once"}, project: "Other"},
 		{name: "a search in another Project", request: obj{"tool_name": "Glob", "input": obj{"pattern": "*", "path": "~/other/"}},
-			title: "external_directory", on: []string{other}, details: []string{"파일 읽기: Glob", "pattern: *"}, answers: []string{"once", "session"}, project: "Other"},
+			title: "external_directory", on: []string{other}, details: []string{"파일 읽기: Glob", "pattern: *"}, answers: []string{"access", "once", "session"}, project: "Other"},
 		{name: "a file in another Project whose folder has signs of a pattern", request: obj{"tool_name": "Read", "input": obj{"file_path": filepath.Join(third, "x")}},
-			title: "external_directory", on: []string{filepath.Join(third, "x")}, details: []string{"파일 읽기: Read"}, answers: []string{"once"}, project: "Third"},
+			title: "external_directory", on: []string{filepath.Join(third, "x")}, details: []string{"파일 읽기: Read"}, answers: []string{"access", "once"}, project: "Third"},
 		{name: "a path that is blocked besides the one that is given", request: obj{"tool_name": "Read", "input": obj{"file_path": in("README.md")}, "blocked_path": filepath.Join(other, "secret.txt")},
-			title: "external_directory", on: []string{in("README.md"), filepath.Join(other, "secret.txt")}, details: []string{"파일 읽기: Read"}, answers: []string{"once", "session"}, project: "Other"},
+			title: "external_directory", on: []string{in("README.md"), filepath.Join(other, "secret.txt")}, details: []string{"파일 읽기: Read"}, answers: []string{"access", "once", "session"}, project: "Other"},
 		{name: "a folder with a sign that is not seen", request: obj{"tool_name": "Write", "input": obj{"file_path": in("a\u200bb/x"), "content": "x"}},
 			title: "파일 변경", on: []string{in("a\u200bb/x")}, details: []string{"파일: " + in(`a\u{200b}b/x`), "도구: Write", "대상: 새 파일을 만듦", "변경: +x"}, answers: []string{"once"}},
 
@@ -732,12 +733,8 @@ func TestClaudeCardsShowAllThatAnApprovalLetsHappen(t *testing.T) {
 	// A rule for such a folder would be for others as well.
 	for _, sign := range `*?[]{}!\()` {
 		dir := at("plain" + string(sign))
-		project := ""
-		if sign == '*' || sign == '?' {
-			project = "Other" // the Daemon takes it for a pattern, which reaches there
-		}
 		tests = append(tests, claudeCardTest{name: "a file in " + dir, request: obj{"tool_name": "Read", "input": obj{"file_path": dir + "/x"}},
-			title: "external_directory", on: []string{dir + "/x"}, details: []string{"파일 읽기: Read"}, answers: []string{"once"}, project: project},
+			title: "external_directory", on: []string{dir + "/x"}, details: []string{"파일 읽기: Read"}, answers: []string{"once"}},
 			claudeCardTest{name: "a folder to add: " + dir, request: obj{"tool_name": "Monitor", "input": obj{"command": "make"}, "permission_suggestions": folder(dir)},
 				title: "shell", on: []string{"make"}, details: []string{"도구: Monitor"}, answers: []string{"once"}},
 			claudeCardTest{name: "a grant for " + dir, request: obj{"tool_name": "Bash", "input": obj{"command": "make"}, "permission_suggestions": rule("Read", "/"+dir+"/**")},
@@ -760,7 +757,6 @@ func TestClaudeCardsShowAllThatAnApprovalLetsHappen(t *testing.T) {
 			continue
 		}
 		request := c.asked("permission.asked")
-		c.state.projectScope.classify(&request, "p1")
 		answers := slices.DeleteFunc(slices.Clone(request.Decisions), func(decision string) bool { return decision == "reject" })
 		// What the request is about comes first.
 		lead := []string{}
@@ -1239,7 +1235,6 @@ func TestClaudeRulesHoldForTheirSession(t *testing.T) {
 	path := filepath.Join(other, "x.txt")
 	p.asks("ask-2", obj{"tool_name": "Read", "input": obj{"file_path": path}, "blocked_path": path, "tool_use_id": "toolu_2"})
 	request := c.asked("permission.asked")
-	c.state.projectScope.classify(&request, "p1")
 	before, key := agentLine(c.view(fork)), c.p.ID+"~"+fork
 	refuse = "not now"
 	if err := c.state.grantBoundary(t.Context(), c.p, key, request); err == nil {
