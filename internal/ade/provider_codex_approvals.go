@@ -201,7 +201,9 @@ func codexCommandApproval(c *codexCard, p, payload obj, dir string) func(pending
 		c.refuse("내용이 없는 명령")
 	}
 	c.add(label, command)
-	c.reach.Workdir = str(p["cwd"])
+	if cwd := str(p["cwd"]); cwd != "" {
+		c.reach.Starts = []string{cwd}
+	}
 	switch {
 	case p["kind"] == "writeStdin": // read by whatever program runs
 		c.reach.Texts, c.reach.Unknown = append(c.reach.Texts, command), true
@@ -453,7 +455,6 @@ func codexToolApproval(c *codexCard, p, meta, payload obj) func(pendingAttention
 	c.add("이유", str(p["message"]))
 	given, all := textsIn(meta["tool_params"])
 	c.reach.Texts, c.reach.Unknown = slices.Concat(c.reach.Texts, given, []string{str(p["message"])}), c.reach.Unknown || !all
-	c.reach.Workdir = startIn(meta["tool_params"])
 	c.rest(meta, "codex_approval_kind", "persist", "tool_name", "tool_title", "tool_description", "tool_params",
 		"tool_params_display") // Codex makes this list out of tool_params
 	c.rest(p, "threadId", "turnId", "serverName", "mode", "_meta", "message", "requestedSchema")

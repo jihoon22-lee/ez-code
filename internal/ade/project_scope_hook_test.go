@@ -225,15 +225,10 @@ func TestTextsInWhatAToolIsGiven(t *testing.T) {
 		t.Fatal("not all of it was looked through")
 	}
 	// The name of an input tells of a file or folder what its own does not.
-	texts, _ = textsIn(obj{"cwd": "docs", "outputPaths": []any{"a/b", "../c", "https://host/d", ""}, "text": "docs", "file": obj{"text": "e"}})
-	want = []string{"cwd", "docs", "./docs", "file", "text", "e", "outputPaths", "a/b", "./a/b", "../c", "https://host/d", "", "text", "docs"}
+	texts, _ = textsIn(obj{"cwd": "docs", "outputPaths": []any{"a/b", "../c", "https://host/d", ""}, "text": "docs", "file": obj{"text": "e"}, "searchRoot": "f"})
+	want = []string{"cwd", "docs", "./docs", "file", "text", "e", "outputPaths", "a/b", "./a/b", "../c", "https://host/d", "", "searchRoot", "f", "./f", "text", "docs"}
 	if !slices.Equal(texts, want) {
 		t.Fatalf("found %q", texts)
-	}
-	for want, input := range map[string]any{"docs": obj{"a": "x", "cwd": "docs", "path": "y"}, "sub": obj{"cwd": "", "workdir": "sub"}, "../b": obj{"startDirectory": "../b"}, "": []any{obj{"cwd": "docs"}}} {
-		if got := startIn(input); got != want {
-			t.Errorf("%v starts in %q, want %q", input, got, want)
-		}
 	}
 }
 
@@ -253,9 +248,72 @@ func TestTextsThatArePaths(t *testing.T) {
 	}
 }
 
+// Where a tool begins with a relative path only the tool knows: in the folder it
+// works in, or in any it is given.
+func TestWhereAToolTakesARelativePathFrom(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"work/sub", "far/deep", "other"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "far/a.md"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "other"), filepath.Join(root, "far/link")); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name             string
+		files, texts     []string
+		uses, names, not string // below root
+	}{
+		{"where it works", nil, []string{"./x", "see y/z"}, "work/x", "work/x work/y/z", ""},
+		{"a folder below", []string{"sub"}, []string{"./x", "see y/z"}, "work/sub work/x work/sub/x", "work/x work/sub/x work/y/z work/sub/y/z", ""},
+		{"one that a text names", nil, []string{"./sub", "../x"}, "work/sub x work/x", "work/sub x work/x", ""},
+		{"one elsewhere", nil, []string{"ROOT/far", "link/x"}, "far", "far work/link/x other/x", ""},
+		{"a file is no folder", nil, []string{"ROOT/far/a.md", "./x"}, "far/a.md work/x", "far/a.md work/x", "far/a.md/x far/x"},
+		{"but some programs go up from it", nil, []string{"ROOT/far/a.md", "../deep/x"}, "far/a.md deep/x far/deep/x", "far/a.md deep/x far/deep/x", ""},
+		{"and from one that is not there", nil, []string{"ROOT/far/gone/away", "../../../other/x"}, "far/gone/away other/x", "far/gone/away other/x", ""},
+		{"which has nothing in it", nil, []string{"ROOT/far/gone", "./x", "see y/z"}, "far/gone work/x", "far/gone work/x work/y/z", "far/gone/x far/gone/y/z"},
+		{"home", nil, []string{"ROOT/far", "~/x"}, "far home/x", "far home/x", "far/~/x"},
+	} {
+		texts := slices.Clone(tt.texts)
+		for i := range texts {
+			texts[i] = strings.ReplaceAll(texts[i], "ROOT", root)
+		}
+		var got scopePaths
+		got.given(shellpaths.Place{Dir: root + "/work", Home: root + "/home"}, tt.files, texts)
+		for _, check := range []struct {
+			found []string
+			below string
+			want  bool
+		}{{got.paths, tt.uses, true}, {got.named, tt.names, true}, {slices.Concat(got.paths, got.named), tt.not, false}} {
+			for _, path := range strings.Fields(check.below) {
+				if slices.Contains(check.found, filepath.Join(root, path)) != check.want {
+					t.Errorf("%s: %s is in %q: want %v", tt.name, path, check.found, check.want)
+				}
+			}
+		}
+		if got.uncertain {
+			t.Errorf("%s: not all of it was looked at", tt.name)
+		}
+	}
+	// More than anybody looks at.
+	for from, files := range map[string][]string{"/x": make([]string, 1100), "../x": make([]string, 60)} {
+		for i := range files {
+			files[i] = fmt.Sprintf("%s/%d", from, i)
+		}
+		var got scopePaths
+		if got.given(shellpaths.Place{Dir: root}, files, nil); !got.uncertain {
+			t.Errorf("%d in %s, and nothing is said", len(files), from)
+		}
+	}
+}
+
 // What is written in a program can have a sign or an option in front of it.
 func TestFoldersNamedInAText(t *testing.T) {
-	named, all := namedIn("", nil, []string{`cc -I/opt/one -L/opt/two "@/opt/three/x" see /opt/four. //opt/five https://host/opt/six ./a/b src/c ~/d "\/opt\/seven\/x" '/opt/eight\n' 경로는/opt/nine`})
+	named, all := namedIn(startPlaces{}, []string{`cc -I/opt/one -L/opt/two "@/opt/three/x" see /opt/four. //opt/five https://host/opt/six ./a/b src/c ~/d "\/opt\/seven\/x" '/opt/eight\n' 경로는/opt/nine`})
 	if !all {
 		t.Error("some were not looked at")
 	}
@@ -270,7 +328,7 @@ func TestFoldersNamedInAText(t *testing.T) {
 		}
 	}
 	// What a tool is given can also begin where the tool works, or at home.
-	named, all = namedIn("/opt/home", []string{"/opt/work"}, []string{`{"a":"../one/x","b":["./two/x","three/x."]} see @../four/x, ~/five/x $HOME/six/x "${HOME}/seven/x" 문서/여덟/x -I/opt/nine https://host/opt/ten and/or`})
+	named, all = namedIn(startPlaces{home: "/opt/home", folders: []string{"/opt/work"}}, []string{`{"a":"../one/x","b":["./two/x","three/x."]} see @../four/x, ~/five/x $HOME/six/x "${HOME}/seven/x" 문서/여덟/x -I/opt/nine https://host/opt/ten and/or`})
 	if !all {
 		t.Error("some were not looked at")
 	}
@@ -283,24 +341,19 @@ func TestFoldersNamedInAText(t *testing.T) {
 	if slices.Contains(named, "/opt/ten") {
 		t.Errorf("the page of a server was taken for a file: %q", named)
 	}
-	// A program begins where it runs. Where a tool does that is told to start in a
-	// folder, only the tool knows.
+	// A program begins where it runs.
 	const program = `python3 -c 'open("one/x")'`
 	place := shellpaths.Place{Dir: "/opt/work", Home: "/opt/home"}
 	below := place
 	below.Workdir = "sub"
-	var given scopePaths
-	given.given(below, []string{"../one/x", "see two/x", "./three", "~/four"})
 	for name, tt := range map[string]struct {
 		got  []string
 		want string
 	}{
-		"a program":                {resolveScopePaths(place, "shell", []string{program}).named, "/opt/work/one/x"},
-		"one in a folder":          {resolveScopePaths(place, "shell", []string{"cd sub && " + program}).named, "/opt/work/sub/one/x"},
-		"one that starts there":    {resolveScopePaths(below, "shell", []string{program}).named, "/opt/work/sub/one/x"},
-		"one that goes home":       {resolveScopePaths(place, "shell", []string{`python3 -c 'open(expanduser("~/one/x"))'`}).named, "/opt/home/one/x"},
-		"what a tool is given":     {given.paths, "/opt/one/x /opt/work/one/x /opt/work/three /opt/work/sub/three /opt/home/four"},
-		"and what is named in one": {given.named, "/opt/one/x /opt/work/one/x /opt/work/two/x /opt/work/sub/two/x /opt/work/three /opt/work/sub/three /opt/home/four"},
+		"a program":             {resolveScopePaths(place, "shell", []string{program}).named, "/opt/work/one/x"},
+		"one in a folder":       {resolveScopePaths(place, "shell", []string{"cd sub && " + program}).named, "/opt/work/sub/one/x"},
+		"one that starts there": {resolveScopePaths(below, "shell", []string{program}).named, "/opt/work/sub/one/x"},
+		"one that goes home":    {resolveScopePaths(place, "shell", []string{`python3 -c 'open(expanduser("~/one/x"))'`}).named, "/opt/home/one/x"},
 	} {
 		if got := strings.Join(tt.got, " "); got != tt.want {
 			t.Errorf("%s: %s, want %s", name, got, tt.want)

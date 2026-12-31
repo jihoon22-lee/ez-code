@@ -887,7 +887,7 @@ func TestClaudeKnowsWhereACommandStarts(t *testing.T) {
 		t.Helper()
 		p.says(obj{"type": "control_request", "request_id": name, "request": obj{"subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": request["tool_use_id"], "agent_id": request["agent_id"], "input": request["input"]}})
 		reach := object(c.sees("permission.asked")["reach"])
-		if got := cmp.Or(str(reach["workdir"]), c.work); (reach["unknown"] == true) != (want == "") || want != "" && got != want {
+		if got := startOf(reach, c.work); (reach["unknown"] == true) != (want == "") || want != "" && got != want {
 			t.Errorf("%s: %s, want %q", name, agentLine(reach), want)
 		}
 		requests, err := c.p.attentionRequests(t.Context())
@@ -988,7 +988,7 @@ func TestClaudeAsksAgainWhenTheShellGoesElsewhere(t *testing.T) {
 	asks := func(when, folder string) {
 		t.Helper()
 		reach := object(c.sees("permission.asked")["reach"])
-		if got := cmp.Or(str(reach["workdir"]), c.work); (reach["unknown"] == true) != (folder == "") || folder != "" && got != folder {
+		if got := startOf(reach, c.work); (reach["unknown"] == true) != (folder == "") || folder != "" && got != folder {
 			t.Errorf("%s: %s, want %q", when, agentLine(reach), folder)
 		}
 		requests, err := c.p.attentionRequests(t.Context())
@@ -1534,4 +1534,13 @@ func TestClaudeChatThatWasNotSavedCannotGoOn(t *testing.T) {
 	if seen := c.listed(); len(seen) != 1 || seen[source] == nil {
 		t.Errorf("after a restart: %v", seen)
 	}
+}
+
+// startOf is the folder that a command starts in, as the Daemon gets to know it.
+func startOf(reach obj, work string) string {
+	starts := rows(reach["starts"])
+	if len(starts) == 0 {
+		return work
+	}
+	return str(starts[0])
 }

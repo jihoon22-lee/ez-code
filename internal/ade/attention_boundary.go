@@ -49,9 +49,11 @@ type BoundaryProject struct {
 // key "reach". Nothing is read from that key in a request of OpenCode's.
 type attentionReach struct {
 	Directory string   `json:"directory,omitempty"` // of the session
-	Workdir   string   `json:"workdir,omitempty"`   // where a command, or a tool, starts if elsewhere
 	Commands  []string `json:"commands,omitempty"`
-	Paths     []string `json:"paths,omitempty"`
+	// Starts are the folders the commands start in, "" for the session's, as they
+	// do without any. With more than one, only the agent knows which.
+	Starts []string `json:"starts,omitempty"`
+	Paths  []string `json:"paths,omitempty"`
 	// Texts can have the folder of a Project written in them. A tool whose input
 	// nobody here can read has only these.
 	Texts []string `json:"texts,omitempty"`
@@ -135,14 +137,11 @@ func (p *Provider) scopeOf(req AttentionRequest, known calledTool, about obj) (p
 		// The network, or a tool that nobody here knows: like that of another
 		// agent it uses the folders that are written in what it is given.
 		texts, whole := textsIn([]any{about, req.Resources})
-		if input, told := about["input"]; told {
-			place.Workdir = startIn(input)
-		} else if req.Title != "webfetch" && req.Title != "websearch" {
+		if _, told := about["input"]; !told && req.Title != "webfetch" && req.Title != "websearch" {
 			texts, whole = slices.Concat(texts, known.texts), whole && known.read && !known.cut
-			place.Workdir = known.workdir
 		}
 		paths.uncertain = !whole
-		paths.given(place, texts)
+		paths.given(place, nil, texts)
 	}
 	return paths
 }
@@ -150,25 +149,30 @@ func (p *Provider) scopeOf(req AttentionRequest, known calledTool, about obj) (p
 func (req AttentionRequest) toolCall() toolCall { return toolCall{req.Native, req.Message, req.Call} }
 
 func (p *Provider) reachPaths(reach attentionReach) (out scopePaths) {
-	place := shellpaths.Place{Dir: reach.Directory, Home: p.toolHome(), Workdir: reach.Workdir}
+	place := shellpaths.Place{Dir: reach.Directory, Home: p.toolHome()}
 	out.uncertain = reach.Unknown
-	for _, command := range reach.Commands {
-		place.Command = command
-		read := resolveScopePaths(place, "shell", []string{command})
-		out.paths, out.texts, out.named = slices.Concat(out.paths, read.paths), slices.Concat(out.texts, read.texts), slices.Concat(out.named, read.named)
-		out.uncertain, out.pattern = out.uncertain || read.uncertain, out.pattern || read.pattern
-		out.expression = cmp.Or(out.expression, read.expression)
+	starts := reach.Starts
+	if len(starts) == 0 {
+		starts = []string{""}
 	}
+	for _, command := range reach.Commands {
+		for _, start := range starts {
+			place.Command, place.Workdir = command, start
+			read := resolveScopePaths(place, "shell", []string{command})
+			out.paths, out.texts, out.named = slices.Concat(out.paths, read.paths), slices.Concat(out.texts, read.texts), slices.Concat(out.named, read.named)
+			out.uncertain, out.pattern = out.uncertain || read.uncertain, out.pattern || read.pattern
+			out.expression = cmp.Or(out.expression, read.expression)
+		}
+	}
+	var files []string
 	for _, path := range reach.Paths {
 		if !filepath.IsAbs(path) && strings.Contains(path, "://") {
 			reach.Texts = append(reach.Texts, path)
-			continue
-		}
-		for _, dir := range startsOf(place) {
-			out.add(inPlace(shellpaths.Place{Dir: dir, Home: place.Home}, path))
+		} else {
+			files = append(files, path)
 		}
 	}
-	out.given(place, reach.Texts)
+	out.given(place, files, reach.Texts)
 	return out
 }
 

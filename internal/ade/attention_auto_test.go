@@ -351,13 +351,20 @@ func TestTheDaemonKnowsWhoAsksWithoutAList(t *testing.T) {
 			if !tt.here {
 				dir = f.b1
 			}
-			f.native.put("ses_below", obj{"id": "ses_below", "parentID": "ses_1", "title": "맡긴 일", "agent": "general", "location": obj{"directory": dir}, "permissions": []any{}})
+			below := obj{"id": "ses_below", "parentID": "ses_1", "title": "맡긴 일", "agent": "general", "location": obj{"directory": dir}, "permissions": []any{}}
+			f.native.put("ses_below", below)
 			f.uses(obj{"id": "per_1", "sessionID": "ses_below", "action": "shell", "resources": []string{"make"}}, "general", "shell", obj{"command": "make"})
 			if err := f.s.refreshScope(t.Context(), f.listing(&tt.fail), false); (err != nil) != (tt.fail != "") {
 				t.Fatal(err)
 			}
 			if got := f.replies(); slices.Equal(got, []string{"per_1 once"}) != tt.here || !tt.here && len(got) > 0 {
 				t.Fatalf("answers sent %q", got)
+			}
+			f.s.mu.Lock()
+			delete(f.s.sessions, "one~ses_below") // the Daemon has no row for it, as at first
+			f.s.mu.Unlock()
+			if _, ours := f.s.askers(f.listing(&tt.fail), []AttentionRequest{{Native: "ses_below", Kind: "permission"}}, []any{below})["ses_below"]; ours != tt.here {
+				t.Fatalf("taken for a session of this workspace: %v", ours)
 			}
 		})
 	}
@@ -642,8 +649,9 @@ func TestTheDaemonAnswersOtherAgentsAboutPlacesAlone(t *testing.T) {
 		{"a command", obj{"commands": []any{"cat B:/a.md /tmp/elsewhere/a.md"}, "placeOnly": true}, true},
 		{"a command that goes there", obj{"commands": []any{"cd B:/src && cat a.md > b.md"}, "placeOnly": true}, true},
 		{"a command that also works where its shell stands", obj{"commands": []any{"cat B:/a.md > b.md"}, "placeOnly": true}, true},
-		{"one whose shell stands there", obj{"commands": []any{"cat a.md > b.md"}, "workdir": "B:/src", "placeOnly": true}, true},
-		{"one whose shell stands in one that is not allowed", obj{"commands": []any{"cat B:/a.md > b.md"}, "workdir": "C:", "placeOnly": true}, false},
+		{"one whose shell stands there", obj{"commands": []any{"cat a.md > b.md"}, "starts": []any{"B:/src"}, "placeOnly": true}, true},
+		{"one whose shell stands in one that is not allowed", obj{"commands": []any{"cat B:/a.md > b.md"}, "starts": []any{"C:"}, "placeOnly": true}, false},
+		{"one whose shell can stand in either", obj{"commands": []any{"cat a.md > b.md"}, "starts": []any{"B:/src", "C:"}, "placeOnly": true}, false},
 		{"one whose shell can stand anywhere", obj{"commands": []any{"cat B:/a.md > b.md"}, "unknown": true, "placeOnly": true}, false},
 		{"a command nobody can read", obj{"commands": []any{`cat B:/a.md "$X"`}, "placeOnly": true}, false},
 	} {
