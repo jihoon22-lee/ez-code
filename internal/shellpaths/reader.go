@@ -914,7 +914,8 @@ func (r *reader) started(v *view, env *state, args []argument) (ok, failed *stat
 	case "unset", "set", "read", "mapfile", "readarray", "getopts":
 		next := v.builtin(name, rest)
 		return next, next
-	case "sh", "bash", "dash", "zsh", "ksh", "ash":
+	}
+	if hasOption(shells, name) {
 		v.shell(env, rest)
 		return st, st
 	}

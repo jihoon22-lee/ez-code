@@ -1,9 +1,11 @@
 package shellpaths
 
 import (
+	"cmp"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"mvdan.cc/sh/v3/expand"
@@ -19,8 +21,9 @@ type program struct {
 	// ones in between: what they are given can name a folder, but nobody is
 	// asked when it cannot be told.
 	text, code, look string
-	// file are the options with a path.
-	file string
+	// file are the options with a path. In the files of lists there are names
+	// of others, or options.
+	file, lists string
 	// lead are the first arguments that name no path, such as a pattern, but
 	// for the options in by, which take their place. leadCode is set when they
 	// are a program.
@@ -53,13 +56,14 @@ var programs = func() map[string]program {
 		"php":                          {code: "-r"},
 		"curl": {text: "-H --header -X --request -d --data --data-raw --data-ascii --data-urlencode --data-binary -F --form --form-string --json -u --user -A --user-agent -e --referer " +
 			"-w --write-out -m --max-time --connect-timeout --retry --retry-delay --retry-max-time -x --proxy -r --range -b --cookie --resolve --limit-rate --url --url-query --proxy-header --variable",
+			lists: "-K --config",
 			file: "-o --output --output-dir -T --upload-file -K --config -c --cookie-jar -D --dump-header -E --cert --key --cacert --capath --netrc-file --unix-socket --trace --trace-ascii " +
 				"--stderr --hsts --etag-save --etag-compare", names: true},
 		"http https xh": {text: "-a --auth -A --auth-type -p --print --timeout --proxy --raw -s --style", file: "-o --output --session --session-read-only --cert --cert-key", names: true},
 		"wget": {text: "--header -U --user-agent --referer --post-data --body-data --method --user --password -e --execute --limit-rate -t --tries -T --timeout -w --wait -Q --quota -A --accept -R --reject -D --domains -l --level",
-			file: "-O --output-document -P --directory-prefix -i --input-file -o --output-file -a --append-output --post-file --body-file --load-cookies --save-cookies --certificate --private-key --ca-certificate --config", names: true},
+			lists: "-i --input-file", file: "-O --output-document -P --directory-prefix -i --input-file -o --output-file -a --append-output --post-file --body-file --load-cookies --save-cookies --certificate --private-key --ca-certificate --config", names: true},
 		"ssh":            {text: "-p -l -o -L -R -D -J -b -c -e -m -O -Q -W -w", file: "-i -F -E -S", none: true},
-		"scp rsync sftp": {text: "-P -o -l -c -e --rsh --exclude --include --filter -f --bwlimit --chmod --chown"},
+		"scp rsync sftp": {text: "-P -o -l -c -e --rsh --exclude --include --filter -f --bwlimit --chmod --chown", file: "--files-from -b", lists: "--files-from -b"},
 		"docker podman nerdctl": {text: "-e --env --name -p --publish --network --net --entrypoint -l --label --add-host -u --user -w --workdir --platform --memory --cpus --format --filter " +
 			"--restart --hostname -h --build-arg --target --progress --since --until --tail"},
 		"kubectl oc helm":        {text: "-n --namespace -l --selector -o --output --context -c --container --type -p --patch --from-literal --tail --since --timeout --set --image"},
@@ -90,7 +94,7 @@ var programs = func() map[string]program {
 		"touch":         {text: "-d --date -t"},
 		"tree":          {text: "-L -I -P --filelimit"},
 		"du ls":         {text: "-d --max-depth --exclude --block-size --time-style --sort --color"},
-		"tar bsdtar":    {text: "--exclude --transform --strip-components --use-compress-program -I"},
+		"tar bsdtar":    {text: "--exclude --transform --strip-components --use-compress-program -I", file: "-T --files-from", lists: "-T --files-from"},
 		"mktemp":        {text: "--suffix", file: "-p --tmpdir", names: true},
 		"lsof":          {text: "-i -p -u -c", names: true},
 		"tmux screen":   {text: "-t -s -n -F -x -y"},
@@ -119,7 +123,7 @@ var gitCommands = func() map[string]program {
 		"grep": {text: grepText, file: "-f", lead: 1, by: "-e -f", names: true},
 		"tag merge notes stash revert cherry-pick rebase": {text: "-m --message -u --local-user --onto -X --strategy-option -s --strategy", file: "-F --file", names: true},
 		"add rm mv restore checkout switch reset branch status rev-parse merge-base describe ls-files ls-tree cat-file show-ref for-each-ref symbolic-ref update-ref " +
-			"reflog bisect cherry name-rev blame gc fsck count-objects var help version": {text: "-b -B -c -C --orphan --format --sort --contains --merged --no-merged --points-at --match --exclude", file: "--pathspec-from-file", names: true},
+			"reflog bisect cherry name-rev blame gc fsck count-objects var help version": {text: "-b -B -c -C --orphan --format --sort --contains --merged --no-merged --points-at --match --exclude", file: "--pathspec-from-file", lists: "--pathspec-from-file", names: true},
 		"push pull fetch ls-remote": {text: "-o --push-option --depth --refmap -j --jobs"},
 		"worktree":                  {text: "-b -B --reason"},
 		"clone":                     {text: "-b --branch --depth -o --origin -j --jobs --filter"},
@@ -167,6 +171,8 @@ var ghCommands = func() map[string]program {
 // them. The other arguments can be looked up from there.
 const folderOptions = "-C --directory --dir --output-dir --prefix --cwd --root --chdir --working-directory --project-directory"
 
+const shells = "sh bash dash zsh ksh ash"
+
 // runners start a program that is in a file, besides the interpreters above.
 const runners = "uv uvx poetry pipenv pdm hatch rye conda npx bunx npm pnpm yarn ts-node osascript"
 
@@ -175,23 +181,32 @@ func hasOption(options, name string) bool {
 }
 
 // wrappers only start another program. The value has their options that take
-// an argument, those that name the folder to start it in, and how many
-// arguments come before the program.
+// an argument, those that name the folder to start it in, those that take
+// nothing, and how many arguments come before the program. With any other
+// option nobody can tell what is started.
 var wrappers = map[string]struct {
 	program
-	folder string
-	lead   int
+	folder, alone string
+	lead          int
 }{
-	"env":     {program{text: "-u --unset", code: "-S --split-string"}, "-C --chdir", 0},
-	"sudo":    {program{text: "-u --user -g --group -h --host -p --prompt -C --close-from -T --command-timeout -U --other-user -r --role -t --type", file: "-R --chroot"}, "-D --chdir", 0},
-	"doas":    {program{text: "-u", file: "-C"}, "", 0},
-	"timeout": {program{text: "-k --kill-after -s --signal"}, "", 1},
-	"nice":    {program{text: "-n --adjustment"}, "", 0},
-	"ionice":  {program{text: "-c -n -p --class --classdata"}, "", 0},
-	"stdbuf":  {program{text: "-i -o -e --input --output --error"}, "", 0},
-	"exec":    {program{text: "-a"}, "", 0},
-	"time":    {program{text: "-f --format", file: "-o --output"}, "", 0},
-	"nohup":   {}, "setsid": {}, "command": {}, "builtin": {}, "unbuffer": {}, "caffeinate": {}, "chronic": {}, "xargs": {},
+	"env": {program{text: "-u --unset", code: "-S --split-string"}, "-C --chdir",
+		"-i --ignore-environment -0 --null -v --debug --block-signal --default-signal --ignore-signal --list-signal-handling", 0},
+	"sudo": {program{text: "-u --user -g --group -h --host -p --prompt -C --close-from -T --command-timeout -U --other-user -r --role -t --type", file: "-R --chroot"}, "-D --chdir",
+		"-A --askpass -b --background -B --bell -E --preserve-env -e --edit -H --set-home -i --login -K --remove-timestamp -k --reset-timestamp -l --list -n --non-interactive " +
+			"-P --preserve-groups -S --stdin -s --shell -v --validate -V --version --help", 0},
+	"doas":       {program{text: "-u", file: "-C"}, "", "-L -n -s", 0},
+	"timeout":    {program{text: "-k --kill-after -s --signal"}, "", "-f --foreground -p --preserve-status -v --verbose", 1},
+	"nice":       {program{text: "-n --adjustment"}, "", "-0 -1 -2 -3 -4 -5 -6 -7 -8 -9", 0},
+	"ionice":     {program{text: "-c -n -p -P -u --class --classdata --pid --pgid --uid"}, "", "-t --ignore", 0},
+	"stdbuf":     {program{text: "-i -o -e --input --output --error"}, "", "", 0},
+	"exec":       {program{text: "-a"}, "", "-c -l", 0},
+	"time":       {program{text: "-f --format", file: "-o --output"}, "", "-a --append -p --portability -q --quiet -v --verbose", 0},
+	"setsid":     {program{}, "", "-c --ctty -f --fork -w --wait", 0},
+	"command":    {program{}, "", "-p", 0},
+	"unbuffer":   {program{}, "", "-p", 0},
+	"caffeinate": {program{text: "-t -w"}, "", "-d -i -m -s -u", 0},
+	"chronic":    {program{}, "", "-v -e", 0},
+	"nohup":      {}, "builtin": {}, "xargs": {},
 }
 
 // unwrap takes off the programs that only start another one. as is what the
@@ -237,9 +252,13 @@ func (v *view) unwrap(args []argument, as int) (*view, []argument, int) {
 				rest = rest[1:]
 				break
 			}
-			if strings.HasPrefix(arg.text, "-") && len(arg.text) > 1 {
+			if strings.HasPrefix(arg.text, "-") {
 				rest = rest[1:]
-				option, value, attached := splitOption(options, arg.text)
+				option, value, attached, known := exactOption(options.options(), wrapper.alone, arg.text)
+				if !known {
+					v.r.unknown(v.part(arg.word))
+					v.r.giveUp()
+				}
 				field := argument{value, arg.word}
 				if !attached && hasOption(options.options(), option) && len(rest) > 0 {
 					field, rest = rest[0], rest[1:]
@@ -268,6 +287,25 @@ func (v *view) unwrap(args []argument, as int) (*view, []argument, int) {
 		}
 	}
 	return v, args, as
+}
+
+// exactOption takes an option apart the way most programs do, "-ab" being "-a"
+// and "-b". It reports false for what is none of the program's options, also
+// when it is the beginning of a long one, which some programs take for it.
+func exactOption(takes, alone, text string) (option, value string, attached, known bool) {
+	if strings.HasPrefix(text, "--") {
+		option, value, attached = strings.Cut(text, "=")
+		return option, value, attached, hasOption(takes, option) || hasOption(alone, option)
+	}
+	for i := 1; i < len(text); i++ {
+		if option = "-" + text[i:i+1]; hasOption(takes, option) {
+			return option, text[i+1:], i+1 < len(text), true
+		}
+		if !hasOption(alone, option) {
+			return text, "", false, false
+		}
+	}
+	return text, "", false, true
 }
 
 // split gives the arguments that "env -S" makes of one. Its backslashes, names
@@ -323,46 +361,75 @@ func quotedWords(text string, lines bool) (words []string, whole bool) {
 	return words, quote == 0
 }
 
-var xargsOptions = program{text: "-n --max-args -P --max-procs -L -s --max-chars -E --process-slot-var -I -J -d --delimiter", file: "-a --arg-file"}
+// The options of "xargs": those that take the next argument, those that take
+// nothing, and those whose value can only be in the same one.
+const (
+	xargsTakes = "-a -d -E -I -L -n -P -s"
+	xargsAlone = "-0 -o -p -r -t -x"
+	xargsMaybe = "-e -i -l"
+)
+
+var xargsLong = map[string]string{
+	"--null": "-0", "--arg-file": "-a", "--delimiter": "-d", "--eof": "-e", "--replace": "-i", "--max-lines": "-l", "--max-args": "-n",
+	"--open-tty": "-o", "--interactive": "-p", "--max-procs": "-P", "--process-slot-var": "-P", "--no-run-if-empty": "-r", "--max-chars": "-s",
+	"--verbose": "-t", "--exit": "-x",
+}
 
 // xargs gives the program that "xargs" starts, with what it hands to it of the
-// list on its input: at the end, or in place of a text that is written for it,
-// one time for each. What nobody can tell of the list is not asked about: it is
-// what another program prints, not a part of the command.
+// list on its input: at the end, some at a time, or in place of a text that is
+// written for it, one at a time. What nobody can tell of the list is not asked
+// about: it is what another program prints, not a part of the command.
 func (v *view) xargs(args []argument) (*view, []argument) {
-	hole, by, list := "", "", v.io.in
+	hole, by, size, lines, list := "", "", 0, 0, v.io.in
+	count := func(value string) int {
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 1 {
+			v.r.giveUp()
+		}
+		return max(n, 1)
+	}
 	for len(args) > 0 && len(args[0].text) > 1 && args[0].text[0] == '-' {
 		field := args[0]
-		text := field.text
-		if args = args[1:]; text == "--" {
+		if args = args[1:]; field.text == "--" {
 			break
 		}
-		// Letters that take nothing can be in front of one that does.
-		for len(text) > 1 && strings.IndexByte("0oprtx", text[1]) >= 0 {
-			if text[1] == '0' {
-				by = "\x00"
+		option, value, attached := strings.Cut(field.text, "=")
+		if strings.HasPrefix(option, "--") {
+			option = xargsLong[option]
+		} else {
+			letters := field.text[1:]
+			for len(letters) > 1 && hasOption(xargsAlone, "-"+letters[:1]) {
+				if letters[0] == '0' {
+					by = "\x00"
+				}
+				letters = letters[1:]
 			}
-			text = "-" + text[2:]
+			option, value, attached = "-"+letters[:1], letters[1:], len(letters) > 1
 		}
-		if text == "-" {
-			continue
-		}
-		option, value, attached := splitOption(xargsOptions, text)
-		if strings.HasPrefix(text, "-i") {
-			option, value = "--replace", text[2:]
-		}
-		if !attached && hasOption(xargsOptions.options(), option) && len(args) > 0 {
-			field, args = args[0], args[1:]
-			value = field.text
+		switch {
+		case hasOption(xargsTakes, option):
+			if !attached && len(args) > 0 {
+				field, args = args[0], args[1:]
+				value = field.text
+			}
+		case !hasOption(xargsAlone+" "+xargsMaybe, option):
+			v.r.giveUp()
 		}
 		switch option {
-		case "-I", "-J", "--replace":
-			if hole = value; hole == "" {
-				hole = "{}"
+		case "-I", "-i":
+			hole, size, lines = cmp.Or(value, "{}"), 0, 0
+		case "-n":
+			if n := count(value); n > 1 || hole == "" {
+				hole, size, lines = "", n, 0
 			}
-		case "-0", "--null":
+		case "-L", "-l":
+			hole, size, lines = "", 0, count(cmp.Or(value, "1"))
+		case "-s": // as many as fit
+			hole, size, lines = "", 1, 0
+			v.r.giveUp()
+		case "-0":
 			by = "\x00"
-		case "-d", "--delimiter":
+		case "-d":
 			switch by = value; value {
 			case `\n`:
 				by = "\n"
@@ -377,7 +444,7 @@ func (v *view) xargs(args []argument) (*view, []argument) {
 					v.r.giveUp()
 				}
 			}
-		case "-a", "--arg-file":
+		case "-a":
 			v.operand(argument{value, field.word})
 			list = nil
 			if written := v.r.written[v.absolute(value)]; written != "" {
@@ -388,43 +455,89 @@ func (v *view) xargs(args []argument) (*view, []argument) {
 	if len(args) == 0 {
 		args = []argument{{text: "echo"}}
 	}
-	var items []string
+	// What one start of the program gets.
+	var groups [][]string
 	if list != nil {
-		whole := true
-		switch text := strings.TrimRight(*list, "\n"); by {
-		case "":
-			items, whole = quotedWords(text, hole != "")
-		case "\x00": // the lists that other programs print have lines here
-			items = strings.FieldsFunc(text, func(r rune) bool { return r == 0 || r == '\n' })
-		default:
-			items = strings.Split(text, by)
-		}
-		items = slices.DeleteFunc(items, marked)
-		if !whole || len(items) > maxPaths {
-			v.r.giveUp()
-			items = items[:min(len(items), maxPaths)]
-		}
+		groups = v.handed(strings.TrimRight(*list, "\n"), by, hole != "", size, lines)
 	}
 	nothing := ""
 	started := *v
 	started.io.in = &nothing
-	if hole == "" {
-		for _, item := range items {
-			args = append(slices.Clip(args), argument{text: item})
-		}
-		return &started, args
-	}
-	for i, item := range items {
+	for i, group := range groups {
 		one := slices.Clone(args)
-		for j, arg := range one {
-			one[j].text = strings.ReplaceAll(arg.text, hole, item)
+		if hole == "" {
+			for _, item := range group {
+				one = append(one, argument{text: item})
+			}
+		} else {
+			for j, arg := range one {
+				one[j].text = strings.ReplaceAll(arg.text, hole, group[0])
+			}
 		}
-		if i+1 == len(items) {
+		if i+1 == len(groups) {
 			return &started, one
 		}
 		v.r.invoke(&started, v.st, one, asProgram)
 	}
 	return &started, args
+}
+
+// handed takes the list of "xargs" apart: into its lines when it goes by them,
+// into words, or at a character, and gives as many of them together as it does.
+func (v *view) handed(text, by string, each bool, size, lines int) (groups [][]string) {
+	var items [][]string // those that stay together
+	whole, total := true, 0
+	add := func(words ...string) {
+		if words = slices.DeleteFunc(words, marked); len(words) > 0 {
+			items = append(items, words)
+			total += len(words)
+		}
+	}
+	switch {
+	case by == "" && lines > 0:
+		for line := range strings.SplitSeq(text, "\n") {
+			words, ended := quotedWords(line, false)
+			// Such a line goes on in the next one.
+			whole = whole && ended && strings.TrimRight(line, blanks+`\`) == line
+			add(words...)
+		}
+	case by == "":
+		var words []string
+		words, whole = quotedWords(text, each)
+		for _, word := range words {
+			add(word)
+		}
+	default:
+		for item := range strings.SplitSeq(text, by) {
+			if by != "\x00" {
+				add(item)
+				continue
+			}
+			for line := range strings.SplitSeq(item, "\n") {
+				if line != "" { // the lists that other programs print have lines here
+					add(line)
+				}
+			}
+		}
+	}
+	if !whole || total > maxPaths {
+		v.r.giveUp()
+		items = items[:min(len(items), maxPaths)]
+	}
+	if len(items) == 0 {
+		return nil
+	}
+	together := max(size, lines)
+	if each {
+		together = 1
+	}
+	if together == 0 {
+		together = len(items)
+	}
+	for some := range slices.Chunk(items, together) {
+		groups = append(groups, slices.Concat(some...))
+	}
+	return groups
 }
 
 // at is the view after a program went to a folder.
@@ -533,14 +646,7 @@ func (v *view) operands(name string, args []argument) {
 			}
 		}
 	case "curl":
-		for i, arg := range args {
-			// It has patterns of its own, in addresses and for what it sends.
-			sent := strings.HasPrefix(arg.text, "-T") || strings.HasPrefix(arg.text, "--upload-file=") ||
-				i > 0 && (args[i-1].text == "-T" || args[i-1].text == "--upload-file")
-			if _, file := fileAddress(arg.text); strings.ContainsAny(arg.text, "{[") && (sent || file) {
-				v.r.unknown(source(arg.word))
-			}
-		}
+		v.addresses(args)
 	case "gh":
 		for n := 1; n <= min(2, len(args)); n++ {
 			if program, found := ghCommands[strings.Join(fieldTexts(args[:n]), " ")]; found {
@@ -549,14 +655,74 @@ func (v *view) operands(name string, args []argument) {
 			}
 		}
 	}
-	program := programs[name]
+	program, found := programs[name]
 	v.arguments(program, args)
 	if program.code != "" || hasOption(runners, name) {
 		for _, arg := range args {
 			v.follow(arg, nil)
 		}
 	}
+	if !found {
+		v.starts(args)
+	}
 	v.reads(name, args)
+}
+
+// starts looks for a command in what a program is given that nothing is known
+// about, such as "flock x sh -c 'cd ..; cat a'" and "watch 'cd ..; cat a'". It
+// can mean something else by it, so what stays open there is not asked about.
+func (v *view) starts(args []argument) {
+	out := v.r.out
+	unknown, expression := out.Unknown, out.Expression
+	for i, arg := range args {
+		name := filepath.Base(arg.text)
+		_, wraps := wrappers[name]
+		inner := *v
+		inner.io = stdio{}
+		switch {
+		case hasOption(shells, name) || wraps:
+			v.r.invoke(&inner, v.st, args[i:], asProgram)
+		case strings.ContainsAny(arg.text, " \t\n;&|") && !marked(arg.text):
+			if _, err := syntax.NewParser().Parse(strings.NewReader(arg.text), ""); err == nil {
+				v.r.apart(func() { v.r.script(v.fixed(), arg.text, inner.io) })
+			}
+		}
+	}
+	out.Unknown, out.Expression = unknown || v.r.spent, expression
+}
+
+// addresses looks at the patterns of curl's own: in addresses, and for the
+// files that it sends.
+func (v *view) addresses(args []argument) {
+	for i := 0; i < len(args); i++ {
+		field, option := args[i], ""
+		if len(field.text) > 1 && field.text[0] == '-' {
+			// Digits are options of it as well.
+			text := "-" + strings.TrimLeft(field.text[1:], "0123456789#:")
+			value, attached := "", false
+			if option, value, attached = splitOption(programs["curl"], text); attached {
+				field = argument{value, field.word}
+			} else if hasOption(programs["curl"].options(), option) && i+1 < len(args) {
+				i++
+				field = args[i]
+			}
+		}
+		at := strings.IndexAny(field.text, "{[")
+		if at < 0 {
+			continue
+		}
+		switch option {
+		case "-T", "--upload-file":
+		case "", "--url":
+			// Before a "/", ":" or "." it can still become "file:".
+			if before := strings.ToLower(field.text[:at]); strings.ContainsAny(before, "/:.") && !strings.HasPrefix(before, "file:") {
+				continue
+			}
+		default:
+			continue
+		}
+		v.r.unknown(source(field.word))
+	}
 }
 
 // reads looks at a program that is written on the input of an interpreter,
@@ -643,9 +809,22 @@ func (v *view) arguments(program program, args []argument) {
 			v.program(field.text)
 		case hasOption(program.file, option) || hasOption(folderOptions, option):
 			look(field)
+			if hasOption(program.lists, option) {
+				v.listed(field)
+			}
 		default:
 			take(field)
 		}
+	}
+}
+
+// listed looks at the names in a list that the command itself writes, to a file
+// or to the input of the program.
+func (v *view) listed(file argument) {
+	if file.text != "-" {
+		v.follow(file, nil)
+	} else if v.io.in != nil {
+		v.program(*v.io.in)
 	}
 }
 
@@ -722,6 +901,11 @@ func (p program) filesIn(option, value string) []string {
 		}
 		return nil
 	case "--data-raw", "--form-string":
+		return nil
+	case "--url":
+		if len(fileAddress(value)) > 0 {
+			return []string{value}
+		}
 		return nil
 	}
 	if file, found := strings.CutPrefix(value, "@"); found {

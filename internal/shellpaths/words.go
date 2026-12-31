@@ -593,8 +593,13 @@ func isDevice(path string) bool {
 // operand looks at an argument that can name a file or a folder.
 func (v *view) operand(field argument) {
 	text := field.text
-	if path, ok := fileAddress(text); ok {
-		text = path
+	if paths := fileAddress(text); len(paths) > 0 && !marked(text) {
+		for _, path := range paths {
+			v.literal(path)
+		}
+		return
+	} else if len(paths) > 0 {
+		text = paths[0]
 	} else if isAddress(text) {
 		return
 	}
@@ -610,20 +615,32 @@ func (v *view) operand(field argument) {
 	}
 }
 
-// fileAddress is the path in "file://host/path".
-func fileAddress(text string) (path string, ok bool) {
-	const scheme = "file://"
+// fileAddress are the paths that "file:/path" and "file://host/path" can mean.
+// Git takes the host for a part of it, and curl leaves out what is behind a "?".
+func fileAddress(text string) (paths []string) {
+	const scheme = "file:"
 	if len(text) < len(scheme) || !strings.EqualFold(text[:len(scheme)], scheme) {
-		return "", false
+		return nil
 	}
-	path = text[len(scheme):]
-	if i := strings.IndexByte(path, '/'); i > 0 && !marked(path[:i]) {
-		path = path[i:]
+	forms := []string{text[len(scheme):]}
+	if rest, found := strings.CutPrefix(forms[0], "//"); found {
+		if i := strings.IndexByte(rest, '/'); i > 0 && !marked(rest[:i]) {
+			forms = append(forms, rest[i:])
+		}
 	}
-	if plain, err := url.PathUnescape(path); err == nil {
-		path = plain
+	for _, form := range forms {
+		short, _, _ := strings.Cut(form, "?")
+		short, _, _ = strings.Cut(short, "#")
+		for _, path := range []string{form, short} {
+			if plain, err := url.PathUnescape(path); err == nil {
+				path = plain
+			}
+			if path != "" && !slices.Contains(paths, path) {
+				paths = append(paths, path)
+			}
+		}
 	}
-	return path, true
+	return paths
 }
 
 func isAddress(text string) bool {
