@@ -82,6 +82,59 @@ func TestWorkspaceRefreshKeepsNewerNativeEvents(t *testing.T) {
 	}
 }
 
+// OpenCode tells the end of a run before it takes the session from its list of
+// active ones. A list read in between must not begin the session again.
+func TestAListThatStillNamesAnEndedRun(t *testing.T) {
+	s, dir := newState(), t.TempDir()
+	ws := Workspace{ID: "ws", Directory: dir}
+	s.projects["project"] = Project{ID: "project", Directory: dir, Workspaces: []Workspace{ws}}
+	session := obj{"id": "ses_one", "title": "One", "location": obj{"directory": dir}}
+	native := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/session":
+			writeJSON(w, obj{"data": []obj{session}})
+		case "/api/session/active":
+			writeJSON(w, obj{"data": obj{"ses_one": obj{"type": "running"}}})
+		default:
+			writeJSON(w, obj{"data": []obj{}})
+		}
+	}))
+	defer native.Close()
+	p := &Provider{Config: Config{ID: "v2", Protocol: "v2"}, address: native.URL, client: native.Client()}
+	s.providers[p.ID], s.controls = p, map[string]*providerControl{p.ID: {config: p.Config, lifecycle: "running"}}
+	bound := p.inWorkspace("project", ws)
+	s.save(bound, session, "idle", nil)
+	status := func() string { return s.sessions["v2~ses_one"].Status }
+	for _, test := range []struct {
+		what   string
+		before func()
+		strict bool
+		want   string
+	}{
+		{"just after the end", func() {}, false, "succeeded"},
+		{"before a Project is unregistered, where only the list counts", func() {}, true, "running"},
+		{"long after the end", func() { s.progress["v2~ses_one"].over -= progressListLag }, false, "running"},
+		{"after a gap in the stream", func() { s.streamConnected(p) }, false, "running"},
+		{"in the next run", func() {
+			s.nativeEvent(t.Context(), bound, obj{"type": "session.execution.started", "data": obj{"sessionID": "ses_one"}})
+		}, false, "running"},
+	} {
+		for _, typ := range []string{"started", "succeeded"} {
+			s.nativeEvent(t.Context(), bound, obj{"type": "session.execution." + typ, "data": obj{"sessionID": "ses_one"}})
+		}
+		if status() != "succeeded" {
+			t.Fatalf("%s: the run did not end: %s", test.what, status())
+		}
+		test.before()
+		if err := s.refreshScope(t.Context(), bound, test.strict); err != nil {
+			t.Fatalf("%s: %v", test.what, err)
+		}
+		if status() != test.want {
+			t.Errorf("%s the session is %s, want %s", test.what, status(), test.want)
+		}
+	}
+}
+
 func TestProviderMonitorDeliversTextWhileTargetedRefreshWaits(t *testing.T) {
 	s := newState()
 	first := Workspace{ID: "first", Directory: t.TempDir()}

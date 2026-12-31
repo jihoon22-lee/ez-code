@@ -2,7 +2,8 @@ import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAt
 import { cn } from "../lib/utils";
 
 type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
-type ButtonSize = "xs" | "sm" | "md";
+/** The three heights of the design scale in px (theme.css). The other names are of before it. */
+type ButtonSize = "24" | "32" | "36" | "xs" | "sm" | "md";
 
 export function Button({
   variant = "secondary",
@@ -21,6 +22,9 @@ export function Button({
       className={cn(
         !hasHidden && "inline-flex",
         "items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap select-none transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed",
+        size === "24" && "h-24px px-2 text-12",
+        size === "32" && "h-32px px-3 text-13",
+        size === "36" && "h-36px px-4 text-14",
         size === "xs" && "h-6 px-2 text-[12px]",
         size === "sm" && "h-8 px-2.5 text-[12.5px]",
         size === "md" && "h-9 px-3.5 text-[13px]",

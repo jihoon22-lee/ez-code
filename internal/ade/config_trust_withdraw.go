@@ -353,5 +353,13 @@ func (s *State) boundaryRemovalImpact(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "접근 권한 수를 확인하지 못했습니다.", 500)
 		return
 	}
+	if project != "" && workspace == "" {
+		n, err := s.accessCount(r.Context(), project)
+		if err != nil {
+			http.Error(w, "접근 권한 수를 확인하지 못했습니다.", 500)
+			return
+		}
+		count += n
+	}
 	writeJSON(w, obj{"grants": count})
 }

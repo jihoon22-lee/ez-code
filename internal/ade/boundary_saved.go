@@ -113,8 +113,8 @@ func (sg *savedGrantState) forget(provider string) {
 	sg.mu.Unlock()
 }
 
-// crossings names the other Projects (not project) whose registered folders
-// pattern can reach (see crossingsLocked).
+// crossings names the other Projects whose registered folders pattern can
+// reach although project may not use them (see crossingsLocked).
 func (st *projectScopeState) crossings(pattern, project string) []string {
 	st.mu.Lock()
 	defer st.mu.Unlock()

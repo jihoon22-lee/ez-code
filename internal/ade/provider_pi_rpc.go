@@ -976,6 +976,7 @@ func (w *piRPCWorker) handleExtensionUIRequest(ctx context.Context, raw obj) {
 			"sessionID": sid,
 			"action":    title,
 			"resources": resources,
+			"reach":     attentionReach{Directory: w.directory, Texts: append([]string{title, msg}, selectOpts...)},
 		}
 		if blockedKind != "" {
 			payload["blockedKind"] = blockedKind

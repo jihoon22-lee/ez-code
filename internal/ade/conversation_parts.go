@@ -31,6 +31,8 @@ type conversationPart struct {
 	Error      string         `json:"error,omitempty"`
 	Diff       string         `json:"diff,omitempty"`
 	DurationMs int64          `json:"durationMs,omitempty"`
+	// Auto is why the user was not asked about it (attention_auto.go).
+	Auto autoReason `json:"auto,omitempty" ts:"'access'"`
 	// Where a text part ends in the message's text, as an offset in the
 	// browser's UTF-16 string.
 	End int `json:"end,omitempty"`

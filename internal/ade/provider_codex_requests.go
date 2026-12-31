@@ -70,7 +70,8 @@ func (a *codexAdapter) request(id json.RawMessage, method string, p obj) {
 		return
 	}
 	if q.kind == "permission" {
-		payload["resources"] = card.lines
+		card.reach.Directory = t.dir
+		payload["resources"], payload["reach"] = card.lines, card.reach
 	}
 	if item != nil && item.kind == codexTool {
 		payload["source"] = obj{"type": "tool", "messageID": a.step(t, item), "id": item.id}

@@ -37,6 +37,12 @@ describe("permission hotkeys", () => {
     expect(permissionHotkey({ key: "a" }, boundary, false)).toBeNull();
   });
 
+  it("answers with A where the card itself says what is remembered", () => {
+    expect(permissionHotkey({ key: "a" }, ["access", "once", "reject"], false)).toEqual({ kind: "reply", decision: "access" });
+    expect(permissionHotkey({ key: "A" }, ["unknown", "once", "reject"], false)).toEqual({ kind: "reply", decision: "unknown" });
+    expect(permissionHotkey({ key: "a", repeat: true }, ["access"], false)).toBeNull();
+  });
+
   it("names the saved scope, falling back to the request's resources", () => {
     expect(alwaysScope({ saveResources: ["git *"], resources: ["git status"] })).toEqual(["git *"]);
     expect(alwaysScope({ saveResources: [], resources: ["git status"] })).toEqual(["git status"]);

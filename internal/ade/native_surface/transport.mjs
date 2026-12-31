@@ -2,17 +2,20 @@
 import { request } from "node:http";
 
 const requestLimit = 60 * 1024;
+const scopeLimit = 240 * 1024; // the parts of a command and all of it
 const responseLimit = 16 * 1024;
 const reasonLimit = 240;
 
 async function callNativeBroker(path, unavailable, origin, document, signal) {
   const socketPath = process.env.EZ_NATIVE_TOOL_SOCKET;
   const secret = process.env.EZ_NATIVE_TOOL_SECRET;
-  if (!socketPath || !secret || !origin.session || (!origin.message && path !== "/native/project-scope") || signal?.aborted) {
+  const scope = path === "/native/project-scope";
+  if (!socketPath || !secret || !origin.session || (!origin.message && !scope) || signal?.aborted) {
     return unavailable;
   }
   const payload = Buffer.from(JSON.stringify({ ...origin, document }));
-  if (payload.length > requestLimit) return `${unavailable} (it is longer than ${requestLimit} bytes)`;
+  const longest = scope ? scopeLimit : requestLimit;
+  if (payload.length > longest) return `${unavailable} (it is longer than ${longest} bytes)`;
   try {
     return await new Promise((resolve, reject) => {
       const call = request({
@@ -79,5 +82,14 @@ export const callSurfaceRemove = (...args) =>
 export const callProjectTool = (origin, signal) =>
   callNativeBroker("/native/tools", "The app could not run this tool.", origin, undefined, signal);
 
-export const checkProjectScope = (origin) =>
-  callNativeBroker("/native/project-scope", "unavailable", origin, undefined, AbortSignal.timeout(4000));
+// What a Daemon before v0.15.0 says to a request with a field it does not know.
+const unknownField = "unavailable (요청 형식을 확인하세요.)";
+
+// The Daemon can be rolled back while OpenCode still runs this file. It is asked
+// the way it knows then, about the parts of the command alone.
+export const checkProjectScope = async (origin, call) => {
+  const signal = AbortSignal.timeout(4000);
+  const ask = (request) => callNativeBroker("/native/project-scope", "unavailable", request, undefined, signal);
+  const result = await ask({ ...origin, ...call });
+  return result === unknownField ? ask(origin) : result;
+};

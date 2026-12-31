@@ -66,8 +66,8 @@ func faultDo(t *testing.T, client *http.Client, method, url string) (*http.Respo
 func TestNativeTransportWrapsOnlyWithFaultControl(t *testing.T) {
 	previous := nativeFaults.Swap(nil)
 	t.Cleanup(func() { nativeFaults.Store(previous) })
-	if _, ok := nativeTransport("p").(*http.Transport); !ok {
-		t.Fatal("operating instances must keep the plain transport")
+	if _, ok := nativeTransport("p").(nativeConnections); !ok {
+		t.Fatal("operating instances must keep the plain connections")
 	}
 	c := &nativeFaultControl{}
 	nativeFaults.Store(c)

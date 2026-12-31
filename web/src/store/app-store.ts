@@ -1113,6 +1113,11 @@ function openStream() {
     if (data !== undefined) emit(listeners.detail, data as SessionDetailNotice);
   });
 
+  // The mark is kept with the conversation, so reading that again shows it.
+  on("auto-answer", (data) => {
+    if (record(data) && typeof data.session === "string") emit(listeners.detail, { key: data.session });
+  });
+
   on("surface", (data) => {
     if (data !== undefined) emit(listeners.surface, data as { session: string; id: string });
   });
@@ -1157,7 +1162,7 @@ function openStream() {
   on("boundary", (data) => {
     if (!record(data)) return;
     const { attention, refreshAttention } = useAppStore.getState();
-    if (data.transfer === true || attention.some((item) => item.boundaryTarget && item.project === data.project)) {
+    if (data.transfer === true || attention.some((item) => item.boundary && item.project === data.project)) {
       void refreshAttention();
     }
     emit(listeners.boundary, {

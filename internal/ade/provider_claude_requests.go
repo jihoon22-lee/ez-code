@@ -84,6 +84,7 @@ func (a *claudeAdapter) asks(p *claudeProcess, id string, r obj) {
 		q.reply = claudePlanned(card, r, payload)
 	default:
 		q.kind, q.reply = "permission", c.approval(card, r, payload, a.home, paths, made, grant)
+		object(payload["reach"])["placeOnly"] = p.placeOnly(r)
 	}
 	// The Daemon offers no answer to a request it cannot read, and Claude Code
 	// would wait for ever.

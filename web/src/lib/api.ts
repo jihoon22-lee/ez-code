@@ -25,6 +25,7 @@ export type ApiErrorCode =
   | "project-untrusted"
   | "project-path-wide"
   | "project-boundary"
+  | "access-unsaved"
   | "project-scope-unverified"
   | "provider-offline"
   | "budget-auto-paused"

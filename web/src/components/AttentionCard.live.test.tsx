@@ -3,7 +3,7 @@ import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { componentFixture, input, key, pending, provider, session, type Call } from "../../tests/component-fixture";
 import { ALWAYS_CONFIRM_DELAY_MS } from "../lib/permission-hotkeys";
-import { BOUNDARY_TERMS, PROJECT_GRANTS_FEATURE } from "../lib/project-boundary";
+import { BOUNDARY_TERMS } from "../lib/project-boundary";
 import type { AttentionItem } from "../lib/types";
 import { useAppStore } from "../store/app-store";
 import { attentionDraftKey, readAttentionDraft } from "../store/attention-drafts";
@@ -162,12 +162,17 @@ it("identifies each session opener when two cards have the same title", async ()
   expect(writes()).toHaveLength(0);
 });
 
-it("shows the intended project and submits only the offered session decision", async () => {
+// The basic check goes by the text of a command: nobody knows whether it uses the project it names.
+const overlap: AttentionItem = {
+  ...request, title: "shell", resources: ["cat /work/api/a"], boundary: "project", boundaryProject: "작업 전체",
+  boundaryReason: "명령에 ‘작업 전체’ 프로젝트의 폴더 이름이 들어 있어 확인합니다.", decisions: ["once", "session", "reject"],
+};
+
+it("shows why a command is asked about without claiming that it uses another project", async () => {
   const open = vi.fn();
-  const scoped: AttentionItem = { ...request, boundary: "project", boundaryProject: "다른 폴더",
-    prompt: " 변경\n +새 내용\n -이전 내용", resources: ["/test/notes"], decisions: ["once", "session", "reject"] };
-  await render(<AttentionCard item={scoped} onOpenSession={open} />);
-  expect(text()).toContain("다른 폴더");
+  await render(<AttentionCard item={overlap} onOpenSession={open} />);
+  expect(get('[data-boundary="project"]').textContent).toBe(overlap.boundaryReason);
+  expect(text()).not.toContain("프로젝트를 쓰려고 합니다");
   expect(document.querySelector("[data-always-arm]")).toBeNull();
   await click("세션 열기");
   expect(open).toHaveBeenCalledOnce();
@@ -175,45 +180,10 @@ it("shows the intended project and submits only the offered session decision", a
   expect(writes()[0].body.action).toBe("session");
 });
 
-const projectCard: AttentionItem = {
-  ...request, title: "shell", resources: ["cat /library/a"], boundary: "project", boundaryProject: "공통 라이브러리",
-  decisions: ["once", "session", "project", "reject"],
-  boundaryTarget: { project: "library", workspace: "b", directory: "/library", action: "shell" },
-};
-
-it("binds a permanent decision to the displayed target and explicitly selected actions", async () => {
-  vi.useFakeTimers();
-  useAppStore.setState({ features: [PROJECT_GRANTS_FEATURE] });
-  await show(projectCard, true);
-  expect(text()).not.toContain(BOUNDARY_TERMS.everywhere);
-  await click(BOUNDARY_TERMS.project);
-  const scope = get('[data-boundary="confirm-project"]');
-  expect(scope.textContent).toContain("공통 라이브러리");
-  expect(scope.textContent).toContain("/library");
-  const [files, shell] = scope.querySelectorAll<HTMLInputElement>("input");
-  expect(files!.checked).toBe(false);
-  expect(shell!.checked && shell!.disabled).toBe(true);
-  await click("허용하고 기억");
-  await key(document.body, "y");
-  expect(writes()).toHaveLength(0);
-  await click(files!);
-  await act(async () => { vi.advanceTimersByTime(ALWAYS_CONFIRM_DELAY_MS + 10); });
-  await click("허용하고 기억");
-  expect(writes().map((c) => c.body)).toEqual([
-    { action: "project", epoch: "ep", version: "one", grantFiles: true, grantShell: true },
-  ]);
-});
-
-it("never offers a permanent grant without v2 and disarms when an approval changes", async () => {
-  await show(projectCard);
-  expect(text()).not.toContain(BOUNDARY_TERMS.project);
-  useAppStore.setState({ features: [PROJECT_GRANTS_FEATURE] });
-  await show(projectCard);
-  await click(BOUNDARY_TERMS.project);
-  await show({ ...projectCard, version: "two", boundaryTarget: undefined, decisions: ["once", "reject"] });
-  expect(text()).not.toContain("허용하고 기억");
-  expect(text()).not.toContain(BOUNDARY_TERMS.project);
-  expect(writes()).toHaveLength(0);
+it("says why the Daemon left a request that is only about allowed projects to the user", async () => {
+  await show({ ...request, boundaryHeld: "허락한 프로젝트만 쓰지만, 다른 플러그인이 물었을 수도 있어 대신 답하지 않았습니다." });
+  expect(get('[data-boundary="project"]').textContent).toContain("대신 답하지 않았습니다");
+  expect(text()).toContain("항상 허용…");
 });
 
 it("does not send twice while waiting for the reply", async () => {
@@ -262,24 +232,9 @@ it("uses the request's own scope for temporary permissions and does not guess th
   expect(text()).toContain("유지 기간은 해당 CLI가 정합니다.");
 });
 
-it("shows what a directory request still needs without extending the shell grant", async () => {
-  useAppStore.setState({ features: [PROJECT_GRANTS_FEATURE] });
-  await show({ ...projectCard, title: "external_directory", boundaryExisting: "shell",
-    boundaryTarget: { ...projectCard.boundaryTarget!, action: "files" } });
-  expect(text()).toContain("이미 허용한 작업 · 셸 명령");
-  expect(text()).toContain("다른 작업 폴더로 이동");
-  await click(BOUNDARY_TERMS.project);
-  const toggles = Array.from(get('[data-boundary="confirm-project"]').querySelectorAll<HTMLInputElement>("input"));
-  expect(toggles).toHaveLength(2);
-  expect(toggles.every((el) => el.disabled && el.checked)).toBe(true);
-  await click("취소");
-  await click("거절");
-  expect(writes().map((r) => r.body.action)).toEqual(["reject"]);
-});
-
 it("explains only live shortcuts and answers only the first request when IDs overlap", async () => {
   useUI.setState({ attentionOpen: true });
-  useAppStore.setState({ attention: [projectCard, { ...request, session: "other" }] });
+  useAppStore.setState({ attention: [overlap, { ...request, session: "other" }] });
   await render(<AttentionModal />);
   expect(text()).toContain("S(이 세션에서 허용)");
   expect(text()).not.toContain("A(");
@@ -293,6 +248,10 @@ it("explains only live shortcuts and answers only the first request when IDs ove
   expect(permissionHint({ ...request, decisions: ["once", "reject"] })).toBe(" 첫 권한 요청 단축키 · Y(이번만 허용) · N(거절)");
   expect(permissionHint({ ...request, decisions: ["reject"] })).toBe(" 첫 권한 요청 단축키 · N(거절)");
   expect(permissionHint({ ...request, decisions: ["project"] })).toBe("");
+  const target = { boundary: "project", boundaryTargets: [{ id: "b", name: "B" }] };
+  expect(permissionHint({ ...request, ...target, decisions: ["access", "once", "session", "project", "reject"] }))
+    .toBe(" 첫 권한 요청 단축키 · Y(이번만 허용) · A(허용하고 기억) · N(거절)");
+  expect(permissionHint({ ...request, boundary: "project", decisions: ["unknown", "once", "reject"] })).toContain("A(앞으로 묻지 않기)");
   expect(permissionHint(form)).toBe("");
   expect(permissionHint(undefined)).toBe("");
 });

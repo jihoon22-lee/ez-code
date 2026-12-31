@@ -37,6 +37,9 @@ type AttentionRequest struct {
 	// Server is the MCP server that asks for input, Prompt what it asks.
 	Server string `json:"server,omitempty"`
 	Prompt string `json:"prompt,omitempty"`
+	// Called is what OpenCode is about to do. Its own words are the parts of a
+	// command, or the folder of a file.
+	Called *attentionCall `json:"called,omitempty"`
 	// Unsure: OpenCode did not say which session the request is for, and
 	// another running one may have caused it (attention_global.go).
 	Unsure         bool   `json:"unsure,omitempty"`
@@ -46,13 +49,39 @@ type AttentionRequest struct {
 	answerFields   []obj
 	hiddenDefaults obj
 
-	// A precise hook can bind consent to one registered destination.
-	Boundary        string              `json:"boundary,omitempty"`
+	// Boundary is "project" when the request has to do with other registered
+	// Projects (attention_boundary.go). BoundaryTargets are those it uses and the
+	// user has not allowed. BoundaryUnknown says that nobody can tell which
+	// folders it uses, and BoundaryExpression what makes it so.
+	Boundary           string            `json:"boundary,omitempty"`
+	BoundaryTargets    []BoundaryProject `json:"boundaryTargets,omitempty"`
+	BoundaryUnknown    bool              `json:"boundaryUnknown,omitempty"`
+	BoundaryExpression string            `json:"boundaryExpression,omitempty"`
+	BoundaryReason     string            `json:"boundaryReason,omitempty"`
+	// BoundaryInside are more of them that lie in the folder it opens.
+	BoundaryInside []BoundaryProject `json:"boundaryInside,omitempty"`
+	// BoundaryProject are the names in one line, and BoundaryTarget is what the
+	// answers "session" and "project" of a page before v0.15.0 allow.
 	BoundaryProject string              `json:"boundaryProject,omitempty"`
-	BoundaryReason  string              `json:"boundaryReason,omitempty"`
 	BoundaryTarget  *projectGrantTarget `json:"boundaryTarget,omitempty"`
-	scopeMessage    string
-	scopePaths      scopePaths
+	// BoundaryHeld is why the Daemon did not answer a request that is only about
+	// Projects the user allowed (attention_auto.go).
+	BoundaryHeld string `json:"boundaryHeld,omitempty"`
+
+	scopeMessage string     // of ez-code's own plugin, which raised the question
+	scopePaths   scopePaths // the files and folders it uses
+	command      bool       // it is about a command
+	placeOnly    bool       // it is about nothing but the place of the files
+	required     bool       // a policy of OpenCode's wants a person to answer
+}
+
+// attentionCall is the use of a tool that a request is about.
+type attentionCall struct {
+	Tool string `json:"tool"`
+	// Input is the whole command, or the file or folder. Dir is where a command
+	// starts, when it says so.
+	Input string `json:"input"`
+	Dir   string `json:"dir,omitempty"`
 }
 
 type AttentionReply struct {
@@ -162,7 +191,9 @@ func (p *Provider) attentionRequests(ctx context.Context) ([]AttentionRequest, e
 			}
 			switch kind {
 			case "permission":
+				request.required = object(data["metadata"])["required"] == true
 				p.normalizeAttentionPermission(&request, data)
+				p.readScope(ctx, &request, data)
 			case "form":
 				normalizeAttentionFields(&request, data)
 				switch about := object(data["metadata"]); about["kind"] {
@@ -239,15 +270,6 @@ func (p *Provider) normalizeAttentionPermission(request *AttentionRequest, data 
 		return
 	}
 	request.Title, request.Resources = title, resources
-	if p.scopeHook != nil {
-		switch m := str(data["message"]); m {
-		case scopeAsked, scopeUnavailable:
-			request.scopeMessage = m
-		}
-		if p.hasScopeHook() || request.scopeMessage != "" {
-			request.scopePaths = resolveScopePaths(p.workspace, title, resources)
-		}
-	}
 	request.Decisions = []string{"once", "reject"}
 	if saved, ok := attentionResources(data["save"]); ok && len(saved) != 0 {
 		request.SaveResources = saved

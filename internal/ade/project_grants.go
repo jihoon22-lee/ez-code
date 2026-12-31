@@ -25,10 +25,22 @@ type projectGrant struct {
 	Created    int64  `json:"created"`
 }
 
+// boundaryCheck is how one Provider looks at the folders of a request in the
+// Workspaces of a Project: "active" with the plugin, which knows the folders a
+// command uses, "basic" by the rules, which go by its text, and "pending"
+// where nothing has run since the Provider started.
+type boundaryCheck struct {
+	Provider  string            `json:"provider"`
+	Active    int               `json:"active"`
+	Basic     int               `json:"basic"`
+	Pending   int               `json:"pending"`
+	Locations map[string]string `json:"locations" ts:"Record<string, 'active' | 'basic' | 'pending'>"`
+}
+
 // Status of the last verified rules per location. Reading settings never
 // loads the location or activates plugins in an untrusted repository.
-func (s *State) projectGrantChecksLocked(project Project) []obj {
-	var checks []obj
+func (s *State) projectGrantChecksLocked(project Project) []boundaryCheck {
+	checks := []boundaryCheck{}
 	for _, id := range slices.Sorted(maps.Keys(s.providers)) {
 		p := s.providers[id]
 		if p.Protocol != protocolOpenCodeV2 || !s.health[id].API {
@@ -55,7 +67,7 @@ func (s *State) projectGrantChecksLocked(project Project) []obj {
 				basic++
 			}
 		}
-		checks = append(checks, obj{"provider": id, "active": active, "basic": basic, "pending": len(project.Workspaces) - active - basic, "locations": locations})
+		checks = append(checks, boundaryCheck{id, active, basic, len(project.Workspaces) - active - basic, locations})
 	}
 	return checks
 }
@@ -80,7 +92,7 @@ func (s *State) projectGrantCovers(ctx context.Context, row Session, owner scope
 	return false
 }
 
-func (s *State) validProjectTarget(p *Provider, req AttentionRequest) bool {
+func (s *State) validProjectTarget(ctx context.Context, p *Provider, req AttentionRequest) bool {
 	t := req.BoundaryTarget
 	if t == nil || t.Project == p.projectID || p.Protocol != protocolOpenCodeV2 || req.scopeMessage != scopeAsked || !p.hasScopeHook() || req.Unsure {
 		return false
@@ -92,7 +104,7 @@ func (s *State) validProjectTarget(p *Provider, req AttentionRequest) bool {
 	if !ok || row.ReadOnlyReview || row.Project != p.projectID || row.Workspace != p.workspaceID || row.StorageScope != p.storageScope || !registered || ws.Directory != t.Directory {
 		return false
 	}
-	fresh := resolveScopePaths(p.workspace, req.Title, req.Resources)
+	fresh := p.scopeOf(req, p.calledWith(ctx, req.toolCall()))
 	if fresh.uncertain || fresh.pattern || !slices.Equal(req.scopePaths.paths, fresh.paths) {
 		return false
 	}
@@ -104,7 +116,7 @@ func (s *State) validProjectTarget(p *Provider, req AttentionRequest) bool {
 // The INSERT checks the registration in the same statement as the write,
 // including when the other Project is concurrently being removed.
 func (s *State) rememberProjectGrant(ctx context.Context, p *Provider, req AttentionRequest, reply AttentionReply) error {
-	if !s.validProjectTarget(p, req) || validateAttentionReply(req, reply) != nil || reply.Action != "project" {
+	if !s.validProjectTarget(ctx, p, req) || validateAttentionReply(req, reply) != nil || reply.Action != "project" {
 		return errBoundaryGrant
 	}
 	t := req.BoundaryTarget
@@ -145,26 +157,9 @@ func (s *State) projectGrantRoutes(mux *http.ServeMux) {
 			http.NotFound(w, r)
 			return
 		}
-		rows, err := s.registry.db.QueryContext(r.Context(), `SELECT g.id,g.project,g.provider,g.target,p.name,g.workspace,g.directory,g.files,g.shell,g.created
-			FROM project_boundary_grants g JOIN projects p ON g.target=p.id JOIN workspaces w ON g.workspace=w.id AND w.project=p.id AND w.directory=g.directory
-			WHERE g.project=? ORDER BY g.created DESC,g.id`, project)
-		const failed = "프로젝트 접근 권한을 읽지 못했습니다."
+		grants, err := s.projectGrantsOf(r.Context(), project)
 		if err != nil {
-			http.Error(w, failed, 500)
-			return
-		}
-		defer rows.Close()
-		grants := []projectGrant{}
-		for rows.Next() {
-			var g projectGrant
-			if err := rows.Scan(&g.ID, &g.Project, &g.Provider, &g.Target, &g.TargetName, &g.Workspace, &g.Directory, &g.Files, &g.Shell, &g.Created); err != nil {
-				http.Error(w, failed, 500)
-				return
-			}
-			grants = append(grants, g)
-		}
-		if rows.Err() != nil {
-			http.Error(w, failed, 500)
+			http.Error(w, "프로젝트 접근 권한을 읽지 못했습니다.", 500)
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")

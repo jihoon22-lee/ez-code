@@ -1,0 +1,265 @@
+package ade
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"ez-code/internal/shellpaths"
+)
+
+// hook asks the Daemon what the plugin asks it, and returns the answer.
+func (f *scopeFixture) hook(body obj) string {
+	f.t.Helper()
+	sent := obj{"session": f.row.Native, "directory": f.w1, "action": "shell", "message": "msg_1", "call": "call_1"}
+	for key, value := range body {
+		sent[key] = value
+	}
+	if command, ok := sent["command"]; ok && sent["resources"] == nil {
+		sent["resources"] = []any{command}
+	}
+	raw, err := json.Marshal(sent)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	broker := &surfaceBroker{state: f.s}
+	broker.nativeProjectScope(w, httptest.NewRequest(http.MethodPost, "/native/project-scope", strings.NewReader(string(raw))), f.p, "")
+	var answer struct{ Text string }
+	if w.Code != http.StatusOK {
+		return http.StatusText(w.Code)
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &answer); err != nil {
+		f.t.Fatal(err)
+	}
+	return answer.Text
+}
+
+// nest registers Project c in a folder of Project b.
+func (f *scopeFixture) nest() string {
+	f.t.Helper()
+	inside := filepath.Join(f.b1, "vendor")
+	if err := os.MkdirAll(inside, 0o700); err != nil {
+		f.t.Fatal(err)
+	}
+	for _, statement := range []string{"INSERT INTO projects(id,name,directory,repository) VALUES('c','C',?,'')", "INSERT INTO workspaces(id,project,directory,git_common) VALUES('c1','c',?,'')"} {
+		if _, err := f.s.registry.db.Exec(statement, inside); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	f.s.mu.Lock()
+	f.s.projects["c"] = Project{ID: "c", Name: "C", Directory: inside, Workspaces: []Workspace{{ID: "c1", Directory: inside}}}
+	f.s.mu.Unlock()
+	f.s.projectsChanged()
+	return inside
+}
+
+func TestTheHookAsksForWhatIsNotAllowedYet(t *testing.T) {
+	f := newHookFixture(t)
+	f.p.calls = &callMemory{}
+	inside := f.nest()
+	if err := os.Symlink(f.b1, filepath.Join(f.w1, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	in := func(command string) string {
+		return strings.NewReplacer("OWN", f.w1, "TREE", f.w2, "OTHER", f.b1, "INSIDE", inside).Replace(command)
+	}
+	// What each command is answered with: nothing allowed, then b, then what
+	// nobody can tell, then both.
+	for _, tt := range []struct{ command, want string }{
+		{`cat a.md TREE/b.md ~/c.md`, "pass pass pass pass"},
+		{`cat OTHER/a.md`, "ask pass ask pass"},
+		{`cd OTHER && cat a.md`, "ask pass ask pass"},
+		{`cat alias/a.md`, "ask pass ask pass"},
+		{`cat OTHER/a.md INSIDE/b.md`, "ask ask ask ask"},
+		{`cat INSIDE/b.md`, "ask ask ask ask"},
+		{`cat "$X"`, "ask ask pass pass"},
+		{`cat "$X" OTHER/a.md`, "ask ask ask pass"},
+		{`cat "$X" INSIDE/a.md`, "ask ask ask ask"},
+		// Programs and sentences in a command name a folder as well.
+		{`python3 -c "print(open('OTHER/a.md').read())"`, "ask pass ask pass"},
+		{"python3 - <<'EOF'\nimport os\nos.remove('OTHER/a.md')\nEOF", "ask pass ask pass"},
+		{"node -e 'fetch(\"file://OTHER/a.md\")'", "ask pass ask pass"},
+		{`node -e 'read("\/x"); read("` + strings.ReplaceAll(f.b1, "/", `\/`) + `\/a.md")'`, "ask pass ask pass"},
+		{`perl -e 'unlink("INSIDE/a.md\n")'`, "ask ask ask ask"},
+		{`python3 -c "print('https://example.com/a', 'src/b')"`, "pass pass pass pass"},
+		// A document that is only written is no program.
+		{"cat > a.md <<'EOF'\nsee OTHER/a.md\nEOF", "pass pass pass pass"},
+	} {
+		var got []string
+		for _, allowed := range [][2]bool{{false, false}, {true, false}, {false, true}, {true, true}} {
+			if allowed[0] {
+				f.allow("a", accessUse, "b")
+			}
+			if allowed[1] {
+				f.allow("a", accessUnknown, "")
+			}
+			got = append(got, f.hook(obj{"command": in(tt.command)}))
+			for _, given := range [][2]string{{"b", accessUse}, {"", accessUnknown}} {
+				if _, err := f.s.revokeAccess(t.Context(), "a", given[0], given[1]); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if strings.Join(got, " ") != tt.want {
+			t.Errorf("%s\n  got  %v\n  want %s", tt.command, got, tt.want)
+		}
+	}
+	// The other direction, and the file tools.
+	f.allow("b", accessUse, "a")
+	for _, tt := range []struct{ action, resource, want string }{
+		{"read", "alias/a.md", "ask"}, {"edit", "a.md", "pass"}, {"external_directory", f.b1 + "/*", "ask"}, {"external_directory", f.w2 + "/*", "pass"},
+	} {
+		if got := f.hook(obj{"action": tt.action, "resources": []any{tt.resource}}); got != tt.want {
+			t.Errorf("%s %s: %s, want %s", tt.action, tt.resource, got, tt.want)
+		}
+	}
+	f.allow("a", accessUse, "b")
+	f.allow("a", accessUnknown, "")
+	for _, tt := range []struct{ action, resource, want string }{
+		{"read", "alias/a.md", "pass"}, {"external_directory", f.b1 + "/*", "pass"}, {"external_directory", inside + "/*", "ask"},
+		// The consent for what nobody can tell is one for commands.
+		{"external_directory", "*", "ask"},
+	} {
+		if got := f.hook(obj{"action": tt.action, "resources": []any{tt.resource}}); got != tt.want {
+			t.Errorf("allowed, %s %s: %s, want %s", tt.action, tt.resource, got, tt.want)
+		}
+	}
+	// A review that may only read has no consents.
+	f.s.mu.Lock()
+	row := f.s.sessions[f.row.Key]
+	row.ReadOnlyReview = true
+	f.s.sessions[f.row.Key] = row
+	f.s.mu.Unlock()
+	if got := f.hook(obj{"command": "ls"}); got != http.StatusText(http.StatusConflict) {
+		t.Fatalf("a review was answered %q", got)
+	}
+	paths := resolveScopePaths(shellpaths.Place{Dir: f.w1}, "shell", []string{"cat " + f.b1 + `/a "$X"`})
+	if targets, unknown := f.s.boundaryNeeds(t.Context(), asker{row, row.Key}, "shell", paths, nil, true); len(targets) != 1 || !unknown {
+		t.Fatalf("a review used the consents: %v %v", targets, unknown)
+	}
+}
+
+// OpenCode names the parts of a command without the "cd" between them.
+func TestTheHookNeverTakesThePartsOfACommandForAllOfIt(t *testing.T) {
+	f := newHookFixture(t)
+	f.p.calls = &callMemory{}
+	name := filepath.Base(f.b1)
+	if got := f.hook(obj{"resources": []any{"cat a.md"}, "call": "call_9"}); got != "ask" {
+		t.Fatalf("a command that nobody knows was answered %q", got)
+	}
+	// The plugin forgot it: it is in the message.
+	f.native.mu.Lock()
+	f.native.messages = map[string][]obj{f.row.Native: {{"id": "msg_1", "type": "assistant", "content": []any{
+		obj{"type": "text", "text": "look"},
+		obj{"type": "tool", "id": "call_1", "name": "shell", "state": obj{"status": "running", "input": obj{"command": "cd " + f.b1 + "/.. && cat " + name + "/a.md"}}},
+		obj{"type": "tool", "id": "call_2", "name": "shell", "state": obj{"status": "running", "input": obj{"command": "cat a.md", "workdir": f.b1}}},
+		obj{"type": "tool", "id": "call_3", "name": "shell", "state": obj{"status": "running", "input": obj{"command": "cd src && cat a.md"}}},
+	}}}}
+	f.native.mu.Unlock()
+	for call, want := range map[string]string{"call_1": "ask", "call_2": "ask", "call_3": "pass", "call_4": "ask"} {
+		if got := f.hook(obj{"resources": []any{"cat " + name + "/a.md"}, "call": call}); got != want {
+			t.Errorf("%s was answered %q, want %q", call, got, want)
+		}
+	}
+	// With the parts alone, or nothing at all, it stays a question also when
+	// the message cannot be read.
+	if got := f.hook(obj{"resources": []any{"cat a.md"}, "message": "", "call": ""}); got != "ask" {
+		t.Fatalf("answered %q", got)
+	}
+}
+
+func TestWhatIsAllowedOnceIsForOneCall(t *testing.T) {
+	f := newHookFixture(t)
+	f.p.calls = &callMemory{}
+	command := "cat " + f.b1 + `/a.md "$X"`
+	if got := f.hook(obj{"command": command, "workdir": f.w1}); got != "ask" {
+		t.Fatalf("answered %q", got)
+	}
+	call := toolCall{f.row.Native, "msg_1", "call_1"}
+	if known := f.p.calls.get(call); known.command != command || known.workdir != f.w1 {
+		t.Fatalf("the question is asked without its command: %+v", known)
+	}
+	undo := f.p.calls.allow(call, "b")
+	if got := f.hook(obj{"command": command}); got != "ask" {
+		t.Fatal("what nobody can tell was not asked about")
+	}
+	undoUnknown := f.p.calls.allow(call, "b", "")
+	if got := f.hook(obj{"command": command}); got != "pass" {
+		t.Fatalf("asked again in the same call: %q", got)
+	}
+	for _, other := range []obj{{"call": "call_2"}, {"message": "msg_2"}} {
+		other["command"] = command
+		if got := f.hook(other); got != "ask" {
+			t.Fatalf("another call was answered %q", got)
+		}
+	}
+	// An answer that was not delivered takes back what it gave, and no more.
+	undoUnknown()
+	if known := f.p.calls.get(call); !slices.Equal(known.once, []string{"b"}) {
+		t.Fatalf("left %q", known.once)
+	}
+	undo()
+	if known := f.p.calls.get(call); len(known.once) != 0 || known.command != command {
+		t.Fatalf("left %+v", known)
+	}
+}
+
+// What is written in a program can have a sign or an option in front of it.
+func TestFoldersNamedInAText(t *testing.T) {
+	named, all := namedIn([]string{`cc -I/opt/one -L/opt/two "@/opt/three/x" see /opt/four. //opt/five https://host/opt/six ./a/b src/c ~/d "\/opt\/seven\/x" '/opt/eight\n' 경로는/opt/nine`})
+	if !all {
+		t.Error("some were not looked at")
+	}
+	for _, path := range []string{"/opt/one", "/opt/two", "/opt/three/x", "/opt/four", "/opt/five", "/opt/seven/x", "/opt/eight", "/opt/nine"} {
+		if !slices.Contains(named, path) {
+			t.Errorf("%s was not found in %q", path, named)
+		}
+	}
+	for _, path := range []string{"/opt/six", "/b", "/c", "/d"} {
+		if slices.Contains(named, path) {
+			t.Errorf("%s is no absolute path", path)
+		}
+	}
+	// Those of a registered folder are found wherever they are written.
+	st := newProjectScopeState()
+	st.index([]scopeProject{{id: "a", directories: []string{"/work/a"}}, {id: "b", directories: []string{"/work/b c"}},
+		{id: "d", directories: []string{"/work/d"}}, {id: "e", directories: []string{"/work/d/e"}}, {id: "f", directories: []string{"/work/F Inc."}}})
+	for text, want := range map[string]string{
+		"open('/work/b c/x')":    "b /work/b c/x",
+		"s/x/y/w/work/d/out":     "d /work/d/out",
+		`print "x\n/work/d/x\n"`: "d /work/d/x",
+		`{"at":"\/work\/d\/x"}`:  "d /work/d/x",
+		"see /work/d.":           "d /work/d",
+		"/work/d/e/x":            "e /work/d/e/x",
+		"/work/dd/x":             "",
+		"/work/d-2 /work/d.old":  "",
+		"/work/d${p}/x":          "d /work/d",
+		"q#/work/b c#":           "b /work/b c",
+		"/work/d에 있습니다":          "d /work/d",
+		"see /work/F Inc.":       "f /work/F Inc.",
+		"/work/a/x /work/x":      "",
+	} {
+		got := []string{}
+		for _, use := range st.foreignUsesLocked("a", scopePaths{texts: []string{text}}) {
+			got = append(got, use.owner.id+" "+use.path)
+		}
+		if strings.Join(got, ", ") != want {
+			t.Errorf("%s: found %q, want %q", text, got, want)
+		}
+	}
+	// So many that it is not known where they lead to.
+	var many strings.Builder
+	for i := range 600 {
+		fmt.Fprintf(&many, "/opt/%d\n", i)
+	}
+	if paths := resolveScopePaths(shellpaths.Place{Dir: "/work/a"}, "shell", []string{"python3 -c '" + many.String() + "'"}); !paths.uncertain {
+		t.Error("paths that were not looked at are not known")
+	}
+}

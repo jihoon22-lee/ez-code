@@ -277,20 +277,22 @@ func claudeWithin(dir, path string) bool {
 	return err == nil && filepath.IsLocal(rel)
 }
 
-// foreign is the folder of another Project a path is in, whether or not the
-// user lets the session read there. The Daemon has the session's rules name
-// those folders, the deepest last.
+// foreign is the folder of another Project a path is in, one that the user has
+// not let this one use, whether or not they let the session read there. The
+// Daemon has the session's rules name the folders of both kinds, the deepest
+// last.
 func (c *claudeChat) foreign(path string) string {
 	for _, v := range slices.Backward(c.permissions) {
 		rule := object(v)
 		dir, ok := strings.CutSuffix(str(rule["resource"]), "/*")
-		if !ok || rule["action"] != "external_directory" || !claudeWithin(dir, path) {
-			continue
-		}
-		if rule["effect"] == "ask" {
+		switch {
+		case !ok || !claudeWithin(dir, path):
+		case rule["action"] == scopeUsable:
+			return ""
+		case rule["action"] != "external_directory":
+		case rule["effect"] == "ask":
 			return dir
-		}
-		if claudeWithin(dir, c.dir) {
+		case claudeWithin(dir, c.dir):
 			return "" // the session's own folder, below that of another Project
 		}
 	}
@@ -334,7 +336,8 @@ func claudeOpens(home, dir, pattern string) string {
 func (c *claudeChat) names(home string, input any) (found []string) {
 	forms := map[string]string{c.dir: c.dir}
 	for _, v := range c.permissions {
-		if dir, ok := strings.CutSuffix(str(object(v)["resource"]), "/*"); ok && object(v)["action"] == "external_directory" {
+		rule := object(v)
+		if dir, ok := strings.CutSuffix(str(rule["resource"]), "/*"); ok && (rule["action"] == "external_directory" || rule["action"] == scopeUsable) {
 			forms[dir] = dir
 		}
 	}
@@ -533,6 +536,11 @@ func (c *claudeChat) approval(card *claudeCard, r, payload obj, home string, pat
 	}
 	card.add("모델의 설명", about)
 	card.into(payload)
+	reach := obj{"directory": c.dir, "paths": paths}
+	if payload["action"] == "shell" {
+		reach["commands"] = []string{command}
+	}
+	payload["reach"] = reach
 	if len(grant.words) > 0 {
 		payload["save"] = grant.words
 	}
@@ -587,6 +595,49 @@ func (c *claudeChat) given(card *claudeCard, r obj, files, made bool) {
 	if !files {
 		card.add("도구의 설명", str(r["description"]))
 	}
+}
+
+// placeOnly reports whether Claude Code asks about nothing but the place of the
+// files: what the tool does there it would do in the session's own folder
+// without a question. It names one reason of several, so a rule of ez-code's
+// counts only when nobody else has one for such a tool, and never for a change:
+// that can be to a file Claude Code guards by itself. Called with
+// claudeAdapter.mu held.
+func (p *claudeProcess) placeOnly(r obj) bool {
+	away := r["decision_reason_type"] == "workingDir"
+	ours := func(tools ...string) bool {
+		return r["decision_reason_type"] == "rule" && r["decision_reason_rule_source"] == "flagSettings" && p.guards != nil &&
+			!slices.ContainsFunc(p.guards, func(tool string) bool { return slices.Contains(tools, tool) || strings.Contains(tool, "*") })
+	}
+	mode := p.mode(p.launch.mode)
+	switch tool := str(r["tool_name"]); {
+	case slices.Contains(claudeReaders, tool):
+		return away || ours(claudeReaders...)
+	case slices.Contains(claudeWriters, tool):
+		return away && (mode == "acceptEdits" || mode == "bypassPermissions")
+	case slices.Contains(claudeShells, tool):
+		return mode == "bypassPermissions" && ours(claudeShells...)
+	}
+	return false
+}
+
+// claudeGuards are the tools that rules of the user's, the repository's or an
+// administrator's ask about, or nil when that is not known.
+func claudeGuards(settings obj) (tools []string) {
+	for _, v := range rows(settings["sources"]) {
+		source := object(v)
+		if tools == nil {
+			tools = []string{}
+		}
+		if source["source"] == "flagSettings" {
+			continue // ez-code's own
+		}
+		for _, rule := range rows(object(object(source["settings"])["permissions"])["ask"]) {
+			tool, _, _ := strings.Cut(str(rule), "(")
+			tools = append(tools, tool)
+		}
+	}
+	return tools
 }
 
 // claudeServerTool is a tool of an MCP server by the name of the server, as the
@@ -677,10 +728,11 @@ func claudeLasting(r obj, home, dir string) (g claudeGrant) {
 // Code's own permission rules. There asking wins over allowing wherever both
 // match, whatever their order; among the Daemon's the last one decides. A
 // folder that is allowed again later therefore gets no rule to ask. One that has
-// the session's own folder in it gets them for what lies beside that: with a
-// rule for all of it Claude Code would ask for every file. It does where no
-// pattern can tell the two apart. Monitor goes by the rules for Bash and takes
-// no pattern of its own, PowerShell does.
+// folders in it that the session may use, its own or those of a Project the user
+// allowed, gets them for what lies beside these: with a rule for all of it
+// Claude Code would ask for every file. It does where no pattern can tell them
+// apart, and for commands it always does. Monitor goes by the rules for Bash and
+// takes no pattern of its own, PowerShell does.
 //
 // Claude Code itself lets an agent write to other chats, and loads a skill
 // whose text runs commands. In the mode that asks nobody it refuses whatever a
@@ -698,18 +750,20 @@ func (c *claudeChat) rules(tools bool) obj {
 		switch {
 		case rule["action"] == "shell" && rule["effect"] == "ask":
 			ask = append(ask, "Bash("+resource+")", "PowerShell("+resource+")")
-		case rule["action"] != "external_directory" || !isDir:
+		case !isDir || rule["action"] != "external_directory" && rule["action"] != scopeUsable:
 		case rule["effect"] == "allow" && !claudeWithin(c.dir, dir):
-			if !claudePattern(dir) {
-				allow = append(allow, "Read(/"+dir+"/**)")
+			// The rest Claude Code asks about as it does in the session's own
+			// folder, or for the place alone (see placeOnly).
+			if read := "Read(/" + dir + "/**)"; !claudePattern(dir) && !slices.Contains(allow, read) {
+				allow = append(allow, read)
 			}
 		case rule["effect"] == "ask" && dir != c.dir && !slices.ContainsFunc(c.permissions[i+1:], func(v any) bool {
 			later := object(v)
 			above, ok := strings.CutSuffix(str(later["resource"]), "/*")
 			return ok && later["action"] == "external_directory" && later["effect"] == "allow" && claudeWithin(above, dir)
 		}):
-			if beside, ok := claudeBeside(dir, c.dir); ok {
-				for _, pattern := range beside {
+			if inner := c.usableBelow(dir); len(inner) > 0 {
+				for _, pattern := range claudeBeside(dir, inner...) {
 					ask = append(ask, "Read("+pattern+")", "Edit("+pattern+")")
 				}
 				continue
@@ -723,47 +777,101 @@ func (c *claudeChat) rules(tools bool) obj {
 	return obj{"ask": ask, "allow": append(allow, c.granted...)}
 }
 
+// usableBelow are the folders inside of dir that the session may use and that
+// patterns can tell from what is beside them. When its own is there and they
+// cannot, it is nothing.
+func (c *claudeChat) usableBelow(dir string) (inner []string) {
+	if claudeWithin(dir, c.dir) {
+		if !claudeTells(dir, c.dir) {
+			return nil
+		}
+		inner = append(inner, c.dir)
+	}
+	for _, v := range c.permissions {
+		rule := object(v)
+		if below, ok := strings.CutSuffix(str(rule["resource"]), "/*"); ok && rule["action"] == scopeUsable && claudeTells(dir, below) && !slices.Contains(inner, below) {
+			inner = append(inner, below)
+		}
+	}
+	return inner
+}
+
 // claudeSigns mean something in the pattern of a rule, and nothing takes that
 // from them.
 const claudeSigns = `*?[]\`
 
-// claudeBeside are the patterns for all that lies in outer but not in inner, a
-// folder below it. Claude Code knows no exception to a rule and no "none of
-// these letters", but a choice of letters: at each letter of the way down there
-// is a pattern for every other one. ok is false when a name on the way has a
-// sign that means something in a pattern, or one beyond what a choice can name.
-//
-// It takes no notice of case. So two names beside the way remain that no rule
-// can tell from it: the same one in other case, and one with a bracket or a
-// backslash in place of a "z".
-func claudeBeside(outer, inner string) (patterns []string, ok bool) {
-	below, err := filepath.Rel(outer, inner)
-	if err != nil || below == "." || !filepath.IsLocal(below) || strings.ContainsAny(inner, claudeSigns) ||
-		strings.ContainsFunc(inner, func(r rune) bool { return unicode.IsControl(r) || r >= 0xd7ff }) {
-		return nil, false
-	}
-	at := "/" + strings.TrimSuffix(outer, "/")
-	for _, name := range strings.Split(below, "/") {
-		for i, letter := range name {
-			patterns = append(patterns, at+"/"+name[:i]+claudeOthers(letter)+"*")
-			if i > 0 {
-				patterns = append(patterns, at+"/"+name[:i])
-			}
-		}
-		patterns = append(patterns, at+"/"+name+"?*")
-		at += "/" + name
-	}
-	return patterns, true
+// claudeTells reports whether claudeBeside can leave inner out of outer: no name
+// on the way has a sign that means something in a pattern, or one beyond what a
+// choice of letters can name.
+func claudeTells(outer, inner string) bool {
+	return outer != inner && claudeWithin(outer, inner) && !strings.ContainsAny(inner, claudeSigns) &&
+		!strings.ContainsFunc(inner, func(r rune) bool { return unicode.IsControl(r) || r >= 0xd7ff })
 }
 
-// claudeOthers is the choice of every letter but this one. A sign that means
+// claudeBeside are the patterns for all that lies in outer but in none of the
+// inner folders, which claudeTells apart from it. Claude Code knows no exception
+// to a rule and no "none of these letters", but a choice of letters: at each
+// letter of the ways down there is a pattern for every other one.
+//
+// It takes no notice of case. So two names beside a way remain that no rule can
+// tell from it: the same one in other case, and one with a bracket or a
+// backslash in place of a "z".
+func claudeBeside(outer string, inner ...string) (patterns []string) {
+	ways := map[string][]string{} // the folders below each one, by its first name
+	for _, dir := range inner {
+		if below, err := filepath.Rel(outer, dir); err == nil {
+			name, _, _ := strings.Cut(below, "/")
+			ways[name] = append(ways[name], dir)
+		}
+	}
+	names := slices.Sorted(maps.Keys(ways))
+	fold := func(s string) string { return strings.ToLower(strings.ToUpper(s)) }
+	// What a name can begin with, what comes next in one of them, and whether
+	// one ends there.
+	next, whole := map[string][]rune{}, map[string]bool{}
+	for _, name := range names {
+		for i, letter := range name {
+			next[fold(name[:i])] = append(next[fold(name[:i])], letter)
+		}
+		whole[fold(name)] = true
+	}
+	at, seen := "/"+strings.TrimSuffix(outer, "/")+"/", map[string]bool{}
+	for _, name := range names {
+		for i := 0; i <= len(name); i++ {
+			begun := fold(name[:i])
+			if i < len(name) && !utf8.RuneStart(name[i]) || seen[begun] {
+				continue
+			}
+			seen[begun] = true
+			if i > 0 && !whole[begun] {
+				patterns = append(patterns, at+name[:i])
+			}
+			if letters := next[begun]; len(letters) > 0 {
+				patterns = append(patterns, at+name[:i]+claudeOthers(letters...)+"*")
+			} else {
+				patterns = append(patterns, at+name+"?*")
+			}
+		}
+	}
+	for _, name := range names {
+		if dir := filepath.Join(outer, name); !slices.Contains(ways[name], dir) {
+			patterns = append(patterns, claudeBeside(dir, ways[name]...)...)
+		}
+	}
+	return patterns
+}
+
+// claudeOthers is the choice of every letter but these. A sign that means
 // something in a choice stands only between two others.
-func claudeOthers(letter rune) string {
-	leave := []rune{'-', '/', unicode.ToUpper(letter), unicode.ToLower(letter), 0x10000}
+func claudeOthers(letters ...rune) string {
+	leave := []rune{'-', '/', 0x10000}
+	for _, letter := range letters {
+		leave = append(leave, letter, unicode.ToUpper(letter), unicode.ToLower(letter))
+	}
 	slices.Sort(leave)
 	var out strings.Builder
 	out.WriteByte('[')
-	if letter != '-' {
+	if !slices.Contains(letters, '-') {
 		out.WriteByte('-') // it stands for itself only here
 	}
 	low := rune(1)

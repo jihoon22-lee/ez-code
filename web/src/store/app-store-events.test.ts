@@ -52,6 +52,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("has the conversation read again when a call in it was allowed without a question", () => {
+  const read = vi.fn();
+  const stop = streamBus.onDetail(read);
+  const es = open();
+  es.emit("auto-answer", { session: "pv~s1", message: "m", call: "c", reason: "access" });
+  es.emit("auto-answer", "cut short");
+  stop();
+  expect(read.mock.calls).toEqual([[{ key: "pv~s1" }]]);
+});
+
 describe("the progress of the work", () => {
   afterEach(() => {
     progressReplaced({});

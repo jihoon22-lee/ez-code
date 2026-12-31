@@ -1,0 +1,82 @@
+// The built app (web/dist) with a made-up world in it (screen-fixture.ts), for
+// specs that look at whole screens.
+import { expect, type Browser, type Request } from "@playwright/test";
+import { existsSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { screenReply, type ScreenWorld } from "./screen-fixture";
+
+export const ORIGIN = "http://ez-code.test";
+/** EZ_CODE_WEB_DIST names another build of the app. */
+const DIST = resolve(process.env.EZ_CODE_WEB_DIST ?? "dist");
+/** EZ_CODE_SCREEN_SHOTS names a folder for pictures of the screens. */
+const SHOTS = process.env.EZ_CODE_SCREEN_SHOTS;
+
+export const DESKTOP = { width: 1440, height: 900 };
+export const PHONE = { width: 390, height: 844 };
+
+export async function openScreen(browser: Browser, world: ScreenWorld, { phone = false, theme = "dark", ready, reply }: {
+  phone?: boolean;
+  theme?: "dark" | "light";
+  /** A button that is there once the session is drawn. */
+  ready: string;
+  /** Answers a request before the world does. */
+  reply?: (request: Request, url: URL) => unknown;
+}) {
+  if (!existsSync(join(DIST, "index.html"))) throw Error(`No built app in ${DIST}`);
+  const context = await browser.newContext({ viewport: phone ? PHONE : DESKTOP, isMobile: phone, hasTouch: phone, timezoneId: "Asia/Seoul", reducedMotion: "reduce" });
+  const page = await context.newPage();
+  const unanswered = new Set<string>();
+  await page.route("**/*", (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin !== ORIGIN) return route.abort();
+    if (/^\/(api|auth)\//.test(url.pathname)) {
+      const json = reply?.(request, url) ?? (request.method() === "GET" ? screenReply(world, url) : undefined);
+      if (json !== undefined) return route.fulfill({ json });
+      unanswered.add(`${request.method()} ${url.pathname}`);
+      return route.fulfill({ status: 404, json: { error: "not in screen-fixture.ts" } });
+    }
+    const file = join(DIST, url.pathname);
+    return route.fulfill({ path: existsSync(file) && statSync(file).isFile() ? file : join(DIST, "index.html") });
+  });
+  await page.addInitScript((state) => {
+    // An open stream that says nothing: the first reads are all there is.
+    class QuietEventSource extends EventTarget {
+      static CONNECTING = 0;
+      static OPEN = 1;
+      static CLOSED = 2;
+      readyState = 0;
+      onopen: ((event: Event) => void) | null = null;
+      onerror: ((event: Event) => void) | null = null;
+      url: string;
+      constructor(path: string | URL) {
+        super();
+        this.url = String(path);
+        window.setTimeout(() => {
+          if (this.readyState === QuietEventSource.CLOSED) return;
+          this.readyState = QuietEventSource.OPEN;
+          const event = new Event("open");
+          this.onopen?.(event);
+          this.dispatchEvent(event);
+        }, 10);
+      }
+      close() {
+        this.readyState = QuietEventSource.CLOSED;
+      }
+    }
+    window.EventSource = QuietEventSource as unknown as typeof EventSource;
+    localStorage.setItem("ez-code-ui-v5", JSON.stringify({ version: 1, state }));
+  }, {
+    theme, locale: "ko", leftSidebarOpen: !phone, rightSidebarOpen: !phone, rightTab: "git",
+    mainView: "session", layout: { left: { tabs: world.tabs, active: world.focus }, focused: "left" },
+  });
+  await page.goto(ORIGIN + "/", { waitUntil: "domcontentloaded" });
+  await expect(page.getByRole("button", { name: ready })).toBeVisible({ timeout: 30_000 });
+  await page.waitForLoadState("networkidle");
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForTimeout(500);
+  const shot = async (name: string) => {
+    if (SHOTS) await page.screenshot({ path: join(SHOTS, `${name}-${phone ? "phone" : "desktop"}${theme === "light" ? "-light" : ""}.png`) });
+  };
+  return { context, page, unanswered, shot };
+}

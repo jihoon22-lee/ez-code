@@ -150,6 +150,7 @@ type Provider struct {
 	// Provider the Daemon starts.
 	boundary  bool
 	scopeHook *workspaceHooks
+	calls     *callMemory // what the questions of its tools are about (tool_calls.go)
 	// ezTools: its agents have ez-code's own tools, those for tasks among them.
 	ezTools bool
 	// startDirectory is the folder the process was started in, when it was
@@ -289,7 +290,7 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 	}
 	p := &Provider{
 		Config: c, jobSupport: new(atomic.Int32), contextUsage: new(atomic.Int32), recovery: make(chan struct{}, 1), refreshRequests: make(chan *Provider, 8), catalog: new(atomic.Pointer[nativeCatalog]), workspace: workspace, startDirectory: workspace, password: token(), epoch: token()[:16], exited: make(chan struct{}),
-		logs: logs, requests: &uncontractedRequests{},
+		logs: logs, requests: &uncontractedRequests{}, calls: &callMemory{},
 		client: &http.Client{
 			Transport:     nativeTransport(c.ID),
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

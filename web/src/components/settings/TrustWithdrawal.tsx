@@ -47,7 +47,7 @@ export function TrustWithdrawal({ project }: { project: Project }) {
       {kind && choices.includes(kind) && (
         <div className="space-y-2 rounded-md bg-panel2 border border-border p-2.5">
           <p>{project.name}의 {label(kind)} 신뢰를 철회합니다. 이 설정을 읽는 Provider는 이 프로젝트와 그 아래 경로에서 다시 신뢰하기 전까지 작업을 시작할 수 없습니다.</p>
-          <p className="text-dim">프로젝트 등록, 대화, 작업과 프로젝트 간 접근 권한은 남습니다. 진행 중인 작업은 중단하지 않습니다.</p>
+          <p className="text-dim">프로젝트 등록, 대화, 작업과 다른 프로젝트를 쓰도록 한 허락은 남습니다. 진행 중인 작업은 중단하지 않습니다.</p>
           {kind === "repository" && external.length > 0 && (
             <p className="text-warning break-words">외부에서 관리하는 {external.join(", ")}의 설정 사용이 끝났는지 확인하려면 작업 종료 후 Provider 관리에서 해당 Provider를 중지하세요.</p>
           )}

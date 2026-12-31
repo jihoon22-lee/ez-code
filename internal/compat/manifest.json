@@ -12,7 +12,7 @@
         "latestVerified": "2.6.7",
         "maxMajorExclusive": 3
       },
-      "securityBoundaryPolicy": "공식 SHA-256 앵커 바이너리는 읽기 전용 Git 리뷰와 프로젝트 경계 검증을 자동으로 신뢰합니다. 그 밖의 OpenCode(중간·신규·사내 빌드)는 일반 기능만 /openapi.json 계약으로 자동 활성화하고, 보안 경계는 사용자가 Provider 설정에서 명시적으로 신뢰를 켤 때(같은 지원 메이저 내 권한 계약 통과 시) 활성화합니다.",
+      "securityBoundaryPolicy": "공식 SHA-256 앵커 바이너리는 읽기 전용 Git 리뷰와 프로젝트 경계 검증을 자동으로 신뢰합니다. 그 밖의 OpenCode(중간·신규·사내 빌드)는 일반 기능을 /openapi.json 계약으로 자동 활성화합니다. 프로젝트 경계 규칙도 똑같이 적용하지만 ‘미검증’으로 표시하며, 사용자가 Provider 설정에서 명시적으로 신뢰를 켤 때(같은 지원 메이저 내 권한 계약 통과 시) 검증된 것으로 보고 읽기 전용 Git 리뷰를 켭니다.",
       "anchors": [
         {
           "version": "2.2.5",
@@ -391,7 +391,7 @@
         "latestVerified": "1.12.0",
         "maxMajorExclusive": 2
       },
-      "securityBoundaryPolicy": "Pi는 격리된 CLI 워커 인자(읽기 전용 도구 정책)로 읽기 전용 리뷰를 적용하며, 프로젝트 경계 규칙은 등록된 도구·경로 범위에서 확인합니다.",
+      "securityBoundaryPolicy": "Pi는 스스로 승인을 묻지 않아 다른 Project를 쓰기 전에 묻지 않습니다. 사용자의 Pi 확장이 확인을 요청하면 그 글에 나온 다른 Project를 카드에 표시합니다. 읽기 전용 리뷰는 격리된 CLI 워커 인자(읽기 전용 도구 정책)로 적용합니다.",
       "anchors": [
         {
           "version": "1.10.0",
@@ -788,7 +788,7 @@
         "latestVerified": "2.1.357",
         "maxMajorExclusive": 3
       },
-      "securityBoundaryPolicy": "저장소 .claude/·.mcp.json 신뢰를 별도로 묻고 다른 Project 경로에는 승인을 요구합니다. 2.1.357에서 적용을 확인했으며, 지원 범위(>= 2.1.357, < 3.0.0) 내 최신 버전은 시작 프로브 통과 시 일반 기능을 자동 활성화하고 프로젝트 경계는 미검증 안내로 구분합니다.",
+      "securityBoundaryPolicy": "저장소 .claude/·.mcp.json 신뢰를 별도로 묻고, 사용자가 허락하지 않은 다른 Project의 경로에는 승인을 요구합니다. 2.1.357에서 적용을 확인했으며, 지원 범위(>= 2.1.357, < 3.0.0) 내 최신 버전은 시작 프로브 통과 시 일반 기능을 자동 활성화하고 프로젝트 경계는 미검증 안내로 구분합니다.",
       "anchors": [
         {
           "version": "2.1.357",

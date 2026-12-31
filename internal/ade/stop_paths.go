@@ -135,6 +135,7 @@ func (s *State) goesOn(work []Session) {
 	for _, at := range work {
 		if r := s.progress[at.Key]; r != nil {
 			r.stopped = false
+			r.tracker.NotStopped()
 			s.showProgress(at.Key)
 		}
 	}
@@ -142,8 +143,16 @@ func (s *State) goesOn(work []Session) {
 
 // stopAgain ends the run an agent's result began in a session the user had
 // stopped.
-func (s *State) stopAgain(ctx context.Context, p *Provider, row Session) {
-	if _, err := p.call(ctx, "POST", p.sessionPath(row.Native)+"/interrupt", obj{}); err != nil {
+func (s *State) stopAgain(ctx context.Context, p *Provider, row Session, r *sessionProgress) {
+	_, err := p.call(ctx, "POST", p.sessionPath(row.Native)+"/interrupt", obj{})
+	if err != nil {
 		s.note("warn", "session.stop", diagEvent{Provider: p.ID, Session: row.Key, Message: "중단한 세션이 서브에이전트의 결과로 다시 시작했지만 멈추지 못했습니다."})
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r.stopping--
+	if err == nil && r.again != 0 {
+		r.again = time.Now().UnixMilli() // its end follows now
+	}
+	s.showProgress(row.Key)
 }

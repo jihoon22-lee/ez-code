@@ -21,6 +21,8 @@ export interface DialogsSlice {
   diffReviewOpen: boolean;
   addProjectOpen: boolean;
   projectSettingsId: string | null;
+  /** The part of the Project settings that is shown at once. */
+  projectSettingsPart: "access" | null;
   /** The role presets; with a draft, the form of a new one that begins with it. */
   presetsDialog: { draft?: Partial<PresetDraft> } | null;
   snippetsOpen: boolean;
@@ -33,7 +35,7 @@ export interface DialogsSlice {
   setAttentionOpen: (open: boolean) => void;
   setDiffReviewOpen: (open: boolean) => void;
   setAddProjectOpen: (open: boolean) => void;
-  setProjectSettingsId: (projectId: string | null) => void;
+  setProjectSettingsId: (projectId: string | null, part?: "access") => void;
   setPresetsDialog: (dialog: { draft?: Partial<PresetDraft> } | null) => void;
   setSnippetsOpen: (open: boolean) => void;
   setShortcutsOpen: (open: boolean) => void;
@@ -49,6 +51,7 @@ export const createDialogsSlice: UISlice<DialogsSlice> = (set) => ({
   diffReviewOpen: false,
   addProjectOpen: false,
   projectSettingsId: null,
+  projectSettingsPart: null,
   presetsDialog: null,
   snippetsOpen: false,
   shortcutsOpen: false,
@@ -59,7 +62,7 @@ export const createDialogsSlice: UISlice<DialogsSlice> = (set) => ({
   setAttentionOpen: (attentionOpen) => set({ attentionOpen }),
   setDiffReviewOpen: (diffReviewOpen) => set({ diffReviewOpen }),
   setAddProjectOpen: (addProjectOpen) => set({ addProjectOpen }),
-  setProjectSettingsId: (projectSettingsId) => set({ projectSettingsId }),
+  setProjectSettingsId: (projectSettingsId, part) => set({ projectSettingsId, projectSettingsPart: part ?? null }),
   setPresetsDialog: (presetsDialog) => set({ presetsDialog }),
   setSnippetsOpen: (snippetsOpen) => set({ snippetsOpen }),
   setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),

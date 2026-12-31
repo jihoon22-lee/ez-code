@@ -130,10 +130,23 @@ var errUpdateHeld = errors.New("Daemon 업데이트 중입니다.")
 // durable, so a rollback does not restore the registry over it. The gate
 // stays read-locked until release is called.
 func (a *releaseAdmission) enter(ctx context.Context) (release func(), err error) {
+	return a.admit(ctx, false)
+}
+
+// enterForRun is enter for what a run waits for. An update that lets the runs
+// end first (draining) needs it.
+func (a *releaseAdmission) enterForRun(ctx context.Context) (release func(), err error) {
+	if a == nil { // a State without a store
+		return func() {}, nil
+	}
+	return a.admit(ctx, true)
+}
+
+func (a *releaseAdmission) admit(ctx context.Context, forRun bool) (release func(), err error) {
 	if !a.gate.TryRLock() {
 		return nil, errUpdateHeld
 	}
-	if a.holder != "" || a.draining {
+	if a.holder != "" || a.draining && !forRun {
 		a.gate.RUnlock()
 		return nil, errUpdateHeld
 	}

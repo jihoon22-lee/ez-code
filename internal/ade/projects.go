@@ -664,6 +664,9 @@ func (r *projectRegistry) unlink(id string, checked ...Workspace) error {
 	if _, err = tx.Exec("DELETE FROM project_boundary_grants WHERE project=? OR target=?", id, id); err != nil {
 		return err
 	}
+	if _, err = tx.Exec("DELETE FROM project_access WHERE project=? OR target=?", id, id); err != nil {
+		return err
+	}
 	if _, err = tx.Exec("DELETE FROM workspaces WHERE project=?", id); err != nil {
 		return err
 	}

@@ -64,14 +64,14 @@ afterEach(() => {
   useAppStore.setState(initial, true);
 });
 
-describe("a request into another Project", () => {
-  const boundary = request({ boundary: "project", boundaryProject: "B", decisions: ["once", "session", "reject"] });
+describe("a request that names another Project", () => {
+  const boundary = request({ title: "shell", boundary: "project", boundaryReason: "명령에 ‘B’ 프로젝트의 폴더 이름이 들어 있어 확인합니다.",
+    decisions: ["once", "session", "reject"] });
 
-  it("shows the badge, names the Project and offers once, this session and reject with Y, S and N", () => {
+  it("says why it asks and offers once, this session and reject with Y, S and N", () => {
     const html = renderToStaticMarkup(<AttentionCard item={boundary} inline hotkeyEnabled />);
     expect(html).toContain('data-boundary="project"');
-    expect(html).toContain("Project 경계");
-    expect(html).toContain("다른 Project ‘B’의 경로에 접근하려고 합니다. 허용하면 그 내용이 이 세션의 모델로 전달됩니다.");
+    expect(html).toContain("명령에 ‘B’ 프로젝트의 폴더 이름이 들어 있어 확인합니다.");
     expect(html).toContain("이번만 허용");
     expect(html).toContain("이 세션에서 허용");
     expect(html).toContain("[S]");
@@ -79,18 +79,9 @@ describe("a request into another Project", () => {
     expect(html).not.toContain("항상 허용");
   });
 
-  it("says why this session is not offered for a pattern that reaches everywhere", () => {
-    const html = renderToStaticMarkup(
-      <AttentionCard item={{ ...boundary, resources: ["*"], saveResources: ["*"], decisions: ["once", "reject"] }} inline />,
-    );
-    expect(html).toContain("요청한 범위가 모든 경로를 포함합니다.");
-    expect(html).toContain("이 세션 전체에는 허용할 수 없습니다");
-    expect(html).not.toContain("이 세션에서 허용");
-  });
-
   it("leaves every other request as it was", () => {
     const html = renderToStaticMarkup(<AttentionCard item={request()} inline hotkeyEnabled />);
-    expect(html).not.toContain("Project 경계");
+    expect(html).not.toContain("data-boundary");
     expect(html).not.toContain("이 세션에서 허용");
     expect(html).toContain("항상 허용");
   });

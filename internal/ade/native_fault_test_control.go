@@ -170,7 +170,7 @@ type nativeFaultTransport struct {
 
 // nativeTransport is the transport a new Provider client uses.
 func nativeTransport(provider string) http.RoundTripper {
-	base := &http.Transport{MaxIdleConnsPerHost: 8}
+	base := newNativeConnections()
 	if c := nativeFaults.Load(); c != nil {
 		return &nativeFaultTransport{control: c, provider: provider, base: base}
 	}

@@ -133,6 +133,39 @@ func TestASavedGrantOnAnExternalProviderIsShownAndRevokedOnlyByTheUser(t *testin
 	}
 }
 
+// A grant for a Project the user lets this one use opens nothing they did not
+// allow. It is one again as soon as the consent is taken back.
+func TestASavedGrantForAnAllowedProjectIsKeptAsLongAsTheConsent(t *testing.T) {
+	f := newSavedFixture(t, "managed")
+	f.inDatabase()
+	f.allow("a", accessUse, "b")
+	read := func() {
+		t.Helper()
+		if err := f.s.readSavedGrants(t.Context(), f.p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read()
+	// The one for every folder opens A to B's sessions, which nobody allowed.
+	if open, removed := f.listedSaved(); len(open) != 0 || len(removed) != 1 || removed[0].ID != "psv_all" || !slices.Equal(removed[0].Opens, []string{"A"}) {
+		t.Fatalf("open %+v, removed %+v", open, removed)
+	}
+	if got, reason := f.projectScope(); got != "applied" {
+		t.Fatalf("with the consent: %s %q", got, reason)
+	}
+	f.s.savedGrants.take()
+	if w := f.request(http.MethodDelete, "/api/projects/a/access/use/b"); w.Code != http.StatusNoContent {
+		t.Fatal(w.Code, w.Body)
+	}
+	if got := f.s.savedGrants.take(); !slices.Equal(got, []string{"one"}) {
+		t.Fatalf("read again after the consent was taken back: %v", got)
+	}
+	read()
+	if got := f.deletedGrants(); !slices.Equal(got, []string{"psv_all", "psv_b"}) {
+		t.Fatalf("removed %v", got)
+	}
+}
+
 func TestSavedGrantsAreReadAgainWhenTheBoundaryCanHaveChanged(t *testing.T) {
 	f := newSavedFixture(t, "external")
 	// A Project registered after the Provider started can be opened by an

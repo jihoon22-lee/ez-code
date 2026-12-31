@@ -406,6 +406,19 @@ var registrySteps = []storeStep{
 		target TEXT NOT NULL, workspace TEXT NOT NULL, directory TEXT NOT NULL,
 		files INTEGER NOT NULL, shell INTEGER NOT NULL, created INTEGER NOT NULL,
 		UNIQUE(project,provider,storage,target,workspace))`},
+	// v0.15.0: what the user allowed a Project to do with another one
+	// (project_access.go). target is '' for kind 'unknown'. Releases before
+	// v0.15.0 neither know nor read it, ask again, and leave the rows of the
+	// Projects they unregister.
+	{stmt: `CREATE TABLE IF NOT EXISTS project_access(
+		project TEXT NOT NULL, target TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('use','send','unknown')),
+		created INTEGER NOT NULL, PRIMARY KEY(project,target,kind));
+		DELETE FROM project_access WHERE project NOT IN (SELECT id FROM projects) OR target<>'' AND target NOT IN (SELECT id FROM projects)`},
+	// v0.15.0: the uses of tools the Daemon allowed without asking the user, for
+	// the mark in the conversation (attention_auto.go).
+	{stmt: `CREATE TABLE IF NOT EXISTS auto_answers(
+		session TEXT NOT NULL, message TEXT NOT NULL, call TEXT NOT NULL, request TEXT NOT NULL,
+		reason TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY(session,message,call,request)) WITHOUT ROWID`},
 
 	// The Provider cache. The Native conversation remains in OpenCode; only
 	// the user's intent and the last observed session summaries are needed

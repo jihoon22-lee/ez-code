@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"ez-code/internal/shellpaths"
 )
 
 func newHookFixture(t *testing.T) *scopeFixture {
@@ -35,9 +37,7 @@ func newHookFixture(t *testing.T) *scopeFixture {
 
 func (f *scopeFixture) askHook(id, action string, resources ...string) inboxEntry {
 	f.t.Helper()
-	f.native.mu.Lock()
-	f.native.requests = append(f.native.requests, obj{"id": id, "sessionID": f.row.Native, "action": action, "resources": resources, "save": []string{"*"}, "message": scopeAsked})
-	f.native.mu.Unlock()
+	f.raise(obj{"id": id, "sessionID": f.row.Native, "action": action, "resources": resources, "save": []string{"*"}, "message": scopeAsked})
 	p := f.p.inWorkspace("a", f.s.projects["a"].Workspaces[0])
 	requests, err := p.attentionRequests(f.t.Context())
 	if err != nil {
@@ -69,7 +69,7 @@ func (f *scopeFixture) projectGrants() []projectGrant {
 func TestProjectConsentRequiresAConfirmedCardAndIsDirectional(t *testing.T) {
 	f := newHookFixture(t)
 	item := f.askHook("per_1", "shell", "cat "+f.b1+"/note")
-	if !slices.Equal(item.Decisions, []string{"once", "session", "project", "reject"}) || item.BoundaryTarget == nil || item.BoundaryTarget.Workspace != "b1" {
+	if !slices.Equal(item.Decisions, []string{"access", "once", "session", "project", "reject"}) || item.BoundaryTarget == nil || item.BoundaryTarget.Workspace != "b1" {
 		t.Fatalf("wrong options %+v", item)
 	}
 	if w := f.answerProject(item, true, false); w.Code != 400 {
@@ -94,7 +94,7 @@ func TestProjectConsentRequiresAConfirmedCardAndIsDirectional(t *testing.T) {
 		t.Fatal("reused an old card")
 	}
 	mustAsk := func(row Session, action, resource string) bool {
-		return f.s.boundaryRequired(t.Context(), row, row.Key, action, resolveScopePaths(f.w1, action, []string{resource}))
+		return f.s.boundaryRequired(t.Context(), asker{row, row.Key}, action, resolveScopePaths(shellpaths.Place{Dir: f.w1}, action, []string{resource}), nil)
 	}
 	other := f.row
 	other.Key = "one~other"
@@ -160,7 +160,7 @@ func TestHookSessionGrantKeepsItsFolderWhenAnotherProjectIsAdded(t *testing.T) {
 	}
 	st := f.s.projectScope
 	mustAsk := func(path string) bool {
-		return f.s.boundaryRequired(t.Context(), f.row, f.row.Key, "read", scopePaths{paths: []string{path}})
+		return f.s.boundaryRequired(t.Context(), asker{f.row, f.row.Key}, "read", scopePaths{paths: []string{path}}, nil)
 	}
 	third := filepath.Join(dir, "nested")
 	f.s.projects["c"] = Project{ID: "c", Workspaces: []Workspace{{ID: "c1", Directory: third}}}
@@ -168,7 +168,7 @@ func TestHookSessionGrantKeepsItsFolderWhenAnotherProjectIsAdded(t *testing.T) {
 	if mustAsk(dir+"/visible") || !mustAsk(f.b1+"/sibling") || !mustAsk(third+"/other") {
 		t.Fatal("a nested registration changed the consent or opened a different folder")
 	}
-	if !slices.Equal(f.s.projectScopeRules(f.row), scopeRules(f.s.scopeRegistryLocked(), "a", nil)) {
+	if !slices.Equal(f.s.projectScopeRules(f.p, f.row), scopeRules(f.s.scopeRegistryLocked(), "a", scopeAccess{})) {
 		t.Fatal("session consent broadened into a Native wildcard after falling back")
 	}
 	if err := f.s.loadBoundaryGrants(t.Context()); err != nil || len(st.applied(f.row.Key)) != 1 || mustAsk(dir+"/visible") {
@@ -198,14 +198,19 @@ func TestProjectConsentIsNeverInferred(t *testing.T) {
 	third := scopeDirectory(t)
 	f.s.projects["c"] = Project{ID: "c", Workspaces: []Workspace{{ID: "c1", Directory: third}}}
 	f.s.projectsChanged()
-	for _, item := range []inboxEntry{
-		f.askHook("per_1", "shell", "cat "+f.b1+"/note", "cat "+third+"/note"),
-		f.askHook("per_2", "external_directory", "*"),
-		f.askHook("per_3", "shell", "cat "+f.b1+"/$unknown"),
-		f.ask("per_native", f.row.Native, "shell", []string{"cat " + f.b1 + "/note"}, []string{"cat *"}),
+	// A page from before v0.15.0 is offered no consent for these, and one for
+	// all Workspaces of a Project it does not know.
+	for _, tt := range []struct {
+		item      inboxEntry
+		decisions []string
+	}{
+		{f.askHook("per_1", "shell", "cat "+f.b1+"/note", "cat "+third+"/note"), []string{"access", "once", "reject"}},
+		{f.askHook("per_2", "external_directory", "*"), []string{"once", "reject"}},
+		{f.askHook("per_3", "shell", "cat "+f.b1+"/$unknown"), []string{"access", "once", "reject"}},
+		{f.ask("per_native", f.row.Native, "shell", []string{"cat " + f.b1 + "/note"}, []string{"cat *"}), []string{"access", "once", "reject"}},
 	} {
-		if !slices.Equal(item.Decisions, []string{"once", "reject"}) || item.BoundaryTarget != nil || f.answerProject(item, true, true).Code != 400 {
-			t.Fatalf("grantable %+v", item)
+		if !slices.Equal(tt.item.Decisions, tt.decisions) || tt.item.BoundaryTarget != nil || f.answerProject(tt.item, true, true).Code != 400 {
+			t.Fatalf("grantable %+v", tt.item)
 		}
 	}
 	if len(f.projectGrants()) != 0 {
@@ -281,7 +286,7 @@ func TestScopeHookAvailabilityIsLocalAndKeepsNativeRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	fallback := readScopeSession(f.native.session(f.row.Native))
-	if p.hasScopeHook() || !fallback.holds(markerOf(f.s.projectScopeRules(f.row))) {
+	if p.hasScopeHook() || !fallback.holds(markerOf(f.s.projectScopeRules(f.p, f.row))) {
 		t.Fatal("lost fallback")
 	}
 

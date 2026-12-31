@@ -373,6 +373,8 @@ export interface ConversationPart {
   error?: string;
   diff?: string;
   durationMs?: number;
+  /** Auto is why the user was not asked about it (attention_auto.go). */
+  auto?: "access";
   /**
    * Where a text part ends in the message's text, as an offset in the
    * browser's UTF-16 string.
@@ -451,6 +453,85 @@ export interface ProjectGrant {
   created: number;
 }
 
+/** boundaryGrantView is a grant as the header chip lists it. */
+export interface BoundaryGrant {
+  id: string;
+  session: string;
+  origin: string;
+  project: string;
+  workspace: string;
+  target: string;
+  /**
+   * Action is the permission of the request the grant answered:
+   * external_directory, whose Pattern is OpenCode's pattern for a folder
+   * ("<folder>/*"), or shell, whose Pattern is "*<folder>*" for a
+   * registered folder (shellGrantPattern).
+   */
+  action: string;
+  pattern: string;
+  created: number;
+  /**
+   * Invalid says why the grant no longer applies, after the registry
+   * changed under it; such a grant stays in the ledger as 무효.
+   */
+  invalid?: string;
+  targetName: string;
+  originTitle: string;
+}
+
+/**
+ * boundaryCheck is how one Provider looks at the folders of a request in the
+ * Workspaces of a Project: "active" with the plugin, which knows the folders a
+ * command uses, "basic" by the rules, which go by its text, and "pending"
+ * where nothing has run since the Provider started.
+ */
+export interface BoundaryCheck {
+  provider: string;
+  active: number;
+  basic: number;
+  pending: number;
+  locations: Record<string, "active" | "basic" | "pending">;
+}
+
+/** projectAccessItem is a consent as the settings list it. */
+export interface ProjectAccessItem {
+  target: string;
+  name: string;
+  kind: "use" | "send";
+  created: number;
+}
+
+/**
+ * projectAccessView is what the sessions of a Project may do with others
+ * without a question.
+ */
+export interface ProjectAccess {
+  access: ProjectAccessItem[];
+  /**
+   * Unknown is when the user allowed the commands whose folders nobody can
+   * tell, in ms, and 0 when they did not.
+   */
+  unknown: number;
+  /** Earlier are the grants of before v0.15.0, each with its own narrower scope. */
+  earlier: {
+    sessions: BoundaryGrant[];
+    projects: ProjectGrant[];
+  };
+  /** Checks is how each running OpenCode looks at the folders of a request. */
+  checks: BoundaryCheck[];
+}
+
+/** attentionCall is the use of a tool that a request is about. */
+export interface AttentionCall {
+  tool: string;
+  /**
+   * Input is the whole command, or the file or folder. Dir is where a command
+   * starts, when it says so.
+   */
+  input: string;
+  dir?: string;
+}
+
 export interface AttentionItem {
   version: string;
   message?: string;
@@ -470,15 +551,45 @@ export interface AttentionItem {
   server?: string;
   prompt?: string;
   /**
+   * Called is what OpenCode is about to do. Its own words are the parts of a
+   * command, or the folder of a file.
+   */
+  called?: AttentionCall;
+  /**
    * Unsure: OpenCode did not say which session the request is for, and
    * another running one may have caused it (attention_global.go).
    */
   unsure?: boolean;
-  /** A precise hook can bind consent to one registered destination. */
+  /**
+   * Boundary is "project" when the request has to do with other registered
+   * Projects (attention_boundary.go). BoundaryTargets are those it uses and the
+   * user has not allowed. BoundaryUnknown says that nobody can tell which
+   * folders it uses, and BoundaryExpression what makes it so.
+   */
   boundary?: string;
-  boundaryProject?: string;
+  boundaryTargets?: {
+    id: string;
+    name: string;
+  }[];
+  boundaryUnknown?: boolean;
+  boundaryExpression?: string;
   boundaryReason?: string;
+  /** BoundaryInside are more of them that lie in the folder it opens. */
+  boundaryInside?: {
+    id: string;
+    name: string;
+  }[];
+  /**
+   * BoundaryProject are the names in one line, and BoundaryTarget is what the
+   * answers "session" and "project" of a page before v0.15.0 allow.
+   */
+  boundaryProject?: string;
   boundaryTarget?: ProjectGrantTarget;
+  /**
+   * BoundaryHeld is why the Daemon did not answer a request that is only about
+   * Projects the user allowed (attention_auto.go).
+   */
+  boundaryHeld?: string;
   session: string;
   project: string;
   workspace: string;
@@ -488,6 +599,14 @@ export interface AttentionItem {
   status: string;
   /** when this Daemon first saw it, in ms */
   since: number;
+}
+
+/** autoAnswer tells the pages about a mark as it is made. */
+export interface AutoAnswer {
+  session: string;
+  message: string;
+  call: string;
+  reason: "access";
 }
 
 export interface QueueItem {

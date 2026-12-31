@@ -322,6 +322,7 @@ func (s *State) historyRoutes(mux *http.ServeMux) {
 		if timeline {
 			s.enrichHistoryTimings(r.Context(), storedKey(scope.StorageScope, scope.Key), messages)
 			s.shellOutputSoFar(scope.Key, messages)
+			s.showAnswered(r.Context(), storedKey(scope.StorageScope, scope.Key), messages)
 		}
 		result := obj{"messages": messages, "revision": revision, "epoch": scope.Epoch}
 		if older.Native != "" {

@@ -19,10 +19,28 @@ type Agent struct {
 	Calls   int    `json:"calls,omitempty"`
 	Started int64  `json:"started,omitempty"`
 	Ended   int64  `json:"ended,omitempty"`
+	due     bool   // it works in the background, and nothing has come back from there yet
+	result  string // what it brought back lies under this ID in the session's inbox
+	since   int64  // when it was put there
 }
 
 func (a Agent) active() bool {
 	return a.Status == "running" || a.Status == "queued" || a.Status == "retry"
+}
+
+// owes reports whether the session has yet to take up what the agent brings
+// back, which its own end does not tell.
+func (a Agent) owes() bool { return a.due || a.result != "" }
+
+// behind notes whether something is still to come from an agent in the
+// background. It reports whether that is new: the session waits as long for it.
+func (t *Tracker) behind(session string, due bool) bool {
+	a := t.agent(session)
+	if a == nil || a.Session == "" || a.due == due {
+		return false
+	}
+	a.due = due
+	return true
 }
 
 func agentStatus(s string) string {
@@ -126,8 +144,32 @@ func (t *Tracker) Child(session, status string, at int64) bool {
 	return t.setAgent(Agent{ID: session, Session: session, Status: status}, at)
 }
 
+// returned ends the agents that work in the background no more. The call that
+// sent one there, at the time given, says for ever that it is running. agents
+// is what was known of them before that call was read once more.
+func (t *Tracker) returned(sent map[string]int64, agents []Agent, children map[string]string) {
+	for i := range t.agents {
+		a := &t.agents[i]
+		at, ok := sent[a.Session]
+		if !ok || !a.active() {
+			continue
+		}
+		if known := slices.IndexFunc(agents, func(b Agent) bool { return b.ID == a.ID && !b.active() }); known >= 0 {
+			*a = agents[known]
+			a.due = false
+			continue
+		}
+		// It ended unseen, so how long it took is not known.
+		a.Status, a.Tool, a.Started, a.Ended = "succeeded", nil, 0, at
+		if how := children[a.Session]; how == "failed" || how == "interrupted" {
+			a.Status = how
+		}
+	}
+}
+
 // Lost tells that the session of an agent is gone.
 func (t *Tracker) Lost(session string, at int64) bool {
+	t.behind(session, false)
 	a := t.agent(session)
 	return a != nil && a.active() && t.Child(session, "interrupted", at)
 }
@@ -172,7 +214,8 @@ func (t *Tracker) job(info map[string]any, at int64) bool {
 		if ended := number(object(info["time"])["completed"]); ended > 0 {
 			at = min(at, ended)
 		}
-		return t.setAgent(Agent{ID: child, Session: child, Name: clip(text(info["title"]), maxText), Kind: clip(text(info["agent"]), maxName), Status: status}, at)
+		changed := t.setAgent(Agent{ID: child, Session: child, Name: clip(text(info["title"]), maxText), Kind: clip(text(info["agent"]), maxName), Status: status}, at)
+		return t.behind(child, Agent{Status: agentStatus(status)}.active()) || changed
 	}
 	known := slices.IndexFunc(t.jobs, func(j job) bool { return j.id == id })
 	switch {
@@ -192,7 +235,12 @@ func (t *Tracker) job(info map[string]any, at int64) bool {
 
 // keepJobs drops the jobs the CLI no longer lists.
 func (t *Tracker) keepJobs(ids []any) bool {
-	before := len(t.jobs)
+	before, changed := len(t.jobs), false
 	t.jobs = slices.DeleteFunc(t.jobs, func(j job) bool { return !slices.Contains(ids, any(j.id)) })
-	return len(t.jobs) != before
+	for _, a := range t.agents {
+		if !slices.Contains(ids, any(a.Session)) {
+			changed = t.behind(a.Session, false) || changed
+		}
+	}
+	return len(t.jobs) != before || changed
 }

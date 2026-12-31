@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -38,6 +39,13 @@ type scopeNative struct {
 	// decisions answered, as "<request> <decision>".
 	requests []obj
 	replies  []string
+	// answers is what a decision is answered with instead of being taken.
+	answers int
+	// agents are what GET /api/agent lists, plugins what GET /api/plugin does
+	// besides OpenCode's own and that of scopePlugin.
+	agents, plugins []obj
+	// before is told of a request before it is answered.
+	before func(line string)
 	// bodies are the prompts sent; messages what GET .../message lists,
 	// newest first; forkTo moves a fork to another folder.
 	bodies   []obj
@@ -53,6 +61,9 @@ type scopeNative struct {
 }
 
 func (n *scopeNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if n.before != nil {
+		n.before(r.Method + " " + r.URL.Path)
+	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.seen = append(n.seen, r.Method+" "+r.URL.Path)
@@ -68,13 +79,31 @@ func (n *scopeNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.Unmarshal(raw, &out)
 		return out
 	}
-	if r.URL.Path == "/api/plugin" && n.scopePlugin != "" {
+	if r.URL.Path == "/api/plugin" {
 		if n.emptyPluginLists > 0 {
 			n.emptyPluginLists--
 			reply([]obj{})
 			return
 		}
-		reply([]obj{{"id": "ez-code-project-scope", "source": obj{"type": "local", "path": n.scopePlugin}, "state": obj{"status": "active"}}})
+		listed := []obj{{"id": "opencode.config.mcp", "source": obj{"type": "builtin"}, "state": obj{"status": "active"}}}
+		if n.scopePlugin != "" {
+			listed = append(listed, obj{"id": "ez-code-project-scope", "source": obj{"type": "local", "path": n.scopePlugin}, "state": obj{"status": "active"}})
+		}
+		reply(append(listed, n.plugins...))
+		return
+	}
+	if r.URL.Path == "/api/agent" {
+		reply(n.agents)
+		return
+	}
+	if r.URL.Path == "/api/session" && r.Method == http.MethodGet {
+		listed := []any{}
+		for _, id := range slices.Sorted(maps.Keys(n.sessions)) {
+			if m := n.sessions[id]; object(m["location"])["directory"] == r.URL.Query().Get("directory") {
+				listed = append(listed, copyOf(m))
+			}
+		}
+		reply(listed)
 		return
 	}
 	if r.URL.Path == "/api/session/active" {
@@ -151,7 +180,16 @@ func (n *scopeNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for _, message := range n.messages[parts[1]] {
 			listed = append(listed, copyOf(message))
 		}
-		reply(listed)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(obj{"data": listed, "cursor": obj{}})
+	case len(parts) == 4 && parts[2] == "message" && r.Method == http.MethodGet:
+		for _, message := range n.messages[parts[1]] {
+			if message["id"] == parts[3] {
+				reply(copyOf(message))
+				return
+			}
+		}
+		http.NotFound(w, r)
 	case len(parts) == 3 && parts[2] == "prompt" && r.Method == http.MethodPost:
 		n.bodies = append(n.bodies, copyOf(body).(obj))
 		n.prompts++
@@ -159,6 +197,8 @@ func (n *scopeNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case len(parts) == 3 && parts[2] == "compact" && r.Method == http.MethodPost:
 		n.compacts++
 		reply(obj{"id": "msg_compaction"})
+	case len(parts) == 5 && parts[2] == "permission" && parts[4] == "reply" && n.answers != 0:
+		http.Error(w, "no", n.answers)
 	case len(parts) == 5 && parts[2] == "permission" && parts[4] == "reply" && r.Method == http.MethodPost:
 		n.replies = append(n.replies, parts[3]+" "+str(body["decision"]))
 		n.requests = slices.DeleteFunc(n.requests, func(request obj) bool { return request["id"] == parts[3] })
@@ -246,12 +286,14 @@ func scopeDirectory(t *testing.T) string {
 func newScopeFixture(t *testing.T) *scopeFixture {
 	t.Helper()
 	native := &scopeNative{sessions: map[string]obj{}}
+	native.agents = []obj{{"id": "build", "mode": "primary", "permissions": []obj{{"action": "*", "resource": "*", "effect": "allow"}}}}
 	server := httptest.NewServer(native)
 	t.Cleanup(server.Close)
 	s := promptTestState(t, filepath.Join(t.TempDir(), "receipts.sqlite"))
 	f := &scopeFixture{t: t, s: s, native: native, w1: scopeDirectory(t), w2: scopeDirectory(t), b1: scopeDirectory(t)}
 	f.p = &Provider{Config: Config{ID: "one", Protocol: "v2", Version: "2.4.3", Profile: scopeDirectory(t), Management: "managed"}, epoch: "first",
 		client: server.Client(), address: server.URL, manageSessions: true, upstream: true, boundary: true, jobSupport: new(atomic.Int32)}
+	f.p.calls = &callMemory{}
 	f.p.catalog = new(atomic.Pointer[nativeCatalog])
 	f.p.catalog.Store(&nativeCatalog{agents: []string{"build"}, models: []string{"a/b"}})
 	s.projects["a"] = Project{ID: "a", Name: "A", Directory: f.w1, Workspaces: []Workspace{{ID: "w1", Directory: f.w1}, {ID: "w2", Directory: f.w2}}}
@@ -299,7 +341,7 @@ func (f *scopeFixture) block(project string, grants ...scopeGrant) []any {
 	registry := f.s.scopeRegistryLocked()
 	f.s.mu.Unlock()
 	var out []any
-	for _, rule := range scopeRules(registry, project, grants) {
+	for _, rule := range scopeRules(registry, project, scopeAccess{use: f.s.projectScope.usable(project), grants: grants}) {
 		out = append(out, rule.native())
 	}
 	return out
@@ -343,7 +385,7 @@ func TestTheBoundaryRulesAskForOtherProjectsAndAllowTheSessionsOwn(t *testing.T)
 		{id: "c", directories: []string{inner}},
 		{id: "w", directories: []string{wild}},
 	}
-	got := scopeRules(registry, "a", []scopeGrant{{"external_directory", b + "/notes/*"}})
+	got := scopeRules(registry, "a", scopeAccess{grants: []scopeGrant{{"external_directory", b + "/notes/*"}}})
 	// The grant sorts at its folder's depth, after the registered folders of
 	// that depth: C, registered deeper inside B, still asks after it. A
 	// command whose text names B or C asks too.
@@ -362,19 +404,19 @@ func TestTheBoundaryRulesAskForOtherProjectsAndAllowTheSessionsOwn(t *testing.T)
 	}
 	// A grant of shell commands for B takes B's shell rule away and adds
 	// nothing: C's stays, and so does B's folder rule.
-	shell := scopeRules(registry, "a", []scopeGrant{{"shell", "*" + b + "*"}})
+	shell := scopeRules(registry, "a", scopeAccess{grants: []scopeGrant{{"shell", "*" + b + "*"}}})
 	if slices.Contains(shell, scopeRule{"shell", "*" + b + "*", "ask"}) || !slices.Contains(shell, scopeRule{"shell", "*" + inner + "*", "ask"}) ||
 		!slices.Contains(shell, scopeRule{"external_directory", b + "/*", "ask"}) || slices.ContainsFunc(shell, func(r scopeRule) bool { return r.Action == "shell" && r.Effect != "ask" }) {
 		t.Fatalf("rules for A with B's shell commands granted: %v", shell)
 	}
 	// Seen from C, nested in B: B asks, and C's own folder is allowed
 	// after it, so C's files never ask while B's do.
-	fromC := scopeRules(registry, "c", nil)
+	fromC := scopeRules(registry, "c", scopeAccess{})
 	if fromC[len(fromC)-1] != (scopeRule{"external_directory", inner + "/*", "allow"}) || !slices.Contains(fromC, scopeRule{"external_directory", b + "/*", "ask"}) {
 		t.Fatalf("rules for C: %v", fromC)
 	}
 	// Seen from B, C is asked about after B's own allow.
-	fromB := scopeRules(registry, "b", nil)
+	fromB := scopeRules(registry, "b", scopeAccess{})
 	if i, j := slices.Index(fromB, scopeRule{"external_directory", b + "/*", "allow"}), slices.Index(fromB, scopeRule{"external_directory", inner + "/*", "ask"}); i < 0 || j < i {
 		t.Fatalf("rules for B: %v", fromB)
 	}
@@ -394,6 +436,82 @@ func TestTheBoundaryRulesAskForOtherProjectsAndAllowTheSessionsOwn(t *testing.T)
 		if rule.Action != "external_directory" && !shellRule || rule.Resource == "*" || rule.Effect == "deny" {
 			t.Fatalf("a rule beyond the boundary: %v", rule)
 		}
+	}
+}
+
+// A Project the user lets this one use is asked about no longer. Nothing in
+// the block opens it either: what the user's own configuration closes stays
+// closed, and a Project registered inside of it still asks.
+func TestTheBoundaryRulesLeaveAnAllowedProjectAlone(t *testing.T) {
+	root := scopeDirectory(t)
+	mk := func(path ...string) string {
+		dir := filepath.Join(append([]string{root}, path...)...)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	a, b, inner := mk("a"), mk("b"), mk("b", "vendor", "c")
+	around, within := mk("d"), mk("d", "sub", "e")
+	registry := []scopeProject{
+		{id: "a", directories: []string{a}},
+		{id: "b", directories: []string{b}},
+		{id: "c", directories: []string{inner}},
+		{id: "d", directories: []string{around}},
+		{id: "e", directories: []string{within}},
+	}
+	use := map[string]bool{"b": true, "e": true}
+	got := scopeRules(registry, "a", scopeAccess{use: use})
+	want := []scopeRule{
+		{"external_directory", a + "/*", "allow"},
+		{"shell", "*" + around + "*", "ask"},
+		{"external_directory", around + "/*", "ask"},
+		{"shell", "*" + inner + "*", "ask"},
+		{"external_directory", inner + "/*", "ask"},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("rules for A:\n got %v\nwant %v", got, want)
+	}
+	closed := []scopeRule{{"*", "*", "allow"}, {"external_directory", "*", "deny"}}
+	for _, check := range []struct {
+		rules           []scopeRule
+		action, on, say string
+	}{
+		{allowAll, "external_directory", b + "/src/*", "allow"},
+		{allowAll, "shell", "cat " + b + "/x", "allow"},
+		{allowAll, "external_directory", inner + "/*", "ask"},
+		{allowAll, "shell", "cat " + inner + "/x", "ask"},
+		{closed, "external_directory", b + "/src/*", "deny"},
+		// The rule of the folder around it asks; the Daemon answers.
+		{allowAll, "external_directory", within + "/*", "ask"},
+		{allowAll, "shell", "cat " + within + "/x", "ask"},
+	} {
+		if effect := nativeEffect(slices.Concat(check.rules, got), check.action, check.on); effect != check.say {
+			t.Errorf("%s on %s: %s, want %s", check.action, check.on, effect, check.say)
+		}
+	}
+	// The other way round nothing changed.
+	if back := scopeRules(registry, "b", scopeAccess{}); !slices.Contains(back, scopeRule{"external_directory", a + "/*", "ask"}) {
+		t.Fatalf("rules for B: %v", back)
+	}
+	// An adapter that tells by itself whose folder a path is in is told the
+	// folders the session may use, and every other rule is the same.
+	named := scopeRules(registry, "a", scopeAccess{use: use, named: true})
+	var folders []string
+	for _, rule := range named {
+		if rule.Action == scopeUsable {
+			if rule.Effect != "allow" {
+				t.Fatalf("%v", rule)
+			}
+			folders = append(folders, strings.TrimSuffix(rule.Resource, "/*"))
+		}
+	}
+	rest := slices.DeleteFunc(slices.Clone(named), func(rule scopeRule) bool { return rule.Action == scopeUsable })
+	if !slices.Equal(folders, []string{a, b, within}) || !slices.Equal(rest, want) {
+		t.Fatalf("named %v among\n%v", folders, named)
+	}
+	if i, j := slices.Index(named, scopeRule{"external_directory", around + "/*", "ask"}), slices.Index(named, scopeRule{scopeUsable, within + "/*", "allow"}); j < i {
+		t.Fatalf("the folder inside of another comes first: %v", named)
 	}
 }
 
@@ -785,6 +903,25 @@ func TestAnImportedSessionIsCheckedForTheBoundaryRules(t *testing.T) {
 	}
 }
 
+// raise has Native ask for a permission. The message of the agent has the whole
+// command by then, of which the request gives the parts.
+func (f *scopeFixture) raise(request obj) {
+	f.native.mu.Lock()
+	defer f.native.mu.Unlock()
+	f.native.requests = append(f.native.requests, request)
+	if request["action"] != "shell" {
+		return
+	}
+	id, session := str(request["id"]), str(request["sessionID"])
+	command := strings.Join(request["resources"].([]string), " && ")
+	if f.native.messages == nil {
+		f.native.messages = map[string][]obj{}
+	}
+	f.native.messages[session] = append(f.native.messages[session], obj{"id": "msg_" + id, "type": "assistant", "content": []any{
+		obj{"type": "tool", "id": "call_" + id, "name": "shell", "state": obj{"status": "running", "input": obj{"command": command}}}}})
+	request["source"] = obj{"type": "tool", "messageID": "msg_" + id, "id": "call_" + id}
+}
+
 // ask has Native raise a permission request in session (a Native ID) and
 // the Daemon read it, and returns what the inbox shows.
 func (f *scopeFixture) ask(id, session, action string, resources, save []string) inboxEntry {
@@ -793,9 +930,7 @@ func (f *scopeFixture) ask(id, session, action string, resources, save []string)
 	if save != nil {
 		request["save"] = save
 	}
-	f.native.mu.Lock()
-	f.native.requests = append(f.native.requests, request)
-	f.native.mu.Unlock()
+	f.raise(request)
 	scoped := f.p.inWorkspace("a", Workspace{ID: "w1", Directory: f.w1})
 	requests, err := scoped.attentionRequests(context.Background())
 	if err != nil {
@@ -849,9 +984,9 @@ func TestARequestIntoAnotherProjectIsMarkedWithThatProject(t *testing.T) {
 		boundary, named string
 		decisions       []string
 	}{
-		{"a file of B", "external_directory", []string{f.b1 + "/*"}, []string{f.b1 + "/*"}, "project", "B", []string{"once", "session", "reject"}},
-		{"a folder deep in B", "external_directory", []string{deep + "/*"}, []string{deep + "/*"}, "project", "B", []string{"once", "session", "reject"}},
-		{"B without a pattern to save", "external_directory", []string{f.b1 + "/*"}, nil, "project", "B", []string{"once", "reject"}},
+		{"a file of B", "external_directory", []string{f.b1 + "/*"}, []string{f.b1 + "/*"}, "project", "B", []string{"access", "once", "session", "reject"}},
+		{"a folder deep in B", "external_directory", []string{deep + "/*"}, []string{deep + "/*"}, "project", "B", []string{"access", "once", "session", "reject"}},
+		{"B without a pattern to save", "external_directory", []string{f.b1 + "/*"}, nil, "project", "B", []string{"access", "once", "reject"}},
 		// A command OpenCode could not read can reach every folder.
 		{"a command OpenCode could not read", "external_directory", []string{"*"}, []string{"*"}, "project", "B", []string{"once", "reject"}},
 		// Everything else is as it was.
@@ -860,7 +995,7 @@ func TestARequestIntoAnotherProjectIsMarkedWithThatProject(t *testing.T) {
 		{"another permission naming B", "bash", []string{"cat " + f.b1 + "/secret"}, []string{"cat *"}, "", "", []string{"once", "always", "reject"}},
 		// A command whose text names B (the shell rule); its pattern to save
 		// is the command's, which is never what "this session" grants.
-		{"a command naming B", "shell", []string{"cat " + f.b1 + "/secret"}, []string{"cat *"}, "project", "B", []string{"once", "session", "reject"}},
+		{"a command naming B", "shell", []string{"cat " + f.b1 + "/secret"}, []string{"cat *"}, "project", "B", []string{"access", "once", "session", "reject"}},
 		{"a command naming no other Project", "shell", []string{"cat " + f.w1 + "/notes"}, []string{"cat *"}, "", "", []string{"once", "always", "reject"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -870,8 +1005,8 @@ func TestARequestIntoAnotherProjectIsMarkedWithThatProject(t *testing.T) {
 			}
 		})
 	}
-	// A Workspace of a third Project inside the folder: the pattern reaches
-	// both, and granting the folder would open C too, so only once is offered.
+	// A Workspace of a third Project inside the folder: the card names it, and
+	// neither the consent for B nor one for the folder may open it.
 	inner := filepath.Join(f.b1, "vendor", "c")
 	if err := os.MkdirAll(inner, 0o700); err != nil {
 		t.Fatal(err)
@@ -880,8 +1015,9 @@ func TestARequestIntoAnotherProjectIsMarkedWithThatProject(t *testing.T) {
 	f.s.projects["c"] = Project{ID: "c", Name: "C", Directory: inner, Workspaces: []Workspace{{ID: "c1", Directory: inner}}}
 	f.s.projectScope.index(f.s.scopeRegistryLocked())
 	f.s.mu.Unlock()
-	if entry := f.ask("per_wide", "ses_1", "external_directory", []string{f.b1 + "/*"}, []string{f.b1 + "/*"}); entry.BoundaryProject != "B, C" || !slices.Equal(entry.Decisions, []string{"once", "reject"}) {
-		t.Fatalf("a pattern over a third Project: %q %v", entry.BoundaryProject, entry.Decisions)
+	if entry := f.ask("per_wide", "ses_1", "external_directory", []string{f.b1 + "/*"}, []string{f.b1 + "/*"}); entry.BoundaryProject != "B" || !strings.Contains(entry.BoundaryReason, "‘C’") ||
+		!slices.Equal(entry.BoundaryTargets, []BoundaryProject{{"b", "B"}}) || !slices.Equal(entry.Decisions, []string{"access", "once", "reject"}) {
+		t.Fatalf("a pattern over a third Project: %+v", entry)
 	}
 	if entry := f.ask("per_inner", "ses_1", "external_directory", []string{inner + "/*"}, []string{inner + "/*"}); entry.BoundaryProject != "C" {
 		t.Fatalf("the nearest registered folder decides: %q", entry.BoundaryProject)

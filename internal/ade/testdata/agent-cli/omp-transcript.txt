@@ -214,7 +214,7 @@ route POST session/missing/prompt {"text":"Hi"}
 route POST session/s1/prompt {"id":"msg_p","text":"Ask me"}
    -> 200 {"data":{"id":"msg_p","payload":{"text":"Ask me"},"sessionID":"s1","status":"accepted","type":"user"}}
 route GET permission/request?location[directory]=<dir>/work
-   -> 200 {"data":[{"action":"Run shell","id":"acp-perm-<1>","metadata":{"kind":"tool-details","lines":["command: ls","이번만 허용 → CLI의 ‘yes’","항상 허용 → CLI의 ‘always’","거절 → CLI의 ‘no’"]},"resources":["ls"],"save":["CLI의 ‘always’"],"sessionID":"s1"}]}
+   -> 200 {"data":[{"action":"Run shell","id":"acp-perm-<1>","metadata":{"kind":"tool-details","lines":["command: ls","이번만 허용 → CLI의 ‘yes’","항상 허용 → CLI의 ‘always’","거절 → CLI의 ‘no’"]},"reach":{"commands":["ls"],"directory":"<dir>/work","texts":["Run shell"]},"resources":["ls"],"save":["CLI의 ‘always’"],"sessionID":"s1"}]}
 route GET permission/request?location[directory]=<dir>/other
    -> 200 {"data":[]}
 route POST session/s2/permission/acp-perm-<1>/reply {"decision":"once"}
@@ -226,7 +226,7 @@ route POST session/s1/permission/acp-perm-<1>/reply {"decision":"once"}
 sent  {"id":27,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Ask me","type":"text"}],"sessionId":"s1"}}
 sent  {"id":"perm","jsonrpc":"2.0","result":{"outcome":{"optionId":"yes","outcome":"selected"}}}
 event session.execution.started {"sessionID":"s1"}
-event permission.asked {"action":"Run shell","id":"acp-perm-<1>","metadata":{"kind":"tool-details","lines":["command: ls","이번만 허용 → CLI의 ‘yes’","항상 허용 → CLI의 ‘always’","거절 → CLI의 ‘no’"]},"resources":["ls"],"save":["CLI의 ‘always’"],"sessionID":"s1"}
+event permission.asked {"action":"Run shell","id":"acp-perm-<1>","metadata":{"kind":"tool-details","lines":["command: ls","이번만 허용 → CLI의 ‘yes’","항상 허용 → CLI의 ‘always’","거절 → CLI의 ‘no’"]},"reach":{"commands":["ls"],"directory":"<dir>/work","texts":["Run shell"]},"resources":["ls"],"save":["CLI의 ‘always’"],"sessionID":"s1"}
 event permission.replied {"decision":"once","id":"acp-perm-<1>","sessionID":"s1"}
 event session.execution.succeeded {"sessionID":"s1"}
 event session.updated {"sessionID":"s1"}
@@ -235,7 +235,7 @@ event session.updated {"sessionID":"s1"}
 route POST session/s1/prompt {"id":"msg_p","text":"Ask me"}
    -> 200 {"data":{"id":"msg_p","payload":{"text":"Ask me"},"sessionID":"s1","status":"accepted","type":"user"}}
 route GET permission/request?location[directory]=<dir>/work
-   -> 200 {"data":[{"action":"bash","id":"acp-perm-<2>","metadata":{"kind":"tool-details","lines":["CLI가 제목 말고는 무엇을 하려는지 알리지 않았습니다.","도구: bash","이번만 허용 → CLI의 ‘yes’","항상 허용 → CLI의 ‘always’","거절 → CLI의 ‘no’"]},"resources":[],"save":["CLI의 ‘always’"],"sessionID":"s1"}]}
+   -> 200 {"data":[{"action":"bash","id":"acp-perm-<2>","metadata":{"kind":"tool-details","lines":["CLI가 제목 말고는 무엇을 하려는지 알리지 않았습니다.","도구: bash","이번만 허용 → CLI의 ‘yes’","항상 허용 → CLI의 ‘always’","거절 → CLI의 ‘no’"]},"reach":{"directory":"<dir>/work","texts":[""]},"resources":[],"save":["CLI의 ‘always’"],"sessionID":"s1"}]}
 route GET permission/request?location[directory]=<dir>/other
    -> 200 {"data":[]}
 route POST session/s2/permission/acp-perm-<2>/reply {"decision":"always"}
@@ -247,7 +247,7 @@ route POST session/s1/permission/acp-perm-<2>/reply {"decision":"always"}
 sent  {"id":28,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Ask me","type":"text"}],"sessionId":"s1"}}
 sent  {"id":"perm","jsonrpc":"2.0","result":{"outcome":{"optionId":"always","outcome":"selected"}}}
 event session.execution.started {"sessionID":"s1"}
-event permission.asked {"action":"bash","id":"acp-perm-<2>","metadata":{"kind":"tool-details","lines":["CLI가 제목 말고는 무엇을 하려는지 알리지 않았습니다.","도구: bash","이번만 허용 → CLI의 ‘yes’","항상 허용 → CLI의 ‘always’","거절 → CLI의 ‘no’"]},"resources":[],"save":["CLI의 ‘always’"],"sessionID":"s1"}
+event permission.asked {"action":"bash","id":"acp-perm-<2>","metadata":{"kind":"tool-details","lines":["CLI가 제목 말고는 무엇을 하려는지 알리지 않았습니다.","도구: bash","이번만 허용 → CLI의 ‘yes’","항상 허용 → CLI의 ‘always’","거절 → CLI의 ‘no’"]},"reach":{"directory":"<dir>/work","texts":[""]},"resources":[],"save":["CLI의 ‘always’"],"sessionID":"s1"}
 event permission.replied {"decision":"always","id":"acp-perm-<2>","sessionID":"s1"}
 event session.execution.succeeded {"sessionID":"s1"}
 event session.updated {"sessionID":"s1"}
@@ -256,7 +256,7 @@ event session.updated {"sessionID":"s1"}
 route POST session/s1/prompt {"id":"msg_p","text":"Ask me"}
    -> 200 {"data":{"id":"msg_p","payload":{"text":"Ask me"},"sessionID":"s1","status":"accepted","type":"user"}}
 route GET permission/request?location[directory]=<dir>/work
-   -> 200 {"data":[{"action":"도구 실행 승인","id":"acp-perm-<3>","metadata":{"kind":"tool-details","lines":["CLI가 제목 말고는 무엇을 하려는지 알리지 않았습니다.","이번만 허용 → CLI의 ‘yes’","거절 → CLI의 ‘no’"]},"resources":[],"sessionID":"s1"}]}
+   -> 200 {"data":[{"action":"도구 실행 승인","id":"acp-perm-<3>","metadata":{"kind":"tool-details","lines":["CLI가 제목 말고는 무엇을 하려는지 알리지 않았습니다.","이번만 허용 → CLI의 ‘yes’","거절 → CLI의 ‘no’"]},"reach":{"directory":"<dir>/work","texts":[""]},"resources":[],"sessionID":"s1"}]}
 route GET permission/request?location[directory]=<dir>/other
    -> 200 {"data":[]}
 route POST session/s2/permission/acp-perm-<3>/reply {"decision":"always"}
@@ -268,7 +268,7 @@ route POST session/s1/permission/acp-perm-<3>/reply {"decision":"always"}
 sent  {"id":29,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Ask me","type":"text"}],"sessionId":"s1"}}
 sent  {"id":"perm","jsonrpc":"2.0","result":{"outcome":{"optionId":"yes","outcome":"selected"}}}
 event session.execution.started {"sessionID":"s1"}
-event permission.asked {"action":"도구 실행 승인","id":"acp-perm-<3>","metadata":{"kind":"tool-details","lines":["CLI가 제목 말고는 무엇을 하려는지 알리지 않았습니다.","이번만 허용 → CLI의 ‘yes’","거절 → CLI의 ‘no’"]},"resources":[],"sessionID":"s1"}
+event permission.asked {"action":"도구 실행 승인","id":"acp-perm-<3>","metadata":{"kind":"tool-details","lines":["CLI가 제목 말고는 무엇을 하려는지 알리지 않았습니다.","이번만 허용 → CLI의 ‘yes’","거절 → CLI의 ‘no’"]},"reach":{"directory":"<dir>/work","texts":[""]},"resources":[],"sessionID":"s1"}
 event permission.replied {"decision":"always","id":"acp-perm-<3>","sessionID":"s1"}
 event session.execution.succeeded {"sessionID":"s1"}
 event session.updated {"sessionID":"s1"}
@@ -277,7 +277,7 @@ event session.updated {"sessionID":"s1"}
 route POST session/s1/prompt {"id":"msg_p","text":"Ask me"}
    -> 200 {"data":{"id":"msg_p","payload":{"text":"Ask me"},"sessionID":"s1","status":"accepted","type":"user"}}
 route GET permission/request?location[directory]=<dir>/work
-   -> 200 {"data":[{"action":"Run shell","id":"acp-perm-<4>","metadata":{"kind":"tool-details","lines":["CLI가 제목 말고는 무엇을 하려는지 알리지 않았습니다.","이번만 허용 → CLI의 ‘yes’","거절 → CLI의 ‘no’"]},"resources":[],"sessionID":"s1"}]}
+   -> 200 {"data":[{"action":"Run shell","id":"acp-perm-<4>","metadata":{"kind":"tool-details","lines":["CLI가 제목 말고는 무엇을 하려는지 알리지 않았습니다.","이번만 허용 → CLI의 ‘yes’","거절 → CLI의 ‘no’"]},"reach":{"directory":"<dir>/work","texts":["Run shell"]},"resources":[],"sessionID":"s1"}]}
 route GET permission/request?location[directory]=<dir>/other
    -> 200 {"data":[]}
 route POST session/s2/permission/acp-perm-<4>/reply {"decision":"reject"}
@@ -289,7 +289,7 @@ route POST session/s1/permission/acp-perm-<4>/reply {"decision":"reject"}
 sent  {"id":30,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Ask me","type":"text"}],"sessionId":"s1"}}
 sent  {"id":"perm","jsonrpc":"2.0","result":{"outcome":{"optionId":"no","outcome":"selected"}}}
 event session.execution.started {"sessionID":"s1"}
-event permission.asked {"action":"Run shell","id":"acp-perm-<4>","metadata":{"kind":"tool-details","lines":["CLI가 제목 말고는 무엇을 하려는지 알리지 않았습니다.","이번만 허용 → CLI의 ‘yes’","거절 → CLI의 ‘no’"]},"resources":[],"sessionID":"s1"}
+event permission.asked {"action":"Run shell","id":"acp-perm-<4>","metadata":{"kind":"tool-details","lines":["CLI가 제목 말고는 무엇을 하려는지 알리지 않았습니다.","이번만 허용 → CLI의 ‘yes’","거절 → CLI의 ‘no’"]},"reach":{"directory":"<dir>/work","texts":["Run shell"]},"resources":[],"sessionID":"s1"}
 event permission.replied {"decision":"reject","id":"acp-perm-<4>","sessionID":"s1"}
 event session.execution.succeeded {"sessionID":"s1"}
 event session.updated {"sessionID":"s1"}
@@ -298,7 +298,7 @@ event session.updated {"sessionID":"s1"}
 route POST session/s1/prompt {"id":"msg_p","text":"Ask me"}
    -> 200 {"data":{"id":"msg_p","payload":{"text":"Ask me"},"sessionID":"s1","status":"accepted","type":"user"}}
 route GET permission/request?location[directory]=<dir>/work
-   -> 200 {"data":[{"action":"Run shell","id":"acp-perm-<5>","metadata":{"kind":"tool-details","lines":["CLI가 제목 말고는 무엇을 하려는지 알리지 않았습니다.","거절 → 요청 취소","버튼이 없는 CLI의 선택지: ‘other’"]},"once":false,"resources":[],"sessionID":"s1"}]}
+   -> 200 {"data":[{"action":"Run shell","id":"acp-perm-<5>","metadata":{"kind":"tool-details","lines":["CLI가 제목 말고는 무엇을 하려는지 알리지 않았습니다.","거절 → 요청 취소","버튼이 없는 CLI의 선택지: ‘other’"]},"once":false,"reach":{"directory":"<dir>/work","texts":["Run shell"]},"resources":[],"sessionID":"s1"}]}
 route GET permission/request?location[directory]=<dir>/other
    -> 200 {"data":[]}
 route POST session/s2/permission/acp-perm-<5>/reply {"decision":"reject"}
@@ -310,7 +310,7 @@ route POST session/s1/permission/acp-perm-<5>/reply {"decision":"reject"}
 sent  {"id":31,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Ask me","type":"text"}],"sessionId":"s1"}}
 sent  {"id":"perm","jsonrpc":"2.0","result":{"outcome":{"outcome":"cancelled"}}}
 event session.execution.started {"sessionID":"s1"}
-event permission.asked {"action":"Run shell","id":"acp-perm-<5>","metadata":{"kind":"tool-details","lines":["CLI가 제목 말고는 무엇을 하려는지 알리지 않았습니다.","거절 → 요청 취소","버튼이 없는 CLI의 선택지: ‘other’"]},"once":false,"resources":[],"sessionID":"s1"}
+event permission.asked {"action":"Run shell","id":"acp-perm-<5>","metadata":{"kind":"tool-details","lines":["CLI가 제목 말고는 무엇을 하려는지 알리지 않았습니다.","거절 → 요청 취소","버튼이 없는 CLI의 선택지: ‘other’"]},"once":false,"reach":{"directory":"<dir>/work","texts":["Run shell"]},"resources":[],"sessionID":"s1"}
 event permission.replied {"decision":"reject","id":"acp-perm-<5>","sessionID":"s1"}
 event session.execution.succeeded {"sessionID":"s1"}
 event session.updated {"sessionID":"s1"}
@@ -388,7 +388,7 @@ sent  {"id":"perm","jsonrpc":"2.0","result":{"outcome":{"outcome":"cancelled"}}}
 sent  {"id":36,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Take long","type":"text"}],"sessionId":"s1"}}
 sent  {"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s1"}}
 event session.execution.started {"sessionID":"s1"}
-event permission.asked {"action":"Run shell","id":"acp-perm-<6>","metadata":{"kind":"tool-details","lines":["CLI가 제목 말고는 무엇을 하려는지 알리지 않았습니다.","이번만 허용 → CLI의 ‘yes’","거절 → CLI의 ‘no’"]},"resources":[],"sessionID":"s1"}
+event permission.asked {"action":"Run shell","id":"acp-perm-<6>","metadata":{"kind":"tool-details","lines":["CLI가 제목 말고는 무엇을 하려는지 알리지 않았습니다.","이번만 허용 → CLI의 ‘yes’","거절 → CLI의 ‘no’"]},"reach":{"directory":"<dir>/work","texts":["Run shell"]},"resources":[],"sessionID":"s1"}
 event permission.replied {"decision":"reject","id":"acp-perm-<6>","sessionID":"s1"}
 event session.execution.interrupted {"sessionID":"s1"}
 event session.updated {"sessionID":"s1"}
@@ -635,7 +635,7 @@ sent  {"id":9,"jsonrpc":"2.0","method":"session/set_config_option","params":{"co
 sent  {"id":10,"jsonrpc":"2.0","method":"session/set_config_option","params":{"configId":"thinking","sessionId":"s1","value":"low"}}
 sent  {"id":11,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Crash","type":"text"}],"sessionId":"s1"}}
 event session.execution.started {"sessionID":"s1"}
-event permission.asked {"action":"Run shell","id":"acp-perm-<7>","metadata":{"kind":"tool-details","lines":["CLI가 제목 말고는 무엇을 하려는지 알리지 않았습니다.","거절 → 요청 취소"]},"once":false,"resources":[],"sessionID":"s1"}
+event permission.asked {"action":"Run shell","id":"acp-perm-<7>","metadata":{"kind":"tool-details","lines":["CLI가 제목 말고는 무엇을 하려는지 알리지 않았습니다.","거절 → 요청 취소"]},"once":false,"reach":{"directory":"<dir>/work","texts":["Run shell"]},"resources":[],"sessionID":"s1"}
 
 ## the CLI refuses to start
 error omp acp initialize: ACP error -32600: wrong version

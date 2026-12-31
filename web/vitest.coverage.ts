@@ -25,6 +25,7 @@ export default mergeConfig(vite, defineConfig({
         "src/components/Composer.tsx": { statements: 65, branches: 60 },
         "src/components/AppShell.tsx": { branches: 60 },
         "src/components/AttentionCard.tsx": { branches: 80 },
+        "src/components/approval/**": { branches: 80 },
         "src/components/ProjectBoundary.tsx": { branches: 80 },
         "src/components/tools/ExtensionsPanel.tsx": { branches: 60 },
         "src/components/tools/FilesPanel.tsx": { branches: 65 },

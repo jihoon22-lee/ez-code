@@ -30,7 +30,7 @@ import (
 // own at the end of the rules of every session but a read-only review:
 //
 //   - external_directory ask for each Workspace of every other registered
-//     Project;
+//     Project that the user has not let this one use (project_access.go);
 //   - shell ask, resource "*<folder>*", for each of those Workspaces: a
 //     command whose text names the folder asks (OpenCode does not ask
 //     external_directory for the arguments of a command such as cat);
@@ -50,6 +50,11 @@ import (
 // folder it names and after the rules of that depth, so where registered
 // folders lie inside each other, or inside a granted folder, the deepest
 // one decides: a Project registered inside a granted folder still asks.
+// A Project the user lets this one use gets no rule at all, so nothing here
+// opens what the user's own configuration closes. Inside of the folder of
+// one that asks it is asked about by that rule, and so is the session's own
+// folder there by the one for commands. The Daemon looks at such a request
+// closer than a rule can and answers it (attention_auto.go).
 // Folders outside every registered Workspace and MCP tools are left to the
 // user's own configuration. A shell command reaches another Project without
 // asking when its text does not name the folder: a relative path, a path
@@ -177,9 +182,20 @@ func literalScopeDirectory(dir string) bool {
 	return filepath.IsAbs(dir) && dir != "/" && filepath.Clean(dir) == dir && !strings.ContainsAny(dir, `*?\`)
 }
 
-// scopeRules is the block for a session of project, in order. grants are
-// the grants that apply to it.
-func scopeRules(registry []scopeProject, project string, grants []scopeGrant) []scopeRule {
+// scopeAccess is what the user allowed a session.
+type scopeAccess struct {
+	use    map[string]bool // the other Projects its own may use (project_access.go)
+	grants []scopeGrant    // the grants that apply to it
+	// named has the block name the folders the session may use as well, for an
+	// adapter that tells by itself what a path belongs to.
+	named bool
+}
+
+// scopeUsable is the action of such a rule. OpenCode never gets one.
+const scopeUsable = "project"
+
+// scopeRules is the block for a session of project, in order.
+func scopeRules(registry []scopeProject, project string, access scopeAccess) []scopeRule {
 	type entry struct {
 		depth int
 		grant bool
@@ -195,20 +211,26 @@ func scopeRules(registry []scopeProject, project string, grants []scopeGrant) []
 		}
 	}
 	for _, e := range registry {
-		effect := "ask"
-		if e.id == project {
-			effect = "allow"
-		}
+		own, usable := e.id == project, e.id == project || access.use[e.id]
 		for _, directory := range e.directories {
 			for _, form := range scopeForms(directory) {
-				add(form, false, scopeRule{"external_directory", form + "/*", effect})
-				if effect == "ask" && !slices.Contains(grants, scopeGrant{"shell", shellGrantPattern(form)}) {
+				if usable && access.named {
+					add(form, false, scopeRule{scopeUsable, form + "/*", "allow"})
+				}
+				if own {
+					add(form, false, scopeRule{"external_directory", form + "/*", "allow"})
+				}
+				if usable {
+					continue
+				}
+				add(form, false, scopeRule{"external_directory", form + "/*", "ask"})
+				if !slices.Contains(access.grants, scopeGrant{"shell", shellGrantPattern(form)}) {
 					add(form, false, scopeRule{"shell", shellGrantPattern(form), "ask"})
 				}
 			}
 		}
 	}
-	for _, g := range grants {
+	for _, g := range access.grants {
 		if g.action == "external_directory" {
 			add(literalDirectory(g.pattern), true, scopeRule{"external_directory", g.pattern, "allow"})
 		}
@@ -224,7 +246,7 @@ func scopeRules(registry []scopeProject, project string, grants []scopeGrant) []
 			return 0
 		}
 		return cmp.Or(cmp.Compare(a.depth, b.depth), cmp.Compare(grant(a), grant(b)), strings.Compare(a.path, b.path),
-			strings.Compare(a.rule.Effect, b.rule.Effect), strings.Compare(a.rule.Resource, b.rule.Resource))
+			strings.Compare(a.rule.Effect, b.rule.Effect), strings.Compare(a.rule.Resource, b.rule.Resource), strings.Compare(a.rule.Action, b.rule.Action))
 	})
 	rules := make([]scopeRule, 0, len(entries))
 	for _, e := range entries {
@@ -267,11 +289,15 @@ type projectScopeState struct {
 	grants map[string][]boundaryGrant
 	// owners maps each form of each registered folder to its Project.
 	owners map[string]scopeOwner
+	// access has what the user allowed each Project, and since when
+	// (project_access.go).
+	access map[string]map[projectAccess]int64
 }
 
 func newProjectScopeState() *projectScopeState {
 	return &projectScopeState{failed: map[string]string{}, expected: map[string]string{},
-		pending: map[string]*scopeMarker{}, wake: make(chan struct{}, 1), grants: map[string][]boundaryGrant{}}
+		pending: map[string]*scopeMarker{}, wake: make(chan struct{}, 1), grants: map[string][]boundaryGrant{},
+		access: map[string]map[projectAccess]int64{}}
 }
 
 // record keeps the result of one check of session key of provider.
@@ -430,13 +456,14 @@ func (c scopeSession) foreign(hint *scopeMarker, block []scopeRule) []any {
 	return kept
 }
 
-// projectScopeRules is the block row should hold now.
-func (s *State) projectScopeRules(row Session) []scopeRule {
+// projectScopeRules is the block that row, a session of p, should hold now.
+func (s *State) projectScopeRules(p *Provider, row Session) []scopeRule {
 	s.mu.Lock()
 	registry := s.scopeRegistryLocked()
 	root := s.rootSessionLocked(row)
 	s.mu.Unlock()
-	return scopeRules(registry, row.Project, s.projectScope.applied(storedKey(row.StorageScope, root)))
+	st := s.projectScope
+	return scopeRules(registry, row.Project, scopeAccess{use: st.usable(row.Project), grants: st.applied(storedKey(row.StorageScope, root)), named: p.Protocol == protocolClaude})
 }
 
 // rootSessionLocked is the key of the session row descends from (row's own
@@ -496,7 +523,7 @@ func (s *State) applyProjectScope(ctx context.Context, p *Provider, row Session,
 		block := []scopeRule{}
 		active := p.verifyScopeHook(ctx)
 		if !active {
-			block = s.projectScopeRules(row)
+			block = s.projectScopeRules(p, row)
 		}
 		want := markerOf(block)
 		current, err := read()
@@ -555,10 +582,7 @@ func (s *State) projectScopeCreate(p *Provider, project string) []scopeRule {
 	if p.hasScopeHook() {
 		return []scopeRule{}
 	}
-	s.mu.Lock()
-	registry := s.scopeRegistryLocked()
-	s.mu.Unlock()
-	return scopeRules(registry, project, nil)
+	return s.projectScopeRules(p, Session{Project: project})
 }
 
 // projectScopeCreated records a session created with block in its body:
@@ -705,7 +729,7 @@ func (s *State) projectScopeStatus(p *Provider) (string, string) {
 			return "unverified", p.trustRevokedReason
 		}
 		if p.scopeHook != nil {
-			return "unverified", "이 OpenCode 배포판은 자동 검증 대상이 아닙니다. 경로별 검사 상태는 프로젝트 간 접근 권한에서 확인하세요."
+			return "unverified", "이 OpenCode 배포판은 자동 검증 대상이 아닙니다. 경로별 검사 상태는 프로젝트 설정에서 확인하세요."
 		}
 		return "unverified", "공식 배포 파일로 확인한 OpenCode에서만 자동 확인됩니다. 비고정 바이너리는 Provider 설정에서 보안 경계 적용 신뢰를 켜면 활성화됩니다."
 	case s.savedGrants.status(p.ID) == "open":

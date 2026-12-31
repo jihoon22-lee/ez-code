@@ -24,8 +24,14 @@ const (
 )
 
 // progressStopTime is how long, in ms, a run that belongs to stopped work may
-// take to end before it is shown as work.
-const progressStopTime = 2000
+// take to end before it is shown as work. On a busy machine the end of a run
+// arrives many seconds after the Provider has said that it stops it.
+const progressStopTime = 15_000
+
+// progressListLag is how long, in ms, a Provider may go on listing a session as
+// active after it told the end of its run. OpenCode takes it from the list when
+// all that belongs to the run is over, which takes a moment on a busy machine.
+const progressListLag = 3000
 
 // progressLookLimit bounds how long a planned look is put off, so that a clock
 // set back does not stop the updates for as long.
@@ -42,14 +48,16 @@ type sessionProgress struct {
 	// stopped: the user ended this work. An agent it had sent out still
 	// brings back that it was stopped, which begins the session again; that
 	// run is stopped as well and shown as work only when it does not end.
-	stopped bool
-	again   int64            // when that run began; 0: none since the last prompt
-	shown   progress.Summary // as the browsers have it
-	sent    int64            // when they got it
-	due     int64            // time of the next planned look; 0: none
-	timer   *time.Timer
-	held    int64 // when the preparation failed that the user was told of
-	stored  storedProgress
+	stopped  bool
+	again    int64            // when that run began or was told to stop; 0: none since the last prompt
+	stopping int              // requests to stop it that wait for their answer
+	shown    progress.Summary // as the browsers have it
+	sent     int64            // when they got it
+	due      int64            // time of the next planned look; 0: none
+	timer    *time.Timer
+	held     int64 // when the preparation failed that the user was told of
+	over     int64 // when the stream told the end of its run; 0: one began since, or the stream has a gap
+	stored   storedProgress
 }
 
 // storedProgress is what outlives the Daemon (table session_progress).
@@ -107,18 +115,25 @@ func (s *State) above(row Session) iter.Seq[Session] {
 // session's row is up to date (showProgress). Text arrives many times a
 // second and mostly says no more than that the session is alive.
 func (s *State) observeProgressEvent(ctx context.Context, p *Provider, row Session, typ string, data, event obj) bool {
-	if !progress.Signals(typ) {
-		return false
-	}
 	now := time.Now().UnixMilli()
 	// A run can fail before the Daemon has read that it began.
 	at := min(eventTimestampMs(event, now), now)
+	if !progress.Signals(typ) {
+		// Though no sign of work, it can say that what an agent brought back
+		// waits for the session.
+		if r := s.progress[row.Key]; r != nil {
+			r.tracker.Apply(typ, data, at)
+		}
+		return false
+	}
 	r := s.progressOf(row, at)
 	if typ == "session.execution.started" {
-		r.cut, r.again = false, 0
+		r.cut, r.again, r.over = false, 0, 0
 		if r.stopped = r.stopped && !s.submitting[row.Key] && r.tracker.Woken(at); r.stopped {
 			r.again = now
-			go s.stopAgain(ctx, p, row)
+			r.stopping++
+			r.tracker.Skip(at)
+			go s.stopAgain(ctx, p, row, r)
 			return false
 		}
 	}
@@ -127,6 +142,12 @@ func (s *State) observeProgressEvent(ctx context.Context, p *Provider, row Sessi
 	switch typ {
 	case "session.tool.called", "session.tool.success", "session.tool.failed", "experimental.job.updated":
 		s.markNativeChange(row.Provider, row.Workspace, row.Native)
+		// Nor let it start an agent again that has just ended.
+		if info := object(data["info"]); info["status"] != "running" && nativeID(info["childSessionID"]) {
+			s.markNativeChange(row.Provider, row.Workspace, str(info["childSessionID"]))
+		}
+	case "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted":
+		r.over = now
 	}
 	changed := r.tracker.Apply(typ, data, at)
 	s.limitHit(typ, r)
@@ -156,6 +177,13 @@ func (s *State) heardProgress(key string) {
 		s.lookAgain(key, r, r.sent+progressSignalEvery, now)
 		s.heardAbove(row, now)
 	}
+}
+
+// justEnded reports whether a session that a list read since the time given
+// names as active had ended by then: the stream would have told of a new run.
+func (s *State) justEnded(key string, since int64) bool {
+	r := s.progress[key]
+	return r != nil && since-r.over < progressListLag && !executing(s.sessions[key].Status)
 }
 
 // observeProgressRow takes in the status a list read gave a session, before
@@ -272,7 +300,13 @@ func (s *State) recoverProgress(row Session, events []obj) {
 	if s.progress[row.Key] == nil && !working {
 		return
 	}
-	s.progressOf(row, time.Now().UnixMilli()).tracker.Recover(list)
+	children := map[string]string{}
+	for _, at := range s.sessions {
+		if at.Provider == row.Provider && at.ParentNative == row.Native {
+			children[at.Native] = at.Status
+		}
+	}
+	s.progressOf(row, time.Now().UnixMilli()).tracker.Recover(list, children)
 	s.showProgress(row.Key)
 }
 
@@ -306,7 +340,11 @@ func (s *State) summary(row Session, r *sessionProgress, now int64) progress.Sum
 		// Its result goes to the agent that asked for it.
 		c.Seen = math.MaxInt64
 	}
-	if until := r.again + progressStopTime; now < until {
+	until, stopping := r.again+progressStopTime, r.stopped && r.stopping > 0
+	if stopping {
+		until = 0 // a busy Provider takes its time, and stopAgain looks when it has answered
+	}
+	if stopping || now < until {
 		c.Status = "interrupted"
 		next := r.tracker.Summary(c)
 		next.Recheck = until
@@ -365,11 +403,14 @@ func (s *State) asksOf(row Session) []progress.Ask {
 // question is a request in the words of the one who asks.
 func (e *inboxEntry) question() string {
 	if e.Kind == "permission" {
-		what := strings.Join(e.Resources[:min(1, len(e.Resources))], "")
-		if what != "" && (e.Title == "shell" || e.Title == "bash") {
+		tool, what := e.Title, strings.Join(e.Resources[:min(1, len(e.Resources))], "")
+		if e.Called != nil {
+			tool, what = e.Called.Tool, e.Called.Input
+		}
+		if what != "" && (tool == "shell" || tool == "bash") {
 			return what // the command says it all
 		}
-		return strings.TrimSpace(e.Title + " " + what)
+		return strings.TrimSpace(tool + " " + what)
 	}
 	if words := cmp.Or(e.Prompt, e.asks); words != "" {
 		return words

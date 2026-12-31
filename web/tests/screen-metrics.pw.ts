@@ -1,7 +1,7 @@
 import { expect, test, type Browser } from "@playwright/test";
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { screenReply, screenWorld } from "./screen-fixture";
+import { readFileSync, writeFileSync } from "node:fs";
+import { screenWorld } from "./screen-fixture";
+import { openScreen } from "./screen-page";
 import { daemonFeatures } from "./session-list-fixture";
 
 // How crowded the session screen is: the built app (web/dist) with one made-up
@@ -14,75 +14,17 @@ import { daemonFeatures } from "./session-list-fixture";
 // EZ_CODE_WEB_DIST        another build of the app
 // EZ_CODE_SCREEN_SHOTS    a folder for a picture of each screen
 
-const ORIGIN = "http://ez-code.test";
-const DIST = resolve(process.env.EZ_CODE_WEB_DIST ?? "dist");
 const RECORD = new URL("./screen-metrics.json", import.meta.url);
-const SHOTS = process.env.EZ_CODE_SCREEN_SHOTS;
 /** Fonts differ between machines, and with them the height of a line. */
 const PIXELS = 6;
-
-const DESKTOP = { width: 1440, height: 900 };
-const PHONE = { width: 390, height: 844 };
 
 type Metrics = { desktop: { listTop: number; sessions: number; approvalPlaces: string[]; controls: number }; phone: { composer: number } };
 
 async function open(browser: Browser, phone: boolean) {
-  const world = screenWorld(Date.now(), daemonFeatures());
-  const context = await browser.newContext({ viewport: phone ? PHONE : DESKTOP, isMobile: phone, hasTouch: phone, timezoneId: "Asia/Seoul", reducedMotion: "reduce" });
-  const page = await context.newPage();
-  const unanswered = new Set<string>();
-  await page.route("**/*", (route) => {
-    const request = route.request();
-    const url = new URL(request.url());
-    if (url.origin !== ORIGIN) return route.abort();
-    if (/^\/(api|auth)\//.test(url.pathname)) {
-      const reply = request.method() === "GET" ? screenReply(world, url) : undefined;
-      if (reply !== undefined) return route.fulfill({ json: reply });
-      unanswered.add(`${request.method()} ${url.pathname}`);
-      return route.fulfill({ status: 404, json: { error: "not in screen-fixture.ts" } });
-    }
-    const file = join(DIST, url.pathname);
-    return route.fulfill({ path: existsSync(file) && statSync(file).isFile() ? file : join(DIST, "index.html") });
-  });
-  await page.addInitScript((state) => {
-    // An open stream that says nothing: the first reads are all there is.
-    class QuietEventSource extends EventTarget {
-      static CONNECTING = 0;
-      static OPEN = 1;
-      static CLOSED = 2;
-      readyState = 0;
-      onopen: ((event: Event) => void) | null = null;
-      onerror: ((event: Event) => void) | null = null;
-      url: string;
-      constructor(path: string | URL) {
-        super();
-        this.url = String(path);
-        window.setTimeout(() => {
-          if (this.readyState === QuietEventSource.CLOSED) return;
-          this.readyState = QuietEventSource.OPEN;
-          const event = new Event("open");
-          this.onopen?.(event);
-          this.dispatchEvent(event);
-        }, 10);
-      }
-      close() {
-        this.readyState = QuietEventSource.CLOSED;
-      }
-    }
-    window.EventSource = QuietEventSource as unknown as typeof EventSource;
-    localStorage.setItem("ez-code-ui-v5", JSON.stringify({ version: 1, state }));
-  }, {
-    theme: "dark", locale: "ko", leftSidebarOpen: !phone, rightSidebarOpen: !phone, rightTab: "git",
-    mainView: "session", layout: { left: { tabs: world.tabs, active: world.focus }, focused: "left" },
-  });
-  await page.goto(ORIGIN + "/", { waitUntil: "domcontentloaded" });
   // The session is drawn once its approval can be answered.
-  await expect(page.getByRole("button", { name: "이번만 허용" })).toBeVisible({ timeout: 30_000 });
-  await page.waitForLoadState("networkidle");
-  await page.evaluate(() => document.fonts.ready);
-  await page.waitForTimeout(500);
-  if (SHOTS) await page.screenshot({ path: join(SHOTS, `screen-${phone ? "phone" : "desktop"}.png`) });
-  return { context, page, unanswered };
+  const screen = await openScreen(browser, screenWorld(Date.now(), daemonFeatures()), { phone, ready: "이번만 허용" });
+  await screen.shot("screen");
+  return screen;
 }
 
 /** Runs in the page. */
@@ -135,7 +77,6 @@ function measure() {
 }
 
 test("the session screen is no more crowded than recorded", async ({ browser }) => {
-  if (!existsSync(join(DIST, "index.html"))) throw Error(`No built app in ${DIST}`);
   const [desktop, phone] = [await open(browser, false), await open(browser, true)];
   const { listTop, sessions, approvalPlaces, controls } = await desktop.page.evaluate(measure);
   const { composer } = await phone.page.evaluate(measure);

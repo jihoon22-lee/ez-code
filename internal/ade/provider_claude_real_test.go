@@ -468,7 +468,6 @@ func TestRealClaudeAsksBeforeItLeavesItsProject(t *testing.T) {
 		t.Helper()
 		c.send(sid, id, text)
 		request := c.asked("permission.asked")
-		c.state.projectScope.classify(&request, "p1")
 		if request.Title != title || request.Boundary != "project" || request.BoundaryProject != project {
 			t.Errorf("%s: %+v", text, request)
 		}
@@ -479,7 +478,7 @@ func TestRealClaudeAsksBeforeItLeavesItsProject(t *testing.T) {
 		for j, line := range []string{"RUN write external_directory", "RUN cat shell", "RUN watch shell", "RUN read secret.txt external_directory"} {
 			words := strings.Fields(line)
 			request := crossing(fmt.Sprintf("msg_000000000000000000000001%d%d", i, j), strings.Join(words[:len(words)-1], " "), words[len(words)-1], "Other")
-			if strings.HasPrefix(line, "RUN read") && !slices.Equal(request.Decisions, []string{"once", "reject"}) {
+			if strings.HasPrefix(line, "RUN read") && !slices.Equal(request.Decisions, []string{"access", "once", "reject"}) {
 				t.Errorf("a folder no rule can name is offered for the session: %q", request.Decisions)
 			}
 			c.reply(request, AttentionReply{Action: "reject"})
@@ -535,7 +534,6 @@ func TestRealClaudeAsksForTheProjectAround(t *testing.T) {
 			c.send(sid, fmt.Sprintf("msg_000000000000000000000001%02d", i), "RUN "+line)
 			if i > 1 {
 				request := c.asked("permission.asked")
-				c.state.projectScope.classify(&request, "p1")
 				if request.Title != "external_directory" || request.BoundaryProject != "Outer" {
 					t.Errorf("%s, %s: %+v", name, line, request)
 				}
@@ -549,6 +547,91 @@ func TestRealClaudeAsksForTheProjectAround(t *testing.T) {
 			t.Errorf("%s: a refused file is there, or the own one is not", name)
 		}
 	}
+}
+
+// What the user let the Project use is read without a question. A change is asked
+// about as in the session's own folder, and so is what the user or Claude Code
+// itself guards. Taken back, the next access is asked about again.
+func TestRealClaudeUsesWhatTheUserAllowed(t *testing.T) {
+	base := resolveExistingPath(t.TempDir())
+	in := func(path string) string { return filepath.Join(base, path) }
+	for _, dir := range []string{"other", "other/in", "used", "used/secret", "used/.git"} {
+		makeDirs(t, in(dir))
+		makeGitFile(t, in(dir), "a.txt", "text\n")
+	}
+	model := newClaudeFixture(t, func(user string, step int) []obj {
+		words := strings.SplitN(user, " ", 3)
+		switch {
+		case step > 0:
+			return []obj{claudeSays("Over.")}
+		case words[1] == "Bash":
+			return []obj{claudeCalls("Bash", obj{"command": strings.ReplaceAll(words[2], "BASE", base), "description": "Look"})}
+		case words[1] == "Write":
+			return []obj{claudeCalls("Write", obj{"file_path": in(words[2]), "content": "x\n"})}
+		}
+		return []obj{claudeCalls("Read", obj{"file_path": in(words[2])})}
+	})
+	c := startRealClaude(t, model, `{"permissions":{"ask":["Read(/`+in("used/secret")+`/**)"]}}`)
+	for id, dir := range map[string]string{"p2": "other", "p3": "other/in", "p4": "used"} {
+		c.register(Project{ID: id, Name: dir, Directory: in(dir), ConfigTrustClaude: true, Workspaces: []Workspace{{ID: "w" + id, Directory: in(dir)}}})
+	}
+	for _, id := range []string{"p1", "p2", "p3", "p4"} {
+		if _, err := c.state.registry.db.Exec("INSERT INTO projects(id,name,directory,repository) VALUES(?,?,?,'')", id, id, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sid := c.create(claudeDefault, "anthropic/haiku")
+	n := 0
+	// The title of the question, if there is one, and whether it is about the place
+	// alone. The Daemon answers that one itself, since the user allowed the place.
+	does := func(line, title string, placeOnly bool) {
+		t.Helper()
+		n++
+		c.events = nil
+		c.send(sid, fmt.Sprintf("msg_0000000000000000000000%04d", n), "RUN "+line)
+		if title != "" {
+			request := c.asked("permission.asked")
+			reach := object(object(c.events[len(c.events)-1]["data"])["reach"])
+			if request.Title != title || reach["placeOnly"] != placeOnly {
+				t.Errorf("%s: %q, %v", line, request.Title, reach)
+			}
+			judged := []AttentionRequest{request}
+			who := c.state.classifyAttention(t.Context(), c.p, judged, nil)[request.Native]
+			if reason, _, err := c.state.autoReason(t.Context(), c.p, who, judged[0]); err != nil || (reason != "") != placeOnly {
+				t.Errorf("%s: answered for %q: %+v", line, reason, judged[0])
+			}
+			c.reply(request, AttentionReply{Action: "reject"})
+		}
+		if c.ends(sid); title == "" && len(eventsOf(c.events, "permission.asked")) != 0 {
+			t.Errorf("%s: it asked: %v", line, eventsOf(c.events, "permission.asked"))
+		}
+	}
+	changed := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.state.ensureProjectScope(t.Context(), c.p, c.row(sid), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	does("Read used/a.txt", "external_directory", false)
+	changed(c.state.allowAccess(t.Context(), "p1", accessUse, "p3", "p4"))
+	does("Read used/a.txt", "", false)
+	does("Read other/in/a.txt", "", false)
+	does("Bash cat BASE/used/a.txt", "", false)
+	does("Read other/a.txt", "external_directory", false)
+	does("Read used/secret/a.txt", "external_directory", false)
+	does("Write used/new.txt", "파일 변경", false)
+	c.mode(sid, "acceptEdits")
+	does("Write used/new.txt", "파일 변경", true)
+	does("Write other/in/new.txt", "파일 변경", true)
+	does("Write used/.git/config", "파일 변경", false)
+	_, err := c.state.revokeAccess(t.Context(), "p1", "p4", accessUse)
+	changed(err)
+	does("Read used/a.txt", "external_directory", false)
+	does("Read other/in/a.txt", "", false)
 }
 
 // One chat reaches another only as far as the user lets it, and never sets it to
@@ -606,8 +689,10 @@ func TestRealClaudeKeepsToItsOwnChat(t *testing.T) {
 			t.Errorf("%s: %s, asked %v", text, how, eventsOf(c.events, "permission.asked"))
 		}
 	}
-	if notices := agentLine(obj{"": eventsOf(c.events, "session.notice")}); !strings.Contains(notices, "ez-code의 예약") {
-		t.Errorf("an own schedule: %s", notices)
+	// The end that was seen can be that of a turn in between, which the sub-agent
+	// set off with its last word.
+	for !strings.Contains(agentLine(obj{"": eventsOf(c.events, "session.notice")}), "ez-code의 예약") {
+		c.sees("session.notice")
 	}
 	c.send(sid, "msg_00000000000000000000000200", "RUN name")
 	if request = c.asked("permission.asked"); !slices.Equal(request.Resources, []string{"scout"}) {
@@ -787,7 +872,7 @@ func TestRealClaudeTakesMessagesStopsAndCompacts(t *testing.T) {
 	}
 
 	// A command takes it along.
-	c.send(sid, "msg_0000000000000000000000000c", "RUN sleep 1")
+	c.send(sid, "msg_0000000000000000000000000c", "RUN sleep 10")
 	c.sees("session.tool.called")
 	c.send(sid, "msg_0000000000000000000000000d", "RUN joined")
 	if how := c.ends(sid); how != "succeeded" || started() != 2 {
@@ -802,7 +887,13 @@ func TestRealClaudeTakesMessagesStopsAndCompacts(t *testing.T) {
 		t.Error("nobody was told that a waiting message was dropped")
 	}
 	c.send(sid, "msg_00000000000000000000000010", "RUN slow")
-	c.sees("session.text.delta")
+	said := "" // the first part comes in pieces, and the stop would cut it anywhere
+	c.until("whole first part", func(typ string, data obj) bool {
+		if typ == "session.text.delta" {
+			said += str(data["delta"])
+		}
+		return said == "First part."
+	})
 	interrupt()
 	c.run(sid, "msg_00000000000000000000000011", "RUN next")
 
@@ -829,7 +920,7 @@ func TestRealClaudeTakesMessagesStopsAndCompacts(t *testing.T) {
 		t.Errorf("after a restart:\n%s\nbefore:\n%s", after, before)
 	}
 	for _, want := range []string{
-		"RUN more\nassistant msg_fixture2 [text Answer to more. <nil>]\nuser msg_0000000000000000000000000c RUN sleep 1\nassistant msg_fixture3 [text Starting. <nil>] [tool Bash completed]\nuser msg_0000000000000000000000000d RUN joined\n",
+		"RUN more\nassistant msg_fixture2 [text Answer to more. <nil>]\nuser msg_0000000000000000000000000c RUN sleep 10\nassistant msg_fixture3 [text Starting. <nil>] [tool Bash completed]\nuser msg_0000000000000000000000000d RUN joined\n",
 		"[text Starting. <nil>] [tool Bash error] error Step interrupted\nuser msg_00000000000000000000000010 RUN slow\nassistant msg_fixture6 [text First part. <nil>] error Step interrupted\nuser",
 		"[text Answer to next. <nil>]\ncompaction ", "/compact keep the names\ncompaction ", " /context\nassistant ",
 	} {
@@ -991,7 +1082,13 @@ func TestRealClaudeManagesSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	fmt.Fprintln(in, `{"type":"control_request","request_id":"1","request":{"subtype":"initialize"}}`)
-	time.Sleep(time.Second)
+	c.soon("listed as open", func() bool {
+		time.Sleep(200 * time.Millisecond) // it starts a process
+		list := exec.CommandContext(t.Context(), c.config.Executable, "agents", "--json")
+		list.Dir, list.Env = cmd.Dir, cmd.Env
+		open, _ := list.Output()
+		return strings.Contains(string(open), sid)
+	})
 	_, err = c.call("POST", c.p.sessionPath(sid)+"/prompt", obj{"text": "RUN again", "id": "msg_0000000000000000000000000e"})
 	if err == nil || nativeStatus(err) != http.StatusBadRequest || !strings.Contains(err.Error(), "다른 Claude Code에서 열려") {
 		t.Errorf("a message to a chat that is open elsewhere: %v", err)

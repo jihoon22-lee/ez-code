@@ -68,7 +68,7 @@ func TestOneUnreadableRequestHidesNoOther(t *testing.T) {
 	f.s.mu.Lock()
 	entry := *f.s.inbox[attentionKey{f.row.Key, "permission", "per_1"}]
 	f.s.mu.Unlock()
-	if status, err := f.s.dispatchAttention(t.Context(), t.Context(), scope, attentionKey{f.row.Key, "permission", "per_1"}, entry.AttentionRequest, AttentionReply{Action: "once"}); err != nil {
+	if status, err := f.s.dispatchAttention(t.Context(), t.Context(), scope, attentionKey{f.row.Key, "permission", "per_1"}, entry.AttentionRequest, AttentionReply{Action: "once"}, nil); err != nil {
 		t.Errorf("the answer is not sent: %s, %v", status, err)
 	}
 }

@@ -55,6 +55,7 @@ import { formatDurationShort, formatLatencyMs, formatTokPerSec, type LiveStreamT
 import type { GroupedTurn } from "../lib/turn-grouping";
 import type { AttentionItem, ConversationPart, GeneratedSurfaceEntry } from "../lib/types";
 import type { ScopedSurface } from "../lib/scoped-surfaces";
+import { useT } from "../lib/use-t";
 import { cn, formatClockTime, formatTokens } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
 import { toast } from "../store/toast-store";
@@ -1443,6 +1444,7 @@ export function ToolOperationCard({
   /** Compact nested row inside a ToolClusterCard (starts collapsed for 2-level expansion). */
   inCluster?: boolean;
 }) {
+  const { t } = useT();
   const category = classifyToolPart(part);
   const isShell = category === "shell";
   const isEdit = category === "edit";
@@ -1557,6 +1559,12 @@ export function ToolOperationCard({
         {part.durationMs !== undefined && part.durationMs > 0 && (
           <span className="text-[12px] font-mono tabular-nums text-faint shrink-0 select-none">
             {part.durationMs >= 1000 ? `${(part.durationMs / 1000).toFixed(1)}s` : `${part.durationMs}ms`}
+          </span>
+        )}
+
+        {part.auto && (
+          <span data-tool-auto title={t("approval.auto.access")} className="text-12 text-dim shrink-0 select-none">
+            {t("approval.auto")}
           </span>
         )}
 

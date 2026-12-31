@@ -6,9 +6,10 @@ import (
 	"net/url"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"time"
+
+	"ez-code/internal/shellpaths"
 )
 
 const (
@@ -73,8 +74,14 @@ func (b *surfaceBroker) nativeProjectScope(w http.ResponseWriter, r *http.Reques
 		Directory string   `json:"directory"`
 		Action    string   `json:"action"`
 		Resources []string `json:"resources"`
+		// The call of the tool, and what it was given when it is a command.
+		Message string `json:"message"`
+		Call    string `json:"call"`
+		Command string `json:"command"`
+		Workdir string `json:"workdir"`
 	}
-	if !input(w, r, &in) {
+	// A command is in it twice: in parts and as a whole.
+	if !inputLimit(w, r, &in, 256<<10) {
 		return
 	}
 	if !historyMessageID(in.Session) || len(in.Resources) == 0 || in.Directory == "" || p.scopeHook == nil {
@@ -86,7 +93,19 @@ func (b *surfaceBroker) nativeProjectScope(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "scope unavailable", http.StatusConflict)
 		return
 	}
-	paths := resolveScopePaths(in.Directory, in.Action, in.Resources)
+	// OpenCode names the parts of a command, without the "cd" between them. The
+	// plugin sends the whole one. An earlier file of it does not, and it keeps
+	// the latest ones only.
+	call := toolCall{in.Session, in.Message, in.Call}
+	known := p.calls.get(call)
+	if in.Action == "shell" && in.Command == "" {
+		known = p.calledWith(r.Context(), call)
+		in.Command, in.Workdir = known.command, known.workdir
+	}
+	paths := resolveScopePaths(shellpaths.Place{Dir: in.Directory, Home: p.toolHome(), Command: in.Command, Workdir: in.Workdir}, in.Action, in.Resources)
+	if in.Action == "shell" && in.Command == "" {
+		paths.uncertain = true
+	}
 	// External file tools already made a separate external_directory
 	// request for absolute paths outside the location. Check relative and
 	// nested paths here (including symlinks leading out of the location).
@@ -94,8 +113,11 @@ func (b *surfaceBroker) nativeProjectScope(w http.ResponseWriter, r *http.Reques
 		paths = paths.internalFiles(in.Directory, in.Resources)
 	}
 	decision := "pass"
-	if b.state.boundaryRequired(r.Context(), row, root, in.Action, paths) {
+	if b.state.boundaryRequired(r.Context(), asker{row, root}, in.Action, paths, known.once) {
 		decision = "ask"
+		if in.Command != "" {
+			p.calls.know(call, in.Command, in.Workdir)
+		}
 	}
 	writeJSON(w, obj{"text": decision})
 }
@@ -136,33 +158,63 @@ func (paths scopePaths) internalFiles(directory string, resources []string) scop
 	return paths
 }
 
-func (s *State) boundaryRequired(ctx context.Context, row Session, root, action string, paths scopePaths) bool {
-	st := s.projectScope
-	generation := st.generation.Load()
-	if paths.uncertain {
-		st.mu.Lock()
-		defer st.mu.Unlock()
+// boundaryNeeds are the other Projects a request uses that nothing the user
+// allowed covers, and whether nobody can tell if it uses more. once has what
+// the user allowed for this one call of a tool, "" for folders nobody can tell.
+// The question to the user and the answer to the hook both follow from it.
+//
+// precise says that the hook checks. Some consents from before v0.15.0 hold only
+// there: without it they keep nobody from asking, so they cover nothing either.
+func (s *State) boundaryNeeds(ctx context.Context, who asker, action string, paths scopePaths, once []string, precise bool) (targets []scopeOwner, unknown bool) {
+	st, row := s.projectScope, who.row
+	session := st.applied(who.root)
+	if !precise {
+		session = slices.DeleteFunc(session, func(g scopeGrant) bool { return g.action == hookShell || g.action == hookFiles })
+	}
+	st.mu.Lock()
+	allowed := func(target, kind string) bool {
+		return !row.ReadOnlyReview && st.allowedLocked(row.Project, target, kind)
+	}
+	uses := st.foreignUsesLocked(row.Project, paths)
+	// The consent for what nobody can tell is one for commands.
+	if paths.uncertain && !slices.Contains(once, "") && !(action == "shell" && allowed("", accessUnknown)) {
 		for _, owner := range st.owners {
-			if owner.id != row.Project {
-				return true
-			}
-		}
-		return false
-	}
-	session := st.applied(root)
-	for _, path := range paths.paths {
-		target, ok := st.ownerOf(path)
-		if !ok || target.id == row.Project {
-			continue
-		}
-		if sessionCovers(session, action, target, path) {
-			continue
-		}
-		if !s.projectGrantCovers(ctx, row, target, action) {
-			return true
+			unknown = unknown || owner.id != row.Project
 		}
 	}
-	return st.generation.Load() != generation
+	uses = slices.DeleteFunc(uses, func(use foreignUse) bool {
+		return slices.Contains(once, use.owner.id) || allowed(use.owner.id, accessUse)
+	})
+	st.mu.Unlock()
+	covered := map[scopeOwner]bool{}
+	for _, use := range uses {
+		if slices.Contains(targets, use.owner) || sessionCovers(session, action, use.owner, use.path) {
+			continue
+		}
+		given, looked := covered[use.owner]
+		if !looked {
+			given = precise && s.projectGrantCovers(ctx, row, use.owner, action)
+			covered[use.owner] = given
+		}
+		if !given {
+			targets = append(targets, use.owner)
+		}
+	}
+	return targets, unknown
+}
+
+// boundaryRequired reports whether the user has to be asked before a tool is
+// used. A consent that is taken back at the same time counts.
+func (s *State) boundaryRequired(ctx context.Context, who asker, action string, paths scopePaths, once []string) bool {
+	st := s.projectScope
+	for range 3 {
+		generation := st.generation.Load()
+		targets, unknown := s.boundaryNeeds(ctx, who, action, paths, once, true)
+		if st.generation.Load() == generation {
+			return unknown || len(targets) > 0
+		}
+	}
+	return true
 }
 
 func sessionCovers(grants []scopeGrant, action string, target scopeOwner, path string) bool {
@@ -203,83 +255,4 @@ func (req AttentionRequest) sessionGrant() scopeGrant {
 		dir = req.scopePaths.paths[0]
 	}
 	return scopeGrant{hookFiles, dir + "/*"}
-}
-
-func (st *projectScopeState) classifyFor(req *AttentionRequest, p *Provider, project string) {
-	if st == nil || req.Kind != "permission" {
-		return
-	}
-	if !p.hasScopeHook() && req.scopeMessage == "" {
-		st.classify(req, project)
-		if req.Boundary == "project" && p.Protocol == protocolOpenCodeV2 {
-			req.BoundaryReason = "이 작업 경로에서 정밀 경계 검사를 확인하지 못해 기본 규칙을 적용했습니다. 상위 폴더와 이름이 겹치는 경로도 포함될 수 있습니다."
-			if p.PluginPolicy == "disabled" && !p.BoundaryPlugin {
-				req.BoundaryReason = "기본 경계 검사에서는 상위 폴더도 포함될 수 있습니다. Provider 편집에서 ‘프로젝트 경계 검사만 켜기’를 선택하고 재시작하면 경로를 구분하고 허용을 기억할 수 있습니다."
-			}
-		}
-		return
-	}
-	switch req.Title {
-	case "read", "edit", "shell", "external_directory":
-	default:
-		return
-	}
-	owners := st.scopeTargets(project, req.scopePaths)
-	if len(owners) == 0 && req.scopeMessage == "" && !req.scopePaths.uncertain {
-		// Even if the requested path is local, never persist a Native
-		// external_directory wildcard covering another project.
-		if req.Title == "external_directory" {
-			st.classify(req, project)
-			if req.Boundary != "" {
-				req.Decisions = slices.DeleteFunc(req.Decisions, func(d string) bool { return d == "session" })
-			}
-		}
-		return
-	}
-	var names []string
-	for _, owner := range owners {
-		if !slices.Contains(names, owner.name) {
-			names = append(names, owner.name)
-		}
-	}
-	req.Boundary = "project"
-	req.BoundaryProject = strings.Join(names, ", ")
-	once := slices.Contains(req.Decisions, "once")
-	req.Decisions = []string{"reject"}
-	if !once {
-		return
-	}
-	req.Decisions = []string{"once", "reject"}
-	// Only a question raised by the active hook can offer new consent.
-	// Otherwise the original Native policy would still ask on every use.
-	if req.scopeMessage != scopeAsked || !p.hasScopeHook() || len(owners) != 1 || req.scopePaths.uncertain || req.scopePaths.pattern || req.Unsure || req.replyTo != "" {
-		switch {
-		case req.scopeMessage == scopeUnavailable:
-			req.BoundaryReason = "프로젝트 경계 검사에 연결하지 못해 이번 요청만 확인합니다."
-		case req.scopePaths.expression != "":
-			req.BoundaryReason = "‘" + req.scopePaths.expression + "’의 실제 경로를 확인할 수 없습니다. 명령에 ./README.md처럼 경로를 직접 쓰면 소속을 확인할 수 있습니다."
-		case req.scopePaths.pattern:
-			req.BoundaryReason = "파일 목록은 바뀔 수 있어 이번 요청만 확인합니다. 경로를 직접 쓰면 허용 범위를 확인할 수 있습니다."
-		case req.scopeMessage == "":
-			req.BoundaryReason = "OpenCode에서도 승인을 요청했습니다. 이 요청은 프로젝트 허용으로 저장할 수 없습니다."
-		default:
-			req.BoundaryReason = "대상 작업 경로를 하나로 확정할 수 없어 이번 요청만 확인합니다."
-		}
-		return
-	}
-	owner := owners[0]
-	if owner.workspace == "" || !literalScopeDirectory(owner.directory) {
-		req.BoundaryReason = "작업 경로를 안전하게 저장할 수 없어 이번 요청만 확인합니다."
-		return
-	}
-	action := "files"
-	if req.Title == "shell" {
-		action = "shell"
-	}
-	req.BoundaryTarget = &projectGrantTarget{owner.id, owner.workspace, owner.directory, action}
-	req.Decisions = []string{"once"}
-	if st.grantable(req.sessionGrant(), project) {
-		req.Decisions = append(req.Decisions, "session")
-	}
-	req.Decisions = append(req.Decisions, "project", "reject")
 }

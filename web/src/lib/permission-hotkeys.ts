@@ -1,9 +1,10 @@
-// Keyboard triage for the top permission card: Y = once, N = reject, A =
-// "always allow", S = "allow in this session" (a request into another
-// Project, which the Daemon answers once/session/reject). "Always" is saved
-// by the Provider beyond this request, so A only arms an inline confirmation
-// that names the saved scope; the grant itself needs an explicit activation
-// of the focused confirm button. Held keys (auto-repeat) never act.
+// Keyboard triage for the top permission card: Y = once, N = reject, S =
+// "allow in this session", A = what is remembered. On a card about another
+// Project, or about a command whose folders nobody can tell, the card says what
+// that is and A answers. "Always" is saved by the Provider, so there A only
+// arms an inline confirmation that names the saved scope, and the grant itself
+// needs an explicit activation of the focused confirm button. Held keys
+// (auto-repeat) never act.
 
 export interface HotkeyEvent {
   key: string;
@@ -17,7 +18,7 @@ export interface HotkeyEvent {
 }
 
 export type HotkeyAction =
-  | { kind: "reply"; decision: "once" | "session" | "reject" }
+  | { kind: "reply"; decision: "access" | "unknown" | "once" | "session" | "reject" }
   | { kind: "arm-always" }
   | { kind: "cancel-always" };
 
@@ -31,7 +32,11 @@ export function permissionHotkey(
   if (e.repeat) return null;
   const key = e.key.toLowerCase();
   if (key === "y" && decisions.includes("once")) return { kind: "reply", decision: "once" };
-  if (key === "a" && decisions.includes("always")) return { kind: "arm-always" };
+  if (key === "a") {
+    const remembered = (["access", "unknown"] as const).find((d) => decisions.includes(d));
+    if (remembered) return { kind: "reply", decision: remembered };
+    return decisions.includes("always") ? { kind: "arm-always" } : null;
+  }
   if (key === "s" && decisions.includes("session")) return { kind: "reply", decision: "session" };
   if (key === "n" && decisions.includes("reject")) return { kind: "reply", decision: "reject" };
   return null;

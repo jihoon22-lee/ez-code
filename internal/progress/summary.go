@@ -189,16 +189,9 @@ func (t *Tracker) Summary(c Context) Summary {
 	if busy || delegating {
 		t.current(&s, delegating)
 	}
-	if delegating {
+	if delegating && !slices.ContainsFunc(t.agents, func(a Agent) bool { return a.Session != "" && a.active() }) {
 		// Its agents may all have ended without a word to it.
-		last := int64(0)
-		for _, a := range t.agents {
-			if a.Session != "" && a.active() {
-				return s
-			}
-			last = max(last, a.Ended)
-		}
-		s.Recheck = last + settle
+		s.Recheck = t.awaited()
 	}
 	return s
 }
