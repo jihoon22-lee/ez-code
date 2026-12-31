@@ -80,6 +80,7 @@ export const enMessages: MessageCatalog = {
   "approval.action.read": "Read a file",
   "approval.action.edit": "Change a file",
   "approval.action.folder": "Use another folder",
+  "approval.startsIn": "Starts in: {folder}",
   "approval.inside": "The project {names} is in this folder too.",
   "approval.long": "{count} lines in all. Read to the end before you answer.",
   "approval.status.sending": "Sending the answer",

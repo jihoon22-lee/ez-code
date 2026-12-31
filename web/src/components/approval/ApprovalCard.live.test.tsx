@@ -211,7 +211,10 @@ it.each([
   [{ title: "external_directory", resources: ["/work/docs/*"], called: { tool: "read", input: "/work/docs/a.md" } }, "파일 읽기", ["/work/docs/a.md"]],
   [{ title: "external_directory", resources: ["/work/docs/*"], called: { tool: "write", input: "link/a.md" } }, "파일 수정", ["link/a.md", "/work/docs/*"]],
   [{ title: "external_directory", resources: ["/work/*"], called: { tool: "grep", input: "/work" } }, "파일 읽기", ["/work"]],
-  [{ title: "external_directory", resources: ["/work/docs/*"], called: { tool: "shell", input: "make" } }, "명령 실행", ["make", "/work/docs/*"]],
+  [{ title: "external_directory", resources: ["/work/docs/*"], called: { tool: "shell", input: "make", dir: "/work/docs" } }, "명령 실행", ["make", "시작하는 폴더: /work/docs"]],
+  // A command can mention what it is asked about without a word of what that is.
+  [{ title: "external_directory", resources: ["/work/docs/*"], called: { tool: "shell", input: "echo /work/docs/*" } }, "명령 실행", ["echo /work/docs/*", "/work/docs/*"]],
+  [{ title: "Read", prompt: "이유: /etc/passwd 는 읽지 않습니다\n경로: /work/docs/a.md", resources: ["/etc/passwd", "/work/docs/a.md"] }, "파일 읽기", ["이유: /etc/passwd 는 읽지 않습니다\n경로: /work/docs/a.md", "/etc/passwd"]],
   [{ title: "shell", resources: ["cat a.md", "rm b.md"], called: { tool: "shell", input: "cd /work/docs && cat a.md" } }, "명령 실행", ["cd /work/docs && cat a.md", "rm b.md"]],
 ] as const)("says what is about to happen: %j", async (request, action, lines) => {
   await show({ ...uses, ...request, resources: [...request.resources] });

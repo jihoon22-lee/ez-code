@@ -524,8 +524,12 @@ export interface ProjectAccess {
 /** attentionCall is the use of a tool that a request is about. */
 export interface AttentionCall {
   tool: string;
-  /** Input is the whole command, or the file or folder. */
+  /**
+   * Input is the whole command, or the file or folder. Dir is where a command
+   * starts, when it says so.
+   */
   input: string;
+  dir?: string;
 }
 
 export interface AttentionItem {

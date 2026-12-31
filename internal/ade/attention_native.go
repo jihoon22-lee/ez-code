@@ -78,8 +78,10 @@ type AttentionRequest struct {
 // attentionCall is the use of a tool that a request is about.
 type attentionCall struct {
 	Tool string `json:"tool"`
-	// Input is the whole command, or the file or folder.
+	// Input is the whole command, or the file or folder. Dir is where a command
+	// starts, when it says so.
 	Input string `json:"input"`
+	Dir   string `json:"dir,omitempty"`
 }
 
 type AttentionReply struct {

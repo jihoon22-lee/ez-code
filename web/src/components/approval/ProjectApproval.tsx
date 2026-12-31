@@ -3,7 +3,7 @@ import { useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
 import { ApprovalCard, ApprovalLimits, ApprovalNote, onceLabel, type ApprovalProps } from "./ApprovalCard";
-import { RequestText, requestParts } from "./RequestText";
+import { RequestDetails } from "./RequestText";
 
 /**
  * A request that uses Projects the user has not allowed. What is remembered
@@ -34,7 +34,7 @@ export function ProjectApproval(props: ApprovalProps) {
         });
       }}
     >
-      <RequestText parts={requestParts(item)} />
+      <RequestDetails item={item} />
       {remembers && <ApprovalNote>{t("approval.project.scope", { source, names: targets.join(", ") })}</ApprovalNote>}
       {item.boundaryUnknown && item.boundaryExpression && (
         <ApprovalNote>{t("approval.project.unknown", { expression: item.boundaryExpression })}</ApprovalNote>

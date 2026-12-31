@@ -78,6 +78,7 @@ export const koMessages = {
   "approval.action.read": "파일 읽기",
   "approval.action.edit": "파일 수정",
   "approval.action.folder": "다른 폴더 사용",
+  "approval.startsIn": "시작하는 폴더: {folder}",
   "approval.inside": "이 폴더 안에 {names} 프로젝트도 있습니다.",
   "approval.long": "전체 {count}줄입니다. 끝까지 확인한 뒤 답하세요.",
   "approval.status.sending": "답을 보내는 중",

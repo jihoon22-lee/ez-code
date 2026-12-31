@@ -3,7 +3,7 @@ import { useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
 import { ApprovalCard, ApprovalLimits, ApprovalNote, onceLabel, type ApprovalProps } from "./ApprovalCard";
-import { RequestText, requestParts } from "./RequestText";
+import { RequestDetails } from "./RequestText";
 
 /** A request of which nobody can tell beforehand whether it uses another Project. */
 export function UnknownPathApproval(props: ApprovalProps) {
@@ -29,7 +29,7 @@ export function UnknownPathApproval(props: ApprovalProps) {
         });
       }}
     >
-      <RequestText parts={requestParts(item)} />
+      <RequestDetails item={item} />
       <ApprovalNote>
         {item.boundaryExpression ? t("approval.unknown.why", { expression: item.boundaryExpression }) : t("approval.unknown.maybe")}
       </ApprovalNote>

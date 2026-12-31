@@ -59,9 +59,27 @@ function isPlaceOf(pattern: string, path: string): boolean {
   return pattern !== folder && (path === folder || path.slice(0, path.lastIndexOf("/")) === folder);
 }
 
-/** The lines of a permission request: what its CLI wrote about it or is about to do, and the commands and paths that this leaves out. */
-export function requestParts({ prompt = "", called, resources }: Partial<Pick<AttentionItem, "prompt" | "called" | "resources">>): string[] {
-  const said = [prompt, called?.input ?? ""].filter(Boolean);
-  const more = (resources ?? []).filter((r) => !said.some((text) => text.includes(r)) && !(called && isPlaceOf(r, called.input)));
-  return [...said, ...more];
+/**
+ * What a permission is asked for: what its CLI wrote about it or is about to
+ * do, and all that it asks for besides. Only what stands there already is left
+ * out: in a line of its own, as a part of the command, or as the folder of the file.
+ */
+export function RequestDetails({ item: { title, prompt = "", called, resources } }: {
+  item: Pick<AttentionItem, "title" | "prompt" | "called" | "resources">;
+}) {
+  const { t } = useT();
+  const lines = `\n${prompt}\n`;
+  const told = (r: string) => lines.includes(`\n${r}\n`) || lines.includes(`: ${r}\n`);
+  const done = (r: string) => called !== undefined &&
+    (title === "shell" ? called.input.includes(r) : isPlaceOf(r, called.dir ?? "") || called.tool !== "shell" && isPlaceOf(r, called.input));
+  return (
+    <RequestText
+      parts={[
+        prompt,
+        called?.input ?? "",
+        called?.dir ? t("approval.startsIn", { folder: called.dir }) : "",
+        ...(resources ?? []).filter((r) => !told(r) && !done(r)),
+      ].filter(Boolean)}
+    />
+  );
 }

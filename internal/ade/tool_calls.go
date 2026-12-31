@@ -110,16 +110,24 @@ func (p *Provider) calledWith(ctx context.Context, call toolCall) calledTool {
 		if part["type"] != "tool" || str(part["id"]) != call.id {
 			continue
 		}
-		input := object(object(part["state"])["input"])
-		if command, ok := input["command"].(string); ok && command != "" {
-			workdir, _ := input["workdir"].(string)
-			p.calls.know(call, command, workdir)
-			continue
+		// A tool of someone else's can have a "command" or a "path" too, and mean
+		// another thing by it.
+		name, input := str(part["name"]), object(object(part["state"])["input"])
+		switch name {
+		case "shell", "bash":
+			if command := str(input["command"]); command != "" {
+				p.calls.know(call, command, str(input["workdir"]))
+			}
+		case "read", "write", "edit", "glob", "grep", "list":
+			path, other := str(input["path"]), str(input["filePath"])
+			if path != "" && other != "" && path != other {
+				break // nobody here knows which one it takes
+			}
+			p.calls.change(call, func(known *calledTool) {
+				known.tool, known.path = name, cmp.Or(path, other)
+				known.read = known.path != ""
+			})
 		}
-		p.calls.change(call, func(known *calledTool) {
-			known.tool, known.path = str(part["name"]), cmp.Or(str(input["path"]), str(input["filePath"]))
-			known.read = known.path != ""
-		})
 	}
 	return p.calls.get(call)
 }
@@ -127,8 +135,8 @@ func (p *Provider) calledWith(ctx context.Context, call toolCall) calledTool {
 // shown is a call for a card, or nil when it cannot be shown as it is.
 func (known calledTool) shown() *attentionCall {
 	input := cmp.Or(known.command, known.path)
-	if known.tool == "" || input == "" || !attentionText(known.tool) || !attentionText(input) {
+	if input == "" || !attentionText(input) || !attentionText(known.workdir) {
 		return nil
 	}
-	return &attentionCall{visibleText(clippedText(known.tool, 240)), visibleText(input)}
+	return &attentionCall{known.tool, visibleText(input), visibleText(known.workdir)}
 }

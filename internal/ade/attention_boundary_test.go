@@ -148,19 +148,23 @@ func TestACardShowsTheCallBehindARequest(t *testing.T) {
 	for i, tt := range []struct {
 		action, resource, tool string
 		input                  obj
-		shows                  string
+		shows, dir             string
 	}{
-		{"external_directory", there, "read", obj{"path": f.b1 + "/a.md"}, f.b1 + "/a.md"},
-		{"external_directory", there, "edit", obj{"filePath": "../b/a.md"}, "../b/a.md"},
-		{"external_directory", there, "shell", obj{"command": "make", "workdir": f.b1}, "make"},
-		{"shell", "cat a.md", "shell", obj{"command": "cd " + f.b1 + " && cat a.md"}, "cd " + f.b1 + " && cat a.md"},
+		{"external_directory", there, "read", obj{"path": f.b1 + "/a.md"}, f.b1 + "/a.md", ""},
+		{"external_directory", there, "edit", obj{"filePath": "../b/a.md"}, "../b/a.md", ""},
+		{"external_directory", there, "shell", obj{"command": "make", "workdir": f.b1}, "make", f.b1},
+		{"shell", "cat a.md", "shell", obj{"command": "cd " + f.b1 + " && cat a.md"}, "cd " + f.b1 + " && cat a.md", ""},
 		// What cannot be shown as it is does not take the place of what Native says.
-		{"external_directory", there, "read", obj{"path": f.b1 + "/a\x1b[2K.md"}, ""},
-		{"external_directory", there, "patch", obj{"patchText": "*** Begin"}, ""},
-		{"read", f.b1 + "/a.md", "read", obj{"path": f.b1 + "/a.md"}, ""},
+		{"external_directory", there, "read", obj{"path": f.b1 + "/a\x1b[2K.md"}, "", ""},
+		{"external_directory", there, "shell", obj{"command": "make", "workdir": f.b1 + "\x1b[2K"}, "", ""},
+		{"external_directory", there, "patch", obj{"patchText": "*** Begin"}, "", ""},
+		{"read", f.b1 + "/a.md", "read", obj{"path": f.b1 + "/a.md"}, "", ""},
+		// Nor does what a tool may not mean by it.
+		{"external_directory", there, "read", obj{"path": f.b1 + "/a.md", "filePath": "README.md"}, "", ""},
+		{"external_directory", there, "deploy", obj{"command": "ls", "path": "README.md"}, "", ""},
 	} {
 		got := ask("per_"+string(rune('a'+i)), tt.action, tt.resource, tt.tool, tt.input)
-		if tt.shows == "" && got != nil || tt.shows != "" && (got == nil || *got != attentionCall{tt.tool, tt.shows}) {
+		if tt.shows == "" && got != nil || tt.shows != "" && (got == nil || *got != attentionCall{tt.tool, tt.shows, tt.dir}) {
 			t.Errorf("%s %v: %+v", tt.action, tt.input, got)
 		}
 	}
