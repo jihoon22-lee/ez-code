@@ -243,6 +243,10 @@ func (h *restartHarness) waitFor(what string, timeout time.Duration, ok func(pro
 func (h *restartHarness) running() (int, string) {
 	h.t.Helper()
 	v := h.waitFor("provider did not become ready", 15*time.Second, func(v providerView) bool { return v.Lifecycle == "running" && v.PID != 0 })
+	// It runs before its start is over, and until then another action is refused.
+	c := h.s.control(h.cfg.ID)
+	c.op.Lock()
+	defer c.op.Unlock()
 	return v.PID, v.Epoch
 }
 

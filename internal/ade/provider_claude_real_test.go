@@ -887,7 +887,13 @@ func TestRealClaudeTakesMessagesStopsAndCompacts(t *testing.T) {
 		t.Error("nobody was told that a waiting message was dropped")
 	}
 	c.send(sid, "msg_00000000000000000000000010", "RUN slow")
-	c.sees("session.text.delta")
+	said := "" // the first part comes in pieces, and the stop would cut it anywhere
+	c.until("whole first part", func(typ string, data obj) bool {
+		if typ == "session.text.delta" {
+			said += str(data["delta"])
+		}
+		return said == "First part."
+	})
 	interrupt()
 	c.run(sid, "msg_00000000000000000000000011", "RUN next")
 
