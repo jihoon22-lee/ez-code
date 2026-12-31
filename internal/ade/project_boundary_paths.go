@@ -15,8 +15,7 @@ import (
 type scopePaths struct {
 	// paths are where the files and folders that are used are. texts are
 	// programs and sentences, in which registered folders are looked for by
-	// name, and named the files and folders that are written in them with
-	// their whole path.
+	// name, and named where the paths that are written in them lead to.
 	paths, texts, named []string
 	// uncertain is set when only running the command would tell all of them,
 	// and expression is the part that makes it so.
@@ -68,7 +67,8 @@ func resolveScopePaths(place shellpaths.Place, action string, resources []string
 		for _, path := range read.Paths {
 			out.add(path)
 		}
-		out.named = namedIn(out.texts)
+		named, all := namedIn(out.texts)
+		out.named, out.uncertain = named, out.uncertain || !all
 		return out
 	}
 	for _, resource := range resources {
@@ -96,46 +96,68 @@ func resolveScopePaths(place shellpaths.Place, action string, resources []string
 	return out
 }
 
-// namedIn finds the absolute paths in texts. An option or a sign can stand in
-// front of one, as in "-I/work/b" and "@/work/b/x", and a mark behind it. Links
-// are followed for the first ones only, the others count as they are written.
-func namedIn(texts []string) (named []string) {
-	const followed = 256
-	seen := map[string]bool{}
-	add := func(path string) {
-		if !seen[path] {
-			seen[path] = true
-			named = append(named, path)
-		}
-	}
-	looked := map[string]bool{}
+// namedIn finds the absolute paths in texts and gives where they lead to, since
+// one can go through a link. An option or a sign can stand in front of a path,
+// as in "-I/work/b" and "@/work/b/x", and a mark behind it. all is false when
+// there are too many to look at. A path that leads nowhere is left out: nobody
+// can use it.
+func namedIn(texts []string) (named []string, all bool) {
+	const most = 512
+	looked, seen := map[string]bool{}, map[string]bool{}
 	for _, text := range texts {
-		text = strings.ReplaceAll(text, `\/`, "/") // as JSON and patterns have it
+		text = unescapedPaths(text)
 		for _, token := range shellpaths.Tokens(text, len(text)) {
-			token, _, _ = strings.Cut(token, `\`) // "\n" in a string of a program
 			at := strings.IndexByte(token, '/')
 			if at < 0 || at > 0 && token[0] != '-' && isNameByte(token[at-1]) {
 				continue
 			}
 			for _, path := range []string{token[at:], strings.TrimRight(token[at:], ".!?")} {
-				if path == "" || looked[path] {
+				if path == "" || looked[path] || len(path) > 4096 {
 					continue
 				}
-				looked[path] = true
-				add(filepath.Clean(path))
-				if len(looked) <= followed && len(path) <= 4096 && strings.IndexByte(path, 0) < 0 {
-					for _, end := range pathEnds(path) {
-						add(end)
+				if looked[path] = true; len(looked) > most {
+					return named, false
+				}
+				for _, end := range pathEnds(path) {
+					if !seen[end] {
+						seen[end] = true
+						named = append(named, end)
 					}
 				}
 			}
 		}
 	}
-	return named
+	return named, true
 }
 
 func isNameByte(c byte) bool {
 	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("._~$*", c) >= 0
+}
+
+// unescapedPaths is a text without its backslashes. JSON and patterns have one in
+// front of a "/", and behind any other nothing goes on that began before it:
+// "/work/b\n".
+func unescapedPaths(text string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(text, `\/`, "/"), `\`, " ")
+}
+
+// writtenIn gives the paths in a text that begin with a folder, whatever stands
+// in front of it: "s/a/b/w/work/b/x" has one as well.
+func writtenIn(text, folder string) (paths []string) {
+	for from := 0; ; {
+		at := strings.Index(text[from:], folder)
+		if at < 0 {
+			return paths
+		}
+		at, from = from+at, from+at+len(folder)
+		path := folder
+		if rest := shellpaths.Tokens(text[from:min(len(text), from+4096)], 1); len(rest) > 0 && strings.HasPrefix(text[from:], rest[0]) {
+			path += rest[0]
+		}
+		if path = strings.TrimRight(path, ".!?"); !slices.Contains(paths, path) {
+			paths = append(paths, path)
+		}
+	}
 }
 
 // foreignUse is a file or folder of another Project that a request uses.
@@ -162,13 +184,12 @@ func (st *projectScopeState) foreignUsesLocked(project string, paths scopePaths)
 	for _, path := range paths.named {
 		add(path)
 	}
-	if len(paths.texts) == 0 {
-		return uses
-	}
-	for _, dir := range slices.Sorted(maps.Keys(st.owners)) {
-		// A name with a space in it is more than one token.
-		if len(shellpaths.Tokens(dir, 2)) > 1 && slices.ContainsFunc(paths.texts, func(text string) bool { return strings.Contains(text, dir) }) {
-			add(dir)
+	for _, text := range paths.texts {
+		text = unescapedPaths(text)
+		for _, dir := range slices.Sorted(maps.Keys(st.owners)) {
+			for _, path := range writtenIn(text, dir) {
+				add(path)
+			}
 		}
 	}
 	return uses

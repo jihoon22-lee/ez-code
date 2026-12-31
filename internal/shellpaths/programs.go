@@ -35,7 +35,8 @@ type program struct {
 	names bool
 	// none is set when no argument is a path, but for the options in file.
 	none bool
-	// digits is set when there are options that are one, as in "-s4T".
+	// digits is set when there are options that are one, as in "-4i". In others
+	// a number has letters of its own behind it: "tail -5c".
 	digits bool
 }
 
@@ -48,31 +49,31 @@ const (
 
 var programs = func() map[string]program {
 	programs := map[string]program{
-		"grep egrep fgrep zgrep ugrep": {text: grepText, file: "-f --file --exclude-from", lead: 1, by: "-e --regexp -f --file"},
+		"grep egrep fgrep zgrep ugrep": {text: grepText, file: "-f --file --exclude-from", lead: 1, by: "-e --regexp -f --file", digits: true},
 		"rg ag ack": {text: grepText + " -g --glob --iglob -t --type -T --type-not --type-add -r --replace -M --max-columns -j --threads -d --max-depth --sort --sortr",
-			file: "-f --file --ignore-file", lead: 1, by: "-e --regexp -f --file --files --type-list"},
+			file: "-f --file --ignore-file", lead: 1, by: "-e --regexp -f --file --files --type-list", digits: true},
 		"sed gsed":                     {code: "-e --expression", file: "-f --file", lead: 1, by: "-e --expression -f --file", leadCode: true},
 		"awk gawk mawk nawk":           {text: "-F --field-separator", look: "-v --assign", code: "-e --source", file: "-f --file", lead: 1, by: "-f --file -e --source", leadCode: true},
 		"jq gojq yq":                   {text: "--arg --argjson --indent", file: "-f --from-file --slurpfile --rawfile", lead: 1, by: "-f --from-file", leadCode: true},
 		"python python2 python3 pypy3": {code: "-c", text: "-m -W -X"},
 		"node nodejs bun deno tsx":     {code: "-e --eval -p --print -pe", file: "-r --require --import --loader --experimental-loader --env-file --env-file-if-exists"},
-		"ruby perl lua Rscript tclsh":  {code: "-e -E -pe -ne -ane -lne -lane -0pe -pie", text: "-M -m"},
+		"ruby perl lua Rscript tclsh":  {code: "-e -E -pe -ne -ane -lne -lane -0pe -pie", text: "-M -m", digits: true},
 		"php":                          {code: "-r"},
 		"curl": {text: "-H --header -X --request -d --data --data-raw --data-ascii --data-urlencode --data-binary -F --form --form-string --json -u --user -A --user-agent -e --referer " +
 			"-w --write-out -m --max-time --connect-timeout --retry --retry-delay --retry-max-time -x --proxy -r --range -b --cookie --resolve --limit-rate --url --url-query --proxy-header --variable",
 			lists: curlLists,
 			file: "-o --output --output-dir -T --upload-file -K --config -c --cookie-jar -D --dump-header -E --cert --key --cacert --capath --netrc-file --unix-socket --trace --trace-ascii " +
 				"--stderr --hsts --etag-save --etag-compare", names: true, digits: true},
-		"http https xh": {text: "-a --auth -A --auth-type -p --print --timeout --proxy --raw -s --style", file: "-o --output --session --session-read-only --cert --cert-key", names: true},
+		"http https xh": {text: "-a --auth -A --auth-type -p --print --timeout --proxy --raw -s --style", file: "-o --output --session --session-read-only --cert --cert-key", names: true, digits: true},
 		"wget": {text: "--header -U --user-agent --referer --post-data --body-data --method --user --password -e --execute --limit-rate -t --tries -T --timeout -w --wait -Q --quota -A --accept -R --reject -D --domains -l --level",
-			lists: "-i --input-file", file: "-O --output-document -P --directory-prefix -i --input-file -o --output-file -a --append-output --post-file --body-file --load-cookies --save-cookies --certificate --private-key --ca-certificate --config", names: true},
-		"ssh":            {text: "-p -l -o -L -R -D -J -b -c -e -m -O -Q -W -w", file: "-i -F -E -S", none: true},
-		"scp rsync sftp": {text: "-P -o -l -c -e --rsh --exclude --include --filter -f --bwlimit --chmod --chown", file: "--files-from -b", lists: "--files-from -b"},
+			lists: "-i --input-file", file: "-O --output-document -P --directory-prefix -i --input-file -o --output-file -a --append-output --post-file --body-file --load-cookies --save-cookies --certificate --private-key --ca-certificate --config", names: true, digits: true},
+		"ssh":            {text: "-p -l -o -L -R -D -J -b -c -e -m -O -Q -W -w", file: "-i -F -E -S", none: true, digits: true},
+		"scp rsync sftp": {text: "-P -o -l -c -e --rsh --exclude --include --filter -f --bwlimit --chmod --chown", file: "--files-from -b", lists: "--files-from -b", digits: true},
 		"docker podman nerdctl": {text: "-e --env --name -p --publish --network --net --entrypoint -l --label --add-host -u --user -w --workdir --platform --memory --cpus --format --filter " +
 			"--restart --hostname -h --build-arg --target --progress --since --until --tail"},
 		"docker-compose podman-compose lxc incus adb vagrant multipass": {}, // what they start is elsewhere
 		"kubectl oc helm":        {text: "-n --namespace -l --selector -o --output --context -c --container --type -p --patch --from-literal --tail --since --timeout --set --image"},
-		"psql":                   {text: "-d --dbname -h --host -p --port -U --username -F --field-separator -P", look: "-c --command -v --set --variable", file: "-f --file -o --output -L --log-file", names: true},
+		"psql":                   {text: "-d --dbname -h --host -p --port -U --username -F --field-separator -P", look: "-c --command -v --set --variable", file: "-f --file -o --output -L --log-file", names: true, digits: true},
 		"mysql mariadb":          {text: "-u --user -p --password -h --host -P --port -D --database", look: "-e --execute", file: "--defaults-file --defaults-extra-file --tee", names: true},
 		"redis-cli mongosh":      {look: "--eval", file: "-f --file --rdb", names: true},
 		"sqlite3":                {text: "-separator -newline -nullvalue", look: "-cmd", file: "-init"},
@@ -126,7 +127,7 @@ var gitCommands = func() map[string]program {
 	programs := map[string]program{
 		"commit": {text: logText + " -m --message -C -c --fixup --squash --trailer --cleanup --reuse-message --reedit-message", file: "-F --file -t --template", names: true},
 		"log show rev-list shortlog blame diff range-diff whatchanged format-patch": {text: logText, file: "--output -o --output-directory -O --contents --ignore-revs-file", names: true},
-		"grep": {text: grepText, file: "-f", lead: 1, by: "-e -f", names: true},
+		"grep": {text: grepText, file: "-f", lead: 1, by: "-e -f", names: true, digits: true},
 		"tag merge notes stash revert cherry-pick rebase": {text: "-m --message -u --local-user --onto -X --strategy-option -s --strategy", file: "-F --file", names: true},
 		"add rm mv restore checkout switch reset branch status rev-parse merge-base describe ls-files ls-tree cat-file show-ref for-each-ref symbolic-ref update-ref " +
 			"reflog bisect cherry name-rev blame gc fsck count-objects var help version": {text: "-b -B -c -C --orphan --format --sort --contains --merged --no-merged --points-at --match --exclude", file: "--pathspec-from-file", lists: "--pathspec-from-file", names: true},
@@ -592,23 +593,9 @@ func (v *view) shell(env *state, args []argument) {
 		}
 	}
 	inside.funcs, inside.been = map[string][]*syntax.Stmt{}, nil
-	script, piped := false, true
-	for i := 0; i < len(args); i++ {
-		text := args[i].text
-		switch {
-		case text == "-" || text == "--":
-			continue
-		case strings.HasPrefix(text, "--") || strings.HasPrefix(text, "+"):
-			continue
-		case strings.HasPrefix(text, "-"):
-			script = script || strings.Contains(text, "c")
-			if strings.HasSuffix(text, "o") || strings.HasSuffix(text, "O") {
-				i++
-			}
-			continue
-		}
-		piped = false
-		rest := args[i+1:]
+	at, script := shellOptions(args)
+	if args = args[at:]; len(args) > 0 {
+		text, rest := args[0].text, args[1:]
 		if script && len(rest) > 0 {
 			inside.set("0", stringValue(rest[0].text))
 			rest = rest[1:]
@@ -616,20 +603,18 @@ func (v *view) shell(env *state, args []argument) {
 		inside.set("@", listValue(fieldTexts(rest)))
 		switch {
 		case !script: // a file with a script, and what it gets
-			v.r.apart(func() { v.follow(args[i], inside) })
-			for _, arg := range args[i:] {
+			v.r.apart(func() { v.follow(args[0], inside) })
+			for _, arg := range args {
 				v.operand(arg)
 			}
 			v.io.out.print(anyText)
 		case marked(text):
-			v.operand(args[i])
+			v.operand(args[0])
 			v.io.out.print(anyText)
 		default:
 			v.r.apart(func() { v.r.script(inside, text, v.io) })
 		}
-		break
-	}
-	if piped && v.io.in != nil && *v.io.in != "" {
+	} else if v.io.in != nil && *v.io.in != "" {
 		// A script that another program prints cannot be read here.
 		if marked(*v.io.in) {
 			v.program(*v.io.in)
@@ -638,6 +623,25 @@ func (v *view) shell(env *state, args []argument) {
 		}
 		v.r.apart(func() { v.r.script(inside, *v.io.in, stdio{out: v.io.out}) })
 	}
+}
+
+// shellOptions tells how many of the arguments of a shell are options, and
+// whether a script is behind them.
+func shellOptions(args []argument) (n int, script bool) {
+	for ; n < len(args); n++ {
+		text := args[n].text
+		if !strings.HasPrefix(text, "-") && !strings.HasPrefix(text, "+") {
+			break
+		}
+		if strings.HasPrefix(text, "--") {
+			continue
+		}
+		script = script || text[0] == '-' && strings.Contains(text, "c")
+		if strings.HasSuffix(text, "o") || strings.HasSuffix(text, "O") {
+			n++ // the name of what is set
+		}
+	}
+	return min(n, len(args)), script
 }
 
 // operands goes through what a program is given.
@@ -694,7 +698,9 @@ func (v *view) starts(args []argument) {
 			inner := *v
 			inner.io.out = nil
 			v.r.invoke(&inner, v.st, args[i:], asProgram)
-			if sure { // the ones behind it can be arguments of this one
+			// The ones behind the first can be arguments of it, or words. With a
+			// script it is a shell all the same.
+			if _, script := shellOptions(args[i+1:]); sure || !wraps && script {
 				sure = false
 				continue
 			}

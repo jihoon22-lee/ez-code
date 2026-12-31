@@ -2,6 +2,7 @@ package ade
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -212,7 +213,10 @@ func TestWhatIsAllowedOnceIsForOneCall(t *testing.T) {
 
 // What is written in a program can have a sign or an option in front of it.
 func TestFoldersNamedInAText(t *testing.T) {
-	named := namedIn([]string{`cc -I/opt/one -L/opt/two "@/opt/three/x" see /opt/four. //opt/five https://host/opt/six ./a/b src/c ~/d "\/opt\/seven\/x" '/opt/eight\n' 경로는/opt/nine`})
+	named, all := namedIn([]string{`cc -I/opt/one -L/opt/two "@/opt/three/x" see /opt/four. //opt/five https://host/opt/six ./a/b src/c ~/d "\/opt\/seven\/x" '/opt/eight\n' 경로는/opt/nine`})
+	if !all {
+		t.Error("some were not looked at")
+	}
 	for _, path := range []string{"/opt/one", "/opt/two", "/opt/three/x", "/opt/four", "/opt/five", "/opt/seven/x", "/opt/eight", "/opt/nine"} {
 		if !slices.Contains(named, path) {
 			t.Errorf("%s was not found in %q", path, named)
@@ -223,11 +227,34 @@ func TestFoldersNamedInAText(t *testing.T) {
 			t.Errorf("%s is no absolute path", path)
 		}
 	}
-	// A folder with a space in its name.
+	// Those of a registered folder are found wherever they are written.
 	st := newProjectScopeState()
-	st.index([]scopeProject{{id: "a", directories: []string{"/work/a"}}, {id: "b", directories: []string{"/work/b c"}}})
-	uses := st.foreignUsesLocked("a", scopePaths{texts: []string{"open('/work/b c/x')"}})
-	if len(uses) != 1 || uses[0].owner.id != "b" || uses[0].path != "/work/b c" {
-		t.Fatalf("found %+v", uses)
+	st.index([]scopeProject{{id: "a", directories: []string{"/work/a"}}, {id: "b", directories: []string{"/work/b c"}},
+		{id: "d", directories: []string{"/work/d"}}, {id: "e", directories: []string{"/work/d/e"}}})
+	for text, want := range map[string]string{
+		"open('/work/b c/x')":    "b /work/b c/x",
+		"s/x/y/w/work/d/out":     "d /work/d/out",
+		`print "x\n/work/d/x\n"`: "d /work/d/x",
+		`{"at":"\/work\/d\/x"}`:  "d /work/d/x",
+		"see /work/d.":           "d /work/d",
+		"/work/d/e/x":            "e /work/d/e/x",
+		"/work/dd/x":             "",
+		"/work/a/x /work/x":      "",
+	} {
+		got := []string{}
+		for _, use := range st.foreignUsesLocked("a", scopePaths{texts: []string{text}}) {
+			got = append(got, use.owner.id+" "+use.path)
+		}
+		if strings.Join(got, ", ") != want {
+			t.Errorf("%s: found %q, want %q", text, got, want)
+		}
+	}
+	// So many that it is not known where they lead to.
+	var many strings.Builder
+	for i := range 600 {
+		fmt.Fprintf(&many, "/opt/%d\n", i)
+	}
+	if paths := resolveScopePaths(shellpaths.Place{Dir: "/work/a"}, "shell", []string{"python3 -c '" + many.String() + "'"}); !paths.uncertain {
+		t.Error("paths that were not looked at are not known")
 	}
 }
