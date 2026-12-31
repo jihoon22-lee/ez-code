@@ -62,17 +62,18 @@ func Read(place Place, parts []string) Result {
 	}
 	answer := make(chan Result, 1)
 	go func() {
-		out := Result{Unknown: true}
+		var out Result
 		defer func() {
 			// The text comes from an agent. Whatever it does to the parser, the
 			// command is asked about and the Daemon goes on.
 			if failure := recover(); failure != nil {
 				log.Printf("a command could not be read: %v", failure)
+				out.Unknown = true
 			}
 			<-reading
 			answer <- out
 		}()
-		out = read(place, parts)
+		out.read(place, parts)
 	}()
 	select {
 	case out := <-answer:
@@ -87,11 +88,9 @@ func Read(place Place, parts []string) Result {
 // reading holds those that go on, so that such a disk stops no more than these.
 var reading = make(chan struct{}, 64)
 
-func read(place Place, parts []string) Result {
-	var out Result
-	r := reader{out: &out, place: place, until: time.Now().Add(maxTime), listed: map[string]map[string]os.FileMode{}, known: map[string]bool{}, written: map[string]string{}}
+func (out *Result) read(place Place, parts []string) {
+	r := reader{out: out, place: place, until: time.Now().Add(maxTime), listed: map[string]map[string]os.FileMode{}, known: map[string]bool{}, written: map[string]string{}}
 	r.request(parts)
-	return out
 }
 
 // reader follows a command the way Bash would, to learn which folders it

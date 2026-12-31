@@ -226,6 +226,9 @@ func (v *view) output(stmts []*syntax.Stmt) string {
 
 // printedInto is the text of a "<(command)" that a statement reads.
 func (v *view) printedInto(word *syntax.Word) (string, bool) {
+	if word == nil {
+		return "", false
+	}
 	if len(word.Parts) != 1 {
 		return "", false
 	}

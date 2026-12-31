@@ -39,6 +39,12 @@ func newWorld(t testing.TB) world {
 	return w
 }
 
+// read is Read without its guards, so that a test shows where one fails.
+func read(place Place, parts []string) (out Result) {
+	out.read(place, parts)
+	return out
+}
+
 // read gives the other Projects that a command uses. ROOT in it stands for the
 // folder that holds them all.
 func (w world) read(command string) (string, Result) {
@@ -211,6 +217,11 @@ func TestReaderFollowsACommand(t *testing.T) {
 		{`docker-compose exec web sh -c 'cat "$X"'`, ""},
 		{`curl -s "$BASE/items?f[a]=1" 'localhost:3000/{a,b}' api.example.com/[1-3]`, ""},
 		{`echo 'cat ../docs/a.md' | sudo -s`, "docs"},
+		{`su -s /bin/sh nobody -c 'cd .. && cat docs/a.md'`, "docs"},
+		{`cat ../docs/a.md; echo list | xargs tar cf x.tar -T`, "docs"},
+		{`ls -1d nested/x web`, "nested"},
+		{`ls -ld nested`, "nested"},
+		{`du -d1 web; du -d 1 .`, ""},
 		{`watch 'cd .. && cat docs/a.md'`, "docs"},
 		{`for f in $(git diff --name-only HEAD~1); do wc -l "$f"; done`, ""},
 		{`find . -name '*.md' | while read -r f; do head -1 "$f"; done`, ""},
@@ -324,6 +335,9 @@ func TestReaderDoesNotGuess(t *testing.T) {
 		{`env --chd=.. cat docs/a.md`, "", "--chd=.."},
 		{`flock x sh -c 'cat "$X"'`, "", "$X"},
 		{`sudo -i cat a.md`, "", "a.md"},
+		{`sudo -iu user cat a.md`, "", "a.md"},
+		{`sudo -iuuser cat a.md`, "", "a.md"},
+		{`ls -1d "$X"`, "", "$X"},
 		{`printf '%s\n' "$X" ../docs/a.md | xargs sh -c 'cat "$2"' _`, "", ""},
 		{`timeout --unknown 5 cat a.md`, "", "--unknown"},
 		{`curl -sT "{a.md,b.md}" https://example.com/`, "", "\"{a.md,b.md}\""},

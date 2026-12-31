@@ -35,6 +35,8 @@ type program struct {
 	names bool
 	// none is set when no argument is a path, but for the options in file.
 	none bool
+	// digits is set when there are options that are one, as in "-s4T".
+	digits bool
 }
 
 const (
@@ -60,7 +62,7 @@ var programs = func() map[string]program {
 			"-w --write-out -m --max-time --connect-timeout --retry --retry-delay --retry-max-time -x --proxy -r --range -b --cookie --resolve --limit-rate --url --url-query --proxy-header --variable",
 			lists: curlLists,
 			file: "-o --output --output-dir -T --upload-file -K --config -c --cookie-jar -D --dump-header -E --cert --key --cacert --capath --netrc-file --unix-socket --trace --trace-ascii " +
-				"--stderr --hsts --etag-save --etag-compare", names: true},
+				"--stderr --hsts --etag-save --etag-compare", names: true, digits: true},
 		"http https xh": {text: "-a --auth -A --auth-type -p --print --timeout --proxy --raw -s --style", file: "-o --output --session --session-read-only --cert --cert-key", names: true},
 		"wget": {text: "--header -U --user-agent --referer --post-data --body-data --method --user --password -e --execute --limit-rate -t --tries -T --timeout -w --wait -Q --quota -A --accept -R --reject -D --domains -l --level",
 			lists: "-i --input-file", file: "-O --output-document -P --directory-prefix -i --input-file -o --output-file -a --append-output --post-file --body-file --load-cookies --save-cookies --certificate --private-key --ca-certificate --config", names: true},
@@ -68,7 +70,7 @@ var programs = func() map[string]program {
 		"scp rsync sftp": {text: "-P -o -l -c -e --rsh --exclude --include --filter -f --bwlimit --chmod --chown", file: "--files-from -b", lists: "--files-from -b"},
 		"docker podman nerdctl": {text: "-e --env --name -p --publish --network --net --entrypoint -l --label --add-host -u --user -w --workdir --platform --memory --cpus --format --filter " +
 			"--restart --hostname -h --build-arg --target --progress --since --until --tail"},
-		"docker-compose podman-compose lxc incus adb wsl vagrant multipass limactl": {}, // what they start is elsewhere
+		"docker-compose podman-compose lxc incus adb vagrant multipass": {}, // what they start is elsewhere
 		"kubectl oc helm":        {text: "-n --namespace -l --selector -o --output --context -c --container --type -p --patch --from-literal --tail --since --timeout --set --image"},
 		"psql":                   {text: "-d --dbname -h --host -p --port -U --username -F --field-separator -P", look: "-c --command -v --set --variable", file: "-f --file -o --output -L --log-file", names: true},
 		"mysql mariadb":          {text: "-u --user -p --password -h --host -P --port -D --database", look: "-e --execute", file: "--defaults-file --defaults-extra-file --tee", names: true},
@@ -96,7 +98,8 @@ var programs = func() map[string]program {
 		"chgrp install": {text: "-m --mode -o --owner -g --group"},
 		"touch":         {text: "-d --date -t"},
 		"tree":          {text: "-L -I -P --filelimit"},
-		"du ls":         {text: "-d --max-depth --exclude --block-size --time-style --sort --color"},
+		"du":            {text: "-d --max-depth --exclude -B --block-size -t --threshold --time --time-style"},
+		"ls":            {text: "-I --ignore --hide -w --width -T --tabsize --block-size --time --time-style --format --sort --color --indicator-style --quoting-style"},
 		"tar bsdtar":    {text: "--exclude --transform --strip-components --use-compress-program -I", file: "-T --files-from", lists: "-T --files-from"},
 		"mktemp":        {text: "--suffix", file: "-p --tmpdir", names: true},
 		"lsof":          {text: "-i -p -u -c", names: true},
@@ -262,6 +265,9 @@ func (v *view) unwrap(args []argument, as int) (*view, []argument, int) {
 					v.r.unknown(v.part(arg.word))
 					v.r.giveUp()
 				}
+				if letters := strings.TrimSuffix(arg.text, value); name == "sudo" && (option == "--login" || !strings.HasPrefix(letters, "--") && strings.Contains(letters, "i")) {
+					v = v.in("") // the home folder of the other user
+				}
 				field := argument{value, arg.word}
 				if !attached && hasOption(options.options(), option) && len(rest) > 0 {
 					field, rest = rest[0], rest[1:]
@@ -271,8 +277,6 @@ func (v *view) unwrap(args []argument, as int) (*view, []argument, int) {
 					rest = append(v.split(field), rest...)
 				case hasOption(wrapper.folder, option):
 					v = v.at(field)
-				case name == "sudo" && !attached && (option == "--login" || !strings.HasPrefix(option, "--") && strings.Contains(option, "i")):
-					v = v.in("") // the home folder of the other user
 				case hasOption(options.file, option):
 					v.operand(field)
 				}
@@ -682,23 +686,24 @@ func (v *view) operands(name string, args []argument) {
 // about, such as "flock x sh -c 'cd ..; cat a'" and "watch 'cd ..; cat a'". The
 // second can be a sentence as well, so what stays open in it is not asked about.
 func (v *view) starts(args []argument) {
+	out, sure := v.r.out, true
 	for i, arg := range args {
+		unknown, expression := out.Unknown, out.Expression
 		name := filepath.Base(arg.text)
 		if _, wraps := wrappers[name]; wraps || hasOption(shells, name) {
 			inner := *v
 			inner.io.out = nil
 			v.r.invoke(&inner, v.st, args[i:], asProgram)
-			return
+			if sure { // the ones behind it can be arguments of this one
+				sure = false
+				continue
+			}
+		} else if strings.ContainsAny(arg.text, " \t\n;&|") && !marked(arg.text) {
+			if _, err := syntax.NewParser().Parse(strings.NewReader(arg.text), ""); err == nil {
+				v.r.apart(func() { v.r.script(v.fixed(), arg.text, stdio{}) })
+			}
 		}
-		if !strings.ContainsAny(arg.text, " \t\n;&|") || marked(arg.text) {
-			continue
-		}
-		if _, err := syntax.NewParser().Parse(strings.NewReader(arg.text), ""); err == nil {
-			out := v.r.out
-			unknown, expression := out.Unknown, out.Expression
-			v.r.apart(func() { v.r.script(v.fixed(), arg.text, stdio{}) })
-			out.Unknown, out.Expression = unknown || v.r.spent, expression
-		}
+		out.Unknown, out.Expression = unknown || v.r.spent, expression
 	}
 }
 
@@ -709,7 +714,7 @@ func (v *view) addresses(args []argument) {
 		field, option := args[i], ""
 		if len(field.text) > 1 && field.text[0] == '-' {
 			value, attached := "", false
-			if option, value, attached = splitOption(programs["curl"], strings.ReplaceAll(field.text, ":", "")); attached {
+			if option, value, attached = splitOption(programs["curl"], field.text); attached {
 				field = argument{value, field.word}
 			} else if hasOption(programs["curl"].options(), option) && i+1 < len(args) {
 				i++
@@ -1003,7 +1008,7 @@ func splitOption(program program, text string) (option, value string, attached b
 	for i := 1; i < len(text) && text[i] < 0x80; i++ {
 		letter := "-" + text[i:i+1]
 		if !hasOption(takes, letter) {
-			if (text[i] < 'a' || text[i] > 'z') && (text[i] < 'A' || text[i] > 'Z') && (text[i] < '0' || text[i] > '9') && text[i] != '#' {
+			if (text[i] < 'a' || text[i] > 'z') && (text[i] < 'A' || text[i] > 'Z') && !(program.digits && strings.IndexByte("0123456789#:", text[i]) >= 0) {
 				break
 			}
 			continue
