@@ -1,0 +1,20 @@
+{
+  "desktop": {
+    "listTop": 356,
+    "sessions": 8,
+    "approvalPlaces": [
+      "명령 카드",
+      "세션 줄",
+      "승인 카드",
+      "왼쪽 상태 칸",
+      "위쪽 줄",
+      "입력창 위 줄",
+      "제목 줄",
+      "탭"
+    ],
+    "controls": 101
+  },
+  "phone": {
+    "composer": 198
+  }
+}

@@ -10,7 +10,7 @@ OpenCode can distinguish nested projects and registered Git worktrees when its p
 
 For OpenCode 2.3.2, check the provider’s compatibility report and the boundary status of the workspace. We tested this version separately. It is outside the five releases with pinned checksums. Enabling the boundary plugin alone leaves trust unchanged. Check the binary’s source and your organization’s policy before opting in.
 
-The release also helps protect unsaved edits, shows message and attachment limits, and improves search, budgets, scheduling and terminal history. See the [release notes](release-notes/v0.14.2.md) and [verification record](ROADMAP.md). Upgrade the Daemon first, then the Gateway, and refresh open browser tabs.
+The release also helps protect unsaved edits, shows message and attachment limits, and improves search, budgets, scheduling and terminal history. See the [release notes](release-notes/v0.14.2.md) and [verification record](docs/roadmap/v0.14.2.md). Upgrade the Daemon first, then the Gateway, and refresh open browser tabs.
 
 ## GitHub Enterprise
 

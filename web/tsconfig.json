@@ -9,5 +9,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "tests/render-fixture.ts"]
+  "include": ["src", "tests/render-fixture.ts", "tests/screen-fixture.ts"]
 }

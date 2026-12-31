@@ -10,6 +10,7 @@ console.info("Coverage", reportsDirectory);
 export default mergeConfig(vite, defineConfig({
   test: {
     setupFiles: ["./tests/vitest-setup.ts"],
+    css: { include: [/\/src\/theme\.css/] }, // see vitest.config.ts
     coverage: {
       provider: "istanbul",
       include: ["src/**/*.{ts,tsx}"],

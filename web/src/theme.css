@@ -225,9 +225,16 @@
   --font-sans: "Pretendard Variable", "Pretendard", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
   --font-mono: "JetBrains Mono Variable", "JetBrains Mono", "D2Coding", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  /* 5-step disciplined typography scale */
-  --text-2xs: 12px;
-  --text-xs: 0.892rem;   /* 12.5px */
+  /* The five text sizes and the three control heights: text-14, h-32px. In
+     px, because the root size is 14px and h-8 therefore 28px. */
+  --text-12: 12px;
+  --text-13: 13px;
+  --text-14: 14px;
+  --text-16: 16px;
+  --text-20: 20px;
+  --spacing-24px: 24px;
+  --spacing-32px: 32px;
+  --spacing-36px: 36px;
 }
 
 /* Micro-motion choreography (140ms) */
