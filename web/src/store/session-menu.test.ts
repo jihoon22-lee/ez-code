@@ -30,13 +30,13 @@ const { writes } = componentFixture(({ url, method }) => {
 it("offers the session's open tasks, and those of its Project it could work on", async () => {
   useAppStore.setState({ authState: "authenticated", projects: [twin, project] });
   await act(async () => reloadWork());
-  const tasks = sessionMenuState(session.key, true)!.tasks!;
+  const tasks = sessionMenuState(session.key, "list", true)!.tasks!;
   expect(tasks.own.map((t) => t.id)).toEqual(["t1"]);
   expect(tasks.others.map((t) => t.id)).toEqual(["t4", "t3"]);
 
   const setWorkDialog = vi.fn();
   useUI.setState({ setWorkDialog });
-  const actions = sessionMenuActions(session.key).tasks!;
+  const actions = sessionMenuActions(session.key, "list").tasks!;
   actions.create();
   expect(setWorkDialog).toHaveBeenCalledWith({
     kind: "new",

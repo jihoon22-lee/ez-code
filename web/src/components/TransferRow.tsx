@@ -6,7 +6,7 @@ import { Button } from "../ui/primitives";
 import { useSessionTitle } from "./SessionRow";
 
 /** A message that waits for the user's word about what it takes along, away from its session. */
-export function TransferRow({ item, onOpen }: { item: TransferApproval; onOpen?: () => void }) {
+export function TransferRow({ item }: { item: TransferApproval }) {
   const { t } = useT();
   const project = useAppStore((s) => {
     const id = s.sessionsByKey[item.session]?.project;
@@ -21,10 +21,7 @@ export function TransferRow({ item, onOpen }: { item: TransferApproval; onOpen?:
         <div className="text-14 font-semibold text-text break-keep [overflow-wrap:anywhere]">{t(key, values)}</div>
         {item.preview && <p className="line-clamp-2 text-13 text-dim [overflow-wrap:anywhere]">{item.preview}</p>}
       </div>
-      <Button size="24" variant="ghost" data-open-session={item.session} onClick={() => {
-        onOpen?.();
-        useUI.getState().openSession(item.session);
-      }}>
+      <Button size="24" variant="ghost" data-open-session={item.session} onClick={() => useUI.getState().openSession(item.session)}>
         {t("approval.openSession")}
       </Button>
     </div>

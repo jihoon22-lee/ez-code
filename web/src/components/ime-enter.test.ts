@@ -3,7 +3,7 @@
 // are covered by the Playwright spec; these are the two other call sites.
 import { describe, expect, it, vi } from "vitest";
 import { titleKeyDown } from "./ChatPane";
-import { renameKeyDown } from "./LeftSidebar";
+import { renameKeyDown } from "./SessionDialogs";
 
 const key = (over: { key?: string; isComposing?: boolean; keyCode?: number; nativeEvent?: { isComposing?: boolean } }) => ({
   key: "Enter",

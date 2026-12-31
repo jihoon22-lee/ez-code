@@ -45,26 +45,20 @@ export function AttentionModal() {
               key={`${item.session}:${item.kind}:${item.id}`}
               item={item}
               hotkeyEnabled={open && item === firstPermission}
-              onOpenSession={() => {
-                setOpen(false);
-                openSession(item.session);
-              }}
+              onOpenSession={() => openSession(item.session)}
             />
           ))}
-          {transfers.map((item) => <TransferRow key={item.id} item={item} onOpen={() => setOpen(false)} />)}
+          {transfers.map((item) => <TransferRow key={item.id} item={item} />)}
           {notices.map((item) => (
             <ScheduleNoticeCard key={item.id} item={item} projects={projects} onEdit={() => editSchedule(item.id)} />
           ))}
-          <FormRows keys={forms} placeOf={placeOf} onOpen={() => setOpen(false)} />
+          <FormRows keys={forms} placeOf={placeOf} />
         </div>
       )}
       <div className="mt-3 flex justify-end">
         <button
           type="button"
-          onClick={() => {
-            setOpen(false);
-            openCollection("attention");
-          }}
+          onClick={() => openCollection("attention")}
           className="text-[12px] text-accent hover:underline cursor-pointer"
         >
           전체 목록으로 보기

@@ -2,39 +2,25 @@ import { useRemovalImpact } from "../store/removal-impact";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { BarChart3, CalendarClock, FolderPlus, LayoutGrid, Pin, Search, Stethoscope, X } from "lucide-react";
-import { copyText } from "../lib/clipboard";
-import { buildProjectMenu, buildWorkspaceMenu, primaryWorkspace, unregisterBlock } from "../lib/menus/project-menus";
 import { focusedView, visibleKeys } from "../lib/pane-layout";
 import { buildSessionForest, matchWithAncestors } from "../lib/session-forest";
 import type { ListedSession } from "../lib/session-list";
-import { isImeEnter } from "../lib/shortcuts";
-import type { Project, Provider, Session, Workspace } from "../lib/types";
+import type { Project, Workspace } from "../lib/types";
 import { cn, workspaceLabel } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
 import { unsavedLossNotice, useDirtyEditors } from "../store/editor-buffers";
-import { setProjectFavorite, unregisterProject } from "../store/project-actions";
-import { deleteSession, renameSession } from "../store/session-actions";
+import { unregisterProject } from "../store/project-actions";
+import { projectMenu, workspaceMenu } from "../store/project-menu";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
-import type { MenuNode, MenuSource } from "../ui/action-menu";
 import { ConfirmDialog } from "../ui/confirm-dialog";
-import { Modal } from "../ui/dialog";
-import { Button, Input } from "../ui/primitives";
-import { NavButton, ProjectHeaderRow, SessionItemRow, StatusStrip, WorkNav, WorkspaceRow, type SessionRowDialogs } from "./SidebarRows";
+import { NavButton, ProjectHeaderRow, SessionItemRow, StatusStrip, WorkNav, WorkspaceRow } from "./SidebarRows";
 
 type SidebarRow =
   | { kind: "project"; key: string; project: Project; rootCount: number; roots: string; collapsed: boolean }
   | { kind: "workspace"; key: string; label: string; directory: string; projectId: string; workspace: Workspace }
   | { kind: "session"; key: string; session: string; provider: string; depth: number; childCount: number; below: number; expanded: boolean }
   | { kind: "empty"; key: string };
-
-/** The Enter that commits an IME syllable must not submit half a name. */
-export function renameKeyDown(e: { key: string; isComposing?: boolean; keyCode?: number; nativeEvent?: { isComposing?: boolean }; preventDefault: () => void }) {
-  if (e.key === "Enter" && isImeEnter(e)) e.preventDefault();
-}
-
-/** Some Provider runs and can start a session. */
-const canStart = (providers: Provider[]) => providers.some((p) => p.lifecycle === "running" && p.health?.api);
 
 export const LeftSidebar = memo(function LeftSidebar({ mobile }: { mobile?: boolean }) {
   const projects = useAppStore((s) => s.projects);
@@ -61,10 +47,6 @@ export const LeftSidebar = memo(function LeftSidebar({ mobile }: { mobile?: bool
   const setAddProjectOpen = useUI((s) => s.setAddProjectOpen);
   const sidebarReveal = useUI((s) => s.sidebarReveal);
 
-  const [renameTarget, setRenameTarget] = useState<Session | null>(null);
-  const [renameText, setRenameText] = useState("");
-  const [renaming, setRenaming] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState<Session | null>(null);
   const [unregisterTarget, setUnregisterTarget] = useState<Project | null>(null);
   const unregisterImpact = useRemovalImpact(unregisterTarget ? { project: unregisterTarget.id } : null);
   // Unregistering drops the unsaved editor buffers of the project's workspaces.
@@ -203,73 +185,7 @@ export const LeftSidebar = memo(function LeftSidebar({ mobile }: { mobile?: bool
     overscan: 4,
   });
 
-  async function submitRename(e: React.FormEvent) {
-    e.preventDefault();
-    if (!renameTarget || !renameText.trim() || renaming) return;
-    setRenaming(true);
-    try {
-      if (await renameSession(renameTarget, renameText)) setRenameTarget(null);
-    } finally {
-      setRenaming(false);
-    }
-  }
-
-  const dialogs = useMemo<SessionRowDialogs>(() => {
-    const row = (key: string) => useAppStore.getState().sessionsByKey[key] ?? null;
-    return {
-      rename: (key) => {
-        setRenameTarget(row(key));
-        setRenameText(row(key)?.title ?? "");
-      },
-      remove: (key) => setDeleteTarget(row(key)),
-    };
-  }, []);
-
-  const projectMenu = useCallback((project: Project): MenuNode[] => {
-    const { projects, providers, sessions } = useAppStore.getState();
-    const ui = useUI.getState();
-    const ids = projects.map((p) => p.id);
-    const ws = primaryWorkspace(project);
-    const tool = (tab: "terminal" | "files" | "git") => () => ws && ui.openToolFor(project.id, ws.id, tab);
-    return buildProjectMenu(
-      {
-        project,
-        canStartSession: canStart(providers),
-        projectCount: projects.length,
-        collapsedCount: ids.filter((id) => ui.collapsedProjects[id]).length,
-        unregisterBlock: unregisterBlock(project, sessions, providers),
-      },
-      {
-        newSession: () => ui.openDraftSession(project.id),
-        openTerminal: tool("terminal"),
-        openFiles: tool("files"),
-        openGit: tool("git"),
-        showWorktrees: () => ui.setFlowDialog({ kind: "worktrees", project: project.id }),
-        toggleFavorite: () => void setProjectFavorite(project, !project.favorite),
-        collapseAll: () => ui.setProjectsCollapsed(ids, true),
-        expandAll: () => ui.setProjectsCollapsed(ids, false),
-        copyPath: () => void copyText(project.directory, "경로를"),
-        settings: () => ui.setProjectSettingsId(project.id),
-        unregister: () => setUnregisterTarget(project),
-      },
-    );
-  }, []);
-
-  function workspaceMenu(project: string, workspace: Workspace): MenuSource {
-    return () => {
-      const ui = useUI.getState();
-      return buildWorkspaceMenu(
-        { workspace, canStartSession: canStart(useAppStore.getState().providers) },
-        {
-          newSession: () => ui.openDraftSession(project, workspace.id),
-          openTerminal: () => ui.openToolFor(project, workspace.id, "terminal"),
-          openFiles: () => ui.openToolFor(project, workspace.id, "files"),
-          copyPath: () => void copyText(workspace.directory, "경로를"),
-          copyBranch: () => void copyText(workspace.branch ?? "", "브랜치 이름을"),
-        },
-      );
-    };
-  }
+  const menuOf = useCallback((project: Project) => projectMenu(project, setUnregisterTarget), []);
 
   // "사이드바에서 보기": scroll to the row and flash it.
   const handledReveal = useRef(0);
@@ -409,10 +325,10 @@ export const LeftSidebar = memo(function LeftSidebar({ mobile }: { mobile?: bool
                 >
                   {item.kind === "project" ? (
                     <div className={cn(vRow.index > 0 && "pt-1.5")}>
-                      <ProjectHeaderRow project={item.project} rootCount={item.rootCount} roots={item.roots} collapsed={item.collapsed} menu={projectMenu} />
+                      <ProjectHeaderRow project={item.project} rootCount={item.rootCount} roots={item.roots} collapsed={item.collapsed} menu={menuOf} />
                     </div>
                   ) : item.kind === "workspace" ? (
-                    <WorkspaceRow label={item.label} directory={item.directory} menu={workspaceMenu(item.projectId, item.workspace)} />
+                    <WorkspaceRow label={item.label} directory={item.directory} menu={() => workspaceMenu(item.projectId, item.workspace, () => {})} />
                   ) : item.kind === "empty" ? (
                     <div className="pl-5 pr-2 py-1 text-[12px] text-faint">세션 없음</div>
                   ) : (
@@ -430,7 +346,6 @@ export const LeftSidebar = memo(function LeftSidebar({ mobile }: { mobile?: bool
                         filtering={Boolean(filter)}
                         provider={providerNames.get(item.provider) ?? item.provider}
                         splitAvailable={!mobile}
-                        dialogs={dialogs}
                       />
                     </div>
                   )}
@@ -440,29 +355,6 @@ export const LeftSidebar = memo(function LeftSidebar({ mobile }: { mobile?: bool
           </div>
         )}
       </div>
-
-      {/* Rename Modal */}
-      <Modal
-        open={Boolean(renameTarget)}
-        onOpenChange={(open) => { if (!open && !renaming) setRenameTarget(null); }}
-        title="세션 이름 변경"
-      >
-        <form onSubmit={submitRename} className="space-y-3">
-          <Input
-            aria-label="새 세션 이름"
-            disabled={renaming}
-            value={renameText}
-            onChange={(e) => setRenameText(e.target.value)}
-            onKeyDown={renameKeyDown}
-            placeholder="새 세션 이름"
-            autoFocus
-          />
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" disabled={renaming} onClick={() => setRenameTarget(null)}>취소</Button>
-            <Button type="submit" variant="primary" disabled={renaming || !renameText.trim()}>저장</Button>
-          </div>
-        </form>
-      </Modal>
 
       <ConfirmDialog
         open={Boolean(unregisterTarget)}
@@ -477,19 +369,6 @@ export const LeftSidebar = memo(function LeftSidebar({ mobile }: { mobile?: bool
         }}
       />
 
-      {/* Permanent Delete Confirm */}
-      <ConfirmDialog
-        open={Boolean(deleteTarget)}
-        onOpenChange={(open) => { if (!open) setDeleteTarget(null); }}
-        title="세션 영구 삭제"
-        description={`"${deleteTarget?.title ?? ""}" 세션과 대화 기록을 영구 삭제합니다. 삭제 후에는 복구할 수 없습니다.`}
-        confirmLabel="영구 삭제"
-        danger
-        requireText={deleteTarget?.title}
-        onConfirm={async () => {
-          if (deleteTarget) await deleteSession(deleteTarget);
-        }}
-      />
     </div>
   );
 });

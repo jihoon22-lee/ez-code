@@ -27,8 +27,8 @@ import type { Project } from "../../lib/types";
 import { useAppStore } from "../app-store";
 import { createEmptyProviderWatch } from "../empty-providers";
 import { forgetRemovedSessions, providerOfSessionKey, sessionSurvival, wasSessionRemoved } from "../removed-sessions";
-import { ATTENTION_CLOSED, SETTINGS_CLOSED } from "./dialogs";
-import { DRAWERS_CLOSED, NAV_DRAWER_CLOSED } from "./panels";
+import { SETTINGS_CLOSED } from "./dialogs";
+import { COVERS_CLOSED, SESSION_COVERS_CLOSED } from "./panels";
 import { sessionFlagsKept } from "./shared-preferences";
 import type { UISlice } from "./state";
 
@@ -42,7 +42,7 @@ export type CollectionFilter = "running" | "attention" | "review" | "pinned";
 /**
  * What this tab shows: the screen, and the session tabs of its panes (see
  * lib/pane-layout.ts). A change of the screen closes the phone's drawers
- * (panels); it never touches the list filters.
+ * (panels) and the dialog with the requests; it never touches the list filters.
  */
 export interface ScreenSlice {
   // Navigation & per-pane session tabs (see lib/pane-layout.ts)
@@ -125,28 +125,28 @@ export const createScreenSlice: UISlice<ScreenSlice> = (set, get) => ({
   layout: EMPTY_LAYOUT,
   renamingKey: "",
 
-  openOverview: () => set({ mainView: "overview", ...DRAWERS_CLOSED }),
-  openCollection: (collection) => set({ mainView: "collection", collection, ...DRAWERS_CLOSED }),
+  openOverview: () => set({ mainView: "overview", ...COVERS_CLOSED }),
+  openCollection: (collection) => set({ mainView: "collection", collection, ...COVERS_CLOSED }),
   openDraftSession: (projectId, workspaceId) =>
     set((s) => ({
       mainView: "draft",
       draftProjectId: projectId !== undefined ? projectId : s.draftProjectId,
       draftWorkspaceId: workspaceId ?? "",
-      ...DRAWERS_CLOSED,
+      ...COVERS_CLOSED,
     })),
-  openProviders: () => set({ mainView: "providers", ...SETTINGS_CLOSED, ...DRAWERS_CLOSED }),
+  openProviders: () => set({ mainView: "providers", ...SETTINGS_CLOSED, ...COVERS_CLOSED }),
   providerEdit: "",
-  editProvider: (id) => set({ mainView: "providers", providerEdit: id, ...SETTINGS_CLOSED, ...ATTENTION_CLOSED, ...DRAWERS_CLOSED }),
+  editProvider: (id) => set({ mainView: "providers", providerEdit: id, ...SETTINGS_CLOSED, ...COVERS_CLOSED }),
   clearProviderEdit: () => set({ providerEdit: "" }),
-  openUsage: () => set({ mainView: "usage", ...DRAWERS_CLOSED }),
-  openDiagnostics: () => set({ mainView: "diagnostics", ...DRAWERS_CLOSED }),
+  openUsage: () => set({ mainView: "usage", ...COVERS_CLOSED }),
+  openDiagnostics: () => set({ mainView: "diagnostics", ...COVERS_CLOSED }),
   scheduleFor: "",
   openSchedules: (sessionKey) =>
-    set({ mainView: "schedules", scheduleFor: sessionKey ?? "", ...DRAWERS_CLOSED }),
+    set({ mainView: "schedules", scheduleFor: sessionKey ?? "", ...COVERS_CLOSED }),
   clearScheduleFor: () => set({ scheduleFor: "" }),
   scheduleEdit: "",
   editSchedule: (id) =>
-    set({ mainView: "schedules", scheduleEdit: id, scheduleFor: "", ...ATTENTION_CLOSED, ...DRAWERS_CLOSED }),
+    set({ mainView: "schedules", scheduleEdit: id, scheduleFor: "", ...COVERS_CLOSED }),
   clearScheduleEdit: () => set({ scheduleEdit: "" }),
 
   openSession: (key, target) =>
@@ -155,13 +155,13 @@ export const createScreenSlice: UISlice<ScreenSlice> = (set, get) => ({
       const forest = getSessionForest(useAppStore.getState().listed);
       const root = forest.rootOf(key);
       const layout = openTab(s.layout, root, { target, child: root === key ? null : key });
-      return { mainView: "session", layout, ...NAV_DRAWER_CLOSED };
+      return { mainView: "session", layout, ...SESSION_COVERS_CLOSED };
     }),
   showConversation: () =>
     set((s) =>
       s.layout.left.tabs.length > 0
-        ? { mainView: "session", ...DRAWERS_CLOSED }
-        : { mainView: "draft", ...DRAWERS_CLOSED },
+        ? { mainView: "session", ...COVERS_CLOSED }
+        : { mainView: "draft", ...COVERS_CLOSED },
     ),
   activateTab: (pane, key) => set((s) => ({ layout: activateTabIn(s.layout, pane, key), mainView: "session" })),
   closeTab: (key) =>
@@ -179,7 +179,7 @@ export const createScreenSlice: UISlice<ScreenSlice> = (set, get) => ({
       const empty = layout.left.tabs.length === 0;
       return { layout, mainView: empty && s.mainView === "session" ? "overview" : s.mainView };
     }),
-  moveTabToOtherPane: (key) => set((s) => ({ layout: moveTabIn(s.layout, key), mainView: "session" })),
+  moveTabToOtherPane: (key) => set((s) => ({ layout: moveTabIn(s.layout, key), mainView: "session", ...SESSION_COVERS_CLOSED })),
   splitPane: () => set((s) => ({ layout: splitPaneIn(s.layout, splitCandidate(s.layout)), mainView: "session" })),
   closePane: (pane) => set((s) => ({ layout: closePaneIn(s.layout, pane) })),
   setFocusedPane: (pane) =>

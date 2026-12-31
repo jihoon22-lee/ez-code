@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ComponentProps } from "react";
 import { Modal } from "./dialog";
 import { Button, Input } from "./primitives";
 
@@ -13,6 +13,7 @@ export function ConfirmDialog({
   requireText,
   disabled = false,
   onConfirm,
+  returnFocus,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -24,6 +25,7 @@ export function ConfirmDialog({
   requireText?: string;
   disabled?: boolean;
   onConfirm: () => Promise<void> | void;
+  returnFocus?: ComponentProps<typeof Modal>["returnFocus"];
 }) {
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
@@ -31,7 +33,7 @@ export function ConfirmDialog({
   const canSubmit = !disabled && !busy && (!requireText || typed.trim() === requireText.trim());
 
   return (
-    <Modal open={open} onOpenChange={(next) => { if (!busy) { setTyped(""); onOpenChange(next); } }} title={title}>
+    <Modal open={open} onOpenChange={(next) => { if (!busy) { setTyped(""); onOpenChange(next); } }} title={title} returnFocus={returnFocus}>
       <p className="text-[13px] text-dim leading-relaxed whitespace-pre-wrap">{description}</p>
       {requireText && (
         <div className="mt-3 space-y-1.5">

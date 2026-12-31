@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { componentFixture, input, pending, project, provider, session, type Call } from "../../tests/component-fixture";
+import { componentFixture, input, project, provider, session } from "../../tests/component-fixture";
 import { sessionState } from "../../tests/session-state";
 import { useAppStore } from "../store/app-store";
 import { editorBuffers } from "../store/editor-buffers";
@@ -18,10 +18,8 @@ const child = { ...session, native: "child", key: "fixture~child", parentNative:
 const topic = { ...session, native: "topic", key: "fixture~topic", title: "다음 작업", workspace: "t" };
 const archive = { ...session, native: "arch", key: "fixture~arch", title: "끝난 일", archived: true };
 const other = { ...session, native: "n", key: "fixture~n", title: "기록 보완", project: "n", workspace: "wn" };
-let answer: (r: Call) => unknown;
-const { render, get, click, button, writes } = componentFixture((r) => answer(r));
+const { render, get, click, button, writes } = componentFixture(() => ({}));
 beforeEach(() => {
-  answer = () => ({});
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(750);
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(300);
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(40);
@@ -146,33 +144,4 @@ it("warns about an editor buffer on the exact worktree and preserves it on cance
   await click("취소");
   expect(editorBuffers.get("t")?.buffer).toBe("pending");
   expect(writes()).toHaveLength(0);
-});
-
-it("allows a refused rename to be corrected but submits only once while waiting", async () => {
-  const reply = pending<unknown>();
-  answer = () => reply.promise;
-  await show();
-  await click(await menu(session.title, "이름 변경"));
-  await input(get<HTMLInputElement>("form input"), " 수정 ");
-  await click("저장");
-  await click("저장");
-  expect(writes()).toHaveLength(1);
-  expect(writes()[0].body).toMatchObject({ action: "rename", title: "수정", project: "p", workspace: "w" });
-  await act(async () => { reply.resolve(new Response("busy", { status: 409 })); });
-  expect(get<HTMLInputElement>("form input").value).toBe(" 수정 ");
-  answer = () => ({});
-  await click("저장");
-  expect(document.querySelector("[role=dialog]")).toBeNull();
-});
-
-it("requires an exact title before permanent deletion", async () => {
-  await show();
-  await click(await menu(topic.title, "세션 영구 삭제"));
-  const name = get<HTMLInputElement>("[role=dialog] input");
-  await input(name, session.title);
-  expect(button("영구 삭제").disabled).toBe(true);
-  await input(name, topic.title);
-  await click("영구 삭제");
-  expect(writes()).toHaveLength(1);
-  expect(writes()[0].body).toMatchObject({ action: "delete", title: topic.title, workspace: "t" });
 });

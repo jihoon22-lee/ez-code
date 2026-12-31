@@ -91,6 +91,7 @@ const SnippetManagerModal = lazy(() =>
 const ShortcutsModal = lazy(() =>
   import("./modals/ShortcutsModal").then((m) => ({ default: m.ShortcutsModal })),
 );
+const SessionDialogs = lazy(() => import("./SessionDialogs").then((m) => ({ default: m.SessionDialogs })));
 const ProjectAutoDialog = lazy(() => import("./ProjectAuto").then((m) => ({ default: m.ProjectAutoDialog })));
 const FlowDialogs = lazy(() => import("./flow/FlowDialogs").then((m) => ({ default: m.FlowDialogs })));
 const WorkDialogs = lazy(() => import("./work/WorkDialogs").then((m) => ({ default: m.WorkDialogs })));
@@ -155,6 +156,7 @@ export function AppShell() {
   const addProjectOpen = useUI((s) => s.addProjectOpen);
   const projectSettingsId = useUI((s) => s.projectSettingsId);
   const askingAuto = useUI((s) => s.autoProjectId !== null);
+  const sessionDialog = useUI((s) => s.sessionDialog);
   const collaborateSessionKey = useUI((s) => s.collaborateSessionKey);
   const workDialogOpen = useUI((s) => s.workDialog !== null);
   const flowDialogOpen = useUI((s) => s.flowDialog !== null);
@@ -708,6 +710,11 @@ export function AppShell() {
         {collaborateSessionKey !== null && (
           <ErrorBoundary scope="협업" onClose={() => setCollaborateSessionKey(null)}>
             <CollaborateModal />
+          </ErrorBoundary>
+        )}
+        {sessionDialog !== null && (
+          <ErrorBoundary scope="세션 관리" onClose={() => useUI.getState().setSessionDialog(null)}>
+            <SessionDialogs dialog={sessionDialog} />
           </ErrorBoundary>
         )}
         {workDialogOpen && (

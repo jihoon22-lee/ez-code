@@ -1,6 +1,7 @@
-// Menu builders for sessions: sidebar rows (root and sub-agent), pane tabs,
-// sub-agent chips and dashboard cards. Pure: state in, items out; the
-// components supply the state and the actions.
+// The menu of a session. It is the same in the sidebar, at a tab and in the
+// lists of 전체 프로젝트; only what stands on top depends on the place: opening
+// the session, or what its tab can do. The chip of a sub-agent has a short one.
+// Pure: state in, items out; the components supply the state and the actions.
 
 import {
   Archive,
@@ -13,6 +14,7 @@ import {
   Columns2,
   CornerLeftUp,
   Copy,
+  FolderGit2,
   GitFork,
   Locate,
   MessageSquare,
@@ -35,7 +37,8 @@ import type { PaneLayout } from "../pane-layout";
 import { paneOf } from "../pane-layout";
 import { SESSION_CONTROL_TERMS } from "../session-control-features";
 import type { CompactionMenuState } from "../session-controls";
-import type { Provider, Session } from "../types";
+import { onlineProviders } from "../session-choice";
+import type { Provider, Session, Workspace } from "../types";
 import { isRunningStatus, pendingOf } from "../utils";
 import { allowedSessionActions } from "../../store/session-actions";
 import type { CollabAction } from "../../store/ui-store";
@@ -44,6 +47,7 @@ import type { AttentionItem } from "../types";
 import { PANE_TERMS } from "../pane-terms";
 import { clickShortcutLabel, shortcutLabel } from "../shortcuts";
 import { conversationSubmenu, type ConversationExportActions, type ConversationExportState } from "./conversation-menus";
+import { buildWorkspaceMenu, type WorkspaceMenuActions } from "./project-menus";
 
 const ICON = 13;
 
@@ -56,20 +60,19 @@ export function manageBlock(session: Session, provider: Provider | undefined): s
   return undefined;
 }
 
-type ChangeAction = "change" | "rename" | "fork" | "archive" | "delete";
+type ChangeAction = "change" | "fork" | "archive" | "delete";
 const CHANGE_VERB: Record<ChangeAction, string> = {
   change: "바꿀",
-  rename: "이름을 바꿀",
   fork: "분기할",
   archive: "보관할",
   delete: "삭제할",
 };
 
 /**
- * Why a session cannot be changed right now (renamed, branched, archived,
- * deleted). Mirrors the Daemon's `sessionIdleForChange`, which refuses these
- * four while the session executes, has requests waiting for an answer, or its
- * request state cannot be read. Restoring from the archive is not affected.
+ * Why a session cannot be branched, archived or deleted right now. Mirrors the
+ * Daemon's `sessionIdleForChange`, which refuses these three while the session
+ * executes, has requests waiting for an answer, or its request state cannot be
+ * read. Renaming and restoring from the archive are not affected.
  * `subtreeRunning` adds sub-agents, which the Daemon does not check itself but
  * which archive and delete would cut off.
  */
@@ -109,6 +112,10 @@ export function placementOf(layout: PaneLayout, rootKey: string): Placement {
 
 export interface SessionMenuState {
   session: Session;
+  /** The menu is that of the session's row in the sidebar. */
+  inList: boolean;
+  /** The folder it works in. */
+  workspace?: Workspace;
   provider?: Provider;
   providers: Provider[];
   /** A sub-agent session (it has a parent in the tree). */
@@ -136,16 +143,22 @@ export interface SessionMenuState {
 
 export type MenuTask = Pick<ListedTask, "id" | "project" | "number" | "title">;
 
-export interface SessionMenuActions {
+/** What the lists do with a session besides its own menu. */
+export interface OpenActions {
   open: () => void;
   openBeside: () => void;
   moveToOtherPane: () => void;
   openParent: () => void;
+}
+
+export interface SessionMenuActions {
   togglePin: () => void;
   rename: () => void;
   fork: () => void;
   collaborate: (action: CollabAction) => void;
   toggleChildren: () => void;
+  /** Shows its row in the sidebar. */
+  reveal: () => void;
   copyId: () => void;
   setArchived: (archived: boolean) => void;
   remove: () => void;
@@ -156,6 +169,7 @@ export interface SessionMenuActions {
   handOff?: () => void;
   /** "예약 만들기": only on a Daemon with scheduled prompts, and only for root sessions. */
   schedule?: () => void;
+  workspace?: WorkspaceMenuActions;
   tasks?: {
     open: (task: MenuTask) => void;
     /** A new task that this session works on. */
@@ -185,8 +199,16 @@ function compactionGroup(state: CompactionMenuState | undefined, compact: (() =>
   ];
 }
 
-/** "열기" and where to open it beside: the pane entries shared by every session menu. */
-function paneEntries(s: SessionMenuState, a: Pick<SessionMenuActions, "open" | "openBeside" | "moveToOtherPane">): MenuNode[] {
+/** On top in a list: opening the session, in which pane, and that of the one that sent a sub-agent. */
+export function openEntries(s: SessionMenuState, a: OpenActions): MenuNode[] {
+  const out = [...paneEntries(s, a)];
+  if (s.isChild && s.parent) {
+    out.push({ id: "open-parent", label: "부모 세션으로 이동", icon: <CornerLeftUp size={ICON} />, onSelect: a.openParent });
+  }
+  return out;
+}
+
+function paneEntries(s: SessionMenuState, a: OpenActions): MenuNode[] {
   const out: MenuNode[] = [{ id: "open", label: "열기", icon: <MessageSquare size={ICON} />, onSelect: a.open }];
   if (!s.splitAvailable) return out;
   const { openIn, split, tabsInPane } = s.placement;
@@ -211,7 +233,7 @@ function paneEntries(s: SessionMenuState, a: Pick<SessionMenuActions, "open" | "
 }
 
 function collabMenu(s: SessionMenuState, a: SessionMenuActions): MenuNode {
-  const online = s.providers.filter((p) => p.lifecycle === "running" && p.health?.api);
+  const online = onlineProviders(s.providers);
   const base = s.session.readOnlyReview
     ? "읽기 전용 리뷰 세션에서는 시작할 수 없습니다"
     : s.session.archived
@@ -241,7 +263,7 @@ function collabMenu(s: SessionMenuState, a: SessionMenuActions): MenuNode {
   };
 }
 
-function pinEntry(s: SessionMenuState, a: Pick<SessionMenuActions, "togglePin">): MenuNode {
+function pinEntry(s: SessionMenuState, a: SessionMenuActions): MenuNode {
   return {
     id: "pin",
     label: s.pinned ? "고정 해제" : "상단 고정",
@@ -252,30 +274,12 @@ function pinEntry(s: SessionMenuState, a: Pick<SessionMenuActions, "togglePin">)
   };
 }
 
-/** Dashboard session card and "응답 필요" row: open, beside, pin, archive. */
-export function buildDashboardSessionMenu(
-  s: SessionMenuState,
-  a: Pick<SessionMenuActions, "open" | "openBeside" | "moveToOtherPane" | "openParent" | "togglePin" | "setArchived" | "conversation">,
-): MenuNode[] {
-  const items: MenuNode[] = paneEntries(s, a);
-  if (s.isChild && s.parent) {
-    items.push({ id: "open-parent", label: "부모 세션으로 이동", icon: <CornerLeftUp size={ICON} />, onSelect: a.openParent });
-  }
-  items.push("separator", ...conversationGroup(s.conversation, a.conversation), "separator");
-  // A sub-agent is pinned and archived with its parent, not on its own.
-  if (!s.isChild) items.push(pinEntry(s, a), archiveEntry(s, a, manageBlock(s.session, s.provider)));
-  return items;
-}
-
-/** Sidebar session row, root or sub-agent. */
-export function buildSessionMenu(s: SessionMenuState, a: SessionMenuActions): MenuNode[] {
+/** `head`: what stands on top where the menu is shown (openEntries, tabEntries). */
+export function buildSessionMenu(s: SessionMenuState, a: SessionMenuActions, head: MenuNode[]): MenuNode[] {
   const { session } = s;
   const allowed = new Set(allowedSessionActions(s.isChild));
   const block = manageBlock(session, s.provider);
-  const items: MenuNode[] = paneEntries(s, a);
-  if (s.isChild && s.parent) {
-    items.push({ id: "open-parent", label: "부모 세션으로 이동", icon: <CornerLeftUp size={ICON} />, onSelect: a.openParent });
-  }
+  const items: MenuNode[] = [...head];
 
   items.push("separator");
   if (allowed.has("pin")) items.push(pinEntry(s, a));
@@ -291,8 +295,10 @@ export function buildSessionMenu(s: SessionMenuState, a: SessionMenuActions): Me
   if (!s.isChild && s.tasks && a.tasks) items.push(taskMenu(session, s.tasks, a.tasks));
   if (!s.isChild && a.handOff) items.push(handOffEntry(session, a.handOff));
   if (!s.isChild && a.schedule) items.push(scheduleEntry(session, a.schedule));
+  if (!s.isChild && s.workspace && a.workspace) items.push(workspaceMenu(s.workspace, s.providers, a.workspace));
   items.push("separator");
-  if (s.childCount > 0) {
+  if (!s.inList) items.push({ id: "reveal", label: "사이드바에서 보기", icon: <Locate size={ICON} />, onSelect: a.reveal });
+  else if (s.childCount > 0) {
     items.push({
       id: "toggle-children",
       label: s.childrenExpanded ? "서브에이전트 접기" : "서브에이전트 펼치기",
@@ -322,6 +328,16 @@ export function buildSessionMenu(s: SessionMenuState, a: SessionMenuActions): Me
     });
   }
   return items;
+}
+
+/** What can be done in the folder of the session, which the first line names. */
+function workspaceMenu(workspace: Workspace, providers: Provider[], a: WorkspaceMenuActions): MenuNode {
+  return {
+    id: "workspace",
+    label: "작업 경로",
+    icon: <FolderGit2 size={ICON} />,
+    items: [{ groupLabel: workspace.directory }, ...buildWorkspaceMenu({ workspace, canStartSession: onlineProviders(providers).length > 0 }, a)],
+  };
 }
 
 const taskEntry = (id: string, task: MenuTask, run: (task: MenuTask) => void): MenuNode => ({
@@ -366,8 +382,9 @@ export function scheduleEntry(session: Session, onSelect: () => void): MenuNode 
   return { id: "schedule", label: "예약 만들기", icon: <CalendarClock size={ICON} />, disabled: Boolean(reason), reason, onSelect };
 }
 
-function renameEntry(s: { session: Session; provider?: Provider; forms?: number }, onSelect: () => void): MenuNode {
-  const reason = manageBlock(s.session, s.provider) ?? sessionChangeBlock(s.session, { forms: s.forms, action: "rename" });
+/** A name takes nothing from a run or from a request that waits, so it can change at any time. */
+function renameEntry(s: { session: Session; provider?: Provider }, onSelect: () => void): MenuNode {
+  const reason = manageBlock(s.session, s.provider);
   return { id: "rename", label: "이름 변경", icon: <Pencil size={ICON} />, disabled: Boolean(reason), reason, onSelect };
 }
 
@@ -385,10 +402,9 @@ function archiveEntry(s: SessionMenuState, a: Pick<SessionMenuActions, "setArchi
   };
 }
 
-export interface TabMenuState {
-  session: Session;
-  provider?: Provider;
-  pinned: boolean;
+/** Where a tab stands. */
+export interface TabPlace {
+  key: string;
   /** Tab keys of the strip in order (both panes on mobile). */
   tabKeys: string[];
   split: boolean;
@@ -396,12 +412,9 @@ export interface TabMenuState {
   splitAvailable: boolean;
   /** A session could open beside this single tab. */
   canSplitCandidate: boolean;
-  forms?: number;
-  conversation?: ConversationExportState;
-  compaction?: CompactionMenuState;
 }
 
-export interface TabMenuActions {
+export interface TabActions {
   close: () => void;
   closeOthers: () => void;
   closeRight: () => void;
@@ -409,15 +422,11 @@ export interface TabMenuActions {
   moveToOtherPane: () => void;
   splitBeside: () => void;
   closePane: () => void;
-  togglePin: () => void;
-  rename: () => void;
-  reveal: () => void;
-  conversation?: ConversationExportActions;
-  compact?: () => void;
 }
 
-export function buildTabMenu(t: TabMenuState, a: TabMenuActions): MenuNode[] {
-  const at = t.tabKeys.indexOf(t.session.key);
+/** On top at a tab: closing it and others, and the split. */
+export function tabEntries(t: TabPlace, a: TabActions): MenuNode[] {
+  const at = t.tabKeys.indexOf(t.key);
   const items: MenuNode[] = [
     { id: "close", label: "탭 닫기", icon: <X size={ICON} />, onSelect: a.close },
     { id: "close-others", label: "다른 탭 닫기", icon: <XSquare size={ICON} />, disabled: t.tabKeys.length < 2, reason: "열려 있는 탭이 하나뿐입니다", onSelect: a.closeOthers },
@@ -445,15 +454,6 @@ export function buildTabMenu(t: TabMenuState, a: TabMenuActions): MenuNode[] {
       });
     }
   }
-  items.push(
-    "separator",
-    { id: "pin", label: t.pinned ? "고정 해제" : "상단 고정", icon: t.pinned ? <PinOff size={ICON} /> : <Pin size={ICON} />, disabled: Boolean(t.session.archived), reason: "보관된 세션은 고정할 수 없습니다", onSelect: a.togglePin },
-    renameEntry(t, a.rename),
-    { id: "reveal", label: "사이드바에서 보기", icon: <Locate size={ICON} />, onSelect: a.reveal },
-    "separator",
-    ...conversationGroup(t.conversation, a.conversation),
-    ...compactionGroup(t.compaction, a.compact),
-  );
   return items;
 }
 
@@ -463,7 +463,6 @@ export interface ChipMenuState {
   provider?: Provider;
   isMain: boolean;
   selected: boolean;
-  forms?: number;
   conversation?: ConversationExportState;
 }
 

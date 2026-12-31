@@ -3,13 +3,13 @@ import { useShallow } from "zustand/react/shallow";
 import { Plus } from "lucide-react";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import { copyText } from "../lib/clipboard";
-import { buildChipMenu, buildTabMenu, pendingFormCount } from "../lib/menus/session-menus";
+import { buildChipMenu, buildSessionMenu, tabEntries } from "../lib/menus/session-menus";
 import { conversationExportActions, conversationExportState } from "../lib/conversation-actions";
-import { askCompaction, compactionMenuState } from "../lib/session-controls";
 import { getPane, type PaneId } from "../lib/pane-layout";
 import { getSessionForest } from "../lib/session-forest";
-import { cn, sessionPlace } from "../lib/utils";
+import { cn, sessionFacts } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
+import { sessionMenuActions, sessionMenuState } from "../store/session-menu";
 import { canSplitFocused, splitCandidateKey, useUI } from "../store/ui-store";
 import { Button } from "../ui/primitives";
 import { useIsDesktop } from "../ui/use-is-desktop";
@@ -72,9 +72,6 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
   const startRename = useUI((s) => s.startRename);
   const closeTabsToRight = useUI((s) => s.closeTabsToRight);
   const closeAllTabs = useUI((s) => s.closeAllTabs);
-  const pinnedSessions = useUI((s) => s.pinnedSessions);
-  const togglePinSession = useUI((s) => s.togglePinSession);
-  const revealInSidebar = useUI((s) => s.revealInSidebar);
 
   const forest = useMemo(() => getSessionForest(listed), [listed]);
   const projectNames = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
@@ -120,20 +117,12 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
     selectSubAgent(e.key, null);
     startRename(e.key);
   };
-  const tabMenu = (entry: TabEntry): MenuSource => () =>
-    buildTabMenu(
-      {
-        session: entry.session,
-        provider: providerOf(entry.session.provider),
-        pinned: Boolean(pinnedSessions[entry.key]),
-        tabKeys: entries.map((e) => e.key),
-        split,
-        splitAvailable: !mobile,
-        canSplitCandidate: canSplitHere,
-        forms: pendingFormCount(useAppStore.getState().attention, entry.key),
-        conversation: conversationExportState(entry.key),
-        compaction: compactionMenuState(entry.key),
-      },
+  const tabMenu = (entry: TabEntry): MenuSource => () => {
+    const state = sessionMenuState(entry.key, "tab", !mobile);
+    if (!state) return [];
+    // A tab's name is changed where it stands, not in a dialog.
+    return buildSessionMenu(state, { ...sessionMenuActions(entry.key, "tab"), rename: () => renameTab(entry) }, tabEntries(
+      { key: entry.key, tabKeys: entries.map((e) => e.key), split, splitAvailable: !mobile, canSplitCandidate: canSplitHere },
       {
         close: () => closeTab(entry.key),
         closeOthers: () => {
@@ -148,13 +137,9 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
         moveToOtherPane: () => moveTabToOtherPane(entry.key),
         splitBeside: splitPane,
         closePane: () => closePane(pane),
-        togglePin: () => togglePinSession(entry.key),
-        rename: () => renameTab(entry),
-        reveal: () => revealInSidebar(entry.key),
-        conversation: conversationExportActions(entry.key, entry.session.storageScope ?? ""),
-        compact: () => askCompaction(entry.key),
       },
-    );
+    ));
+  };
 
   // The pane shows its active tab and nothing else: SSE, the focused key and
   // the tools all follow the active key, so a stand-in would show one
@@ -191,11 +176,11 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
   const shown = child ?? root;
   const canSplit = canSplitHere;
   const splitHint = canSplit && candidate ? `‘${candidate.title || UNTITLED}’ ${PANE_TERMS.openBeside}` : PANE_TERMS.splitBeside;
-  const place = sessionPlace(root, projects, providers);
+  const place = sessionFacts(root, projects, providers);
   const chipMenu = (childKey: string): MenuSource => () => {
     const target = childKey ? useAppStore.getState().sessionsByKey[childKey] : root;
     return buildChipMenu(
-      { session: target ?? root, provider: providerOf((target ?? root).provider), isMain: !childKey, selected: (child?.key ?? "") === childKey, forms: pendingFormCount(useAppStore.getState().attention, (target ?? root).key), conversation: conversationExportState((target ?? root).key) },
+      { session: target ?? root, provider: providerOf((target ?? root).provider), isMain: !childKey, selected: (child?.key ?? "") === childKey, conversation: conversationExportState((target ?? root).key) },
       {
         open: () => selectSubAgent(root.key, childKey || null),
         rename: () => {
@@ -247,7 +232,6 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
         projectNames={projectNames}
         canSplit={canSplit}
         splitHint={splitHint}
-        place={place}
         tabMenu={tabMenu}
         onActivate={(e) => activateTab(e.pane, e.key)}
         onClose={closeTab}

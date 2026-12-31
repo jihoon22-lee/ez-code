@@ -24,25 +24,32 @@ export function workspaceLabel(ws: Workspace): string {
   return ws.branch && ws.branch !== base ? `${ws.branch} · ${base}` : base;
 }
 
+/** The name of a model without its provider's: "anthropic/claude-sonnet-4-5" reads "claude-sonnet-4-5". */
+export function modelLabel(id: string): string {
+  return id.includes("/") ? id.slice(id.indexOf("/") + 1) : id;
+}
+
 /**
- * Where a session runs, as one line: project · workspace · provider. The
- * project's own folder reads as its branch (or nothing); other worktrees by
- * their label.
+ * Where a session works: "ez-code / main". A branch names its folder, because
+ * Git has it checked out in one only; without a branch it is the folder's name,
+ * or nothing when that is the Project's own.
  */
-export function sessionPlace(
-  session: Pick<Session, "project" | "workspace" | "provider">,
+export function sessionWhere(session: Pick<Session, "project" | "workspace">, projects: readonly Project[]): string {
+  const project = projects.find((p) => p.id === session.project);
+  const ws = project?.workspaces.find((w) => w.id === session.workspace);
+  const at = ws && (ws.branch || (ws.directory === project?.directory ? "" : workspaceLabel(ws)));
+  return [project?.name, at].filter(Boolean).join(" / ");
+}
+
+/** What the title of a session leaves out: where it works, and on which Provider and model. */
+export function sessionFacts(
+  session: Pick<Session, "project" | "workspace" | "provider" | "model"> | undefined,
   projects: readonly Project[],
   providers: readonly Provider[],
 ): string {
-  const project = projects.find((p) => p.id === session.project);
-  const ws = project?.workspaces.find((w) => w.id === session.workspace);
-  const wsText = ws
-    ? ws.directory.replace(/\/+$/, "").endsWith(`/${project?.name ?? ""}`)
-      ? ws.branch ?? ""
-      : workspaceLabel(ws)
-    : "";
-  const provider = providers.find((p) => p.id === session.provider);
-  return [project?.name, wsText, provider?.name].filter(Boolean).join(" · ");
+  if (!session) return "";
+  const provider = providers.find((p) => p.id === session.provider)?.name ?? session.provider;
+  return [sessionWhere(session, projects), provider, session.model && modelLabel(session.model)].filter(Boolean).join(" · ");
 }
 
 export function isRunningStatus(status?: string): boolean {

@@ -37,3 +37,43 @@ it("opens the menu of a button inside a text that keeps the browser's own menu",
   await hold(get("#row"));
   expect(entries()).toEqual(["줄 메뉴"]);
 });
+
+/** Everything a menu shows, its headings too. */
+const menu = () => get("[role=menu]");
+const touch = () => vi.spyOn(window, "matchMedia").mockImplementation((query) => ({ matches: query === "(pointer: coarse)" }) as MediaQueryList);
+const item = (label: string) => Array.from(document.querySelectorAll<HTMLElement>("[role=menuitem]")).find((n) => n.textContent?.startsWith(label))!;
+
+it("unfolds a submenu below its name on a touch screen, and says why another does not", async () => {
+  touch();
+  const chosen = vi.fn();
+  await render(
+    <ActionMenu
+      header="일정 점검"
+      detail="팀 노트 / main · Local"
+      trigger={<button type="button">…</button>}
+      items={[
+        { label: "협업", items: [{ label: "리뷰", onSelect: chosen }, { label: "비교", onSelect: () => {} }] },
+        { label: "작업", disabled: true, reason: "보관된 세션은 먼저 복원하세요", items: [{ label: "새 작업", onSelect: () => {} }] },
+        { label: "복사", onSelect: () => {} },
+      ]}
+    />,
+  );
+  await hold(get("button"));
+  expect(entries()).toEqual(["협업", "작업보관된 세션은 먼저 복원하세요", "복사"]);
+  // The line of facts is read, and is not the menu's name.
+  expect(menu().textContent).toContain("팀 노트 / main · Local");
+  expect(menu().getAttribute("aria-label")).toBe("일정 점검");
+
+  await act(async () => { item("협업").click(); });
+  expect(item("협업").getAttribute("aria-expanded")).toBe("true");
+  expect(entries()).toEqual(["협업", "리뷰", "비교", "작업보관된 세션은 먼저 복원하세요", "복사"]);
+  expect(get("[role=group]").getAttribute("aria-label")).toBe("협업");
+  await act(async () => { item("작업").click(); });
+  expect(entries()).toHaveLength(5);
+  await act(async () => { item("협업").click(); });
+  expect(entries()).toHaveLength(3);
+  await act(async () => { item("협업").click(); });
+  await act(async () => { item("리뷰").click(); });
+  expect(chosen).toHaveBeenCalledTimes(1);
+  expect(document.querySelector("[role=menu]")).toBeNull();
+});

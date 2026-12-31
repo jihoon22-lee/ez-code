@@ -1,7 +1,7 @@
 import type { TaskDraft } from "../../lib/work";
 import { useAppStore } from "../app-store";
 import type { ListedNote, ListedTask } from "../work";
-import { DRAWERS_CLOSED } from "./panels";
+import { COVERS_CLOSED } from "./panels";
 import type { UISlice } from "./state";
 
 export type WorkTab = "list" | "board" | "calendar" | "notes";
@@ -65,7 +65,7 @@ export const createWorkSlice: UISlice<WorkSlice> = (set) => ({
       workItem: item ?? null,
       // A filter that would hide what is opened gives way.
       workProject: item && s.workProject && s.workProject !== item.project ? "" : s.workProject,
-      ...DRAWERS_CLOSED,
+      ...COVERS_CLOSED,
     })),
   setWorkTab: (workTab) => set({ workTab }),
   setWorkProject: (workProject) => set({ workProject }),

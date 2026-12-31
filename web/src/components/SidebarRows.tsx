@@ -3,7 +3,6 @@
 // nothing else (LeftSidebar.tsx makes the list).
 import { memo, useCallback, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, Folder, GitBranch, ListTodo, MoreHorizontal, Pin, Plus, Settings2 } from "lucide-react";
-import { buildSessionMenu } from "../lib/menus/session-menus";
 import { targetFromPointer, type OpenTarget } from "../lib/pane-layout";
 import { GROUP_LABEL, lineOf, type ProgressGroup } from "../lib/progress";
 import type { Project } from "../lib/types";
@@ -11,14 +10,14 @@ import { cn } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
 import { useProgress, useProgressStore } from "../store/progress";
 import { useGroupCounts, useReplyCount } from "../store/session-lists";
-import { sessionMenuActions, sessionMenuState } from "../store/session-menu";
+import { sessionMenu } from "../store/session-menu";
 import { useUI } from "../store/ui-store";
 import { useBriefWork } from "../store/work";
 import { useToday } from "./work/parts";
 import { ActionMenu, ContextMenuArea, type MenuNode, type MenuSource } from "../ui/action-menu";
 import { CountBadge } from "../ui/primitives";
 import { AsksBadge, GROUP_DOT, StateDot, StateTime, Target } from "./SessionProgress";
-import { UNTITLED } from "./SessionRow";
+import { SessionFacts, UNTITLED } from "./SessionRow";
 
 /** Deeper sub-agent levels stop indenting after this many steps. */
 const MAX_INDENT_DEPTH = 3;
@@ -240,11 +239,6 @@ function SecondLine({ sessionKey, provider }: { sessionKey: string; provider: st
   );
 }
 
-export interface SessionRowDialogs {
-  rename: (key: string) => void;
-  remove: (key: string) => void;
-}
-
 export const SessionItemRow = memo(function SessionItemRow({
   sessionKey,
   depth,
@@ -258,7 +252,6 @@ export const SessionItemRow = memo(function SessionItemRow({
   filtering,
   provider,
   splitAvailable,
-  dialogs,
 }: {
   sessionKey: string;
   depth: number;
@@ -276,25 +269,17 @@ export const SessionItemRow = memo(function SessionItemRow({
   /** Name of its Provider. */
   provider: string;
   splitAvailable: boolean;
-  dialogs: SessionRowDialogs;
 }) {
   const child = depth > 0;
   const title = useAppStore((s) => s.sessionsByKey[sessionKey]?.title) || (child ? "서브에이전트" : UNTITLED);
   const indent = Math.min(depth, MAX_INDENT_DEPTH) * INDENT_STEP;
-  const menu = useCallback(() => {
-    const state = sessionMenuState(sessionKey, splitAvailable);
-    if (!state) return [];
-    return buildSessionMenu(state, {
-      ...sessionMenuActions(sessionKey),
-      rename: () => dialogs.rename(sessionKey),
-      remove: () => dialogs.remove(sessionKey),
-    });
-  }, [sessionKey, splitAvailable, dialogs]);
+  const items = useCallback(() => sessionMenu(sessionKey, "list", splitAvailable), [sessionKey, splitAvailable]);
+  const menu = { items, header: title, detail: <SessionFacts sessionKey={sessionKey} /> };
   const open = (target?: OpenTarget) => useUI.getState().openSession(sessionKey, target);
   const fold = `서브에이전트 ${childCount}개 ${expanded ? "접기" : "펼치기"}`;
 
   return (
-    <ContextMenuArea items={menu} header={title}>
+    <ContextMenuArea {...menu}>
       <div
         data-sidebar-session={sessionKey}
         style={indent ? { marginLeft: indent } : undefined}
@@ -330,6 +315,7 @@ export const SessionItemRow = memo(function SessionItemRow({
         )}
         <button
           type="button"
+          data-open-session={sessionKey}
           onClick={(e) => open(targetFromPointer(e))}
           onAuxClick={(e) => {
             if (e.button === 1) open("other");
@@ -354,6 +340,7 @@ export const SessionItemRow = memo(function SessionItemRow({
         <AsksBadge sessionKey={sessionKey} />
 
         <ActionMenu
+          {...menu}
           trigger={
             <button
               type="button"
@@ -363,8 +350,6 @@ export const SessionItemRow = memo(function SessionItemRow({
               <MoreHorizontal size={13} />
             </button>
           }
-          items={menu}
-          header={title}
         />
       </div>
     </ContextMenuArea>
