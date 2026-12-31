@@ -315,11 +315,16 @@ func (s *State) attentionRoutes(mux *http.ServeMux, ctx context.Context) {
 	})
 }
 
+// standIn is what the Daemon has judged a request by that it answers itself.
+type standIn struct {
+	list       []any  // the sessions of Native: it can be of one that has no row yet
+	generation uint64 // of what the user allowed and registered
+}
+
 // dispatchAttention sends reply to a request that was shown, or judged, as
 // original: after another look at the request, at what the user allowed and at
-// its session, and only once. list has the sessions of Native, when the caller
-// has read them; the request can be of one the Daemon does not know yet.
-func (s *State) dispatchAttention(ctx, readCtx context.Context, p *Provider, key attentionKey, original AttentionRequest, reply AttentionReply, list []any) (status string, err error) {
+// its session, and only once. judged is nil for an answer of the user.
+func (s *State) dispatchAttention(ctx, readCtx context.Context, p *Provider, key attentionKey, original AttentionRequest, reply AttentionReply, judged *standIn) (status string, err error) {
 	requests, err := p.attentionRequests(readCtx)
 	if err != nil && !errors.Is(err, errAttentionItems) {
 		return "pending", errors.New("Provider 대기 목록을 확인할 수 없습니다.")
@@ -339,6 +344,10 @@ func (s *State) dispatchAttention(ctx, readCtx context.Context, p *Provider, key
 		return "expired", errors.New("이미 처리되었거나 만료된 요청입니다.")
 	}
 	one := []AttentionRequest{*target}
+	var list []any
+	if judged != nil {
+		list = judged.list
+	}
 	s.classifyAttention(readCtx, p, one, list)
 	if target = &one[0]; !original.covers(*target, reply.Action) {
 		return "changed", errors.New("요청 내용이 변경되었습니다. 새 내용을 확인하세요.")
@@ -382,6 +391,9 @@ func (s *State) dispatchAttention(ctx, readCtx context.Context, p *Provider, key
 			return "pending", err
 		}
 		reply = AttentionReply{Action: "once"}
+	}
+	if judged != nil && judged.generation != s.projectScope.current() {
+		return "changed", errors.New("허락이나 등록이 변경되었습니다.")
 	}
 	claimed, err := s.claimReceipt(p, key)
 	recorded := err == nil

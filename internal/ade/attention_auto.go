@@ -141,7 +141,7 @@ func (s *State) answerOnce(ctx context.Context, p *Provider, who asker, key atte
 	}
 
 	readCtx, cancel := context.WithTimeout(ctx, autoReadTime)
-	status, _ = s.dispatchAttention(ctx, readCtx, p, key, req, AttentionReply{Action: "once"}, list)
+	status, _ = s.dispatchAttention(ctx, readCtx, p, key, req, AttentionReply{Action: "once"}, &standIn{list, generation})
 	cancel()
 	if status == "accepted" {
 		s.markAnswered(ctx, who.row, req, reason)

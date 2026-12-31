@@ -109,6 +109,11 @@ func (p *Provider) reachPaths(reach attentionReach) (out scopePaths) {
 		out.paths, out.texts, out.named = slices.Concat(out.paths, read.paths), slices.Concat(out.texts, read.texts), slices.Concat(out.named, read.named)
 		out.uncertain, out.pattern = out.uncertain || read.uncertain, out.pattern || read.pattern
 		out.expression = cmp.Or(out.expression, read.expression)
+		if reach.PlaceOnly && !out.uncertain {
+			// The shell of Claude Code stays where the last "cd" took it, and the
+			// Daemon can answer this one: it has to be the same from anywhere.
+			out.uncertain = shellpaths.Read(shellpaths.Place{Home: place.Home}, []string{command}).Unknown
+		}
 	}
 	for _, path := range reach.Paths {
 		if !filepath.IsAbs(path) && strings.Contains(path, "://") {

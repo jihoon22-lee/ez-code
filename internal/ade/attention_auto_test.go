@@ -292,27 +292,32 @@ func TestAnAnswerTheDaemonCouldNotGiveIsLeftToTheUser(t *testing.T) {
 
 // The user can take a consent back while the Daemon is at it.
 func TestAConsentTakenBackInTheMiddleIsNotUsed(t *testing.T) {
-	for _, line := range []string{"GET /api/permission/request", "GET /api/agent", "GET /api/plugin"} {
-		t.Run(line, func(t *testing.T) {
+	for _, tt := range []struct {
+		line string
+		at   int
+	}{
+		{"GET /api/agent", 1},
+		{"GET /api/plugin", 1},
+		{"GET /api/permission/request", 2}, // it is read again to be answered
+		{"GET /api/session/ses_1", 2},      // the last look before that
+	} {
+		t.Run(tt.line, func(t *testing.T) {
 			f := newAutoFixture(t, true, "b c")
 			f.rules(asksFolders)
 			f.waits(obj{"id": "per_1", "action": "external_directory", "resources": []string{f.b1 + "/src/*"}}, "")
-			seen, at := 0, 1
-			if strings.HasSuffix(line, "request") {
-				at = 2 // when it is read again to answer it
-			}
-			f.native.before = func(now string) {
-				if now != line {
+			seen := 0
+			f.native.before = func(line string) {
+				if line != tt.line {
 					return
 				}
-				if seen++; seen == at {
+				if seen++; seen == tt.at {
 					if removed, err := f.s.revokeAccess(t.Context(), "a", "b", accessUse); err != nil || !removed {
 						t.Error(removed, err)
 					}
 				}
 			}
 			f.refresh()
-			if seen < at {
+			if seen < tt.at {
 				t.Fatal("it was not read")
 			}
 			f.refresh()
@@ -421,6 +426,8 @@ func TestTheDaemonAnswersOtherAgentsAboutPlacesAlone(t *testing.T) {
 		{"a file of one that is not allowed", obj{"paths": []any{"C:/a.md"}, "placeOnly": true}, false},
 		{"a file nobody registered", obj{"paths": []any{"/tmp/elsewhere/a.md"}, "placeOnly": true}, false},
 		{"a command", obj{"commands": []any{"cat B:/a.md /tmp/elsewhere/a.md"}, "placeOnly": true}, true},
+		{"a command that goes there", obj{"commands": []any{"cd B:/src && cat a.md > b.md"}, "placeOnly": true}, true},
+		{"a command that depends on where its shell stands", obj{"commands": []any{"cat B:/a.md > b.md"}, "placeOnly": true}, false},
 		{"a command nobody can read", obj{"commands": []any{`cat B:/a.md "$X"`}, "placeOnly": true}, false},
 	} {
 		raw, _ := json.Marshal(tt.reach)
