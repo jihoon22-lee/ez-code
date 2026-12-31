@@ -2,6 +2,7 @@ package ade
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -448,6 +449,13 @@ func TestRequestsOfOtherAgentsNameTheProjects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	many := []any{}
+	for i := range 8 {
+		many = append(many, fmt.Sprintf("sub/%d", i))
+		if err := os.MkdirAll(filepath.Join(f.w1, many[i].(string)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	codex := newCodexSessionIn(t, f.w1)
 	codex.says("turn/started", obj{"threadId": "s1", "turn": obj{"id": "turn-0"}})
 	codex.says("item/started", obj{"threadId": "s1", "turnId": "turn-0", "item": obj{"id": "change", "type": "fileChange", "status": "inProgress",
@@ -560,10 +568,14 @@ func TestRequestsOfOtherAgentsNameTheProjects(t *testing.T) {
 		{"acp: a command in words", obj{"title": "Shell", "rawInput": obj{"command": []string{"bash", "-lc", "cd .. && cat '" + f.b1 + "/it''s.md'"}}}, "b", ""},
 		{"acp: a command from there", obj{"title": "Shell", "rawInput": obj{"command": "make", "directory": f.b1}}, "b", ""},
 		{"acp: a command from the folder it says", obj{"title": "Shell", "rawInput": obj{"command": "cat " + beside, "cwd": "sub", "output_dir": "."}}, "", ""},
+		{"acp: a command from one that is not there", obj{"title": "Shell", "rawInput": obj{"command": "cat " + beside, "cwd": "gone"}}, "b", ""},
+		{"acp: a command and what its options say", obj{"title": "Shell", "rawInput": obj{"command": "cat " + beside, "options": obj{"cwd": "sub"}}}, "b", ""},
 		{"acp: a command further down in what it says", obj{"title": "Shell", "rawInput": obj{"command": "cat ../" + beside, "options": []any{obj{"working_directory": "sub"}}}}, "b", ""},
 		{"acp: a command that says two", obj{"title": "Shell", "rawInput": obj{"command": "cat ../" + beside, "cwd": ".", "workingDir": "sub"}}, "b", ""},
 		{"acp: a command and a folder that can be for something else", obj{"title": "Shell", "rawInput": obj{"command": "cat " + beside, "output_dir": "sub"}}, "b", ""},
-		{"acp: a command that says too many", obj{"title": "Shell", "rawInput": obj{"command": "make", "dir": []any{"1", "2", "3", "4", "5", "6", "7", "8"}}}, "", holdUnknown},
+		{"acp: a command from a folder by another name", obj{"title": "Shell", "rawInput": obj{"command": "cat ../" + beside, "in": "sub"}}, "b", ""},
+		{"acp: a command from one of some folders", obj{"title": "Shell", "rawInput": obj{"command": "cat ../../" + beside, "roots": many[:7]}}, "b", ""},
+		{"acp: a command from one of too many", obj{"title": "Shell", "rawInput": obj{"command": "make", "roots": many}}, "", holdUnknown},
 		{"acp: a command and its words", obj{"title": "Shell", "rawInput": obj{"command": "cat", "args": []any{"-n", beside}}}, "b", ""},
 		{"acp: a command and the rest of it", obj{"title": "Shell", "rawInput": obj{"command": "cat", "arguments": "-n " + beside}}, "b", ""},
 		{"acp: the second of some commands", obj{"title": "Shell", "rawInput": obj{"commands": []string{"ls", "cat " + beside}}}, "b", ""},
@@ -594,6 +606,7 @@ func TestRequestsOfOtherAgentsNameTheProjects(t *testing.T) {
 		{"acp: a tool that is told so by another name", obj{"title": "copy", "rawInput": obj{"in": "./sub", "what": "../" + beside}}, "b", ""},
 		{"acp: a file from where the tool starts", obj{"title": "Read", "kind": "read", "rawInput": obj{"cwd": "sub", "path": "../" + beside}}, "b", ""},
 		{"acp: a file from where the command starts", obj{"title": "Format", "kind": "execute", "rawInput": obj{"command": "make", "cwd": "sub", "file": "../" + beside}}, "b", ""},
+		{"acp: a file from where it can start", obj{"title": "Format", "kind": "execute", "rawInput": obj{"command": "make", "in": "sub", "file": "../" + beside}}, "b", ""},
 		// And here nobody can tell what is run, or which file it is.
 		{"acp: only a title", obj{"title": "cat " + f.b1 + "/a.md"}, "b", ""},
 		{"acp: only words", obj{"title": "Run", "content": []obj{{"type": "content", "content": obj{"type": "text", "text": "Will read " + f.b1 + "/a.md."}}}}, "b", ""},

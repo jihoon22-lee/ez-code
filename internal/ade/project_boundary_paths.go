@@ -60,8 +60,9 @@ func (paths *scopePaths) add(path string) {
 }
 
 // given takes the folders of Projects from what a tool is given: files are paths
-// that it uses, and a text can be one as well or have one written in it.
-func (paths *scopePaths) given(place shellpaths.Place, files, texts []string) {
+// that it uses, and a text can be one as well or have one written in it. beside
+// is what else it is given, which only tells where it can start.
+func (paths *scopePaths) given(place shellpaths.Place, files, texts, beside []string) {
 	const most = 1024
 	files = slices.Clip(files)
 	for _, text := range texts {
@@ -72,7 +73,7 @@ func (paths *scopePaths) given(place shellpaths.Place, files, texts []string) {
 	if len(files) > most {
 		files, paths.uncertain = files[:most], true
 	}
-	from, left := startsOf(place, files), most
+	from, left := startsOf(place, files, slices.Concat(texts, beside)), most
 	for _, file := range files {
 		places := from.leads(file)
 		if left -= len(places); left < 0 {
@@ -96,30 +97,36 @@ type startPlaces struct {
 
 // startsOf are those of a tool: the folder it works in, and all that it is given.
 // It can have any name for the one it starts in, so which of them counts only the
-// tool knows.
-func startsOf(place shellpaths.Place, files []string) startPlaces {
-	from := startPlaces{home: place.Home, folders: []string{place.Dir}}
-	for _, file := range files {
+// tool knows. A text is one of them when there is a folder of that name.
+func startsOf(place shellpaths.Place, files, texts []string) startPlaces {
+	from, seen := startPlaces{home: place.Home, folders: []string{place.Dir}}, map[string]bool{place.Dir: true}
+	for i, file := range slices.Concat(files, texts) {
 		at := inPlace(place, file)
-		if slices.Contains(from.folders, at) || slices.Contains(from.others, at) {
+		if seen[at] {
 			continue
 		}
-		if info, err := os.Stat(at); err == nil && info.IsDir() {
+		seen[at] = true
+		if folderThere(at) {
 			from.folders = append(from.folders, at)
-		} else {
+		} else if i < len(files) {
 			from.others = append(from.others, at)
 		}
 	}
 	return from
 }
 
+func folderThere(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
 // leads are the places a path can stand for, "" for one that nobody can tell.
 func (from startPlaces) leads(path string) (places []string) {
+	if at := inPlace(shellpaths.Place{Home: from.home}, path); at != "" {
+		return []string{at} // from all of them the same
+	}
 	dirs := from.folders
-	switch {
-	case filepath.IsAbs(path) || strings.HasPrefix(path, "~"):
-		dirs = dirs[:min(1, len(dirs))] // from all of them the same
-	case strings.Contains(path, ".."):
+	if strings.Contains(path, "..") {
 		dirs = slices.Concat(dirs, from.others)
 	}
 	for _, dir := range dirs {
@@ -243,7 +250,7 @@ func inPlace(place shellpaths.Place, path string) string {
 // Those that begin in the home folder count when that is known, and so do those
 // that are relative to one of the others: "~/b/x", "../b/x", "b/x".
 func namedIn(from startPlaces, texts []string) (named []string, all bool) {
-	const most = 512
+	const most = 4096
 	looked, seen := map[string]bool{}, map[string]bool{}
 	for _, text := range texts {
 		text = unescapedPaths(text)

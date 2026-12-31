@@ -277,13 +277,16 @@ func TestWhereAToolTakesARelativePathFrom(t *testing.T) {
 		{"and from one that is not there", nil, []string{"ROOT/far/gone/away", "../../../other/x"}, "far/gone/away other/x", "far/gone/away other/x", ""},
 		{"which has nothing in it", nil, []string{"ROOT/far/gone", "./x", "see y/z"}, "far/gone work/x", "far/gone work/x work/y/z", "far/gone/x far/gone/y/z"},
 		{"home", nil, []string{"ROOT/far", "~/x"}, "far home/x", "far home/x", "far/~/x"},
+		{"a name that only begins like it", nil, []string{"ROOT/far/deep", "~x/../../../other/x"}, "other/x", "other/x", ""},
+		{"a word that is the name of one", nil, []string{"sub", "../../x", "see ../../y/z"}, "x", "x y/z", "work/sub"},
+		{"a word that is not", nil, []string{"gone", "../../x", "see ../../y/z"}, "", "", "x y/z"},
 	} {
 		texts := slices.Clone(tt.texts)
 		for i := range texts {
 			texts[i] = strings.ReplaceAll(texts[i], "ROOT", root)
 		}
 		var got scopePaths
-		got.given(shellpaths.Place{Dir: root + "/work", Home: root + "/home"}, tt.files, texts)
+		got.given(shellpaths.Place{Dir: root + "/work", Home: root + "/home"}, tt.files, texts, nil)
 		for _, check := range []struct {
 			found []string
 			below string
@@ -305,7 +308,7 @@ func TestWhereAToolTakesARelativePathFrom(t *testing.T) {
 			files[i] = fmt.Sprintf("%s/%d", from, i)
 		}
 		var got scopePaths
-		if got.given(shellpaths.Place{Dir: root}, files, nil); !got.uncertain {
+		if got.given(shellpaths.Place{Dir: root}, files, nil, nil); !got.uncertain {
 			t.Errorf("%d in %s, and nothing is said", len(files), from)
 		}
 	}
@@ -388,7 +391,7 @@ func TestFoldersNamedInAText(t *testing.T) {
 	}
 	// So many that it is not known where they lead to.
 	var many strings.Builder
-	for i := range 600 {
+	for i := range 4200 {
 		fmt.Fprintf(&many, "/opt/%d\n", i)
 	}
 	if paths := resolveScopePaths(shellpaths.Place{Dir: "/work/a"}, "shell", []string{"python3 -c '" + many.String() + "'"}); !paths.uncertain {

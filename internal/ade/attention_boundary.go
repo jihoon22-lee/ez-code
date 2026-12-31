@@ -50,9 +50,10 @@ type BoundaryProject struct {
 type attentionReach struct {
 	Directory string   `json:"directory,omitempty"` // of the session
 	Commands  []string `json:"commands,omitempty"`
-	// Starts are the folders the commands start in, "" for the session's, as they
-	// do without any. With more than one, only the agent knows which.
+	// Starts are the folders that the agent says the commands start in, and Beside
+	// is what else it gives them (startsIn).
 	Starts []string `json:"starts,omitempty"`
+	Beside []string `json:"beside,omitempty"`
 	Paths  []string `json:"paths,omitempty"`
 	// Texts can have the folder of a Project written in them. A tool whose input
 	// nobody here can read has only these.
@@ -141,20 +142,28 @@ func (p *Provider) scopeOf(req AttentionRequest, known calledTool, about obj) (p
 			texts, whole = slices.Concat(texts, known.texts), whole && known.read && !known.cut
 		}
 		paths.uncertain = !whole
-		paths.given(place, nil, texts)
+		paths.given(place, nil, texts, nil)
 	}
 	return paths
 }
 
 func (req AttentionRequest) toolCall() toolCall { return toolCall{req.Native, req.Message, req.Call} }
 
-func (p *Provider) reachPaths(reach attentionReach) (out scopePaths) {
-	place := shellpaths.Place{Dir: reach.Directory, Home: p.toolHome()}
-	out.uncertain = reach.Unknown
-	starts := reach.Starts
-	if len(starts) == 0 {
-		starts = []string{""}
+// startsIn are the folders that the commands can start in, "" for the session's.
+// When the agent names none that is there, any that stands beside them can be it.
+func (reach attentionReach) startsIn(place shellpaths.Place) []string {
+	if slices.ContainsFunc(reach.Starts, func(dir string) bool { return folderThere(inPlace(place, dir)) }) {
+		return reach.Starts
 	}
+	return slices.Concat([]string{""}, reach.Starts, startsOf(place, nil, reach.Beside).folders[1:])
+}
+
+func (p *Provider) reachPaths(reach attentionReach) (out scopePaths) {
+	const most = 8 // each takes time to read
+	place := shellpaths.Place{Dir: reach.Directory, Home: p.toolHome()}
+	starts := reach.startsIn(place)
+	out.uncertain = reach.Unknown || len(starts) > most
+	starts = starts[:min(most, len(starts))]
 	for _, command := range reach.Commands {
 		for _, start := range starts {
 			place.Command, place.Workdir = command, start
@@ -172,7 +181,7 @@ func (p *Provider) reachPaths(reach attentionReach) (out scopePaths) {
 			files = append(files, path)
 		}
 	}
-	out.given(place, files, reach.Texts)
+	out.given(place, files, reach.Texts, reach.Beside)
 	return out
 }
 

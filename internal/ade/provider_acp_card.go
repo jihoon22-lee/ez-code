@@ -60,8 +60,7 @@ var (
 	acpProgramWords = []string{"script", "code"}
 	acpContentWords = []string{"content", "contents", "text", "string", "old", "new", "body"} // of a file
 	acpLatterWords  = []string{"args", "argv", "arguments"}                                   // the rest of a command
-	acpStartWords   = []string{"cwd", "workdir", "dir", "directory", "folder"}                // where one can start
-	acpStartNames   = []string{"cwd", "workdir", "workingdir", "workingdirectory"}            // where it does
+	acpStartNames   = []string{"cwd", "workdir", "workingdir", "workingdirectory"}            // where it starts
 	acpPlainName    = regexp.MustCompile(`^[\w.-]{1,80}$`)
 )
 
@@ -198,13 +197,11 @@ func (c *acpCard) reach(call *acp.Update) attentionReach {
 			program = program || inputNamed(key, acpProgramWords)
 		}
 	}
+	if len(reach.Commands) > 0 {
+		reach.Starts, reach.Beside = acpStarts(input), slices.DeleteFunc(acpTexts(input), func(text string) bool { return slices.Contains(reach.Commands, text) })
+	}
 	for i, command := range reach.Commands {
 		reach.Commands[i], reach.Unknown = strings.TrimSpace(command+latter), reach.Unknown || !whole
-	}
-	if len(reach.Commands) > 0 {
-		if reach.Starts = acpStarts(input); len(reach.Starts) > 8 { // each takes time to read
-			reach.Starts, reach.Unknown = nil, true
-		}
 	}
 	// What stands beside a command is about that. The input of all other tools is
 	// read like that of one that nobody here knows (scopeOf), since the kind and
@@ -230,39 +227,33 @@ func (c *acpCard) reach(call *acp.Update) attentionReach {
 	return reach
 }
 
-// acpStarts are the folders that a command can start in, "" for the session's,
-// and none when the agent names none. What an input is called can also mean
-// another folder, as that for the output.
-func acpStarts(input map[string]any) []string {
-	var named, others []string
-	var walk func(name string, value any)
-	walk = func(name string, value any) {
-		switch value := value.(type) {
-		case string:
-			words := inputWords.FindAllString(name, -1)
-			switch {
-			case value == "":
-			case slices.Contains(acpStartNames, strings.ToLower(strings.Join(words, ""))):
-				named = append(named, value)
-			case inputNamed(name, acpStartWords):
-				others = append(others, value)
-			}
-		case []any:
-			for _, item := range value {
-				walk(name, item)
-			}
-		case map[string]any:
-			for key, item := range value {
-				walk(key, item)
-			}
+// acpStarts are the folders that a command starts in, as far as the agent says so.
+// Further down in the input the same name can be for something else.
+func acpStarts(input map[string]any) (starts []string) {
+	for _, key := range slices.Sorted(maps.Keys(input)) {
+		name := strings.ToLower(strings.Join(inputWords.FindAllString(key, -1), ""))
+		if dir := str(input[key]); dir != "" && slices.Contains(acpStartNames, name) {
+			starts = append(starts, dir)
 		}
 	}
-	walk("", input)
-	if len(named) == 0 && len(others) > 0 {
-		named = append(others, "")
+	return starts
+}
+
+// acpTexts are the texts in an input, at any depth.
+func acpTexts(value any) (texts []string) {
+	switch value := value.(type) {
+	case string:
+		return []string{value}
+	case []any:
+		for _, item := range value {
+			texts = append(texts, acpTexts(item)...)
+		}
+	case map[string]any:
+		for _, key := range slices.Sorted(maps.Keys(value)) {
+			texts = append(texts, acpTexts(value[key])...)
+		}
 	}
-	slices.Sort(named)
-	return slices.Compact(named)
+	return texts
 }
 
 // acpBare is an input without the texts of files, as value is one. They tell
