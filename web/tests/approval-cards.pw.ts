@@ -1,14 +1,14 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { TransferApproval, TransferPart } from "../src/lib/project-boundary";
-import type { AttentionItem, ProjectAccess } from "../src/lib/types";
+import type { AttentionItem, ProjectAccess, ProjectAuto } from "../src/lib/types";
 import { screenWorld, type ScreenWorld } from "./screen-fixture";
 import { openScreen } from "./screen-page";
 import { daemonFeatures } from "./session-list-fixture";
 
 // The cards that ask for a permission, the one above the composer about what a
-// message takes along, and the list where a permission is taken back, in the
-// built app: with names and commands as long as they get, on a phone, and with
-// the keyboard alone.
+// message takes along, the question before a Project goes on without asking, and
+// the settings where all that is taken back, in the built app: with names and
+// commands as long as they get, on a phone, and with the keyboard alone.
 //
 // EZ_CODE_SCREEN_SHOTS    a folder for a picture of each screen
 
@@ -80,7 +80,90 @@ async function touchable(part: Locator) {
   expect(missed).toEqual([]);
 }
 
+/** Presses a button the way this device does. */
+async function press(button: Locator, phone: boolean) {
+  if (phone) return button.tap();
+  await button.focus();
+  await button.page().keyboard.press("Enter");
+}
+
 for (const phone of [false, true]) {
+  test(`a project goes on without asking once the user says so ${phone ? "on a phone" : "with the keyboard"}`, async ({ browser }) => {
+    const lets: ProjectAuto = {
+      on: false, unknown: false, allowed: [{ id: "docs", name: LONG }, { id: "auth", name: UNBROKEN }], waiting: 2, waitingUnknown: 1,
+      silent: [{ name: "Codex", protocol: "codex-app-server" }],
+    };
+    const sent: unknown[] = [];
+    const made = world({ boundary: undefined, decisions: ["once", "reject"] });
+    made.snapshot.projects[0].name = `${LONG} ${UNBROKEN}`;
+    const { context, page, unanswered, shot } = await openScreen(browser, made, {
+      phone, ready: "이번만 허용",
+      reply: (request, { pathname }) => {
+        if (pathname === "/api/projects/pay/auto") return lets;
+        if (pathname !== "/api/projects/pay" || request.method() !== "PATCH") return undefined;
+        sent.push(request.postDataJSON());
+        return {};
+      },
+    });
+    const more = page.locator("[data-approval-card]").getByRole("button", { name: "다른 선택" });
+    const dialog = page.getByRole("dialog");
+    const ask = async () => {
+      await press(more, phone);
+      await press(page.getByRole("menuitem", { name: "이 프로젝트에서 묻지 않고 진행…" }), phone);
+      await expect(dialog).toContainText("지금 기다리는 승인 3건도 함께 허용합니다.");
+    };
+    await ask();
+    await fits(page, dialog);
+    await expect(dialog.getByRole("button", { name: "켜기" })).toBeInViewport();
+    if (phone) await touchable(dialog);
+    await shot("auto-question");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(more).toBeFocused();
+    await ask();
+    const unknown = dialog.getByRole("checkbox", { name: "어느 폴더를 쓰는지 알 수 없는 명령도 묻지 않기" });
+    await expect(unknown).toBeChecked();
+    if (phone) await unknown.tap();
+    else await unknown.press("Space");
+    await expect(dialog).toContainText("지금 기다리는 승인 2건도");
+    await press(dialog.getByRole("button", { name: "켜기" }), phone);
+    await expect(dialog).toHaveCount(0);
+    expect(sent).toEqual([{ auto: true }]);
+    expect([...unanswered], "reads that nobody answers").toEqual([]);
+    await context.close();
+  });
+
+  test(`it shows where nothing is asked, and is turned off there ${phone ? "on a phone" : "with the keyboard"}`, async ({ browser }) => {
+    const sent: unknown[] = [];
+    const made = uses();
+    made.snapshot.projects[0].auto = true;
+    made.snapshot.providers[0].askingAgents = ["plan"];
+    for (const message of made.messages) for (const part of message.parts ?? []) if (part.status === "completed" && part.kind === "tool") part.auto = "auto";
+    const { context, page, shot } = await openScreen(browser, made, {
+      phone, ready: "허용하고 기억",
+      reply: (request, { pathname }) => {
+        if (pathname === "/api/projects/pay/access") return { ...settings, unknown: 0 };
+        if (request.method() !== "PATCH") return undefined;
+        sent.push(request.postDataJSON());
+        return {};
+      },
+    });
+    const card = page.locator("[data-approval-card]");
+    await expect(card).toContainText("‘묻지 않고 진행’을 켠 프로젝트라");
+    await fits(page, card);
+    await shot("auto-on");
+    // The agent works, and its mode stays as it is; the switch does not have to wait for that.
+    const mode = page.getByRole("button", { name: "build · 묻지 않음" });
+    await press(mode, phone);
+    await expect(page.getByRole("menuitem", { name: "plan" })).toBeDisabled();
+    const entry = page.getByRole("menuitemcheckbox", { name: /^묻지 않고 진행/ });
+    await expect(entry).toBeChecked();
+    await shot("auto-mode-menu");
+    await press(entry, phone);
+    await expect.poll(() => sent).toEqual([{ auto: false }]);
+    await context.close();
+  });
+
   test(`a project is allowed once and taken back ${phone ? "on a phone" : "with the keyboard"}`, async ({ browser }) => {
     const sent: { method: string; path: string; body: unknown }[] = [];
     let list = settings;
@@ -97,25 +180,21 @@ for (const phone of [false, true]) {
     await fits(page, card);
     if (phone) await touchable(card);
     await shot("approval-project");
-    const press = async (button: Locator) => {
-      if (phone) return button.tap();
-      await button.focus();
-      await page.keyboard.press("Enter");
-    };
-    await press(card.getByRole("button", { name: "허용하고 기억" }));
+    await press(card.getByRole("button", { name: "허용하고 기억" }), phone);
     await expect.poll(() => sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ method: "POST", path: expect.stringMatching(/\/attention\/permission\/per_1$/), body: { action: "access" } });
 
-    await press(page.getByRole("button", { name: "프로젝트 설정", exact: true }).last());
-    const section = page.locator("[data-project-access]");
+    await press(page.getByRole("button", { name: "프로젝트 설정", exact: true }).last(), phone);
+    const section = page.getByRole("region", { name: "승인과 접근" });
     await expect(section.locator("[data-access]")).toHaveCount(4);
     // The settings open where the permission is taken back.
     await expect(section).toBeFocused();
+    await expect(section.getByRole("switch", { name: "묻지 않고 진행" })).toBeInViewport();
     await expect(section.locator("[data-access]").first()).toBeInViewport();
     await fits(page, section);
     await shot("project-access");
     list = { ...settings, access: settings.access.slice(1) };
-    await press(section.getByRole("button", { name: `${LONG} 허락 취소` }));
+    await press(section.getByRole("button", { name: `${LONG} 허락 취소` }), phone);
     await expect(section.locator("[data-access]")).toHaveCount(3);
     expect(sent.at(-1)).toMatchObject({ method: "DELETE", path: "/api/projects/pay/access/use/docs" });
     expect([...unanswered], "reads that nobody answers").toEqual([]);
@@ -141,17 +220,16 @@ for (const phone of [false, true]) {
       },
     });
     const card = page.locator("[data-approval-card]");
-    const press = (button: Locator) => phone ? button.tap() : button.press("Enter");
     await expect(card).toContainText("이 명령을 실행할까요?");
     await fits(page, card);
     if (phone) await touchable(card);
     await shot("approval-command");
-    await press(card.getByRole("button", { name: "다른 선택" }));
+    await press(card.getByRole("button", { name: "다른 선택" }), phone);
     await expect(page.getByRole("menuitem", { name: "승인 설정" })).toBeVisible();
     await page.keyboard.press("Escape");
 
     // The first press shows how far it goes, in the place of the answers.
-    await press(card.getByRole("button", { name: "계속 허용…" }));
+    await press(card.getByRole("button", { name: "계속 허용…" }), phone);
     const confirm = card.getByRole("group", { name: "계속 허용 확인" });
     for (const line of range) await expect(confirm.getByText(line, { exact: true })).toBeVisible();
     const allow = confirm.getByRole("button", { name: "계속 허용", exact: true });
@@ -165,9 +243,9 @@ for (const phone of [false, true]) {
     await expect(confirm).toHaveCount(0);
     await expect(card.getByRole("button", { name: "계속 허용…" })).toBeFocused();
     expect(sent).toEqual([]);
-    await press(card.getByRole("button", { name: "계속 허용…" }));
+    await press(card.getByRole("button", { name: "계속 허용…" }), phone);
     await expect(allow).not.toHaveAttribute("aria-disabled");
-    await press(allow);
+    await press(allow, phone);
     await expect.poll(() => sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ action: "always" });
     await context.close();

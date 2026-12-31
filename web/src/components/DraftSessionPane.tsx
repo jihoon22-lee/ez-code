@@ -12,11 +12,13 @@ import { blockingTrust } from "../lib/project-trust";
 import { choosesMode, choosesModel, modeName, modeNote } from "../lib/provider-protocols";
 import { onlineProviders as onlineOf, rememberChoice, rememberedChoice } from "../lib/session-choice";
 import { isImeEnter } from "../lib/shortcuts";
+import { useT } from "../lib/use-t";
 import { cn, shortPath, workspaceLabel } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
 import { readMemory, writeMemory } from "../store/composer-memory";
 import { launchDraft } from "../store/draft-launch";
 import { beginPrompt, submitPrompt, wasResolved } from "../store/pending-prompts";
+import { asksInMode } from "../store/project-auto";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
 import { EzMark } from "../ui/brand";
@@ -32,6 +34,7 @@ const STARTER_PROMPTS = [
 ];
 
 export function DraftSessionPane() {
+  const { t } = useT();
   const projects = useAppStore((s) => s.projects);
   const providers = useAppStore((s) => s.providers);
   const features = useAppStore((s) => s.features);
@@ -421,6 +424,9 @@ export function DraftSessionPane() {
                   <option key={a} value={a}>{modeName(provider, a)}</option>
                 ))}
               </select>
+            )}
+            {project?.auto && provider && !asksInMode(provider, agent) && (
+              <span title={t("auto.short.title")} className="text-12 text-text">{t("auto.short")}</span>
             )}
 
             <div className="ml-auto flex items-center gap-1.5">

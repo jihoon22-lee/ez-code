@@ -91,6 +91,7 @@ const SnippetManagerModal = lazy(() =>
 const ShortcutsModal = lazy(() =>
   import("./modals/ShortcutsModal").then((m) => ({ default: m.ShortcutsModal })),
 );
+const ProjectAutoDialog = lazy(() => import("./ProjectAuto").then((m) => ({ default: m.ProjectAutoDialog })));
 const FlowDialogs = lazy(() => import("./flow/FlowDialogs").then((m) => ({ default: m.FlowDialogs })));
 const WorkDialogs = lazy(() => import("./work/WorkDialogs").then((m) => ({ default: m.WorkDialogs })));
 
@@ -153,6 +154,7 @@ export function AppShell() {
   const attentionOpen = useUI((s) => s.attentionOpen);
   const addProjectOpen = useUI((s) => s.addProjectOpen);
   const projectSettingsId = useUI((s) => s.projectSettingsId);
+  const askingAuto = useUI((s) => s.autoProjectId !== null);
   const collaborateSessionKey = useUI((s) => s.collaborateSessionKey);
   const workDialogOpen = useUI((s) => s.workDialog !== null);
   const flowDialogOpen = useUI((s) => s.flowDialog !== null);
@@ -718,10 +720,15 @@ export function AppShell() {
             <FlowDialogs />
           </ErrorBoundary>
         )}
-        {/* After the dialogs it is opened from: it lies over them. */}
+        {/* After the dialogs they are opened from: they lie over them. */}
         {presetsDialogOpen && (
           <ErrorBoundary scope="역할 프리셋" onClose={() => setPresetsDialog(null)}>
             <PresetsDialog />
+          </ErrorBoundary>
+        )}
+        {askingAuto && (
+          <ErrorBoundary scope="묻지 않고 진행" onClose={() => useUI.getState().askAuto(null)}>
+            <ProjectAutoDialog />
           </ErrorBoundary>
         )}
         {snippetsOpen && (

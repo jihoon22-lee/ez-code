@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { expect, it } from "vitest";
-import { componentFixture, input, key, provider } from "../../tests/component-fixture";
+import { componentFixture, input, key, project, provider } from "../../tests/component-fixture";
 import type { AgentPreset } from "../lib/presets";
 import { useAppStore } from "../store/app-store";
 import { reloadPresets } from "../store/presets";
@@ -21,6 +21,18 @@ it("drops the role together with its choices", async () => {
   // Another Provider starts: the screen goes back to its usual choices.
   await act(async () => useAppStore.setState({ providers: [provider, { ...provider, id: "second", name: "Second" }] }));
   expect([role(), model()]).toEqual(["역할: 없음, 바꾸기", false]);
+});
+
+it("says that the first message will not wait for approvals, unless it is one to plan", async () => {
+  useAppStore.setState({ projects: [{ ...project, auto: true }], providers: [{ ...provider, askingAgents: ["plan"] }] });
+  await render(<DraftSessionPane />);
+  expect(document.body.textContent).toContain("묻지 않음");
+  const mode = get<HTMLSelectElement>("[aria-label='에이전트 모드 선택']");
+  await act(async () => {
+    mode.value = "plan";
+    mode.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(document.body.textContent).not.toContain("묻지 않음");
 });
 
 it("blocks an oversized first message before creating a session", async () => {

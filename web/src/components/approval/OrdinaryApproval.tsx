@@ -18,6 +18,10 @@ export function OrdinaryApproval(props: ApprovalProps) {
   const { t } = useT();
   const provider = useAppStore((s) => s.providers.find((p) => p.id === item.provider));
   const openSettings = useUI((s) => s.setProjectSettingsId);
+  const askAuto = useUI((s) => s.askAuto);
+  // A review only reads, and what it asks is asked in any case.
+  const review = useAppStore((s) => s.sessionsByKey[item.session]?.readOnlyReview);
+  const auto = useAppStore((s) => s.projects.find((p) => p.id === item.project)?.auto);
   const editProvider = useUI((s) => s.editProvider);
   const boundary = isProjectBoundary(item);
   const names = item.boundaryTargets?.map((p) => t("approval.quoted", { name: p.name })).join(", ");
@@ -35,6 +39,7 @@ export function OrdinaryApproval(props: ApprovalProps) {
   if (boundary && !names && provider?.management !== "external" && provider?.pluginPolicy === "disabled" && !provider.boundaryPlugin) {
     more.push({ label: t("approval.more.precise"), detail: t("approval.more.precise.detail"), onSelect: () => editProvider(provider.id) });
   }
+  if (!auto && !review) more.push({ label: t("auto.start"), onSelect: () => askAuto(item.project) });
   more.push({ label: t("approval.more.settings"), onSelect: () => openSettings(item.project, "access") });
 
   return (

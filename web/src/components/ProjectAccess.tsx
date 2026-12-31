@@ -1,7 +1,7 @@
 // What the sessions of a Project may do with others without a question: what
 // the user allowed on a card, and what they allowed before v0.15.0, which
 // keeps its narrower scope. It is taken back here.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { api, ApiError } from "../lib/api";
 import { formatLocaleDate } from "../lib/i18n";
 import { grantsPath, projectAccessPath, projectGrantsPath } from "../lib/project-boundary";
@@ -10,7 +10,6 @@ import { useRead } from "../lib/use-read";
 import { useT } from "../lib/use-t";
 import { streamBus, useAppStore } from "../store/app-store";
 import { toast } from "../store/toast-store";
-import { useUI } from "../store/ui-store";
 import { Button } from "../ui/primitives";
 
 /** What a Project may use, read again whenever it changes, on another device too. An empty ID reads nothing. */
@@ -71,15 +70,6 @@ export function ProjectAccess({ project, read }: { project: Pick<Project, "id">;
   const sessions = useAppStore((s) => s.sessionsByKey);
   const [busy, setBusy] = useState("");
   const base = projectAccessPath(project.id);
-  const section = useRef<HTMLElement>(null);
-  const wanted = useUI((s) => s.projectSettingsPart === "access" && s.projectSettingsId === project.id);
-  const ready = Boolean(data || error);
-  useEffect(() => {
-    // Opened from a card: the settings are long, and this part stands low in them.
-    if (!wanted || !ready) return;
-    section.current?.scrollIntoView({ block: "start" });
-    section.current?.focus({ preventScroll: true });
-  }, [wanted, ready]);
 
   const allowed: Row[] = (data?.access ?? []).map((a) => ({
     path: `${base}/${a.kind}/${encodeURIComponent(a.target)}`,
@@ -126,7 +116,7 @@ export function ProjectAccess({ project, read }: { project: Pick<Project, "id">;
   }
 
   return (
-    <section ref={section} tabIndex={-1} aria-label={t("access.title")} data-project-access className="space-y-2 outline-none">
+    <section aria-label={t("access.title")} data-project-access className="space-y-2">
       <h4 className="text-13 font-semibold text-text">{t("access.title")}</h4>
       {!data && error ? (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-12 text-danger">
