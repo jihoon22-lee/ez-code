@@ -48,3 +48,35 @@ describe("text size", () => {
     expect(small.map(([where, px, text]) => `${where} ${text} (${px}px)`)).toEqual([]);
   });
 });
+
+// v0.15.0 brings every screen to five text sizes and three control heights
+// (docs/roadmap/v0.15.0-design.md). Until the last screen is done, the number
+// of sizes in use only goes down.
+const TEXT_PX = [12, 13, 14, 16, 20];
+const CONTROL_PX = [24, 32, 36];
+/** Lower it with every screen that gives a size up; 5 when all of them have. */
+const KINDS = 14;
+
+describe("the design scale", () => {
+  const theme = FILES.find(([path]) => path.endsWith("/theme.css"))![1];
+
+  it("names five text sizes and three control heights in px, whatever the root size is", () => {
+    for (const px of TEXT_PX) expect(theme).toContain(`--text-${px}: ${px}px;`);
+    for (const px of CONTROL_PX) expect(theme).toContain(`--spacing-${px}px: ${px}px;`);
+  });
+
+  it("does not gain a text size in a component", () => {
+    const used = new Set<number>();
+    for (const [file, source] of FILES) {
+      if (!file.endsWith(".tsx")) continue;
+      for (const [, px] of source.matchAll(/\btext-\[(\d+(?:\.\d+)?)px\]/g)) used.add(Number(px));
+      for (const [, px] of source.matchAll(/\btext-(12|13|14|16|20)\b/g)) used.add(Number(px));
+    }
+    expect([...used].sort((a, b) => a - b)).toHaveLength(KINDS);
+  });
+
+  it("is not mixed with the sizes Tailwind brings", () => {
+    const named = FILES.flatMap(([file, source]) => [...source.matchAll(/(?<![\w-])text-(?:2xs|xs|sm|base|lg|[2-9]?xl)(?![\w-])/g)].map(([text]) => `${file}: ${text}`));
+    expect(named).toEqual([]);
+  });
+});
