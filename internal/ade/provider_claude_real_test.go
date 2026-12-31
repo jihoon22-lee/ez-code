@@ -872,7 +872,7 @@ func TestRealClaudeTakesMessagesStopsAndCompacts(t *testing.T) {
 	}
 
 	// A command takes it along.
-	c.send(sid, "msg_0000000000000000000000000c", "RUN sleep 1")
+	c.send(sid, "msg_0000000000000000000000000c", "RUN sleep 5")
 	c.sees("session.tool.called")
 	c.send(sid, "msg_0000000000000000000000000d", "RUN joined")
 	if how := c.ends(sid); how != "succeeded" || started() != 2 {
@@ -914,7 +914,7 @@ func TestRealClaudeTakesMessagesStopsAndCompacts(t *testing.T) {
 		t.Errorf("after a restart:\n%s\nbefore:\n%s", after, before)
 	}
 	for _, want := range []string{
-		"RUN more\nassistant msg_fixture2 [text Answer to more. <nil>]\nuser msg_0000000000000000000000000c RUN sleep 1\nassistant msg_fixture3 [text Starting. <nil>] [tool Bash completed]\nuser msg_0000000000000000000000000d RUN joined\n",
+		"RUN more\nassistant msg_fixture2 [text Answer to more. <nil>]\nuser msg_0000000000000000000000000c RUN sleep 5\nassistant msg_fixture3 [text Starting. <nil>] [tool Bash completed]\nuser msg_0000000000000000000000000d RUN joined\n",
 		"[text Starting. <nil>] [tool Bash error] error Step interrupted\nuser msg_00000000000000000000000010 RUN slow\nassistant msg_fixture6 [text First part. <nil>] error Step interrupted\nuser",
 		"[text Answer to next. <nil>]\ncompaction ", "/compact keep the names\ncompaction ", " /context\nassistant ",
 	} {
@@ -1076,7 +1076,13 @@ func TestRealClaudeManagesSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	fmt.Fprintln(in, `{"type":"control_request","request_id":"1","request":{"subtype":"initialize"}}`)
-	time.Sleep(time.Second)
+	c.soon("listed as open", func() bool {
+		time.Sleep(200 * time.Millisecond) // it starts a process
+		list := exec.CommandContext(t.Context(), c.config.Executable, "agents", "--json")
+		list.Dir, list.Env = cmd.Dir, cmd.Env
+		open, _ := list.Output()
+		return strings.Contains(string(open), sid)
+	})
 	_, err = c.call("POST", c.p.sessionPath(sid)+"/prompt", obj{"text": "RUN again", "id": "msg_0000000000000000000000000e"})
 	if err == nil || nativeStatus(err) != http.StatusBadRequest || !strings.Contains(err.Error(), "다른 Claude Code에서 열려") {
 		t.Errorf("a message to a chat that is open elsewhere: %v", err)

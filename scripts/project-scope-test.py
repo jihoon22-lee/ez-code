@@ -1102,6 +1102,11 @@ def automatic(key):
     return [part["name"] for message in page["messages"] for part in message.get("parts") or [] if part.get("auto") == "access"]
 
 
+def precise(p):
+    """The check reads the paths of a request. Without it there are only rules about folders and commands."""
+    return p["management"] != "external" or bool(p.get("boundaryPlugin"))
+
+
 def neighbours(p):
     """Two Projects side by side that no other Provider uses here: what the user
     allows a Project holds for all of its Providers, and these run at once."""
@@ -1199,11 +1204,11 @@ def consents(model, p, version):
     quietly(model, key, prompt(model, key, "read", f"{at['base']}/notes.txt"))
     takes(model, key, *asks_for(model, key, "read", at["secret"], b), "access")
     outer = session_in(p, at["around"])
-    if p["management"] == "external":
+    if precise(p):
+        takes(model, outer, *asks_for(model, outer, "read", at["secret"], b), "reject")
+    else:
         # The rules are about folders outside of the session's and about commands.
         quietly(model, outer, prompt(model, outer, "read", at["secret"]))
-    else:
-        takes(model, outer, *asks_for(model, outer, "read", at["secret"], b), "reject")
     # What a rule of OpenCode denies is not opened by that.
     sid = Native(p["id"]).create(at["base"] / "api", [{"action": "read", "resource": at["secret"], "effect": "deny"},
                                                       {"action": "shell", "resource": "cat *", "effect": "deny"}])
@@ -1213,14 +1218,14 @@ def consents(model, p, version):
         nonce = prompt(model, governed, op, argument)
         quietly(model, governed, nonce)
         assert not model.saw(nonce, "secret"), op
-    if p["management"] != "external":
+    if precise(p):
         unknown(model, p, at)
     note(version, "consents: asked once and then in no session, for files, commands and a subagent, with OpenCode's defaults, "
                   "with folders asked about and with commands asked about; the Daemon answered {} (side by side) and {} (with the "
                   "folder around them registered) of 4 uses with the defaults, {} and {} where OpenCode asks about folders; "
                   "denied stays denied; taken back, it asks again{}".format(
                       *(len(marks[agent, around]) for agent in ("build", ASKS_FOLDERS) for around in (False, True)),
-                      "; limit: from the folder around them a file is read without a question" if p["management"] == "external" else ""))
+                      "" if precise(p) else "; limit: from the folder around them a file is read without a question"))
     return at
 
 
