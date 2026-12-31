@@ -223,7 +223,7 @@ function OwnWorktree({
       ) : (
         others > 0 && (
           <p className="pl-5.5 text-[12px] text-warning">
-            이 작업 경로에서 세션 {others}개가 작업 중입니다. 새 Worktree에 맡기면 서로의 파일을 건드리지 않습니다.
+            이 작업 경로에서 세션 {others}개가 실행 중입니다. 새 Worktree에 맡기면 서로의 파일을 건드리지 않습니다.
           </p>
         )
       )}

@@ -93,8 +93,8 @@ describe("the schedule list", () => {
     expect(schedulePolicy({ kind: "task", target: "session", repeat: "interval" })).toContain("작업을 맡은 세션");
     expect(schedulePolicy({ kind: "message", target: "new", repeat: "interval" })).toContain("직전 실행");
     expect(schedulePolicy({ kind: "message", target: "session", repeat: "interval" })).toMatch(/대상 세션.+건너뜁니다/);
-    const interval = schedule({ repeat: "interval", every: 30, lastStatus: "passed", lastDetail: "세션이 아직 작업 중이라 건너뛰었습니다." });
-    expect(render({ schedules: [interval] })).toMatch(/건너뜀.+아직 작업 중.+지금 실행은 세션이 작업 중이어도 대기열/);
+    const interval = schedule({ repeat: "interval", every: 30, lastStatus: "passed", lastDetail: "세션이 아직 실행 중이라 건너뛰었습니다." });
+    expect(render({ schedules: [interval] })).toMatch(/건너뜀.+아직 실행 중.+지금 실행은 세션이 실행 중이어도 대기열/);
     expect(render({ schedules: [schedule({ session: "", task: "t1" })] })).toContain("이전 실행이 끝나기 전에도 새 세션");
   });
 

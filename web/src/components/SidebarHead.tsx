@@ -4,7 +4,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { Archive, CalendarClock, FolderPlus, LayoutGrid, ListTodo, Search, X } from "lucide-react";
-import { DONE_LABEL, GROUP_LABEL, type ProgressGroup } from "../lib/progress";
+import { GROUP_LABEL, type ProgressGroup } from "../lib/progress";
 import { cn } from "../lib/utils";
 import { useGroupCounts } from "../store/session-lists";
 import { useUI } from "../store/ui-store";
@@ -26,7 +26,7 @@ export function SidebarViews({ touch }: { touch: boolean }) {
         <StateCount
           dot={failed ? "failed" : "done"}
           count={failed + done}
-          name={`${DONE_LABEL} ${failed + done}${failed ? `, ${GROUP_LABEL.failed} ${failed}` : ""}`}
+          name={`${GROUP_LABEL.done} ${failed + done}${failed ? `, ${GROUP_LABEL.failed} ${failed}` : ""}`}
           active={view === "review"}
           touch={touch}
           onClick={() => openCollection("review")}

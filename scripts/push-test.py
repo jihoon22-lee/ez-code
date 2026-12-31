@@ -69,8 +69,8 @@ TAG = secrets.token_hex(4)
 CONTACT = f"mailto:push-{TAG}@example.com"
 TITLES = {
     "attention": "ez-code 응답 필요",
-    "completed": "ez-code 작업 완료",
-    "failed": "ez-code 작업 실패",
+    "completed": "ez-code 실행 완료",
+    "failed": "ez-code 실행 실패",
     "test": "ez-code 알림 시험",
     "provider": "ez-code Provider 중단",
 }

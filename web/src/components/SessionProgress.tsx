@@ -219,7 +219,7 @@ export function ProgressLines({ summary }: { summary: ProgressSummary }) {
   );
 }
 
-/** "작업 중 2" with its dot, for a card that counts sessions. */
+/** "실행 중 2" with its dot, for a card that counts sessions. */
 export function GroupCount({ group, count }: { group: ProgressGroup; count: number }) {
   return (
     <span data-group-count={group} className="inline-flex items-center gap-1.5 whitespace-nowrap">

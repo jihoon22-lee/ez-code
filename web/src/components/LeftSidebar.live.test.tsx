@@ -155,7 +155,7 @@ it("opens the status lists using daemon counts and retains the selected partitio
   useProgressStore.setState({ places: { [topic.key]: { group: "working", at: 1 }, [other.key]: { group: "failed", at: 2 }, [session.key]: { group: "reply", at: 3 } } });
   await show(true);
   await click("보관한 세션 보기");
-  for (const [label, collection] of [["작업 중 1", "running"], ["확인할 결과 1, 실패·중단 1", "review"]]) {
+  for (const [label, collection] of [["실행 중 1", "running"], ["확인할 결과 1, 실패·중단 1", "review"]]) {
     await click(label);
     expect(ui()).toMatchObject({ mainView: "collection", collection });
   }

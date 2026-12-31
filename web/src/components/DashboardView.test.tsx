@@ -73,7 +73,7 @@ it("puts each session in the group of what it is at, and says what that is", asy
   });
   await render(<DashboardView />);
 
-  expect(texts("[data-progress-group] h2")).toEqual(["실패·중단1", "작업 중2", "확인할 완료1"]);
+  expect(texts("[data-progress-group] h2")).toEqual(["실패·중단1", "실행 중2", "확인할 결과1"]);
   const text = (id: string) => get(`[data-progress-row="fixture~${id}"]`).textContent!;
   expect(text("fail")).toContain("Provider가 꺼져 작업이 중단되었습니다");
   expect(text("work")).toContain("3/7만료 검사 테스트 추가");
@@ -118,7 +118,7 @@ it("takes ends off the list once the user says they were seen, and tells the Dae
   await render(<DashboardView />);
   expect(texts("[data-progress-row] .font-semibold")).toEqual(["둘째", "첫째"]);
   await click("모두 확인");
-  expect(document.body.textContent).toContain("확인할 세션이 없습니다");
+  expect(document.body.textContent).toContain("확인할 결과가 없습니다");
   expect(writes().map((c) => [c.url, c.body])).toEqual([
     ["/api/sessions/fixture~b/seen", { ended: 200 }],
     ["/api/sessions/fixture~a/seen", { ended: 100 }],

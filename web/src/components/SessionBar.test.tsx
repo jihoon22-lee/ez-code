@@ -50,7 +50,7 @@ it("is there only when it has something to say", async () => {
   await render(bar());
   expect(document.querySelector("[data-session-bar]")).toBeNull();
   await act(async () => progressArrived(session.key, working()));
-  expect(get("[data-session-bar]").textContent).toContain("작업 중명령go test ./internal/auth8초6분");
+  expect(get("[data-session-bar]").textContent).toContain("실행 중명령go test ./internal/auth8초6분");
   // A plan that is done says nothing about a session at rest; one that is not does.
   await act(async () => progressArrived(session.key, { state: "idle", plan: { done: 3, total: 3 } }));
   expect(document.querySelector("[data-session-bar]")).toBeNull();
@@ -100,7 +100,7 @@ it("shows the plan, the agents, the commands and the files when opened, and lead
   expect(failed.tagName).toBe("DIV");
   expect(failed.textContent).toBe("검토실패 8초모델 응답 없음");
   const running = get('[data-progress-agent="call_1"]');
-  expect(running.textContent).toContain("인증 코드 조사explore작업 중");
+  expect(running.textContent).toContain("인증 코드 조사explore실행 중");
   expect(running.textContent).toContain("찾기expires");
   await click(running);
   expect(openSession).toHaveBeenCalledWith(child.key);

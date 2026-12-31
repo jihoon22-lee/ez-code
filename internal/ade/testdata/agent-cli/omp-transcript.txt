@@ -140,7 +140,7 @@ route POST session/s1/prompt {"id":"msg_1","selection":{"agent":"plan","model":"
 route GET session/active
    -> 200 {"data":{"s1":{"type":"busy"}}}
 route DELETE session/s1
-   -> 409 작업 중인 세션입니다.
+   -> 409 실행 중인 세션입니다.
 route POST session/s1/agent {"agent":"default"}
    -> 422 {"message":"Provider가 선택한 모델과 모드의 적용을 확인하지 못했습니다. 세션 설정을 다시 선택하세요."}
 route GET session/s1/context

@@ -38,10 +38,10 @@ test("a press opens the session that was under the pointer, whatever starts or e
   await page.mouse.move(box.x + 90, box.y + box.height / 2);
   // A run takes a session to the top of its Project and gives it a second line.
   await tell(...change(world, "cx~ses_006", true), ...change(world, "ext~ses_002", false));
-  await expect(row(page, "cx~ses_006").getByLabel("작업 중")).toBeVisible();
+  await expect(row(page, "cx~ses_006").getByLabel("실행 중")).toBeVisible();
   await page.mouse.down();
   await tell(...change(world, "cc~ses_003", true));
-  await expect(row(page, "cc~ses_003").getByLabel("작업 중")).toBeVisible();
+  await expect(row(page, "cc~ses_003").getByLabel("실행 중")).toBeVisible();
   expect(await keys(page)).toEqual(before);
   await page.mouse.up();
   await expect(row(page, aimed).locator("[data-open-session]")).toHaveAttribute("aria-current", "true");

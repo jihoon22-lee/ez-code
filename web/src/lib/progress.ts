@@ -10,17 +10,14 @@ export const IDLE: ProgressSummary = { state: "idle" };
 export const PROGRESS_GROUPS = [
   { id: "reply", label: "응답 필요" },
   { id: "failed", label: "실패·중단" },
-  { id: "working", label: "작업 중" },
-  { id: "done", label: "확인할 완료" },
+  { id: "working", label: "실행 중" },
+  { id: "done", label: "확인할 결과" },
   { id: "waiting", label: "기다리는 중" },
 ] as const;
 
 export type ProgressGroup = (typeof PROGRESS_GROUPS)[number]["id"];
 
 export const GROUP_LABEL = Object.fromEntries(PROGRESS_GROUPS.map((g) => [g.id, g.label])) as Record<ProgressGroup, string>;
-
-/** What ended, well or not, and was not looked at yet. */
-export const DONE_LABEL = "확인할 결과";
 
 /** A session's group and its place there: the smaller `at` comes first. */
 export interface ProgressPlace {

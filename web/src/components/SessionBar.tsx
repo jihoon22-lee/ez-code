@@ -271,7 +271,7 @@ function CallLine({ call }: { call: ProgressTool }) {
 
 const AGENT_STATES: Record<string, { label: string; dot: string }> = {
   queued: { label: "대기", dot: "border-2 border-status-running" },
-  running: { label: "작업 중", dot: "bg-status-running" },
+  running: { label: "실행 중", dot: "bg-status-running" },
   retry: { label: "다시 시도 중", dot: "bg-status-running" },
   succeeded: { label: "완료", dot: "bg-success" },
   failed: { label: "실패", dot: "bg-danger" },

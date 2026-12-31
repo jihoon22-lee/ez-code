@@ -795,7 +795,7 @@ export function Composer({
           toast(
             preparing
               ? "Worktree를 준비하는 동안에는 텍스트만 대기열에 넣을 수 있습니다. 첨부 파일은 준비가 끝난 뒤 전송하세요."
-              : `작업 중 대기열은 텍스트만 지원합니다. ${steers ? "즉시 전달(Steer)로 전환하거나 완료 후 전송하세요." : "첨부 파일은 작업이 끝난 뒤 전송하세요."}`,
+              : `실행 중 대기열은 텍스트만 지원합니다. ${steers ? "즉시 전달(Steer)로 전환하거나 완료 후 전송하세요." : "첨부 파일은 작업이 끝난 뒤 전송하세요."}`,
             "error",
           );
           return;
@@ -863,7 +863,7 @@ export function Composer({
         } else if (result.outcome === "delivered") {
           toast("이미 전달된 메시지입니다", "info");
         } else {
-          const until = preparing ? "Worktree 준비가 끝난 뒤에 보냅니다." : "세션이 작업 중이어서 지금 작업이 끝난 뒤에 보냅니다.";
+          const until = preparing ? "Worktree 준비가 끝난 뒤에 보냅니다." : "세션이 실행 중이어서 끝난 뒤에 보냅니다.";
           toast("대기열에 추가했습니다", "info", refusal && until);
         }
         return;

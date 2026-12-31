@@ -315,7 +315,7 @@ test.describe("푸시 알림", () => {
     await expect(mine()).not.toContainText("마지막 성공 없음");
 
     // What the device is notified of: each checkbox is one PATCH.
-    const completed = mine().getByRole("checkbox", { name: "작업 완료" });
+    const completed = mine().getByRole("checkbox", { name: "실행 완료" });
     await completed.click();
     await expect(completed).not.toBeChecked();
     await expect.poll(async () => (await row(page, base, id))?.events).toEqual(["attention", "failed", "provider"]);

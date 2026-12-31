@@ -103,7 +103,7 @@ function ScheduleCard({
   const end = endText(sc, daemon, now);
   const working = busy === sc.id;
   const manual = sc.session
-    ? "지금 실행은 세션이 작업 중이어도 대기열에 넣습니다."
+    ? "지금 실행은 세션이 실행 중이어도 대기열에 넣습니다."
     : "지금 실행은 이전 실행이 끝나기 전에도 새 세션을 엽니다.";
   const lastSession = sc.lastSession && sessionsByKey[sc.lastSession] ? sc.lastSession : "";
   return (

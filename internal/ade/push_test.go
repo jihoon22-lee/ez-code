@@ -485,7 +485,7 @@ func TestPushSendsEncryptedSignedMessagesToTheBrowsersThatWantThem(t *testing.T)
 		!strings.HasSuffix(body, "세션의 실행이 완료되었습니다.") || done.header.Get("Urgency") != "normal" || done.header.Get("TTL") != "3600" {
 		t.Fatalf("completed %v %v", done.payload, done.header)
 	}
-	if failed := byKind["failed"]; failed.payload["title"] != "ez-code 작업 실패" || failed.payload["body"] != "\"p~ses_3\" 세션의 실행이 실패했습니다." || failed.payload["url"] != "/?session=p~ses_3" {
+	if failed := byKind["failed"]; failed.payload["title"] != "ez-code 실행 실패" || failed.payload["body"] != "\"p~ses_3\" 세션의 실행이 실패했습니다." || failed.payload["url"] != "/?session=p~ses_3" {
 		t.Fatalf("failed %v", failed.payload)
 	}
 	for _, push := range h.mock.received("") {

@@ -440,7 +440,7 @@ export function SubAgentStrip({
     if (focusIntent && target !== undefined && target !== selected) focusIntent.current = target;
   };
   if (items.length === 0) return null;
-  const summary = `서브에이전트 ${items.length}개${running ? `, ${running}개 작업 중` : ""}`;
+  const summary = `서브에이전트 ${items.length}개${running ? `, ${running}개 실행 중` : ""}`;
   const listItems: MenuSource = () => {
     const { sessionsByKey } = useAppStore.getState();
     const { summaries } = useProgressStore.getState();
@@ -465,7 +465,7 @@ export function SubAgentStrip({
         <Workflow size={12} aria-hidden />
         <span className="sr-only @3xl/pane:not-sr-only">서브에이전트</span>
         <span className="tabular-nums">{items.length}</span>
-        {running > 0 && <span className="sr-only">, {running}개 작업 중</span>}
+        {running > 0 && <span className="sr-only">, {running}개 실행 중</span>}
       </span>
       <div
         ref={scrollerRef}

@@ -470,12 +470,12 @@ export function CommandPalette() {
               <Command.Group heading="빠른 작업" className={GROUP_HEADING_CLS}>
                 <CmdItem icon={<Plus size={14} />} label="새 에이전트 세션 즉시 시작" onSelect={() => run(() => openDraftSession())} />
                 <CmdItem icon={<FolderPlus size={14} />} label="프로젝트 등록" onSelect={() => run(() => setAddProjectOpen(true))} />
-                <CmdItem icon={<LayoutGrid size={14} />} label="전체 프로젝트 개요" onSelect={() => run(openOverview)} />
+                <CmdItem icon={<LayoutGrid size={14} />} label="전체 프로젝트" onSelect={() => run(openOverview)} />
                 <CmdItem icon={<Plus size={14} />} label="작업 추가" onSelect={() => run(() => setWorkDialog({ kind: "new" }))} />
                 <CmdItem icon={<ListTodo size={14} />} label="작업과 메모 열기" onSelect={() => run(() => openWork())} />
                 <CmdItem icon={<Bell size={14} />} label="응답 필요 열기" onSelect={() => run(() => setAttentionOpen(true))} />
-                <CmdItem icon={<Activity size={14} />} label="작업 중인 세션 보기" onSelect={() => run(() => openCollection("running"))} />
-                <CmdItem icon={<CircleCheck size={14} />} label="확인할 세션 보기" onSelect={() => run(() => openCollection("review"))} />
+                <CmdItem icon={<Activity size={14} />} label="실행 중인 세션 보기" onSelect={() => run(() => openCollection("running"))} />
+                <CmdItem icon={<CircleCheck size={14} />} label="확인할 결과 보기" onSelect={() => run(() => openCollection("review"))} />
                 <CmdItem icon={<Server size={14} />} label="Provider 관리" onSelect={() => run(openProviders)} />
                 <CmdItem icon={<BarChart3 size={14} />} label="사용량 보기 (토큰 차트 · 세션별 표)" onSelect={() => run(openUsage)} />
                 <CmdItem icon={<CalendarClock size={14} />} label="예약 열기" onSelect={() => run(() => openSchedules())} />

@@ -953,9 +953,9 @@ func providerPush(cfg Config, restarts int) pushMessage {
 
 func turnEndPush(row Session, failed bool) pushMessage {
 	if failed {
-		return failedPush(row, "ez-code 작업 실패", "세션의 실행이 실패했습니다.")
+		return failedPush(row, "ez-code 실행 실패", "세션의 실행이 실패했습니다.")
 	}
-	return pushMessage{Kind: "completed", Title: "ez-code 작업 완료", Body: pushName(row) + " 세션의 실행이 완료되었습니다.", Tag: "ez-done-" + row.Key, Session: row.Key}
+	return pushMessage{Kind: "completed", Title: "ez-code 실행 완료", Body: pushName(row) + " 세션의 실행이 완료되었습니다.", Tag: "ez-done-" + row.Key, Session: row.Key}
 }
 
 // prepareFailedPush is for a session whose prompt waits for a Worktree that
