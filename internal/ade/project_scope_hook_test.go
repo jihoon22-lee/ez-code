@@ -240,9 +240,9 @@ func TestFoldersNamedInAText(t *testing.T) {
 		"/work/d/e/x":            "e /work/d/e/x",
 		"/work/dd/x":             "",
 		"/work/d-2 /work/d.old":  "",
-		"/work/d${p}/x":          "d /work/d, d /work/d$",
-		"q#/work/b c#":           "b /work/b c, b /work/b c#",
-		"/work/d에 있습니다":          "d /work/d, d /work/d에",
+		"/work/d${p}/x":          "d /work/d",
+		"q#/work/b c#":           "b /work/b c",
+		"/work/d에 있습니다":          "d /work/d",
 		"see /work/F Inc.":       "f /work/F Inc.",
 		"/work/a/x /work/x":      "",
 	} {
