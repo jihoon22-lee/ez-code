@@ -149,6 +149,7 @@ func (s *State) recoverExecution(ctx context.Context, p *Provider, key string) {
 	}
 	changed := false
 	row = s.sessions[key]
+	events = s.withoutLostJobs(p, events)
 	for _, event := range events {
 		typ := str(event["type"])
 		data := object(event["data"])
@@ -165,6 +166,43 @@ func (s *State) recoverExecution(ctx context.Context, p *Provider, key string) {
 	if err == nil {
 		s.recoverProgress(row, events)
 	}
+}
+
+// agentStartTime is how long, in ms, the run of an agent may take to begin
+// after its job has.
+const agentStartTime = 30_000
+
+// withoutLostJobs takes agents that work no more out of a read of a session's
+// background work. OpenCode 2.3.2 and 2.4.3 list the job of an agent that was
+// stopped as running once they are started again, and never as anything else.
+// The session would wait for it for good, and so would the prompts in its queue.
+func (s *State) withoutLostJobs(p *Provider, events []obj) []obj {
+	now, lost := time.Now().UnixMilli(), map[any]bool{}
+	for _, event := range events {
+		info := object(object(event["data"])["info"])
+		started, _ := object(info["time"])["started"].(float64)
+		if info["status"] == "running" && s.agentRests(p.ID+"~"+str(info["childSessionID"]), int64(started), now) {
+			lost[info["id"]] = true
+		}
+	}
+	return slices.DeleteFunc(events, func(event obj) bool {
+		data := object(event["data"])
+		if ids, ok := data["ids"].([]any); ok {
+			data["ids"] = slices.DeleteFunc(ids, func(id any) bool { return lost[id] })
+		}
+		return lost[object(data["info"])["id"]]
+	})
+}
+
+// agentRests reports whether an agent's session does nothing, and nothing works
+// for it either, though its job is said to run since the time given.
+func (s *State) agentRests(key string, started, now int64) bool {
+	row, ok := s.sessions[key]
+	if !ok || executing(row.Status) || s.agentsAtWork(key) {
+		return false
+	}
+	r := s.progress[key]
+	return now-started > agentStartTime || r != nil && r.tracker.Ended() >= started
 }
 
 type scopedExecution struct {

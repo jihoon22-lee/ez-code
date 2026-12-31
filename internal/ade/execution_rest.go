@@ -175,6 +175,26 @@ func v2ExecutionTool(sessionID, messageID string, tool obj) ([]obj, error) {
 	}
 }
 
+// withoutDeadCommands takes commands that run no more out of a list of jobs. A
+// command ends with OpenCode, and once that is started again it goes on listing
+// the job as running. Its list of commands is right.
+func (p *Provider) withoutDeadCommands(ctx context.Context, jobs []any) []any {
+	runs := func(v any) bool {
+		job := object(v)
+		return job["kind"] == "shell" && job["status"] == "running"
+	}
+	if !slices.ContainsFunc(jobs, runs) {
+		return jobs
+	}
+	shells, err := p.runningShells(ctx)
+	if err != nil {
+		return jobs
+	}
+	return slices.DeleteFunc(jobs, func(v any) bool {
+		return runs(v) && !slices.ContainsFunc(shells, func(shell obj) bool { return shell["id"] == object(v)["id"] })
+	})
+}
+
 func (p *Provider) executionJobs(ctx context.Context, sessionID string) ([]obj, error) {
 	if p.jobSupport != nil && p.jobSupport.Load() < 0 {
 		return nil, nil
@@ -201,6 +221,7 @@ func (p *Provider) executionJobs(ctx context.Context, sessionID string) ([]obj, 
 	if !ok {
 		return nil, errors.New("invalid native execution job list")
 	}
+	items = p.withoutDeadCommands(ctx, items)
 	var history []obj
 	ids := make([]any, 0, len(items))
 	seen := map[string]bool{}

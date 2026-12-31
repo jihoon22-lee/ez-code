@@ -64,6 +64,79 @@ func TestExecutionRecoveryPreservesConcurrentNativeObservation(t *testing.T) {
 	t.Fatal("late history replaced the tool failure or failed to request reconciliation", record)
 }
 
+// After a restart OpenCode can list the job of an agent that was stopped as
+// running for good. The agent's own session says whether it works.
+func TestAnAgentThatRestsIsNotWaitedFor(t *testing.T) {
+	const native, child, below = "ses_1", "ses_child", "ses_below"
+	now := time.Now().UnixMilli()
+	run := func(h *featureHarness, id string, began, ended int64, outcome string) {
+		h.s.nativeEvent(t.Context(), h.p, obj{"type": "session.execution.started", "created": float64(began), "data": obj{"sessionID": id}})
+		if outcome != "" {
+			h.s.nativeEvent(t.Context(), h.p, obj{"type": "session.execution." + outcome, "created": float64(ended), "data": obj{"sessionID": id}})
+		}
+	}
+	job := func(h *featureHarness, session, agent string, began int64) {
+		h.s.nativeEvent(t.Context(), h.p, obj{"type": "experimental.job.updated", "created": float64(began), "data": obj{"sessionID": session,
+			"info": obj{"id": agent, "kind": "subagent", "sessionID": session, "childSessionID": agent, "status": "running", "time": obj{"started": float64(began)}}}})
+	}
+	for _, tt := range []struct {
+		name  string
+		began int64 // when the job did, in ms before now
+		agent func(*featureHarness)
+		works bool
+	}{
+		{"stopped", 5_000, func(h *featureHarness) {
+			job(h, native, child, now-5_000)
+			run(h, child, now-4_900, now-3_000, "interrupted")
+		}, false},
+		{"stopped before anyone looked", 60_000, func(*featureHarness) {}, false},
+		{"begins just now", 1_000, func(*featureHarness) {}, true},
+		{"begins once more", 1_000, func(h *featureHarness) { run(h, child, now-9_000, now-8_000, "succeeded") }, true},
+		{"works", 60_000, func(h *featureHarness) { run(h, child, now-59_000, 0, "") }, true},
+		{"waits for its own", 60_000, func(h *featureHarness) {
+			run(h, child, now-59_000, 0, "")
+			job(h, child, below, now-50_000)
+			run(h, child, 0, now-40_000, "succeeded")
+		}, true},
+		{"not known", 60_000, nil, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var dir string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/session/" + native:
+					writeJSON(w, obj{"data": obj{"id": native, "location": obj{"directory": dir}, "time": obj{"busy": now - 70_000, "idle": now - 58_000}, "outcome": "succeeded"}})
+				case "/api/session/" + native + "/message":
+					writeJSON(w, obj{"data": []obj{}})
+				case "/api/experimental/job":
+					writeJSON(w, obj{"data": []obj{{"id": child, "kind": "subagent", "sessionID": native, "childSessionID": child, "status": "running", "title": "살펴보기", "time": obj{"started": now - tt.began}}}})
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			h := newFeatureHarness(t, "2.4.3", native, server.URL, server.Client())
+			dir = h.p.workspace
+			if tt.agent != nil {
+				h.s.save(h.p, obj{"id": child, "parentID": native}, "idle", nil)
+				tt.agent(h)
+			}
+			h.s.mu.Lock()
+			h.s.executionFor(h.key).pending = true
+			h.s.mu.Unlock()
+			h.s.recoverExecution(t.Context(), h.p, h.key)
+			h.s.mu.Lock()
+			defer h.s.mu.Unlock()
+			if h.s.agentsAtWork(h.key) != tt.works {
+				t.Errorf("the session waits for its agent: %t", !tt.works)
+			}
+			if shown := h.s.executions[h.key].tracker.row("job:" + child); shown != nil && executionActive(shown.Status) != tt.works {
+				t.Errorf("the job is shown as %s", shown.Status)
+			}
+		})
+	}
+}
+
 // A stalled browser may miss the retained window while writing its snapshot.
 // Publishing stays independent. Its next frame must contain the newest snapshot.
 type pausedEventClient struct {
