@@ -18,21 +18,26 @@ import (
 // rule that was, so the Daemon looks again before it answers one by itself
 // (attention_auto.go). Seen in 2.2.5 to 2.6.7.
 
-var errRulesUnknown = errors.New("the rules of the agent are not known")
+// errRulesUnknown: nobody can tell them for this request. With any other error
+// they are not known yet.
+var (
+	errRulesUnknown = errors.New("the rules of the agent are not known")
+	errNotLoaded    = errors.New("the workspace is still being loaded")
+)
 
 // askingRules are the rules a request of OpenCode went through, in their order:
 // all of them, and those of others than ez-code.
 func (s *State) askingRules(ctx context.Context, p *Provider, who asker, req AttentionRequest) (all, others []scopeRule, err error) {
-	agent := p.calledBy(ctx, req.toolCall())
-	if agent == "" {
-		return nil, nil, errRulesUnknown
+	agent, err := p.calledBy(ctx, req.toolCall())
+	if err != nil {
+		return nil, nil, err
 	}
 	listed, err := p.located(ctx, "/api/agent")
 	if err != nil {
 		return nil, nil, err
 	}
 	at := slices.IndexFunc(listed, func(v any) bool { return object(v)["id"] == agent })
-	if at < 0 { // also while the folder is being loaded: then there is none
+	if at < 0 {
 		return nil, nil, errRulesUnknown
 	}
 	for _, rule := range rows(object(listed[at])["permissions"]) {
@@ -62,21 +67,24 @@ func (s *State) askingRules(ctx context.Context, p *Provider, who asker, req Att
 	return append(all, session.view...), others, nil
 }
 
-// calledBy is the agent whose model used a tool, "" when that is not known.
-func (p *Provider) calledBy(ctx context.Context, call toolCall) string {
+// calledBy is the agent whose model used a tool.
+func (p *Provider) calledBy(ctx context.Context, call toolCall) (string, error) {
 	if known := p.calls.get(call); known.agent != "" {
-		return known.agent
+		return known.agent, nil
 	}
 	if call.id == "" || !historyMessageID(call.message) {
-		return ""
+		return "", errRulesUnknown
 	}
 	message, err := p.nativeMessage(ctx, call.session, call.message)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	agent := str(message["agent"])
+	if agent == "" {
+		return "", errRulesUnknown
+	}
 	p.calls.change(call, func(known *calledTool) { known.agent = agent })
-	return agent
+	return agent, nil
 }
 
 // otherPlugins reports whether a plugin that is neither OpenCode's nor ez-code's
@@ -85,9 +93,6 @@ func (p *Provider) otherPlugins(ctx context.Context) (bool, error) {
 	listed, err := p.located(ctx, "/api/plugin")
 	if err != nil {
 		return false, err
-	}
-	if len(listed) == 0 { // even its own are listed only once they are loaded
-		return false, errRulesUnknown
 	}
 	return slices.ContainsFunc(listed, func(v any) bool {
 		source := object(object(v)["source"])
@@ -104,13 +109,18 @@ func (p *Provider) ownPlugin(source obj) bool {
 	})
 }
 
-// located reads a list of OpenCode's for the workspace.
+// located reads a list of OpenCode's for the workspace. Each has entries of its
+// own, once they are loaded.
 func (p *Provider) located(ctx context.Context, path string) ([]any, error) {
 	raw, err := p.call(ctx, http.MethodGet, path+"?location%5Bdirectory%5D="+url.QueryEscape(p.workspace), nil)
 	if err != nil {
 		return nil, err
 	}
-	return rows(p.unwrap(raw)), nil
+	listed := rows(p.unwrap(raw))
+	if len(listed) == 0 {
+		return nil, errNotLoaded
+	}
+	return listed, nil
 }
 
 // nativeRuling is what OpenCode decides by the rules about one resource.

@@ -597,7 +597,7 @@ func TestRealClaudeUsesWhatTheUserAllowed(t *testing.T) {
 			}
 			judged := []AttentionRequest{request}
 			who := c.state.classifyAttention(t.Context(), c.p, judged, nil)[request.Native]
-			if reason, _ := c.state.autoReason(t.Context(), c.p, who, judged[0]); (reason != "") != placeOnly {
+			if reason, _, err := c.state.autoReason(t.Context(), c.p, who, judged[0]); err != nil || (reason != "") != placeOnly {
 				t.Errorf("%s: answered for %q: %+v", line, reason, judged[0])
 			}
 			c.reply(request, AttentionReply{Action: "reject"})

@@ -234,7 +234,59 @@ func TestTheDaemonAnswersASubagentItDoesNotKnowYet(t *testing.T) {
 	}
 }
 
-// What goes wrong leaves an ordinary request, which is not tried again until
+// What was in the way only for now is tried again with the next look at the
+// workspace. The user can answer until then.
+func TestARequestIsLookedAtAgainWhenSomethingWasInTheWay(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		block func(f *autoFixture) (free func())
+	}{
+		{"the agents are not loaded yet", func(f *autoFixture) func() {
+			agents := f.native.agents
+			f.native.agents = nil
+			return func() { f.native.agents = agents }
+		}},
+		{"the plugins are not loaded yet", func(f *autoFixture) func() {
+			f.native.emptyPluginLists = 99
+			return func() { f.native.emptyPluginLists = 0 }
+		}},
+		{"the message cannot be read", func(f *autoFixture) func() {
+			messages := f.native.messages
+			f.native.messages = nil
+			return func() { f.native.messages = messages }
+		}},
+		{"somebody has the Project", func(f *autoFixture) func() {
+			lock := f.s.projectLock("a")
+			lock.Lock()
+			return lock.Unlock
+		}},
+		{"a release holds the Daemon", func(f *autoFixture) func() {
+			f.s.admission = &releaseAdmission{db: f.s.registry.db, holder: "release"}
+			return func() { f.s.admission.holder = "" }
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newAutoFixture(t, false, "b c")
+			f.rules(asksFolders)
+			for _, id := range []string{"per_1", "per_2"} {
+				f.waits(obj{"id": id, "action": "external_directory", "resources": []string{f.b1 + "/*"}}, "")
+			}
+			free := tt.block(f)
+			for range 2 {
+				if f.refresh(); f.shown("per_1") == nil || f.shown("per_2") == nil || len(f.replies()) != 0 {
+					t.Fatalf("the user cannot answer: %q", f.replies())
+				}
+			}
+			free()
+			if f.refresh(); f.shown("per_1") != nil || f.shown("per_2") != nil || len(f.replies()) != 2 {
+				t.Fatalf("it is not tried again: %q", f.replies())
+			}
+		})
+	}
+}
+
+// What Native refused leaves an ordinary request, which is not tried again until
 // something is allowed or registered.
 func TestAnAnswerTheDaemonCouldNotGiveIsLeftToTheUser(t *testing.T) {
 	folder := func(f *autoFixture, id string) {
@@ -439,7 +491,7 @@ func TestTheDaemonAnswersOtherAgentsAboutPlacesAlone(t *testing.T) {
 		request := f.read(protocolClaude, obj{"action": "external_directory", "resources": []any{"x"}, "reach": reach})
 		p := f.p.inWorkspace("a", Workspace{ID: "w1", Directory: f.w1})
 		p.Protocol = protocolClaude
-		if reason, _ := f.s.autoReason(t.Context(), p, asker{f.row, f.row.Key}, request); (reason != "") != tt.answered {
+		if reason, _, err := f.s.autoReason(t.Context(), p, asker{f.row, f.row.Key}, request); err != nil || (reason != "") != tt.answered {
 			t.Errorf("%s: %q for %+v", tt.name, reason, request)
 		}
 	}

@@ -3,6 +3,7 @@ package ade
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"time"
 )
@@ -30,16 +31,18 @@ import (
 //
 // It happens before a request is counted, shown or announced (refreshScope), so
 // that nobody is called for nothing. What goes wrong leaves an ordinary request.
-// The use of the tool gets a mark, which goes with its session.
+// When something was in the way only for now, the next look at the workspace tries
+// again (pollScopes), unless the user has answered by then. The use of the tool
+// gets a mark, which goes with its session.
 
 // autoReason is why the user was not asked, as the mark says.
 type autoReason string
 
 const autoAccess autoReason = "access"
 
-// autoReadTime is for reading a request once more. Until it is over the request
-// is not shown.
-const autoReadTime = 5 * time.Second
+// autoReadTime is for all that is read to answer one request, on a computer that
+// has other work as well. Until it is over the request is not shown.
+const autoReadTime = 10 * time.Second
 
 // judgedRequest is one that the user has to answer. It is looked at again when
 // what the user allowed or registered has changed, which generation counts.
@@ -54,7 +57,7 @@ const heldByPlugins = "허락한 프로젝트만 쓰지만, 다른 플러그인�
 // not see, and returns the others. They went through classifyAttention after
 // generation was read. The caller holds lock.
 func (s *State) answerForUser(ctx context.Context, p *Provider, lock *scopeRefresh, requests []AttentionRequest, askers map[string]asker, list []any, generation uint64) (open []AttentionRequest) {
-	judged, answered, failed := map[attentionKey]judgedRequest{}, false, false
+	judged, answered, blocked := map[attentionKey]judgedRequest{}, false, false
 	for i := range requests {
 		req := &requests[i]
 		who, known := askers[req.Native]
@@ -64,31 +67,31 @@ func (s *State) answerForUser(ctx context.Context, p *Provider, lock *scopeRefre
 		}
 		key := attentionKey{who.row.Key, req.Kind, req.ID}
 		s.mu.Lock()
-		over := s.deliveries[key] == "accepted" // and Native still lists it
+		delivery := s.deliveries[key]
 		s.mu.Unlock()
-		if over {
+		if delivery == "accepted" { // and Native still lists it
 			continue
 		}
 		before, seen := lock.judged[key]
 		if !seen || before.generation != generation {
-			reason, held := s.autoReason(ctx, p, who, *req)
-			status := "judged"
-			if reason != "" {
-				// A server that did not take one can keep the others waiting too.
-				if status = ""; !failed {
-					status = s.answerOnce(ctx, p, who, key, *req, reason, list, generation)
-				}
+			status, held := "", ""
+			switch {
+			case delivery != "":
+				status = "judged" // it has an answer of the user's, or one that may have arrived
+			case !blocked:
+				status, held = s.answerOnce(ctx, p, who, key, *req, list, generation)
 			}
 			switch status {
 			case "accepted", "expired":
 				answered = true
 				continue
-			case "": // not now
+			case "", "pending": // not now, and the others would only wait for the same
+				blocked = true
 				open = append(open, *req)
 				continue
 			case "judged":
 			default:
-				failed = true
+				blocked = true
 			}
 			before = judgedRequest{generation, held}
 		}
@@ -106,43 +109,53 @@ func (s *State) answerForUser(ctx context.Context, p *Provider, lock *scopeRefre
 	return open
 }
 
-// answerOnce sends the answer the way one of the user is sent, and marks the use
-// of the tool. The status is that of dispatchAttention, or "" when the request
-// cannot be answered now.
-func (s *State) answerOnce(ctx context.Context, p *Provider, who asker, key attentionKey, req AttentionRequest, reason autoReason, list []any, generation uint64) (status string) {
+// answerOnce answers a request that the user need not see. It sends the answer
+// the way one of the user is sent, and marks the use of the tool. The status is
+// that of dispatchAttention, "judged" when the user has to answer, or "" when
+// nobody can tell or nothing can be sent now. held is for the card, if there is
+// something to say.
+func (s *State) answerOnce(ctx context.Context, p *Provider, who asker, key attentionKey, req AttentionRequest, list []any, generation uint64) (status, held string) {
+	readCtx, cancel := context.WithTimeout(ctx, autoReadTime)
+	defer cancel()
+	reason, held, err := s.autoReason(readCtx, p, who, req)
+	if err != nil {
+		return "", ""
+	}
+	if reason == "" {
+		return "judged", held
+	}
 	leave, err := s.admission.enterForRun(ctx)
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	defer leave()
 	// Whoever unregisters the Project has its lock and waits for this refresh,
 	// so none of these is waited for.
 	lock := s.projectLock(who.row.Project)
 	if lock == nil || !lock.TryRLock() {
-		return ""
+		return "", ""
 	}
 	defer lock.RUnlock()
 	current, release, refusal := s.admitProvider(p.ID)
 	if refusal != nil {
-		return ""
+		return "", ""
 	}
 	defer release()
 
 	s.mu.Lock()
 	_, registered := s.projects[who.row.Project].workspace(who.row.Workspace)
-	free := registered && current.epoch == p.epoch && s.deliveries[key] == "" &&
-		s.importAllows(p.workspaceID, p.ID, req.Native) && s.projectScope.current() == generation
-	if free {
-		s.deliveries[key] = "sending"
+	switch {
+	case !registered || current.epoch != p.epoch || s.deliveries[key] != "" || !s.importAllows(p.workspaceID, p.ID, req.Native):
+		status = "judged" // the user was faster, or it is no longer here to be answered
+	case s.projectScope.current() == generation:
+		status, s.deliveries[key] = "sending", "sending"
 	}
 	s.mu.Unlock()
-	if !free {
-		return ""
+	if status != "sending" {
+		return status, ""
 	}
 
-	readCtx, cancel := context.WithTimeout(ctx, autoReadTime)
 	status, _ = s.dispatchAttention(ctx, readCtx, p, key, req, AttentionReply{Action: "once"}, &standIn{list, generation})
-	cancel()
 	if status == "accepted" {
 		s.markAnswered(ctx, who.row, req, reason)
 	}
@@ -160,22 +173,23 @@ func (s *State) answerOnce(ctx context.Context, p *Provider, who asker, key atte
 	default:
 		delete(s.deliveries, key)
 	}
-	return status
+	return status, ""
 }
 
 // autoReason says why the user need not see a request, or "" when they have to.
-// held is for the card then, if there is something to say.
-func (s *State) autoReason(ctx context.Context, p *Provider, who asker, req AttentionRequest) (reason autoReason, held string) {
+// held is for the card then, if there is something to say. With an error nobody
+// can tell yet.
+func (s *State) autoReason(ctx context.Context, p *Provider, who asker, req AttentionRequest) (reason autoReason, held string, err error) {
 	st, project := s.projectScope, who.row.Project
 	if st == nil || req.Kind != "permission" || !slices.Contains(req.Decisions, "once") || req.required || req.Unsure || req.replyTo != "" ||
 		who.row.ReadOnlyReview || len(req.BoundaryTargets) > 0 || req.BoundaryUnknown {
-		return "", ""
+		return "", "", nil
 	}
 	if isAgentProtocol(p.Protocol) {
 		if req.placeOnly && st.within(project, req.scopePaths, req.command) {
-			return autoAccess, ""
+			return autoAccess, "", nil
 		}
-		return "", ""
+		return "", "", nil
 	}
 	raised, place := req.scopeMessage != "", req.Title == "external_directory"
 	switch {
@@ -183,30 +197,32 @@ func (s *State) autoReason(ctx context.Context, p *Provider, who asker, req Atte
 	case place && st.within(project, req.scopePaths, false):
 	case req.command && !p.hasScopeHook() && st.within(project, req.scopePaths, true):
 	default:
-		return "", ""
+		return "", "", nil
 	}
 	if !raised { // the check itself leaves alone what the rules do not allow
 		all, others, err := s.askingRules(ctx, p, who, req)
-		if err != nil {
-			return "", ""
+		if errors.Is(err, errRulesUnknown) {
+			return "", "", nil
+		} else if err != nil {
+			return "", "", err
 		}
 		asked := false
 		for _, resource := range req.Resources {
 			asked = asked || nativeRuling(all, req.Title, resource) == "ask"
 			if ruling := nativeRuling(others, req.Title, resource); ruling != "allow" && !(place && ruling == "ask") {
-				return "", ""
+				return "", "", nil
 			}
 		}
 		if !asked { // something else than a rule did
-			return "", ""
+			return "", "", nil
 		}
 	}
 	if others, err := p.otherPlugins(ctx); err != nil {
-		return "", ""
+		return "", "", err
 	} else if others {
-		return "", heldByPlugins
+		return "", heldByPlugins, nil
 	}
-	return autoAccess, ""
+	return autoAccess, "", nil
 }
 
 // within reports whether all that a request uses belongs to project or to
