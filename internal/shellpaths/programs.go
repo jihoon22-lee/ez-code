@@ -38,6 +38,8 @@ type program struct {
 }
 
 const (
+	curlLists = "-K --config" // options and addresses
+
 	grepText = "-e --regexp -A --after-context -B --before-context -C --context -m --max-count --include --exclude --exclude-dir --color --colour --label"
 	logText  = "--format --pretty --grep --author --committer --since --until --after --before --date -n --max-count --skip -S -G -L --diff-filter -U --unified --abbrev --stat"
 )
@@ -56,7 +58,7 @@ var programs = func() map[string]program {
 		"php":                          {code: "-r"},
 		"curl": {text: "-H --header -X --request -d --data --data-raw --data-ascii --data-urlencode --data-binary -F --form --form-string --json -u --user -A --user-agent -e --referer " +
 			"-w --write-out -m --max-time --connect-timeout --retry --retry-delay --retry-max-time -x --proxy -r --range -b --cookie --resolve --limit-rate --url --url-query --proxy-header --variable",
-			lists: "-K --config",
+			lists: curlLists,
 			file: "-o --output --output-dir -T --upload-file -K --config -c --cookie-jar -D --dump-header -E --cert --key --cacert --capath --netrc-file --unix-socket --trace --trace-ascii " +
 				"--stderr --hsts --etag-save --etag-compare", names: true},
 		"http https xh": {text: "-a --auth -A --auth-type -p --print --timeout --proxy --raw -s --style", file: "-o --output --session --session-read-only --cert --cert-key", names: true},
@@ -66,6 +68,7 @@ var programs = func() map[string]program {
 		"scp rsync sftp": {text: "-P -o -l -c -e --rsh --exclude --include --filter -f --bwlimit --chmod --chown", file: "--files-from -b", lists: "--files-from -b"},
 		"docker podman nerdctl": {text: "-e --env --name -p --publish --network --net --entrypoint -l --label --add-host -u --user -w --workdir --platform --memory --cpus --format --filter " +
 			"--restart --hostname -h --build-arg --target --progress --since --until --tail"},
+		"docker-compose podman-compose lxc incus adb wsl vagrant multipass limactl": {}, // what they start is elsewhere
 		"kubectl oc helm":        {text: "-n --namespace -l --selector -o --output --context -c --container --type -p --patch --from-literal --tail --since --timeout --set --image"},
 		"psql":                   {text: "-d --dbname -h --host -p --port -U --username -F --field-separator -P", look: "-c --command -v --set --variable", file: "-f --file -o --output -L --log-file", names: true},
 		"mysql mariadb":          {text: "-u --user -p --password -h --host -P --port -D --database", look: "-e --execute", file: "--defaults-file --defaults-extra-file --tee", names: true},
@@ -268,6 +271,8 @@ func (v *view) unwrap(args []argument, as int) (*view, []argument, int) {
 					rest = append(v.split(field), rest...)
 				case hasOption(wrapper.folder, option):
 					v = v.at(field)
+				case name == "sudo" && !attached && (option == "--login" || !strings.HasPrefix(option, "--") && strings.Contains(option, "i")):
+					v = v.in("") // the home folder of the other user
 				case hasOption(options.file, option):
 					v.operand(field)
 				}
@@ -282,8 +287,13 @@ func (v *view) unwrap(args []argument, as int) (*view, []argument, int) {
 			}
 			rest = rest[1:]
 		}
-		if args = rest; name == "env" && len(args) == 0 {
-			v.io.out.print(anyText)
+		if args = rest; len(args) == 0 {
+			switch name {
+			case "env":
+				v.io.out.print(anyText)
+			case "sudo", "doas":
+				args = []argument{{text: "sh"}} // when it is asked for one
+			}
 		}
 	}
 	return v, args, as
@@ -486,9 +496,11 @@ func (v *view) xargs(args []argument) (*view, []argument) {
 // into words, or at a character, and gives as many of them together as it does.
 func (v *view) handed(text, by string, each bool, size, lines int) (groups [][]string) {
 	var items [][]string // those that stay together
-	whole, total := true, 0
+	whole, total, left := true, 0, 0
 	add := func(words ...string) {
-		if words = slices.DeleteFunc(words, marked); len(words) > 0 {
+		all := len(words)
+		words = slices.DeleteFunc(words, marked)
+		if left += all - len(words); len(words) > 0 {
 			items = append(items, words)
 			total += len(words)
 		}
@@ -508,17 +520,15 @@ func (v *view) handed(text, by string, each bool, size, lines int) (groups [][]s
 			add(word)
 		}
 	default:
-		for item := range strings.SplitSeq(text, by) {
-			if by != "\x00" {
-				add(item)
-				continue
-			}
-			for line := range strings.SplitSeq(item, "\n") {
-				if line != "" { // the lists that other programs print have lines here
-					add(line)
-				}
-			}
+		if by == "\x00" && !strings.Contains(text, by) {
+			by = "\n" // the lists that other programs print have lines here
 		}
+		for item := range strings.SplitSeq(strings.TrimSuffix(text, by), by) {
+			add(item)
+		}
+	}
+	if left > 0 && total > 0 {
+		whole = false // nobody can tell which place the others have
 	}
 	if !whole || total > maxPaths {
 		v.r.giveUp()
@@ -669,26 +679,27 @@ func (v *view) operands(name string, args []argument) {
 }
 
 // starts looks for a command in what a program is given that nothing is known
-// about, such as "flock x sh -c 'cd ..; cat a'" and "watch 'cd ..; cat a'". It
-// can mean something else by it, so what stays open there is not asked about.
+// about, such as "flock x sh -c 'cd ..; cat a'" and "watch 'cd ..; cat a'". The
+// second can be a sentence as well, so what stays open in it is not asked about.
 func (v *view) starts(args []argument) {
-	out := v.r.out
-	unknown, expression := out.Unknown, out.Expression
 	for i, arg := range args {
 		name := filepath.Base(arg.text)
-		_, wraps := wrappers[name]
-		inner := *v
-		inner.io = stdio{}
-		switch {
-		case hasOption(shells, name) || wraps:
+		if _, wraps := wrappers[name]; wraps || hasOption(shells, name) {
+			inner := *v
+			inner.io.out = nil
 			v.r.invoke(&inner, v.st, args[i:], asProgram)
-		case strings.ContainsAny(arg.text, " \t\n;&|") && !marked(arg.text):
-			if _, err := syntax.NewParser().Parse(strings.NewReader(arg.text), ""); err == nil {
-				v.r.apart(func() { v.r.script(v.fixed(), arg.text, inner.io) })
-			}
+			return
+		}
+		if !strings.ContainsAny(arg.text, " \t\n;&|") || marked(arg.text) {
+			continue
+		}
+		if _, err := syntax.NewParser().Parse(strings.NewReader(arg.text), ""); err == nil {
+			out := v.r.out
+			unknown, expression := out.Unknown, out.Expression
+			v.r.apart(func() { v.r.script(v.fixed(), arg.text, stdio{}) })
+			out.Unknown, out.Expression = unknown || v.r.spent, expression
 		}
 	}
-	out.Unknown, out.Expression = unknown || v.r.spent, expression
 }
 
 // addresses looks at the patterns of curl's own: in addresses, and for the
@@ -697,10 +708,8 @@ func (v *view) addresses(args []argument) {
 	for i := 0; i < len(args); i++ {
 		field, option := args[i], ""
 		if len(field.text) > 1 && field.text[0] == '-' {
-			// Digits are options of it as well.
-			text := "-" + strings.TrimLeft(field.text[1:], "0123456789#:")
 			value, attached := "", false
-			if option, value, attached = splitOption(programs["curl"], text); attached {
+			if option, value, attached = splitOption(programs["curl"], strings.ReplaceAll(field.text, ":", "")); attached {
 				field = argument{value, field.word}
 			} else if hasOption(programs["curl"].options(), option) && i+1 < len(args) {
 				i++
@@ -708,21 +717,26 @@ func (v *view) addresses(args []argument) {
 			}
 		}
 		at := strings.IndexAny(field.text, "{[")
-		if at < 0 {
+		if at < 0 || option != "" && option != "--url" && option != "-T" && option != "--upload-file" {
 			continue
 		}
-		switch option {
-		case "-T", "--upload-file":
-		case "", "--url":
-			// Before a "/", ":" or "." it can still become "file:".
-			if before := strings.ToLower(field.text[:at]); strings.ContainsAny(before, "/:.") && !strings.HasPrefix(before, "file:") {
-				continue
-			}
-		default:
+		// Behind a host, or an address that nobody can tell, it is no file.
+		if before := field.text[:at]; option != "-T" && option != "--upload-file" && (marked(before) || beginsWithHost(before)) {
 			continue
 		}
 		v.r.unknown(source(field.word))
 	}
+}
+
+// beginsWithHost is true for the beginning of an address of another scheme than
+// "file:", which can be left out in front of a host.
+func beginsWithHost(text string) bool {
+	if scheme, _, found := strings.Cut(text, "://"); found {
+		return isAddress(text) && !strings.EqualFold(scheme, "file")
+	}
+	host, _, found := strings.Cut(text, "/")
+	host, _, _ = strings.Cut(host, ":")
+	return found && host != "" && !strings.EqualFold(host, "file") && strings.Trim(host[:1], "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") == ""
 }
 
 // reads looks at a program that is written on the input of an interpreter,
@@ -810,7 +824,9 @@ func (v *view) arguments(program program, args []argument) {
 		case hasOption(program.file, option) || hasOption(folderOptions, option):
 			look(field)
 			if hasOption(program.lists, option) {
-				v.listed(field)
+				for _, name := range v.listed(field, program.lists == curlLists) {
+					look(name)
+				}
 			}
 		default:
 			take(field)
@@ -818,14 +834,24 @@ func (v *view) arguments(program program, args []argument) {
 	}
 }
 
-// listed looks at the names in a list that the command itself writes, to a file
-// or to the input of the program.
-func (v *view) listed(file argument) {
-	if file.text != "-" {
-		v.follow(file, nil)
-	} else if v.io.in != nil {
-		v.program(*v.io.in)
+// listed are the names in a list that the command itself writes, to a file or to
+// the input of the program. With options there are more than names in it, and
+// they are looked for as in any text.
+func (v *view) listed(file argument, options bool) (names []argument) {
+	text := v.r.written[v.absolute(file.text)]
+	if file.text == "-" && v.io.in != nil {
+		text = *v.io.in
+	} else if printed, nested := v.printedInto(file.word); nested {
+		text = printed
 	}
+	if options {
+		v.program(text)
+		return nil
+	}
+	for _, name := range strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == 0 }) {
+		names = append(names, argument{name, file.word})
+	}
+	return names
 }
 
 // places are the folders that the arguments of a program can be meant from:
@@ -977,7 +1003,7 @@ func splitOption(program program, text string) (option, value string, attached b
 	for i := 1; i < len(text) && text[i] < 0x80; i++ {
 		letter := "-" + text[i:i+1]
 		if !hasOption(takes, letter) {
-			if (text[i] < 'a' || text[i] > 'z') && (text[i] < 'A' || text[i] > 'Z') {
+			if (text[i] < 'a' || text[i] > 'z') && (text[i] < 'A' || text[i] > 'Z') && (text[i] < '0' || text[i] > '9') && text[i] != '#' {
 				break
 			}
 			continue

@@ -1,5 +1,14 @@
 // Package shellpaths tells which folders a shell command works in, without
 // running it.
+//
+// It is there so that an agent does not get into another Project by mistake,
+// and so that the user is only asked when it is about to. It does not hold back
+// a command that is written to get past it: a program can do anything once it
+// runs, and a script that an earlier command wrote is not looked at when it is
+// started. The limits of the system, the modes of the CLI and the user's own
+// rules for commands are for that. What it cannot tell it says so, in place of
+// a guess, but for what other programs print and for arguments that are names
+// more often than paths.
 package shellpaths
 
 import (

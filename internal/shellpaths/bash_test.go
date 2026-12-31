@@ -129,7 +129,8 @@ func TestReaderFindsWhatProgramsRead(t *testing.T) {
 		`curl -s -F 'f=@"../docs/\a.md"' URL`, `mkdir -p 'x;y'; curl -s -F 'f=@"x;y/../../docs/a.md"' URL`,
 		`curl -s --data-urlencode x@../docs/a.md URL`, `curl -s -d @../docs/a.md URL`, `curl -s -b @../docs/a.md FILE://ROOT/docs/a.md`,
 		`curl -s -T "{a.md,../docs/a.md}" URL/`, `curl -s "file://ROOT/{docs,x}/a.md"`, `curl -s file://localhost/ROOT/docs/a.md`, `curl -s file://ROOT/%64ocs/a.md`,
-		`curl -sT "{../docs/a.md,a.md}" URL/`, `curl -4sT "{../docs/a.md,a.md}" URL/`, `curl -s4T ../docs/a.md URL/`, `curl -s file:ROOT/docs/a.md`, `curl -s FILE:ROOT/doc%73/a.md`,
+		`curl -sT "{../docs/a.md,a.md}" URL/`, `curl -4sT "{../docs/a.md,a.md}" URL/`, `curl -s4T ../docs/a.md URL/`, `curl -s4T "{../docs/a.md,a.md}" URL/`, `curl -s#T "{../docs/a.md,a.md}" URL/`,
+		`curl -s "file:ROOT/docs/a.md?%zz"`, `curl -s "file://ROOT/app/%2e%2e/docs/a.md"`, `curl -s "[f-f]ile:ROOT/docs/a.md"`, `curl -s file:ROOT/docs/a.md`, `curl -s FILE:ROOT/doc%73/a.md`,
 		`curl -s "file:ROOT/{docs,x}/a.md"`, `curl -s "{file,x}://ROOT/docs/a.md"`, `curl -s --url file:ROOT/docs/a.md`, `curl -s "file://ROOT/docs/a.md?/../../app"`,
 		`echo 'url = "file:ROOT/docs/a.md"' | curl -s -K -`, `echo '-T ../docs/a.md' > conf; curl -s -K conf URL/`,
 
@@ -150,13 +151,16 @@ func TestReaderFindsWhatProgramsRead(t *testing.T) {
 		`printf 'a.md \n../docs/a.md\n' | xargs -l sh -c 'cat "$2"' _`, `printf 'x\n../docs/a.md' | xargs -s 31 sh -c 'cat "$1"' _`, `printf 'a.md ../docs/a.md' | xargs -I{} -n2 cat`,
 		`printf 'a.md ../docs/a.md' | xargs -I{} -L1 cat`, `printf 'a.md ../docs/a.md' | xargs -i -l cat`, `echo docs | xargs -I{} -n1 cat ../{}/a.md`, `echo docs | xargs -n2 -I{} cat ../{}/a.md`,
 		`printf 'a.md\n../docs/a.md\n' | xargs --max-a=1 sh -c 'cat "$1"' _`, `printf 'a.md,../docs/a.md' | xargs --delim=, cat`, `printf 'a.md\0../docs/a.md' | xargs -r0n1 sh -c 'cat "$1"' _`,
+		`printf '%s\n' "$(date +%Y)" x ../docs/a.md | xargs -n2 sh -c 'cat "$1"' _`, `printf 'a\nb\0../docs/a.md\0' | xargs -0 -n2 sh -c 'cat "$2"' _`, `printf 'x\0\0../docs/a.md' | xargs -0 sh -c 'cat "$3"' _`,
 		`printf 'a.md\0../docs/a.md' | xargs --null --max-args 1 sh -c 'cat "$1"' _`, `printf 'b\na.md\nb\n../docs/a.md\n' | xargs -d '\n' -L2 sh -c 'cat "$2"' _`,
 
 		// Lists of names that other programs read.
 		`echo ../docs/a.md > list; tar cf - -T list`, `echo ../docs/a.md | tar cf - -T -`, `echo ../docs/a.md | tar cf - --files-from=-`,
+		`echo docs/a.md > list; tar cf - -C .. -T list`, `echo docs/a.md > list; tar cf - -C .. -T "$PWD/list"`, `tar cf - -T <(echo ../docs/a.md)`,
 
 		// Programs that start others, which the reader does not know.
 		`flock x sh -c 'cd .. && cat docs/a.md'`, `flock x -c 'cd .. && cat docs/a.md'`, `prlimit --nofile=99 env -C .. cat docs/a.md`, `taskset 1 bash -c 'cd ../docs; cat a.md'`,
+		`echo 'cat ../docs/a.md' | flock x sh`, `F=../docs/a.md flock x sh -c 'cat "$F"'`,
 		`script -qc 'cd .. && cat docs/a.md' /dev/null`, `setarch -R bash -c 'cd .. && cat docs/a.md'`,
 
 		// Programs that go to a folder themselves.

@@ -5,7 +5,6 @@ import (
 	"io"
 	"io/fs"
 	"maps"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -631,16 +630,29 @@ func fileAddress(text string) (paths []string) {
 	for _, form := range forms {
 		short, _, _ := strings.Cut(form, "?")
 		short, _, _ = strings.Cut(short, "#")
-		for _, path := range []string{form, short} {
-			if plain, err := url.PathUnescape(path); err == nil {
-				path = plain
-			}
-			if path != "" && !slices.Contains(paths, path) {
+		for _, path := range []string{form, short, filepath.Clean(short)} {
+			if path = unescaped(path); path != "" && path != "." && !slices.Contains(paths, path) {
 				paths = append(paths, path)
 			}
 		}
 	}
 	return paths
+}
+
+// unescaped takes "%64" for "d", and leaves alone what only looks like it.
+func unescaped(text string) string {
+	var plain strings.Builder
+	for i := 0; i < len(text); i++ {
+		if i+2 < len(text) && text[i] == '%' {
+			if n, err := strconv.ParseUint(text[i+1:i+3], 16, 8); err == nil {
+				plain.WriteByte(byte(n))
+				i += 2
+				continue
+			}
+		}
+		plain.WriteByte(text[i])
+	}
+	return plain.String()
 }
 
 func isAddress(text string) bool {
