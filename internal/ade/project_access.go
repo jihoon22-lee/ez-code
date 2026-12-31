@@ -169,13 +169,15 @@ func (s *State) revokeAccess(ctx context.Context, project, target, kind string) 
 	return n > 0, nil
 }
 
-// accessChanged has the rules of the Project's sessions written again, looks
-// again at the questions they wait with, and tells the browsers.
+// accessChanged has the rules of the Project's sessions written again and the
+// grants that a Provider saved read again, looks again at the questions the
+// sessions wait with, and tells the browsers.
 func (s *State) accessChanged(project string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.projectScope.generation.Add(1)
 	s.queueProjectScopeLocked(func(row Session) bool { return row.Project == project })
+	s.queueSavedGrantsLocked()
 	asked := map[*Provider]map[string]bool{}
 	for _, item := range s.inbox {
 		p := s.providers[item.Provider]

@@ -307,7 +307,7 @@ func (f *scopeFixture) block(project string, grants ...scopeGrant) []any {
 	registry := f.s.scopeRegistryLocked()
 	f.s.mu.Unlock()
 	var out []any
-	for _, rule := range scopeRules(registry, project, grants) {
+	for _, rule := range scopeRules(registry, project, scopeAccess{use: f.s.projectScope.usable(project), grants: grants}) {
 		out = append(out, rule.native())
 	}
 	return out
@@ -351,7 +351,7 @@ func TestTheBoundaryRulesAskForOtherProjectsAndAllowTheSessionsOwn(t *testing.T)
 		{id: "c", directories: []string{inner}},
 		{id: "w", directories: []string{wild}},
 	}
-	got := scopeRules(registry, "a", []scopeGrant{{"external_directory", b + "/notes/*"}})
+	got := scopeRules(registry, "a", scopeAccess{grants: []scopeGrant{{"external_directory", b + "/notes/*"}}})
 	// The grant sorts at its folder's depth, after the registered folders of
 	// that depth: C, registered deeper inside B, still asks after it. A
 	// command whose text names B or C asks too.
@@ -370,19 +370,19 @@ func TestTheBoundaryRulesAskForOtherProjectsAndAllowTheSessionsOwn(t *testing.T)
 	}
 	// A grant of shell commands for B takes B's shell rule away and adds
 	// nothing: C's stays, and so does B's folder rule.
-	shell := scopeRules(registry, "a", []scopeGrant{{"shell", "*" + b + "*"}})
+	shell := scopeRules(registry, "a", scopeAccess{grants: []scopeGrant{{"shell", "*" + b + "*"}}})
 	if slices.Contains(shell, scopeRule{"shell", "*" + b + "*", "ask"}) || !slices.Contains(shell, scopeRule{"shell", "*" + inner + "*", "ask"}) ||
 		!slices.Contains(shell, scopeRule{"external_directory", b + "/*", "ask"}) || slices.ContainsFunc(shell, func(r scopeRule) bool { return r.Action == "shell" && r.Effect != "ask" }) {
 		t.Fatalf("rules for A with B's shell commands granted: %v", shell)
 	}
 	// Seen from C, nested in B: B asks, and C's own folder is allowed
 	// after it, so C's files never ask while B's do.
-	fromC := scopeRules(registry, "c", nil)
+	fromC := scopeRules(registry, "c", scopeAccess{})
 	if fromC[len(fromC)-1] != (scopeRule{"external_directory", inner + "/*", "allow"}) || !slices.Contains(fromC, scopeRule{"external_directory", b + "/*", "ask"}) {
 		t.Fatalf("rules for C: %v", fromC)
 	}
 	// Seen from B, C is asked about after B's own allow.
-	fromB := scopeRules(registry, "b", nil)
+	fromB := scopeRules(registry, "b", scopeAccess{})
 	if i, j := slices.Index(fromB, scopeRule{"external_directory", b + "/*", "allow"}), slices.Index(fromB, scopeRule{"external_directory", inner + "/*", "ask"}); i < 0 || j < i {
 		t.Fatalf("rules for B: %v", fromB)
 	}
@@ -402,6 +402,82 @@ func TestTheBoundaryRulesAskForOtherProjectsAndAllowTheSessionsOwn(t *testing.T)
 		if rule.Action != "external_directory" && !shellRule || rule.Resource == "*" || rule.Effect == "deny" {
 			t.Fatalf("a rule beyond the boundary: %v", rule)
 		}
+	}
+}
+
+// A Project the user lets this one use is asked about no longer. Nothing in
+// the block opens it either: what the user's own configuration closes stays
+// closed, and a Project registered inside of it still asks.
+func TestTheBoundaryRulesLeaveAnAllowedProjectAlone(t *testing.T) {
+	root := scopeDirectory(t)
+	mk := func(path ...string) string {
+		dir := filepath.Join(append([]string{root}, path...)...)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	a, b, inner := mk("a"), mk("b"), mk("b", "vendor", "c")
+	around, within := mk("d"), mk("d", "sub", "e")
+	registry := []scopeProject{
+		{id: "a", directories: []string{a}},
+		{id: "b", directories: []string{b}},
+		{id: "c", directories: []string{inner}},
+		{id: "d", directories: []string{around}},
+		{id: "e", directories: []string{within}},
+	}
+	use := map[string]bool{"b": true, "e": true}
+	got := scopeRules(registry, "a", scopeAccess{use: use})
+	want := []scopeRule{
+		{"external_directory", a + "/*", "allow"},
+		{"shell", "*" + around + "*", "ask"},
+		{"external_directory", around + "/*", "ask"},
+		{"shell", "*" + inner + "*", "ask"},
+		{"external_directory", inner + "/*", "ask"},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("rules for A:\n got %v\nwant %v", got, want)
+	}
+	closed := []scopeRule{{"*", "*", "allow"}, {"external_directory", "*", "deny"}}
+	for _, check := range []struct {
+		rules           []scopeRule
+		action, on, say string
+	}{
+		{allowAll, "external_directory", b + "/src/*", "allow"},
+		{allowAll, "shell", "cat " + b + "/x", "allow"},
+		{allowAll, "external_directory", inner + "/*", "ask"},
+		{allowAll, "shell", "cat " + inner + "/x", "ask"},
+		{closed, "external_directory", b + "/src/*", "deny"},
+		// The rule of the folder around it asks; the Daemon answers.
+		{allowAll, "external_directory", within + "/*", "ask"},
+		{allowAll, "shell", "cat " + within + "/x", "ask"},
+	} {
+		if effect := nativeEffect(slices.Concat(check.rules, got), check.action, check.on); effect != check.say {
+			t.Errorf("%s on %s: %s, want %s", check.action, check.on, effect, check.say)
+		}
+	}
+	// The other way round nothing changed.
+	if back := scopeRules(registry, "b", scopeAccess{}); !slices.Contains(back, scopeRule{"external_directory", a + "/*", "ask"}) {
+		t.Fatalf("rules for B: %v", back)
+	}
+	// An adapter that tells by itself whose folder a path is in is told the
+	// folders the session may use, and every other rule is the same.
+	named := scopeRules(registry, "a", scopeAccess{use: use, named: true})
+	var folders []string
+	for _, rule := range named {
+		if rule.Action == scopeUsable {
+			if rule.Effect != "allow" {
+				t.Fatalf("%v", rule)
+			}
+			folders = append(folders, strings.TrimSuffix(rule.Resource, "/*"))
+		}
+	}
+	rest := slices.DeleteFunc(slices.Clone(named), func(rule scopeRule) bool { return rule.Action == scopeUsable })
+	if !slices.Equal(folders, []string{a, b, within}) || !slices.Equal(rest, want) {
+		t.Fatalf("named %v among\n%v", folders, named)
+	}
+	if i, j := slices.Index(named, scopeRule{"external_directory", around + "/*", "ask"}), slices.Index(named, scopeRule{scopeUsable, within + "/*", "allow"}); j < i {
+		t.Fatalf("the folder inside of another comes first: %v", named)
 	}
 }
 

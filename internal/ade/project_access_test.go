@@ -42,6 +42,17 @@ func (f *scopeFixture) allow(project, kind string, targets ...string) {
 	}
 }
 
+// inDatabase registers the Projects of the fixture in the database too, where
+// a consent looks for them.
+func (f *scopeFixture) inDatabase() {
+	f.t.Helper()
+	for _, pr := range f.s.projects {
+		if _, err := f.s.registry.db.Exec("INSERT INTO projects(id,name,directory,repository) VALUES(?,?,?,'')", pr.ID, pr.Name, pr.Directory); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+}
+
 func TestAConsentGoesOneWayAndIsKept(t *testing.T) {
 	f := newHookFixture(t)
 	st := f.s.projectScope
@@ -125,11 +136,7 @@ func TestAConsentIsTakenBackFromTheNextAccessOn(t *testing.T) {
 
 func TestAChangedConsentReachesTheSessionsAndTheBrowser(t *testing.T) {
 	f := newScopeFixture(t) // the basic check, whose rules are in the session
-	for _, pr := range f.s.projects {
-		if _, err := f.s.registry.db.Exec("INSERT INTO projects(id,name,directory,repository) VALUES(?,?,?,'')", pr.ID, pr.Name, pr.Directory); err != nil {
-			t.Fatal(err)
-		}
-	}
+	f.inDatabase()
 	f.p.refreshRequests = make(chan *Provider, 8)
 	f.ask("per_1", f.row.Native, "external_directory", []string{f.b1 + "/*"}, nil)
 	queued := func() bool {

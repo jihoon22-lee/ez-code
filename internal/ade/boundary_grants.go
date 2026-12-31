@@ -288,19 +288,23 @@ func below(form, directory string) bool {
 	return strings.HasPrefix(form, directory+string(filepath.Separator))
 }
 
-// crossingsLocked adds to names the other Projects (not project) whose
-// registered folders pattern can reach: the Project of the nearest
-// registered folder at or above the folder it names, and every Project with
-// a registered folder below it.
+// crossingsLocked adds to names the other Projects whose registered folders
+// pattern can reach although the user has not let project use them: the
+// Project of the nearest registered folder at or above the folder it names,
+// and every Project with a registered folder below it.
 func (st *projectScopeState) crossingsLocked(pattern, project string, names []string) []string {
 	directory := literalDirectory(pattern)
-	if owner, found := st.ownerOfLocked(directory); found && owner.id != project && !slices.Contains(names, owner.name) {
-		names = append(names, owner.name)
+	add := func(owner scopeOwner) {
+		if owner.id != project && !st.allowedLocked(project, owner.id, accessUse) && !slices.Contains(names, owner.name) {
+			names = append(names, owner.name)
+		}
+	}
+	if owner, found := st.ownerOfLocked(directory); found {
+		add(owner)
 	}
 	for _, form := range slices.Sorted(maps.Keys(st.owners)) {
-		other := st.owners[form]
-		if below(form, directory) && other.id != project && !slices.Contains(names, other.name) {
-			names = append(names, other.name)
+		if below(form, directory) {
+			add(st.owners[form])
 		}
 	}
 	return names

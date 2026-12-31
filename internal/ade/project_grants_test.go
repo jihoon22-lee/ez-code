@@ -170,7 +170,7 @@ func TestHookSessionGrantKeepsItsFolderWhenAnotherProjectIsAdded(t *testing.T) {
 	if mustAsk(dir+"/visible") || !mustAsk(f.b1+"/sibling") || !mustAsk(third+"/other") {
 		t.Fatal("a nested registration changed the consent or opened a different folder")
 	}
-	if !slices.Equal(f.s.projectScopeRules(f.row), scopeRules(f.s.scopeRegistryLocked(), "a", nil)) {
+	if !slices.Equal(f.s.projectScopeRules(f.p, f.row), scopeRules(f.s.scopeRegistryLocked(), "a", scopeAccess{})) {
 		t.Fatal("session consent broadened into a Native wildcard after falling back")
 	}
 	if err := f.s.loadBoundaryGrants(t.Context()); err != nil || len(st.applied(f.row.Key)) != 1 || mustAsk(dir+"/visible") {
@@ -283,7 +283,7 @@ func TestScopeHookAvailabilityIsLocalAndKeepsNativeRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	fallback := readScopeSession(f.native.session(f.row.Native))
-	if p.hasScopeHook() || !fallback.holds(markerOf(f.s.projectScopeRules(f.row))) {
+	if p.hasScopeHook() || !fallback.holds(markerOf(f.s.projectScopeRules(f.p, f.row))) {
 		t.Fatal("lost fallback")
 	}
 

@@ -143,7 +143,7 @@ func TestAGrantDoesNotOpenAProjectRegisteredInsideItLater(t *testing.T) {
 		t.Fatalf("a read in C, registered inside B's granted folder: %s", got)
 	}
 	// Even were the grant still applied, C's ask comes after it.
-	block := scopeRules(registry, "a", []scopeGrant{{"external_directory", pattern}})
+	block := scopeRules(registry, "a", scopeAccess{grants: []scopeGrant{{"external_directory", pattern}}})
 	if got := nativeEffect(slices.Concat(allowAll, block), "external_directory", inner+"/*"); got != "ask" {
 		t.Fatalf("with the grant in the block, C: %s\n%v", got, block)
 	}
@@ -285,7 +285,7 @@ func TestARequestForAFolderNeverBecomesAGrantOfShellCommands(t *testing.T) {
 			if got := f.replies(); len(got) != 0 || len(f.ledger()) != 0 || len(f.s.projectScope.grantsOf(f.row.Key)) != 0 {
 				t.Fatalf("answered %v, ledger %v, grants %v", got, f.ledger(), f.s.projectScope.grantsOf(f.row.Key))
 			}
-			rules := slices.Concat(allowAll, f.s.projectScopeRules(f.row))
+			rules := slices.Concat(allowAll, f.s.projectScopeRules(f.p, f.row))
 			if got := nativeEffect(rules, "shell", "cat "+secret); got != "ask" {
 				t.Fatalf("a command naming B: %s", got)
 			}
@@ -306,7 +306,7 @@ func TestARequestForAFolderNeverBecomesAGrantOfShellCommands(t *testing.T) {
 // allows everything, for a command naming a file in B and for a read of it.
 func (f *scopeFixture) effects() (command, read string) {
 	secret := f.b1 + "/secret.txt"
-	rules := slices.Concat(allowAll, f.s.projectScopeRules(f.row))
+	rules := slices.Concat(allowAll, f.s.projectScopeRules(f.p, f.row))
 	return nativeEffect(rules, "shell", "cat "+secret), nativeEffect(rules, "external_directory", secret)
 }
 
@@ -326,10 +326,10 @@ func TestAGrantOfShellCommandsNeverOpensAFolder(t *testing.T) {
 	f.s.mu.Lock()
 	registry := f.s.scopeRegistryLocked()
 	f.s.mu.Unlock()
-	want := slices.DeleteFunc(scopeRules(registry, "a", nil), func(r scopeRule) bool { return r == scopeRule{"shell", shellGrantPattern(f.b1), "ask"} })
+	want := slices.DeleteFunc(scopeRules(registry, "a", scopeAccess{}), func(r scopeRule) bool { return r == scopeRule{"shell", shellGrantPattern(f.b1), "ask"} })
 	granted := func(when string) {
 		t.Helper()
-		if got := f.s.projectScopeRules(f.row); !slices.Equal(got, want) {
+		if got := f.s.projectScopeRules(f.p, f.row); !slices.Equal(got, want) {
 			t.Fatalf("%s: the block\n got %v\nwant %v", when, got, want)
 		}
 		if command, read := f.effects(); command != "allow" || read != "ask" {
