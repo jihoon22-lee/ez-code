@@ -58,6 +58,7 @@ var (
 	acpFileWords    = []string{"path", "paths", "filepath", "file", "files", "filename", "dir", "directory", "folder", "cwd", "workdir"}
 	acpCommandWords = []string{"command", "commands", "cmd", "script", "code", "args", "argv", "arguments", "url", "urls", "uri"}
 	acpShellWords   = []string{"command", "commands", "cmd"}
+	acpProgramWords = []string{"script", "code"}
 	acpLatterWords  = []string{"args", "argv", "arguments"}                    // the rest of a command
 	acpStartWords   = []string{"cwd", "workdir", "dir", "directory", "folder"} // where a command starts
 	acpWordsOfName  = regexp.MustCompile(`[A-Z]?[a-z]+|[A-Z]+`)
@@ -170,7 +171,7 @@ func (c *acpCard) reach(call *acp.Update) attentionReach {
 			}
 		}
 	}
-	latter, whole := "", true
+	latter, whole, program := "", true, false
 	for _, key := range slices.Sorted(maps.Keys(input)) {
 		switch {
 		case !acpNamed(key, acpCommandWords):
@@ -194,10 +195,25 @@ func (c *acpCard) reach(call *acp.Update) attentionReach {
 			fallthrough
 		default:
 			reach.Texts = append(reach.Texts, acpText(input[key]))
+			program = program || acpNamed(key, acpProgramWords)
 		}
 	}
 	for i, command := range reach.Commands {
 		reach.Commands[i], reach.Unknown = strings.TrimSpace(command+latter), reach.Unknown || !whole
+	}
+	says := len(input) > 0 || len(c.files) > 0
+	switch call.ToolKind {
+	case "read", "search", "edit", "delete", "move":
+		reach.Unknown = reach.Unknown || !says
+	case "think", "fetch", "switch_mode":
+	default:
+		// A program can use any folder, and so can a command that is in the title
+		// only, or whatever it is that the agent says nothing about.
+		reach.Unknown = reach.Unknown || program || !says || call.ToolKind == "execute" && len(reach.Commands) == 0
+		if len(reach.Commands) == 0 { // a tool that nobody here knows, see scopeOf
+			texts, _ := textsIn(c.input)
+			reach.Texts = append(reach.Texts, texts...)
+		}
 	}
 	return reach
 }

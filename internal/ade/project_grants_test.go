@@ -16,16 +16,7 @@ import (
 func newHookFixture(t *testing.T) *scopeFixture {
 	t.Helper()
 	f := newScopeFixture(t)
-	for _, pr := range f.s.projects {
-		if _, err := f.s.registry.db.Exec("INSERT INTO projects(id,name,directory,repository) VALUES(?,?,?,'')", pr.ID, pr.Name, pr.Directory); err != nil {
-			t.Fatal(err)
-		}
-		for _, ws := range pr.Workspaces {
-			if _, err := f.s.registry.db.Exec("INSERT INTO workspaces(id,project,directory,git_common) VALUES(?,?,?,'')", ws.ID, pr.ID, ws.Directory); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
+	f.inDatabase()
 	f.p.scopeHook = &workspaceHooks{}
 	f.native.scopePlugin = filepath.Join(f.p.Profile, boundaryPluginDir)
 	p := f.p.inWorkspace("a", f.s.projects["a"].Workspaces[0])
@@ -94,7 +85,7 @@ func TestProjectConsentRequiresAConfirmedCardAndIsDirectional(t *testing.T) {
 		t.Fatal("reused an old card")
 	}
 	mustAsk := func(row Session, action, resource string) bool {
-		return f.s.boundaryRequired(t.Context(), asker{row, row.Key}, action, resolveScopePaths(shellpaths.Place{Dir: f.w1}, action, []string{resource}), nil)
+		return f.s.boundaryRequired(t.Context(), asker{row: row, root: row.Key}, action, resolveScopePaths(shellpaths.Place{Dir: f.w1}, action, []string{resource}), nil)
 	}
 	other := f.row
 	other.Key = "one~other"
@@ -160,7 +151,7 @@ func TestHookSessionGrantKeepsItsFolderWhenAnotherProjectIsAdded(t *testing.T) {
 	}
 	st := f.s.projectScope
 	mustAsk := func(path string) bool {
-		return f.s.boundaryRequired(t.Context(), asker{f.row, f.row.Key}, "read", scopePaths{paths: []string{path}}, nil)
+		return f.s.boundaryRequired(t.Context(), asker{row: f.row, root: f.row.Key}, "read", scopePaths{paths: []string{path}}, nil)
 	}
 	third := filepath.Join(dir, "nested")
 	f.s.projects["c"] = Project{ID: "c", Workspaces: []Workspace{{ID: "c1", Directory: third}}}

@@ -539,6 +539,9 @@ func (c *claudeChat) approval(card *claudeCard, r, payload obj, home string, pat
 	reach := obj{"directory": c.dir, "paths": paths}
 	if payload["action"] == "shell" {
 		reach["commands"] = []string{command}
+	} else if !reads && !writes {
+		texts, _ := textsIn(input) // a longer one is refused
+		reach["texts"] = texts
 	}
 	payload["reach"] = reach
 	if len(grant.words) > 0 {

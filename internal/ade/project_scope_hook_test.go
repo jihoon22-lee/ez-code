@@ -85,6 +85,7 @@ func TestTheHookAsksForWhatIsNotAllowedYet(t *testing.T) {
 		// Programs and sentences in a command name a folder as well.
 		{`python3 -c "print(open('OTHER/a.md').read())"`, "ask pass ask pass"},
 		{"python3 - <<'EOF'\nimport os\nos.remove('OTHER/a.md')\nEOF", "ask pass ask pass"},
+		{`python3 -c "open('alias/a.md', 'w')"`, "ask pass ask pass"},
 		{"node -e 'fetch(\"file://OTHER/a.md\")'", "ask pass ask pass"},
 		{`node -e 'read("\/x"); read("` + strings.ReplaceAll(f.b1, "/", `\/`) + `\/a.md")'`, "ask pass ask pass"},
 		{`perl -e 'unlink("INSIDE/a.md\n")'`, "ask ask ask ask"},
@@ -141,7 +142,7 @@ func TestTheHookAsksForWhatIsNotAllowedYet(t *testing.T) {
 		t.Fatalf("a review was answered %q", got)
 	}
 	paths := resolveScopePaths(shellpaths.Place{Dir: f.w1}, "shell", []string{"cat " + f.b1 + `/a "$X"`})
-	if targets, unknown := f.s.boundaryNeeds(t.Context(), asker{row, row.Key}, "shell", paths, nil, true); len(targets) != 1 || !unknown {
+	if targets, unknown := f.s.boundaryNeeds(t.Context(), asker{row: row, root: row.Key}, "shell", paths, nil, true); len(targets) != 1 || !unknown {
 		t.Fatalf("a review used the consents: %v %v", targets, unknown)
 	}
 }
@@ -211,9 +212,23 @@ func TestWhatIsAllowedOnceIsForOneCall(t *testing.T) {
 	}
 }
 
+// A folder can stand anywhere in what a tool is given, as a name and in an
+// address too.
+func TestTextsInWhatAToolIsGiven(t *testing.T) {
+	input := obj{"files": obj{"/opt/a.md": []any{"x", 3.0, nil, true}}, "at": "file:///opt/b%20c/%EB%AC%B8%EC%84%9C.md", "kept": []string{"50%"}}
+	texts, whole := textsIn(input)
+	want := []string{"at", "file:///opt/b%20c/%EB%AC%B8%EC%84%9C.md", "file:///opt/b c/문서.md", "files", "/opt/a.md", "x", "kept", "50%"}
+	if !whole || !slices.Equal(texts, want) {
+		t.Fatalf("found %q", texts)
+	}
+	if _, whole := textsIn(obj{"text": strings.Repeat("가", 30<<10)}); whole {
+		t.Fatal("not all of it was looked through")
+	}
+}
+
 // What is written in a program can have a sign or an option in front of it.
 func TestFoldersNamedInAText(t *testing.T) {
-	named, all := namedIn([]string{`cc -I/opt/one -L/opt/two "@/opt/three/x" see /opt/four. //opt/five https://host/opt/six ./a/b src/c ~/d "\/opt\/seven\/x" '/opt/eight\n' 경로는/opt/nine`})
+	named, all := namedIn(shellpaths.Place{}, []string{`cc -I/opt/one -L/opt/two "@/opt/three/x" see /opt/four. //opt/five https://host/opt/six ./a/b src/c ~/d "\/opt\/seven\/x" '/opt/eight\n' 경로는/opt/nine`})
 	if !all {
 		t.Error("some were not looked at")
 	}
@@ -226,6 +241,21 @@ func TestFoldersNamedInAText(t *testing.T) {
 		if slices.Contains(named, path) {
 			t.Errorf("%s is no absolute path", path)
 		}
+	}
+	// What a tool is given can also begin where the tool works, or at home.
+	place := shellpaths.Place{Dir: "/opt/work", Home: "/opt/home"}
+	named, all = namedIn(place, []string{`{"a":"../one/x","b":["./two/x","three/x."]} see @../four/x, ~/five/x $HOME/six/x "${HOME}/seven/x" 문서/여덟/x -I/opt/nine https://host/opt/ten and/or`})
+	if !all {
+		t.Error("some were not looked at")
+	}
+	want := []string{"/opt/one/x", "/opt/work/two/x", "/opt/work/three/x", "/opt/four/x", "/opt/home/five/x", "/opt/home/six/x", "/opt/home/seven/x", "/opt/work/문서/여덟/x", "/opt/nine"}
+	for _, path := range want {
+		if !slices.Contains(named, path) {
+			t.Errorf("%s was not found in %q", path, named)
+		}
+	}
+	if slices.Contains(named, "/opt/ten") {
+		t.Errorf("the page of a server was taken for a file: %q", named)
 	}
 	// Those of a registered folder are found wherever they are written.
 	st := newProjectScopeState()

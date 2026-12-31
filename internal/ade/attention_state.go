@@ -325,6 +325,7 @@ func (s *State) attentionRoutes(mux *http.ServeMux, ctx context.Context) {
 type standIn struct {
 	list       []any  // the sessions of Native: it can be of one that has no row yet
 	generation uint64 // of what the user allowed and registered
+	reason     autoReason
 }
 
 // dispatchAttention sends reply to a request that was shown, or judged, as
@@ -355,7 +356,8 @@ func (s *State) dispatchAttention(ctx, readCtx context.Context, p *Provider, key
 		list = judged.list
 	}
 	s.classifyAttention(readCtx, p, one, list)
-	if target = &one[0]; !original.covers(*target, reply.Action) {
+	if target = &one[0]; !original.covers(*target, reply.Action) || judged != nil && judged.reason != autoAccess &&
+		s.projectScope.autoHold(p.projectID, *target, p.calls.get(target.toolCall()).once) != holdNone {
 		return "changed", errors.New("요청 내용이 변경되었습니다. 새 내용을 확인하세요.")
 	}
 	// V1's request-ID reply path is global. Confirm the owning session still

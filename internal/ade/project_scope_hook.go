@@ -99,7 +99,7 @@ func (b *surfaceBroker) nativeProjectScope(w http.ResponseWriter, r *http.Reques
 	call := toolCall{in.Session, in.Message, in.Call}
 	known := p.calls.get(call)
 	if in.Action == "shell" && in.Command == "" {
-		known = p.calledWith(r.Context(), call)
+		known, _ = p.calledWith(r.Context(), call)
 		in.Command, in.Workdir = known.command, known.workdir
 	}
 	paths := resolveScopePaths(shellpaths.Place{Dir: in.Directory, Home: p.toolHome(), Command: in.Command, Workdir: in.Workdir}, in.Action, in.Resources)
@@ -113,7 +113,7 @@ func (b *surfaceBroker) nativeProjectScope(w http.ResponseWriter, r *http.Reques
 		paths = paths.internalFiles(in.Directory, in.Resources)
 	}
 	decision := "pass"
-	if b.state.boundaryRequired(r.Context(), asker{row, root}, in.Action, paths, known.once) {
+	if b.state.boundaryRequired(r.Context(), asker{row: row, root: root}, in.Action, paths, known.once) {
 		decision = "ask"
 		if in.Command != "" {
 			p.calls.know(call, in.Command, in.Workdir)

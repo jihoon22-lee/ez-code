@@ -533,6 +533,7 @@ type boundaryGrantView struct {
 func (s *State) boundaryRoutes(mux *http.ServeMux) {
 	s.projectGrantRoutes(mux)
 	s.projectAccessRoutes(mux)
+	s.projectAutoRoutes(mux)
 	mux.HandleFunc("GET /api/sessions/{key}/boundary/grants", func(w http.ResponseWriter, r *http.Request) {
 		row, p := s.sessionLookup(w, r)
 		if p == nil {

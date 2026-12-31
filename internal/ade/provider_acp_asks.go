@@ -150,7 +150,18 @@ func (a *acpAdapter) askPermission(ctx context.Context, p acp.PermissionParams) 
 			resources = append(resources, word)
 		}
 	}
-	payload := obj{"action": card.title, "resources": resources, "metadata": obj{"kind": attentionDetails, "lines": lines}, "reach": card.reach(call)}
+	reach := card.reach(call)
+	reach.Decision = call.ToolKind == "switch_mode"
+	payload := obj{"action": card.title, "resources": resources, "metadata": obj{"kind": attentionDetails, "lines": lines}}
+	a.mu.Lock()
+	if s := a.sessions[p.SessionID]; s != nil {
+		reach.Mode = s.Agent
+		if message := s.call(p.ToolCall.ID).message; message != "" && p.ToolCall.ID != "" {
+			payload["source"] = obj{"type": "tool", "messageID": message, "id": p.ToolCall.ID}
+		}
+	}
+	a.mu.Unlock()
+	payload["reach"] = reach
 	if allowAlways != "" {
 		payload["save"] = []string{strings.TrimPrefix(means("", allowAlways), " → ")}
 	}

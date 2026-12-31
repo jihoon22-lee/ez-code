@@ -448,6 +448,7 @@ func (s *State) providerViews() []providerView {
 			Version:                 p.Version,
 			Agents:                  choices.agents,
 			AgentTexts:              choices.agentTexts,
+			AskingAgents:            askingAgents(cfg.Protocol, choices.agents),
 			Variants:                choices.variants,
 			AgentFiles:              p.agentFiles,
 			Models:                  choices.models,

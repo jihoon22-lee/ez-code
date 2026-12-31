@@ -98,7 +98,8 @@ func newAutoFixture(t *testing.T, precise bool, allowed string) *autoFixture {
 }
 
 func (f *autoFixture) in(text string) string {
-	return strings.NewReplacer("B:", f.b1, "C:", f.inside, "W1:", f.w1, "W2:", f.w2).Replace(text)
+	beside, _ := filepath.Rel(f.w1, f.b1)
+	return strings.NewReplacer("BESIDE:", beside, "B:", f.b1, "C:", f.inside, "W1:", f.w1, "W2:", f.w2, "ROOT:", filepath.Dir(f.b1)).Replace(text)
 }
 
 // rules are what the user configured for the agent, on top of "allow".
@@ -502,7 +503,7 @@ func TestTheDaemonAnswersOtherAgentsAboutPlacesAlone(t *testing.T) {
 		request := f.read(protocolClaude, obj{"action": "external_directory", "resources": []any{"x"}, "reach": reach})
 		p := f.p.inWorkspace("a", Workspace{ID: "w1", Directory: f.w1})
 		p.Protocol = protocolClaude
-		if reason, _, err := f.s.autoReason(t.Context(), p, asker{f.row, f.row.Key}, request); err != nil || (reason != "") != tt.answered {
+		if reason, _, err := f.s.autoReason(t.Context(), p, asker{row: f.row, root: f.row.Key}, request); err != nil || (reason != "") != tt.answered {
 			t.Errorf("%s: %q for %+v", tt.name, reason, request)
 		}
 	}

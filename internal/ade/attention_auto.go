@@ -10,11 +10,14 @@ import (
 
 // Answers the Daemon gives in place of the user.
 //
-// The user answers what an agent asks (AGENTS.md). One kind of question they
-// have answered before: may this Project use that one? A request that asks
-// nothing else, about Projects they allowed or the session's own, is answered
-// "once" here. So Native keeps nothing, and taking the consent back holds from
-// the next request on. These are:
+// The user answers what an agent asks (AGENTS.md). In a Project whose agents they
+// let go on without asking, the Daemon answers as long as they do
+// (project_auto.go). In the others there is one kind of question they have
+// answered before: may this Project use that one? A request that asks nothing
+// else, about Projects they allowed or the session's own, is answered as well.
+//
+// The answer is "once". So Native keeps nothing, and taking the consent back or
+// turning the switch off holds from the next request on. What asks nothing else:
 //
 //   - a question of ez-code's own check, once nothing is left of it: several can
 //     wait while the user allows the Project in one of them;
@@ -53,6 +56,9 @@ type judgedRequest struct {
 
 const heldByPlugins = "허락한 프로젝트만 쓰지만, 다른 플러그인이 물었을 수도 있어 대신 답하지 않았습니다."
 
+// errUnread: nobody can tell yet what one request is about.
+var errUnread = errors.New("the call of the tool could not be read")
+
 // answerForUser answers those of the requests of a refresh that the user need
 // not see, and returns the others. They went through classifyAttention after
 // generation was read. The caller holds lock.
@@ -85,6 +91,9 @@ func (s *State) answerForUser(ctx context.Context, p *Provider, lock *scopeRefre
 			case "accepted", "expired":
 				answered = true
 				continue
+			case "unread": // the others can be
+				open = append(open, *req)
+				continue
 			case "", "pending": // not now, and the others would only wait for the same
 				blocked = true
 				open = append(open, *req)
@@ -111,14 +120,16 @@ func (s *State) answerForUser(ctx context.Context, p *Provider, lock *scopeRefre
 
 // answerOnce answers a request that the user need not see. It sends the answer
 // the way one of the user is sent, and marks the use of the tool. The status is
-// that of dispatchAttention, "judged" when the user has to answer, or "" when
-// nobody can tell or nothing can be sent now. held is for the card, if there is
-// something to say.
+// that of dispatchAttention, "judged" when the user has to answer, "unread" when
+// Native did not tell what this one is about, or "" when nobody can tell or
+// nothing can be sent now. held is for the card, if there is something to say.
 func (s *State) answerOnce(ctx context.Context, p *Provider, who asker, key attentionKey, req AttentionRequest, list []any, generation uint64) (status, held string) {
 	readCtx, cancel := context.WithTimeout(ctx, autoReadTime)
 	defer cancel()
 	reason, held, err := s.autoReason(readCtx, p, who, req)
-	if err != nil {
+	if errors.Is(err, errUnread) {
+		return "unread", ""
+	} else if err != nil {
 		return "", ""
 	}
 	if reason == "" {
@@ -155,7 +166,7 @@ func (s *State) answerOnce(ctx context.Context, p *Provider, who asker, key atte
 		return status, ""
 	}
 
-	status, _ = s.dispatchAttention(ctx, readCtx, p, key, req, AttentionReply{Action: "once"}, &standIn{list, generation})
+	status, _ = s.dispatchAttention(ctx, readCtx, p, key, req, AttentionReply{Action: "once"}, &standIn{list, generation, reason})
 	if status == "accepted" {
 		s.markAnswered(ctx, who.row, req, reason)
 	}
@@ -181,15 +192,29 @@ func (s *State) answerOnce(ctx context.Context, p *Provider, who asker, key atte
 // can tell yet.
 func (s *State) autoReason(ctx context.Context, p *Provider, who asker, req AttentionRequest) (reason autoReason, held string, err error) {
 	st, project := s.projectScope, who.row.Project
-	if st == nil || req.Kind != "permission" || !slices.Contains(req.Decisions, "once") || req.required || req.Unsure || req.replyTo != "" ||
-		who.row.ReadOnlyReview || len(req.BoundaryTargets) > 0 || req.BoundaryUnknown {
+	if st == nil || req.Kind != "permission" || len(req.BoundaryTargets) > 0 {
 		return "", "", nil
+	}
+	if s.autoOn(project) {
+		switch st.autoHold(project, req, p.calls.get(req.toolCall()).once) {
+		case holdNone:
+			if req.OnceScope == "turn" {
+				return autoTurn, "", nil
+			}
+			return autoSwitch, "", nil
+		case holdUnread:
+			return "", "", errUnread
+		}
+		held = req.left
+	}
+	if !slices.Contains(req.Decisions, "once") || req.required || req.Unsure || req.replyTo != "" || who.row.ReadOnlyReview || req.BoundaryUnknown {
+		return "", held, nil
 	}
 	if isAgentProtocol(p.Protocol) {
 		if req.placeOnly && st.within(project, req.scopePaths, req.command) {
 			return autoAccess, "", nil
 		}
-		return "", "", nil
+		return "", held, nil
 	}
 	raised, place := req.scopeMessage != "", req.Title == "external_directory"
 	switch {
@@ -197,12 +222,12 @@ func (s *State) autoReason(ctx context.Context, p *Provider, who asker, req Atte
 	case place && st.within(project, req.scopePaths, false):
 	case req.command && !p.hasScopeHook() && st.within(project, req.scopePaths, true):
 	default:
-		return "", "", nil
+		return "", held, nil
 	}
 	if !raised { // the check itself leaves alone what the rules do not allow
 		all, others, err := s.askingRules(ctx, p, who, req)
 		if errors.Is(err, errRulesUnknown) {
-			return "", "", nil
+			return "", held, nil
 		} else if err != nil {
 			return "", "", err
 		}
@@ -210,11 +235,11 @@ func (s *State) autoReason(ctx context.Context, p *Provider, who asker, req Atte
 		for _, resource := range req.Resources {
 			asked = asked || nativeRuling(all, req.Title, resource) == "ask"
 			if ruling := nativeRuling(others, req.Title, resource); ruling != "allow" && !(place && ruling == "ask") {
-				return "", "", nil
+				return "", held, nil
 			}
 		}
 		if !asked { // something else than a rule did
-			return "", "", nil
+			return "", held, nil
 		}
 	}
 	if others, err := p.otherPlugins(ctx); err != nil {
@@ -270,7 +295,7 @@ type autoAnswer struct {
 	Session string     `json:"session"`
 	Message string     `json:"message"`
 	Call    string     `json:"call"`
-	Reason  autoReason `json:"reason" ts:"'access'"`
+	Reason  autoReason `json:"reason" ts:"'access' | 'auto' | 'turn'"`
 }
 
 // showAnswered puts the marks of a session on the uses of tools in messages.

@@ -95,6 +95,12 @@ func TestClaudeAsksBeforeOtherChatsAndSkills(t *testing.T) {
 						t.Fatalf("open: %+v, %v", open, err)
 					}
 					card = &open[0]
+					judged := slices.Clone(open)
+					c.state.classifyAttention(t.Context(), c.p, judged, nil)
+					hold, named := c.state.projectScope.autoHold("p1", judged[0], nil), len(judged[0].BoundaryTargets) > 0
+					if alone := slices.Contains(claudeAlone, tool); (hold != holdNone) != (alone || named) || alone && judged[0].left != leftAsDecision {
+						t.Errorf("%s %v: the switch of the Project is kept from it by %q: %q", tool, input, hold, judged[0].left)
+					}
 					c.reply(open[0], AttentionReply{Action: action})
 				}
 			}

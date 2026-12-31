@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"ez-code/internal/shellpaths"
 )
@@ -69,7 +70,7 @@ func resolveScopePaths(place shellpaths.Place, action string, resources []string
 		for _, path := range read.Paths {
 			out.add(path)
 		}
-		named, all := namedIn(out.texts)
+		named, all := namedIn(place, out.texts)
 		out.named, out.uncertain = named, out.uncertain || !all
 		return out
 	}
@@ -135,22 +136,23 @@ func inPlace(place shellpaths.Place, path string) string {
 	return ""
 }
 
-// namedIn finds the absolute paths in texts and gives where they lead to, since
-// one can go through a link. An option or a sign can stand in front of a path,
-// as in "-I/work/b" and "@/work/b/x", and a mark behind it. all is false when
-// there are too many to look at. A path that leads nowhere is left out: nobody
-// can use it.
-func namedIn(texts []string) (named []string, all bool) {
+// namedIn finds the paths in texts and gives where they lead to, since one can
+// go through a link. An option or a sign can stand in front of a path, as in
+// "-I/work/b" and "@/work/b/x", and a mark behind it. all is false when there are
+// too many to look at. A path that leads nowhere is left out: nobody can use it.
+//
+// Those that begin in the home folder or where the tool works count when place
+// tells these: "~/b/x", "../b/x", "b/x".
+func namedIn(place shellpaths.Place, texts []string) (named []string, all bool) {
 	const most = 512
 	looked, seen := map[string]bool{}, map[string]bool{}
 	for _, text := range texts {
 		text = unescapedPaths(text)
+		if place.Home != "" {
+			text = strings.NewReplacer("${HOME}", "~", "$HOME/", "~/").Replace(text)
+		}
 		for _, token := range shellpaths.Tokens(text, len(text)) {
-			at := strings.IndexByte(token, '/')
-			if at < 0 || at > 0 && token[0] != '-' && isNameByte(token[at-1]) {
-				continue
-			}
-			for _, path := range []string{token[at:], strings.TrimRight(token[at:], ".!?")} {
+			for _, path := range pathsIn(place, token) {
 				if path == "" || looked[path] || len(path) > 4096 {
 					continue
 				}
@@ -167,6 +169,25 @@ func namedIn(texts []string) (named []string, all bool) {
 		}
 	}
 	return named, true
+}
+
+// pathsIn are the paths that one word of a text can stand for.
+func pathsIn(place shellpaths.Place, word string) (paths []string) {
+	at := strings.IndexByte(word, '/')
+	if at < 0 {
+		return nil
+	}
+	if at == 0 || word[0] == '-' || !isNameByte(word[at-1]) {
+		paths = append(paths, word[at:])
+	}
+	if at > 0 && place.Dir != "" {
+		from := strings.TrimLeftFunc(word, func(r rune) bool { return r < utf8.RuneSelf && !isNameByte(byte(r)) })
+		paths = append(paths, inPlace(place, from))
+	}
+	for _, path := range paths {
+		paths = append(paths, strings.TrimRight(path, ".!?"))
+	}
+	return paths
 }
 
 func isWordByte(c byte) bool {

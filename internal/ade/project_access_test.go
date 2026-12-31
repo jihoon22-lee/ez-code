@@ -40,6 +40,11 @@ func (f *scopeFixture) inDatabase() {
 		if _, err := f.s.registry.db.Exec("INSERT INTO projects(id,name,directory,repository) VALUES(?,?,?,'')", pr.ID, pr.Name, pr.Directory); err != nil {
 			f.t.Fatal(err)
 		}
+		for _, ws := range pr.Workspaces {
+			if _, err := f.s.registry.db.Exec("INSERT INTO workspaces(id,project,directory,git_common) VALUES(?,?,?,'')", ws.ID, pr.ID, ws.Directory); err != nil {
+				f.t.Fatal(err)
+			}
+		}
 	}
 }
 
@@ -275,9 +280,9 @@ func TestEarlierConsentsAreListedWithTheNewOnes(t *testing.T) {
 	}
 }
 
-// Only a browser of the user gives or takes back a consent. An agent reaches
-// the Daemon through the tools of its Provider and through A2A, and neither
-// has a way there.
+// Only a browser of the user gives or takes back a consent, or turns the switch
+// of a Project (project_auto.go). An agent reaches the Daemon through the tools
+// of its Provider and through A2A, and neither has a way there.
 func TestAnAgentCannotReachTheConsents(t *testing.T) {
 	f := newHookFixture(t)
 	broker := &surfaceBroker{state: f.s, native: make(chan struct{}, 4)}
@@ -285,10 +290,10 @@ func TestAnAgentCannotReachTheConsents(t *testing.T) {
 	agents := http.NewServeMux()
 	f.s.a2aRoutes(agents)
 	for name, handler := range map[string]http.Handler{"tools": native, "a2a": agents} {
-		for _, path := range []string{"/api/projects/a/access", "/native/access", "/a2a/projects/a/access", "/a2a/a/access"} {
-			for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodDelete} {
+		for _, path := range []string{"/api/projects/a", "/api/projects/a/access", "/api/projects/a/auto", "/native/access", "/native/auto", "/a2a/projects/a", "/a2a/projects/a/access", "/a2a/a/access", "/a2a/a/auto"} {
+			for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPatch, http.MethodDelete} {
 				w := httptest.NewRecorder()
-				handler.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader("{}")))
+				handler.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(`{"auto":true}`)))
 				if w.Code < 400 {
 					t.Fatalf("%s: %s %s answered %d", name, method, path, w.Code)
 				}

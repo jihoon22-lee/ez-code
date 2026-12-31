@@ -952,34 +952,20 @@ func (w *piRPCWorker) handleExtensionUIRequest(ctx context.Context, raw obj) {
 	if title == "" {
 		title = "Pi 확장 확인 요청"
 	}
-	blockedKind := strings.ToLower(strings.TrimSpace(str(raw["blockedKind"])))
 
-	if method == "confirm" || (method == "select" && blockedKind == "permission") {
+	if method == "confirm" {
 		msg := str(raw["message"])
 		resources := []string{title}
 		if msg != "" {
 			resources = []string{clippedText(msg, 512)}
-		}
-		selectOpts := []string{}
-		if method == "select" {
-			for _, o := range rows(raw["options"]) {
-				if s := str(o); s != "" {
-					selectOpts = append(selectOpts, s)
-				}
-			}
-			if len(selectOpts) > 0 && msg == "" {
-				resources = []string{clippedText(strings.Join(selectOpts, " / "), 512)}
-			}
 		}
 		payload := obj{
 			"id":        reqID,
 			"sessionID": sid,
 			"action":    title,
 			"resources": resources,
-			"reach":     attentionReach{Directory: w.directory, Texts: append([]string{title, msg}, selectOpts...)},
-		}
-		if blockedKind != "" {
-			payload["blockedKind"] = blockedKind
+			// An extension asks to have anything confirmed, in words of its own.
+			"reach": attentionReach{Directory: w.directory, Texts: []string{title, msg}, Decision: true},
 		}
 		replyCh := w.adapter.attn.add(&pendingAttentionItem{
 			ID:        reqID,
@@ -993,20 +979,7 @@ func (w *piRPCWorker) handleExtensionUIRequest(ctx context.Context, raw obj) {
 		select {
 		case ans := <-replyCh:
 			confirmed := ans.Action == "once" || ans.Action == "always"
-			if method == "confirm" {
-				_ = w.writeJSON(obj{"type": "extension_ui_response", "id": reqID, "confirmed": confirmed})
-			} else if confirmed && len(selectOpts) > 0 {
-				chosen := pickPermissionSelectOption(selectOpts, true)
-				_ = w.writeJSON(obj{"type": "extension_ui_response", "id": reqID, "value": chosen})
-			} else if !confirmed {
-				if denyOpt := pickPermissionSelectOption(selectOpts, false); denyOpt != "" {
-					_ = w.writeJSON(obj{"type": "extension_ui_response", "id": reqID, "value": denyOpt})
-				} else {
-					_ = w.writeJSON(obj{"type": "extension_ui_response", "id": reqID, "cancelled": true})
-				}
-			} else {
-				_ = w.writeJSON(obj{"type": "extension_ui_response", "id": reqID, "cancelled": true})
-			}
+			_ = w.writeJSON(obj{"type": "extension_ui_response", "id": reqID, "confirmed": confirmed})
 			w.adapter.hub.emit("permission.replied", sid, obj{"id": reqID, "sessionID": sid, "decision": ans.Action})
 		case <-ctx.Done():
 			_ = w.writeJSON(obj{"type": "extension_ui_response", "id": reqID, "cancelled": true})
@@ -1015,7 +988,8 @@ func (w *piRPCWorker) handleExtensionUIRequest(ctx context.Context, raw obj) {
 		return
 	}
 
-	// select / input / editor map cleanly to V2 form attention items.
+	// The others are forms. Which of its options allows what, and for how long,
+	// only the extension knows, so the user picks one of them.
 	field := obj{"key": "value", "type": "string", "title": title, "description": "", "required": true}
 	switch method {
 	case "select":
@@ -1036,9 +1010,6 @@ func (w *piRPCWorker) handleExtensionUIRequest(ctx context.Context, raw obj) {
 		"sessionID": sid,
 		"title":     title,
 		"fields":    []obj{field},
-	}
-	if blockedKind != "" {
-		payload["blockedKind"] = blockedKind
 	}
 	replyCh := w.adapter.attn.add(&pendingAttentionItem{
 		ID:        reqID,
@@ -1064,28 +1035,6 @@ func (w *piRPCWorker) handleExtensionUIRequest(ctx context.Context, raw obj) {
 		_ = w.writeJSON(obj{"type": "extension_ui_response", "id": reqID, "cancelled": true})
 	case <-w.proc.exited:
 	}
-}
-
-func pickPermissionSelectOption(options []string, allow bool) string {
-	if len(options) == 0 {
-		return ""
-	}
-	if allow {
-		for _, opt := range options {
-			low := strings.ToLower(opt)
-			if strings.Contains(low, "allow") || strings.Contains(low, "approve") || strings.Contains(low, "yes") || strings.Contains(low, "허용") || strings.Contains(low, "승인") {
-				return opt
-			}
-		}
-		return options[0]
-	}
-	for _, opt := range options {
-		low := strings.ToLower(opt)
-		if strings.Contains(low, "deny") || strings.Contains(low, "reject") || strings.Contains(low, "block") || strings.Contains(low, "cancel") || strings.Contains(low, "no") || strings.Contains(low, "거부") {
-			return opt
-		}
-	}
-	return ""
 }
 
 func (a *piRPCAdapter) sessionObj(s *piSessionState) obj {

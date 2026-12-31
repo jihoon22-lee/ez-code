@@ -315,6 +315,7 @@ func newScopeFixture(t *testing.T) *scopeFixture {
 	f.mux.HandleFunc("POST /api/sessions", s.createSessionRoute(context.Background()))
 	s.sessionControlRoutes(context.Background(), f.mux, s.sessionLookup)
 	s.managementRoutes(f.mux, s.sessionLookup)
+	s.projectManagementRoutes(f.mux)
 	t.Cleanup(s.background.Wait)
 	return f
 }
@@ -992,7 +993,7 @@ func TestARequestIntoAnotherProjectIsMarkedWithThatProject(t *testing.T) {
 		// Everything else is as it was.
 		{"A's other Workspace", "external_directory", []string{f.w2 + "/*"}, []string{f.w2 + "/*"}, "", "", []string{"once", "always", "reject"}},
 		{"a folder outside every Workspace", "external_directory", []string{"/tmp/elsewhere/*"}, []string{"/tmp/elsewhere/*"}, "", "", []string{"once", "always", "reject"}},
-		{"another permission naming B", "bash", []string{"cat " + f.b1 + "/secret"}, []string{"cat *"}, "", "", []string{"once", "always", "reject"}},
+		{"another tool with B in its input", "deploy", []string{f.b1 + "/secret"}, []string{"*"}, "project", "B", []string{"access", "once", "reject"}},
 		// A command whose text names B (the shell rule); its pattern to save
 		// is the command's, which is never what "this session" grants.
 		{"a command naming B", "shell", []string{"cat " + f.b1 + "/secret"}, []string{"cat *"}, "project", "B", []string{"access", "once", "session", "reject"}},

@@ -592,6 +592,7 @@ func TestClaudeCardsShowAllThatAnApprovalLetsHappen(t *testing.T) {
 		answers []string // but to refuse
 		project string   // the other one it reaches
 		refused string   // by ez-code, and why
+		hold    autoHold // what keeps the switch of the Project from answering, if not project
 	}
 	tests := []claudeCardTest{
 		{name: "a command with all its options",
@@ -669,6 +670,8 @@ func TestClaudeCardsShowAllThatAnApprovalLetsHappen(t *testing.T) {
 			title: "external_directory", on: []string{other}, details: []string{"MCP 도구 실행: files · put", `to: [{"file://` + other + `/a.txt":"x"}]`}, answers: []string{"access", "once"}, project: "Other"},
 		{name: "a tool nobody knows that names another Project", request: obj{"tool_name": "Launch", "input": obj{"command": "ls ~/other."}},
 			title: "external_directory", on: []string{other}, details: []string{"도구 실행: Launch", "command: ls ~/other."}, answers: []string{"access", "once"}, project: "Other"},
+		{name: "a tool of a server that is told the way to another Project", request: obj{"tool_name": "mcp__files__put", "input": obj{"to": "../home/other/new.txt"}},
+			title: "MCP 도구 실행", on: []string{"files · put"}, details: []string{"MCP 도구 실행: files · put", "to: ../home/other/new.txt"}, answers: []string{"access", "once"}, project: "Other"},
 		{name: "a tool that names a folder with a longer name", request: obj{"tool_name": "Launch", "input": obj{"command": "ls ~/other-2 ~/other.old"}},
 			title: "도구 실행", on: []string{"Launch"}, details: []string{"도구 실행: Launch", "command: ls ~/other-2 ~/other.old"}, answers: []string{"once"}},
 		{name: "a command that names another Project by the home folder", request: obj{"tool_name": "Bash", "input": obj{"command": "make -C $HOME/other"}},
@@ -723,6 +726,7 @@ func TestClaudeCardsShowAllThatAnApprovalLetsHappen(t *testing.T) {
 		{name: "a blocked path nobody can say the place of", request: obj{"tool_name": "Bash", "input": obj{"command": "ls"}, "blocked_path": "~someone/x"}, refused: "경로 ‘~someone/x’"},
 		{name: "more than a card can hold", request: obj{"tool_name": "Launch", "input": obj{"text": strings.Repeat("a", claudeCardSize)}}, refused: "내용이 길어"},
 		{name: "a tool without a name", request: obj{"input": obj{"x": "y"}}, refused: "도구의 이름이 없습니다"},
+		{name: "a command nobody can tell the folder of", request: obj{"tool_name": "Bash", "input": obj{"command": `rm -rf "$X"`}}, title: "shell", on: []string{`rm -rf "$X"`}, answers: []string{"once"}, hold: holdUnknown},
 	}
 	// What a screen leaves empty is written out, wherever it stands.
 	for _, sign := range "\u00a0\u00ad\u1680\u2003\u200b\u200e\u2028\u2029\u202f\u205f\u2800\u3000\u3164\u115f\u1160\uffa0\ufeff\U000e0020" {
@@ -778,6 +782,12 @@ func TestClaudeCardsShowAllThatAnApprovalLetsHappen(t *testing.T) {
 		if request.Title != test.title || !slices.Equal(request.Resources, test.on) || request.Prompt != strings.Join(test.details, "\n") ||
 			!slices.Equal(answers, test.answers) || request.BoundaryProject != test.project {
 			t.Errorf("%s: %q on %q, for Project %q, with %q; details:\n%s", test.name, request.Title, request.Resources, request.BoundaryProject, request.Decisions, clippedText(request.Prompt, 2000))
+		}
+		if test.project != "" {
+			test.hold = holdUser
+		}
+		if hold := c.state.projectScope.autoHold("p1", request, nil); hold != test.hold {
+			t.Errorf("%s: the switch leaves it for %q (%s), want %q", test.name, hold, request.left, test.hold)
 		}
 		c.reply(request, AttentionReply{Action: "once"})
 		response := object(object(p.hears(t, "control_response")["response"])["response"])
@@ -1159,8 +1169,12 @@ func TestClaudeAsksBeforeItKeepsSomethingWhilePlanning(t *testing.T) {
 		}
 	}
 	use("toolu_4", "ez_note_write", obj{"text": "What I found"})
-	if card := c.asked("permission.asked"); !strings.Contains(agentLine(obj{"": card.Title + card.Prompt}), "ez_note_write") {
+	card := c.asked("permission.asked")
+	if !strings.Contains(agentLine(obj{"": card.Title + card.Prompt}), "ez_note_write") {
 		t.Errorf("the card says %+v", card)
+	}
+	if hold := c.state.projectScope.autoHold("p1", card, nil); hold != holdUser || card.left != leftByMode {
+		t.Errorf("the switch of the Project is kept from it by %q: %q", hold, card.left)
 	}
 }
 
