@@ -199,7 +199,7 @@ class Handler(BaseHTTPRequestHandler):
             model.seen.append({
                 "route": route,
                 "nonce": nonce,
-                "secret": SECRET in decoded,
+                "secret": decoded.count(SECRET),
                 "w2": W2_TEXT in decoded,
                 "free": FREE_TEXT in decoded,
                 "results": set(re.findall(RESULT + r"([0-9a-f]{8})", decoded)),
@@ -1298,20 +1298,24 @@ def browser(model, at, providers):
     seed(native, at)
     if last["management"] == "external":
         wait_until(lambda: scope_of(last["id"])[0] == "open", timeout=30, message="projectScope did not read open")
-    nonce = secrets.token_hex(4)
+    nonces = [secrets.token_hex(4) for _ in range(3)]
     live = {"request": {"key": request_key, "title": "Scope browser request"},
             "transfer": {"key": transfer_key, "title": "Scope browser transfer", "source": at["bws"],
-                         "prompt": f"{MARKER} {nonce} plain"},
+                         "prompts": [f"{MARKER} {nonce} plain" for nonce in nonces]},
             "earlier": {"key": earlier_key, "title": "Scope browser earlier"},
             "project": {"id": at["a"]["id"], "name": at["a"]["name"]}, "beta": at["betaName"],
             "open": last["management"] == "external"}
     env = dict(os.environ, EZ_CODE_TEST_SCOPE="1", EZ_SCOPE_LIVE=json.dumps(live))
     subprocess.run(["pnpm", "-C", "web", "exec", "playwright", "test", "tests/project-scope-live.pw.ts",
                     "--output", str(ROOT / "playwright")], cwd=REPO, env=env, check=True)
-    finished(model, transfer_key, nonce, after=set())
-    assert model.saw(nonce, "secret") and len(model.of(nonce)) == 1, "cross-device approval delivery"
-    print("browser: the card and what it remembers, a grant of an earlier version, the transfer card and the Project "
-          "settings on desktop and 390×844, and in a second browser at once", flush=True)
+    for nonce in nonces:
+        finished(model, transfer_key, nonce, after=set())
+    # Each went out once, and each took the file along anew.
+    taken = [[s["secret"] for s in model.of(nonce)] for nonce in nonces]
+    assert all(len(n) == 1 for n in taken) and 0 < taken[0][0] < taken[1][0] < taken[2][0], taken
+    print("browser: the card and what it remembers, a grant of an earlier version, a file sent along after an answer on "
+          "another device, with one press and without a question, and the Project settings on desktop and 390×844, and in "
+          "a second browser at once", flush=True)
 
 
 def label(p):

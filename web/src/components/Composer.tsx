@@ -61,12 +61,12 @@ import {
   checkFailed,
   discardPending,
   forgetTransfer,
-  sendApproved,
   getPendingPrompts,
   nextRequestId,
   onPendingChange,
   promptParts,
   retryPrompt,
+  sendWaiting,
   submitPrompt,
   wasResolved,
   type PromptPayload,
@@ -83,6 +83,7 @@ import {
 } from "../store/composer-memory";
 import { sharedSync } from "../store/shared-state";
 import { putBackUnfollowedQueueText, queuesAfterRefusal, sendTakenDraft, toastSendFailure } from "../store/composer-send";
+import type { SendConsent, WaitingTransfer } from "../store/boundary-transfers";
 import { rehydrateHeldRequest } from "../store/held-requests";
 import { toast } from "../store/toast-store";
 import { sessionScope } from "../store/session-storage";
@@ -92,7 +93,8 @@ import { workspaceGit } from "../store/workspace-git";
 import { ActionMenu } from "../ui/action-menu";
 import { Button } from "../ui/primitives";
 import { ProjectTrustNotice } from "./ProjectTrust";
-import { BoundaryTransfers, ReferencePicker } from "./ProjectBoundary";
+import { ReferencePicker } from "./ProjectBoundary";
+import { SessionTransfers } from "./TransferPrompt";
 import { keepReferences } from "../lib/composer-references";
 import { missingDraftParts, resolveDraftParts, useMissingDraftParts } from "../store/draft-references";
 import { usePreparation } from "./flow/use-preparation";
@@ -251,7 +253,8 @@ export function Composer({
   );
   const attached = attachmentBytes(attachments);
   const needsText = references.length > 0 && !draft.trim() && !attachments.length;
-  const limitsBlock = readingFiles || message.blocked || attached > ATTACHMENT_BYTES;
+  const attachedTooMuch = attached > ATTACHMENT_BYTES || attachments.length > MAX_ATTACHMENTS;
+  const limitsBlock = readingFiles || message.blocked || attachedTooMuch;
   const hasUsage = readingFiles || attachments.length > 0 || message.count > 0 || !!message.usage.hint;
 
   // Insert quoted code/file reference from FilesPanel
@@ -956,6 +959,32 @@ export function Composer({
     textareaRef.current?.focus();
   }
 
+  // A message that takes along something of another Project waits for the user's word (TransferPrompt).
+  async function sendHeld(id: string, consent?: SendConsent): Promise<boolean> {
+    if (!provider || sessionScope(session.key) !== scope) return false;
+    onSending?.();
+    try {
+      return await sendWaiting(id, { session, epoch: provider.epoch, generation }, consent);
+    } catch (err) {
+      toastSendFailure(err);
+      return false;
+    }
+  }
+
+  // Next to what was written since. What is too much then, the composer says itself.
+  function takeBack({ entry, id }: WaitingTransfer) {
+    if (sessionScope(session.key) !== scope) return;
+    const files = entry.payload.attachments.map((file) => ({
+      ...file, id: requestId(), previewUrl: file.mime.startsWith("image/") ? `data:${file.mime};base64,${file.data}` : undefined,
+    }));
+    const refs = entry.payload.references.filter((r): r is ComposerReference => r.kind !== "command");
+    setDraft(session.key, mergeDraft(useUI.getState().drafts[session.key] ?? "", entry.text));
+    setAttachments((now) => [...now, ...files]);
+    setReferences((now) => [...now, ...refs.filter((ref) => !now.some((known) => sameReference(known, ref)))]);
+    forgetTransfer(session.key, id);
+    textareaRef.current?.focus();
+  }
+
   const variants = session.model && provider?.variants ? provider.variants[session.model] ?? [] : [];
 
   return (
@@ -993,29 +1022,10 @@ export function Composer({
       )}
       {untrusted && <ProjectTrustNotice {...untrusted} className="mb-2" />}
       {scoped && (
-        <BoundaryTransfers
+        <SessionTransfers
           session={session}
-          onSend={!submitting && !offline && !untrusted && provider ? async (id) => {
-            if (sessionScope(session.key) !== scope) return;
-            try {
-              await sendApproved(id, { session, epoch: provider.epoch, generation });
-            } catch (err) {
-              toastSendFailure(err);
-            }
-          } : undefined}
-          onRestore={({ entry, id }) => {
-            if (sessionScope(session.key) !== scope) return;
-            const memory = readMemory(session.key, scope);
-            if (useUI.getState().drafts[session.key] || memory.attachments.length || memory.references.length) {
-              toast("입력창에 작성 중인 내용이 있습니다", "info", "현재 내용을 정리한 뒤 복원하세요.");
-              return;
-            }
-            setDraft(session.key, entry.text);
-            setAttachments(entry.payload.attachments.map((file) => ({ ...file, id: requestId() })));
-            setReferences(entry.payload.references.filter((r): r is ComposerReference => r.kind !== "command"));
-            forgetTransfer(session.key, id);
-            textareaRef.current?.focus();
-          }}
+          onSend={!submitting && !offline && !untrusted && provider ? sendHeld : undefined}
+          onCancel={takeBack}
         />
       )}
       <PrepareStrip workspace={session.workspace} session={session.key} run={preparation} />
@@ -1262,7 +1272,7 @@ export function Composer({
           <div role="status" data-composer-limits className="space-y-0.5 px-3 pt-2 text-[12px] text-dim tabular-nums">
             {readingFiles && <p>첨부 파일을 확인하고 있습니다.</p>}
             {attachments.length > 0 && (
-              <p className={cn(attached > ATTACHMENT_BYTES && "text-danger")}>
+              <p className={cn(attachedTooMuch && "text-danger")}>
                 첨부 {attachments.length}/{MAX_ATTACHMENTS}개 · {bytes(attached)} / 10 MiB · {bytes(ATTACHMENT_BYTES - attached)} 남음
               </p>
             )}

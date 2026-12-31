@@ -101,28 +101,51 @@ describe("pending prompt store", () => {
     expect(entry(store, key)).toMatchObject({ state: "failed", failure: "definite", error: "Provider 상태가 변경되었습니다." });
   });
 
-  it("keeps approval separate from failure and uses the original receipt ID only for this input", async () => {
-    const ask = (id: string) => throwing(new ApiError(409, "허락", undefined, "project-boundary", id));
+  const asks = (id: string) => throwing(new ApiError(409, "허락", undefined, "project-boundary", id));
+  const withFile = { payload: { ...payload, references: [{ kind: "file" as const, value: "b.ts", workspace: "wB", label: "B · b.ts" }] } };
+
+  it("keeps the question apart from a failure and sends the answer with this input, once", async () => {
     const { store, calls } = harness([
-      ask("bt_1"), () => ({ requestID: "req1", messageID: "msg_1", status: "accepted" }),
-      ask("bt_2"), () => ({ requestID: "req2", messageID: "msg_2", status: "accepted" }),
+      asks("bt_1"), () => ({ requestID: "req1", messageID: "msg_1", status: "accepted" }),
+      asks("bt_2"), () => ({ requestID: "req2", messageID: "msg_2", status: "accepted" }),
     ]);
-    const refs = [{ kind: "file" as const, value: "b.ts", workspace: "wB", label: "B · b.ts" }];
-    for (const i of [1, 2]) {
-      const key = begin(store, { payload: { ...payload, references: refs } });
+    for (const [i, consent] of [[1, "once"], [2, "remember"]] as const) {
+      const key = begin(store, withFile);
       await store.submitPrompt(key, target, { clearDraft: true });
       expect(entry(store, key)).toBeUndefined();
       expect(calls.at(-1)?.body?.native).not.toHaveProperty("grants");
       const id = "bt_" + i;
-      expect(store.read("s1").waiting?.[0].id).toBe(id);
-      await store.sendApproved("wrong", target);
-      await Promise.all([store.sendApproved(id, target), store.sendApproved(id, target)]);
+      expect(store.read("s1").waiting).toMatchObject([{ id }]);
+      expect(await store.sendWaiting("wrong", target, consent)).toBe(false);
+      const twice = await Promise.all([store.sendWaiting(id, target, consent), store.sendWaiting(id, target, consent)]);
+      expect(twice).toEqual([true, false]);
       expect(calls).toHaveLength(2 * i);
-      expect(calls.at(-1)?.body).toMatchObject({ requestId: "req" + i, native: { grants: [id] } });
+      expect(calls.at(-1)?.body).toMatchObject({ requestId: "req" + i, native: { grants: [id], consent } });
       expect(calls.at(-1)?.body).not.toHaveProperty("clearDraft");
       expect(store.read("s1").waiting).toEqual([]);
       expect(entry(store, key)).toMatchObject({ state: "accepted" });
     }
+  });
+
+  it("asks again what has changed since, and keeps the question when the answer could not be kept", async () => {
+    const { store, calls } = harness([
+      asks("bt_1"), asks("bt_2"),
+      throwing(new ApiError(409, "허락을 저장하지 못했습니다.", undefined, "access-unsaved")),
+      asks("bt_3"), () => ({ requestID: "req1", messageID: "msg_1", status: "accepted" }),
+    ]);
+    const key = begin(store, withFile);
+    await store.submitPrompt(key, target);
+    expect(await store.sendWaiting("bt_1", target, "once")).toBe(false);
+    expect(store.read("s1").waiting).toMatchObject([{ id: "bt_2", again: true }]);
+    await expect(store.sendWaiting("bt_2", target, "remember")).rejects.toMatchObject({ code: "access-unsaved" });
+    expect(store.read("s1").waiting).toMatchObject([{ id: "bt_2", again: true }]);
+    expect(entry(store, key)).toBeUndefined();
+    // Without an answer it is another question about the same message.
+    expect(await store.sendWaiting("bt_2", target)).toBe(false);
+    expect(calls.at(-1)?.body?.native).toEqual({ references: [{ kind: "file", value: "b.ts", workspace: "wB" }] });
+    expect(store.read("s1").waiting).toMatchObject([{ id: "bt_3", again: false }]);
+    expect(await store.sendWaiting("bt_3", { ...target, epoch: "later" }, "once")).toBe(true);
+    expect(calls.at(-1)?.body).toMatchObject({ requestId: "req1", epoch: "later", native: { grants: ["bt_3"], consent: "once" } });
   });
 
   it("adopts the stored receipt when the response was lost", async () => {

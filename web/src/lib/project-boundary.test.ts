@@ -11,8 +11,9 @@ import {
   savedGrantLine,
   savedGrantPath,
   transferApprovalOf,
-  transferMessage,
+  transferTitle,
 } from "./project-boundary";
+import { translate } from "./i18n";
 import type { BoundaryGrant } from "./types";
 import { baseCapabilities } from "./wire-fixtures";
 
@@ -24,12 +25,18 @@ describe("the Project boundary's words", () => {
     expect(isProjectBoundary({ kind: "question", boundary: "project" })).toBe(false);
   });
 
-  it("names a transfer's file or session result and its Project", () => {
-    expect(transferMessage({ kind: "file", value: "src/a.ts", targetName: "B" })).toBe(
-      "다른 Project ‘B’의 파일 ‘src/a.ts’ 내용을 이 세션으로 보내려고 합니다. 허용하면 그 내용이 이 세션의 모델로 전달됩니다.",
-    );
-    expect(transferMessage({ kind: "session", value: "pv~s1", targetName: "B", sourceName: "빌드 수정" })).toContain("세션 ‘빌드 수정’ 결과를");
-    expect(transferMessage({ kind: "session", value: "pv~s1", targetName: "B" })).toContain("세션 ‘pv~s1’ 결과를");
+  it("counts what a message takes along and names each Project once", () => {
+    const part = (kind: "file" | "session", targetName: string) => ({ kind, targetName, value: "x", sourceWorkspace: "w", target: targetName });
+    const title = (...parts: ReturnType<typeof part>[]) => {
+      const { key, ...values } = transferTitle(parts);
+      return translate("ko", key, values);
+    };
+    expect(title(part("file", "문서 포털"), part("file", "문서 포털"))).toBe("문서 포털의 파일 2개를 이 세션에 보냅니다");
+    expect(title(part("session", "결제 서비스"))).toBe("결제 서비스의 세션 결과 1개를 이 세션에 보냅니다");
+    expect(title(part("file", "문서 포털"), part("session", "결제 서비스"), part("file", "결제 서비스")))
+      .toBe("문서 포털, 결제 서비스의 파일 2개와 세션 결과 1개를 이 세션에 보냅니다");
+    // Before the question has been read, nothing is known of it.
+    expect(title()).toBe("다른 프로젝트의 내용을 이 세션에 보냅니다");
   });
 });
 
