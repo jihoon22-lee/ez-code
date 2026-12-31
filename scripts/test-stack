@@ -205,9 +205,10 @@ run_stack() (
   fi
   if [[ $test == scope ]]; then
     # The Project boundary on the managed Providers, then where ez-code does
-    # not own the profile: the pinned binaries registered --external with a
-    # config that allows every tool. The second run ends with the browser
-    # half; EZ_SCOPE_SCREENSHOTS, when set, reaches it through the environment.
+    # not own the profile: the pinned binaries registered --external. Both have
+    # OpenCode's own permissions and two agents that ask. The second run ends
+    # with the browser half; EZ_SCOPE_SCREENSHOTS, when set, reaches it through
+    # the environment.
     python3 scripts/project-scope-test.py
     native_events scope
     ./scripts/dev stop-all

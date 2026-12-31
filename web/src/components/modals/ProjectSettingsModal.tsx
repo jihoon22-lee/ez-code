@@ -150,7 +150,7 @@ function ProjectSettings({ project }: { project: Project }) {
       try {
         note = removalNote(await removalImpact({ project: project.id, workspace: wsId }));
       } catch {
-        note = "관련 허용 건수를 확인하지 못했습니다." + removalNote();
+        note = "관련된 허락 건수를 확인하지 못했습니다." + removalNote();
       } finally {
         setDetaching("");
       }

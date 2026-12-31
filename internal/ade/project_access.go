@@ -245,7 +245,7 @@ func (s *State) projectAccessRoutes(mux *http.ServeMux) {
 		view := projectAccessView{Access: []projectAccessItem{}}
 		earlier, err := s.projectGrantsOf(r.Context(), id)
 		if err != nil {
-			http.Error(w, "프로젝트 접근 권한을 읽지 못했습니다.", http.StatusInternalServerError)
+			http.Error(w, "허락 목록을 읽지 못했습니다.", http.StatusInternalServerError)
 			return
 		}
 		s.mu.Lock()
@@ -293,7 +293,7 @@ func (s *State) projectAccessRoutes(mux *http.ServeMux) {
 		found, err := s.revokeAccess(r.Context(), r.PathValue("project"), target, kind)
 		switch {
 		case err != nil:
-			http.Error(w, "프로젝트 접근 권한을 취소하지 못했습니다.", http.StatusInternalServerError)
+			http.Error(w, "허락을 취소하지 못했습니다.", http.StatusInternalServerError)
 		case !found:
 			http.Error(w, "이미 취소되었거나 없는 허락입니다.", http.StatusNotFound)
 		default:

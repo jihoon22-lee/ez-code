@@ -12,8 +12,8 @@ function impactPath(owner: Owner) {
 
 export function removalNote(count?: number): string {
   if (count === 0) return "";
-  const size = typeof count === "number" ? ` ${count}건이` : "이";
-  return `\n\n이 등록과 관련된 프로젝트 간 접근 권한${size} 삭제됩니다. 다시 등록하면 새로 허용해야 합니다.`;
+  const size = typeof count === "number" ? ` ${count}건` : "";
+  return `\n\n이 등록과 관련된, 다른 프로젝트를 쓰도록 한 허락${size}도 지워집니다. 다시 등록하면 처음처럼 묻습니다.`;
 }
 
 export async function removalImpact(owner: Owner, signal?: AbortSignal) {
@@ -32,7 +32,7 @@ export function useRemovalImpact(owner: Owner | null) {
     const synced = streamBus.onResync(again);
     return () => { stop(); synced(); };
   }, [path, again]);
-  const note = !path ? "" : loading ? "\n\n관련 접근 권한을 확인하고 있습니다." :
-    error ? "\n\n관련 허용 건수를 확인하지 못했습니다." + removalNote() : removalNote(data);
+  const note = !path ? "" : loading ? "\n\n관련된 허락을 확인하고 있습니다." :
+    error ? "\n\n관련된 허락 건수를 확인하지 못했습니다." + removalNote() : removalNote(data);
   return { loading, note };
 }

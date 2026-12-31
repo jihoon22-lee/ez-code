@@ -1,18 +1,17 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { openPrivateBrowser } from "./private-browser";
 
 // The browser half of scripts/project-scope-test.py (./scripts/test-stack
-// scope): the Project boundary as the user meets it. The harness leaves a
-// session waiting on a read of another Project, a session whose prompt was
-// refused for another Project's file, and (on an external registration) a
-// saved "always" that opens another Project.
+// scope): other Projects as the user meets them. The harness leaves a session
+// waiting on a read of another Project, one with a grant that a page before
+// v0.15.0 gave it, one whose prompt was refused for another Project's file, and
+// (on an external registration) a saved "always" that opens another Project.
 //
-// Runs only with EZ_CODE_TEST_SCOPE=1. EZ_SCOPE_LIVE is {request, transfer}
-// (each {key, title}), remember {workspace, provider, prompt}, project
-// {id, name}, beta (the other Project's name) and open (whether a saved
-// grant is left open). With EZ_SCOPE_SCREENSHOTS
+// Runs only with EZ_CODE_TEST_SCOPE=1. EZ_SCOPE_LIVE is {request, earlier,
+// transfer} (each {key, title}), project {id, name}, beta (the other Project's
+// name) and open (whether a saved grant is left open). With EZ_SCOPE_SCREENSHOTS
 // set, desktop-*.png and mobile-*.png (390×844) are saved there.
 
 const enabled = () => process.env.EZ_CODE_TEST_SCOPE === "1";
@@ -22,8 +21,8 @@ const MOBILE = { width: 390, height: 844 };
 
 interface Live {
   request: { key: string; title: string };
+  earlier: { key: string; title: string };
   transfer: { key: string; title: string; source: string; prompt: string };
-  remember: { workspace: string; provider: string; prompt: string };
   project: { id: string; name: string };
   beta: string;
   open: boolean;
@@ -31,7 +30,7 @@ interface Live {
 
 function live(): Live {
   const parsed = JSON.parse(process.env.EZ_SCOPE_LIVE ?? "{}") as Partial<Live>;
-  if (!parsed.request?.key || !parsed.transfer?.key || !parsed.project?.id || !parsed.beta) {
+  if (!parsed.request?.key || !parsed.earlier?.key || !parsed.transfer?.key || !parsed.project?.id || !parsed.beta) {
     throw new Error("EZ_SCOPE_LIVE must name the harness's sessions and Projects");
   }
   return parsed as Live;
@@ -93,19 +92,23 @@ async function projectSettings(page: Page, name: string) {
   return dialog;
 }
 
-test("a read of another Project, its grant, a transfer and the boundary's state", async ({ page, browser }) => {
+test("what the user allows for another Project, a transfer and the settings", async ({ page, browser }) => {
   test.skip(!enabled(), "Run scripts/project-scope-test.py (./scripts/test-stack scope)");
   test.setTimeout(180_000);
-  const { request, transfer, remember, project, beta, open } = live();
+  const { request, earlier, transfer, project, beta, open } = live();
   await page.setViewportSize(DESKTOP);
-  const { base, headers, post } = await openPrivateBrowser(page);
+  await openPrivateBrowser(page);
 
-  // The request card names the other Project and offers this session.
+  // The card says which Project is to be used, for what, and what is remembered.
   let pane = await openSession(page, request.title, request.key);
-  const card = pane.locator('[data-boundary="project"]');
-  await expect(card).toContainText(`다른 Project ‘${beta}’의 경로에 접근하려고 합니다.`, { timeout: 30_000 });
-  await expect(pane.getByText("Project 경계").first()).toBeVisible();
-  await expect(pane.getByRole("button", { name: /항상 허용/ })).toHaveCount(0);
+  const card = () => pane.locator("[data-approval-card]");
+  await expect(card()).toContainText(`‘${beta}’ 프로젝트를 쓰려고 합니다`, { timeout: 30_000 });
+  await expect(card()).toContainText("파일 읽기");
+  await expect(card()).toContainText(`/${beta}/secret.txt`);
+  await expect(card()).toContainText(`${project.name}의 모든 세션이 ${beta}의 파일을 읽고 쓰고`);
+  await expect(card().getByRole("button", { name: /이번만 허용/ })).toBeVisible();
+  await expect(card().getByRole("button", { name: /거절/ })).toBeVisible();
+  await expect(card().getByRole("button", { name: /항상 허용|이 세션에서 허용|계속 허용/ })).toHaveCount(0);
   // On mobile the pending read's "세션 열기" precedes the transfer's
   // session row. Open the transfer while the other card is still there.
   await page.setViewportSize(MOBILE);
@@ -113,12 +116,35 @@ test("a read of another Project, its grant, a transfer and the boundary's state"
   await expect(pane.locator('[data-boundary="transfer"]')).toBeVisible({ timeout: 30_000 });
   await frames(page, "request", async () => {
     pane = await openSession(page, request.title, request.key);
-    await expect(pane.locator('[data-boundary="project"]')).toBeVisible({ timeout: 30_000 });
+    await expect(card()).toBeVisible({ timeout: 30_000 });
   });
-  await pane.getByRole("button", { name: /이 세션에서 허용/ }).click();
 
-  // The header counts the grant and lists it with 취소. (A change of size
-  // lays the session out again, which closes the list: it is opened at each.)
+  // A second paired browser has the settings open all the while. No reload,
+  // click or navigation in it may be needed.
+  const observer = await browser.newPage({ viewport: DESKTOP });
+  await openPrivateBrowser(observer);
+  const mirror = (await projectSettings(observer, project.name)).locator("[data-project-access]");
+  await expect(mirror).toContainText("허락한 프로젝트가 없습니다.");
+  await expect(mirror).toContainText("이전 버전에서 허용한 범위");
+  await expect(mirror).toContainText(`${earlier.title} 세션에만`);
+
+  // Remembered from the card, and one step away in the settings.
+  await card().getByRole("button", { name: /허용하고 기억/ }).click();
+  await expect(card()).toHaveCount(0, { timeout: 30_000 });
+  const toast = page.locator("[data-toast-host]");
+  await expect(toast).toContainText(`‘${beta}’ 프로젝트를 쓰도록 허용했습니다`);
+  await toast.getByRole("button", { name: "프로젝트 설정" }).click();
+  const access = page.locator("[data-project-access]");
+  const allowed = (list: Locator) => list.locator(`[data-access="${beta}"]`).filter({ hasText: "파일 읽기·쓰기, 명령, 내용 첨부" });
+  await expect(access).toBeFocused({ timeout: 30_000 });
+  await expect(allowed(access)).toBeVisible({ timeout: 30_000 });
+  await expect(allowed(mirror)).toBeVisible({ timeout: 30_000 });
+  await page.keyboard.press("Escape");
+
+  // What an earlier version allowed one session stands in its header, and can be
+  // taken back there. (A change of size lays the session out again, which
+  // closes the list: it is opened at each.)
+  pane = await openSession(page, earlier.title, earlier.key);
   const chip = pane.locator('[data-boundary="grants"]').filter({ visible: true });
   const list = page.getByRole("dialog", { name: "이 세션에서 허용한 Project 경계" });
   await expect(chip).toContainText("경계 허용 1", { timeout: 30_000 });
@@ -134,6 +160,7 @@ test("a read of another Project, its grant, a transfer and the boundary's state"
   await shot(page, "mobile-grants.png");
   await list.getByRole("button", { name: "취소", exact: true }).click();
   await expect(pane.locator('[data-boundary="grants"]')).toHaveCount(0, { timeout: 30_000 });
+  await expect(mirror).not.toContainText("이전 버전에서 허용한 범위", { timeout: 30_000 });
   await page.setViewportSize(DESKTOP);
 
   // The approval a refused prompt waits for, above the composer.
@@ -183,72 +210,36 @@ test("a read of another Project, its grant, a transfer and the boundary's state"
   await expect(resume).toHaveCount(0);
   await expect(draft).toHaveValue("다른 메시지 초안");
 
-  // Only the requesting action is initially selected. Explicitly choose
-  // both scopes, remounting the card when the viewport changes.
-  const title = "공통 라이브러리 검토";
-  const { key } = await post("/api/sessions", {
-    project: project.id, workspace: remember.workspace, provider: remember.provider, model: "fixture/local", agent: "build", title,
-  });
-  const sent = await page.request.post(base + "/api/sessions/" + encodeURIComponent(key) + "/prompt", {
-    headers, data: { text: remember.prompt },
-  });
-  expect(sent.status()).toBe(202);
-  await frames(page, "remember", async () => {
-    pane = await openSession(page, title, key);
-    const choice = pane.getByRole("button", { name: /이 프로젝트에서 계속 허용/ });
-    if (await choice.getAttribute("aria-expanded") !== "true") await choice.click();
-    const confirm = pane.locator('[data-boundary="confirm-project"]');
-    await expect(confirm).toContainText(beta);
-    await expect(confirm.getByLabel(/파일 읽기/)).toBeChecked();
-    await confirm.getByLabel(/셸 명령/).check();
-    await expect(pane.getByRole("button", { name: "허용하고 기억" })).not.toHaveAttribute("aria-disabled", "true");
-    await confirm.scrollIntoViewIfNeeded();
-  });
-  pane = page.locator(`[data-session-key="${key}"]`).filter({ visible: true }).first();
-  const rememberButton = pane.getByRole("button", { name: /이 프로젝트에서 계속 허용/ });
-  if (await rememberButton.getAttribute("aria-expanded") !== "true") await rememberButton.click();
-  await pane.locator('[data-boundary="confirm-project"]').getByLabel(/셸 명령/).check();
-  const save = pane.getByRole("button", { name: "허용하고 기억" });
-  await expect(save).not.toHaveAttribute("aria-disabled", "true");
-
-  // Keep a second paired browser open on settings through both actions.
-  // No reload, click or navigation in that browser may be needed.
-  const observer = await browser.newPage({ viewport: DESKTOP });
-  await openPrivateBrowser(observer);
-  const mirror = (await projectSettings(observer, project.name)).locator('[data-boundary="project-grants"]');
-  const empty = "계속 허용한 경로가 없습니다.";
-  await expect(mirror).toContainText(empty);
-  await save.click();
-  await expect(save).toHaveCount(0, { timeout: 30_000 });
-  await expect(mirror).toContainText(project.name + " → " + beta);
-
-  // The Project settings show where the boundary holds and what a saved
-  // "always" opens, with its revoke one step away.
+  // The Project settings show what is allowed and where the boundary holds. A
+  // saved "always" of the last Provider opens nothing that is not allowed.
   const settings = async () => {
     const dialog = await projectSettings(page, project.name);
     await expect(dialog.locator('[data-scope="applied"]').first()).toBeVisible();
-    if (open) {
+    return dialog;
+  };
+  await frames(page, "settings", async () => {
+    await page.keyboard.press("Escape");
+    await settings();
+    await expect(allowed(access)).toBeVisible();
+    await access.evaluate((element) => element.scrollIntoView({ block: "center" }));
+  });
+  await page.keyboard.press("Escape");
+  await expect((await settings()).locator('[data-scope="open"]')).toHaveCount(0);
+  await allowed(access).getByRole("button", { name: `${beta} 허락 취소` }).click();
+  await expect(access).toContainText("허락한 프로젝트가 없습니다.");
+  await expect(mirror).toContainText("허락한 프로젝트가 없습니다.");
+  await observer.close();
+  // Taken back, that "always" is what still opens the other Project. Its revoke
+  // is one step away.
+  if (open) {
+    await frames(page, "settings-open", async () => {
+      await page.keyboard.press("Escape");
+      const dialog = await settings();
       await expect(dialog.locator('[data-scope="open"]')).toBeVisible({ timeout: 30_000 });
       const revoke = dialog.locator('[data-boundary="saved-revoke"]').first();
       await expect(revoke).toBeVisible();
       // On a phone the list is below the fold; the frame shows it.
       await revoke.scrollIntoViewIfNeeded();
-    }
-    return dialog;
-  };
-  await frames(page, "settings", async () => {
-    await page.keyboard.press("Escape");
-    const dialog = await settings();
-    const saved = dialog.locator('[data-boundary="project-grants"]');
-    await expect(saved).toContainText(project.name + " → " + beta);
-    await expect(saved).toContainText("셸 명령");
-    await expect(saved).toContainText("파일 읽기·쓰기");
-    await saved.evaluate((element) => element.scrollIntoView({ block: "center" }));
-  });
-  await page.keyboard.press("Escape");
-  const saved = (await settings()).locator('[data-boundary="project-grants"]');
-  await saved.getByRole("button", { name: "철회", exact: true }).click();
-  await expect(saved).toContainText(empty);
-  await expect(mirror).toContainText(empty);
-  await observer.close();
+    });
+  }
 });

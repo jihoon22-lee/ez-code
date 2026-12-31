@@ -729,7 +729,7 @@ func (s *State) projectScopeStatus(p *Provider) (string, string) {
 			return "unverified", p.trustRevokedReason
 		}
 		if p.scopeHook != nil {
-			return "unverified", "이 OpenCode 배포판은 자동 검증 대상이 아닙니다. 경로별 검사 상태는 프로젝트 간 접근 권한에서 확인하세요."
+			return "unverified", "이 OpenCode 배포판은 자동 검증 대상이 아닙니다. 경로별 검사 상태는 프로젝트 설정에서 확인하세요."
 		}
 		return "unverified", "공식 배포 파일로 확인한 OpenCode에서만 자동 확인됩니다. 비고정 바이너리는 Provider 설정에서 보안 경계 적용 신뢰를 켜면 활성화됩니다."
 	case s.savedGrants.status(p.ID) == "open":

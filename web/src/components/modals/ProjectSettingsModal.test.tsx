@@ -178,11 +178,11 @@ it("shows the number of consents lost before removal and uses the existing detac
   answer = ({ url }) => ({ grants: url.endsWith("workspace=w") ? 1 : 3 });
   await open();
   await click("경로 연결 해제");
-  expect(confirmation().textContent).toContain("접근 권한 1건");
+  expect(confirmation().textContent).toContain("허락 1건");
   await click(button("취소", confirmation()));
   await click("등록 해제");
-  expect(confirmation().textContent).toContain("접근 권한 3건");
-  expect(confirmation().textContent).toContain("새로 허용");
+  expect(confirmation().textContent).toContain("허락 3건");
+  expect(confirmation().textContent).toContain("처음처럼 묻습니다");
   await click(button("취소", confirmation()));
   expect(writes()).toEqual([]);
   answer = () => ({ grants: 0 });
