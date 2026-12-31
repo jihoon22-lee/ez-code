@@ -34,6 +34,7 @@ import {
   Terminal,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { paletteFilter, paletteResults, paletteWork, type PaletteSearch } from "../../lib/palette-results";
 import { api } from "../../lib/api";
 import { focusedTab } from "../../lib/pane-layout";
@@ -153,11 +154,13 @@ export function CommandPalette() {
   // Search results that arrive while a row is pressed wait for the release:
   // drawn in between, they move the rows, so the press and the release land
   // on different rows and the click is lost (or opens the row that moved in).
+  // The others are drawn before anything else can happen: React would do it a
+  // little later, and a press can come before that.
   const pressing = useRef(false);
   const heldResults = useRef<(() => void)[]>([]);
   const showResults = (apply: () => void) => {
     if (pressing.current) heldResults.current.push(apply);
-    else apply();
+    else flushSync(apply);
   };
   useEffect(() => {
     if (!open) return;
@@ -169,7 +172,7 @@ export function CommandPalette() {
         if (pressing.current) return;
         const held = heldResults.current;
         heldResults.current = [];
-        for (const apply of held) apply();
+        flushSync(() => { for (const apply of held) apply(); });
       }, 0);
     };
     window.addEventListener("pointerup", release, true);

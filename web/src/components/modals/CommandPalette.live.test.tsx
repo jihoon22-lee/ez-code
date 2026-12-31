@@ -103,6 +103,24 @@ it("holds network hits during pointer selection, then resolves the file in the f
   expect(calls.filter(c => c.url.includes("/search?"))).toHaveLength(2);
 });
 
+it("draws an answer as it arrives, so that no press can come before the rows move", async () => {
+  vi.useFakeTimers();
+  const delayed = pending<unknown>();
+  response = ({ url }) => url.startsWith("/api/search?") ? delayed.promise : url.includes("mode=name") ? { matches: [] } : undefined;
+  await render(<CommandPalette />);
+  await input(query(), "지연");
+  await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+  await act(async () => {
+    const drawn = new Promise<string>((resolve) => {
+      new MutationObserver(() => resolve("drawn")).observe(document.body, { childList: true, subtree: true, characterData: true });
+    });
+    delayed.resolve({ messages: [], messageCoverage: { complete: 1, sessions: 2, characters: 4000 } });
+    // React would draw it when this act() is over, which stands for a later task.
+    await Promise.race([drawn, vi.advanceTimersByTimeAsync(0)]);
+    expect(document.body.textContent).toContain("대화 색인 1/2");
+  });
+});
+
 it("opens the chosen session in the other pane when the selection carries the modifier", async () => {
   const openSession = vi.fn();
   useUI.setState({ openSession });
