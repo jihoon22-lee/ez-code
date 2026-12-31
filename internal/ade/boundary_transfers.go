@@ -22,7 +22,9 @@ import (
 // 409 Ez-Error project-boundary, before any receipt is written, and
 // Ez-Approval names a pending approval. The same card as a permission
 // request answers it (POST /api/sessions/{key}/boundary/{id}); a prompt
-// sent again naming the approval (Grants) is taken once.
+// sent again naming the approval (Grants) is taken once. The browser that has
+// the message answers with it instead (Consent). Content of a Project that the
+// user allows for good is not asked about (project_access.go).
 // The Daemon reads the file itself, through the Workspace's root, as for a
 // reference in the session's own Workspace.
 
@@ -35,10 +37,18 @@ const (
 	sessionResultLimit = 256 << 10
 )
 
+// What the user answers with a message (nativePromptOptions.Consent).
+const (
+	sendOnce     = "once"
+	sendRemember = "remember" // keeps an accessSend for each Project the user was shown
+)
+
 // errProjectBoundary is the refusal of a prompt whose reference needs the
 // user's approval first (codeProjectBoundary); boundaryRefusal carries the
 // approval.
 var errProjectBoundary = errors.New("다른 Project의 내용을 이 세션으로 보내려면 먼저 허락해야 합니다. 요청을 확인하세요.")
+
+var errSendUnsaved = errors.New("허락을 저장하지 못해 메시지를 보내지 않았습니다. 다시 시도하세요.")
 
 type boundaryRefusal struct{ approval string }
 
@@ -106,7 +116,7 @@ func (t *transferStore) prune(now time.Time) {
 func (item transferApproval) matches(ref transferApproval) bool {
 	return item.Session == ref.Session && item.Target == ref.Target && item.Kind == ref.Kind &&
 		item.Value == ref.Value && item.SourceWorkspace == ref.SourceWorkspace &&
-		item.request == ref.request && item.signature == ref.signature
+		item.request == ref.request && item.signature == ref.signature && slices.Equal(item.Items, ref.Items)
 }
 
 // ask coalesces only retries of this exact message, never another draft.
@@ -165,41 +175,45 @@ func (t *transferStore) ask(item transferApproval, notify func(string)) (string,
 	return item.ID, nil
 }
 
-// useAll verifies that every required cross-project transfer has a distinct
-// approved grant in ids, returning the index of the first unapproved item if not.
-// On success, it atomically marks all matched grants as "used" so a prompt with
-// multiple cross-project references never consumes grant #1 while failing on #2.
-func (t *transferStore) useAll(ids []string, refs []transferApproval) (missingIdx int, ok bool) {
-	if len(refs) == 0 {
-		return -1, true
-	}
+// take uses one of the approvals for the message, which needs one for its
+// Items. The user has to have seen all of these as they are, though not each of
+// what was shown is still asked about. With answered, the message itself brings
+// the answer to a pending one. The same message may come again: its receipt lets
+// it through to Native once.
+func (t *transferStore) take(ids []string, message transferApproval, answered bool) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.prune(time.Now())
-	matched := make([]*transferApproval, len(refs))
-	usedIDs := make(map[string]bool, len(refs))
-	for i, ref := range refs {
-		var hit *transferApproval
-		for _, id := range ids {
-			if usedIDs[id] {
-				continue
-			}
-			item := t.items[id]
-			if item != nil && item.Status == "approved" && item.matches(ref) {
-				hit = item
-				usedIDs[id] = true
-				break
-			}
+	for _, id := range ids {
+		item := t.items[id]
+		if item == nil || item.Session != message.Session || item.request != message.request ||
+			item.Status != "approved" && item.Status != "used" && !(answered && item.Status == "pending") {
+			continue
 		}
-		if hit == nil {
-			return i, false
+		unseen := func(part transferPart) bool { return !slices.Contains(item.Items, part) }
+		if len(message.Items) > 0 && (item.signature != message.signature || slices.ContainsFunc(message.Items, unseen)) {
+			continue
 		}
-		matched[i] = hit
-	}
-	for _, item := range matched {
 		item.Status = "used"
+		return true
 	}
-	return -1, true
+	return false
+}
+
+// shown are the Projects that an approval of this message names, unless it was
+// refused or is out of date. What their files hold may have changed since: the
+// user allows these Projects, not a file.
+func (t *transferStore) shown(id string, message transferApproval) (projects []string) {
+	item, ok := t.get(message.Session, id)
+	if !ok || item.request != message.request || item.Status != "pending" && item.Status != "approved" && item.Status != "used" {
+		return nil
+	}
+	for _, part := range item.Items {
+		if !slices.Contains(projects, part.Target) {
+			projects = append(projects, part.Target)
+		}
+	}
+	return projects
 }
 
 func (t *transferStore) get(session, id string) (transferApproval, bool) {
@@ -339,11 +353,11 @@ func (s *State) transferCurrent(ctx context.Context, row Session, item transferA
 func (s *State) nativeInput(ctx context.Context, p *Provider, row Session, opt nativePromptOptions, request, text, attachmentHash string, partialResults *int) (obj, string, error) {
 	own := opt
 	own.References = nil
-	if len(opt.Grants) > 8 {
+	if len(opt.Grants) > 8 || opt.Consent != "" && (len(opt.Grants) != 1 || opt.Consent != sendOnce && opt.Consent != sendRemember) {
 		return nil, "", errNativeInput
 	}
 	var files []any
-	var needed []transferPart
+	var foreign []transferPart
 	var pending []deferredReference
 	for _, ref := range opt.References {
 		if ref.Kind != "session" && ref.Kind != "file" && ref.Workspace == p.workspaceID {
@@ -384,7 +398,7 @@ func (s *State) nativeInput(ctx context.Context, p *Provider, row Session, opt n
 			*partialResults++
 		}
 		if project.ID != row.Project {
-			needed = append(needed, part)
+			foreign = append(foreign, part)
 			if ref.Kind == "file" {
 				pending = append(pending, deferredReference{len(files), part, ws.Directory})
 			}
@@ -393,40 +407,65 @@ func (s *State) nativeInput(ctx context.Context, p *Provider, row Session, opt n
 	}
 	// A pending transfer cannot silently become a local attachment when
 	// a nested registration is removed between approval and submission.
-	if len(opt.Grants) > 0 && len(needed) == 0 {
+	if len(opt.Grants) > 0 && len(foreign) == 0 {
 		return nil, "", &referenceProblem{http.StatusConflict, "전달할 자료의 소속이 변경되었습니다. 다시 선택하세요."}
 	}
 	body, command, err := p.nativeInput(ctx, own)
 	if err != nil || len(files) == 0 {
 		return body, command, err
 	}
-	if len(needed) > 0 {
-		first := needed[0]
-		stamps := make([]string, len(needed))
-		for i, part := range needed {
+	if len(foreign) > 0 {
+		stamps := make([]string, len(foreign))
+		for i, part := range foreign {
 			stamps[i] = part.digest
 		}
-		batch := transferApproval{
-			Session: row.Key, Kind: first.Kind, Value: first.Value, SourceWorkspace: first.SourceWorkspace,
-			Target: first.Target, TargetName: first.TargetName, SourceName: first.SourceName,
-			Items: needed, request: request, Preview: clippedText(text, 160),
-			signature: handoffDigest([]any{row.storedKey(), row.Project, row.Workspace, row.Model, row.Agent, row.Variant, text, attachmentHash, opt.Delivery, opt.References, needed, stamps, body, files}),
+		message := transferApproval{
+			Session: row.Key, request: request, Preview: clippedText(text, 160),
+			signature: handoffDigest([]any{row.storedKey(), row.Project, row.Workspace, row.Model, row.Agent, row.Variant, text, attachmentHash, opt.Delivery, opt.References, foreign, stamps, body, files}),
 		}
-		if _, ok := s.transfers.useAll(opt.Grants, []transferApproval{batch}); !ok {
-			id, err := s.transfers.ask(batch, s.transferChanged)
-			if err != nil {
-				return nil, "", err
-			}
-			s.transferChanged(row.Key)
-			return nil, "", &boundaryRefusal{id}
+		if err := s.allowedToSend(ctx, row, opt, message, foreign); err != nil {
+			return nil, "", err
 		}
-		s.transferChanged(row.Key)
 		if err := s.fillApprovedFiles(ctx, row, pending, files); err != nil {
 			return nil, "", err
 		}
 	}
 	body["files"] = append(rows(body["files"]), files...)
 	return body, command, nil
+}
+
+// allowedToSend lets the parts of a message that are of other Projects through
+// when the user allows them: for good, for this message, or in it. Of the rest it
+// asks the user, and the message is refused with the approval to answer.
+func (s *State) allowedToSend(ctx context.Context, row Session, opt nativePromptOptions, message transferApproval, foreign []transferPart) error {
+	if opt.Consent == sendRemember {
+		if shown := s.transfers.shown(opt.Grants[0], message); len(shown) > 0 {
+			if err := s.allowAccess(ctx, row.Project, accessSend, shown...); err != nil {
+				return errSendUnsaved
+			}
+		}
+	}
+	for _, part := range foreign {
+		if !s.projectScope.allowed(row.Project, part.Target, accessSend) {
+			message.Items = append(message.Items, part)
+		}
+	}
+	if s.transfers.take(opt.Grants, message, opt.Consent != "") {
+		s.transferChanged(row.Key)
+		return nil
+	}
+	if len(message.Items) == 0 {
+		return nil
+	}
+	first := message.Items[0]
+	message.Kind, message.Value, message.SourceWorkspace, message.SourceName = first.Kind, first.Value, first.SourceWorkspace, first.SourceName
+	message.Target, message.TargetName = first.Target, first.TargetName
+	id, err := s.transfers.ask(message, s.transferChanged)
+	if err != nil {
+		return err
+	}
+	s.transferChanged(row.Key)
+	return &boundaryRefusal{id}
 }
 
 type referenceSource struct {
@@ -542,6 +581,10 @@ func refuseBoundary(w http.ResponseWriter, err error) bool {
 	var problem *referenceProblem
 	if errors.As(err, &problem) {
 		http.Error(w, problem.message, problem.status)
+		return true
+	}
+	if errors.Is(err, errSendUnsaved) {
+		refuseWithCode(w, codeAccessUnsaved, err.Error(), http.StatusConflict)
 		return true
 	}
 	var refusal *boundaryRefusal

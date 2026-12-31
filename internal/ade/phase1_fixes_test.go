@@ -133,34 +133,8 @@ func TestV2ExecutionToolAcceptsPiOMPTimestamps(t *testing.T) {
 	}
 }
 
-func TestBoundaryTransferMultiRefAndCapacityAfterUse(t *testing.T) {
+func TestSettledTransfersLeaveRoomForNewOnes(t *testing.T) {
 	var ts transferStore
-	ref1 := transferApproval{Session: "s1", Kind: "file", Value: "a.go", SourceWorkspace: "ws-b", Target: "p-b"}
-	ref2 := transferApproval{Session: "s1", Kind: "file", Value: "b.go", SourceWorkspace: "ws-b", Target: "p-b"}
-
-	id1, err := ts.ask(ref1, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := ts.answer("s1", id1, "once"); !ok {
-		t.Fatal("failed to approve id1")
-	}
-	// Asking with [ref1, ref2] when only ref1 is approved must NOT consume id1.
-	if missing, ok := ts.useAll([]string{id1}, []transferApproval{ref1, ref2}); ok || missing != 1 {
-		t.Fatalf("expected missing index 1, got missing=%d ok=%v", missing, ok)
-	}
-	// Approve ref2 and retry with [id1, id2] -> both succeed atomically.
-	id2, err := ts.ask(ref2, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := ts.answer("s1", id2, "once"); !ok {
-		t.Fatal("failed to approve id2")
-	}
-	if missing, ok := ts.useAll([]string{id1, id2}, []transferApproval{ref1, ref2}); !ok || missing != -1 {
-		t.Fatalf("expected both grants to succeed atomically, got missing=%d ok=%v", missing, ok)
-	}
-
 	// Settling > transferLimit (64) approvals must NOT block new pending requests.
 	for i := range transferLimit + 10 {
 		r := transferApproval{Session: "s1", Kind: "file", Value: fmt.Sprintf("f%d.go", i), SourceWorkspace: "ws-b", Target: "p-b"}
