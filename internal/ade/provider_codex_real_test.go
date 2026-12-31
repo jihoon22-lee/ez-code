@@ -1147,6 +1147,45 @@ func TestRealCodexManagesSessions(t *testing.T) {
 	}
 }
 
+// A name can be given while the session works. The turn goes on, and the name is
+// still there after a restart.
+func TestRealCodexTakesANameDuringItsTurn(t *testing.T) {
+	model := newCodexFixture(t, func(user string, step int) []obj {
+		if step == 0 {
+			return []obj{codexCalls("exec_command", obj{"cmd": "sleep 2; echo rested", "yield_time_ms": 30000})}
+		}
+		return []obj{codexSays("Answer to " + user)}
+	})
+	c := startRealCodex(t, model, "model = \"gpt-5.5\"\nsandbox_mode = \"workspace-write\"\n")
+	sid := c.create(codexDefault, "gpt-5.5")
+	c.send(sid, "msg_work", "RUN work")
+	c.until("the command", func(typ string, _ obj) bool { return typ == "session.tool.called" })
+	const name = "일하는 중에 바꾼 이름"
+	if _, err := c.p.call(t.Context(), "PATCH", c.p.sessionPath(sid), obj{"title": name}); err != nil {
+		t.Fatal(err)
+	}
+	if how := c.ends(sid); how != "succeeded" {
+		t.Fatalf("the renamed run: %s", how)
+	}
+	if got := codexOutline(c.messages(sid)); !strings.Contains(got, "[tool shell completed]") || !strings.Contains(got, "Answer to RUN work") {
+		t.Errorf("the turn did not go on as it was:\n%s", got)
+	}
+	title := func() any {
+		res, err := c.p.call(t.Context(), "GET", c.p.sessionPath(sid), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return object(c.p.unwrap(res))["title"]
+	}
+	if got := title(); got != name {
+		t.Errorf("title = %v", got)
+	}
+	c.restart()
+	if got := title(); got != name {
+		t.Errorf("title after a restart = %v", got)
+	}
+}
+
 func TestRealCodexShowsItsSubagents(t *testing.T) {
 	model := newCodexFixture(t, func(user string, step int) []obj {
 		switch {
