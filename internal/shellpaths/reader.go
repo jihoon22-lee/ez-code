@@ -3,6 +3,7 @@
 package shellpaths
 
 import (
+	"log"
 	"maps"
 	"os"
 	"path/filepath"
@@ -45,6 +46,39 @@ type Result struct {
 // Read tells which folders a command works in, given the parts of it that are
 // asked about.
 func Read(place Place, parts []string) Result {
+	select {
+	case reading <- struct{}{}:
+	default:
+		return Result{Unknown: true}
+	}
+	answer := make(chan Result, 1)
+	go func() {
+		out := Result{Unknown: true}
+		defer func() {
+			// The text comes from an agent. Whatever it does to the parser, the
+			// command is asked about and the Daemon goes on.
+			if failure := recover(); failure != nil {
+				log.Printf("a command could not be read: %v", failure)
+			}
+			<-reading
+			answer <- out
+		}()
+		out = read(place, parts)
+	}()
+	select {
+	case out := <-answer:
+		return out
+	case <-time.After(2 * maxTime):
+		// It has its own limits, but a folder can be on a disk that does not
+		// answer.
+		return Result{Unknown: true}
+	}
+}
+
+// reading holds those that go on, so that such a disk stops no more than these.
+var reading = make(chan struct{}, 64)
+
+func read(place Place, parts []string) Result {
 	var out Result
 	r := reader{out: &out, place: place, until: time.Now().Add(maxTime), listed: map[string]map[string]os.FileMode{}, known: map[string]bool{}, written: map[string]string{}}
 	r.request(parts)
@@ -60,9 +94,11 @@ func Read(place Place, parts []string) Result {
 type reader struct {
 	out   *Result
 	place Place
-	// steps, depth and until keep a command from being made to take long.
+	// steps, depth and until keep a command from being made to take long. spent
+	// is set once a limit was reached: what comes after it was not read.
 	steps, depth int
 	until        time.Time
+	spent        bool
 	flow
 	// written is what the command puts into files. It can run them after that.
 	written map[string]string
@@ -287,13 +323,16 @@ func clipped(text string, limit int) string {
 	return text[:limit] + "…"
 }
 
+// giveUp notes that not all of the command was read.
+func (r *reader) giveUp() { r.out.Unknown, r.spent = true, true }
+
 // use notes a path.
 func (r *reader) use(path string) {
 	if r.known[path] {
 		return
 	}
 	if strings.IndexByte(path, 0) >= 0 || len(path) > 4096 || len(r.out.Paths) >= maxPaths {
-		r.out.Unknown = true
+		r.giveUp()
 		return
 	}
 	r.known[path] = true
@@ -304,13 +343,13 @@ func (r *reader) step() bool {
 	if r.steps++; r.steps <= maxSteps && time.Now().Before(r.until) {
 		return true
 	}
-	r.out.Unknown = true
+	r.giveUp()
 	return false
 }
 
 func (r *reader) enter() bool {
 	if r.depth >= maxDepth {
-		r.out.Unknown = true
+		r.giveUp()
 		return false
 	}
 	r.depth++
@@ -320,7 +359,7 @@ func (r *reader) enter() bool {
 // script follows a text that a shell reads.
 func (r *reader) script(st *state, text string, io stdio) (ok, failed *state) {
 	if len(text) > maxText || !r.enter() {
-		r.out.Unknown = true
+		r.giveUp()
 		return st, st
 	}
 	defer func() { r.depth-- }()
@@ -769,30 +808,47 @@ func (r *reader) call(st *state, call *syntax.CallExpr, io stdio) (ok, failed *s
 	// The words are read before the assignments in front of them count.
 	r.views(st, nodesOf(call.Args), func(v *view) {
 		v.io = io
-		yes, no := r.invoke(v, env, v.args(call.Args))
+		yes, no := r.invoke(v, env, v.args(call.Args), asWritten)
 		ok, failed = r.join(ok, yes), r.join(failed, no)
 	})
 	return ok, failed
 }
 
+// What the name of a program can mean depends on what starts it.
+const (
+	asWritten = iota // a function, a builtin or a program
+	asBuiltin        // behind "command" and "builtin": not a function
+	asProgram        // behind another program, or with its path: only a program
+)
+
 // invoke follows one program or builtin with the arguments it gets. env has
 // what a script that it starts can see.
-func (r *reader) invoke(v *view, env *state, args []argument) (ok, failed *state) {
-	ok, failed = r.started(v, env, args)
-	if len(args) > 1 && args[0].text == "exec" && !r.execfail {
-		return nil, nil // it takes the place of the shell
+func (r *reader) invoke(v *view, env *state, args []argument, as int) (ok, failed *state) {
+	if !r.step() {
+		return v.st, v.st
+	}
+	replaces := len(args) > 0 && args[0].text == "exec" && !r.execfail
+	v, args, as = v.unwrap(args, as)
+	if len(args) == 0 {
+		return v.st, v.st
+	}
+	if as != asWritten {
+		env = &state{vars: env.vars, dirs: env.dirs, been: env.been}
+	}
+	if as == asProgram {
+		// Whatever it does to itself, this shell stays as it is.
+		r.apart(func() { r.started(v, env, args) })
+		ok, failed = v.st, v.st
+	} else {
+		ok, failed = r.started(v, env, args)
+	}
+	if replaces && !marked(args[0].text) {
+		return nil, nil // it takes the place of this shell
 	}
 	return ok, failed
 }
 
 func (r *reader) started(v *view, env *state, args []argument) (ok, failed *state) {
-	if !r.step() {
-		return v.st, v.st
-	}
-	v, args = v.unwrap(args)
-	if len(args) == 0 {
-		return v.st, v.st
-	}
 	st, name, rest := v.st, args[0].text, args[1:]
 	if marked(name) {
 		v.operand(args[0])
@@ -801,7 +857,7 @@ func (r *reader) started(v *view, env *state, args []argument) (ok, failed *stat
 		v.path(name)
 		inside := v.fixed()
 		inside.set("@", listValue(fieldTexts(rest)))
-		v.runs(name, inside)
+		v.follow(args[0], inside)
 		name = filepath.Base(name)
 	} else if bodies := env.funcs[name]; len(bodies) > 0 {
 		return r.function(v, env, bodies, rest)
@@ -815,7 +871,7 @@ func (r *reader) started(v *view, env *state, args []argument) (ok, failed *stat
 		return next, st
 	case "exit", "return", "break", "continue":
 		// With an argument that it does not take, the shell goes on.
-		stays := len(rest) > 1 || len(rest) == 1 && !marked(rest[0].text) && strings.Trim(rest[0].text, "0123456789") != ""
+		stays := len(rest) > 1 || len(rest) == 1 && (rest[0].text == "" || strings.Trim(rest[0].text, "0123456789") != "")
 		switch name {
 		case "exit":
 		case "return":
@@ -843,14 +899,7 @@ func (r *reader) started(v *view, env *state, args []argument) (ok, failed *stat
 			return r.script(st, text, v.io)
 		}
 	case "source", ".":
-		for _, field := range rest[:min(1, len(rest))] {
-			v.operand(field)
-			v.runs(field.text, v.fixed())
-		}
-		// The file can set every name there is.
-		next := st.clone()
-		next.vars = map[string][]expand.Variable{}
-		return next, st
+		return r.sourced(v, rest)
 	case "trap":
 		if len(rest) > 0 && !marked(rest[0].text) && rest[0].text != "-" {
 			r.apart(func() { r.script(st, rest[0].text, stdio{}) })
@@ -876,6 +925,35 @@ func (r *reader) started(v *view, env *state, args []argument) (ok, failed *stat
 		v.io.out.print(v.printed(name, rest))
 	}
 	return st, st
+}
+
+// sourced follows a file that this shell reads. It can set every name there
+// is. Where it goes is only known when the command has written it.
+func (r *reader) sourced(v *view, args []argument) (ok, failed *state) {
+	for len(args) > 0 && len(args[0].text) > 1 && args[0].text[0] == '-' {
+		if args[0].text == "-p" && len(args) > 1 {
+			args = args[1:]
+		}
+		args = args[1:]
+	}
+	next := v.st.clone()
+	next.vars = map[string][]expand.Variable{}
+	if len(args) == 0 {
+		return next, v.st
+	}
+	v.operand(args[0])
+	inside := v.fixed()
+	if len(args) > 1 {
+		inside.set("@", listValue(fieldTexts(args[1:])))
+	}
+	outer := r.left
+	r.left = nil
+	r.calls++ // "return" ends the file
+	ok, failed = v.follow(args[0], inside)
+	r.calls--
+	end := r.join(append(r.left, next, ok, failed)...)
+	r.left = outer
+	return end, end
 }
 
 func (r *reader) function(v *view, env *state, bodies []*syntax.Stmt, args []argument) (ok, failed *state) {

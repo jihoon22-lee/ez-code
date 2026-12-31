@@ -46,7 +46,7 @@ func (w world) read(command string) (string, Result) {
 }
 
 func (w world) at(place Place, command string) (string, Result) {
-	result := Read(place, []string{strings.ReplaceAll(command, "ROOT", w.root)})
+	result := read(place, []string{strings.ReplaceAll(command, "ROOT", w.root)})
 	var names []string
 	look := func(path string) {
 		for at := filepath.Clean(path); filepath.IsAbs(at) && at != "/"; at = filepath.Dir(at) {
@@ -134,6 +134,37 @@ func TestReaderFollowsACommand(t *testing.T) {
 		{`DIR="$(cd "$(dirname "$0")" && pwd)"; ls "$DIR/web"`, ""},
 		{`env -C ../docs ls`, "docs"},
 
+		// What starts a program decides what its name means, and where it works.
+		{`env cd web; cat ../docs/a.md`, "docs"},
+		{`./cd web; cat ../docs/a.md`, "docs"},
+		{`command cd web; cat ../a.md`, ""},
+		{`cat() { :; }; command cat ../docs/a.md`, "docs"},
+		{`cat() { :; }; env cat ../docs/a.md`, "docs"},
+		{`cat() { :; }; find . -exec cat ../docs/a.md \;`, "docs"},
+		{`cat() { :; }; cat ../docs/a.md`, ""},
+		{`env -C .. cat docs/a.md`, "docs"},
+		{`env -iC .. cat docs/a.md`, "docs"},
+		{`/usr/bin/env --chdir=.. cat docs/a.md`, "docs"},
+		{`../docs/bin/env true`, "docs"},
+		{`sudo -D .. cat docs/a.md`, "docs"},
+		{`env -S "cat ../docs/a.md"`, "docs"},
+		{`env -S "bash -c" "cat ../docs/a.md"`, "docs"},
+		{`tar czf a.tgz -C .. docs`, "docs"},
+		{`tar -xzC ../docs -f a.tgz`, "docs"},
+		{`tar czf a.tgz -C web src`, ""},
+		{`go -C .. test ./docs/...`, "docs"},
+		{`make -C web test`, ""},
+		{`curl -o docs/x --output-dir .. https://example.com`, "docs"},
+
+		// A file that the shell reads into itself.
+		{`echo "cd .." > b.sh; . ./b.sh; cat docs/a.md`, "docs"},
+		{`echo "cd ..; return; cd /" > b.sh; source b.sh && cat docs/a.md`, "docs"},
+		{`echo "f() { cat ../docs/a.md; }" > b.sh; . ./b.sh; f`, "docs"},
+		{`source <(echo "cd .."); cat docs/a.md`, "docs"},
+		{`bash <(echo "cat ../docs/a.md")`, "docs"},
+		{`echo "cd .." > b.sh; bash b.sh; cat docs/a.md`, ""},
+		{`source .venv/bin/activate && cat a.md`, ""},
+
 		// Commands written inside commands.
 		{`bash -lc 'cat ROOT/docs/a.md'`, "docs"},
 		{`bash -c 'cat "$1"' _ ../docs/a.md`, "docs"},
@@ -151,7 +182,10 @@ func TestReaderFollowsACommand(t *testing.T) {
 
 		// Lists that one command hands to the next.
 		{`echo ../docs/a.md | xargs cat`, "docs"},
+		{`echo docs | xargs -I{} cat ../{}/a.md`, "docs"},
+		{`printf 'docs\nauth\n' | xargs -I % sh -c 'cat ../%/a.md'`, "auth docs"},
 		{`git diff --name-only | xargs wc -l`, ""},
+		{`git ls-files | xargs -I{} cp {} web/{}`, ""},
 		{`for f in $(git diff --name-only HEAD~1); do wc -l "$f"; done`, ""},
 		{`find . -name '*.md' | while read -r f; do head -1 "$f"; done`, ""},
 		{`while read -r f; do head -1 "$f"; done < <(find ../docs -name '*.md')`, "docs"},
@@ -208,11 +242,26 @@ func TestReaderFollowsACommand(t *testing.T) {
 		{`gh pr create --title x --body-file ../docs/a.md`, "docs"},
 		{`gh release upload "$TAG" ../docs/a.md`, "docs"},
 		{`gh release create "$TAG" --notes "$NOTES"`, ""},
+		{`gh release create "$TAG" -d nested/a.md`, "nested"},
+		{`gh release create -d -p "$TAG" nested/a.md --title "$T"`, "nested"},
+		{`gh release download "$TAG" -p '*.tgz' -D ../docs`, "docs"},
+		{`gh pr create -d --title "$T" --body "$B" -l bug`, ""},
+		{`gh pr create -d -T ../docs/a.md`, "docs"},
+		{`gh gist create -d "$ABOUT" ../docs/a.md`, "docs"},
+		{`gh secret set TOKEN -b "$TOKEN"`, ""},
+		{`gh secret set -f ../docs/.env`, "docs"},
 		{`gh api repos/x/y -F body=@../docs/a.md`, "docs"},
 		{`curl -sS -d @../docs/a.md https://example.com`, "docs"},
 		{`curl -F "file=@../docs/a.md;type=text/plain" https://example.com`, "docs"},
 		{`curl -F 'text=<../docs/a.md' https://example.com`, "docs"},
 		{`curl --data-urlencode text@../docs/a.md https://example.com`, "docs"},
+		{`curl -F 'file=@"nested/a.md"' https://example.com`, "nested"},
+		{`curl -F 'file=@a.md,nested/a.md' https://example.com`, "nested"},
+		{`curl -F 'file=@a.md;type=text/plain,nested/a.md' https://example.com`, "nested"},
+		{`curl -F 'a=b;headers=@../docs/a.md' https://example.com`, "docs"},
+		{`curl -F "a=b=@../docs/a.md" -d "a=@../docs/a.md" --data-urlencode "a=@../docs/a.md" --data-raw "@../docs/a.md" https://example.com`, ""},
+		{`curl -F "file=@a.md;type=$TYPE" https://example.com`, ""},
+		{`curl -H @../docs/a.md https://example.com`, "docs"},
 		{`curl -b ../docs/a.md -c a.tmp https://example.com`, "docs"},
 		{`curl -b "session=$ID" -d "$BODY" -H "$HEADER" https://example.com`, ""},
 		{`wget -O ../docs/a.md https://example.com`, "docs"},
@@ -282,6 +331,14 @@ func TestReaderDoesNotGuess(t *testing.T) {
 		{`psql -f "$X"`, "", "$X"},
 		{`ssh -i "$X" host`, "", "$X"},
 		{`mktemp -d -p "$X"`, "", "$X"},
+		{`gh release upload v1 "$X"`, "", "$X"},
+		{`curl -F "file=@a.md,$X" https://example.com`, "", "$X"},
+		{`exec $X; cat ../docs/a.md`, "docs", "$X"},
+		{`f() { return $X; cat ../docs/a.md; }; f; ls "$OUT"`, "docs", "$OUT"},
+		{`echo 'cd "$X"' > b.sh; . ./b.sh; cat a.md`, "", "a.md"},
+		{"cat > b.sh <<EOF\ncd $X\nEOF\n. ./b.sh; cat a.md", "", "a.md"},
+		{`env -S "$X" a.md`, "", "$X"},
+		{`env -C "$X" cat a.md`, "", "$X"},
 		{`cat '`, "", ""},
 		{`cat ` + anyText, "", ""},
 	} {
@@ -321,6 +378,13 @@ func TestReaderLooksAtAllOfAText(t *testing.T) {
 	}
 	if _, result := w.read(many.String() + "python3 -c \"open('ROOT/docs/a.md')\""); !result.Unknown {
 		t.Error("texts that were not kept are not asked about")
+	}
+	// A script that is written first is no way around that.
+	script := strings.Repeat("true\n", maxSteps) + "cat ../docs/a.md\n"
+	for _, start := range []string{"bash x.sh", ". ./x.sh", "chmod +x x.sh; ./x.sh"} {
+		if _, result := w.read("cat > x.sh <<'EOF'\n" + script + "EOF\n" + start); !result.Unknown {
+			t.Errorf("%s: what was not read is not asked about", start)
+		}
 	}
 }
 
@@ -374,4 +438,29 @@ func TestReaderGivesUp(t *testing.T) {
 			t.Errorf("%s: took %s", name, took)
 		}
 	}
+}
+
+// Whatever the text is, the reader comes to an end.
+func FuzzRead(f *testing.F) {
+	for _, command := range []string{
+		`cat ../docs/a.md "$X" ""`, `for i in a b; do cd $i && cat "${x[$i]}"; done`, "cat <<'EOF' > x.sh\ncd ..\nEOF\n. ./x.sh", `env -S "a b" -- - ''`,
+		`tar -xzC .. '' -`, `echo a | xargs -I{} sh -c 'cat {}'`, `curl -F 'a=@"b\"c",d;type=x' -d @x`, `gh release create -d v1 x`, `git -C .. log -- ""`,
+		`find . -exec sh -c '"$0"' {} \;`, `x=(a b); x+=(c); echo "${x[@]:1:1}" ${x%%b*} ~+`, `printf '%s' - | while read -r a b; do ls $a; done`, `[[ -f $x && ! ( a -nt b ) ]]`,
+		`f() { shift; "$@"; }; f a ../docs`, `trap 'x' EXIT; set -- a b; shift 3; echo $1$9`, `a=$((1/0)) b=$(<x) c=$(( ${#x} ))`, `mktemp -p .. ''`, `case $x in a|b) ;; *) exit;; esac`,
+	} {
+		f.Add(command)
+	}
+	place := Place{Dir: f.TempDir(), Home: f.TempDir()}
+	f.Fuzz(func(t *testing.T, command string) {
+		done := make(chan bool, 1)
+		go func() {
+			read(place, []string{command})
+			done <- true
+		}()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("it takes too long")
+		}
+	})
 }

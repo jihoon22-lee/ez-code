@@ -36,7 +36,12 @@ func TestReaderGoesOnWhereBashDoes(t *testing.T) {
 		`for i in 1; do (break; MARK); done`, `for i in 1; do break | cat; MARK; done`,
 		`f() { (return; true); MARK; }; f`, `f() { x=$(return); MARK; }; f`, `f() { return | cat; MARK; }; f`,
 		`bash -c "return; MARK"`, `f() { bash -c "return; MARK"; }; f`, `echo "return; MARK" | bash`, `(exit); MARK`, `exit | cat; MARK`,
-		`exit & MARK`, `x=$(exit 1); MARK`, `exit abc || MARK`,
+		`exit & MARK`, `x=$(exit 1); MARK`, `exit abc || MARK`, `exit ""; MARK`, `x=abc; exit $x; MARK`,
+
+		// Names that mean something else to the program that starts them.
+		`exec -c; MARK`, `exec --; MARK`, `exec -a name; MARK`, `command exec; MARK`, `exec $NOTHING; MARK`,
+		`./exit; MARK`, `env exit; MARK`, `timeout 5 exit; MARK`, `nohup return; MARK`, `f() { env return; MARK; }; f`,
+		`for i in 1; do env break; MARK; done`, `for i in 1; do ./continue; MARK; done`, `echo 1 | xargs exit; MARK`,
 
 		// Commands that fail.
 		`true > /nonexistent/x || MARK`, `: > /nonexistent/x || MARK`, `true < /nonexistent/x || MARK`, `{ true; } 2> /nonexistent/x || MARK`,
@@ -52,6 +57,8 @@ func TestReaderGoesOnWhereBashDoes(t *testing.T) {
 		// Files that the command writes and then starts.
 		"cat > a.sh <<'EOF'\nMARK\nEOF\nbash a.sh", `echo "MARK" > a.sh; bash ./a.sh`, `echo "MARK" > a.sh; source ./a.sh`, `echo "MARK" > a.sh; . ./a.sh`,
 		"printf '#!/bin/sh\\nMARK\\n' > b.sh; chmod +x b.sh; ./b.sh", `echo "MARK" | tee a.sh > /dev/null; sh a.sh`, `{ echo "true"; echo "MARK"; } > a.sh; bash a.sh`,
+		`echo "return; exit" > a.sh; . ./a.sh; MARK`, `echo "MARK; exit" > a.sh; . ./a.sh`, `echo "return" > a.sh; f() { . ./a.sh; MARK; }; f`,
+		`bash <(echo "MARK")`, `source <(echo "MARK")`, `echo exit > a.sh; bash a.sh; MARK`,
 		`echo "true" > a.sh; echo "MARK" >> a.sh; bash a.sh`, `echo 'cat "$1" >/dev/null; MARK' > a.sh; bash a.sh a.md`, `echo "MARK" > "$PWD/a.sh"; bash web/../a.sh`,
 	} {
 		if !reached(command) {
@@ -70,6 +77,7 @@ func TestReaderGoesOnWhereBashDoes(t *testing.T) {
 	for _, command := range []string{
 		`exit; MARK`, `exit 1; MARK`, `true && exit; MARK`, `f() { return; MARK; }; f`, `f() { exit; }; f; MARK`, `for i in 1 2; do break; MARK; done`,
 		`for i in 1 2; do continue; MARK; done`, `f() { eval "return; MARK"; }; f`, `true || MARK`, `false && MARK`, `exec true; MARK`, `(exit; MARK)`,
+		`command exit; MARK`, `builtin exit; MARK`, `exec cd web; MARK`, `exec env true; MARK`,
 	} {
 		if reached(command) {
 			t.Errorf("%s: Bash goes on", command)

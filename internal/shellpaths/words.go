@@ -547,24 +547,34 @@ func (v *view) absolute(path string) string {
 	return filepath.Join(v.dir, path)
 }
 
-// runs looks at a file that is started, or given to an interpreter, when the
-// command has written it itself. inside is the state a shell would read it in,
-// nil for another interpreter. Files that were there before are not read, so
-// what this one leaves open is not asked about either.
-func (v *view) runs(path string, inside *state) {
-	text := v.r.written[v.absolute(path)]
+// follow goes through a script that the command makes itself, and gives the
+// states after it. inside is the state a shell would read it in, nil for
+// another interpreter. Files that were there before are not read, so what this
+// one leaves open is not asked about either.
+func (v *view) follow(file argument, inside *state) (ok, failed *state) {
+	text := v.r.written[v.absolute(file.text)]
+	if file.word != nil {
+		if printed, nested := v.printedInto(file.word); nested {
+			text = printed // "<(command)"
+		}
+	}
 	if text == "" {
-		return
+		return nil, nil
 	}
 	first, _, _ := strings.Cut(text, "\n")
 	if inside == nil || marked(text) || strings.HasPrefix(first, "#!") && !strings.Contains(first, "sh") {
-		v.program(text)
-		return
+		if v.program(text); inside == nil {
+			return nil, nil
+		}
+		somewhere := inside.clone()
+		somewhere.dirs = []string{""}
+		return somewhere, somewhere
 	}
 	out := v.r.out
 	unknown, expression := out.Unknown, out.Expression
-	v.r.apart(func() { v.r.script(inside, text, stdio{}) })
-	out.Unknown, out.Expression = unknown, expression
+	ok, failed = v.r.script(inside, text, stdio{})
+	out.Unknown, out.Expression = unknown || v.r.spent, expression
+	return ok, failed
 }
 
 // isDevice is true for what looks like a file and is none.
@@ -619,8 +629,8 @@ func (v *view) literal(text string) {
 	if name, value, found := strings.Cut(text, "="); found && !strings.Contains(name, "/") {
 		text = value
 	}
-	if strings.ContainsAny(text, ":,=") {
-		for _, part := range strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune(":,=", r) }) {
+	if strings.ContainsAny(text, ":,=@") {
+		for _, part := range strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune(":,=@", r) }) {
 			if home, ok := strings.CutPrefix(part, "~/"); ok && v.r.place.Home != "" {
 				v.path(v.r.place.Home + "/" + home)
 			} else if strings.HasPrefix(part, "/") || strings.HasPrefix(part, "./") || strings.HasPrefix(part, "../") {
@@ -661,7 +671,7 @@ func (r *reader) mention(text string) {
 		return
 	}
 	if len(r.out.Texts) >= 256 {
-		r.out.Unknown = true
+		r.giveUp()
 		return
 	}
 	r.out.Texts = append(r.out.Texts, text)
