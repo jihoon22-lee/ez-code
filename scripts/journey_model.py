@@ -23,7 +23,8 @@ The progress suite (scripts/progress-test.py) adds:
   delegate   two agents at once, each asked for `errand`, then the answer
   hand       one agent, asked for `approval`, then the answer
   linger     two agents at once, each asked for `sleep`, then the answer
-  errand     a shell command that takes two seconds, then the answer
+  errand     a shell command that waits for a file named after the nonce,
+             half a minute at most, then the answer
   todo       a list of two items, taken from open to done in three calls
   planned    the same list around a command that waits for a file named
              after the nonce, then the answer
@@ -45,6 +46,8 @@ the tool names offered. Request and response bodies are never written out.
 """
 
 import json
+import select
+import socket
 import threading
 import time
 from collections import Counter
@@ -68,7 +71,8 @@ WORK_COMMAND = "for i in 1 2 3 4; do echo line $i; sleep 1; done"
 HOLD_PRINTS = "printed-before-open"
 HOLD_COMMAND = f"echo {HOLD_PRINTS}; until [ -e {{name}}.go ]; do sleep 0.2; done"
 WORK_FILE = "progress.txt"
-ERRAND_COMMAND = "sleep 2; echo errand"
+# Works until the check has seen it; {name} is the errand's nonce.
+ERRAND_COMMAND = "for i in $(seq 150); do [ -e {name}.go ] && break; sleep 0.2; done; echo errand"
 # What the agents of a prompt are asked for, and their names.
 ERRANDS = {"delegate": ("errand", ("one", "two")), "hand": ("approval", ("one",)), "linger": ("sleep", ("one", "two"))}
 TODO = ("Read the code", "Write the fix")
@@ -89,6 +93,8 @@ LONG_SIZE = 72 * 1024
 LONG_CHUNK = 512
 SLOW_TICK = 0.25
 SLOW_CAP = 180.0
+# How long the model thinks about what an agent that was stopped brings back.
+STOPPED_PAUSE = 10.0
 
 SHELL_TOOLS = ("bash", "shell")
 WRITE_TOOLS = ("write",)
@@ -149,6 +155,14 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
+    def _hung_up(self, seconds):
+        """Whether the client gives up on its request within that time."""
+        readable, _, _ = select.select([self.connection], [], [], seconds)
+        try:
+            return bool(readable) and not self.connection.recv(1, socket.MSG_PEEK)
+        except OSError:
+            return True
+
     def do_POST(self):
         model = self.server.model
         parts = self.path.split("/")
@@ -186,6 +200,10 @@ class _Handler(BaseHTTPRequestHandler):
             model.offered[route] = sorted(tools)
             if scenario and tools and not after:
                 model.turns[(route, latest.strip())] += 1
+        if 'sessionID="' in latest and 'state="cancelled"' in latest and self._hung_up(STOPPED_PAUSE):
+            # The session was stopped as well, before a real model would have said a word.
+            self.close_connection = True
+            return
         workspace = model.workspaces.get(route)
         calls, text, reasoning = [], REPLY, ()
 
@@ -218,7 +236,7 @@ class _Handler(BaseHTTPRequestHandler):
             calls = [call(AGENT_TOOLS, {"agent": "general", "description": f"Errand {name}", "prompt": prompt(asked, f"{sequence}-{name}")})
                      for name in errands]
         elif scenario == "errand" and results == 0:
-            calls = [call(SHELL_TOOLS, {"command": ERRAND_COMMAND, "description": "Run an errand"})]
+            calls = [call(SHELL_TOOLS, {"command": ERRAND_COMMAND.format(name=nonce), "description": "Run an errand"})]
         elif scenario == "todo" and results < len(TODO_STEPS):
             calls = [call(TODO_TOOLS, {"todos": [{"content": text, "status": status, "priority": "high"}
                                                  for text, status in zip(TODO, TODO_STEPS[results], strict=True)]})]

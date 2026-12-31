@@ -11,6 +11,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -253,6 +254,7 @@ func TestAnAgentsQuestionShowsAtTheSessionTheUserKnows(t *testing.T) {
 			t.Errorf("answered: %+v", got)
 		}
 		h.send("session.execution.succeeded", obj{"sessionID": "ses_2"})
+		h.send("experimental.job.updated", obj{"info": obj{"kind": "subagent", "sessionID": "ses_1", "childSessionID": "ses_2", "status": "completed"}})
 		time.Sleep(3 * time.Second)
 		if got := states(h.shown(t, h.key)); got != "working reply working done" {
 			t.Errorf("shown: %s", got)
@@ -525,6 +527,12 @@ func TestProgressOutlivesTheDaemon(t *testing.T) {
 
 // delegate has a session's run end while an agent it started works on.
 func delegate(s *State, p *Provider, native string) {
+	sendOut(s, p, native)
+	s.nativeEvent(context.Background(), p, obj{"type": "session.execution.succeeded", "created": float64(time.Now().UnixMilli()), "data": obj{"sessionID": native}})
+}
+
+// sendOut has a session start an agent in the background.
+func sendOut(s *State, p *Provider, native string) {
 	send := func(typ string, data obj) {
 		data["sessionID"] = native
 		s.nativeEvent(context.Background(), p, obj{"type": typ, "created": float64(time.Now().UnixMilli()), "data": data})
@@ -532,7 +540,6 @@ func delegate(s *State, p *Provider, native string) {
 	send("session.execution.started", obj{})
 	send("session.tool.called", obj{"assistantMessageID": "msg_1", "id": "call_1", "name": "subagent", "input": obj{"description": "Look", "agent": "general"}})
 	send("session.tool.success", obj{"assistantMessageID": "msg_1", "id": "call_1", "metadata": obj{"sessionID": "ses_child", "status": "running"}})
-	send("session.execution.succeeded", obj{})
 }
 
 // The next prompt of the queue is for after the work, which an agent that goes
@@ -601,7 +608,15 @@ func TestA2ATaskWorksWhileItsAgentsDo(t *testing.T) {
 		t.Errorf("while the agent works: %s", state)
 	}
 	f.s.mu.Lock()
-	f.s.progress[row.Key].tracker.Child("ses_child", "succeeded", time.Now().UnixMilli()-10_000)
+	ended := time.Now().UnixMilli() - 10_000
+	f.s.progress[row.Key].tracker.Child("ses_child", "succeeded", ended)
+	f.s.showProgress(row.Key)
+	f.s.mu.Unlock()
+	if state, _ := f.a2aStatus(token, row.Key); state != "TASK_STATE_WORKING" {
+		t.Errorf("while its result is to come: %s", state)
+	}
+	f.s.mu.Lock()
+	f.s.progress[row.Key].tracker.Apply("experimental.job.updated", obj{"info": obj{"kind": "subagent", "childSessionID": "ses_child", "status": "completed"}}, ended)
 	f.s.showProgress(row.Key)
 	f.s.mu.Unlock()
 	if state, _ := f.a2aStatus(token, row.Key); state != "TASK_STATE_COMPLETED" {
@@ -720,9 +735,12 @@ func TestDelegatedWorkWaitsForChildAndParentStreams(t *testing.T) {
 		h, inbox := progressHarness(t, "2.6.7", "ses_parent")
 		parent := obj{"sessionID": "ses_parent"}
 		h.send("session.execution.started", parent)
-		h.send("experimental.job.updated", obj{"info": obj{
-			"kind": "subagent", "sessionID": "ses_parent", "childSessionID": "ses_child", "status": "running",
-		}})
+		job := func(status string) {
+			h.send("experimental.job.updated", obj{"info": obj{
+				"kind": "subagent", "sessionID": "ses_parent", "childSessionID": "ses_child", "status": status,
+			}})
+		}
+		job("running")
 		h.s.save(h.p, obj{"id": "ses_child", "parentID": "ses_parent"}, "idle", nil)
 		time.Sleep(time.Millisecond)
 		h.s.save(h.p, obj{"id": "ses_parent"}, "idle", nil)
@@ -736,6 +754,7 @@ func TestDelegatedWorkWaitsForChildAndParentStreams(t *testing.T) {
 		if got := h.summary(h.key); got.State != progress.Working || got.Agents.Done != 1 || !h.s.agentsAtWork(h.key) {
 			t.Errorf("parent's stream has not caught up: %+v", got)
 		}
+		job("completed")
 		h.send("session.execution.started", parent)
 		time.Sleep(time.Millisecond)
 		h.send("session.execution.succeeded", parent)
@@ -743,6 +762,187 @@ func TestDelegatedWorkWaitsForChildAndParentStreams(t *testing.T) {
 			t.Fatalf("shown %s with %d notifications", got, len(inbox))
 		}
 	})
+}
+
+// broughtBack is what OpenCode puts in the inbox of a session when an agent it
+// sent out has ended.
+func broughtBack(session, child, state string) obj {
+	return obj{"sessionID": session, "inboxID": "msg_back", "item": obj{"type": "synthetic", "delivery": "steer", "payload": obj{
+		"text": `<background-result kind="subagent" sessionID="` + child + `" state="` + state + `" description="Look">` + "\nIt is done.\n</background-result>",
+	}}}
+}
+
+// A busy OpenCode takes many seconds to begin the run with what an agent
+// brought back. Nobody is told in the meantime that the work is done.
+func TestAWaitingResultIsNoEnd(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h, inbox := progressHarness(t, "2.6.7", "ses_parent")
+		parent := obj{"sessionID": "ses_parent"}
+		agent := func(status string) {
+			h.send("experimental.job.updated", obj{"info": obj{"kind": "subagent", "sessionID": "ses_parent", "childSessionID": "ses_child", "status": status}})
+		}
+		h.send("session.execution.started", parent)
+		agent("running")
+		h.send("session.execution.succeeded", parent)
+		time.Sleep(time.Second)
+		h.send("session.inbox.enqueued", broughtBack("ses_parent", "ses_child", "completed"))
+		agent("completed")
+		time.Sleep(10 * time.Second)
+		if got := h.summary(h.key); got.State != progress.Working || !h.s.agentsAtWork(h.key) || len(inbox) != 0 {
+			t.Errorf("its result waits: %+v with %d notifications", got, len(inbox))
+		}
+		h.send("session.execution.started", parent)
+		h.send("session.inbox.delivered", obj{"sessionID": "ses_parent", "inboxID": "msg_back"})
+		time.Sleep(time.Second)
+		h.send("session.execution.succeeded", parent)
+		if got := states(h.shown(t, h.key)); got != "working done" || len(inbox) != 1 {
+			t.Errorf("shown %s with %d notifications", got, len(inbox))
+		}
+	})
+}
+
+// A busy OpenCode also takes its time to begin that run in a session the user
+// has stopped, and then to stop it.
+func TestStoppedWorkStaysStoppedOnABusyProvider(t *testing.T) {
+	var busy atomic.Bool
+	answer := make(chan struct{})
+	h := newStopHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		if busy.Load() {
+			<-answer
+		}
+		writeJSON(w, obj{"interrupted": true})
+	})
+	bound := h.s.providers["p"].inWorkspace(h.project.ID, h.ws)
+	send := func(typ string, data obj) {
+		data["sessionID"] = "ses_a"
+		h.s.nativeEvent(t.Context(), bound, obj{"type": typ, "created": float64(time.Now().UnixMilli()), "data": data})
+	}
+	at := func(later int64) (progress.State, int) {
+		h.s.mu.Lock()
+		defer h.s.mu.Unlock()
+		r := h.s.progress["p~ses_a"]
+		return h.s.summary(h.s.sessions["p~ses_a"], r, time.Now().UnixMilli()+later).State, r.stopping
+	}
+	delegate(h.s, bound, "ses_a")
+	if rec := h.post("/api/sessions/p~ses_a/interrupt", ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("interrupt: %d %s", rec.Code, rec.Body)
+	}
+	h.sent(t, "POST /api/session/ses_a/interrupt")
+	send("session.inbox.enqueued", broughtBack("ses_a", "ses_child", "cancelled"))
+	ended := float64(time.Now().Add(-10 * time.Second).UnixMilli())
+	send("experimental.job.updated", obj{"info": obj{"id": "job_1", "kind": "subagent", "childSessionID": "ses_child", "status": "cancelled", "time": obj{"completed": ended}}})
+
+	busy.Store(true)
+	began := time.Now().UnixMilli()
+	h.s.nativeEvent(t.Context(), bound, obj{"type": "session.execution.started", "created": float64(began), "data": obj{"sessionID": "ses_a"}})
+	select {
+	case <-h.calls:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the run its agent began was not stopped")
+	}
+	if state, stopping := at(5 * progressStopTime); state != progress.Idle || stopping != 1 {
+		t.Errorf("until the Provider has answered, the session is %s with %d requests", state, stopping)
+	}
+	close(answer)
+	for limit := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		if _, stopping := at(0); stopping == 0 {
+			break
+		}
+		if time.Now().After(limit) {
+			t.Fatal("the answer had no effect")
+		}
+	}
+	if state, _ := at(0); state != progress.Idle {
+		t.Errorf("its end is on the way, and the session is %s", state)
+	}
+	if state, _ := at(progressStopTime); state != progress.Working {
+		t.Errorf("a run that goes on after all is shown as %s", state)
+	}
+
+	// The history names that run as the latest. The work the user stopped, with
+	// its agents, stays what the session shows.
+	send("session.execution.interrupted", obj{})
+	h.s.mu.Lock()
+	defer h.s.mu.Unlock()
+	r, row := h.s.progress["p~ses_a"], h.s.sessions["p~ses_a"]
+	before := h.s.summary(row, r, time.Now().UnixMilli())
+	run := func(status string, started, ended int64) {
+		h.s.recoverProgress(row, []obj{
+			{"type": "session.execution.snapshot", "created": float64(ended), "data": obj{"status": status, "started": float64(started), "ended": float64(ended)}},
+			{"type": "experimental.job.snapshot", "created": float64(ended), "data": obj{"ids": []any{}}},
+		})
+	}
+	run("interrupted", began, before.Ended)
+	if got := h.s.summary(row, r, time.Now().UnixMilli()); got.State != progress.Idle || got.Started != before.Started || got.Agents.Failed != 1 {
+		t.Errorf("after a history read: %+v, before %+v", got, before)
+	}
+}
+
+// What a stopped run leaves in the inbox can begin one more, and so can nothing
+// at all. A prompt from another client is no such run.
+func TestEveryRunOfStoppedWorkIsStopped(t *testing.T) {
+	t.Run("after the run", func(t *testing.T) { stopsEveryRun(t, true) })
+	t.Run("before its end is known", func(t *testing.T) { stopsEveryRun(t, false) })
+}
+
+func stopsEveryRun(t *testing.T, over bool) {
+	h := newStopHarness(t, func(w http.ResponseWriter, r *http.Request) { writeJSON(w, obj{"interrupted": true}) })
+	bound := h.s.providers["p"].inWorkspace(h.project.ID, h.ws)
+	send := func(typ string, data obj) {
+		data["sessionID"] = "ses_a"
+		h.s.nativeEvent(t.Context(), bound, obj{"type": typ, "created": float64(time.Now().UnixMilli()), "data": data})
+	}
+	state := func() progress.State {
+		h.s.mu.Lock()
+		defer h.s.mu.Unlock()
+		return h.s.summary(h.s.sessions["p~ses_a"], h.s.progress["p~ses_a"], time.Now().UnixMilli()).State
+	}
+	sendOut(h.s, bound, "ses_a")
+	if over {
+		send("session.execution.succeeded", obj{})
+	}
+	if rec := h.post("/api/sessions/p~ses_a/interrupt", ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("interrupt: %d %s", rec.Code, rec.Body)
+	}
+	h.sent(t, "POST /api/session/ses_a/interrupt")
+	if !over {
+		send("session.execution.succeeded", obj{})
+	}
+	if got := state(); got != progress.Working {
+		t.Errorf("its agent goes on, and it is shown as %s", got)
+	}
+	ended := float64(time.Now().Add(-10 * time.Second).UnixMilli())
+	send("experimental.job.updated", obj{"info": obj{"id": "job_1", "kind": "subagent", "childSessionID": "ses_child", "status": "cancelled", "time": obj{"completed": ended}}})
+	send("session.inbox.enqueued", broughtBack("ses_a", "ses_child", "cancelled"))
+
+	for _, run := range []struct{ what, end string }{
+		{"the result begins", "session.execution.interrupted"},
+		{"what was left of it begins", "session.execution.succeeded"},
+	} {
+		send("session.execution.started", obj{})
+		select {
+		case <-h.calls:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("the run that %s was not stopped", run.what)
+		}
+		if got := state(); got != progress.Idle {
+			t.Errorf("the run that %s is shown as %s", run.what, got)
+		}
+		if send(run.end, obj{}); state() != progress.Idle {
+			t.Errorf("the run that %s ends as %s", run.what, state())
+		}
+	}
+
+	send("session.inbox.enqueued", obj{"inboxID": "msg_other", "item": obj{"type": "user", "delivery": "steer", "payload": obj{"text": "Go on."}}})
+	send("session.execution.started", obj{})
+	if got := state(); got != progress.Working {
+		t.Errorf("a prompt from another client is shown as %s", got)
+	}
+	select {
+	case call := <-h.calls:
+		t.Errorf("a prompt from another client was answered with %s", call)
+	case <-time.After(100 * time.Millisecond):
+	}
 }
 
 func TestLiveToolOrJobOvertakesList(t *testing.T) {
@@ -757,8 +957,14 @@ func TestLiveToolOrJobOvertakesList(t *testing.T) {
 				data = obj{"info": obj{"kind": "subagent", "sessionID": "ses_live", "childSessionID": "ses_child", "status": "running"}}
 			}
 			h.send(typ, data)
-			if !lock.changed["ses_live"] {
-				t.Error("an older list could close this run before its tool or agents settle")
+			if !lock.changed["ses_live"] || lock.changed["ses_child"] {
+				t.Errorf("an older list could close this run before its tool or agents settle, or miss a new agent: %v", lock.changed)
+			}
+			if typ == "experimental.job.updated" {
+				object(data["info"])["status"] = "completed"
+				if h.send(typ, data); !lock.changed["ses_child"] {
+					t.Error("an older list could start an agent again that has just ended")
+				}
 			}
 		})
 	}

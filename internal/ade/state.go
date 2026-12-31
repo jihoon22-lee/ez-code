@@ -710,6 +710,7 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 			return fmt.Errorf("native session list is missing a workspace")
 		}
 	}
+	asked := time.Now().UnixMilli()
 	active, err := p.activity(ctx)
 	if err != nil {
 		s.syncWaiting(ctx, p, lock)
@@ -828,6 +829,9 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 		}
 		if observed := active[id]; observed != "" {
 			status = observed
+			if !strict && s.justEnded(key, asked) {
+				status = s.sessions[key].Status
+			}
 		} else if record := s.executions[key]; record != nil && record.tracker.cut() {
 			// Native's outcome is that of the last run it finished. The run
 			// after it was cut with its Provider process and has none, so
@@ -1163,6 +1167,11 @@ func (s *State) streamConnected(p *Provider) {
 	if c := s.controls[p.ID]; c != nil && s.providers[p.ID] == p {
 		c.streams++
 		c.streamed = p
+		for key, r := range s.progress {
+			if s.sessions[key].Provider == p.ID {
+				r.over = 0 // a run can have begun while nobody listened
+			}
+		}
 	}
 }
 

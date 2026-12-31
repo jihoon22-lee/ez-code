@@ -40,6 +40,7 @@ import importlib.util
 import json
 import math
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -82,6 +83,8 @@ class Board:
         self.summaries = collections.defaultdict(list)
         self.queues = collections.defaultdict(list)
         self.runs = collections.defaultdict(list)
+        self.brought = collections.defaultdict(set)  # by agents, and not taken up by the session yet
+        self.left = set()  # sessions with a stopped run that did not take it up
         self.problems = []
 
     def from_daemon(self, kind, data, at):
@@ -93,11 +96,18 @@ class Board:
             self.changed.notify_all()
 
     def from_provider(self, _, event, at):
-        state = latency.PROVIDER_EVENTS.get(event.get("type"))
-        if state:
-            with self.changed:
-                self.runs[event["data"]["sessionID"]].append((state, event["created"]))
+        kind, data = event.get("type") or "", event.get("data") or {}
+        state = latency.PROVIDER_EVENTS.get(kind)
+        with self.changed:
+            if state:
+                self.runs[data["sessionID"]].append((state, event["created"]))
                 self.changed.notify_all()
+            elif kind == "session.inbox.enqueued" and data["item"]["type"] == "synthetic":
+                self.brought[data["sessionID"]].add(data["inboxID"])
+            elif kind in ("session.inbox.delivered", "session.inbox.cancelled"):
+                self.brought[data["sessionID"]].discard(data["inboxID"])
+            if kind == "session.execution.interrupted" and self.brought.pop(data["sessionID"], None):
+                self.left.add(data["sessionID"])
 
     def wait(self, key, check, message, timeout=60):
         """The first summary from now on, or the latest one so far, that passes the check."""
@@ -147,7 +157,7 @@ class Checks:
 
     def __init__(self, board, model, project, ident, version, todo):
         self.board, self.model, self.project, self.ident, self.version, self.todo = board, model, project, ident, version, todo
-        self.workspace = project["workspaces"][0]["id"]
+        self.workspace, self.directory = project["workspaces"][0]["id"], Path(project["workspaces"][0]["directory"])
         self.kept = {}
 
     def session(self, title):
@@ -207,6 +217,12 @@ class Checks:
         queued = self.text("plain")
         journey.queue_add(self.ident, key, self.project, self.workspace, queued)
         self.board.wait(key, lambda s: s.get("queued") == 1, "the queued prompt never showed")
+        # Each agent is at its command until that was seen, however late its session showed up in the lists.
+        for agent in self.detail(key)["agents"]:
+            told = self.board.wait(f"{self.ident}~{agent['session']}", lambda s: "echo errand" in s.get("tool", {}).get("target", ""), "an agent's command never showed")
+            name = told["tool"]["target"].partition("-e ")[2].partition(" ")[0]
+            assert re.fullmatch(r"\d+-(one|two)\.go", name), told
+            (self.directory / name).touch()
         end = self.done(key, "the delegated work did not end", agents=2)
         assert end["state"] == "done" and self.model.turn_count(self.ident, queued) == 0, (end, "the queued prompt was sent before the work ended")
         # A run that ended with its agents at work told nobody it was done.
@@ -216,8 +232,6 @@ class Checks:
         assert len(children) == 2 and {agent["name"] for agent in children.values()} == {"Errand one", "Errand two"}, children
         for native in children:
             child = f"{self.ident}~{native}"
-            told = [summary for _, summary in self.board.summaries[child]]
-            assert any(s.get("tool", {}).get("target") == fixture.ERRAND_COMMAND for s in told), (child, told)
             assert not {"done", "failed"} & set(self.board.states(child)), (child, self.board.states(child))
         since = len(self.board.summaries[key])
         wait_until(lambda: self.model.turn_count(self.ident, queued) == 1, timeout=60, message="the queued prompt was not sent after the work")
@@ -300,9 +314,22 @@ class Checks:
         assert code == 204, (code, body)
         for at in (key, *children):
             self.board.wait(at, lambda s: s["state"] == "idle", "it works on after the stop")
-        # What an agent brings back begins the session again a few ms later.
-        time.sleep(1.5)
-        runs = [state for state, _ in self.board.runs[key.partition("~")[2]]]
+        # What an agent brings back begins the session again: a few ms later, or some seconds on a busy machine,
+        # where the Daemon may also know of an agent's end long before this test does.
+        native = key.partition("~")[2]
+
+        def ended(child):
+            runs = self.board.runs[child.partition("~")[2]]
+            return bool(runs) and runs[-1][0] == "finished"
+        wait_until(lambda: all(map(ended, children)), timeout=60, message="an agent's run never ended")
+
+        def quiet():
+            seen = len(self.board.runs[native])
+            # What a stopped run leaves begins another soon, or only the next prompt takes it up.
+            time.sleep(4 if native in self.board.left else 1.5)
+            return seen % 2 == 0 and len(self.board.runs[native]) == seen and not self.board.brought[native]
+        wait_until(quiet, timeout=60, message="what the agents left goes on")
+        runs = [state for state, _ in self.board.runs[native]]
         states, agents = self.board.states(key), [agent["status"] for agent in self.detail(key)["agents"]]
         timeline = [(s["state"], s.get("outcome"), s.get("agents")) for _, s in self.board.summaries[key]]
         assert states == ["working", "idle"] and agents == ["interrupted"] * 2, (self.ident, timeline, agents, runs)

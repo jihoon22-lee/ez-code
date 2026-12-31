@@ -3,8 +3,10 @@ package progress
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -528,10 +530,10 @@ func TestAgentWaitsForTheUser(t *testing.T) {
 	}
 	// The child's own row says it ended even when the job's event was missed.
 	tr.Child("ses_1", "failed", 200)
-	if got := tr.Summary(Context{Status: "idle", Now: 201}); got.State != Working || got.Recheck != 200+settle {
+	if got := tr.Summary(Context{Status: "idle", Now: 201}); got.State != Working || got.Recheck != 200+handover {
 		t.Errorf("the parent goes on right after its agents: %+v", got)
 	}
-	if got := tr.Summary(Context{Status: "idle", Now: 200 + settle}); got.State != Done || got.Ended != 200 || got.Agents != (Agents{Failed: 1}) {
+	if got := tr.Summary(Context{Status: "idle", Now: 200 + handover}); got.State != Done || got.Ended != 200 || got.Agents != (Agents{Failed: 1}) {
 		t.Errorf("nothing followed: %+v", got)
 	}
 	if tr.Child("ses_9", "running", 300) {
@@ -603,6 +605,245 @@ func TestAgentsOutliveTheRun(t *testing.T) {
 	}
 }
 
+// waits puts what an agent brought back, or a prompt of the user, in the inbox.
+func waits(tr *Tracker, at int64, id, kind, text string) {
+	tr.Apply("session.inbox.enqueued", map[string]any{"inboxID": id, "item": map[string]any{"type": kind, "payload": map[string]any{"text": text}}}, at)
+}
+
+const broughtBack = `<background-result kind="subagent" sessionID="ses_1" state="completed" description="Read">` + "\nThe other one is sessionID=\"ses_2\".\n</background-result>"
+
+// A busy OpenCode can take long to begin the run with an agent's result. The
+// result waits in the inbox meanwhile, and the work is not over.
+func TestAnAgentsResultWaitsForTheNextRun(t *testing.T) {
+	delegated := func() *Tracker {
+		tr := New("")
+		begin(tr, 100)
+		subagentJob(tr, 110, "ses_1", "running")
+		end(tr, 120, "succeeded")
+		return tr
+	}
+	state := func(tr *Tracker, now int64) Summary {
+		t.Helper()
+		return tr.Summary(Context{Status: "idle", Now: now})
+	}
+
+	tr := delegated()
+	waits(tr, 200, "msg_1", "synthetic", broughtBack)
+	subagentJob(tr, 200, "ses_1", "completed")
+	if got := state(tr, 201+settle); got.State != Working || got.Phase != "agents" || got.Recheck != 200+handover || !tr.Woken(201+settle) {
+		t.Errorf("its result waits: %+v", got)
+	}
+	if got := state(tr, 200+handover); got.State != Done || got.Ended != 200 || tr.Woken(200+handover) {
+		t.Errorf("nobody takes it up: %+v", got)
+	}
+	begin(tr, 5000)
+	tr.Apply("session.inbox.delivered", map[string]any{"inboxID": "msg_1"}, 5001)
+	end(tr, 5100, "succeeded")
+	if got := state(tr, 5101); got.State != Done || got.Started != 100 || got.Ended != 5100 {
+		t.Errorf("taken up: %+v", got)
+	}
+
+	// Nobody says that it was taken up. The run that began after it did so.
+	tr = delegated()
+	waits(tr, 200, "msg_1", "synthetic", broughtBack)
+	subagentJob(tr, 200, "ses_1", "completed")
+	begin(tr, 5000)
+	end(tr, 5100, "succeeded")
+	if got := state(tr, 5101); got.State != Done || got.Started != 100 || got.Ended != 5100 {
+		t.Errorf("taken up without a word: %+v", got)
+	}
+
+	// One that comes too late for a run begins another.
+	tr = delegated()
+	subagentJob(tr, 130, "ses_2", "running")
+	subagentJob(tr, 200, "ses_2", "completed")
+	begin(tr, 210)
+	subagentJob(tr, 220, "ses_1", "completed")
+	waits(tr, 220, "msg_1", "synthetic", broughtBack)
+	end(tr, 230, "succeeded")
+	if got := state(tr, 240); got.State != Working || got.Started != 100 {
+		t.Errorf("a result is left: %+v", got)
+	}
+	tr.Apply("session.inbox.cancelled", map[string]any{"inboxID": "msg_1"}, 245)
+	if got := state(tr, 250); got.State != Done || got.Ended != 230 {
+		t.Errorf("it was taken out of the inbox: %+v", got)
+	}
+
+	// What else waits says nothing of the agents.
+	for name, put := range map[string]func(*Tracker){
+		"a prompt": func(tr *Tracker) { waits(tr, 200, "msg_1", "user", broughtBack) },
+		"another session's": func(tr *Tracker) {
+			waits(tr, 200, "msg_1", "synthetic", strings.ReplaceAll(broughtBack, "ses_1", "ses_3"))
+		},
+		"named in its text": func(tr *Tracker) { waits(tr, 200, "msg_1", "synthetic", "A shell command ended.\n"+broughtBack) },
+		"without an ID":     func(tr *Tracker) { waits(tr, 200, "", "synthetic", broughtBack) },
+		"the process has ended": func(tr *Tracker) {
+			waits(tr, 200, "msg_1", "synthetic", broughtBack)
+			tr.Cut(210)
+			tr.run.Outcome = "succeeded"
+		},
+	} {
+		tr := delegated()
+		subagentJob(tr, 200, "ses_1", "completed")
+		put(tr)
+		if got := state(tr, 210+settle); got.State != Done || tr.Woken(210+settle) {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+
+	// An agent has ended, and what it brings back is still on its way. The call
+	// that sent it out says so, and so does its job where there are such events.
+	for name, sent := range map[string]func(*Tracker){
+		"job": func(tr *Tracker) { subagentJob(tr, 110, "ses_1", "running") },
+		"call": func(tr *Tracker) {
+			call := map[string]any{"assistantMessageID": "m1", "id": "c1", "name": "subagent", "input": map[string]any{"description": "Read"}, "metadata": map[string]any{"sessionID": "ses_1", "status": "running"}}
+			apply(tr, 105, "session.tool.called", call)
+			apply(tr, 110, "session.tool.success", call)
+		},
+	} {
+		tr := New("")
+		begin(tr, 100)
+		sent(tr)
+		end(tr, 120, "succeeded")
+		tr.Child("ses_1", "succeeded", 200)
+		if got := state(tr, 201+settle); got.State != Working || got.Recheck != 200+handover {
+			t.Errorf("%s: it is on its way: %+v", name, got)
+		}
+		if got := state(tr, 200+handover); got.State != Done || got.Ended != 200 {
+			t.Errorf("%s: it never comes: %+v", name, got)
+		}
+		over := *tr
+		over.agents = slices.Clone(tr.agents)
+		apply(&over, 300, "experimental.job.snapshot", map[string]any{"ids": []any{}})
+		if got := state(&over, 201+settle); got.State != Done || got.Ended != 200 {
+			t.Errorf("%s: the list has the job no more: %+v", name, got)
+		}
+		waits(tr, 5000, "msg_1", "synthetic", broughtBack)
+		subagentJob(tr, 5010, "ses_1", "completed")
+		if got := state(tr, 9000); got.State != Working {
+			t.Errorf("%s: it is there: %+v", name, got)
+		}
+		begin(tr, 9000)
+		tr.Apply("session.inbox.delivered", map[string]any{"inboxID": "msg_1"}, 9001)
+		end(tr, 9100, "succeeded")
+		if got := state(tr, 9101); got.State != Done || got.Started != 100 || got.Ended != 9100 {
+			t.Errorf("%s: taken up: %+v", name, got)
+		}
+	}
+
+	// Stopped work does not wait for a result, though one still begins a run.
+	tr = delegated()
+	tr.Stopped(150)
+	subagentJob(tr, 200, "ses_1", "cancelled")
+	waits(tr, 200, "msg_1", "synthetic", broughtBack)
+	if got := state(tr, 201+settle); got.State != Idle || got.Outcome != "interrupted" || !tr.Woken(201+settle) {
+		t.Errorf("stopped: %+v", got)
+	}
+	// So can what that run leaves, stopped as well. A prompt begins the user's.
+	tr.Skip(290)
+	end(tr, 300, "interrupted")
+	if !tr.Woken(201 + settle) {
+		t.Error("stopped again: the next run would be taken for new work")
+	}
+	waits(tr, 310, "msg_2", "user", "Go on.")
+	if tr.Woken(320) {
+		t.Error("prompted: the next run would be taken for one that the result began")
+	}
+	tr.Apply("session.inbox.cancelled", map[string]any{"inboxID": "msg_2"}, 330)
+	if !tr.Woken(340) {
+		t.Error("the prompt was taken back, and still counts")
+	}
+}
+
+// OpenCode can begin one more run in stopped work when nothing is left to do.
+// Such a run ends before anybody could stop it, and completes nothing.
+func TestARunThatDoesNothingCompletesNoStoppedWork(t *testing.T) {
+	stopped := func() *Tracker {
+		tr := New("")
+		begin(tr, 100)
+		subagentJob(tr, 110, "ses_1", "running")
+		end(tr, 120, "interrupted")
+		subagentJob(tr, 130, "ses_1", "cancelled")
+		tr.Skip(200)
+		return tr
+	}
+	state := func(tr *Tracker) (State, string) {
+		s := tr.Summary(Context{Status: "succeeded", Now: 5000})
+		return s.State, s.Outcome
+	}
+	tr := stopped()
+	end(tr, 210, "succeeded")
+	if state, outcome := state(tr); state != Idle || outcome != "interrupted" {
+		t.Errorf("nothing was done: %s, %s", state, outcome)
+	}
+	tr = stopped()
+	tr.Apply("session.step.started", map[string]any{"assistantMessageID": "msg_1"}, 205)
+	end(tr, 210, "succeeded")
+	if state, outcome := state(tr); state != Done || outcome != "succeeded" {
+		t.Errorf("the model has answered: %s, %s", state, outcome)
+	}
+	// Nor does it say anything of the run after it.
+	tr = stopped()
+	end(tr, 210, "interrupted")
+	begin(tr, 300)
+	end(tr, 310, "succeeded")
+	if state, outcome := state(tr); state != Done || outcome != "succeeded" {
+		t.Errorf("a new prompt: %s, %s", state, outcome)
+	}
+}
+
+// The request to stop can come when the run is over already, which the stream
+// tells later. Its agents are stopped by it all the same.
+func TestAStopAfterTheEndOfTheRun(t *testing.T) {
+	for _, test := range []struct {
+		what    string
+		then    func(tr *Tracker)
+		state   State
+		outcome string
+	}{
+		{"the agent worked on", func(tr *Tracker) {
+			end(tr, 120, "succeeded")
+			subagentJob(tr, 130, "ses_1", "cancelled")
+		}, Idle, "interrupted"},
+		{"a list told of the end first", func(tr *Tracker) {
+			tr.Observe("succeeded", 125)
+			end(tr, 120, "succeeded")
+			subagentJob(tr, 130, "ses_1", "cancelled")
+		}, Idle, "interrupted"},
+		{"the agent was through", func(tr *Tracker) {
+			subagentJob(tr, 115, "ses_1", "completed")
+			end(tr, 120, "succeeded")
+		}, Done, "succeeded"},
+		{"the run failed", func(tr *Tracker) {
+			end(tr, 120, "failed")
+			subagentJob(tr, 130, "ses_1", "cancelled")
+		}, Failed, "failed"},
+		{"the CLI could not be told", func(tr *Tracker) {
+			tr.NotStopped()
+			end(tr, 120, "succeeded")
+			subagentJob(tr, 130, "ses_1", "completed")
+		}, Done, "succeeded"},
+		{"a prompt goes on with it", func(tr *Tracker) {
+			end(tr, 120, "succeeded")
+			begin(tr, 200)
+			end(tr, 210, "succeeded")
+			subagentJob(tr, 230, "ses_1", "completed")
+		}, Done, "succeeded"},
+	} {
+		tr := New("")
+		begin(tr, 100)
+		subagentJob(tr, 110, "ses_1", "running")
+		tr.Stopped(112)
+		if s := tr.Summary(Context{Status: "running", Now: 113}); s.State != Working {
+			t.Errorf("%s: before that it is %s", test.what, s.State)
+		}
+		test.then(tr)
+		if s := tr.Summary(Context{Status: "succeeded", Now: 5000}); s.State != test.state || s.Outcome != test.outcome {
+			t.Errorf("%s: %s, %s", test.what, s.State, s.Outcome)
+		}
+	}
+}
+
 func TestJobsOfAHistoryRead(t *testing.T) {
 	info := func(id, status string, done float64) map[string]any {
 		return map[string]any{"info": map[string]any{"kind": "subagent", "id": id, "childSessionID": id, "status": status, "time": map[string]any{"completed": done}}}
@@ -613,10 +854,117 @@ func TestJobsOfAHistoryRead(t *testing.T) {
 		{Type: "session.execution.snapshot", Data: map[string]any{"status": "succeeded", "started": 1000.0, "ended": 1500.0}, At: 1500},
 		{Type: "experimental.job.updated", Data: info("ses_old", "completed", 500), At: 500},
 		{Type: "experimental.job.updated", Data: info("ses_1", "running", 0), At: 1100},
-	})
+	}, nil)
 	// Without the job the restarted Daemon would call the delegated work done.
 	if got := tr.Summary(Context{Status: "idle", Now: 9000}); got.State != Working || got.Started != 1000 || got.Agents != (Agents{Running: 1}) {
 		t.Errorf("recovered: %+v", got)
+	}
+}
+
+// OpenCode lists only the agents that still run in the background, while the
+// call that sent one out keeps saying that it does.
+func TestAHistoryReadStartsNoAgentAgain(t *testing.T) {
+	event := func(at int64, typ string, data map[string]any) Event { return Event{Type: typ, Data: data, At: at} }
+	// The second run of the work, begun with what the agents brought back.
+	read := func(running ...string) []Event {
+		events := []Event{
+			event(210, "session.execution.snapshot", map[string]any{"status": "running", "started": 210.0, "ended": 0.0}),
+			event(105, "session.step.started", map[string]any{"assistantMessageID": "m1"}),
+		}
+		for _, id := range []string{"1", "2"} {
+			call := map[string]any{"assistantMessageID": "m1", "id": "c" + id, "name": "subagent", "input": map[string]any{"description": "Read"},
+				"metadata": map[string]any{"sessionID": "ses_" + id, "status": "running"}}
+			events = append(events, event(106, "session.tool.called", call), event(110, "session.tool.success", call))
+		}
+		events = append(events, event(212, "session.step.started", map[string]any{"assistantMessageID": "m2"}))
+		ids := []any{"sh_1"}
+		for _, id := range running {
+			ids = append(ids, id)
+			events = append(events, event(110, "experimental.job.updated", map[string]any{"info": map[string]any{
+				"kind": "subagent", "id": id, "childSessionID": id, "status": "running", "time": map[string]any{"started": 110.0}}}))
+		}
+		return append(events, event(300, "experimental.job.snapshot", map[string]any{"ids": ids}))
+	}
+	followed := func() *Tracker {
+		tr := New("")
+		begin(tr, 100)
+		subagentJob(tr, 110, "ses_1", "running")
+		subagentJob(tr, 111, "ses_2", "running")
+		end(tr, 120, "succeeded")
+		subagentJob(tr, 200, "ses_1", "completed")
+		subagentJob(tr, 201, "ses_2", "failed")
+		begin(tr, 210)
+		return tr
+	}
+	agents := func(tr *Tracker) string {
+		var all []string
+		for _, a := range tr.Detail().Agents {
+			all = append(all, fmt.Sprintf("%s %s %d-%d", a.Session, a.Status, a.Started, a.Ended))
+		}
+		return strings.Join(all, ", ")
+	}
+
+	tr := followed()
+	tr.Recover(read(), nil)
+	if got := agents(tr); got != "ses_1 succeeded 110-200, ses_2 failed 111-201" {
+		t.Errorf("both have ended: %s", got)
+	}
+	end(tr, 400, "succeeded")
+	if got := tr.Summary(Context{Status: "succeeded", Now: 400}); got.State != Done || got.Started != 100 {
+		t.Errorf("after the end: %+v", got)
+	}
+
+	tr = followed()
+	subagentJob(tr, 220, "ses_2", "running")
+	tr.Recover(read("ses_2"), nil)
+	if got := agents(tr); got != "ses_1 succeeded 110-200, ses_2 running 220-0" {
+		t.Errorf("one works again: %s", got)
+	}
+
+	// The stream broke off before they ended, or this Daemon was not there.
+	gap := New("")
+	begin(gap, 100)
+	subagentJob(gap, 110, "ses_1", "running")
+	subagentJob(gap, 111, "ses_2", "running")
+	late := New("")
+	late.Restore(Saved{Started: 100, Latest: 210})
+	for name, tr := range map[string]*Tracker{"after a gap": gap, "after a restart": late} {
+		tr.Recover(read(), map[string]string{"ses_1": "interrupted", "ses_2": "idle", "ses_3": "failed"})
+		// Nobody has told when, so there is no time they took.
+		if got := agents(tr); got != "ses_1 interrupted 0-110, ses_2 succeeded 0-110" {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+
+	// A CLI that has no such list says nothing of agents that ended.
+	tr = followed()
+	events := read()
+	tr.Recover(events[:len(events)-1], nil)
+	if got := tr.Summary(Context{Status: "running", Now: 400}).Agents; got.Running != 2 {
+		t.Errorf("without a list: %+v", got)
+	}
+}
+
+// A run that began with what an agent of stopped work brought back is stopped
+// as well. A history read names it as the latest, which it is not for the user.
+func TestAHistoryReadAfterAStop(t *testing.T) {
+	tr := New("")
+	begin(tr, 100)
+	subagentJob(tr, 110, "ses_1", "running")
+	end(tr, 120, "interrupted")
+	subagentJob(tr, 200, "ses_1", "cancelled")
+	tr.Skip(210)
+	end(tr, 220, "interrupted")
+	tr.Recover([]Event{
+		{Type: "session.execution.snapshot", Data: map[string]any{"status": "interrupted", "started": 210.0, "ended": 220.0}, At: 220},
+		{Type: "experimental.job.snapshot", Data: map[string]any{"ids": []any{}}, At: 300},
+	}, nil)
+	if got := tr.Summary(Context{Status: "interrupted", Now: 300}); got.State != Idle || got.Started != 100 || got.Ended != 220 || got.Agents != (Agents{Failed: 1}) {
+		t.Errorf("the stopped work: %+v", got)
+	}
+	begin(tr, 400)
+	if got := tr.Summary(Context{Status: "running", Now: 400}); got.Started != 400 || got.Agents != (Agents{}) {
+		t.Errorf("the next prompt: %+v", got)
 	}
 }
 
@@ -735,7 +1083,7 @@ func TestRecover(t *testing.T) {
 		event(1030, "session.tool.success", map[string]any{"assistantMessageID": "m1", "id": "c1", "name": "edit"}),
 		event(1040, "session.step.started", map[string]any{"assistantMessageID": "m2"}),
 		event(1050, "session.tool.called", map[string]any{"assistantMessageID": "m2", "id": "c2", "name": "shell", "input": map[string]any{"command": "make"}}),
-	})
+	}, nil)
 	got := tr.Summary(Context{Status: "busy", Now: 1100})
 	if got.State != Working || got.Started != 1000 || got.Calls != 2 || got.Files != 1 || !reflect.DeepEqual(got.Tool, &Tool{Name: "shell", Kind: "shell", Target: "make", Started: 1050}) {
 		t.Errorf("recovered = %+v %+v", got, got.Tool)
@@ -744,7 +1092,7 @@ func TestRecover(t *testing.T) {
 		t.Errorf("the plan only the stream told is lost: %+v", got.Plan)
 	}
 	// A history read says how a run ended that ended out of sight.
-	tr.Recover([]Event{event(2000, "session.execution.snapshot", map[string]any{"status": "failed", "started": 1000.0, "ended": 2000.0})})
+	tr.Recover([]Event{event(2000, "session.execution.snapshot", map[string]any{"status": "failed", "started": 1000.0, "ended": 2000.0})}, nil)
 	if got := tr.Summary(Context{Status: "idle", Now: 2100}); got.State != Failed || got.Ended != 2000 || got.Started != 1000 || got.Tool != nil {
 		t.Errorf("ended = %+v", got)
 	}

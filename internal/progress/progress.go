@@ -21,6 +21,11 @@ import (
 // starts the next one with the agents' results.
 const settle = 2000
 
+// handover bounds how long a session waits for the run that takes up a result
+// it has been told of, or that the CLI says is still to come. On a busy machine
+// both take much longer than settle.
+const handover = 30_000
+
 // A slightly later report can still describe the same end. A later run
 // whose start was missed can have a genuinely newer end after this window.
 const sameEnd = 100
@@ -63,6 +68,7 @@ type Tracker struct {
 	retry    *Wait
 	note     *Note
 	texts    []Text
+	asked    string // a prompt that came after the last run lies under this ID in the inbox
 	signal   int64
 	// compacted is when the conversation was last cut down to a summary.
 	compacted int64
@@ -79,6 +85,8 @@ type run struct {
 	open    bool
 	found   bool  // a list read found it; its start may still arrive
 	chore   bool  // so far it only compacted the conversation on request
+	idle    bool  // one that Skip passed over began, and has done nothing so far
+	stopped bool  // the user asked to end it
 	limit   int64 // when the account's usage limit is over that it failed at
 }
 
@@ -151,6 +159,7 @@ func clip(s string, n int) string {
 // time of the last signal.
 func (t *Tracker) Apply(typ string, data map[string]any, at int64) bool {
 	if !Signals(typ) {
+		t.inbox(typ, data, at)
 		return false
 	}
 	if t.run.open {
@@ -185,14 +194,18 @@ func (t *Tracker) apply(typ string, data map[string]any, at int64) bool {
 		if reason := clip(text(object(data["error"])["message"]), maxText); reason != "" {
 			t.note = &Note{Level: "error", Text: reason, At: at}
 		}
-		t.end(strings.TrimPrefix(typ, "session.execution."), at)
+		outcome := strings.TrimPrefix(typ, "session.execution.")
+		if t.run.idle && outcome == "succeeded" {
+			outcome = "interrupted" // so the work it was begun for stays
+		}
+		t.end(outcome, at)
 		if until := number(object(data["error"])["resumeAt"]); until > 0 {
 			t.run.limit = until
 		}
 	case "session.execution.snapshot":
 		return t.snapshot(data)
 	case "session.step.started":
-		t.retry, t.run.chore = nil, false
+		t.retry, t.run.chore, t.run.idle = nil, false, false
 		if id := text(data["assistantMessageID"]); id != "" && id != t.message {
 			// The model goes on only after the calls it waited for have ended.
 			t.message = id
@@ -266,7 +279,7 @@ func (t *Tracker) begin(at int64) {
 			t.run.Started = at
 		}
 	case t.Delegating(at):
-		t.run.Latest, t.run.Ended, t.run.Outcome, t.run.open, t.run.limit = at, 0, "", true, 0
+		t.run.Latest, t.run.Ended, t.run.Outcome, t.run.open, t.run.stopped, t.run.limit = at, 0, "", true, false, 0
 	default:
 		t.run = run{Started: at, Latest: at, open: true}
 		t.count, t.files, t.oldFiles, t.last, t.repeat, t.note = 0, nil, 0, "", 0, nil
@@ -285,36 +298,89 @@ func (t *Tracker) Delegating(now int64) bool {
 	if t.run.open || t.run.Outcome == "cut" {
 		return false
 	}
-	last := int64(0)
-	for _, a := range t.agents {
-		if a.Session == "" {
-			continue
-		}
-		if a.active() {
-			return true
-		}
-		last = max(last, a.Ended)
+	if slices.ContainsFunc(t.agents, func(a Agent) bool { return a.Session != "" && a.active() }) {
+		return true
 	}
 	// A list can end the parent before the stream tells its outcome.
 	// Give its agents the same chance to return their results then.
-	return (t.run.Outcome == "succeeded" || t.run.Outcome == "unknown") && last > t.run.Ended && now < last+settle
+	return (t.run.Outcome == "succeeded" || t.run.Outcome == "unknown") && now < t.awaited()
+}
+
+// awaited is until when the session, its run ended, waits for the results of
+// agents that have ended too; 0: for none.
+func (t *Tracker) awaited() int64 {
+	until := int64(0)
+	for _, a := range t.agents {
+		switch {
+		case a.Session == "" || a.active():
+		case a.owes():
+			until = max(until, max(a.Ended, t.run.Ended)+handover)
+		case a.Ended > t.run.Ended:
+			until = max(until, a.Ended+settle)
+		}
+	}
+	return until
+}
+
+// inbox takes in what becomes of the messages that wait for the session. What
+// an agent brought back is a sign of its work, and a prompt of the user is not.
+func (t *Tracker) inbox(typ string, data map[string]any, at int64) {
+	id := text(data["inboxID"])
+	if id == "" || len(id) > maxID {
+		return
+	}
+	switch typ {
+	case "session.inbox.enqueued":
+		item := object(data["item"])
+		if item["type"] == "user" {
+			t.asked = id
+		}
+		if item["type"] != "synthetic" {
+			return
+		}
+		// <background-result kind="subagent" sessionID="…" state="…" …>
+		head, _, _ := strings.Cut(text(object(item["payload"])["text"]), "\n")
+		for i := range t.agents {
+			if a := &t.agents[i]; a.Session != "" && strings.Contains(head, `sessionID="`+a.Session+`"`) {
+				a.due, a.result, a.since = false, id, at
+			}
+		}
+	case "session.inbox.delivered", "session.inbox.cancelled":
+		if t.asked == id {
+			t.asked = ""
+		}
+		for i := range t.agents {
+			if t.agents[i].result == id {
+				t.agents[i].result = ""
+			}
+		}
+	}
 }
 
 // Woken reports whether a run that begins now begins with what an agent of the
 // session brought back, and not with a prompt.
 func (t *Tracker) Woken(now int64) bool {
-	return !t.run.open && slices.ContainsFunc(t.agents, func(a Agent) bool {
-		return a.Session != "" && (a.active() || now < a.Ended+settle)
+	return !t.run.open && t.asked == "" && slices.ContainsFunc(t.agents, func(a Agent) bool {
+		return a.Session != "" && (a.active() || now < a.Ended+settle || a.owes() && now < max(a.Ended, t.run.Ended)+handover)
 	})
 }
+
+// Skip passes over a run that is no work of its own: an agent of stopped work
+// began it with what it brought back, and it is stopped as well. OpenCode can
+// begin one more where nothing is left to do, which ends by itself.
+func (t *Tracker) Skip(at int64) { t.run.Latest, t.run.idle = max(t.run.Latest, at), true }
 
 // Stopped notes that the user ended the work. A run that is under way tells
 // its end itself; where only agents work on, nothing else would.
 func (t *Tracker) Stopped(at int64) {
+	t.run.stopped = true
 	if t.Delegating(at) {
 		t.run.Ended, t.run.Outcome = at, "interrupted"
 	}
 }
+
+// NotStopped takes that back: the CLI could not be told.
+func (t *Tracker) NotStopped() { t.run.stopped = false }
 
 func (t *Tracker) end(outcome string, at int64) {
 	if !t.run.open && t.run.Outcome == outcome && at-t.run.Ended < sameEnd {
@@ -323,13 +389,23 @@ func (t *Tracker) end(outcome string, at int64) {
 		// read receipt dismiss the end the user was actually shown.
 		at = t.run.Ended
 	}
-	t.run.open, t.run.found, t.run.Ended, t.run.Outcome = false, false, at, outcome
-	t.phase, t.message, t.calls, t.retry = "", "", nil, nil
+	t.run.open, t.run.found, t.run.idle, t.run.Ended, t.run.Outcome = false, false, false, at, outcome
+	t.phase, t.message, t.calls, t.retry, t.asked = "", "", nil, nil, ""
 	for i := range t.agents {
 		// An agent inside the CLI has no session that would tell its end.
 		if a := &t.agents[i]; a.Session == "" && a.active() {
 			a.Status, a.Ended, a.Tool = "interrupted", at, nil
 		}
+		// What lies in the inbox when a run begins is taken up by it, also where
+		// the word of that was missed. What a stopped run leaves there can begin
+		// another, or waits for the user's next prompt.
+		if a := &t.agents[i]; outcome == "succeeded" && a.since < t.run.Latest {
+			a.result = ""
+		}
+	}
+	if t.run.stopped && t.run.Outcome != "failed" && t.Delegating(at) {
+		// It was over before the request reached it, and its agents were not.
+		t.run.Outcome = "interrupted"
 	}
 }
 
@@ -342,7 +418,7 @@ func (t *Tracker) Observe(status string, at int64) bool {
 			return false
 		}
 		if t.Delegating(at) {
-			t.run.Ended, t.run.Outcome = 0, ""
+			t.run.Ended, t.run.Outcome, t.run.stopped = 0, "", false
 		} else {
 			t.begin(0)
 		}
@@ -362,13 +438,15 @@ func (t *Tracker) Observe(status string, at int64) bool {
 // Cut ends everything with the process it ran in.
 func (t *Tracker) Cut(at int64) bool {
 	changed := t.run.open || len(t.jobs) > 0
-	t.jobs = nil
+	t.jobs, t.asked = nil, ""
 	if t.run.open || t.Delegating(at) {
 		t.end("cut", at)
 		changed = true
 	}
 	for i := range t.agents {
-		if a := &t.agents[i]; a.active() {
+		a := &t.agents[i]
+		a.due, a.result = false, ""
+		if a.active() {
 			a.Status, a.Ended, a.Tool = "interrupted", at, nil
 			changed = true
 		}
@@ -396,12 +474,21 @@ func (t *Tracker) snapshot(data map[string]any) bool {
 }
 
 // Recover puts what a history read tells in place of what the stream told,
-// which may have a gap. The caller makes sure nothing changed during the read.
-func (t *Tracker) Recover(events []Event) {
-	before := *t
+// which may have a gap. The caller makes sure nothing changed during the read,
+// and says how the sessions this one started stand.
+func (t *Tracker) Recover(events []Event, children map[string]string) {
+	before, agents := *t, slices.Clone(t.agents)
 	t.calls, t.count, t.files, t.last, t.repeat, t.plan = nil, 0, nil, "", 0, nil
+	sent, listed := map[string]int64{}, false
 	for _, e := range events {
 		job := strings.HasPrefix(e.Type, "experimental.job.")
+		if meta := object(e.Data["metadata"]); e.Type == "session.tool.success" && meta["status"] == "running" && meta["sessionID"] != nil {
+			sent[text(meta["sessionID"])] = e.At
+		}
+		if info := object(e.Data["info"]); job && info["status"] == "running" {
+			delete(sent, text(info["childSessionID"]))
+		}
+		listed = listed || job && e.Data["ids"] != nil
 		switch {
 		case e.Type == "session.execution.snapshot", job && object(e.Data["info"])["status"] == "running", job && e.Data["ids"] != nil:
 		case !job && !t.run.open, e.At < t.run.Started, t.run.Started == 0:
@@ -409,6 +496,9 @@ func (t *Tracker) Recover(events []Event) {
 			continue
 		}
 		t.apply(e.Type, e.Data, e.At)
+	}
+	if listed {
+		t.returned(sent, agents, children)
 	}
 	if t.plan == nil {
 		t.plan = before.plan
@@ -541,6 +631,9 @@ func (t *Tracker) ended(ok bool, data map[string]any, at int64) {
 			failed = "failed"
 		}
 		t.child(c, meta, failed, at)
+		if ok && meta["status"] == "running" {
+			t.behind(text(meta["sessionID"]), true) // the call is over, and its agent is not
+		}
 	}
 	if todos := list(meta["todos"]); ok && len(todos) > 0 {
 		t.setPlan(todos)
