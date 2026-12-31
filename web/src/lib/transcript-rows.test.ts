@@ -6,6 +6,8 @@ const modules = import.meta.glob<string>(
     "../components/MessageTurn.tsx",
     "../components/RichCard.tsx",
     "../components/AttentionCard.tsx",
+    "../components/approval/*.tsx",
+    "!**/*.test.tsx",
     "../components/TurnSelection.tsx",
     "../components/ShellToolLive.tsx",
   ],
@@ -27,6 +29,10 @@ describe("transcript rows", () => {
       "components/RichCard.tsx",
       "components/ShellToolLive.tsx",
       "components/TurnSelection.tsx",
+      "components/approval/ApprovalCard.tsx",
+      "components/approval/ProjectApproval.tsx",
+      "components/approval/RequestText.tsx",
+      "components/approval/UnknownPathApproval.tsx",
     ]);
     const hits = rows.filter((r) => /["'`\s]fixed[\s"'`]/.test(r.text)).map((r) => r.path);
     expect(hits).toEqual([]);

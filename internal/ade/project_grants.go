@@ -25,10 +25,22 @@ type projectGrant struct {
 	Created    int64  `json:"created"`
 }
 
+// boundaryCheck is how one Provider looks at the folders of a request in the
+// Workspaces of a Project: "active" with the plugin, which knows the folders a
+// command uses, "basic" by the rules, which go by its text, and "pending"
+// where nothing has run since the Provider started.
+type boundaryCheck struct {
+	Provider  string            `json:"provider"`
+	Active    int               `json:"active"`
+	Basic     int               `json:"basic"`
+	Pending   int               `json:"pending"`
+	Locations map[string]string `json:"locations" ts:"Record<string, 'active' | 'basic' | 'pending'>"`
+}
+
 // Status of the last verified rules per location. Reading settings never
 // loads the location or activates plugins in an untrusted repository.
-func (s *State) projectGrantChecksLocked(project Project) []obj {
-	var checks []obj
+func (s *State) projectGrantChecksLocked(project Project) []boundaryCheck {
+	checks := []boundaryCheck{}
 	for _, id := range slices.Sorted(maps.Keys(s.providers)) {
 		p := s.providers[id]
 		if p.Protocol != protocolOpenCodeV2 || !s.health[id].API {
@@ -55,7 +67,7 @@ func (s *State) projectGrantChecksLocked(project Project) []obj {
 				basic++
 			}
 		}
-		checks = append(checks, obj{"provider": id, "active": active, "basic": basic, "pending": len(project.Workspaces) - active - basic, "locations": locations})
+		checks = append(checks, boundaryCheck{id, active, basic, len(project.Workspaces) - active - basic, locations})
 	}
 	return checks
 }

@@ -2,41 +2,26 @@ import { describe, expect, it } from "vitest";
 import { ApiError } from "./api";
 import {
   activeGrants,
-  boundaryMessage,
   transferParts,
   hasProjectScope,
   isProjectBoundary,
   offersCrossReferences,
   PROJECT_SCOPE_FEATURE,
   projectScopeView,
-  reachesEverywhere,
   savedGrantLine,
   savedGrantPath,
   transferApprovalOf,
   transferMessage,
-  type BoundaryGrant,
 } from "./project-boundary";
+import type { BoundaryGrant } from "./types";
 import { baseCapabilities } from "./wire-fixtures";
 
 describe("the Project boundary's words", () => {
-  it("names the other Project in the approval card's sentence", () => {
-    expect(boundaryMessage("B")).toBe("다른 Project ‘B’의 경로에 접근하려고 합니다. 허용하면 그 내용이 이 세션의 모델로 전달됩니다.");
-  });
-
   it("marks only permission requests the Daemon classified as project", () => {
     expect(isProjectBoundary({ kind: "permission", boundary: "project" })).toBe(true);
     expect(isProjectBoundary({ kind: "permission" })).toBe(false);
     expect(isProjectBoundary({ kind: "permission", boundary: "outside" })).toBe(false);
     expect(isProjectBoundary({ kind: "question", boundary: "project" })).toBe(false);
-  });
-
-  it("says when a pattern names no folder of its own", () => {
-    expect(reachesEverywhere(["*"])).toBe(true);
-    expect(reachesEverywhere(["/*"])).toBe(true);
-    expect(reachesEverywhere(["*/secrets/*"])).toBe(true);
-    expect(reachesEverywhere(["/home/u/b/*"])).toBe(false);
-    expect(reachesEverywhere(["/home/u/b/*", "*"])).toBe(true);
-    expect(reachesEverywhere([])).toBe(false);
   });
 
   it("names a transfer's file or session result and its Project", () => {

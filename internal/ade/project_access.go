@@ -33,7 +33,11 @@ const (
 	accessUnknown = "unknown" // commands whose folders nobody can tell, without a target
 )
 
-var errProjectAccess = errors.New("허락을 저장하지 못했습니다. 두 프로젝트가 등록돼 있는지 확인하세요.")
+var (
+	errProjectAccess = errors.New("허락을 저장하지 못했습니다. 두 프로젝트가 등록돼 있는지 확인하세요.")
+	// errAccessUnsaved is for an answer that Native has by then.
+	errAccessUnsaved = errors.New("이번 요청만 허용했습니다. 허락을 저장하지 못해 다음에 다시 묻습니다.")
+)
 
 // projectAccess is one consent of a Project.
 type projectAccess struct{ target, kind string }
@@ -210,18 +214,35 @@ func (st *projectScopeState) pruneAccessLocked(registry []scopeProject) {
 	})
 }
 
-// ProjectAccessItem is a consent as the settings list it.
-type ProjectAccessItem struct {
+// projectAccessItem is a consent as the settings list it.
+type projectAccessItem struct {
 	Target  string `json:"target"`
 	Name    string `json:"name"`
 	Kind    string `json:"kind" ts:"'use' | 'send'"`
 	Created int64  `json:"created"`
 }
 
+// projectAccessView is what the sessions of a Project may do with others
+// without a question.
+type projectAccessView struct {
+	Access []projectAccessItem `json:"access"`
+	// Unknown is when the user allowed the commands whose folders nobody can
+	// tell, in ms, and 0 when they did not.
+	Unknown int64 `json:"unknown"`
+	// Earlier are the grants of before v0.15.0, each with its own narrower scope.
+	Earlier struct {
+		Sessions []boundaryGrantView `json:"sessions"`
+		Projects []projectGrant      `json:"projects"`
+	} `json:"earlier"`
+	// Checks is how each running OpenCode looks at the folders of a request.
+	Checks []boundaryCheck `json:"checks"`
+}
+
 func (s *State) projectAccessRoutes(mux *http.ServeMux) {
 	const path = "/api/projects/{project}/access"
 	mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("project")
+		view := projectAccessView{Access: []projectAccessItem{}}
 		earlier, err := s.projectGrantsOf(r.Context(), id)
 		if err != nil {
 			http.Error(w, "프로젝트 접근 권한을 읽지 못했습니다.", http.StatusInternalServerError)
@@ -234,8 +255,7 @@ func (s *State) projectAccessRoutes(mux *http.ServeMux) {
 			http.NotFound(w, r)
 			return
 		}
-		checks := s.projectGrantChecksLocked(project)
-		sessions := []boundaryGrantView{}
+		view.Checks, view.Earlier.Projects, view.Earlier.Sessions = s.projectGrantChecksLocked(project), earlier, []boundaryGrantView{}
 		for _, root := range slices.Sorted(maps.Keys(s.sessions)) {
 			row := s.sessions[root]
 			if row.Project != id || s.rootSessionLocked(row) != root {
@@ -243,28 +263,27 @@ func (s *State) projectAccessRoutes(mux *http.ServeMux) {
 			}
 			for _, g := range s.projectScope.grantsOf(storedKey(row.StorageScope, root)) {
 				g.Session = root
-				sessions = append(sessions, boundaryGrantView{boundaryGrant: g, TargetName: s.projects[g.Target].Name, OriginTitle: s.sessions[g.Origin].Title})
+				view.Earlier.Sessions = append(view.Earlier.Sessions, boundaryGrantView{boundaryGrant: g, TargetName: s.projects[g.Target].Name, OriginTitle: s.sessions[g.Origin].Title})
 			}
 		}
-		access, unknown := []ProjectAccessItem{}, int64(0)
 		s.projectScope.mu.Lock()
 		for given, created := range s.projectScope.access[id] {
 			if given.kind == accessUnknown {
-				unknown = created
+				view.Unknown = created
 			} else if target, ok := s.projects[given.target]; ok {
-				access = append(access, ProjectAccessItem{given.target, target.Name, given.kind, created})
+				view.Access = append(view.Access, projectAccessItem{given.target, target.Name, given.kind, created})
 			}
 		}
 		s.projectScope.mu.Unlock()
 		s.mu.Unlock()
-		slices.SortFunc(access, func(a, b ProjectAccessItem) int {
+		slices.SortFunc(view.Access, func(a, b projectAccessItem) int {
 			if n := strings.Compare(a.Name, b.Name); n != 0 {
 				return n
 			}
 			return strings.Compare(a.Target+a.Kind, b.Target+b.Kind)
 		})
 		w.Header().Set("Cache-Control", "no-store")
-		writeJSON(w, obj{"access": access, "unknown": unknown, "earlier": obj{"sessions": sessions, "projects": earlier}, "checks": checks})
+		writeJSON(w, view)
 	})
 	mux.HandleFunc("DELETE "+path+"/{kind}/{target}", func(w http.ResponseWriter, r *http.Request) {
 		kind, target := r.PathValue("kind"), r.PathValue("target")

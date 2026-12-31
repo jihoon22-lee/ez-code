@@ -15,7 +15,6 @@ import {
   grantsPath,
   hasProjectScope,
   PROJECT_GRANTS_FEATURE,
-  projectGrantsPath,
   projectScopeView,
   SAVED_GRANTS_PATH,
   savedGrantLine,
@@ -24,13 +23,12 @@ import {
   transferParts,
   transferSummary,
   transfersPath,
-  type BoundaryGrant,
   type BoundaryGrants,
   type SavedGrant,
   type SavedGrants,
   type TransferApproval,
 } from "../lib/project-boundary";
-import type { Project, ProjectGrant, Provider, Session } from "../lib/types";
+import type { BoundaryCheck, BoundaryGrant, Project, Provider, Session } from "../lib/types";
 import { cn, formatRelativeTime, workspaceLabel } from "../lib/utils";
 import { streamBus, useAppStore } from "../store/app-store";
 import { transferStatus, type WaitingTransfer } from "../store/boundary-transfers";
@@ -41,6 +39,8 @@ import { getFocusedSessionKey } from "../store/ui/focused-session";
 import { toast } from "../store/toast-store";
 import { Modal } from "../ui/dialog";
 import { Badge, Button, Input, Select } from "../ui/primitives";
+
+import { ProjectAccess, useProjectAccess } from "./ProjectAccess";
 
 const failure = (err: unknown) => (err instanceof ApiError ? err.message : undefined);
 
@@ -503,15 +503,7 @@ export function SavedGrantRows({ project, provider }: { project?: string; provid
   );
 }
 
-interface PathCheck {
-  provider: string;
-  active: number;
-  basic: number;
-  pending: number;
-  locations?: Record<string, "active" | "basic" | "pending">;
-}
-
-function CheckedPaths({ check, project }: { check: PathCheck; project?: Project }) {
+function CheckedPaths({ check, project }: { check: BoundaryCheck; project?: Project }) {
   const labels = { active: "정밀 검사", basic: "기본 검사", pending: "첫 실행 때 확인" };
   if (!check.locations) return null;
   return (
@@ -539,14 +531,7 @@ export function ProviderPathChecks({ provider }: { provider: string }) {
   const key = useUI(getFocusedSessionKey);
   const current = useAppStore((s) => s.sessionsByKey[key]?.project);
   const project = projects.find((p) => p.id === (selected || current)) ?? projects[0];
-  const path = open && enabled && project ? projectGrantsPath(project.id) : "";
-  const { data, loading, error, again } = useRead(path, projects, (signal) => api<{ checks?: PathCheck[] }>(path, { signal }));
-  useEffect(() => {
-    if (!path) return;
-    const stop = streamBus.onBoundary((e) => { if (e.project === project?.id) again(); });
-    const resume = streamBus.onResync(again);
-    return () => { stop(); resume(); };
-  }, [path, project?.id, again]);
+  const { data, loading, error, again } = useProjectAccess(open && enabled && project ? project.id : "");
   const check = data?.checks?.find((c) => c.provider === provider);
   if (!enabled || !project) return null;
   return (
@@ -584,38 +569,19 @@ export function ProjectScopeLine({ provider, withName }: { provider: Provider; w
   );
 }
 
-function ProjectGrantRows({ project }: { project: string }) {
+/** How the folders of a request are told in each Workspace, and what one can do where that goes by the text alone. */
+function BoundaryChecks({ project, checks }: { project: string; checks: BoundaryCheck[] }) {
   const providers = useAppStore((s) => s.providers);
-  const projects = useAppStore((s) => s.projects);
-  const [revoking, setRevoking] = useState("");
-  const path = projectGrantsPath(project);
-  const { data, error, again } = useRead(path, projects, (signal) => api<{
-    grants: ProjectGrant[];
-    checks?: PathCheck[];
-  }>(path, { signal }));
-  useEffect(() => streamBus.onBoundary((event) => { if (event.project === project) again(); }), [project, again]);
-  useEffect(() => streamBus.onResync(again), [again]);
-  const source = projects.find((p) => p.id === project)?.name ?? project;
-  async function revoke(grant: ProjectGrant) {
-    if (revoking) return;
-    setRevoking(grant.id);
-    try {
-      await api(path + "/" + encodeURIComponent(grant.id), { method: "DELETE" });
-      toast("권한을 철회했습니다. 다음 접근부터 다시 묻습니다.", "success");
-    } catch (err) {
-      toast("접근 권한을 철회하지 못했습니다.", "error", failure(err));
-    } finally {
-      setRevoking("");
-      again();
-    }
-  }
+  const registered = useAppStore((s) => s.projects.find((p) => p.id === project));
+  const known = checks.flatMap((check) => {
+    const provider = providers.find((p) => p.id === check.provider);
+    return provider ? [{ check, provider }] : [];
+  });
+  if (known.length === 0) return null;
   return (
-    <section data-boundary="project-grants" className="space-y-2 text-[12px]">
-      <h4 className="flex items-center gap-1.5 font-semibold text-text"><ShieldCheck size={14} />{BOUNDARY_TERMS.projects}</h4>
-      {Boolean(data?.checks?.length) && <div className="font-medium">작업 경로별 경계 검사</div>}
-      {data?.checks?.map((check) => {
-        const provider = providers.find((p) => p.id === check.provider);
-        if (!provider) return null;
+    <div data-boundary="checks" className="space-y-2 text-12">
+      <h5 className="font-medium text-dim">작업 경로별 검사 방식</h5>
+      {known.map(({ check, provider }) => {
         const statuses = [
           check.active > 0 && `정밀 검사 ${check.active}곳`,
           check.basic > 0 && `기본 검사 ${check.basic}곳`,
@@ -624,66 +590,42 @@ function ProjectGrantRows({ project }: { project: string }) {
         return (
           <div key={check.provider} className="text-dim">
             <span className="font-medium text-text">{provider.name}</span> · {statuses.join(" · ")}
-            <CheckedPaths check={check} project={projects.find((p) => p.id === project)} />
+            <CheckedPaths check={check} project={registered} />
             {check.basic > 0 && (
-              <div className="mt-0.5 text-warning break-keep">
-                {provider.pluginPolicy === "disabled" && !provider.boundaryPlugin
-                  ? "허용을 기억하려면 Provider 편집에서 ‘프로젝트 경계 검사만 켜기’를 선택하고 재시작하세요."
-                  : "정밀 검사를 확인하지 못한 작업 경로는 기존 경계 규칙으로 확인합니다."}
+              <div className="mt-0.5 break-keep">
+                기본 검사는 명령에 적힌 글자로만 다른 프로젝트인지 구분해서, 이 프로젝트의 폴더만 쓰는 명령도 물을 수 있습니다.
+                {provider.pluginPolicy === "disabled" && !provider.boundaryPlugin &&
+                  " Provider 편집에서 ‘프로젝트 경계 검사만 켜기’를 선택하고 재시작하면 실제로 쓰는 폴더로 구분합니다."}
               </div>
             )}
           </div>
         );
       })}
-      {error ? (
-        <div role="alert" className="flex items-center gap-2 text-danger">
-          허용 목록을 불러오지 못했습니다.<Button size="xs" onClick={again}>다시 시도</Button>
-        </div>
-      ) : data?.grants?.length === 0 && <p className="text-dim">이 프로젝트에서 계속 허용한 경로가 없습니다.</p>}
-      {data?.grants?.map((grant) => (
-        <div key={grant.id} className="space-y-1.5 rounded-lg border border-border bg-panel2/50 p-2.5">
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0 space-y-1">
-              <div className="break-all font-medium text-text">{source} → {grant.targetName}</div>
-              <div className="text-dim break-all">{providers.find((p) => p.id === grant.provider)?.name ?? grant.provider} · {new Date(grant.created).toLocaleString("ko-KR")}</div>
-            </div>
-            <Button size="xs" variant="ghost" data-boundary="project-revoke" disabled={!!revoking} onClick={() => void revoke(grant)}>
-              {revoking === grant.id ? "철회 중…" : "철회"}
-            </Button>
-          </div>
-          <div className="font-mono whitespace-pre-wrap break-all text-dim">{grant.directory}</div>
-          <div className="flex flex-wrap gap-1">
-            {grant.files && <Badge>{BOUNDARY_TERMS.files}</Badge>}
-            {grant.shell && <Badge>{BOUNDARY_TERMS.shell}</Badge>}
-          </div>
-        </div>
-      ))}
-    </section>
+    </div>
   );
 }
 
-/** The Project settings' section: the boundary's state on each running Provider, and the saved grants found here. */
+/** The Project settings' section: what the sessions may use, what OpenCode itself saved, and how it is checked. */
 export function ProjectBoundarySection({ project }: { project: Pick<Project, "id"> }) {
   const features = useAppStore((s) => s.features);
   const providers = useAppStore((s) => s.providers);
-  if (!hasProjectScope(features)) return null;
+  const scoped = hasProjectScope(features);
+  const read = useProjectAccess(scoped ? project.id : "");
+  if (!scoped) return null;
   const running = providers.filter((p) => p.lifecycle === "running" && projectScopeView(p));
   return (
-    <div className="space-y-2 pt-3 border-t border-border" data-boundary="settings">
-      <div className="text-[12px] font-semibold text-dim">{BOUNDARY_TERMS.scopeRow}</div>
-      <div className="text-[12px] text-faint leading-relaxed">
-        이 Project의 세션이 다른 Project의 작업 경로에 접근하거나 그 내용을 가져오기 전에 허락을 받습니다.
-      </div>
+    <div className="space-y-3 pt-3 border-t border-border" data-boundary="settings">
+      <ProjectAccess project={project} read={read} />
+      <SavedGrantRows project={project.id} />
+      <BoundaryChecks project={project.id} checks={read.data?.checks ?? []} />
       {running.length > 0 && (
-        <div className="text-[12px] space-y-1 bg-panel2/50 rounded-lg p-2.5 border border-border">
-          <div className="font-medium">Provider 권한 규칙</div>
+        <div className="space-y-1 text-12">
+          <h5 className="font-medium text-dim">Provider 권한 규칙</h5>
           {running.map((p) => (
             <ProjectScopeLine key={p.id} provider={p} withName />
           ))}
         </div>
       )}
-      <SavedGrantRows project={project.id} />
-      {features.includes(PROJECT_GRANTS_FEATURE) && <ProjectGrantRows project={project.id} />}
     </div>
   );
 }

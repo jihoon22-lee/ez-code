@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -455,7 +454,7 @@ func (s *State) rememberAnswer(ctx context.Context, p *Provider, shown, req Atte
 		err = s.allowAccess(ctx, p.projectID, accessUnknown, "")
 	}
 	if err != nil {
-		return errors.New("이번 요청만 허용했습니다. 허락을 저장하지 못해 다음에 다시 묻습니다.")
+		return errAccessUnsaved
 	}
 	return nil
 }

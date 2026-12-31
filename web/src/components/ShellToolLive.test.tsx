@@ -44,6 +44,14 @@ describe("ShellOutput", () => {
   });
 });
 
+it("says of a call that it was allowed without a question, and why", () => {
+  expect(card(part())).not.toContain("자동 허용");
+  const html = card(part({ auto: "access", status: "completed" }));
+  expect(html).toContain("data-tool-auto");
+  expect(html).toContain("자동 허용");
+  expect(html).toContain('title="허락한 프로젝트를 쓰는 요청이라 묻지 않고 허용했습니다."');
+});
+
 describe("a call that waits for the user", () => {
   it("does not say it runs, and offers nothing that needs it to", () => {
     const waiting = card(part({ output: undefined }), offer(), "permission");

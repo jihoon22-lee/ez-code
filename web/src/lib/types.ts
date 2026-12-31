@@ -5,6 +5,8 @@
 import type * as wire from "./wire.gen";
 
 export type {
+  BoundaryCheck,
+  BoundaryGrant,
   ExtensionItem,
   ImportCandidate,
   McpDefinitionView,
@@ -20,6 +22,7 @@ export type {
   ProgressSummary,
   ProgressTool,
   Project,
+  ProjectAccess,
   ProjectGrant,
   ProjectGrantTarget,
   ProviderCapabilities,

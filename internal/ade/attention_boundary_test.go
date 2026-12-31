@@ -274,8 +274,9 @@ func TestAConsentIsKeptOnceNativeHasTheAnswer(t *testing.T) {
 	if _, err := f.s.registry.db.Exec("ALTER TABLE project_access RENAME TO project_access_away"); err != nil {
 		t.Fatal(err)
 	}
-	if w := f.answer(card, decideAccess); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "허락을 저장하지 못해") || f.s.projectScope.allowed("a", "b", accessUse) {
-		t.Errorf("not kept: %d %s", w.Code, w.Body)
+	refusedWith(t, f.answer(card, decideAccess), http.StatusConflict, errAccessUnsaved.Error(), codeAccessUnsaved)
+	if f.s.projectScope.allowed("a", "b", accessUse) {
+		t.Error("a consent that was not kept is used")
 	}
 	if got := f.replies(); got[len(got)-1] != "per_3 once" {
 		t.Errorf("Native got %q", got)

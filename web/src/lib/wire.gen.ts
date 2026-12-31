@@ -453,6 +453,74 @@ export interface ProjectGrant {
   created: number;
 }
 
+/** boundaryGrantView is a grant as the header chip lists it. */
+export interface BoundaryGrant {
+  id: string;
+  session: string;
+  origin: string;
+  project: string;
+  workspace: string;
+  target: string;
+  /**
+   * Action is the permission of the request the grant answered:
+   * external_directory, whose Pattern is OpenCode's pattern for a folder
+   * ("<folder>/*"), or shell, whose Pattern is "*<folder>*" for a
+   * registered folder (shellGrantPattern).
+   */
+  action: string;
+  pattern: string;
+  created: number;
+  /**
+   * Invalid says why the grant no longer applies, after the registry
+   * changed under it; such a grant stays in the ledger as 무효.
+   */
+  invalid?: string;
+  targetName: string;
+  originTitle: string;
+}
+
+/**
+ * boundaryCheck is how one Provider looks at the folders of a request in the
+ * Workspaces of a Project: "active" with the plugin, which knows the folders a
+ * command uses, "basic" by the rules, which go by its text, and "pending"
+ * where nothing has run since the Provider started.
+ */
+export interface BoundaryCheck {
+  provider: string;
+  active: number;
+  basic: number;
+  pending: number;
+  locations: Record<string, "active" | "basic" | "pending">;
+}
+
+/** projectAccessItem is a consent as the settings list it. */
+export interface ProjectAccessItem {
+  target: string;
+  name: string;
+  kind: "use" | "send";
+  created: number;
+}
+
+/**
+ * projectAccessView is what the sessions of a Project may do with others
+ * without a question.
+ */
+export interface ProjectAccess {
+  access: ProjectAccessItem[];
+  /**
+   * Unknown is when the user allowed the commands whose folders nobody can
+   * tell, in ms, and 0 when they did not.
+   */
+  unknown: number;
+  /** Earlier are the grants of before v0.15.0, each with its own narrower scope. */
+  earlier: {
+    sessions: BoundaryGrant[];
+    projects: ProjectGrant[];
+  };
+  /** Checks is how each running OpenCode looks at the folders of a request. */
+  checks: BoundaryCheck[];
+}
+
 export interface AttentionItem {
   version: string;
   message?: string;

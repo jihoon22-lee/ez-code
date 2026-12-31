@@ -29,8 +29,10 @@ export function permissionLabels(item: AttentionItem, protocol?: string) {
     protocol && !["v1", "v2"].includes(protocol) ? "provider" : "persistent"
   );
   const once = item.onceScope === "turn" ? "이번 실행 동안 허용" : "이번만 허용";
+  // What is allowed for another Project is remembered for the Project. The
+  // Daemon offers the narrower answers there for a page of before v0.15.0.
   const decisions = (item.decisions?.length ? item.decisions : ["once", "always", "reject"])
-    .filter((d) => d !== "always" || item.boundary !== "project");
+    .filter((d) => d !== "project" && (d !== "session" || !item.boundaryTargets?.length));
   return { once, decisions, repeat: repeat[duration], duration };
 }
 
@@ -39,6 +41,8 @@ export function permissionHint(item: AttentionItem | undefined, protocol?: strin
   const { once, decisions, repeat } = permissionLabels(item, protocol);
   const shortcuts = [
     decisions.includes("once") && `Y(${once})`,
+    decisions.includes("access") && "A(허용하고 기억)",
+    decisions.includes("unknown") && "A(앞으로 묻지 않기)",
     decisions.includes("session") && "S(이 세션에서 허용)",
     decisions.includes("always") && `A(${repeat.hint})`,
     decisions.includes("reject") && "N(거절)",

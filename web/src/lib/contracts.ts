@@ -5,19 +5,20 @@ export interface AttentionReplyBody {
   version: string;
   action: string;
   answers?: Record<string, unknown>;
-  grantFiles?: boolean;
-  grantShell?: boolean;
 }
 
-/** The Daemon binds the destination to the version of the displayed card. */
-export function buildProjectReply(item: Pick<AttentionItem, "epoch" | "version">, grantFiles: boolean, grantShell: boolean): AttentionReplyBody {
-  return { epoch: item.epoch, version: item.version, action: "project", grantFiles, grantShell };
-}
+/**
+ * The answers to a permission request. The Daemon says which ones it takes
+ * (attention_boundary.go): "access" allows this once and remembers the
+ * Projects of the card, "unknown" the commands whose folders nobody can tell,
+ * and "always" is what the CLI itself remembers.
+ */
+export type PermissionDecision = "access" | "unknown" | "once" | "session" | "always" | "reject";
 
+/** The Daemon holds an answer to the version of the card that was on the screen. */
 export function buildPermissionReply(
   item: Pick<AttentionItem, "epoch" | "version">,
-  // "session" only for a request the Daemon marked as a Project boundary.
-  action: "once" | "session" | "always" | "reject",
+  action: PermissionDecision,
 ): AttentionReplyBody {
   return {
     epoch: item.epoch,

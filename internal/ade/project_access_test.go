@@ -16,17 +16,7 @@ func (f *scopeFixture) request(method, path string) *httptest.ResponseRecorder {
 	return w
 }
 
-type accessList struct {
-	Access  []ProjectAccessItem
-	Unknown int64
-	Earlier struct {
-		Sessions []boundaryGrantView
-		Projects []projectGrant
-	}
-	Checks []obj
-}
-
-func (f *scopeFixture) access(project string) (list accessList) {
+func (f *scopeFixture) access(project string) (list projectAccessView) {
 	f.t.Helper()
 	w := f.request(http.MethodGet, "/api/projects/"+project+"/access")
 	if err := json.Unmarshal(w.Body.Bytes(), &list); w.Code != http.StatusOK || err != nil {

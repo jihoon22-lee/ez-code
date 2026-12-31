@@ -53,6 +53,9 @@ const (
 	// waits for the user's approval (errProjectBoundary, 409); Ez-Approval
 	// names it.
 	codeProjectBoundary = "project-boundary"
+	// An answer that was given, but could not be kept for the next request as
+	// the user wanted (errAccessUnsaved, 409).
+	codeAccessUnsaved = "access-unsaved"
 	// An edit of a task or a note made from a state that is no longer the
 	// current one (tasks.Conflict, 409).
 	codeTaskChanged = "task-changed"

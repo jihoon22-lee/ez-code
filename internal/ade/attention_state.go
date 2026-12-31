@@ -305,6 +305,10 @@ func (s *State) attentionRoutes(mux *http.ServeMux, ctx context.Context) {
 			w.WriteHeader(204)
 			return
 		}
+		if errors.Is(err, errAccessUnsaved) {
+			refuseWithCode(w, codeAccessUnsaved, err.Error(), http.StatusConflict)
+			return
+		}
 		code := http.StatusConflict
 		if status == "invalid" {
 			code = http.StatusBadRequest
