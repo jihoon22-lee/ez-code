@@ -521,6 +521,13 @@ export interface ProjectAccess {
   checks: BoundaryCheck[];
 }
 
+/** attentionCall is the use of a tool that a request is about. */
+export interface AttentionCall {
+  tool: string;
+  /** Input is the whole command, or the file or folder. */
+  input: string;
+}
+
 export interface AttentionItem {
   version: string;
   message?: string;
@@ -540,6 +547,11 @@ export interface AttentionItem {
   server?: string;
   prompt?: string;
   /**
+   * Called is what OpenCode is about to do. Its own words are the parts of a
+   * command, or the folder of a file.
+   */
+  called?: AttentionCall;
+  /**
    * Unsure: OpenCode did not say which session the request is for, and
    * another running one may have caused it (attention_global.go).
    */
@@ -558,6 +570,11 @@ export interface AttentionItem {
   boundaryUnknown?: boolean;
   boundaryExpression?: string;
   boundaryReason?: string;
+  /** BoundaryInside are more of them that lie in the folder it opens. */
+  boundaryInside?: {
+    id: string;
+    name: string;
+  }[];
   /**
    * BoundaryProject are the names in one line, and BoundaryTarget is what the
    * answers "session" and "project" of a page before v0.15.0 allow.

@@ -5,6 +5,7 @@ import { useId, useRef, type ReactNode } from "react";
 import { buildPermissionReply, type PermissionDecision } from "../../lib/contracts";
 import type { MessageKey } from "../../lib/i18n";
 import { permissionHotkey } from "../../lib/permission-hotkeys";
+import { requestAction } from "../../lib/permission-labels";
 import type { AttentionItem } from "../../lib/types";
 import { useT } from "../../lib/use-t";
 import { useAppStore } from "../../store/app-store";
@@ -57,6 +58,7 @@ export function ApprovalCard({ item, inline, hotkeyEnabled = false, onOpenSessio
   // shortcuts now, after the one above it was answered.
   const settled = useSettled([item.id, item.version, hotkeyEnabled].join(" "));
   const waits = !item.status || item.status === "pending";
+  const action = requestAction(item);
   const offered = answers.filter(({ decision }) => item.decisions.includes(decision));
 
   function give(decision: PermissionDecision) {
@@ -84,6 +86,8 @@ export function ApprovalCard({ item, inline, hotkeyEnabled = false, onOpenSessio
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
             <div id={titleId} className="min-w-0 text-14 font-semibold text-text break-keep [overflow-wrap:anywhere]">{title}</div>
             <div className="text-12 text-dim tabular-nums">
+              {action ? t(action) : (item.called?.tool ?? item.title)}
+              {" · "}
               {waits ? item.since > 0 && <><Elapsed since={item.since} />째 기다림</> : STATUS[item.status] ? t(STATUS[item.status]!) : item.status}
             </div>
           </div>
@@ -128,7 +132,11 @@ export function ApprovalLimits({ item, remembers }: ApprovalProps & { remembers:
   const review = useAppStore((s) => s.sessionsByKey[item.session]?.readOnlyReview);
   return (
     <>
-      {item.boundaryTargets?.length && item.boundaryReason ? <ApprovalNote>{item.boundaryReason}</ApprovalNote> : null}
+      {item.boundaryInside?.length ? (
+        <ApprovalNote>
+          {t("approval.inside", { names: item.boundaryInside.map((p) => t("approval.quoted", { name: p.name })).join(", ") })}
+        </ApprovalNote>
+      ) : null}
       {item.unsure && <ApprovalNote>{t("approval.unsure")}</ApprovalNote>}
       {!remembers && review && <ApprovalNote>{t("approval.review")}</ApprovalNote>}
       {!item.decisions.includes("once") && !remembers && <ApprovalNote>{t("approval.rejectOnly")}</ApprovalNote>}

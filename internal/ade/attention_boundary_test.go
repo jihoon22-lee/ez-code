@@ -100,6 +100,7 @@ type cardTest struct {
 	name, action, resource, message string
 	command                         string // the whole one, if it is not the resource
 	targets, unknown, reason        string
+	inside                          string // more Projects in the folder
 	decisions                       string
 }
 
@@ -123,6 +124,53 @@ func (f *scopeFixture) cards(tests []cardTest, in func(string) string) {
 			!strings.Contains(card.BoundaryExpression, strings.TrimPrefix(tt.unknown, "?")) || !strings.Contains(card.BoundaryReason, in(tt.reason)) || (card.Boundary == "project") != wants {
 			f.t.Errorf("%s:\n  Projects %q, unknown %v %q, reason %q, answers %q", tt.name, got, card.BoundaryUnknown, card.BoundaryExpression, card.BoundaryReason, card.Decisions)
 		}
+		if got := targetsOf(AttentionRequest{BoundaryTargets: card.BoundaryInside}); got != tt.inside {
+			f.t.Errorf("%s: with %q in it", tt.name, got)
+		}
+	}
+}
+
+// OpenCode asks about the parts of a command, and for a file about its folder.
+// The card says what is about to happen.
+func TestACardShowsTheCallBehindARequest(t *testing.T) {
+	f := newHookFixture(t)
+	ask := func(id, action, resource string, name any, input obj) *attentionCall {
+		request := obj{"id": id, "action": action, "resources": []string{resource}}
+		f.waits(request, "")
+		f.native.mu.Lock()
+		part := object(f.native.messages[f.row.Native][len(f.native.messages[f.row.Native])-1]["content"].([]any)[0])
+		part["name"], part["state"] = name, obj{"status": "running", "input": input}
+		f.native.mu.Unlock()
+		f.sync()
+		return f.entry(id).Called
+	}
+	there := f.b1 + "/*"
+	for i, tt := range []struct {
+		action, resource, tool string
+		input                  obj
+		shows                  string
+	}{
+		{"external_directory", there, "read", obj{"path": f.b1 + "/a.md"}, f.b1 + "/a.md"},
+		{"external_directory", there, "edit", obj{"filePath": "../b/a.md"}, "../b/a.md"},
+		{"external_directory", there, "shell", obj{"command": "make", "workdir": f.b1}, "make"},
+		{"shell", "cat a.md", "shell", obj{"command": "cd " + f.b1 + " && cat a.md"}, "cd " + f.b1 + " && cat a.md"},
+		// What cannot be shown as it is does not take the place of what Native says.
+		{"external_directory", there, "read", obj{"path": f.b1 + "/a\x1b[2K.md"}, ""},
+		{"external_directory", there, "patch", obj{"patchText": "*** Begin"}, ""},
+		{"read", f.b1 + "/a.md", "read", obj{"path": f.b1 + "/a.md"}, ""},
+	} {
+		got := ask("per_"+string(rune('a'+i)), tt.action, tt.resource, tt.tool, tt.input)
+		if tt.shows == "" && got != nil || tt.shows != "" && (got == nil || *got != attentionCall{tt.tool, tt.shows}) {
+			t.Errorf("%s %v: %+v", tt.action, tt.input, got)
+		}
+	}
+	entry := f.entry("per_b")
+	if line := entry.question(); line != "edit ../b/a.md" {
+		t.Errorf("the list says %q", line)
+	}
+	entry = f.entry("per_d")
+	if line := entry.question(); line != "cd "+f.b1+" && cat a.md" {
+		t.Errorf("the list says %q", line)
 	}
 }
 
@@ -140,7 +188,7 @@ func TestACardNamesTheProjectsThatARequestUses(t *testing.T) {
 		{name: "two Projects", action: "shell", resource: "cat OTHER/a.md INSIDE/b.md", message: scopeAsked, targets: "b c", decisions: "access once reject"},
 		{name: "a Project and a folder nobody can tell", action: "shell", resource: `cat OTHER/a.md "$X"`, message: scopeAsked, targets: "b", unknown: "$X", decisions: "access once reject"},
 		{name: "a folder nobody can tell", action: "shell", resource: `rm -rf "$X"`, message: scopeAsked, unknown: "$X", reason: "‘$X’의 실제 경로를", decisions: "unknown once reject"},
-		{name: "every folder", action: "external_directory", resource: "*", message: scopeAsked, unknown: "?", reason: "이 폴더 안에 ‘B, C’", decisions: "once reject"},
+		{name: "every folder", action: "external_directory", resource: "*", message: scopeAsked, unknown: "?", reason: "이 폴더 안에 ‘B, C’", inside: "b c", decisions: "once reject"},
 		// It was allowed since, or a link leads elsewhere by now.
 		{name: "nothing left to ask about", action: "shell", resource: "cat TREE/a.md", message: scopeAsked, decisions: "once reject"},
 		{name: "no answer from the Daemon", action: "shell", resource: "cat a.md", message: scopeUnavailable, reason: "연결하지 못해", decisions: "once reject"},
@@ -148,7 +196,7 @@ func TestACardNamesTheProjectsThatARequestUses(t *testing.T) {
 		{name: "Native, for a command of its own", action: "shell", resource: "cat a.md", decisions: "once always reject"},
 		{name: "Native, for a command there", action: "shell", resource: "cat OTHER/a.md", targets: "b", decisions: "access once reject"},
 		{name: "Native, for a folder there", action: "external_directory", resource: "OTHER/src/*", targets: "b", decisions: "access once reject"},
-		{name: "Native, for a folder with another in it", action: "external_directory", resource: "OTHER/*", targets: "b", reason: "이 폴더 안에 ‘C’", decisions: "access once reject"},
+		{name: "Native, for a folder with another in it", action: "external_directory", resource: "OTHER/*", targets: "b", reason: "이 폴더 안에 ‘C’", inside: "c", decisions: "access once reject"},
 		{name: "a folder that Native does not know the kind of", action: "external_directory", resource: "OTHER/src", targets: "b", decisions: "access once reject"},
 		{name: "a folder on this server by its name", action: "external_directory", resource: "local:OTHER/src/*", targets: "b", decisions: "access once reject"},
 		{name: "a folder on another machine", action: "external_directory", resource: "gpu:OTHER/src/*", decisions: "once always reject"},
@@ -162,7 +210,7 @@ func TestACardNamesTheProjectsThatARequestUses(t *testing.T) {
 	f.cards([]cardTest{
 		{name: "allowed: a command", action: "shell", resource: "cat OTHER/a.md", decisions: "once always reject"},
 		{name: "allowed: a folder", action: "external_directory", resource: "OTHER/src/*", decisions: "once reject"},
-		{name: "allowed: a folder with another in it", action: "external_directory", resource: "OTHER/*", reason: "이 폴더 안에 ‘C’", decisions: "once reject"},
+		{name: "allowed: a folder with another in it", action: "external_directory", resource: "OTHER/*", reason: "이 폴더 안에 ‘C’", inside: "c", decisions: "once reject"},
 		{name: "allowed: one of two Projects", action: "shell", resource: "cat OTHER/a.md INSIDE/b.md", message: scopeAsked, targets: "c", decisions: "access once session project reject"},
 	}, in)
 

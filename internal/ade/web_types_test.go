@@ -68,6 +68,7 @@ var webTypes = []webType{
 	exported[boundaryCheck]("BoundaryCheck"),
 	exported[projectAccessItem]("ProjectAccessItem"),
 	exported[projectAccessView]("ProjectAccess"),
+	exported[attentionCall]("AttentionCall"),
 	exported[inboxEntry]("AttentionItem"),
 	exported[autoAnswer]("AutoAnswer"),
 	exported[queueItem]("QueueItem"),

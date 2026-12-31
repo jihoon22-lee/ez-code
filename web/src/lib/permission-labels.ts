@@ -1,3 +1,5 @@
+import type { MessageKey } from "./i18n";
+import { classifyTool, type ToolCategory } from "./tool-grouping";
 import type { AttentionItem } from "./types";
 
 const repeat = {
@@ -20,6 +22,18 @@ const repeat = {
     hint: "CLI 허용 검토",
   },
 };
+
+const actions: Partial<Record<ToolCategory, MessageKey>> = {
+  shell: "approval.action.shell",
+  read: "approval.action.read",
+  edit: "approval.action.edit",
+};
+
+/** What a request wants to do, if there are words for it: its Provider asks for a folder, a tool reads or changes a file in it. */
+export function requestAction({ title, called }: Pick<AttentionItem, "title" | "called">): MessageKey | undefined {
+  if (!called && title === "external_directory") return "approval.action.folder";
+  return actions[classifyTool(called?.tool ?? title)];
+}
 
 // The wire verb "always" maps to different reply contracts. An older
 // response may omit the scope, in which case use the registered adapter.

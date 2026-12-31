@@ -67,7 +67,12 @@ func (p *Provider) readScope(ctx context.Context, req *AttentionRequest, data ob
 			req.scopeMessage = message
 		}
 		req.command = req.Title == "shell"
-		req.scopePaths = p.scopeOf(ctx, *req)
+		var known calledTool
+		if req.command || req.Title == "external_directory" {
+			known = p.calledWith(ctx, req.toolCall())
+			req.Called = known.shown()
+		}
+		req.scopePaths = p.scopeOf(*req, known)
 		return
 	}
 	var reach attentionReach
@@ -82,12 +87,11 @@ func (p *Provider) readScope(ctx context.Context, req *AttentionRequest, data ob
 
 // scopeOf is what a request of OpenCode uses. Of a command it has the parts,
 // without the "cd" between them. The whole one is in the call of the tool.
-func (p *Provider) scopeOf(ctx context.Context, req AttentionRequest) scopePaths {
+func (p *Provider) scopeOf(req AttentionRequest, known calledTool) scopePaths {
 	place := p.scopePlace()
 	switch req.Title {
 	case "read", "edit", "external_directory":
 	case "shell":
-		known := p.calledWith(ctx, req.toolCall())
 		place.Command, place.Workdir = known.command, known.workdir
 	default:
 		return scopePaths{}
@@ -240,12 +244,7 @@ func (s *State) classifyRequest(ctx context.Context, p *Provider, who asker, req
 
 	switch {
 	case len(targets) > 0:
-		req.Boundary, req.BoundaryProject = "project", scopeNames(targets)
-		for _, owner := range targets {
-			if target := (BoundaryProject{owner.id, owner.name}); !slices.Contains(req.BoundaryTargets, target) {
-				req.BoundaryTargets = append(req.BoundaryTargets, target)
-			}
-		}
+		req.Boundary, req.BoundaryProject, req.BoundaryTargets = "project", scopeNames(targets), boundaryProjects(targets)
 		if raised && unknown {
 			req.BoundaryUnknown, req.BoundaryExpression = true, req.scopePaths.expression
 		}
@@ -304,7 +303,18 @@ func (s *State) classifyRequest(ctx context.Context, p *Provider, who asker, req
 			req.Boundary, req.BoundaryProject = "project", scopeNames(inside)
 		}
 		req.BoundaryReason = "이 폴더 안에 ‘" + scopeNames(inside) + "’ 프로젝트가 있습니다."
+		req.BoundaryInside = boundaryProjects(inside)
 	}
+}
+
+// boundaryProjects are the Projects of registered folders, each of them once.
+func boundaryProjects(owners []scopeOwner) (projects []BoundaryProject) {
+	for _, owner := range owners {
+		if project := (BoundaryProject{owner.id, owner.name}); !slices.Contains(projects, project) {
+			projects = append(projects, project)
+		}
+	}
+	return projects
 }
 
 // scopeNames are the names of Projects for one line.
@@ -413,6 +423,7 @@ func (st *projectScopeState) earlierAnswers(p *Provider, req *AttentionRequest, 
 // request as it is now. What they allowed in the meantime it no longer needs.
 func (req AttentionRequest) covers(now AttentionRequest, answer string) bool {
 	req.BoundaryHeld = now.BoundaryHeld // about the Daemon, not about the request
+	req.Called = now.Called             // of the same call, if Native could be read
 	switch answer {
 	case "reject":
 		return req.digest == now.digest
@@ -427,7 +438,7 @@ func (req AttentionRequest) covers(now AttentionRequest, answer string) bool {
 		}
 		// The rest has to be the same.
 		req.Boundary, req.BoundaryProject, req.BoundaryReason = now.Boundary, now.BoundaryProject, now.BoundaryReason
-		req.BoundaryTarget, req.BoundaryTargets = now.BoundaryTarget, now.BoundaryTargets
+		req.BoundaryTarget, req.BoundaryTargets, req.BoundaryInside = now.BoundaryTarget, now.BoundaryTargets, now.BoundaryInside
 		req.BoundaryUnknown, req.BoundaryExpression, req.Decisions = now.BoundaryUnknown, now.BoundaryExpression, now.Decisions
 		req.scopePaths = now.scopePaths
 	case "session", "project":

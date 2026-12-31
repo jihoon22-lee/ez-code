@@ -365,11 +365,14 @@ func (s *State) asksOf(row Session) []progress.Ask {
 // question is a request in the words of the one who asks.
 func (e *inboxEntry) question() string {
 	if e.Kind == "permission" {
-		what := strings.Join(e.Resources[:min(1, len(e.Resources))], "")
-		if what != "" && (e.Title == "shell" || e.Title == "bash") {
+		tool, what := e.Title, strings.Join(e.Resources[:min(1, len(e.Resources))], "")
+		if e.Called != nil {
+			tool, what = e.Called.Tool, e.Called.Input
+		}
+		if what != "" && (tool == "shell" || tool == "bash") {
 			return what // the command says it all
 		}
-		return strings.TrimSpace(e.Title + " " + what)
+		return strings.TrimSpace(tool + " " + what)
 	}
 	if words := cmp.Or(e.Prompt, e.asks); words != "" {
 		return words

@@ -180,9 +180,8 @@ it("tells a permission that was not kept from an answer that did not arrive", as
 });
 
 it("says why it cannot be remembered or allowed", async () => {
-  await show({ ...uses, unsure: true, boundaryReason: "이 폴더 안에 ‘창고’ 프로젝트가 있습니다.", decisions: ["once", "reject"] });
+  await show({ ...uses, unsure: true, decisions: ["once", "reject"] });
   expect(card().textContent).toContain("다른 세션의 요청일 수 있습니다");
-  expect(card().textContent).toContain("이 폴더 안에 ‘창고’ 프로젝트가 있습니다.");
   expect(card().textContent).not.toContain("기억하면");
   expect(button("이번만 허용").className).toContain("bg-accent");
   useAppStore.setState({ sessionsByKey: { [session.key]: { ...session, readOnlyReview: true } } });
@@ -192,6 +191,32 @@ it("says why it cannot be remembered or allowed", async () => {
   expect(card().textContent).toContain("거절만 할 수 있습니다");
   expect(labels()).toEqual(["거절"]);
   expect(button("거절").className).not.toContain("bg-accent");
+});
+
+it("names the projects in a folder that a request opens, whether it is known what it uses or not", async () => {
+  const boundaryInside = [{ id: "store", name: "창고" }, library];
+  await show({ ...uses, boundaryInside });
+  expect(card().textContent).toContain("이 폴더 안에 ‘창고’, ‘공통 라이브러리’ 프로젝트도 있습니다.");
+  await show({ ...unknown, title: "external_directory", resources: ["*"], boundaryInside, decisions: ["once", "reject"] });
+  expect(card().textContent).toContain("이 폴더 안에 ‘창고’, ‘공통 라이브러리’ 프로젝트도 있습니다.");
+});
+
+it.each([
+  // Its own words: a command, a file, a folder of nobody knows what, a tool without a name here.
+  [{ title: "shell", resources: ["cat a.md"] }, "명령 실행", ["cat a.md"]],
+  [{ title: "edit", resources: ["../docs/a.md"] }, "파일 수정", ["../docs/a.md"]],
+  [{ title: "external_directory", resources: ["/work/docs/*"] }, "다른 폴더 사용", ["/work/docs/*"]],
+  [{ title: "deploy", resources: ["/work/docs"] }, "deploy", ["/work/docs"]],
+  // What it is about to do is more exact than the folder and the parts of a command.
+  [{ title: "external_directory", resources: ["/work/docs/*"], called: { tool: "read", input: "/work/docs/a.md" } }, "파일 읽기", ["/work/docs/a.md"]],
+  [{ title: "external_directory", resources: ["/work/docs/*"], called: { tool: "write", input: "link/a.md" } }, "파일 수정", ["link/a.md", "/work/docs/*"]],
+  [{ title: "external_directory", resources: ["/work/*"], called: { tool: "grep", input: "/work" } }, "파일 읽기", ["/work"]],
+  [{ title: "external_directory", resources: ["/work/docs/*"], called: { tool: "shell", input: "make" } }, "명령 실행", ["make", "/work/docs/*"]],
+  [{ title: "shell", resources: ["cat a.md", "rm b.md"], called: { tool: "shell", input: "cd /work/docs && cat a.md" } }, "명령 실행", ["cd /work/docs && cat a.md", "rm b.md"]],
+] as const)("says what is about to happen: %j", async (request, action, lines) => {
+  await show({ ...uses, ...request, resources: [...request.resources] });
+  expect(card().querySelector(".tabular-nums")!.textContent).toContain(action);
+  expect(Array.from(card().querySelectorAll(".font-mono > div"), (line) => line.textContent)).toEqual(lines);
 });
 
 it("tells of a part that nobody can place next to the project that is certain", async () => {

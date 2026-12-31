@@ -1,3 +1,4 @@
+import type { AttentionItem } from "../../lib/types";
 import { useT } from "../../lib/use-t";
 import { cn } from "../../lib/utils";
 
@@ -52,7 +53,15 @@ export function RequestText({ parts, prose }: {
   );
 }
 
-/** The lines of a permission request: what its CLI wrote about it, and the commands and paths that this leaves out. */
-export function requestParts({ prompt = "", resources }: { prompt?: string; resources?: string[] }): string[] {
-  return [prompt, ...(resources ?? []).filter((r) => !prompt.includes(r))].filter(Boolean);
+/** Whether a folder, as OpenCode asks for it, is the given one or that of the given file. */
+function isPlaceOf(pattern: string, path: string): boolean {
+  const folder = pattern.replace(/\/\*$/, "");
+  return pattern !== folder && (path === folder || path.slice(0, path.lastIndexOf("/")) === folder);
+}
+
+/** The lines of a permission request: what its CLI wrote about it or is about to do, and the commands and paths that this leaves out. */
+export function requestParts({ prompt = "", called, resources }: Partial<Pick<AttentionItem, "prompt" | "called" | "resources">>): string[] {
+  const said = [prompt, called?.input ?? ""].filter(Boolean);
+  const more = (resources ?? []).filter((r) => !said.some((text) => text.includes(r)) && !(called && isPlaceOf(r, called.input)));
+  return [...said, ...more];
 }

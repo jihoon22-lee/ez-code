@@ -37,6 +37,9 @@ type AttentionRequest struct {
 	// Server is the MCP server that asks for input, Prompt what it asks.
 	Server string `json:"server,omitempty"`
 	Prompt string `json:"prompt,omitempty"`
+	// Called is what OpenCode is about to do. Its own words are the parts of a
+	// command, or the folder of a file.
+	Called *attentionCall `json:"called,omitempty"`
 	// Unsure: OpenCode did not say which session the request is for, and
 	// another running one may have caused it (attention_global.go).
 	Unsure         bool   `json:"unsure,omitempty"`
@@ -55,6 +58,8 @@ type AttentionRequest struct {
 	BoundaryUnknown    bool              `json:"boundaryUnknown,omitempty"`
 	BoundaryExpression string            `json:"boundaryExpression,omitempty"`
 	BoundaryReason     string            `json:"boundaryReason,omitempty"`
+	// BoundaryInside are more of them that lie in the folder it opens.
+	BoundaryInside []BoundaryProject `json:"boundaryInside,omitempty"`
 	// BoundaryProject are the names in one line, and BoundaryTarget is what the
 	// answers "session" and "project" of a page before v0.15.0 allow.
 	BoundaryProject string              `json:"boundaryProject,omitempty"`
@@ -68,6 +73,13 @@ type AttentionRequest struct {
 	command      bool       // it is about a command
 	placeOnly    bool       // it is about nothing but the place of the files
 	required     bool       // a policy of OpenCode's wants a person to answer
+}
+
+// attentionCall is the use of a tool that a request is about.
+type attentionCall struct {
+	Tool string `json:"tool"`
+	// Input is the whole command, or the file or folder.
+	Input string `json:"input"`
 }
 
 type AttentionReply struct {

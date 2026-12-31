@@ -108,7 +108,11 @@ export function classifyToolPart(part: ConversationPart): ToolCategory {
   if (part.kind === "shell") return "shell";
   if (part.kind === "patch") return "edit";
   if (part.kind === "subtask") return "agent";
-  const name = normalizeToolName(part.name);
+  return classifyTool(part.name);
+}
+
+export function classifyTool(tool?: string): ToolCategory {
+  const name = normalizeToolName(tool);
   if (SHELL_TOOLS.has(name)) return "shell";
   if (EDIT_TOOLS.has(name)) return "edit";
   if (READ_TOOLS.has(name)) return "read";

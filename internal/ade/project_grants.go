@@ -104,7 +104,7 @@ func (s *State) validProjectTarget(ctx context.Context, p *Provider, req Attenti
 	if !ok || row.ReadOnlyReview || row.Project != p.projectID || row.Workspace != p.workspaceID || row.StorageScope != p.storageScope || !registered || ws.Directory != t.Directory {
 		return false
 	}
-	fresh := p.scopeOf(ctx, req)
+	fresh := p.scopeOf(req, p.calledWith(ctx, req.toolCall()))
 	if fresh.uncertain || fresh.pattern || !slices.Equal(req.scopePaths.paths, fresh.paths) {
 		return false
 	}

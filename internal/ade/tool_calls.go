@@ -1,6 +1,7 @@
 package ade
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"sync"
@@ -9,9 +10,11 @@ import (
 // toolCall names one use of a tool, as a question about it does.
 type toolCall struct{ session, message, id string }
 
-// calledTool is what is known of one: the command and the folder it starts in,
-// which a question gives in parts only, and what the user let it do this once.
+// calledTool is what is known of one: its name, the file it is given or the
+// command and the folder that starts in, all of which a question gives in parts
+// only, and what the user let it do this once.
 type calledTool struct {
+	tool, path       string
 	command, workdir string
 	agent            string // whose model used it (calledBy)
 	read             bool
@@ -63,8 +66,11 @@ func (m *callMemory) change(call toolCall, change func(*calledTool)) {
 	m.calls[call] = known
 }
 
+// know keeps the command of a call of the shell tool.
 func (m *callMemory) know(call toolCall, command, workdir string) {
-	m.change(call, func(known *calledTool) { known.command, known.workdir, known.read = command, workdir, true })
+	m.change(call, func(known *calledTool) {
+		known.tool, known.command, known.workdir, known.read = "shell", command, workdir, true
+	})
 }
 
 // allow lets one call use what the user was just asked about, besides what it
@@ -86,9 +92,9 @@ func (m *callMemory) allow(call toolCall, once ...string) (undo func()) {
 	}
 }
 
-// calledWith is the whole command of a call of the shell tool. The plugin sends it
-// with its question. Without the plugin, or after a restart, it is in the
-// message, which Native has written by the time it asks.
+// calledWith is what a tool was called with. The plugin sends the command of a
+// shell tool with its question. All else, and that without the plugin or after a
+// restart, is in the message, which Native has written by the time it asks.
 func (p *Provider) calledWith(ctx context.Context, call toolCall) calledTool {
 	known := p.calls.get(call)
 	if known.read || p.Protocol != protocolOpenCodeV2 || call.id == "" || !historyMessageID(call.message) {
@@ -108,7 +114,21 @@ func (p *Provider) calledWith(ctx context.Context, call toolCall) calledTool {
 		if command, ok := input["command"].(string); ok && command != "" {
 			workdir, _ := input["workdir"].(string)
 			p.calls.know(call, command, workdir)
+			continue
 		}
+		p.calls.change(call, func(known *calledTool) {
+			known.tool, known.path = str(part["name"]), cmp.Or(str(input["path"]), str(input["filePath"]))
+			known.read = known.path != ""
+		})
 	}
 	return p.calls.get(call)
+}
+
+// shown is a call for a card, or nil when it cannot be shown as it is.
+func (known calledTool) shown() *attentionCall {
+	input := cmp.Or(known.command, known.path)
+	if known.tool == "" || input == "" || !attentionText(known.tool) || !attentionText(input) {
+		return nil
+	}
+	return &attentionCall{visibleText(clippedText(known.tool, 240)), visibleText(input)}
 }
