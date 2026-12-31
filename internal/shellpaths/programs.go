@@ -593,15 +593,15 @@ func (v *view) gone(to string) string {
 }
 
 // shell follows a shell that is started with a script.
-func (v *view) shell(env *state, args []argument) {
+func (v *view) shell(name string, env *state, args []argument) {
 	inside := v.fixed()
-	for name, values := range env.vars {
-		if _, picked := v.pick[name]; !picked {
-			inside.vars[name] = values
+	for variable, values := range env.vars {
+		if _, picked := v.pick[variable]; !picked {
+			inside.vars[variable] = values
 		}
 	}
 	inside.funcs, inside.been = map[string][]*syntax.Stmt{}, nil
-	args, files, script, sure := shellOptions(args)
+	args, files, script, sure := shellOptions(name, args)
 	for _, file := range files {
 		v.r.apart(func() { v.follow(file, inside) })
 		v.operand(file)
@@ -644,7 +644,7 @@ func (v *view) shell(env *state, args []argument) {
 // shellOptions goes through the options of a shell. rest are the arguments behind
 // them, of which the first is a script when script is set. files are what it
 // reads before. sure is false for an option that is not known.
-func shellOptions(args []argument) (rest, files []argument, script, sure bool) {
+func shellOptions(name string, args []argument) (rest, files []argument, script, sure bool) {
 	for len(args) > 0 {
 		text := args[0].text
 		if len(text) < 2 || text == "--" || text[0] != '-' && text[0] != '+' {
@@ -656,9 +656,16 @@ func shellOptions(args []argument) (rest, files []argument, script, sure bool) {
 		takes := 0
 		switch {
 		case !strings.HasPrefix(text, "--"):
-			// Every "o" takes the name of what is set, wherever it stands.
+			// Every "o" takes the name of what is set, wherever it stands. In
+			// zsh and ksh the name can follow right behind it.
+			if letters, option, set := strings.Cut(text, "o"); set && (name == "zsh" || name == "ksh") {
+				if text = letters; option == "" {
+					takes = 1
+				}
+			} else {
+				takes = strings.Count(text, "o") + strings.Count(text, "O")
+			}
 			script = script || strings.Contains(text, "c")
-			takes = strings.Count(text, "o") + strings.Count(text, "O")
 		case hasOption(shellFiles, text):
 			takes = 1
 			files = append(files, args[1:min(2, len(args))]...)
@@ -726,7 +733,7 @@ func (v *view) starts(args []argument) {
 			v.r.invoke(&inner, v.st, args[i:], asProgram)
 			// The ones behind the first can be arguments of it, or words. With a
 			// script it is a shell all the same.
-			if _, _, script, _ := shellOptions(args[i+1:]); sure || !wraps && script {
+			if _, _, script, _ := shellOptions(name, args[i+1:]); sure || !wraps && script {
 				sure = false
 				continue
 			}
@@ -801,7 +808,7 @@ func (v *view) arguments(program program, args []argument) {
 		if len(arg.text) < 2 || arg.text[0] != '-' {
 			continue
 		}
-		// A long name can be cut short: "--reg=x".
+		// Cut short, a long name can be meant for more than one of them.
 		option, _, _ := splitOption(program, arg.text)
 		if hasOption(program.by, option) || len(option) > 2 && option[:2] == "--" && strings.Contains(" "+program.by, " "+option) {
 			lead = 0
@@ -818,35 +825,7 @@ func (v *view) arguments(program program, args []argument) {
 			look(arg)
 		}
 	}
-	options := true
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if options && arg.text == "--" {
-			options = false
-			continue
-		}
-		if !options || len(arg.text) < 2 || arg.text[0] != '-' {
-			if lead == 0 {
-				take(arg)
-				continue
-			}
-			if lead--; program.leadCode {
-				v.program(arg.text)
-			}
-			continue
-		}
-		option, value, attached := splitOption(program, arg.text)
-		field := argument{value, arg.word}
-		if !attached {
-			if !hasOption(program.options(), option) && !(program.names && hasOption(folderOptions, option)) || i+1 == len(args) {
-				continue
-			}
-			i++
-			field = args[i]
-			if option == "--arg" || option == "--argjson" {
-				i++ // a name, then the value
-			}
-		}
+	given := func(option string, field argument) {
 		switch {
 		case hasOption(program.code, option):
 			if marked(field.text) && !program.leadCode {
@@ -871,6 +850,42 @@ func (v *view) arguments(program program, args []argument) {
 			}
 		default:
 			take(field)
+		}
+	}
+	options := true
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if options && arg.text == "--" {
+			options = false
+			continue
+		}
+		if !options || len(arg.text) < 2 || arg.text[0] != '-' {
+			if lead == 0 {
+				take(arg)
+				continue
+			}
+			if lead--; program.leadCode {
+				v.program(arg.text)
+			}
+			continue
+		}
+		option, value, attached := splitOption(program, arg.text)
+		switch {
+		case attached:
+			given(option, argument{value, arg.word})
+		case i+1 == len(args):
+		case hasOption(program.options(), option) || program.names && hasOption(folderOptions, option):
+			i++
+			given(option, args[i])
+			if option == "--arg" || option == "--argjson" {
+				i++ // a name, then the value
+			}
+		default:
+			// Cut short, it can be another one as well that takes nothing. What is
+			// behind it is then looked at once more, on its own.
+			if option = fullOption(program.options(), option); hasOption(program.options(), option) {
+				given(option, args[i+1])
+			}
 		}
 	}
 }
@@ -1030,13 +1045,31 @@ func formWord(text, ends string) string {
 	return strings.TrimRight(text, blanks)
 }
 
+// fullOption is the whole name of a long option that is cut short: "--reg" for
+// "--regexp". It stays as it is when no option begins with it, or several do.
+func fullOption(options, name string) string {
+	if len(name) < 3 || !strings.HasPrefix(name, "--") || hasOption(options, name) {
+		return name
+	}
+	full := name
+	for option := range strings.FieldsSeq(options) {
+		if strings.HasPrefix(option, name) {
+			if full != name {
+				return name
+			}
+			full = option
+		}
+	}
+	return full
+}
+
 // splitOption takes an option apart from a value written with it:
 // "--name=value", "-nvalue", and "-am", where the last letter takes the next
 // argument.
 func splitOption(program program, text string) (option, value string, attached bool) {
 	takes := program.options()
 	if name, value, found := strings.Cut(text, "="); found && !marked(name) && (strings.HasPrefix(text, "--") || hasOption(takes, name)) {
-		return name, value, true
+		return fullOption(takes, name), value, true
 	}
 	if strings.HasPrefix(text, "--") || hasOption(takes, text) {
 		return text, "", false

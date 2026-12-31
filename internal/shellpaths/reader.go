@@ -924,7 +924,7 @@ func (r *reader) started(v *view, env *state, args []argument) (ok, failed *stat
 		return next, next
 	}
 	if hasOption(shells, name) {
-		v.shell(env, rest)
+		v.shell(name, env, rest)
 		return st, st
 	}
 	if name == "printf" && len(rest) > 1 && rest[0].text == "-v" {
