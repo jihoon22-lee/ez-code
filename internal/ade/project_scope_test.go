@@ -836,6 +836,105 @@ func TestARegistryChangeChecksTheSessionsAgain(t *testing.T) {
 	}
 }
 
+// Projects come and go, and are allowed things, while a message waits for the
+// check of its session. That is no reason to refuse it.
+func TestAPromptIsSentWhileProjectsChange(t *testing.T) {
+	const read = "GET /api/session/ses_1"
+	// during runs change with each of the first n reads of the session.
+	during := func(f *scopeFixture, n int32, change func(i int32)) {
+		var reads atomic.Int32
+		f.native.before = func(line string) {
+			if line != read {
+				return
+			}
+			if i := reads.Add(1); i <= n {
+				change(i)
+			}
+		}
+	}
+	register := func(f *scopeFixture, id string) string {
+		dir := scopeDirectory(f.t)
+		f.s.mu.Lock()
+		f.s.projects[id] = Project{ID: id, Name: id, Directory: dir, Workspaces: []Workspace{{ID: id + "1", Directory: dir}}}
+		f.s.projectsChanged()
+		f.s.mu.Unlock()
+		return dir
+	}
+	sent := func(f *scopeFixture, what string) {
+		f.t.Helper()
+		f.s.mu.Lock()
+		delete(f.s.submitting, f.row.Key)
+		f.s.mu.Unlock()
+		if w := f.prompt(obj{"text": what, "requestId": token()[:32]}); w.Code != http.StatusAccepted {
+			f.t.Fatalf("%s: %d %s", what, w.Code, w.Body)
+		}
+	}
+	t.Run("the precise check keeps nothing in the session that could change", func(t *testing.T) {
+		f := newScopeFixture(t)
+		f.p.scopeHook = &workspaceHooks{}
+		f.native.scopePlugin = filepath.Join(f.p.Profile, boundaryPluginDir)
+		sent(f, "the first message")
+		reads, writes := f.native.count(read), f.native.count("PATCH /api/session/ses_1")
+		during(f, 100, func(i int32) { register(f, fmt.Sprint("c", i)) })
+		sent(f, "a message while Projects are registered")
+		if n := f.native.count(read) - reads; n != 1 || f.native.count("PATCH /api/session/ses_1") != writes {
+			t.Fatalf("the session was read %d times and written %d times", n, f.native.count("PATCH /api/session/ses_1")-writes)
+		}
+	})
+	t.Run("what other Projects are allowed is not in the rules", func(t *testing.T) {
+		f := newScopeFixture(t)
+		register(f, "c")
+		f.inDatabase()
+		sent(f, "the first message")
+		writes := f.native.count("PATCH /api/session/ses_1")
+		during(f, 100, func(i int32) {
+			if i%2 == 1 {
+				f.allow("b", accessUse, "c")
+			} else if _, err := f.s.revokeAccess(f.t.Context(), "b", "c", accessUse); err != nil {
+				f.t.Error(err)
+			}
+		})
+		sent(f, "a message while another Project is allowed things")
+		if n := f.native.count("PATCH /api/session/ses_1") - writes; n != 0 {
+			t.Fatalf("the same rules were written %d times", n)
+		}
+	})
+	t.Run("rules that did change are written until they hold", func(t *testing.T) {
+		f := newScopeFixture(t)
+		var added []string
+		during(f, 7, func(i int32) { added = append(added, register(f, fmt.Sprint("c", i))) })
+		sent(f, "a message while Projects are registered")
+		if len(added) != 7 {
+			t.Fatalf("%d Projects were registered", len(added))
+		}
+		rules := scopeViewOf(rows(f.native.session("ses_1")["permissions"]))
+		for _, dir := range added {
+			if !slices.Contains(rules, scopeRule{"external_directory", dir + "/*", "ask"}) {
+				t.Fatalf("sent without the rule for %s", dir)
+			}
+		}
+	})
+	t.Run("a consent that is taken back meanwhile does not hold any more", func(t *testing.T) {
+		f := newScopeFixture(t)
+		f.inDatabase()
+		f.allow("a", accessUse, "b")
+		sent(f, "the first message")
+		during(f, 1, func(int32) {
+			if _, err := f.s.revokeAccess(f.t.Context(), "a", "b", accessUse); err != nil {
+				f.t.Error(err)
+			}
+		})
+		asked := scopeRule{"external_directory", f.b1 + "/*", "ask"}
+		if slices.Contains(scopeViewOf(rows(f.native.session("ses_1")["permissions"])), asked) {
+			t.Fatal("asked about although it is allowed")
+		}
+		sent(f, "a message while the consent is taken back")
+		if !slices.Contains(scopeViewOf(rows(f.native.session("ses_1")["permissions"])), asked) {
+			t.Fatal("sent with the consent that was taken back")
+		}
+	})
+}
+
 func TestTheDaemonAnnouncesProjectScopeAndTheGatewayDoesNotRequireIt(t *testing.T) {
 	if !slices.Contains(daemonFeatures, "project-scope-v2") || slices.Contains(gatewayFeatures, "project-scope-v2") {
 		t.Fatal("project-scope-v2 must be negotiated with the browser")

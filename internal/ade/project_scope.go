@@ -280,7 +280,7 @@ type projectScopeState struct {
 	pending map[string]*scopeMarker
 	wake    chan struct{}
 	// generation changes with every change of the registry or of a grant;
-	// a check that saw it change goes again with the new rules.
+	// a check that saw it change looks whether its rules are still right.
 	generation atomic.Uint64
 	// changed is called, without State.mu, when a Provider's status may have
 	// changed.
@@ -520,13 +520,17 @@ func (s *State) applyProjectScope(ctx context.Context, p *Provider, row Session,
 		}
 		return readScopeSession(m), nil
 	}
-	for range 3 {
+	for ctx.Err() == nil {
 		generation := s.projectScope.generation.Load()
-		block := []scopeRule{}
 		active := p.verifyScopeHook(ctx)
-		if !active {
-			block = s.projectScopeRules(p, row)
+		// The block that the session has to hold at this moment.
+		wanted := func() []scopeRule {
+			if active {
+				return []scopeRule{}
+			}
+			return s.projectScopeRules(p, row)
 		}
+		block := wanted()
 		want := markerOf(block)
 		current, err := read()
 		if err != nil {
@@ -563,7 +567,10 @@ func (s *State) applyProjectScope(ctx context.Context, p *Provider, row Session,
 				return errors.New("Native did not keep the rules it was sent")
 			}
 		}
-		if s.projectScope.generation.Load() == generation {
+		// Most of what changes meanwhile is about other Projects, and with the
+		// hook none of it is in the rules. The check starts over only when the
+		// session has to hold something else by now.
+		if s.projectScope.generation.Load() == generation || markerOf(wanted()) == want {
 			if p.scopeHook != nil {
 				old, known := p.scopeHook.active.Swap(p.workspaceID, active)
 				if !known || old != active {
