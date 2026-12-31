@@ -15,9 +15,11 @@ import (
 // lookup, or a question when nobody can tell its value.
 type program struct {
 	// text are the options whose value names no path, and code those whose
-	// value is a program: folders are looked for in its text.
-	text, code string
-	// file are the options with a path that come before a leading argument.
+	// value is a program: folders are looked for in its text. look are the
+	// ones in between: what they are given can name a folder, but nobody is
+	// asked when it cannot be told.
+	text, code, look string
+	// file are the options with a path.
 	file string
 	// lead are the first arguments that name no path, such as a pattern, but
 	// for the options in by, which take their place. leadCode is set when they
@@ -28,15 +30,13 @@ type program struct {
 	// names is set when the other arguments are names, numbers or addresses
 	// unless they are written as a path.
 	names bool
-	// none is set when no argument is a path.
+	// none is set when no argument is a path, but for the options in file.
 	none bool
 }
 
 const (
 	grepText = "-e --regexp -A --after-context -B --before-context -C --context -m --max-count --include --exclude --exclude-dir --color --colour --label"
-	httpText = "-H --header -X --request -d --data --data-raw --data-ascii --data-urlencode --data-binary -F --form --form-string --json -u --user -A --user-agent -e --referer " +
-		"-w --write-out -m --max-time --connect-timeout --retry --retry-delay --retry-max-time -x --proxy -r --range -b --cookie --resolve --limit-rate --url --post-data --method --body-data"
-	logText = "--format --pretty --grep --author --committer --since --until --after --before --date -n --max-count --skip -S -G -L --diff-filter -U --unified --abbrev --stat"
+	logText  = "--format --pretty --grep --author --committer --since --until --after --before --date -n --max-count --skip -S -G -L --diff-filter -U --unified --abbrev --stat"
 )
 
 var programs = func() map[string]program {
@@ -45,31 +45,39 @@ var programs = func() map[string]program {
 		"rg ag ack": {text: grepText + " -g --glob --iglob -t --type -T --type-not --type-add -r --replace -M --max-columns -j --threads -d --max-depth --sort --sortr",
 			file: "-f --file --ignore-file", lead: 1, by: "-e --regexp -f --file --files --type-list"},
 		"sed gsed":                     {code: "-e --expression", file: "-f --file", lead: 1, by: "-e --expression -f --file", leadCode: true},
-		"awk gawk mawk nawk":           {text: "-F --field-separator -v --assign", code: "-e --source", file: "-f --file", lead: 1, by: "-f --file -e --source", leadCode: true},
+		"awk gawk mawk nawk":           {text: "-F --field-separator", look: "-v --assign", code: "-e --source", file: "-f --file", lead: 1, by: "-f --file -e --source", leadCode: true},
 		"jq gojq yq":                   {text: "--arg --argjson --indent", file: "-f --from-file --slurpfile --rawfile", lead: 1, by: "-f --from-file", leadCode: true},
 		"python python2 python3 pypy3": {code: "-c", text: "-m -W -X"},
-		"node nodejs bun deno tsx":     {code: "-e --eval -p --print -pe", text: "-r --require --import"},
+		"node nodejs bun deno tsx":     {code: "-e --eval -p --print -pe", file: "-r --require --import --loader --experimental-loader --env-file --env-file-if-exists"},
 		"ruby perl lua Rscript tclsh":  {code: "-e -E -pe -ne -ane -lne -lane -0pe -pie", text: "-M -m"},
 		"php":                          {code: "-r"},
-		"curl wget http https xh":      {text: httpText, names: true},
-		"ssh":                          {text: "-p -l -o -L -R -D -J -b -c -e -m -O -Q -W -w", none: true},
-		"scp rsync sftp":               {text: "-P -o -l -c -e --rsh --exclude --include --filter -f --bwlimit --chmod --chown"},
+		"curl": {text: "-H --header -X --request -d --data --data-raw --data-ascii --data-urlencode --data-binary -F --form --form-string --json -u --user -A --user-agent -e --referer " +
+			"-w --write-out -m --max-time --connect-timeout --retry --retry-delay --retry-max-time -x --proxy -r --range -b --cookie --resolve --limit-rate --url",
+			file: "-o --output --output-dir -T --upload-file -K --config -c --cookie-jar -D --dump-header -E --cert --key --cacert --capath --netrc-file --unix-socket --trace --trace-ascii " +
+				"--stderr --hsts --etag-save --etag-compare", names: true},
+		"http https xh": {text: "-a --auth -A --auth-type -p --print --timeout --proxy --raw -s --style", file: "-o --output --session --session-read-only --cert --cert-key", names: true},
+		"wget": {text: "--header -U --user-agent --referer --post-data --body-data --method --user --password -e --execute --limit-rate -t --tries -T --timeout -w --wait -Q --quota -A --accept -R --reject -D --domains -l --level",
+			file: "-O --output-document -P --directory-prefix -i --input-file -o --output-file -a --append-output --post-file --body-file --load-cookies --save-cookies --certificate --private-key --ca-certificate --config", names: true},
+		"ssh":            {text: "-p -l -o -L -R -D -J -b -c -e -m -O -Q -W -w", file: "-i -F -E -S", none: true},
+		"scp rsync sftp": {text: "-P -o -l -c -e --rsh --exclude --include --filter -f --bwlimit --chmod --chown"},
 		"docker podman nerdctl": {text: "-e --env --name -p --publish --network --net --entrypoint -l --label --add-host -u --user -w --workdir --platform --memory --cpus --format --filter " +
 			"--restart --hostname -h --build-arg --target --progress --since --until --tail"},
 		"kubectl oc helm":        {text: "-n --namespace -l --selector -o --output --context -c --container --type -p --patch --from-literal --tail --since --timeout --set --image"},
-		"psql":                   {text: "-c --command -d --dbname -h --host -p --port -U --username -v --set --variable -F --field-separator -P", names: true},
-		"mysql mariadb":          {text: "-e --execute -u --user -p --password -h --host -P --port -D --database", names: true},
-		"redis-cli mongosh":      {names: true},
-		"sqlite3":                {text: "-separator -cmd -newline -nullvalue"},
+		"psql":                   {text: "-d --dbname -h --host -p --port -U --username -F --field-separator -P", look: "-c --command -v --set --variable", file: "-f --file -o --output -L --log-file", names: true},
+		"mysql mariadb":          {text: "-u --user -p --password -h --host -P --port -D --database", look: "-e --execute", file: "--defaults-file --defaults-extra-file --tee", names: true},
+		"redis-cli mongosh":      {look: "--eval", file: "-f --file --rdb", names: true},
+		"sqlite3":                {text: "-separator -newline -nullvalue", look: "-cmd", file: "-init"},
 		"go":                     {text: "-run -bench -benchtime -count -timeout -tags -ldflags -gcflags -asmflags -p -parallel -cpu -skip -fuzz -fuzztime -covermode -coverpkg -vet -mod -shuffle"},
 		"cargo":                  {text: "-p --package -F --features --test --example --bin --target -j --jobs --profile"},
 		"pytest":                 {text: "-k -m -n --maxfail --tb -W --durations -o"},
 		"vitest jest playwright": {text: "-t --testNamePattern -g --grep --reporter --reporters --project --workers --shard --timeout --retries"},
 		"npm pnpm yarn npx bunx": {text: "--filter -F -w --workspace --tag --otp --reporter --loglevel --registry"},
-		"make gmake just ninja":  {text: "-j --jobs -l --load-average", names: true},
-		"systemctl journalctl loginctl service launchctl": {names: true},
+		"make gmake":             {text: "-j --jobs -l --load-average", file: "-C --directory -f --file --makefile -I --include-dir -o --old-file -W --what-if", names: true},
+		"just ninja":             {text: "-j --jobs", file: "-C -f --justfile -d --working-directory", names: true},
+		"systemctl journalctl loginctl service launchctl": {file: "-D --directory --file --root --image", names: true},
 		"gh glab": {text: "--title -t --body -b --repo -R --jq -q --json --label -l --assignee -a --reviewer -r --search -S --head -H --base -B --milestone -m --limit -L --state -s --notes -n " +
-			"-f --raw-field --field --method -X --header --author --workflow -w --branch --event -e --job -j --description -d --commit -c --add-label --remove-label --color", names: true},
+			"-f --raw-field --field --method -X --header --author --workflow -w --branch --event -e --job -j --description -d --commit -c --add-label --remove-label --color",
+			file: "-F --body-file --notes-file --input -T -D --dir --clone-dir", names: true},
 		"head tail":     {text: "-n --lines -c --bytes -s --sleep-interval --pid"},
 		"sort":          {text: "-k --key -t --field-separator -S --buffer-size --parallel"},
 		"cut paste":     {text: "-d --delimiter -f --fields -c --characters -b --bytes"},
@@ -83,7 +91,7 @@ var programs = func() map[string]program {
 		"tree":          {text: "-L -I -P --filelimit"},
 		"du ls":         {text: "-d --max-depth --exclude --block-size --time-style --sort --color"},
 		"tar bsdtar":    {text: "--exclude --transform --strip-components --use-compress-program -I"},
-		"mktemp":        {names: true},
+		"mktemp":        {text: "--suffix", file: "-p --tmpdir", names: true},
 		"lsof":          {text: "-i -p -u -c", names: true},
 		"tmux screen":   {text: "-t -s -n -F -x -y"},
 		"find fd fdfind": {text: "-name -iname -path -ipath -wholename -iwholename -regex -iregex -regextype -type -xtype -size -mtime -atime -ctime -mmin -amin -cmin " +
@@ -106,12 +114,12 @@ var programs = func() map[string]program {
 // here. The other arguments are names of commits and branches.
 var gitCommands = func() map[string]program {
 	programs := map[string]program{
-		"commit": {text: logText + " -m --message -C -c --fixup --squash --trailer --cleanup --reuse-message --reedit-message", names: true},
-		"log show rev-list shortlog blame diff range-diff whatchanged format-patch": {text: logText, names: true},
+		"commit": {text: logText + " -m --message -C -c --fixup --squash --trailer --cleanup --reuse-message --reedit-message", file: "-F --file -t --template", names: true},
+		"log show rev-list shortlog blame diff range-diff whatchanged format-patch": {text: logText, file: "--output -o --output-directory -O --contents --ignore-revs-file", names: true},
 		"grep": {text: grepText, file: "-f", lead: 1, by: "-e -f", names: true},
-		"tag merge notes stash revert cherry-pick rebase": {text: "-m --message -u --local-user --onto -X --strategy-option -s --strategy", names: true},
+		"tag merge notes stash revert cherry-pick rebase": {text: "-m --message -u --local-user --onto -X --strategy-option -s --strategy", file: "-F --file", names: true},
 		"add rm mv restore checkout switch reset branch status rev-parse merge-base describe ls-files ls-tree cat-file show-ref for-each-ref symbolic-ref update-ref " +
-			"reflog bisect cherry name-rev blame gc fsck count-objects var help version": {text: "-b -B -c -C --orphan --format --sort --contains --merged --no-merged --points-at --match --exclude", names: true},
+			"reflog bisect cherry name-rev blame gc fsck count-objects var help version": {text: "-b -B -c -C --orphan --format --sort --contains --merged --no-merged --points-at --match --exclude", file: "--pathspec-from-file", names: true},
 		"push pull fetch ls-remote": {text: "-o --push-option --depth --refmap -j --jobs"},
 		"worktree":                  {text: "-b -B --reason"},
 		"clone":                     {text: "-b --branch --depth -o --origin -j --jobs --filter"},
@@ -124,6 +132,12 @@ var gitCommands = func() map[string]program {
 	}
 	return all
 }()
+
+// folderOptions have a path as their argument in most programs that know them.
+const folderOptions = "-C --directory --dir --output-dir --prefix --cwd --root"
+
+// runners start a program that is in a file, besides the interpreters above.
+const runners = "uv uvx poetry pipenv pdm hatch rye conda npx bunx npm pnpm yarn ts-node osascript"
 
 func hasOption(options, name string) bool {
 	return name != "" && slices.Contains(strings.Fields(options), name)
@@ -244,25 +258,25 @@ func (v *view) shell(env *state, args []argument) {
 			continue
 		}
 		piped = false
-		if !script {
-			for _, arg := range args[i:] { // a file with a script, and what it gets
+		rest := args[i+1:]
+		if script && len(rest) > 0 {
+			inside.set("0", stringValue(rest[0].text))
+			rest = rest[1:]
+		}
+		inside.set("@", listValue(fieldTexts(rest)))
+		switch {
+		case !script: // a file with a script, and what it gets
+			v.runs(text, inside)
+			for _, arg := range args[i:] {
 				v.operand(arg)
 			}
 			v.io.out.print(anyText)
-			break
-		}
-		if marked(text) {
+		case marked(text):
 			v.operand(args[i])
 			v.io.out.print(anyText)
-			break
+		default:
+			v.r.apart(func() { v.r.script(inside, text, v.io) })
 		}
-		if rest := args[i+1:]; len(rest) > 0 {
-			inside.set("0", stringValue(rest[0].text))
-			inside.set("@", listValue(fieldTexts(rest[1:])))
-		} else {
-			inside.set("@", listValue(nil))
-		}
-		v.r.script(inside, text, v.io)
 		break
 	}
 	if piped && v.io.in != nil && *v.io.in != "" {
@@ -272,7 +286,7 @@ func (v *view) shell(env *state, args []argument) {
 			v.io.out.print(anyText)
 			return
 		}
-		v.r.script(inside, *v.io.in, stdio{out: v.io.out})
+		v.r.apart(func() { v.r.script(inside, *v.io.in, stdio{out: v.io.out}) })
 	}
 }
 
@@ -287,17 +301,41 @@ func (v *view) operands(name string, args []argument) {
 		return
 	case "find":
 		args = v.finds(args)
+	case "tee":
+		if v.io.in != nil {
+			for _, arg := range args {
+				if path := v.absolute(arg.text); path != "" {
+					v.r.writes(path, *v.io.in)
+				}
+			}
+		}
 	case "gh":
-		// These take files as well.
+		with := programs["gh"]
+		if len(args) > 0 && args[0].text == "api" {
+			with.text += " -F"
+			with.file = "--input"
+			v.arguments(with, args)
+			return
+		}
 		if len(args) > 1 {
 			switch args[0].text + " " + args[1].text {
-			case "release upload", "release create", "release download", "repo clone", "gist create", "run download":
-				v.arguments(program{text: programs["gh"].text}, args[2:])
+			case "release upload", "release create", "release download", "repo clone", "run download":
+				with.lead = 1 // the name of it, then files
+				fallthrough
+			case "gist create":
+				with.names = false
+				v.arguments(with, args[2:])
 				return
 			}
 		}
 	}
-	v.arguments(programs[name], args)
+	program := programs[name]
+	v.arguments(program, args)
+	if program.code != "" || hasOption(runners, name) {
+		for _, arg := range args {
+			v.runs(arg.text, nil)
+		}
+	}
 	v.reads(name, args)
 }
 
@@ -312,7 +350,7 @@ func (v *view) reads(name string, args []argument) {
 	case "cat", "tee", "git", "patch", "diff", "cmp", "wc", "dd", "tr", "nl", "rev", "tac", "less", "more", "column", "base64", "xxd", "od", "md5sum", "sha256sum", "sha1sum", "shasum", "xargs", "read":
 		return
 	}
-	if known && program.code == "" || program.leadCode {
+	if known && program.code == "" && program.look == "" || program.leadCode {
 		return
 	}
 	if name == "" || !known || !slices.ContainsFunc(args, func(arg argument) bool { return hasOption(program.code, arg.text) }) {
@@ -321,9 +359,6 @@ func (v *view) reads(name string, args []argument) {
 }
 
 func (v *view) arguments(program program, args []argument) {
-	if program.none {
-		return
-	}
 	lead := program.lead
 	for _, arg := range args {
 		name, _, _ := strings.Cut(arg.text, "=")
@@ -332,7 +367,7 @@ func (v *view) arguments(program program, args []argument) {
 		}
 	}
 	take := func(arg argument) {
-		if !program.names || !marked(arg.text) {
+		if !program.none && (!program.names || !marked(arg.text)) {
 			v.operand(arg)
 		}
 	}
@@ -356,7 +391,7 @@ func (v *view) arguments(program program, args []argument) {
 		option, value, attached := splitOption(program, arg.text)
 		field := argument{value, arg.word}
 		if !attached {
-			if !hasOption(program.text, option) && !hasOption(program.code, option) && !hasOption(program.file, option) || i+1 == len(args) {
+			if !hasOption(program.options(), option) && !(program.names && hasOption(folderOptions, option)) || i+1 == len(args) {
 				continue
 			}
 			i++
@@ -372,11 +407,12 @@ func (v *view) arguments(program program, args []argument) {
 			}
 			v.program(field.text)
 		case hasOption(program.text, option):
-			// "-d @file" is the one way for these to name a file.
-			if _, file, found := strings.Cut(field.text, "@"); found && program.names && (strings.HasPrefix(field.text, "@") || strings.Contains(field.text, "=@")) {
+			if file := program.fileIn(option, field.text); program.names && file != "" {
 				v.operand(argument{file, field.word})
 			}
-		case option == "-C" || option == "--directory" || option == "--dir" || option == "--prefix" || option == "--cwd":
+		case hasOption(program.look, option):
+			v.program(field.text)
+		case hasOption(program.file, option) || hasOption(folderOptions, option):
 			v.operand(field)
 		default:
 			take(field)
@@ -384,14 +420,32 @@ func (v *view) arguments(program program, args []argument) {
 	}
 }
 
+// options are all the options that take an argument.
+func (p program) options() string { return p.text + " " + p.code + " " + p.look + " " + p.file }
+
+// fileIn is the file that a value names in the way of curl and gh: "@file",
+// "name=@file", "name=<file", and a cookie that is none.
+func (p program) fileIn(option, value string) string {
+	before, file, found := strings.Cut(value, "@")
+	switch {
+	case found && (before == "" || strings.HasSuffix(before, "=") || option == "--data-urlencode" && !strings.Contains(before, "=")):
+	case (option == "-b" || option == "--cookie") && hasOption(p.text, "--cookie") && !strings.Contains(value, "="):
+		file = value
+	default:
+		_, file, _ = strings.Cut(value, "=<")
+	}
+	file, _, _ = strings.Cut(file, ";")
+	return file
+}
+
 // splitOption takes an option apart from a value written with it:
 // "--name=value", "-nvalue", and "-am", where the last letter takes the next
 // argument.
 func splitOption(program program, text string) (option, value string, attached bool) {
-	if name, value, found := strings.Cut(text, "="); found && !marked(name) && (strings.HasPrefix(text, "--") || hasOption(program.text+" "+program.code, name)) {
+	takes := program.options()
+	if name, value, found := strings.Cut(text, "="); found && !marked(name) && (strings.HasPrefix(text, "--") || hasOption(takes, name)) {
 		return name, value, true
 	}
-	takes := program.text + " " + program.code + " " + program.file
 	if strings.HasPrefix(text, "--") || hasOption(takes, text) {
 		return text, "", false
 	}

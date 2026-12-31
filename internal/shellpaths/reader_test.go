@@ -1,6 +1,7 @@
 package shellpaths
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -197,6 +198,39 @@ func TestReaderFollowsACommand(t *testing.T) {
 		{`curl file://ROOT/docs/a.md`, "docs"},
 		{`cat ROOT/docs/a.md ../auth/b`, "auth docs"},
 		{`cat nested/a.md`, "nested"},
+		{`readonly d=../docs; d=web; cat $d/a.md`, "docs"},
+
+		// Options that name a file, wherever they are written.
+		{`make -C ../docs`, "docs"},
+		{`make --directory=../docs all`, "docs"},
+		{`git commit -F ../docs/a.md`, "docs"},
+		{`git log --output=../docs/log`, "docs"},
+		{`gh pr create --title x --body-file ../docs/a.md`, "docs"},
+		{`gh release upload "$TAG" ../docs/a.md`, "docs"},
+		{`gh release create "$TAG" --notes "$NOTES"`, ""},
+		{`gh api repos/x/y -F body=@../docs/a.md`, "docs"},
+		{`curl -sS -d @../docs/a.md https://example.com`, "docs"},
+		{`curl -F "file=@../docs/a.md;type=text/plain" https://example.com`, "docs"},
+		{`curl -F 'text=<../docs/a.md' https://example.com`, "docs"},
+		{`curl --data-urlencode text@../docs/a.md https://example.com`, "docs"},
+		{`curl -b ../docs/a.md -c a.tmp https://example.com`, "docs"},
+		{`curl -b "session=$ID" -d "$BODY" -H "$HEADER" https://example.com`, ""},
+		{`wget -O ../docs/a.md https://example.com`, "docs"},
+		{`node -r ../docs/hook.js web/src/x.ts`, "docs"},
+		{`psql -f ../docs/a.sql`, "docs"},
+		{`psql -c "\\copy t from 'ROOT/docs/a.csv'"`, "docs"},
+		{`sqlite3 a.db ".read ROOT/docs/a.sql"`, "docs"},
+		{`awk -v "from=ROOT/docs" '{print from}' a.md`, "docs"},
+		{`awk -v "n=$N" '{print n}' a.md`, ""},
+		{`psql -c "select $N"`, ""},
+		{`ssh -i ../docs/key host ls`, "docs"},
+
+		// A script that the command writes is known.
+		{"cat > /tmp/x.py <<'EOF'\nprint(open('ROOT/docs/a.md').read())\nEOF\npython3 /tmp/x.py", "docs"},
+		{"cat > x.mjs <<'EOF'\nread('ROOT/docs/a.md')\nEOF\nnpx tsx x.mjs", "docs"},
+		{"cat > x.sh <<'EOF'\ncd ..\ncat docs/a.md\nEOF\nbash x.sh", "docs"},
+		{"cat > x.sh <<'EOF'\nrm -rf \"$OUT\"\nEOF\nbash x.sh", ""},
+		{"cat > x.md <<'EOF'\nsee ROOT/docs/a.md\nEOF\ngit add x.md && git commit -m x", ""},
 	} {
 		targets, result := w.read(tt.command)
 		if targets != tt.want || result.Unknown {
@@ -233,6 +267,21 @@ func TestReaderDoesNotGuess(t *testing.T) {
 		{`python3 -c "open('$X')"`, "", "$X"},
 		{`echo a > "$OUT"`, "", "$OUT"},
 		{`GIT_DIR=$X git log`, "", "$X"},
+		{`make -C "$X"`, "", "$X"},
+		{`make --directory="$X" all`, "", "$X"},
+		{`curl -o "$X" https://example.com`, "", "$X"},
+		{`curl -so "$X" https://example.com`, "", "$X"},
+		{`curl -F "file=@$X" https://example.com`, "", "$X"},
+		{`curl -d "@$X" https://example.com`, "", "$X"},
+		{`wget -P "$X" https://example.com`, "", "$X"},
+		{`node --require "$X" a.js`, "", "$X"},
+		{`git commit -F "$X"`, "", "$X"},
+		{`git format-patch -o "$X" main`, "", "$X"},
+		{`gh pr create --body-file "$X"`, "", "$X"},
+		{`gh run download "$ID" -D "$X"`, "", "$X"},
+		{`psql -f "$X"`, "", "$X"},
+		{`ssh -i "$X" host`, "", "$X"},
+		{`mktemp -d -p "$X"`, "", "$X"},
 		{`cat '`, "", ""},
 		{`cat ` + anyText, "", ""},
 	} {
@@ -249,6 +298,29 @@ func TestReaderDoesNotGuess(t *testing.T) {
 		if _, result := w.at(Place{Dir: w.app}, command); !result.Unknown {
 			t.Errorf("%s: known without a home folder", command)
 		}
+	}
+}
+
+// However long a text is, all of it is looked at. One with too much in it to
+// keep is asked about.
+func TestReaderLooksAtAllOfAText(t *testing.T) {
+	w := newWorld(t)
+	filler := strings.Repeat("print('some/words of no meaning')\n", 600)
+	for _, command := range []string{
+		"python3 - <<'EOF'\n" + filler + "open('ROOT/docs/a.md')\nEOF",
+		"cat > x.py <<'EOF'\n" + filler + "open('ROOT/docs/a.md')\nEOF\npython3 x.py",
+		"node -e \"" + strings.ReplaceAll(filler, "\n", ";") + "read('ROOT/docs/a.md')\"",
+	} {
+		if targets, result := w.read(command); targets != "docs" || result.Unknown {
+			t.Errorf("%.40s…: projects %q uncertain=%v", command, targets, result.Unknown)
+		}
+	}
+	var many strings.Builder
+	for i := range 300 {
+		fmt.Fprintf(&many, "python3 -c 'print(%d)'; ", i)
+	}
+	if _, result := w.read(many.String() + "python3 -c \"open('ROOT/docs/a.md')\""); !result.Unknown {
+		t.Error("texts that were not kept are not asked about")
 	}
 }
 

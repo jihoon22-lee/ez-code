@@ -46,7 +46,7 @@ type Result struct {
 // asked about.
 func Read(place Place, parts []string) Result {
 	var out Result
-	r := reader{out: &out, place: place, until: time.Now().Add(maxTime), listed: map[string]map[string]os.FileMode{}, known: map[string]bool{}}
+	r := reader{out: &out, place: place, until: time.Now().Add(maxTime), listed: map[string]map[string]os.FileMode{}, known: map[string]bool{}, written: map[string]string{}}
 	r.request(parts)
 	return out
 }
@@ -63,10 +63,9 @@ type reader struct {
 	// steps, depth and until keep a command from being made to take long.
 	steps, depth int
 	until        time.Time
-	// left are the states in which the function that is being read returned,
-	// broke those in which the body of a loop stopped early, and far the ones
-	// that end more than one loop.
-	left, broke, far []*state
+	flow
+	// written is what the command puts into files. It can run them after that.
+	written map[string]string
 	// listed are the names in the folders that patterns were matched in,
 	// entries how many they are. globbed and crowded are about the word that
 	// is being read: whether it has a pattern, and one in too large a folder.
@@ -75,6 +74,19 @@ type reader struct {
 	globbed, crowded bool
 	// known are the paths that were already looked up.
 	known map[string]bool
+}
+
+// flow is about the shell that is being followed.
+type flow struct {
+	// left are the states in which the function that is being read returned,
+	// broke those in which the body of a loop stopped early, and far the ones
+	// that end more than one loop.
+	left, broke, far []*state
+	// calls and loops are how many functions and loops are around what is being
+	// read. Outside of them "return" and "break" are errors that stop nothing.
+	calls, loops int
+	// execfail is set where the shell can go on after an "exec" that failed.
+	execfail bool
 }
 
 const (
@@ -131,6 +143,9 @@ func (st *state) size() int {
 }
 
 func (st *state) set(name string, values ...expand.Variable) {
+	if old := st.vars[name]; slices.ContainsFunc(old, func(v expand.Variable) bool { return v.ReadOnly }) {
+		values = append(slices.Clip(old), values...) // it can have kept its value
+	}
 	if len(values) > maxValues {
 		values = []expand.Variable{stringValue(anyText)}
 	}
@@ -380,8 +395,17 @@ func (r *reader) stmt(st *state, stmt *syntax.Stmt, io stdio) (ok, failed *state
 	if !r.step() {
 		return st, st
 	}
-	io = r.redirect(st, stmt, io)
+	io, files := r.redirect(st, stmt, io)
+	if len(files) > 0 {
+		io.out = &output{}
+	}
 	ok, failed = r.command(st, stmt.Cmd, io)
+	for _, file := range files {
+		r.writes(file, io.out.text)
+	}
+	if slices.ContainsFunc(stmt.Redirs, opens) {
+		failed = r.join(failed, st) // where it cannot open the file, nothing runs
+	}
 	if stmt.Negated {
 		ok, failed = failed, ok
 	}
@@ -389,6 +413,36 @@ func (r *reader) stmt(st *state, stmt *syntax.Stmt, io stdio) (ok, failed *state
 		return st, nil
 	}
 	return ok, failed
+}
+
+// opens is true for a redirection that can fail.
+func opens(redirect *syntax.Redirect) bool {
+	switch redirect.Op {
+	case syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc:
+		return false
+	case syntax.DplIn, syntax.DplOut:
+		return strings.Trim(redirect.Word.Lit(), "0123456789-") != "" || redirect.Word.Lit() == ""
+	}
+	return !isDevice(redirect.Word.Lit())
+}
+
+// writes keeps what a command puts into a file.
+func (r *reader) writes(file, text string) {
+	switch file = filepath.Clean(file); {
+	case text == "":
+	case len(r.written[file])+len(text) > maxText:
+		r.mention(text)
+	default:
+		r.written[file] += text + "\n"
+	}
+}
+
+// apart reads what has a shell of its own.
+func (r *reader) apart(read func()) {
+	outer := r.flow
+	r.flow = flow{}
+	read()
+	r.flow = outer
 }
 
 func (r *reader) command(st *state, cmd syntax.Command, io stdio) (ok, failed *state) {
@@ -404,7 +458,7 @@ func (r *reader) command(st *state, cmd syntax.Command, io stdio) (ok, failed *s
 	case *syntax.Block:
 		return r.block(st, cmd.Stmts, io)
 	case *syntax.Subshell:
-		r.block(st, cmd.Stmts, io)
+		r.apart(func() { r.block(st, cmd.Stmts, io) })
 	case *syntax.TimeClause:
 		if cmd.Stmt != nil {
 			return r.stmt(st, cmd.Stmt, io)
@@ -440,7 +494,8 @@ func (r *reader) command(st *state, cmd syntax.Command, io stdio) (ok, failed *s
 		}
 		r.out.Unknown = true
 	case *syntax.DeclClause:
-		return r.declare(st, cmd), nil
+		next := r.declare(st, cmd)
+		return next, next
 	case *syntax.TestClause:
 		r.views(st, []syntax.Node{cmd}, func(v *view) { v.condition(cmd.X) })
 	case *syntax.ArithmCmd:
@@ -478,11 +533,15 @@ func (r *reader) binary(st *state, cmd *syntax.BinaryCmd, io stdio) (ok, failed 
 		}
 		return r.join(ok, then), not
 	}
-	// Both sides of a pipe have a shell of their own.
+	// Both sides of a pipe have a shell of their own, but for the last one in
+	// some shells.
 	var text output
-	r.stmt(st, cmd.X, stdio{io.in, &text})
-	r.stmt(st, cmd.Y, stdio{&text.text, io.out})
-	return st, st
+	r.apart(func() {
+		r.stmt(st, cmd.X, stdio{io.in, &text})
+		ok, failed = r.stmt(st, cmd.Y, stdio{&text.text, io.out})
+	})
+	end := r.join(st, ok, failed)
+	return end, end
 }
 
 func (r *reader) branches(st *state, cmd *syntax.IfClause, io stdio) *state {
@@ -534,7 +593,9 @@ func (r *reader) cases(st *state, cmd *syntax.CaseClause, io stdio) *state {
 func (r *reader) once(at *state, body func(*state) *state) *state {
 	outer := r.broke
 	r.broke = nil
+	r.loops++
 	end := r.join(append([]*state{body(at)}, r.broke...)...)
+	r.loops--
 	r.broke = append(outer, r.far...)
 	return end
 }
@@ -646,6 +707,7 @@ func (r *reader) counted(st *state, node syntax.Node) *state {
 func (r *reader) declare(st *state, cmd *syntax.DeclClause) *state {
 	next := st.clone()
 	local := cmd.Variant.Value == "local" || cmd.Variant.Value == "declare" || cmd.Variant.Value == "typeset"
+	fixed := cmd.Variant.Value == "readonly"
 	for _, assign := range append(slices.Clone(cmd.Assigns), cmd.Args...) {
 		switch {
 		case assign.Name == nil:
@@ -656,6 +718,8 @@ func (r *reader) declare(st *state, cmd *syntax.DeclClause) *state {
 						next.set(name, stringValue(value))
 					} else if marked(field.text) {
 						next.vars = map[string][]expand.Variable{}
+					} else if strings.HasPrefix(field.text, "-") {
+						fixed = fixed || strings.Contains(field.text, "r")
 					}
 				}
 			})
@@ -665,6 +729,12 @@ func (r *reader) declare(st *state, cmd *syntax.DeclClause) *state {
 			}
 		default:
 			r.assign(next, assign, cmd.Variant.Value == "export")
+			if values := slices.Clone(next.vars[assign.Name.Value]); fixed {
+				for i := range values {
+					values[i].ReadOnly = true
+				}
+				next.vars[assign.Name.Value] = values
+			}
 		}
 	}
 	return next
@@ -708,10 +778,17 @@ func (r *reader) call(st *state, call *syntax.CallExpr, io stdio) (ok, failed *s
 // invoke follows one program or builtin with the arguments it gets. env has
 // what a script that it starts can see.
 func (r *reader) invoke(v *view, env *state, args []argument) (ok, failed *state) {
+	ok, failed = r.started(v, env, args)
+	if len(args) > 1 && args[0].text == "exec" && !r.execfail {
+		return nil, nil // it takes the place of the shell
+	}
+	return ok, failed
+}
+
+func (r *reader) started(v *view, env *state, args []argument) (ok, failed *state) {
 	if !r.step() {
 		return v.st, v.st
 	}
-	last := len(args) > 1 && args[0].text == "exec"
 	v, args = v.unwrap(args)
 	if len(args) == 0 {
 		return v.st, v.st
@@ -722,6 +799,9 @@ func (r *reader) invoke(v *view, env *state, args []argument) (ok, failed *state
 		name = ""
 	} else if strings.Contains(name, "/") {
 		v.path(name)
+		inside := v.fixed()
+		inside.set("@", listValue(fieldTexts(rest)))
+		v.runs(name, inside)
 		name = filepath.Base(name)
 	} else if bodies := env.funcs[name]; len(bodies) > 0 {
 		return r.function(v, env, bodies, rest)
@@ -733,15 +813,23 @@ func (r *reader) invoke(v *view, env *state, args []argument) (ok, failed *state
 		next := st.clone()
 		next.dirs, next.been = withText(st.been, v.dir), withText(st.been, v.dir)
 		return next, st
-	case "exit":
-		return nil, nil
-	case "return":
-		r.left = append(r.left, st)
-		return nil, nil
-	case "break", "continue":
-		r.broke = append(r.broke, st)
-		if len(rest) > 0 {
-			r.far = append(r.far, st)
+	case "exit", "return", "break", "continue":
+		// With an argument that it does not take, the shell goes on.
+		stays := len(rest) > 1 || len(rest) == 1 && !marked(rest[0].text) && strings.Trim(rest[0].text, "0123456789") != ""
+		switch name {
+		case "exit":
+		case "return":
+			r.left = append(r.left, st)
+			stays = stays || r.calls == 0
+		default:
+			r.broke = append(r.broke, st)
+			if len(rest) > 0 {
+				r.far = append(r.far, st)
+			}
+			stays = stays || r.loops == 0
+		}
+		if stays {
+			return st, st
 		}
 		return nil, nil
 	case "true", ":":
@@ -757,6 +845,7 @@ func (r *reader) invoke(v *view, env *state, args []argument) (ok, failed *state
 	case "source", ".":
 		for _, field := range rest[:min(1, len(rest))] {
 			v.operand(field)
+			v.runs(field.text, v.fixed())
 		}
 		// The file can set every name there is.
 		next := st.clone()
@@ -764,18 +853,17 @@ func (r *reader) invoke(v *view, env *state, args []argument) (ok, failed *state
 		return next, st
 	case "trap":
 		if len(rest) > 0 && !marked(rest[0].text) && rest[0].text != "-" {
-			r.script(st, rest[0].text, stdio{})
+			r.apart(func() { r.script(st, rest[0].text, stdio{}) })
 		}
-	case "unset", "set", "shift":
-		return v.builtin(name, rest), nil
-	case "read", "mapfile", "readarray", "getopts":
+	case "shift":
+		return v.builtin(name, rest), st
+	case "shopt":
+		r.execfail = r.execfail || slices.Contains(fieldTexts(rest), "execfail")
+	case "unset", "set", "read", "mapfile", "readarray", "getopts":
 		next := v.builtin(name, rest)
 		return next, next
 	case "sh", "bash", "dash", "zsh", "ksh", "ash":
 		v.shell(env, rest)
-		if last {
-			return nil, nil
-		}
 		return st, st
 	}
 	if name == "printf" && len(rest) > 1 && rest[0].text == "-v" {
@@ -787,9 +875,6 @@ func (r *reader) invoke(v *view, env *state, args []argument) (ok, failed *state
 	if v.io.out != nil {
 		v.io.out.print(v.printed(name, rest))
 	}
-	if last {
-		return nil, nil
-	}
 	return st, st
 }
 
@@ -797,9 +882,10 @@ func (r *reader) function(v *view, env *state, bodies []*syntax.Stmt, args []arg
 	if !r.enter() {
 		return v.st, v.st
 	}
-	outer := r.left
-	r.left = nil
-	defer func() { r.depth, r.left = r.depth-1, outer }()
+	outer, loops := r.left, r.loops
+	r.left, r.loops = nil, 0
+	r.calls++
+	defer func() { r.depth, r.calls, r.left, r.loops = r.depth-1, r.calls-1, outer, loops }()
 	inside := env.clone()
 	inside.dirs = []string{v.dir}
 	inside.set("@", listValue(fieldTexts(args)))
@@ -824,10 +910,10 @@ func (r *reader) function(v *view, env *state, bodies []*syntax.Stmt, args []arg
 }
 
 // redirect goes through the files a statement reads and writes, and gives
-// what it reads and prints after that.
-func (r *reader) redirect(st *state, stmt *syntax.Stmt, io stdio) stdio {
+// what it reads and prints after that, and the files that it prints into.
+func (r *reader) redirect(st *state, stmt *syntax.Stmt, io stdio) (after stdio, files []string) {
 	if len(stmt.Redirs) == 0 {
-		return io
+		return io, nil
 	}
 	nodes := make([]syntax.Node, len(stmt.Redirs))
 	for i, redirect := range stmt.Redirs {
@@ -861,6 +947,9 @@ func (r *reader) redirect(st *state, stmt *syntax.Stmt, io stdio) stdio {
 			}
 			for _, field := range v.fields(redirect.Word) {
 				v.operand(field)
+				if path := v.absolute(field.text); first && path != "" {
+					files = withText(files, path)
+				}
 			}
 			if first {
 				io.out = nil
@@ -871,5 +960,5 @@ func (r *reader) redirect(st *state, stmt *syntax.Stmt, io stdio) stdio {
 		text := strings.Join(texts, "\n")
 		io.in = &text
 	}
-	return io
+	return io, files
 }

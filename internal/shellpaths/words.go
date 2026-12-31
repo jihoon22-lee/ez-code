@@ -220,7 +220,7 @@ func (v *view) output(stmts []*syntax.Stmt) string {
 	}
 	defer func() { v.r.depth-- }()
 	var out output
-	v.r.block(v.fixed(), stmts, stdio{out: &out})
+	v.r.apart(func() { v.r.block(v.fixed(), stmts, stdio{out: &out}) })
 	return out.value()
 }
 
@@ -534,6 +534,39 @@ func (v *view) path(path string) {
 	v.r.use(path)
 }
 
+// absolute is where a path leads from here, "" when nobody can tell.
+func (v *view) absolute(path string) string {
+	switch {
+	case path == "" || marked(path) || isDevice(path):
+		return ""
+	case filepath.IsAbs(path):
+		return filepath.Clean(path)
+	case v.dir == "":
+		return ""
+	}
+	return filepath.Join(v.dir, path)
+}
+
+// runs looks at a file that is started, or given to an interpreter, when the
+// command has written it itself. inside is the state a shell would read it in,
+// nil for another interpreter. Files that were there before are not read, so
+// what this one leaves open is not asked about either.
+func (v *view) runs(path string, inside *state) {
+	text := v.r.written[v.absolute(path)]
+	if text == "" {
+		return
+	}
+	first, _, _ := strings.Cut(text, "\n")
+	if inside == nil || marked(text) || strings.HasPrefix(first, "#!") && !strings.Contains(first, "sh") {
+		v.program(text)
+		return
+	}
+	out := v.r.out
+	unknown, expression := out.Unknown, out.Expression
+	v.r.apart(func() { v.r.script(inside, text, stdio{}) })
+	out.Unknown, out.Expression = unknown, expression
+}
+
 // isDevice is true for what looks like a file and is none.
 func isDevice(path string) bool {
 	if name, ok := strings.CutPrefix(path, "/dev/"); ok {
@@ -611,7 +644,7 @@ func (v *view) program(text string) {
 	if v.dir == "" {
 		return
 	}
-	for _, token := range Tokens(text, 64) {
+	for _, token := range Tokens(text, len(text)) {
 		if home, ok := strings.CutPrefix(token, "~/"); ok {
 			if v.r.place.Home != "" {
 				v.path(v.r.place.Home + "/" + home)
@@ -624,9 +657,14 @@ func (v *view) program(text string) {
 
 // mention keeps a text in which registered folders are looked for by name.
 func (r *reader) mention(text string) {
-	if text != "" && len(r.out.Texts) < 256 && !slices.Contains(r.out.Texts, text) {
-		r.out.Texts = append(r.out.Texts, text)
+	if text == "" || slices.Contains(r.out.Texts, text) {
+		return
 	}
+	if len(r.out.Texts) >= 256 {
+		r.out.Unknown = true
+		return
+	}
+	r.out.Texts = append(r.out.Texts, text)
 }
 
 // Tokens are the pieces of a text between spaces, quotes and brackets.
@@ -721,22 +759,29 @@ func (v *view) tested(test syntax.TestExpr) {
 // chdir follows "cd". Without the folder the shell stays where it was.
 func (v *view) chdir(name string, args []argument) (ok, failed *state) {
 	st, to := v.st.clone(), argument{text: v.Get("HOME").Str}
-	physical := false
+	physical, turned, options := false, name == "pushd" && len(args) == 0, true
+	var folders []argument
 	for _, arg := range args {
-		if arg.text == "-P" {
+		switch {
+		case !options || arg.text == "-" || arg.text == "" || !strings.ContainsAny(arg.text[:1], "-+"):
+			folders = append(folders, arg)
+		case arg.text == "--":
+			options = false
+		case arg.text == "-P":
 			physical = true
-		}
-		if arg.text == "-" || !strings.HasPrefix(arg.text, "-") && !strings.HasPrefix(arg.text, "+") {
-			to = arg
-			break
+		case name == "pushd" && strings.Trim(arg.text[1:], "0123456789") == "":
+			turned = true // "+1" is a folder it was in before
 		}
 	}
+	if len(folders) > 0 {
+		to = folders[0]
+	}
 	st.been = withText(st.been, v.dir)
-	if to.text == "-" || name == "pushd" && len(args) == 0 {
+	if to.text == "-" || turned {
 		if st.dirs = v.st.been; len(st.dirs) == 0 {
 			st.dirs = []string{""}
 		}
-		return st, nil
+		return st, v.fixed()
 	}
 	if marked(to.text) || v.st.vars["CDPATH"] != nil && !strings.HasPrefix(to.text, "/") && !strings.HasPrefix(to.text, ".") {
 		if to.word == nil {
@@ -749,7 +794,7 @@ func (v *view) chdir(name string, args []argument) (ok, failed *state) {
 		return st, v.fixed()
 	}
 	if to.text == "" {
-		return v.st, nil
+		return v.st, v.st
 	}
 	v.path(to.text)
 	dir := to.text
@@ -766,7 +811,7 @@ func (v *view) chdir(name string, args []argument) (ok, failed *state) {
 	}
 	dir = filepath.Clean(dir)
 	st.dirs = []string{dir}
-	if info, err := os.Stat(dir); err == nil && info.IsDir() {
+	if info, err := os.Stat(dir); err == nil && info.IsDir() && len(folders) < 2 {
 		return st, nil
 	}
 	return st, v.fixed()
