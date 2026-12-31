@@ -59,8 +59,9 @@ var (
 	acpCommandWords = []string{"command", "commands", "cmd", "script", "code", "args", "argv", "arguments", "url", "urls", "uri"}
 	acpShellWords   = []string{"command", "commands", "cmd"}
 	acpProgramWords = []string{"script", "code"}
-	acpLatterWords  = []string{"args", "argv", "arguments"}                    // the rest of a command
-	acpStartWords   = []string{"cwd", "workdir", "dir", "directory", "folder"} // where a command starts
+	acpContentWords = []string{"content", "contents", "text", "string", "old", "new", "body"} // of a file
+	acpLatterWords  = []string{"args", "argv", "arguments"}                                   // the rest of a command
+	acpStartWords   = []string{"cwd", "workdir", "dir", "directory", "folder"}                // where a command starts
 	acpWordsOfName  = regexp.MustCompile(`[A-Z]?[a-z]+|[A-Z]+`)
 	acpPlainName    = regexp.MustCompile(`^[\w.-]{1,80}$`)
 )
@@ -74,7 +75,8 @@ func acpNamed(key string, words []string) bool {
 func acpPaths(key string, value any) (paths []acpValue, all bool) {
 	switch value := value.(type) {
 	case string:
-		named := acpNamed(key, acpFileWords) || filepath.IsAbs(value) && !acpNamed(key, acpCommandWords)
+		named := acpNamed(key, acpFileWords) || !acpNamed(key, acpCommandWords) &&
+			(filepath.IsAbs(value) || wholePath(value) != "" && !acpNamed(key, acpContentWords))
 		if named && value != "" && len(value) <= 4<<10 && !strings.Contains(value, "\n") {
 			return []acpValue{{name: acpName(key), text: value}}, true
 		}
@@ -171,9 +173,10 @@ func (c *acpCard) reach(call *acp.Update) attentionReach {
 			}
 		}
 	}
-	latter, whole, program := "", true, false
+	latter, whole, program, edits := "", true, false, call.ToolKind == "edit"
 	for _, key := range slices.Sorted(maps.Keys(input)) {
 		switch {
+		case edits && acpNamed(key, acpContentWords): // also "CodeContent"
 		case !acpNamed(key, acpCommandWords):
 			if text, _ := input[key].(string); acpNamed(key, acpStartWords) {
 				reach.Workdir = text
@@ -201,21 +204,50 @@ func (c *acpCard) reach(call *acp.Update) attentionReach {
 	for i, command := range reach.Commands {
 		reach.Commands[i], reach.Unknown = strings.TrimSpace(command+latter), reach.Unknown || !whole
 	}
-	says := len(input) > 0 || len(c.files) > 0
-	switch call.ToolKind {
-	case "read", "search", "edit", "delete", "move":
-		reach.Unknown = reach.Unknown || !says
-	case "think", "fetch", "switch_mode":
-	default:
-		// A program can use any folder, and so can a command that is in the title
-		// only, or whatever it is that the agent says nothing about.
-		reach.Unknown = reach.Unknown || program || !says || call.ToolKind == "execute" && len(reach.Commands) == 0
-		if len(reach.Commands) == 0 { // a tool that nobody here knows, see scopeOf
-			texts, _ := textsIn(c.input)
-			reach.Texts = append(reach.Texts, texts...)
+	// What stands beside a command is about that. The input of all other tools is
+	// read like that of one that nobody here knows (scopeOf), since the kind and
+	// the names in it are the agent's own words.
+	if len(reach.Commands) == 0 {
+		given := c.input
+		if edits {
+			given = acpBare(given)
 		}
+		texts, all := textsIn(given)
+		reach.Texts, reach.Unknown = append(reach.Texts, texts...), reach.Unknown || !all
+	}
+	// A program can use any folder, and so can a command that is in the title only,
+	// or whatever it is that the agent says nothing about.
+	reach.Unknown = reach.Unknown || program
+	switch call.ToolKind {
+	case "think", "fetch", "switch_mode":
+	case "read", "edit", "delete", "move":
+		reach.Unknown = reach.Unknown || len(c.files) == 0
+	default:
+		reach.Unknown = reach.Unknown || len(input) == 0 && len(c.files) == 0 || call.ToolKind == "execute" && len(reach.Commands) == 0
 	}
 	return reach
+}
+
+// acpBare is an input without the texts of files. They tell nothing of where the
+// files are.
+func acpBare(value any) any {
+	switch value := value.(type) {
+	case []any:
+		out := make([]any, len(value))
+		for i, item := range value {
+			out[i] = acpBare(item)
+		}
+		return out
+	case map[string]any:
+		out := obj{}
+		for key, item := range value {
+			if !acpNamed(key, acpContentWords) {
+				out[key] = acpBare(item)
+			}
+		}
+		return out
+	}
+	return value
 }
 
 // acpLine is an input as a part of a command line: a text as it is, a list as

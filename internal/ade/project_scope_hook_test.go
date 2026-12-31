@@ -226,6 +226,22 @@ func TestTextsInWhatAToolIsGiven(t *testing.T) {
 	}
 }
 
+// A tool can use all that is in a folder it is given. A sentence gives it none.
+func TestTextsThatArePaths(t *testing.T) {
+	for text, want := range map[string]string{
+		"/": "/", "/opt/a b": "/opt/a b", " /opt ": "/opt", ".": ".", "..": "..", "../a": "../a", "./a": "./a", "~": "~", "~/a": "~/a",
+		"$HOME": "~", "${HOME}/a": "~/a", "$HOMES/a": "", "a/../../b": "a/../../b", "a/..": "a/..",
+		"file:///opt/a": "/opt/a", "file://localhost/opt/a": "/opt/a", "file://host/opt/a": "",
+		"--root=/opt": "/opt", "-C=..": "..", "--root=a": "", "x=/opt": "", "-- x=/opt": "", "-a/b=/opt": "",
+		"": "", "a": "", "a/b": "", "and/or": "", "...": "", "~other/a": "", "https://host/a/../b": "", "from a/../b": "", "All in /opt": "",
+		"/opt\n/etc": "", "/" + strings.Repeat("a", 4<<10): "",
+	} {
+		if got := wholePath(text); got != want {
+			t.Errorf("%q is %q, want %q", clippedText(text, 80), got, want)
+		}
+	}
+}
+
 // What is written in a program can have a sign or an option in front of it.
 func TestFoldersNamedInAText(t *testing.T) {
 	named, all := namedIn(shellpaths.Place{}, []string{`cc -I/opt/one -L/opt/two "@/opt/three/x" see /opt/four. //opt/five https://host/opt/six ./a/b src/c ~/d "\/opt\/seven\/x" '/opt/eight\n' 경로는/opt/nine`})

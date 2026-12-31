@@ -3,6 +3,7 @@ package ade
 import (
 	"cmp"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,6 +24,60 @@ type claudeAsked struct {
 
 const claudeWithdrawn = "withdrawn"
 
+// The shell of a conversation stays in the folder that a command went to, as long
+// as that is the session's or below it, and so the next command starts there.
+// Claude Code tells nobody but a hook, which it calls for every command: before
+// it asks about that or runs it, and when it has run.
+var claudeHooks = func() obj {
+	shells := []any{obj{"matcher": strings.Join(claudeShells, "|"), "hookCallbackIds": []string{claudeRuns}}}
+	return obj{"PreToolUse": shells, "PostToolUse": shells}
+}()
+
+const claudeRuns = "ez-code-runs"
+
+// claudeStarted is a command between these two calls.
+type claudeStarted struct {
+	folder string // where it starts, "" when nobody can tell
+	agent  bool   // a sub-agent has it, whose shell stays where the agent began
+	moves  bool   // it can take the shell of the conversation elsewhere
+}
+
+var claudeMoves = regexp.MustCompile(`(?i)\b(cd|chdir|pushd|popd|sl|(set|push|pop)-location)\b`)
+
+// runs takes note of what the hook tells. Called by the reader, so before the
+// request to allow the command.
+func (a *claudeAdapter) runs(p *claudeProcess, call obj) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	id, folder, agent := str(call["tool_use_id"]), str(call["cwd"]), str(call["agent_id"]) != ""
+	if call["hook_event_name"] == "PreToolUse" {
+		p.shells[id] = &claudeStarted{folder, agent, !agent && claudeMoves.MatchString(str(object(call["tool_input"])["command"]))}
+		return
+	}
+	delete(p.shells, id)
+	for _, beside := range p.shells {
+		if !agent && !beside.agent && beside.folder != folder {
+			beside.folder = "" // it began to wait before the shell went elsewhere
+		}
+	}
+}
+
+// startsIn is the folder that a command starts in, or "". Those that only read
+// run side by side, so while one waits to be allowed another can move the shell.
+// Called with claudeAdapter.mu held.
+func (p *claudeProcess) startsIn(id string) string {
+	shell := p.shells[id]
+	if shell == nil {
+		return ""
+	}
+	for other, beside := range p.shells {
+		if other != id && beside.moves && !shell.agent {
+			return ""
+		}
+	}
+	return shell.folder
+}
+
 // request takes a request of the process. The reader calls it, so that the
 // message that takes one back finds it. It does not write the answer itself:
 // while a long message is on its way in, Claude Code may be waiting for the
@@ -31,6 +86,10 @@ func (a *claudeAdapter) request(p *claudeProcess, id string, r obj) {
 	kind, server := str(r["subtype"]), object(r["mcp_server"])
 	switch {
 	case p.chat == nil:
+	case kind == "hook_callback" && r["callback_id"] == claudeRuns:
+		a.runs(p, object(r["input"]))
+		go p.answer(id, obj{}) // nothing about whether it may run
+		return
 	case kind == "mcp_message" && a.bridge != nil && r["server_name"] == claudeTools:
 		a.relay(p, id, object(r["message"]))
 		return
@@ -83,6 +142,7 @@ func (a *claudeAdapter) asks(p *claudeProcess, id string, r obj) {
 	case tool == "ExitPlanMode":
 		q.reply = claudePlanned(card, r, payload)
 	default:
+		card.folder = p.startsIn(str(r["tool_use_id"]))
 		q.kind, q.reply = "permission", c.approval(card, r, payload, a.home, paths, made, grant)
 		reach := object(payload["reach"])
 		reach["placeOnly"], reach["mode"], reach["decision"] = p.placeOnly(r), p.mode(p.launch.mode), slices.Contains(claudeAlone, tool)

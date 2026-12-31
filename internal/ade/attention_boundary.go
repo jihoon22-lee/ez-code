@@ -55,7 +55,7 @@ type attentionReach struct {
 	// nobody here can read has only these.
 	Texts []string `json:"texts,omitempty"`
 	// Unknown says that a command uses more than what is here, or that the agent
-	// does not tell what it runs.
+	// does not tell what it runs or where that starts.
 	Unknown bool `json:"unknown,omitempty"`
 	// PlaceOnly says that the agent asks about nothing but the place.
 	PlaceOnly bool `json:"placeOnly,omitempty"`
@@ -139,6 +139,7 @@ func (p *Provider) scopeOf(req AttentionRequest, known calledTool, about obj) (p
 		}
 		named, all := namedIn(place, texts)
 		paths = scopePaths{texts: texts, named: named, uncertain: !whole || !all}
+		paths.uses(place, texts)
 	}
 	return paths
 }
@@ -154,11 +155,6 @@ func (p *Provider) reachPaths(reach attentionReach) (out scopePaths) {
 		out.paths, out.texts, out.named = slices.Concat(out.paths, read.paths), slices.Concat(out.texts, read.texts), slices.Concat(out.named, read.named)
 		out.uncertain, out.pattern = out.uncertain || read.uncertain, out.pattern || read.pattern
 		out.expression = cmp.Or(out.expression, read.expression)
-		if reach.PlaceOnly && !out.uncertain {
-			// The shell of Claude Code stays where the last "cd" took it, and the
-			// Daemon can answer this one: it has to be the same from anywhere.
-			out.uncertain = shellpaths.Read(shellpaths.Place{Home: place.Home}, []string{command}).Unknown
-		}
 	}
 	for _, path := range reach.Paths {
 		if !filepath.IsAbs(path) && strings.Contains(path, "://") {
@@ -169,6 +165,7 @@ func (p *Provider) reachPaths(reach attentionReach) (out scopePaths) {
 	}
 	named, all := namedIn(place, reach.Texts)
 	out.texts, out.named, out.uncertain = slices.Concat(out.texts, reach.Texts), slices.Concat(out.named, named), out.uncertain || !all
+	out.uses(place, reach.Texts)
 	return out
 }
 

@@ -36,6 +36,9 @@ func (a *claudeAdapter) event(p *claudeProcess, f *claudeFrame, line []byte) {
 		// These are what the conversation is made of.
 		var entry claudeLine
 		if claudeDecode(line, &entry) == nil {
+			for _, b := range entry.Message.Content {
+				delete(p.shells, b.ToolUse) // one that failed or was refused, and so moved nothing
+			}
 			a.said(c, &entry)
 		}
 		return
@@ -245,6 +248,8 @@ func (a *claudeAdapter) limitOver() float64 {
 func (a *claudeAdapter) ready(c *claudeChat, p *claudeProcess, m obj) {
 	a.begin(c)
 	c.run.held, c.run.outcome, c.run.failure, c.run.stopped = false, "", nil, false
+	// None of the conversation's goes on from the turn before.
+	maps.DeleteFunc(p.shells, func(_ string, shell *claudeStarted) bool { return !shell.agent })
 	if !slices.Contains(rows(m["capabilities"]), any("msg_lifecycle_v1")) {
 		// This one does not tell when it takes a message up.
 		for _, q := range slices.Clone(c.queue) {

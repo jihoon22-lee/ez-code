@@ -491,7 +491,10 @@ func TestTheDaemonAnswersOtherAgentsAboutPlacesAlone(t *testing.T) {
 		{"a file nobody registered", obj{"paths": []any{"/tmp/elsewhere/a.md"}, "placeOnly": true}, false},
 		{"a command", obj{"commands": []any{"cat B:/a.md /tmp/elsewhere/a.md"}, "placeOnly": true}, true},
 		{"a command that goes there", obj{"commands": []any{"cd B:/src && cat a.md > b.md"}, "placeOnly": true}, true},
-		{"a command that depends on where its shell stands", obj{"commands": []any{"cat B:/a.md > b.md"}, "placeOnly": true}, false},
+		{"a command that also works where its shell stands", obj{"commands": []any{"cat B:/a.md > b.md"}, "placeOnly": true}, true},
+		{"one whose shell stands there", obj{"commands": []any{"cat a.md > b.md"}, "workdir": "B:/src", "placeOnly": true}, true},
+		{"one whose shell stands in one that is not allowed", obj{"commands": []any{"cat B:/a.md > b.md"}, "workdir": "C:", "placeOnly": true}, false},
+		{"one whose shell can stand anywhere", obj{"commands": []any{"cat B:/a.md > b.md"}, "unknown": true, "placeOnly": true}, false},
 		{"a command nobody can read", obj{"commands": []any{`cat B:/a.md "$X"`}, "placeOnly": true}, false},
 	} {
 		raw, _ := json.Marshal(tt.reach)

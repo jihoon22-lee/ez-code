@@ -444,6 +444,10 @@ func TestRequestsOfOtherAgentsNameTheProjects(t *testing.T) {
 		}
 	}
 
+	beside, err := filepath.Rel(f.w1, f.b1+"/a.md")
+	if err != nil {
+		t.Fatal(err)
+	}
 	codex := newCodexSessionIn(t, f.w1)
 	codex.says("turn/started", obj{"threadId": "s1", "turn": obj{"id": "turn-0"}})
 	codex.says("item/started", obj{"threadId": "s1", "turnId": "turn-0", "item": obj{"id": "change", "type": "fileChange", "status": "inProgress",
@@ -475,6 +479,8 @@ func TestRequestsOfOtherAgentsNameTheProjects(t *testing.T) {
 		{"codex: a folder nobody registered", more, place(obj{"type": "path", "path": "/tmp/elsewhere"}, "write"), "", ""},
 		{"codex: a folder to keep away from", more, place(obj{"type": "path", "path": f.b1}, "deny"), "", ""},
 		{"codex: a tool", elicit, tool(obj{"file": f.b1 + "/a.md"}), "b", ""},
+		{"codex: a tool that is told how to get there", elicit, tool(obj{"file": beside}), "b", ""},
+		{"codex: a tool that is given more than anybody reads", elicit, tool(obj{"text": strings.Repeat("x", 70<<10)}), "", holdUnknown},
 		{"codex: a tool for something else", elicit, tool(obj{"file": f.b1 + "-old/a.md"}), "", ""},
 		{"codex: a question of a server", elicit, obj{"serverName": "files", "mode": "form", "message": "Delete all?", "requestedSchema": obj{"type": "object", "properties": obj{}}}, "", holdUser},
 	} {
@@ -520,10 +526,6 @@ func TestRequestsOfOtherAgentsNameTheProjects(t *testing.T) {
 		holds("codex: everything", card, holdUser)
 	}
 
-	beside, err := filepath.Rel(f.w1, f.b1+"/a.md")
-	if err != nil {
-		t.Fatal(err)
-	}
 	acp := newPlainAgent(t)
 	acp.work = f.w1
 	acp.open("s1")
@@ -559,7 +561,19 @@ func TestRequestsOfOtherAgentsNameTheProjects(t *testing.T) {
 		{"acp: the second of some commands", obj{"title": "Shell", "rawInput": obj{"commands": []string{"ls", "cat " + beside}}}, "b", ""},
 		{"acp: a command from its own folder", obj{"title": "Shell", "kind": "execute", "rawInput": obj{"command": "make", "directory": f.w1, "description": "As in " + f.b1}}, "", ""},
 		{"acp: the text of a file", obj{"title": "Write", "kind": "edit", "rawInput": obj{"file_path": "a.md", "content": "See " + f.b1 + "/a.md"}}, "", ""},
+		{"acp: the text of a file with paths in it", obj{"title": "Edit", "kind": "edit", "rawInput": obj{"file_path": "a.md", "edits": []any{obj{"old_string": beside, "new_string": "x"}}, "CodeContent": beside}}, "", ""},
 		{"acp: a page", obj{"title": "Fetch", "kind": "fetch"}, "", ""},
+		{"acp: a search", obj{"title": "Search", "kind": "search", "rawInput": obj{"pattern": "x"}}, "", ""},
+		// What it calls the file and the kind of the tool is up to the agent.
+		{"acp: a file by another name", obj{"title": "Edit", "kind": "edit", "rawInput": obj{"target": beside, "content": "x"}}, "b", ""},
+		{"acp: its own file by another name", obj{"title": "Read", "kind": "read", "rawInput": obj{"target": "./docs/../a.md"}}, "", ""},
+		{"acp: a file further down", obj{"title": "Move", "kind": "move", "rawInput": obj{"what": []any{obj{"from": "a.md", "to": beside}}}}, "b", ""},
+		{"acp: a file in a sentence", obj{"title": "Read", "kind": "read", "rawInput": obj{"path": "a.md", "note": "Then " + f.b1 + "/a.md."}}, "b", ""},
+		{"acp: the address of a file", obj{"title": "Fetch", "kind": "fetch", "rawInput": obj{"from": "file://" + f.b1 + "/a.md"}}, "b", ""},
+		{"acp: a change in a file it does not name", obj{"title": "Edit", "kind": "edit", "rawInput": obj{"id": "f-1", "content": "x"}}, "", holdUnknown},
+		{"acp: a program that is to read", obj{"title": "Read", "kind": "read", "rawInput": obj{"path": "a.md", "script": "rm -rf build"}}, "", holdUnknown},
+		{"acp: a program that is to fetch", obj{"title": "Fetch", "kind": "fetch", "rawInput": obj{"code": "rm('build')"}}, "", holdUnknown},
+		{"acp: a program that is to edit", obj{"title": "Edit", "kind": "edit", "rawInput": obj{"path": "a.md", "code": "rm('build')"}}, "", holdUnknown},
 		// Those of a server it has are like tools that nobody here knows.
 		{"acp: a tool", obj{"title": "create_issue", "kind": "other", "rawInput": obj{"title": "x", "labels": []string{"and/or"}}}, "", ""},
 		{"acp: a tool that is given a folder", obj{"title": "create_issue", "rawInput": obj{"body": "See " + f.b1 + "/a.md"}}, "b", ""},

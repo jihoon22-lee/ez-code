@@ -373,6 +373,8 @@ type claudeActor struct {
 	exited chan struct{}
 	over   sync.Once
 	heard  chan obj // what the adapter wrote, but for the requests that were answered
+	hooked chan obj // its answers to the hook
+	folder string   // where the shell stands, if not in dir
 	taken  any      // the ID of the message it took up last
 	mode   any      // the permission mode it is in
 }
@@ -399,7 +401,7 @@ func (s *claudeStage) run(_ context.Context, args ...string) ([]byte, error) {
 
 func (s *claudeStage) spawn(args []string, dir string, stderr io.Writer) (*gatedSubprocess, error) {
 	in, out := io.Pipe()
-	p := &claudeActor{stage: s, args: args, dir: dir, stderr: stderr, out: out, exited: make(chan struct{}), heard: make(chan obj, 64)}
+	p := &claudeActor{stage: s, args: args, dir: dir, stderr: stderr, out: out, exited: make(chan struct{}), heard: make(chan obj, 64), hooked: make(chan obj, 1)}
 	s.mu.Lock()
 	s.actors = append(s.actors, p)
 	s.mu.Unlock()
@@ -434,7 +436,11 @@ func (p *claudeActor) Write(line []byte) (int, error) {
 	default:
 	}
 	if m["type"] != "control_request" {
-		p.heard <- m
+		if response := object(m["response"]); strings.HasPrefix(str(response["request_id"]), "hook ") {
+			p.hooked <- response
+		} else {
+			p.heard <- m
+		}
 		return len(line), nil
 	}
 	var answer any
@@ -540,8 +546,34 @@ func (p *claudeActor) ends() {
 
 // asks requests the use of a tool.
 func (p *claudeActor) asks(id string, request obj) {
+	if slices.Contains(claudeShells, str(request["tool_name"])) {
+		p.runs("PreToolUse", request)
+	}
 	request["subtype"] = "can_use_tool"
 	p.says(obj{"type": "control_request", "request_id": id, "request": request})
+}
+
+// runs calls the hook for a command, as Claude Code does before it asks about
+// one or runs it, and when it has run.
+func (p *claudeActor) runs(event string, request obj) {
+	input := obj{"hook_event_name": event, "cwd": cmp.Or(p.folder, p.dir), "tool_name": request["tool_name"], "tool_input": request["input"], "tool_use_id": request["tool_use_id"]}
+	if agent := request["agent_id"]; agent != nil {
+		input["agent_id"] = agent
+	}
+	p.says(obj{"type": "control_request", "request_id": "hook " + token()[:8], "request": obj{"subtype": "hook_callback", "callback_id": claudeRuns, "input": input}})
+	select {
+	case response := <-p.hooked:
+		// Any word about whether it may run would be one that nobody said.
+		if response["subtype"] != "success" || len(object(response["response"])) != 0 {
+			panic("the hook answered " + agentLine(response))
+		}
+	case <-p.exited:
+	}
+}
+
+// gave is the end of a tool.
+func (p *claudeActor) gave(call, text string) {
+	p.says(obj{"type": "user", "message": obj{"role": "user", "content": []any{obj{"type": "tool_result", "tool_use_id": call, "content": text}}}})
 }
 
 func claudeAnswers(message string, parts ...obj) obj {
@@ -567,7 +599,8 @@ func TestClaudeCardsShowAllThatAnApprovalLetsHappen(t *testing.T) {
 	}
 	third := filepath.Join(filepath.Dir(c.home), "third (x) [1]")
 	c.register(Project{ID: "p2", Name: "Other", Directory: other, ConfigTrustClaude: true, Workspaces: []Workspace{{ID: "w2", Directory: other}}},
-		Project{ID: "p3", Name: "Third", Directory: third, ConfigTrustClaude: true, Workspaces: []Workspace{{ID: "w3", Directory: third}}})
+		Project{ID: "p3", Name: "Third", Directory: third, ConfigTrustClaude: true, Workspaces: []Workspace{{ID: "w3", Directory: third}}},
+		Project{ID: "p4", Name: "Inner", Directory: filepath.Join(c.work, "inner"), ConfigTrustClaude: true, Workspaces: []Workspace{{ID: "w4", Directory: filepath.Join(c.work, "inner")}}})
 	sid := c.create(claudeManual, "anthropic/haiku")
 	c.send(sid, "msg_0000000000000000000000000a", "Go")
 	p := stage.chats()[0]
@@ -593,6 +626,7 @@ func TestClaudeCardsShowAllThatAnApprovalLetsHappen(t *testing.T) {
 		project string   // the other one it reaches
 		refused string   // by ez-code, and why
 		hold    autoHold // what keeps the switch of the Project from answering, if not project
+		folder  string   // where its shell stands, if not in the session's folder
 	}
 	tests := []claudeCardTest{
 		{name: "a command with all its options",
@@ -676,6 +710,22 @@ func TestClaudeCardsShowAllThatAnApprovalLetsHappen(t *testing.T) {
 			title: "도구 실행", on: []string{"Launch"}, details: []string{"도구 실행: Launch", "command: ls ~/other-2 ~/other.old"}, answers: []string{"once"}},
 		{name: "a command that names another Project by the home folder", request: obj{"tool_name": "Bash", "input": obj{"command": "make -C $HOME/other"}},
 			title: "shell", on: []string{"make -C $HOME/other", "다른 Project의 경로: " + other}, answers: []string{"access", "once", "session"}, project: "Other"},
+		{name: "a command below the session's folder", request: obj{"tool_name": "Bash", "input": obj{"command": "make"}}, folder: in("sub"),
+			title: "shell", on: []string{"make"}, details: []string{"폴더: " + in("sub")}, answers: []string{"once"}},
+		{name: "the way to another Project from there", request: obj{"tool_name": "Bash", "input": obj{"command": "make -C ../../home/other"}}, folder: in("sub"),
+			title: "shell", on: []string{"make -C ../../home/other"}, details: []string{"폴더: " + in("sub")}, answers: []string{"access", "once"}, project: "Other"},
+		{name: "what leads nowhere else from the session's folder", request: obj{"tool_name": "Bash", "input": obj{"command": "make -C ../../home/other"}},
+			title: "shell", on: []string{"make -C ../../home/other"}, answers: []string{"once"}},
+		{name: "a command where an earlier one went", request: obj{"tool_name": "Bash", "input": obj{"command": "make"}}, folder: other,
+			title: "shell", on: []string{"make", "다른 Project의 경로: " + other}, details: []string{"명령: make", "폴더: " + other, "다른 Project의 경로: " + other}, answers: []string{"access", "once", "session"}, project: "Other"},
+		{name: "a command in a Project below the session's folder", request: obj{"tool_name": "Bash", "input": obj{"command": "make"}}, folder: in("inner"),
+			title: "shell", on: []string{"make", "다른 Project의 경로: " + in("inner")}, details: []string{"명령: make", "폴더: " + in("inner"), "다른 Project의 경로: " + in("inner")}, answers: []string{"access", "once", "session"}, project: "Inner"},
+		{name: "a command elsewhere", request: obj{"tool_name": "Bash", "input": obj{"command": "make"}}, folder: at("plain"),
+			title: "shell", on: []string{"make", "세션 폴더 밖의 경로: " + at("plain")}, details: []string{"명령: make", "폴더: " + at("plain"), "세션 폴더 밖의 경로: " + at("plain")}, answers: []string{"once"}},
+		{name: "a tool of a server that is given a folder with another Project in it", request: obj{"tool_name": "mcp__files__clean", "input": obj{"root": "~"}},
+			title: "MCP 도구 실행", on: []string{"files · clean"}, details: []string{"MCP 도구 실행: files · clean", "root: ~"}, answers: []string{"once"}, project: "Other"},
+		{name: "one that is given it in a sentence", request: obj{"tool_name": "mcp__files__note", "input": obj{"text": "All is in " + c.home + "."}},
+			title: "MCP 도구 실행", on: []string{"files · note"}, details: []string{"MCP 도구 실행: files · note", "text: All is in " + c.home + "."}, answers: []string{"once"}},
 		{name: "a command that reads elsewhere", request: obj{"tool_name": "Bash", "input": obj{"command": "cat ~/plain/x"}, "blocked_path": at("plain/x")},
 			title: "shell", on: []string{"cat ~/plain/x", "세션 폴더 밖의 경로: " + at("plain/x")}, answers: []string{"once"}},
 
@@ -751,6 +801,7 @@ func TestClaudeCardsShowAllThatAnApprovalLetsHappen(t *testing.T) {
 			p.says(claudeAnswers(fmt.Sprintf("msg_%d", i), obj{"type": "tool_use", "id": id, "name": test.request["tool_name"], "input": test.request["input"]}))
 		}
 		given := agentLine(object(test.request["input"]))
+		p.folder = test.folder
 		p.asks(id, test.request)
 		if test.refused != "" {
 			notice := str(c.sees("session.notice")["message"])
@@ -809,6 +860,112 @@ func TestClaudeCardsShowAllThatAnApprovalLetsHappen(t *testing.T) {
 	if how := c.ends(sid); how != "succeeded" {
 		t.Errorf("the run %s", how)
 	}
+}
+
+// The shell of a conversation goes on where the last command left it. Where a
+// command starts is known unless another one can still take the shell elsewhere.
+func TestClaudeKnowsWhereACommandStarts(t *testing.T) {
+	c, stage := startStagedClaude(t)
+	sid := c.create(claudeManual, "anthropic/haiku")
+	c.send(sid, "msg_0000000000000000000000000a", "Go")
+	p := stage.chats()[0]
+	p.begins(t)
+	sub := filepath.Join(c.work, "sub")
+	call := func(id, command string, more ...string) obj {
+		request := obj{"tool_name": "Bash", "tool_use_id": id, "input": obj{"command": command}}
+		if len(more) > 0 {
+			request["agent_id"] = more[0]
+		}
+		return request
+	}
+	// asked is what the Daemon gets to know about the command it is asked about.
+	asked := func(name string, request obj, want string) {
+		t.Helper()
+		p.says(obj{"type": "control_request", "request_id": name, "request": obj{"subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": request["tool_use_id"], "agent_id": request["agent_id"], "input": request["input"]}})
+		reach := object(c.sees("permission.asked")["reach"])
+		if got := cmp.Or(str(reach["workdir"]), c.work); (reach["unknown"] == true) != (want == "") || want != "" && got != want {
+			t.Errorf("%s: %s, want %q", name, agentLine(reach), want)
+		}
+		requests, err := c.p.attentionRequests(t.Context())
+		if err != nil || len(requests) != 1 {
+			t.Fatalf("%s: %v, %v", name, requests, err)
+		}
+		c.reply(requests[0], AttentionReply{Action: "once"})
+		p.hears(t, "control_response")
+	}
+
+	starts := func(id, command string, more ...string) obj {
+		request := call(id, command, more...)
+		p.runs("PreToolUse", request)
+		return request
+	}
+	// went is the end of a command that leaves the shell in a folder.
+	went := func(folder string, request obj) {
+		p.folder = folder
+		p.runs("PostToolUse", request)
+	}
+
+	first := starts("1", "make")
+	asked("in the session's folder", first, c.work)
+	went(c.work, first)
+	p.gave("1", "")
+	// Of several in one message, the next one comes before the result of the last.
+	goes := starts("2", "cd sub && ls")
+	asked("one that goes elsewhere itself", goes, c.work)
+	went(sub, goes)
+	second := starts("3", "make")
+	asked("where the one before went", second, sub)
+	p.gave("2", "")
+	asked("after the result of that", second, sub)
+	went(sub, second)
+	p.gave("3", "")
+	asked("one that the hook was not called for", call("4", "make"), "")
+
+	// Those that only read run side by side.
+	reads, back, late := starts("5", "cat ../x"), starts("6", "cd "+c.work+" && ls"), starts("7", "cat ../y")
+	asked("while another goes elsewhere", reads, "")
+	went(c.work, back)
+	p.gave("6", "")
+	asked("after another went elsewhere", late, "")
+	p.gave("5", "")
+	p.gave("7", "")
+	stays, looks := starts("8", "cat ../x"), starts("9", "ls ../abcd")
+	asked("while another only looks", stays, c.work)
+	went(c.work, looks)
+	p.gave("9", "")
+	asked("after it has looked", stays, c.work)
+	p.gave("8", "")
+	starts("10", "cd sub && false")
+	waits := starts("11", "cat ../x")
+	p.gave("10", "Exit code 1")
+	asked("after one that failed", waits, c.work)
+	p.gave("11", "")
+
+	// The shell of a sub-agent is its own.
+	own, agents := starts("12", "cat ../x"), starts("13", "cd sub && ls", "agent-1")
+	asked("while a sub-agent's goes elsewhere", own, c.work)
+	p.folder = filepath.Join(c.work, "tree")
+	p.runs("PostToolUse", agents)
+	asked("after a sub-agent's went elsewhere", own, c.work)
+	p.folder = sub
+	theirs := starts("14", "cat ../x", "agent-1")
+	p.folder = c.work
+	leaves := starts("15", "cd sub")
+	asked("a sub-agent's while the conversation's goes elsewhere", theirs, sub)
+	went(filepath.Join(c.work, "sub/deep"), leaves)
+	asked("a sub-agent's after the conversation's went elsewhere", theirs, sub)
+
+	// A turn that was stopped tells no end of what it ran.
+	starts("16", "cd deep")
+	p.ends()
+	c.ends(sid)
+	c.send(sid, "msg_0000000000000000000000000b", "Again")
+	p.begins(t)
+	asked("in the next turn", starts("17", "make"), filepath.Join(c.work, "sub/deep"))
+	p.gave("17", "")
+	p.says(claudeAnswers("msg_end", claudeSays("Done.")))
+	p.ends()
+	c.ends(sid)
 }
 
 // A plan is approved as it is, with the work it names, and one that says

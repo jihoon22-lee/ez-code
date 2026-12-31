@@ -32,6 +32,8 @@ type claudeCard struct {
 	problem string
 	// brought are the lines about the file of a skill.
 	brought []any
+	// folder is where a command starts, "" when nobody can tell.
+	folder string
 }
 
 const (
@@ -400,7 +402,11 @@ func (c *claudeChat) approval(card *claudeCard, r, payload obj, home string, pat
 	tool, input := str(r["tool_name"]), object(r["input"])
 	reads, writes := slices.Contains(claudeReaders, tool), slices.Contains(claudeWriters, tool)
 	command := str(input["command"])
+	runs := slices.Contains(claudeShells, tool) && strings.TrimSpace(command) != ""
 
+	if runs && card.folder != "" && (!claudeWithin(c.dir, card.folder) || c.foreign(card.folder) != "") {
+		paths = append(paths, card.folder)
+	}
 	if !writes { // the text of a file may tell of any folder
 		for _, dir := range c.names(home, input) {
 			if !slices.ContainsFunc(paths, func(path string) bool { return claudeWithin(dir, path) }) {
@@ -435,9 +441,12 @@ func (c *claudeChat) approval(card *claudeCard, r, payload obj, home string, pat
 		kind = "파일 변경"
 	}
 	switch {
-	case slices.Contains(claudeShells, tool) && strings.TrimSpace(command) != "":
+	case runs:
 		payload["action"] = "shell"
 		card.command(claudeCommandLine(command))
+		if card.folder != "" && card.folder != c.dir {
+			card.add("폴더", card.folder)
+		}
 		for _, path := range paths {
 			where := ""
 			if c.foreign(path) != "" {
@@ -537,8 +546,11 @@ func (c *claudeChat) approval(card *claudeCard, r, payload obj, home string, pat
 	card.add("모델의 설명", about)
 	card.into(payload)
 	reach := obj{"directory": c.dir, "paths": paths}
-	if payload["action"] == "shell" {
-		reach["commands"] = []string{command}
+	if runs {
+		reach["commands"], reach["unknown"] = []string{command}, card.folder == ""
+		if card.folder != c.dir {
+			reach["workdir"] = card.folder
+		}
 	} else if !reads && !writes {
 		texts, _ := textsIn(input) // a longer one is refused
 		reach["texts"] = texts

@@ -59,6 +59,45 @@ func (paths *scopePaths) add(path string) {
 	}
 }
 
+// uses adds those of the texts that a tool is given which are a path.
+func (paths *scopePaths) uses(place shellpaths.Place, texts []string) {
+	for _, text := range texts {
+		if path := wholePath(text); path != "" {
+			paths.add(inPlace(place, path))
+		}
+	}
+}
+
+// wholePath gives a text that is a path and nothing else, also as the address of
+// a file or as what an option is set to, and "" for any other. A tool can use all
+// that is below such a folder, as a command can. In a sentence a "/" often stands
+// for no folder at all.
+func wholePath(text string) string {
+	if option, value, found := strings.Cut(text, "="); found && strings.HasPrefix(option, "-") && !strings.ContainsAny(option, " /") {
+		text = value
+	}
+	text = strings.TrimSpace(text)
+	if address, found := strings.CutPrefix(text, "file://"); found {
+		text = strings.TrimPrefix(address, "localhost")
+	}
+	for _, home := range []string{"${HOME}", "$HOME"} {
+		if rest, found := strings.CutPrefix(text, home); found && (rest == "" || rest[0] == '/') {
+			text = "~" + rest
+		}
+	}
+	if len(text) > 4096 || strings.ContainsAny(text, "\r\n") {
+		return ""
+	}
+	first, _, below := strings.Cut(text, "/")
+	switch {
+	case first == "" && below, first == ".", first == "..", first == "~":
+		return text
+	case strings.Contains(text, "/..") && !strings.ContainsAny(text, " :"):
+		return text
+	}
+	return ""
+}
+
 func resolveScopePaths(place shellpaths.Place, action string, resources []string) scopePaths {
 	var out scopePaths
 	if !filepath.IsAbs(place.Dir) || len(resources) == 0 {

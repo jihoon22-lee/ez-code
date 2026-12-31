@@ -41,15 +41,16 @@ type claudeProcess struct {
 	refusal string                        // why it would not start, in its own words
 
 	// Guarded by claudeAdapter.mu.
-	sending  chan struct{} // non-nil until the pending prompt write is settled
-	launch   claudeLaunch  // what it runs with now
-	standard string        // the mode the process began with, and for a chat that of the user's own settings
-	cost     float64       // so far, those before it included
-	greeted  bool          // its first turn has begun
-	unlike   bool          // it runs with something else than the user's settings say
-	guards   []string      // the tools that rules of others than ez-code ask about, nil when not known
-	halted   bool          // it did not answer a stop
-	planned  bool          // the user was told where to plan what repeats
+	shells   map[string]*claudeStarted // the commands that have not ended, by their call
+	sending  chan struct{}             // non-nil until the pending prompt write is settled
+	launch   claudeLaunch              // what it runs with now
+	standard string                    // the mode the process began with, and for a chat that of the user's own settings
+	cost     float64                   // so far, those before it included
+	greeted  bool                      // its first turn has begun
+	unlike   bool                      // it runs with something else than the user's settings say
+	guards   []string                  // the tools that rules of others than ez-code ask about, nil when not known
+	halted   bool                      // it did not answer a stop
+	planned  bool                      // the user was told where to plan what repeats
 }
 
 type claudeReply struct {
@@ -74,14 +75,14 @@ type claudeFrame struct {
 // start runs a `claude` and waits until it answers.
 func (a *claudeAdapter) start(ctx context.Context, dir string, args []string, chat *claudeChat) (*claudeProcess, error) {
 	p := &claudeProcess{chat: chat, words: &nativeLogBuffer{max: 4 << 10}, started: time.Now().UnixMilli(), writeLimit: a.writeLimit,
-		done: make(chan struct{}), waiting: map[string]chan claudeReply{}, calls: map[string]context.CancelFunc{}}
+		done: make(chan struct{}), waiting: map[string]chan claudeReply{}, calls: map[string]context.CancelFunc{}, shells: map[string]*claudeStarted{}}
 	sub, err := a.spawn(append(slices.Clone(claudeArgs), args...), dir, io.MultiWriter(a.logs, p.words))
 	if err != nil {
 		return nil, err
 	}
 	p.sub = sub
 	go a.read(p)
-	hello, err := p.request(ctx, obj{"subtype": "initialize"}) // answered after the hooks
+	hello, err := p.request(ctx, obj{"subtype": "initialize", "hooks": claudeHooks}) // answered after those for the start
 	if err != nil {
 		sub.stop()
 		<-p.done
