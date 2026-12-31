@@ -180,6 +180,14 @@ const folderOptions = "-C --directory --dir --output-dir --prefix --cwd --root -
 
 const shells = "sh bash dash zsh ksh ash"
 
+// The long options of shells: those that read a file, and those that take
+// nothing. With any other one nobody can tell what is behind it.
+const (
+	shellFiles = "--rcfile --init-file"
+	shellFlags = "--login --noprofile --norc --rcs --no-rcs --posix --restricted --verbose --version --help --debug --debugger --dump-strings " +
+		"--dump-po-strings --pretty-print --noediting --wordexp --protected"
+)
+
 // runners start a program that is in a file, besides the interpreters above.
 const runners = "uv uvx poetry pipenv pdm hatch rye conda npx bunx npm pnpm yarn ts-node osascript"
 
@@ -593,8 +601,16 @@ func (v *view) shell(env *state, args []argument) {
 		}
 	}
 	inside.funcs, inside.been = map[string][]*syntax.Stmt{}, nil
-	at, script := shellOptions(args)
-	if args = args[at:]; len(args) > 0 {
+	args, files, script, sure := shellOptions(args)
+	for _, file := range files {
+		v.r.apart(func() { v.follow(file, inside) })
+		v.operand(file)
+	}
+	if !sure {
+		v.r.unknown(v.part(args[0].word))
+		v.r.giveUp()
+	}
+	if len(args) > 0 {
 		text, rest := args[0].text, args[1:]
 		if script && len(rest) > 0 {
 			inside.set("0", stringValue(rest[0].text))
@@ -625,23 +641,33 @@ func (v *view) shell(env *state, args []argument) {
 	}
 }
 
-// shellOptions tells how many of the arguments of a shell are options, and
-// whether a script is behind them.
-func shellOptions(args []argument) (n int, script bool) {
-	for ; n < len(args); n++ {
-		text := args[n].text
-		if !strings.HasPrefix(text, "-") && !strings.HasPrefix(text, "+") {
+// shellOptions goes through the options of a shell. rest are the arguments behind
+// them, of which the first is a script when script is set. files are what it
+// reads before. sure is false for an option that is not known.
+func shellOptions(args []argument) (rest, files []argument, script, sure bool) {
+	for len(args) > 0 {
+		text := args[0].text
+		if len(text) < 2 || text == "--" || text[0] != '-' && text[0] != '+' {
+			if text == "-" || text == "--" {
+				args = args[1:]
+			}
 			break
 		}
-		if strings.HasPrefix(text, "--") {
-			continue
+		takes := 0
+		switch {
+		case !strings.HasPrefix(text, "--"):
+			// Every "o" takes the name of what is set, wherever it stands.
+			script = script || strings.Contains(text, "c")
+			takes = strings.Count(text, "o") + strings.Count(text, "O")
+		case hasOption(shellFiles, text):
+			takes = 1
+			files = append(files, args[1:min(2, len(args))]...)
+		case !hasOption(shellFlags, text):
+			return args, files, script, false
 		}
-		script = script || text[0] == '-' && strings.Contains(text, "c")
-		if strings.HasSuffix(text, "o") || strings.HasSuffix(text, "O") {
-			n++ // the name of what is set
-		}
+		args = args[min(1+takes, len(args)):]
 	}
-	return min(n, len(args)), script
+	return args, files, script, true
 }
 
 // operands goes through what a program is given.
@@ -700,7 +726,7 @@ func (v *view) starts(args []argument) {
 			v.r.invoke(&inner, v.st, args[i:], asProgram)
 			// The ones behind the first can be arguments of it, or words. With a
 			// script it is a shell all the same.
-			if _, script := shellOptions(args[i+1:]); sure || !wraps && script {
+			if _, _, script, _ := shellOptions(args[i+1:]); sure || !wraps && script {
 				sure = false
 				continue
 			}
@@ -772,8 +798,12 @@ func (v *view) reads(name string, args []argument) {
 func (v *view) arguments(program program, args []argument) {
 	lead := program.lead
 	for _, arg := range args {
-		name, _, _ := strings.Cut(arg.text, "=")
-		if hasOption(program.by, name) || len(name) > 2 && name[0] == '-' && name[1] != '-' && hasOption(program.by, name[:2]) {
+		if len(arg.text) < 2 || arg.text[0] != '-' {
+			continue
+		}
+		// A long name can be cut short: "--reg=x".
+		option, _, _ := splitOption(program, arg.text)
+		if hasOption(program.by, option) || len(option) > 2 && option[:2] == "--" && strings.Contains(" "+program.by, " "+option) {
 			lead = 0
 		}
 	}

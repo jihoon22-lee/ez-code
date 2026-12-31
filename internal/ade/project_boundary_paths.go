@@ -130,9 +130,11 @@ func namedIn(texts []string) (named []string, all bool) {
 	return named, true
 }
 
-func isNameByte(c byte) bool {
-	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("._~$*", c) >= 0
+func isWordByte(c byte) bool {
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '_'
 }
+
+func isNameByte(c byte) bool { return isWordByte(c) || strings.IndexByte(".~$*", c) >= 0 }
 
 // unescapedPaths is a text without its backslashes. JSON and patterns have one in
 // front of a "/", and behind any other nothing goes on that began before it:
@@ -149,12 +151,21 @@ func writtenIn(text, folder string) (paths []string) {
 		if at < 0 {
 			return paths
 		}
-		at, from = from+at, from+at+len(folder)
-		path := folder
-		if rest := shellpaths.Tokens(text[from:min(len(text), from+4096)], 1); len(rest) > 0 && strings.HasPrefix(text[from:], rest[0]) {
-			path += rest[0]
+		from += at + len(folder)
+		rest := text[from:min(len(text), from+4096)]
+		if tokens := shellpaths.Tokens(rest, 1); len(tokens) > 0 && strings.HasPrefix(rest, tokens[0]) {
+			rest = strings.TrimRight(tokens[0], ".!?")
+		} else {
+			rest = ""
 		}
-		if path = strings.TrimRight(path, ".!?"); !slices.Contains(paths, path) {
+		// "/work/bc" and "/work/b.old" are others. A sign behind the name can
+		// stand for nothing, and a letter of another script for a word.
+		after := strings.TrimPrefix(rest, ".")
+		goesOn := after != "" && (isWordByte(after[0]) || after[0] == '-') || strings.HasPrefix(rest, "/")
+		if !goesOn && !slices.Contains(paths, folder) {
+			paths = append(paths, folder)
+		}
+		if path := folder + rest; !slices.Contains(paths, path) {
 			paths = append(paths, path)
 		}
 	}

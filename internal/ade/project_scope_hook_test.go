@@ -230,7 +230,7 @@ func TestFoldersNamedInAText(t *testing.T) {
 	// Those of a registered folder are found wherever they are written.
 	st := newProjectScopeState()
 	st.index([]scopeProject{{id: "a", directories: []string{"/work/a"}}, {id: "b", directories: []string{"/work/b c"}},
-		{id: "d", directories: []string{"/work/d"}}, {id: "e", directories: []string{"/work/d/e"}}})
+		{id: "d", directories: []string{"/work/d"}}, {id: "e", directories: []string{"/work/d/e"}}, {id: "f", directories: []string{"/work/F Inc."}}})
 	for text, want := range map[string]string{
 		"open('/work/b c/x')":    "b /work/b c/x",
 		"s/x/y/w/work/d/out":     "d /work/d/out",
@@ -239,6 +239,11 @@ func TestFoldersNamedInAText(t *testing.T) {
 		"see /work/d.":           "d /work/d",
 		"/work/d/e/x":            "e /work/d/e/x",
 		"/work/dd/x":             "",
+		"/work/d-2 /work/d.old":  "",
+		"/work/d${p}/x":          "d /work/d, d /work/d$",
+		"q#/work/b c#":           "b /work/b c, b /work/b c#",
+		"/work/d에 있습니다":          "d /work/d, d /work/d에",
+		"see /work/F Inc.":       "f /work/F Inc.",
 		"/work/a/x /work/x":      "",
 	} {
 		got := []string{}
