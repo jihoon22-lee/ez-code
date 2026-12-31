@@ -1,5 +1,5 @@
 import type { MessageKey } from "./i18n";
-import { classifyTool, type ToolCategory } from "./tool-grouping";
+import { classifyTool, type ToolCategory } from "./tool-category";
 import type { AttentionItem } from "./types";
 
 const repeat = {

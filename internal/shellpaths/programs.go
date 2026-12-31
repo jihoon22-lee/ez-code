@@ -1420,7 +1420,7 @@ func (v *view) gitPrinted(args []argument) string {
 		}
 		for _, text := range texts {
 			if _, format, found := strings.Cut(text, "="); found && (strings.HasPrefix(text, "--format=") || strings.HasPrefix(text, "--pretty=")) &&
-				strings.Trim(strings.TrimPrefix(format, "format:"), "%HhTtPpctadisIr -_:") == "" {
+				strings.Trim(strings.TrimPrefix(format, "format:"), "%HhTtPpcadisIr -_:") == "" {
 				return someName
 			}
 		}
