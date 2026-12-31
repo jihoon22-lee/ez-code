@@ -480,6 +480,7 @@ func TestRequestsOfOtherAgentsNameTheProjects(t *testing.T) {
 		{"codex: a folder to keep away from", more, place(obj{"type": "path", "path": f.b1}, "deny"), "", ""},
 		{"codex: a tool", elicit, tool(obj{"file": f.b1 + "/a.md"}), "b", ""},
 		{"codex: a tool that is told how to get there", elicit, tool(obj{"file": beside}), "b", ""},
+		{"codex: a tool that is told where to start", elicit, tool(obj{"cwd": "sub", "file": "../" + beside}), "b", ""},
 		{"codex: a tool that is given more than anybody reads", elicit, tool(obj{"text": strings.Repeat("x", 70<<10)}), "", holdUnknown},
 		{"codex: a tool for something else", elicit, tool(obj{"file": f.b1 + "-old/a.md"}), "", ""},
 		{"codex: a question of a server", elicit, obj{"serverName": "files", "mode": "form", "message": "Delete all?", "requestedSchema": obj{"type": "object", "properties": obj{}}}, "", holdUser},
@@ -562,6 +563,10 @@ func TestRequestsOfOtherAgentsNameTheProjects(t *testing.T) {
 		{"acp: a command from its own folder", obj{"title": "Shell", "kind": "execute", "rawInput": obj{"command": "make", "directory": f.w1, "description": "As in " + f.b1}}, "", ""},
 		{"acp: the text of a file", obj{"title": "Write", "kind": "edit", "rawInput": obj{"file_path": "a.md", "content": "See " + f.b1 + "/a.md"}}, "", ""},
 		{"acp: the text of a file with paths in it", obj{"title": "Edit", "kind": "edit", "rawInput": obj{"file_path": "a.md", "edits": []any{obj{"old_string": beside, "new_string": "x"}}, "CodeContent": beside}}, "", ""},
+		{"acp: the lines of a file with paths in them", obj{"title": "Edit", "kind": "edit", "rawInput": obj{"file_path": "a.md", "new_lines": []any{"x", beside}}}, "", ""},
+		{"acp: words beside the text of a file", obj{"title": "Edit", "kind": "edit", "rawInput": obj{"file_path": "a.md", "new": obj{"text": beside, "note": "As in " + f.b1 + "/a.md."}}}, "b", ""},
+		{"acp: a command that is to edit", obj{"title": "Edit", "kind": "edit", "rawInput": obj{"file_path": "a.md", "new_command": "cat " + beside}}, "b", ""},
+		{"acp: a program that is new", obj{"title": "Edit", "kind": "edit", "rawInput": obj{"file_path": "a.md", "newScript": "rm('build')"}}, "", holdUnknown},
 		{"acp: a page", obj{"title": "Fetch", "kind": "fetch"}, "", ""},
 		{"acp: a search", obj{"title": "Search", "kind": "search", "rawInput": obj{"pattern": "x"}}, "", ""},
 		// What it calls the file and the kind of the tool is up to the agent.
@@ -578,6 +583,9 @@ func TestRequestsOfOtherAgentsNameTheProjects(t *testing.T) {
 		{"acp: a tool", obj{"title": "create_issue", "kind": "other", "rawInput": obj{"title": "x", "labels": []string{"and/or"}}}, "", ""},
 		{"acp: a tool that is given a folder", obj{"title": "create_issue", "rawInput": obj{"body": "See " + f.b1 + "/a.md"}}, "b", ""},
 		{"acp: a tool that is told how to get there", obj{"title": "copy", "rawInput": obj{"what": []any{obj{"from": beside}}}}, "b", ""},
+		{"acp: a tool that is told where to start", obj{"title": "copy", "rawInput": obj{"cwd": "sub", "what": "../" + beside}}, "b", ""},
+		{"acp: a file from where the tool starts", obj{"title": "Read", "kind": "read", "rawInput": obj{"cwd": "sub", "path": "../" + beside}}, "b", ""},
+		{"acp: a file from where the command starts", obj{"title": "Format", "kind": "execute", "rawInput": obj{"command": "make", "cwd": "sub", "file": "../" + beside}}, "b", ""},
 		// And here nobody can tell what is run, or which file it is.
 		{"acp: only a title", obj{"title": "cat " + f.b1 + "/a.md"}, "b", ""},
 		{"acp: only words", obj{"title": "Run", "content": []obj{{"type": "content", "content": obj{"type": "text", "text": "Will read " + f.b1 + "/a.md."}}}}, "b", ""},

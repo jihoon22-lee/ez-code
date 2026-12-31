@@ -59,13 +59,30 @@ func (paths *scopePaths) add(path string) {
 	}
 }
 
-// uses adds those of the texts that a tool is given which are a path.
-func (paths *scopePaths) uses(place shellpaths.Place, texts []string) {
+// given takes the folders of Projects from the texts that a tool is given: those
+// that are a path it uses, and others can have one written in them.
+func (paths *scopePaths) given(place shellpaths.Place, texts []string) {
+	folders := startsOf(place)
+	named, all := namedIn(place.Home, folders, texts)
+	paths.texts, paths.named, paths.uncertain = slices.Concat(paths.texts, texts), slices.Concat(paths.named, named), paths.uncertain || !all
 	for _, text := range texts {
 		if path := wholePath(text); path != "" {
-			paths.add(inPlace(place, path))
+			for _, dir := range folders {
+				paths.add(inPlace(shellpaths.Place{Dir: dir, Home: place.Home}, path))
+			}
 		}
 	}
+}
+
+// startsOf are the folders from which a tool can take a relative path: the one it
+// works in, and the one that it is told to start in. Which of them, only the tool
+// knows.
+func startsOf(place shellpaths.Place) []string {
+	folders := []string{place.Dir}
+	if start := inPlace(place, place.Workdir); start != "" && start != place.Dir {
+		folders = append(folders, start)
+	}
+	return folders
 }
 
 // wholePath gives a text that is a path and nothing else, also as the address of
@@ -109,7 +126,7 @@ func resolveScopePaths(place shellpaths.Place, action string, resources []string
 		for _, path := range read.Paths {
 			out.add(path)
 		}
-		named, all := namedIn(place, out.texts)
+		named, all := namedIn(place.Home, read.Folders, out.texts)
 		out.named, out.uncertain = named, out.uncertain || !all
 		return out
 	}
@@ -180,18 +197,18 @@ func inPlace(place shellpaths.Place, path string) string {
 // "-I/work/b" and "@/work/b/x", and a mark behind it. all is false when there are
 // too many to look at. A path that leads nowhere is left out: nobody can use it.
 //
-// Those that begin in the home folder or where the tool works count when place
-// tells these: "~/b/x", "../b/x", "b/x".
-func namedIn(place shellpaths.Place, texts []string) (named []string, all bool) {
+// Those that begin in the home folder count when that is known, and so do those
+// that begin in one of folders: "~/b/x", "../b/x", "b/x".
+func namedIn(home string, folders, texts []string) (named []string, all bool) {
 	const most = 512
 	looked, seen := map[string]bool{}, map[string]bool{}
 	for _, text := range texts {
 		text = unescapedPaths(text)
-		if place.Home != "" {
+		if home != "" {
 			text = strings.NewReplacer("${HOME}", "~", "$HOME/", "~/").Replace(text)
 		}
 		for _, token := range shellpaths.Tokens(text, len(text)) {
-			for _, path := range pathsIn(place, token) {
+			for _, path := range pathsIn(home, folders, token) {
 				if path == "" || looked[path] || len(path) > 4096 {
 					continue
 				}
@@ -211,7 +228,7 @@ func namedIn(place shellpaths.Place, texts []string) (named []string, all bool) 
 }
 
 // pathsIn are the paths that one word of a text can stand for.
-func pathsIn(place shellpaths.Place, word string) (paths []string) {
+func pathsIn(home string, folders []string, word string) (paths []string) {
 	at := strings.IndexByte(word, '/')
 	if at < 0 {
 		return nil
@@ -219,9 +236,11 @@ func pathsIn(place shellpaths.Place, word string) (paths []string) {
 	if at == 0 || word[0] == '-' || !isNameByte(word[at-1]) {
 		paths = append(paths, word[at:])
 	}
-	if at > 0 && place.Dir != "" {
+	if at > 0 {
 		from := strings.TrimLeftFunc(word, func(r rune) bool { return r < utf8.RuneSelf && !isNameByte(byte(r)) })
-		paths = append(paths, inPlace(place, from))
+		for _, dir := range folders {
+			paths = append(paths, inPlace(shellpaths.Place{Dir: dir, Home: home}, from))
+		}
 	}
 	for _, path := range paths {
 		paths = append(paths, strings.TrimRight(path, ".!?"))

@@ -224,6 +224,17 @@ func TestTextsInWhatAToolIsGiven(t *testing.T) {
 	if _, whole := textsIn(obj{"text": strings.Repeat("가", 30<<10)}); whole {
 		t.Fatal("not all of it was looked through")
 	}
+	// The name of an input tells of a file or folder what its own does not.
+	texts, _ = textsIn(obj{"cwd": "docs", "outputPaths": []any{"a/b", "../c", "https://host/d", ""}, "text": "docs", "file": obj{"text": "e"}})
+	want = []string{"cwd", "docs", "./docs", "file", "text", "e", "outputPaths", "a/b", "./a/b", "../c", "https://host/d", "", "text", "docs"}
+	if !slices.Equal(texts, want) {
+		t.Fatalf("found %q", texts)
+	}
+	for want, input := range map[string]any{"docs": obj{"a": "x", "cwd": "docs", "path": "y"}, "sub": obj{"cwd": "", "workdir": "sub"}, "../b": obj{"startDirectory": "../b"}, "": []any{obj{"cwd": "docs"}}} {
+		if got := startIn(input); got != want {
+			t.Errorf("%v starts in %q, want %q", input, got, want)
+		}
+	}
 }
 
 // A tool can use all that is in a folder it is given. A sentence gives it none.
@@ -244,7 +255,7 @@ func TestTextsThatArePaths(t *testing.T) {
 
 // What is written in a program can have a sign or an option in front of it.
 func TestFoldersNamedInAText(t *testing.T) {
-	named, all := namedIn(shellpaths.Place{}, []string{`cc -I/opt/one -L/opt/two "@/opt/three/x" see /opt/four. //opt/five https://host/opt/six ./a/b src/c ~/d "\/opt\/seven\/x" '/opt/eight\n' 경로는/opt/nine`})
+	named, all := namedIn("", nil, []string{`cc -I/opt/one -L/opt/two "@/opt/three/x" see /opt/four. //opt/five https://host/opt/six ./a/b src/c ~/d "\/opt\/seven\/x" '/opt/eight\n' 경로는/opt/nine`})
 	if !all {
 		t.Error("some were not looked at")
 	}
@@ -259,8 +270,7 @@ func TestFoldersNamedInAText(t *testing.T) {
 		}
 	}
 	// What a tool is given can also begin where the tool works, or at home.
-	place := shellpaths.Place{Dir: "/opt/work", Home: "/opt/home"}
-	named, all = namedIn(place, []string{`{"a":"../one/x","b":["./two/x","three/x."]} see @../four/x, ~/five/x $HOME/six/x "${HOME}/seven/x" 문서/여덟/x -I/opt/nine https://host/opt/ten and/or`})
+	named, all = namedIn("/opt/home", []string{"/opt/work"}, []string{`{"a":"../one/x","b":["./two/x","three/x."]} see @../four/x, ~/five/x $HOME/six/x "${HOME}/seven/x" 문서/여덟/x -I/opt/nine https://host/opt/ten and/or`})
 	if !all {
 		t.Error("some were not looked at")
 	}
@@ -272,6 +282,29 @@ func TestFoldersNamedInAText(t *testing.T) {
 	}
 	if slices.Contains(named, "/opt/ten") {
 		t.Errorf("the page of a server was taken for a file: %q", named)
+	}
+	// A program begins where it runs. Where a tool does that is told to start in a
+	// folder, only the tool knows.
+	const program = `python3 -c 'open("one/x")'`
+	place := shellpaths.Place{Dir: "/opt/work", Home: "/opt/home"}
+	below := place
+	below.Workdir = "sub"
+	var given scopePaths
+	given.given(below, []string{"../one/x", "see two/x", "./three", "~/four"})
+	for name, tt := range map[string]struct {
+		got  []string
+		want string
+	}{
+		"a program":                {resolveScopePaths(place, "shell", []string{program}).named, "/opt/work/one/x"},
+		"one in a folder":          {resolveScopePaths(place, "shell", []string{"cd sub && " + program}).named, "/opt/work/sub/one/x"},
+		"one that starts there":    {resolveScopePaths(below, "shell", []string{program}).named, "/opt/work/sub/one/x"},
+		"one that goes home":       {resolveScopePaths(place, "shell", []string{`python3 -c 'open(expanduser("~/one/x"))'`}).named, "/opt/home/one/x"},
+		"what a tool is given":     {given.paths, "/opt/one/x /opt/work/one/x /opt/work/three /opt/work/sub/three /opt/home/four"},
+		"and what is named in one": {given.named, "/opt/one/x /opt/work/one/x /opt/work/two/x /opt/work/sub/two/x /opt/work/three /opt/work/sub/three /opt/home/four"},
+	} {
+		if got := strings.Join(tt.got, " "); got != tt.want {
+			t.Errorf("%s: %s, want %s", name, got, tt.want)
+		}
 	}
 	// Those of a registered folder are found wherever they are written.
 	st := newProjectScopeState()

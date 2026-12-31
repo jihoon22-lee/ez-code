@@ -79,7 +79,7 @@ type AttentionRequest struct {
 	mode      string // of the session when it asked
 	decision  bool   // it is a decision more than a permission
 	byCommand bool   // the folders it uses are those of a command
-	unread    bool   // Native did not tell this time what it is about
+	unread    bool   // Native did not tell this time what it is about, or for whom
 	left      string // why the switch leaves it to the user
 }
 

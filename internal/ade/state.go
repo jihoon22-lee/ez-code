@@ -732,8 +732,9 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 	s.mu.Unlock()
 	open := requests
 	if !strict {
-		askers := s.classifyAttention(ctx, p, requests, list)
-		open = s.answerForUser(ctx, p, lock, requests, askers, list, generation)
+		asking := s.lateSessions(ctx, p, requests, list)
+		askers := s.classifyAttention(ctx, p, requests, asking)
+		open = s.answerForUser(ctx, p, lock, requests, askers, asking, generation)
 	}
 	pending, known := attentionCounts(open), requestsErr == nil
 	if !strict && errors.Is(requestsErr, errAttentionItems) {
@@ -872,8 +873,9 @@ func (s *State) syncWaiting(ctx context.Context, p *Provider, lock *scopeRefresh
 	s.mu.Lock()
 	s.placeGlobalRequests(p, requests, nil, 1) // which sessions run is not known
 	s.mu.Unlock()
-	askers := s.classifyAttention(ctx, p, requests, nil)
-	open := s.answerForUser(ctx, p, lock, requests, askers, nil, generation)
+	list := s.lateSessions(ctx, p, requests, nil)
+	askers := s.classifyAttention(ctx, p, requests, list)
+	open := s.answerForUser(ctx, p, lock, requests, askers, list, generation)
 	s.mu.Lock()
 	if current := s.providers[p.ID]; s.scopeLocks[p.ID+"~"+p.workspaceID] != lock || current == nil || current.epoch != p.epoch {
 		s.mu.Unlock()

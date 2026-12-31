@@ -706,6 +706,10 @@ func TestClaudeCardsShowAllThatAnApprovalLetsHappen(t *testing.T) {
 			title: "external_directory", on: []string{other}, details: []string{"도구 실행: Launch", "command: ls ~/other."}, answers: []string{"access", "once"}, project: "Other"},
 		{name: "a tool of a server that is told the way to another Project", request: obj{"tool_name": "mcp__files__put", "input": obj{"to": "../home/other/new.txt"}},
 			title: "MCP 도구 실행", on: []string{"files · put"}, details: []string{"MCP 도구 실행: files · put", "to: ../home/other/new.txt"}, answers: []string{"access", "once"}, project: "Other"},
+		{name: "one that is told where to start", request: obj{"tool_name": "mcp__files__put", "input": obj{"cwd": "sub", "to": "../../home/other/new.txt"}},
+			title: "MCP 도구 실행", on: []string{"files · put"}, details: []string{"MCP 도구 실행: files · put", "cwd: sub", "to: ../../home/other/new.txt"}, answers: []string{"access", "once"}, project: "Other"},
+		{name: "one that is told to start in a Project below the session's folder", request: obj{"tool_name": "mcp__files__put", "input": obj{"cwd": "inner"}},
+			title: "MCP 도구 실행", on: []string{"files · put"}, details: []string{"MCP 도구 실행: files · put", "cwd: inner"}, answers: []string{"access", "once"}, project: "Inner"},
 		{name: "a tool that names a folder with a longer name", request: obj{"tool_name": "Launch", "input": obj{"command": "ls ~/other-2 ~/other.old"}},
 			title: "도구 실행", on: []string{"Launch"}, details: []string{"도구 실행: Launch", "command: ls ~/other-2 ~/other.old"}, answers: []string{"once"}},
 		{name: "a command that names another Project by the home folder", request: obj{"tool_name": "Bash", "input": obj{"command": "make -C $HOME/other"}},
@@ -966,6 +970,80 @@ func TestClaudeKnowsWhereACommandStarts(t *testing.T) {
 	p.says(claudeAnswers("msg_end", claudeSays("Done.")))
 	p.ends()
 	c.ends(sid)
+}
+
+// While the user looks at a question, commands that only read can go on beside it,
+// and one of them can take the shell elsewhere. Then it is another question.
+func TestClaudeAsksAgainWhenTheShellGoesElsewhere(t *testing.T) {
+	c, stage := startStagedClaude(t)
+	sid := c.create(claudeManual, "anthropic/haiku")
+	c.send(sid, "msg_0000000000000000000000000a", "Go")
+	p := stage.chats()[0]
+	p.begins(t)
+	call := func(id, command string) obj {
+		return obj{"tool_name": "Bash", "tool_use_id": id, "input": obj{"command": command}}
+	}
+	var open AttentionRequest
+	// asks is a new question, and the only one that is open.
+	asks := func(when, folder string) {
+		t.Helper()
+		reach := object(c.sees("permission.asked")["reach"])
+		if got := cmp.Or(str(reach["workdir"]), c.work); (reach["unknown"] == true) != (folder == "") || folder != "" && got != folder {
+			t.Errorf("%s: %s, want %q", when, agentLine(reach), folder)
+		}
+		requests, err := c.p.attentionRequests(t.Context())
+		if err != nil || len(requests) != 1 || requests[0].ID == open.ID {
+			t.Fatalf("%s: %+v, %v", when, requests, err)
+		}
+		open = requests[0]
+	}
+	still := func(when string) {
+		t.Helper()
+		if requests, err := c.p.attentionRequests(t.Context()); err != nil || len(requests) != 1 || requests[0].ID != open.ID {
+			t.Fatalf("%s: %+v, %v", when, requests, err)
+		}
+	}
+	p.asks("wanted", call("1", "cat ../x"))
+	asks("at first", c.work)
+	p.runs("PreToolUse", call("2", "ls ../y"))
+	p.runs("PostToolUse", call("2", "ls ../y"))
+	still("after one that stayed")
+	p.runs("PreToolUse", call("3", "cd sub && cd .."))
+	asks("while another goes elsewhere", "")
+	p.runs("PostToolUse", call("3", "cd sub && cd .."))
+	asks("after it came back", c.work)
+	p.runs("PreToolUse", call("4", "cd sub && false"))
+	asks("while a third one goes", "")
+	p.gave("4", "Exit code 1")
+	asks("after that failed", c.work)
+	p.runs("PreToolUse", call("5", "cd sub"))
+	asks("while a last one goes", "")
+	p.folder = filepath.Join(c.work, "sub")
+	p.runs("PostToolUse", call("5", "cd sub"))
+	still("after it went")
+	// The process gets one answer, to what it asked.
+	c.reply(open, AttentionReply{Action: "once"})
+	if response := object(p.hears(t, "control_response")["response"]); response["request_id"] != "wanted" || object(response["response"])["behavior"] != "allow" {
+		t.Errorf("the process was told %s", agentLine(response))
+	}
+	p.gave("1", "")
+	p.asks("dropped", call("6", "cat ../z"))
+	asks("another command", p.folder)
+	p.gave("6", "Interrupted")
+	still("after it ended by itself")
+	p.says(obj{"type": "control_cancel_request", "request_id": "dropped"})
+	c.soon("without the question", func() bool {
+		requests, err := c.p.attentionRequests(t.Context())
+		return err == nil && len(requests) == 0
+	})
+	p.says(claudeAnswers("msg_end", claudeSays("Done.")))
+	p.ends()
+	c.ends(sid)
+	select {
+	case more := <-p.heard:
+		t.Errorf("the process was also told %s", agentLine(more))
+	default:
+	}
 }
 
 // A plan is approved as it is, with the work it names, and one that says

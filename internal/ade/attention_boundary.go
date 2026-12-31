@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"net/http"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -48,7 +49,7 @@ type BoundaryProject struct {
 // key "reach". Nothing is read from that key in a request of OpenCode's.
 type attentionReach struct {
 	Directory string   `json:"directory,omitempty"` // of the session
-	Workdir   string   `json:"workdir,omitempty"`   // where the commands start, if elsewhere
+	Workdir   string   `json:"workdir,omitempty"`   // where a command, or a tool, starts if elsewhere
 	Commands  []string `json:"commands,omitempty"`
 	Paths     []string `json:"paths,omitempty"`
 	// Texts can have the folder of a Project written in them. A tool whose input
@@ -134,12 +135,14 @@ func (p *Provider) scopeOf(req AttentionRequest, known calledTool, about obj) (p
 		// The network, or a tool that nobody here knows: like that of another
 		// agent it uses the folders that are written in what it is given.
 		texts, whole := textsIn([]any{about, req.Resources})
-		if _, told := about["input"]; !told && req.Title != "webfetch" && req.Title != "websearch" {
+		if input, told := about["input"]; told {
+			place.Workdir = startIn(input)
+		} else if req.Title != "webfetch" && req.Title != "websearch" {
 			texts, whole = slices.Concat(texts, known.texts), whole && known.read && !known.cut
+			place.Workdir = known.workdir
 		}
-		named, all := namedIn(place, texts)
-		paths = scopePaths{texts: texts, named: named, uncertain: !whole || !all}
-		paths.uses(place, texts)
+		paths.uncertain = !whole
+		paths.given(place, texts)
 	}
 	return paths
 }
@@ -161,21 +164,22 @@ func (p *Provider) reachPaths(reach attentionReach) (out scopePaths) {
 			reach.Texts = append(reach.Texts, path)
 			continue
 		}
-		out.add(inPlace(place, path))
+		for _, dir := range startsOf(place) {
+			out.add(inPlace(shellpaths.Place{Dir: dir, Home: place.Home}, path))
+		}
 	}
-	named, all := namedIn(place, reach.Texts)
-	out.texts, out.named, out.uncertain = slices.Concat(out.texts, reach.Texts), slices.Concat(out.named, named), out.uncertain || !all
-	out.uses(place, reach.Texts)
+	out.given(place, reach.Texts)
 	return out
 }
 
 // asker is the session a request comes from. Its root has the consents that a
 // page before v0.15.0 gave for a session. asks says that a session which started
-// it is one to plan or to read (asksInMode).
+// it is one to plan or to read (asksInMode), and lost that nobody can tell, since
+// not all of those are known.
 type asker struct {
-	row  Session
-	root string
-	asks bool
+	row        Session
+	root       string
+	asks, lost bool
 }
 
 // askers finds the sessions of the requests. A tool can start one that asks
@@ -194,10 +198,13 @@ func (s *State) askers(p *Provider, requests []AttentionRequest, list []any) map
 			return row, true
 		}
 		m := listed[id]
-		if id == "" || m == nil || p.sessionDirectory(m) != p.workspace {
+		if id == "" || m == nil {
 			return Session{}, false
 		}
-		row := Session{Key: p.ID + "~" + id, Native: id, Provider: p.ID, Project: p.projectID, Workspace: p.workspaceID, StorageScope: p.storageScope, ParentNative: str(m["parentID"]), Agent: str(m["agent"])}
+		row := Session{Key: p.ID + "~" + id, Native: id, Provider: p.ID, StorageScope: p.storageScope, ParentNative: str(m["parentID"]), Agent: str(m["agent"])}
+		if p.sessionDirectory(m) == p.workspace {
+			row.Project, row.Workspace = p.projectID, p.workspaceID
+		}
 		row.ReadOnlyReview = s.reviews[archiveKey{p.projectID, p.workspaceID, row.storedKey()}] || object(m["metadata"])["ezCodeReadOnlyReview"] == true
 		return row, true
 	}
@@ -210,7 +217,7 @@ func (s *State) askers(p *Provider, requests []AttentionRequest, list []any) map
 			continue
 		}
 		at, asks := row, false
-		for range 16 {
+		for range sessionDepth {
 			parent, ok := find(at.ParentNative)
 			if !ok {
 				break
@@ -219,9 +226,49 @@ func (s *State) askers(p *Provider, requests []AttentionRequest, list []any) map
 			row.ReadOnlyReview, at = row.ReadOnlyReview || parent.ReadOnlyReview, parent
 			asks = asks || asksInMode(p.Protocol, parent.Agent)
 		}
-		found[req.Native] = asker{row, storedKey(row.StorageScope, at.Key), asks}
+		found[req.Native] = asker{row, storedKey(row.StorageScope, at.Key), asks, at.ParentNative != ""}
 	}
 	return found
+}
+
+// sessionDepth is how many sessions above one that asks are looked at.
+const sessionDepth = 16
+
+// lateSessions adds to list the sessions that ask, and those that started them,
+// if neither list nor a row has them. A subagent asks as soon as it begins, which
+// can be after Native gave the list. Without its session nobody could tell what
+// the request is about, and the user would be called for one that the Daemon
+// answers.
+func (s *State) lateSessions(ctx context.Context, p *Provider, requests []AttentionRequest, list []any) []any {
+	above := map[string]string{} // the session that started it
+	for _, v := range list {
+		m := object(v)
+		above[str(m["id"])] = str(m["parentID"])
+	}
+	list = slices.Clip(list)
+	for _, req := range requests {
+		id := req.Native
+		for range sessionDepth + 1 {
+			if req.Kind != "permission" || id == "" || id == globalSession {
+				break
+			}
+			parent, known := above[id]
+			if !known {
+				s.mu.Lock()
+				row, saved := s.sessions[p.ID+"~"+id]
+				s.mu.Unlock()
+				if parent = row.ParentNative; !saved {
+					if v, err := p.call(ctx, http.MethodGet, p.sessionPath(id), nil); err == nil {
+						m := object(p.unwrap(v))
+						list, parent = append(list, m), str(m["parentID"])
+					}
+				}
+				above[id] = parent
+			}
+			id = parent
+		}
+	}
+	return list
 }
 
 // classifyAttention finds the targets of the requests and the answers that go
@@ -277,6 +324,7 @@ func (s *State) classifyRequest(ctx context.Context, p *Provider, who asker, req
 	targets, unknown := s.boundaryNeeds(ctx, who, action, req.scopePaths, once, precise || raised)
 	around, inside := st.around(*req, project, native, targets)
 	offers := slices.Contains(req.Decisions, "once")
+	req.unread = req.unread || who.lost
 	req.BoundaryTargets, req.left = boundaryProjects(targets), leftToUser(p, who, *req)
 	// Nothing but the consent for such commands keeps the switch from answering.
 	unclear := s.autoOn(project) && st.autoHold(project, *req, once) == holdUnknown

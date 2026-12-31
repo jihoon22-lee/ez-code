@@ -41,8 +41,9 @@ type Result struct {
 	// as the program gets them: neither links nor ".." are followed.
 	Paths []string
 	// Texts are programs in other languages and sentences. They can name a
-	// folder without it being an argument.
-	Texts []string
+	// folder without it being an argument. Folders are those that they are used
+	// in, as far as that is known.
+	Texts, Folders []string
 	// Unknown is set when only running the command would tell all of them.
 	// Expression is the first part that makes it so, "" when there is none
 	// to show.

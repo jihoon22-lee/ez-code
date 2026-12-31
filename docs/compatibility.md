@@ -208,7 +208,7 @@
 | 세션 분기 (`sessionFork`) | `2.1.357+` | 버전 기준 | 지원 | 트랜스크립트 기반 세션 분기 |
 | ez-code MCP 도구 · Surface (`ezTools`) | `2.1.357+` | RPC 프로브 | 지원 | ez-code MCP 브리지를 통한 A2UI Surface·작업 도구 연동(pluginPolicy 허용 시) |
 | 계정 사용량 한도 조회 · 자동 재개 (`quota`) | `2.1.357+` | 버전 기준 | 지원 | 구독 사용량 한도 표시 및 해제 시각 예약 재개 |
-| 저장소 신뢰 · 다른 Project 경로 승인 (`projectScope`) | `2.1.357+` | 보안 경계 검증 | 지원 | .claude/·.mcp.json 별도 신뢰 질문과 다른 Project 경로 접근 승인(검증 앵커에서 적용 확인) |
+| 저장소 신뢰 · 다른 Project 경로 승인 (`projectScope`) | `2.1.357+` | 보안 경계 검증 | 지원 | .claude/·.mcp.json 별도 신뢰 질문과 다른 Project 경로 접근 승인(검증 앵커에서 적용 확인). 명령이 시작하는 폴더는 ez-code가 등록한 Hook으로 확인 |
 
 ## Antigravity CLI (ACP) (`antigravity-acp`)
 

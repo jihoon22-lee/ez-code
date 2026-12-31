@@ -6,7 +6,9 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -14,7 +16,7 @@ import (
 type toolCall struct{ session, message, id string }
 
 // calledTool is what is known of one: its name, the file it is given or the
-// command and the folder that starts in, all of which a question gives in parts
+// command, the folder that starts in, all of which a question gives in parts
 // only, and what the user let it do this once.
 type calledTool struct {
 	tool, path       string
@@ -138,20 +140,44 @@ func (p *Provider) calledWith(ctx context.Context, call toolCall) (calledTool, e
 		default:
 			texts, whole := textsIn(input)
 			p.calls.change(call, func(known *calledTool) {
-				known.tool, known.texts, known.cut, known.read = name, texts, !whole, input != nil
+				known.tool, known.texts, known.workdir, known.cut, known.read = name, texts, startIn(input), !whole, input != nil
 			})
 		}
 	}
 	return p.calls.get(call), nil
 }
 
+// The names of a tool's inputs are its own, so words in them have to tell what an
+// input is.
+var (
+	inputWords = regexp.MustCompile(`[A-Z]?[a-z]+|[A-Z]+`)
+	fileWords  = []string{"path", "paths", "filepath", "file", "files", "filename", "dir", "directory", "folder", "cwd", "workdir"}
+	startWords = []string{"cwd", "workdir", "dir", "directory", "folder"} // where a tool starts
+)
+
+func inputNamed(name string, words []string) bool {
+	return slices.ContainsFunc(inputWords.FindAllString(name, -1), func(word string) bool { return slices.Contains(words, strings.ToLower(word)) })
+}
+
+// startIn is the folder that a tool is told to start in, or "".
+func startIn(input any) string {
+	given, _ := input.(obj)
+	for _, name := range slices.Sorted(maps.Keys(given)) {
+		if folder := str(given[name]); folder != "" && inputNamed(name, startWords) {
+			return folder
+		}
+	}
+	return ""
+}
+
 // textsIn are the texts in what a tool is given, the names in there too, and the
-// address of a file also as its path. whole is false when there is more than is
-// looked through for the folders of Projects.
+// address of a file also as its path. What stands under the name of a file or
+// folder begins with "./" when nothing else says that it is one. whole is false
+// when there is more than is looked through for the folders of Projects.
 func textsIn(input any) (texts []string, whole bool) {
 	left := 64 << 10
-	var walk func(any)
-	walk = func(value any) {
+	var walk func(value any, file bool)
+	walk = func(value any, file bool) {
 		switch value := value.(type) {
 		case string:
 			if left -= len(value); left < 0 {
@@ -161,22 +187,25 @@ func textsIn(input any) (texts []string, whole bool) {
 			if plain, err := url.PathUnescape(value); err == nil && plain != value {
 				texts = append(texts, plain)
 			}
+			if file && value != "" && wholePath(value) == "" && !strings.Contains(value, "://") {
+				texts = append(texts, "./"+value)
+			}
 		case []any:
 			for _, item := range value {
-				walk(item)
+				walk(item, file)
 			}
 		case []string:
 			for _, item := range value {
-				walk(item)
+				walk(item, file)
 			}
 		case obj:
 			for _, name := range slices.Sorted(maps.Keys(value)) {
-				walk(name)
-				walk(value[name])
+				walk(name, false)
+				walk(value[name], inputNamed(name, fileWords))
 			}
 		}
 	}
-	walk(input)
+	walk(input, false)
 	return texts, left >= 0
 }
 

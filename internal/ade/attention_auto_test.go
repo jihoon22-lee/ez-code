@@ -2,6 +2,7 @@ package ade
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -243,6 +244,155 @@ func TestTheDaemonAnswersASubagentItDoesNotKnowYet(t *testing.T) {
 	f.refresh()
 	if shown := f.shown("per_1"); shown != nil || !slices.Equal(f.replies(), []string{"per_1 once"}) {
 		t.Fatalf("shown %+v, answers sent %q", shown, f.replies())
+	}
+}
+
+// guarded has the Provider read the settings of the Projects, as an operating one
+// does, and the user has accepted that. It then learns nothing about a session
+// without a row for which OpenCode would load its folder (configTrust).
+func (f *scopeFixture) guarded() {
+	f.t.Helper()
+	if _, err := f.s.registry.db.Exec("UPDATE projects SET config_trusted=1"); err != nil {
+		f.t.Fatal(err)
+	}
+	f.s.mu.Lock()
+	defer f.s.mu.Unlock()
+	for id, project := range f.s.projects {
+		project.ConfigTrusted = true
+		f.s.projects[id] = project
+	}
+	f.s.projectsChanged()
+	f.s.trust.place(f.row.Key, f.row.Workspace)
+	f.p.trust = f.s.trust
+}
+
+// A subagent asks as soon as it begins, when the Daemon has no row of it. It can
+// even have begun after Native gave the list of the sessions.
+func TestTheDaemonKnowsWhoAsksFirst(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		late   bool     // they begin after the list was read
+		agents []string // each was started by the one before, and the last one asks
+		left   string
+	}{
+		{"one in the list", false, []string{"general"}, ""},
+		{"one that is not", true, []string{"general"}, ""},
+		{"one that a new one started", true, []string{"general", "explore"}, ""},
+		{"one that plans", true, []string{"plan"}, leftByMode},
+		{"one that a new one started to plan", true, []string{"plan", "general"}, leftByMode},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newAutoFixture(t, true, "")
+			f.guarded()
+			f.goOn("a", true)
+			f.refresh()
+			f.shown("per_1")
+			f.told("attention")
+			begin := func() {
+				parent := "ses_1"
+				for i, agent := range tt.agents {
+					id := fmt.Sprintf("ses_below%d", i)
+					f.native.put(id, obj{"id": id, "parentID": parent, "title": "맡긴 일", "agent": agent, "location": obj{"directory": f.w1}, "permissions": []any{}})
+					parent = id
+				}
+				f.uses(obj{"id": "per_1", "sessionID": parent, "action": "shell", "resources": []string{"make"}}, tt.agents[len(tt.agents)-1], "shell", obj{"command": "make"})
+			}
+			if !tt.late {
+				begin()
+			}
+			f.native.before = func(line string) {
+				if tt.late && line == "GET /api/permission/request" { // comes after the list
+					tt.late = false
+					begin()
+				}
+			}
+			for range 2 { // with the second look all of them have rows
+				f.refresh()
+				if want := tt.left == ""; slices.Equal(f.replies(), []string{"per_1 once"}) != want || !want && len(f.replies()) > 0 {
+					t.Fatalf("answers sent %q", f.replies())
+				}
+			}
+			if tt.left == "" {
+				if shown, told := f.shown("per_1"), f.told("attention"); shown != nil || len(told) > 0 {
+					t.Fatalf("shown %+v, the pages were told %q", shown, told)
+				}
+				// The mark is found with the row, which came after it.
+				marked, row := "", f.s.sessions[fmt.Sprintf("one~ses_below%d", len(tt.agents)-1)]
+				if err := f.s.registry.db.QueryRow("SELECT session FROM auto_answers WHERE request='per_1'").Scan(&marked); err != nil || marked != row.storedKey() || row.Key == "" {
+					t.Fatalf("marked in %q, %v; the row is %q", marked, err, row.storedKey())
+				}
+			} else if entry := f.entry("per_1"); entry.BoundaryHeld != tt.left {
+				t.Fatalf("shown %+v", entry)
+			}
+		})
+	}
+}
+
+// So it does while Native cannot list its sessions. One that works in another
+// folder is not of this workspace.
+func TestTheDaemonKnowsWhoAsksWithoutAList(t *testing.T) {
+	for _, tt := range []struct {
+		name, fail string
+		here       bool
+	}{
+		{"listed", "", true},
+		{"not listed", "/api/session", true},
+		{"which run is not told", "/api/session/active", true},
+		{"elsewhere", "", false},
+		{"elsewhere, and not listed", "/api/session", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newAutoFixture(t, true, "")
+			f.guarded()
+			f.goOn("a", true)
+			f.refresh()
+			dir := f.w1
+			if !tt.here {
+				dir = f.b1
+			}
+			f.native.put("ses_below", obj{"id": "ses_below", "parentID": "ses_1", "title": "맡긴 일", "agent": "general", "location": obj{"directory": dir}, "permissions": []any{}})
+			f.uses(obj{"id": "per_1", "sessionID": "ses_below", "action": "shell", "resources": []string{"make"}}, "general", "shell", obj{"command": "make"})
+			if err := f.s.refreshScope(t.Context(), f.listing(&tt.fail), false); (err != nil) != (tt.fail != "") {
+				t.Fatal(err)
+			}
+			if got := f.replies(); slices.Equal(got, []string{"per_1 once"}) != tt.here || !tt.here && len(got) > 0 {
+				t.Fatalf("answers sent %q", got)
+			}
+		})
+	}
+}
+
+// Nobody can tell whether the one that started it plans, as long as Native does
+// not say which one that is.
+func TestTheDaemonWaitsUntilItKnowsWhoStartedASubagent(t *testing.T) {
+	for _, agent := range []string{"build", "plan"} {
+		f := newAutoFixture(t, true, "")
+		f.guarded()
+		f.goOn("a", true)
+		session := func(id, parent, agent string) obj {
+			return obj{"id": id, "parentID": parent, "title": "맡긴 일", "agent": agent, "location": obj{"directory": f.b1}, "permissions": []any{}}
+		}
+		below := session("ses_below", "ses_elsewhere", "general")
+		below["location"] = obj{"directory": f.w1}
+		f.native.put("ses_below", below)
+		f.uses(obj{"id": "per_1", "sessionID": "ses_below", "action": "shell", "resources": []string{"make"}}, "general", "shell", obj{"command": "make"})
+		for range 2 {
+			f.refresh()
+			if entry := f.entry("per_1"); entry.BoundaryHeld != "" || len(f.replies()) != 0 || f.auto("a").Waiting != 0 {
+				t.Fatalf("shown %+v, answers sent %q, the question says %+v", entry, f.replies(), f.auto("a"))
+			}
+		}
+		// It works in another folder, so the list of this one does not have it.
+		f.native.put("ses_elsewhere", session("ses_elsewhere", "", agent))
+		f.refresh()
+		if agent == "plan" {
+			if entry := f.entry("per_1"); entry.BoundaryHeld != leftByMode || len(f.replies()) != 0 {
+				t.Fatalf("shown %+v, answers sent %q", entry, f.replies())
+			}
+		} else if !slices.Equal(f.replies(), []string{"per_1 once"}) {
+			t.Fatalf("answers sent %q", f.replies())
+		}
 	}
 }
 

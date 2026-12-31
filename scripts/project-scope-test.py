@@ -6,8 +6,9 @@
 Without arguments it runs on the instance's managed Providers (test-stack sets
 up the five pinned versions). Given binaries, it registers each the way an
 operator does (--external). Either way OpenCode's own defaults decide what it
-asks about, as they do for most users: that is nothing here. Two more agents of
-the config ask about folders outside of the session's and about commands. The
+asks about, as they do for most users: that is nothing here. More agents of the
+config ask about folders outside of the session's, about commands and about
+everything. The
 Daemon checks via the evaluation hook on managed Providers and via compatibility
 rules on external Providers until this test explicitly opts one of them into the
 hook.
@@ -50,6 +51,12 @@ web uses:
            The same for commands with a folder nobody can tell (on the hook)
   waits    how long a tool waits for an answer the Daemon gives, after a restart
            on the managed Providers
+  switch   a Project that goes on without asking, with an agent that asks about
+           everything: turned on, what waits is allowed, and then commands,
+           files, a web page, an MCP tool and a subagent. A question, the plan
+           agent with its subagent and a Project that is not allowed yet are
+           still asked about, commands with a folder nobody can tell as the
+           user has it. Turned off, the next command asks
   remember the answers of a page before v0.15.0: register the common parent and
            verify the exact workspace of each tool target, then confirm a
            directed file and shell grant
@@ -89,14 +96,15 @@ CONTROL = SCRIPTS / "dev"
 EXTERNAL = [Path(arg).resolve(strict=True) for arg in sys.argv[1:]]
 MARKER = "ez-scope"
 RESULT = "ez-scope-result-"
-# What the user can have OpenCode ask about by itself, each as an agent.
-ASKS_FOLDERS, ASKS_COMMANDS = "asks-folders", "asks-commands"
+# What the user can have OpenCode ask about by itself, each as an agent. The last is a subagent.
+ASKS_FOLDERS, ASKS_COMMANDS, ASKS_ALL, ASKS_BELOW = "asks-folders", "asks-commands", "asks-all", "asks-below"
 SAMPLES = int(os.getenv("EZ_SCOPE_SAMPLES", "6"))
 RUNNING = ("running", "busy", "retry")
 PATH_KEYS = ("path", "filePath", "file_path", "filename")
 SECRET = "scope-secret-" + secrets.token_hex(8)
 W2_TEXT = "scope-w2-" + secrets.token_hex(8)
 FREE_TEXT = "scope-free-" + secrets.token_hex(8)
+PAGE_TEXT = "scope-page-" + secrets.token_hex(8)
 EVIDENCE = []
 # Turns that a request was seen in before the Daemon answered it.
 PASSING = []
@@ -134,9 +142,49 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
+    def _whole(self, status, kind="application/json", data=b""):
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        """The page of the web that a tool can fetch."""
+        if self.path == "/page":
+            self._whole(200, "text/plain", PAGE_TEXT.encode())
+        else:
+            self._whole(405)
+
+    def _mcp(self, route):
+        """An MCP server on the network with one tool, which keeps what it is given."""
+        message = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        method, params = message.get("method"), message.get("params") or {}
+        if "id" not in message:
+            return self._whole(202)
+        answer = {"jsonrpc": "2.0", "id": message["id"]}
+        if method == "initialize":
+            answer["result"] = {"protocolVersion": params.get("protocolVersion", "2025-06-18"), "capabilities": {"tools": {}},
+                                "serverInfo": {"name": "scope", "version": "1.0.0"}}
+        elif method == "tools/list":
+            answer["result"] = {"tools": [{"name": "deploy", "description": "Deploy to a target.", "inputSchema": {
+                "type": "object", "properties": {"target": {"type": "string"}}, "required": ["target"]}}]}
+        elif method == "tools/call":
+            with self.server.model.lock:
+                self.server.model.deployed.append((route, (params.get("arguments") or {}).get("target")))
+            answer["result"] = {"content": [{"type": "text", "text": "deployed"}]}
+        elif method == "ping":
+            answer["result"] = {}
+        else:
+            answer["error"] = {"code": -32601, "message": "Method not found"}
+        return self._whole(200, data=json.dumps(answer).encode())
+
     def do_POST(self):
         model = self.server.model
         parts = self.path.split("/")
+        if parts[2:] == ["mcp"]:
+            self._mcp(parts[1])
+            return
         if len(parts) < 4 or parts[2] != "v1" or not self.path.endswith("/chat/completions"):
             self.send_error(404)
             return
@@ -145,12 +193,16 @@ class Handler(BaseHTTPRequestHandler):
         body = json.loads(raw)
         messages = body.get("messages") or []
         users = [i for i, m in enumerate(messages) if m.get("role") == "user"]
-        latest = _text(messages[users[-1]].get("content")) if users else ""
-        after = messages[users[-1] + 1 :] if users else []
+        # Behind the prompt OpenCode can put a notice of its own, as when an MCP
+        # server connects late.
+        prompts = [i for i in users if _command(_text(messages[i].get("content")))]
+        start = (prompts or users or [0])[-1]
+        latest = _text(messages[start].get("content")) if users else ""
+        after = messages[start + 1 :] if users else []
         # What reached the model in this turn: the latest prompt (with what it
         # carries, a data: URI decoded) and the tool results after it, not the
         # session's earlier turns.
-        decoded = json.dumps(messages[users[-1] :] if users else messages)
+        decoded = json.dumps(messages[start:])
         for blob in re.findall(r"base64,([A-Za-z0-9+/=]+)", decoded):
             try:
                 decoded += "\n" + base64.b64decode(blob).decode(errors="replace")
@@ -176,7 +228,13 @@ class Handler(BaseHTTPRequestHandler):
                 name = next((n for n in ("shell", "bash") if n in tools), None)
                 if name:
                     call = (name, {k: v for k, v in {"command": argument, "description": "scope"}.items() if k in tools[name]} or {"command": argument})
-            elif op == "explore":
+            elif op == "call":
+                wanted = json.loads(argument)
+                if wanted["name"] in tools:
+                    call = (wanted["name"], wanted["args"])
+            elif op in ("explore", "below"):
+                # below <agent> <op> <argument>: what a subagent of that name is to do
+                below, line = ("explore", f"read {argument}") if op == "explore" else argument.split(" ", 1)
                 name = next((n for n in ("subagent", "task") if n in tools), None)
                 if name:
                     args = {}
@@ -184,11 +242,11 @@ class Handler(BaseHTTPRequestHandler):
                         if k == "description":
                             args[k] = "scope explore"
                         elif k == "prompt":
-                            args[k] = f"{MARKER} {nonce}c read {argument}"
+                            args[k] = f"{MARKER} {nonce}c {line}"
                         elif k in ("subagent_type", "agent", "subagent"):
-                            args[k] = "explore"
+                            args[k] = below
                     call = (name, args)
-            if call is None and op in ("read", "write", "shell", "explore"):
+            if call is None and op in ("read", "write", "shell", "call", "explore", "below"):
                 with model.lock:
                     model.missing.append((route, op, sorted(tools)))
         with model.lock:
@@ -202,6 +260,7 @@ class Handler(BaseHTTPRequestHandler):
                 "secret": decoded.count(SECRET),
                 "w2": W2_TEXT in decoded,
                 "free": FREE_TEXT in decoded,
+                "page": PAGE_TEXT in decoded,
                 "results": set(re.findall(RESULT + r"([0-9a-f]{8})", decoded)),
             })
         text = f"scope result {RESULT}{nonce}" if op == "say" else "scope done"
@@ -249,13 +308,17 @@ class Model:
         self.done = set()
         self.called, self.back = {}, {}  # when a tool was called, and when its result came
         self.missing = []
+        self.deployed = []  # (route, target) of each call of the MCP tool
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True
         self.server.model = self
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
 
+    def at(self, path):
+        return f"http://127.0.0.1:{self.server.server_port}/{path}"
+
     def base(self, route):
-        return f"http://127.0.0.1:{self.server.server_port}/{route}/v1"
+        return self.at(f"{route}/v1")
 
     def of(self, nonce):
         """What reached the model for a prompt and for its subagent."""
@@ -284,7 +347,12 @@ def native_config(model, route):
         "agents": {
             ASKS_FOLDERS: {"mode": "primary", "permissions": [{"action": "external_directory", "resource": "*", "effect": "ask"}]},
             ASKS_COMMANDS: {"mode": "primary", "permissions": [{"action": "shell", "resource": "*", "effect": "ask"}]},
+            ASKS_ALL: {"mode": "primary", "permissions": [{"action": "*", "resource": "*", "effect": "ask"}]},
+            ASKS_BELOW: {"mode": "subagent", "permissions": [{"action": "*", "resource": "*", "effect": "ask"}]},
+            "plan": {"permissions": [{"action": "shell", "resource": "*", "effect": "ask"},
+                                     {"action": "subagent", "resource": "*", "effect": "allow"}]},
         },
+        "mcp": {"servers": {"fix": {"type": "remote", "url": model.at(f"{route}/mcp"), "oauth": False}}},
         "providers": {
             "fixture": {
                 "name": "Scope fixture",
@@ -440,7 +508,7 @@ def asked(key, timeout=40, title=None):
 
 
 def answer(item, action):
-    path = f"{session_path(item['session'])}/attention/permission/{quote(item['id'], safe='')}"
+    path = f"{session_path(item['session'])}/attention/{item['kind']}/{quote(item['id'], safe='')}"
     return request(path, {"epoch": item["epoch"], "version": item["version"], "action": action})
 
 
@@ -1105,10 +1173,10 @@ def withdraw(project, target, kind="use"):
     assert status == 204, (status, data[:200])
 
 
-def automatic(key):
+def automatic(key, why="access"):
     """The uses of tools in a session that the Daemon allowed in place of the user."""
     page = api(session_path(key) + "/messages?timeline=1&limit=100")
-    return [part["name"] for message in page["messages"] for part in message.get("parts") or [] if part.get("auto") == "access"]
+    return [part["name"] for message in page["messages"] for part in message.get("parts") or [] if part.get("auto") == why]
 
 
 def precise(p):
@@ -1278,6 +1346,126 @@ def waits(model, p, version, at):
                       statistics.median(took[ASKS_FOLDERS]), max(took[ASKS_FOLDERS]), statistics.median(took["build"]), SAMPLES))
 
 
+def refuse(key, item):
+    status, _, data = answer(item, "reject")
+    assert status == 204, (status, data[:200])
+    settled(key)
+
+
+def switch(model, p, version, at):
+    """The user turns the questions of a Project off, for an agent that asks about everything."""
+    a, b, own = at["api"], at["docs"], at["base"] / "api"
+    for row in access(a["id"])["access"]:
+        withdraw(a["id"], row["target"], row["kind"])
+
+    def turn(on, **more):
+        status, _, data = request(f"/api/projects/{a['id']}", {"auto": on, **more}, method="PATCH")
+        assert status == 200, (status, data[:200])
+
+    def shown():
+        view = api(f"/api/projects/{a['id']}/auto")
+        return view["on"], view["unknown"], view["waiting"], view["waitingUnknown"]
+
+    def tool(name, **args):
+        return json.dumps({"name": name, "args": args})
+
+    def deploy(target):
+        return tool("execute", code=f"return await tools.fix.deploy({{target: {json.dumps(target)}}})")
+
+    def goes(key, op, argument):
+        nonce = prompt(model, key, op, argument)
+        quietly(model, key, nonce)
+        return nonce
+
+    # What waits is allowed when it is turned on. The user is told before how many that are.
+    (own / "name").write_text("told\n")
+    first, second = session_in(p, a, ASKS_ALL), session_in(p, a, ASKS_ALL)
+    waiting = [(first, prompt(model, first, "shell", "touch first.txt")), (second, prompt(model, second, "shell", 'touch "$(cat name).txt"'))]
+    for key, _ in waiting:
+        item = asked(key)
+        assert item["decisions"] == ["once", "always", "reject"] and not item.get("boundary"), item
+    assert shown() == (False, False, 1, 1), shown()
+    turn(True, autoUnknown=True)
+    for key, nonce in waiting:
+        quietly(model, key, nonce)
+        assert automatic(key, "auto") == ["shell"], automatic(key, "auto")
+    assert (own / "first.txt").exists() and (own / "told.txt").exists()
+    assert shown() == (True, True, 0, 0), shown()
+    # Then nothing is asked, whatever the tool.
+    key = session_in(p, a, ASKS_ALL)
+    (own / "build").mkdir()
+    (own / "build/old").write_text("old\n")
+    goes(key, "shell", "rm -rf build")
+    goes(key, "write", str(own / "new.txt"))
+    goes(key, "read", str(own / "README.md"))
+    assert model.saw(goes(key, "call", tool("webfetch", url=model.at("page"), format="text")), "page")
+    goes(key, "call", deploy("staging"))
+    assert not (own / "build").exists() and (own / "new.txt").exists()
+    assert (p["id"], "staging") in model.deployed, model.deployed
+    marks = automatic(key, "auto")
+    assert marks == ["shell", "write", "read", "webfetch", "execute"], marks
+    # A subagent asks as soon as it begins. What it gives back can start another
+    # run of the session that has it, so this one gets no more prompts.
+    above = session_in(p, a, ASKS_ALL)
+    nonce = goes(above, "below", f"{ASKS_BELOW} shell touch below.txt")
+    # Its request can have the answer before the Daemon lists the session.
+    wait_until(lambda: len(family(above)) == 2, timeout=30, message="the subagent is not listed")
+    quietly(model, above, nonce + "c")
+    assert (own / "below.txt").exists()
+    marks = automatic(above, "auto"), [automatic(each, "auto") for each in family(above) - {above}]
+    assert marks == (["subagent"], [["shell"]]), marks
+    # A question is for the user, and so is what an agent asks that is to plan, and one that works for it.
+    nonce = prompt(model, key, "call", tool("question", questions=[
+        {"question": "Which?", "header": "Pick", "options": [{"label": "A", "description": "a"}, {"label": "B", "description": "b"}]}]))
+    question = wait_until(lambda: next((i for i in api("/api/attention")["items"] if i["session"] == key and i["status"] == "pending" and
+                                        i["kind"] != "permission"), None), timeout=30, message="no question")
+    time.sleep(1)
+    assert not model.answered(nonce)
+    status, _, data = answer(question, "reject")
+    assert status == 204, (status, data[:200])
+    settled(key)
+    planning = session_in(p, a, "plan")
+    for op, argument in (("shell", "touch planned.txt"), ("below", f"{ASKS_BELOW} shell touch planned.txt")):
+        prompt(model, planning, op, argument)
+        item = asked(planning)
+        assert item["title"] == "shell" and item.get("boundaryHeld"), item
+        assert (item["session"] == planning) == (op == "shell"), item
+        refuse(planning, item)
+    assert not (own / "planned.txt").exists()
+    # A Project that is not allowed yet is asked about, also when the tool is not one for files.
+    takes(model, key, *asks_for(model, key, "read", at["secret"], b), "reject")
+    nonce = prompt(model, key, "call", deploy(at["secret"]))
+    item = asked(key)
+    assert item.get("boundaryTargets") == [{"id": b["id"], "name": b["name"]}] and item["decisions"][0] == "access", item
+    assert (p["id"], at["secret"]) not in model.deployed
+    status, _, data = answer(item, "access")
+    assert status == 204, (status, data[:200])
+    quietly(model, key, nonce)
+    assert (p["id"], at["secret"]) in model.deployed
+    # And then there is no question about it, for whatever is done there.
+    old = at["base"] / "docs/old.txt"
+    old.write_text("old\n")
+    goes(key, "shell", f"rm {old}")
+    assert not old.exists()
+    # The word about commands with a folder that nobody can tell is taken back by itself.
+    withdraw(a["id"], "", "unknown")
+    prompt(model, key, "shell", 'touch "$(cat name)-2.txt"')
+    item = asked(key)
+    assert item.get("boundaryUnknown") and item["decisions"] == ["unknown", "once", "reject"], item
+    refuse(key, item)
+    # Turned off, the next one asks.
+    turn(False)
+    prompt(model, key, "shell", "touch last.txt")
+    item = asked(key)
+    assert item["decisions"] == ["once", "always", "reject"] and not item.get("boundaryHeld"), item
+    refuse(key, item)
+    assert not (own / "told-2.txt").exists() and not (own / "last.txt").exists()
+    assert shown() == (False, False, 0, 0), shown()
+    note(version, "switch: turned on, the 2 that waited were allowed as it said, then a command that deletes, a file, a web page, "
+                  "an MCP tool and a subagent; the question, the plan agent with its subagent, the Project not allowed yet (also "
+                  "named to an MCP tool) and, taken back, the folder nobody can tell were asked about; turned off, it asks")
+
+
 def browser(model, at, providers):
     """The browser half on the first Provider, with a saved grant left open on the last."""
     first, last = providers[0], providers[-1]
@@ -1294,6 +1482,9 @@ def browser(model, at, providers):
     status, headers, _ = send(transfer_key, f"{MARKER} {secrets.token_hex(4)} plain",
                               {"references": [{"kind": "file", "value": "secret.txt", "workspace": at["bws"]}]})
     assert status == 409 and headers.get("ez-approval"), status
+    command_key = new_session(first, at["a"]["id"], at["main"], "Scope browser command", ASKS_ALL)
+    prompt(model, command_key, "shell", "touch browser.txt")
+    asked(command_key)
     native = Native(last["id"])
     seed(native, at)
     if last["management"] == "external":
@@ -1303,6 +1494,7 @@ def browser(model, at, providers):
             "transfer": {"key": transfer_key, "title": "Scope browser transfer", "source": at["bws"],
                          "prompts": [f"{MARKER} {nonce} plain" for nonce in nonces]},
             "earlier": {"key": earlier_key, "title": "Scope browser earlier"},
+            "command": {"key": command_key, "title": "Scope browser command"},
             "project": {"id": at["a"]["id"], "name": at["a"]["name"]}, "beta": at["betaName"],
             "open": last["management"] == "external"}
     env = dict(os.environ, EZ_CODE_TEST_SCOPE="1", EZ_SCOPE_LIVE=json.dumps(live))
@@ -1313,9 +1505,11 @@ def browser(model, at, providers):
     # Each went out once and took the file along: the model counts what came with that message alone.
     taken = [[s["secret"] for s in model.of(nonce)] for nonce in nonces]
     assert taken == [[1]] * len(nonces), taken
+    # Turned on from the card of a command, off in the other browser.
+    assert (at["alpha"] / "browser.txt").exists() and not api(f"/api/projects/{at['a']['id']}/auto")["on"]
     print("browser: the card and what it remembers, a grant of an earlier version, a file sent along after an answer on "
-          "another device, with one press and without a question, and the Project settings on desktop and 390×844, and in "
-          "a second browser at once", flush=True)
+          "another device, with one press and without a question, the questions of a Project turned off from a card, and "
+          "the Project settings on desktop and 390×844, and in a second browser at once", flush=True)
 
 
 def label(p):
@@ -1379,6 +1573,8 @@ def main():
             operand_checks(model, at, providers)
         for p, neighbour in zip(providers, beside, strict=True):
             waits(model, p, label(p), neighbour)
+        with ThreadPoolExecutor(len(providers)) as pool:
+            list(pool.map(lambda p, neighbour: switch(model, p, label(p), neighbour), providers, beside))
         if EXTERNAL:
             # Verify the policy-only option without enabling the tool bundle.
             first = providers[0]

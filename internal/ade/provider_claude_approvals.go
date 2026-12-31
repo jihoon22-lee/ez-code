@@ -553,7 +553,7 @@ func (c *claudeChat) approval(card *claudeCard, r, payload obj, home string, pat
 		}
 	} else if !reads && !writes {
 		texts, _ := textsIn(input) // a longer one is refused
-		reach["texts"] = texts
+		reach["texts"], reach["workdir"] = texts, startIn(input)
 	}
 	payload["reach"] = reach
 	if len(grant.words) > 0 {

@@ -171,6 +171,9 @@ func (a *claudeAdapter) frame(p *claudeProcess, f *claudeFrame, line []byte) {
 		}
 		if p.chat != nil {
 			a.event(p, f, line)
+			if f.Type == "user" { // it can tell of a command that failed
+				a.asksAgain(p)
+			}
 		}
 	}
 }

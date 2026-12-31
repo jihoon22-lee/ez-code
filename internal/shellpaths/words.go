@@ -610,7 +610,7 @@ func (v *view) operand(field argument) {
 		return
 	}
 	v.r.unknown(v.part(field.word))
-	v.r.mention(source(field.word))
+	v.mention(source(field.word))
 	known, _, _ := strings.Cut(text, anyText)
 	if i := strings.LastIndexByte(known, '/'); i >= 0 && v.dir != "" {
 		v.path(known[:i+1])
@@ -699,7 +699,7 @@ func (v *view) program(text string) {
 	if marked(text) {
 		text = strings.ReplaceAll(text, anyText, " ")
 	}
-	v.r.mention(text)
+	v.mention(text)
 	if v.dir == "" {
 		return
 	}
@@ -714,16 +714,24 @@ func (v *view) program(text string) {
 	}
 }
 
-// mention keeps a text in which registered folders are looked for by name.
-func (r *reader) mention(text string) {
-	if text == "" || slices.Contains(r.out.Texts, text) {
+// mention keeps a text in which registered folders are looked for by name, and
+// the folder that it is used in.
+func (v *view) mention(text string) {
+	if text == "" {
 		return
 	}
-	if len(r.out.Texts) >= 256 {
-		r.giveUp()
+	out := v.r.out
+	if v.dir != "" && !slices.Contains(out.Folders, v.dir) {
+		out.Folders = append(out.Folders, v.dir)
+	}
+	if slices.Contains(out.Texts, text) {
 		return
 	}
-	r.out.Texts = append(r.out.Texts, text)
+	if len(out.Texts) >= 256 {
+		v.r.giveUp()
+		return
+	}
+	out.Texts = append(out.Texts, text)
 }
 
 // Tokens are the pieces of a text between spaces, quotes and brackets.

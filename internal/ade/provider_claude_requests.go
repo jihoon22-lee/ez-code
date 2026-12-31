@@ -16,6 +16,8 @@ import (
 type claudeAsked struct {
 	id, kind string
 	p        *claudeProcess // nil when ez-code itself asks
+	request  obj            // of the process
+	folder   string         // where the command starts, as the card says
 	answer   <-chan pendingAttentionAnswer
 	// reply makes the answer for the process out of the user's. Called with
 	// claudeAdapter.mu held.
@@ -88,6 +90,7 @@ func (a *claudeAdapter) request(p *claudeProcess, id string, r obj) {
 	case p.chat == nil:
 	case kind == "hook_callback" && r["callback_id"] == claudeRuns:
 		a.runs(p, object(r["input"]))
+		a.asksAgain(p)
 		go p.answer(id, obj{}) // nothing about whether it may run
 		return
 	case kind == "mcp_message" && a.bridge != nil && r["server_name"] == claudeTools:
@@ -106,6 +109,27 @@ func (a *claudeAdapter) request(p *claudeProcess, id string, r obj) {
 	go p.refuse(id, "ez-code does not answer "+kind)
 }
 
+// asksAgain takes back the questions about commands that would start in another
+// folder by now than their cards say, and asks them anew. Beside a command that
+// waits for the user others that only read can go on, and one of them can take the
+// shell elsewhere. The reader calls it: what the process no longer waits for must
+// not be asked again. It can tell of the end of a command before it takes back the
+// question.
+func (a *claudeAdapter) asksAgain(p *claudeProcess) {
+	again := map[string]obj{}
+	a.mu.Lock()
+	for id, q := range p.chat.asked {
+		call := str(q.request["tool_use_id"])
+		if q.p == p && p.shells[call] != nil && p.startsIn(call) != q.folder && a.drop(p.chat, id) {
+			again[id] = q.request
+		}
+	}
+	a.mu.Unlock()
+	for id, r := range again {
+		a.asks(p, id, r)
+	}
+}
+
 // claudeKeeps is true for a tool that changes the tasks or notes of the Project.
 func claudeKeeps(name string) bool {
 	return slices.ContainsFunc(tasks.Tools(), func(tool tasks.Tool) bool {
@@ -114,7 +138,7 @@ func claudeKeeps(name string) bool {
 }
 
 func (a *claudeAdapter) asks(p *claudeProcess, id string, r obj) {
-	c, q := p.chat, &claudeAsked{id: "claude-" + token()[:16], kind: "form", p: p}
+	c, q := p.chat, &claudeAsked{id: "claude-" + token()[:16], kind: "form", p: p, request: r}
 	card, payload := &claudeCard{}, obj{}
 	if a.vouches(p, r) {
 		go p.answer(id, claudeAllow(r))
@@ -143,6 +167,7 @@ func (a *claudeAdapter) asks(p *claudeProcess, id string, r obj) {
 		q.reply = claudePlanned(card, r, payload)
 	default:
 		card.folder = p.startsIn(str(r["tool_use_id"]))
+		q.folder = card.folder
 		q.kind, q.reply = "permission", c.approval(card, r, payload, a.home, paths, made, grant)
 		reach := object(payload["reach"])
 		reach["placeOnly"], reach["mode"], reach["decision"] = p.placeOnly(r), p.mode(p.launch.mode), slices.Contains(claudeAlone, tool)
@@ -267,12 +292,15 @@ func (a *claudeAdapter) withdraw(p *claudeProcess, id string) {
 	}
 }
 
-// drop is called with a.mu held.
-func (a *claudeAdapter) drop(c *claudeChat, id string) {
-	if q := c.asked[id]; q != nil {
-		delete(c.asked, id)
-		a.attn.reply(c.id, q.id, q.kind, pendingAttentionAnswer{Action: claudeWithdrawn})
+// drop is called with a.mu held. It is false when the request has its answer, or
+// never was.
+func (a *claudeAdapter) drop(c *claudeChat, id string) bool {
+	q := c.asked[id]
+	if q == nil {
+		return false
 	}
+	delete(c.asked, id)
+	return a.attn.reply(c.id, q.id, q.kind, pendingAttentionAnswer{Action: claudeWithdrawn})
 }
 
 func claudeAllow(r obj, updates ...any) obj {

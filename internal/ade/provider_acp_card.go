@@ -52,22 +52,21 @@ const (
 	acpCompared   = 4 << 20      // the longest file that a change is compared with
 )
 
-// The names of a tool's inputs are the agent's own, so words in them have to
-// tell what an input is. A wrong guess only gives it another place on the card.
+// More words in the names of inputs (inputNamed). A wrong guess only gives an
+// input another place on the card.
 var (
-	acpFileWords    = []string{"path", "paths", "filepath", "file", "files", "filename", "dir", "directory", "folder", "cwd", "workdir"}
 	acpCommandWords = []string{"command", "commands", "cmd", "script", "code", "args", "argv", "arguments", "url", "urls", "uri"}
 	acpShellWords   = []string{"command", "commands", "cmd"}
 	acpProgramWords = []string{"script", "code"}
 	acpContentWords = []string{"content", "contents", "text", "string", "old", "new", "body"} // of a file
 	acpLatterWords  = []string{"args", "argv", "arguments"}                                   // the rest of a command
-	acpStartWords   = []string{"cwd", "workdir", "dir", "directory", "folder"}                // where a command starts
-	acpWordsOfName  = regexp.MustCompile(`[A-Z]?[a-z]+|[A-Z]+`)
 	acpPlainName    = regexp.MustCompile(`^[\w.-]{1,80}$`)
 )
 
-func acpNamed(key string, words []string) bool {
-	return slices.ContainsFunc(acpWordsOfName.FindAllString(key, -1), func(word string) bool { return slices.Contains(words, strings.ToLower(word)) })
+// acpFileText reports whether an input of a tool that edits is the text of a file.
+// A word for a command counts more, but for the name that Antigravity has.
+func acpFileText(key string) bool {
+	return key == "CodeContent" || inputNamed(key, acpContentWords) && !inputNamed(key, acpCommandWords)
 }
 
 // acpPaths finds the paths in an input, also those further down in it. all is
@@ -75,8 +74,8 @@ func acpNamed(key string, words []string) bool {
 func acpPaths(key string, value any) (paths []acpValue, all bool) {
 	switch value := value.(type) {
 	case string:
-		named := acpNamed(key, acpFileWords) || !acpNamed(key, acpCommandWords) &&
-			(filepath.IsAbs(value) || wholePath(value) != "" && !acpNamed(key, acpContentWords))
+		named := inputNamed(key, fileWords) || !inputNamed(key, acpCommandWords) &&
+			(filepath.IsAbs(value) || wholePath(value) != "" && !inputNamed(key, acpContentWords))
 		if named && value != "" && len(value) <= 4<<10 && !strings.Contains(value, "\n") {
 			return []acpValue{{name: acpName(key), text: value}}, true
 		}
@@ -110,7 +109,7 @@ func newACPCard(call *acp.Update, dir string) *acpCard {
 				c.file(path.name, path.text)
 			}
 			continue
-		case acpNamed(key, acpCommandWords):
+		case inputNamed(key, acpCommandWords):
 			commands = append(commands, key)
 		default:
 			others = append(others, key)
@@ -173,15 +172,12 @@ func (c *acpCard) reach(call *acp.Update) attentionReach {
 			}
 		}
 	}
+	reach.Workdir = startIn(input)
 	latter, whole, program, edits := "", true, false, call.ToolKind == "edit"
 	for _, key := range slices.Sorted(maps.Keys(input)) {
 		switch {
-		case edits && acpNamed(key, acpContentWords): // also "CodeContent"
-		case !acpNamed(key, acpCommandWords):
-			if text, _ := input[key].(string); acpNamed(key, acpStartWords) {
-				reach.Workdir = text
-			}
-		case acpNamed(key, acpShellWords):
+		case !inputNamed(key, acpCommandWords) || edits && acpFileText(key):
+		case inputNamed(key, acpShellWords):
 			commands := []any{input[key]}
 			if several, _ := input[key].([]any); strings.EqualFold(key, "commands") && len(several) > 0 {
 				commands = several
@@ -192,13 +188,13 @@ func (c *acpCard) reach(call *acp.Update) attentionReach {
 					reach.Texts, reach.Unknown = append(reach.Texts, acpText(command)), true
 				}
 			}
-		case acpNamed(key, acpLatterWords):
+		case inputNamed(key, acpLatterWords):
 			line, ok := acpLine(input[key])
 			latter, whole = latter+" "+line, whole && ok
 			fallthrough
 		default:
 			reach.Texts = append(reach.Texts, acpText(input[key]))
-			program = program || acpNamed(key, acpProgramWords)
+			program = program || inputNamed(key, acpProgramWords)
 		}
 	}
 	for i, command := range reach.Commands {
@@ -210,7 +206,7 @@ func (c *acpCard) reach(call *acp.Update) attentionReach {
 	if len(reach.Commands) == 0 {
 		given := c.input
 		if edits {
-			given = acpBare(given)
+			given = acpBare(given, false)
 		}
 		texts, all := textsIn(given)
 		reach.Texts, reach.Unknown = append(reach.Texts, texts...), reach.Unknown || !all
@@ -228,22 +224,24 @@ func (c *acpCard) reach(call *acp.Update) attentionReach {
 	return reach
 }
 
-// acpBare is an input without the texts of files. They tell nothing of where the
-// files are.
-func acpBare(value any) any {
+// acpBare is an input without the texts of files, as value is one. They tell
+// nothing of where the files are.
+func acpBare(value any, ofFile bool) any {
 	switch value := value.(type) {
+	case string:
+		if ofFile {
+			return nil
+		}
 	case []any:
 		out := make([]any, len(value))
 		for i, item := range value {
-			out[i] = acpBare(item)
+			out[i] = acpBare(item, ofFile)
 		}
 		return out
 	case map[string]any:
 		out := obj{}
 		for key, item := range value {
-			if !acpNamed(key, acpContentWords) {
-				out[key] = acpBare(item)
-			}
+			out[key] = acpBare(item, acpFileText(key))
 		}
 		return out
 	}

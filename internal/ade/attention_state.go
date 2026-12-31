@@ -373,6 +373,8 @@ func (s *State) dispatchAttention(ctx, readCtx context.Context, p *Provider, key
 	if info["id"] != original.Native || p.sessionDirectory(info) != p.workspace {
 		return "changed", errors.New("요청의 작업 경로가 변경되었습니다. 원래 세션을 다시 확인하세요.")
 	}
+	// Without a row the gate does not know its folder, and lets no answer pass.
+	s.trust.place(key.Session, p.workspaceID)
 	if readCtx.Err() != nil {
 		return "pending", errors.New("요청 확인이 취소되었습니다.")
 	}
