@@ -981,10 +981,10 @@ func TestClaudeRulesForAProjectAround(t *testing.T) {
 	}
 	for _, below := range []string{"in", "a/b/c", "ez-code/Work", "x!y/a (1)", "{b}/$c+", "프로젝트/하위 폴더", ".claude/worktrees/w1", "éa/ner9"} {
 		inner := "/o/p/" + below
-		patterns, ok := claudeBeside("/o/p", inner)
-		if !ok {
+		if !claudeTells("/o/p", inner) {
 			t.Errorf("%s has no rules", below)
 		}
+		patterns := claudeBeside("/o/p", inner)
 		beside := []string{"/o/p/secret.txt", "/o/p/.git/config", inner + "2", inner + " x/a", inner[:len("/o/p/")] + "0"}
 		for at := filepath.Dir(inner); at != "/o"; at = filepath.Dir(at) {
 			beside = append(beside, at+"/zz/a.txt", at+"/-", at+"/q", at+"/하")
@@ -1003,9 +1003,28 @@ func TestClaudeRulesForAProjectAround(t *testing.T) {
 			}
 		}
 	}
+	// Several folders can be left out, one with a name that begins like that of
+	// another, or below it. What is in one of them belongs to it.
+	for _, below := range [][]string{{"docs", "docs-old"}, {"in", "d", "do", "docs/a", "docs/ab", "docs/b/c"}, {"lib/a", "lib", "Lab/x"}, {"프로젝트/문서", "프로젝트/문", "ez-code", "ez.code"}} {
+		var inner []string
+		for _, name := range below {
+			inner = append(inner, "/o/p/"+name)
+		}
+		patterns := claudeBeside("/o/p", inner...)
+		names := []string{"docs", "docs-old", "docs-new", "doc", "docsx", "d", "do", "in", "i", "inn", "a", "ab", "abc", "b", "c", "x", "lib", "Lab", "La", "프로젝트", "프로", "문서", "문", "문단", "ez-code", "ez.code", "ez", "ez_code", ".git"}
+		for _, first := range names {
+			for _, path := range []string{"/o/p/" + first, "/o/p/" + first + "/a", "/o/p/" + first + "/ab/x", "/o/p/" + first + "/b", "/o/p/" + first + "/문/a", "/o/p/" + first + "/x/a"} {
+				holds := slices.ContainsFunc(inner, func(dir string) bool { return claudeWithin(path, dir) })
+				within := slices.ContainsFunc(inner, func(dir string) bool { return claudeWithin(dir, path) })
+				if got := covers(patterns, path); got == (within || holds) {
+					t.Errorf("beside %q: %s is asked about: %v", below, path, got)
+				}
+			}
+		}
+	}
 	for _, below := range []string{"", "a[1]", "b/c*", `d\e`, "f?", "\U0001f600"} {
-		if patterns, ok := claudeBeside("/o/p", filepath.Join("/o/p", below)); ok {
-			t.Errorf("%q has rules: %q", below, patterns)
+		if claudeTells("/o/p", filepath.Join("/o/p", below)) {
+			t.Errorf("%q has rules: %q", below, claudeBeside("/o/p", filepath.Join("/o/p", below)))
 		}
 	}
 
@@ -1018,6 +1037,108 @@ func TestClaudeRulesForAProjectAround(t *testing.T) {
 		}}
 		if ask := c.rules(true)["ask"].([]string); !slices.Contains(ask, want) || !slices.Contains(ask, strings.Replace(want, "Read", "Edit", 1)) {
 			t.Errorf("a session in %s asks about %q", inner, ask)
+		}
+	}
+}
+
+// The Daemon names the folders a session may use. Those of a Project that the
+// user let this one use are no other Project's any more, wherever they lie, and
+// what is registered inside of them is.
+func TestClaudeFollowsWhatTheUserLetTheProjectUse(t *testing.T) {
+	root := scopeDirectory(t)
+	mk := func(path ...string) string {
+		dir := filepath.Join(append([]string{root}, path...)...)
+		makeDirs(t, dir)
+		return dir
+	}
+	own, used, inner, around, within, odd := mk("a"), mk("b"), mk("b", "c"), mk("d"), mk("d", "e"), mk("d", "[f]")
+	registry := []scopeProject{{id: "a", directories: []string{own}}, {id: "b", directories: []string{used}}, {id: "c", directories: []string{inner}},
+		{id: "d", directories: []string{around}}, {id: "e", directories: []string{within, odd}}}
+	c := &claudeChat{dir: own}
+	for _, rule := range scopeRules(registry, "a", scopeAccess{use: map[string]bool{"b": true, "e": true}, named: true}) {
+		c.permissions = append(c.permissions, rule.native())
+	}
+	for path, want := range map[string]string{own + "/x": "", used: "", used + "/x": "", inner + "/x": inner, around: around, around + "/x": around, within: "", within + "/x": "", odd + "/x": "", root: ""} {
+		if got := c.foreign(path); got != want {
+			t.Errorf("%s belongs to %q, want %q", path, got, want)
+		}
+	}
+	for command, want := range map[string][]string{
+		"cat " + used + "/x " + within + "/y": nil, "cat " + within + "/y " + around + "/z": {around}, "ls " + used + " " + inner: {inner}, "ls " + within + "2": {around},
+	} {
+		if got := c.names("", obj{"command": command}); !slices.Equal(got, want) {
+			t.Errorf("%s names %q, want %q", command, got, want)
+		}
+	}
+	for dir, want := range map[string]bool{used + "/x": true, within: true, used: false, around: false, inner: false, root: false} {
+		if c.grantable(dir) != want {
+			t.Errorf("a grant for %s is offered: %v", dir, !want)
+		}
+	}
+	rules := c.rules(false)
+	ask, allow := rules["ask"].([]string), rules["allow"].([]string)
+	if want := []string{"Read(/" + used + "/**)", "Read(/" + within + "/**)"}; !slices.Equal(allow, want) {
+		t.Errorf("it allows %q, want %q", allow, want)
+	}
+	asks := func(path string) bool {
+		for _, rule := range ask {
+			if pattern, ok := strings.CutPrefix(rule, "Edit(/"); ok {
+				// As Claude Code reads one: with all that is below.
+				expression := strings.NewReplacer("/**", "", "*", "[^/]*", "?", "[^/]", ".", `\.`).Replace(strings.TrimSuffix(pattern, ")"))
+				if regexp.MustCompile("^" + expression + "(/|$)").MatchString(path) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for path, want := range map[string]bool{used + "/x": false, inner + "/x": true, around + "/x": true, within + "/x": false, within + "2": true, odd + "/x": true} {
+		if asks(path) != want {
+			t.Errorf("it asks about %s: %v", path, !want)
+		}
+	}
+}
+
+// Claude Code names one reason for a question. It is one about the place alone
+// only when it can have no other.
+func TestClaudeAsksAboutThePlaceAlone(t *testing.T) {
+	away, ours, users := obj{"decision_reason_type": "workingDir"}, obj{"decision_reason_type": "rule", "decision_reason_rule_source": "flagSettings"}, obj{"decision_reason_type": "rule", "decision_reason_rule_source": "userSettings"}
+	none, commands, files := []string{}, []string{"Bash", "mcp__x"}, []string{"Read"}
+	for _, test := range []struct {
+		mode, tool string
+		reason     obj
+		guards     []string
+		want       bool
+	}{
+		{claudeManual, "Read", away, nil, true}, {claudePlan, "Grep", away, files, true}, {claudeManual, "Read", obj{}, none, false}, {claudeManual, "Read", users, none, false},
+		{claudeManual, "Read", ours, none, true}, {claudeManual, "Read", ours, commands, true}, {claudeManual, "Read", ours, files, false}, {claudeManual, "Glob", ours, files, false},
+		{claudeManual, "Read", ours, nil, false}, {claudeManual, "Read", ours, []string{"*"}, false},
+		{claudeManual, "Write", away, none, false}, {claudePlan, "Edit", away, none, false}, {"acceptEdits", "Edit", away, none, true}, {"bypassPermissions", "Write", away, none, true},
+		{"acceptEdits", "Write", ours, none, false}, {"acceptEdits", "Write", obj{"decision_reason_type": "safetyCheck"}, none, false},
+		{claudeManual, "Bash", ours, none, false}, {"acceptEdits", "Bash", ours, none, false}, {"bypassPermissions", "Bash", ours, none, true}, {"bypassPermissions", "Bash", ours, files, true},
+		{"bypassPermissions", "Bash", ours, commands, false}, {"bypassPermissions", "Bash", obj{"blocked_path": "/x"}, none, false}, {"bypassPermissions", "mcp__a__b", ours, none, false},
+	} {
+		p, r := &claudeProcess{launch: claudeLaunch{mode: test.mode}, guards: test.guards}, maps.Clone(test.reason)
+		r["tool_name"] = test.tool
+		if p.placeOnly(r) != test.want {
+			t.Errorf("%s in %s for %v with rules for %q: %v", test.tool, test.mode, test.reason, test.guards, !test.want)
+		}
+	}
+	if (&claudeProcess{launch: claudeLaunch{mode: claudeDefault}, standard: "bypassPermissions", guards: none}).placeOnly(obj{"tool_name": "Bash", "decision_reason_type": "rule", "decision_reason_rule_source": "flagSettings"}) != true {
+		t.Error("the user's own mode is not looked at")
+	}
+	source := func(name string, ask ...any) obj {
+		return obj{"source": name, "settings": obj{"permissions": obj{"ask": ask}}}
+	}
+	for _, test := range []struct {
+		settings obj
+		want     []string
+	}{
+		{nil, nil}, {obj{"sources": []any{}}, nil}, {obj{"sources": []any{source("flagSettings", "Bash(*/b*)")}}, []string{}},
+		{obj{"sources": []any{source("userSettings", "Bash(rm *)", "Read"), source("flagSettings", "Skill"), source("policySettings", "Edit(//x/**)")}}, []string{"Bash", "Read", "Edit"}},
+	} {
+		if got := claudeGuards(test.settings); !slices.Equal(got, test.want) || (got == nil) != (test.want == nil) {
+			t.Errorf("%v: %#v", test.settings, got)
 		}
 	}
 }

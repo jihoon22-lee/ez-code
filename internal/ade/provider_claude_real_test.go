@@ -551,6 +551,85 @@ func TestRealClaudeAsksForTheProjectAround(t *testing.T) {
 	}
 }
 
+// What the user let the Project use is read without a question. A change is asked
+// about as in the session's own folder, and so is what the user or Claude Code
+// itself guards. Taken back, the next access is asked about again.
+func TestRealClaudeUsesWhatTheUserAllowed(t *testing.T) {
+	base := resolveExistingPath(t.TempDir())
+	in := func(path string) string { return filepath.Join(base, path) }
+	for _, dir := range []string{"other", "other/in", "used", "used/secret", "used/.git"} {
+		makeDirs(t, in(dir))
+		makeGitFile(t, in(dir), "a.txt", "text\n")
+	}
+	model := newClaudeFixture(t, func(user string, step int) []obj {
+		words := strings.SplitN(user, " ", 3)
+		switch {
+		case step > 0:
+			return []obj{claudeSays("Over.")}
+		case words[1] == "Bash":
+			return []obj{claudeCalls("Bash", obj{"command": strings.ReplaceAll(words[2], "BASE", base), "description": "Look"})}
+		case words[1] == "Write":
+			return []obj{claudeCalls("Write", obj{"file_path": in(words[2]), "content": "x\n"})}
+		}
+		return []obj{claudeCalls("Read", obj{"file_path": in(words[2])})}
+	})
+	c := startRealClaude(t, model, `{"permissions":{"ask":["Read(/`+in("used/secret")+`/**)"]}}`)
+	for id, dir := range map[string]string{"p2": "other", "p3": "other/in", "p4": "used"} {
+		c.register(Project{ID: id, Name: dir, Directory: in(dir), ConfigTrustClaude: true, Workspaces: []Workspace{{ID: "w" + id, Directory: in(dir)}}})
+	}
+	for _, id := range []string{"p1", "p2", "p3", "p4"} {
+		if _, err := c.state.registry.db.Exec("INSERT INTO projects(id,name,directory,repository) VALUES(?,?,?,'')", id, id, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sid := c.create(claudeDefault, "anthropic/haiku")
+	n := 0
+	// The title of the question, if there is one, and whether it is about the place alone.
+	does := func(line, title string, placeOnly bool) {
+		t.Helper()
+		n++
+		c.events = nil
+		c.send(sid, fmt.Sprintf("msg_0000000000000000000000%04d", n), "RUN "+line)
+		if title != "" {
+			request := c.asked("permission.asked")
+			reach := object(object(c.events[len(c.events)-1]["data"])["reach"])
+			if request.Title != title || reach["placeOnly"] != placeOnly {
+				t.Errorf("%s: %q, %v", line, request.Title, reach)
+			}
+			c.reply(request, AttentionReply{Action: "reject"})
+		}
+		if c.ends(sid); title == "" && len(eventsOf(c.events, "permission.asked")) != 0 {
+			t.Errorf("%s: it asked: %v", line, eventsOf(c.events, "permission.asked"))
+		}
+	}
+	changed := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.state.ensureProjectScope(t.Context(), c.p, c.row(sid), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	does("Read used/a.txt", "external_directory", false)
+	changed(c.state.allowAccess(t.Context(), "p1", accessUse, "p3", "p4"))
+	does("Read used/a.txt", "", false)
+	does("Read other/in/a.txt", "", false)
+	does("Bash cat BASE/used/a.txt", "", false)
+	does("Read other/a.txt", "external_directory", false)
+	does("Read used/secret/a.txt", "external_directory", false)
+	does("Write used/new.txt", "파일 변경", false)
+	c.mode(sid, "acceptEdits")
+	does("Write used/new.txt", "파일 변경", true)
+	does("Write other/in/new.txt", "파일 변경", true)
+	does("Write used/.git/config", "파일 변경", false)
+	_, err := c.state.revokeAccess(t.Context(), "p1", "p4", accessUse)
+	changed(err)
+	does("Read used/a.txt", "external_directory", false)
+	does("Read other/in/a.txt", "", false)
+}
+
 // One chat reaches another only as far as the user lets it, and never sets it to
 // work here. To its own sub-agents it writes as it likes, by their ID.
 func TestRealClaudeKeepsToItsOwnChat(t *testing.T) {
@@ -606,8 +685,10 @@ func TestRealClaudeKeepsToItsOwnChat(t *testing.T) {
 			t.Errorf("%s: %s, asked %v", text, how, eventsOf(c.events, "permission.asked"))
 		}
 	}
-	if notices := agentLine(obj{"": eventsOf(c.events, "session.notice")}); !strings.Contains(notices, "ez-code의 예약") {
-		t.Errorf("an own schedule: %s", notices)
+	// The end that was seen can be that of a turn in between, which the sub-agent
+	// set off with its last word.
+	for !strings.Contains(agentLine(obj{"": eventsOf(c.events, "session.notice")}), "ez-code의 예약") {
+		c.sees("session.notice")
 	}
 	c.send(sid, "msg_00000000000000000000000200", "RUN name")
 	if request = c.asked("permission.asked"); !slices.Equal(request.Resources, []string{"scout"}) {

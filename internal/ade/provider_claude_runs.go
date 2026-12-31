@@ -47,6 +47,7 @@ type claudeProcess struct {
 	cost     float64       // so far, those before it included
 	greeted  bool          // its first turn has begun
 	unlike   bool          // it runs with something else than the user's settings say
+	guards   []string      // the tools that rules of others than ez-code ask about, nil when not known
 	halted   bool          // it did not answer a stop
 	planned  bool          // the user was told where to plan what repeats
 }
@@ -440,20 +441,25 @@ func (a *claudeAdapter) userMode(ctx context.Context) (string, error) {
 	return p.standard, nil
 }
 
-// ruled gives a process the permission rules of its chat.
+// ruled gives a process the permission rules of its chat, and asks for those of
+// others.
 func (a *claudeAdapter) ruled(ctx context.Context, c *claudeChat, p *claudeProcess) error {
 	a.mu.Lock()
 	raw, _ := json.Marshal(c.rules(a.bridge != nil))
 	rules, have := string(raw), p.launch.rules
 	a.mu.Unlock()
-	if rules == have {
-		return nil
+	if rules != have {
+		if _, err := p.ask(ctx, obj{"subtype": "apply_flag_settings", "settings": obj{"permissions": json.RawMessage(raw)}}); err != nil {
+			return err
+		}
 	}
-	if _, err := p.ask(ctx, obj{"subtype": "apply_flag_settings", "settings": obj{"permissions": json.RawMessage(raw)}}); err != nil {
-		return err
-	}
+	// Whatever keeps it from telling, the turn goes on. Then a question that
+	// ez-code's own rule leads to may have another reason as well.
+	telling, enough := context.WithTimeout(ctx, 3*time.Second)
+	defer enough()
+	settings, _ := p.ask(telling, obj{"subtype": "get_settings"})
 	a.mu.Lock()
-	p.launch.rules = rules
+	p.launch.rules, p.guards = rules, claudeGuards(settings)
 	a.mu.Unlock()
 	return nil
 }

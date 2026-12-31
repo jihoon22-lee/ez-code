@@ -43,7 +43,7 @@ var claudeKept = func() map[string]bool {
 		customTitle aiTitle totalCostUSD text thinking name input tool_use_id is_error stdout stderr backgroundTaskId filePath structuredPatch isAsync agentId task success tasks
 		subject status oldStart oldLines newStart newLines lines event index content_block delta partial_json state command_uuid permissionMode capabilities mcp_servers
 		request_id request response tool_name description permission_suggestions rules toolName ruleContent behavior destination directories mode decision_reason
-		decision_reason_type blocked_path updatedInput updatedPermissions result terminal_reason total_cost_usd task_id task_type subagent_type is_backgrounded ambient
+		decision_reason_type decision_reason_rule_source sources source blocked_path updatedInput updatedPermissions result terminal_reason total_cost_usd task_id task_type subagent_type is_backgrounded ambient
 		parent_task_id summary patch tool_uses total_tokens attempt error_status retry_delay_ms compact_result compact_error cancel_queued settings permissions ask allow
 		effortLevel models value resolvedModel displayName supportedEffortLevels commands claude_code_version current_permission_mode session_state client_composed args code`) {
 		kept[key] = true
