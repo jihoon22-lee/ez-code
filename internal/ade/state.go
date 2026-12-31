@@ -81,6 +81,9 @@ type State struct {
 	// projectScope is what the Daemon knows of the Project boundary rules of
 	// its sessions (see project_scope.go). It has its own lock, taken last.
 	projectScope *projectScopeState
+	// ownWrites tells the Daemon's own changes of a session from its use
+	// (own_writes.go).
+	ownWrites *ownWrites
 	// transfers are the approvals of references from another Project
 	// (boundary_transfers.go), savedGrants what the Daemon found of saved
 	// grants that open the boundary (boundary_saved.go). Each has its own
@@ -221,6 +224,7 @@ func newState() *State {
 	s.treeCache = newWorkspaceTreeCache(workspaceTreeCacheMaxEntries)
 	s.historyCache = newHistoryPageCache(historyPageCacheMaxBytes)
 	s.projectScope = newProjectScopeState()
+	s.ownWrites = newOwnWrites()
 	s.savedGrants = newSavedGrantState()
 	s.projectScope.changed = func(string) {
 		s.mu.Lock()
@@ -568,7 +572,7 @@ func (s *State) saveSession(p *Provider, key string, m obj, status string, obser
 	if agent == "" {
 		agent = old.Agent
 	}
-	next := Session{Key: key, Native: str(m["id"]), Provider: p.ID, Project: p.projectID, Title: str(m["title"]), Agent: agent, Status: status, Updated: int64(ms)}
+	next := Session{Key: key, Native: str(m["id"]), Provider: p.ID, Project: p.projectID, Title: str(m["title"]), Agent: agent, Status: status}
 	next.Variant = str(object(m["model"])["variant"])
 	if m["model"] == nil {
 		next.Variant = old.Variant
@@ -579,6 +583,7 @@ func (s *State) saveSession(p *Provider, key string, m obj, status string, obser
 	}
 	next.StorageScope = p.storageScope
 	next.storageProfile = p.storageKey()
+	next.Updated = s.ownWrites.shown(next.storedKey(), int64(ms))
 	next.ReadOnlyReview = old.ReadOnlyReview || s.reviews[archiveKey{p.projectID, p.workspaceID, next.storedKey()}] || object(m["metadata"])["ezCodeReadOnlyReview"] == true
 	next.Workspace = p.workspaceID
 	next.Archived = s.archives[archiveKey{next.Project, next.Workspace, next.storedKey()}]
@@ -1452,7 +1457,7 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 			next.Title = title
 		}
 		if updated, ok := object(info["time"])["updated"].(float64); ok {
-			next.Updated = int64(updated)
+			next.Updated = s.ownWrites.shown(row.storedKey(), int64(updated))
 		}
 		if next != row {
 			s.sessions[key] = next

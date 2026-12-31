@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"ez-code/internal/compat"
 )
@@ -23,7 +24,8 @@ import (
 // metadata the way 2.2.5, 2.4.3 and 2.5.1 were seen to: POST /api/session
 // keeps the ones it is sent, PATCH replaces each list whole, and a fork
 // copies the rules (and, with forkMetadata, as those versions do, the
-// metadata).
+// metadata). Every change moves the session's time, one of the rules or the
+// metadata too.
 type scopeNative struct {
 	mu               sync.Mutex
 	scopePlugin      string
@@ -31,7 +33,9 @@ type scopeNative struct {
 	sessions         map[string]obj
 	seen             []string // "METHOD path"
 	// ignores makes PATCH answer 204 and keep nothing; fails makes it fail.
+	// unread is how many of the next reads of a session fail.
 	ignores, fails bool
+	unread         int
 	prompts        int
 	compacts       int
 	created        []obj // the bodies of POST /api/session
@@ -141,6 +145,7 @@ func (n *scopeNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		n.created = append(n.created, copyOf(body).(obj))
 		id := fmt.Sprintf("ses_new%d", len(n.created))
 		m := obj{"id": id, "title": body["title"], "agent": body["agent"], "model": body["model"], "location": body["location"], "permissions": []any{}}
+		touch(m)
 		for _, field := range []string{"permissions", "metadata"} {
 			if value, ok := body[field]; ok {
 				m[field] = copyOf(value)
@@ -160,6 +165,9 @@ func (n *scopeNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case len(parts) == 2 && r.Method == http.MethodGet && n.unread > 0:
+		n.unread--
+		http.Error(w, "not now", http.StatusServiceUnavailable)
 	case len(parts) == 2 && r.Method == http.MethodGet:
 		reply(copyOf(m))
 	case len(parts) == 2 && r.Method == http.MethodPatch:
@@ -173,6 +181,7 @@ func (n *scopeNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					m[field] = copyOf(value)
 				}
 			}
+			touch(m)
 		}
 		w.WriteHeader(http.StatusNoContent)
 	case len(parts) == 3 && parts[2] == "message" && r.Method == http.MethodGet:
@@ -193,6 +202,7 @@ func (n *scopeNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case len(parts) == 3 && parts[2] == "prompt" && r.Method == http.MethodPost:
 		n.bodies = append(n.bodies, copyOf(body).(obj))
 		n.prompts++
+		touch(m)
 		reply(obj{"id": body["id"], "sessionID": parts[1], "type": "user"})
 	case len(parts) == 3 && parts[2] == "compact" && r.Method == http.MethodPost:
 		n.compacts++
@@ -212,11 +222,23 @@ func (n *scopeNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if n.forkTo != "" {
 			fork["location"] = obj{"directory": n.forkTo}
 		}
+		touch(fork)
 		n.sessions[id] = fork
 		reply(copyOf(fork))
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// touch moves the time m last changed to now, and in any case on.
+func touch(m obj) {
+	now := float64(time.Now().UnixMilli())
+	was, _ := object(m["time"])["updated"].(float64)
+	created, known := object(m["time"])["created"].(float64)
+	if !known {
+		created = now
+	}
+	m["time"] = obj{"created": created, "updated": max(was+1, now)}
 }
 
 func (n *scopeNative) session(id string) obj {

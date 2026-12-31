@@ -75,7 +75,11 @@ async function openSession(page: Page, title: string, key: string) {
   // can precede the desired row, including one another client just answered.
   const row = page.locator(`[data-progress-row="${id}"], [data-sidebar-session="${id}"]`).getByText(title, { exact: true });
   const request = page.getByRole("button", { name: "세션 열기", exact: true }).and(page.locator(`[data-open-session="${id}"]`));
-  await row.or(request).filter({ visible: true }).first().click();
+  // The harness made these sessions last. They stand where a person sees them
+  // at once, also after the rules of all the others were written anew.
+  const entry = row.or(request).filter({ visible: true }).first();
+  await expect(entry, `${title} is among the sessions used last`).toBeVisible({ timeout: 30_000 });
+  await entry.click();
   const pane = page.locator(`[data-session-key="${id}"]`);
   await expect(pane).toBeVisible({ timeout: 30_000 });
   return pane;

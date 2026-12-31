@@ -51,6 +51,8 @@ var purgedSessionTables = []struct{ name, where string }{
 	{"boundary_grants", "session=:key"},
 	// The uses of tools the user was not asked about.
 	{"auto_answers", "session=:key"},
+	// When the Daemon last wrote into it by itself.
+	{"session_own_writes", "session=:key"},
 	// Which tasks and notes name the session.
 	{"task_links", "kind='session' AND target=:key"},
 	{"execution_summary", "id=:provider AND profile=:profile AND session=:public"},
@@ -233,6 +235,7 @@ func (s *State) purgeSession(ctx context.Context, row Session, binding string) e
 		s.keepProgress(row)
 	}
 	s.projectScope.dropGrants(row.storedKey())
+	s.ownWrites.forget(row.storedKey())
 	dir := ""
 	if ws, ok := s.projects[row.Project].workspace(row.Workspace); ok && row.Workspace != "" {
 		dir = ws.Directory

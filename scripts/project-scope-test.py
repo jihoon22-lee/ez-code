@@ -49,6 +49,11 @@ web uses:
            tool or subagent again, except for the commands that the user wants
            to see; what a rule denies stays denied; taken back, it asks again.
            The same for commands with a folder nobody can tell (on the hook)
+  order    sessions that nobody uses keep the time they were last used, and so
+           their place in every list, when a Project is taken back, allowed,
+           registered and removed again and (on external Providers) after a
+           restart. OpenCode takes the rules that the Daemon writes into them
+           for a change; on the hook nothing is written. A message moves one
   waits    how long a tool waits for an answer the Daemon gives, after a restart
            on the managed Providers
   switch   a Project that goes on without asking, with an agent that asks about
@@ -1330,6 +1335,96 @@ def unknown(model, p, at):
     takes(model, later, nonce, asked(later), "reject")
 
 
+class Resting:
+    """Three sessions of a Project that are used once, one after the other, and then left alone."""
+
+    def __init__(self, model, p, at):
+        self.p, self.at = p, at
+        self.keys = [session_in(p, at["api"]) for _ in range(3)]
+        for key in self.keys:
+            finished(model, key, prompt(model, key, "plain"), after=set())
+        self.ids = [session_row(key)["native"] for key in self.keys]
+        self.used = self.changed = self.at_rest()
+        assert self.used == sorted(set(self.used)), self.used
+
+    def told(self):
+        """When each last changed, as OpenCode has it."""
+        native = Native(self.p["id"])
+        return [native.session(sid)["time"]["updated"] for sid in self.ids]
+
+    def at_rest(self):
+        def same():
+            seen = self.told()
+            time.sleep(1)
+            return seen if self.told() == seen else None
+        return wait_until(same, timeout=30, message="the sessions did not come to rest")
+
+    def listed(self):
+        """Has the Daemon read all sessions of the Project once more: it hears of one that was made in
+        OpenCode itself, and has a row for it only from such a list."""
+        native = Native(self.p["id"])
+        sid = native.create(self.at["base"] / "api")
+        wait_until(lambda: any(s["native"] == sid and s["provider"] == self.p["id"] for s in state()["sessions"]), timeout=90,
+                   message="the Daemon did not list a session made in a registered folder")
+        native.call("DELETE", "/api/session/" + sid)
+        rows = {s["key"]: s["updated"] for s in state()["sessions"]}
+        return [rows[key] for key in self.keys]
+
+    def unmoved(self, what, written=True):
+        """The Daemon shows when the sessions were last used, after it wrote into each of them."""
+        if written and not precise(self.p):
+            wait_until(lambda: all(now > before for now, before in zip(self.told(), self.changed, strict=True)), timeout=60,
+                       message=f"{what}: OpenCode tells of no change")
+        shown = self.listed()
+        assert shown == self.used, f"{what}: moved by {[a - b for a, b in zip(shown, self.used, strict=True)]} ms"
+        self.changed = self.told()
+        assert not precise(self.p) or self.changed == self.used, f"{what}: rules were written on the hook"
+
+    def used_again(self, model):
+        oldest = self.keys[0]
+        before = completed_runs(oldest)
+        finished(model, oldest, prompt(model, oldest, "plain"), after=before)
+        now = self.at_rest()[0]
+        shown = self.listed()
+        assert shown == [now, *self.used[1:]] and now > max(self.used), (shown, now, self.used)
+
+
+def order(model, providers, beside, ready):
+    """What the Daemon writes into a session does not count as its use."""
+    def allow(at, p):
+        key = session_in(p, at["api"])
+        takes(model, key, *asks_for(model, key, "read", at["secret"], at["docs"]), "access")
+
+    with ThreadPoolExecutor(len(providers)) as pool:
+        resting = list(pool.map(lambda p, at: Resting(model, p, at), providers, beside))
+
+        def each(what, **options):
+            list(pool.map(lambda r: r.unmoved(what, **options), resting))
+
+        for at in beside:
+            withdraw(at["api"]["id"], at["docs"]["id"])
+        each("a Project taken back")
+        list(pool.map(allow, beside, providers))
+        each("a Project allowed")
+        folder = ROOT / "newcomer"
+        folder.mkdir()
+        newcomer = api("/api/projects", accepted({"directory": str(folder)}))
+        each("a Project registered")
+        api("/api/projects/" + newcomer["id"], method="DELETE")
+        each("a Project removed")
+        if EXTERNAL:
+            subprocess.run([CONTROL, "stop-all"], check=True)
+            subprocess.run([CONTROL, "start"], check=True)
+            wait_until(ready, timeout=150, message="the Providers did not restart")
+            each("a restart", written=False)
+        list(pool.map(lambda r: r.used_again(model), resting))
+    for p in providers:
+        note(label(p), "order: three sessions nobody used kept their times and their order when a Project was taken back, allowed, "
+                       "registered and removed{}; {}; a message moved the oldest to the top".format(
+                           " and after a restart" if EXTERNAL else "",
+                           "nothing was written into them" if precise(p) else "OpenCode told of a change each time"))
+
+
 def waits(model, p, version, at):
     """What an answer of the Daemon costs: a read that OpenCode asks about, next to one it does not ask about."""
     took = {}
@@ -1561,6 +1656,7 @@ def main():
             latency(model, version, p, [key, quiet_key], timings)
         with ThreadPoolExecutor(len(providers)) as pool:
             beside = list(pool.map(lambda p: consents(model, p, label(p)), providers))
+        order(model, providers, beside, ready)
         if not EXTERNAL:
             api("/api/projects", accepted({"directory": str(at["alpha"].parent)}))
             grants = [remember(model, p, at) for p in providers]
