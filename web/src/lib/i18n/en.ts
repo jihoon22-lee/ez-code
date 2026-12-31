@@ -102,6 +102,7 @@ export const enMessages: MessageCatalog = {
   "approval.unsaved": "Could not remember the permission",
   "approval.confirm": "Confirm: {answer}",
   "approval.always.persistent": "You will not be asked about such requests again.",
+  "approval.always.commands": "Commands that begin like this will run without asking, also when they write to a file (>).",
   "approval.always.any": "You will not be asked about any request of this kind again.",
   "approval.always.session": "This holds for this session only. A new session asks again.",
   "approval.always.provider": "Allowed as far as the CLI says. The CLI also decides how long that holds.",

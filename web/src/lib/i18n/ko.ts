@@ -100,6 +100,7 @@ export const koMessages = {
   "approval.unsaved": "허락을 기억하지 못했습니다",
   "approval.confirm": "{answer} 확인",
   "approval.always.persistent": "이런 요청은 앞으로 묻지 않습니다.",
+  "approval.always.commands": "이렇게 시작하는 명령은 앞으로 묻지 않습니다. 결과를 파일에 쓰는 것(>)도 들어갑니다.",
   "approval.always.any": "이 종류의 요청은 앞으로 모두 묻지 않습니다.",
   "approval.always.session": "이 세션에만 적용됩니다. 새 세션에서는 다시 묻습니다.",
   "approval.always.provider": "CLI가 정한 범위로 허용합니다. 언제까지 유지할지도 그 CLI가 정합니다.",

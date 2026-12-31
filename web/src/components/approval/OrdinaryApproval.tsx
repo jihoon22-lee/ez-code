@@ -25,6 +25,10 @@ export function OrdinaryApproval(props: ApprovalProps) {
   const duration = saveDuration(item, provider?.protocol);
   const named = buttonScope(item, provider?.protocol);
   const scope = alwaysScope(item);
+  const always = duration !== "persistent" ? `approval.always.${duration}` as const
+    : !scope.length ? "approval.always.any"
+    : kind === "shell" && scope.some((pattern) => pattern.endsWith(" *")) ? "approval.always.commands"
+    : "approval.always.persistent";
 
   const more: MenuNode[] = [];
   // The basic check goes by the text of a command, the precise one by the folders it uses.
@@ -39,7 +43,7 @@ export function OrdinaryApproval(props: ApprovalProps) {
       title={names ? t("approval.project.title", { names }) : t(`approval.ask.${kind ?? "other"}`)}
       about={kind && !names ? "" : undefined}
       confirm={named ? undefined : {
-        text: t(duration === "persistent" && !scope.length ? "approval.always.any" : `approval.always.${duration}`),
+        text: t(always),
         scope,
       }}
       reach={named && t("approval.always.reach", { scope: scope.join(", ") })}

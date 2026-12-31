@@ -51,31 +51,28 @@ export function saveDuration({ saveScope }: Pick<AttentionItem, "saveScope">, pr
 /** The longest scope a button has room for, in characters. */
 const BUTTON_SCOPE = 24;
 
-// Commands whose first words tell what they do, however they go on: they read,
-// or they build and check the project. Which others run whatever they are given
-// ("env *", "docker run *", "/usr/bin/python3 *", "X=1 make *") no list can
-// name, so all of them are read in full and confirmed.
-const PLAIN = new RegExp(`^(?:${[
-  "cat|cd|cut|df|diff|du|echo|file|grep|head|jq|ls|pwd|stat|tail|tree|wc|which",
-  "git (?:blame|branch|diff|log|ls-files|rev-parse|show|status)",
-  "go (?:build|doc|fmt|list|test|vet)",
-  "cargo (?:bench|build|check|clippy|doc|fmt|test)",
-  "(?:npm|pnpm|yarn|bun)(?: run)? (?:build|check|format|lint|test|typecheck)(?:[:.-][\\w:.-]+)?",
-  "(?:make|mvn|gradle|\\./gradlew|\\./mvnw|dotnet) (?:build|check|compile|fmt|lint|test)",
-  "(?:python[\\d.]* -m )?(?:mypy|pytest|ruff)",
-  "eslint|gofmt|golangci-lint|jest|prettier|shellcheck|staticcheck|tsc|vitest",
+// Commands that run the project's own code, which its agents write: who allows
+// one allows that, and nothing that can follow in the line adds to it. The names
+// of others leave something out. In OpenCode "echo *" also covers "echo … > file"
+// and "git diff *" covers "--output=file". Those are read in full and confirmed.
+const RUNS_PROJECT = new RegExp(`^(?:${[
+  "go test",
+  "cargo (?:bench|build|check|clippy|test)",
+  "(?:npm|pnpm|yarn|bun)(?: run)? (?:build|check|lint|test|typecheck)(?:[:.-][\\w:.-]+)?",
+  "(?:make|mvn|gradle|\\./gradlew|\\./mvnw|dotnet) (?:build|check|lint|test)",
+  "(?:python[\\d.]* -m )?pytest|jest|vitest",
 ].join("|")})$`);
 
 /**
- * What "always" allows, if a button can say all of it: one command as it is, or
- * those that begin with a few plain words. Everything else is read before it is
+ * What "always" allows, if a button can say all of it: a command as it is, or
+ * those that test and build the project. Everything else is read before it is
  * confirmed.
  */
 export function buttonScope(item: Pick<AttentionItem, "saveScope" | "saveResources" | "resources">, protocol?: string): string | undefined {
   if (saveDuration(item, protocol) !== "persistent") return undefined;
   const patterns = alwaysScope(item);
   const names = patterns.map((pattern) => pattern.replace(/ \*$/, ""));
-  if (!names.length || names.some((name, i) => name !== patterns[i] && !PLAIN.test(name))) return undefined;
+  if (!names.length || names.some((name, i) => name !== patterns[i] && !RUNS_PROJECT.test(name))) return undefined;
   if (names.some((name) => !name.trim() || /[*?\\\p{C}]|[^\S ]/u.test(name))) return undefined;
   const scope = names.join(", ");
   return scope.length <= BUTTON_SCOPE ? scope : undefined;

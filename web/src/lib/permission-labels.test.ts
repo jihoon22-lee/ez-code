@@ -27,7 +27,7 @@ it("goes by the tool that is about to run, where that is known", () => {
 it.each([
   [["go test *"], "go test"],
   [["git status"], "git status"],
-  [["cd *", "npm test *"], "cd, npm test"],
+  [["npm test *", "go test *"], "npm test, go test"],
   [["x".repeat(24)], "x".repeat(24)],
   [["npm run test:unit *"], "npm run test:unit"], [["python3 -m pytest *"], "python3 -m pytest"], [["./gradlew test *"], "./gradlew test"],
   // Not all of it can be read on a button.
@@ -36,8 +36,11 @@ it.each([
   [["go test *", "*"], undefined],
   // The Daemon writes out what cannot be seen, with a backslash.
   [["ls \\u{202e}x"], undefined], [["ls \u202ex"], undefined], [["ls\u200b"], undefined], [["ls\u00a0x"], undefined],
-  // Their first words do not tell what would be allowed.
-  [["bash *"], undefined], [["python3 -c *"], undefined], [["cd *", "sudo *"], undefined], [["env *"], undefined],
+  // Their first words do not tell all that would be allowed: these can write files,
+  [["echo *"], undefined], [["cat *"], undefined], [["ls *"], undefined], [["cd *", "go test *"], undefined],
+  [["git diff *"], undefined], [["git status *"], undefined], [["git branch *"], undefined], [["go build *"], undefined],
+  // and these run whatever they are given.
+  [["bash *"], undefined], [["python3 -c *"], undefined], [["go test *", "sudo *"], undefined], [["env *"], undefined],
   [["/usr/bin/python3 *"], undefined], [["/usr/bin/git status *"], undefined], [["X=1 go test *"], undefined], [["busybox *"], undefined],
   [["docker run *"], undefined], [["find *"], undefined], [["make *"], undefined], [["git *"], undefined], [["git -c *"], undefined],
   [["npm run *"], undefined], [["npm exec *"], undefined], [["go run *"], undefined], [["deploy.sh *"], undefined], [["catnip *"], undefined],

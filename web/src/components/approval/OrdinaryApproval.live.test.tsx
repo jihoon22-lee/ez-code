@@ -45,7 +45,7 @@ async function menu() {
 
 it.each([
   ["v2", run, "이 명령을 실행할까요?", ["이번만 허용", "go test 계속 허용", "거절", "다른 선택"]],
-  ["v2", { ...run, saveResources: ["cd *", "go test *"] }, "이 명령을 실행할까요?", ["이번만 허용", "cd, go test 계속 허용", "거절", "다른 선택"]],
+  ["v2", { ...run, saveResources: ["npm test *", "go test *"] }, "이 명령을 실행할까요?", ["이번만 허용", "npm test, go test 계속 허용", "거절", "다른 선택"]],
   // What a button cannot say is read before it is allowed.
   ["v2", { ...run, saveResources: ["docker compose exec payment-api *"] }, "이 명령을 실행할까요?", ["이번만 허용", "계속 허용…", "거절", "다른 선택"]],
   ["v2", { ...run, saveResources: ["bash *"] }, "이 명령을 실행할까요?", ["이번만 허용", "계속 허용…", "거절", "다른 선택"]],
@@ -82,6 +82,7 @@ it("remembers with one press where the button says all of it", async () => {
 
 it.each([
   ["v2", edit, "계속 허용", "이런 요청은 앞으로 묻지 않습니다.*", ""],
+  ["v2", { ...run, saveResources: ["echo *"] }, "계속 허용", "이렇게 시작하는 명령은 앞으로 묻지 않습니다. 결과를 파일에 쓰는 것(>)도 들어갑니다.echo *", ""],
   ["v2", { ...edit, saveResources: undefined, resources: [] }, "계속 허용", "이 종류의 요청은 앞으로 모두 묻지 않습니다.", ""],
   ["claude-code", { ...edit, saveResources: ["src/**", "test/**"] }, "이 세션에서 허용", "이 세션에만 적용됩니다. 새 세션에서는 다시 묻습니다.src/**test/**", "이 세션에서 허용했습니다"],
   ["acp", { ...edit, saveResources: ["CLI의 ‘Always’"] }, "CLI 규칙으로 허용", "CLI가 정한 범위로 허용합니다. 언제까지 유지할지도 그 CLI가 정합니다.CLI의 ‘Always’", ""],
