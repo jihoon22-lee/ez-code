@@ -582,7 +582,8 @@ func TestRealClaudeUsesWhatTheUserAllowed(t *testing.T) {
 	}
 	sid := c.create(claudeDefault, "anthropic/haiku")
 	n := 0
-	// The title of the question, if there is one, and whether it is about the place alone.
+	// The title of the question, if there is one, and whether it is about the place
+	// alone. The Daemon answers that one itself, since the user allowed the place.
 	does := func(line, title string, placeOnly bool) {
 		t.Helper()
 		n++
@@ -593,6 +594,11 @@ func TestRealClaudeUsesWhatTheUserAllowed(t *testing.T) {
 			reach := object(object(c.events[len(c.events)-1]["data"])["reach"])
 			if request.Title != title || reach["placeOnly"] != placeOnly {
 				t.Errorf("%s: %q, %v", line, request.Title, reach)
+			}
+			judged := []AttentionRequest{request}
+			who := c.state.classifyAttention(t.Context(), c.p, judged, nil)[request.Native]
+			if reason, _ := c.state.autoReason(t.Context(), c.p, who, judged[0]); (reason != "") != placeOnly {
+				t.Errorf("%s: answered for %q: %+v", line, reason, judged[0])
 			}
 			c.reply(request, AttentionReply{Action: "reject"})
 		}

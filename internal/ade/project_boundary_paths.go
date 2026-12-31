@@ -1,8 +1,6 @@
 package ade
 
 import (
-	"errors"
-	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -23,6 +21,8 @@ type scopePaths struct {
 	// and expression is the part that makes it so.
 	uncertain  bool
 	expression string
+	// elsewhere is set when some are on another machine, where no Project is.
+	elsewhere bool
 	// pattern is set when some are the names that a pattern matched just now.
 	pattern bool
 }
@@ -77,31 +77,28 @@ func resolveScopePaths(place shellpaths.Place, action string, resources []string
 		switch action {
 		case "external_directory":
 			path, here := onThisMachine(resource)
-			if !here {
-				continue
-			}
 			// It names no pattern when it does not know what the place is.
-			path = strings.TrimSuffix(path, "/*")
-			if !literalScopeDirectory(path) {
+			path = inPlace(place, strings.TrimSuffix(path, "/*"))
+			switch {
+			case !literalScopeDirectory(path):
 				out.uncertain = true
-				continue
+			case here:
+				out.add(path)
+			default:
+				out.elsewhere = true
 			}
-			out.add(path)
 		case "read", "edit":
 			if strings.HasPrefix(resource, "skill://") {
 				continue
 			}
-			if path, here := onThisMachine(resource); path != resource || !here {
-				// A folder of the Workspace can have such a name as well.
-				if _, err := os.Lstat(place.Dir + "/" + resource[:strings.IndexByte(resource, ':')+1]); errors.Is(err, fs.ErrNotExist) {
-					if !here {
-						continue
-					}
-					resource = path
-				}
+			if path, here := onThisMachine(resource); !here {
+				out.elsewhere = true
+			} else if path != resource {
+				out.add(inPlace(place, path))
 			}
+			// A folder of the Workspace can have the name of a machine as well, or
+			// of the home folder: what does not begin with "/" is written from there.
 			if !filepath.IsAbs(resource) {
-				// Keep ".." after a symlink until pathEnds has checked both spellings.
 				resource = place.Dir + "/" + resource
 			}
 			out.add(resource)
@@ -121,6 +118,21 @@ func onThisMachine(path string) (rest string, here bool) {
 		return path, true
 	}
 	return rest, machine == "local"
+}
+
+// inPlace is where a tool that works in place finds a path, and "" when nobody
+// can tell. It keeps a ".." behind a symlink: pathEnds checks both spellings.
+func inPlace(place shellpaths.Place, path string) string {
+	rest, home := strings.CutPrefix(path, "~")
+	switch {
+	case path == "" || filepath.IsAbs(path):
+		return path
+	case home && place.Home != "" && (rest == "" || rest[0] == '/'):
+		return place.Home + rest
+	case filepath.IsAbs(place.Dir):
+		return place.Dir + "/" + path
+	}
+	return ""
 }
 
 // namedIn finds the absolute paths in texts and gives where they lead to, since

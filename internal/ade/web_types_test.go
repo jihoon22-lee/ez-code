@@ -65,6 +65,7 @@ var webTypes = []webType{
 	exported[projectGrantTarget]("ProjectGrantTarget"),
 	exported[projectGrant]("ProjectGrant"),
 	exported[inboxEntry]("AttentionItem"),
+	exported[autoAnswer]("AutoAnswer"),
 	exported[queueItem]("QueueItem"),
 	exported[progress.State]("ProgressState"),
 	exported[progress.Tool]("ProgressTool"),

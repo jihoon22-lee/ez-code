@@ -59,11 +59,15 @@ type AttentionRequest struct {
 	// answers "session" and "project" of a page before v0.15.0 allow.
 	BoundaryProject string              `json:"boundaryProject,omitempty"`
 	BoundaryTarget  *projectGrantTarget `json:"boundaryTarget,omitempty"`
+	// BoundaryHeld is why the Daemon did not answer a request that is only about
+	// Projects the user allowed (attention_auto.go).
+	BoundaryHeld string `json:"boundaryHeld,omitempty"`
 
 	scopeMessage string     // of ez-code's own plugin, which raised the question
 	scopePaths   scopePaths // the files and folders it uses
 	command      bool       // it is about a command
 	placeOnly    bool       // it is about nothing but the place of the files
+	required     bool       // a policy of OpenCode's wants a person to answer
 }
 
 type AttentionReply struct {
@@ -173,6 +177,7 @@ func (p *Provider) attentionRequests(ctx context.Context) ([]AttentionRequest, e
 			}
 			switch kind {
 			case "permission":
+				request.required = object(data["metadata"])["required"] == true
 				p.normalizeAttentionPermission(&request, data)
 				p.readScope(ctx, &request, data)
 			case "form":

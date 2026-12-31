@@ -70,6 +70,8 @@ type scopeRefresh struct {
 	sync.Mutex
 	changed map[string]bool // guarded by State.mu while a REST refresh is in flight
 	odd     bool            // the last refresh could not read every request
+	// judged are the requests the user has to answer (answerForUser).
+	judged map[attentionKey]judgedRequest
 }
 type State struct {
 	// trust is the set of directories a config-reading Provider may be
@@ -726,10 +728,12 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 	shown := slices.DeleteFunc(slices.Clone(running), func(id string) bool { return !s.importAllows(p.workspaceID, p.ID, id) })
 	s.placeGlobalRequests(p, requests, shown, len(running)-len(shown))
 	s.mu.Unlock()
+	open := requests
 	if !strict {
-		s.classifyAttention(ctx, p, requests, list)
+		askers := s.classifyAttention(ctx, p, requests, list)
+		open = s.answerForUser(ctx, p, lock, requests, askers, list, generation)
 	}
-	pending, known := attentionCounts(requests), requestsErr == nil
+	pending, known := attentionCounts(open), requestsErr == nil
 	if !strict && errors.Is(requestsErr, errAttentionItems) {
 		known = true // the others can be answered
 		if !lock.odd {
@@ -863,13 +867,14 @@ func (s *State) syncWaiting(ctx context.Context, p *Provider, lock *scopeRefresh
 	s.mu.Lock()
 	s.placeGlobalRequests(p, requests, nil, 1) // which sessions run is not known
 	s.mu.Unlock()
-	s.classifyAttention(ctx, p, requests, nil)
+	askers := s.classifyAttention(ctx, p, requests, nil)
+	open := s.answerForUser(ctx, p, lock, requests, askers, nil, generation)
 	s.mu.Lock()
 	if current := s.providers[p.ID]; s.scopeLocks[p.ID+"~"+p.workspaceID] != lock || current == nil || current.epoch != p.epoch {
 		s.mu.Unlock()
 		return
 	}
-	counts := attentionCounts(requests)
+	counts := attentionCounts(open)
 	for key, row := range s.sessions {
 		if row.Provider != p.ID || row.Workspace != p.workspaceID || lock.changed[row.Native] {
 			continue

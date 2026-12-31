@@ -95,3 +95,45 @@ func TestScopePathsUseTheNearestWorkspace(t *testing.T) {
 		})
 	}
 }
+
+// OpenCode resolves a path before it asks about it. What it would not write is
+// read so that it cannot hide one.
+func TestAPathOnAnotherMachine(t *testing.T) {
+	root := t.TempDir()
+	home, a, b := filepath.Join(root, "home"), filepath.Join(root, "a"), filepath.Join(root, "b")
+	for _, path := range []string{home, a, b} {
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, to := range map[string]string{filepath.Join(a, "gpu:"): b, filepath.Join(a, "~"): b, filepath.Join(home, "docs"): b} {
+		if err := os.Symlink(to, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st := newProjectScopeState()
+	st.index([]scopeProject{{id: "a", directories: []string{a}}, {id: "b", directories: []string{b}}})
+	for _, tt := range []struct {
+		action, resource, want string
+		uncertain, elsewhere   bool
+	}{
+		{"read", "far:/data/x", "", false, true},
+		{"read", "far:/../../b/x", "b", false, true},
+		{"read", "gpu:/x", "b", false, true}, // the folder in the Workspace
+		{"read", "./gpu:/x", "b", false, false},
+		{"read", "local:" + b + "/x", "b", false, false},
+		{"edit", "local:~/docs/x", "b", false, false},
+		{"edit", "local:~/x", "", false, false},
+		{"read", "~/x", "b", false, false}, // the folder in the Workspace
+		{"external_directory", "far:" + b + "/*", "", false, true},
+		{"external_directory", "far:/../" + b + "/*", "", true, false},
+		{"external_directory", "far:~/x/*", "", false, true},
+		{"external_directory", "local:" + b + "/*", "b", false, false},
+		{"external_directory", "local:~/docs/*", "b", false, false},
+	} {
+		paths := resolveScopePaths(shellpaths.Place{Dir: a, Home: home}, tt.action, []string{tt.resource})
+		if got := scopeNames(st.scopeTargets("a", paths)); got != tt.want || paths.uncertain != tt.uncertain || paths.elsewhere != tt.elsewhere {
+			t.Errorf("%s %s: %q uncertain=%v elsewhere=%v", tt.action, tt.resource, got, paths.uncertain, paths.elsewhere)
+		}
+	}
+}

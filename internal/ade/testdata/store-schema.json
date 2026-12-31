@@ -274,6 +274,12 @@
     },
     {
       "type": "table",
+      "name": "auto_answers",
+      "table": "auto_answers",
+      "sql": "CREATE TABLE auto_answers( session TEXT NOT NULL, message TEXT NOT NULL, call TEXT NOT NULL, request TEXT NOT NULL, reason TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY(session,message,call,request)) WITHOUT ROWID"
+    },
+    {
+      "type": "table",
       "name": "boundary_grants",
       "table": "boundary_grants",
       "sql": "CREATE TABLE boundary_grants( id TEXT PRIMARY KEY, session TEXT NOT NULL, origin TEXT NOT NULL, project TEXT NOT NULL, workspace TEXT NOT NULL, target TEXT NOT NULL, action TEXT NOT NULL, pattern TEXT NOT NULL, created INTEGER NOT NULL)"
@@ -1035,6 +1041,42 @@
         "type": "TEXT",
         "notNull": true,
         "pk": 5
+      }
+    ],
+    "auto_answers": [
+      {
+        "name": "session",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 1
+      },
+      {
+        "name": "message",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 2
+      },
+      {
+        "name": "call",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 3
+      },
+      {
+        "name": "request",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 4
+      },
+      {
+        "name": "reason",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "created",
+        "type": "INTEGER",
+        "notNull": true
       }
     ],
     "boundary_grants": [

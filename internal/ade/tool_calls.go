@@ -13,7 +13,7 @@ type toolCall struct{ session, message, id string }
 // which a question gives in parts only, and what the user let it do this once.
 type calledTool struct {
 	command, workdir string
-	agent            string
+	agent            string // whose model used it (calledBy)
 	read             bool
 	// once are the Projects it may use, "" for folders nobody can tell. One call
 	// can lead to more than one question: for the folder it starts in, and for
@@ -98,6 +98,7 @@ func (p *Provider) calledWith(ctx context.Context, call toolCall) calledTool {
 	if err != nil {
 		return known
 	}
+	p.calls.change(call, func(known *calledTool) { known.agent = str(message["agent"]) })
 	for _, value := range rows(message["content"]) {
 		part := object(value)
 		if part["type"] != "tool" || str(part["id"]) != call.id {

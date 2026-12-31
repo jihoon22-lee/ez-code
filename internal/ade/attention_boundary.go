@@ -55,6 +55,8 @@ type attentionReach struct {
 	// Texts can have the folder of a Project written in them. A tool whose input
 	// nobody here can read has only these.
 	Texts []string `json:"texts,omitempty"`
+	// Unknown says that it uses more than what is here.
+	Unknown bool `json:"unknown,omitempty"`
 	// PlaceOnly says that the agent asks about nothing but the place.
 	PlaceOnly bool `json:"placeOnly,omitempty"`
 }
@@ -100,6 +102,7 @@ func (req AttentionRequest) toolCall() toolCall { return toolCall{req.Native, re
 
 func (p *Provider) reachPaths(reach attentionReach) (out scopePaths) {
 	place := shellpaths.Place{Dir: reach.Directory, Home: p.toolHome(), Workdir: reach.Workdir}
+	out.uncertain = reach.Unknown
 	for _, command := range reach.Commands {
 		place.Command = command
 		read := resolveScopePaths(place, "shell", []string{command})
@@ -108,22 +111,11 @@ func (p *Provider) reachPaths(reach attentionReach) (out scopePaths) {
 		out.expression = cmp.Or(out.expression, read.expression)
 	}
 	for _, path := range reach.Paths {
-		rest, home := strings.CutPrefix(path, "~")
-		switch {
-		case filepath.IsAbs(path):
-		case strings.Contains(path, "://"):
+		if !filepath.IsAbs(path) && strings.Contains(path, "://") {
 			reach.Texts = append(reach.Texts, path)
 			continue
-		case home && place.Home != "" && (rest == "" || rest[0] == '/'):
-			path = place.Home + rest
-		case filepath.IsAbs(reach.Directory):
-			// Keep ".." after a symlink until pathEnds has checked both spellings.
-			path = reach.Directory + "/" + path
-		default:
-			out.uncertain = true
-			continue
 		}
-		out.add(path)
+		out.add(inPlace(place, path))
 	}
 	named, all := namedIn(reach.Texts)
 	out.texts, out.named, out.uncertain = slices.Concat(out.texts, reach.Texts), slices.Concat(out.named, named), out.uncertain || !all
@@ -183,10 +175,10 @@ func (s *State) askers(p *Provider, requests []AttentionRequest, list []any) map
 }
 
 // classifyAttention finds the targets of the requests and the answers that go
-// with them. Each request may go through it once.
-func (s *State) classifyAttention(ctx context.Context, p *Provider, requests []AttentionRequest, list []any) {
+// with them, and gives the sessions that ask. Each request may go through it once.
+func (s *State) classifyAttention(ctx context.Context, p *Provider, requests []AttentionRequest, list []any) map[string]asker {
 	if s.projectScope == nil {
-		return
+		return nil
 	}
 	askers := s.askers(p, requests, list)
 	for i := range requests {
@@ -194,6 +186,7 @@ func (s *State) classifyAttention(ctx context.Context, p *Provider, requests []A
 			s.classifyRequest(ctx, p, who, &requests[i])
 		}
 	}
+	return askers
 }
 
 // current changes with the registered Projects and with every consent.
@@ -415,6 +408,7 @@ func (st *projectScopeState) earlierAnswers(p *Provider, req *AttentionRequest, 
 // covers reports whether an answer to what the user was shown is one to the
 // request as it is now. What they allowed in the meantime it no longer needs.
 func (req AttentionRequest) covers(now AttentionRequest, answer string) bool {
+	req.BoundaryHeld = now.BoundaryHeld // about the Daemon, not about the request
 	switch answer {
 	case "reject":
 		return req.digest == now.digest
@@ -462,12 +456,12 @@ func (s *State) rememberAnswer(ctx context.Context, p *Provider, shown, req Atte
 }
 
 // usesOnce are the Projects that a request may use when it is allowed once, and
-// "" when nobody can tell if there are more.
+// "" when its card says that nobody can tell if there are more.
 func (req AttentionRequest) usesOnce() (once []string) {
 	for _, target := range req.BoundaryTargets {
 		once = append(once, target.ID)
 	}
-	if req.scopePaths.uncertain {
+	if req.BoundaryUnknown {
 		once = append(once, "")
 	}
 	return once

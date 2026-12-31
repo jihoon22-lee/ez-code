@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -40,6 +41,11 @@ type scopeNative struct {
 	replies  []string
 	// answers is what a decision is answered with instead of being taken.
 	answers int
+	// agents are what GET /api/agent lists, plugins what GET /api/plugin does
+	// besides OpenCode's own and that of scopePlugin.
+	agents, plugins []obj
+	// before is told of a request before it is answered.
+	before func(line string)
 	// bodies are the prompts sent; messages what GET .../message lists,
 	// newest first; forkTo moves a fork to another folder.
 	bodies   []obj
@@ -55,6 +61,9 @@ type scopeNative struct {
 }
 
 func (n *scopeNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if n.before != nil {
+		n.before(r.Method + " " + r.URL.Path)
+	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.seen = append(n.seen, r.Method+" "+r.URL.Path)
@@ -70,13 +79,31 @@ func (n *scopeNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.Unmarshal(raw, &out)
 		return out
 	}
-	if r.URL.Path == "/api/plugin" && n.scopePlugin != "" {
+	if r.URL.Path == "/api/plugin" {
 		if n.emptyPluginLists > 0 {
 			n.emptyPluginLists--
 			reply([]obj{})
 			return
 		}
-		reply([]obj{{"id": "ez-code-project-scope", "source": obj{"type": "local", "path": n.scopePlugin}, "state": obj{"status": "active"}}})
+		listed := []obj{{"id": "opencode.config.mcp", "source": obj{"type": "builtin"}, "state": obj{"status": "active"}}}
+		if n.scopePlugin != "" {
+			listed = append(listed, obj{"id": "ez-code-project-scope", "source": obj{"type": "local", "path": n.scopePlugin}, "state": obj{"status": "active"}})
+		}
+		reply(append(listed, n.plugins...))
+		return
+	}
+	if r.URL.Path == "/api/agent" {
+		reply(n.agents)
+		return
+	}
+	if r.URL.Path == "/api/session" && r.Method == http.MethodGet {
+		listed := []any{}
+		for _, id := range slices.Sorted(maps.Keys(n.sessions)) {
+			if m := n.sessions[id]; object(m["location"])["directory"] == r.URL.Query().Get("directory") {
+				listed = append(listed, copyOf(m))
+			}
+		}
+		reply(listed)
 		return
 	}
 	if r.URL.Path == "/api/session/active" {
@@ -153,7 +180,8 @@ func (n *scopeNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for _, message := range n.messages[parts[1]] {
 			listed = append(listed, copyOf(message))
 		}
-		reply(listed)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(obj{"data": listed, "cursor": obj{}})
 	case len(parts) == 4 && parts[2] == "message" && r.Method == http.MethodGet:
 		for _, message := range n.messages[parts[1]] {
 			if message["id"] == parts[3] {
@@ -258,6 +286,7 @@ func scopeDirectory(t *testing.T) string {
 func newScopeFixture(t *testing.T) *scopeFixture {
 	t.Helper()
 	native := &scopeNative{sessions: map[string]obj{}}
+	native.agents = []obj{{"id": "build", "mode": "primary", "permissions": []obj{{"action": "*", "resource": "*", "effect": "allow"}}}}
 	server := httptest.NewServer(native)
 	t.Cleanup(server.Close)
 	s := promptTestState(t, filepath.Join(t.TempDir(), "receipts.sqlite"))

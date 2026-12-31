@@ -373,6 +373,8 @@ export interface ConversationPart {
   error?: string;
   diff?: string;
   durationMs?: number;
+  /** Auto is why the user was not asked about it (attention_auto.go). */
+  auto?: "access";
   /**
    * Where a text part ends in the message's text, as an offset in the
    * browser's UTF-16 string.
@@ -494,6 +496,11 @@ export interface AttentionItem {
    */
   boundaryProject?: string;
   boundaryTarget?: ProjectGrantTarget;
+  /**
+   * BoundaryHeld is why the Daemon did not answer a request that is only about
+   * Projects the user allowed (attention_auto.go).
+   */
+  boundaryHeld?: string;
   session: string;
   project: string;
   workspace: string;
@@ -503,6 +510,14 @@ export interface AttentionItem {
   status: string;
   /** when this Daemon first saw it, in ms */
   since: number;
+}
+
+/** autoAnswer tells the pages about a mark as it is made. */
+export interface AutoAnswer {
+  session: string;
+  message: string;
+  call: string;
+  reason: "access";
 }
 
 export interface QueueItem {

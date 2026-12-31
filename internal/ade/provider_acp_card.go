@@ -58,6 +58,7 @@ var (
 	acpFileWords    = []string{"path", "paths", "filepath", "file", "files", "filename", "dir", "directory", "folder", "cwd", "workdir"}
 	acpCommandWords = []string{"command", "commands", "cmd", "script", "code", "args", "argv", "arguments", "url", "urls", "uri"}
 	acpShellWords   = []string{"command", "commands", "cmd"}
+	acpLatterWords  = []string{"args", "argv", "arguments"}                    // the rest of a command
 	acpStartWords   = []string{"cwd", "workdir", "dir", "directory", "folder"} // where a command starts
 	acpWordsOfName  = regexp.MustCompile(`[A-Z]?[a-z]+|[A-Z]+`)
 	acpPlainName    = regexp.MustCompile(`^[\w.-]{1,80}$`)
@@ -169,29 +170,54 @@ func (c *acpCard) reach(call *acp.Update) attentionReach {
 			}
 		}
 	}
+	latter, whole := "", true
 	for _, key := range slices.Sorted(maps.Keys(input)) {
-		text, isText := input[key].(string)
 		switch {
 		case !acpNamed(key, acpCommandWords):
-			if isText && acpNamed(key, acpStartWords) {
+			if text, _ := input[key].(string); acpNamed(key, acpStartWords) {
 				reach.Workdir = text
 			}
-		case !acpNamed(key, acpShellWords):
+		case acpNamed(key, acpShellWords):
+			commands := []any{input[key]}
+			if several, _ := input[key].([]any); strings.EqualFold(key, "commands") && len(several) > 0 {
+				commands = several
+			}
+			for _, command := range commands {
+				line, ok := acpLine(command)
+				if reach.Commands = append(reach.Commands, line); !ok {
+					reach.Texts, reach.Unknown = append(reach.Texts, acpText(command)), true
+				}
+			}
+		case acpNamed(key, acpLatterWords):
+			line, ok := acpLine(input[key])
+			latter, whole = latter+" "+line, whole && ok
+			fallthrough
+		default:
 			reach.Texts = append(reach.Texts, acpText(input[key]))
-		case isText:
-			reach.Commands = append(reach.Commands, text)
-		default: // the words of one
-			line, words := "", rows(input[key])
-			for _, word := range words {
-				line += " '" + strings.ReplaceAll(str(word), "'", `'\''`) + "'"
-			}
-			if len(words) == 0 {
-				line = acpText(input[key])
-			}
-			reach.Commands = append(reach.Commands, strings.TrimSpace(line))
 		}
 	}
+	for i, command := range reach.Commands {
+		reach.Commands[i], reach.Unknown = strings.TrimSpace(command+latter), reach.Unknown || !whole
+	}
 	return reach
+}
+
+// acpLine is an input as a part of a command line: a text as it is, a list as
+// the words it has.
+func acpLine(value any) (line string, ok bool) {
+	if text, isText := value.(string); isText {
+		return text, true
+	}
+	words, ok := value.([]any)
+	for _, word := range words {
+		switch word.(type) {
+		case string, float64, bool:
+			line += " '" + strings.ReplaceAll(fmt.Sprint(word), "'", `'\''`) + "'"
+		default:
+			ok = false
+		}
+	}
+	return strings.TrimSpace(line), ok
 }
 
 // value puts a short text with the lines that decide, a long one below them.

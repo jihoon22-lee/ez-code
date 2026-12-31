@@ -272,7 +272,7 @@ func (s *State) attentionRoutes(mux *http.ServeMux, ctx context.Context) {
 		s.mu.Unlock()
 
 		scope := p.inWorkspace(row.Project, ws)
-		status, err := s.dispatchAttention(ctx, r.Context(), scope, key, original, inputBody.AttentionReply)
+		status, err := s.dispatchAttention(ctx, r.Context(), scope, key, original, inputBody.AttentionReply, nil)
 		s.mu.Lock()
 		switch status {
 		case "expired", "accepted":
@@ -315,7 +315,11 @@ func (s *State) attentionRoutes(mux *http.ServeMux, ctx context.Context) {
 	})
 }
 
-func (s *State) dispatchAttention(ctx, readCtx context.Context, p *Provider, key attentionKey, original AttentionRequest, reply AttentionReply) (status string, err error) {
+// dispatchAttention sends reply to a request that was shown, or judged, as
+// original: after another look at the request, at what the user allowed and at
+// its session, and only once. list has the sessions of Native, when the caller
+// has read them; the request can be of one the Daemon does not know yet.
+func (s *State) dispatchAttention(ctx, readCtx context.Context, p *Provider, key attentionKey, original AttentionRequest, reply AttentionReply, list []any) (status string, err error) {
 	requests, err := p.attentionRequests(readCtx)
 	if err != nil && !errors.Is(err, errAttentionItems) {
 		return "pending", errors.New("Provider 대기 목록을 확인할 수 없습니다.")
@@ -335,7 +339,7 @@ func (s *State) dispatchAttention(ctx, readCtx context.Context, p *Provider, key
 		return "expired", errors.New("이미 처리되었거나 만료된 요청입니다.")
 	}
 	one := []AttentionRequest{*target}
-	s.classifyAttention(readCtx, p, one, nil)
+	s.classifyAttention(readCtx, p, one, list)
 	if target = &one[0]; !original.covers(*target, reply.Action) {
 		return "changed", errors.New("요청 내용이 변경되었습니다. 새 내용을 확인하세요.")
 	}

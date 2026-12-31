@@ -19,6 +19,7 @@ var nativeSurfaceAssets embed.FS
 
 const managedNativeSurface = "// Managed by ez-code Native Surface integration.\n"
 const nativeSurfaceManifest = `{"name":"ez-code-native-surface-kit","version":"0.0.0","type":"module","exports":{"./server":"./server.mjs"}}`
+const surfacePluginDir = "config/ez-code-surface-kit"
 const boundaryPluginDir = "config/ez-code-project-scope"
 const boundaryManifest = `{"name":"ez-code-project-scope","version":"0.0.0","type":"module","exports":{"./server":"./boundary.mjs"}}`
 
@@ -46,7 +47,7 @@ func prepareNativeSurfaceTool(c Config, socketPath, secret string) ([]string, er
 		if err := prepareSurfaceBundle(c, dir, overlay); err != nil {
 			return nil, err
 		}
-		plugins = append(plugins, filepath.Join(c.Profile, "config/ez-code-surface-kit"))
+		plugins = append(plugins, filepath.Join(c.Profile, surfacePluginDir))
 	}
 	// A separate entry point lets external Providers opt in to boundary
 	// checks without exposing any task, note or surface tools.
@@ -67,7 +68,7 @@ func prepareNativeSurfaceTool(c Config, socketPath, secret string) ([]string, er
 }
 
 func prepareSurfaceBundle(c Config, dir *os.Root, overlay obj) error {
-	const plugin = "config/ez-code-surface-kit"
+	const plugin = surfacePluginDir
 	for _, asset := range []string{"transport.mjs", "server.mjs"} {
 		if err := installNativeSurfaceAsset(dir, plugin, asset); err != nil {
 			return err

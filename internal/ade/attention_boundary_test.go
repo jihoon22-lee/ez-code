@@ -14,6 +14,13 @@ import (
 // command is the whole one, of which resources can be parts.
 func (f *scopeFixture) asked(request obj, command string) inboxEntry {
 	f.t.Helper()
+	f.waits(request, command)
+	f.sync()
+	return f.entry(str(request["id"]))
+}
+
+// waits has Native ask, which the Daemon does not know yet.
+func (f *scopeFixture) waits(request obj, command string) {
 	id := str(request["id"])
 	save := any([]string{"*"})
 	if request["action"] == "external_directory" {
@@ -29,15 +36,14 @@ func (f *scopeFixture) asked(request obj, command string) inboxEntry {
 	if f.native.messages == nil {
 		f.native.messages = map[string][]obj{}
 	}
+	call := obj{"type": "tool", "id": source["id"], "name": "read", "state": obj{"status": "running", "input": obj{"path": "?"}}}
 	if command != "" {
-		session := str(request["sessionID"])
-		f.native.messages[session] = append(f.native.messages[session], obj{"id": source["messageID"], "type": "assistant", "content": []any{
-			obj{"type": "tool", "id": source["id"], "name": "shell", "state": obj{"status": "running", "input": obj{"command": command}}}}})
+		call = obj{"type": "tool", "id": source["id"], "name": "shell", "state": obj{"status": "running", "input": obj{"command": command}}}
 	}
+	session := str(request["sessionID"])
+	f.native.messages[session] = append(f.native.messages[session], obj{"id": source["messageID"], "type": "assistant", "agent": "build", "content": []any{call}})
 	f.native.requests = append(f.native.requests, request)
 	f.native.mu.Unlock()
-	f.sync()
-	return f.entry(id)
 }
 
 // sync reads the requests of the first Workspace.
@@ -345,6 +351,10 @@ func TestWhatIsAllowedOnceHoldsForThatUseOfTheTool(t *testing.T) {
 	if got := hook("call_per_1") + " " + hook("call_other"); got != "pass ask" {
 		t.Fatalf("the same use of the tool and another: %s", got)
 	}
+	// The card was about the folder. What else the command uses it did not say.
+	if got := f.hook(obj{"command": `cat "$other"`, "workdir": f.b1, "message": "msg_x", "call": "call_per_1"}); got != "ask" {
+		t.Fatalf("a command nobody can read: %s", got)
+	}
 	if len(f.access("a").Access) != 0 {
 		t.Fatal("it was kept")
 	}
@@ -417,6 +427,10 @@ func TestRequestsOfOtherAgentsNameTheProjects(t *testing.T) {
 		t.Errorf("codex: everything: %+v", card)
 	}
 
+	beside, err := filepath.Rel(f.w1, f.b1+"/a.md")
+	if err != nil {
+		t.Fatal(err)
+	}
 	acp := newPlainAgent(t)
 	acp.work = f.w1
 	acp.open("s1")
@@ -431,6 +445,9 @@ func TestRequestsOfOtherAgentsNameTheProjects(t *testing.T) {
 		{"acp: a command", obj{"title": "Shell", "rawInput": obj{"command": "cat " + f.b1 + "/a.md"}}, "b"},
 		{"acp: a command in words", obj{"title": "Shell", "rawInput": obj{"command": []string{"bash", "-lc", "cd .. && cat '" + f.b1 + "/it''s.md'"}}}, "b"},
 		{"acp: a command from there", obj{"title": "Shell", "rawInput": obj{"command": "make", "directory": f.b1}}, "b"},
+		{"acp: a command and its words", obj{"title": "Shell", "rawInput": obj{"command": "cat", "args": []any{"-n", beside}}}, "b"},
+		{"acp: a command and the rest of it", obj{"title": "Shell", "rawInput": obj{"command": "cat", "arguments": "-n " + beside}}, "b"},
+		{"acp: the second of some commands", obj{"title": "Shell", "rawInput": obj{"commands": []string{"ls", "cat " + beside}}}, "b"},
 		{"acp: a command from its own folder", obj{"title": "Shell", "rawInput": obj{"command": "make", "directory": f.w1}}, ""},
 		{"acp: only a title", obj{"title": "cat " + f.b1 + "/a.md"}, "b"},
 		{"acp: only words", obj{"title": "Run", "content": []obj{{"type": "content", "content": obj{"type": "text", "text": "Will read " + f.b1 + "/a.md."}}}}, "b"},

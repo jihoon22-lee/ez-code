@@ -49,6 +49,8 @@ var purgedSessionTables = []struct{ name, where string }{
 	{"session_resume", "session=:key"},
 	// What the user let the session reach in another Project.
 	{"boundary_grants", "session=:key"},
+	// The uses of tools the user was not asked about.
+	{"auto_answers", "session=:key"},
 	// Which tasks and notes name the session.
 	{"task_links", "kind='session' AND target=:key"},
 	{"execution_summary", "id=:provider AND profile=:profile AND session=:public"},
