@@ -5,6 +5,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -592,8 +593,8 @@ func isDevice(path string) bool {
 // operand looks at an argument that can name a file or a folder.
 func (v *view) operand(field argument) {
 	text := field.text
-	if rest, ok := strings.CutPrefix(text, "file://"); ok {
-		text = rest
+	if path, ok := fileAddress(text); ok {
+		text = path
 	} else if isAddress(text) {
 		return
 	}
@@ -607,6 +608,22 @@ func (v *view) operand(field argument) {
 	if i := strings.LastIndexByte(known, '/'); i >= 0 && v.dir != "" {
 		v.path(known[:i+1])
 	}
+}
+
+// fileAddress is the path in "file://host/path".
+func fileAddress(text string) (path string, ok bool) {
+	const scheme = "file://"
+	if len(text) < len(scheme) || !strings.EqualFold(text[:len(scheme)], scheme) {
+		return "", false
+	}
+	path = text[len(scheme):]
+	if i := strings.IndexByte(path, '/'); i > 0 && !marked(path[:i]) {
+		path = path[i:]
+	}
+	if plain, err := url.PathUnescape(path); err == nil {
+		path = plain
+	}
+	return path, true
 }
 
 func isAddress(text string) bool {

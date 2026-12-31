@@ -1,6 +1,9 @@
 package shellpaths
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"slices"
@@ -8,23 +11,34 @@ import (
 	"testing"
 )
 
-// Where Bash goes on, so does the reader: a command after one that fails, or
-// after a "return" that returns from nothing, is still run. MARK stands for
-// that command.
-func TestReaderGoesOnWhereBashDoes(t *testing.T) {
-	bash, err := exec.LookPath("bash")
+// needs is where a program is that a test compares the reader with.
+func needs(t *testing.T, program string) string {
+	t.Helper()
+	path, err := exec.LookPath(program)
 	if err != nil {
 		if os.Getenv("CI") != "" {
 			t.Fatal(err)
 		}
-		t.Skip("bash is not installed")
+		t.Skip(program + " is not installed")
 	}
-	w := newWorld(t)
+	return path
+}
+
+// run is what Bash prints for a command in the folder of the Session.
+func (w world) run(bash, command string) string {
+	run := exec.Command(bash, "--norc", "--noprofile", "-c", command)
+	run.Dir, run.Env = w.app, []string{"PATH=" + os.Getenv("PATH"), "HOME=" + w.home}
+	printed, _ := run.CombinedOutput()
+	return string(printed)
+}
+
+// Where Bash goes on, so does the reader: a command after one that fails, or
+// after a "return" that returns from nothing, is still run. MARK stands for
+// that command.
+func TestReaderGoesOnWhereBashDoes(t *testing.T) {
+	bash, w := needs(t, "bash"), newWorld(t)
 	reached := func(command string) bool {
-		run := exec.Command(bash, "--norc", "--noprofile", "-c", strings.ReplaceAll(command, "MARK", "echo REACHED"))
-		run.Dir, run.Env = w.app, []string{"PATH=" + os.Getenv("PATH"), "HOME=" + w.home}
-		printed, _ := run.CombinedOutput()
-		return slices.Contains(strings.Split(string(printed), "\n"), "REACHED")
+		return slices.Contains(strings.Split(w.run(bash, strings.ReplaceAll(command, "MARK", "echo REACHED")), "\n"), "REACHED")
 	}
 	ended := 0
 	for _, command := range []string{
@@ -85,5 +99,69 @@ func TestReaderGoesOnWhereBashDoes(t *testing.T) {
 		if targets, result := w.read(strings.ReplaceAll(command, "MARK", "cat ROOT/docs/a.md")); targets != "" || result.Unknown {
 			t.Errorf("%s: the reader goes on (%q, unknown %v)", command, targets, result.Unknown)
 		}
+	}
+}
+
+// Some programs have a syntax of their own for the files they are given. What
+// the real one reads of another Project the reader finds, or it says that it
+// cannot tell. URL is a server that sends back what it gets.
+func TestReaderFindsWhatProgramsRead(t *testing.T) {
+	bash, w := needs(t, "bash"), newWorld(t)
+	for _, program := range []string{"curl", "env", "git", "tar", "xargs"} {
+		needs(t, program)
+	}
+	const secret = "AnotherProject"
+	if err := os.WriteFile(w.root+"/docs/a.md", []byte(secret+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../../docs/api", w.app+"/web/link"); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.Copy(w, r.Body) }))
+	defer server.Close()
+	quiet := 0
+	for _, command := range []string{
+		// The fields of a form, as curl reads them.
+		`curl -s -F "f=@../docs/a.md" URL`, `curl -s -F "f=<../docs/a.md" URL`, `curl -s -F "f=@ ../docs/a.md ;type=a/b" URL`,
+		`curl -s -F "f=@a.md; headers=@../docs/a.md" URL`, `curl -s -F "f=@a.md;HEADERS=@../docs/a.md" URL`, `curl -s -F "f=@a.md;headers=< ../docs/a.md" URL`,
+		`curl -s -F 'f=@"a.md",../docs/a.md' URL`, `curl -s -F 'f=x"y;headers=@../docs/a.md' URL`, `curl -s -F 'f=<"../docs/a.md"' URL`,
+		`cp a.md 'a"b'; curl -s -F 'f=@a"b,../docs/a.md' URL`, `curl -s -F 'f=@a.md;type=a"b/c,../docs/a.md' URL`, `curl -s -F '=(;headers=@../docs/a.md' -F 'f=x' -F '=)' URL`,
+		`curl -s -F 'f=@"../docs/\a.md"' URL`, `mkdir -p 'x;y'; curl -s -F 'f=@"x;y/../../docs/a.md"' URL`,
+		`curl -s --data-urlencode x@../docs/a.md URL`, `curl -s -d @../docs/a.md URL`, `curl -s -b @../docs/a.md FILE://ROOT/docs/a.md`,
+		`curl -s -T "{a.md,../docs/a.md}" URL/`, `curl -s "file://ROOT/{docs,x}/a.md"`, `curl -s file://localhost/ROOT/docs/a.md`, `curl -s file://ROOT/%64ocs/a.md`,
+
+		// The one argument of "env -S".
+		`env -S 'cat ../docs/a.md'`, `env -S 'cat\_../docs/a.md'`, `env -S 'cat "../docs/a.md" # x'`, `D=../docs env -S 'cat ${D}/a.md'`, `env -vS 'cat ../docs/a.md'`,
+
+		// The list that "xargs" reads.
+		`echo "'../docs/a.md'" | xargs cat`, `echo '..\/docs/a.md' | xargs cat`, `echo '"../docs"/a.md' | xargs cat`, `printf 'a.md\0../docs/a.md' | xargs -0 cat`,
+		`printf 'a.md,../docs/a.md' | xargs -d , cat`, `printf 'a.md\n../docs/a.md' | xargs -d '\n' cat`, `printf 'a.md\t../docs/a.md' | xargs --delimiter='\t' cat`,
+		`printf 'a.mdx../docs/a.md' | xargs -d '\x78' cat`, `echo docs | xargs -i cat ../{}/a.md`, `echo docs | xargs -i% cat ../%/a.md`, `echo docs | xargs --replace=% cat ../%/a.md`,
+		`echo docs | xargs --replace cat ../{}/a.md`, `printf docs | xargs -0I{} cat ../{}/a.md`, `echo docs | xargs -rtI {} cat ../{}/a.md`, `echo docs | xargs -n1 -I{} cat ../{}/a.md`,
+		`printf 'x y\ndocs\n' | xargs -I{} cat '../{}/a.md'`, `mkdir -p 'd e'; echo 'd e/../../docs/a.md' | xargs -I{} cat {}`, `printf '..\n../docs\n' | xargs -I{} sh -c 'cd {} && cat a.md'`,
+		`printf 'web\n../docs\n' | xargs -I{} sh -c 'cat {}/a.md; exit'`, `echo ../docs/a.md > list; xargs -a list cat`, `echo ../docs/a.md > list; xargs --arg-file=list -n 1 cat`,
+		`echo 'cat ../docs/a.md' | xargs -I{} sh -c {}`, `echo ../docs/a.md | xargs -E end cat`, `echo ../docs/a.md | nice xargs -P2 -n1 env cat`,
+
+		// Programs that go to a folder themselves.
+		`tar cf - -C web -C ../.. docs`, `tar cf - -C web src -C ../../docs a.md`, `tar cf - --directory=web --directory ../.. docs/a.md`, `tar cf - -C web -C src -C ../.. -C .. docs`,
+		`env -C web/link/.. cat a.md`, `git -C web/link/.. diff --no-index /dev/null a.md`, `tar cf - -C web/link/.. a.md`,
+
+		// A script that Bash reads up to the line it cannot.
+		"printf 'cat ../docs/a.md\\n)' > x.sh; bash x.sh", "printf 'cd ../docs\\n)' > x.sh; . ./x.sh; cat a.md", `bash -c $'cat ../docs/a.md\n)'`, `eval $'cd ../docs\n)'; cat a.md`,
+		strings.Repeat("nice ", 18) + `sh -c 'cd .. && cat docs/a.md'`,
+		"for i in {1..900}; do echo ': " + strings.Repeat("a", 100) + "'; done > x.sh; echo 'cat ../docs/a.md' >> x.sh; bash x.sh",
+	} {
+		command = strings.ReplaceAll(strings.ReplaceAll(command, "ROOT", w.root), "URL", server.URL)
+		if !strings.Contains(w.run(bash, command), secret) {
+			quiet++ // versions of these programs differ in a few of them
+			t.Logf("%s: does not read it here", command)
+			continue
+		}
+		if targets, result := w.read(command); !result.Unknown && !slices.Contains(strings.Fields(targets), "docs") {
+			t.Errorf("%s: reads another Project, the reader found %q in %q", command, targets, result.Paths)
+		}
+	}
+	if quiet > 4 {
+		t.Errorf("%d commands do not read the other Project: they are wrong", quiet)
 	}
 }

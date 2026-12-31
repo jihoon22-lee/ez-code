@@ -189,17 +189,20 @@ var wrappers = map[string]struct {
 	"nice":    {program{text: "-n --adjustment"}, "", 0},
 	"ionice":  {program{text: "-c -n -p --class --classdata"}, "", 0},
 	"stdbuf":  {program{text: "-i -o -e --input --output --error"}, "", 0},
-	"xargs":   {program{text: "-n --max-args -P --max-procs -I -L --max-lines -d --delimiter -s --max-chars -E", file: "-a --arg-file"}, "", 0},
 	"exec":    {program{text: "-a"}, "", 0},
 	"time":    {program{text: "-f --format", file: "-o --output"}, "", 0},
-	"nohup":   {}, "setsid": {}, "command": {}, "builtin": {}, "unbuffer": {}, "caffeinate": {}, "chronic": {},
+	"nohup":   {}, "setsid": {}, "command": {}, "builtin": {}, "unbuffer": {}, "caffeinate": {}, "chronic": {}, "xargs": {},
 }
 
 // unwrap takes off the programs that only start another one. as is what the
 // name of that one can mean.
 func (v *view) unwrap(args []argument, as int) (*view, []argument, int) {
-	for range 16 {
+	for n := 0; ; n++ {
 		if len(args) == 0 {
+			break
+		}
+		if n == 16 {
+			v.r.giveUp()
 			break
 		}
 		name := filepath.Base(args[0].text)
@@ -221,9 +224,13 @@ func (v *view) unwrap(args []argument, as int) (*view, []argument, int) {
 		default:
 			as = asProgram
 		}
+		if name == "xargs" {
+			v, args = v.xargs(args[1:])
+			continue
+		}
 		options := wrapper.program
 		options.file += " " + wrapper.folder
-		rest, lead, hole := args[1:], wrapper.lead, ""
+		rest, lead := args[1:], wrapper.lead
 		for len(rest) > 0 {
 			arg := rest[0]
 			if arg.text == "--" {
@@ -238,10 +245,6 @@ func (v *view) unwrap(args []argument, as int) (*view, []argument, int) {
 					field, rest = rest[0], rest[1:]
 				}
 				switch {
-				case name == "xargs" && (option == "-I" || option == "-i" || option == "--replace"):
-					if hole = field.text; hole == "" {
-						hole = "{}"
-					}
 				case hasOption(options.code, option):
 					rest = append(v.split(field), rest...)
 				case hasOption(wrapper.folder, option):
@@ -260,12 +263,6 @@ func (v *view) unwrap(args []argument, as int) (*view, []argument, int) {
 			}
 			rest = rest[1:]
 		}
-		if name == "xargs" {
-			if len(rest) == 0 {
-				rest = []argument{{text: "echo"}}
-			}
-			rest = v.handed(rest, hole)
-		}
 		if args = rest; name == "env" && len(args) == 0 {
 			v.io.out.print(anyText)
 		}
@@ -273,71 +270,190 @@ func (v *view) unwrap(args []argument, as int) (*view, []argument, int) {
 	return v, args, as
 }
 
-// split gives the arguments that "env -S" makes of one.
-func (v *view) split(field argument) []argument {
-	var words []*syntax.Word
-	err := syntax.NewParser().Words(strings.NewReader(field.text), func(word *syntax.Word) bool {
-		words = append(words, word)
-		return true
-	})
-	if err != nil || marked(field.text) {
+// split gives the arguments that "env -S" makes of one. Its backslashes, names
+// and comments are not those of a shell.
+func (v *view) split(field argument) (args []argument) {
+	words, whole := quotedWords(field.text, false)
+	if !whole || strings.ContainsAny(field.text, `\$#`+anyText) {
 		v.r.unknown(v.part(field.word))
 		v.program(field.text)
 		return nil
 	}
-	return v.args(words)
+	for _, word := range words {
+		args = append(args, argument{word, field.word})
+	}
+	return args
 }
 
-// handed is a program with what "xargs" gives it of the list on its input: at
-// the end, or in place of hole. What nobody can tell of the list is not asked
-// about: it is what another program prints, not a part of the command.
-func (v *view) handed(args []argument, hole string) (all []argument) {
-	if v.io.in == nil {
-		return args
-	}
-	var items []string
-	for _, item := range strings.Fields(*v.io.in) {
-		if !marked(item) && len(items) < maxValues {
-			items = append(items, item)
-		}
-	}
-	if len(items) == 0 {
-		return args
-	}
-	for _, arg := range args {
-		if hole == "" || !strings.Contains(arg.text, hole) {
-			all = append(all, arg)
+const blanks = " \t\n\v\f\r"
+
+// quotedWords takes a text apart the way "xargs" does: at blanks, or at the ends
+// of lines only, but for what is in quotes or behind a backslash. It reports
+// false when a quote is left open.
+func quotedWords(text string, lines bool) (words []string, whole bool) {
+	var word strings.Builder
+	quote, begun := byte(0), false
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		switch {
+		case quote != 0 && c == quote:
+			quote = 0
+			continue
+		case quote != 0:
+		case c == '\'' || c == '"':
+			quote, begun = c, true
+			continue
+		case c == '\\' && i+1 < len(text):
+			i++
+			c = text[i]
+		case c == '\n' || strings.IndexByte(blanks, c) >= 0 && (!lines || !begun):
+			if begun {
+				words = append(words, word.String())
+				word.Reset()
+			}
+			begun = false
 			continue
 		}
-		texts := make([]string, len(items))
-		for i, item := range items {
-			texts[i] = strings.ReplaceAll(arg.text, hole, item)
+		word.WriteByte(c)
+		begun = true
+	}
+	if begun {
+		words = append(words, word.String())
+	}
+	return words, quote == 0
+}
+
+var xargsOptions = program{text: "-n --max-args -P --max-procs -L -s --max-chars -E --process-slot-var -I -J -d --delimiter", file: "-a --arg-file"}
+
+// xargs gives the program that "xargs" starts, with what it hands to it of the
+// list on its input: at the end, or in place of a text that is written for it,
+// one time for each. What nobody can tell of the list is not asked about: it is
+// what another program prints, not a part of the command.
+func (v *view) xargs(args []argument) (*view, []argument) {
+	hole, by, list := "", "", v.io.in
+	for len(args) > 0 && len(args[0].text) > 1 && args[0].text[0] == '-' {
+		field := args[0]
+		text := field.text
+		if args = args[1:]; text == "--" {
+			break
 		}
-		if strings.ContainsAny(arg.text, " \t\n") {
-			texts = []string{strings.Join(texts, "\n")} // a script, one time for each
+		// Letters that take nothing can be in front of one that does.
+		for len(text) > 1 && strings.IndexByte("0oprtx", text[1]) >= 0 {
+			if text[1] == '0' {
+				by = "\x00"
+			}
+			text = "-" + text[2:]
 		}
-		for _, text := range texts {
-			all = append(all, argument{text, arg.word})
+		if text == "-" {
+			continue
+		}
+		option, value, attached := splitOption(xargsOptions, text)
+		if strings.HasPrefix(text, "-i") {
+			option, value = "--replace", text[2:]
+		}
+		if !attached && hasOption(xargsOptions.options(), option) && len(args) > 0 {
+			field, args = args[0], args[1:]
+			value = field.text
+		}
+		switch option {
+		case "-I", "-J", "--replace":
+			if hole = value; hole == "" {
+				hole = "{}"
+			}
+		case "-0", "--null":
+			by = "\x00"
+		case "-d", "--delimiter":
+			switch by = value; value {
+			case `\n`:
+				by = "\n"
+			case `\t`:
+				by = "\t"
+			case `\0`:
+				by = "\x00"
+			case `\\`:
+				by = `\`
+			default:
+				if len(value) != 1 {
+					v.r.giveUp()
+				}
+			}
+		case "-a", "--arg-file":
+			v.operand(argument{value, field.word})
+			list = nil
+			if written := v.r.written[v.absolute(value)]; written != "" {
+				list = &written
+			}
 		}
 	}
+	if len(args) == 0 {
+		args = []argument{{text: "echo"}}
+	}
+	var items []string
+	if list != nil {
+		whole := true
+		switch text := strings.TrimRight(*list, "\n"); by {
+		case "":
+			items, whole = quotedWords(text, hole != "")
+		case "\x00": // the lists that other programs print have lines here
+			items = strings.FieldsFunc(text, func(r rune) bool { return r == 0 || r == '\n' })
+		default:
+			items = strings.Split(text, by)
+		}
+		items = slices.DeleteFunc(items, marked)
+		if !whole || len(items) > maxPaths {
+			v.r.giveUp()
+			items = items[:min(len(items), maxPaths)]
+		}
+	}
+	nothing := ""
+	started := *v
+	started.io.in = &nothing
 	if hole == "" {
 		for _, item := range items {
-			all = append(all, argument{text: item})
+			args = append(slices.Clip(args), argument{text: item})
 		}
+		return &started, args
 	}
-	return all
+	for i, item := range items {
+		one := slices.Clone(args)
+		for j, arg := range one {
+			one[j].text = strings.ReplaceAll(arg.text, hole, item)
+		}
+		if i+1 == len(items) {
+			return &started, one
+		}
+		v.r.invoke(&started, v.st, one, asProgram)
+	}
+	return &started, args
 }
 
 // at is the view after a program went to a folder.
 func (v *view) at(dir argument) *view {
-	v.operand(dir)
-	switch {
-	case marked(dir.text) || !filepath.IsAbs(dir.text) && v.dir == "":
-		return v.in("")
-	case filepath.IsAbs(dir.text):
-		return v.in(filepath.Clean(dir.text))
+	if dir.text == "" {
+		return v
 	}
-	return v.in(filepath.Join(v.dir, dir.text))
+	v.operand(dir)
+	return v.in(v.gone(dir.text))
+}
+
+// gone is the folder that a program is in after it went to one, "" when nobody
+// can tell. Behind a link ".." leads elsewhere than it does for "cd".
+func (v *view) gone(to string) string {
+	dir := v.absolute(to)
+	if dir == "" || !strings.Contains(to, "..") {
+		return dir
+	}
+	if !filepath.IsAbs(to) {
+		to = v.dir + "/" + to
+	}
+	real, err := filepath.EvalSymlinks(to)
+	if err != nil {
+		return dir
+	}
+	if same, err := filepath.EvalSymlinks(dir); err == nil && same == real {
+		return dir
+	}
+	return real
 }
 
 // shell follows a shell that is started with a script.
@@ -414,6 +530,15 @@ func (v *view) operands(name string, args []argument) {
 				if path := v.absolute(arg.text); path != "" {
 					v.r.writes(path, *v.io.in)
 				}
+			}
+		}
+	case "curl":
+		for i, arg := range args {
+			// It has patterns of its own, in addresses and for what it sends.
+			sent := strings.HasPrefix(arg.text, "-T") || strings.HasPrefix(arg.text, "--upload-file=") ||
+				i > 0 && (args[i-1].text == "-T" || args[i-1].text == "--upload-file")
+			if _, file := fileAddress(arg.text); strings.ContainsAny(arg.text, "{[") && (sent || file) {
+				v.r.unknown(source(arg.word))
 			}
 		}
 	case "gh":
@@ -525,7 +650,8 @@ func (v *view) arguments(program program, args []argument) {
 }
 
 // places are the folders that the arguments of a program can be meant from:
-// the current one, and those it is told to go to.
+// the current one, and those it is told to go to. Some programs go to each of
+// them from the one before.
 func (v *view) places(program program, args []argument) []*view {
 	places := []*view{v}
 	for i, arg := range args {
@@ -543,8 +669,16 @@ func (v *view) places(program program, args []argument) []*view {
 		if !attached {
 			value = args[i+1].text
 		}
-		if dir := v.absolute(value); dir != "" && len(places) < 8 {
-			places = append(places, v.in(dir))
+		for _, at := range places {
+			dir := at.gone(value)
+			if dir == "" || slices.ContainsFunc(places, func(place *view) bool { return place.dir == dir }) {
+				continue
+			}
+			if len(places) == 32 {
+				v.r.giveUp()
+				return places
+			}
+			places = append(places, at.in(dir))
 		}
 	}
 	return places
@@ -582,8 +716,9 @@ func (p program) filesIn(option, value string) []string {
 		}
 		return nil
 	case "-b", "--cookie":
-		if hasOption(p.text, "--cookie") && !strings.Contains(value, "=") {
-			return []string{value}
+		file, named := strings.CutPrefix(value, "@")
+		if hasOption(p.text, "--cookie") && (named || !strings.Contains(value, "=")) {
+			return []string{file}
 		}
 		return nil
 	case "--data-raw", "--form-string":
@@ -595,35 +730,53 @@ func (p program) filesIn(option, value string) []string {
 	return nil
 }
 
-// formFiles are the files that curl sends with a field of a form: "name=@a,b",
-// "name=<a" and "name=text;headers=@a", where a name can be in quotes.
+// formFiles are the files that curl can read for a field of a form: "name=@a,b",
+// "name=<a" and "name=text;headers=@a". Every place where the name of one can
+// begin counts, whatever is in front of it.
 func formFiles(field string) (files []string) {
-	_, rest, _ := strings.Cut(field, "=")
-	several, quoted := strings.HasPrefix(rest, "@"), false
-	var part strings.Builder
-	end := func() {
-		text := part.String()
-		part.Reset()
-		for _, before := range []string{"@", "<", ",", ";headers=@", ";headers=<"} {
-			if file, found := strings.CutPrefix(text, before); found {
-				files = append(files, strings.TrimSpace(file))
+	_, text, _ := strings.Cut(field, "=")
+	ends := ";"
+	if strings.HasPrefix(text, "@") {
+		ends = ";,"
+	}
+	const headers = "headers="
+	for i := range len(text) {
+		switch text[i] {
+		case '@', '<':
+			if i > 0 && (i < len(headers) || !strings.EqualFold(text[i-len(headers):i], headers)) {
+				continue
 			}
-		}
-	}
-	for i := 0; i < len(rest); i++ {
-		switch c := rest[i]; {
-		case c == '"':
-			quoted = !quoted
+		case ',':
+			if ends == ";" {
+				continue
+			}
+		default:
 			continue
-		case quoted && c == '\\' && i+1 < len(rest):
-			i++
-		case !quoted && (c == ';' || c == ',' && several):
-			end()
 		}
-		part.WriteByte(rest[i])
+		files = append(files, formWord(text[i+1:], ends))
 	}
-	end()
 	return files
+}
+
+// formWord is the word that a part of such a field begins with.
+func formWord(text, ends string) string {
+	text = strings.TrimLeft(text, blanks)
+	if strings.HasPrefix(text, `"`) {
+		var word strings.Builder
+		for i := 1; i < len(text); i++ {
+			if text[i] == '"' {
+				return word.String()
+			}
+			if text[i] == '\\' && i+1 < len(text) && (text[i+1] == '\\' || text[i+1] == '"') {
+				i++
+			}
+			word.WriteByte(text[i])
+		}
+	}
+	if i := strings.IndexAny(text, ends); i >= 0 {
+		text = text[:i]
+	}
+	return strings.TrimRight(text, blanks)
 }
 
 // splitOption takes an option apart from a value written with it:

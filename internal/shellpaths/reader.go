@@ -365,11 +365,14 @@ func (r *reader) script(st *state, text string, io stdio) (ok, failed *state) {
 	defer func() { r.depth-- }()
 	file, err := syntax.NewParser().Parse(strings.NewReader(text), "")
 	if err != nil {
-		// Other shells have a syntax of their own. The folders it names are
-		// all that can be found.
-		r.out.Unknown = true
-		r.mention(text)
-		return st, st
+		// Other shells have a syntax of their own, and Bash runs the lines in
+		// front of one that it cannot read. The folders that are written in it
+		// are all that can be found.
+		r.giveUp()
+		r.views(st, nil, func(v *view) { v.program(text) })
+		somewhere := st.clone()
+		somewhere.dirs = []string{""}
+		return somewhere, somewhere
 	}
 	return r.block(st, file.Stmts, io)
 }
@@ -470,7 +473,7 @@ func (r *reader) writes(file, text string) {
 	switch file = filepath.Clean(file); {
 	case text == "":
 	case len(r.written[file])+len(text) > maxText:
-		r.mention(text)
+		r.giveUp()
 	default:
 		r.written[file] += text + "\n"
 	}
