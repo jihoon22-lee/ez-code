@@ -343,7 +343,14 @@ func TestPiExternalVersionIsReadAtEachStart(t *testing.T) {
 		t.Run(management, func(t *testing.T) {
 			dir := t.TempDir()
 			bin := filepath.Join(dir, "mock-pi")
-			script := "#!/bin/sh\n[ \"$1\" = --version ] && { echo 1.11.0; exit 0; }\nexec cat >/dev/null\n"
+			// It answers whatever is asked: the start waits 20 s for a Pi that does not.
+			script := `#!/bin/sh
+[ "$1" = --version ] && { echo 1.11.0; exit 0; }
+while IFS= read -r line; do
+	id=${line#*\"id\":\"}
+	printf '{"id":"%s","type":"response","success":true,"data":{}}\n' "${id%%\"*}"
+done
+`
 			if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
 				t.Fatal(err)
 			}

@@ -62,7 +62,7 @@ function setup(el: ReturnType<typeof scroller>, pinned: boolean) {
   const moves: number[] = [];
   const state = { pinned, released: 0, rejoined: 0, time: 0 };
   const wrapper = content();
-  const stop = followBottomOnResize(
+  const { settle, stop } = followBottomOnResize(
     el,
     wrapper as unknown as Element,
     { row: "[data-row]", pinned: () => state.pinned, moved: (top) => moves.push(top), released: () => { state.released++; state.pinned = false; }, rejoined: () => { state.rejoined++; state.pinned = true; } },
@@ -70,7 +70,7 @@ function setup(el: ReturnType<typeof scroller>, pinned: boolean) {
     () => state.time,
   );
   const observer = StubObserver.last!;
-  return { moves, wrapper, stop, observer, state };
+  return { moves, wrapper, settle, stop, observer, state };
 }
 
 const set = (el: object, values: Record<string, number>) => Object.assign(el, values);
@@ -104,6 +104,25 @@ describe("followBottomOnResize", () => {
     observer.fire();
     expect(el.scrollTop).toBe(200);
     expect(moves).toEqual([]);
+  });
+
+  it("settles as soon as it is told of rows that were measured, with nothing left for the observer", () => {
+    const el = scroller(600);
+    const { observer, wrapper, moves, state, settle } = setup(el, true);
+    set(el, { scrollHeight: 1022 });
+    settle();
+    expect(el.scrollTop).toBe(1022);
+    observer.fire();
+    expect(moves).toEqual([1022]);
+    // What the reader opens is theirs here too, and stays so.
+    const card = row(120);
+    wrapper.dispatch("click", card);
+    card.height = 420;
+    set(el, { scrollTop: 622, scrollHeight: 1322 });
+    settle();
+    observer.fire();
+    expect(state.released).toBe(1);
+    expect(moves).toEqual([1022]);
   });
 
   it("does nothing when a pinned scroller is already at the bottom", () => {
@@ -356,7 +375,7 @@ describe("createTranscriptFollow", () => {
     follow.toBottom(el);
     tick(16);
     expect(el.scrollTop).toBe(1191);
-    const stop = followBottomOnResize(el as unknown as Element & typeof el, wrapper as unknown as Element, {
+    const { stop } = followBottomOnResize(el as unknown as Element & typeof el, wrapper as unknown as Element, {
       row: "[data-row]", pinned: () => follow.pinned, moved: follow.moved,
       released: follow.released, rejoined: follow.rejoined,
     }, StubObserver);

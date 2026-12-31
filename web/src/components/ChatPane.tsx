@@ -164,16 +164,19 @@ type TurnWindow = Virtualizer<HTMLDivElement, HTMLDivElement, string | number>;
 // the transcript. Only the window of rows needs those updates. The pane
 // uses the handle when prepending history or jumping to a search result.
 function TranscriptRows({
-  ref, scrollRef, turnKeys, reducedMotion, children,
+  ref, scrollRef, turnKeys, reducedMotion, onHeight, children,
 }: {
   ref: Ref<TurnWindow>;
   scrollRef: RefObject<HTMLDivElement | null>;
   turnKeys: readonly string[];
   reducedMotion: boolean;
+  /** All rows together have another height, which the page just got. */
+  onHeight: () => void;
   children: (index: number) => ReactNode;
 }) {
   countRender("window");
   const getItemKey = useCallback((index: number) => turnKeys[index] ?? index, [turnKeys]);
+  const height = useRef(0);
   const rows = useVirtualizer<HTMLDivElement, HTMLDivElement, string | number>({
     // Measuring a growing answer changes the height on every batch.
     // Let the virtualizer own the positions without rendering the pane
@@ -192,6 +195,12 @@ function TranscriptRows({
     estimateSize: () => 150,
     overscan: 1,
     rangeExtractor: reducedMotion ? transcriptRangeReduced : transcriptRangeNormal,
+    onChange: (rows) => {
+      const total = rows.getTotalSize();
+      if (total === height.current) return;
+      height.current = total;
+      onHeight();
+    },
   });
   useImperativeHandle(ref, () => rows, [rows]);
   return (
@@ -806,18 +815,25 @@ export function ChatPane({
   // Stay on the last line when the scroller or its content changes size
   // without a new message (change-set bar, composer growing, late layout).
   // A turn the reader expands keeps its place and releases the follow.
+  const settleBottom = useRef<() => void>(undefined);
   useEffect(() => {
     const el = scrollRef.current;
     const content = transcriptRef.current;
     if (!el || !content) return;
-    return followBottomOnResize(el, content, {
+    const bottom = followBottomOnResize(el, content, {
       row: "[data-transcript-row]",
       pinned: () => transcriptFollow.pinned,
       moved: transcriptFollow.moved,
       released: transcriptFollow.released,
       rejoined: transcriptFollow.rejoined,
     });
+    settleBottom.current = bottom.settle;
+    return () => {
+      settleBottom.current = undefined;
+      bottom.stop();
+    };
   }, [session.key, transcriptFollow]);
+  const onRowsHeight = useCallback(() => settleBottom.current?.(), []);
 
   function onScroll() {
     if (scrollRef.current) transcriptFollow.scrolled(scrollRef.current);
@@ -1768,7 +1784,7 @@ export function ChatPane({
               </div>
             </div>
           ) : (
-            <TranscriptRows ref={rowVirtualizer} scrollRef={scrollRef} turnKeys={turnKeys} reducedMotion={reducedMotion}>
+            <TranscriptRows ref={rowVirtualizer} scrollRef={scrollRef} turnKeys={turnKeys} reducedMotion={reducedMotion} onHeight={onRowsHeight}>
               {(index) => {
                 const turn = groupedTurns[index];
                 if (!turn) return null;
