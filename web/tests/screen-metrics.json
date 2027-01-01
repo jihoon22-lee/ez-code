@@ -3,14 +3,13 @@
     "listTop": 180,
     "sessions": 13,
     "approvalPlaces": [
-      "명령 카드",
       "세션 줄",
       "승인 카드",
       "위쪽 줄",
       "입력창 위 줄",
       "탭"
     ],
-    "controls": 91
+    "controls": 86
   },
   "phone": {
     "composer": 198

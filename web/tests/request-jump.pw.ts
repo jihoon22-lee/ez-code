@@ -159,6 +159,38 @@ test("승인 요청으로 이동: 카드가 위나 아래로 벗어나면 보이
   await expect(jump(page)).toHaveCount(0);
 });
 
+test("승인 요청으로 이동: 글이 쉬지 않고 들어와 끝을 따라가는 중에 눌러도 카드에 머문다", async ({ browser }) => {
+  const world = asking();
+  world.messages = [...world.messages, ...after()];
+  const { page } = await open(browser, world);
+  const last = world.messages.at(-1)!;
+  const { epoch } = world.snapshot.providers.find((p) => p.id === world.snapshot.sessions.find((s) => s.key === world.focus)!.provider)!;
+  const below = () => scroller(page).evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+  await expect(jump(page)).toBeVisible();
+  // A line with every frame, until the page is told to stop.
+  await page.evaluate(([event, text]) => {
+    const page = window as unknown as { ezTell(events: [string, string][]): void; ezLines: number; ezStop?: boolean };
+    page.ezLines = 0;
+    const say = () => {
+      if (page.ezStop) return;
+      page.ezTell([["text", JSON.stringify({ ...(event as object), text: text + "\n\n이어서 씁니다.".repeat(++page.ezLines) })]]);
+      requestAnimationFrame(say);
+    };
+    say();
+  }, [{ key: world.focus, providerEpoch: epoch, id: last.id, role: "assistant" }, last.text!] as const);
+  const lines = () => page.evaluate(() => (window as unknown as { ezLines: number }).ezLines);
+  await expect.poll(lines).toBeGreaterThan(20);
+  await expect.poll(below).toBeLessThanOrEqual(1);
+
+  await jump(page).click();
+  const pressed = await lines();
+  await expect(page.locator(CARD)).toBeFocused();
+  await expect.poll(lines).toBeGreaterThan(pressed + 30);
+  await page.evaluate(() => { Object.assign(window, { ezStop: true }); });
+  expect(await within(page.locator(CARD), scroller(page))).toBe(true);
+  expect(await below()).toBeGreaterThan(200);
+});
+
 test("승인 요청으로 이동: 서브에이전트가 물으면 그 대화를 연다", async ({ browser }) => {
   const world = asking();
   const parent = world.snapshot.sessions.find((s) => s.key === world.focus)!;
