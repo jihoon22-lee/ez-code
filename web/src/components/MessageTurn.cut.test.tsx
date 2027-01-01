@@ -103,10 +103,20 @@ describe("the call that ran when its reply was stopped", () => {
     expect(html).not.toContain("Tool execution interrupted");
   });
 
+  // Journey step m on 2.5.1 and a busy machine: the process closed the call
+  // and was gone before it closed the reply.
+  it("reads 끝나지 않음 in a cut run whose reply Native did not close", () => {
+    const html = renderParts([stoppedShell], true);
+    expect(statuses(html)).toEqual(["unfinished"]);
+    expect(html).toContain(CUT_RUN.step);
+    expect(html).toContain("started");
+    for (const words of ["오류", "full output saved", "/srv/x", "Command interrupted"]) expect(html).not.toContain(words);
+  });
+
   it("leaves a failure followed by more of the reply, and any failure of a reply that was not stopped, as 오류", () => {
     expect(statuses(renderParts([failedLint, { id: "x", kind: "text", end: 4 }, stopPart], false, "실패함"))).toEqual(["error"]);
     expect(statuses(renderParts([stoppedShell]))).toEqual(["error"]);
-    expect(statuses(renderParts([stoppedShell], true))).toEqual(["error"]);
+    expect(statuses(renderParts([failedLint], true))).toEqual(["error"]);
   });
 });
 

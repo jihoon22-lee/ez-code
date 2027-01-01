@@ -199,6 +199,22 @@ describe("single turn", () => {
     expect([...stoppedCalls(both, true)]).toEqual([["m1:t4", "stopped"], ["m2:t2", "cut"]]);
   });
 
+  test("a call Native closed before its process was gone did not finish, though nothing closed the reply", () => {
+    const calls = (message: Partial<Message>, cut: boolean) =>
+      [...stoppedCalls(groupMessagesIntoTurns([{ id: "m1", role: "assistant", text: "", ...message }])[0]!, cut)];
+    for (const call of [closed225, closed243, closedEmpty]) {
+      expect(calls({ parts: [failed, call] }, true)).toEqual([[`m1:${call.id}`, "cut"]]);
+      // Only the end of a cut run says so.
+      expect(calls({ parts: [failed, call] }, false)).toEqual([]);
+      // The reply went on after that call, or ended by itself.
+      expect(calls({ parts: [call, { id: "x", kind: "text", end: 4 }], text: "다음은" }, true)).toEqual([]);
+      expect(calls({ parts: [call], completed: 5 }, true)).toEqual([]);
+    }
+    // A command that failed by itself keeps its failure, also one that printed those words.
+    expect(calls({ parts: [failed] }, true)).toEqual([]);
+    expect(calls({ parts: [{ ...failed, error: "Tool execution interrupted\nexit status 2" }] }, true)).toEqual([]);
+  });
+
   test("a stopped call is copied as 중단됨 with what it printed, without Native's closing words or the output file", () => {
     const md = turnMarkdown(assistant("", [failed, closed243, stopPart]), { tools: true });
     expect(md).toContain("**도구** `bash` · 오류");

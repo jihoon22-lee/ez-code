@@ -315,10 +315,24 @@ export function stoppedCalls(turn: GroupedTurn, cut: boolean): Map<string, Stopp
   if (turn.kind !== "assistant") return found;
   turn.messages.forEach((message, i) => {
     if (message.role !== "assistant") return;
-    const call = stoppedCall(message);
-    if (call) found.set(`${message.id}:${call.id}`, cut && i === turn.messages.length - 1 ? "cut" : "stopped");
+    const ended = cut && i === turn.messages.length - 1;
+    const call = stoppedCall(message) ?? (ended ? closedCall(message) : undefined);
+    if (call) found.set(`${message.id}:${call.id}`, ended ? "cut" : "stopped");
   });
   return found;
+}
+
+/**
+ * The call at the end of a reply that Native closed in its own words without
+ * closing the reply: the process was gone before it wrote the interrupt part
+ * (seen on 2.5.1 on a busy machine). Asked only about the end of a cut run:
+ * anywhere else the words may be about that one command.
+ */
+function closedCall(message: Message): ConversationPart | undefined {
+  const last = message.parts?.at(-1);
+  if (message.completed || last?.kind !== "tool" || !partFailed(last)) return undefined;
+  const words = normalizeLines(last.error ?? "").trimEnd().split("\n").at(-1) ?? "";
+  return STOP_CLOSING.some((re) => re.test(words.trim())) ? last : undefined;
 }
 
 // Native's own words when it closes the call that was running at the stop,
