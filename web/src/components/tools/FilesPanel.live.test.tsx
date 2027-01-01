@@ -2,7 +2,7 @@
 import { EditorView } from "@codemirror/view";
 import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { componentFixture, input, key, pending, session, type Call } from "../../../tests/component-fixture";
+import { choose as chooseFrom, componentFixture, input, key, pending, session, type Call } from "../../../tests/component-fixture";
 import { streamBus, type WorkspaceChangedEvent } from "../../store/app-store";
 import { editorBuffers } from "../../store/editor-buffers";
 import { useToasts } from "../../store/toast-store";
@@ -314,20 +314,22 @@ it("requires confirmation to delete a modified file and closes only the affected
   expect(document.querySelector(".cm-editor")).toBeNull();
 });
 
-async function choose(name: string, action: string) {
-  await act(async () => { button(name + " 메뉴").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 })); });
-  const item = Array.from(document.querySelectorAll<HTMLElement>('[role=menuitem]')).find((el) => el.textContent === action);
-  expect(item, action).toBeTruthy();
-  await click(item!);
-}
+const choose = (name: string, action: string) => chooseFrom(button(name + " 메뉴"), action);
 
 it("targets the right directory when invoking actions from the row menu", async () => {
   await show();
   await choose("dir", "여기에 새 파일");
   expect(field().value).toBe("dir/");
+  // The path can be written right away: the closed menu has not taken the focus back.
+  expect(document.activeElement).toBe(field());
   await click("취소");
   await choose("dir", "여기에 새 폴더");
   expect(field().value).toBe("dir/");
+  expect(document.activeElement).toBe(field());
+  await click("취소");
+  await choose("dir", "이름 변경");
+  expect(field().value).toBe("dir");
+  expect(document.activeElement).toBe(field());
   await click("취소");
   await choose("dir", "폴더 펼치기");
   await choose("file.txt", "대화에 인용");

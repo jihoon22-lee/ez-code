@@ -20,6 +20,8 @@ export interface ProviderProtocol {
   tellsLimit?: boolean;
   /** The user names the arguments it is started with. */
   takesArguments?: boolean;
+  /** It keeps a conversation as a tree, and can go on from any earlier point of it. */
+  keepsTree?: boolean;
 }
 
 /** It reads other files of a repository than the usual trust question names (lib/project-trust.ts). */
@@ -34,11 +36,11 @@ export const providerProtocols: readonly ProviderProtocol[] = [
     example: { id: "team-opencode", name: "OpenCode 2.5.1 (사내)", executable: "/usr/local/bin/opencode" },
   },
   {
-    id: "omp-acp", label: "OMP (ACP)", badge: "OMP · ACP", files: ["models.yml", "config.yml"], profile: "~/.omp/agent",
+    id: "omp-acp", label: "OMP (ACP)", badge: "OMP · ACP", files: ["models.yml", "config.yml"], profile: "~/.omp/agent", keepsTree: true,
     example: { id: "omp-local", name: "OMP", executable: "/home/user/.local/bin/omp" },
   },
   {
-    id: "pi-rpc", label: "Pi (RPC)", badge: "Pi · RPC", files: ["models.json", "settings.json", "mcp.json"], profile: "~/.pi/agent",
+    id: "pi-rpc", label: "Pi (RPC)", badge: "Pi · RPC", files: ["models.json", "settings.json", "mcp.json"], profile: "~/.pi/agent", keepsTree: true,
     example: { id: "pi-local", name: "Pi", executable: "/home/user/.local/bin/pi" },
   },
   {

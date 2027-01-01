@@ -12,6 +12,7 @@ import {
   pendingFormCount,
   sessionChangeBlock,
   tabEntries,
+  titleEntries,
   type SessionMenuActions,
   type SessionMenuState,
   type TabActions,
@@ -300,15 +301,32 @@ describe("buildSessionMenu (sub-agent row)", () => {
   const parent = session({ key: "p~root", native: "root" });
   const child = session({ key: "p~kid", native: "kid", parentNative: "root" });
 
-  it("has no pin, archive or collaboration, and goes to the parent", () => {
+  it("has no pin or archive, and goes to the parent", () => {
     const menu = listMenu(state({ session: child, isChild: true, parent }), actions());
-    expect(ids(menu)).toEqual(["open", "open-beside", "open-parent", "rename", "fork", "copy-id", "delete"]);
+    expect(ids(menu)).toEqual(["open", "open-beside", "open-parent", "rename", "fork", "collab-review", "collab-compare", "collab-handoff", "copy-id", "delete"]);
   });
 
   it("opens beside only while its root is not open", () => {
     const menu = listMenu(state({ session: child, isChild: true, parent, placement: { openIn: "left", split: true, tabsInPane: 2 } }), actions());
     expect(ids(menu)).not.toContain("open-beside");
     expect(ids(menu)).not.toContain("move-pane");
+  });
+});
+
+describe("titleEntries", () => {
+  const at = { planOpen: false, left: 0, selecting: false, tree: false, grants: 0 };
+
+  it("says what each does now, and has the tree and older consents only where there are any", () => {
+    const does = { search: vi.fn(), plan: vi.fn(), select: vi.fn(), tree: vi.fn(), grants: vi.fn() };
+    const names = (over = {}) => flattenEntries(titleEntries({ ...at, ...over }, does)).map((e) => e.label);
+    expect(names()).toEqual(["대화 내 검색", "계획 보기", "메시지 선택…"]);
+    expect(names({ left: 3, tree: true, grants: 2 })).toEqual(["대화 내 검색", "계획 보기 (3개 남음)", "메시지 선택…", "세션 분기 트리", "이전 방식의 허용 2개"]);
+    expect(names({ planOpen: true, left: 3, selecting: true })).toEqual(["대화 내 검색", "계획 접기", "메시지 선택 끝내기"]);
+    const all = titleEntries({ ...at, tree: true, grants: 1 }, does);
+    for (const [id, run] of Object.entries(does)) {
+      entry(all, id).onSelect();
+      expect(run, id).toHaveBeenCalledOnce();
+    }
   });
 });
 

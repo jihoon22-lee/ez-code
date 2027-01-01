@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { componentFixture, input, key, pending, project, provider, session, type Call } from "../../tests/component-fixture";
+import { choose, componentFixture, input, key, openMenu, pending, project, provider, session, type Call } from "../../tests/component-fixture";
 import type { HistoryResponse } from "../lib/conversation-state";
 import type { AttentionItem, Message, Session } from "../lib/types";
 import { connectEventStream, disconnectEventStream, getCachedSessionDetail, useAppStore } from "../store/app-store";
@@ -46,6 +46,9 @@ const history = () => get("[data-conversation-history]");
 const turns = () => Array.from(history().querySelectorAll("[data-message-id]"), (el) => el.getAttribute("data-message-id"));
 const selected = () => Array.from(history().querySelectorAll('[data-selection-checkbox][aria-checked="true"]'),
   (el) => el.closest("[data-selectable-turn]")?.getAttribute("data-selectable-turn"));
+/** Chooses from the session's menu in the line above the conversation. */
+const fromMenu = (label: string) => choose(get("[data-session-menu]"), label);
+const selecting = () => document.querySelector("[data-selection-bar]") !== null;
 const cache = () => getCachedSessionDetail(session.key);
 const draft = () => get<HTMLTextAreaElement>("textarea");
 const paneButton = (label: string) => button(label, history());
@@ -166,7 +169,7 @@ it("keeps the selected partial answer when the older page changes its render key
   head = { messages: [answer, { ...question, id: "msg_tail" }], older: "more+&" };
   respond = ({ url }) => url.includes("cursor=") ? { messages: [question, tool, { ...answer, text: "stale duplicate" }] } : undefined;
   await show();
-  await click(get("[data-select-mode]"));
+  await fromMenu("메시지 선택…");
   await click(get("[data-selection-checkbox]"));
   expect(selected()).toEqual(["msg_a"]);
   await click("이전 메시지 불러오기");
@@ -178,7 +181,7 @@ it("keeps the selected partial answer when the older page changes its render key
   expect(history().textContent).not.toContain("이전 메시지 불러오기");
   await click(get('[data-selectable-turn="msg_tail"] [data-selection-checkbox]'));
   expect(selected()).toEqual(["msg_tool", "msg_tail"]);
-  await click(get("[data-select-mode]"));
+  await fromMenu("메시지 선택 끝내기");
   expect(selected()).toEqual([]);
 });
 
@@ -212,33 +215,33 @@ it.each([false, true])("keeps the composer idle during pagination and responsive
   expect(useUI.getState().drafts[session.key]).toBe("초안 편집");
 });
 
-it("keeps the action bar stable across pages but updates selection controls", async () => {
-  const grants = vi.spyOn(boundary, "BoundaryGrantsChip");
+it("does not draw the line above the conversation again for another page, but when a selection begins", async () => {
+  const drawn = vi.spyOn(boundary, "useSessionGrants");
   head = { messages: [answer], older: "before" };
   respond = ({ url }) => url.includes("cursor=") ? { messages: [question] } : undefined;
   await show();
-  expect(grants).toHaveBeenCalled();
-  grants.mockClear();
+  expect(drawn).toHaveBeenCalled();
+  drawn.mockClear();
   await click("이전 메시지 불러오기");
   expect(turns()).toEqual(["msg_q", "msg_a"]);
-  expect(grants).not.toHaveBeenCalled();
-  await click(get("[data-select-mode]"));
-  expect(get("[data-select-mode]").getAttribute("aria-pressed")).toBe("true");
-  expect(grants).toHaveBeenCalled();
-  await click(get("[data-select-mode]"));
-  expect(get("[data-select-mode]").getAttribute("aria-pressed")).toBe("false");
+  expect(drawn).not.toHaveBeenCalled();
+  await fromMenu("메시지 선택…");
+  expect(selecting()).toBe(true);
+  expect(drawn).toHaveBeenCalled();
+  await fromMenu("메시지 선택 끝내기");
+  expect(selecting()).toBe(false);
 });
 
 it.each(["title", "draft"])("leaves focus in the %s field when leaving selection mode and editing in the same frame", async (target) => {
   await show();
-  await click(get("[data-select-mode]"));
+  await fromMenu("메시지 선택…");
   const checkbox = get("[data-selection-checkbox]");
-  checkbox.focus();
+  expect(document.activeElement).toBe(checkbox);
   const queued: FrameRequestCallback[] = [];
   vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => queued.push(callback));
   await key(checkbox, "Escape");
-  expect(get("[data-select-mode]").getAttribute("aria-pressed")).toBe("false");
-  if (target === "title") await click("세션 이름 변경");
+  expect(selecting()).toBe(false);
+  if (target === "title") await act(async () => useUI.getState().startRename(session.key));
   const field = target === "title" ? get<HTMLInputElement>('input[aria-label="세션 이름"]') : draft();
   field.focus();
   expect(document.activeElement).toBe(field);
@@ -291,7 +294,7 @@ it("recovers from unavailable history and only presents starters for a confirmed
 
 it("navigates matching turns with wrapping and handles selection and search Escape independently", async () => {
   await show();
-  await click(get("[data-select-mode]"));
+  await fromMenu("메시지 선택…");
   expect((await key(window, "f", { ctrlKey: true })).defaultPrevented).toBe(true);
   const search = get<HTMLInputElement>('[placeholder="대화 내용 검색…"]');
   await input(search, "검색");
@@ -305,17 +308,57 @@ it("navigates matching turns with wrapping and handles selection and search Esca
   expect(button("다음 일치 항목").disabled).toBe(true);
   await key(search, "Escape");
   expect(search.isConnected).toBe(false);
-  expect(get("[data-select-mode]").getAttribute("aria-pressed")).toBe("true");
+  expect(selecting()).toBe(true);
   await key(window, "Escape");
-  expect(get("[data-select-mode]").getAttribute("aria-pressed")).toBe("false");
-  await click("대화 내 검색");
+  expect(selecting()).toBe(false);
+});
+
+it("gives the focus back to where the search was begun", async () => {
+  await show();
+  const menu = get("[data-session-menu]");
+  const field = () => get<HTMLInputElement>('[placeholder="대화 내용 검색…"]');
+  await fromMenu("대화 내 검색");
+  expect(document.activeElement).toBe(field());
   await click("검색 닫기");
+  expect(document.activeElement).toBe(menu);
+
+  draft().focus();
+  await key(draft(), "f", { ctrlKey: true });
+  await act(async () => { await new Promise((done) => setTimeout(done, 5)); });
+  expect(document.activeElement).toBe(field());
+  // Once more goes back to the field, and does not take it for where it came from.
+  await key(field(), "f", { ctrlKey: true });
+  await key(field(), "Escape");
+  expect(document.activeElement).toBe(draft());
+
+  // Someone who went on writing with the search open keeps the focus there.
+  await fromMenu("대화 내 검색");
+  draft().focus();
+  await key(draft(), "Escape");
+  expect(document.querySelector('[placeholder="대화 내용 검색…"]')).toBeNull();
+  expect(document.activeElement).toBe(draft());
+});
+
+it("has everything the line had buttons for in its menu", async () => {
+  useAppStore.setState({ providers: [{ ...provider, protocol: "pi-rpc", capabilities: { ...provider.capabilities, manageSessions: true } }] });
+  await show();
+  const names = (await openMenu(get("[data-session-menu]"))).map((el) => el.textContent);
+  for (const name of ["대화 내 검색", "계획 보기 (1개 남음)", "메시지 선택…", "세션 분기 트리", "이름 변경", "협업", "대화 복사·내보내기", "사이드바에서 보기"]) {
+    expect(names.find((n) => n?.startsWith(name)), name).toBeTruthy();
+  }
+  // Why it is in the lists: what it is at and where it works stand in the menu's head.
+  expect(get("[role=menu]").textContent).toContain("일정 점검쉬는 중팀 노트 / main · Local · one");
+  await key(get("[role=menu]"), "Escape");
+  await fromMenu("세션 분기 트리");
+  expect(get("[role=dialog]").textContent).toContain("트리");
 });
 
 it("retains the title on a refused edit, saves with the session owner, and uses plan revisions", async () => {
+  useAppStore.setState({ providers: [{ ...provider, capabilities: { ...provider.capabilities, manageSessions: true } }] });
   await show();
-  await click("세션 이름 변경");
+  await fromMenu("이름 변경");
   const title = get<HTMLInputElement>('input[aria-label="세션 이름"]');
+  expect(document.activeElement).toBe(title);
   await input(title, "새 제목");
   respond = ({ url }) => url.endsWith("/manage") ? new Response(null, { status: 409 }) : undefined;
   await click("제목 저장");
@@ -324,8 +367,9 @@ it("retains the title on a refused edit, saves with the session owner, and uses 
   respond = () => undefined;
   await click("제목 저장");
   expect(title.isConnected).toBe(false);
+  expect(document.activeElement).toBe(get("[data-session-menu]"));
   expect(writes().at(-1)?.body).toMatchObject({ title: "새 제목", action: "rename", project: "p", workspace: "w", epoch: "ep", generation: "gen" });
-  await click("작업 계획");
+  await fromMenu("계획 보기 (1개 남음)");
   const plan = get<HTMLInputElement>('[placeholder="할 일 항목 추가…"]');
   await input(plan, "  추가 확인  ");
   expect((await key(plan, "Enter", { isComposing: true })).defaultPrevented).toBe(true);
@@ -380,7 +424,7 @@ it("remounts the real pane for a reused session key and brings back the correct 
   expect(document.body.textContent).toContain("열려 있는 세션이 없습니다");
   await act(async () => useUI.getState().openSession(session.key));
   await input(draft(), "원래 초안");
-  await click(get("[data-select-mode]"));
+  await fromMenu("메시지 선택…");
   await click(get("[data-selection-checkbox]"));
   expect(selected()).toEqual([question.id]);
   await switchStore("a".repeat(64), "새 저장소 기록");
@@ -454,7 +498,7 @@ it("reports the actual search range, highlights a tool and searches one more pag
   head = { messages: [tool, answer], older: "page" };
   respond = ({ url }) => url.includes("cursor=page") ? { messages: [question] } : undefined;
   await show();
-  await click("대화 내 검색");
+  await fromMenu("대화 내 검색");
   const search = get<HTMLInputElement>('[placeholder="대화 내용 검색…"]');
   await input(search, "git status");
   expect(document.body.textContent).toContain("읽은 범위 0건");

@@ -34,9 +34,9 @@ export const BOUNDARY_TERMS = {
   once: "이번만 허용",
   session: "이 세션에서 허용",
   reject: "거절",
-  chip: "경계 허용",
-  grantsTitle: "이 세션에서 허용한 Project 경계",
-  grantsHelp: "이 세션과 서브에이전트가 다른 Project의 경로를 읽을 수 있게 허용한 범위입니다. 취소하면 다음 접근부터 다시 묻습니다.",
+  grantsTitle: "이전 방식의 허용",
+  grantsHelp: "이 세션과 서브에이전트에만 다른 프로젝트의 경로를 읽게 허용한 것입니다. 취소하면 다음 접근부터 다시 묻습니다.",
+  noGrants: "남은 허용이 없습니다.",
   invalid: "무효",
   revoke: "취소",
   revokeFailed: "경계 허용 취소 실패",
@@ -97,11 +97,6 @@ export interface BoundaryGrants {
 
 export function grantsPath(sessionKey: string): string {
   return `/api/sessions/${encodeURIComponent(sessionKey)}/boundary/grants`;
-}
-
-/** The grants that still apply; the chip counts these. */
-export function activeGrants(grants: readonly BoundaryGrant[]): BoundaryGrant[] {
-  return grants.filter((g) => !g.invalid);
 }
 
 /** A pending or answered approval of content from another Project (`GET /api/sessions/{key}/boundary`). */

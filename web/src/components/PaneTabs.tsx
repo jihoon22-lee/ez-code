@@ -9,7 +9,7 @@ import { cn } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
 import { useProgressStore } from "../store/progress";
 import { ActionMenu, ContextMenuArea, type MenuSource } from "../ui/action-menu";
-import { AsksBadge, StateDot } from "./SessionProgress";
+import { AsksBadge, StateDot, TabDot } from "./SessionProgress";
 import { SessionFacts, UNTITLED } from "./SessionRow";
 import { useScrollEdges } from "../lib/use-scroll-edges";
 import { PANE_TERMS } from "../lib/pane-terms";
@@ -211,9 +211,9 @@ export function PaneTabStrip({
                       focusRing,
                     )}
                   >
-                    <StateDot sessionKey={entry.key} className={DOT_SIZE} />
+                    <TabDot sessionKey={entry.key} className={DOT_SIZE} />
                     <span className={cn("truncate", isActive && "font-medium")}>{title}</span>
-                    {/* The context bar under the active tab already names its project. */}
+                    {/* The line below the active tab already names its project. */}
                     {multiProject && !mobile && !isActive && (
                       <span className="hidden @md/pane:inline text-[12px] text-faint truncate max-w-[84px] shrink-[2]">{projectName}</span>
                     )}
@@ -380,7 +380,7 @@ function SubAgentChip({
         className={chipClass(selected)}
       >
         {depth > 1 && <CornerDownRight size={11} className="text-faint shrink-0 -mr-0.5" style={{ marginLeft: (depth - 2) * 6 }} />}
-        <StateDot sessionKey={sessionKey} className={DOT_SIZE} />
+        <TabDot sessionKey={sessionKey} className={DOT_SIZE} />
         <span className="truncate">{title}</span>
         <AsksBadge sessionKey={sessionKey} />
       </button>
@@ -390,8 +390,8 @@ function SubAgentChip({
 
 /**
  * Sub-agent chips: 메인 + one chip per descendant (deeper levels follow their
- * parent with a depth hint). Rendered inside the context bar, so a session
- * with sub-agents keeps a two-row header.
+ * parent with a depth hint). They have a line of their own above the
+ * conversation, which only a session with sub-agents has.
  */
 export function SubAgentStrip({
   root,
@@ -408,7 +408,7 @@ export function SubAgentStrip({
   onSelect: (childKey: string | null) => void;
   /**
    * Owned by the pane. Selecting a chip remounts the conversation and these
-   * chips with it (they live in its context bar), so a keyboard selection
+   * chips with it (they stand above it), so a keyboard selection
    * leaves the chosen key here for the next strip of the same pane to focus.
    * It is read once and cleared.
    */
@@ -485,7 +485,7 @@ export function SubAgentStrip({
             onKeyDown={onChipKey}
             className={chipClass(!selected)}
           >
-            <StateDot sessionKey={root} className={DOT_SIZE} />
+            <TabDot sessionKey={root} className={DOT_SIZE} />
             메인
           </button>
         </ContextMenuArea>

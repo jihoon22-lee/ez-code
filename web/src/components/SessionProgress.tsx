@@ -23,7 +23,7 @@ import { cn } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
 import { useProgress } from "../store/progress";
 import { Ago, Elapsed, useTimeText } from "../ui/elapsed";
-import { Badge, CountBadge } from "../ui/primitives";
+import { CountBadge } from "../ui/primitives";
 
 /** The look of each state. Beside it there is always its name. */
 export const GROUP_DOT: Record<ProgressState, string> = {
@@ -42,8 +42,7 @@ export function stateLabel(s: ProgressSummary): string {
 }
 
 /** The state as a dot. Its name is read out, so the colour is never the only sign. */
-export function ProgressDot({ summary, className }: { summary: ProgressSummary; className?: string }) {
-  const label = stateLabel(summary);
+export function ProgressDot({ summary, label = stateLabel(summary), className }: { summary: ProgressSummary; label?: string; className?: string }) {
   return (
     <span
       role="img"
@@ -55,35 +54,29 @@ export function ProgressDot({ summary, className }: { summary: ProgressSummary; 
   );
 }
 
+/** How the last run of a session at rest ended. */
+const ENDED: Record<string, string> = { succeeded: "완료", failed: "실패", error: "실패", cut: "중단됨", interrupted: "중단됨" };
+
+/**
+ * What a session is at, for whoever comes back and asks how it went. Lists
+ * tell an end only until it was seen; here a session at rest keeps it.
+ */
+export function useStateText(sessionKey: string): string {
+  const summary = useProgress(sessionKey);
+  const status = useAppStore((s) => s.sessionsByKey[sessionKey]?.status ?? "");
+  // A session from before v0.12.0 has no outcome of its own yet.
+  const ended = summary.state === "idle" ? ENDED[summary.outcome ?? ""] ?? ENDED[status] : undefined;
+  return ended ? `${stateLabel(summary)}, 마지막 실행 ${ended}` : stateLabel(summary);
+}
+
 /** The dot of a session, by its key. */
 export function StateDot({ sessionKey, className }: { sessionKey: string; className?: string }) {
   return <ProgressDot summary={useProgress(sessionKey)} className={className} />;
 }
 
-/** How the last run of a session at rest ended. */
-const ENDED: Record<string, { label: string; dot: string }> = {
-  succeeded: { label: "완료", dot: "bg-success" },
-  failed: { label: "실패", dot: "bg-danger" },
-  error: { label: "실패", dot: "bg-danger" },
-  cut: { label: "중단됨", dot: "bg-danger" },
-  interrupted: { label: "중단됨", dot: "bg-faint/60" },
-};
-
-/**
- * The state on the conversation itself. Lists tell an end only until it was
- * seen; here it stays, for whoever comes back and asks how it went.
- */
-export function StateBadge({ sessionKey, status }: { sessionKey: string; status: string }) {
-  const summary = useProgress(sessionKey);
-  // A session from before this release has no outcome of its own yet.
-  const ended = summary.state === "idle" ? ENDED[summary.outcome ?? ""] ?? ENDED[status] : undefined;
-  const group = atWork(summary) ? "working" : summary.state;
-  return (
-    <Badge className="text-text">
-      <span data-progress-state={summary.state} className={cn("h-1.5 w-1.5 rounded-full", ended?.dot ?? GROUP_DOT[group])} />
-      {ended?.label ?? stateLabel(summary)}
-    </Badge>
-  );
+/** The same at its tab, which tells on hover how the last run ended as well. */
+export function TabDot({ sessionKey, className }: { sessionKey: string; className?: string }) {
+  return <ProgressDot summary={useProgress(sessionKey)} label={useStateText(sessionKey)} className={className} />;
 }
 
 /** How many answers a session and its agents wait for, when there are at least `from`. */

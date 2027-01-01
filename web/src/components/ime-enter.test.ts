@@ -2,8 +2,8 @@
 // submit the session title or the session rename. The composer and the draft
 // are covered by the Playwright spec; these are the two other call sites.
 import { describe, expect, it, vi } from "vitest";
-import { titleKeyDown } from "./ChatPane";
 import { renameKeyDown } from "./SessionDialogs";
+import { titleKeyDown } from "./SessionTitleBar";
 
 const key = (over: { key?: string; isComposing?: boolean; keyCode?: number; nativeEvent?: { isComposing?: boolean } }) => ({
   key: "Enter",

@@ -1,16 +1,15 @@
 // The Project boundary's pieces (lib/project-boundary.ts): the composer's
-// picker of other Workspaces' files and session results, the session header's
-// chip of grants, and the saved grants in the Project settings and the Provider
-// manager. These use `project-scope-v1`. Project grants also require v2.
+// picker of other Workspaces' files and session results, what older versions
+// allowed for one session, and the saved grants in the Project settings and the
+// Provider manager. These use `project-scope-v1`. Project grants also require v2.
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { FileText, MessageSquare, ShieldCheck } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { FileText, MessageSquare } from "lucide-react";
 import { MAX_REFERENCES, referenceUsage } from "../lib/prompt-limits";
 import { useRead } from "../lib/use-read";
 import { useT } from "../lib/use-t";
 import { api, ApiError } from "../lib/api";
 import {
-  activeGrants,
   BOUNDARY_TERMS,
   grantsPath,
   hasProjectScope,
@@ -260,20 +259,21 @@ function ReferencePickerModal({
 }
 
 /**
- * The session header's chip: how many grants of this session (and its
- * subagents) open another Project, listed with 취소. Nothing without grants.
+ * What older versions let this session (and its subagents) alone do in other
+ * Projects: how many, and the dialog that lists them with 취소. A consent now
+ * belongs to the Project (ProjectAccess.tsx).
  */
-export function BoundaryGrantsChip({ session }: { session: Pick<Session, "key"> }) {
+export function useSessionGrants(sessionKey: string): { count: number; show: () => void; dialog: ReactNode } {
   const features = useAppStore((s) => s.features);
-  const scoped = hasProjectScope(features);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState("");
-  const path = scoped ? grantsPath(session.key) : "";
+  const path = hasProjectScope(features) ? grantsPath(sessionKey) : "";
   const { data, again: load } = useRead(path, 0, (signal) => api<BoundaryGrants>(path, { signal }));
   const root = data?.session;
+  const grants = path && Array.isArray(data?.grants) ? data.grants : [];
   useEffect(
-    () => streamBus.onBoundary((e) => { if (e.session && (e.session === session.key || e.session === root)) load(); }),
-    [load, session.key, root],
+    () => streamBus.onBoundary((e) => { if (e.session && (e.session === sessionKey || e.session === root)) load(); }),
+    [load, sessionKey, root],
   );
   useEffect(() => streamBus.onResync(load), [load]);
 
@@ -281,7 +281,7 @@ export function BoundaryGrantsChip({ session }: { session: Pick<Session, "key"> 
     if (busy) return;
     setBusy(g.id);
     try {
-      await api(`${grantsPath(session.key)}/${encodeURIComponent(g.id)}`, { method: "DELETE" });
+      await api(`${grantsPath(sessionKey)}/${encodeURIComponent(g.id)}`, { method: "DELETE" });
     } catch (err) {
       toast(BOUNDARY_TERMS.revokeFailed, "error", failure(err));
     } finally {
@@ -290,26 +290,14 @@ export function BoundaryGrantsChip({ session }: { session: Pick<Session, "key"> 
     }
   }
 
-  if (!scoped || !data || !Array.isArray(data.grants) || data.grants.length === 0) return null;
-  const active = activeGrants(data.grants).length;
-  return (
-    <>
-      <Button
-        size="xs"
-        variant="ghost"
-        data-boundary="grants"
-        onClick={() => setOpen(true)}
-        title={BOUNDARY_TERMS.grantsTitle}
-        className="text-warning"
-      >
-        <ShieldCheck size={12} />
-        <span>
-          {BOUNDARY_TERMS.chip} {active}
-        </span>
-      </Button>
+  return {
+    count: grants.length,
+    show: () => setOpen(true),
+    dialog: (
       <Modal open={open} onOpenChange={setOpen} title={BOUNDARY_TERMS.grantsTitle} description={BOUNDARY_TERMS.grantsHelp}>
         <div className="space-y-2" data-boundary="grant-list">
-          {data.grants.map((g) => (
+          {grants.length === 0 && <p className="text-12 text-dim">{BOUNDARY_TERMS.noGrants}</p>}
+          {grants.map((g) => (
             <div key={g.id} className="flex items-start justify-between gap-2 rounded-md bg-panel2 border border-border px-2.5 py-2">
               <div className="min-w-0 space-y-0.5 text-[12px]">
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -330,8 +318,8 @@ export function BoundaryGrantsChip({ session }: { session: Pick<Session, "key"> 
           ))}
         </div>
       </Modal>
-    </>
-  );
+    ),
+  };
 }
 
 /**

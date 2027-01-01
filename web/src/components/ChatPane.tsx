@@ -6,18 +6,10 @@ import { defaultRangeExtractor, useVirtualizer, type Virtualizer } from "@tansta
 import {
   AlertTriangle,
   ArrowDown,
-  Check,
-  CheckSquare,
   CloudOff,
   ChevronDown,
-  ClipboardCopy,
   ChevronUp,
-  ListChecks,
-  GitBranch,
-  GitCompareArrows,
   MessageSquare,
-  PanelRight,
-  Pencil,
   RotateCcw,
   Search,
   X,
@@ -44,8 +36,6 @@ import {
   announce,
   copyConversation,
   exportCapability,
-  conversationExportActions,
-  conversationExportState,
   SELECT_MODE,
   useConversationBusy,
   type CopyFormat,
@@ -67,7 +57,6 @@ import {
   type HistoryResponse,
   type LiveOverlay,
 } from "../lib/conversation-state";
-import { buildConversationEntries, CONVERSATION_TERMS } from "../lib/menus/conversation-menus";
 import { backgroundOffered, requestBackground, useSessionControls } from "../lib/session-controls";
 import { countRender } from "../lib/render-probe";
 import { useWorkspaceGit, workspaceGit } from "../store/workspace-git";
@@ -88,7 +77,7 @@ import {
   type TurnSelection,
 } from "../lib/turn-selection";
 import type { AttentionItem, GeneratedSurfaceEntry, Message, Session } from "../lib/types";
-import { formatClockTime, isRunningStatus, workspaceLabel } from "../lib/utils";
+import { formatClockTime, isRunningStatus } from "../lib/utils";
 import { StreamText } from "../stream-text";
 import {
   getCachedSessionDetail,
@@ -107,14 +96,12 @@ import {
   retryPrompt,
   usePendingPrompts,
 } from "../store/pending-prompts";
-import { renameSession } from "../store/session-actions";
 import { storedSession } from "../store/session-storage";
 import { toast, useToasts } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
-import { ActionMenu } from "../ui/action-menu";
+import { afterMenu } from "../ui/action-menu";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { Button } from "../ui/primitives";
-import { BoundaryGrantsChip } from "./ProjectBoundary";
 import { AttentionCard } from "./AttentionCard";
 import { CutRunNotice } from "./CutRunNotice";
 import { Composer } from "./Composer";
@@ -123,10 +110,10 @@ import { MessageTurn } from "./MessageTurn";
 import { CompactionBanner, RetryIndicator } from "./SessionActivity";
 import { SessionBar, type WorkspaceChanges } from "./SessionBar";
 import { SessionChecklist, useChecklist } from "./SessionChecklist";
-import { StateBadge } from "./SessionProgress";
+import { SessionTitleBar } from "./SessionTitleBar";
 import type { ShellBackground } from "./ShellToolLive";
 import { pendingStatusLabel } from "../lib/pending-status";
-import { isImeEnter, shortcutLabel } from "../lib/shortcuts";
+import { isImeEnter } from "../lib/shortcuts";
 import { SelectableTurn, SelectionBar } from "./TurnSelection";
 
 const EMPTY_SURFACES: GeneratedSurfaceEntry[] = [];
@@ -137,16 +124,6 @@ const GAP_REFETCH_MS = 1000;
 const HISTORY_RETRY_MS = 1500;
 const HISTORY_RETRY_MAX_MS = 30000;
 const EMPTY_ATTENTION: AttentionItem[] = [];
-
-/** Key handling of the session title input; Enter submits the form natively. */
-export function titleKeyDown(
-  e: { key: string; isComposing?: boolean; keyCode?: number; nativeEvent?: { isComposing?: boolean }; preventDefault: () => void },
-  stopRename: () => void,
-) {
-  // Committing an IME syllable must not submit the form with half a title.
-  if (e.key === "Enter" && isImeEnter(e)) e.preventDefault();
-  else if (e.key === "Escape") stopRename();
-}
 
 // Keep recent turns mounted for copy, keyboard navigation and streaming
 // at the tail. Elsewhere keep one neighbour on either side so that a
@@ -234,19 +211,13 @@ function sameAttentionList(a: AttentionItem[], b: AttentionItem[]): boolean {
 
 export function ChatPane({
   session,
-  parent,
   focused,
-  leading,
+  agents,
 }: {
   session: Session;
-  /** Set when this pane shows a sub-agent session of `parent`. */
-  parent?: Session;
   focused: boolean;
-  /**
-   * Shown in the context bar after the status badge (the sub-agent chips).
-   * Where the session runs then moves into the badge's tooltip.
-   */
-  leading?: ReactNode;
+  /** The chips of the session's sub-agents, on a line of their own above the conversation. */
+  agents?: ReactNode;
 }) {
   countRender("pane");
   const project = useAppStore((s) => s.projects.find((p) => p.id === session.project));
@@ -263,8 +234,6 @@ export function ChatPane({
     return next;
   });
 
-  const setMobileToolsOpen = useUI((s) => s.setMobileToolsOpen);
-  const setCollaborateSessionKey = useUI((s) => s.setCollaborateSessionKey);
   const reducedMotion = useUI((s) => s.reducedMotion);
   const reducedMotionRef = useRef(reducedMotion);
   reducedMotionRef.current = reducedMotion;
@@ -280,14 +249,6 @@ export function ChatPane({
     providerId: session.provider, project: session.project, workspace: session.workspace,
     storageScope: session.storageScope ?? "", model: speech,
   } : undefined, [speech, session.provider, session.project, session.workspace, session.storageScope]);
-  // The project name is already shown: a checkout in the project's own folder
-  // reads as its branch (or nothing), other worktrees by their label.
-  const workspaceText = workspace
-    ? workspace.directory.replace(/\/+$/, "").endsWith(`/${project?.name ?? ""}`)
-      ? workspace.branch ?? ""
-      : workspaceLabel(workspace)
-    : "";
-
   const cachedInit = useMemo(() => getCachedSessionDetail(session.key), [session.key]);
   const [history, setHistory] = useState<HistoryPage>(() => ({
     messages: cachedInit?.messages ?? [],
@@ -362,18 +323,17 @@ export function ChatPane({
     return git.data?.available && total > 0 ? { total, staged, branch: git.data.branch } : undefined;
   }, [git.data]);
 
-  // Inline title rename state
-  const editingTitle = useUI((s) => s.renamingKey === session.key);
-  const stopRename = useUI((s) => s.stopRename);
-  const startRename = useUI((s) => s.startRename);
-  const [titleDraft, setTitleDraft] = useState(session.title);
-
   // In-chat search state (Cmd/Ctrl+F)
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchTools, setSearchTools] = useState(false);
   const [searchCursor, setSearchCursor] = useState(0);
+  /** Counts how often the search was asked for: each time its field takes the focus. */
+  const [searchAsked, setSearchAsked] = useState(0);
+  const searchBarRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  /** What had the focus before the search took it. */
+  const searchOriginRef = useRef<HTMLElement | null>(null);
 
   // Selection mode: turns picked by key for copying or exporting together.
   const [selecting, setSelecting] = useState(false);
@@ -1000,17 +960,16 @@ export function ChatPane({
   const selectingRef = useRef(selecting);
   selectingRef.current = selecting;
   const selectionBarRef = useRef<HTMLDivElement>(null);
-  const selectButtonRef = useRef<HTMLSpanElement>(null);
+  /** The button of the session's menu, where a search or a selection begins. */
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
   /** Turn whose menu started selection mode; focus returns to its menu button. */
   const selectOriginRef = useRef("");
-  const focusSoon = (find: () => HTMLElement | null | undefined) => {
-    // Let Radix restore the menu trigger first. The reader may have started
-    // editing in the meantime, and blurring the title cancels that edit.
-    window.requestAnimationFrame(() => window.setTimeout(() => {
-      if (document.activeElement?.closest("input, textarea, select, [contenteditable='true']")) return;
-      find()?.focus({ preventScroll: true });
-    }, 0));
-  };
+  /** The menu that led here gives the focus back first. */
+  const focusSoon = (find: () => HTMLElement | null | undefined) => afterMenu(() => {
+    // The reader may have begun to write meanwhile, and a title left is a title not changed.
+    if (document.activeElement?.closest("input, textarea, select, [contenteditable='true']")) return;
+    find()?.focus({ preventScroll: true });
+  })();
   const handleToggleTurn = useCallback((key: string, range: boolean) => {
     setSelection((current) => toggleTurn(current, orderedKeysRef.current, key, range));
   }, []);
@@ -1053,8 +1012,7 @@ export function ChatPane({
     const origin = selectOriginRef.current;
     const scroller = scrollRef.current;
     focusSoon(() =>
-      (origin ? scroller?.querySelector<HTMLElement>(`[data-turn-key="${CSS.escape(origin)}"] [data-turn-menu]`) : null) ??
-      selectButtonRef.current?.querySelector<HTMLElement>("button"),
+      (origin ? scroller?.querySelector<HTMLElement>(`[data-turn-key="${CSS.escape(origin)}"] [data-turn-menu]`) : null) ?? menuButtonRef.current,
     );
   }, []);
   const copySelection = (format: CopyFormat) => {
@@ -1237,16 +1195,6 @@ export function ChatPane({
     }
   }
 
-  // Inline session rename (started from the context bar, a tab or a menu)
-  useEffect(() => {
-    setTitleDraft(session.title);
-  }, [session.key, session.title, editingTitle]);
-
-  async function saveSessionTitle(e: React.FormEvent) {
-    e.preventDefault();
-    if (await renameSession(session, titleDraft)) stopRename();
-  }
-
   // In-chat search matches & Cmd/Ctrl+F shortcut
   const searchMatchIndices = useMemo(
     () => conversationMatches(groupedTurns, searchQuery, searchTools),
@@ -1282,6 +1230,28 @@ export function ChatPane({
     [searchMatchIndices, groupedTurns, rowVirtualizer],
   );
 
+  const openSearch = useCallback(() => {
+    const active = document.activeElement as HTMLElement | null;
+    if (!searchBarRef.current?.contains(active)) {
+      searchOriginRef.current = active === document.body ? null : active;
+    }
+    setSearchOpen(true);
+    setSearchAsked((n) => n + 1);
+  }, []);
+  // Once the field is there.
+  useEffect(() => {
+    if (searchAsked) searchInputRef.current?.focus();
+  }, [searchAsked]);
+  const closeSearch = useCallback(() => {
+    // Its field and buttons are about to disappear, and the focus with them.
+    if (searchBarRef.current?.contains(document.activeElement)) {
+      const origin = searchOriginRef.current;
+      (origin?.isConnected ? origin : menuButtonRef.current)?.focus({ preventScroll: true });
+    }
+    setSearchOpen(false);
+    setSearchQuery("");
+  }, []);
+
   useEffect(() => {
     if (!focused) return;
     const onKey = (e: KeyboardEvent) => {
@@ -1289,17 +1259,15 @@ export function ChatPane({
         const active = document.activeElement as HTMLElement | null;
         if (active?.closest(".cm-editor, .xterm, [role='dialog']")) return;
         e.preventDefault();
-        setSearchOpen(true);
-        window.setTimeout(() => searchInputRef.current?.focus(), 0);
+        openSearch();
       } else if (e.key === "Escape" && searchOpen && !e.defaultPrevented) {
         // An Esc a dialog (the image preview, a confirm) took closes only that.
-        setSearchOpen(false);
-        setSearchQuery("");
+        closeSearch();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [focused, searchOpen]);
+  }, [focused, searchOpen, openSearch, closeSearch]);
 
   // Retry handler: stable callback keyed by messageId so MessageTurn React.memo never breaks!
   const displayMessagesRef = useRef(displayMessages);
@@ -1400,171 +1368,24 @@ export function ChatPane({
 
   const openTodos = checklist.items.filter((i) => !i.done).length;
 
-  // Keep the controls mounted without redrawing them for every virtual scroll event.
-  const exportHeader = !exportReady.available ? exportReady.reason : exportBusy ? CONVERSATION_TERMS.busy : undefined;
-  const conversationActions = useMemo(() => (
-    <div className="flex items-center gap-0.5 shrink-0">
-      <BoundaryGrantsChip session={session} />
-      {!editingTitle && (
-        <Button size="xs" variant="ghost" onClick={() => startRename(session.key)} title="세션 이름 변경" aria-label="세션 이름 변경">
-          <Pencil size={12} />
-        </Button>
-      )}
-      <Button
-        size="xs"
-        variant={searchOpen ? "secondary" : "ghost"}
-        onClick={() => {
-          setSearchOpen((o) => {
-            const next = !o;
-            if (next) window.setTimeout(() => searchInputRef.current?.focus(), 0);
-            else setSearchQuery("");
-            return next;
-          });
-        }}
-        title={`대화 내 검색 (${shortcutLabel("F")})`}
-        aria-label="대화 내 검색"
-      >
-        <Search size={13} />
-      </Button>
-      <Button
-        size="xs"
-        variant={progressOpen ? "secondary" : "ghost"}
-        aria-expanded={progressOpen}
-        onClick={() => setProgressOpen((o) => !o)}
-        title="작업 계획"
-      >
-        <CheckSquare size={13} />
-        <span className="hidden @lg/pane:inline @lg/pane:sr-only @2xl/pane:not-sr-only">계획</span>
-        {openTodos > 0 && <span className="font-mono text-accent">{openTodos}</span>}
-      </Button>
-      <Button
-        size="xs"
-        variant="ghost"
-        onClick={() => setCollaborateSessionKey(session.key)}
-        title="다른 Provider와 협업 (리뷰·비교·이어가기)"
-      >
-        <GitCompareArrows size={13} />
-        <span className="hidden @lg/pane:inline @lg/pane:sr-only @2xl/pane:not-sr-only">협업</span>
-      </Button>
-      {(provider?.protocol === "omp-acp" || provider?.protocol === "pi-rpc") && (
-        <Button
-          size="xs"
-          variant={treeOpen ? "secondary" : "ghost"}
-          onClick={() => setTreeOpen(true)}
-          title="JSONL 세션 분기 트리 보기"
-        >
-          <GitBranch size={13} />
-          <span className="hidden @lg/pane:inline @lg/pane:sr-only @2xl/pane:not-sr-only">트리</span>
-        </Button>
-      )}
-      <span ref={selectButtonRef} className="contents">
-        <Button
-          size="xs"
-          variant={selecting ? "secondary" : "ghost"}
-          aria-pressed={selecting}
-          onClick={() => (selecting ? endSelection() : handleStartSelect())}
-          title={selecting ? `${SELECT_MODE} 끝내기` : "복사할 메시지를 골라서 복사"}
-          data-select-mode
-        >
-          <ListChecks size={13} />
-          <span className="sr-only @2xl/pane:not-sr-only">선택</span>
-        </Button>
-      </span>
-      <ActionMenu
-        align="end"
-        header={exportHeader}
-        // The reason is said once, in the header.
-        items={() => buildConversationEntries(conversationExportState(session.key), conversationExportActions(session.key, scope), { reasonOnEach: false })}
-        trigger={
-          <Button
-            size="xs"
-            variant="ghost"
-            title="대화 복사·내보내기"
-            aria-label="대화 복사·내보내기"
-            data-conversation-actions
-          >
-            <ClipboardCopy size={13} />
-            <span className="hidden @2xl/pane:inline">대화 복사</span>
-          </Button>
-        }
-      />
-      <Button
-        size="xs"
-        variant="ghost"
-        className="md:hidden"
-        onClick={() => setMobileToolsOpen(true)}
-        title="도구 열기"
-      >
-        <PanelRight size={14} />
-        <span className="sr-only @md/pane:not-sr-only">도구</span>
-      </Button>
-    </div>
-  ), [
-    session, scope, editingTitle, startRename, searchOpen, progressOpen, openTodos,
-    setCollaborateSessionKey, provider?.protocol, treeOpen, selecting, endSelection,
-    handleStartSelect, exportHeader, setMobileToolsOpen,
-  ]);
+  // The same object at every render: the line above the conversation is not
+  // drawn again because the conversation scrolls or grows.
+  const conversation = useMemo(() => ({
+    search: afterMenu(openSearch),
+    plan: () => setProgressOpen((open) => !open),
+    select: () => (selectingRef.current ? endSelection() : handleStartSelect()),
+    tree: () => setTreeOpen(true),
+  }), [openSearch, endSelection, handleStartSelect]);
 
   return (
     <div data-session-key={session.key} className="flex flex-col h-full min-w-0 bg-bg relative">
-      {/* Slim context bar: the title lives in the tab; this bar holds the
-          session's status, where it runs and the session-scoped actions. */}
-      <div className="h-9 px-3 border-b border-border bg-panel/40 flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2 min-w-0 flex-1">
-          {editingTitle ? (
-            <form onSubmit={saveSessionTitle} className="flex items-center gap-1 min-w-0 flex-1">
-              <input
-                value={titleDraft}
-                onChange={(e) => setTitleDraft(e.target.value)}
-                onKeyDown={(e) => titleKeyDown(e, stopRename)}
-                onBlur={(e) => {
-                  if (!e.currentTarget.parentElement?.contains(e.relatedTarget as Node)) stopRename();
-                }}
-                autoFocus
-                onFocus={(e) => e.currentTarget.select()}
-                aria-label="세션 이름"
-                className="h-6.5 px-2 rounded-md bg-bg border border-accent text-[12.5px] font-medium text-text outline-none w-full max-w-[320px] min-w-0"
-              />
-              <button
-                type="submit"
-                onMouseDown={(e) => e.preventDefault()}
-                aria-label="제목 저장"
-                className="h-6.5 w-6.5 inline-flex items-center justify-center rounded-md bg-accent/15 text-accent cursor-pointer shrink-0"
-              >
-                <Check size={12} />
-              </button>
-            </form>
-          ) : (
-            <>
-              <span
-                className="inline-flex shrink-0"
-                title={[
-                  parent ? `서브에이전트 · ${session.title || "제목 없는 세션"}` : "",
-                  session.readOnlyReview ? "읽기 전용 리뷰" : "",
-                  project?.name,
-                  workspaceText,
-                  provider?.name,
-                  workspace?.directory,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              >
-                <StateBadge sessionKey={session.key} status={session.status} />
-              </span>
-              {leading ?? (
-                <div className="text-[12px] text-faint truncate min-w-0" title={workspace?.directory}>
-                  {session.readOnlyReview && <><span className="text-dim">읽기 전용 리뷰</span> · </>}
-                  {project?.name}
-                  {workspaceText ? ` · ${workspaceText}` : ""}
-                  {provider ? ` · ${provider.name}` : ""}
-                </div>
-              )}
-            </>
-          )}
+      <SessionTitleBar session={session} planOpen={progressOpen} left={openTodos} selecting={selecting} conversation={conversation} menuButton={menuButtonRef} />
+      {(agents || session.readOnlyReview) && (
+        <div className="h-[32px] max-md:h-[44px] pointer-coarse:h-[44px] pl-4 pr-2 flex items-center gap-2 shrink-0">
+          {session.readOnlyReview && <span className="text-12 text-dim shrink-0">읽기 전용 리뷰</span>}
+          {agents}
         </div>
-
-        {conversationActions}
-      </div>
+      )}
 
       {messageTarget && (
         <HistoryTarget
@@ -1589,7 +1410,7 @@ export function ChatPane({
 
       {/* In-Chat Search Bar (Cmd/Ctrl+F) */}
       {searchOpen && (
-        <div className="shrink-0 border-b border-border bg-panel px-3 py-1.5">
+        <div ref={searchBarRef} className="shrink-0 border-b border-border bg-panel px-3 py-1.5">
           <div className="flex items-center gap-1.5">
             <Search size={13} className="text-faint shrink-0" />
             <input
@@ -1606,8 +1427,7 @@ export function ChatPane({
                   // One Esc closes the search only, not selection mode as well.
                   e.preventDefault();
                   e.stopPropagation();
-                  setSearchOpen(false);
-                  setSearchQuery("");
+                  closeSearch();
                 }
               }}
               placeholder="대화 내용 검색…"
@@ -1640,7 +1460,7 @@ export function ChatPane({
             </button>
             <button
               type="button"
-              onClick={() => { setSearchOpen(false); setSearchQuery(""); }}
+              onClick={closeSearch}
               aria-label="검색 닫기"
               className="h-7 w-7 inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel2 cursor-pointer"
             >

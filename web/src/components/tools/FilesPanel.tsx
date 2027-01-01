@@ -31,7 +31,7 @@ import { editorBuffers, inEditorTree, useDirtyEditors, type EditorFile } from ".
 import { toast } from "../../store/toast-store";
 import { changedPaths as changedPathsOf, useWorkspaceGit } from "../../store/workspace-git";
 import { useUI } from "../../store/ui-store";
-import { ActionMenu, ContextMenuArea } from "../../ui/action-menu";
+import { ActionMenu, afterMenu, ContextMenuArea } from "../../ui/action-menu";
 import { Modal } from "../../ui/dialog";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Button, Input } from "../../ui/primitives";
@@ -951,18 +951,18 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
       openTerminal: () => openTerminalIn(workspaceId, terminalFolder(entry.path, entry.kind)),
       openExternal: () => launchExternalEditor(entry.path),
       showDiff: () => jumpToFile(workspaceId, entry.path, { diff: true }),
-      newFile: () => {
+      newFile: afterMenu(() => {
         setCreateMode("file");
         setCreatePath(`${entry.path}/`);
-      },
-      newFolder: () => {
+      }),
+      newFolder: afterMenu(() => {
         setCreateMode("directory");
         setCreatePath(`${entry.path}/`);
-      },
-      rename: () => {
+      }),
+      rename: afterMenu(() => {
         setRenameTarget(entry);
         setRenameTo(entry.path);
-      },
+      }),
       remove: () => setDeleteTarget(entry),
     });
   };
@@ -1074,6 +1074,7 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
           {createMode && (
             <form onSubmit={submitCreate} className="flex items-center gap-1.5">
               <Input
+                key={createMode}
                 aria-label={createMode === "directory" ? "새 폴더 경로" : "새 파일 경로"}
                 value={createPath}
                 onChange={(e) => setCreatePath(e.target.value)}
@@ -1089,6 +1090,7 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
           {renameTarget && (
             <form onSubmit={submitRename} className="flex items-center gap-1.5">
               <Input
+                key={renameTarget.path}
                 aria-label="새 경로"
                 value={renameTo}
                 onChange={(e) => setRenameTo(e.target.value)}
