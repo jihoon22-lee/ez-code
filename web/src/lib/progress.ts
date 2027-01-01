@@ -239,6 +239,28 @@ export function remarksOf(s: ProgressSummary): Remark[] {
   return out;
 }
 
+/** The last run failed. Whether the user has seen that changes nothing about it. */
+export function runFailed(s: ProgressSummary): boolean {
+  return (s.state === "failed" || s.state === "idle") && s.outcome === "failed" && !unprepared(s);
+}
+
+/**
+ * Whether the line above the composer has something to say. At rest it is why
+ * the last run failed, and nothing else. Some things are told close by
+ * already: a preparation by its strip, the usage limit by a line of its own,
+ * and a run that was cut at the end of the conversation.
+ */
+export function lineShows(s: ProgressSummary): boolean {
+  if (unprepared(s) || s.wait?.kind === "limit") return false;
+  if (runFailed(s)) return s.limit === undefined;
+  return s.state === "working" || s.state === "reply" || s.state === "waiting";
+}
+
+/** What of the agent's plan is still to do. */
+export function planLeft(s: ProgressSummary): number {
+  return s.plan ? s.plan.total - s.plan.done : 0;
+}
+
 /** The step of the plan the session is at, or the next one. */
 export function planStep(plan: ProgressPlan): string {
   return plan.current || plan.next || "";

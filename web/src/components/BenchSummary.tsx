@@ -1,8 +1,8 @@
 import { ChartColumn, ExternalLink, RefreshCw } from "lucide-react";
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useState, type ReactElement } from "react";
 import { api, ApiError } from "../lib/api";
 import {
-  benchGroup, benchOrigin, benchQuery, benchStates, matchingRows, newBenchLink, sessionBenchThinking,
+  benchGroup, benchOrigin, benchQuery, benchStates, matchingRows, newBenchLink,
   type BenchResponse, type BenchResult,
 } from "../lib/bench";
 import { formatLatencyMs, formatTokPerSec } from "../lib/performance";
@@ -71,16 +71,11 @@ function BenchCard({ row, origin }: { row: BenchResult; origin: string | null })
   );
 }
 
-interface Props {
-  provider: Provider;
-  model: string;
-  thinking?: string;
-  existingSession?: boolean;
-}
-
-export const BenchSummary = memo(function BenchSummary({ provider, model, thinking: variant = "", existingSession }: Props) {
-  const thinking = existingSession ? sessionBenchThinking(provider, model, variant) : variant;
-  const [open, setOpen] = useState(false);
+/**
+ * What the connected benchmarks say of a model. Nothing while there is no
+ * connection, and nothing is asked while it is not `wanted`.
+ */
+export function useBench(provider: Provider, model: string, thinking: string, wanted = true) {
   const [retry, setRetry] = useState(0);
   const [config, setConfig] = useState<{ attempt: number; data: BenchResponse }>();
   const status = config?.data;
@@ -89,7 +84,7 @@ export const BenchSummary = memo(function BenchSummary({ provider, model, thinki
   const key = JSON.stringify([query, provider.version, provider.epoch, retry]);
   useEffect(() => {
     const { stream } = useAppStore.getState();
-    if (!retry && disabledConnections.has(stream)) return;
+    if (!wanted || (!retry && disabledConnections.has(stream))) return;
     const controller = new AbortController();
     void api<BenchResponse>(endpoint + "status", { signal: controller.signal, timeoutMs: 3000 }).then((data) => {
       if (controller.signal.aborted) return;
@@ -105,10 +100,10 @@ export const BenchSummary = memo(function BenchSummary({ provider, model, thinki
       setConfig({ attempt: retry, data: { state: "offline", enabled: false, port: 0, api_version: 1, results: [], cached: false, queriedAt: null } });
     });
     return () => controller.abort();
-  }, [retry]);
+  }, [retry, wanted]);
 
   useEffect(() => {
-    if (config?.attempt !== retry || !status?.enabled || !query) return;
+    if (!wanted || config?.attempt !== retry || !status?.enabled || !query) return;
     const controller = new AbortController();
     void api<BenchResponse>(endpoint + "results?" + query, { signal: controller.signal, timeoutMs: 3500 }).then((data) => {
       if (!controller.signal.aborted) setAnswer({ key, data });
@@ -119,26 +114,36 @@ export const BenchSummary = memo(function BenchSummary({ provider, model, thinki
       }
     });
     return () => controller.abort();
-  }, [key, query, status, config?.attempt, retry]);
+  }, [key, query, status, config?.attempt, retry, wanted]);
 
   const data = answer?.key === key ? answer.data : status;
-  if (!data || data.state === "disabled") return null;
+  if (!wanted || !data || data.state === "disabled") return null;
   const rows = matchingRows(query, data);
   const state = data.enabled && !query ? "invalid_selection" : data.state === "ok" && !rows.length ? "incompatible" : data.state;
   const origin = data.enabled && (state === "ok" || state === "empty") ? benchOrigin(window.location, data.port) : null;
   const summary = rows.length > 1 ? `${rows.length}개` : rows.length === 1 ? score(rows[0]) : benchStates[state];
-  const trigger = (
-    <button type="button" data-bench-summary={state} aria-label="벤치마크 요약" aria-description={summary}
-      title={`벤치마크 · ${summary}`}
-      className="inline-flex h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-md border border-accent/25 bg-accent/10 px-2 text-[12px] font-medium text-accent hover:bg-accent/15">
-      <ChartColumn size={13} /> 벤치 · {summary}
-    </button>
-  );
+  const again = () => setRetry((n) => n + 1);
+  return {
+    state, summary, rows, origin, data, again,
+    /** On the way to the results: older ones are asked for again. */
+    freshen: () => { if (data.queriedAt && Date.now() - data.queriedAt >= 30_000) again(); },
+  };
+}
+
+type Bench = NonNullable<ReturnType<typeof useBench>>;
+
+export function BenchDialog({ bench, provider, model, thinking, trigger, open, onOpenChange }: {
+  bench: Bench;
+  provider: Provider;
+  model: string;
+  thinking: string;
+  trigger?: ReactElement;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const { state, rows, origin, data, again } = bench;
   return (
-    <Modal trigger={trigger} open={open} onOpenChange={(next) => {
-      if (next && data.queriedAt && Date.now() - data.queriedAt >= 30_000) setRetry((n) => n + 1);
-      setOpen(next);
-    }} title="벤치마크 결과" className="max-w-xl">
+    <Modal trigger={trigger} open={open} onOpenChange={onOpenChange} title="벤치마크 결과" className="max-w-xl">
       <div className="space-y-3 wrap-anywhere text-[12px] text-dim">
         <div>
           <p className="text-[14px] font-semibold text-text">{provider.name || provider.id} · {model}</p>
@@ -148,7 +153,7 @@ export const BenchSummary = memo(function BenchSummary({ provider, model, thinki
           {origin && <a data-bench-new href={newBenchLink(origin, provider.id, model, thinking)} target="_blank" rel="noopener noreferrer" className={linkClass}>
             이 설정으로 벤치마크 <ExternalLink size={12} />
           </a>}
-          <button type="button" className={linkClass + " cursor-pointer"} onClick={() => setRetry((n) => n + 1)}>
+          <button type="button" className={linkClass + " cursor-pointer"} onClick={again}>
             <RefreshCw size={12} /> 다시 조회
           </button>
         </div>
@@ -158,5 +163,32 @@ export const BenchSummary = memo(function BenchSummary({ provider, model, thinki
         {rows.length > 0 && <p>조건별 최신 결과입니다. — 표시는 측정값이 없는 항목입니다.</p>}
       </div>
     </Modal>
+  );
+}
+
+/** For a session that is not there yet. An open one has this in the menu of its model (composer/ModelMenu.tsx). */
+export const BenchSummary = memo(function BenchSummary({ provider, model, thinking = "" }: {
+  provider: Provider;
+  model: string;
+  thinking?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const bench = useBench(provider, model, thinking);
+  if (!bench) return null;
+  const { state, summary, freshen } = bench;
+  const trigger = (
+    <button type="button" data-bench-summary={state} aria-label="벤치마크 요약" aria-description={summary}
+      title={`벤치마크 · ${summary}`}
+      className="inline-flex h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-md border border-accent/25 bg-accent/10 px-2 text-[12px] font-medium text-accent hover:bg-accent/15">
+      <ChartColumn size={13} /> 벤치 · {summary}
+    </button>
+  );
+  return (
+    <BenchDialog bench={bench} provider={provider} model={model} thinking={thinking} trigger={trigger} open={open}
+      onOpenChange={(next) => {
+        if (next) freshen();
+        setOpen(next);
+      }}
+    />
   );
 });

@@ -23,14 +23,14 @@ function useStep(): [busy: boolean, run: (trouble: string, step: () => Promise<u
   ];
 }
 
-/** Part of the bar above the composer while the limit stands in the way. */
+/** Above the composer while the limit stands in the way. */
 export function LimitLine({ sessionKey, summary }: { sessionKey: string; summary: ProgressSummary & { limit: number } }) {
   const { data } = useSessionResume(sessionKey);
   const [busy, run] = useStep();
   const planned = summary.wait?.kind === "limit" ? summary.wait.until : undefined;
   const over = useTimeText((now) => (summary.limit <= now ? "over" : "")) !== "";
   return (
-    <div data-session-limit className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border px-3 py-2 last:border-b-0">
+    <div data-session-limit className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-1.5 py-1.5">
       <span className="flex min-w-0 flex-1 basis-56 items-center gap-2 text-text">
         <CalendarClock size={13} aria-hidden className="shrink-0 text-dim" />
         <span className="min-w-0 break-words">

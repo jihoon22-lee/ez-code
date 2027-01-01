@@ -70,22 +70,25 @@ for (const [size, viewport] of [
       await page.goto(`${base}/?session=${encodeURIComponent(key)}`);
       const pane = page.locator(`[data-session-key="${key}"]`);
       await expect(pane).toBeVisible();
-      return { pane, bar: pane.locator("[data-session-bar]"), composer: pane.getByRole("textbox").last() };
+      return { pane, line: pane.locator("[data-progress-line]"), composer: pane.getByRole("textbox").last() };
     };
 
     // Its plan and what it asks before it changes a file. During a run it takes nothing more.
     const work = await open(await start("제한 시간 바꾸기", "work 제한 시간을 30초로 바꿔 주세요"));
-    await expect(work.bar).toHaveAttribute("data-session-bar", "reply", { timeout: 30_000 });
+    await expect(work.line).toHaveAttribute("data-progress-line", "reply", { timeout: 30_000 });
     await expect(work.pane).toContainText("+timeout=30");
     await expect(work.pane).toContainText("CLI 규칙으로 허용 → CLI의 ‘Always allow edits in");
-    await expect(work.pane).toContainText("이 CLI는 실행 중에 지시를 더 받지 않습니다");
-    await expect(work.pane.getByRole("button", { name: "작업 중 즉시 지시" })).toHaveCount(0);
+    await work.pane.getByRole("button", { name: "보내는 방식: 대기" }).click();
+    const now = page.locator('[data-menu-id="send-steer"]');
+    await expect(now).toContainText("이 CLI는 실행 중에 지시를 더 받지 않습니다");
+    await expect(now).toBeDisabled();
+    await page.keyboard.press("Escape");
     expect(await fits(page)).toBe(true);
     await shot(page, `${size}-3-approval.png`);
     await work.pane.getByRole("button", { name: /^이번만 허용/ }).click();
     await expect(work.pane).toContainText("제한 시간을 30초로 바꾸고 내용을 확인했습니다.", { timeout: 30_000 });
     // Only what it offers can be chosen.
-    await expect(work.pane.getByRole("button", { name: model, exact: true })).toHaveCount(plain ? 0 : 1);
+    await expect(work.pane.locator(`button[data-model="${model}"]`)).toHaveCount(plain ? 0 : 1);
     await shot(page, `${size}-4-done.png`);
 
     // A change of many lines is there whole. Refused, it is not made.
@@ -107,7 +110,7 @@ for (const [size, viewport] of [
 
     // What is written during a run waits for its end, here the user's stop.
     const wait = await open(await start("로그 보기", "wait 로그를 지켜봐 주세요"));
-    await expect(wait.bar).toHaveAttribute("data-session-bar", "working", { timeout: 30_000 });
+    await expect(wait.line).toHaveAttribute("data-progress-line", "working", { timeout: 30_000 });
     await wait.composer.fill("안녕하세요");
     await wait.composer.press("Enter");
     await expect(wait.pane.locator("[data-queue-phase]")).toContainText("안녕하세요");

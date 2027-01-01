@@ -28,6 +28,7 @@ import { CopyDialogs } from "./CopyDialogs";
 import { CompactionConfirm } from "./SessionActivity";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { useToolsWorkspace } from "../store/use-tools-workspace";
+import { useChangeCount } from "../store/workspace-git";
 import { useIsDesktop } from "../ui/use-is-desktop";
 import { closesOverlay, keepTabInside, useOverlayFocus } from "../ui/overlay";
 import { DashboardView } from "./DashboardView";
@@ -587,13 +588,7 @@ export function AppShell() {
                 showConversation();
               }}
             />
-            <MobileNavTab
-              icon={<GitCompareArrows size={18} />}
-              label="변경"
-              active={mobileToolsOpen && rightTab === "git"}
-              disabled={projects.length === 0}
-              onClick={() => openMobileTool("git")}
-            />
+            <ChangesNavTab active={mobileToolsOpen && rightTab === "git"} disabled={projects.length === 0} onClick={() => openMobileTool("git")} />
             <MobileNavTab
               icon={<Terminal size={18} />}
               label="터미널"
@@ -757,11 +752,20 @@ export function AppShell() {
   );
 }
 
+/** The tool for the changes, with how many files have any. */
+function ChangesNavTab(props: { active: boolean; disabled: boolean; onClick: () => void }) {
+  const { workspace } = useToolsWorkspace();
+  const changes = useChangeCount(workspace?.id ?? "");
+  return <MobileNavTab icon={<GitCompareArrows size={18} />} label="변경" count={changes?.count} says={changes && `커밋하지 않은 파일 ${changes.says}`} {...props} />;
+}
+
 function MobileNavTab({
   icon,
   label,
   active,
   badge,
+  count,
+  says,
   disabled,
   onClick,
 }: {
@@ -769,6 +773,10 @@ function MobileNavTab({
   label: string;
   active?: boolean;
   badge?: number;
+  /** A number after the name, for something that does not wait for the user. */
+  count?: string;
+  /** What that number says, for who cannot see it. */
+  says?: string;
   disabled?: boolean;
   onClick: () => void;
 }) {
@@ -795,7 +803,11 @@ function MobileNavTab({
           </span>
         )}
       </span>
-      <span className="text-[12px] font-medium leading-none">{label}</span>
+      <span className="text-[12px] font-medium leading-none whitespace-nowrap">
+        {label}
+        {count && <span aria-hidden className="tabular-nums"> {count}</span>}
+      </span>
+      {says && <span className="sr-only">{says}</span>}
     </button>
   );
 }

@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import type { Project, StateSnapshot } from "../src/lib/types";
 import { createNativeChild } from "./native-children";
 import { PANE_TERMS } from "../src/lib/pane-terms";
+import { sessionMenu } from "./session-page";
 import { endSearch, searchList } from "./sidebar-page";
 
 function controlModel(action: "hold" | "release") {
@@ -273,8 +274,7 @@ test("panes own their tabs, restore after reload and nest sub-agent sessions", a
   await right.locator(`[data-session-key="${d}"] textarea`).fill("패널을 닫아도 남는 초안");
   // It lives in the ⋯ menu (no look-alike icon next to the tools toggle).
   await expect(right.getByRole("button", { name: new RegExp(PANE_TERMS.closeSplit.split(" ")[0]) })).toHaveCount(0);
-  await right.getByRole("button", { name: "탭 작업" }).click();
-  await page.getByRole("menuitem", { name: new RegExp(PANE_TERMS.closeSplit.split(" ")[0]) }).click();
+  await sessionMenu(right, "탭", PANE_TERMS.closeSplit);
   await expect(right).toHaveCount(0);
   const single = page.getByRole("group", { name: "세션 패널" });
   await expect(tabs(single)).toHaveCount(3);
@@ -288,10 +288,12 @@ test("panes own their tabs, restore after reload and nest sub-agent sessions", a
   await expect(tabs(left)).toHaveCount(2);
   await expect(tabs(right)).toHaveCount(1);
 
-  // Mobile has no split: one pane whose strip lists both panes' tabs.
+  // Mobile has no split: one pane whose line leads to the tabs of both.
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(left).toHaveCount(0);
   await expect(right).toHaveCount(0);
-  await expect(tabs(page.getByRole("group", { name: "세션 패널" }))).toHaveCount(3);
+  await page.getByRole("group", { name: "세션 패널" }).getByRole("button", { name: "열린 탭 3개" }).click();
+  await expect(page.locator('[data-menu-id^="tab-"]')).toHaveCount(3);
+  await page.keyboard.press("Escape");
   await shot("mobile-panes-dark");
 });

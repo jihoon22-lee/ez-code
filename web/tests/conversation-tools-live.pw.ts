@@ -64,17 +64,17 @@ test("두 OpenCode V2 세션의 대화 전송, 큐 및 우측 도구 컨텍스�
     const pane = page.locator(`[data-session-key="${key}"]`);
     await expect(pane).toBeVisible();
 
-    const composer = pane.locator('textarea[placeholder*="메시지"]');
+    const composer = pane.locator("textarea");
     const controlModel = (action: "hold" | "release") => execFileSync("python3", ["-c",
       `from instance import daemon_request; assert daemon_request("/ipc/test-model/${action}", method="POST")[0] < 300`],
       { cwd: resolve("../scripts") });
     controlModel("hold");
     try {
       await composer.fill("첫 번째 작업");
-      await pane.getByRole("button", { name: "메시지 전송" }).click();
+      await pane.getByRole("button", { name: "메시지 보내기" }).click();
       await expect(pane.getByRole("button", { name: "중단", exact: true })).toBeVisible();
       await composer.fill("대기열 후속 작업");
-      await pane.getByRole("button", { name: "메시지 전송" }).click();
+      await pane.getByRole("button", { name: "메시지 보내기" }).click();
       await expect(pane.getByText("대기 중인 후속 요청 (1)")).toBeVisible();
       const reconnected = page.waitForRequest(req => {
         const url = new URL(req.url());
@@ -135,7 +135,7 @@ test("스트림이 끊긴 동안 바뀐 Git 상태가 재연결 뒤 Git 도구�
   if (!(await tools.isVisible())) await page.getByRole("button", { name: "우측 도구", exact: true }).click();
   await tools.getByRole("tab", { name: "변경", exact: true }).click();
   await expect(tools.getByText("before.txt", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
-  await expect(pane.getByText("1개 파일 변경됨")).toBeVisible();
+  await expect(pane.locator("[data-change-chip]")).toHaveText("변경 1");
 
   const reconnected = page.waitForRequest((req) => {
     const url = new URL(req.url());
@@ -151,7 +151,7 @@ test("스트림이 끊긴 동안 바뀐 Git 상태가 재연결 뒤 Git 도구�
 
   // No refresh button is pressed.
   await expect(tools.getByText("while-away.txt", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
-  await expect(pane.getByText("2개 파일 변경됨")).toBeVisible({ timeout: 30_000 });
+  await expect(pane.locator("[data-change-chip]")).toHaveText("변경 2", { timeout: 30_000 });
   expect(complaints).toEqual([]);
 });
 
@@ -191,7 +191,7 @@ test("실행 중이라 거절된 일반 프롬프트는 대기열로 가서 한 
    * is out.
    */
   const refuseNextPrompt = async (key: string, code: string | null, before?: () => Promise<void>) => {
-    const sentence = "세션이 실행 중입니다. 대기열에 넣거나 즉시 전달로 보내세요.";
+    const sentence = "세션이 실행 중입니다. 대기열에 넣거나 ‘지금 전달’로 보내세요.";
     let refused = 0;
     await page.route("**/api/sessions/" + encodeURIComponent(key) + "/prompt", async (route) => {
       if (refused++ > 0) return route.continue();
@@ -206,10 +206,10 @@ test("실행 중이라 거절된 일반 프롬프트는 대기열로 가서 한 
   await page.reload();
   await page.getByText("거절 뒤 대기열").first().click();
   let pane = page.locator(`[data-session-key="${named}"]`);
-  let composer = pane.locator('textarea[placeholder*="메시지"]');
+  let composer = pane.locator("textarea");
   const refusals = await refuseNextPrompt(named, "session-running");
   await composer.fill("거절된 뒤 대기열로 갈 요청");
-  await pane.getByRole("button", { name: "메시지 전송" }).click();
+  await pane.getByRole("button", { name: "메시지 보내기" }).click();
   await expect(page.getByText("대기열에 추가했습니다")).toBeVisible();
   await expect(page.getByText("세션이 실행 중이어서 끝난 뒤에 보냅니다.")).toBeVisible();
   await expect(composer).toHaveValue("");
@@ -224,12 +224,12 @@ test("실행 중이라 거절된 일반 프롬프트는 대기열로 가서 한 
   await page.reload();
   await page.getByText("코드 없는 거절").first().click();
   pane = page.locator(`[data-session-key="${unnamed}"]`);
-  composer = pane.locator('textarea[placeholder*="메시지"]');
+  composer = pane.locator("textarea");
   await refuseNextPrompt(unnamed, null);
   await composer.fill("입력창에 남을 요청");
-  await pane.getByRole("button", { name: "메시지 전송" }).click();
+  await pane.getByRole("button", { name: "메시지 보내기" }).click();
   await expect(page.getByText("전송 실패", { exact: true })).toBeVisible();
-  await expect(page.getByText("세션이 실행 중입니다. 대기열에 넣거나 즉시 전달로 보내세요.", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("세션이 실행 중입니다. 대기열에 넣거나 ‘지금 전달’로 보내세요.", { exact: true }).first()).toBeVisible();
   await expect(page.getByText("대기열에 추가했습니다")).toHaveCount(0);
   await expect(composer).toHaveValue("입력창에 남을 요청");
   expect(await userTexts(unnamed)).toEqual([]);
@@ -240,15 +240,15 @@ test("실행 중이라 거절된 일반 프롬프트는 대기열로 가서 한 
   await page.reload();
   await page.getByText("거절 중에 쓴 글").first().click();
   pane = page.locator(`[data-session-key="${typing}"]`);
-  composer = pane.locator('textarea[placeholder*="메시지"]');
+  composer = pane.locator("textarea");
   const typed = composer;
   await refuseNextPrompt(typing, "session-running", async () => {
     await expect(typed).toHaveValue("");
     await typed.fill("그 사이에 새로 쓴 글");
   });
   await composer.fill("거절될 요청");
-  await pane.getByRole("button", { name: "메시지 전송" }).click();
-  await expect(page.getByText("세션이 실행 중입니다. 대기열에 넣거나 즉시 전달로 보내세요.", { exact: true }).first()).toBeVisible();
+  await pane.getByRole("button", { name: "메시지 보내기" }).click();
+  await expect(page.getByText("세션이 실행 중입니다. 대기열에 넣거나 ‘지금 전달’로 보내세요.", { exact: true }).first()).toBeVisible();
   await expect(composer).toHaveValue("그 사이에 새로 쓴 글");
   await expect(page.getByText("대기열에 추가했습니다")).toHaveCount(0);
   expect(await userTexts(typing)).toEqual([]);

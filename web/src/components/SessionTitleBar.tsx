@@ -1,23 +1,32 @@
-// The line below the tabs: where the session works, the task it was given and
-// its menu. On top of that menu stands what it does with the conversation
-// below; the rest is the menu the session has everywhere.
-import { Fragment, memo, useMemo, useRef, useState, type FormEvent, type RefObject } from "react";
-import { Check, MoreHorizontal, PanelRight } from "lucide-react";
-import { buildSessionMenu, titleEntries, type TitleActions } from "../lib/menus/session-menus";
+// The line above a conversation: where the session works, the task it was given,
+// what has changed there and its menu. A phone has no strip of tabs: there the
+// line names the tab and has the way to the others, and the task is in the menu.
+// On top of that menu stands what it does with the conversation below and its
+// tab; the rest is the menu the session has everywhere.
+import { Fragment, memo, useEffect, useMemo, useRef, useState, type FormEvent, type RefObject } from "react";
+import { Check, MoreHorizontal } from "lucide-react";
+import { buildSessionMenu, titleEntries, titleTabEntries, type TitleActions } from "../lib/menus/session-menus";
+import { planLeft } from "../lib/progress";
 import { protocolOf } from "../lib/provider-protocols";
+import { getSessionForest } from "../lib/session-forest";
 import { isImeEnter } from "../lib/shortcuts";
 import type { Session } from "../lib/types";
-import { cn, sessionPlace } from "../lib/utils";
+import { sessionPlace } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
+import { progressOf } from "../store/progress";
 import { renameSession } from "../store/session-actions";
 import { sessionMenuActions, sessionMenuState } from "../store/session-menu";
+import { tabState, takesOver } from "../store/session-tabs";
 import { useUI } from "../store/ui-store";
+import { useSessionTasks } from "../store/work";
 import { ActionMenu, afterMenu } from "../ui/action-menu";
 import { Button } from "../ui/primitives";
 import { useIsDesktop } from "../ui/use-is-desktop";
+import { ChangeChip } from "./flow/ChangeChip";
+import { PHONE_LINE, PhoneTab, PhoneTabs } from "./PhoneTabs";
 import { useSessionGrants } from "./ProjectBoundary";
 import { SessionFacts, UNTITLED } from "./SessionRow";
-import { SessionTaskChip } from "./work/SessionTaskChip";
+import { SessionTaskChip, taskEntries } from "./work/SessionTaskChip";
 
 /** Key handling of the session title input; Enter submits the form natively. */
 export function titleKeyDown(
@@ -28,9 +37,6 @@ export function titleKeyDown(
   if (e.key === "Enter" && isImeEnter(e)) e.preventDefault();
   else if (e.key === "Escape") stop();
 }
-
-const ICON_BUTTON =
-  "touch-hit h-24px w-24px max-md:h-32px max-md:w-32px pointer-coarse:h-32px pointer-coarse:w-32px inline-flex items-center justify-center rounded-md text-dim hover:text-text hover:bg-panel2 data-[state=open]:text-text data-[state=open]:bg-panel2 cursor-pointer shrink-0";
 
 export const SessionTitleBar = memo(function SessionTitleBar({
   session,
@@ -54,28 +60,47 @@ export const SessionTitleBar = memo(function SessionTitleBar({
   const renaming = useUI((s) => s.renamingKey === session.key);
   const isDesktop = useIsDesktop();
   const tree = useAppStore((s) => Boolean(protocolOf(s.providers.find((p) => p.id === session.provider)?.protocol).keepsTree));
+  // A sub-agent is shown in the tab of the session that sent it.
+  const tab = useAppStore((s) => getSessionForest(s.listed).rootOf(session.key));
+  const tasks = useSessionTasks(session.key);
   const grants = useSessionGrants(session.key);
+  const layout = useUI((s) => s.layout);
+  useEffect(() => {
+    if (takesOver("menu", tab)) menuButton.current?.focus({ preventScroll: true });
+  }, [layout, tab, menuButton]);
 
   const items = () => {
     const state = sessionMenuState(session.key, "tab", isDesktop);
     if (!state) return [];
-    return buildSessionMenu(
-      state,
-      // The name is changed in this line, not in a dialog.
-      { ...sessionMenuActions(session.key, "tab"), rename: afterMenu(() => useUI.getState().startRename(session.key)) },
-      titleEntries({ planOpen, left, selecting, tree, grants: grants.count }, { ...conversation, grants: grants.show }),
-    );
+    const at = tabState(tab, isDesktop);
+    const head = [
+      ...titleEntries({ planOpen, left: left + planLeft(progressOf(session.key)), selecting, tree, grants: grants.count }, { ...conversation, grants: grants.show }),
+      ...(at ? titleTabEntries(at.place, at.actions) : []),
+    ];
+    if (!isDesktop && tasks.length > 0) {
+      // What the line has on a wide screen. The tasks are not listed a second time below.
+      head.push("separator", ...taskEntries(tasks));
+      if (state.tasks) state.tasks = { ...state.tasks, own: state.tasks.own.filter((own) => !tasks.some((t) => t.id === own.id)) };
+    }
+    // The name is changed in this line, not in a dialog.
+    return buildSessionMenu(state, { ...sessionMenuActions(session.key, "tab"), rename: afterMenu(() => useUI.getState().startRename(session.key)) }, head);
   };
 
   return (
-    <div data-session-title className="h-[38px] max-md:h-[44px] pointer-coarse:h-[44px] pl-4 pr-2 flex items-center gap-2 max-md:gap-[12px] pointer-coarse:gap-[12px] shrink-0">
+    <div data-session-title className={isDesktop ? "h-[38px] pointer-coarse:h-[44px] pl-4 pr-2 flex items-center gap-2 pointer-coarse:gap-[12px] shrink-0" : `${PHONE_LINE} gap-[6px] pr-[6px]`}>
       {renaming ? (
         <TitleForm key={session.key} session={session} leave={() => menuButton.current?.focus()} />
-      ) : (
+      ) : isDesktop ? (
         <>
           <Place session={session} />
           <span className="flex-1" />
           <SessionTaskChip sessionKey={session.key} />
+          <ChangeChip session={session} />
+        </>
+      ) : (
+        <>
+          <PhoneTab sessionKey={tab} items={items} />
+          <PhoneTabs activeKey={tab} />
         </>
       )}
       <ActionMenu
@@ -83,14 +108,18 @@ export const SessionTitleBar = memo(function SessionTitleBar({
         header={session.title || UNTITLED}
         detail={<SessionFacts sessionKey={session.key} />}
         trigger={
-          <button ref={menuButton} type="button" data-session-menu aria-label="세션 메뉴" title="세션 메뉴" className={ICON_BUTTON}>
+          <button
+            ref={menuButton}
+            type="button"
+            data-session-menu
+            aria-label="세션 메뉴"
+            title="세션 메뉴"
+            className="touch-hit h-24px w-24px max-md:h-32px max-md:w-32px pointer-coarse:h-32px pointer-coarse:w-32px inline-flex items-center justify-center rounded-md text-dim hover:text-text hover:bg-panel2 data-[state=open]:text-text data-[state=open]:bg-panel2 cursor-pointer shrink-0"
+          >
             <MoreHorizontal size={15} />
           </button>
         }
       />
-      <button type="button" aria-label="도구 열기" title="도구 열기" onClick={() => useUI.getState().setMobileToolsOpen(true)} className={cn(ICON_BUTTON, "md:hidden")}>
-        <PanelRight size={15} />
-      </button>
       {grants.dialog}
     </div>
   );
@@ -136,7 +165,7 @@ function TitleForm({ session, leave }: { session: Session; leave: () => void }) 
     if (await renameSession(session, title)) done();
   }
   return (
-    <form ref={form} onSubmit={(e) => void save(e)} className="flex items-center gap-1 min-w-0 flex-1">
+    <form ref={form} onSubmit={(e) => void save(e)} className="flex items-center gap-1 max-md:pl-2 min-w-0 flex-1">
       <input
         value={title}
         onChange={(e) => setTitle(e.target.value)}
@@ -149,7 +178,7 @@ function TitleForm({ session, leave }: { session: Session; leave: () => void }) 
         aria-label="세션 이름"
         className="h-24px max-md:h-32px pointer-coarse:h-32px px-2 rounded-md bg-bg border border-accent text-13 text-text outline-none w-full max-w-[420px] min-w-0"
       />
-      <Button type="submit" size="24" className="touch-hit" onMouseDown={(e) => e.preventDefault()} aria-label="제목 저장">
+      <Button type="submit" size="24" className="touch-hit max-md:h-32px max-md:min-w-[44px] pointer-coarse:h-32px pointer-coarse:min-w-[44px]" onMouseDown={(e) => e.preventDefault()} aria-label="제목 저장">
         <Check size={13} />
       </Button>
     </form>

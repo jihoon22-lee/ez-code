@@ -6,12 +6,11 @@
       "세션 줄",
       "승인 카드",
       "위쪽 줄",
-      "입력창 위 줄",
       "탭"
     ],
-    "controls": 86
+    "controls": 77
   },
   "phone": {
-    "composer": 198
+    "composer": 80
   }
 }

@@ -292,7 +292,7 @@ test("알림의 닫기 버튼은 44×44 터치 영역을 가진다", async ({ pa
   await expect(host.getByText("전송 실패")).toBeHidden();
 });
 
-test("휴대폰의 알림은 세션 탭 줄과 머리글을 가리지 않는다", async ({ page }) => {
+test("휴대폰의 알림은 머리글과 대화 위의 줄을 가리지 않는다", async ({ page }) => {
   test.skip(process.env.EZ_CODE_TEST_MOBILE !== "1", "Run scripts/test-stack experience");
   await open(page);
   const host = await failedSend(page);
@@ -300,16 +300,18 @@ test("휴대폰의 알림은 세션 탭 줄과 머리글을 가리지 않는다"
   const covered = await page.evaluate((toastRect) => {
     const inside = (r: DOMRect) =>
       r.left < toastRect.x + toastRect.width && r.right > toastRect.x && r.top < toastRect.y + toastRect.height && r.bottom > toastRect.y;
-    return Array.from(document.querySelectorAll('header button, [role="tablist"] button, [role="tab"]'))
+    return Array.from(document.querySelectorAll("header button, [data-session-title] button"))
       .filter((el) => inside(el.getBoundingClientRect()))
       .map((el) => el.getAttribute("aria-label") ?? (el.textContent ?? "").trim().slice(0, 20));
   }, toast);
   expect(covered, "controls under the notification").toEqual([]);
-  // Each tab can still be tapped: what is at its centre is the tab, not the notification.
-  for (const tab of await page.getByRole("tab").all()) {
-    const rect = (await tab.boundingBox())!;
+  // The others can still be tapped: what is at its centre is the button, not the notification.
+  const line = page.locator("[data-session-title] button");
+  await expect(line).toHaveCount(3);
+  for (const button of await line.all()) {
+    const rect = (await button.boundingBox())!;
     const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("[data-toast-host]") !== null, [rect.x + rect.width / 2, rect.y + rect.height / 2]);
-    expect(hit, "a tab under the notification").toBe(false);
+    expect(hit, "a button under the notification").toBe(false);
   }
 });
 
@@ -346,9 +348,9 @@ test("화면 선택과 목록 필터는 서로를 바꾸지 않고, 다시 불�
 test.describe("터치로 비활성 탭 조작", () => {
   test.use({ hasTouch: true });
 
-  test("탭 목록 밖의 동작 버튼이 옆 탭으로 전환하지 않고 해당 탭을 닫는다", async ({ page }) => {
+  test("태블릿: 탭 목록 밖의 동작 버튼이 옆 탭으로 전환하지 않고 해당 탭을 닫는다", async ({ page }) => {
     test.skip(process.env.EZ_CODE_TEST_MOBILE !== "1", "Run scripts/test-stack experience");
-    await open(page);
+    await open(page, { width: 1024, height: 768 });
     const strip = page.getByRole("tablist", { name: "세션 탭" });
     await expect(strip.getByRole("button")).toHaveCount(0);
     const current = strip.getByRole("tab", { name: /Session alpha/ });
@@ -357,6 +359,31 @@ test.describe("터치로 비활성 탭 조작", () => {
     await page.getByRole("menuitem", { name: "탭 닫기", exact: true }).tap();
     await expect(strip.getByRole("tab", { name: /Session beta/ })).toHaveCount(0);
     await expect(current).toHaveAttribute("aria-selected", "true");
+  });
+
+  test("휴대폰: 탭 목록에서 고르고, 이름을 길게 누르면 그 탭의 메뉴가 열린다", async ({ page, browserName }) => {
+    test.skip(process.env.EZ_CODE_TEST_MOBILE !== "1", "Run scripts/test-stack experience");
+    await open(page);
+    await page.getByRole("button", { name: "열린 탭 3개" }).tap();
+    await page.locator('[data-menu-id="tab-s-beta"]').tap();
+    const name = page.locator('[data-session-title] [data-open-session="s-beta"]');
+    await expect(name).toHaveText("Session beta");
+    const at = (await name.boundingBox())!;
+    const [x, y] = [at.x + 60, at.y + at.height / 2];
+    if (browserName === "chromium") {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      await page.waitForTimeout(900);
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    } else {
+      // The others cannot be sent a touch that lasts: they get the event it begins with.
+      await name.dispatchEvent("pointerdown", { pointerType: "touch", isPrimary: true, clientX: x, clientY: y });
+    }
+    await expect(page.getByRole("menuitem", { name: "탭 닫기", exact: true })).toBeVisible();
+    // The press that opened it was not one on the name, which shows the list.
+    await expect(page.getByRole("dialog", { name: "프로젝트와 세션" })).toHaveCount(0);
+    await page.getByRole("menuitem", { name: "탭 닫기", exact: true }).tap();
+    await expect(page.getByRole("button", { name: "열린 탭 2개" })).toBeVisible();
   });
 });
 

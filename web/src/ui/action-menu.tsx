@@ -98,15 +98,19 @@ function SourceBody({ parts, items }: { parts: MenuParts; items: MenuSource }) {
 /**
  * What stands below the name of an entry. It follows the state, in the room the
  * menu opened with: were a line to come or go, every entry below would move, and
- * a press would choose another one than the pointer was on. A reason that comes
+ * a press would choose another one than the pointer was on. So what was there
+ * still takes its room, unseen, behind what is there now. A reason that comes
  * later is in the entry's tooltip.
  */
 function Lines({ lines }: { lines: (string | false | undefined)[] }) {
   const now = lines.filter((line): line is string => Boolean(line));
   const [opened] = useState(now);
-  return opened.map((was, i) => now[i]
-    ? <span key={i} className="block max-w-[320px] text-[12px] text-dim whitespace-normal">{now[i]}</span>
-    : <span key={i} aria-hidden data-held={was} className="block max-w-[320px] text-[12px] whitespace-normal invisible before:content-[attr(data-held)]" />);
+  return opened.map((was, i) => (
+    <span key={i} className="grid max-w-[320px] text-12 text-dim whitespace-normal">
+      {now[i] !== was && <span aria-hidden data-held={was} className="[grid-area:1/1] invisible before:content-[attr(data-held)]" />}
+      {now[i] && <span className="[grid-area:1/1]">{now[i]}</span>}
+    </span>
+  ));
 }
 
 function SubmenuName({ node }: { node: MenuSubmenu }) {
@@ -196,6 +200,8 @@ function EntryRow({ parts, entry }: { parts: MenuParts; entry: MenuEntry }) {
   // Key hints mean nothing on a touch screen; a status such as "보는 중" stays.
   const hint = entry.shortcut && (entry.current || !coarsePointer()) ? entry.shortcut : undefined;
   const toggle = entry.checked !== undefined;
+  // One that says in words that it is the current one needs no mark.
+  const marked = entry.checked || (entry.current && !entry.shortcut);
   const Row = toggle ? parts.CheckboxItem : parts.Item;
   const props = toggle ? { checked: entry.checked, onCheckedChange: () => entry.onSelect() } : { onSelect: entry.onSelect };
   return (
@@ -214,7 +220,7 @@ function EntryRow({ parts, entry }: { parts: MenuParts; entry: MenuEntry }) {
         <Lines lines={[entry.detail, entry.disabled && entry.reason]} />
       </span>
       {hint && <span className={cn("text-[12px] font-mono text-faint shrink-0", entry.disabled && "opacity-50")}>{hint}</span>}
-      {entry.checked && <Check size={13} className="shrink-0 text-accent" aria-hidden />}
+      {marked && <Check size={13} className="shrink-0 text-accent" aria-hidden />}
     </Row>
   );
 }
@@ -276,6 +282,7 @@ export function ActionMenu({
   align = "end",
   header,
   detail,
+  onOpenChange,
 }: {
   trigger: ReactNode;
   items: MenuSource;
@@ -284,10 +291,11 @@ export function ActionMenu({
   header?: ReactNode;
   /** A line below the header, which is not part of the menu's name. */
   detail?: ReactNode;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const { id, label } = useMenuLabel(header);
   return (
-    <DropdownMenu.Root>
+    <DropdownMenu.Root onOpenChange={onOpenChange}>
       <DropdownMenu.Trigger asChild>{trigger}</DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content

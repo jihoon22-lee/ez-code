@@ -63,7 +63,8 @@ export function SessionDialogs({ dialog }: { dialog: SessionDialog }) {
       const button = shown.find((b) => b.dataset.openSession === key);
       if (button) return button;
     }
-    return null;
+    // A phone shows one tab: it has become another one.
+    return shown[0] ?? null;
   };
 
   if (dialog.kind === "rename") return <Rename session={session} onClose={close} returnFocus={returnFocus} />;

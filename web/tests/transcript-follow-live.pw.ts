@@ -7,8 +7,8 @@ import { importNativeSession } from "./native-children";
 import { openPrivateBrowser } from "./private-browser";
 
 // The transcript keeps its last line in view when the scroller itself changes
-// size: the change-set bar of a workspace with uncommitted changes arrives
-// after the history and takes room above the composer, and the composer grows
+// size: what the page learns after the history can take room around it (the Git
+// summary of a workspace with uncommitted changes), and the composer grows
 // with a multi-line draft. A reader who scrolled up keeps their place, and a
 // card the reader expands at the bottom stays where they clicked it.
 
@@ -65,7 +65,7 @@ function dirtyRepository(dir: string) {
   writeFileSync(join(dir, "notes.txt"), "새 파일\n");
 }
 
-test("변경 사항 막대와 여러 줄 입력이 공간을 차지해도 대화가 마지막 줄을 보여 주고, 위로 올린 위치와 펼친 카드의 위치는 유지한다", async ({ page }) => {
+test("Git 요약이 늦게 오고 입력창이 여러 줄로 커져도 대화가 마지막 줄을 보여 주고, 위로 올린 위치와 펼친 카드의 위치는 유지한다", async ({ page }) => {
   test.skip(process.env.EZ_EXPERIENCE_TEST !== "1", "Run scripts/test-stack experience");
   test.setTimeout(180000);
 
@@ -84,7 +84,7 @@ test("변경 사항 막대와 여러 줄 입력이 공간을 차지해도 대화
   const key = await importNativeSession(root, template.key, "하단 고정 검증", dir, conversation(dir));
   await expect.poll(async () => ((await (await page.request.get(base + "/api/state")).json()) as StateSnapshot).sessions.some((s) => s.key === key), { timeout: 30000 }).toBe(true);
   let pane = await openSession(page, key);
-  await expect(pane.getByRole("button", { name: /개 파일 변경됨/ })).toBeVisible();
+  await expect(pane.locator("[data-change-chip]")).toBeVisible();
 
   // The Git summary answers after the history has been pinned, as on a busy disk.
   await page.route("**/api/workspaces/*/git", async (route) => {
@@ -100,9 +100,12 @@ test("변경 사항 막대와 여러 줄 입력이 공간을 차지해도 대화
     const history = pane.locator("[data-conversation-history]");
     const box = pane.locator("textarea");
     await expect(pane.locator("article .prose-ez").last()).toContainText(LAST_LINE);
-    await expect(pane.getByRole("button", { name: /개 파일 변경됨/ })).toBeVisible();
+    // What the summary adds to the screen: a chip in the title line, on a phone a number at the bottom.
+    await expect(viewport === DESKTOP
+      ? pane.locator("[data-change-chip]")
+      : page.getByRole("navigation", { name: "모바일 하단 탐색" }).getByRole("button", { name: /^변경 커밋하지 않은 파일/ })).toBeVisible();
     expect(await history.evaluate((el) => el.scrollHeight - el.clientHeight), `${tag}: the transcript overflows`).toBeGreaterThan(200);
-    await expect.poll(() => gapOf(history), { message: `${tag}: last line visible above the change-set bar`, timeout: 3000 }).toBeLessThanOrEqual(1);
+    await expect.poll(() => gapOf(history), { message: `${tag}: last line visible once the Git summary is there`, timeout: 3000 }).toBeLessThanOrEqual(1);
 
     // A multi-line draft grows the composer; the pinned transcript follows.
     await box.fill(Array.from({ length: 6 }, (_, i) => `초안 ${i + 1}`).join("\n"));

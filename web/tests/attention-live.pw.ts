@@ -25,7 +25,7 @@ test("모든 고정 Native 버전의 승인과 질문을 해당 세션에서 한
       await page.getByText(title, { exact: true }).first().click();
       const pane = page.locator(`[data-session-key="${session.key}"]`);
       await pane.locator("textarea").fill(`ez attention fixture ${provider.id} ${scenario}`);
-      await pane.getByRole("button", { name: "메시지 전송" }).click();
+      await pane.getByRole("button", { name: "메시지 보내기" }).click();
       if (scenario === "permission-always") {
         // What the button cannot say is never granted by one click or one
         // key: both open a confirmation that names the whole scope.

@@ -9,6 +9,7 @@ import type { Session } from "../lib/types";
 import { baseTask } from "../lib/wire-fixtures";
 import type { TaskRow } from "../lib/work";
 import { useAppStore } from "../store/app-store";
+import { progressArrived } from "../store/progress";
 import { useToasts } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
 import { reloadWork, taskArrived } from "../store/work";
@@ -159,6 +160,35 @@ it("offers the tree where the Provider keeps one, and says what the plan and the
   expect((await labels()).slice(1, 3)).toEqual(["계획 접기", "메시지 선택 끝내기"]);
   await render(<SessionTitleBar session={session} planOpen={false} left={2} selecting={false} conversation={conversation} menuButton={at} />);
   expect((await labels())[1]).toBe("계획 보기 (2개 남음)");
+  // What its agent has left to do is in the same panel.
+  await act(async () => progressArrived(session.key, { state: "idle", outcome: "interrupted", plan: { done: 2, total: 5, next: "문서 고치기" } }));
+  expect((await labels())[1]).toBe("계획 보기 (5개 남음)");
+});
+
+it("does with the tab what the tab's own menu does, and goes on at the same button of the next line", async () => {
+  const other: Session = { ...session, key: "fixture~two", native: "two", title: "다음 작업" };
+  useAppStore.setState(sessionState([session, other]));
+  await render(<Screen />);
+  await act(async () => { useUI.getState().openSession(session.key); useUI.getState().openSession(other.key); });
+  const inTab = async (label: string) => {
+    const [tabs] = (await openMenu(menu())).filter((el) => el.textContent === "탭");
+    await act(async () => tabs.focus());
+    await key(tabs, "ArrowRight");
+    const entry = Array.from(document.querySelectorAll<HTMLElement>("[role=menuitem]")).find((el) => el.textContent?.startsWith(label))!;
+    await act(async () => entry.click());
+    await act(async () => { await new Promise((done) => setTimeout(done, 30)); });
+  };
+  const before = menu();
+  await inTab("탭 닫기");
+  expect(useUI.getState().layout.left).toEqual({ tabs: [session.key], active: session.key });
+  expect(before.isConnected).toBe(false);
+  expect(document.activeElement).toBe(menu());
+
+  // With one tab left, the split puts another session beside it: that one is then at work.
+  await inTab("옆으로 분할");
+  expect(useUI.getState().layout.right?.tabs).toEqual([other.key]);
+  expect(get('[data-pane="right"]').contains(document.activeElement)).toBe(true);
+  expect(document.activeElement!.hasAttribute("data-session-menu")).toBe(true);
 });
 
 /** The panes with their tabs, and the dialogs, which the shell keeps. */

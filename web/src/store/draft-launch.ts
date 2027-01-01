@@ -127,7 +127,7 @@ export async function launchDraft(deps: DraftLaunchDeps, draft: DraftLaunch): Pr
     } catch (err) {
       assertSessionStore(key, scope);
       const kept = prompt
-        ? `"${variant}" 설정이 적용되지 않아 첫 프롬프트를 보내지 않았습니다. 입력창에 남겨 두었으니 설정을 확인한 뒤 전송하세요.`
+        ? `"${variant}" 설정이 적용되지 않아 첫 프롬프트를 보내지 않았습니다. 입력창에 남겨 두었으니 설정을 확인한 뒤 보내세요.`
         : `"${variant}" 설정이 적용되지 않았습니다. 세션에서 다시 선택하세요.`;
       deps.notify("추론 강도 적용 실패", "error", [reason(err), kept].filter(Boolean).join(" "));
       if (prompt) {

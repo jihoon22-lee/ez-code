@@ -21,19 +21,24 @@ test("협업 생성과 첫 전송의 응답을 잃어도 하나의 세션에서 
     for (const view of [page, observer]) {
       await view.setViewportSize({ width: 1440, height: 900 });
       await view.getByText(title, { exact: true }).first().click();
-      await expect(view.locator("[data-rich-ui-toggle]")).toBeEnabled();
+      await view.getByRole("button", { name: "메시지에 추가" }).click();
+      await expect(view.locator('[data-menu-id="rich-ui"]')).toBeEnabled();
     }
-    const remote = observer.locator("[data-rich-ui-toggle]");
-    const toggle = page.locator("[data-rich-ui-toggle]");
-    await expect(remote).toHaveAttribute("aria-pressed", "true");
-    await toggle.click();
-    await expect(remote).toHaveAttribute("aria-pressed", "false", { timeout: 15_000 });
+    // The observer's menu stays open and follows what the other page does.
+    const remote = observer.locator('[data-menu-id="rich-ui"]');
+    const own = page.locator('[data-menu-id="rich-ui"]');
+    await expect(remote).toHaveAttribute("aria-checked", "true");
+    await own.click();
+    await expect(remote).toHaveAttribute("aria-checked", "false", { timeout: 15_000 });
     await page.route("**/api/ui-guide", async (route) => route.request().method() === "PUT"
       ? route.fulfill({ status: 503, body: "설정 저장 일시 중단" }) : route.continue());
-    await toggle.click();
-    await expect(page.getByText("가이드 변경을 확인하지 못했습니다", { exact: true })).toBeVisible();
-    await expect(toggle).toHaveAttribute("aria-pressed", "false");
-    await expect(remote).toHaveAttribute("aria-pressed", "false");
+    await page.getByRole("button", { name: "메시지에 추가" }).click();
+    await own.click();
+    await expect(page.getByText("A2UI 카드 설정을 바꿨는지 확인하지 못했습니다", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "메시지에 추가" }).click();
+    await expect(own).toHaveAttribute("aria-checked", "false");
+    await expect(remote).toHaveAttribute("aria-checked", "false");
+    for (const view of [page, observer]) await view.keyboard.press("Escape");
     await page.unroute("**/api/ui-guide");
     const opened: string[] = [];
     const ids: string[] = [];

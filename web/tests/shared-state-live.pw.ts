@@ -104,7 +104,7 @@ test("데스크톱과 휴대폰이 초안과 고정을 새로고침 없이 공�
   };
   page.on("request", count("desktop"));
   phone.on("request", count("phone"));
-  await page.locator(`[data-session-key="${first}"]`).getByRole("button", { name: "메시지 전송" }).click();
+  await page.locator(`[data-session-key="${first}"]`).getByRole("button", { name: "메시지 보내기" }).click();
   await expect(desk1).toHaveValue("");
   await expect(phone1).toHaveValue("", { timeout: 15_000 });
   // Past the pause of an unsent edit (4 s), so a late write would be seen.
@@ -144,7 +144,7 @@ test("데스크톱과 휴대폰이 초안과 고정을 새로고침 없이 공�
   // failed request, which it can resend under the same ID. The phone must
   // not hold that text as a plain draft, to be sent a second time.
   await page.route("**/api/sessions/" + encodeURIComponent(second) + "/prompt", (route) => route.abort());
-  await page.locator(`[data-session-key="${second}"]`).getByRole("button", { name: "메시지 전송" }).click();
+  await page.locator(`[data-session-key="${second}"]`).getByRole("button", { name: "메시지 보내기" }).click();
   await expect(desk2).toHaveValue("책상에서 고친 글 draft-mark-desk", { timeout: 15_000 });
   await expect.poll(async () => (await shared()).drafts.find((d) => d.session === second)?.text, { timeout: 15_000 }).toBe("");
   await expect(composerOf(phone, second)).toHaveValue("", { timeout: 15_000 });

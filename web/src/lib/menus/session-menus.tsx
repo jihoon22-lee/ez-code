@@ -5,6 +5,7 @@
 // Pure: state in, items out; the components supply the state and the actions.
 
 import {
+  AppWindow,
   Archive,
   ArchiveRestore,
   CalendarClock,
@@ -430,14 +431,25 @@ export interface TabActions {
   closePane: () => void;
 }
 
+const closeTab = (a: TabActions): MenuNode => ({ id: "close", label: "탭 닫기", icon: <X size={ICON} />, onSelect: a.close });
+
+/** Closing more than this tab. On a phone they stand below the list of the tabs. */
+export function closeMoreTabs(t: TabPlace, a: TabActions): MenuNode[] {
+  return [
+    { id: "close-others", label: "다른 탭 닫기", icon: <XSquare size={ICON} />, disabled: t.tabKeys.length < 2, reason: "열려 있는 탭이 하나뿐입니다", onSelect: a.closeOthers },
+    { id: "close-all", label: t.split ? PANE_TERMS.closePaneTabs : PANE_TERMS.closeAllTabs, icon: <CircleX size={ICON} />, onSelect: a.closeAll },
+  ];
+}
+
 /** On top at a tab: closing it and others, and the split. */
 export function tabEntries(t: TabPlace, a: TabActions): MenuNode[] {
   const at = t.tabKeys.indexOf(t.key);
+  const [others, all] = closeMoreTabs(t, a);
   const items: MenuNode[] = [
-    { id: "close", label: "탭 닫기", icon: <X size={ICON} />, onSelect: a.close },
-    { id: "close-others", label: "다른 탭 닫기", icon: <XSquare size={ICON} />, disabled: t.tabKeys.length < 2, reason: "열려 있는 탭이 하나뿐입니다", onSelect: a.closeOthers },
+    closeTab(a),
+    others,
     { id: "close-right", label: "오른쪽 탭 닫기", icon: <ChevronsRight size={ICON} />, disabled: at < 0 || at >= t.tabKeys.length - 1, reason: "오른쪽에 탭이 없습니다", onSelect: a.closeRight },
-    { id: "close-all", label: t.split ? PANE_TERMS.closePaneTabs : PANE_TERMS.closeAllTabs, icon: <CircleX size={ICON} />, onSelect: a.closeAll },
+    all,
   ];
   if (t.splitAvailable) {
     items.push("separator");
@@ -463,10 +475,15 @@ export function tabEntries(t: TabPlace, a: TabActions): MenuNode[] {
   return items;
 }
 
+/** The tab of the conversation in the menu above it. A phone has the rest where it lists the tabs. */
+export function titleTabEntries(t: TabPlace, a: TabActions): MenuNode[] {
+  return t.splitAvailable ? [{ id: "tab", label: "탭", icon: <AppWindow size={ICON} />, items: tabEntries(t, a) }] : [closeTab(a)];
+}
+
 /** What the conversation on screen is at. */
 export interface TitleState {
   planOpen: boolean;
-  /** What is still open on the user's own list. */
+  /** What is still to do, on the user's own list and in the agent's plan. */
   left: number;
   selecting: boolean;
   /** The Provider keeps the conversation as a tree. */

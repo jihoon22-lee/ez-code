@@ -90,7 +90,7 @@ async function send(page: Page, base: string, pane: Locator, key: string, text: 
   await expect(history(pane)).toHaveAttribute("data-live", "idle", { timeout });
   const before = (await lastMessage(page, base, key))?.id ?? "";
   await pane.locator('textarea[placeholder*="메시지"]').fill(text);
-  await pane.getByRole("button", { name: "메시지 전송" }).click();
+  await pane.getByRole("button", { name: "메시지 보내기" }).click();
   await expect(pane.getByText(text, { exact: true }).last()).toBeVisible({ timeout: 30_000 });
   return before;
 }
@@ -177,14 +177,22 @@ async function conversation(page: Page, base: string, pane: Locator, s: JourneyS
   await settled(page, base, pane, s.key, before);
 }
 
-/** The Git tool lists the file the edit chain wrote; the diff review shows its hunk. */
+/**
+ * What changed stands in the title line, on a phone at the bottom of the
+ * screen, and leads to the tool: it lists the file the edit chain wrote, and
+ * its review shows the hunk.
+ */
 async function gitReview(page: Page, pane: Locator, s: JourneySession, size: Size) {
-  const panel = await openTools(page, size);
-  await panel.getByRole("tab", { name: "변경", exact: true }).click();
+  const panel = toolsPanel(page, size);
+  const changed = size === "mobile"
+    ? page.getByRole("navigation", { name: "모바일 하단 탐색" }).getByRole("button", { name: /^변경 커밋하지 않은 파일 \d+개$/ })
+    : pane.locator("[data-change-chip]");
+  await expect(changed).toHaveText(/^변경 \d+/, { timeout: 30_000 });
+  await changed.click();
+  await expect(panel.getByRole("tab", { name: "변경", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(panel.getByText("journey.txt", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
   await shot(page, `${size}-${s.version}-git.png`);
-  await closeTools(page, pane, size);
-  await pane.getByRole("button", { name: /Diff 리뷰/ }).click();
+  await panel.getByRole("button", { name: "검토", exact: true }).click();
   const review = page.getByRole("dialog", { name: "변경 사항 리뷰" });
   await expect(review).toBeVisible();
   // On a phone the files are in a drawer, and the bar that opens it names the current one.
@@ -194,6 +202,7 @@ async function gitReview(page: Page, pane: Locator, s: JourneySession, size: Siz
   await shot(page, `${size}-${s.version}-diff.png`);
   await review.getByRole("button", { name: "닫기", exact: true }).click();
   await expect(review).toHaveCount(0);
+  await closeTools(page, pane, size);
 }
 
 /** The terminal tool runs a command in the workspace. */

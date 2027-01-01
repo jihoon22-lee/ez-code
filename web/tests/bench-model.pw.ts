@@ -105,7 +105,15 @@ for (const mobile of [false, true]) for (const draft of [false, true]) {
       await page.goto(origin + "/?unrelated=private#initial");
       const field = draft ? page.getByLabel("새 세션 첫 프롬프트") : page.locator("textarea").first();
       await field.fill("보존할 초안");
-      const summary = page.getByRole("button", { name: "벤치마크 요약" });
+      // A new session has a button that says it. A session has it in the menu of its model.
+      const button = page.getByRole("button", { name: draft ? "벤치마크 요약" : /^모델: / });
+      const summary = draft ? button : page.locator('[data-menu-id="bench"]');
+      const showSummary = async () => {
+        if (draft) return;
+        await button.click();
+        await expect(page.getByRole("menu")).toBeVisible();
+      };
+      await showSummary();
       await expect(summary).toContainText("3개");
       expect(Object.fromEntries(queries.at(-1)!)).toEqual({ provider_id: "lab-pi", harness: "opencode", model, profile: "stock" });
       if (draft) {
@@ -117,7 +125,7 @@ for (const mobile of [false, true]) for (const draft of [false, true]) {
         await expect(summary).toContainText("3개");
       } else {
         await expect(page.getByText("합성 응답입니다.").first()).toBeVisible();
-        await expect(page.getByText("추론: default")).toBeVisible();
+        await expect(page.locator('[data-menu-id="effort"]')).toContainText("추론: 기본");
       }
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await capture("summary");
@@ -154,9 +162,10 @@ for (const mobile of [false, true]) for (const draft of [false, true]) {
       if (mobile) await panel.getByRole("button", { name: "닫기" }).tap();
       else await page.keyboard.press("Escape");
       await expect(panel).toHaveCount(0);
-      if (!mobile) await expect(summary).toBeFocused();
+      if (!mobile) await expect(button).toBeFocused();
       await expect(field).toHaveValue("보존할 초안");
       if (draft) await expect(page.getByLabel("추론 강도 선택")).toHaveValue("high");
+      await showSummary();
       await summary.click();
       mode = "offline";
       await panel.getByRole("button", { name: "다시 조회" }).click();
@@ -171,6 +180,7 @@ for (const mobile of [false, true]) for (const draft of [false, true]) {
       const prior = queries.length;
       await page.reload();
       await expect(field).toBeVisible();
+      await showSummary();
       await expect(summary).toHaveCount(0);
       expect(queries).toHaveLength(prior);
       expect(writes).toBe(0);

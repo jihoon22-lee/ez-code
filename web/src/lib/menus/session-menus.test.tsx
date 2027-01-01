@@ -6,6 +6,7 @@ import type { AttentionItem, Provider, Session } from "../types";
 import {
   buildChipMenu,
   buildSessionMenu,
+  closeMoreTabs,
   manageBlock,
   openEntries,
   placementOf,
@@ -13,6 +14,7 @@ import {
   sessionChangeBlock,
   tabEntries,
   titleEntries,
+  titleTabEntries,
   type SessionMenuActions,
   type SessionMenuState,
   type TabActions,
@@ -385,6 +387,16 @@ describe("tabEntries", () => {
 
   it("has no split entries on mobile", () => {
     expect(ids(tabEntries(place({ splitAvailable: false }), tabActions()))).toEqual(["close", "close-others", "close-right", "close-all"]);
+  });
+
+  it("is one entry with all of them in the menu above the conversation; a phone closes the tab there and the others where it lists them", () => {
+    const [wide, ...more] = titleTabEntries(place(), tabActions());
+    expect(more).toEqual([]);
+    expect(wide).toMatchObject({ id: "tab", label: "탭" });
+    expect(ids((wide as { items: MenuNode[] }).items)).toEqual(ids(tabEntries(place(), tabActions())));
+    const phone = place({ splitAvailable: false });
+    expect(ids(titleTabEntries(phone, tabActions()))).toEqual(["close"]);
+    expect(ids(closeMoreTabs(phone, tabActions()))).toEqual(["close-others", "close-all"]);
   });
 });
 

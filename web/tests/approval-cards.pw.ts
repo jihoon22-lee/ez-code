@@ -256,7 +256,7 @@ for (const phone of [false, true]) {
     const question: TransferApproval = { id: "bt_1", session: made.focus, status: "pending", preview: "이 문서대로 고쳐 주세요", ...attached[0], items: attached };
     const messages: Record<string, unknown>[] = [];
     const { context, page, shot } = await openScreen(browser, made, {
-      phone, ready: "메시지 전송",
+      phone, ready: "메시지 보내기",
       reply: (request, { pathname }) => {
         if (pathname.endsWith("/boundary/bt_1")) return question;
         if (pathname === "/api/workspaces/docs-w0/files") return { entries: [{ kind: "file", path: "guide/api.md", size: 12 * 1024 }] };
@@ -266,14 +266,15 @@ for (const phone of [false, true]) {
         return new Response(JSON.stringify({ error: "확인" }), { status: 409, headers: { "Ez-Error": "project-boundary", "Ez-Approval": "bt_1" } });
       },
     });
-    await page.locator('[data-boundary="picker-open"]').click();
+    await page.getByRole("button", { name: "메시지에 추가" }).click();
+    await page.locator('[data-menu-id="reference"]').click();
     const picker = page.locator('[data-boundary="picker"]');
     await picker.locator("select").selectOption("docs-w0");
     await picker.getByRole("button", { name: "guide/api.md", exact: true }).click();
     await picker.getByRole("button", { name: "선택한 1개 추가" }).click();
     const text = page.locator(`[data-session-key="${made.focus}"] textarea`);
     await text.fill("이 문서대로 고쳐 주세요. ".repeat(12).trim());
-    await page.getByRole("button", { name: "메시지 전송" }).click();
+    await page.getByRole("button", { name: "메시지 보내기" }).click();
     const card = page.locator("[data-transfer-prompt]");
     const send = card.getByRole("button", { name: "허용하고 보내기" });
     await expect(send).toBeVisible();

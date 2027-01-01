@@ -19,6 +19,8 @@ import { PaneTabStrip, SubAgentStrip, type TabEntry } from "./PaneTabs";
 import { UNTITLED } from "./SessionRow";
 import { afterMenu, type MenuSource } from "../ui/action-menu";
 import { PANE_TERMS } from "../lib/pane-terms";
+import { paneTabs, tabState } from "../store/session-tabs";
+import { MissingPhoneTab } from "./PhoneTabs";
 
 export function SessionWorkspace() {
   const isDesktop = useIsDesktop();
@@ -49,8 +51,7 @@ export function SessionWorkspace() {
       </Group>
     );
   }
-  // Mobile has no split: it shows the focused pane, and its strip lists the
-  // tabs of both panes.
+  // Mobile has no split: it shows the focused pane, and lists the tabs of both.
   return <SessionPane pane={layout.right ? layout.focused : "left"} mobile={!isDesktop} />;
 }
 
@@ -63,15 +64,10 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
   const chipFocusIntent = useRef<string | null>(null);
   const activateTab = useUI((s) => s.activateTab);
   const closeTab = useUI((s) => s.closeTab);
-  const closeOtherTabs = useUI((s) => s.closeOtherTabs);
-  const moveTabToOtherPane = useUI((s) => s.moveTabToOtherPane);
   const splitPane = useUI((s) => s.splitPane);
-  const closePane = useUI((s) => s.closePane);
   const setFocusedPane = useUI((s) => s.setFocusedPane);
   const selectSubAgent = useUI((s) => s.selectSubAgent);
   const startRename = useUI((s) => s.startRename);
-  const closeTabsToRight = useUI((s) => s.closeTabsToRight);
-  const closeAllTabs = useUI((s) => s.closeAllTabs);
 
   const forest = useMemo(() => getSessionForest(listed), [listed]);
   const projectNames = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
@@ -80,10 +76,7 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
   const focused = !split || layout.focused === pane;
   const state = getPane(layout, pane) ?? layout.left;
 
-  const tabs = useMemo(() => {
-    const panes: PaneId[] = mobile && layout.right ? ["left", "right"] : [pane];
-    return panes.flatMap((p) => (getPane(layout, p)?.tabs ?? []).map((key) => ({ key, pane: p })));
-  }, [layout, pane, mobile]);
+  const tabs = useMemo(() => paneTabs(layout, pane, !mobile), [layout, pane, mobile]);
   // Only the sessions this pane shows: others may work without drawing it again.
   const tabSessions = useAppStore(useShallow((s) => tabs.map((t) => s.sessionsByKey[t.key])));
   const entries = useMemo(
@@ -101,43 +94,17 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
   );
 
   const providerOf = (provider: string) => providers.find((p) => p.id === provider);
-  const canSplitHere = !split && canSplitFocused(layout);
-  // On mobile the strip lists both panes: fold them into one pane first.
-  // A tab menu may belong to a tab that is not active, and the merge keeps only
-  // the active one of the pane that stays when it has to drop tabs: make the
-  // tab the menu belongs to the active one first.
-  const foldPanes = (from: PaneId, key: string) => {
-    if (!mobile || !layout.right) return;
-    activateTab(from, key);
-    closePane(from === "left" ? "right" : "left");
-  };
   const renameTab = (e: TabEntry) => {
     activateTab(e.pane, e.key);
     selectSubAgent(e.key, null);
     startRename(e.key);
   };
   const tabMenu = (entry: TabEntry): MenuSource => () => {
-    const state = sessionMenuState(entry.key, "tab", !mobile);
-    if (!state) return [];
+    const state = sessionMenuState(entry.key, "tab", true);
+    const tab = tabState(entry.key, true);
+    if (!state || !tab) return [];
     // A tab's name is changed where it stands, not in a dialog.
-    return buildSessionMenu(state, { ...sessionMenuActions(entry.key, "tab"), rename: afterMenu(() => renameTab(entry)) }, tabEntries(
-      { key: entry.key, tabKeys: entries.map((e) => e.key), split, splitAvailable: !mobile, canSplitCandidate: canSplitHere },
-      {
-        close: () => closeTab(entry.key),
-        closeOthers: () => {
-          foldPanes(entry.pane, entry.key);
-          closeOtherTabs(mobile && layout.right ? "left" : entry.pane, entry.key);
-        },
-        closeRight: () => {
-          foldPanes(entry.pane, entry.key);
-          closeTabsToRight(entry.key);
-        },
-        closeAll: () => closeAllTabs(mobile ? undefined : entry.pane),
-        moveToOtherPane: () => moveTabToOtherPane(entry.key),
-        splitBeside: splitPane,
-        closePane: () => closePane(pane),
-      },
-    ));
+    return buildSessionMenu(state, { ...sessionMenuActions(entry.key, "tab"), rename: afterMenu(() => renameTab(entry)) }, tabEntries(tab.place, tab.actions));
   };
 
   // The pane shows its active tab and nothing else: SSE, the focused key and
@@ -150,14 +117,13 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
         pane={pane}
         split={split}
         activeKey={state.active}
-        strip={
+        strip={mobile ? <MissingPhoneTab activeKey={state.active} /> : (
           <PaneTabStrip
             entries={entries}
             activeKey={state.active}
             pane={pane}
             focused={focused}
             split={split}
-            mobile={mobile}
             forest={forest}
             projectNames={projectNames}
             canSplit={false}
@@ -167,13 +133,13 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
             onRename={() => {}}
             onSplit={() => {}}
           />
-        }
+        )}
         onClose={() => closeTab(state.active)}
       />
     );
   }
   const shown = child ?? root;
-  const canSplit = canSplitHere;
+  const canSplit = !split && canSplitFocused(layout);
   const splitHint = canSplit && candidate ? `‘${candidate.title || UNTITLED}’ ${PANE_TERMS.openBeside}` : PANE_TERMS.splitBeside;
   const place = sessionFacts(root, projects, providers);
   const chipMenu = (childKey: string): MenuSource => () => {
@@ -220,23 +186,25 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
         split && focused && "after:pointer-events-none after:absolute after:inset-0 after:ring-1 after:ring-inset after:ring-accent/70 after:z-10",
       )}
     >
-      <PaneTabStrip
-        entries={entries}
-        activeKey={root.key}
-        pane={pane}
-        focused={focused}
-        split={split}
-        mobile={mobile}
-        forest={forest}
-        projectNames={projectNames}
-        canSplit={canSplit}
-        splitHint={splitHint}
-        tabMenu={tabMenu}
-        onActivate={(e) => activateTab(e.pane, e.key)}
-        onClose={closeTab}
-        onRename={renameTab}
-        onSplit={splitPane}
-      />
+      {/* On a phone the line above the conversation has the tabs as well (SessionTitleBar.tsx). */}
+      {!mobile && (
+        <PaneTabStrip
+          entries={entries}
+          activeKey={root.key}
+          pane={pane}
+          focused={focused}
+          split={split}
+          forest={forest}
+          projectNames={projectNames}
+          canSplit={canSplit}
+          splitHint={splitHint}
+          tabMenu={tabMenu}
+          onActivate={(e) => activateTab(e.pane, e.key)}
+          onClose={closeTab}
+          onRename={renameTab}
+          onSplit={splitPane}
+        />
+      )}
       <div className="flex-1 min-h-0">
         {/* Rebuild the transcript, its subscriptions and the composer even if
             another store reuses the same public session key. */}

@@ -18,7 +18,7 @@ export interface MenuEntry {
   reason?: string;
   /** Renders a check mark: the entry is a toggle that is currently on. */
   checked?: boolean;
-  /** The entry for what is on screen now (announced as current). */
+  /** The entry for what is on screen or chosen now: announced as current, and marked where no `shortcut` says so. */
   current?: boolean;
   /** Stable name for tests and for `aria-keyshortcuts`-style lookups. */
   id?: string;

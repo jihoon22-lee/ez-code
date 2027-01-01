@@ -296,7 +296,7 @@ export function OnboardingWizard({
                   프로젝트 {data?.projectsCount ?? 0}개 · 실행 중인 Provider {data?.runningProviders ?? 0}개
                 </div>
                 <div className="text-[12px] text-faint">
-                  이제 첫 세션을 열어 코드 분석, 수정, Diff 리뷰를 바로 시작할 수 있습니다.
+                  이제 첫 세션을 열어 코드 분석과 수정, 변경 검토를 바로 시작할 수 있습니다.
                 </div>
               </div>
             </div>

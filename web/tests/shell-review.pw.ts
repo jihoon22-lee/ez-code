@@ -155,7 +155,10 @@ test("v0.4.0 3-pane cockpit handles multi-project dual-V2 sessions, files, Git, 
   expect(review.readOnlyReview).toBe(true);
   const reviewPane = page.locator(`[data-session-key="${review.key}"]`);
   await expect(reviewPane.getByText("읽기 전용 리뷰", { exact: true })).toBeVisible();
-  await expect(reviewPane.getByRole("button", { name: "파일 첨부" })).toBeDisabled();
+  await reviewPane.getByRole("button", { name: "메시지에 추가" }).click();
+  await expect(page.locator('[data-menu-id="attach"]')).toBeDisabled();
+  await expect(page.locator('[data-menu-id="attach"]')).toContainText("읽기 전용 리뷰에서는 파일을 첨부할 수 없습니다.");
+  await page.keyboard.press("Escape");
   if (screenshots) await page.screenshot({ path: join(screenshots, "mobile-read-only-review.png") });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.reload();
@@ -272,13 +275,13 @@ test("v0.4.0 3-pane cockpit handles multi-project dual-V2 sessions, files, Git, 
   const toastHost = page.locator("[data-toast-host]");
   try {
     await pane2.locator("textarea").fill("보내지 않을 메시지");
-    await pane2.getByRole("button", { name: "메시지 전송" }).click();
+    await pane2.getByRole("button", { name: "메시지 보내기" }).click();
     const failed = toastHost.getByText("전송 실패", { exact: true });
     await expect(failed).toBeVisible();
     const toastBox = (await toastHost.boundingBox())!;
     expect(disjoint(toastBox, (await nav.boundingBox())!), "the toast is clear of the bottom tab bar").toBe(true);
     expect(disjoint(toastBox, (await pane2.locator("textarea").boundingBox())!), "the toast is clear of the composer's text").toBe(true);
-    expect(disjoint(toastBox, (await pane2.getByRole("button", { name: "메시지 전송" }).boundingBox())!), "the toast is clear of the send button").toBe(true);
+    expect(disjoint(toastBox, (await pane2.getByRole("button", { name: "메시지 보내기" }).boundingBox())!), "the toast is clear of the send button").toBe(true);
     expect(toastBox.y + toastBox.height).toBeLessThanOrEqual(844);
     await shot4("mobile-send-failed-toast");
     // From the desktop width up the toasts stay in the bottom right corner.

@@ -5,6 +5,7 @@ import { ACTIVITY_TERMS } from "../src/lib/session-activity";
 import { SESSION_CONTROL_TERMS } from "../src/lib/session-control-features";
 import type { StateSnapshot } from "../src/lib/types";
 import { openPrivateBrowser } from "./private-browser";
+import { openSessionMenu } from "./session-page";
 
 // The Native session features on the real pinned OpenCode versions (v0.8.0 ·
 // Native 기능): a running shell tool shows its output as it prints, a model
@@ -89,7 +90,7 @@ async function resize(page: Page, pane: Locator, size: { width: number; height: 
 async function send(pane: Locator, text: string) {
   await expect(history(pane)).toHaveAttribute("data-live", "idle", { timeout: 90_000 });
   await pane.locator('textarea[placeholder*="메시지"]').fill(text);
-  await pane.getByRole("button", { name: "메시지 전송" }).click();
+  await pane.getByRole("button", { name: "메시지 보내기" }).click();
 }
 
 /** The session's newest message and its status as the Daemon reports them; null when a read fails. */
@@ -209,12 +210,12 @@ async function checkBackground(page: Page, base: string, pane: Locator, s: LiveS
   await expect(history(pane)).toHaveAttribute("data-live", "idle", { timeout: 30_000 });
 }
 
-/** (4) "대화 압축" from the tab's menu, after the question, ends with the conversation compacted. */
+/** (4) "대화 압축" from the session's menu, after the question, ends with the conversation compacted. */
 async function checkCompaction(page: Page, pane: Locator, s: LiveSession) {
   await expect(history(pane)).toHaveAttribute("data-live", "idle", { timeout: 90_000 });
   // The runs since the last compaction cleared its banner: what follows is this one's.
   await expect(pane.locator("[data-compaction]")).toHaveCount(0);
-  await page.getByRole("button", { name: "탭 작업", exact: true }).click();
+  await openSessionMenu(pane);
   const item = page.getByRole("menuitem", { name: SESSION_CONTROL_TERMS.compact });
   await expect(item).toBeVisible();
   await expect(item, "대화 압축 is enabled for an idle session").not.toHaveAttribute("data-disabled");

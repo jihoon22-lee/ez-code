@@ -45,6 +45,15 @@ function fail(title: string, err: unknown) {
   toast(title, "error", err instanceof ApiError ? err.message : undefined);
 }
 
+/** Sets what answers in a session from its next message on. */
+export async function chooseForSession(s: Session, field: "model" | "agent", value: string, variant = ""): Promise<void> {
+  try {
+    await api(`/api/sessions/${encodeURIComponent(s.key)}/composer`, { method: "PATCH", body: { ...owner(s), field, value, variant } });
+  } catch (err) {
+    fail("설정 변경 실패", err);
+  }
+}
+
 export async function renameSession(s: Session, title: string): Promise<boolean> {
   const next = title.trim();
   if (!next || next === s.title) return true;

@@ -1,5 +1,5 @@
 // The to-dos the user writes for a session by hand. The agent's own plan is
-// part of the session's progress and stands above this list (SessionBar.tsx).
+// part of the session's progress and stands above this list (ProgressLine.tsx).
 import { useEffect, useMemo, useState } from "react";
 import { CheckSquare, Plus, Square, Trash2 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
@@ -99,9 +99,9 @@ export function SessionChecklist({ items, save }: ReturnType<typeof useChecklist
           // The Enter that commits an IME syllable must not add half an item.
           onKeyDown={(e) => { if (e.key === "Enter" && isImeEnter(e)) e.preventDefault(); }}
           placeholder="할 일 항목 추가…"
-          className="h-7 text-[12px]"
+          size="32"
         />
-        <Button type="submit" size="xs" variant="secondary" disabled={!text.trim()}>
+        <Button type="submit" size="32" disabled={!text.trim()}>
           <Plus size={12} /> 추가
         </Button>
       </form>

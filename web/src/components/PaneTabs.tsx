@@ -73,7 +73,6 @@ export function PaneTabStrip({
   pane,
   focused,
   split,
-  mobile,
   forest,
   projectNames,
   canSplit,
@@ -89,13 +88,12 @@ export function PaneTabStrip({
   pane: PaneId;
   focused: boolean;
   split: boolean;
-  mobile: boolean;
   forest: SessionForest;
   projectNames: Map<string, string>;
   canSplit: boolean;
   /** Tooltip of the split button: what opens in the new pane. */
   splitHint?: string;
-  /** Items of a tab's menu: right-click, long-press, Shift+F10 and the "⋯" button. */
+  /** Items of a tab's menu: right-click, Shift+F10 and, on a touch screen, long-press and the "⋯" button. */
   tabMenu: (entry: TabEntry) => MenuSource;
   onActivate: (entry: TabEntry) => void;
   onClose: (key: string) => void;
@@ -106,7 +104,6 @@ export function PaneTabStrip({
   const scrollerRef = useRef<HTMLDivElement>(null);
   const edges = useScrollEdges(scrollerRef, entries.length);
   const multiProject = useMemo(() => new Set(entries.map((e) => e.session.project)).size > 1, [entries]);
-  const active = entries.find((e) => e.key === activeKey);
 
   // Keep the active tab in view.
   useEffect(() => {
@@ -127,8 +124,7 @@ export function PaneTabStrip({
   return (
     <div
       className={cn(
-        "flex items-stretch border-b border-border shrink-0 min-w-0 transition-colors",
-        mobile ? "h-11" : "h-9",
+        "flex items-stretch h-9 border-b border-border shrink-0 min-w-0 transition-colors",
         split && !focused ? "bg-bg" : "bg-panel",
       )}
     >
@@ -196,7 +192,7 @@ export function PaneTabStrip({
                     <TabDot sessionKey={entry.key} className={DOT_SIZE} />
                     <span className={cn("truncate", isActive && "font-medium")}>{title}</span>
                     {/* The line below the active tab already names its project. */}
-                    {multiProject && !mobile && !isActive && (
+                    {multiProject && !isActive && (
                       <span className="hidden @md/pane:inline text-[12px] text-faint truncate max-w-[84px] shrink-[2]">{projectName}</span>
                     )}
                     <AsksBadge sessionKey={entry.key} />
@@ -208,14 +204,13 @@ export function PaneTabStrip({
                     title="탭 닫기"
                     onClick={() => onClose(entry.key)}
                     className={cn(
-                      "mr-1 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0",
-                      mobile ? "h-9 w-9" : "h-5 w-5",
-                      isActive || mobile ? "opacity-100" : "opacity-0 group-hover/tab:opacity-100",
+                      "mr-1 h-5 w-5 pointer-coarse:h-8 pointer-coarse:w-8 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0",
+                      !isActive && "opacity-0 group-hover/tab:opacity-100",
                       // Touch: a tab that is not active has its "…" menu (탭 닫기 is in it); two buttons would squeeze its name.
                       !isActive && "pointer-coarse:hidden",
                     )}
                   >
-                    <X size={mobile ? 14 : 11} />
+                    <X size={11} className="pointer-coarse:size-[14px]" />
                   </button>
                 </div>
               </ContextMenuArea>
@@ -248,53 +243,36 @@ export function PaneTabStrip({
         ))}
       </div>
 
-      <div className="flex items-center gap-0.5 px-1 border-l border-border shrink-0">
-        {edges.overflowing && (
-          <OverflowList
-            label="열린 탭 목록"
-            count={entries.length}
-            items={entries.map((e) => ({
-              label: e.session.title || UNTITLED,
-              icon: <StateDot sessionKey={e.key} className={DOT_SIZE} />,
-              shortcut: e.key === activeKey ? "보는 중" : undefined,
-              current: e.key === activeKey,
-              onSelect: () => onActivate(e),
-            }))}
-          />
-        )}
-        {!mobile && !split && (
-          <button
-            type="button"
-            aria-label={PANE_TERMS.splitBeside}
-            title={canSplit ? `${splitHint || PANE_TERMS.splitBeside} (${shortcutLabel("\\")})` : "옆에 열 다른 세션이 없습니다"}
-            disabled={!canSplit}
-            onClick={onSplit}
-            className="h-7 px-1.5 inline-flex items-center gap-1 rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer text-[12px] disabled:opacity-35 disabled:cursor-not-allowed"
-          >
-            <SquareSplitHorizontal size={14} />
-            <span className="hidden @lg/pane:inline">{PANE_TERMS.splitBeside}</span>
-          </button>
-        )}
-        {active && (
-          <ActionMenu
-            trigger={
-              <button
-                type="button"
-                aria-label="탭 작업"
-                className={cn(
-                  "inline-flex items-center justify-center rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer",
-                  mobile ? "h-10 w-10" : "h-7 w-7",
-                )}
-              >
-                <MoreHorizontal size={14} />
-              </button>
-            }
-            items={tabMenu(active)}
-            header={active.session.title || UNTITLED}
-            detail={<SessionFacts sessionKey={active.key} />}
-          />
-        )}
-      </div>
+      {(edges.overflowing || !split) && (
+        <div className="flex items-center gap-0.5 px-1 border-l border-border shrink-0">
+          {edges.overflowing && (
+            <OverflowList
+              label="열린 탭 목록"
+              count={entries.length}
+              items={entries.map((e) => ({
+                label: e.session.title || UNTITLED,
+                icon: <StateDot sessionKey={e.key} className={DOT_SIZE} />,
+                shortcut: e.key === activeKey ? "보는 중" : undefined,
+                current: e.key === activeKey,
+                onSelect: () => onActivate(e),
+              }))}
+            />
+          )}
+          {!split && (
+            <button
+              type="button"
+              aria-label={PANE_TERMS.splitBeside}
+              title={canSplit ? `${splitHint || PANE_TERMS.splitBeside} (${shortcutLabel("\\")})` : "옆에 열 다른 세션이 없습니다"}
+              disabled={!canSplit}
+              onClick={onSplit}
+              className="h-7 px-1.5 inline-flex items-center gap-1 rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer text-[12px] disabled:opacity-35 disabled:cursor-not-allowed"
+            >
+              <SquareSplitHorizontal size={14} />
+              <span className="hidden @lg/pane:inline">{PANE_TERMS.splitBeside}</span>
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

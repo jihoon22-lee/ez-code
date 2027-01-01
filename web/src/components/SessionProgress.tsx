@@ -131,12 +131,12 @@ function RetryAt({ until, attempt }: { until?: number; attempt?: number }) {
   return text ? <span className="shrink-0 tabular-nums">{text}</span> : null;
 }
 
-/** The plan's bar, its count and the step it is at. */
-export function PlanLine({ plan, meter = "w-[72px]", className }: { plan: ProgressPlan; meter?: string; className?: string }) {
+/** The plan's bar, its count and the step it is at. `bare`: without the bar. */
+export function PlanLine({ plan, bare, className }: { plan: ProgressPlan; bare?: boolean; className?: string }) {
   const step = planStep(plan);
   return (
     <span className={cn("flex items-center gap-2 min-w-0", className)}>
-      <PlanMeter plan={plan} className={meter} />
+      {!bare && <PlanMeter plan={plan} className="w-[72px]" />}
       <span className="shrink-0 font-semibold tabular-nums">
         {plan.done}/{plan.total}
       </span>
