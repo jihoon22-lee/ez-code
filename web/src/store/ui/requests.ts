@@ -2,8 +2,9 @@ import { getSessionForest } from "../../lib/session-forest";
 import { commandRefusal, normalizeCommand } from "../../lib/terminal-command";
 import { useAppStore } from "../app-store";
 import { toast } from "../toast-store";
-import { aimedAt, scopedTo, sidebarShown, toolShown } from "./panels";
+import { aimedAt, scopedTo, SESSION_COVERS_CLOSED, sidebarShown, toolShown } from "./panels";
 import { unfoldedFor } from "./shared-preferences";
+import type { FlowRowName } from "../../components/flow/flow-step";
 import type { PaletteQuery } from "./dialogs";
 import type { UISlice } from "./state";
 
@@ -42,6 +43,12 @@ export interface RequestsSlice {
   /** Makes the tools show `workspaceId`, so the panel of that workspace serves the request. */
   jumpToFile: (workspaceId: string, path: string, opts?: { line?: number; diff?: boolean }) => void;
   clearFileTarget: () => void;
+
+  // A row of the card "변경과 PR"
+  flowTarget: { workspace: string; row: FlowRowName; card?: string; seq: number } | null;
+  /** Shows the change tool on a Workspace with that row of the card in sight, or the row of a task's card, which is there already. */
+  showFlowRow: (workspace: string, row: FlowRowName, card?: string) => void;
+  clearFlowTarget: () => void;
 
   // Message jump from global full-body search
   messageTarget: MessageFocusTarget | null;
@@ -103,6 +110,14 @@ export const createRequestsSlice: UISlice<RequestsSlice> = (set) => ({
       ...toolShown(s, opts?.diff ? "git" : "files"),
     })),
   clearFileTarget: () => set({ fileTarget: null }),
+
+  flowTarget: null,
+  showFlowRow: (workspace, row, card) =>
+    set((s) => ({
+      flowTarget: { workspace, row, card, seq: ++jumpSeq },
+      ...(!card && { ...scopedTo(s, workspace), ...toolShown(s, "git"), ...SESSION_COVERS_CLOSED }),
+    })),
+  clearFlowTarget: () => set({ flowTarget: null }),
 
   messageTarget: null,
   jumpToMessage: (sessionKey, messageId, query, search) =>

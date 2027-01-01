@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { act } from "react";
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { componentFixture, input, pending, type Call } from "../../../tests/component-fixture";
-import { flowOf, forgetFlows } from "../../../tests/flow-fixture";
+import { answer, flowOf, forgetFlows, pullOf } from "../../../tests/flow-fixture";
+import { pullsArrived } from "../../store/flow";
 import { useToasts } from "../../store/toast-store";
 import { workspaceGit, type GitStatus } from "../../store/workspace-git";
 import { GitPanel } from "./GitPanel";
@@ -137,7 +138,7 @@ it("keeps the previous list with a warning after a failed refresh and unlocks re
   override = () => new Response("처리 실패", { status: 503 });
   await click("Push");
   expect(button("Pull (--ff-only)").disabled).toBe(false);
-  expect(useToasts.getState().items.at(-1)?.title).toContain("Git push 실패");
+  expect(useToasts.getState().items.at(-1)?.title).toContain("푸시하지 못했습니다");
   await click("새로고침");
   expect(document.body.textContent).toContain("이전 상태일 수 있습니다");
   expect(button(staged.path)).toBeTruthy();
@@ -176,6 +177,77 @@ it("keeps the newest generated proposal and clears its draft only after a succes
   override = () => undefined;
   await click("커밋");
   expect(field().value).toBe("");
+});
+
+/** What Git and the flow say before and after `step` was asked for. */
+const changing = (step: string, before: [Partial<GitStatus>, ReturnType<typeof flowOf>], after: typeof before) => {
+  let now = before;
+  override = ({ method, url }) => {
+    if (method === "POST" && url.endsWith(step)) {
+      now = after;
+      return { commit: "abcdef1" };
+    }
+    if (url.endsWith("/git")) return { ...status, ...now[0] };
+    if (url.endsWith("/flow")) return now[1];
+  };
+};
+const nextSteps = () => Array.from(document.querySelectorAll<HTMLElement>("[data-next-step]"), (b) => b.textContent?.trim());
+
+it("leads from a commit to the pull request, with the focus that went with the message", async () => {
+  await act(async () => pullsArrived(answer()));
+  const open = flowOf({ open: { files: 1 }, changed: { files: 1 } });
+  changing("/commit", [{ unstaged: [] }, open], [{ staged: [], unstaged: [] }, flowOf({ changed: { files: 1 }, ahead: 1, unpushed: 1 })]);
+  await show();
+  await input(field(), "fix: 만료 처리");
+  field().focus();
+  await click("커밋");
+  expect(useToasts.getState().items.at(-1)?.title).toBe("커밋했습니다 (abcdef1)");
+  await vi.waitFor(() => expect(document.activeElement?.textContent?.trim()).toBe("PR 만들기"));
+  expect(nextSteps()).toEqual(["PR 만들기"]);
+  // Folded, the heading has it in the place of the row.
+  const heading = get("[data-flow-fold]");
+  await click(heading);
+  expect(document.querySelector("[data-flow-row]")).toBeNull();
+  expect(nextSteps()).toEqual(["PR 만들기"]);
+  await click(heading);
+  expect(nextSteps()).toEqual(["PR 만들기"]);
+});
+
+it("keeps the focus at the files that are left after a commit", async () => {
+  const open = flowOf({ open: { files: 2 }, changed: { files: 2 } });
+  changing("/commit", [{}, open], [{ staged: [] }, flowOf({ open: { files: 1 }, changed: { files: 2 }, ahead: 1 })]);
+  await show();
+  await input(field(), "fix: 만료 처리");
+  field().focus();
+  await click("커밋");
+  await vi.waitFor(() => expect(document.activeElement?.textContent).toContain("변경됨 (1)"));
+  expect(nextSteps()).toEqual([]);
+});
+
+it("pushes the same way from the row and from the bar, once at a time, and asks GitHub what came of it", async () => {
+  await act(async () => pullsArrived(answer(pullOf())));
+  const gate = pending<unknown>();
+  let unpushed = 2;
+  override = ({ method, url }) => {
+    if (method === "POST" && url.endsWith("/git/remote")) return gate.promise;
+    if (url.endsWith("/git")) return { ...status, staged: [], unstaged: [] };
+    if (url.endsWith("/flow")) return flowOf({ ahead: 2, unpushed });
+    if (url.includes("/pull")) return answer(pullOf({ checks: "running" }));
+  };
+  await show();
+  const row = get('[data-flow-row="PR"]');
+  await vi.waitFor(() => expect(row.textContent).toContain("푸시하지 않은 커밋 2개"));
+  button("푸시").focus();
+  await click("푸시");
+  expect(button("푸시하는 중…").disabled).toBe(true);
+  expect(button("Push").disabled).toBe(true);
+  unpushed = 0;
+  calls.length = 0;
+  await act(async () => gate.resolve({}));
+  await vi.waitFor(() => expect(row.textContent).not.toContain("푸시하지 않은 커밋"));
+  expect(calls.map((c) => c.url)).toContain("/api/workspaces/w/pull?fresh=1");
+  expect(useToasts.getState().items.at(-1)?.title).toBe("푸시했습니다");
+  await vi.waitFor(() => expect(document.activeElement).toBe(row));
 });
 
 it("distinguishes a failed stash read from empty, refreshes with status and disables stale operations", async () => {

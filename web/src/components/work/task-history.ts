@@ -73,6 +73,8 @@ function retried(e: TaskEntry): string {
       return `실패한 검사 ${quoted(e.text)}결과를 맡은 세션에 돌려보냈습니다 (${RETRIES}번 중 ${e.from}번째)`;
     case "spent":
       return `검사를 더 돌려보내지 않았습니다. ${RETRIES}번 고친 뒤에도 실패했습니다${e.text ? `: ${e.text}` : ""}`;
+    case "paused":
+      return `예산 한도에 도달해 실패한 검사 ${quoted(e.text)}결과를 돌려보내지 않았습니다`;
     case "shared":
       return "검사를 실행하지 않았습니다. 같은 작업 경로에서 다른 세션도 일하고 있습니다";
     default:

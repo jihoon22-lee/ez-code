@@ -19,10 +19,10 @@ import { SessionFacts, UNTITLED } from "./SessionRow";
 export const PHONE_LINE = "h-[44px] flex items-center shrink-0 border-b border-border";
 
 /** The tab on screen. Pressed, it shows the session in the list; held, it opens the menu of the line. */
-export function PhoneTab({ sessionKey, items }: { sessionKey: string; items: MenuSource }) {
+export function PhoneTab({ sessionKey, items, onOpenChange }: { sessionKey: string; items: MenuSource; onOpenChange?: (open: boolean) => void }) {
   const title = useAppStore((s) => s.sessionsByKey[sessionKey]?.title) || UNTITLED;
   return (
-    <ContextMenuArea items={items} header={title} detail={<SessionFacts sessionKey={sessionKey} />}>
+    <ContextMenuArea items={items} header={title} detail={<SessionFacts sessionKey={sessionKey} />} onOpenChange={onOpenChange}>
       <div data-tab-key={sessionKey} className="flex-1 min-w-0 h-full flex rounded data-[state=open]:bg-panel2">
         <button
           type="button"

@@ -113,6 +113,7 @@ var webTypes = []webType{
 	exported[workspaceFlow]("WorkspaceFlow"),
 	exported[flowNumbers]("FlowNumbers"),
 	exported[flowCheck]("FlowCheck"),
+	exported[flowRetry]("FlowRetry"),
 	exported[baseChange]("BaseChange"),
 	exported[flowChanges]("FlowChanges"),
 	exported[projectWorktree]("ProjectWorktree"),

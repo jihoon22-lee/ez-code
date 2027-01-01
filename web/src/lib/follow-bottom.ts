@@ -1,3 +1,5 @@
+import { defaultRangeExtractor } from "@tanstack/react-virtual";
+
 /** The scroll geometry the follower reads and writes. */
 export interface BottomScroller {
   scrollTop: number;
@@ -126,6 +128,24 @@ export function followBottomOnResize(
       content.removeEventListener("click", onAction, true);
       content.removeEventListener("keydown", onAction, true);
     },
+  };
+}
+
+/**
+ * The rows the transcript draws: those in view with one neighbour on either
+ * side, so that a prepend can still measure the row after a re-keyed first
+ * answer, and at the end `tail` of them, which copying, the keyboard and a
+ * stream use.
+ *
+ * While the view follows the last line, the end can be out of view for a
+ * moment: a message came, or the keyboard of a phone took the lower part of
+ * the screen. The view is about to go there, so its rows stay: made anew they
+ * would forget what was opened, sorted or played in them.
+ */
+export function transcriptRange(tail: number, follow: { readonly pinned: boolean }): typeof defaultRangeExtractor {
+  return (range) => {
+    const below = range.count - 1 - range.endIndex;
+    return defaultRangeExtractor(below <= (follow.pinned ? tail : 0) ? { ...range, overscan: tail } : range);
   };
 }
 

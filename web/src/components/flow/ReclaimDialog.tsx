@@ -13,6 +13,7 @@ import { FormError } from "../../ui/form";
 import { Button } from "../../ui/primitives";
 import { Trouble } from "../work/detail-parts";
 import { Reading, Warnings } from "./form-parts";
+import { flowRow } from "./next-focus";
 import { onlyHere, worktreeName } from "./worktree-words";
 import { usePlace } from "./workspace-of";
 
@@ -39,7 +40,7 @@ export function ReclaimDialog({ worktree, onClose }: { worktree: ProjectWorktree
   }
 
   return (
-    <Modal open onOpenChange={() => !busy && onClose()} title="Worktree 정리" description={worktreeName(worktree)}>
+    <Modal open onOpenChange={() => !busy && onClose()} title="Worktree 정리" description={worktreeName(worktree)} returnFocus={(was) => was ?? flowRow("정리")}>
       <div className="space-y-3.5 text-[13px] text-dim">
         {kept ? (
           <Kept directory={kept} />
@@ -91,7 +92,7 @@ function Contents({ workspace }: { workspace: string }) {
   ].filter((note) => typeof note === "string");
   return (
     <>
-      {flow && !only.length && <p>커밋하지 않은 변경이나 올리지 않은 커밋이 없습니다.</p>}
+      {flow && !only.length && <p>커밋하지 않은 변경이나 푸시하지 않은 커밋이 없습니다.</p>}
       <Warnings>{notes}</Warnings>
     </>
   );

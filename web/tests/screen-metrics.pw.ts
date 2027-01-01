@@ -1,7 +1,7 @@
 import { expect, test, type Browser } from "@playwright/test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { screenWorld } from "./screen-fixture";
-import { openScreen } from "./screen-page";
+import { DESKTOP, openScreen } from "./screen-page";
 import { daemonFeatures } from "./session-list-fixture";
 
 // How crowded the session screen is: the built app (web/dist) with one made-up
@@ -87,6 +87,20 @@ function measure() {
     composer: composer ? Math.round(box(composer).height) : -1,
   };
 }
+
+test("what stands there only for want of room goes again when there is room", async ({ browser }) => {
+  const { page, context } = await open(browser, false);
+  const list = page.getByRole("button", { name: "열린 탭 목록" });
+  // The three tabs fit here with little to spare: less than the list takes.
+  const wide = { ...DESKTOP, width: 1500 };
+  await page.setViewportSize(wide);
+  await expect(list).toHaveCount(0);
+  await page.setViewportSize({ ...DESKTOP, width: 1200 });
+  await expect(list).toBeVisible();
+  await page.setViewportSize(wide);
+  await expect(list).toHaveCount(0);
+  await context.close();
+});
 
 test("the session screen is no more crowded than recorded", async ({ browser }) => {
   const [desktop, phone] = [await open(browser, false), await open(browser, true)];

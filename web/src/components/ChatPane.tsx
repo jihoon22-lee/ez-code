@@ -2,7 +2,7 @@ import { HistoryTarget } from "./HistoryTarget";
 import { conversationMatches } from "../lib/conversation-search";
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { defaultRangeExtractor, useVirtualizer, type Virtualizer } from "@tanstack/react-virtual";
+import { useVirtualizer, type Virtualizer } from "@tanstack/react-virtual";
 import {
   AlertTriangle,
   ArrowDown,
@@ -29,7 +29,7 @@ import {
   type SessionCheckpoint,
 } from "../lib/checkpoints";
 import { createCoalescedTask, createThrottle, type CoalescedTask } from "../lib/coalesce";
-import { createTranscriptFollow, followBottomOnResize } from "../lib/follow-bottom";
+import { createTranscriptFollow, followBottomOnResize, transcriptRange } from "../lib/follow-bottom";
 import { askedCards, createCardSights, formWaits, requestPlace, type AskedCard } from "../lib/card-sights";
 import { mergeDraft } from "../lib/draft-merge";
 import {
@@ -129,15 +129,11 @@ const EMPTY_ATTENTION: AttentionItem[] = [];
 const NO_CALLS: string[] = [];
 const NO_CARDS: AskedCard[] = [];
 
-// Keep recent turns mounted for copy, keyboard navigation and streaming
-// at the tail. Elsewhere keep one neighbour on either side so that a
-// prepend can still measure the row after a re-keyed first answer.
-// In CPU Saver Mode, cap tail overscan to 2 so off-screen turns don't add
-// DOM nodes or layout work during software rendering.
-const transcriptRangeNormal: typeof defaultRangeExtractor = (range) =>
-  defaultRangeExtractor(range.endIndex === range.count - 1 ? { ...range, overscan: 8 } : range);
-const transcriptRangeReduced: typeof defaultRangeExtractor = (range) =>
-  defaultRangeExtractor(range.endIndex === range.count - 1 ? { ...range, overscan: 2 } : range);
+// Recent turns that stay mounted at the end of the transcript. In CPU Saver
+// Mode only two do, so off-screen turns don't add DOM nodes or layout work
+// during software rendering.
+const TAIL_TURNS = 8;
+const TAIL_TURNS_REDUCED = 2;
 
 type TurnWindow = Virtualizer<HTMLDivElement, HTMLDivElement, string | number>;
 
@@ -145,18 +141,21 @@ type TurnWindow = Virtualizer<HTMLDivElement, HTMLDivElement, string | number>;
 // the transcript. Only the window of rows needs those updates. The pane
 // uses the handle when prepending history or jumping to a search result.
 function TranscriptRows({
-  ref, scrollRef, turnKeys, reducedMotion, onHeight, children,
+  ref, scrollRef, turnKeys, reducedMotion, follow, onHeight, children,
 }: {
   ref: Ref<TurnWindow>;
   scrollRef: RefObject<HTMLDivElement | null>;
   turnKeys: readonly string[];
   reducedMotion: boolean;
+  /** Whether the view follows the last line. */
+  follow: { readonly pinned: boolean };
   /** All rows together have another height, which the page just got. */
   onHeight: () => void;
   children: (index: number) => ReactNode;
 }) {
   countRender("window");
   const getItemKey = useCallback((index: number) => turnKeys[index] ?? index, [turnKeys]);
+  const rangeExtractor = useMemo(() => transcriptRange(reducedMotion ? TAIL_TURNS_REDUCED : TAIL_TURNS, follow), [reducedMotion, follow]);
   const height = useRef(0);
   const rows = useVirtualizer<HTMLDivElement, HTMLDivElement, string | number>({
     // Measuring a growing answer changes the height on every batch.
@@ -175,7 +174,7 @@ function TranscriptRows({
     scrollEndThreshold: -1,
     estimateSize: () => 150,
     overscan: 1,
-    rangeExtractor: reducedMotion ? transcriptRangeReduced : transcriptRangeNormal,
+    rangeExtractor,
     onChange: (rows) => {
       const total = rows.getTotalSize();
       if (total === height.current) return;
@@ -1625,7 +1624,7 @@ export function ChatPane({
               </div>
             </div>
           ) : (
-            <TranscriptRows ref={rowVirtualizer} scrollRef={scrollRef} turnKeys={turnKeys} reducedMotion={reducedMotion} onHeight={onRowsHeight}>
+            <TranscriptRows ref={rowVirtualizer} scrollRef={scrollRef} turnKeys={turnKeys} reducedMotion={reducedMotion} follow={transcriptFollow} onHeight={onRowsHeight}>
               {(index) => {
                 const turn = groupedTurns[index];
                 if (!turn) return null;

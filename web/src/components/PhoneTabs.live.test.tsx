@@ -2,12 +2,15 @@
 import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { choose, closeMenu, componentFixture, input, openMenu, provider, session } from "../../tests/component-fixture";
+import { answer, ciOf, flowOf, forgetFlows, pullOf } from "../../tests/flow-fixture";
 import { sessionState } from "../../tests/session-state";
+import type { WorkspaceFlow } from "../lib/flow";
 import { allTabs, focusedTab } from "../lib/pane-layout";
 import type { Session } from "../lib/types";
 import { baseTask } from "../lib/wire-fixtures";
 import type { TaskRow } from "../lib/work";
 import { useAppStore } from "../store/app-store";
+import { pullsArrived, workspaceFlow } from "../store/flow";
 import { progressArrived } from "../store/progress";
 import { useUI } from "../store/ui-store";
 import { reloadWork } from "../store/work";
@@ -20,7 +23,9 @@ const second: Session = { ...session, key: "fixture~ses_2", native: "ses_2", tit
 const third: Session = { ...session, key: "fixture~ses_3", native: "ses_3", title: "번역 검토" };
 const child: Session = { ...session, key: "fixture~kid", native: "kid", title: "용어 정리", parentNative: session.native };
 let tasks: TaskRow[];
+let flow: WorkspaceFlow | undefined;
 const { get, click, render, writes } = componentFixture(({ url, method, body }) => {
+  if (url === "/api/workspaces/w/flow") return flow;
   if (url === "/api/work") return { projects: [{ project: "p", tasks, notes: [], closed: 0 }] };
   if (method === "PATCH") return (tasks[0] = { ...tasks[0], ...body, revision: tasks[0].revision + 1 });
   if (url.endsWith("/manage")) return new Response(null, { status: 204 });
@@ -40,8 +45,11 @@ const show = async (...keys: string[]) => {
   await act(async () => keys.forEach((key) => ui().openSession(key)));
   await render(<Screen />);
 };
-beforeEach(() => {
+beforeEach(async () => {
   tasks = [];
+  flow = undefined;
+  await workspaceFlow.reload("w"); // what the test before has read
+  forgetFlows();
   const providers = [{ ...provider, capabilities: { ...provider.capabilities, manageSessions: true } }];
   useAppStore.setState({ ...sessionState([session, second, third, child]), providers, authState: "authenticated" });
 });
@@ -156,4 +164,31 @@ it("has the focus in the line of the next tab once the session of this one is de
   expect(document.querySelector("[role=dialog]")).toBeNull();
   expect(shown()).toBe(session.key);
   expect(document.activeElement).toBe(name());
+});
+
+it("has on top of the menu how far the work is, where that is more than the files below", async () => {
+  flow = flowOf({ ahead: 2, unpushed: 2 });
+  await show(session.key);
+  const first = (entries: HTMLElement[]) => [entries[0].textContent, entries.length] as const;
+  await vi.waitFor(() => expect(workspaceFlow.get("w").data).toEqual(flow));
+  const before = (await openMenu(menu())).length;
+  // The rows of an open menu stay where they are: the next one has what came meanwhile.
+  await act(async () => pullsArrived(answer(pullOf({ checks: "running", runs: [ciOf("running")] }))));
+  const now = () => [...document.querySelectorAll<HTMLElement>("[role^=menuitem]")];
+  expect(first(now())).toEqual(["PR #12 · 커밋 2 · 푸시PR에 푸시하지 않은 커밋 2개", before]);
+  flow = undefined;
+  await closeMenu();
+
+  flow = flowOf({ ahead: 2, pushed: "a1" });
+  await act(() => workspaceFlow.reload("w"));
+  expect(first(await openMenu(menu()))).toEqual(["PR #12 · CI 실행 중검사 1개 중 1개 진행 중", before]);
+  await act(async () => pullsArrived(answer(pullOf({ state: "merged" }))));
+  expect(first(now())).toEqual(["PR #12 · CI 실행 중검사 1개 중 1개 진행 중", before]);
+  await closeMenu();
+  expect(first(await openMenu(menu()))[0]).toContain("대화 내 검색");
+  await closeMenu();
+
+  await act(async () => pullsArrived(answer(pullOf({ checks: "failed", runs: [ciOf("failed")] }))));
+  await choose(menu(), "PR #12 · CI 실패");
+  expect(ui()).toMatchObject({ rightTab: "git", mobileToolsOpen: true, flowTarget: { workspace: "w", row: "CI" } });
 });

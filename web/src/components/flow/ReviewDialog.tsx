@@ -11,6 +11,7 @@ import { keepOpenForToast } from "../../ui/dialog";
 import { Badge, IconButton } from "../../ui/primitives";
 import { useIsDesktop } from "../../ui/use-is-desktop";
 import { Segmented } from "../usage/controls";
+import { CardOf } from "./NextStep";
 import { CommentList } from "./review/CommentList";
 import { CommitBar } from "./review/CommitBar";
 import { FileDiff } from "./review/FileDiff";
@@ -27,7 +28,7 @@ const WIDE = "flex! [&>button]:flex-1 pointer-coarse:[&>button]:h-9";
 
 const viewOf = (side: ReviewFile["side"]): ReviewView => (side === "base" ? "base" : "open");
 
-export function ReviewDialog({ workspace, session, since, onClose }: { workspace: string; session?: string; since?: ReviewView; onClose: () => void }) {
+export function ReviewDialog({ workspace, session, since, card, onClose }: { workspace: string; session?: string; since?: ReviewView; card?: string; onClose: () => void }) {
   const desktop = useIsDesktop();
   const [view, setView] = useState(since);
   const review = useReviewFiles(workspace, view);
@@ -189,7 +190,7 @@ export function ReviewDialog({ workspace, session, since, onClose }: { workspace
                   className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-1.5 px-2 text-left text-[12.5px]"
                 >
                   <ChevronDown size={14} className={cn("shrink-0 text-dim transition-transform", listOpen && "rotate-180")} aria-hidden />
-                  <span className="truncate font-mono text-text">{file ? file.path.slice(file.path.lastIndexOf("/") + 1) : "파일과 코멘트"}</span>
+                  <span className={cn("truncate text-text", file && "font-mono")}>{file ? file.path.slice(file.path.lastIndexOf("/") + 1) : "파일과 코멘트"}</span>
                   {at >= 0 && (
                     <span className="shrink-0 tabular-nums text-dim">
                       {at + 1}/{files.length}
@@ -226,9 +227,13 @@ export function ReviewDialog({ workspace, session, since, onClose }: { workspace
           </ReviewContext>
 
           <SendBar workspace={workspace} session={session} comments={comments} hint={files.length ? "줄 번호를 눌러 코멘트를 남기고, 모아서 한 번에 보내세요." : ""} onSent={onClose}>
-            {desktop && <FileSteps at={at} total={files.length} onStep={step} />}
+            {desktop && files.length > 0 && <FileSteps at={at} total={files.length} onStep={step} />}
           </SendBar>
-          {view === "open" && git?.available !== false && <CommitBar workspace={workspace} staged={git?.staged?.length ?? 0} unstaged={git?.unstaged?.length ?? 0} />}
+          {view === "open" && git?.available && (
+            <CardOf value={card}>
+              <CommitBar workspace={workspace} staged={git.staged?.length ?? 0} unstaged={git.unstaged?.length ?? 0} />
+            </CardOf>
+          )}
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>

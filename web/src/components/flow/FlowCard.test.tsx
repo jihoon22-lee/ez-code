@@ -5,6 +5,7 @@ import { componentFixture, session, type Call } from "../../../tests/component-f
 import { answer, checkOf, ciOf, flowOf, forgetFlows, pullOf, runOf } from "../../../tests/flow-fixture";
 import { workspaceFlow } from "../../store/flow";
 import { useUI } from "../../store/ui-store";
+import { failureSent } from "./failed-check";
 import { FlowCard } from "./FlowCard";
 
 let answers: (call: Call) => unknown;
@@ -43,12 +44,49 @@ it("leads to the review of the work, and of what of it is not committed", async 
 });
 
 it("leads from a failed CI check to the session, and offers no merge that GitHub refuses", async () => {
-  answers = daemon(flowOf({ changed: { files: 1 }, ahead: 1 }), pullOf({ checks: "failed", merge: "blocked", runs: [ciOf("passed", "lint"), ciOf("failed", "test")] }));
+  const pull = pullOf({ checks: "failed", merge: "blocked", runs: [ciOf("passed", "lint"), ciOf("failed", "test")] });
+  answers = daemon(flowOf({ changed: { files: 1 }, ahead: 1 }), pull);
   await render(<FlowCard workspace="w" session={session.key} />);
   await vi.waitFor(() => expect(row("CI").textContent).toContain("검사 2개 중 1개 실패"));
   expect(row("병합").querySelector("button")).toBeNull();
   await click("test 고치게 하기");
-  expect(useUI.getState().flowDialog).toEqual({ kind: "failure", workspace: "w", repository: pullOf({}).repository, number: 12, check: ciOf("failed", "test"), session: session.key });
+  const failed = { pull, check: ciOf("failed", "test") };
+  expect(useUI.getState().flowDialog).toEqual({ kind: "failure", workspace: "w", failed, session: session.key });
+  await act(async () => failureSent(failed));
+  expect(row("CI").textContent).toContain("세션에 보냈습니다.");
+  button("test 다시 보내기");
+});
+
+it("has a failed check of the app put right, and never beside the automatic retry", async () => {
+  const failed = (name: string, over: Parameters<typeof checkOf>[1] = {}) => checkOf(name, { run: runOf("failed", { id: `run-${name}`, name, exit: 1, ended: 1 }), ...over });
+  let flow = flowOf({
+    checks: [
+      failed("시험"),
+      failed("린트", { retry: { state: "sent", try: 1, of: 3 } }),
+      checkOf("빌드", { run: runOf("timeout", { id: "run-빌드", name: "빌드" }) }),
+      // It could not be started, which is nothing the session has done.
+      checkOf("형식", { run: runOf("failed", { id: "run-형식", name: "형식" }) }),
+      checkOf("문서", { run: runOf("passed") }),
+    ],
+  });
+  answers = (call) => daemon(flow)(call);
+  await act(() => workspaceFlow.reload("w"));
+  await render(<FlowCard workspace="w" session={session.key} />);
+  const offers = () => Array.from(row("검사").querySelectorAll("button"), (b) => b.getAttribute("aria-label") ?? "").filter((label) => /(고치게 하기|다시 보내기)$/.test(label));
+  expect(offers()).toEqual(["시험 고치게 하기", "빌드 고치게 하기"]);
+  expect(row("검사").textContent).toContain("맡은 세션에 돌려보냈습니다 (3번 중 1번째).");
+  await click("시험 고치게 하기");
+  const { run } = flow.checks[0];
+  expect(useUI.getState().flowDialog).toEqual({ kind: "failure", workspace: "w", failed: { run }, session: session.key });
+  await act(async () => failureSent({ run: run! }));
+  expect(offers()).toEqual(["시험 다시 보내기", "빌드 고치게 하기"]);
+  expect(row("검사").textContent).toContain("세션에 보냈습니다.");
+  // The next time it fails is another failure, which the retry takes.
+  flow = flowOf({ checks: [checkOf("시험", { run: { ...run!, id: "next" }, retry: { state: "checking", try: 2, of: 3 } })] });
+  await act(() => workspaceFlow.reload("w"));
+  expect(offers()).toEqual([]);
+  expect(row("검사").textContent).toContain("검사가 모두 끝나면 맡은 세션에 돌려보냅니다 (3번 중 2번째).");
+  expect(row("검사").textContent).not.toContain("세션에 보냈습니다.");
 });
 
 it("asks GitHub nothing before the user connects the Project", async () => {

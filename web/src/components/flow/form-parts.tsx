@@ -1,8 +1,9 @@
 // What the forms on the way of a change have in common.
 import { useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { TriangleAlert } from "lucide-react";
+import { CircleCheck, TriangleAlert } from "lucide-react";
 import { isImeEnter } from "../../lib/shortcuts";
 import { keepWorkDraft, useWorkDraft, workDraft } from "../../store/work-drafts";
+import { DialogActions } from "../../ui/dialog";
 import { Button } from "../../ui/primitives";
 
 type Fields<K extends string> = Partial<Record<K, string>>;
@@ -66,6 +67,30 @@ export function Warnings({ children }: { children: readonly ReactNode[] }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+/** For what stands in the place of a form that is done: it takes the focus that went with the form, and none from elsewhere. */
+export const takesFocus = (el: HTMLElement | null) => {
+  if (el && document.activeElement === document.body) el.focus({ preventScroll: true });
+};
+
+/** In the place of the form once it is done: what came of it, and with `next` what comes next. */
+export function Done({ children, next, onClose }: { children: ReactNode; next?: ReactNode; onClose: () => void }) {
+  return (
+    <div className="space-y-3.5">
+      {/* Not a button: Enter may still be held down. */}
+      <div ref={takesFocus} tabIndex={-1} role="status" className="flex gap-2 text-13 text-text outline-none">
+        <CircleCheck size={14} aria-hidden className="mt-[3px] shrink-0 text-success" />
+        <div className="min-w-0 flex-1 space-y-1">{children}</div>
+      </div>
+      <DialogActions>
+        <Button variant="ghost" onClick={onClose}>
+          닫기
+        </Button>
+        {next}
+      </DialogActions>
+    </div>
   );
 }
 

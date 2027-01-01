@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { checkOf as check, ciOf as ci, flowOf as flow, pullOf as pull, runOf as run } from "../../../tests/flow-fixture";
 import type { PullRequest } from "../../lib/flow";
-import { checksText, checkWarnings, ciText, flowLine, goneOn, mergeState, mergeWarnings, problemText, runState, sortedChecks } from "./flow-words";
+import { checksText, checkWarnings, ciText, flowLine, goneOn, mergeState, mergeWarnings, problemText, retryText, runState, sortedChecks } from "./flow-words";
 
 const writes = { writes: true };
 
@@ -34,7 +34,7 @@ describe("mergeState", () => {
 
 it("says what of the Workspace the pull request does not have", () => {
   expect(mergeWarnings(flow(), pull())).toEqual([]);
-  expect(mergeWarnings(flow({ head: "b2", unpushed: 1, open: { files: 2 } }), pull())).toEqual(["이 작업 경로에만 있어 병합에 들어가지 않는 내용: 올리지 않은 커밋 1개, 커밋하지 않은 파일 2개"]);
+  expect(mergeWarnings(flow({ head: "b2", unpushed: 1, open: { files: 2 } }), pull())).toEqual(["이 작업 경로에만 있어 병합에 들어가지 않는 내용: 푸시하지 않은 커밋 1개, 커밋하지 않은 파일 2개"]);
   expect(mergeWarnings(flow({ head: "b2" }), pull())).toEqual([expect.stringContaining("그 커밋도 함께 병합됩니다.")]);
 });
 
@@ -42,6 +42,9 @@ it("knows whether work went on after the merge, also when the branch was deleted
   expect(goneOn(flow({ unpushed: 3 }), pull())).toBe(false);
   expect(goneOn(flow({ open: { files: 1 } }), pull())).toBe(true);
   expect(goneOn(flow({ head: "b2" }), pull())).toBe(true);
+  // GitHub brought the pull request up to date with its base. All that is here was pushed before.
+  expect(goneOn(flow({ head: "b2", pushed: "b2" }), pull())).toBe(false);
+  expect(goneOn(flow({ head: "b2", pushed: "b1", unpushed: 1 }), pull())).toBe(true);
 });
 
 it("warns of every check that says nothing good about these files", () => {
@@ -64,6 +67,11 @@ it("counts the checks", () => {
   const ok = check("하나", { run: run("passed") });
   expect(checksText([ok, ok])).toBe("2개 모두 통과");
   expect(checksText([ok, check("둘", { run: run("timeout") }), check("셋", { run: run("waiting") }), check("넷")])).toBe("4개 중 1개 실패, 1개 실행 중, 1개 결과 없음");
+});
+
+it("says what becomes of a failed check without the user", () => {
+  expect(retryText({ state: "checking", try: 2, of: 3 })).toBe("검사가 모두 끝나면 맡은 세션에 돌려보냅니다 (3번 중 2번째).");
+  expect(retryText({ state: "sent", try: 2, of: 3 })).toBe("맡은 세션에 돌려보냈습니다 (3번 중 2번째).");
 });
 
 it("counts the checks of a pull request, the ones to look at first", () => {

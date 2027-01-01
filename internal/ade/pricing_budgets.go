@@ -361,11 +361,12 @@ func (s *State) isAutoBudgetPaused(ctx context.Context, projectID string) bool {
 		return false
 	}
 	now := time.Now()
-	if st, err := s.computeBudgetStatus(ctx, "global", now); err == nil && st.AutoPaused {
-		return true
-	}
-	if projectID != "" {
-		if st, err := s.computeBudgetStatus(ctx, projectID, now); err == nil && st.AutoPaused {
+	for _, scope := range []string{"global", projectID} {
+		// Few have a limit: nobody adds up the month for the others.
+		if budget, err := s.loadBudget(ctx, scope); scope == "" || err != nil || !budget.PauseAutoOnCap || budget.DailyUSD <= 0 && budget.MonthlyUSD <= 0 {
+			continue
+		}
+		if st, err := s.computeBudgetStatus(ctx, scope, now); err == nil && st.AutoPaused {
 			return true
 		}
 	}

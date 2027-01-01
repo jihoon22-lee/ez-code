@@ -1,7 +1,7 @@
 // The frame of a session as the user finds it, for the specs that have to
 // reach something through it: the menu of the line below the tabs, and the
 // tools by their names.
-import { expect, type Locator } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 const begins = (words: string) => new RegExp(`^${words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`);
 
@@ -22,6 +22,25 @@ export async function sessionMenu(pane: Locator, ...path: string[]) {
   await openSessionMenu(pane);
   for (const name of path.slice(0, -1)) await subMenu(pane, name).click();
   await menuEntry(pane, path.at(-1)!).click();
+}
+
+/**
+ * Presses a key in an open menu and waits until the focus has moved. The menu
+ * moves it a moment after the key, and a key that comes before that would be
+ * counted from the entry left behind.
+ */
+async function move(page: Page, key: string) {
+  const was = await page.evaluateHandle(() => document.activeElement);
+  await page.keyboard.press(key);
+  await page.waitForFunction((entry) => document.activeElement !== entry, was, { timeout: 5_000 });
+}
+
+/** Goes through an open menu with the keyboard, down from its top or up from its end, until the entry has the focus. */
+export async function focusEntry(entry: Locator, from: "top" | "end" = "top") {
+  const page = entry.page();
+  await expect(page.locator('[role^="menuitem"]:focus')).toHaveCount(1);
+  if (from === "end") await move(page, "End");
+  while (!(await entry.evaluate((el) => el === document.activeElement))) await move(page, from === "end" ? "ArrowUp" : "ArrowDown");
 }
 
 /** Shows a tool. The ones of fewer days have a name only once 더보기 has opened them. */

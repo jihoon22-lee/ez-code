@@ -50,13 +50,23 @@ export function changedPaths(status: GitStatus | undefined): string[] {
   return (status.changes ?? [...(status.staged ?? []), ...(status.unstaged ?? [])]).map((change) => change.path);
 }
 
-/** How many files have changed in a workspace, as "3" and as "3개"; nothing when none has. */
-export function useChangeCount(workspace: string): { count: string; says: string } | undefined {
+export interface ChangeCount {
+  files: number;
+  /** There are more than were counted. */
+  more: boolean;
+  /** "3", "2,000+". */
+  count: string;
+  /** "3개", "2,000개 이상". */
+  says: string;
+}
+
+/** How many files have changed in a workspace; nothing when none has. */
+export function useChangeCount(workspace: string): ChangeCount | undefined {
   const { data } = useWorkspaceGit(workspace);
   return useMemo(() => {
     const files = new Set(changedPaths(data)).size;
     if (!data?.available || files === 0) return undefined;
     const count = files.toLocaleString("ko-KR");
-    return data.truncated ? { count: `${count}+`, says: `${count}개 이상` } : { count, says: `${count}개` };
+    return data.truncated ? { files, more: true, count: `${count}+`, says: `${count}개 이상` } : { files, more: false, count, says: `${count}개` };
   }, [data]);
 }

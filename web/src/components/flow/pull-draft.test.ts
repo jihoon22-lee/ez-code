@@ -16,14 +16,14 @@ it("offers the branch the work began from first, and never its own", () => {
 it("says what keeps a pull request from being made", () => {
   expect(noPull(flowOf({ ahead: 1 }))).toBe("");
   expect(noPull(flowOf({ open: { files: 2 } }))).toBe("");
-  expect(noPull(flowOf())).toContain("올릴 변경이 없습니다");
+  expect(noPull(flowOf())).toContain("PR에 넣을 변경이 없습니다");
   expect(noPull(flowOf({ branch: "main", ahead: 1 }))).toContain("main 브랜치에서는");
   expect(noPull(flowOf({ branch: "", ahead: 1 }))).toContain("체크아웃한 브랜치가 없습니다");
   expect(noPull(flowOf({ repository: "", ahead: 1 }))).toContain("GitHub 저장소가 아니어서");
 });
 
 it("says what will happen", () => {
-  expect(stepsText({}, { commit: true, draft: false })).toBe("커밋하고 origin에 올린 뒤 PR을 만듭니다.");
-  expect(stepsText({ unpushed: 2 }, { commit: false, draft: true })).toBe("커밋 2개를 origin에 올린 뒤 초안 PR을 만듭니다.");
+  expect(stepsText({}, { commit: true, draft: false })).toBe("커밋하고 푸시한 뒤 PR을 만듭니다.");
+  expect(stepsText({ unpushed: 2 }, { commit: false, draft: true })).toBe("커밋 2개를 푸시한 뒤 초안 PR을 만듭니다.");
   expect(stepsText({}, { commit: false, draft: false })).toBe("PR을 만듭니다.");
 });

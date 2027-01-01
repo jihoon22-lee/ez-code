@@ -377,16 +377,18 @@ export function ContextMenuArea({
   detail,
   children,
   disabled,
+  onOpenChange,
 }: {
   items: MenuSource;
   header?: ReactNode;
   detail?: ReactNode;
   children: ReactNode;
   disabled?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const { id, label } = useMenuLabel(header);
   return (
-    <ContextMenu.Root>
+    <ContextMenu.Root onOpenChange={onOpenChange}>
       <ContextMenu.Trigger
         asChild
         disabled={disabled}

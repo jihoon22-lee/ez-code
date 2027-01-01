@@ -1,5 +1,5 @@
 import { activeToolsScope, type ToolsScope } from "../../lib/tools-scope";
-import { aimToolsAt, toolsPickKey, withToolsPick, type ToolsWorkspaceInput } from "../../lib/tools-workspace";
+import { aimToolsAt, toolsPickKey, withToolsPick, type ToolsPlace, type ToolsWorkspaceInput } from "../../lib/tools-workspace";
 import type { ToolId } from "../../lib/tools";
 import { useAppStore } from "../app-store";
 import { ATTENTION_CLOSED, type DialogsSlice } from "./dialogs";
@@ -36,6 +36,10 @@ export interface PanelsSlice {
    * session (see lib/tools-workspace.ts). They belong to this tab.
    */
   toolsPicked: Record<string, string>;
+  /** Where the tools were last: a screen without a session leaves them there. */
+  toolsLast: ToolsPlace | null;
+  /** The tools show this workspace now, whatever led them to it. */
+  toolsWere: (projectId: string, workspaceId: string) => void;
   /** The worktree chosen in the tools, for the project they show. */
   pickToolsWorkspace: (projectId: string, workspaceId: string) => void;
   /** The tools go back to the workspace of the focused session. */
@@ -75,6 +79,8 @@ export const createPanelsSlice: UISlice<PanelsSlice> = (set) => ({
   terminalDockedBottom: false,
   toolsScope: null,
   toolsPicked: {},
+  toolsLast: null,
+  toolsWere: (projectId, workspaceId) => set((s) => (s.toolsLast?.projectId === projectId && s.toolsLast.workspaceId === workspaceId ? s : { toolsLast: { projectId, workspaceId } })),
   pickToolsWorkspace: (projectId, workspaceId) =>
     set((s) => {
       const input = toolsWorkspaceInput(s);
@@ -83,6 +89,7 @@ export const createPanelsSlice: UISlice<PanelsSlice> = (set) => ({
         // A menu's pointer at this project wins over a pick, so it moves with the choice.
         toolsScope: scope && scope.projectId === projectId ? { ...scope, workspaceId } : s.toolsScope,
         toolsPicked: withToolsPick(s.toolsPicked, toolsPickKey(projectId, input.session?.key ?? ""), workspaceId),
+        toolsLast: { projectId, workspaceId },
         // Crossing (shared preferences): the pick is remembered for the Project.
         ...rememberedWorkspace(s, projectId, workspaceId),
       };
@@ -141,7 +148,7 @@ function without(s: Shown, tab: RightTab): Shown {
 
 /** What lib/tools-workspace.ts resolves from, as the two stores are now. */
 export function toolsWorkspaceInput(
-  s: Pick<UIState, "mainView" | "layout" | "toolsScope" | "toolsPicked" | "workspaceByProject">,
+  s: Pick<UIState, "mainView" | "layout" | "toolsScope" | "toolsPicked" | "toolsLast" | "workspaceByProject">,
 ): ToolsWorkspaceInput {
   const app = useAppStore.getState();
   const focusedKey = getFocusedSessionKey(s);
@@ -152,6 +159,7 @@ export function toolsWorkspaceInput(
     toolsScope: s.toolsScope,
     picked: s.toolsPicked,
     workspaceByProject: s.workspaceByProject,
+    last: s.toolsLast,
   };
 }
 

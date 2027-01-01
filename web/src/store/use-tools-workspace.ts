@@ -18,13 +18,14 @@ export function useToolsWorkspace(): ToolsWorkspace & { focusedKey: string; focu
   const toolsScope = useUI((s) => s.toolsScope);
   const picked = useUI((s) => s.toolsPicked);
   const workspaceByProject = useUI((s) => s.workspaceByProject);
+  const last = useUI((s) => s.toolsLast);
   return useMemo(
     () => ({
-      ...resolveToolsWorkspace({ projects, focusedKey, session: focusedSession, toolsScope, picked, workspaceByProject }),
+      ...resolveToolsWorkspace({ projects, focusedKey, session: focusedSession, toolsScope, picked, workspaceByProject, last }),
       focusedKey,
       focusedSession,
     }),
-    [projects, focusedKey, focusedSession, toolsScope, picked, workspaceByProject],
+    [projects, focusedKey, focusedSession, toolsScope, picked, workspaceByProject, last],
   );
 }
 

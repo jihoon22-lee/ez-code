@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { create } from "zustand";
 import { createKeyedQuery, type QueryState } from "../lib/keyed-query";
-import { fetchCommands, fetchFlow, fetchPull, fetchPulls, type ProjectCommands, type PullRepository, type PullUpdate, type PullView, type WorkspaceFlow } from "../lib/flow";
+import { fetchCommands, fetchFlow, fetchPull, fetchPulls, type ProjectCommands, type PullRepository, type PullRequest, type PullUpdate, type PullView, type WorkspaceFlow } from "../lib/flow";
 import { streamBus, useAppStore } from "./app-store";
 
 export const workspaceFlow = createKeyedQuery<WorkspaceFlow>(fetchFlow);
@@ -12,6 +12,7 @@ export const projectCommands = createKeyedQuery<ProjectCommands>(fetchCommands);
 
 streamBus.onWorkspaceChanged((event) => workspaceFlow.invalidate(event.workspace));
 streamBus.onCommandRun((run) => workspaceFlow.invalidate(run.workspace));
+streamBus.onFlow((workspace) => workspaceFlow.invalidate(workspace));
 streamBus.onCommands((project) => {
   projectCommands.invalidate(project);
   for (const ws of useAppStore.getState().projects.find((p) => p.id === project)?.workspaces ?? []) workspaceFlow.invalidate(ws.id);
@@ -87,6 +88,12 @@ export function usePull(flow: Pick<WorkspaceFlow, "repository" | "branch"> | und
     repository: usePullsStore((s) => s.repositories[repository]),
     view: usePullsStore((s) => (branch ? s.pulls[pullKey(repository, branch)] : undefined)),
   };
+}
+
+/** The open pull request of that branch, as last read. */
+export function openPull(flow: Pick<WorkspaceFlow, "repository" | "branch"> | undefined): PullRequest | undefined {
+  const pull = flow?.branch ? usePullsStore.getState().pulls[pullKey(flow.repository ?? "", flow.branch)]?.pull : undefined;
+  return pull?.state === "open" ? pull : undefined;
 }
 
 /** Asks GitHub about the branch of a Workspace; the answer arrives in the store. Throws what the Daemon refused. */

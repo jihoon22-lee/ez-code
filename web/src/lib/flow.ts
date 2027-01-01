@@ -27,6 +27,7 @@ export type {
   FlowChanges,
   FlowCheck,
   FlowNumbers,
+  FlowRetry,
   ProjectCommand,
   ProjectCommands,
   ProjectWorktree,
@@ -73,6 +74,12 @@ export const stopRun = (run: string) => api(`/api/command-runs/${id(run)}/stop`,
 /** A run that has not ended. */
 export const isActive = (run: CommandRun) => run.state === "waiting" || run.state === "running";
 
+/** A run that says the work is not good. One that could not be started says nothing about it. */
+export const isFailure = (run: CommandRun) => run.state === "timeout" || (run.state === "failed" && Boolean(run.exit));
+
+/** A prompt about a check that failed, with the end of its output set apart as outside text. */
+export const fetchRunFailure = (run: string, signal?: AbortSignal) => api<CheckFailure>(`/api/command-runs/${id(run)}/failure`, { signal });
+
 // ---- what has changed ----
 
 export const fetchFlow = (workspace: string, signal?: AbortSignal) => api<WorkspaceFlow>(inWorkspace(workspace, "flow"), { signal });
@@ -97,7 +104,7 @@ export const createPull = (workspace: string, draft: PullDraft, repository?: str
 export const readyPull = (workspace: string, number: number, repository?: string) => api<PullUpdate>(inWorkspace(workspace, "pull/ready" + pullTarget(repository)), { method: "POST", body: { number } });
 export const mergePull = (workspace: string, merge: PullMerge, repository?: string) => api<PullUpdate>(inWorkspace(workspace, "pull/merge" + pullTarget(repository)), { method: "POST", body: merge });
 
-/** A prompt about a failed check, with the end of its log set apart as outside text. */
+/** The same about one of GitHub's checks, with the end of its log. */
 export const fetchFailure = (workspace: string, number: number, check: PullCheck, signal?: AbortSignal, repository?: string) =>
   api<CheckFailure>(
     inWorkspace(workspace, `pull/failure?${new URLSearchParams({ ...(repository && { repository }), number: String(number), ...(check.job ? { job: String(check.job) } : { name: check.name, workflow: check.workflow ?? "" }) })}`),

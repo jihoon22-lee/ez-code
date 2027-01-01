@@ -2,8 +2,12 @@
 import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { componentFixture, input, key, session, type Call } from "../../../tests/component-fixture";
+import { answer, flowOf, forgetFlows } from "../../../tests/flow-fixture";
+import { pullsArrived, workspaceFlow } from "../../store/flow";
 import { closeComment, dropComments, keepComment, reviewComments } from "../../store/review-comments";
 import { useToasts } from "../../store/toast-store";
+import { useUI } from "../../store/ui-store";
+import { workspaceGit, type GitStatus } from "../../store/workspace-git";
 import { ReviewDialog } from "./ReviewDialog";
 
 const DIFF = ["--- a/src/a.ts", "+++ b/src/a.ts", "@@ -1,3 +1,4 @@", " one", "-two", "+TWO", "+two and a half", " three", ""].join("\n");
@@ -222,4 +226,62 @@ it("on a phone lays the list over the diff and shows one column", async () => {
   await click(named("범위"));
   await click("3행에 코멘트");
   expect(box().getAttribute("aria-label")).toBe("2~3행에 코멘트");
+});
+
+const CHANGED: GitStatus = { available: true, branch: "task/x", staged: [{ path: "src/a.ts", status: "modified" }], unstaged: [{ path: "src/b.ts", status: "untracked" }] };
+const CLEAN: GitStatus = { available: true, branch: "task/x", staged: [], unstaged: [] };
+/** The review of what is not committed, where a commit leaves `after`. */
+const committing = async (before: GitStatus, after: GitStatus, flow = flowOf({ changed: { files: 2 }, ahead: 1, unpushed: 1 })) => {
+  let now = before;
+  refuse = ({ method, url }) => {
+    if (method === "POST" && url.endsWith("/git/commit")) {
+      now = after;
+      return { commit: "abcdef1" };
+    }
+    if (url.endsWith("/git")) return now;
+    if (url.endsWith("/flow")) return now === before && before !== after ? flowOf({ changed: { files: 2 }, open: { files: 2 } }) : flow;
+    if (url === "/api/pulls") return [];
+  };
+  forgetFlows();
+  useToasts.setState({ items: [] });
+  await workspaceGit.reload("w"); // or it would begin with what the test before has read
+  await workspaceFlow.reload("w");
+  await act(async () => pullsArrived(answer()));
+  await render(<ReviewDialog workspace="w" session={session.key} since="open" card="t1" onClose={onClose} />);
+};
+const bar = () => [...document.querySelectorAll<HTMLElement>("[role=dialog] [role=status]")].at(-1);
+const message = () => document.querySelector<HTMLInputElement>("[aria-label='커밋 메시지']");
+
+it("says in the place of the message what came of the commit, and goes on to the pull request", async () => {
+  await committing(CHANGED, CLEAN);
+  message()!.focus();
+  await input(message()!, "fix: 만료 처리");
+  await click("커밋");
+  await vi.waitFor(() => expect(message()).toBeNull());
+  expect(writes().map((c) => [c.url, c.body])).toEqual([["/api/workspaces/w/git/commit", { message: "fix: 만료 처리" }]]);
+  await vi.waitFor(() => expect(bar()!.textContent).toBe("커밋했습니다 (abcdef1) PR 만들기"));
+  expect(document.activeElement).toBe(bar());
+  expect(useToasts.getState().items).toEqual([]);
+  await click("PR 만들기");
+  expect(useUI.getState().flowDialog).toMatchObject({ kind: "pull", workspace: "w", card: "t1" });
+});
+
+it("keeps the field for the files a commit left", async () => {
+  await committing(CHANGED, { ...CHANGED, staged: [] });
+  await input(message()!, "fix: 만료 처리");
+  await click("커밋");
+  await vi.waitFor(() => expect(useToasts.getState().items.at(-1)?.title).toBe("커밋했습니다 (abcdef1)"));
+  expect(message()!.value).toBe("");
+  expect(document.querySelector("[data-next-step]")).toBeNull();
+});
+
+it("has no field where nothing can be committed, but the button for what comes next", async () => {
+  await committing(CLEAN, CLEAN);
+  expect(message()).toBeNull();
+  await vi.waitFor(() => expect(bar()!.textContent).toBe("main 브랜치에 없는 커밋 1개 PR 만들기"));
+  await render(null);
+  // Nobody works on what is the same as the branch it came from.
+  await committing(CLEAN, CLEAN, flowOf());
+  expect(document.querySelector("[data-next-step]")).toBeNull();
+  expect(bar()!.textContent).toBe("커밋하지 않은 변경이 없습니다.");
 });

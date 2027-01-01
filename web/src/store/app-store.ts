@@ -241,6 +241,7 @@ type StreamListeners = {
   work: Set<(project: string) => void>;
   commandRun: Set<(run: CommandRun) => void>;
   commands: Set<(project: string) => void>;
+  flow: Set<(workspace: string) => void>;
   presets: Set<() => void>;
   snippets: Set<() => void>;
   githubHosts: Set<(removed?: string) => void>;
@@ -282,6 +283,7 @@ const listeners: StreamListeners = {
   work: new Set(),
   commandRun: new Set(),
   commands: new Set(),
+  flow: new Set(),
   presets: new Set(),
   snippets: new Set(),
   githubHosts: new Set(),
@@ -380,6 +382,11 @@ export const streamBus = {
   onCommands(fn: (project: string) => void) {
     listeners.commands.add(fn);
     return () => { listeners.commands.delete(fn); };
+  },
+  /** Something else becomes of a failed check in a Workspace (global `flow` event). */
+  onFlow(fn: (workspace: string) => void) {
+    listeners.flow.add(fn);
+    return () => { listeners.flow.delete(fn); };
   },
   /** The role presets changed (global `presets` event). */
   onPresets(fn: () => void) {
@@ -1184,6 +1191,9 @@ function openStream() {
   });
   on("commands", (data) => {
     if (record(data) && typeof data.project === "string") emit(listeners.commands, data.project);
+  });
+  on("flow", (data) => {
+    if (record(data) && typeof data.workspace === "string") emit(listeners.flow, data.workspace);
   });
   on("presets", () => emit(listeners.presets, undefined));
   on("snippets", () => emit(listeners.snippets, undefined));

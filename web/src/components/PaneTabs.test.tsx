@@ -91,6 +91,36 @@ it("keeps the touch action and overflow buttons outside the tablist and chooses 
   expect(document.querySelector('[aria-label="' + PANE_TERMS.splitBeside + '"]')).toBeNull();
 });
 
+it.each([
+  ["beside the split button", false, 40],
+  ["in a box of its own", true, 52],
+])("takes the list of open tabs away once they fit without it: %s", async (_where, split, takes) => {
+  const resized: (() => void)[] = [];
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(told: () => void) { resized.push(told); }
+    observe() {}
+    disconnect() {}
+  });
+  const list = () => document.querySelector("[aria-label^='열린 탭 목록']");
+  // The tabs take 430px. The list takes 40 of what the strip has, 52 with a box of its own.
+  let room = 400;
+  const left = () => room - (list() ? takes : 0);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return new DOMRect(0, 0, this === list() ? 40 : 52, 20);
+  });
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(left);
+  vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(() => Math.max(430, left()));
+  const wide = async (px: number) => {
+    room = px;
+    // Each answer changes the width once more.
+    for (let i = 0; i < 4; i++) await act(async () => resized.forEach((told) => told()));
+    return Boolean(list());
+  };
+  await show(session.key, split);
+  expect(list()).not.toBeNull();
+  expect([await wide(429), await wide(430), await wide(429), await wide(428)]).toEqual([true, false, false, true]);
+});
+
 it("orders working children before idle siblings and restores focus to a remounted descendant", async () => {
   const intent: { current: string | null } = { current: null };
   useProgressStore.setState({ places: { [child.key]: { group: "working", at: 10 } } });

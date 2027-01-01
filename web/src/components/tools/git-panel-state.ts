@@ -7,6 +7,9 @@
 // commit message, and a commit or a remote action (fetch, pull, push) still
 // running, so its progress is shown again and it cannot be started twice.
 
+/** What came of a commit, wherever it was made. */
+export const committedText = (hash = "") => `커밋했습니다${hash && ` (${hash})`}`;
+
 export const COMMIT_DRAFT_LIMIT = 24;
 
 export function createCommitDrafts(limit = COMMIT_DRAFT_LIMIT) {

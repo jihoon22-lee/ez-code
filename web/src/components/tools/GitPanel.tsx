@@ -25,6 +25,7 @@ import { absolutePath, quoteText } from "../../lib/menus/file-menus";
 import { buildGitChangeMenu } from "../../lib/menus/git-menus";
 import { cn } from "../../lib/utils";
 import { streamBus, useAppStore } from "../../store/app-store";
+import { workspaceFlow } from "../../store/flow";
 import { toast } from "../../store/toast-store";
 import { useWorkspaceGit, workspaceGit, type GitChange } from "../../store/workspace-git";
 import { useUI } from "../../store/ui-store";
@@ -32,9 +33,11 @@ import { ActionMenu, ContextMenuArea, type MenuSource } from "../../ui/action-me
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Badge, Button, Input, Select } from "../../ui/primitives";
 import { FlowFold } from "../flow/FlowFold";
+import { focusNext } from "../flow/next-focus";
+import { pushCommits } from "../flow/push";
 import { buildSplitDiffRows, parseUnifiedDiff, parseUnifiedDiffHunks, type GitDiffHunk } from "./git-diff";
 import { GitConflictResolver } from "./GitConflictResolver";
-import { commitDrafts, gitOperations, type RemoteAction } from "./git-panel-state";
+import { commitDrafts, committedText, gitOperations } from "./git-panel-state";
 import { latestRequests } from "../../lib/latest-request";
 
 interface GitDiffResponse {
@@ -109,6 +112,8 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
   const [hunkBusy, setHunkBusy] = useState<number | null>(null);
 
   const diffAbortRef = useRef<AbortController | null>(null);
+  const lists = useRef<HTMLDivElement>(null);
+  const unstagedHead = useRef<HTMLDivElement>(null);
   // False once this workspace's panel is gone: an action that finishes later
   // reloads nothing and writes nothing.
   const aliveRef = useRef(true);
@@ -131,21 +136,18 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
 
   // What ends after the panel went (or came back) is done for the workspace,
   // not for this mount: its status is read again either way.
-  async function runRemote(action: RemoteAction) {
+  async function pull() {
     const workspace = workspaceId;
-    await gitOperations.run(workspace, action, async () => {
+    await gitOperations.run(workspace, "pull", async () => {
       try {
         await api(`/api/workspaces/${encodeURIComponent(workspace)}/git/remote`, {
           method: "POST",
-          body: { action },
+          body: { action: "pull" },
         });
-        toast(
-          action === "fetch" ? "원격 정보를 가져왔습니다 (fetch)" : action === "pull" ? "최신 변경을 받았습니다 (pull)" : "원격에 푸시했습니다 (push)",
-          "success",
-        );
+        toast("최신 변경을 받았습니다 (pull)", "success");
         await workspaceGit.reload(workspace);
       } catch (err) {
-        reportFailure(`Git ${action} 실패`, err);
+        reportFailure("Git pull 실패", err);
       }
     });
   }
@@ -313,23 +315,27 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
     if (!message) return;
     const view = diffAbortRef.current;
     messageRequests.begin();
-    let committed = false;
+    let flow: Promise<void> | undefined;
     await gitOperations.run(workspace, "commit", async () => {
       try {
-        await api(`/api/workspaces/${encodeURIComponent(workspace)}/git/commit`, {
+        const { commit: hash } = await api<{ commit?: string }>(`/api/workspaces/${encodeURIComponent(workspace)}/git/commit`, {
           method: "POST",
           body: { message },
         });
-        committed = true;
         // A message typed while the commit ran is the next one: it stays.
         if (commitDrafts.get(workspace).trim() === message) commitDrafts.set(workspace, "");
+        flow = workspaceFlow.reload(workspace);
         await workspaceGit.reload(workspace);
-        toast("커밋을 완료했습니다", "success");
+        toast(committedText(hash), "success");
       } catch (err) {
         reportFailure("커밋 실패", err);
       }
     });
-    if (committed && aliveRef.current && view === diffAbortRef.current) closeDiff();
+    if (!flow) return;
+    if (aliveRef.current && view === diffAbortRef.current) closeDiff();
+    // The field for the message went with the last staged file.
+    await flow;
+    focusNext(lists.current, unstagedHead.current);
   }
 
   async function switchBranch(branch: string) {
@@ -559,10 +565,10 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
                 <Plus size={12} />
               </Button>
             )}
-            <Button size="xs" variant="ghost" title="Pull (--ff-only)" disabled={remoteBusy !== ""} onClick={() => void runRemote("pull")}>
+            <Button size="xs" variant="ghost" title="Pull (--ff-only)" disabled={remoteBusy !== ""} onClick={() => void pull()}>
               <Download size={12} />
             </Button>
-            <Button size="xs" variant="ghost" title="Push" disabled={remoteBusy !== ""} onClick={() => void runRemote("push")}>
+            <Button size="xs" variant="ghost" title="Push" disabled={remoteBusy !== ""} onClick={() => void pushCommits(workspaceId)}>
               <Upload size={12} />
             </Button>
             <Button
@@ -694,7 +700,7 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
 
       {/* Commit Box + Change Lists */}
       {!showMobileDiff && (
-        <div className={cn("overflow-y-auto p-2.5 space-y-3", selected && !mobile ? "h-[42%] border-b border-border" : "flex-1")}>
+        <div ref={lists} className={cn("overflow-y-auto p-2.5 space-y-3", selected && !mobile ? "h-[42%] border-b border-border" : "flex-1")}>
           <FlowFold workspace={workspaceId} session={quoteSessionKey} />
           {stagedList.length > 0 && (
             <form onSubmit={commit} className="flex gap-1">
@@ -738,7 +744,7 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
 
           {/* Unstaged */}
           <div className="space-y-1">
-            <div className="flex items-center justify-between text-[12px] font-semibold uppercase tracking-wider text-faint">
+            <div ref={unstagedHead} tabIndex={-1} className="flex items-center justify-between text-[12px] font-semibold uppercase tracking-wider text-faint">
               <span>변경됨 ({unstagedList.length})</span>
               {unstagedList.length > 0 && (
                 <button type="button" onClick={() => void stageAll(true)} className="text-accent hover:underline cursor-pointer">

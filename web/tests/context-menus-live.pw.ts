@@ -1037,7 +1037,7 @@ test("Git 패널이 다른 작업 경로를 보였다 돌아와도 진행 중인
   await reads;
   await expect(push).toBeEnabled();
   await expect(message).toHaveValue("");
-  await expect(page.getByText("원격에 푸시했습니다 (push)")).toBeVisible();
-  await expect(page.getByText("커밋을 완료했습니다")).toBeVisible();
+  await expect(page.getByText("푸시했습니다", { exact: true })).toBeVisible();
+  await expect(page.getByText("커밋했습니다", { exact: true })).toBeVisible();
   await page.unroute(/\/git\/(remote|commit)$/);
 });

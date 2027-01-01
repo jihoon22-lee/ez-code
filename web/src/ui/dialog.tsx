@@ -1,6 +1,6 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
-import { useState, type ReactElement, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactElement, type ReactNode } from "react";
 import { cn } from "../lib/utils";
 import { keepsMovedFocus } from "./action-menu";
 
@@ -18,7 +18,7 @@ export function keepOpenForToast(e: Event) {
  * What has the focus, to give it back when a dialog closes. The entry of a
  * menu is gone by then: for one, it is the button that opened the menu.
  */
-function focused(): HTMLElement | null {
+export function focused(): HTMLElement | null {
   if (typeof document === "undefined") return null;
   let at = document.activeElement;
   for (let menu = at?.closest("[role='menu']"); menu; menu = at?.closest("[role='menu']")) {
@@ -26,6 +26,9 @@ function focused(): HTMLElement | null {
   }
   return at instanceof HTMLElement && at !== document.body ? at : null;
 }
+
+/** What had the focus before the first of several dialogs, each of which opens the next one in its place. */
+export const BeforeDialogs = createContext<HTMLElement | null>(null);
 
 export function Modal({
   open,
@@ -52,6 +55,7 @@ export function Modal({
   // any effect runs.
   const [was, setWas] = useState<{ open: boolean; focus: HTMLElement | null }>({ open: false, focus: null });
   if (was.open !== open) setWas({ open, focus: open ? focused() : was.focus });
+  const first = useContext(BeforeDialogs);
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       {trigger && <DialogPrimitive.Trigger asChild>{trigger}</DialogPrimitive.Trigger>}
@@ -62,7 +66,7 @@ export function Modal({
           onInteractOutside={keepOpenForToast}
           onCloseAutoFocus={(e) => {
             if (keepsMovedFocus(document.activeElement, document.body, null)) return e.preventDefault();
-            const to = returnFocus(was.focus?.isConnected ? was.focus : null);
+            const to = returnFocus([was.focus, first].find((el) => el?.isConnected) ?? null);
             if (!to) return;
             e.preventDefault();
             // Not into view: a conversation may have gone on behind the dialog.

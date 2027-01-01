@@ -446,6 +446,7 @@ describe("the tools' workspace", () => {
       mainView: "session",
       toolsScope: null,
       toolsPicked: {},
+      toolsLast: null,
       workspaceByProject: {},
       fileTarget: null,
       pendingTerminalCommand: null,
@@ -498,6 +499,19 @@ describe("the tools' workspace", () => {
     useUI.getState().openToolFor("p2", "c", "git");
     useUI.getState().toolsToSession();
     expect(shown()).toBe("c");
+  });
+
+  it("stay where they were on a screen without a session, until another worktree is picked there", () => {
+    useUI.getState().toolsWere("p1", "b");
+    useUI.setState({ mainView: "overview" });
+    expect(shown()).toBe("b");
+    useUI.getState().pickToolsWorkspace("p1", "a");
+    expect(shown()).toBe("a");
+    // Back from a session of another project they do not return to that pick.
+    useUI.getState().toolsWere("p2", "c");
+    expect(shown()).toBe("c");
+    useUI.setState({ mainView: "session" });
+    expect(shown()).toBe("a");
   });
 
   it("moves a sidebar menu's pointer with the header choice", () => {

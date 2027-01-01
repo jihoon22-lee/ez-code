@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -155,6 +156,9 @@ func baseGitEnv() []string {
 
 type gitReadOverridesKey struct{}
 
+// gitWatched, when a test sets it, is told of every Git command.
+var gitWatched atomic.Pointer[func(args []string)]
+
 // newGitCommand returns Git ready to run args in dir, with the options, the
 // environment and the overrides every command here has, and nothing
 // connected to its input or output yet.
@@ -187,6 +191,9 @@ func newGitCommand(ctx context.Context, dir string, extraEnv []string, args ...s
 		if err != nil {
 			return nil, err
 		}
+	}
+	if watched := gitWatched.Load(); watched != nil {
+		(*watched)(args)
 	}
 	cmd := exec.CommandContext(ctx, "/usr/bin/git", append(options, withoutPrograms(args)...)...)
 	cmd.Dir = dir

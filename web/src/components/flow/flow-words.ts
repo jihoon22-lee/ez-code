@@ -1,6 +1,6 @@
 // What the parts of a flow are at, in words. Plain functions: what a view
 // offers follows from what they say.
-import { isActive, type CommandRun, type FlowCheck, type FlowNumbers, type PullCheck, type PullRepository, type PullRequest, type PullView, type WorkspaceFlow } from "../../lib/flow";
+import { isActive, type CommandRun, type FlowCheck, type FlowNumbers, type FlowRetry, type PullCheck, type PullRepository, type PullRequest, type PullView, type WorkspaceFlow } from "../../lib/flow";
 import { githubHost, githubLoginCommand } from "../../lib/github-host";
 import { formatClockTime } from "../../lib/utils";
 
@@ -49,6 +49,9 @@ export function checksText(checks: readonly FlowCheck[]): string {
   const parts = [has("bad") && `${has("bad")}개 실패`, has("run") && `${has("run")}개 실행 중`, has("none") && `${has("none")}개 결과 없음`].filter(Boolean);
   return `${checks.length}개 중 ${parts.join(", ")}`;
 }
+
+/** What the automatic retry does about a check that failed (TaskRetry). */
+export const retryText = ({ state, try: at, of }: FlowRetry) => `${state === "sent" ? "맡은 세션에 돌려보냈습니다" : "검사가 모두 끝나면 맡은 세션에 돌려보냅니다"} (${of}번 중 ${at}번째).`;
 
 /** What to know of the checks before the changes go on; nothing when all passed on these files. */
 export function checkWarnings(checks: readonly FlowCheck[]): string[] {
@@ -119,8 +122,8 @@ export function mergeState(pull: PullRequest, repository: Pick<PullRepository, "
   const no = (text: string, mark: Mark = "look"): MergeState => ({ can: false, mark, text });
   const ci = ciState(pull);
   if (pull.draft) return no("초안입니다. 검토 준비를 마치면 병합할 수 있습니다.", "none");
-  if (pull.conflict) return no(`${pull.base} 브랜치와 충돌합니다. 충돌을 풀고 커밋을 올려야 병합할 수 있습니다.`, "bad");
-  if (pull.merge === "behind") return no(`${pull.base} 브랜치에 새 커밋이 있습니다. 그 커밋을 받아 올려야 병합할 수 있습니다.`);
+  if (pull.conflict) return no(`${pull.base} 브랜치와 충돌합니다. 충돌을 풀고 푸시해야 병합할 수 있습니다.`, "bad");
+  if (pull.merge === "behind") return no(`${pull.base} 브랜치에 새 커밋이 있습니다. 그 커밋을 받아 푸시해야 병합할 수 있습니다.`);
   if (pull.merge !== "ready") {
     if (ci === "failed") return no("실패한 CI 검사를 고쳐야 병합할 수 있습니다.", "bad");
     if (ci === "running") return no("CI가 끝나기를 기다립니다.", "none");
@@ -137,17 +140,29 @@ export function mergeState(pull: PullRequest, repository: Pick<PullRepository, "
 
 /** What to know before a merge: where the pull request is not what is in this Workspace. */
 export function mergeWarnings(flow: Pick<WorkspaceFlow, "head" | "open" | "unpushed">, pull: Pick<PullRequest, "head">): string[] {
-  const only = [flow.unpushed && `올리지 않은 커밋 ${flow.unpushed}개`, flow.open.files && `커밋하지 않은 ${filesText(flow.open)}`].filter(Boolean);
+  const only = [flow.unpushed && `푸시하지 않은 커밋 ${flow.unpushed}개`, flow.open.files && `커밋하지 않은 ${filesText(flow.open)}`].filter(Boolean);
   const out = only.length ? [`이 작업 경로에만 있어 병합에 들어가지 않는 내용: ${only.join(", ")}`] : [];
   if (!flow.unpushed && flow.head !== pull.head) out.push("PR에 이 작업 경로에 없는 커밋이 있습니다. 그 커밋도 함께 병합됩니다.");
   return out;
 }
 
+type Over = Pick<PullRequest, "head">;
+
 /**
- * The Workspace has something a pull request that is over did not have. Not by
- * the commits origin lacks: it has none of a branch that was deleted after the merge.
+ * How many commits of the Workspace a pull request that is over did not have;
+ * nothing when that cannot be told.
  */
-export const goneOn = (flow: Pick<WorkspaceFlow, "head" | "open">, pull: Pick<PullRequest, "head">) => flow.head !== pull.head || Boolean(flow.open.files);
+export function newCommits(flow: Pick<WorkspaceFlow, "head" | "commits" | "pushed" | "unpushed">, pull: Over): number | undefined {
+  if (flow.head === pull.head) return 0;
+  const at = flow.commits?.findIndex((c) => c.hash === pull.head) ?? -1;
+  if (at > 0) return at;
+  // GitHub added to the pull request, and all that is here went there before.
+  // Origin has nothing of a branch that was deleted after the merge.
+  return flow.pushed && !flow.unpushed ? 0 : undefined;
+}
+
+/** The Workspace has something a pull request that is over did not have, or may have. */
+export const goneOn = (flow: Parameters<typeof newCommits>[0] & Pick<WorkspaceFlow, "open">, pull: Over) => Boolean(flow.open.files) || newCommits(flow, pull) !== 0;
 
 /** All of it in one line, where the parts are folded. */
 export function flowLine(flow: WorkspaceFlow, view: PullView | undefined): string {
@@ -160,7 +175,7 @@ export function flowLine(flow: WorkspaceFlow, view: PullView | undefined): strin
   else if (running) parts.push(`검사 ${running}개 실행 중`);
   else if (flow.checks.length && flow.checks.every((c) => c.run?.state === "passed" && !c.stale)) parts.push("검사 통과");
   if (pull && !onDefault(flow)) {
-    const ci = { none: "", running: ", CI 진행 중", passed: ", CI 통과", failed: ", CI 실패" }[ciState(pull)];
+    const ci = { none: "", running: ", CI 실행 중", passed: ", CI 통과", failed: ", CI 실패" }[ciState(pull)];
     parts.push(`PR #${pull.number}${pull.state === "merged" ? " 병합됨" : pull.state === "closed" ? " 닫힘" : ci}`);
   }
   return parts.join(", ");
