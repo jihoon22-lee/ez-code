@@ -60,7 +60,8 @@ type flowCheck struct {
 	Name string        `json:"name"`
 	Run  *commands.Run `json:"run,omitempty"` // the last one here
 	// Stale: the files are no longer those it ran on, or nobody knows.
-	Stale bool `json:"stale,omitempty"`
+	Stale bool       `json:"stale,omitempty"`
+	Retry *flowRetry `json:"retry,omitempty"`
 }
 
 const flowCommitsShown = 30
@@ -265,7 +266,7 @@ func (s *State) flowChecks(ctx context.Context, project Project, ws Workspace, f
 			flow.Prepare = run
 			continue
 		}
-		flow.Checks = append(flow.Checks, flowCheck{ID: c.ID, Name: c.Name, Run: run, Stale: run != nil && (run.Tree == "" || run.Tree != flow.Tree)})
+		flow.Checks = append(flow.Checks, flowCheck{ID: c.ID, Name: c.Name, Run: run, Stale: run != nil && (run.Tree == "" || run.Tree != flow.Tree), Retry: s.retryOf(run)})
 	}
 	return nil
 }

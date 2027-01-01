@@ -76,6 +76,10 @@ type Run struct {
 // Active reports a run that has not ended.
 func (r Run) Active() bool { return r.State == Waiting || r.State == Running }
 
+// Failure reports a run that says the work is not good. One that could not be
+// started says nothing about it.
+func (r Run) Failure() bool { return r.State == TimedOut || r.State == Failed && r.Exit != 0 }
+
 // Gate is why the prompts for a Workspace wait: its preparation is under way,
 // or it did not work out and the user has to decide.
 type Gate struct {

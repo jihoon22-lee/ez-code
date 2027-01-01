@@ -2,6 +2,7 @@ package ade
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"errors"
 	"log"
@@ -127,7 +128,7 @@ func (c *commandService) Changed(run commands.Run) {
 	switch {
 	case run.Kind == commands.Prepare:
 		c.showHolds(run.Project)
-	case run.State == commands.Passed || run.State == commands.TimedOut || run.State == commands.Failed && run.Exit != 0:
+	case run.State == commands.Passed || run.Failure():
 		c.tellTasks(run)
 	}
 	if !run.Active() {
@@ -240,6 +241,7 @@ func (c *commandService) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/workspaces/{workspace}/runs", c.list)
 	mux.HandleFunc("POST /api/workspaces/{workspace}/prepare", c.prepare)
 	mux.HandleFunc("GET /api/command-runs/{run}", c.output)
+	mux.HandleFunc("GET /api/command-runs/{run}/failure", c.failure)
 	mux.HandleFunc("POST /api/command-runs/{run}/stop", c.stop)
 }
 
@@ -410,6 +412,21 @@ func (c *commandService) known(ctx context.Context, id string) (commandOutput, e
 func (c *commandService) output(w http.ResponseWriter, r *http.Request) {
 	out, err := c.known(r.Context(), r.PathValue("run"))
 	answerCommand(w, out, err)
+}
+
+// failure writes a prompt about a check that failed.
+func (c *commandService) failure(w http.ResponseWriter, r *http.Request) {
+	out, err := c.known(r.Context(), r.PathValue("run"))
+	if err != nil {
+		commandError(w, err)
+		return
+	}
+	if out.Run.Kind != commands.Check || !out.Run.Failure() {
+		http.Error(w, "실패한 검사가 아니어서 보낼 내용이 없습니다.", http.StatusConflict)
+		return
+	}
+	text, cut := checksPrompt("작업 경로에서 돌린 검사가 실패했습니다.", "", []failedCheck{{out.Run, out.Output}}, rand.Text()[:12])
+	answerCommand(w, checkFailure{text, out.Cut || cut, out.Output != ""}, nil)
 }
 
 // stop ends a run. It answers before that is done: the end is told like any

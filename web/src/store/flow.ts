@@ -12,6 +12,7 @@ export const projectCommands = createKeyedQuery<ProjectCommands>(fetchCommands);
 
 streamBus.onWorkspaceChanged((event) => workspaceFlow.invalidate(event.workspace));
 streamBus.onCommandRun((run) => workspaceFlow.invalidate(run.workspace));
+streamBus.onFlow((workspace) => workspaceFlow.invalidate(workspace));
 streamBus.onCommands((project) => {
   projectCommands.invalidate(project);
   for (const ws of useAppStore.getState().projects.find((p) => p.id === project)?.workspaces ?? []) workspaceFlow.invalidate(ws.id);

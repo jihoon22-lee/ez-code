@@ -1,6 +1,6 @@
 // What the parts of a flow are at, in words. Plain functions: what a view
 // offers follows from what they say.
-import { isActive, type CommandRun, type FlowCheck, type FlowNumbers, type PullCheck, type PullRepository, type PullRequest, type PullView, type WorkspaceFlow } from "../../lib/flow";
+import { isActive, type CommandRun, type FlowCheck, type FlowNumbers, type FlowRetry, type PullCheck, type PullRepository, type PullRequest, type PullView, type WorkspaceFlow } from "../../lib/flow";
 import { githubHost, githubLoginCommand } from "../../lib/github-host";
 import { formatClockTime } from "../../lib/utils";
 
@@ -49,6 +49,9 @@ export function checksText(checks: readonly FlowCheck[]): string {
   const parts = [has("bad") && `${has("bad")}개 실패`, has("run") && `${has("run")}개 실행 중`, has("none") && `${has("none")}개 결과 없음`].filter(Boolean);
   return `${checks.length}개 중 ${parts.join(", ")}`;
 }
+
+/** What the automatic retry does about a check that failed (TaskRetry). */
+export const retryText = ({ state, try: at, of }: FlowRetry) => `${state === "sent" ? "맡은 세션에 돌려보냈습니다" : "검사가 모두 끝나면 맡은 세션에 돌려보냅니다"} (${of}번 중 ${at}번째).`;
 
 /** What to know of the checks before the changes go on; nothing when all passed on these files. */
 export function checkWarnings(checks: readonly FlowCheck[]): string[] {

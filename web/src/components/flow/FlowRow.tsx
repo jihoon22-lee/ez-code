@@ -27,9 +27,9 @@ export function FlowRow({ name, mark, actions, list, children }: { name: string;
       <div className="flex min-w-0 flex-1 flex-wrap items-start justify-between gap-x-3 gap-y-2">
         <div className="flex min-w-0 flex-1 basis-56 gap-2.5">
           <span className="w-7 shrink-0 font-medium text-text">{name}</span>
-          <div className="min-w-0 flex-1 space-y-1 break-words text-dim">{children}</div>
+          <div className="min-w-0 flex-1 space-y-1 break-words break-keep text-dim">{children}</div>
         </div>
-        {actions && <div className="-my-0.5 flex flex-wrap items-center gap-1.5">{actions}</div>}
+        {actions && <div className="-my-0.5 ml-auto flex flex-wrap items-center justify-end gap-1.5">{actions}</div>}
         {list && <div className="basis-full pl-9.5 text-dim">{list}</div>}
       </div>
     </li>

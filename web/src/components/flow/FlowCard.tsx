@@ -53,7 +53,7 @@ export function FlowCard({ workspace, session, task: id }: { workspace: string; 
         {error !== undefined && <Trouble text={`새로 읽지 못해 이전 상태를 보여 줍니다. ${refusalText(error)}`} action="다시 시도" onAction={again} />}
         <ul ref={list} className="rounded-lg border border-border bg-bg">
           {flow.git && <ChangeRow workspace={workspace} session={session} flow={flow} next={next} />}
-          <CheckRow workspace={workspace} project={project.id} checks={flow.checks} />
+          <CheckRow workspace={workspace} session={session} project={project.id} checks={flow.checks} />
           {flow.git && !onDefault(flow) && (
             <PullRow workspace={workspace} project={project.id} task={task?.id} flow={flow} repository={repository} view={view} asking={asking} next={next} />
           )}

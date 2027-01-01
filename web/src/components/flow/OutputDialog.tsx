@@ -2,19 +2,21 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Copy, RotateCw, Square } from "lucide-react";
 import { copyText } from "../../lib/clipboard";
-import { isActive, prepareWorkspace, runCheck, stopRun, type CommandOutput, type CommandRun } from "../../lib/flow";
+import { isActive, isFailure, prepareWorkspace, runCheck, stopRun, type CommandOutput, type CommandRun } from "../../lib/flow";
 import { workspaceLabel } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
+import { useWorkspaceFlow } from "../../store/flow";
 import { useUI } from "../../store/ui-store";
 import { refusalText } from "../../store/work-actions";
 import { DialogActions, Modal } from "../../ui/dialog";
 import { FormError } from "../../ui/form";
 import { Button } from "../../ui/primitives";
+import { FailureNote, FixButton } from "./FixButton";
 import { RunState } from "./RunState";
 import { runDetail } from "./run-words";
 import { isGone, useRunOutput } from "./use-run-output";
 
-export function OutputDialog({ run: id, onClose }: { run: string; onClose: () => void }) {
+export function OutputDialog({ run: id, session, onClose }: { run: string; session?: string; onClose: () => void }) {
   const { answer, error, read } = useRunOutput(id);
   const run = answer?.run;
   const project = useAppStore((s) => s.projects.find((p) => p.id === run?.project));
@@ -39,7 +41,7 @@ export function OutputDialog({ run: id, onClose }: { run: string; onClose: () =>
             <RunState run={answer.run} />
             {runDetail(answer.run) && <p className="text-[12.5px] text-text break-words">{runDetail(answer.run)}</p>}
             <Printed answer={answer} />
-            <Actions answer={answer} here={Boolean(workspace)} read={read} />
+            <Actions answer={answer} here={Boolean(workspace)} session={session} read={read} />
           </>
         ) : (
           !error && <p className="py-6 text-center text-[12.5px] text-dim">출력을 읽는 중…</p>
@@ -83,9 +85,13 @@ function Printed({ answer: { run, output, cut } }: { answer: CommandOutput }) {
 const rerun = (run: CommandRun) => (run.kind === "prepare" ? prepareWorkspace(run.workspace, "again") : runCheck(run.workspace, run.command));
 
 /** `here`: the Workspace is still registered, so that something can run in it. */
-function Actions({ answer: { run, output }, here, read }: { answer: CommandOutput; here: boolean; read: () => void }) {
+function Actions({ answer: { run, output }, here, session, read }: { answer: CommandOutput; here: boolean; session?: string; read: () => void }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
+  const { data: flow } = useWorkspaceFlow(here && run.kind === "check" && isFailure(run) ? run.workspace : "");
+  // An older run says nothing about the files as they are now: what failed since is in the card.
+  // What was read while it still ran does not know what becomes of it.
+  const last = flow?.checks.find((c) => c.run?.id === run.id && isFailure(c.run));
   async function act(step: () => Promise<unknown>) {
     setBusy(true);
     setProblem("");
@@ -99,6 +105,7 @@ function Actions({ answer: { run, output }, here, read }: { answer: CommandOutpu
   }
   return (
     <>
+      {last && <FailureNote failed={{ run }} retry={last.retry} className="text-13 text-dim" />}
       <FormError>{problem}</FormError>
       <DialogActions>
         <Button variant="ghost" className="mr-auto" disabled={!output} onClick={() => void copyText(output, "출력을")}>
@@ -115,7 +122,7 @@ function Actions({ answer: { run, output }, here, read }: { answer: CommandOutpu
               onClick={() =>
                 void act(async () => {
                   const next = await rerun(run);
-                  useUI.getState().setFlowDialog({ kind: "output", run: next.id });
+                  useUI.getState().setFlowDialog({ kind: "output", run: next.id, session });
                 })
               }
             >
@@ -123,6 +130,7 @@ function Actions({ answer: { run, output }, here, read }: { answer: CommandOutpu
             </Button>
           )
         )}
+        {last && <FixButton primary size="md" workspace={run.workspace} session={session} failed={{ run }} retry={last.retry} />}
       </DialogActions>
     </>
   );

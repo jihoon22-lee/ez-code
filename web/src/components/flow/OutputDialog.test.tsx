@@ -1,8 +1,10 @@
 // @vitest-environment happy-dom
 import { act, StrictMode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { componentFixture, type Call } from "../../../tests/component-fixture";
+import { componentFixture, session, type Call } from "../../../tests/component-fixture";
+import { checkOf, flowOf, forgetFlows } from "../../../tests/flow-fixture";
 import type { CommandOutput, CommandRun } from "../../lib/flow";
+import { workspaceFlow } from "../../store/flow";
 import { useUI } from "../../store/ui-store";
 import { FlowDialogs } from "./FlowDialogs";
 
@@ -11,17 +13,22 @@ const run = (over: Partial<CommandRun> = {}): CommandRun => ({
 });
 const ended = (over: Partial<CommandRun> = {}) => run({ state: "failed", exit: 2, started: 1000, ended: 13_000, ...over });
 let answer: (call: Call) => unknown;
-const { render, get, click, calls, writes } = componentFixture((call) => answer(call));
+let flow = flowOf();
+const { render, get, click, calls, writes } = componentFixture((call) => (call.url.endsWith("/flow") ? flow : answer(call)));
 const reads = () => calls.filter(({ method, url }) => method === "GET" && url === "/api/command-runs/r1").length;
 const later = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms));
-const open = async (id = "r1") => {
-  useUI.setState({ flowDialog: { kind: "output", run: id } });
+const open = async (id = "r1", from?: string) => {
+  useUI.setState({ flowDialog: { kind: "output", run: id, session: from } });
   await render(<FlowDialogs />);
 };
 const dialog = () => get("[role=dialog]").textContent!;
 const said = (out: Partial<CommandOutput> & { run: CommandRun }): CommandOutput => ({ output: "", ...out });
 
-beforeEach(() => void vi.useFakeTimers({ now: 1_800_000_000_000 }));
+beforeEach(() => {
+  vi.useFakeTimers({ now: 1_800_000_000_000 });
+  forgetFlows();
+  flow = flowOf();
+});
 
 it("reads the output again while the run goes on, and no more after its end", async () => {
   answer = () => said({ run: run(), output: "하나" });
@@ -77,13 +84,13 @@ it("stops a run, and goes on to the next one when it is run again", async () => 
     if (url.endsWith("/stop")) now = ended({ state: "cancelled", exit: 0 });
     return url.endsWith("/run") ? run({ id: "r2" }) : new Response(null, { status: 204 });
   };
-  await open();
+  await open("r1", session.key);
   expect(dialog()).toContain("아직 출력이 없습니다.");
   await click("멈추기");
   expect(dialog()).toContain("멈춤12초 걸림");
   await click("다시 실행");
   expect(writes().map(({ url }) => url)).toEqual(["/api/command-runs/r1/stop", "/api/workspaces/w/commands/c1/run"]);
-  expect(useUI.getState().flowDialog).toEqual({ kind: "output", run: "r2" });
+  expect(useUI.getState().flowDialog).toEqual({ kind: "output", run: "r2", session: session.key });
   expect(dialog()).toContain("실행 중");
 });
 
@@ -107,4 +114,32 @@ it("says that a run is gone, and offers to read again only after another failure
   expect(get("pre").textContent).toBe("ok");
   // Its Workspace is not registered any more: there is nowhere to run it.
   expect(dialog()).not.toContain("다시 실행");
+});
+
+it("has the last failure of a check put right, unless the automatic retry sees to it", async () => {
+  const now = async (...checks: ReturnType<typeof checkOf>[]) => {
+    flow = flowOf({ checks });
+    await act(() => workspaceFlow.reload("w"));
+  };
+  answer = () => said({ run: ended(), output: "FAIL" });
+  await now(checkOf("단위 시험", { run: run() }));
+  await open("r1", session.key);
+  // Read while it ran: what becomes of it is not known.
+  expect(dialog()).not.toContain("고치게 하기");
+  await now(checkOf("단위 시험", { run: ended(), retry: { state: "sent", try: 1, of: 3 } }));
+  expect(dialog()).toContain("맡은 세션에 돌려보냈습니다 (3번 중 1번째).");
+  expect(dialog()).not.toContain("고치게 하기");
+  await now(checkOf("단위 시험", { run: ended({ id: "r2" }) }));
+  expect(dialog()).not.toContain("고치게 하기");
+  await now(checkOf("단위 시험", { run: ended() }));
+  await click("단위 시험 고치게 하기");
+  expect(useUI.getState().flowDialog).toEqual({ kind: "failure", workspace: "w", failed: { run: ended() }, session: session.key });
+});
+
+it("offers that for no preparation", async () => {
+  answer = () => said({ run: ended({ kind: "prepare" }), output: "FAIL" });
+  await open();
+  expect(get("pre").textContent).toBe("FAIL");
+  expect(calls.some(({ url }) => url.endsWith("/flow"))).toBe(false);
+  expect(dialog()).not.toContain("고치게 하기");
 });

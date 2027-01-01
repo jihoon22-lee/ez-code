@@ -1264,6 +1264,18 @@ export interface FlowCheck {
   run?: CommandRun;
   /** Stale: the files are no longer those it ran on, or nobody knows. */
   stale?: boolean;
+  retry?: FlowRetry;
+}
+
+/**
+ * flowRetry says that a failed check goes back to the session at work on the
+ * task by itself, or went there and the session is at it.
+ */
+export interface FlowRetry {
+  /** the other checks run first, or it went */
+  state: "checking" | "sent";
+  try: number;
+  of: number;
 }
 
 /** baseChange is one file that differs from the base. */

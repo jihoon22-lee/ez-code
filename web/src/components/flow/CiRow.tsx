@@ -1,13 +1,14 @@
 // What GitHub checks on the pull request, and the way back to the agent for
 // one that failed.
 import { useState } from "react";
-import { ChevronRight, ExternalLink, Wrench } from "lucide-react";
+import { ChevronRight, ExternalLink } from "lucide-react";
 import type { PullCheck, PullRequest } from "../../lib/flow";
 import { cn } from "../../lib/utils";
-import { useUI } from "../../store/ui-store";
 import { Elapsed } from "../../ui/elapsed";
+import { ciName } from "./failed-check";
+import { FailureNote, FixButton } from "./FixButton";
 import { ciState, ciText, sortedChecks, type Mark } from "./flow-words";
-import { FlowRow, MarkIcon, StepButton } from "./FlowRow";
+import { FlowRow, MarkIcon } from "./FlowRow";
 
 const LOOK: Record<PullCheck["state"], { mark: Mark; text: string }> = {
   waiting: { mark: "run", text: "대기 중" },
@@ -34,7 +35,7 @@ export function CiRow({ workspace, session, pull }: { workspace: string; session
           <div className="space-y-2">
             <ul className="space-y-2 empty:hidden">
               {(open ? checks : first).map((c) => (
-                <CiLine key={`${c.workflow} ${c.name} ${c.job}`} check={c} onFix={() => useUI.getState().setFlowDialog({ kind: "failure", workspace, repository: pull.repository, number: pull.number, check: c, session })} />
+                <CiLine key={`${c.workflow} ${c.name} ${c.job}`} workspace={workspace} session={session} pull={pull} check={c} />
               ))}
             </ul>
             {rest > 0 && (
@@ -51,29 +52,27 @@ export function CiRow({ workspace, session, pull }: { workspace: string; session
   );
 }
 
-function CiLine({ check, onFix }: { check: PullCheck; onFix: () => void }) {
+function CiLine({ workspace, session, pull, check }: { workspace: string; session?: string; pull: PullRequest; check: PullCheck }) {
   const { mark, text } = LOOK[check.state];
-  const name = check.workflow ? `${check.workflow} / ${check.name}` : check.name;
+  const name = ciName(check);
+  const failed = check.state === "failed" && { pull, check };
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
       <span className="flex min-w-0 flex-1 basis-40 items-baseline gap-1.5">
         <MarkIcon mark={mark} size={12} className="translate-y-0.5" />
-        <span className="min-w-0 break-words">
+        <span className="min-w-0 break-words break-keep">
           <span className="text-text">{name}</span> {text}
           {check.state === "running" && check.started ? (
             <>
               , <Elapsed since={check.started} className="tabular-nums" />
             </>
           ) : null}
-          {check.state === "failed" && check.note && <span className="block text-[12px]">{check.note}</span>}
+          {failed && check.note && <span className="block text-[12px]">{check.note}</span>}
+          {failed && <FailureNote failed={failed} className="text-12" />}
         </span>
       </span>
       <span className="flex items-center gap-3">
-        {check.state === "failed" && (
-          <StepButton aria-label={`${name} 고치게 하기`} onClick={onFix}>
-            <Wrench size={11} aria-hidden /> 고치게 하기
-          </StepButton>
-        )}
+        {failed && <FixButton workspace={workspace} session={session} failed={failed} />}
         {check.url && (
           <a href={check.url} target="_blank" rel="noopener noreferrer" data-native-menu="" aria-label={`${name} GitHub에서 보기`} title="GitHub에서 보기" className="touch-hit text-faint hover:text-text">
             <ExternalLink size={12} aria-hidden />

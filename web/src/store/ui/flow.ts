@@ -1,10 +1,13 @@
-import type { ProjectWorktree, PullCheck } from "../../lib/flow";
+import type { CommandRun, ProjectWorktree, PullCheck, PullRequest } from "../../lib/flow";
 import type { UISlice } from "./state";
+
+/** A run of a check the user registered, or what GitHub checked on a pull request. */
+export type FailedCheck = { run: Pick<CommandRun, "id" | "name"> } | { pull: Pick<PullRequest, "repository" | "number" | "head">; check: PullCheck };
 
 /** The dialogs on the way of a change. Any screen opens them, one at a time. */
 export type FlowDialog =
-  /** What a run of a command printed. */
-  | { kind: "output"; run: string }
+  /** What a run of a command printed. `session`: as for a review. */
+  | { kind: "output"; run: string; session?: string }
   /** The preparation and the checks of a Project. */
   | { kind: "commands"; project: string }
   /**
@@ -17,7 +20,7 @@ export type FlowDialog =
   | { kind: "pull"; workspace: string; task?: string; card?: string }
   | { kind: "merge"; workspace: string; task?: string }
   /** A prompt about a failed check, to be looked at and sent. */
-  | { kind: "failure"; workspace: string; repository?: string; number: number; check: PullCheck; session?: string }
+  | { kind: "failure"; workspace: string; failed: FailedCheck; session?: string }
   | { kind: "worktrees"; project: string }
   | { kind: "reclaim"; worktree: ProjectWorktree };
 

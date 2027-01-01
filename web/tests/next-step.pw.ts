@@ -1,7 +1,8 @@
 // From changed files to the merge, in the built app. Where a step ends, the
 // button for the next one is there: with the keyboard alone, and on a phone.
+// And back to an agent, with a check that failed.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import type { PullRequest, PullUpdate, WorkspaceFlow } from "../src/lib/flow";
+import type { CommandRun, FlowCheck, PullRequest, PullUpdate, WorkspaceFlow } from "../src/lib/flow";
 import { screenWorld, type ScreenWorld } from "./screen-fixture";
 import { openScreen } from "./screen-page";
 import { daemonFeatures } from "./session-list-fixture";
@@ -16,7 +17,7 @@ const PULL: PullRequest = {
 
 /** A Daemon with one change: what it is asked to do is done, and told when it is asked what there is. */
 function daemon(world: ScreenWorld) {
-  const at = { staged: false, committed: false, pushed: false, pull: undefined as PullRequest | undefined };
+  const at = { staged: false, committed: false, pushed: false, pull: undefined as PullRequest | undefined, checks: [] as FlowCheck[] };
   const files = [{ path: "internal/payment/retry.go", status: "modified" }];
   const asked: [string, unknown][] = [];
   let read = 1;
@@ -28,7 +29,7 @@ function daemon(world: ScreenWorld) {
     };
   };
   const flow = (): WorkspaceFlow => ({
-    git: true, repository: "acme/pay", login: true, branch: BRANCH, default: "main", baseBranch: "main", head: "a1", checks: [],
+    git: true, repository: "acme/pay", login: true, branch: BRANCH, default: "main", baseBranch: "main", head: "a1", checks: at.checks,
     changed: { files: 1, added: 9 }, open: at.committed ? {} : { files: 1, added: 9 },
     ahead: at.committed ? 1 : 0, unpushed: at.committed && !at.pushed ? 1 : 0, commits: at.committed ? [{ hash: "a1", subject: "fix: 재시도 간격" }] : [],
     worktree: { id: "wt1", source: "src", status: "ready" },
@@ -51,6 +52,7 @@ function daemon(world: ScreenWorld) {
   };
   return {
     asked,
+    checked: (...checks: FlowCheck[]) => void (at.checks = checks),
     /** CI passed. */
     passed: () => {
       at.pull = { ...PULL, merge: "ready", checks: "passed", runs: [{ name: "go", state: "passed" }] };
@@ -174,3 +176,72 @@ test("휴대폰: 검토하던 화면에서 커밋하고 PR을 만들어 CI까지
   await shot("next-ci");
   expect(at.asked.map(([step]) => step)).toEqual(["/git/stage-all", "/git/commit", "/pull"]);
 });
+
+for (const phone of [false, true]) {
+  test(`${phone ? "휴대폰: " : ""}실패한 검사를 고른 세션에 맡기고, 자동 재시도가 맡은 것에는 버튼이 없다`, async ({ browser }) => {
+    const now = Date.now();
+    const world = screenWorld(now, daemonFeatures());
+    const at = daemon(world);
+    // Another session of the same folder, which the user has used less lately.
+    const focus = world.snapshot.sessions.find((s) => s.key === world.focus)!;
+    const other = { ...focus, key: "oc~ses_100", native: "ses_100", title: "재시도 시험 보강", status: "idle", updated: focus.updated! - 1000, attention: { known: true, permissions: 0, questions: 0 } };
+    world.snapshot.sessions.push(other);
+    const run: CommandRun = { id: "run1", project: "pay", workspace: at.workspace, command: "unit", kind: "check", name: "단위 시험", state: "failed", exit: 1, created: now - 60_000, started: now - 50_000, ended: now - 30_000 };
+    const lint: FlowCheck = { id: "lint", name: "린트", run: { ...run, id: "run0", command: "lint", name: "린트", state: "passed", exit: 0 } };
+    at.checked({ id: "unit", name: "단위 시험", run }, lint);
+    const sent: [string, unknown][] = [];
+    const { page, shot, tell } = await openScreen(browser, world, {
+      phone, ready: "메시지 보내기",
+      reply: (request, url) => {
+        if (url.pathname === "/api/command-runs/run1") return { run, output: "--- FAIL: TestBackoff (0.01s)\n    retry_test.go:41: want 800ms, got 400ms\nFAIL" };
+        if (url.pathname === "/api/command-runs/run1/failure") return { text: "작업 경로에서 돌린 검사가 실패했습니다.\n\n## 단위 시험 (종료 코드 1)\n\nwant 800ms, got 400ms", log: true };
+        if (url.pathname.endsWith("/queue") && request.method() === "POST") {
+          sent.push([decodeURIComponent(url.pathname.split("/")[3]), request.postDataJSON().text]);
+          return { items: [], revision: 2 };
+        }
+        return at.reply(request, url);
+      },
+    });
+    if (phone) await page.getByRole("navigation", { name: "모바일 하단 탐색" }).getByRole("button", { name: /^변경/ }).tap();
+    const checks = row(page, "검사");
+    const give = checks.getByRole("button", { name: /(고치게 하기|다시 보내기)$/ });
+    /** What can be done is in the card, however narrow it is. */
+    const fits = () =>
+      checks.evaluate((el) => {
+        const card = el.getBoundingClientRect();
+        return [...el.querySelectorAll("button")].every((b) => b.getBoundingClientRect().left >= card.left && b.getBoundingClientRect().right <= card.right);
+      });
+    await expect(checks).toContainText("2개 중 1개 실패");
+    await expect(give).toHaveCount(1);
+    expect(await fits()).toBe(true);
+    await checks.scrollIntoViewIfNeeded();
+    await shot("check-failed");
+
+    await checks.getByRole("button", { name: "단위 시험 출력 보기" }).click();
+    const output = dialog(page, "단위 시험 출력");
+    await expect(output).toContainText("want 800ms, got 400ms");
+    await shot("check-output");
+    await output.getByRole("button", { name: "단위 시험 고치게 하기" }).click();
+    const fix = dialog(page, "실패한 검사 고치게 하기");
+    await expect(fix.getByLabel("보낼 메시지")).toHaveValue(/작업 경로에서 돌린 검사가 실패했습니다/);
+    await expect(fix.getByLabel("보낼 세션")).toHaveValue(focus.key);
+    await shot("check-fix");
+    await fix.getByLabel("보낼 세션").selectOption(other.key);
+    await fix.getByLabel("보낼 메시지").fill("간격을 800ms로 고쳐 주세요.");
+    await fix.getByRole("button", { name: "보내기", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "실패한 검사 고치게 하기" })).toHaveCount(0);
+    expect(sent).toEqual([[other.key, "간격을 800ms로 고쳐 주세요."]]);
+    await expect(checks.getByRole("button", { name: "단위 시험 출력 보기" })).toBeFocused();
+    await expect(checks).toContainText("세션에 보냈습니다.");
+    await expect(give).toHaveAccessibleName("단위 시험 다시 보내기");
+    await shot("check-sent");
+
+    // It fails again, and the session at work on the task gets it by itself.
+    at.checked({ id: "unit", name: "단위 시험", run: { ...run, id: "run2" }, retry: { state: "sent", try: 1, of: 3 } }, lint);
+    await tell(["flow", { workspace: at.workspace }]);
+    await expect(checks).toContainText("맡은 세션에 돌려보냈습니다 (3번 중 1번째).");
+    await expect(give).toHaveCount(0);
+    expect(await fits()).toBe(true);
+    await shot("check-retry");
+  });
+}

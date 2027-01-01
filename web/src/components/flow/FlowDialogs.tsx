@@ -25,7 +25,7 @@ function Dialog() {
   const close = () => useUI.getState().setFlowDialog(null);
   switch (dialog?.kind) {
     case "output":
-      return <OutputDialog key={dialog.run} run={dialog.run} onClose={close} />;
+      return <OutputDialog key={dialog.run} run={dialog.run} session={dialog.session} onClose={close} />;
     case "commands":
       return <CommandsDialog project={dialog.project} onClose={close} />;
     case "review":
@@ -35,7 +35,7 @@ function Dialog() {
     case "merge":
       return <MergeDialog workspace={dialog.workspace} task={dialog.task} onClose={close} />;
     case "failure":
-      return <FailureDialog workspace={dialog.workspace} repository={dialog.repository} number={dialog.number} check={dialog.check} session={dialog.session} onClose={close} />;
+      return <FailureDialog workspace={dialog.workspace} failed={dialog.failed} session={dialog.session} onClose={close} />;
     case "worktrees":
       return <WorktreesDialog project={dialog.project} onClose={close} />;
     case "reclaim":

@@ -1,8 +1,9 @@
 // The checks the user registered, as last run in this Workspace.
 import { Play, ScrollText } from "lucide-react";
-import { isActive, runCheck, type FlowCheck } from "../../lib/flow";
+import { isActive, isFailure, runCheck, type FlowCheck } from "../../lib/flow";
 import { useUI } from "../../store/ui-store";
 import { Ago, Elapsed } from "../../ui/elapsed";
+import { FailureNote, FixButton } from "./FixButton";
 import { checksText, runState, type Mark } from "./flow-words";
 import { FlowRow, MarkIcon, StepButton } from "./FlowRow";
 import { useStep } from "./use-step";
@@ -15,7 +16,7 @@ function markOf(checks: readonly FlowCheck[]): Mark {
   return marks.length && marks.every((m) => m === "ok") && !checks.some((c) => c.stale) ? "ok" : "none";
 }
 
-export function CheckRow({ workspace, project, checks }: { workspace: string; project: string; checks: readonly FlowCheck[] }) {
+export function CheckRow({ workspace, session, project, checks }: { workspace: string; session?: string; project: string; checks: readonly FlowCheck[] }) {
   const [busy, step] = useStep(workspace);
   const idle = checks.filter((c) => !c.run || !isActive(c.run));
   const run = (name: string, which: readonly FlowCheck[]) =>
@@ -44,7 +45,7 @@ export function CheckRow({ workspace, project, checks }: { workspace: string; pr
       list={
         <ul className="space-y-2">
           {checks.map((c) => (
-            <CheckLine key={c.id} check={c} disabled={Boolean(busy)} onRun={() => void run(c.id, [c])} />
+            <CheckLine key={c.id} workspace={workspace} session={session} check={c} disabled={Boolean(busy)} onRun={() => void run(c.id, [c])} />
           ))}
         </ul>
       }
@@ -54,7 +55,15 @@ export function CheckRow({ workspace, project, checks }: { workspace: string; pr
   );
 }
 
-function CheckLine({ check: { name, run, stale }, disabled, onRun }: { check: FlowCheck; disabled: boolean; onRun: () => void }) {
+interface LineProps {
+  workspace: string;
+  session?: string;
+  check: FlowCheck;
+  disabled: boolean;
+  onRun: () => void;
+}
+
+function CheckLine({ workspace, session, check: { name, run, stale, retry }, disabled, onRun }: LineProps) {
   const { mark, text } = runState(run);
   const active = run && isActive(run);
   return (
@@ -62,7 +71,7 @@ function CheckLine({ check: { name, run, stale }, disabled, onRun }: { check: Fl
       <div className="min-w-0 flex-1 basis-40">
         <span className="flex items-baseline gap-1.5">
           <MarkIcon mark={mark} size={12} className="translate-y-0.5" />
-          <span className="min-w-0 break-words">
+          <span className="min-w-0 break-words break-keep">
             <span className="text-text">{name}</span> {text}
             {run?.state === "running" && run.started ? (
               <>
@@ -82,7 +91,7 @@ function CheckLine({ check: { name, run, stale }, disabled, onRun }: { check: Fl
       </div>
       <span className="flex gap-1.5">
         {run && (
-          <StepButton aria-label={`${name} 출력 보기`} onClick={() => useUI.getState().setFlowDialog({ kind: "output", run: run.id })}>
+          <StepButton aria-label={`${name} 출력 보기`} onClick={() => useUI.getState().setFlowDialog({ kind: "output", run: run.id, session })}>
             <ScrollText size={11} aria-hidden /> 출력
           </StepButton>
         )}
@@ -92,6 +101,12 @@ function CheckLine({ check: { name, run, stale }, disabled, onRun }: { check: Fl
           </StepButton>
         )}
       </span>
+      {run && isFailure(run) && (
+        <div className="flex basis-full flex-wrap items-center gap-x-3 gap-y-1.5 pl-4.5">
+          <FailureNote failed={{ run }} retry={retry} className="text-12" />
+          <FixButton workspace={workspace} session={session} failed={{ run }} retry={retry} />
+        </div>
+      )}
     </li>
   );
 }
