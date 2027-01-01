@@ -60,7 +60,7 @@ export const MarkdownChunk = memo(function MarkdownChunk({
   workspaceId,
   skipHighlight,
   streaming,
-  className = "text-[14px]",
+  className = "text-14",
 }: {
   text: string;
   workspaceId: string;
@@ -199,30 +199,30 @@ function InlineA2UIFallback({ raw, error, incomplete }: { raw: string; error?: s
     return (
       <div
         data-inline-a2ui="loading"
-        className="my-2 rounded-lg border border-border bg-panel2/40 px-3 py-2.5 text-[12px] text-dim flex items-center gap-2"
+        className="my-2 flex items-center gap-2 text-12 text-dim"
       >
         <Layers size={13} className="text-accent animate-pulse shrink-0" />
-        <span>A2UI 카드 구성 중…</span>
+        <span>카드 구성 중…</span>
       </div>
     );
   }
   return (
-    <div data-inline-a2ui="error" className="my-2 rounded-lg border border-warning/40 bg-warning/8 p-2.5 space-y-1.5 text-[12px]">
-      <div className="flex items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1.5 text-warning font-medium">
-          <AlertTriangle size={13} className="shrink-0" />
-          <span>{error || "A2UI 카드를 표시하지 못했습니다."}</span>
+    <div data-inline-a2ui="error" className="my-2 space-y-1.5 text-12">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+        <span className="flex min-w-0 items-start gap-1.5 text-warning">
+          <AlertTriangle size={12} className="mt-[3px] shrink-0" />
+          <span className="min-w-0 [overflow-wrap:anywhere]">{error || "카드를 표시하지 못했습니다."}</span>
         </span>
         <button
           type="button"
           onClick={() => setShowRaw((s) => !s)}
-          className="text-dim hover:text-text underline cursor-pointer shrink-0"
+          className="touch-hit text-dim hover:text-text underline cursor-pointer shrink-0"
         >
           {showRaw ? "원본 숨기기" : "원본 보기"}
         </button>
       </div>
       {showRaw && (
-        <pre className="p-2 rounded bg-code-bg border border-border text-[12px] font-mono text-dim overflow-x-auto whitespace-pre-wrap max-h-60">
+        <pre className="rounded-md bg-code-bg p-3 font-mono text-dim overflow-x-auto whitespace-pre-wrap max-h-60">
           {raw}
         </pre>
       )}
@@ -309,7 +309,7 @@ const MarkdownBlock = memo(function MarkdownBlock({
               <Suspense
                 key={`mmd:${idx}`}
                 fallback={
-                  <div className="my-2 rounded-lg border border-border bg-panel2/40 px-3 py-2.5 text-[12px] text-faint">
+                  <div className="my-2 text-12 text-faint">
                     다이어그램 불러오는 중…
                   </div>
                 }
@@ -371,7 +371,7 @@ function PendingStatus({
   const failed = state === "failed";
   if (failed || stale || (unresolved && state === "uncertain")) {
     return (
-      <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 pt-0.5 text-[12px]">
+      <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 pt-0.5 text-12">
         <span className={cn("inline-flex items-center gap-1 min-w-0", failed ? "text-danger" : "text-warning")}>
           <AlertTriangle size={11} className="shrink-0" />
           <span className="truncate">{label}</span>
@@ -398,7 +398,7 @@ function PendingStatus({
     );
   }
   return (
-    <div className="flex items-center justify-end gap-1 pt-0.5 text-[12px] text-faint">
+    <div className="flex items-center justify-end gap-1 pt-0.5 text-12 text-faint">
       {state === "accepted" ? <Check size={11} /> : <span className="h-1.5 w-1.5 rounded-full bg-faint" />}
       <span>{label}</span>
     </div>

@@ -9,7 +9,6 @@ import {
   CloudOff,
   ChevronDown,
   ChevronUp,
-  MessageSquare,
   RotateCcw,
   Search,
   X,
@@ -1465,10 +1464,10 @@ export function ChatPane({
                 }
               }}
               placeholder="대화 내용 검색…"
-              className="min-w-0 flex-1 h-7 px-2 rounded bg-bg border border-border text-[12px] text-text placeholder:text-faint focus:border-accent outline-none"
+              className="min-w-0 flex-1 h-32px px-2 rounded-md bg-bg border border-border text-13 text-text placeholder:text-faint focus:border-accent outline-none"
             />
             {searchQuery.trim() && (
-              <span className="text-[12px] font-mono text-dim shrink-0">
+              <span className="text-12 text-dim tabular-nums shrink-0">
                 {searchMatchIndices.length === 0
                   ? (partialSearch ? "읽은 범위 0건" : "0건")
                   : `${(searchCursor % searchMatchIndices.length) + 1}/${searchMatchIndices.length}`}
@@ -1501,7 +1500,7 @@ export function ChatPane({
               <X size={13} />
             </button>
           </div>
-          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-dim">
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-12 text-dim">
             <span role="status">{partialSearch ? "불러온 본문에서 검색" : "대화 본문에서 검색"}{olderCursor ? " · 이전 기록 남음" : partialSearch ? " · 일부 내용 미확인" : " · 처음까지 확인"}</span>
             <label className="inline-flex items-center gap-1">
               <input type="checkbox" checked={searchTools} onChange={(e) => { setSearchTools(e.target.checked); setSearchCursor(0); }} />
@@ -1534,7 +1533,7 @@ export function ChatPane({
         <div ref={transcriptRef} className="max-w-3xl mx-auto">
           <div className="sr-only" role="status" aria-live="polite">{sendStatus}</div>
           {historyError && displayMessages.length > 0 && (
-            <div data-history-refresh-error className="mb-3 flex items-center justify-center gap-1.5 text-[12px] text-danger">
+            <div data-history-refresh-error className="mb-3 flex items-center justify-center gap-1.5 text-12 text-danger">
               <AlertTriangle size={12} className="shrink-0" />
               <span>새로 고침 실패</span>
               <button
@@ -1550,15 +1549,15 @@ export function ChatPane({
             <div
               role="alert"
               data-restore-failure
-              className="mb-3 flex items-start gap-2 rounded-md border border-danger/40 bg-danger/10 px-3 py-2 text-[12px] text-text"
+              className="mb-3 flex items-start gap-2 text-13 text-text"
             >
-              <AlertTriangle size={14} className="mt-0.5 shrink-0 text-danger" />
+              <AlertTriangle size={14} className="mt-[3px] shrink-0 text-danger" />
               <div className="min-w-0 flex-1">
                 <div className="font-semibold">체크포인트 복원이 끝나지 않아 파일이 두 시점의 상태로 섞여 있을 수 있습니다</div>
                 <div className="mt-0.5 break-words text-dim">{restoreFailure.message}</div>
               </div>
               {restoreFailure.undo && (
-                <Button size="xs" variant="secondary" disabled={undoingRestore || running} onClick={() => void undoMixedRestore()}>
+                <Button size="24" variant="secondary" className="touch-hit" disabled={undoingRestore || running} onClick={() => void undoMixedRestore()}>
                   <RotateCcw size={12} /> {undoingRestore ? "되돌리는 중…" : RESTORE_TEXT.undo}
                 </Button>
               )}
@@ -1568,7 +1567,7 @@ export function ChatPane({
             <div
               role="status"
               data-history-offline
-              className="mb-3 flex items-center justify-center gap-1.5 text-[12px] text-warning"
+              className="mb-3 flex items-center justify-center gap-1.5 text-12 text-warning"
             >
               <CloudOff size={12} className="shrink-0" />
               <span>Provider 오프라인 — 마지막으로 불러온 대화</span>
@@ -1578,47 +1577,42 @@ export function ChatPane({
           {olderCursor && (
             <div ref={olderHeader} className="flex flex-col items-center gap-1 pb-3">
               {olderError && (
-                <span role="alert" className="text-[12px] text-danger">
+                <span role="alert" className="text-12 text-danger">
                   이전 메시지를 불러오지 못했습니다 · {olderError}
                 </span>
               )}
-              <Button size="xs" variant="secondary" disabled={loadingOlder} onClick={() => void loadOlder()}>
+              <Button size="24" variant="ghost" className="touch-hit" disabled={loadingOlder} onClick={() => void loadOlder()}>
                 {loadingOlder ? "불러오는 중…" : olderError ? "다시 시도" : "이전 메시지 불러오기"}
               </Button>
             </div>
           )}
 
           {displayMessages.length === 0 && loading ? (
-            <div className="py-12 text-center text-[12.5px] text-faint">대화를 불러오는 중…</div>
+            <div className="py-12 text-center text-13 text-faint">대화를 불러오는 중…</div>
           ) : displayMessages.length === 0 && (historyError || offlineHistory) ? (
             <div
               role="alert"
               data-history-error
               className="py-14 flex flex-col items-center text-center gap-2.5 text-dim"
             >
-              <div className="h-10 w-10 rounded-xl bg-panel border border-border flex items-center justify-center text-warning">
-                {offlineHistory ? <CloudOff size={18} /> : <AlertTriangle size={18} />}
-              </div>
-              <div className="text-[13.5px] font-semibold text-text">
+              <span className="text-warning">{offlineHistory ? <CloudOff size={20} /> : <AlertTriangle size={20} />}</span>
+              <div className="text-14 font-semibold text-text">
                 {offlineHistory ? "Provider 오프라인 — 대화를 불러올 수 없습니다" : "대화를 불러오지 못했습니다"}
               </div>
-              {!offlineHistory && <p className="text-[12px] text-dim max-w-sm">{historyError}</p>}
-              <Button size="xs" variant="secondary" onClick={requestHistory}>
+              {!offlineHistory && <p className="text-13 text-dim max-w-sm [overflow-wrap:anywhere]">{historyError}</p>}
+              <Button size="32" variant="secondary" className="touch-hit" onClick={requestHistory}>
                 <RotateCcw size={12} /> 다시 시도
               </Button>
             </div>
           ) : displayMessages.length === 0 ? (
             <div className="py-16 flex flex-col items-center text-center gap-3 text-dim">
-              <div className="h-11 w-11 rounded-xl bg-panel border border-border flex items-center justify-center text-accent">
-                <MessageSquare size={20} />
-              </div>
               <div className="space-y-1">
-                <div className="text-[15px] font-semibold text-text">대화를 시작하세요</div>
-                <p className="text-[12.5px] text-dim max-w-sm">
-                  {provider?.name ?? session.provider} · <span className="font-mono">{session.model || provider?.defaultModel}</span>
+                <div className="text-16 font-semibold text-text">대화를 시작하세요</div>
+                <p className="text-13 text-dim max-w-sm [overflow-wrap:anywhere]">
+                  {provider?.name ?? session.provider} · {session.model || provider?.defaultModel}
                 </p>
               </div>
-              <div className="flex flex-wrap justify-center gap-1.5 mt-2">
+              <div className="flex flex-wrap justify-center gap-2 mt-2">
                 {[
                   "이 프로젝트 구조를 요약해줘",
                   "최근 Git 변경 사항을 리뷰해줘",
@@ -1631,7 +1625,7 @@ export function ChatPane({
                       const ui = useUI.getState();
                       ui.setDraft(session.key, mergeDraft(ui.drafts[session.key] ?? "", prompt));
                     }}
-                    className="px-2.5 py-1.5 rounded-lg bg-panel border border-border hover:border-border2 text-[12px] text-dim hover:text-text cursor-pointer transition-colors"
+                    className="min-h-[32px] pointer-coarse:min-h-[44px] px-3 rounded-md bg-panel2 hover:bg-panel3 text-13 text-dim hover:text-text cursor-pointer transition-colors"
                   >
                     {prompt}
                   </button>
@@ -1720,7 +1714,7 @@ export function ChatPane({
 
           {/* Unattached session-level attention requests */}
           {unattachedAttention.length > 0 && (
-            <div className="my-3 space-y-2">
+            <div className="my-3 space-y-3">
               {unattachedAttention.map((item) => {
                 const key = requestKey(item);
                 const keep = () => keepRequest(key);

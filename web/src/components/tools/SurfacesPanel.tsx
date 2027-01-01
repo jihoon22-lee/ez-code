@@ -7,7 +7,7 @@ import { invalidateProjectPanels, pressSurfaceAction, removeScopedSurface, usePr
 import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
-import { Badge, Button, EmptyState } from "../../ui/primitives";
+import { Button, EmptyState } from "../../ui/primitives";
 import { RichCard } from "../RichCard";
 
 /** Who a panel's buttons send their prompt to: the session that wrote the revision shown. */
@@ -38,13 +38,13 @@ export function SurfacesPanel({
   const { project, workspace } = splitPanels(panels, workspaceId);
 
   if (!enabled) {
-    return <div className="p-4 text-[12.5px] text-faint">이 Daemon은 프로젝트·작업 경로 Surface를 지원하지 않습니다.</div>;
+    return <div className="p-4 text-12 text-faint">이 Daemon은 프로젝트·작업 경로 Surface를 지원하지 않습니다.</div>;
   }
 
   return (
     <div className="h-full overflow-y-auto p-3 space-y-4" data-surfaces-panel>
       {query.error !== undefined && (
-        <div className="flex items-center justify-between gap-2 rounded-md border border-warning/35 bg-warning/10 px-3 py-2 text-[12px] text-warning">
+        <div className="flex items-center justify-between gap-2 rounded-md border border-warning/35 bg-warning/10 px-3 py-2 text-12 text-warning">
           <span>{query.data ? "Surface를 새로 읽지 못했습니다. 표시된 내용이 오래되었을 수 있습니다." : "Surface를 불러오지 못했습니다."}</span>
           <Button size="xs" variant="secondary" onClick={() => invalidateProjectPanels(projectId)}>
             <RefreshCw size={12} /> 다시 읽기
@@ -52,7 +52,7 @@ export function SurfacesPanel({
         </div>
       )}
       {query.data === undefined && query.error === undefined ? (
-        <div className="text-[12px] text-faint">Surface 불러오는 중…</div>
+        <div className="text-12 text-faint">Surface 불러오는 중…</div>
       ) : project.length === 0 && workspace.length === 0 ? (
         <EmptyState
           icon={<LayoutPanelTop size={18} />}
@@ -100,9 +100,9 @@ function PanelSection({
 }) {
   return (
     <section className="space-y-2">
-      <h3 className="text-[12px] font-semibold uppercase tracking-wider text-faint">{title}</h3>
+      <h3 className="truncate text-12 font-semibold text-dim" title={title}>{title}</h3>
       {panels.length === 0 ? (
-        <p className="text-[12px] text-faint">표시된 화면이 없습니다.</p>
+        <p className="text-12 text-faint">표시된 화면이 없습니다.</p>
       ) : (
         panels.map((panel) => <PanelItem key={panel.id} panel={panel} workspaceId={workspaceId} onRemove={onRemove} />)
       )}
@@ -140,10 +140,9 @@ function PanelItem({
       data-surface-slot={panel.slot}
       data-surface-scope={panel.scope}
       data-surface-revision={panel.revision}
-      className="rounded-lg border border-border bg-panel2/30 p-2"
+      className="pb-1"
     >
-      <div className="flex flex-wrap items-center gap-1.5 px-1 text-[12px] text-dim">
-        <Badge className="text-[12px]">{scopeLabel(panel.scope)}</Badge>
+      <div className="flex flex-wrap items-center gap-1.5 text-12 text-dim">
         <span className="font-mono text-text truncate max-w-[10rem]" title={panel.slot}>{panel.slot}</span>
         <span className="tabular-nums">r{panel.revision}</span>
         <span aria-hidden>·</span>
@@ -166,7 +165,7 @@ function PanelItem({
           aria-label={`${panel.slot} 화면 지우기`}
           title="화면 지우기"
           onClick={() => onRemove(panel)}
-          className="ml-auto touch-hit h-6 w-6 inline-flex items-center justify-center rounded-md text-faint hover:text-danger hover:bg-panel2 cursor-pointer"
+          className="ml-auto touch-hit size-24px inline-flex items-center justify-center rounded-md text-faint hover:text-danger hover:bg-panel2 cursor-pointer"
         >
           <Trash2 size={13} />
         </button>
@@ -178,11 +177,11 @@ function PanelItem({
         onSubmitted={() => invalidateProjectPanels(panel.project)}
       />
       {panel.actions.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 px-1">
+        <div className="flex flex-wrap items-center gap-2">
           {panel.actions.map((action) => (
             <Button
               key={action.id}
-              size="xs"
+              size="32"
               variant="secondary"
               data-surface-action={action.id}
               disabled={panel.sessionGone || pressing !== ""}
@@ -192,7 +191,7 @@ function PanelItem({
                   : `${writer} 세션의 대기열에 프롬프트를 넣습니다`
               }
               onClick={() => void press(action)}
-              className="max-w-full"
+              className="touch-hit max-w-full"
             >
               <Play size={11} className={cn(pressing === action.id && "animate-pulse")} />
               <span className="truncate">{action.label}</span>

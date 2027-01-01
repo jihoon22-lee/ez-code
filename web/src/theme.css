@@ -187,8 +187,10 @@
   outline-offset: 2px !important;
 }
 
-/* A tint is too little here to tell which row of the sidebar is open. */
-:root[data-theme="high-contrast"] .ez-open-row {
+/* A tint is too little here to tell which row of the sidebar is open, and the
+   parts of a card an agent draws from one another. */
+:root[data-theme="high-contrast"] .ez-open-row,
+:root[data-theme="high-contrast"] .ez-tile {
   outline: 1px solid var(--border2);
   outline-offset: -1px;
 }
@@ -529,6 +531,15 @@
 [data-mermaid-diagram],
 [data-transcript-row] {
   contain: layout style;
+}
+/* The button of a turn floats beside its first line on a touch screen
+   (MessageTurn). What has an edge begins below it, as wide as the turn: beside
+   it, it would be narrower from top to bottom. */
+[data-rich-card],
+[data-mermaid-diagram],
+.prose-ez .ez-code-block,
+.prose-ez table {
+  clear: both;
 }
 .prose-ez .ez-code-header {
   /* Chrome: a mouse selection across a block copies only the code. */

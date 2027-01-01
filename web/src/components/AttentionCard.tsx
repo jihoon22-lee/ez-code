@@ -1,21 +1,19 @@
 import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Check, HelpCircle } from "lucide-react";
+import { AlertTriangle, Check } from "lucide-react";
 import { buildFormReply, type AttentionReplyBody } from "../lib/contracts";
-import type { AttentionCondition, AttentionField } from "../lib/types";
+import type { AttentionCondition, AttentionField, AttentionItem } from "../lib/types";
 import { isProjectBoundary } from "../lib/project-boundary";
 import { useT } from "../lib/use-t";
 import { cn } from "../lib/utils";
-import { useAppStore } from "../store/app-store";
 import { toast } from "../store/toast-store";
-import { Elapsed } from "../ui/elapsed";
-import { Badge, Button, Input } from "../ui/primitives";
-import type { ApprovalProps } from "./approval/ApprovalCard";
+import { Button, Input } from "../ui/primitives";
+import { ApprovalNote, type ApprovalProps } from "./approval/ApprovalCard";
+import { CARD, CardHead, isWaiting } from "./approval/CardHead";
 import { OrdinaryApproval } from "./approval/OrdinaryApproval";
 import { ProjectApproval } from "./approval/ProjectApproval";
 import { RequestText } from "./approval/RequestText";
 import { UnknownPathApproval } from "./approval/UnknownPathApproval";
 import { useAttentionReply } from "./approval/use-attention-reply";
-import { useSessionTitle } from "./SessionRow";
 import {
   attentionDraftKey,
   clearAttentionDraft,
@@ -49,13 +47,65 @@ function choiceCount({ minItems = 0, maxItems }: AttentionField): string {
   return minItems > 1 ? `${minItems}개 이상 선택` : "여러 개 선택 가능";
 }
 
-function AttentionSessionBadge({ project, session }: { project: string; session: string }) {
-  const projectName = useAppStore((s) => s.projects.find((p) => p.id === project)?.name ?? project);
-  const sessionTitle = useSessionTitle(session);
+/** The longest question that can be the title of its card. */
+const TITLE_SIZE = 120;
+
+/** The question of a card that asks a single one, which says more than "질문". */
+function soleQuestion({ kind, fields }: AttentionItem): AttentionField | undefined {
+  const [field, ...others] = kind === "question" ? (fields ?? []) : [];
+  const text = field?.description;
+  return text && others.length === 0 && text.length <= TITLE_SIZE && !text.includes("\n") ? field : undefined;
+}
+
+/** What is asked for in a field. The title of a question is no more than a word on its subject. */
+function FieldHead({ field, question, count }: { field: AttentionField; question?: boolean; count?: string }) {
+  const [name, more] = question && field.description ? [field.description, field.title] : [field.title, field.description];
   return (
-    <Badge className="text-[12px]">
-      {projectName} · {sessionTitle}
-    </Badge>
+    <div>
+      {question && more && <div className="text-12 text-dim">{more}</div>}
+      <div className="text-13 font-medium text-text whitespace-pre-wrap [overflow-wrap:anywhere]">
+        {name}
+        {field.required && <span className="ml-1 text-danger">*</span>}
+        {count && <span className="ml-2 text-12 font-normal text-dim">{count}</span>}
+      </div>
+      {!question && more && <div className="text-13 text-dim whitespace-pre-wrap [overflow-wrap:anywhere]">{more}</div>}
+    </div>
+  );
+}
+
+/** One of the answers to choose from: a line, with the mark of a radio button or of a checkbox. */
+function Choice({ label, description, several, selected, onSelect }: {
+  label: string;
+  description?: string;
+  several: boolean;
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      onClick={onSelect}
+      className={cn(
+        "flex w-full items-start gap-2.5 rounded-md px-2.5 py-1.5 pointer-coarse:py-[12px] text-left transition-colors cursor-pointer",
+        selected ? "bg-accent/14" : "hover:bg-panel2",
+      )}
+    >
+      <span
+        aria-hidden
+        className={cn(
+          "mt-[3px] flex size-[14px] shrink-0 items-center justify-center border",
+          several ? "rounded-[4px]" : "rounded-full",
+          selected ? "border-accent bg-accent text-accent-fg" : "border-faint",
+        )}
+      >
+        {selected && (several ? <Check size={10} strokeWidth={3.5} /> : <span className="size-[5px] rounded-full bg-current" />)}
+      </span>
+      <span className="min-w-0 [overflow-wrap:anywhere]">
+        <span className="block text-13 text-text">{label}</span>
+        {description && <span className="block text-12 text-dim">{description}</span>}
+      </span>
+    </button>
   );
 }
 
@@ -74,6 +124,7 @@ export function AttentionCard(props: ApprovalProps) {
 function QuestionCard({ item, inline, onOpenSession }: ApprovalProps) {
   const { t } = useT();
   const titleId = useId();
+  const sole = soleQuestion(item);
 
   // What was typed lives in attention-drafts, not only here: this card
   // unmounts when it scrolls out of the list, when the session changes and
@@ -98,6 +149,7 @@ function QuestionCard({ item, inline, onOpenSession }: ApprovalProps) {
     writeAttentionDraft(draftKey, { values: valuesRef.current, custom: next });
   }
   const { busy, reply } = useAttentionReply(item);
+  const waits = isWaiting(item);
   // A new version of the request (a Provider restart changes it) may offer
   // other options: choices that no longer exist are dropped, free text stays.
   // Only a new version restores: the same request read again keeps what is typed.
@@ -162,62 +214,28 @@ function QuestionCard({ item, inline, onOpenSession }: ApprovalProps) {
   }
 
   return (
-    <div role="group" aria-labelledby={titleId} tabIndex={-1} data-question-card={item.id} className="rounded-lg bg-panel border border-status-input/45 p-3.5 space-y-3 shadow-sm">
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex items-start gap-2 min-w-0">
-          <span className="mt-0.5 text-status-input shrink-0">
-            <HelpCircle size={16} />
-          </span>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span id={titleId} className="text-[13px] font-semibold text-text">
-                {item.title || "에이전트 질문"}
-              </span>
-              {!inline && <AttentionSessionBadge project={item.project} session={item.session} />}
-              {item.status && item.status !== "pending" && (
-                <Badge className="text-[12px]">{item.status}</Badge>
-              )}
-              {item.since ? (
-                <span className="text-[12px] text-dim tabular-nums">
-                  <Elapsed since={item.since} />째 기다림
-                </span>
-              ) : null}
-            </div>
-            {item.prompt && (
-              <div className="mt-1">
-                <RequestText parts={[item.prompt]} prose />
-              </div>
-            )}
-            {item.unsure && (
-              <div className="mt-1 text-[12px] text-dim leading-relaxed">
-                {t("approval.unsure")}
-              </div>
-            )}
-          </div>
-        </div>
-        {!inline && onOpenSession && (
-          <Button size="xs" variant="ghost" data-open-session={item.session} onClick={onOpenSession}>
-            세션 열기
-          </Button>
-        )}
-      </div>
+    <div role="group" aria-labelledby={titleId} tabIndex={-1} data-question-card={item.id} className={CARD}>
+      <CardHead
+        item={item}
+        inline={inline}
+        titleId={titleId}
+        title={sole?.description ?? (item.title || "에이전트 질문")}
+        does={sole?.title}
+        onOpenSession={onOpenSession}
+      />
+      {item.prompt && <RequestText parts={[item.prompt]} prose />}
+      {item.unsure && <ApprovalNote>{t("approval.unsure")}</ApprovalNote>}
 
       {visibleFields.length > 0 && (
-        <div className="space-y-3">
+        <div className="space-y-4">
           {visibleFields.map((field) => {
             if (field.type === "external") {
               return (
-                <div
-                  key={field.key}
-                  className="flex items-start gap-2 rounded-md bg-warning/10 border border-warning/35 px-3 py-2 text-[12px] text-warning"
-                >
-                  <AlertTriangle size={14} className="shrink-0 mt-0.5" />
-                  <div>
-                    <div className="font-semibold">{field.title}</div>
-                    {field.description && <div className="text-dim mt-0.5">{field.description}</div>}
-                    <div className="text-[12px] text-dim mt-1">
-                      외부 인증/연동 액션은 보안상 웹에서 자동 실행할 수 없습니다. 거절하거나 Native 클라이언트에서 확인하세요.
-                    </div>
+                <div key={field.key} className="flex items-start gap-2">
+                  <AlertTriangle size={14} className="mt-[3px] shrink-0 text-warning" />
+                  <div className="min-w-0 space-y-0.5">
+                    <FieldHead field={field} />
+                    <p className="text-12 text-dim break-keep">다른 사이트에서 마쳐야 하는 요청이라 여기서는 답할 수 없습니다. 에이전트의 CLI에서 답하거나 거절하세요.</p>
                   </div>
                 </div>
               );
@@ -228,17 +246,14 @@ function QuestionCard({ item, inline, onOpenSession }: ApprovalProps) {
 
             if (field.type === "boolean") {
               return (
-                <label key={field.key} className="flex items-start gap-2.5 cursor-pointer">
+                <label key={field.key} className="flex items-start gap-2.5 pointer-coarse:py-[12px] cursor-pointer">
                   <input
                     type="checkbox"
                     checked={Boolean(current)}
                     onChange={(e) => editValues((prev) => ({ ...prev, [field.key]: e.target.checked }))}
-                    className="mt-1 accent-accent"
+                    className="mt-[3px] size-[14px] shrink-0 accent-accent"
                   />
-                  <div>
-                    <div className="text-[12.5px] font-medium text-text">{field.title}</div>
-                    {field.description && <div className="text-[12px] text-dim">{field.description}</div>}
-                  </div>
+                  <FieldHead field={field} />
                 </label>
               );
             }
@@ -246,24 +261,23 @@ function QuestionCard({ item, inline, onOpenSession }: ApprovalProps) {
             if (field.options && field.options.length > 0) {
               return (
                 <div key={field.key} className="space-y-1.5">
-                  <div className="text-[12px] font-medium text-text">
-                    {field.title}
-                    {field.required && <span className="text-danger ml-1">*</span>}
-                    {isMulti && <span className="ml-1.5 font-normal text-dim">{choiceCount(field)}</span>}
-                  </div>
-                  {field.description && <div className="text-[12px] text-dim whitespace-pre-wrap">{field.description}</div>}
-                  <div className="grid grid-cols-1 gap-1.5">
+                  {field !== sole
+                    ? <FieldHead field={field} question={item.kind === "question"} count={isMulti ? choiceCount(field) : undefined} />
+                    : isMulti && <div className="text-12 text-dim">{choiceCount(field)}</div>}
+                  <div className="-mx-2.5 space-y-0.5">
                     {field.options.map((opt) => {
                       const optVal = opt.value ?? opt.label;
                       const selected = isMulti
                         ? Array.isArray(current) && current.includes(optVal)
                         : current === optVal;
                       return (
-                        <button
+                        <Choice
                           key={optVal}
-                          type="button"
-                          aria-pressed={selected}
-                          onClick={() => {
+                          label={opt.label}
+                          description={opt.description}
+                          several={Boolean(isMulti)}
+                          selected={selected}
+                          onSelect={() => {
                             editValues((prev) => {
                               if (isMulti) {
                                 const list = Array.isArray(prev[field.key]) ? [...(prev[field.key] as string[])] : [];
@@ -275,26 +289,17 @@ function QuestionCard({ item, inline, onOpenSession }: ApprovalProps) {
                               return { ...prev, [field.key]: optVal };
                             });
                           }}
-                          className={cn(
-                            "text-left px-3 py-2 rounded-md border transition-colors cursor-pointer",
-                            selected
-                              ? "bg-accent/14 border-accent text-text"
-                              : "bg-panel2/60 border-border hover:border-border2 text-dim",
-                          )}
-                        >
-                          <div className="text-[12.5px] font-medium text-text">{opt.label}</div>
-                          {opt.description && <div className="text-[12px] text-dim mt-0.5">{opt.description}</div>}
-                        </button>
+                        />
                       );
                     })}
                   </div>
                   {field.custom && (
                     <Input
+                      size="32"
                       aria-label={`${field.title} 직접 입력`}
                       value={customInput[field.key] ?? ""}
                       onChange={(e) => editCustom((prev) => ({ ...prev, [field.key]: e.target.value }))}
                       placeholder={field.placeholder ?? "직접 입력 (선택)…"}
-                      className="mt-1"
                     />
                   )}
                 </div>
@@ -302,13 +307,10 @@ function QuestionCard({ item, inline, onOpenSession }: ApprovalProps) {
             }
 
             return (
-              <div key={field.key} className="space-y-1">
-                <label className="text-[12px] font-medium text-text">
-                  {field.title}
-                  {field.required && <span className="text-danger ml-1">*</span>}
-                </label>
-                {field.description && <div className="text-[12px] text-dim">{field.description}</div>}
+              <div key={field.key} className="space-y-1.5">
+                {field !== sole && <FieldHead field={field} question={item.kind === "question"} />}
                 <Input
+                  size="32"
                   aria-label={field.title}
                   type={field.format === "password" ? "password" : field.type === "number" || field.type === "integer" ? "number" : "text"}
                   autoComplete={field.format === "password" ? "off" : undefined}
@@ -323,19 +325,14 @@ function QuestionCard({ item, inline, onOpenSession }: ApprovalProps) {
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-2 pt-1">
+      <div className="flex flex-wrap items-center gap-2">
         {!hasExternalField && (
-          <Button size="sm" variant="primary" disabled={busy} onClick={submitFormAnswers}>
-            <Check size={13} /> 답변 보내기
+          <Button size="32" variant="primary" className="touch-hit" disabled={busy || !waits} onClick={submitFormAnswers}>
+            답변 보내기
           </Button>
         )}
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={busy}
-          onClick={() => submitReply(buildFormReply(item, "reject"))}
-        >
-          취소/거절
+        <Button size="32" variant="ghost" className="touch-hit" disabled={busy || !waits} onClick={() => submitReply(buildFormReply(item, "reject"))}>
+          {t("approval.reject")}
         </Button>
       </div>
     </div>

@@ -27,7 +27,7 @@ const form: AttentionItem = { ...request, kind: "form", decisions: ["answer", "r
 const text = () => document.body.textContent;
 let answer: (r: Call) => unknown;
 const reload = vi.fn(async () => {});
-const { get, click, writes, render } = componentFixture((r) => answer(r));
+const { get, button, click, writes, render } = componentFixture((r) => answer(r));
 beforeEach(() => {
   answer = () => ({});
   reload.mockClear();
@@ -95,11 +95,43 @@ it("keeps a newer draft when an old reply finishes after the same request was re
 
 it("never tries an external action and can explicitly decline instead", async () => {
   await show({ ...form, fields: [{ key: "x", title: "확인", type: "external", description: "외부 작업" }] });
-  expect(text()).toContain("Native 클라이언트");
+  expect(text()).toContain("여기서는 답할 수 없습니다");
   expect(text()).not.toContain("답변 보내기");
-  await click("취소/거절");
+  await click("거절");
   expect(writes()).toHaveLength(1);
   expect(writes()[0].body).toEqual({ epoch: "ep", version: "one", action: "reject" });
+});
+
+it("is titled with its question when it asks a single short one", async () => {
+  const ask = (key: string, title: string, description: string, more: object = {}) => ({ key, title, description, type: "string", options: [{ label: "예" }, { label: "아니요" }], ...more });
+  const question = (...fields: AttentionItem["fields"]): AttentionItem => ({ ...form, kind: "question", title: "질문", fields });
+  const named = () => document.getElementById(get("[data-question-card]").getAttribute("aria-labelledby")!)!.textContent;
+
+  await show(question(ask("q0", "간격", "재시도 간격을 늘릴까요?")));
+  expect(named()).toBe("재시도 간격을 늘릴까요?");
+  expect(text()!.split("재시도 간격을 늘릴까요?")).toHaveLength(2);
+  expect(text()).toContain("간격");
+  await click("예");
+  await click("답변 보내기");
+  expect(writes()[0].body.answers).toEqual({ q0: "예" });
+
+  // How many can be chosen is said all the same.
+  await show(question(ask("q0", "대상", "어디에 적용할까요?", { type: "multiselect", multiple: true })));
+  expect(named()).toBe("어디에 적용할까요?");
+  expect(text()).toContain("여러 개 선택 가능");
+
+  // Several, or one that is a text of its own, stand in the card.
+  for (const fields of [[ask("q0", "간격", "늘릴까요?"), ask("q1", "시험", "추가할까요?")], [ask("q0", "간격", "가".repeat(121))], [ask("q0", "간격", "첫 줄\n둘째 줄")]]) {
+    await show(question(...fields));
+    expect(named()).toBe("질문");
+    for (const field of fields) expect(text()).toContain(field.description);
+  }
+});
+
+it("takes no answer while an earlier one is on its way, and says so", async () => {
+  await show({ ...form, status: "uncertain" });
+  expect(text()).toContain("답이 전달됐는지 확인하는 중");
+  for (const name of ["답변 보내기", "거절"]) expect(button(name).disabled).toBe(true);
 });
 
 it("identifies each session opener when two cards have the same title", async () => {

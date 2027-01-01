@@ -1,11 +1,12 @@
 import { memo, useEffect, useId, useState } from "react";
 import { AlertTriangle, Check, Code2, Copy, GitFork } from "lucide-react";
 import { writeClipboard } from "../lib/conversation-actions";
+import { cn } from "../lib/utils";
 import { useUI } from "../store/ui-store";
 
 function resolveIsDark(theme: string): boolean {
   if (theme === "light") return false;
-  if (theme === "dark") return true;
+  if (theme === "dark" || theme === "high-contrast") return true;
   if (typeof window !== "undefined" && window.matchMedia) {
     return !window.matchMedia("(prefers-color-scheme: light)").matches;
   }
@@ -66,10 +67,13 @@ function MermaidDiagram({
   source,
   title,
   incomplete,
+  part,
 }: {
   source: string;
   title?: string;
   incomplete?: boolean;
+  /** It stands in a card, which has an edge already. */
+  part?: boolean;
 }) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const theme = useUI((s) => s.theme);
@@ -156,7 +160,7 @@ function MermaidDiagram({
     return (
       <div
         data-mermaid-diagram="loading"
-        className="my-2 rounded-lg border border-border bg-panel2/40 px-3 py-2.5 text-[12px] text-dim flex items-center gap-2"
+        className="my-2 flex items-center gap-2 text-12 text-dim"
       >
         <GitFork size={13} className="text-accent animate-pulse shrink-0" />
         <span>다이어그램 구성 중…</span>
@@ -165,17 +169,14 @@ function MermaidDiagram({
   }
 
   return (
-    <div data-mermaid-diagram="ready" className="my-2 rounded-lg border border-border2 bg-panel overflow-hidden">
-      <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-panel2/70 border-b border-border text-[12px]">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <GitFork size={13} className="text-accent shrink-0" />
-          <span className="font-medium text-text truncate">{title || "다이어그램 (Mermaid)"}</span>
-        </div>
-        <div className="flex items-center gap-1 shrink-0">
+    <div data-mermaid-diagram="ready" className={cn("overflow-hidden", part ? "col-span-full min-w-0 space-y-1.5" : "my-3 rounded-lg border border-border bg-panel")}>
+      <div className={cn("flex items-center justify-between gap-2", !part && "px-4 pt-2.5")}>
+        <span className="min-w-0 truncate text-13 font-medium text-text" title={title}>{title || "다이어그램"}</span>
+        <div className="flex items-center gap-1 shrink-0 -mr-2">
           <button
             type="button"
             onClick={() => setShowSource((s) => !s)}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[12px] text-dim hover:text-text hover:bg-panel3 cursor-pointer"
+            className="touch-hit inline-flex h-24px items-center gap-1 rounded px-2 text-12 text-dim hover:bg-panel2 hover:text-text cursor-pointer"
           >
             <Code2 size={12} />
             <span>{showSource ? "다이어그램" : "원본"}</span>
@@ -183,7 +184,7 @@ function MermaidDiagram({
           <button
             type="button"
             onClick={() => void copySource()}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[12px] text-dim hover:text-text hover:bg-panel3 cursor-pointer"
+            className="touch-hit inline-flex h-24px items-center gap-1 rounded px-2 text-12 text-dim hover:bg-panel2 hover:text-text cursor-pointer"
           >
             {copied ? <Check size={12} className="text-success" /> : <Copy size={12} />}
             <span>{copied ? "복사됨" : "복사"}</span>
@@ -192,16 +193,16 @@ function MermaidDiagram({
       </div>
 
       {showSource ? (
-        <pre className="p-3 bg-code-bg text-[12px] font-mono text-dim overflow-x-auto whitespace-pre leading-relaxed">
+        <pre className="px-4 py-3 text-12 font-mono text-dim overflow-x-auto whitespace-pre leading-relaxed">
           {source}
         </pre>
       ) : error ? (
         <div className="p-3 space-y-2">
-          <div className="flex items-center gap-1.5 text-[12px] text-danger">
+          <div className="flex items-center gap-1.5 text-12 text-danger">
             <AlertTriangle size={13} className="shrink-0" />
             <span>다이어그램 구문 오류</span>
           </div>
-          <pre className="p-2 rounded bg-code-bg border border-border text-[12px] font-mono text-dim overflow-x-auto whitespace-pre-wrap">
+          <pre className="text-12 font-mono text-dim overflow-x-auto whitespace-pre-wrap">
             {source}
           </pre>
         </div>
@@ -212,7 +213,7 @@ function MermaidDiagram({
           dangerouslySetInnerHTML={{ __html: svg }}
         />
       ) : (
-        <div className="p-3 text-[12px] text-faint">다이어그램 불러오는 중…</div>
+        <div className="p-3 text-12 text-faint">다이어그램 불러오는 중…</div>
       )}
     </div>
   );

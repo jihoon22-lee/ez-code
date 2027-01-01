@@ -85,8 +85,7 @@ describe("RetryIndicator", () => {
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
     const html = renderToStaticMarkup(<RetryIndicator retry={{ attempt: 2, at: NOW + 3000, message: "a".repeat(120) }} />);
-    expect(html).toContain("flex-wrap");
-    expect(html).toContain("[overflow-wrap:anywhere]");
+    expect(html).toContain('<span class="min-w-0 [overflow-wrap:anywhere]">');
     expect(html).toContain(`${"a".repeat(79)}…`);
   });
 });

@@ -11,9 +11,9 @@ export function CutRunNotice() {
     <div
       data-run-cut
       role="note"
-      className="my-3 flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-[12px] leading-relaxed text-dim"
+      className="my-3 flex items-start gap-2 text-13 text-dim"
     >
-      <Unplug size={14} className="mt-0.5 shrink-0 text-warning" />
+      <Unplug size={14} className="mt-[3px] shrink-0 text-warning" />
       <p>
         <span className="font-medium text-text">{CUT_RUN.label}</span>
         <span> · {CUT_RUN.text}</span>

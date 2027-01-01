@@ -42,18 +42,18 @@ export function SessionTreeBody({
   return (
     <div className="space-y-3">
       {loading && (
-        <div className="flex items-center gap-2 text-[12px] text-dim py-6 justify-center">
+        <div className="flex items-center gap-2 text-12 text-dim py-6 justify-center">
           <Loader2 size={14} className="animate-spin" />
           <span>JSONL 대화 트리를 읽는 중…</span>
         </div>
       )}
       {error && (
-        <div role="alert" className="text-[12px] text-danger bg-danger/10 border border-danger/30 rounded-md px-3 py-2">
+        <div role="alert" className="text-12 text-danger bg-danger/10 border border-danger/30 rounded-md px-3 py-2">
           {error}
         </div>
       )}
       {!loading && !error && data && (!data.supported || data.nodes.length === 0) && (
-        <div className="text-[12px] text-dim py-6 text-center">
+        <div className="text-12 text-dim py-6 text-center">
           {data.supported ? "표시할 대화 트리 노드가 아직 없습니다." : "이 Provider는 JSONL 트리 분기를 지원하지 않습니다."}
         </div>
       )}
@@ -73,7 +73,7 @@ export function SessionTreeBody({
               <div
                 key={node.id}
                 className={cn(
-                  "flex items-center justify-between gap-2.5 px-3 py-2 text-[12px]",
+                  "flex items-center justify-between gap-2.5 px-3 py-2 text-12",
                   node.onBranch ? "bg-panel/60" : "opacity-75",
                 )}
               >
@@ -179,7 +179,7 @@ export function SessionTreeModal({
       description={sessionTitle || sessionKey}
       className="max-w-xl"
     >
-      {readOnlyReview && <p className="text-[12px] text-dim">읽기 전용 리뷰에서는 대화 트리만 볼 수 있습니다.</p>}
+      {readOnlyReview && <p className="text-12 text-dim">읽기 전용 리뷰에서는 대화 트리만 볼 수 있습니다.</p>}
       <SessionTreeBody
         loading={loading}
         error={error}

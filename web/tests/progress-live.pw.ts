@@ -123,6 +123,7 @@ for (const [size, viewport] of [
     // The user watched it end: it is over here, and no news in any list.
     await expect(bar).toHaveAttribute("data-session-bar", "idle", { timeout: 30_000 });
     await expect(page.locator('[role="tab"][aria-selected="true"]').getByTitle("쉬는 중, 마지막 실행 완료")).toBeVisible();
+    await expect(pane.getByRole("button", { name: "계획을 2번 갱신하고 명령 1개를 실행했습니다" })).toBeVisible();
     await overview();
     await expect(row(page.locator("[data-progress-group]"), planned)).toHaveCount(0);
 

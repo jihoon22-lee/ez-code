@@ -10,9 +10,15 @@ import { daemonFeatures } from "./session-list-fixture";
 test.describe.configure({ mode: "parallel" });
 
 const MODELS = ["claude-sonnet-4-5", "claude-sonnet-4-5", "gpt-5-codex", "gpt-5-codex"];
+const EDGED = {
+  ".ez-code-block": "```go\nconst first = 2 * time.Second\n```",
+  table: "| 시도 | 간격 |\n| --- | --- |\n| 1 | 2초 |",
+  "[data-rich-card]": "```a2ui\n" + JSON.stringify({ kind: "panel", title: "점검 결과", fallback: "72%", blocks: [{ kind: "progress", label: "시험", value: 72 }] }) + "\n```",
+  "[data-mermaid-diagram]": "```mermaid\nflowchart LR\n  A --> B\n```",
+};
 const WORDS = "재시도 간격을 한 곳으로 모았고, 첫 번째 시도는 2초 뒤에, 두 번째 시도는 8초 뒤에 합니다. ";
 
-async function conversation(browser: Browser, phone = false) {
+async function conversation(browser: Browser, phone = false, answers?: string[]) {
   const now = Date.now();
   const world = screenWorld(now, daemonFeatures());
   world.inbox = world.inbox.filter((item) => item.session !== world.focus);
@@ -20,7 +26,7 @@ async function conversation(browser: Browser, phone = false) {
   world.snapshot.sessions = world.snapshot.sessions.map((s) => (s.key === world.focus ? { ...s, status: "idle" } : s));
   world.messages = MODELS.flatMap((model, i): Message[] => {
     const created = now - (MODELS.length - i) * 300_000;
-    const text = i % 2 ? WORDS.repeat(3) : "```go\nconst first = 2 * time.Second\n```\n\n" + WORDS;
+    const text = answers?.[i] ?? (i % 2 ? WORDS.repeat(3) : `${EDGED[".ez-code-block"]}\n\n${WORDS}`);
     return [
       { id: `m${i}a`, role: "user", created, text: i % 2 ? WORDS.repeat(2) : "고쳐줘." },
       {
@@ -134,4 +140,22 @@ test("턴의 버튼: 휴대폰에서는 턴마다 하나이고, 글을 가리지
     expect(found, id).toEqual({ size: [44, 44], covered: 0, hit: true, buttons: 1, wide: true });
   }
   expect(await beside("m0b", ".ez-code-block")).toEqual({ whole: true, below: true });
+});
+
+test("턴의 버튼: 한 줄 답변 뒤의 코드, 표, 카드도 휴대폰에서 턴의 폭을 다 쓴다", async ({ browser }) => {
+  const { upTo } = await conversation(browser, true, Object.values(EDGED).map((block) => `정리했습니다.\n\n${block}`));
+  for (const [i, selector] of Object.keys(EDGED).entries()) {
+    const turn = await upTo(`m${i}b`);
+    await expect(turn.locator(selector)).toBeVisible();
+    const found = await turn.evaluate((el, selector) => {
+      const button = el.querySelector("[data-turn-menu]")!.getBoundingClientRect();
+      const words = el.querySelector("p")!.getBoundingClientRect();
+      const block = el.querySelector(selector)!.getBoundingClientRect();
+      return { beside: words.top < button.bottom && words.bottom > button.top, below: block.top >= button.bottom - 1, left: block.left - words.left, short: words.right - block.right };
+    }, selector);
+    // The third answer comes from another model: its name stands beside the button, its text below.
+    expect(found, selector).toMatchObject({ beside: i !== 2, below: true });
+    expect(Math.abs(found.left), selector).toBeLessThan(1.5);
+    if (selector !== "table") expect(Math.abs(found.short), selector).toBeLessThan(1.5);
+  }
 });
