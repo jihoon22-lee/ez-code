@@ -375,7 +375,7 @@ test("작업 경로와 브랜치 및 편집기로 연 파일을 보조 기술에
   await nav(page, "변경").click();
   const sheet = page.getByRole("dialog", { name: "작업 경로 도구" });
   await expect(sheet.getByRole("combobox", { name: "도구 작업 경로" })).toHaveValue("w-atlas");
-  await sheet.getByRole("tab", { name: "Git", exact: true }).click();
+  await sheet.getByRole("tab", { name: "변경", exact: true }).click();
   await expect(sheet.getByRole("combobox", { name: "Git 브랜치" })).toHaveValue("main");
   await sheet.getByRole("tab", { name: "파일" }).click();
   await sheet.getByRole("button", { name: "a.txt", exact: true }).click();

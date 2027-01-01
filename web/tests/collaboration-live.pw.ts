@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { openPrivateBrowser } from "./private-browser";
+import { sessionMenu } from "./session-page";
 
 test("협업 생성과 첫 전송의 응답을 잃어도 하나의 세션에서 한 번만 실행한다", async ({ page, browser }) => {
   test.skip(process.env.EZ_CODE_TEST_SHELL !== "1", "Run scripts/test-stack shell");
@@ -52,7 +53,7 @@ test("협업 생성과 첫 전송의 응답을 잃어도 하나의 세션에서 
       prompts.push(route.request().postDataJSON().text);
       await route.abort("failed");
     });
-    await page.locator(`[data-session-key="${original.key}"]`).getByRole("button", { name: "협업" }).click();
+    await sessionMenu(page.locator(`[data-session-key="${original.key}"]`), "협업", "세션 이어가기");
     const dialog = page.getByRole("dialog", { name: "다른 Provider와 협업" });
     await dialog.getByRole("button", { name: /세션 이어가기/ }).click();
     const instruction = "첫 지시를 한 번만 처리해 주세요.";

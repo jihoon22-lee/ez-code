@@ -48,7 +48,7 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
             {named.filter((t) => visited.has(t.id)).map((t) => (
               <div key={t.id} className={t.id === shown ? "h-full" : "hidden"}>
                 {/* One panel's crash stays in that panel. It clears when the tools move to another workspace. */}
-                <ErrorBoundary scope={t.label} resetKey={(t.id === "media" && focusedSession?.key) || workspace.id} compact>
+                <ErrorBoundary scope={`${t.label} 도구`} resetKey={(t.id === "media" && focusedSession?.key) || workspace.id} compact>
                   <ToolPanel tool={t.id} active={t.id === shown} project={project} workspace={workspace} session={focusedSession} mobile={mobile} />
                 </ErrorBoundary>
               </div>

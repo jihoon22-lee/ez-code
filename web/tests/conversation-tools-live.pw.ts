@@ -133,7 +133,7 @@ test("스트림이 끊긴 동안 바뀐 Git 상태가 재연결 뒤 Git 도구�
 
   const tools = page.locator('[id="right-sidebar"]');
   if (!(await tools.isVisible())) await page.getByRole("button", { name: "우측 도구", exact: true }).click();
-  await tools.getByRole("tab", { name: "Git", exact: true }).click();
+  await tools.getByRole("tab", { name: "변경", exact: true }).click();
   await expect(tools.getByText("before.txt", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
   await expect(pane.getByText("1개 파일 변경됨")).toBeVisible();
 

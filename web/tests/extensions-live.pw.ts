@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { openPrivateBrowser } from "./private-browser";
+import { openTool } from "./session-page";
 
 const shots = process.env.EZ_EXTENSIONS_SCREENSHOTS;
 const fixture = resolve("../scripts/mcp-fixture-server.py");
@@ -25,11 +26,11 @@ async function shot(page: Page, name: string) {
 async function openExtensions(page: Page, mobile: boolean): Promise<Locator> {
   if (mobile) {
     await page.getByRole("navigation", { name: "모바일 하단 탐색" }).getByRole("button", { name: "변경" }).click();
-    await page.getByRole("tab", { name: "확장", exact: true }).click();
+    await openTool(page.getByRole("dialog", { name: "작업 경로 도구" }), "확장");
   } else {
     const sidebar = page.locator("#right-sidebar");
     if (!(await sidebar.isVisible())) await page.getByRole("button", { name: "우측 도구", exact: true }).click();
-    await sidebar.getByRole("tab", { name: "확장", exact: true }).click();
+    await openTool(sidebar, "확장");
   }
   const panel = page.getByTestId("extensions-panel").filter({ visible: true });
   await expect(panel).toBeVisible();

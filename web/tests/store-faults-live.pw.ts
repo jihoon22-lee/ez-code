@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { openPrivateBrowser } from "./private-browser";
+import { sessionMenu } from "./session-page";
 import { lowerViews } from "./sidebar-page";
 
 // Run by the faults suite of scripts/test-stack between the steps of
@@ -80,7 +81,7 @@ async function openSession(page: Page, base: string, key: string) {
 }
 
 async function rename(pane: Locator, title: string) {
-  await pane.getByRole("button", { name: "세션 이름 변경", exact: true }).click();
+  await sessionMenu(pane, "이름 변경");
   await pane.getByRole("textbox", { name: "세션 이름", exact: true }).fill(title);
   await pane.getByRole("button", { name: "제목 저장", exact: true }).click();
 }

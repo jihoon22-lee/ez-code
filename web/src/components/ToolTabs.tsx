@@ -7,8 +7,9 @@ import { useUI } from "../store/ui-store";
 import { ActionMenu } from "../ui/action-menu";
 import { ToolIcon } from "./ToolIcon";
 
+// Each is as wide as what a finger needs, so that the area of one does not reach into the next.
 const BUTTON =
-  "touch-hit h-24px max-md:h-32px pointer-coarse:h-32px px-2 inline-flex items-center gap-1 rounded-md text-12 max-md:text-13 pointer-coarse:text-13 font-medium whitespace-nowrap cursor-pointer shrink-0 -outline-offset-2";
+  "touch-hit h-24px max-md:h-32px pointer-coarse:h-32px max-md:min-w-[44px] pointer-coarse:min-w-[44px] px-2 inline-flex items-center justify-center gap-1 rounded-md text-12 max-md:text-13 pointer-coarse:text-13 font-medium whitespace-nowrap cursor-pointer shrink-0 -outline-offset-2";
 
 /** What a tool's name says besides the name: drawn after it, and told as its description. */
 export interface ToolMark {
@@ -52,7 +53,7 @@ export function ToolTabs({ named, more, shown, marks, onClose }: {
         data-fade-end={edges.end ? "true" : undefined}
         className="ez-tab-scroller h-full flex-1 min-w-0 flex items-center overflow-x-auto overflow-y-hidden"
       >
-        <div role="tablist" aria-label="도구" className="flex items-center gap-1 shrink-0">
+        <div role="tablist" aria-label="도구" className="flex items-center gap-1 max-md:gap-0 pointer-coarse:gap-0 shrink-0">
           {named.map((tool) => {
             const selected = tool.id === shown;
             const mark = marks[tool.id];

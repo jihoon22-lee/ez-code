@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { openPrivateBrowser } from "./private-browser";
+import { menuEntry, openSessionMenu } from "./session-page";
 
 // The browser half of scripts/project-scope-test.py (./scripts/test-stack
 // scope): other Projects as the user meets them. The harness leaves a session
@@ -148,25 +149,28 @@ test("what the user allows for another Project, a transfer and the settings", as
   await expect(allowed(mirror)).toBeVisible({ timeout: 30_000 });
   await page.keyboard.press("Escape");
 
-  // What an earlier version allowed one session stands in its header, and can be
+  // What an earlier version allowed one session stands in its menu, and can be
   // taken back there. (A change of size lays the session out again, which
   // closes the list: it is opened at each.)
   pane = await openSession(page, earlier.title, earlier.key);
-  const chip = pane.locator('[data-boundary="grants"]').filter({ visible: true });
   const list = page.getByRole("dialog", { name: "이 세션에서 허용한 Project 경계" });
-  await expect(chip).toContainText("경계 허용 1", { timeout: 30_000 });
-  await chip.click();
+  const showGrants = async () => {
+    await openSessionMenu(pane);
+    await menuEntry(pane, "이전 방식의 허용 1개").click({ timeout: 30_000 });
+  };
+  await showGrants();
   await expect(list).toContainText(`‘${beta}’`);
   await shot(page, "desktop-grants.png");
   await page.keyboard.press("Escape");
   await expect(list).toHaveCount(0);
   await page.setViewportSize(MOBILE);
-  await expect(chip).toContainText("경계 허용 1", { timeout: 30_000 });
-  await chip.click();
+  await showGrants();
   await expect(list).toContainText(`‘${beta}’`);
   await shot(page, "mobile-grants.png");
   await list.getByRole("button", { name: "취소", exact: true }).click();
-  await expect(pane.locator('[data-boundary="grants"]')).toHaveCount(0, { timeout: 30_000 });
+  await openSessionMenu(pane);
+  await expect(menuEntry(pane, "이전 방식의 허용")).toHaveCount(0, { timeout: 30_000 });
+  await page.keyboard.press("Escape");
   await expect(mirror).not.toContainText("이전 버전에서 허용한 범위", { timeout: 30_000 });
   await page.setViewportSize(DESKTOP);
 

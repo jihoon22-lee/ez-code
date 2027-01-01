@@ -166,8 +166,8 @@ test("사라진 코드 조각: 요청한 영역만 안내하고, 한 번만 자�
   if ((await page.getByRole("button", { name: "우측 도구" }).getAttribute("aria-pressed")) !== "true") {
     await page.getByRole("button", { name: "우측 도구" }).click();
   }
-  const tools = page.getByRole("tablist", { name: "워크스페이스 도구" });
-  await tools.getByRole("tab", { name: "Git", exact: true }).click();
+  const tools = page.getByRole("tablist", { name: "도구", exact: true });
+  await tools.getByRole("tab", { name: "변경", exact: true }).click();
   await expect(page.getByRole("alert").filter({ hasText: UPDATED })).toHaveCount(1);
   await expect(page.locator("textarea").first()).toBeVisible();
   await tools.getByRole("tab", { name: "파일", exact: true }).click();
@@ -269,8 +269,8 @@ test("렌더 중 오류: 세션 화면과 도구 패널은 그 자리에만 오�
   if ((await page.getByRole("button", { name: "우측 도구" }).getAttribute("aria-pressed")) !== "true") {
     await page.getByRole("button", { name: "우측 도구" }).click();
   }
-  await page.getByRole("tablist", { name: "워크스페이스 도구" }).getByRole("tab", { name: "Git", exact: true }).click();
-  const gitCrash = page.getByRole("alert").filter({ hasText: "Git 렌더링 중 오류가 발생했습니다" });
+  await page.getByRole("tablist", { name: "도구", exact: true }).getByRole("tab", { name: "변경", exact: true }).click();
+  const gitCrash = page.getByRole("alert").filter({ hasText: "변경 도구 렌더링 중 오류가 발생했습니다" });
   await expect(gitCrash).toBeVisible({ timeout: 20000 });
   await expect(page.locator("textarea").first()).toBeVisible();
   // Another workspace's tools reset the boundary: its Git panel draws.

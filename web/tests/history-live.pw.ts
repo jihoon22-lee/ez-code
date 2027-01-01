@@ -4,6 +4,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { openPrivateBrowser, registeredProviders } from "./private-browser";
+import { sessionMenu } from "./session-page";
 
 test("모든 고정 Native 버전의 긴 기록에서 브라우저가 첫 메시지까지 불러온다", async ({ page }) => {
   test.skip(process.env.EZ_CODE_TEST_HISTORY !== "1", "Use ./scripts/test-stack history for real seeded history");
@@ -29,7 +30,7 @@ test("모든 고정 Native 버전의 긴 기록에서 브라우저가 첫 메시
     const older = pane.getByRole("button", { name: /이전 메시지 불러오기/ });
     await expect(older).toBeVisible();
     const scroller = pane.locator("[data-conversation-history]");
-    await pane.locator("[data-select-mode]").click();
+    await sessionMenu(pane, "메시지 선택…");
     let pages = 0;
     do {
       await scroller.evaluate((el) => { el.scrollTop = 0; });
@@ -61,7 +62,7 @@ test("모든 고정 Native 버전의 긴 기록에서 브라우저가 첫 메시
     } while (pages < 12);
     expect(pages).toBeLessThan(12);
     await expect(older).toBeHidden();
-    await pane.locator("[data-select-mode]").click();
+    await sessionMenu(pane, "메시지 선택 끝내기");
     await scroller.evaluate((el) => { el.scrollTop = 0; });
     await expect(pane.getByText(record.earliest, { exact: true })).toBeVisible();
   }
