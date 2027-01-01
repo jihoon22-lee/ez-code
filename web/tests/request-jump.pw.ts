@@ -180,13 +180,14 @@ test("승인 요청으로 이동: 글이 쉬지 않고 들어와 끝을 따라�
     say();
   }, [{ key: world.focus, providerEpoch: epoch, id: last.id, role: "assistant" }, last.text!] as const);
   const lines = () => page.evaluate(() => (window as unknown as { ezLines: number }).ezLines);
-  await expect.poll(lines).toBeGreaterThan(20);
+  // How fast the lines come depends on the machine, and is not what this is about.
+  await expect.poll(lines, { timeout: 20_000 }).toBeGreaterThan(20);
   await expect.poll(below).toBeLessThanOrEqual(1);
 
   await jump(page).click();
   const pressed = await lines();
   await expect(page.locator(CARD)).toBeFocused();
-  await expect.poll(lines).toBeGreaterThan(pressed + 30);
+  await expect.poll(lines, { timeout: 20_000 }).toBeGreaterThan(pressed + 30);
   await page.evaluate(() => { Object.assign(window, { ezStop: true }); });
   expect(await within(page.locator(CARD), scroller(page))).toBe(true);
   expect(await below()).toBeGreaterThan(200);
