@@ -124,11 +124,14 @@ test("panes own their tabs, restore after reload and nest sub-agent sessions", a
   // Sub-agents are not top-level rows; the parent's toggle reveals them.
   const sidebar = page.locator("#left-sidebar");
   const row = (key: string) => sidebar.locator(`[data-sidebar-session="${key}"]`);
-  // Bring the newly registered project into the virtualized list
+  // The list only draws the rows in sight: this brings a session there
   // without filtering out (or expanding) any of its children.
-  await tabs(left).filter({ hasText: "라우트 검토" }).click({ button: "right" });
-  await page.getByRole("menuitem", { name: "사이드바에서 보기", exact: true }).click();
-  await expect(row(a)).toBeVisible();
+  const reveal = async (title: string, key: string) => {
+    await tabs(left).filter({ hasText: title }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "사이드바에서 보기", exact: true }).click();
+    await expect(row(key)).toBeVisible();
+  };
+  await reveal("라우트 검토", a);
   await expect(row(kid1)).toHaveCount(0);
   await row(a).getByRole("button", { name: "서브에이전트 2개 펼치기" }).click();
   await expect(row(kid1)).toBeVisible();
@@ -137,10 +140,14 @@ test("panes own their tabs, restore after reload and nest sub-agent sessions", a
   await row(kid2).getByRole("button", { name: "서브에이전트 1개 펼치기" }).click();
   await expect(row(grand)).toBeVisible();
   await expect(row(kidB)).toHaveCount(0);
+  // The pinned session stands at the top of the list, with its sub-agent.
+  await reveal("오류 응답 정리", b);
+  await expect(sidebar.getByText("고정", { exact: true })).toBeVisible();
   await row(b).getByRole("button", { name: "서브에이전트 1개 펼치기" }).click();
   await expect(row(kidB)).toBeVisible();
   await row(b).getByRole("button", { name: "서브에이전트 1개 접기" }).click();
   await expect(row(kidB)).toHaveCount(0);
+  await reveal("라우트 검토", a);
   await shot("desktop-split-tree-expanded-dark");
 
   // Focus follows keyboard focus into a pane; opening a session that is
