@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { openPrivateBrowser } from "./private-browser";
+import { endSearch, listSearch, mainViews, searchList } from "./sidebar-page";
 
 // Run by scripts/schedule-test.py (the schedule suite of scripts/test-stack)
 // on an isolated instance whose Providers answer from the harness's fixture
@@ -236,7 +237,7 @@ test.describe("예약", () => {
     const { base } = await openPrivateBrowser(page);
 
     // The sidebar's 예약 entry opens the screen, empty.
-    await page.getByRole("navigation", { name: "핵심 보기" }).getByRole("button", { name: "예약", exact: true }).click();
+    await mainViews(page).getByRole("button", { name: "예약", exact: true }).click();
     await expect(page.getByRole("heading", { name: "예약", exact: true })).toBeVisible();
     await expect(page.getByText("예약이 없습니다", { exact: true })).toBeVisible({ timeout: 15_000 });
 
@@ -324,8 +325,7 @@ test.describe("예약", () => {
     await expect(one.getByRole("switch", { name: "예약 끄기" })).toHaveAttribute("aria-checked", "true");
 
     // The second version's session: 예약 만들기 from its sidebar menu opens the dialog for it.
-    const filter = page.getByRole("textbox", { name: "프로젝트 및 세션 필터" });
-    await filter.fill(second.title);
+    await searchList(page, second.title);
     const row = page.locator(`[data-sidebar-session="${second.key}"]`);
     await expect(row).toBeVisible({ timeout: 15_000 });
     await row.click({ button: "right", position: { x: 60, y: 10 } });
@@ -336,8 +336,8 @@ test.describe("예약", () => {
     await expect(fromMenu.getByRole("combobox", { name: "세션 선택" })).toHaveValue(second.key);
     const secondName = `${second.version} 세션 메뉴 예약`;
     await fillAndSave(fromMenu, second, secondName, time);
-    await page.getByRole("button", { name: "검색어 지우기" }).click();
-    await expect(filter).toHaveValue("");
+    await endSearch(page);
+    await expect(listSearch(page)).toHaveCount(0);
     const two = card(secondName);
     await expect(two).toBeVisible({ timeout: 15_000 });
     await expect(field(two, "repeat")).toHaveText(`매일 ${time}`);
@@ -421,7 +421,7 @@ test.describe("예약", () => {
     await page.getByRole("button", { name: "전체 프로젝트로 이동" }).click();
     await expect(page.getByRole("group", { name: `예약 ${noticeName}`, exact: true })).toBeVisible({ timeout: 15_000 });
     await shot(page, "schedule-notice-overview-desktop");
-    await page.getByRole("navigation", { name: "핵심 보기" }).getByRole("button", { name: "예약", exact: true }).click();
+    await mainViews(page).getByRole("button", { name: "예약", exact: true }).click();
     await expect(field(noticed, "attention")).toBeVisible({ timeout: 15_000 });
     // A phone: the card and 응답 필요 from the bottom bar, and the way to the edit dialog.
     await page.setViewportSize({ width: 390, height: 844 });

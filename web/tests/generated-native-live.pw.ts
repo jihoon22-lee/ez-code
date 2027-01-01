@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { openPrivateBrowser } from "./private-browser";
+import { searchList } from "./sidebar-page";
 
 test("Native Surface를 소유 세션에서 열고 양식 결과를 전달한다", async ({ page }) => {
   test.skip(!process.env.EZ_CODE_TEST_SURFACE_SESSIONS, "Run scripts/test-stack surfaces");
@@ -10,7 +11,7 @@ test("Native Surface를 소유 세션에서 열고 양식 결과를 전달한다
     for (const [kind, key] of Object.entries(scenes)) {
       // Three Providers' scenes are more rows than the sidebar draws at
       // once: it is narrowed to the session.
-      await page.getByRole("textbox", { name: "프로젝트 및 세션 필터" }).fill(`UI ${provider} ${kind}`);
+      await searchList(page, `UI ${provider} ${kind}`);
       await page.getByText(`UI ${provider} ${kind}`, { exact: true }).first().click();
       const pane = page.locator(`[data-session-key="${key}"]`);
       const { surfaces } = await (await page.request.get(base + "/api/sessions/" + key + "/surfaces")).json();

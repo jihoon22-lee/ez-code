@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Project, StateSnapshot } from "../src/lib/types";
 import { registeredProviders } from "./private-browser";
+import { endSearch, searchList } from "./sidebar-page";
 
 test("v0.4.0 3-pane cockpit handles multi-project dual-V2 sessions, files, Git, and mobile views", async ({ page }) => {
   test.skip(process.env.EZ_CODE_TEST_SHELL !== "1", "Run scripts/test-stack shell in its own instance");
@@ -82,10 +83,9 @@ test("v0.4.0 3-pane cockpit handles multi-project dual-V2 sessions, files, Git, 
   // Other live specs have already registered projects in this private
   // instance. Find each row through the sidebar even when it is virtualized.
   const selectFromSidebar = async (key: string, title: string) => {
-    const filter = page.getByRole("textbox", { name: "프로젝트 및 세션 필터" });
-    await filter.fill(title);
+    await searchList(page, title);
     await page.locator(`[data-sidebar-session="${key}"]`).getByText(title, { exact: true }).click();
-    await filter.clear();
+    await endSearch(page);
   };
   await selectFromSidebar(s1.key, "세션 라우트 검토");
   await expect(page.locator(`[data-session-key="${s1.key}"]`)).toBeVisible();
@@ -222,13 +222,12 @@ test("v0.4.0 3-pane cockpit handles multi-project dual-V2 sessions, files, Git, 
   await expectTouchArea(drawerClose, "사이드바 닫기");
   await shot4("mobile-drawer-dialog");
   // Escape that closes a menu opened in the drawer leaves the drawer open.
-  const drawerFilter = drawer.getByRole("textbox", { name: "프로젝트 및 세션 필터" });
-  await drawerFilter.fill("Atlas API");
+  await searchList(drawer, "Atlas API");
   await drawer.getByRole("button", { name: "Atlas API 메뉴" }).first().click();
   await expect(page.getByRole("menu")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
-  await drawerFilter.clear();
+  await endSearch(drawer);
   await expect(drawer).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(drawer).toHaveCount(0);

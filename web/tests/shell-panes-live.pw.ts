@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import type { Project, StateSnapshot } from "../src/lib/types";
 import { createNativeChild } from "./native-children";
 import { PANE_TERMS } from "../src/lib/pane-terms";
+import { endSearch, searchList } from "./sidebar-page";
 
 function controlModel(action: "hold" | "release") {
   execFileSync("python3", ["-c",
@@ -121,7 +122,7 @@ test("panes own their tabs, restore after reload and nest sub-agent sessions", a
   // real layout change (below), and v4 is never touched.
 
   // Sub-agents are not top-level rows; the parent's toggle reveals them.
-  const sidebar = page.getByRole("navigation", { name: "핵심 보기" }).locator("xpath=..");
+  const sidebar = page.locator("#left-sidebar");
   const row = (key: string) => sidebar.locator(`[data-sidebar-session="${key}"]`);
   // Bring the newly registered project into the virtualized list
   // without filtering out (or expanding) any of its children.
@@ -254,10 +255,9 @@ test("panes own their tabs, restore after reload and nest sub-agent sessions", a
 
   // Reloading can leave the other project outside the virtualized
   // sidebar. Locate that session before testing ⌘/Ctrl-click.
-  const filter = page.getByRole("textbox", { name: "프로젝트 및 세션 필터" });
-  await filter.fill("색상 토큰");
+  await searchList(sidebar, "색상 토큰");
   await row(d).getByText("색상 토큰", { exact: true }).click({ modifiers: ["ControlOrMeta"] });
-  await filter.clear();
+  await endSearch(sidebar);
   await expect(right.locator(`[data-session-key="${d}"]`)).toBeVisible();
   await expect(left.locator(`[data-session-key="${kid2}"]`)).toBeVisible();
 

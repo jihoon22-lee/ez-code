@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Project, StateSnapshot } from "../src/lib/types";
 import { openPrivateBrowser } from "./private-browser";
+import { lowerViews, mainViews, searchList } from "./sidebar-page";
 
 // What a browser meets when part of the app is gone or broken, on the real
 // bundle and a private instance:
@@ -87,12 +88,11 @@ async function setup(page: Page) {
   await page.reload();
   await expect(overviewHeading(page)).toBeVisible();
   const sidebar = page.locator("#left-sidebar");
-  const filter = sidebar.getByPlaceholder("프로젝트·세션 필터");
   const row = (key: string) => {
     const found = sidebar.locator(`[data-sidebar-session="${key}"]`).first();
     return {
       click: async () => {
-        if ((await filter.inputValue()) !== token) await filter.fill(token);
+        await searchList(sidebar, token);
         await found.click();
       },
     };
@@ -106,7 +106,6 @@ async function setup(page: Page) {
   return { root, base, post, projects, a, b, sidebar, row, openSession, state };
 }
 
-const coreNav = (page: Page) => page.getByRole("navigation", { name: "핵심 보기" });
 const overviewHeading = (page: Page) => page.getByRole("heading", { name: "전체 프로젝트", exact: true });
 
 /** The reload banner lies over the header; the user closes it. */
@@ -126,7 +125,7 @@ async function headerStillWorks(page: Page) {
   // On the overview itself the button has nowhere to go.
   if (await out.isEnabled()) await out.click();
   await expect(overviewHeading(page)).toBeVisible();
-  await expect(coreNav(page)).toBeVisible();
+  await expect(mainViews(page)).toBeVisible();
 }
 
 test("사라진 코드 조각: 요청한 영역만 안내하고, 한 번만 자동으로 새로고침하며, 헤더와 다른 영역은 동작한다", async ({ page }) => {
@@ -139,14 +138,14 @@ test("사라진 코드 조각: 요청한 영역만 안내하고, 한 번만 자�
 
   // The first missing chunk reloads the page once, by itself.
   const before = loaded.count;
-  await coreNav(page).getByRole("button", { name: "사용량", exact: true }).click();
+  await lowerViews(page).getByRole("button", { name: "사용량", exact: true }).click();
   await expect.poll(() => loaded.count, { timeout: 15000 }).toBe(before + 1);
-  await expect(coreNav(page)).toBeVisible({ timeout: 15000 });
+  await expect(mainViews(page)).toBeVisible({ timeout: 15000 });
   // After it the same chunk is still gone: no second reload, the area and a banner say why.
   const areas: [string, () => Promise<void>][] = [
-    ["사용량", () => coreNav(page).getByRole("button", { name: "사용량", exact: true }).click()],
-    ["예약", () => coreNav(page).getByRole("button", { name: "예약", exact: true }).click()],
-    ["진단", () => coreNav(page).getByRole("button", { name: "진단", exact: true }).click()],
+    ["사용량", () => lowerViews(page).getByRole("button", { name: "사용량", exact: true }).click()],
+    ["예약", () => mainViews(page).getByRole("button", { name: "예약", exact: true }).click()],
+    ["진단", () => lowerViews(page).getByRole("button", { name: "진단", exact: true }).click()],
     ["Provider 관리", async () => {
       await page.locator("header").getByRole("button", { name: "설정", exact: true }).click();
       await page.getByRole("button", { name: /Provider 관리/ }).click();
@@ -208,7 +207,7 @@ test("저장소가 막힌 브라우저: 앱이 뜨고 동작하며, 설정을 �
   await expect(page.evaluate(() => { try { return typeof window.localStorage; } catch { return "blocked"; } })).resolves.toBe("blocked");
 
   // Screens that store a setting: each works, and the failure to keep them is said once.
-  await coreNav(page).getByRole("button", { name: "예약", exact: true }).click();
+  await mainViews(page).getByRole("button", { name: "예약", exact: true }).click();
   await expect(page.getByRole("heading", { name: "예약", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "좌측 사이드바 전환" }).click();
   await page.getByRole("button", { name: "좌측 사이드바 전환" }).click();
@@ -221,7 +220,7 @@ test("저장소가 막힌 브라우저: 앱이 뜨고 동작하며, 설정을 �
   // Nothing to remember the reload in: it is offered, never done.
   await removeChunk(page, "UsageView");
   const before = loaded.count;
-  await coreNav(page).getByRole("button", { name: "사용량", exact: true }).click();
+  await lowerViews(page).getByRole("button", { name: "사용량", exact: true }).click();
   await expect(page.getByRole("alert").filter({ hasText: UPDATED })).toHaveCount(1);
   await expect(page.locator("#ez-code-reload-offer")).toContainText(OFFER);
   await page.waitForTimeout(1500);

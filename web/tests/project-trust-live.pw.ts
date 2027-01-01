@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { openPrivateBrowser } from "./private-browser";
+import { searchList } from "./sidebar-page";
 
 // The browser half of scripts/config-trust-test.py: the question about a
 // repository's own OpenCode config, as the user meets it. The Providers of
@@ -131,8 +132,9 @@ test("a repository's own config waits for the user's answer, and the answer is g
 
   // The settings say so, and say how trust ends. The harness registered
   // more Projects than the sidebar draws at once: it is narrowed to this one.
-  await page.getByRole("textbox", { name: "프로젝트 및 세션 필터" }).fill(later.name);
-  await page.getByRole("button", { name: `${later.name} 설정`, exact: true }).click();
+  await searchList(page, later.name);
+  await page.getByRole("button", { name: `${later.name} 메뉴`, exact: true }).click();
+  await page.getByRole("menu").getByRole("menuitem", { name: "프로젝트 설정" }).click();
   const settings = page.getByRole("dialog");
   await expect(settings.locator('[data-project-trust="trusted"]')).toBeVisible();
   await expect(settings.locator('[data-project-trust="notice"]')).toHaveCount(0);

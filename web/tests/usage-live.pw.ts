@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { openPrivateBrowser } from "./private-browser";
+import { lowerViews } from "./sidebar-page";
 
 // Seeded by scripts/usage-test.py, one record per registered Native binary.
 interface Seeded {
@@ -25,7 +26,7 @@ async function openUsage(page: Page, mobile = false) {
   if (mobile) {
     await page.getByRole("navigation", { name: "모바일 하단 탐색" }).getByRole("button", { name: "세션", exact: true }).click();
   }
-  await page.getByRole("navigation", { name: "핵심 보기" }).getByRole("button", { name: "사용량", exact: true }).click();
+  await lowerViews(page).getByRole("button", { name: "사용량", exact: true }).click();
   await expect(page.getByRole("heading", { name: "사용량", exact: true })).toBeVisible();
   await expect(page.getByText("총 토큰", { exact: true })).toBeVisible();
 }

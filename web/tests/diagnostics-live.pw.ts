@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdirSync, openSync, readFileSync, readSync, closeSync } from "node:fs";
 import { join } from "node:path";
 import { openPrivateBrowser } from "./private-browser";
+import { lowerViews } from "./sidebar-page";
 
 // Run by the faults suite of scripts/test-stack, after the harness injected
 // faults and wrote what the screen must (and must not) show.
@@ -43,7 +44,7 @@ async function openDiagnostics(page: Page, mobile = false) {
   if (mobile) {
     await page.getByRole("navigation", { name: "모바일 하단 탐색" }).getByRole("button", { name: "세션", exact: true }).click();
   }
-  await page.getByRole("navigation", { name: "핵심 보기" }).getByRole("button", { name: "진단", exact: true }).click();
+  await lowerViews(page).getByRole("button", { name: "진단", exact: true }).click();
   await expect(page.getByRole("heading", { name: "진단", exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "상태 요약" })).toBeVisible({ timeout: 15_000 });
 }

@@ -70,7 +70,8 @@ test("데스크톱과 휴대폰이 초안과 고정을 새로고침 없이 공�
   const sessionsTab = phone.getByRole("navigation", { name: "모바일 하단 탐색" }).getByRole("button", { name: "세션", exact: true });
   await sessionsTab.click();
   const drawer = phone.getByRole("dialog", { name: "프로젝트와 세션" });
-  await expect(drawer.getByRole("button", { name: /고정됨/ })).toContainText("1", { timeout: 15_000 });
+  await expect(drawer.getByText("고정", { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(drawer.locator(`[data-sidebar-session="${second}"]`).first()).toBeVisible();
   if (shots) await phone.screenshot({ path: join(shots, "mobile-shared-pin.png") });
   await phone.keyboard.press("Escape");
   await expect(drawer).toBeHidden();

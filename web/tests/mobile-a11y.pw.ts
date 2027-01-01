@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { existsSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { endSearch, listSearch, searchList } from "./sidebar-page";
 
 // Phone layout, touch targets, focus and readable text of the built bundle.
 // The app is the bundle served from disk and the Daemon is this file: two
@@ -313,12 +314,12 @@ test("휴대폰의 알림은 세션 탭 줄과 머리글을 가리지 않는다"
 test("화면 선택과 목록 필터는 서로를 바꾸지 않고, 다시 불러와도 선택은 필터와 관계없이 돌아온다", async ({ page }) => {
   test.skip(process.env.EZ_CODE_TEST_MOBILE !== "1", "Run scripts/test-stack experience");
   await open(page, DESKTOP);
-  const filter = page.getByLabel("프로젝트 및 세션 필터");
+  const filter = listSearch(page);
   await page.getByRole("tab", { name: /Session beta/ }).first().click();
   await expect(page.locator('[data-session-key="s-beta"]')).toBeVisible();
 
   // A filter that hides every row does not move the selection.
-  await filter.fill("nothing matches this");
+  await searchList(page, "nothing matches this");
   await expect(page.locator('[data-session-key="s-beta"]')).toBeVisible();
   await expect(page.getByRole("tab", { name: /Session beta/ }).first()).toHaveAttribute("aria-selected", "true");
 
@@ -326,16 +327,16 @@ test("화면 선택과 목록 필터는 서로를 바꾸지 않고, 다시 불�
   await overview(page).click();
   await expect(page.getByRole("heading", { name: "전체 프로젝트", exact: true })).toBeVisible();
   await expect(filter).toHaveValue("nothing matches this");
-  await page.getByRole("button", { name: "보관", exact: true }).click();
+  await page.getByRole("button", { name: "보관한 세션 보기" }).click();
   await expect(filter).toHaveValue("nothing matches this");
-  await page.getByRole("button", { name: "활성", exact: true }).click();
+  await page.getByRole("button", { name: "끄기", exact: true }).click();
   await expect(filter).toHaveValue("nothing matches this");
 
   // The selection comes back after a reload, with the filter that hid it on.
-  await filter.fill("");
+  await endSearch(page);
   await page.getByText("Session gamma").first().click();
   await expect(page.locator('[data-session-key="s-gamma"]')).toBeVisible();
-  await filter.fill("still hiding");
+  await searchList(page, "still hiding");
   await page.reload({ waitUntil: "domcontentloaded" });
   await expect(page.locator('[data-session-key="s-gamma"]')).toBeVisible({ timeout: 30_000 });
 });
