@@ -35,7 +35,7 @@ export function SavedCommands({ project }: { project: Pick<Project, "id" | "conf
     return [t("saved.at", { kind: kind ? t(`saved.kind.${kind}`) : a.action, provider: providerName(a.provider) }), savedGrantLine(a)]
       .filter(Boolean).join(" · ");
   };
-  const what = (resource: string) => (resource === "*" ? t("saved.any") : <span className="font-mono break-all">{resource}</span>);
+  const what = (resource: string) => (resource === "*" ? t("saved.any") : <span className="font-mono">{resource}</span>);
 
   async function revoke(a: SavedAnswer) {
     if (busy) return;

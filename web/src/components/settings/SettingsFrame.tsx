@@ -61,11 +61,16 @@ export function SettingsFrame<Id extends string>({ name, title, holds, parts, sh
   );
 
   return (
-    <div ref={useKeptScroll(`${name}:${id ?? ""}`)} data-settings={id ?? "names"} className="h-full overflow-y-auto px-5 py-6 max-md:py-4">
+    <div ref={useKeptScroll(`${name}:${id ?? ""}`)} data-settings={id ?? "names"} className="@container/settings h-full overflow-y-auto px-5 py-6 max-md:py-4">
       {isDesktop && part ? (
-        <div key="both" className="mx-auto flex max-w-[864px] gap-[34px]">
-          <nav ref={names} aria-label={t("settings.parts", { title })} className="sticky top-0 w-[170px] shrink-0 self-start space-y-0.5">
-            {back}
+        // Between two open sidebars there is no room beside the names: then they stand above.
+        <div key="both" className="mx-auto flex max-w-[864px] flex-col gap-5 @2xl/settings:flex-row @2xl/settings:gap-[34px]">
+          <nav
+            ref={names}
+            aria-label={t("settings.parts", { title })}
+            className="flex flex-wrap gap-0.5 @2xl/settings:sticky @2xl/settings:top-0 @2xl/settings:w-[170px] @2xl/settings:shrink-0 @2xl/settings:flex-col @2xl/settings:flex-nowrap @2xl/settings:self-start"
+          >
+            <div className="w-full">{back}</div>
             {parts.map((p) => (
               <button
                 key={p.id}
@@ -75,7 +80,7 @@ export function SettingsFrame<Id extends string>({ name, title, holds, parts, sh
                 title={p.about}
                 onClick={() => onShow(p.id)}
                 className={cn(
-                  "flex h-32px w-full cursor-pointer items-center gap-2 rounded-md px-3 text-left text-13 transition-colors",
+                  "flex h-32px shrink-0 cursor-pointer items-center gap-2 rounded-md px-3 text-left text-13 transition-colors",
                   p.id === part.id ? "bg-panel2 font-medium text-text" : "text-dim hover:bg-panel2 hover:text-text",
                 )}
               >
@@ -84,14 +89,14 @@ export function SettingsFrame<Id extends string>({ name, title, holds, parts, sh
               </button>
             ))}
           </nav>
-          <div className="min-w-0 max-w-[660px] flex-1 space-y-6">
+          <div className="@container/part min-w-0 max-w-[660px] flex-1 space-y-6">
             {head(title, part.title)}
             {children(part.id)}
           </div>
         </div>
       ) : part ? (
         // A screen of its own: a button that leads back to the names must not become the one that leaves them.
-        <div key="part" className="space-y-5">
+        <div key="part" className="@container/part space-y-5">
           <div>
             <Button size="32" variant="ghost" className="touch-hit -ml-3 max-w-full justify-start" aria-label={t("settings.parts", { title })} onClick={() => onShow()}>
               <ArrowLeft size={14} aria-hidden className="shrink-0" /> <span className="truncate">{title}</span>
@@ -180,7 +185,7 @@ export function Row({ title, detail, children, className, ...data }: {
   return (
     <div className={cn("flex flex-wrap items-center gap-x-4 gap-y-2 px-3.5 py-3", className)} {...data}>
       {(title || detail) && (
-        <div className="min-w-0 flex-1 basis-56 space-y-0.5">
+        <div className="min-w-0 flex-1 basis-40 space-y-0.5">
           {title && <div className="text-13 font-medium text-text [overflow-wrap:anywhere]">{title}</div>}
           {detail && <div className="text-12 text-dim break-keep [overflow-wrap:anywhere]">{detail}</div>}
         </div>
@@ -200,7 +205,7 @@ export function UnreadRow({ text, onRetry, busy }: { text: string; onRetry: () =
   const { t } = useT();
   return (
     <div role="alert" className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3.5 py-3">
-      <span className="min-w-0 flex-1 basis-56 text-12 text-danger break-keep [overflow-wrap:anywhere]">{text}</span>
+      <span className="min-w-0 flex-1 basis-40 text-12 text-danger break-keep [overflow-wrap:anywhere]">{text}</span>
       <Button size="24" className="touch-hit" disabled={busy} onClick={onRetry}>{t("common.retry")}</Button>
     </div>
   );

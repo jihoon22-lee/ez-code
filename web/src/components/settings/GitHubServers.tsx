@@ -105,7 +105,7 @@ function ServerRow({ host }: { host: string }) {
     }
   }
   return (
-    <li className="space-y-2 px-3.5 py-2.5 text-12">
+    <li className="space-y-2 px-3.5 py-3 text-12">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <span className="min-w-24 flex-1 font-mono text-13 text-text break-all">{host}</span>
         {status !== "confirm" && status !== "removing" && (

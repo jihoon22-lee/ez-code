@@ -183,7 +183,7 @@ export function screenReply(world: ScreenWorld, url: URL): unknown {
   if (path === "/api/shared") return { stores: {}, drafts: [], pins: [{ session: focus, pinned: true, revision: 1 }] };
   if (path === "/api/schedules") return { schedules: [] };
   if (path === "/api/system/updates/state") return { mode: "open" };
-  if (path === "/api/ui-guide") return { enabled: true };
+  if (path === "/api/ui-guide") return { enabled: true, sessions: {} };
   if (path === "/api/presets") return [];
   if (path === "/api/snippets") return { items: [] };
   if (path === "/api/pulls") return [];

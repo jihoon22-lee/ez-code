@@ -38,19 +38,20 @@ export function ProjectBasics({ project, saver }: { project: Project; saver: Pro
     <>
       <Group>
         <Row title={<label htmlFor={nameId}>이름</label>}>
-          <Input
-            id={nameId}
-            size="32"
-            value={values.name}
-            autoComplete="off"
-            className={FIELD}
-            onChange={(e) => saver.type({ name: e.target.value })}
-            onBlur={() => void saver.save()}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing) void saver.save();
-              if (e.key === "Escape") saver.type({ name: kept.name });
-            }}
-          />
+          <div className={FIELD}>
+            <Input
+              id={nameId}
+              size="32"
+              value={values.name}
+              autoComplete="off"
+              onChange={(e) => saver.type({ name: e.target.value })}
+              onBlur={() => void saver.save()}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) void saver.save();
+                if (e.key === "Escape") saver.type({ name: kept.name });
+              }}
+            />
+          </div>
         </Row>
         <SwitchRow
           checked={values.favorite}
@@ -111,7 +112,8 @@ export function ProjectBasics({ project, saver }: { project: Project; saver: Pro
   );
 }
 
-const FIELD = "w-72 max-w-full max-md:w-full";
+/** Beside its name where there is room, else a line of its own. */
+const FIELD = "w-full @lg/part:w-72";
 
 /** One default. The kept one is always among the choices: without it, the field would say that none is set. */
 function Default({ label, value, options, kept, onChoose }: {

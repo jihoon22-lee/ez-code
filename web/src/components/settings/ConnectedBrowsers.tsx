@@ -57,7 +57,7 @@ export function ConnectedBrowsers() {
       ) : (
         <ul className="divide-y divide-border">
           {browsers.map((b) => (
-            <li key={b.id} className="flex items-center gap-3 px-3.5 py-2.5">
+            <li key={b.id} className="flex items-center gap-3 px-3.5 py-3">
               <span className="min-w-0 flex-1 text-13 text-text [overflow-wrap:anywhere]">{b.name}</span>
               {b.id === current ? (
                 <Badge>{t("settings.browsers.current")}</Badge>

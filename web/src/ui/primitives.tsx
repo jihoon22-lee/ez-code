@@ -157,7 +157,7 @@ export function Switch({
     <label className={cn("flex items-start justify-between gap-3 select-none", !disabled && "cursor-pointer")}>
       <span className="flex flex-col">
         <span className="text-[13px] font-medium text-text">{label}</span>
-        {description && <span className="text-[12px] text-dim mt-0.5">{description}</span>}
+        {description && <span className="text-[12px] text-dim mt-0.5 break-keep [overflow-wrap:anywhere]">{description}</span>}
       </span>
       <button
         type="button"

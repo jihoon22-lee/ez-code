@@ -109,7 +109,7 @@ function LoadRelease({ release }: { release: StagedRelease }) {
   const usable = release.hasBinary && release.hasWeb && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(version);
   const command = `./scripts/dev release activate daemon ${version} --drain && ./scripts/dev release activate gateway ${version}`;
   return (
-    <li className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3.5 py-2.5 text-12">
+    <li className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3.5 py-3 text-12">
       <span className="min-w-0 break-all font-mono text-13 text-text">{version}</span>
       {release.current ? <span className="shrink-0 text-dim">현재 Daemon</span> : usable ? (
         <Button size="24" className="touch-hit shrink-0" onClick={() => void copyText(command, "교체 명령을")}>

@@ -82,7 +82,7 @@ export function ProjectAccess({ project, read }: { project: Pick<Project, "id">;
       title={consent.name}
       detail={<>
         {consent.detail}
-        {consent.place && <span className="block font-mono break-all">{consent.place}</span>}
+        {consent.place && <span className="block font-mono">{consent.place}</span>}
       </>}
     >
       <div className="ml-auto flex shrink-0 items-center gap-3">
