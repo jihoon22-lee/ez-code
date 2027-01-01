@@ -16,8 +16,9 @@ GitHub. Over the API of the Daemon:
 
   a. a task is given to a session in a Worktree of its own. The session gets
      the task only when the Worktree is prepared
-  b. the check fails on what the agent wrote, and passes on what it wrote
-     after it was told so; a change after that makes the result an old one
+  b. the check fails on what the agent wrote. The prompt about it has the end
+     of its output, set apart as such, and not the script. It passes on what
+     the agent wrote then; a change after that makes the result an old one
   c. the pull request commits and pushes the work, and the task is tied to it;
      making it again does not make a second one
   d. its check fails on GitHub. The prompt about it has the end of the log,
@@ -33,7 +34,8 @@ Last, the browser half (web/tests/flow-live.pw.ts): the same way with the
 screens alone, on a desktop and on a phone. Then a second task there, which
 ez-code carries on by itself as far as the user let it: a role for the
 session, the failed check sent back to it, a review against the criteria and
-a note for the session after it.
+a note for the session after it. And once more from the conversation, where
+one line says what comes next up to the end of the Worktree.
 """
 
 import importlib.util
@@ -182,17 +184,31 @@ def step_given(ctx, title, first="first"):
 
 
 def step_checked(key, ws, directory):
-    """b. A failed check, the fix, a passed one, and what a later change makes of it."""
+    """b. A failed check, the prompt about it, the fix, a passed one, and what a later change makes of it."""
+    def about():
+        (check,) = flow_of(ws)["checks"]
+        return daemon_request(f"/api/command-runs/{check['run']['id']}/failure")
+
     assert WRONG in run_check(ws, "failed", "the first go")
-    say(key, "검사가 실패했습니다. " + fixture.prompt("fix", "second"))
+    code, data = about()
+    assert code == 200, (code, data)
+    failure = json.loads(data)
+    text = failure["text"]
+    opened = text.index("<check-output-")
+    name = text[opened + 1 : text.index(">", opened)]
+    assert opened < text.index(WRONG) < text.index(f"</{name}>"), "the output is not inside its marks"
+    assert failure["log"] and not failure.get("cut") and "grep -q" not in text, failure
+    say(key, text)  # the check has printed what the model goes by
     flow = flow_of(ws)
     assert flow["checks"][0]["stale"] and flow["open"]["files"] == 1 and not flow.get("ahead"), flow
     assert RIGHT in run_check(ws, "passed", "the second go")
+    code, data = about()
+    assert code == 409, ("a prompt about a check that passed", code, data)
     (directory / "note.txt").write_text("later\n")
     assert flow_of(ws)["checks"][0]["stale"], "a change after the check left its result as it was"
     (directory / "note.txt").unlink()
     assert not flow_of(ws)["checks"][0].get("stale"), "the same files again are those the check ran on"
-    print("checked: failed on the first go, passed on the second, and is an old result as soon as a file changes", flush=True)
+    print("checked: failed on the first go, its output went into a prompt, passed on the second, and is an old result as soon as a file changes", flush=True)
 
 
 def step_pull(ctx, task, ws, title):
@@ -297,7 +313,13 @@ def step_sparing(hub):
     print(f"GitHub: asked {before} times on the way, and not once more in 10 s after the merge", flush=True)
 
 
-def in_browser(hub, projects):
+def to_commit(hub, name):
+    """A session whose work only has to be committed, for the way from the conversation: nothing in it fails."""
+    _, key, *_ = step_given({"hub": hub, "name": name, "project": hosted(hub, name)[0]}, "한도를 열 개로", "third")
+    return key
+
+
+def in_browser(hub, projects, ready):
     # The external registration here has no opt-in. Every pinned binary must
     # offer read-only review; an unpinned binary must keep it disabled.
     provider = journey.provider_row(PROVIDER)
@@ -307,10 +329,11 @@ def in_browser(hub, projects):
         "review": review,
         "provider": PROVIDER, "model": MODEL, "file": fixture.FIX_FILE, "wrong": WRONG, "right": RIGHT, "says": CI_SAYS,
         "projects": {size: {"id": p["id"], "name": name, "repository": repository_key(name)} for size, (name, p) in projects.items()},
+        "sessions": {size: to_commit(hub, name) for size, name in ready.items()},
     }
     subprocess.run(["pnpm", "-C", "web", "exec", "playwright", "test", "tests/flow-live.pw.ts", "--output", str(ROOT / "playwright")],
                    cwd=REPO, env=dict(os.environ, EZ_CODE_TEST_FLOW="1", EZ_FLOW_LIVE=json.dumps(live)), check=True)
-    for name, _ in projects.values():
+    for name in [*(name for name, _ in projects.values()), *ready.values()]:
         assert [pull["title"] for pull in hub.pulls(name) if pull.get("merged")], (name, hub.pulls(name))
 
 
@@ -345,7 +368,8 @@ def main():
             step_merged(ctx, task, ws, directory, tree, old, pull)
             step_cut_off(ctx)
             step_sparing(hub)
-            in_browser(hub, {size: (f"flow-{size}", hosted(hub, f"flow-{size}")[0]) for size in ("desktop", "mobile")})
+            sizes = ("desktop", "mobile")
+            in_browser(hub, {size: (f"flow-{size}", hosted(hub, f"flow-{size}")[0]) for size in sizes}, {size: f"line-{size}" for size in sizes})
             passed = True
         finally:
             if not passed:

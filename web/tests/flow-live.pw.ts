@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { openPrivateBrowser } from "./private-browser";
+import { openSessionMenu } from "./session-page";
 
 // From a task to its merged pull request with the screens alone, on a desktop
 // (1440×900) and on a phone (390×844): the browser half of
@@ -9,8 +10,9 @@ import { openPrivateBrowser } from "./private-browser";
 //
 // Runs only with EZ_CODE_TEST_FLOW=1 on the harness's isolated instance.
 // EZ_FLOW_LIVE says which Projects there are, one for each size, and what
-// their check and their CI say of the code. With EZ_FLOW_SCREENSHOTS set,
-// desktop-*.png and mobile-*.png are saved there.
+// their check and their CI say of the code; and a session for each size whose
+// work is ready to be committed. With EZ_FLOW_SCREENSHOTS set, desktop-*.png
+// and mobile-*.png are saved there.
 
 interface Live {
   review: boolean;
@@ -21,6 +23,7 @@ interface Live {
   /** What CI says of the second go. */
   says: string;
   projects: Record<"desktop" | "mobile", { id: string; name: string; repository: string }>;
+  sessions: Record<"desktop" | "mobile", string>;
 }
 
 const shots = process.env.EZ_FLOW_SCREENSHOTS;
@@ -42,6 +45,8 @@ function screens(page: Page, size: "desktop" | "mobile") {
   return {
     dialog,
     press,
+    /** The button under what a dialog did. The cross in the corner has the same name. */
+    close: (of: Locator) => of.getByText("닫기", { exact: true }).click(),
     card,
     row: (of: string) => card.locator(`[data-flow-row="${of}"]`),
     status: card.locator("[data-task-status]").first(),
@@ -82,7 +87,7 @@ for (const [size, viewport] of [
     const { name, repository } = live.projects[size];
     const title = "열 개까지 허용";
     await openPrivateBrowser(page);
-    const { dialog, press, card, row, status, look, write } = screens(page, size);
+    const { dialog, press, close, card, row, status, look, write } = screens(page, size);
 
     if (repository.startsWith("git.corp.example/")) {
       await press("설정");
@@ -119,28 +124,21 @@ for (const [size, viewport] of [
     await expect(row("변경")).toContainText("파일 1개");
     await look("3-worked");
 
-    // The check says what is wrong.
+    // The check says what is wrong, and the session gets that to put it right.
     await press("시험 실행", row("검사"));
     await expect(row("검사")).toContainText("실패", slow);
     await press("시험 출력 보기", row("검사"));
     const output = page.getByRole("dialog").filter({ hasText: live.wrong });
     await expect(output).toBeVisible();
     await look("4-output");
-    await press("닫기", output);
-
-    // A comment on the line sends the session back to work.
-    await press("검토", row("변경"));
-    const review = dialog("변경 사항 리뷰");
-    await expect(review.getByText("count < 10").first()).toBeVisible();
-    await review.getByRole("button", { name: "2행에 코멘트", exact: true }).first().click();
-    await review.getByLabel(/2행에 코멘트$/).and(review.locator("textarea")).fill("열 개도 되어야 합니다. ez-journey fix second");
-    await press("코멘트 저장", review);
-    await look("5-comment");
-    await press("코멘트 1개 보내기", review);
-    const send = dialog("코멘트 보내기");
-    await expect(send.getByLabel("보낼 내용")).toContainText("count < 10");
-    await press("코멘트 1개 보내기", send);
-    await expect(review).toHaveCount(0);
+    await press("시험 고치게 하기", output);
+    const failure = dialog("실패한 검사 고치게 하기");
+    const message = failure.getByLabel("보낼 메시지");
+    await expect(message).toHaveValue(new RegExp(live.wrong));
+    await look("4-fix");
+    await press("보내기", failure);
+    await expect(failure).toHaveCount(0);
+    await expect(row("검사")).toContainText("세션에 보냈습니다.");
     await expect(status).toHaveAttribute("data-task-status", "doing");
     await expect(status).toHaveAttribute("data-task-status", "review", slow);
 
@@ -148,6 +146,25 @@ for (const [size, viewport] of [
     await expect(row("검사")).toContainText("그 뒤로 파일이 바뀌었습니다.");
     await press("시험 실행", row("검사"));
     await expect(row("검사")).toContainText("통과", slow);
+
+    // A comment on a line sends the session back to work.
+    await press("검토", row("변경"));
+    const review = dialog("변경 사항 리뷰");
+    await expect(review.getByText("count <= 10").first()).toBeVisible();
+    await press("3행에 코멘트", review);
+    await review.getByLabel(/3행에 코멘트$/).and(review.locator("textarea")).fill("왜 열 개까지인가요? ez-journey fix second");
+    await press("코멘트 저장", review);
+    await look("5-comment");
+    await press("코멘트 1개 보내기", review);
+    const send = dialog("코멘트 보내기");
+    await expect(send.getByLabel("보낼 내용")).toContainText("count <= 10");
+    await press("코멘트 1개 보내기", send);
+    await expect(review).toHaveCount(0);
+    await expect(status).toHaveAttribute("data-task-status", "doing");
+    await expect(status).toHaveAttribute("data-task-status", "review", slow);
+    // It left the files as they were, so the result of the check still holds.
+    await expect(row("검사")).toContainText("통과");
+    await expect(row("검사")).not.toContainText("그 뒤로 파일이 바뀌었습니다.");
 
     // One dialog commits, pushes and makes the pull request.
     await press("PR 만들기", row("PR"));
@@ -167,8 +184,6 @@ for (const [size, viewport] of [
     // session only when the user has seen it.
     await untilCI("실패");
     await press("CI / lint 고치게 하기", row("CI"));
-    const failure = dialog("실패한 검사 고치게 하기");
-    const message = failure.getByLabel("보낼 메시지");
     await expect(message).toHaveValue(new RegExp(live.says), slow);
     expect(await message.inputValue()).toContain(repository);
     await look("7-failure");
@@ -204,7 +219,7 @@ for (const [size, viewport] of [
     const away = dialog("Worktree 정리");
     await press("정리", away);
     await expect(away).toContainText("Worktree를 정리했습니다.", slow);
-    await away.getByText("닫기", { exact: true }).click();
+    await close(away);
     await expect(card).toContainText(title);
     await look("10-done");
   });
@@ -284,5 +299,89 @@ for (const [size, viewport] of [
       await expect(page.getByText("역할 지침", { exact: true }).first()).toBeVisible({ timeout: 1_000 });
     }).toPass(slow);
     await look("17-conversation");
+  });
+
+  test(`${size}: 대화 위의 한 줄이 알려 주는 대로 커밋에서 병합과 정리까지 간다`, async ({ page }) => {
+    test.skip(process.env.EZ_CODE_TEST_FLOW !== "1", "Run scripts/test-stack flow");
+    test.setTimeout(300_000);
+    page.setDefaultTimeout(20_000);
+    await page.setViewportSize(viewport);
+    const key = (JSON.parse(process.env.EZ_FLOW_LIVE!) as Live).sessions[size];
+    const { base } = await openPrivateBrowser(page);
+    await page.goto(`${base}/?session=${encodeURIComponent(key)}`);
+    const { dialog, press, close, look } = screens(page, size);
+    const pane = page.locator(`[data-session-key="${key}"]`);
+    const row = (of: string) => page.locator(`[data-flow-row="${of}"]`);
+    const chip = pane.locator("[data-change-chip]");
+    const entry = page.locator('[data-menu-id="step"]');
+
+    /** Goes where the line leads once it says so. A phone has it as the first entry of its menu. */
+    const follow = async (says: string, to: string) => {
+      if (size === "desktop") {
+        await expect(chip).toHaveText(says, slow);
+        await chip.click();
+      } else {
+        // An open menu keeps what it said, so each look opens it anew.
+        await expect(async () => {
+          await openSessionMenu(pane);
+          if (await entry.filter({ hasText: says }).count()) return entry.click();
+          await page.keyboard.press("Escape");
+          throw Error(`The menu does not say "${says}"`);
+        }).toPass(slow);
+      }
+      await expect(row(to)).toBeFocused();
+      await expect(row(to)).toBeInViewport();
+    };
+    const back = async () => {
+      if (size === "mobile") await press("우측 도구 닫기");
+    };
+
+    if (size === "desktop") {
+      await expect(chip).toHaveText("변경 1 +1 −1", slow);
+      await chip.click();
+    } else await page.getByRole("navigation", { name: "모바일 하단 탐색" }).getByRole("button", { name: "변경 커밋하지 않은 파일 1개" }).click(slow);
+    await press("모두 스테이징");
+    await page.getByLabel("커밋 메시지").fill("feat: 열 개까지 허용");
+    await look("20-commit");
+    await press("커밋");
+    await expect(page.getByText(/^커밋했습니다 \([0-9a-f]{7,}\)$/)).toBeVisible(slow);
+    await back();
+
+    // Without a connection nobody knows whether there is a pull request already: the line says what is sure.
+    await follow("커밋 1", "변경");
+    await press("연결 켜기", row("PR"));
+    await expect(row("PR")).toContainText("아직 PR이 없습니다.", slow);
+    await back();
+    await follow("커밋 1 · PR 만들기", "PR");
+    await press("PR 만들기", row("PR"));
+    const pull = dialog("PR 만들기");
+    await expect(pull.getByLabel("제목", { exact: true })).toHaveValue("한도를 열 개로");
+    await press("PR 만들기", pull);
+    await expect(pull).toContainText("PR을 만들었습니다.", slow);
+    await close(pull);
+    // The user need not wait until GitHub is asked again.
+    await expect(async () => {
+      await press("GitHub에서 새로고침", row("PR"));
+      await expect(row("CI")).toContainText("모두 통과", { timeout: 2_000 });
+    }).toPass(slow);
+    await back();
+
+    await follow("PR #1 · 병합 가능", "병합");
+    await look("21-merge");
+    await press("병합", row("병합"));
+    const merge = dialog("PR 병합");
+    await press("병합", merge);
+    await expect(merge).toContainText("브랜치에 병합했습니다.", slow);
+    await close(merge);
+    await back();
+
+    await follow("병합됨 · Worktree 정리", "정리");
+    await press("Worktree 정리", row("정리"));
+    const away = dialog("Worktree 정리");
+    await press("정리", away);
+    await expect(away).toContainText("Worktree를 정리했습니다.", slow);
+    await close(away);
+    await expect(chip).toHaveCount(0);
+    await look("22-away");
   });
 }
