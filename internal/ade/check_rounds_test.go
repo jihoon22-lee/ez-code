@@ -72,6 +72,21 @@ func (f *roundsFixture) idle(t *testing.T) {
 	})
 }
 
+// noted waits until the task tells of as many checks: the runner puts the
+// outcome of one there after its run has ended.
+func (f *roundsFixture) noted(t *testing.T, checks int) {
+	t.Helper()
+	f.until(t, "outcome of the last check in the task", func() bool {
+		count := 0
+		for _, e := range f.read(t, f.task).History {
+			if e.Kind == "check" {
+				count++
+			}
+		}
+		return count == checks
+	})
+}
+
 // tried are the lines of the history about retries.
 func tried(task tasks.Task) (out []string) {
 	for _, e := range task.History {
@@ -103,6 +118,7 @@ func TestFailedChecksGoBackThreeTimes(t *testing.T) {
 	if f.sent(t) != "" || f.summary(f.chat.Key).State != progress.Done {
 		t.Errorf("after the last try the session has %+v", f.summary(f.chat.Key))
 	}
+	f.noted(t, roundTries+1)
 	before := f.watermark()
 	f.s.tasks.follow(t.Context())
 	if f.watermark() != before {
