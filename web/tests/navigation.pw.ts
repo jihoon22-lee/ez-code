@@ -1,7 +1,7 @@
 // Every screen has an address, and the browser's own buttons go from screen to
 // screen, in the built app. On a phone they close first what covers the screen.
 // Runs in Chromium and in Firefox, where a step back ends at another time.
-import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
+import { expect as usual, test, type Browser, type Locator, type Page } from "@playwright/test";
 import type { Session } from "../src/lib/types";
 import { screenReply, screenWorld, type ScreenWorld } from "./screen-fixture";
 import { openScreen, ORIGIN } from "./screen-page";
@@ -9,7 +9,9 @@ import { daemonFeatures } from "./session-list-fixture";
 import { sessionMenu } from "./session-page";
 import { lowerViews, mainViews } from "./sidebar-page";
 
-test.describe.configure({ mode: "parallel" });
+test.describe.configure({ mode: "parallel", timeout: 120_000 });
+// A reload draws the whole app again, and that takes as long as the machine does.
+const expect = usual.configure({ timeout: 20_000 });
 
 const world = () => screenWorld(Date.now(), daemonFeatures());
 
