@@ -6,7 +6,7 @@ import type { Session } from "../src/lib/types";
 import { screenReply, screenWorld, type ScreenWorld } from "./screen-fixture";
 import { openScreen, ORIGIN } from "./screen-page";
 import { daemonFeatures } from "./session-list-fixture";
-import { sessionMenu } from "./session-page";
+import { atRest, sessionMenu } from "./session-page";
 import { lowerViews, mainViews } from "./sidebar-page";
 
 test.describe.configure({ mode: "parallel", timeout: 120_000 });
@@ -28,8 +28,11 @@ const open = (browser: Browser, w: ScreenWorld, options: Partial<Parameters<type
     },
   });
 
-/** The address, once the page has got there. */
-const expectAt = (page: Page, address: string) => expect.poll(() => page.url().slice(ORIGIN.length)).toBe(address);
+/** The address, once the page has got there, and how many covers have an entry over the screen. */
+const expectAt = async (page: Page, address: string, covers = 0) => {
+  await expect.poll(() => page.url().slice(ORIGIN.length)).toBe(address);
+  await atRest(page, covers);
+};
 const sessionAt = (key: string) => `/?session=${encodeURIComponent(key)}`;
 const conversation = (page: Page, key: string) => page.locator(`[data-session-key="${key}"]`);
 const heading = (page: Page, name: string) => page.locator('[role="main"]').getByRole("heading", { level: 1, name, exact: true });
@@ -122,6 +125,7 @@ test("휴대폰: 서랍과 도구를 먼저 닫고, 거기서 연 세션에서�
   await row(drawer, other).tap();
   await expect(conversation(page, other)).toBeVisible();
   await expect(drawer).toHaveCount(0);
+  await expectAt(page, sessionAt(other));
   await page.goBack();
   await expect(heading(page, "전체 프로젝트")).toBeVisible();
   await expect(drawer).toHaveCount(0);
@@ -134,25 +138,32 @@ test("휴대폰: 서랍과 도구를 먼저 닫고, 거기서 연 세션에서�
   await sheet.getByRole("button", { name: "검토" }).first().tap();
   const review = page.getByRole("dialog", { name: "변경 사항 리뷰" });
   await expect(review).toBeVisible();
+  await expectAt(page, sessionAt(other), 2);
   await page.goBack();
   await expect(review).toHaveCount(0);
   await expect(sheet).toBeVisible();
+  await expectAt(page, sessionAt(other), 1);
   await page.goBack();
   await expect(sheet).toBeHidden();
   await expect(conversation(page, other)).toBeVisible();
+  await expectAt(page, sessionAt(other));
   await nav("세션").tap();
   await expect(drawer).toBeVisible();
+  await expectAt(page, sessionAt(other), 1);
   await page.goBack();
   await expect(drawer).toHaveCount(0);
   await expect(conversation(page, other)).toBeVisible();
+  await expectAt(page, sessionAt(other));
 
   // What was closed by hand is no step of its own.
   await nav("세션").tap();
+  await expectAt(page, sessionAt(other), 1);
   await drawer.getByRole("button", { name: "사이드바 닫기" }).tap();
   await expect(drawer).toHaveCount(0);
   await expectAt(page, sessionAt(other));
   await page.goBack();
   await expect(heading(page, "전체 프로젝트")).toBeVisible();
+  await expectAt(page, "/?view=overview");
   await page.goBack();
   await expect(conversation(page, focus)).toBeVisible();
 });
@@ -168,17 +179,22 @@ test("휴대폰: 쓰던 예약을 두고 뒤로 가면 먼저 묻고, 다시 뒤
   const text = dialog.locator("textarea").first();
   await text.fill("매일 아침 실패한 시험을 정리해 줘");
   const question = page.getByRole("dialog", { name: "예약 변경사항을 버릴까요?" });
+  // The dialog keeps its entry for as long as it stays.
+  await expectAt(page, "/?view=schedules", 1);
   await page.goBack();
   await expect(question).toBeVisible();
-  await expectAt(page, "/?view=schedules");
+  await expectAt(page, "/?view=schedules", 1);
   await page.goBack();
   await expect(question).toHaveCount(0);
   await expect(text).toHaveValue("매일 아침 실패한 시험을 정리해 줘");
+  await expectAt(page, "/?view=schedules", 1);
   await page.goBack();
   await expect(question).toBeVisible();
+  await expectAt(page, "/?view=schedules", 1);
   await question.getByRole("button", { name: /버리/ }).tap();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(heading(page, "예약")).toBeVisible();
+  await expectAt(page, "/?view=schedules");
   await page.goBack();
   await expect(conversation(page, w.focus)).toBeVisible();
 });
@@ -266,6 +282,7 @@ for (const phone of [false, true])
     const place = await top(last);
     await last.click();
     await expect(page.locator("[data-session-key]")).toBeVisible();
+    await expect.poll(() => page.url()).toContain("/?session=");
     await page.goBack();
     await expect.poll(() => top(last)).toBe(place);
     await expect(home).not.toBeInViewport();
@@ -278,6 +295,7 @@ for (const phone of [false, true])
     const there = await top(row);
     await page.getByRole("button", { name: "전체 프로젝트로 이동" }).click();
     await expect(home).toBeInViewport();
+    await expectAt(page, "/?view=overview");
     await page.goBack();
     await expect.poll(() => top(row)).toBe(there);
   });

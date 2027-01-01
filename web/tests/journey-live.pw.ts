@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startNetworkCutProxy, type NetworkCutProxy } from "./network-cut-proxy";
 import { openPrivateBrowser } from "./private-browser";
-import { openTool, sessionMenu } from "./session-page";
+import { atRest, openTool, sessionMenu } from "./session-page";
 
 // The browser half of the journey (scripts/journey-test.py): what a user of an
 // externally registered OpenCode does in the app, on desktop (1440×900) and
@@ -336,8 +336,10 @@ async function networkCut(page: Page, base: string, pane: Locator, s: JourneySes
 async function wayBack(page: Page, pane: Locator, s: JourneySession, size: Size) {
   if (size === "mobile") {
     const panel = await openTools(page, size);
+    await atRest(page, 1);
     await page.goBack();
     await expect(panel).toBeHidden();
+    await atRest(page);
   }
   await sessionMenu(pane, "사용량");
   await expect(page.getByRole("heading", { name: "사용량", exact: true })).toBeVisible();

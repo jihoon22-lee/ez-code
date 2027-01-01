@@ -142,8 +142,16 @@ test("사라진 코드 조각: 요청한 영역만 안내하고, 한 번만 자�
   await expect.poll(() => loaded.count, { timeout: 15000 }).toBe(before + 1);
   await expect(mainViews(page)).toBeVisible({ timeout: 15000 });
   // After it the same chunk is still gone: no second reload, the area and a banner say why.
+  const explained = async (label: string) => {
+    const notice = page.getByRole("alert").filter({ hasText: UPDATED });
+    await expect(notice, label).toHaveCount(1);
+    await expect(notice.getByRole("button", { name: "다시 시도" })).toHaveCount(0);
+    await expect(page.locator("#ez-code-reload-offer")).toContainText(OFFER);
+    await expect(s.sidebar).toBeVisible();
+  };
+  // The reload comes back to the screen that was asked for.
+  await explained("사용량");
   const areas: [string, () => Promise<void>][] = [
-    ["사용량", () => lowerViews(page).getByRole("button", { name: "사용량", exact: true }).click()],
     ["예약", () => mainViews(page).getByRole("button", { name: "예약", exact: true }).click()],
     ["진단", () => lowerViews(page).getByRole("button", { name: "진단", exact: true }).click()],
     ["Provider 관리", async () => {
@@ -154,11 +162,7 @@ test("사라진 코드 조각: 요청한 영역만 안내하고, 한 번만 자�
   for (const [label, open] of areas) {
     await headerStillWorks(page);
     await open();
-    const notice = page.getByRole("alert").filter({ hasText: UPDATED });
-    await expect(notice, label).toHaveCount(1);
-    await expect(notice.getByRole("button", { name: "다시 시도" })).toHaveCount(0);
-    await expect(page.locator("#ez-code-reload-offer")).toContainText(OFFER);
-    await expect(s.sidebar).toBeVisible();
+    await explained(label);
   }
   // A tool panel: only its place in the tools says so; the conversation stays.
   await closeOffer(page);

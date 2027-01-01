@@ -53,3 +53,11 @@ export async function openTool(tools: Locator, name: string) {
   }
   await expect(tab).toHaveAttribute("aria-selected", "true");
 }
+
+/**
+ * Waits until the page has made its own steps in the browser's history, with
+ * `covers` entries over the screen. A step back in the same moment as one of
+ * the page's own leads to the same entry as that, and is lost.
+ */
+export const atRest = (page: Page, covers = 0) =>
+  expect.poll(() => page.evaluate(() => (history.state as { depth?: number } | null)?.depth), { timeout: 20_000 }).toBe(covers);
