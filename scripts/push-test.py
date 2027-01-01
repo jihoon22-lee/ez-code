@@ -918,7 +918,7 @@ def check_provider_gives_up(ctx):
     wait_until(attention_test.providers_ready, timeout=90, message="The Providers were not ready after the start")
     print(
         f"{version}: ended {kills} times -> restarted {RESTART_LIMIT} times, then left failed with one provider push "
-        f"(tag ez-provider-<id>, Urgency high, TTL 86400, url /) on the device that chose it only; started again by hand",
+        f"(tag ez-provider-<id>, Urgency high, TTL 86400, url /?view=providers&provider=<id>) on the device that chose it only; started again by hand",
         flush=True,
     )
 
