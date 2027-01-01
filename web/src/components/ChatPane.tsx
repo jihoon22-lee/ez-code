@@ -60,7 +60,8 @@ import {
 import { backgroundOffered, requestBackground, useSessionControls } from "../lib/session-controls";
 import { countRender } from "../lib/render-probe";
 import { useWorkspaceGit, workspaceGit } from "../store/workspace-git";
-import { createListKeeper, createTurnGrouper, type GroupedTurn } from "../lib/turn-grouping";
+import { createStepChoices } from "../lib/step-choices";
+import { answerAtWork, createListKeeper, createTurnGrouper, type GroupedTurn } from "../lib/turn-grouping";
 import { chipsByMessage, hasScopedSurfaces, type ScopedSurface } from "../lib/scoped-surfaces";
 import { useProjectPanels } from "../store/scoped-surfaces";
 import type { InlineCardActionEvent } from "./A2UIInteractiveBlocks";
@@ -925,6 +926,8 @@ export function ChatPane({
   // One grouper for the pane's lifetime: a turn whose messages did not change
   // stays the object it was, so a streamed batch draws only the live turn.
   const [groupTurns] = useState(createTurnGrouper);
+  const [choicesOf] = useState(createStepChoices);
+  const stepChoices = choicesOf(session.key);
   const [turnLists] = useState(() => ({
     keys: createListKeeper<string>([]),
     surfaces: createListKeeper<GeneratedSurfaceEntry>(EMPTY_SURFACES),
@@ -1048,6 +1051,7 @@ export function ChatPane({
     );
   }, [groupedTurns, checkpoints]);
 
+  const atWork = running ? answerAtWork(groupedTurns) : undefined;
   const liveTargetId = useMemo(() => {
     if (overlay.current) return overlay.current;
     if (overlay.reasoning) return overlay.reasoning.id;
@@ -1637,6 +1641,7 @@ export function ChatPane({
                     panels={turnPanels}
                     attentionItems={turnAttention}
                     streaming={isTurnStreaming}
+                    working={turn === atWork}
                     cutShort={runCut && turn.kind === "assistant" && index === groupedTurns.length - 1}
                     highlighted={Boolean((activeMatchTurnId && turn.id === activeMatchTurnId) || (jumpedTurnId && turn.id === jumpedTurnId))}
                     checkpointId={turn.kind === "user" ? checkpointByUserTurn.get(turn.id)?.id : undefined}
@@ -1653,6 +1658,7 @@ export function ChatPane({
                     onStartSelect={handleStartSelect}
                     onOpenImage={handleOpenImage}
                     background={background}
+                    choices={stepChoices}
                     ttsTarget={ttsTarget}
                   />
                 );

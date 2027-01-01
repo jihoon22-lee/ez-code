@@ -67,10 +67,12 @@ test("메시지를 Markdown·텍스트·도구 단계로 복사하고, 질문과
     await expect(fence.locator('span[style*="--shiki-dark"]').filter({ hasText: "pnpm" }).first()).toBeVisible();
 
     // The transcript shows both StructuredError messages.
-    const toolCard = rich.locator("[data-tool-card]").filter({ hasText: record.toolError }).first();
-    await expect(toolCard).toBeVisible();
+    const failed = rich.locator('[data-tool-card][data-tool-status="error"]').filter({ hasText: record.toolError }).first();
+    await expect(failed).toBeVisible();
     // V2 repeats the message in the call's content; it shows once, as the error.
-    await expect(toolCard.getByText(record.toolError, { exact: true })).toHaveCount(1);
+    await failed.getByRole("button", { expanded: false }).click();
+    await expect(failed.getByText(record.toolError)).toHaveCount(1);
+    await failed.getByRole("button", { expanded: true }).click();
     await expect(pane.getByText(record.replyError).first()).toBeVisible();
 
     // The copy control is visible at rest (no hover), through every ancestor.

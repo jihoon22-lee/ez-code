@@ -1,61 +1,33 @@
 import { pendingOffersResend, pendingStatusLabel, type PendingState } from "../lib/pending-status";
-import { createContext, lazy, memo, startTransition, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, startTransition, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
-  Brain,
   Check,
-  ChevronDown,
-  ChevronRight,
-  CircleStop,
   Copy,
   FileCode2,
-  FileDiff,
-  FileSearch,
   Gauge,
-  Globe,
   History,
   Layers,
   MoreHorizontal,
   RotateCcw,
-  Sparkles,
   Square,
-  Terminal,
   Volume2,
-  Wrench,
   X,
 } from "lucide-react";
 import { copyTurn } from "../lib/turn-actions";
 import { writeClipboard, type CopyFormat } from "../lib/conversation-actions";
 import { buildTurnMenu } from "../lib/menus/conversation-menus";
-import {
-  attachmentName,
-  CUT_RUN,
-  INTERRUPTED,
-  partFailed,
-  stoppedCallOutput,
-  stoppedCalls,
-  type StoppedCallKind,
-  type SurfaceSummary,
-} from "../lib/conversation-format";
-import {
-  buildAssistantTimeline,
-  classifyToolPart,
-  commandOf,
-  countDiffLines,
-  formatClusterSummaryParts,
-  stepPreviewLabel,
-  type ClusterSummary,
-  type StepItem,
-} from "../lib/tool-grouping";
+import { attachmentName, stoppedCalls, type SurfaceSummary } from "../lib/conversation-format";
+import { StepChoices } from "../lib/step-choices";
+import { buildAssistantTimeline } from "../lib/tool-grouping";
 import { workspaceFolder } from "../lib/file-link";
 import { hasInlineUIFences, splitInlineUISegments } from "../lib/inline-ui";
 import { extractFencedLangs, getWorkerCachedMarkdownHtml, putWorkerCachedMarkdownHtml, renderMarkdownHtml, subscribeShikiReady } from "../lib/markdown";
 import { hasMarkdownWorkerSupport, renderMarkdownInWorker } from "../lib/markdown-worker-client";
 import { formatDurationShort, formatLatencyMs, formatTokPerSec, type LiveStreamTiming, type TurnPerformance } from "../lib/performance";
 import type { GroupedTurn } from "../lib/turn-grouping";
-import type { AttentionItem, ConversationPart, GeneratedSurfaceEntry } from "../lib/types";
+import type { AttentionItem, GeneratedSurfaceEntry } from "../lib/types";
 import type { ScopedSurface } from "../lib/scoped-surfaces";
-import { useT } from "../lib/use-t";
 import { cn, formatClockTime, formatTokens } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
 import { toast } from "../store/toast-store";
@@ -68,15 +40,10 @@ import { AttentionCard } from "./AttentionCard";
 import type { InlineCardActionEvent } from "./A2UIInteractiveBlocks";
 import { RichCard } from "./RichCard";
 import { SurfaceChip } from "./SurfaceChip";
-import { BackgroundButton, ShellOutput, type ShellBackground } from "./ShellToolLive";
+import type { ShellBackground } from "./ShellToolLive";
+import { InterruptedMark, StepGroup, StepLine, type StepPlace } from "./turn/ToolLines";
 
 const LazyMermaidDiagram = lazy(() => import("./MermaidDiagram"));
-
-function toRelativePath(rawPath: string | undefined, workspaceDir?: string): string {
-  if (!rawPath) return "";
-  const folder = workspaceDir?.replace(/\/+$/, "");
-  return folder && rawPath.startsWith(`${folder}/`) ? rawPath.slice(folder.length + 1) : rawPath;
-}
 
 // Split long streaming markdown into stable completed prefix blocks + live tail
 // so completed paragraphs & fenced code blocks don't re-parse on every 50ms delta.
@@ -865,13 +832,6 @@ function TurnSpeechButton({ text, target }: { text: string; target: TurnSpeechTa
   );
 }
 
-/**
- * True inside the turn of a run that ended with its Provider process. A step
- * Native still records as running did not finish and never will: it is shown
- * as unfinished, not as running.
- */
-const RunCutContext = createContext(false);
-
 const NO_PANELS: ScopedSurface[] = [];
 
 export const MessageTurn = memo(function MessageTurn({
@@ -883,6 +843,7 @@ export const MessageTurn = memo(function MessageTurn({
   panels = NO_PANELS,
   attentionItems,
   streaming,
+  working,
   cutShort,
   highlighted,
   checkpointId,
@@ -899,6 +860,7 @@ export const MessageTurn = memo(function MessageTurn({
   onStartSelect,
   onOpenImage,
   background,
+  choices,
   ttsTarget,
 }: {
   turn: GroupedTurn;
@@ -910,6 +872,8 @@ export const MessageTurn = memo(function MessageTurn({
   panels?: ScopedSurface[];
   attentionItems: AttentionItem[];
   streaming?: boolean;
+  /** The run goes on and this is its answer, also between two of its steps. */
+  working?: boolean;
   /** This turn is the answer of a run that ended with its Provider process. */
   cutShort?: boolean;
   highlighted?: boolean;
@@ -935,6 +899,8 @@ export const MessageTurn = memo(function MessageTurn({
   onOpenImage?: (image: { src: string; name: string }) => void;
   /** Offered on running shell tools while the session runs and its Provider can move them to the background. */
   background?: ShellBackground;
+  /** What the reader opened in this conversation. The pane keeps it: a turn out of sight is not drawn. */
+  choices?: StepChoices;
   /** OpenCode 2.6.3+ TTS target for assistant turns when a speech model is selected. */
   ttsTarget?: TurnSpeechTarget;
 }) {
@@ -948,21 +914,24 @@ export const MessageTurn = memo(function MessageTurn({
   // turn's menu then opens from its header (or its "…"), not from the text.
   const textKeepsNativeMenu = useCoarsePointer() ? "" : undefined;
 
-  // Build assistant body blocks: prose segments interleaved with collapsible tool clusters,
-  // extracted live shells / error cards, and inline surfaces/attention.
+  const [ownChoices] = useState(() => new StepChoices());
+  const opened = choices ?? ownChoices;
+  const live = Boolean(working || streaming);
   const timeline = useMemo(() => {
     if (turn.kind === "user") return [];
-    const stopped = stoppedCalls(turn, Boolean(cutShort), Boolean(streaming));
     return buildAssistantTimeline({
       parts: turn.parts,
       turnText: turn.text,
-      stopped,
+      stopped: stoppedCalls(turn, Boolean(cutShort), live),
       cutShort: Boolean(cutShort),
+      live,
+      choices: opened,
       surfaces,
       panels,
       attentionItems,
     });
-  }, [turn, cutShort, streaming, surfaces, panels, attentionItems]);
+  }, [turn, cutShort, live, opened, surfaces, panels, attentionItems]);
+  const place: StepPlace = { workspaceId, workspaceDir, onJump: jumpToFile, background, choices: opened };
 
   if (turn.kind === "user") {
     const message = turn.message;
@@ -1156,10 +1125,11 @@ export const MessageTurn = memo(function MessageTurn({
           </div>
         )}
 
-        <RunCutContext.Provider value={Boolean(cutShort)}>
-          <div data-native-menu={textKeepsNativeMenu} className="pl-6.5 space-y-2.5">
-            {timeline.map((entry) => {
-              if (entry.kind === "prose") {
+        {/* Steps that follow one another stand close together; everything else has air around it. */}
+        <div data-native-menu={textKeepsNativeMenu} className="pl-6.5 [&>*+*]:mt-2.5 [&>[data-line]+[data-line]]:mt-0.5">
+          {timeline.map((entry) => {
+            switch (entry.kind) {
+              case "prose":
                 return (
                   <MarkdownBlock
                     key={entry.id}
@@ -1170,41 +1140,13 @@ export const MessageTurn = memo(function MessageTurn({
                     onInlineAction={onInlineAction}
                   />
                 );
-              }
-              if (entry.kind === "cluster") {
-                return (
-                  <ToolClusterCard
-                    key={entry.id}
-                    steps={entry.steps}
-                    summary={entry.summary}
-                    workspaceId={workspaceId}
-                    workspaceDir={workspaceDir}
-                    onJump={jumpToFile}
-                    background={background}
-                  />
-                );
-              }
-              if (entry.kind === "step") {
-                if (entry.step.category === "reasoning") {
-                  return <ReasoningCard key={entry.id} part={entry.step.part} />;
-                }
-                return (
-                  <ToolOperationCard
-                    key={entry.id}
-                    part={entry.step.part}
-                    stopped={entry.step.stopped}
-                    waitsFor={entry.step.waitsFor}
-                    workspaceId={workspaceId}
-                    workspaceDir={workspaceDir}
-                    onJump={jumpToFile}
-                    background={background}
-                  />
-                );
-              }
-              if (entry.kind === "interrupted") {
+              case "step":
+                return <StepLine key={entry.id} step={entry.step} place={place} />;
+              case "group":
+                return <StepGroup key={entry.id} id={entry.id} steps={entry.steps} place={place} />;
+              case "interrupted":
                 return <InterruptedMark key={entry.id} />;
-              }
-              if (entry.kind === "surface") {
+              case "surface":
                 return (
                   <RichCard
                     key={entry.id}
@@ -1214,435 +1156,14 @@ export const MessageTurn = memo(function MessageTurn({
                     onInlineAction={onInlineAction}
                   />
                 );
-              }
-              if (entry.kind === "panel") {
+              case "panel":
                 return <SurfaceChip key={entry.id} panel={entry.panel} workspaceId={workspaceId} />;
-              }
-              return <AttentionCard key={entry.id} item={entry.item} inline />;
-            })}
-          </div>
-        </RunCutContext.Provider>
+              case "attention":
+                return <AttentionCard key={entry.id} item={entry.item} inline />;
+            }
+          })}
+        </div>
       </article>
     </ContextMenuArea>
   );
 });
-
-export function ToolClusterCard({
-  steps,
-  summary,
-  workspaceId,
-  workspaceDir,
-  onJump,
-  background,
-}: {
-  steps: StepItem[];
-  summary: ClusterSummary;
-  workspaceId: string;
-  workspaceDir?: string;
-  onJump: (wsId: string, path: string, opts?: { line?: number; diff?: boolean }) => void;
-  background?: ShellBackground;
-}) {
-  const [open, setOpen] = useState(false);
-  const summaryBits = formatClusterSummaryParts(summary);
-  const isRunning = Boolean(summary.activeStep);
-  const activeLabel = summary.activeStep ? stepPreviewLabel(summary.activeStep.part, workspaceDir) : "";
-
-  return (
-    <div
-      data-tool-cluster
-      data-tool-cluster-count={summary.total}
-      data-tool-cluster-running={isRunning || undefined}
-      className={cn(
-        "rounded-lg border overflow-hidden transition-colors",
-        isRunning ? "bg-panel2/50 border-accent/40" : "bg-panel2/35 border-border",
-      )}
-    >
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-        className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left text-[12px] text-dim hover:text-text cursor-pointer select-none min-w-0"
-      >
-        {isRunning ? (
-          <span className="relative flex h-3.5 w-3.5 items-center justify-center shrink-0" aria-hidden>
-            <span className="absolute inline-flex h-2.5 w-2.5 rounded-full bg-status-running/40 animate-ping" />
-            <span className="relative inline-flex h-2 w-2 rounded-full bg-status-running" />
-          </span>
-        ) : (
-          <Layers size={13} className="text-accent shrink-0" />
-        )}
-        <span className="font-medium text-text tabular-nums shrink-0 whitespace-nowrap">
-          작업 과정 {summary.total}단계
-        </span>
-        {summaryBits.length > 0 && (
-          <span className="text-[12px] text-faint truncate min-w-0">· {summaryBits.join(" · ")}</span>
-        )}
-        {(summary.added > 0 || summary.deleted > 0) && (
-          <span className="hidden sm:inline-flex items-center gap-1 font-mono text-[12px] tabular-nums shrink-0">
-            {summary.added > 0 && <span className="text-success">+{summary.added}</span>}
-            {summary.deleted > 0 && <span className="text-danger">-{summary.deleted}</span>}
-          </span>
-        )}
-        {isRunning && activeLabel && (
-          <span
-            data-tool-cluster-active
-            className="hidden sm:inline text-[12px] font-mono text-status-running truncate max-w-[240px]"
-            title={activeLabel}
-          >
-            · {activeLabel}
-          </span>
-        )}
-        {!isRunning && summary.durationMs >= 100 && (
-          <span className="hidden sm:inline text-[12px] font-mono tabular-nums text-faint shrink-0">
-            {formatDurationShort(summary.durationMs)}
-          </span>
-        )}
-        <span className="ml-auto text-faint shrink-0">
-          {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-        </span>
-      </button>
-      {open && (
-        <div
-          data-tool-cluster-items
-          className="px-2 pb-2 pt-1.5 space-y-1 border-t border-border/60 bg-panel/30"
-        >
-          {steps.map((step) =>
-            step.category === "reasoning" ? (
-              <ReasoningCard key={`reason:${step.part.id}`} part={step.part} inCluster />
-            ) : (
-              <ToolOperationCard
-                key={`op:${step.part.kind}:${step.part.id}`}
-                part={step.part}
-                stopped={step.stopped}
-                waitsFor={step.waitsFor}
-                workspaceId={workspaceId}
-                workspaceDir={workspaceDir}
-                onJump={onJump}
-                background={background}
-                inCluster
-              />
-            ),
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function ReasoningCard({ part, inCluster }: { part: ConversationPart; inCluster?: boolean }) {
-  const cut = useContext(RunCutContext);
-  const isRunning = !cut && (part.status === "running" || part.status === "streaming");
-  const [open, setOpen] = useState(!inCluster && isRunning);
-
-  useEffect(() => {
-    if (!isRunning) setOpen(false);
-  }, [isRunning]);
-
-  const preview = (part.detail ?? "").trim().split("\n").slice(0, 2).join(" ");
-
-  return (
-    <div
-      data-reasoning-card
-      className={cn(
-        "overflow-hidden border",
-        inCluster ? "rounded-md bg-panel/60 border-border/70" : "rounded-lg bg-panel2/45 border-border",
-      )}
-    >
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-        className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left text-[12px] text-dim hover:text-text cursor-pointer select-none min-w-0"
-      >
-        <Brain size={13} className="text-violet shrink-0" />
-        <span className="font-medium shrink-0">{isRunning ? "생각하는 중…" : "생각 과정"}</span>
-        {!open && preview && (
-          <span className="text-[12px] text-faint truncate flex-1 italic">{preview}</span>
-        )}
-        <span className="ml-auto text-faint shrink-0">
-          {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-        </span>
-      </button>
-      {open && part.detail && (
-        <div className="px-3 pb-2.5 pt-1 text-[12px] text-dim whitespace-pre-wrap leading-relaxed border-t border-border/60 max-h-64 overflow-y-auto">
-          {part.detail}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** The reply was stopped, by the user or with its Provider process: a quiet line, not an error card. */
-function InterruptedMark() {
-  return (
-    <div data-turn-interrupted className="flex items-center gap-1.5 text-[12px] text-dim select-none">
-      <CircleStop size={13} className="shrink-0 text-faint" />
-      <span className="font-medium">{INTERRUPTED.label}</span>
-      <span className="text-faint">· {INTERRUPTED.text}</span>
-    </div>
-  );
-}
-
-function formatToolInputPreview(input?: Record<string, unknown>, hasDiff?: boolean): string {
-  if (!input) return "";
-  const entries = Object.entries(input).filter(([k, v]) => {
-    if (v === undefined || v === null || v === "") return false;
-    if (hasDiff && (k === "content" || k === "newString" || k === "oldString" || k === "new_string" || k === "old_string" || k === "patch")) {
-      return false;
-    }
-    return true;
-  });
-  if (entries.length === 0) return "";
-  return entries
-    .slice(0, 8)
-    .map(([k, v]) => {
-      const text = typeof v === "string" ? v : JSON.stringify(v);
-      const clipped = text.length > 240 ? `${text.slice(0, 240)}…` : text;
-      return `${k}: ${clipped}`;
-    })
-    .join("\n");
-}
-
-export function ToolOperationCard({
-  part,
-  stopped,
-  waitsFor,
-  workspaceId,
-  workspaceDir,
-  onJump,
-  background,
-  inCluster,
-}: {
-  part: ConversationPart;
-  /** The call ran when its reply was stopped or cut (stoppedCalls): it did not fail. */
-  stopped?: StoppedCallKind;
-  /** The request the call waits for before it runs. */
-  waitsFor?: AttentionItem["kind"];
-  workspaceId: string;
-  workspaceDir?: string;
-  onJump: (wsId: string, path: string, opts?: { line?: number; diff?: boolean }) => void;
-  background?: ShellBackground;
-  /** Compact nested row inside a ToolClusterCard (starts collapsed for 2-level expansion). */
-  inCluster?: boolean;
-}) {
-  const { t } = useT();
-  const category = classifyToolPart(part);
-  const isShell = category === "shell";
-  const isEdit = category === "edit";
-  const isRead = category === "read";
-  const isWeb = category === "web";
-  const isAgent = category === "agent";
-  const runCut = useContext(RunCutContext);
-  const isError = !stopped && partFailed(part);
-  const unsettled = !stopped && (part.status === "running" || part.status === "pending");
-  // In a run that ended with its Provider this step did not finish.
-  const unfinished = stopped === "cut" || (runCut && unsettled && !isError);
-  const halted = stopped === "stopped";
-  const isRunning = unsettled && !unfinished;
-  // Native's closing words of a stopped call are not its error.
-  const error = stopped ? "" : part.error;
-  // A running command shows what it prints and, when offered, the move to
-  // the background, with or without output so far.
-  const liveShell = isShell && isRunning && !isError && !waitsFor;
-  const shownOutput = stopped ? stoppedCallOutput(part) : part.output || (!part.diff && !part.error ? part.detail : "") || "";
-  // Inside a cluster, rows start collapsed for crisp 2-level inspection.
-  const [open, setOpen] = useState(
-    inCluster ? false : isRunning || isError || Boolean(part.diff) || Boolean(stopped && shownOutput),
-  );
-  useEffect(() => {
-    if (liveShell) setOpen(true);
-  }, [liveShell]);
-  const offerBackground = liveShell && Boolean(background);
-  // The head of a command shows it.
-  const inputPreview = useMemo(() => isShell ? "" : formatToolInputPreview(part.input, Boolean(part.diff)), [isShell, part.input, part.diff]);
-  const diffStats = useMemo(() => countDiffLines(part.diff), [part.diff]);
-
-  const relPath = toRelativePath(part.path, workspaceDir);
-  const commandLine = commandOf(part.input);
-  const readPattern = typeof part.input?.pattern === "string" ? part.input.pattern : typeof part.input?.query === "string" ? part.input.query : "";
-  const headerText = isShell
-    ? commandLine || part.title || part.name || "셸 명령"
-    : isEdit
-      ? relPath || part.title || part.name || "파일 수정"
-      : isRead
-        ? (relPath ? `${part.name || "read"} ${relPath}` : readPattern ? `${part.name || "search"} ${readPattern}` : part.title || part.name || "파일 읽기")
-        : part.title || part.name || part.kind;
-  const locations = (part.locations ?? []).filter((loc) => Boolean(loc.path));
-  const primaryLoc = locations[0];
-  const primaryLine = primaryLoc?.line && primaryLoc.line > 0 ? primaryLoc.line : undefined;
-  // A call that waits for the user mostly has nothing more to show.
-  const hasBody = Boolean(part.diff || error || shownOutput || offerBackground || inputPreview || locations.length > 1 || part.intent);
-  const Head = hasBody ? "button" : "div";
-
-  return (
-    <div
-      data-tool-card
-      data-tool-status={isError ? "error" : isRunning ? "running" : unfinished ? "unfinished" : halted ? "stopped" : "done"}
-      data-tool-call={part.call || undefined}
-      data-tool-shell={isShell || undefined}
-      className={cn(
-        "border overflow-hidden",
-        inCluster
-          ? isError
-            ? "rounded-md bg-danger/8 border-danger/35"
-            : "rounded-md bg-panel/60 border-border/70"
-          : isError
-            ? "rounded-lg bg-danger/8 border-danger/35"
-            : "rounded-lg bg-panel2/45 border-border",
-      )}
-    >
-      <div className="flex items-center gap-2 px-2.5 py-1.5 text-[12px] min-w-0">
-        <Head
-          {...(hasBody && { type: "button", "aria-expanded": open, onClick: () => setOpen((o) => !o) })}
-          className={cn("flex items-center gap-2 flex-1 min-w-0 text-left", hasBody && "cursor-pointer")}
-        >
-          <span className="shrink-0">
-            {isError ? (
-              <AlertTriangle size={13} className="text-danger" />
-            ) : isShell ? (
-              <Terminal size={13} className="text-green" />
-            ) : isEdit ? (
-              <FileDiff size={13} className="text-yellow" />
-            ) : isRead ? (
-              <FileSearch size={13} className="text-cyan" />
-            ) : isWeb ? (
-              <Globe size={13} className="text-accent" />
-            ) : isAgent ? (
-              <Sparkles size={13} className="text-violet" />
-            ) : (
-              <Wrench size={13} className="text-dim" />
-            )}
-          </span>
-          <span className="font-mono text-[12px] text-text truncate flex-1">{headerText}</span>
-          {part.intent && part.intent !== headerText && (
-            <span className="text-[12px] text-dim truncate max-w-[260px] hidden sm:inline" title={part.intent}>
-              · {part.intent}
-            </span>
-          )}
-        </Head>
-
-        {(diffStats.added > 0 || diffStats.deleted > 0) && (
-          <span className="hidden sm:inline-flex items-center gap-1 font-mono text-[12px] tabular-nums shrink-0 select-none">
-            {diffStats.added > 0 && <span className="text-success">+{diffStats.added}</span>}
-            {diffStats.deleted > 0 && <span className="text-danger">-{diffStats.deleted}</span>}
-          </span>
-        )}
-
-        {relPath && (
-          <button
-            type="button"
-            onClick={() => onJump(workspaceId, relPath, { line: primaryLine, diff: isEdit && !primaryLine })}
-            className="text-[12px] text-accent hover:underline shrink-0 cursor-pointer select-none"
-          >
-            {primaryLine ? `:${primaryLine} 열기` : isEdit ? "Diff 열기" : "파일 열기"}
-          </button>
-        )}
-
-        {part.durationMs !== undefined && part.durationMs > 0 && (
-          <span className="text-[12px] font-mono tabular-nums text-faint shrink-0 select-none">
-            {part.durationMs >= 1000 ? `${(part.durationMs / 1000).toFixed(1)}s` : `${part.durationMs}ms`}
-          </span>
-        )}
-
-        {part.auto && (
-          <span data-tool-auto={part.auto} title={t(`approval.auto.${part.auto}`)} className="text-12 text-dim shrink-0 select-none">
-            {t("approval.auto")}
-          </span>
-        )}
-
-        <span
-          className={cn(
-            "text-[12px] px-1.5 py-0.5 rounded font-medium shrink-0 select-none",
-            isError
-              ? "bg-danger/20 text-danger"
-              : isRunning
-                ? waitsFor
-                  ? "bg-status-input/15 text-status-input"
-                  : "bg-status-running/20 text-status-running"
-                : unfinished
-                  ? "bg-warning/15 text-warning"
-                  : "bg-panel3 text-dim",
-          )}
-        >
-          {isError ? "오류" : isRunning ? (waitsFor ? (waitsFor === "permission" ? "승인 대기" : "답변 대기") : "실행 중") : unfinished ? CUT_RUN.step : halted ? INTERRUPTED.label : "완료"}
-        </span>
-
-        {hasBody && (
-          <button type="button" aria-label={open ? "세부 내용 접기" : "세부 내용 펼치기"} onClick={() => setOpen((o) => !o)} className="text-faint hover:text-text cursor-pointer shrink-0">
-            {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-          </button>
-        )}
-      </div>
-
-      {open && hasBody && (
-        <div className="px-2.5 pb-2.5 pt-1.5 border-t border-border/60 space-y-2">
-          {part.intent && (
-            <p className="text-[12px] text-dim leading-snug" data-tool-intent>
-              {part.intent}
-            </p>
-          )}
-          {locations.length > 0 && (
-            <div className="flex flex-wrap gap-1.5" data-tool-locations>
-              {locations.map((loc, idx) => {
-                const rel = toRelativePath(loc.path, workspaceDir) || loc.path;
-                const label = loc.line && loc.line > 0 ? `${rel}:${loc.line}` : rel;
-                return (
-                  <button
-                    key={`${loc.path}:${loc.line ?? 0}:${idx}`}
-                    type="button"
-                    onClick={() => onJump(workspaceId, rel, { line: loc.line && loc.line > 0 ? loc.line : undefined })}
-                    className="inline-flex items-center rounded border border-border bg-panel px-2 py-0.5 font-mono text-[12px] text-accent hover:border-accent/50 hover:underline cursor-pointer"
-                  >
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-          {inputPreview && (
-            <pre
-              data-tool-input
-              className="p-2 rounded bg-panel2/60 border border-border/70 text-[12px] font-mono text-dim whitespace-pre-wrap break-all overflow-x-auto max-h-36"
-            >
-              {inputPreview}
-            </pre>
-          )}
-          {part.diff && (
-            <pre className="p-2 rounded bg-code-bg border border-border text-[12px] font-mono overflow-x-auto max-h-60 leading-relaxed">
-              {part.diff.split("\n").map((line, i) => (
-                <div
-                  key={i}
-                  className={cn(
-                    line.startsWith("+") && !line.startsWith("+++") && "bg-success/15 text-success",
-                    line.startsWith("-") && !line.startsWith("---") && "bg-danger/15 text-danger",
-                    line.startsWith("@@") && "text-accent",
-                  )}
-                >
-                  {line}
-                </div>
-              ))}
-            </pre>
-          )}
-          {error && (
-            <pre className="p-2 rounded bg-danger/10 border border-danger/30 text-[12px] font-mono text-danger whitespace-pre-wrap overflow-x-auto max-h-48">
-              {error}
-            </pre>
-          )}
-          {shownOutput &&
-            (isShell ? (
-              <ShellOutput text={shownOutput} live={liveShell} />
-            ) : (
-              <pre className="p-2 rounded bg-code-bg border border-border text-[12px] font-mono text-dim whitespace-pre-wrap overflow-x-auto max-h-60">
-                {shownOutput}
-              </pre>
-            ))}
-          {offerBackground && background && (
-            <div className="flex justify-end">
-              <BackgroundButton pending={background.pending} onClick={background.run} />
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}

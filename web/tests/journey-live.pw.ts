@@ -138,7 +138,7 @@ async function closeTools(page: Page, pane: Locator, size: Size) {
   await expect(history(pane)).toBeVisible();
 }
 
-/** Prompts from the composer: each answer renders as the newest row, with its reasoning block, tool cards and approval card. */
+/** Prompts from the composer: each answer renders as the newest row, with its thought, the lines of its steps and its approval card. */
 async function conversation(page: Page, base: string, pane: Locator, s: JourneySession, size: Size, prompts: JourneySession["prompts"]) {
   const newest = () => pane.locator("[data-transcript-row]").last();
   let before = await send(page, base, pane, s.key, prompts.plain);
@@ -147,7 +147,7 @@ async function conversation(page: Page, base: string, pane: Locator, s: JourneyS
 
   before = await send(page, base, pane, s.key, prompts.reasoning);
   await settled(page, base, pane, s.key, before);
-  const reasoning = newest().getByRole("button", { name: /생각 과정/ });
+  const reasoning = newest().locator("[data-reasoning-card]").getByRole("button");
   if (s.real) {
     test.info().annotations.push({ type: "reasoning", description: `${s.version} ${size}: ${(await reasoning.count()) > 0 ? "shown" : "absent"} (real model)` });
   } else {

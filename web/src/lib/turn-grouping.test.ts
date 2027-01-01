@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildSplitRows, createListKeeper, createTurnGrouper, groupMessagesIntoTurns, parseUnifiedDiffHunks } from "./turn-grouping";
+import { answerAtWork, buildSplitRows, createListKeeper, createTurnGrouper, groupMessagesIntoTurns, parseUnifiedDiffHunks } from "./turn-grouping";
 import type { Message } from "./types";
 
 describe("groupMessagesIntoTurns", () => {
@@ -212,5 +212,22 @@ describe("parseUnifiedDiffHunks", () => {
     expect(split).toHaveLength(3);
     expect(split[1].left?.kind).toBe("del");
     expect(split[1].right?.kind).toBe("add");
+  });
+});
+
+describe("answerAtWork", () => {
+  const at = (...messages: Message[]) => answerAtWork(groupMessagesIntoTurns(messages))?.id;
+  const asked = (id: string, over: Partial<Message> = {}): Message => ({ id, role: "user", text: "go", ...over });
+  const answer: Message = { id: "a1", role: "assistant", text: "", parts: [] };
+
+  it("is the last answer, also while a question below it waits to be read", () => {
+    expect(at(asked("u1"), answer)).toBe("a1");
+    expect(at(asked("u1"), answer, asked("u2", { pending: "accepted" }), asked("u3", { pending: "sending" }))).toBe("a1");
+  });
+
+  it("is none while the run has not answered the last question", () => {
+    expect(at(asked("u1"), answer, asked("u2"))).toBeUndefined();
+    expect(at(asked("u1"), answer, asked("u2"), asked("u3", { pending: "accepted" }))).toBeUndefined();
+    expect(at()).toBeUndefined();
   });
 });

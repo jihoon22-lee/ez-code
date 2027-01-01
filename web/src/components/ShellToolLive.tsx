@@ -1,9 +1,9 @@
-// The live part of a shell tool card in the transcript: the end of the
-// output a running command has printed (the Daemon streams it about once a
-// second) and the control that moves the command to the background. Rendered
-// inside transcript rows (see lib/transcript-rows.test.ts).
+// The live part of a command in the transcript: the end of the output it has
+// printed so far (the Daemon streams it about once a second) and the control
+// that moves it to the background. Rendered inside transcript rows (see
+// lib/transcript-rows.test.ts).
 
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, type RefObject, type UIEvent } from "react";
 import { SendToBack } from "lucide-react";
 import { SESSION_CONTROL_TERMS } from "../lib/session-control-features";
 import { cn } from "../lib/utils";
@@ -18,27 +18,34 @@ export interface ShellBackground {
 }
 
 /**
- * A command's output in a bounded box. While the command runs (`live`) the
- * box stays on its last line as output arrives, unless the reader scrolled up
- * inside it. Long lines wrap: nothing scrolls sideways on a narrow screen.
+ * Keeps the last line of a bounded box in sight while its text grows (`live`),
+ * unless the reader scrolled up inside it (`onRead`).
  */
-export function ShellOutput({ text, live }: { text: string; live: boolean }) {
-  const ref = useRef<HTMLPreElement>(null);
+export function useEndInSight<E extends HTMLElement>(text: string, live: boolean, onRead?: () => void): { ref: RefObject<E | null>; onScroll: (e: UIEvent<E>) => void } {
+  const ref = useRef<E>(null);
   const following = useRef(true);
   useLayoutEffect(() => {
     const el = ref.current;
     if (el && live && following.current) el.scrollTop = el.scrollHeight;
   }, [text, live]);
+  return {
+    ref,
+    onScroll: (e) => {
+      const el = e.currentTarget;
+      following.current = el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_GAP;
+      if (live && !following.current) onRead?.();
+    },
+  };
+}
+
+/** A command's output in a bounded box. Long lines wrap: nothing scrolls sideways on a narrow screen. */
+export function ShellOutput({ text, live, onRead }: { text: string; live: boolean; onRead?: () => void }) {
   return (
     <pre
-      ref={ref}
+      {...useEndInSight<HTMLPreElement>(text, live, onRead)}
       data-shell-output={live ? "live" : undefined}
-      onScroll={(e) => {
-        const el = e.currentTarget;
-        following.current = el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_GAP;
-      }}
       className={cn(
-        "p-2 rounded bg-code-bg border border-border text-[12px] leading-relaxed font-mono text-dim",
+        "p-2 rounded bg-code-bg text-12 leading-relaxed font-mono text-dim",
         "whitespace-pre-wrap [overflow-wrap:anywhere] overflow-x-hidden overflow-y-auto max-h-60",
       )}
     >
@@ -56,7 +63,7 @@ export function BackgroundButton({ pending, onClick }: { pending: boolean; onCli
       disabled={pending}
       aria-busy={pending || undefined}
       onClick={onClick}
-      className="inline-flex items-center gap-1.5 h-7 pointer-coarse:h-9 px-2.5 rounded-md border border-border bg-panel2 text-[12px] font-medium text-text hover:bg-panel3 cursor-pointer whitespace-nowrap disabled:opacity-60 disabled:cursor-default"
+      className="inline-flex shrink-0 items-center gap-1.5 min-h-24px max-md:min-h-[44px] pointer-coarse:min-h-[44px] text-12 text-accent enabled:hover:underline enabled:cursor-pointer whitespace-nowrap disabled:text-dim"
     >
       <SendToBack size={12} className="shrink-0" />
       {pending ? SESSION_CONTROL_TERMS.backgroundPending : SESSION_CONTROL_TERMS.background}

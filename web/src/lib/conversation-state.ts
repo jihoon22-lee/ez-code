@@ -358,9 +358,10 @@ export function expireUnmatchedCommands<T extends PendingPrompt>(pending: readon
   return next.length === pending.length ? pending : next;
 }
 
+// The part has the ID history will give it: a line stays the line it is, open
+// or not, when the page reads the call from there.
 function livePart(t: LiveToolUpdate): ConversationPart {
-  const key = t.call || t.name;
-  return { id: `live-tool-${key}`, kind: "tool", call: t.call, name: t.name, status: t.status, title: t.summary, output: t.output, error: t.error };
+  return { id: t.call || `live-tool-${t.name}`, kind: "tool", call: t.call, name: t.name, status: t.status, title: t.summary, output: t.output, error: t.error };
 }
 
 function withLive(existing: Message, live: LiveMessage | undefined, overlay: LiveOverlay, tools: LiveToolUpdate[]): Message {

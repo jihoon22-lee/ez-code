@@ -79,19 +79,19 @@ describe("the call that ran when its reply was stopped", () => {
     expect(statuses(html)).toEqual(["error", "stopped"]);
     const stopped = card(html, "c2");
     expect(stopped).toContain(INTERRUPTED.label);
-    expect(stopped).not.toContain("오류");
+    expect(stopped).not.toContain("실패");
     // What the command printed before the stop stays in sight.
     expect(stopped).toContain("started");
     for (const words of ["full output saved", "/srv/x", "Command interrupted"]) expect(html).not.toContain(words);
-    // The earlier failure of the same reply still reads 오류.
-    expect(card(html, "c1")).toContain("오류");
+    // The earlier failure of the same reply still reads 실패.
+    expect(card(html, "c1")).toContain("실패");
     expect(card(html, "c1")).toContain("exit status 2");
   });
 
   it("is not counted as a failure: alone it leaves the steps closed", () => {
     const html = renderParts([{ ...stoppedShell, error: "Tool execution interrupted", detail: "sleep 300\nTool execution interrupted" }, stopPart]);
     expect(statuses(html)).toEqual(["stopped"]);
-    expect(html).not.toContain("오류");
+    expect(html).not.toContain("실패");
     expect(html).not.toContain("Tool execution interrupted");
   });
 
@@ -99,7 +99,7 @@ describe("the call that ran when its reply was stopped", () => {
     const html = renderParts([{ ...stoppedShell, name: "write", input: {}, error: "Tool execution interrupted", detail: "Tool execution interrupted" }, stopPart], true);
     expect(statuses(html)).toEqual(["unfinished"]);
     expect(html).toContain(CUT_RUN.step);
-    expect(html).not.toContain("오류");
+    expect(html).not.toContain("실패");
     expect(html).not.toContain("Tool execution interrupted");
   });
 
@@ -110,14 +110,14 @@ describe("the call that ran when its reply was stopped", () => {
     expect(statuses(html)).toEqual(["unfinished"]);
     expect(html).toContain(CUT_RUN.step);
     expect(html).toContain("started");
-    for (const words of ["오류", "full output saved", "/srv/x", "Command interrupted"]) expect(html).not.toContain(words);
+    for (const words of ["실패", "full output saved", "/srv/x", "Command interrupted"]) expect(html).not.toContain(words);
     // After another run it reads like every older call that was stopped. In a
     // run that goes on, the words are about that one command.
     expect(statuses(renderParts([stoppedShell]))).toEqual(["stopped"]);
     expect(statuses(renderParts([stoppedShell], false, {}, true))).toEqual(["error"]);
   });
 
-  it("leaves a failure followed by more of the reply, and any failure of a reply that was not stopped, as 오류", () => {
+  it("leaves a failure followed by more of the reply, and any failure of a reply that was not stopped, as 실패", () => {
     expect(statuses(renderParts([failedLint, { id: "x", kind: "text", end: 4 }, stopPart], false, { text: "실패함" }))).toEqual(["error"]);
     expect(statuses(renderParts([stoppedShell], false, { completed: 5 }))).toEqual(["error"]);
     expect(statuses(renderParts([failedLint], true))).toEqual(["error"]);

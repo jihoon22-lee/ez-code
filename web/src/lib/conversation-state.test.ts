@@ -239,7 +239,7 @@ describe("live overlay placement", () => {
     let overlay = overlayWithTool(EMPTY_OVERLAY, shell, meta);
     let list = buildDisplayMessages([{ id: "u1", role: "user", text: "q" }], overlay, [], NO_ALIASES);
     expect(list[1].parts).toEqual([
-      { id: "live-tool-call_probe_21", kind: "tool", call: "call_probe_21", name: "bash", status: "running", title: "sleep 45; echo bg-done", output: undefined, error: undefined },
+      { id: "call_probe_21", kind: "tool", call: "call_probe_21", name: "bash", status: "running", title: "sleep 45; echo bg-done", output: undefined, error: undefined },
     ]);
     overlay = overlayWithTool(overlay, { ...shell, output: "probe-1\n" }, { seq: 4, run: 1 });
     overlay = overlayWithTool(overlay, { ...shell, output: "probe-1\nprobe-2\n" }, { seq: 5, run: 1 });
