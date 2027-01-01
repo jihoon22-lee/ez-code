@@ -326,6 +326,23 @@ test.describe("예약", () => {
     // The due time is the weekly one still: 지금 실행 does not move it.
     await expect(one.getByRole("switch", { name: "예약 끄기" })).toHaveAttribute("aria-checked", "true");
 
+    // A schedule of new sessions leads to the one it opened last, and says what that came to.
+    const opensName = "새 세션을 여는 예약";
+    const opens = await makeSchedule(page, base, { project: first.project, workspace: first.workspace, provider: first.provider, agent: "build", model: "fixture/local", title: opensName, text: "한 줄로 답해 줘.", repeat: "daily", minute: minuteOf(time) });
+    const opener = card(opensName);
+    await expect(field(opener, "last")).toHaveText("아직 실행하지 않음", { timeout: 15_000 });
+    await expect(field(opener, "last-session")).toHaveCount(0);
+    await opener.getByRole("button", { name: "지금 실행", exact: true }).click();
+    await expect(field(opener, "last-session")).toContainText(opensName, { timeout: 30_000 });
+    await expect(field(opener, "last-session")).toContainText("확인할 결과", { timeout: 60_000 });
+    await shot(page, "schedule-last-session-desktop");
+    await field(opener, "last-session").getByRole("button").click();
+    await expect(page.locator('[data-tab-key] [role="tab"][aria-selected="true"]')).toContainText(opensName);
+    await expect(page.locator("[data-message-id]").filter({ hasText: "한 줄로 답해 줘." })).toHaveCount(1);
+    await mainViews(page).getByRole("button", { name: "예약", exact: true }).click();
+    await removeSchedule(page, base, opens);
+    await expect(opener).toHaveCount(0, { timeout: 15_000 });
+
     // The second version's session: 예약 만들기 from its sidebar menu opens the dialog for it.
     await searchList(page, second.title);
     const row = page.locator(`[data-sidebar-session="${second.key}"]`);

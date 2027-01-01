@@ -34,8 +34,10 @@ Last, the browser half (web/tests/flow-live.pw.ts): the same way with the
 screens alone, on a desktop and on a phone. Then a second task there, which
 ez-code carries on by itself as far as the user let it: a role for the
 session, the failed check sent back to it, a review against the criteria and
-a note for the session after it. And once more from the conversation, where
-one line says what comes next up to the end of the Worktree.
+a note for the session after it. And once more without a task: a new session
+starts in a Worktree of its own, its first message waits until that is
+prepared, and one line above the conversation says what comes next up to the
+end of the Worktree.
 """
 
 import importlib.util
@@ -63,7 +65,7 @@ spec.loader.exec_module(journey)
 PROVIDER, MODEL = "flow", "fixture/local"
 HOST = "git.corp.example" if os.getenv("EZ_CODE_TEST_GITHUB_ENTERPRISE") == "1" else "github.com"
 READY = ".cache/ready"
-PREPARE = f"echo 'getting ready'; sleep 3; mkdir -p .cache; date > {READY}; echo 'ready'"
+PREPARE = f"echo 'getting ready'; sleep {{seconds}}; mkdir -p .cache; date > {READY}; echo 'ready'"
 # What the check says of the first go, and of the others. A session that is
 # sent the first one by ez-code does the second.
 WRONG, RIGHT = "not ok 1 - ten are allowed", "ok 1 - ten are allowed"
@@ -94,8 +96,10 @@ def workspace_path(ws, rest):
     return f"/api/workspaces/{quote(ws, safe='')}/{rest}"
 
 
-def hosted(hub, name):
-    """A Project whose origin is a repository of the stand-in, with its commands registered by the user."""
+def hosted(hub, name, seconds=3):
+    """A Project whose origin is a repository of the stand-in, with its commands registered by the user.
+
+    A Worktree of it is prepared for that many seconds."""
     hub.repository(name, {fixture.FIX_FILE: fixture.FIX_START, "README.md": f"# {name}\n", ".gitignore": ".cache/\n"}, ci=CI)
     directory = ROOT / "workspaces" / name
     directory.parent.mkdir(parents=True, exist_ok=True)
@@ -106,7 +110,7 @@ def hosted(hub, name):
     now = api(project_path(project, "commands"))
     assert now["commands"] == [], now
     saved = api(project_path(project, "commands"), {"version": now["version"], "commands": [
-        {"id": "", "kind": "prepare", "name": "", "script": PREPARE, "minutes": 5},
+        {"id": "", "kind": "prepare", "name": "", "script": PREPARE.format(seconds=seconds), "minutes": 5},
         {"id": "", "kind": "check", "name": "시험", "script": CHECK, "minutes": 5}]}, method="PUT")
     return project, saved
 
@@ -313,13 +317,7 @@ def step_sparing(hub):
     print(f"GitHub: asked {before} times on the way, and not once more in 10 s after the merge", flush=True)
 
 
-def to_commit(hub, name):
-    """A session whose work only has to be committed, for the way from the conversation: nothing in it fails."""
-    _, key, *_ = step_given({"hub": hub, "name": name, "project": hosted(hub, name)[0]}, "한도를 열 개로", "third")
-    return key
-
-
-def in_browser(hub, projects, ready):
+def in_browser(hub, projects, lines):
     # The external registration here has no opt-in. Every pinned binary must
     # offer read-only review; an unpinned binary must keep it disabled.
     provider = journey.provider_row(PROVIDER)
@@ -329,11 +327,11 @@ def in_browser(hub, projects, ready):
         "review": review,
         "provider": PROVIDER, "model": MODEL, "file": fixture.FIX_FILE, "wrong": WRONG, "right": RIGHT, "says": CI_SAYS,
         "projects": {size: {"id": p["id"], "name": name, "repository": repository_key(name)} for size, (name, p) in projects.items()},
-        "sessions": {size: to_commit(hub, name) for size, name in ready.items()},
+        "lines": lines,
     }
     subprocess.run(["pnpm", "-C", "web", "exec", "playwright", "test", "tests/flow-live.pw.ts", "--output", str(ROOT / "playwright")],
                    cwd=REPO, env=dict(os.environ, EZ_CODE_TEST_FLOW="1", EZ_FLOW_LIVE=json.dumps(live)), check=True)
-    for name in [*(name for name, _ in projects.values()), *ready.values()]:
+    for name in [*(name for name, _ in projects.values()), *lines.values()]:
         assert [pull["title"] for pull in hub.pulls(name) if pull.get("merged")], (name, hub.pulls(name))
 
 
@@ -369,7 +367,10 @@ def main():
             step_cut_off(ctx)
             step_sparing(hub)
             sizes = ("desktop", "mobile")
-            in_browser(hub, {size: (f"flow-{size}", hosted(hub, f"flow-{size}")[0]) for size in sizes}, {size: f"line-{size}" for size in sizes})
+            lines = {size: f"line-{size}" for size in sizes}
+            for name in lines.values():
+                hosted(hub, name, seconds=8)  # the screen has to show that the message waits
+            in_browser(hub, {size: (f"flow-{size}", hosted(hub, f"flow-{size}")[0]) for size in sizes}, lines)
             passed = True
         finally:
             if not passed:
