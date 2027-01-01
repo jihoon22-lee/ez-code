@@ -211,7 +211,7 @@ export function SchedulesView() {
             </p>
           </div>
           {activeTab === "schedules" && (
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-3">
               <IconButton aria-label="새로고침" title="새로고침" onClick={() => void reload()}>
                 <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
               </IconButton>

@@ -4,6 +4,7 @@ import { hasProjectTrust, registrationRequest, wideRefusal, WIDE_CONFIRM_LABEL }
 import { TrustAnswerField, WideNotice } from "../ProjectTrust";
 import { api, ApiError } from "../../lib/api";
 import { useAppStore } from "../../store/app-store";
+import { startHere } from "../../store/start-from";
 import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
 import { Modal } from "../../ui/dialog";
@@ -52,7 +53,6 @@ export function OnboardingWizard({
 
   const bootstrap = useAppStore((s) => s.bootstrap);
   const openProviders = useUI((s) => s.openProviders);
-  const openDraftSession = useUI((s) => s.openDraftSession);
 
   const detect = useCallback(async () => {
     setLoading(true);
@@ -309,7 +309,7 @@ export function OnboardingWizard({
                 variant="primary"
                 onClick={() => {
                   onOpenChange(false);
-                  openDraftSession();
+                  startHere();
                 }}
               >
                 <Rocket size={13} /> 첫 세션 시작하기

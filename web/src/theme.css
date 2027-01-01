@@ -294,6 +294,13 @@
     linear-gradient(transparent, var(--more)) 0 100% / 100% 18px no-repeat scroll,
     var(--panel);
 }
+/* Nothing closes with an animation. One closed before its opening animation has
+   begun would: Radix takes that one for the closing animation and keeps the
+   layer until it ends, and a menu opened again meanwhile is still the old one,
+   with the entries of before. */
+:is(.ez-modal-overlay, .ez-modal-content, .ez-menu)[data-state="closed"] {
+  animation: none;
+}
 
 /* CPU Rendering Saver Mode — targeted rules (no universal `*` selector so
    style recalc stays O(matched) during virtualized scroll, and Tailwind v4

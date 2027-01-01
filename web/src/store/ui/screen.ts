@@ -55,8 +55,17 @@ export interface ScreenSlice {
   renamingKey: string;
   openOverview: () => void;
   openCollection: (kind: CollectionFilter) => void;
-  /** Opens the new-session screen; `workspaceId` preselects one of the project's workspaces. */
-  openDraftSession: (projectId?: string, workspaceId?: string) => void;
+  /**
+   * Opens the new-session screen. Asked for with a Project it begins anew
+   * there, in the folder `workspaceId` when one is named. What was chosen on
+   * an open one stays if it is asked for without a place, or for a text that
+   * was put into the draft of its own Project: `caret` is where that begins.
+   */
+  openDraftSession: (projectId?: string, workspaceId?: string, caret?: number) => void;
+  /** Counts the new-session screens that began anew. */
+  draftRound: number;
+  /** The last time that screen was asked for: its field takes the focus, with the caret there. */
+  draftAsked: { caret?: number };
   openProviders: () => void;
   /** Opens the Provider screen with the edit dialog of Provider `id`. */
   editProvider: (id: string) => void;
@@ -127,13 +136,21 @@ export const createScreenSlice: UISlice<ScreenSlice> = (set, get) => ({
 
   openOverview: () => set({ mainView: "overview", ...COVERS_CLOSED }),
   openCollection: (collection) => set({ mainView: "collection", collection, ...COVERS_CLOSED }),
-  openDraftSession: (projectId, workspaceId) =>
-    set((s) => ({
-      mainView: "draft",
-      draftProjectId: projectId !== undefined ? projectId : s.draftProjectId,
-      draftWorkspaceId: workspaceId ?? "",
-      ...COVERS_CLOSED,
-    })),
+  draftRound: 0,
+  draftAsked: {},
+  openDraftSession: (projectId, workspaceId, caret) =>
+    set((s) => {
+      const named = projectId !== undefined && (caret === undefined || projectId !== s.draftProjectId);
+      const anew = named || s.mainView !== "draft";
+      return {
+        mainView: "draft",
+        draftProjectId: projectId ?? s.draftProjectId,
+        draftWorkspaceId: workspaceId ?? (anew ? "" : s.draftWorkspaceId),
+        draftRound: anew ? s.draftRound + 1 : s.draftRound,
+        draftAsked: { caret },
+        ...COVERS_CLOSED,
+      };
+    }),
   openProviders: () => set({ mainView: "providers", ...SETTINGS_CLOSED, ...COVERS_CLOSED }),
   providerEdit: "",
   editProvider: (id) => set({ mainView: "providers", providerEdit: id, ...SETTINGS_CLOSED, ...COVERS_CLOSED }),

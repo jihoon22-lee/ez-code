@@ -16,16 +16,18 @@ export const PHONE = { width: 390, height: 844 };
 
 type Teller = { ezTell(events: [kind: string, data: string][]): void };
 
-export async function openScreen(browser: Browser, world: ScreenWorld, { phone = false, theme = "dark", ready, reply }: {
+export async function openScreen(browser: Browser, world: ScreenWorld, { phone = false, theme = "dark", motion = false, ready, reply }: {
   phone?: boolean;
   theme?: "dark" | "light";
+  /** With the animations of the app. */
+  motion?: boolean;
   /** A button that is there once the session is drawn. */
   ready: string;
   /** Answers a request before the world does; with a Response where its status or a header counts. */
   reply?: (request: Request, url: URL) => unknown;
 }) {
   if (!existsSync(join(DIST, "index.html"))) throw Error(`No built app in ${DIST}`);
-  const context = await browser.newContext({ viewport: phone ? PHONE : DESKTOP, isMobile: phone, hasTouch: phone, timezoneId: "Asia/Seoul", reducedMotion: "reduce" });
+  const context = await browser.newContext({ viewport: phone ? PHONE : DESKTOP, isMobile: phone, hasTouch: phone, timezoneId: "Asia/Seoul", reducedMotion: motion ? "no-preference" : "reduce" });
   const page = await context.newPage();
   const unanswered = new Set<string>();
   await page.route("**/*", async (route) => {

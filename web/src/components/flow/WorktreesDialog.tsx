@@ -37,7 +37,7 @@ export function WorktreesDialog({ project: id, onClose }: { project: string; onC
             {workspaceLabel(source)}에서 만든 Worktree가 {WORKTREES_OPEN}개여서 새로 만들 수 없습니다. 쓰지 않는 Worktree를 정리하세요.
           </p>
         ))}
-        {trees && !used.length && <p className="py-1 text-dim">사용 중인 Worktree가 없습니다. 작업을 맡길 때 새 Worktree를 고르면 여기에 보입니다.</p>}
+        {trees && !used.length && <p className="py-1 text-dim">사용 중인 Worktree가 없습니다. 새 세션을 시작하거나 작업을 맡길 때 새 Worktree를 고르면 여기에 보입니다.</p>}
         {used.length > 0 && <ul className="rounded-lg border border-border bg-bg">{used.map((tree) => <Row key={tree.id} project={id} tree={tree} actions={<Actions project={id} tree={tree} />} />)}</ul>}
         {kept.length > 0 && (
           <div className="space-y-2">

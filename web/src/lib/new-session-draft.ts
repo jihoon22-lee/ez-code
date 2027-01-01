@@ -10,6 +10,12 @@ export function newSessionDraftKey(projectId: string): string {
   return `new-session:${projectId}`;
 }
 
+/** The text on the screen without what the session got of it: something may have been added meanwhile. */
+export function withoutSent(text: string, sent: string): string {
+  const now = text.trimStart();
+  return now.startsWith(sent) ? now.slice(sent.length).trimStart() : text;
+}
+
 export interface DraftStore {
   getState(): {
     drafts: Record<string, string>;

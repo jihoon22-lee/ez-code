@@ -107,7 +107,7 @@ describe("the schedule list", () => {
 
   it("shows the name, repeat, target, next run, last result and actions", () => {
     const html = render();
-    for (const text of ["아침 빌드 확인", "매주 월·수 07:00", "세션 · 결제 리팩터링", "12월 14일 (월) 07:00", "실패", "대기열 한도에 도달했습니다.", "지금 실행", "편집", "삭제"]) {
+    for (const text of ["아침 빌드 확인", "매주 월·수 07:00", "기존 세션 · ez-code · ez-code", "12월 14일 (월) 07:00", "실패", "대기열 한도에 도달했습니다.", "지금 실행", "편집", "삭제"]) {
       expect(html).toContain(text);
     }
     expect(html).toContain('role="switch" aria-checked="true" aria-label="예약 끄기"');
@@ -132,9 +132,20 @@ describe("the schedule list", () => {
     expect(html).toContain("아직 실행하지 않음");
   });
 
-  it("offers the session a run went to, when it is listed", () => {
-    expect(render({ schedules: [schedule({ lastStatus: "queued", lastDetail: "", lastSession: "p~s1" })] })).toContain("세션 열기");
-    expect(render({ schedules: [schedule({ lastStatus: "queued", lastDetail: "", lastSession: "p~gone" })] })).not.toContain("세션 열기");
+  it("has a line for its own session and one for the last, each once and only while listed", () => {
+    const own = 'data-schedule-field="session"';
+    const last = 'data-schedule-field="last-session"';
+    const lines = (over: Partial<Schedule>) => {
+      const html = render({ schedules: [schedule({ lastStatus: "queued", lastDetail: "", ...over })], sessionsByKey: { "p~s1": session(), "p~s2": session({ key: "p~s2" }) } });
+      return [html.includes(own), html.includes(last)];
+    };
+    expect(lines({})).toEqual([true, false]);
+    expect(lines({ lastSession: "p~s1" })).toEqual([true, false]);
+    expect(lines({ lastSession: "p~s2" })).toEqual([true, true]);
+    expect(lines({ session: "", lastSession: "p~s2" })).toEqual([false, true]);
+    expect(lines({ session: "", lastSession: "p~gone" })).toEqual([false, false]);
+    expect(lines({ session: "p~gone", lastSession: "p~gone" })).toEqual([false, false]);
+    expect(render({ schedules: [schedule({ session: "p~gone" })] })).toContain("목록에 없는 세션 · ez-code");
   });
 
   it("shows the task it gives, by its own name when the schedule has none", () => {

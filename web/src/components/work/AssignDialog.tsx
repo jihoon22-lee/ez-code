@@ -11,7 +11,7 @@ import { cn } from "../../lib/utils";
 import { assignedSession, assignTask, fetchTaskPrompt, type TaskAssignment } from "../../lib/work";
 import { newRequestID } from "../../request-id";
 import { useAppStore } from "../../store/app-store";
-import { useProgress, useProgressStore } from "../../store/progress";
+import { useProgress } from "../../store/progress";
 import { sessionScope } from "../../store/session-storage";
 import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
@@ -21,11 +21,12 @@ import { refusalText, saveTaskRetry } from "../../store/work-actions";
 import { atWork } from "../../lib/progress";
 import { DialogActions, Modal } from "../../ui/dialog";
 import { Choice, Field, FormError, TextArea } from "../../ui/form";
-import { Button, Input, Select } from "../../ui/primitives";
+import { Button, Select } from "../../ui/primitives";
 import { ProjectTrustNotice } from "../ProjectTrust";
 import { PresetField } from "../presets/PresetMenu";
 import { schedulableSessions } from "../schedules/schedule-choices";
 import { NewSessionFields, NoProvider } from "./NewSessionFields";
+import { OwnWorktree } from "./OwnWorktree";
 import { SessionLine } from "./parts";
 import { RETRIES } from "./task-history";
 
@@ -138,15 +139,19 @@ export function AssignDialog({ task: given, fresh = false, onClose }: { task: Li
             />
             <NewSessionFields project={project} providers={online} choice={choice} disabled={busy} onPick={(p) => setPicked((now) => ({ ...now, ...p }))} />
             {workspace?.branch && (
-              <OwnWorktree
-                checked={worktree}
-                branch={branch}
-                usual={`task-${task.number}`}
-                workspace={workspace.id}
-                disabled={busy}
-                onChange={setWorktree}
-                onBranch={setBranch}
-              />
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                <OwnWorktree
+                  label="새 Worktree를 만들어 맡기기"
+                  advice="새 Worktree에 맡기면 서로의 파일을 건드리지 않습니다."
+                  checked={worktree}
+                  branch={branch}
+                  usual={`task-${task.number}`}
+                  workspace={workspace.id}
+                  disabled={busy}
+                  onChange={setWorktree}
+                  onBranch={setBranch}
+                />
+              </div>
             )}
           </>
         )}
@@ -187,47 +192,6 @@ export function AssignDialog({ task: given, fresh = false, onClose }: { task: Li
         </DialogActions>
       </form>
     </Modal>
-  );
-}
-
-/** A Worktree for this task alone. Where others already work in the folder, it says what that would spare. */
-function OwnWorktree({
-  checked,
-  branch,
-  usual,
-  workspace,
-  disabled,
-  onChange,
-  onBranch,
-}: {
-  checked: boolean;
-  branch: string;
-  usual: string;
-  workspace: string;
-  disabled: boolean;
-  onChange: (checked: boolean) => void;
-  onBranch: (branch: string) => void;
-}) {
-  const here = useAppStore((s) => s.sessions);
-  const others = useProgressStore((s) => here.filter((row) => row.workspace === workspace && !row.parentNative && s.summaries[row.key] && atWork(s.summaries[row.key])).length);
-  return (
-    <div className="space-y-1.5">
-      <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-text">
-        <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} className="accent-accent" />
-        새 Worktree를 만들어 맡기기
-      </label>
-      {checked ? (
-        <Field label="브랜치 이름" className="pl-5.5">
-          <Input value={branch} placeholder={usual} disabled={disabled} onChange={(e) => onBranch(e.target.value)} spellCheck={false} className="font-mono" />
-        </Field>
-      ) : (
-        others > 0 && (
-          <p className="pl-5.5 text-[12px] text-warning">
-            이 작업 경로에서 세션 {others}개가 실행 중입니다. 새 Worktree에 맡기면 서로의 파일을 건드리지 않습니다.
-          </p>
-        )
-      )}
-    </div>
   );
 }
 

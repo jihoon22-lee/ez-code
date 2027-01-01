@@ -137,7 +137,6 @@ func TestReviewRetryAfterRestart(t *testing.T) {
 	f.fillLinks(t, 49)
 	req := managedRequestID(2)
 	key := f.opens(t, req)
-	f.s.tasks.assigned = nil
 	if got := f.opens(t, req); got != key || len(f.opened()) != 1 {
 		t.Errorf("second review: %s", got)
 	}
@@ -158,7 +157,6 @@ func TestAssignmentIsBoundToTheRequest(t *testing.T) {
 		if w := f.assign(t, first, obj{"requestId": in["requestId"], "session": f.chat.Key, "text": "extra"}); w.Code != 409 {
 			t.Errorf("same ID, other text: %d", w.Code)
 		}
-		f.s.tasks.assigned = nil
 	}
 }
 
@@ -260,7 +258,7 @@ func TestWorkSimultaneousAssignmentsKeepTheirResult(t *testing.T) {
 			t.Fatalf("%s", first.Session)
 		}
 	}
-	if len(f.opened()) != 1 || len(f.queueRows(t)) != 1 || len(f.s.tasks.assigned) != 0 {
+	if len(f.opened()) != 1 || len(f.queueRows(t)) != 1 || len(f.s.tasks.assigned.calls) != 0 {
 		t.Fatal("more than one assignment, or a leaked entry")
 	}
 	decoded[assignedTask](t, f.assign(t, task, obj{"requestId": managedRequestID(2), "session": f.chat.Key}), 200)

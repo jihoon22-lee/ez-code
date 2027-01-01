@@ -3,6 +3,7 @@ import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { componentFixture, input, pending, session, type Call } from "../../../tests/component-fixture";
 import { useAppStore } from "../../store/app-store";
+import { progressArrived } from "../../store/progress";
 import { useToasts } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
 import { SchedulesView } from "./SchedulesView";
@@ -86,8 +87,24 @@ it("shows a denied action, prevents a duplicate run while pending and asks befor
     ["/api/schedules/weekly", "PATCH"], ["/api/schedules/weekly/run", "POST"], ["/api/schedules/weekly", "DELETE"],
   ]);
   expect(writes()[0].body).toEqual({ enabled: false });
-  await click("세션 열기");
-  expect(useUI.getState().layout.left.active).toBe(session.key);
+});
+
+it("shows what the last session is at, follows it, and opens it", async () => {
+  const last = { ...session, key: "fixture~ses_2", title: "밤새 돌린 검사" };
+  useAppStore.setState((s) => ({ sessions: [...s.sessions, last], sessionsByKey: { ...s.sessionsByKey, [last.key]: last } }));
+  const left = { ...schedule, session: "", provider: "fixture", lastSession: last.key, lastStatus: "passed", lastDetail: "세션이 응답을 기다리고 있어 건너뛰었습니다." };
+  reply = () => ({ ...list, schedules: [left] });
+  await act(async () => progressArrived(last.key, { state: "reply", asks: 1, ask: { kind: "permission", text: "pnpm test" } }));
+  await render(<SchedulesView />);
+  expect(get('[data-schedule-field="last"]').textContent).toContain("응답을 기다리고 있어 건너뛰었습니다.");
+  const line = () => get('[data-schedule-field="last-session"]');
+  expect(line().textContent).toContain("밤새 돌린 검사");
+  expect(line().textContent).toContain("응답 필요");
+  await act(async () => progressArrived(last.key, { state: "working", started: clock, tool: { name: "bash", kind: "shell", target: "pnpm test" }, phase: "tool" }));
+  expect(line().textContent).toContain("실행 중");
+  await click(line().querySelector("button")!);
+  expect(useUI.getState().mainView).toBe("session");
+  expect(useUI.getState().layout.left.active).toBe(last.key);
 });
 
 it("opens the requested edit only once and retains the changed text after a save error", async () => {

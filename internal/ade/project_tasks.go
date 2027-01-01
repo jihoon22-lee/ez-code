@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"ez-code/internal/githubhost"
@@ -27,9 +26,8 @@ type taskService struct {
 	store     *tasks.Store
 	now       func() time.Time
 
-	mu       sync.Mutex
-	assigned map[string]*assigning // by request ID (task_assign.go)
-	again    chan struct{}         // has run look at the sessions (task_follow.go)
+	assigned joinedCalls[assignedTask]
+	again    chan struct{} // has run look at the sessions (task_follow.go)
 }
 
 func newTaskService(s *State, db *sql.DB, admission *releaseAdmission) *taskService {

@@ -726,8 +726,16 @@ type sessionRequest struct {
 	ReviewSourceStore                                                        *string
 	// The preset (presets.go) whose instructions the session gets.
 	Preset string
-	role   *role
+	// Worktree asks for one that is made for this session, and Text is the
+	// first prompt (see openAsked). Both need a RequestID.
+	Worktree *newWorktree `json:",omitempty"`
+	Text     string       `json:",omitempty"`
+	role     *role
 }
+
+// sessionRequestLimit has room for the longest prompt that the queue takes,
+// even when it takes two bytes for each of its own.
+const sessionRequestLimit = 2*queueTextLimit + 16<<10
 
 var errSessionStoreChanged = refuse(http.StatusConflict, scheduleNoticeMessages[goneStorage])
 
@@ -746,7 +754,7 @@ func refuse(status int, message string) *requestError { return &requestError{sta
 func (s *State) createSessionRoute(ctx context.Context) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var in sessionRequest
-		if !input(w, r, &in) {
+		if !inputLimit(w, r, &in, sessionRequestLimit) {
 			return
 		}
 		owner, valid := requestedSessionStore(r)
@@ -754,7 +762,7 @@ func (s *State) createSessionRoute(ctx context.Context) http.HandlerFunc {
 			refuseStoreChange(w)
 			return
 		}
-		key, readOnlyReview, err := s.createSessionInStore(ctx, owner, in)
+		opened, err := s.openOnce(ctx, r.Context(), owner, in)
 		if errors.Is(err, errSessionStoreChanged) {
 			refuseStoreChange(w)
 			return
@@ -768,7 +776,7 @@ func (s *State) createSessionRoute(ctx context.Context) http.HandlerFunc {
 			nativeError(w, err)
 			return
 		}
-		created := obj{"key": key, "readOnlyReview": readOnlyReview}
+		created := obj{"key": opened.key, "workspace": opened.workspace, "queued": opened.queued, "readOnlyReview": opened.review}
 		if owner != nil {
 			created["storageScope"] = *owner
 		}
@@ -908,6 +916,9 @@ func (s *State) createSessionInStore(ctx context.Context, owner *string, in sess
 		return "", false, refuse(409, err.Error())
 	}
 	if err != nil {
+		if nativeStatus(err) != 0 {
+			s.releaseOpening(ctx, claim.id, "")
+		}
 		return "", false, err
 	}
 	if str(m["id"]) == "" {
@@ -922,6 +933,7 @@ func (s *State) createSessionInStore(ctx context.Context, owner *string, in sess
 	if in.Variant != "" {
 		// Native opens a session with the model's usual variant.
 		if err = s.chooseVariant(ctx, p, workspace.ID, str(m["id"]), modelRef(in.Model, in.Variant)); err != nil {
+			s.releaseOpening(ctx, claim.id, "")
 			return "", false, err
 		}
 		m["model"] = modelRef(in.Model, in.Variant)

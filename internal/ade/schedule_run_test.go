@@ -145,6 +145,84 @@ func TestScheduleEveryFewMinutes(t *testing.T) {
 	}
 }
 
+// The session of the work so far stays with a schedule whatever becomes of its
+// next run, and a run that is left out names the session it was left out for.
+func TestAScheduleKeepsItsLastSession(t *testing.T) {
+	f := newAssignFixture(t)
+	const first = "native~ses_new1"
+	task := f.task(t, tasks.Draft{Title: "작업"})
+	sc := f.planned(t, obj{"repeat": "interval", "every": 30, "minute": 0, "task": task.ID, "text": ""})
+	shown := func(status scheduleStatus, detail, session string) {
+		t.Helper()
+		got := decoded[scheduleList](t, f.call(t, "GET", "/api/schedules", nil), http.StatusOK).Schedules[0]
+		if got.LastStatus != status || !strings.Contains(got.LastDetail, detail) || got.LastSession != session {
+			t.Fatalf("%q %q of %q, want %q %q of %q", got.LastStatus, got.LastDetail, got.LastSession, status, detail, session)
+		}
+	}
+	waits := func(key string, on bool) {
+		t.Helper()
+		_, native, _ := strings.Cut(key, "~")
+		var asked []AttentionRequest
+		if on {
+			asked = []AttentionRequest{{ID: "per_1", Native: native, Kind: "permission", Title: "shell", Resources: []string{"make"}}}
+		}
+		f.s.syncAttention(f.p.inWorkspace("home", f.home.Workspaces[0]), asked, true, nil)
+	}
+	ends := func(key string) {
+		t.Helper()
+		_, native, _ := strings.Cut(key, "~")
+		f.s.nativeEvent(t.Context(), f.p, obj{"type": "session.execution.succeeded", "data": obj{"sessionID": native}, "created": float64(time.Now().Add(-time.Minute).UnixMilli())})
+	}
+	shown("", "", "")
+	f.due(t, sc.ID)
+	shown(runQueued, "", first)
+	f.ended(t)
+	f.begins(t, first)
+	f.due(t, sc.ID)
+	shown(runPassed, "아직 실행 중", first)
+
+	// Another session has the task as well, and that one waits for the user.
+	decoded[assignedTask](t, f.assign(t, task, obj{"requestId": managedRequestID(1), "session": f.chat.Key}), http.StatusOK)
+	f.ended(t)
+	f.begins(t, f.chat.Key)
+	waits(f.chat.Key, true)
+	f.due(t, sc.ID)
+	shown(runPassed, "응답을 기다리고 있어", f.chat.Key)
+	waits(f.chat.Key, false)
+	ends(f.chat.Key)
+	waits(first, true)
+	f.due(t, sc.ID)
+	shown(runPassed, "응답을 기다리고 있어", first)
+	waits(first, false)
+	ends(first)
+
+	// Nobody is in the way any more, but the run does not come about.
+	f.lifecycle("starting")
+	f.due(t, sc.ID)
+	shown(runDeferred, "준비되기를", first)
+	if got := f.row(t, sc.ID); got.LastSession != "" {
+		t.Errorf("the run that waits is said to have opened %q", got.LastSession)
+	}
+	f.lifecycle("stopped")
+	f.step(t)
+	shown(runFailed, "실행 중이 아니라", first)
+	f.lifecycle("running")
+	f.at(time.UnixMilli(f.row(t, sc.ID).Next).Add(25 * time.Hour))
+	f.step(t)
+	shown(runMissed, "", first)
+	if got := decoded[schedule](t, f.call(t, "PATCH", "/api/schedules/"+sc.ID, obj{"title": "이름"}), http.StatusOK); got.LastSession != first {
+		t.Errorf("the answer to an edit names %q", got.LastSession)
+	}
+	f.due(t, sc.ID)
+	shown(runQueued, "", "native~ses_new2")
+
+	// The Provider keeps its sessions somewhere else now: none of them is it.
+	if _, err := f.db.Exec("UPDATE prompt_schedules SET last_session='',ran=? WHERE id=?", storedKey("elsewhere", first), sc.ID); err != nil {
+		t.Fatal(err)
+	}
+	shown(runQueued, "", "")
+}
+
 func TestScheduleEndsByItself(t *testing.T) {
 	f := newAssignFixture(t)
 	sc := f.planned(t, obj{"maxRuns": 2})

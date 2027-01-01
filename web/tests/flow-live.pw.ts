@@ -9,13 +9,13 @@ import { openSessionMenu } from "./session-page";
 // scripts/flow-test.py, with a real OpenCode binary and a stand-in for GitHub.
 //
 // Runs only with EZ_CODE_TEST_FLOW=1 on the harness's isolated instance.
-// EZ_FLOW_LIVE says which Projects there are, one for each size, and what
-// their check and their CI say of the code; and a session for each size whose
-// work is ready to be committed. With EZ_FLOW_SCREENSHOTS set, desktop-*.png
-// and mobile-*.png are saved there.
+// EZ_FLOW_LIVE says which Projects there are, two for each size, and what
+// their check and their CI say of the code. With EZ_FLOW_SCREENSHOTS set,
+// desktop-*.png and mobile-*.png are saved there.
 
 interface Live {
   review: boolean;
+  model: string;
   file: string;
   /** What the check prints of the first go, and of the later ones. */
   wrong: string;
@@ -23,7 +23,8 @@ interface Live {
   /** What CI says of the second go. */
   says: string;
   projects: Record<"desktop" | "mobile", { id: string; name: string; repository: string }>;
-  sessions: Record<"desktop" | "mobile", string>;
+  /** Names of the Projects whose session starts on the new-session screen. */
+  lines: Record<"desktop" | "mobile", string>;
 }
 
 const shots = process.env.EZ_FLOW_SCREENSHOTS;
@@ -301,16 +302,31 @@ for (const [size, viewport] of [
     await look("17-conversation");
   });
 
-  test(`${size}: 대화 위의 한 줄이 알려 주는 대로 커밋에서 병합과 정리까지 간다`, async ({ page }) => {
+  test(`${size}: 새 Worktree에서 시작해, 대화 위의 한 줄이 알려 주는 대로 커밋에서 병합과 정리까지 간다`, async ({ page }) => {
     test.skip(process.env.EZ_CODE_TEST_FLOW !== "1", "Run scripts/test-stack flow");
     test.setTimeout(300_000);
     page.setDefaultTimeout(20_000);
     await page.setViewportSize(viewport);
-    const key = (JSON.parse(process.env.EZ_FLOW_LIVE!) as Live).sessions[size];
-    const { base } = await openPrivateBrowser(page);
-    await page.goto(`${base}/?session=${encodeURIComponent(key)}`);
+    const { lines, model } = JSON.parse(process.env.EZ_FLOW_LIVE!) as Live;
+    await openPrivateBrowser(page);
     const { dialog, press, close, look } = screens(page, size);
-    const pane = page.locator(`[data-session-key="${key}"]`);
+
+    // Written before there is a folder to work in, the message waits for what prepares the Worktree, and goes once.
+    await press("새 세션");
+    await page.getByRole("combobox", { name: "프로젝트 선택" }).selectOption({ label: lines[size] });
+    await page.getByRole("combobox", { name: "모델 선택" }).selectOption(model);
+    await page.getByRole("checkbox", { name: "새 Worktree에서 시작" }).check();
+    await page.getByRole("textbox", { name: "브랜치 이름" }).fill("feat/ten");
+    await page.getByRole("textbox", { name: "새 세션 첫 프롬프트" }).fill("한도를 열 개로 올려 줘.\n\nez-journey fix third");
+    await look("19-start");
+    await press("세션 시작 및 전송");
+    const pane = page.locator("[data-session-key]");
+    await expect(pane.locator("[data-queue-phase]")).toContainText("준비 명령이 끝나면 보냅니다", slow);
+    await expect(pane.locator("[data-session-title]")).toContainText(size === "desktop" ? "feat/ten" : "한도를 열 개로 올려 줘.");
+    await look("19-waits");
+    await expect(pane.locator("[data-message-id]").filter({ hasText: "한도를 열 개로 올려 줘." })).toHaveCount(1, slow);
+    await expect(pane.locator("[data-queue-phase]")).toHaveCount(0);
+
     const row = (of: string) => page.locator(`[data-flow-row="${of}"]`);
     const chip = pane.locator("[data-change-chip]");
     const entry = page.locator('[data-menu-id="step"]');
@@ -355,7 +371,7 @@ for (const [size, viewport] of [
     await follow("커밋 1 · PR 만들기", "PR");
     await press("PR 만들기", row("PR"));
     const pull = dialog("PR 만들기");
-    await expect(pull.getByLabel("제목", { exact: true })).toHaveValue("한도를 열 개로");
+    await expect(pull.getByLabel("제목", { exact: true })).toHaveValue("feat: 열 개까지 허용");
     await press("PR 만들기", pull);
     await expect(pull).toContainText("PR을 만들었습니다.", slow);
     await close(pull);

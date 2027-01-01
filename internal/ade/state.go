@@ -102,6 +102,7 @@ type State struct {
 	reviews         map[archiveKey]bool
 	nativeEventTest *nativeEventTestControl
 	managedTrees    *worktreeService
+	openings        joinedCalls[openedSession]
 	surfaces        *surfaceBroker
 	terminals       *terminalRegistry
 	watcher         *workspaceWatcher

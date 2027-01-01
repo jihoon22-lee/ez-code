@@ -2,6 +2,7 @@
 import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { componentFixture, project, type Call } from "../../../tests/component-fixture";
+import { newSessionDraftKey } from "../../lib/new-session-draft";
 import { useAppStore } from "../../store/app-store";
 import { useUI } from "../../store/ui-store";
 import { useWorkStore, type ListedTask } from "../../store/work";
@@ -62,6 +63,19 @@ it("makes nothing of an issue whose text could not be read", async () => {
   one = () => ({ item: { ...issue, body } });
   await click("다시 시도");
   await vi.waitFor(() => expect(button("작업으로 만들기").hasAttribute("disabled")).toBe(false));
+});
+
+it("starts nothing by itself: the issue goes after what was typed for a new session", async () => {
+  // Who answers is chosen on that screen: none has to run yet.
+  useAppStore.setState({ providers: [] });
+  useUI.getState().setDraft(newSessionDraftKey("p"), "먼저 재현해 줘");
+  await openIssue();
+  await vi.waitFor(() => expect(button("세션 시작").hasAttribute("disabled")).toBe(false));
+  await click("세션 시작");
+  const { mainView, draftProjectId, draftWorkspaceId, drafts } = useUI.getState();
+  expect([mainView, draftProjectId, draftWorkspaceId]).toEqual(["draft", "p", "w"]);
+  expect(drafts[newSessionDraftKey("p")]).toMatch(/^먼저 재현해 줘\n\n이슈 #12 ‘만료된 토큰이 남습니다’의 내용을 [^]*\n> 지워 주세요\./);
+  expect(calls.filter((c) => !c.url.includes("/github/"))).toEqual([]);
 });
 
 it("opens the dialog for a new pull request, and reads the list again after it", async () => {

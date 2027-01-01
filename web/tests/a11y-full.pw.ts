@@ -132,6 +132,7 @@ async function serveApp(page: Page, initialUI?: Record<string, unknown>) {
     if (path === "/api/attention") return route.fulfill({ json: { items: [], revision: 1 } });
     if (path === "/api/work/overview") return route.fulfill({ json: { projects: [], total: 0 } });
     if (path === "/api/tasks" || path === "/api/schedules") return route.fulfill({ json: { items: [], revision: 1 } });
+    if (path === "/api/presets") return route.fulfill({ json: [] });
     if (path === "/api/snippets") {
       return route.fulfill({
         json: {
@@ -633,6 +634,16 @@ test("WCAG 2.1 AA full-surface audit across KO, EN, High-Contrast on Desktop and
   await expect(page.getByRole("heading", { name: "전체 프로젝트" })).toBeVisible({ timeout: 20_000 });
   await auditWCAG(page, 4.5);
   await snap(page, "09-mobile-overview-ko");
+
+  // The new-session screen with all it can ask for, and back.
+  await page.getByRole("button", { name: "새 세션", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "새 세션 첫 프롬프트" })).toBeVisible();
+  await page.getByRole("checkbox", { name: "새 Worktree에서 시작" }).check();
+  await expect(page.getByRole("textbox", { name: "브랜치 이름" })).toBeVisible();
+  await auditWCAG(page, 4.5);
+  await snap(page, "09b-mobile-new-session-ko");
+  await page.getByRole("button", { name: "전체 프로젝트로 이동" }).click();
+  await expect(page.getByRole("heading", { name: "전체 프로젝트" })).toBeVisible();
 
   await page.getByRole("button", { name: "설정", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "설정" })).toBeVisible();

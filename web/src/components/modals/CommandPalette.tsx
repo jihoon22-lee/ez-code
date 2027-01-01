@@ -38,6 +38,7 @@ import { focusedTab } from "../../lib/pane-layout";
 import { getSessionForest } from "../../lib/session-forest";
 import type { Session } from "../../lib/types";
 import { useAppStore } from "../../store/app-store";
+import { startHere } from "../../store/start-from";
 import { useUI } from "../../store/ui-store";
 import { useOfferedTools, useToolsWorkspace } from "../../store/use-tools-workspace";
 import { reloadWork, useWork } from "../../store/work";
@@ -467,7 +468,7 @@ export function CommandPalette() {
               )}
 
               <Command.Group heading="빠른 작업" className={GROUP_HEADING_CLS}>
-                <CmdItem icon={<Plus size={14} />} label="새 에이전트 세션 즉시 시작" onSelect={() => run(() => openDraftSession())} />
+                <CmdItem icon={<Plus size={14} />} label="새 에이전트 세션 즉시 시작" onSelect={() => run(startHere)} />
                 <CmdItem icon={<FolderPlus size={14} />} label="프로젝트 등록" onSelect={() => run(() => setAddProjectOpen(true))} />
                 <CmdItem icon={<LayoutGrid size={14} />} label="전체 프로젝트" onSelect={() => run(openOverview)} />
                 <CmdItem icon={<Plus size={14} />} label="작업 추가" onSelect={() => run(() => setWorkDialog({ kind: "new" }))} />

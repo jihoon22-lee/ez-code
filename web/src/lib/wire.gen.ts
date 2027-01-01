@@ -1099,7 +1099,7 @@ export interface TaskAssignment {
   workspace?: string;
   /** Makes a Worktree of the Workspace for the new session. */
   worktree?: {
-    /** named after the task when left out */
+    /** left out, it gets the usual name */
     branch?: string;
   };
   /** what the user adds to the task */
@@ -1476,6 +1476,7 @@ export interface Schedule {
   lastAt: number;
   lastStatus: ScheduleStatus;
   lastDetail: string;
+  /** of the last result; without one, where the last message went (see show) */
   lastSession: string;
   /**
    * Task is the ID of the task that every run works on, and Text is then what

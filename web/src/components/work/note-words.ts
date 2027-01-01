@@ -15,6 +15,12 @@ export function noteEntryText(entry: Pick<TaskEntry, "kind" | "text">): string {
   return parts.length ? `${parts.join(", ")}을 바꿨습니다` : "메모를 바꿨습니다";
 }
 
+/** The first message of a session about the note. One that is pinned (`attached`) goes with it by itself. */
+export function promptOfNote(title: string, body: string, attached: boolean): string {
+  if (attached) return `고정 메모 ‘${title.trim()}’에 적은 일을 시작해 주세요.`;
+  return [title.trim(), body.trim()].filter(Boolean).join("\n\n");
+}
+
 /** Who wrote on a note last. That it was pinned is no writing. */
 export function lastWriting(note: Pick<Note, "history">): TaskEntry | undefined {
   return note.history.filter((e) => e.kind === "created" || (e.kind === "edited" && e.text !== "pinned")).at(-1);

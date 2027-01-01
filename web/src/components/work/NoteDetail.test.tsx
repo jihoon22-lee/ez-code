@@ -2,6 +2,7 @@
 import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { componentFixture, input, key, pending } from "../../../tests/component-fixture";
+import { newSessionDraftKey } from "../../lib/new-session-draft";
 import type { Note } from "../../lib/work";
 import { useAppStore } from "../../store/app-store";
 import { useUI } from "../../store/ui-store";
@@ -142,6 +143,27 @@ it("pins while the user writes and leaves the text alone", async () => {
   expect(document.querySelector('[role="alert"]')).toBeNull();
   await click("저장");
   expect(kept).toMatchObject({ pinned: true, body: "내 글" });
+});
+
+it("starts a session with what the note says on screen, or with its name alone when it goes along by itself", async () => {
+  const text = async () => {
+    await act(async () => useUI.getState().setDraft(newSessionDraftKey("p"), ""));
+    await click("이 메모로 세션 시작");
+    const { mainView, draftProjectId, drafts } = useUI.getState();
+    expect([mainView, draftProjectId]).toEqual(["draft", "p"]);
+    return drafts[newSessionDraftKey("p")];
+  };
+  await show("n1");
+  expect(await text()).toBe("규칙\n\n첫 글");
+  await elsewhere({ pinned: true });
+  expect(await text()).toBe("고정 메모 ‘규칙’에 적은 일을 시작해 주세요.");
+  // The Daemon sends along what is saved, and not what is typed here.
+  await click("쓰기");
+  await input(field("메모 내용"), "새 글");
+  expect(await text()).toBe("규칙\n\n새 글");
+  expect(writes()).toEqual([]);
+  await show("");
+  expect(button("이 메모로 세션 시작")).toBeUndefined();
 });
 
 it("goes on in the same field when a new note is saved, with what was typed meanwhile", async () => {

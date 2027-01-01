@@ -88,7 +88,7 @@ const CASES: Record<ActionName, { args: unknown[]; changes: string[]; updates: n
 
   openOverview: { args: [], changes: ["mobileNavOpen", "mobileToolsOpen", "mainView", "attentionOpen"], updates: 1, stores: true },
   openCollection: { args: ["review"], changes: ["mobileNavOpen", "mobileToolsOpen", "mainView", "collection", "attentionOpen"], updates: 1, stores: true },
-  openDraftSession: { args: ["p1", "w2"], changes: ["mobileNavOpen", "mobileToolsOpen", "mainView", "draftProjectId", "draftWorkspaceId", "attentionOpen"], updates: 1, stores: true },
+  openDraftSession: { args: ["p1", "w2", 0], changes: ["mobileNavOpen", "mobileToolsOpen", "mainView", "draftProjectId", "draftWorkspaceId", "draftRound", "draftAsked", "attentionOpen"], updates: 1, stores: true },
   openProviders: { args: [], changes: ["mobileNavOpen", "mobileToolsOpen", "mainView", "settingsOpen", "attentionOpen"], updates: 1, stores: true },
   editProvider: { args: ["oc"], changes: ["mobileNavOpen", "mobileToolsOpen", "mainView", "providerEdit", "settingsOpen", "attentionOpen"], updates: 1, stores: true },
   openUsage: { args: [], changes: ["mobileNavOpen", "mobileToolsOpen", "mainView", "attentionOpen"], updates: 1, stores: true },

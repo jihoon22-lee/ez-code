@@ -28,12 +28,14 @@ export function FlowCard({ workspace, session, task: id }: { workspace: string; 
   const target = useUI((s) => (s.flowTarget?.workspace === workspace && s.flowTarget.card === id ? s.flowTarget : null));
   useEffect(() => {
     if (!target || !flow) return;
-    useUI.getState().clearFlowTarget();
     const row = (name: string) => list.current?.querySelector<HTMLElement>(`[data-flow-row="${name}"]`);
-    // The row of a pull request that was just made may still be on its way.
-    const at = row(target.row) ?? row("PR");
-    if (at) pointOut(at);
-  }, [target, flow]);
+    const at = row(target.row);
+    // What a pull request that was just made brings comes with the read that is on its way.
+    if (!at && loading) return;
+    useUI.getState().clearFlowTarget();
+    const shown = at ?? row("PR");
+    if (shown) pointOut(shown);
+  }, [target, flow, loading]);
   const again = () => void workspaceFlow.reload(workspace);
 
   if (!project) return null;

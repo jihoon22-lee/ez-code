@@ -143,6 +143,35 @@ test("an open menu keeps its entries under the pointer, whatever ends meanwhile"
   await context.close();
 });
 
+test("a menu is gone once an entry is chosen, and opened again it says how things stand now", async ({ browser }) => {
+  const { context, page } = await openScreen(browser, made(), { ready: "이번만 허용", motion: true });
+  await page.getByRole("button", { name: "전체 프로젝트로 이동" }).click();
+  await expect(page.locator('[role="main"] [data-open-session]').first()).toBeVisible();
+  // Chosen before the animation that opens the menu has begun, which no hand
+  // can do each time: all of it happens here between two frames.
+  const said = await page.evaluate(async () => {
+    const row = document.querySelector('[role="main"] [data-open-session]')!;
+    const at = row.getBoundingClientRect();
+    const menu = () => document.querySelector('[role="menu"]');
+    const until = async (there: () => boolean) => {
+      for (let i = 0; i < 200 && !there(); i++) await null;
+    };
+    const open = async () => {
+      row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: at.left + 60, clientY: at.top + 10 }));
+      await until(() => menu()?.getAttribute("data-state") === "open" && getComputedStyle(menu()!).animationName === "ez-pop-in");
+      return menu()?.querySelector<HTMLElement>('[data-menu-id="pin"]');
+    };
+    const pin = await open();
+    const first = pin?.textContent;
+    pin?.click();
+    await until(() => !menu());
+    const left = menu()?.getAttribute("data-state") ?? "gone";
+    return [first, left, (await open())?.textContent];
+  });
+  expect(said).toEqual(["고정 해제", "gone", "상단 고정"]);
+  await context.close();
+});
+
 test("the keyboard alone folds a Project, starts a session, opens a menu and searches", async ({ browser }) => {
   const { context, page } = await openScreen(browser, made(), { ready: "이번만 허용" });
   const focused = () => page.evaluate(() => {

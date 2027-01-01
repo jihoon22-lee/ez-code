@@ -184,6 +184,11 @@ async function removeSchedule(page: Page, base: string, id: string) {
   expect(res.status(), `DELETE /api/schedules/${id}`).toBe(204);
 }
 
+/** The open 예약 screen hears of a change made here only when it reads the list again, every 15 seconds: ask for it now. */
+async function readAgain(page: Page) {
+  await page.getByRole("button", { name: "새로고침", exact: true }).click();
+}
+
 /** A new idle session of the live session's Provider, in its workspace. */
 async function openSession(page: Page, base: string, s: LiveSession, title: string): Promise<string> {
   const res = await page.request.post(`${base}/api/sessions`, {
@@ -255,7 +260,9 @@ test.describe("예약", () => {
     const one = card(firstName);
     await expect(one).toBeVisible({ timeout: 15_000 });
     await expect(field(one, "repeat")).toHaveText(`매일 ${time}`);
-    await expect(field(one, "target")).toHaveText(`세션 · ${first.title}`);
+    await expect(field(one, "target")).toHaveText(/^기존 세션 · /);
+    await expect(field(one, "session")).toContainText(first.title);
+    await expect(field(one, "last-session")).toHaveCount(0);
     await expect(field(one, "next").locator("time")).toBeVisible();
     await expect(field(one, "last")).toHaveText("아직 실행하지 않음");
     await shot(page, "schedule-list-desktop");
@@ -324,6 +331,25 @@ test.describe("예약", () => {
     // The due time is the weekly one still: 지금 실행 does not move it.
     await expect(one.getByRole("switch", { name: "예약 끄기" })).toHaveAttribute("aria-checked", "true");
 
+    // A schedule of new sessions leads to the one it opened last, and says what that came to.
+    const opensName = "새 세션을 여는 예약";
+    const opens = await makeSchedule(page, base, { project: first.project, workspace: first.workspace, provider: first.provider, agent: "build", model: "fixture/local", title: opensName, text: "한 줄로 답해 줘.", repeat: "daily", minute: minuteOf(time) });
+    await readAgain(page);
+    const opener = card(opensName);
+    await expect(field(opener, "last")).toHaveText("아직 실행하지 않음", { timeout: 15_000 });
+    await expect(field(opener, "last-session")).toHaveCount(0);
+    await opener.getByRole("button", { name: "지금 실행", exact: true }).click();
+    await expect(field(opener, "last-session")).toContainText(opensName, { timeout: 30_000 });
+    await expect(field(opener, "last-session")).toContainText("확인할 결과", { timeout: 60_000 });
+    await shot(page, "schedule-last-session-desktop");
+    await field(opener, "last-session").getByRole("button").click();
+    await expect(page.locator('[data-tab-key] [role="tab"][aria-selected="true"]')).toContainText(opensName);
+    await expect(page.locator("[data-message-id]").filter({ hasText: "한 줄로 답해 줘." })).toHaveCount(1);
+    await mainViews(page).getByRole("button", { name: "예약", exact: true }).click();
+    await removeSchedule(page, base, opens);
+    await readAgain(page);
+    await expect(opener).toHaveCount(0, { timeout: 15_000 });
+
     // The second version's session: 예약 만들기 from its sidebar menu opens the dialog for it.
     await searchList(page, second.title);
     const row = page.locator(`[data-sidebar-session="${second.key}"]`);
@@ -341,7 +367,7 @@ test.describe("예약", () => {
     const two = card(secondName);
     await expect(two).toBeVisible({ timeout: 15_000 });
     await expect(field(two, "repeat")).toHaveText(`매일 ${time}`);
-    await expect(field(two, "target")).toHaveText(`세션 · ${second.title}`);
+    await expect(field(two, "session")).toContainText(second.title);
     await expect(list.getByRole("listitem")).toHaveCount(2);
 
     // A phone: one column, nothing wider than the screen.
@@ -446,7 +472,7 @@ test.describe("예약", () => {
     await fixSave.click();
     await expect(fix).toHaveCount(0, { timeout: 15_000 });
     await expect(field(noticed, "attention")).toHaveCount(0, { timeout: 15_000 });
-    await expect(field(noticed, "target")).toHaveText(`세션 · ${first.title}`);
+    await expect(field(noticed, "session")).toContainText(first.title);
     await page.setViewportSize({ width: 1440, height: 900 });
     await expect(bell).toHaveAccessibleName("응답 필요 (0건)", { timeout: 15_000 });
     await removeSchedule(page, base, noticeId);
@@ -476,7 +502,7 @@ test.describe("예약", () => {
         [{ width: 390, height: 844 }, "mobile"],
       ] as const) {
         await page.setViewportSize(size);
-        await page.getByRole("button", { name: "새로고침", exact: true }).click();
+        await readAgain(page);
         await expect(card(stoppedName)).toBeVisible({ timeout: 15_000 });
         await card(stoppedName).getByRole("button", { name: "편집", exact: true }).click();
         const stale = page.getByRole("dialog", { name: "예약 편집" });
