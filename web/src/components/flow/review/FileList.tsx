@@ -91,7 +91,7 @@ const FileRow = memo(function FileRow({ file, active, comments, onSelect, onStag
         title={path}
         aria-current={active || undefined}
         onClick={() => onSelect(file)}
-        className="flex min-h-7 min-w-0 flex-1 cursor-pointer items-center gap-1.5 px-2 text-left pointer-coarse:min-h-11 -outline-offset-2"
+        className="flex min-h-[28px] min-w-0 flex-1 cursor-pointer items-center gap-1.5 px-2 text-left pointer-coarse:min-h-[44px] -outline-offset-2"
       >
         <span className={cn("max-w-full truncate font-mono", active ? "text-text" : "text-dim")}>{path.slice(cut)}</span>
         <span className="min-w-0 flex-1 truncate font-mono text-faint">{path.slice(0, Math.max(0, cut - 1))}</span>
@@ -115,7 +115,8 @@ const FileRow = memo(function FileRow({ file, active, comments, onSelect, onStag
           aria-label={`${path} ${side === "staged" ? "스테이징 해제" : "스테이지"}`}
           title={side === "staged" ? "스테이징 해제" : "파일 스테이지"}
           onClick={() => onStage(path, side === "staged" ? "unstage" : "stage")}
-          className="h-6 w-6"
+          size="24"
+          className="pointer-coarse:w-[44px]"
         >
           {side === "staged" ? <Minus size={12} /> : <Plus size={12} />}
         </IconButton>

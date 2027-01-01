@@ -124,7 +124,7 @@ export function NativeAutomationsSection({
             aria-label="Provider 선택"
             value={providerId}
             onChange={(e) => setProviderId(e.target.value)}
-            className="h-8 text-12 w-auto min-w-[140px] max-w-full"
+            className="w-auto min-w-[140px] max-w-full"
           >
             {providers.map((p) => (
               <option key={p.id} value={p.id}>
@@ -136,7 +136,7 @@ export function NativeAutomationsSection({
             aria-label="프로젝트 선택"
             value={selectedProject?.id ?? ""}
             onChange={(e) => setProjectId(e.target.value)}
-            className="h-8 text-12 w-auto min-w-[140px] max-w-full"
+            className="w-auto min-w-[140px] max-w-full"
           >
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
@@ -149,7 +149,7 @@ export function NativeAutomationsSection({
               aria-label="작업 경로 선택"
               value={workspaceId}
               onChange={(e) => setWorkspaceId(e.target.value)}
-              className="h-8 text-12 w-auto min-w-[140px] max-w-full"
+              className="w-auto min-w-[140px] max-w-full"
             >
               {workspaces.map((w) => (
                 <option key={w.id} value={w.id}>

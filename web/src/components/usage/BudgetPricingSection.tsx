@@ -6,7 +6,7 @@ import { cn } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
 import { useBudget, type BudgetStatus, type BudgetPeriodStatus } from "../../store/budget";
 import { toast } from "../../store/toast-store";
-import { Badge, Button, Input, Switch } from "../../ui/primitives";
+import { Badge, Button, Input, Select, Switch } from "../../ui/primitives";
 import { LocalPricing } from "./LocalPricing";
 
 function PeriodBar({ label, period, warnPct }: { label: string; period: BudgetPeriodStatus; warnPct: number }) {
@@ -133,11 +133,11 @@ export function BudgetPricingSection({ scope = "global", selected = [] }: { scop
           <Coins size={15} className="shrink-0 text-accent" />
           <span className="break-all">개인 지출 예산 · {label}</span>
         </h2>
-        <select aria-label="예산 적용 범위" className="h-8 max-w-full rounded border border-border bg-panel2 px-2 text-12"
+        <Select aria-label="예산 적용 범위" className="max-w-full"
           value={target} onChange={(e) => select(e.target.value)}>
           <option value="global">전체 프로젝트</option>
           {projects.map((p) => <option key={p.id} value={p.id}>{p.name} · {p.directory}</option>)}
-        </select>
+        </Select>
       </div>
       <p className="break-all text-12 text-dim">
         {target === "global"
@@ -194,7 +194,7 @@ export function BudgetPricingSection({ scope = "global", selected = [] }: { scop
                   <span>{title}</span>
                   <Input type="number" required min={field === "warn" ? 10 : 0} max={field === "warn" ? 99 : 1_000_000}
                     step={field === "warn" ? 1 : "any"} value={draft[field]} disabled={saving === target}
-                    onChange={(e) => updateDraft({ ...draft, [field]: e.target.value })} className="h-8 font-mono" />
+                    onChange={(e) => updateDraft({ ...draft, [field]: e.target.value })} className="font-mono" />
                 </label>
               ))}
           </div>

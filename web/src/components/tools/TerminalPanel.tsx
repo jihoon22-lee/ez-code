@@ -1201,7 +1201,7 @@ function WorkspaceTerminals({ workspaceId, dockedBottom, quoteSessionKey }: Term
   return (
     <div ref={rootRef} className="@container/term flex flex-col h-full min-h-0 bg-term">
       {/* Persistent Terminal Tab Strip */}
-      <div className="h-9 px-2 bg-panel border-b border-border flex items-center justify-between gap-2 shrink-0">
+      <div className="h-36px pointer-coarse:h-[44px] px-2 bg-panel border-b border-border flex items-center justify-between gap-2 shrink-0">
         {/* Only the tabs scroll: "새 터미널" stays pinned at the end of the strip. */}
         <div className="flex items-center gap-1 min-w-0 flex-1">
         <div
@@ -1225,7 +1225,7 @@ function WorkspaceTerminals({ workspaceId, dockedBottom, quoteSessionKey }: Term
                   if (e.button === 1) requestClose(t.id);
                 }}
                 className={cn(
-                  "inline-flex items-center gap-1.5 h-6.5 pl-2 pr-1 rounded border text-12 shrink-0",
+                  "inline-flex items-center gap-1.5 h-24px pointer-coarse:h-36px pl-2 pr-1 rounded border text-12 shrink-0",
                   activeId === t.id
                     ? "bg-panel2 border-accent/45 text-text font-medium"
                     : "bg-transparent border-transparent text-dim hover:bg-panel2/60",
@@ -1242,7 +1242,7 @@ function WorkspaceTerminals({ workspaceId, dockedBottom, quoteSessionKey }: Term
                   type="button"
                   aria-label={`터미널 ${idx + 1} 닫기`}
                   onClick={() => requestClose(t.id)}
-                  className="h-5 w-5 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0"
+                  className="size-[18px] pointer-coarse:size-32px inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0"
                 >
                   <X size={11} />
                 </button>
@@ -1251,7 +1251,7 @@ function WorkspaceTerminals({ workspaceId, dockedBottom, quoteSessionKey }: Term
                     items={terminalMenu(t)}
                     header={terminalHeader(t, idx)}
                     trigger={
-                      <button type="button" aria-label={`터미널 ${idx + 1} 메뉴`} className="h-8 w-7 inline-flex items-center justify-center rounded text-faint hover:text-text cursor-pointer">
+                      <button type="button" aria-label={`터미널 ${idx + 1} 메뉴`} className="size-32px inline-flex items-center justify-center rounded text-faint hover:text-text cursor-pointer">
                         <MoreHorizontal size={12} />
                       </button>
                     }
@@ -1369,7 +1369,7 @@ function WorkspaceTerminals({ workspaceId, dockedBottom, quoteSessionKey }: Term
                   h?.sendInput(k.seq);
                   h?.focus();
                 }}
-                className="px-2.5 h-8 rounded bg-panel2 border border-border text-12 font-mono text-text active:bg-accent/20 shrink-0 cursor-pointer"
+                className="touch-hit min-w-[44px] px-2.5 h-36px rounded bg-panel2 border border-border text-12 font-mono text-text active:bg-accent/20 shrink-0 cursor-pointer"
               >
                 {k.label}
               </button>

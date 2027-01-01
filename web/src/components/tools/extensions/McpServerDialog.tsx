@@ -17,7 +17,7 @@ import {
 import { providerPath, sendWithConfirmation, type AskImpact } from "../../../lib/extensions-api";
 import { cn } from "../../../lib/utils";
 import { Modal } from "../../../ui/dialog";
-import { Button, Input } from "../../../ui/primitives";
+import { Button, IconButton, Input } from "../../../ui/primitives";
 import { McpToolList } from "./McpToolList";
 
 /** Changes that ask first while sessions run. */
@@ -247,7 +247,7 @@ export function McpServerDialog({
                     onChange={(e) => updateRow(i, { key: e.target.value.trim() })}
                     placeholder={form.type === "local" ? "API_TOKEN" : "Authorization"}
                     aria-label={`${i + 1}번째 이름`}
-                    className="font-mono text-12"
+                    className="font-mono"
                   />
                 </div>
                 <div className="min-w-0 flex-1">
@@ -258,17 +258,12 @@ export function McpServerDialog({
                     onChange={(e) => updateRow(i, { value: e.target.value })}
                     placeholder={row.stored ? "저장된 값 유지" : "값"}
                     aria-label={`${i + 1}번째 값`}
-                    className="font-mono text-12"
+                    className="font-mono"
                   />
                 </div>
-                <button
-                  type="button"
-                  aria-label={`${row.key || `${i + 1}번째`} 삭제`}
-                  onClick={() => update({ [rowsKey]: rows.filter((_, j) => j !== i) } as Partial<McpForm>)}
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-faint hover:bg-panel2 hover:text-danger cursor-pointer"
-                >
+                <IconButton danger aria-label={`${row.key || `${i + 1}번째`} 삭제`} onClick={() => update({ [rowsKey]: rows.filter((_, j) => j !== i) } as Partial<McpForm>)}>
                   <X size={14} />
-                </button>
+                </IconButton>
               </div>
               {show(`row${i}`) && <p className="text-12 text-danger">{show(`row${i}`)}</p>}
             </div>

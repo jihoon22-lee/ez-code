@@ -103,7 +103,7 @@ import { useUI } from "../store/ui-store";
 import { afterMenu } from "../ui/action-menu";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { DialogRoot } from "../ui/dialog";
-import { Button } from "../ui/primitives";
+import { Button, IconButton } from "../ui/primitives";
 import { AttentionCard } from "./AttentionCard";
 import { ProgressLine } from "./ProgressLine";
 import { CardPlace, CardSightsContext, RequestJump } from "./RequestJump";
@@ -1465,32 +1465,17 @@ export function ChatPane({
                   : `${(searchCursor % searchMatchIndices.length) + 1}/${searchMatchIndices.length}`}
               </span>
             )}
-            <button
-              type="button"
-              disabled={searchMatchIndices.length === 0}
-              onClick={() => jumpToSearchMatch(searchCursor - 1)}
-              aria-label="이전 일치 항목"
-              className="h-7 w-7 inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel2 disabled:opacity-30 cursor-pointer"
-            >
-              <ChevronUp size={13} />
-            </button>
-            <button
-              type="button"
-              disabled={searchMatchIndices.length === 0}
-              onClick={() => jumpToSearchMatch(searchCursor + 1)}
-              aria-label="다음 일치 항목"
-              className="h-7 w-7 inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel2 disabled:opacity-30 cursor-pointer"
-            >
-              <ChevronDown size={13} />
-            </button>
-            <button
-              type="button"
-              onClick={closeSearch}
-              aria-label="검색 닫기"
-              className="h-7 w-7 inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel2 cursor-pointer"
-            >
-              <X size={13} />
-            </button>
+            <div className="flex shrink-0 items-center gap-0.5 max-md:gap-4 pointer-coarse:gap-4">
+              <IconButton size="bar" disabled={searchMatchIndices.length === 0} onClick={() => jumpToSearchMatch(searchCursor - 1)} aria-label="이전 일치 항목">
+                <ChevronUp size={13} />
+              </IconButton>
+              <IconButton size="bar" disabled={searchMatchIndices.length === 0} onClick={() => jumpToSearchMatch(searchCursor + 1)} aria-label="다음 일치 항목">
+                <ChevronDown size={13} />
+              </IconButton>
+              <IconButton size="bar" onClick={closeSearch} aria-label="검색 닫기">
+                <X size={13} />
+              </IconButton>
+            </div>
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-12 text-dim">
             <span role="status">{partialSearch ? "불러온 본문에서 검색" : "대화 본문에서 검색"}{olderCursor ? " · 이전 기록 남음" : partialSearch ? " · 일부 내용 미확인" : " · 처음까지 확인"}</span>
@@ -1849,7 +1834,7 @@ function ImageLightbox({
           <DialogPrimitive.Title className="sr-only">첨부 이미지 미리보기</DialogPrimitive.Title>
           <DialogPrimitive.Close
             aria-label="닫기"
-            className="absolute top-4 right-4 h-9 w-9 rounded-full bg-panel border border-border2 text-text flex items-center justify-center cursor-pointer"
+            className="touch-hit absolute top-4 right-4 size-36px rounded-full bg-panel border border-border2 text-text flex items-center justify-center cursor-pointer"
           >
             <X size={16} />
           </DialogPrimitive.Close>

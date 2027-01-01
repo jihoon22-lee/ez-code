@@ -116,7 +116,7 @@ export function WorkView() {
                     setWorkTab(t.id);
                   }}
                   className={cn(
-                    "flex-1 @3xl/work:flex-none inline-flex items-center justify-center gap-1.5 h-9 px-2.5 border-b-2 text-13 font-medium cursor-pointer transition-colors -outline-offset-2 whitespace-nowrap",
+                    "flex-1 @3xl/work:flex-none inline-flex items-center justify-center gap-1.5 h-36px pointer-coarse:h-[44px] px-2.5 border-b-2 text-13 font-medium cursor-pointer transition-colors -outline-offset-2 whitespace-nowrap",
                     tab === t.id ? "border-accent text-text" : "border-transparent text-dim hover:text-text",
                   )}
                 >
@@ -150,7 +150,7 @@ export function WorkView() {
                   }}
                 />
                 {query && (
-                  <button type="button" aria-label="검색어 지우기" onClick={() => setQuery("")} className="touch-hit absolute right-1.5 top-1/2 -translate-y-1/2 h-6 w-6 inline-flex items-center justify-center text-faint hover:text-text cursor-pointer">
+                  <button type="button" aria-label="검색어 지우기" onClick={() => setQuery("")} className="touch-hit absolute right-1.5 top-1/2 -translate-y-1/2 size-24px inline-flex items-center justify-center text-faint hover:text-text cursor-pointer">
                     <X size={13} />
                   </button>
                 )}

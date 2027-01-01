@@ -218,7 +218,7 @@ export function AddProjectModal() {
               type="button"
               onClick={() => { setTab(t.id); setError(""); setTrust(false); setWide(""); }}
               className={cn(
-                "flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 h-7.5 rounded-md text-12 font-medium cursor-pointer transition-colors whitespace-nowrap",
+                "flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 h-24px max-md:h-32px pointer-coarse:h-32px rounded-md text-12 font-medium cursor-pointer transition-colors whitespace-nowrap",
                 tab === t.id ? "bg-panel text-text border border-border2 shadow-xs" : "text-dim hover:text-text",
               )}
             >
@@ -335,7 +335,6 @@ export function AddProjectModal() {
                   disabled={busy}
                   onChange={(e) => setImportQuery(e.target.value)}
                   placeholder="세션 제목 검색…"
-                  className="h-8 text-12"
                 />
                 <Button type="submit" variant="secondary" disabled={busy || loadingImport}>
                   <Search size={13} /> 조회

@@ -78,7 +78,7 @@ function Row({ project, tree, actions }: { project: string; tree: ProjectWorktre
           <span className="min-w-0 truncate font-mono" title={directory}>
             {directory}
           </span>
-          <IconButton aria-label={`${worktreeName(tree)} 경로 복사`} title="경로 복사" className="h-6 w-6" onClick={() => void copyText(directory, "경로를")}>
+          <IconButton aria-label={`${worktreeName(tree)} 경로 복사`} title="경로 복사" size="24" onClick={() => void copyText(directory, "경로를")}>
             <Copy size={11} aria-hidden />
           </IconButton>
         </p>

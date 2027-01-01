@@ -63,7 +63,7 @@ export function CriteriaInput({ lines, onChange, disabled }: { lines: readonly s
                 make(edit);
               }}
             />
-            <IconButton aria-label={`완료 조건 ${i + 1} 지우기`} className="h-7 w-7" disabled={disabled} onClick={() => make(dropLine(lines, i))}>
+            <IconButton aria-label={`완료 조건 ${i + 1} 지우기`} disabled={disabled} onClick={() => make(dropLine(lines, i))}>
               <X size={13} />
             </IconButton>
           </li>

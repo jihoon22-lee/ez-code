@@ -41,7 +41,7 @@ export function WorkCalendar({ project }: { project: string }) {
     <div className="@container/calendar">
       <div className="px-4 @2xl/calendar:px-6 py-4 space-y-3">
         <div className="flex items-center gap-1">
-          <h2 id="calendar-month" aria-live="polite" className="mr-auto text-16 font-semibold text-text tabular-nums">
+          <h2 id="calendar-month" aria-live="polite" className="mr-auto text-14 font-semibold text-text tabular-nums">
             {Number(month.slice(0, 4))}년 {Number(month.slice(5))}월
           </h2>
           <IconButton aria-label="이전 달" onClick={() => setDay(addMonths(day, -1))}>

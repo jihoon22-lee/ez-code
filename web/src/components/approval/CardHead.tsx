@@ -1,3 +1,4 @@
+import { use } from "react";
 import { Elapsed } from "../../ui/elapsed";
 import type { MessageKey } from "../../lib/i18n";
 import type { AttentionItem } from "../../lib/types";
@@ -5,6 +6,7 @@ import { useT } from "../../lib/use-t";
 import { useAppStore } from "../../store/app-store";
 import { Button } from "../../ui/primitives";
 import { useSessionTitle } from "../SessionRow";
+import { CardMenu } from "./card-menu";
 
 /** The edge of a card that waits for an answer. */
 export const WAITING_EDGE = "border-status-input/45";
@@ -38,6 +40,7 @@ export function CardHead({ item, inline, titleId, title, does, onOpenSession }: 
   onOpenSession?: () => void;
 }) {
   const { t } = useT();
+  const menu = use(CardMenu);
   const waits = isWaiting(item);
   return (
     <div className="flex items-start gap-3">
@@ -53,10 +56,11 @@ export function CardHead({ item, inline, titleId, title, does, onOpenSession }: 
         </div>
       </div>
       {!inline && onOpenSession && (
-        <Button size="24" variant="ghost" data-open-session={item.session} onClick={onOpenSession}>
+        <Button size="24" variant="ghost" className="touch-hit" data-open-session={item.session} onClick={onOpenSession}>
           {t("approval.openSession")}
         </Button>
       )}
+      {menu}
     </div>
   );
 }

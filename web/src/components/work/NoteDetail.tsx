@@ -250,7 +250,7 @@ function Mode({ on, onClick, children }: { on: boolean; onClick: () => void; chi
       type="button"
       aria-pressed={on}
       onClick={onClick}
-      className={cn("touch-hit h-7 px-2.5 rounded-md text-13 cursor-pointer transition-colors", on ? "bg-panel3 text-text font-medium" : "text-dim hover:text-text hover:bg-panel2")}
+      className={cn("touch-hit h-24px px-2.5 rounded-md text-13 cursor-pointer transition-colors", on ? "bg-panel3 text-text font-medium" : "text-dim hover:text-text hover:bg-panel2")}
     >
       {children}
     </button>

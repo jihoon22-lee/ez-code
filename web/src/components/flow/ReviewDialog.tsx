@@ -187,7 +187,7 @@ export function ReviewDialog({ workspace, session, since, card, onClose }: { wor
                   title={file?.path}
                   aria-expanded={listOpen}
                   onClick={() => setListOpen(!listOpen)}
-                  className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-1.5 px-2 text-left text-13"
+                  className="flex min-h-[44px] min-w-0 flex-1 cursor-pointer items-center gap-1.5 px-2 text-left text-13"
                 >
                   <ChevronDown size={14} className={cn("shrink-0 text-dim transition-transform", listOpen && "rotate-180")} aria-hidden />
                   <span className={cn("truncate text-text", file && "font-mono")}>{file ? file.path.slice(file.path.lastIndexOf("/") + 1) : "파일과 코멘트"}</span>

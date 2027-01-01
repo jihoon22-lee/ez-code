@@ -157,7 +157,7 @@ function ReferencePickerModal({
               aria-selected={tab === t}
               onClick={() => setTab(t)}
               className={cn(
-                "inline-flex items-center gap-1 px-2.5 h-7 rounded-md border text-12 cursor-pointer",
+                "inline-flex items-center gap-1 px-2.5 h-24px max-md:h-32px pointer-coarse:h-32px rounded-md border text-12 cursor-pointer",
                 tab === t ? "bg-accent/15 border-accent/45 text-accent font-medium" : "bg-panel2 border-border text-dim hover:text-text",
               )}
             >

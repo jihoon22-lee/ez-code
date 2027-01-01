@@ -10,6 +10,7 @@ import {
 import type { UsageSummary } from "../../lib/usage-api";
 import { bucketLabel, change, daysBetween, modelLabel, previousComparable, shortModel } from "../../lib/usage-model";
 import { cn } from "../../lib/utils";
+import { SEGMENT } from "./segment";
 
 type CompareBy = "model" | "provider" | "provider_model";
 type TrendMetric = "tokPerSec" | "ttft";
@@ -26,7 +27,7 @@ function ToggleGroup<T extends string>({
   options: { id: T; label: string }[];
 }) {
   return (
-    <div role="group" aria-label={label} className="inline-flex shrink-0 items-center rounded-lg border border-border bg-bg p-0.5">
+    <div role="group" aria-label={label} className="inline-flex shrink-0 items-center rounded-lg border border-border bg-bg p-[3px]">
       {options.map((opt) => {
         const active = opt.id === value;
         return (
@@ -36,7 +37,7 @@ function ToggleGroup<T extends string>({
             aria-pressed={active}
             onClick={() => onChange(opt.id)}
             className={cn(
-              "h-7 whitespace-nowrap rounded-md px-2.5 text-12 font-medium transition-colors cursor-pointer",
+              SEGMENT,
               active ? "bg-panel2 text-text shadow-xs ring-1 ring-border2" : "text-dim hover:text-text",
             )}
           >
@@ -253,7 +254,7 @@ export function PerformanceSection({ summary }: { summary: UsageSummary }) {
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Gauge size={15} className="text-accent shrink-0" />
-          <h2 className="text-16 font-semibold text-text">성능 지표</h2>
+          <h2 className="text-14 font-semibold text-text">성능 지표</h2>
           <span className="text-12 text-faint">
             {(perf.liveTurns ?? 0) > 0
               ? `실측 ${perf.liveTurns}턴 · 전체 측정 ${perf.timedTurns ?? 0}턴`

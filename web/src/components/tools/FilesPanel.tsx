@@ -34,7 +34,7 @@ import { useUI } from "../../store/ui-store";
 import { ActionMenu, afterMenu, ContextMenuArea } from "../../ui/action-menu";
 import { Modal } from "../../ui/dialog";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
-import { Button, Input } from "../../ui/primitives";
+import { Button, IconButton, Input } from "../../ui/primitives";
 import { EditorTabs, type OpenEditorTab } from "./EditorTabs";
 import { findEditorMatches, type EditorSearchMatch } from "./editor-search";
 import { fileEditBlock } from "./files-state";
@@ -537,7 +537,7 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
           {
             "&": {
               height: "100%",
-              fontSize: "12.5px",
+              fontSize: "13px",
               fontFamily: "var(--font-mono)",
               backgroundColor: "var(--color-code-bg)",
               color: "var(--color-text)",
@@ -1020,58 +1020,48 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
           <div className="flex items-center gap-1.5">
             <div className="relative flex-1">
               <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-faint pointer-events-none" />
-              <input
+              <Input
                 aria-label={searchMode === "name" ? "파일명 검색" : "파일 내용 검색"}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={searchMode === "name" ? "파일명 검색…" : "파일 내용 검색…"}
-                className="w-full h-7.5 pl-7 pr-6 rounded-md bg-bg border border-border text-12 text-text placeholder:text-faint focus:border-accent outline-none"
+                className="pl-7.5 pr-8"
               />
               {query && (
                 <button
                   type="button"
                   aria-label="검색어 지우기"
                   onClick={() => setQuery("")}
-                  className="absolute right-1.5 top-1/2 -translate-y-1/2 text-faint hover:text-text cursor-pointer"
+                  className="touch-hit absolute right-1 top-1/2 -translate-y-1/2 size-24px inline-flex items-center justify-center text-faint hover:text-text cursor-pointer"
                 >
                   <X size={12} />
                 </button>
               )}
             </div>
-            <div className="inline-flex rounded-md border border-border bg-bg p-0.5 text-12 shrink-0">
+            <div className="inline-flex rounded-md border border-border bg-bg p-[3px] text-12 shrink-0">
               <button
                 type="button"
                 onClick={() => setSearchMode("name")}
-                className={cn("px-2 py-0.5 rounded cursor-pointer", searchMode === "name" ? "bg-panel2 text-text font-medium" : "text-dim")}
+                className={cn("h-24px px-2 rounded cursor-pointer", searchMode === "name" ? "bg-panel2 text-text font-medium" : "text-dim")}
               >
                 파일
               </button>
               <button
                 type="button"
                 onClick={() => setSearchMode("text")}
-                className={cn("px-2 py-0.5 rounded cursor-pointer", searchMode === "text" ? "bg-panel2 text-text font-medium" : "text-dim")}
+                className={cn("h-24px px-2 rounded cursor-pointer", searchMode === "text" ? "bg-panel2 text-text font-medium" : "text-dim")}
               >
                 내용
               </button>
             </div>
-            <button
-              type="button"
-              title="새 파일 만들기"
-              aria-label="새 파일"
-              onClick={() => { setCreateMode("file"); setCreatePath(""); }}
-              className="h-7.5 w-7.5 inline-flex items-center justify-center rounded-md border border-border bg-bg text-dim hover:text-text hover:bg-panel2 cursor-pointer shrink-0"
-            >
-              <FilePlus2 size={13} />
-            </button>
-            <button
-              type="button"
-              title="새 폴더 만들기"
-              aria-label="새 폴더"
-              onClick={() => { setCreateMode("directory"); setCreatePath(""); }}
-              className="h-7.5 w-7.5 inline-flex items-center justify-center rounded-md border border-border bg-bg text-dim hover:text-text hover:bg-panel2 cursor-pointer shrink-0"
-            >
-              <FolderPlus size={13} />
-            </button>
+            <div className="flex shrink-0 items-center gap-0.5 max-md:gap-4 pointer-coarse:gap-4">
+              <IconButton title="새 파일 만들기" aria-label="새 파일" onClick={() => { setCreateMode("file"); setCreatePath(""); }}>
+                <FilePlus2 size={14} />
+              </IconButton>
+              <IconButton title="새 폴더 만들기" aria-label="새 폴더" onClick={() => { setCreateMode("directory"); setCreatePath(""); }}>
+                <FolderPlus size={14} />
+              </IconButton>
+            </div>
           </div>
 
           {createMode && (
@@ -1082,11 +1072,11 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
                 value={createPath}
                 onChange={(e) => setCreatePath(e.target.value)}
                 placeholder={createMode === "directory" ? "새 폴더 경로 (예: src/utils)" : "새 파일 경로 (예: src/new.ts)"}
-                className="h-7 text-12 font-mono flex-1"
+                className="font-mono flex-1 min-w-0"
                 autoFocus
               />
-              <Button type="submit" size="24" variant="primary" disabled={!createPath.trim()}>생성</Button>
-              <Button type="button" size="24" variant="ghost" onClick={() => setCreateMode(null)}>취소</Button>
+              <Button type="submit" variant="primary" disabled={!createPath.trim()}>생성</Button>
+              <Button type="button" variant="ghost" onClick={() => setCreateMode(null)}>취소</Button>
             </form>
           )}
 
@@ -1098,11 +1088,11 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
                 value={renameTo}
                 onChange={(e) => setRenameTo(e.target.value)}
                 placeholder="새 경로 입력…"
-                className="h-7 text-12 font-mono flex-1"
+                className="font-mono flex-1 min-w-0"
                 autoFocus
               />
-              <Button type="submit" size="24" variant="primary" disabled={mutating || saving || !renameTo.trim()}>변경</Button>
-              <Button type="button" size="24" variant="ghost" onClick={() => setRenameTarget(null)}>취소</Button>
+              <Button type="submit" variant="primary" disabled={mutating || saving || !renameTo.trim()}>변경</Button>
+              <Button type="button" variant="ghost" onClick={() => setRenameTarget(null)}>취소</Button>
             </form>
           )}
         </div>
@@ -1166,12 +1156,12 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
                           {m.text && <div className="text-12 font-mono text-dim truncate">{m.text}</div>}
                         </button>
                         {/* Touch has no right-click: the same menu behind a visible button. */}
-                        <span className="pointer-fine:hidden shrink-0 pr-1">
+                        <span className="pointer-fine:hidden shrink-0">
                           <ActionMenu
                             items={fileMenu({ path: m.path, name: m.path.split("/").pop() ?? m.path, kind: "file" })}
                             header={m.path}
                             trigger={
-                              <button type="button" aria-label={`${m.path} 메뉴`} className="h-8 w-8 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer">
+                              <button type="button" aria-label={`${m.path} 메뉴`} className="size-[44px] inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer">
                                 <MoreHorizontal size={13} />
                               </button>
                             }
@@ -1251,7 +1241,7 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
                           title="이름 변경"
                           aria-label={`${entry.name} 이름 변경`}
                           onClick={() => { setRenameTarget(entry); setRenameTo(entry.path); }}
-                          className="h-6 w-6 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer pointer-coarse:hidden"
+                          className="size-24px inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer pointer-coarse:hidden"
                         >
                           <Pencil size={11} />
                         </button>
@@ -1260,7 +1250,7 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
                           title="삭제"
                           aria-label={`${entry.name} 삭제`}
                           onClick={() => setDeleteTarget(entry)}
-                          className="h-6 w-6 inline-flex items-center justify-center rounded text-faint hover:text-danger hover:bg-danger/10 cursor-pointer pointer-coarse:hidden"
+                          className="size-24px inline-flex items-center justify-center rounded text-faint hover:text-danger hover:bg-danger/10 cursor-pointer pointer-coarse:hidden"
                         >
                           <Trash2 size={11} />
                         </button>
@@ -1272,7 +1262,7 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
                               type="button"
                               title="더 보기"
                               aria-label={`${entry.name} 메뉴`}
-                              className="h-6 w-6 pointer-coarse:h-8 pointer-coarse:w-8 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer data-[state=open]:opacity-100"
+                              className="size-24px pointer-coarse:size-[44px] inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer data-[state=open]:opacity-100"
                             >
                               <MoreHorizontal size={12} />
                             </button>
@@ -1334,7 +1324,7 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
                     aria-label="최근 파일 전환"
                     value={selectedPath}
                     onChange={(e) => void openFile(e.target.value)}
-                    className="h-6 max-w-[190px] bg-transparent font-mono text-12 text-text outline-none cursor-pointer truncate"
+                    className="h-32px max-w-[190px] bg-transparent font-mono text-12 text-text outline-none cursor-pointer truncate"
                   >
                     {openTabs.map((t) => (
                       <option key={t.path} value={t.path}>{t.path}</option>
@@ -1452,7 +1442,7 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
             </div>
             {findOpen && file && !file.binary && (
               <div className="px-2.5 py-1.5 bg-panel2/80 border-b border-border flex items-center gap-1.5 shrink-0">
-                <input
+                <Input
                   ref={findInputRef}
                   aria-label="파일 내 검색어"
                   value={findQuery}
@@ -1470,7 +1460,7 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
                     }
                   }}
                   placeholder="현재 파일에서 찾기…"
-                  className="flex-1 min-w-0 h-6.5 px-2 rounded bg-bg border border-border text-12 font-mono text-text outline-none focus:border-accent"
+                  className="flex-1 min-w-0 font-mono"
                 />
                 <button
                   type="button"
@@ -1479,7 +1469,7 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
                   aria-pressed={findCaseSensitive}
                   onClick={() => setFindCaseSensitive((v) => !v)}
                   className={cn(
-                    "px-1.5 h-6 rounded border text-12 font-mono cursor-pointer",
+                    "px-2 h-32px rounded-md border text-12 font-mono cursor-pointer",
                     findCaseSensitive ? "bg-accent/15 text-accent border-accent/45" : "bg-bg text-dim border-border hover:text-text",
                   )}
                 >
@@ -1488,15 +1478,17 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
                 <span className="text-12 font-mono text-dim tabular-nums min-w-[44px] text-center">
                   {findQuery ? (findMatches.length > 0 ? `${findIndex + 1}/${findMatches.length}` : "0/0") : ""}
                 </span>
-                <Button size="24" variant="ghost" aria-label="이전 찾기" disabled={findMatches.length === 0} onClick={() => stepFindMatch(-1)}>
-                  <ChevronUp size={12} />
-                </Button>
-                <Button size="24" variant="ghost" aria-label="다음 찾기" disabled={findMatches.length === 0} onClick={() => stepFindMatch(1)}>
-                  <ChevronDown size={12} />
-                </Button>
-                <Button size="24" variant="ghost" aria-label="파일 내 검색 닫기" onClick={() => setFindOpen(false)}>
-                  <X size={12} />
-                </Button>
+                <div className="flex shrink-0 items-center gap-0.5 max-md:gap-4 pointer-coarse:gap-4">
+                  <IconButton size="bar" aria-label="이전 찾기" disabled={findMatches.length === 0} onClick={() => stepFindMatch(-1)}>
+                    <ChevronUp size={13} />
+                  </IconButton>
+                  <IconButton size="bar" aria-label="다음 찾기" disabled={findMatches.length === 0} onClick={() => stepFindMatch(1)}>
+                    <ChevronDown size={13} />
+                  </IconButton>
+                  <IconButton size="bar" aria-label="파일 내 검색 닫기" onClick={() => setFindOpen(false)}>
+                    <X size={13} />
+                  </IconButton>
+                </div>
               </div>
             )}
             {readOnlyReason && !loadingFile && (
@@ -1574,13 +1566,13 @@ function EditorFailure({ failure, onRetry }: { failure: unknown; onRetry: () => 
       <div className="text-dim">{text.detail}</div>
       <div className="flex gap-2">
         {!text.reload && (
-          <button type="button" onClick={onRetry} className="h-7 px-2.5 rounded-md bg-panel2 border border-border hover:bg-panel3 cursor-pointer">
+          <Button onClick={onRetry}>
             다시 시도
-          </button>
+          </Button>
         )}
-        <button type="button" onClick={() => window.location.reload()} className="h-7 px-2.5 rounded-md bg-accent text-accent-fg hover:opacity-90 cursor-pointer">
+        <Button variant="primary" onClick={() => window.location.reload()}>
           새로고침
-        </button>
+        </Button>
       </div>
     </div>
   );

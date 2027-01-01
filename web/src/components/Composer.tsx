@@ -1259,7 +1259,7 @@ function TakeOut({ label, onClick }: { label: string; onClick: () => void }) {
       type="button"
       aria-label={label}
       onClick={onClick}
-      className="size-24px max-md:size-[36px] pointer-coarse:size-[36px] inline-flex shrink-0 items-center justify-center rounded-md text-faint hover:text-text cursor-pointer"
+      className="size-24px max-md:size-36px pointer-coarse:size-36px inline-flex shrink-0 items-center justify-center rounded-md text-faint hover:text-text cursor-pointer"
     >
       <X size={12} />
     </button>

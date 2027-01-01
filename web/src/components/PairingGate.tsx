@@ -66,7 +66,7 @@ export function PairingGate() {
         </div>
 
         <div className="space-y-1">
-          <h1 className="text-16 font-semibold text-text">로컬 브라우저 연결</h1>
+          <h1 className="text-20 font-bold tracking-tight text-text">로컬 브라우저 연결</h1>
           <p className="text-13 text-dim leading-relaxed">
             터미널에서 <code className="px-1.5 py-0.5 rounded bg-panel2 border border-border text-text">./scripts/dev open</code>으로 바로 열거나,{" "}
             <code className="px-1.5 py-0.5 rounded bg-panel2 border border-border text-text">./scripts/dev pair</code>로 발급된 코드를 10분 안에 입력하세요.
@@ -85,7 +85,7 @@ export function PairingGate() {
               placeholder="일회용 코드 붙여넣기"
               autoFocus
               autoComplete="off"
-              className="h-9 font-mono"
+              className="font-mono"
             />
           </div>
           <div className="space-y-1">
@@ -97,7 +97,6 @@ export function PairingGate() {
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="예: 작업용 PC"
-              className="h-9"
             />
           </div>
           {error && (

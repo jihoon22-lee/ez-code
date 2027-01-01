@@ -121,7 +121,7 @@ function Criterion({ criterion: c, draft, base, editor }: { criterion: TaskCrite
         )}
         {trouble && <Trouble text={trouble} action="확인" onAction={() => setTrouble("")} />}
       </div>
-      <button type="button" aria-label={`‘${c.text}’ 조건 삭제`} title="조건 삭제" onClick={() => void remove()} className="touch-hit h-7 w-7 shrink-0 inline-flex items-center justify-center text-faint hover:text-danger cursor-pointer">
+      <button type="button" aria-label={`‘${c.text}’ 조건 삭제`} title="조건 삭제" onClick={() => void remove()} className="touch-hit size-24px shrink-0 inline-flex items-center justify-center text-faint hover:text-danger cursor-pointer">
         <X size={13} />
       </button>
     </li>

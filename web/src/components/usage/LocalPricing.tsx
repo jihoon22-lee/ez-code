@@ -109,13 +109,13 @@ export function LocalPricing({ onChange }: { onChange: () => void }) {
               <Input required disabled={busy} value={draft.model} onChange={(e) => {
                 setDraft({ ...draft, model: e.target.value, expectedUpdated: 0 });
                 setFailure("");
-              }} placeholder="예: claude-sonnet-4" className="h-8 font-mono text-12" />
+              }} placeholder="예: claude-sonnet-4" className="font-mono" />
             </label>
             {RATES.map(([key, label]) => (
               <label key={key} className="min-w-0 space-y-1 text-dim">
                 <span>{label} 단가</span>
                 <Input type="number" step="any" min="0" max="10000" placeholder="미지정" disabled={busy} value={draft[key]}
-                  onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} className="h-8 font-mono text-12" />
+                  onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} className="font-mono" />
               </label>
             ))}
             {conflict && (

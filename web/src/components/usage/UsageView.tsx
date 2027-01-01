@@ -38,7 +38,7 @@ import { formatCompact, formatExact, isoDate, parseIsoDate } from "../../ui/char
 import { RankedBars } from "../../ui/charts/RankedBars";
 import { ChartLegend, StackedBarChart } from "../../ui/charts/StackedBarChart";
 import { Sparkline } from "../../ui/charts/Sparkline";
-import { Button, EmptyState, IconButton } from "../../ui/primitives";
+import { Button, EmptyState, IconButton, Input, Select } from "../../ui/primitives";
 import { useIsDesktop } from "../../ui/use-is-desktop";
 import { useSessionTitle } from "../SessionRow";
 import { useKeptScroll } from "../use-kept-scroll";
@@ -465,24 +465,24 @@ export function UsageView() {
           />
           {preset === "custom" && (
             <span className="inline-flex shrink-0 items-center gap-1 text-12 text-dim">
-              <input
+              <Input
                 type="date"
                 aria-label="시작일"
                 value={custom.from}
                 max={custom.to}
                 min={shiftDate(custom.to, -(MAX_DAYS - 1))}
                 onChange={(e) => e.target.value && setCustom((c) => clampRange({ ...c, from: e.target.value }, "from"))}
-                className="h-8 rounded-lg border border-border bg-bg px-2 text-12 text-text outline-none focus:border-accent"
+                className="tabular-nums"
               />
               –
-              <input
+              <Input
                 type="date"
                 aria-label="종료일"
                 value={custom.to}
                 min={custom.from}
                 max={shiftDate(custom.from, MAX_DAYS - 1)}
                 onChange={(e) => e.target.value && setCustom((c) => clampRange({ ...c, to: e.target.value }, "to"))}
-                className="h-8 rounded-lg border border-border bg-bg px-2 text-12 text-text outline-none focus:border-accent"
+                className="tabular-nums"
               />
             </span>
           )}
@@ -511,8 +511,8 @@ export function UsageView() {
           {group === "provider_model" && (
             <label className="flex min-w-0 max-w-full items-center gap-1.5 text-12 text-dim">
               <span className="shrink-0">Provider × 모델</span>
-              <select
-                className="h-9 min-w-0 max-w-72 truncate rounded-lg border border-border bg-bg px-2 text-text focus:border-accent"
+              <Select
+                className="min-w-0 max-w-72 truncate"
                 title={pairTitle}
                 aria-description={pairTitle}
                 value={pair?.key ?? ""}
@@ -524,7 +524,7 @@ export function UsageView() {
                 <option value="">전체 조합</option>
                 {pair && !pairs.some((p) => p.key === pair.key) && <option value={pair.key}>{pair.label}</option>}
                 {pairs.map((p) => <option key={p.key} value={p.key}>{p.label} ({p.providerId})</option>)}
-              </select>
+              </Select>
             </label>
           )}
           <span className="inline-flex items-center gap-1.5">

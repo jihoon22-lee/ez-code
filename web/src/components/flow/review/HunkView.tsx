@@ -62,7 +62,7 @@ export const HunkView = memo(function HunkView({ hunk, side, split, shown, onMor
         {split ? <SplitLines lines={lines} look={look} below={below} /> : <UnifiedLines lines={lines} look={look} below={below} />}
       </div>
       {rest > 0 && (
-        <button type="button" onClick={() => onMore(hunk.index)} className="w-full cursor-pointer border-t border-border bg-panel px-3 py-1.5 text-12 text-accent hover:bg-panel2 pointer-coarse:min-h-11">
+        <button type="button" onClick={() => onMore(hunk.index)} className="w-full cursor-pointer border-t border-border bg-panel px-3 py-1.5 text-12 text-accent hover:bg-panel2 pointer-coarse:min-h-[44px]">
           {rest > MORE ? `${MORE.toLocaleString()}줄 더 보기 (남은 ${rest.toLocaleString()}줄)` : `${rest.toLocaleString()}줄 ${shown ? "더 보기" : "펼치기"}`}
         </button>
       )}

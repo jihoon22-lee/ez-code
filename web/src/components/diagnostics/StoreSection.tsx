@@ -130,7 +130,7 @@ export function StoreSectionView({
                       download={b.name}
                       title={`${b.name} 내려받기`}
                       className={cn(
-                        "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border bg-panel2 px-2.5",
+                        "inline-flex h-32px shrink-0 items-center gap-1.5 rounded-md border border-border bg-panel2 px-3",
                         "text-13 font-medium text-text transition-colors hover:bg-panel3",
                       )}
                     >

@@ -10,6 +10,7 @@ import { cn, formatRelativeTime } from "../../lib/utils";
 import { formatCompact, formatExact } from "../../ui/charts/chart-math";
 import { Meter } from "../../ui/charts/Sparkline";
 import { useElementWidth } from "../../ui/charts/use-width";
+import { IconButton, Input, Select } from "../../ui/primitives";
 
 const PAGE_ROOTS = 50;
 /**
@@ -204,26 +205,23 @@ export function UsageSessionTable({
       <label className="sr-only" htmlFor="usage-mobile-sort">
         정렬 기준
       </label>
-      <select
+      <Select
         id="usage-mobile-sort"
         value={sort.key}
         onChange={(e) => setSortKey(e.target.value as SortKey)}
-        className="h-8 rounded-lg border border-border bg-bg px-2 text-13 text-text outline-none focus:border-accent"
       >
         {MOBILE_SORTS.filter((o) => showCost || o.key !== "cost").map((o) => (
           <option key={o.key} value={o.key}>
             {o.label}
           </option>
         ))}
-      </select>
-      <button
-        type="button"
+      </Select>
+      <IconButton
         onClick={() => onSort({ ...sort, desc: !sort.desc })}
         aria-label={sort.desc ? "내림차순 (눌러서 오름차순)" : "오름차순 (눌러서 내림차순)"}
-        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-bg text-dim hover:text-text cursor-pointer"
       >
         {sort.desc ? <ArrowDown size={14} /> : <ArrowUp size={14} />}
-      </button>
+      </IconButton>
     </div>
   );
 
@@ -238,7 +236,7 @@ export function UsageSessionTable({
       <div className="flex w-full items-center gap-2 sm:w-auto">
         <label className="relative min-w-0 flex-1 sm:w-64 sm:flex-none">
           <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />
-          <input
+          <Input
             value={query}
             onChange={(e) => {
               setPage(0);
@@ -246,7 +244,7 @@ export function UsageSessionTable({
             }}
             placeholder="세션, 프로젝트, 모델 검색"
             aria-label="세션 검색"
-            className="h-8 w-full rounded-lg border border-border bg-bg pl-8 pr-2.5 text-13 text-text outline-none placeholder:text-faint focus:border-accent"
+            className="pl-7.5"
           />
         </label>
         {!desktop && mobileSort}
@@ -260,12 +258,14 @@ export function UsageSessionTable({
         <span>
           {current * PAGE_ROOTS + 1}–{Math.min(rootCount, (current + 1) * PAGE_ROOTS)} / {rootCount}
         </span>
-        <button type="button" aria-label="이전 페이지" disabled={current === 0} onClick={() => setPage(current - 1)} className="inline-flex h-7 w-7 items-center justify-center rounded-md hover:bg-panel2 disabled:opacity-40 cursor-pointer">
-          <ChevronLeft size={14} />
-        </button>
-        <button type="button" aria-label="다음 페이지" disabled={current >= pages.length - 1} onClick={() => setPage(current + 1)} className="inline-flex h-7 w-7 items-center justify-center rounded-md hover:bg-panel2 disabled:opacity-40 cursor-pointer">
-          <ChevronRight size={14} />
-        </button>
+        <div className="flex items-center gap-0.5 max-md:gap-4 pointer-coarse:gap-4">
+          <IconButton size="bar" aria-label="이전 페이지" disabled={current === 0} onClick={() => setPage(current - 1)}>
+            <ChevronLeft size={14} />
+          </IconButton>
+          <IconButton size="bar" aria-label="다음 페이지" disabled={current >= pages.length - 1} onClick={() => setPage(current + 1)}>
+            <ChevronRight size={14} />
+          </IconButton>
+        </div>
       </div>
     ) : null;
 
@@ -284,7 +284,7 @@ export function UsageSessionTable({
           toggle(line.row.key);
         }}
         onKeyDown={(e) => e.stopPropagation()}
-        className="inline-flex h-5 shrink-0 items-center gap-0.5 rounded px-1 text-12 font-medium text-dim ring-1 ring-border hover:bg-panel3 hover:text-text cursor-pointer"
+        className="touch-hit inline-flex h-24px shrink-0 items-center gap-0.5 rounded px-1.5 text-12 font-medium text-dim ring-1 ring-border hover:bg-panel3 hover:text-text cursor-pointer"
       >
         <ChevronRight size={11} className={cn("transition-transform", line.expanded && "rotate-90")} />
         {desktop ? line.childCount : `서브에이전트 ${line.childCount}`}
@@ -431,7 +431,7 @@ export function UsageSessionTable({
                       <button
                         type="button"
                         onClick={() => setSortKey(c.key)}
-                        className={cn("inline-flex h-9 items-center gap-1 hover:text-text cursor-pointer", c.numeric && "flex-row-reverse", active && "text-text")}
+                        className={cn("inline-flex h-32px items-center gap-1 hover:text-text cursor-pointer", c.numeric && "flex-row-reverse", active && "text-text")}
                       >
                         {c.label}
                         {active ? sort.desc ? <ArrowDown size={11} /> : <ArrowUp size={11} /> : <span className="w-[11px]" />}

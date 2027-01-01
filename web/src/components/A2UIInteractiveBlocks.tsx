@@ -125,7 +125,7 @@ export function ToggleBlockView({
         type="checkbox"
         checked={checked}
         onChange={(e) => setStateKey(bind, e.target.checked)}
-        className="accent-accent h-4 w-4 shrink-0 cursor-pointer"
+        className="accent-accent size-[14px] shrink-0 cursor-pointer"
       />
     </label>
   );

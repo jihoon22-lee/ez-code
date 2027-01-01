@@ -9,7 +9,7 @@ import { cn } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
-import { Badge, Button, EmptyState, Select } from "../../ui/primitives";
+import { Badge, Button, EmptyState, IconButton, Input, Select } from "../../ui/primitives";
 import { McpDeleteDialog } from "./extensions/McpDeleteDialog";
 import { useImpactDialog } from "./extensions/ImpactDialog";
 import { McpServerCard } from "./extensions/McpServerCard";
@@ -319,7 +319,7 @@ function ProviderExtensions({
         <div className="flex items-center gap-2">
           <div className="min-w-0 flex-1">
             {providers.length > 1 ? (
-              <Select aria-label="Provider 선택" value={selectedId} onChange={(e) => setChosen(e.target.value)} className="h-8 w-full max-w-full font-medium">
+              <Select aria-label="Provider 선택" value={selectedId} onChange={(e) => setChosen(e.target.value)} className="w-full max-w-full font-medium">
                 {providers.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
@@ -331,9 +331,9 @@ function ProviderExtensions({
               <div className="truncate text-13 font-semibold text-text">{provider?.name ?? "Provider 없음"}</div>
             )}
           </div>
-          <Button variant="ghost" onClick={() => void load()} disabled={loading} aria-label="확장 목록 새로고침" className="w-8 px-0">
+          <IconButton onClick={() => void load()} disabled={loading} aria-label="확장 목록 새로고침">
             <RefreshCw size={13} className={loading ? "animate-spin" : ""} />
-          </Button>
+          </IconButton>
         </div>
         <p className="text-12 leading-snug text-dim">
           {data && !editable ? "이 확장은 " : "여기서 바꾼 확장은 Provider 프로필에 저장되어 "}
@@ -418,13 +418,13 @@ function ProviderExtensions({
       <div className="flex items-center gap-2 px-3 pb-2 pt-2.5">
         <label className="relative min-w-0 flex-1">
           <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" aria-hidden />
-          <input
+          <Input
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={`${SECTIONS.find((s) => s.id === section)?.label} 검색`}
             aria-label="확장 검색"
-            className="h-8 w-full rounded-md border border-border bg-bg pl-8 pr-2.5 text-13 text-text placeholder:text-faint outline-none transition-colors focus:border-accent"
+            className="pl-7.5"
           />
         </label>
         {addAction}

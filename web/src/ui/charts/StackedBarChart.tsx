@@ -245,7 +245,7 @@ export function StackedBarChart({ buckets, series, values, hidden, plotHeight = 
                   setActive(null);
                   setSource("hover");
                 }}
-                className="-mr-1.5 -mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-faint hover:bg-panel2 hover:text-text cursor-pointer"
+                className="touch-hit -mr-1.5 -mt-0.5 inline-flex size-24px shrink-0 items-center justify-center rounded text-faint hover:bg-panel2 hover:text-text cursor-pointer"
               >
                 <X size={12} />
               </button>
@@ -333,7 +333,7 @@ export function ChartLegend({
               aria-pressed={!off}
               onClick={() => onToggle(s.key)}
               title={off ? `${s.label} 보이기` : `${s.label} 숨기기`}
-              className={`inline-flex h-7 max-w-[240px] items-center gap-1.5 rounded-md px-2 text-12 transition-colors cursor-pointer hover:bg-panel2 ${off ? "text-faint" : "text-dim hover:text-text"}`}
+              className={`inline-flex h-24px max-md:h-32px pointer-coarse:h-32px max-w-[240px] items-center gap-1.5 rounded-md px-2 text-12 transition-colors cursor-pointer hover:bg-panel2 ${off ? "text-faint" : "text-dim hover:text-text"}`}
             >
               <span
                 aria-hidden

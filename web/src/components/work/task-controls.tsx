@@ -38,7 +38,7 @@ export function StatusButton({ task }: { task: ListedTask }) {
       aria-haspopup="menu"
       aria-label={`#${task.number} 상태 바꾸기, 지금 ${STATUS_LABEL[task.status]}`}
       onClick={openTaskMenu}
-      className="touch-hit h-7 w-7 inline-flex items-center justify-center rounded-md hover:bg-panel3 cursor-pointer shrink-0"
+      className="touch-hit size-24px inline-flex items-center justify-center rounded-md hover:bg-panel3 cursor-pointer shrink-0"
     >
       <StatusMark status={task.status} size={15} />
     </button>
@@ -53,7 +53,7 @@ export function TaskMenuButton({ task }: { task: ListedTask }) {
       aria-haspopup="menu"
       aria-label={`#${task.number} 메뉴`}
       onClick={openTaskMenu}
-      className="touch-hit h-7 w-7 inline-flex items-center justify-center rounded-md text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0 pointer-fine:opacity-0 pointer-fine:group-hover/task:opacity-100 focus-visible:opacity-100"
+      className="touch-hit size-24px inline-flex items-center justify-center rounded-md text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0 pointer-fine:opacity-0 pointer-fine:group-hover/task:opacity-100 focus-visible:opacity-100"
     >
       <MoreHorizontal size={14} />
     </button>
@@ -64,10 +64,10 @@ export function TaskMenuButton({ task }: { task: ListedTask }) {
 export function ProposalAnswer({ task }: { task: ListedTask }) {
   return (
     <>
-      <Button size="24" className="touch-hit h-7" aria-label={`#${task.number} 받아들이기`} onClick={() => void setTaskStatus(task, "todo")}>
+      <Button size="24" className="touch-hit" aria-label={`#${task.number} 받아들이기`} onClick={() => void setTaskStatus(task, "todo")}>
         받아들이기
       </Button>
-      <Button size="24" variant="ghost" className="touch-hit h-7" aria-label={`#${task.number} 거절`} onClick={() => useUI.getState().setWorkDialog({ kind: "remove", task })}>
+      <Button size="24" variant="ghost" className="touch-hit" aria-label={`#${task.number} 거절`} onClick={() => useUI.getState().setWorkDialog({ kind: "remove", task })}>
         거절
       </Button>
     </>

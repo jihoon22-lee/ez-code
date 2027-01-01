@@ -6,7 +6,7 @@
 // from the CSS variable, wait for the face, and measure again if one finishes
 // loading later.
 
-export const TERMINAL_FONT_SIZE = 12.5;
+export const TERMINAL_FONT_SIZE = 13;
 
 const DEFAULT_FAMILY = '"JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
 

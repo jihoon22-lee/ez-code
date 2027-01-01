@@ -69,7 +69,7 @@ export function EditorTabs({
                 onClose(tab.path);
               }}
               className={cn(
-                "mr-1 h-4 w-4 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0",
+                "mr-1 size-[18px] inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0",
                 !active && "opacity-70 group-hover:opacity-100",
               )}
             >

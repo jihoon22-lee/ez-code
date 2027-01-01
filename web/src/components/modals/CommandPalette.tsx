@@ -51,6 +51,7 @@ import { StateDot } from "../SessionProgress";
 import { UNTITLED } from "../SessionRow";
 import { ToolIcon } from "../ToolIcon";
 import { StatusMark } from "../work/parts";
+import { Select } from "../../ui/primitives";
 
 const NO_SESSIONS: Session[] = [];
 
@@ -290,7 +291,7 @@ export function CommandPalette() {
                 onCompositionEnd={(e) => { setComposing(false); setQuery(e.currentTarget.value); }}
                 autoFocus
                 placeholder="세션, 작업, 메모, 파일, 대화 내용 또는 명령 검색…"
-                className="w-full h-11 bg-transparent text-14 text-text placeholder:text-faint outline-none"
+                className="w-full h-[44px] bg-transparent text-14 text-text placeholder:text-faint outline-none"
               />
               <button
                 type="button"
@@ -304,11 +305,12 @@ export function CommandPalette() {
             {(q || filterProject || filterProvider || filterPeriod) && (
               <div className="flex flex-wrap items-center gap-1.5 px-3 py-2 border-b border-border bg-panel2/30 text-12">
                 {projects.length > 1 && (
-                  <select
+                  <Select
+                    size="bar"
                     aria-label="프로젝트 필터"
                     value={filterProject}
                     onChange={(e) => { setFilterProject(e.target.value); chooseWorkspace(""); }}
-                    className="h-7 max-w-full rounded border border-border bg-panel px-1.5 text-12 text-text outline-none"
+                    className="max-w-full"
                   >
                     <option value="">전체 프로젝트</option>
                     {projects.map((p) => (
@@ -316,14 +318,15 @@ export function CommandPalette() {
                         {p.name}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 )}
                 {providers.length > 1 && (
-                  <select
+                  <Select
+                    size="bar"
                     aria-label="Provider 필터"
                     value={filterProvider}
                     onChange={(e) => setFilterProvider(e.target.value)}
-                    className="h-7 max-w-full rounded border border-border bg-panel px-1.5 text-12 text-text outline-none"
+                    className="max-w-full"
                   >
                     <option value="">전체 Provider</option>
                     {providers.map((p) => (
@@ -331,19 +334,20 @@ export function CommandPalette() {
                         {p.name || p.id}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 )}
-                <select
+                <Select
+                  size="bar"
                   aria-label="기간 필터"
                   value={filterPeriod}
                   onChange={(e) => setFilterPeriod(e.target.value as "" | "1d" | "7d" | "30d")}
-                  className="h-7 max-w-full rounded border border-border bg-panel px-1.5 text-12 text-text outline-none"
+                  className="max-w-full"
                 >
                   <option value="">전체 기간</option>
                   <option value="1d">최근 24시간</option>
                   <option value="7d">최근 7일</option>
                   <option value="30d">최근 30일</option>
-                </select>
+                </Select>
                 {(filterProject || filterProvider || filterPeriod) && (
                   <button
                     type="button"

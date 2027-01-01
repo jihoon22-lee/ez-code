@@ -79,7 +79,7 @@ export function SelectableTurn({
 }
 
 const barButton =
-  "inline-flex items-center justify-center gap-1.5 h-7 pointer-coarse:h-[38px] px-2.5 rounded-md text-12 font-medium whitespace-nowrap cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed";
+  "touch-hit inline-flex items-center justify-center gap-1.5 h-24px max-md:h-32px pointer-coarse:h-36px px-2.5 rounded-md text-12 font-medium whitespace-nowrap cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed";
 
 /**
  * Bar of selection mode ("메시지 선택"): the count, what to do with the
@@ -165,7 +165,7 @@ export const SelectionBar = forwardRef<HTMLDivElement, {
               <button
                 type="button"
                 onClick={onCopyWhole}
-                className="inline-flex items-center h-6 pointer-coarse:h-[38px] px-1.5 -mx-1.5 rounded text-accent hover:underline cursor-pointer"
+                className="inline-flex items-center h-24px pointer-coarse:h-[44px] px-1.5 -mx-1.5 rounded text-accent hover:underline cursor-pointer"
               >
                 대화 전체 복사
               </button>

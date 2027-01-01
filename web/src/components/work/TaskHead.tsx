@@ -39,7 +39,7 @@ export function TaskHead({ task, editor, onTrouble, onClose }: { task: ListedTas
           <button
             type="button"
             aria-label={`상태 ${STATUS_LABEL[task.status]}, 바꾸기`}
-            className="touch-hit inline-flex items-center gap-1 h-8 px-2 rounded-md text-13 font-medium text-text hover:bg-panel2 cursor-pointer"
+            className="touch-hit inline-flex items-center gap-1 h-32px px-2 rounded-md text-13 font-medium text-text hover:bg-panel2 cursor-pointer"
           >
             <StatusMark status={task.status} label />
             <ChevronDown size={12} className="text-faint" aria-hidden />

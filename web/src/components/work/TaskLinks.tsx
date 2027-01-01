@@ -51,7 +51,7 @@ export function TaskLinks({ task, editor, project }: { task: Task; editor: TaskE
 function LinkRow({ link, project, onRemove }: { link: ShownLink; project: string; onRemove: () => void }) {
   const Icon = ICON[link.kind];
   const { name, open } = useLinkTarget(link, project);
-  const look = "flex-1 min-w-0 flex items-center gap-2 rounded-md px-2 py-1.5 pointer-coarse:min-h-11 text-left";
+  const look = "flex-1 min-w-0 flex items-center gap-2 rounded-md px-2 py-1.5 pointer-coarse:min-h-[44px] text-left";
   const inner: ReactNode = (
     <>
       <Icon size={14} className="shrink-0 text-faint" aria-hidden />
@@ -78,7 +78,7 @@ function LinkRow({ link, project, onRemove }: { link: ShownLink; project: string
           <span className="shrink-0 text-faint">{link.kind === "note" ? "삭제됨" : link.kind === "workspace" ? "등록되지 않음" : "서버 확인 필요"}</span>
         </span>
       )}
-      <button type="button" aria-label={`${LINK_KIND[link.kind]} ${name} 연결 끊기`} title="연결 끊기" onClick={onRemove} className="touch-hit h-7 w-7 shrink-0 inline-flex items-center justify-center text-faint hover:text-danger cursor-pointer">
+      <button type="button" aria-label={`${LINK_KIND[link.kind]} ${name} 연결 끊기`} title="연결 끊기" onClick={onRemove} className="touch-hit size-24px shrink-0 inline-flex items-center justify-center text-faint hover:text-danger cursor-pointer">
         <X size={13} />
       </button>
     </li>

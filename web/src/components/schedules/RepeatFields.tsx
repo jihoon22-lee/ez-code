@@ -50,7 +50,7 @@ export function RepeatFields({
                 disabled={disabled}
                 onClick={() => set({ days: toggleDay(form.days, d) })}
                 className={cn(
-                  "h-8 w-8 cursor-pointer rounded-md border text-13 font-medium transition-colors",
+                  "size-32px cursor-pointer rounded-md border text-13 font-medium transition-colors max-md:h-[44px] max-md:w-auto max-md:flex-1",
                   on ? "border-accent bg-accent text-accent-fg" : "border-border bg-panel2 text-dim hover:text-text",
                 )}
               >

@@ -112,18 +112,20 @@ export function PresetsDialog() {
 function PresetRow({ preset, onEdit, onRemove }: { preset: AgentPreset; onEdit: () => void; onRemove: () => void }) {
   const providers = useAppStore((s) => s.providers);
   return (
-    <li className="flex items-start gap-2 px-3 py-2.5">
+    <li className="flex items-center gap-2 px-3 py-2.5">
       <div className="min-w-0 flex-1 text-13">
         <p className="truncate font-medium text-text">{preset.name}</p>
         <p className="break-words text-dim">{presetLine(preset, providers)}</p>
         {preset.instructions && <p className="line-clamp-2 break-words text-faint">{preset.instructions}</p>}
       </div>
-      <IconButton aria-label={`${preset.name} 편집`} title="편집" onClick={onEdit}>
-        <Pencil size={13} />
-      </IconButton>
-      <IconButton aria-label={`${preset.name} 삭제`} title="삭제" onClick={onRemove}>
-        <Trash2 size={13} />
-      </IconButton>
+      <div className="flex shrink-0 items-center gap-1 max-md:gap-4 pointer-coarse:gap-4">
+        <IconButton aria-label={`${preset.name} 편집`} title="편집" onClick={onEdit}>
+          <Pencil size={13} />
+        </IconButton>
+        <IconButton aria-label={`${preset.name} 삭제`} title="삭제" danger onClick={onRemove}>
+          <Trash2 size={13} />
+        </IconButton>
+      </div>
     </li>
   );
 }

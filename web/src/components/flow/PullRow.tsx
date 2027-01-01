@@ -66,7 +66,7 @@ export function PullRow({ workspace, project, task, flow, repository, view, aski
       <IconButton
         aria-label="GitHub에서 새로고침"
         title="GitHub에서 새로고침"
-        className="h-6 w-6"
+        size="24"
         disabled={asking.busy || Boolean(busy)}
         onClick={asking.refresh}
       >

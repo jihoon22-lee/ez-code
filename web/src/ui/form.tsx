@@ -21,7 +21,7 @@ export function Choice({ checked, onClick, disabled, children }: { checked: bool
       disabled={disabled}
       onClick={onClick}
       className={cn(
-        "h-7 cursor-pointer rounded-md border px-2.5 text-12 font-medium transition-colors",
+        "h-24px cursor-pointer rounded-md border px-2.5 text-12 font-medium transition-colors max-md:h-32px pointer-coarse:h-32px",
         checked ? "border-accent/60 bg-accent/15 text-text" : "border-border bg-panel2 text-dim hover:text-text",
       )}
     >

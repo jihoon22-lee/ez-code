@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from "react";
+import type { ButtonHTMLAttributes, ComponentPropsWithRef, ReactNode, SelectHTMLAttributes } from "react";
 import { cn } from "../lib/utils";
 
 type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
@@ -35,11 +35,22 @@ export function Button({
   );
 }
 
+/** "24" inside a line, "32" on its own, "bar" in a bar of tools: 24px with a mouse, 32px on a phone or a touch screen. */
+type IconButtonSize = "24" | "32" | "bar";
+
+/** A control that is only an icon. Between two of them a phone needs a gap of 12px (20px at "24"), or their touch areas overlap. */
 export function IconButton({
   active,
+  size = "32",
+  danger,
   className,
   ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { active?: boolean }) {
+}: ButtonHTMLAttributes<HTMLButtonElement> & {
+  active?: boolean;
+  size?: IconButtonSize;
+  /** It deletes something: red under the pointer. */
+  danger?: boolean;
+}) {
   const hasHidden = typeof className === "string" && /(?:^|\s)hidden(?:\s|$)/.test(className);
   return (
     <button
@@ -47,8 +58,12 @@ export function IconButton({
       {...props}
       className={cn(
         !hasHidden && "inline-flex",
-        "touch-hit items-center justify-center rounded-md h-8 w-8 text-dim hover:text-text hover:bg-panel2 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0",
-        active && "bg-panel2 text-text border border-border",
+        "touch-hit items-center justify-center rounded-md transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0",
+        size === "24" && "size-24px",
+        size === "32" && "size-32px",
+        size === "bar" && "size-24px max-md:size-32px pointer-coarse:size-32px",
+        active ? "bg-panel2 text-text border border-border" : "text-dim hover:bg-panel2",
+        !active && (danger ? "hover:text-danger" : "hover:text-text"),
         className,
       )}
     />
@@ -56,7 +71,7 @@ export function IconButton({
 }
 
 /** As high as a Button is when nothing is said. */
-export function Input({ className, ...props }: Omit<InputHTMLAttributes<HTMLInputElement>, "size">) {
+export function Input({ className, ...props }: Omit<ComponentPropsWithRef<"input">, "size">) {
   return (
     <input
       {...props}
@@ -68,12 +83,15 @@ export function Input({ className, ...props }: Omit<InputHTMLAttributes<HTMLInpu
   );
 }
 
-export function Select({ className, ...props }: Omit<SelectHTMLAttributes<HTMLSelectElement>, "size">) {
+/** "bar": in a bar of tools, as the IconButton of that size. */
+export function Select({ size = "32", className, ...props }: Omit<SelectHTMLAttributes<HTMLSelectElement>, "size"> & { size?: "32" | "bar" }) {
   return (
     <select
       {...props}
       className={cn(
-        "h-32px px-2 rounded-md bg-bg border border-border text-13 text-text focus:border-accent outline-none cursor-pointer",
+        "rounded-md bg-bg border border-border text-text focus:border-accent outline-none cursor-pointer",
+        size === "32" && "h-32px px-2 text-13",
+        size === "bar" && "h-24px px-1.5 text-12 max-md:h-32px max-md:text-13 pointer-coarse:h-32px pointer-coarse:text-13",
         className,
       )}
     />
@@ -135,6 +153,25 @@ export function CountBadge({
   );
 }
 
+/** What is switched on and off at once. Where the name stands beside it, a Switch carries both. */
+export function SwitchButton({ checked, className, ...props }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, "role" | "aria-checked" | "children"> & { checked: boolean }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      {...props}
+      className={cn(
+        "inline-flex h-[18px] w-[32px] shrink-0 items-center rounded-full border transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60",
+        checked ? "bg-accent border-accent" : "bg-panel3 border-border2",
+        className,
+      )}
+    >
+      <span className={cn("inline-block size-[12px] rounded-full bg-white transition-transform", checked ? "translate-x-[16px]" : "translate-x-[2px]")} />
+    </button>
+  );
+}
+
 export function Switch({
   checked,
   onChange,
@@ -154,25 +191,7 @@ export function Switch({
         <span className="text-13 font-medium text-text">{label}</span>
         {description && <span className="text-12 text-dim mt-0.5 break-keep [overflow-wrap:anywhere]">{description}</span>}
       </span>
-      <button
-        type="button"
-        role="switch"
-        aria-label={label}
-        aria-checked={checked}
-        disabled={disabled}
-        onClick={() => onChange(!checked)}
-        className={cn(
-          "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 mt-0.5",
-          checked ? "bg-accent border-accent" : "bg-panel3 border-border2",
-        )}
-      >
-        <span
-          className={cn(
-            "inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform",
-            checked ? "translate-x-4" : "translate-x-0.5",
-          )}
-        />
-      </button>
+      <SwitchButton checked={checked} aria-label={label} disabled={disabled} onClick={() => onChange(!checked)} className="mt-0.5" />
     </label>
   );
 }

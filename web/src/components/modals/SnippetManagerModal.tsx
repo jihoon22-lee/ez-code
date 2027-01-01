@@ -137,7 +137,7 @@ export function SnippetManagerModal() {
                     <IconButton onClick={() => startEdit(item)} aria-label={`${item.shortcut} 편집`} title="편집">
                       <Pencil size={13} />
                     </IconButton>
-                    <IconButton onClick={() => void remove(item)} disabled={busy} aria-label={`${item.shortcut} 삭제`} title="삭제" className="hover:text-danger">
+                    <IconButton onClick={() => void remove(item)} disabled={busy} aria-label={`${item.shortcut} 삭제`} title="삭제" danger>
                       <Trash2 size={13} />
                     </IconButton>
                   </div>

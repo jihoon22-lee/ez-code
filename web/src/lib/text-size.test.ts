@@ -63,12 +63,10 @@ describe("the design scale", () => {
     for (const px of CONTROL_PX) expect(theme).toContain(`--spacing-${px}px: ${px}px;`);
   });
 
-  it("is what every component takes its text sizes from", () => {
-    const own = FILES.flatMap(([file, source]) => [...source.matchAll(/\btext-\[\d+(?:\.\d+)?(?:px|rem|em)\]/g)].map(([text]) => `${file}: ${text}`));
-    expect(own).toEqual([]);
-    // A number the scale does not have would name no class at all, and the text would keep the size around it.
-    const used = new Set(FILES.flatMap(([, source]) => [...source.matchAll(/(?<![\w-])text-(\d+)(?![\w-])/g)].map(([, px]) => Number(px))));
-    expect([...used].sort((a, b) => a - b)).toEqual(TEXT_PX);
+  it("is what every class, style and stylesheet takes its text sizes from", () => {
+    // A class with a number the scale does not have would name nothing at all, and the text would keep the size around it.
+    const own = sizes().filter(([, px, text]) => !TEXT_PX.includes(px) || text.startsWith("text-["));
+    expect(own.map(([where, px, text]) => `${where} ${text} (${px}px)`)).toEqual([]);
   });
 
   it("is not mixed with the sizes Tailwind brings", () => {

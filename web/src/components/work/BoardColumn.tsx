@@ -46,11 +46,11 @@ export function BoardColumn({
         line !== undefined && "bg-panel2",
       )}
     >
-      <header className="flex items-center gap-1.5 h-9 pl-3 pr-1 shrink-0 text-13 font-semibold text-text">
+      <header className="flex items-center gap-1.5 h-32px pl-3 pr-1 shrink-0 text-13 font-semibold text-text">
         <StatusMark status={status} label />
         <span className="font-normal text-dim tabular-nums">{count}</span>
         {onFold && (
-          <IconButton aria-label={`${STATUS_LABEL[status]} 접기`} className="ml-auto h-7 w-7" onClick={onFold}>
+          <IconButton aria-label={`${STATUS_LABEL[status]} 접기`} size="24" className="ml-auto" onClick={onFold}>
             <ChevronsRight size={14} />
           </IconButton>
         )}

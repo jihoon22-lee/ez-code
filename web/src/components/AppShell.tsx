@@ -410,6 +410,7 @@ export function AppShell() {
         <div className="flex items-center gap-1.5 min-w-0">
           {isDesktop && (
             <IconButton
+              size="bar"
               aria-label={t("nav.leftSidebar.aria")}
               aria-pressed={leftSidebarOpen}
               title={t("nav.leftSidebar.title", { shortcut: shortcutLabel("B") })}
@@ -426,7 +427,7 @@ export function AppShell() {
             onClick={openOverview}
             aria-label={t("nav.overview.aria")}
             title={t("nav.overview")}
-            className="inline-flex items-center gap-2 px-1.5 h-7.5 rounded-md hover:bg-panel2 transition-colors cursor-pointer shrink-0"
+            className="inline-flex items-center gap-2 touch-hit px-1.5 h-24px max-md:h-32px pointer-coarse:h-32px rounded-md hover:bg-panel2 transition-colors cursor-pointer shrink-0"
           >
             <EzMark size={20} />
             <span className="font-mono font-bold text-14 tracking-tight text-text">ez-code</span>
@@ -449,7 +450,7 @@ export function AppShell() {
         <button
           type="button"
           onClick={() => setCommandPaletteOpen(true)}
-          className="hidden md:flex items-center gap-2 h-7 w-64 lg:w-80 px-2.5 rounded-md bg-bg border border-border hover:border-border2 text-12 text-faint cursor-pointer transition-colors"
+          className="hidden md:flex items-center gap-2 h-24px pointer-coarse:h-32px w-64 lg:w-80 px-2.5 rounded-md bg-bg border border-border hover:border-border2 text-12 text-faint cursor-pointer transition-colors"
         >
           <Search size={12} />
           <span className="flex-1 text-left truncate">{t("nav.searchPlaceholder")}</span>
@@ -457,11 +458,11 @@ export function AppShell() {
         </button>
 
         {/* Right Controls: far enough apart on a phone that the 44px touch areas of the icon buttons do not overlap */}
-        <div className="flex items-center gap-1 max-md:gap-3 pointer-coarse:gap-3 shrink-0">
+        <div className="flex items-center gap-1 max-md:gap-4 pointer-coarse:gap-4 shrink-0">
           {!isDesktop && (
             <IconButton
+              size="bar"
               aria-label={t("nav.search")}
-              className="touch-target"
               onClick={() => setCommandPaletteOpen(true)}
             >
               <Search size={15} />
@@ -471,7 +472,7 @@ export function AppShell() {
           <Button
             size="24"
             variant="primary"
-            className="h-7 px-2.5"
+            className="touch-hit max-md:h-32px max-sm:w-32px pointer-coarse:h-32px"
             onClick={startHere}
             aria-label={t("nav.newSession")}
           >
@@ -486,7 +487,7 @@ export function AppShell() {
             aria-label={t("nav.attention.aria", { count: waiting })}
             title={t("nav.attention.title")}
             className={cn(
-              "inline-flex items-center gap-1.5 h-7 px-2 rounded-md border text-12 font-medium cursor-pointer transition-colors",
+              "touch-hit inline-flex items-center gap-1.5 h-24px pointer-coarse:h-32px px-2 rounded-md border text-12 font-medium cursor-pointer transition-colors",
               waiting > 0
                 ? "border-status-input/45 text-text hover:bg-panel2"
                 : "border-transparent text-dim hover:text-text hover:bg-panel2",
@@ -500,6 +501,7 @@ export function AppShell() {
 
           {isDesktop && showRightSidebarAvailable && (
             <IconButton
+              size="bar"
               aria-label={t("nav.rightTools")}
               aria-pressed={rightSidebarOpen}
               title={`${PANE_TERMS.toggleRightTools} (${shortcutLabel("J")})`}
@@ -511,9 +513,9 @@ export function AppShell() {
           )}
 
           <IconButton
+            size="bar"
             aria-label={t("nav.settings")}
             title={t("nav.settings")}
-            className="touch-target"
             aria-current={mainView === "settings" ? "page" : undefined}
             active={mainView === "settings"}
             onClick={() => useUI.getState().openSettings()}
@@ -802,7 +804,7 @@ function MobileNavTab({
         onClick();
       }}
       className={cn(
-        "relative flex flex-col items-center justify-center gap-0.5 flex-1 h-11 rounded-lg transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed",
+        "relative flex flex-col items-center justify-center gap-0.5 flex-1 h-[44px] rounded-lg transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed",
         active ? "text-accent" : "text-dim hover:text-text",
       )}
     >

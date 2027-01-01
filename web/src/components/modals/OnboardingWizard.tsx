@@ -265,7 +265,7 @@ export function OnboardingWizard({
                 onChange={(e) => chooseDirectory(e.target.value)}
                 disabled={registeringProject}
                 placeholder="/home/user/projects/my-app"
-                className="font-mono text-13"
+                className="font-mono"
               />
             </div>
             {hasProjectTrust(features) && <TrustAnswerField checked={trust} onChange={setTrust} disabled={registeringProject} />}

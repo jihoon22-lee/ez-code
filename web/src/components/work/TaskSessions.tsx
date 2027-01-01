@@ -82,7 +82,7 @@ function Other({ link }: { link: TaskLink }) {
     <button
       type="button"
       onClick={() => useUI.getState().openSession(link.target)}
-      className="w-full flex items-center gap-2 rounded-md px-2 py-1.5 pointer-coarse:min-h-11 text-left text-13 text-text hover:bg-panel2 cursor-pointer"
+      className="w-full flex items-center gap-2 rounded-md px-2 py-1.5 pointer-coarse:min-h-[44px] text-left text-13 text-text hover:bg-panel2 cursor-pointer"
     >
       <StateDot sessionKey={link.target} />
       <span className="truncate" title={title}>

@@ -106,7 +106,7 @@ export function Modal({
             </div>
             <DialogPrimitive.Close
               aria-label="닫기"
-              className="touch-hit inline-flex items-center justify-center h-7 w-7 rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer shrink-0"
+              className="touch-hit inline-flex items-center justify-center size-24px rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer shrink-0"
             >
               <X size={15} />
             </DialogPrimitive.Close>

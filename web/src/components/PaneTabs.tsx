@@ -55,7 +55,7 @@ function OverflowList({
           aria-label={`${label} (${count})${current ? ` · 현재: ${current}` : ""}`}
           title={label}
           className={cn(
-            "h-7 pointer-coarse:h-10 px-1.5 pointer-coarse:px-2.5 inline-flex items-center gap-1 rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer text-12 font-mono tabular-nums shrink-0",
+            "h-24px pointer-coarse:h-36px px-1.5 pointer-coarse:px-2.5 inline-flex items-center gap-1 rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer text-12 font-mono tabular-nums shrink-0",
             className,
           )}
         >
@@ -205,7 +205,7 @@ export function PaneTabStrip({
                     title="탭 닫기"
                     onClick={() => onClose(entry.key)}
                     className={cn(
-                      "mr-1 h-5 w-5 pointer-coarse:h-8 pointer-coarse:w-8 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0",
+                      "mr-1 size-[18px] pointer-coarse:size-32px inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0",
                       !isActive && "opacity-0 group-hover/tab:opacity-100",
                       // Touch: a tab that is not active has its "…" menu (탭 닫기 is in it); two buttons would squeeze its name.
                       !isActive && "pointer-coarse:hidden",
@@ -234,7 +234,7 @@ export function PaneTabStrip({
                 <button
                   type="button"
                   aria-label={`${entry.session.title || UNTITLED} 탭 메뉴`}
-                  className="h-9 w-7 inline-flex items-center justify-center rounded text-faint hover:text-text cursor-pointer"
+                  className="h-32px w-24px inline-flex items-center justify-center rounded text-faint hover:text-text cursor-pointer"
                 >
                   <MoreHorizontal size={13} />
                 </button>
@@ -266,7 +266,7 @@ export function PaneTabStrip({
               title={canSplit ? `${splitHint || PANE_TERMS.splitBeside} (${shortcutLabel("\\")})` : "옆에 열 다른 세션이 없습니다"}
               disabled={!canSplit}
               onClick={onSplit}
-              className="h-7 px-1.5 inline-flex items-center gap-1 rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer text-12 disabled:opacity-35 disabled:cursor-not-allowed"
+              className="h-24px pointer-coarse:h-32px px-1.5 inline-flex items-center gap-1 rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer text-12 disabled:opacity-35 disabled:cursor-not-allowed"
             >
               <SquareSplitHorizontal size={14} />
               <span className="hidden @lg/pane:inline">{PANE_TERMS.splitBeside}</span>
@@ -469,7 +469,7 @@ export function SubAgentStrip({
           items={chipMenu(selected)}
           header={selectedName}
           trigger={
-            <button type="button" aria-label={`${selectedName} 대화 메뉴`} className="h-8 w-8 inline-flex items-center justify-center rounded-full text-faint hover:text-text hover:bg-panel2 cursor-pointer">
+            <button type="button" aria-label={`${selectedName} 대화 메뉴`} className="size-32px inline-flex items-center justify-center rounded-full text-faint hover:text-text hover:bg-panel2 cursor-pointer">
               <MoreHorizontal size={13} />
             </button>
           }

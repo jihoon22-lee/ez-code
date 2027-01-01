@@ -17,7 +17,7 @@ import type { Project, Session } from "../../lib/types";
 import { cn, workspaceLabel } from "../../lib/utils";
 import { usePresets } from "../../store/presets";
 import type { ListedTask } from "../../store/work";
-import { Badge, Button } from "../../ui/primitives";
+import { Badge, Button, SwitchButton } from "../../ui/primitives";
 import { useSessionTitle } from "../SessionRow";
 import { SessionLine, StatusMark } from "../work/parts";
 
@@ -164,21 +164,14 @@ function ScheduleCard({
             </p>
           )}
         </div>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={sc.enabled}
+        <SwitchButton
+          checked={sc.enabled}
           aria-label={sc.enabled ? "예약 끄기" : "예약 켜기"}
           title={sc.enabled ? "켜짐" : "꺼짐"}
           disabled={working}
           onClick={() => onToggle(sc, !sc.enabled)}
-          className={cn(
-            "touch-hit relative mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-            sc.enabled ? "border-accent bg-accent" : "border-border2 bg-panel3",
-          )}
-        >
-          <span className={cn("inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform", sc.enabled ? "translate-x-4" : "translate-x-0.5")} />
-        </button>
+          className="touch-hit mt-0.5"
+        />
       </div>
       <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1 text-12">
         {task && (

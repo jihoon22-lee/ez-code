@@ -203,7 +203,7 @@ function DeviceRow({
               checked={device.events.includes(kind)}
               disabled={busy}
               onChange={(e) => void controller.setEvents(device.id, toggled(device.events, kind, e.target.checked))}
-              className="size-3.5 cursor-pointer accent-accent disabled:cursor-not-allowed"
+              className="size-[14px] cursor-pointer accent-accent disabled:cursor-not-allowed"
             />
             <span className="text-text">{label}</span>
           </label>

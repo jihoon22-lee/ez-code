@@ -31,7 +31,7 @@ import { CHANGE_WORDS, useWorkspaceGit, workspaceGit, type GitChange } from "../
 import { useUI } from "../../store/ui-store";
 import { ActionMenu, ContextMenuArea, type MenuSource } from "../../ui/action-menu";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
-import { Badge, Button, Input, Select } from "../../ui/primitives";
+import { Badge, Button, IconButton, Input, Select } from "../../ui/primitives";
 import { FlowFold } from "../flow/FlowFold";
 import { focusNext } from "../flow/next-focus";
 import { pushCommits } from "../flow/push";
@@ -532,10 +532,11 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
             <GitBranch size={13} className="text-accent shrink-0" />
             {status?.branches && status.branches.length > 1 ? (
               <Select
+                size="bar"
                 aria-label="Git 브랜치"
                 value={status.branch ?? ""}
                 onChange={(e) => void switchBranch(e.target.value)}
-                className="h-7 text-12 font-mono max-w-[140px]"
+                className="font-mono max-w-[140px]"
               >
                 {status.branches.map((b) => (
                   <option key={b} value={b}>{b}</option>
@@ -610,9 +611,9 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
               value={newBranchName}
               onChange={(e) => setNewBranchName(e.target.value)}
               placeholder="새 브랜치 이름 (예: feat/login)…"
-              className="h-7 text-12 font-mono flex-1"
+              className="font-mono flex-1 min-w-0"
             />
-            <Button type="submit" size="24" variant="primary" disabled={branchBusy || !newBranchName.trim()}>
+            <Button type="submit" variant="primary" disabled={branchBusy || !newBranchName.trim()}>
               생성
             </Button>
           </form>
@@ -709,13 +710,12 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
                 value={commitMsg}
                 onChange={(e) => setCommitMsg(e.target.value)}
                 placeholder="커밋 메시지 입력…"
-                className="h-7.5 text-12"
               />
-              <Button type="button" size="24" variant="ghost" title="커밋 메시지 자동 생성" onClick={() => void generateCommitMsg()}>
-                <Sparkles size={12} />
-              </Button>
-              <Button type="submit" size="24" variant="primary" disabled={committing || !commitMsg.trim()}>
-                <GitCommitHorizontal size={12} /> 커밋
+              <IconButton title="커밋 메시지 자동 생성" onClick={() => void generateCommitMsg()}>
+                <Sparkles size={13} />
+              </IconButton>
+              <Button type="submit" variant="primary" disabled={committing || !commitMsg.trim()}>
+                <GitCommitHorizontal size={13} /> 커밋
               </Button>
             </form>
           )}
@@ -822,13 +822,9 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
               </Badge>
             </div>
             <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                onClick={() => setDiffStyle((s) => (s === "unified" ? "split" : "unified"))}
-                className="hidden sm:inline-flex px-2 h-6 items-center rounded border border-border bg-panel2 text-12 text-dim hover:text-text cursor-pointer"
-              >
+              <Button size="24" className="hidden sm:inline-flex" onClick={() => setDiffStyle((s) => (s === "unified" ? "split" : "unified"))}>
                 {diffStyle === "unified" ? "Unified" : "Split"}
-              </button>
+              </Button>
               {!selected.commitHash && (
                 <Button size="24" variant="secondary" onClick={() => void toggleStage(selected.path, !selected.staged)}>
                   {selected.staged ? <Minus size={12} /> : <Check size={12} />}

@@ -100,7 +100,7 @@ export function WorkSearch({ query, project }: { query: string; project: string 
         const own = hits.filter((h) => h.kind === kind);
         return own.length === 0 ? null : (
           <section key={kind} aria-label={name}>
-            <h2 className="mb-1.5 text-13 font-semibold text-text">
+            <h2 className="mb-1.5 text-14 font-semibold text-text">
               {name} <span className="font-normal text-dim tabular-nums">{own.length}</span>
             </h2>
             <RowBox>

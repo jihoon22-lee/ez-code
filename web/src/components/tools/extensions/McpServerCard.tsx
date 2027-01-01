@@ -5,7 +5,7 @@ import { formatFetchedAt, mcpOriginLabel, mcpStatusMeta, toneClass, toneDot, typ
 import { providerPath } from "../../../lib/extensions-api";
 import type { ExtensionItem } from "../../../lib/types";
 import { cn } from "../../../lib/utils";
-import { Badge, Button } from "../../../ui/primitives";
+import { Badge, Button, SwitchButton } from "../../../ui/primitives";
 import { McpToolList } from "./McpToolList";
 
 export function McpServerCard({
@@ -75,20 +75,7 @@ export function McpServerCard({
         </button>
         <Badge className={cn("mt-0.5 text-12", toneClass[status.tone])}>{status.label}</Badge>
         {editable && (
-          <button
-            type="button"
-            role="switch"
-            aria-checked={enabled}
-            aria-label={`${item.name} ${enabled ? "끄기" : "켜기"}`}
-            disabled={toggling}
-            onClick={() => onToggle(!enabled)}
-            className={cn(
-              "relative mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer disabled:opacity-50",
-              enabled ? "bg-accent border-accent" : "bg-panel3 border-border2",
-            )}
-          >
-            <span className={cn("inline-block h-3.5 w-3.5 rounded-full shadow transition-transform", enabled ? "translate-x-4 bg-accent-fg" : "translate-x-0.5 bg-dim")} />
-          </button>
+          <SwitchButton checked={enabled} aria-label={`${item.name} ${enabled ? "끄기" : "켜기"}`} disabled={toggling} onClick={() => onToggle(!enabled)} className="touch-hit mt-0.5" />
         )}
       </div>
       {item.error && (
