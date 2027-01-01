@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -216,7 +217,7 @@ func TestUsageQueryValidation(t *testing.T) {
 		"from=2026-03-01&to=2026-03-02&tz=900", "from=2026-03-01&to=2026-03-02&tz=Mars/Base",
 		"from=2026-03-01&to=2026-03-02&bucket=hour", "from=2026-03-01&to=2026-03-02&by=agent",
 		"from=2026-03-01&to=2026-03-02&extra=1", "from=2020-01-01&to=2026-03-02",
-		"from=2026-03-01&to=2026-03-02&sort=total",
+		"from=2026-03-01&to=2026-03-02&sort=total", "from=2026-03-01&to=2026-03-02&session=" + strings.Repeat("a", 257),
 	} {
 		usageGET(t, mux, "/api/usage/summary?"+q, 400, nil)
 	}
@@ -443,6 +444,90 @@ func TestUsageSessionsCursorIsStableUnderIngestion(t *testing.T) {
 				t.Fatalf("%s: a known limit sorted after an unknown one: %s", order, r.Key)
 			}
 		}
+	}
+}
+
+// A summary of one session counts its sub-agents, and is the roll-up that its
+// row in the list shows.
+func TestUsageSummaryOfOneSession(t *testing.T) {
+	_, mux := usageQueryState(t)
+	const days = "?from=2026-03-01&to=2026-03-03&session=provider~"
+	var out usageTestSummary
+	var list usageTestSessions
+	usageGET(t, mux, "/api/usage/summary"+days+"ses_one", 200, &out)
+	usageGET(t, mux, "/api/usage/sessions"+days+"ses_one", 200, &list)
+	if out.Totals.Total != turnTotal(10)+turnTotal(20)+turnTotal(1000) || out.Totals.Sessions != 2 || out.Totals.Total != list.Rows[0].Rollup.Total {
+		t.Fatalf("%+v, and the row says %+v", out.Totals, list.Rows[0].Rollup)
+	}
+	if projects := out.Breakdowns["project"]; len(projects) != 1 || projects[0].Key != "one" || out.Previous.Turns != 0 {
+		t.Fatalf("%+v before %+v", projects, out.Previous)
+	}
+	for session, want := range map[string]struct{ now, before int64 }{
+		"ses_child": {now: turnTotal(1000)},
+		"ses_other": {turnTotal(40), turnTotal(30)},
+		"ses_gone":  {now: turnTotal(50)},
+		// Of a Project that is not registered, and one there never was.
+		"ses_unreg": {},
+		"ses_none":  {},
+	} {
+		usageGET(t, mux, "/api/usage/summary"+days+session, 200, &out)
+		if out.Totals.Total != want.now || out.Previous.Total != want.before {
+			t.Errorf("%s: %d and %d before, want %+v", session, out.Totals.Total, out.Previous.Total, want)
+		}
+	}
+	// Both filters hold.
+	usageGET(t, mux, "/api/usage/summary"+days+"ses_one&project=other", 200, &out)
+	if out.Totals.Turns != 0 {
+		t.Fatalf("a session of another Project: %+v", out.Totals)
+	}
+}
+
+// How much of the history has been read is told of the same sessions, also of a
+// sub-agent the ledger has nothing of yet.
+func TestUsageCoverageOfOneSession(t *testing.T) {
+	s, mux := usageQueryState(t)
+	var out usageTestSummary
+	coverage := func(session string) usageCoverage {
+		t.Helper()
+		usageGET(t, mux, "/api/usage/summary?from=2026-03-01&to=2026-03-03&session=provider~"+session, 200, &out)
+		return out.Coverage
+	}
+	if c := coverage("ses_one"); c.SessionsTotal != 2 || c.SessionsIngested != 0 || !c.InProgress || c.OldestIngested != ms("2026-03-01T23:30:00Z") || c.UpdatedAt == 0 {
+		t.Fatalf("%+v", c)
+	}
+	s.mu.Lock()
+	for _, row := range []Session{
+		{Native: "ses_new", ParentNative: "ses_child", Workspace: "ws-one"},
+		// Not nested there: put away, and in another folder.
+		{Native: "ses_put", ParentNative: "ses_child", Workspace: "ws-one", Archived: true},
+		{Native: "ses_far", ParentNative: "ses_child", Workspace: "ws-two"},
+		// Each says that the other sent it.
+		{Native: "ses_a", ParentNative: "ses_b", Workspace: "ws-one"},
+		{Native: "ses_b", ParentNative: "ses_a", Workspace: "ws-one"},
+	} {
+		row.Key, row.Provider, row.Project = "provider~"+row.Native, "provider", "one"
+		s.sessions[row.Key] = row
+	}
+	one := s.projects["one"]
+	one.Workspaces = append(one.Workspaces, Workspace{ID: "ws-two", Directory: "/tmp/two"})
+	s.projects["one"] = one
+	rows := []Session{s.sessions["provider~ses_one"], s.sessions["provider~ses_child"], s.sessions["provider~ses_other"]}
+	s.mu.Unlock()
+	for session, want := range map[string]int{"ses_one": 3, "ses_child": 2, "ses_new": 1, "ses_a": 2, "ses_none": 0} {
+		if c := coverage(session); c.SessionsTotal != want {
+			t.Errorf("%s with its sub-agents: %+v, want %d", session, c, want)
+		}
+	}
+	for _, row := range rows {
+		if err := s.usage.save(context.Background(), row, &usageProgress{Owner: searchOwner(row, s.projects[row.Project].Workspaces[0].Directory, ""), Complete: true}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if c := coverage("ses_one"); c.SessionsIngested != 2 || !c.InProgress {
+		t.Fatalf("the sub-agent is still to be read: %+v", c)
+	}
+	if c := coverage("ses_other"); c.SessionsTotal != 1 || c.SessionsIngested != 1 || c.InProgress {
+		t.Fatalf("what is still to be read elsewhere does not matter: %+v", c)
 	}
 }
 
