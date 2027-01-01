@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { openPrivateBrowser, registeredProviders } from "./private-browser";
-import { menuEntry, openSessionMenu, sessionMenu } from "./session-page";
+import { focusEntry, menuEntry, openSessionMenu, sessionMenu } from "./session-page";
 
 // Copy and export on the "Export fixture" sessions that history-test.py
 // imports into every pinned binary: 330 Native rows over four pages, a
@@ -40,14 +40,6 @@ async function openSession(page: Page, key: string) {
   const rich = pane.locator("article").filter({ hasText: "pnpm install" }).last();
   await expect(rich).toBeVisible();
   return { pane, rich };
-}
-
-/** Goes up a menu from its end, with the keyboard, until the entry has the focus. */
-async function upTo(entry: Locator) {
-  const { keyboard } = entry.page();
-  await keyboard.press("End");
-  for (let i = 0; i < 10 && !(await entry.evaluate((el) => el === document.activeElement)); i++) await keyboard.press("ArrowUp");
-  await expect(entry).toBeFocused();
 }
 
 /** Product of the element's and every ancestor's opacity: 1 means in sight. */
@@ -183,7 +175,7 @@ test("메시지를 Markdown·텍스트·도구 단계로 복사하고, 질문과
     await menu.focus();
     await page.keyboard.press("Enter");
     await expect(page.getByRole("menuitem").first()).toBeFocused();
-    await upTo(page.getByRole("menuitem", { name: "메시지 선택…" }));
+    await focusEntry(page.getByRole("menuitem", { name: "메시지 선택…" }), "end");
     await page.keyboard.press("Enter");
     const bar = pane.locator("[data-selection-bar]");
     await expect(bar).toBeVisible();
@@ -235,7 +227,7 @@ test("메시지를 Markdown·텍스트·도구 단계로 복사하고, 질문과
     await menu.focus();
     await page.keyboard.press("Enter");
     await expect(page.getByRole("menuitem").first()).toBeFocused();
-    await upTo(page.getByRole("menuitem", { name: "메시지 선택…" }));
+    await focusEntry(page.getByRole("menuitem", { name: "메시지 선택…" }), "end");
     await page.keyboard.press("Enter");
     await expect(bar).toBeVisible();
     await expect(boxes.last()).toBeFocused();

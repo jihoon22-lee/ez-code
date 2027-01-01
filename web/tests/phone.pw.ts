@@ -6,6 +6,7 @@ import { allTabs, type PaneLayout } from "../src/lib/pane-layout";
 import { screenReply, screenWorld, type ScreenWorld } from "./screen-fixture";
 import { DESKTOP, openScreen, PHONE } from "./screen-page";
 import { daemonFeatures } from "./session-list-fixture";
+import { focusEntry } from "./session-page";
 
 test.describe.configure({ mode: "parallel" });
 
@@ -40,9 +41,7 @@ const box = async (of: Locator) => (await of.boundingBox())!;
 async function byKeyboard(page: Page, button: Locator, id: string) {
   await button.focus();
   await page.keyboard.press("Enter");
-  await expect(entry(page, id)).toBeVisible();
-  for (let press = 0; press < 30 && !(await entry(page, id).evaluate((el) => el === document.activeElement)); press++) await page.keyboard.press("ArrowDown");
-  await expect(entry(page, id)).toBeFocused();
+  await focusEntry(entry(page, id));
   await page.keyboard.press("Enter");
 }
 
