@@ -323,6 +323,8 @@ func acpToolText(u *acp.Update) string {
 	return text
 }
 
+const acpIntentSize = 240 // bytes
+
 // acpToolMeta is what a call says beside its input and output.
 type acpToolMeta struct {
 	Intent    string
@@ -359,7 +361,7 @@ func (a *acpAdapter) recordToolMeta(sid string, u *acp.Update) obj {
 		}
 		merged = sess.ToolMeta[u.ID]
 		if intent != "" {
-			merged.Intent = clippedText(intent, 240)
+			merged.Intent = clippedText(intent, acpIntentSize)
 		}
 		if len(locs) > 0 {
 			merged.Locations = locs
@@ -368,7 +370,7 @@ func (a *acpAdapter) recordToolMeta(sid string, u *acp.Update) obj {
 			sess.ToolMeta[u.ID] = merged
 		}
 	} else {
-		merged = acpToolMeta{Intent: clippedText(intent, 240), Locations: locs}
+		merged = acpToolMeta{Intent: clippedText(intent, acpIntentSize), Locations: locs}
 	}
 	out := obj{}
 	if merged.Intent != "" {

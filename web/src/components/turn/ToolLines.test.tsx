@@ -279,10 +279,15 @@ describe("a step that failed or was held up", () => {
     expect(line("t1").textContent).toBe("a.ts확인 실패파일 열기no such file\n  at line 3");
   });
 
-  it("waits for the answer and does not run", () => {
-    show([shell("t1", { status: "running" })], { asks: [{ id: "p", call: "t1", kind: "permission", title: "shell", decisions: [], resources: [] } as unknown as AttentionItem], background: { pending: false, run: () => {} } });
-    expect(line("t1").textContent).toBe("run t1실행· 승인 대기");
-    expect(one(".ez-living-dot", line("t1"))).toBeNull();
+  it("is the card that asks, until somebody answers", () => {
+    const asks = [{ id: "p", call: "t2", kind: "permission", title: "shell", decisions: [], resources: [] } as unknown as AttentionItem];
+    const parts = [tool("t1", "read", { path: "/repo/a.ts" }), shell("t2", { status: "running" })];
+    show(parts, { asks, streaming: true });
+    expect(one("[data-approval-card]")).not.toBeNull();
+    expect(all("[data-tool-card]").map((l) => l.textContent)).toEqual(["a.ts확인파일 열기"]);
+    show(parts, { streaming: true });
+    expect(one("[data-approval-card]")).toBeNull();
+    expect(line("t2").textContent).toBe("run t2실행 중");
   });
 
   it("tells all of a failed reply", () => {

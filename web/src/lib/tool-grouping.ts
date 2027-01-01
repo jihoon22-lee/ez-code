@@ -1,6 +1,7 @@
 // How an answer reads from top to bottom: its paragraphs, and between them the
 // steps the agent took. Steps that are over become one line; a step that runs,
 // failed or was cut off keeps a line of its own.
+import { formWaits, requestPlace, surfacePlace } from "./card-sights";
 import { CUT_RUN, INTERRUPTED, isInterruptPart, partFailed, type StoppedCallKind } from "./conversation-format";
 import { formatDurationShort } from "./performance";
 import type { ScopedSurface } from "./scoped-surfaces";
@@ -15,8 +16,6 @@ export interface StepItem {
   part: ConversationPart;
   category: StepCategory;
   state: StepState;
-  /** The kind of request that holds the call up: it does not run yet. */
-  waitsFor?: AttentionItem["kind"];
   /** Nothing of the turn comes before it. */
   first: boolean;
   /** The step a turn that is being written is at. */
@@ -56,6 +55,7 @@ export function buildAssistantTimeline({
   surfaces,
   panels,
   attentionItems,
+  askedElsewhere,
 }: {
   parts: ConversationPart[];
   turnText: string;
@@ -68,6 +68,8 @@ export function buildAssistantTimeline({
   surfaces: GeneratedSurfaceEntry[];
   panels: ScopedSurface[];
   attentionItems: AttentionItem[];
+  /** Calls whose card stands below the conversation, not here. */
+  askedElsewhere: readonly string[];
 }): AssistantTimelineEntry[] {
   const entries: AssistantTimelineEntry[] = [];
   const attached = new Set<string>();
@@ -110,12 +112,17 @@ export function buildAssistantTimeline({
     if (category === "reasoning" && state === "done" && !part.detail?.trim()) return;
     const fresh = part.call && !attached.has(part.call) ? part.call : undefined;
     const asks = fresh ? attentionItems.filter((item) => item.call === fresh) : [];
-    const step: StepItem = { part, category, state, current, first: entries.length === 0 && over.length === 0, waitsFor: state === "running" ? asks[0]?.kind : undefined };
+    const shownSurfaces = fresh ? surfaces.filter((s) => s.call === fresh) : [];
+    const shownPanels = fresh ? panels.filter((p) => p.call === fresh) : [];
+    const step: StepItem = { part, category, state, current, first: entries.length === 0 && over.length === 0 };
 
-    // The step a live turn is at keeps its line when it is over, until the next
-    // one begins: work that goes from call to call changes a line, and does not
-    // make one come and go.
-    if (state !== "done" || category === "note" || current) {
+    if (state === "running" && (asks.length > 0 || shownSurfaces.some(formWaits) || (part.call && askedElsewhere.includes(part.call)))) {
+      // It waits for an answer. Its card says all of it, and stands for it until then.
+      fold();
+    } else if (state !== "done" || category === "note" || current) {
+      // The step a live turn is at keeps its line when it is over, until the next
+      // one begins: work that goes from call to call changes a line, and does not
+      // make one come and go.
       fold();
       alone(step);
     } else {
@@ -124,16 +131,13 @@ export function buildAssistantTimeline({
       if (choices.ends(part.id)) fold();
     }
 
-    if (!fresh) return;
-    const shownSurfaces = surfaces.filter((s) => s.call === fresh);
-    const shownPanels = panels.filter((p) => p.call === fresh);
-    if (shownSurfaces.length + shownPanels.length + asks.length === 0) return;
-    // What a call drew or asks stands right below it.
+    if (!fresh || shownSurfaces.length + shownPanels.length + asks.length === 0) return;
+    // What a call drew or asks stands where the call does.
     attached.add(fresh);
     fold();
-    for (const entry of shownSurfaces) entries.push({ kind: "surface", id: `surface:${entry.id}`, entry });
+    for (const entry of shownSurfaces) entries.push({ kind: "surface", id: surfacePlace(entry), entry });
     for (const panel of shownPanels) entries.push({ kind: "panel", id: `panel:${panel.id}`, panel });
-    for (const item of asks) entries.push({ kind: "attention", id: `attention:${item.id}`, item });
+    for (const item of asks) entries.push({ kind: "attention", id: requestPlace(item), item });
   });
   fold();
 
@@ -141,26 +145,25 @@ export function buildAssistantTimeline({
     entries.push({ kind: "prose", id: "plain-text", text: turnText });
   }
   const loose = (call?: string) => !call || !attached.has(call);
-  for (const entry of surfaces) if (loose(entry.call)) entries.push({ kind: "surface", id: `surface:${entry.id}`, entry });
+  for (const entry of surfaces) if (loose(entry.call)) entries.push({ kind: "surface", id: surfacePlace(entry), entry });
   for (const panel of panels) if (loose(panel.call)) entries.push({ kind: "panel", id: `panel:${panel.id}`, panel });
-  for (const item of attentionItems) if (loose(item.call)) entries.push({ kind: "attention", id: `attention:${item.id}`, item });
+  for (const item of attentionItems) if (loose(item.call)) entries.push({ kind: "attention", id: requestPlace(item), item });
   return entries;
 }
 
 export interface LineWords extends CallWords {
-  /** How it stands: "승인 대기", "종료 코드 2". */
+  /** How it ended: "종료 코드 2", "중단됨". */
   note?: string;
   /** Why it failed, in the Provider's words. */
   reason?: string;
 }
 
 /** The line of one step: "go test ./..." "실행 실패" "종료 코드 2". */
-export function stepWords({ part, category, state, waitsFor }: StepItem, folder?: string): LineWords {
+export function stepWords({ part, category, state }: StepItem, folder?: string): LineWords {
   const words = callWords(part, folder, state === "done");
   const exit = part.exit ? `종료 코드 ${part.exit}` : "";
   switch (state) {
     case "running":
-      if (waitsFor) return { ...words, note: waitsFor === "permission" ? "승인 대기" : "답변 대기" };
       return category === "reasoning" ? { ...words, verb: "생각하는 중" } : { ...words, verb: `${words.verb} 중` };
     case "error":
       if (category === "note") return words;

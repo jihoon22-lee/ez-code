@@ -106,6 +106,7 @@ export function ApprovalCard({ item, inline, hotkeyEnabled = false, onOpenSessio
       ref={card}
       role="group"
       aria-labelledby={titleId}
+      tabIndex={-1}
       data-approval-card={item.id}
       className="space-y-3 rounded-lg border border-status-input/45 px-4 py-3.5"
       // A held Enter goes on in whatever has the focus next.

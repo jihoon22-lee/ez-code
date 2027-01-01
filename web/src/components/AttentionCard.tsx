@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, HelpCircle } from "lucide-react";
 import { buildFormReply, type AttentionReplyBody } from "../lib/contracts";
 import type { AttentionCondition, AttentionField } from "../lib/types";
@@ -73,6 +73,7 @@ export function AttentionCard(props: ApprovalProps) {
 
 function QuestionCard({ item, inline, onOpenSession }: ApprovalProps) {
   const { t } = useT();
+  const titleId = useId();
 
   // What was typed lives in attention-drafts, not only here: this card
   // unmounts when it scrolls out of the list, when the session changes and
@@ -161,7 +162,7 @@ function QuestionCard({ item, inline, onOpenSession }: ApprovalProps) {
   }
 
   return (
-    <div className="rounded-lg bg-panel border border-status-input/45 p-3.5 space-y-3 shadow-sm">
+    <div role="group" aria-labelledby={titleId} tabIndex={-1} data-question-card={item.id} className="rounded-lg bg-panel border border-status-input/45 p-3.5 space-y-3 shadow-sm">
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-start gap-2 min-w-0">
           <span className="mt-0.5 text-status-input shrink-0">
@@ -169,7 +170,7 @@ function QuestionCard({ item, inline, onOpenSession }: ApprovalProps) {
           </span>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[13px] font-semibold text-text">
+              <span id={titleId} className="text-[13px] font-semibold text-text">
                 {item.title || "에이전트 질문"}
               </span>
               {!inline && <AttentionSessionBadge project={item.project} session={item.session} />}

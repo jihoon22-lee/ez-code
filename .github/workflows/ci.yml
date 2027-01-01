@@ -384,7 +384,7 @@ jobs:
         run: |
           node tests/entry-size.mjs
           pnpm exec playwright install --with-deps --only-shell chromium firefox
-          pnpm exec playwright test cpu-rendering.pw.ts session-list.pw.ts sidebar.pw.ts screen-metrics.pw.ts approval-cards.pw.ts tool-lines.pw.ts turn-head.pw.ts memory-soak.pw.ts a11y-full.pw.ts --output "$RUNNER_TEMP/benchmarks"
+          pnpm exec playwright test cpu-rendering.pw.ts session-list.pw.ts sidebar.pw.ts screen-metrics.pw.ts approval-cards.pw.ts tool-lines.pw.ts turn-head.pw.ts request-jump.pw.ts memory-soak.pw.ts a11y-full.pw.ts --output "$RUNNER_TEMP/benchmarks"
           EZ_PLAYWRIGHT_BROWSER=firefox pnpm exec playwright test a11y-full.pw.ts mobile-a11y.pw.ts --output "$RUNNER_TEMP/firefox-a11y"
 
   packages:

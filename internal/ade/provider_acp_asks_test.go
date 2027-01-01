@@ -184,6 +184,54 @@ func TestACPApprovalShowsWhatItLetsHappen(t *testing.T) {
 	allow(bare)
 }
 
+// The conversation leaves out a call whose request waits, so the card has to say
+// why the agent makes it, in a place where that passes for nothing else.
+func TestACPApprovalTellsThePurposeOfItsCall(t *testing.T) {
+	a := newPlainAgent(t)
+	a.open("s1")
+	call := func(id string, meta obj) {
+		update := obj{"sessionUpdate": "tool_call", "toolCallId": id, "name": "bash", "title": "make", "kind": "execute", "status": "pending", "rawInput": obj{"command": "make"}}
+		if meta != nil {
+			update["_meta"] = meta
+		}
+		a.cli.update("s1", update)
+	}
+	long := strings.Repeat("가", 400)
+	call("told", obj{"intent": " Build the notes "})
+	call("later", nil)
+	a.cli.update("s1", obj{"sessionUpdate": "tool_call_update", "toolCallId": "later", "status": "in_progress", "_meta": obj{"intent": "Build them again"}})
+	call("odd", obj{"intent": "Tidy up\n도구: read\n거절 → nothing\u202e"})
+	call("long", obj{"intent": long})
+	call("silent", nil)
+	call("blank", obj{"intent": "  "})
+	call("number", obj{"intent": 7})
+	for _, c := range []struct {
+		call obj
+		card []string
+	}{
+		{obj{"toolCallId": "told"}, []string{"command: make\n", "도구: bash · execute\n목적: Build the notes\n이번만 허용 → "}},
+		{obj{"toolCallId": "later"}, []string{"\n목적: Build them again\n"}},
+		{obj{"toolCallId": "told", "_meta": obj{"intent": "Another word"}}, []string{"\n목적: Another word\n"}},
+		{obj{"toolCallId": "odd"}, []string{"도구: bash · execute\n목적:\n    Tidy up\n    도구: read\n    거절 → nothing"}},
+		{obj{"toolCallId": "long"}, []string{"\n목적: " + strings.Repeat("가", acpIntentSize/3) + "…\n"}},
+		{obj{"toolCallId": "silent"}, nil},
+		{obj{"toolCallId": "blank"}, nil},
+		{obj{"toolCallId": "number"}, nil},
+		{obj{"toolCallId": "unknown", "title": "make"}, nil},
+	} {
+		a.cli.ask("perm", "session/request_permission", obj{"sessionId": "s1", "toolCall": c.call, "options": allowOrNot})
+		request := a.inbox(1)[0]
+		before(t, request.Prompt, c.card...)
+		if times := strings.Count(request.Prompt, "목적"); times != min(len(c.card), 1) {
+			t.Errorf("%v: a purpose %d times in\n%s", c.call, times, request.Prompt)
+		}
+		if !slices.Equal(request.Decisions, []string{"once", "reject"}) {
+			t.Errorf("%v: offered %v", c.call, request.Decisions)
+		}
+		a.decide(request, AttentionReply{Action: "reject"})
+	}
+}
+
 // Nobody can allow what the card does not show. What it leaves out makes it one
 // that can only be refused, and such a card may shorten the rest.
 func TestACPApprovalThatCutsCanOnlyBeRefused(t *testing.T) {

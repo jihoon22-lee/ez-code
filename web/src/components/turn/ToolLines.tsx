@@ -41,9 +41,9 @@ function useStepOpen(choices: StepChoices, line: string, initially: boolean, ste
   return { open: chosen ?? initially, chosen, choose };
 }
 
-/** One sign at the left: it opens, it runs, it needs an answer, it failed, it was cut off. The words beside it say the same. */
-function Mark({ state, waits, opens, open }: { state: StepState; waits?: boolean; opens: boolean; open: boolean }) {
-  if (state === "running") return <span aria-hidden className={cn("h-2 w-2 rounded-full", waits ? "bg-status-input" : "bg-status-running ez-living-dot")} />;
+/** One sign at the left: it opens, it runs, it failed, it was cut off. The words beside it say the same. */
+function Mark({ state, opens, open }: { state: StepState; opens: boolean; open: boolean }) {
+  if (state === "running") return <span aria-hidden className="h-2 w-2 rounded-full bg-status-running ez-living-dot" />;
   if (state === "error") return <AlertTriangle size={13} className="text-danger" />;
   if (state !== "done") return <CircleStop size={13} className="text-faint" />;
   if (!opens) return <span aria-hidden className="h-1 w-1 rounded-full bg-faint" />;
@@ -52,7 +52,6 @@ function Mark({ state, waits, opens, open }: { state: StepState; waits?: boolean
 
 function Line({
   state,
-  waits,
   open,
   onToggle,
   title,
@@ -60,8 +59,6 @@ function Line({
   children,
 }: {
   state: StepState;
-  /** It is held up until somebody answers. */
-  waits?: boolean;
   open: boolean;
   /** Left out when there is nothing to open. */
   onToggle?: () => void;
@@ -84,7 +81,7 @@ function Line({
       >
         <span className="flex items-start gap-1.5 min-w-0">
           <span className="flex h-[20px] w-[16px] shrink-0 items-center justify-center">
-            <Mark state={state} waits={waits} opens={Boolean(onToggle)} open={open} />
+            <Mark state={state} opens={Boolean(onToggle)} open={open} />
           </span>
           {children}
           {onToggle && state !== "done" && (
@@ -145,7 +142,7 @@ const LINE_FITS = 80;
 /** One call: what it did, and below it, when opened, all that is known of it. */
 function ToolLine({ step, place, inGroup }: { step: StepItem; place: StepPlace; inGroup?: boolean }) {
   const { t } = useT();
-  const { part, category, state, waitsFor, current, thoughts = [] } = step;
+  const { part, category, state, current, thoughts = [] } = step;
   const { workspaceId, workspaceDir, onJump, choices } = place;
   const words = stepWords(step, workspaceDir);
   const shell = category === "shell";
@@ -153,7 +150,7 @@ function ToolLine({ step, place, inGroup }: { step: StepItem; place: StepPlace; 
   const cut = state === "stopped" || state === "unfinished";
   const output = cut ? stoppedCallOutput(part) : outputOf(part);
   const error = cut ? "" : part.error;
-  const runs = shell && state === "running" && !waitsFor;
+  const runs = shell && state === "running";
   const background = runs ? place.background : undefined;
   // A command is watched while it prints, and read until the next step begins.
   // One that is over at once stays a line.
@@ -191,7 +188,6 @@ function ToolLine({ step, place, inGroup }: { step: StepItem; place: StepPlace; 
     >
       <Line
         state={state}
-        waits={Boolean(waitsFor)}
         open={shown}
         onToggle={opens ? () => choose(!open) : undefined}
         title={[words.target, words.verb].filter(Boolean).join(" ") + (time && ` · ${time}`)}

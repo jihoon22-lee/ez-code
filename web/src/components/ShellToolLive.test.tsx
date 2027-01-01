@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { StepChoices } from "../lib/step-choices";
 import { buildAssistantTimeline } from "../lib/tool-grouping";
-import type { AttentionItem, ConversationPart } from "../lib/types";
+import type { ConversationPart } from "../lib/types";
 import { BackgroundButton, ShellOutput, type ShellBackground } from "./ShellToolLive";
 import { StepLine } from "./turn/ToolLines";
 
@@ -21,10 +21,9 @@ const part = (over: Partial<ConversationPart> = {}): ConversationPart => ({
   ...over,
 });
 
-const line = (p: ConversationPart, background?: ShellBackground, waitsFor?: "permission" | "form") => {
+const line = (p: ConversationPart, background?: ShellBackground) => {
   const choices = new StepChoices();
-  const attentionItems = waitsFor ? [{ id: "ask", call: p.call, kind: waitsFor } as AttentionItem] : [];
-  const entry = buildAssistantTimeline({ parts: [p], turnText: "", stopped: new Map(), cutShort: false, live: true, choices, surfaces: [], panels: [], attentionItems })[0];
+  const entry = buildAssistantTimeline({ parts: [p], turnText: "", stopped: new Map(), cutShort: false, live: true, choices, surfaces: [], panels: [], attentionItems: [], askedElsewhere: [] })[0];
   if (entry.kind !== "step") throw new Error("no step");
   return renderToStaticMarkup(<StepLine step={entry.step} place={{ workspaceId: "ws1", onJump: () => {}, background, choices }} />);
 };
@@ -61,27 +60,13 @@ it("says of a call that it was allowed without a question, and why", () => {
   expect(line(part({ auto: "turn", status: "completed" }))).toContain("이번 실행이 끝날 때까지 유지됩니다.");
 });
 
-describe("a call that waits for the user", () => {
-  it("does not say it runs, and offers nothing that needs it to", () => {
-    const waiting = line(part({ output: undefined }), offer(), "permission");
-    expect(waiting).toContain("승인 대기");
-    expect(waiting).not.toContain("실행 중");
-    expect(waiting).not.toContain("data-background-tool");
-    expect(waiting).not.toContain("data-shell-output");
-    expect(line(part({ name: "question" }), undefined, "form")).toContain("답변 대기");
-    const running = line(part({ output: undefined }), offer());
-    expect(running).toContain("실행 중");
-    expect(running).toContain("data-background-tool");
-  });
-
-  it("has nothing to open until there is something to see", () => {
-    const waiting = line(part({ output: undefined, input: { command: "sleep 6" } }), undefined, "permission");
-    expect(waiting).not.toContain("<button");
-    expect(waiting).not.toContain("aria-expanded");
-    for (const more of [{ output: "probe-1\n" }, { intent: "세부 내용" }, { name: "read", input: { limit: 20 } }]) {
-      expect(line(part({ output: undefined, ...more }), undefined, "permission"), JSON.stringify(more)).toContain("aria-expanded");
-    }
-  });
+it("has nothing to open until there is something to see", () => {
+  const begun = line(part({ output: undefined, input: { command: "sleep 6" } }));
+  expect(begun).not.toContain("<button");
+  expect(begun).not.toContain("aria-expanded");
+  for (const more of [{ output: "probe-1\n" }, { intent: "세부 내용" }, { name: "read", input: { limit: 20 } }]) {
+    expect(line(part({ output: undefined, ...more })), JSON.stringify(more)).toContain("aria-expanded");
+  }
 });
 
 describe("BackgroundButton", () => {

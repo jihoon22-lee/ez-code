@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { ApiError } from "../lib/api";
 import { evaluateA2UIExpr, formatA2UIValue, interpolateA2UIText, type A2UIState } from "../lib/a2ui-expr";
+import { formWaits } from "../lib/card-sights";
 import { writeClipboard } from "../lib/conversation-actions";
 import { extractFencedLangs, renderMarkdownHtml, subscribeShikiReady } from "../lib/markdown";
 import { scopeLabel } from "../lib/scoped-surfaces";
@@ -196,6 +197,7 @@ export const RichCard = memo(function RichCard({
     <div
       data-rich-card={inline ? "inline" : "surface"}
       data-rich-kind={doc?.kind ?? entry.kind}
+      {...(formWaits(entry) && { role: "group", "aria-label": entry.title, tabIndex: -1 })}
       className="my-2 rounded-lg bg-panel border border-border2 overflow-hidden"
     >
       <div className="flex items-center justify-between gap-2 px-3 py-2 bg-panel2/70 border-b border-border">

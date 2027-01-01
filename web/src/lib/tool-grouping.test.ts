@@ -7,7 +7,7 @@ import type { AttentionItem, ConversationPart, GeneratedSurfaceEntry } from "./t
 type Given = Partial<Parameters<typeof buildAssistantTimeline>[0]>;
 
 const timeline = (parts: ConversationPart[], given: Given = {}) =>
-  buildAssistantTimeline({ parts, turnText: "", stopped: new Map(), cutShort: false, live: false, choices: new StepChoices(), surfaces: [], panels: [], attentionItems: [], ...given });
+  buildAssistantTimeline({ parts, turnText: "", stopped: new Map(), cutShort: false, live: false, choices: new StepChoices(), surfaces: [], panels: [], attentionItems: [], askedElsewhere: [], ...given });
 
 const read = (id: string, over: Partial<ConversationPart> = {}): ConversationPart => ({ id, kind: "tool", call: id, name: "read", path: `/w/${id}.ts`, status: "completed", ...over });
 const bash = (id: string, over: Partial<ConversationPart> = {}): ConversationPart => ({ id, kind: "tool", call: id, name: "bash", input: { command: `run ${id}` }, status: "completed", ...over });
@@ -18,8 +18,8 @@ const lines = (entries: AssistantTimelineEntry[]) =>
   entries.map((entry) => {
     if (entry.kind === "group") return entry.steps.map((step) => step.part.id).join("+");
     if (entry.kind !== "step") return entry.kind;
-    const { part, state, thoughts, waitsFor } = entry.step;
-    return [thoughts && `(${thoughts.map((t) => t.part.id).join("+")})`, part.id, state !== "done" && `:${waitsFor ?? state}`].filter(Boolean).join("");
+    const { part, state, thoughts } = entry.step;
+    return [thoughts && `(${thoughts.map((t) => t.part.id).join("+")})`, part.id, state !== "done" && `:${state}`].filter(Boolean).join("");
   });
 
 describe("the steps between the paragraphs", () => {
@@ -123,20 +123,33 @@ describe("a line the reader opened", () => {
   });
 });
 
-describe("what stands below its call", () => {
+describe("a card stands where its call does", () => {
   const asks = (call?: string) => ({ id: "per_1", call, kind: "permission", title: "shell" }) as AttentionItem;
+  const waiting = [read("x"), read("y"), bash("a", { status: "running" }), bash("b", { status: "running" })];
 
-  it("is a request, and the call does not run until it is answered", () => {
-    const parts = [bash("a", { status: "running" }), bash("b", { status: "running" })];
-    expect(lines(timeline(parts, { attentionItems: [asks("a")] }))).toEqual(["a:permission", "attention", "b:running"]);
-    // One that names no call, or none that is here, stands at the end.
-    expect(lines(timeline(parts, { attentionItems: [asks()] }))).toEqual(["a:running", "b:running", "attention"]);
-    expect(lines(timeline(parts, { attentionItems: [asks("x")] }))).toEqual(["a:running", "b:running", "attention"]);
+  it("and for the call, until the request is answered", () => {
+    expect(lines(timeline(waiting, { live: true, attentionItems: [asks("a")] }))).toEqual(["x+y", "attention", "b:running"]);
+    expect(lines(timeline(waiting, { live: true }))).toEqual(["x+y", "a:running", "b:running"]);
+    // Somebody answered elsewhere, and the request is not gone yet.
+    expect(lines(timeline([bash("a"), bash("b", { status: "running" })], { attentionItems: [asks("a")] }))).toEqual(["a", "attention", "b:running"]);
   });
 
-  it("is a card the call drew, and the line before it ends there", () => {
-    const surface = { id: "s1", call: "b" } as GeneratedSurfaceEntry;
-    expect(lines(timeline([read("a"), read("b"), read("c")], { surfaces: [surface] }))).toEqual(["a+b", "surface", "c"]);
+  it("also while the card stands below the conversation", () => {
+    expect(lines(timeline(waiting, { live: true, askedElsewhere: ["b"] }))).toEqual(["x+y", "a:running"]);
+    expect(lines(timeline([bash("b")], { askedElsewhere: ["b"] }))).toEqual(["b"]);
+  });
+
+  it("but not for one that the request does not name", () => {
+    expect(lines(timeline(waiting, { attentionItems: [asks()] }))).toEqual(["x+y", "a:running", "b:running", "attention"]);
+    expect(lines(timeline(waiting, { attentionItems: [asks("z")] }))).toEqual(["x+y", "a:running", "b:running", "attention"]);
+  });
+
+  it("when the call drew it, and the line before it ends there", () => {
+    const surface = (state: "pending" | "ready") => ({ id: "s1", call: "b", state }) as GeneratedSurfaceEntry;
+    expect(lines(timeline([read("a"), read("b"), read("c")], { surfaces: [surface("ready")] }))).toEqual(["a+b", "surface", "c"]);
+    expect(lines(timeline(waiting, { live: true, surfaces: [surface("ready")] }))).toEqual(["x+y", "a:running", "b:running", "surface"]);
+    // A form is waited for like a request.
+    expect(lines(timeline(waiting, { live: true, surfaces: [surface("pending")] }))).toEqual(["x+y", "a:running", "surface"]);
   });
 });
 
@@ -151,8 +164,6 @@ describe("the words of a step", () => {
   it("say how it stands", () => {
     expect(words(bash("a"))).toBe("run a 실행");
     expect(words(bash("a", { status: "running" }))).toBe("run a 실행 중");
-    expect(words(bash("a", { status: "running" }), { attentionItems: [{ id: "p", call: "a", kind: "permission" } as AttentionItem] })).toBe("run a 실행 · 승인 대기");
-    expect(words(read("a", { name: "question", status: "running" }), { attentionItems: [{ id: "p", call: "a", kind: "question" } as AttentionItem] })).toBe("질문 · 답변 대기");
     expect(words(read("a", { status: "error", error: "Error: no such file\n  at x" }))).toBe("a.ts 확인 실패 · Error: no such file");
     expect(words(bash("a", { status: "error", error: "started\n\nCommand timed out after 5 seconds\n" }))).toBe("run a 실행 실패 · Command timed out after 5 seconds");
     // A command that ran to its end and says no did run.

@@ -20,6 +20,7 @@ import { ContextMenuArea } from "../ui/action-menu";
 import { countRender } from "../lib/render-probe";
 import { useCoarsePointer } from "../ui/use-coarse-pointer";
 import { AttentionCard } from "./AttentionCard";
+import { CardPlace } from "./RequestJump";
 import type { InlineCardActionEvent } from "./A2UIInteractiveBlocks";
 import { RichCard } from "./RichCard";
 import { SurfaceChip } from "./SurfaceChip";
@@ -428,6 +429,7 @@ function Notice({ children, ...data }: { children: string; "data-turn-unverified
 }
 
 const NO_PANELS: ScopedSurface[] = [];
+const NO_CALLS: readonly string[] = [];
 
 export const MessageTurn = memo(function MessageTurn({
   turn,
@@ -438,6 +440,7 @@ export const MessageTurn = memo(function MessageTurn({
   surfaces,
   panels = NO_PANELS,
   attentionItems,
+  askedElsewhere = NO_CALLS,
   streaming,
   working,
   cutShort,
@@ -470,6 +473,8 @@ export const MessageTurn = memo(function MessageTurn({
   /** Panels whose shown revision a message of this turn wrote: a chip each, which opens the tools' Surface tab. */
   panels?: ScopedSurface[];
   attentionItems: AttentionItem[];
+  /** Calls of this turn whose card stands below the conversation. */
+  askedElsewhere?: readonly string[];
   streaming?: boolean;
   /** The run goes on and this is its answer, also between two of its steps. */
   working?: boolean;
@@ -548,8 +553,9 @@ export const MessageTurn = memo(function MessageTurn({
       surfaces,
       panels,
       attentionItems,
+      askedElsewhere,
     });
-  }, [turn, cutShort, live, opened, surfaces, panels, attentionItems]);
+  }, [turn, cutShort, live, opened, surfaces, panels, attentionItems, askedElsewhere]);
   const place: StepPlace = { workspaceId, workspaceDir, onJump: jumpToFile, background, choices: opened };
 
   if (turn.kind === "user") {
@@ -696,18 +702,18 @@ export const MessageTurn = memo(function MessageTurn({
                 return <InterruptedMark key={entry.id} />;
               case "surface":
                 return (
-                  <RichCard
-                    key={entry.id}
-                    entry={entry.entry}
-                    workspaceId={workspaceId}
-                    onSubmitted={onSurfaceUpdated}
-                    onInlineAction={onInlineAction}
-                  />
+                  <CardPlace key={entry.id} id={entry.id}>
+                    <RichCard entry={entry.entry} workspaceId={workspaceId} onSubmitted={onSurfaceUpdated} onInlineAction={onInlineAction} />
+                  </CardPlace>
                 );
               case "panel":
                 return <SurfaceChip key={entry.id} panel={entry.panel} workspaceId={workspaceId} />;
               case "attention":
-                return <AttentionCard key={entry.id} item={entry.item} inline />;
+                return (
+                  <CardPlace key={entry.id} id={entry.id}>
+                    <AttentionCard item={entry.item} inline />
+                  </CardPlace>
+                );
             }
           })}
         </div>

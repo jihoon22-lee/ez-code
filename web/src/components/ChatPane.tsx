@@ -31,6 +31,7 @@ import {
 } from "../lib/checkpoints";
 import { createCoalescedTask, createThrottle, type CoalescedTask } from "../lib/coalesce";
 import { createTranscriptFollow, followBottomOnResize } from "../lib/follow-bottom";
+import { askedCards, createCardSights, formWaits, requestPlace, type AskedCard } from "../lib/card-sights";
 import { mergeDraft } from "../lib/draft-merge";
 import {
   announce,
@@ -104,6 +105,7 @@ import { afterMenu } from "../ui/action-menu";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { Button } from "../ui/primitives";
 import { AttentionCard } from "./AttentionCard";
+import { CardPlace, CardSightsContext, RequestJump } from "./RequestJump";
 import { CutRunNotice } from "./CutRunNotice";
 import { Composer } from "./Composer";
 import { SessionTreeModal } from "./modals/SessionTreeModal";
@@ -125,6 +127,8 @@ const GAP_REFETCH_MS = 1000;
 const HISTORY_RETRY_MS = 1500;
 const HISTORY_RETRY_MAX_MS = 30000;
 const EMPTY_ATTENTION: AttentionItem[] = [];
+const NO_CALLS: string[] = [];
+const NO_CARDS: AskedCard[] = [];
 
 // Keep recent turns mounted for copy, keyboard navigation and streaming
 // at the tail. Elsewhere keep one neighbour on either side so that a
@@ -923,6 +927,18 @@ export function ChatPane({
     return map;
   }, [sessionAttention, heldRequests]);
 
+  // The calls of those below the conversation: their lines are not drawn either.
+  const askedElsewhere = useMemo(() => unattachedAttention.flatMap((a) => a.call ?? []), [unattachedAttention]);
+
+  // What waits for an answer here, and whether the reader has any of it in sight.
+  const [sights] = useState(createCardSights);
+  useEffect(() => (scrollRef.current ? sights.watch(scrollRef.current) : undefined), [sights]);
+  const asked = useMemo(() => {
+    if (!sessionAttention.length && !surfaces.some(formWaits)) return NO_CARDS;
+    const known = new Set(displayMessages.map((m) => m.id));
+    return askedCards(sessionAttention.map((a) => (heldRequests.includes(requestKey(a)) ? { ...a, message: undefined } : a)), surfaces, (id) => known.has(id));
+  }, [sessionAttention, surfaces, displayMessages, heldRequests]);
+
   // One grouper for the pane's lifetime: a turn whose messages did not change
   // stays the object it was, so a streamed batch draws only the live turn.
   const [groupTurns] = useState(createTurnGrouper);
@@ -933,6 +949,7 @@ export function ChatPane({
     surfaces: createListKeeper<GeneratedSurfaceEntry>(EMPTY_SURFACES),
     panels: createListKeeper<ScopedSurface>(EMPTY_PANELS),
     attention: createListKeeper<AttentionItem>(EMPTY_ATTENTION),
+    asked: createListKeeper<string>(NO_CALLS),
   }));
   const groupedTurns = useMemo<GroupedTurn[]>(() => groupTurns(displayMessages), [groupTurns, displayMessages]);
   const groupedTurnsRef = useRef(groupedTurns);
@@ -954,6 +971,18 @@ export function ChatPane({
     // follow it before dropping keys that are really gone.
     setSelection((current) => pruneSelection(rekeySelection(current, groupedTurnsRef.current), orderedKeys));
   }, [orderedKeys]);
+
+  const goToCard = useCallback((card: AskedCard) => {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    transcriptFollow.pinned = false;
+    scrollInput.current++;
+    if (sights.show(card.id, scroller)) return;
+    // Its row is not drawn: that comes first.
+    const row = groupedTurnsRef.current.findIndex((turn) => turn.kind === "assistant" && turn.messageIds.includes(card.message ?? ""));
+    if (row < 0) return;
+    rowVirtualizer.current?.scrollToIndex(row, { align: "end", onSettled: (reached) => { if (reached) sights.show(card.id, scroller); } });
+  }, [sights, transcriptFollow]);
 
   const copyContextRef = useRef<TurnContext>({});
   copyContextRef.current = {
@@ -1489,6 +1518,7 @@ export function ChatPane({
       )}
 
       {/* Transcript Scroll Region */}
+      <CardSightsContext value={sights}>
       <div className="relative flex-1 min-h-0 flex flex-col">
       <div
         ref={scrollRef}
@@ -1624,6 +1654,10 @@ export function ChatPane({
                   turn.kind === "assistant"
                     ? turnLists.attention(turn.key, turn.messageIds.flatMap((id) => attentionByMsg.get(id) ?? EMPTY_ATTENTION))
                     : EMPTY_ATTENTION;
+                const turnAsked =
+                  turn.kind === "assistant" && askedElsewhere.length
+                    ? turnLists.asked(turn.key, askedElsewhere.filter((call) => turn.parts.some((part) => part.call === call)))
+                    : NO_CALLS;
                 const turnPanels =
                   turn.kind === "assistant"
                     ? turnLists.panels(turn.key, turn.messageIds.flatMap((id) => panelsByMsg.get(id) ?? EMPTY_PANELS))
@@ -1642,6 +1676,7 @@ export function ChatPane({
                     surfaces={turnSurfaces}
                     panels={turnPanels}
                     attentionItems={turnAttention}
+                    askedElsewhere={turnAsked}
                     streaming={isTurnStreaming}
                     working={turn === atWork}
                     cutShort={runCut && turn.kind === "assistant" && index === groupedTurns.length - 1}
@@ -1698,7 +1733,9 @@ export function ChatPane({
                 };
                 return (
                   <div key={key} onPointerDownCapture={onPress} onFocusCapture={keep}>
-                    <AttentionCard item={item} inline />
+                    <CardPlace id={requestPlace(item)}>
+                      <AttentionCard item={item} inline />
+                    </CardPlace>
                   </div>
                 );
               })}
@@ -1712,18 +1749,26 @@ export function ChatPane({
         </div>
       </div>
 
-      {/* Floating Scroll-to-Bottom Button */}
-      {showScrollBtn && !selecting && (
-        <button
-          type="button"
-          onClick={scrollToBottom}
-          aria-label="맨 아래로 이동"
-          className="absolute right-5 bottom-3 z-20 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-panel border border-border2 shadow-lg text-[12px] text-text hover:border-accent cursor-pointer"
-        >
-          <ArrowDown size={13} /> 맨 아래로
-        </button>
+      {/* Over the end of what is shown: to what waits for an answer, and to the last line. */}
+      {!selecting && (
+        <div className="pointer-events-none absolute inset-x-5 bottom-3 z-20 grid grid-cols-[1fr_auto_1fr] gap-2 *:pointer-events-auto">
+          <div className="col-start-2">
+            <RequestJump session={session} cards={asked} sights={sights} go={goToCard} />
+          </div>
+          {showScrollBtn && (
+            <button
+              type="button"
+              onClick={scrollToBottom}
+              aria-label="맨 아래로 이동"
+              className="touch-hit col-start-3 justify-self-end inline-flex h-32px items-center gap-1 rounded-full border border-border2 bg-panel px-2.5 text-12 text-text shadow-lg hover:border-accent cursor-pointer whitespace-nowrap"
+            >
+              <ArrowDown size={13} /> 맨 아래로
+            </button>
+          )}
+        </div>
       )}
       </div>
+      </CardSightsContext>
 
       {selecting && (
         <SelectionBar
