@@ -412,6 +412,9 @@ func exportStep(part conversationPart, dir string, stopped bool) string {
 			name = "tool"
 		}
 		head := []string{"**도구** " + exportInlineCode(name), exportStatus(part, stopped)}
+		if part.Exit != nil && *part.Exit != 0 {
+			head = append(head, "종료 코드 "+strconv.Itoa(*part.Exit))
+		}
 		if d := exportDuration(part.DurationMs); d != "" {
 			head = append(head, d)
 		}

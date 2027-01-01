@@ -90,7 +90,7 @@ README의 설치 절차를 정리해 줘 🙏
 > 입력: `https://example.com/slow`
 > 오류: timeout after 30s
 
-> **도구** `bash` · 완료 · 1.3s
+> **도구** `bash` · 완료 · 종료 코드 2 · 1.3s
 > 입력: `echo a　 b`
 >
 > ```

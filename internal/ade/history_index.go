@@ -746,6 +746,9 @@ func estimateHistoryPageBytes(msgs []historyMessage, raw []obj) int64 {
 		total += int64(len(m.ID)+len(m.Role)+len(m.Text)+len(m.Model)+len(m.Finish)) + 128
 		for _, p := range m.Parts {
 			total += int64(len(p.ID)+len(p.Kind)+len(p.Name)+len(p.Detail)+len(p.Output)+len(p.Error)+len(p.Diff)+len(p.Path)) + 96
+			for _, f := range p.Files {
+				total += int64(len(f.Path)) + 64
+			}
 		}
 	}
 	total += int64(len(raw)) * 256

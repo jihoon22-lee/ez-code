@@ -345,7 +345,7 @@ func TestRealCodexReportsItsWork(t *testing.T) {
 			return []obj{codexThinks("I will list the files first."), codexSays("I will look at the files."), plan("in_progress", "pending"),
 				codexCalls("exec_command", obj{"cmd": "echo hi; cat README.md"})}
 		case 2:
-			return []obj{codexThinks("Now the change."), codexPatches(codexPatch), plan("completed", "in_progress")}
+			return []obj{codexThinks("Now the change."), codexPatches(codexPatch), plan("completed", "in_progress"), codexCalls("exec_command", obj{"cmd": "exit 3"})}
 		}
 		return []obj{codexSays("Done.")}
 	})
@@ -371,6 +371,9 @@ func TestRealCodexReportsItsWork(t *testing.T) {
 		if !strings.Contains(outline, want) {
 			t.Errorf("the conversation has no %q:\n%s", want, outline)
 		}
+	}
+	if got, want := workOf(live, c.work), "shell: exit 0\napply_patch: change README.md +1 -1, add src/new.txt +1 -0\nshell: exit 3"; got != want {
+		t.Errorf("the calls did\n%s\nwant\n%s", got, want)
 	}
 	if tokens := object(live[len(live)-1]["tokens"]); tokens["output"] == nil || object(tokens["cache"])["read"] != float64(1000) {
 		t.Errorf("tokens = %v", tokens)

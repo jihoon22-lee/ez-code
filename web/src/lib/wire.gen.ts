@@ -384,6 +384,16 @@ export interface ConversationPart {
   error?: string;
   diff?: string;
   durationMs?: number;
+  /** Files are the ones a finished call changed, when its Provider says which. */
+  files?: {
+    path: string;
+    what: "add" | "change" | "delete";
+    /** How many lines came and went. Both are nil when the Provider did not say. */
+    added?: number;
+    deleted?: number;
+  }[];
+  /** Exit is the code a command ended with, when its Provider says so. */
+  exit?: number;
   /** Auto is why the user was not asked about it (attention_auto.go). */
   auto?: "access" | "auto" | "turn";
   /**

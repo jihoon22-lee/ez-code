@@ -467,6 +467,7 @@ type transcriptPart struct {
 
 	// of a tool call
 	message, call, name, status, diff string
+	files                             []any // that the diff is about
 	input                             any
 	started, ended                    int64
 }
@@ -673,7 +674,7 @@ func (p *transcriptPart) report(u *acp.Update, now int64) {
 		p.text.WriteString(text)
 	}
 	if diff := contentDiff(u.Content); diff != "" {
-		p.diff = diff
+		p.diff, p.files = diff, contentFiles(u.Content)
 	}
 	if p.status == "completed" || p.status == "failed" {
 		p.ended = now
@@ -702,7 +703,7 @@ func (t *transcript) messages() []obj {
 				}
 			}
 			if p.diff != "" {
-				state["metadata"] = obj{"diff": p.diff}
+				state["metadata"] = obj{"diff": p.diff, "files": p.files}
 			}
 			if times := acpTimes("start", p.started, "end", p.ended); len(times) > 0 {
 				state["time"] = times
@@ -752,6 +753,52 @@ func contentDiff(content acp.Content) string {
 		}
 	}
 	return out.String()
+}
+
+// contentFiles are the files that a tool call changes. ACP has the two texts of
+// each and no count of lines.
+func contentFiles(content acp.Content) (out []any) {
+	for _, item := range content {
+		if !item.IsDiff() || item.OldText == item.NewText {
+			continue
+		}
+		file := changedFile{Path: item.Path, What: fileChanged}
+		if item.OldText == "" {
+			file.What = fileAdded
+		}
+		before, after := textLines(item.OldText), textLines(item.NewText)
+		if same, ok := commonLines(before, after); ok {
+			file.count(len(after)-same, len(before)-same)
+		}
+		out = append(out, file.native())
+	}
+	return out
+}
+
+// commonLines is how many lines two texts have in common, in their order. ok is
+// false when it would take too long to tell.
+func commonLines(a, b []string) (n int, ok bool) {
+	for len(a) > 0 && len(b) > 0 && a[0] == b[0] {
+		a, b, n = a[1:], b[1:], n+1
+	}
+	for len(a) > 0 && len(b) > 0 && a[len(a)-1] == b[len(b)-1] {
+		a, b, n = a[:len(a)-1], b[:len(b)-1], n+1
+	}
+	if len(a)*len(b) > 1<<20 {
+		return 0, false
+	}
+	row := make([]int, len(b)+1) // the answer for a so far and the first lines of b
+	for _, x := range a {
+		corner := 0
+		for j, y := range b {
+			above := row[j+1]
+			if row[j+1] = max(above, row[j]); x == y {
+				row[j+1] = corner + 1
+			}
+			corner = above
+		}
+	}
+	return n + row[len(b)], true
 }
 
 // fileDiff shows everything between the first and the last changed line as one

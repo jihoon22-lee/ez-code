@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -652,6 +653,16 @@ func jsonlToV2Messages(entries []jsonlEntry) []obj {
 						part["state"] = state
 					}
 					outText := extractPiToolResultText(msg)
+					facts := piResultFacts(str(msg["toolName"]), outText, object(msg["details"]))
+					if locs := extractToolDetailsLocations(object(msg["details"])); len(locs) > 0 {
+						facts["locations"] = locs
+					}
+					if len(facts) > 0 {
+						if meta := object(state["metadata"]); meta != nil {
+							maps.Copy(facts, meta) // the intent of the call
+						}
+						state["metadata"] = facts
+					}
 					if det := object(msg["details"]); det != nil {
 						if ferr := strings.TrimSpace(str(det["fullOutputError"])); ferr != "" {
 							if outText != "" {
@@ -659,14 +670,6 @@ func jsonlToV2Messages(entries []jsonlEntry) []obj {
 							} else {
 								outText = "[출력 저장 실패: " + ferr + "]"
 							}
-						}
-						if locs := extractToolDetailsLocations(det); len(locs) > 0 {
-							metaObj := object(state["metadata"])
-							if metaObj == nil {
-								metaObj = obj{}
-								state["metadata"] = metaObj
-							}
-							metaObj["locations"] = locs
 						}
 					}
 					if isErr, _ := msg["isError"].(bool); isErr {

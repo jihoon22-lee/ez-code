@@ -305,9 +305,9 @@ describe("Markdown helpers", () => {
     expect(doc).toContain("> x = 1\n> ```\n\n> **하위 작업**");
   });
 
-  test("durations round half up, carriage returns become line breaks, long lines say they were cut", () => {
+  test("durations round half up, a failed command tells its code, carriage returns become line breaks, long lines say they were cut", () => {
     const doc = conversationDocument(fixture.meta, turns, { ...opts, tools: true });
-    expect(doc).toContain("`bash` · 완료 · 1.3s");
+    expect(doc).toContain("`bash` · 완료 · 종료 코드 2 · 1.3s");
     expect(doc).toContain("> 10%\n> 20%\n> 100%");
     expect(doc).toContain("> ```\n> … 이후 생략");
     expect(doc).toContain("입력: `echo a\u3000 b`");

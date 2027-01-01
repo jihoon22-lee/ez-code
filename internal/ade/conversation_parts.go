@@ -31,6 +31,10 @@ type conversationPart struct {
 	Error      string         `json:"error,omitempty"`
 	Diff       string         `json:"diff,omitempty"`
 	DurationMs int64          `json:"durationMs,omitempty"`
+	// Files are the ones a finished call changed, when its Provider says which.
+	Files []changedFile `json:"files,omitempty"`
+	// Exit is the code a command ended with, when its Provider says so.
+	Exit *int `json:"exit,omitempty"`
 	// Auto is why the user was not asked about it (attention_auto.go).
 	Auto autoReason `json:"auto,omitempty" ts:"'access' | 'auto' | 'turn'"`
 	// Where a text part ends in the message's text, as an offset in the
@@ -238,7 +242,7 @@ func (p *Provider) conversationMessage(item obj, timeline bool) (historyMessage,
 	toolMs := extractNativeToolMs(item, message.Created, message.Completed)
 	message.Timing = computeStepTiming(message.Created, message.Completed, 0, 0, toolMs, "", outTok, reasonTok)
 
-	end, budget := 0, 524288
+	end, budget, diffs := 0, 524288, messageDiffLimit
 	for _, r := range str(item["text"]) {
 		end += utf16.RuneLen(r)
 	}
@@ -300,9 +304,11 @@ func (p *Provider) conversationMessage(item obj, timeline bool) (historyMessage,
 					}
 				}
 			}
-			if meta := object(state["metadata"]); meta != nil {
-				if diff := str(meta["diff"]); diff != "" {
-					next.Diff = clippedText(diff, 32768)
+			meta := object(state["metadata"])
+			if meta != nil {
+				if code, ok := meta["exit"].(float64); ok {
+					exit := int(code)
+					next.Exit = &exit
 				}
 				if intent := strings.TrimSpace(str(meta["intent"])); intent != "" {
 					next.Intent = clippedText(intent, 240)
@@ -363,6 +369,11 @@ func (p *Provider) conversationMessage(item obj, timeline bool) (historyMessage,
 				next.Output = ""
 			}
 			next.Detail = strings.Join(detail, "\n")
+			next.setChanges(args, meta)
+			if len(next.Diff) > diffs {
+				next.Diff = ""
+			}
+			diffs -= len(next.Diff)
 		case "retry", "compaction", "subtask", "patch", "file":
 			next.Name = clippedText(str(part["filename"]), 240)
 			next.Detail = str(part["description"])
