@@ -122,7 +122,7 @@ for (const [size, viewport] of [
     await expect(bar.getByRole("heading", { name: "에이전트의 계획 (2/2)" })).toBeVisible({ timeout: 30_000 });
     // The user watched it end: it is over here, and no news in any list.
     await expect(bar).toHaveAttribute("data-session-bar", "idle", { timeout: 30_000 });
-    await expect(pane.getByText("완료", { exact: true }).first()).toBeVisible();
+    await expect(page.locator('[role="tab"][aria-selected="true"]').getByTitle("쉬는 중, 마지막 실행 완료")).toBeVisible();
     await overview();
     await expect(row(page.locator("[data-progress-group]"), planned)).toHaveCount(0);
 

@@ -168,6 +168,9 @@ test("what the user allows for another Project, a transfer and the settings", as
   await expect(list).toContainText(`‘${beta}’`);
   await shot(page, "mobile-grants.png");
   await list.getByRole("button", { name: "취소", exact: true }).click();
+  await expect(list).toContainText("남은 허용이 없습니다.", { timeout: 30_000 });
+  await page.keyboard.press("Escape");
+  await expect(list).toHaveCount(0);
   await openSessionMenu(pane);
   await expect(menuEntry(pane, "이전 방식의 허용")).toHaveCount(0, { timeout: 30_000 });
   await page.keyboard.press("Escape");
