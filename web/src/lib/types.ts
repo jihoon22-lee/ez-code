@@ -116,7 +116,6 @@ export interface AttentionField {
   type: "string" | "multiselect" | "boolean" | "number" | "integer" | "external" | string;
   required?: boolean;
   hidden?: boolean;
-  multiple?: boolean;
   custom?: boolean;
   placeholder?: string;
   format?: string;

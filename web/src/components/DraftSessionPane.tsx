@@ -261,7 +261,7 @@ export function DraftSessionPane() {
             <Server size={20} />
           </div>
           <div className="space-y-1.5">
-            <h1 className="text-[18px] font-semibold text-text">실행 중인 Provider가 없습니다</h1>
+            <h1 className="text-16 font-semibold text-text">실행 중인 Provider가 없습니다</h1>
             <p className="text-[13px] text-dim leading-relaxed">
               세션을 시작하려면 먼저 Provider 관리에서 Provider를 시작하거나 새로 등록하세요.
             </p>

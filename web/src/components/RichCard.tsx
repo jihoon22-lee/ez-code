@@ -15,17 +15,15 @@ import {
   FileCode2,
   FileDiff,
   Info,
-  LayoutGrid,
   Search,
-  Send,
   Square,
-  Table2,
   Wrench,
   X,
   XCircle,
 } from "lucide-react";
 import { ApiError } from "../lib/api";
 import { evaluateA2UIExpr, formatA2UIValue, interpolateA2UIText, type A2UIState } from "../lib/a2ui-expr";
+import { formWaits } from "../lib/card-sights";
 import { writeClipboard } from "../lib/conversation-actions";
 import { extractFencedLangs, renderMarkdownHtml, subscribeShikiReady } from "../lib/markdown";
 import { scopeLabel } from "../lib/scoped-surfaces";
@@ -35,7 +33,10 @@ import { cn } from "../lib/utils";
 import { sendSurfaceAnswer } from "../store/scoped-surfaces";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
-import { Badge, Button, Input, Select } from "../ui/primitives";
+import { Elapsed } from "../ui/elapsed";
+import { Button, Input, Select } from "../ui/primitives";
+import { OPTION, OPTION_OFF, OPTION_ON, TILE, TILE_SHAPE, TILE_TITLE } from "./a2ui-tile";
+import { WAITING_EDGE } from "./approval/CardHead";
 import { BarChartBlock, ComparisonBlock, LineChartBlock, PieChartBlock, SeriesChartBlock } from "./A2UICharts";
 import {
   ActionBarView,
@@ -53,35 +54,43 @@ const LazyMermaidDiagram = lazy(() => import("./MermaidDiagram"));
 const NOTHING_ENTERED: Readonly<Record<string, string>> = {};
 const NO_FIELDS: readonly SurfaceField[] = [];
 
+/** The parts side by side, as many as fit into the card: it can stand in a narrow pane of a wide window. */
+const GRID = {
+  1: "grid gap-2",
+  2: "grid gap-2 @[420px]:grid-cols-2",
+  3: "grid gap-2 @[420px]:grid-cols-2 @[640px]:grid-cols-3",
+  4: "grid gap-2 @[420px]:grid-cols-2 @[640px]:grid-cols-4",
+};
+
 function toneStyles(tone?: SurfaceTone) {
   switch (tone) {
     case "good":
-      return { border: "border-success/40", bg: "bg-success/8", text: "text-success", bar: "bg-success" };
+      return { bg: "bg-success/8", text: "text-success", bar: "bg-success" };
     case "warn":
-      return { border: "border-warning/40", bg: "bg-warning/8", text: "text-warning", bar: "bg-warning" };
+      return { bg: "bg-warning/8", text: "text-warning", bar: "bg-warning" };
     case "bad":
-      return { border: "border-danger/40", bg: "bg-danger/8", text: "text-danger", bar: "bg-danger" };
+      return { bg: "bg-danger/8", text: "text-danger", bar: "bg-danger" };
     case "info":
-      return { border: "border-accent/40", bg: "bg-accent/8", text: "text-accent", bar: "bg-accent" };
+      return { bg: "bg-accent/8", text: "text-accent", bar: "bg-accent" };
     default:
-      return { border: "border-border", bg: "bg-panel2/50", text: "text-text", bar: "bg-accent" };
+      return { bg: "bg-panel2", text: "text-text", bar: "bg-accent" };
   }
 }
 
 function severityMeta(sev?: SurfaceSeverity): { label: string; cls: string } {
   switch (sev) {
     case "critical":
-      return { label: "CRITICAL", cls: "bg-danger/20 text-danger border-danger/40" };
+      return { label: "CRITICAL", cls: "bg-danger/20 text-danger" };
     case "high":
-      return { label: "HIGH", cls: "bg-danger/15 text-danger border-danger/35" };
+      return { label: "HIGH", cls: "bg-danger/15 text-danger" };
     case "medium":
-      return { label: "MEDIUM", cls: "bg-warning/15 text-warning border-warning/35" };
+      return { label: "MEDIUM", cls: "bg-warning/15 text-warning" };
     case "low":
-      return { label: "LOW", cls: "bg-accent/15 text-accent border-accent/35" };
+      return { label: "LOW", cls: "bg-accent/15 text-accent" };
     case "info":
-      return { label: "INFO", cls: "bg-panel3 text-dim border-border" };
+      return { label: "INFO", cls: "bg-panel3 text-dim" };
     default:
-      return { label: "FINDING", cls: "bg-warning/15 text-warning border-warning/35" };
+      return { label: "FINDING", cls: "bg-warning/15 text-warning" };
   }
 }
 
@@ -186,58 +195,45 @@ export const RichCard = memo(function RichCard({
   const panelGridClass =
     doc?.kind === "panel"
       ? doc.layout === "grid"
-        ? "grid gap-2.5 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3"
+        ? GRID[3]
         : doc.layout === "row"
-          ? "grid gap-2.5 grid-cols-1 sm:grid-cols-2"
-          : "grid gap-2.5 grid-cols-1"
+          ? GRID[2]
+          : GRID[1]
       : "";
 
+  const waits = formWaits(entry);
   return (
     <div
       data-rich-card={inline ? "inline" : "surface"}
       data-rich-kind={doc?.kind ?? entry.kind}
-      className="my-2 rounded-lg bg-panel border border-border2 overflow-hidden"
+      {...(waits && { role: "group", "aria-label": entry.title, tabIndex: -1 })}
+      className={cn("@container my-3 rounded-lg border overflow-hidden", waits ? WAITING_EDGE : "border-border bg-panel")}
     >
-      <div className="flex items-center justify-between gap-2 px-3 py-2 bg-panel2/70 border-b border-border">
-        <div className="flex items-center gap-1.5 min-w-0">
-          {doc?.kind === "panel" ? (
-            <LayoutGrid size={13} className="text-accent shrink-0" />
-          ) : (
-            <Table2 size={13} className="text-accent shrink-0" />
-          )}
-          <span className="text-[12.5px] font-semibold text-text truncate">{entry.title}</span>
-        </div>
-        <div className="flex items-center gap-1 shrink-0">
-          {entry.scope && answerRoute === "session" && (
-            // A form in a panel, waiting in this timeline: say where else it shows.
-            <span data-surface-scope={entry.scope} title={`${scopeLabel(entry.scope)} 화면 · ${entry.slot ?? ""}`} className="min-w-0">
-              <Badge className="text-[12px] max-w-[14rem] truncate">
-                {scopeLabel(entry.scope)} · {entry.slot}
-              </Badge>
-            </span>
-          )}
-          <Badge className="text-[12px]">
-            {inline
-              ? "A2UI"
-              : entry.state === "pending"
-                ? "답변 대기"
-                : entry.state === "retired"
-                  ? "완료됨"
-                  : entry.kind}
-          </Badge>
-        </div>
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-4 pt-3.5">
+        <span className="min-w-0 text-14 font-semibold text-text break-keep [overflow-wrap:anywhere]">{entry.title}</span>
+        {entry.scope && answerRoute === "session" && (
+          // A form in a panel, waiting in this timeline: say where else it shows.
+          <span data-surface-scope={entry.scope} title={`${scopeLabel(entry.scope)} 화면 · ${entry.slot ?? ""}`} className="min-w-0 truncate text-12 text-dim">
+            {scopeLabel(entry.scope)} · {entry.slot}
+          </span>
+        )}
+        {entry.state !== "ready" && (
+          <span className="text-12 text-dim tabular-nums">
+            {entry.state === "retired" ? "완료됨" : <><Elapsed since={entry.created} />째 기다림</>}
+          </span>
+        )}
       </div>
 
-      <div className="p-3 space-y-3 text-[12.5px]">
+      <div className="space-y-3 px-4 pt-2.5 pb-3.5 text-13">
         {!doc ? (
           <p className="text-dim whitespace-pre-wrap">{entry.fallback}</p>
         ) : doc.kind === "table" && doc.columns && doc.rows ? (
           <SortableTableView columns={doc.columns} rows={doc.rows} />
         ) : doc.kind === "review" && doc.sections ? (
-          <div className="space-y-2.5">
+          <div className="space-y-3">
             {doc.sections.map((sec, i) => (
-              <div key={i} className="rounded-md bg-panel2/50 border border-border p-2.5">
-                <div className="font-semibold text-text mb-1">{sec.title}</div>
+              <div key={i} className="space-y-1">
+                <div className={TILE_TITLE}>{sec.title}</div>
                 <SurfaceMarkdown text={sec.text} workspaceId={workspaceId} />
               </div>
             ))}
@@ -248,12 +244,12 @@ export const RichCard = memo(function RichCard({
               const isRequired = field.required !== false;
               if (field.type === "checkbox") {
                 return (
-                  <label key={field.id} className="flex items-center gap-2 text-[12px] text-text cursor-pointer">
+                  <label key={field.id} className="flex items-center gap-2.5 pointer-coarse:min-h-[44px] text-text cursor-pointer">
                     <input
                       type="checkbox"
                       checked={formValues[field.id] === "true"}
                       onChange={(e) => setField(field.id, e.target.checked ? "true" : "false")}
-                      className="accent-accent"
+                      className="size-[14px] shrink-0 accent-accent"
                     />
                     <span>{field.label}</span>
                   </label>
@@ -262,8 +258,8 @@ export const RichCard = memo(function RichCard({
               if (field.type === "slider" && field.min !== undefined && field.max !== undefined) {
                 const numVal = Number(formValues[field.id] || field.min);
                 return (
-                  <div key={field.id} className="space-y-1">
-                    <div className="flex items-center justify-between text-[12px]">
+                  <div key={field.id} className="space-y-1.5">
+                    <div className="flex items-center justify-between">
                       <label className="font-medium text-text">{field.label}</label>
                       <span className="font-mono text-accent tabular-nums">{Number.isFinite(numVal) ? numVal : field.min}</span>
                     </div>
@@ -281,15 +277,15 @@ export const RichCard = memo(function RichCard({
               }
               if (field.type === "textarea") {
                 return (
-                  <div key={field.id} className="space-y-1">
-                    <label className="text-[12px] font-medium text-text">{field.label}</label>
+                  <div key={field.id} className="space-y-1.5">
+                    <label className="block font-medium text-text">{field.label}</label>
                     <textarea
                       rows={3}
                       value={formValues[field.id] ?? ""}
                       onChange={(e) => setField(field.id, e.target.value)}
                       placeholder={`${field.label} 입력`}
                       required={isRequired}
-                      className="w-full rounded-md border border-border bg-panel2/60 px-2.5 py-1.5 text-[12px] text-text placeholder:text-faint outline-none focus:border-accent"
+                      className="w-full rounded-md border border-border bg-bg px-2.5 py-1.5 text-13 text-text placeholder:text-faint outline-none focus:border-accent"
                     />
                   </div>
                 );
@@ -297,8 +293,8 @@ export const RichCard = memo(function RichCard({
               if (field.type === "multiselect" && field.options && field.options.length > 0) {
                 const chosen = (formValues[field.id] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
                 return (
-                  <div key={field.id} className="space-y-1">
-                    <div className="text-[12px] font-medium text-text">{field.label}</div>
+                  <div key={field.id} className="space-y-1.5">
+                    <div className="font-medium text-text">{field.label}</div>
                     <div className="flex flex-wrap gap-1.5">
                       {field.options.map((opt) => {
                         const active = chosen.includes(opt);
@@ -310,10 +306,8 @@ export const RichCard = memo(function RichCard({
                               const next = active ? chosen.filter((v) => v !== opt) : [...chosen, opt];
                               setField(field.id, next.join(", "));
                             }}
-                            className={cn(
-                              "px-2.5 py-1 rounded-md border text-[12px] cursor-pointer",
-                              active ? "bg-accent/15 border-accent text-text" : "bg-panel2 border-border text-dim hover:text-text",
-                            )}
+                            aria-pressed={active}
+                            className={cn(OPTION, active ? OPTION_ON : OPTION_OFF)}
                           >
                             {opt}
                           </button>
@@ -325,9 +319,10 @@ export const RichCard = memo(function RichCard({
               }
               if (field.type === "select" && field.options && field.options.length > 0) {
                 return (
-                  <div key={field.id} className="space-y-1">
-                    <label className="text-[12px] font-medium text-text">{field.label}</label>
+                  <div key={field.id} className="space-y-1.5">
+                    <label className="block font-medium text-text">{field.label}</label>
                     <Select
+                      size="32"
                       value={formValues[field.id] ?? field.options[0]}
                       onChange={(e) => setField(field.id, e.target.value)}
                       className="w-full"
@@ -341,8 +336,8 @@ export const RichCard = memo(function RichCard({
               }
               if (field.options && field.options.length > 0) {
                 return (
-                  <div key={field.id} className="space-y-1">
-                    <div className="text-[12px] font-medium text-text">{field.label}</div>
+                  <div key={field.id} className="space-y-1.5">
+                    <div className="font-medium text-text">{field.label}</div>
                     <div className="flex flex-wrap gap-1.5">
                       {field.options.map((opt) => {
                         const active = formValues[field.id] === opt;
@@ -351,10 +346,8 @@ export const RichCard = memo(function RichCard({
                             key={opt}
                             type="button"
                             onClick={() => setField(field.id, opt)}
-                            className={cn(
-                              "px-2.5 py-1 rounded-md border text-[12px] cursor-pointer",
-                              active ? "bg-accent/15 border-accent text-text" : "bg-panel2 border-border text-dim hover:text-text",
-                            )}
+                            aria-pressed={active}
+                            className={cn(OPTION, active ? OPTION_ON : OPTION_OFF)}
                           >
                             {opt}
                           </button>
@@ -365,9 +358,10 @@ export const RichCard = memo(function RichCard({
                 );
               }
               return (
-                <div key={field.id} className="space-y-1">
-                  <label className="text-[12px] font-medium text-text">{field.label}</label>
+                <div key={field.id} className="space-y-1.5">
+                  <label className="block font-medium text-text">{field.label}</label>
                   <Input
+                    size="32"
                     value={formValues[field.id] ?? ""}
                     onChange={(e) => setField(field.id, e.target.value)}
                     placeholder={`${field.label} 입력`}
@@ -376,11 +370,9 @@ export const RichCard = memo(function RichCard({
                 </div>
               );
             })}
-            <div className="flex justify-end">
-              <Button type="submit" variant="primary" size="sm" disabled={busy}>
-                <Send size={12} /> {busy ? "전송 중…" : "보내기"}
-              </Button>
-            </div>
+            <Button type="submit" variant="primary" size="32" className="touch-hit" disabled={busy}>
+              {busy ? "전송 중…" : "보내기"}
+            </Button>
           </form>
         ) : doc.kind === "panel" && doc.blocks ? (
           <div className={panelGridClass}>
@@ -403,27 +395,28 @@ export const RichCard = memo(function RichCard({
         )}
 
         {queuedItems.length > 0 && onInlineAction && (
-          <div data-a2ui-queued className="rounded-md border border-accent/35 bg-accent/8 p-2 space-y-1.5 text-[12px]">
+          <div data-a2ui-queued className={cn(TILE_SHAPE, "bg-accent/8 space-y-2")}>
             <div className="flex items-center justify-between gap-2">
               <span className="font-medium text-accent">선택 누적 ({queuedItems.length})</span>
               <Button
                 type="button"
-                size="xs"
+                size="24"
                 variant="primary"
+                className="touch-hit"
                 onClick={() => {
                   const text = queuedItems.join("\n");
                   setQueuedItems([]);
                   onInlineAction({ mode: "send", text });
                 }}
               >
-                <Send size={12} /> 선택 내용 보내기
+                선택 내용 보내기
               </Button>
             </div>
             <div className="flex flex-wrap gap-1">
               {queuedItems.map((item) => (
-                <span key={item} className="inline-flex items-center gap-1 rounded bg-panel border border-border px-2 py-0.5 text-text">
-                  <span className="truncate max-w-[200px]">{item}</span>
-                  <button type="button" aria-label="선택 제거" onClick={() => toggleQueued(item)} className="text-faint hover:text-danger cursor-pointer">
+                <span key={item} className="inline-flex items-center gap-1 rounded bg-panel px-2 py-0.5 text-12 text-text">
+                  <span className="truncate max-w-[200px]" title={item}>{item}</span>
+                  <button type="button" aria-label="선택 제거" onClick={() => toggleQueued(item)} className="touch-hit text-faint hover:text-danger cursor-pointer">
                     <X size={11} />
                   </button>
                 </span>
@@ -493,12 +486,12 @@ function SortableTableView({ columns, rows }: { columns: string[]; rows: string[
             onChange={(e) => setQuery(e.target.value)}
             placeholder="표 내용 필터…"
             aria-label="표 내용 필터"
-            className="w-full sm:w-64 rounded-md border border-border bg-panel2/60 pl-8 pr-2.5 py-1 text-[12px] text-text placeholder:text-faint outline-none focus:border-accent"
+            className="h-32px w-full @[420px]:w-64 rounded-md border border-border bg-bg pl-8 pr-2.5 text-13 text-text placeholder:text-faint outline-none focus:border-accent"
           />
         </div>
       )}
       <div className="overflow-x-auto">
-        <table className="w-full border-collapse text-[12px]">
+        <table className="w-full border-collapse text-13">
           <thead>
             <tr>
               {columns.map((col, ci) => (
@@ -601,7 +594,7 @@ function SurfaceMarkdown({ text, workspaceId }: { text: string; workspaceId: str
     [workspaceId, jumpToFile, runInTerminal],
   );
 
-  return <div className="prose-ez text-[12.5px]" onClick={onClick} dangerouslySetInnerHTML={{ __html: html }} />;
+  return <div className="prose-ez text-13" onClick={onClick} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 function CodeSnippetBlock({
@@ -622,10 +615,10 @@ function CodeSnippetBlock({
       <button
         type="button"
         onClick={() => onJump(workspaceId, block.path!, { line: block.line, diff: isDiff })}
-        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-panel2 border border-border hover:border-accent text-[12px] font-mono text-accent cursor-pointer text-left max-w-full"
+        className="touch-hit inline-flex max-w-full items-center gap-1.5 py-0.5 text-left text-12 font-mono text-accent hover:underline cursor-pointer"
       >
         {isDiff ? <FileDiff size={13} className="shrink-0" /> : <FileCode2 size={13} className="shrink-0" />}
-        <span className="truncate">
+        <span className="min-w-0 [overflow-wrap:anywhere]">
           {block.label}: {block.path}
           {block.line ? `:${block.line}` : ""}
         </span>
@@ -642,33 +635,33 @@ function CodeSnippetBlock({
   }
 
   return (
-    <div data-a2ui-block={block.kind} className="rounded-md border border-border bg-panel2/30 overflow-hidden">
-      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-panel2/70 border-b border-border text-[12px]">
-        <div className="flex items-center gap-1.5 min-w-0">
-          {isDiff ? <FileDiff size={13} className="text-warning shrink-0" /> : <FileCode2 size={13} className="text-accent shrink-0" />}
-          <span className="font-medium text-text truncate">{block.label}</span>
-          {block.path && (
-            <button
-              type="button"
-              onClick={() => onJump(workspaceId, block.path!, { line: block.line, diff: isDiff })}
-              className="font-mono text-accent hover:underline truncate cursor-pointer"
-            >
-              {block.path}
-              {block.line ? `:${block.line}` : ""}
-            </button>
-          )}
-        </div>
-        <button
-          type="button"
-          onClick={() => void copyCode()}
-          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[12px] text-dim hover:text-text hover:bg-panel3 cursor-pointer shrink-0"
-        >
-          {copied ? <Check size={12} className="text-success" /> : <Copy size={12} />}
-          <span>{copied ? "복사됨" : "복사"}</span>
-        </button>
+    <div data-a2ui-block={block.kind} className="col-span-full min-w-0 space-y-1.5">
+      <div className="flex items-baseline gap-2">
+        <span className={TILE_TITLE}>{block.label}</span>
+        {block.path && (
+          <button
+            type="button"
+            onClick={() => onJump(workspaceId, block.path!, { line: block.line, diff: isDiff })}
+            className="touch-hit min-w-0 text-left text-12 font-mono text-accent hover:underline [overflow-wrap:anywhere] cursor-pointer"
+          >
+            {block.path}
+            {block.line ? `:${block.line}` : ""}
+          </button>
+        )}
+        {/* A block of code brings a button of its own. */}
+        {isDiff && (
+          <button
+            type="button"
+            onClick={() => void copyCode()}
+            className="touch-hit ml-auto inline-flex h-24px shrink-0 items-center gap-1 self-center rounded px-1.5 text-12 text-dim hover:bg-panel2 hover:text-text cursor-pointer"
+          >
+            {copied ? <Check size={12} className="text-success" /> : <Copy size={12} />}
+            <span>{copied ? "복사됨" : "복사"}</span>
+          </button>
+        )}
       </div>
       {isDiff ? (
-        <pre className="p-2.5 bg-code-bg text-[12px] font-mono overflow-x-auto max-h-72 leading-relaxed">
+        <pre className="ez-tile rounded-md p-3 bg-code-bg text-12 font-mono overflow-x-auto max-h-72 leading-relaxed">
           {(block.code ?? "").split("\n").map((line, idx) => (
             <div
               key={idx}
@@ -683,12 +676,10 @@ function CodeSnippetBlock({
           ))}
         </pre>
       ) : (
-        <div className="p-2">
-          <SurfaceMarkdown
-            text={`\`\`\`${block.language || ""}\n${block.code ?? ""}\n\`\`\``}
-            workspaceId={workspaceId}
-          />
-        </div>
+        <SurfaceMarkdown
+          text={`\`\`\`${block.language || ""}\n${block.code ?? ""}\n\`\`\``}
+          workspaceId={workspaceId}
+        />
       )}
     </div>
   );
@@ -718,8 +709,8 @@ function TabsBlockView({
   const current = tabs[active] ?? tabs[0];
   if (!current) return null;
   return (
-    <div data-a2ui-block="tabs" className="rounded-md border border-border bg-panel2/30 overflow-hidden">
-      <div className="flex flex-wrap items-center gap-1 px-2 pt-2 border-b border-border bg-panel2/60" role="tablist" aria-label={block.label}>
+    <div data-a2ui-block="tabs" className="col-span-full min-w-0">
+      <div className="flex flex-wrap items-center gap-1 border-b border-border" role="tablist" aria-label={block.label}>
         {tabs.map((tab, idx) => (
           <button
             key={`${tab.label}:${idx}`}
@@ -728,17 +719,15 @@ function TabsBlockView({
             aria-selected={idx === active}
             onClick={() => setActive(idx)}
             className={cn(
-              "px-2.5 py-1.5 text-[12px] font-medium rounded-t-md border-b-2 -mb-px cursor-pointer transition-colors",
-              idx === active
-                ? "border-accent text-text bg-panel"
-                : "border-transparent text-dim hover:text-text hover:bg-panel2",
+              "px-2.5 py-1.5 pointer-coarse:py-[12px] text-13 font-medium border-b-2 -mb-px cursor-pointer transition-colors",
+              idx === active ? "border-accent text-text" : "border-transparent text-dim hover:text-text",
             )}
           >
             {tab.label}
           </button>
         ))}
       </div>
-      <div className="p-2.5 space-y-2.5">
+      <div className="pt-2.5 space-y-2.5">
         {current.blocks.map((child, ci) => (
           <BlockView
             key={`${child.kind}:${child.label}:${ci}`}
@@ -778,18 +767,18 @@ function DetailsBlockView({
 }) {
   const [open, setOpen] = useState(Boolean(block.open));
   return (
-    <div data-a2ui-block="details" className="rounded-md border border-border bg-panel2/30 overflow-hidden">
+    <div data-a2ui-block="details" className="col-span-full min-w-0">
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="w-full flex items-center gap-2 px-2.5 py-2 text-left text-[12px] font-medium text-text hover:bg-panel2/60 cursor-pointer"
+        className="group/details flex min-h-[24px] pointer-coarse:min-h-[44px] w-full items-center gap-1.5 text-left text-13 font-medium text-text cursor-pointer"
       >
-        {open ? <ChevronDown size={13} className="text-faint shrink-0" /> : <ChevronRight size={13} className="text-faint shrink-0" />}
-        <span className="truncate">{block.label}</span>
+        {open ? <ChevronDown size={13} className="text-faint group-hover/details:text-text shrink-0" /> : <ChevronRight size={13} className="text-faint group-hover/details:text-text shrink-0" />}
+        <span className="min-w-0 [overflow-wrap:anywhere]">{block.label}</span>
       </button>
       {open && (
-        <div className="px-2.5 pb-2.5 pt-1.5 border-t border-border/60 space-y-2">
+        <div className="pl-[19px] pt-1.5 space-y-2.5">
           {(block.blocks ?? []).map((child, ci) => (
             <BlockView
               key={`${child.kind}:${child.label}:${ci}`}
@@ -841,16 +830,16 @@ function BlockView({
 
   if (block.kind === "heading") {
     return (
-      <div data-a2ui-block="heading" className="pt-1">
-        <div className="text-[13px] font-semibold text-text">{block.label}</div>
-        {resolvedText && <div className="text-[12px] text-dim mt-0.5">{resolvedText}</div>}
+      <div data-a2ui-block="heading" className="col-span-full pt-1">
+        <div className="text-14 font-semibold text-text break-keep [overflow-wrap:anywhere]">{block.label}</div>
+        {resolvedText && <div className="text-13 text-dim">{resolvedText}</div>}
       </div>
     );
   }
   if (block.kind === "markdown") {
     return (
-      <div data-a2ui-block="markdown" className="rounded-md bg-panel2/35 border border-border p-2.5 space-y-1">
-        {block.label && <div className="text-[12px] font-semibold text-text">{block.label}</div>}
+      <div data-a2ui-block="markdown" className="min-w-0 space-y-1">
+        {block.label && <div className={TILE_TITLE}>{block.label}</div>}
         {resolvedText && <SurfaceMarkdown text={resolvedText} workspaceId={workspaceId} />}
       </div>
     );
@@ -859,10 +848,10 @@ function BlockView({
     const ToneIcon =
       block.tone === "good" ? CheckCircle2 : block.tone === "warn" ? AlertTriangle : block.tone === "bad" ? AlertCircle : Info;
     return (
-      <div data-a2ui-block="card" className={cn("rounded-md border p-2.5 space-y-1", tone.bg, tone.border)}>
-        <div className={cn("flex items-center gap-1.5 text-[12px] font-semibold", tone.text)}>
+      <div data-a2ui-block="card" className={cn(TILE_SHAPE, tone.bg, "space-y-1")}>
+        <div className={cn("flex items-center gap-1.5 text-13 font-semibold", tone.text)}>
           <ToneIcon size={13} className="shrink-0" />
-          <span>{block.label}</span>
+          <span className="min-w-0 [overflow-wrap:anywhere]">{block.label}</span>
         </div>
         {resolvedText && <SurfaceMarkdown text={resolvedText} workspaceId={workspaceId} />}
       </div>
@@ -870,44 +859,44 @@ function BlockView({
   }
   if (block.kind === "metric") {
     return (
-      <div data-a2ui-block="metric" className={cn("rounded-md border p-2.5", tone.bg, tone.border)}>
-        <div className="text-[12px] text-dim">{block.label}</div>
-        <div className={cn("text-[18px] font-bold font-mono mt-0.5 tabular-nums", tone.text)}>{resolvedText}</div>
+      <div data-a2ui-block="metric" className={cn(TILE_SHAPE, tone.bg)}>
+        <div className="text-12 text-dim">{block.label}</div>
+        <div className={cn("text-20 font-semibold tabular-nums [overflow-wrap:anywhere]", tone.text)}>{resolvedText}</div>
       </div>
     );
   }
   if (block.kind === "badge" || block.kind === "status") {
     return (
-      <div data-a2ui-block={block.kind} className={cn("inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5", tone.bg, tone.border)}>
-        <span className="text-[12px] text-dim">{block.label}</span>
-        <Badge className={cn("text-[12px]", tone.text)}>{resolvedText}</Badge>
+      <div data-a2ui-block={block.kind} className={cn(TILE_SHAPE, tone.bg, "flex flex-wrap items-baseline gap-x-2")}>
+        <span className="text-12 text-dim">{block.label}</span>
+        <span className={cn("text-13 font-medium", tone.text)}>{resolvedText}</span>
       </div>
     );
   }
   if (block.kind === "finding") {
     const sev = severityMeta(block.severity);
     return (
-      <div data-a2ui-block="finding" className={cn("rounded-md border p-2.5 space-y-1.5", tone.bg, tone.border)}>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className={cn("rounded border px-1.5 py-0.5 text-[12px] font-mono font-semibold", sev.cls)}>{sev.label}</span>
-          <span className="text-[12.5px] font-semibold text-text">{block.label}</span>
-          {block.path && (
-            <button
-              type="button"
-              onClick={() => onJump(workspaceId, block.path!, { line: block.line })}
-              className="ml-auto font-mono text-[12px] text-accent hover:underline cursor-pointer"
-            >
-              {block.path}
-              {block.line ? `:${block.line}` : ""}
-            </button>
-          )}
+      <div data-a2ui-block="finding" className={cn(TILE_SHAPE, tone.bg, "space-y-1.5")}>
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <span className={cn("rounded px-1.5 text-12 font-semibold", sev.cls)}>{sev.label}</span>
+          <span className={cn("min-w-0", TILE_TITLE)}>{block.label}</span>
         </div>
-        {block.text && <p className="text-[12px] text-dim whitespace-pre-wrap leading-relaxed">{block.text}</p>}
+        {block.path && (
+          <button
+            type="button"
+            onClick={() => onJump(workspaceId, block.path!, { line: block.line })}
+            className="touch-hit block text-left font-mono text-12 text-accent hover:underline [overflow-wrap:anywhere] cursor-pointer"
+          >
+            {block.path}
+            {block.line ? `:${block.line}` : ""}
+          </button>
+        )}
+        {block.text && <p className="text-dim whitespace-pre-wrap leading-relaxed">{block.text}</p>}
         {block.fix && (
-          <div className="rounded bg-success/10 border border-success/30 px-2 py-1.5 text-[12px] text-text">
-            <span className="font-semibold text-success mr-1.5">수정 제안:</span>
-            <span className="whitespace-pre-wrap">{block.fix}</span>
-          </div>
+          <p className="text-text whitespace-pre-wrap leading-relaxed">
+            <span className="mr-1.5 font-medium text-success">수정 제안</span>
+            {block.fix}
+          </p>
         )}
       </div>
     );
@@ -916,18 +905,19 @@ function BlockView({
     const steps = block.steps ?? [];
     if (steps.length > 0) {
       return (
-        <div data-a2ui-block="workflow" className="rounded-md bg-panel2/40 border border-border p-2.5 space-y-2">
-          <div className="text-[12px] font-semibold text-text">{block.label}</div>
+        <div data-a2ui-block="workflow" className={cn(TILE, "space-y-2")}>
+          <div className={TILE_TITLE}>{block.label}</div>
           <ol className="space-y-1.5">
             {steps.map((step, idx) => (
-              <li key={`${step.title}:${idx}`} className="flex items-start gap-2 text-[12px]">
-                <span className="mt-0.5 shrink-0">
+              <li key={`${step.title}:${idx}`} className="flex items-start gap-2">
+                {/* One width, whatever the mark is: the titles stand in a line. */}
+                <span className="mt-[3px] flex size-[14px] shrink-0 items-center justify-center">
                   {step.status === "done" ? (
                     <CheckCircle2 size={14} className="text-success" />
                   ) : step.status === "blocked" ? (
                     <XCircle size={14} className="text-danger" />
                   ) : step.status === "current" || step.status === "running" ? (
-                    <span className="inline-block h-3 w-3 mt-0.5 rounded-full bg-accent animate-pulse" />
+                    <span className="size-[10px] rounded-full bg-accent animate-pulse" />
                   ) : (
                     <Circle size={14} className="text-faint" />
                   )}
@@ -943,16 +933,16 @@ function BlockView({
       );
     }
     return (
-      <div data-a2ui-block="workflow" className="rounded-md bg-panel2/40 border border-border p-2.5 space-y-1">
-        <div className="text-[12px] font-semibold text-text">{block.label}</div>
+      <div data-a2ui-block="workflow" className={cn(TILE, "space-y-1")}>
+        <div className={TILE_TITLE}>{block.label}</div>
         {block.text && <SurfaceMarkdown text={block.text} workspaceId={workspaceId} />}
       </div>
     );
   }
   if (block.kind === "tool") {
     return (
-      <div data-a2ui-block="tool" className="rounded-md bg-panel2/45 border border-border px-2.5 py-2 flex items-start gap-2 text-[12px]">
-        <Wrench size={13} className="text-accent shrink-0 mt-0.5" />
+      <div data-a2ui-block="tool" className="flex items-start gap-2 text-12">
+        <Wrench size={13} className="text-faint shrink-0 mt-[3px]" />
         <div className="min-w-0 flex-1 space-y-0.5">
           <div className="font-mono font-medium text-text">{block.label}</div>
           {block.text && <div className="text-dim whitespace-pre-wrap font-mono">{block.text}</div>}
@@ -962,8 +952,8 @@ function BlockView({
   }
   if (block.kind === "mermaid" && block.text) {
     return (
-      <Suspense fallback={<div className="rounded-md border border-border bg-panel2/40 p-3 text-[12px] text-faint">다이어그램 불러오는 중…</div>}>
-        <LazyMermaidDiagram source={block.text} title={block.label} />
+      <Suspense fallback={<div className="text-12 text-faint">다이어그램 불러오는 중…</div>}>
+        <LazyMermaidDiagram source={block.text} title={block.label} part />
       </Suspense>
     );
   }
@@ -971,12 +961,12 @@ function BlockView({
     const computed = block.expr ? Number(evaluateA2UIExpr(block.expr, state)) : block.value ?? 0;
     const pct = Math.min(100, Math.max(0, Number.isFinite(computed) ? computed : 0));
     return (
-      <div data-a2ui-block="progress" className="rounded-md bg-panel2/50 border border-border p-2.5 space-y-1.5">
-        <div className="flex items-center justify-between text-[12px]">
-          <span className="font-medium text-text">{block.label}</span>
-          <span className={cn("font-mono tabular-nums", tone.text)}>{pct.toFixed(0)}%</span>
+      <div data-a2ui-block="progress" className={cn(TILE, "space-y-2")}>
+        <div className="flex items-baseline justify-between gap-2">
+          <span className={TILE_TITLE}>{block.label}</span>
+          <span className={cn("tabular-nums", tone.text)}>{pct.toFixed(0)}%</span>
         </div>
-        <div className="h-2 rounded-full bg-panel3 overflow-hidden">
+        <div className="h-1.5 rounded-full bg-panel3 overflow-hidden">
           <div className={cn("h-full rounded-full", tone.bar)} style={{ width: `${pct}%` }} />
         </div>
       </div>
@@ -985,19 +975,19 @@ function BlockView({
   if (block.kind === "checklist" && block.items) {
     const doneCount = block.items.filter((i) => i.done).length;
     return (
-      <div data-a2ui-block="checklist" className="rounded-md bg-panel2/40 border border-border p-2.5 space-y-1.5">
-        <div className="flex items-center justify-between gap-2 text-[12px]">
-          <span className="font-semibold text-text">{block.label}</span>
-          <span className="font-mono text-faint tabular-nums">
+      <div data-a2ui-block="checklist" className={cn(TILE, "space-y-1.5")}>
+        <div className="flex items-baseline justify-between gap-2">
+          <span className={TILE_TITLE}>{block.label}</span>
+          <span className="text-12 text-dim tabular-nums">
             {doneCount}/{block.items.length}
           </span>
         </div>
         {block.items.map((it, idx) => (
-          <div key={idx} className="flex items-start gap-2 text-[12px]">
+          <div key={idx} className="flex items-start gap-2">
             {it.done ? (
-              <CheckSquare size={14} className="text-success shrink-0 mt-0.5" />
+              <CheckSquare size={14} className="text-success shrink-0 mt-[3px]" />
             ) : (
-              <Square size={14} className="text-faint shrink-0 mt-0.5" />
+              <Square size={14} className="text-faint shrink-0 mt-[3px]" />
             )}
             <span className={it.done ? "text-dim line-through" : "text-text"}>{it.label}</span>
           </div>
@@ -1082,18 +1072,10 @@ function BlockView({
     );
   }
   if (block.kind === "grid" && block.blocks && block.blocks.length > 0) {
-    const cols =
-      block.columns === 1
-        ? "grid-cols-1"
-        : block.columns === 3
-          ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3"
-          : block.columns === 4
-            ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-4"
-            : "grid-cols-1 sm:grid-cols-2";
     return (
-      <div data-a2ui-block="grid" className="space-y-1.5">
-        {block.label && <div className="text-[12px] font-semibold text-text">{block.label}</div>}
-        <div className={cn("grid gap-2.5", cols)}>
+      <div data-a2ui-block="grid" className="col-span-full space-y-1.5">
+        {block.label && <div className={TILE_TITLE}>{block.label}</div>}
+        <div className={GRID[block.columns === 1 || block.columns === 3 || block.columns === 4 ? block.columns : 2]}>
           {block.blocks.map((child, ci) => (
             <BlockView
               key={`${child.kind}:${child.label}:${ci}`}
@@ -1112,8 +1094,8 @@ function BlockView({
     );
   }
   return (
-    <div className="rounded-md bg-panel2/35 border border-border p-2.5 text-[12.5px] text-dim whitespace-pre-wrap">
-      {block.label && <div className="font-semibold text-text mb-0.5">{block.label}</div>}
+    <div className="min-w-0 text-dim whitespace-pre-wrap [overflow-wrap:anywhere]">
+      {block.label && <div className={TILE_TITLE}>{block.label}</div>}
       {resolvedText}
     </div>
   );

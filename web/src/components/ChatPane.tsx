@@ -9,7 +9,6 @@ import {
   CloudOff,
   ChevronDown,
   ChevronUp,
-  MessageSquare,
   RotateCcw,
   Search,
   X,
@@ -31,6 +30,7 @@ import {
 } from "../lib/checkpoints";
 import { createCoalescedTask, createThrottle, type CoalescedTask } from "../lib/coalesce";
 import { createTranscriptFollow, followBottomOnResize } from "../lib/follow-bottom";
+import { askedCards, createCardSights, formWaits, requestPlace, type AskedCard } from "../lib/card-sights";
 import { mergeDraft } from "../lib/draft-merge";
 import {
   announce,
@@ -60,7 +60,8 @@ import {
 import { backgroundOffered, requestBackground, useSessionControls } from "../lib/session-controls";
 import { countRender } from "../lib/render-probe";
 import { useWorkspaceGit, workspaceGit } from "../store/workspace-git";
-import { createListKeeper, createTurnGrouper, type GroupedTurn } from "../lib/turn-grouping";
+import { createStepChoices } from "../lib/step-choices";
+import { answerAtWork, createListKeeper, createTurnGrouper, modelChanges, type GroupedTurn } from "../lib/turn-grouping";
 import { chipsByMessage, hasScopedSurfaces, type ScopedSurface } from "../lib/scoped-surfaces";
 import { useProjectPanels } from "../store/scoped-surfaces";
 import type { InlineCardActionEvent } from "./A2UIInteractiveBlocks";
@@ -103,6 +104,7 @@ import { afterMenu } from "../ui/action-menu";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { Button } from "../ui/primitives";
 import { AttentionCard } from "./AttentionCard";
+import { CardPlace, CardSightsContext, RequestJump } from "./RequestJump";
 import { CutRunNotice } from "./CutRunNotice";
 import { Composer } from "./Composer";
 import { SessionTreeModal } from "./modals/SessionTreeModal";
@@ -124,6 +126,8 @@ const GAP_REFETCH_MS = 1000;
 const HISTORY_RETRY_MS = 1500;
 const HISTORY_RETRY_MAX_MS = 30000;
 const EMPTY_ATTENTION: AttentionItem[] = [];
+const NO_CALLS: string[] = [];
+const NO_CARDS: AskedCard[] = [];
 
 // Keep recent turns mounted for copy, keyboard navigation and streaming
 // at the tail. Elsewhere keep one neighbour on either side so that a
@@ -922,14 +926,29 @@ export function ChatPane({
     return map;
   }, [sessionAttention, heldRequests]);
 
+  // The calls of those below the conversation: their lines are not drawn either.
+  const askedElsewhere = useMemo(() => unattachedAttention.flatMap((a) => a.call ?? []), [unattachedAttention]);
+
+  // What waits for an answer here, and whether the reader has any of it in sight.
+  const [sights] = useState(createCardSights);
+  useEffect(() => (scrollRef.current ? sights.watch(scrollRef.current) : undefined), [sights]);
+  const asked = useMemo(() => {
+    if (!sessionAttention.length && !surfaces.some(formWaits)) return NO_CARDS;
+    const known = new Set(displayMessages.map((m) => m.id));
+    return askedCards(sessionAttention.map((a) => (heldRequests.includes(requestKey(a)) ? { ...a, message: undefined } : a)), surfaces, (id) => known.has(id));
+  }, [sessionAttention, surfaces, displayMessages, heldRequests]);
+
   // One grouper for the pane's lifetime: a turn whose messages did not change
   // stays the object it was, so a streamed batch draws only the live turn.
   const [groupTurns] = useState(createTurnGrouper);
+  const [choicesOf] = useState(createStepChoices);
+  const stepChoices = choicesOf(session.key);
   const [turnLists] = useState(() => ({
     keys: createListKeeper<string>([]),
     surfaces: createListKeeper<GeneratedSurfaceEntry>(EMPTY_SURFACES),
     panels: createListKeeper<ScopedSurface>(EMPTY_PANELS),
     attention: createListKeeper<AttentionItem>(EMPTY_ATTENTION),
+    asked: createListKeeper<string>(NO_CALLS),
   }));
   const groupedTurns = useMemo<GroupedTurn[]>(() => groupTurns(displayMessages), [groupTurns, displayMessages]);
   const groupedTurnsRef = useRef(groupedTurns);
@@ -951,6 +970,18 @@ export function ChatPane({
     // follow it before dropping keys that are really gone.
     setSelection((current) => pruneSelection(rekeySelection(current, groupedTurnsRef.current), orderedKeys));
   }, [orderedKeys]);
+
+  const goToCard = useCallback((card: AskedCard) => {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    transcriptFollow.pinned = false;
+    scrollInput.current++;
+    if (sights.show(card.id, scroller)) return;
+    // Its row is not drawn: that comes first.
+    const row = groupedTurnsRef.current.findIndex((turn) => turn.kind === "assistant" && turn.messageIds.includes(card.message ?? ""));
+    if (row < 0) return;
+    rowVirtualizer.current?.scrollToIndex(row, { align: "end", onSettled: (reached) => { if (reached) sights.show(card.id, scroller); } });
+  }, [sights, transcriptFollow]);
 
   const copyContextRef = useRef<TurnContext>({});
   copyContextRef.current = {
@@ -1048,6 +1079,8 @@ export function ChatPane({
     );
   }, [groupedTurns, checkpoints]);
 
+  const atWork = running ? answerAtWork(groupedTurns) : undefined;
+  const newModel = useMemo(() => modelChanges(groupedTurns), [groupedTurns]);
   const liveTargetId = useMemo(() => {
     if (overlay.current) return overlay.current;
     if (overlay.reasoning) return overlay.reasoning.id;
@@ -1431,10 +1464,10 @@ export function ChatPane({
                 }
               }}
               placeholder="대화 내용 검색…"
-              className="min-w-0 flex-1 h-7 px-2 rounded bg-bg border border-border text-[12px] text-text placeholder:text-faint focus:border-accent outline-none"
+              className="min-w-0 flex-1 h-32px px-2 rounded-md bg-bg border border-border text-13 text-text placeholder:text-faint focus:border-accent outline-none"
             />
             {searchQuery.trim() && (
-              <span className="text-[12px] font-mono text-dim shrink-0">
+              <span className="text-12 text-dim tabular-nums shrink-0">
                 {searchMatchIndices.length === 0
                   ? (partialSearch ? "읽은 범위 0건" : "0건")
                   : `${(searchCursor % searchMatchIndices.length) + 1}/${searchMatchIndices.length}`}
@@ -1467,7 +1500,7 @@ export function ChatPane({
               <X size={13} />
             </button>
           </div>
-          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-dim">
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-12 text-dim">
             <span role="status">{partialSearch ? "불러온 본문에서 검색" : "대화 본문에서 검색"}{olderCursor ? " · 이전 기록 남음" : partialSearch ? " · 일부 내용 미확인" : " · 처음까지 확인"}</span>
             <label className="inline-flex items-center gap-1">
               <input type="checkbox" checked={searchTools} onChange={(e) => { setSearchTools(e.target.checked); setSearchCursor(0); }} />
@@ -1484,6 +1517,7 @@ export function ChatPane({
       )}
 
       {/* Transcript Scroll Region */}
+      <CardSightsContext value={sights}>
       <div className="relative flex-1 min-h-0 flex flex-col">
       <div
         ref={scrollRef}
@@ -1499,7 +1533,7 @@ export function ChatPane({
         <div ref={transcriptRef} className="max-w-3xl mx-auto">
           <div className="sr-only" role="status" aria-live="polite">{sendStatus}</div>
           {historyError && displayMessages.length > 0 && (
-            <div data-history-refresh-error className="mb-3 flex items-center justify-center gap-1.5 text-[12px] text-danger">
+            <div data-history-refresh-error className="mb-3 flex items-center justify-center gap-1.5 text-12 text-danger">
               <AlertTriangle size={12} className="shrink-0" />
               <span>새로 고침 실패</span>
               <button
@@ -1515,15 +1549,15 @@ export function ChatPane({
             <div
               role="alert"
               data-restore-failure
-              className="mb-3 flex items-start gap-2 rounded-md border border-danger/40 bg-danger/10 px-3 py-2 text-[12px] text-text"
+              className="mb-3 flex items-start gap-2 text-13 text-text"
             >
-              <AlertTriangle size={14} className="mt-0.5 shrink-0 text-danger" />
+              <AlertTriangle size={14} className="mt-[3px] shrink-0 text-danger" />
               <div className="min-w-0 flex-1">
                 <div className="font-semibold">체크포인트 복원이 끝나지 않아 파일이 두 시점의 상태로 섞여 있을 수 있습니다</div>
                 <div className="mt-0.5 break-words text-dim">{restoreFailure.message}</div>
               </div>
               {restoreFailure.undo && (
-                <Button size="xs" variant="secondary" disabled={undoingRestore || running} onClick={() => void undoMixedRestore()}>
+                <Button size="24" variant="secondary" className="touch-hit" disabled={undoingRestore || running} onClick={() => void undoMixedRestore()}>
                   <RotateCcw size={12} /> {undoingRestore ? "되돌리는 중…" : RESTORE_TEXT.undo}
                 </Button>
               )}
@@ -1533,7 +1567,7 @@ export function ChatPane({
             <div
               role="status"
               data-history-offline
-              className="mb-3 flex items-center justify-center gap-1.5 text-[12px] text-warning"
+              className="mb-3 flex items-center justify-center gap-1.5 text-12 text-warning"
             >
               <CloudOff size={12} className="shrink-0" />
               <span>Provider 오프라인 — 마지막으로 불러온 대화</span>
@@ -1543,47 +1577,42 @@ export function ChatPane({
           {olderCursor && (
             <div ref={olderHeader} className="flex flex-col items-center gap-1 pb-3">
               {olderError && (
-                <span role="alert" className="text-[12px] text-danger">
+                <span role="alert" className="text-12 text-danger">
                   이전 메시지를 불러오지 못했습니다 · {olderError}
                 </span>
               )}
-              <Button size="xs" variant="secondary" disabled={loadingOlder} onClick={() => void loadOlder()}>
+              <Button size="24" variant="ghost" className="touch-hit" disabled={loadingOlder} onClick={() => void loadOlder()}>
                 {loadingOlder ? "불러오는 중…" : olderError ? "다시 시도" : "이전 메시지 불러오기"}
               </Button>
             </div>
           )}
 
           {displayMessages.length === 0 && loading ? (
-            <div className="py-12 text-center text-[12.5px] text-faint">대화를 불러오는 중…</div>
+            <div className="py-12 text-center text-13 text-faint">대화를 불러오는 중…</div>
           ) : displayMessages.length === 0 && (historyError || offlineHistory) ? (
             <div
               role="alert"
               data-history-error
               className="py-14 flex flex-col items-center text-center gap-2.5 text-dim"
             >
-              <div className="h-10 w-10 rounded-xl bg-panel border border-border flex items-center justify-center text-warning">
-                {offlineHistory ? <CloudOff size={18} /> : <AlertTriangle size={18} />}
-              </div>
-              <div className="text-[13.5px] font-semibold text-text">
+              <span className="text-warning">{offlineHistory ? <CloudOff size={20} /> : <AlertTriangle size={20} />}</span>
+              <div className="text-14 font-semibold text-text">
                 {offlineHistory ? "Provider 오프라인 — 대화를 불러올 수 없습니다" : "대화를 불러오지 못했습니다"}
               </div>
-              {!offlineHistory && <p className="text-[12px] text-dim max-w-sm">{historyError}</p>}
-              <Button size="xs" variant="secondary" onClick={requestHistory}>
+              {!offlineHistory && <p className="text-13 text-dim max-w-sm [overflow-wrap:anywhere]">{historyError}</p>}
+              <Button size="32" variant="secondary" className="touch-hit" onClick={requestHistory}>
                 <RotateCcw size={12} /> 다시 시도
               </Button>
             </div>
           ) : displayMessages.length === 0 ? (
             <div className="py-16 flex flex-col items-center text-center gap-3 text-dim">
-              <div className="h-11 w-11 rounded-xl bg-panel border border-border flex items-center justify-center text-accent">
-                <MessageSquare size={20} />
-              </div>
               <div className="space-y-1">
-                <div className="text-[15px] font-semibold text-text">대화를 시작하세요</div>
-                <p className="text-[12.5px] text-dim max-w-sm">
-                  {provider?.name ?? session.provider} · <span className="font-mono">{session.model || provider?.defaultModel}</span>
+                <div className="text-16 font-semibold text-text">대화를 시작하세요</div>
+                <p className="text-13 text-dim max-w-sm [overflow-wrap:anywhere]">
+                  {provider?.name ?? session.provider} · {session.model || provider?.defaultModel}
                 </p>
               </div>
-              <div className="flex flex-wrap justify-center gap-1.5 mt-2">
+              <div className="flex flex-wrap justify-center gap-2 mt-2">
                 {[
                   "이 프로젝트 구조를 요약해줘",
                   "최근 Git 변경 사항을 리뷰해줘",
@@ -1596,7 +1625,7 @@ export function ChatPane({
                       const ui = useUI.getState();
                       ui.setDraft(session.key, mergeDraft(ui.drafts[session.key] ?? "", prompt));
                     }}
-                    className="px-2.5 py-1.5 rounded-lg bg-panel border border-border hover:border-border2 text-[12px] text-dim hover:text-text cursor-pointer transition-colors"
+                    className="min-h-[32px] pointer-coarse:min-h-[44px] px-3 rounded-md bg-panel2 hover:bg-panel3 text-13 text-dim hover:text-text cursor-pointer transition-colors"
                   >
                     {prompt}
                   </button>
@@ -1619,6 +1648,10 @@ export function ChatPane({
                   turn.kind === "assistant"
                     ? turnLists.attention(turn.key, turn.messageIds.flatMap((id) => attentionByMsg.get(id) ?? EMPTY_ATTENTION))
                     : EMPTY_ATTENTION;
+                const turnAsked =
+                  turn.kind === "assistant" && askedElsewhere.length
+                    ? turnLists.asked(turn.key, askedElsewhere.filter((call) => turn.parts.some((part) => part.call === call)))
+                    : NO_CALLS;
                 const turnPanels =
                   turn.kind === "assistant"
                     ? turnLists.panels(turn.key, turn.messageIds.flatMap((id) => panelsByMsg.get(id) ?? EMPTY_PANELS))
@@ -1631,12 +1664,15 @@ export function ChatPane({
                   <MessageTurn
                     turn={turn}
                     assistantLabel={provider?.name ?? session.provider}
+                    modelChanged={newModel.has(turn.key)}
                     workspaceId={session.workspace}
                     workspaceDir={workspace?.directory}
                     surfaces={turnSurfaces}
                     panels={turnPanels}
                     attentionItems={turnAttention}
+                    askedElsewhere={turnAsked}
                     streaming={isTurnStreaming}
+                    working={turn === atWork}
                     cutShort={runCut && turn.kind === "assistant" && index === groupedTurns.length - 1}
                     highlighted={Boolean((activeMatchTurnId && turn.id === activeMatchTurnId) || (jumpedTurnId && turn.id === jumpedTurnId))}
                     checkpointId={turn.kind === "user" ? checkpointByUserTurn.get(turn.id)?.id : undefined}
@@ -1653,6 +1689,7 @@ export function ChatPane({
                     onStartSelect={handleStartSelect}
                     onOpenImage={handleOpenImage}
                     background={background}
+                    choices={stepChoices}
                     ttsTarget={ttsTarget}
                   />
                 );
@@ -1677,7 +1714,7 @@ export function ChatPane({
 
           {/* Unattached session-level attention requests */}
           {unattachedAttention.length > 0 && (
-            <div className="my-3 space-y-2">
+            <div className="my-3 space-y-3">
               {unattachedAttention.map((item) => {
                 const key = requestKey(item);
                 const keep = () => keepRequest(key);
@@ -1690,7 +1727,9 @@ export function ChatPane({
                 };
                 return (
                   <div key={key} onPointerDownCapture={onPress} onFocusCapture={keep}>
-                    <AttentionCard item={item} inline />
+                    <CardPlace id={requestPlace(item)}>
+                      <AttentionCard item={item} inline />
+                    </CardPlace>
                   </div>
                 );
               })}
@@ -1704,18 +1743,26 @@ export function ChatPane({
         </div>
       </div>
 
-      {/* Floating Scroll-to-Bottom Button */}
-      {showScrollBtn && !selecting && (
-        <button
-          type="button"
-          onClick={scrollToBottom}
-          aria-label="맨 아래로 이동"
-          className="absolute right-5 bottom-3 z-20 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-panel border border-border2 shadow-lg text-[12px] text-text hover:border-accent cursor-pointer"
-        >
-          <ArrowDown size={13} /> 맨 아래로
-        </button>
+      {/* Over the end of what is shown: to what waits for an answer, and to the last line. */}
+      {!selecting && (
+        <div className="pointer-events-none absolute inset-x-5 bottom-3 z-20 grid grid-cols-[1fr_auto_1fr] gap-2 *:pointer-events-auto">
+          <div className="col-start-2">
+            <RequestJump session={session} cards={asked} sights={sights} go={goToCard} />
+          </div>
+          {showScrollBtn && (
+            <button
+              type="button"
+              onClick={scrollToBottom}
+              aria-label="맨 아래로 이동"
+              className="touch-hit col-start-3 justify-self-end inline-flex h-32px items-center gap-1 rounded-full border border-border2 bg-panel px-2.5 text-12 text-text shadow-lg hover:border-accent cursor-pointer whitespace-nowrap"
+            >
+              <ArrowDown size={13} /> 맨 아래로
+            </button>
+          )}
+        </div>
       )}
       </div>
+      </CardSightsContext>
 
       {selecting && (
         <SelectionBar

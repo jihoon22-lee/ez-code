@@ -105,6 +105,28 @@ function groupFrom(messages: Message[], from: number, turns: GroupedTurn[], end 
   return turns;
 }
 
+/** The answer a running session is at. Questions that Native has not read yet can stand below it. */
+export function answerAtWork(turns: readonly GroupedTurn[]): GroupedTurn | undefined {
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const turn = turns[i];
+    if (turn.kind === "assistant") return turn;
+    if (!turn.message.pending) return undefined;
+  }
+  return undefined;
+}
+
+/** The answers that come from another model than the one before. What came before the first one is not known. */
+export function modelChanges(turns: readonly GroupedTurn[]): ReadonlySet<string> {
+  const changed = new Set<string>();
+  let before = "";
+  for (const turn of turns) {
+    if (turn.kind === "user" || !turn.model) continue;
+    if (before && turn.model !== before) changed.add(turn.key);
+    before = turn.model;
+  }
+  return changed;
+}
+
 function turnSize(turn: GroupedTurn): number {
   return turn.kind === "user" ? 1 : turn.messages.length;
 }
@@ -211,6 +233,7 @@ function normalizeMessageParts(msg: Message, baseOffset: number): ConversationPa
   }
 
   let consumed = 0;
+  let thoughts = 0;
   const out: ConversationPart[] = [];
   for (const p of parts) {
     if (p.kind === "text") {
@@ -224,9 +247,10 @@ function normalizeMessageParts(msg: Message, baseOffset: number): ConversationPa
       });
       consumed = end;
     } else {
+      // A thought has one ID on the stream and another in history.
       out.push({
         ...p,
-        id: `${msg.id}:${p.id}`,
+        id: `${msg.id}:${p.kind === "reasoning" ? `thought-${thoughts++}` : p.id}`,
       });
     }
   }

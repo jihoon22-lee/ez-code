@@ -55,7 +55,7 @@ describe("text size", () => {
 const TEXT_PX = [12, 13, 14, 16, 20];
 const CONTROL_PX = [24, 32, 36];
 /** Lower it with every screen that gives a size up; 5 when all of them have. */
-const KINDS = 14;
+const KINDS = 13;
 
 describe("the design scale", () => {
   const theme = FILES.find(([path]) => path.endsWith("/theme.css"))![1];

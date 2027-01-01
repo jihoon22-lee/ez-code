@@ -122,7 +122,9 @@ test("모든 고정 Native 버전의 승인과 질문을 해당 세션에서 한
       expect(items.filter(i => i.session === session.key)).toHaveLength(1);
       expect((await page.request.delete(base + "/api/projects/" + project.id, { headers })).status()).toBe(409);
       if (scenario === "question-answer") {
-        const chosen = pane.locator("button.border-accent", { hasText: /Blue/ });
+        // The question is the title of its card, and its heading stands beside that.
+        await expect(pane.getByRole("group", { name: "Pick a color", exact: true })).toContainText(/^Pick a colorColor · /);
+        const chosen = pane.getByRole("button", { name: /Blue/, pressed: true });
         await pane.getByRole("button", { name: /Blue/ }).first().click();
         await expect(chosen).toHaveCount(1);
         // The card unmounts when its pane is left and mounts again on return:

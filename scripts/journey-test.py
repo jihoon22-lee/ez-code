@@ -775,7 +775,7 @@ def cut_in_browser(journeys):
         run_spec("tests/journey-cut.pw.ts", env, engine)
     said = {
         "text": "the conversation ends with the notice that its answer was cut, under the last message, and nothing in it reads as running",
-        "reasoning": "an answer cut with its reasoning step open: the cut notice, the step reads 생각 과정 (not 생각하는 중…)",
+        "reasoning": "an answer cut with its reasoning step open: the cut notice, the step reads 생각 (not 생각하는 중)",
         "tool": "an answer cut with a tool call open: the cut notice, the tool card reads 끝나지 않음 (not 오류, not running) without Native's closing words",
         "stopped-tool": "a run stopped during its shell command: 중단됨, no cut notice, the tool card reads 중단됨 (not 오류, not running) without Native's closing words or the output file",
     }

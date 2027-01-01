@@ -57,7 +57,7 @@ export function SelectableTurn({
           disabled={!selectable}
           onClick={(e) => onToggle(turnKey, e.shiftKey)}
           className={cn(
-            "group/check mt-4 shrink-0 inline-flex items-center justify-center rounded-md select-none cursor-pointer",
+            "group/check mt-[28px] shrink-0 inline-flex items-center justify-center rounded-md select-none cursor-pointer",
             "pointer-coarse:mt-[3px] pointer-coarse:-mx-[11px] pointer-coarse:p-[11px]",
             "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent",
             !selectable && "opacity-35 cursor-not-allowed",
@@ -79,7 +79,7 @@ export function SelectableTurn({
 }
 
 const barButton =
-  "inline-flex items-center justify-center gap-1.5 h-7 pointer-coarse:h-[38px] px-2.5 rounded-md text-[12px] font-medium whitespace-nowrap cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed";
+  "inline-flex items-center justify-center gap-1.5 h-7 pointer-coarse:h-[38px] px-2.5 rounded-md text-12 font-medium whitespace-nowrap cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed";
 
 /**
  * Bar of selection mode ("메시지 선택"): the count, what to do with the
@@ -112,7 +112,7 @@ export const SelectionBar = forwardRef<HTMLDivElement, {
       >
         <div className="flex flex-wrap items-center gap-1 pointer-coarse:gap-2">
           <div className="flex items-center gap-1 pointer-coarse:gap-2 min-w-0 mr-auto">
-            <span className="pl-1.5 text-[12px] text-text tabular-nums whitespace-nowrap min-w-[6.5em]" data-selection-count>
+            <span className="pl-1.5 text-12 text-text tabular-nums whitespace-nowrap min-w-[6.5em]" data-selection-count>
               {none ? "메시지를 선택하세요" : <><span className="font-semibold">{count}</span>개 선택</>}
             </span>
             <button
@@ -159,7 +159,7 @@ export const SelectionBar = forwardRef<HTMLDivElement, {
           </div>
         </div>
         {partial && (
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1.5 pb-0.5 text-[12px] text-dim" data-selection-partial>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1.5 pb-0.5 text-12 text-dim" data-selection-partial>
             <span>이전 메시지는 불러온 만큼만 포함됩니다.</span>
             {onCopyWhole && (
               <button

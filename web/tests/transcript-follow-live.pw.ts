@@ -80,7 +80,7 @@ test("변경 사항 막대와 여러 줄 입력이 공간을 차지해도 대화
     project: project.id, workspace: project.workspaces[0].id, provider: provider.id, agent: "build", model: "demo/demo", title: "하단 고정 템플릿",
   });
   // A prompt long enough to overflow the transcript on both viewports and an
-  // answer whose steps collapse into a "작업 과정" card.
+  // answer whose steps are folded into one line.
   const key = await importNativeSession(root, template.key, "하단 고정 검증", dir, conversation(dir));
   await expect.poll(async () => ((await (await page.request.get(base + "/api/state")).json()) as StateSnapshot).sessions.some((s) => s.key === key), { timeout: 30000 }).toBe(true);
   let pane = await openSession(page, key);
@@ -112,7 +112,7 @@ test("변경 사항 막대와 여러 줄 입력이 공간을 차지해도 대화
     // Expanding the steps of the last answer keeps the header where it was
     // clicked; the reader is no longer pinned and can go back to the bottom.
     await expect.poll(() => gapOf(history), { timeout: 3000 }).toBeLessThanOrEqual(1);
-    const card = pane.locator("article").last().getByRole("button").filter({ hasText: /작업 과정 \d+단계/ });
+    const card = pane.locator("article").last().locator("[data-tool-cluster]").getByRole("button").first();
     await expect(card).toBeVisible();
     const cardTop = () => card.evaluate((el) => el.getBoundingClientRect().top);
     const before = await cardTop();

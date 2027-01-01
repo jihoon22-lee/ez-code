@@ -156,6 +156,7 @@ export const koMessages = {
   "auto.failed": "‘묻지 않고 진행’을 바꾸지 못했습니다",
   "auto.off.detail": "켜면 에이전트가 명령 실행이나 파일 변경의 승인을 기다리지 않습니다. 켜기 전에 한 번 확인합니다.",
   "auto.on.detail": "명령 실행, 파일 변경, 네트워크 접속, MCP 도구를 묻지 않습니다. 질문, 계획 확인, 다른 프로젝트에 처음 접근하는 일은 계속 묻습니다.",
+  "auto.mode.head": "모드",
   "auto.mode.running": "모드는 실행이 끝나면 바꿀 수 있습니다",
   "auto.mode.all": "이 프로젝트의 모든 세션에 적용됩니다.",
   "auto.mode.asks": "이 모드에서는 켜도 계속 묻습니다.",

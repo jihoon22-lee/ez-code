@@ -297,9 +297,9 @@ describe("stale state in the session rows and the attention list", () => {
       const newer = useAppStore.getState().refreshAttention();
       answers[1].reject(new TypeError("Failed to fetch"));
       await newer;
-      answers[0].resolve(json([{ id: "q-new", session: "pv~s1", kind: "question" }]));
+      answers[0].resolve(json([{ id: "q-new", session: "pv~s1", kind: "form" }]));
       await older;
-      expect(useAppStore.getState().attention).toEqual([{ id: "q-new", session: "pv~s1", kind: "question" }]);
+      expect(useAppStore.getState().attention).toEqual([{ id: "q-new", session: "pv~s1", kind: "form" }]);
     });
   });
 });

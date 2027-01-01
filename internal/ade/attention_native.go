@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -25,7 +24,7 @@ type AttentionRequest struct {
 	Call          string   `json:"call,omitempty"`
 	ID            string   `json:"id"`
 	Native        string   `json:"native"`
-	Kind          string   `json:"kind" ts:"'permission' | 'question' | 'form'"`
+	Kind          string   `json:"kind" ts:"'permission' | 'form'"`
 	Title         string   `json:"title"`
 	Resources     []string `json:"resources"`
 	SaveResources []string `json:"saveResources,omitempty"`
@@ -34,6 +33,9 @@ type AttentionRequest struct {
 	SaveScope string   `json:"saveScope,omitempty" ts:"'session' | 'provider'"`
 	Fields    []obj    `json:"fields"`
 	Decisions []string `json:"decisions"`
+	// Question: the form is a question of the agent itself. The title of a field
+	// is then a word on its subject, and its description what is asked.
+	Question bool `json:"question,omitempty"`
 	// Server is the MCP server that asks for input, Prompt what it asks.
 	Server string `json:"server,omitempty"`
 	Prompt string `json:"prompt,omitempty"`
@@ -222,10 +224,9 @@ func (p *Provider) attentionRequests(ctx context.Context) ([]AttentionRequest, e
 						request.Prompt = prompt
 					}
 				case "question":
-					// Native's question tool: every form of it is titled
-					// "Questions", a field's title is only a short heading, and
-					// the call stands here instead of in a source.
-					request.Title = "질문"
+					// OpenCode titles every form of its question tool
+					// "Questions", and names the call here instead of in a source.
+					request.Question, request.Title = true, "질문"
 					if len(request.Fields) > 0 {
 						request.asks = str(request.Fields[0]["description"])
 					}
@@ -306,19 +307,13 @@ func (p *Provider) normalizeAttentionPermission(request *AttentionRequest, data 
 }
 
 func normalizeAttentionFields(request *AttentionRequest, data obj) {
-	request.Title = "질문"
-	question := request.Kind == "question"
-	fieldKey := "questions"
-	if !question {
-		fieldKey = "fields"
-		request.Title = "입력 요청"
-		if title := str(data["title"]); title != "" && attentionText(title) {
-			request.Title = title
-		}
+	request.Title = "입력 요청"
+	if title := str(data["title"]); title != "" && attentionText(title) {
+		request.Title = title
 	}
 	// Until each field is known to be one the user can fill in.
 	request.Decisions, request.Prompt = []string{"reject"}, attentionHidden
-	items, ok := data[fieldKey].([]any)
+	items, ok := data["fields"].([]any)
 	if !ok || len(items) == 0 {
 		return
 	}
@@ -327,9 +322,9 @@ func normalizeAttentionFields(request *AttentionRequest, data obj) {
 	hasHidden := false
 	keys := map[string]bool{}
 	external := false
-	for i, value := range items {
+	for _, value := range items {
 		raw := object(value)
-		field, ok := nativeAttentionField(raw, question, i)
+		field, ok := nativeAttentionField(raw)
 		if !ok {
 			return
 		}
@@ -423,19 +418,9 @@ func visibleAttentionFields(fields []obj, hiddenDefaults obj) ([]obj, bool) {
 	return visible, blocked
 }
 
-func nativeAttentionField(raw obj, question bool, index int) (obj, bool) {
+func nativeAttentionField(raw obj) (obj, bool) {
 	key, kind := str(raw["key"]), str(raw["type"])
 	title, description := str(raw["title"]), str(raw["description"])
-	if question {
-		key, kind = "q"+strconv.Itoa(index), "string"
-		if raw["multiple"] == true {
-			kind = "multiselect"
-		}
-		title, description = str(raw["header"]), str(raw["question"])
-		if title == "" || description == "" {
-			return nil, false
-		}
-	}
 	if key == "" || key == "__proto__" || key == "constructor" || key == "prototype" ||
 		!attentionText(key) || !attentionText(title) || !attentionText(description) {
 		return nil, false
@@ -449,8 +434,8 @@ func nativeAttentionField(raw obj, question bool, index int) (obj, bool) {
 	default:
 		return nil, false
 	}
-	if values := raw["options"]; values != nil || question || kind == "multiselect" {
-		options, ok := attentionOptions(values, question)
+	if values := raw["options"]; values != nil || kind == "multiselect" {
+		options, ok := attentionOptions(values)
 		if !ok {
 			return nil, false
 		}
@@ -460,10 +445,6 @@ func nativeAttentionField(raw obj, question bool, index int) (obj, bool) {
 		if value, ok := raw[name].(bool); ok {
 			field[name] = value
 		}
-	}
-	if question {
-		field["custom"] = raw["custom"] != false
-		field["multiple"] = kind == "multiselect"
 	}
 	for _, name := range []string{"placeholder", "format"} {
 		if value, ok := raw[name].(string); ok && attentionText(value) {
@@ -497,7 +478,7 @@ func nativeAttentionField(raw obj, question bool, index int) (obj, bool) {
 	return field, true
 }
 
-func attentionOptions(raw any, question bool) ([]obj, bool) {
+func attentionOptions(raw any) ([]obj, bool) {
 	items, ok := raw.([]any)
 	if !ok {
 		return nil, false
@@ -508,11 +489,7 @@ func attentionOptions(raw any, question bool) ([]obj, bool) {
 		value, valueOK := data["value"].(string)
 		label, labelOK := data["label"].(string)
 		description := str(data["description"])
-		if question {
-			value = label
-		}
-		if !labelOK || !question && !valueOK ||
-			!attentionText(value) || !attentionText(label) || !attentionText(description) {
+		if !labelOK || !valueOK || !attentionText(value) || !attentionText(label) || !attentionText(description) {
 			return nil, false
 		}
 		options = append(options, obj{"value": value, "label": label, "description": description})

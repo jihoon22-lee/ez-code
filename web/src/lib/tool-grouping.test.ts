@@ -1,163 +1,185 @@
 import { describe, expect, it } from "vitest";
-import {
-  buildAssistantTimeline,
-  classifyToolPart,
-  countDiffLines,
-  formatClusterSummaryParts,
-  stepPreviewLabel,
-} from "./tool-grouping";
+import type { StoppedCallKind } from "./conversation-format";
+import { StepChoices } from "./step-choices";
+import { buildAssistantTimeline, stepsTime, stepWords, type AssistantTimelineEntry } from "./tool-grouping";
 import type { AttentionItem, ConversationPart, GeneratedSurfaceEntry } from "./types";
 
-describe("classifyToolPart", () => {
-  it("normalizes provider-specific and namespaced tool names into categories", () => {
-    expect(classifyToolPart({ id: "1", kind: "reasoning" })).toBe("reasoning");
-    expect(classifyToolPart({ id: "2", kind: "tool", name: "read_file" })).toBe("read");
-    expect(classifyToolPart({ id: "3", kind: "tool", name: "fs:grep_search" })).toBe("read");
-    expect(classifyToolPart({ id: "4", kind: "tool", name: "apply_patch" })).toBe("edit");
-    expect(classifyToolPart({ id: "5", kind: "tool", name: "exec_command" })).toBe("shell");
-    expect(classifyToolPart({ id: "6", kind: "tool", name: "web_search" })).toBe("web");
-    expect(classifyToolPart({ id: "7", kind: "tool", name: "browser_navigate" })).toBe("web");
-    expect(classifyToolPart({ id: "8", kind: "tool", name: "invoke_subagent" })).toBe("agent");
-    expect(classifyToolPart({ id: "9", kind: "tool", name: "custom_mcp_tool" })).toBe("other");
+type Given = Partial<Parameters<typeof buildAssistantTimeline>[0]>;
+
+const timeline = (parts: ConversationPart[], given: Given = {}) =>
+  buildAssistantTimeline({ parts, turnText: "", stopped: new Map(), cutShort: false, live: false, choices: new StepChoices(), surfaces: [], panels: [], attentionItems: [], askedElsewhere: [], ...given });
+
+const read = (id: string, over: Partial<ConversationPart> = {}): ConversationPart => ({ id, kind: "tool", call: id, name: "read", path: `/w/${id}.ts`, status: "completed", ...over });
+const bash = (id: string, over: Partial<ConversationPart> = {}): ConversationPart => ({ id, kind: "tool", call: id, name: "bash", input: { command: `run ${id}` }, status: "completed", ...over });
+const thought = (id: string, detail = "생각"): ConversationPart => ({ id, kind: "reasoning", detail, status: "completed" });
+
+/** The lines from top to bottom: "a", "a+b" for a group, "(t)a" for a call with its thought, and how each stands unless it is over. */
+const lines = (entries: AssistantTimelineEntry[]) =>
+  entries.map((entry) => {
+    if (entry.kind === "group") return entry.steps.map((step) => step.part.id).join("+");
+    if (entry.kind !== "step") return entry.kind;
+    const { part, state, thoughts } = entry.step;
+    return [thoughts && `(${thoughts.map((t) => t.part.id).join("+")})`, part.id, state !== "done" && `:${state}`].filter(Boolean).join("");
+  });
+
+describe("the steps between the paragraphs", () => {
+  it("make one line where they follow one another", () => {
+    const turnText = "먼저 확인합니다.\n\n수정했습니다.";
+    const parts = [thought("t"), read("a"), read("b"), { id: "x", kind: "text", start: 0, end: 9 }, read("c"), bash("d"), { id: "y", kind: "text", start: 9, end: turnText.length }];
+    expect(lines(timeline(parts, { turnText }))).toEqual(["t+a+b", "prose", "c+d", "prose"]);
+    // A text without letters is none, and does not part them.
+    expect(lines(timeline([read("a"), { id: "x", kind: "text", start: 9, end: 11 }, read("b")], { turnText }))).toEqual(["a+b"]);
+  });
+
+  it("keep a line of their own while they run, and when they failed or were cut off", () => {
+    const stopped = new Map<string, StoppedCallKind>([["f", "stopped"]]);
+    const parts = [
+      read("a"),
+      read("b"),
+      bash("c", { status: "running" }),
+      read("d"),
+      bash("e", { status: "error", error: "exit 1" }),
+      bash("f", { status: "error", error: "interrupted" }),
+      bash("g", { exit: 2 }),
+      bash("h", { exit: 0 }),
+    ];
+    expect(lines(timeline(parts, { stopped }))).toEqual(["a+b", "c:running", "d", "e:error", "f:stopped", "g:error", "h"]);
+  });
+
+  it("did not finish when the run was cut short", () => {
+    const parts = [read("a", { status: "running" }), bash("b", { status: "error", error: "…" })];
+    expect(lines(timeline(parts, { cutShort: true, stopped: new Map([["b", "cut"]]) }))).toEqual(["a:unfinished", "b:unfinished"]);
+  });
+
+  it("join the thought right before a call with it, and do not count what nobody can read", () => {
+    expect(lines(timeline([thought("t"), read("a")]))).toEqual(["(t)a"]);
+    expect(lines(timeline([thought("t"), thought("u"), read("a")]))).toEqual(["(t+u)a"]);
+    expect(lines(timeline([thought("t", " "), read("a")]))).toEqual(["a"]);
+    // After the call it is not why the call was made.
+    expect(lines(timeline([read("a"), thought("t")]))).toEqual(["a+t"]);
+    expect(lines(timeline([thought("t"), thought("u")]))).toEqual(["t+u"]);
+    expect(lines(timeline([thought("t")]))).toEqual(["t"]);
+  });
+
+  it("are parted by what happened to the run", () => {
+    const parts: ConversationPart[] = [read("a"), { id: "n", kind: "retry", detail: "429" }, read("b"), { id: "e", kind: "error", name: "ProviderError", error: "…" }];
+    expect(lines(timeline(parts))).toEqual(["a", "n", "b", "e:error"]);
+    expect(lines(timeline([read("a"), { id: "error", kind: "error", name: "aborted", error: "Step interrupted" }]))).toEqual(["a", "interrupted"]);
   });
 });
 
-describe("countDiffLines", () => {
-  it("counts added and deleted lines ignoring unified headers", () => {
-    const diff = [
-      "--- a/src/app.ts",
-      "+++ b/src/app.ts",
-      "@@ -1,3 +1,4 @@",
-      " const a = 1;",
-      "-const b = 2;",
-      "+const b = 3;",
-      "+const c = 4;",
-    ].join("\n");
-    expect(countDiffLines(diff)).toEqual({ added: 2, deleted: 1 });
+describe("a turn that is being written", () => {
+  const live = { live: true };
+
+  it("keeps the step it is at on a line of its own", () => {
+    expect(lines(timeline([read("a"), read("b"), read("c")], live))).toEqual(["a+b", "c"]);
+    expect(lines(timeline([read("a"), read("b"), read("c"), { id: "x", kind: "text", end: 2 }], { ...live, turnText: "끝" }))).toEqual(["a+b+c", "prose"]);
+  });
+
+  it("never has fewer lines, however fast call follows call", () => {
+    for (const thinks of [false, true]) {
+      const parts: ConversationPart[] = [];
+      let before = 0;
+      const then = (change: () => void) => {
+        change();
+        const now = timeline(parts, live).length;
+        expect(now, parts.map((part) => `${part.id}:${part.status}`).join(" ")).toBeGreaterThanOrEqual(before);
+        before = now;
+      };
+      for (let i = 0; i < 40; i++) {
+        if (thinks) then(() => parts.push({ ...thought(`t${i}`), status: "running" }));
+        then(() => parts.push(read(`c${i}`, { status: "running" })));
+        then(() => parts.splice(-1, 1, read(`c${i}`)));
+      }
+      expect(before).toBe(2);
+    }
+  });
+
+  it("is thinking while nothing follows the thought", () => {
+    expect(lines(timeline([read("a"), { ...thought("t", ""), status: "running" }], live))).toEqual(["a", "t:running"]);
+    expect(lines(timeline([{ ...thought("t"), status: "running" }, read("a", { status: "running" })], live))).toEqual(["t", "a:running"]);
+    // Once the turn is over nothing thinks, whatever the part says.
+    expect(lines(timeline([read("a"), { ...thought("t"), status: "running" }]))).toEqual(["a+t"]);
   });
 });
 
-describe("buildAssistantTimeline", () => {
-  it("groups consecutive steps into clusters even across interleaved prose segments", () => {
-    const text = "먼저 확인합니다.\n\n수정했습니다.";
-    const parts: ConversationPart[] = [
-      { id: "r1", kind: "reasoning", detail: "파일 구조를 살핀다", status: "completed" },
-      { id: "t1", kind: "tool", name: "read_file", path: "/w/a.ts", status: "completed", durationMs: 80 },
-      { id: "t2", kind: "tool", name: "grep_search", input: { pattern: "foo" }, status: "completed", durationMs: 120 },
-      { id: "txt1", kind: "text", start: 0, end: 9 },
-      { id: "t3", kind: "tool", name: "edit_file", path: "/w/a.ts", diff: "+a\n+b\n-c", status: "completed", durationMs: 200 },
-      { id: "t4", kind: "tool", name: "bash", input: { command: "go test ./..." }, status: "completed", durationMs: 1500 },
-      { id: "txt2", kind: "text", start: 11, end: text.length },
-    ];
-    const entries = buildAssistantTimeline({
-      parts,
-      turnText: text,
-      stopped: new Map(),
-      cutShort: false,
-      surfaces: [],
-      panels: [],
-      attentionItems: [],
-    });
-    expect(entries.map((e) => e.kind)).toEqual(["cluster", "prose", "cluster", "prose"]);
-    const first = entries[0];
-    if (first.kind !== "cluster") throw new Error("expected cluster");
-    expect(first.summary.total).toBe(3);
-    expect(formatClusterSummaryParts(first.summary)).toEqual(["생각", "읽기 2"]);
-
-    const second = entries[2];
-    if (second.kind !== "cluster") throw new Error("expected cluster");
-    expect(second.summary.total).toBe(2);
-    expect(second.summary.added).toBe(2);
-    expect(second.summary.deleted).toBe(1);
-    expect(second.summary.durationMs).toBe(1700);
-    expect(formatClusterSummaryParts(second.summary)).toEqual(["수정 1", "명령 1"]);
+describe("a line the reader opened", () => {
+  it("keeps its steps while the work goes on, and gives them back when it is closed", () => {
+    const choices = new StepChoices();
+    const parts = [read("a"), read("b"), read("c"), read("d")];
+    expect(lines(timeline(parts.slice(0, 3), { live: true, choices }))).toEqual(["a+b", "c"]);
+    choices.set("group:a", true, ["a", "b"]);
+    expect(lines(timeline(parts, { live: true, choices }))).toEqual(["a+b", "c", "d"]);
+    expect(lines(timeline(parts, { choices }))).toEqual(["a+b", "c+d"]);
+    choices.set("group:a", false, ["a", "b"]);
+    expect(lines(timeline(parts, { choices }))).toEqual(["a+b+c+d"]);
   });
 
-  it("extracts running shells and errors while keeping neighboring completed tools clustered", () => {
-    const parts: ConversationPart[] = [
-      { id: "t1", kind: "tool", name: "read", path: "/w/a.ts", status: "completed" },
-      { id: "t2", kind: "tool", name: "read", path: "/w/b.ts", status: "completed" },
-      { id: "t3", kind: "tool", name: "bash", input: { command: "go test" }, status: "running" },
-      { id: "t4", kind: "tool", name: "bash", input: { command: "false" }, status: "error", error: "exit 1" },
-    ];
-    const entries = buildAssistantTimeline({
-      parts,
-      turnText: "",
-      stopped: new Map(),
-      cutShort: false,
-      surfaces: [],
-      panels: [],
-      attentionItems: [],
-    });
-    expect(entries.map((e) => e.kind)).toEqual(["cluster", "step", "step"]);
-    expect(entries[1].kind === "step" && entries[1].step.isRunning).toBe(true);
-    expect(entries[2].kind === "step" && entries[2].step.isError).toBe(true);
+  it("stays by itself when it stands for one step", () => {
+    const choices = new StepChoices();
+    const parts = [thought("t"), read("a"), read("b"), read("c"), read("d")];
+    choices.set("b", true, ["b", "b"]);
+    expect(lines(timeline(parts, { choices }))).toEqual(["(t)a", "b", "c+d"]);
+  });
+});
+
+describe("a card stands where its call does", () => {
+  const asks = (call?: string) => ({ id: "per_1", call, kind: "permission", title: "shell" }) as AttentionItem;
+  const waiting = [read("x"), read("y"), bash("a", { status: "running" }), bash("b", { status: "running" })];
+
+  it("and for the call, until the request is answered", () => {
+    expect(lines(timeline(waiting, { live: true, attentionItems: [asks("a")] }))).toEqual(["x+y", "attention", "b:running"]);
+    expect(lines(timeline(waiting, { live: true }))).toEqual(["x+y", "a:running", "b:running"]);
+    // Somebody answered elsewhere, and the request is not gone yet.
+    expect(lines(timeline([bash("a"), bash("b", { status: "running" })], { attentionItems: [asks("a")] }))).toEqual(["a", "attention", "b:running"]);
   });
 
-  it("knows a command that waits for the user from one that runs", () => {
-    const parts: ConversationPart[] = [
-      { id: "t1", kind: "tool", call: "c1", name: "shell", input: { command: "make migrate" }, status: "running" },
-      { id: "t2", kind: "tool", call: "c2", name: "shell", input: { command: "go test" }, status: "running" },
-    ];
-    const ask = { id: "per_1", call: "c1", kind: "permission", title: "shell" } as AttentionItem;
-    const entries = buildAssistantTimeline({
-      parts,
-      turnText: "",
-      stopped: new Map(),
-      cutShort: false,
-      surfaces: [],
-      panels: [],
-      attentionItems: [ask],
-    });
-    expect(entries.map((e) => (e.kind === "step" ? (e.step.waitsFor ?? "runs") : e.kind))).toEqual(["permission", "attention", "runs"]);
+  it("also while the card stands below the conversation", () => {
+    expect(lines(timeline(waiting, { live: true, askedElsewhere: ["b"] }))).toEqual(["x+y", "a:running"]);
+    expect(lines(timeline([bash("b")], { askedElsewhere: ["b"] }))).toEqual(["b"]);
   });
 
-  it("keeps running non-shell tools clustered with active preview while streaming", () => {
-    const parts: ConversationPart[] = [
-      { id: "t1", kind: "tool", name: "read", path: "/w/a.ts", status: "completed" },
-      { id: "t2", kind: "tool", name: "read", path: "/w/b.ts", status: "running" },
-    ];
-    const entries = buildAssistantTimeline({
-      parts,
-      turnText: "",
-      stopped: new Map(),
-      cutShort: false,
-      surfaces: [],
-      panels: [],
-      attentionItems: [],
-    });
-    expect(entries).toHaveLength(1);
-    const cluster = entries[0];
-    if (cluster.kind !== "cluster") throw new Error("expected cluster");
-    expect(cluster.summary.activeStep?.part.id).toBe("t2");
-    expect(stepPreviewLabel(cluster.summary.activeStep!.part, "/w")).toBe("read b.ts");
+  it("but not for one that the request does not name", () => {
+    expect(lines(timeline(waiting, { attentionItems: [asks()] }))).toEqual(["x+y", "a:running", "b:running", "attention"]);
+    expect(lines(timeline(waiting, { attentionItems: [asks("z")] }))).toEqual(["x+y", "a:running", "b:running", "attention"]);
   });
 
-  it("keeps single standalone steps unclustered and anchors call-attached surfaces outside clusters", () => {
-    const surface: GeneratedSurfaceEntry = {
-      id: "s1",
-      session: "oc~1",
-      message: "m1",
-      call: "c1",
-      kind: "table",
-      title: "결과",
-      fallback: "표",
-      state: "ready",
-      created: 1,
-    };
-    const parts: ConversationPart[] = [
-      { id: "t1", kind: "tool", call: "c1", name: "ez_surface", status: "completed" },
-      { id: "t2", kind: "tool", call: "c2", name: "bash", status: "completed", input: { command: "echo hi" } },
-    ];
-    const entries = buildAssistantTimeline({
-      parts,
-      turnText: "",
-      stopped: new Map(),
-      cutShort: false,
-      surfaces: [surface],
-      panels: [],
-      attentionItems: [],
-    });
-    expect(entries.map((e) => e.kind)).toEqual(["step", "surface", "step"]);
+  it("when the call drew it, and the line before it ends there", () => {
+    const surface = (state: "pending" | "ready") => ({ id: "s1", call: "b", state }) as GeneratedSurfaceEntry;
+    expect(lines(timeline([read("a"), read("b"), read("c")], { surfaces: [surface("ready")] }))).toEqual(["a+b", "surface", "c"]);
+    expect(lines(timeline(waiting, { live: true, surfaces: [surface("ready")] }))).toEqual(["x+y", "a:running", "b:running", "surface"]);
+    // A form is waited for like a request.
+    expect(lines(timeline(waiting, { live: true, surfaces: [surface("pending")] }))).toEqual(["x+y", "a:running", "surface"]);
   });
+});
+
+describe("the words of a step", () => {
+  const words = (part: ConversationPart, given: Given = {}) => {
+    const entry = timeline([part], given).find((e) => e.kind === "step");
+    if (entry?.kind !== "step") throw new Error("no step");
+    const { target, verb, note, reason } = stepWords(entry.step, "/w");
+    return [target, verb, note && `· ${note}`, reason && `· ${reason}`].filter(Boolean).join(" ");
+  };
+
+  it("say how it stands", () => {
+    expect(words(bash("a"))).toBe("run a 실행");
+    expect(words(bash("a", { status: "running" }))).toBe("run a 실행 중");
+    expect(words(read("a", { status: "error", error: "Error: no such file\n  at x" }))).toBe("a.ts 확인 실패 · Error: no such file");
+    expect(words(bash("a", { status: "error", error: "started\n\nCommand timed out after 5 seconds\n" }))).toBe("run a 실행 실패 · Command timed out after 5 seconds");
+    // A command that ran to its end and says no did run.
+    expect(words(bash("a", { exit: 2 }))).toBe("run a 실행 · 종료 코드 2");
+    expect(words(bash("a", { status: "error", exit: 2, error: "FAIL" }))).toBe("run a 실행 실패 · 종료 코드 2");
+    expect(words(read("a", { status: "running" }), { cutShort: true })).toBe("a.ts 확인 · 끝나지 않음");
+    expect(words(bash("a", { status: "error" }), { stopped: new Map([["a", "stopped"]]) })).toBe("run a 실행 · 중단됨");
+    expect(words(thought("t"), { live: true })).toBe("생각하는 중");
+  });
+});
+
+it("adds up how long the steps took", () => {
+  const time = (...durations: (number | undefined)[]) => {
+    const [entry] = timeline(durations.map((durationMs, i) => read(`c${i}`, { durationMs })));
+    return entry.kind === "group" ? stepsTime(entry.steps) : undefined;
+  };
+  expect(time(200, undefined, 1500)).toBe("1.7s");
+  expect(time(undefined, undefined)).toBe("");
 });

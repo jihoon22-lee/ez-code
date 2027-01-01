@@ -4,9 +4,11 @@
 // (tests/native-live.pw.ts) looks for.
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import { StepChoices } from "../lib/step-choices";
+import { buildAssistantTimeline } from "../lib/tool-grouping";
 import type { ConversationPart } from "../lib/types";
-import { ToolOperationCard } from "./MessageTurn";
 import { BackgroundButton, ShellOutput, type ShellBackground } from "./ShellToolLive";
+import { StepLine } from "./turn/ToolLines";
 
 const part = (over: Partial<ConversationPart> = {}): ConversationPart => ({
   id: "live-tool-call_probe_16",
@@ -19,8 +21,12 @@ const part = (over: Partial<ConversationPart> = {}): ConversationPart => ({
   ...over,
 });
 
-const card = (p: ConversationPart, background?: ShellBackground, waitsFor?: "permission" | "form") =>
-  renderToStaticMarkup(<ToolOperationCard part={p} workspaceId="ws1" onJump={() => {}} background={background} waitsFor={waitsFor} />);
+const line = (p: ConversationPart, background?: ShellBackground) => {
+  const choices = new StepChoices();
+  const entry = buildAssistantTimeline({ parts: [p], turnText: "", stopped: new Map(), cutShort: false, live: true, choices, surfaces: [], panels: [], attentionItems: [], askedElsewhere: [] })[0];
+  if (entry.kind !== "step") throw new Error("no step");
+  return renderToStaticMarkup(<StepLine step={entry.step} place={{ workspaceId: "ws1", onJump: () => {}, background, choices }} />);
+};
 
 const offer = (pending = false): ShellBackground => ({ pending, run: vi.fn() });
 
@@ -45,36 +51,22 @@ describe("ShellOutput", () => {
 });
 
 it("says of a call that it was allowed without a question, and why", () => {
-  expect(card(part())).not.toContain("자동 허용");
-  const html = card(part({ auto: "access", status: "completed" }));
+  expect(line(part())).not.toContain("자동 허용");
+  const html = line(part({ auto: "access", status: "completed" }));
   expect(html).toContain("data-tool-auto");
   expect(html).toContain("자동 허용");
   expect(html).toContain('title="허락한 프로젝트를 쓰는 요청이라 묻지 않고 허용했습니다."');
-  expect(card(part({ auto: "auto", status: "completed" }))).toContain('title="이 프로젝트에서 ‘묻지 않고 진행’을 켜 두어 묻지 않고 허용했습니다."');
-  expect(card(part({ auto: "turn", status: "completed" }))).toContain("이번 실행이 끝날 때까지 유지됩니다.");
+  expect(line(part({ auto: "auto", status: "completed" }))).toContain('title="이 프로젝트에서 ‘묻지 않고 진행’을 켜 두어 묻지 않고 허용했습니다."');
+  expect(line(part({ auto: "turn", status: "completed" }))).toContain("이번 실행이 끝날 때까지 유지됩니다.");
 });
 
-describe("a call that waits for the user", () => {
-  it("does not say it runs, and offers nothing that needs it to", () => {
-    const waiting = card(part({ output: undefined }), offer(), "permission");
-    expect(waiting).toContain("승인 대기");
-    expect(waiting).not.toContain("실행 중");
-    expect(waiting).not.toContain("data-background-tool");
-    expect(waiting).not.toContain("data-shell-output");
-    expect(card(part({ name: "question" }), undefined, "form")).toContain("답변 대기");
-    const running = card(part({ output: undefined }), offer());
-    expect(running).toContain("실행 중");
-    expect(running).toContain("data-background-tool");
-  });
-
-  it("has nothing to open until there is something to see", () => {
-    const waiting = card(part({ output: undefined, input: { command: "sleep 6" } }), undefined, "permission");
-    expect(waiting).not.toContain("<button");
-    expect(waiting).not.toContain("aria-expanded");
-    for (const more of [{ output: "probe-1\n" }, { intent: "세부 내용" }, { name: "read", input: { path: "a.go" } }]) {
-      expect(card(part({ output: undefined, ...more }), undefined, "permission"), JSON.stringify(more)).toContain("aria-expanded");
-    }
-  });
+it("has nothing to open until there is something to see", () => {
+  const begun = line(part({ output: undefined, input: { command: "sleep 6" } }));
+  expect(begun).not.toContain("<button");
+  expect(begun).not.toContain("aria-expanded");
+  for (const more of [{ output: "probe-1\n" }, { intent: "세부 내용" }, { name: "read", input: { limit: 20 } }]) {
+    expect(line(part({ output: undefined, ...more })), JSON.stringify(more)).toContain("aria-expanded");
+  }
 });
 
 describe("BackgroundButton", () => {
@@ -91,9 +83,9 @@ describe("BackgroundButton", () => {
   });
 });
 
-describe("a shell tool card in the transcript", () => {
+describe("a command in the transcript", () => {
   it("shows a running command's output and the move to the background without a click", () => {
-    const html = card(part(), offer());
+    const html = line(part(), offer());
     expect(html).toContain('data-tool-status="running"');
     expect(html).toContain('data-tool-shell="true"');
     expect(html).toContain('data-tool-call="call_probe_16"');
@@ -104,7 +96,7 @@ describe("a shell tool card in the transcript", () => {
   });
 
   it("offers the move before the command printed anything, with no empty output box", () => {
-    const html = card(part({ name: "bash", title: "sleep 45; echo bg-done", output: undefined }), offer());
+    const html = line(part({ name: "bash", title: "sleep 45; echo bg-done", output: undefined }), offer());
     expect(html).toContain("sleep 45; echo bg-done");
     expect(html).toContain("백그라운드로 전환");
     expect(html).not.toContain("data-shell-output");
@@ -112,27 +104,27 @@ describe("a shell tool card in the transcript", () => {
   });
 
   it("shows the pending move", () => {
-    expect(card(part(), offer(true))).toContain("전환하는 중…");
+    expect(line(part(), offer(true))).toContain("전환하는 중…");
   });
 
   it("has no move when the session does not offer it (older Daemon, Provider, idle session)", () => {
-    const html = card(part());
+    const html = line(part());
     expect(html).toContain('data-shell-output="live"');
     expect(html).not.toContain("백그라운드로 전환");
-    // A running command with nothing printed and nothing offered has no empty body.
-    expect(card(part({ output: undefined }))).not.toContain("border-t");
+    // A running command with nothing printed has no empty body.
+    expect(line(part({ output: undefined }))).not.toContain("<pre");
   });
 
   it("drops the live box and the move once the command finished", () => {
-    const html = card(part({ status: "completed", output: "probe-1\nprobe-6\n" }), offer());
+    const html = line(part({ status: "completed", output: "probe-1\nprobe-6\n" }), offer());
     expect(html).toContain('data-tool-status="done"');
     expect(html).not.toContain("data-shell-output");
     expect(html).not.toContain("백그라운드로 전환");
-    expect(card(part({ status: "error", error: "exit 1" }), offer())).not.toContain("백그라운드로 전환");
+    expect(line(part({ status: "error", error: "exit 1" }), offer())).not.toContain("백그라운드로 전환");
   });
 
   it("offers the move on shell tools only", () => {
-    const html = card(part({ name: "read", title: "README.md", output: "# x" }), offer());
+    const html = line(part({ name: "read", title: "README.md", output: "# x" }), offer());
     expect(html).not.toContain("백그라운드로 전환");
     expect(html).not.toContain("data-tool-shell");
     expect(html).not.toContain("data-shell-output");

@@ -145,7 +145,7 @@ func codexUserInput(p, payload obj) func(pendingAttentionAnswer) obj {
 		}
 		fields = append(fields, field)
 	}
-	payload["title"], payload["fields"] = "Codex의 질문", fields
+	payload["metadata"], payload["fields"] = obj{"kind": "question"}, fields
 	return func(answer pendingAttentionAnswer) obj {
 		answers := obj{}
 		if answer.Action == "submit" {

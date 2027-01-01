@@ -2,9 +2,10 @@
 """Native session features on every pinned OpenCode serve binary the instance registered.
 
 A retry the Native schedules after a rate limit, a shell tool's live output
-(including a burst larger than one read), moving a blocking shell to the
-background (and the update readiness and unregister checks while it runs), a
-manual compaction that ends and one that fails, and MCP changes.
+(including a burst larger than one read), which files its tools say they
+changed, moving a blocking shell to the background (and the update readiness
+and unregister checks while it runs), a manual compaction that ends and one
+that fails, and MCP changes.
 
 Run by the `native` suite of scripts/test-stack on an isolated instance with
 the test model control on. A fixture model in this process answers each
@@ -42,7 +43,7 @@ def load(name, file):
 history_test = load("history_test", "history-test.py")
 MCP_FIXTURE = SCRIPTS / "mcp-fixture-server.py"
 MARKER = "ez native live"
-SCENARIOS = ("plain", "retry", "progress", "background", "burst", "toolfail")
+SCENARIOS = ("plain", "retry", "progress", "background", "burst", "toolfail", "changes")
 REPLY = "The native live check finished."
 SUMMARY = "Native live summary: plain, retry, progress, background and burst turns."
 RETRY_AFTER = 6
@@ -64,6 +65,25 @@ TOOL_FAILURES = (
     ("shell", "success", lambda workspace, schema: shell_args(schema, "echo toolfail-before; exit 3", "native toolfail")),
     ("read", "failed", lambda workspace, schema: {"offset": "not a number"}),
 )
+
+# The calls of the changes turn for each model, one per model turn, and what the
+# conversation must say each changed (path, what, lines added and deleted), or
+# the code its command ended with. OpenCode offers patch in place of edit and
+# write to models it takes for a GPT.
+GPT = "gpt-5-local"
+CHANGES = {
+    "local": (
+        ("write", {"path": "changes/new.txt", "content": "one\ntwo\n"}, [("changes/new.txt", "add", 2, 0)]),
+        ("write", {"path": "changes/new.txt", "content": "one\ntwo\nthree\n"}, [("changes/new.txt", "change", None, None)]),
+        ("edit", {"path": "changes/new.txt", "oldString": "two", "newString": "TWO\nand a half"}, [("changes/new.txt", "change", 2, 1)]),
+        ("shell", {"command": "exit 3", "description": "fails"}, 3),
+    ),
+    GPT: (
+        ("patch", {"patchText": "*** Begin Patch\n*** Add File: changes/added.txt\n+a\n+b\n*** Update File: changes/old.txt\n@@\n-before\n+after\n"
+                                "*** Delete File: changes/gone.txt\n*** Update File: changes/from.txt\n*** Move to: changes/to.txt\n@@\n-here\n+there\n*** End Patch"},
+         [("changes/added.txt", "add", 2, 0), ("changes/old.txt", "change", 1, 1), ("changes/gone.txt", "delete", 0, 1), ("changes/to.txt", "change", 1, 1)]),
+    ),
+}
 
 
 def path_key(schema):
@@ -129,6 +149,9 @@ class Fixture(BaseHTTPRequestHandler):
             name = shell if name == "shell" else name
             args = arguments(server.toolfail[provider], tools.get(name) or {})
             call = {"index": 0, "id": f"call_fail_{sequence}", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
+        elif scenario == "changes" and len(tool_results) < len(CHANGES[body["model"]]):
+            name, args, _ = CHANGES[body["model"]][len(tool_results)]
+            call = {"index": 0, "id": f"call_change_{sequence}", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
         elif scenario in COMMANDS and not tool_results and shell:
             args = shell_args(tools[shell], COMMANDS[scenario], f"native {scenario}")
             call = {"index": 0, "id": f"call_live_{sequence}", "type": "function", "function": {"name": shell, "arguments": json.dumps(args)}}
@@ -190,7 +213,7 @@ def configure(port):
                     "name": "Native live fixture",
                     "package": "@opencode/ai/providers/openai-compatible",
                     "settings": {"baseURL": base},
-                    "models": {"local": {}},
+                    "models": {"local": {}, GPT: {}},
                 }
             },
         }
@@ -436,6 +459,28 @@ def check_toolfail(provider, key, stream, native, workspace, fixture):
     return shapes
 
 
+def check_changes(provider, project, workspace):
+    """What the tools of the real process changed, as the conversation tells it."""
+    (workspace / "changes").mkdir()
+    for name, text in (("old", "before\n"), ("gone", "bye\n"), ("from", "here\n")):
+        (workspace / f"changes/{name}.txt").write_text(text)
+    told = {}
+    for model, calls in CHANGES.items():
+        key = api("/api/sessions", {"provider": provider["id"], "project": project["id"], "workspace": project["workspaces"][0]["id"], "model": f"fixture/{model}", "agent": "build", "title": f"{provider['version']} changes {model}"})["key"]
+        prompt(provider, key, "changes")
+        assert wait_run_end(key, set())["status"] == "succeeded"
+        parts = [p for p in timeline_parts(key) if p["kind"] == "tool"]
+        assert [p["name"] for p in parts] == [name for name, _, _ in calls], parts
+        for part, (name, _, want) in zip(parts, calls, strict=True):
+            files = [(f["path"], f["what"], f.get("added"), f.get("deleted")) for f in part.get("files") or []]
+            assert (part.get("exit") if isinstance(want, int) else files) == want, (name, part)
+            # Each file is in the diff too, except one that was written over.
+            shown = [path for path, _, added, _ in files if added is not None]
+            assert all(path in part["diff"] for path in shown) and bool(part.get("diff")) == bool(shown), part
+        told[model] = len(parts)
+    return told
+
+
 def check_burst(provider, key, stream, native, workspace):
     mark = stream.mark()
     known = run_ids(key)
@@ -570,6 +615,7 @@ def check(provider, configs, fixture):
         report["retry"] = check_retry(provider, key, stream)
         report["progress"] = check_progress(provider, key, stream)
         report["toolfail"] = check_toolfail(provider, key, stream, native, workspace, fixture)
+        report["changes"] = check_changes(provider, project, workspace)
         report["burst"] = check_burst(provider, key, stream, native, workspace)
         report["background"] = check_background(provider, key, stream, project)
         report["compaction"] = check_compaction(provider, key, stream, fixture)

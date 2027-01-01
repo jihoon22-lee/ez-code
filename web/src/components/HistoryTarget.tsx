@@ -70,13 +70,13 @@ export function HistoryTarget({
     : paused ? "이전 기록의 위치가 바뀌지 않아 이동을 멈췄습니다."
     : "검색한 메시지를 찾고 있습니다…";
   return (
-    <div data-history-target className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-panel px-3 py-2 text-[12px]">
+    <div data-history-target className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-panel px-3 py-2 text-12">
       <span role="status" className="min-w-0 flex-auto break-words">{notice}</span>
       {!waiting && (error || (paused && cursor)) && (
-        <Button size="xs" variant="primary" onClick={resume}>{paused === "limit" ? "이전 기록 더 찾기" : "이동 다시 시도"}</Button>
+        <Button size="24" variant="primary" onClick={resume}>{paused === "limit" ? "이전 기록 더 찾기" : "이동 다시 시도"}</Button>
       )}
-      <Button size="xs" onClick={back}>검색 결과로 돌아가기</Button>
-      <Button size="xs" variant="ghost" onClick={cancel}>{waiting ? "이동 중단" : "안내 닫기"}</Button>
+      <Button size="24" onClick={back}>검색 결과로 돌아가기</Button>
+      <Button size="24" variant="ghost" onClick={cancel}>{waiting ? "이동 중단" : "안내 닫기"}</Button>
     </div>
   );
 }

@@ -9,7 +9,16 @@ import {
 } from "./conversation-menus";
 
 const labels = (nodes: MenuNode[]) => normalizeMenu(nodes).map((n) => (n === "separator" ? "—" : isSubmenu(n) ? `${n.label} ▸` : "label" in n ? n.label : n.groupLabel));
-const turnActions = () => ({ copy: vi.fn(), copyWithQuestion: vi.fn(), copyFromHere: vi.fn(), select: vi.fn() });
+const turnActions = () => ({
+  copy: vi.fn(),
+  copyWithQuestion: vi.fn(),
+  copyFromHere: vi.fn(),
+  select: vi.fn(),
+  retry: vi.fn(),
+  restore: vi.fn(),
+  speech: vi.fn(),
+  performance: vi.fn(),
+});
 const exportActions = (): ConversationExportActions => ({ copy: vi.fn(), copyWithTools: vi.fn(), saveMarkdown: vi.fn(), saveJson: vi.fn() });
 
 describe("turn menu", () => {
@@ -38,6 +47,37 @@ describe("turn menu", () => {
       CONVERSATION_TERMS.copyMarkdown,
       CONVERSATION_TERMS.copyText,
     ]);
+  });
+
+  it("ends with what else can be done with the turn: only what is offered, each with its action", () => {
+    const a = turnActions();
+    const answer = buildTurnMenu({ kind: "assistant", hasSteps: false, ranges: false, retry: true, speech: "idle", performance: { open: false } }, a);
+    expect(labels(answer)).toEqual([
+      CONVERSATION_TERMS.copyMarkdown,
+      CONVERSATION_TERMS.copyText,
+      "—",
+      CONVERSATION_TERMS.retry,
+      CONVERSATION_TERMS.speech,
+      CONVERSATION_TERMS.performance,
+    ]);
+    for (const id of ["retry", "speech", "performance"] as const) {
+      findEntry(answer, id)!.onSelect();
+      expect(a[id]).toHaveBeenCalledTimes(1);
+    }
+
+    const mine = buildTurnMenu({ kind: "user", hasSteps: false, ranges: false, retry: true, restore: {} }, a);
+    expect(labels(mine).slice(-2)).toEqual([CONVERSATION_TERMS.retry, CONVERSATION_TERMS.restore]);
+    findEntry(mine, "restore")!.onSelect();
+    expect(a.restore).toHaveBeenCalledTimes(1);
+  });
+
+  it("says why the files cannot be brought back, and what is being read aloud", () => {
+    const of = (state: Partial<Parameters<typeof buildTurnMenu>[0]>) => buildTurnMenu({ kind: "user", hasSteps: false, ranges: false, ...state }, turnActions());
+    expect(findEntry(of({ restore: { reason: "체크포인트 없음" } }), "restore")).toMatchObject({ disabled: true, reason: "체크포인트 없음" });
+    expect(findEntry(of({ restore: {} }), "restore")).toMatchObject({ disabled: false });
+    expect(findEntry(of({ speech: "loading" }), "speech")).toMatchObject({ label: CONVERSATION_TERMS.speech, disabled: true });
+    expect(findEntry(of({ speech: "playing" }), "speech")).toMatchObject({ label: CONVERSATION_TERMS.speechStop });
+    expect(findEntry(of({ performance: { open: true } }), "performance")).toMatchObject({ checked: true });
   });
 });
 

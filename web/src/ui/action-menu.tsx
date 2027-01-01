@@ -95,13 +95,27 @@ function SourceBody({ parts, items }: { parts: MenuParts; items: MenuSource }) {
   return <MenuBody parts={parts} nodes={normalizeMenu(resolveMenu(items))} />;
 }
 
+/**
+ * What stands below the name of an entry. It follows the state, in the room the
+ * menu opened with: were a line to come or go, every entry below would move, and
+ * a press would choose another one than the pointer was on. A reason that comes
+ * later is in the entry's tooltip.
+ */
+function Lines({ lines }: { lines: (string | false | undefined)[] }) {
+  const now = lines.filter((line): line is string => Boolean(line));
+  const [opened] = useState(now);
+  return opened.map((was, i) => now[i]
+    ? <span key={i} className="block max-w-[320px] text-[12px] text-dim whitespace-normal">{now[i]}</span>
+    : <span key={i} aria-hidden data-held={was} className="block max-w-[320px] text-[12px] whitespace-normal invisible before:content-[attr(data-held)]" />);
+}
+
 function SubmenuName({ node }: { node: MenuSubmenu }) {
   return (
     <>
       {node.icon && <span className={cn("shrink-0 opacity-80", node.disabled && "opacity-40")}>{node.icon}</span>}
       <span className="flex-1 min-w-0">
         <span className={cn("block truncate", node.disabled && "opacity-50")}>{node.label}</span>
-        {node.disabled && node.reason && <span className="block text-[12px] text-dim whitespace-normal">{node.reason}</span>}
+        <Lines lines={[node.disabled && node.reason]} />
       </span>
     </>
   );
@@ -197,8 +211,7 @@ function EntryRow({ parts, entry }: { parts: MenuParts; entry: MenuEntry }) {
       {entry.icon && <span className={cn("shrink-0", entry.disabled ? "opacity-40" : "opacity-80")}>{entry.icon}</span>}
       <span className="flex-1 min-w-0">
         <span className={cn("block truncate", entry.disabled && "opacity-50")}>{entry.label}</span>
-        {entry.detail && <span className="block max-w-[320px] text-[12px] text-dim whitespace-normal">{entry.detail}</span>}
-        {entry.disabled && entry.reason && <span className="block text-[12px] text-dim whitespace-normal">{entry.reason}</span>}
+        <Lines lines={[entry.detail, entry.disabled && entry.reason]} />
       </span>
       {hint && <span className={cn("text-[12px] font-mono text-faint shrink-0", entry.disabled && "opacity-50")}>{hint}</span>}
       {entry.checked && <Check size={13} className="shrink-0 text-accent" aria-hidden />}

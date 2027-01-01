@@ -1,10 +1,10 @@
-// Menu builders for copying and exporting conversations: one transcript turn
-// (its "…" button and its right-click / long-press / Shift+F10 menu), and the
-// whole conversation (the pane's context bar, and a "대화 복사·내보내기"
+// Menu builders for conversations: everything one transcript turn offers (its
+// "…" button and its right-click / long-press / Shift+F10 menu), and copying
+// and exporting the whole conversation (the pane's context bar, and a "대화 복사·내보내기"
 // submenu in the sidebar session, pane tab, sub-agent and dashboard menus).
 // Pure: state in, items out; lib/conversation-actions.ts supplies the actions.
 
-import { ArrowDownToLine, ClipboardCopy, Copy, FileCode2, FileDown, FileJson, ListChecks, MessagesSquare, Wrench } from "lucide-react";
+import { ArrowDownToLine, ClipboardCopy, Copy, FileCode2, FileDown, FileJson, Gauge, History, ListChecks, MessagesSquare, RotateCcw, Square, Volume2, Wrench } from "lucide-react";
 import type { ReactNode } from "react";
 import type { MenuNode, MenuSubmenu } from "../../ui/menu-model";
 
@@ -19,6 +19,13 @@ export const CONVERSATION_TERMS = {
   copyWithQuestion: "질문과 함께 복사",
   copyFromHere: "여기부터 끝까지 복사 (Markdown)",
   selectMode: "메시지 선택",
+  retry: "다시 시도",
+  retryHint: "질문을 입력창에 다시 불러오기",
+  restore: "이전으로 복원",
+  restoreHint: "파일을 이 메시지를 보내기 전으로 되돌리기",
+  speech: "음성으로 듣기",
+  speechStop: "음성 재생 정지",
+  performance: "응답 성능 상세",
   copyWhole: "대화 전체 복사 (Markdown)",
   copyWholeTools: "도구 단계 포함해 전체 복사",
   saveMarkdown: "Markdown 파일로 내보내기",
@@ -34,6 +41,11 @@ export interface TurnMenuState {
   hasSteps: boolean;
   /** Range actions are offered (absent where the turn list is not at hand). */
   ranges: boolean;
+  retry?: boolean;
+  /** `reason`: why the files of that time cannot be brought back. */
+  restore?: { reason?: string };
+  speech?: "idle" | "loading" | "playing";
+  performance?: { open: boolean };
 }
 
 export interface TurnMenuActions {
@@ -41,24 +53,52 @@ export interface TurnMenuActions {
   copyWithQuestion: () => void;
   copyFromHere: () => void;
   select: () => void;
+  retry: () => void;
+  restore: () => void;
+  speech: () => void;
+  performance: () => void;
 }
 
-/** One transcript turn: formats first (the button beside the menu copies Markdown), then ranges. */
+/** One transcript turn: what copies it, what takes more than it, then what else can be done with it. */
 export function buildTurnMenu(s: TurnMenuState, a: TurnMenuActions): MenuNode[] {
   const items: MenuNode[] = [
     { id: "copy-markdown", label: CONVERSATION_TERMS.copyMarkdown, icon: <FileCode2 size={ICON} />, onSelect: () => a.copy("markdown") },
     { id: "copy-text", label: CONVERSATION_TERMS.copyText, icon: <Copy size={ICON} />, onSelect: () => a.copy("text") },
   ];
   if (s.hasSteps) items.push({ id: "copy-tools", label: CONVERSATION_TERMS.copyTools, icon: <Wrench size={ICON} />, onSelect: () => a.copy("tools") });
-  if (!s.ranges) return items;
-  items.push("separator");
-  if (s.kind === "assistant") {
-    items.push({ id: "copy-with-question", label: CONVERSATION_TERMS.copyWithQuestion, icon: <MessagesSquare size={ICON} />, onSelect: a.copyWithQuestion });
+  if (s.ranges) {
+    items.push("separator");
+    if (s.kind === "assistant") {
+      items.push({ id: "copy-with-question", label: CONVERSATION_TERMS.copyWithQuestion, icon: <MessagesSquare size={ICON} />, onSelect: a.copyWithQuestion });
+    }
+    items.push(
+      { id: "copy-from-here", label: CONVERSATION_TERMS.copyFromHere, icon: <ArrowDownToLine size={ICON} />, onSelect: a.copyFromHere },
+      { id: "select", label: `${CONVERSATION_TERMS.selectMode}…`, icon: <ListChecks size={ICON} />, onSelect: a.select },
+    );
   }
-  items.push(
-    { id: "copy-from-here", label: CONVERSATION_TERMS.copyFromHere, icon: <ArrowDownToLine size={ICON} />, onSelect: a.copyFromHere },
-    { id: "select", label: `${CONVERSATION_TERMS.selectMode}…`, icon: <ListChecks size={ICON} />, onSelect: a.select },
-  );
+  items.push("separator");
+  if (s.retry) items.push({ id: "retry", label: CONVERSATION_TERMS.retry, detail: CONVERSATION_TERMS.retryHint, icon: <RotateCcw size={ICON} />, onSelect: a.retry });
+  if (s.restore) {
+    items.push({
+      id: "restore",
+      label: CONVERSATION_TERMS.restore,
+      detail: s.restore.reason ? undefined : CONVERSATION_TERMS.restoreHint,
+      icon: <History size={ICON} />,
+      disabled: Boolean(s.restore.reason),
+      reason: s.restore.reason,
+      onSelect: a.restore,
+    });
+  }
+  if (s.speech) {
+    items.push(
+      s.speech === "playing"
+        ? { id: "speech", label: CONVERSATION_TERMS.speechStop, icon: <Square size={ICON} />, onSelect: a.speech }
+        : { id: "speech", label: CONVERSATION_TERMS.speech, icon: <Volume2 size={ICON} />, disabled: s.speech === "loading", reason: s.speech === "loading" ? "음성을 준비하고 있습니다" : undefined, onSelect: a.speech },
+    );
+  }
+  if (s.performance) {
+    items.push({ id: "performance", label: CONVERSATION_TERMS.performance, icon: <Gauge size={ICON} />, checked: s.performance.open, onSelect: a.performance });
+  }
   return items;
 }
 

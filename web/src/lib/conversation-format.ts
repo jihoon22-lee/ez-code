@@ -206,6 +206,7 @@ function stepBlock(part: ConversationPart, dir?: string, stopped = false): strin
   const lines: string[] = [];
   if (part.kind === "tool") {
     const head = [`**도구** ${inlineCode(part.name || "tool")}`, statusLabel(part, stopped)];
+    if (part.exit) head.push(`종료 코드 ${part.exit}`);
     const time = duration(part.durationMs);
     if (time) head.push(time);
     lines.push(head.join(" · "));

@@ -66,7 +66,7 @@ export function initialValues(fields: AttentionField[] | undefined): Record<stri
       out[field.key] = field.default;
     } else if (field.type === "boolean") {
       out[field.key] = false;
-    } else if (field.type === "multiselect" || field.multiple) {
+    } else if (field.type === "multiselect") {
       out[field.key] = [];
     }
   }

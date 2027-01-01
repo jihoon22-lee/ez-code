@@ -20,12 +20,12 @@ export function CompactionBanner({ compaction }: { compaction?: SessionCompactio
       <div
         role="alert"
         data-compaction="failed"
-        className="my-2 flex items-start gap-2 rounded-md border border-danger/40 bg-danger/10 px-3 py-2 text-[12px] text-text"
+        className="my-3 flex items-start gap-2 text-13"
       >
-        <AlertTriangle size={14} className="mt-0.5 shrink-0 text-danger" />
+        <AlertTriangle size={14} className="mt-[3px] shrink-0 text-danger" />
         <div className="min-w-0 flex-1">
           <div className="font-medium text-danger">{notice.text}</div>
-          {notice.detail && <div className="mt-0.5 text-dim break-words [overflow-wrap:anywhere]">{notice.detail}</div>}
+          {notice.detail && <div className="text-dim [overflow-wrap:anywhere]">{notice.detail}</div>}
         </div>
       </div>
     );
@@ -35,14 +35,14 @@ export function CompactionBanner({ compaction }: { compaction?: SessionCompactio
     <div
       role="status"
       data-compaction={running ? "running" : "ended"}
-      className="my-2 flex items-start gap-2 rounded-md border border-border bg-panel2/50 px-3 py-2 text-[12px] text-dim"
+      className="my-3 flex items-start gap-2 text-13 text-dim"
     >
       {running ? (
-        <Loader2 size={13} className="mt-0.5 shrink-0 animate-spin text-status-running" />
+        <Loader2 size={13} className="mt-[3px] shrink-0 animate-spin text-status-running" />
       ) : (
-        <Check size={13} className="mt-0.5 shrink-0 text-success" />
+        <Check size={13} className="mt-[3px] shrink-0" />
       )}
-      <span className={cn("min-w-0 break-words", running ? "text-status-running" : "text-text")}>{notice.text}</span>
+      <span className={cn("min-w-0 [overflow-wrap:anywhere]", running && "text-status-running")}>{notice.text}</span>
     </div>
   );
 }
@@ -59,21 +59,14 @@ export function RetryIndicator({ retry }: { retry: SessionRetry }) {
     <div
       role="status"
       data-session-retry={view.waiting ? "waiting" : "retrying"}
-      className="flex flex-wrap items-center gap-x-2 gap-y-1 py-3 pl-7 text-[12px] text-warning"
+      className="my-3 flex items-start gap-2 text-13 text-warning"
     >
-      <RotateCw size={12} className={cn("shrink-0", !view.waiting && "animate-spin")} />
-      <span className="min-w-0">
+      <RotateCw size={13} className={cn("mt-[3px] shrink-0", !view.waiting && "animate-spin")} />
+      <span className="min-w-0 [overflow-wrap:anywhere]">
         {view.label}
         {view.countdown && <span aria-hidden="true">{view.countdown}</span>}
+        {view.reason && <span data-retry-reason className="block text-dim">{view.reason}</span>}
       </span>
-      {view.reason && (
-        <span
-          data-retry-reason
-          className="min-w-0 max-w-full rounded border border-warning/30 bg-warning/12 px-1.5 py-0.5 text-[12px] leading-snug break-words [overflow-wrap:anywhere]"
-        >
-          {view.reason}
-        </span>
-      )}
     </div>
   );
 }

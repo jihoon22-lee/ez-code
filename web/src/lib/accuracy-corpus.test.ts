@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyToolPart, countDiffLines, stepPreviewLabel } from "./tool-grouping";
+import { classifyToolPart } from "./tool-words";
 import { hasInlineUIFences, splitInlineUISegments } from "./inline-ui";
 import { evaluateA2UIExpr, interpolateA2UIText } from "./a2ui-expr";
 import { extractFencedLangs, renderMarkdownHtml } from "./markdown";
@@ -22,7 +22,7 @@ describe("Phase 2 accuracy corpus", () => {
       ["command_status", "shell"],
       ["execute", "shell"],
       ["read_url_content", "web"],
-      ["mcp__paseo__browser_click", "web"],
+      ["mcp__paseo__browser_click", "browser"],
       ["spawn_agent", "agent"],
       ["send_message", "agent"],
       ["custom_db_query", "other"],
@@ -31,19 +31,6 @@ describe("Phase 2 accuracy corpus", () => {
       const part: ConversationPart = { id: "p", kind: "tool", name, status: "completed" };
       expect(classifyToolPart(part), name).toBe(expected);
     }
-  });
-
-  it("counts unified diff lines accurately for deleted --- HR, added +++ code, and CRLF", () => {
-    expect(countDiffLines("--- a/doc.md\n+++ b/doc.md\n@@ -1,3 +1,2 @@\n title\n----\n body\n")).toEqual({ added: 0, deleted: 1 });
-    expect(countDiffLines("--- a/c.c\n+++ b/c.c\n@@ -1,2 +1,3 @@\n int count = 0;\n+++count;\n return count;\n")).toEqual({ added: 1, deleted: 0 });
-    expect(countDiffLines("--- a/x.ts\r\n+++ b/x.ts\r\n@@ -1,1 +1,2 @@\r\n-a\r\n+b\r\n+c\r\n")).toEqual({ added: 2, deleted: 1 });
-  });
-
-  it("does not strip sibling directory prefix in stepPreviewLabel", () => {
-    const part: ConversationPart = { id: "p", kind: "tool", name: "edit_file", path: "/home/u/app2/x.ts", status: "completed" };
-    expect(stepPreviewLabel(part, "/home/u/app")).toBe("/home/u/app2/x.ts");
-    const inside: ConversationPart = { id: "p2", kind: "tool", name: "edit_file", path: "/home/u/app/src/x.ts", status: "completed" };
-    expect(stepPreviewLabel(inside, "/home/u/app")).toBe("src/x.ts");
   });
 
   it("extracts inline a2ui and mermaid fences across CRLF, uppercase, spaced, and nested fences", () => {

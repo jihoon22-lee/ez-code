@@ -123,6 +123,7 @@ for (const [size, viewport] of [
     // The user watched it end: it is over here, and no news in any list.
     await expect(bar).toHaveAttribute("data-session-bar", "idle", { timeout: 30_000 });
     await expect(page.locator('[role="tab"][aria-selected="true"]').getByTitle("쉬는 중, 마지막 실행 완료")).toBeVisible();
+    await expect(pane.getByRole("button", { name: "계획을 2번 갱신하고 명령 1개를 실행했습니다" })).toBeVisible();
     await overview();
     await expect(row(page.locator("[data-progress-group]"), planned)).toHaveCount(0);
 
@@ -139,12 +140,13 @@ for (const [size, viewport] of [
     await expect(bar.locator("[data-progress-agent]").first()).toContainText("중단됨");
     await overview();
 
-    // The question stands at the call that asks it. Its answer lets the run go on.
+    // The question stands for the call that asks it. Its answer lets the run go on.
     await expect(group("reply").getByText(live.question)).toBeVisible();
     await page.goto(`${base}/?session=${encodeURIComponent(asking)}`);
     pane = page.locator(`[data-session-key="${asking}"]`);
     bar = pane.locator("[data-session-bar]");
-    await expect(pane.locator("[data-tool-card]").filter({ hasText: "답변 대기" })).toHaveCount(1);
+    await expect(pane.locator("[data-question-card]")).toContainText(live.question);
+    await expect(pane.locator("[data-tool-card]")).toHaveCount(0);
     await expect(bar).toContainText(`질문: ${live.question}`);
     expect(await fits(page)).toBe(true);
     await shot(page, `${size}-question.png`);

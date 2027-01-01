@@ -41,7 +41,7 @@ const CLOSING = ["Tool execution interrupted", "output file", "full output saved
 /**
  * The card of the call that ran when its reply ended: 중단됨 when the user
  * stopped it, 끝나지 않음 when the run was cut, on every pinned version.
- * Never 오류 or running, and none of Native's closing words. What the command
+ * Never 실패 or running, and none of Native's closing words. What the command
  * printed before the stop, when Native kept it (`printed`), is on the card.
  */
 async function expectToolSettled(history: Locator, s: { version: string; kind: string; printed?: string }) {
@@ -50,7 +50,7 @@ async function expectToolSettled(history: Locator, s: { version: string; kind: s
   const stopped = s.kind === "stopped-tool";
   await expect(card, `${s.version} ${s.kind}`).toHaveAttribute("data-tool-status", stopped ? "stopped" : "unfinished");
   await expect(card).toContainText(stopped ? "중단됨" : "끝나지 않음");
-  await expect(card).not.toContainText("오류");
+  await expect(card).not.toContainText("실패");
   const text = await card.innerText();
   for (const words of CLOSING) expect(text, `${s.version} ${s.kind}: the card shows Native's closing words`).not.toContain(words);
   if (s.printed) await expect(card).toContainText(s.printed);
@@ -98,8 +98,8 @@ test.describe("사용자 여정: 끊긴 응답", () => {
             expect(gap, "the notice has messages drawn above it").not.toBeNull();
             expect(gap!, "the notice starts under the last message").toBeGreaterThanOrEqual(-1);
             if (s.kind === "reasoning") {
-              await expect(history.getByText("생각 과정", { exact: true }).last()).toBeVisible();
-              await expect(history.getByText("생각하는 중…")).toHaveCount(0);
+              await expect(history.locator("[data-reasoning-card]").getByText("생각", { exact: true }).last()).toBeVisible();
+              await expect(history.getByText("생각하는 중")).toHaveCount(0);
             }
             if (s.kind === "tool") await expectToolSettled(history, s);
             // Native closes a reply that ended with its process the way it

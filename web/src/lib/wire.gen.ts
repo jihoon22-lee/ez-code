@@ -384,6 +384,16 @@ export interface ConversationPart {
   error?: string;
   diff?: string;
   durationMs?: number;
+  /** Files are the ones a finished call changed, when its Provider says which. */
+  files?: {
+    path: string;
+    what: "add" | "change" | "delete";
+    /** How many lines came and went. Both are nil when the Provider did not say. */
+    added?: number;
+    deleted?: number;
+  }[];
+  /** Exit is the code a command ended with, when its Provider says so. */
+  exit?: number;
   /** Auto is why the user was not asked about it (attention_auto.go). */
   auto?: "access" | "auto" | "turn";
   /**
@@ -578,7 +588,7 @@ export interface AttentionItem {
   call?: string;
   id: string;
   native: string;
-  kind: "permission" | "question" | "form";
+  kind: "permission" | "form";
   title: string;
   resources: string[];
   saveResources?: string[];
@@ -587,6 +597,11 @@ export interface AttentionItem {
   saveScope?: "session" | "provider";
   fields: Record<string, unknown>[];
   decisions: string[];
+  /**
+   * Question: the form is a question of the agent itself. The title of a field
+   * is then a word on its subject, and its description what is asked.
+   */
+  question?: boolean;
   /** Server is the MCP server that asks for input, Prompt what it asks. */
   server?: string;
   prompt?: string;

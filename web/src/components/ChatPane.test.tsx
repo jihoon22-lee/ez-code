@@ -159,8 +159,7 @@ it("separates live first-answer latency from estimated throughput for a tool and
   await click(badge);
   expect(document.querySelector("[data-turn-perf-detail]")).toBeNull();
   await input(draft(), "보존할 초안");
-  await click("직전 질문 다시 시도");
-  await click("다시 보내기 (입력창에 불러오기)");
+  for (const id of ["msg_tool", "msg_q"]) await click(get(`[data-message-id="${id}"] [title="질문을 입력창에 다시 불러오기"]`));
   expect(draft().value).toBe("보존할 초안\n" + question.text);
   expect(writes()).toHaveLength(0);
 });

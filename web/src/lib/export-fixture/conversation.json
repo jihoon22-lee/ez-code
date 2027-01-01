@@ -80,7 +80,8 @@
       "command": "ls -la `pwd`"
      },
      "output": "total 3\n```\nREADME.md\n```\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nline 12\nline 13\nline 14\nline 15\nline 16\nline 17\nline 18\nline 19\nline 20\nline 21\nline 22\nline 23\nline 24\nline 25",
-     "durationMs": 1234
+     "durationMs": 1234,
+     "exit": 0
     },
     {
      "id": "prt_t2",
@@ -147,7 +148,8 @@
       "command": "echo a　\nb"
      },
      "output": "10%\r20%\r\n100%",
-     "durationMs": 1250
+     "durationMs": 1250,
+     "exit": 2
     },
     {
      "id": "prt_json",

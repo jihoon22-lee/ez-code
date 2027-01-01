@@ -1,5 +1,7 @@
 import { useState } from "react";
+import { cn } from "../lib/utils";
 import { niceTicks } from "../ui/charts/chart-math";
+import { TILE, TILE_TITLE } from "./a2ui-tile";
 
 const PALETTE = [
   "var(--color-accent)",
@@ -33,9 +35,9 @@ export function BarChartBlock({ label, points }: { label: string; points: { labe
   const barW = Math.min(44, Math.max(10, slot * 0.62));
 
   return (
-    <div data-a2ui-chart="bar" className="rounded-md bg-panel2/40 border border-border p-2.5 space-y-2">
-      <div className="flex items-center justify-between gap-2 text-[12px]">
-        <span className="font-semibold text-text">{label}</span>
+    <div data-a2ui-chart="bar" className={cn(TILE, "col-span-full space-y-2")}>
+      <div className="flex items-center justify-between gap-2 text-12">
+        <span className={TILE_TITLE}>{label}</span>
         {hovered !== null && points[hovered] && (
           <span className="font-mono text-accent tabular-nums">
             {points[hovered].label}: {fmtVal(points[hovered].value)}
@@ -43,13 +45,13 @@ export function BarChartBlock({ label, points }: { label: string; points: { labe
         )}
       </div>
       <div className="w-full overflow-x-auto">
-        <svg viewBox={`0 0 ${w} ${h}`} className="w-full max-w-full h-auto block" role="img" aria-label={label}>
+        <svg viewBox={`0 0 ${w} ${h}`} className="mx-auto block h-auto w-full max-w-[580px]" role="img" aria-label={label}>
           {ticks.map((t, i) => {
             const y = top + plotH - (t / domain) * plotH;
             return (
               <g key={t}>
                 <line x1={left} x2={w - right} y1={y} y2={y} stroke={i === 0 ? "var(--color-border2)" : "var(--color-border)"} strokeWidth={1} />
-                <text x={left - 6} y={y + 4} textAnchor="end" className="fill-faint text-[12px] font-mono">
+                <text x={left - 6} y={y + 4} textAnchor="end" className="fill-faint text-12 font-mono">
                   {fmtVal(t)}
                 </text>
               </g>
@@ -77,7 +79,7 @@ export function BarChartBlock({ label, points }: { label: string; points: { labe
                   fill={PALETTE[idx % PALETTE.length]}
                   opacity={hovered === null || active ? 1 : 0.45}
                 />
-                <text x={x + barW / 2} y={h - 10} textAnchor="middle" className="fill-dim text-[12px]">
+                <text x={x + barW / 2} y={h - 10} textAnchor="middle" className="fill-dim text-12">
                   {short}
                 </text>
               </g>
@@ -115,9 +117,9 @@ export function LineChartBlock({ label, points }: { label: string; points: { lab
   const stride = Math.max(1, Math.ceil(points.length / 6));
 
   return (
-    <div data-a2ui-chart="line" className="rounded-md bg-panel2/40 border border-border p-2.5 space-y-2">
-      <div className="flex items-center justify-between gap-2 text-[12px]">
-        <span className="font-semibold text-text">{label}</span>
+    <div data-a2ui-chart="line" className={cn(TILE, "col-span-full space-y-2")}>
+      <div className="flex items-center justify-between gap-2 text-12">
+        <span className={TILE_TITLE}>{label}</span>
         {hovered !== null && points[hovered] && (
           <span className="font-mono text-accent tabular-nums">
             {points[hovered].label}: {fmtVal(points[hovered].value)}
@@ -125,13 +127,13 @@ export function LineChartBlock({ label, points }: { label: string; points: { lab
         )}
       </div>
       <div className="w-full overflow-x-auto">
-        <svg viewBox={`0 0 ${w} ${h}`} className="w-full max-w-full h-auto block" role="img" aria-label={label}>
+        <svg viewBox={`0 0 ${w} ${h}`} className="mx-auto block h-auto w-full max-w-[580px]" role="img" aria-label={label}>
           {ticks.map((t, i) => {
             const y = top + plotH - (t / domain) * plotH;
             return (
               <g key={t}>
                 <line x1={left} x2={w - right} y1={y} y2={y} stroke={i === 0 ? "var(--color-border2)" : "var(--color-border)"} strokeWidth={1} />
-                <text x={left - 6} y={y + 4} textAnchor="end" className="fill-faint text-[12px] font-mono">
+                <text x={left - 6} y={y + 4} textAnchor="end" className="fill-faint text-12 font-mono">
                   {fmtVal(t)}
                 </text>
               </g>
@@ -158,7 +160,7 @@ export function LineChartBlock({ label, points }: { label: string; points: { lab
                   strokeWidth={2}
                 />
                 {showLabel && (
-                  <text x={c.x} y={h - 10} textAnchor="middle" className="fill-dim text-[12px]">
+                  <text x={c.x} y={h - 10} textAnchor="middle" className="fill-dim text-12">
                     {short}
                   </text>
                 )}
@@ -205,8 +207,8 @@ export function PieChartBlock({ label, points }: { label: string; points: { labe
   const active = hovered !== null ? slices[hovered] : null;
 
   return (
-    <div data-a2ui-chart="pie" className="rounded-md bg-panel2/40 border border-border p-2.5 space-y-2">
-      <div className="text-[12px] font-semibold text-text">{label}</div>
+    <div data-a2ui-chart="pie" className={cn(TILE, "space-y-2")}>
+      <div className={TILE_TITLE}>{label}</div>
       <div className="flex flex-col sm:flex-row items-center gap-4">
         <svg viewBox="0 0 148 148" className="w-[148px] h-[148px] shrink-0" role="img" aria-label={label}>
           {slices.map((s, idx) =>
@@ -232,14 +234,14 @@ export function PieChartBlock({ label, points }: { label: string; points: { labe
               />
             ),
           )}
-          <text x={cx} y={cy - 2} textAnchor="middle" className="fill-text text-[12px] font-bold font-mono">
+          <text x={cx} y={cy - 2} textAnchor="middle" className="fill-text text-12 font-bold font-mono">
             {active ? `${(active.share * 100).toFixed(0)}%` : fmtVal(total)}
           </text>
-          <text x={cx} y={cy + 14} textAnchor="middle" className="fill-faint text-[12px]">
+          <text x={cx} y={cy + 14} textAnchor="middle" className="fill-faint text-12">
             {active ? (active.pt.label.length > 7 ? `${active.pt.label.slice(0, 6)}…` : active.pt.label) : "합계"}
           </text>
         </svg>
-        <div className="flex-1 w-full space-y-1.5 text-[12px]">
+        <div className="flex-1 w-full space-y-1.5 text-12">
           {slices.map((s, idx) => (
             <div
               key={`${s.pt.label}:${idx}`}
@@ -292,9 +294,9 @@ export function SeriesChartBlock({
   const yAt = (v: number) => top + plotH - (v / domain) * plotH;
 
   return (
-    <div data-a2ui-chart="series" className="rounded-md bg-panel2/40 border border-border p-2.5 space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
-        <span className="font-semibold text-text">{label}</span>
+    <div data-a2ui-chart="series" className={cn(TILE, "col-span-full space-y-2")}>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-12">
+        <span className={TILE_TITLE}>{label}</span>
         <div className="flex flex-wrap items-center gap-2 text-dim">
           {series.map((s, si) => (
             <span key={s.label} className="inline-flex items-center gap-1">
@@ -312,13 +314,13 @@ export function SeriesChartBlock({
         </div>
       </div>
       <div className="w-full overflow-x-auto">
-        <svg viewBox={`0 0 ${w} ${h}`} className="w-full max-w-full h-auto block" role="img" aria-label={label}>
+        <svg viewBox={`0 0 ${w} ${h}`} className="mx-auto block h-auto w-full max-w-[580px]" role="img" aria-label={label}>
           {ticks.map((t, i) => {
             const y = yAt(t);
             return (
               <g key={t}>
                 <line x1={left} x2={w - right} y1={y} y2={y} stroke={i === 0 ? "var(--color-border2)" : "var(--color-border)"} strokeWidth={1} />
-                <text x={left - 6} y={y + 4} textAnchor="end" className="fill-faint text-[12px] font-mono">
+                <text x={left - 6} y={y + 4} textAnchor="end" className="fill-faint text-12 font-mono">
                   {fmtVal(t)}
                 </text>
               </g>
@@ -355,7 +357,7 @@ export function SeriesChartBlock({
             return (
               <g key={`${lbl}:${idx}`}>
                 {show && (
-                  <text x={x} y={h - 10} textAnchor="middle" className="fill-dim text-[12px]">
+                  <text x={x} y={h - 10} textAnchor="middle" className="fill-dim text-12">
                     {short}
                   </text>
                 )}
@@ -382,15 +384,15 @@ export function ComparisonBlock({ label, points }: { label: string; points: { la
   const maxVal = Math.max(1, ...points.map((p) => p.value));
   const total = points.reduce((s, p) => s + p.value, 0);
   return (
-    <div data-a2ui-chart="comparison" className="rounded-md bg-panel2/40 border border-border p-2.5 space-y-2">
-      <div className="text-[12px] font-semibold text-text">{label}</div>
+    <div data-a2ui-chart="comparison" className={cn(TILE, "space-y-2")}>
+      <div className={TILE_TITLE}>{label}</div>
       <div className="space-y-2">
         {points.map((pt, i) => {
           const pct = Math.min(100, Math.max(2, (pt.value / maxVal) * 100));
           const share = total > 0 ? ((pt.value / total) * 100).toFixed(1) : "0";
           return (
             <div key={`${pt.label}:${i}`} className="space-y-1">
-              <div className="flex justify-between gap-2 text-[12px]">
+              <div className="flex justify-between gap-2 text-12">
                 <span className="text-text truncate">{pt.label}</span>
                 <span className="font-mono text-dim tabular-nums shrink-0">
                   {fmtVal(pt.value)} <span className="text-faint">({share}%)</span>

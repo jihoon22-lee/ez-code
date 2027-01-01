@@ -42,7 +42,15 @@ async function openSession(page: Page, key: string) {
   return { pane, rich };
 }
 
-/** Product of the element's and every ancestor's opacity: 1 means visible at rest. */
+/** Goes up a menu from its end, with the keyboard, until the entry has the focus. */
+async function upTo(entry: Locator) {
+  const { keyboard } = entry.page();
+  await keyboard.press("End");
+  for (let i = 0; i < 10 && !(await entry.evaluate((el) => el === document.activeElement)); i++) await keyboard.press("ArrowUp");
+  await expect(entry).toBeFocused();
+}
+
+/** Product of the element's and every ancestor's opacity: 1 means in sight. */
 const effectiveOpacity = (target: Locator) =>
   target.evaluate((el) => {
     let value = 1;
@@ -67,20 +75,23 @@ test("메시지를 Markdown·텍스트·도구 단계로 복사하고, 질문과
     await expect(fence.locator('span[style*="--shiki-dark"]').filter({ hasText: "pnpm" }).first()).toBeVisible();
 
     // The transcript shows both StructuredError messages.
-    const toolCard = rich.locator("[data-tool-card]").filter({ hasText: record.toolError }).first();
-    await expect(toolCard).toBeVisible();
+    const failed = rich.locator('[data-tool-card][data-tool-status="error"]').filter({ hasText: record.toolError }).first();
+    await expect(failed).toBeVisible();
     // V2 repeats the message in the call's content; it shows once, as the error.
-    await expect(toolCard.getByText(record.toolError, { exact: true })).toHaveCount(1);
+    await failed.getByRole("button", { expanded: false }).click();
+    await expect(failed.getByText(record.toolError)).toHaveCount(1);
+    await failed.getByRole("button", { expanded: true }).click();
     await expect(pane.getByText(record.replyError).first()).toBeVisible();
 
-    // The copy control is visible at rest (no hover), through every ancestor.
+    // The line above the answer comes into sight with the pointer: the model,
+    // the token count, and the controls.
     const copy = rich.getByRole("button", { name: "응답 복사 (Markdown)", exact: true });
-    const menu = rich.getByRole("button", { name: "응답 복사 옵션" });
-    expect(await effectiveOpacity(copy)).toBe(1);
-    expect(await effectiveOpacity(menu)).toBe(1);
-    // On a desktop the header shows the model and the token count.
-    await expect(rich.getByText(/\d+(\.\d)?k tok/)).toBeVisible();
-    await expect(rich.getByText("demo-extended-reasoning-preview-2026-12-09")).toBeVisible();
+    const menu = rich.getByRole("button", { name: "응답 메뉴" });
+    const said = [rich.getByText(/\d+(\.\d)?k tok/), rich.getByText("demo-extended-reasoning-preview-2026-12-09"), copy, menu];
+    await page.mouse.move(0, 0);
+    await expect.poll(() => effectiveOpacity(copy)).toBe(0);
+    await rich.hover();
+    for (const part of said) await expect.poll(() => effectiveOpacity(part)).toBe(1);
 
     // Keyboard: from the answer's first line, Shift+Tab reaches the menu and
     // then the copy button; Enter copies Markdown and the result is announced.
@@ -89,6 +100,9 @@ test("메시지를 Markdown·텍스트·도구 단계로 복사하고, 질문과
     await expect(menu).toBeFocused();
     await page.keyboard.press("Shift+Tab");
     await expect(copy).toBeFocused();
+    // The focus keeps the line in sight, wherever the pointer is.
+    await page.mouse.move(0, 0);
+    expect(await effectiveOpacity(copy)).toBe(1);
     await clearClipboard(page);
     await page.keyboard.press("Enter");
     await expect.poll(() => clipboard(page)).toContain(RICH_FENCE);
@@ -156,21 +170,20 @@ test("메시지를 Markdown·텍스트·도구 단계로 복사하고, 질문과
     const native = await clipboard(page);
     expect(native).toContain(RICH_HEADING);
     expect(native).toContain("make build");
-    expect(native).not.toMatch(/복사|재시도/);
+    expect(native).not.toMatch(/복사|다시 시도|k tok/);
     await page.evaluate(() => window.getSelection()!.removeAllRanges());
 
-    // Selection mode keeps turns mounted: a step card closed before stays closed.
-    await toolCard.getByRole("button").first().click();
-    const errorLine = rich.getByText(record.toolError, { exact: true });
-    await expect(errorLine).toHaveCount(0);
+    // Selection mode leaves the turns as they are: a step opened before stays open.
+    await failed.getByRole("button", { expanded: false }).click();
+    const opened = failed.getByRole("button", { expanded: true });
+    await expect(opened).toHaveCount(1);
 
     // Keyboard into selection mode from the answer's menu: the answer's
     // checkbox takes focus, checked, and the mode is announced.
     await menu.focus();
     await page.keyboard.press("Enter");
     await expect(page.getByRole("menuitem").first()).toBeFocused();
-    await page.keyboard.press("End");
-    await expect(page.getByRole("menuitem", { name: "메시지 선택…" })).toBeFocused();
+    await upTo(page.getByRole("menuitem", { name: "메시지 선택…" }));
     await page.keyboard.press("Enter");
     const bar = pane.locator("[data-selection-bar]");
     await expect(bar).toBeVisible();
@@ -181,7 +194,7 @@ test("메시지를 Markdown·텍스트·도구 단계로 복사하고, 질문과
     await expect(last).toBeFocused();
     await expect(last).toHaveAttribute("aria-checked", "true");
     await expect(last).toHaveAccessibleName(/^응답 선택 · .+: 먼저 확인해 볼게요\./);
-    await expect(errorLine).toHaveCount(0);
+    await expect(opened).toHaveCount(1);
     await expect(bar).toContainText("1개 선택");
 
     // Shift+Space on an earlier checkbox selects the range from the anchor.
@@ -216,14 +229,13 @@ test("메시지를 Markdown·텍스트·도구 단계로 복사하고, 질문과
     await expect.poll(() => clipboard(page)).toContain(RICH_FENCE);
     expect(roleHeadings(await clipboard(page))).toBe(3);
     await expect(page.getByText("메시지 3개를 Markdown으로 복사했습니다 ·").first()).toBeVisible();
-    await expect(errorLine).toHaveCount(0);
+    await expect(opened).toHaveCount(1);
 
     // Esc returns focus to where the mode began.
     await menu.focus();
     await page.keyboard.press("Enter");
     await expect(page.getByRole("menuitem").first()).toBeFocused();
-    await page.keyboard.press("End");
-    await expect(page.getByRole("menuitem", { name: "메시지 선택…" })).toBeFocused();
+    await upTo(page.getByRole("menuitem", { name: "메시지 선택…" }));
     await page.keyboard.press("Enter");
     await expect(bar).toBeVisible();
     await expect(boxes.last()).toBeFocused();
@@ -329,7 +341,7 @@ for (const colorScheme of ["dark", "light"] as const) {
   test.describe(`390 px touch, ${colorScheme}`, () => {
     test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme });
 
-    test("복사 컨트롤과 선택 막대는 터치로 누르기 충분히 크고, 응답 머리글은 한 줄이다", async ({ page }) => {
+    test("턴의 메뉴와 선택 막대는 터치로 누르기 충분히 크고, 메뉴가 모델과 토큰을 말한다", async ({ page }) => {
       test.skip(process.env.EZ_CODE_TEST_HISTORY !== "1", "Use ./scripts/test-stack history for real seeded history");
       test.setTimeout(90_000);
       const { root } = await openPrivateBrowser(page);
@@ -345,29 +357,22 @@ for (const colorScheme of ["dark", "light"] as const) {
         expect(box.x).toBeGreaterThanOrEqual(0);
         expect(box.x + box.width).toBeLessThanOrEqual(390);
       };
-      const copy = rich.getByRole("button", { name: "응답 복사 (Markdown)", exact: true });
-      const menu = rich.getByRole("button", { name: "응답 복사 옵션" });
-      expect(await effectiveOpacity(copy)).toBe(1);
-      await big(copy);
-      await big(menu);
-
-      // Every rendered answer keeps its name, time, 재시도, 복사 and "…" on one row,
-      // including answers that report usage and the one with a long model name.
-      const richHeader = rich.locator(":scope > div").first();
-      await expect(richHeader).toContainText(/\d+(\.\d)?k tok/);
-      const headers = pane.locator("article[data-turn-key] > div:first-child");
-      const count = await headers.count();
+      // Every rendered turn has one button, and its menu says and does the rest.
+      const menus = pane.locator("article[data-turn-key] [data-turn-menu]");
+      const count = await menus.count();
       expect(count).toBeGreaterThan(1);
       for (let i = 0; i < count; i++) {
-        const header = headers.nth(i);
-        if (!(await header.isVisible())) continue;
-        expect((await header.boundingBox())!.height, await header.innerText()).toBeLessThan(44);
+        expect(await effectiveOpacity(menus.nth(i))).toBe(1);
+        await big(menus.nth(i));
       }
-      const retry = rich.getByRole("button", { name: "재시도" });
-      if (await retry.count()) await big(retry);
+      const menu = rich.getByRole("button", { name: "응답 메뉴" });
+      await menu.tap();
+      await expect(page.getByRole("menu")).toContainText(/demo-extended-reasoning-preview-2026-12-09 · OpenCode [\d.]+ · \d+(\.\d)?k tok/);
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("menu")).toHaveCount(0);
 
       // Long-press: on the answer's text it stays the platform's text selection;
-      // on the header it opens the same menu as the "…".
+      // on the button it opens the same menu as a tap.
       const cdp = await page.context().newCDPSession(page);
       const longPress = async (target: Locator) => {
         await target.scrollIntoViewIfNeeded();
@@ -379,7 +384,7 @@ for (const colorScheme of ["dark", "light"] as const) {
       };
       await longPress(rich.getByText("먼저 확인해 볼게요."));
       await expect(page.getByRole("menu")).toHaveCount(0);
-      await longPress(rich.locator(":scope > div").first().getByText("OpenCode"));
+      await longPress(menu);
       await expect(page.getByRole("menuitem", { name: "질문과 함께 복사" })).toBeVisible();
       const shots = process.env.EZ_PHASE6_SHOTS;
       if (shots) await page.screenshot({ path: `${shots}/conversation-turn-long-press-390-${colorScheme}.png` });
@@ -388,7 +393,8 @@ for (const colorScheme of ["dark", "light"] as const) {
       await page.evaluate(() => window.getSelection()?.removeAllRanges());
 
       await clearClipboard(page);
-      await copy.tap();
+      await menu.tap();
+      await page.getByRole("menuitem", { name: "Markdown으로 복사" }).tap();
       await expect.poll(() => clipboard(page)).toContain(RICH_FENCE);
 
       await sessionMenu(pane, "메시지 선택…");

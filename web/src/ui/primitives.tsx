@@ -58,24 +58,27 @@ export function IconButton({
   );
 }
 
-export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
+/** `size` "32" is the height of the design scale, as a Button has it; the other one is of before it. */
+export function Input({ size, className, ...props }: Omit<InputHTMLAttributes<HTMLInputElement>, "size"> & { size?: "32" }) {
   return (
     <input
       {...props}
       className={cn(
-        "w-full h-8 px-2.5 rounded-md bg-bg border border-border text-text placeholder:text-faint text-[13px] focus:border-accent outline-none transition-colors",
+        "w-full px-2.5 rounded-md bg-bg border border-border text-text placeholder:text-faint focus:border-accent outline-none transition-colors",
+        size ? "h-32px text-13" : "h-8 text-[13px]",
         className,
       )}
     />
   );
 }
 
-export function Select({ className, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
+export function Select({ size, className, ...props }: Omit<SelectHTMLAttributes<HTMLSelectElement>, "size"> & { size?: "32" }) {
   return (
     <select
       {...props}
       className={cn(
-        "h-8 px-2 rounded-md bg-bg border border-border text-text text-[12.5px] focus:border-accent outline-none cursor-pointer",
+        "px-2 rounded-md bg-bg border border-border text-text focus:border-accent outline-none cursor-pointer",
+        size ? "h-32px text-13" : "h-8 text-[12.5px]",
         className,
       )}
     />

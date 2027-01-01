@@ -120,6 +120,29 @@ test("rows lie one below another in every frame, and what is looked at stays whe
   await context.close();
 });
 
+test("an open menu keeps its entries under the pointer, whatever ends meanwhile", async ({ browser }) => {
+  const world = made();
+  const { context, page, tell } = await openScreen(browser, world, { ready: "이번만 허용" });
+  const entry = (id: string) => page.locator(`[data-menu-id="${id}"]`);
+  const places = async () => Object.fromEntries(await Promise.all(["rename", "fork", "collab", "copy-id", "archive", "delete"].map(async (id) => [id, (await entry(id).boundingBox())!.y])));
+  await page.getByRole("button", { name: "세션 메뉴" }).click();
+  await expect(entry("archive")).toContainText("실행 중에는 보관할 수 없습니다");
+  // As far down as it goes: what takes less room now would pull every entry along.
+  await page.getByRole("menu").evaluate((menu) => { menu.scrollTop = menu.scrollHeight; });
+  await entry("collab").click();
+  await expect(entry("collab-handoff")).toBeVisible();
+  const before = await places();
+  const session = world.snapshot.sessions.find((s) => s.key === world.focus)!;
+  session.attention = { known: true, permissions: 0, questions: 0 };
+  await tell(...change(world, world.focus, false));
+  for (const id of ["fork", "archive", "delete"]) await expect(entry(id)).toBeEnabled();
+  expect(await places()).toEqual(before);
+  await expect(entry("archive")).not.toContainText("실행 중에는");
+  await entry("collab-handoff").click();
+  await expect(page.getByRole("dialog", { name: "다른 Provider와 협업" })).toBeVisible();
+  await context.close();
+});
+
 test("the keyboard alone folds a Project, starts a session, opens a menu and searches", async ({ browser }) => {
   const { context, page } = await openScreen(browser, made(), { ready: "이번만 허용" });
   const focused = () => page.evaluate(() => {

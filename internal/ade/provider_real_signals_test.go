@@ -275,6 +275,59 @@ func TestRealPiTakesANameDuringItsTurn(t *testing.T) {
 	checkRealRename(t, realPi(t, s))
 }
 
+func TestRealOMPTellsWhatItChanged(t *testing.T) {
+	s, _ := storeFixture(t)
+	checkRealChanges(t, realOMP(t, s), obj{"input": "@@:open one.txt\n@@:find\nline 2\n@@:rep\nTWO\n@@:find\nline 30\n@@:rep\n30a\n30b\n"})
+}
+
+func TestRealPiTellsWhatItChanged(t *testing.T) {
+	s, _ := storeFixture(t)
+	checkRealChanges(t, realPi(t, s), obj{"path": "one.txt", "edits": []obj{{"oldText": "line 2\n", "newText": "TWO\n"}, {"oldText": "line 30\n", "newText": "30a\n30b\n"}}})
+}
+
+// checkRealChanges reads what the conversation tells of a turn in which a real
+// CLI writes a file, edits another in two places and runs a command that fails.
+func checkRealChanges(t *testing.T, cli realCLI, edit obj) {
+	t.Helper()
+	var text strings.Builder
+	for i := 1; i <= 40; i++ {
+		fmt.Fprintf(&text, "line %d\n", i)
+	}
+	makeGitFile(t, cli.work, "one.txt", text.String())
+	calls := []scriptedCall{{"write", obj{"path": "new.txt", "content": "new\n"}}, {"edit", edit}, {"bash", obj{"command": "exit 3"}}}
+	model := newScriptedModel(t, func(_ string, results int) scriptedReply {
+		if results < len(calls) {
+			return scriptedReply{calls: calls[results : results+1]}
+		}
+		return scriptedReply{text: "All done."}
+	})
+	p, err := cli.start(t.Context(), model)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%s %s", p.Name, p.Version)
+	client := realSignalClient(t, p, cli.work)
+	sid := client.create(cli.agent, "")
+	client.prompt(sid, cli.agent, "msg_work", "Change the files")
+	scoped := p.inWorkspace("p1", Workspace{ID: "w1", Directory: cli.work})
+	res, err := scoped.call(t.Context(), "GET", scoped.sessionPath(sid)+"/message", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var messages []obj
+	for _, raw := range rows(scoped.unwrap(res)) {
+		messages = append(messages, object(raw))
+	}
+	// Whether the written file was there before, neither of them says.
+	if got, want := workOf(messages, cli.work), "write: \nedit: change one.txt +3 -2\nbash: exit 3"; got != want {
+		t.Errorf("the calls did\n%s\nwant\n%s", got, want)
+	}
+	raw, _ := json.Marshal(messages)
+	if diff := `@@ -28,`; !strings.Contains(string(raw), diff) && !strings.Contains(string(raw), `@@ -26,`) {
+		t.Errorf("no second hunk in the diff: %s", raw)
+	}
+}
+
 // checkRealRename names a session of a real CLI while the CLI runs a command.
 // The turn goes on, and the name is still there once the CLI has started again.
 func checkRealRename(t *testing.T, cli realCLI) {

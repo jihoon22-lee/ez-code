@@ -112,9 +112,9 @@ export function screenWorld(now: number, features: string[]): ScreenWorld {
       resources: [COMMAND], saveResources: ["go test *"], decisions: ["once", "always", "reject"], fields: [], call: "c5", message: "a2",
     },
     {
-      ...waiting, id: "q_1", native: "q_1", kind: "question", session: notes.key, project: "ez", workspace: notes.workspace, provider: "cc", title: "이번 노트에 성능 수치를 넣을까요?",
-      resources: [], decisions: [],
-      fields: [{ key: "a", title: "이번 노트에 성능 수치를 넣을까요?", type: "string", required: true, options: [{ label: "넣기", value: "y" }, { label: "빼기", value: "n" }] }],
+      ...waiting, id: "q_1", native: "q_1", kind: "form", question: true, session: notes.key, project: "ez", workspace: notes.workspace, provider: "cc", title: "질문",
+      resources: [], decisions: ["answer", "reject"],
+      fields: [{ key: "q0", title: "성능 수치", description: "이번 노트에 성능 수치를 넣을까요?", type: "string", custom: true, options: [{ label: "넣기", value: "넣기" }, { label: "빼기", value: "빼기" }] }],
     },
   ];
 
@@ -127,7 +127,7 @@ export function screenWorld(now: number, features: string[]): ScreenWorld {
         { id: "r1", kind: "reasoning", status: "completed", detail: "재시도 간격이 어디에서 정해지는지 먼저 확인한다.", durationMs: 4200 },
         { id: "t1", kind: "tool", call: "c1", name: "grep", status: "completed", input: { pattern: "5 \\* time.Second" }, output: "internal/payment/retry.go:19", durationMs: 90 },
         { id: "t2", kind: "tool", call: "c2", name: "read", status: "completed", path: "internal/payment/retry.go", durationMs: 40 },
-        { id: "t3", kind: "tool", call: "c3", name: "edit", status: "completed", path: "internal/payment/retry.go", diff: RETRY_DIFF, durationMs: 120 },
+        { id: "t3", kind: "tool", call: "c3", name: "edit", status: "completed", path: "internal/payment/retry.go", files: [{ path: "internal/payment/retry.go", what: "change", added: 4, deleted: 1 }], diff: RETRY_DIFF, durationMs: 120 },
         { id: "x1", kind: "text", detail: ANSWER },
       ],
     },
@@ -135,7 +135,7 @@ export function screenWorld(now: number, features: string[]): ScreenWorld {
     {
       id: "a2", role: "assistant", created: now - 3.4 * MINUTE, model: "anthropic/claude-sonnet-4-5", text: "시험을 추가했고, 이제 실행해 보겠습니다.",
       parts: [
-        { id: "t4", kind: "tool", call: "c4", name: "write", status: "completed", path: "internal/payment/retry_test.go", diff: "@@ -0,0 +1,3 @@\n+package payment\n+\n+func TestRetrySteps(t *testing.T) {}\n", durationMs: 80 },
+        { id: "t4", kind: "tool", call: "c4", name: "write", status: "completed", path: "internal/payment/retry_test.go", files: [{ path: "internal/payment/retry_test.go", what: "add", added: 3, deleted: 0 }], diff: "--- /dev/null\n+++ internal/payment/retry_test.go\n@@ -0,0 +1,3 @@\n+package payment\n+\n+func TestRetrySteps(t *testing.T) {}\n", durationMs: 80 },
         { id: "x2", kind: "text", detail: "시험을 추가했고, 이제 실행해 보겠습니다." },
         { id: "t5", kind: "tool", call: "c5", name: "bash", status: "running", input: { command: COMMAND } },
       ],

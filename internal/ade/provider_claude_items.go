@@ -11,7 +11,9 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -230,7 +232,7 @@ type claudeCall struct {
 type claudeResult struct {
 	failed bool
 	output string
-	diff   string
+	facts  obj          // what it says beside the text, under OpenCode's names
 	detail claudeDetail // without the texts above
 }
 
@@ -649,6 +651,10 @@ func claudeOutcome(c *claudeCall, b claudeBlock, d claudeDetail) *claudeResult {
 	if r.failed && strings.HasPrefix(r.output, claudeStoppedTool) {
 		r.output = "Tool execution interrupted" // as the web knows it
 	}
+	if m := claudeExit.FindStringSubmatch(r.output); m != nil && r.failed && c.name == "Bash" {
+		code, _ := strconv.Atoi(m[1])
+		r.facts = obj{"exit": float64(code)}
+	}
 	if !r.failed {
 		if d.BackgroundID == "" && (d.Stdout != "" || d.Stderr != "") {
 			// Of a long output the model gets only the start.
@@ -658,7 +664,8 @@ func claudeOutcome(c *claudeCall, b claudeBlock, d claudeDetail) *claudeResult {
 			}
 		}
 		if d.FilePath != "" {
-			r.diff = claudeDiff(d)
+			diff, file := claudeDiff(d)
+			r.facts = obj{"diff": diff, "files": []any{file.native()}}
 		}
 	}
 	for _, part := range b.Content {
@@ -672,14 +679,20 @@ func claudeOutcome(c *claudeCall, b claudeBlock, d claudeDetail) *claudeResult {
 	return r
 }
 
-func claudeDiff(d claudeDetail) string {
+// The first line of what a command that failed says.
+var claudeExit = regexp.MustCompile(`^Exit code (\d+)(?:\n|$)`)
+
+// claudeDiff is the change of a file as a unified diff, and the file with its
+// lines counted. A long diff is cut, the count is not.
+func claudeDiff(d claudeDetail) (string, changedFile) {
 	var out strings.Builder
-	before := "a/" + strings.TrimPrefix(d.FilePath, "/")
+	before, file := "a/"+strings.TrimPrefix(d.FilePath, "/"), changedFile{Path: d.FilePath, What: fileChanged}
 	patch := d.Patch
 	if d.Type == "create" && len(patch) == 0 {
-		before = "/dev/null"
-		if text := strings.TrimSuffix(d.Content.text(), "\n"); text != "" {
-			lines := strings.Split(text, "\n")
+		before, file.What = "/dev/null", fileAdded
+		lines := textLines(d.Content.text())
+		file.count(len(lines), 0)
+		if len(lines) > 0 {
 			patch = []claudePatchHunk{{NewStart: 1, NewLines: len(lines)}}
 			for _, line := range lines {
 				patch[0].Lines = append(patch[0].Lines, "+"+line)
@@ -687,19 +700,27 @@ func claudeDiff(d claudeDetail) string {
 		}
 	}
 	if len(patch) == 0 {
-		return ""
+		return "", file
 	}
+	added, deleted := 0, 0
 	fmt.Fprintf(&out, "--- %s\n+++ b/%s\n", before, strings.TrimPrefix(d.FilePath, "/"))
 	for _, h := range patch {
-		fmt.Fprintf(&out, "@@ -%d,%d +%d,%d @@\n", h.OldStart, h.OldLines, h.NewStart, h.NewLines)
+		if out.Len() <= claudeOutputLimit {
+			fmt.Fprintf(&out, "@@ -%d,%d +%d,%d @@\n", h.OldStart, h.OldLines, h.NewStart, h.NewLines)
+		}
 		for _, line := range h.Lines {
-			if out.Len() > claudeOutputLimit {
-				return out.String()
+			if strings.HasPrefix(line, "+") {
+				added++
+			} else if strings.HasPrefix(line, "-") {
+				deleted++
 			}
-			out.WriteString(line + "\n")
+			if out.Len() <= claudeOutputLimit {
+				out.WriteString(line + "\n")
+			}
 		}
 	}
-	return out.String()
+	file.count(added, deleted)
+	return out.String(), file
 }
 
 // claudeChange is the change to a file that a call asks for. It is made of the
@@ -969,8 +990,8 @@ func (l *claudeLog) tool(c *claudeCall, since int64) obj {
 			state["status"], state["error"] = "error", cmp.Or(r.output, "도구가 실패했습니다.")
 			delete(state, "output")
 		}
-		if r.diff != "" {
-			state["metadata"] = obj{"diff": r.diff}
+		if r.facts != nil {
+			state["metadata"] = maps.Clone(r.facts)
 		}
 		l.background(c, state, running)
 	}

@@ -204,7 +204,7 @@ func TestRealClaudeReportsItsWork(t *testing.T) {
 			return []obj{claudeCalls("TaskUpdate", obj{"taskId": "1", "status": "completed"}), claudeCalls("Read", obj{"file_path": "README.md"})}
 		case 2:
 			return []obj{claudeCalls("Edit", obj{"file_path": "README.md", "old_string": "a line", "new_string": "a better line"}),
-				claudeCalls("Write", obj{"file_path": "src/new.txt", "content": "hello\n"})}
+				claudeCalls("Write", obj{"file_path": "src/new.txt", "content": "hello\n"}), claudeCalls("Bash", obj{"command": "cat nowhere.txt", "description": "Fail"})}
 		}
 		return []obj{claudeSays("Done.")}
 	})
@@ -223,6 +223,9 @@ func TestRealClaudeReportsItsWork(t *testing.T) {
 		if !strings.Contains(outline, want) {
 			t.Errorf("the conversation has no %q:\n%s", want, outline)
 		}
+	}
+	if got, want := workOf(live, c.work), "Edit: change README.md +1 -1\nWrite: add src/new.txt +1 -0\nBash: exit 1"; !strings.HasSuffix(got, want) {
+		t.Errorf("the calls did\n%s\nwant at the end\n%s", got, want)
 	}
 	var plans []string
 	for _, e := range eventsOf(c.events, "session.plan.updated") {

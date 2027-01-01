@@ -199,9 +199,9 @@ func (i *codexItem) look(dir string) {
 		info, err := os.Lstat(path)
 		switch {
 		case err == nil && info.IsDir():
-			i.over[edit.path] = "덮어쓰기 (이미 있는 폴더)"
+			i.over[edit.path] = codexReplaces + " (이미 있는 폴더)"
 		case err == nil:
-			i.over[edit.path] = "덮어쓰기 (이미 있는 파일)"
+			i.over[edit.path] = codexReplaces + " (이미 있는 파일)"
 		case !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR):
 			i.over[edit.path] = "이미 있는지 확인하지 못함"
 		}
@@ -215,7 +215,7 @@ func (i *codexItem) label(edit codexEdit) string {
 	switch {
 	case over == "" || edit.what != codexAdded && edit.what != codexMoved:
 		return edit.what
-	case edit.what == codexAdded && strings.HasPrefix(over, "덮어쓰기"):
+	case edit.what == codexAdded && strings.HasPrefix(over, codexReplaces):
 		return over
 	}
 	return edit.what + ", " + over
@@ -702,7 +702,7 @@ func codexUnquote(word string) (string, bool) {
 // codexEdit is one path a change touches. A move has two.
 type codexEdit struct{ what, path string }
 
-const codexAdded, codexMoved = "추가", "이동 대상"
+const codexAdded, codexMoved, codexReplaces = "추가", "이동 대상", "덮어쓰기"
 
 // codexEdits returns nothing when a path is missing or what is done to it is
 // not known: a list with a gap must not look whole.
@@ -726,10 +726,11 @@ func codexEdits(changes []any) []codexEdit {
 
 // codexChanges shows a change as the unified diff and the list of files the
 // web reads from other edit tools. For a new or a deleted file Codex sends the
-// content alone. A long diff is cut; the files are all listed.
+// content alone. A long diff is cut; the files are all listed, with the lines
+// counted before that.
 func codexChanges(changes []any, dir string, over map[string]string, input, state obj) {
 	var diff, heads strings.Builder
-	var places []any
+	var places, files []any
 	for _, v := range changes {
 		c := object(v)
 		path, body := str(c["path"]), str(c["diff"])
@@ -747,23 +748,33 @@ func codexChanges(changes []any, dir string, over map[string]string, input, stat
 			input["path"] = path
 		}
 		room := diff.Len() <= codexOutputLimit
-		old := "/dev/null"
-		if note := over[cmp.Or(moved, path)]; note != "" && room && (moved != "" || kind["type"] == "add") {
+		old, file := "/dev/null", changedFile{Path: cmp.Or(moved, path), What: fileChanged}
+		note := over[file.Path]
+		if note != "" && room && (moved != "" || kind["type"] == "add") {
 			fmt.Fprintf(&diff, "%s: %s\n", note, codexLine(cmp.Or(moved, short)))
 			old = "a/" + short
 		}
 		switch str(kind["type"]) {
 		case "add":
+			if !strings.HasPrefix(note, codexReplaces) { // else the old lines are not known
+				file.What = fileAdded
+				file.count(len(textLines(body)), 0)
+			}
 			fmt.Fprintf(&heads, "*** Add File: %s\n", path)
 			if room {
 				fmt.Fprintf(&diff, "--- %s\n+++ b/%s\n%s", old, short, codexWhole(body, '+'))
 			}
 		case "delete":
+			file.What = fileDeleted
+			file.count(0, len(textLines(body)))
 			fmt.Fprintf(&heads, "*** Delete File: %s\n", path)
 			if room {
 				fmt.Fprintf(&diff, "--- a/%s\n+++ /dev/null\n%s", short, codexWhole(body, '-'))
 			}
 		default:
+			if whole := diffFiles("--- old\n+++ new\n" + body); len(whole) == 1 {
+				file.Added, file.Deleted = whole[0].Added, whole[0].Deleted
+			}
 			fmt.Fprintf(&heads, "*** Update File: %s\n", path)
 			target := short
 			if moved != "" {
@@ -774,11 +785,12 @@ func codexChanges(changes []any, dir string, over map[string]string, input, stat
 				fmt.Fprintf(&diff, "--- a/%s\n+++ b/%s\n%s\n", short, target, strings.TrimSuffix(body, "\n"))
 			}
 		}
+		files = append(files, file.native())
 	}
 	if len(places) > 1 {
 		input["patchText"] = heads.String()
 	}
-	state["metadata"] = obj{"diff": clippedText(diff.String(), codexOutputLimit), "locations": places, "truncated": diff.Len() > codexOutputLimit}
+	state["metadata"] = obj{"diff": clippedText(diff.String(), codexOutputLimit), "files": files, "locations": places, "truncated": diff.Len() > codexOutputLimit}
 }
 
 func codexWhole(body string, sign byte) string {

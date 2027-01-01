@@ -40,6 +40,20 @@ func (a *acpAdapter) known(sid string, u *acp.Update) *acp.Update {
 	return &call
 }
 
+// purpose is why the agent makes a call, if it says so. The conversation does not
+// show the call while its request waits, so the card has to tell.
+func (a *acpAdapter) purpose(sid string, call *acp.Update) string {
+	if why := strings.TrimSpace(str(call.Meta["intent"])); why != "" {
+		return clippedText(why, acpIntentSize)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if s := a.sessions[sid]; s != nil {
+		return s.ToolMeta[call.ID].Intent
+	}
+	return ""
+}
+
 // ask shows a request to the user and waits for the answer. The agent that goes
 // away takes it back.
 func (a *acpAdapter) ask(ctx context.Context, kind, sid, dir string, payload obj) (answer pendingAttentionAnswer) {
@@ -90,6 +104,9 @@ func (a *acpAdapter) askPermission(ctx context.Context, p acp.PermissionParams) 
 		return acp.Selected(option)
 	}
 	card := newACPCard(call, dir)
+	if why := a.purpose(sid, &p.ToolCall); why != "" {
+		card.decides("목적", why) // the agent's own word for it, so below what it does
+	}
 	var options []acp.PermissionOption
 	byKind, several := map[string][]string{}, false
 	for _, option := range p.Options {

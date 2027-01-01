@@ -112,7 +112,7 @@ describe("the schedules event", () => {
     expect(heard).toHaveBeenCalledTimes(1);
     expect(useAppStore.getState().scheduleNotices.map((n) => n.id)).toEqual(["sch_b"]);
     expect(attentionCount(useAppStore.getState())).toBe(1);
-    useAppStore.setState({ attention: [{ id: "q1", session: "pv~s1", kind: "question" } as never] });
+    useAppStore.setState({ attention: [{ id: "q1", session: "pv~s1", kind: "form" } as never] });
     expect(attentionCount(useAppStore.getState())).toBe(2);
 
     // The target came back: the notice goes.

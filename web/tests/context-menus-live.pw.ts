@@ -423,12 +423,14 @@ for (const scheme of schemes)
     CONVERSATION_TERMS.copyWithQuestion,
     CONVERSATION_TERMS.copyFromHere,
     `${CONVERSATION_TERMS.selectMode}…`,
+    CONVERSATION_TERMS.retry,
   ]);
+  await expect(menu().getByRole("menuitemcheckbox", { name: CONVERSATION_TERMS.performance })).toBeVisible();
   await s.shot("conversation-turn-context-menu");
   await page.evaluate(() => navigator.clipboard.writeText(""));
   await menu().getByRole("menuitem", { name: CONVERSATION_TERMS.copyMarkdown }).click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain("데모 작업을 시작했습니다");
-  await answer.getByRole("button", { name: "응답 복사 옵션" }).click();
+  await answer.getByRole("button", { name: "응답 메뉴" }).click();
   expect(await labels()).toEqual(viaContext);
   await page.keyboard.press("Escape");
 

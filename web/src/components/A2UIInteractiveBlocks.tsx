@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
-import { Check, CheckCircle2, MessageSquarePlus, Plus, Scale, Send, SlidersHorizontal, Trash2, Trophy } from "lucide-react";
+import { Check, MessageSquarePlus, Plus, Trash2, Trophy } from "lucide-react";
 import { interpolateA2UIText, type A2UIState } from "../lib/a2ui-expr";
 import type { SurfaceBlock, SurfaceCardAction } from "../lib/types";
 import { cn } from "../lib/utils";
-import { Badge, Button, Input } from "../ui/primitives";
+import { Button, Input } from "../ui/primitives";
+import { OPTION, OPTION_OFF, OPTION_ON, TILE, TILE_SHAPE, TILE_TITLE } from "./a2ui-tile";
 
 export interface InlineCardActionEvent {
   mode: "send" | "prefill";
@@ -27,10 +28,10 @@ export function SliderBlockView({
   const current = typeof raw === "number" && Number.isFinite(raw) ? raw : min;
 
   return (
-    <div data-a2ui-block="slider" className="rounded-md bg-panel2/45 border border-border p-2.5 space-y-1.5">
-      <div className="flex items-center justify-between gap-2 text-[12px]">
-        <span className="font-medium text-text">{block.label}</span>
-        <span className="font-mono text-accent tabular-nums">
+    <div data-a2ui-block="slider" className={cn(TILE, "space-y-1.5")}>
+      <div className="flex items-baseline justify-between gap-2">
+        <span className={TILE_TITLE}>{block.label}</span>
+        <span className="text-accent tabular-nums">
           {current}
           {block.unit ? ` ${block.unit}` : ""}
         </span>
@@ -45,7 +46,7 @@ export function SliderBlockView({
         onChange={(e) => setStateKey(bind, Number(e.target.value))}
         className="w-full accent-accent cursor-pointer"
       />
-      <div className="flex justify-between text-[12px] font-mono text-faint tabular-nums">
+      <div className="flex justify-between text-12 text-dim tabular-nums">
         <span>{min}</span>
         <span>{max}</span>
       </div>
@@ -78,8 +79,8 @@ export function ChoiceBlockView({
   }
 
   return (
-    <div data-a2ui-block="choice" className="rounded-md bg-panel2/45 border border-border p-2.5 space-y-1.5">
-      <div className="text-[12px] font-medium text-text">{block.label}</div>
+    <div data-a2ui-block="choice" className={cn(TILE, "space-y-2")}>
+      <div className={TILE_TITLE}>{block.label}</div>
       <div className="flex flex-wrap gap-1.5">
         {options.map((opt) => {
           const active = multi ? selectedList.includes(opt) : String(current ?? "") === opt;
@@ -89,10 +90,7 @@ export function ChoiceBlockView({
               type="button"
               aria-pressed={active}
               onClick={() => toggle(opt)}
-              className={cn(
-                "px-2.5 py-1 rounded-md border text-[12px] cursor-pointer transition-colors",
-                active ? "bg-accent/18 border-accent text-text font-medium" : "bg-panel border-border text-dim hover:text-text",
-              )}
+              className={cn(OPTION, active ? OPTION_ON : OPTION_OFF)}
             >
               {opt}
             </button>
@@ -117,10 +115,10 @@ export function ToggleBlockView({
   return (
     <label
       data-a2ui-block="toggle"
-      className="flex items-center justify-between gap-2 rounded-md bg-panel2/45 border border-border px-2.5 py-2 text-[12px] cursor-pointer"
+      className={cn(TILE, "flex items-center justify-between gap-3 cursor-pointer")}
     >
       <span className="min-w-0">
-        <span className="font-medium text-text">{block.label}</span>
+        <span className={TILE_TITLE}>{block.label}</span>
         {block.text && <span className="ml-1.5 text-dim">{block.text}</span>}
       </span>
       <input
@@ -171,19 +169,15 @@ export function EditableTableBlockView({
   }
 
   return (
-    <div data-a2ui-block="editable_table" className="rounded-md bg-panel2/35 border border-border p-2.5 space-y-2">
-      <div className="flex items-center justify-between gap-2 text-[12px]">
-        <span className="font-semibold text-text">{block.label}</span>
-        <button
-          type="button"
-          onClick={addRow}
-          className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-border bg-panel hover:border-accent text-[12px] text-dim hover:text-text cursor-pointer"
-        >
+    <div data-a2ui-block="editable_table" className="col-span-full min-w-0 space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className={TILE_TITLE}>{block.label}</span>
+        <Button size="24" variant="ghost" className="touch-hit" onClick={addRow}>
           <Plus size={12} /> 행 추가
-        </button>
+        </Button>
       </div>
       <div className="overflow-x-auto">
-        <table className="w-full border-collapse text-[12px]">
+        <table className="w-full border-collapse text-13">
           <thead>
             <tr>
               {keys.map((k) => (
@@ -207,7 +201,7 @@ export function EditableTableBlockView({
                         aria-label={`${k} ${ri + 1}행`}
                         value={val === undefined || val === null ? "" : String(val)}
                         onChange={(e) => updateCell(ri, k, e.target.value)}
-                        className="w-full bg-panel rounded px-1.5 py-0.5 text-[12px] text-text outline-none border border-transparent focus:border-accent font-mono"
+                        className="w-full rounded border border-transparent bg-transparent px-1.5 py-0.5 pointer-coarse:py-2 text-13 text-text tabular-nums outline-none hover:border-border focus:border-accent"
                       />
                     </td>
                   );
@@ -217,7 +211,7 @@ export function EditableTableBlockView({
                     type="button"
                     aria-label={`${ri + 1}행 삭제`}
                     onClick={() => removeRow(ri)}
-                    className="text-faint hover:text-danger cursor-pointer"
+                    className="touch-hit text-faint hover:text-danger cursor-pointer"
                   >
                     <Trash2 size={12} />
                   </button>
@@ -230,6 +224,8 @@ export function EditableTableBlockView({
     </div>
   );
 }
+
+const RISK = { low: "낮음", medium: "보통", high: "높음" };
 
 export function PlanBlockView({
   block,
@@ -263,50 +259,43 @@ export function PlanBlockView({
   }
 
   return (
-    <div data-a2ui-block="plan" className="rounded-md bg-panel2/40 border border-border p-2.5 space-y-2.5">
-      <div className="flex items-center justify-between gap-2 text-[12px]">
-        <span className="font-semibold text-text">{block.label}</span>
-        <span className="text-faint tabular-nums">{steps.length}단계</span>
+    <div data-a2ui-block="plan" className="col-span-full min-w-0 space-y-2">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className={TILE_TITLE}>{block.label}</span>
+        <span className="text-12 text-dim tabular-nums">{steps.length}단계</span>
       </div>
-      <ol className="space-y-2">
+      <ol className="divide-y divide-border border-y border-border">
         {steps.map((step, idx) => (
-          <li key={`${step.title}:${idx}`} className="rounded-md border border-border bg-panel/70 p-2 space-y-1 text-[12px]">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent/15 text-accent font-mono font-semibold shrink-0">
-                {idx + 1}
-              </span>
-              <span className="font-semibold text-text">{step.title}</span>
+          <li key={`${step.title}:${idx}`} className="space-y-1 py-2.5">
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <span className="w-[16px] shrink-0 text-right text-12 text-dim tabular-nums">{idx + 1}</span>
+              <span className={cn("min-w-0", TILE_TITLE)}>{step.title}</span>
               {step.risk && (
-                <Badge
-                  className={cn(
-                    "text-[12px]",
-                    step.risk === "high" ? "text-danger" : step.risk === "medium" ? "text-warning" : "text-success",
-                  )}
-                >
-                  위험: {step.risk}
-                </Badge>
+                <span className={cn("text-12", step.risk === "high" ? "text-danger" : step.risk === "medium" ? "text-warning" : "text-success")}>
+                  위험: {RISK[step.risk]}
+                </span>
               )}
-              {step.estimate && <span className="font-mono text-faint">{step.estimate}</span>}
+              {step.estimate && <span className="text-12 text-dim tabular-nums">{step.estimate}</span>}
               {onAction && (
                 <button
                   type="button"
                   onClick={() => setOpenComment((cur) => (cur === idx ? null : idx))}
-                  className="ml-auto inline-flex items-center gap-1 text-dim hover:text-text cursor-pointer"
+                  className="touch-hit ml-auto inline-flex items-center gap-1 text-12 text-dim hover:text-text cursor-pointer"
                 >
-                  <MessageSquarePlus size={12} />
+                  <MessageSquarePlus size={12} className="self-center" />
                   <span>{comments[idx]?.trim() ? "코멘트 있음" : "코멘트"}</span>
                 </button>
               )}
             </div>
-            {step.detail && <p className="text-dim whitespace-pre-wrap pl-6">{step.detail}</p>}
+            {step.detail && <p className="pl-[23px] text-dim whitespace-pre-wrap">{step.detail}</p>}
             {step.files && step.files.length > 0 && (
-              <div className="flex flex-wrap gap-1.5 pl-6">
+              <div className="flex flex-wrap gap-x-3 gap-y-0.5 pl-[23px]">
                 {step.files.map((file) => (
                   <button
                     key={file}
                     type="button"
                     onClick={() => onJump(workspaceId, file)}
-                    className="rounded border border-border bg-panel2 px-1.5 py-0.5 font-mono text-[12px] text-accent hover:underline cursor-pointer"
+                    className="touch-hit text-left font-mono text-12 text-accent hover:underline [overflow-wrap:anywhere] cursor-pointer"
                   >
                     {file}
                   </button>
@@ -314,8 +303,9 @@ export function PlanBlockView({
               </div>
             )}
             {openComment === idx && (
-              <div className="pl-6 pt-1">
+              <div className="pl-[23px] pt-1">
                 <Input
+                  size="32"
                   value={comments[idx] ?? ""}
                   onChange={(e) => setComments((prev) => ({ ...prev, [idx]: e.target.value }))}
                   placeholder="이 단계에 대한 의견을 입력하세요…"
@@ -326,15 +316,15 @@ export function PlanBlockView({
         ))}
       </ol>
       {onAction && (
-        <div className="space-y-2 pt-1 border-t border-border/60">
-          <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="전체 추가 의견 (선택)…" />
-          <div className="flex flex-wrap justify-end gap-1.5">
-            <Button type="button" size="xs" variant="secondary" onClick={() => submit(false)}>
-              입력창에서 수정 요청
-            </Button>
-            <Button type="button" size="xs" variant="primary" disabled={submitted} onClick={() => submit(true)}>
-              {submitted ? <CheckCircle2 size={12} /> : <Send size={12} />}
+        <div className="space-y-2.5 pt-0.5">
+          <Input size="32" value={note} onChange={(e) => setNote(e.target.value)} placeholder="전체 추가 의견 (선택)…" />
+          <div className="flex flex-wrap gap-2">
+            <Button size="32" variant="primary" className="touch-hit" disabled={submitted} onClick={() => submit(true)}>
+              {submitted && <Check size={12} />}
               <span>{submitted ? "승인 전송됨" : block.submitLabel || "계획 승인 후 진행"}</span>
+            </Button>
+            <Button size="32" variant="secondary" className="touch-hit" onClick={() => submit(false)}>
+              입력창에서 수정 요청
             </Button>
           </div>
         </div>
@@ -378,27 +368,22 @@ export function DecisionBlockView({
   }
 
   return (
-    <div data-a2ui-block="decision" className="rounded-md bg-panel2/40 border border-border p-2.5 space-y-2.5">
-      <div className="flex items-center justify-between gap-2 text-[12px]">
-        <span className="inline-flex items-center gap-1.5 font-semibold text-text">
-          <Scale size={13} className="text-accent shrink-0" />
-          <span>{block.label}</span>
-        </span>
+    <div data-a2ui-block="decision" className="col-span-full min-w-0 space-y-2.5">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+        <span className={TILE_TITLE}>{block.label}</span>
         {winner && (
-          <span className="inline-flex items-center gap-1 text-success font-medium">
+          <span className="inline-flex items-center gap-1 text-12 font-medium text-success">
             <Trophy size={12} /> 1위: {winner}
           </span>
         )}
       </div>
 
       {/* Criteria weight sliders */}
-      <div className="rounded-md bg-panel/70 border border-border p-2 space-y-1.5">
-        <div className="flex items-center gap-1.5 text-[12px] text-dim font-medium">
-          <SlidersHorizontal size={12} /> 기준별 가중치 조절 (1~5)
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+      <div className="space-y-1.5">
+        <div className="text-12 text-dim">기준별 가중치 조절 (1~5)</div>
+        <div className="grid grid-cols-1 @[420px]:grid-cols-2 gap-x-6 gap-y-1.5">
           {criteria.map((c, idx) => (
-            <label key={c} className="flex items-center gap-2 text-[12px]">
+            <label key={c} className="flex items-center gap-2 pointer-coarse:min-h-[44px]">
               <span className="text-text truncate min-w-[72px]">{c}</span>
               <input
                 type="range"
@@ -412,32 +397,29 @@ export function DecisionBlockView({
                 }
                 className="flex-1 accent-accent cursor-pointer"
               />
-              <span className="font-mono text-accent tabular-nums w-4 text-right">{weights[idx] ?? 3}</span>
+              <span className="w-4 text-right text-accent tabular-nums">{weights[idx] ?? 3}</span>
             </label>
           ))}
         </div>
       </div>
 
       {/* Ranked options */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+      <div className="grid grid-cols-1 @[420px]:grid-cols-2 gap-2">
         {ranked.map(({ opt, weighted }, rankIdx) => {
           const isTop = rankIdx === 0;
           return (
             <div
               key={opt.name}
               data-decision-option={opt.name}
-              className={cn(
-                "rounded-md border p-2.5 space-y-1.5 text-[12px]",
-                isTop ? "border-accent/60 bg-accent/8" : "border-border bg-panel/70",
-              )}
+              className={cn(TILE_SHAPE, isTop ? "bg-accent/10" : "bg-panel2", "flex flex-col gap-1.5")}
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold text-text">{opt.name}</span>
-                <span className="font-mono font-bold text-accent tabular-nums">{weighted.toFixed(2)} / 5</span>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className={TILE_TITLE}>{opt.name}</span>
+                <span className="shrink-0 font-medium text-accent tabular-nums">{weighted.toFixed(2)} / 5</span>
               </div>
-              <div className="flex flex-wrap gap-1 text-[12px] text-dim">
+              <div className="flex flex-wrap gap-x-2.5 text-12 text-dim tabular-nums">
                 {criteria.map((c, ci) => (
-                  <span key={c} className="rounded bg-panel2 px-1.5 py-0.5 font-mono">
+                  <span key={c}>
                     {c} {opt.scores[ci]}
                   </span>
                 ))}
@@ -457,16 +439,16 @@ export function DecisionBlockView({
                 </ul>
               )}
               {onAction && (
-                <div className="pt-1">
+                // At the foot of the tile, so the buttons of two that differ in length stand in a line.
+                <div className="mt-auto pt-1">
                   <Button
-                    type="button"
-                    size="xs"
+                    size="32"
                     variant={isTop ? "primary" : "secondary"}
                     onClick={() => choose(opt.name)}
-                    className="w-full"
+                    className="touch-hit w-full"
                   >
-                    {picked === opt.name ? <Check size={12} /> : <Send size={12} />}
-                    <span>{picked === opt.name ? "선택됨" : `${opt.name} 선택`}</span>
+                    {picked === opt.name && <Check size={12} />}
+                    <span className="truncate">{picked === opt.name ? "선택됨" : `${opt.name} 선택`}</span>
                   </Button>
                 </div>
               )}
@@ -494,9 +476,9 @@ export function ActionBarView({
   onDispatch: (event: InlineCardActionEvent) => void;
 }) {
   return (
-    <div data-a2ui-block="actions" className="space-y-1.5">
-      {label && <div className="text-[12px] font-medium text-dim">{label}</div>}
-      <div className="flex flex-wrap gap-1.5">
+    <div data-a2ui-block="actions" className="col-span-full space-y-1.5">
+      {label && <div className="text-12 text-dim">{label}</div>}
+      <div className="flex flex-wrap gap-2">
         {actions.map((act) => {
           const resolvedLabel = interpolateA2UIText(act.label, state);
           const resolvedText = interpolateA2UIText(act.text || act.label, state);
@@ -505,8 +487,8 @@ export function ActionBarView({
           return (
             <Button
               key={act.id}
-              type="button"
-              size="xs"
+              size="32"
+              className="touch-hit"
               variant={act.variant === "primary" ? "primary" : act.variant === "destructive" ? "danger" : "secondary"}
               data-a2ui-action={act.id}
               data-a2ui-action-mode={mode}

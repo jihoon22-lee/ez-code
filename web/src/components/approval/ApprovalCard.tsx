@@ -4,7 +4,6 @@
 import { MoreHorizontal } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { buildPermissionReply, type PermissionDecision } from "../../lib/contracts";
-import type { MessageKey } from "../../lib/i18n";
 import { DECISION_KEYS, permissionHotkey } from "../../lib/permission-hotkeys";
 import { answerLabel, cardAnswers, requestKind } from "../../lib/permission-labels";
 import { isProjectBoundary } from "../../lib/project-boundary";
@@ -12,9 +11,8 @@ import type { AttentionItem } from "../../lib/types";
 import { useT } from "../../lib/use-t";
 import { useAppStore } from "../../store/app-store";
 import { ActionMenu, type MenuNode } from "../../ui/action-menu";
-import { Elapsed } from "../../ui/elapsed";
 import { Button } from "../../ui/primitives";
-import { useSessionTitle } from "../SessionRow";
+import { CARD, CardHead, isWaiting } from "./CardHead";
 import { ConfirmAnswer, type Confirmation } from "./ConfirmAnswer";
 import { useApprovalKeys, useSettled } from "./use-approval-keys";
 import { useAttentionReply } from "./use-attention-reply";
@@ -30,18 +28,6 @@ export interface ApprovalProps {
 
 /** The answers that hold for later requests too, which a click in passing must not give. */
 const LASTING: ReadonlySet<PermissionDecision> = new Set(["access", "unknown", "session", "always"]);
-
-const STATUS: Record<string, MessageKey> = {
-  sending: "approval.status.sending",
-  uncertain: "approval.status.uncertain",
-  offline: "approval.status.offline",
-};
-
-function Place({ project, session }: { project: string; session: string }) {
-  const name = useAppStore((s) => s.projects.find((p) => p.id === project)?.name ?? project);
-  const title = useSessionTitle(session);
-  return <div className="truncate text-12 text-dim">{name} · {title}</div>;
-}
 
 export function ApprovalCard({ item, inline, hotkeyEnabled = false, onOpenSession, title, about, confirm, reach, more, onTaken, children }: ApprovalProps & {
   title: string;
@@ -61,7 +47,7 @@ export function ApprovalCard({ item, inline, hotkeyEnabled = false, onOpenSessio
   const card = useRef<HTMLDivElement>(null);
   const protocol = useAppStore((s) => s.providers.find((p) => p.id === item.provider)?.protocol);
   const { busy, reply } = useAttentionReply(item);
-  const waits = !item.status || item.status === "pending";
+  const waits = isWaiting(item);
   const kind = requestKind(item);
   const does = about ?? (kind ? t(`approval.action.${kind}`) : (item.called?.tool ?? item.title));
   const answers = cardAnswers(item);
@@ -106,29 +92,13 @@ export function ApprovalCard({ item, inline, hotkeyEnabled = false, onOpenSessio
       ref={card}
       role="group"
       aria-labelledby={titleId}
+      tabIndex={-1}
       data-approval-card={item.id}
-      className="space-y-3 rounded-lg border border-status-input/45 px-4 py-3.5"
+      className={CARD}
       // A held Enter goes on in whatever has the focus next.
       onKeyDownCapture={(e) => { if (e.repeat && e.key === "Enter") e.preventDefault(); }}
     >
-      <div className="flex items-start gap-3">
-        <div className="min-w-0 flex-1 space-y-0.5">
-          {!inline && <Place project={item.project} session={item.session} />}
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-            <div id={titleId} className="min-w-0 text-14 font-semibold text-text break-keep [overflow-wrap:anywhere]">{title}</div>
-            <div className="min-w-0 text-12 text-dim tabular-nums [overflow-wrap:anywhere]">
-              {does}
-              {does && (!waits || item.since > 0) && " · "}
-              {waits ? item.since > 0 && <><Elapsed since={item.since} />째 기다림</> : STATUS[item.status] ? t(STATUS[item.status]!) : item.status}
-            </div>
-          </div>
-        </div>
-        {!inline && onOpenSession && (
-          <Button size="24" variant="ghost" data-open-session={item.session} onClick={onOpenSession}>
-            {t("approval.openSession")}
-          </Button>
-        )}
-      </div>
+      <CardHead item={item} inline={inline} titleId={titleId} title={title} does={does} onOpenSession={onOpenSession} />
       {children}
       {confirming ? (
         <ConfirmAnswer
