@@ -115,6 +115,18 @@ export function answerAtWork(turns: readonly GroupedTurn[]): GroupedTurn | undef
   return undefined;
 }
 
+/** The answers that come from another model than the one before. What came before the first one is not known. */
+export function modelChanges(turns: readonly GroupedTurn[]): ReadonlySet<string> {
+  const changed = new Set<string>();
+  let before = "";
+  for (const turn of turns) {
+    if (turn.kind === "user" || !turn.model) continue;
+    if (before && turn.model !== before) changed.add(turn.key);
+    before = turn.model;
+  }
+  return changed;
+}
+
 function turnSize(turn: GroupedTurn): number {
   return turn.kind === "user" ? 1 : turn.messages.length;
 }

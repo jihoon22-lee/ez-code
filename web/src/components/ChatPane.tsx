@@ -61,7 +61,7 @@ import { backgroundOffered, requestBackground, useSessionControls } from "../lib
 import { countRender } from "../lib/render-probe";
 import { useWorkspaceGit, workspaceGit } from "../store/workspace-git";
 import { createStepChoices } from "../lib/step-choices";
-import { answerAtWork, createListKeeper, createTurnGrouper, type GroupedTurn } from "../lib/turn-grouping";
+import { answerAtWork, createListKeeper, createTurnGrouper, modelChanges, type GroupedTurn } from "../lib/turn-grouping";
 import { chipsByMessage, hasScopedSurfaces, type ScopedSurface } from "../lib/scoped-surfaces";
 import { useProjectPanels } from "../store/scoped-surfaces";
 import type { InlineCardActionEvent } from "./A2UIInteractiveBlocks";
@@ -1052,6 +1052,7 @@ export function ChatPane({
   }, [groupedTurns, checkpoints]);
 
   const atWork = running ? answerAtWork(groupedTurns) : undefined;
+  const newModel = useMemo(() => modelChanges(groupedTurns), [groupedTurns]);
   const liveTargetId = useMemo(() => {
     if (overlay.current) return overlay.current;
     if (overlay.reasoning) return overlay.reasoning.id;
@@ -1635,6 +1636,7 @@ export function ChatPane({
                   <MessageTurn
                     turn={turn}
                     assistantLabel={provider?.name ?? session.provider}
+                    modelChanged={newModel.has(turn.key)}
                     workspaceId={session.workspace}
                     workspaceDir={workspace?.directory}
                     surfaces={turnSurfaces}

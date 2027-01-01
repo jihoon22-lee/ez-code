@@ -57,7 +57,7 @@ export function SelectableTurn({
           disabled={!selectable}
           onClick={(e) => onToggle(turnKey, e.shiftKey)}
           className={cn(
-            "group/check mt-4 shrink-0 inline-flex items-center justify-center rounded-md select-none cursor-pointer",
+            "group/check mt-[28px] shrink-0 inline-flex items-center justify-center rounded-md select-none cursor-pointer",
             "pointer-coarse:mt-[3px] pointer-coarse:-mx-[11px] pointer-coarse:p-[11px]",
             "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent",
             !selectable && "opacity-35 cursor-not-allowed",

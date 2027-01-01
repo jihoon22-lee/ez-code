@@ -32,16 +32,18 @@ function measure() {
   const box = (el: Element) => el.getBoundingClientRect();
   // What a scrolled part of the screen has moved out of its frame is not seen,
   // or the numbers would change with how far it is scrolled.
+  // Nor is what shows only while it, or what it belongs to, is pointed at.
   const visible = (el: Element) => {
-    const { visibility, opacity } = getComputedStyle(el);
-    if (visibility === "hidden" || opacity === "0") return false;
+    if (getComputedStyle(el).visibility === "hidden") return false;
     let { top, bottom, left, right } = box(el);
     const clip = (frame: { top: number; bottom: number; left: number; right: number }) => {
       top = Math.max(top, frame.top); bottom = Math.min(bottom, frame.bottom); left = Math.max(left, frame.left); right = Math.min(right, frame.right);
     };
     clip({ top: 0, bottom: innerHeight, left: 0, right: innerWidth });
-    for (let up = el.parentElement; up && up !== document.body; up = up.parentElement) {
-      if (getComputedStyle(up).overflow !== "visible") clip(box(up));
+    for (let up: Element | null = el; up && up !== document.body; up = up.parentElement) {
+      const { opacity, overflow } = getComputedStyle(up);
+      if (opacity === "0") return false;
+      if (up !== el && overflow !== "visible") clip(box(up));
     }
     return right - left > 2 && bottom - top > 2;
   };

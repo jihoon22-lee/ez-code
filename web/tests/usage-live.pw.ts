@@ -142,14 +142,18 @@ test("사용량 보기: 모바일 390×844에서 카드로 표시된다", async 
   await cards.getByRole("button", { name: /^Usage fixture run 열기$/ }).first().click();
   const pane = page.locator(records.map((r) => `[data-session-key="${r.fixture}"]`).join(", ")).first();
   await expect(pane).toBeVisible();
-  const badge = pane.locator("[data-turn-perf]").first();
-  await badge.tap();
-  await expect(badge).toHaveAccessibleName(/응답 성능 상세/);
+  // On a touch screen the answer's menu says how fast it was, and opens the details.
+  const perf = async () => {
+    await pane.getByRole("button", { name: "응답 메뉴" }).first().tap();
+    await expect(page.getByRole("menu")).toContainText(/\d tok\/s/);
+    await page.getByRole("menuitemcheckbox", { name: "응답 성능 상세" }).tap();
+  };
+  await perf();
   const detail = pane.locator("[data-turn-perf-detail]");
   await expect(detail).toBeVisible();
   await expect(detail).toContainText("TTFA");
   expect(await detail.evaluate((el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth)).toBe(true);
-  await badge.tap();
+  await perf();
   await expect(detail).toHaveCount(0);
   await context.close();
 });

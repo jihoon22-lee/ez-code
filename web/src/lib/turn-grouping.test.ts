@@ -1,6 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { answerAtWork, buildSplitRows, createListKeeper, createTurnGrouper, groupMessagesIntoTurns, parseUnifiedDiffHunks } from "./turn-grouping";
+import { answerAtWork, buildSplitRows, createListKeeper, createTurnGrouper, groupMessagesIntoTurns, modelChanges, parseUnifiedDiffHunks } from "./turn-grouping";
 import type { Message } from "./types";
+
+describe("modelChanges", () => {
+  it("names the answers of another model than the one before, not the first one and not those that tell no model", () => {
+    const models = ["a/one", "a/one", "b/two", undefined, "b/two", "a/one"];
+    const turns = groupMessagesIntoTurns(
+      models.flatMap((model, i): Message[] => [
+        { id: `u${i}`, role: "user", text: "go" },
+        { id: `a${i}`, role: "assistant", text: "done", model },
+      ]),
+    );
+    const changed = modelChanges(turns);
+    expect(turns.filter((turn) => changed.has(turn.key)).map((turn) => turn.key)).toEqual(["a2", "a5"]);
+    expect(modelChanges([]).size).toBe(0);
+  });
+});
 
 describe("groupMessagesIntoTurns", () => {
   it("marks a turn whose live preview may miss its beginning, whichever of its messages says so", () => {

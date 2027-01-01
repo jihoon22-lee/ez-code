@@ -37,6 +37,8 @@ describe("transcript rows", () => {
       "components/approval/RequestText.tsx",
       "components/approval/UnknownPathApproval.tsx",
       "components/turn/ToolLines.tsx",
+      "components/turn/TurnHead.tsx",
+      "components/turn/TurnPerformance.tsx",
     ]);
     const hits = rows.filter((r) => /["'`\s]fixed[\s"'`]/.test(r.text)).map((r) => r.path);
     expect(hits).toEqual([]);
