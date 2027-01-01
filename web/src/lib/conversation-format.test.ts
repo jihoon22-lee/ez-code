@@ -200,12 +200,14 @@ describe("single turn", () => {
   });
 
   test("a call Native closed before its process was gone did not finish, though nothing closed the reply", () => {
-    const calls = (message: Partial<Message>, cut: boolean) =>
-      [...stoppedCalls(groupMessagesIntoTurns([{ id: "m1", role: "assistant", text: "", ...message }])[0]!, cut)];
+    const calls = (message: Partial<Message>, cut: boolean, live = false) =>
+      [...stoppedCalls(groupMessagesIntoTurns([{ id: "m1", role: "assistant", text: "", ...message }])[0]!, cut, live)];
     for (const call of [closed225, closed243, closedEmpty]) {
       expect(calls({ parts: [failed, call] }, true)).toEqual([[`m1:${call.id}`, "cut"]]);
-      // Only the end of a cut run says so.
-      expect(calls({ parts: [failed, call] }, false)).toEqual([]);
+      // Once another run has followed, it reads like every older call that was stopped.
+      expect(calls({ parts: [failed, call] }, false)).toEqual([[`m1:${call.id}`, "stopped"]]);
+      // While the run is at this message the words are about that one command.
+      expect(calls({ parts: [failed, call] }, false, true)).toEqual([]);
       // The reply went on after that call, or ended by itself.
       expect(calls({ parts: [call, { id: "x", kind: "text", end: 4 }], text: "다음은" }, true)).toEqual([]);
       expect(calls({ parts: [call], completed: 5 }, true)).toEqual([]);
@@ -213,6 +215,18 @@ describe("single turn", () => {
     // A command that failed by itself keeps its failure, also one that printed those words.
     expect(calls({ parts: [failed] }, true)).toEqual([]);
     expect(calls({ parts: [{ ...failed, error: "Tool execution interrupted\nexit status 2" }] }, true)).toEqual([]);
+  });
+
+  test("such a call is copied as 중단됨 too, without Native's closing words", () => {
+    const open = (message: Partial<Message>) =>
+      turnMarkdown(groupMessagesIntoTurns([{ id: "m1", role: "assistant", text: "", ...message }])[0]!, { tools: true });
+    const md = open({ parts: [failed, closed243] });
+    expect(md).toContain("**도구** `bash` · 오류");
+    expect(md).toContain("**도구** `shell` · 중단됨");
+    expect(md).toContain("started");
+    expect(md).not.toContain("interrupted");
+    // In a reply that ended by itself the same call is a failure, with Native's words.
+    expect(open({ parts: [closed225], completed: 5 })).toContain("오류: Tool execution interrupted");
   });
 
   test("a stopped call is copied as 중단됨 with what it printed, without Native's closing words or the output file", () => {
@@ -228,8 +242,6 @@ describe("single turn", () => {
       expect(only).not.toContain("오류");
       for (const words of ["output file", "/srv/x", "Tool execution interrupted", "Command interrupted"]) expect(only).not.toContain(words);
     }
-    // Without the stop part the same call is a failure, with Native's words.
-    expect(turnMarkdown(assistant("", [closed225]), { tools: true })).toContain("오류: Tool execution interrupted");
   });
 
   test("a streaming turn copies the text on screen", () => {

@@ -677,18 +677,27 @@ func TestExportStoppedCallIsTheLastFailedCallBeforeTheStop(t *testing.T) {
 	closed225 := conversationPart{ID: "t3", Kind: "tool", Name: "write", Status: "error", Error: "Tool execution interrupted"}
 	text := conversationPart{ID: "x", Kind: "text", End: 4}
 	for _, c := range []struct {
-		name  string
-		parts []conversationPart
-		want  int
+		name      string
+		completed int64
+		parts     []conversationPart
+		want      int
 	}{
-		{"stopped", []conversationPart{closed, stop}, 0},
-		{"stopped after a failure", []conversationPart{failed, closed, stop}, 1},
-		{"2.2.5", []conversationPart{closed225, stop}, 0},
-		{"failure followed by text", []conversationPart{failed, text, stop}, -1},
-		{"not stopped", []conversationPart{closed}, -1},
-		{"completed call", []conversationPart{{ID: "ok", Kind: "tool", Name: "read", Status: "completed"}, stop}, -1},
+		{"stopped", 5, []conversationPart{closed, stop}, 0},
+		{"stopped after a failure", 5, []conversationPart{failed, closed, stop}, 1},
+		{"2.2.5", 5, []conversationPart{closed225, stop}, 0},
+		{"failure followed by text", 5, []conversationPart{failed, text, stop}, -1},
+		{"not stopped", 5, []conversationPart{closed}, -1},
+		{"completed call", 5, []conversationPart{{ID: "ok", Kind: "tool", Name: "read", Status: "completed"}, stop}, -1},
+		// The process was gone before it closed the reply too.
+		{"reply left open", 0, []conversationPart{failed, closed}, 1},
+		{"reply left open, 2.2.5", 0, []conversationPart{closed225}, 0},
+		{"reply left open after more of it", 0, []conversationPart{closed, text}, -1},
+		{"reply left open after a failure", 0, []conversationPart{failed}, -1},
+		{"reply left open after a failure that printed the words", 0,
+			[]conversationPart{{ID: "t4", Kind: "tool", Name: "bash", Status: "error", Error: "Tool execution interrupted\nexit status 2"}}, -1},
+		{"reply left open without a part", 0, nil, -1},
 	} {
-		if got := exportStoppedCall(historyMessage{Role: "assistant", Parts: c.parts}); got != c.want {
+		if got := exportStoppedCall(historyMessage{Role: "assistant", Completed: c.completed, Parts: c.parts}); got != c.want {
 			t.Errorf("%s: stopped call %d, want %d", c.name, got, c.want)
 		}
 	}

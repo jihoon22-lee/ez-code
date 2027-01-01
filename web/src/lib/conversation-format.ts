@@ -291,7 +291,6 @@ export type StoppedCallKind = "stopped" | "cut";
  * tool part after it had ended before the stop and stays a failure, as does
  * every failure in a reply that was neither stopped nor cut. Two calls that
  * ran side by side cannot be told apart: only the last one reads as stopped.
- * The Daemon's export follows the same rule (exportStoppedCall).
  */
 export function stoppedCall(message: Message): ConversationPart | undefined {
   const parts = message.parts ?? [];
@@ -308,25 +307,31 @@ export function stoppedCall(message: Message): ConversationPart | undefined {
  * The stopped calls of a turn by their id in `turn.parts` (see
  * groupMessagesIntoTurns). In the answer of a run that ended with its
  * Provider process (`cut`), the call of the last message, where the run
- * ended, did not finish: it reads like a call Native left open.
+ * ended, did not finish: it reads like a call Native left open. In the
+ * message a run is at (`live`), Native's closing words may be about that one
+ * command, and the reply may go on after it.
  */
-export function stoppedCalls(turn: GroupedTurn, cut: boolean): Map<string, StoppedCallKind> {
+export function stoppedCalls(turn: GroupedTurn, cut: boolean, live = false): Map<string, StoppedCallKind> {
   const found = new Map<string, StoppedCallKind>();
   if (turn.kind !== "assistant") return found;
   turn.messages.forEach((message, i) => {
     if (message.role !== "assistant") return;
-    const ended = cut && i === turn.messages.length - 1;
-    const call = stoppedCall(message) ?? (ended ? closedCall(message) : undefined);
-    if (call) found.set(`${message.id}:${call.id}`, ended ? "cut" : "stopped");
+    const last = i === turn.messages.length - 1;
+    const call = live && last ? stoppedCall(message) : callAtTheStop(message);
+    if (call) found.set(`${message.id}:${call.id}`, cut && last ? "cut" : "stopped");
   });
   return found;
+}
+
+/** The call a reply ended in when its run was stopped or cut. The Daemon's export follows the same rule (exportStoppedCall). */
+function callAtTheStop(message: Message): ConversationPart | undefined {
+  return stoppedCall(message) ?? closedCall(message);
 }
 
 /**
  * The call at the end of a reply that Native closed in its own words without
  * closing the reply: the process was gone before it wrote the interrupt part
- * (seen on 2.5.1 on a busy machine). Asked only about the end of a cut run:
- * anywhere else the words may be about that one command.
+ * (seen on 2.5.1 on a busy machine).
  */
 function closedCall(message: Message): ConversationPart | undefined {
   const last = message.parts?.at(-1);
@@ -380,7 +385,7 @@ export function messageBlocks(message: Message, opts: FormatOptions = {}): strin
     if (slice) blocks.push(balanceMarkdown(slice));
   };
   const parts = message.parts ?? [];
-  const stopped = stoppedCall(message);
+  const stopped = callAtTheStop(message);
   let consumed = 0;
   for (const part of parts) {
     if (part.kind === "text") {

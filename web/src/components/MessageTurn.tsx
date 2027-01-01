@@ -952,7 +952,7 @@ export const MessageTurn = memo(function MessageTurn({
   // extracted live shells / error cards, and inline surfaces/attention.
   const timeline = useMemo(() => {
     if (turn.kind === "user") return [];
-    const stopped = stoppedCalls(turn, Boolean(cutShort));
+    const stopped = stoppedCalls(turn, Boolean(cutShort), Boolean(streaming));
     return buildAssistantTimeline({
       parts: turn.parts,
       turnText: turn.text,
@@ -962,7 +962,7 @@ export const MessageTurn = memo(function MessageTurn({
       panels,
       attentionItems,
     });
-  }, [turn, cutShort, surfaces, panels, attentionItems]);
+  }, [turn, cutShort, streaming, surfaces, panels, attentionItems]);
 
   if (turn.kind === "user") {
     const message = turn.message;
