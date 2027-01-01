@@ -1,5 +1,5 @@
 import { FolderGit2, FolderPlus, Loader2, Server } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { mergeDraft } from "../lib/draft-merge";
 import { newSessionDraftKey, writeDraft } from "../lib/new-session-draft";
 import { blockingTrust } from "../lib/project-trust";
@@ -10,6 +10,7 @@ import { cn } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
 import { startSession, useLaunch, type Start } from "../store/launches";
 import { useUI } from "../store/ui-store";
+import { afterMenu } from "../ui/action-menu";
 import { EzMark } from "../ui/brand";
 import { FormError } from "../ui/form";
 import { Button } from "../ui/primitives";
@@ -27,10 +28,9 @@ const STARTER_PROMPTS = [
 ];
 const PLACEHOLDER = "작업을 지시하세요… (Enter로 즉시 세션 시작, Shift+Enter 줄바꿈)";
 
-/** Where a new session starts from. Opened for another Project or folder, it begins anew. */
+/** Where a new session starts from. Opened for a Project or a folder, it begins anew. */
 export function DraftSessionPane() {
-  const opened = useUI((s) => `${s.draftProjectId}/${s.draftWorkspaceId}`);
-  return <NewSession key={opened} />;
+  return <NewSession key={useUI((s) => s.draftRound)} />;
 }
 
 /** Whether a screen that is opened for a folder, or else for a Project, is the one of this start. */
@@ -65,6 +65,18 @@ function NewSession() {
   const [worktree, setWorktree] = useState(Boolean(before?.worktree));
   const [branch, setBranch] = useState(before?.worktree?.branch ?? "");
 
+  // A text was put into the field meanwhile. It is about the Project that the
+  // screen was opened for, whichever was chosen since.
+  const asked = useUI((s) => s.draftAsked);
+  const [followed, setFollowed] = useState(asked);
+  if (followed !== asked) {
+    setFollowed(asked);
+    if (asked.caret !== undefined && projectId !== opened && !busy) {
+      setProjectId(opened);
+      setPicked((now) => ({ ...now, workspace: useUI.getState().draftWorkspaceId }));
+    }
+  }
+
   const online = useMemo(() => onlineProviders(providers), [providers]);
   const project = projects.find((p) => p.id === projectId) ?? projects[0];
   const choice = useMemo(() => project && settleChoice(project, online, picked), [project, online, picked]);
@@ -74,6 +86,20 @@ function NewSession() {
 
   const field = useRef<HTMLTextAreaElement>(null);
   useFieldHeight(field, text, PLACEHOLDER);
+  useEffect(
+    // Asked for from a menu, the field gets the focus once that has closed.
+    () => afterMenu(() => {
+      const el = field.current;
+      if (!el) return;
+      if (asked.caret !== undefined) {
+        el.setSelectionRange(asked.caret, asked.caret);
+        // The browser shows the caret of a field that gets the focus, not of one that has it.
+        el.blur();
+      }
+      el.focus();
+    })(),
+    [asked],
+  );
 
   // Asked of the chosen Project and Provider: a Provider that reads no
   // project config starts sessions in an untrusted Project as before, and the

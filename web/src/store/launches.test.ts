@@ -125,3 +125,15 @@ it("leaves the user where they went meanwhile, and tells them", async () => {
   expect([mainView, draftProjectId, draftWorkspaceId]).toEqual(["draft", "p", "w"]);
   expect(launchOf(newSessionDraftKey("p")).problem!.text).toBe("저장소가 바쁩니다.");
 });
+
+it("keeps what was added to the text while the session was made", async () => {
+  useUI.getState().openDraftSession("p");
+  typed("p", "고쳐 줘");
+  const answer = pending<unknown>();
+  answers = [() => answer.promise];
+  const made = startSession("p", { ...start, worktree: {} });
+  typed("p", "고쳐 줘\n이슈 #12");
+  answer.resolve(created({ queued: true }));
+  await made;
+  expect(draft("p")).toBe("이슈 #12");
+});

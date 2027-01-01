@@ -49,6 +49,12 @@ const QUOTE = /^아래 인용은 GitHub \S+ (\S+)에 .*\n출처: .*\n\n>.*(?:\n>
 /** A text with the item only named where quotedItem quoted it: on GitHub its readers have the item itself. */
 export const citedItem = (text: string): string => text.replace(QUOTE, (_, quoted?: string, empty?: string) => `관련: ${quoted ?? empty}`);
 
+/** The first message of a session about it. The session is named after its beginning. */
+export function promptOfItem(kind: GitHubKind, item: GitHubItem): string {
+  const title = item.title.replace(/\s+/g, " ").trim();
+  return `${kind === "pulls" ? "PR" : "이슈"} #${item.number} ‘${title}’의 내용을 검토하고 해결 방안을 제안해 주세요.\n\n${quotedItem(kind, item)}`;
+}
+
 /** What the 작업 추가 dialog begins with. */
 export function taskOfItem(kind: GitHubKind, item: GitHubItem): Partial<TaskDraft> {
   const title = Array.from(item.title.replace(/\s+/g, " ").trim());

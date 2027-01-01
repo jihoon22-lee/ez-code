@@ -8,6 +8,7 @@ import { useAppStore } from "../store/app-store";
 import { forgetLaunches } from "../store/launches";
 import { reloadPresets } from "../store/presets";
 import { progressArrived } from "../store/progress";
+import { startFrom } from "../store/start-from";
 import { useUI } from "../store/ui-store";
 import { useToasts } from "../store/toast-store";
 import { DraftSessionPane } from "./DraftSessionPane";
@@ -165,4 +166,26 @@ it("comes back from the notice to the Project that the start was for", async () 
   expect(shown()).toEqual(["p", undefined, "고쳐 줘"]);
   await act(async () => useToasts.getState().items[0].action!.run());
   expect(shown()).toEqual(["q", "저장소가 바쁩니다.", "고쳐 줘"]);
+});
+
+it("takes a text from elsewhere with the caret before it, and leaves what was chosen", async () => {
+  useAppStore.setState({ projects: [project, { ...project, id: "q", name: "메모", workspaces: [{ id: "x", host: "h", directory: "/notes" }] }] });
+  useUI.getState().openDraftSession("p");
+  await render(<DraftSessionPane />);
+  const field = () => get<HTMLTextAreaElement>("textarea");
+  const value = (label: string) => get<HTMLSelectElement>(`[aria-label='${label}']`).value;
+  expect(document.activeElement).toBe(field());
+  await input(field(), "먼저 읽어 줘");
+  await choose("모델 선택", "mock/two");
+  await choose("프로젝트 선택", "q");
+  get<HTMLSelectElement>("[aria-label='프로젝트 선택']").focus();
+  await act(async () => startFrom("p", "w", "이슈 #12"));
+  await act(() => new Promise((done) => setTimeout(done, 30)));
+  // It is an issue of the first one.
+  expect([value("프로젝트 선택"), value("모델 선택"), field().value]).toEqual(["p", "mock/two", "먼저 읽어 줘\n\n이슈 #12"]);
+  expect([document.activeElement === field(), field().selectionStart, field().selectionEnd]).toEqual([true, 9, 9]);
+
+  // ‘새 세션’ of a Project is a new one, with the text.
+  await act(async () => useUI.getState().openDraftSession("p"));
+  expect([value("모델 선택"), field().value]).toEqual(["mock/one", "먼저 읽어 줘\n\n이슈 #12"]);
 });

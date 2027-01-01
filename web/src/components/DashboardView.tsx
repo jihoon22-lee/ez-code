@@ -12,6 +12,7 @@ import { isNews, useProgressGroups, useProgressStore } from "../store/progress";
 import { seeEnds } from "../store/progress-seen";
 import { useActiveRoots, useRequests } from "../store/session-lists";
 import { useStatusSurface } from "../store/scoped-surfaces";
+import { startHere } from "../store/start-from";
 import { useUI } from "../store/ui-store";
 import type { CollectionFilter } from "../store/ui/screen";
 import { Ago } from "../ui/elapsed";
@@ -49,7 +50,6 @@ function Overview() {
   const registered = useAppStore((s) => s.providers.length);
   const setAddProjectOpen = useUI((s) => s.setAddProjectOpen);
   const openProviders = useUI((s) => s.openProviders);
-  const openDraftSession = useUI((s) => s.openDraftSession);
   const roots = useActiveRoots();
   const groups = useProgressGroups(roots);
   const placeOf = usePlaceOf();
@@ -147,7 +147,7 @@ function Overview() {
               title={t("overview.emptySessionsTitle")}
               description={t("overview.emptySessionsDesc")}
               action={
-                <Button variant="primary" onClick={() => openDraftSession()} disabled={online === 0}>
+                <Button variant="primary" onClick={startHere} disabled={online === 0}>
                   <Plus size={14} /> {t("overview.startSession")}
                 </Button>
               }
@@ -317,9 +317,8 @@ function CollectionTitle({ title, detail }: { title: string; detail: string }) {
 }
 
 function NewSession() {
-  const openDraftSession = useUI((s) => s.openDraftSession);
   return (
-    <Button variant="primary" onClick={() => openDraftSession()}>
+    <Button variant="primary" onClick={startHere}>
       <Plus size={14} /> 새 세션 시작
     </Button>
   );

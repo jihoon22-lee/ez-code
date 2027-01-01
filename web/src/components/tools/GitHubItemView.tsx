@@ -1,16 +1,15 @@
 // One issue or pull request: what it says, and what can be made of it here.
 import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, ArrowUpRight, CheckCircle2, ExternalLink, GitBranch, ListPlus, MessageSquarePlus, XCircle } from "lucide-react";
-import { api, ApiError, assertSessionStore } from "../../lib/api";
-import type { Session } from "../../lib/types";
-import { useAppStore } from "../../store/app-store";
+import { api, ApiError } from "../../lib/api";
+import { startFrom } from "../../store/start-from";
 import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
 import { useWork } from "../../store/work";
 import { Badge, Button } from "../../ui/primitives";
 import { MarkdownChunk } from "../MessageTurn";
 import { Trouble } from "../work/detail-parts";
-import { quotedItem, taskOfItem, taskWithItem, type GitHubItem, type GitHubKind } from "./github-item";
+import { promptOfItem, taskOfItem, taskWithItem, type GitHubItem, type GitHubKind } from "./github-item";
 
 interface Props {
   workspaceId: string;
@@ -52,7 +51,7 @@ export function GitHubItemView({ workspaceId, projectId, kind, repository, item:
             <GitBranch size={12} aria-hidden /> 체크아웃
           </Button>
         )}
-        <Button size="xs" className="touch-hit" disabled={!read} onClick={() => read && void startSession(projectId, workspaceId, kind, read)}>
+        <Button size="xs" className="touch-hit" disabled={!read} onClick={() => read && startFrom(projectId, workspaceId, promptOfItem(kind, read))}>
           <MessageSquarePlus size={12} aria-hidden /> 세션 시작
         </Button>
         {!task && (
@@ -161,42 +160,4 @@ function useItem(workspaceId: string, kind: GitHubKind, number: number, useGitHu
     return () => abort.abort();
   }, [read]);
   return { ...state, again: () => void read() };
-}
-
-/** A session with a first message about it that the user can look at and send. */
-async function startSession(project: string, workspace: string, kind: GitHubKind, item: GitHubItem) {
-  const provider = useAppStore.getState().providers.find((p) => p.lifecycle === "running" && p.health?.api);
-  if (!provider) return toast("실행 중인 Provider가 없습니다", "error");
-  const what = `${kind === "pulls" ? "PR" : "이슈"} #${item.number}`;
-  try {
-    const scope = provider.storageScope ?? "";
-    const made = await api<Session>("/api/sessions", {
-      sessionStore: scope,
-      method: "POST",
-      body: {
-        project,
-        workspace,
-        provider: provider.id,
-        model: provider.defaultModel || provider.models[0] || "",
-        agent: provider.agents[0] || "build",
-        title: `${what}: ${item.title.slice(0, 40)}`,
-      },
-    });
-    assertSessionStore(made.key, scope);
-    useAppStore.getState().upsertSession({
-      ...made,
-      storageScope: scope,
-      project: made.project || project,
-      workspace: made.workspace || workspace,
-      provider: made.provider || provider.id,
-      status: made.status || "idle",
-      updated: made.updated || Date.now(),
-    });
-    const ui = useUI.getState();
-    ui.setDraft(made.key, `GitHub ${what}의 내용을 검토하고 해결 방안을 제안해 주세요.\n\n제목: ${item.title}\n\n${quotedItem(kind, item)}`);
-    ui.openSession(made.key);
-    toast(`#${item.number} 세션을 생성했습니다`, "success");
-  } catch (err) {
-    toast("세션 생성 실패", "error", err instanceof ApiError ? err.message : undefined);
-  }
 }

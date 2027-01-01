@@ -40,8 +40,8 @@ export interface DraftLaunchDeps {
   /** True when the bubble was replaced by its message in the conversation. */
   delivered: (sessionKey: string, pendingKey: string) => boolean;
   /**
-   * Clears the text kept on the new-session screen. Called only once the
-   * session holds the first prompt: sent, or put into its composer.
+   * Clears the prompt from the text kept on the new-session screen. Called
+   * only once the session holds it: sent, or put into its composer.
    */
   releaseDraft: () => void;
   notify: (title: string, kind: "info" | "success" | "error", detail?: string) => void;

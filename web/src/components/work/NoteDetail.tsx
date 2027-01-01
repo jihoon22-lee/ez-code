@@ -1,21 +1,25 @@
 // The note that is open, or a new one. It is read and written in the same
 // place: 쓰기 has the text as it is typed, 미리 보기 as it is shown.
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, FileQuestion, Pin, RefreshCw, Trash2, X } from "lucide-react";
+import { AlertTriangle, FileQuestion, MessageSquarePlus, Pin, RefreshCw, Trash2, X } from "lucide-react";
 import { isImeEnter, shortcutLabel } from "../../lib/shortcuts";
 import { cn } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
+import { startFrom } from "../../store/start-from";
 import { useUI } from "../../store/ui-store";
 import { Ago } from "../../ui/elapsed";
 import { Button, EmptyState, IconButton, Select } from "../../ui/primitives";
 import { MarkdownChunk } from "../MessageTurn";
 import { ConflictChoice } from "./ConflictChoice";
-import { lastWriting } from "./note-words";
+import { lastWriting, promptOfNote } from "./note-words";
 import { NoteHistory } from "./NoteHistory";
 import { useNoteEditor } from "./use-note-editor";
 
 /** The note that was written here last. */
 let made = "";
+
+/** As wide as the area in which it takes a touch: these stand side by side. */
+const APART = "max-md:w-[44px] pointer-coarse:min-w-[44px]";
 
 export function NoteDetail({ project, id, onClose }: { project: string; id: string; onClose: () => void }) {
   // Each note has an editor of its own. One that is new keeps it when it is
@@ -186,10 +190,21 @@ function Editor({ project, id, onClose }: { project: string; id: string; onClose
         <span className="flex-1" />
         {note && !gone && (
           <>
-            <IconButton aria-label="고정" aria-pressed={Boolean(note.pinned)} title={note.pinned ? "고정 풀기" : "고정: 새 세션의 첫 메시지에 붙여 보내고, 대화를 압축한 뒤 다시 보냅니다"} onClick={() => void editor.pin(!note.pinned)} active={note.pinned}>
+            <Button
+              variant="ghost"
+              size="24"
+              className={cn("touch-hit", APART)}
+              aria-label="이 메모로 세션 시작"
+              title="이 메모로 세션 시작"
+              onClick={() => startFrom(project, "", promptOfNote(title, body, Boolean(note.pinned) && !draft))}
+            >
+              <MessageSquarePlus size={15} aria-hidden />
+              <span className="max-md:hidden">세션 시작</span>
+            </Button>
+            <IconButton aria-label="고정" aria-pressed={Boolean(note.pinned)} title={note.pinned ? "고정 풀기" : "고정: 새 세션의 첫 메시지에 붙여 보내고, 대화를 압축한 뒤 다시 보냅니다"} className={APART} onClick={() => void editor.pin(!note.pinned)} active={note.pinned}>
               <Pin size={15} className={note.pinned ? "text-accent" : undefined} />
             </IconButton>
-            <IconButton aria-label="메모 삭제" title="삭제" onClick={() => useUI.getState().setWorkDialog({ kind: "remove-note", note: { project, id, title: note.title } })}>
+            <IconButton aria-label="메모 삭제" title="삭제" className={APART} onClick={() => useUI.getState().setWorkDialog({ kind: "remove-note", note: { project, id, title: note.title } })}>
               <Trash2 size={15} />
             </IconButton>
           </>
@@ -197,7 +212,7 @@ function Editor({ project, id, onClose }: { project: string; id: string; onClose
         <Button variant="primary" disabled={!draft || !readable || saving || clash.length > 0} title={shortcutLabel("S")} onClick={save}>
           {saving ? "저장 중…" : gone && draft ? "새 메모로 저장" : "저장"}
         </Button>
-        <IconButton aria-label="닫기" onClick={onClose}>
+        <IconButton aria-label="닫기" className={APART} onClick={onClose}>
           <X size={16} />
         </IconButton>
       </header>

@@ -20,18 +20,18 @@ import { UNTITLED } from "./SessionRow";
 import { afterMenu, type MenuSource } from "../ui/action-menu";
 import { PANE_TERMS } from "../lib/pane-terms";
 import { paneTabs, tabState } from "../store/session-tabs";
+import { startHere } from "../store/start-from";
 import { MissingPhoneTab } from "./PhoneTabs";
 
 export function SessionWorkspace() {
   const isDesktop = useIsDesktop();
   const layout = useUI((s) => s.layout);
-  const openDraftSession = useUI((s) => s.openDraftSession);
   const hasTabs = useAppStore((s) => [...layout.left.tabs, ...(layout.right?.tabs ?? [])].some((k) => s.sessionsByKey[k]));
   if (!hasTabs) {
     return (
       <div className="h-full flex flex-col items-center justify-center gap-3 text-dim p-6">
         <p className="text-[13.5px]">열려 있는 세션이 없습니다.</p>
-        <Button variant="primary" onClick={() => openDraftSession()}>
+        <Button variant="primary" onClick={startHere}>
           <Plus size={14} /> 새 세션
         </Button>
       </div>

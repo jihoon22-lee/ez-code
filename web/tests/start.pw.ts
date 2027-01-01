@@ -90,6 +90,36 @@ test("새 Worktree에서 시작한 세션은 다른 화면을 보는 동안에�
   await expect(making(page)).toHaveCount(0);
 });
 
+test("메뉴나 이슈에서 열어도 바로 쓸 수 있고, 이슈는 쓰던 글 뒤에 붙고 고른 것은 그대로다", async ({ browser }) => {
+  const world = screenWorld(Date.now(), daemonFeatures());
+  const { page, asked } = await open(browser, world);
+  const issue = { number: 12, title: "재시도 간격이 늘 같습니다", state: "open", author: "octo", url: "https://github.com/acme/pay/issues/12" };
+  await page.route("**/github/connection", (route) => route.fulfill({ json: { host: "github.com", repository: "acme/pay", status: "ready", registered: true } }));
+  await page.route("**/github/issues", (route) =>
+    route.fulfill({ json: route.request().postDataJSON().number ? { item: { ...issue, body: "1초마다 다시 보냅니다.\n".repeat(40) } } : { items: [issue] } }));
+
+  await page.getByRole("button", { name: "결제 서비스 메뉴", exact: true }).click();
+  await page.getByRole("menuitem", { name: "새 세션", exact: true }).click();
+  await expect(field(page)).toBeFocused();
+  const typed = Array.from({ length: 30 }, (_, i) => `${i + 1}번 결제부터 재현해 줘`).join("\n");
+  await page.keyboard.insertText(typed);
+  await page.getByRole("combobox", { name: "에이전트 모드 선택" }).selectOption("plan");
+
+  await page.getByRole("tablist", { name: "도구" }).getByRole("tab", { name: "GitHub" }).click();
+  await page.getByRole("button", { name: "이슈", exact: true }).click();
+  await page.getByRole("button", { name: new RegExp(issue.title) }).click();
+  await page.getByRole("button", { name: "세션 시작", exact: true }).click();
+  await expect(field(page)).toBeFocused();
+  const now = await field(page).evaluate((el: HTMLTextAreaElement) => {
+    const line = parseFloat(getComputedStyle(el).lineHeight);
+    const caret = (el.value.slice(0, el.selectionStart).split("\n").length - 1) * line;
+    return { before: el.value.slice(0, el.selectionStart), after: el.value.slice(el.selectionStart), seen: el.scrollTop <= caret && caret + line <= el.scrollTop + el.clientHeight };
+  });
+  expect(now).toMatchObject({ before: `${typed}\n\n`, after: expect.stringMatching(/^이슈 #12 ‘재시도 간격이 늘 같습니다’의 내용을/), seen: true });
+  await expect(page.getByRole("combobox", { name: "에이전트 모드 선택" })).toHaveValue("plan");
+  expect(asked).toHaveLength(0);
+});
+
 for (const width of [390, 320]) {
   test(`휴대폰 ${width}px: 긴 이름과 모든 선택이 화면 안에 있고, 시작하지 못한 까닭이 그 자리에 남는다`, async ({ browser }) => {
     const world = screenWorld(Date.now(), daemonFeatures());

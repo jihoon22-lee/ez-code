@@ -20,6 +20,7 @@ import { conversationsShown } from "../store/progress-seen";
 import { useReplyCount } from "../store/session-lists";
 import { shownKey, visibleKeys } from "../lib/pane-layout";
 import { listenForSessionMessages } from "../lib/session-link";
+import { startHere } from "../store/start-from";
 import { applyDocumentPreferences, getFocusedSessionKey, useUI } from "../store/ui-store";
 import { EzMark } from "../ui/brand";
 import { Button, CountBadge, IconButton, Kbd } from "../ui/primitives";
@@ -134,7 +135,6 @@ export function AppShell() {
   const setMobileToolsOpen = useUI((s) => s.setMobileToolsOpen);
   const openMobileTool = useUI((s) => s.openMobileTool);
   const openOverview = useUI((s) => s.openOverview);
-  const openDraftSession = useUI((s) => s.openDraftSession);
   const showConversation = useUI((s) => s.showConversation);
   const pruneSessions = useUI((s) => s.pruneSessions);
   const setCommandPaletteOpen = useUI((s) => s.setCommandPaletteOpen);
@@ -459,7 +459,7 @@ export function AppShell() {
             size="xs"
             variant="primary"
             className="h-7 px-2.5"
-            onClick={() => openDraftSession()}
+            onClick={startHere}
             aria-label={t("nav.newSession")}
           >
             <Plus size={13} />

@@ -4,7 +4,7 @@
 import { create } from "zustand";
 import { api, ApiError } from "../lib/api";
 import { holdPrompt } from "../lib/held-prompt";
-import { newSessionDraftKey, writeDraft } from "../lib/new-session-draft";
+import { newSessionDraftKey, withoutSent, writeDraft } from "../lib/new-session-draft";
 import { isRefusal } from "../lib/refusal";
 import { rememberChoice } from "../lib/session-choice";
 import { newRequestID } from "../request-id";
@@ -120,7 +120,7 @@ function launchDeps(draftKey: string, start: Start, here: () => boolean): DraftL
       }
     },
     delivered: (key, pending) => wasResolved(key, pending, scope),
-    releaseDraft: () => writeDraft(useUI, draftKey, ""),
+    releaseDraft: () => writeDraft(useUI, draftKey, withoutSent(useUI.getState().drafts[draftKey] ?? "", start.prompt)),
     notify: toast,
   };
 }
