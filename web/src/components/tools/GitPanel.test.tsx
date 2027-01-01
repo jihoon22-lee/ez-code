@@ -107,7 +107,7 @@ it("refreshes status after stage, unstage or checkout and asks before discarding
 
 it("keeps the stash reference on confirmation and drops the confirmation when changing workspaces", async () => {
   await show();
-  await click("Stash 관리");
+  await click("스태시 관리");
   await click("현재 변경 저장");
   await click("복원");
   await click("삭제");
@@ -136,14 +136,14 @@ it("returns to the list on mobile, distinguishes binary content and shows a comm
 it("keeps the previous list with a warning after a failed refresh and unlocks remote actions after errors", async () => {
   await show();
   override = () => new Response("처리 실패", { status: 503 });
-  await click("Push");
-  expect(button("Pull (--ff-only)").disabled).toBe(false);
+  await click("원격으로 푸시");
+  expect(button("원격 변경 받기 (pull --ff-only)").disabled).toBe(false);
   expect(useToasts.getState().items.at(-1)?.title).toContain("푸시하지 못했습니다");
   await click("새로고침");
   expect(document.body.textContent).toContain("이전 상태일 수 있습니다");
   expect(button(staged.path)).toBeTruthy();
   override = () => undefined;
-  await click("Pull (--ff-only)");
+  await click("원격 변경 받기 (pull --ff-only)");
   expect(writes().map(c => c.body.action)).toEqual(["push", "pull"]);
   expect(document.body.textContent).not.toContain("이전 상태일 수 있습니다");
 });
@@ -240,7 +240,7 @@ it("pushes the same way from the row and from the bar, once at a time, and asks 
   button("푸시").focus();
   await click("푸시");
   expect(button("푸시하는 중…").disabled).toBe(true);
-  expect(button("Push").disabled).toBe(true);
+  expect(button("원격으로 푸시").disabled).toBe(true);
   unpushed = 0;
   calls.length = 0;
   await act(async () => gate.resolve({}));
@@ -255,7 +255,7 @@ it("distinguishes a failed stash read from empty, refreshes with status and disa
   override = ({ url }) => !url.endsWith("/git/stash") ? undefined :
     mode === "fail" ? new Response("offline", { status: 503 }) : mode === "empty" ? { items: [] } : undefined;
   await show();
-  await click("Stash 관리");
+  await click("스태시 관리");
   expect(get('[role=alert]').textContent).toContain("스태시 목록을 불러오지 못했습니다");
   expect(document.body.textContent).not.toContain("저장된 스태시가 없습니다");
   mode="ready";

@@ -45,6 +45,7 @@ import { useKeptScroll } from "../use-kept-scroll";
 import { ProjectPicker, Segmented } from "./controls";
 import { BudgetPricingSection } from "./BudgetPricingSection";
 import { PerformanceSection } from "./PerformanceSection";
+import { UsageExport } from "./UsageExport";
 import { UsageSessionTable } from "./UsageSessionTable";
 import { useUsageData } from "./use-usage-data";
 
@@ -539,7 +540,7 @@ export function UsageView() {
             <EmptyState
               icon={<AlertTriangle size={18} />}
               title={unsupported ? "사용량 기록을 지원하지 않는 Daemon입니다" : "사용량을 불러오지 못했습니다"}
-              description={unsupported ? "실행 중인 작업이 끝난 뒤 Daemon을 업데이트하면 사용량 기록을 볼 수 있습니다." : error}
+              description={unsupported ? "실행 중인 세션이 끝난 뒤 Daemon을 업데이트하면 사용량 기록을 볼 수 있습니다." : error}
               action={
                 <Button variant="primary" onClick={reload}>
                   <RefreshCw size={13} /> 다시 시도
@@ -676,6 +677,7 @@ export function UsageView() {
           </div>
         )}
         {!of.budget && budgets}
+        <UsageExport />
       </div>
     </div>
   );

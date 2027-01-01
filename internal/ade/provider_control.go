@@ -693,7 +693,7 @@ func (s *State) impactIn(ctx context.Context, p *Provider, projects []Project) [
 		result = append(result, impact{Title: clippedText(str(info["command"]), 60), Reason: "명령 실행 중"})
 	}
 	if unknown {
-		result = append(result, impact{Title: p.Name, Reason: "작업 상태 확인 불가", held: true})
+		result = append(result, impact{Title: p.Name, Reason: "실행 상태 확인 불가", held: true})
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Key < result[j].Key })
 	return result
@@ -741,7 +741,7 @@ func (s *State) providerAction(rootCtx context.Context, workspace, model string)
 			if len(affected) > 0 && !c.confirmImpact(action, req.Epoch, req.Confirmation, affected, time.Now()) {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(409)
-				writeJSON(w, obj{"message": "영향을 받는 작업을 확인하세요.", "confirmation": c.confirm.token, "affected": affected})
+				writeJSON(w, obj{"message": "영향을 받는 세션을 확인하세요.", "confirmation": c.confirm.token, "affected": affected})
 				return
 			}
 		}

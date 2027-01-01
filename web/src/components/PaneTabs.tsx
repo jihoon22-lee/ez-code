@@ -233,7 +233,7 @@ export function PaneTabStrip({
               trigger={
                 <button
                   type="button"
-                  aria-label={`${entry.session.title || UNTITLED} 탭 작업`}
+                  aria-label={`${entry.session.title || UNTITLED} 탭 메뉴`}
                   className="h-9 w-7 inline-flex items-center justify-center rounded text-faint hover:text-text cursor-pointer"
                 >
                   <MoreHorizontal size={13} />

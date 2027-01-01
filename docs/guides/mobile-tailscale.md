@@ -4,8 +4,8 @@
 
 ## Local SVG QR Pairing (Zero External Services)
 
-1. Open **Settings → Mobile · Secondary Browser QR Pairing** on an already-paired desktop browser.
-2. Click **Generate QR Code**. The Gateway issues a 10-minute single-use code (`POST /auth/pair-code`) and renders a pure local SVG QR code in your browser — no external image APIs or CDNs.
+1. Open **Settings → Connected browsers** on an already-paired desktop browser.
+2. Click **연결 코드 발급** (issue a pairing code). The Gateway issues a 10-minute single-use code (`POST /auth/pair-code`) and renders a pure local SVG QR code in your browser — no external image APIs or CDNs.
 3. Select the address your phone can reach (Tailscale HTTPS URL, custom External URL, or Local URL) and scan with your phone camera.
 4. The browser strips `#pair=<code>` from the URL immediately via `history.replaceState` and completes pairing automatically.
 
@@ -18,4 +18,4 @@
 ## Mobile Ergonomics
 
 - Closing any workspace tool (Files, Git, Terminal) on mobile returns straight to the conversation.
-- All touch targets meet 44×44 px spacing, and `Settings → Web Push` lets you receive completion and approval notifications on your phone.
+- All touch targets meet 44×44 px spacing, and **Settings → Notifications** lets you receive completion and approval notifications on your phone.

@@ -46,7 +46,7 @@ const (
 // errProjectBoundary is the refusal of a prompt whose reference needs the
 // user's approval first (codeProjectBoundary); boundaryRefusal carries the
 // approval.
-var errProjectBoundary = errors.New("다른 Project의 내용을 이 세션으로 보내려면 먼저 허락해야 합니다. 요청을 확인하세요.")
+var errProjectBoundary = errors.New("다른 프로젝트의 내용을 이 세션으로 보내려면 먼저 허락해야 합니다. 요청을 확인하세요.")
 
 var errSendUnsaved = errors.New("허락을 저장하지 못해 메시지를 보내지 않았습니다. 다시 시도하세요.")
 

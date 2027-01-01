@@ -470,7 +470,7 @@ export function Composer({
         .slice(0, 12);
     }
     const quickCtx = [
-      { kind: "context" as const, value: "git-diff", label: "git-diff", desc: "현재 워크스페이스 Git 변경 요약 첨부" },
+      { kind: "context" as const, value: "git-diff", label: "git-diff", desc: "이 작업 경로의 Git 변경 요약 첨부" },
       { kind: "context" as const, value: "terminal", label: "terminal", desc: "최근 터미널 출력 컨텍스트 참조" },
     ].filter((i) => !term || i.value.includes(term));
     const agents = catalog.agents

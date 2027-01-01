@@ -279,7 +279,7 @@ for (const scheme of schemes)
   await menu().getByRole("menuitem", { name: "다른 터미널 닫기" }).click();
   // Closing the others asks first, and names how many shells go.
   const confirm = page.getByRole("dialog");
-  await expect(confirm).toContainText("터미널 2에서 실행 중인 작업(서버, 빌드 등)이 끝납니다");
+  await expect(confirm).toContainText("터미널 2에서 실행 중인 명령(서버, 빌드 등)이 끝납니다");
   await s.shot("terminal-close-others-confirm");
   await confirm.getByRole("button", { name: "취소" }).click();
   await expect(closers).toHaveCount(2);
@@ -290,7 +290,7 @@ for (const scheme of schemes)
   await panel.locator("[data-terminal-id]").first().click({ button: "right" });
   await menu().getByRole("menuitem", { name: "닫기", exact: true }).click();
   // The last shell is still running: closing it asks first.
-  await expect(confirm).toContainText("터미널 1에서 실행 중인 작업(서버, 빌드 등)이 끝납니다.");
+  await expect(confirm).toContainText("터미널 1에서 실행 중인 명령(서버, 빌드 등)이 끝납니다.");
   await confirm.getByRole("button", { name: "터미널 닫기", exact: true }).click();
   await expect(closers).toHaveCount(0);
 
@@ -974,7 +974,7 @@ for (const scheme of schemes)
         await sidebar.getByRole("button", { name: /Atlas API/ }).last().click({ button: "right" });
         await expect(unregister).toHaveAttribute("aria-disabled", "true", { timeout: 1500 });
       }).toPass({ timeout: 20000 });
-      await expect(unregister).toContainText("실행 중인 작업이 1개 있습니다");
+      await expect(unregister).toContainText("실행 중인 세션이 1개 있습니다");
       await s.shot("project-menu-unregister-blocked");
       await page.keyboard.press("Escape");
       // While it runs, the session's own entries say what they cannot do.
@@ -1010,7 +1010,7 @@ test("Git 패널이 다른 작업 경로를 보였다 돌아와도 진행 중인
     if (!(await panel.isVisible())) await page.getByRole("button", { name: "우측 도구", exact: true }).click();
     await panel.getByRole("tab", { name: "변경", exact: true }).click();
   };
-  const push = panel.getByRole("button", { name: "Push", exact: true });
+  const push = panel.getByRole("button", { name: "원격으로 푸시", exact: true });
   const commit = panel.getByRole("button", { name: "커밋", exact: true });
   const message = panel.getByPlaceholder("커밋 메시지 입력…");
 

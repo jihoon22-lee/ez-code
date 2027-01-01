@@ -35,9 +35,9 @@ export function McpDeleteDialog({ provider, name, close, saved }: {
       if (request.signal.aborted) return;
       const result = reviewOf(value);
       if (result) setReview(result);
-      else setError("영향받는 작업을 확인하지 못했습니다.");
+      else setError("영향받는 세션을 확인하지 못했습니다.");
     }).catch((err) => {
-      if (!request.signal.aborted) setError(err instanceof ApiError ? err.message : "영향받는 작업을 확인하지 못했습니다.");
+      if (!request.signal.aborted) setError(err instanceof ApiError ? err.message : "영향받는 세션을 확인하지 못했습니다.");
     });
     return () => request.abort();
   }, [path, refresh]);
@@ -65,10 +65,10 @@ export function McpDeleteDialog({ provider, name, close, saved }: {
         {error && <p role="alert" className="text-danger">{error}</p>}
         {review ? review.affected.length ? (
           <>
-            <p>영향을 받는 작업 {review.affected.length}개 · 진행하면 도구 호출이 실패할 수 있습니다.</p>
+            <p>영향을 받는 세션 {review.affected.length}개 · 진행하면 도구 호출이 실패할 수 있습니다.</p>
             <AffectedSessions rows={review.affected} />
           </>
-        ) : <p>현재 영향을 받는 작업이 없습니다.</p> : !error && <p role="status">영향받는 작업을 확인하고 있습니다.</p>}
+        ) : <p>지금 영향을 받는 세션이 없습니다.</p> : !error && <p role="status">영향받는 세션을 확인하고 있습니다.</p>}
         <div className="flex justify-end gap-2">
           <Button variant="ghost" disabled={deleting} onClick={close}>취소</Button>
           {error && !review ? <Button onClick={() => { setError(""); setRefresh((v) => v + 1); }}>다시 확인</Button>

@@ -138,6 +138,12 @@ async function serveApp(page: Page, initialUI?: Record<string, unknown>) {
     if (path === "/api/ui-guide") return route.fulfill({ json: { enabled: true, sessions: {} } });
     if (path === "/api/push") return route.fulfill({ json: { publicKey: "", contact: "", devices: [] } });
     if (path === "/api/github/hosts") return route.fulfill({ json: { hosts: ["github.com"] } });
+    const sent = { enabled: true, experimental: true, since: now - 3_600_000 };
+    if (path === "/api/telemetry") return route.fulfill({ json: { ...sent, endpoint: "http://127.0.0.1:4318/v1/traces", headers: ["Authorization"] } });
+    if (path === "/api/diagnostics") {
+      const refused = { lastError: "수신기에 연결하지 못했습니다.", lastErrorAt: now - 5_000, retryAt: now + 10_000 };
+      return route.fulfill({ json: { generatedAt: now, telemetry: { ...sent, configured: true, headerCount: 1, exported: 42, rejected: 0, pending: 3, ...refused } } });
+    }
     if (path === "/api/projects/p-ez/access") {
       return route.fulfill({
         json: {
@@ -552,6 +558,19 @@ async function auditParts(page: Page, expectedMinContrast: number, name: string)
   await toNames();
 }
 
+/** The export at the end of the usage screen, folded until its settings are asked for. */
+async function auditExport(page: Page, name: string) {
+  const section = page.getByRole("region", { name: "사용량 내보내기 (실험)", exact: true });
+  await expect(section.getByText("켜짐", { exact: true })).toBeVisible();
+  await section.getByRole("button", { name: "내보내기 설정", exact: true }).click();
+  await expect(section.getByText("마지막 오류", { exact: true })).toBeVisible();
+  await expect(section.getByLabel("보낼 주소", { exact: true })).toHaveValue(/:4318/);
+  await section.scrollIntoViewIfNeeded();
+  await auditWCAG(page, 4.5);
+  expect(await section.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  await snap(page, name);
+}
+
 test("WCAG 2.1 AA full-surface audit across KO, EN, High-Contrast on Desktop and Mobile", async ({ page }) => {
   test.skip(process.env.EZ_CODE_A11Y_FULL !== "1", "Set EZ_CODE_A11Y_FULL=1 to run full-surface a11y audit");
   test.setTimeout(180_000);
@@ -639,6 +658,7 @@ test("WCAG 2.1 AA full-surface audit across KO, EN, High-Contrast on Desktop and
     await budgetHeading.scrollIntoViewIfNeeded();
     await auditWCAG(page, 4.5);
     await snap(page, "06-desktop-usage-budget-ko");
+    await auditExport(page, "06b-desktop-usage-export-ko");
   }
 
   // 3. Desktop — Session View + Multi-Tab File Editor & Git Conflict Resolver
@@ -702,6 +722,11 @@ test("WCAG 2.1 AA full-surface audit across KO, EN, High-Contrast on Desktop and
   await snap(page, "09c-mobile-project-settings-ko");
   await auditParts(page, 4.5, "09c-mobile-project-settings-ko");
   await page.getByRole("button", { name: "돌아가기" }).click();
+
+  await page.goto(ORIGIN + "/?view=usage", { waitUntil: "domcontentloaded" });
+  await expect(page.getByRole("heading", { level: 1, name: "사용량" })).toBeVisible();
+  await auditExport(page, "09d-mobile-usage-export-ko");
+  await page.getByRole("button", { name: "전체 프로젝트로 이동" }).click();
 
   await openSettings(page, "화면");
   await page.getByRole("radio", { name: "English", exact: true }).click();

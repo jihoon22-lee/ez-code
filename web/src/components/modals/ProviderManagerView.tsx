@@ -108,7 +108,7 @@ export function ProviderManagerView() {
             provider: p,
             action,
             token: String(payload.confirmation),
-            message: payload.message || "영향을 받는 활성 작업이 있습니다. 계속 진행할까요?",
+            message: payload.message || "영향을 받는 세션이 있습니다. 계속할까요?",
             affected: payload.affected ?? [],
           });
           return;
@@ -412,7 +412,7 @@ export function ProviderManagerView() {
               {impactConfirm.affected.map((item, idx) => (
                 <div key={item.key || idx} className="flex items-center justify-between gap-2 text-[12px]">
                   <span className="truncate text-text font-medium">
-                    {item.project ? `${item.project} · ` : ""}{item.title || item.key || "활성 작업"}
+                    {item.project ? `${item.project} · ` : ""}{item.title || item.key || "실행 중인 명령"}
                   </span>
                   <Badge className="text-[12px] text-warning border-warning/35 shrink-0">{item.reason || "진행 중"}</Badge>
                 </div>

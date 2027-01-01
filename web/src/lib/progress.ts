@@ -172,7 +172,7 @@ export function askText(ask: ProgressAsk): string {
 /** Why the work ended without a result. */
 export function failureText(s: ProgressSummary): string {
   if (unprepared(s)) return "준비 명령이 실패해 시작하지 못했습니다";
-  if (s.outcome === "cut") return "Provider가 꺼져 작업이 중단되었습니다";
+  if (s.outcome === "cut") return "Provider가 꺼져 실행이 중단되었습니다";
   return s.note?.text || "실행이 실패했습니다";
 }
 

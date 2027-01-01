@@ -145,7 +145,7 @@ describe("closeOthersDescription", () => {
   const t = (id: string, status: string): TerminalRecord => ({ id, workspace: "w", status });
   const all = [t("a", "running"), t("b", "running"), t("c", "exited"), t("d", "running")];
   it("names the running terminals and what ends", () => {
-    expect(closeOthersDescription(all, [all[1], all[3]])).toBe("터미널 2, 4에서 실행 중인 작업(서버, 빌드 등)이 끝납니다.");
+    expect(closeOthersDescription(all, [all[1], all[3]])).toBe("터미널 2, 4에서 실행 중인 명령(서버, 빌드 등)이 끝납니다.");
   });
   it("mentions ended terminals only when running ones are closed too", () => {
     expect(closeOthersDescription(all, [all[1], all[2]])).toMatch(/종료된 터미널 1개도 함께/);
@@ -196,9 +196,9 @@ describe("closing one terminal", () => {
   });
 
   it("names the terminal and its folder in the confirmation", () => {
-    expect(closeTerminalDescription(2)).toBe("터미널 2에서 실행 중인 작업(서버, 빌드 등)이 끝납니다.");
-    expect(closeTerminalDescription(1, "web/src")).toBe("터미널 1 (web/src)에서 실행 중인 작업(서버, 빌드 등)이 끝납니다.");
-    expect(closeTerminalDescription(1, "")).toBe("터미널 1에서 실행 중인 작업(서버, 빌드 등)이 끝납니다.");
+    expect(closeTerminalDescription(2)).toBe("터미널 2에서 실행 중인 명령(서버, 빌드 등)이 끝납니다.");
+    expect(closeTerminalDescription(1, "web/src")).toBe("터미널 1 (web/src)에서 실행 중인 명령(서버, 빌드 등)이 끝납니다.");
+    expect(closeTerminalDescription(1, "")).toBe("터미널 1에서 실행 중인 명령(서버, 빌드 등)이 끝납니다.");
   });
 });
 

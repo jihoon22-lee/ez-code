@@ -23,13 +23,13 @@ export function Section({
 }) {
   return (
     <section aria-label={label ?? title} className={cn("min-w-0 rounded-xl border border-border bg-panel p-3 sm:p-4", className)}>
-      <div className="mb-3 flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+      <div className={cn("flex flex-wrap items-start justify-between gap-x-4 gap-y-2", Boolean(children) && "mb-3")}>
         <div className="min-w-0">
           <h2 className="flex items-center gap-1.5 text-[14px] font-semibold text-text">
             {title}
             {badge}
           </h2>
-          {sub && <p className="mt-0.5 text-[12px] text-faint">{sub}</p>}
+          {sub && <p className="mt-0.5 text-[12px] text-faint break-keep">{sub}</p>}
         </div>
         {actions}
       </div>

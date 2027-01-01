@@ -22,7 +22,7 @@ beforeEach(() => { reply = () => undefined; });
 const show = () => render(<ProviderManagerView />);
 const edit = () => get<HTMLTextAreaElement>("textarea");
 const last = () => useToasts.getState().items.at(-1);
-const challenge = () => Response.json({ message: "진행 중인 작업이 있습니다", confirmation: "confirm-fixture",
+const challenge = () => Response.json({ message: "영향을 받는 세션을 확인하세요.", confirmation: "confirm-fixture",
   affected: [{ project: "p", key: "k", title: "분석", reason: "질문" }] }, { status: 409 });
 
 it("keeps an explicitly cancelled restart pending until a new confirmation", async () => {

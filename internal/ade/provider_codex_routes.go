@@ -279,14 +279,14 @@ func (a *codexAdapter) routes() {
 }
 
 var codexModeNames = map[string]string{
-	codexDefault: "기본", codexPlan: "계획", codexReadOnly: "읽기 전용", codexWorkspace: "작업 폴더 쓰기",
+	codexDefault: "기본", codexPlan: "계획", codexReadOnly: "읽기 전용", codexWorkspace: "작업 경로 쓰기",
 }
 
 var codexModeEffects = map[string]string{
 	codexDefault:   "Codex 설정에 정한 샌드박스와 승인 방식을 따릅니다.",
 	codexPlan:      "코드를 바꾸기 전에 계획을 세웁니다. 샌드박스는 Codex 설정을 따르고, 승인은 직접 합니다.",
 	codexReadOnly:  "파일을 읽기만 합니다. 쓰기와 네트워크가 필요한 명령은 먼저 묻습니다.",
-	codexWorkspace: "작업 폴더의 파일을 묻지 않고 고칩니다. 그 밖의 쓰기와 네트워크가 필요한 명령은 먼저 묻습니다.",
+	codexWorkspace: "작업 경로의 파일을 묻지 않고 고칩니다. 그 밖의 쓰기와 네트워크가 필요한 명령은 먼저 묻습니다.",
 }
 
 func (a *codexAdapter) session(w http.ResponseWriter, r *http.Request) *codexThread {

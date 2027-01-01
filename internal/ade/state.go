@@ -820,7 +820,7 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 	}
 	if strict && len(lock.changed) != 0 {
 		s.mu.Unlock()
-		return fmt.Errorf("작업 상태가 변경되어 다시 확인해야 합니다")
+		return fmt.Errorf("실행 상태가 변경되어 다시 확인해야 합니다")
 	}
 	seen, missed := map[string]bool{}, false
 	for _, v := range list {
@@ -833,7 +833,7 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 		if !s.importAllows(p.workspaceID, p.ID, id) {
 			if strict && (executing(active[id]) || pending[id].Permissions+pending[id].Questions > 0) {
 				s.mu.Unlock()
-				return errors.New("연결하지 않은 Native 세션의 작업이 진행 중입니다.")
+				return errors.New("연결하지 않은 Native 세션이 실행 중입니다.")
 			}
 			continue
 		}

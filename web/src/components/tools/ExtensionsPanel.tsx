@@ -244,7 +244,7 @@ function ProviderExtensions({
       off: [`${name} 서버를 끌까요?`, "끄기"],
       edit: [`${name} 서버 설정을 바꿀까요?`, "바꾸기"],
     }[action];
-    return impact.ask(title, "아래 세션이 이 서버의 도구를 쓰고 있을 수 있습니다. 진행하면 실행 중인 작업의 도구 호출이 실패할 수 있습니다.", label);
+    return impact.ask(title, "아래 세션이 이 서버의 도구를 쓰고 있을 수 있습니다. 진행하면 실행 중인 도구 호출이 실패할 수 있습니다.", label);
   };
 
   async function toggle(name: string, enabled: boolean) {
@@ -268,7 +268,7 @@ function ProviderExtensions({
       const res = await postWithConfirmation<{ apply?: ApplyResult }>(
         providerPath(providerId, "extensions", "apply"),
         { epoch: provider.epoch },
-        impact.ask("지금 적용할까요?", "다시 불러오면 아래 세션이 기다리는 승인·질문 요청이 취소됩니다. 실행 중인 작업은 계속됩니다.", "승인 요청을 취소하고 적용"),
+        impact.ask("지금 적용할까요?", "다시 불러오면 아래 세션이 기다리는 승인·질문 요청이 취소됩니다. 실행은 계속됩니다.", "승인 요청을 취소하고 적용"),
       );
       if (res) afterSave(providerId, "변경 사항을", res.apply);
     } catch (err) {
@@ -285,7 +285,7 @@ function ProviderExtensions({
       const res = await postWithConfirmation(
         providerPath(selectedId, "restart"),
         { epoch: provider.epoch },
-        impact.ask(`${provider.name}을(를) 다시 시작할까요?`, "아래 작업이 중단되거나 응답을 기다리던 요청이 사라질 수 있습니다.", "다시 시작"),
+        impact.ask(`${provider.name}을(를) 다시 시작할까요?`, "아래 실행이 중단되거나 응답을 기다리던 요청이 사라질 수 있습니다.", "다시 시작"),
       );
       if (res !== null) {
         toast(`${provider.name}을(를) 다시 시작했습니다`, "success");

@@ -292,7 +292,7 @@ it("never deletes after a failed impact check or cancellation", async () => {
   expect(dialog.textContent).toContain("다시 조회");
   handle = ({ url }) => url.endsWith("/delete-impact") ? { affected: [], confirmation: "ready" } : undefined;
   await click("다시 확인");
-  expect(dialog.textContent).toContain("영향을 받는 작업이 없습니다");
+  expect(dialog.textContent).toContain("영향을 받는 세션이 없습니다");
   await click(button("취소", dialog));
   expect(writes()).toHaveLength(0);
 });

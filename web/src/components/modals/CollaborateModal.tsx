@@ -29,7 +29,7 @@ interface Opening {
 
 function messageFor(action: CollabAction, instruction: string, context: string) {
   const defaults = {
-    review: "현재 워크스페이스의 Git 변경 사항을 읽기 전용으로 리뷰해 줘. 버그와 회귀 위험을 우선순위별로 정리해 줘.",
+    review: "이 작업 경로의 Git 변경 사항을 읽기 전용으로 리뷰해 줘. 버그와 회귀 위험을 우선순위별로 정리해 줘.",
     worktree: "이 Git Worktree에서 요청한 변경 작업을 진행하고 테스트를 실행해 줘.",
     compare: "원래 세션과 같은 주제의 대안적 해법을 비교해 줘.",
     handoff: "현재 작업 경로와 변경 내역을 확인하고 진행하던 작업을 이어서 마무리해 줘.",
@@ -133,7 +133,7 @@ function Collaboration({ session }: { session: Session }) {
     }
     if (!current()) return;
     assertSessionStore(session.key, source);
-    const titles = { review: "리뷰", compare: "비교", handoff: "이어가기", worktree: `워크트리 ${branchName.trim() || "병렬"}` };
+    const titles = { review: "리뷰", compare: "비교", handoff: "이어가기", worktree: `Worktree ${branchName.trim() || "병렬"}` };
     return {
       message, send, scope, source, epoch: provider.epoch, generation,
       body: {
@@ -218,7 +218,7 @@ function Collaboration({ session }: { session: Session }) {
     { id: "review", label: "Git 변경 리뷰", desc: "도구 실행을 차단하고 현재 Git diff를 전달", icon: <SearchCode size={14} /> },
     { id: "compare", label: "같은 질문 비교", desc: "다른 모델에 같은 질문을 보내 비교", icon: <GitCompareArrows size={14} /> },
     { id: "handoff", label: "세션 이어가기", desc: "다른 Provider로 작업을 인계", icon: <MessageSquareShare size={14} /> },
-    { id: "worktree", label: "워크트리 병렬 작업", desc: "별도 브랜치 Worktree에서 독립 실행", icon: <GitBranch size={14} /> },
+    { id: "worktree", label: "Worktree 병렬 작업", desc: "별도 브랜치 Worktree에서 독립 실행", icon: <GitBranch size={14} /> },
   ];
 
   return (

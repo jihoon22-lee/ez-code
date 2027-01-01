@@ -6,7 +6,7 @@ ez-code runs your installed official agent CLIs directly. It never creates a log
 
 ## Auto-Detection via Onboarding
 
-1. Open **All Projects → Quick Setup** (or **Settings → Manage Providers → + Add Provider**).
+1. Open **All Projects → Quick Setup** (or **Settings → Agents → Manage Providers → + Add Provider**).
 2. `GET /api/onboarding/detect` checks read-only `--version` output for `opencode`, `claude`, `codex`, `pi`, `omp`, `agy`, and `gemini`.
 3. Register any detected CLI with one click.
 

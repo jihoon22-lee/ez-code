@@ -114,9 +114,9 @@ it("distinguishes missing support and rechecks real blockers explicitly", async 
   expect(text()).toContain("지원하지 않습니다");
   answer = () => info;
   await click("다시 시도");
-  answer = () => ({ ...info, ready: false, blockers: ["활성 작업"] });
+  answer = () => ({ ...info, ready: false, blockers: ["Pi · 배포 준비 · 실행 중"] });
   await click("교체 준비 상태 확인");
-  expect(text()).toContain("활성 작업");
+  expect(text()).toContain("Pi · 배포 준비 · 실행 중");
 });
 
 it("cannot overwrite a replacement in progress after a stale switch", async () => {

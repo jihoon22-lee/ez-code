@@ -35,7 +35,6 @@ import { Segmented } from "../usage/controls";
 import { Field, Section, toneOfLevel, toneOfLifecycle, Until, When } from "./parts";
 import { NativeEventsSection } from "./NativeEventsSection";
 import { StoreSection } from "./StoreSection";
-import { TelemetrySection } from "./TelemetrySection";
 import { diagnosticsLoader, useDiagnostics, useNow } from "./use-diagnostics";
 
 const ProviderCompatibilityModal = lazy(() => import("../modals/ProviderCompatibilityModal"));
@@ -75,7 +74,7 @@ export function DiagnosticsView() {
         <EmptyState
           icon={<Stethoscope size={18} />}
           title="이 Daemon은 진단 화면을 지원하지 않습니다"
-          description="실행 중인 작업이 끝난 뒤 Daemon을 업데이트하면 진단 정보를 볼 수 있습니다."
+          description="실행 중인 세션이 끝난 뒤 Daemon을 업데이트하면 진단 정보를 볼 수 있습니다."
           action={
             <Button variant="primary" onClick={openOverview}>
               전체 프로젝트로 이동
@@ -132,7 +131,6 @@ export function DiagnosticsView() {
           <NativeEventsSection events={data.nativeEvents} now={daemonClock} desktop={isDesktop} />
         )}
         {hasStoreStatus(features) && data.store && <StoreSection store={data.store} now={daemonClock} onMade={retry} />}
-        <TelemetrySection status={data.telemetry} now={daemonClock} onSaved={retry} />
       </div>
     );
   }
@@ -244,7 +242,7 @@ function SummarySection({ data, now }: { data: Diagnostics; now: number }) {
             value={count(permissions + questions)}
             sub={`권한 ${count(permissions)} · 질문 ${count(questions)}${activity.surfaceInput ? " · 화면 입력 대기" : ""}`}
           />
-          <Tile label="작업" value={count(activity.jobs)} sub="실행 중인 백그라운드 작업" />
+          <Tile label="백그라운드 작업" value={count(activity.jobs)} sub="실행 중" />
           <Tile
             label="대기열"
             value={queue.unreadable ? "읽지 못함" : count(queue.total)}

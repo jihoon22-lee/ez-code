@@ -7,7 +7,7 @@
 | `Ez-Error` Code | Cause | Recommended Fix |
 |---|---|---|
 | `provider-offline` | The selected Provider process is stopped. | Open **Manage Providers** and start the Provider. |
-| `update-draining` | Daemon is in Drain mode preparing for an upgrade. | Finish the upgrade (`./scripts/dev release switch <ver> --drain`) or turn off Drain mode in **Settings → App Version · Updates**. |
+| `update-draining` | Daemon is in Drain mode preparing for an upgrade. | Finish the upgrade (`./scripts/dev release switch <ver> --drain`) or turn off Drain mode in **Settings → App**. |
 | `update-held` | A release switch is actively holding the Daemon. | Wait a few seconds and refresh the browser. |
 | `budget-auto-paused` | Daily or monthly personal spend budget reached 100%. | Adjust caps in **Usage → Budget Settings**; manual prompts remain allowed. |
 | `git-conflict` | A conflict file changed on disk while resolving. | Reload the file in the 3-Way Conflict Resolver and save again. |
@@ -18,7 +18,7 @@
 ## Detached Terminals & Daemon Restarts
 
 - On Linux, interactive workspace terminals run inside a detached `pty-host` child process so running shells survive Daemon upgrades.
-- Check live terminal status and Daemon readiness in **Settings → App Version · Updates** or **Diagnostics**.
+- Check live terminal status and Daemon readiness in **Settings → App** or **Diagnostics**.
 
 ## SQLite Health & Automatic Backups
 

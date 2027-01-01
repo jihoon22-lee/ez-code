@@ -393,7 +393,7 @@ type registration struct {
 
 // errWideProjectDirectory refuses a path that takes in far more than one
 // project until the user confirms it (codeProjectPathWide).
-var errWideProjectDirectory = errors.New("홈 폴더, 그 상위 폴더 또는 시스템 폴더 전체를 등록하려고 합니다. 이 경로 아래 모든 파일이 Project의 범위가 됩니다. 그대로 등록하려면 확인하세요.")
+var errWideProjectDirectory = errors.New("홈 폴더, 그 상위 폴더 또는 시스템 폴더 전체를 등록하려고 합니다. 이 경로 아래 모든 파일이 프로젝트의 범위가 됩니다. 그대로 등록하려면 확인하세요.")
 
 // accountsFile lists the accounts of the system and their homes.
 var accountsFile = "/etc/passwd"

@@ -2,6 +2,7 @@
 // one of which asks for a permission and one of which asks a question. It is
 // made up, and it stays as it is: the numbers of two releases can only be
 // compared while they look at the same work.
+import type { TelemetrySettings } from "../src/lib/diagnostics";
 import type { AttentionItem, Message, Project, ProgressSummary, Provider, Session, StateSnapshot } from "../src/lib/types";
 import type { ProjectWork, TaskRow } from "../src/lib/wire.gen";
 import { usageReply } from "./usage-fixture";
@@ -191,6 +192,7 @@ export function screenReply(world: ScreenWorld, url: URL): unknown {
   if (path === "/api/integrations/bench/status") return { state: "disabled", enabled: false, port: 0 };
   if (path === "/api/boundary/saved") return { providers: [], grants: [] };
   if (path === "/api/usage/summary" || path === "/api/usage/sessions") return usageReply(world, url);
+  if (path === "/api/telemetry") return { enabled: false, experimental: true, endpoint: "", headers: [], since: 0 } satisfies TelemetrySettings;
   if (path === "/api/usage/budget/status") return { scope: url.searchParams.get("scope") || "global", state: "ok", autoPaused: false };
   if (path === "/api/surfaces/status") return { document: { kind: "panel", layout: "column", title: "전체 상태", blocks: [], fallback: "" }, targets: {}, revision: 1, projects: {} };
   if (about("messages")) return { epoch: EPOCH, revision: 1, messages: world.messages };

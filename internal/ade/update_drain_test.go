@@ -163,7 +163,7 @@ func TestBrowserPauseCannotOverrideAnUpdate(t *testing.T) {
 		post(pause, obj{"enabled": enabled}, 409)
 	}
 	post("/ipc/update/admission", obj{"action": "freeze", "token": strings.Repeat("b", 64)}, 409)
-	if !strings.Contains(post("/api/sessions", obj{}, 503), "교체 절차") {
+	if !strings.Contains(post("/api/sessions", obj{}, 503), "교체가 끝난 뒤") {
 		t.Fatal("controller's drain")
 	}
 	post("/ipc/update/drain", obj{"action": "stop", "token": token}, 204)

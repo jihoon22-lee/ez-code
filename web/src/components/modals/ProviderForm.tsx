@@ -231,8 +231,8 @@ function Fields({ target, onClose }: { target: Provider | null; onClose: () => v
           <Switch
             checked={form.enableProjectConfig}
             onChange={(enableProjectConfig) => set({ enableProjectConfig })}
-            label="프로젝트 설정 (opencode.json · MCP) 허용"
-            description="각 프로젝트 루트의 opencode.json, MCP 서버, 플러그인 설정을 활성화합니다."
+            label="저장소의 설정 파일 읽기"
+            description="작업 경로의 opencode.json 같은 설정 파일에 적힌 MCP 서버, 플러그인, 권한 규칙을 씁니다."
           />
         )}
         {!target && openCode && (

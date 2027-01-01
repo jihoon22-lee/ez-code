@@ -88,7 +88,7 @@ func TestGatewayRequiresTheFeaturesTheWebDoesNotCheck(t *testing.T) {
 			go server.Serve(listener)
 			defer server.Close()
 			err = CheckIPC(context.Background())
-			want := "Daemon에 " + feature + " 기능이 없습니다. 활성 작업 종료 후 업데이트하세요."
+			want := "Daemon에 " + feature + " 기능이 없습니다. 실행 중인 세션이 끝난 뒤 업데이트하세요."
 			if err == nil || err.Error() != want {
 				t.Fatalf("a Daemon without %s: handshake returned %v, want %q", feature, err, want)
 			}

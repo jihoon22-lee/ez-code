@@ -58,7 +58,7 @@ export function queueItemView(item: QueueItem, ctx: QueueContext): QueueItemView
           : item.reason === "workspace"
             ? "이 세션의 작업 경로를 확인할 수 없어 보내지 못했습니다. 작업 경로 등록을 확인한 뒤 편집해서 다시 보내거나 삭제하세요."
             : item.reason === "scope"
-              ? "이 세션에 Project 경계 규칙을 적용했는지 확인하지 못해 보내지 않았습니다. Provider 상태를 확인한 뒤 편집해서 다시 보내거나 삭제하세요."
+              ? "이 세션에 프로젝트 경계 규칙을 적용했는지 확인하지 못해 보내지 않았습니다. Provider 상태를 확인한 뒤 편집해서 다시 보내거나 삭제하세요."
               : "전달하지 못했습니다. 편집해서 다시 보내거나 삭제하세요.",
       canResume: false,
       canEdit: true,

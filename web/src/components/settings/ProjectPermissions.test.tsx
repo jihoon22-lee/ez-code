@@ -251,11 +251,11 @@ it("says what of the rules does not hold at a running Provider, and nothing abou
   list = nothing;
   useAppStore.setState({ providers: [
     scoped("one", "관리형", "applied"),
-    scoped("two", "외부", "open", {}, "저장된 ‘계속 허용’이 다른 Project의 경로를 열어 두었습니다."),
+    scoped("two", "외부", "open", {}, "저장된 ‘계속 허용’이 다른 프로젝트의 경로를 열어 두었습니다."),
     scoped("off", "정지", "unverified", { lifecycle: "stopped" }),
   ] });
   await show();
-  expect(checks()!.textContent).toBe("다른 프로젝트인지 알아내는 방법외부프로젝트 경계 규칙 저장된 허용으로 열림 · 저장된 ‘계속 허용’이 다른 Project의 경로를 열어 두었습니다.");
+  expect(checks()!.textContent).toBe("다른 프로젝트인지 알아내는 방법외부프로젝트 경계 규칙 저장된 허용으로 열림 · 저장된 ‘계속 허용’이 다른 프로젝트의 경로를 열어 두었습니다.");
   const external = scoped("ext", "사내", "unverified", {}, "비고정 배포 파일입니다.");
   external.capabilities = { ...external.capabilities, verifiedDistribution: false };
   act(() => useAppStore.setState({ providers: [external] }));

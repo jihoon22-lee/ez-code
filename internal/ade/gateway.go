@@ -455,12 +455,12 @@ func checkIPC(ctx context.Context, tr *http.Transport) error {
 	if err == nil && res.StatusCode == http.StatusOK && hello.Version == ipcVersion {
 		for _, feature := range gatewayFeatures {
 			if !slices.Contains(hello.Features, feature) {
-				return fmt.Errorf("Daemon에 %s 기능이 없습니다. 활성 작업 종료 후 업데이트하세요.", feature)
+				return fmt.Errorf("Daemon에 %s 기능이 없습니다. 실행 중인 세션이 끝난 뒤 업데이트하세요.", feature)
 			}
 		}
 		return nil
 	}
-	return errors.New("호환되지 않는 Daemon입니다. 활성 작업 종료 후 Daemon을 업데이트하세요.")
+	return errors.New("호환되지 않는 Daemon입니다. 실행 중인 세션이 끝난 뒤 Daemon을 업데이트하세요.")
 }
 func CheckIPC(ctx context.Context) error {
 	if _, err := instanceRoot(); err != nil {

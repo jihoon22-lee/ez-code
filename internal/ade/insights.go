@@ -154,7 +154,7 @@ func (s *State) sessionInsight(w http.ResponseWriter, r *http.Request) {
 	var plan sessionPlan
 	switch kind {
 	case "collaboration":
-		table = insightTable{title: "세션 협업", columns: []string{"목표", "Provider", "작업 상태"}, empty: "이 세션에 연결된 협업 작업이 없습니다."}
+		table = insightTable{title: "세션 협업", columns: []string{"목표", "Provider", "상태"}, empty: "이 세션에 연결된 협업이 없습니다."}
 	case "usage":
 		if !online || !p.manageSessions {
 			http.Error(w, "Native 사용량을 조회할 수 없습니다.", http.StatusConflict)

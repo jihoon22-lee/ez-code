@@ -196,7 +196,7 @@ function Panel({ session, summary, children }: { session: Session; summary: Prog
         </Section>
       )}
       {files.length > 0 && (
-        <Section title={`이번 작업이 고친 파일 ${summary.files ?? files.length}`}>
+        <Section title={`이번 실행에서 고친 파일 ${summary.files ?? files.length}`}>
           {files.slice(0, FILES).map((file) => (
             <div key={file} className="flex text-dim">
               <Target doing={{ target: file, file: true }} />

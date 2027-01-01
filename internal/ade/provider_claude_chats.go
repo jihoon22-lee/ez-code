@@ -408,9 +408,9 @@ func (a *claudeAdapter) sync(c *claudeChat) error {
 // a question. Called with a.mu held.
 func (a *claudeAdapter) toldFolder(c *claudeChat) {
 	if to := c.log.moved; resolveExistingPath(to) != resolveExistingPath(c.dir) {
-		a.notice(c, "warning", "이 세션은 이제 Workspace 폴더가 아니라 ‘"+visibleText(to)+"’에서 작업합니다. Claude Code가 Git Worktree로 옮겼습니다.")
+		a.notice(c, "warning", "이 세션은 이제 등록한 작업 경로가 아니라 ‘"+visibleText(to)+"’에서 작업합니다. Claude Code가 Git Worktree로 옮겼습니다.")
 	} else {
-		a.notice(c, "info", "이 세션은 다시 Workspace 폴더에서 작업합니다.")
+		a.notice(c, "info", "이 세션은 다시 등록한 작업 경로에서 작업합니다.")
 	}
 }
 

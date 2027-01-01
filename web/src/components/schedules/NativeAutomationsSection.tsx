@@ -146,7 +146,7 @@ export function NativeAutomationsSection({
           </Select>
           {workspaces.length > 1 && (
             <Select
-              aria-label="워크스페이스 선택"
+              aria-label="작업 경로 선택"
               value={workspaceId}
               onChange={(e) => setWorkspaceId(e.target.value)}
               className="h-8 text-[12px] w-auto min-w-[140px] max-w-full"

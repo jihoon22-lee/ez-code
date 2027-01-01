@@ -1136,7 +1136,7 @@ func TestRealClaudeKeepsSessionsThatMoveOrWait(t *testing.T) {
 	c.run(sid, "msg_0000000000000000000000000a", "RUN hello")
 	waits, copied := c.create("acceptEdits", "anthropic/sonnet"), c.fork(sid)
 
-	const moved = "이 세션은 이제 Workspace 폴더가 아니라 ‘"
+	const moved = "이 세션은 이제 등록한 작업 경로가 아니라 ‘"
 	turns := func() (n int) {
 		t.Helper()
 		for _, line := range strings.Split(claudeOutline(c.messages(sid)), "\n") {

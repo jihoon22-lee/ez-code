@@ -53,7 +53,7 @@ func statusLabel(value, empty string, limit int) string {
 }
 
 func (r statusRow) text() string {
-	parts := []string{statusLabel(r.project, "Project 없음", 240)}
+	parts := []string{statusLabel(r.project, "프로젝트 없음", 240)}
 	for _, count := range []struct {
 		label string
 		n     int

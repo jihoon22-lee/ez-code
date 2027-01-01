@@ -100,7 +100,7 @@ export const koMessages = {
   // The settings of a Project
   "project.holds": "연결한 모든 기기에 적용됩니다.",
   "project.gone": "등록된 프로젝트가 아닙니다",
-  "project.gone.detail": "그사이 등록이 해제됐습니다. 작업 폴더와 대화 이력은 그대로 있습니다.",
+  "project.gone.detail": "그사이 등록이 해제됐습니다. 파일과 대화 이력은 그대로 있습니다.",
   "project.part.basic": "기본",
   "project.part.basic.about": "이름, 즐겨찾기, 새 세션의 기본값, 예산",
   "project.part.paths": "작업 경로",

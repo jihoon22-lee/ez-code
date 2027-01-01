@@ -386,7 +386,7 @@ func deferredRun(detail string) *scheduleOutcome {
 
 // scheduleScopeFailure is the record of a run whose session's Project
 // boundary rules could not be verified.
-const scheduleScopeFailure = "세션에 Project 경계 규칙을 적용했는지 확인하지 못해 실행하지 못했습니다."
+const scheduleScopeFailure = "세션에 프로젝트 경계 규칙을 적용했는지 확인하지 못해 실행하지 못했습니다."
 
 func failedRun(detail string) *scheduleOutcome {
 	return &scheduleOutcome{status: runFailed, detail: detail, code: http.StatusConflict}

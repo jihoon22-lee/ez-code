@@ -102,7 +102,7 @@ export const enMessages: MessageCatalog = {
   // The settings of a Project
   "project.holds": "These hold for all connected devices.",
   "project.gone": "This project is not registered",
-  "project.gone.detail": "It was unregistered in the meantime. Its folders and the conversations are still there.",
+  "project.gone.detail": "It was unregistered in the meantime. Its files and the conversations are still there.",
   "project.part.basic": "General",
   "project.part.basic.about": "Name, favorite, defaults of new sessions, budget",
   "project.part.paths": "Folders",

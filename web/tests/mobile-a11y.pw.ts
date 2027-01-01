@@ -295,7 +295,7 @@ test.describe("터치로 비활성 탭 조작", () => {
     await expect(strip.getByRole("button")).toHaveCount(0);
     const current = strip.getByRole("tab", { name: /Session alpha/ });
     await expect(current).toHaveAttribute("aria-selected", "true");
-    await page.getByRole("button", { name: "Session beta 탭 작업" }).tap();
+    await page.getByRole("button", { name: "Session beta 탭 메뉴" }).tap();
     await page.getByRole("menuitem", { name: "탭 닫기", exact: true }).tap();
     await expect(strip.getByRole("tab", { name: /Session beta/ })).toHaveCount(0);
     await expect(current).toHaveAttribute("aria-selected", "true");

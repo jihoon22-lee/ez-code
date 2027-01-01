@@ -12,6 +12,12 @@ const GONE: [word: RegExp, now: string][] = [
   [/확인할 (완료|세션)/, GROUP_LABEL.done],
   [/전체 (프로젝트 )?개요/, "전체 프로젝트"],
   [/ez-code 작업 (완료|실패)/, "ez-code 실행 완료, ez-code 실행 실패"],
+  // 작업 is what the user writes down and hands out (store/work.ts), not a run.
+  [/(활성|(실행|진행) 중인|영향(을 )?받는) 작업(?! 경로)/, "실행 중인 세션"],
+  [/새 작업(을 (일시|받)|이 일시| 일시)/, "새 실행"],
+  [/워크스페이스/, "작업 경로"],
+  [/워크트리/, "Worktree"],
+  [/(?<![A-Za-z.])(Project|Workspace)[^A-Za-z<>(){}[\]=.;,"'`:?]*[가-힣]|[가-힣][^A-Za-z<>(){}=;"'`:?]*(Project|Workspace)(?![A-Za-z])/, "프로젝트, 작업 경로"],
 ];
 
 /** Texts that still have an old name, counted. */

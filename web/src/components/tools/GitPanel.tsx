@@ -27,7 +27,7 @@ import { cn } from "../../lib/utils";
 import { streamBus, useAppStore } from "../../store/app-store";
 import { workspaceFlow } from "../../store/flow";
 import { toast } from "../../store/toast-store";
-import { useWorkspaceGit, workspaceGit, type GitChange } from "../../store/workspace-git";
+import { CHANGE_WORDS, useWorkspaceGit, workspaceGit, type GitChange } from "../../store/workspace-git";
 import { useUI } from "../../store/ui-store";
 import { ActionMenu, ContextMenuArea, type MenuSource } from "../../ui/action-menu";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
@@ -144,10 +144,10 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
           method: "POST",
           body: { action: "pull" },
         });
-        toast("최신 변경을 받았습니다 (pull)", "success");
+        toast("원격 변경을 받았습니다", "success");
         await workspaceGit.reload(workspace);
       } catch (err) {
-        reportFailure("Git pull 실패", err);
+        reportFailure("원격 변경을 받지 못했습니다", err);
       }
     });
   }
@@ -565,16 +565,16 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
                 <Plus size={12} />
               </Button>
             )}
-            <Button size="xs" variant="ghost" title="Pull (--ff-only)" disabled={remoteBusy !== ""} onClick={() => void pull()}>
+            <Button size="xs" variant="ghost" title="원격 변경 받기 (pull --ff-only)" disabled={remoteBusy !== ""} onClick={() => void pull()}>
               <Download size={12} />
             </Button>
-            <Button size="xs" variant="ghost" title="Push" disabled={remoteBusy !== ""} onClick={() => void pushCommits(workspaceId)}>
+            <Button size="xs" variant="ghost" title="원격으로 푸시" disabled={remoteBusy !== ""} onClick={() => void pushCommits(workspaceId)}>
               <Upload size={12} />
             </Button>
             <Button
               size="xs"
               variant={stashOpen ? "secondary" : "ghost"}
-              title="Stash 관리"
+              title="스태시 관리"
               onClick={() => {
                 const next = !stashOpen;
                 setStashOpen(next);
@@ -1071,7 +1071,7 @@ function ChangeRow({
         {change.path}
       </button>
       <span className="relative shrink-0 pl-1.5 h-full flex items-center">
-        <span className="font-mono text-faint pointer-fine:group-hover/change:invisible group-has-[[data-change-action]:focus-visible]/change:invisible">{change.status}</span>
+        <span className="text-faint pointer-fine:group-hover/change:invisible group-has-[[data-change-action]:focus-visible]/change:invisible">{CHANGE_WORDS[change.status] ?? change.status}</span>
         {/* In the place of that word while the row is pointed at or one of them has the focus. */}
         <span className="pointer-coarse:hidden absolute right-0 inset-y-0 flex items-center">
           {onDiscard && (

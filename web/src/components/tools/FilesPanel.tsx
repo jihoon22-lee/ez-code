@@ -1533,7 +1533,7 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
         open={Boolean(deleteTarget)}
         onOpenChange={(o) => { if (!o) setDeleteTarget(null); }}
         title="파일 / 폴더 삭제"
-        description={`"${deleteTarget?.path ?? ""}" 항목을 워크스페이스에서 영구 삭제합니다.${
+        description={`"${deleteTarget?.path ?? ""}" 항목을 작업 경로에서 영구 삭제합니다.${
           deleteEdits.length > 0
             ? `\n\n편집 중인 저장하지 않은 변경도 사라집니다 (${deleteEdits.length}개).\n${deleteEdits.map((item) => item.path).join("\n")}`
             : ""

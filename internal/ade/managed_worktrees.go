@@ -885,7 +885,7 @@ func (t *worktreeService) change(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	for _, ws := range []Workspace{source, child} {
 		if t.workspaceBusy(pr.ID, ws.ID) {
-			http.Error(w, "작업·응답 대기·터미널·명령을 종료한 뒤 다시 시도하세요.", http.StatusConflict)
+			http.Error(w, "실행 중인 세션, 응답 대기, 터미널, 명령을 모두 끝낸 뒤 다시 시도하세요.", http.StatusConflict)
 			return
 		}
 	}

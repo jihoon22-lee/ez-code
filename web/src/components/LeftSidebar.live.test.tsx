@@ -216,7 +216,7 @@ it("shows why an active project cannot be removed", async () => {
   await show();
   const remove = await menu(team.name, "등록 해제");
   expect(remove.getAttribute("aria-disabled")).toBe("true");
-  expect(remove.textContent).toContain("실행 중인 작업");
+  expect(remove.textContent).toContain("실행 중인 세션");
   expect(writes()).toHaveLength(0);
 });
 

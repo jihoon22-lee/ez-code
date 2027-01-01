@@ -304,12 +304,12 @@
         },
         {
           "id": "projectScope",
-          "label": "다른 Project 접근 경계 규칙",
+          "label": "다른 프로젝트 접근 경계 규칙",
           "category": "security",
           "sinceVersion": "2.2.5",
           "detection": "security_boundary",
           "requiresContract": "permissions",
-          "description": "다른 등록 Project 경로 접근 시 명시적 허락을 요구하는 세션 규칙 강제"
+          "description": "등록된 다른 프로젝트 경로 접근 시 명시적 허락을 요구하는 세션 규칙 강제"
         }
       ],
       "timeline": [
@@ -391,7 +391,7 @@
         "latestVerified": "1.12.0",
         "maxMajorExclusive": 2
       },
-      "securityBoundaryPolicy": "Pi는 스스로 승인을 묻지 않아 다른 Project를 쓰기 전에 묻지 않습니다. 사용자의 Pi 확장이 확인을 요청하면 그 글에 나온 다른 Project를 카드에 표시합니다. 읽기 전용 리뷰는 격리된 CLI 워커 인자(읽기 전용 도구 정책)로 적용합니다.",
+      "securityBoundaryPolicy": "Pi는 스스로 승인을 묻지 않아 다른 프로젝트를 쓰기 전에 묻지 않습니다. 사용자의 Pi 확장이 확인을 요청하면 그 글에 나온 다른 프로젝트를 카드에 표시합니다. 읽기 전용 리뷰는 격리된 CLI 워커 인자(읽기 전용 도구 정책)로 적용합니다.",
       "anchors": [
         {
           "version": "1.10.0",
@@ -788,7 +788,7 @@
         "latestVerified": "2.1.357",
         "maxMajorExclusive": 3
       },
-      "securityBoundaryPolicy": "저장소 .claude/·.mcp.json 신뢰를 별도로 묻고, 사용자가 허락하지 않은 다른 Project의 경로에는 승인을 요구합니다. 2.1.357에서 적용을 확인했으며, 지원 범위(>= 2.1.357, < 3.0.0) 내 최신 버전은 시작 프로브 통과 시 일반 기능을 자동 활성화하고 프로젝트 경계는 미검증 안내로 구분합니다.",
+      "securityBoundaryPolicy": "저장소 .claude/·.mcp.json 신뢰를 별도로 묻고, 사용자가 허락하지 않은 다른 프로젝트의 경로에는 승인을 요구합니다. 2.1.357에서 적용을 확인했으며, 지원 범위(>= 2.1.357, < 3.0.0) 내 최신 버전은 시작 프로브 통과 시 일반 기능을 자동 활성화하고 프로젝트 경계는 미검증 안내로 구분합니다.",
       "anchors": [
         {
           "version": "2.1.357",
@@ -873,11 +873,11 @@
         },
         {
           "id": "projectScope",
-          "label": "저장소 신뢰 · 다른 Project 경로 승인",
+          "label": "저장소 신뢰 · 다른 프로젝트 경로 승인",
           "category": "security",
           "sinceVersion": "2.1.357",
           "detection": "security_boundary",
-          "description": ".claude/·.mcp.json 별도 신뢰 질문과 다른 Project 경로 접근 승인(검증 앵커에서 적용 확인). 명령이 시작하는 폴더는 ez-code가 등록한 Hook으로 확인"
+          "description": ".claude/·.mcp.json 별도 신뢰 질문과 다른 프로젝트 경로 접근 승인(검증 앵커에서 적용 확인). 명령이 시작하는 폴더는 ez-code가 등록한 Hook으로 확인"
         }
       ],
       "timeline": [

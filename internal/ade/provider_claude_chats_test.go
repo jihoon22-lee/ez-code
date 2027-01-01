@@ -520,7 +520,7 @@ func TestClaudeIsTrustedByAnAnswerOfItsOwn(t *testing.T) {
 	above := register("above", true)
 	below := register("above/below", true)
 	answer(below, `{"configTrustClaude":true}`)
-	refused("below a repository without the answer", below, "Project("+above.Name+")")
+	refused("below a repository without the answer", below, "프로젝트 ‘"+above.Name+"’")
 
 	// The answers are there after a restart. A folder that is registered anew
 	// is asked about anew.

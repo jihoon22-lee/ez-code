@@ -184,7 +184,7 @@ test("확장 탭에서 MCP 서버와 스킬을 추가·확인·삭제하고 외�
       return route.fulfill({
         status: 409,
         json: {
-          message: "영향을 받는 작업을 확인하세요.",
+          message: "영향을 받는 세션을 확인하세요.",
           confirmation: "stub-token",
           affected: [{ project: project.id, title: "배포 스크립트 검토", key: "stub", reason: "승인 대기" }],
         },

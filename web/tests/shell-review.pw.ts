@@ -112,7 +112,7 @@ test("v0.4.0 3-pane cockpit handles multi-project dual-V2 sessions, files, Git, 
   const source = page.locator(`[data-session-key="${s1.key}"]`);
   await sessionMenu(source, "협업", "세션 이어가기");
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: /워크트리 병렬 작업/ }).click();
+  await dialog.getByRole("button", { name: /Worktree 병렬 작업/ }).click();
   await dialog.getByPlaceholder("feat/my-experiment").fill("feat/review-scope");
   const childResponse = page.waitForResponse(r => new URL(r.url()).pathname === "/api/sessions" && r.request().method() === "POST");
   await dialog.getByRole("button", { name: "초안 열기" }).click();

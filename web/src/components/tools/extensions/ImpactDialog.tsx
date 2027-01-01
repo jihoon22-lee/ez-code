@@ -61,7 +61,7 @@ export function useImpactDialog() {
 
 export function AffectedSessions({ rows }: { rows: ImpactItem[] }) {
   return (
-    <ul className="space-y-1.5" aria-label="영향을 받는 작업">
+    <ul className="space-y-1.5" aria-label="영향을 받는 세션">
       {rows.map((item, i) => (
         <li key={`${item.key ?? item.title}-${i}`} className="flex items-start justify-between gap-3 rounded-md border border-border bg-panel2/60 px-2.5 py-2">
           <span className="min-w-0">

@@ -1808,7 +1808,7 @@ export function ChatPane({
       <ConfirmDialog
         open={Boolean(restoreTarget)}
         onOpenChange={(o) => { if (!o) setRestoreTarget(null); }}
-        title="이 턴 이전 상태로 워크스페이스 복원"
+        title="이 턴 이전 상태로 파일 복원"
         description={restoreConfirmText(restoreTarget?.label ?? "")}
         confirmLabel="이 시점으로 복원"
         danger

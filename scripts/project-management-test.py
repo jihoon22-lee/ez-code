@@ -102,12 +102,12 @@ def main():
     scope = {"provider": native["id"], "model": model, "agent": agent}
     code, detail = daemon_request(
         "/api/sessions",
-        {**scope, "project": project["id"], "workspace": primary["id"], "title": "다른 Project의 작업 경로"},
+        {**scope, "project": project["id"], "workspace": primary["id"], "title": "다른 프로젝트의 작업 경로"},
     )
     assert code == 400 and "프로젝트에 속한 작업 경로" in detail.decode(), (code, detail)
     code, detail = daemon_request(
         "/api/sessions",
-        {**scope, "project": owner["id"], "workspace": primary["id"], "title": "다른 Project의 원본", "reviewSource": session["key"]},
+        {**scope, "project": owner["id"], "workspace": primary["id"], "title": "다른 프로젝트의 원본", "reviewSource": session["key"]},
     )
     assert code == 409 and "원본 리뷰 세션" in detail.decode(), (code, detail)
     # A registered checkout and an ordinary directory below it stay independent.

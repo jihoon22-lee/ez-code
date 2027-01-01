@@ -446,7 +446,7 @@ func (s *State) confirmMCPChange(w http.ResponseWriter, r *http.Request, c *prov
 	if !c.confirmImpact("mcp:"+name, p.epoch, submitted, affected, time.Now()) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusConflict)
-		writeJSON(w, obj{"message": "실행 중인 작업이 이 서버를 쓰고 있을 수 있습니다. 확인 후 적용하세요.", "confirmation": c.confirm.token, "affected": affected})
+		writeJSON(w, obj{"message": "실행 중인 세션이 이 서버를 쓰고 있을 수 있습니다. 확인 후 적용하세요.", "confirmation": c.confirm.token, "affected": affected})
 		return false
 	}
 	c.confirm = confirmation{}
@@ -611,7 +611,7 @@ func (s *State) reviewMCPRemoval(w http.ResponseWriter, r *http.Request, c *prov
 		affected = append(affected, s.impact(r.Context(), p)...)
 		epoch = p.epoch
 	} else if !stopped {
-		http.Error(w, "진행 중인 작업을 확인할 수 없습니다.", http.StatusConflict)
+		http.Error(w, "실행 중인 세션을 확인할 수 없습니다.", http.StatusConflict)
 		return false
 	}
 	preview := r.Method != http.MethodDelete
@@ -630,7 +630,7 @@ func (s *State) reviewMCPRemoval(w http.ResponseWriter, r *http.Request, c *prov
 	if !preview {
 		w.WriteHeader(http.StatusConflict)
 	}
-	writeJSON(w, obj{"message": "삭제 대상과 영향받는 작업을 확인하세요.", "confirmation": c.confirm.token, "affected": affected})
+	writeJSON(w, obj{"message": "삭제 대상과 영향받는 세션을 확인하세요.", "confirmation": c.confirm.token, "affected": affected})
 	return false
 }
 
@@ -1046,7 +1046,7 @@ func (s *State) applyExtensions(w http.ResponseWriter, r *http.Request) {
 	if apply.State == "pending" && apply.Confirmation != "" {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusConflict)
-		writeJSON(w, obj{"message": "영향을 받는 작업을 확인하세요.", "confirmation": apply.Confirmation, "affected": apply.Affected, "apply": apply})
+		writeJSON(w, obj{"message": "영향을 받는 세션을 확인하세요.", "confirmation": apply.Confirmation, "affected": apply.Affected, "apply": apply})
 		return
 	}
 	writeJSON(w, obj{"ok": apply.State == "live", "apply": apply})
