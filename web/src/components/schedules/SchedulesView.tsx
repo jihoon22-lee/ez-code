@@ -25,6 +25,7 @@ import { useUI } from "../../store/ui-store";
 import { useWork } from "../../store/work";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Button, EmptyState, IconButton } from "../../ui/primitives";
+import { useKeptScroll } from "../use-kept-scroll";
 import { NativeAutomationsSection } from "./NativeAutomationsSection";
 import { ScheduleDialog } from "./ScheduleDialog";
 import { SchedulesList } from "./SchedulesList";
@@ -193,7 +194,7 @@ export function SchedulesView() {
   }
 
   return (
-    <div className="h-full overflow-y-auto">
+    <div ref={useKeptScroll("schedules")} className="h-full overflow-y-auto">
       <div className="mx-auto max-w-[960px] space-y-4 px-4 py-5 sm:px-6 lg:px-8 lg:py-7">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">

@@ -251,6 +251,35 @@ for (const phone of [false, true])
     await expect(card).toBeVisible();
   });
 
+for (const phone of [false, true])
+  test(`${phone ? "휴대폰: " : ""}뒤로 가면 보던 자리가 나오고, 새로 연 화면은 맨 위에서 시작한다`, async ({ browser }) => {
+    const { page } = await open(browser, world(), { phone, at: "/?view=overview", ready: "전체 프로젝트로 이동" });
+    const main = page.locator('[role="main"]');
+    const top = async (what: Locator) => Math.round((await what.boundingBox())?.y ?? -1);
+    const home = heading(page, "전체 프로젝트");
+
+    const last = main.locator("[data-open-session]").last();
+    await last.scrollIntoViewIfNeeded();
+    await expect(home).not.toBeInViewport();
+    const place = await top(last);
+    await last.click();
+    await expect(page.locator("[data-session-key]")).toBeVisible();
+    await page.goBack();
+    await expect.poll(() => top(last)).toBe(place);
+    await expect(home).not.toBeInViewport();
+
+    // A screen that reads its rows again is as long as it was only then.
+    await page.goto(`${ORIGIN}/?view=usage`);
+    const row = main.getByRole("row").last();
+    await row.scrollIntoViewIfNeeded();
+    await expect(heading(page, "사용량")).not.toBeInViewport();
+    const there = await top(row);
+    await page.getByRole("button", { name: "전체 프로젝트로 이동" }).click();
+    await expect(home).toBeInViewport();
+    await page.goBack();
+    await expect.poll(() => top(row)).toBe(there);
+  });
+
 test("없어진 것의 주소는 전체 프로젝트를 열고 이유를 말한다", async ({ browser }) => {
   for (const [at, title] of [["/?session=oc~ses_none", "세션을 찾을 수 없습니다"], ["/?view=work&project=none&task=1", "프로젝트를 찾을 수 없습니다"]]) {
     const { context, page } = await open(browser, world(), { at, ready: "전체 프로젝트로 이동" });

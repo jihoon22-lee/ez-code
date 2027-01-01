@@ -23,6 +23,7 @@ import { GroupCount } from "./SessionProgress";
 import { TransferRow } from "./TransferRow";
 import { FormRows, RequestRow, RowBox, SessionRow, UNTITLED, usePlaceOf } from "./SessionRow";
 import { ScheduleNoticeCard } from "./schedules/ScheduleNoticeCard";
+import { useKeptScroll } from "./use-kept-scroll";
 import { OverviewTasks } from "./work/OverviewTasks";
 
 const OnboardingWizard = lazy(() =>
@@ -38,7 +39,7 @@ const REQUEST_CARDS = 3;
 export const DashboardView = memo(function DashboardView() {
   const collection = useUI((s) => (s.mainView === "collection" ? s.collection : null));
   return (
-    <div className="h-full overflow-y-auto px-5 py-6">
+    <div ref={useKeptScroll(collection ?? "overview")} className="h-full overflow-y-auto px-5 py-6">
       <div className="max-w-4xl mx-auto space-y-6">{collection ? <Collection kind={collection} /> : <Overview />}</div>
     </div>
   );

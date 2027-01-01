@@ -70,6 +70,15 @@ export function replacing(run: () => void) {
   taking = route ? addressOf(route) : "";
 }
 
+/** The address the user went back or forward to, until another one is written. */
+let returned = "";
+
+/** Whether the screen that shows was gone back to, and not opened anew. */
+export function cameBack(): boolean {
+  const route = routeOf(useUI.getState());
+  return route !== null && addressOf(route) === returned;
+}
+
 /** Goes to the screen before this one, if it knows of any. */
 let previous = () => false;
 
@@ -154,6 +163,7 @@ export function startNavigation(env: NavigationEnv = browser()): () => void {
       return false;
     }
     entry = next;
+    returned = "";
     return true;
   }
 
@@ -232,7 +242,10 @@ export function startNavigation(env: NavigationEnv = browser()): () => void {
     if (!uncover(same ? entry.depth : 0, same)) return go(left.i - entry.i);
     const route = same ? null : parseRoute(entry.address);
     // Where that leads to has this entry, also when it is another screen because something is gone.
-    if (route) replacing(() => showRoute(route));
+    if (route) {
+      returned = entry.address;
+      replacing(() => showRoute(route));
+    }
     settle();
   }
 
@@ -253,7 +266,7 @@ export function startNavigation(env: NavigationEnv = browser()): () => void {
   }
 
   previous = () => {
-    if (going !== null || entry.depth > 0 || !entry.from) return false;
+    if (going !== null || !entry.from) return false;
     // As the browser's own button does.
     env.history.go(-1);
     return true;

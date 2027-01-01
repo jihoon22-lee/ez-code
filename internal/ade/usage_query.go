@@ -297,20 +297,17 @@ func (s *State) usageView(meta []usageSessionMeta, selected []string, session st
 	return v, true
 }
 
-// family is a session with everything nested below it. A live session that the
-// ledger has not read yet has no place in the view: it is found by its own parent.
+// family is a session with everything nested below it. The view knows only what
+// the ledger has read: where a live session belongs is told by its own row too.
 func (v *usageView) family(session string, counted map[string]string, live map[string]Session) map[string]bool {
 	children := map[string][]string{}
 	for key, view := range v.sessions {
 		children[view.parent] = append(children[view.parent], key)
 	}
 	for key := range counted {
-		if _, known := v.sessions[key]; known {
-			continue
-		}
 		row := live[key]
 		parentKey := row.Provider + "~" + row.ParentNative
-		if parent, ok := live[parentKey]; ok && parent.Project == row.Project && parent.Workspace == row.Workspace && parent.Archived == row.Archived {
+		if parent, ok := live[parentKey]; ok && parent.Workspace == row.Workspace && parent.Archived == row.Archived {
 			children[parentKey] = append(children[parentKey], key)
 		}
 	}

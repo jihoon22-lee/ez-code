@@ -482,6 +482,27 @@ func TestUsageSummaryOfOneSession(t *testing.T) {
 	}
 }
 
+// The ledger may have read a sub-agent before the session that sent it.
+func TestUsageOfASessionReadAfterItsSubAgent(t *testing.T) {
+	s, mux := usageQueryState(t)
+	read := Session{Native: "ses_read", ParentNative: "ses_late", Workspace: "ws-one"}
+	s.mu.Lock()
+	for _, row := range []*Session{{Native: "ses_late", Workspace: "ws-one"}, &read} {
+		row.Key, row.Provider, row.Project = "provider~"+row.Native, "provider", "one"
+		s.sessions[row.Key] = *row
+	}
+	s.mu.Unlock()
+	record, _ := nativeUsageRecord(usageItem("r1", ms("2026-03-02T12:00:00Z"), 70))
+	if err := s.usage.save(context.Background(), read, nil, []usageRecord{record}); err != nil {
+		t.Fatal(err)
+	}
+	var out usageTestSummary
+	usageGET(t, mux, "/api/usage/summary?from=2026-03-01&to=2026-03-03&session=provider~ses_late", 200, &out)
+	if out.Totals.Total != turnTotal(70) || out.Coverage.SessionsTotal != 2 {
+		t.Fatalf("%+v, read %+v", out.Totals, out.Coverage)
+	}
+}
+
 // How much of the history has been read is told of the same sessions, also of a
 // sub-agent the ledger has nothing of yet.
 func TestUsageCoverageOfOneSession(t *testing.T) {

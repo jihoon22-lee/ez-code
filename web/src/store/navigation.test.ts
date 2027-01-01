@@ -4,7 +4,7 @@ import { sessionState } from "../../tests/session-state";
 import type { Project, Provider, Session } from "../lib/types";
 import { openCovers, type Cover } from "../ui/covers";
 import { useAppStore } from "./app-store";
-import { goBack, replacing, startNavigation } from "./navigation";
+import { cameBack, goBack, replacing, startNavigation } from "./navigation";
 import { useToasts } from "./toast-store";
 import { useUI } from "./ui-store";
 
@@ -406,6 +406,51 @@ describe("a button that goes back", () => {
     goBack();
     expect(ui().mainView).toBe("overview");
     expect(b.moves).toBe(1);
+  });
+});
+
+describe("whether what shows was gone back to", () => {
+  it("is so for the screen that the browser's button led to, and not for one that is opened from there", async () => {
+    const b = await begin();
+    await press(() => ui().openSession("oc~a"));
+    await press(() => ui().openUsage());
+    expect(cameBack()).toBe(false);
+    // A screen asks while it is drawn.
+    const asked: boolean[] = [];
+    const end = useUI.subscribe(() => asked.push(cameBack()));
+    await b.back(2);
+    end();
+    expect(ui().mainView).toBe("overview");
+    expect(new Set(asked)).toEqual(new Set([true]));
+    ui().openUsage();
+    expect(cameBack()).toBe(false);
+    await settled();
+    await press(() => ui().openOverview());
+    expect(cameBack()).toBe(false);
+    await b.back();
+    expect(cameBack()).toBe(true);
+    await b.forward();
+    expect(ui().mainView).toBe("overview");
+    expect(cameBack()).toBe(true);
+  });
+
+  it("is so after a button that goes back", async () => {
+    await begin();
+    await press(() => ui().openSchedules());
+    await press(() => ui().openProviders("oc"));
+    await press(goBack);
+    expect(ui().mainView).toBe("schedules");
+    expect(cameBack()).toBe(true);
+  });
+
+  it("is not so for what shows instead of something that is gone", async () => {
+    const b = await begin();
+    await press(() => ui().openSession("oc~a"));
+    await press(() => ui().openUsage());
+    useAppStore.setState(sessionState([session("b")]));
+    await b.back();
+    expect(ui().mainView).toBe("overview");
+    expect(cameBack()).toBe(false);
   });
 });
 

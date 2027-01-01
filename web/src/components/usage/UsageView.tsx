@@ -41,6 +41,7 @@ import { Sparkline } from "../../ui/charts/Sparkline";
 import { Button, EmptyState, IconButton } from "../../ui/primitives";
 import { useIsDesktop } from "../../ui/use-is-desktop";
 import { useSessionTitle } from "../SessionRow";
+import { useKeptScroll } from "../use-kept-scroll";
 import { ProjectPicker, Segmented } from "./controls";
 import { BudgetPricingSection } from "./BudgetPricingSection";
 import { PerformanceSection } from "./PerformanceSection";
@@ -423,7 +424,7 @@ export function UsageView() {
   const noLedgerYet = empty && !summary.coverage.oldestIngested;
 
   return (
-    <div className="h-full overflow-y-auto">
+    <div ref={useKeptScroll("usage")} className="h-full overflow-y-auto">
       <div className="mx-auto max-w-[1280px] space-y-4 px-4 py-5 sm:px-6 lg:px-8 lg:py-7">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
