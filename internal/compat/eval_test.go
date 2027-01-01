@@ -4,6 +4,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -73,8 +74,37 @@ func TestDefaultManifestValidates(t *testing.T) {
 	}
 }
 
+// Each answer about the state asks for the manifest several times for each
+// Provider, while nothing else of the Daemon goes on (State.mu).
+func TestTheManifestIsNotCopiedForEveryReader(t *testing.T) {
+	if n := testing.AllocsPerRun(100, func() { _ = Default() }); n != 0 {
+		t.Errorf("asking for the manifest takes %v allocations", n)
+	}
+	// All share it, so what evaluates and renders it must leave it alone.
+	for _, spec := range Default().Providers {
+		for _, version := range append(spec.AnchorVersions(), "", "0.0.1", "99.0.0") {
+			Default().EvaluateProvider(EvaluationInput{Protocol: spec.Protocol, Version: version, OfficialHash: true, TrustSecurityBoundaries: true})
+			Default().EvaluateProvider(EvaluationInput{Protocol: spec.Protocol, Version: version,
+				OpenAPIChecks: Default().EvaluateOpenAPISchema(spec.Protocol, []string{"GET /api/session"}, nil, map[string][]string{"automations": {"x"}})})
+		}
+	}
+	RenderMarkdown(Default())
+	if fresh := parsedManifest(t); !reflect.DeepEqual(Default(), fresh) {
+		t.Error("a reader changed the manifest that all share")
+	}
+}
+
+// parsedManifest is one that a test may change.
+func parsedManifest(t *testing.T) Manifest {
+	t.Helper()
+	m, err := ParseManifest(manifestJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
 func TestManifestValidationRejectsBrokenSpecs(t *testing.T) {
-	base := Default()
 	cases := []struct {
 		name   string
 		mutate func(*Manifest)
@@ -105,8 +135,7 @@ func TestManifestValidationRejectsBrokenSpecs(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			m := Default()
-			_ = base
+			m := parsedManifest(t)
 			tc.mutate(&m)
 			if err := m.Validate(); err == nil {
 				t.Fatalf("expected validation error for %s", tc.name)
