@@ -150,7 +150,6 @@ function AddPath({ project }: { project: Project }) {
     <Group title="경로 추가" note="같은 저장소의 Worktree는 이 프로젝트에 더하고, 다른 폴더는 별도 프로젝트로 등록할 수 있습니다.">
       <form className="flex gap-2 px-3.5 py-3" onSubmit={(e) => { e.preventDefault(); if (!separate) void add(); }}>
         <Input
-          size="32"
           aria-label="추가할 작업 경로"
           readOnly={busy}
           value={directory}
@@ -161,7 +160,7 @@ function AddPath({ project }: { project: Project }) {
           className="min-w-0 flex-1 font-mono"
         />
         {!separate && (
-          <Button type="submit" size="32" className="touch-hit" disabled={busy || !path} data-project-wide={wide ? "confirm" : undefined}>
+          <Button type="submit" className="touch-hit" disabled={busy || !path} data-project-wide={wide ? "confirm" : undefined}>
             {wide ? WIDE_CONFIRM_ADD_LABEL : "추가"}
           </Button>
         )}
@@ -175,8 +174,8 @@ function AddPath({ project }: { project: Project }) {
           {wide && <WideNotice sentence={wide} />}
           <TrustAnswerField checked={trust} onChange={setTrust} disabled={busy} />
           <div className="flex flex-wrap gap-x-2 gap-y-3">
-            <Button size="32" className="touch-hit" disabled={busy} onClick={() => void add()} data-project-wide={wide ? "confirm" : undefined}>별도 프로젝트로 등록</Button>
-            <Button size="32" variant="ghost" className="touch-hit" disabled={busy} onClick={() => start(directory)}>취소</Button>
+            <Button className="touch-hit" disabled={busy} onClick={() => void add()} data-project-wide={wide ? "confirm" : undefined}>별도 프로젝트로 등록</Button>
+            <Button variant="ghost" className="touch-hit" disabled={busy} onClick={() => start(directory)}>취소</Button>
           </div>
         </div>
       )}

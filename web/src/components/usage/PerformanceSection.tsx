@@ -36,7 +36,7 @@ function ToggleGroup<T extends string>({
             aria-pressed={active}
             onClick={() => onChange(opt.id)}
             className={cn(
-              "h-7 whitespace-nowrap rounded-md px-2.5 text-[12px] font-medium transition-colors cursor-pointer",
+              "h-7 whitespace-nowrap rounded-md px-2.5 text-12 font-medium transition-colors cursor-pointer",
               active ? "bg-panel2 text-text shadow-xs ring-1 ring-border2" : "text-dim hover:text-text",
             )}
           >
@@ -55,7 +55,7 @@ function PerfDelta({ value, label, invert }: { value: number | null; label: stri
   const good = invert ? !up : up;
   return (
     <span
-      className={cn("inline-flex items-center gap-0.5 text-[12px] tabular-nums", flat ? "text-faint" : good ? "text-success" : "text-dim")}
+      className={cn("inline-flex items-center gap-0.5 text-12 tabular-nums", flat ? "text-faint" : good ? "text-success" : "text-dim")}
       title={`${label} 대비`}
     >
       <span aria-hidden>{flat ? "■" : up ? "▲" : "▼"}</span>
@@ -86,10 +86,10 @@ function PerfTile({
   return (
     <div data-perf-kpi={label} className="min-w-0 rounded-xl border border-border bg-panel px-3 py-2.5 sm:px-4 sm:py-3.5">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[12px] text-dim">{label}</span>
+        <span className="text-12 text-dim">{label}</span>
         <PerfDelta value={delta ?? null} label={deltaLabel} invert={invertDelta} />
       </div>
-      <div className="mt-1 truncate text-[19px] font-semibold leading-tight tracking-tight text-text tabular-nums sm:text-[22px]" title={title}>
+      <div className="mt-1 truncate text-20 font-semibold leading-tight tracking-tight text-text tabular-nums sm:text-20" title={title}>
         {value}
       </div>
       {bar && (
@@ -98,7 +98,7 @@ function PerfTile({
           <div className="bg-cyan" style={{ width: `${bar.toolPct}%` }} />
         </div>
       )}
-      {sub && <div className="mt-1 truncate text-[12px] text-faint">{sub}</div>}
+      {sub && <div className="mt-1 truncate text-12 text-faint">{sub}</div>}
     </div>
   );
 }
@@ -116,7 +116,7 @@ function TrendBars({
   const valid = points.filter((p) => p.value !== null && p.value > 0);
   if (valid.length === 0) {
     return (
-      <div className="flex h-[170px] items-center justify-center text-[12.5px] text-faint">
+      <div className="flex h-[170px] items-center justify-center text-13 text-faint">
         {metric === "ttft"
           ? "이 기간에 실시간으로 측정된 TTFT 기록이 없습니다."
           : "이 기간에 속도를 계산할 수 있는 응답 기록이 없습니다."}
@@ -130,7 +130,7 @@ function TrendBars({
 
   return (
     <div className="space-y-2" aria-label={ariaLabel}>
-      <div className="flex items-center justify-between gap-2 text-[12px] text-dim tabular-nums">
+      <div className="flex items-center justify-between gap-2 text-12 text-dim tabular-nums">
         <span className="truncate">{active ? active.longLabel : ""}</span>
         <span className="font-mono text-text shrink-0">
           {active ? formatVal(active.value, active.estimated) : "—"}
@@ -169,7 +169,7 @@ function TrendBars({
           );
         })}
       </div>
-      <div className="flex items-center justify-between text-[12px] text-faint tabular-nums">
+      <div className="flex items-center justify-between text-12 text-faint tabular-nums">
         <span>{points[0]?.label ?? ""}</span>
         {points.length > 2 && <span>{points[Math.floor(points.length / 2)]?.label ?? ""}</span>}
         <span>{points[points.length - 1]?.label ?? ""}</span>
@@ -253,8 +253,8 @@ export function PerformanceSection({ summary }: { summary: UsageSummary }) {
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Gauge size={15} className="text-accent shrink-0" />
-          <h2 className="text-[15px] font-semibold text-text">성능 지표</h2>
-          <span className="text-[12px] text-faint">
+          <h2 className="text-16 font-semibold text-text">성능 지표</h2>
+          <span className="text-12 text-faint">
             {(perf.liveTurns ?? 0) > 0
               ? `실측 ${perf.liveTurns}턴 · 전체 측정 ${perf.timedTurns ?? 0}턴`
               : `과거 기록 추정 ${perf.timedTurns ?? 0}턴 (TTFT는 실시간 스트림부터 측정)`}
@@ -317,8 +317,8 @@ export function PerformanceSection({ summary }: { summary: UsageSummary }) {
         <div className="rounded-xl border border-border bg-panel p-3 sm:p-4">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="text-[14px] font-semibold text-text">속도 비교</h3>
-              <p className="mt-0.5 text-[12px] text-faint">생성 속도(tok/s) 및 TTFT</p>
+              <h3 className="text-14 font-semibold text-text">속도 비교</h3>
+              <p className="mt-0.5 text-12 text-faint">생성 속도(tok/s) 및 TTFT</p>
             </div>
             <ToggleGroup
               label="성능 비교 기준"
@@ -332,14 +332,14 @@ export function PerformanceSection({ summary }: { summary: UsageSummary }) {
             />
           </div>
           {comparedRows.length === 0 ? (
-            <p className="py-8 text-center text-[12.5px] text-faint">비교할 속도 데이터가 없습니다.</p>
+            <p className="py-8 text-center text-13 text-faint">비교할 속도 데이터가 없습니다.</p>
           ) : (
             <ul className="space-y-2.5">
               {comparedRows.slice(0, 8).map((row) => {
                 const barPct = row.speed && maxSpeed > 0 ? Math.max(4, Math.round((row.speed.value / maxSpeed) * 100)) : 0;
                 return (
                   <li key={row.key} className="space-y-1">
-                    <div className="flex items-baseline justify-between gap-2 text-[12.5px]">
+                    <div className="flex items-baseline justify-between gap-2 text-13">
                       <div className="flex min-w-0 items-center gap-1.5">
                         <span className="truncate font-medium text-text" title={row.title}>
                           {row.label}
@@ -347,7 +347,7 @@ export function PerformanceSection({ summary }: { summary: UsageSummary }) {
                         {row.speed && (
                           <span
                             className={cn(
-                              "shrink-0 rounded px-1 py-0.25 text-[12px]",
+                              "shrink-0 rounded px-1 py-0.25 text-12",
                               row.speed.estimated ? "bg-panel3 text-faint" : "bg-success/15 text-success",
                             )}
                           >
@@ -355,7 +355,7 @@ export function PerformanceSection({ summary }: { summary: UsageSummary }) {
                           </span>
                         )}
                       </div>
-                      <span className="shrink-0 font-mono text-[12px] tabular-nums text-text">
+                      <span className="shrink-0 font-mono text-12 tabular-nums text-text">
                         {row.speed ? formatTokPerSec(row.speed.value, row.speed.estimated) : "—"}
                       </span>
                     </div>
@@ -365,7 +365,7 @@ export function PerformanceSection({ summary }: { summary: UsageSummary }) {
                         style={{ width: `${barPct}%` }}
                       />
                     </div>
-                    <div className="flex items-center justify-between gap-2 text-[12px] text-faint tabular-nums">
+                    <div className="flex items-center justify-between gap-2 text-12 text-faint tabular-nums">
                       <span>
                         TTFT {row.ttftMs !== undefined ? formatLatencyMs(row.ttftMs) : "N/A"}
                         {row.ttfaMs !== undefined ? ` · TTFA ${formatLatencyMs(row.ttfaMs)}` : ""}
@@ -384,8 +384,8 @@ export function PerformanceSection({ summary }: { summary: UsageSummary }) {
         <div className="rounded-xl border border-border bg-panel p-3 sm:p-4">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="text-[14px] font-semibold text-text">성능 추이</h3>
-              <p className="mt-0.5 text-[12px] text-faint">기간별 평균 생성 속도 및 TTFT 중앙값</p>
+              <h3 className="text-14 font-semibold text-text">성능 추이</h3>
+              <p className="mt-0.5 text-12 text-faint">기간별 평균 생성 속도 및 TTFT 중앙값</p>
             </div>
             <ToggleGroup
               label="성능 추이 지표"

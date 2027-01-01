@@ -34,10 +34,10 @@ export function ConfirmDialog({
 
   return (
     <Modal open={open} onOpenChange={(next) => { if (!busy) { setTyped(""); onOpenChange(next); } }} title={title} returnFocus={returnFocus}>
-      <p className="text-[13px] text-dim leading-relaxed whitespace-pre-wrap">{description}</p>
+      <p className="text-13 text-dim leading-relaxed whitespace-pre-wrap">{description}</p>
       {requireText && (
         <div className="mt-3 space-y-1.5">
-          <p className="text-[12px] text-dim">
+          <p className="text-12 text-dim">
             계속하려면 <code className="px-1.5 py-0.5 rounded bg-panel2 border border-border text-text">{requireText}</code> 을(를) 입력하세요.
           </p>
           <Input

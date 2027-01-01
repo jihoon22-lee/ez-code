@@ -90,7 +90,7 @@ export function SessionTreeBody({
                   <div className="text-text truncate">{node.preview || "(내용 없음)"}</div>
                 </div>
                 {onBranch && <Button
-                  size="xs"
+                  size="24"
                   variant="secondary"
                   disabled={Boolean(branchingId)}
                   onClick={() => onBranch(node)}

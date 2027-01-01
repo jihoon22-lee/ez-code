@@ -53,27 +53,27 @@ export function FileDiff({ path, side, base, revision, split, comments, staging 
   const parsed = useMemo(() => parseUnifiedDiffHunks(data?.diff ?? ""), [data?.diff]);
   return (
     <div className="space-y-3 p-2 @xl/diff:p-3">
-      <div className="flex items-center gap-2 text-[12.5px]">
+      <div className="flex items-center gap-2 text-13">
         <h3 className="min-w-0 flex-1 break-all font-mono font-semibold text-text">{path}</h3>
         {data && (
-          <span className="shrink-0 font-mono text-[12px] tabular-nums">
+          <span className="shrink-0 font-mono text-12 tabular-nums">
             <span className="text-success">+{parsed.added}</span> <span className="text-danger">−{parsed.deleted}</span>
           </span>
         )}
-        <Button size="xs" className="touch-hit" aria-label="파일에 코멘트" title="파일 전체에 대한 코멘트" onClick={() => openComment(workspace, { path, from: side })}>
+        <Button size="24" className="touch-hit" aria-label="파일에 코멘트" title="파일 전체에 대한 코멘트" onClick={() => openComment(workspace, { path, from: side })}>
           <MessageSquarePlus size={12} /> <span className="hidden @md/diff:inline">파일에 코멘트</span>
         </Button>
       </div>
       {error !== undefined && (
-        <div role="alert" className="flex flex-wrap items-center gap-2 text-[12.5px] text-danger">
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-13 text-danger">
           <span className="min-w-0">{data ? "새로 읽지 못했습니다. 아래 내용은 이전 상태일 수 있습니다." : `Diff를 읽지 못했습니다. ${refusalText(error)}`}</span>
-          <Button size="xs" className="touch-hit" disabled={loading} onClick={again}>
+          <Button size="24" className="touch-hit" disabled={loading} onClick={again}>
             다시 시도
           </Button>
         </div>
       )}
       {!data && loading && (
-        <p role="status" className="flex items-center justify-center gap-2 py-12 text-[12.5px] text-dim">
+        <p role="status" className="flex items-center justify-center gap-2 py-12 text-13 text-dim">
           <Loader2 size={15} className="animate-spin" /> Diff를 불러오는 중…
         </p>
       )}
@@ -93,7 +93,7 @@ function Nothing({ diff, hunks }: { diff: FileDiffAnswer; hunks: number }) {
       : hunks
         ? ""
         : "표시할 텍스트 변경이 없습니다.";
-  return said ? <p className={cn("text-center text-[12.5px] text-dim", !hunks && "py-10")}>{said}</p> : null;
+  return said ? <p className={cn("text-center text-13 text-dim", !hunks && "py-10")}>{said}</p> : null;
 }
 
 /** Where the comments on a file are in this diff. Until there is a diff nobody knows. */

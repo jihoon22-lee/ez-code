@@ -46,7 +46,7 @@ export function BoardColumn({
         line !== undefined && "bg-panel2",
       )}
     >
-      <header className="flex items-center gap-1.5 h-9 pl-3 pr-1 shrink-0 text-[12.5px] font-semibold text-text">
+      <header className="flex items-center gap-1.5 h-9 pl-3 pr-1 shrink-0 text-13 font-semibold text-text">
         <StatusMark status={status} label />
         <span className="font-normal text-dim tabular-nums">{count}</span>
         {onFold && (
@@ -64,7 +64,7 @@ export function BoardColumn({
           </li>
         ))}
         {tasks.length === 0 && (
-          <li className="relative py-3 text-center text-[12px] text-faint">
+          <li className="relative py-3 text-center text-12 text-faint">
             {line !== undefined && <LandingLine follow={follow} className="top-0" />}
             작업 없음
           </li>
@@ -94,7 +94,7 @@ export function FoldedColumn({ status, count, over, onOpen }: { status: TaskStat
         aria-label={`${STATUS_LABEL[status]} ${count}, 펼치기`}
         onClick={onOpen}
         className={cn(
-          "h-full w-10 pt-2.5 flex flex-col items-center gap-2 rounded-lg text-[12.5px] font-semibold text-text cursor-pointer hover:bg-panel2 -outline-offset-2",
+          "h-full w-10 pt-2.5 flex flex-col items-center gap-2 rounded-lg text-13 font-semibold text-text cursor-pointer hover:bg-panel2 -outline-offset-2",
           over ? "bg-panel2 ring-2 ring-inset ring-accent" : "bg-panel2/50",
         )}
       >

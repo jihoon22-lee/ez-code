@@ -26,7 +26,7 @@ export function RegisterOrigin({ host }: { host: string }) {
   return (
     <div className="space-y-2 text-12 text-dim">
       <p className="break-keep [overflow-wrap:anywhere]">origin의 <strong className="text-text font-mono">{host}</strong>이 GitHub Enterprise 서버라면 ez-code에 등록하세요. 이 서버의 다른 저장소에서도 사용할 수 있습니다.</p>
-      <Button size="32" disabled={busy} className="touch-hit" onClick={() => void register()}>
+      <Button disabled={busy} className="touch-hit" onClick={() => void register()}>
         <Plus size={13} aria-hidden /> {busy ? "등록 중…" : "GitHub 서버 등록"}
       </Button>
       {error && <p role="alert" className="text-danger">{error}</p>}

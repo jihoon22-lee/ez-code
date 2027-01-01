@@ -43,7 +43,7 @@ export function TaskDetail({ project, id, onClose }: { project: string; id: stri
               value={head.title}
               label="제목"
               onSave={(text, known) => editor.set("title", text, known)}
-              className="px-2 py-1 text-[17px] leading-snug font-semibold"
+              className="px-2 py-1 text-16 leading-snug font-semibold"
             />
           </h2>
           <TaskFields task={head} editor={editor} onTrouble={setTrouble} />
@@ -73,7 +73,7 @@ export function TaskDetail({ project, id, onClose }: { project: string; id: stri
 
 function Reading() {
   return (
-    <p role="status" className="py-8 text-center text-[12.5px] text-faint">
+    <p role="status" className="py-8 text-center text-13 text-faint">
       작업을 불러오는 중…
     </p>
   );
@@ -82,7 +82,7 @@ function Reading() {
 function ReadFailure({ error, onRetry }: { error: string; onRetry: () => void }) {
   return (
     <div role="alert" className="py-8 text-center space-y-3">
-      <p className="text-[12.5px] text-dim break-words">작업을 불러오지 못했습니다. {error}</p>
+      <p className="text-13 text-dim break-words">작업을 불러오지 못했습니다. {error}</p>
       <Button onClick={onRetry}>다시 시도</Button>
     </div>
   );
@@ -109,9 +109,9 @@ function DeletedTask({ id, onClose }: { id: string; onClose: () => void }) {
       <EmptyState icon={<FileX2 size={18} />} title="삭제된 작업입니다" description="다른 곳에서 이 작업을 삭제했습니다." action={<Button onClick={onClose}>닫기</Button>} />
       {unsaved.length > 0 && (
         <div className="px-4 pb-6 space-y-2">
-          <p className="text-[12.5px] text-dim">저장하지 않은 글이 있습니다. 필요하면 복사해 두세요.</p>
+          <p className="text-13 text-dim">저장하지 않은 글이 있습니다. 필요하면 복사해 두세요.</p>
           {unsaved.map((text) => (
-            <pre key={text} className="rounded-md border border-border bg-bg p-2.5 text-[12.5px] whitespace-pre-wrap break-words font-sans select-text">
+            <pre key={text} className="rounded-md border border-border bg-bg p-2.5 text-13 whitespace-pre-wrap break-words font-sans select-text">
               {text}
             </pre>
           ))}

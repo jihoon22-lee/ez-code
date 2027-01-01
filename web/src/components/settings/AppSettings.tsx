@@ -123,7 +123,6 @@ function ExternalEditor({ holds }: { holds: string }) {
         <Row>
           <div className="min-w-0 flex-1 space-y-1">
             <Input
-              size="32"
               aria-label="사용자 지정 외부 에디터 URI 템플릿"
               value={template}
               onChange={(e) => setTemplate(e.target.value)}

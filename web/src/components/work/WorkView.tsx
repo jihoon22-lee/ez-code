@@ -68,7 +68,7 @@ export function WorkView() {
         }
       />
     ) : (
-      <p role="status" className="py-16 text-center text-[12.5px] text-faint">
+      <p role="status" className="py-16 text-center text-13 text-faint">
         작업과 메모를 불러오는 중…
       </p>
     );
@@ -90,7 +90,7 @@ export function WorkView() {
         <div className="shrink-0 px-4 @2xl/work:px-6 pt-4 space-y-3 border-b border-border">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <h1 className="text-[20px] font-bold tracking-tight text-text">작업과 메모</h1>
+              <h1 className="text-20 font-bold tracking-tight text-text">작업과 메모</h1>
               <Counts project={project} />
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
@@ -116,7 +116,7 @@ export function WorkView() {
                     setWorkTab(t.id);
                   }}
                   className={cn(
-                    "flex-1 @3xl/work:flex-none inline-flex items-center justify-center gap-1.5 h-9 px-2.5 border-b-2 text-[13px] font-medium cursor-pointer transition-colors -outline-offset-2 whitespace-nowrap",
+                    "flex-1 @3xl/work:flex-none inline-flex items-center justify-center gap-1.5 h-9 px-2.5 border-b-2 text-13 font-medium cursor-pointer transition-colors -outline-offset-2 whitespace-nowrap",
                     tab === t.id ? "border-accent text-text" : "border-transparent text-dim hover:text-text",
                   )}
                 >
@@ -168,7 +168,7 @@ export function WorkView() {
           </div>
         </div>
         {loaded && error && (
-          <p role="alert" className="shrink-0 px-4 @2xl/work:px-6 py-2 text-[12px] text-warning bg-warning/10 border-b border-warning/35 break-words">
+          <p role="alert" className="shrink-0 px-4 @2xl/work:px-6 py-2 text-12 text-warning bg-warning/10 border-b border-warning/35 break-words">
             새로 읽지 못해 이전에 받은 내용을 보여 줍니다. {error}
           </p>
         )}
@@ -201,7 +201,7 @@ function Counts({ project }: { project: string }) {
     .filter(([, count]) => count > 0)
     .map(([label, count]) => `${label} ${count}`)
     .join(", ");
-  return <p className="mt-0.5 text-[12.5px] text-dim tabular-nums">{text || "열린 작업이 없습니다"}</p>;
+  return <p className="mt-0.5 text-13 text-dim tabular-nums">{text || "열린 작업이 없습니다"}</p>;
 }
 
 /**

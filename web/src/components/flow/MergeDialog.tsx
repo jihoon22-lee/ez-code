@@ -44,7 +44,7 @@ export function MergeDialog({ workspace, task, onClose }: { workspace: string; t
       );
     }
     if (pull && (merged || pull.state === "merged")) return <Merged workspace={workspace} flow={flow} pull={pull} task={task} here={merged} onClose={onClose} />;
-    return <p className="text-[13px] text-dim">이 브랜치에 열린 PR이 없습니다.</p>;
+    return <p className="text-13 text-dim">이 브랜치에 열린 PR이 없습니다.</p>;
   };
   return (
     <Modal
@@ -119,11 +119,11 @@ function MergeForm({ workspace, flow, repository, pull, busy, setBusy, onMerged,
     setBusy(false);
   }
 
-  if (!method) return <p className="text-[13px] text-dim">이 저장소에서 쓸 수 있는 병합 방식을 읽지 못했습니다. 카드에서 새로고침한 뒤 다시 여세요.</p>;
+  if (!method) return <p className="text-13 text-dim">이 저장소에서 쓸 수 있는 병합 방식을 읽지 못했습니다. 카드에서 새로고침한 뒤 다시 여세요.</p>;
   return (
     <form className="space-y-3.5" {...sentBy(() => void merge())}>
       {typed.note}
-      <p className="break-words text-[12.5px] text-dim">
+      <p className="break-words text-13 text-dim">
         <span className="font-mono text-text">{pull.branch}</span> 브랜치를 <span className="font-mono text-text">{pull.base}</span> 브랜치에 병합합니다.
         {ciState(pull) === "passed" && " CI를 통과했습니다."}
       </p>
@@ -136,7 +136,7 @@ function MergeForm({ workspace, flow, repository, pull, busy, setBusy, onMerged,
             </Choice>
           ))}
         </div>
-        <p className="text-[12px] text-dim">{METHODS[method].does}</p>
+        <p className="text-12 text-dim">{METHODS[method].does}</p>
       </div>
       {words && (
         <>
@@ -149,7 +149,7 @@ function MergeForm({ workspace, flow, repository, pull, busy, setBusy, onMerged,
         </>
       )}
       {repository.deletes ? (
-        <p className="text-[12px] text-dim">병합한 뒤 GitHub가 {pull.branch} 브랜치를 지웁니다.</p>
+        <p className="text-12 text-dim">병합한 뒤 GitHub가 {pull.branch} 브랜치를 지웁니다.</p>
       ) : (
         <Check checked={remove} disabled={busy} onChange={setRemove}>
           <span className="min-w-0 break-words">병합한 뒤 GitHub에서 {pull.branch} 브랜치 삭제</span>
@@ -158,7 +158,7 @@ function MergeForm({ workspace, flow, repository, pull, busy, setBusy, onMerged,
       {moved && !busy && <Trouble quiet text="그사이 PR에 새 커밋이 올라왔습니다. 확인한 뒤 병합하세요." action="새 커밋도 병합" onAction={() => setHead(pull.head)} />}
       <FormError>{error}</FormError>
       <DialogActions>
-        <span className="mr-auto text-[12px] text-faint pointer-coarse:hidden">{shortcutLabel("Enter")}로 병합</span>
+        <span className="mr-auto text-12 text-faint pointer-coarse:hidden">{shortcutLabel("Enter")}로 병합</span>
         <Button variant="ghost" disabled={busy} onClick={onClose}>
           취소
         </Button>

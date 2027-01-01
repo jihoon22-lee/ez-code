@@ -78,7 +78,7 @@ export function WorkSearch({ query, project }: { query: string; project: string 
   // The results of the words before stay until the new ones are here.
   if (!found || found.project !== project) {
     return (
-      <p role="status" className="py-16 text-center text-[12.5px] text-faint">
+      <p role="status" className="py-16 text-center text-13 text-faint">
         찾는 중…
       </p>
     );
@@ -93,14 +93,14 @@ export function WorkSearch({ query, project }: { query: string; project: string 
   }
   return (
     <div data-work-results onKeyDown={walk} aria-busy={found.query !== query} className="px-4 @2xl/work:px-6 py-4 space-y-5">
-      <p role="status" className={hits.length < LIMIT ? "sr-only" : "text-[12.5px] text-dim"}>
+      <p role="status" className={hits.length < LIMIT ? "sr-only" : "text-13 text-dim"}>
         {hits.length < LIMIT ? `${hits.length}개를 찾았습니다` : `먼저 찾은 ${LIMIT}개만 보여 줍니다. 낱말을 더하면 줄어듭니다.`}
       </p>
       {([["작업", "task"], ["메모", "note"]] as const).map(([name, kind]) => {
         const own = hits.filter((h) => h.kind === kind);
         return own.length === 0 ? null : (
           <section key={kind} aria-label={name}>
-            <h2 className="mb-1.5 text-[12.5px] font-semibold text-text">
+            <h2 className="mb-1.5 text-13 font-semibold text-text">
               {name} <span className="font-normal text-dim tabular-nums">{own.length}</span>
             </h2>
             <RowBox>
@@ -123,17 +123,17 @@ function Hit({ hit, query, place, open }: { hit: WorkHit; query: string; place?:
       data-work-hit={hit.id}
       aria-current={open || undefined}
       onClick={() => useUI.getState().showWorkItem({ kind: hit.kind, project: hit.project, id: hit.id })}
-      className={cn("w-full flex items-start gap-2.5 px-3.5 py-2.5 text-left text-[12.5px] leading-[1.45] cursor-pointer transition-colors -outline-offset-2", open ? "bg-panel2" : "hover:bg-panel2/60")}
+      className={cn("w-full flex items-start gap-2.5 px-3.5 py-2.5 text-left text-13 leading-[1.45] cursor-pointer transition-colors -outline-offset-2", open ? "bg-panel2" : "hover:bg-panel2/60")}
     >
       <span className="h-[1.45em] flex items-center shrink-0">{hit.status ? <StatusMark status={hit.status} /> : <StickyNote size={14} aria-hidden className="text-faint" />}</span>
       <span className="flex-1 min-w-0 flex flex-col gap-0.5">
         <span className="flex items-baseline gap-2">
-          <span title={hit.title} className={cn("flex-1 min-w-0 line-clamp-2 break-words text-[13px]", hit.status === "done" ? "text-dim" : "font-medium text-text")}>
+          <span title={hit.title} className={cn("flex-1 min-w-0 line-clamp-2 break-words text-13", hit.status === "done" ? "text-dim" : "font-medium text-text")}>
             {hit.number !== undefined && <span className="mr-1.5 font-normal text-dim tabular-nums">#{hit.number}</span>}
             <Marked text={hit.title} query={query} />
           </span>
           {place && (
-            <span title={place} className="shrink-0 max-w-[40%] truncate text-[12px] text-faint">
+            <span title={place} className="shrink-0 max-w-[40%] truncate text-12 text-faint">
               {place}
             </span>
           )}

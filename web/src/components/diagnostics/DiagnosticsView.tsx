@@ -98,7 +98,7 @@ export function DiagnosticsView() {
         />
       </div>
     ) : (
-      <div className="flex h-[320px] items-center justify-center rounded-xl border border-border bg-panel text-[12.5px] text-faint" role="status">
+      <div className="flex h-[320px] items-center justify-center rounded-xl border border-border bg-panel text-13 text-faint" role="status">
         진단 정보를 불러오는 중…
       </div>
     );
@@ -107,13 +107,13 @@ export function DiagnosticsView() {
       <div className="space-y-4">
         {error && (
           <div
-            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/35 bg-warning/10 px-3 py-2 text-[12px] text-warning"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/35 bg-warning/10 px-3 py-2 text-12 text-warning"
             role="alert"
           >
             <span className="min-w-0 break-words">
               새로 읽지 못해 {timeAgo(receivedAt, seen)} 받은 결과를 표시합니다. {error}
             </span>
-            <Button size="xs" variant="secondary" onClick={retry} disabled={loading}>
+            <Button size="24" variant="secondary" onClick={retry} disabled={loading}>
               다시 시도
             </Button>
           </div>
@@ -140,12 +140,12 @@ export function DiagnosticsView() {
       <div className="mx-auto max-w-[1280px] space-y-4 px-4 py-5 sm:px-6 lg:px-8 lg:py-7">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="text-[22px] font-bold tracking-tight text-text">진단</h1>
-            <p className="mt-1 text-[12.5px] text-dim">Daemon과 Provider의 상태와 최근 문제를 5초마다 새로 읽습니다.</p>
+            <h1 className="text-20 font-bold tracking-tight text-text">진단</h1>
+            <p className="mt-1 text-13 text-dim">Daemon과 Provider의 상태와 최근 문제를 5초마다 새로 읽습니다.</p>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             {receivedAt > 0 && !unsupported && (
-              <span className="text-[12px] text-faint tabular-nums">{timeAgo(receivedAt, seen)} 갱신</span>
+              <span className="text-12 text-faint tabular-nums">{timeAgo(receivedAt, seen)} 갱신</span>
             )}
             <IconButton aria-label="새로고침" title="새로고침" onClick={retry}>
               <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
@@ -182,20 +182,20 @@ function Tile({
   return (
     <div className={cn("min-w-0 rounded-lg border border-border bg-panel2/40 px-3 py-2.5", className)}>
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[12px] text-dim">{label}</span>
+        <span className="text-12 text-dim">{label}</span>
         {badge}
       </div>
       <div
         className={cn(
           "mt-1 truncate font-semibold leading-tight tracking-tight tabular-nums",
-          mono ? "font-mono text-[15px]" : "text-[19px]",
+          mono ? "font-mono text-16" : "text-20",
           warning ? "text-warning" : "text-text",
         )}
         title={title ?? value}
       >
         {value}
       </div>
-      {sub && <div className="mt-1 text-[12px] text-faint break-words">{sub}</div>}
+      {sub && <div className="mt-1 text-12 text-faint break-words">{sub}</div>}
       {extra}
     </div>
   );
@@ -230,7 +230,7 @@ function SummarySection({ data, now }: { data: Diagnostics; now: number }) {
             sub={facts || undefined}
             extra={
               daemon?.startedAt ? (
-                <div className="mt-0.5 text-[12px] text-faint">
+                <div className="mt-0.5 text-12 text-faint">
                   <When at={daemon.startedAt} now={now} /> 시작
                 </div>
               ) : undefined
@@ -258,7 +258,7 @@ function SummarySection({ data, now }: { data: Diagnostics; now: number }) {
       </div>
       {data.supervisor && <SupervisorLine report={data.supervisor} now={now} />}
       {unreadable > 0 && (
-        <p className="mt-3 rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-[12px] text-warning">
+        <p className="mt-3 rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-12 text-warning">
           사용량 기록을 읽지 못한 세션이 {count(unreadable)}개 있습니다. 간격을 늘려 계속 다시 읽습니다.
         </p>
       )}
@@ -270,7 +270,7 @@ function SupervisorLine({ report, now }: { report: NonNullable<Diagnostics["supe
   const stale = report.updated ? now - report.updated > SUPERVISOR_STALE_MS : false;
   const roles = report.roles ?? {};
   return (
-    <div className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-lg border border-border bg-panel2/40 px-3 py-2 text-[12px]">
+    <div className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-lg border border-border bg-panel2/40 px-3 py-2 text-12">
       <span className="font-medium text-dim">감독자</span>
       <span className="text-text">Daemon {supervisorNote(roles.daemon, report.roleCodes?.daemon)}</span>
       <span className="text-text">Gateway {supervisorNote(roles.gateway, report.roleCodes?.gateway)}</span>
@@ -300,7 +300,7 @@ const HEALTH: { key: keyof DiagnosticsHealth; label: string }[] = [
 
 function HealthDots({ health, stopped }: { health?: DiagnosticsHealth; stopped: boolean }) {
   return (
-    <span className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-dim">
+    <span className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-1 text-12 text-dim">
       {HEALTH.map(({ key, label }) => {
         const ok = Boolean(health?.[key]);
         return (
@@ -342,7 +342,7 @@ function Distribution({
   }
   return (
     <div className={cn("inline-flex flex-wrap items-center gap-1.5", className)}>
-      <Badge className={cn("text-[12px]", noticeToneClass(notice.tone))} title={notice.detail}>
+      <Badge className={cn("text-12", noticeToneClass(notice.tone))} title={notice.detail}>
         {notice.label}
       </Badge>
       {onInspect ? (
@@ -350,13 +350,13 @@ function Distribution({
           type="button"
           onClick={() => onInspect(provider)}
           aria-label={`${provider.id} 호환성 상세 보기`}
-          className="inline-flex items-center gap-0.5 text-[12px] text-accent hover:underline cursor-pointer tabular-nums"
+          className="inline-flex items-center gap-0.5 text-12 text-accent hover:underline cursor-pointer tabular-nums"
         >
           <span>{notice.summary || "상세"}</span>
           <ChevronRight size={11} />
         </button>
       ) : (
-        notice.summary && <span className="text-[12px] text-dim tabular-nums">{notice.summary}</span>
+        notice.summary && <span className="text-12 text-dim tabular-nums">{notice.summary}</span>
       )}
     </div>
   );
@@ -391,7 +391,7 @@ function ProvidersSection({ providers, now, desktop }: { providers: DiagnosticsP
   // Until the section is measured: the table on a desktop screen, cards on a phone.
   const table = width > 0 ? width >= PROVIDER_TABLE_MIN : desktop;
   let content: ReactNode;
-  if (providers.length === 0) content = <p className="text-[12.5px] text-faint">등록된 Provider가 없습니다.</p>;
+  if (providers.length === 0) content = <p className="text-13 text-faint">등록된 Provider가 없습니다.</p>;
   else if (table) content = <ProviderTable providers={providers} now={now} onInspect={setInspectTarget} />;
   else content = <ProviderCards providers={providers} now={now} onInspect={setInspectTarget} />;
   const currentTarget = inspectTarget ? providers.find((item) => item.id === inspectTarget.id) ?? inspectTarget : null;
@@ -430,9 +430,9 @@ function ProviderTable({
 }) {
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[760px] border-collapse text-[12.5px]">
+      <table className="w-full min-w-[760px] border-collapse text-13">
         <thead>
-          <tr className="border-b border-border text-left text-[12px] text-faint">
+          <tr className="border-b border-border text-left text-12 text-faint">
             <th scope="col" className="py-2 pr-3 font-medium">Provider</th>
             <th scope="col" className="py-2 pr-3 font-medium">버전</th>
             <th scope="col" className="py-2 pr-3 font-medium">상태</th>
@@ -453,7 +453,7 @@ function ProviderTable({
               </th>
               <td className="py-2 pr-3">
                 <div className="font-mono text-dim">{p.version || "—"}</div>
-                <Distribution provider={p} onInspect={onInspect} className="mt-0.5 text-[12px]" />
+                <Distribution provider={p} onInspect={onInspect} className="mt-0.5 text-12" />
               </td>
               <td className="py-2 pr-3">
                 <Badge className={toneOfLifecycle(p.lifecycle)}>{lifecycleLabel(p.lifecycle)}</Badge>
@@ -493,14 +493,14 @@ function ProviderCards({
               <div className="text-13 font-medium">
                 <ProviderId id={p.id} className="text-text" />
               </div>
-              {p.version && <div className="font-mono text-[12px] text-faint">{p.version}</div>}
+              {p.version && <div className="font-mono text-12 text-faint">{p.version}</div>}
             </div>
             <Badge className={toneOfLifecycle(p.lifecycle)}>{lifecycleLabel(p.lifecycle)}</Badge>
           </div>
           <div className="mt-2">
             <HealthDots health={p.health} stopped={p.lifecycle === "stopped"} />
           </div>
-          <dl className="mt-1.5 text-[12px]">
+          <dl className="mt-1.5 text-12">
             <Field label="자동 재시작 (10분)">{count(p.restarts)}회</Field>
             {p.nextRestartAt ? (
               <Field label="다음 재시작">
@@ -532,7 +532,7 @@ function EventsSection({ events, now, className }: { events: DiagnosticsEvent[];
       className={className}
     >
       {shown.length === 0 ? (
-        <p className="py-6 text-center text-[12.5px] text-faint">
+        <p className="py-6 text-center text-13 text-faint">
           {events.length === 0 ? "Daemon이 시작된 뒤 기록된 문제가 없습니다." : "이 수준의 문제가 없습니다."}
         </p>
       ) : (
@@ -549,15 +549,15 @@ function EventsSection({ events, now, className }: { events: DiagnosticsEvent[];
 function EventRow({ event, now }: { event: DiagnosticsEvent; now: number }) {
   return (
     <li className="py-2.5 first:pt-0 last:pb-0">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px]">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-12">
         <Badge className={toneOfLevel(event.level)}>{levelLabel(event.level)}</Badge>
-        <code className="font-mono text-[12px] text-text break-all">{event.code}</code>
+        <code className="font-mono text-12 text-text break-all">{event.code}</code>
         {event.provider && <ProviderId id={event.provider} className="text-dim" />}
         {event.session && <SessionId id={event.session} className="text-faint" />}
         {event.status ? <span className="font-mono text-faint">HTTP {event.status}</span> : null}
         <When at={event.at} now={now} className="ml-auto text-faint" />
       </div>
-      <p className="mt-1 text-[12.5px] leading-relaxed text-text break-words">{event.message}</p>
+      <p className="mt-1 text-13 leading-relaxed text-text break-words">{event.message}</p>
     </li>
   );
 }
@@ -566,16 +566,16 @@ function CrashesSection({ crashes, now, className }: { crashes: CrashRecord[]; n
   return (
     <Section title="충돌 기록" sub="역할마다 최근 2건까지 남습니다." className={className}>
       {crashes.length === 0 ? (
-        <p className="py-6 text-center text-[12.5px] text-faint">충돌 기록이 없습니다.</p>
+        <p className="py-6 text-center text-13 text-faint">충돌 기록이 없습니다.</p>
       ) : (
         <ul className="divide-y divide-border">
           {crashes.map((c, i) => (
             <li key={`${c.role}:${c.at}:${i}`} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 py-2 first:pt-0 last:pb-0">
-              <span className="min-w-0 text-[12.5px]">
+              <span className="min-w-0 text-13">
                 <span className="font-medium text-text">{roleLabel(c.role)}</span>
                 <span className="ml-2 text-danger">{crashKindLabel(c.kind)}</span>
               </span>
-              <When at={c.at} now={now} className="text-[12px] text-faint" />
+              <When at={c.at} now={now} className="text-12 text-faint" />
             </li>
           ))}
         </ul>

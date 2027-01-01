@@ -41,7 +41,6 @@ export function ProjectBasics({ project, saver }: { project: Project; saver: Pro
           <div className={FIELD}>
             <Input
               id={nameId}
-              size="32"
               value={values.name}
               autoComplete="off"
               onChange={(e) => saver.type({ name: e.target.value })}
@@ -127,7 +126,7 @@ function Default({ label, value, options, kept, onChoose }: {
   const id = useId();
   return (
     <Row title={<label htmlFor={id}>{label}</label>}>
-      <Select id={id} size="32" value={value} onChange={(e) => onChoose(e.target.value)} className={FIELD}>
+      <Select id={id} value={value} onChange={(e) => onChoose(e.target.value)} className={FIELD}>
         <option value="">지정 안 함</option>
         {options.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
         {value && !options.some((o) => o.id === value) && <option value={value}>{kept}</option>}
@@ -156,8 +155,8 @@ function Conflict({ conflicts, kept, mine, onAnswer }: {
       </dl>
       {conflicts.includes("defaultProvider") && <p className="text-dim">모델과 모드도 선택한 Provider를 따릅니다.</p>}
       <div className="flex flex-wrap gap-x-2 gap-y-3">
-        <Button size="32" className="touch-hit" onClick={() => onAnswer(true)}>내 수정값으로 계속</Button>
-        <Button size="32" className="touch-hit" onClick={() => onAnswer(false)}>저장된 값 사용</Button>
+        <Button className="touch-hit" onClick={() => onAnswer(true)}>내 수정값으로 계속</Button>
+        <Button className="touch-hit" onClick={() => onAnswer(false)}>저장된 값 사용</Button>
       </div>
     </section>
   );

@@ -71,13 +71,13 @@ const NoteCard = memo(function NoteCard({ note, place, open }: CardProps) {
         )}
       >
         <span className="flex items-start gap-2 w-full">
-          <span title={note.title} className="flex-1 min-w-0 line-clamp-2 break-words text-[13.5px] font-semibold text-text">
+          <span title={note.title} className="flex-1 min-w-0 line-clamp-2 break-words text-14 font-semibold text-text">
             {note.title}
           </span>
           {note.pinned && <Pin size={13} role="img" aria-label="고정한 메모" className="mt-[3px] shrink-0 text-accent" />}
         </span>
-        <span className="flex-1 w-full line-clamp-3 break-words text-[12.5px] leading-[1.5] text-dim">{excerptText(note)}</span>
-        <span className="flex items-center gap-1.5 w-full min-w-0 text-[12px] text-faint">
+        <span className="flex-1 w-full line-clamp-3 break-words text-13 leading-[1.5] text-dim">{excerptText(note)}</span>
+        <span className="flex items-center gap-1.5 w-full min-w-0 text-12 text-faint">
           <Owner size={12} aria-hidden className="shrink-0" />
           <span className="shrink-0">{own ? "내 메모" : "에이전트 메모"}</span>
           <Ago at={note.updated} className="shrink-0" />

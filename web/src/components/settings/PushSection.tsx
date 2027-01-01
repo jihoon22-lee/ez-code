@@ -151,7 +151,6 @@ function DeviceRow({
               }}
             >
               <Input
-                size="32"
                 aria-label="기기 이름"
                 value={editing}
                 maxLength={MAX_DEVICE_LABEL}

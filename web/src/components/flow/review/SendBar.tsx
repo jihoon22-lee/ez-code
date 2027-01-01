@@ -23,7 +23,7 @@ export function SendBar({ workspace, session, comments, hint, onSent, children }
   const count = comments.length + (typed ? 1 : 0);
   if (count === 0 && !hint && !children) return null;
   return (
-    <div className="flex min-h-12 shrink-0 items-center gap-2 border-t border-border bg-panel px-3 py-2 text-[12.5px] md:px-4">
+    <div className="flex min-h-12 shrink-0 items-center gap-2 border-t border-border bg-panel px-3 py-2 text-13 md:px-4">
       <span className="min-w-0 flex-1 text-dim">{count === 0 && hint}</span>
       {children}
       {count > 0 && (

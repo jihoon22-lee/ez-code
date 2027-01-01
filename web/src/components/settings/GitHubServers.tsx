@@ -53,7 +53,7 @@ export function AddGitHubServer({ onAdded }: { onAdded?: (host: string) => void 
           <Plus size={14} aria-hidden /> {saving ? "등록 중…" : "서버 추가"}
         </Button>
       </div>
-      {error && <p role="alert" className="text-[12px] text-danger">{error}</p>}
+      {error && <p role="alert" className="text-12 text-danger">{error}</p>}
     </div>
   );
 }

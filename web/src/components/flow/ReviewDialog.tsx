@@ -114,11 +114,11 @@ export function ReviewDialog({ workspace, session, since, card, onClose }: { wor
           <>
             {view === "base" && flow?.ahead ? <Since branch={flow.baseBranch} commits={flow.ahead} /> : null}
             <FileList files={files} current={file} counts={counts} onSelect={select} staging={staging} />
-            {review.more && <p className="px-2 py-2 text-[12px] text-warning">파일이 많아 일부만 표시합니다.</p>}
+            {review.more && <p className="px-2 py-2 text-12 text-warning">파일이 많아 일부만 표시합니다.</p>}
           </>
         )}
       </div>
-      {desktop && <p className="border-t border-border px-4 py-2 text-[12px] text-faint">J·K 파일, N·P 코멘트, C 코멘트 쓰기</p>}
+      {desktop && <p className="border-t border-border px-4 py-2 text-12 text-faint">J·K 파일, N·P 코멘트, C 코멘트 쓰기</p>}
     </aside>
   );
 
@@ -137,7 +137,7 @@ export function ReviewDialog({ workspace, session, since, card, onClose }: { wor
           <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-3 py-2 md:px-4">
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <FileDiffIcon size={16} className="shrink-0 text-accent" aria-hidden />
-              <DialogPrimitive.Title className="truncate text-[14.5px] font-semibold text-text">변경 사항 리뷰</DialogPrimitive.Title>
+              <DialogPrimitive.Title className="truncate text-14 font-semibold text-text">변경 사항 리뷰</DialogPrimitive.Title>
               {(flow?.branch ?? git?.branch) && (
                 <Badge className="min-w-0 shrink font-mono">
                   <span className="truncate">{flow?.branch ?? git?.branch}</span>
@@ -187,7 +187,7 @@ export function ReviewDialog({ workspace, session, since, card, onClose }: { wor
                   title={file?.path}
                   aria-expanded={listOpen}
                   onClick={() => setListOpen(!listOpen)}
-                  className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-1.5 px-2 text-left text-[12.5px]"
+                  className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-1.5 px-2 text-left text-13"
                 >
                   <ChevronDown size={14} className={cn("shrink-0 text-dim transition-transform", listOpen && "rotate-180")} aria-hidden />
                   <span className={cn("truncate text-text", file && "font-mono")}>{file ? file.path.slice(file.path.lastIndexOf("/") + 1) : "파일과 코멘트"}</span>
@@ -204,7 +204,7 @@ export function ReviewDialog({ workspace, session, since, card, onClose }: { wor
               {(desktop || listOpen) && lists}
               <main className="@container/diff min-w-0 flex-1 overflow-y-auto overflow-x-hidden bg-code-bg">
                 {review.error !== undefined && review.loaded && (
-                  <p role="status" className="border-b border-border bg-warning/10 px-3 py-1.5 text-[12px] text-warning">
+                  <p role="status" className="border-b border-border bg-warning/10 px-3 py-1.5 text-12 text-warning">
                     변경 목록을 새로 읽지 못했습니다. 이전 상태일 수 있습니다.
                   </p>
                 )}
@@ -242,7 +242,7 @@ export function ReviewDialog({ workspace, session, since, card, onClose }: { wor
 
 function Since({ branch, commits }: { branch?: string; commits: number }) {
   return (
-    <p className="px-2 pb-2 text-[12px] text-dim">
+    <p className="px-2 pb-2 text-12 text-dim">
       {branch ? <span className="break-all font-mono text-text">{branch}</span> : "시작한 커밋"}에서 갈라진 뒤의 모든 변경입니다. 커밋 {commits}개와 커밋 안 한 변경을 함께 보여 줍니다.
     </p>
   );

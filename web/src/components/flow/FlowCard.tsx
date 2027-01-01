@@ -44,7 +44,7 @@ export function FlowCard({ workspace, session, task: id }: { workspace: string; 
     return error && !loading ? (
       <Trouble text={`변경과 검사를 읽지 못했습니다. ${refusalText(error)}`} action="다시 시도" onAction={again} />
     ) : (
-      <p role="status" className="text-[12.5px] text-faint">
+      <p role="status" className="text-13 text-faint">
         변경과 검사를 확인하는 중…
       </p>
     );

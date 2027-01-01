@@ -46,7 +46,7 @@ export function SurfacesPanel({
       {query.error !== undefined && (
         <div className="flex items-center justify-between gap-2 rounded-md border border-warning/35 bg-warning/10 px-3 py-2 text-12 text-warning">
           <span>{query.data ? "Surface를 새로 읽지 못했습니다. 표시된 내용이 오래되었을 수 있습니다." : "Surface를 불러오지 못했습니다."}</span>
-          <Button size="xs" variant="secondary" onClick={() => invalidateProjectPanels(projectId)}>
+          <Button size="24" variant="secondary" onClick={() => invalidateProjectPanels(projectId)}>
             <RefreshCw size={12} /> 다시 읽기
           </Button>
         </div>
@@ -181,7 +181,6 @@ function PanelItem({
           {panel.actions.map((action) => (
             <Button
               key={action.id}
-              size="32"
               variant="secondary"
               data-surface-action={action.id}
               disabled={panel.sessionGone || pressing !== ""}

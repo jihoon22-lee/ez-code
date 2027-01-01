@@ -32,7 +32,7 @@ export function EditorTabs({
           <div
             key={tab.path}
             className={cn(
-              "group flex items-center gap-1 max-w-[180px] rounded-t-md border border-b-0 text-[12px] transition-colors shrink-0",
+              "group flex items-center gap-1 max-w-[180px] rounded-t-md border border-b-0 text-12 transition-colors shrink-0",
               active
                 ? "bg-panel text-text border-border font-medium -mb-px pb-px"
                 : "bg-transparent text-dim border-transparent hover:bg-panel/60 hover:text-text",

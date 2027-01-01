@@ -80,7 +80,7 @@ export function StoreSectionView({
       <div className="@container">
         <div className="grid gap-x-6 gap-y-3 @min-[720px]:grid-cols-2">
           <div className="min-w-0">
-            <dl className="text-[12.5px]">
+            <dl className="text-13">
               <Field label="파일 크기">{size(store.size)}</Field>
               <Field label="WAL 크기" title="아직 본 파일에 합쳐지지 않은 기록">
                 {size(store.walSize)}
@@ -92,38 +92,38 @@ export function StoreSectionView({
               {findings > 0 && <Field label="검사에서 나온 문제">{findings.toLocaleString("ko-KR")}건</Field>}
             </dl>
             {problem && (
-              <p role="alert" className="mt-2 rounded-md border border-danger/35 bg-danger/10 px-2.5 py-2 text-[12px] text-danger break-words">
+              <p role="alert" className="mt-2 rounded-md border border-danger/35 bg-danger/10 px-2.5 py-2 text-12 text-danger break-words">
                 저장소 파일 검사에서 문제가 나왔습니다. {STORE_DAMAGED_ADVICE}
               </p>
             )}
             {refused && (
-              <div className="mt-2 rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-[12px] text-warning">
+              <div className="mt-2 rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-12 text-warning">
                 <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
                   <span className="font-medium">마지막으로 거부된 기록: {writeRefusedLabel(refused.kind)}</span>
-                  <When at={refused.at} now={now} className="text-[12px]" />
+                  <When at={refused.at} now={now} className="text-12" />
                 </div>
                 <p className="mt-1 break-words">{STORE_REFUSED_ADVICE}</p>
               </div>
             )}
           </div>
           <div className="min-w-0">
-            <h3 className="text-[12px] font-medium text-dim">백업</h3>
+            <h3 className="text-12 font-medium text-dim">백업</h3>
             {error && (
-              <p role="alert" className="mt-1.5 rounded-md border border-danger/30 bg-danger/10 px-2.5 py-2 text-[12px] text-danger break-words">
+              <p role="alert" className="mt-1.5 rounded-md border border-danger/30 bg-danger/10 px-2.5 py-2 text-12 text-danger break-words">
                 {error}
               </p>
             )}
             {backups.length === 0 ? (
-              <p className="py-3 text-[12.5px] text-faint">아직 만든 백업이 없습니다.</p>
+              <p className="py-3 text-13 text-faint">아직 만든 백업이 없습니다.</p>
             ) : (
               <ul aria-label="백업 목록" className="mt-1 divide-y divide-border">
                 {backups.map((b) => (
                   <li key={b.name} className="flex items-center justify-between gap-3 py-1.5">
-                    <div className="min-w-0 text-[12.5px]">
+                    <div className="min-w-0 text-13">
                       <div className="text-text">
                         <When at={b.at} now={now} /> <span className="text-faint">· {formatBytes(b.size)}</span>
                       </div>
-                      <div className="font-mono text-[12px] text-faint break-all">{b.name}</div>
+                      <div className="font-mono text-12 text-faint break-all">{b.name}</div>
                     </div>
                     <a
                       href={storeBackupURL(b.name)}
@@ -131,7 +131,7 @@ export function StoreSectionView({
                       title={`${b.name} 내려받기`}
                       className={cn(
                         "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border bg-panel2 px-2.5",
-                        "text-[12.5px] font-medium text-text transition-colors hover:bg-panel3",
+                        "text-13 font-medium text-text transition-colors hover:bg-panel3",
                       )}
                     >
                       <Download size={13} aria-hidden /> 다운로드
@@ -140,7 +140,7 @@ export function StoreSectionView({
                 ))}
               </ul>
             )}
-            <p className="mt-2 text-[12px] text-faint break-words">
+            <p className="mt-2 text-12 text-faint break-words">
               {store.autoBackupHours && store.autoBackupHours > 0
                 ? `${store.autoBackupHours}시간마다 검증된 자동 백업을 만들고 `
                 : ""}

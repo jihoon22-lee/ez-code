@@ -59,7 +59,7 @@ export function RankedBars({
 }) {
   const { rows, total, max } = rankedLayout(items, limit);
   if (items.length === 0 || total <= 0) {
-    return <p className="py-6 text-center text-[12px] text-faint">{emptyText}</p>;
+    return <p className="py-6 text-center text-12 text-faint">{emptyText}</p>;
   }
   return (
     <ol className="space-y-2.5" aria-label={ariaLabel}>
@@ -68,10 +68,10 @@ export function RankedBars({
         const exact = item.exact || format(item.value);
         return (
           <li key={item.key} title={`${item.title ?? item.label}: ${exact} (${shareText(share)})`} className="group">
-            <div className="flex items-baseline justify-between gap-3 text-[12px]">
+            <div className="flex items-baseline justify-between gap-3 text-12">
               <span className="min-w-0 truncate text-text">
                 {item.label}
-                {"detail" in item && item.detail && <span className="ml-1.5 text-[12px] text-faint">{item.detail}</span>}
+                {"detail" in item && item.detail && <span className="ml-1.5 text-12 text-faint">{item.detail}</span>}
               </span>
               <span className="shrink-0 tabular-nums">
                 <span className="font-medium text-text">{format(item.value)}</span>

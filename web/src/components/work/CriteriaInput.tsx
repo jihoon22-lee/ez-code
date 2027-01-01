@@ -69,7 +69,7 @@ export function CriteriaInput({ lines, onChange, disabled }: { lines: readonly s
           </li>
         ))}
       </ul>
-      <Button size="xs" variant="ghost" className={lines.length ? "mt-1.5" : "-ml-2"} disabled={disabled} onClick={() => make({ lines: [...lines, ""], line: lines.length, at: 0 })}>
+      <Button size="24" variant="ghost" className={lines.length ? "mt-1.5" : "-ml-2"} disabled={disabled} onClick={() => make({ lines: [...lines, ""], line: lines.length, at: 0 })}>
         <Plus size={13} /> 조건 추가
       </Button>
     </div>

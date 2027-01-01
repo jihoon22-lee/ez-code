@@ -31,7 +31,7 @@ export function FileList({ files, current, counts, onSelect, staging }: FileList
     if (!list.length) return null;
     return (
       <section aria-label={title}>
-        <div className="flex min-h-7 items-center justify-between gap-2 px-2 text-[12px] font-semibold text-dim">
+        <div className="flex min-h-7 items-center justify-between gap-2 px-2 text-12 font-semibold text-dim">
           <h3>
             {title} <span className="tabular-nums">{list.length}</span>
           </h3>
@@ -85,7 +85,7 @@ const FileRow = memo(function FileRow({ file, active, comments, onSelect, onStag
     if (active) row.current?.scrollIntoView({ block: "nearest" });
   }, [active]);
   return (
-    <li ref={row} className={cn("flex items-center rounded-md pr-1 text-[12px] [contain-intrinsic-size:auto_28px] [content-visibility:auto]", active ? "bg-accent/15" : "hover:bg-panel2")}>
+    <li ref={row} className={cn("flex items-center rounded-md pr-1 text-12 [contain-intrinsic-size:auto_28px] [content-visibility:auto]", active ? "bg-accent/15" : "hover:bg-panel2")}>
       <button
         type="button"
         title={path}

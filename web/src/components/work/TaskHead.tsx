@@ -30,7 +30,7 @@ export function TaskHead({ task, editor, onTrouble, onClose }: { task: ListedTas
 
   return (
     <header className="sticky top-0 z-10 flex flex-wrap items-center gap-x-1.5 gap-y-2 border-b border-border bg-bg @4xl/work:bg-panel px-4 @2xl/work:px-5 py-2">
-      <span className="text-[12.5px] font-mono text-dim tabular-nums">#{task.number}</span>
+      <span className="text-13 font-mono text-dim tabular-nums">#{task.number}</span>
       <ActionMenu
         align="start"
         header="상태 바꾸기"
@@ -39,14 +39,14 @@ export function TaskHead({ task, editor, onTrouble, onClose }: { task: ListedTas
           <button
             type="button"
             aria-label={`상태 ${STATUS_LABEL[task.status]}, 바꾸기`}
-            className="touch-hit inline-flex items-center gap-1 h-8 px-2 rounded-md text-[12.5px] font-medium text-text hover:bg-panel2 cursor-pointer"
+            className="touch-hit inline-flex items-center gap-1 h-8 px-2 rounded-md text-13 font-medium text-text hover:bg-panel2 cursor-pointer"
           >
             <StatusMark status={task.status} label />
             <ChevronDown size={12} className="text-faint" aria-hidden />
           </button>
         }
       />
-      <span className="flex-1 min-w-0 truncate text-[12.5px] text-dim" title={project}>
+      <span className="flex-1 min-w-0 truncate text-13 text-dim" title={project}>
         {project}
       </span>
       {/* Two steps get a row of their own where the panel is narrow. */}

@@ -82,8 +82,8 @@ function Withdrawal({ project, kind, onClose }: { project: Project; kind: TrustQ
         )}
         <FormError>{failure}</FormError>
         <DialogActions>
-          <Button size="32" variant="ghost" className="touch-hit" disabled={busy} onClick={onClose}>취소</Button>
-          <Button size="32" variant="danger" className="touch-hit" disabled={busy} onClick={() => void withdraw()}>{busy ? "사용 상태 확인 중…" : "신뢰 철회"}</Button>
+          <Button variant="ghost" className="touch-hit" disabled={busy} onClick={onClose}>취소</Button>
+          <Button variant="danger" className="touch-hit" disabled={busy} onClick={() => void withdraw()}>{busy ? "사용 상태 확인 중…" : "신뢰 철회"}</Button>
         </DialogActions>
       </div>
     </Modal>

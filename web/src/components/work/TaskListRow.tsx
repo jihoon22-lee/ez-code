@@ -30,12 +30,12 @@ export const TaskListRow = memo(
           data-list-stop
           aria-current={shown || undefined}
           onClick={() => openTask(task)}
-          className="flex-1 min-w-0 px-1.5 py-2 flex flex-col gap-1 text-left text-[12.5px] leading-5 cursor-pointer -outline-offset-2"
+          className="flex-1 min-w-0 px-1.5 py-2 flex flex-col gap-1 text-left text-13 leading-5 cursor-pointer -outline-offset-2"
         >
           <span className="flex flex-col gap-1 @3xl/list:flex-row @3xl/list:gap-3">
             <span className="flex-1 min-w-0 line-clamp-2 break-words" title={task.title}>
               <span className="mr-1.5 text-faint tabular-nums">#{task.number}</span>
-              <span className={cn("text-[13.5px]", isOpen(task) ? "text-text font-medium" : "text-dim")}>{task.title}</span>
+              <span className={cn("text-14", isOpen(task) ? "text-text font-medium" : "text-dim")}>{task.title}</span>
             </span>
             {/* In a row they stand below those of the other tasks; under the title only what there is takes room. */}
             <span className="flex flex-wrap items-center gap-x-3 empty:hidden @3xl/list:h-5 @3xl/list:flex-nowrap [&>*:empty]:hidden @3xl/list:[&>*:empty]:block">

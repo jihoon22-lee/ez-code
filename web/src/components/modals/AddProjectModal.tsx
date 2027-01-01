@@ -218,7 +218,7 @@ export function AddProjectModal() {
               type="button"
               onClick={() => { setTab(t.id); setError(""); setTrust(false); setWide(""); }}
               className={cn(
-                "flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 h-7.5 rounded-md text-[12px] font-medium cursor-pointer transition-colors whitespace-nowrap",
+                "flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 h-7.5 rounded-md text-12 font-medium cursor-pointer transition-colors whitespace-nowrap",
                 tab === t.id ? "bg-panel text-text border border-border2 shadow-xs" : "text-dim hover:text-text",
               )}
             >
@@ -249,7 +249,7 @@ export function AddProjectModal() {
             ) : tab === "github" ? (
               <>
                 <div className="space-y-1">
-                  <label className="text-[12px] font-medium text-dim">저장소 (owner/repo 또는 HTTPS URL)</label>
+                  <label className="text-12 font-medium text-dim">저장소 (owner/repo 또는 HTTPS URL)</label>
                   <Input
                     value={repository}
                     disabled={busy}
@@ -260,7 +260,7 @@ export function AddProjectModal() {
                     required
                   />
                 </div>
-                <label className="flex items-center gap-2 text-[12.5px] text-dim cursor-pointer">
+                <label className="flex items-center gap-2 text-13 text-dim cursor-pointer">
                   <input
                     type="checkbox"
                     checked={useGitHubLogin}
@@ -273,7 +273,7 @@ export function AddProjectModal() {
               </>
             ) : (
               <div className="space-y-1">
-                <label className="text-[12px] font-medium text-dim">
+                <label className="text-12 font-medium text-dim">
                   {tab === "new" ? "새로 만들 폴더 절대 경로" : "프로젝트 폴더 절대 경로"}
                 </label>
                 <Input
@@ -285,7 +285,7 @@ export function AddProjectModal() {
                   autoFocus
                   required
                 />
-                <p className="text-[12px] text-faint">
+                <p className="text-12 text-faint">
                   같은 Git 저장소의 Worktree를 등록하면 자동으로 하나의 프로젝트로 묶입니다.
                 </p>
               </div>
@@ -294,7 +294,7 @@ export function AddProjectModal() {
             {trustAsked && <TrustAnswerField checked={trust} onChange={setTrust} disabled={busy} />}
             {wide && <WideNotice sentence={wide} />}
             {error && (
-              <div role="alert" className="text-[12px] text-danger bg-danger/10 border border-danger/30 rounded-md px-2.5 py-2">
+              <div role="alert" className="text-12 text-danger bg-danger/10 border border-danger/30 rounded-md px-2.5 py-2">
                 {error}
               </div>
             )}
@@ -308,7 +308,7 @@ export function AddProjectModal() {
         ) : (
           <div className="space-y-3">
             <div className="space-y-1">
-              <label className="text-[12px] font-medium text-dim">가져올 OpenCode Provider</label>
+              <label className="text-12 font-medium text-dim">가져올 OpenCode Provider</label>
               <Select
                 value={importProvider}
                 disabled={busy}
@@ -335,27 +335,27 @@ export function AddProjectModal() {
                   disabled={busy}
                   onChange={(e) => setImportQuery(e.target.value)}
                   placeholder="세션 제목 검색…"
-                  className="h-8 text-[12px]"
+                  className="h-8 text-12"
                 />
-                <Button type="submit" size="sm" variant="secondary" disabled={busy || loadingImport}>
+                <Button type="submit" variant="secondary" disabled={busy || loadingImport}>
                   <Search size={13} /> 조회
                 </Button>
               </form>
             )}
 
             {loadingImport && importSessions.length === 0 && (
-              <div className="text-[12.5px] text-dim py-4 text-center">기존 세션을 조회하는 중…</div>
+              <div className="text-13 text-dim py-4 text-center">기존 세션을 조회하는 중…</div>
             )}
 
             {!loadingImport && importProvider && importSessions.length === 0 && importProjects.length === 0 && (
-              <div className="text-[12px] text-faint py-4 text-center">가져올 수 있는 세션이나 프로젝트가 없습니다.</div>
+              <div className="text-12 text-faint py-4 text-center">가져올 수 있는 세션이나 프로젝트가 없습니다.</div>
             )}
 
             {(importSessions.length > 0 || importProjects.length > 0) && (
               <div className="max-h-64 overflow-y-auto space-y-2 border border-border rounded-lg p-2 bg-bg">
                 {importSessions.length > 0 && (
                   <div className="space-y-1">
-                    <div className="text-[12px] font-semibold text-dim px-1">기존 세션 ({importSessions.length})</div>
+                    <div className="text-12 font-semibold text-dim px-1">기존 세션 ({importSessions.length})</div>
                     {importSessions.map((item) => {
                       const key = candidateKey(item);
                       const checked = Boolean(selectedKeys[key]);
@@ -364,7 +364,7 @@ export function AddProjectModal() {
                         <label
                           key={key}
                           className={cn(
-                            "flex items-start gap-2 rounded-md bg-panel border border-border px-2.5 py-2 text-[12px]",
+                            "flex items-start gap-2 rounded-md bg-panel border border-border px-2.5 py-2 text-12",
                             disabled ? "opacity-60 cursor-not-allowed" : "cursor-pointer hover:border-border2",
                           )}
                         >
@@ -378,12 +378,12 @@ export function AddProjectModal() {
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5">
                               <span className="font-medium text-text truncate">{item.title || item.native}</span>
-                              {item.registered && <Badge className="text-[12px]">이미 등록됨</Badge>}
-                              {!item.available && <Badge className="text-[12px] text-warning">경로 없음</Badge>}
+                              {item.registered && <Badge className="text-12">이미 등록됨</Badge>}
+                              {!item.available && <Badge className="text-12 text-warning">경로 없음</Badge>}
                             </div>
-                            <div className="text-[12px] font-mono text-faint truncate">{item.directory}</div>
+                            <div className="text-12 font-mono text-faint truncate">{item.directory}</div>
                             {item.updated ? (
-                              <div className="text-[12px] text-faint">{formatRelativeTime(item.updated)}</div>
+                              <div className="text-12 text-faint">{formatRelativeTime(item.updated)}</div>
                             ) : null}
                           </div>
                         </label>
@@ -392,7 +392,7 @@ export function AddProjectModal() {
                     {importNextCursor && (
                       <div className="flex justify-center pt-1">
                         <Button
-                          size="xs"
+                          size="24"
                           variant="secondary"
                           disabled={busy || loadingImport}
                           onClick={() => void loadImportPreview(importProvider, { cursor: importNextCursor, append: true })}
@@ -406,7 +406,7 @@ export function AddProjectModal() {
 
                 {importProjects.length > 0 && (
                   <div className="space-y-1 pt-1">
-                    <div className="text-[12px] font-semibold text-dim px-1">프로젝트 폴더 ({importProjects.length})</div>
+                    <div className="text-12 font-semibold text-dim px-1">프로젝트 폴더 ({importProjects.length})</div>
                     {importProjects.map((item) => {
                       const key = candidateKey(item);
                       const checked = Boolean(selectedKeys[key]);
@@ -415,7 +415,7 @@ export function AddProjectModal() {
                         <label
                           key={key}
                           className={cn(
-                            "flex items-start gap-2 rounded-md bg-panel border border-border px-2.5 py-2 text-[12px]",
+                            "flex items-start gap-2 rounded-md bg-panel border border-border px-2.5 py-2 text-12",
                             disabled ? "opacity-60 cursor-not-allowed" : "cursor-pointer hover:border-border2",
                           )}
                         >
@@ -429,10 +429,10 @@ export function AddProjectModal() {
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5">
                               <span className="font-medium text-text truncate">{item.projectName || item.title || item.directory}</span>
-                              {item.registered && <Badge className="text-[12px]">이미 등록됨</Badge>}
-                              {!item.available && <Badge className="text-[12px] text-warning">경로 없음</Badge>}
+                              {item.registered && <Badge className="text-12">이미 등록됨</Badge>}
+                              {!item.available && <Badge className="text-12 text-warning">경로 없음</Badge>}
                             </div>
-                            <div className="text-[12px] font-mono text-faint truncate">{item.directory}</div>
+                            <div className="text-12 font-mono text-faint truncate">{item.directory}</div>
                           </div>
                         </label>
                       );
@@ -445,7 +445,7 @@ export function AddProjectModal() {
             {trustAsked && <TrustAnswerField checked={trust} onChange={setTrust} disabled={busy} importing />}
             {wide && <WideNotice sentence={wide} />}
             {error && (
-              <div role="alert" className="text-[12px] text-danger bg-danger/10 border border-danger/30 rounded-md px-2.5 py-2">
+              <div role="alert" className="text-12 text-danger bg-danger/10 border border-danger/30 rounded-md px-2.5 py-2">
                 {error}
               </div>
             )}

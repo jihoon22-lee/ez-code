@@ -60,14 +60,14 @@ export function PairingGate() {
         <div className="flex items-center gap-2.5">
           <EzMark size={30} />
           <div>
-            <div className="font-mono font-bold text-[15px] text-text leading-tight">ez-code</div>
-            <div className="text-[12px] text-dim">다중 프로젝트 AI 코딩 콕핏</div>
+            <div className="font-mono font-bold text-16 text-text leading-tight">ez-code</div>
+            <div className="text-12 text-dim">다중 프로젝트 AI 코딩 콕핏</div>
           </div>
         </div>
 
         <div className="space-y-1">
-          <h1 className="text-[16px] font-semibold text-text">로컬 브라우저 연결</h1>
-          <p className="text-[12.5px] text-dim leading-relaxed">
+          <h1 className="text-16 font-semibold text-text">로컬 브라우저 연결</h1>
+          <p className="text-13 text-dim leading-relaxed">
             터미널에서 <code className="px-1.5 py-0.5 rounded bg-panel2 border border-border text-text">./scripts/dev open</code>으로 바로 열거나,{" "}
             <code className="px-1.5 py-0.5 rounded bg-panel2 border border-border text-text">./scripts/dev pair</code>로 발급된 코드를 10분 안에 입력하세요.
           </p>
@@ -75,7 +75,7 @@ export function PairingGate() {
 
         <form onSubmit={submit} className="space-y-3">
           <div className="space-y-1">
-            <label htmlFor="pair-code" className="block text-[12px] font-medium text-dim">
+            <label htmlFor="pair-code" className="block text-12 font-medium text-dim">
               {t("pairing.codeLabel")}
             </label>
             <Input
@@ -89,7 +89,7 @@ export function PairingGate() {
             />
           </div>
           <div className="space-y-1">
-            <label htmlFor="pair-name" className="block text-[12px] font-medium text-dim">
+            <label htmlFor="pair-name" className="block text-12 font-medium text-dim">
               브라우저 이름 (선택)
             </label>
             <Input
@@ -101,11 +101,11 @@ export function PairingGate() {
             />
           </div>
           {error && (
-            <div role="alert" className="text-[12px] text-danger bg-danger/10 border border-danger/30 rounded-md px-2.5 py-2">
+            <div role="alert" className="text-12 text-danger bg-danger/10 border border-danger/30 rounded-md px-2.5 py-2">
               {error}
             </div>
           )}
-          <Button type="submit" variant="primary" size="md" className="w-full" disabled={busy || !code.trim()}>
+          <Button type="submit" variant="primary" className="w-full" disabled={busy || !code.trim()}>
             <span>{busy ? t("pairing.connecting") : t("pairing.submit")}</span>
             <ArrowRight size={14} />
           </Button>

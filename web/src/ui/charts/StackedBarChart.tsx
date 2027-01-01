@@ -171,7 +171,7 @@ export function StackedBarChart({ buckets, series, values, hidden, plotHeight = 
           {ticks.map((t, i) => (
             <g key={t}>
               <line x1={left} x2={left + plotWidth} y1={y(t)} y2={y(t)} stroke={i === 0 ? "var(--chart-axis)" : "var(--chart-grid)"} strokeWidth={1} shapeRendering="crispEdges" />
-              <text x={left - 8} y={y(t)} dy="0.32em" textAnchor="end" className="fill-faint text-[12px] tabular-nums">
+              <text x={left - 8} y={y(t)} dy="0.32em" textAnchor="end" className="fill-faint text-12 tabular-nums">
                 {tickLabels[i]}
               </text>
             </g>
@@ -203,7 +203,7 @@ export function StackedBarChart({ buckets, series, values, hidden, plotHeight = 
                     data-date-tick={buckets[i].key}
                     {...edgeLabel(band.slot + step / 2, buckets[i].label, plotWidth)}
                     y={TOP + plotHeight + 17}
-                    className={`text-[12px] tabular-nums ${buckets[i].current ? "fill-text font-semibold" : "fill-faint"}`}
+                    className={`text-12 tabular-nums ${buckets[i].current ? "fill-text font-semibold" : "fill-faint"}`}
                   >
                     {buckets[i].label}
                   </text>
@@ -236,7 +236,7 @@ export function StackedBarChart({ buckets, series, values, hidden, plotHeight = 
           }}
         >
           <div className="flex items-start justify-between gap-2">
-            <div className="text-[12px] text-dim">{buckets[active].longLabel}</div>
+            <div className="text-12 text-dim">{buckets[active].longLabel}</div>
             {source === "pin" && (
               <button
                 type="button"
@@ -252,8 +252,8 @@ export function StackedBarChart({ buckets, series, values, hidden, plotHeight = 
             )}
           </div>
           <div className="mt-0.5 flex items-baseline justify-between gap-3">
-            <span className="text-[15px] font-semibold text-text">{format(activeTotal)}</span>
-            <span className="text-[12px] text-faint">{totalLabel}</span>
+            <span className="text-16 font-semibold text-text">{format(activeTotal)}</span>
+            <span className="text-12 text-faint">{totalLabel}</span>
           </div>
           {shown.length > 1 && activeTotal > 0 && (
             <ul className="mt-1.5 space-y-0.5 border-t border-border pt-1.5">
@@ -261,7 +261,7 @@ export function StackedBarChart({ buckets, series, values, hidden, plotHeight = 
                 const v = values[active]?.[s.key] ?? 0;
                 if (!(v > 0)) return null;
                 return (
-                  <li key={s.key} className="flex items-center gap-2 text-[12px]">
+                  <li key={s.key} className="flex items-center gap-2 text-12">
                     <span aria-hidden className="h-[3px] w-2.5 shrink-0 rounded-full" style={{ background: seriesColor(s.slot) }} />
                     <span className="min-w-0 flex-1 truncate text-dim">{s.label}</span>
                     <span className="font-medium tabular-nums text-text">{formatPart(v)}</span>
@@ -333,7 +333,7 @@ export function ChartLegend({
               aria-pressed={!off}
               onClick={() => onToggle(s.key)}
               title={off ? `${s.label} 보이기` : `${s.label} 숨기기`}
-              className={`inline-flex h-7 max-w-[240px] items-center gap-1.5 rounded-md px-2 text-[12px] transition-colors cursor-pointer hover:bg-panel2 ${off ? "text-faint" : "text-dim hover:text-text"}`}
+              className={`inline-flex h-7 max-w-[240px] items-center gap-1.5 rounded-md px-2 text-12 transition-colors cursor-pointer hover:bg-panel2 ${off ? "text-faint" : "text-dim hover:text-text"}`}
             >
               <span
                 aria-hidden

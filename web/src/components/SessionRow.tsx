@@ -93,10 +93,10 @@ function SessionBody({ sessionKey, place }: { sessionKey: string; place: string 
   return (
     <>
       <ProgressDot summary={summary} className="mt-[6px]" />
-      <span className="flex-1 min-w-0 flex flex-col gap-1 text-[12.5px] leading-[1.45]">
+      <span className="flex-1 min-w-0 flex flex-col gap-1 text-13 leading-[1.45]">
         <span className="flex items-baseline gap-3">
           <span className="flex-1 min-w-0 line-clamp-2 break-words">
-            <span className="text-[13.5px] font-semibold text-text">{title}</span>{" "}
+            <span className="text-14 font-semibold text-text">{title}</span>{" "}
             <span className="ml-1 text-dim">
               {place}
               {atWork(summary) && !summary.plan && <NoTodoTool sessionKey={sessionKey} />}

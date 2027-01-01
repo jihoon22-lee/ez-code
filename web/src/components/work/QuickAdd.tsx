@@ -102,7 +102,7 @@ export function QuickAdd({ project, onAdded }: { project: string; onAdded: (id: 
       </div>
       {!title && <TaskDraftImport base={BASE} target={target} />}
       {problem && (
-        <p id="quick-add-problem" role="alert" className="text-[12px] text-danger break-words">
+        <p id="quick-add-problem" role="alert" className="text-12 text-danger break-words">
           추가하지 못했습니다. {problem}
         </p>
       )}
@@ -112,12 +112,12 @@ export function QuickAdd({ project, onAdded }: { project: string; onAdded: (id: 
         const { fields: { title, project: to, why }, creation } = item;
         if (target !== to || !projects.some((p) => p.id === to)) return null;
         return (
-          <div key={key} role="alert" className="flex items-center gap-1 text-[12px]">
+          <div key={key} role="alert" className="flex items-center gap-1 text-12">
             <p className="flex-1 min-w-0 text-danger break-words">
               ‘{title}’ {why ? `작업을 추가하지 못했습니다. ${why}` : "작업의 저장 결과를 확인하지 못했습니다."}
             </p>
-            <Button size="xs" onClick={() => send(title, to, creation)}>다시 시도</Button>
-            <Button size="xs" variant="ghost" onClick={() => keepWorkDraft(key, null)}>버리기</Button>
+            <Button size="24" onClick={() => send(title, to, creation)}>다시 시도</Button>
+            <Button size="24" variant="ghost" onClick={() => keepWorkDraft(key, null)}>버리기</Button>
           </div>
         );
       })}

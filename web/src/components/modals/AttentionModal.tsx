@@ -59,7 +59,7 @@ export function AttentionModal() {
         <button
           type="button"
           onClick={() => openCollection("attention")}
-          className="text-[12px] text-accent hover:underline cursor-pointer"
+          className="text-12 text-accent hover:underline cursor-pointer"
         >
           전체 목록으로 보기
         </button>

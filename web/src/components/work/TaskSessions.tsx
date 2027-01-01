@@ -38,10 +38,10 @@ function Assigned({ link }: { link: TaskLink }) {
   const missing = useMissing(link.target);
   const name = known ? title : link.label || "제목 없는 세션";
   return (
-    <div className="flex items-center gap-3 rounded-lg border border-border bg-bg px-3 py-2.5 text-[12.5px]">
+    <div className="flex items-center gap-3 rounded-lg border border-border bg-bg px-3 py-2.5 text-13">
       <div className="flex-1 min-w-0 space-y-1">
         <div className="flex items-baseline gap-2 min-w-0">
-          <span className="truncate text-[13px] font-medium text-text" title={name}>
+          <span className="truncate text-13 font-medium text-text" title={name}>
             {name}
           </span>
           {provider && <span className="shrink-0 text-dim">{provider}</span>}
@@ -68,7 +68,7 @@ function Other({ link }: { link: TaskLink }) {
   const missing = useMissing(link.target);
   if (!known) {
     return (
-      <p className="flex items-baseline gap-2 px-2 py-1.5 text-[12.5px] text-dim">
+      <p className="flex items-baseline gap-2 px-2 py-1.5 text-13 text-dim">
         <span className="truncate" title={link.label}>
           {link.label || "제목 없는 세션"}
         </span>
@@ -82,7 +82,7 @@ function Other({ link }: { link: TaskLink }) {
     <button
       type="button"
       onClick={() => useUI.getState().openSession(link.target)}
-      className="w-full flex items-center gap-2 rounded-md px-2 py-1.5 pointer-coarse:min-h-11 text-left text-[12.5px] text-text hover:bg-panel2 cursor-pointer"
+      className="w-full flex items-center gap-2 rounded-md px-2 py-1.5 pointer-coarse:min-h-11 text-left text-13 text-text hover:bg-panel2 cursor-pointer"
     >
       <StateDot sessionKey={link.target} />
       <span className="truncate" title={title}>

@@ -14,8 +14,8 @@ export function NoteHistory({ history }: { history: readonly TaskEntry[] }) {
   const newest = useMemo(() => [...history].reverse(), [history]);
   return (
     <section aria-label="기록" className="space-y-1.5">
-      <h2 className="text-[12.5px] font-semibold text-text">기록</h2>
-      <ul className="space-y-1 text-[12.5px] text-dim">
+      <h2 className="text-13 font-semibold text-text">기록</h2>
+      <ul className="space-y-1 text-13 text-dim">
         {(all ? newest : newest.slice(0, SHOWN)).map((entry) => (
           <li key={entry.id} className="flex items-baseline gap-3">
             <span className="flex-1 min-w-0 break-words">
@@ -27,7 +27,7 @@ export function NoteHistory({ history }: { history: readonly TaskEntry[] }) {
         ))}
       </ul>
       {!all && newest.length > SHOWN && (
-        <Button variant="ghost" size="xs" className="-ml-2" onClick={() => setAll(true)}>
+        <Button variant="ghost" size="24" className="-ml-2" onClick={() => setAll(true)}>
           이전 기록 보기
         </Button>
       )}

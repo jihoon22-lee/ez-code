@@ -67,15 +67,15 @@ export function CopyDialogs() {
           value={fallback?.text ?? ""}
           spellCheck={false}
           rows={Math.min(16, Math.max(4, (fallback?.text ?? "").split("\n").length + 1))}
-          className="w-full max-h-[52dvh] resize-none rounded-lg bg-code-bg border border-border px-3 py-2.5 font-mono text-[12px] leading-relaxed text-text outline-none focus:border-accent"
+          className="w-full max-h-[52dvh] resize-none rounded-lg bg-code-bg border border-border px-3 py-2.5 font-mono text-12 leading-relaxed text-text outline-none focus:border-accent"
         />
         <div className="flex items-center justify-between gap-2 mt-3">
           {copied === "failed" ? (
-            <span role="alert" className="text-[12px] text-danger">
+            <span role="alert" className="text-12 text-danger">
               복사하지 못했습니다 · {shortcutLabel("C")}를 누르세요
             </span>
           ) : (
-            <span className="text-[12px] text-faint tabular-nums">
+            <span className="text-12 text-faint tabular-nums">
               {fallback ? `${fallback.text.length.toLocaleString("ko-KR")}자` : ""}
             </span>
           )}

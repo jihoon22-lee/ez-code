@@ -305,7 +305,6 @@ export function PlanBlockView({
             {openComment === idx && (
               <div className="pl-[23px] pt-1">
                 <Input
-                  size="32"
                   value={comments[idx] ?? ""}
                   onChange={(e) => setComments((prev) => ({ ...prev, [idx]: e.target.value }))}
                   placeholder="이 단계에 대한 의견을 입력하세요…"
@@ -317,13 +316,13 @@ export function PlanBlockView({
       </ol>
       {onAction && (
         <div className="space-y-2.5 pt-0.5">
-          <Input size="32" value={note} onChange={(e) => setNote(e.target.value)} placeholder="전체 추가 의견 (선택)…" />
+          <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="전체 추가 의견 (선택)…" />
           <div className="flex flex-wrap gap-2">
-            <Button size="32" variant="primary" className="touch-hit" disabled={submitted} onClick={() => submit(true)}>
+            <Button variant="primary" className="touch-hit" disabled={submitted} onClick={() => submit(true)}>
               {submitted && <Check size={12} />}
               <span>{submitted ? "승인 전송됨" : block.submitLabel || "계획 승인 후 진행"}</span>
             </Button>
-            <Button size="32" variant="secondary" className="touch-hit" onClick={() => submit(false)}>
+            <Button variant="secondary" className="touch-hit" onClick={() => submit(false)}>
               입력창에서 수정 요청
             </Button>
           </div>
@@ -442,7 +441,6 @@ export function DecisionBlockView({
                 // At the foot of the tile, so the buttons of two that differ in length stand in a line.
                 <div className="mt-auto pt-1">
                   <Button
-                    size="32"
                     variant={isTop ? "primary" : "secondary"}
                     onClick={() => choose(opt.name)}
                     className="touch-hit w-full"
@@ -487,7 +485,6 @@ export function ActionBarView({
           return (
             <Button
               key={act.id}
-              size="32"
               className="touch-hit"
               variant={act.variant === "primary" ? "primary" : act.variant === "destructive" ? "danger" : "secondary"}
               data-a2ui-action={act.id}

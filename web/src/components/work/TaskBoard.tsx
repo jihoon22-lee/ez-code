@@ -184,7 +184,7 @@ function ColumnJumps({
             requestAnimationFrame(() => board.current?.querySelector(`[data-board-column="${status}"]`)?.scrollIntoView({ inline: "start", block: "nearest" }));
           }}
           className={cn(
-            "shrink-0 h-8 pointer-coarse:h-9 px-2.5 rounded-md text-[12.5px] whitespace-nowrap cursor-pointer",
+            "shrink-0 h-8 pointer-coarse:h-9 px-2.5 rounded-md text-13 whitespace-nowrap cursor-pointer",
             at === status ? "bg-panel3 text-text font-medium" : "text-dim hover:text-text",
           )}
         >

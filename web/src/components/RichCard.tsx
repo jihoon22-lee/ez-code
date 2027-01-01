@@ -322,7 +322,6 @@ export const RichCard = memo(function RichCard({
                   <div key={field.id} className="space-y-1.5">
                     <label className="block font-medium text-text">{field.label}</label>
                     <Select
-                      size="32"
                       value={formValues[field.id] ?? field.options[0]}
                       onChange={(e) => setField(field.id, e.target.value)}
                       className="w-full"
@@ -361,7 +360,6 @@ export const RichCard = memo(function RichCard({
                 <div key={field.id} className="space-y-1.5">
                   <label className="block font-medium text-text">{field.label}</label>
                   <Input
-                    size="32"
                     value={formValues[field.id] ?? ""}
                     onChange={(e) => setField(field.id, e.target.value)}
                     placeholder={`${field.label} 입력`}
@@ -370,7 +368,7 @@ export const RichCard = memo(function RichCard({
                 </div>
               );
             })}
-            <Button type="submit" variant="primary" size="32" className="touch-hit" disabled={busy}>
+            <Button type="submit" variant="primary" className="touch-hit" disabled={busy}>
               {busy ? "전송 중…" : "보내기"}
             </Button>
           </form>

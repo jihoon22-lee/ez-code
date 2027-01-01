@@ -54,15 +54,15 @@ export const HunkView = memo(function HunkView({ hunk, side, split, shown, onMor
   const rest = hunk.lines.length - lines.length;
   return (
     <section data-hunk={hunk.index} className="overflow-hidden rounded-lg border border-border bg-bg" style={{ "--num": `${digits(hunk) + 1.5}ch` } as CSSProperties}>
-      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-border bg-panel px-3 py-1.5 font-mono text-[12px] text-dim">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-border bg-panel px-3 py-1.5 font-mono text-12 text-dim">
         <span className="min-w-0 truncate">{hunk.header}</span>
         {onAction && <HunkButtons side={side} busy={busy} onAction={(action) => onAction(hunk, action)} />}
       </div>
-      <div className="font-mono text-[12px] leading-[1.6] [tab-size:4] pointer-coarse:leading-6">
+      <div className="font-mono text-12 leading-[1.6] [tab-size:4] pointer-coarse:leading-6">
         {split ? <SplitLines lines={lines} look={look} below={below} /> : <UnifiedLines lines={lines} look={look} below={below} />}
       </div>
       {rest > 0 && (
-        <button type="button" onClick={() => onMore(hunk.index)} className="w-full cursor-pointer border-t border-border bg-panel px-3 py-1.5 text-[12px] text-accent hover:bg-panel2 pointer-coarse:min-h-11">
+        <button type="button" onClick={() => onMore(hunk.index)} className="w-full cursor-pointer border-t border-border bg-panel px-3 py-1.5 text-12 text-accent hover:bg-panel2 pointer-coarse:min-h-11">
           {rest > MORE ? `${MORE.toLocaleString()}줄 더 보기 (남은 ${rest.toLocaleString()}줄)` : `${rest.toLocaleString()}줄 ${shown ? "더 보기" : "펼치기"}`}
         </button>
       )}
@@ -81,7 +81,7 @@ function digits(hunk: DiffHunk): number {
 function HunkButtons({ side, busy, onAction }: { side: DiffSide; busy: boolean; onAction: (action: HunkAction) => void }) {
   const button = (action: HunkAction, icon: ReactNode, label: string, className?: string) =>
     HUNK_ACTIONS[side].includes(action) && (
-      <Button size="xs" variant="ghost" disabled={busy} className={cn("touch-hit font-sans", className)} onClick={() => onAction(action)}>
+      <Button size="24" variant="ghost" disabled={busy} className={cn("touch-hit font-sans", className)} onClick={() => onAction(action)}>
         {icon} {label}
       </Button>
     );
@@ -128,7 +128,7 @@ function LineNumber({ line, side, noted, children }: { line: DiffLine; side: Sid
 }
 
 function MetaLine() {
-  return <p className="px-3 text-[12px] text-faint">파일 끝에 줄바꿈이 없습니다</p>;
+  return <p className="px-3 text-12 text-faint">파일 끝에 줄바꿈이 없습니다</p>;
 }
 
 function UnifiedLines({ lines, look, below }: LinesProps) {

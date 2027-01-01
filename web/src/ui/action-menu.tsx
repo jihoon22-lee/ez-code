@@ -74,7 +74,7 @@ const contextParts: MenuParts = {
 };
 
 const surface =
-  "ez-menu z-50 min-w-[188px] max-w-[min(320px,calc(100vw-16px))] overflow-y-auto overscroll-contain rounded-lg bg-panel border border-border2 shadow-xl p-1 text-[12.5px] text-text outline-none";
+  "ez-menu z-50 min-w-[188px] max-w-[min(320px,calc(100vw-16px))] overflow-y-auto overscroll-contain rounded-lg bg-panel border border-border2 shadow-xl p-1 text-13 text-text outline-none";
 
 /** True on a touch-first device, where rows are larger and a submenu has no room beside its parent. */
 function coarsePointer(): boolean {
@@ -164,7 +164,7 @@ function MenuBody({ parts, nodes }: { parts: MenuParts; nodes: MenuNode[] }) {
         if (node === "separator") return <parts.Separator key={`sep-${idx}`} className="my-1 h-px bg-border" />;
         if (isGroupLabel(node)) {
           return (
-            <parts.Label key={`grp-${idx}`} className="px-2.5 pt-1.5 pb-1 text-[12px] font-medium text-faint [overflow-wrap:anywhere]">
+            <parts.Label key={`grp-${idx}`} className="px-2.5 pt-1.5 pb-1 text-12 font-medium text-faint [overflow-wrap:anywhere]">
               {node.groupLabel}
             </parts.Label>
           );
@@ -219,7 +219,7 @@ function EntryRow({ parts, entry }: { parts: MenuParts; entry: MenuEntry }) {
         <span className={cn("block truncate", entry.disabled && "opacity-50")}>{entry.label}</span>
         <Lines lines={[entry.detail, entry.disabled && entry.reason]} />
       </span>
-      {hint && <span className={cn("text-[12px] font-mono text-faint shrink-0", entry.disabled && "opacity-50")}>{hint}</span>}
+      {hint && <span className={cn("text-12 font-mono text-faint shrink-0", entry.disabled && "opacity-50")}>{hint}</span>}
       {marked && <Check size={13} className="shrink-0 text-accent" aria-hidden />}
     </Row>
   );
@@ -230,7 +230,7 @@ function Header({ parts, header, detail, id }: { parts: MenuParts; header: React
     <>
       <parts.Label
         title={typeof header === "string" ? header : undefined}
-        className="px-2.5 pt-1 pb-1.5 text-[12px] text-dim max-w-[280px] break-words"
+        className="px-2.5 pt-1 pb-1.5 text-12 text-dim max-w-[280px] break-words"
       >
         {/* The clamp sits on an inner box: on a padded one the next line peeks out below the second. */}
         <span id={id} className="line-clamp-2">{header}</span>

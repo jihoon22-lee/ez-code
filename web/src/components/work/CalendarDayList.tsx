@@ -61,7 +61,7 @@ export function CalendarDayList({
   return (
     <section ref={section} aria-labelledby="calendar-day" className="space-y-2">
       <div className="flex items-center justify-between gap-3">
-        <h3 id="calendar-day" className="text-[13.5px] font-semibold text-text">
+        <h3 id="calendar-day" className="text-14 font-semibold text-text">
           {dayText(day, today)}
           {day === today && <span className="ml-1.5 font-normal text-dim">오늘</span>}
         </h3>
@@ -70,7 +70,7 @@ export function CalendarDayList({
         </Button>
       </div>
       {items.length === 0 ? (
-        <p className="py-2 text-[12.5px] text-dim">이날은 마감이나 예약이 없습니다.</p>
+        <p className="py-2 text-13 text-dim">이날은 마감이나 예약이 없습니다.</p>
       ) : (
         <TaskMenuArea find={(id) => {
           const item = rows.find((entry) => entry.kind !== "run" && entry.task.id === id);
@@ -123,15 +123,15 @@ const Row = memo(function Row({
       data-calendar-task={task?.id}
       aria-current={open || undefined}
       onClick={() => onOpen(item)}
-      className={cn("w-full flex items-start gap-2.5 px-3.5 py-2.5 text-left text-[12.5px] leading-[1.45] cursor-pointer transition-colors -outline-offset-2", open ? "bg-panel2" : "hover:bg-panel2/60")}
+      className={cn("w-full flex items-start gap-2.5 px-3.5 py-2.5 text-left text-13 leading-[1.45] cursor-pointer transition-colors -outline-offset-2", open ? "bg-panel2" : "hover:bg-panel2/60")}
     >
       <span className={cn("w-10 shrink-0 tabular-nums", late ? "text-danger" : "text-dim")}>{item.kind === "run" ? zone && runTime(item, zone) : item.kind === "due" ? "마감" : "시작"}</span>
       <span className="flex-1 min-w-0 flex flex-col gap-0.5">
-        <span title={title} className={cn("line-clamp-2 break-words text-[13px]", task?.status === "done" ? "text-dim" : "font-medium text-text")}>
+        <span title={title} className={cn("line-clamp-2 break-words text-13", task?.status === "done" ? "text-dim" : "font-medium text-text")}>
           {task && <span className="mr-1.5 font-normal text-dim tabular-nums">#{task.number}</span>}
           {title}
         </span>
-        <span className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] text-dim">
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-12 text-dim">
           {task && <StatusMark status={task.status} label size={12} />}
           {task && <PriorityMark priority={task.priority} />}
           {item.kind === "run" && item.count > 1 && <span>이날 {item.count}회</span>}

@@ -17,7 +17,6 @@ export function SavedText({ value, save, busy, ...field }: {
 
   return (
     <Input
-      size="32"
       autoComplete="off"
       spellCheck={false}
       {...field}

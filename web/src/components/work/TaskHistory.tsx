@@ -27,7 +27,7 @@ export function TaskHistory({ task, editor, project }: { task: Task; editor: Tas
   return (
     <Section title="기록">
       {older > 0 && (
-        <Button size="xs" variant="ghost" className="touch-hit" onClick={() => setCount(count + MORE)}>
+        <Button size="24" variant="ghost" className="touch-hit" onClick={() => setCount(count + MORE)}>
           이전 기록 보기 ({older})
         </Button>
       )}
@@ -65,7 +65,7 @@ const Line = memo(function Line({ entry, times }: { entry: TaskEntry; times: num
   const { lead, rest } = entryWords(entry);
   const run = entry.kind === "check" ? entry.from : undefined;
   return (
-    <p className="text-[12.5px] text-dim break-words">
+    <p className="text-13 text-dim break-words">
       {run ? (
         <Lead title="출력 보기" onClick={() => useUI.getState().setFlowDialog({ kind: "output", run })}>
           {lead}
@@ -74,7 +74,7 @@ const Line = memo(function Line({ entry, times }: { entry: TaskEntry; times: num
         <SessionName entry={entry}>{lead}</SessionName>
       )}
       {rest}
-      {times > 1 && ` (${times}번)`} <Ago at={entry.at} className="text-[12px] text-faint whitespace-nowrap" />
+      {times > 1 && ` (${times}번)`} <Ago at={entry.at} className="text-12 text-faint whitespace-nowrap" />
     </p>
   );
 });
@@ -82,11 +82,11 @@ const Line = memo(function Line({ entry, times }: { entry: TaskEntry; times: num
 const Comment = memo(function Comment({ entry, workspace }: { entry: TaskEntry; workspace: string }) {
   return (
     <div className="rounded-lg border border-border bg-bg px-3 py-2">
-      <p className="mb-1 text-[12px] text-dim">
+      <p className="mb-1 text-12 text-dim">
         <span className="font-medium text-text">{entry.actor === "user" ? "나" : <SessionName entry={entry}>에이전트</SessionName>}</span>
         <Ago at={entry.at} className="ml-2 text-faint" />
       </p>
-      <MarkdownChunk text={entry.text ?? ""} workspaceId={workspace} className="text-[13px] break-words" />
+      <MarkdownChunk text={entry.text ?? ""} workspaceId={workspace} className="text-13 break-words" />
     </div>
   );
 });
@@ -120,7 +120,7 @@ function CommentBox({ task, editor }: { task: Task; editor: TaskEditor }) {
           e.preventDefault();
           void send();
         }}
-        className="min-h-[60px] border-border focus:border-accent bg-bg px-2.5 py-2 text-[13px] leading-relaxed"
+        className="min-h-[60px] border-border focus:border-accent bg-bg px-2.5 py-2 text-13 leading-relaxed"
       />
       {problem && <Trouble text={problem} />}
       <div className="flex justify-end">

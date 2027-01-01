@@ -31,7 +31,7 @@ export function TaskFields(props: FieldsProps) {
         )}
       </Labelled>
       <Day {...props} field="starts" label="시작일" />
-      <Day {...props} field="due" label="마감일" extra={<DueLabel task={props.task} className="text-[12px]" />} />
+      <Day {...props} field="due" label="마감일" extra={<DueLabel task={props.task} className="text-12" />} />
     </div>
   );
 }
@@ -56,7 +56,7 @@ function Labelled({ label, extra, className, children }: { label: string; extra?
   const id = useId();
   return (
     <div className={cn("flex flex-col items-start gap-1", className)}>
-      <span className="flex items-baseline gap-1.5 text-[12px] text-dim">
+      <span className="flex items-baseline gap-1.5 text-12 text-dim">
         <label htmlFor={id}>{label}</label>
         {extra}
       </span>

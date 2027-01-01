@@ -21,7 +21,7 @@ export function ToastHost() {
         <div
           key={t.id}
           className={cn(
-            "pointer-events-auto flex items-start gap-2.5 px-3 py-2.5 rounded-lg border shadow-xl text-[12.5px] bg-panel",
+            "pointer-events-auto flex items-start gap-2.5 px-3 py-2.5 rounded-lg border shadow-xl text-13 bg-panel",
             t.kind === "error" && "border-danger/50 text-danger",
             t.kind === "success" && "border-success/50 text-success",
             t.kind === "info" && "border-border2 text-text",
@@ -38,7 +38,7 @@ export function ToastHost() {
           </span>
           <div className="min-w-0 flex-1">
             <div className="font-medium text-text">{t.title}</div>
-            {t.detail && <div className="text-[12px] text-dim mt-0.5 break-words">{t.detail}</div>}
+            {t.detail && <div className="text-12 text-dim mt-0.5 break-words">{t.detail}</div>}
             {t.action && (
               <button
                 type="button"
@@ -46,7 +46,7 @@ export function ToastHost() {
                   t.action?.run();
                   dismiss(t.id);
                 }}
-                className="mt-1.5 text-[12px] font-medium text-accent hover:underline cursor-pointer"
+                className="mt-1.5 text-12 font-medium text-accent hover:underline cursor-pointer"
               >
                 {t.action.label}
               </button>

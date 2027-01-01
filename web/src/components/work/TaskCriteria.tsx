@@ -29,7 +29,7 @@ export function TaskCriteria({ task, editor, project }: { task: Task; editor: Ta
   return (
     <Section title="완료 조건" extra={
         <>
-          <CriteriaCount task={task} className="text-[12px]" />
+          <CriteriaCount task={task} className="text-12" />
           <ReviewButton task={task} project={project} />
         </>
       }
@@ -40,7 +40,7 @@ export function TaskCriteria({ task, editor, project }: { task: Task; editor: Ta
         ))}
       </ul>
       {lost.map(({ key, text }) => (
-        <div key={key} className="rounded-md border border-warning/45 p-3 space-y-2 text-[12.5px]">
+        <div key={key} className="rounded-md border border-warning/45 p-3 space-y-2 text-13">
           <p className="break-words text-text">{text}</p>
           <Trouble
             text="고치는 사이 이 조건이 삭제되었거나 다른 내용으로 바뀌었습니다."
@@ -67,7 +67,7 @@ function ReviewButton({ task, project }: { task: Task; project: string }) {
   const known = useAppStore((s) => Boolean(session && s.sessionsByKey[session]));
   if (!known || !task.criteria.length || (task.status !== "doing" && task.status !== "review")) return null;
   return (
-    <Button size="xs" className="touch-hit ml-auto" title="다른 세션이 변경을 완료 조건에 맞춰 봅니다" onClick={() => useUI.getState().setWorkDialog({ kind: "review", task: { ...task, project } })}>
+    <Button size="24" className="touch-hit ml-auto" title="다른 세션이 변경을 완료 조건에 맞춰 봅니다" onClick={() => useUI.getState().setWorkDialog({ kind: "review", task: { ...task, project } })}>
       <SearchCheck size={12} aria-hidden /> 리뷰 맡기기
     </Button>
   );
@@ -111,9 +111,9 @@ function Criterion({ criterion: c, draft, base, editor }: { criterion: TaskCrite
         </span>
       </button>
       <div className="flex-1 min-w-0 pb-1">
-        <SavedLine draft={draft} base={base} value={c.text} label="완료 조건의 내용" onSave={(text) => editor.editCriterion(c, text)} className="px-1.5 py-[3px] text-[13px] leading-normal" />
+        <SavedLine draft={draft} base={base} value={c.text} label="완료 조건의 내용" onSave={(text) => editor.editCriterion(c, text)} className="px-1.5 py-[3px] text-13 leading-normal" />
         {c.by && chosen === undefined && (
-          <p className={cn("px-1.5 text-[12px] break-words", byAgent ? "text-violet" : "text-faint")}>
+          <p className={cn("px-1.5 text-12 break-words", byAgent ? "text-violet" : "text-faint")}>
             {c.by === "user" ? "내가" : "에이전트가"} {c.met ? "확인" : "미충족으로 표시"}
             {c.note && <span className="text-dim">: {c.note}</span>}
             {c.at !== undefined && <Ago at={c.at} className="ml-1.5 text-faint" />}
@@ -158,10 +158,10 @@ function NewCriterion({ task, editor }: { task: Task; editor: TaskEditor }) {
             e.preventDefault();
             void add();
           }}
-          className="px-1.5 py-[3px] text-[13px] leading-normal border-transparent hover:border-border focus:border-accent focus:bg-bg"
+          className="px-1.5 py-[3px] text-13 leading-normal border-transparent hover:border-border focus:border-accent focus:bg-bg"
         />
         {text.trim() && (
-          <Button size="xs" className="touch-hit mt-0.5" onClick={() => void add()}>
+          <Button size="24" className="touch-hit mt-0.5" onClick={() => void add()}>
             추가
           </Button>
         )}

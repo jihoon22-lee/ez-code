@@ -161,7 +161,7 @@ export function SchedulesView() {
         />
       </div>
     ) : (
-      <div className="flex h-[240px] items-center justify-center rounded-xl border border-border bg-panel text-[12.5px] text-faint" role="status">
+      <div className="flex h-[240px] items-center justify-center rounded-xl border border-border bg-panel text-13 text-faint" role="status">
         예약을 불러오는 중…
       </div>
     );
@@ -169,7 +169,7 @@ export function SchedulesView() {
     body = (
       <div className="space-y-3">
         {error && (
-          <div role="alert" className="rounded-lg border border-warning/35 bg-warning/10 px-3 py-2 text-[12px] text-warning break-words">
+          <div role="alert" className="rounded-lg border border-warning/35 bg-warning/10 px-3 py-2 text-12 text-warning break-words">
             새로 읽지 못해 이전에 받은 목록을 표시합니다. {error}
           </div>
         )}
@@ -198,8 +198,8 @@ export function SchedulesView() {
       <div className="mx-auto max-w-[960px] space-y-4 px-4 py-5 sm:px-6 lg:px-8 lg:py-7">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="text-[22px] font-bold tracking-tight text-text">예약</h1>
-            <p className="mt-1 text-[12.5px] text-dim break-words">
+            <h1 className="text-20 font-bold tracking-tight text-text">예약</h1>
+            <p className="mt-1 text-13 text-dim break-words">
               {activeTab === "automations" ? (
                 "선택한 작업 경로의 자동화를 관리합니다. 실행 시각은 OpenCode의 자동화별 시간대를 따릅니다."
               ) : (
@@ -235,7 +235,7 @@ export function SchedulesView() {
               aria-selected={activeTab === "schedules"}
               onClick={() => setSectionTab("schedules")}
               className={cn(
-                "rounded-md px-3 py-1 text-[12px] font-medium transition-colors cursor-pointer",
+                "rounded-md px-3 py-1 text-12 font-medium transition-colors cursor-pointer",
                 activeTab === "schedules" ? "bg-panel text-text shadow-xs" : "text-dim hover:text-text",
               )}
             >
@@ -247,7 +247,7 @@ export function SchedulesView() {
               aria-selected={activeTab === "automations"}
               onClick={() => setSectionTab("automations")}
               className={cn(
-                "rounded-md px-3 py-1 text-[12px] font-medium transition-colors cursor-pointer",
+                "rounded-md px-3 py-1 text-12 font-medium transition-colors cursor-pointer",
                 activeTab === "automations" ? "bg-panel text-text shadow-xs" : "text-dim hover:text-text",
               )}
             >

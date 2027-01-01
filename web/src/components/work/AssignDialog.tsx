@@ -160,7 +160,7 @@ export function AssignDialog({ task: given, fresh = false, onClose }: { task: Li
           <TextArea rows={3} value={text} onChange={(e) => setText(e.target.value)} disabled={busy} placeholder="예: 화면은 건드리지 말고 원인부터 알려 주세요" />
         </Field>
         {checks && (
-          <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-text">
+          <label className="flex cursor-pointer items-center gap-2 text-13 text-text">
             <input type="checkbox" checked={retry} disabled={busy} onChange={(e) => setRetry(e.target.checked)} className="accent-accent" />
             일을 마치면 검사하고, 실패하면 {RETRIES}번까지 돌려보내기
           </label>
@@ -172,7 +172,7 @@ export function AssignDialog({ task: given, fresh = false, onClose }: { task: Li
             <>
               {error}
               {noTree && (
-                <Button size="xs" className="touch-hit mt-2 flex w-fit" onClick={() => useUI.getState().setFlowDialog({ kind: "worktrees", project: task.project })}>
+                <Button size="24" className="touch-hit mt-2 flex w-fit" onClick={() => useUI.getState().setFlowDialog({ kind: "worktrees", project: task.project })}>
                   <FolderGit2 size={12} aria-hidden /> Worktree 목록 보기
                 </Button>
               )}
@@ -222,11 +222,11 @@ function ExistingSession({
           </option>
         ))}
       </Select>
-      {chosen && <SessionLine sessionKey={chosen.key} className="px-0.5 text-[12px]" />}
+      {chosen && <SessionLine sessionKey={chosen.key} className="px-0.5 text-12" />}
       {chosen && !online ? (
-        <p className="px-0.5 text-[12px] text-warning">{name(chosen.provider)} Provider가 실행 중이 아니어서 지금은 맡길 수 없습니다.</p>
+        <p className="px-0.5 text-12 text-warning">{name(chosen.provider)} Provider가 실행 중이 아니어서 지금은 맡길 수 없습니다.</p>
       ) : (
-        busy && <p className="px-0.5 text-[12px] text-dim">지금 하는 일이 끝나면 이어서 전합니다.</p>
+        busy && <p className="px-0.5 text-12 text-dim">지금 하는 일이 끝나면 이어서 전합니다.</p>
       )}
     </div>
   );
@@ -248,7 +248,7 @@ function Preview({ task, to, added }: { task: ListedTask; to: { session: string 
   }, [open, task.project, task.id, task.updated, kind, id]);
   return (
     <div>
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="inline-flex items-center gap-1 text-[12px] text-dim hover:text-text cursor-pointer">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="inline-flex items-center gap-1 text-12 text-dim hover:text-text cursor-pointer">
         <ChevronRight size={13} className={cn("transition-transform", open && "rotate-90")} /> 보낼 내용 보기
       </button>
       {open && (
@@ -256,11 +256,11 @@ function Preview({ task, to, added }: { task: ListedTask; to: { session: string 
           {shown.error ? (
             <FormError>{shown.error}</FormError>
           ) : (
-            <pre className="max-h-64 overflow-auto rounded-md border border-border bg-bg px-2.5 py-2 text-[12px] leading-relaxed text-dim whitespace-pre-wrap break-words">
+            <pre className="max-h-64 overflow-auto rounded-md border border-border bg-bg px-2.5 py-2 text-12 leading-relaxed text-dim whitespace-pre-wrap break-words">
               {shown.text || "불러오는 중…"}
             </pre>
           )}
-          {added && <p className="text-[12px] text-faint">덧붙인 말은 진행 방법 바로 앞에 들어갑니다.</p>}
+          {added && <p className="text-12 text-faint">덧붙인 말은 진행 방법 바로 앞에 들어갑니다.</p>}
         </div>
       )}
     </div>

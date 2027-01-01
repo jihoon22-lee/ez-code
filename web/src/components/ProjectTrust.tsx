@@ -48,9 +48,9 @@ export function TrustAnswerField({
         className="mt-0.5 accent-accent"
       />
       <span className="space-y-1">
-        <span className="block text-[12.5px] font-medium text-text">{TRUST_ANSWER_LABEL}</span>
-        <span className="block text-[12px] text-dim leading-relaxed">{TRUST_ANSWER_HELP}</span>
-        <span className="block text-[12px] text-faint leading-relaxed">{importing ? TRUST_ANSWER_LATER_IMPORT : TRUST_ANSWER_LATER}</span>
+        <span className="block text-13 font-medium text-text">{TRUST_ANSWER_LABEL}</span>
+        <span className="block text-12 text-dim leading-relaxed">{TRUST_ANSWER_HELP}</span>
+        <span className="block text-12 text-faint leading-relaxed">{importing ? TRUST_ANSWER_LATER_IMPORT : TRUST_ANSWER_LATER}</span>
       </span>
     </label>
   );
@@ -100,7 +100,6 @@ export function ProjectTrustNotice({
         </div>
       </div>
       <Button
-        size="sm"
         variant="secondary"
         data-project-trust="accept"
         disabled={busy}
@@ -123,7 +122,7 @@ export function ProjectTrustNotice({
 /** The Daemon's sentence about a wide path, shown until the user confirms or edits the path. */
 export function WideNotice({ sentence }: { sentence: string }) {
   return (
-    <div role="status" className="text-[12px] text-text bg-panel2 border border-warning/35 rounded-md px-2.5 py-2 leading-relaxed">
+    <div role="status" className="text-12 text-text bg-panel2 border border-warning/35 rounded-md px-2.5 py-2 leading-relaxed">
       {sentence}
     </div>
   );

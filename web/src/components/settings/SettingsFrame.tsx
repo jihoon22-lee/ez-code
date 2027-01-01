@@ -48,7 +48,7 @@ export function SettingsFrame<Id extends string>({ name, title, holds, parts, sh
   }, [id]);
 
   const back = (
-    <Button size="32" variant="ghost" className="touch-hit -ml-3 justify-start" onClick={goBack}>
+    <Button variant="ghost" className="touch-hit -ml-3 justify-start" onClick={goBack}>
       <ArrowLeft size={14} aria-hidden /> {t("settings.back")}
     </Button>
   );
@@ -98,7 +98,7 @@ export function SettingsFrame<Id extends string>({ name, title, holds, parts, sh
         // A screen of its own: a button that leads back to the names must not become the one that leaves them.
         <div key="part" className="@container/part space-y-5">
           <div>
-            <Button size="32" variant="ghost" className="touch-hit -ml-3 max-w-full justify-start" aria-label={t("settings.parts", { title })} onClick={() => onShow()}>
+            <Button variant="ghost" className="touch-hit -ml-3 max-w-full justify-start" aria-label={t("settings.parts", { title })} onClick={() => onShow()}>
               <ArrowLeft size={14} aria-hidden className="shrink-0" /> <span className="truncate">{title}</span>
             </Button>
             {head(part.title)}

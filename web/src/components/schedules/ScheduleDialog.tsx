@@ -150,7 +150,7 @@ export function ScheduleDialog({
         {notice && (
           <p
             data-schedule-notice-dialog
-            className="rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-[12px] text-warning break-words"
+            className="rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-12 text-warning break-words"
           >
             {notice.message} 다른 대상을 고르거나 예약을 삭제하세요.
           </p>
@@ -188,7 +188,7 @@ export function ScheduleDialog({
         </Field>
 
         <fieldset className="space-y-2">
-          <legend className="mb-1 text-[12px] font-medium text-dim">대상</legend>
+          <legend className="mb-1 text-12 font-medium text-dim">대상</legend>
           <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="대상">
             <Choice checked={form.target === "session"} onClick={() => set({ target: "session" })} disabled={busy}>
               기존 세션
@@ -224,7 +224,7 @@ export function ScheduleDialog({
 
         <RepeatFields form={form} set={set} daemon={daemon} zoneDiffers={zoneDiffers} now={now} disabled={busy} />
 
-        <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-text">
+        <label className="flex cursor-pointer items-center gap-2 text-13 text-text">
           <input type="checkbox" checked={form.enabled} onChange={(e) => set({ enabled: e.target.checked })} disabled={busy} className="accent-accent" />
           켜기
         </label>
@@ -319,7 +319,7 @@ function NewSessionFields({
 }) {
   if (providers.length === 0 && !gone.provider) {
     return (
-      <p className="rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-[12px] text-warning">
+      <p className="rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-12 text-warning">
         실행 중인 Provider가 없어 모델과 Agent 모드를 고를 수 없습니다. Provider를 시작한 뒤 다시 여세요.
       </p>
     );
@@ -368,13 +368,13 @@ function NewSessionFields({
           select("추론 강도", shown.variant, (variant) => ({ variant }), [{ id: "", label: "기본 강도" }, ...kept(gone.variant, shown.variant), ...named(variants)])}
       </div>
       {project?.workspaces.find((w) => w.id === shown.workspace)?.branch && (
-        <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-text">
+        <label className="flex cursor-pointer items-center gap-2 text-13 text-text">
           <input type="checkbox" checked={shown.worktree} disabled={disabled} onChange={(e) => set({ worktree: e.target.checked })} className="accent-accent" />
           {form.repeat === "once" ? "새 Worktree를 만들어 실행" : "실행할 때마다 새 Worktree 만들기"}
         </label>
       )}
       {notes.length > 0 && (
-        <div role="note" className="space-y-1 rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-[12px] text-warning break-words">
+        <div role="note" className="space-y-1 rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-12 text-warning break-words">
           {notes.map((n) => (
             <p key={n}>{n}</p>
           ))}

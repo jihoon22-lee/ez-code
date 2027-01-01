@@ -30,22 +30,22 @@ export function ScheduleNoticeCard({ item, projects, onEdit }: { item: ScheduleN
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <Badge className="text-warning border-warning/35 bg-warning/10">예약</Badge>
-            <span className="min-w-0 truncate text-[13px] font-semibold text-text" title={item.name}>
+            <span className="min-w-0 truncate text-13 font-semibold text-text" title={item.name}>
               {item.name}
             </span>
-            {!item.enabled && <span className="text-[12px] text-faint">꺼짐</span>}
+            {!item.enabled && <span className="text-12 text-faint">꺼짐</span>}
           </div>
-          <p className="mt-1 text-[12.5px] text-text break-words">{item.notice.message}</p>
+          <p className="mt-1 text-13 text-text break-words">{item.notice.message}</p>
           {place && (
-            <p className="mt-0.5 truncate text-[12px] text-dim" title={place}>
+            <p className="mt-0.5 truncate text-12 text-dim" title={place}>
               {place}
             </p>
           )}
-          <p className="mt-1 text-[12px] text-dim break-words">{SCHEDULE_NOTICE_HINT}</p>
+          <p className="mt-1 text-12 text-dim break-words">{SCHEDULE_NOTICE_HINT}</p>
         </div>
       </div>
       <div className="mt-2 flex justify-end">
-        <Button size="xs" variant="secondary" onClick={onEdit}>
+        <Button size="24" variant="secondary" onClick={onEdit}>
           예약 편집
         </Button>
       </div>

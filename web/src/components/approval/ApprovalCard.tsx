@@ -118,7 +118,6 @@ export function ApprovalCard({ item, inline, hotkeyEnabled = false, onOpenSessio
             return (
               <Button
                 key={decision}
-                size="32"
                 variant={decision === "reject" ? "ghost" : i === 0 ? "primary" : "secondary"}
                 disabled={busy || !waits}
                 // It shows that it does not take a click yet.
@@ -138,7 +137,7 @@ export function ApprovalCard({ item, inline, hotkeyEnabled = false, onOpenSessio
             <ActionMenu
               items={more}
               trigger={
-                <Button size="32" variant="ghost" className="touch-hit ml-auto" aria-label={t("approval.more")}>
+                <Button variant="ghost" className="touch-hit ml-auto" aria-label={t("approval.more")}>
                   <MoreHorizontal size={16} />
                 </Button>
               }

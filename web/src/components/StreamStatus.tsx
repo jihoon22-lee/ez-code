@@ -18,7 +18,7 @@ export function StreamIndicator() {
     <span
       title={label.title}
       data-stream-status={status}
-      className="inline-flex items-center gap-1.5 px-1.5 h-6 rounded-full text-[12px] text-faint"
+      className="inline-flex items-center gap-1.5 px-1.5 h-6 rounded-full text-12 text-faint"
     >
       <span
         className={cn(
@@ -48,7 +48,7 @@ export function StreamBanner() {
   return (
     <div
       role="status"
-      className="px-3 py-1.5 bg-danger/12 border-b border-danger/30 text-[12px] text-danger flex flex-wrap items-center justify-center gap-x-2 gap-y-1 shrink-0"
+      className="px-3 py-1.5 bg-danger/12 border-b border-danger/30 text-12 text-danger flex flex-wrap items-center justify-center gap-x-2 gap-y-1 shrink-0"
     >
       <WifiOff size={13} className="shrink-0" />
       <span>Daemon 연결이 끊겼습니다.</span>

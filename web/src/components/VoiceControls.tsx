@@ -143,16 +143,16 @@ export function VoiceControls({ audio, session, onText, settings, onSettings }: 
       <Modal open={settings} onOpenChange={onSettings} title="음성 모델"
         description="OpenCode가 확인한 모델입니다. 음성 입력과 응답 읽기를 사용하면 선택한 모델의 사용료가 발생할 수 있습니다.">
         <div className="space-y-4">
-          {audio.error && <p role="alert" className="text-danger text-[13px]">{audio.error}</p>}
-          {audio.loading ? <p className="text-dim text-[13px]">음성 모델을 확인하는 중…</p> : !audio.error && kinds.map((kind) => (
+          {audio.error && <p role="alert" className="text-danger text-13">{audio.error}</p>}
+          {audio.loading ? <p className="text-dim text-13">음성 모델을 확인하는 중…</p> : !audio.error && kinds.map((kind) => (
             <div key={kind} className="space-y-1.5">
-              <div className="text-[13px] font-medium">{labels[kind]}</div>
+              <div className="text-13 font-medium">{labels[kind]}</div>
               {audio.models[kind].length ? (
                 <Select aria-label={labels[kind] + " 모델"} value={audio.selected[kind]} onChange={(e) => audio.choose(kind, e.target.value)}>
                   <option value="">모델 선택</option>
                   {audio.models[kind].map((name) => <option key={name} value={name}>{name}</option>)}
                 </Select>
-              ) : <p className="text-[13px] text-dim">이 기능에 사용할 수 있는 모델이 없습니다.</p>}
+              ) : <p className="text-13 text-dim">이 기능에 사용할 수 있는 모델이 없습니다.</p>}
             </div>
           ))}
           <div className="flex justify-end gap-2">

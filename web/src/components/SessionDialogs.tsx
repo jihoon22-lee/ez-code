@@ -111,8 +111,8 @@ function Rename({ session, onClose, returnFocus }: { session: Session; onClose: 
           autoFocus
         />
         <div className="flex justify-end gap-2">
-          <Button variant="ghost" size="32" disabled={busy} onClick={onClose}>취소</Button>
-          <Button type="submit" variant="primary" size="32" disabled={busy || !text.trim()}>저장</Button>
+          <Button variant="ghost" disabled={busy} onClick={onClose}>취소</Button>
+          <Button type="submit" variant="primary" disabled={busy || !text.trim()}>저장</Button>
         </div>
       </form>
     </Modal>

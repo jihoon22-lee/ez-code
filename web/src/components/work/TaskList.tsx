@@ -85,7 +85,7 @@ function Group({ status, count, folded, children }: { status: TaskStatus; count:
           data-list-stop
           aria-expanded={!closed}
           onClick={() => setClosed(!closed)}
-          className="touch-hit -ml-1 h-7 pr-2 inline-flex items-center gap-1.5 rounded-md text-[13px] font-semibold text-text cursor-pointer scroll-mt-20"
+          className="touch-hit -ml-1 h-7 pr-2 inline-flex items-center gap-1.5 rounded-md text-13 font-semibold text-text cursor-pointer scroll-mt-20"
         >
           <Chevron size={14} className="text-faint" aria-hidden />
           <StatusMark status={status} label className="gap-1.5" />

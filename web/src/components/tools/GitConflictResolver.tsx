@@ -196,23 +196,23 @@ export function GitConflictResolver({
       {/* Header */}
       <div className="px-2.5 py-2 border-b border-border bg-panel flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-1.5 min-w-0">
-          <Button size="xs" variant="ghost" disabled={saving} onClick={onClose}>
+          <Button size="24" variant="ghost" disabled={saving} onClick={onClose}>
             <ArrowLeft size={13} /> 목록
           </Button>
           <AlertTriangle size={13} className="text-warning shrink-0" />
-          <span className="text-[12.5px] font-semibold text-text truncate">충돌 해결 ({conflicts.length})</span>
+          <span className="text-13 font-semibold text-text truncate">충돌 해결 ({conflicts.length})</span>
         </div>
         <div className="flex items-center gap-1 shrink-0">
           {quoteSessionKey && activePath && (
             <Button
-              size="xs"
+              size="24"
               variant="secondary"
               onClick={delegateToAgent}
             >
               <Bot size={12} /> 에이전트에게 맡기기
             </Button>
           )}
-          <Button size="xs" variant="ghost" title="다시 불러오기" disabled={saving || loading || !activePath} onClick={reload}>
+          <Button size="24" variant="ghost" title="다시 불러오기" disabled={saving || loading || !activePath} onClick={reload}>
             <RefreshCw size={12} className={loading ? "animate-spin" : ""} />
           </Button>
         </div>
@@ -227,7 +227,7 @@ export function GitConflictResolver({
               type="button"
               disabled={saving} onClick={() => setSelectedPath(path)}
               className={cn(
-                "px-2 py-1 rounded text-[12px] font-mono whitespace-nowrap cursor-pointer border transition-colors",
+                "px-2 py-1 rounded text-12 font-mono whitespace-nowrap cursor-pointer border transition-colors",
                 path === activePath
                   ? "bg-warning/15 text-text border-warning/45 font-medium"
                   : "bg-panel text-dim border-border hover:text-text",
@@ -241,9 +241,9 @@ export function GitConflictResolver({
 
       {/* Action Toolbar */}
       {fileData && drafts.has(target) && (
-        <div className="flex items-center justify-between gap-2 px-3 py-1.5 text-[12px] text-dim border-b border-border">
+        <div className="flex items-center justify-between gap-2 px-3 py-1.5 text-12 text-dim border-b border-border">
           <span>{stale ? "파일이 변경되어 이전 편집본을 읽기 전용으로 표시합니다." : !manualMode && draft?.text !== undefined ? "직접 편집본도 보관 중입니다." : "이 탭에 편집본을 보관합니다."}</span>
-          <Button size="xs" variant="ghost" disabled={saving} onClick={() => setConfirm("discard")}>편집본 폐기</Button>
+          <Button size="24" variant="ghost" disabled={saving} onClick={() => setConfirm("discard")}>편집본 폐기</Button>
         </div>
       )}
       {editable && (
@@ -251,20 +251,20 @@ export function GitConflictResolver({
           <div className="flex flex-wrap items-center gap-1">
             {conflictRegions.length > 0 && !manualMode && (
               <>
-                <Button size="xs" variant="ghost" onClick={() => chooseAll("ours")}>모두 현재(Ours)</Button>
-                <Button size="xs" variant="ghost" onClick={() => chooseAll("theirs")}>모두 상대(Theirs)</Button>
-                <Button size="xs" variant="ghost" onClick={() => chooseAll("both")}>모두 둘 다</Button>
+                <Button size="24" variant="ghost" onClick={() => chooseAll("ours")}>모두 현재(Ours)</Button>
+                <Button size="24" variant="ghost" onClick={() => chooseAll("theirs")}>모두 상대(Theirs)</Button>
+                <Button size="24" variant="ghost" onClick={() => chooseAll("both")}>모두 둘 다</Button>
               </>
             )}
             <Button
-              size="xs"
+              size="24"
               variant={showThreeWay ? "secondary" : "ghost"}
               onClick={() => setShowThreeWay((v) => !v)}
             >
               <Columns3 size={12} /> 3-Way 원본
             </Button>
             <Button
-              size="xs"
+              size="24"
               variant={manualMode ? "secondary" : "ghost"}
               disabled={saving || !conflictRegions.length} onClick={() => switchManualMode(!manualMode)}
             >
@@ -278,7 +278,7 @@ export function GitConflictResolver({
               </Badge>
             )}
             <Button
-              size="xs"
+              size="24"
               variant="primary"
               disabled={saving || (!manualMode && unresolvedCount > 0)}
               onClick={() => void saveResolution()}
@@ -290,11 +290,11 @@ export function GitConflictResolver({
       )}
 
       {/* Body */}
-      <div className="flex-1 min-h-0 overflow-auto p-2.5 space-y-3 bg-code-bg font-mono text-[12px]">
+      <div className="flex-1 min-h-0 overflow-auto p-2.5 space-y-3 bg-code-bg font-mono text-12">
         {loading ? (
           <div role="status" className="p-4 text-dim font-sans">충돌 파일 불러오는 중…</div>
         ) : error ? (
-          <div role="alert" className="p-4 text-danger font-sans">{error} <Button size="xs" onClick={reload}>다시 시도</Button></div>
+          <div role="alert" className="p-4 text-danger font-sans">{error} <Button size="24" onClick={reload}>다시 시도</Button></div>
         ) : !fileData ? (
           <div className="p-4 text-faint font-sans">해결할 충돌 파일이 없습니다.</div>
         ) : stale ? (
@@ -306,14 +306,14 @@ export function GitConflictResolver({
         ) : fileData.binary ? (
           <div className="p-4 text-dim font-sans space-y-2">
             <div>바이너리 파일 충돌은 텍스트 해결기에서 편집할 수 없습니다.</div>
-            <div className="text-[12px] text-faint">터미널에서 `git checkout --ours` 또는 `--theirs`로 선택한 뒤 스테이징하세요.</div>
+            <div className="text-12 text-faint">터미널에서 `git checkout --ours` 또는 `--theirs`로 선택한 뒤 스테이징하세요.</div>
           </div>
         ) : !editable ? (
           <p role="alert" className="p-3 font-sans">전체 내용을 확인하지 못해 저장할 수 없습니다. 다시 불러오세요.</p>
         ) : (
           <>
             {showThreeWay && (
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-2 font-mono text-[12px]">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-2 font-mono text-12">
                 <div className="rounded border border-border bg-panel overflow-hidden">
                   <div className="px-2 py-1 border-b border-border text-dim font-sans font-semibold">
                     공통 기준 (Base){!fileData.hasBase && " · 없음"}
@@ -341,7 +341,7 @@ export function GitConflictResolver({
                 value={rawText}
                 disabled={saving} onChange={(e) => edit({ text: e.target.value })}
                 rows={18}
-                className="w-full min-h-[280px] p-2.5 rounded-md border border-border bg-bg text-text font-mono text-[12px] leading-relaxed outline-none focus:border-accent"
+                className="w-full min-h-[280px] p-2.5 rounded-md border border-border bg-bg text-text font-mono text-12 leading-relaxed outline-none focus:border-accent"
               />
             ) : (
               blocks?.map((block) =>
@@ -352,7 +352,7 @@ export function GitConflictResolver({
                 ) : (
                   <div key={block.id} className="rounded-md border border-warning/50 bg-panel overflow-hidden">
                     <div className="px-2.5 py-1.5 bg-warning/10 border-b border-border flex flex-wrap items-center justify-between gap-1.5 font-sans">
-                      <span className="text-[12px] font-semibold text-warning">
+                      <span className="text-12 font-semibold text-warning">
                         충돌 블록 · {block.oursLabel} ↔ {block.theirsLabel}
                       </span>
                       <div className="flex flex-wrap items-center gap-1">
@@ -367,7 +367,7 @@ export function GitConflictResolver({
                             type="button"
                             onClick={() => setBlockChoice(block.id, choice)}
                             className={cn(
-                              "px-2 py-0.5 rounded text-[12px] border cursor-pointer transition-colors",
+                              "px-2 py-0.5 rounded text-12 border cursor-pointer transition-colors",
                               block.choice === choice
                                 ? "bg-accent text-accent-fg border-accent font-medium"
                                 : "bg-bg text-dim border-border hover:text-text",
@@ -386,19 +386,19 @@ export function GitConflictResolver({
                           value={block.customText}
                           onChange={(e) => setBlockCustomText(block.id, e.target.value)}
                           rows={6}
-                          className="w-full p-2 rounded border border-border bg-bg text-text font-mono text-[12px] outline-none focus:border-accent"
+                          className="w-full p-2 rounded border border-border bg-bg text-text font-mono text-12 outline-none focus:border-accent"
                         />
                       </div>
                     ) : (
                       <div className="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-border">
                         <div className={cn("p-2", (block.choice === "ours" || block.choice === "both") && "bg-accent/10")}>
-                          <div className="text-[12px] font-sans text-accent font-medium mb-1">
+                          <div className="text-12 font-sans text-accent font-medium mb-1">
                             현재 ({block.oursLabel})
                           </div>
                           <pre className="whitespace-pre-wrap text-text">{block.ours || "(빈 블록)"}</pre>
                         </div>
                         <div className={cn("p-2", (block.choice === "theirs" || block.choice === "both") && "bg-success/10")}>
-                          <div className="text-[12px] font-sans text-success font-medium mb-1">
+                          <div className="text-12 font-sans text-success font-medium mb-1">
                             상대 ({block.theirsLabel})
                           </div>
                           <pre className="whitespace-pre-wrap text-text">{block.theirs || "(빈 블록)"}</pre>

@@ -154,7 +154,6 @@ export function SnippetManagerModal() {
           <Field label="단축 이름">
             <Input
               id="snippet-shortcut"
-              size="32"
               value={shortcut}
               onChange={(e) => setShortcut(e.target.value)}
               placeholder="review"
@@ -166,7 +165,6 @@ export function SnippetManagerModal() {
           <Field label="제목">
             <Input
               id="snippet-title"
-              size="32"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="예: PR 회귀 점검 체크리스트"
@@ -185,8 +183,8 @@ export function SnippetManagerModal() {
           </Field>
           <FormError>{error}</FormError>
           <div className="flex items-center justify-end gap-2">
-            {editing && <Button size="32" variant="ghost" onClick={resetForm}>취소</Button>}
-            <Button size="32" type="submit" variant="primary" disabled={busy || (!editing && items.length >= SNIPPET_LIMIT)}>
+            {editing && <Button variant="ghost" onClick={resetForm}>취소</Button>}
+            <Button type="submit" variant="primary" disabled={busy || (!editing && items.length >= SNIPPET_LIMIT)}>
               {editing ? "수정 저장" : "스니펫 저장"}
             </Button>
           </div>

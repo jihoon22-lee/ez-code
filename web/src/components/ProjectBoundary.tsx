@@ -157,7 +157,7 @@ function ReferencePickerModal({
               aria-selected={tab === t}
               onClick={() => setTab(t)}
               className={cn(
-                "inline-flex items-center gap-1 px-2.5 h-7 rounded-md border text-[12px] cursor-pointer",
+                "inline-flex items-center gap-1 px-2.5 h-7 rounded-md border text-12 cursor-pointer",
                 tab === t ? "bg-accent/15 border-accent/45 text-accent font-medium" : "bg-panel2 border-border text-dim hover:text-text",
               )}
             >
@@ -169,11 +169,11 @@ function ReferencePickerModal({
 
         {tab === "files" ? (
           places.length === 0 || !place ? (
-            <div className="text-[12px] text-dim">{BOUNDARY_TERMS.pickerNoWorkspaces}</div>
+            <div className="text-12 text-dim">{BOUNDARY_TERMS.pickerNoWorkspaces}</div>
           ) : (
             <div className="space-y-2">
               <label className="block space-y-1">
-                <span className="text-[12px] font-medium text-dim">{BOUNDARY_TERMS.pickerWorkspace}</span>
+                <span className="text-12 font-medium text-dim">{BOUNDARY_TERMS.pickerWorkspace}</span>
                 <Select value={place.workspace.id} onChange={(e) => setWorkspaceId(e.target.value)} className="w-full">
                   {places.map((x) => (
                     <option key={x.workspace.id} value={x.workspace.id}>
@@ -183,16 +183,16 @@ function ReferencePickerModal({
                   ))}
                 </Select>
               </label>
-              <p className="text-[12px] text-dim">UTF-8 텍스트 파일마다 최대 256 KiB입니다. 다른 프로젝트의 파일 내용은 승인 후 전송할 때 확인합니다.</p>
+              <p className="text-12 text-dim">UTF-8 텍스트 파일마다 최대 256 KiB입니다. 다른 프로젝트의 파일 내용은 승인 후 전송할 때 확인합니다.</p>
               <Input value={term} onChange={(e) => setTerm(e.target.value)} placeholder={BOUNDARY_TERMS.pickerSearch} aria-label={BOUNDARY_TERMS.pickerSearch} />
               <div className="max-h-64 overflow-y-auto space-y-0.5">
-                {loading ? <p role="status" className="text-[12px] text-dim">파일 목록을 확인하고 있습니다.</p>
-                  : error ? <div role="alert" className="space-y-1 text-[12px] text-danger">
+                {loading ? <p role="status" className="text-12 text-dim">파일 목록을 확인하고 있습니다.</p>
+                  : error ? <div role="alert" className="space-y-1 text-12 text-danger">
                     <p>파일 목록을 불러오지 못했습니다. {failure(error)}</p>
-                    <Button size="xs" onClick={again}>다시 시도</Button>
+                    <Button size="24" onClick={again}>다시 시도</Button>
                   </div>
                   : files.length === 0 && !list?.partial ? (
-                    <div className="text-[12px] text-faint px-1 py-2">{BOUNDARY_TERMS.pickerNoFiles}</div>
+                    <div className="text-12 text-faint px-1 py-2">{BOUNDARY_TERMS.pickerNoFiles}</div>
                   ) : (
                     files.map(({ path, size }) => {
                       const large = size !== undefined && size > 256 * 1024;
@@ -204,7 +204,7 @@ function ReferencePickerModal({
                           {...props}
                           disabled={props.disabled || large}
                           title={path}
-                          className="w-full flex items-center gap-2 text-left px-2 py-1.5 rounded-md text-[12px] aria-pressed:bg-accent/15 aria-pressed:text-accent disabled:opacity-60 disabled:cursor-not-allowed font-mono text-text hover:bg-panel2 cursor-pointer"
+                          className="w-full flex items-center gap-2 text-left px-2 py-1.5 rounded-md text-12 aria-pressed:bg-accent/15 aria-pressed:text-accent disabled:opacity-60 disabled:cursor-not-allowed font-mono text-text hover:bg-panel2 cursor-pointer"
                         >
                           <span className="flex-1 truncate">{path}</span>
                           {large && <span className="shrink-0 font-sans text-warning">256 KiB 초과</span>}
@@ -212,27 +212,27 @@ function ReferencePickerModal({
                       );
                     })
                   )}
-                {!loading && !error && list?.partial && <p className="text-[12px] text-warning">목록 일부만 확인했습니다. 파일 이름으로 더 좁혀 보세요.</p>}
+                {!loading && !error && list?.partial && <p className="text-12 text-warning">목록 일부만 확인했습니다. 파일 이름으로 더 좁혀 보세요.</p>}
               </div>
             </div>
           )
         ) : (
           <div className="space-y-2">
-            <p className="text-[12px] text-dim">마지막 답변만 전달합니다. 256 KiB를 초과하면 앞부분과 생략 표시를 보냅니다.</p>
+            <p className="text-12 text-dim">마지막 답변만 전달합니다. 256 KiB를 초과하면 앞부분과 생략 표시를 보냅니다.</p>
             <Input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={BOUNDARY_TERMS.pickerSessionSearch} aria-label={BOUNDARY_TERMS.pickerSessionSearch} />
             <div className="max-h-64 overflow-y-auto space-y-0.5">
               {results.length === 0 ? (
-                <div className="text-[12px] text-faint px-1 py-2">{BOUNDARY_TERMS.pickerNoSessions}</div>
+                <div className="text-12 text-faint px-1 py-2">{BOUNDARY_TERMS.pickerNoSessions}</div>
               ) : (
                 results.map((s) => (
                   <button
                     key={s.key}
                     type="button"
                     {...choice({ kind: "session", value: s.key, workspace: s.workspace, label: `${BOUNDARY_TERMS.sessionResult} · ${s.title || "제목 없는 세션"}` })}
-                    className="w-full flex items-center justify-between gap-2 text-left aria-pressed:bg-accent/15 disabled:opacity-50 px-2 py-1.5 rounded-md text-[12px] hover:bg-panel2 cursor-pointer"
+                    className="w-full flex items-center justify-between gap-2 text-left aria-pressed:bg-accent/15 disabled:opacity-50 px-2 py-1.5 rounded-md text-12 hover:bg-panel2 cursor-pointer"
                   >
                     <span className="truncate text-text">{s.title || "제목 없는 세션"}</span>
-                    <span className={cn("shrink-0 text-[12px]", crossing(s.project) ? "text-warning" : "text-faint")}>
+                    <span className={cn("shrink-0 text-12", crossing(s.project) ? "text-warning" : "text-faint")}>
                       {projectName(s.project)}
                     </span>
                   </button>
@@ -242,10 +242,10 @@ function ReferencePickerModal({
           </div>
         )}
         <div className="flex flex-wrap items-center gap-2">
-          {selected.map((r, i) => <button type="button" key={i} className="max-w-full truncate rounded bg-panel2 p-1 text-[12px]" onClick={() => setSelected((prev) => prev.filter((x) => x !== r))}>{r.label ?? r.value} ×</button>)}
+          {selected.map((r, i) => <button type="button" key={i} className="max-w-full truncate rounded bg-panel2 p-1 text-12" onClick={() => setSelected((prev) => prev.filter((x) => x !== r))}>{r.label ?? r.value} ×</button>)}
         </div>
         <div className="flex items-center justify-between gap-2">
-          <span role="status" className="text-[12px] text-dim">{referenceUsage(count, command)}</span>
+          <span role="status" className="text-12 text-dim">{referenceUsage(count, command)}</span>
           <Button variant="primary" className="shrink-0" disabled={!selected.length || count > MAX_REFERENCES} onClick={() => {
             selected.forEach((ref) => onPick(ref));
             onOpenChange(false);
@@ -297,19 +297,19 @@ export function useSessionGrants(sessionKey: string): { count: number; show: () 
           {grants.length === 0 && <p className="text-12 text-dim">{BOUNDARY_TERMS.noGrants}</p>}
           {grants.map((g) => (
             <div key={g.id} className="flex items-start justify-between gap-2 rounded-md bg-panel2 border border-border px-2.5 py-2">
-              <div className="min-w-0 space-y-0.5 text-[12px]">
+              <div className="min-w-0 space-y-0.5 text-12">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="font-medium text-text">‘{g.targetName || g.target}’</span>
-                  {g.invalid && <Badge className="text-[12px] text-danger bg-danger/12 border-danger/35">{BOUNDARY_TERMS.invalid}</Badge>}
+                  {g.invalid && <Badge className="text-12 text-danger bg-danger/12 border-danger/35">{BOUNDARY_TERMS.invalid}</Badge>}
                 </div>
-                <div className="font-mono text-[12px] text-dim break-all">{g.pattern}</div>
-                <div className="text-[12px] text-faint">
+                <div className="font-mono text-12 text-dim break-all">{g.pattern}</div>
+                <div className="text-12 text-faint">
                   {formatRelativeTime(g.created)}
                   {g.origin !== g.session ? ` · ${BOUNDARY_TERMS.subagent} · ${g.originTitle || g.origin}` : ""}
                 </div>
-                {g.invalid && <div className="text-[12px] text-danger">{g.invalid}</div>}
+                {g.invalid && <div className="text-12 text-danger">{g.invalid}</div>}
               </div>
-              <Button size="xs" variant="ghost" disabled={Boolean(busy)} onClick={() => void revoke(g)}>
+              <Button size="24" variant="ghost" disabled={Boolean(busy)} onClick={() => void revoke(g)}>
                 {BOUNDARY_TERMS.revoke}
               </Button>
             </div>
@@ -344,20 +344,20 @@ export function SavedGrantRows({ provider }: { provider: string }) {
 
   const open = (data?.open ?? []).filter((g) => g.provider === provider);
   const projectName = (id: string) => projects.find((p) => p.id === id)?.name ?? id;
-  if (failed) return <div className="text-[12px] text-warning">{BOUNDARY_TERMS.savedReadFailed}</div>;
+  if (failed) return <div className="text-12 text-warning">{BOUNDARY_TERMS.savedReadFailed}</div>;
   if (open.length === 0) return null;
   return (
     <div className="space-y-1.5" data-boundary="saved">
-      <div className="text-[12px] font-medium text-warning">{BOUNDARY_TERMS.savedTitle}</div>
-      <div className="text-[12px] text-faint">{BOUNDARY_TERMS.savedHelp}</div>
+      <div className="text-12 font-medium text-warning">{BOUNDARY_TERMS.savedTitle}</div>
+      <div className="text-12 text-faint">{BOUNDARY_TERMS.savedHelp}</div>
       {open.map((g) => (
         <div key={g.id} className="flex items-start justify-between gap-2 rounded-md bg-panel2 border border-warning/35 px-2.5 py-2">
-          <div className="min-w-0 space-y-0.5 text-[12px]">
-            <div className="font-mono text-[12px] text-text break-all">{g.resource}</div>
-            <div className="text-[12px] text-dim">{savedGrantLine(g)}</div>
-            <div className="text-[12px] text-faint">{projectName(g.project)}</div>
+          <div className="min-w-0 space-y-0.5 text-12">
+            <div className="font-mono text-12 text-text break-all">{g.resource}</div>
+            <div className="text-12 text-dim">{savedGrantLine(g)}</div>
+            <div className="text-12 text-faint">{projectName(g.project)}</div>
           </div>
-          <Button size="xs" variant="ghost" disabled={Boolean(busy)} onClick={() => void revoke(g)} data-boundary="saved-revoke">
+          <Button size="24" variant="ghost" disabled={Boolean(busy)} onClick={() => void revoke(g)} data-boundary="saved-revoke">
             {BOUNDARY_TERMS.revoke}
           </Button>
         </div>
@@ -370,7 +370,7 @@ export function CheckedPaths({ check, project }: { check: BoundaryCheck; project
   const labels = { active: "정밀 검사", basic: "기본 검사", pending: "첫 실행 때 확인" };
   if (!check.locations) return null;
   return (
-    <ul className="space-y-1 mt-1 text-[12px] text-dim">
+    <ul className="space-y-1 mt-1 text-12 text-dim">
       {project?.workspaces.map((ws) => {
         const state = check.locations?.[ws.id];
         return (
@@ -398,15 +398,15 @@ export function ProviderPathChecks({ provider }: { provider: string }) {
   const check = data?.checks?.find((c) => c.provider === provider);
   if (!enabled || !project) return null;
   return (
-    <div className="mt-1 text-[12px]">
-      <Button size="xs" variant="ghost" aria-expanded={open} onClick={() => setOpen(!open)}>작업 경로별 경계 검사</Button>
+    <div className="mt-1 text-12">
+      <Button size="24" variant="ghost" aria-expanded={open} onClick={() => setOpen(!open)}>작업 경로별 경계 검사</Button>
       {open && (
         <div className="space-y-1 mt-1" data-boundary="path-checks">
           <Select className="w-full" value={project.id} aria-label="검사할 프로젝트" onChange={(e) => choose(e.target.value)}>
             {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </Select>
           {loading ? <p>상태 확인 중…</p> : error || !check?.locations ?
-            <p role="alert">검사 상태를 확인하지 못했습니다. <Button size="xs" onClick={again}>다시 시도</Button></p> :
+            <p role="alert">검사 상태를 확인하지 못했습니다. <Button size="24" onClick={again}>다시 시도</Button></p> :
             <CheckedPaths check={check} project={project} />}
         </div>
       )}
@@ -426,7 +426,7 @@ export function ProjectScopeLine({ provider }: { provider: Provider }) {
         <span className="text-faint shrink-0">{distribution ? "배포 파일 자동 검증" : "Provider 권한 규칙"}</span>
         <span className={cn("truncate", view.state === "applied" ? "text-success" : "text-warning")}>{distribution ? "대상 외" : view.label}</span>
       </div>
-      {view.state !== "applied" && view.reason && <div className="text-[12px] text-dim">{view.reason}</div>}
+      {view.state !== "applied" && view.reason && <div className="text-12 text-dim">{view.reason}</div>}
       {provider.protocol === "v2" && <ProviderPathChecks provider={provider.id} />}
     </div>
   );

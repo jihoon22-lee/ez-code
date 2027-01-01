@@ -1499,7 +1499,7 @@ export function ChatPane({
               도구 입력·출력 포함
             </label>
             {olderCursor && (
-              <Button size="xs" disabled={loadingOlder} onClick={() => void loadOlder()}>
+              <Button size="24" disabled={loadingOlder} onClick={() => void loadOlder()}>
                 {loadingOlder ? "이전 기록 조회 중…" : olderError ? "이전 기록 다시 검색" : "이전 페이지도 검색"}
               </Button>
             )}
@@ -1597,11 +1597,11 @@ export function ChatPane({
               {!offlineHistory && <p className="text-13 text-dim max-w-sm [overflow-wrap:anywhere]">{historyError}</p>}
               <div className="flex flex-wrap justify-center gap-2">
                 {offlineHistory && (
-                  <Button size="32" className="touch-hit" onClick={() => useUI.getState().openProviders(session.provider)}>
+                  <Button className="touch-hit" onClick={() => useUI.getState().openProviders(session.provider)}>
                     Provider 관리
                   </Button>
                 )}
-                <Button size="32" variant={offlineHistory ? "ghost" : "secondary"} className="touch-hit" onClick={requestHistory}>
+                <Button variant={offlineHistory ? "ghost" : "secondary"} className="touch-hit" onClick={requestHistory}>
                   <RotateCcw size={12} /> 다시 시도
                 </Button>
               </div>

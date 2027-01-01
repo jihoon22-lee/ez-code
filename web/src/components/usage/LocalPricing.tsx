@@ -87,9 +87,9 @@ export function LocalPricing({ onChange }: { onChange: () => void }) {
   }
 
   return (
-    <div className="space-y-2 border-t border-border pt-2 text-[12px]">
+    <div className="space-y-2 border-t border-border pt-2 text-12">
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="xs" variant={open ? "secondary" : "ghost"} aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Button size="24" variant={open ? "secondary" : "ghost"} aria-expanded={open} onClick={() => setOpen(!open)}>
           로컬 단가표 ({items.length})
         </Button>
         {prices.data && <span className="text-faint">전체 프로젝트 · {new Date(prices.data.at).toLocaleString()} 확인</span>}
@@ -97,7 +97,7 @@ export function LocalPricing({ onChange }: { onChange: () => void }) {
       {!!prices.error && (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-warning">
           단가표를 불러오지 못했습니다. {prices.data && "마지막으로 확인한 단가입니다."}
-          <Button size="xs" onClick={again}>단가표 다시 확인</Button>
+          <Button size="24" onClick={again}>단가표 다시 확인</Button>
         </div>
       )}
       {open && (
@@ -109,13 +109,13 @@ export function LocalPricing({ onChange }: { onChange: () => void }) {
               <Input required disabled={busy} value={draft.model} onChange={(e) => {
                 setDraft({ ...draft, model: e.target.value, expectedUpdated: 0 });
                 setFailure("");
-              }} placeholder="예: claude-sonnet-4" className="h-8 font-mono text-[12px]" />
+              }} placeholder="예: claude-sonnet-4" className="h-8 font-mono text-12" />
             </label>
             {RATES.map(([key, label]) => (
               <label key={key} className="min-w-0 space-y-1 text-dim">
                 <span>{label} 단가</span>
                 <Input type="number" step="any" min="0" max="10000" placeholder="미지정" disabled={busy} value={draft[key]}
-                  onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} className="h-8 font-mono text-[12px]" />
+                  onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} className="h-8 font-mono text-12" />
               </label>
             ))}
             {conflict && (
@@ -123,8 +123,8 @@ export function LocalPricing({ onChange }: { onChange: () => void }) {
                 <p>{draft.expectedUpdated ? "다른 창에서 이 단가를 변경하거나 삭제했습니다." : "이미 등록한 사용자 단가입니다."}</p>
                 {selected && <p>{RATES.map(([key, label]) => `${label} ${rate(selected, key) || "미지정"}`).join(" · ")}</p>}
                 <div className="flex flex-wrap gap-2">
-                  {selected && <Button type="button" size="xs" onClick={() => { setDraft(edit(selected)); setFailure(""); }}>저장된 단가 불러오기</Button>}
-                  <Button type="button" size="xs" onClick={() => { setDraft({ ...draft, expectedUpdated: selected?.updated ?? 0 }); setFailure(""); }}>
+                  {selected && <Button type="button" size="24" onClick={() => { setDraft(edit(selected)); setFailure(""); }}>저장된 단가 불러오기</Button>}
+                  <Button type="button" size="24" onClick={() => { setDraft({ ...draft, expectedUpdated: selected?.updated ?? 0 }); setFailure(""); }}>
                     내 입력 유지
                   </Button>
                 </div>
@@ -133,8 +133,8 @@ export function LocalPricing({ onChange }: { onChange: () => void }) {
             {failure && <p role="alert" className="col-span-full text-warning">{failure}</p>}
             <div className="col-span-full flex flex-wrap items-center justify-end gap-2">
               {model && !hasPrice && <span className="text-dim">단가를 하나 이상 입력하세요.</span>}
-              <Button type="button" size="xs" disabled={busy} onClick={() => { setDraft(empty); setFailure(""); }}>입력 지우기</Button>
-              <Button type="submit" size="xs" variant="primary" disabled={blocked || !model || !hasPrice || conflict}>
+              <Button type="button" size="24" disabled={busy} onClick={() => { setDraft(empty); setFailure(""); }}>입력 지우기</Button>
+              <Button type="submit" size="24" variant="primary" disabled={blocked || !model || !hasPrice || conflict}>
                 {draft.expectedUpdated ? "단가 수정" : "단가 추가"}
               </Button>
             </div>
@@ -146,7 +146,7 @@ export function LocalPricing({ onChange }: { onChange: () => void }) {
                   <span className="min-w-0 flex-1 truncate font-mono" title={item.model}>{item.model}</span>
                   <Badge>{item.builtin ? "기본" : "사용자"}</Badge>
                   {!item.builtin && (
-                    <Button size="xs" aria-label={`${item.model} 단가 삭제`} disabled={blocked} onClick={() => void change(item)}>
+                    <Button size="24" aria-label={`${item.model} 단가 삭제`} disabled={blocked} onClick={() => void change(item)}>
                       <Trash2 size={12} /> 삭제
                     </Button>
                   )}

@@ -26,9 +26,9 @@ export function useTyped<K extends string>(key: string) {
     forget,
     /** Says at the top of the dialog that its text is from the last time. */
     note: found && Object.keys(fields).length > 0 && (
-      <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-panel2 py-1 pl-2.5 pr-1 text-[12px] text-dim">
+      <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-panel2 py-1 pl-2.5 pr-1 text-12 text-dim">
         <span>지난번에 쓰던 내용입니다.</span>
-        <Button size="xs" variant="ghost" onClick={forget}>
+        <Button size="24" variant="ghost" onClick={forget}>
           버리기
         </Button>
       </div>
@@ -48,7 +48,7 @@ export const sentBy = (send: () => void) => ({
 
 export function Check({ checked, disabled, onChange, children }: { checked: boolean; disabled: boolean; onChange: (checked: boolean) => void; children: ReactNode }) {
   return (
-    <label className="flex min-h-8 cursor-pointer items-center gap-2 text-[12.5px] text-text">
+    <label className="flex min-h-8 cursor-pointer items-center gap-2 text-13 text-text">
       <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} className="accent-accent" />
       {children}
     </label>
@@ -59,7 +59,7 @@ export function Check({ checked, disabled, onChange, children }: { checked: bool
 export function Warnings({ children }: { children: readonly ReactNode[] }) {
   if (!children.length) return null;
   return (
-    <ul className="space-y-1 rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-[12px] text-warning">
+    <ul className="space-y-1 rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-12 text-warning">
       {children.map((text, i) => (
         <li key={i} className="flex gap-1.5">
           <TriangleAlert size={12} aria-hidden className="mt-[3px] shrink-0" />
@@ -97,7 +97,7 @@ export function Done({ children, next, onClose }: { children: ReactNode; next?: 
 /** A dialog that cannot begin yet. */
 export function Reading({ children }: { children: ReactNode }) {
   return (
-    <p role="status" className="py-2 text-[12.5px] text-dim">
+    <p role="status" className="py-2 text-13 text-dim">
       {children}
     </p>
   );

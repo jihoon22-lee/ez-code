@@ -290,25 +290,25 @@ export function CommandPalette() {
                 onCompositionEnd={(e) => { setComposing(false); setQuery(e.currentTarget.value); }}
                 autoFocus
                 placeholder="세션, 작업, 메모, 파일, 대화 내용 또는 명령 검색…"
-                className="w-full h-11 bg-transparent text-[13.5px] text-text placeholder:text-faint outline-none"
+                className="w-full h-11 bg-transparent text-14 text-text placeholder:text-faint outline-none"
               />
               <button
                 type="button"
                 onClick={() => setOpen(false)}
-                className="text-[12px] font-mono px-1.5 py-0.5 rounded bg-panel2 border border-border text-dim cursor-pointer"
+                className="text-12 font-mono px-1.5 py-0.5 rounded bg-panel2 border border-border text-dim cursor-pointer"
               >
                 ESC
               </button>
             </div>
 
             {(q || filterProject || filterProvider || filterPeriod) && (
-              <div className="flex flex-wrap items-center gap-1.5 px-3 py-2 border-b border-border bg-panel2/30 text-[12px]">
+              <div className="flex flex-wrap items-center gap-1.5 px-3 py-2 border-b border-border bg-panel2/30 text-12">
                 {projects.length > 1 && (
                   <select
                     aria-label="프로젝트 필터"
                     value={filterProject}
                     onChange={(e) => { setFilterProject(e.target.value); chooseWorkspace(""); }}
-                    className="h-7 max-w-full rounded border border-border bg-panel px-1.5 text-[12px] text-text outline-none"
+                    className="h-7 max-w-full rounded border border-border bg-panel px-1.5 text-12 text-text outline-none"
                   >
                     <option value="">전체 프로젝트</option>
                     {projects.map((p) => (
@@ -323,7 +323,7 @@ export function CommandPalette() {
                     aria-label="Provider 필터"
                     value={filterProvider}
                     onChange={(e) => setFilterProvider(e.target.value)}
-                    className="h-7 max-w-full rounded border border-border bg-panel px-1.5 text-[12px] text-text outline-none"
+                    className="h-7 max-w-full rounded border border-border bg-panel px-1.5 text-12 text-text outline-none"
                   >
                     <option value="">전체 Provider</option>
                     {providers.map((p) => (
@@ -337,7 +337,7 @@ export function CommandPalette() {
                   aria-label="기간 필터"
                   value={filterPeriod}
                   onChange={(e) => setFilterPeriod(e.target.value as "" | "1d" | "7d" | "30d")}
-                  className="h-7 max-w-full rounded border border-border bg-panel px-1.5 text-[12px] text-text outline-none"
+                  className="h-7 max-w-full rounded border border-border bg-panel px-1.5 text-12 text-text outline-none"
                 >
                   <option value="">전체 기간</option>
                   <option value="1d">최근 24시간</option>
@@ -353,7 +353,7 @@ export function CommandPalette() {
                       setFilterProvider("");
                       setFilterPeriod("");
                     }}
-                    className="text-[12px] text-accent hover:underline cursor-pointer px-1"
+                    className="text-12 text-accent hover:underline cursor-pointer px-1"
                   >
                     필터 초기화
                   </button>
@@ -362,7 +362,7 @@ export function CommandPalette() {
             )}
 
             {!!q && (
-              <div className="space-y-1 px-3 pt-2 text-[12px] text-dim">
+              <div className="space-y-1 px-3 pt-2 text-12 text-dim">
                 {(filterProvider || filterPeriod) && <p>Provider와 기간은 세션·실행 내역·대화에 적용합니다.</p>}
                 {composing ? <p role="status">입력을 마치면 검색합니다.</p> : !enough ? (
                   <p role="status">제목과 명령을 검색합니다. 파일과 대화 본문은 두 글자부터 검색합니다.</p>
@@ -385,7 +385,7 @@ export function CommandPalette() {
               </div>
             )}
             {coverage && (
-              <p className="px-3 pt-2 text-[12px] text-dim">
+              <p className="px-3 pt-2 text-12 text-dim">
                 {coverage.chunked
                   ? `대화 색인 ${coverage.complete}/${coverage.sessions}세션 · 메시지당 최대 ${Math.round((coverage.maxBytes ?? 131072) / 1024)}KB 본문`
                   : `대화 색인 ${coverage.complete}/${coverage.sessions}세션 · 메시지당 처음 ${coverage.characters.toLocaleString()}자`}
@@ -398,7 +398,7 @@ export function CommandPalette() {
               }}
             >
               {!reading && !composing && !failed && (
-                <Command.Empty className="py-8 text-center text-[12.5px] text-faint">
+                <Command.Empty className="py-8 text-center text-13 text-faint">
                   {coverage && coverage.complete < coverage.sessions ? "현재 색인된 범위에 일치하는 항목이 없습니다." :
                     q && !enough ? "일치하는 제목이나 명령이 없습니다." : "일치하는 항목이 없습니다."}
                 </Command.Empty>
@@ -567,7 +567,7 @@ export function CommandPalette() {
 }
 
 const GROUP_HEADING_CLS =
-  "[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[12px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:text-faint";
+  "[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-12 [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:text-faint";
 
 function SearchFailure({ label, error, retry }: { label: string; error: string; retry: () => void }) {
   return (
@@ -600,12 +600,12 @@ function CmdItem({
       value={`${label} ${meta ?? ""} ${searchValue ?? ""} ${match?.join(" ") ?? ""}`}
       keywords={match?.map(String)}
       onSelect={onSelect}
-      className="flex items-center gap-2.5 px-2.5 py-2 rounded-md text-[12.5px] text-text cursor-pointer select-none data-[selected=true]:bg-panel2"
+      className="flex items-center gap-2.5 px-2.5 py-2 rounded-md text-13 text-text cursor-pointer select-none data-[selected=true]:bg-panel2"
     >
       <span className="flex text-dim shrink-0">{icon}</span>
       <span className="flex-1 truncate">{label}</span>
-      {meta && <span title={meta} className="text-[12px] text-faint truncate max-w-[140px]">{meta}</span>}
-      {shortcut && <kbd className="text-[12px] font-mono text-faint px-1 py-0.5 rounded bg-panel2 border border-border">{shortcut}</kbd>}
+      {meta && <span title={meta} className="text-12 text-faint truncate max-w-[140px]">{meta}</span>}
+      {shortcut && <kbd className="text-12 font-mono text-faint px-1 py-0.5 rounded bg-panel2 border border-border">{shortcut}</kbd>}
     </Command.Item>
   );
 }

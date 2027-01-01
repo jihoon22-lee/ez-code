@@ -67,8 +67,8 @@ export function PresetsDialog() {
       ) : (
         <div className="space-y-3">
           {error !== undefined && <FormError>프리셋을 읽지 못했습니다. {refusalText(error)}</FormError>}
-          {presets?.length === 0 && <p className="py-4 text-center text-[12.5px] text-dim">아직 만든 프리셋이 없습니다. 예를 들어 ‘검토자’에 읽기 전용 모드와 검토 지침을 묶어 두세요.</p>}
-          {!presets && error === undefined && <p role="status" className="py-4 text-center text-[12.5px] text-faint">불러오는 중…</p>}
+          {presets?.length === 0 && <p className="py-4 text-center text-13 text-dim">아직 만든 프리셋이 없습니다. 예를 들어 ‘검토자’에 읽기 전용 모드와 검토 지침을 묶어 두세요.</p>}
+          {!presets && error === undefined && <p role="status" className="py-4 text-center text-13 text-faint">불러오는 중…</p>}
           {presets && presets.length > 0 && (
             <ul aria-label="역할 프리셋" className="divide-y divide-border rounded-lg border border-border bg-bg">
               {presets.map((p) => (
@@ -113,7 +113,7 @@ function PresetRow({ preset, onEdit, onRemove }: { preset: AgentPreset; onEdit: 
   const providers = useAppStore((s) => s.providers);
   return (
     <li className="flex items-start gap-2 px-3 py-2.5">
-      <div className="min-w-0 flex-1 text-[12.5px]">
+      <div className="min-w-0 flex-1 text-13">
         <p className="truncate font-medium text-text">{preset.name}</p>
         <p className="break-words text-dim">{presetLine(preset, providers)}</p>
         {preset.instructions && <p className="line-clamp-2 break-words text-faint">{preset.instructions}</p>}
@@ -226,7 +226,7 @@ function PresetForm({ editing: { of, form: initial }, onTouch, onCancel, onSaved
           onChange={(e) => set({ instructions: e.target.value })}
         />
       </Field>
-      <p className="text-[12px] text-dim">
+      <p className="text-12 text-dim">
         지침은 세션의 첫 메시지와 함께 전하고, 대화를 압축한 뒤에 다시 전합니다. 나중에 고쳐도 이미 연 세션은 바뀌지 않습니다.
         {bytes > INSTRUCTIONS_BYTES * 0.8 && <span className={bytes > INSTRUCTIONS_BYTES ? "text-danger" : ""}> {(bytes / 1024).toFixed(1)}/8KB</span>}
       </p>

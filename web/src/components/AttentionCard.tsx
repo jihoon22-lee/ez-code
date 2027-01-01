@@ -298,7 +298,6 @@ function QuestionCard({ item, inline, onOpenSession }: ApprovalProps) {
                   </div>
                   {field.custom && (
                     <Input
-                      size="32"
                       aria-label={`${field.title} 직접 입력`}
                       value={customInput[field.key] ?? ""}
                       onChange={(e) => editCustom((prev) => ({ ...prev, [field.key]: e.target.value }))}
@@ -313,7 +312,6 @@ function QuestionCard({ item, inline, onOpenSession }: ApprovalProps) {
               <div key={field.key} className="space-y-1.5">
                 {field !== titled?.field && <FieldHead field={field} question={item.question} />}
                 <Input
-                  size="32"
                   aria-label={field.title}
                   type={field.format === "password" ? "password" : field.type === "number" || field.type === "integer" ? "number" : "text"}
                   autoComplete={field.format === "password" ? "off" : undefined}
@@ -330,11 +328,11 @@ function QuestionCard({ item, inline, onOpenSession }: ApprovalProps) {
 
       <div className="flex flex-wrap items-center gap-2">
         {!hasExternalField && (
-          <Button size="32" variant="primary" className="touch-hit" disabled={busy || !waits} onClick={submitFormAnswers}>
+          <Button variant="primary" className="touch-hit" disabled={busy || !waits} onClick={submitFormAnswers}>
             답변 보내기
           </Button>
         )}
-        <Button size="32" variant="ghost" className="touch-hit" disabled={busy || !waits} onClick={() => submitReply(buildFormReply(item, "reject"))}>
+        <Button variant="ghost" className="touch-hit" disabled={busy || !waits} onClick={() => submitReply(buildFormReply(item, "reject"))}>
           {t("approval.reject")}
         </Button>
       </div>

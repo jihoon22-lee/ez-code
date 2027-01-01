@@ -45,7 +45,7 @@ export function HandoffDialog({ session: key, onClose }: { session: string; onCl
 
   return (
     <Modal open onOpenChange={() => !busy && onClose()} title="인계 노트" description={session?.title} className="max-w-xl">
-      <div className="space-y-3.5 text-[12.5px] leading-relaxed">
+      <div className="space-y-3.5 text-13 leading-relaxed">
         {made ? (
           <>
             <p role="status" className="text-text">‘{made.note.title}’ 메모를 만들었습니다.</p>

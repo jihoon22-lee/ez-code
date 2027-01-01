@@ -28,7 +28,7 @@ export function FlowFold({ workspace, session }: { workspace: string; session?: 
           data-flow-fold=""
           aria-expanded={!folded}
           onClick={() => fold(!folded)}
-          className="flex min-w-0 flex-1 max-md:min-h-[44px] pointer-coarse:min-h-[44px] cursor-pointer items-center gap-1 text-left text-[12px] text-dim hover:text-text"
+          className="flex min-w-0 flex-1 max-md:min-h-[44px] pointer-coarse:min-h-[44px] cursor-pointer items-center gap-1 text-left text-12 text-dim hover:text-text"
         >
           <ChevronRight size={13} aria-hidden className={cn("shrink-0 transition-transform motion-reduce:transition-none", !folded && "rotate-90")} />
           <span className="shrink-0 font-semibold">변경과 PR</span>

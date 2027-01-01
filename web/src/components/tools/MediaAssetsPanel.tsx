@@ -130,7 +130,7 @@ export function MediaAssetsPanel({ sessionKey, storageScope = "" }: { sessionKey
               aria-selected={filter === f.id}
               onClick={() => setFilter(f.id)}
               className={cn(
-                "rounded-md px-2 py-1 text-[12px] font-medium transition-colors cursor-pointer",
+                "rounded-md px-2 py-1 text-12 font-medium transition-colors cursor-pointer",
                 filter === f.id ? "bg-panel text-text border border-border2" : "text-dim hover:text-text hover:bg-panel2",
               )}
             >
@@ -138,14 +138,14 @@ export function MediaAssetsPanel({ sessionKey, storageScope = "" }: { sessionKey
             </button>
           ))}
         </div>
-        <Button size="xs" variant="ghost" onClick={() => void load()} disabled={loading} aria-label="미디어 새로고침">
+        <Button size="24" variant="ghost" onClick={() => void load()} disabled={loading} aria-label="미디어 새로고침">
           <RefreshCw size={12} className={cn(loading && "animate-spin")} />
         </Button>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
         {error && (
-          <div className="mb-2 rounded-md border border-danger/30 bg-danger/10 px-2.5 py-2 text-[12px] text-danger" role="alert">
+          <div className="mb-2 rounded-md border border-danger/30 bg-danger/10 px-2.5 py-2 text-12 text-danger" role="alert">
             {error}
           </div>
         )}
@@ -197,13 +197,13 @@ export function MediaAssetsPanel({ sessionKey, storageScope = "" }: { sessionKey
                         <div className="h-1.5 w-full overflow-hidden rounded-full bg-panel3">
                           <div className="h-full bg-accent transition-all" style={{ width: `${Math.min(100, Math.max(0, asset.progress))}%` }} />
                         </div>
-                        <span className="mt-0.5 block text-[12px] text-dim">{Math.round(asset.progress)}%</span>
+                        <span className="mt-0.5 block text-12 text-dim">{Math.round(asset.progress)}%</span>
                       </div>
                     )}
                   </button>
                   <div className="p-2 flex flex-col gap-1">
                     <div className="flex items-center justify-between gap-1">
-                      <span className="truncate text-[12px] font-medium text-text" title={title}>
+                      <span className="truncate text-12 font-medium text-text" title={title}>
                         {title}
                       </span>
                       {asset.contentUrl && (
@@ -218,10 +218,10 @@ export function MediaAssetsPanel({ sessionKey, storageScope = "" }: { sessionKey
                       )}
                     </div>
                     {asset.unavailableReason && (
-                      <p className="break-words text-[12px] text-dim">{asset.unavailableReason}</p>
+                      <p className="break-words text-12 text-dim">{asset.unavailableReason}</p>
                     )}
-                    <div className="flex flex-wrap items-center gap-1 text-[12px] text-faint">
-                      <Badge className="text-[12px]">{asset.type}</Badge>
+                    <div className="flex flex-wrap items-center gap-1 text-12 text-faint">
+                      <Badge className="text-12">{asset.type}</Badge>
                       {dims && <span>{dims}</span>}
                       {size && <span>{size}</span>}
                     </div>
@@ -248,12 +248,12 @@ export function MediaAssetsPanel({ sessionKey, storageScope = "" }: { sessionKey
         >
           <div className="relative max-h-[90vh] max-w-[90vw] rounded-xl border border-border bg-panel p-3 shadow-xl" onClick={(e) => e.stopPropagation()}>
             <div className="mb-2 flex items-center justify-between gap-3">
-              <span className="truncate text-[13px] font-medium text-text">{preview.name || preview.id}</span>
+              <span className="truncate text-13 font-medium text-text">{preview.name || preview.id}</span>
               <div className="flex items-center gap-2">
                 <a
                   href={preview.contentUrl}
                   download={preview.name || preview.id}
-                  className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-[12px] text-dim hover:text-text"
+                  className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-12 text-dim hover:text-text"
                 >
                   <Download size={12} /> 다운로드
                 </a>

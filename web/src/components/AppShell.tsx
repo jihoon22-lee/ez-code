@@ -99,7 +99,7 @@ const FlowDialogs = lazy(() => import("./flow/FlowDialogs").then((m) => ({ defau
 const WorkDialogs = lazy(() => import("./work/WorkDialogs").then((m) => ({ default: m.WorkDialogs })));
 
 function LazyFallback({ label = "불러오는 중…" }: { label?: string }) {
-  return <div className="h-full w-full flex items-center justify-center text-[12px] text-faint">{label}</div>;
+  return <div className="h-full w-full flex items-center justify-center text-12 text-faint">{label}</div>;
 }
 
 export function AppShell() {
@@ -321,11 +321,11 @@ export function AppShell() {
 
   if (authState === "checking") {
     return (
-      <div className="h-dvh flex flex-col items-center justify-center gap-3 bg-bg text-dim text-[13px] px-4 text-center">
+      <div className="h-dvh flex flex-col items-center justify-center gap-3 bg-bg text-dim text-13 px-4 text-center">
         {bootstrapError ? (
           <>
             <p className="text-danger">{bootstrapError}</p>
-            <Button size="sm" variant="primary" onClick={() => void bootstrap()}>
+            <Button variant="primary" onClick={() => void bootstrap()}>
               다시 연결
             </Button>
           </>
@@ -429,7 +429,7 @@ export function AppShell() {
             className="inline-flex items-center gap-2 px-1.5 h-7.5 rounded-md hover:bg-panel2 transition-colors cursor-pointer shrink-0"
           >
             <EzMark size={20} />
-            <span className="font-mono font-bold text-[13.5px] tracking-tight text-text">ez-code</span>
+            <span className="font-mono font-bold text-14 tracking-tight text-text">ez-code</span>
           </button>
 
           {/* Subtle Daemon live indicator dot */}
@@ -438,7 +438,7 @@ export function AppShell() {
           {reducedMotion && (
             <span
               title={t("nav.cpuSaver.title")}
-              className="hidden lg:inline-flex items-center gap-1 px-2 h-6 rounded-full bg-panel2 border border-border text-[12px] text-accent"
+              className="hidden lg:inline-flex items-center gap-1 px-2 h-6 rounded-full bg-panel2 border border-border text-12 text-accent"
             >
               <Cpu size={11} /> {t("nav.cpuSaver")}
             </span>
@@ -449,7 +449,7 @@ export function AppShell() {
         <button
           type="button"
           onClick={() => setCommandPaletteOpen(true)}
-          className="hidden md:flex items-center gap-2 h-7 w-64 lg:w-80 px-2.5 rounded-md bg-bg border border-border hover:border-border2 text-[12px] text-faint cursor-pointer transition-colors"
+          className="hidden md:flex items-center gap-2 h-7 w-64 lg:w-80 px-2.5 rounded-md bg-bg border border-border hover:border-border2 text-12 text-faint cursor-pointer transition-colors"
         >
           <Search size={12} />
           <span className="flex-1 text-left truncate">{t("nav.searchPlaceholder")}</span>
@@ -469,7 +469,7 @@ export function AppShell() {
           )}
 
           <Button
-            size="xs"
+            size="24"
             variant="primary"
             className="h-7 px-2.5"
             onClick={startHere}
@@ -486,7 +486,7 @@ export function AppShell() {
             aria-label={t("nav.attention.aria", { count: waiting })}
             title={t("nav.attention.title")}
             className={cn(
-              "inline-flex items-center gap-1.5 h-7 px-2 rounded-md border text-[12px] font-medium cursor-pointer transition-colors",
+              "inline-flex items-center gap-1.5 h-7 px-2 rounded-md border text-12 font-medium cursor-pointer transition-colors",
               waiting > 0
                 ? "border-status-input/45 text-text hover:bg-panel2"
                 : "border-transparent text-dim hover:text-text hover:bg-panel2",
@@ -651,7 +651,7 @@ export function AppShell() {
                 className="relative z-10 w-[84vw] max-w-[320px] h-full bg-panel border-r border-border2 shadow-2xl flex flex-col outline-none"
               >
                 <div className="h-10 px-3 border-b border-border flex items-center justify-between shrink-0">
-                  <span id="mobile-drawer-title" className="font-semibold text-[13.5px] text-text">프로젝트와 세션</span>
+                  <span id="mobile-drawer-title" className="font-semibold text-14 text-text">프로젝트와 세션</span>
                   <IconButton aria-label="사이드바 닫기" onClick={() => setMobileNavOpen(false)}>
                     <X size={16} />
                   </IconButton>
@@ -809,12 +809,12 @@ function MobileNavTab({
       <span className="relative">
         {icon}
         {badge !== undefined && badge > 0 && (
-          <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-status-input text-accent-fg text-[12px] font-mono tabular-nums font-bold inline-flex items-center justify-center">
+          <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-status-input text-accent-fg text-12 font-mono tabular-nums font-bold inline-flex items-center justify-center">
             {badge}
           </span>
         )}
       </span>
-      <span className="text-[12px] font-medium leading-none whitespace-nowrap">
+      <span className="text-12 font-medium leading-none whitespace-nowrap">
         {label}
         {count && <span aria-hidden className="tabular-nums"> {count}</span>}
       </span>

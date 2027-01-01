@@ -28,7 +28,7 @@ export function TaskLinks({ task, editor, project }: { task: Task; editor: TaskE
       title="연결"
       extra={
         !adding && (
-          <Button size="xs" variant="ghost" className="touch-hit" onClick={() => setAdding(true)}>
+          <Button size="24" variant="ghost" className="touch-hit" onClick={() => setAdding(true)}>
             <Plus size={12} aria-hidden /> 연결 추가
           </Button>
         )
@@ -41,7 +41,7 @@ export function TaskLinks({ task, editor, project }: { task: Task; editor: TaskE
           ))}
         </ul>
       )}
-      {links.length === 0 && !adding && <p className="text-[12.5px] text-faint">작업을 맡길 때 함께 볼 메모, 이슈, PR을 연결하세요.</p>}
+      {links.length === 0 && !adding && <p className="text-13 text-faint">작업을 맡길 때 함께 볼 메모, 이슈, PR을 연결하세요.</p>}
       {problem && <Trouble text={problem} />}
       {adding && <AddLink project={project} links={links} editor={editor} onClose={() => setAdding(false)} />}
     </Section>
@@ -62,7 +62,7 @@ function LinkRow({ link, project, onRemove }: { link: ShownLink; project: string
     </>
   );
   return (
-    <li className="flex items-center text-[12.5px]">
+    <li className="flex items-center text-13">
       {typeof open === "function" ? (
         <button type="button" onClick={open} className={`${look} hover:bg-panel2 cursor-pointer`}>
           {inner}
@@ -163,7 +163,7 @@ function AddLink({ project, links, editor, onClose }: { project: string; links: 
               ))}
             </Select>
           ) : (
-            <p className="leading-8 text-[12.5px] text-dim">이 프로젝트에 연결할 메모가 없습니다.</p>
+            <p className="leading-8 text-13 text-dim">이 프로젝트에 연결할 메모가 없습니다.</p>
           )}
         </div>
         <Button type="submit" variant="primary" disabled={busy || (kind === "note" ? !chosen : !text.trim())}>

@@ -1066,7 +1066,7 @@ export function Composer({
         {missingParts && (
           <div role="alert" className="flex flex-wrap items-center gap-2 px-3.5 pt-2.5 text-13">
             <p className="min-w-0 flex-1 basis-[240px]">이전 초안의 첨부 파일이나 참조가 이 창에 없습니다. 필요한 항목을 다시 선택하거나 제외한 뒤 보내세요.</p>
-            <Button size="32" onClick={() => resolveDraftParts(session.key, Boolean(attachments.length || references.length))}>
+            <Button onClick={() => resolveDraftParts(session.key, Boolean(attachments.length || references.length))}>
               {attachments.length || references.length ? "지금 선택한 항목으로 계속" : "누락된 항목 제외"}
             </Button>
           </div>

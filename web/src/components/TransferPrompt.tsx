@@ -123,7 +123,6 @@ function TransferPrompt({ session, held, onSend, onCancel }: Writer & { held: Wa
         {sends.map(({ label, consent }, i) => (
           <Button
             key={label}
-            size="32"
             variant={i === 0 ? "primary" : "secondary"}
             disabled={closing || !onSend || !status}
             aria-disabled={!ready || undefined}
@@ -133,8 +132,8 @@ function TransferPrompt({ session, held, onSend, onCancel }: Writer & { held: Wa
             {t(label)}
           </Button>
         ))}
-        {!open && !status && <Button size="32" className="touch-hit" onClick={again}>{t("transfer.reread")}</Button>}
-        <Button size="32" variant="ghost" disabled={closing} className="touch-hit" onClick={() => void cancel()}>
+        {!open && !status && <Button className="touch-hit" onClick={again}>{t("transfer.reread")}</Button>}
+        <Button variant="ghost" disabled={closing} className="touch-hit" onClick={() => void cancel()}>
           {t("transfer.cancel")}
         </Button>
       </div>
@@ -164,8 +163,8 @@ function TransferElsewhere({ item, again }: { item: TransferApproval; again: () 
     <TransferCard data-boundary="transfer" parts={parts} text={item.preview}>
       <ApprovalNote>{t("transfer.elsewhere")}</ApprovalNote>
       <div className={ANSWERS}>
-        <Button size="32" variant="primary" disabled={busy} className="touch-hit" onClick={() => void answer("once")}>{t("approval.once")}</Button>
-        <Button size="32" variant="ghost" disabled={busy} className="touch-hit" onClick={() => void answer("reject")}>{t("approval.reject")}</Button>
+        <Button variant="primary" disabled={busy} className="touch-hit" onClick={() => void answer("once")}>{t("approval.once")}</Button>
+        <Button variant="ghost" disabled={busy} className="touch-hit" onClick={() => void answer("reject")}>{t("approval.reject")}</Button>
       </div>
     </TransferCard>
   );

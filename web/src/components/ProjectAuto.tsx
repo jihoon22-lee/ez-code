@@ -95,8 +95,8 @@ function Question({ project }: { project: Project }) {
         ) : null}
         <FormError>{failed}</FormError>
         <DialogActions>
-          <Button size="32" variant="ghost" className="touch-hit" disabled={busy} onClick={close}>{t("common.cancel")}</Button>
-          <Button size="32" variant="primary" className="touch-hit" disabled={busy || !data} onClick={() => void turnOn()}>{t("auto.on")}</Button>
+          <Button variant="ghost" className="touch-hit" disabled={busy} onClick={close}>{t("common.cancel")}</Button>
+          <Button variant="primary" className="touch-hit" disabled={busy || !data} onClick={() => void turnOn()}>{t("auto.on")}</Button>
         </DialogActions>
       </div>
     </Modal>

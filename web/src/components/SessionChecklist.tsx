@@ -99,9 +99,8 @@ export function SessionChecklist({ items, save }: ReturnType<typeof useChecklist
           // The Enter that commits an IME syllable must not add half an item.
           onKeyDown={(e) => { if (e.key === "Enter" && isImeEnter(e)) e.preventDefault(); }}
           placeholder="할 일 항목 추가…"
-          size="32"
         />
-        <Button type="submit" size="32" disabled={!text.trim()}>
+        <Button type="submit" disabled={!text.trim()}>
           <Plus size={12} /> 추가
         </Button>
       </form>

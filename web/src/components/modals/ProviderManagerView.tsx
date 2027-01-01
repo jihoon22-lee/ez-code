@@ -181,12 +181,12 @@ export function ProviderManagerView() {
       <div className="max-w-4xl mx-auto space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <Button size="sm" variant="ghost" onClick={goBack}>
+            <Button variant="ghost" onClick={goBack}>
               <ArrowLeft size={14} /> 돌아가기
             </Button>
             <div>
-              <h1 className="text-[20px] font-bold text-text">Provider 관리</h1>
-              <p className="text-[12px] text-dim">
+              <h1 className="text-20 font-bold text-text">Provider 관리</h1>
+              <p className="text-12 text-dim">
                 설치한 코딩 에이전트 CLI를 등록하고 실행합니다. 프로필과 설정은 Provider마다 따로 관리합니다.
               </p>
             </div>
@@ -219,18 +219,18 @@ export function ProviderManagerView() {
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className="font-semibold text-[15px] text-text truncate">{p.name}</span>
+                      <span className="font-semibold text-16 text-text truncate">{p.name}</span>
                       <Badge className="font-mono">{protocolOf(p.protocol).badge}</Badge>
                       <Badge className="font-mono">{p.version}</Badge>
                     </div>
-                    <div className="text-[12px] font-mono text-faint mt-0.5 truncate">{p.id}</div>
+                    <div className="text-12 font-mono text-faint mt-0.5 truncate">{p.id}</div>
                   </div>
                   <Badge className={lifecycleBadge}>
                     {p.lifecycle === "running" ? "실행 중" : p.lifecycle === "failed" ? (p.signInRequired ? "로그인 필요" : "오류") : p.lifecycle === "stopped" ? "정지됨" : "전환 중…"}
                   </Badge>
                 </div>
 
-                <div className="text-[12px] text-dim space-y-1 bg-panel2/50 rounded-lg p-2.5 border border-border">
+                <div className="text-12 text-dim space-y-1 bg-panel2/50 rounded-lg p-2.5 border border-border">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-faint">기본 모델</span>
                     <span className="font-mono text-text truncate">{p.defaultModel || p.models?.[0] || "없음"}</span>
@@ -256,7 +256,7 @@ export function ProviderManagerView() {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-faint shrink-0">호환성</span>
                       <div className="flex flex-wrap items-center justify-end gap-1.5 min-w-0">
-                        <Badge className={cn("text-[12px]", noticeToneClass(notice.tone))} title={notice.detail}>
+                        <Badge className={cn("text-12", noticeToneClass(notice.tone))} title={notice.detail}>
                           {notice.label}
                         </Badge>
                         {p.compatibility ? (
@@ -264,7 +264,7 @@ export function ProviderManagerView() {
                             type="button"
                             onClick={() => setCompatTarget(p)}
                             aria-label={`${p.name} 호환성 상세 보기`}
-                            className="inline-flex items-center gap-0.5 text-[12px] text-accent hover:underline cursor-pointer tabular-nums"
+                            className="inline-flex items-center gap-0.5 text-12 text-accent hover:underline cursor-pointer tabular-nums"
                           >
                             <span>{notice.summary || "상세 보기"}</span>
                             <ChevronRight size={12} />
@@ -299,13 +299,13 @@ export function ProviderManagerView() {
                 {running && projectScopeView(p)?.state === "open" && <SavedGrantRows provider={p.id} />}
 
                 {restartNotice && (
-                  <div className="text-[12px] text-status-running bg-status-running/10 border border-status-running/30 rounded-md px-2.5 py-2 break-words">
+                  <div className="text-12 text-status-running bg-status-running/10 border border-status-running/30 rounded-md px-2.5 py-2 break-words">
                     {restartNotice}
                   </div>
                 )}
 
                 {p.error && (
-                  <div className="text-[12px] text-danger bg-danger/10 border border-danger/30 rounded-md px-2.5 py-2 break-words">
+                  <div className="text-12 text-danger bg-danger/10 border border-danger/30 rounded-md px-2.5 py-2 break-words">
                     {p.error}
                   </div>
                 )}
@@ -313,38 +313,38 @@ export function ProviderManagerView() {
                 <div className="flex flex-wrap items-center gap-1.5 pt-1">
                   {!running ? (
                     <>
-                      <Button size="xs" variant="primary" disabled={busy || p.protocol === "v1"} onClick={() => void lifecycleAction(p, "start")}>
+                      <Button size="24" variant="primary" disabled={busy || p.protocol === "v1"} onClick={() => void lifecycleAction(p, "start")}>
                         <Play size={12} /> 시작
                       </Button>
                       {waiting && (
-                        <Button size="xs" variant="secondary" disabled={busy} onClick={() => void lifecycleAction(p, "stop")}>
+                        <Button size="24" variant="secondary" disabled={busy} onClick={() => void lifecycleAction(p, "stop")}>
                           <Square size={11} /> 종료
                         </Button>
                       )}
                     </>
                   ) : (
                     <>
-                      <Button size="xs" variant="secondary" disabled={busy} onClick={() => void lifecycleAction(p, "restart")}>
+                      <Button size="24" variant="secondary" disabled={busy} onClick={() => void lifecycleAction(p, "restart")}>
                         <RotateCw size={12} /> 재시작
                       </Button>
-                      <Button size="xs" variant="secondary" disabled={busy} onClick={() => void lifecycleAction(p, "stop")}>
+                      <Button size="24" variant="secondary" disabled={busy} onClick={() => void lifecycleAction(p, "stop")}>
                         <Square size={11} /> 종료
                       </Button>
                     </>
                   )}
-                  <Button size="xs" variant="ghost" onClick={() => void viewLogs(p)}>
+                  <Button size="24" variant="ghost" onClick={() => void viewLogs(p)}>
                     <FileTerminal size={12} /> 로그
                   </Button>
                   {protocolOf(p.protocol).files.map((file) => (
-                    <Button key={file} size="xs" variant="ghost" onClick={() => void openConfigEditor(p, file)}>
+                    <Button key={file} size="24" variant="ghost" onClick={() => void openConfigEditor(p, file)}>
                       <FileCode2 size={12} /> {file === "opencode.json" && p.nativeConfigFile ? p.nativeConfigFile : file}
                     </Button>
                   ))}
-                  <Button size="xs" variant="ghost" onClick={() => setForm({ open: true, target: p })}>
+                  <Button size="24" variant="ghost" onClick={() => setForm({ open: true, target: p })}>
                     <Settings size={12} /> 편집
                   </Button>
                   {!running && (
-                    <Button size="xs" variant="ghost" aria-label={`${p.name} 등록 삭제`} disabled={busy} className="ml-auto text-danger hover:text-danger" onClick={() => setDeleteTarget(p)}>
+                    <Button size="24" variant="ghost" aria-label={`${p.name} 등록 삭제`} disabled={busy} className="ml-auto text-danger hover:text-danger" onClick={() => setDeleteTarget(p)}>
                       <Trash2 size={12} />
                     </Button>
                   )}
@@ -383,7 +383,7 @@ export function ProviderManagerView() {
         title={logModal?.title ?? "진단 로그"}
         className="max-w-2xl"
       >
-        <pre className="p-3 rounded-lg bg-code-bg border border-border text-[12px] font-mono text-text overflow-x-auto max-h-[60dvh] whitespace-pre-wrap break-all">
+        <pre className="p-3 rounded-lg bg-code-bg border border-border text-12 font-mono text-text overflow-x-auto max-h-[60dvh] whitespace-pre-wrap break-all">
           {logModal?.logs}
         </pre>
       </Modal>
@@ -410,11 +410,11 @@ export function ProviderManagerView() {
           {impactConfirm && impactConfirm.affected.length > 0 && (
             <div className="max-h-48 overflow-y-auto space-y-1.5 rounded-lg border border-warning/35 bg-warning/8 p-2.5">
               {impactConfirm.affected.map((item, idx) => (
-                <div key={item.key || idx} className="flex items-center justify-between gap-2 text-[12px]">
+                <div key={item.key || idx} className="flex items-center justify-between gap-2 text-12">
                   <span className="truncate text-text font-medium">
                     {item.project ? `${item.project} · ` : ""}{item.title || item.key || "실행 중인 명령"}
                   </span>
-                  <Badge className="text-[12px] text-warning border-warning/35 shrink-0">{item.reason || "진행 중"}</Badge>
+                  <Badge className="text-12 text-warning border-warning/35 shrink-0">{item.reason || "진행 중"}</Badge>
                 </div>
               ))}
             </div>

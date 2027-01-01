@@ -95,11 +95,11 @@ export function Modal({
         >
           <div className="flex items-start justify-between gap-3 px-4 py-3 border-b border-border shrink-0">
             <div className="min-w-0">
-              <DialogPrimitive.Title className="text-[14.5px] font-semibold text-text">
+              <DialogPrimitive.Title className="text-14 font-semibold text-text">
                 {title}
               </DialogPrimitive.Title>
               {description && (
-                <DialogPrimitive.Description className="text-[12px] text-dim mt-0.5">
+                <DialogPrimitive.Description className="text-12 text-dim mt-0.5">
                   {description}
                 </DialogPrimitive.Description>
               )}

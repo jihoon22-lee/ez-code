@@ -54,7 +54,7 @@ export function ProviderPaths({ input, onChange }: {
   }
 
   return (
-    <details className="rounded-lg border border-border bg-panel2/40 text-[12px]">
+    <details className="rounded-lg border border-border bg-panel2/40 text-12">
       <summary className="cursor-pointer px-3 py-2.5 font-medium text-text">
         실행 환경 변수 {Object.keys(env).length > 0 && <span className="text-accent">· {Object.keys(env).length}개</span>}
       </summary>
@@ -99,7 +99,7 @@ export function ProviderPaths({ input, onChange }: {
               <div className="text-dim">{current.value.exists ? "기존 저장소" : "새 저장소"}</div>
               <div className="font-mono text-text break-all">{current.value.sessionPath}</div>
               {protocol === "v2" && input.management === "external" && current.value.exists && !env.OPENCODE_DB &&
-                <Button size="xs" onClick={() => onChange({ ...env, OPENCODE_DB: current.value!.sessionPath })}>이 DB 사용</Button>}
+                <Button size="24" onClick={() => onChange({ ...env, OPENCODE_DB: current.value!.sessionPath })}>이 DB 사용</Button>}
             </div>
           )}
         </div>

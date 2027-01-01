@@ -30,7 +30,7 @@ export function ProjectSettings() {
       icon={<FolderX size={18} aria-hidden />}
       title={t("project.gone")}
       description={t("project.gone.detail")}
-      action={<Button size="32" variant="primary" className="touch-hit" onClick={() => useUI.getState().openOverview()}>{t("nav.overview")}</Button>}
+      action={<Button variant="primary" className="touch-hit" onClick={() => useUI.getState().openOverview()}>{t("nav.overview")}</Button>}
     />
   );
 }

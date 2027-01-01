@@ -61,7 +61,7 @@ export function McpDeleteDialog({ provider, name, close, saved }: {
   return (
     <Modal open onOpenChange={(open) => { if (!open && !deleting) close(); }} title={`${name} 서버를 삭제할까요?`}
       description={`ez-code 관리 설정에서 정의를 지우고 연결을 끊습니다. ${provider} Provider를 쓰는 모든 프로젝트에서 사라집니다.`}>
-      <div className="space-y-3 text-[13px]">
+      <div className="space-y-3 text-13">
         {error && <p role="alert" className="text-danger">{error}</p>}
         {review ? review.affected.length ? (
           <>

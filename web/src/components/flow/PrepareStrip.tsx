@@ -27,7 +27,7 @@ export function PrepareStrip({ workspace, session, run }: { workspace: string; s
     <section
       aria-label="Worktree 준비"
       data-prepare={run.state}
-      className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-border bg-panel px-3 py-2 text-[12.5px]"
+      className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-border bg-panel px-3 py-2 text-13"
     >
       <div role="status" className="flex min-w-0 flex-1 basis-60 items-start gap-2 break-words">
         {active ? (
@@ -43,19 +43,19 @@ export function PrepareStrip({ workspace, session, run }: { workspace: string; s
         </span>
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
-        <Button size="xs" variant="ghost" className="touch-hit" onClick={() => useUI.getState().setFlowDialog({ kind: "output", run: run.id })}>
+        <Button size="24" variant="ghost" className="touch-hit" onClick={() => useUI.getState().setFlowDialog({ kind: "output", run: run.id })}>
           출력 보기
         </Button>
         {active ? (
-          <Button size="xs" className="touch-hit" disabled={busy} onClick={() => void act("준비 명령을 멈추지 못했습니다", () => stopRun(run.id))}>
+          <Button size="24" className="touch-hit" disabled={busy} onClick={() => void act("준비 명령을 멈추지 못했습니다", () => stopRun(run.id))}>
             멈추기
           </Button>
         ) : (
           <>
-            <Button size="xs" className="touch-hit" disabled={busy} onClick={() => void act("건너뛰지 못했습니다", () => prepareWorkspace(workspace, "skip"))}>
+            <Button size="24" className="touch-hit" disabled={busy} onClick={() => void act("건너뛰지 못했습니다", () => prepareWorkspace(workspace, "skip"))}>
               {queued ? "건너뛰고 보내기" : "건너뛰기"}
             </Button>
-            <Button size="xs" variant="primary" className="touch-hit" disabled={busy} onClick={() => void act("준비 명령을 다시 실행하지 못했습니다", () => prepareWorkspace(workspace, "again"))}>
+            <Button size="24" variant="primary" className="touch-hit" disabled={busy} onClick={() => void act("준비 명령을 다시 실행하지 못했습니다", () => prepareWorkspace(workspace, "again"))}>
               다시 실행
             </Button>
           </>

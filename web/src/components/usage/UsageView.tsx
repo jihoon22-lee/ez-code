@@ -97,8 +97,8 @@ function Delta({ value, label, points }: { value: number | null; label: string; 
   const flat = Math.abs(value) < 0.005;
   const up = value > 0;
   return (
-    <span className="inline-flex items-center gap-0.5 text-[12px] tabular-nums text-dim" title={`${label} 대비`}>
-      <span aria-hidden className={cn("text-[12px]", flat ? "text-faint" : "text-dim")}>
+    <span className="inline-flex items-center gap-0.5 text-12 tabular-nums text-dim" title={`${label} 대비`}>
+      <span aria-hidden className={cn("text-12", flat ? "text-faint" : "text-dim")}>
         {flat ? "■" : up ? "▲" : "▼"}
       </span>
       <span>
@@ -123,15 +123,15 @@ function Tile({ label, value, title, sub, delta, deltaLabel, points, className, 
   return (
     <div data-kpi={label} className={cn("min-w-0 rounded-xl border border-border bg-panel px-3 py-2.5 sm:px-4 sm:py-3.5", className)}>
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[12px] text-dim">{label}</span>
+        <span className="text-12 text-dim">{label}</span>
         <Delta value={delta ?? null} label={deltaLabel} points={points} />
       </div>
       <div className="mt-1 flex items-end justify-between gap-3">
         <div className="min-w-0">
-          <div data-kpi-value className="truncate text-[19px] font-semibold leading-tight tracking-tight text-text sm:text-[22px]" title={title}>
+          <div data-kpi-value className="truncate text-20 font-semibold leading-tight tracking-tight text-text sm:text-20" title={title}>
             {value}
           </div>
-          {sub && <div className="mt-1 truncate text-[12px] text-faint">{sub}</div>}
+          {sub && <div className="mt-1 truncate text-12 text-faint">{sub}</div>}
         </div>
         {children}
       </div>
@@ -223,7 +223,7 @@ function Coverage({ summary }: { summary: UsageSummary }) {
   const c = summary.coverage;
   const ratio = c.sessionsTotal > 0 ? c.sessionsIngested / c.sessionsTotal : 1;
   return (
-    <div className="flex items-center gap-2 text-[12px] text-dim" role="status">
+    <div className="flex items-center gap-2 text-12 text-dim" role="status">
       <span className="relative h-1 w-16 overflow-hidden rounded-full bg-panel3" aria-hidden>
         <span className="absolute inset-y-0 left-0 rounded-full bg-accent" style={{ width: `${Math.round(ratio * 100)}%` }} />
       </span>
@@ -247,8 +247,8 @@ function Card({ title, sub, actions, footer, children, className }: { title: str
     <section className={cn("rounded-xl border border-border bg-panel p-3 sm:p-4", className)} aria-label={title}>
       <div className="mb-3 flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <div>
-          <h2 className="text-[14px] font-semibold text-text">{title}</h2>
-          {sub && <p className="mt-0.5 text-[12px] text-faint">{sub}</p>}
+          <h2 className="text-14 font-semibold text-text">{title}</h2>
+          {sub && <p className="mt-0.5 text-12 text-faint">{sub}</p>}
         </div>
         {actions}
       </div>
@@ -264,7 +264,7 @@ function SessionFilter({ session, rows, onClear }: { session: string; rows: Usag
   const title = useSessionTitle(session);
   const name = listed ? title : rows.find((r) => r.key === session)?.title || "목록에 없는 세션";
   return (
-    <Button size="32" title="모든 사용량 보기" aria-label={`${name}의 사용량만 표시 중. 모든 사용량 보기`} onClick={onClear} className="max-w-full sm:max-w-[320px]">
+    <Button title="모든 사용량 보기" aria-label={`${name}의 사용량만 표시 중. 모든 사용량 보기`} onClick={onClear} className="max-w-full sm:max-w-[320px]">
       <MessageSquare size={13} className="shrink-0 text-faint" />
       <span className="truncate">{name}</span>
       <X size={13} className="shrink-0 text-dim" />
@@ -429,8 +429,8 @@ export function UsageView() {
       <div className="mx-auto max-w-[1280px] space-y-4 px-4 py-5 sm:px-6 lg:px-8 lg:py-7">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="text-[22px] font-bold tracking-tight text-text">사용량</h1>
-            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-dim">
+            <h1 className="text-20 font-bold tracking-tight text-text">사용량</h1>
+            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-13 text-dim">
               <span className="tabular-nums">{rangeText(range.from, range.to)}</span>
               {loading && summary && (summary.range.from !== range.from || summary.range.to !== range.to) && (
                 <span className="text-faint" role="status">
@@ -441,7 +441,7 @@ export function UsageView() {
             </div>
           </div>
           <div className="flex items-center gap-1.5">
-            <Button size="sm" variant="secondary" onClick={exportCSV} disabled={sessions.length === 0}>
+            <Button variant="secondary" onClick={exportCSV} disabled={sessions.length === 0}>
               <Download size={13} /> CSV<span className="hidden sm:inline"> 내보내기</span>
             </Button>
             <IconButton aria-label="새로고침" title="새로고침" onClick={reload}>
@@ -464,7 +464,7 @@ export function UsageView() {
             options={[...RANGE_PRESETS.map((p) => ({ id: p.id as RangePreset, label: p.label })), { id: "custom" as RangePreset, label: "직접 지정" }]}
           />
           {preset === "custom" && (
-            <span className="inline-flex shrink-0 items-center gap-1 text-[12px] text-dim">
+            <span className="inline-flex shrink-0 items-center gap-1 text-12 text-dim">
               <input
                 type="date"
                 aria-label="시작일"
@@ -472,7 +472,7 @@ export function UsageView() {
                 max={custom.to}
                 min={shiftDate(custom.to, -(MAX_DAYS - 1))}
                 onChange={(e) => e.target.value && setCustom((c) => clampRange({ ...c, from: e.target.value }, "from"))}
-                className="h-8 rounded-lg border border-border bg-bg px-2 text-[12px] text-text outline-none focus:border-accent"
+                className="h-8 rounded-lg border border-border bg-bg px-2 text-12 text-text outline-none focus:border-accent"
               />
               –
               <input
@@ -482,7 +482,7 @@ export function UsageView() {
                 min={custom.from}
                 max={shiftDate(custom.from, MAX_DAYS - 1)}
                 onChange={(e) => e.target.value && setCustom((c) => clampRange({ ...c, to: e.target.value }, "to"))}
-                className="h-8 rounded-lg border border-border bg-bg px-2 text-[12px] text-text outline-none focus:border-accent"
+                className="h-8 rounded-lg border border-border bg-bg px-2 text-12 text-text outline-none focus:border-accent"
               />
             </span>
           )}
@@ -493,7 +493,7 @@ export function UsageView() {
           )}
           <span className="mx-1 hidden h-5 w-px bg-border sm:block" aria-hidden />
           <span className="inline-flex items-center gap-1.5">
-            <span className="text-[12px] text-faint" aria-hidden>
+            <span className="text-12 text-faint" aria-hidden>
               분류
             </span>
             <Segmented
@@ -509,7 +509,7 @@ export function UsageView() {
             />
           </span>
           {group === "provider_model" && (
-            <label className="flex min-w-0 max-w-full items-center gap-1.5 text-[12px] text-dim">
+            <label className="flex min-w-0 max-w-full items-center gap-1.5 text-12 text-dim">
               <span className="shrink-0">Provider × 모델</span>
               <select
                 className="h-9 min-w-0 max-w-72 truncate rounded-lg border border-border bg-bg px-2 text-text focus:border-accent"
@@ -528,7 +528,7 @@ export function UsageView() {
             </label>
           )}
           <span className="inline-flex items-center gap-1.5">
-            <span className="text-[12px] text-faint" aria-hidden>
+            <span className="text-12 text-faint" aria-hidden>
               지표
             </span>
             <Segmented label="지표" value={activeMetric} onChange={setMetric} options={metricOptions} />
@@ -549,23 +549,23 @@ export function UsageView() {
             />
           </div>
         ) : !summary ? (
-          <div className="flex h-[420px] items-center justify-center rounded-xl border border-border bg-panel text-[12.5px] text-faint" role="status">
+          <div className="flex h-[420px] items-center justify-center rounded-xl border border-border bg-panel text-13 text-faint" role="status">
             사용량을 불러오는 중…
           </div>
         ) : (
           <div className={cn("space-y-4 transition-opacity", loading && "opacity-60")}>
             {error && (
-              <div className="flex items-center justify-between gap-3 rounded-lg border border-warning/35 bg-warning/10 px-3 py-2 text-[12px] text-warning" role="alert">
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-warning/35 bg-warning/10 px-3 py-2 text-12 text-warning" role="alert">
                 <span>새로 불러오지 못해 이전 결과를 표시합니다. {error}</span>
-                <Button size="xs" variant="secondary" onClick={reload}>
+                <Button size="24" variant="secondary" onClick={reload}>
                   다시 시도
                 </Button>
               </div>
             )}
-            {pair && <p className="wrap-anywhere text-[12px] text-dim sm:hidden">{pairTitle}</p>}
+            {pair && <p className="wrap-anywhere text-12 text-dim sm:hidden">{pairTitle}</p>}
             {!empty && <Kpis summary={summary} showCost={costAvailable} />}
             {!empty && (!costAvailable || !previousComparable(summary)) && (
-              <p className="-mt-1 text-[12px] text-faint">
+              <p className="-mt-1 text-12 text-faint">
                 {!costAvailable && "이 기간의 응답에는 Provider가 보고한 가격 정보가 없습니다."}
                 {!costAvailable && !previousComparable(summary) && " "}
                 {!previousComparable(summary) && `이전 ${daysBetween(summary.range.from, summary.range.to)}일의 기록이 충분하지 않아 변화율은 표시하지 않습니다.`}
@@ -619,7 +619,7 @@ export function UsageView() {
                       const label = rep.label || rep.window || rep.provider || `Window ${idx + 1}`;
                       return (
                         <div key={`${q.providerId}-${idx}`} className="rounded-lg border border-border bg-panel2/40 p-3 space-y-1.5">
-                          <div className="flex items-center justify-between gap-2 text-[12px]">
+                          <div className="flex items-center justify-between gap-2 text-12">
                             <span className="font-medium text-text truncate">{q.providerName}</span>
                             <span className="text-dim shrink-0">{label}</span>
                           </div>
@@ -628,7 +628,7 @@ export function UsageView() {
                               <div className="h-1.5 w-full overflow-hidden rounded-full bg-panel3">
                                 <div className={cn("h-full", pct >= 90 ? "bg-danger" : pct >= 75 ? "bg-warning" : "bg-accent")} style={{ width: `${pct}%` }} />
                               </div>
-                              <div className="flex items-center justify-between text-[12px] text-dim tabular-nums">
+                              <div className="flex items-center justify-between text-12 text-dim tabular-nums">
                                 <span>{pct.toFixed(0)}% 사용</span>
                                 {rep.resetsAt && <span className="text-faint truncate">{rep.resetsAt}</span>}
                               </div>
@@ -669,7 +669,7 @@ export function UsageView() {
               />
             )}
 
-            <p className="max-w-3xl pb-2 text-[12px] leading-relaxed text-faint">
+            <p className="max-w-3xl pb-2 text-12 leading-relaxed text-faint">
               집계 범위: 등록된 프로젝트의 세션 기록에서 읽은 응답별 토큰입니다. 오프라인 Provider의 세션과 아직 읽지 않은 기록은 빠지며,
               삭제된 세션의 사용량은 남습니다. 합계는 입력·출력·추론·캐시 읽기·캐시 쓰기의 합입니다.
               {truncated && " 세션이 많아 표에는 일부만 표시됩니다."}

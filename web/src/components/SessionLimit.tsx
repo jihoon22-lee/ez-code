@@ -40,11 +40,11 @@ export function LimitLine({ sessionKey, summary }: { sessionKey: string; summary
       <span className="flex items-center gap-3">
         <AutoResume sessionKey={sessionKey} />
         {planned ? (
-          <Button size="xs" className="touch-hit" disabled={busy || !data?.schedule} onClick={() => run("예약을 취소하지 못했습니다", () => cancelResume(sessionKey, data!.schedule!))}>
+          <Button size="24" className="touch-hit" disabled={busy || !data?.schedule} onClick={() => run("예약을 취소하지 못했습니다", () => cancelResume(sessionKey, data!.schedule!))}>
             취소
           </Button>
         ) : (
-          <Button size="xs" className="touch-hit" disabled={busy} onClick={() => run("이어가기를 예약하지 못했습니다", () => resumeAfterLimit(sessionKey))}>
+          <Button size="24" className="touch-hit" disabled={busy} onClick={() => run("이어가기를 예약하지 못했습니다", () => resumeAfterLimit(sessionKey))}>
             {over ? "이어가기" : "풀리면 이어가기"}
           </Button>
         )}

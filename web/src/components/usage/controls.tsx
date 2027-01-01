@@ -44,7 +44,7 @@ export function Segmented<T extends string>({
             onClick={() => onChange(o.id)}
             onKeyDown={(e) => onKey(e, i)}
             className={cn(
-              "h-7 whitespace-nowrap rounded-md px-2.5 text-[12px] font-medium transition-colors cursor-pointer",
+              "h-7 whitespace-nowrap rounded-md px-2.5 text-12 font-medium transition-colors cursor-pointer",
               selected ? "bg-panel2 text-text shadow-xs ring-1 ring-border2" : "text-dim hover:text-text",
             )}
           >
@@ -71,7 +71,7 @@ export function ProjectPicker({ projects, selected, onChange }: { projects: Proj
         <button
           type="button"
           aria-label={`프로젝트 필터: ${label}`}
-          className="inline-flex h-8 max-w-[220px] shrink-0 items-center gap-1.5 rounded-lg border border-border bg-bg px-2.5 text-[12px] font-medium text-text hover:border-border2 cursor-pointer"
+          className="inline-flex h-8 max-w-[220px] shrink-0 items-center gap-1.5 rounded-lg border border-border bg-bg px-2.5 text-12 font-medium text-text hover:border-border2 cursor-pointer"
         >
           <Folder size={13} className="shrink-0 text-faint" />
           <span className="truncate">{label}</span>
@@ -82,7 +82,7 @@ export function ProjectPicker({ projects, selected, onChange }: { projects: Proj
         <DropdownMenu.Content
           align="start"
           sideOffset={4}
-          className="z-50 min-w-[220px] max-h-[min(60vh,360px)] overflow-y-auto rounded-lg border border-border2 bg-panel p-1 text-[12.5px] text-text shadow-xl outline-none"
+          className="z-50 min-w-[220px] max-h-[min(60vh,360px)] overflow-y-auto rounded-lg border border-border2 bg-panel p-1 text-13 text-text shadow-xl outline-none"
         >
           <DropdownMenu.CheckboxItem
             checked={selected.length === 0}

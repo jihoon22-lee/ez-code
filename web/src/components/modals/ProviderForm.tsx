@@ -140,7 +140,7 @@ function Fields({ target, onClose }: { target: Provider | null; onClose: () => v
               </Field>
             )}
           </div>
-          {protocol.note && <p className="text-[12px] text-dim leading-relaxed">{protocol.note}</p>}
+          {protocol.note && <p className="text-12 text-dim leading-relaxed">{protocol.note}</p>}
           <Field label="Provider ID">
             <Input value={form.id} onChange={(e) => set({ id: e.target.value })} placeholder={`예: ${protocol.example.id}`} required />
           </Field>
@@ -157,7 +157,7 @@ function Fields({ target, onClose }: { target: Provider | null; onClose: () => v
           <Field label="실행 인자 (한 줄에 하나)">
             <TextArea rows={2} spellCheck={false} value={form.args} onChange={(e) => set({ args: e.target.value })} placeholder="--acp" className="font-mono" />
           </Field>
-          <p className="text-[12px] text-faint">CLI를 ACP 모드로 시작하는 인자입니다. CLI의 도움말에서 확인하세요. 셸을 거치지 않으므로 따옴표 없이 입력합니다.</p>
+          <p className="text-12 text-faint">CLI를 ACP 모드로 시작하는 인자입니다. CLI의 도움말에서 확인하세요. 셸을 거치지 않으므로 따옴표 없이 입력합니다.</p>
         </div>
       )}
       {!target && protocol.profile && (
@@ -175,7 +175,7 @@ function Fields({ target, onClose }: { target: Provider | null; onClose: () => v
           <Field label="설정 파일 (opencode.json) 경로 (선택)">
             <Input value={form.nativeConfig} onChange={(e) => set({ nativeConfig: e.target.value })} placeholder="/opt/team/config/opencode.json" className="font-mono" />
           </Field>
-          <p className="text-[12px] text-faint">
+          <p className="text-12 text-faint">
             .json 또는 .jsonc 파일의 절대 경로, 또는 이 Provider 프로필의 config 폴더 안에 있는 파일 이름을 입력합니다.
           </p>
         </div>
@@ -214,7 +214,7 @@ function Fields({ target, onClose }: { target: Provider | null; onClose: () => v
             description="공식 검증 파일이 아닌 OpenCode에서도 권한 API 계약이 확인되면 읽기 전용 Git 리뷰와 프로젝트 경계 확인을 켭니다. 같은 지원 메이저 내 업데이트에서는 유지되며, 메이저가 바뀌거나 권한 계약이 맞지 않으면 자동으로 해제됩니다."
           />
           {target?.compatibility?.trustRevoked && target.compatibility.trustRevokedReason && (
-            <p role="alert" className="text-[12px] text-warning bg-warning/10 border border-warning/30 rounded-md px-2.5 py-1.5 break-words">
+            <p role="alert" className="text-12 text-warning bg-warning/10 border border-warning/30 rounded-md px-2.5 py-1.5 break-words">
               {target.compatibility.trustRevokedReason}
             </p>
           )}

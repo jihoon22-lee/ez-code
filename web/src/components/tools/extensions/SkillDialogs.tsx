@@ -47,33 +47,33 @@ export function SkillViewDialog({
   return (
     <Modal open={skillId !== null} onOpenChange={onOpenChange} title={skill?.name ?? skillId ?? ""} description={skill?.description} className="max-w-2xl">
       {!skill && !error && (
-        <div className="flex items-center gap-2 py-6 text-[12.5px] text-faint">
+        <div className="flex items-center gap-2 py-6 text-13 text-faint">
           <Loader2 size={14} className="animate-spin" /> 불러오는 중…
         </div>
       )}
-      {error && <p className="text-[12.5px] text-danger">{error}</p>}
+      {error && <p className="text-13 text-danger">{error}</p>}
       {skill && (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-2">
             <Badge className={skill.origin === "managed" ? "text-accent border-accent/30 bg-accent/10" : ""}>{skillOriginLabel(skill.origin)}</Badge>
             {skill.path && (
-              <span className="min-w-0 truncate font-mono text-[12px] text-faint" title={skill.path}>
+              <span className="min-w-0 truncate font-mono text-12 text-faint" title={skill.path}>
                 {skillPathLabel(skill.path)}
               </span>
             )}
           </div>
-          {!skill.editable && <p className="text-[12px] text-faint">ez-code가 관리하지 않는 스킬이라 읽기 전용입니다.</p>}
+          {!skill.editable && <p className="text-12 text-faint">ez-code가 관리하지 않는 스킬이라 읽기 전용입니다.</p>}
           {html ? (
-            <div className="prose-ez max-h-[52dvh] overflow-y-auto rounded-md border border-border bg-bg/60 px-3.5 py-3 text-[13px]" dangerouslySetInnerHTML={{ __html: html }} />
+            <div className="prose-ez max-h-[52dvh] overflow-y-auto rounded-md border border-border bg-bg/60 px-3.5 py-3 text-13" dangerouslySetInnerHTML={{ __html: html }} />
           ) : (
-            <p className="text-[12px] text-faint">본문이 비어 있거나 필요할 때 불러오는 스킬입니다.</p>
+            <p className="text-12 text-faint">본문이 비어 있거나 필요할 때 불러오는 스킬입니다.</p>
           )}
           {skill.editable && (
             <div className="flex justify-end gap-2">
-              <Button variant="danger" size="sm" onClick={() => onDelete(skill)}>
+              <Button variant="danger" onClick={() => onDelete(skill)}>
                 <Trash2 size={13} /> 삭제
               </Button>
-              <Button variant="secondary" size="sm" onClick={() => onEdit(skill)}>
+              <Button variant="secondary" onClick={() => onEdit(skill)}>
                 <Pencil size={13} /> 편집
               </Button>
             </div>
@@ -170,7 +170,7 @@ export function SkillEditDialog({
               type="button"
               aria-pressed={paste}
               onClick={() => setPaste((v) => !v)}
-              className={cn("inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[12px] cursor-pointer", paste ? "bg-accent/12 text-accent" : "text-dim hover:bg-panel2 hover:text-text")}
+              className={cn("inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-12 cursor-pointer", paste ? "bg-accent/12 text-accent" : "text-dim hover:bg-panel2 hover:text-text")}
             >
               <ClipboardPaste size={13} /> SKILL.md 붙여넣기
             </button>
@@ -184,10 +184,10 @@ export function SkillEditDialog({
               placeholder={"---\nname: release-notes\ndescription: 릴리스 노트를 작성할 때 사용\n---\n\n# 절차\n…"}
               aria-label="SKILL.md 전체 내용"
               rows={12}
-              className="w-full resize-y rounded-md border border-border bg-bg px-2.5 py-2 font-mono text-[12px] text-text placeholder:text-faint outline-none focus:border-accent"
+              className="w-full resize-y rounded-md border border-border bg-bg px-2.5 py-2 font-mono text-12 text-text placeholder:text-faint outline-none focus:border-accent"
             />
             <div className="flex justify-end">
-              <Button size="sm" variant="secondary" onClick={applyPaste} disabled={!pasted.trim()}>
+              <Button variant="secondary" onClick={applyPaste} disabled={!pasted.trim()}>
                 내용 가져오기
               </Button>
             </div>
@@ -195,29 +195,29 @@ export function SkillEditDialog({
         ) : (
           <>
             <label className="block space-y-1">
-              <span className="block text-[12px] font-medium text-text">이름</span>
+              <span className="block text-12 font-medium text-text">이름</span>
               <Input value={name} disabled={!creating} onChange={(e) => setName(e.target.value.trim())} placeholder="release-notes" className="font-mono" autoFocus={creating} />
-              {touched && errors.name ? <span className="block text-[12px] text-danger">{errors.name}</span> : <span className="block text-[12px] text-faint">영문 소문자·숫자·하이픈</span>}
+              {touched && errors.name ? <span className="block text-12 text-danger">{errors.name}</span> : <span className="block text-12 text-faint">영문 소문자·숫자·하이픈</span>}
             </label>
             <label className="block space-y-1">
-              <span className="block text-[12px] font-medium text-text">설명</span>
+              <span className="block text-12 font-medium text-text">설명</span>
               <Input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="릴리스 노트를 작성할 때 사용합니다." />
-              {touched && errors.description && <span className="block text-[12px] text-danger">{errors.description}</span>}
+              {touched && errors.description && <span className="block text-12 text-danger">{errors.description}</span>}
             </label>
             <label className="block space-y-1">
-              <span className="block text-[12px] font-medium text-text">본문 (Markdown)</span>
+              <span className="block text-12 font-medium text-text">본문 (Markdown)</span>
               <textarea
                 value={body}
                 onChange={(e) => setBody(e.target.value)}
                 rows={12}
                 placeholder={"# 절차\n\n1. 변경 내역을 모읍니다.\n2. …"}
-                className="w-full resize-y rounded-md border border-border bg-bg px-2.5 py-2 font-mono text-[12px] leading-relaxed text-text placeholder:text-faint outline-none focus:border-accent"
+                className="w-full resize-y rounded-md border border-border bg-bg px-2.5 py-2 font-mono text-12 leading-relaxed text-text placeholder:text-faint outline-none focus:border-accent"
               />
-              {touched && errors.body && <span className="block text-[12px] text-danger">{errors.body}</span>}
+              {touched && errors.body && <span className="block text-12 text-danger">{errors.body}</span>}
             </label>
           </>
         )}
-        {saveError && <p className="rounded-md border border-danger/30 bg-danger/10 px-2.5 py-2 text-[12px] text-danger">{saveError}</p>}
+        {saveError && <p className="rounded-md border border-danger/30 bg-danger/10 px-2.5 py-2 text-12 text-danger">{saveError}</p>}
         <div className="flex justify-end gap-2 pt-1">
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
             취소

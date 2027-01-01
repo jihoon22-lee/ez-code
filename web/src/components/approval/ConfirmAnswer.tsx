@@ -45,7 +45,6 @@ export function ConfirmAnswer({ text, scope, answer, card, disabled, ready, hotk
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <Button
-          size="32"
           variant="primary"
           autoFocus
           disabled={disabled}
@@ -56,7 +55,7 @@ export function ConfirmAnswer({ text, scope, answer, card, disabled, ready, hotk
         >
           {answer}
         </Button>
-        <Button size="32" variant="ghost" disabled={disabled} className="touch-hit" onClick={onCancel}>
+        <Button variant="ghost" disabled={disabled} className="touch-hit" onClick={onCancel}>
           {t("common.cancel")}
           {hotkeys && <kbd aria-hidden className="ml-1 hidden sm:inline font-mono text-12 opacity-70">Esc</kbd>}
         </Button>

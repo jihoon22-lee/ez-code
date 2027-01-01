@@ -48,7 +48,7 @@ export function PullRow({ workspace, project, task, flow, repository, view, aski
         }
       >
         <p>GitHub 연결이 꺼져 있습니다.</p>
-        <p className="text-[12px]">켜거나 PR을 만들면 ez-code가 {githubHost(flow.repository)}의 gh 로그인으로 PR과 CI를 자동 조회합니다.</p>
+        <p className="text-12">켜거나 PR을 만들면 ez-code가 {githubHost(flow.repository)}의 gh 로그인으로 PR과 CI를 자동 조회합니다.</p>
       </FlowRow>
     );
   }
@@ -57,7 +57,7 @@ export function PullRow({ workspace, project, task, flow, repository, view, aski
   const pull = view?.pull;
   const read = view?.read || repository?.read;
   const footer = (
-    <p className="-my-1 flex flex-wrap items-center gap-x-1 text-[12px]">
+    <p className="-my-1 flex flex-wrap items-center gap-x-1 text-12">
       {read ? (
         <span>
           GitHub 확인 <Ago at={read} />
