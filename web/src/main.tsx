@@ -7,6 +7,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { installPreloadErrorHandler, showReloadOffer } from "./lib/preload-error";
 import { safeStorage } from "./lib/safe-storage";
 import { editorBuffers, installUnsavedChangesGuard } from "./store/editor-buffers";
+import { settleAddress } from "./store/navigation";
 import { hasUnsentTransfers } from "./store/pending-prompts";
 import { parseRoute } from "./store/route";
 import { startSharedState } from "./store/shared-state";
@@ -17,7 +18,11 @@ installPreloadErrorHandler({
   target: window,
   storage: safeStorage(window, "sessionStorage"),
   hasUnsavedEdits: () => editorBuffers.dirty().length > 0 || hasUnsentTransfers(),
-  reload: () => window.location.reload(),
+  reload: () => {
+    // The file of a screen that was just opened can be missed before its address is written.
+    settleAddress();
+    window.location.reload();
+  },
   offer: () => showReloadOffer(document, () => window.location.reload()),
 });
 

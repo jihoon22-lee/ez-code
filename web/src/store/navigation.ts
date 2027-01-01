@@ -82,6 +82,13 @@ export function cameBack(): boolean {
 /** Goes to the screen before this one, if it knows of any. */
 let previous = () => false;
 
+let writeNow = () => {};
+
+/** Writes the address of what shows at once, for a reload that comes right after a change: it would lead to the screen before. */
+export function settleAddress() {
+  writeNow();
+}
+
 /** What a button "돌아가기" does: back to where its screen was opened from; to 전체 프로젝트 when that is not known. */
 export function goBack() {
   if (!previous()) useUI.getState().openOverview();
@@ -271,8 +278,12 @@ export function startNavigation(env: NavigationEnv = browser()): () => void {
     env.history.go(-1);
     return true;
   };
+  writeNow = settle;
   read(0);
-  const stops = [env.listen(arrived), useUI.subscribe(soon), watchCovers(soon), () => (previous = () => false)];
+  const stops = [
+    env.listen(arrived), useUI.subscribe(soon), watchCovers(soon),
+    () => { previous = () => false; writeNow = () => {}; },
+  ];
   // The first screen gets the entry that the page was opened with.
   settle();
   return () => {

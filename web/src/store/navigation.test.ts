@@ -4,7 +4,7 @@ import { sessionState } from "../../tests/session-state";
 import type { Project, Provider, Session } from "../lib/types";
 import { openCovers, type Cover } from "../ui/covers";
 import { useAppStore } from "./app-store";
-import { cameBack, goBack, replacing, startNavigation } from "./navigation";
+import { cameBack, goBack, replacing, settleAddress, startNavigation } from "./navigation";
 import { useToasts } from "./toast-store";
 import { useUI } from "./ui-store";
 
@@ -655,6 +655,21 @@ describe("the browser", () => {
     b.refuse = false;
     await press(() => ui().openUsage());
     expect(b.list()).toBe("/?view=overview [/?view=usage]");
+  });
+
+  it("has the address at once where a reload follows, and nothing more to write later", async () => {
+    const b = await begin();
+    ui().openDiagnostics();
+    expect(b.list()).toBe("[/?view=overview]");
+    settleAddress();
+    expect(b.list()).toBe("/?view=overview [/?view=diagnostics]");
+    const { writes } = b;
+    await settled();
+    expect(b.writes).toBe(writes);
+    stop();
+    ui().openUsage();
+    settleAddress();
+    expect(b.list()).toBe("/?view=overview [/?view=diagnostics]");
   });
 
   it("does not go: after a while the entry counts as the first one", async () => {

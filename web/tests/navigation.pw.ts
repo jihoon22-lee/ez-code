@@ -300,6 +300,26 @@ for (const phone of [false, true])
     await expect.poll(() => top(row)).toBe(there);
   });
 
+test("없어진 코드 조각 때문에 앱이 스스로 새로고침하면 방금 연 화면으로 돌아온다", async ({ browser }) => {
+  const { page } = await open(browser, world(), { at: "/?view=overview", ready: "전체 프로젝트로 이동" });
+  await expectAt(page, "/?view=overview");
+  await page.route(/\/assets\/UsageView-[^/]+\.js$/, (route) => route.fulfill({ status: 404, body: "" }));
+  let loads = 0;
+  page.on("domcontentloaded", () => loads++);
+  // The address is written by a timer. WebKit told of the missing file before that in a third of the tries: here it always does.
+  await page.evaluate(() => {
+    const later = window.setTimeout.bind(window);
+    window.setTimeout = ((run: () => void, ms = 0, ...rest: []) => later(run, ms || 3_000, ...rest)) as typeof window.setTimeout;
+  });
+  await lowerViews(page).getByRole("button", { name: "사용량" }).click();
+  await expect.poll(() => loads).toBe(1);
+  await expect(page.getByRole("alert").filter({ hasText: "앱이 새 버전으로 업데이트되었습니다" })).toHaveCount(1);
+  await expectAt(page, "/?view=usage");
+  await page.goBack();
+  await expect(heading(page, "전체 프로젝트")).toBeVisible();
+  expect(loads).toBe(1);
+});
+
 test("없어진 것의 주소는 전체 프로젝트를 열고 이유를 말한다", async ({ browser }) => {
   for (const [at, title] of [["/?session=oc~ses_none", "세션을 찾을 수 없습니다"], ["/?view=work&project=none&task=1", "프로젝트를 찾을 수 없습니다"]]) {
     const { context, page } = await open(browser, world(), { at, ready: "전체 프로젝트로 이동" });
