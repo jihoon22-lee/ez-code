@@ -143,11 +143,23 @@ export function mergeWarnings(flow: Pick<WorkspaceFlow, "head" | "open" | "unpus
   return out;
 }
 
+type Over = Pick<PullRequest, "head">;
+
 /**
- * The Workspace has something a pull request that is over did not have. Not by
- * the commits origin lacks: it has none of a branch that was deleted after the merge.
+ * How many commits of the Workspace a pull request that is over did not have;
+ * nothing when that cannot be told.
  */
-export const goneOn = (flow: Pick<WorkspaceFlow, "head" | "open">, pull: Pick<PullRequest, "head">) => flow.head !== pull.head || Boolean(flow.open.files);
+export function newCommits(flow: Pick<WorkspaceFlow, "head" | "commits" | "pushed" | "unpushed">, pull: Over): number | undefined {
+  if (flow.head === pull.head) return 0;
+  const at = flow.commits?.findIndex((c) => c.hash === pull.head) ?? -1;
+  if (at > 0) return at;
+  // GitHub added to the pull request, and all that is here went there before.
+  // Origin has nothing of a branch that was deleted after the merge.
+  return flow.pushed && !flow.unpushed ? 0 : undefined;
+}
+
+/** The Workspace has something a pull request that is over did not have, or may have. */
+export const goneOn = (flow: Parameters<typeof newCommits>[0] & Pick<WorkspaceFlow, "open">, pull: Over) => Boolean(flow.open.files) || newCommits(flow, pull) !== 0;
 
 /** All of it in one line, where the parts are folded. */
 export function flowLine(flow: WorkspaceFlow, view: PullView | undefined): string {

@@ -20,7 +20,11 @@ export interface KeyedQuery<T> {
   subscribe(key: string, listener: () => void): () => void;
   /** Reads now and tells every listener. An answer that a later read overtook is dropped. */
   reload(key: string): Promise<void>;
-  /** The key changed: read again soon, once for a burst of calls. With no listener the read waits for the next one. */
+  /**
+   * The key changed: read again soon, once for a burst of calls, and after a
+   * read that is on its way: with changes that come faster than an answer, there
+   * would never be one. With no listener the read waits for the next one.
+   */
   invalidate(key: string): void;
   /** Everything may have changed (the stream came back). */
   invalidateAll(): void;
@@ -34,6 +38,8 @@ interface Entry<T> {
   timer?: ReturnType<typeof setTimeout>;
   /** Changed while nobody listened. */
   stale: boolean;
+  /** Changed while it was read. */
+  again: boolean;
 }
 
 const EMPTY: QueryState<never> = Object.freeze({ data: undefined, error: undefined, loading: false });
@@ -48,7 +54,7 @@ export function createKeyedQuery<T>(
   const entry = (key: string) => {
     let e = entries.get(key);
     if (!e) {
-      e = { state: EMPTY, listeners: new Set(), serial: 0, stale: true };
+      e = { state: EMPTY, listeners: new Set(), serial: 0, stale: true, again: false };
       entries.set(key, e);
     }
     return e;
@@ -63,7 +69,7 @@ export function createKeyedQuery<T>(
     const e = entry(key);
     clearTimeout(e.timer);
     e.timer = undefined;
-    e.stale = false;
+    e.stale = e.again = false;
     e.abort?.abort();
     const abort = new AbortController();
     e.abort = abort;
@@ -75,6 +81,7 @@ export function createKeyedQuery<T>(
     } catch (error) {
       if (serial === e.serial) set(e, { data: e.state.data, error, loading: false });
     }
+    if (serial === e.serial && e.again) invalidate(key);
   }
 
   function invalidate(key: string) {
@@ -85,7 +92,8 @@ export function createKeyedQuery<T>(
       return;
     }
     if (e.timer !== undefined) return;
-    e.timer = setTimeout(() => void reload(key), gatherMs);
+    if (e.state.loading) e.again = true;
+    else e.timer = setTimeout(() => void reload(key), gatherMs);
   }
 
   return {

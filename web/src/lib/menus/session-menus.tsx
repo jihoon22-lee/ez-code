@@ -12,6 +12,7 @@ import {
   ArrowLeftRight,
   CheckSquare,
   GitBranch,
+  GitPullRequest,
   ListChecks,
   ListTodo,
   NotebookPen,
@@ -490,6 +491,8 @@ export interface TitleState {
   tree: boolean;
   /** What was allowed for this session alone, as older versions did. */
   grants: number;
+  /** How far the work in its folder is, where the line has no room for that. */
+  step?: { label: string; detail: string };
 }
 
 export interface TitleActions {
@@ -500,12 +503,14 @@ export interface TitleActions {
   select: () => void;
   tree: () => void;
   grants: () => void;
+  step?: () => void;
 }
 
 /** On top above the conversation: what is done with it here. */
 export function titleEntries(t: TitleState, a: TitleActions): MenuNode[] {
   const { selectMode } = CONVERSATION_TERMS;
   const items: MenuNode[] = [
+    ...(t.step && a.step ? [{ id: "step", label: t.step.label, detail: t.step.detail, icon: <GitPullRequest size={ICON} />, onSelect: a.step }, "separator" as const] : []),
     { id: "search", label: "대화 내 검색", icon: <Search size={ICON} />, shortcut: shortcutLabel("F"), onSelect: a.search },
     { id: "plan", label: t.planOpen ? "계획 접기" : t.left ? `계획 보기 (${t.left}개 남음)` : "계획 보기", icon: <CheckSquare size={ICON} />, onSelect: a.plan },
     { id: "select", label: t.selecting ? `${selectMode} 끝내기` : `${selectMode}…`, icon: <ListChecks size={ICON} />, onSelect: a.select },

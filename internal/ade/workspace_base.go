@@ -20,15 +20,23 @@ import (
 // store of its own. What it makes goes with them.
 type sideGit struct {
 	dir, scratch string
+	top          string // the folder of the repository, with the "/" behind it
 	env          []string
 }
 
-func openSideGit(ctx context.Context, dir string) (_ *sideGit, err error) {
+// sideReadLimit is how much of what is not committed is read to compare it.
+// Browsers ask again whenever a file changes.
+const sideReadLimit = 32 << 20
+
+func openSideGit(ctx context.Context, g gitWorkspace) (_ *sideGit, err error) {
+	dir := workspaceFDPath(g.root)
 	index, err := checkpointIndex(ctx, dir, true)
 	if err != nil {
 		return nil, err
 	}
-	side := &sideGit{dir: dir, scratch: filepath.Dir(index)}
+	// Joined as text: cleaning would resolve the ".." in the descriptor's name.
+	top := dir + "/" + strings.Repeat("../", strings.Count(g.prefix, "/"))
+	side := &sideGit{dir: dir, top: top, scratch: filepath.Dir(index)}
 	defer func() {
 		if err != nil {
 			side.close()
@@ -51,19 +59,110 @@ func openSideGit(ctx context.Context, dir string) (_ *sideGit, err error) {
 func (g *sideGit) close() { os.RemoveAll(g.scratch) }
 
 func (g *sideGit) run(ctx context.Context, limit int, args ...string) ([]byte, error) {
-	// The objects live as long as this request: packing them small is wasted.
-	return gitCommand(ctx, g.dir, limit, g.env, append([]string{"-c", "core.looseCompression=0"}, args...)...)
+	return gitCommand(ctx, g.dir, limit, g.env, append([]string{
+		// The objects live as long as this request: packing them small is wasted.
+		"-c", "core.looseCompression=0",
+		// A larger file of a commit counts as one without lines, unread.
+		"-c", "core.bigFileThreshold=" + strconv.Itoa(sideReadLimit),
+	}, args...)...)
 }
 
-// tree names the files of the Workspace as they are now, those not committed
+// trees names the files of the Workspace as they are now, those not committed
 // among them and those Git ignores not.
-func (g *sideGit) tree(ctx context.Context) (string, error) {
-	if err := unfilterCheckpointIndex(ctx, g.dir, g.env); err != nil {
-		return "", err
+//
+// A file that goes through a Git filter (Git LFS, encryption) is something else
+// in a commit than on disk, and no filter runs here. compared has for such a
+// file what the index has as long as nobody has touched it: next to a commit it
+// is no change. own has the content on disk, which tells whether anything was
+// changed at all, also by a commit. Of more than is read it is compared.
+func (g *sideGit) trees(ctx context.Context) (own, compared string, err error) {
+	if err = g.leaveLarge(ctx); err != nil {
+		return "", "", err
 	}
-	if _, err := g.run(ctx, 64<<10, "add", "-A"); err != nil {
-		return "", err
+	if _, err = g.run(ctx, 64<<10, "add", "-A"); err != nil {
+		return "", "", err
 	}
+	if compared, err = g.writeTree(ctx); err != nil {
+		return "", "", err
+	}
+	filtered, err := unfilterCheckpointIndex(ctx, g.dir, g.env, sideReadLimit)
+	if errors.Is(err, errCheckpointFiltered) || errors.Is(err, errCheckpointFilteredMany) {
+		return compared, compared, nil
+	}
+	if err != nil || !filtered {
+		return compared, compared, err
+	}
+	own, err = g.writeTree(ctx)
+	return own, compared, err
+}
+
+// leaveLarge puts a note in the place of the largest files that are not
+// committed until the rest is within sideReadLimit: a data set nobody told Git
+// to ignore, a model under Git LFS. The note says how large they are and when
+// they were written, so that a tree still tells that one of them changed. It
+// has a NUL, as no text has: they are changes without lines.
+func (g *sideGit) leaveLarge(ctx context.Context) error {
+	out, err := gitCommand(ctx, g.top, checkpointUnfilteredNames, g.env, "ls-files", "-z", "--modified", "--others", "--exclude-standard")
+	if err != nil && !errors.Is(err, errGitOutputLimit) {
+		return err
+	}
+	type file struct {
+		path           string
+		size, modified int64
+	}
+	var files []file
+	var total int64
+	for len(out) > 0 {
+		name, rest, whole := bytes.Cut(out, []byte{0})
+		if out = rest; !whole {
+			break
+		}
+		// An unmerged path is listed once for each of its stages, and one that
+		// is gone is listed as well.
+		path := string(name)
+		info, err := os.Lstat(g.top + path)
+		if err != nil || !info.Mode().IsRegular() || len(files) > 0 && files[len(files)-1].path == path {
+			continue
+		}
+		total += info.Size()
+		files = append(files, file{path, info.Size(), info.ModTime().UnixNano()})
+	}
+	if total <= sideReadLimit {
+		return nil
+	}
+	slices.SortFunc(files, func(a, b file) int {
+		return cmp.Or(cmp.Compare(b.size, a.size), cmp.Compare(a.path, b.path))
+	})
+	var note, names strings.Builder
+	for _, file := range files {
+		if total <= sideReadLimit {
+			break
+		}
+		total -= file.size
+		names.WriteString(file.path + "\x00")
+		note.WriteString(file.path + "\x00" + strconv.FormatInt(file.size, 10) + " " + strconv.FormatInt(file.modified, 10) + "\n")
+	}
+	run := func(input string, args ...string) (string, error) {
+		out, err := gitCommandInput(ctx, g.top, 128, g.env, strings.NewReader(input), args...)
+		return strings.TrimSpace(string(out)), err
+	}
+	id, err := run(note.String(), "hash-object", "-w", "--stdin")
+	if err != nil {
+		return err
+	}
+	var entries strings.Builder
+	for path := range strings.SplitSeq(strings.TrimSuffix(names.String(), "\x00"), "\x00") {
+		entries.WriteString("100644 " + id + "\t" + path + "\x00")
+	}
+	if _, err := run(entries.String(), "update-index", "-z", "--add", "--replace", "--index-info"); err != nil {
+		return err
+	}
+	// So that adding everything leaves them as they are.
+	_, err = run(names.String(), "update-index", "-z", "--assume-unchanged", "--stdin")
+	return err
+}
+
+func (g *sideGit) writeTree(ctx context.Context) (string, error) {
 	out, err := g.run(ctx, 256, "write-tree")
 	if err != nil {
 		return "", err
@@ -86,12 +185,12 @@ func workspaceVersion(ctx context.Context, directory string) (head, tree string,
 	if err != nil || !available {
 		return "", "", err
 	}
-	side, err := openSideGit(ctx, workspaceFDPath(root))
+	side, err := openSideGit(ctx, g)
 	if err != nil {
 		return "", "", err
 	}
 	defer side.close()
-	tree, err = side.tree(ctx)
+	tree, _, err = side.trees(ctx)
 	return g.head, tree, err
 }
 

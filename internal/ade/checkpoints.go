@@ -110,11 +110,12 @@ func checkpointIndex(ctx context.Context, dir string, includeTracked bool) (stri
 // where the file goes through a Git filter. The copy of the user's index
 // holds what the filter made of it (a Git LFS pointer, ciphertext), and
 // `git add -A` keeps that for a file unchanged since. No filter runs here, so
-// restoring such a tree would write the filtered content over the file.
-func unfilterCheckpointIndex(ctx context.Context, dir string, env []string) error {
+// restoring such a tree would write the filtered content over the file. some
+// is false when no file goes through one. More than limit bytes are not read.
+func unfilterCheckpointIndex(ctx context.Context, dir string, env []string, limit int64) (some bool, err error) {
 	drivers, err := readGitDrivers(ctx, dir)
 	if err != nil || len(drivers.filter) == 0 {
-		return err
+		return false, err
 	}
 	var paths strings.Builder
 	var size int64
@@ -132,7 +133,7 @@ func unfilterCheckpointIndex(ctx context.Context, dir string, env []string) erro
 		if err != nil || !info.Mode().IsRegular() {
 			return nil
 		}
-		if size += info.Size(); size > checkpointUnfilteredLimit {
+		if size += info.Size(); size > limit {
 			return errCheckpointFiltered
 		}
 		if paths.Len()+len(path) >= checkpointUnfilteredNames {
@@ -141,19 +142,16 @@ func unfilterCheckpointIndex(ctx context.Context, dir string, env []string) erro
 		paths.WriteString(path + "\x00")
 		return nil
 	})
-	if err != nil {
-		return err
-	}
-	if paths.Len() == 0 {
-		return nil
+	if err != nil || paths.Len() == 0 {
+		return false, err
 	}
 	// An entry whose file has not changed is not hashed again, so it goes
 	// first and comes back from the file.
 	if _, err := gitCommandInput(ctx, dir, 1024, env, strings.NewReader(paths.String()), "update-index", "--force-remove", "-z", "--stdin"); err != nil {
-		return err
+		return false, err
 	}
 	_, err = gitCommandInput(ctx, dir, 1024, env, strings.NewReader(paths.String()), "update-index", "--add", "-z", "--stdin")
-	return err
+	return true, err
 }
 
 func checkpointRoot(ctx context.Context, dir string) bool {
@@ -197,7 +195,7 @@ func captureWorkspaceTreeBefore(ctx context.Context, dir, restoring string) (str
 	defer os.RemoveAll(filepath.Dir(tmpPath))
 
 	extraEnv := []string{"GIT_INDEX_FILE=" + tmpPath}
-	if err := unfilterCheckpointIndex(ctx, dir, extraEnv); err != nil {
+	if _, err := unfilterCheckpointIndex(ctx, dir, extraEnv, checkpointUnfilteredLimit); err != nil {
 		return "", err
 	}
 	if _, err := gitCommand(ctx, dir, 64<<10, extraEnv, "add", "-A"); err != nil {
@@ -263,7 +261,7 @@ func restoreWorkspaceTree(ctx context.Context, dir string, treeOID string, inclu
 	extraEnv := []string{"GIT_INDEX_FILE=" + tmpPath}
 	// Populate temporary index with the current working tree (including untracked files)
 	// so `read-tree -u --reset <treeOID>` removes files added since the checkpoint.
-	if err := unfilterCheckpointIndex(ctx, dir, extraEnv); err != nil {
+	if _, err := unfilterCheckpointIndex(ctx, dir, extraEnv, checkpointUnfilteredLimit); err != nil {
 		return err
 	}
 	if _, err := gitCommand(ctx, dir, 64<<10, extraEnv, "add", "-A"); err != nil {

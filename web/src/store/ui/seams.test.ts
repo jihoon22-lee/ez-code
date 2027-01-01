@@ -128,6 +128,8 @@ const CASES: Record<ActionName, { args: unknown[]; changes: string[]; updates: n
 
   jumpToFile: { args: ["w2", "a.go", { line: 3 }], changes: ["rightSidebarOpen", "toolsScope", "fileTarget", "attentionOpen"], updates: 1, stores: true },
   clearFileTarget: { args: [], changes: ["fileTarget"], updates: 1, stores: false },
+  showFlowRow: { args: ["w2", "PR"], changes: ["rightSidebarOpen", "mobileNavOpen", "rightTab", "toolsBefore", "toolsScope", "flowTarget", "attentionOpen"], updates: 1, stores: true },
+  clearFlowTarget: { args: [], changes: ["flowTarget"], updates: 1, stores: false },
   jumpToMessage: { args: ["a~1", "msg_9", "needle"], changes: ["messageTarget"], updates: 1, stores: false },
   clearMessageTarget: { args: [], changes: ["messageTarget"], updates: 1, stores: false },
   insertQuote: { args: ["a~1", "@a.go"], changes: ["pendingQuote"], updates: 1, stores: false },
@@ -188,6 +190,7 @@ beforeEach(() => {
     workItem: { kind: "task", project: "p2", id: "t0" },
     workDialog: { kind: "remove-note", note: { project: "p2", id: "n0", title: "n" } },
     fileTarget: { workspaceId: "w1", path: "b.go", seq: 1 },
+    flowTarget: { workspace: "w1", row: "CI", seq: 1 },
     messageTarget: { sessionKey: "a~1", messageId: "msg_1", seq: 6 },
     pendingQuote: { sessionKey: "a~1", text: "@b.go", seq: 2 },
     pendingInlineAction: { sessionKey: "a~1", mode: "prefill", text: "draft", seq: 5 },

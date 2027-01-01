@@ -42,6 +42,9 @@ it("knows whether work went on after the merge, also when the branch was deleted
   expect(goneOn(flow({ unpushed: 3 }), pull())).toBe(false);
   expect(goneOn(flow({ open: { files: 1 } }), pull())).toBe(true);
   expect(goneOn(flow({ head: "b2" }), pull())).toBe(true);
+  // GitHub brought the pull request up to date with its base. All that is here was pushed before.
+  expect(goneOn(flow({ head: "b2", pushed: "b2" }), pull())).toBe(false);
+  expect(goneOn(flow({ head: "b2", pushed: "b1", unpushed: 1 }), pull())).toBe(true);
 });
 
 it("warns of every check that says nothing good about these files", () => {

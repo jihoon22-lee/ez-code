@@ -77,6 +77,47 @@ describe("createKeyedQuery", () => {
     expect(calls).toHaveLength(3);
   });
 
+  it("lets a read finish while changes go on, and reads what came after it began", async () => {
+    const { calls, read } = reader();
+    const query = createKeyedQuery(read, 150);
+    query.subscribe("w1", () => {});
+    // Each read takes longer than it is to the next change.
+    for (const [i, answer] of ["one", "two", "three"].entries()) {
+      query.invalidate("w1");
+      vi.advanceTimersByTime(400);
+      query.invalidate("w1");
+      vi.advanceTimersByTime(400);
+      expect(calls).toHaveLength(i + 1);
+      expect(calls[i].signal.aborted).toBe(false);
+      calls[i].answer(answer);
+      await settle();
+      expect(query.get("w1").data).toBe(answer);
+      vi.advanceTimersByTime(149);
+      expect(calls).toHaveLength(i + 1);
+      vi.advanceTimersByTime(1);
+      expect(calls).toHaveLength(i + 2);
+    }
+    // No change since the last one began: there is no other.
+    calls[3].fail(new Error("offline"));
+    await settle();
+    vi.advanceTimersByTime(1000);
+    expect(calls).toHaveLength(4);
+  });
+
+  it("does not read again for nobody what changed during a read", async () => {
+    const { calls, read } = reader();
+    const query = createKeyedQuery(read, 150);
+    const off = query.subscribe("w1", () => {});
+    query.invalidate("w1");
+    off();
+    calls[0].answer("one");
+    await settle();
+    vi.advanceTimersByTime(1000);
+    expect(calls).toHaveLength(1);
+    query.subscribe("w1", () => {});
+    expect(calls).toHaveLength(2);
+  });
+
   it("drops an answer that a later read overtook", async () => {
     const { calls, read } = reader();
     const query = createKeyedQuery(read);

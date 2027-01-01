@@ -212,12 +212,12 @@ func TestChangesSinceTheBase(t *testing.T) {
 	}
 	list := func(directory string) []baseChange {
 		t.Helper()
-		side, err := openSideGit(ctx, directory)
+		side, err := openSideGit(ctx, gitFixtureWorkspace(t, directory))
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer side.close()
-		tree, err := side.tree(ctx)
+		_, tree, err := side.trees(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}

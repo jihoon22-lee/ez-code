@@ -23,6 +23,8 @@ import { ActionMenu, afterMenu } from "../ui/action-menu";
 import { Button } from "../ui/primitives";
 import { useIsDesktop } from "../ui/use-is-desktop";
 import { ChangeChip } from "./flow/ChangeChip";
+import { stepWords, type FlowStep } from "./flow/flow-step";
+import { showStep, useFlowStep } from "./flow/use-flow-step";
 import { PHONE_LINE, PhoneTab, PhoneTabs } from "./PhoneTabs";
 import { useSessionGrants } from "./ProjectBoundary";
 import { SessionFacts, UNTITLED } from "./SessionRow";
@@ -53,7 +55,7 @@ export const SessionTitleBar = memo(function SessionTitleBar({
   left: number;
   selecting: boolean;
   /** What the menu does with the conversation below. It stays the same object. */
-  conversation: Omit<TitleActions, "grants">;
+  conversation: Omit<TitleActions, "grants" | "step">;
   /** The menu's button, which has the focus when something it started has ended. */
   menuButton: RefObject<HTMLButtonElement | null>;
 }) {
@@ -64,6 +66,13 @@ export const SessionTitleBar = memo(function SessionTitleBar({
   const tab = useAppStore((s) => getSessionForest(s.listed).rootOf(session.key));
   const tasks = useSessionTasks(session.key);
   const grants = useSessionGrants(session.key);
+  const flow = useFlowStep(isDesktop ? "" : session.workspace);
+  // A phone has the number of changed files at the bottom. What else there is stands in the menu.
+  const now = flow && (flow.row || flow.pull) ? flow : undefined;
+  const [opened, setOpened] = useState<{ step?: FlowStep }>();
+  // The rows of an open menu stay where they are: it has the entry, or not, as when it was opened.
+  const step = opened ? opened.step && (now ?? opened.step) : now;
+  const onOpenChange = (open: boolean) => setOpened(open ? { step: now } : undefined);
   const layout = useUI((s) => s.layout);
   useEffect(() => {
     if (takesOver("menu", tab)) menuButton.current?.focus({ preventScroll: true });
@@ -74,7 +83,10 @@ export const SessionTitleBar = memo(function SessionTitleBar({
     if (!state) return [];
     const at = tabState(tab, isDesktop);
     const head = [
-      ...titleEntries({ planOpen, left: left + planLeft(progressOf(session.key)), selecting, tree, grants: grants.count }, { ...conversation, grants: grants.show }),
+      ...titleEntries(
+        { planOpen, left: left + planLeft(progressOf(session.key)), selecting, tree, grants: grants.count, step: step && { label: stepWords(step), detail: step.says } },
+        { ...conversation, grants: grants.show, step: () => step && showStep(session, step) },
+      ),
       ...(at ? titleTabEntries(at.place, at.actions) : []),
     ];
     if (!isDesktop && tasks.length > 0) {
@@ -99,12 +111,13 @@ export const SessionTitleBar = memo(function SessionTitleBar({
         </>
       ) : (
         <>
-          <PhoneTab sessionKey={tab} items={items} />
+          <PhoneTab sessionKey={tab} items={items} onOpenChange={onOpenChange} />
           <PhoneTabs activeKey={tab} />
         </>
       )}
       <ActionMenu
         items={items}
+        onOpenChange={onOpenChange}
         header={session.title || UNTITLED}
         detail={<SessionFacts sessionKey={session.key} />}
         trigger={

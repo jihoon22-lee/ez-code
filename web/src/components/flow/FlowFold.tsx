@@ -1,6 +1,8 @@
+import { useEffect, useRef } from "react";
 import { ChevronRight } from "lucide-react";
 import { cn } from "../../lib/utils";
 import { usePull, useWorkspaceFlow } from "../../store/flow";
+import { useUI } from "../../store/ui-store";
 import { useFold } from "../work/use-folds";
 import { flowLine } from "./flow-words";
 import { FlowCard } from "./FlowCard";
@@ -10,10 +12,21 @@ export function FlowFold({ workspace, session }: { workspace: string; session?: 
   const [folded, fold] = useFold("git flow");
   const { data } = useWorkspaceFlow(workspace);
   const { view } = usePull(data);
+  const card = useRef<HTMLElement>(null);
+  const target = useUI((s) => (s.flowTarget?.workspace === workspace ? s.flowTarget : null));
+  useEffect(() => {
+    if (target && folded) fold(false);
+  }, [target, folded, fold]);
+  useEffect(() => {
+    if (!target || folded || !data) return;
+    useUI.getState().clearFlowTarget();
+    const row = card.current?.querySelector<HTMLElement>(`[data-flow-row="${target.row}"]`);
+    if (row) pointOut(row);
+  }, [target, folded, data]);
   return (
     // For a finger the heading is a row of its own, so far from the first button
     // below it that neither takes a touch meant for the other.
-    <section aria-label="변경과 PR" className="space-y-1.5 max-md:space-y-[12px] pointer-coarse:space-y-[12px]">
+    <section ref={card} aria-label="변경과 PR" className="space-y-1.5 max-md:space-y-[12px] pointer-coarse:space-y-[12px]">
       <button
         type="button"
         aria-expanded={!folded}
@@ -27,4 +40,13 @@ export function FlowFold({ workspace, session }: { workspace: string; session?: 
       {!folded && <FlowCard workspace={workspace} session={session} />}
     </section>
   );
+}
+
+/** Brings a row in sight, has it stand out for a moment and gives it the focus: its buttons come next. */
+function pointOut(row: HTMLElement) {
+  row.scrollIntoView({ block: "nearest" });
+  row.dataset.found = "";
+  setTimeout(() => delete row.dataset.found, 1800);
+  // After the sheet of a phone has taken it.
+  requestAnimationFrame(() => row.focus({ preventScroll: true }));
 }

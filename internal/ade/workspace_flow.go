@@ -189,17 +189,18 @@ func (s *State) flowGit(ctx context.Context, g gitWorkspace, ws Workspace, flow 
 	if err := g.flowPushed(ctx, flow); err != nil {
 		return err
 	}
-	side, err := openSideGit(ctx, workspaceFDPath(g.root))
+	side, err := openSideGit(ctx, g)
 	if err != nil {
 		return err
 	}
 	defer side.close()
-	if flow.Tree, err = side.tree(ctx); err != nil || flow.Head == "" {
+	own, compared, err := side.trees(ctx)
+	if flow.Tree = own; err != nil || flow.Head == "" {
 		return err
 	}
 	since := func(commit string) (flowNumbers, error) {
-		return s.flowNumbers.get(g.prefix+"\x00"+commit+"\x00"+flow.Tree, func() (numbers flowNumbers, err error) {
-			list, more, err := side.changes(ctx, commit, flow.Tree)
+		return s.flowNumbers.get(g.prefix+"\x00"+commit+"\x00"+compared, func() (numbers flowNumbers, err error) {
+			list, more, err := side.changes(ctx, commit, compared)
 			numbers.Files, numbers.More = len(list), more
 			for _, item := range list {
 				numbers.Added += item.Added
@@ -348,12 +349,12 @@ func sinceBase(ctx context.Context, ws Workspace, base string, do func(side *sid
 	if !available || !g.hasCommit(ctx, base) {
 		return errNoCommit
 	}
-	side, err := openSideGit(ctx, workspaceFDPath(root))
+	side, err := openSideGit(ctx, g)
 	if err != nil {
 		return err
 	}
 	defer side.close()
-	tree, err := side.tree(ctx)
+	_, tree, err := side.trees(ctx)
 	if err != nil {
 		return err
 	}
