@@ -184,6 +184,11 @@ async function removeSchedule(page: Page, base: string, id: string) {
   expect(res.status(), `DELETE /api/schedules/${id}`).toBe(204);
 }
 
+/** The open 예약 screen hears of a change made here only when it reads the list again, every 15 seconds: ask for it now. */
+async function readAgain(page: Page) {
+  await page.getByRole("button", { name: "새로고침", exact: true }).click();
+}
+
 /** A new idle session of the live session's Provider, in its workspace. */
 async function openSession(page: Page, base: string, s: LiveSession, title: string): Promise<string> {
   const res = await page.request.post(`${base}/api/sessions`, {
@@ -329,6 +334,7 @@ test.describe("예약", () => {
     // A schedule of new sessions leads to the one it opened last, and says what that came to.
     const opensName = "새 세션을 여는 예약";
     const opens = await makeSchedule(page, base, { project: first.project, workspace: first.workspace, provider: first.provider, agent: "build", model: "fixture/local", title: opensName, text: "한 줄로 답해 줘.", repeat: "daily", minute: minuteOf(time) });
+    await readAgain(page);
     const opener = card(opensName);
     await expect(field(opener, "last")).toHaveText("아직 실행하지 않음", { timeout: 15_000 });
     await expect(field(opener, "last-session")).toHaveCount(0);
@@ -341,6 +347,7 @@ test.describe("예약", () => {
     await expect(page.locator("[data-message-id]").filter({ hasText: "한 줄로 답해 줘." })).toHaveCount(1);
     await mainViews(page).getByRole("button", { name: "예약", exact: true }).click();
     await removeSchedule(page, base, opens);
+    await readAgain(page);
     await expect(opener).toHaveCount(0, { timeout: 15_000 });
 
     // The second version's session: 예약 만들기 from its sidebar menu opens the dialog for it.
@@ -495,7 +502,7 @@ test.describe("예약", () => {
         [{ width: 390, height: 844 }, "mobile"],
       ] as const) {
         await page.setViewportSize(size);
-        await page.getByRole("button", { name: "새로고침", exact: true }).click();
+        await readAgain(page);
         await expect(card(stoppedName)).toBeVisible({ timeout: 15_000 });
         await card(stoppedName).getByRole("button", { name: "편집", exact: true }).click();
         const stale = page.getByRole("dialog", { name: "예약 편집" });
