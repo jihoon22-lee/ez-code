@@ -78,14 +78,17 @@ for (const [size, viewport] of [
     await expect(work.line).toHaveAttribute("data-progress-line", "reply", { timeout: 30_000 });
     await expect(work.pane).toContainText("+timeout=30");
     await expect(work.pane).toContainText("CLI 규칙으로 허용 → CLI의 ‘Always allow edits in");
-    await expect(work.pane).toContainText("이 CLI는 실행 중에 지시를 더 받지 않습니다");
-    await expect(work.pane.getByRole("button", { name: "작업 중 즉시 지시" })).toHaveCount(0);
+    await work.pane.getByRole("button", { name: "보내는 방식: 대기" }).click();
+    const now = page.locator('[data-menu-id="send-steer"]');
+    await expect(now).toContainText("이 CLI는 실행 중에 지시를 더 받지 않습니다");
+    await expect(now).toBeDisabled();
+    await page.keyboard.press("Escape");
     expect(await fits(page)).toBe(true);
     await shot(page, `${size}-3-approval.png`);
     await work.pane.getByRole("button", { name: /^이번만 허용/ }).click();
     await expect(work.pane).toContainText("제한 시간을 30초로 바꾸고 내용을 확인했습니다.", { timeout: 30_000 });
     // Only what it offers can be chosen.
-    await expect(work.pane.getByRole("button", { name: model, exact: true })).toHaveCount(plain ? 0 : 1);
+    await expect(work.pane.locator(`button[data-model="${model}"]`)).toHaveCount(plain ? 0 : 1);
     await shot(page, `${size}-4-done.png`);
 
     // A change of many lines is there whole. Refused, it is not made.

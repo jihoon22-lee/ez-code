@@ -38,7 +38,7 @@ it("offers the modes and the switch, which leads to its question", async () => {
 it("shows that nothing is asked, and asks again with one press, also while the agent works", async () => {
   await live({ auto: true });
   await show({ running: true });
-  expect(trigger()!.textContent).toBe("build· 묻지 않음");
+  expect(trigger()!.textContent).toBe("build·묻지 않음");
   expect(trigger()!.disabled).toBe(false);
   const items = await open();
   expect(document.body.textContent).toContain("모드는 실행이 끝나면 바꿀 수 있습니다");

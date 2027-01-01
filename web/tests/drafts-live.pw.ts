@@ -38,7 +38,7 @@ test("첨부를 선택한 창은 유지하고 새 브라우저와 새로고침 �
     await other.getByText(title, { exact: true }).first().click();
     await other.setViewportSize({ width: 390, height: 844 });
     const phoneEdit = other.locator("textarea[placeholder^='메시지 입력']").first();
-    const send = other.getByRole("button", { name: "메시지 전송" });
+    const send = other.getByRole("button", { name: "메시지 보내기" });
     await expect(phoneEdit).toHaveValue(draft);
     await expect(other.getByRole("button", { name: "누락된 항목 제외" })).toBeVisible();
     await expect(send).toBeDisabled();
@@ -49,16 +49,16 @@ test("첨부를 선택한 창은 유지하고 새 브라우저와 새로고침 �
     await expect(phoneEdit).toHaveValue(draft);
     if (shots) await other.screenshot({ path: join(shots, "mobile-missing.png") });
     await expect(chip).toBeVisible();
-    await expect(page.getByRole("button", { name: "메시지 전송" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "메시지 보내기" })).toBeEnabled();
     await page.reload();
     await expect(edit).toHaveValue(draft);
     await expect(chip).toHaveCount(0);
     const exclude = page.getByRole("button", { name: "누락된 항목 제외" });
     await expect(exclude).toBeVisible();
-    await expect(page.getByRole("button", { name: "메시지 전송" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "메시지 보내기" })).toBeDisabled();
     if (shots) await page.screenshot({ path: join(shots, "desktop-missing.png") });
     await exclude.click();
-    await expect(page.getByRole("button", { name: "메시지 전송" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "메시지 보내기" })).toBeEnabled();
     await expect.poll(async () => Boolean((await shared())?.hasReferences)).toBe(false);
     await expect(send).toBeEnabled();
     expect(sends).toBe(0);

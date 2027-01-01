@@ -33,7 +33,7 @@ const after = (now = Date.now()): Message[] => [
 ];
 
 const open = (browser: Browser, world: ScreenWorld, options: Partial<Parameters<typeof openScreen>[2]> = {}) =>
-  openScreen(browser, world, { ready: "메시지 전송", ...options });
+  openScreen(browser, world, { ready: "메시지 보내기", ...options });
 
 /** Notes, on every frame, how many cards and how many lines there are for the call. */
 async function watch(page: Page) {

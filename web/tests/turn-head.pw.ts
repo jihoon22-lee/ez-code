@@ -35,7 +35,7 @@ async function conversation(browser: Browser, phone = false, answers?: string[])
       },
     ];
   });
-  const { page } = await openScreen(browser, world, { phone, ready: "메시지 전송" });
+  const { page } = await openScreen(browser, world, { phone, ready: "메시지 보내기" });
   const turn = (id: string) => page.locator(`[data-message-id="${id}"]`);
   await expect(turn("m3b")).toBeVisible();
   await page.waitForTimeout(300);

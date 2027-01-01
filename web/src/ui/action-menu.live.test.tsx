@@ -91,7 +91,7 @@ it("keeps the room of every line while it is open, whatever becomes of what the 
     />,
   );
   const row = (id: string) => get(`[data-menu-id="${id}"]`);
-  const room = (id: string) => Array.from(row(id).querySelectorAll(".block.whitespace-normal"), (n) => n.textContent || n.getAttribute("data-held"));
+  const held = (id: string) => Array.from(row(id).querySelectorAll("[data-held]"), (n) => n.getAttribute("data-held"));
   await show(true);
   await hold(get("button"));
   expect(entries()).toEqual(["보관실행 중에는 보관할 수 없습니다", "첨부실행 중입니다", "작업실행 중에는 맡길 수 없습니다", "복사"]);
@@ -99,13 +99,15 @@ it("keeps the room of every line while it is open, whatever becomes of what the 
   // Nobody reads or finds what no longer holds, and the rows have the lines they had.
   expect(entries()).toEqual(["보관", "첨부이미지와 텍스트", "작업", "복사"]);
   expect(row("archive").hasAttribute("data-disabled")).toBe(false);
-  expect(room("archive")).toEqual(["실행 중에는 보관할 수 없습니다"]);
-  expect(room("tasks")).toEqual(["실행 중에는 맡길 수 없습니다"]);
+  expect(held("archive")).toEqual(["실행 중에는 보관할 수 없습니다"]);
+  // Another text there may be shorter than the one before.
+  expect(held("attach")).toEqual(["실행 중입니다"]);
+  expect(held("tasks")).toEqual(["실행 중에는 맡길 수 없습니다"]);
   // What comes while it is open is told without a line of its own.
-  expect(room("copy")).toEqual([]);
+  expect(held("copy")).toEqual([]);
   expect(row("copy").getAttribute("title")).toBe("복사할 답변이 없습니다");
   await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
   await hold(get("button"));
   expect(entries()).toEqual(["보관", "첨부이미지와 텍스트", "작업", "복사복사할 답변이 없습니다"]);
-  expect(room("archive")).toEqual([]);
+  expect(document.querySelector("[data-held]")).toBeNull();
 });

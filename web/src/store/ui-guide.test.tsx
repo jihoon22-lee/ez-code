@@ -51,7 +51,7 @@ it("waits for the Daemon and updates both views only after a successful write", 
   expect(pressed("session")).toBe("false");
   expect(pressed("mirror")).toBe("false");
   expect(last()).toBe("success");
-  expect(useToasts.getState().items.at(-1)?.title).toBe("이 세션의 리치 UI 가이드를 껐습니다");
+  expect(useToasts.getState().items.at(-1)?.title).toBe("이 세션의 A2UI 카드를 껐습니다");
 });
 
 it.each(["global", "session"])("keeps both views synchronized after a refused %s change", async (label) => {

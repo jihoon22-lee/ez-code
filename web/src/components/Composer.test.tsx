@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { componentFixture, input, key, pending, provider, session, type Call } from "../../tests/component-fixture";
+import { choose, closeMenu, componentFixture, input, key, openMenu, pending, provider, session, type Call } from "../../tests/component-fixture";
+import { flowOf, forgetFlows, runOf } from "../../tests/flow-fixture";
 import { streamBus, useAppStore } from "../store/app-store";
 import { adoptDraftParts } from "../store/draft-references";
 import { readMemory, readingAttachments, writeMemory } from "../store/composer-memory";
+import { projectCommands } from "../store/flow";
 import { getPendingPrompts, hasUnsentTransfers } from "../store/pending-prompts";
 import { progressArrived } from "../store/progress";
 import { selectSessionStores } from "../store/session-storage";
@@ -42,7 +44,11 @@ const field = () => get<HTMLTextAreaElement>("textarea");
 const type = (text: string) => input(field(), text);
 const press = (name: string, init?: KeyboardEventInit) => key(field(), name, init);
 const notices = () => useToasts.getState().items.map((t) => t.title).join(" ");
-const send = () => click("메시지 전송");
+/** The button says how the message reaches an agent that works. */
+const sends = () => get<HTMLButtonElement>('button[aria-label^="메시지 보내기"]');
+const send = () => click(sends());
+const way = () => get('button[aria-label^="보내는 방식"]');
+const add = () => button("메시지에 추가");
 const show = (status = "idle") => render(<Composer session={{ ...session, status }} provider={provider} />);
 async function attach(...files: File[]) {
   const picker = get<HTMLInputElement>("input[type=file]");
@@ -63,7 +69,7 @@ it("keeps the cursor, quotes and composition safe and submits a confirmed comman
   const sending = vi.fn();
   const sent = vi.fn();
   await render(<Composer session={session} provider={provider} onSending={sending} onSent={sent} transcriptUserIds={() => ["msg_prior"]} />);
-  expect(button("메시지 전송").disabled).toBe(true);
+  expect(sends().disabled).toBe(true);
   await type("메모");
   await act(async () => useUI.getState().insertQuote(session.key, "@src/main.ts"));
   expect(field().value).toBe("메모\n@src/main.ts");
@@ -325,7 +331,8 @@ it("requires manual resume after restart, sends the right revision and takes an 
 
 it("queues plain text, blocks unsupported queue data and sends steer only on a deliberate choice", async () => {
   await show("running");
-  await click("완료 후 대기열 전송");
+  expect(sends().textContent).toBe("대기");
+  expect(field().placeholder).toBe("이어서 지시하세요. 지금 하는 일이 끝나면 전달합니다.");
   await type("후속 요청");
   await send();
   expect(writes()[0].body).toMatchObject({ action: "add", text: "후속 요청" });
@@ -338,20 +345,100 @@ it("queues plain text, blocks unsupported queue data and sends steer only on a d
   await send();
   expect(notices()).toContain("텍스트만 지원");
   expect(writes()).toHaveLength(1);
-  await click("작업 중 즉시 지시");
+  await choose(way(), "지금 전달");
+  expect(sends().textContent).toBe("지금 전달");
+  expect(field().placeholder).toBe("지금 하는 일에 바로 전달합니다.");
   await send();
   expect(writes()[1].body).toMatchObject({ text: "지금 확인", native: { delivery: "steer" } });
   await click("중단");
   expect(writes()[2]).toMatchObject({ url: "/api/sessions/fixture~ses_1/interrupt", body: { epoch: "ep", generation: "gen" } });
 });
 
+it("offers what a / offers from the menu as well, and takes that / out again on Escape", async () => {
+  const offer = () => choose(add(), "스니펫과 명령");
+  const typed = () => useUI.getState().drafts[session.key] ?? "";
+  await show();
+  await offer();
+  expect(typed()).toBe("/");
+  expect(get("[role=listbox]").textContent).toContain("/lint");
+  expect(document.activeElement).toBe(field());
+  await press("Escape");
+  expect(typed()).toBe("");
+  expect(document.querySelector("[role=listbox]")).toBeNull();
+
+  // Behind a word it needs a space to be one, which goes with it.
+  await type("메모");
+  await offer();
+  expect(typed()).toBe("메모 /");
+  await press("Escape");
+  expect(typed()).toBe("메모");
+  await offer();
+  await press("Enter");
+  expect(typed()).toBe("메모 /lint ");
+
+  // What the user went on with is theirs.
+  await type("다시");
+  await offer();
+  await type("다시 /f");
+  await press("Escape");
+  expect(typed()).toBe("다시 /f");
+  await type("/");
+  await press("Escape");
+  expect(typed()).toBe("/");
+});
+
+it("opens the file picker and the references from the menu", async () => {
+  useAppStore.setState({ features: ["project-scope-v1"] });
+  await render(<Composer session={session} provider={{ ...provider, capabilities: { ...provider.capabilities, manageSessions: true } }} />);
+  const opened = vi.spyOn(get<HTMLInputElement>("input[type=file]"), "click").mockImplementation(() => {});
+  await choose(add(), "파일 첨부");
+  expect(opened).toHaveBeenCalledOnce();
+  await choose(add(), "다른 작업 경로");
+  expect(get("[role=dialog]").textContent).toContain("작업 경로");
+});
+
+it("says what a message waits for while the Worktree is prepared", async () => {
+  respond = ({ url }) => {
+    if (url.endsWith("/projects/p/commands")) return { version: "1", commands: [{ id: "c", kind: "prepare", name: "준비", script: "make deps", minutes: 5 }] };
+    if (url.endsWith("/workspaces/w/flow")) return flowOf({ worktree: { id: "w", source: "app", status: "ready" }, prepare: runOf("running", { kind: "prepare", name: "준비" }) });
+  };
+  forgetFlows();
+  useUI.setState({ runningSendMode: "steer" });
+  await show("running");
+  await act(async () => { await projectCommands.reload("p"); });
+  await act(async () => { await vi.waitFor(() => expect(sends().textContent).toBe("대기")); });
+  const [, steer] = await openMenu(way());
+  expect(steer.textContent).toBe("지금 전달Worktree를 준비하는 동안에는 대기열에 넣습니다.");
+  expect(steer.hasAttribute("data-disabled")).toBe(true);
+  // What was read stays with the page: the next test has no such command.
+  await render(null);
+  respond = () => ({ version: "", commands: [] });
+  await projectCommands.reload("p");
+});
+
+it("sends nothing while the trust question of the repository is open", async () => {
+  const project = { ...useAppStore.getState().projects[0], configTrusted: false };
+  useAppStore.setState({ projects: [project], features: ["project-trust-v1"] });
+  await show();
+  await type("시작");
+  expect(get('[data-project-trust="notice"]').textContent).toContain("신뢰");
+  expect(sends().disabled).toBe(true);
+  await press("Enter");
+  expect(writes()).toEqual([]);
+});
+
 it("does not offer non-review commands or attachment input while reviewing or offline", async () => {
+  const entries = async () => {
+    const found = (await openMenu(add())).map((el) => [el.textContent, el.hasAttribute("data-disabled")]);
+    await closeMenu();
+    return found;
+  };
   await render(<Composer session={session} />);
   expect(field().disabled).toBe(true);
-  expect(button("파일 첨부").disabled).toBe(true);
+  expect(await entries()).toEqual([["파일 첨부Provider가 오프라인입니다.", true], ["스니펫과 명령Provider가 오프라인입니다./", true]]);
   await render(<Composer session={{ ...session, readOnlyReview: true }} provider={provider} />);
-  expect(button("파일 첨부").disabled).toBe(true);
-  expect(button("build").disabled).toBe(true);
+  expect(await entries()).toEqual([["파일 첨부읽기 전용 리뷰에서는 파일을 첨부할 수 없습니다.", true]]);
+  expect(button("모드: build").disabled).toBe(true);
   await type("/lint review");
   await send();
   expect(writes()[0].body).toMatchObject({ text: "/lint review" });
@@ -393,7 +480,7 @@ it("queues a prompt that is refused until the Worktree is prepared, and says so,
   await type("이 화면처럼");
   await attach(new File(["hello"], "summary.txt"));
   await send();
-  expect(notices()).toContain("첨부 파일은 준비가 끝난 뒤 전송하세요");
+  expect(notices()).toContain("첨부 파일은 준비가 끝난 뒤 보내세요");
   expect(field().value).toBe("이 화면처럼");
   expect(readMemory(session.key).attachments).toHaveLength(1);
 });
@@ -413,13 +500,14 @@ it("reads why the prompts wait again when the preparation of the Worktree goes o
 it("queues behind the agents of a run that is over, and can stop them", async () => {
   const agents = { state: "working", started: 10, signal: 10, phase: "agents", agents: { working: 1, done: 0, failed: 0 } } as const;
   await show("completed");
-  expect(document.body.textContent).not.toContain("완료 후 대기열 전송");
+  expect(sends().textContent).toBe("보내기");
   await act(async () => progressArrived(session.key, agents));
+  expect(sends().textContent).toBe("대기");
   await type("다 되면 요약해 줘");
   await send();
   expect(writes()[0]).toMatchObject({ url: "/api/sessions/fixture~ses_1/queue", body: { action: "add", text: "다 되면 요약해 줘" } });
   // There is no run to steer, so this starts one.
-  await click("작업 중 즉시 지시");
+  await choose(way(), "지금 전달");
   await type("지금 요약해 줘");
   await send();
   expect(writes()[1]).toMatchObject({ url: "/api/sessions/fixture~ses_1/prompt", body: { text: "지금 요약해 줘" } });
@@ -427,7 +515,8 @@ it("queues behind the agents of a run that is over, and can stop them", async ()
   await click("중단");
   expect(writes()[2].url).toBe("/api/sessions/fixture~ses_1/interrupt");
   await act(async () => progressArrived(session.key, { state: "idle", ended: 20 }));
-  expect(document.body.textContent).not.toContain("완료 후 대기열 전송");
+  expect(field().placeholder).toContain("메시지 입력");
+  expect(Array.from(document.querySelectorAll("button"), (b) => b.textContent)).not.toContain("중단");
 });
 
 it("only queues for a CLI that takes nothing during a run, and hides the choices it does not offer", async () => {
@@ -436,9 +525,13 @@ it("only queues for a CLI that takes nothing during a run, and hides the choices
   const cli = { ...provider, capabilities: { ...provider.capabilities, steering: false, modelSelection: false, modeSelection: false, reasons: { steering } } };
   const running = { ...session, status: "running" as const, model: "gemini/default" };
   await render(<Composer session={running} provider={cli} />);
-  expect(document.body.textContent).toContain(steering);
-  expect(document.body.textContent).not.toContain("작업 중 즉시 지시");
-  expect(document.body.textContent).not.toContain("gemini/default");
+  expect(sends().textContent).toBe("대기");
+  expect((await openMenu(way())).map((el) => [el.textContent, el.hasAttribute("data-disabled")])).toEqual([
+    ["대기지금 하는 일이 끝나면 전달합니다.", false], [`지금 전달${steering}`, true],
+  ]);
+  await closeMenu();
+  expect(get("[data-model]").textContent).toBe("Local");
+  expect(document.body.textContent).not.toContain("gemini");
   await type("다음에 할 일");
   await send();
   expect(writes()[0].body).toMatchObject({ action: "add", text: "다음에 할 일" });
@@ -540,18 +633,18 @@ it.each([false, true])("blocks a recovered draft until explicit exclusion or res
   useUI.getState().setDraft(session.key, "문서를 비교해 주세요.");
   adoptDraftParts(session.key, true);
   await show();
-  expect(button("메시지 전송").disabled).toBe(true);
+  expect(sends().disabled).toBe(true);
   await press("Enter");
   expect(writes()).toHaveLength(0);
   expect(field().value).toBe("문서를 비교해 주세요.");
   if (reselect) {
     await attach(new File(["hello"], "summary.txt"));
-    expect(button("메시지 전송").disabled).toBe(true);
+    expect(sends().disabled).toBe(true);
     await click("지금 선택한 항목으로 계속");
   } else {
     await click("누락된 항목 제외");
   }
-  expect(button("메시지 전송").disabled).toBe(false);
+  expect(sends().disabled).toBe(false);
   await send();
   expect(writes()).toHaveLength(1);
   expect(JSON.stringify(writes()[0].body).includes("summary.txt")).toBe(reselect);
@@ -564,7 +657,7 @@ it.each(["unavailable", "allowed", "preparing"])("only offers steering for refer
   await type("설명");
   await act(async () => writeMemory(session.key, { references: [{ kind: "session", value: "elsewhere" }] }));
   await send();
-  expect(notices().includes("즉시 지시")).toBe(mode === "allowed");
+  expect(notices().includes("지금 전달")).toBe(mode === "allowed");
   if (mode === "preparing") expect(notices()).toContain("Worktree 준비");
   expect(field().value).toBe("설명");
   expect(readMemory(session.key).references).toHaveLength(1);
@@ -578,12 +671,12 @@ it("counts the UTF-8 wire body after a resolved slash command and never clips th
   await show();
   await type("/lint " + mixed + "!");
   expect(limits()).toContain("262,145 / 262,144바이트 · 1바이트 초과");
-  expect(button("메시지 전송").disabled).toBe(true);
+  expect(sends().disabled).toBe(true);
   await press("Enter");
   expect(field().value).toBe("/lint " + mixed + "!");
   expect(writes()).toHaveLength(0);
   await type("/lint " + mixed);
-  expect(button("메시지 전송").disabled).toBe(false);
+  expect(sends().disabled).toBe(false);
   await send();
   expect(writes()[0].body.text).toBe(mixed);
   expect(writes()[0].body.native).toMatchObject({ references: [{ kind: "command" }] });
@@ -607,14 +700,14 @@ it("reserves a command slot, prevents the ninth autocomplete and explains refere
   writeMemory(session.key, { references: refs });
   await show();
   expect(limits()).toContain("참조만 보낼 수 없습니다");
-  expect(button("메시지 전송").disabled).toBe(true);
+  expect(sends().disabled).toBe(true);
   await type("검토 @pla");
   await press("Enter");
   expect(notices()).toContain("최대 8개");
   expect(readMemory(session.key).references).toEqual(refs);
   await type("검토");
   expect(limits()).not.toContain("참조만");
-  expect(button("메시지 전송").disabled).toBe(false);
+  expect(sends().disabled).toBe(false);
   await type("");
   expect(limits()).toContain("참조만");
   await type("/lint 검토");
@@ -651,7 +744,7 @@ it.each(["select", "paste", "drop"] as const)("checks decoded totals for %s and 
   await addVia(method, file("a"), file("b"));
   expect(notices()).toContain("이미 첨부");
   expect(limits()).toContain("10,485,760바이트 / 10 MiB · 0바이트 남음");
-  expect(button("메시지 전송").disabled).toBe(false);
+  expect(sends().disabled).toBe(false);
   await addVia(method, file("c"));
   expect(useToasts.getState().items.at(-1)).toMatchObject({ title: "c.txt", detail: expect.stringContaining("1바이트 초과") });
   expect(readMemory(session.key).attachments).toHaveLength(3);

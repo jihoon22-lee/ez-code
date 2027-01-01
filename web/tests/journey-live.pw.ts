@@ -90,7 +90,7 @@ async function send(page: Page, base: string, pane: Locator, key: string, text: 
   await expect(history(pane)).toHaveAttribute("data-live", "idle", { timeout });
   const before = (await lastMessage(page, base, key))?.id ?? "";
   await pane.locator('textarea[placeholder*="메시지"]').fill(text);
-  await pane.getByRole("button", { name: "메시지 전송" }).click();
+  await pane.getByRole("button", { name: "메시지 보내기" }).click();
   await expect(pane.getByText(text, { exact: true }).last()).toBeVisible({ timeout: 30_000 });
   return before;
 }

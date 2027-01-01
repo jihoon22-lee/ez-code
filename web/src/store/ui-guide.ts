@@ -58,14 +58,14 @@ export function useUIGuide(session = "", visible = true) {
       if (useAppStore.getState().generation !== key) return;
       const state = guides.get(key);
       if (state.error || !state.data || (session ? state.data.sessions[stored] : state.data.enabled) !== next) {
-        toast("가이드 반영 결과를 다시 확인하세요.", "error");
+        toast("A2UI 카드 설정이 반영됐는지 다시 확인하세요.", "error");
         return;
       }
-      toast(`${session ? "이 세션의 " : "기본 "}리치 UI 가이드를 ${next ? "켰습니다" : "껐습니다"}`, "success");
+      toast(`${session ? "이 세션의 " : "기본값으로 "}A2UI 카드를 ${next ? "켰습니다" : "껐습니다"}`, "success");
     } catch (err) {
       // A network error may have lost just the response.
       await guides.reload(key);
-      toast("가이드 변경을 확인하지 못했습니다", "error", err instanceof ApiError ? err.message : "Daemon 상태를 다시 확인하세요.");
+      toast("A2UI 카드 설정을 바꿨는지 확인하지 못했습니다", "error", err instanceof ApiError ? err.message : "Daemon 상태를 다시 확인하세요.");
     } finally {
       setSaving(false);
     }

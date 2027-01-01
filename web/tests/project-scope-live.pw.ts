@@ -215,7 +215,8 @@ test("what the user allows for another Project, a transfer and the settings", as
   const draft = pane.locator("textarea").filter({ visible: true }).last();
   const own = pane.locator("[data-transfer-prompt]");
   const write = async (text: string) => {
-    await pane.locator('[data-boundary="picker-open"]').click();
+    await pane.getByRole("button", { name: "메시지에 추가" }).click();
+    await page.locator('[data-menu-id="reference"]').click();
     const picker = page.locator('[data-boundary="picker"]');
     await picker.locator("select").selectOption(transfer.source);
     await picker.getByRole("button", { name: "secret.txt", exact: true }).click();
@@ -223,7 +224,7 @@ test("what the user allows for another Project, a transfer and the settings", as
     await draft.fill(text);
     // While the last message is answered, one more would wait in the queue.
     await expect(pane.getByRole("button", { name: "중단", exact: true })).toHaveCount(0, { timeout: 30_000 });
-    await pane.getByRole("button", { name: "메시지 전송" }).click();
+    await pane.getByRole("button", { name: "메시지 보내기" }).click();
   };
   const [first, second, third] = transfer.prompts;
   // This page holds the message. The phone may allow it, and can never send it.

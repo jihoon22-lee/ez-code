@@ -49,7 +49,7 @@ async function atWork(browser: Browser, parts: ConversationPart[], { phone = fal
     { id: "m901", role: "assistant", created: now - 50_000, text: "", parts },
   ];
   world.messages = answer(parts);
-  const { page, tell } = await openScreen(browser, world, { phone, ready: "메시지 전송" });
+  const { page, tell } = await openScreen(browser, world, { phone, ready: "메시지 보내기" });
   return {
     page,
     write: async (parts) => {

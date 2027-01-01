@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Provider, Session } from "../lib/types";
@@ -44,7 +44,13 @@ class Recorder {
 }
 function Harness({ row, enabled = true }: { row: Session; enabled?: boolean }) {
   const audio = useSessionAudio(row, provider, enabled);
-  return audio && <VoiceControls key={audio.scope} audio={audio} session={row} onText={text} />;
+  const [settings, setSettings] = useState(false);
+  return audio && (
+    <>
+      <button type="button" aria-label="음성 모델" onClick={() => setSettings(true)} />
+      <VoiceControls key={audio.scope} audio={audio} session={row} onText={text} settings={settings} onSettings={setSettings} />
+    </>
+  );
 }
 let root: Root;
 let host: HTMLElement;
@@ -85,7 +91,7 @@ it("queries only a supported daemon, retries an empty startup catalog and names 
   await act(async () => { await vi.advanceTimersByTimeAsync(1900); });
   expect(send).toHaveBeenCalledTimes(2);
   expect(button("음성 입력")).toBeNull();
-  await click("음성 모델 설정");
+  await click("음성 모델");
   expect(document.body.textContent).toContain("사용할 수 있는 모델이 없습니다");
   const reload = Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "다시 확인");
   send.mockImplementation(async () => new Response("단절", { status: 502 }));
@@ -98,7 +104,7 @@ it("requires a choice when there is more than one model and scopes it to the cur
   send.mockImplementation(async () => Response.json({ speech: [], transcription: ["a/one", "b/two"] }));
   await render();
   expect(button("음성 입력")).toBeNull();
-  await click("음성 모델 설정");
+  await click("음성 모델");
   const select = document.querySelector<HTMLSelectElement>('select[aria-label="음성 입력 모델"]')!;
   await act(async () => {
     select.value = "b/two";
@@ -130,6 +136,28 @@ it("sends just the recording with its model, scope and MIME after stop, then ins
   expect(stop).toHaveBeenCalledOnce();
 });
 
+it("can end a recording whose model was taken away meanwhile", async () => {
+  send.mockImplementation(async () => Response.json({ speech: [], transcription: ["a/one", "b/two"] }));
+  await render();
+  const pick = async (model: string) => {
+    const select = document.querySelector<HTMLSelectElement>('select[aria-label="음성 입력 모델"]')!;
+    await act(async () => {
+      select.value = model;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  };
+  await click("음성 모델");
+  await pick("a/one");
+  await click("음성 입력");
+  await pick("");
+  expect(recorder.state).toBe("recording");
+  send.mockResolvedValueOnce(Response.json({ text: "끝까지" }));
+  await click("녹음 중지");
+  await act(async () => { await vi.waitFor(() => expect(text).toHaveBeenCalledExactlyOnceWith("끝까지"), { timeout: 3000 }); });
+  expect(JSON.parse(send.mock.calls.at(-1)![1].body).model).toBe("a/one");
+  expect(button("음성 입력")).toBeNull();
+});
+
 it("disposes the microphone on switch without sending buffered chunks", async () => {
   await render();
   await click("음성 입력");
@@ -139,7 +167,7 @@ it("disposes the microphone on switch without sending buffered chunks", async ()
   expect(text).not.toHaveBeenCalled();
   expect(send.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
   expect(button("음성 입력")).toBeNull();
-  await click("음성 모델 설정");
+  await click("음성 모델");
   expect(document.querySelector('[aria-label="음성 입력 모델"]')).toBeNull();
 });
 

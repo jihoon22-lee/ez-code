@@ -89,7 +89,7 @@ async function resize(page: Page, pane: Locator, size: { width: number; height: 
 async function send(pane: Locator, text: string) {
   await expect(history(pane)).toHaveAttribute("data-live", "idle", { timeout: 90_000 });
   await pane.locator('textarea[placeholder*="메시지"]').fill(text);
-  await pane.getByRole("button", { name: "메시지 전송" }).click();
+  await pane.getByRole("button", { name: "메시지 보내기" }).click();
 }
 
 /** The session's newest message and its status as the Daemon reports them; null when a read fails. */

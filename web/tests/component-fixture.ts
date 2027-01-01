@@ -124,7 +124,13 @@ export async function openMenu(trigger: HTMLElement): Promise<HTMLElement[]> {
     trigger.focus();
     trigger.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 }));
   });
-  return Array.from(document.querySelectorAll<HTMLElement>("[role=menuitem]"));
+  return Array.from(document.querySelectorAll<HTMLElement>("[role^=menuitem]"));
+}
+
+/** Closes the menu that is open, and waits until the focus has come to rest. */
+export async function closeMenu() {
+  await key(document.querySelector("[role=menu]")!, "Escape");
+  await act(async () => { await new Promise((done) => setTimeout(done, 30)); });
 }
 
 /** Chooses the entry whose name begins with `label`, and waits until the focus has come to rest. */

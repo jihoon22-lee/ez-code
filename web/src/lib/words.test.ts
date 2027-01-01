@@ -14,8 +14,8 @@ const GONE: [word: RegExp, now: string][] = [
   [/ez-code 작업 (완료|실패)/, "ez-code 실행 완료, ez-code 실행 실패"],
 ];
 
-/** Texts that still have an old name, counted: the composer is rebuilt in a later step. */
-const LEFT: Record<string, number> = { "components/Composer.tsx": 3 };
+/** Texts that still have an old name, counted. */
+const LEFT: Record<string, number> = {};
 
 it("the screens use one name for one thing", () => {
   expect(SOURCES.length).toBeGreaterThan(200);

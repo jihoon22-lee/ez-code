@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AudioLines, Mic, Square } from "lucide-react";
+import { Mic, Square } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import type { SessionAudio, VoiceKind } from "../lib/session-audio";
 import type { Session } from "../lib/types";
@@ -7,6 +7,7 @@ import { cn } from "../lib/utils";
 import { toast } from "../store/toast-store";
 import { Modal } from "../ui/dialog";
 import { Button, Select } from "../ui/primitives";
+import { BARE_ICON } from "./composer/bare-button";
 
 const labels: Record<VoiceKind, string> = { transcription: "음성 입력", speech: "응답 읽기" };
 
@@ -29,12 +30,14 @@ function audioData(blob: Blob) {
   });
 }
 
-export function VoiceControls({ audio, session, onText }: {
+/** The microphone, and the choice of the models that hear and speak (`settings`), which is opened from elsewhere. */
+export function VoiceControls({ audio, session, onText, settings, onSettings }: {
   audio: SessionAudio;
   session: Session;
   onText: (text: string) => void;
+  settings: boolean;
+  onSettings: (open: boolean) => void;
 }) {
-  const [settings, setSettings] = useState(false);
   const [state, setState] = useState<"idle" | "starting" | "recording" | "transcribing">("idle");
   const active = useRef<MediaRecorder | null>(null);
   const request = useRef<AbortController | null>(null);
@@ -123,25 +126,21 @@ export function VoiceControls({ audio, session, onText }: {
     }
   }
 
-  const icon = "h-7 w-7 inline-flex items-center justify-center rounded-md cursor-pointer text-dim hover:text-text hover:bg-panel2 disabled:opacity-40";
   const kinds: VoiceKind[] = session.readOnlyReview ? ["speech"] : ["transcription", "speech"];
   return (
     <>
-      {!session.readOnlyReview && model && (
+      {/* While it records it stays, whatever becomes of the model: it is what ends the recording. */}
+      {!session.readOnlyReview && (model || state !== "idle") && (
         <button type="button" data-voice-input
           title={recording ? "녹음 종료 및 음성 인식" : state === "transcribing" ? "음성 인식 중…" : `음성 입력 · ${model}`}
           aria-label={recording ? "녹음 중지" : "음성 입력"}
           disabled={!recording && state !== "idle"}
           onClick={() => recording ? active.current?.stop() : void start()}
-          className={cn(icon, recording && "bg-danger/20 text-danger")}>
-          {recording ? <Square size={12} className="fill-current" /> : <Mic size={14} />}
+          className={cn(BARE_ICON, recording && "bg-danger/20 text-danger")}>
+          {recording ? <Square size={12} className="fill-current" /> : <Mic size={15} />}
         </button>
       )}
-      <button type="button" className={icon} title="음성 모델과 지원 상태" aria-label="음성 모델 설정"
-        disabled={state !== "idle"} onClick={() => setSettings(true)}>
-        <AudioLines size={15} />
-      </button>
-      <Modal open={settings} onOpenChange={setSettings} title="음성 모델"
+      <Modal open={settings} onOpenChange={onSettings} title="음성 모델"
         description="OpenCode가 확인한 모델입니다. 음성 입력과 응답 읽기를 사용하면 선택한 모델의 사용료가 발생할 수 있습니다.">
         <div className="space-y-4">
           {audio.error && <p role="alert" className="text-danger text-[13px]">{audio.error}</p>}
@@ -158,7 +157,7 @@ export function VoiceControls({ audio, session, onText }: {
           ))}
           <div className="flex justify-end gap-2">
             <Button variant="ghost" disabled={audio.loading} onClick={audio.reload}>다시 확인</Button>
-            <Button variant="primary" onClick={() => setSettings(false)}>확인</Button>
+            <Button variant="primary" onClick={() => onSettings(false)}>확인</Button>
           </div>
         </div>
       </Modal>
