@@ -33,12 +33,13 @@ type taskAssignment struct {
 	Preset    string `json:"preset,omitempty"` // whose instructions the session gets
 	Workspace string `json:"workspace,omitempty"`
 	// Makes a Worktree of the Workspace for the new session.
-	Worktree *taskWorktree `json:"worktree,omitempty"`
-	Text     string        `json:"text,omitempty"` // what the user adds to the task
+	Worktree *newWorktree `json:"worktree,omitempty"`
+	Text     string       `json:"text,omitempty"` // what the user adds to the task
 }
 
-type taskWorktree struct {
-	Branch string `json:"branch,omitempty"` // named after the task when left out
+// newWorktree asks for a Worktree that is made for a session.
+type newWorktree struct {
+	Branch string `json:"branch,omitempty"` // left out, it gets the usual name
 }
 
 // assignedTask says who has a task now.
@@ -46,14 +47,6 @@ type assignedTask struct {
 	Session   string     `json:"session"`
 	Workspace string     `json:"workspace"`
 	Task      tasks.Task `json:"task"`
-}
-
-// assigning is a request that is being worked on, or what came of it.
-type assigning struct {
-	binding string
-	done    chan struct{}
-	out     assignedTask
-	err     error
 }
 
 const assignTimeLimit = 2 * time.Minute // a Worktree of a large repository, and a session
@@ -73,43 +66,22 @@ func (t *taskService) assign(w http.ResponseWriter, r *http.Request, at taskScop
 	})
 }
 
-// once joins simultaneous calls during Native session creation. Only the
-// requests in flight live here. The database answers even after a restart.
+// once has the work of a request done once, whoever asks for it and when.
 func (t *taskService) once(r *http.Request, at taskScope, req workRequest, do func(context.Context) (assignedTask, error)) (any, error) {
-	t.mu.Lock()
-	if job := t.assigned[req.id]; job != nil {
-		t.mu.Unlock()
-		if job.binding != req.binding {
-			return nil, errWorkRequestConflict
+	out, err := t.assigned.do(r.Context(), req, func() (assignedTask, error) {
+		// Native work outlives a browser that gave up waiting.
+		ctx, cancel := context.WithTimeout(t.s.lifetime, assignTimeLimit)
+		defer cancel()
+		got, found, err := req.lookup(ctx, t.db)
+		switch {
+		case err != nil:
+			return assignedTask{}, err
+		case found:
+			return t.assignedResult(ctx, at, got)
 		}
-		select {
-		case <-job.done:
-			return job.out, job.err
-		case <-r.Context().Done():
-			return nil, r.Context().Err()
-		}
-	}
-	if t.assigned == nil {
-		t.assigned = make(map[string]*assigning)
-	}
-	job := &assigning{done: make(chan struct{}), binding: req.binding}
-	t.assigned[req.id] = job
-	t.mu.Unlock()
-	// Native work outlives a browser that gave up waiting.
-	ctx, cancel := context.WithTimeout(t.s.lifetime, assignTimeLimit)
-	defer cancel()
-	if got, found, err := req.lookup(ctx, t.db); err != nil {
-		job.err = err
-	} else if found {
-		job.out, job.err = t.assignedResult(ctx, at, got)
-	} else {
-		job.out, job.err = do(ctx)
-	}
-	t.mu.Lock()
-	delete(t.assigned, req.id)
-	close(job.done)
-	t.mu.Unlock()
-	return job.out, job.err
+		return do(ctx)
+	})
+	return out, err
 }
 
 // give does what an assignment asks for, from where an earlier try stopped.

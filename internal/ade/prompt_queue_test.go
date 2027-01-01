@@ -37,6 +37,7 @@ type queueNative struct {
 	stored   map[string]obj // messages Native holds, by ID
 	sessions map[string]bool
 	deleted  []string       // sessions deleted, in order
+	keeps    bool           // refuses to delete one
 	opened   map[string]obj // those opened here, as they were asked for
 }
 
@@ -62,6 +63,10 @@ func (n *queueNative) serve(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodDelete && len(parts) == 1:
 		if !n.sessions[session] {
 			http.NotFound(w, r)
+			return
+		}
+		if n.keeps {
+			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
 		delete(n.sessions, session)

@@ -126,10 +126,8 @@ func TestAssignOpensASessionOnce(t *testing.T) {
 		}
 	}
 
-	// The browser asks again: it got no answer, the Daemon forgot what it
-	// answered, or the prompt went out since.
-	for _, before := range []func(){func() {}, func() { f.s.tasks.assigned = nil }, func() {
-		f.s.tasks.assigned = nil
+	// The browser asks again: it got no answer, or the prompt went out since.
+	for _, before := range []func(){func() {}, func() {
 		for _, query := range []string{"INSERT INTO prompt_receipts(request_id,binding,body_hash,message_id,status) SELECT id,'b','h','m','accepted' FROM prompt_queue", "DELETE FROM prompt_queue"} {
 			if _, err := f.db.Exec(query); err != nil {
 				t.Fatal(err)

@@ -1099,7 +1099,7 @@ export interface TaskAssignment {
   workspace?: string;
   /** Makes a Worktree of the Workspace for the new session. */
   worktree?: {
-    /** named after the task when left out */
+    /** left out, it gets the usual name */
     branch?: string;
   };
   /** what the user adds to the task */
