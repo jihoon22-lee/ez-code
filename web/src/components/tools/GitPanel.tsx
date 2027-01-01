@@ -1034,6 +1034,9 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
   );
 }
 
+const CHANGE_ACTION =
+  "h-24px w-24px inline-flex items-center justify-center rounded text-dim cursor-pointer opacity-0 group-hover/change:opacity-100 group-has-[[data-change-action]:focus-visible]/change:opacity-100";
+
 function ChangeRow({
   change,
   menu,
@@ -1054,40 +1057,35 @@ function ChangeRow({
     <div
       title="오른쪽 클릭으로 메뉴"
       className={cn(
-        "group flex items-center gap-1.5 px-2 py-1 rounded-md text-[12px] transition-colors data-[state=open]:ring-1 data-[state=open]:ring-accent/55 data-[state=open]:bg-panel2",
+        "group/change flex items-center h-8 pointer-coarse:h-[44px] px-2 rounded-md text-12 transition-colors data-[state=open]:ring-1 data-[state=open]:ring-accent/55 data-[state=open]:bg-panel2",
         active ? "bg-accent/15 text-text" : "text-dim hover:text-text hover:bg-panel2",
       )}
     >
-      <button type="button" onClick={onSelect} className="flex-1 min-w-0 text-left font-mono truncate cursor-pointer">
+      <button type="button" onClick={onSelect} className="flex-1 min-w-0 h-full text-left font-mono truncate cursor-pointer -outline-offset-2">
         {change.path}
       </button>
-      <span className="text-[12px] font-mono text-faint shrink-0">{change.status}</span>
-      {onDiscard && (
-        <button
-          type="button"
-          onClick={onDiscard}
-          title="변경 되돌리기"
-          className="h-6 w-6 inline-flex items-center justify-center rounded text-faint hover:text-danger hover:bg-danger/10 cursor-pointer"
-        >
-          <RotateCcw size={11} />
-        </button>
-      )}
-      <button
-        type="button"
-        onClick={onToggle}
-        title={change.staged ? "스테이징 해제" : "스테이징"}
-        className="h-6 w-6 inline-flex items-center justify-center rounded text-dim hover:text-accent hover:bg-panel3 cursor-pointer"
-      >
-        {change.staged ? <Minus size={12} /> : <Plus size={12} />}
-      </button>
-      {/* Right-click and long-press open the same menu; touch screens get a visible button too. */}
-      <span className="pointer-fine:hidden">
+      <span className="relative shrink-0 pl-1.5 h-full flex items-center">
+        <span className="font-mono text-faint pointer-fine:group-hover/change:invisible group-has-[[data-change-action]:focus-visible]/change:invisible">{change.status}</span>
+        {/* In the place of that word while the row is pointed at or one of them has the focus. */}
+        <span className="pointer-coarse:hidden absolute right-0 inset-y-0 flex items-center">
+          {onDiscard && (
+            <button type="button" data-change-action onClick={onDiscard} title="변경 되돌리기" className={cn(CHANGE_ACTION, "hover:text-danger hover:bg-danger/10")}>
+              <RotateCcw size={12} />
+            </button>
+          )}
+          <button type="button" data-change-action onClick={onToggle} title={change.staged ? "스테이징 해제" : "스테이징"} className={cn(CHANGE_ACTION, "hover:text-accent hover:bg-panel3")}>
+            {change.staged ? <Minus size={13} /> : <Plus size={13} />}
+          </button>
+        </span>
+      </span>
+      {/* Right-click and long-press open the same menu; a touch screen, which cannot point at the row, has it behind a button. */}
+      <span className="pointer-fine:hidden -mr-2">
         <ActionMenu
           items={menu}
           header={change.path}
           trigger={
-            <button type="button" aria-label={`${change.path} 메뉴`} className="h-8 w-8 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer">
-              <MoreHorizontal size={13} />
+            <button type="button" aria-label={`${change.path} 메뉴`} className="h-[44px] w-[44px] inline-flex items-center justify-center rounded text-dim hover:text-text data-[state=open]:text-text cursor-pointer -outline-offset-2">
+              <MoreHorizontal size={15} />
             </button>
           }
         />

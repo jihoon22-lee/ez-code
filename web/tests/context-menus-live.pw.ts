@@ -9,7 +9,7 @@ import { SESSION_CONTROL_TERMS } from "../src/lib/session-control-features";
 import type { Project, StateSnapshot } from "../src/lib/types";
 import { createNativeChild } from "./native-children";
 import { openPrivateBrowser } from "./private-browser";
-import { sessionMenu } from "./session-page";
+import { menuEntry, openSessionMenu, sessionMenu, subMenu } from "./session-page";
 import { mainViews } from "./sidebar-page";
 
 // Context menus: right-click, long-press, the visible "…" buttons and the
@@ -174,12 +174,14 @@ for (const scheme of schemes)
   await s.shot("tab-menu");
   await page.keyboard.press("Escape");
 
-  // The pane's "⋯" shows the active tab's menu; the open tab keeps its marking
-  // because the dropdown does not cover it.
-  await right.getByRole("button", { name: "탭 작업" }).click();
+  // The "⋯" of the line below has the same entries; those of the tab are behind one.
+  await openSessionMenu(right);
+  expect(await labels()).toEqual(expect.arrayContaining(["탭", "이름 변경", "사이드바에서 보기"]));
+  await subMenu(right, "탭").click();
+  await expect(menuEntry(right, "탭 닫기")).toBeVisible();
   await s.shot("tab-dropdown-menu");
-  expect(await labels()).toEqual(expect.arrayContaining(["탭 닫기", "다른 탭 닫기", "이름 변경", "사이드바에서 보기"]));
   await page.keyboard.press("Escape");
+  await expect(menu()).toHaveCount(0);
 
   // Keyboard: the menu key (Shift+F10) on a focused tab opens it, and the
   // arrow keys still move between tabs.
@@ -675,13 +677,12 @@ test.describe("touch", () => {
     await page.keyboard.press("Escape");
     await expect(s.menu()).toHaveCount(0);
 
-    // Open the session; a long-press on a (non-active) tab opens the tab's menu.
+    // Open the session; a long-press on its name above the conversation opens the tab's menu.
     await rowButton.tap();
     await expect(page.locator(`[data-session-key="${s.a}"]`)).toBeVisible();
     await openSessionsTab(page);
     await s.row(s.b).getByRole("button").filter({ hasText: "오류 응답 정리" }).tap();
-    const tab = page.getByRole("tab", { name: /라우트 검토/ });
-    const t = await touch.point(tab);
+    const t = await touch.point(page.locator(`[data-tab-key="${s.b}"] [data-open-session]`));
     await touch.press(t);
     await page.waitForTimeout(900);
     await touch.release();

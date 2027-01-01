@@ -4,6 +4,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { componentFixture, input, key, project, session } from "../../tests/component-fixture";
 import { useAppStore, connectEventStream, disconnectEventStream } from "../store/app-store";
 import { useUI } from "../store/ui-store";
+import { workspaceGit, type GitChange } from "../store/workspace-git";
 import { AppShell } from "./AppShell";
 
 const device = vi.hoisted(() => ({ desktop: true }));
@@ -21,12 +22,13 @@ await Promise.all([
   import("./modals/AttentionModal"), import("./tools/TerminalPanel"), import("./tools/GitPanel"),
 ]);
 
+let changes: GitChange[] = [];
 const { button, click, get, render, writes } = componentFixture(({ url }) => {
   if (url.includes("/messages?")) return { messages: [] };
   if (url.endsWith("/surfaces")) return { surfaces: [] };
   if (url.endsWith("/checkpoints")) return { checkpoints: [] };
   if (url.endsWith("/terminals")) return { items: [] };
-  if (url.endsWith("/git")) return { available: true, branch: "main", changes: [], staged: [], unstaged: [] };
+  if (url.endsWith("/git")) return { available: true, branch: "main", changes };
   if (url.endsWith("/seen")) return {};
   if (url.includes("/api/work?")) return { projects: {} };
 });
@@ -137,6 +139,21 @@ it("moves a phone between the drawer, tools and conversation without losing its 
   await choose("응답 필요");
   await settle();
   expect(useUI.getState().attentionOpen).toBe(true);
+});
+
+it("says on a phone how many files have changed where the tool looks", async () => {
+  device.desktop = false;
+  changes = [{ path: "a.go", status: "modified" }, { path: "b.go", status: "untracked" }];
+  await act(async () => workspaceGit.reload("w"));
+  useUI.getState().openSession(session.key);
+  await render(<AppShell />);
+  await settle();
+  const tool = Array.from(navigation().querySelectorAll("button")).find((b) => b.textContent?.startsWith("변경"))!;
+  expect(tool.textContent).toBe("변경 2커밋하지 않은 파일 2개");
+  expect(tool.querySelector("[aria-hidden=true]:not(svg)")!.textContent).toBe(" 2");
+  changes = [];
+  await act(async () => workspaceGit.reload("w"));
+  expect(tool.textContent).toBe("변경");
 });
 
 it("disables both workspace tools on a phone before the first registration", async () => {

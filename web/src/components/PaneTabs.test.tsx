@@ -25,9 +25,9 @@ const onSelect = vi.fn();
 const menu = () => [{ label: "선택", onSelect: () => {} }];
 const { render, button, get, click } = componentFixture();
 const tabs = () => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
-const show = (activeKey = session.key, mobile = false, split = false) =>
+const show = (activeKey = session.key, split = false) =>
   render(<PaneTabStrip entries={entries} activeKey={activeKey} pane="left" focused={!split} split={split}
-    mobile={mobile} forest={forest} projectNames={names} canSplit tabMenu={menu}
+    forest={forest} projectNames={names} canSplit tabMenu={menu}
     onActivate={onActivate} onClose={onClose} onRename={onRename} onSplit={onSplit} />);
 const menuOpen = (el: HTMLElement) => act(async () => {
   el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
@@ -74,7 +74,7 @@ it("roves within one strip and supports activation, rename, and pointer or keybo
 it("keeps the touch action and overflow buttons outside the tablist and chooses a hidden tab", async () => {
   vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(700);
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(240);
-  await show(session.key, true);
+  await show();
   expect(document.querySelector("[role=tablist] button[aria-haspopup]")).toBeNull();
   expect(button("다음 작업 탭 작업")).toBeTruthy();
   const scroller = get(".ez-tab-scroller");
@@ -86,7 +86,7 @@ it("keeps the touch action and overflow buttons outside the tablist and chooses 
   const item = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find((n) => n.textContent?.includes(other.title));
   await click(item!);
   expect(onActivate).toHaveBeenCalledWith(entries[1]);
-  await show(other.key, false, true);
+  await show(other.key, true);
   expect(get("[role=tablist]").getAttribute("aria-label")).toContain("왼쪽");
   expect(document.querySelector('[aria-label="' + PANE_TERMS.splitBeside + '"]')).toBeNull();
 });

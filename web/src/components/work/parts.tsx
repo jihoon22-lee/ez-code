@@ -50,11 +50,16 @@ export function DueLabel({ task, className }: { task: Pick<TaskRow, "due" | "sta
   );
 }
 
+/** The same in words; nothing for a task without any. */
+export function criteriaText({ met = 0, total }: Pick<TaskRow, "met" | "total">): string {
+  return total ? `완료 조건 ${total}개 중 ${met}개 충족` : "";
+}
+
 /** "2/3": how many acceptance criteria are met. */
 export function CriteriaCount({ task, className }: { task: Pick<TaskRow, "met" | "total">; className?: string }) {
   if (!task.total) return null;
   const met = task.met ?? 0;
-  const text = `완료 조건 ${task.total}개 중 ${met}개 충족`;
+  const text = criteriaText(task);
   return (
     <span className={cn("inline-flex items-center gap-1 shrink-0 tabular-nums", met === task.total ? "text-success" : "text-dim", className)} title={text}>
       <ListChecks size={13} aria-hidden />

@@ -123,7 +123,8 @@ for (const [size, viewport] of [
     // The user watched it end: it is over here, and no news in any list. What
     // was opened stays; without it nothing stands above the composer at rest.
     await expect(line).toHaveAttribute("data-progress-line", "idle", { timeout: 30_000 });
-    await expect(page.locator('[role="tab"][aria-selected="true"]').getByTitle("쉬는 중, 마지막 실행 완료")).toBeVisible();
+    // At the tab, which on a phone is the name in the line above the conversation.
+    await expect(page.locator(`[data-tab-key="${planned}"]`).getByTitle("쉬는 중, 마지막 실행 완료")).toBeVisible();
     await expect(pane.getByRole("button", { name: "계획을 2번 갱신하고 명령 1개를 실행했습니다" })).toBeVisible();
     await line.getByRole("button", { expanded: true }).click();
     await expect(line).toHaveCount(0);

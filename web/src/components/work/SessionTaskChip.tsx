@@ -1,12 +1,29 @@
+import { Check } from "lucide-react";
+import { STATUS_LABEL } from "../../lib/work";
 import { useUI } from "../../store/ui-store";
 import { useSessionTasks, type ListedTask } from "../../store/work";
 import { finishTask } from "../../store/work-actions";
 import { ActionMenu } from "../../ui/action-menu";
+import type { MenuNode } from "../../ui/menu-model";
 import { Button } from "../../ui/primitives";
 import { TITLE_CHIP } from "../title-chip";
-import { CriteriaCount, StatusMark } from "./parts";
+import { CriteriaCount, criteriaText, StatusMark } from "./parts";
 
 const openTask = ({ project, id }: ListedTask) => useUI.getState().openWork(undefined, { kind: "task", project, id });
+
+/** The same in the menu of a phone, whose line has no room for them. */
+export function taskEntries(tasks: readonly ListedTask[]): MenuNode[] {
+  return tasks.flatMap((task) => {
+    const open: MenuNode = {
+      id: `task-${task.number}`,
+      label: `#${task.number} ${task.title}`,
+      icon: <StatusMark status={task.status} size={13} />,
+      detail: [STATUS_LABEL[task.status], criteriaText(task)].filter(Boolean).join(" · "),
+      onSelect: () => openTask(task),
+    };
+    return task.status === "review" ? [open, { id: `task-done-${task.number}`, label: `#${task.number} 완료`, icon: <Check size={13} />, onSelect: () => void finishTask(task) }] : [open];
+  });
+}
 
 /** The task a session was given: where it stands, the way to it, and 완료 when the user is to check it. */
 export function SessionTaskChip({ sessionKey }: { sessionKey: string }) {

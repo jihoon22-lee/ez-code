@@ -381,8 +381,6 @@ it("retains the title on a refused edit, saves with the session owner, and uses 
   await click(row.querySelectorAll("button")[1]);
   expect(writes().at(-1)?.body.revision).toBe(5);
   expect(document.body.textContent).toContain("세션 작업 계획 (0/1)");
-  await click("도구 열기");
-  expect(useUI.getState().mobileToolsOpen).toBe(true);
 });
 
 it("does not allow a previous store's pending pages or plan to replace the current cache", async () => {
