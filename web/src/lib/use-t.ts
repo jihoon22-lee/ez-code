@@ -24,7 +24,7 @@ export function toastApiError(
         ui.openProviders(err instanceof ApiError ? err.params?.provider : undefined);
         break;
       case "settings":
-        ui.setSettingsOpen(true);
+        ui.openSettings("app");
         break;
       case "usage":
         ui.openUsage({ budget: true });

@@ -6,7 +6,7 @@
 
 import { ApiError } from "./api";
 import type { MessageKey } from "./i18n";
-import type { AttentionItem, BoundaryGrant, Provider } from "./types";
+import type { AttentionItem, BoundaryGrant, Provider, SavedAnswer, SavedGrant } from "./types";
 
 /** The Daemon enforces the Project boundary and serves its routes. */
 export const PROJECT_SCOPE_FEATURE = "project-scope-v1";
@@ -45,10 +45,8 @@ export const BOUNDARY_TERMS = {
   scopeApplied: "적용",
   scopeUnverified: "확인 안 됨",
   scopeOpen: "저장된 허용으로 열림",
-  savedTitle: "다른 Project를 열어 둔 ‘계속 허용’",
-  savedHelp: "OpenCode에 저장된 ‘계속 허용’이 다른 Project의 경로를 묻지 않고 열어 둡니다. 취소하면 다음 접근부터 다시 묻습니다.",
-  savedRemovedTitle: "자동으로 지운 ‘계속 허용’",
-  savedRemovedHelp: "ez-code가 관리하는 Provider에서 다른 Project의 경로를 열어 두던 ‘계속 허용’을 찾아 지웠습니다.",
+  savedTitle: "다른 프로젝트를 열어 둔 ‘계속 허용’",
+  savedHelp: "OpenCode에 저장된 ‘계속 허용’이 다른 프로젝트의 폴더를 묻지 않고 열어 둡니다. 취소하면 다음 접근부터 다시 묻습니다.",
   savedRevokeFailed: "‘계속 허용’ 취소 실패",
   savedReadFailed: "저장된 ‘계속 허용’을 읽지 못했습니다.",
   pickerTitle: "다른 작업 경로·세션에서 참조",
@@ -167,21 +165,7 @@ export function transferTitle(parts: readonly TransferPart[]) {
   return { key, names: Array.from(new Set(parts.map((part) => part.targetName))).join(", "), files, results };
 }
 
-/** A saved OpenCode grant that opens another Project (`GET /api/boundary/saved`). */
-export interface SavedGrant {
-  id: string;
-  provider: string;
-  /** Where it was found: the sessions of that Workspace are the ones it opens the boundary for. */
-  project: string;
-  workspace: string;
-  action: string;
-  resource: string;
-  /** The names of the other Projects it opens. */
-  opens: string[];
-  found: number;
-  removed?: number;
-}
-
+/** The saved OpenCode grants that open another Project (`GET /api/boundary/saved`). */
 export interface SavedGrants {
   open: SavedGrant[];
   removed: SavedGrant[];
@@ -195,5 +179,14 @@ export function savedGrantPath(g: Pick<SavedGrant, "provider" | "id">): string {
 
 /** What a saved grant opens, in one line. */
 export function savedGrantLine(g: Pick<SavedGrant, "opens">): string {
-  return g.opens.length > 0 ? `다른 Project ${g.opens.map((n) => `‘${n}’`).join(", ")}을(를) 묻지 않고 엽니다.` : "";
+  return g.opens.length > 0 ? `묻지 않고 여는 다른 프로젝트: ${g.opens.map((n) => `‘${n}’`).join(", ")}` : "";
 }
+
+/** Everything the user answered "계속 허용" to in a Project (saved_answers.go), or one of those. */
+export function savedAnswersPath(project: string, a?: Pick<SavedAnswer, "provider" | "id">): string {
+  const base = `/api/projects/${encodeURIComponent(project)}/saved-answers`;
+  return a ? `${base}/${encodeURIComponent(a.provider)}/${encodeURIComponent(a.id)}` : base;
+}
+
+export const BASIC_CHECK_HINT =
+  "기본 검사는 명령에 적힌 글자로만 다른 프로젝트인지 구분해서, 이 프로젝트의 폴더만 쓰는 명령도 물을 수 있습니다.";

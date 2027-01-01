@@ -43,7 +43,7 @@ it.each([
   ["사용량 보기", { mainView: "usage" }],
   ["예약 열기", { mainView: "schedules" }],
   ["진단 열기", { mainView: "diagnostics" }],
-  ["설정 열기", { settingsOpen: true }],
+  ["설정 열기", { mainView: "settings", settingsPart: "" }],
   [project.name, { mainView: "draft", draftProjectId: project.id }],
 ] as const)("opens %s without writing or changing the sidebar search", async (label, expected) => {
   useUI.setState({ sidebarQuery: "일정" });

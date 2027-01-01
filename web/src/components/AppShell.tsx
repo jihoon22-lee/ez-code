@@ -84,10 +84,8 @@ const AddProjectModal = lazy(() => import("./modals/AddProjectModal").then((m) =
 const AttentionModal = lazy(() => import("./modals/AttentionModal").then((m) => ({ default: m.AttentionModal })));
 const CollaborateModal = lazy(() => import("./modals/CollaborateModal").then((m) => ({ default: m.CollaborateModal })));
 const CommandPalette = lazy(() => import("./modals/CommandPalette").then((m) => ({ default: m.CommandPalette })));
-const ProjectSettingsModal = lazy(() =>
-  import("./modals/ProjectSettingsModal").then((m) => ({ default: m.ProjectSettingsModal })),
-);
-const SettingsModal = lazy(() => import("./modals/SettingsModal").then((m) => ({ default: m.SettingsModal })));
+const AppSettings = lazy(() => import("./settings/AppSettings").then((m) => ({ default: m.AppSettings })));
+const ProjectSettings = lazy(() => import("./settings/ProjectSettings").then((m) => ({ default: m.ProjectSettings })));
 const PresetsDialog = lazy(() => import("./presets/PresetsDialog").then((m) => ({ default: m.PresetsDialog })));
 const SnippetManagerModal = lazy(() =>
   import("./modals/SnippetManagerModal").then((m) => ({ default: m.SnippetManagerModal })),
@@ -140,10 +138,8 @@ export function AppShell() {
   const showConversation = useUI((s) => s.showConversation);
   const pruneSessions = useUI((s) => s.pruneSessions);
   const setCommandPaletteOpen = useUI((s) => s.setCommandPaletteOpen);
-  const setSettingsOpen = useUI((s) => s.setSettingsOpen);
   const setAttentionOpen = useUI((s) => s.setAttentionOpen);
   const setAddProjectOpen = useUI((s) => s.setAddProjectOpen);
-  const setProjectSettingsId = useUI((s) => s.setProjectSettingsId);
   const setCollaborateSessionKey = useUI((s) => s.setCollaborateSessionKey);
   const setPresetsDialog = useUI((s) => s.setPresetsDialog);
   const presetsDialogOpen = useUI((s) => s.presetsDialog !== null);
@@ -154,10 +150,8 @@ export function AppShell() {
   const setWorkDialog = useUI((s) => s.setWorkDialog);
   const setFlowDialog = useUI((s) => s.setFlowDialog);
   const commandPaletteOpen = useUI((s) => s.commandPaletteOpen);
-  const settingsOpen = useUI((s) => s.settingsOpen);
   const attentionOpen = useUI((s) => s.attentionOpen);
   const addProjectOpen = useUI((s) => s.addProjectOpen);
-  const projectSettingsId = useUI((s) => s.projectSettingsId);
   const askingAuto = useUI((s) => s.autoProjectId !== null);
   const sessionDialog = useUI((s) => s.sessionDialog);
   const collaborateSessionKey = useUI((s) => s.collaborateSessionKey);
@@ -321,7 +315,8 @@ export function AppShell() {
   useCover(!isDesktop && mobileNavOpen, () => setMobileNavOpen(false));
   useCover(!isDesktop && mobileToolsOpen, () => setMobileToolsOpen(false));
 
-  const showRightSidebarAvailable = mainView !== "providers" && projects.length > 0;
+  // These two are about the app itself, not about a Project.
+  const showRightSidebarAvailable = mainView !== "providers" && mainView !== "settings" && projects.length > 0;
   const showDesktopRightSidebar = rightSidebarOpen && showRightSidebarAvailable;
 
   if (authState === "checking") {
@@ -377,6 +372,18 @@ export function AppShell() {
       <ErrorBoundary key="work" scope="작업과 메모 화면" compact>
         <Suspense fallback={<LazyFallback />}>
           <WorkView />
+        </Suspense>
+      </ErrorBoundary>
+    ) : mainView === "settings" ? (
+      <ErrorBoundary key="settings" scope="설정 화면" compact>
+        <Suspense fallback={<LazyFallback />}>
+          <AppSettings />
+        </Suspense>
+      </ErrorBoundary>
+    ) : mainView === "project" ? (
+      <ErrorBoundary key="project" scope="프로젝트 설정 화면" compact>
+        <Suspense fallback={<LazyFallback />}>
+          <ProjectSettings />
         </Suspense>
       </ErrorBoundary>
     ) : mainView === "draft" ? (
@@ -507,7 +514,9 @@ export function AppShell() {
             aria-label={t("nav.settings")}
             title={t("nav.settings")}
             className="touch-target"
-            onClick={() => setSettingsOpen(true)}
+            aria-current={mainView === "settings" ? "page" : undefined}
+            active={mainView === "settings"}
+            onClick={() => useUI.getState().openSettings()}
           >
             <Settings size={15} />
           </IconButton>
@@ -694,11 +703,6 @@ export function AppShell() {
             <CommandPalette />
           </ErrorBoundary>
         )}
-        {settingsOpen && (
-          <ErrorBoundary scope="설정" onClose={() => setSettingsOpen(false)}>
-            <SettingsModal />
-          </ErrorBoundary>
-        )}
         {attentionOpen && (
           <ErrorBoundary scope="응답 필요" onClose={() => setAttentionOpen(false)}>
             <AttentionModal />
@@ -707,11 +711,6 @@ export function AppShell() {
         {addProjectOpen && (
           <ErrorBoundary scope="프로젝트 추가" onClose={() => setAddProjectOpen(false)}>
             <AddProjectModal />
-          </ErrorBoundary>
-        )}
-        {projectSettingsId !== null && (
-          <ErrorBoundary scope="프로젝트 설정" onClose={() => setProjectSettingsId(null)}>
-            <ProjectSettingsModal />
           </ErrorBoundary>
         )}
         {collaborateSessionKey !== null && (

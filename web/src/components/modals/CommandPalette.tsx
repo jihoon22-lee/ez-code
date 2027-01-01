@@ -77,7 +77,7 @@ export function CommandPalette() {
   const openWork = useUI((s) => s.openWork);
   const setWorkDialog = useUI((s) => s.setWorkDialog);
   const setAddProjectOpen = useUI((s) => s.setAddProjectOpen);
-  const setSettingsOpen = useUI((s) => s.setSettingsOpen);
+  const openSettings = useUI((s) => s.openSettings);
   const setSnippetsOpen = useUI((s) => s.setSnippetsOpen);
   const setAttentionOpen = useUI((s) => s.setAttentionOpen);
   const toggleLeftSidebar = useUI((s) => s.toggleLeftSidebar);
@@ -481,7 +481,7 @@ export function CommandPalette() {
                 <CmdItem icon={<CalendarClock size={14} />} label="예약 열기" onSelect={() => run(() => openSchedules())} />
                 <CmdItem icon={<Sparkles size={14} />} label="프롬프트 스니펫 관리" onSelect={() => run(() => setSnippetsOpen(true))} />
                 <CmdItem icon={<Stethoscope size={14} />} label="진단 열기" onSelect={() => run(openDiagnostics)} />
-                <CmdItem icon={<Settings size={14} />} label="설정 열기" onSelect={() => run(() => setSettingsOpen(true))} />
+                <CmdItem icon={<Settings size={14} />} label="설정 열기" onSelect={() => run(() => openSettings())} />
               </Command.Group>
 
               {visibleProjects.length > 0 && (

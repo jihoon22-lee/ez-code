@@ -6,7 +6,7 @@ import { ApiError } from "../api";
 import { useUI } from "../../store/ui-store";
 import { useToasts } from "../../store/toast-store";
 import { DashboardView } from "../../components/DashboardView";
-import { SettingsModal } from "../../components/modals/SettingsModal";
+import { AppSettings } from "../../components/settings/AppSettings";
 import { toastApiError } from "../use-t";
 import {
   detectBrowserLocale,
@@ -107,7 +107,7 @@ describe("actionable Ez-Error localization", () => {
 
   it("pushes actionable toasts via toastApiError and triggers action callbacks", () => {
     useToasts.setState({ items: [] });
-    useUI.setState({ locale: "en", settingsOpen: false, mainView: "overview" });
+    useUI.setState({ locale: "en", mainView: "overview" });
 
     const onRetry = vi.fn();
     toastApiError(new ApiError(409, "busy", undefined, "prompt-in-flight"), undefined, { onRetry });
@@ -119,7 +119,7 @@ describe("actionable Ez-Error localization", () => {
     toastApiError(new ApiError(503, "draining", undefined, "update-draining"));
     const settingsToast = useToasts.getState().items.at(-1);
     settingsToast?.action?.run();
-    expect(useUI.getState().settingsOpen).toBe(true);
+    expect(useUI.getState()).toMatchObject({ mainView: "settings", settingsPart: "app" });
 
     toastApiError(new ApiError(409, "budget", undefined, "budget-auto-paused"));
     const usageToast = useToasts.getState().items.at(-1);
@@ -133,32 +133,27 @@ describe("actionable Ez-Error localization", () => {
   });
 });
 
-describe("live locale switching in DashboardView and SettingsModal", () => {
-  const { render, click } = componentFixture((req) => {
-    if (req.url.endsWith("/auth/browsers")) return { current: "b1", browsers: [] };
-    if (req.url.includes("/api/system/updates")) {
-      return { currentVersion: "v0.13.0", productVersion: "0.13.0", draining: false, ready: true, blockers: [], detachedTerminals: 0, detachedSupported: true, stagedReleases: [] };
-    }
-    return {};
-  });
+describe("live locale switching in DashboardView and the settings", () => {
+  const { render, get, click } = componentFixture(() => ({}));
+  const choice = () => get("[role=radiogroup]").getAttribute("aria-label");
 
-  it("switches UI copy live between Korean and English via SettingsModal", async () => {
+  it("switches UI copy live between Korean and English where the language is chosen", async () => {
     await ensureLocaleLoaded("en");
-    useUI.setState({ locale: "ko", settingsOpen: true });
+    useUI.setState({ locale: "ko", settingsPart: "display" });
     await render(
       <>
         <DashboardView />
-        <SettingsModal />
+        <AppSettings />
       </>,
     );
     expect(document.body.textContent).toContain("전체 프로젝트");
-    expect(document.body.textContent).toContain("표시 언어");
+    expect(choice()).toBe("언어");
 
     await click("English");
     await act(async () => {});
     expect(useUI.getState().locale).toBe("en");
     expect(document.body.textContent).toContain("All Projects");
-    expect(document.body.textContent).toContain("Display Language");
+    expect(choice()).toBe("Language");
 
     await click("한국어");
     await act(async () => {});

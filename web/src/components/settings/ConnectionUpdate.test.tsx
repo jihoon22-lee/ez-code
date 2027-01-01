@@ -6,7 +6,7 @@ import { useAppStore } from "../../store/app-store";
 import { useUI } from "../../store/ui-store";
 import { QrPairSection } from "./QrPairSection";
 import { UpdateBanner } from "./UpdateBanner";
-import { UpdateSection } from "./UpdateSection";
+import { ADMISSION_SWITCH, UpdateSection } from "./UpdateSection";
 
 let answer: (request: Call) => unknown;
 const { render, click, button, calls, writes } = componentFixture((req) => answer(req));
@@ -113,7 +113,7 @@ it("distinguishes missing support and rechecks real blockers explicitly", async 
   await render(<UpdateSection />);
   expect(text()).toContain("지원하지 않습니다");
   answer = () => info;
-  await click("정보 다시 확인");
+  await click("다시 시도");
   answer = () => ({ ...info, ready: false, blockers: ["활성 작업"] });
   await click("교체 준비 상태 확인");
   expect(text()).toContain("활성 작업");
@@ -131,10 +131,10 @@ it("cannot overwrite a replacement in progress after a stale switch", async () =
   };
   await render(<><UpdateBanner /><UpdateSection /></>);
   await click("업데이트 설정");
-  expect(useUI.getState().settingsSection).toBe("update");
-  expect(button("신규 작업 수락 일시 중지").getAttribute("aria-checked")).toBe("true");
-  expect(text()).toContain("Daemon을 다시 시작하면 수동 일시 중지가 해제됩니다.");
-  await click("신규 작업 수락 일시 중지");
+  expect(useUI.getState()).toMatchObject({ mainView: "settings", settingsPart: "app" });
+  expect(button(ADMISSION_SWITCH).getAttribute("aria-checked")).toBe("true");
+  expect(text()).toContain("Daemon을 다시 시작하면 다시 받습니다.");
+  await click(ADMISSION_SWITCH);
   expect(text()).toContain("다른 교체 명령");
   expect(text()).toContain("버전을 교체하고 있습니다");
   expect(document.querySelector("[role=switch]")).toBeNull();

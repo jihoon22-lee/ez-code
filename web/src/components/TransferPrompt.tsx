@@ -71,7 +71,7 @@ const SETTLED: Record<string, MessageKey> = { approved: "transfer.approved", rej
 /** The question about a message that was written on this page. */
 function TransferPrompt({ session, held, onSend, onCancel }: Writer & { held: WaitingTransfer }) {
   const { t } = useT();
-  const openSettings = useUI((s) => s.setProjectSettingsId);
+  const openSettings = useUI((s) => s.openProjectSettings);
   const path = transfersPath(session.key, held.id);
   const { data, error, again } = useRead(path, "", (signal) => api<TransferApproval>(path, { signal }));
   useTransferChanges(session.key, again);

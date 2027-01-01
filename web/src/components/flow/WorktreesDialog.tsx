@@ -119,7 +119,6 @@ function leaveTo(show: () => void) {
   const ui = useUI.getState();
   ui.setFlowDialog(null);
   ui.setWorkDialog(null);
-  ui.setProjectSettingsId(null);
   show();
 }
 

@@ -921,7 +921,10 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
       const abs = absolutePath(workspaceDirectory, relPath);
       const url = openInExternalEditor(externalEditor, externalEditorTemplate, abs, line);
       if (!url) {
-        toast("외부 에디터 URI 설정을 확인하세요", "error", "설정 > 외부 에디터에서 열기에서 템플릿을 확인하세요.");
+        toast("외부 에디터로 열지 못했습니다", "error", "직접 입력한 URI 템플릿을 확인하세요.", {
+          label: "설정 열기",
+          run: () => useUI.getState().openSettings("display"),
+        });
       }
     },
     [workspaceDirectory, externalEditor, externalEditorTemplate],

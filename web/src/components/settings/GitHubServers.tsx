@@ -1,12 +1,12 @@
 import { useState } from "react";
-import { Check, ChevronDown, Plus, Trash2 } from "lucide-react";
+import { Plus } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import { githubLoginCommand, PUBLIC_GITHUB } from "../../lib/github-host";
+import { useT } from "../../lib/use-t";
 import { useAppStore } from "../../store/app-store";
 import { registerGitHubHost, reloadGitHubHosts, removeGitHubHost, useGitHubHosts } from "../../store/github-hosts";
 import { Button, Input } from "../../ui/primitives";
-import { GithubIcon } from "../GithubIcon";
-import { Trouble } from "../work/detail-parts";
+import { Group, Row, UnreadRow } from "./SettingsFrame";
 
 const message = (error: unknown, fallback: string) => error instanceof ApiError ? error.message : fallback;
 
@@ -59,33 +59,22 @@ export function AddGitHubServer({ onAdded }: { onAdded?: (host: string) => void 
 }
 
 export function GitHubServers() {
-  const [open, setOpen] = useState(false);
-  const { data, error } = useGitHubHosts(open);
+  const { t } = useT();
+  const { data, error } = useGitHubHosts(true);
   return (
-    <div className="rounded-lg border border-border bg-panel">
-      <button type="button" className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left cursor-pointer" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <GithubIcon size={16} className="shrink-0 text-accent" />
-        <span className="flex-1 min-w-0">
-          <span className="block text-[13px] font-medium">GitHub 서버</span>
-          <span className="block text-[12px] text-faint">사내 GitHub 도메인 등록 및 연결 확인</span>
-        </span>
-        <ChevronDown size={15} className={open ? "rotate-180 text-dim" : "text-faint"} aria-hidden />
-      </button>
-      {open && (
-        <div className="border-t border-border p-3 space-y-3">
-          <p className="text-[12px] leading-relaxed text-dim">
-            GitHub Enterprise의 웹 도메인을 추가하세요. 같은 ez-code를 쓰는 모든 기기에서 사용할 수 있습니다.
-          </p>
-          <AddGitHubServer />
-          {error ? <Trouble text="서버 목록을 읽지 못했습니다." action="다시 시도" onAction={() => void reloadGitHubHosts()} /> :
-            data ? <ul className="divide-y divide-border">{data.map((host) => <ServerRow key={host} host={host} />)}</ul> :
-              <p role="status" className="text-[12px] text-dim">서버 목록을 읽는 중…</p>}
-          <p className="text-[12px] leading-relaxed text-faint">
-            연결 확인은 ez-code가 실행되는 PC의 GitHub CLI(gh) 로그인을 사용합니다. 프로젝트별 PR·CI 자동 조회는 프로젝트 설정에서 켜세요.
-          </p>
-        </div>
-      )}
-    </div>
+    <Group
+      title="GitHub 서버"
+      holds={t("settings.holds.all")}
+      note="연결 확인은 ez-code가 실행되는 PC의 GitHub CLI(gh) 로그인을 사용합니다. 프로젝트마다 PR과 CI를 스스로 확인하게 하려면 그 프로젝트의 설정에서 켜세요."
+    >
+      {error ? <UnreadRow text="서버 목록을 읽지 못했습니다." onRetry={() => void reloadGitHubHosts()} /> :
+        data ? <ul className="divide-y divide-border">{data.map((host) => <ServerRow key={host} host={host} />)}</ul> :
+          <Row detail="서버 목록을 읽는 중…" />}
+      <div className="space-y-2 px-3.5 py-3">
+        <p className="text-12 text-dim break-keep">GitHub Enterprise를 쓰면 그 웹 도메인을 추가하세요.</p>
+        <AddGitHubServer />
+      </div>
+    </Group>
   );
 }
 
@@ -116,29 +105,29 @@ function ServerRow({ host }: { host: string }) {
     }
   }
   return (
-    <li className="space-y-1.5 py-2">
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="min-w-24 flex-1 font-mono break-all text-[12.5px]">{host}</span>
+    <li className="space-y-2 px-3.5 py-2.5 text-12">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <span className="min-w-24 flex-1 font-mono text-13 text-text break-all">{host}</span>
         {status !== "confirm" && status !== "removing" && (
           <>
-            <Button size="xs" className="touch-hit" disabled={busy} onClick={() => void check()} aria-label={`${host} 연결 확인`}>
+            {host !== PUBLIC_GITHUB &&
+              <Button size="24" variant="ghost" className="touch-hit" aria-label={`${host} 등록 해제`} disabled={busy} onClick={() => { setStatus("confirm"); setError(""); }}>
+                등록 해제…
+              </Button>}
+            <Button size="24" className="touch-hit" disabled={busy} onClick={() => void check()} aria-label={`${host} 연결 확인`}>
               {status === "checking" ? "확인 중…" : "연결 확인"}
             </Button>
-            {host !== PUBLIC_GITHUB &&
-              <Button size="xs" variant="ghost" className="touch-hit" aria-label={`${host} 등록 해제`} disabled={busy} onClick={() => { setStatus("confirm"); setError(""); }}>
-                <Trash2 size={14} aria-hidden />
-              </Button>}
           </>
         )}
       </div>
-      {status === "connected" && <div role="status" className="flex gap-1 items-center text-[12px] text-success"><Check size={13} aria-hidden /> gh 로그인 확인 완료</div>}
-      {error && <p role="alert" className="text-[12px] text-danger break-words">{error}</p>}
+      {status === "connected" && <p role="status" className="text-success">gh 로그인 확인 완료</p>}
+      {error && <p role="alert" className="text-danger [overflow-wrap:anywhere]">{error}</p>}
       {(status === "confirm" || status === "removing") && (
-        <div className="rounded-md bg-panel2 p-2 space-y-2 text-[12px] text-dim">
-          <p>{projects ? `프로젝트 ${projects}개의 PR·CI 자동 조회도 꺼집니다. ` : ""}복제한 파일과 작업 링크, gh 로그인은 유지됩니다.</p>
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" className="touch-hit" disabled={busy} onClick={() => setStatus("idle")}>취소</Button>
-            <Button variant="danger" className="touch-hit" disabled={busy} onClick={() => void remove()}>등록 해제</Button>
+        <div className="space-y-2 text-dim">
+          <p className="break-keep">{projects ? `프로젝트 ${projects}개의 PR·CI 자동 조회도 꺼집니다. ` : ""}복제한 파일과 작업 링크, gh 로그인은 유지됩니다.</p>
+          <div className="flex justify-end gap-3">
+            <Button size="24" variant="ghost" className="touch-hit" disabled={busy} onClick={() => setStatus("idle")}>취소</Button>
+            <Button size="24" variant="danger" className="touch-hit" disabled={busy} onClick={() => void remove()}>등록 해제</Button>
           </div>
         </div>
       )}

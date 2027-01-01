@@ -12,6 +12,8 @@ const screen = (over: Partial<Screen> = {}): Screen => ({
   workItem: null,
   usageOf: { projects: [] },
   providerShown: { id: "" },
+  settingsPart: "",
+  projectShown: { id: "", part: "" },
   ...over,
 });
 const open = (key: string) => openTab(EMPTY_LAYOUT, key);
@@ -35,6 +37,10 @@ const SCREENS: [string, Partial<Screen>, string][] = [
   ["the diagnostics", { mainView: "diagnostics" }, "/?view=diagnostics"],
   ["the Providers", { mainView: "providers" }, "/?view=providers"],
   ["a Provider", { mainView: "providers", providerShown: { id: "oc 2" } }, "/?view=providers&provider=oc%202"],
+  ["the settings", { mainView: "settings" }, "/?view=settings"],
+  ["a part of the settings", { mainView: "settings", settingsPart: "notify" }, "/?view=settings&part=notify"],
+  ["the settings of a Project", { mainView: "project", projectShown: { id: "p", part: "" } }, "/?view=project&project=p"],
+  ["a part of those", { mainView: "project", projectShown: { id: "p", part: "access" } }, "/?view=project&project=p&part=access"],
 ];
 
 describe("the address of a screen", () => {
@@ -66,7 +72,7 @@ describe("an address from elsewhere", () => {
     ["?x=1", null],
     ["?view=", null],
     // A later version may have written it.
-    ["?view=settings", null],
+    ["?view=later", null],
     ["?session=", null],
     ["?session=%20oc~a%20", { view: "session", session: "oc~a" }],
     ["?y=2&session=oc~a#top", { view: "session", session: "oc~a" }],
@@ -77,6 +83,10 @@ describe("an address from elsewhere", () => {
     // A session is counted whatever its Project is.
     ["?view=usage&project=p&of=oc~a", { view: "usage", session: "oc~a", projects: [] }],
     ["?view=usage&project=&project=%20p&budget=yes", { view: "usage", projects: ["p"] }],
+    ["?view=settings&part=later", { view: "settings", part: undefined }],
+    // Each kind of settings has parts of its own.
+    ["?view=project&project=p&part=display", { view: "project", project: "p", part: undefined }],
+    ["?view=project&part=access", null],
   ])("%s", (query, route) => {
     expect(parse(query)).toEqual(route);
   });

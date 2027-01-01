@@ -90,17 +90,6 @@ function repositoryTrustDue(
   return providers.some((provider) => readsProjectConfig(provider) && provider.configTrustCarrier !== true);
 }
 
-/** What the user has trusted of the Project, and how to take it back; "" for nothing. */
-export function trustedLine(features: readonly string[], project: Pick<Project, "configTrusted" | "configTrustClaude"> | undefined): string {
-  const what = [
-    hasProjectTrust(features) && project?.configTrusted === true && "에이전트 설정",
-    project?.configTrustClaude === true && "Claude Code 설정",
-  ].filter(Boolean);
-  if (!what.length) return "";
-  const how = features.includes(REGISTRATION_CONTROLS) ? "" : " 신뢰를 거두려면 프로젝트 등록을 해제하세요.";
-  return `이 저장소의 ${what.join("과 ")}을 신뢰합니다.${how}`;
-}
-
 export interface TrustAnswer {
   /** The registration checkbox; left out where the route does not take it. */
   trust?: boolean;

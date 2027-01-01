@@ -420,7 +420,7 @@ const ProjectCard = memo(function ProjectCard({
   counts: string;
 }) {
   const scopedSurfaces = useAppStore((s) => hasScopedSurfaces(s.features));
-  const setProjectSettingsId = useUI((s) => s.setProjectSettingsId);
+  const openProjectSettings = useUI((s) => s.openProjectSettings);
   const openDraftSession = useUI((s) => s.openDraftSession);
   const toolsWorkspace = primaryWorkspace(p);
   const perGroup = counts.split(",").map(Number);
@@ -442,7 +442,7 @@ const ProjectCard = memo(function ProjectCard({
           </div>
         </div>
         <div className="flex items-center gap-1 shrink-0">
-          <Button size="xs" variant="ghost" title="프로젝트 설정" onClick={() => setProjectSettingsId(p.id)}>
+          <Button size="xs" variant="ghost" title="프로젝트 설정" onClick={() => openProjectSettings(p.id)}>
             <Settings2 size={13} />
           </Button>
           <Button size="xs" variant="secondary" onClick={() => openDraftSession(p.id)} disabled={!canStart}>

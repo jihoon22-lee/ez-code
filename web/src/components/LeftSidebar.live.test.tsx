@@ -195,7 +195,7 @@ it("keeps tool and session actions scoped to the project or the selected worktre
   await click(await menu(team.name, "Worktree 목록"));
   expect(ui().flowDialog).toMatchObject({ kind: "worktrees", project: "p" });
   await click(await menu(notes.name, "프로젝트 설정"));
-  expect(ui().projectSettingsId).toBe("n");
+  expect(ui()).toMatchObject({ mainView: "project", projectShown: { id: "n", part: "" } });
   expect(writes()).toHaveLength(0);
 });
 

@@ -10,7 +10,7 @@ export function projectSettings(project: Project) {
   };
 }
 
-type Settings = ReturnType<typeof projectSettings>;
+export type Settings = ReturnType<typeof projectSettings>;
 type Key = keyof Settings;
 type Values = Partial<Settings>;
 export type SettingsDraft = { changes: Values; expected: Values };
@@ -63,7 +63,15 @@ export function changeSettings(draft: SettingsDraft, current: Settings, change: 
   return { changes, expected };
 }
 
-// Review never writes. Only a subsequent Save can use the reviewed values.
+/** What was not kept and what was changed since, as one draft over the settings as they are. */
+export function joinSettings(before: SettingsDraft, since: SettingsDraft, current: Settings): SettingsDraft {
+  return changeSettings({
+    changes: { ...before.changes, ...since.changes },
+    expected: { ...since.expected, ...before.expected },
+  }, current, {});
+}
+
+/** The user saw both values, and keeps the own one or the other window's. */
 export function reviewSettings(draft: SettingsDraft, current: Settings, keep: boolean): SettingsDraft {
   const { conflicts, values } = settingsForm(draft, current);
   const changes = { ...draft.changes };

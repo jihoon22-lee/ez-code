@@ -375,6 +375,76 @@ describe("the usage of one session", () => {
   });
 });
 
+describe("the settings", () => {
+  beforeEach(() => ui().openSession("oc~a"));
+
+  it("on a desktop: all their parts have one entry", async () => {
+    const at = await begin();
+    await press(() => ui().openSettings());
+    await press(() => ui().openSettings("notify"));
+    await press(() => ui().openSettings("app"));
+    expect(at.list()).toBe("/?session=oc~a [/?view=settings&part=app]");
+    await press(goBack);
+    expect(at.list()).toBe("[/?session=oc~a] /?view=settings&part=app");
+    expect(ui().mainView).toBe("session");
+    await at.forward();
+    expect(ui()).toMatchObject({ mainView: "settings", settingsPart: "app" });
+    expect(at.mistakes).toEqual([]);
+  });
+
+  it("on a phone: a part is opened from the list of them", async () => {
+    const at = await begin("/", [], { phone: true });
+    await press(() => ui().openProjectSettings("p"));
+    await press(() => ui().openProjectSettings("p", "paths"));
+    expect(at.list()).toBe("/?session=oc~a /?view=project&project=p [/?view=project&project=p&part=paths]");
+    await at.back();
+    expect(ui()).toMatchObject({ mainView: "project", projectShown: { id: "p", part: "" } });
+    // The button that leads to the list goes back as well, and does not add another list.
+    await press(() => ui().openProjectSettings("p", "access"));
+    await press(() => ui().openProjectSettings("p"));
+    expect(at.list()).toBe("/?session=oc~a [/?view=project&project=p] /?view=project&project=p&part=access");
+    await press(goBack);
+    expect(ui().mainView).toBe("session");
+    expect(at.mistakes).toEqual([]);
+  });
+
+  it("on a phone: a part that a card opened leads back to the card, and its list does too", async () => {
+    const at = await begin("/", [], { phone: true });
+    await press(() => ui().openProjectSettings("p", "access"));
+    await at.back();
+    expect(ui().mainView).toBe("session");
+    await press(() => ui().openProjectSettings("p", "access"));
+    await press(() => ui().openProjectSettings("p"));
+    expect(at.list()).toBe("/?session=oc~a [/?view=project&project=p]");
+    await press(goBack);
+    expect(at.list()).toBe("[/?session=oc~a] /?view=project&project=p");
+    expect(at.mistakes).toEqual([]);
+  });
+
+  it("of another Project are another screen", async () => {
+    useAppStore.setState({ projects: [project, { ...project, id: "q" }] });
+    const at = await begin();
+    await press(() => ui().openProjectSettings("p", "basic"));
+    await press(() => ui().openProjectSettings("q", "basic"));
+    await at.back();
+    expect(ui().projectShown).toEqual({ id: "p", part: "basic" });
+  });
+
+  it("keep their screen when the window gets narrow, and wide again", async () => {
+    const at = await begin();
+    await press(() => ui().openSettings());
+    at.phone = true;
+    await press(() => ui().openSettings("github"));
+    await at.back();
+    expect(ui()).toMatchObject({ mainView: "settings", settingsPart: "" });
+    at.phone = false;
+    await press(() => ui().openSettings("app"));
+    await at.back();
+    expect(ui().mainView).toBe("session");
+    expect(at.mistakes).toEqual([]);
+  });
+});
+
 describe("a button that goes back", () => {
   it("leads to where its screen was opened from", async () => {
     const b = await begin();
@@ -751,6 +821,16 @@ describe("an address whose thing is gone", () => {
     expect(ui().usageOf.projects).toEqual(["p"]);
     expect(title()).toEqual([]);
     await b.forward();
+    useAppStore.setState({ projects: [] });
+    await b.back();
+    expect(ui().mainView).toBe("overview");
+    expect(title()).toEqual(["프로젝트를 찾을 수 없습니다"]);
+  });
+
+  it("the settings of a Project that is not registered any more", async () => {
+    const b = await begin();
+    await press(() => ui().openProjectSettings("p", "access"));
+    await press(() => ui().openUsage());
     useAppStore.setState({ projects: [] });
     await b.back();
     expect(ui().mainView).toBe("overview");

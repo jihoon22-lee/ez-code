@@ -192,7 +192,7 @@ it.each([
 it("leads to what the project has allowed", async () => {
   await show(run);
   await click((await menu()).at(-1)!);
-  expect(useUI.getState()).toMatchObject({ projectSettingsId: session.project, projectSettingsPart: "access" });
+  expect(useUI.getState()).toMatchObject({ mainView: "project", projectShown: { id: session.project, part: "access" } });
 });
 
 it("says why the Daemon left a request that is only about allowed projects to the user", async () => {

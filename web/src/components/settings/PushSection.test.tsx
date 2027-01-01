@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { base64urlDecode, deviceId, type PushDevice, type PushUnavailable } from "../../lib/push";
 import { PushController, type PushBrowser, type PushSubscriptionLike } from "../../lib/push-controller";
-import { CONTACT_HELP, PUSH_DESCRIPTION, PUSH_SECTION_TITLE, PUSH_SWITCH_LABEL, PushSection } from "./PushSection";
+import { CONTACT_HELP, CONTACT_TITLE, PUSH_DESCRIPTION, PUSH_SWITCH_LABEL, PUSH_TITLE, PushSection } from "./PushSection";
 
 const KEY = "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8";
 const OTHER_KEY = "BA1Hxzyi1RUM1b5wjxsn7nGxAszw2u61m164i3MrAIxHF6YK5h4SDYic-dRuU_RCPCfA5aq9ojSwk5Y2EmClBPs";
@@ -99,7 +99,7 @@ describe("PushSection", () => {
     const { c } = controller(null, { reason: "ios-home-screen", message: "iPhone·iPad에서는 홈 화면에 추가한 ez-code에서만 받을 수 있습니다." });
     await c.load();
     const html = render(c);
-    expect(html).toContain(`<section aria-label="${PUSH_SECTION_TITLE}"`);
+    expect(html).toMatch(new RegExp(`<h2[^>]*>${PUSH_TITLE}</h2>`));
     expect(html).toContain("iPhone·iPad에서는 홈 화면에 추가한 ez-code에서만 받을 수 있습니다.");
     expect(html).not.toContain('role="switch"');
     expect(html).not.toContain("등록된 기기");
@@ -121,8 +121,7 @@ describe("PushSection", () => {
     const html = render(c);
     const switchTag = html.match(/<button[^>]*role="switch"[^>]*>/)?.[0] ?? "";
     expect(switchTag).toContain('aria-checked="false"');
-    const labelledBy = switchTag.match(/aria-labelledby="([^"]+)"/)?.[1];
-    expect(html).toContain(`id="${labelledBy}" class="text-[13px] font-medium text-text">${PUSH_SWITCH_LABEL}</span>`);
+    expect(switchTag).toContain(`aria-label="${PUSH_SWITCH_LABEL}"`);
     expect(text(html)).toContain(PUSH_DESCRIPTION);
     expect(html).toContain('<ul aria-label="등록된 기기"');
     const [other] = items(html);
@@ -171,10 +170,10 @@ describe("PushSection", () => {
     expect(text(second)).toContain("마지막 실패 2분 전 · 푸시 서비스가 VAPID 서명을 받아들이지 않았습니다.");
     expect(second).toContain("text-danger");
 
-    expect(text(html)).toContain("등록된 기기 2대");
-    expect(text(html)).toContain("연락처 (선택)");
-    expect(html).toMatch(/<input id="[^"]+" placeholder="mailto:you@example.com"[^>]*value="mailto:me@example.com"/);
-    expect(html).toMatch(/<button type="submit"[^>]*disabled=""[^>]*>저장<\/button>/);
+    expect(text(html)).toContain("등록된 기기 연결한 모든 기기 2대");
+    const contact = html.match(new RegExp(`<input[^>]*aria-label="${CONTACT_TITLE}"[^>]*>`))?.[0] ?? "";
+    expect(contact).toContain('placeholder="mailto:you@example.com"');
+    expect(contact).toContain('value="mailto:me@example.com"');
     expect(text(html)).toContain(CONTACT_HELP);
   });
 

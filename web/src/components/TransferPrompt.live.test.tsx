@@ -94,7 +94,7 @@ it("allows and sends with one press, and leads to where it is taken back", async
   expect(document.querySelector("[data-transfer-prompt]")).toBeNull();
   expect(said()).toMatchObject({ kind: "success", title: "앞으로 문서 포털의 내용은 묻지 않고 보냅니다" });
   said()!.action!.run();
-  expect(useUI.getState()).toMatchObject({ projectSettingsId: project.id, projectSettingsPart: "access" });
+  expect(useUI.getState()).toMatchObject({ mainView: "project", projectShown: { id: project.id, part: "access" } });
   expect(answers()).toEqual([]);
 });
 

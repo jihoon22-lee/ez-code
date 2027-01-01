@@ -16,7 +16,7 @@ export function UnknownPathApproval(props: ApprovalProps) {
   const project = useAppStore((s) => s.projects.find((p) => p.id === item.project));
   const source = project?.name ?? item.project;
   const command = requestKind(item) === "shell";
-  const openSettings = useUI((s) => s.setProjectSettingsId);
+  const openSettings = useUI((s) => s.openProjectSettings);
   const remembers = item.decisions.includes("unknown");
   return (
     <ApprovalCard

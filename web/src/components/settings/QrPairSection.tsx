@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { Copy, QrCode, RefreshCw } from "lucide-react";
+import { Copy } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import { copyText } from "../../lib/clipboard";
 import { encodeQrMatrix, qrSvgPath } from "../../lib/qr-svg";
+import { Choice } from "../../ui/form";
 import { Button } from "../../ui/primitives";
+import { Group, Row } from "./SettingsFrame";
 
 interface IssuedPairCode {
   code: string;
@@ -114,53 +116,50 @@ export function QrPairSection() {
   }
 
   return (
-    <section aria-label="다른 브라우저 연결" className="space-y-2.5 rounded-lg border border-border bg-panel2/70 p-3 text-[12px]">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 font-semibold text-dim">
-          <QrCode size={13} className="text-accent" /> 다른 브라우저 연결
-        </div>
-        <Button size="xs" variant="secondary" disabled={busy} onClick={() => void issue()}>
-          <RefreshCw size={12} className={busy ? "animate-spin" : undefined} />
+    <Group
+      title="다른 브라우저 연결"
+      action={
+        <Button size="24" className="touch-hit" disabled={busy} onClick={() => void issue()}>
           {busy ? "발급 중…" : issued || problem ? "새 코드 발급" : "연결 코드 발급"}
         </Button>
-      </div>
-      {problem && <p role="alert" className="text-warning">{problem}</p>}
+      }
+    >
+      {problem && <p role="alert" className="px-3.5 py-2.5 text-12 text-warning break-keep">{problem}</p>}
       {!issued ? (
-        <p className="text-dim">10분 동안 한 번 사용할 수 있습니다. 새로 발급하면 이전 코드는 사용할 수 없습니다. 다른 기기용 주소가 있을 때만 QR 코드를 표시합니다.</p>
+        <Row detail="10분 동안 한 번 사용할 수 있습니다. 새로 발급하면 이전 코드는 사용할 수 없습니다. 다른 기기용 주소가 있을 때만 QR 코드를 표시합니다." />
       ) : remaining > 0 && (
-        <div className="space-y-2.5">
+        <div className="space-y-2.5 px-3.5 py-3 text-12">
           {choices.length > 1 && (
-            <div className="flex flex-wrap gap-1">
+            <div role="radiogroup" aria-label="연결할 주소" className="flex flex-wrap gap-1.5">
               {choices.map(({ origin, label }, index) => (
-                <Button key={origin} size="xs" aria-pressed={selected === index} variant={selected === index ? "primary" : "ghost"} onClick={() => setSelected(index)}>{label}</Button>
+                <Choice key={origin} checked={selected === index} onClick={() => setSelected(index)}>{label}</Choice>
               ))}
             </div>
           )}
-          <p className="text-dim">{base?.remote
+          <p className="text-dim break-keep">{base?.remote
             ? qr ? "이 주소에 접속할 수 있는 다른 기기에서 QR 코드를 스캔하세요." : "다른 기기에서 링크를 열거나 코드를 입력하세요."
             : base ? "이 PC의 다른 브라우저 전용 주소입니다. 스마트폰에서는 연결할 수 없습니다."
             : "사용 가능한 주소가 없습니다. 연결할 브라우저에서 직접 코드를 입력하세요."}</p>
           {base && <p className="break-all font-mono">{base.origin}</p>}
           <div className="flex flex-col items-center gap-3 sm:flex-row">
             {qr && (
-              <div className="shrink-0 rounded-lg border border-border bg-white p-2">
-                <svg role="img" aria-label="브라우저 페어링 QR 코드" viewBox={`0 0 ${qr.viewBox} ${qr.viewBox}`} width={136} height={136} shapeRendering="crispEdges">
-                  <rect width={qr.viewBox} height={qr.viewBox} fill="#ffffff" />
-                  <path d={qr.d} fill="#111827" />
-                </svg>
-              </div>
+              // A camera needs the light ground, in every theme.
+              <svg role="img" aria-label="브라우저 페어링 QR 코드" viewBox={`0 0 ${qr.viewBox} ${qr.viewBox}`} width={152} height={152} shapeRendering="crispEdges" className="shrink-0 rounded-md">
+                <rect width={qr.viewBox} height={qr.viewBox} fill="#ffffff" />
+                <path d={qr.d} fill="#111827" />
+              </svg>
             )}
             <div className="min-w-0 flex-1 space-y-1.5">
               <p className="tabular-nums text-dim">일회용 코드 · {Math.floor(remaining / 60)}분 {remaining % 60}초 남음</p>
-              <p className="break-all rounded border border-border bg-bg px-2 py-1 font-mono">{issued.code}</p>
-              <div className="flex flex-wrap gap-1.5">
-                <Button size="xs" variant="ghost" onClick={() => copy(issued.code, "연결 코드를")}><Copy size={12} /> 코드 복사</Button>
-                {pairUrl && <Button size="xs" variant="ghost" onClick={() => copy(pairUrl, "연결 주소를")}><Copy size={12} /> 링크 복사</Button>}
+              <p className="break-all font-mono text-13 text-text">{issued.code}</p>
+              <div className="flex flex-wrap gap-x-3 gap-y-2">
+                <Button size="24" className="touch-hit" onClick={() => copy(issued.code, "연결 코드를")}><Copy size={12} /> 코드 복사</Button>
+                {pairUrl && <Button size="24" className="touch-hit" onClick={() => copy(pairUrl, "연결 주소를")}><Copy size={12} /> 링크 복사</Button>}
               </div>
             </div>
           </div>
         </div>
       )}
-    </section>
+    </Group>
   );
 }

@@ -77,7 +77,7 @@ it("remembers with one press, says so and leads to where it is taken back", asyn
   const said = useToasts.getState().items.at(-1)!;
   expect(said).toMatchObject({ kind: "success", title: "‘문서 포털’ 프로젝트를 쓰도록 허용했습니다" });
   said.action!.run();
-  expect(useUI.getState()).toMatchObject({ projectSettingsId: project.id, projectSettingsPart: "access" });
+  expect(useUI.getState()).toMatchObject({ mainView: "project", projectShown: { id: project.id, part: "access" } });
 });
 
 it("asks about a command whose folder nobody can tell, in its own words", async () => {

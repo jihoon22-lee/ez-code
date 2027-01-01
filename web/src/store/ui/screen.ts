@@ -23,11 +23,11 @@ import {
   type PaneLayout,
 } from "../../lib/pane-layout";
 import { getSessionForest } from "../../lib/session-forest";
+import type { ProjectPart, SettingsPart } from "../../lib/settings-parts";
 import type { Project } from "../../lib/types";
 import { useAppStore } from "../app-store";
 import { createEmptyProviderWatch } from "../empty-providers";
 import { forgetRemovedSessions, providerOfSessionKey, sessionSurvival, wasSessionRemoved } from "../removed-sessions";
-import { SETTINGS_CLOSED } from "./dialogs";
 import { COVERS_CLOSED, SESSION_COVERS_CLOSED } from "./panels";
 import { sessionFlagsKept } from "./shared-preferences";
 import type { UISlice } from "./state";
@@ -35,7 +35,7 @@ import type { UISlice } from "./state";
 // Read by the panels too; it lives apart so that panels.ts and this file do not import each other.
 export { getFocusedSessionKey } from "./focused-session";
 
-export type MainView = "overview" | "session" | "draft" | "providers" | "collection" | "usage" | "diagnostics" | "schedules" | "work";
+export type MainView = "overview" | "session" | "draft" | "providers" | "collection" | "usage" | "diagnostics" | "schedules" | "work" | "settings" | "project";
 /** "running": at work or waiting; "review": ended, to be looked at. */
 export type CollectionFilter = "running" | "attention" | "review";
 
@@ -90,6 +90,12 @@ export interface ScreenSlice {
   usageOf: UsageScope;
   /** The diagnostics screen. */
   openDiagnostics: () => void;
+  /** The app's settings, at a part of them; without one, where they begin. */
+  openSettings: (part?: SettingsPart) => void;
+  settingsPart: SettingsPart | "";
+  /** The settings of a Project. */
+  openProjectSettings: (project: string, part?: ProjectPart) => void;
+  projectShown: { id: string; part: ProjectPart | "" };
   /**
    * The scheduled prompts screen (only offered when the Daemon has
    * `schedule-v1`). With a session key it opens the new-schedule dialog for
@@ -167,13 +173,17 @@ export const createScreenSlice: UISlice<ScreenSlice> = (set, get) => ({
       };
     }),
   providerShown: { id: "" },
-  openProviders: (id = "") => set({ mainView: "providers", providerShown: { id }, ...SETTINGS_CLOSED, ...COVERS_CLOSED }),
+  openProviders: (id = "") => set({ mainView: "providers", providerShown: { id }, ...COVERS_CLOSED }),
   providerEdit: "",
-  editProvider: (id) => set({ mainView: "providers", providerShown: { id: "" }, providerEdit: id, ...SETTINGS_CLOSED, ...COVERS_CLOSED }),
+  editProvider: (id) => set({ mainView: "providers", providerShown: { id: "" }, providerEdit: id, ...COVERS_CLOSED }),
   clearProviderEdit: () => set({ providerEdit: "" }),
   usageOf: { projects: [] },
   openUsage: (of) => set({ mainView: "usage", usageOf: { projects: [], ...of }, ...COVERS_CLOSED }),
   openDiagnostics: () => set({ mainView: "diagnostics", ...COVERS_CLOSED }),
+  settingsPart: "",
+  openSettings: (part) => set({ mainView: "settings", settingsPart: part ?? "", ...COVERS_CLOSED }),
+  projectShown: { id: "", part: "" },
+  openProjectSettings: (id, part) => set({ mainView: "project", projectShown: { id, part: part ?? "" }, ...COVERS_CLOSED }),
   scheduleFor: "",
   openSchedules: (sessionKey) =>
     set({ mainView: "schedules", scheduleFor: sessionKey ?? "", ...COVERS_CLOSED }),
