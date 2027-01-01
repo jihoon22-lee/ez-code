@@ -35,15 +35,20 @@ export function modelLabel(id: string): string {
 }
 
 /**
- * Where a session works: "ez-code / main". A branch names its folder, because
- * Git has it checked out in one only; without a branch it is the folder's name,
- * or nothing when that is the Project's own.
+ * Where a session works: its Project, and the branch. A branch names its
+ * folder, because Git has it checked out in one only; without a branch it is
+ * the folder's name, or nothing when that is the Project's own.
  */
-export function sessionWhere(session: Pick<Session, "project" | "workspace">, projects: readonly Project[]): string {
+export function sessionPlace(session: Pick<Session, "project" | "workspace">, projects: readonly Project[]): string[] {
   const project = projects.find((p) => p.id === session.project);
   const ws = project?.workspaces.find((w) => w.id === session.workspace);
   const at = ws && (ws.branch || (ws.directory === project?.directory ? "" : workspaceLabel(ws)));
-  return [project?.name, at].filter(Boolean).join(" / ");
+  return [project?.name, at].filter((part) => part !== undefined).filter(Boolean);
+}
+
+/** The same in one line: "결제 서비스 / main". */
+export function sessionWhere(session: Pick<Session, "project" | "workspace">, projects: readonly Project[]): string {
+  return sessionPlace(session, projects).join(" / ");
 }
 
 /** What the title of a session leaves out: where it works, and on which Provider and model. */

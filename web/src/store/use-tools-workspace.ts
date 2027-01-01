@@ -1,4 +1,6 @@
 import { useMemo } from "react";
+import { hasScopedSurfaces } from "../lib/scoped-surfaces";
+import { TOOLS, type Tool, type ToolId } from "../lib/tools";
 import { resolveToolsWorkspace, type ToolsWorkspace } from "../lib/tools-workspace";
 import type { Session } from "../lib/types";
 import { useAppStore } from "./app-store";
@@ -24,4 +26,22 @@ export function useToolsWorkspace(): ToolsWorkspace & { focusedKey: string; focu
     }),
     [projects, focusedKey, focusedSession, toolsScope, picked, workspaceByProject],
   );
+}
+
+/**
+ * The tools there are now, for their own row and the command palette: the
+ * panels of agents only with a Daemon that has them, and the media of a
+ * session only while one is focused whose Provider tells of them.
+ */
+export function useOfferedTools(): Tool[] {
+  const surfaces = useAppStore((s) => hasScopedSurfaces(s.features));
+  const focusedKey = useUI(getFocusedSessionKey);
+  const media = useAppStore((s) => {
+    const provider = s.sessionsByKey[focusedKey]?.provider;
+    return s.features.includes("opencode-media-v2") && Boolean(s.providers.find((p) => p.id === provider)?.capabilities.sessionAssets);
+  });
+  return useMemo(() => {
+    const there: Partial<Record<ToolId, boolean>> = { surfaces, media };
+    return TOOLS.filter((t) => there[t.id] ?? true);
+  }, [surfaces, media]);
 }

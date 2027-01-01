@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, type RefObject } from "react";
+import { useLayoutEffect, useState, type KeyboardEvent, type RefObject } from "react";
 import { useUI } from "../store/ui-store";
 
 /**
@@ -34,5 +34,24 @@ export function useScrollEdges(ref: RefObject<HTMLDivElement | null>, items: num
 
 /**
  * Roving focus inside a tablist: ←/→ (wrapping), Home and End move focus to
- * another tab and activate it. Returns true when the key was handled.
+ * another tab and open it. Without `open` they only move the focus, for tabs
+ * that load something: one is passed on the way to the next. Returns true when
+ * the key was handled.
  */
+export function rovingKey(e: KeyboardEvent<HTMLElement>, open = true): boolean {
+  const list = e.currentTarget.closest('[role="tablist"]');
+  if (!list) return false;
+  const tabs = Array.from(list.querySelectorAll<HTMLElement>('[role="tab"]'));
+  const i = tabs.indexOf(e.currentTarget);
+  const n = tabs.length;
+  let next = -1;
+  if (e.key === "ArrowRight") next = (i + 1) % n;
+  else if (e.key === "ArrowLeft") next = (i - 1 + n) % n;
+  else if (e.key === "Home") next = 0;
+  else if (e.key === "End") next = n - 1;
+  if (next < 0 || i < 0) return false;
+  e.preventDefault();
+  tabs[next].focus();
+  if (open) tabs[next].click();
+  return true;
+}

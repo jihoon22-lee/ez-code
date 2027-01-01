@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openPrivateBrowser } from "./private-browser";
+import { sessionMenu } from "./session-page";
 
 test("프로젝트를 바꿔 같은 이름의 파일을 열고 오래된 검색 결과로 이동한다", async ({ page }) => {
   test.skip(process.env.EZ_CODE_TEST_SHELL !== "1", "Run scripts/test-stack shell");
@@ -64,7 +65,7 @@ test("프로젝트를 바꿔 같은 이름의 파일을 열고 오래된 검색 
   const oldest = page.locator('[data-message-id="m_21"]');
   await expect(oldest).toBeInViewport();
   expect(count).toBe(21);
-  await page.getByRole("button", { name: "대화 내 검색" }).click();
+  await sessionMenu(page.locator("[data-session-key]").filter({ visible: true }), "대화 내 검색");
   await page.getByPlaceholder("대화 내용 검색…").fill("주간 보고서");
   await expect(page.getByText("1/1", { exact: true })).toBeVisible();
   if (shots) await page.screenshot({ path: join(shots, "mobile-search-found.png") });

@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Project, StateSnapshot } from "../src/lib/types";
 import { registeredProviders } from "./private-browser";
+import { sessionMenu } from "./session-page";
 import { endSearch, searchList } from "./sidebar-page";
 
 test("v0.4.0 3-pane cockpit handles multi-project dual-V2 sessions, files, Git, and mobile views", async ({ page }) => {
@@ -95,7 +96,7 @@ test("v0.4.0 3-pane cockpit handles multi-project dual-V2 sessions, files, Git, 
   if (!(await rightPane.isVisible())) {
     await page.getByRole("button", { name: "우측 도구", exact: true }).click();
   }
-  await rightPane.getByRole("tab", { name: "Git", exact: true }).click();
+  await rightPane.getByRole("tab", { name: "변경", exact: true }).click();
   await expect(rightPane.getByText("routes.ts")).toBeVisible();
 
   if (screenshots) {
@@ -108,7 +109,7 @@ test("v0.4.0 3-pane cockpit handles multi-project dual-V2 sessions, files, Git, 
   await expect(rightPane.getByText(/GitHub origin이 설정되어 있지 않습니다/)).toBeVisible();
 
   const source = page.locator(`[data-session-key="${s1.key}"]`);
-  await source.getByRole("button", { name: "협업" }).click();
+  await sessionMenu(source, "협업", "세션 이어가기");
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: /워크트리 병렬 작업/ }).click();
   await dialog.getByPlaceholder("feat/my-experiment").fill("feat/review-scope");
@@ -147,7 +148,7 @@ test("v0.4.0 3-pane cockpit handles multi-project dual-V2 sessions, files, Git, 
   await page.getByRole("button", { name: "우측 도구 닫기" }).click();
   await expect(page.locator(`[data-session-key="${s2.key}"] textarea`)).toBeVisible();
 
-  await page.locator(`[data-session-key="${s2.key}"]`).getByRole("button", { name: "협업" }).click();
+  await sessionMenu(page.locator(`[data-session-key="${s2.key}"]`), "협업", "Git 변경 리뷰");
   const reviewRequest = page.waitForResponse(r => new URL(r.url()).pathname === "/api/sessions" && r.request().method() === "POST");
   await dialog.getByRole("button", { name: "지금 전송" }).click();
   const review = await (await reviewRequest).json();

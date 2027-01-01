@@ -1,6 +1,7 @@
-// The menu of a session. It is the same in the sidebar, at a tab and in the
-// lists of 전체 프로젝트; only what stands on top depends on the place: opening
-// the session, or what its tab can do. The chip of a sub-agent has a short one.
+// The menu of a session. It is the same in the sidebar, at a tab, above the
+// conversation and in the lists of 전체 프로젝트; only what stands on top depends
+// on the place: opening the session, what its tab can do, or what can be done
+// with the conversation. The chip of a sub-agent has a short one.
 // Pure: state in, items out; the components supply the state and the actions.
 
 import {
@@ -8,9 +9,14 @@ import {
   ArchiveRestore,
   CalendarClock,
   ArrowLeftRight,
+  CheckSquare,
+  GitBranch,
+  ListChecks,
   ListTodo,
   NotebookPen,
   Plus,
+  Search,
+  ShieldCheck,
   Columns2,
   CornerLeftUp,
   Copy,
@@ -46,7 +52,7 @@ import type { ListedTask } from "../../store/work";
 import type { AttentionItem } from "../types";
 import { PANE_TERMS } from "../pane-terms";
 import { clickShortcutLabel, shortcutLabel } from "../shortcuts";
-import { conversationSubmenu, type ConversationExportActions, type ConversationExportState } from "./conversation-menus";
+import { conversationSubmenu, CONVERSATION_TERMS, type ConversationExportActions, type ConversationExportState } from "./conversation-menus";
 import { buildWorkspaceMenu, type WorkspaceMenuActions } from "./project-menus";
 
 const ICON = 13;
@@ -274,7 +280,7 @@ function pinEntry(s: SessionMenuState, a: SessionMenuActions): MenuNode {
   };
 }
 
-/** `head`: what stands on top where the menu is shown (openEntries, tabEntries). */
+/** `head`: what stands on top where the menu is shown (openEntries, tabEntries, titleEntries). */
 export function buildSessionMenu(s: SessionMenuState, a: SessionMenuActions, head: MenuNode[]): MenuNode[] {
   const { session } = s;
   const allowed = new Set(allowedSessionActions(s.isChild));
@@ -291,7 +297,7 @@ export function buildSessionMenu(s: SessionMenuState, a: SessionMenuActions, hea
       (session.readOnlyReview ? "읽기 전용 리뷰 세션은 분기할 수 없습니다" : session.archived ? "보관된 세션은 먼저 복원하세요" : sessionChangeBlock(session, { forms: s.forms, action: "fork" }));
     items.push({ id: "fork", label: "세션 분기", icon: <GitFork size={ICON} />, disabled: Boolean(forkBlock), reason: forkBlock, onSelect: a.fork });
   }
-  if (!s.isChild) items.push(collabMenu(s, a));
+  items.push(collabMenu(s, a));
   if (!s.isChild && s.tasks && a.tasks) items.push(taskMenu(session, s.tasks, a.tasks));
   if (!s.isChild && a.handOff) items.push(handOffEntry(session, a.handOff));
   if (!s.isChild && a.schedule) items.push(scheduleEntry(session, a.schedule));
@@ -454,6 +460,41 @@ export function tabEntries(t: TabPlace, a: TabActions): MenuNode[] {
       });
     }
   }
+  return items;
+}
+
+/** What the conversation on screen is at. */
+export interface TitleState {
+  planOpen: boolean;
+  /** What is still open on the user's own list. */
+  left: number;
+  selecting: boolean;
+  /** The Provider keeps the conversation as a tree. */
+  tree: boolean;
+  /** What was allowed for this session alone, as older versions did. */
+  grants: number;
+}
+
+export interface TitleActions {
+  search: () => void;
+  /** Shows the plan, or puts it away. */
+  plan: () => void;
+  /** Begins to select messages, or ends it. */
+  select: () => void;
+  tree: () => void;
+  grants: () => void;
+}
+
+/** On top above the conversation: what is done with it here. */
+export function titleEntries(t: TitleState, a: TitleActions): MenuNode[] {
+  const { selectMode } = CONVERSATION_TERMS;
+  const items: MenuNode[] = [
+    { id: "search", label: "대화 내 검색", icon: <Search size={ICON} />, shortcut: shortcutLabel("F"), onSelect: a.search },
+    { id: "plan", label: t.planOpen ? "계획 접기" : t.left ? `계획 보기 (${t.left}개 남음)` : "계획 보기", icon: <CheckSquare size={ICON} />, onSelect: a.plan },
+    { id: "select", label: t.selecting ? `${selectMode} 끝내기` : `${selectMode}…`, icon: <ListChecks size={ICON} />, onSelect: a.select },
+  ];
+  if (t.tree) items.push({ id: "tree", label: "세션 분기 트리", icon: <GitBranch size={ICON} />, onSelect: a.tree });
+  if (t.grants) items.push({ id: "grants", label: `이전 방식의 허용 ${t.grants}개`, icon: <ShieldCheck size={ICON} />, onSelect: a.grants });
   return items;
 }
 

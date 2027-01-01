@@ -7,7 +7,7 @@ import { connectEventStream, disconnectEventStream, useAppStore } from "../store
 import { useUI } from "../store/ui-store";
 import { AttentionModal } from "./modals/AttentionModal";
 import { useToasts } from "../store/toast-store";
-import { BoundaryGrantsChip, ProjectBoundarySection, ProjectScopeLine, ProviderPathChecks, ReferencePicker, SavedGrantRows } from "./ProjectBoundary";
+import { ProjectBoundarySection, ProjectScopeLine, ProviderPathChecks, ReferencePicker, SavedGrantRows, useSessionGrants } from "./ProjectBoundary";
 import { SessionTransfers } from "./TransferPrompt";
 
 const other = {
@@ -22,7 +22,13 @@ const request = {
 const grant = { id: "g1", session: session.key, origin: session.key, target: other.id, targetName: other.name, pattern: "docs/*", created: Date.now() };
 const access = { access: [], unknown: 0, earlier: { sessions: [], projects: [] }, checks: [] };
 let response: (r: Call) => unknown;
-const { get, click, render, writes, calls } = componentFixture(req => response(req));
+const { get, button, click, render, writes, calls } = componentFixture(req => response(req));
+
+/** What the line above the conversation makes of the grants: an entry in its menu, and the dialog. */
+function Grants({ of }: { of: string }) {
+  const grants = useSessionGrants(of);
+  return <><button onClick={grants.show}>{`허용 ${grants.count}`}</button>{grants.dialog}</>;
+}
 
 beforeEach(() => {
   useAppStore.setState({ projects: [project, other], features: [PROJECT_SCOPE_FEATURE], sessions: [session, second, { ...second, key: "review", readOnlyReview: true }] });
@@ -53,30 +59,31 @@ it("distinguishes a disabled hook from a fallback and a workspace awaiting its f
 it("never restores a previous session's grants when they are read late", async () => {
   const delayed = pending<unknown>();
   response = ({ url }) => url === grantsPath(session.key) ? delayed.promise : { grants: [], session: second.key };
-  const show = (key: string) => render(<BoundaryGrantsChip session={{ key }} />);
+  const show = (key: string) => render(<Grants of={key} />);
   await show(session.key);
   await show(second.key);
   await act(async () => { delayed.resolve({ grants: [grant], session: session.key }); });
-  expect(document.querySelectorAll("[data-boundary]")).toHaveLength(0);
+  expect(button("허용 0")).toBeTruthy();
   expect(writes()).toEqual([]);
 });
 
-it("counts only active grants, shows a child session and reloads the ledger after revocation", async () => {
+it("lists the grants of this session and its agents, and says when none is left", async () => {
   let revoked = false;
   response = ({ method }) => {
     if (method === "DELETE") revoked = true;
     return { session: session.key, grants: revoked ? [] : [grant, { ...grant, id: "g2", origin: "child", invalid: "gone" }] };
   };
-  await render(<BoundaryGrantsChip session={session} />);
-  const chip = get('[data-boundary="grants"]');
-  expect(chip.textContent).toContain(text.chip + " 1");
-  await click(chip);
+  await render(<Grants of={session.key} />);
+  await click("허용 2");
   const list = get('[data-boundary="grant-list"]');
   expect(list.textContent).toContain(text.invalid);
   expect(list.textContent).toContain(text.subagent);
   await click(list.querySelector("button")!);
   expect(writes()[0]).toMatchObject({ url: grantsPath(session.key) + "/g1", method: "DELETE" });
-  expect(document.querySelector('[data-boundary="grants"]')).toBeNull();
+  // The dialog stays, so the focus is not lost with what was clicked.
+  expect(list.isConnected).toBe(true);
+  expect(list.textContent).toBe(text.noGrants);
+  expect(button("허용 0")).toBeTruthy();
 });
 
 it("filters saved entries by both project and provider and leaves failed revocations visible", async () => {
@@ -146,7 +153,7 @@ it("refreshes only affected ledgers on a session, root-session, project or provi
   connectEventStream([session.key]);
   try {
     await render(<>
-      <BoundaryGrantsChip session={session} />
+      <Grants of={session.key} />
       <SessionTransfers session={session} onCancel={vi.fn()} />
       <ProjectBoundarySection project={project} />
     </>);

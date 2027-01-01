@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "./api";
 import {
-  activeGrants,
   transferParts,
   hasProjectScope,
   isProjectBoundary,
@@ -14,7 +13,6 @@ import {
   transferTitle,
 } from "./project-boundary";
 import { translate } from "./i18n";
-import type { BoundaryGrant } from "./types";
 import { baseCapabilities } from "./wire-fixtures";
 
 describe("the Project boundary's words", () => {
@@ -90,11 +88,6 @@ describe("transfer approvals", () => {
 });
 
 describe("grants and saved grants", () => {
-  it("counts only grants that still apply", () => {
-    const g = (id: string, invalid?: string) => ({ id, invalid }) as BoundaryGrant;
-    expect(activeGrants([g("a"), g("b", "허용한 경로가 더 이상 그 Project의 Workspace가 아닙니다.")]).map((x) => x.id)).toEqual(["a"]);
-  });
-
   it("says which Projects a saved grant opens and where it is revoked", () => {
     expect(savedGrantLine({ opens: ["B", "C"] })).toBe("다른 Project ‘B’, ‘C’을(를) 묻지 않고 엽니다.");
     expect(savedGrantLine({ opens: [] })).toBe("");

@@ -6,6 +6,7 @@
 // view that shows it.
 import { useEffect } from "react";
 import { create } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 import { ApiError } from "../lib/api";
 import { createCoalescedTask, createThrottle } from "../lib/coalesce";
 import { READ_RETRY_MS, transient } from "../lib/retrying-read";
@@ -284,10 +285,7 @@ export function useListedNotes(project: string): readonly ListedNote[] {
   });
 }
 
-/** The open task a session was given last, unless the task went to another one since. */
-export function useSessionTask(key: string): ListedTask | undefined {
-  return useWork((s) => {
-    const task = s.bySession[key]?.[0];
-    return task && isOpen(task) && assignedSession(task)?.target === key ? task : undefined;
-  });
+/** The open tasks a session was given, without those that went to another one since. The one changed last comes first. */
+export function useSessionTasks(key: string): readonly ListedTask[] {
+  return useWork(useShallow((s) => s.bySession[key]?.filter((task) => isOpen(task) && assignedSession(task)?.target === key) ?? EMPTY.tasks));
 }

@@ -17,7 +17,7 @@ import { ChatPane } from "./ChatPane";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { PaneTabStrip, SubAgentStrip, type TabEntry } from "./PaneTabs";
 import { UNTITLED } from "./SessionRow";
-import type { MenuSource } from "../ui/action-menu";
+import { afterMenu, type MenuSource } from "../ui/action-menu";
 import { PANE_TERMS } from "../lib/pane-terms";
 
 export function SessionWorkspace() {
@@ -92,11 +92,10 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
   );
   const viewKey = layout.views[state.active] ?? "";
   const childKey = viewKey && forest.rootOf(viewKey) === state.active && viewKey !== state.active ? viewKey : "";
-  const [root, child, parent, candidate] = useAppStore(
+  const [root, child, candidate] = useAppStore(
     useShallow((s) => [
       s.sessionsByKey[state.active],
       childKey ? s.sessionsByKey[childKey] : undefined,
-      childKey ? s.sessionsByKey[forest.parentOf.get(childKey) ?? ""] : undefined,
       s.sessionsByKey[splitCandidateKey(layout)],
     ]),
   );
@@ -121,7 +120,7 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
     const state = sessionMenuState(entry.key, "tab", !mobile);
     if (!state) return [];
     // A tab's name is changed where it stands, not in a dialog.
-    return buildSessionMenu(state, { ...sessionMenuActions(entry.key, "tab"), rename: () => renameTab(entry) }, tabEntries(
+    return buildSessionMenu(state, { ...sessionMenuActions(entry.key, "tab"), rename: afterMenu(() => renameTab(entry)) }, tabEntries(
       { key: entry.key, tabKeys: entries.map((e) => e.key), split, splitAvailable: !mobile, canSplitCandidate: canSplitHere },
       {
         close: () => closeTab(entry.key),
@@ -183,10 +182,10 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
       { session: target ?? root, provider: providerOf((target ?? root).provider), isMain: !childKey, selected: (child?.key ?? "") === childKey, conversation: conversationExportState((target ?? root).key) },
       {
         open: () => selectSubAgent(root.key, childKey || null),
-        rename: () => {
+        rename: afterMenu(() => {
           selectSubAgent(root.key, childKey);
           startRename(childKey);
-        },
+        }),
         copyId: () => void copyText((target ?? root).native, "세션 ID를"),
         conversation: conversationExportActions((target ?? root).key, (target ?? root).storageScope ?? ""),
       },
@@ -242,12 +241,7 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
         {/* Rebuild the transcript, its subscriptions and the composer even if
             another store reuses the same public session key. */}
         <ErrorBoundary key={JSON.stringify([shown.key, shown.storageScope])} scope={split ? (pane === "left" ? "좌측 세션" : "우측 세션") : "세션"} compact>
-          <ChatPane
-            session={shown}
-            parent={parent}
-            leading={chips || undefined}
-            focused={focused}
-          />
+          <ChatPane session={shown} agents={chips || undefined} focused={focused} />
         </ErrorBoundary>
       </div>
     </div>

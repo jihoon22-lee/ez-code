@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startNetworkCutProxy, type NetworkCutProxy } from "./network-cut-proxy";
 import { openPrivateBrowser } from "./private-browser";
+import { openTool } from "./session-page";
 
 // The browser half of the journey (scripts/journey-test.py): what a user of an
 // externally registered OpenCode does in the app, on desktop (1440×900) and
@@ -179,7 +180,7 @@ async function conversation(page: Page, base: string, pane: Locator, s: JourneyS
 /** The Git tool lists the file the edit chain wrote; the diff review shows its hunk. */
 async function gitReview(page: Page, pane: Locator, s: JourneySession, size: Size) {
   const panel = await openTools(page, size);
-  await panel.getByRole("tab", { name: "Git", exact: true }).click();
+  await panel.getByRole("tab", { name: "변경", exact: true }).click();
   await expect(panel.getByText("journey.txt", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
   await shot(page, `${size}-${s.version}-git.png`);
   await closeTools(page, pane, size);
@@ -225,7 +226,7 @@ async function contextUsage(page: Page, base: string, pane: Locator, s: JourneyS
   const response = await page.request.get(`${base}/api/sessions/${encodeURIComponent(s.key)}/context-usage`);
   expect(response.status()).toBe(s.contextUsage ? 200 : 409);
   const panel = await openTools(page, size);
-  await panel.getByRole("tab", { name: "사용량", exact: true }).click();
+  await openTool(panel, "사용량");
   const section = panel.locator("[data-context-usage]");
   // The figure the usage ledger derives from the session's last turn. It is
   // shown where the Provider does not measure the window itself, and gives
@@ -266,7 +267,7 @@ async function networkCut(page: Page, base: string, pane: Locator, s: JourneySes
     return;
   }
   const panel = await openTools(page, "desktop");
-  await panel.getByRole("tab", { name: "Git", exact: true }).click();
+  await panel.getByRole("tab", { name: "변경", exact: true }).click();
   await expect(panel.getByText("journey.txt", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
   const marker = `journey-no-reload-${Date.now().toString(36)}`;
   await page.evaluate((m) => ((window as unknown as { journeyMarker: string }).journeyMarker = m), marker);

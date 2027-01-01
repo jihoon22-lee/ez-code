@@ -118,6 +118,24 @@ export async function input(field: HTMLInputElement | HTMLTextAreaElement, value
   });
 }
 
+/** Opens the menu of a button and tells its entries. */
+export async function openMenu(trigger: HTMLElement): Promise<HTMLElement[]> {
+  await act(async () => {
+    trigger.focus();
+    trigger.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 }));
+  });
+  return Array.from(document.querySelectorAll<HTMLElement>("[role=menuitem]"));
+}
+
+/** Chooses the entry whose name begins with `label`, and waits until the focus has come to rest. */
+export async function choose(trigger: HTMLElement, label: string) {
+  const entry = (await openMenu(trigger)).find((el) => el.textContent?.startsWith(label));
+  expect(entry, label).toBeTruthy();
+  await act(async () => { entry!.click(); });
+  // The menu gives the focus back to its button, and what was chosen may move it on.
+  await act(async () => { await new Promise((done) => setTimeout(done, 30)); });
+}
+
 export async function key(field: EventTarget, key: string, init?: KeyboardEventInit) {
   const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key, ...init });
   await act(async () => { field.dispatchEvent(event); });

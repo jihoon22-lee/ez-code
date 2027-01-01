@@ -262,6 +262,23 @@ describe("mergeStoredUI", () => {
   });
 });
 
+describe("the tools seen before the one shown", () => {
+  const seen = (toolsBefore: unknown, rightTab: unknown = "git") => sanitizePersistedUI({ rightTab, toolsBefore }).toolsBefore;
+
+  it("are restored in their order", () => {
+    expect(seen(["files", "usage"])).toEqual(["files", "usage"]);
+  });
+
+  it("are those this web knows, each once, without the one shown", () => {
+    expect(seen(["files", "panels", 3, "usage", "files", "git"])).toEqual(["files", "usage"]);
+  });
+
+  it("are left as they start when what an older web stored has none, or has something else", () => {
+    expect(sanitizePersistedUI({ rightTab: "git" })).not.toHaveProperty("toolsBefore");
+    expect(sanitizePersistedUI({ rightTab: "git", toolsBefore: "usage" })).not.toHaveProperty("toolsBefore");
+  });
+});
+
 describe("the Surface tab", () => {
   it("is restored as the tools tab that was open", () => {
     expect(sanitizePersistedUI({ rightTab: "surfaces" }).rightTab).toBe("surfaces");

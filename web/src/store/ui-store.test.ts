@@ -8,6 +8,8 @@ const storage = vi.hoisted(() => {
     writes: 0,
     /** Writes throw, as with a full quota or storage that refuses writes. */
     failWrites: false,
+    /** A window at or above the desktop breakpoint. */
+    wide: true,
     /** Another browser tab stores a value (this tab's writes are not counted). */
     put: (k: string, v: string) => void data.set(k, v),
     /** Delivers a window event to the listeners the stores registered. */
@@ -30,6 +32,7 @@ const storage = vi.hoisted(() => {
       listeners.set(type, [...(listeners.get(type) ?? []), fn]);
     },
     removeEventListener: () => {},
+    matchMedia: () => ({ matches: s.wide }),
   };
   return s;
 });
@@ -363,6 +366,70 @@ describe("openTerminalIn", () => {
     expect(s.toolsScope).toMatchObject({ projectId: "p2", workspaceId: "w2" });
     expect(s.pendingTerminalOpen).toMatchObject({ workspaceId: "w2", cwd: "src" });
   });
+
+  it("opens the terminal of the sheet on a narrow screen, where nothing is docked", () => {
+    useUI.setState({ rightTab: "files", terminalDockedBottom: true });
+    useUI.getState().openTerminalIn("w1", "src");
+    expect(useUI.getState().rightTab).toBe("files");
+    storage.wide = false;
+    useUI.getState().openTerminalIn("w1", "src");
+    expect(useUI.getState()).toMatchObject({ rightTab: "terminal", mobileToolsOpen: true });
+    storage.wide = true;
+  });
+});
+
+describe("the tools shown before the one shown now", () => {
+  const ui = () => useUI.getState();
+  const tools = () => [ui().rightTab, ui().toolsBefore];
+  beforeEach(() => useUI.setState({ rightTab: "files", toolsBefore: [], terminalDockedBottom: false }));
+
+  it("are remembered once each, the last one at the end, from wherever a tool is opened", () => {
+    ui().setRightTab("usage");
+    ui().openToolFor("p1", "w1", "surfaces");
+    expect(tools()).toEqual(["surfaces", ["files", "usage"]]);
+    ui().openTool("files", true);
+    ui().openMobileTool("usage");
+    expect(tools()).toEqual(["usage", ["surfaces", "files"]]);
+    // Opening the one that is shown changes nothing.
+    const before = ui().toolsBefore;
+    ui().openTool("usage", false);
+    ui().setRightTab("usage");
+    expect(ui().toolsBefore).toBe(before);
+  });
+
+  it("come back one after the other as the one shown is closed", () => {
+    for (const tab of ["git", "usage", "extensions"] as const) ui().setRightTab(tab);
+    ui().closeTool("extensions");
+    expect(tools()).toEqual(["usage", ["files", "git"]]);
+    ui().closeTool("usage");
+    expect(tools()).toEqual(["git", ["files"]]);
+  });
+
+  it("lose one that is closed while another is shown", () => {
+    for (const tab of ["usage", "extensions", "git"] as const) ui().setRightTab(tab);
+    ui().closeTool("usage");
+    expect(tools()).toEqual(["git", ["files", "extensions"]]);
+    ui().closeTool("git");
+    expect(tools()).toEqual(["extensions", ["files"]]);
+  });
+
+  it("end at the files when there is none left", () => {
+    useUI.setState({ rightTab: "usage" });
+    ui().closeTool("usage");
+    expect(tools()).toEqual(["files", []]);
+  });
+
+  it("show again as the terminal moves to the bottom, and the terminal as it comes back", () => {
+    for (const tab of ["git", "terminal"] as const) ui().setRightTab(tab);
+    ui().toggleTerminalDockedBottom();
+    expect(tools()).toEqual(["git", ["files"]]);
+    ui().toggleTerminalDockedBottom();
+    expect(tools()).toEqual(["terminal", ["files", "git"]]);
+    // Docked while another tool is shown, it is no longer one of those before it either.
+    ui().setRightTab("files");
+    ui().toggleTerminalDockedBottom();
+    expect(tools()).toEqual(["files", ["git"]]);
+  });
 });
 
 describe("the tools' workspace", () => {
@@ -387,7 +454,7 @@ describe("the tools' workspace", () => {
   // What the right sidebar, the docked terminal and the command palette all show.
   const shown = () => resolveToolsWorkspace(toolsWorkspaceInput(useUI.getState())).workspace?.id;
 
-  it("follows the focused session, then the worktree picked in the tools header", () => {
+  it("follows the focused session, then the worktree picked in the tools", () => {
     expect(shown()).toBe("a");
     useUI.getState().pickToolsWorkspace("p1", "b");
     expect(shown()).toBe("b");
@@ -414,6 +481,22 @@ describe("the tools' workspace", () => {
     expect(shown()).toBe("a");
     useUI.getState().runInTerminal("c", "ls");
     expect(useUI.getState().pendingTerminalCommand).toMatchObject({ workspaceId: "c", command: "ls" });
+    expect(shown()).toBe("c");
+  });
+
+  it("go back to the focused session's workspace, from a picked one and from another Project's", () => {
+    useUI.getState().pickToolsWorkspace("p1", "b");
+    useUI.getState().toolsToSession();
+    expect(shown()).toBe("a");
+    useUI.getState().openToolFor("p2", "c", "git");
+    expect(shown()).toBe("c");
+    useUI.getState().toolsToSession();
+    expect(shown()).toBe("a");
+    expect(useUI.getState().rightTab).toBe("git");
+    // Nothing to go back to without one.
+    useUI.setState({ mainView: "overview" });
+    useUI.getState().openToolFor("p2", "c", "git");
+    useUI.getState().toolsToSession();
     expect(shown()).toBe("c");
   });
 
@@ -609,8 +692,6 @@ describe("the screen selection and the list filters", () => {
   });
 
   it("keeps the filters through every change of the screen", () => {
-    // "사이드바에서 보기" asks whether the drawer exists (below the desktop width).
-    (window as unknown as { matchMedia: () => { matches: boolean } }).matchMedia = () => ({ matches: true });
     const ui = useUI.getState();
     const changes: [string, () => void][] = [
       ["전체 프로젝트", () => ui.openOverview()],

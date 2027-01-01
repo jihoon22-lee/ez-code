@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { openPrivateBrowser, registeredProviders } from "./private-browser";
+import { menuEntry, openSessionMenu, sessionMenu } from "./session-page";
 
 // Copy and export on the "Export fixture" sessions that history-test.py
 // imports into every pinned binary: 330 Native rows over four pages, a
@@ -39,11 +40,6 @@ async function openSession(page: Page, key: string) {
   const rich = pane.locator("article").filter({ hasText: "pnpm install" }).last();
   await expect(rich).toBeVisible();
   return { pane, rich };
-}
-
-async function sessionMenu(page: Page, pane: Locator, item: string) {
-  await pane.getByRole("button", { name: "대화 복사·내보내기" }).click();
-  await page.getByRole("menuitem", { name: item, exact: true }).click();
 }
 
 /** Product of the element's and every ancestor's opacity: 1 means visible at rest. */
@@ -235,11 +231,10 @@ test("메시지를 Markdown·텍스트·도구 단계로 복사하고, 질문과
     await expect(bar).toBeHidden();
     await expect(menu).toBeFocused();
 
-    // The labelled "선택" button toggles the mode; "불러온 메시지 모두 선택",
-    // then the hint's whole-conversation copy, assembled across every page.
-    const select = pane.getByRole("button", { name: "선택", exact: true });
-    await select.click();
-    await expect(select).toHaveAttribute("aria-pressed", "true");
+    // The session's menu starts the mode with nothing picked; "불러온 메시지
+    // 모두 선택", then the hint's whole-conversation copy, assembled across
+    // every page.
+    await sessionMenu(pane, "메시지 선택…");
     // In selection mode a right-click on a turn opens the same menu; "메시지 선택…" adds that turn.
     await expect(bar.locator("[data-selection-count]")).toHaveText("메시지를 선택하세요");
     await rich.locator(":scope > div").first().click({ button: "right", position: { x: 200, y: 8 } });
@@ -266,8 +261,7 @@ test("메시지를 Markdown·텍스트·도구 단계로 복사하고, 질문과
     expect(whole).toContain(record.replyError);
     await bar.getByRole("button", { name: "완료" }).click();
     await expect(bar).toBeHidden();
-    await expect(select).toHaveAttribute("aria-pressed", "false");
-    await expect(select).toBeFocused();
+    await expect(pane.getByRole("button", { name: "세션 메뉴", exact: true })).toBeFocused();
 
     // While the Daemon assembles the conversation, a progress toast stays and
     // the session entries are disabled; it then names format and size.
@@ -276,16 +270,16 @@ test("메시지를 Markdown·텍스트·도구 단계로 복사하고, 질문과
       await route.continue();
     });
     await clearClipboard(page);
-    await sessionMenu(page, pane, "대화 전체 복사 (Markdown)");
+    await sessionMenu(pane, "대화 복사·내보내기", "대화 전체 복사 (Markdown)");
     await expect(page.getByText("대화 전체를 불러오는 중…").first()).toBeVisible();
-    await pane.getByRole("button", { name: "대화 복사·내보내기" }).click();
-    await expect(page.getByRole("menuitem", { name: "대화 전체 복사 (Markdown)" })).toHaveAttribute("data-disabled", "");
+    await openSessionMenu(pane);
+    await expect(menuEntry(pane, "대화 복사·내보내기")).toHaveAttribute("data-disabled", "");
     await page.keyboard.press("Escape");
     await expect.poll(() => clipboard(page), { timeout: 20_000 }).toContain(RICH_FENCE);
     await expect(page.getByText(/^대화 전체를 Markdown으로 복사했습니다 · /).first()).toBeVisible();
     await page.unroute("**/export?format=markdown*");
 
-    const [download] = await Promise.all([page.waitForEvent("download"), sessionMenu(page, pane, "Markdown 파일로 내보내기")]);
+    const [download] = await Promise.all([page.waitForEvent("download"), sessionMenu(pane, "대화 복사·내보내기", "Markdown 파일로 내보내기")]);
     expect(download.suggestedFilename()).toMatch(/^Export fixture-\d{8}-\d{4}\.md$/);
     const file = readFileSync((await download.path())!, "utf8");
     expect(file.match(/^## 사용자/gm)).toHaveLength(users);
@@ -299,7 +293,7 @@ test("메시지를 Markdown·텍스트·도구 단계로 복사하고, 질문과
   const list = records(root);
   // The session the loop opened last is the one on screen.
   const lastPane = page.locator(`[data-session-key="${list[list.length - 1].key}"]`);
-  await sessionMenu(page, lastPane, "대화 전체 복사 (Markdown)");
+  await sessionMenu(lastPane, "대화 복사·내보내기", "대화 전체 복사 (Markdown)");
   const ask = page.getByRole("dialog", { name: "긴 대화를 복사할까요?" });
   await expect(ask).toBeVisible();
   await expect(ask).toContainText("MB");
@@ -397,7 +391,7 @@ for (const colorScheme of ["dark", "light"] as const) {
       await copy.tap();
       await expect.poll(() => clipboard(page)).toContain(RICH_FENCE);
 
-      await pane.getByRole("button", { name: "선택", exact: true }).tap();
+      await sessionMenu(pane, "메시지 선택…");
       const bar = pane.locator("[data-selection-bar]");
       await expect(bar).toBeVisible();
       const box = pane.getByRole("checkbox").last();

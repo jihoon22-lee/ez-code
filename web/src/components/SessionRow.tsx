@@ -17,7 +17,7 @@ import { sessionMenu } from "../store/session-menu";
 import { useUI } from "../store/ui-store";
 import { ActionMenu, ContextMenuArea } from "../ui/action-menu";
 import { useIsDesktop } from "../ui/use-is-desktop";
-import { ProgressDot, ProgressLines, StateTime } from "./SessionProgress";
+import { ProgressDot, ProgressLines, StateTime, useStateText } from "./SessionProgress";
 
 export const UNTITLED = "제목 없는 세션";
 
@@ -47,9 +47,11 @@ function useMenu(key: string) {
   return useCallback(() => sessionMenu(key, "overview", isDesktop), [key, isDesktop]);
 }
 
-/** Below the title in a session's menu: its Project and branch, its Provider and model. */
+/** Below the title in a session's menu: what it is at, then its Project and branch, its Provider and model. */
 export function SessionFacts({ sessionKey }: { sessionKey: string }) {
-  return useAppStore((s) => sessionFacts(s.sessionsByKey[sessionKey], s.projects, s.providers));
+  const state = useStateText(sessionKey);
+  const facts = useAppStore((s) => sessionFacts(s.sessionsByKey[sessionKey], s.projects, s.providers));
+  return <><span className="block text-dim">{state}</span>{facts}</>;
 }
 
 /** Why a session at work says nothing of a plan, when its Provider has no tool for one. */

@@ -41,8 +41,11 @@ export function SessionDialogs({ dialog }: { dialog: SessionDialog }) {
   // is typed, and a deleted session goes before the dialog does.
   const [{ session, near }] = useState(() => {
     const { sessionsByKey, listed } = useAppStore.getState();
-    const below = new Set(getSessionForest(listed).descendants(dialog.session).map((d) => d.session.key));
-    return { session: sessionsByKey[dialog.session] as Session | undefined, near: around(dialog.from, dialog.session, below) };
+    const forest = getSessionForest(listed);
+    const below = new Set(forest.descendants(dialog.session).map((d) => d.session.key));
+    // A sub-agent is shown in the tab of the session that sent it.
+    const at = dialog.from === "tab" ? forest.rootOf(dialog.session) : dialog.session;
+    return { session: sessionsByKey[dialog.session] as Session | undefined, near: around(dialog.from, at, below) };
   });
   const deleted = useRef(false);
   if (!session) return null;

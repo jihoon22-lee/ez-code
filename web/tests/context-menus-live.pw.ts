@@ -9,6 +9,7 @@ import { SESSION_CONTROL_TERMS } from "../src/lib/session-control-features";
 import type { Project, StateSnapshot } from "../src/lib/types";
 import { createNativeChild } from "./native-children";
 import { openPrivateBrowser } from "./private-browser";
+import { sessionMenu } from "./session-page";
 import { mainViews } from "./sidebar-page";
 
 // Context menus: right-click, long-press, the visible "…" buttons and the
@@ -247,7 +248,7 @@ for (const scheme of schemes)
   // Diff for the changed file lands in the Git panel.
   await appRow.click({ button: "right", position: { x: 40, y: 8 } });
   await menu().getByRole("menuitem", { name: "Diff 보기" }).click();
-  await expect(panel.getByRole("tab", { name: "Git", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(panel.getByRole("tab", { name: "변경", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(panel.getByText("+export const a = 2;")).toBeVisible();
 
   // Git change row.
@@ -342,7 +343,7 @@ for (const scheme of schemes)
   await row(a).getByRole("button", { name: "서브에이전트 1개 펼치기" }).click();
   await expect(row(kid)).toBeVisible();
   await row(kid).click({ button: "right", position: { x: 60, y: 8 } });
-  expect(await labels()).toEqual(["열기", PANE_TERMS.openBeside, "부모 세션으로 이동", "이름 변경", "세션 분기", CONVERSATION_TERMS.group, SESSION_CONTROL_TERMS.compact, "세션 ID 복사", "세션 영구 삭제"]);
+  expect(await labels()).toEqual(["열기", PANE_TERMS.openBeside, "부모 세션으로 이동", "이름 변경", "세션 분기", "협업", CONVERSATION_TERMS.group, SESSION_CONTROL_TERMS.compact, "세션 ID 복사", "세션 영구 삭제"]);
   await s.shot("sidebar-subagent-menu");
   // The sub-agent's group exports the sub-agent's own conversation.
   await menu().getByRole("menuitem", { name: CONVERSATION_TERMS.group }).hover();
@@ -396,15 +397,14 @@ for (const scheme of schemes)
   expect(sidebarFile.startsWith("# 라우트 검토\n")).toBe(true);
   expect(sidebarFile).toContain("README를 정리해 줘");
 
-  // Open it: the context bar's menu saves the same file (apart from the export time).
+  // Open it: the menu of the line below the tabs saves the same file (apart from the export time).
   await row(a).getByRole("button").filter({ hasText: "라우트 검토" }).click();
   const pane = page.locator(`[data-session-key="${a}"]`);
   const answer = pane.locator("article").last();
   await expect(answer).toContainText("데모 작업을 시작했습니다");
-  await pane.getByRole("button", { name: "대화 복사·내보내기" }).click();
-  const [fromBar] = await Promise.all([page.waitForEvent("download"), menu().getByRole("menuitem", { name: CONVERSATION_TERMS.saveMarkdown }).click()]);
+  const [fromTitle] = await Promise.all([page.waitForEvent("download"), sessionMenu(pane, CONVERSATION_TERMS.group, CONVERSATION_TERMS.saveMarkdown)]);
   const withoutTime = (text: string) => text.replace(/^- 내보낸 시각: .*$/m, "");
-  expect(withoutTime(readFileSync((await fromBar.path())!, "utf8"))).toBe(withoutTime(sidebarFile));
+  expect(withoutTime(readFileSync((await fromTitle.path())!, "utf8"))).toBe(withoutTime(sidebarFile));
 
   // The two saves of the same session leave one toast, not a pile; it is closed for the frames below.
   const toasts = page.getByRole("button", { name: "알림 닫기" });
@@ -571,7 +571,7 @@ for (const scheme of schemes)
   await s.shot("keyboard-file-menu");
   await page.keyboard.press("Escape");
 
-  await panel.getByRole("tab", { name: "Git", exact: true }).click();
+  await panel.getByRole("tab", { name: "변경", exact: true }).click();
   const changeButton = panel.getByRole("button", { name: "notes.txt", exact: true });
   await changeButton.focus();
   await page.keyboard.press("Shift+F10");
@@ -1005,7 +1005,7 @@ test("Git 패널이 다른 작업 경로를 보였다 돌아와도 진행 중인
   const openGit = async (key: string, title: string) => {
     await s.row(key).getByRole("button").filter({ hasText: title }).click();
     if (!(await panel.isVisible())) await page.getByRole("button", { name: "우측 도구", exact: true }).click();
-    await panel.getByRole("tab", { name: "Git", exact: true }).click();
+    await panel.getByRole("tab", { name: "변경", exact: true }).click();
   };
   const push = panel.getByRole("button", { name: "Push", exact: true });
   const commit = panel.getByRole("button", { name: "커밋", exact: true });

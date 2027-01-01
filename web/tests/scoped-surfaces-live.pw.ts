@@ -2,6 +2,7 @@ import { expect, test, type Page, type Response } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { openPrivateBrowser } from "./private-browser";
+import { openTool } from "./session-page";
 
 // The browser half of the panels in scripts/surface-test.py: what agents put
 // in the panels of a Project and of a Workspace, as the user meets them. In
@@ -205,11 +206,11 @@ test("on a phone a panel's form is answered in its writer's timeline, and the pa
   // Answered, the form is a mark at its call that opens the panel.
   await expect(pane.locator(`[data-surface-chip="${shown.approve.id}"]`)).toBeVisible({ timeout: 30_000 });
 
-  // The tools on a phone: a sheet over the conversation, with a Surface tab.
+  // The tools on a phone: a sheet over the conversation, with Surface among them.
   await page.getByRole("navigation", { name: "모바일 하단 탐색" }).getByRole("button", { name: "변경" }).click();
   const sheet = page.locator("div.fixed.inset-0").filter({ has: page.getByRole("button", { name: "우측 도구 닫기" }) });
   await expect(sheet).toBeVisible();
-  await sheet.getByRole("tab", { name: "Surface", exact: true }).click();
+  await openTool(sheet, "Surface");
   const panel = sheet.locator("[data-surfaces-panel]");
   await expect(panel.locator("[data-surface-slot]")).toHaveCount(4);
   await expect(panel.locator('[data-surface-slot="approve"]')).toContainText("완료됨");
