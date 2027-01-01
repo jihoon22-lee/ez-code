@@ -104,7 +104,7 @@ it("never tries an external action and can explicitly decline instead", async ()
 
 it("is titled with its question when it asks a single short one", async () => {
   const ask = (key: string, title: string, description: string, more: object = {}) => ({ key, title, description, type: "string", options: [{ label: "예" }, { label: "아니요" }], ...more });
-  const question = (...fields: AttentionItem["fields"]): AttentionItem => ({ ...form, kind: "question", title: "질문", fields });
+  const question = (...fields: AttentionItem["fields"]): AttentionItem => ({ ...form, question: true, title: "질문", fields });
   const named = () => document.getElementById(get("[data-question-card]").getAttribute("aria-labelledby")!)!.textContent;
 
   await show(question(ask("q0", "간격", "재시도 간격을 늘릴까요?")));
@@ -116,7 +116,7 @@ it("is titled with its question when it asks a single short one", async () => {
   expect(writes()[0].body.answers).toEqual({ q0: "예" });
 
   // How many can be chosen is said all the same.
-  await show(question(ask("q0", "대상", "어디에 적용할까요?", { type: "multiselect", multiple: true })));
+  await show(question(ask("q0", "대상", "어디에 적용할까요?", { type: "multiselect" })));
   expect(named()).toBe("어디에 적용할까요?");
   expect(text()).toContain("여러 개 선택 가능");
 
@@ -125,6 +125,17 @@ it("is titled with its question when it asks a single short one", async () => {
     await show(question(...fields));
     expect(named()).toBe("질문");
     for (const field of fields) expect(text()).toContain(field.description);
+  }
+
+  // The form of an MCP server names its field, and its description only helps to fill it in.
+  await show({ ...form, title: "MCP 서버 ‘통계’의 입력 요청", fields: [ask("days", "기간", "일 단위")] });
+  expect(named()).toBe("MCP 서버 ‘통계’의 입력 요청");
+  expect(text()).toMatch(/기간일 단위/);
+  // What is named like its card, as a Pi extension asks, is not named twice.
+  for (const options of [[{ label: "운영" }, { label: "시험" }], undefined]) {
+    await show({ ...form, title: "어디에 올릴까요?", fields: [{ key: "value", title: "어디에 올릴까요?", description: "", type: "string", required: true, options }] });
+    expect(named()).toBe("어디에 올릴까요?");
+    expect(text()!.split("어디에 올릴까요?")).toHaveLength(2);
   }
 });
 

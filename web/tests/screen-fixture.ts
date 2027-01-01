@@ -112,9 +112,9 @@ export function screenWorld(now: number, features: string[]): ScreenWorld {
       resources: [COMMAND], saveResources: ["go test *"], decisions: ["once", "always", "reject"], fields: [], call: "c5", message: "a2",
     },
     {
-      ...waiting, id: "q_1", native: "q_1", kind: "question", session: notes.key, project: "ez", workspace: notes.workspace, provider: "cc", title: "이번 노트에 성능 수치를 넣을까요?",
-      resources: [], decisions: [],
-      fields: [{ key: "a", title: "이번 노트에 성능 수치를 넣을까요?", type: "string", required: true, options: [{ label: "넣기", value: "y" }, { label: "빼기", value: "n" }] }],
+      ...waiting, id: "q_1", native: "q_1", kind: "form", question: true, session: notes.key, project: "ez", workspace: notes.workspace, provider: "cc", title: "질문",
+      resources: [], decisions: ["answer", "reject"],
+      fields: [{ key: "q0", title: "성능 수치", description: "이번 노트에 성능 수치를 넣을까요?", type: "string", custom: true, options: [{ label: "넣기", value: "넣기" }, { label: "빼기", value: "빼기" }] }],
     },
   ];
 

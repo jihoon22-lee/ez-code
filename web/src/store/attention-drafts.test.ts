@@ -31,18 +31,18 @@ beforeEach(() => {
 
 describe("attention drafts", () => {
   it("keys a draft by session, kind and request ID", () => {
-    expect(attentionDraftKey({ session: "pv~s1", kind: "question", id: "q1" })).toBe("pv~s1|question|q1");
+    expect(attentionDraftKey({ session: "pv~s1", kind: "form", id: "q1" })).toBe("pv~s1|form|q1");
   });
 
   it("gives a card that mounts again the answers typed before it unmounted", () => {
-    const key = "pv~s1|question|q1";
+    const key = "pv~s1|form|q1";
     expect(readAttentionDraft(key)).toBeNull();
     writeAttentionDraft(key, { values: { pick: "b", note: "hi" }, custom: { pick: "직접" } });
     expect(readAttentionDraft(key)).toEqual({ values: { pick: "b", note: "hi" }, custom: { pick: "직접" } });
   });
 
   it("forgets a draft once the reply went through", () => {
-    const key = "pv~s1|question|q1";
+    const key = "pv~s1|form|q1";
     writeAttentionDraft(key, { values: { note: "x" }, custom: {} });
     clearAttentionDraft(key);
     expect(readAttentionDraft(key)).toBeNull();

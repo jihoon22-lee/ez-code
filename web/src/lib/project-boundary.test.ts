@@ -20,7 +20,7 @@ describe("the Project boundary's words", () => {
     expect(isProjectBoundary({ kind: "permission", boundary: "project" })).toBe(true);
     expect(isProjectBoundary({ kind: "permission" })).toBe(false);
     expect(isProjectBoundary({ kind: "permission", boundary: "outside" })).toBe(false);
-    expect(isProjectBoundary({ kind: "question", boundary: "project" })).toBe(false);
+    expect(isProjectBoundary({ kind: "form", boundary: "project" })).toBe(false);
   });
 
   it("counts what a message takes along and names each Project once", () => {

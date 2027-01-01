@@ -588,7 +588,7 @@ export interface AttentionItem {
   call?: string;
   id: string;
   native: string;
-  kind: "permission" | "question" | "form";
+  kind: "permission" | "form";
   title: string;
   resources: string[];
   saveResources?: string[];
@@ -597,6 +597,11 @@ export interface AttentionItem {
   saveScope?: "session" | "provider";
   fields: Record<string, unknown>[];
   decisions: string[];
+  /**
+   * Question: the form is a question of the agent itself. The title of a field
+   * is then a word on its subject, and its description what is asked.
+   */
+  question?: boolean;
   /** Server is the MCP server that asks for input, Prompt what it asks. */
   server?: string;
   prompt?: string;

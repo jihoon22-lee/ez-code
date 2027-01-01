@@ -125,11 +125,50 @@ func TestAQuestionIsShownInItsOwnWordsAtItsCall(t *testing.T) {
 		t.Fatalf("attention list = %+v, %v", items, err)
 	}
 	got := items[0]
-	if got.Title != "질문" || got.Message != "msg_1" || got.Call != "call_1" {
-		t.Errorf("title %q, message %q, call %q", got.Title, got.Message, got.Call)
+	if !got.Question || got.Title != "질문" || got.Message != "msg_1" || got.Call != "call_1" {
+		t.Errorf("question %v, title %q, message %q, call %q", got.Question, got.Title, got.Message, got.Call)
 	}
 	if words := (&inboxEntry{AttentionRequest: got}).question(); words != "How many days should it show?" {
 		t.Errorf("asks %q", words)
+	}
+}
+
+// Claude Code and Codex ask like OpenCode's question tool does. The form of an
+// MCP server names its fields, and is none of the agent's questions.
+func TestOnlyWhatTheAgentAsksIsAQuestion(t *testing.T) {
+	asked := []any{obj{"id": "days", "header": "Period", "question": "How many days should it show?", "options": []any{obj{"label": "30"}}}}
+	claude, codex, server := obj{}, obj{}, obj{}
+	claudeQuestions(obj{"input": obj{"questions": asked}}, claude)
+	codexUserInput(obj{"questions": asked}, codex)
+	claudeElicitation(&claudeCard{}, obj{"mcp_server_name": "stats", "message": "Which period?", "requested_schema": obj{"type": "object",
+		"properties": obj{"days": obj{"type": "string", "title": "Period", "description": "In days"}}}}, server)
+	forms := []obj{claude, codex, server}
+	for i, form := range forms {
+		form["id"], form["sessionID"], form["source"] = fmt.Sprint("form_", i), "ses_1", obj{"type": "tool", "messageID": "msg_1", "id": "call_1"}
+	}
+	p := attentionNativeTestProvider(t, "v2", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/form" {
+			fmt.Fprint(w, `{"data":[]}`)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(obj{"data": forms})
+	})
+	items, err := p.attentionRequests(t.Context())
+	if err != nil || len(items) != len(forms) {
+		t.Fatalf("attention list = %+v, %v", items, err)
+	}
+	for i, want := range []struct {
+		question     bool
+		title, words string
+	}{
+		{true, "질문", "How many days should it show?"},
+		{true, "질문", "How many days should it show?"},
+		{false, "MCP 서버 ‘stats’의 입력 요청", "Which period?"},
+	} {
+		got := items[i]
+		if words := (&inboxEntry{AttentionRequest: got}).question(); got.Question != want.question || got.Title != want.title || words != want.words || got.Call != "call_1" {
+			t.Errorf("%d: question %v, title %q, asks %q, call %q", i, got.Question, got.Title, words, got.Call)
+		}
 	}
 }
 

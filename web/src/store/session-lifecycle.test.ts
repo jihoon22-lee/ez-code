@@ -24,7 +24,7 @@ function keep(key: string) {
   beginPrompt(key, { text: "안녕", payload: { text: "안녕", attachments: [], references: [] }, parts: [], steer: false, command: false, baselineUserIds: [] });
   unsettledAdds.add(key, { id: `add-${key}`, text: "대기", at: 1 });
   writeMemory(key, { references: [{ kind: "file", value: "a.txt" }] });
-  writeAttentionDraft(`${key}|question|q1`, { values: {} } as never);
+  writeAttentionDraft(`${key}|form|q1`, { values: {} } as never);
   progressArrived(key, { state: "working", started: 1 });
 }
 
@@ -35,7 +35,7 @@ function held(key: string): Record<string, boolean> {
     "pending prompts": getPendingPrompts(key).pending.length > 0,
     "unsettled queue adds": unsettledAdds.list(key).length > 0,
     "composer memory": readMemory(key).references.length > 0,
-    "attention answer drafts": readAttentionDraft(`${key}|question|q1`) !== null,
+    "attention answer drafts": readAttentionDraft(`${key}|form|q1`) !== null,
     progress: key in useProgressStore.getState().summaries || key in useProgressStore.getState().places,
   };
 }
@@ -77,7 +77,7 @@ describe("what the page keeps per session", () => {
 
   it("isolates in-memory queues, answers and pending prompts when browser storage is unavailable", () => {
     const key = "pv~a";
-    const req = { session: key, kind: "question" as const, id: "q1" };
+    const req = { session: key, kind: "form" as const, id: "q1" };
     keep(key);
     try {
       selectSessionStores([{ id: "pv", storageScope: "f".repeat(64) }]);

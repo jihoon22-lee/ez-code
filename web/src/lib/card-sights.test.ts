@@ -100,7 +100,7 @@ it("what waits for an answer: requests and drawn forms, the longest wait first",
   const ask = (id: string, kind: AttentionItem["kind"], since: number, message?: string) => ({ id, kind, since, message }) as AttentionItem;
   const form = (id: string, state: GeneratedSurfaceEntry["state"], created: number, message: string) => ({ id, state, created, message }) as GeneratedSurfaceEntry;
   const cards = askedCards(
-    [ask("p", "permission", 30, "m2"), ask("q", "form", 10, "gone"), ask("r", "question", 50)],
+    [ask("p", "permission", 30, "m2"), ask("q", "form", 10, "gone"), ask("r", "form", 50)],
     [form("s", "pending", 20, "m1"), form("t", "ready", 5, "m1"), form("u", "pending", 1, "gone")],
     (id) => id.startsWith("m"),
   );

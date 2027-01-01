@@ -50,11 +50,14 @@ function choiceCount({ minItems = 0, maxItems }: AttentionField): string {
 /** The longest question that can be the title of its card. */
 const TITLE_SIZE = 120;
 
-/** The question of a card that asks a single one, which says more than "질문". */
-function soleQuestion({ kind, fields }: AttentionItem): AttentionField | undefined {
-  const [field, ...others] = kind === "question" ? (fields ?? []) : [];
-  const text = field?.description;
-  return text && others.length === 0 && text.length <= TITLE_SIZE && !text.includes("\n") ? field : undefined;
+/** The only field of a request, when the title of the card is all that has to be said of it. */
+function titledField({ question, title, fields }: AttentionItem): { field: AttentionField; title: string; about?: string } | undefined {
+  const [field, ...others] = fields ?? [];
+  if (!field || others.length > 0) return undefined;
+  const asked = field.description;
+  // An extension of Pi names its only field like the whole request.
+  if (!question) return field.title === title && !asked ? { field, title } : undefined;
+  return asked && asked.length <= TITLE_SIZE && !asked.includes("\n") ? { field, title: asked, about: field.title } : undefined;
 }
 
 /** What is asked for in a field. The title of a question is no more than a word on its subject. */
@@ -124,7 +127,7 @@ export function AttentionCard(props: ApprovalProps) {
 function QuestionCard({ item, inline, onOpenSession }: ApprovalProps) {
   const { t } = useT();
   const titleId = useId();
-  const sole = soleQuestion(item);
+  const titled = titledField(item);
 
   // What was typed lives in attention-drafts, not only here: this card
   // unmounts when it scrolls out of the list, when the session changes and
@@ -183,7 +186,7 @@ function QuestionCard({ item, inline, onOpenSession }: ApprovalProps) {
       if (field.type === "external") continue;
       let val = values[field.key];
       const custom = field.custom ? customInput[field.key]?.trim() : undefined;
-      if (field.type === "multiselect" || field.multiple) {
+      if (field.type === "multiselect") {
         const list = Array.isArray(val) ? [...(val as string[])] : [];
         if (custom && !list.includes(custom)) list.push(custom);
         if (list.length > 0 || field.required) {
@@ -219,8 +222,8 @@ function QuestionCard({ item, inline, onOpenSession }: ApprovalProps) {
         item={item}
         inline={inline}
         titleId={titleId}
-        title={sole?.description ?? (item.title || "에이전트 질문")}
-        does={sole?.title}
+        title={titled?.title ?? (item.title || "에이전트 질문")}
+        does={titled?.about}
         onOpenSession={onOpenSession}
       />
       {item.prompt && <RequestText parts={[item.prompt]} prose />}
@@ -242,7 +245,7 @@ function QuestionCard({ item, inline, onOpenSession }: ApprovalProps) {
             }
 
             const current = values[field.key];
-            const isMulti = field.type === "multiselect" || field.multiple;
+            const isMulti = field.type === "multiselect";
 
             if (field.type === "boolean") {
               return (
@@ -261,8 +264,8 @@ function QuestionCard({ item, inline, onOpenSession }: ApprovalProps) {
             if (field.options && field.options.length > 0) {
               return (
                 <div key={field.key} className="space-y-1.5">
-                  {field !== sole
-                    ? <FieldHead field={field} question={item.kind === "question"} count={isMulti ? choiceCount(field) : undefined} />
+                  {field !== titled?.field
+                    ? <FieldHead field={field} question={item.question} count={isMulti ? choiceCount(field) : undefined} />
                     : isMulti && <div className="text-12 text-dim">{choiceCount(field)}</div>}
                   <div className="-mx-2.5 space-y-0.5">
                     {field.options.map((opt) => {
@@ -275,7 +278,7 @@ function QuestionCard({ item, inline, onOpenSession }: ApprovalProps) {
                           key={optVal}
                           label={opt.label}
                           description={opt.description}
-                          several={Boolean(isMulti)}
+                          several={isMulti}
                           selected={selected}
                           onSelect={() => {
                             editValues((prev) => {
@@ -308,7 +311,7 @@ function QuestionCard({ item, inline, onOpenSession }: ApprovalProps) {
 
             return (
               <div key={field.key} className="space-y-1.5">
-                {field !== sole && <FieldHead field={field} question={item.kind === "question"} />}
+                {field !== titled?.field && <FieldHead field={field} question={item.question} />}
                 <Input
                   size="32"
                   aria-label={field.title}

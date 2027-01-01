@@ -355,7 +355,7 @@ func claudeQuestions(r, payload obj) func(pendingAttentionAnswer) obj {
 		}
 		fields = append(fields, field)
 	}
-	payload["title"], payload["fields"] = "Claude Code의 질문", fields
+	payload["metadata"], payload["fields"] = obj{"kind": "question"}, fields
 	return func(answer pendingAttentionAnswer) obj {
 		if answer.Action != "submit" {
 			return claudeDeny("사용자가 질문에 답하지 않았습니다.")

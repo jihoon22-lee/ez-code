@@ -310,7 +310,7 @@ describe("a read of the attention list that fails", () => {
     let fail = 2;
     const fetch = vi.fn(async (_url: string) => {
       if (fail-- > 0) throw new TypeError("Failed to fetch");
-      return json({ items: [{ id: "q1", session: "pv~s1", kind: "question" }] });
+      return json({ items: [{ id: "q1", session: "pv~s1", kind: "form" }] });
     });
     vi.stubGlobal("fetch", fetch);
     await useAppStore.getState().refreshAttention();
@@ -321,7 +321,7 @@ describe("a read of the attention list that fails", () => {
     expect(attentionCalls(fetch)).toBe(2);
     await vi.advanceTimersByTimeAsync(ATTENTION_RETRY_MS[1]);
     expect(attentionCalls(fetch)).toBe(3);
-    expect(useAppStore.getState().attention).toEqual([{ id: "q1", session: "pv~s1", kind: "question" }]);
+    expect(useAppStore.getState().attention).toEqual([{ id: "q1", session: "pv~s1", kind: "form" }]);
     // It answered: nothing is planned any more, and the next failure starts with the short wait.
     await vi.advanceTimersByTimeAsync(60_000);
     expect(attentionCalls(fetch)).toBe(3);
