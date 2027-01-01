@@ -50,7 +50,7 @@ async function openSession(page: Page, key: string) {
 async function openNewSession(page: Page, project: Project) {
   const draft = page.getByRole("textbox", { name: "새 세션 첫 프롬프트" });
   // The Project's row (its meta counts workspaces), not a session named after it.
-  await pick(page, project.name, (p) => p.locator("[cmdk-item]").filter({ hasText: project.name }).filter({ hasText: "개 워크스페이스" }).first(), draft);
+  await pick(page, project.name, (p) => p.locator("[cmdk-item]").filter({ hasText: project.name }).filter({ hasText: /작업 경로 \d+개/ }).first(), draft);
   return draft;
 }
 

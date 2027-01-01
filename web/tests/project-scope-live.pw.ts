@@ -153,7 +153,7 @@ test("what the user allows for another Project, a transfer and the settings", as
   // taken back there. (A change of size lays the session out again, which
   // closes the list: it is opened at each.)
   pane = await openSession(page, earlier.title, earlier.key);
-  const list = page.getByRole("dialog", { name: "이 세션에서 허용한 Project 경계" });
+  const list = page.getByRole("dialog", { name: "이전 방식의 허용" });
   const showGrants = async () => {
     await openSessionMenu(pane);
     await menuEntry(pane, "이전 방식의 허용 1개").click({ timeout: 30_000 });
