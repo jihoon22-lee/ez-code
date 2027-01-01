@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"ez-code/internal/progress"
 	"ez-code/internal/tasks"
 )
 
@@ -92,12 +93,34 @@ func (c *scheduler) excused(ctx context.Context, sc schedule, due int64) *schedu
 	if !repeats {
 		return nil
 	}
-	for _, key := range sessions {
-		if run, _, ok := c.s.runOf(key, time.Now().UnixMilli()); ok && run.Working || c.s.isChecked(key) {
-			return passedRun("세션이 아직 실행 중이라 건너뛰었습니다.")
+	return c.s.inTheWay(sessions)
+}
+
+// inTheWay is why a run is left out for one of these sessions, and for which,
+// or nil when all of them are through. One that waits for an answer comes
+// first: nothing goes on there before the user has given it.
+func (s *State) inTheWay(stored []string) (out *scheduleOutcome) {
+	now := time.Now().UnixMilli()
+	for _, session := range stored {
+		if run, _, ok := s.runOf(session, now); !(ok && run.Working) && !s.isChecked(session) {
+			continue
+		}
+		s.mu.Lock()
+		key, _ := s.activeKey(session)
+		r := s.progress[key]
+		asks := r != nil && s.summary(s.sessions[key], r, now).State == progress.Reply
+		s.mu.Unlock()
+		if asks {
+			out = passedRun("세션이 응답을 기다리고 있어 건너뛰었습니다.")
+			out.session = key
+			return out
+		}
+		if out == nil {
+			out = passedRun("세션이 아직 실행 중이라 건너뛰었습니다.")
+			out.session = key
 		}
 	}
-	return nil
+	return out
 }
 
 // refusedRun is what became of a run that could not be queued.

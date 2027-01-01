@@ -255,7 +255,9 @@ test.describe("예약", () => {
     const one = card(firstName);
     await expect(one).toBeVisible({ timeout: 15_000 });
     await expect(field(one, "repeat")).toHaveText(`매일 ${time}`);
-    await expect(field(one, "target")).toHaveText(`세션 · ${first.title}`);
+    await expect(field(one, "target")).toHaveText(/^기존 세션 · /);
+    await expect(field(one, "session")).toContainText(first.title);
+    await expect(field(one, "last-session")).toHaveCount(0);
     await expect(field(one, "next").locator("time")).toBeVisible();
     await expect(field(one, "last")).toHaveText("아직 실행하지 않음");
     await shot(page, "schedule-list-desktop");
@@ -341,7 +343,7 @@ test.describe("예약", () => {
     const two = card(secondName);
     await expect(two).toBeVisible({ timeout: 15_000 });
     await expect(field(two, "repeat")).toHaveText(`매일 ${time}`);
-    await expect(field(two, "target")).toHaveText(`세션 · ${second.title}`);
+    await expect(field(two, "session")).toContainText(second.title);
     await expect(list.getByRole("listitem")).toHaveCount(2);
 
     // A phone: one column, nothing wider than the screen.
@@ -446,7 +448,7 @@ test.describe("예약", () => {
     await fixSave.click();
     await expect(fix).toHaveCount(0, { timeout: 15_000 });
     await expect(field(noticed, "attention")).toHaveCount(0, { timeout: 15_000 });
-    await expect(field(noticed, "target")).toHaveText(`세션 · ${first.title}`);
+    await expect(field(noticed, "session")).toContainText(first.title);
     await page.setViewportSize({ width: 1440, height: 900 });
     await expect(bell).toHaveAccessibleName("응답 필요 (0건)", { timeout: 15_000 });
     await removeSchedule(page, base, noticeId);

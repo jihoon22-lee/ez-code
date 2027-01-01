@@ -1476,6 +1476,7 @@ export interface Schedule {
   lastAt: number;
   lastStatus: ScheduleStatus;
   lastDetail: string;
+  /** of the last result; without one, where the last message went (see show) */
   lastSession: string;
   /**
    * Task is the ID of the task that every run works on, and Text is then what

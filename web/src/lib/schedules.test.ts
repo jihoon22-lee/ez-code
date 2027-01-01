@@ -141,8 +141,8 @@ describe("labels", () => {
     expect(scheduleName(forTask, { number: 12, title: "토큰 만료" })).toBe("#12 토큰 만료");
     expect(scheduleName(forTask)).toBe("작업 맡기기");
     expect(scheduleName({ ...forTask, title: "아침 점검" }, { number: 12, title: "토큰 만료" })).toBe("아침 점검");
-    expect(targetText(schedule(), { sessionTitle: "결제 리팩터링" })).toBe("세션 · 결제 리팩터링");
-    expect(targetText(schedule(), {})).toBe("세션 · 목록에 없는 세션");
+    expect(targetText(schedule(), { sessionListed: true, projectName: "ez-code", workspaceName: "main" })).toBe("기존 세션 · ez-code · main");
+    expect(targetText(schedule(), { projectName: "ez-code" })).toBe("목록에 없는 세션 · ez-code");
     expect(targetText(schedule({ session: "", model: "fixture/local" }), { projectName: "ez-code", workspaceName: "main" })).toBe("새 세션 · ez-code · main · fixture/local");
     expect(targetText(schedule({ session: "", model: "fixture/local", variant: "high", worktree: true }), { projectName: "ez-code", workspaceName: "main" })).toBe(
       "새 Worktree의 새 세션 · ez-code · main · fixture/local · high",

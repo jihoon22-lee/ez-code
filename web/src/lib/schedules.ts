@@ -503,16 +503,16 @@ export function toggleDay(days: number, weekday: number): number {
 }
 
 export interface TargetNames {
-  /** The target session's title, when the session is listed. */
-  sessionTitle?: string;
+  /** Whether the page knows the target session, whose name the card then has. */
+  sessionListed?: boolean;
   projectName?: string;
   workspaceName?: string;
   /** Of the role its new sessions get. */
   roleName?: string;
 }
 
-/** "세션 · 결제 리팩터링" or "새 세션 · ez-code · main · fixture/local". */
+/** Where the runs go: "기존 세션 · ez-code · main" or "새 세션 · ez-code · main · fixture/local". */
 export function targetText(sc: Pick<Schedule, "session" | "model" | "variant" | "project" | "worktree">, names: TargetNames): string {
-  if (sc.session) return `세션 · ${names.sessionTitle ?? "목록에 없는 세션"}`;
+  if (sc.session) return [names.sessionListed ? "기존 세션" : "목록에 없는 세션", names.projectName ?? sc.project, names.workspaceName].filter(Boolean).join(" · ");
   return [sc.worktree ? "새 Worktree의 새 세션" : "새 세션", names.projectName ?? sc.project, names.workspaceName, sc.model, sc.variant, names.roleName && `역할 ${names.roleName}`].filter(Boolean).join(" · ");
 }

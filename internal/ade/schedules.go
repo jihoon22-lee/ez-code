@@ -139,7 +139,7 @@ type schedule struct {
 	LastAt      int64          `json:"lastAt"`
 	LastStatus  scheduleStatus `json:"lastStatus"`
 	LastDetail  string         `json:"lastDetail"`
-	LastSession string         `json:"lastSession"`
+	LastSession string         `json:"lastSession"` // of the last result; without one, where the last message went (see show)
 	// Task is the ID of the task that every run works on, and Text is then what
 	// the user adds to it.
 	Task     string `json:"task,omitempty"`
@@ -373,7 +373,8 @@ type scheduleOutcome struct {
 	status scheduleStatus
 	detail string
 	// The session the prompt was queued for; for a run that stays due, the
-	// session an attempt at it opened.
+	// session an attempt at it opened; for one that is left out, the session
+	// that is still at work.
 	session string
 	disable bool // the schedule cannot run as it is: turn it off
 	code    int  // the status "지금 실행" answers with when not queued
@@ -1205,12 +1206,12 @@ func (c *scheduler) settle(ctx context.Context, sc schedule, due int64, out sche
 			next, enabled = 0, false
 		}
 		old, other := sc.dueColumns(next)
-		_, err = c.db.ExecContext(ctx, "UPDATE prompt_schedules SET next=?,due=?,enabled=?,last_at=?,last_status=?,last_detail=?,last_session='' WHERE id=? AND enabled=1 AND "+scheduleDue+"=?",
-			old, other, enabled, at, out.status, out.detail, sc.ID, due)
+		_, err = c.db.ExecContext(ctx, "UPDATE prompt_schedules SET next=?,due=?,enabled=?,last_at=?,last_status=?,last_detail=?,last_session=? WHERE id=? AND enabled=1 AND "+scheduleDue+"=?",
+			old, other, enabled, at, out.status, out.detail, out.session, sc.ID, due)
 	case out.disable:
-		_, err = c.db.ExecContext(ctx, "UPDATE prompt_schedules SET next=0,due=0,enabled=0,last_at=?,last_status=?,last_detail=?,last_session='' WHERE id=?", at, out.status, out.detail, sc.ID)
+		_, err = c.db.ExecContext(ctx, "UPDATE prompt_schedules SET next=0,due=0,enabled=0,last_at=?,last_status=?,last_detail=?,last_session=? WHERE id=?", at, out.status, out.detail, out.session, sc.ID)
 	default:
-		_, err = c.db.ExecContext(ctx, "UPDATE prompt_schedules SET last_at=?,last_status=?,last_detail=?,last_session='' WHERE id=?", at, out.status, out.detail, sc.ID)
+		_, err = c.db.ExecContext(ctx, "UPDATE prompt_schedules SET last_at=?,last_status=?,last_detail=?,last_session=? WHERE id=?", at, out.status, out.detail, out.session, sc.ID)
 	}
 	if err != nil {
 		return
@@ -1384,7 +1385,23 @@ type scheduleList struct {
 	Schedules []schedule `json:"schedules"`
 }
 
-// list answers with every schedule and its notice, and the Daemon's time
+// show adds to a schedule what the API tells of it and its row does not hold:
+// its notice, and the session that its last message went to when its last
+// result has none. A run that was missed, left out or failed takes nothing away
+// from the work of the one before.
+func (c *scheduler) show(sc *schedule) {
+	sc.Attention = c.noticeOf(sc.ID)
+	if sc.LastSession != "" || sc.ran == "" {
+		return
+	}
+	c.s.mu.Lock()
+	defer c.s.mu.Unlock()
+	if key, active := c.s.activeKey(sc.ran); active {
+		sc.LastSession = key
+	}
+}
+
+// list answers with every schedule as show has it, and the Daemon's time
 // zone and clock: times of day are the Daemon's, due times are instants.
 func (c *scheduler) list(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -1394,7 +1411,7 @@ func (c *scheduler) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for i := range rows {
-		rows[i].Attention = c.noticeOf(rows[i].ID)
+		c.show(&rows[i])
 	}
 	now := c.now()
 	_, offset := now.In(c.loc).Zone()
@@ -1733,7 +1750,7 @@ func (c *scheduler) update(w http.ResponseWriter, r *http.Request) {
 	c.poke()
 	// A notice stays with a schedule that still points where it did.
 	c.scheduleChanged(sc.ID, target)
-	sc.Attention = c.noticeOf(sc.ID)
+	c.show(&sc)
 	writeJSON(w, sc)
 }
 
@@ -1801,5 +1818,6 @@ func (c *scheduler) runNow(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		fresh = sc
 	}
+	c.show(&fresh)
 	writeJSON(w, obj{"schedule": fresh, "session": out.session})
 }

@@ -1,6 +1,8 @@
-// Starting a session, in the built app: making a Worktree for it takes a while,
-// and the user may look at something else meanwhile.
+// Starting work, in the built app: making a Worktree for a session takes a while,
+// and the user may look at something else meanwhile; a schedule leads to the
+// session it last worked in.
 import { expect, test, type Browser, type Page, type Request } from "@playwright/test";
+import type { Schedule } from "../src/lib/schedules";
 import type { Session } from "../src/lib/types";
 import { hitOverlaps } from "./hit-overlaps";
 import { screenReply, screenWorld, type ScreenWorld } from "./screen-fixture";
@@ -37,6 +39,19 @@ async function open(browser: Browser, world: ScreenWorld, phone = false) {
   });
   return { ...opened, asked };
 }
+
+/** What lies outside the screen, or makes the page scroll sideways. */
+const outside = (page: Page) => page.evaluate(() => {
+  const controls = document.querySelector('[role="main"]')!.querySelectorAll("button, select, input, textarea");
+  if (!controls.length) return ["no controls"];
+  return [
+    document.documentElement.scrollWidth > innerWidth ? "the page scrolls sideways" : "",
+    ...Array.from(controls, (el) => {
+      const { left, right } = el.getBoundingClientRect();
+      return left < 0 || right > innerWidth ? `${el.getAttribute("aria-label") ?? el.textContent}: ${left}–${right}` : "";
+    }),
+  ].filter(Boolean);
+});
 
 const field = (page: Page) => page.getByRole("textbox", { name: "새 세션 첫 프롬프트" });
 const own = (page: Page) => page.getByRole("checkbox", { name: "새 Worktree에서 시작" });
@@ -132,14 +147,7 @@ for (const width of [390, 320]) {
     await start(page);
     await own(page).check();
     await field(page).fill(TEXT);
-    const outside = () => page.evaluate(() => [
-      document.documentElement.scrollWidth > innerWidth ? "the page scrolls sideways" : "",
-      ...Array.from(document.querySelectorAll("main button, main select, main input, main textarea"), (el) => {
-        const { left, right } = el.getBoundingClientRect();
-        return left < 0 || right > innerWidth ? `${el.getAttribute("aria-label") ?? el.textContent}: ${left}–${right}` : "";
-      }),
-    ].filter(Boolean));
-    expect(await outside()).toEqual([]);
+    expect(await outside(page)).toEqual([]);
     expect(await hitOverlaps(page)).toEqual([]);
 
     const go = page.getByRole("button", { name: "세션 시작 및 전송" });
@@ -156,5 +164,68 @@ for (const width of [390, 320]) {
     await go.tap();
     await expect(making(page)).toBeVisible();
     expect(asked[1].body.requestId).not.toBe(asked[0].body.requestId);
+  });
+}
+
+/** Schedules of the world: one with a session of its own, one that gives a task to new sessions, one whose session is gone. */
+function schedules(world: ScreenWorld, now: number): Schedule[] {
+  const { sessions } = world.snapshot;
+  const own = sessions.find((s) => s.key === world.focus)!;
+  const other = sessions.find((s) => world.snapshot.progress[s.key]?.state === "working" && s.project === own.project && s.key !== own.key) ?? sessions.find((s) => s.key !== own.key)!;
+  const task = world.work.find((p) => p.project === own.project)!.tasks[0];
+  const base: Schedule = {
+    id: "sch_1", project: own.project, workspace: own.workspace, session: own.key, provider: "", agent: "", model: "", title: "아침마다 시험을 돌리고 결과를 정리하는 아주 긴 이름의 예약",
+    text: "밤새 바뀐 것을 확인해 줘", repeat: "weekly", days: 62, minute: 540, at: 0, enabled: true, next: now + 86_400_000, created: 1, updated: 1,
+    lastAt: now - 3_600_000, lastStatus: "passed", lastDetail: "세션이 응답을 기다리고 있어 건너뛰었습니다.", lastSession: own.key,
+  };
+  return [
+    base,
+    { ...base, id: "sch_2", session: "", provider: "oc", model: "anthropic/claude-sonnet-4-5", agent: "build", title: "", text: "", task: task.id, worktree: true, repeat: "interval", every: 90, maxRuns: 10, runs: 3, lastStatus: "queued", lastDetail: "", lastSession: other.key },
+    { ...base, id: "sch_3", session: "oc~ses_gone", title: "지워진 세션의 예약", repeat: "daily", enabled: false, next: 0, lastStatus: "failed", lastDetail: "대상 세션을 찾을 수 없습니다.", lastSession: "", attention: { code: "deleted", message: "대상 세션이 삭제되었습니다." } },
+  ];
+}
+
+for (const size of ["desktop", 390, 320] as const) {
+  test(`예약 카드(${size}): 마지막 세션이 지금 무엇을 하는지 보이고, 누르면 그 세션이 열린다`, async ({ browser }) => {
+    const now = Date.now();
+    const world = screenWorld(now, daemonFeatures());
+    for (const s of world.snapshot.sessions) s.title += ", 그리고 그 밖에 함께 고칠 것들을 모두 적은 긴 제목";
+    const { page, shot, tell } = await openScreen(browser, world, {
+      phone: size !== "desktop", ready: "메시지 보내기",
+      reply: (request, url) => {
+        if (request.method() !== "GET") return undefined;
+        const path = decodeURIComponent(url.pathname);
+        if (path === "/api/schedules") return { timezone: "Asia/Seoul", offset: 540, now, schedules: schedules(world, now) };
+        const key = /^\/api\/sessions\/([^/]+)\//.exec(path)?.[1];
+        return key && key !== world.focus ? screenReply(world, new URL(path.replace(key, world.focus) + url.search, url)) : undefined;
+      },
+    });
+    if (size === "desktop") {
+      await page.getByRole("navigation", { name: "핵심 보기" }).getByRole("button", { name: "예약", exact: true }).click();
+    } else {
+      await page.setViewportSize({ width: size, height: 844 });
+      await page.getByRole("navigation", { name: "모바일 하단 탐색" }).getByRole("button", { name: "세션", exact: true }).tap();
+      await page.getByRole("button", { name: "예약", exact: true }).tap();
+    }
+    const cards = page.getByRole("list", { name: "예약 목록" }).getByRole("listitem");
+    await expect(cards).toHaveCount(3);
+    await shot(`schedules-${size}`);
+    expect(await outside(page)).toEqual([]);
+    if (size !== "desktop") expect(await hitOverlaps(page, '[role="main"]')).toEqual([]);
+
+    const [own, , gone] = schedules(world, now);
+    const line = cards.first().locator('[data-schedule-field="session"]');
+    await expect(line).toContainText("응답 필요");
+    await expect(cards.first().locator('[data-schedule-field="last"]')).toContainText("응답을 기다리고 있어 건너뛰었습니다.");
+    await expect(cards.first().locator('[data-schedule-field="last-session"]')).toHaveCount(0);
+    await expect(cards.last().locator('[data-schedule-field="session"]')).toHaveCount(0);
+    await expect(cards.last()).toContainText(gone.attention!.message);
+    await tell(["progress", { key: own.session, summary: { state: "working", started: now } }]);
+    await expect(line).toContainText("실행 중");
+
+    const last = schedules(world, now)[1].lastSession;
+    await cards.nth(1).locator('[data-schedule-field="last-session"] button').click();
+    await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("ez-code-ui-v5")!).state.layout.left.active)).toBe(last);
+    await expect(page.locator("[data-conversation-history]")).toBeVisible();
   });
 }
