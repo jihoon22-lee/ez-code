@@ -53,6 +53,7 @@ type providerControl struct {
 	// (see reconciledLocked). All under State.mu.
 	streams, reconciled uint64
 	streamed            *Provider
+	connected           int64 // when the latest of them began, in Unix ms; a run can have begun unheard before
 }
 type confirmation struct {
 	token, action, epoch, signature string

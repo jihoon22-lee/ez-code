@@ -136,6 +136,159 @@ func TestAListThatStillNamesAnEndedRun(t *testing.T) {
 	}
 }
 
+// An agent can be done before the list that names it for the first time has
+// been taken in. OpenCode still names it as active then, and for a while after.
+// It is listed at once, as one that is done, and another list is read.
+func TestAnAgentThatEndsWhileItIsListedFirst(t *testing.T) {
+	for _, test := range []struct {
+		what, told, want string
+		ago              int64 // when it ended, as the event says
+		gap              bool  // in the stream, since
+	}{
+		{"done", "completed", "succeeded", 0, false},
+		{"stopped", "cancelled", "interrupted", 0, false},
+		{"failed", "error", "failed", 0, false},
+		// Then only the list counts.
+		{"long ago", "completed", "running", 2 * progressListLag, false},
+		{"before a gap in the stream", "completed", "running", 0, true},
+	} {
+		t.Run(test.what, func(t *testing.T) {
+			s, dir := newState(), t.TempDir()
+			ws := Workspace{ID: "ws", Directory: dir}
+			s.projects["project"] = Project{ID: "project", Directory: dir, Workspaces: []Workspace{ws}}
+			place := obj{"directory": dir}
+			rows := []obj{{"id": "ses_child", "title": "Look", "parentID": "ses_one", "location": place}, {"id": "ses_one", "title": "One", "location": place}}
+			while := func() {}
+			native := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/session":
+					writeJSON(w, obj{"data": rows})
+				case "/api/session/active":
+					while()
+					writeJSON(w, obj{"data": obj{"ses_child": obj{"type": "running"}}})
+				default:
+					writeJSON(w, obj{"data": []obj{}})
+				}
+			}))
+			defer native.Close()
+			p := &Provider{Config: Config{ID: "v2", Protocol: "v2"}, address: native.URL, client: native.Client(), refreshRequests: make(chan *Provider, 8)}
+			s.providers[p.ID], s.controls = p, map[string]*providerControl{p.ID: {config: p.Config, lifecycle: "running"}}
+			bound := p.inWorkspace("project", ws)
+			s.save(bound, rows[1], "idle", nil)
+			job := func(status string) {
+				s.nativeEvent(t.Context(), bound, obj{"type": "experimental.job.updated", "created": float64(time.Now().UnixMilli()),
+					"data": obj{"info": obj{"id": "ses_child", "kind": "subagent", "sessionID": "ses_one", "childSessionID": "ses_child", "status": status,
+						"time": obj{"completed": float64(time.Now().UnixMilli() - test.ago)}}}})
+			}
+			s.nativeEvent(t.Context(), bound, obj{"type": "session.execution.started", "data": obj{"sessionID": "ses_one"}})
+			job("running")
+
+			while = func() {
+				if job(test.told); test.gap {
+					s.streamConnected(p)
+				}
+			}
+			for more, scope := 1, bound; more >= 0; more-- {
+				if err := s.refreshScope(t.Context(), scope, false); err != nil {
+					t.Fatal(err)
+				}
+				row := s.sessions["v2~ses_child"]
+				if row.Status != test.want || row.ParentNative != "ses_one" || row.Attention.Known != (more == 0) || len(p.refreshRequests) != more {
+					t.Errorf("listed as %+v, and %d more are asked for instead of %d", row, len(p.refreshRequests), more)
+				}
+				agents := s.summary(s.sessions["v2~ses_one"], s.progress["v2~ses_one"], time.Now().UnixMilli()).Agents
+				if working := test.want == "running"; (agents.Running == 1) != working || agents.Running+agents.Done+agents.Failed > 1 {
+					t.Errorf("its session counts %+v", agents)
+				}
+				if while = func() {}; more > 0 && len(p.refreshRequests) > 0 {
+					scope = <-p.refreshRequests
+				}
+			}
+
+			// It is known now and given more to do. What it tells of itself counts
+			// more than what the one above knows.
+			s.nativeEvent(t.Context(), bound, obj{"type": "session.execution.started", "data": obj{"sessionID": "ses_child"}})
+			job("completed")
+			if err := s.refreshScope(t.Context(), bound, false); err != nil {
+				t.Fatal(err)
+			}
+			if row := s.sessions["v2~ses_child"]; row.Status != "running" {
+				t.Errorf("at work again it is listed as %+v", row)
+			}
+		})
+	}
+}
+
+// The stream tells something of a new session while it is listed for the first
+// time. Only a list makes it known, so it is taken from this one all the same,
+// unless it is gone. What it asks is read again.
+func TestASessionThatChangesWhileItIsListedFirst(t *testing.T) {
+	for _, test := range []struct {
+		told   []string
+		listed bool
+	}{
+		{[]string{"session.created"}, true},
+		{[]string{"permission.asked"}, true},
+		{[]string{"permission.asked", "permission.replied"}, true},
+		{[]string{"session.renamed"}, true},
+		{[]string{"session.deleted"}, false},
+		{[]string{"session.deleted", "permission.replied"}, false},
+	} {
+		t.Run(strings.Join(test.told, " "), func(t *testing.T) {
+			s, dir := newState(), t.TempDir()
+			ws := Workspace{ID: "ws", Directory: dir}
+			s.projects["project"] = Project{ID: "project", Directory: dir, Workspaces: []Workspace{ws}}
+			while, asks := func() {}, []obj{}
+			native := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/session":
+					writeJSON(w, obj{"data": []obj{{"id": "ses_new", "title": "New", "parentID": "ses_above", "location": obj{"directory": dir}}}})
+				case "/api/session/active":
+					writeJSON(w, obj{"data": obj{"ses_new": obj{"type": "running"}}})
+				case "/api/permission/request":
+					writeJSON(w, obj{"data": asks})
+					while()
+				default:
+					writeJSON(w, obj{"data": []obj{}})
+				}
+			}))
+			defer native.Close()
+			p := &Provider{Config: Config{ID: "v2", Protocol: "v2"}, address: native.URL, client: native.Client(), refreshRequests: make(chan *Provider, 8)}
+			s.providers[p.ID], s.controls = p, map[string]*providerControl{p.ID: {config: p.Config, lifecycle: "running"}}
+			bound := p.inWorkspace("project", ws)
+
+			while = func() {
+				for _, told := range test.told {
+					if s.nativeEvent(t.Context(), bound, obj{"type": told, "location": obj{"directory": dir}, "data": obj{"sessionID": "ses_new"}}) == nil {
+						t.Errorf("%s does not have the folder read again", told)
+					}
+				}
+			}
+			if err := s.refreshScope(t.Context(), bound, false); err != nil {
+				t.Fatal(err)
+			}
+			row, listed := s.sessions["v2~ses_new"]
+			if listed != test.listed || listed && (row.Status != "running" || row.ParentNative != "ses_above" || row.Attention.Known) {
+				t.Fatalf("listed: %t, as %+v", listed, row)
+			}
+			if asked := len(p.refreshRequests) == 1; asked != test.listed {
+				t.Errorf("%d more lists are asked for", len(p.refreshRequests))
+			}
+			if !test.listed {
+				return
+			}
+
+			while, asks = func() {}, []obj{{"id": "per_one", "sessionID": "ses_new", "action": "bash", "resources": []string{"ls"}}}
+			if err := s.refreshScope(t.Context(), bound, false); err != nil {
+				t.Fatal(err)
+			}
+			if row = s.sessions["v2~ses_new"]; !row.Attention.Known || row.Attention.Permissions != 1 || len(s.inbox) != 1 {
+				t.Errorf("then listed as %+v, with %d requests to answer", row, len(s.inbox))
+			}
+		})
+	}
+}
+
 func TestProviderMonitorDeliversTextWhileTargetedRefreshWaits(t *testing.T) {
 	s := newState()
 	first := Workspace{ID: "first", Directory: t.TempDir()}

@@ -166,8 +166,13 @@ func TestACheckAndItsTask(t *testing.T) {
 	if passed.Run.State != commands.Passed || passed.Output != "baseline\n" || passed.Cut || len(passed.Run.Head) != 40 || len(passed.Run.Tree) != 40 {
 		t.Fatalf("%+v", passed)
 	}
-	if got := f.told(t, passed.Run.ID); !slices.Equal(got, []string{"waiting", "running", "passed"}) {
-		t.Errorf("told %q", got)
+	var told []string // the browsers hear of it after it is stored
+	f.until(t, "news of the end of the check", func() bool {
+		told = f.told(t, passed.Run.ID)
+		return slices.Contains(told, commands.Passed)
+	})
+	if !slices.Equal(told, []string{"waiting", "running", "passed"}) {
+		t.Errorf("told %q", told)
 	}
 	if err := os.WriteFile(filepath.Join(f.repo, "code.txt"), []byte("changed\n"), 0600); err != nil {
 		t.Fatal(err)

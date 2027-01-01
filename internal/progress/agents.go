@@ -144,6 +144,15 @@ func (t *Tracker) Child(session, status string, at int64) bool {
 	return t.setAgent(Agent{ID: session, Session: session, Status: status}, at)
 }
 
+// AgentEnded tells how an agent with a session of its own ended, and when. status is
+// "" while it works, and when there is none.
+func (t *Tracker) AgentEnded(session string) (status string, at int64) {
+	if a := t.agent(session); a != nil && !a.active() {
+		return a.Status, a.Ended
+	}
+	return "", 0
+}
+
 // returned ends the agents that work in the background no more. The call that
 // sent one there, at the time given, says for ever that it is running. agents
 // is what was known of them before that call was read once more.

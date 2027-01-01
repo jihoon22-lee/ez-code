@@ -58,7 +58,7 @@ type sessionProgress struct {
 	due      int64            // time of the next planned look; 0: none
 	timer    *time.Timer
 	held     int64 // when the preparation failed that the user was told of
-	over     int64 // when the stream told the end of its run; 0: one began since, or the stream has a gap
+	over     int64 // when the stream told the end of its run; 0: one began since
 	stored   storedProgress
 }
 
@@ -181,12 +181,25 @@ func (s *State) heardProgress(key string) {
 	}
 }
 
-// justEnded reports whether a session that a list read since the time given
-// names as active had ended by then: the stream would have told of a new run.
-func (s *State) justEnded(key string, since int64) bool {
-	r, row := s.progress[key], s.sessions[key]
-	// Nothing is heard of a session without a row.
-	return r != nil && row.Key != "" && since-r.over < progressListLag && !executing(row.Status)
+// endedAs tells how a session ended that a list read since the time given still
+// names as active, or "" when it works. The stream would have told of a new run,
+// if it has no gap since.
+func (s *State) endedAs(p *Provider, listed obj, since int64) (status string) {
+	over, row := int64(0), s.sessions[p.ID+"~"+str(listed["id"])]
+	if executing(row.Status) {
+		return ""
+	}
+	if r := s.progress[row.Key]; r != nil && r.over != 0 {
+		status, over = row.Status, r.over
+	} else if r = s.progress[p.ID+"~"+str(listed["parentID"])]; r != nil {
+		// Nothing was heard of the session before it had a row. The one that sent
+		// it out as an agent knows.
+		status, over = r.tracker.AgentEnded(str(listed["id"]))
+	}
+	if c := s.controls[p.ID]; since-over >= progressListLag || c != nil && over <= c.connected {
+		return ""
+	}
+	return status
 }
 
 // observeProgressRow takes in the status a list read gave a session, before
