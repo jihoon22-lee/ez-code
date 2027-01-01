@@ -119,8 +119,8 @@ export function mergeState(pull: PullRequest, repository: Pick<PullRepository, "
   const no = (text: string, mark: Mark = "look"): MergeState => ({ can: false, mark, text });
   const ci = ciState(pull);
   if (pull.draft) return no("초안입니다. 검토 준비를 마치면 병합할 수 있습니다.", "none");
-  if (pull.conflict) return no(`${pull.base} 브랜치와 충돌합니다. 충돌을 풀고 커밋을 올려야 병합할 수 있습니다.`, "bad");
-  if (pull.merge === "behind") return no(`${pull.base} 브랜치에 새 커밋이 있습니다. 그 커밋을 받아 올려야 병합할 수 있습니다.`);
+  if (pull.conflict) return no(`${pull.base} 브랜치와 충돌합니다. 충돌을 풀고 푸시해야 병합할 수 있습니다.`, "bad");
+  if (pull.merge === "behind") return no(`${pull.base} 브랜치에 새 커밋이 있습니다. 그 커밋을 받아 푸시해야 병합할 수 있습니다.`);
   if (pull.merge !== "ready") {
     if (ci === "failed") return no("실패한 CI 검사를 고쳐야 병합할 수 있습니다.", "bad");
     if (ci === "running") return no("CI가 끝나기를 기다립니다.", "none");
@@ -137,7 +137,7 @@ export function mergeState(pull: PullRequest, repository: Pick<PullRepository, "
 
 /** What to know before a merge: where the pull request is not what is in this Workspace. */
 export function mergeWarnings(flow: Pick<WorkspaceFlow, "head" | "open" | "unpushed">, pull: Pick<PullRequest, "head">): string[] {
-  const only = [flow.unpushed && `올리지 않은 커밋 ${flow.unpushed}개`, flow.open.files && `커밋하지 않은 ${filesText(flow.open)}`].filter(Boolean);
+  const only = [flow.unpushed && `푸시하지 않은 커밋 ${flow.unpushed}개`, flow.open.files && `커밋하지 않은 ${filesText(flow.open)}`].filter(Boolean);
   const out = only.length ? [`이 작업 경로에만 있어 병합에 들어가지 않는 내용: ${only.join(", ")}`] : [];
   if (!flow.unpushed && flow.head !== pull.head) out.push("PR에 이 작업 경로에 없는 커밋이 있습니다. 그 커밋도 함께 병합됩니다.");
   return out;
@@ -172,7 +172,7 @@ export function flowLine(flow: WorkspaceFlow, view: PullView | undefined): strin
   else if (running) parts.push(`검사 ${running}개 실행 중`);
   else if (flow.checks.length && flow.checks.every((c) => c.run?.state === "passed" && !c.stale)) parts.push("검사 통과");
   if (pull && !onDefault(flow)) {
-    const ci = { none: "", running: ", CI 진행 중", passed: ", CI 통과", failed: ", CI 실패" }[ciState(pull)];
+    const ci = { none: "", running: ", CI 실행 중", passed: ", CI 통과", failed: ", CI 실패" }[ciState(pull)];
     parts.push(`PR #${pull.number}${pull.state === "merged" ? " 병합됨" : pull.state === "closed" ? " 닫힘" : ci}`);
   }
   return parts.join(", ");

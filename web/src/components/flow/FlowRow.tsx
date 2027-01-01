@@ -37,6 +37,15 @@ export function FlowRow({ name, mark, actions, list, children }: { name: string;
 }
 
 /** The next step of a part. `primary` for the one that takes the whole flow on. */
-export function StepButton({ primary, ...props }: React.ComponentProps<typeof Button> & { primary?: boolean }) {
-  return <Button size="xs" variant={primary ? "primary" : "secondary"} className="touch-hit" {...props} />;
+export function StepButton({ primary, size = "xs", ...props }: React.ComponentProps<typeof Button> & { primary?: boolean }) {
+  return (
+    <Button
+      size={size}
+      variant={primary ? "primary" : "secondary"}
+      className="touch-hit"
+      // The focus comes here by itself after the step before, maybe with Enter still held down.
+      onKeyDown={(e) => e.repeat && e.preventDefault()}
+      {...props}
+    />
+  );
 }

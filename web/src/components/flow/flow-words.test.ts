@@ -34,7 +34,7 @@ describe("mergeState", () => {
 
 it("says what of the Workspace the pull request does not have", () => {
   expect(mergeWarnings(flow(), pull())).toEqual([]);
-  expect(mergeWarnings(flow({ head: "b2", unpushed: 1, open: { files: 2 } }), pull())).toEqual(["이 작업 경로에만 있어 병합에 들어가지 않는 내용: 올리지 않은 커밋 1개, 커밋하지 않은 파일 2개"]);
+  expect(mergeWarnings(flow({ head: "b2", unpushed: 1, open: { files: 2 } }), pull())).toEqual(["이 작업 경로에만 있어 병합에 들어가지 않는 내용: 푸시하지 않은 커밋 1개, 커밋하지 않은 파일 2개"]);
   expect(mergeWarnings(flow({ head: "b2" }), pull())).toEqual([expect.stringContaining("그 커밋도 함께 병합됩니다.")]);
 });
 

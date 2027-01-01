@@ -156,7 +156,11 @@ for (const [size, viewport] of [
     await expect(pull.getByLabel("커밋 메시지")).not.toHaveValue("");
     await look("6-pull");
     await press("PR 만들기", pull);
-    await expect(pull).toHaveCount(0, slow);
+    await expect(pull).toContainText("PR을 만들었습니다.", slow);
+    await look("6-pull-made");
+    await press("CI 보기", pull);
+    await expect(pull).toHaveCount(0);
+    await expect(row("CI")).toBeFocused();
     await expect(row("PR")).toContainText("열림");
 
     // CI finds what the check here does not know of. Its log goes to the
@@ -179,9 +183,11 @@ for (const [size, viewport] of [
     await review.getByRole("radio", { name: "커밋 안 한 변경" }).click();
     await review.getByLabel("커밋 메시지").fill("fix: 남은 debugger 문 제거");
     await press("커밋", review);
-    await expect(review.getByLabel("커밋 메시지")).toHaveValue("");
+    await expect(review).toContainText(/커밋했습니다 \([0-9a-f]{7,}\)/, slow);
+    await look("8-committed");
+    await press("푸시", review);
+    await expect(review.locator("[data-next-step]")).toHaveCount(0, slow);
     await press("닫기", review);
-    await press("올리기", row("PR"));
     await untilCI("모두 통과");
 
     // Merged, completed by the user, and put away.
@@ -189,12 +195,12 @@ for (const [size, viewport] of [
     const merge = dialog("PR 병합");
     await look("8-merge");
     await press("병합", merge);
-    await expect(merge).toHaveCount(0, slow);
+    await expect(merge).toContainText("브랜치에 병합했습니다.", slow);
     await expect(row("PR")).toContainText("병합됨");
     await look("9-merged");
-    await press("작업 완료", row("정리"));
+    await press("작업 완료", merge);
     await expect(status).toHaveAttribute("data-task-status", "done");
-    await press("Worktree 정리", row("정리"));
+    await press("Worktree 정리", merge);
     const away = dialog("Worktree 정리");
     await press("정리", away);
     await expect(away).toContainText("Worktree를 정리했습니다.", slow);

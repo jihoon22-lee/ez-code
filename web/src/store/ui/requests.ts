@@ -45,9 +45,9 @@ export interface RequestsSlice {
   clearFileTarget: () => void;
 
   // A row of the card "변경과 PR"
-  flowTarget: { workspace: string; row: FlowRowName; seq: number } | null;
-  /** Shows the change tool on a Workspace, with that row of the card in sight. */
-  showFlowRow: (workspace: string, row: FlowRowName) => void;
+  flowTarget: { workspace: string; row: FlowRowName; card?: string; seq: number } | null;
+  /** Shows the change tool on a Workspace with that row of the card in sight, or the row of a task's card, which is there already. */
+  showFlowRow: (workspace: string, row: FlowRowName, card?: string) => void;
   clearFlowTarget: () => void;
 
   // Message jump from global full-body search
@@ -112,12 +112,10 @@ export const createRequestsSlice: UISlice<RequestsSlice> = (set) => ({
   clearFileTarget: () => set({ fileTarget: null }),
 
   flowTarget: null,
-  showFlowRow: (workspace, row) =>
+  showFlowRow: (workspace, row, card) =>
     set((s) => ({
-      flowTarget: { workspace, row, seq: ++jumpSeq },
-      ...scopedTo(s, workspace),
-      ...toolShown(s, "git"),
-      ...SESSION_COVERS_CLOSED,
+      flowTarget: { workspace, row, card, seq: ++jumpSeq },
+      ...(!card && { ...scopedTo(s, workspace), ...toolShown(s, "git"), ...SESSION_COVERS_CLOSED }),
     })),
   clearFlowTarget: () => set({ flowTarget: null }),
 

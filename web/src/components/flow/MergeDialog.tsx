@@ -5,34 +5,69 @@ import { GitMerge } from "lucide-react";
 import { mergePull, type PullRepository, type PullRequest, type WorkspaceFlow } from "../../lib/flow";
 import { shortcutLabel } from "../../lib/shortcuts";
 import { pullsArrived, usePull, useWorkspaceFlow, workspaceFlow } from "../../store/flow";
-import { toast } from "../../store/toast-store";
 import { refusalText } from "../../store/work-actions";
 import { DialogActions, Modal } from "../../ui/dialog";
 import { Choice, Field, FormError, TextArea } from "../../ui/form";
 import { Button, Input } from "../../ui/primitives";
 import { Trouble } from "../work/detail-parts";
+import { LeftoverSteps, useLeftovers } from "./EndRows";
 import { ciState, mergeState, mergeWarnings } from "./flow-words";
-import { Check, Reading, sentBy, useTyped, Warnings } from "./form-parts";
+import { Check, Done, Reading, sentBy, useTyped, Warnings } from "./form-parts";
 import { keepMergeChoice, mergeChoice, METHODS } from "./merge-choice";
+import { flowRow } from "./next-focus";
 import { pullNow } from "./use-step";
+import { useTaskOf } from "./workspace-of";
 
-export function MergeDialog({ workspace, onClose }: { workspace: string; onClose: () => void }) {
+export function MergeDialog({ workspace, task, onClose }: { workspace: string; task?: string; onClose: () => void }) {
   const { data: flow } = useWorkspaceFlow(workspace);
   const { repository, view } = usePull(flow);
   const [busy, setBusy] = useState(false);
+  /** It was merged here, and not before the dialog opened. What GitHub says of it can be a moment late. */
+  const [merged, setMerged] = useState(false);
   const pull = view?.pull;
   const body = (): ReactNode => {
     if (!flow || !view || !repository) return <Reading>PR을 확인하는 중…</Reading>;
-    // The answer to the merge arrives in the store before the dialog is closed.
-    if (pull && (pull.state === "open" || busy)) {
-      return <MergeForm key={`${pull.repository}#${pull.number}`} workspace={workspace} flow={flow} repository={repository} pull={pull} busy={busy} setBusy={setBusy} onClose={onClose} />;
+    // The answer to the merge arrives in the store before the form has heard of it.
+    if (pull && !merged && (pull.state === "open" || busy)) {
+      return (
+        <MergeForm
+          key={`${pull.repository}#${pull.number}`}
+          workspace={workspace}
+          flow={flow}
+          repository={repository}
+          pull={pull}
+          busy={busy}
+          setBusy={setBusy}
+          onMerged={() => setMerged(true)}
+          onClose={onClose}
+        />
+      );
     }
-    return <p className="text-[13px] text-dim">{pull?.state === "merged" ? "이미 병합한 PR입니다." : "이 브랜치에 열린 PR이 없습니다."}</p>;
+    if (pull && (merged || pull.state === "merged")) return <Merged workspace={workspace} flow={flow} pull={pull} task={task} here={merged} onClose={onClose} />;
+    return <p className="text-[13px] text-dim">이 브랜치에 열린 PR이 없습니다.</p>;
   };
   return (
-    <Modal open onOpenChange={() => !busy && onClose()} title="PR 병합" description={pull && `${pull.repository}#${pull.number} ${pull.title}`}>
+    <Modal
+      open
+      onOpenChange={() => !busy && onClose()}
+      title="PR 병합"
+      description={pull && `${pull.repository}#${pull.number} ${pull.title}`}
+      // The button that opened it is gone with the merge.
+      returnFocus={(was) => was ?? flowRow("정리")}
+    >
       {body()}
     </Modal>
+  );
+}
+
+/** What is left to do is done from here as well. */
+function Merged({ workspace, flow, pull, task: id, here, onClose }: { workspace: string; flow: WorkspaceFlow; pull: PullRequest; task?: string; here: boolean; onClose: () => void }) {
+  const left = useLeftovers(workspace, flow, pull, useTaskOf(workspace, id));
+  return (
+    <Done onClose={onClose} next={<LeftoverSteps workspace={workspace} left={left} dialog />}>
+      <p className="break-words">{here ? `${pull.base} 브랜치에 병합했습니다.` : "이미 병합한 PR입니다."}</p>
+      {left.text && <p className="text-dim">{left.text}</p>}
+    </Done>
   );
 }
 
@@ -43,10 +78,11 @@ interface Props {
   pull: PullRequest;
   busy: boolean;
   setBusy: (busy: boolean) => void;
+  onMerged: () => void;
   onClose: () => void;
 }
 
-function MergeForm({ workspace, flow, repository, pull, busy, setBusy, onClose }: Props) {
+function MergeForm({ workspace, flow, repository, pull, busy, setBusy, onMerged, onClose }: Props) {
   const [last] = useState(() => mergeChoice(repository.name, repository.methods));
   const [method, setMethod] = useState(last.methods[0]);
   const [remove, setRemove] = useState(last.deleteBranch);
@@ -71,16 +107,16 @@ function MergeForm({ workspace, flow, repository, pull, busy, setBusy, onClose }
       const now = await pullNow(workspace, pull.repository);
       if (now?.number === pull.number && now.state === "merged") return done();
       setError(refusalText(err, "응답을 받지 못했습니다. 다시 누르면 병합됐는지 확인하고, 두 번 병합하지 않습니다."));
-      setBusy(false);
     }
+    setBusy(false);
   }
 
   function done() {
     keepMergeChoice(repository.name, { method, deleteBranch: remove });
     typed.forget();
     void workspaceFlow.reload(workspace);
-    toast(`PR #${pull.number} 병합을 마쳤습니다`, "success", `${pull.branch} → ${pull.base}`);
-    onClose();
+    onMerged();
+    setBusy(false);
   }
 
   if (!method) return <p className="text-[13px] text-dim">이 저장소에서 쓸 수 있는 병합 방식을 읽지 못했습니다. 카드에서 새로고침한 뒤 다시 여세요.</p>;

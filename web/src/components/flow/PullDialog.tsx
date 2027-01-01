@@ -3,11 +3,11 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { GitPullRequest } from "lucide-react";
 import { githubHost } from "../../lib/github-host";
-import { createPull } from "../../lib/flow";
+import { createPull, type PullRequest } from "../../lib/flow";
 import { shortcutLabel } from "../../lib/shortcuts";
 import { fetchTask } from "../../lib/work";
 import { pullsArrived, usePull, useWorkspaceFlow, workspaceFlow } from "../../store/flow";
-import { toast } from "../../store/toast-store";
+import { useUI } from "../../store/ui-store";
 import { refusalText } from "../../store/work-actions";
 import { useWorkspaceGit } from "../../store/workspace-git";
 import { DialogActions, Modal } from "../../ui/dialog";
@@ -15,14 +15,17 @@ import { Field, FormError, TextArea } from "../../ui/form";
 import { Button, Input, Select } from "../../ui/primitives";
 import { Trouble } from "../work/detail-parts";
 import { checkWarnings, filesText } from "./flow-words";
-import { Check, Reading, sentBy, useTyped, Warnings } from "./form-parts";
+import { Check, Done, Reading, sentBy, useTyped, Warnings } from "./form-parts";
 import { basesOf, bodyOfTask, noPull, stepsText } from "./pull-draft";
+import { PullLink } from "./PullRow";
+import { flowRow } from "./next-focus";
 import { pullNow } from "./use-step";
 import { useTaskOf } from "./workspace-of";
 
 const LOST = "응답을 받지 못했습니다. 다시 누르면 하던 일을 이어서 하고, PR을 두 번 만들지 않습니다.";
 
-export function PullDialog({ workspace, task: id, onClose }: { workspace: string; task?: string; onClose: () => void }) {
+/** `card`: the task whose card it was opened from. */
+export function PullDialog({ workspace, task: id, card, onClose }: { workspace: string; task?: string; card?: string; onClose: () => void }) {
   const { data: flow, error: unread } = useWorkspaceFlow(workspace);
   const { view } = usePull(flow);
   const { data: git } = useWorkspaceGit(workspace);
@@ -33,6 +36,8 @@ export function PullDialog({ workspace, task: id, onClose }: { workspace: string
   const [withOpen, setWithOpen] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  /** GitHub may not have it on its list yet. */
+  const [made, setMade] = useState<{ pull?: PullRequest }>();
 
   const open = flow?.open.files ? flow.open : undefined;
   const bases = flow ? basesOf(flow, git?.branches) : [];
@@ -54,31 +59,57 @@ export function PullDialog({ workspace, task: id, onClose }: { workspace: string
     setError("");
     try {
       const update = await createPull(workspace, { title: title.trim(), body: text, base, draft: draft || undefined, commit: commit?.trim() }, flow.repository);
-      done(update.pulls[0]?.pull);
       pullsArrived(update);
+      done(update.pulls[0]?.pull);
     } catch (err) {
       // It may be there all the same: the answer got lost, or came before GitHub's list had it.
       const pull = await pullNow(workspace, flow.repository);
       if (pull?.state === "open") done(pull);
-      else {
-        setError(refusalText(err, LOST));
-        setBusy(false);
-      }
+      else setError(refusalText(err, LOST));
     }
+    setBusy(false);
     void workspaceFlow.reload(workspace);
   }
 
-  function done(pull: { number: number; title: string } | undefined) {
+  function done(pull: PullRequest | undefined) {
     typed.forget();
-    toast("PR을 만들었습니다", "success", pull && `#${pull.number} ${pull.title}`);
-    onClose();
+    setMade({ pull });
   }
 
   const shell = (children: ReactNode) => (
-    <Modal open onOpenChange={() => !busy && onClose()} title="PR 만들기" description={flow?.repository} className="max-w-xl">
+    <Modal
+      open
+      onOpenChange={() => !busy && onClose()}
+      title="PR 만들기"
+      description={flow?.repository}
+      className="max-w-xl"
+      // The button that opened it is gone with the pull request.
+      returnFocus={(was) => was ?? flowRow("PR")}
+    >
       {children}
     </Modal>
   );
+  if (made) {
+    return shell(
+      <Done
+        onClose={onClose}
+        next={
+          <Button
+            variant="primary"
+            onClick={() => {
+              onClose();
+              useUI.getState().showFlowRow(workspace, "CI", card);
+            }}
+          >
+            CI 보기
+          </Button>
+        }
+      >
+        <p>{draft ? "초안 PR을 만들었습니다." : "PR을 만들었습니다."}</p>
+        {made.pull && <PullLink pull={made.pull} />}
+      </Done>,
+    );
+  }
   if (!flow) {
     return shell(
       unread ? (
@@ -89,7 +120,7 @@ export function PullDialog({ workspace, task: id, onClose }: { workspace: string
     );
   }
   if (no) return shell(<p className="text-[13px] text-dim">{no}</p>);
-  if (there && !busy) return shell(<p className="text-[13px] text-dim">이 브랜치에 열린 PR이 이미 있습니다: #{there.number} {there.title}. 커밋을 올리면 그 PR에 들어갑니다.</p>);
+  if (there && !busy) return shell(<p className="text-[13px] text-dim">이 브랜치에 열린 PR이 이미 있습니다: #{there.number} {there.title}. 커밋을 푸시하면 그 PR에 들어갑니다.</p>);
 
   return shell(
     <form className="space-y-3.5" {...sentBy(() => void make())}>

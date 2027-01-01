@@ -59,7 +59,7 @@ it("says why the list could not be read", async () => {
 it("says what is only in the folder before it is put away, and afterwards where it is", async () => {
   answers = daemon();
   await render(<ReclaimDialog worktree={tree()} onClose={onClose} />);
-  await vi.waitFor(() => expect(text()).toContain("이 폴더에만 있는 내용: 커밋하지 않은 파일 2개, 올리지 않은 커밋 1개."));
+  await vi.waitFor(() => expect(text()).toContain("이 폴더에만 있는 내용: 커밋하지 않은 파일 2개, 푸시하지 않은 커밋 1개."));
   expect(text()).toContain("세션 1개가 ez-code의 목록에서 사라집니다.");
   expect(writes()).toEqual([]);
   await click("정리");

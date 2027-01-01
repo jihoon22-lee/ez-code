@@ -17,9 +17,9 @@ it("counts the open ones of each source as the Daemon does", () => {
 
 it("names what is in no other place", () => {
   const left = flow({ open: { files: 2 }, unpushed: 3 });
-  expect(onlyHere(left, undefined)).toEqual(["커밋하지 않은 파일 2개", "올리지 않은 커밋 3개"]);
+  expect(onlyHere(left, undefined)).toEqual(["커밋하지 않은 파일 2개", "푸시하지 않은 커밋 3개"]);
   // Merged, and the branch was deleted on GitHub: origin lacks the commits, and nothing is lost.
   expect(onlyHere(left, pull({ state: "merged" }))).toEqual(["커밋하지 않은 파일 2개"]);
   // Work went on after the merge.
-  expect(onlyHere(flow({ unpushed: 1, head: "b2" }), pull({ state: "merged" }))).toEqual(["올리지 않은 커밋 1개"]);
+  expect(onlyHere(flow({ unpushed: 1, head: "b2" }), pull({ state: "merged" }))).toEqual(["푸시하지 않은 커밋 1개"]);
 });

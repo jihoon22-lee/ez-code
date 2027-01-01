@@ -5,6 +5,7 @@ import { componentFixture, input, key, pending, type Call } from "../../../tests
 import { answer, checkOf, flowOf, forgetFlows, pullOf, runOf } from "../../../tests/flow-fixture";
 import type { PullUpdate, WorkspaceFlow } from "../../lib/flow";
 import { workspaceFlow } from "../../store/flow";
+import { useUI } from "../../store/ui-store";
 import { useWorkStore, type ListedTask } from "../../store/work";
 import { keepWorkDraft } from "../../store/work-drafts";
 import { PullDialog } from "./PullDialog";
@@ -32,8 +33,9 @@ const field = (label: string) => {
 const onClose = vi.fn();
 const show = async () => {
   await workspaceFlow.reload("w"); // or it would begin with what the test before has read
-  await render(<PullDialog workspace="w" task="t1" onClose={onClose} />);
+  await render(<PullDialog workspace="w" task="t1" card="t1" onClose={onClose} />);
 };
+const made = () => get("[role=dialog] [role=status]");
 
 beforeEach(() => {
   forgetFlows();
@@ -58,7 +60,31 @@ it("begins with the task, and commits what is open with it", async () => {
   expect(writes()).toMatchObject([
     { url: "/api/workspaces/w/pull", body: { title: "fix: 만료 처리", body: expect.stringContaining("- [x] 만료를 판정한다"), base: "main", commit: "fix: 만료 처리" } },
   ]);
-  expect(onClose).toHaveBeenCalled();
+});
+
+it("says in the same place what came of it, and leads to the CI of the card it was opened from", async () => {
+  await show();
+  await key(field("제목"), "Enter", { ctrlKey: true });
+  expect(onClose).not.toHaveBeenCalled();
+  expect(made().textContent).toBe("PR을 만들었습니다.#12만료 처리");
+  expect(get<HTMLAnchorElement>("[role=dialog] a").href).toBe("https://github.com/o/r/pull/12");
+  // The field it was sent from is gone.
+  expect(document.activeElement).toBe(made());
+  await click("CI 보기");
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(useUI.getState().flowTarget).toMatchObject({ workspace: "w", row: "CI", card: "t1" });
+  // What was typed is used: the next one begins anew.
+  expect(field).toThrow();
+});
+
+it("says that it is a draft, also while GitHub does not have it on its list", async () => {
+  create = () => answer();
+  await show();
+  await act(async () => document.querySelector<HTMLInputElement>("input[type=checkbox]")!.click());
+  await click("PR 만들기");
+  expect(writes()[0].body).toMatchObject({ draft: true });
+  expect(made().textContent).toBe("초안 PR을 만들었습니다.");
+  button("CI 보기");
 });
 
 it("waits for what the task says", async () => {
@@ -98,7 +124,8 @@ it("takes a pull request whose answer got lost for made, and offers no second on
   };
   await show();
   await click("PR 만들기");
-  await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
+  await vi.waitFor(() => expect(made().textContent).toContain("PR을 만들었습니다.#12"));
+  expect(document.querySelector("form")).toBeNull();
   expect(writes()).toHaveLength(1);
 });
 

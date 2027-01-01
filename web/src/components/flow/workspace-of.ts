@@ -33,9 +33,9 @@ export function useTaskOf(workspace: string, id?: string): ListedTask | undefine
 }
 
 /** The Worktree ez-code made that a Workspace is, for the dialog that puts it away. */
-export function useMadeWorktree(workspace: string, flow: WorkspaceFlow, task?: ListedTask): ProjectWorktree | undefined {
+export function useMadeWorktree(workspace: string, flow: WorkspaceFlow | undefined, task?: ListedTask): ProjectWorktree | undefined {
   const { place } = usePlace(workspace);
-  if (!flow.worktree || !place) return undefined;
+  if (!flow?.worktree || !place) return undefined;
   const { id, source, status } = flow.worktree;
   return { id, source, status: status as ProjectWorktree["status"], workspace, directory: place.directory, branch: flow.branch, task };
 }

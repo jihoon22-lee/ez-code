@@ -33,5 +33,5 @@ export function fullSources(trees: readonly Pick<ProjectWorktree, "source" | "st
 /** What is only in this folder. The commits of a merged pull request are not, though origin may have dropped its branch. */
 export function onlyHere(flow: Pick<WorkspaceFlow, "head" | "open" | "unpushed">, pull: Pick<PullRequest, "state" | "head"> | undefined): string[] {
   const merged = pull?.state === "merged" && pull.head === flow.head;
-  return [flow.open.files ? `커밋하지 않은 ${filesText(flow.open)}` : "", flow.unpushed && !merged ? `올리지 않은 커밋 ${flow.unpushed}개` : ""].filter(Boolean);
+  return [flow.open.files ? `커밋하지 않은 ${filesText(flow.open)}` : "", flow.unpushed && !merged ? `푸시하지 않은 커밋 ${flow.unpushed}개` : ""].filter(Boolean);
 }

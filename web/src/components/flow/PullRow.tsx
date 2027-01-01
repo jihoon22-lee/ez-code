@@ -1,18 +1,17 @@
 // The pull request of the Workspace's branch: none yet, open, merged or closed.
 import type { ReactNode } from "react";
-import { ExternalLink, GitPullRequest, RefreshCw, Upload } from "lucide-react";
+import { ExternalLink, RefreshCw } from "lucide-react";
 import { api } from "../../lib/api";
 import { githubHost, PUBLIC_GITHUB } from "../../lib/github-host";
 import { readyPull, type PullRepository, type PullRequest, type PullView, type WorkspaceFlow } from "../../lib/flow";
 import type { Project } from "../../lib/types";
 import { pullsArrived } from "../../store/flow";
-import { toast } from "../../store/toast-store";
-import { useUI } from "../../store/ui-store";
 import { Ago } from "../../ui/elapsed";
 import { Badge, IconButton } from "../../ui/primitives";
-import { gitOperations } from "../tools/git-panel-state";
+import type { FlowAct } from "./flow-step";
 import { goneOn, problemText } from "./flow-words";
 import { FlowRow, StepButton } from "./FlowRow";
+import { ActButton } from "./NextStep";
 import type { AskedPull } from "./use-asked-pull";
 import { useStep } from "./use-step";
 
@@ -24,15 +23,12 @@ interface Props {
   repository?: PullRepository;
   view?: PullView;
   asking: AskedPull;
+  next?: FlowAct;
 }
 
-export function PullRow({ workspace, project, task, flow, repository, view, asking }: Props) {
+export function PullRow({ workspace, project, task, flow, repository, view, asking, next }: Props) {
   const [busy, step] = useStep(workspace, true);
-  const make = (primary: boolean) => (
-    <StepButton primary={primary} onClick={() => useUI.getState().setFlowDialog({ kind: "pull", workspace, task })}>
-      <GitPullRequest size={12} aria-hidden /> PR 만들기
-    </StepButton>
-  );
+  const make = (primary: boolean) => <ActButton key="pull" act="pull" workspace={workspace} task={task} primary={primary} next={next === "pull"} />;
   const work = Boolean(flow.changed.files || flow.ahead);
 
   if (!flow.repository) return <Quiet>origin이 GitHub 저장소가 아니어서 PR을 만들 수 없습니다.</Quiet>;
@@ -100,11 +96,7 @@ export function PullRow({ workspace, project, task, flow, repository, view, aski
       mark={problem ? "look" : pull.state === "merged" ? "ok" : pull.state === "closed" || unpushed ? "look" : pull.draft ? "none" : "ok"}
       actions={
         <>
-          {unpushed > 0 && (
-            <StepButton disabled={Boolean(busy)} onClick={() => void step("push", "커밋을 올리지 못했습니다", () => push(workspace))}>
-              <Upload size={12} aria-hidden /> {busy === "push" ? "올리는 중…" : "올리기"}
-            </StepButton>
-          )}
+          {unpushed > 0 && <ActButton key="push" act="push" workspace={workspace} next={next === "push"} />}
           {open && pull.draft && (
             <StepButton
               disabled={Boolean(busy)}
@@ -121,8 +113,11 @@ export function PullRow({ workspace, project, task, flow, repository, view, aski
         </>
       }
     >
-      <PullName pull={pull} />
-      {unpushed > 0 && <p>올리지 않은 커밋 {unpushed}개</p>}
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <PullLink pull={pull} />
+        <Badge>{pull.state === "merged" ? "병합됨" : pull.state === "closed" ? "닫힘" : pull.draft ? "초안" : "열림"}</Badge>
+      </p>
+      {unpushed > 0 && <p>푸시하지 않은 커밋 {unpushed}개</p>}
       {newer && pull.state === "merged" && <p>병합한 뒤 이 작업 경로에 바뀐 내용이 있습니다.</p>}
       {said}
       {footer}
@@ -138,35 +133,24 @@ function Quiet({ children }: { children: ReactNode }) {
   );
 }
 
-function PullName({ pull }: { pull: PullRequest }) {
-  const state = pull.state === "merged" ? "병합됨" : pull.state === "closed" ? "닫힘" : pull.draft ? "초안" : "열림";
+/** "#219 재시도 간격을 설정에서 읽기", at GitHub. */
+export function PullLink({ pull }: { pull: Pick<PullRequest, "number" | "title" | "url"> }) {
   return (
-    <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
-      <a
-        href={pull.url}
-        target="_blank"
-        rel="noopener noreferrer"
-        title={`${pull.title} (GitHub에서 열기)`}
-        data-native-menu=""
-        className="touch-hit inline-flex min-w-0 max-w-full items-center gap-1.5 text-text hover:underline"
-      >
-        <span className="shrink-0 tabular-nums">#{pull.number}</span>
-        <span className="min-w-0 truncate">{pull.title}</span>
-        <ExternalLink size={11} className="shrink-0 text-faint" aria-hidden />
-      </a>
-      <Badge>{state}</Badge>
-    </p>
+    <a
+      href={pull.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      title={`${pull.title} (GitHub에서 열기)`}
+      data-native-menu=""
+      className="touch-hit inline-flex min-w-0 max-w-full items-center gap-1.5 text-text hover:underline"
+    >
+      <span className="shrink-0 tabular-nums">#{pull.number}</span>
+      <span className="min-w-0 truncate">{pull.title}</span>
+      <ExternalLink size={11} className="shrink-0 text-faint" aria-hidden />
+    </a>
   );
 }
 
 async function connect(project: string, host: string) {
   await api<Project>(`/api/projects/${encodeURIComponent(project)}`, { method: "PATCH", body: { githubLogin: true, ...(host !== PUBLIC_GITHUB && { githubHost: host }) } });
-}
-
-/** The same push as in the Git panel: one at a time, wherever it was begun. */
-async function push(workspace: string) {
-  await gitOperations.run(workspace, "push", async () => {
-    await api(`/api/workspaces/${encodeURIComponent(workspace)}/git/remote`, { method: "POST", body: { action: "push" } });
-    toast("커밋을 origin에 올렸습니다", "success");
-  });
 }
