@@ -4,6 +4,7 @@ import { api, ApiError } from "../../lib/api";
 import type { SessionAssetItem } from "../../lib/types";
 import { cn } from "../../lib/utils";
 import { streamBus } from "../../store/app-store";
+import { useCover } from "../../ui/covers";
 import { Badge, Button, EmptyState } from "../../ui/primitives";
 
 type FilterKind = "all" | "image" | "video" | "audio" | "document";
@@ -30,6 +31,7 @@ export function MediaAssetsPanel({ sessionKey, storageScope = "" }: { sessionKey
   const [error, setError] = useState("");
   const [filter, setFilter] = useState<FilterKind>("all");
   const [preview, setPreview] = useState<SessionAssetItem | null>(null);
+  useCover(Boolean(preview?.contentUrl), () => setPreview(null));
 
   const pending = useRef<AbortController | null>(null);
   const [next, setNext] = useState("");

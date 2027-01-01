@@ -75,11 +75,13 @@ type pushDevice struct {
 	Failure                           string
 }
 
-// pushMessage is what one notification says. Marker, when set, makes it
-// one-time across Daemon restarts; Device limits it to one browser.
+// pushMessage is what one notification says. Session or Provider is what it
+// is about: pressing it opens that. Marker, when set, makes it one-time
+// across Daemon restarts; Device limits it to one browser.
 type pushMessage struct {
-	Kind, Title, Body, Tag, Session string
-	Marker, Device                  string
+	Kind, Title, Body, Tag string
+	Session, Provider      string
+	Marker, Device         string
 }
 
 type pushService struct {
@@ -696,6 +698,8 @@ func (m pushMessage) payload() obj {
 	link := "/"
 	if m.Session != "" {
 		link = "/?session=" + url.QueryEscape(m.Session)
+	} else if m.Provider != "" {
+		link = "/?view=providers&provider=" + url.QueryEscape(m.Provider)
 	}
 	return obj{"v": 1, "kind": m.Kind, "title": clip(m.Title, pushTitleRunes), "body": clip(m.Body, pushBodyRunes), "tag": m.Tag, "session": m.Session, "url": link}
 }
@@ -948,7 +952,7 @@ func providerPush(cfg Config, restarts int) pushMessage {
 		name = cfg.ID
 	}
 	body := fmt.Sprintf("%s · %d분 안에 자동 재시작을 %d회 시도해 더 이상 다시 시작하지 않습니다. 로그를 확인한 뒤 시작하세요.", clip(name, 60), int(providerRestartWindow.Minutes()), restarts)
-	return pushMessage{Kind: "provider", Title: "ez-code Provider 중단", Body: body, Tag: "ez-provider-" + cfg.ID}
+	return pushMessage{Kind: "provider", Title: "ez-code Provider 중단", Body: body, Tag: "ez-provider-" + cfg.ID, Provider: cfg.ID}
 }
 
 func turnEndPush(row Session, failed bool) pushMessage {

@@ -3,8 +3,8 @@
 //
 // The screen shows only what GET /api/diagnostics returns. The Daemon keeps
 // text from outside ez-code (Native error bodies, Provider output, session
-// titles, paths) out of that answer, so nothing here joins it with the app
-// store's providers or sessions.
+// titles, paths) out of that answer, so the screen names a session or a
+// Provider by its ID alone, also where that leads to it.
 import { api, ApiError } from "./api";
 import type { ProviderCompatibility, ProviderDistribution } from "./types";
 

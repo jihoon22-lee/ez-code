@@ -42,7 +42,7 @@ import { startHere } from "../../store/start-from";
 import { useUI } from "../../store/ui-store";
 import { useOfferedTools, useToolsWorkspace } from "../../store/use-tools-workspace";
 import { reloadWork, useWork } from "../../store/work";
-import { keepOpenForToast } from "../../ui/dialog";
+import { DialogRoot, keepOpenForToast } from "../../ui/dialog";
 import { useIsDesktop } from "../../ui/use-is-desktop";
 import { dockTerm, PANE_TERMS } from "../../lib/pane-terms";
 import { usePaletteRead } from "./use-palette-read";
@@ -270,7 +270,7 @@ export function CommandPalette() {
   };
 
   return (
-    <DialogPrimitive.Root open={open} onOpenChange={setOpen}>
+    <DialogRoot open={open} onOpenChange={setOpen}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="ez-modal-overlay fixed inset-0 z-50 bg-scrim" />
         <DialogPrimitive.Content
@@ -562,7 +562,7 @@ export function CommandPalette() {
           </Command>
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
-    </DialogPrimitive.Root>
+    </DialogRoot>
   );
 }
 

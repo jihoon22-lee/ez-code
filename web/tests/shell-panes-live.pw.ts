@@ -109,7 +109,8 @@ test("panes own their tabs, restore after reload and nest sub-agent sessions", a
     localStorage.removeItem("ez-code-ui-v5");
     localStorage.setItem("ez-code-ui-v4", raw);
   }, v4);
-  await page.reload();
+  // The app is opened, as that browser will: a reload asks for the screen in the address.
+  await page.goto(base);
   const left = page.getByRole("group", { name: "왼쪽 세션 패널" });
   const right = page.getByRole("group", { name: "오른쪽 세션 패널" });
   await expect(left.locator(`[data-session-key="${a}"]`)).toBeVisible();

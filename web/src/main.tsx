@@ -6,27 +6,29 @@ import { AppShell, loadSessionWorkspace } from "./components/AppShell";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { installPreloadErrorHandler, showReloadOffer } from "./lib/preload-error";
 import { safeStorage } from "./lib/safe-storage";
-import { captureSessionLink } from "./lib/session-link";
 import { editorBuffers, installUnsavedChangesGuard } from "./store/editor-buffers";
+import { settleAddress } from "./store/navigation";
 import { hasUnsentTransfers } from "./store/pending-prompts";
+import { parseRoute } from "./store/route";
 import { startSharedState } from "./store/shared-state";
 
-// A push notification's link (?session=<key>): off the address now, opened
-// once the first authenticated snapshot is in.
-captureSessionLink(window.location, window.history);
 installUnsavedChangesGuard(window, hasUnsentTransfers);
 // After a deploy the open page asks for chunk files that are gone.
 installPreloadErrorHandler({
   target: window,
   storage: safeStorage(window, "sessionStorage"),
   hasUnsavedEdits: () => editorBuffers.dirty().length > 0 || hasUnsentTransfers(),
-  reload: () => window.location.reload(),
+  reload: () => {
+    // The file of a screen that was just opened can be missed before its address is written.
+    settleAddress();
+    window.location.reload();
+  },
   offer: () => showReloadOffer(document, () => window.location.reload()),
 });
 
 // Pins and drafts follow the user to their other devices.
 startSharedState();
-void startInitialView(loadSessionWorkspace);
+void startInitialView(loadSessionWorkspace, parseRoute(window.location.href));
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

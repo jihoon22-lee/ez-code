@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startNetworkCutProxy, type NetworkCutProxy } from "./network-cut-proxy";
 import { openPrivateBrowser } from "./private-browser";
-import { openTool } from "./session-page";
+import { atRest, openTool, sessionMenu } from "./session-page";
 
 // The browser half of the journey (scripts/journey-test.py): what a user of an
 // externally registered OpenCode does in the app, on desktop (1440×900) and
@@ -328,6 +328,31 @@ async function networkCut(page: Page, base: string, pane: Locator, s: JourneySes
   await shot(page, `desktop-${s.version}-network-back.png`);
 }
 
+/**
+ * The browser's own button, which the three engines carry out differently:
+ * from the session's usage to the conversation, also after a reload, and from
+ * there to the overview it was opened from. On a phone it closes the tools first.
+ */
+async function wayBack(page: Page, pane: Locator, s: JourneySession, size: Size) {
+  if (size === "mobile") {
+    const panel = await openTools(page, size);
+    await atRest(page, 1);
+    await page.goBack();
+    await expect(panel).toBeHidden();
+    await atRest(page);
+  }
+  await sessionMenu(pane, "사용량");
+  await expect(page.getByRole("heading", { name: "사용량", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /모든 사용량 보기$/ })).toContainText(s.title);
+  await shot(page, `${size}-${s.version}-session-usage.png`);
+  await page.goBack();
+  await expect(history(pane)).toBeVisible();
+  await page.reload();
+  await expect(history(pane)).toBeVisible({ timeout: 30_000 });
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "전체 프로젝트", exact: true })).toBeVisible();
+}
+
 async function journey(page: Page, base: string, s: JourneySession, size: Size, network: NetworkCutProxy | null) {
   await page.setViewportSize(size === "mobile" ? MOBILE : DESKTOP);
   const pane = await openFromOverview(page, base, s, size);
@@ -336,12 +361,13 @@ async function journey(page: Page, base: string, s: JourneySession, size: Size, 
   if (size === "desktop" && network) await networkCut(page, base, pane, s, network);
   await terminal(page, pane, s, size);
   await contextUsage(page, base, pane, s, size);
+  await wayBack(page, pane, s, size);
 }
 
 test.describe("사용자 여정", () => {
   test.skip(!enabled(), "Run scripts/journey-test.py (./scripts/test-stack journey)");
 
-  test("외부 등록 OpenCode: 전체 프로젝트, 대화, 도구와 승인, Git 리뷰, 터미널, 네트워크 단절 (데스크톱, 390×844)", async ({ browser, browserName }) => {
+  test("외부 등록 OpenCode: 전체 프로젝트, 대화, 도구와 승인, Git 리뷰, 터미널, 네트워크 단절, 뒤로 가기 (데스크톱, 390×844)", async ({ browser, browserName }) => {
     const sessions = journeySessions();
     test.setTimeout(60_000 + sessions.length * (sessions[0].real ? 900_000 : 300_000));
     // Everything the browser sends goes through a proxy the network cut can

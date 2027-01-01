@@ -108,12 +108,15 @@ export interface UsageQuery {
   to: string;
   tz: string;
   projects: string[];
+  /** Only this session with its sub-agents. */
+  session?: string;
   pair?: Pick<UsagePair, "providerId" | "modelId">;
 }
 
 function params(q: UsageQuery, extra: Record<string, string>): string {
   const p = new URLSearchParams({ from: q.from, to: q.to, tz: q.tz, ...extra });
   if (q.projects.length > 0) p.set("project", q.projects.join(","));
+  if (q.session) p.set("session", q.session);
   if (q.pair) {
     p.set("providerId", q.pair.providerId);
     p.set("modelId", q.pair.modelId);

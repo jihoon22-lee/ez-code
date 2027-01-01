@@ -23,6 +23,7 @@ import { GroupCount } from "./SessionProgress";
 import { TransferRow } from "./TransferRow";
 import { FormRows, RequestRow, RowBox, SessionRow, UNTITLED, usePlaceOf } from "./SessionRow";
 import { ScheduleNoticeCard } from "./schedules/ScheduleNoticeCard";
+import { useKeptScroll } from "./use-kept-scroll";
 import { OverviewTasks } from "./work/OverviewTasks";
 
 const OnboardingWizard = lazy(() =>
@@ -38,7 +39,7 @@ const REQUEST_CARDS = 3;
 export const DashboardView = memo(function DashboardView() {
   const collection = useUI((s) => (s.mainView === "collection" ? s.collection : null));
   return (
-    <div className="h-full overflow-y-auto px-5 py-6">
+    <div ref={useKeptScroll(collection ?? "overview")} className="h-full overflow-y-auto px-5 py-6">
       <div className="max-w-4xl mx-auto space-y-6">{collection ? <Collection kind={collection} /> : <Overview />}</div>
     </div>
   );
@@ -69,7 +70,7 @@ function Overview() {
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-[12.5px] text-dim tabular-nums">
             <span>{t("overview.projectsCount", { count: projects.length })}</span>
             <span>{t("overview.sessionsCount", { count: roots.length })}</span>
-            <button type="button" onClick={openProviders} className="inline-flex items-center gap-1.5 hover:text-text cursor-pointer">
+            <button type="button" onClick={() => openProviders()} className="inline-flex items-center gap-1.5 hover:text-text cursor-pointer">
               <span className={cn("h-2 w-2 rounded-full", online > 0 ? "bg-success" : "bg-danger")} />
               <span>
                 {t("overview.providersRunning", { online, registered })}
@@ -105,7 +106,7 @@ function Overview() {
             <Server size={15} />
             <span>{t("overview.noProviders")}</span>
           </div>
-          <Button size="xs" variant="secondary" onClick={openProviders}>
+          <Button size="xs" variant="secondary" onClick={() => openProviders()}>
             {t("overview.manageProviders")}
           </Button>
         </div>

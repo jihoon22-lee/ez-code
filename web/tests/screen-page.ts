@@ -16,18 +16,22 @@ export const PHONE = { width: 390, height: 844 };
 
 type Teller = { ezTell(events: [kind: string, data: string][]): void };
 
-export async function openScreen(browser: Browser, world: ScreenWorld, { phone = false, theme = "dark", motion = false, ready, reply }: {
+export async function openScreen(browser: Browser, world: ScreenWorld, { phone = false, theme = "dark", motion = false, at = "/", ready, reply }: {
   phone?: boolean;
   theme?: "dark" | "light";
   /** With the animations of the app. */
   motion?: boolean;
-  /** A button that is there once the session is drawn. */
+  /** The address that is opened. "/" shows the focus session, which the browser had last. */
+  at?: string;
+  /** A button that is there once the screen is drawn. */
   ready: string;
   /** Answers a request before the world does; with a Response where its status or a header counts. */
   reply?: (request: Request, url: URL) => unknown;
 }) {
   if (!existsSync(join(DIST, "index.html"))) throw Error(`No built app in ${DIST}`);
-  const context = await browser.newContext({ viewport: phone ? PHONE : DESKTOP, isMobile: phone, hasTouch: phone, timezoneId: "Asia/Seoul", reducedMotion: motion ? "no-preference" : "reduce" });
+  // Firefox has no mobile mode: there it is a narrow window with touch.
+  const isMobile = phone && browser.browserType().name() !== "firefox";
+  const context = await browser.newContext({ viewport: phone ? PHONE : DESKTOP, isMobile, hasTouch: phone, timezoneId: "Asia/Seoul", reducedMotion: motion ? "no-preference" : "reduce" });
   const page = await context.newPage();
   const unanswered = new Set<string>();
   await page.route("**/*", async (route) => {
@@ -89,7 +93,7 @@ export async function openScreen(browser: Browser, world: ScreenWorld, { phone =
       mainView: "session", layout: { left: { tabs: world.tabs, active: world.focus }, focused: "left" },
     },
   });
-  await page.goto(ORIGIN + "/", { waitUntil: "domcontentloaded" });
+  await page.goto(ORIGIN + at, { waitUntil: "domcontentloaded" });
   await expect(page.getByRole("button", { name: ready })).toBeVisible({ timeout: 30_000 });
   await page.waitForLoadState("networkidle");
   await page.evaluate(() => document.fonts.ready);

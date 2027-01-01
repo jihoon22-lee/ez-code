@@ -34,7 +34,7 @@ from itertools import pairwise
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
-from urllib.parse import parse_qs, quote, urlencode, urlsplit
+from urllib.parse import parse_qs, quote, quote_plus, urlencode, urlsplit
 
 from instance import accepted, ISOLATED, ROOT, check_native_event_types, daemon_request, every_pin_registered, wait_until
 from instance import daemon_json as api
@@ -296,6 +296,8 @@ def check_push(ctx, record, kind, tag, session, body, contact=None):
         url = urlsplit(payload["url"])
         assert payload["url"].startswith("/?session=") and url.path == "/", payload["url"]
         assert parse_qs(url.query) == {"session": [session]}, payload["url"]
+    elif kind == "provider":
+        assert payload["url"] == "/?view=providers&provider=" + quote_plus(tag.removeprefix("ez-provider-")), payload
     else:
         assert payload["url"] == "/", payload
     ttl, urgency = DELIVERY[kind]
@@ -916,7 +918,7 @@ def check_provider_gives_up(ctx):
     wait_until(attention_test.providers_ready, timeout=90, message="The Providers were not ready after the start")
     print(
         f"{version}: ended {kills} times -> restarted {RESTART_LIMIT} times, then left failed with one provider push "
-        f"(tag ez-provider-<id>, Urgency high, TTL 86400, url /) on the device that chose it only; started again by hand",
+        f"(tag ez-provider-<id>, Urgency high, TTL 86400, url /?view=providers&provider=<id>) on the device that chose it only; started again by hand",
         flush=True,
     )
 

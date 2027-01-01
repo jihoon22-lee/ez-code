@@ -177,7 +177,8 @@ export function SidebarFoot({ touch }: { touch: boolean }) {
   const foot = (label: string, active: boolean, open: () => void) => (
     <button
       type="button"
-      onClick={open}
+      // Not with the event, which would say what to open.
+      onClick={() => open()}
       aria-current={active ? "page" : undefined}
       className={cn("rounded px-[9px] text-13 cursor-pointer transition-colors", touch ? "h-[44px]" : "h-24px", active ? "bg-panel2 text-text ez-open-row" : REST)}
     >

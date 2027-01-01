@@ -3,6 +3,7 @@ import { X } from "lucide-react";
 import { createContext, useContext, useState, type ReactElement, type ReactNode } from "react";
 import { cn } from "../lib/utils";
 import { keepsMovedFocus } from "./action-menu";
+import { useCover } from "./covers";
 
 /**
  * A report that stays until closed is drawn above an open dialog. Pressing
@@ -25,6 +26,16 @@ export function focused(): HTMLElement | null {
     at = document.querySelector(`[aria-controls="${CSS.escape(menu.id)}"]`);
   }
   return at instanceof HTMLElement && at !== document.body ? at : null;
+}
+
+/** Radix's own root of a dialog, which going back closes as well (ui/covers.ts). Every dialog has this one. */
+export function DialogRoot({ open, onOpenChange, children }: { open: boolean; onOpenChange: (open: boolean) => void; children: ReactNode }) {
+  useCover(open, () => onOpenChange(false));
+  return (
+    <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
+      {children}
+    </DialogPrimitive.Root>
+  );
 }
 
 /** What had the focus before the first of several dialogs, each of which opens the next one in its place. */
@@ -57,7 +68,7 @@ export function Modal({
   if (was.open !== open) setWas({ open, focus: open ? focused() : was.focus });
   const first = useContext(BeforeDialogs);
   return (
-    <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
+    <DialogRoot open={open} onOpenChange={onOpenChange}>
       {trigger && <DialogPrimitive.Trigger asChild>{trigger}</DialogPrimitive.Trigger>}
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="ez-modal-overlay fixed inset-0 z-50 bg-scrim" />
@@ -103,7 +114,7 @@ export function Modal({
           <div className="overflow-y-auto px-4 py-3.5 flex-1">{children}</div>
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
-    </DialogPrimitive.Root>
+    </DialogRoot>
   );
 }
 

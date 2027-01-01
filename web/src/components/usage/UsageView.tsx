@@ -1,8 +1,8 @@
-import { AlertTriangle, BarChart3, Download, RefreshCw } from "lucide-react";
+import { AlertTriangle, BarChart3, Download, MessageSquare, RefreshCw, X } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { api } from "../../lib/api";
 import type { ProviderQuotaReport } from "../../lib/types";
-import type { UsageDimension, UsagePair, UsageQuery, UsageSummary } from "../../lib/usage-api";
+import type { UsageDimension, UsagePair, UsageQuery, UsageSessionRow, UsageSummary } from "../../lib/usage-api";
 import {
   autoBucket,
   browserZone,
@@ -40,6 +40,8 @@ import { ChartLegend, StackedBarChart } from "../../ui/charts/StackedBarChart";
 import { Sparkline } from "../../ui/charts/Sparkline";
 import { Button, EmptyState, IconButton } from "../../ui/primitives";
 import { useIsDesktop } from "../../ui/use-is-desktop";
+import { useSessionTitle } from "../SessionRow";
+import { useKeptScroll } from "../use-kept-scroll";
 import { ProjectPicker, Segmented } from "./controls";
 import { BudgetPricingSection } from "./BudgetPricingSection";
 import { PerformanceSection } from "./PerformanceSection";
@@ -255,8 +257,25 @@ function Card({ title, sub, actions, footer, children, className }: { title: str
   );
 }
 
+/** The session whose usage alone is shown, in place of the Projects to choose. Pressed, all is shown again. */
+function SessionFilter({ session, rows, onClear }: { session: string; rows: UsageSessionRow[]; onClear: () => void }) {
+  const listed = useAppStore((s) => session in s.sessionsByKey);
+  const title = useSessionTitle(session);
+  const name = listed ? title : rows.find((r) => r.key === session)?.title || "목록에 없는 세션";
+  return (
+    <Button size="32" title="모든 사용량 보기" aria-label={`${name}의 사용량만 표시 중. 모든 사용량 보기`} onClick={onClear} className="max-w-full sm:max-w-[320px]">
+      <MessageSquare size={13} className="shrink-0 text-faint" />
+      <span className="truncate">{name}</span>
+      <X size={13} className="shrink-0 text-dim" />
+    </Button>
+  );
+}
+
 export function UsageView() {
   const isDesktop = useIsDesktop();
+  const of = useUI((s) => s.usageOf);
+  const openUsage = useUI((s) => s.openUsage);
+  const { session } = of;
   const projects = useAppStore((s) => s.projects);
   const providers = useAppStore((s) => s.providers);
   const features = useAppStore((s) => s.features);
@@ -293,27 +312,28 @@ export function UsageView() {
 
   const [preset, setPreset] = useState<RangePreset>("30d");
   const [custom, setCustom] = useState(() => presetRange("30d", new Date()));
-  const [selected, setSelected] = useState<string[]>([]);
   const [selectedGroup, setGroup] = useState<Exclude<UsageDimension, "workspace">>("project");
   const supportsPairs = features.includes("usage-provider-model-v1");
-  const group = !supportsPairs && selectedGroup === "provider_model" ? "project" : selectedGroup;
+  const groups = GROUPS.filter((g) => (g.id !== "provider_model" || supportsPairs) && (g.id !== "project" || !session));
+  const group = (groups.find((g) => g.id === selectedGroup) ?? groups[0]).id;
   const [selectedPair, setPair] = useState<UsagePair>();
   const pair = group === "provider_model" ? selectedPair : undefined;
   const [metric, setMetric] = useState<UsageMetric>("total");
   const [hidden, setHidden] = useState<Set<string>>(() => new Set());
-  const [tableQuery, setTableQuery] = useState("");
+  const [search, setSearch] = useState({ session, text: "" });
+  const tableQuery = search.session === session ? search.text : "";
   const [tableSort, setTableSort] = useState<SortState>({ key: "total", desc: true });
   const zone = useMemo(() => browserZone(), []);
 
   const range = preset === "custom" ? custom : presetRange(preset, new Date());
-  const validProjects = selected.filter((id) => projects.some((p) => p.id === id));
+  const validProjects = of.projects.filter((id) => projects.some((p) => p.id === id));
   const projectsKey = validProjects.join(",");
   const query: UsageQuery = useMemo(
     () => ({
-      from: range.from, to: range.to, tz: zone, projects: projectsKey ? projectsKey.split(",") : [],
+      from: range.from, to: range.to, tz: zone, projects: projectsKey ? projectsKey.split(",") : [], session,
       pair: pair && { providerId: pair.providerId, modelId: pair.modelId },
     }),
-    [range.from, range.to, zone, projectsKey, pair],
+    [range.from, range.to, zone, projectsKey, session, pair],
   );
   const bucket = autoBucket(range.from, range.to);
   const { summary, sessions, truncated, loading, error, unsupported, reload } = useUsageData(query, bucket, group);
@@ -394,11 +414,17 @@ export function UsageView() {
     plan && plan.series.length > 1 ? (
       <ChartLegend series={plan.series} hidden={hidden} onToggle={toggleSeries} totals={legendTotals} format={(v) => formatMetric(activeMetric, v)} />
     ) : undefined;
+  const owner = useAppStore((s) => (session ? s.sessionsByKey[session]?.project : undefined)) ?? sessions.find((r) => r.key === session)?.project;
+  const project = session ? owner : validProjects.length === 1 ? validProjects[0] : undefined;
+  // The key keeps what is being typed there when it changes its place.
+  const budgets = features.includes("budget-v1") && (
+    <BudgetPricingSection key="budget" selected={validProjects} scope={projects.some((p) => p.id === project) ? project : "global"} />
+  );
   const empty = summary !== null && summary.totals.turns === 0;
   const noLedgerYet = empty && !summary.coverage.oldestIngested;
 
   return (
-    <div className="h-full overflow-y-auto">
+    <div ref={useKeptScroll("usage")} className="h-full overflow-y-auto">
       <div className="mx-auto max-w-[1280px] space-y-4 px-4 py-5 sm:px-6 lg:px-8 lg:py-7">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
@@ -422,6 +448,8 @@ export function UsageView() {
             </IconButton>
           </div>
         </div>
+
+        {of.budget && budgets}
 
         {/* Wraps into rows on narrow screens so every control stays visible. */}
         <div className="flex flex-wrap items-center gap-x-2 gap-y-2" role="toolbar" aria-label="사용량 필터">
@@ -457,7 +485,11 @@ export function UsageView() {
               />
             </span>
           )}
-          <ProjectPicker projects={projects} selected={validProjects} onChange={setSelected} />
+          {session ? (
+            <SessionFilter session={session} rows={sessions} onClear={() => openUsage({ budget: of.budget })} />
+          ) : (
+            <ProjectPicker projects={projects} selected={validProjects} onChange={(ids) => openUsage({ ...of, projects: ids })} />
+          )}
           <span className="mx-1 hidden h-5 w-px bg-border sm:block" aria-hidden />
           <span className="inline-flex items-center gap-1.5">
             <span className="text-[12px] text-faint" aria-hidden>
@@ -472,7 +504,7 @@ export function UsageView() {
                 setPair(undefined);
                 setHidden(new Set());
               }}
-              options={supportsPairs ? GROUPS : GROUPS.filter((g) => g.id !== "provider_model")}
+              options={groups}
             />
           </span>
           {group === "provider_model" && (
@@ -610,24 +642,27 @@ export function UsageView() {
             )}
 
             {!empty && (
-              <div className="grid gap-4 md:grid-cols-2">
+              <div className={cn("grid gap-4", !session && "md:grid-cols-2")}>
                 <Card title={group === "provider_model" ? "Provider × 모델 구성" : "모델 구성"} sub={`${METRIC_LABEL[activeMetric]} 기준`}>
                   <RankedBars items={ranked(group === "provider_model" ? group : "model")} format={(v) => formatMetric(activeMetric, v)} emptyText="모델 정보가 없습니다." ariaLabel={group === "provider_model" ? "조합별 사용량 순위" : "모델별 사용량 순위"} />
                 </Card>
-                <Card title="프로젝트 비중" sub={`${METRIC_LABEL[activeMetric]} 기준`}>
-                  <RankedBars items={ranked("project")} format={(v) => formatMetric(activeMetric, v)} emptyText="프로젝트 사용량이 없습니다." ariaLabel="프로젝트별 사용량 순위" />
-                </Card>
+                {!session && (
+                  <Card title="프로젝트 비중" sub={`${METRIC_LABEL[activeMetric]} 기준`}>
+                    <RankedBars items={ranked("project")} format={(v) => formatMetric(activeMetric, v)} emptyText="프로젝트 사용량이 없습니다." ariaLabel="프로젝트별 사용량 순위" />
+                  </Card>
+                )}
               </div>
             )}
 
             {!empty && (
               <UsageSessionTable
                 rows={sessions}
+                unfolded={Boolean(session)}
                 showCost={costAvailable}
                 desktop={isDesktop}
                 onOpen={openSession}
                 query={tableQuery}
-                onQuery={setTableQuery}
+                onQuery={(text) => setSearch({ session, text })}
                 sort={tableSort}
                 onSort={setTableSort}
               />
@@ -640,9 +675,7 @@ export function UsageView() {
             </p>
           </div>
         )}
-        {features.includes("budget-v1") && (
-          <BudgetPricingSection selected={validProjects} scope={validProjects.length === 1 ? validProjects[0] : "global"} />
-        )}
+        {!of.budget && budgets}
       </div>
     </div>
   );

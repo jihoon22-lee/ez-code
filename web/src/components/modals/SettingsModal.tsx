@@ -138,7 +138,7 @@ export function SettingsModal() {
       <div className="space-y-5">
         {updatesFirst && <UpdateSection />}
         <div className="space-y-2">
-          <Entry icon={<Server size={15} className="text-accent" />} title={t("settings.providers.title")} detail={t("settings.providers.detail")} onOpen={openProviders} />
+          <Entry icon={<Server size={15} className="text-accent" />} title={t("settings.providers.title")} detail={t("settings.providers.detail")} onOpen={() => openProviders()} />
           <Entry
             icon={<UserCog size={15} className="text-accent" />}
             title={t("settings.presets.title")}

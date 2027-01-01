@@ -3,6 +3,7 @@ import { act } from "react";
 import { beforeEach, expect, it } from "vitest";
 import { componentFixture, input, pending, project, provider, session, type Call } from "../../../tests/component-fixture";
 import { useAppStore } from "../../store/app-store";
+import { useUI } from "../../store/ui-store";
 import { Composer } from "../Composer";
 import { BudgetPricingSection } from "./BudgetPricingSection";
 
@@ -160,4 +161,14 @@ it("does not infer that automation paused when the cap only warns", async () => 
   await render(<Composer session={session} provider={provider} />);
   expect(get("[data-budget-notice]").textContent).toContain("자동 실행을 중지하지 않습니다");
   expect(get("[data-budget-notice]").textContent).not.toContain("중지되었습니다");
+});
+
+it.each([["global", []], ["p", ["p"]]])("is led to from the notice at the input, about %s", async (scope, projects) => {
+  respond = ({ url }) => {
+    const asked = url.split("/budget/status?scope=")[1];
+    return asked ? { ...budget(asked), state: asked === scope ? "exceeded" : "ok" } : undefined;
+  };
+  await render(<Composer session={session} provider={provider} />);
+  await click("예산 보기");
+  expect(useUI.getState()).toMatchObject({ mainView: "usage", usageOf: { projects, budget: true } });
 });

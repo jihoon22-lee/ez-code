@@ -19,7 +19,8 @@ import { connectEventStream, disconnectEventStream, useAppStore } from "../store
 import { conversationsShown } from "../store/progress-seen";
 import { useReplyCount } from "../store/session-lists";
 import { shownKey, visibleKeys } from "../lib/pane-layout";
-import { listenForSessionMessages } from "../lib/session-link";
+import { listenForLinks } from "../lib/session-link";
+import { showRoute } from "../store/navigation";
 import { startHere } from "../store/start-from";
 import { applyDocumentPreferences, getFocusedSessionKey, useUI } from "../store/ui-store";
 import { EzMark } from "../ui/brand";
@@ -31,6 +32,7 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { useToolsWorkspace } from "../store/use-tools-workspace";
 import { useChangeCount } from "../store/workspace-git";
 import { useIsDesktop } from "../ui/use-is-desktop";
+import { useCover } from "../ui/covers";
 import { closesOverlay, keepTabInside, useOverlayFocus } from "../ui/overlay";
 import { DashboardView } from "./DashboardView";
 import { DraftSessionPane } from "./DraftSessionPane";
@@ -203,10 +205,11 @@ export function AppShell() {
     return () => window.clearInterval(timer);
   }, [authState, hasUnlistedTab, pruneSessions]);
 
-  // A push notification clicked while this page is open: sw.js posts its session.
+  // A push notification clicked while this page is open: sw.js posts where it leads.
   useEffect(() => {
     if (authState !== "authenticated" || typeof navigator === "undefined") return;
-    return listenForSessionMessages(navigator.serviceWorker, (key) => useUI.getState().openSession(key));
+    // A page that was asleep may not have its session in the list yet.
+    return listenForLinks(navigator.serviceWorker, (route) => (route.view === "session" ? useUI.getState().openSession(route.session) : showRoute(route)));
   }, [authState]);
 
   // One multiplexed SSE stream scoped to the conversations on screen: the shown
@@ -309,11 +312,14 @@ export function AppShell() {
   }, [mobileToolsOpen]);
 
   // The phone's drawer and tools sheet are dialogs: focus goes in when one
-  // opens and back to the control that opened it when it closes.
+  // opens and back to the control that opened it when it closes. Going back
+  // closes them before it leaves the screen.
   const drawerRef = useRef<HTMLDivElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
   useOverlayFocus(!isDesktop && mobileNavOpen, drawerRef);
   useOverlayFocus(!isDesktop && mobileToolsOpen, sheetRef);
+  useCover(!isDesktop && mobileNavOpen, () => setMobileNavOpen(false));
+  useCover(!isDesktop && mobileToolsOpen, () => setMobileToolsOpen(false));
 
   const showRightSidebarAvailable = mainView !== "providers" && projects.length > 0;
   const showDesktopRightSidebar = rightSidebarOpen && showRightSidebarAvailable;

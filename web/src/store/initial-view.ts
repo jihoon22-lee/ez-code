@@ -1,29 +1,30 @@
 import { hasScopedSurfaces } from "../lib/scoped-surfaces";
-import { claimSessionLink } from "../lib/session-link";
 import { useAppStore } from "./app-store";
+import { showRoute, startNavigation } from "./navigation";
+import type { Route } from "./route";
 import { preloadStatusSurface } from "./scoped-surfaces";
 import { useUI } from "./ui-store";
 
 /**
- * Start the first state read before React mounts. Wait for the authenticated
- * snapshot to decide which conversation to open (including a sub-agent in
- * its parent's tab). Pairing and bootstrap retries share this one listener.
+ * Start the first state read before React mounts. The screen `asked` for by the
+ * address waits for the authenticated snapshot: it says which Projects and
+ * sessions there are, and in whose tab a sub-agent opens. Without one, the
+ * stored screen stays. Pairing and bootstrap retries share this one listener.
  */
-export function startInitialView(loadWorkspace: () => Promise<unknown>) {
-  const linked = claimSessionLink();
+export function startInitialView(loadWorkspace: () => Promise<unknown>, asked: Route | null = null) {
   const stop = useAppStore.subscribe((state) => {
     if (state.authState !== "authenticated") return;
     stop();
-    const ui = useUI.getState();
-    ui.settleRestoredDraft(state.projects);
-    if (linked) ui.openSession(linked);
+    useUI.getState().settleRestoredDraft(state.projects);
+    if (asked) showRoute(asked);
+    startNavigation();
     if (useUI.getState().mainView === "overview" && hasScopedSurfaces(state.features)) {
       void preloadStatusSurface();
     }
   });
 
   const ready = useAppStore.getState().bootstrap();
-  if (linked || useUI.getState().mainView === "session") {
+  if ((asked?.view ?? useUI.getState().mainView) === "session") {
     // SessionView reports any load error when mounted. Only the local JS
     // chunk loads early. Session data still waits for authentication.
     void loadWorkspace().catch(() => undefined);

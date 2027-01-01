@@ -59,8 +59,9 @@ it("reads one focused row, prefers the Provider measurement and only opens live 
   expect(open).toHaveBeenCalledOnce();
   await act(async () => { live.dispatchEvent(new MouseEvent("auxclick", { button: 1, bubbles: true })); });
   expect(open).toHaveBeenLastCalledWith(session.key, "other");
-  await click("전체 사용량 보기");
-  expect(usage).toHaveBeenCalledOnce();
+  await click("프로젝트 사용량 자세히 보기");
+  await click("이 세션의 사용량 자세히 보기");
+  expect(usage.mock.calls).toEqual([[{ projects: ["p"] }], [{ session: session.key }]]);
 });
 
 it("avoids all reads for an inactive panel or a missing project", async () => {

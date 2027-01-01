@@ -30,6 +30,7 @@ import { useUI } from "../../store/ui-store";
 import { Badge, Button, EmptyState, IconButton } from "../../ui/primitives";
 import { useElementWidth } from "../../ui/charts/use-width";
 import { useIsDesktop } from "../../ui/use-is-desktop";
+import { useKeptScroll } from "../use-kept-scroll";
 import { Segmented } from "../usage/controls";
 import { Field, Section, toneOfLevel, toneOfLifecycle, Until, When } from "./parts";
 import { NativeEventsSection } from "./NativeEventsSection";
@@ -137,7 +138,7 @@ export function DiagnosticsView() {
   }
 
   return (
-    <div className="h-full overflow-y-auto">
+    <div ref={useKeptScroll("diagnostics")} className="h-full overflow-y-auto">
       <div className="mx-auto max-w-[1280px] space-y-4 px-4 py-5 sm:px-6 lg:px-8 lg:py-7">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
@@ -363,6 +364,26 @@ function Distribution({
   );
 }
 
+/** An ID that leads to what it stands for, while that is there. */
+function Id({ id, what, onOpen, className }: { id: string; what: string; onOpen?: () => void; className?: string }) {
+  if (!onOpen) return <span className={cn("font-mono break-all", className)} title={what}>{id}</span>;
+  return (
+    <button type="button" title={`${what} 열기`} onClick={onOpen} className="min-h-24px cursor-pointer text-left font-mono text-accent break-all hover:underline">
+      {id}
+    </button>
+  );
+}
+
+function ProviderId({ id, className }: { id: string; className?: string }) {
+  const registered = useAppStore((s) => s.providers.some((p) => p.id === id));
+  return <Id id={id} what="Provider" className={className} onOpen={registered ? () => useUI.getState().openProviders(id) : undefined} />;
+}
+
+function SessionId({ id, className }: { id: string; className?: string }) {
+  const listed = useAppStore((s) => id in s.sessionsByKey);
+  return <Id id={id} what="세션" className={className} onOpen={listed ? () => useUI.getState().openSession(id) : undefined} />;
+}
+
 /** The table's least width (its min-w class); narrower content shows cards instead of scrolling sideways. */
 const PROVIDER_TABLE_MIN = 760;
 
@@ -429,8 +450,8 @@ function ProviderTable({
         <tbody>
           {providers.map((p) => (
             <tr key={p.id} className="border-b border-border last:border-0">
-              <th scope="row" className="py-2 pr-3 text-left font-mono font-medium text-text break-all">
-                {p.id}
+              <th scope="row" className="py-2 pr-3 text-left font-medium">
+                <ProviderId id={p.id} className="text-text" />
               </th>
               <td className="py-2 pr-3">
                 <div className="font-mono text-dim">{p.version || "—"}</div>
@@ -471,7 +492,9 @@ function ProviderCards({
         <li key={p.id} className="rounded-lg border border-border bg-panel2/40 p-3">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
-              <div className="font-mono text-[13px] font-medium text-text break-all">{p.id}</div>
+              <div className="text-13 font-medium">
+                <ProviderId id={p.id} className="text-text" />
+              </div>
               {p.version && <div className="font-mono text-[12px] text-faint">{p.version}</div>}
             </div>
             <Badge className={toneOfLifecycle(p.lifecycle)}>{lifecycleLabel(p.lifecycle)}</Badge>
@@ -531,16 +554,8 @@ function EventRow({ event, now }: { event: DiagnosticsEvent; now: number }) {
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px]">
         <Badge className={toneOfLevel(event.level)}>{levelLabel(event.level)}</Badge>
         <code className="font-mono text-[12px] text-text break-all">{event.code}</code>
-        {event.provider && (
-          <span className="font-mono text-dim break-all" title="Provider">
-            {event.provider}
-          </span>
-        )}
-        {event.session && (
-          <span className="font-mono text-faint break-all" title="세션">
-            {event.session}
-          </span>
-        )}
+        {event.provider && <ProviderId id={event.provider} className="text-dim" />}
+        {event.session && <SessionId id={event.session} className="text-faint" />}
         {event.status ? <span className="font-mono text-faint">HTTP {event.status}</span> : null}
         <When at={event.at} now={now} className="ml-auto text-faint" />
       </div>

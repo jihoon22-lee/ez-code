@@ -12,6 +12,7 @@ import { useUI } from "../../store/ui-store";
 import { reloadWork, useListedTasks, useWork } from "../../store/work";
 import { ActionMenu, type MenuNode } from "../../ui/action-menu";
 import { Button, EmptyState, IconButton, Input, Select } from "../../ui/primitives";
+import { useKeptScroll } from "../use-kept-scroll";
 import { NoteDetail } from "./NoteDetail";
 import { NoteList } from "./NoteList";
 import { TaskBoard } from "./TaskBoard";
@@ -171,7 +172,7 @@ export function WorkView() {
             새로 읽지 못해 이전에 받은 내용을 보여 줍니다. {error}
           </p>
         )}
-        <div data-work-scroll className="flex-1 min-h-0 overflow-y-auto">{body}</div>
+        <div data-work-scroll ref={useKeptScroll(`work-${tab}`)} className="flex-1 min-h-0 overflow-y-auto">{body}</div>
       </div>
       {item && (
         <Beside label={item.kind === "task" ? "작업 상세" : "메모"} onClose={close}>

@@ -123,8 +123,8 @@ function ProjectUsagePanel({ projectId, active }: { projectId: string; active: b
       <div className="flex items-center justify-between gap-2">
         <span className="text-[12px] font-semibold text-text">프로젝트 사용량</span>
         <div className="flex items-center gap-1">
-          <Button size="xs" variant="ghost" onClick={openUsage}>
-            전체 사용량 보기 <ArrowRight size={12} />
+          <Button size="xs" variant="ghost" aria-label="프로젝트 사용량 자세히 보기" onClick={() => openUsage({ projects: [projectId] })}>
+            자세히 보기 <ArrowRight size={12} />
           </Button>
           <Button
             size="xs"
@@ -172,7 +172,14 @@ function ProjectUsagePanel({ projectId, active }: { projectId: string; active: b
             <SessionLoadError label="현재 세션" at={focus.data?.at} retry={focus.again} />
           )}
           {focused && (
-            <Section title="이 세션">
+            <Section
+              title="이 세션"
+              action={
+                <Button size="xs" variant="ghost" aria-label="이 세션의 사용량 자세히 보기" onClick={() => openUsage({ session: focused.key })}>
+                  자세히 보기 <ArrowRight size={12} />
+                </Button>
+              }
+            >
               <div className="space-y-2.5 rounded-lg border border-border p-3">
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="min-w-0 truncate text-[12px] text-dim">{focused.title || "제목 없는 세션"}</span>

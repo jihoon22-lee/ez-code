@@ -91,6 +91,24 @@ describe("UsageLoader", () => {
     expect(states.slice(before).some((s) => s.loading)).toBe(false);
   });
 
+  it("drops the rows of another session at once, and keeps them for another date", async () => {
+    const { loader, summaries, sessions } = controllable();
+    const of = (session: string | undefined, from = "2026-03-01"): UsageSpec => ({ ...spec(from), query: { ...q(from), session } });
+    loader.setSpec(of(undefined));
+    summaries[0].resolve(summary(10));
+    await flush();
+    sessions[0].resolve({ rows: [row("a"), row("b")], truncated: false });
+    await flush();
+    loader.setSpec(of(undefined, "2026-03-02"));
+    expect(loader.current.sessions).toHaveLength(2);
+    loader.setSpec(of("a", "2026-03-02"));
+    expect(loader.current).toMatchObject({ sessions: [], summary: null, loading: true });
+    // Its totals are those of all: its rows are read nevertheless.
+    summaries[2].resolve(summary(10));
+    await flush();
+    expect(sessions.at(-1)!.args).toEqual([expect.objectContaining({ session: "a" })]);
+  });
+
   it("does not refetch sessions when only the grouping changes", async () => {
     const { loader, summaries, sessions } = controllable();
     loader.setSpec(spec("2026-03-01"));

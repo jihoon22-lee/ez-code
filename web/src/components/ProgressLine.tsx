@@ -156,7 +156,7 @@ function Panel({ session, summary, children }: { session: Session; summary: Prog
       {planless && detail && plan.length === 0 && (
         <p className="text-dim break-words">
           이 Provider는 할 일 도구가 꺼져 있어 진행 단계가 보이지 않습니다.{" "}
-          <button type="button" className="text-accent hover:underline cursor-pointer" onClick={() => useUI.getState().openProviders()}>
+          <button type="button" className="text-accent hover:underline cursor-pointer" onClick={() => useUI.getState().openProviders(session.provider)}>
             Provider 관리에서 켜기
           </button>
         </p>

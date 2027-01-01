@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -173,8 +174,9 @@ func (l *usageLedger) sessionsMeta(ctx context.Context) ([]usageSessionMeta, err
 
 // usageView applies the message-search ownership rules: only registered
 // projects and workspaces, only sessions the workspace import scope allows,
-// and a live session only under its current project and workspace.
-func (s *State) usageView(meta []usageSessionMeta, selected []string) (*usageView, bool) {
+// and a live session only under its current project and workspace. With a
+// session it holds that one and its sub-agents, and counts no others.
+func (s *State) usageView(meta []usageSessionMeta, selected []string, session string) (*usageView, bool) {
 	unreadable := s.usage.unreadable()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -212,7 +214,6 @@ func (s *State) usageView(meta []usageSessionMeta, selected []string) (*usageVie
 		if !ok || p == nil || !s.importAllows(ws.ID, p.ID, row.Native) {
 			continue
 		}
-		v.liveTotal++
 		owners[key] = searchOwner(row, ws.Directory, p.storageKey())
 	}
 	walked := map[string]bool{}
@@ -231,30 +232,13 @@ func (s *State) usageView(meta []usageSessionMeta, selected []string) (*usageVie
 				continue
 			}
 			view.state, view.title, view.archived = usageStateLive, row.Title, row.Archived
-			if m.Complete && owners[key] == m.Owner {
-				v.liveDone++
-				walked[key] = true
-			}
+			walked[key] = m.Complete && owners[key] == m.Owner
 		} else if s.providers[m.Provider] != nil && s.health[m.Provider].API {
 			view.state = usageStateDeleted
 		} else {
 			view.state = usageStateUnavailable
 		}
-		v.updatedAt = max(v.updatedAt, m.Ingested)
 		v.sessions[key] = view
-	}
-	for key, row := range s.sessions {
-		if _, counted := owners[key]; !counted || walked[key] {
-			continue
-		}
-		switch {
-		case !s.health[row.Provider].API:
-			v.offline++
-		case unreadable[row.storedKey()]:
-			v.unreadable++
-		default:
-			v.pending++
-		}
 	}
 	// Nest a sub-agent under its parent only where the sidebar does: same
 	// project, workspace and archive state (web/src/lib/session-forest.ts).
@@ -288,7 +272,55 @@ func (s *State) usageView(meta []usageSessionMeta, selected []string) (*usageVie
 			v.sessions[smallest] = view
 		}
 	}
+	if session != "" {
+		family := v.family(session, owners, s.sessions)
+		maps.DeleteFunc(v.sessions, func(key string, _ usageSessionView) bool { return !family[key] })
+		maps.DeleteFunc(owners, func(key, _ string) bool { return !family[key] })
+	}
+	for _, view := range v.sessions {
+		v.updatedAt = max(v.updatedAt, view.meta.Ingested)
+	}
+	for key := range owners {
+		row := s.sessions[key]
+		v.liveTotal++
+		switch {
+		case walked[key]:
+			v.liveDone++
+		case !s.health[row.Provider].API:
+			v.offline++
+		case unreadable[row.storedKey()]:
+			v.unreadable++
+		default:
+			v.pending++
+		}
+	}
 	return v, true
+}
+
+// family is a session with everything nested below it. The view knows only what
+// the ledger has read: where a live session belongs is told by its own row too.
+func (v *usageView) family(session string, counted map[string]string, live map[string]Session) map[string]bool {
+	children := map[string][]string{}
+	for key, view := range v.sessions {
+		children[view.parent] = append(children[view.parent], key)
+	}
+	for key := range counted {
+		row := live[key]
+		parentKey := row.Provider + "~" + row.ParentNative
+		if parent, ok := live[parentKey]; ok && parent.Project == row.Project && parent.Workspace == row.Workspace && parent.Archived == row.Archived {
+			children[parentKey] = append(children[parentKey], key)
+		}
+	}
+	found := map[string]bool{session: true}
+	for next := []string{session}; len(next) > 0; next = next[1:] {
+		for _, child := range children[next[0]] {
+			if !found[child] {
+				found[child] = true
+				next = append(next, child)
+			}
+		}
+	}
+	return found
 }
 
 func (v *usageView) projectIDs() []string {
@@ -423,9 +455,9 @@ func parseUsageQuery(raw string, sessions bool) (usageRange, string) {
 	if err != nil {
 		return usageRange{}, "조회 조건을 확인하세요."
 	}
-	allowed := map[string]bool{"from": true, "to": true, "tz": true, "project": true, "providerId": true, "modelId": true}
+	allowed := map[string]bool{"from": true, "to": true, "tz": true, "project": true, "session": true, "providerId": true, "modelId": true}
 	if sessions {
-		for _, k := range []string{"sort", "order", "limit", "cursor", "session"} {
+		for _, k := range []string{"sort", "order", "limit", "cursor"} {
 			allowed[k] = true
 		}
 	} else {
@@ -718,7 +750,12 @@ func (s *State) prepareUsage(w http.ResponseWriter, r *http.Request, sessions bo
 		http.Error(w, "사용량 기록을 읽을 수 없습니다.", http.StatusInternalServerError)
 		return usageRange{}, nil, false
 	}
-	view, ok := s.usageView(meta, q.projects)
+	// The list finds the session itself, among the ones it is nested with.
+	only := q.session
+	if sessions {
+		only = ""
+	}
+	view, ok := s.usageView(meta, q.projects, only)
 	if !ok {
 		http.Error(w, "등록된 프로젝트가 아닙니다.", http.StatusNotFound)
 		return usageRange{}, nil, false

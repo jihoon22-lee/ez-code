@@ -8,6 +8,7 @@ import {
   AppWindow,
   Archive,
   ArchiveRestore,
+  BarChart3,
   CalendarClock,
   ArrowLeftRight,
   CheckSquare,
@@ -167,6 +168,8 @@ export interface SessionMenuActions {
   toggleChildren: () => void;
   /** Shows its row in the sidebar. */
   reveal: () => void;
+  /** Shows what it used, with its sub-agents. */
+  usage: () => void;
   copyId: () => void;
   setArchived: (archived: boolean) => void;
   remove: () => void;
@@ -316,7 +319,10 @@ export function buildSessionMenu(s: SessionMenuState, a: SessionMenuActions, hea
   }
   items.push(...conversationGroup(s.conversation, a.conversation));
   items.push(...compactionGroup(s.compaction, a.compact));
-  items.push({ id: "copy-id", label: "세션 ID 복사", icon: <Copy size={ICON} />, onSelect: a.copyId });
+  items.push(
+    { id: "usage", label: "사용량", icon: <BarChart3 size={ICON} />, onSelect: a.usage },
+    { id: "copy-id", label: "세션 ID 복사", icon: <Copy size={ICON} />, onSelect: a.copyId },
+  );
   if (allowed.has("archive")) items.push(archiveEntry(s, a, block));
   if (allowed.has("delete")) {
     const deleteBlock =

@@ -1,5 +1,5 @@
 // ez-code service worker: it shows the Daemon's push notifications and, when
-// one is clicked, opens its session, and hands the Daemon a subscription the
+// one is clicked, opens what it is about, and hands the Daemon a subscription the
 // browser replaced. No fetch handler and no cached response (the Cache API
 // holds only this browser's endpoint), so pages and API calls always go to
 // the network, and an
@@ -119,7 +119,7 @@ function readPayload(data) {
   return { title: value.title, body: text(value.body), tag: text(value.tag), session: text(value.session), url: text(value.url) || "/" };
 }
 
-/** Brings an ez-code window forward and tells it which session to show; opens a window when none is open. */
+/** Brings an ez-code window forward and tells it what to show; opens a window there when none is open. */
 async function openSession(data) {
   const session = typeof data.session === "string" ? data.session : "";
   const windows = (await self.clients.matchAll({ type: "window", includeUncontrolled: true })).filter((c) => sameOrigin(c.url));
@@ -128,9 +128,10 @@ async function openSession(data) {
     try {
       await client.focus();
     } catch {
-      // The browser may refuse to focus; the window still opens the session.
+      // The browser may refuse to focus; the window still opens it.
     }
-    client.postMessage({ type: OPEN_SESSION, session });
+    // A page from before v0.15.0 reads the session only.
+    client.postMessage({ type: OPEN_SESSION, session, url: localPath(data.url) });
     return;
   }
   await self.clients.openWindow(localPath(data.url));

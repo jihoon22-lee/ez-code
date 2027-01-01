@@ -7,7 +7,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, FileDiff as FileDiffIcon, Refre
 import { inOrder, type ReviewComment } from "../../lib/review-comments";
 import { cn } from "../../lib/utils";
 import { useOpenComment, useReviewComments } from "../../store/review-comments";
-import { keepOpenForToast } from "../../ui/dialog";
+import { DialogRoot, keepOpenForToast } from "../../ui/dialog";
 import { Badge, IconButton } from "../../ui/primitives";
 import { useIsDesktop } from "../../ui/use-is-desktop";
 import { Segmented } from "../usage/controls";
@@ -123,7 +123,7 @@ export function ReviewDialog({ workspace, session, since, card, onClose }: { wor
   );
 
   return (
-    <DialogPrimitive.Root open onOpenChange={onClose}>
+    <DialogRoot open onOpenChange={onClose}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="ez-modal-overlay fixed inset-0 z-50 bg-scrim" />
         <DialogPrimitive.Content
@@ -236,7 +236,7 @@ export function ReviewDialog({ workspace, session, since, card, onClose }: { wor
           )}
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
-    </DialogPrimitive.Root>
+    </DialogRoot>
   );
 }
 

@@ -284,6 +284,9 @@ it("recovers from unavailable history and only presents starters for a confirmed
   head = { offline: true };
   await click(paneButton("다시 시도"));
   expect(get("[data-history-error]").textContent).toContain("오프라인");
+  await click("Provider 관리");
+  expect(useUI.getState()).toMatchObject({ mainView: "providers", providerShown: { id: session.provider } });
+  useUI.getState().openSession(session.key);
   head = { messages: [] };
   await click(paneButton("다시 시도"));
   await input(draft(), "요청");

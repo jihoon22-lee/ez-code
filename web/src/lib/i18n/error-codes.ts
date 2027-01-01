@@ -36,7 +36,7 @@ const CATALOG: Record<ResolvedLocale, Partial<Record<ApiErrorCode, ErrorCopy>>> 
     "budget-auto-paused": {
       title: "개인 지출 예산 한도에 도달했습니다",
       detail: "자동 예약 및 검사 재시도가 일시 중지되었습니다. 사용량 화면에서 예산 설정을 조정할 수 있습니다.",
-      action: { kind: "usage", label: "사용량 보기" },
+      action: { kind: "usage", label: "예산 보기" },
     },
     "session-running": {
       title: "세션이 이미 실행 중입니다",
@@ -114,7 +114,7 @@ const CATALOG: Record<ResolvedLocale, Partial<Record<ApiErrorCode, ErrorCopy>>> 
     "budget-auto-paused": {
       title: "Personal budget cap reached",
       detail: "Scheduled runs and auto check retries are paused. Adjust your cap on the Usage screen.",
-      action: { kind: "usage", label: "Open Usage" },
+      action: { kind: "usage", label: "Show Budget" },
     },
     "session-running": {
       title: "Session is already running",

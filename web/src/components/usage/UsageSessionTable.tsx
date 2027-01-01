@@ -144,6 +144,7 @@ function ContextCell({ row, compact }: { row: UsageSessionRow; compact?: boolean
  */
 export function UsageSessionTable({
   rows,
+  unfolded,
   showCost,
   desktop,
   onOpen,
@@ -153,6 +154,8 @@ export function UsageSessionTable({
   onSort,
 }: {
   rows: UsageSessionRow[];
+  /** Sub-agents show until their row is folded; otherwise the other way round. */
+  unfolded?: boolean;
   showCost: boolean;
   desktop: boolean;
   onOpen: (key: string, target?: OpenTarget) => void;
@@ -161,7 +164,8 @@ export function UsageSessionTable({
   sort: SortState;
   onSort: (sort: SortState) => void;
 }) {
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [toggled, setToggled] = useState<Set<string>>(() => new Set());
+  const expanded = useMemo(() => (unfolded ? new Set(rows.map((r) => r.key).filter((key) => !toggled.has(key))) : toggled), [unfolded, rows, toggled]);
   const [page, setPage] = useState(0);
   const [ref, width] = useElementWidth<HTMLElement>();
   const lines = useMemo(() => tableLines(rows, sort, query, expanded), [rows, sort, query, expanded]);
@@ -184,7 +188,7 @@ export function UsageSessionTable({
     onSort(sort.key === key ? { key, desc: !sort.desc } : { key, desc: key !== "title" && key !== "project" && key !== "model" });
   };
   const toggle = (key: string) =>
-    setExpanded((prev) => {
+    setToggled((prev) => {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key);
       else next.add(key);
