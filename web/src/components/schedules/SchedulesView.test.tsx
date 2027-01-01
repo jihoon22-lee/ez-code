@@ -146,6 +146,11 @@ it("honours the session target and never posts an empty message", async () => {
   await render(<SchedulesView />);
   expect(useUI.getState().scheduleFor).toBe("");
   expect(get<HTMLSelectElement>('[aria-label="세션 선택"]').value).toBe(session.key);
+  // Nobody may be there to answer at that time.
+  expect(get("[data-scheduled-approvals]").textContent).toContain("이 프로젝트는 승인을 묻습니다.");
+  await click(button("묻지 않고 진행…", dialog()));
+  expect(useUI.getState().autoProjectId).toBe(session.project);
+  expect(message().value).toBe("");
   await click(button("예약 만들기", dialog()));
   expect(writes()).toHaveLength(0);
   await input(message(), "새 확인");

@@ -156,9 +156,20 @@ func TestAgentManagementAndIsolation(t *testing.T) {
 			agentRoute(t, h, "PATCH", "session/missing", nil, 404)
 			agentRoute(t, h, "POST", path+"/prompt", obj{"text": "no diff"}, 400)
 			agentRoute(t, h, "POST", path+"/prompt", obj{"text": "wrong agent", "selection": obj{"agent": "build"}}, 422)
+			// Rules and metadata are written by the Daemon, and nobody used the
+			// session for that.
+			used := object(m["time"])["updated"]
+			time.Sleep(2 * time.Millisecond)
+			m = agentRoute(t, h, "PATCH", path, obj{"metadata": m["metadata"], "permissions": m["permissions"]}, 200)
+			if used == nil || object(m["time"])["updated"] != used {
+				t.Fatalf("the rules moved the session from %v to %v", used, object(m["time"])["updated"])
+			}
 			m = agentRoute(t, h, "PATCH", path, obj{"title": "기록", "metadata": m["metadata"], "permissions": m["permissions"]}, 200)
 			if m["title"] != "기록" || !readOnlyPolicy(m) {
 				t.Fatal("rename changed policy")
+			}
+			if object(m["time"])["updated"] == used {
+				t.Fatal("a rename left the time")
 			}
 			agentRoute(t, h, "POST", path+"/permission/not-pending/reply", obj{"decision": "reject"}, 404)
 			agentRoute(t, h, "POST", path+"/form/not-pending/reply", obj{}, 404)

@@ -355,11 +355,13 @@ def probe_session_reads(probe):
     for read in session_reads():
         method, pattern = read.split(" ", 1)
         path = pattern.replace("/api/session/{id}", spare_path if method == "DELETE" else session_path)
-        path = path.replace("{id}", quote(probe["key"].split("~", 1)[1], safe=""))
+        path = path.replace("{id}", quote(probe["key"].split("~", 1)[1], safe="")).replace("{message}", quote(probe["message"], safe=""))
         asked.append((method, path, {"title": "probe"} if method == "PATCH" else {} if method == "POST" else None))
     for method, path, body in asked:
         status, data = native(ident, method, path, body)
         assert status < 500, (probe["version"], method, path, status, data[:200])
+        if path.endswith("/" + probe["message"]):
+            assert status == 200 and probe["message"] in data.decode(), (probe["version"], path, status, data[:200])
         time.sleep(1)
         assert folder not in loaded(ident), f"{probe['version']}: {method} {path} loaded the session's folder"
     nothing_ran([probe], 4, f"after the {len(asked)} requests the Daemon may send about a session it has no row for")
@@ -393,6 +395,8 @@ def held_sessions(cases):
             item["key"] = api("/api/sessions", session(item))["key"]
             if into is probes:
                 item["spare"] = api("/api/sessions", session(item))["key"]
+                _, added = J.turn(item["key"], journey_model.prompt("plain", label))
+                item["message"] = next(m["id"] for m in added if m["role"] == "assistant")
             into.append(item)
     nothing_ran(held + probes, 6, "though its Provider skips project config")
     for case in cases:

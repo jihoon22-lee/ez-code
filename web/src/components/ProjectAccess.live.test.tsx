@@ -95,7 +95,10 @@ it("comes into view with the focus when a card leads here, and only then", async
   expect(scrolled).not.toHaveBeenCalled();
   await act(async () => useUI.getState().setProjectSettingsId(project.id, "access"));
   expect(scrolled).toHaveBeenCalledOnce();
-  expect(document.activeElement).toBe(get("[data-project-access]"));
+  // With the switch above the list, which is about the same questions.
+  const section = get("[data-boundary=settings]");
+  expect(document.activeElement).toBe(section);
+  expect(section.querySelector("[role=switch]")).toBeTruthy();
   // A later reading of the list does not take the focus again.
   button("사내 인증 허락 취소").focus();
   await click("사내 인증 허락 취소");

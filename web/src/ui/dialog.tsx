@@ -1,7 +1,8 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
-import type { ReactElement, ReactNode } from "react";
+import { useState, type ReactElement, type ReactNode } from "react";
 import { cn } from "../lib/utils";
+import { keepsMovedFocus } from "./action-menu";
 
 /**
  * A report that stays until closed is drawn above an open dialog. Pressing
@@ -11,6 +12,19 @@ import { cn } from "../lib/utils";
 export function keepOpenForToast(e: Event) {
   const target = e.target;
   if (target instanceof Element && target.closest("[data-toast-host]")) e.preventDefault();
+}
+
+/**
+ * What has the focus, to give it back when a dialog closes. The entry of a
+ * menu is gone by then: for one, it is the button that opened the menu.
+ */
+function focused(): HTMLElement | null {
+  if (typeof document === "undefined") return null;
+  let at = document.activeElement;
+  for (let menu = at?.closest("[role='menu']"); menu; menu = at?.closest("[role='menu']")) {
+    at = document.querySelector(`[aria-controls="${CSS.escape(menu.id)}"]`);
+  }
+  return at instanceof HTMLElement && at !== document.body ? at : null;
 }
 
 export function Modal({
@@ -30,6 +44,11 @@ export function Modal({
   children: ReactNode;
   className?: string;
 }) {
+  // Radix gives the focus back to a trigger only, and most dialogs have none.
+  // This is read while rendering: a field with autoFocus takes the focus before
+  // any effect runs.
+  const [was, setWas] = useState<{ open: boolean; focus: HTMLElement | null }>({ open: false, focus: null });
+  if (was.open !== open) setWas({ open, focus: open ? focused() : was.focus });
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       {trigger && <DialogPrimitive.Trigger asChild>{trigger}</DialogPrimitive.Trigger>}
@@ -38,6 +57,14 @@ export function Modal({
         <DialogPrimitive.Content
           aria-describedby={description ? undefined : undefined}
           onInteractOutside={keepOpenForToast}
+          onCloseAutoFocus={(e) => {
+            if (keepsMovedFocus(document.activeElement, document.body, null)) e.preventDefault();
+            else if (was.focus?.isConnected) {
+              e.preventDefault();
+              // Not into view: a conversation may have gone on behind the dialog.
+              was.focus.focus({ preventScroll: true });
+            }
+          }}
           className={cn(
             // An even height puts a full-height dialog on whole pixels. Between them, a line of the text that
             // scrolls behind DialogActions shows at the lower edge.

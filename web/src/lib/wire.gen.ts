@@ -43,6 +43,12 @@ export interface Project {
    * from the repository (hooks, MCP servers). ConfigTrusted does not say so.
    */
   configTrustClaude?: boolean;
+  /**
+   * Auto says that the Daemon allows what the agents ask here without showing
+   * it to the user (project_auto.go). Absent from a Daemon without
+   * "project-auto-v1".
+   */
+  auto?: boolean;
 }
 
 export interface ProviderHealth {
@@ -251,6 +257,11 @@ export interface Provider {
     name: string;
     description?: string;
   }>;
+  /**
+   * AskingAgents are those of them in which the user is asked as before
+   * although their Project goes on without asking (project_auto.go).
+   */
+  askingAgents?: string[];
   variants: Record<string, string[]> | null;
   agentFiles?: Record<string, AgentFileSupport> | null;
   modelSpeeds: Record<string, ModelSpeed> | null;
@@ -374,7 +385,7 @@ export interface ConversationPart {
   diff?: string;
   durationMs?: number;
   /** Auto is why the user was not asked about it (attention_auto.go). */
-  auto?: "access";
+  auto?: "access" | "auto" | "turn";
   /**
    * Where a text part ends in the message's text, as an offset in the
    * browser's UTF-16 string.
@@ -521,6 +532,35 @@ export interface ProjectAccess {
   checks: BoundaryCheck[];
 }
 
+/**
+ * projectAutoView is what the question before the switch is turned on says, and
+ * the settings of the Project.
+ */
+export interface ProjectAuto {
+  on: boolean;
+  /** Unknown is the consent for commands whose folders nobody can tell. */
+  unknown: boolean;
+  /** Allowed are the Projects in which nothing is asked either. */
+  allowed: {
+    id: string;
+    name: string;
+  }[];
+  /**
+   * Waiting are the requests that are allowed with the switch, and
+   * WaitingUnknown those that also need the consent for unknown folders.
+   */
+  waiting: number;
+  waitingUnknown: number;
+  /**
+   * Silent are the Providers of the Project's sessions that ask when they see
+   * fit. What they do without a question ez-code does not learn.
+   */
+  silent: {
+    name: string;
+    protocol: string;
+  }[];
+}
+
 /** attentionCall is the use of a tool that a request is about. */
 export interface AttentionCall {
   tool: string;
@@ -587,7 +627,8 @@ export interface AttentionItem {
   boundaryTarget?: ProjectGrantTarget;
   /**
    * BoundaryHeld is why the Daemon did not answer a request that is only about
-   * Projects the user allowed (attention_auto.go).
+   * Projects the user allowed, or one of a Project whose agents go on without
+   * asking (attention_auto.go).
    */
   boundaryHeld?: string;
   session: string;
@@ -606,7 +647,7 @@ export interface AutoAnswer {
   session: string;
   message: string;
   call: string;
-  reason: "access";
+  reason: "access" | "auto" | "turn";
 }
 
 export interface QueueItem {

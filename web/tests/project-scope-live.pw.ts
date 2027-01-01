@@ -6,13 +6,15 @@ import { openPrivateBrowser } from "./private-browser";
 // The browser half of scripts/project-scope-test.py (./scripts/test-stack
 // scope): other Projects as the user meets them. The harness leaves a session
 // waiting on a read of another Project, one with a grant that a page before
-// v0.15.0 gave it, one whose prompt was refused for another Project's file, and
-// (on an external registration) a saved "always" that opens another Project.
+// v0.15.0 gave it, one whose prompt was refused for another Project's file, one
+// that waits with a command of its own, and (on an external registration) a
+// saved "always" that opens another Project.
 //
 // Runs only with EZ_CODE_TEST_SCOPE=1. EZ_SCOPE_LIVE is {request, earlier,
-// transfer} (each {key, title}, transfer also the Workspace of the file and
-// three prompts), project {id, name}, beta (the other Project's name) and open (whether a saved grant is left open). With EZ_SCOPE_SCREENSHOTS
-// set, desktop-*.png and mobile-*.png (390×844) are saved there.
+// transfer, command} (each {key, title}, transfer also the Workspace of the file
+// and three prompts), project {id, name}, beta (the other Project's name) and open
+// (whether a saved grant is left open). With EZ_SCOPE_SCREENSHOTS set,
+// desktop-*.png and mobile-*.png (390×844) are saved there.
 
 const enabled = () => process.env.EZ_CODE_TEST_SCOPE === "1";
 const shots = process.env.EZ_SCOPE_SCREENSHOTS;
@@ -23,6 +25,7 @@ interface Live {
   request: { key: string; title: string };
   earlier: { key: string; title: string };
   transfer: { key: string; title: string; source: string; prompts: string[] };
+  command: { key: string; title: string };
   project: { id: string; name: string };
   beta: string;
   open: boolean;
@@ -30,7 +33,7 @@ interface Live {
 
 function live(): Live {
   const parsed = JSON.parse(process.env.EZ_SCOPE_LIVE ?? "{}") as Partial<Live>;
-  if (!parsed.request?.key || !parsed.earlier?.key || !parsed.transfer?.key || !parsed.project?.id || !parsed.beta) {
+  if (!parsed.request?.key || !parsed.earlier?.key || !parsed.transfer?.key || !parsed.command?.key || !parsed.project?.id || !parsed.beta) {
     throw new Error("EZ_SCOPE_LIVE must name the harness's sessions and Projects");
   }
   return parsed as Live;
@@ -72,7 +75,11 @@ async function openSession(page: Page, title: string, key: string) {
   // can precede the desired row, including one another client just answered.
   const row = page.locator(`[data-progress-row="${id}"], [data-sidebar-session="${id}"]`).getByText(title, { exact: true });
   const request = page.getByRole("button", { name: "세션 열기", exact: true }).and(page.locator(`[data-open-session="${id}"]`));
-  await row.or(request).filter({ visible: true }).first().click();
+  // The harness made these sessions last. They stand where a person sees them
+  // at once, also after the rules of all the others were written anew.
+  const entry = row.or(request).filter({ visible: true }).first();
+  await expect(entry, `${title} is among the sessions used last`).toBeVisible({ timeout: 30_000 });
+  await entry.click();
   const pane = page.locator(`[data-session-key="${id}"]`);
   await expect(pane).toBeVisible({ timeout: 30_000 });
   return pane;
@@ -95,7 +102,7 @@ async function projectSettings(page: Page, name: string) {
 test("what the user allows for another Project, a transfer and the settings", async ({ page, browser }) => {
   test.skip(!enabled(), "Run scripts/project-scope-test.py (./scripts/test-stack scope)");
   test.setTimeout(180_000);
-  const { request, earlier, transfer, project, beta, open } = live();
+  const { request, earlier, transfer, command, project, beta, open } = live();
   await page.setViewportSize(DESKTOP);
   await openPrivateBrowser(page);
 
@@ -136,7 +143,7 @@ test("what the user allows for another Project, a transfer and the settings", as
   await toast.getByRole("button", { name: "프로젝트 설정" }).click();
   const access = page.locator("[data-project-access]");
   const allowed = (list: Locator) => list.locator(`[data-access="${beta}"]`).filter({ hasText: "파일 읽기·쓰기, 명령, 내용 첨부" });
-  await expect(access).toBeFocused({ timeout: 30_000 });
+  await expect(page.locator('[data-boundary="settings"]')).toBeFocused({ timeout: 30_000 });
   await expect(allowed(access)).toBeVisible({ timeout: 30_000 });
   await expect(allowed(mirror)).toBeVisible({ timeout: 30_000 });
   await page.keyboard.press("Escape");
@@ -255,7 +262,29 @@ test("what the user allows for another Project, a transfer and the settings", as
   await access.getByRole("button", { name: `${beta} 허락 취소` }).click();
   await expect(mirror).toContainText("허락한 프로젝트가 없습니다.", { timeout: 30_000 });
   await page.keyboard.press("Escape");
+
+  // From a card that waits, the Project goes on without asking: that command with
+  // it, and not the read of the other Project. The other browser turns it off.
+  pane = await openSession(page, command.title, command.key);
+  await expect(card()).toContainText("이 명령을 실행할까요?", { timeout: 30_000 });
+  await card().getByRole("button", { name: "다른 선택" }).click();
+  await page.getByRole("menuitem", { name: "이 프로젝트에서 묻지 않고 진행…" }).click();
+  const question = page.getByRole("dialog", { name: `${project.name}에서 묻지 않고 진행할까요?` });
+  await expect(question).toContainText("지금 기다리는 승인 1건도 함께 허용합니다.");
+  await shot(page, "desktop-switch.png");
+  await question.getByRole("button", { name: "켜기" }).click();
+  await expect(card()).toHaveCount(0, { timeout: 30_000 });
+  await expect(pane.getByText("자동 허용").first()).toBeVisible({ timeout: 30_000 });
+  const mode = pane.getByRole("button", { name: /· 묻지 않음$/ });
+  await expect(mode).toBeVisible();
+  await shot(page, "desktop-switch-on.png");
+  const switched = observer.getByRole("switch", { name: "묻지 않고 진행" });
+  await expect(switched).toBeChecked({ timeout: 30_000 });
+  await switched.click();
+  await expect(switched).not.toBeChecked();
+  await expect(mode).toHaveCount(0, { timeout: 30_000 });
   await observer.close();
+  pane = await openSession(page, request.title, request.key);
   // With all of it taken back, that "always" is what still opens the other
   // Project. Its revoke is one step away.
   if (open) {

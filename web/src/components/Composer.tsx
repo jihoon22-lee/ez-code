@@ -16,7 +16,6 @@ import {
   Pencil,
   RotateCw,
   SendHorizontal,
-  Sparkles,
   Square,
   Volume2,
   X,
@@ -49,7 +48,7 @@ import { BOUNDARY_TERMS, hasProjectScope, offersCrossReferences } from "../lib/p
 import type { Provider, QueueItem, Session } from "../lib/types";
 import { WORKSPACE_PREPARING } from "../lib/flow";
 import { agentsGoOn } from "../lib/progress";
-import { choosesMode, choosesModel, modeName, modeNote } from "../lib/provider-protocols";
+import { choosesModel } from "../lib/provider-protocols";
 import { cn, isRunningStatus } from "../lib/utils";
 import { useT } from "../lib/use-t";
 import { newRequestID as requestId } from "../request-id";
@@ -92,6 +91,7 @@ import { useUI } from "../store/ui-store";
 import { workspaceGit } from "../store/workspace-git";
 import { ActionMenu } from "../ui/action-menu";
 import { Button } from "../ui/primitives";
+import { ModeMenu } from "./ModeMenu";
 import { ProjectTrustNotice } from "./ProjectTrust";
 import { ReferencePicker } from "./ProjectBoundary";
 import { SessionTransfers } from "./TransferPrompt";
@@ -1466,25 +1466,13 @@ export function Composer({
               <BenchSummary existingSession provider={provider} model={session.model || provider.defaultModel || ""} thinking={session.variant} />
             )}
 
-            {/* Inline Agent Mode Popover */}
-            {provider && choosesMode(provider) && provider.agents.length > 0 && (
-              <ActionMenu
-                align="start"
-                trigger={
-                  <button
-                    type="button"
-                    disabled={running || offline || session.readOnlyReview}
-                    className="inline-flex items-center gap-1 px-2 h-7 rounded-md bg-panel2/70 hover:bg-panel3 border border-border text-[12px] text-dim hover:text-text cursor-pointer disabled:opacity-50"
-                  >
-                    <Sparkles size={11} className="text-violet shrink-0" />
-                    <span>{modeName(provider, session.agent || provider.agents[0])}</span>
-                  </button>
-                }
-                items={provider.agents.map((a) => ({
-                  label: modeName(provider, a),
-                  detail: modeNote(provider, a),
-                  onSelect: () => void switchOption("agent", a),
-                }))}
+            {provider && (
+              <ModeMenu
+                session={session}
+                provider={provider}
+                running={running}
+                disabled={offline || Boolean(session.readOnlyReview)}
+                onChoose={(mode) => void switchOption("agent", mode)}
               />
             )}
 

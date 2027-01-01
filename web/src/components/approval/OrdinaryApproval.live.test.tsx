@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { componentFixture, key, provider, session, type Call } from "../../../tests/component-fixture";
+import { componentFixture, key, project, provider, session, type Call } from "../../../tests/component-fixture";
 import { ALWAYS_CONFIRM_DELAY_MS } from "../../lib/permission-hotkeys";
 import type { AttentionItem, Provider } from "../../lib/types";
 import { useAppStore } from "../../store/app-store";
@@ -150,10 +150,9 @@ it("says why the basic check asks without claiming that another project is used,
   expect(get('[data-boundary="project"]').textContent).toBe(overlap.boundaryReason);
   expect(card().textContent).not.toContain("프로젝트를 쓰려고 합니다");
   expect(labels()).toEqual(["이번만 허용", "이 세션에서 허용", "거절", "다른 선택"]);
-  const [precise, settings, ...rest] = await menu();
-  expect(rest).toEqual([]);
-  expect(settings.textContent).toBe("승인 설정");
+  const [precise, ...rest] = await menu();
   expect(precise.textContent).toContain("정밀 검사 켜기");
+  expect(rest.map((n) => n.textContent)).toEqual(["이 프로젝트에서 묻지 않고 진행…", "승인 설정"]);
   useUI.setState({ attentionOpen: true });
   await click(precise);
   expect(useUI.getState()).toMatchObject({ mainView: "providers", providerEdit: provider.id, attentionOpen: false });
@@ -170,13 +169,29 @@ it.each([
 ] as [string, Partial<Provider>][])("does not offer the precise check where %s", async (_, patch) => {
   of(patch);
   await show(overlap);
+  expect((await menu()).map((n) => n.textContent)).toEqual(["이 프로젝트에서 묻지 않고 진행…", "승인 설정"]);
+});
+
+it("leads to the question that lets the project go on without asking", async () => {
+  await show(run);
+  await click((await menu())[0]);
+  expect(useUI.getState().autoProjectId).toBe(session.project);
+  expect(writes()).toEqual([]);
+});
+
+it.each([
+  ["it does already", { projects: [{ ...project, auto: true }] }],
+  ["the session only reads", { sessionsByKey: { [session.key]: { ...session, readOnlyReview: true } } }],
+])("does not offer that where %s, and says why it asks nevertheless", async (_, state) => {
+  useAppStore.setState(state);
+  await show({ ...run, decisions: ["always", "reject"], boundaryHeld: "이 CLI는 ‘이번만 허용’을 제공하지 않습니다." });
+  expect(card().textContent).toContain("이 CLI는 ‘이번만 허용’을 제공하지 않습니다.");
   expect((await menu()).map((n) => n.textContent)).toEqual(["승인 설정"]);
 });
 
 it("leads to what the project has allowed", async () => {
   await show(run);
-  const [settings] = await menu();
-  await click(settings);
+  await click((await menu()).at(-1)!);
   expect(useUI.getState()).toMatchObject({ projectSettingsId: session.project, projectSettingsPart: "access" });
 });
 

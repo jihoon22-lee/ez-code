@@ -1564,7 +1564,7 @@ export function ToolOperationCard({
         )}
 
         {part.auto && (
-          <span data-tool-auto title={t("approval.auto.access")} className="text-12 text-dim shrink-0 select-none">
+          <span data-tool-auto={part.auto} title={t(`approval.auto.${part.auto}`)} className="text-12 text-dim shrink-0 select-none">
             {t("approval.auto")}
           </span>
         )}

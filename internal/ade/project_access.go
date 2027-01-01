@@ -114,6 +114,18 @@ func (s *State) allowAccess(ctx context.Context, project, kind string, targets .
 	}
 	defer tx.Rollback()
 	now := time.Now().UnixMilli()
+	if err := saveAccess(ctx, tx, now, project, kind, targets...); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.keepAccess(project, kind, now, targets...)
+	return nil
+}
+
+// saveAccess writes a consent for each of the targets.
+func saveAccess(ctx context.Context, tx *sql.Tx, now int64, project, kind string, targets ...string) error {
 	for _, target := range targets {
 		// The registration is checked by the statement that writes, since the
 		// other Project can be on its way out at the same time.
@@ -133,9 +145,11 @@ func (s *State) allowAccess(ctx context.Context, project, kind string, targets .
 			}
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
+	return nil
+}
+
+// keepAccess has the consents that were saved hold from now on.
+func (s *State) keepAccess(project, kind string, now int64, targets ...string) {
 	st := s.projectScope
 	st.mu.Lock()
 	if st.access[project] == nil {
@@ -151,7 +165,6 @@ func (s *State) allowAccess(ctx context.Context, project, kind string, targets .
 	}
 	st.mu.Unlock()
 	s.accessChanged(project)
-	return nil
 }
 
 // revokeAccess takes a consent back. It holds from the next access on: what
@@ -179,9 +192,19 @@ func (s *State) revokeAccess(ctx context.Context, project, target, kind string) 
 func (s *State) accessChanged(project string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.projectScope.generation.Add(1)
+	s.askAgainLocked(project)
 	s.queueProjectScopeLocked(func(row Session) bool { return row.Project == project })
 	s.queueSavedGrantsLocked()
+	s.emit("", "boundary", obj{"project": project})
+}
+
+// askAgainLocked looks again at the questions that the sessions of a Project wait
+// with. No answer goes out any more that was decided before (answerOnce).
+func (s *State) askAgainLocked(project string) {
+	if s.projectScope == nil {
+		return
+	}
+	s.projectScope.generation.Add(1)
 	asked := map[*Provider]map[string]bool{}
 	for _, item := range s.inbox {
 		p := s.providers[item.Provider]
@@ -199,7 +222,6 @@ func (s *State) accessChanged(project string) {
 			}
 		}
 	}
-	s.emit("", "boundary", obj{"project": project})
 }
 
 // pruneAccessLocked forgets the consents of Projects that are not registered.

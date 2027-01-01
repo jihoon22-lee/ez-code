@@ -54,6 +54,20 @@ it("names every project that is not allowed yet and says what remembering them m
   expect(labels()).toEqual(["허용하고 기억", "이번만 허용", "거절"]);
 });
 
+it("says that a project which goes on without asking does so in the ones it may use too", async () => {
+  useAppStore.setState({ projects: [{ ...project, auto: true }] });
+  await show(uses);
+  expect(card().textContent).toContain("명령을 실행할 수 있습니다. ‘묻지 않고 진행’을 켠 프로젝트라 ‘문서 포털’에서도 묻지 않습니다.");
+  await show({ ...uses, decisions: ["once", "reject"] });
+  expect(card().textContent).not.toContain("묻지 않고 진행");
+  // Here more than the question about another project goes away.
+  await show(unknown);
+  expect(card().textContent).toContain(`앞으로 묻지 않으면 ${project.name}의 모든 세션이 이런 요청을 묻지 않고 실행합니다.`);
+  expect(labels()).toEqual(["앞으로 묻지 않기", "이번만 허용", "거절"]);
+  await show({ ...unknown, title: "mcp_tool", boundaryExpression: undefined });
+  expect(card().textContent).toContain("이 요청이 어느 폴더를 쓰는지 미리 알 수 없습니다");
+});
+
 it("remembers with one press, says so and leads to where it is taken back", async () => {
   await show(uses);
   await settle();
@@ -197,8 +211,10 @@ it("names the projects in a folder that a request opens, whether it is known wha
   const boundaryInside = [{ id: "store", name: "창고" }, library];
   await show({ ...uses, boundaryInside });
   expect(card().textContent).toContain("이 폴더 안에 ‘창고’, ‘공통 라이브러리’ 프로젝트도 있습니다.");
-  await show({ ...unknown, title: "external_directory", resources: ["*"], boundaryInside, decisions: ["once", "reject"] });
+  await show({ ...unknown, boundaryInside, boundaryExpression: undefined });
+  expect(card().textContent).toContain("다른 프로젝트까지 쓰는지 미리 알 수 없습니다");
   expect(card().textContent).toContain("이 폴더 안에 ‘창고’, ‘공통 라이브러리’ 프로젝트도 있습니다.");
+  expect(card().textContent).not.toContain("다른 프로젝트일 수도 있습니다");
 });
 
 it.each([

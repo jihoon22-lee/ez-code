@@ -68,8 +68,10 @@ type Event struct {
 }
 type scopeRefresh struct {
 	sync.Mutex
-	changed map[string]bool // guarded by State.mu while a REST refresh is in flight
-	odd     bool            // the last refresh could not read every request
+	// changed are the sessions that the stream told about while a REST refresh is
+	// in flight, and gone are those of them that were deleted. Guarded by State.mu.
+	changed, gone map[string]bool
+	odd           bool // the last refresh could not read every request
 	// judged are the requests the user has to answer (answerForUser).
 	judged map[attentionKey]judgedRequest
 }
@@ -81,6 +83,9 @@ type State struct {
 	// projectScope is what the Daemon knows of the Project boundary rules of
 	// its sessions (see project_scope.go). It has its own lock, taken last.
 	projectScope *projectScopeState
+	// ownWrites tells the Daemon's own changes of a session from its use
+	// (own_writes.go).
+	ownWrites *ownWrites
 	// transfers are the approvals of references from another Project
 	// (boundary_transfers.go), savedGrants what the Daemon found of saved
 	// grants that open the boundary (boundary_saved.go). Each has its own
@@ -221,6 +226,7 @@ func newState() *State {
 	s.treeCache = newWorkspaceTreeCache(workspaceTreeCacheMaxEntries)
 	s.historyCache = newHistoryPageCache(historyPageCacheMaxBytes)
 	s.projectScope = newProjectScopeState()
+	s.ownWrites = newOwnWrites()
 	s.savedGrants = newSavedGrantState()
 	s.projectScope.changed = func(string) {
 		s.mu.Lock()
@@ -448,6 +454,7 @@ func (s *State) providerViews() []providerView {
 			Version:                 p.Version,
 			Agents:                  choices.agents,
 			AgentTexts:              choices.agentTexts,
+			AskingAgents:            askingAgents(cfg.Protocol, choices.agents),
 			Variants:                choices.variants,
 			AgentFiles:              p.agentFiles,
 			Models:                  choices.models,
@@ -554,6 +561,14 @@ func (s *State) markNativeChange(provider, workspace, id string) {
 		refresh.changed[id] = true
 	}
 }
+
+// markNativeGone is markNativeChange for a session that was deleted: a list from
+// before does not bring it back.
+func (s *State) markNativeGone(provider, workspace, id string) {
+	if refresh := s.scopeLocks[provider+"~"+workspace]; refresh != nil && refresh.changed != nil {
+		refresh.changed[id], refresh.gone[id] = true, true
+	}
+}
 func (s *State) saveSession(p *Provider, key string, m obj, status string, observation *Attention) {
 	old := s.sessions[key]
 	if status == "" {
@@ -567,7 +582,7 @@ func (s *State) saveSession(p *Provider, key string, m obj, status string, obser
 	if agent == "" {
 		agent = old.Agent
 	}
-	next := Session{Key: key, Native: str(m["id"]), Provider: p.ID, Project: p.projectID, Title: str(m["title"]), Agent: agent, Status: status, Updated: int64(ms)}
+	next := Session{Key: key, Native: str(m["id"]), Provider: p.ID, Project: p.projectID, Title: str(m["title"]), Agent: agent, Status: status}
 	next.Variant = str(object(m["model"])["variant"])
 	if m["model"] == nil {
 		next.Variant = old.Variant
@@ -578,6 +593,7 @@ func (s *State) saveSession(p *Provider, key string, m obj, status string, obser
 	}
 	next.StorageScope = p.storageScope
 	next.storageProfile = p.storageKey()
+	next.Updated = s.ownWrites.shown(next.storedKey(), int64(ms))
 	next.ReadOnlyReview = old.ReadOnlyReview || s.reviews[archiveKey{p.projectID, p.workspaceID, next.storedKey()}] || object(m["metadata"])["ezCodeReadOnlyReview"] == true
 	next.Workspace = p.workspaceID
 	next.Archived = s.archives[archiveKey{next.Project, next.Workspace, next.storedKey()}]
@@ -693,11 +709,11 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 		s.mu.Unlock()
 		return nil
 	}
-	lock.changed = map[string]bool{}
+	lock.changed, lock.gone = map[string]bool{}, map[string]bool{}
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
-		lock.changed = nil
+		lock.changed, lock.gone = nil, nil
 		s.mu.Unlock()
 	}()
 	list, err := p.list(ctx)
@@ -731,8 +747,9 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 	s.mu.Unlock()
 	open := requests
 	if !strict {
-		askers := s.classifyAttention(ctx, p, requests, list)
-		open = s.answerForUser(ctx, p, lock, requests, askers, list, generation)
+		asking := s.lateSessions(ctx, p, requests, list)
+		askers := s.classifyAttention(ctx, p, requests, asking)
+		open = s.answerForUser(ctx, p, lock, requests, askers, asking, generation)
 	}
 	pending, known := attentionCounts(open), requestsErr == nil
 	if !strict && errors.Is(requestsErr, errAttentionItems) {
@@ -804,7 +821,7 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 		s.mu.Unlock()
 		return fmt.Errorf("작업 상태가 변경되어 다시 확인해야 합니다")
 	}
-	seen := map[string]bool{}
+	seen, missed := map[string]bool{}, false
 	for _, v := range list {
 		m := object(v)
 		if p.sessionDirectory(m) != p.workspace {
@@ -821,7 +838,14 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 		}
 		seen[key] = true
 		if lock.changed[id] {
-			continue
+			// What the stream told is newer. But only a list makes a session known,
+			// and the stream can tell something during each of them: a subagent asks,
+			// gets its answer and is done. So a new one is taken from this list, and
+			// another is read at once.
+			if s.sessions[key].Key != "" || lock.gone[id] {
+				continue
+			}
+			missed = true
 		}
 		status := "idle"
 		if out := str(m["outcome"]); out != "" {
@@ -829,8 +853,8 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 		}
 		if observed := active[id]; observed != "" {
 			status = observed
-			if !strict && s.justEnded(key, asked) {
-				status = s.sessions[key].Status
+			if ended := s.endedAs(p, m, asked); ended != "" && !strict {
+				status = ended
 			}
 		} else if record := s.executions[key]; record != nil && record.tracker.cut() {
 			// Native's outcome is that of the last run it finished. The run
@@ -839,7 +863,7 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 			status = "interrupted"
 		}
 		a := pending[id]
-		a.Known = known
+		a.Known = known && !lock.changed[id]
 		s.saveSession(p, key, m, status, &a)
 	}
 	for key, row := range s.sessions {
@@ -857,6 +881,12 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 	for _, key := range staleReceipts {
 		_ = s.clearReceipt(p, key)
 	}
+	if missed {
+		select {
+		case p.refreshRequests <- p:
+		default:
+		}
+	}
 	return nil
 }
 
@@ -871,8 +901,9 @@ func (s *State) syncWaiting(ctx context.Context, p *Provider, lock *scopeRefresh
 	s.mu.Lock()
 	s.placeGlobalRequests(p, requests, nil, 1) // which sessions run is not known
 	s.mu.Unlock()
-	askers := s.classifyAttention(ctx, p, requests, nil)
-	open := s.answerForUser(ctx, p, lock, requests, askers, nil, generation)
+	list := s.lateSessions(ctx, p, requests, nil)
+	askers := s.classifyAttention(ctx, p, requests, list)
+	open := s.answerForUser(ctx, p, lock, requests, askers, list, generation)
 	s.mu.Lock()
 	if current := s.providers[p.ID]; s.scopeLocks[p.ID+"~"+p.workspaceID] != lock || current == nil || current.epoch != p.epoch {
 		s.mu.Unlock()
@@ -1166,12 +1197,7 @@ func (s *State) streamConnected(p *Provider) {
 	defer s.mu.Unlock()
 	if c := s.controls[p.ID]; c != nil && s.providers[p.ID] == p {
 		c.streams++
-		c.streamed = p
-		for key, r := range s.progress {
-			if s.sessions[key].Provider == p.ID {
-				r.over = 0 // a run can have begun while nobody listened
-			}
-		}
+		c.streamed, c.connected = p, time.Now().UnixMilli()
 	}
 }
 
@@ -1413,14 +1439,18 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 		}
 	}
 	if lifecycle || attention {
+		mark := s.markNativeChange
+		if typ == "session.deleted" {
+			mark = s.markNativeGone
+		}
 		scope := s.eventScope(p, e, data, row)
 		if scope != nil {
-			s.markNativeChange(p.ID, scope.workspaceID, id)
+			mark(p.ID, scope.workspaceID, id)
 		}
 		if !ok {
 			return scope
 		}
-		s.markNativeChange(p.ID, row.Workspace, id)
+		mark(p.ID, row.Workspace, id)
 		if typ == "session.deleted" {
 			s.removeSession(key)
 			s.purgeDeletedSession(ctx, p, row)
@@ -1449,7 +1479,7 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 			next.Title = title
 		}
 		if updated, ok := object(info["time"])["updated"].(float64); ok {
-			next.Updated = int64(updated)
+			next.Updated = s.ownWrites.shown(row.storedKey(), int64(updated))
 		}
 		if next != row {
 			s.sessions[key] = next

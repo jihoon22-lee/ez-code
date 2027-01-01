@@ -45,7 +45,8 @@ var claudeKept = func() map[string]bool {
 		request_id request response tool_name description permission_suggestions rules toolName ruleContent behavior destination directories mode decision_reason
 		decision_reason_type decision_reason_rule_source sources source blocked_path updatedInput updatedPermissions result terminal_reason total_cost_usd task_id task_type subagent_type is_backgrounded ambient
 		parent_task_id summary patch tool_uses total_tokens attempt error_status retry_delay_ms compact_result compact_error cancel_queued settings permissions ask allow
-		effortLevel models value resolvedModel displayName supportedEffortLevels commands claude_code_version current_permission_mode session_state client_composed args code`) {
+		effortLevel models value resolvedModel displayName supportedEffortLevels commands claude_code_version current_permission_mode session_state client_composed args code
+		hooks PreToolUse PostToolUse matcher hookCallbackIds callback_id hook_event_name tool_input`) {
 		kept[key] = true
 	}
 	return kept
@@ -63,7 +64,10 @@ func claudeRecorded(v any) any {
 		out := obj{}
 		for key, item := range v {
 			switch key {
-			case "input", "updatedInput", "args": // whatever a tool takes
+			case "input", "updatedInput", "args", "tool_input": // whatever a tool takes
+				if call := object(item); key == "input" && call["hook_event_name"] != nil {
+					item = claudeRecorded(call)
+				}
 				out[key] = item
 			case "commands", "models":
 				out[key] = claudeRecorded(rows(item)[:min(len(rows(item)), 3)])
@@ -279,9 +283,19 @@ type claudePlayer struct {
 // claudePlayed is the adapter's side of a played process.
 type claudePlayed struct {
 	heard  chan obj
+	hooks  sync.Map // where each answer to a hook goes, by the request
 	pong   chan bool
 	closed chan struct{}
 	over   sync.Once
+}
+
+// line is where a message of the adapter goes. It answers a hook at once,
+// whatever it writes for the user meanwhile, so that may come before or after.
+func (w *claudePlayed) line(m obj) chan obj {
+	if own, ok := w.hooks.Load(object(m["response"])["request_id"]); ok {
+		return own.(chan obj)
+	}
+	return w.heard
 }
 
 func (w *claudePlayed) Write(line []byte) (int, error) {
@@ -292,7 +306,7 @@ func (w *claudePlayed) Write(line []byte) (int, error) {
 	if object(m["response"])["request_id"] == "ping" {
 		w.pong <- true
 	} else {
-		w.heard <- m
+		w.line(m) <- m
 	}
 	return len(line), nil
 }
@@ -350,7 +364,7 @@ func (p *claudePlayer) play(n int, w *claudePlayed, out io.Writer) {
 			continue
 		case row.Dir == "out":
 			select {
-			case m := <-w.heard:
+			case m := <-w.line(row.M):
 				if !p.compare(row, m) {
 					return
 				}
@@ -381,6 +395,9 @@ func (p *claudePlayer) play(n int, w *claudePlayed, out io.Writer) {
 				p.t.Error(err)
 			}
 		} else {
+			if object(row.M["request"])["subtype"] == "hook_callback" {
+				w.hooks.Store(row.M["request_id"], make(chan obj, 1))
+			}
 			fmt.Fprintln(out, line)
 			if !ended {
 				// Its answer to this shows that the adapter has dealt with the line.
@@ -552,7 +569,7 @@ func TestRecordedClaudeWork(t *testing.T) {
 				{claudeCalls("Write", obj{"file_path": "src/one.txt", "content": "one\n"})},
 				{claudeCalls("Write", obj{"file_path": "src/two.txt", "content": "two\n"})},
 			},
-			"refuse": {{claudeCalls("Bash", obj{"command": "make install", "description": "Install it"})}},
+			"refuse": {{claudeCalls("Bash", obj{"command": "cd src && ls", "description": "Go there"}), claudeCalls("Bash", obj{"command": "make install", "description": "Install it"})}},
 			"ask": {{claudeCalls("AskUserQuestion", obj{"questions": []obj{
 				{"question": "Which color?", "header": "Color", "multiSelect": false, "options": []obj{{"label": "Red", "description": "Warm"}, {"label": "Blue", "description": "Cold"}}},
 				{"question": "Which sizes?", "header": "Size", "multiSelect": true, "options": []obj{{"label": "S", "description": "Small"}, {"label": "L", "description": "Large"}}}}})}},
@@ -595,7 +612,12 @@ func TestRecordedClaudeWork(t *testing.T) {
 
 	c.mode(sid, claudeManual)
 	c.send(sid, "msg_0000000000000000000000000b", "RUN refuse")
-	c.reply(c.asked("permission.asked"), AttentionReply{Action: "reject"})
+	// The shell is still where the command before went.
+	install := c.asked("permission.asked")
+	if src := filepath.Join(c.work, "src"); install.scopePaths.uncertain || !slices.Contains(install.scopePaths.paths, src) || !strings.Contains(install.Prompt, "\n폴더: "+src+"\n") {
+		t.Errorf("a command that starts in %s: %+v", src, install)
+	}
+	c.reply(install, AttentionReply{Action: "reject"})
 	c.ends(sid)
 
 	c.send(sid, "msg_0000000000000000000000000c", "RUN ask")
@@ -792,7 +814,7 @@ assistant msg_fixture4 [tool Write completed]
 assistant msg_fixture5 [tool Write completed]
 assistant msg_fixture6 [text Answer to work. <nil>]
 user msg_0000000000000000000000000b RUN refuse
-assistant msg_fixture7 [tool Bash error]
+assistant msg_fixture7 [tool Bash completed] [tool Bash error]
 assistant msg_fixture8 [text Answer to refuse. <nil>]
 user msg_0000000000000000000000000c RUN ask
 assistant msg_fixture9 [tool AskUserQuestion completed]

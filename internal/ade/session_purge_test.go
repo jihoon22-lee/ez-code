@@ -161,6 +161,7 @@ func (f *purgeFixture) session(native string) Session {
 	f.exec("INSERT INTO work_openings VALUES(?,'gen','owner','req')", row.Key)
 	f.exec("INSERT INTO work_requests VALUES(?,'binding','tsk_1','',?,'ws',0)", "req-"+native, row.Key)
 	f.exec("INSERT INTO session_resume VALUES(?,1,1,'sch_1')", row.Key)
+	f.exec("INSERT INTO session_own_writes VALUES(?,1,2,3)", row.Key)
 	f.exec("INSERT INTO session_roles(session,name,text,sent) VALUES(?,'role','be brief',1)", row.Key)
 	f.exec("INSERT INTO task_links(item,kind,target,label,role,created,heard) VALUES('tsk_1','session',?,'','',1,1)", row.Key)
 	f.exec("INSERT INTO task_history(item,at,actor,session,kind,detail) VALUES('tsk_1',1,'agent',?,'comment','{}')", row.Key)

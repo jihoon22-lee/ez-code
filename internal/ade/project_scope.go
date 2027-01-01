@@ -280,7 +280,7 @@ type projectScopeState struct {
 	pending map[string]*scopeMarker
 	wake    chan struct{}
 	// generation changes with every change of the registry or of a grant;
-	// a check that saw it change goes again with the new rules.
+	// a check that saw it change looks whether its rules are still right.
 	generation atomic.Uint64
 	// changed is called, without State.mu, when a Provider's status may have
 	// changed.
@@ -402,6 +402,7 @@ type scopeSession struct {
 	metadata obj
 	marker   scopeMarker
 	marked   bool
+	updated  int64 // when it last changed, for Native
 }
 
 func readScopeSession(m obj) scopeSession {
@@ -411,7 +412,8 @@ func readScopeSession(m obj) scopeSession {
 		view[i] = scopeRuleOf(rule)
 	}
 	marker, marked := scopeMarkerOf(m["metadata"])
-	return scopeSession{rules: rules, view: view, metadata: object(m["metadata"]), marker: marker, marked: marked}
+	updated, _ := object(m["time"])["updated"].(float64)
+	return scopeSession{rules: rules, view: view, metadata: object(m["metadata"]), marker: marker, marked: marked, updated: int64(updated)}
 }
 
 // holds reports whether the session's rules end with the block want, and its
@@ -518,13 +520,17 @@ func (s *State) applyProjectScope(ctx context.Context, p *Provider, row Session,
 		}
 		return readScopeSession(m), nil
 	}
-	for range 3 {
+	for ctx.Err() == nil {
 		generation := s.projectScope.generation.Load()
-		block := []scopeRule{}
 		active := p.verifyScopeHook(ctx)
-		if !active {
-			block = s.projectScopeRules(p, row)
+		// The block that the session has to hold at this moment.
+		wanted := func() []scopeRule {
+			if active {
+				return []scopeRule{}
+			}
+			return s.projectScopeRules(p, row)
 		}
+		block := wanted()
 		want := markerOf(block)
 		current, err := read()
 		if err != nil {
@@ -547,18 +553,24 @@ func (s *State) applyProjectScope(ctx context.Context, p *Provider, row Session,
 				written[i] = scopeRuleOf(rule)
 			}
 			s.projectScope.expect(row.Key, scopeDigest(written))
-			// Native replaces both lists whole (2.2.5, 2.4.3 and 2.5.1).
-			if _, err := p.call(ctx, "PATCH", p.sessionPath(row.Native), obj{"permissions": next, "metadata": metadata}); err != nil {
-				return err
-			}
-			if current, err = read(); err != nil {
+			if err := s.ownWrite(ctx, row.storedKey(), current.updated, func() (int64, error) {
+				// Native replaces both lists whole (2.2.5, 2.4.3 and 2.5.1).
+				if _, err := p.call(ctx, "PATCH", p.sessionPath(row.Native), obj{"permissions": next, "metadata": metadata}); err != nil {
+					return 0, err
+				}
+				current, err = read()
+				return current.updated, err
+			}); err != nil {
 				return err
 			}
 			if !current.holds(want) || !slices.Equal(current.view, written) {
 				return errors.New("Native did not keep the rules it was sent")
 			}
 		}
-		if s.projectScope.generation.Load() == generation {
+		// Most of what changes meanwhile is about other Projects, and with the
+		// hook none of it is in the rules. The check starts over only when the
+		// session has to hold something else by now.
+		if s.projectScope.generation.Load() == generation || markerOf(wanted()) == want {
 			if p.scopeHook != nil {
 				old, known := p.scopeHook.active.Swap(p.workspaceID, active)
 				if !known || old != active {
@@ -571,6 +583,17 @@ func (s *State) applyProjectScope(ctx context.Context, p *Provider, row Session,
 		}
 	}
 	return errors.New("the registry or the grants kept changing")
+}
+
+// loadScopeState reads what was stored about the boundary when the Daemon
+// starts: the grants, the consents, and the times of its own writes.
+func (s *State) loadScopeState(ctx context.Context) error {
+	for _, load := range []func(context.Context) error{s.loadBoundaryGrants, s.loadProjectAccess, s.loadOwnWrites} {
+		if err := load(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // projectScopeCreate is the block and its marker for the body of a new

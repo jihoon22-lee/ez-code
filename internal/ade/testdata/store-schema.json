@@ -438,7 +438,7 @@
       "type": "table",
       "name": "projects",
       "table": "projects",
-      "sql": "CREATE TABLE projects(id TEXT PRIMARY KEY,name TEXT NOT NULL,directory TEXT NOT NULL UNIQUE,repository TEXT NOT NULL, favorite INTEGER NOT NULL DEFAULT 0 CHECK(favorite IN (0,1)), sort_order INTEGER NOT NULL DEFAULT 0 CHECK(sort_order >= 0), default_provider TEXT NOT NULL DEFAULT '', default_model TEXT NOT NULL DEFAULT '', default_agent TEXT NOT NULL DEFAULT '', config_trusted INTEGER NOT NULL DEFAULT 0 CHECK(config_trusted IN (0,1)), github_login INTEGER NOT NULL DEFAULT 0, github_login_host TEXT NOT NULL DEFAULT '')"
+      "sql": "CREATE TABLE projects(id TEXT PRIMARY KEY,name TEXT NOT NULL,directory TEXT NOT NULL UNIQUE,repository TEXT NOT NULL, favorite INTEGER NOT NULL DEFAULT 0 CHECK(favorite IN (0,1)), sort_order INTEGER NOT NULL DEFAULT 0 CHECK(sort_order >= 0), default_provider TEXT NOT NULL DEFAULT '', default_model TEXT NOT NULL DEFAULT '', default_agent TEXT NOT NULL DEFAULT '', config_trusted INTEGER NOT NULL DEFAULT 0 CHECK(config_trusted IN (0,1)), github_login INTEGER NOT NULL DEFAULT 0, github_login_host TEXT NOT NULL DEFAULT '', auto INTEGER NOT NULL DEFAULT 0)"
     },
     {
       "type": "table",
@@ -541,6 +541,12 @@
       "name": "session_messages_index",
       "table": "session_messages_index",
       "sql": "CREATE TABLE session_messages_index ( session TEXT NOT NULL, message_id TEXT NOT NULL, project TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT '', body TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL, PRIMARY KEY (session, message_id) )"
+    },
+    {
+      "type": "table",
+      "name": "session_own_writes",
+      "table": "session_own_writes",
+      "sql": "CREATE TABLE session_own_writes(session TEXT PRIMARY KEY, since INTEGER NOT NULL, until INTEGER NOT NULL, shown INTEGER NOT NULL)"
     },
     {
       "type": "table",
@@ -1918,6 +1924,12 @@
         "type": "TEXT",
         "notNull": true,
         "default": "''"
+      },
+      {
+        "name": "auto",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
       }
     ],
     "prompt_queue": [
@@ -2641,6 +2653,28 @@
       },
       {
         "name": "updated",
+        "type": "INTEGER",
+        "notNull": true
+      }
+    ],
+    "session_own_writes": [
+      {
+        "name": "session",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "since",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "until",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "shown",
         "type": "INTEGER",
         "notNull": true
       }

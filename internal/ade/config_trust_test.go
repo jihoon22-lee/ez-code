@@ -420,10 +420,10 @@ func TestARequestThatNamesOnlyASessionGoesByTheSessionsFolder(t *testing.T) {
 	// A session the Daemon does not know: only what Native answers without
 	// reading the session's folder goes out.
 	for line, sent := range map[string]bool{
-		"GET /api/session/%s": true, "GET /api/session/%s/message": true, "POST /api/session/%s/interrupt": true,
+		"GET /api/session/%s": true, "GET /api/session/%s/message": true, "GET /api/session/%s/message/msg_1": true, "POST /api/session/%s/interrupt": true,
 		"GET /api/experimental/session/%s/context/usage": true,
 		"POST /api/session/%s/permission/per_1/reply":    false, "POST /api/session/%s/prompt": false,
-		"POST /api/session/%s/compact": false, "POST /api/session/%s/fork": false, "GET /api/session/%s/message/msg_1": false,
+		"POST /api/session/%s/compact": false, "POST /api/session/%s/fork": false, "GET /api/session/%s/message/msg_1/part": false, "DELETE /api/session/%s/message/msg_1": false,
 		"POST /api/session/%s/agent": false,
 	} {
 		f.native.forget()

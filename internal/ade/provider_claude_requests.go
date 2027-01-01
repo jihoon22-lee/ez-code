@@ -3,6 +3,7 @@ package ade
 import (
 	"cmp"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +16,8 @@ import (
 type claudeAsked struct {
 	id, kind string
 	p        *claudeProcess // nil when ez-code itself asks
+	request  obj            // of the process
+	folder   string         // where the command starts, as the card says
 	answer   <-chan pendingAttentionAnswer
 	// reply makes the answer for the process out of the user's. Called with
 	// claudeAdapter.mu held.
@@ -22,6 +25,60 @@ type claudeAsked struct {
 }
 
 const claudeWithdrawn = "withdrawn"
+
+// The shell of a conversation stays in the folder that a command went to, as long
+// as that is the session's or below it, and so the next command starts there.
+// Claude Code tells nobody but a hook, which it calls for every command: before
+// it asks about that or runs it, and when it has run.
+var claudeHooks = func() obj {
+	shells := []any{obj{"matcher": strings.Join(claudeShells, "|"), "hookCallbackIds": []string{claudeRuns}}}
+	return obj{"PreToolUse": shells, "PostToolUse": shells}
+}()
+
+const claudeRuns = "ez-code-runs"
+
+// claudeStarted is a command between these two calls.
+type claudeStarted struct {
+	folder string // where it starts, "" when nobody can tell
+	agent  bool   // a sub-agent has it, whose shell stays where the agent began
+	moves  bool   // it can take the shell of the conversation elsewhere
+}
+
+var claudeMoves = regexp.MustCompile(`(?i)\b(cd|chdir|pushd|popd|sl|(set|push|pop)-location)\b`)
+
+// runs takes note of what the hook tells. Called by the reader, so before the
+// request to allow the command.
+func (a *claudeAdapter) runs(p *claudeProcess, call obj) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	id, folder, agent := str(call["tool_use_id"]), str(call["cwd"]), str(call["agent_id"]) != ""
+	if call["hook_event_name"] == "PreToolUse" {
+		p.shells[id] = &claudeStarted{folder, agent, !agent && claudeMoves.MatchString(str(object(call["tool_input"])["command"]))}
+		return
+	}
+	delete(p.shells, id)
+	for _, beside := range p.shells {
+		if !agent && !beside.agent && beside.folder != folder {
+			beside.folder = "" // it began to wait before the shell went elsewhere
+		}
+	}
+}
+
+// startsIn is the folder that a command starts in, or "". Those that only read
+// run side by side, so while one waits to be allowed another can move the shell.
+// Called with claudeAdapter.mu held.
+func (p *claudeProcess) startsIn(id string) string {
+	shell := p.shells[id]
+	if shell == nil {
+		return ""
+	}
+	for other, beside := range p.shells {
+		if other != id && beside.moves && !shell.agent {
+			return ""
+		}
+	}
+	return shell.folder
+}
 
 // request takes a request of the process. The reader calls it, so that the
 // message that takes one back finds it. It does not write the answer itself:
@@ -31,6 +88,11 @@ func (a *claudeAdapter) request(p *claudeProcess, id string, r obj) {
 	kind, server := str(r["subtype"]), object(r["mcp_server"])
 	switch {
 	case p.chat == nil:
+	case kind == "hook_callback" && r["callback_id"] == claudeRuns:
+		a.runs(p, object(r["input"]))
+		a.asksAgain(p)
+		go p.answer(id, obj{}) // nothing about whether it may run
+		return
 	case kind == "mcp_message" && a.bridge != nil && r["server_name"] == claudeTools:
 		a.relay(p, id, object(r["message"]))
 		return
@@ -47,6 +109,27 @@ func (a *claudeAdapter) request(p *claudeProcess, id string, r obj) {
 	go p.refuse(id, "ez-code does not answer "+kind)
 }
 
+// asksAgain takes back the questions about commands that would start in another
+// folder by now than their cards say, and asks them anew. Beside a command that
+// waits for the user others that only read can go on, and one of them can take the
+// shell elsewhere. The reader calls it: what the process no longer waits for must
+// not be asked again. It can tell of the end of a command before it takes back the
+// question.
+func (a *claudeAdapter) asksAgain(p *claudeProcess) {
+	again := map[string]obj{}
+	a.mu.Lock()
+	for id, q := range p.chat.asked {
+		call := str(q.request["tool_use_id"])
+		if q.p == p && p.shells[call] != nil && p.startsIn(call) != q.folder && a.drop(p.chat, id) {
+			again[id] = q.request
+		}
+	}
+	a.mu.Unlock()
+	for id, r := range again {
+		a.asks(p, id, r)
+	}
+}
+
 // claudeKeeps is true for a tool that changes the tasks or notes of the Project.
 func claudeKeeps(name string) bool {
 	return slices.ContainsFunc(tasks.Tools(), func(tool tasks.Tool) bool {
@@ -55,7 +138,7 @@ func claudeKeeps(name string) bool {
 }
 
 func (a *claudeAdapter) asks(p *claudeProcess, id string, r obj) {
-	c, q := p.chat, &claudeAsked{id: "claude-" + token()[:16], kind: "form", p: p}
+	c, q := p.chat, &claudeAsked{id: "claude-" + token()[:16], kind: "form", p: p, request: r}
 	card, payload := &claudeCard{}, obj{}
 	if a.vouches(p, r) {
 		go p.answer(id, claudeAllow(r))
@@ -83,8 +166,11 @@ func (a *claudeAdapter) asks(p *claudeProcess, id string, r obj) {
 	case tool == "ExitPlanMode":
 		q.reply = claudePlanned(card, r, payload)
 	default:
+		card.folder = p.startsIn(str(r["tool_use_id"]))
+		q.folder = card.folder
 		q.kind, q.reply = "permission", c.approval(card, r, payload, a.home, paths, made, grant)
-		object(payload["reach"])["placeOnly"] = p.placeOnly(r)
+		reach := object(payload["reach"])
+		reach["placeOnly"], reach["mode"], reach["decision"] = p.placeOnly(r), p.mode(p.launch.mode), slices.Contains(claudeAlone, tool)
 	}
 	// The Daemon offers no answer to a request it cannot read, and Claude Code
 	// would wait for ever.
@@ -206,12 +292,15 @@ func (a *claudeAdapter) withdraw(p *claudeProcess, id string) {
 	}
 }
 
-// drop is called with a.mu held.
-func (a *claudeAdapter) drop(c *claudeChat, id string) {
-	if q := c.asked[id]; q != nil {
-		delete(c.asked, id)
-		a.attn.reply(c.id, q.id, q.kind, pendingAttentionAnswer{Action: claudeWithdrawn})
+// drop is called with a.mu held. It is false when the request has its answer, or
+// never was.
+func (a *claudeAdapter) drop(c *claudeChat, id string) bool {
+	q := c.asked[id]
+	if q == nil {
+		return false
 	}
+	delete(c.asked, id)
+	return a.attn.reply(c.id, q.id, q.kind, pendingAttentionAnswer{Action: claudeWithdrawn})
 }
 
 func claudeAllow(r obj, updates ...any) obj {

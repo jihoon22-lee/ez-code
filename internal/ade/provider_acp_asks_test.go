@@ -64,6 +64,66 @@ func before(t *testing.T, card string, texts ...string) {
 	}
 }
 
+// A request stands at the call it is about, and so does the word of who answered
+// it, also after a restart.
+func TestACPRequestIsAboutACallOfTheConversation(t *testing.T) {
+	a := newPlainAgent(t)
+	answer, said := a.cli.answer, []obj{{"sessionUpdate": "user_message_chunk", "content": obj{"type": "text", "text": "Do it"}}}
+	a.cli.answer = func(method string, params obj) (any, bool) {
+		if method == "session/load" {
+			for _, u := range said {
+				a.cli.update(str(params["sessionId"]), u)
+			}
+			return obj{}, true
+		}
+		return answer(method, params)
+	}
+	say := func(u obj) {
+		said = append(said, u)
+		a.cli.update("s1", u)
+	}
+	var asked []AttentionRequest
+	holds := func(when string) {
+		t.Helper()
+		calls := map[[2]string]bool{}
+		for _, m := range a.messages("s1") {
+			for _, part := range rows(m["content"]) {
+				calls[[2]string{str(m["id"]), str(object(part)["id"])}] = object(part)["type"] == "tool"
+			}
+		}
+		for _, r := range asked {
+			if !calls[[2]string{r.Message, r.Call}] {
+				t.Errorf("%s: %s is about the call %q of %q, which is not in %v", when, r.Title, r.Call, r.Message, calls)
+			}
+		}
+	}
+	a.launch()
+	a.nextID = "s1"
+	a.route("POST", "session", obj{"title": "Session", "location": obj{"directory": a.work}})
+	a.ompRecorder.turn("s1", obj{"id": "msg_1", "text": "Do it"}, "end_turn", func() {
+		for _, call := range []string{"t1", "t2"} {
+			say(obj{"sessionUpdate": "agent_message_chunk", "content": obj{"type": "text", "text": "Now."}})
+			say(obj{"sessionUpdate": "tool_call", "toolCallId": call, "title": "make " + call, "kind": "execute", "status": "pending", "rawInput": obj{"command": "make"}})
+			a.cli.ask(call, "session/request_permission", obj{"sessionId": "s1", "toolCall": obj{"toolCallId": call, "title": "make " + call}, "options": allowOrNot})
+			request := a.inbox(1)[0]
+			asked = append(asked, request)
+			holds("while it waits")
+			a.decide(request, AttentionReply{Action: "once"})
+			say(obj{"sessionUpdate": "tool_call_update", "toolCallId": call, "status": "completed"})
+		}
+		// One that was never told of has no place there.
+		a.cli.ask("t3", "session/request_permission", obj{"sessionId": "s1", "toolCall": obj{"title": "make"}, "options": allowOrNot})
+		if request := a.inbox(1)[0]; request.Message != "" || request.Call != "" {
+			t.Errorf("a request without a call is about %q of %q", request.Call, request.Message)
+		} else {
+			a.decide(request, AttentionReply{Action: "once"})
+		}
+	})
+	holds("after the turn")
+	a.relaunch()
+	holds("after a restart")
+}
+
 func TestACPApprovalShowsWhatItLetsHappen(t *testing.T) {
 	a := newPlainAgent(t)
 	a.open("s1")

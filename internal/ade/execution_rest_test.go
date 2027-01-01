@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -76,6 +77,44 @@ func TestExecutionRESTV2Projection(t *testing.T) {
 	}
 	if data := object(events[0]["data"]); data["status"] != "succeeded" || data["started"] != float64(10) || data["ended"] != float64(48) {
 		t.Fatalf("execution snapshot = %v", data)
+	}
+}
+
+// Started again, OpenCode lists the jobs of commands that ended with it as
+// running for good.
+func TestCommandsThatEndedWithOpenCodeAreNoJobs(t *testing.T) {
+	for shells, want := range map[string]string{
+		`{"data":[{"id":"sh_1","status":"running"},{"id":"sh_3","status":"exited"}]}`: "sh_1 sh_4 ses_child",
+		`{"data":[]}`: "sh_4 ses_child",
+		"":            "sh_1 sh_2 sh_3 sh_4 ses_child", // the list cannot be read
+	} {
+		p, _ := executionRESTProvider(t, "v2", func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/experimental/job":
+				job := func(id, kind, status string) obj {
+					return obj{"id": id, "kind": kind, "status": status, "sessionID": "ses_parent", "time": obj{"started": 20}}
+				}
+				writeJSON(w, obj{"data": []obj{job("sh_1", "shell", "running"), job("sh_2", "shell", "running"), job("sh_3", "shell", "running"),
+					job("sh_4", "shell", "completed"), job("ses_child", "subagent", "running")}})
+			case "/api/shell":
+				if r.URL.Query().Get("location[directory]") != "/tmp/demo" || shells == "" {
+					http.Error(w, "no", http.StatusInternalServerError)
+					return
+				}
+				fmt.Fprint(w, shells)
+			}
+		})
+		events, err := p.executionJobs(t.Context(), "ses_parent")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var told []string
+		for _, event := range events[:len(events)-1] {
+			told = append(told, str(object(object(event["data"])["info"])["id"]))
+		}
+		if listed := fmt.Sprint(object(events[len(events)-1]["data"])["ids"]); strings.Join(told, " ") != want || listed != "["+want+"]" {
+			t.Errorf("with the commands %s: %s, listed %s; want %s", shells, told, listed, want)
+		}
 	}
 }
 

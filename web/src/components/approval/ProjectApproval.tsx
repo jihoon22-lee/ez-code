@@ -12,7 +12,8 @@ import { RequestDetails } from "./RequestText";
 export function ProjectApproval(props: ApprovalProps) {
   const { item } = props;
   const { t } = useT();
-  const source = useAppStore((s) => s.projects.find((p) => p.id === item.project)?.name ?? item.project);
+  const project = useAppStore((s) => s.projects.find((p) => p.id === item.project));
+  const source = project?.name ?? item.project;
   const openSettings = useUI((s) => s.setProjectSettingsId);
   const targets = (item.boundaryTargets ?? []).map((p) => p.name);
   const quoted = targets.map((name) => t("approval.quoted", { name })).join(", ");
@@ -30,7 +31,12 @@ export function ProjectApproval(props: ApprovalProps) {
       }}
     >
       <RequestDetails item={item} />
-      {remembers && <ApprovalNote>{t("approval.project.scope", { source, names: targets.join(", ") })}</ApprovalNote>}
+      {remembers && (
+        <ApprovalNote>
+          {t("approval.project.scope", { source, names: targets.join(", ") })}
+          {project?.auto && ` ${t("approval.project.auto", { names: quoted })}`}
+        </ApprovalNote>
+      )}
       {item.boundaryUnknown && item.boundaryExpression && (
         <ApprovalNote>{t("approval.project.unknown", { expression: item.boundaryExpression })}</ApprovalNote>
       )}

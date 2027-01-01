@@ -50,6 +50,8 @@ it("says of a call that it was allowed without a question, and why", () => {
   expect(html).toContain("data-tool-auto");
   expect(html).toContain("자동 허용");
   expect(html).toContain('title="허락한 프로젝트를 쓰는 요청이라 묻지 않고 허용했습니다."');
+  expect(card(part({ auto: "auto", status: "completed" }))).toContain('title="이 프로젝트에서 ‘묻지 않고 진행’을 켜 두어 묻지 않고 허용했습니다."');
+  expect(card(part({ auto: "turn", status: "completed" }))).toContain("이번 실행이 끝날 때까지 유지됩니다.");
 });
 
 describe("a call that waits for the user", () => {

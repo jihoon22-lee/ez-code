@@ -776,7 +776,9 @@ func (a *acpAdapter) buildRoutes() {
 		if meta := object(body["metadata"]); meta != nil {
 			live.Metadata = meta
 		}
-		live.UpdatedMs = time.Now().UnixMilli()
+		if title != "" { // what else comes here are notes of the Daemon's own
+			live.UpdatedMs = time.Now().UnixMilli()
+		}
 		out := a.sessionObj(live)
 		a.mu.Unlock()
 		a.remember(live)

@@ -248,7 +248,7 @@ func (s *State) importPreview(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	s.decorateImportCandidates(p.ID, items, projects)
+	s.decorateImportCandidates(p, items, projects)
 	result := obj{"epoch": p.epoch, "items": items, "projects": projects}
 	if next != "" {
 		cursor.Native = next
@@ -257,7 +257,7 @@ func (s *State) importPreview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, result)
 }
 
-func (s *State) decorateImportCandidates(provider string, items, projects []importCandidate) {
+func (s *State) decorateImportCandidates(p *Provider, items, projects []importCandidate) {
 	workspaces := map[string]string{}
 	s.mu.Lock()
 	for _, project := range s.projects {
@@ -270,8 +270,9 @@ func (s *State) decorateImportCandidates(provider string, items, projects []impo
 			item := &entries[i]
 			scope := workspaces[item.Directory]
 			if scope != "" {
-				item.Registered = item.Native == "" || s.importAllows(scope, provider, item.Native)
+				item.Registered = item.Native == "" || s.importAllows(scope, p.ID, item.Native)
 			}
+			item.Updated = s.ownWrites.shown(p.storedKey(p.ID+"~"+item.Native), item.Updated)
 		}
 	}
 	s.mu.Unlock()

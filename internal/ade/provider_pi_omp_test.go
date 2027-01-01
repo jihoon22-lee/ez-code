@@ -343,7 +343,14 @@ func TestPiExternalVersionIsReadAtEachStart(t *testing.T) {
 		t.Run(management, func(t *testing.T) {
 			dir := t.TempDir()
 			bin := filepath.Join(dir, "mock-pi")
-			script := "#!/bin/sh\n[ \"$1\" = --version ] && { echo 1.11.0; exit 0; }\nexec cat >/dev/null\n"
+			// It answers whatever is asked: the start waits 20 s for a Pi that does not.
+			script := `#!/bin/sh
+[ "$1" = --version ] && { echo 1.11.0; exit 0; }
+while IFS= read -r line; do
+	id=${line#*\"id\":\"}
+	printf '{"id":"%s","type":"response","success":true,"data":{}}\n' "${id%%\"*}"
+done
+`
 			if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
 				t.Fatal(err)
 			}
@@ -1041,8 +1048,8 @@ for line in sys.stdin:
 	}
 }
 
-func TestPiBlockedKindPermissionAndUsageEntryJSONL(t *testing.T) {
-	// 1. JSONL UsageEntry (pi.appendUsage) + compaction.usage + fullOutputError
+func TestPiUsageEntriesOfASessionFile(t *testing.T) {
+	// UsageEntry (pi.appendUsage), compaction.usage and fullOutputError
 	dir := t.TempDir()
 	jsonlPath := filepath.Join(dir, "2026-12-18_ses-usage.jsonl")
 	lines := []string{
@@ -1094,13 +1101,33 @@ func TestPiBlockedKindPermissionAndUsageEntryJSONL(t *testing.T) {
 	if !foundFullErr {
 		t.Fatalf("expected fullOutputError notice in tool output")
 	}
+}
 
-	// 2. blockedKind == "permission" on select helper
-	if got := pickPermissionSelectOption([]string{"Block", "Allow once"}, true); got != "Allow once" {
-		t.Fatalf("expected Allow once, got %q", got)
-	}
-	if got := pickPermissionSelectOption([]string{"Allow", "Deny"}, false); got != "Deny" {
-		t.Fatalf("expected Deny, got %q", got)
+// Which of its options lets an extension go on, and for how long, only the
+// extension knows. The user picks one, whatever the words are.
+func TestPiChoiceForAPermissionIsTheUsers(t *testing.T) {
+	sent := make(chan obj, 1)
+	a := &piRPCAdapter{hub: newProviderSSEHub(), attn: newPendingAttentionStore(), sessions: map[string]*piSessionState{}}
+	w := &piRPCWorker{sessionID: "ses", adapter: a, directory: t.TempDir(), proc: agentPipe(t, func(line obj) { sent <- line })}
+	options := []any{"Always allow", "Allow now", "Reject"}
+	for name, answer := range map[string]pendingAttentionAnswer{"Allow now": {Action: "answer", Answers: obj{"value": "Allow now"}}, "": {Action: "reject"}} {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			w.handleExtensionUIRequest(t.Context(), obj{"id": "ui-1", "method": "select", "blockedKind": "permission", "title": "Run rm -rf build?", "options": options})
+		}()
+		var open []obj
+		eventually(t, "nothing was asked", func() bool { open = a.attn.list("form", ""); return len(open) == 1 })
+		if shown := agentLine(open[0]); !strings.Contains(shown, `"options":[{"label":"Always allow","value":"Always allow"},{"label":"Allow now","value":"Allow now"},{"label":"Reject","value":"Reject"}]`) || len(a.attn.list("permission", "")) != 0 {
+			t.Fatalf("shown %s", shown)
+		}
+		if !a.attn.reply("ses", "ui-1", "form", answer) {
+			t.Fatal("nobody waited for the answer")
+		}
+		<-done
+		if got := <-sent; str(got["value"]) != name || (got["cancelled"] == true) != (name == "") {
+			t.Fatalf("%q: sent %v", name, got)
+		}
 	}
 }
 

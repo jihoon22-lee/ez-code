@@ -346,10 +346,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	if err = s.initImports(); err != nil {
 		return err
 	}
-	if err = s.loadBoundaryGrants(ctx); err != nil {
-		return err
-	}
-	if err = s.loadProjectAccess(ctx); err != nil {
+	if err = s.loadScopeState(ctx); err != nil {
 		return err
 	}
 	var barrier *modelBarrier

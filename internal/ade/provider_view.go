@@ -45,7 +45,10 @@ type providerView struct {
 	Models       []string `json:"models"`
 	Agents       []string `json:"agents"`
 	// Agents by the names their CLI gives them, where those are not the IDs.
-	AgentTexts    map[string]agentText        `json:"agentTexts,omitempty"`
+	AgentTexts map[string]agentText `json:"agentTexts,omitempty"`
+	// AskingAgents are those of them in which the user is asked as before
+	// although their Project goes on without asking (project_auto.go).
+	AskingAgents  []string                    `json:"askingAgents,omitempty"`
 	Variants      map[string][]string         `json:"variants" ts:"Record<string, string[]> | null"`
 	AgentFiles    map[string]agentMedia       `json:"agentFiles" ts:"?Record<string, AgentFileSupport> | null"`
 	ModelSpeeds   map[string]nativeModelSpeed `json:"modelSpeeds" ts:"Record<string, ModelSpeed> | null"`

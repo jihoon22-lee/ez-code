@@ -65,14 +65,22 @@ type AttentionRequest struct {
 	BoundaryProject string              `json:"boundaryProject,omitempty"`
 	BoundaryTarget  *projectGrantTarget `json:"boundaryTarget,omitempty"`
 	// BoundaryHeld is why the Daemon did not answer a request that is only about
-	// Projects the user allowed (attention_auto.go).
+	// Projects the user allowed, or one of a Project whose agents go on without
+	// asking (attention_auto.go).
 	BoundaryHeld string `json:"boundaryHeld,omitempty"`
 
 	scopeMessage string     // of ez-code's own plugin, which raised the question
 	scopePaths   scopePaths // the files and folders it uses
 	command      bool       // it is about a command
 	placeOnly    bool       // it is about nothing but the place of the files
-	required     bool       // a policy of OpenCode's wants a person to answer
+	required     bool       // the agent, or a policy of it, wants a person to answer
+
+	// What the switch of the Project goes by besides (project_auto.go).
+	mode      string // of the session when it asked
+	decision  bool   // it is a decision more than a permission
+	byCommand bool   // the folders it uses are those of a command
+	unread    bool   // Native did not tell this time what it is about, or for whom
+	left      string // why the switch leaves it to the user
 }
 
 // attentionCall is the use of a tool that a request is about.

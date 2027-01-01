@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"net/http"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -48,16 +49,26 @@ type BoundaryProject struct {
 // key "reach". Nothing is read from that key in a request of OpenCode's.
 type attentionReach struct {
 	Directory string   `json:"directory,omitempty"` // of the session
-	Workdir   string   `json:"workdir,omitempty"`   // where the commands start, if elsewhere
 	Commands  []string `json:"commands,omitempty"`
-	Paths     []string `json:"paths,omitempty"`
+	// Starts are the folders that the agent says the commands start in, and Beside
+	// is what else it gives them (startsIn).
+	Starts []string `json:"starts,omitempty"`
+	Beside []string `json:"beside,omitempty"`
+	Paths  []string `json:"paths,omitempty"`
 	// Texts can have the folder of a Project written in them. A tool whose input
 	// nobody here can read has only these.
 	Texts []string `json:"texts,omitempty"`
-	// Unknown says that it uses more than what is here.
+	// Unknown says that a command uses more than what is here, or that the agent
+	// does not tell what it runs or where that starts.
 	Unknown bool `json:"unknown,omitempty"`
 	// PlaceOnly says that the agent asks about nothing but the place.
 	PlaceOnly bool `json:"placeOnly,omitempty"`
+	// Mode is the one the session was in when it asked. Decision says that the
+	// user has to decide something more than whether a tool may be used, and
+	// Person that the agent wants nobody but a person to answer.
+	Mode     string `json:"mode,omitempty"`
+	Decision bool   `json:"decision,omitempty"`
+	Person   bool   `json:"person,omitempty"`
 }
 
 // readScope finds the files and folders a request uses.
@@ -66,13 +77,17 @@ func (p *Provider) readScope(ctx context.Context, req *AttentionRequest, data ob
 		if message := str(data["message"]); p.scopeHook != nil && (message == scopeAsked || message == scopeUnavailable) {
 			req.scopeMessage = message
 		}
+		known, err := p.calledWith(ctx, req.toolCall())
 		req.command = req.Title == "shell"
-		var known calledTool
-		if req.command || req.Title == "external_directory" {
-			known = p.calledWith(ctx, req.toolCall())
+		place := req.Title == "external_directory"
+		if req.command || place {
 			req.Called = known.shown()
 		}
-		req.scopePaths = p.scopeOf(*req, known)
+		req.byCommand = req.command || place && slices.Contains([]string{"shell", "bash"}, known.tool)
+		// Never seen in 2.2.5 to 2.6.7, but it is in their configuration.
+		req.decision = req.Title == "doom_loop"
+		req.mode, req.unread = known.agent, err != nil
+		req.scopePaths = p.scopeOf(*req, known, object(data["metadata"]))
 		return
 	}
 	var reach attentionReach
@@ -83,58 +98,101 @@ func (p *Provider) readScope(ctx context.Context, req *AttentionRequest, data ob
 	req.scopePaths = p.reachPaths(reach)
 	req.scopePaths.uncertain = req.scopePaths.uncertain || err != nil
 	req.command, req.placeOnly = len(reach.Commands) > 0, reach.PlaceOnly
+	req.byCommand = req.command || reach.Unknown
+	req.mode, req.decision, req.required = reach.Mode, reach.Decision, reach.Person
 }
 
 // scopeOf is what a request of OpenCode uses. Of a command it has the parts,
-// without the "cd" between them. The whole one is in the call of the tool.
-func (p *Provider) scopeOf(req AttentionRequest, known calledTool) scopePaths {
+// without the "cd" between them. The whole one is in the call of the tool. about
+// is the metadata.
+func (p *Provider) scopeOf(req AttentionRequest, known calledTool, about obj) (paths scopePaths) {
 	place := p.scopePlace()
 	switch req.Title {
 	case "read", "edit", "external_directory":
+		return resolveScopePaths(place, req.Title, req.Resources)
 	case "shell":
 		place.Command, place.Workdir = known.command, known.workdir
+		paths = resolveScopePaths(place, "shell", req.Resources)
+		paths.uncertain = paths.uncertain || known.command == ""
+	case "glob", "grep":
+		// What it looks for in the files says nothing about them. A pattern for
+		// their names can begin with a folder.
+		folder := cmp.Or(str(about["path"]), known.path)
+		// Without one it looks where the session is, if that is how it was called.
+		paths.uncertain = folder == "" && (!known.read || known.cut)
+		folder = inPlace(place, cmp.Or(folder, place.Dir))
+		paths.add(folder)
+		for _, pattern := range req.Resources {
+			first := strings.IndexAny(pattern, "*?[{")
+			if req.Title == "grep" || first < 0 {
+				continue
+			}
+			if at := strings.LastIndexByte(pattern[:first], '/'); at >= 0 {
+				paths.add(inPlace(shellpaths.Place{Dir: folder, Home: place.Home}, pattern[:at+1]))
+			}
+			paths.uncertain = paths.uncertain || strings.Contains(pattern[first:], "..")
+		}
+	case "subagent", "skill", "question", "todowrite":
+		// What comes of it asks by itself.
 	default:
-		return scopePaths{}
+		// The network, or a tool that nobody here knows: like that of another
+		// agent it uses the folders that are written in what it is given.
+		texts, whole := textsIn([]any{about, req.Resources})
+		if _, told := about["input"]; !told && req.Title != "webfetch" && req.Title != "websearch" {
+			texts, whole = slices.Concat(texts, known.texts), whole && known.read && !known.cut
+		}
+		paths.uncertain = !whole
+		paths.given(place, nil, texts, nil)
 	}
-	paths := resolveScopePaths(place, req.Title, req.Resources)
-	paths.uncertain = paths.uncertain || req.Title == "shell" && place.Command == ""
 	return paths
 }
 
 func (req AttentionRequest) toolCall() toolCall { return toolCall{req.Native, req.Message, req.Call} }
 
+// startsIn are the folders that the commands can start in, "" for the session's.
+// When the agent names none that is there, any that stands beside them can be it.
+func (reach attentionReach) startsIn(place shellpaths.Place) []string {
+	if slices.ContainsFunc(reach.Starts, func(dir string) bool { return folderThere(inPlace(place, dir)) }) {
+		return reach.Starts
+	}
+	return slices.Concat([]string{""}, reach.Starts, startsOf(place, nil, reach.Beside).folders[1:])
+}
+
 func (p *Provider) reachPaths(reach attentionReach) (out scopePaths) {
-	place := shellpaths.Place{Dir: reach.Directory, Home: p.toolHome(), Workdir: reach.Workdir}
-	out.uncertain = reach.Unknown
+	const most = 8 // each takes time to read
+	place := shellpaths.Place{Dir: reach.Directory, Home: p.toolHome()}
+	starts := reach.startsIn(place)
+	out.uncertain = reach.Unknown || len(starts) > most
+	starts = starts[:min(most, len(starts))]
 	for _, command := range reach.Commands {
-		place.Command = command
-		read := resolveScopePaths(place, "shell", []string{command})
-		out.paths, out.texts, out.named = slices.Concat(out.paths, read.paths), slices.Concat(out.texts, read.texts), slices.Concat(out.named, read.named)
-		out.uncertain, out.pattern = out.uncertain || read.uncertain, out.pattern || read.pattern
-		out.expression = cmp.Or(out.expression, read.expression)
-		if reach.PlaceOnly && !out.uncertain {
-			// The shell of Claude Code stays where the last "cd" took it, and the
-			// Daemon can answer this one: it has to be the same from anywhere.
-			out.uncertain = shellpaths.Read(shellpaths.Place{Home: place.Home}, []string{command}).Unknown
+		for _, start := range starts {
+			place.Command, place.Workdir = command, start
+			read := resolveScopePaths(place, "shell", []string{command})
+			out.paths, out.texts, out.named = slices.Concat(out.paths, read.paths), slices.Concat(out.texts, read.texts), slices.Concat(out.named, read.named)
+			out.uncertain, out.pattern = out.uncertain || read.uncertain, out.pattern || read.pattern
+			out.expression = cmp.Or(out.expression, read.expression)
 		}
 	}
+	var files []string
 	for _, path := range reach.Paths {
 		if !filepath.IsAbs(path) && strings.Contains(path, "://") {
 			reach.Texts = append(reach.Texts, path)
-			continue
+		} else {
+			files = append(files, path)
 		}
-		out.add(inPlace(place, path))
 	}
-	named, all := namedIn(reach.Texts)
-	out.texts, out.named, out.uncertain = slices.Concat(out.texts, reach.Texts), slices.Concat(out.named, named), out.uncertain || !all
+	out.given(place, files, reach.Texts, reach.Beside)
 	return out
 }
 
 // asker is the session a request comes from. Its root has the consents that a
-// page before v0.15.0 gave for a session.
+// page before v0.15.0 gave for a session. asks says that a session which started
+// it is one to plan or to read (asksInMode), and lost that nobody can tell, since
+// not all of those are known.
 type asker struct {
-	row  Session
-	root string
+	row        Session
+	root       string
+	asks, lost bool
 }
 
 // askers finds the sessions of the requests. A tool can start one that asks
@@ -153,10 +211,13 @@ func (s *State) askers(p *Provider, requests []AttentionRequest, list []any) map
 			return row, true
 		}
 		m := listed[id]
-		if id == "" || m == nil || p.sessionDirectory(m) != p.workspace {
+		if id == "" || m == nil {
 			return Session{}, false
 		}
-		row := Session{Key: p.ID + "~" + id, Native: id, Provider: p.ID, Project: p.projectID, Workspace: p.workspaceID, StorageScope: p.storageScope, ParentNative: str(m["parentID"])}
+		row := Session{Key: p.ID + "~" + id, Native: id, Provider: p.ID, StorageScope: p.storageScope, ParentNative: str(m["parentID"]), Agent: str(m["agent"])}
+		if p.sessionDirectory(m) == p.workspace {
+			row.Project, row.Workspace = p.projectID, p.workspaceID
+		}
 		row.ReadOnlyReview = s.reviews[archiveKey{p.projectID, p.workspaceID, row.storedKey()}] || object(m["metadata"])["ezCodeReadOnlyReview"] == true
 		return row, true
 	}
@@ -168,18 +229,59 @@ func (s *State) askers(p *Provider, requests []AttentionRequest, list []any) map
 		if !ok || row.Project != p.projectID || row.Workspace != p.workspaceID {
 			continue
 		}
-		at := row
-		for range 16 {
+		at, asks := row, false
+		for range sessionDepth {
 			parent, ok := find(at.ParentNative)
 			if !ok {
 				break
 			}
 			// What a review starts reads for the review.
 			row.ReadOnlyReview, at = row.ReadOnlyReview || parent.ReadOnlyReview, parent
+			asks = asks || asksInMode(p.Protocol, parent.Agent)
 		}
-		found[req.Native] = asker{row, storedKey(row.StorageScope, at.Key)}
+		found[req.Native] = asker{row, storedKey(row.StorageScope, at.Key), asks, at.ParentNative != ""}
 	}
 	return found
+}
+
+// sessionDepth is how many sessions above one that asks are looked at.
+const sessionDepth = 16
+
+// lateSessions adds to list the sessions that ask, and those that started them,
+// if neither list nor a row has them. A subagent asks as soon as it begins, which
+// can be after Native gave the list. Without its session nobody could tell what
+// the request is about, and the user would be called for one that the Daemon
+// answers.
+func (s *State) lateSessions(ctx context.Context, p *Provider, requests []AttentionRequest, list []any) []any {
+	above := map[string]string{} // the session that started it
+	for _, v := range list {
+		m := object(v)
+		above[str(m["id"])] = str(m["parentID"])
+	}
+	list = slices.Clip(list)
+	for _, req := range requests {
+		id := req.Native
+		for range sessionDepth + 1 {
+			if req.Kind != "permission" || id == "" || id == globalSession {
+				break
+			}
+			parent, known := above[id]
+			if !known {
+				s.mu.Lock()
+				row, saved := s.sessions[p.ID+"~"+id]
+				s.mu.Unlock()
+				if parent = row.ParentNative; !saved {
+					if v, err := p.call(ctx, http.MethodGet, p.sessionPath(id), nil); err == nil {
+						m := object(p.unwrap(v))
+						list, parent = append(list, m), str(m["parentID"])
+					}
+				}
+				above[id] = parent
+			}
+			id = parent
+		}
+	}
+	return list
 }
 
 // classifyAttention finds the targets of the requests and the answers that go
@@ -235,6 +337,10 @@ func (s *State) classifyRequest(ctx context.Context, p *Provider, who asker, req
 	targets, unknown := s.boundaryNeeds(ctx, who, action, req.scopePaths, once, precise || raised)
 	around, inside := st.around(*req, project, native, targets)
 	offers := slices.Contains(req.Decisions, "once")
+	req.unread = req.unread || who.lost
+	req.BoundaryTargets, req.left = boundaryProjects(targets), leftToUser(p, who, *req)
+	// Nothing but the consent for such commands keeps the switch from answering.
+	unclear := s.autoOn(project) && st.autoHold(project, *req, once) == holdUnknown
 	earlier := func() []string {
 		if !ruled || !remembers {
 			return nil
@@ -244,7 +350,7 @@ func (s *State) classifyRequest(ctx context.Context, p *Provider, who asker, req
 
 	switch {
 	case len(targets) > 0:
-		req.Boundary, req.BoundaryProject, req.BoundaryTargets = "project", scopeNames(targets), boundaryProjects(targets)
+		req.Boundary, req.BoundaryProject = "project", scopeNames(targets)
 		if raised && unknown {
 			req.BoundaryUnknown, req.BoundaryExpression = true, req.scopePaths.expression
 		}
@@ -258,7 +364,7 @@ func (s *State) classifyRequest(ctx context.Context, p *Provider, who asker, req
 		case ruled:
 			req.Decisions = []string{"reject"} // the others are answered as "once"
 		}
-	case raised && unknown:
+	case raised && unknown || !raised && unclear:
 		req.Boundary, req.BoundaryUnknown, req.BoundaryExpression = "project", true, req.scopePaths.expression
 		// A page before v0.15.0 has only this to show.
 		req.BoundaryReason = "대상 작업 경로를 하나로 확정할 수 없어 이번 요청만 확인합니다."
@@ -266,8 +372,11 @@ func (s *State) classifyRequest(ctx context.Context, p *Provider, who asker, req
 			req.BoundaryReason = "‘" + req.BoundaryExpression + "’의 실제 경로를 확인할 수 없습니다. 명령에 ./README.md처럼 경로를 직접 쓰면 소속을 확인할 수 있습니다."
 		}
 		req.Decisions = []string{"once", "reject"}
-		if remembers && req.command {
+		if remembers && (req.command || unclear) {
 			req.Decisions = []string{decideUnknown, "once", "reject"}
+		}
+		if unclear && !req.scopePaths.uncertain {
+			inside = st.holding(project, req.scopePaths, once)
 		}
 	case raised:
 		// ez-code's own check asked, and what it was about is allowed by now. For
@@ -331,12 +440,18 @@ func scopeNames(owners []scopeOwner) string {
 	return strings.Join(names, ", ")
 }
 
-// around are the other Projects that the folders of a request open: those they
-// lie in and those that lie in them. inside are the ones the user has not
-// allowed, besides the targets. Of a command only what it names is known.
+// around are the other Projects that the folders open which a request asks for:
+// those they lie in and those that lie in them. inside are the ones the user has
+// not allowed, besides the targets. Of a command only what it names is known, and
+// a tool of OpenCode's asks for the folders apart from its use.
 func (st *projectScopeState) around(req AttentionRequest, project string, native bool, targets []scopeOwner) (around, inside []scopeOwner) {
-	if req.command || native && req.Title != "external_directory" {
+	if req.command {
 		return nil, nil
+	}
+	if native && req.Title != "external_directory" {
+		return nil, slices.DeleteFunc(st.holding(project, req.scopePaths, nil), func(owner scopeOwner) bool {
+			return slices.ContainsFunc(targets, func(target scopeOwner) bool { return target.id == owner.id })
+		})
 	}
 	directories := slices.Clone(req.scopePaths.paths)
 	if native {
@@ -423,7 +538,8 @@ func (st *projectScopeState) earlierAnswers(p *Provider, req *AttentionRequest, 
 // request as it is now. What they allowed in the meantime it no longer needs.
 func (req AttentionRequest) covers(now AttentionRequest, answer string) bool {
 	req.BoundaryHeld = now.BoundaryHeld // about the Daemon, not about the request
-	req.Called = now.Called             // of the same call, if Native could be read
+	// Of the same call, if Native could be read, and of its session.
+	req.Called, req.byCommand, req.unread, req.mode, req.left = now.Called, now.byCommand, now.unread, now.mode, now.left
 	switch answer {
 	case "reject":
 		return req.digest == now.digest
@@ -473,7 +589,7 @@ func (s *State) rememberAnswer(ctx context.Context, p *Provider, shown, req Atte
 // usesOnce are the Projects that a request may use when it is allowed once, and
 // "" when its card says that nobody can tell if there are more.
 func (req AttentionRequest) usesOnce() (once []string) {
-	for _, target := range req.BoundaryTargets {
+	for _, target := range slices.Concat(req.BoundaryTargets, req.BoundaryInside) {
 		once = append(once, target.ID)
 	}
 	if req.BoundaryUnknown {

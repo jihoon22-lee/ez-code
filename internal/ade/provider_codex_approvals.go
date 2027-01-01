@@ -190,8 +190,8 @@ func codexCommandApproval(c *codexCard, p, payload obj, dir string) func(pending
 	switch kind := str(p["kind"]); kind {
 	case "", "command":
 		command = codexCommand(command, func(shell string) bool { return slices.Contains(codexShells, shell) })
-	case "humanCommand": // each one needs its own decision
-		covers = ""
+	case "humanCommand": // for a person to decide, each one by itself
+		covers, c.reach.Person = "", true
 	case "writeStdin":
 		label, payload["action"], covers = "입력", "실행 중인 명령에 입력", ""
 	default:
@@ -201,10 +201,13 @@ func codexCommandApproval(c *codexCard, p, payload obj, dir string) func(pending
 		c.refuse("내용이 없는 명령")
 	}
 	c.add(label, command)
-	c.reach.Workdir = str(p["cwd"])
-	if p["kind"] == "writeStdin" { // read by whatever program runs
-		c.reach.Texts = append(c.reach.Texts, command)
-	} else {
+	if cwd := str(p["cwd"]); cwd != "" {
+		c.reach.Starts = []string{cwd}
+	}
+	switch {
+	case p["kind"] == "writeStdin": // read by whatever program runs
+		c.reach.Texts, c.reach.Unknown = append(c.reach.Texts, command), true
+	case strings.TrimSpace(command) != "":
 		c.reach.Commands = append(c.reach.Commands, command)
 	}
 	c.place(p, dir)
@@ -450,7 +453,8 @@ func codexToolApproval(c *codexCard, p, meta, payload obj) func(pendingAttention
 	}
 	c.add("설명", str(meta["tool_description"]))
 	c.add("이유", str(p["message"]))
-	c.reach.Texts = append(c.reach.Texts, codexExact(meta["tool_params"]), str(p["message"]))
+	given, all := textsIn(meta["tool_params"])
+	c.reach.Texts, c.reach.Unknown = slices.Concat(c.reach.Texts, given, []string{str(p["message"])}), c.reach.Unknown || !all
 	c.rest(meta, "codex_approval_kind", "persist", "tool_name", "tool_title", "tool_description", "tool_params",
 		"tool_params_display") // Codex makes this list out of tool_params
 	c.rest(p, "threadId", "turnId", "serverName", "mode", "_meta", "message", "requestedSchema")
@@ -472,7 +476,7 @@ func codexToolApproval(c *codexCard, p, meta, payload obj) func(pendingAttention
 // codexConfirmation is a question of an MCP server that asks for nothing but a
 // yes. A form without fields could not be answered.
 func codexConfirmation(c *codexCard, p, payload obj) func(pendingAttentionAnswer) obj {
-	payload["action"] = "MCP 서버의 확인 요청"
+	payload["action"], c.reach.Decision = "MCP 서버의 확인 요청", true
 	if str(p["message"]) == "" {
 		c.refuse("내용이 없는 확인 요청")
 	}

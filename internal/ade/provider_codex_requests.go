@@ -70,7 +70,7 @@ func (a *codexAdapter) request(id json.RawMessage, method string, p obj) {
 		return
 	}
 	if q.kind == "permission" {
-		card.reach.Directory = t.dir
+		card.reach.Directory, card.reach.Mode = t.dir, t.mode
 		payload["resources"], payload["reach"] = card.lines, card.reach
 	}
 	if item != nil && item.kind == codexTool {

@@ -12,6 +12,7 @@ import { DialogActions, Modal } from "../../ui/dialog";
 import { Choice, Field, FormError, TextArea } from "../../ui/form";
 import { Button, Input, Select } from "../../ui/primitives";
 import { PresetField } from "../presets/PresetMenu";
+import { ScheduledApprovals } from "../ProjectAuto";
 import { RepeatFields } from "./RepeatFields";
 import { ALL_AVAILABLE, GONE, schedulableSessions, settleEdit, unavailableNotes, unavailableProviderLabel, type Unavailable } from "./schedule-choices";
 
@@ -100,6 +101,12 @@ export function ScheduleDialog({
   );
   const set = (patch: Partial<ScheduleForm>) => setForm((f) => ({ ...f, ...patch }));
   const problem = formProblem(shown, daemon, now);
+  const target = form.target === "session" ? sessions.find((s) => s.key === form.session) : undefined;
+  const approvals = {
+    project: target?.project ?? (form.target === "new" ? shown.project : ""),
+    provider: registered.find((p) => p.id === (target?.provider ?? shown.provider)),
+    mode: target?.agent ?? shown.agent,
+  };
 
   async function save() {
     if (problem || busy) {
@@ -212,6 +219,7 @@ export function ScheduleDialog({
               disabled={busy}
             />
           )}
+          {approvals.project && <ScheduledApprovals {...approvals} />}
         </fieldset>
 
         <RepeatFields form={form} set={set} daemon={daemon} zoneDiffers={zoneDiffers} now={now} disabled={busy} />

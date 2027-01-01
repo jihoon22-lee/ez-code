@@ -496,6 +496,36 @@ func TestReaderUsesTheWholeCommand(t *testing.T) {
 	}
 }
 
+// A path in a program begins where the program runs.
+func TestReaderTellsWhereAProgramRuns(t *testing.T) {
+	w := newWorld(t)
+	for _, tt := range []struct {
+		command, workdir string
+		want             []string
+		uncertain        bool
+	}{
+		{`python3 -c 'open("a/b")'`, "", []string{"app"}, false},
+		{`python3 -c 'open("a/b")'`, "web", []string{"app/web"}, false},
+		{`cd web && python3 -c 'open("a/b")'`, "", []string{"app/web"}, false},
+		{`cd api && python3 -c 'open("a/b")'`, "../docs", []string{"docs/api"}, false},
+		{`node -e 'read("a/b")'; cd web; node -e 'read("a/b")'`, "", []string{"app", "app/web"}, false},
+		{`for d in web nested; do (cd $d && node -e 'read("a/b")'); done`, "", []string{"app/web", "app/nested"}, false},
+		{`cat "a/$X"`, "", []string{"app"}, true},
+		{`cat a/b`, "", nil, false},
+		// Without a value the shell stays where it is.
+		{`cd "$X" && python3 -c 'open("a/b")'`, "", []string{"app"}, true},
+	} {
+		_, result := w.at(Place{Dir: w.app, Home: w.home, Workdir: tt.workdir}, tt.command)
+		var got []string
+		for _, folder := range result.Folders {
+			got = append(got, strings.TrimPrefix(folder, w.root+"/"))
+		}
+		if !slices.Equal(got, tt.want) || result.Unknown != tt.uncertain {
+			t.Errorf("%s in %q: %q uncertain=%v, want %q uncertain=%v", tt.command, tt.workdir, got, result.Unknown, tt.want, tt.uncertain)
+		}
+	}
+}
+
 // A command can be made to take very long to read. It is asked about instead.
 func TestReaderGivesUp(t *testing.T) {
 	w := newWorld(t)

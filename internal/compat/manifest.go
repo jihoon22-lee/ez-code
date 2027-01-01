@@ -106,14 +106,10 @@ var defaultManifest = func() Manifest {
 	return m
 }()
 
-// Default returns a deep copy of the embedded compatibility manifest.
-func Default() Manifest {
-	// Re-unmarshal or clone slices so callers cannot mutate the package singleton.
-	raw, _ := json.Marshal(defaultManifest)
-	var out Manifest
-	_ = json.Unmarshal(raw, &out)
-	return out
-}
+// Default returns the embedded compatibility manifest. All callers share it, so
+// none may change what it holds. Whenever the Daemon's state is read, it is asked
+// for several times for each Provider, which is too often for a copy.
+func Default() Manifest { return defaultManifest }
 
 // ParseManifest unmarshals and validates a compatibility manifest JSON document.
 func ParseManifest(raw []byte) (Manifest, error) {

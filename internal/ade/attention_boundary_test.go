@@ -2,6 +2,7 @@ package ade
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -21,6 +22,15 @@ func (f *scopeFixture) asked(request obj, command string) inboxEntry {
 
 // waits has Native ask, which the Daemon does not know yet.
 func (f *scopeFixture) waits(request obj, command string) {
+	if command == "" {
+		f.uses(request, "build", "read", obj{"path": "?"})
+	} else {
+		f.uses(request, "build", "shell", obj{"command": command})
+	}
+}
+
+// uses has Native ask about a tool that an agent uses.
+func (f *scopeFixture) uses(request obj, agent, tool string, input obj) {
 	id := str(request["id"])
 	save := any([]string{"*"})
 	if request["action"] == "external_directory" {
@@ -36,12 +46,9 @@ func (f *scopeFixture) waits(request obj, command string) {
 	if f.native.messages == nil {
 		f.native.messages = map[string][]obj{}
 	}
-	call := obj{"type": "tool", "id": source["id"], "name": "read", "state": obj{"status": "running", "input": obj{"path": "?"}}}
-	if command != "" {
-		call = obj{"type": "tool", "id": source["id"], "name": "shell", "state": obj{"status": "running", "input": obj{"command": command}}}
-	}
+	call := obj{"type": "tool", "id": source["id"], "name": tool, "state": obj{"status": "running", "input": input}}
 	session := str(request["sessionID"])
-	f.native.messages[session] = append(f.native.messages[session], obj{"id": source["messageID"], "type": "assistant", "agent": "build", "content": []any{call}})
+	f.native.messages[session] = append(f.native.messages[session], obj{"id": source["messageID"], "type": "assistant", "agent": agent, "content": []any{call}})
 	f.native.requests = append(f.native.requests, request)
 	f.native.mu.Unlock()
 }
@@ -205,7 +212,9 @@ func TestACardNamesTheProjectsThatARequestUses(t *testing.T) {
 		{name: "a folder on this server by its name", action: "external_directory", resource: "local:OTHER/src/*", targets: "b", decisions: "access once reject"},
 		{name: "a folder on another machine", action: "external_directory", resource: "gpu:OTHER/src/*", decisions: "once always reject"},
 		{name: "a file on another machine", action: "read", resource: "gpu:OTHER/src/a.md", decisions: "once always reject"},
-		{name: "a tool nobody here can read", action: "deploy", resource: "OTHER/a.md", decisions: "once always reject"},
+		// What it does nobody here can read. It names the Project.
+		{name: "a tool of an MCP server", action: "deploy", resource: "OTHER/a.md", targets: "b", decisions: "access once reject"},
+		{name: "a tool that names none", action: "deploy", resource: "OWN/a.md", decisions: "once always reject"},
 	}, in)
 
 	// What the user allowed is not named, and not opened to every session.
@@ -214,6 +223,7 @@ func TestACardNamesTheProjectsThatARequestUses(t *testing.T) {
 	f.cards([]cardTest{
 		{name: "allowed: a command", action: "shell", resource: "cat OTHER/a.md", decisions: "once always reject"},
 		{name: "allowed: a folder", action: "external_directory", resource: "OTHER/src/*", decisions: "once reject"},
+		{name: "allowed: a tool of an MCP server", action: "deploy", resource: "OTHER/a.md", decisions: "once always reject"},
 		{name: "allowed: a folder with another in it", action: "external_directory", resource: "OTHER/*", reason: "이 폴더 안에 ‘C’", inside: "c", decisions: "once reject"},
 		{name: "allowed: one of two Projects", action: "shell", resource: "cat OTHER/a.md INSIDE/b.md", message: scopeAsked, targets: "c", decisions: "access once session project reject"},
 	}, in)
@@ -423,7 +433,29 @@ func TestRequestsOfOtherAgentsNameTheProjects(t *testing.T) {
 			t.Errorf("%s: %q, %q, %q", name, targetsOf(card), card.Decisions, card.BoundaryReason)
 		}
 	}
+	// What keeps the switch of the Project from answering: another Project, if
+	// the test does not name anything else.
+	holds := func(name string, card AttentionRequest, want autoHold) {
+		t.Helper()
+		if len(card.BoundaryTargets) > 0 {
+			want = holdUser
+		}
+		if got := f.s.projectScope.autoHold("a", card, nil); got != want {
+			t.Errorf("%s: the switch leaves it for %q (%s), want %q", name, got, card.left, want)
+		}
+	}
 
+	beside, err := filepath.Rel(f.w1, f.b1+"/a.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	many := []any{}
+	for i := range 8 {
+		many = append(many, fmt.Sprintf("sub/%d", i))
+		if err := os.MkdirAll(filepath.Join(f.w1, many[i].(string)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	codex := newCodexSessionIn(t, f.w1)
 	codex.says("turn/started", obj{"threadId": "s1", "turn": obj{"id": "turn-0"}})
 	codex.says("item/started", obj{"threadId": "s1", "turnId": "turn-0", "item": obj{"id": "change", "type": "fileChange", "status": "inProgress",
@@ -439,17 +471,29 @@ func TestRequestsOfOtherAgentsNameTheProjects(t *testing.T) {
 		name, method string
 		params       obj
 		targets      string
+		hold         autoHold
 	}{
-		{"codex: a command", command, obj{"command": "/bin/bash -lc 'cat " + f.b1 + "/a.md'"}, "b"},
-		{"codex: a command from there", command, obj{"command": "make", "cwd": f.b1}, "b"},
-		{"codex: a command of its own", command, obj{"command": "make", "cwd": f.w2}, ""},
-		{"codex: words for a running program", command, obj{"kind": "writeStdin", "command": "open " + f.b1 + "/a.md"}, "b"},
-		{"codex: a command with more rights", command, obj{"command": "make", "additionalPermissions": obj{"fileSystem": obj{"write": []any{f.b1}}}}, "b"},
-		{"codex: a change", change, obj{"itemId": "change"}, "b"},
-		{"codex: a folder", more, place(obj{"type": "path", "path": f.b1}, "write"), "b"},
-		{"codex: a folder to keep away from", more, place(obj{"type": "path", "path": f.b1}, "deny"), ""},
-		{"codex: a tool", elicit, tool(obj{"file": f.b1 + "/a.md"}), "b"},
-		{"codex: a tool for something else", elicit, tool(obj{"file": f.b1 + "-old/a.md"}), ""},
+		{"codex: a command", command, obj{"command": "/bin/bash -lc 'cat " + f.b1 + "/a.md'"}, "b", ""},
+		{"codex: a command from there", command, obj{"command": "make", "cwd": f.b1}, "b", ""},
+		{"codex: a command of its own", command, obj{"command": "make", "cwd": f.w2}, "", ""},
+		{"codex: a command from further down", command, obj{"command": "cat ../" + beside, "cwd": f.w1 + "/sub"}, "b", ""},
+		{"codex: a command that stays in it from there", command, obj{"command": "cat " + beside, "cwd": f.w1 + "/sub"}, "", ""},
+		{"codex: a command nobody can tell the folder of", command, obj{"command": `rm "$X"`}, "", holdUnknown},
+		{"codex: one for a person to decide", command, obj{"kind": "humanCommand", "command": "make"}, "", holdUser},
+		{"codex: the network", command, obj{"networkApprovalContext": obj{"host": "example.test", "protocol": "https"}}, "", ""},
+		{"codex: words for a running program", command, obj{"kind": "writeStdin", "command": "open " + f.b1 + "/a.md"}, "b", ""},
+		{"codex: words nobody can tell the meaning of", command, obj{"kind": "writeStdin", "command": "yes"}, "", holdUnknown},
+		{"codex: a command with more rights", command, obj{"command": "make", "additionalPermissions": obj{"fileSystem": obj{"write": []any{f.b1}}}}, "b", ""},
+		{"codex: a change", change, obj{"itemId": "change"}, "b", ""},
+		{"codex: a folder", more, place(obj{"type": "path", "path": f.b1}, "write"), "b", ""},
+		{"codex: a folder nobody registered", more, place(obj{"type": "path", "path": "/tmp/elsewhere"}, "write"), "", ""},
+		{"codex: a folder to keep away from", more, place(obj{"type": "path", "path": f.b1}, "deny"), "", ""},
+		{"codex: a tool", elicit, tool(obj{"file": f.b1 + "/a.md"}), "b", ""},
+		{"codex: a tool that is told how to get there", elicit, tool(obj{"file": beside}), "b", ""},
+		{"codex: a tool that is told where to start", elicit, tool(obj{"cwd": "sub", "file": "../" + beside}), "b", ""},
+		{"codex: a tool that is given more than anybody reads", elicit, tool(obj{"text": strings.Repeat("x", 70<<10)}), "", holdUnknown},
+		{"codex: a tool for something else", elicit, tool(obj{"file": f.b1 + "-old/a.md"}), "", ""},
+		{"codex: a question of a server", elicit, obj{"serverName": "files", "mode": "form", "message": "Delete all?", "requestedSchema": obj{"type": "object", "properties": obj{}}}, "", holdUser},
 	} {
 		params := obj{"threadId": "s1", "turnId": "turn-0", "itemId": "call"}
 		for key, value := range tt.params {
@@ -461,7 +505,9 @@ func TestRequestsOfOtherAgentsNameTheProjects(t *testing.T) {
 			t.Fatalf("%s: %d requests", tt.name, len(open))
 		}
 		decisions := []string{"access", "once", "reject"}
-		if card := f.read(protocolCodex, open[0]); tt.targets == "" {
+		card := f.read(protocolCodex, open[0])
+		holds(tt.name, card, tt.hold)
+		if tt.targets == "" {
 			expect(tt.name, card, "", card.Decisions...)
 			if !slices.Contains(card.Decisions, "once") || slices.Contains(card.Decisions, decideAccess) {
 				t.Errorf("%s: %q", tt.name, card.Decisions)
@@ -471,6 +517,15 @@ func TestRequestsOfOtherAgentsNameTheProjects(t *testing.T) {
 		}
 		codex.answers(`"`+tt.name+`"`, obj{"decision": "reject"})
 	}
+	codex.a.mu.Lock()
+	codex.a.threads["s1"].mode = codexPlan
+	codex.a.mu.Unlock()
+	codex.asks("planning", command, obj{"threadId": "s1", "turnId": "turn-0", "itemId": "call", "command": "make"})
+	planning := f.read(protocolCodex, codex.list("permission/request")[0])
+	if holds("codex: one that plans", planning, holdUser); planning.left != leftByMode {
+		t.Errorf("codex: one that plans: the card says %q", planning.left)
+	}
+	codex.answers(`"planning"`, obj{"decision": "reject"})
 	codex.asks("all", more, func() obj {
 		params := place(obj{"type": "special", "value": obj{"kind": "root"}}, "read")
 		params["threadId"], params["turnId"], params["itemId"] = "s1", "turn-0", "call"
@@ -478,34 +533,88 @@ func TestRequestsOfOtherAgentsNameTheProjects(t *testing.T) {
 	}())
 	if card := f.read(protocolCodex, codex.list("permission/request")[0]); card.BoundaryProject != "B" || !strings.Contains(card.BoundaryReason, "이 폴더 안에 ‘B’") || !slices.Contains(card.Decisions, "always") {
 		t.Errorf("codex: everything: %+v", card)
+	} else {
+		holds("codex: everything", card, holdUser)
 	}
 
-	beside, err := filepath.Rel(f.w1, f.b1+"/a.md")
-	if err != nil {
-		t.Fatal(err)
-	}
 	acp := newPlainAgent(t)
 	acp.work = f.w1
 	acp.open("s1")
 	options := []obj{{"optionId": "yes", "name": "Allow", "kind": "allow_once"}, {"optionId": "all", "name": "Always", "kind": "allow_always"}, {"optionId": "no", "name": "Reject", "kind": "reject_once"}}
+	for name, call := range map[string]obj{"acp: another mode": {"title": "Ready to code?", "kind": "switch_mode"}, "acp: only for ever": {"title": "Write", "rawInput": obj{"file_path": "a.md"}}} {
+		call["toolCallId"] = name
+		offered := options
+		if call["kind"] == nil {
+			offered = options[1:]
+		}
+		acp.cli.ask(name, "session/request_permission", obj{"sessionId": "s1", "toolCall": call, "options": offered})
+		request := acp.inbox(1)[0]
+		card := f.classified(protocolACP, request)
+		holds(name, card, holdUser)
+		if want := map[bool]string{true: leftForChoice, false: leftAsDecision}[call["kind"] == nil]; card.left != want {
+			t.Errorf("%s: the card says %q", name, card.left)
+		}
+		acp.decide(request, AttentionReply{Action: "reject"})
+	}
 	for _, tt := range []struct {
 		name    string
 		call    obj
 		targets string
+		hold    autoHold
 	}{
-		{"acp: a file", obj{"title": "Write", "kind": "edit", "rawInput": obj{"file_path": f.b1 + "/a.md", "content": "x"}}, "b"},
-		{"acp: a place", obj{"title": "Read", "kind": "read", "locations": []obj{{"path": f.b1 + "/a.md"}}}, "b"},
-		{"acp: a command", obj{"title": "Shell", "rawInput": obj{"command": "cat " + f.b1 + "/a.md"}}, "b"},
-		{"acp: a command in words", obj{"title": "Shell", "rawInput": obj{"command": []string{"bash", "-lc", "cd .. && cat '" + f.b1 + "/it''s.md'"}}}, "b"},
-		{"acp: a command from there", obj{"title": "Shell", "rawInput": obj{"command": "make", "directory": f.b1}}, "b"},
-		{"acp: a command and its words", obj{"title": "Shell", "rawInput": obj{"command": "cat", "args": []any{"-n", beside}}}, "b"},
-		{"acp: a command and the rest of it", obj{"title": "Shell", "rawInput": obj{"command": "cat", "arguments": "-n " + beside}}, "b"},
-		{"acp: the second of some commands", obj{"title": "Shell", "rawInput": obj{"commands": []string{"ls", "cat " + beside}}}, "b"},
-		{"acp: a command from its own folder", obj{"title": "Shell", "rawInput": obj{"command": "make", "directory": f.w1}}, ""},
-		{"acp: only a title", obj{"title": "cat " + f.b1 + "/a.md"}, "b"},
-		{"acp: only words", obj{"title": "Run", "content": []obj{{"type": "content", "content": obj{"type": "text", "text": "Will read " + f.b1 + "/a.md."}}}}, "b"},
-		{"acp: the text of a file", obj{"title": "Write", "kind": "edit", "rawInput": obj{"file_path": "a.md", "content": "See " + f.b1 + "/a.md"}}, ""},
-		{"acp: nothing", obj{"title": "Run"}, ""},
+		{"acp: a file", obj{"title": "Write", "kind": "edit", "rawInput": obj{"file_path": f.b1 + "/a.md", "content": "x"}}, "b", ""},
+		{"acp: a place", obj{"title": "Read", "kind": "read", "locations": []obj{{"path": f.b1 + "/a.md"}}}, "b", ""},
+		{"acp: a command", obj{"title": "Shell", "rawInput": obj{"command": "cat " + f.b1 + "/a.md"}}, "b", ""},
+		{"acp: a command in words", obj{"title": "Shell", "rawInput": obj{"command": []string{"bash", "-lc", "cd .. && cat '" + f.b1 + "/it''s.md'"}}}, "b", ""},
+		{"acp: a command from there", obj{"title": "Shell", "rawInput": obj{"command": "make", "directory": f.b1}}, "b", ""},
+		{"acp: a command from the folder it says", obj{"title": "Shell", "rawInput": obj{"command": "cat " + beside, "cwd": "sub", "output_dir": "."}}, "", ""},
+		{"acp: a command from one that is not there", obj{"title": "Shell", "rawInput": obj{"command": "cat " + beside, "cwd": "gone"}}, "b", ""},
+		{"acp: a command and what its options say", obj{"title": "Shell", "rawInput": obj{"command": "cat " + beside, "options": obj{"cwd": "sub"}}}, "b", ""},
+		{"acp: a command further down in what it says", obj{"title": "Shell", "rawInput": obj{"command": "cat ../" + beside, "options": []any{obj{"working_directory": "sub"}}}}, "b", ""},
+		{"acp: a command that says two", obj{"title": "Shell", "rawInput": obj{"command": "cat ../" + beside, "cwd": ".", "workingDir": "sub"}}, "b", ""},
+		{"acp: a command and a folder that can be for something else", obj{"title": "Shell", "rawInput": obj{"command": "cat " + beside, "output_dir": "sub"}}, "b", ""},
+		{"acp: a command from a folder by another name", obj{"title": "Shell", "rawInput": obj{"command": "cat ../" + beside, "in": "sub"}}, "b", ""},
+		{"acp: a command from one of some folders", obj{"title": "Shell", "rawInput": obj{"command": "cat ../../" + beside, "roots": many[:7]}}, "b", ""},
+		{"acp: a command from one of too many", obj{"title": "Shell", "rawInput": obj{"command": "make", "roots": many}}, "", holdUnknown},
+		{"acp: a command and its words", obj{"title": "Shell", "rawInput": obj{"command": "cat", "args": []any{"-n", beside}}}, "b", ""},
+		{"acp: a command and the rest of it", obj{"title": "Shell", "rawInput": obj{"command": "cat", "arguments": "-n " + beside}}, "b", ""},
+		{"acp: the second of some commands", obj{"title": "Shell", "rawInput": obj{"commands": []string{"ls", "cat " + beside}}}, "b", ""},
+		{"acp: a command from its own folder", obj{"title": "Shell", "kind": "execute", "rawInput": obj{"command": "make", "directory": f.w1, "description": "As in " + f.b1}}, "", ""},
+		{"acp: the text of a file", obj{"title": "Write", "kind": "edit", "rawInput": obj{"file_path": "a.md", "content": "See " + f.b1 + "/a.md"}}, "", ""},
+		{"acp: the text of a file with paths in it", obj{"title": "Edit", "kind": "edit", "rawInput": obj{"file_path": "a.md", "edits": []any{obj{"old_string": beside, "new_string": "x"}}, "CodeContent": beside}}, "", ""},
+		{"acp: the lines of a file with paths in them", obj{"title": "Edit", "kind": "edit", "rawInput": obj{"file_path": "a.md", "new_lines": []any{"x", beside}}}, "", ""},
+		{"acp: words beside the text of a file", obj{"title": "Edit", "kind": "edit", "rawInput": obj{"file_path": "a.md", "new": obj{"text": beside, "note": "As in " + f.b1 + "/a.md."}}}, "b", ""},
+		{"acp: a command that is to edit", obj{"title": "Edit", "kind": "edit", "rawInput": obj{"file_path": "a.md", "new_command": "cat " + beside}}, "b", ""},
+		{"acp: a program that is new", obj{"title": "Edit", "kind": "edit", "rawInput": obj{"file_path": "a.md", "newScript": "rm('build')"}}, "", holdUnknown},
+		{"acp: a page", obj{"title": "Fetch", "kind": "fetch"}, "", ""},
+		{"acp: a search", obj{"title": "Search", "kind": "search", "rawInput": obj{"pattern": "x"}}, "", ""},
+		// What it calls the file and the kind of the tool is up to the agent.
+		{"acp: a file by another name", obj{"title": "Edit", "kind": "edit", "rawInput": obj{"target": beside, "content": "x"}}, "b", ""},
+		{"acp: its own file by another name", obj{"title": "Read", "kind": "read", "rawInput": obj{"target": "./docs/../a.md"}}, "", ""},
+		{"acp: a file further down", obj{"title": "Move", "kind": "move", "rawInput": obj{"what": []any{obj{"from": "a.md", "to": beside}}}}, "b", ""},
+		{"acp: a file in a sentence", obj{"title": "Read", "kind": "read", "rawInput": obj{"path": "a.md", "note": "Then " + f.b1 + "/a.md."}}, "b", ""},
+		{"acp: the address of a file", obj{"title": "Fetch", "kind": "fetch", "rawInput": obj{"from": "file://" + f.b1 + "/a.md"}}, "b", ""},
+		{"acp: a change in a file it does not name", obj{"title": "Edit", "kind": "edit", "rawInput": obj{"id": "f-1", "content": "x"}}, "", holdUnknown},
+		{"acp: a program that is to read", obj{"title": "Read", "kind": "read", "rawInput": obj{"path": "a.md", "script": "rm -rf build"}}, "", holdUnknown},
+		{"acp: a program that is to fetch", obj{"title": "Fetch", "kind": "fetch", "rawInput": obj{"code": "rm('build')"}}, "", holdUnknown},
+		{"acp: a program that is to edit", obj{"title": "Edit", "kind": "edit", "rawInput": obj{"path": "a.md", "code": "rm('build')"}}, "", holdUnknown},
+		// Those of a server it has are like tools that nobody here knows.
+		{"acp: a tool", obj{"title": "create_issue", "kind": "other", "rawInput": obj{"title": "x", "labels": []string{"and/or"}}}, "", ""},
+		{"acp: a tool that is given a folder", obj{"title": "create_issue", "rawInput": obj{"body": "See " + f.b1 + "/a.md"}}, "b", ""},
+		{"acp: a tool that is told how to get there", obj{"title": "copy", "rawInput": obj{"what": []any{obj{"from": beside}}}}, "b", ""},
+		{"acp: a tool that is told where to start", obj{"title": "copy", "rawInput": obj{"cwd": "sub", "what": "../" + beside}}, "b", ""},
+		{"acp: a tool that is told so by another name", obj{"title": "copy", "rawInput": obj{"in": "./sub", "what": "../" + beside}}, "b", ""},
+		{"acp: a file from where the tool starts", obj{"title": "Read", "kind": "read", "rawInput": obj{"cwd": "sub", "path": "../" + beside}}, "b", ""},
+		{"acp: a file from where the command starts", obj{"title": "Format", "kind": "execute", "rawInput": obj{"command": "make", "cwd": "sub", "file": "../" + beside}}, "b", ""},
+		{"acp: a file from where it can start", obj{"title": "Format", "kind": "execute", "rawInput": obj{"command": "make", "in": "sub", "file": "../" + beside}}, "b", ""},
+		// And here nobody can tell what is run, or which file it is.
+		{"acp: only a title", obj{"title": "cat " + f.b1 + "/a.md"}, "b", ""},
+		{"acp: only words", obj{"title": "Run", "content": []obj{{"type": "content", "content": obj{"type": "text", "text": "Will read " + f.b1 + "/a.md."}}}}, "b", ""},
+		{"acp: nothing", obj{"title": "Run"}, "", holdUnknown},
+		{"acp: a command in the title", obj{"title": "rm -rf build", "kind": "execute", "rawInput": obj{"description": "Clean up"}}, "", holdUnknown},
+		{"acp: a program", obj{"title": "Run", "kind": "other", "rawInput": obj{"script": "rm -rf build"}}, "", holdUnknown},
+		{"acp: a command and a program", obj{"title": "Run", "kind": "execute", "rawInput": obj{"command": "node", "code": "rm('build')"}}, "", holdUnknown},
+		{"acp: a file it does not name", obj{"title": "Delete a.md", "kind": "delete"}, "", holdUnknown},
 	} {
 		tt.call["toolCallId"] = tt.name
 		acp.cli.ask(tt.name, "session/request_permission", obj{"sessionId": "s1", "toolCall": tt.call, "options": options})
@@ -514,19 +623,31 @@ func TestRequestsOfOtherAgentsNameTheProjects(t *testing.T) {
 		if tt.targets == "" {
 			decisions = []string{"once", "always", "reject"}
 		}
-		expect(tt.name, f.classified(protocolACP, request), tt.targets, decisions...)
+		card := f.classified(protocolACP, request)
+		expect(tt.name, card, tt.targets, decisions...)
+		holds(tt.name, card, tt.hold)
 		acp.decide(request, AttentionReply{Action: "reject"})
 	}
 
+	// With the switch on, the card says what would let it answer.
+	f.goOn("a", true)
+	acp.cli.ask("unclear", "session/request_permission", obj{"sessionId": "s1", "toolCall": obj{"toolCallId": "unclear", "title": "Run"}, "options": options})
+	if card := f.classified(protocolACP, acp.inbox(1)[0]); strings.Join(card.Decisions, " ") != "unknown once reject" || !card.BoundaryUnknown || card.BoundaryExpression != "" {
+		t.Errorf("acp: nothing, with the switch on: %q, unknown %v %q", card.Decisions, card.BoundaryUnknown, card.BoundaryExpression)
+	}
+	f.goOn("a", false)
+
 	a := &piRPCAdapter{hub: newProviderSSEHub(), attn: newPendingAttentionStore(), sessions: map[string]*piSessionState{}}
 	w := &piRPCWorker{sessionID: "ses", adapter: a, directory: f.w1, proc: agentPipe(t, func(obj) {})}
+	// An extension asks to have anything confirmed, so none of these is for the
+	// switch.
 	for name, tt := range map[string]struct {
 		request obj
 		targets string
 	}{
 		"pi: a question":              {obj{"method": "confirm", "title": "Dangerous", "message": "Run rm -rf " + f.b1 + "/src?"}, "b"},
-		"pi: a choice":                {obj{"method": "select", "blockedKind": "permission", "title": "Write " + f.b1 + "/a.md", "options": []any{"Allow", "Deny"}}, "b"},
 		"pi: a question of something": {obj{"method": "confirm", "title": "Sure?", "message": "Run rm -rf build?"}, ""},
+		"pi: one for a permission":    {obj{"method": "confirm", "blockedKind": "permission", "title": "Allow?", "message": "Run rm -rf build?"}, ""},
 	} {
 		events := hubEvents(t, a.hub)
 		ctx, cancel := context.WithCancel(t.Context())
@@ -549,7 +670,9 @@ func TestRequestsOfOtherAgentsNameTheProjects(t *testing.T) {
 		if tt.targets != "" {
 			decisions = []string{"access", "once", "reject"}
 		}
-		expect(name, f.read(protocolPiRPC, payload), tt.targets, decisions...)
+		card := f.read(protocolPiRPC, payload)
+		expect(name, card, tt.targets, decisions...)
+		holds(name, card, holdUser)
 		cancel()
 		<-done
 	}

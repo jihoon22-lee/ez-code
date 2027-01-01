@@ -244,6 +244,44 @@ for (const small of [false, true]) {
     expect(replies).toEqual([{ epoch: EPOCH, version: "first", action: "once" }]);
   });
 
+  test(`위의 글이 늘어나도 승인 버튼은 한 프레임도 움직이지 않는다 · ${small ? "모바일" : "데스크톱"}`, { tag: "@permission-press" }, async ({ page }) => {
+    test.skip(process.env.EZ_CODE_TEST_RENDER !== "1", "Run scripts/test-stack experience");
+    await page.setViewportSize(small ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+    await serve(page);
+    await page.route("**/api/attention", (r) => r.fulfill({ json: { items: [{
+      kind: "permission", id: "ask", session: KEY, epoch: EPOCH, version: "first", message: LIVE,
+      native: "native-render", project: "render-project", workspace: "render-workspace", provider: "render-provider",
+      status: "pending", title: "명령 확인", since: Date.now(), resources: ["echo example"], decisions: ["once", "reject"],
+    }] } }));
+    await page.goto(ORIGIN, { waitUntil: "domcontentloaded" });
+    const history = page.locator("[data-conversation-history]");
+    const allow = history.getByRole("button", { name: /이번만 허용/ });
+    await expect(history.getByText(`Line ${TURNS * 2} of the conversation`)).toBeVisible({ timeout: 30_000 });
+    await expect(allow).toBeInViewport();
+    // The page has come to rest.
+    await expect.poll(() => history.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(1);
+    await page.waitForTimeout(300);
+    // A press lands where the button was drawn and is let go in another frame:
+    // with the button elsewhere in between, the click is not on it.
+    const moves = await allow.evaluate(async (button) => {
+      const rows = document.querySelectorAll("[data-conversation-history] [data-transcript-row]");
+      const grows = rows[rows.length - 2].firstElementChild as HTMLElement;
+      const place = () => button.getBoundingClientRect().top;
+      const start = place();
+      const seen: number[] = [];
+      for (const px of [40, 90, 0]) {
+        grows.style.paddingBottom = `${px}px`;
+        for (let i = 0; i < 5; i++) {
+          await new Promise(requestAnimationFrame);
+          seen.push(place() - start);
+        }
+      }
+      return seen;
+    });
+    // The end of the conversation may rest a fraction of a pixel away.
+    expect(moves.filter((px) => Math.abs(px) > 1), `the button moved: ${moves}`).toEqual([]);
+  });
+
   test(`스트리밍 중 대화가 자라거나 위로 스크롤해도 행이 겹치지 않는다 · ${small ? "모바일" : "데스크톱"}`, async ({ page }) => {
     test.skip(process.env.EZ_CODE_TEST_RENDER !== "1", "Run scripts/test-stack experience");
     await page.setViewportSize(small ? { width: 390, height: 844 } : { width: 1440, height: 900 });

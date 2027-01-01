@@ -21,8 +21,8 @@ jobs:
   go:
     name: Go race tests
     runs-on: ubuntu-24.04
-    # Includes the release race build, plain SQLite and lockcheck builds.
-    # Keep room for cold caches without skipping any of the three.
+    # The race run takes 10 to 13 minutes of about 17. Leave room for a slow
+    # runner and cold caches: running out of time says nothing about the code.
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -46,7 +46,8 @@ jobs:
       # driver, which the registry and search then use. The race detector runs
       # on that build, the one that ships.
       - name: Race tests as the release binary is built
-        run: go vet -tags sqlite_fts5 ./... && go test -race -tags sqlite_fts5 ./...
+        # A package gets 10 minutes unless told otherwise, and one takes 9.
+        run: go vet -tags sqlite_fts5 ./... && go test -race -timeout 25m -tags sqlite_fts5 ./...
       - name: Every Go benchmark must still run on the release schema
         run: go test -tags sqlite_fts5 -run '^$' -bench . -benchtime=1x ./internal/...
       - name: Verify OpenTelemetry Weaver registry, codegen parity and live-check
@@ -93,15 +94,6 @@ jobs:
           EZ_CODE_TEST_CODEX="$codex/bin/codex" go test -race -tags sqlite_fts5 ./internal/ade -run '^TestRealCodex' -count=1 -v > "$codex/tests.log" 2>&1 || { cat "$codex/tests.log"; exit 1; }
           grep -- '--- PASS: TestRealCodex' "$codex/tests.log"
           ! grep -- '--- SKIP: TestRealCodex' "$codex/tests.log"
-      # Without the tag the same code takes its fallback for a SQLite that has
-      # no FTS5, which is what a plain `go build` gives.
-      - name: Run the suite without FTS5
-        run: go vet ./... && go test ./...
-      # The lockcheck build stops at the first lock waited for against the
-      # order written in internal/ade/lock_order.go, on whatever paths the
-      # tests take.
-      - name: Run the suite with the lock order checked
-        run: go vet -tags "sqlite_fts5 lockcheck" ./... && go test -tags "sqlite_fts5 lockcheck" ./internal/ade
       # The stop requests against a registry on a filesystem with no room
       # left. The test fills the filesystem it is given, so it gets a small
       # one of its own; the grep fails the step if the test was skipped.
@@ -143,6 +135,27 @@ jobs:
           assert pinned and not (missing or twice or unknown), f"not in a shard: {missing}; in two: {twice}; not pinned: {unknown}"
           print(f"{len(pinned)} baselines in {len(shards)} shards")
           EOF
+
+  # The same tests on two more builds. Together they take as long as the race
+  # run, so they have a runner of their own.
+  go-builds:
+    name: Go tests of the other builds
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # Without the tag the same code takes its fallback for a SQLite that has
+      # no FTS5, which is what a plain `go build` gives.
+      - name: Run the suite without FTS5
+        run: go vet ./... && go test -timeout 20m ./...
+      # The lockcheck build stops at the first lock waited for against the
+      # order written in internal/ade/lock_order.go, on whatever paths the
+      # tests take.
+      - name: Run the suite with the lock order checked
+        run: go vet -tags "sqlite_fts5 lockcheck" ./... && go test -timeout 20m -tags "sqlite_fts5 lockcheck" ./internal/ade
 
   native:
     name: Native providers (${{ matrix.shard }})
@@ -323,18 +336,19 @@ jobs:
   # passing, so it always runs and compares the results itself.
   backend:
     name: Go and native providers
-    needs: [go, native]
+    needs: [go, go-builds, native]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Require the Go tests and every Native shard
+      - name: Require the Go tests of every build and every Native shard
         env:
           GO_RESULT: ${{ needs.go.result }}
+          BUILDS_RESULT: ${{ needs.go-builds.result }}
           NATIVE_RESULT: ${{ needs.native.result }}
         run: |
-          echo "go=$GO_RESULT native=$NATIVE_RESULT"
-          test "$GO_RESULT" = success && test "$NATIVE_RESULT" = success
+          echo "go=$GO_RESULT go-builds=$BUILDS_RESULT native=$NATIVE_RESULT"
+          test "$GO_RESULT" = success && test "$BUILDS_RESULT" = success && test "$NATIVE_RESULT" = success
 
   frontend:
     name: Web build and tests

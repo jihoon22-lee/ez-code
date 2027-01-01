@@ -551,6 +551,13 @@ var registrySteps = []storeStep{
 	)`},
 	// Previous versions stored every rate as a number, including zero.
 	{table: "model_pricing", column: "missing_rates", stmt: "ALTER TABLE model_pricing ADD COLUMN missing_rates INTEGER NOT NULL DEFAULT 0"},
+	// v0.15.0: whether the Daemon allows what the agents of a Project ask
+	// (project_auto.go). Releases before v0.15.0 ask the user as they did.
+	{table: "projects", column: "auto", stmt: "ALTER TABLE projects ADD COLUMN auto INTEGER NOT NULL DEFAULT 0"},
+	// v0.15.0: when the Daemon last wrote into a session by itself, and when the
+	// session was last used before that (own_writes.go). Releases before v0.15.0
+	// show the time of the write.
+	{stmt: `CREATE TABLE IF NOT EXISTS session_own_writes(session TEXT PRIMARY KEY, since INTEGER NOT NULL, until INTEGER NOT NULL, shown INTEGER NOT NULL)`},
 	// v0.9.1: applyProjectConfigCarry follows these steps (applyStoreSchema).
 	// It reads the Provider configs, which no step here does.
 }

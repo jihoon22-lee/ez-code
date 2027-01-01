@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"ez-code/internal/githubhost"
@@ -89,6 +90,9 @@ func (s *State) updatedProject(id string) (Project, error) {
 	before := s.projects[id]
 	s.projects[id] = project
 	s.projectsChanged()
+	if before.Auto != project.Auto {
+		s.askAgainLocked(id)
+	}
 	s.emit("", "projects", s.projectList())
 	if before.GitHubLogin != project.GitHubLogin || before.GitHubLoginHost != project.GitHubLoginHost {
 		for _, ws := range project.Workspaces {
@@ -154,6 +158,10 @@ type projectPatch struct {
 	// ConfigTrustClaude too. Only a question that names what Claude Code runs
 	// may set it.
 	ConfigTrustClaude projectEdit[bool]
+	// Auto is turned on by the answer to a question that says what that allows,
+	// and AutoUnknown is one more box in that question (project_auto.go).
+	Auto        projectEdit[bool]
+	AutoUnknown projectEdit[bool]
 }
 
 func applyProjectPatch(project *Project, patch projectPatch, catalogs map[string]nativeCatalog) error {
@@ -209,6 +217,12 @@ func applyProjectPatch(project *Project, patch projectPatch, catalogs map[string
 		}
 		project.ConfigTrustClaude = patch.ConfigTrustClaude.value
 	}
+	if patch.AutoUnknown.set && !(patch.AutoUnknown.value && patch.Auto.value) {
+		return errors.New("알 수 없는 폴더의 명령은 ‘묻지 않고 진행’을 켤 때만 함께 허락할 수 있습니다.")
+	}
+	if patch.Auto.set {
+		project.Auto = patch.Auto.value
+	}
 	catalog := catalogs[project.DefaultProvider]
 	if patch.DefaultModel.set {
 		model := patch.DefaultModel.value
@@ -249,8 +263,8 @@ func (r *projectRegistry) updateProject(id string, patch projectPatch, catalogs 
 			return Project{}, errGitHubUnregistered
 		}
 	}
-	_, err = tx.Exec(`UPDATE projects SET name=?,favorite=?,sort_order=?,default_provider=?,default_model=?,default_agent=?,config_trusted=?,github_login=?,github_login_host=? WHERE id=?`,
-		project.Name, project.Favorite, project.Order, project.DefaultProvider, project.DefaultModel, project.DefaultAgent, project.ConfigTrusted, project.GitHubLogin && project.GitHubLoginHost == "", project.GitHubLoginHost, id)
+	_, err = tx.Exec(`UPDATE projects SET name=?,favorite=?,sort_order=?,default_provider=?,default_model=?,default_agent=?,config_trusted=?,github_login=?,github_login_host=?,auto=? WHERE id=?`,
+		project.Name, project.Favorite, project.Order, project.DefaultProvider, project.DefaultModel, project.DefaultAgent, project.ConfigTrusted, project.GitHubLogin && project.GitHubLoginHost == "", project.GitHubLoginHost, project.Auto, id)
 	if err != nil {
 		return Project{}, err
 	}
@@ -262,6 +276,11 @@ func (r *projectRegistry) updateProject(id string, patch projectPatch, catalogs 
 	}
 	if patch.ConfigTrustClaude.set && patch.ConfigTrustClaude.value {
 		if _, err = tx.Exec("INSERT OR IGNORE INTO config_trust_claude(project) VALUES(?)", id); err != nil {
+			return Project{}, err
+		}
+	}
+	if patch.AutoUnknown.set {
+		if err = saveAccess(context.Background(), tx, time.Now().UnixMilli(), id, accessUnknown, ""); err != nil {
 			return Project{}, err
 		}
 	}
@@ -484,6 +503,9 @@ func (s *State) projectManagementRoutes(mux *http.ServeMux) {
 			w.WriteHeader(http.StatusConflict)
 			writeJSON(w, obj{"message": err.Error(), "project": project})
 			return
+		}
+		if err == nil && patch.AutoUnknown.set {
+			s.keepAccess(id, accessUnknown, time.Now().UnixMilli(), "")
 		}
 		writeProject(w, project, err)
 	})

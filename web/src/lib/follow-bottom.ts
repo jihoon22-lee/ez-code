@@ -72,7 +72,13 @@ export function followAfterScroll(s: { pinned: boolean; prevTop: number; top: nu
  * opened does not slide away, and if the bottom is now out of view the reader
  * is released (`released`) instead of pinned. A size change that leaves an
  * unpinned reader on the last line (collapsing it again) pins them again
- * (`rejoined`). Returns the disconnect function.
+ * (`rejoined`).
+ *
+ * `settle` is for whoever sizes the content while a frame's sizes are being
+ * observed. An observer hears of an element in that frame only if nothing
+ * deeper in the page was heard of before it: rows come first, so the list
+ * they made longer is heard of a frame late. Until then all that stands below
+ * them is drawn lower, and a button there is gone from under a press.
  */
 export function followBottomOnResize(
   scroller: BottomScroller & Element,
@@ -80,7 +86,7 @@ export function followBottomOnResize(
   follow: { row: string; pinned(): boolean; moved(top: number, height: number): void; released(): void; rejoined(): void },
   Observer: ObserverConstructor = ResizeObserver,
   now: () => number = () => performance.now(),
-): () => void {
+): { settle(): void; stop(): void } {
   let clientHeight = scroller.clientHeight;
   let action: { row: Element; height: number; at: number } | null = null;
   const onAction = (e: Event) => {
@@ -89,7 +95,7 @@ export function followBottomOnResize(
     const row = typeof target?.closest === "function" ? target.closest(follow.row) : null;
     action = row ? { row, height: row.getBoundingClientRect().height, at: now() } : null;
   };
-  const observer = new Observer(() => {
+  const settle = () => {
     const outside = scroller.clientHeight !== clientHeight;
     clientHeight = scroller.clientHeight;
     const gap = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
@@ -107,15 +113,19 @@ export function followBottomOnResize(
     if (gap <= BOTTOM_GAP) return;
     scroller.scrollTop = scroller.scrollHeight;
     follow.moved(scroller.scrollTop, scroller.clientHeight);
-  });
+  };
+  const observer = new Observer(settle);
   observer.observe(scroller);
   observer.observe(content);
   content.addEventListener("click", onAction, true);
   content.addEventListener("keydown", onAction, true);
-  return () => {
-    observer.disconnect();
-    content.removeEventListener("click", onAction, true);
-    content.removeEventListener("keydown", onAction, true);
+  return {
+    settle,
+    stop() {
+      observer.disconnect();
+      content.removeEventListener("click", onAction, true);
+      content.removeEventListener("keydown", onAction, true);
+    },
   };
 }
 

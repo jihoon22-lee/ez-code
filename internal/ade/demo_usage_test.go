@@ -12,57 +12,50 @@ import (
 )
 
 func TestFixtureModelReportsUsageOnlyUnderTestControl(t *testing.T) {
-	read := func(barrier *modelBarrier) string {
-		t.Helper()
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		base, err := demoModel(ctx, new(atomic.Uint64), barrier)
-		if err != nil {
-			t.Fatal(err)
-		}
-		response, err := http.Post(base+"/chat/completions", "application/json",
-			strings.NewReader(`{"stream":true,"messages":[{"role":"user","content":"hi"}]}`))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer response.Body.Close()
-		body, _ := io.ReadAll(response.Body)
-		return string(body)
-	}
 	if testing.Short() {
 		t.Skip("streams the fixture reply")
 	}
-	controlled := read(&modelBarrier{})
-	if !strings.Contains(controlled, `"usage":{"completion_tokens":340`) || !strings.Contains(controlled, `"cached_tokens":800`) {
-		t.Fatalf("no usage chunk: %s", controlled)
+	const hi = `{"stream":true,"messages":[{"role":"user","content":"hi"}]}`
+	t.Run("under test control", func(t *testing.T) {
+		t.Parallel()
+		reply := fixtureReply(t, &modelBarrier{}, hi)
+		if !strings.Contains(reply, `"usage":{"completion_tokens":340`) || !strings.Contains(reply, `"cached_tokens":800`) {
+			t.Fatalf("no usage chunk: %s", reply)
+		}
+	})
+	t.Run("demo", func(t *testing.T) {
+		t.Parallel()
+		if strings.Contains(fixtureReply(t, nil, hi), `"usage"`) {
+			t.Fatal("demo mode must not invent usage")
+		}
+	})
+}
+
+// fixtureReply is all the fixture model says to one request. It takes its time
+// about it, so whoever asks more than once asks in parallel.
+func fixtureReply(t *testing.T, barrier *modelBarrier, body string) string {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	base, err := demoModel(ctx, new(atomic.Uint64), barrier)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if demo := read(nil); strings.Contains(demo, `"usage"`) {
-		t.Fatal("demo mode must not invent usage")
+	response, err := http.Post(base+"/chat/completions", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
 	}
+	defer response.Body.Close()
+	raw, _ := io.ReadAll(response.Body)
+	return string(raw)
 }
 
 // The usage harness asks the test-control model to call read once; the
 // OpenTelemetry tool span comes from that call.
 func TestFixtureModelCallsReadOnceUnderTestControl(t *testing.T) {
-	ask := func(barrier *modelBarrier, body string) string {
-		t.Helper()
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		base, err := demoModel(ctx, new(atomic.Uint64), barrier)
-		if err != nil {
-			t.Fatal(err)
-		}
-		response, err := http.Post(base+"/chat/completions", "application/json", strings.NewReader(body))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer response.Body.Close()
-		raw, _ := io.ReadAll(response.Body)
-		return string(raw)
-	}
 	tools := `"tools":[{"type":"function","function":{"name":"read"}}]`
 	asked := `{"stream":true,` + tools + `,"messages":[{"role":"user","content":[{"type":"text","text":"[ez-code fixture: read file] /tmp/w/f.txt"}]}]}`
-	call := ask(&modelBarrier{}, asked)
+	call := fixtureReply(t, &modelBarrier{}, asked)
 	if !strings.Contains(call, `"name":"read"`) || !strings.Contains(call, `"arguments":"{\"path\":\"/tmp/w/f.txt\"}"`) ||
 		!strings.Contains(call, `"finish_reason":"tool_calls"`) || !strings.Contains(call, `"cached_tokens":800`) {
 		t.Fatalf("no read call: %s", call)
@@ -72,15 +65,21 @@ func TestFixtureModelCallsReadOnceUnderTestControl(t *testing.T) {
 	}
 	answered := `{"stream":true,` + tools + `,"messages":[{"role":"user","content":"[ez-code fixture: read file] /tmp/w/f.txt"},
 		{"role":"assistant","tool_calls":[]},{"role":"tool","content":"x"}]}`
-	for name, reply := range map[string]string{
-		"after the result":     ask(&modelBarrier{}, answered),
-		"without test mode":    ask(nil, asked),
-		"without read":         ask(&modelBarrier{}, strings.Replace(asked, `"read"`, `"glob"`, 1)),
-		"with a relative path": ask(&modelBarrier{}, strings.Replace(asked, "/tmp/w/f.txt", "f.txt", 1)),
+	for name, test := range map[string]struct {
+		barrier *modelBarrier
+		body    string
+	}{
+		"after the result":     {&modelBarrier{}, answered},
+		"without test mode":    {nil, asked},
+		"without read":         {&modelBarrier{}, strings.Replace(asked, `"read"`, `"glob"`, 1)},
+		"with a relative path": {&modelBarrier{}, strings.Replace(asked, "/tmp/w/f.txt", "f.txt", 1)},
 	} {
-		if strings.Contains(reply, "tool_calls") {
-			t.Fatalf("%s: a tool was called: %s", name, reply)
-		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if reply := fixtureReply(t, test.barrier, test.body); strings.Contains(reply, "tool_calls") {
+				t.Fatalf("a tool was called: %s", reply)
+			}
+		})
 	}
 }
 

@@ -23,6 +23,7 @@ export type {
   ProgressTool,
   Project,
   ProjectAccess,
+  ProjectAuto,
   ProjectGrant,
   ProjectGrantTarget,
   ProviderCapabilities,

@@ -480,15 +480,16 @@ var errSessionUnknown = &configRefusal{sentence: "Daemon이 알지 못하는 세
 
 // sessionReads are the requests of the Native contract about a session that
 // Native answers from its own store: a folder that had been dropped stayed
-// dropped through each of them on 2.2.5, 2.4.3 and 2.5.1, its plugins did not
-// run, and its MCP commands were not started (scripts/config-trust-test.py
-// asks each on the pinned binaries). Any other request about a session the
-// Daemon has no row for is refused.
+// dropped through each of them, its plugins did not run, and its MCP commands
+// were not started (scripts/config-trust-test.py asks each on the pinned
+// binaries). Any other request about a session the Daemon has no row for is
+// refused.
 var sessionReads = map[string]bool{
 	"GET /api/session/{id}":                            true,
 	"PATCH /api/session/{id}":                          true,
 	"DELETE /api/session/{id}":                         true,
 	"GET /api/session/{id}/message":                    true,
+	"GET /api/session/{id}/message/{message}":          true,
 	"GET /api/session/{id}/inbox":                      true,
 	"GET /api/session/{id}/context":                    true,
 	"POST /api/session/{id}/interrupt":                 true,
@@ -496,8 +497,8 @@ var sessionReads = map[string]bool{
 }
 
 // sessionNamed returns the session an endpoint is about and the endpoint
-// with the session as {id}; "" for one about none (a list, the active
-// sessions, an import).
+// with the session as {id} and one message of it as {message}; "" for one
+// about none (a list, the active sessions, an import).
 func sessionNamed(endpoint string) (session, shape string) {
 	for _, prefix := range []string{"/api/session/", "/api/experimental/session/"} {
 		rest, found := strings.CutPrefix(endpoint, prefix)
@@ -514,6 +515,9 @@ func sessionNamed(endpoint string) (session, shape string) {
 		}
 		if tail != "" {
 			tail = "/" + tail
+		}
+		if message, one := strings.CutPrefix(tail, "/message/"); one && message != "" && !strings.Contains(message, "/") {
+			tail = "/message/{message}"
 		}
 		return id, prefix + "{id}" + tail
 	}

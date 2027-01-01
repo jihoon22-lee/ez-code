@@ -373,6 +373,9 @@ func (t *Tracker) Limit() int64 { return t.run.limit }
 // Compacted is when the conversation was last cut down to a summary; 0: never.
 func (t *Tracker) Compacted() int64 { return t.compacted }
 
+// Ended is when the last run ended; 0: none did, or one is under way.
+func (t *Tracker) Ended() int64 { return t.run.Ended }
+
 func (t *Tracker) Save() Saved {
 	return Saved{Started: t.run.Started, Latest: t.run.Latest, Ended: t.run.Ended, Outcome: t.run.Outcome,
 		Chore: t.run.chore, Files: t.fileCount(), Plan: slices.Clone(t.plan), Compacted: t.compacted, Limit: t.run.limit}

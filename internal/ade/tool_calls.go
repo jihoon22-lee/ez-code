@@ -3,7 +3,12 @@ package ade
 import (
 	"cmp"
 	"context"
+	"maps"
+	"net/http"
+	"net/url"
+	"regexp"
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -16,7 +21,9 @@ type toolCall struct{ session, message, id string }
 type calledTool struct {
 	tool, path       string
 	command, workdir string
-	agent            string // whose model used it (calledBy)
+	texts            []string // in the input of a tool that nobody here knows
+	cut              bool     // what it was given is not all in here
+	agent            string   // whose model used it (calledBy)
 	read             bool
 	// once are the Projects it may use, "" for folders nobody can tell. One call
 	// can lead to more than one question: for the folder it starts in, and for
@@ -92,17 +99,20 @@ func (m *callMemory) allow(call toolCall, once ...string) (undo func()) {
 	}
 }
 
-// calledWith is what a tool was called with. The plugin sends the command of a
-// shell tool with its question. All else, and that without the plugin or after a
-// restart, is in the message, which Native has written by the time it asks.
-func (p *Provider) calledWith(ctx context.Context, call toolCall) calledTool {
+// calledWith is what a tool was called with, and by which agent. The plugin sends
+// the command of a shell tool with its question. All else, and that without the
+// plugin or after a restart, is in the message, which Native has written by the
+// time it asks. With an error Native did not tell this time.
+func (p *Provider) calledWith(ctx context.Context, call toolCall) (calledTool, error) {
 	known := p.calls.get(call)
-	if known.read || p.Protocol != protocolOpenCodeV2 || call.id == "" || !historyMessageID(call.message) {
-		return known
+	if known.read && known.agent != "" || p.Protocol != protocolOpenCodeV2 || call.id == "" || !historyMessageID(call.message) {
+		return known, nil
 	}
 	message, err := p.nativeMessage(ctx, call.session, call.message)
-	if err != nil {
-		return known
+	if nativeStatus(err) == http.StatusNotFound {
+		return known, nil // nor will it the next time
+	} else if err != nil {
+		return known, err
 	}
 	p.calls.change(call, func(known *calledTool) { known.agent = str(message["agent"]) })
 	for _, value := range rows(message["content"]) {
@@ -120,16 +130,71 @@ func (p *Provider) calledWith(ctx context.Context, call toolCall) calledTool {
 			}
 		case "read", "write", "edit", "glob", "grep", "list":
 			path, other := str(input["path"]), str(input["filePath"])
-			if path != "" && other != "" && path != other {
-				break // nobody here knows which one it takes
+			either := path != "" && other != "" && path != other
+			if either {
+				path, other = "", "" // nobody here knows which one it takes
 			}
 			p.calls.change(call, func(known *calledTool) {
-				known.tool, known.path = name, cmp.Or(path, other)
-				known.read = known.path != ""
+				known.tool, known.path, known.cut, known.read = name, cmp.Or(path, other), either, input != nil
+			})
+		default:
+			texts, whole := textsIn(input)
+			p.calls.change(call, func(known *calledTool) {
+				known.tool, known.texts, known.cut, known.read = name, texts, !whole, input != nil
 			})
 		}
 	}
-	return p.calls.get(call)
+	return p.calls.get(call), nil
+}
+
+// The names of a tool's inputs are its own, so words in them have to tell what an
+// input is.
+var (
+	inputWords = regexp.MustCompile(`[A-Z]?[a-z]+|[A-Z]+`)
+	fileWords  = []string{"path", "paths", "filepath", "file", "files", "filename", "dir", "dirs", "directory", "directories", "folder", "folders", "root", "cwd", "workdir"}
+)
+
+func inputNamed(name string, words []string) bool {
+	return slices.ContainsFunc(inputWords.FindAllString(name, -1), func(word string) bool { return slices.Contains(words, strings.ToLower(word)) })
+}
+
+// textsIn are the texts in what a tool is given, the names in there too, and the
+// address of a file also as its path. What stands under the name of a file or
+// folder begins with "./" when nothing else says that it is one. whole is false
+// when there is more than is looked through for the folders of Projects.
+func textsIn(input any) (texts []string, whole bool) {
+	left := 64 << 10
+	var walk func(value any, file bool)
+	walk = func(value any, file bool) {
+		switch value := value.(type) {
+		case string:
+			if left -= len(value); left < 0 {
+				return
+			}
+			texts = append(texts, value)
+			if plain, err := url.PathUnescape(value); err == nil && plain != value {
+				texts = append(texts, plain)
+			}
+			if file && value != "" && wholePath(value) == "" && !strings.Contains(value, "://") {
+				texts = append(texts, "./"+value)
+			}
+		case []any:
+			for _, item := range value {
+				walk(item, file)
+			}
+		case []string:
+			for _, item := range value {
+				walk(item, file)
+			}
+		case obj:
+			for _, name := range slices.Sorted(maps.Keys(value)) {
+				walk(name, false)
+				walk(value[name], inputNamed(name, fileWords))
+			}
+		}
+	}
+	walk(input, false)
+	return texts, left >= 0
 }
 
 // shown is a call for a card, or nil when it cannot be shown as it is.

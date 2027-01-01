@@ -23,6 +23,8 @@ export interface DialogsSlice {
   projectSettingsId: string | null;
   /** The part of the Project settings that is shown at once. */
   projectSettingsPart: "access" | null;
+  /** The Project whose agents are to go on without asking, if the user says so (ProjectAuto.tsx). */
+  autoProjectId: string | null;
   /** The role presets; with a draft, the form of a new one that begins with it. */
   presetsDialog: { draft?: Partial<PresetDraft> } | null;
   snippetsOpen: boolean;
@@ -36,6 +38,7 @@ export interface DialogsSlice {
   setDiffReviewOpen: (open: boolean) => void;
   setAddProjectOpen: (open: boolean) => void;
   setProjectSettingsId: (projectId: string | null, part?: "access") => void;
+  askAuto: (projectId: string | null) => void;
   setPresetsDialog: (dialog: { draft?: Partial<PresetDraft> } | null) => void;
   setSnippetsOpen: (open: boolean) => void;
   setShortcutsOpen: (open: boolean) => void;
@@ -52,6 +55,7 @@ export const createDialogsSlice: UISlice<DialogsSlice> = (set) => ({
   addProjectOpen: false,
   projectSettingsId: null,
   projectSettingsPart: null,
+  autoProjectId: null,
   presetsDialog: null,
   snippetsOpen: false,
   shortcutsOpen: false,
@@ -63,6 +67,7 @@ export const createDialogsSlice: UISlice<DialogsSlice> = (set) => ({
   setDiffReviewOpen: (diffReviewOpen) => set({ diffReviewOpen }),
   setAddProjectOpen: (addProjectOpen) => set({ addProjectOpen }),
   setProjectSettingsId: (projectSettingsId, part) => set({ projectSettingsId, projectSettingsPart: part ?? null }),
+  askAuto: (autoProjectId) => set({ autoProjectId }),
   setPresetsDialog: (presetsDialog) => set({ presetsDialog }),
   setSnippetsOpen: (snippetsOpen) => set({ snippetsOpen }),
   setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),

@@ -3,10 +3,11 @@
 // chip of grants, and the saved grants in the Project settings and the Provider
 // manager. These use `project-scope-v1`. Project grants also require v2.
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { FileText, MessageSquare, ShieldCheck } from "lucide-react";
 import { MAX_REFERENCES, referenceUsage } from "../lib/prompt-limits";
 import { useRead } from "../lib/use-read";
+import { useT } from "../lib/use-t";
 import { api, ApiError } from "../lib/api";
 import {
   activeGrants,
@@ -33,6 +34,7 @@ import { Modal } from "../ui/dialog";
 import { Badge, Button, Input, Select } from "../ui/primitives";
 
 import { ProjectAccess, useProjectAccess } from "./ProjectAccess";
+import { ProjectAutoSwitch } from "./ProjectAuto";
 
 const failure = (err: unknown) => (err instanceof ApiError ? err.message : undefined);
 
@@ -506,16 +508,31 @@ function BoundaryChecks({ project, checks }: { project: string; checks: Boundary
   );
 }
 
-/** The Project settings' section: what the sessions may use, what OpenCode itself saved, and how it is checked. */
+/**
+ * The Project settings' section: whether its agents ask at all, which other
+ * Projects they may use, what OpenCode itself saved, and how it is checked.
+ */
 export function ProjectBoundarySection({ project }: { project: Pick<Project, "id"> }) {
+  const { t } = useT();
   const features = useAppStore((s) => s.features);
   const providers = useAppStore((s) => s.providers);
   const scoped = hasProjectScope(features);
   const read = useProjectAccess(scoped ? project.id : "");
+  const section = useRef<HTMLElement>(null);
+  const wanted = useUI((s) => s.projectSettingsPart === "access" && s.projectSettingsId === project.id);
+  const ready = Boolean(read.data || read.error);
+  useEffect(() => {
+    // Opened from a card: the settings are long, and this part stands low in them.
+    if (!wanted || !ready) return;
+    section.current?.scrollIntoView({ block: "start" });
+    section.current?.focus({ preventScroll: true });
+  }, [wanted, ready]);
   if (!scoped) return null;
   const running = providers.filter((p) => p.lifecycle === "running" && projectScopeView(p));
   return (
-    <div className="space-y-3 pt-3 border-t border-border" data-boundary="settings">
+    <section ref={section} tabIndex={-1} aria-label={t("access.section")} data-boundary="settings" className="space-y-4 pt-3 border-t border-border outline-none">
+      <h3 className="text-14 font-semibold text-text">{t("access.section")}</h3>
+      <ProjectAutoSwitch project={project} unknown={read.data && read.data.unknown > 0} />
       <ProjectAccess project={project} read={read} />
       <SavedGrantRows project={project.id} />
       <BoundaryChecks project={project.id} checks={read.data?.checks ?? []} />
@@ -527,6 +544,6 @@ export function ProjectBoundarySection({ project }: { project: Pick<Project, "id
           ))}
         </div>
       )}
-    </div>
+    </section>
   );
 }
