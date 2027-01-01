@@ -184,7 +184,8 @@ test("긴 대화에서 다이어그램과 코드를 열 때 모듈 오류나 새
   test.skip(process.env.EZ_CODE_TEST_RENDER !== "1", "Run scripts/test-stack experience");
   const failures: string[] = [];
   let documents = 0;
-  page.on("framenavigated", (frame) => { if (frame === page.mainFrame()) documents++; });
+  // Not "framenavigated": that is told of every change of the address as well.
+  page.on("domcontentloaded", () => documents++);
   page.on("pageerror", (error) => failures.push(error.message));
   // A failed lazy import can trigger a successful automatic reload. A ready
   // SVG in the next document must not conceal that failure.
