@@ -77,3 +77,35 @@ it("unfolds a submenu below its name on a touch screen, and says why another doe
   expect(chosen).toHaveBeenCalledTimes(1);
   expect(document.querySelector("[role=menu]")).toBeNull();
 });
+
+it("keeps the room of every line while it is open, whatever becomes of what the line said", async () => {
+  const show = (running: boolean, label = "보관") => render(
+    <ActionMenu
+      trigger={<button type="button">…</button>}
+      items={() => [
+        { id: "archive", label, disabled: running, reason: "실행 중에는 보관할 수 없습니다", onSelect: () => {} },
+        { id: "attach", label: "첨부", detail: running ? undefined : "이미지와 텍스트", disabled: running, reason: "실행 중입니다", onSelect: () => {} },
+        { id: "tasks", label: "작업", disabled: running, reason: "실행 중에는 맡길 수 없습니다", items: [{ label: "새 작업", onSelect: () => {} }] },
+        { id: "copy", label: "복사", disabled: !running, reason: "복사할 답변이 없습니다", onSelect: () => {} },
+      ]}
+    />,
+  );
+  const row = (id: string) => get(`[data-menu-id="${id}"]`);
+  const room = (id: string) => Array.from(row(id).querySelectorAll(".block.whitespace-normal"), (n) => n.textContent || n.getAttribute("data-held"));
+  await show(true);
+  await hold(get("button"));
+  expect(entries()).toEqual(["보관실행 중에는 보관할 수 없습니다", "첨부실행 중입니다", "작업실행 중에는 맡길 수 없습니다", "복사"]);
+  await show(false);
+  // Nobody reads or finds what no longer holds, and the rows have the lines they had.
+  expect(entries()).toEqual(["보관", "첨부이미지와 텍스트", "작업", "복사"]);
+  expect(row("archive").hasAttribute("data-disabled")).toBe(false);
+  expect(room("archive")).toEqual(["실행 중에는 보관할 수 없습니다"]);
+  expect(room("tasks")).toEqual(["실행 중에는 맡길 수 없습니다"]);
+  // What comes while it is open is told without a line of its own.
+  expect(room("copy")).toEqual([]);
+  expect(row("copy").getAttribute("title")).toBe("복사할 답변이 없습니다");
+  await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  await hold(get("button"));
+  expect(entries()).toEqual(["보관", "첨부이미지와 텍스트", "작업", "복사복사할 답변이 없습니다"]);
+  expect(room("archive")).toEqual([]);
+});

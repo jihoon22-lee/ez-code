@@ -158,6 +158,7 @@ export const enMessages: MessageCatalog = {
   "auto.failed": "Could not change “Go on without asking”",
   "auto.off.detail": "When it is on, agents do not wait for permission to run commands or change files. You confirm it once before.",
   "auto.on.detail": "Commands, file changes, the network and MCP tools are not asked about. Questions, plans and the first use of another project still are.",
+  "auto.mode.head": "Mode",
   "auto.mode.running": "The mode can be changed when the run is over",
   "auto.mode.all": "This holds for every session of this project.",
   "auto.mode.asks": "In this mode you are asked even so.",
