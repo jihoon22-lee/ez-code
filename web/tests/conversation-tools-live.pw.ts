@@ -64,7 +64,7 @@ test("두 OpenCode V2 세션의 대화 전송, 큐 및 우측 도구 컨텍스�
     const pane = page.locator(`[data-session-key="${key}"]`);
     await expect(pane).toBeVisible();
 
-    const composer = pane.locator('textarea[placeholder*="메시지"]');
+    const composer = pane.locator("textarea");
     const controlModel = (action: "hold" | "release") => execFileSync("python3", ["-c",
       `from instance import daemon_request; assert daemon_request("/ipc/test-model/${action}", method="POST")[0] < 300`],
       { cwd: resolve("../scripts") });
@@ -206,7 +206,7 @@ test("실행 중이라 거절된 일반 프롬프트는 대기열로 가서 한 
   await page.reload();
   await page.getByText("거절 뒤 대기열").first().click();
   let pane = page.locator(`[data-session-key="${named}"]`);
-  let composer = pane.locator('textarea[placeholder*="메시지"]');
+  let composer = pane.locator("textarea");
   const refusals = await refuseNextPrompt(named, "session-running");
   await composer.fill("거절된 뒤 대기열로 갈 요청");
   await pane.getByRole("button", { name: "메시지 보내기" }).click();
@@ -224,7 +224,7 @@ test("실행 중이라 거절된 일반 프롬프트는 대기열로 가서 한 
   await page.reload();
   await page.getByText("코드 없는 거절").first().click();
   pane = page.locator(`[data-session-key="${unnamed}"]`);
-  composer = pane.locator('textarea[placeholder*="메시지"]');
+  composer = pane.locator("textarea");
   await refuseNextPrompt(unnamed, null);
   await composer.fill("입력창에 남을 요청");
   await pane.getByRole("button", { name: "메시지 보내기" }).click();
@@ -240,7 +240,7 @@ test("실행 중이라 거절된 일반 프롬프트는 대기열로 가서 한 
   await page.reload();
   await page.getByText("거절 중에 쓴 글").first().click();
   pane = page.locator(`[data-session-key="${typing}"]`);
-  composer = pane.locator('textarea[placeholder*="메시지"]');
+  composer = pane.locator("textarea");
   const typed = composer;
   await refuseNextPrompt(typing, "session-running", async () => {
     await expect(typed).toHaveValue("");
