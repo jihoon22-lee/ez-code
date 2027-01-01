@@ -55,8 +55,8 @@ describe("where a session belongs", () => {
     const sessions = [...Object.keys(summaries), "unknown"].map((key) => ({ key }));
     expect(groupsOf(sessions, places).map((g) => [g.label, g.sessions.map((s) => s.key)])).toEqual([
       ["응답 필요", ["early", "late"]],
-      ["작업 중", ["first", "second"]],
-      ["확인할 완료", ["recent", "old"]],
+      ["실행 중", ["first", "second"]],
+      ["확인할 결과", ["recent", "old"]],
     ]);
     expect(groupsOf(sessions.filter((s) => s.key === "rest"), places)).toEqual([]);
   });

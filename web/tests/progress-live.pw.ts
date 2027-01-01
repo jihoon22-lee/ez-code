@@ -131,7 +131,7 @@ for (const [size, viewport] of [
     await expect(bar).toContainText("서브에이전트 2개 실행");
     await bar.getByRole("button", { expanded: false }).click();
     await expect(bar.locator("[data-progress-agent]")).toHaveCount(2);
-    await expect(bar.locator("[data-progress-agent]").first()).toContainText("작업 중");
+    await expect(bar.locator("[data-progress-agent]").first()).toContainText("실행 중");
     await expect(bar.getByRole("button", { name: "Provider 관리에서 켜기" })).toBeVisible();
     await shot(page, `${size}-agents.png`);
     await pane.getByRole("button", { name: "중단", exact: true }).click();

@@ -489,7 +489,7 @@ func exportIsInterrupt(part conversationPart) bool {
 // with nothing after it but the interrupt part.
 func exportStoppedCall(m historyMessage) int {
 	if !slices.ContainsFunc(m.Parts, exportIsInterrupt) {
-		return -1
+		return exportClosedCall(m)
 	}
 	for i := len(m.Parts) - 1; i >= 0; i-- {
 		part := m.Parts[i]
@@ -504,6 +504,22 @@ func exportStoppedCall(m historyMessage) int {
 	return -1
 }
 
+// exportClosedCall is the index of the call at the end of a reply that Native
+// closed in its own words without closing the reply, or -1 (closedCall in
+// conversation-format.ts): the process was gone before it wrote the interrupt
+// part (seen on 2.5.1 on a busy machine).
+func exportClosedCall(m historyMessage) int {
+	last := len(m.Parts) - 1
+	if m.Completed != 0 || last < 0 || m.Parts[last].Kind != "tool" || exportStatus(m.Parts[last], false) != "오류" {
+		return -1
+	}
+	said := strings.TrimRightFunc(exportNewlines.Replace(m.Parts[last].Error), unicode.IsSpace)
+	if !exportIsClosing(said[strings.LastIndex(said, "\n")+1:]) {
+		return -1
+	}
+	return last
+}
+
 // Native's own words when it closes the call that was running at the stop,
 // matched whole, line by line (STOP_CLOSING in conversation-format.ts).
 var exportStopClosing = []*regexp.Regexp{
@@ -511,6 +527,11 @@ var exportStopClosing = []*regexp.Regexp{
 	regexp.MustCompile(`^\[no output; output file: .*\]$`),
 	regexp.MustCompile(`^\[full output saved to .*\]$`),
 	regexp.MustCompile(`^Command interrupted by the user \(shell ID: [^)]*\)\.$`),
+}
+
+func exportIsClosing(line string) bool {
+	line = strings.TrimSpace(line)
+	return slices.ContainsFunc(exportStopClosing, func(re *regexp.Regexp) bool { return re.MatchString(line) })
 }
 
 // exportStoppedOutput is what a stopped call printed before the stop: its
@@ -521,7 +542,7 @@ func exportStoppedOutput(part conversationPart) string {
 	}
 	var kept []string
 	for _, line := range strings.Split(exportNewlines.Replace(part.Error), "\n") {
-		if !slices.ContainsFunc(exportStopClosing, func(re *regexp.Regexp) bool { return re.MatchString(strings.TrimSpace(line)) }) {
+		if !exportIsClosing(line) {
 			kept = append(kept, line)
 		}
 	}

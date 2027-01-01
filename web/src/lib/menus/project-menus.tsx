@@ -7,11 +7,6 @@ import { isRunningStatus, pendingOf } from "../utils";
 
 const ICON = 13;
 
-/** The workspace at the project's own directory, else the first. */
-export function primaryWorkspace(project: Project): Workspace | undefined {
-  return project.workspaces.find((w) => w.directory === project.directory) ?? project.workspaces[0];
-}
-
 /**
  * Why a project cannot be unregistered right now, from what the browser
  * knows. The Daemon still has the last word (it also counts open terminals)

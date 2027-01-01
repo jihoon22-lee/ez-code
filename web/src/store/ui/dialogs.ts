@@ -3,6 +3,16 @@ import type { UISlice } from "./state";
 
 export type CollabAction = "review" | "compare" | "handoff" | "worktree";
 
+/** Where a session's menu was opened. */
+export type MenuPlace = "list" | "overview" | "tab";
+
+/** Renaming or deleting a session, from the menu at `from`: the session's row there gets the focus back. */
+export interface SessionDialog {
+  kind: "rename" | "delete";
+  session: string;
+  from: MenuPlace;
+}
+
 /** The dialogs over the whole app. Nothing of them is stored. */
 export interface PaletteQuery {
   query: string;
@@ -29,6 +39,7 @@ export interface DialogsSlice {
   presetsDialog: { draft?: Partial<PresetDraft> } | null;
   snippetsOpen: boolean;
   shortcutsOpen: boolean;
+  sessionDialog: SessionDialog | null;
   collaborateSessionKey: string | null;
   /** Which collaboration the dialog starts on. */
   collaborateAction: CollabAction;
@@ -42,6 +53,7 @@ export interface DialogsSlice {
   setPresetsDialog: (dialog: { draft?: Partial<PresetDraft> } | null) => void;
   setSnippetsOpen: (open: boolean) => void;
   setShortcutsOpen: (open: boolean) => void;
+  setSessionDialog: (dialog: SessionDialog | null) => void;
   setCollaborateSessionKey: (sessionKey: string | null, action?: CollabAction) => void;
 }
 
@@ -59,6 +71,7 @@ export const createDialogsSlice: UISlice<DialogsSlice> = (set) => ({
   presetsDialog: null,
   snippetsOpen: false,
   shortcutsOpen: false,
+  sessionDialog: null,
   collaborateSessionKey: null,
   collaborateAction: "review",
   setCommandPaletteOpen: (commandPaletteOpen, paletteQuery) => set({ commandPaletteOpen, paletteQuery }),
@@ -71,6 +84,7 @@ export const createDialogsSlice: UISlice<DialogsSlice> = (set) => ({
   setPresetsDialog: (presetsDialog) => set({ presetsDialog }),
   setSnippetsOpen: (snippetsOpen) => set({ snippetsOpen }),
   setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),
+  setSessionDialog: (sessionDialog) => set({ sessionDialog }),
   setCollaborateSessionKey: (collaborateSessionKey, action) => set({ collaborateSessionKey, collaborateAction: action ?? "review" }),
 });
 
@@ -78,5 +92,5 @@ export const createDialogsSlice: UISlice<DialogsSlice> = (set) => ({
 
 /** The providers screen opens from the settings dialog, which closes. */
 export const SETTINGS_CLOSED = { settingsOpen: false, settingsSection: undefined } as const satisfies Partial<DialogsSlice>;
-/** A schedule's edit dialog opens from its notice in the attention dialog, which closes. */
+/** What shows something behind the attention dialog closes it: a session, its schedule, a tool. */
 export const ATTENTION_CLOSED = { attentionOpen: false } as const satisfies Partial<DialogsSlice>;

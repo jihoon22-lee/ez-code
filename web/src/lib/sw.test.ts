@@ -151,7 +151,7 @@ describe("sw.js", () => {
       pushOf({
         v: 1,
         kind: "completed",
-        title: "ez-code 작업 완료",
+        title: "ez-code 실행 완료",
         body: '"리팩터링" 세션의 실행이 완료되었습니다.',
         tag: `ez-done-${session}`,
         session,
@@ -159,7 +159,7 @@ describe("sw.js", () => {
       }),
     );
     expect(scope.registration.showNotification).toHaveBeenCalledTimes(1);
-    expect(scope.registration.showNotification).toHaveBeenCalledWith("ez-code 작업 완료", {
+    expect(scope.registration.showNotification).toHaveBeenCalledWith("ez-code 실행 완료", {
       body: '"리팩터링" 세션의 실행이 완료되었습니다.',
       tag: `ez-done-${session}`,
       data: { url: `/?session=${session}`, session },

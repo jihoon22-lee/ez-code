@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { openPrivateBrowser } from "./private-browser";
+import { lowerViews } from "./sidebar-page";
 
 // Run by the faults suite of scripts/test-stack between the steps of
 // scripts/store-fault-test.py, which puts the registry in each state for
@@ -51,7 +52,7 @@ async function openDiagnostics(page: Page, mobile: boolean) {
   if (mobile) {
     await page.getByRole("navigation", { name: "모바일 하단 탐색" }).getByRole("button", { name: "세션", exact: true }).click();
   }
-  await page.getByRole("navigation", { name: "핵심 보기" }).getByRole("button", { name: "진단", exact: true }).click();
+  await lowerViews(page).getByRole("button", { name: "진단", exact: true }).click();
   await expect(page.getByRole("heading", { name: "진단", exact: true })).toBeVisible();
   const store = page.getByRole("region", { name: "저장소", exact: true });
   await expect(store).toBeVisible({ timeout: 15_000 });

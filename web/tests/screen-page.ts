@@ -14,6 +14,8 @@ const SHOTS = process.env.EZ_CODE_SCREEN_SHOTS;
 export const DESKTOP = { width: 1440, height: 900 };
 export const PHONE = { width: 390, height: 844 };
 
+type Teller = { ezTell(events: [kind: string, data: string][]): void };
+
 export async function openScreen(browser: Browser, world: ScreenWorld, { phone = false, theme = "dark", ready, reply }: {
   phone?: boolean;
   theme?: "dark" | "light";
@@ -40,8 +42,17 @@ export async function openScreen(browser: Browser, world: ScreenWorld, { phone =
     const file = join(DIST, url.pathname);
     return route.fulfill({ path: existsSync(file) && statSync(file).isFile() ? file : join(DIST, "index.html") });
   });
-  await page.addInitScript((state) => {
-    // An open stream that says nothing: the first reads are all there is.
+  await page.addInitScript(({ state, epoch }) => {
+    // An open stream that says nothing but what a spec tells it to (tell):
+    // the first reads are all there is.
+    let serial = 1;
+    const open = new Set<EventTarget>();
+    (window as unknown as Teller).ezTell = (events) => {
+      for (const [kind, data] of events) {
+        const id = `${epoch}:${++serial}`;
+        for (const stream of open) stream.dispatchEvent(new MessageEvent(kind, { data, lastEventId: id }));
+      }
+    };
     class QuietEventSource extends EventTarget {
       static CONNECTING = 0;
       static OPEN = 1;
@@ -56,6 +67,7 @@ export async function openScreen(browser: Browser, world: ScreenWorld, { phone =
         window.setTimeout(() => {
           if (this.readyState === QuietEventSource.CLOSED) return;
           this.readyState = QuietEventSource.OPEN;
+          open.add(this);
           const event = new Event("open");
           this.onopen?.(event);
           this.dispatchEvent(event);
@@ -63,13 +75,17 @@ export async function openScreen(browser: Browser, world: ScreenWorld, { phone =
       }
       close() {
         this.readyState = QuietEventSource.CLOSED;
+        open.delete(this);
       }
     }
     window.EventSource = QuietEventSource as unknown as typeof EventSource;
     localStorage.setItem("ez-code-ui-v5", JSON.stringify({ version: 1, state }));
   }, {
-    theme, locale: "ko", leftSidebarOpen: !phone, rightSidebarOpen: !phone, rightTab: "git",
-    mainView: "session", layout: { left: { tabs: world.tabs, active: world.focus }, focused: "left" },
+    epoch: world.snapshot.epoch,
+    state: {
+      theme, locale: "ko", leftSidebarOpen: !phone, rightSidebarOpen: !phone, rightTab: "git",
+      mainView: "session", layout: { left: { tabs: world.tabs, active: world.focus }, focused: "left" },
+    },
   });
   await page.goto(ORIGIN + "/", { waitUntil: "domcontentloaded" });
   await expect(page.getByRole("button", { name: ready })).toBeVisible({ timeout: 30_000 });
@@ -79,5 +95,8 @@ export async function openScreen(browser: Browser, world: ScreenWorld, { phone =
   const shot = async (name: string) => {
     if (SHOTS) await page.screenshot({ path: join(SHOTS, `${name}-${phone ? "phone" : "desktop"}${theme === "light" ? "-light" : ""}.png`) });
   };
-  return { context, page, unanswered, shot };
+  /** Events of the Daemon's stream, all in one go: [kind, data]. */
+  const tell = (...events: [kind: string, data: unknown][]) =>
+    page.evaluate((events) => (window as unknown as Teller).ezTell(events), events.map(([kind, data]) => [kind, JSON.stringify(data)] as [string, string]));
+  return { context, page, unanswered, shot, tell };
 }

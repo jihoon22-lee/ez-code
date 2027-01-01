@@ -133,6 +133,7 @@ onStoreSwitch((changed) => {
   if (switched(ui.messageTarget?.sessionKey)) ui.clearMessageTarget();
   if (switched(ui.renamingKey)) ui.stopRename();
   if (switched(ui.collaborateSessionKey)) ui.setCollaborateSessionKey(null);
+  if (switched(ui.sessionDialog?.session)) ui.setSessionDialog(null);
 }, "before");
 
 // Another tab stored something (`storage` fires only in the other tabs), or

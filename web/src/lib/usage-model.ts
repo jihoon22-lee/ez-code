@@ -5,6 +5,9 @@ import { bucketStartOf, isoDate, parseIsoDate, type BucketUnit } from "../ui/cha
 import { preferredTokPerSec } from "./performance";
 import { buildSessionForest, matchWithAncestors, type ForestSession, type SessionForest } from "./session-forest";
 import type { UsageDimension, UsageMetrics, UsageSessionRow, UsageSummary } from "./usage-api";
+import { modelLabel } from "./utils";
+
+export { modelLabel };
 
 export type RangePreset = "today" | "7d" | "30d" | "90d" | "custom";
 export type UsageMetric = "total" | "input" | "output" | "cache" | "cost";
@@ -165,14 +168,6 @@ export function hasCost(summary: UsageSummary | null): boolean {
 /** Some turns in range carried no price, so the cost total covers only part. */
 export function costPartial(m: UsageMetrics): boolean {
   return (m.pricedTurns ?? 0) > 0 && (m.pricedTurns ?? 0) < m.turns;
-}
-
-/**
- * One model naming rule for the table, legend and breakdowns: the provider
- * prefix is dropped ("anthropic/claude-sonnet-4-5" → "claude-sonnet-4-5").
- */
-export function modelLabel(id: string): string {
-  return id.includes("/") ? id.slice(id.indexOf("/") + 1) : id;
 }
 
 /**

@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { openPrivateBrowser } from "./private-browser";
+import { lowerViews } from "./sidebar-page";
 
 test("다른 브라우저의 예산 변경과 단가 추가는 입력 중인 별도 값을 보존한다", async ({ page, browser }) => {
   test.skip(process.env.EZ_CODE_TEST_SHELL !== "1", "Run scripts/test-stack shell");
@@ -12,7 +13,7 @@ test("다른 브라우저의 예산 변경과 단가 추가는 입력 중인 별
   const open = async (view: Page, mobile = false) => {
     await view.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
     if (mobile) await view.getByRole("navigation", { name: "모바일 하단 탐색" }).getByRole("button", { name: "세션" }).click();
-    await view.getByRole("navigation", { name: "핵심 보기" }).getByRole("button", { name: "사용량" }).click();
+    await lowerViews(view).getByRole("button", { name: "사용량" }).click();
     const card = view.getByRole("region", { name: "개인 지출 예산 및 추정 단가" });
     await card.getByLabel("예산 적용 범위").selectOption(project.id);
     await card.getByRole("button", { name: "예산 설정" }).click();

@@ -56,8 +56,8 @@ export function TabNotifications() {
         const title = `"${sessionsByKey[key]?.title || UNTITLED}"`;
         if (news === "form") show("ez-code 응답 필요", `${title} ${askText(now.ask!)}`, `ez-form-${key}`, key);
         else if (news === "unprepared") show("ez-code 준비 명령 실패", `${title} ${failureText(now)}`, `ez-done-${key}`, key);
-        else if (news === "failed") show("ez-code 작업 실패", `${title} ${failureText(now)}`, `ez-done-${key}`, key);
-        else show("ez-code 작업 완료", `${title} ${resultText(now)}`, `ez-done-${key}`, key);
+        else if (news === "failed") show("ez-code 실행 실패", `${title} ${failureText(now)}`, `ez-done-${key}`, key);
+        else show("ez-code 실행 완료", `${title} ${resultText(now)}`, `ez-done-${key}`, key);
       }
     });
     return () => {

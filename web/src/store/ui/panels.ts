@@ -1,6 +1,7 @@
 import { activeToolsScope, type ToolsScope } from "../../lib/tools-scope";
 import { aimToolsAt, toolsPickKey, withToolsPick, type ToolsWorkspaceInput } from "../../lib/tools-workspace";
 import { useAppStore } from "../app-store";
+import { ATTENTION_CLOSED, type DialogsSlice } from "./dialogs";
 import { getFocusedSessionKey } from "./focused-session";
 import { rememberedWorkspace } from "./shared-preferences";
 import type { UISlice, UIState } from "./state";
@@ -81,7 +82,7 @@ export const createPanelsSlice: UISlice<PanelsSlice> = (set) => ({
       rightTab: s.terminalDockedBottom && tab === "terminal" ? s.rightTab : tab,
       rightSidebarOpen: s.terminalDockedBottom && tab === "terminal" ? s.rightSidebarOpen : true,
       mobileToolsOpen: true,
-      mobileNavOpen: false,
+      ...SESSION_COVERS_CLOSED,
     })),
   setLeftSidebarOpen: (leftSidebarOpen) => set({ leftSidebarOpen }),
   toggleLeftSidebar: () => set((s) => ({ leftSidebarOpen: !s.leftSidebarOpen })),
@@ -130,14 +131,17 @@ export function toolsWorkspaceInput(
 
 // What other concerns change here, each inside their own single update.
 
-/** A change of the screen closes the phone's drawers. */
-export const DRAWERS_CLOSED = { mobileNavOpen: false, mobileToolsOpen: false } as const satisfies Partial<PanelsSlice>;
-/** Opening a session closes the phone's navigation drawer (the tools sheet stays as it is). */
-export const NAV_DRAWER_CLOSED = { mobileNavOpen: false } as const satisfies Partial<PanelsSlice>;
+type Covers = Pick<PanelsSlice, "mobileNavOpen" | "mobileToolsOpen"> & Pick<DialogsSlice, "attentionOpen">;
+
+/** A change of the screen closes what would cover it: the phone's drawers and the dialog with the requests. */
+export const COVERS_CLOSED = { mobileNavOpen: false, mobileToolsOpen: false, ...ATTENTION_CLOSED } as const satisfies Covers;
+/** Opening a session leaves the phone's tools sheet as it is. */
+export const SESSION_COVERS_CLOSED = { mobileNavOpen: false, ...ATTENTION_CLOSED } as const satisfies Partial<Covers>;
 
 /** A row the sidebar is asked to show: the sidebar opens, and the drawer where there is one. */
-export function sidebarShown(): Pick<PanelsSlice, "leftSidebarOpen" | "mobileNavOpen"> {
+export function sidebarShown(): Pick<PanelsSlice, "leftSidebarOpen" | "mobileNavOpen"> & Pick<DialogsSlice, "attentionOpen"> {
   return {
+    ...ATTENTION_CLOSED,
     leftSidebarOpen: true,
     // The drawer exists only below the desktop breakpoint.
     mobileNavOpen: !window.matchMedia("(min-width: 768px)").matches,
@@ -149,9 +153,10 @@ export function sidebarShown(): Pick<PanelsSlice, "leftSidebarOpen" | "mobileNav
  * sidebar and the phone sheet open on it, except that a terminal docked at
  * the bottom serves the request where it is.
  */
-export function toolShown(s: PanelsSlice, tab: RightTab): Pick<PanelsSlice, "rightTab" | "rightSidebarOpen" | "mobileToolsOpen"> {
+export function toolShown(s: PanelsSlice, tab: RightTab): Pick<PanelsSlice, "rightTab" | "rightSidebarOpen" | "mobileToolsOpen"> & Pick<DialogsSlice, "attentionOpen"> {
   const docked = tab === "terminal" && s.terminalDockedBottom;
   return {
+    ...ATTENTION_CLOSED,
     rightTab: docked ? s.rightTab : tab,
     rightSidebarOpen: docked ? s.rightSidebarOpen : true,
     mobileToolsOpen: true,

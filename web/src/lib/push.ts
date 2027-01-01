@@ -14,8 +14,8 @@ export type PushEventKind = "attention" | "completed" | "failed" | "provider";
 /** What a device can be notified of, in the order the settings show them. */
 export const PUSH_EVENTS: readonly { kind: PushEventKind; label: string }[] = [
   { kind: "attention", label: "응답 필요" },
-  { kind: "completed", label: "작업 완료" },
-  { kind: "failed", label: "작업 실패" },
+  { kind: "completed", label: "실행 완료" },
+  { kind: "failed", label: "실행 실패" },
   { kind: "provider", label: "Provider 중단" },
 ];
 

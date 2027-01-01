@@ -70,7 +70,8 @@ test("데스크톱과 휴대폰이 초안과 고정을 새로고침 없이 공�
   const sessionsTab = phone.getByRole("navigation", { name: "모바일 하단 탐색" }).getByRole("button", { name: "세션", exact: true });
   await sessionsTab.click();
   const drawer = phone.getByRole("dialog", { name: "프로젝트와 세션" });
-  await expect(drawer.getByRole("button", { name: /고정됨/ })).toContainText("1", { timeout: 15_000 });
+  await expect(drawer.getByText("고정", { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(drawer.locator(`[data-sidebar-session="${second}"]`).first()).toBeVisible();
   if (shots) await phone.screenshot({ path: join(shots, "mobile-shared-pin.png") });
   await phone.keyboard.press("Escape");
   await expect(drawer).toBeHidden();
@@ -192,15 +193,16 @@ test("다른 탭의 저장 알림을 아직 받지 못한 탭이 저장해도 �
     document.addEventListener("visibilitychange", hold, true);
   });
   await late.goto(base);
-  // The specs before this one leave a long, virtualized sidebar: each tab
-  // narrows its own (the filter is not shared) to the two Projects.
-  const narrow = (on: Page) => on.getByPlaceholder("프로젝트·세션 필터").fill("tabs-");
+  // The specs before this one leave a long list, which draws only the rows in
+  // sight: these two, registered last, stand at its end.
+  const toEnd = (on: Page) =>
+    on.locator("#left-sidebar [data-index]").first().evaluate((row) => { row.parentElement!.parentElement!.scrollTop = 1e6; });
   const header = (on: Page, project: Project) =>
     on.getByRole("button", { name: project.name, exact: true }).and(on.locator("[aria-expanded]"));
-  await narrow(late);
+  await toEnd(late);
   await expect(header(late, two)).toHaveAttribute("aria-expanded", "true");
   await page.reload();
-  await narrow(page);
+  await toEnd(page);
   await expect(header(page, one)).toHaveAttribute("aria-expanded", "true");
 
   await header(page, one).click();

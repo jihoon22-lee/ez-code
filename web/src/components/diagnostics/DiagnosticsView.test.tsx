@@ -496,23 +496,21 @@ describe("the Provider's distribution line", () => {
 });
 
 describe("the entries and the missing route", () => {
-  it("offers 진단 in the sidebar's 핵심 보기 without asking for diagnostics-v1", () => {
+  it("offers 진단 in the sidebar without asking for diagnostics-v1", () => {
     useAppStore.setState({ features: ["usage-ledger"] });
-    const withIt = renderToStaticMarkup(<LeftSidebar />);
-    expect(withIt).toContain(">진단</span>");
-    // Next to 사용량, inside 핵심 보기.
-    const nav = withIt.slice(withIt.indexOf('aria-label="핵심 보기"'), withIt.indexOf("</nav>"));
-    expect(nav.indexOf(">사용량</span>")).toBeLessThan(nav.indexOf(">진단</span>"));
-    // The mobile drawer shows the same navigation.
-    expect(renderToStaticMarkup(<LeftSidebar mobile />)).toContain(">진단</span>");
+    // Below the list, next to 사용량; the mobile drawer shows the same.
+    for (const markup of [renderToStaticMarkup(<LeftSidebar />), renderToStaticMarkup(<LeftSidebar mobile />)]) {
+      const nav = markup.slice(markup.indexOf('aria-label="사용량과 진단"'));
+      expect(nav).toMatch(/>사용량<\/button>.*>진단<\/button>/);
+    }
   });
 
   it("offers 예약 in the sidebar without asking for schedule-v1", () => {
     useAppStore.setState({ features: ["usage-ledger"] });
-    const withIt = renderToStaticMarkup(<LeftSidebar />);
-    const nav = withIt.slice(withIt.indexOf('aria-label="핵심 보기"'), withIt.indexOf("</nav>"));
-    expect(nav.indexOf(">사용량</span>")).toBeLessThan(nav.indexOf(">예약</span>"));
-    expect(renderToStaticMarkup(<LeftSidebar mobile />)).toContain(">예약</span>");
+    for (const markup of [renderToStaticMarkup(<LeftSidebar />), renderToStaticMarkup(<LeftSidebar mobile />)]) {
+      const nav = markup.slice(markup.indexOf('aria-label="핵심 보기"'), markup.indexOf("</nav>"));
+      expect(nav).toContain(">예약</span>");
+    }
   });
 
   it("shows no data, only that this Daemon has no diagnostics, when the route is missing", async () => {

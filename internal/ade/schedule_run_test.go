@@ -121,7 +121,7 @@ func TestScheduleEveryFewMinutes(t *testing.T) {
 	// Its prompt still waits, then its session works: nothing piles up.
 	for range 2 {
 		passed := f.due(t, sc.ID)
-		if passed.LastStatus != "passed" || !strings.Contains(passed.LastDetail, "아직 작업 중") || passed.Runs != 1 || !passed.Enabled || len(f.opened()) != 1 {
+		if passed.LastStatus != "passed" || !strings.Contains(passed.LastDetail, "아직 실행 중") || passed.Runs != 1 || !passed.Enabled || len(f.opened()) != 1 {
 			t.Fatalf("while the session works: %+v", passed)
 		}
 		f.ended(t)

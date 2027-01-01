@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { clickShortcutLabel, isApplePlatform, shortcutLabel } from "./shortcuts";
 import { dockTerm, PANE_TERMS, RETIRED_PANE_TERMS } from "./pane-terms";
-import { buildChipMenu, buildSessionMenu, buildTabMenu } from "./menus/session-menus";
+import { buildChipMenu, openEntries, tabEntries } from "./menus/session-menus";
 import { buildTerminalMenu } from "./menus/terminal-menus";
 import { flattenEntries, type MenuNode } from "../ui/menu-model";
 
@@ -37,15 +37,15 @@ describe("one wording for panes, splits and the terminal dock", () => {
     const table = new Set<string>(Object.values(PANE_TERMS));
     const labels = (nodes: MenuNode[]) => flattenEntries(nodes).map((e) => e.label);
     const session = { key: "p~s", native: "s", provider: "p", project: "x", workspace: "w", title: "t", status: "idle", updated: 1, attention: { known: true, permissions: 0, questions: 0 } } as never;
-    const base = { session, providers: [], isChild: false, pinned: false, childCount: 0, childrenExpanded: false, subtreeRunning: false, splitAvailable: true };
+    const base = { session, inList: true, providers: [], isChild: false, pinned: false, childCount: 0, childrenExpanded: false, subtreeRunning: false, splitAvailable: true };
     const noop = () => {};
     const actions = new Proxy({}, { get: () => noop }) as never;
     const menus: MenuNode[][] = [
-      buildSessionMenu({ ...base, placement: { openIn: null, split: false, tabsInPane: 0 } }, actions),
-      buildSessionMenu({ ...base, placement: { openIn: "left", split: false, tabsInPane: 2 } }, actions),
-      buildSessionMenu({ ...base, placement: { openIn: "left", split: true, tabsInPane: 2 } }, actions),
-      buildTabMenu({ session, pinned: false, tabKeys: ["a", "b"], split: false, splitAvailable: true, canSplitCandidate: true }, actions),
-      buildTabMenu({ session, pinned: false, tabKeys: ["a", "b"], split: true, splitAvailable: true, canSplitCandidate: true }, actions),
+      openEntries({ ...base, placement: { openIn: null, split: false, tabsInPane: 0 } }, actions),
+      openEntries({ ...base, placement: { openIn: "left", split: false, tabsInPane: 2 } }, actions),
+      openEntries({ ...base, placement: { openIn: "left", split: true, tabsInPane: 2 } }, actions),
+      tabEntries({ key: "a", tabKeys: ["a", "b"], split: false, splitAvailable: true, canSplitCandidate: true }, actions),
+      tabEntries({ key: "a", tabKeys: ["a", "b"], split: true, splitAvailable: true, canSplitCandidate: true }, actions),
       buildChipMenu({ session, isMain: true, selected: false }, actions),
       buildTerminalMenu({ position: 1, terminalCount: 2, ended: false, failed: false, closing: false, creating: false, canQuote: true, dockedBottom: false, dockAvailable: true }, actions),
       buildTerminalMenu({ position: 1, terminalCount: 2, ended: false, failed: false, closing: false, creating: false, canQuote: true, dockedBottom: true, dockAvailable: true }, actions),

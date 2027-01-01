@@ -1,6 +1,6 @@
 import { removalImpact, removalNote, useRemovalImpact } from "../../store/removal-impact";
 import { useId, useMemo, useState } from "react";
-import { GitBranch, Star, Trash2, Unlink } from "lucide-react";
+import { GitBranch, MoreHorizontal, Star, Trash2, Unlink } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import type { Project } from "../../lib/types";
 import { modeName } from "../../lib/provider-protocols";
@@ -9,11 +9,13 @@ import { workspaceLabel } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
 import { editorBuffers, unsavedLossNotice, useDirtyEditors } from "../../store/editor-buffers";
 import { unregisterProject as unregister } from "../../store/project-actions";
+import { workspaceMenu } from "../../store/project-menu";
 import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
+import { ActionMenu } from "../../ui/action-menu";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Modal } from "../../ui/dialog";
-import { Button, Input, Select } from "../../ui/primitives";
+import { Button, IconButton, Input, Select } from "../../ui/primitives";
 import { ProjectCommandsSection } from "../flow/ProjectCommandsSection";
 import { TrustWithdrawal } from "../settings/TrustWithdrawal";
 import { ProjectTrustNotice, TrustAnswerField, WideNotice } from "../ProjectTrust";
@@ -269,7 +271,7 @@ function ProjectSettings({ project }: { project: Project }) {
           {/* Worktrees */}
           <div className="space-y-2 pt-3 border-t border-border">
             <div className="flex items-center justify-between gap-2">
-              <div className="text-[12px] font-semibold text-dim">연결된 워크트리 / 작업 경로</div>
+              <div className="text-12 font-semibold text-dim">작업 경로</div>
               <Button size="xs" variant="ghost" className="touch-hit" onClick={() => useUI.getState().setFlowDialog({ kind: "worktrees", project: project.id })}>
                 Worktree 목록
               </Button>
@@ -284,11 +286,22 @@ function ProjectSettings({ project }: { project: Project }) {
                     </div>
                     <div className="text-[12px] font-mono text-faint truncate">{ws.directory}</div>
                   </div>
-                  {project.workspaces.length > 1 && (
-                    <Button size="xs" variant="ghost" title="경로 연결 해제" disabled={Boolean(detaching)} onClick={() => void requestDetach(ws.id)}>
-                      <Unlink size={12} />
-                    </Button>
-                  )}
+                  <div className="flex shrink-0 items-center gap-1">
+                    {project.workspaces.length > 1 && (
+                      <Button size="xs" variant="ghost" title="경로 연결 해제" disabled={Boolean(detaching)} onClick={() => void requestDetach(ws.id)}>
+                        <Unlink size={12} />
+                      </Button>
+                    )}
+                    <ActionMenu
+                      items={() => workspaceMenu(project.id, ws, () => setProjectId(null))}
+                      header={ws.directory}
+                      trigger={
+                        <IconButton aria-label={`${workspaceLabel(ws)} 메뉴`}>
+                          <MoreHorizontal size={14} />
+                        </IconButton>
+                      }
+                    />
+                  </div>
                 </div>
               ))}
             </div>

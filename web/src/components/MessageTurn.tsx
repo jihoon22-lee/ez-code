@@ -1,5 +1,5 @@
 import { pendingOffersResend, pendingStatusLabel, type PendingState } from "../lib/pending-status";
-import { createContext, lazy, memo, startTransition, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { createContext, lazy, memo, startTransition, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Brain,
@@ -63,6 +63,7 @@ import { useUI } from "../store/ui-store";
 import { ActionMenu, ContextMenuArea, type MenuSource } from "../ui/action-menu";
 import { countRender } from "../lib/render-probe";
 import { EzMark } from "../ui/brand";
+import { useCoarsePointer } from "../ui/use-coarse-pointer";
 import { AttentionCard } from "./AttentionCard";
 import type { InlineCardActionEvent } from "./A2UIInteractiveBlocks";
 import { RichCard } from "./RichCard";
@@ -652,29 +653,9 @@ function PendingStatus({
 
 const STEP_KINDS = new Set(["tool", "shell", "patch", "subtask", "file", "compaction"]);
 
-const COARSE_QUERY = "(pointer: coarse)";
-// One query and one listener for every turn, however many are mounted.
-const coarseQuery = typeof window !== "undefined" ? window.matchMedia?.(COARSE_QUERY) : undefined;
-let coarse = Boolean(coarseQuery?.matches);
-const coarseListeners = new Set<() => void>();
-coarseQuery?.addEventListener("change", (e) => {
-  coarse = e.matches;
-  for (const fn of coarseListeners) fn();
-});
-function subscribeCoarse(onChange: () => void) {
-  coarseListeners.add(onChange);
-  return () => coarseListeners.delete(onChange);
-}
-const coarseNow = () => coarse;
-
 /** The turn that owns an open menu is marked like rows, tabs and cards (the menu sets data-state on it). */
 const TURN_MENU_OPEN =
   "data-[state=open]:bg-panel2/60 data-[state=open]:ring-1 data-[state=open]:ring-accent/55 data-[state=open]:-mx-2 data-[state=open]:px-2";
-
-/** True on a touch-first device. */
-function useCoarsePointer(): boolean {
-  return useSyncExternalStore(subscribeCoarse, coarseNow, () => false);
-}
 
 interface TurnCopy {
   copy: (format: CopyFormat) => void;
@@ -971,7 +952,7 @@ export const MessageTurn = memo(function MessageTurn({
   // extracted live shells / error cards, and inline surfaces/attention.
   const timeline = useMemo(() => {
     if (turn.kind === "user") return [];
-    const stopped = stoppedCalls(turn, Boolean(cutShort));
+    const stopped = stoppedCalls(turn, Boolean(cutShort), Boolean(streaming));
     return buildAssistantTimeline({
       parts: turn.parts,
       turnText: turn.text,
@@ -981,7 +962,7 @@ export const MessageTurn = memo(function MessageTurn({
       panels,
       attentionItems,
     });
-  }, [turn, cutShort, surfaces, panels, attentionItems]);
+  }, [turn, cutShort, streaming, surfaces, panels, attentionItems]);
 
   if (turn.kind === "user") {
     const message = turn.message;

@@ -158,7 +158,9 @@ func (s *State) managementRoutes(mux *http.ServeMux, lookup func(http.ResponseWr
 			nativeError(w, err)
 			return
 		}
-		if in.Action != "restore" {
+		// A name takes nothing from a run or from a request that waits, and
+		// neither does a session that leaves the archive.
+		if in.Action != "restore" && in.Action != "rename" {
 			if err := s.sessionIdleForChange(ctx, row, p, in.Action == "delete"); err != nil {
 				http.Error(w, err.Error(), http.StatusConflict)
 				return

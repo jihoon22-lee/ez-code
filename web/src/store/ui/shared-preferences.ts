@@ -127,15 +127,15 @@ export function rememberedWorkspace(s: SharedPreferencesSlice, projectId: string
   return { workspaceByProject: { ...s.workspaceByProject, [projectId]: workspaceId } };
 }
 
-/** A row the sidebar is asked to show: its Project and parent rows unfold. */
+/** A row the sidebar is asked to show: the sessions above it unfold, and its Project when it stands in one. */
 export function unfoldedFor(
   s: SharedPreferencesSlice,
-  projectId: string,
+  projectId: string | undefined,
   ancestors: Iterable<string>,
 ): Pick<SharedPreferencesSlice, "collapsedProjects" | "expandedSessions"> {
   const expandedSessions = { ...s.expandedSessions };
   for (const a of ancestors) expandedSessions[a] = true;
-  return { collapsedProjects: { ...s.collapsedProjects, [projectId]: false }, expandedSessions };
+  return { collapsedProjects: projectId === undefined ? s.collapsedProjects : { ...s.collapsedProjects, [projectId]: false }, expandedSessions };
 }
 
 /**

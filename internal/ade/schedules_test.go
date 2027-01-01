@@ -2197,7 +2197,7 @@ func TestScheduleBusySessionPolicyAndDelivery(t *testing.T) {
 			got := f.row(t, sc.ID)
 			rows := f.queueRows(t)
 			if mode == "interval" {
-				if got.LastStatus != "passed" || !strings.Contains(got.LastDetail, "아직 작업 중") || len(rows) > 0 {
+				if got.LastStatus != "passed" || !strings.Contains(got.LastDetail, "아직 실행 중") || len(rows) > 0 {
 					t.Fatalf("wanted a skipped run: %+v queue %+v", got, rows)
 				}
 				f.turnEnds()

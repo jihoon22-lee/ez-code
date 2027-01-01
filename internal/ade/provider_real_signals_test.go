@@ -265,6 +265,77 @@ func TestRealPiCopiesCallTheToolsAsThemselves(t *testing.T) {
 	checkRealCopies(t, s, realPi(t, s))
 }
 
+func TestRealOMPTakesANameDuringItsTurn(t *testing.T) {
+	s, _ := storeFixture(t)
+	checkRealRename(t, realOMP(t, s))
+}
+
+func TestRealPiTakesANameDuringItsTurn(t *testing.T) {
+	s, _ := storeFixture(t)
+	checkRealRename(t, realPi(t, s))
+}
+
+// checkRealRename names a session of a real CLI while the CLI runs a command.
+// The turn goes on, and the name is still there once the CLI has started again.
+func checkRealRename(t *testing.T, cli realCLI) {
+	t.Helper()
+	model := newScriptedModel(t, func(user string, results int) scriptedReply {
+		if results == 0 && strings.Contains(user, "Work on it") {
+			return scriptedReply{calls: []scriptedCall{{"bash", obj{"command": "sleep 2; echo rested"}}}}
+		}
+		return scriptedReply{text: "All done."}
+	})
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	p, err := cli.start(ctx, model)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%s %s", p.Name, p.Version)
+	client := realSignalClient(t, p, cli.work)
+	sid := client.create(cli.agent, "")
+	const name = "일하는 중에 바꾼 이름"
+	named := 0
+	client.seen = func(e obj) {
+		if e["type"] != "session.tool.called" {
+			return
+		}
+		named++
+		begun := time.Now()
+		if _, err := client.p.call(t.Context(), "PATCH", client.p.sessionPath(sid), obj{"title": name}); err != nil {
+			t.Fatalf("a name during the turn: %v", err)
+		}
+		if took := time.Since(begun); took > time.Second {
+			t.Errorf("the name waited %s for the command", took)
+		}
+	}
+	events := client.prompt(sid, cli.agent, "msg_work", "Work on it")
+	model.mu.Lock()
+	results := strings.Join(model.results, "\n")
+	model.mu.Unlock()
+	if named != 1 || !strings.Contains(results, "rested") || len(eventsOf(events, "session.execution.started")) != 1 {
+		t.Errorf("the turn did not go on as it was: named %d times, results %q", named, results)
+	}
+	title := func(c *scriptedClient) any {
+		res, err := c.p.call(t.Context(), "GET", c.p.sessionPath(sid), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return object(c.p.unwrap(res))["title"]
+	}
+	if got := title(client); got != name {
+		t.Errorf("title = %v", got)
+	}
+	stop()
+	<-p.exited
+	if p, err = cli.start(t.Context(), model); err != nil {
+		t.Fatal(err)
+	}
+	if got := title(realSignalClient(t, p, cli.work)); got != name {
+		t.Errorf("title after a restart = %v", got)
+	}
+}
+
 // callBridgeTool is how the model of a real CLI calls one of ez-code's tools.
 func callBridgeTool(model *scriptedModel, tool string, args obj) scriptedReply {
 	if model.offered(tool) || !model.offered("bash") {

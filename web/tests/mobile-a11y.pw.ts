@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { existsSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { endSearch, listSearch, searchList } from "./sidebar-page";
 
 // Phone layout, touch targets, focus and readable text of the built bundle.
 // The app is the bundle served from disk and the Daemon is this file: two
@@ -215,6 +216,8 @@ test("휴대폰에서 터치 영역을 넓힌 버튼의 영역은 옆 버튼의 
     await nav(page, tool).click();
     const sheet = page.getByRole("dialog", { name: "작업 경로 도구" });
     await expect(sheet).toBeVisible();
+    // With what the panel says once its reads have failed, not before.
+    if (tool === "변경") await expect(sheet.getByRole("region", { name: "변경과 PR" }).getByRole("button", { name: "다시 시도" })).toBeVisible();
     seen[`도구 시트(${tool})`] = await hitOverlaps(page, '[role="dialog"][aria-label="작업 경로 도구"]');
     await page.keyboard.press("Escape");
     await expect(sheet).toBeHidden();
@@ -313,12 +316,12 @@ test("휴대폰의 알림은 세션 탭 줄과 머리글을 가리지 않는다"
 test("화면 선택과 목록 필터는 서로를 바꾸지 않고, 다시 불러와도 선택은 필터와 관계없이 돌아온다", async ({ page }) => {
   test.skip(process.env.EZ_CODE_TEST_MOBILE !== "1", "Run scripts/test-stack experience");
   await open(page, DESKTOP);
-  const filter = page.getByLabel("프로젝트 및 세션 필터");
+  const filter = listSearch(page);
   await page.getByRole("tab", { name: /Session beta/ }).first().click();
   await expect(page.locator('[data-session-key="s-beta"]')).toBeVisible();
 
   // A filter that hides every row does not move the selection.
-  await filter.fill("nothing matches this");
+  await searchList(page, "nothing matches this");
   await expect(page.locator('[data-session-key="s-beta"]')).toBeVisible();
   await expect(page.getByRole("tab", { name: /Session beta/ }).first()).toHaveAttribute("aria-selected", "true");
 
@@ -326,16 +329,16 @@ test("화면 선택과 목록 필터는 서로를 바꾸지 않고, 다시 불�
   await overview(page).click();
   await expect(page.getByRole("heading", { name: "전체 프로젝트", exact: true })).toBeVisible();
   await expect(filter).toHaveValue("nothing matches this");
-  await page.getByRole("button", { name: "보관", exact: true }).click();
+  await page.getByRole("button", { name: "보관한 세션 보기" }).click();
   await expect(filter).toHaveValue("nothing matches this");
-  await page.getByRole("button", { name: "활성", exact: true }).click();
+  await page.getByRole("button", { name: "끄기", exact: true }).click();
   await expect(filter).toHaveValue("nothing matches this");
 
   // The selection comes back after a reload, with the filter that hid it on.
-  await filter.fill("");
+  await endSearch(page);
   await page.getByText("Session gamma").first().click();
   await expect(page.locator('[data-session-key="s-gamma"]')).toBeVisible();
-  await filter.fill("still hiding");
+  await searchList(page, "still hiding");
   await page.reload({ waitUntil: "domcontentloaded" });
   await expect(page.locator('[data-session-key="s-gamma"]')).toBeVisible({ timeout: 30_000 });
 });

@@ -3,17 +3,17 @@
 // come, go or change their group, and a row only when what it shows changed.
 import { memo, useCallback, useMemo, type ComponentPropsWithRef, type ReactNode } from "react";
 import { MoreHorizontal } from "lucide-react";
-import { buildDashboardSessionMenu } from "../lib/menus/session-menus";
 import { targetFromPointer, type OpenTarget } from "../lib/pane-layout";
 import { PANE_TERMS } from "../lib/pane-terms";
 import { atWork } from "../lib/progress";
 import { getSessionForest } from "../lib/session-forest";
 import type { ListedSession } from "../lib/session-list";
 import { clickShortcutLabel } from "../lib/shortcuts";
+import { sessionFacts } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
 import { progressOf, useProgress } from "../store/progress";
 import { useLacksTodoTool } from "../store/session-lists";
-import { sessionMenuActions, sessionMenuState } from "../store/session-menu";
+import { sessionMenu } from "../store/session-menu";
 import { useUI } from "../store/ui-store";
 import { ActionMenu, ContextMenuArea } from "../ui/action-menu";
 import { useIsDesktop } from "../ui/use-is-desktop";
@@ -41,13 +41,15 @@ export function usePlaceOf(): (s: ListedSession) => string {
   }, [projects, providers]);
 }
 
-/** The short menu of a session in these lists, built when it opens. */
+/** The menu of a session in these lists, built when it opens. */
 function useMenu(key: string) {
   const isDesktop = useIsDesktop();
-  return useCallback(() => {
-    const state = sessionMenuState(key, isDesktop);
-    return state ? buildDashboardSessionMenu(state, sessionMenuActions(key)) : [];
-  }, [key, isDesktop]);
+  return useCallback(() => sessionMenu(key, "overview", isDesktop), [key, isDesktop]);
+}
+
+/** Below the title in a session's menu: its Project and branch, its Provider and model. */
+export function SessionFacts({ sessionKey }: { sessionKey: string }) {
+  return useAppStore((s) => sessionFacts(s.sessionsByKey[sessionKey], s.projects, s.providers));
 }
 
 /** Why a session at work says nothing of a plan, when its Provider has no tool for one. */
@@ -113,33 +115,27 @@ export const SessionRow = memo(function SessionRow({
   sessionKey,
   place,
   opens,
-  onOpen,
 }: {
   sessionKey: string;
   /** Its Project and Provider. */
   place: string;
   /** The conversation to open, when it is another: the agent's that asks. */
   opens?: string;
-  /** Also done when the conversation opens. */
-  onOpen?: () => void;
 }) {
   const known = useAppStore((s) => Boolean(s.sessionsByKey[sessionKey]));
-  const header = <MenuTitle sessionKey={sessionKey} />;
-  const menu = useMenu(sessionKey);
+  const menu = { items: useMenu(sessionKey), header: <MenuTitle sessionKey={sessionKey} />, detail: <SessionFacts sessionKey={sessionKey} /> };
   if (!known) return null;
-  const open = (target?: OpenTarget) => {
-    onOpen?.();
-    useUI.getState().openSession(opens ?? sessionKey, target);
-  };
+  const open = (target?: OpenTarget) => useUI.getState().openSession(opens ?? sessionKey, target);
 
   return (
-    <ContextMenuArea items={menu} header={header}>
+    <ContextMenuArea {...menu}>
       <div
         data-progress-row={sessionKey}
         className="group/row flex items-start hover:bg-panel2/60 data-[state=open]:bg-panel2 has-[[data-state=open]]:bg-panel2 transition-colors"
       >
         <button
           type="button"
+          data-open-session={sessionKey}
           onClick={(e) => open(targetFromPointer(e))}
           onAuxClick={(e) => {
             if (e.button === 1) open("other");
@@ -149,11 +145,7 @@ export const SessionRow = memo(function SessionRow({
         >
           <SessionBody sessionKey={sessionKey} place={place} />
         </button>
-        <ActionMenu
-          items={menu}
-          header={header}
-          trigger={<MenuButton sessionKey={sessionKey} />}
-        />
+        <ActionMenu {...menu} trigger={<MenuButton sessionKey={sessionKey} />} />
       </div>
     </ContextMenuArea>
   );
@@ -167,16 +159,15 @@ export const SessionRow = memo(function SessionRow({
 export function RequestRow({ sessionKey, children }: { sessionKey: string; children: ReactNode }) {
   const known = useAppStore((s) => Boolean(s.sessionsByKey[sessionKey]));
   const title = useSessionTitle(sessionKey);
-  const menu = useMenu(sessionKey);
+  const menu = { items: useMenu(sessionKey), header: title, detail: <SessionFacts sessionKey={sessionKey} /> };
   return (
-    <ContextMenuArea items={menu} header={title} disabled={!known}>
+    <ContextMenuArea {...menu} disabled={!known}>
       <div className="flex items-start gap-1 rounded-lg data-[state=open]:ring-1 data-[state=open]:ring-accent/55">
         <div className="flex-1 min-w-0">{children}</div>
         {known && (
           <span className="pointer-fine:hidden shrink-0 pt-1">
             <ActionMenu
-              items={menu}
-              header={title}
+              {...menu}
               trigger={
                 <button type="button" aria-label={`${title} 메뉴`} className="h-9 w-9 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer">
                   <MoreHorizontal size={14} />
@@ -191,7 +182,7 @@ export function RequestRow({ sessionKey, children }: { sessionKey: string; child
 }
 
 /** Sessions whose agent drew a form: it is answered in the conversation, so the row leads there. */
-export function FormRows({ keys, placeOf, onOpen }: { keys: string[]; placeOf: (s: ListedSession) => string; onOpen?: () => void }) {
+export function FormRows({ keys, placeOf }: { keys: string[]; placeOf: (s: ListedSession) => string }) {
   const listed = useAppStore((s) => s.listed);
   if (!keys.length) return null;
   const { byKey } = getSessionForest(listed);
@@ -202,7 +193,7 @@ export function FormRows({ keys, placeOf, onOpen }: { keys: string[]; placeOf: (
         if (!session) return null;
         const { ask } = progressOf(key);
         const opens = ask?.agent ? `${session.provider}~${ask.agent}` : undefined;
-        return <SessionRow key={key} sessionKey={key} place={placeOf(session)} opens={opens} onOpen={onOpen} />;
+        return <SessionRow key={key} sessionKey={key} place={placeOf(session)} opens={opens} />;
       })}
     </RowBox>
   );

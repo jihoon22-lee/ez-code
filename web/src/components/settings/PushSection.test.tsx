@@ -154,8 +154,8 @@ describe("PushSection", () => {
     expect(text(first)).toContain("Chrome · Linux 이 기기");
     expect(text(first)).toContain("fcm.googleapis.com");
     expect(checkbox(first, "응답 필요")).toContain('checked=""');
-    expect(checkbox(first, "작업 완료")).toContain('checked=""');
-    expect(checkbox(first, "작업 실패")).not.toContain("checked");
+    expect(checkbox(first, "실행 완료")).toContain('checked=""');
+    expect(checkbox(first, "실행 실패")).not.toContain("checked");
     expect(checkbox(first, "Provider 중단")).toContain("<input");
     expect(checkbox(first, "Provider 중단")).not.toContain("checked");
     expect(checkbox(second, "Provider 중단")).toContain("checked");

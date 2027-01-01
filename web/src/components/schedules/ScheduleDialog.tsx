@@ -28,7 +28,7 @@ export function schedulePolicy({ kind, repeat, target }: Pick<ScheduleForm, "kin
   }
   const action = kind === "task" ? "작업을 맡깁니다." : "메시지를 보냅니다.";
   return existing
-    ? `정한 시각에 대기열에 넣습니다. 세션이 작업 중이면 끝난 뒤에 ${action}`
+    ? `정한 시각에 대기열에 넣습니다. 세션이 실행 중이면 끝난 뒤에 ${action}`
     : `정한 시각에 새 세션을 열어 ${action}`;
 }
 

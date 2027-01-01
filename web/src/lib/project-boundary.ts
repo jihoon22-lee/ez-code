@@ -41,7 +41,7 @@ export const BOUNDARY_TERMS = {
   revoke: "취소",
   revokeFailed: "경계 허용 취소 실패",
   subagent: "서브에이전트",
-  queueRefused: "다른 작업 경로나 세션에서 가져온 참조는 작업 중 대기열에 넣을 수 없습니다.",
+  queueRefused: "다른 작업 경로나 세션에서 가져온 참조는 실행 중 대기열에 넣을 수 없습니다.",
   scopeApplied: "적용",
   scopeUnverified: "확인 안 됨",
   scopeOpen: "저장된 허용으로 열림",

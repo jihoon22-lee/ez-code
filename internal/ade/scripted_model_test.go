@@ -121,6 +121,7 @@ type scriptedClient struct {
 	t      *testing.T
 	p      *Provider
 	stream chan obj
+	seen   func(obj) // told of every event of a run as it comes
 }
 
 func newScriptedClient(t *testing.T, p *Provider, dir string) *scriptedClient {
@@ -131,7 +132,7 @@ func newScriptedClient(t *testing.T, p *Provider, dir string) *scriptedClient {
 		t.Fatal(err)
 	}
 	p.catalog.Store(choices)
-	c := &scriptedClient{t, p.inWorkspace("p1", Workspace{ID: "w1", Directory: dir}), make(chan obj, 1024)}
+	c := &scriptedClient{t: t, p: p.inWorkspace("p1", Workspace{ID: "w1", Directory: dir}), stream: make(chan obj, 1024)}
 	connected := make(chan struct{})
 	go func() {
 		_ = p.subscribe(ctx, func() { close(connected) }, func(e obj) { c.stream <- e }, nil)
@@ -163,6 +164,9 @@ func (c *scriptedClient) prompt(sid, agent, message, text string, files ...promp
 		select {
 		case e := <-c.stream:
 			events = append(events, e)
+			if c.seen != nil {
+				c.seen(e)
+			}
 			switch e["type"] {
 			case "permission.asked":
 				requests, err := c.p.attentionRequests(ctx)

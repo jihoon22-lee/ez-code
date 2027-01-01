@@ -27,16 +27,16 @@
 // so the row under the menu can stay highlighted. The browser's own menu is
 // kept inside text fields, the code editor, the terminal, on selected text,
 // inside elements marked `data-native-menu`, and for Shift + right-click.
-// Long-press follows the same guard. On a coarse pointer (touch) submenus are
-// listed inline so that they never cover their parent.
+// Long-press follows the same guard. On a coarse pointer (touch) there is no
+// room for a submenu beside its parent: it unfolds below its own name.
 
 import * as ContextMenu from "@radix-ui/react-context-menu";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Check, ChevronRight } from "lucide-react";
-import { useId } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ElementType, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { cn } from "../lib/utils";
-import { isGroupLabel, isSubmenu, normalizeMenu, resolveMenu, type MenuEntry, type MenuNode, type MenuSource } from "./menu-model";
+import { isGroupLabel, isSubmenu, normalizeMenu, resolveMenu, type MenuEntry, type MenuNode, type MenuSource, type MenuSubmenu } from "./menu-model";
 
 export type { MenuEntry, MenuNode, MenuSource, MenuSubmenu } from "./menu-model";
 
@@ -95,34 +95,64 @@ function SourceBody({ parts, items }: { parts: MenuParts; items: MenuSource }) {
   return <MenuBody parts={parts} nodes={normalizeMenu(resolveMenu(items))} />;
 }
 
+function SubmenuName({ node }: { node: MenuSubmenu }) {
+  return (
+    <>
+      {node.icon && <span className={cn("shrink-0 opacity-80", node.disabled && "opacity-40")}>{node.icon}</span>}
+      <span className="flex-1 min-w-0">
+        <span className={cn("block truncate", node.disabled && "opacity-50")}>{node.label}</span>
+        {node.disabled && node.reason && <span className="block text-[12px] text-dim whitespace-normal">{node.reason}</span>}
+      </span>
+    </>
+  );
+}
+
+/** A submenu on a touch screen: a tap on its name shows its entries below it, and the menu stays. */
+function FoldedSubmenu({ parts, node }: { parts: MenuParts; node: MenuSubmenu }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (open) box.current?.scrollIntoView({ block: "nearest" });
+  }, [open]);
+  return (
+    <div ref={box}>
+      <parts.Item
+        disabled={node.disabled}
+        aria-expanded={open}
+        data-menu-id={node.id}
+        onSelect={(e: Event) => {
+          e.preventDefault();
+          setOpen(!open);
+        }}
+        className={cn(itemBase, "text-text", highlight)}
+      >
+        <SubmenuName node={node} />
+        <ChevronRight size={12} className={cn("shrink-0 text-faint transition-transform", open && "rotate-90")} />
+      </parts.Item>
+      {open && (
+        <div role="group" aria-label={node.label} className="pl-4">
+          <MenuBody parts={parts} nodes={node.items} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function MenuBody({ parts, nodes }: { parts: MenuParts; nodes: MenuNode[] }) {
-  const flat = coarsePointer();
+  const folded = coarsePointer();
   return (
     <>
       {nodes.map((node, idx) => {
         if (node === "separator") return <parts.Separator key={`sep-${idx}`} className="my-1 h-px bg-border" />;
         if (isGroupLabel(node)) {
           return (
-            <parts.Label key={`grp-${idx}`} className="px-2.5 pt-1.5 pb-1 text-[12px] font-medium text-faint">
+            <parts.Label key={`grp-${idx}`} className="px-2.5 pt-1.5 pb-1 text-[12px] font-medium text-faint [overflow-wrap:anywhere]">
               {node.groupLabel}
             </parts.Label>
           );
         }
         if (isSubmenu(node)) {
-          if (flat) {
-            // Touch: the entries follow under the submenu's name, one tap each.
-            // A rule above the name and an indent below it keep the group from reading as a stray heading.
-            return (
-              <div key={`sub-${node.label}-${idx}`}>
-                {idx > 0 && nodes[idx - 1] !== "separator" && <parts.Separator className="my-1 h-px bg-border" />}
-                <parts.Label className="px-2.5 pt-1.5 pb-1 text-[12px] font-medium text-faint">{node.label}</parts.Label>
-                {node.disabled && node.reason && <div className="px-2.5 pb-1 text-[12px] text-dim">{node.reason}</div>}
-                <div className="pl-2">
-                  <MenuBody parts={parts} nodes={node.items} />
-                </div>
-              </div>
-            );
-          }
+          if (folded) return <FoldedSubmenu key={`sub-${node.label}-${idx}`} parts={parts} node={node} />;
           return (
             <parts.Sub key={`sub-${node.label}-${idx}`}>
               <parts.SubTrigger
@@ -131,11 +161,7 @@ function MenuBody({ parts, nodes }: { parts: MenuParts; nodes: MenuNode[] }) {
                 data-menu-id={node.id}
                 className={cn(itemBase, "text-text", highlight, "data-[state=open]:bg-panel3")}
               >
-                {node.icon && <span className={cn("shrink-0 opacity-80", node.disabled && "opacity-40")}>{node.icon}</span>}
-                <span className="flex-1 min-w-0">
-                  <span className={cn("block truncate", node.disabled && "opacity-50")}>{node.label}</span>
-                  {node.disabled && node.reason && <span className="block text-[12px] text-dim whitespace-normal">{node.reason}</span>}
-                </span>
+                <SubmenuName node={node} />
                 <ChevronRight size={12} className="shrink-0 text-faint" />
               </parts.SubTrigger>
               <parts.Portal>
@@ -180,7 +206,7 @@ function EntryRow({ parts, entry }: { parts: MenuParts; entry: MenuEntry }) {
   );
 }
 
-function Header({ parts, header, id }: { parts: MenuParts; header: ReactNode; id: string }) {
+function Header({ parts, header, detail, id }: { parts: MenuParts; header: ReactNode; detail?: ReactNode; id: string }) {
   return (
     <>
       <parts.Label
@@ -189,6 +215,7 @@ function Header({ parts, header, id }: { parts: MenuParts; header: ReactNode; id
       >
         {/* The clamp sits on an inner box: on a padded one the next line peeks out below the second. */}
         <span id={id} className="line-clamp-2">{header}</span>
+        {detail && <span className="block pt-0.5 text-faint [overflow-wrap:anywhere]">{detail}</span>}
       </parts.Label>
       <parts.Separator className="my-1 h-px bg-border" />
     </>
@@ -226,12 +253,15 @@ export function ActionMenu({
   items,
   align = "end",
   header,
+  detail,
 }: {
   trigger: ReactNode;
   items: MenuSource;
   align?: "start" | "center" | "end";
   /** Read-only context shown above the entries (reachable without hover). */
   header?: ReactNode;
+  /** A line below the header, which is not part of the menu's name. */
+  detail?: ReactNode;
 }) {
   const { id, label } = useMenuLabel(header);
   return (
@@ -257,7 +287,7 @@ export function ActionMenu({
             if (e.pointerType !== "mouse") e.stopPropagation();
           }}
         >
-          {header && <Header id={id} parts={dropdownParts} header={header} />}
+          {header && <Header id={id} parts={dropdownParts} header={header} detail={detail} />}
           <SourceBody parts={dropdownParts} items={items} />
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
@@ -314,11 +344,13 @@ function selectedTextAt(target: EventTarget | null): boolean {
 export function ContextMenuArea({
   items,
   header,
+  detail,
   children,
   disabled,
 }: {
   items: MenuSource;
   header?: ReactNode;
+  detail?: ReactNode;
   children: ReactNode;
   disabled?: boolean;
 }) {
@@ -347,7 +379,7 @@ export function ContextMenuArea({
           onCloseAutoFocus={keepMovedFocus}
           className={cn(surface, "max-h-[min(var(--radix-context-menu-content-available-height),420px)] pointer-coarse:max-h-[var(--radix-context-menu-content-available-height)]")}
         >
-          {header && <Header id={id} parts={contextParts} header={header} />}
+          {header && <Header id={id} parts={contextParts} header={header} detail={detail} />}
           <SourceBody parts={contextParts} items={items} />
         </ContextMenu.Content>
       </ContextMenu.Portal>

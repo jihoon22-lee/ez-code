@@ -35,6 +35,7 @@ export function Modal({
   description,
   children,
   className,
+  returnFocus = (was) => was,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -43,6 +44,8 @@ export function Modal({
   description?: string;
   children: ReactNode;
   className?: string;
+  /** Where the focus goes when the dialog closes. `was`: what had it before, if that is still there. */
+  returnFocus?: (was: HTMLElement | null) => HTMLElement | null;
 }) {
   // Radix gives the focus back to a trigger only, and most dialogs have none.
   // This is read while rendering: a field with autoFocus takes the focus before
@@ -58,12 +61,12 @@ export function Modal({
           aria-describedby={description ? undefined : undefined}
           onInteractOutside={keepOpenForToast}
           onCloseAutoFocus={(e) => {
-            if (keepsMovedFocus(document.activeElement, document.body, null)) e.preventDefault();
-            else if (was.focus?.isConnected) {
-              e.preventDefault();
-              // Not into view: a conversation may have gone on behind the dialog.
-              was.focus.focus({ preventScroll: true });
-            }
+            if (keepsMovedFocus(document.activeElement, document.body, null)) return e.preventDefault();
+            const to = returnFocus(was.focus?.isConnected ? was.focus : null);
+            if (!to) return;
+            e.preventDefault();
+            // Not into view: a conversation may have gone on behind the dialog.
+            to.focus({ preventScroll: true });
           }}
           className={cn(
             // An even height puts a full-height dialog on whole pixels. Between them, a line of the text that

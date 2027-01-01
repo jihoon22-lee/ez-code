@@ -65,10 +65,10 @@ const stoppedShell = {
   error: closing,
 };
 const failedLint = { id: "t1", kind: "tool", call: "c1", name: "bash", status: "error", input: { command: "make lint" }, error: "exit status 2" };
-const renderParts = (parts: Message["parts"], cutShort = false, text = "") => {
-  const turn = groupMessagesIntoTurns([{ id: "a1", role: "assistant", text, parts } as Message])[0]!;
+const renderParts = (parts: Message["parts"], cutShort = false, message: Partial<Message> = {}, streaming = false) => {
+  const turn = groupMessagesIntoTurns([{ id: "a1", role: "assistant", text: "", parts, ...message } as Message])[0]!;
   return renderToStaticMarkup(
-    <MessageTurn turn={turn} assistantLabel="어시스턴트" workspaceId="ws1" surfaces={[]} attentionItems={[]} cutShort={cutShort} onSurfaceUpdated={() => {}} />,
+    <MessageTurn turn={turn} assistantLabel="어시스턴트" workspaceId="ws1" surfaces={[]} attentionItems={[]} cutShort={cutShort} streaming={streaming} onSurfaceUpdated={() => {}} />,
   );
 };
 const card = (html: string, call: string) => html.match(new RegExp(`<div data-tool-card="true" data-tool-status="[a-z]+" data-tool-call="${call}".*?(?=<div data-tool-card|<div data-turn-interrupted|$)`, "s"))?.[0] ?? "";
@@ -103,10 +103,24 @@ describe("the call that ran when its reply was stopped", () => {
     expect(html).not.toContain("Tool execution interrupted");
   });
 
+  // Journey step m on 2.5.1 and a busy machine: the process closed the call
+  // and was gone before it closed the reply.
+  it("reads 끝나지 않음 in a cut run whose reply Native did not close", () => {
+    const html = renderParts([stoppedShell], true);
+    expect(statuses(html)).toEqual(["unfinished"]);
+    expect(html).toContain(CUT_RUN.step);
+    expect(html).toContain("started");
+    for (const words of ["오류", "full output saved", "/srv/x", "Command interrupted"]) expect(html).not.toContain(words);
+    // After another run it reads like every older call that was stopped. In a
+    // run that goes on, the words are about that one command.
+    expect(statuses(renderParts([stoppedShell]))).toEqual(["stopped"]);
+    expect(statuses(renderParts([stoppedShell], false, {}, true))).toEqual(["error"]);
+  });
+
   it("leaves a failure followed by more of the reply, and any failure of a reply that was not stopped, as 오류", () => {
-    expect(statuses(renderParts([failedLint, { id: "x", kind: "text", end: 4 }, stopPart], false, "실패함"))).toEqual(["error"]);
-    expect(statuses(renderParts([stoppedShell]))).toEqual(["error"]);
-    expect(statuses(renderParts([stoppedShell], true))).toEqual(["error"]);
+    expect(statuses(renderParts([failedLint, { id: "x", kind: "text", end: 4 }, stopPart], false, { text: "실패함" }))).toEqual(["error"]);
+    expect(statuses(renderParts([stoppedShell], false, { completed: 5 }))).toEqual(["error"]);
+    expect(statuses(renderParts([failedLint], true))).toEqual(["error"]);
   });
 });
 

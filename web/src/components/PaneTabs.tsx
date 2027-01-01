@@ -10,7 +10,7 @@ import { useAppStore } from "../store/app-store";
 import { useProgressStore } from "../store/progress";
 import { ActionMenu, ContextMenuArea, type MenuSource } from "../ui/action-menu";
 import { AsksBadge, StateDot } from "./SessionProgress";
-import { UNTITLED } from "./SessionRow";
+import { SessionFacts, UNTITLED } from "./SessionRow";
 import { useScrollEdges } from "../lib/use-scroll-edges";
 import { PANE_TERMS } from "../lib/pane-terms";
 import { shortcutLabel } from "../lib/shortcuts";
@@ -96,7 +96,6 @@ export function PaneTabStrip({
   projectNames,
   canSplit,
   splitHint,
-  place: _place,
   tabMenu,
   onActivate,
   onClose,
@@ -114,8 +113,6 @@ export function PaneTabStrip({
   canSplit: boolean;
   /** Tooltip of the split button: what opens in the new pane. */
   splitHint?: string;
-  /** Where the active tab's session runs (project · workspace · provider). */
-  place?: string;
   /** Items of a tab's menu: right-click, long-press, Shift+F10 and the "⋯" button. */
   tabMenu: (entry: TabEntry) => MenuSource;
   onActivate: (entry: TabEntry) => void;
@@ -172,7 +169,7 @@ export function PaneTabStrip({
             const title = s.title || UNTITLED;
             const projectName = projectNames.get(s.project);
             return (
-              <ContextMenuArea key={entry.key} items={tabMenu(entry)} header={title}>
+              <ContextMenuArea key={entry.key} items={tabMenu(entry)} header={title} detail={<SessionFacts sessionKey={entry.key} />}>
                 <div
                   role="presentation"
                   data-tab-key={entry.key}
@@ -196,6 +193,7 @@ export function PaneTabStrip({
                   <button
                     type="button"
                     role="tab"
+                    data-open-session={entry.key}
                     aria-selected={isActive}
                     tabIndex={isActive ? 0 : -1}
                     title={`${title}${projectName ? ` · ${projectName}` : ""}${below ? ` · 서브에이전트 ${below}` : ""}\n두 번 클릭하여 이름 변경 · 가운데 클릭 또는 Delete로 닫기 · 오른쪽 클릭으로 메뉴`}
@@ -253,6 +251,7 @@ export function PaneTabStrip({
             <ActionMenu
               items={tabMenu(entry)}
               header={entry.session.title || UNTITLED}
+              detail={<SessionFacts sessionKey={entry.key} />}
               trigger={
                 <button
                   type="button"
@@ -310,6 +309,7 @@ export function PaneTabStrip({
             }
             items={tabMenu(active)}
             header={active.session.title || UNTITLED}
+            detail={<SessionFacts sessionKey={active.key} />}
           />
         )}
       </div>
@@ -440,7 +440,7 @@ export function SubAgentStrip({
     if (focusIntent && target !== undefined && target !== selected) focusIntent.current = target;
   };
   if (items.length === 0) return null;
-  const summary = `서브에이전트 ${items.length}개${running ? `, ${running}개 작업 중` : ""}`;
+  const summary = `서브에이전트 ${items.length}개${running ? `, ${running}개 실행 중` : ""}`;
   const listItems: MenuSource = () => {
     const { sessionsByKey } = useAppStore.getState();
     const { summaries } = useProgressStore.getState();
@@ -465,7 +465,7 @@ export function SubAgentStrip({
         <Workflow size={12} aria-hidden />
         <span className="sr-only @3xl/pane:not-sr-only">서브에이전트</span>
         <span className="tabular-nums">{items.length}</span>
-        {running > 0 && <span className="sr-only">, {running}개 작업 중</span>}
+        {running > 0 && <span className="sr-only">, {running}개 실행 중</span>}
       </span>
       <div
         ref={scrollerRef}

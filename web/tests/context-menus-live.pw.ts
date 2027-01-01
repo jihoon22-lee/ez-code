@@ -9,6 +9,7 @@ import { SESSION_CONTROL_TERMS } from "../src/lib/session-control-features";
 import type { Project, StateSnapshot } from "../src/lib/types";
 import { createNativeChild } from "./native-children";
 import { openPrivateBrowser } from "./private-browser";
+import { mainViews } from "./sidebar-page";
 
 // Context menus: right-click, long-press, the visible "…" buttons and the
 // keyboard menu key open one shared item list per target.
@@ -92,7 +93,7 @@ async function setup(page: Page, scheme: "dark" | "light" = "dark", viewport: { 
   await expect
     .poll(async () => (await state()).sessions.filter((x) => [a, b, c, d].includes(x.key)).every((x) => x.attention.known), { timeout: 30000 })
     .toBe(true);
-  const sidebar = page.getByRole("navigation", { name: "핵심 보기" }).locator("xpath=..");
+  const sidebar = mainViews(page).locator("xpath=..");
   const row = (key: string) => sidebar.locator(`[data-sidebar-session="${key}"]`);
   const menu = () => page.getByRole("menu");
   const labels = async () => (await menu().getByRole("menuitem").allInnerTexts()).map((t) => t.split("\n")[0].trim());
@@ -292,8 +293,7 @@ for (const scheme of schemes)
 
   // Project row: files of a project other than the focused session's.
   const sidebar = s.sidebar;
-  const header = sidebar.getByRole("button", { name: /Mobile Client/ }).first();
-  await header.click({ button: "right" });
+  await sidebar.getByRole("button", { name: /^Mobile Client/ }).first().click({ button: "right" });
   expect(await labels()).toEqual([
     "새 세션", "터미널 열기", "파일 보기", "Git 변경 보기", "Worktree 목록", "즐겨찾기", "모든 프로젝트 접기", "경로 복사", "프로젝트 설정", "등록 해제",
   ]);
@@ -311,8 +311,15 @@ for (const scheme of schemes)
   const { menu, labels } = s;
   const card = page.getByTitle(`${clickShortcutLabel()}: ${PANE_TERMS.openBeside}`).filter({ hasText: "오류 응답 정리" }).first();
   await expect(card).toBeVisible();
+  // It is the menu of the row in the sidebar, and also leads there.
+  await s.row(s.b).click({ button: "right", position: { x: 60, y: 10 } });
+  const inList = await labels();
+  await page.keyboard.press("Escape");
+  await expect(menu()).toHaveCount(0);
   await card.click({ button: "right" });
-  expect(await labels()).toEqual(["열기", PANE_TERMS.openBeside, CONVERSATION_TERMS.group, "상단 고정", "보관함으로 이동"]);
+  const onCard = await labels();
+  expect(onCard.filter((label) => label !== "사이드바에서 보기")).toEqual(inList);
+  expect(onCard).toContain("사이드바에서 보기");
   await s.shot("dashboard-card-menu");
   await menu().getByRole("menuitem", { name: "상단 고정" }).click();
   await card.click({ button: "right" });
@@ -594,7 +601,7 @@ test.describe("touch", () => {
     page.getByRole("navigation", { name: "모바일 하단 탐색" }).getByRole("button", { name: "세션" }).click();
 
   for (const scheme of schemes)
-  test(`터치 기기에서는 메뉴 행이 크고, 하위 메뉴가 펼쳐져 있고, 끝 항목까지 스크롤된다${scheme === "light" ? " (밝은 테마)" : ""}`, async ({ page }) => {
+  test(`터치 기기에서는 메뉴 행이 크고, 하위 메뉴가 그 자리에서 펼쳐지고, 끝 항목까지 스크롤된다${scheme === "light" ? " (밝은 테마)" : ""}`, async ({ page }) => {
     test.skip(process.env.EZ_CODE_TEST_SHELL !== "1", "Run scripts/test-stack shell in its own instance");
     test.setTimeout(180000);
     const s = await setup(page, scheme, { width: 390, height: 844 });
@@ -606,9 +613,6 @@ test.describe("touch", () => {
     // Rows are touch-sized (the fine-pointer density is about 29px).
     const open = s.menu().getByRole("menuitem", { name: "열기", exact: true });
     expect((await open.boundingBox())!.height).toBeGreaterThanOrEqual(34);
-    // The collaboration entries sit in the same list: no submenu to cover its parent.
-    await expect(s.menu().getByRole("menuitem", { name: /같은 질문 비교/ })).toBeVisible();
-    expect(await s.menu().getByRole("menuitem", { name: /^협업$/ }).count()).toBe(0);
     // As opened, before anything is scrolled: the menu is inside the screen and its title is whole.
     const box = (await s.menu().boundingBox())!;
     expect(box.y).toBeGreaterThanOrEqual(0);
@@ -617,6 +621,15 @@ test.describe("touch", () => {
     const title = s.menu().getByText("라우트 검토", { exact: true }).first();
     await expect(title).toBeInViewport({ ratio: 1 });
     await s.shot("mobile-touch-session-menu");
+    // The collaboration entries unfold below their name: no submenu to cover its parent.
+    const compare = s.menu().getByRole("menuitem", { name: /같은 질문 비교/ });
+    await expect(compare).toHaveCount(0);
+    const collab = s.menu().getByRole("menuitem", { name: /^협업/ });
+    await collab.tap();
+    await expect(compare).toBeVisible();
+    expect((await compare.boundingBox())!.y).toBeGreaterThan((await collab.boundingBox())!.y);
+    await collab.tap();
+    await expect(compare).toHaveCount(0);
     // The destructive entry is reachable by scrolling the menu.
     const del = s.menu().getByRole("menuitem", { name: "세션 영구 삭제" });
     await del.scrollIntoViewIfNeeded();
