@@ -177,10 +177,18 @@ async function conversation(page: Page, base: string, pane: Locator, s: JourneyS
   await settled(page, base, pane, s.key, before);
 }
 
-/** What changed stands in the title line and leads to the tool: it lists the file the edit chain wrote, and its review shows the hunk. */
+/**
+ * What changed stands in the title line, on a phone at the bottom of the
+ * screen, and leads to the tool: it lists the file the edit chain wrote, and
+ * its review shows the hunk.
+ */
 async function gitReview(page: Page, pane: Locator, s: JourneySession, size: Size) {
   const panel = toolsPanel(page, size);
-  await pane.locator("[data-change-chip]").click();
+  const changed = size === "mobile"
+    ? page.getByRole("navigation", { name: "모바일 하단 탐색" }).getByRole("button", { name: /^변경 커밋하지 않은 파일 \d+개$/ })
+    : pane.locator("[data-change-chip]");
+  await expect(changed).toHaveText(/^변경 \d+/, { timeout: 30_000 });
+  await changed.click();
   await expect(panel.getByRole("tab", { name: "변경", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(panel.getByText("journey.txt", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
   await shot(page, `${size}-${s.version}-git.png`);

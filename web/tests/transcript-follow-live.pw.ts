@@ -100,7 +100,10 @@ test("Git 요약이 늦게 오고 입력창이 여러 줄로 커져도 대화가
     const history = pane.locator("[data-conversation-history]");
     const box = pane.locator("textarea");
     await expect(pane.locator("article .prose-ez").last()).toContainText(LAST_LINE);
-    await expect(pane.locator("[data-change-chip]")).toBeVisible();
+    // What the summary adds to the screen: a chip in the title line, on a phone a number at the bottom.
+    await expect(viewport === DESKTOP
+      ? pane.locator("[data-change-chip]")
+      : page.getByRole("navigation", { name: "모바일 하단 탐색" }).getByRole("button", { name: /^변경 커밋하지 않은 파일/ })).toBeVisible();
     expect(await history.evaluate((el) => el.scrollHeight - el.clientHeight), `${tag}: the transcript overflows`).toBeGreaterThan(200);
     await expect.poll(() => gapOf(history), { message: `${tag}: last line visible once the Git summary is there`, timeout: 3000 }).toBeLessThanOrEqual(1);
 
