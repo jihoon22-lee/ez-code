@@ -1,6 +1,6 @@
 // The read-only replies shared by the browser benchmarks. Keep the task and
 // command schemas in the type check even though Playwright only transpiles specs.
-import type { ProjectCommands, ProjectWork, TaskRow } from "../src/lib/wire.gen";
+import type { ProjectCommands, ProjectWork, TaskRow, WorkspaceFlow } from "../src/lib/wire.gen";
 
 export function workFixture(projects: readonly { id: string }[], count = 0): ProjectWork[] {
   if (!Number.isInteger(count) || count < 0 || count > 2000 * projects.length) throw Error("Invalid benchmark task count");
@@ -26,6 +26,8 @@ export function fixtureRead(url: URL, work: ProjectWork[]) {
   if (/^\/api\/projects\/[^/]+\/commands$/.test(path)) return { version: "1", commands: [] } satisfies ProjectCommands;
   if (path.endsWith("/native-choices")) return { command: [], skill: [], agent: [] };
   if (path.endsWith("/git")) return { available: true, branch: "main", changes: [] };
+  if (path.endsWith("/flow")) return { git: true, branch: "main", changed: {}, open: {}, checks: [] } satisfies WorkspaceFlow;
+  if (path === "/api/pulls") return [];
   if (path === "/api/schedules") return { schedules: [] };
   if (path === "/api/shared") return { stores: {}, drafts: [], pins: [] };
   if (path === "/api/system/updates/state") return { mode: "open" };

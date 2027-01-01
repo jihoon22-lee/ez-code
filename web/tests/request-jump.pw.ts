@@ -47,7 +47,8 @@ async function watch(page: Page) {
     };
     look();
   }, [CARD, LINE]);
-  return () => page.evaluate(() => (window as unknown as { ezSeen: string[] }).ezSeen);
+  // What a check has just seen in the page is noted with the next frame.
+  return () => page.evaluate(() => new Promise<string[]>((tell) => requestAnimationFrame(() => tell((window as unknown as { ezSeen: string[] }).ezSeen))));
 }
 
 const jump = (page: Page) => page.locator("[data-request-jump]");
