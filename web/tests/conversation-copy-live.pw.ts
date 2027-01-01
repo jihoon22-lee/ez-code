@@ -42,7 +42,6 @@ async function openSession(page: Page, key: string) {
   return { pane, rich };
 }
 
-/** Product of the element's and every ancestor's opacity: 1 means visible at rest. */
 /** Goes up a menu from its end, with the keyboard, until the entry has the focus. */
 async function upTo(entry: Locator) {
   const { keyboard } = entry.page();
@@ -51,6 +50,7 @@ async function upTo(entry: Locator) {
   await expect(entry).toBeFocused();
 }
 
+/** Product of the element's and every ancestor's opacity: 1 means in sight. */
 const effectiveOpacity = (target: Locator) =>
   target.evaluate((el) => {
     let value = 1;
@@ -88,7 +88,8 @@ test("메시지를 Markdown·텍스트·도구 단계로 복사하고, 질문과
     const copy = rich.getByRole("button", { name: "응답 복사 (Markdown)", exact: true });
     const menu = rich.getByRole("button", { name: "응답 메뉴" });
     const said = [rich.getByText(/\d+(\.\d)?k tok/), rich.getByText("demo-extended-reasoning-preview-2026-12-09"), copy, menu];
-    expect(await effectiveOpacity(copy)).toBe(0);
+    await page.mouse.move(0, 0);
+    await expect.poll(() => effectiveOpacity(copy)).toBe(0);
     await rich.hover();
     for (const part of said) await expect.poll(() => effectiveOpacity(part)).toBe(1);
 
@@ -366,7 +367,7 @@ for (const colorScheme of ["dark", "light"] as const) {
       }
       const menu = rich.getByRole("button", { name: "응답 메뉴" });
       await menu.tap();
-      await expect(page.getByRole("menu")).toContainText(/demo-extended-reasoning-preview-2026-12-09 · OpenCode · \d+(\.\d)?k tok/);
+      await expect(page.getByRole("menu")).toContainText(/demo-extended-reasoning-preview-2026-12-09 · OpenCode [\d.]+ · \d+(\.\d)?k tok/);
       await page.keyboard.press("Escape");
       await expect(page.getByRole("menu")).toHaveCount(0);
 
