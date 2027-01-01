@@ -368,7 +368,7 @@ v0.14.2에도 있던 문제 일곱을 고쳤다.
 
 **확인한 것**
 
-- 실제 Daemon과 브라우저를 함께 쓰는 시험 묶음 열여덟을 고정한 OpenCode 다섯 버전과 로컬 모의 모델로 돌렸고, 저마다 마지막 실행은 통과했다. `shell`, `progress`, `agents`, `surfaces`, `extensions`, `attention`, `scope`, `history`, `usage`는 `ef41cacd`에서, `journey`, `native`, `push`, `contract`, `schedule`, `flow`, `trust`, `recovery`는 `f708a36e`에서, `experience`는 `ec79cd85`에서 돌렸다. 세 커밋은 시험 파일만 다르다. 처음에는 셋이 실패했다. `journey`와 `experience`는 시험이 틀렸다. 앞의 것은 휴대폰에서도 제목 줄의 변경 칩을 기다렸고, 뒤의 것은 실행 중에 바뀌는 안내 글로 입력칸을 찾았다. `native`는 다른 시험과 겹쳐 장비가 붐빈 탓이었다. 이 장비에서는 Chromium만 썼다. 나머지 묶음과 WebKit, Firefox는 CI에서 돈다.
+- 실제 Daemon과 브라우저를 함께 쓰는 시험 묶음 열여덟을 고정한 OpenCode 다섯 버전과 로컬 모의 모델로 돌렸고, 저마다 마지막 실행은 통과했다. `shell`, `progress`, `agents`, `surfaces`, `extensions`, `attention`, `scope`, `history`, `usage`는 `ef41cacd`에서, `journey`, `native`, `push`, `contract`, `schedule`, `flow`, `trust`, `recovery`는 `f708a36e`에서, `experience`는 `ec79cd85`에서 돌렸다. 세 커밋은 시험 파일만 다르다. 처음에는 셋이 실패했다. `journey`와 `experience`는 시험이 틀렸다. 앞의 것은 휴대폰에서도 제목 줄의 변경 칩을 기다렸고, 뒤의 것은 실행 중에 바뀌는 안내 글로 입력칸을 찾았다. `native`는 다른 시험과 겹쳐 장비가 붐빈 탓이었다. 이 장비에서는 Chromium만 썼다. 나머지 묶음과 WebKit, Firefox는 CI에서 돈다. 첫 CI는 이 단계에서 더한 휴대폰 시험 하나 때문에 두 작업이 실패했다. 길게 누르기를 Chromium에만 있는 방법으로 보냈기 때문이다. 고친 뒤 그 시험 파일을 이 장비에서 Firefox와 WebKit으로도 돌려 통과했다.
 - 탭을 고르고 닫고 이름을 바꾸는 일, 나눈 두 패널을 휴대폰으로 열기, 긴 제목, 지워진 세션, 글자판이 올라온 화면(390×480)에서 입력창과 승인 카드가 함께 보이는지를 새 브라우저 시험 `phone.pw.ts`로 확인한다. 터치 영역이 겹치는 것을 이 단계의 시험이 한 번 찾아 `탭 N`과 `⋯` 사이를 벌렸다.
 - 첫 화면이 받는 JavaScript는 gzip으로 262.0KB다.
 

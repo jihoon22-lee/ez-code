@@ -361,7 +361,7 @@ test.describe("터치로 비활성 탭 조작", () => {
     await expect(current).toHaveAttribute("aria-selected", "true");
   });
 
-  test("휴대폰: 탭 목록에서 고르고, 이름을 길게 누르면 그 탭의 메뉴가 열린다", async ({ page }) => {
+  test("휴대폰: 탭 목록에서 고르고, 이름을 길게 누르면 그 탭의 메뉴가 열린다", async ({ page, browserName }) => {
     test.skip(process.env.EZ_CODE_TEST_MOBILE !== "1", "Run scripts/test-stack experience");
     await open(page);
     await page.getByRole("button", { name: "열린 탭 3개" }).tap();
@@ -369,10 +369,16 @@ test.describe("터치로 비활성 탭 조작", () => {
     const name = page.locator('[data-session-title] [data-open-session="s-beta"]');
     await expect(name).toHaveText("Session beta");
     const at = (await name.boundingBox())!;
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: at.x + 60, y: at.y + at.height / 2 }] });
-    await page.waitForTimeout(900);
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    const [x, y] = [at.x + 60, at.y + at.height / 2];
+    if (browserName === "chromium") {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      await page.waitForTimeout(900);
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    } else {
+      // The others cannot be sent a touch that lasts: they get the event it begins with.
+      await name.dispatchEvent("pointerdown", { pointerType: "touch", isPrimary: true, clientX: x, clientY: y });
+    }
     await expect(page.getByRole("menuitem", { name: "탭 닫기", exact: true })).toBeVisible();
     // The press that opened it was not one on the name, which shows the list.
     await expect(page.getByRole("dialog", { name: "프로젝트와 세션" })).toHaveCount(0);
