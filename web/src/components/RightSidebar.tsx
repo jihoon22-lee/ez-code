@@ -6,7 +6,7 @@ import { useAppStore } from "../store/app-store";
 import { useDirtyEditors } from "../store/editor-buffers";
 import { useUI } from "../store/ui-store";
 import { useOfferedTools, useToolsWorkspace } from "../store/use-tools-workspace";
-import { changedPaths, useWorkspaceGit } from "../store/workspace-git";
+import { useChangeCount } from "../store/workspace-git";
 import { Button } from "../ui/primitives";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { ToolTabs, type ToolMark } from "./ToolTabs";
@@ -30,7 +30,8 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
   // A tool that is not offered now (the media of another session) gives way to the one seen before it.
   const shown = [rightTab, ...[...before].reverse()].find((id) => offered.some((t) => t.id === id)) ?? "files";
   const named = offered.filter((t) => !t.more || t.id === shown || before.includes(t.id));
-  const marks = { git: useChanges(workspace?.id ?? ""), files: useUnsaved() };
+  const changes = useChangeCount(workspace?.id ?? "");
+  const marks = { git: changes && { mark: changes.count, says: `바뀐 파일 ${changes.says}` }, files: useUnsaved() };
 
   // A tool once looked at stays mounted while its name is here, so that files, diffs and terminals survive a switch.
   const [visited, setVisited] = useState<ReadonlySet<ToolId>>(() => new Set([shown]));
@@ -129,17 +130,6 @@ function ToolsPlace({ project, workspace, session }: { project: Project; workspa
       )}
     </div>
   );
-}
-
-/** How many files have changed in the workspace. */
-function useChanges(workspace: string): ToolMark | undefined {
-  const { data } = useWorkspaceGit(workspace);
-  return useMemo(() => {
-    const files = new Set(changedPaths(data)).size;
-    if (files === 0) return undefined;
-    const count = `${files}${data?.truncated ? "+" : ""}`;
-    return { mark: count, says: data?.truncated ? `바뀐 파일 ${files}개 이상` : `바뀐 파일 ${files}개` };
-  }, [data]);
 }
 
 /** Files with edits that are not saved, in any workspace. */

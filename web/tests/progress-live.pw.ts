@@ -71,7 +71,7 @@ for (const [size, viewport] of [
       await at.getByRole("button").first().click();
       const pane = page.locator(`[data-session-key="${key}"]`);
       await expect(pane).toBeVisible();
-      return { pane, bar: pane.locator("[data-session-bar]") };
+      return { pane, line: pane.locator("[data-progress-line]") };
     };
 
     // What earlier checks left to look at goes with one press per group.
@@ -107,53 +107,58 @@ for (const [size, viewport] of [
     await shot(page, `${size}-overview.png`);
 
     // The command began before this conversation was opened: what it has
-    // printed is there, and the bar shows how far the plan is.
-    let { pane, bar } = await open(atPlan, planned);
+    // printed is there, and the line above the composer shows how far the plan is.
+    let { pane, line } = await open(atPlan, planned);
     await expect(pane.locator("[data-shell-output]")).toContainText(live.printed);
-    await expect(bar).toHaveAttribute("data-session-bar", "working");
-    await expect(bar).toContainText("0/2");
-    await expect(bar).toContainText(live.steps[0]);
-    await bar.getByRole("button", { expanded: false }).click();
-    await expect(bar.getByRole("heading", { name: "에이전트의 계획 (0/2)" })).toBeVisible();
-    await expect(bar.locator("[data-plan-item=in_progress]")).toContainText(live.steps[0]);
+    await expect(line).toHaveAttribute("data-progress-line", "working");
+    await expect(line).toContainText("0/2");
+    await expect(line).toContainText(live.steps[0]);
+    await line.getByRole("button", { expanded: false }).click();
+    await expect(line.getByRole("heading", { name: "에이전트의 계획 (0/2)" })).toBeVisible();
+    await expect(line.locator("[data-plan-item=in_progress]")).toContainText(live.steps[0]);
     expect(await fits(page)).toBe(true);
     await shot(page, `${size}-plan.png`);
     writeFileSync(join(live.directory, `${size}-planned.go`), "");
-    await expect(bar.getByRole("heading", { name: "에이전트의 계획 (2/2)" })).toBeVisible({ timeout: 30_000 });
-    // The user watched it end: it is over here, and no news in any list.
-    await expect(bar).toHaveAttribute("data-session-bar", "idle", { timeout: 30_000 });
+    await expect(line.getByRole("heading", { name: "에이전트의 계획 (2/2)" })).toBeVisible({ timeout: 30_000 });
+    // The user watched it end: it is over here, and no news in any list. What
+    // was opened stays; without it nothing stands above the composer at rest.
+    await expect(line).toHaveAttribute("data-progress-line", "idle", { timeout: 30_000 });
     await expect(page.locator('[role="tab"][aria-selected="true"]').getByTitle("쉬는 중, 마지막 실행 완료")).toBeVisible();
     await expect(pane.getByRole("button", { name: "계획을 2번 갱신하고 명령 1개를 실행했습니다" })).toBeVisible();
+    await line.getByRole("button", { expanded: true }).click();
+    await expect(line).toHaveCount(0);
     await overview();
     await expect(row(page.locator("[data-progress-group]"), planned)).toHaveCount(0);
 
     // Its agents work on, each with a line of its own; one press stops all.
-    ({ pane, bar } = await open(row(group("working"), agents), agents));
-    await expect(bar).toContainText("서브에이전트 2개 실행");
-    await bar.getByRole("button", { expanded: false }).click();
-    await expect(bar.locator("[data-progress-agent]")).toHaveCount(2);
-    await expect(bar.locator("[data-progress-agent]").first()).toContainText("실행 중");
-    await expect(bar.getByRole("button", { name: "Provider 관리에서 켜기" })).toBeVisible();
+    ({ pane, line } = await open(row(group("working"), agents), agents));
+    await expect(line).toContainText("서브에이전트 2개 실행");
+    await line.getByRole("button", { expanded: false }).click();
+    await expect(line.locator("[data-progress-agent]")).toHaveCount(2);
+    await expect(line.locator("[data-progress-agent]").first()).toContainText("실행 중");
+    await expect(line.getByRole("button", { name: "Provider 관리에서 켜기" })).toBeVisible();
     await shot(page, `${size}-agents.png`);
     await pane.getByRole("button", { name: "중단", exact: true }).click();
-    await expect(bar).toHaveAttribute("data-session-bar", "idle", { timeout: 30_000 });
-    await expect(bar.locator("[data-progress-agent]").first()).toContainText("중단됨");
+    await expect(line).toHaveAttribute("data-progress-line", "idle", { timeout: 30_000 });
+    await expect(line.locator("[data-progress-agent]").first()).toContainText("중단됨");
     await overview();
 
     // The question stands for the call that asks it. Its answer lets the run go on.
     await expect(group("reply").getByText(live.question)).toBeVisible();
     await page.goto(`${base}/?session=${encodeURIComponent(asking)}`);
     pane = page.locator(`[data-session-key="${asking}"]`);
-    bar = pane.locator("[data-session-bar]");
+    line = pane.locator("[data-progress-line]");
     await expect(pane.locator("[data-question-card]")).toContainText(live.question);
     await expect(pane.locator("[data-tool-card]")).toHaveCount(0);
-    await expect(bar).toContainText(`질문: ${live.question}`);
+    // The card says what is asked. The line says that the work waits for it.
+    await expect(line).toHaveAttribute("data-progress-line", "reply");
+    await expect(line).toContainText("응답을 기다리는 중");
+    await expect(line).not.toContainText(live.question);
     expect(await fits(page)).toBe(true);
     await shot(page, `${size}-question.png`);
     await pane.getByRole("button", { name: new RegExp(live.answer) }).first().click();
     await pane.getByRole("button", { name: "답변 보내기" }).click();
-    // At rest with nothing to say, the bar keeps no more than the changes to review.
-    await expect(bar.getByRole("status")).toHaveCount(0, { timeout: 30_000 });
+    await expect(line).toHaveCount(0, { timeout: 30_000 });
     await overview();
     await expect(group("reply")).toHaveCount(0);
 
@@ -163,7 +168,10 @@ for (const [size, viewport] of [
     await expect(row(group("failed"), refused)).toBeVisible();
     await shot(page, `${size}-ends.png`);
     for (const [id, key] of [["done", quiet], ["failed", refused]] as const) {
-      await open(row(group(id), key), key);
+      ({ line } = await open(row(group(id), key), key));
+      // Why a run failed stays in the conversation, also when it is no news any more.
+      if (id === "failed") await expect(line).toContainText(`실패: ${live.refusal}`);
+      else await expect(line).toHaveCount(0);
       await overview();
       await expect(row(group(id), key)).toHaveCount(0);
     }

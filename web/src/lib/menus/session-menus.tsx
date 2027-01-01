@@ -466,7 +466,7 @@ export function tabEntries(t: TabPlace, a: TabActions): MenuNode[] {
 /** What the conversation on screen is at. */
 export interface TitleState {
   planOpen: boolean;
-  /** What is still open on the user's own list. */
+  /** What is still to do, on the user's own list and in the agent's plan. */
   left: number;
   selecting: boolean;
   /** The Provider keeps the conversation as a tree. */

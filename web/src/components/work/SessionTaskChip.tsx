@@ -3,11 +3,10 @@ import { useSessionTasks, type ListedTask } from "../../store/work";
 import { finishTask } from "../../store/work-actions";
 import { ActionMenu } from "../../ui/action-menu";
 import { Button } from "../../ui/primitives";
+import { TITLE_CHIP } from "../title-chip";
 import { CriteriaCount, StatusMark } from "./parts";
 
 const openTask = ({ project, id }: ListedTask) => useUI.getState().openWork(undefined, { kind: "task", project, id });
-
-const CHIP = "touch-hit h-24px inline-flex items-center rounded-md border border-border text-12 text-text hover:bg-panel2 data-[state=open]:bg-panel2 cursor-pointer";
 
 /** The task a session was given: where it stands, the way to it, and 완료 when the user is to check it. */
 export function SessionTaskChip({ sessionKey }: { sessionKey: string }) {
@@ -15,7 +14,7 @@ export function SessionTaskChip({ sessionKey }: { sessionKey: string }) {
   if (!task) return null;
   return (
     <div data-session-task={task.number} className="flex items-center justify-end gap-1 max-md:gap-[12px] pointer-coarse:gap-[12px] min-w-0 max-w-[60%]">
-      <button type="button" title={`#${task.number} ${task.title}\n작업 열기`} onClick={() => openTask(task)} className={`${CHIP} min-w-0 gap-1.5 px-2`}>
+      <button type="button" title={`#${task.number} ${task.title}\n작업 열기`} onClick={() => openTask(task)} className={`${TITLE_CHIP} min-w-0 gap-1.5 px-2`}>
         <StatusMark status={task.status} size={13} />
         <span className="shrink-0 tabular-nums">#{task.number}</span>
         {/* A narrow pane has room for the number only. */}
@@ -27,7 +26,7 @@ export function SessionTaskChip({ sessionKey }: { sessionKey: string }) {
           header="이 세션이 맡은 다른 작업"
           items={others.map((t) => ({ id: `task-${t.number}`, label: `#${t.number} ${t.title}`, icon: <StatusMark status={t.status} size={13} />, onSelect: () => openTask(t) }))}
           trigger={
-            <button type="button" aria-label={`맡은 다른 작업 ${others.length}개`} title={`맡은 다른 작업 ${others.length}개`} className={`${CHIP} shrink-0 justify-center px-1.5 max-md:min-w-[32px] pointer-coarse:min-w-[32px] tabular-nums`}>
+            <button type="button" aria-label={`맡은 다른 작업 ${others.length}개`} title={`맡은 다른 작업 ${others.length}개`} className={`${TITLE_CHIP} shrink-0 justify-center px-1.5 max-md:min-w-[32px] pointer-coarse:min-w-[32px] tabular-nums`}>
               +{others.length}
             </button>
           }

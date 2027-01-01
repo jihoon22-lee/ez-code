@@ -31,6 +31,17 @@ it("asks GitHub once when it opens, and freshly when the user wants to know", as
   expect(asked().at(-1)).toBe("/api/workspaces/w/pull?fresh=1");
 });
 
+it("leads to the review of the work, and of what of it is not committed", async () => {
+  answers = daemon(flowOf({ changed: { files: 3 }, open: { files: 1 }, ahead: 2 }));
+  await render(<FlowCard workspace="w" session={session.key} />);
+  await vi.waitFor(() => expect(row("변경").textContent).toContain("파일 3개, 커밋 2개"));
+  const review = { kind: "review", workspace: "w", session: session.key };
+  await click(row("변경").querySelector("button")!);
+  expect(useUI.getState().flowDialog).toEqual({ ...review, since: "open" });
+  await click("검토");
+  expect(useUI.getState().flowDialog).toEqual(review);
+});
+
 it("leads from a failed CI check to the session, and offers no merge that GitHub refuses", async () => {
   answers = daemon(flowOf({ changed: { files: 1 }, ahead: 1 }), pullOf({ checks: "failed", merge: "blocked", runs: [ciOf("passed", "lint"), ciOf("failed", "test")] }));
   await render(<FlowCard workspace="w" session={session.key} />);

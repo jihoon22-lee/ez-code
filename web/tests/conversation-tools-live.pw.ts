@@ -135,7 +135,7 @@ test("스트림이 끊긴 동안 바뀐 Git 상태가 재연결 뒤 Git 도구�
   if (!(await tools.isVisible())) await page.getByRole("button", { name: "우측 도구", exact: true }).click();
   await tools.getByRole("tab", { name: "변경", exact: true }).click();
   await expect(tools.getByText("before.txt", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
-  await expect(pane.getByText("1개 파일 변경됨")).toBeVisible();
+  await expect(pane.locator("[data-change-chip]")).toHaveText("변경 1");
 
   const reconnected = page.waitForRequest((req) => {
     const url = new URL(req.url());
@@ -151,7 +151,7 @@ test("스트림이 끊긴 동안 바뀐 Git 상태가 재연결 뒤 Git 도구�
 
   // No refresh button is pressed.
   await expect(tools.getByText("while-away.txt", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
-  await expect(pane.getByText("2개 파일 변경됨")).toBeVisible({ timeout: 30_000 });
+  await expect(pane.locator("[data-change-chip]")).toHaveText("변경 2", { timeout: 30_000 });
   expect(complaints).toEqual([]);
 });
 

@@ -1,9 +1,9 @@
 // A workspace's Git status, read once for everything that shows it (the Git
-// panel, the review dialog, the file tree's change marks, the conversation's
-// change bar, the composer's @git-diff). All of them see a newer status when
+// panel, the review dialog, the file tree's change marks, the count in the
+// title line and at the tool's name, the composer's @git-diff). All of them see a newer status when
 // the Daemon reports a change in the workspace, and when the event stream
 // comes back after a break, during which such reports were missed.
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { api } from "../lib/api";
 import { createKeyedQuery, type QueryState } from "../lib/keyed-query";
 import { streamBus } from "./app-store";
@@ -48,4 +48,15 @@ export function useWorkspaceGit(workspace: string): QueryState<GitStatus> {
 export function changedPaths(status: GitStatus | undefined): string[] {
   if (!status) return [];
   return (status.changes ?? [...(status.staged ?? []), ...(status.unstaged ?? [])]).map((change) => change.path);
+}
+
+/** How many files have changed in a workspace, as "3" and as "3개"; nothing when none has. */
+export function useChangeCount(workspace: string): { count: string; says: string } | undefined {
+  const { data } = useWorkspaceGit(workspace);
+  return useMemo(() => {
+    const files = new Set(changedPaths(data)).size;
+    if (!data?.available || files === 0) return undefined;
+    const count = files.toLocaleString("ko-KR");
+    return data.truncated ? { count: `${count}+`, says: `${count}개 이상` } : { count, says: `${count}개` };
+  }, [data]);
 }

@@ -1,27 +1,22 @@
-// The line above the composer: what the session is at and what it changed.
-// Opened, it shows the whole plan, the agents that work for the session, what
-// runs in the background and the files it edited.
+// The line above the composer: how far the work of the session is. Opened, it
+// shows the whole plan, the agents that work for the session, what runs in the
+// background and the files it edited. At rest there is no line; the menu of
+// the title line opens the same.
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
-import { Check, ChevronDown, ChevronUp, FileDiff } from "lucide-react";
+import { Check, ChevronDown } from "lucide-react";
 import { api } from "../lib/api";
 import { createCoalescedTask, createThrottle } from "../lib/coalesce";
-import { atWork, besidePlan, durationText, isFileTool, toolWords } from "../lib/progress";
+import { agentsText, atWork, besidePlan, durationText, endedAt, failureText, isFileTool, lineShows, planLeft, runFailed, toolWords } from "../lib/progress";
 import { protocolOf } from "../lib/provider-protocols";
-import type { ProgressAgent, ProgressDetail, ProgressSummary, ProgressTool, Session } from "../lib/types";
+import type { ProgressAgent, ProgressDetail, ProgressPlan, ProgressSummary, ProgressTool, Session } from "../lib/types";
 import { cn } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
 import { useProgress } from "../store/progress";
 import { useLacksTodoTool } from "../store/session-lists";
 import { useUI } from "../store/ui-store";
-import { Elapsed } from "../ui/elapsed";
-import { DoingLine, outcomeText, PlanLine, ProgressDot, QuietNote, Remarks, stateLabel, StateTime, Target } from "./SessionProgress";
+import { Ago, Elapsed } from "../ui/elapsed";
+import { DoingLine, outcomeText, PlanLine, QuietNote, Remarks, stateLabel, StateTime, Target } from "./SessionProgress";
 import { AutoResumeSwitch, LimitLine } from "./SessionLimit";
-
-export interface WorkspaceChanges {
-  total: number;
-  staged: number;
-  branch?: string;
-}
 
 /** Files shown before "외 N개". */
 const FILES = 12;
@@ -43,128 +38,116 @@ function useDetail(session: Session, summary: ProgressSummary): ProgressDetail |
   return detail;
 }
 
-export function SessionBar({
+export function ProgressLine({
   session,
   open,
   onOpenChange,
-  changes,
-  onReview,
   children,
 }: {
   session: Session;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Uncommitted changes of the Workspace; none when there is nothing to review. */
-  changes?: WorkspaceChanges;
-  onReview: () => void;
   /** Below the agent's plan: the list the user keeps. */
   children?: ReactNode;
 }) {
   const summary = useProgress(session.key);
   const panel = useId();
-  const told = tells(summary);
-  const line = told || open || Boolean(changes);
+  const line = open || lineShows(summary);
   if (!line && summary.limit === undefined) return null;
   return (
-    <div className="max-w-3xl w-full mx-auto px-3 pt-1">
-      <div data-session-bar={summary.state} className="rounded-lg bg-panel border border-border text-[12px] overflow-hidden">
-        {summary.limit !== undefined && <LimitLine sessionKey={session.key} summary={{ ...summary, limit: summary.limit }} />}
-        {open && (
-          <div id={panel} className="max-h-[45dvh] overflow-y-auto px-3 py-2.5 space-y-3 border-b border-border">
-            <Panel session={session} summary={summary}>{children}</Panel>
-          </div>
-        )}
-        {line && (
-          <div className="flex items-stretch divide-x divide-border">
-            {(told || open) && (
-              <button
-                type="button"
-                aria-expanded={open}
-                aria-controls={open ? panel : undefined}
-                title={open ? "접기" : "계획과 자세한 진행 보기"}
-                onClick={() => onOpenChange(!open)}
-                className="flex-1 min-w-0 px-3 py-1.5 text-left cursor-pointer hover:bg-panel2/60 -outline-offset-2"
-              >
-                <Line summary={summary} open={open} />
-              </button>
-            )}
-            {changes && <ReviewButton changes={changes} alone={!told && !open} onReview={onReview} />}
-          </div>
-        )}
-      </div>
+    <div data-progress-line={summary.state} className="max-w-3xl w-full mx-auto px-3 pt-1 text-12">
+      {summary.limit !== undefined && <LimitLine sessionKey={session.key} summary={{ ...summary, limit: summary.limit }} />}
+      {open && (
+        <div id={panel} className="max-h-[45dvh] overflow-y-auto border-t border-border px-1.5 py-2.5 space-y-3">
+          <Panel session={session} summary={summary}>{children}</Panel>
+        </div>
+      )}
+      {line && (
+        <>
+          <span role="status" className="sr-only">{stateLabel(summary)}</span>
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={open ? panel : undefined}
+            title={open ? "접기" : "계획과 자세한 진행 보기"}
+            onClick={() => onOpenChange(!open)}
+            className="w-full min-h-24px max-md:min-h-32px pointer-coarse:min-h-32px px-1.5 flex items-center gap-3 rounded-md text-left text-dim hover:bg-panel2/60 cursor-pointer"
+          >
+            <span className="flex-1 min-w-0">
+              <Words summary={summary} />
+            </span>
+            <LineTime summary={summary} />
+            <ChevronDown size={14} className={cn("shrink-0", open && "rotate-180")} />
+          </button>
+        </>
+      )}
     </div>
   );
 }
 
-/** Whether the line has more to say than that the session is at rest. */
-function tells(s: ProgressSummary): boolean {
-  return s.state !== "idle" || Boolean(s.plan && s.plan.done < s.plan.total);
+/** The plan as far as it is the plan of what goes on now. */
+function planNow(s: ProgressSummary): ProgressPlan | undefined {
+  return besidePlan(s) || runFailed(s) || (!atWork(s) && s.state !== "reply" && planLeft(s) === 0) ? undefined : s.plan;
 }
 
-function Line({ summary, open }: { summary: ProgressSummary; open: boolean }) {
-  const rest = summary.state === "idle";
-  const sentence = outcomeText(summary);
-  // A plan that is done says nothing about a session at rest.
-  const plan = besidePlan(summary) || (rest && !tells(summary)) ? undefined : summary.plan;
-  const doing = atWork(summary) || summary.state === "waiting";
-  return (
-    <span className="flex flex-col gap-0.5">
-      <span className="flex items-center gap-2 min-w-0 min-h-5">
-        <ProgressDot summary={summary} />
-        <span role="status" className="shrink-0 font-semibold text-text">{rest && plan ? "남은 계획" : stateLabel(summary)}</span>
-        <span className="flex-1 min-w-0 flex text-text">
-          {sentence ? (
-            <span className="truncate">{sentence}</span>
-          ) : plan ? (
-            <PlanLine plan={plan} meter="w-12 @lg/pane:w-[72px]" />
-          ) : (
-            doing && <DoingLine summary={summary} className="text-dim" />
-          )}
-        </span>
-        {!rest && (
-          <span className="shrink-0 text-dim">
-            <StateTime summary={summary} />
-            {summary.state === "reply" && "째 기다림"}
-          </span>
-        )}
-        {open ? <ChevronDown size={14} className="shrink-0 text-dim" /> : <ChevronUp size={14} className="shrink-0 text-dim" />}
+function Words({ summary }: { summary: ProgressSummary }) {
+  if (runFailed(summary)) {
+    return (
+      <span className="flex items-center gap-2 min-w-0 text-text">
+        <span aria-hidden className="h-2 w-2 shrink-0 rounded-full bg-danger" />
+        <span className="truncate" title={summary.note?.text}>{summary.note?.text ? `실패: ${summary.note.text}` : failureText(summary)}</span>
       </span>
-      {doing && (
-        <span className="flex flex-wrap gap-x-3 pl-4 text-dim empty:hidden">
-          {plan && <DoingLine summary={summary} className="max-w-full" />}
+    );
+  }
+  const plan = planNow(summary);
+  const goesOn = atWork(summary) || summary.state === "waiting";
+  // That its agents work is said where there is room for it on every screen.
+  const agents = (plan || !goesOn) && summary.phase === "agents" ? agentsText(summary.agents) : "";
+  return (
+    <>
+      <span className="flex items-baseline gap-3 min-w-0">
+        {plan && <PlanLine plan={plan} bare className={cn("text-text", goesOn && "@lg/pane:max-w-[65%]")} />}
+        {goesOn ? (
+          !agents && (
+            // The step of the plan is what a narrow pane has room for.
+            <span className={cn("min-w-0", plan && "hidden @lg/pane:flex flex-1")}>
+              <DoingLine summary={summary} />
+            </span>
+          )
+        ) : (
+          !plan && <span className="truncate">{summary.state === "reply" ? "응답을 기다리는 중" : outcomeText(summary) || stateLabel(summary)}</span>
+        )}
+      </span>
+      {(goesOn || summary.state === "reply") && (
+        <span className="flex flex-wrap gap-x-3 pb-0.5 empty:hidden">
+          {agents && <span data-progress-remark="agents">{agents}</span>}
           {/* The prompts that wait are listed right below. */}
           <Remarks summary={summary} without="queued" />
           <QuietNote summary={summary} />
         </span>
       )}
-    </span>
+    </>
   );
 }
 
-function ReviewButton({ changes, alone, onReview }: { changes: WorkspaceChanges; alone: boolean; onReview: () => void }) {
+/** How long the work goes on, or the wait for an answer; of a run that failed, when that was. */
+function LineTime({ summary }: { summary: ProgressSummary }) {
+  if (runFailed(summary)) return endedAt(summary) ? <Ago at={endedAt(summary)} className="shrink-0 tabular-nums" /> : null;
+  // A command that runs on by itself has its time beside its name.
+  if (summary.state === "idle" || summary.wait?.kind === "job") return null;
   return (
-    <button
-      type="button"
-      onClick={onReview}
-      className={cn("flex items-center justify-between gap-2 px-3 py-1.5 cursor-pointer hover:bg-panel2/60 -outline-offset-2", alone ? "flex-1 min-w-0" : "shrink-0")}
-    >
-      <span className="flex items-center gap-2 min-w-0">
-        <FileDiff size={13} className="text-accent shrink-0" />
-        <span className="font-medium text-text tabular-nums whitespace-nowrap">
-          {changes.total}개<span className={cn(!alone && "sr-only @lg/pane:not-sr-only")}> 파일 변경됨</span>
-        </span>
-        {alone && changes.staged > 0 && <span className="text-dim tabular-nums whitespace-nowrap">스테이지 {changes.staged}</span>}
-        {alone && changes.branch && <span className="hidden @lg/pane:inline font-mono text-faint truncate">{changes.branch}</span>}
-      </span>
-      <span className={cn("font-medium text-accent shrink-0", !alone && "sr-only @lg/pane:not-sr-only")}>Diff 리뷰</span>
-    </button>
+    <span className="shrink-0">
+      <StateTime summary={summary} />
+      {summary.state === "reply" && planNow(summary) && "째 기다림"}
+    </span>
   );
 }
 
 function Panel({ session, summary, children }: { session: Session; summary: ProgressSummary; children?: ReactNode }) {
   const detail = useDetail(session, summary);
   const plan = (detail?.plan ?? []).filter((item) => item.status !== "cancelled");
-  const calls = detail && detail.calls.length > 1 ? detail.calls : [];
+  // The one call it is at is in the line already, unless that says how far the plan is.
+  const calls = detail && (detail.calls.length > 1 || planNow(summary)) ? detail.calls : [];
   const files = detail?.files ?? [];
   const planless = useLacksTodoTool(session.key);
   const tellsLimit = useAppStore((s) => protocolOf(s.providers.find((p) => p.id === session.provider)?.protocol).tellsLimit);

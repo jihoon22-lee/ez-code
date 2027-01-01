@@ -176,7 +176,7 @@ it("counts the changed files beside 변경, each once, and marks files that are 
   expect(described("변경")).toBe("바뀐 파일 2개");
   git = { available: true, changes: Array.from({ length: 2000 }, (_, i) => ({ path: String(i) })), truncated: true };
   await act(() => workspaceGit.reload("w"));
-  expect(described("변경")).toBe("바뀐 파일 2000개 이상");
+  expect(described("변경")).toBe("바뀐 파일 2,000개 이상");
   git = { available: true, changes: [] };
   await act(() => workspaceGit.reload("w"));
   expect(tab("변경").textContent).toBe("변경");

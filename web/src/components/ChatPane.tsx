@@ -59,7 +59,7 @@ import {
 } from "../lib/conversation-state";
 import { backgroundOffered, requestBackground, useSessionControls } from "../lib/session-controls";
 import { countRender } from "../lib/render-probe";
-import { useWorkspaceGit, workspaceGit } from "../store/workspace-git";
+import { workspaceGit } from "../store/workspace-git";
 import { createStepChoices } from "../lib/step-choices";
 import { answerAtWork, createListKeeper, createTurnGrouper, modelChanges, type GroupedTurn } from "../lib/turn-grouping";
 import { chipsByMessage, hasScopedSurfaces, type ScopedSurface } from "../lib/scoped-surfaces";
@@ -104,13 +104,13 @@ import { afterMenu } from "../ui/action-menu";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { Button } from "../ui/primitives";
 import { AttentionCard } from "./AttentionCard";
+import { ProgressLine } from "./ProgressLine";
 import { CardPlace, CardSightsContext, RequestJump } from "./RequestJump";
 import { CutRunNotice } from "./CutRunNotice";
 import { Composer } from "./Composer";
 import { SessionTreeModal } from "./modals/SessionTreeModal";
 import { MessageTurn } from "./MessageTurn";
 import { CompactionBanner, RetryIndicator } from "./SessionActivity";
-import { SessionBar, type WorkspaceChanges } from "./SessionBar";
 import { SessionChecklist, useChecklist } from "./SessionChecklist";
 import { SessionTitleBar } from "./SessionTitleBar";
 import type { ShellBackground } from "./ShellToolLive";
@@ -318,14 +318,6 @@ export function ChatPane({
   const [treeOpen, setTreeOpen] = useState(false);
   const [checkpoints, setCheckpoints] = useState<SessionCheckpoint[]>([]);
   const [restoreTarget, setRestoreTarget] = useState<{ id: string; label: string } | null>(null);
-  // The change bar reads the workspace's shared Git status, which follows
-  // changes in the workspace and a stream that came back on its own.
-  const git = useWorkspaceGit(session.workspace);
-  const changes = useMemo<WorkspaceChanges | undefined>(() => {
-    const staged = git.data?.staged?.length ?? 0;
-    const total = staged + (git.data?.unstaged?.length ?? 0);
-    return git.data?.available && total > 0 ? { total, staged, branch: git.data.branch } : undefined;
-  }, [git.data]);
 
   // In-chat search state (Cmd/Ctrl+F)
   const [searchOpen, setSearchOpen] = useState(false);
@@ -1779,15 +1771,9 @@ export function ChatPane({
         />
       )}
 
-      <SessionBar
-        session={session}
-        open={progressOpen}
-        onOpenChange={setProgressOpen}
-        changes={changes}
-        onReview={() => useUI.getState().setFlowDialog({ kind: "review", workspace: session.workspace, session: session.key, since: "open" })}
-      >
+      <ProgressLine session={session} open={progressOpen} onOpenChange={setProgressOpen}>
         <SessionChecklist {...checklist} />
-      </SessionBar>
+      </ProgressLine>
 
       {/* Composer */}
       <div className="max-w-3xl w-full mx-auto">

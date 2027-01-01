@@ -70,12 +70,12 @@ for (const [size, viewport] of [
       await page.goto(`${base}/?session=${encodeURIComponent(key)}`);
       const pane = page.locator(`[data-session-key="${key}"]`);
       await expect(pane).toBeVisible();
-      return { pane, bar: pane.locator("[data-session-bar]"), composer: pane.getByRole("textbox").last() };
+      return { pane, line: pane.locator("[data-progress-line]"), composer: pane.getByRole("textbox").last() };
     };
 
     // Its plan and what it asks before it changes a file. During a run it takes nothing more.
     const work = await open(await start("제한 시간 바꾸기", "work 제한 시간을 30초로 바꿔 주세요"));
-    await expect(work.bar).toHaveAttribute("data-session-bar", "reply", { timeout: 30_000 });
+    await expect(work.line).toHaveAttribute("data-progress-line", "reply", { timeout: 30_000 });
     await expect(work.pane).toContainText("+timeout=30");
     await expect(work.pane).toContainText("CLI 규칙으로 허용 → CLI의 ‘Always allow edits in");
     await expect(work.pane).toContainText("이 CLI는 실행 중에 지시를 더 받지 않습니다");
@@ -107,7 +107,7 @@ for (const [size, viewport] of [
 
     // What is written during a run waits for its end, here the user's stop.
     const wait = await open(await start("로그 보기", "wait 로그를 지켜봐 주세요"));
-    await expect(wait.bar).toHaveAttribute("data-session-bar", "working", { timeout: 30_000 });
+    await expect(wait.line).toHaveAttribute("data-progress-line", "working", { timeout: 30_000 });
     await wait.composer.fill("안녕하세요");
     await wait.composer.press("Enter");
     await expect(wait.pane.locator("[data-queue-phase]")).toContainText("안녕하세요");

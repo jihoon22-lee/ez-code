@@ -64,7 +64,7 @@ function measure() {
   // often it says so; one that has no name here counts under its landmark.
   const parts: [name: string, selector: string][] = [
     ["세션 줄", "[data-sidebar-session]"], ["왼쪽 상태 칸", "#left-sidebar"], ["탭", "[role=tablist]"], ["승인 카드", "[data-approval-card]"],
-    ["명령 카드", "[data-tool-card]"], ["승인 카드", "article"], ["입력창 위 줄", "[data-session-bar]"], ["제목 줄", "[data-session-key]"],
+    ["명령 카드", "[data-tool-card]"], ["승인 카드", "article"], ["입력창 위 줄", "[data-progress-line]"], ["제목 줄", "[data-session-key]"],
     ["위쪽 줄", "header"], ["아래 메뉴", "nav"],
   ];
   const places = new Set<string>();

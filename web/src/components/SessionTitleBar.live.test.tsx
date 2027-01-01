@@ -9,6 +9,7 @@ import type { Session } from "../lib/types";
 import { baseTask } from "../lib/wire-fixtures";
 import type { TaskRow } from "../lib/work";
 import { useAppStore } from "../store/app-store";
+import { progressArrived } from "../store/progress";
 import { useToasts } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
 import { reloadWork, taskArrived } from "../store/work";
@@ -159,6 +160,9 @@ it("offers the tree where the Provider keeps one, and says what the plan and the
   expect((await labels()).slice(1, 3)).toEqual(["계획 접기", "메시지 선택 끝내기"]);
   await render(<SessionTitleBar session={session} planOpen={false} left={2} selecting={false} conversation={conversation} menuButton={at} />);
   expect((await labels())[1]).toBe("계획 보기 (2개 남음)");
+  // What its agent has left to do is in the same panel.
+  await act(async () => progressArrived(session.key, { state: "idle", outcome: "interrupted", plan: { done: 2, total: 5, next: "문서 고치기" } }));
+  expect((await labels())[1]).toBe("계획 보기 (5개 남음)");
 });
 
 /** The panes with their tabs, and the dialogs, which the shell keeps. */

@@ -1,20 +1,23 @@
-// The line below the tabs: where the session works, the task it was given and
-// its menu. On top of that menu stands what it does with the conversation
+// The line below the tabs: where the session works, the task it was given, what
+// has changed there and its menu. On top of that menu stands what it does with the conversation
 // below; the rest is the menu the session has everywhere.
 import { Fragment, memo, useMemo, useRef, useState, type FormEvent, type RefObject } from "react";
 import { Check, MoreHorizontal, PanelRight } from "lucide-react";
 import { buildSessionMenu, titleEntries, type TitleActions } from "../lib/menus/session-menus";
+import { planLeft } from "../lib/progress";
 import { protocolOf } from "../lib/provider-protocols";
 import { isImeEnter } from "../lib/shortcuts";
 import type { Session } from "../lib/types";
 import { cn, sessionPlace } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
+import { progressOf } from "../store/progress";
 import { renameSession } from "../store/session-actions";
 import { sessionMenuActions, sessionMenuState } from "../store/session-menu";
 import { useUI } from "../store/ui-store";
 import { ActionMenu, afterMenu } from "../ui/action-menu";
 import { Button } from "../ui/primitives";
 import { useIsDesktop } from "../ui/use-is-desktop";
+import { ChangeChip } from "./flow/ChangeChip";
 import { useSessionGrants } from "./ProjectBoundary";
 import { SessionFacts, UNTITLED } from "./SessionRow";
 import { SessionTaskChip } from "./work/SessionTaskChip";
@@ -63,7 +66,7 @@ export const SessionTitleBar = memo(function SessionTitleBar({
       state,
       // The name is changed in this line, not in a dialog.
       { ...sessionMenuActions(session.key, "tab"), rename: afterMenu(() => useUI.getState().startRename(session.key)) },
-      titleEntries({ planOpen, left, selecting, tree, grants: grants.count }, { ...conversation, grants: grants.show }),
+      titleEntries({ planOpen, left: left + planLeft(progressOf(session.key)), selecting, tree, grants: grants.count }, { ...conversation, grants: grants.show }),
     );
   };
 
@@ -76,6 +79,7 @@ export const SessionTitleBar = memo(function SessionTitleBar({
           <Place session={session} />
           <span className="flex-1" />
           <SessionTaskChip sessionKey={session.key} />
+          <ChangeChip session={session} />
         </>
       )}
       <ActionMenu

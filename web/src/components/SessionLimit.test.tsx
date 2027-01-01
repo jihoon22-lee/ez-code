@@ -8,7 +8,7 @@ import { whenText } from "../lib/progress";
 import { useAppStore } from "../store/app-store";
 import { progressArrived, useProgress } from "../store/progress";
 import { useToasts } from "../store/toast-store";
-import { SessionBar } from "./SessionBar";
+import { ProgressLine } from "./ProgressLine";
 
 const path = `/api/sessions/${encodeURIComponent(session.key)}/resume`;
 let limit: number;
@@ -37,7 +37,7 @@ function plan() {
 }
 const Bar = () => {
   useProgress(session.key);
-  return <SessionBar session={session} open={false} onOpenChange={() => {}} onReview={() => {}} />;
+  return <ProgressLine session={session} open={false} onOpenChange={() => {}} />;
 };
 const line = () => get("[data-session-limit]");
 
