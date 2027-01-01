@@ -193,12 +193,20 @@ test("입력창은 120px을 넘지 않고, 글자판이 올라와도 승인 카�
   expect((await box(composer)).height).toBeLessThanOrEqual(120);
 
   // The keyboard takes the lower part of the screen; the app gets what is left.
+  // On a slow phone the card is below the view for some frames until the
+  // conversation is at its end again. It is not made anew for that: what the
+  // user opened in it would be closed.
   const low = { width: PHONE.width, height: 480 };
+  const card = (await page.locator("[data-approval-card]").elementHandle())!;
+  const phone = await page.context().newCDPSession(page);
+  await phone.send("Emulation.setCPUThrottlingRate", { rate: 6 });
   await field.tap();
   await page.setViewportSize(low);
   await expect(field).toBeFocused();
   await expect.poll(() => inView(allow, low.height)).toBe(true);
   expect(await inView(composer, low.height)).toBe(true);
+  expect(await card.evaluate((el) => el.isConnected)).toBe(true);
+  await phone.send("Emulation.setCPUThrottlingRate", { rate: 1 });
 
   // A long text scrolls in the field. What sends it stays where it can be pressed.
   await field.fill(Array.from({ length: 40 }, (_, i) => `${i + 1}번째 줄입니다.`).join("\n"));

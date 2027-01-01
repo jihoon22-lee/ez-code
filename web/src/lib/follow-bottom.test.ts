@@ -7,6 +7,7 @@ import {
   readerIsScrolling,
   readerScrollInput,
   createTranscriptFollow,
+  transcriptRange,
 } from "./follow-bottom";
 
 class StubObserver {
@@ -265,6 +266,34 @@ const at = (top: number, prevTop: number, extra: { pinned?: boolean; reader?: bo
     gap: (extra.scrollHeight ?? 1000) - top - 400,
     reader: extra.reader ?? false,
   });
+
+describe("transcriptRange", () => {
+  const drawn = (pinned: boolean, startIndex: number, endIndex: number, tail = 8) => {
+    const rows = transcriptRange(tail, { pinned })({ startIndex, endIndex, overscan: 1, count: 100 });
+    return [rows[0], rows.at(-1), rows.length];
+  };
+
+  it("draws the recent turns at the end, and one neighbour on either side elsewhere", () => {
+    expect(drawn(true, 96, 99)).toEqual([88, 99, 12]);
+    expect(drawn(false, 96, 99)).toEqual([88, 99, 12]);
+    expect(drawn(true, 96, 99, 2)).toEqual([94, 99, 6]);
+    expect(drawn(false, 40, 43)).toEqual([39, 44, 6]);
+  });
+
+  it("keeps the turns at the end while the view is about to go there", () => {
+    // The view got lower, or two messages came: the end is out of view until the follower has scrolled.
+    expect(drawn(true, 95, 97)).toEqual([87, 99, 13]);
+    expect(drawn(true, 96, 97, 2)).toEqual([94, 99, 6]);
+  });
+
+  it("does not keep them for a reader who scrolled up", () => {
+    expect(drawn(false, 95, 97)).toEqual([94, 98, 5]);
+  });
+
+  it("does not draw more at the start of a long conversation that is being opened", () => {
+    expect(drawn(true, 0, 4)).toEqual([0, 5, 6]);
+  });
+});
 
 describe("followAfterScroll", () => {
   it("a reader's small scroll up during streaming detaches", () => {
