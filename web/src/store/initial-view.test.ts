@@ -1,12 +1,19 @@
 // @vitest-environment happy-dom
 import { beforeEach, expect, it, vi } from "vitest";
 import { componentFixture, pending, project, provider, session } from "../../tests/component-fixture";
-import { captureSessionLink } from "../lib/session-link";
 import type { StateSnapshot } from "../lib/types";
 import { useAppStore } from "./app-store";
 import { startInitialView } from "./initial-view";
+import { parseRoute } from "./route";
 import { statusSurface } from "./scoped-surfaces";
 import { useUI } from "./ui-store";
+
+// The history itself has its own tests (navigation.test.ts). Here: when it starts, and on which screen.
+const startedOn = vi.hoisted(() => [] as string[]);
+vi.mock("./navigation", async (original) => ({
+  ...(await original<typeof import("./navigation")>()),
+  startNavigation: () => startedOn.push(useUI.getState().mainView),
+}));
 
 const child = { ...session, native: "child", key: "fixture~child", parentNative: session.native };
 const snapshot: StateSnapshot = {
@@ -25,17 +32,19 @@ beforeEach(() => {
   useAppStore.setState({ authState: "checking", sessions: [], sessionsByKey: {}, projects: [] });
   useUI.setState({ mainView: "overview" });
   load.mockClear();
+  startedOn.length = 0;
   read = () => snapshot;
 });
+const asked = (query: string) => parseRoute("http://localhost/" + query);
 
 it("warms only local workspace code until authentication and resolves a link once in its parent's tab", async () => {
-  captureSessionLink({ href: "http://localhost/?session=" + child.key }, { state: null, replaceState: vi.fn() });
   read = () => new Response(null, { status: 401 });
-  await startInitialView(load);
+  await startInitialView(load, asked("?session=" + child.key));
   expect(load).toHaveBeenCalledOnce();
   expect(useAppStore.getState().authState).toBe("unauthenticated");
   expect(calls.map((r) => r.url)).toEqual(["/api/state"]);
   expect(useUI.getState().mainView).toBe("overview");
+  expect(startedOn).toEqual([]);
   read = () => snapshot;
   await useAppStore.getState().bootstrap();
   const { layout, mainView } = useUI.getState();
@@ -46,6 +55,22 @@ it("warms only local workspace code until authentication and resolves a link onc
   useUI.getState().openOverview();
   await useAppStore.getState().bootstrap();
   expect(useUI.getState().mainView).toBe("overview");
+  expect(startedOn).toEqual(["session"]);
+});
+
+it("opens the screen of the address instead of the stored session, and only that", async () => {
+  useUI.getState().openSession(session.key);
+  await startInitialView(load, asked("?view=work&tab=calendar"));
+  expect(useUI.getState()).toMatchObject({ mainView: "work", workTab: "calendar" });
+  expect(load).not.toHaveBeenCalled();
+  expect(startedOn).toEqual(["work"]);
+});
+
+it("keeps the stored screen for an address that names none", async () => {
+  useUI.getState().openSession(session.key);
+  await startInitialView(load, asked("?view=later&x=1"));
+  expect(useUI.getState().mainView).toBe("session");
+  expect(startedOn).toEqual(["session"]);
 });
 
 it("shares the first overview request with the status card and never reads a disabled feature", async () => {

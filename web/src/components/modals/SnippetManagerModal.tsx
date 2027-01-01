@@ -13,7 +13,7 @@ import {
 import { reloadSnippets, useSnippets } from "../../store/snippets";
 import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
-import { keepOpenForToast } from "../../ui/dialog";
+import { DialogRoot, keepOpenForToast } from "../../ui/dialog";
 
 export function SnippetManagerModal() {
   const open = useUI((s) => s.snippetsOpen);
@@ -101,7 +101,7 @@ export function SnippetManagerModal() {
   }
 
   return (
-    <DialogPrimitive.Root
+    <DialogRoot
       open={open}
       onOpenChange={(next) => {
         if (!next) resetForm();
@@ -276,6 +276,6 @@ export function SnippetManagerModal() {
           </div>
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
-    </DialogPrimitive.Root>
+    </DialogRoot>
   );
 }

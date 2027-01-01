@@ -31,6 +31,7 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { useToolsWorkspace } from "../store/use-tools-workspace";
 import { useChangeCount } from "../store/workspace-git";
 import { useIsDesktop } from "../ui/use-is-desktop";
+import { useCover } from "../ui/covers";
 import { closesOverlay, keepTabInside, useOverlayFocus } from "../ui/overlay";
 import { DashboardView } from "./DashboardView";
 import { DraftSessionPane } from "./DraftSessionPane";
@@ -309,11 +310,14 @@ export function AppShell() {
   }, [mobileToolsOpen]);
 
   // The phone's drawer and tools sheet are dialogs: focus goes in when one
-  // opens and back to the control that opened it when it closes.
+  // opens and back to the control that opened it when it closes. Going back
+  // closes them before it leaves the screen.
   const drawerRef = useRef<HTMLDivElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
   useOverlayFocus(!isDesktop && mobileNavOpen, drawerRef);
   useOverlayFocus(!isDesktop && mobileToolsOpen, sheetRef);
+  useCover(!isDesktop && mobileNavOpen, () => setMobileNavOpen(false));
+  useCover(!isDesktop && mobileToolsOpen, () => setMobileToolsOpen(false));
 
   const showRightSidebarAvailable = mainView !== "providers" && projects.length > 0;
   const showDesktopRightSidebar = rightSidebarOpen && showRightSidebarAvailable;

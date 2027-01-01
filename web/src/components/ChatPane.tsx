@@ -102,6 +102,7 @@ import { toast, useToasts } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
 import { afterMenu } from "../ui/action-menu";
 import { ConfirmDialog } from "../ui/confirm-dialog";
+import { DialogRoot } from "../ui/dialog";
 import { Button } from "../ui/primitives";
 import { AttentionCard } from "./AttentionCard";
 import { ProgressLine } from "./ProgressLine";
@@ -1822,7 +1823,7 @@ function ImageLightbox({
   onClosed: () => void;
 }) {
   return (
-    <DialogPrimitive.Root open={Boolean(image)} onOpenChange={(open) => { if (!open) onClose(); }}>
+    <DialogRoot open={Boolean(image)} onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="ez-modal-overlay fixed inset-0 z-50 bg-scrim" />
         <DialogPrimitive.Content
@@ -1852,7 +1853,7 @@ function ImageLightbox({
           )}
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
-    </DialogPrimitive.Root>
+    </DialogRoot>
   );
 }
 

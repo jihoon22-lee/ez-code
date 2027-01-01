@@ -12,6 +12,7 @@ import { useAppStore } from "./app-store";
 import { readMemory, writeMemory } from "./composer-memory";
 import { launchDraft, type DraftLaunch, type DraftLaunchDeps } from "./draft-launch";
 import { followHeldRequest, retainInactiveFirstPrompt } from "./held-requests";
+import { replacing } from "./navigation";
 import { beginPrompt, submitPrompt, wasResolved } from "./pending-prompts";
 import { toast } from "./toast-store";
 import { restoreInactiveDraft } from "./ui/drafts";
@@ -93,7 +94,7 @@ function launchDeps(draftKey: string, start: Start, here: () => boolean): DraftL
     openSession: (key) => {
       const show = () => useUI.getState().openSession(key);
       // Whoever looks at something else by now is told, not taken away from it.
-      if (here()) show();
+      if (here()) replacing(show);
       else toast("새 세션을 만들었습니다", "success", useAppStore.getState().sessionsByKey[key]?.title, { label: "세션 열기", run: show });
     },
     holdPrompt: (key, held, pendingKey) => {
