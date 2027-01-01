@@ -1,6 +1,7 @@
 package ade
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -522,11 +523,14 @@ func TestUsageCoverageOfOneSession(t *testing.T) {
 		// Not nested there: put away, and in another folder.
 		{Native: "ses_put", ParentNative: "ses_child", Workspace: "ws-one", Archived: true},
 		{Native: "ses_far", ParentNative: "ses_child", Workspace: "ws-two"},
+		// Its folder went to another Project, which the row of the first does not say yet.
+		{Native: "ses_left", Project: "other", Workspace: "ws-one"},
+		{Native: "ses_moved", ParentNative: "ses_left", Workspace: "ws-one"},
 		// Each says that the other sent it.
 		{Native: "ses_a", ParentNative: "ses_b", Workspace: "ws-one"},
 		{Native: "ses_b", ParentNative: "ses_a", Workspace: "ws-one"},
 	} {
-		row.Key, row.Provider, row.Project = "provider~"+row.Native, "provider", "one"
+		row.Key, row.Provider, row.Project = "provider~"+row.Native, "provider", cmp.Or(row.Project, "one")
 		s.sessions[row.Key] = row
 	}
 	one := s.projects["one"]
@@ -534,7 +538,7 @@ func TestUsageCoverageOfOneSession(t *testing.T) {
 	s.projects["one"] = one
 	rows := []Session{s.sessions["provider~ses_one"], s.sessions["provider~ses_child"], s.sessions["provider~ses_other"]}
 	s.mu.Unlock()
-	for session, want := range map[string]int{"ses_one": 3, "ses_child": 2, "ses_new": 1, "ses_a": 2, "ses_none": 0} {
+	for session, want := range map[string]int{"ses_one": 3, "ses_child": 2, "ses_new": 1, "ses_a": 2, "ses_left": 0, "ses_moved": 1, "ses_none": 0} {
 		if c := coverage(session); c.SessionsTotal != want {
 			t.Errorf("%s with its sub-agents: %+v, want %d", session, c, want)
 		}

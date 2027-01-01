@@ -307,7 +307,7 @@ func (v *usageView) family(session string, counted map[string]string, live map[s
 	for key := range counted {
 		row := live[key]
 		parentKey := row.Provider + "~" + row.ParentNative
-		if parent, ok := live[parentKey]; ok && parent.Workspace == row.Workspace && parent.Archived == row.Archived {
+		if parent, ok := live[parentKey]; ok && parent.Project == row.Project && parent.Workspace == row.Workspace && parent.Archived == row.Archived {
 			children[parentKey] = append(children[parentKey], key)
 		}
 	}
