@@ -382,6 +382,8 @@ for (const [size, viewport] of [
     await expect(away).toContainText("Worktree를 정리했습니다.", slow);
     await close(away);
     await expect(chip).toHaveCount(0);
+    // The session went with its Worktree. The tools stay with the project and show what it was made from.
+    await expect(page.locator("[data-tools-place]")).toContainText(`main · line-${size}`);
     await look("22-away");
   });
 }

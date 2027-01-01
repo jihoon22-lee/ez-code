@@ -6,10 +6,18 @@
 // In order: a project or workspace a sidebar menu pointed the tools at (it
 // holds while the same session stays focused), the worktree picked by hand in
 // the tools header for the focused session, the focused session's own
-// workspace, the worktree last picked for the project, the first one.
+// workspace. A screen without a session leaves the tools where they were: a
+// session that goes with its Worktree must not turn them to another project.
+// Then the worktree last picked for the project, the first one.
 
 import { activeToolsScope, type ToolsScope } from "./tools-scope";
 import type { Project, Session, Workspace } from "./types";
+
+/** A workspace the tools show, with its project. */
+export interface ToolsPlace {
+  projectId: string;
+  workspaceId: string;
+}
 
 export interface ToolsWorkspaceInput {
   projects: Project[];
@@ -22,6 +30,8 @@ export interface ToolsWorkspaceInput {
   picked: Record<string, string>;
   /** The worktree last picked for each project (kept across reloads). */
   workspaceByProject: Record<string, string>;
+  /** Where the tools were last; null on a page that has just been opened. */
+  last?: ToolsPlace | null;
 }
 
 export interface ToolsWorkspace {
@@ -41,14 +51,15 @@ export function toolsPickKey(projectId: string, sessionKey: string): string {
 }
 
 export function resolveToolsWorkspace(input: ToolsWorkspaceInput): ToolsWorkspace {
-  const { projects, session } = input;
+  const { projects, session, last } = input;
   const scope = activeToolsScope(input.toolsScope, input.focusedKey);
   const scoped = scope ? projects.find((p) => p.id === scope.projectId) : undefined;
-  const project = scoped ?? (session ? projects.find((p) => p.id === session.project) : projects[0]);
+  const project = scoped ?? (session ? projects.find((p) => p.id === session.project) : (projects.find((p) => p.id === last?.projectId) ?? projects[0]));
   if (!project) return {};
   const own = (id: string | undefined) => (id ? project.workspaces.find((w) => w.id === id) : undefined);
   const workspace =
     (scoped && scope ? own(scope.workspaceId) : undefined) ??
+    (session ? undefined : own(last?.workspaceId)) ??
     own(input.picked[toolsPickKey(project.id, session?.key ?? "")]) ??
     (session && session.project === project.id
       ? (own(session.workspace) ?? project.workspaces[0])

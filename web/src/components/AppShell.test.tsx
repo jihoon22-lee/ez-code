@@ -2,6 +2,7 @@
 import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { componentFixture, input, key, project, session } from "../../tests/component-fixture";
+import { sessionState } from "../../tests/session-state";
 import { useAppStore, connectEventStream, disconnectEventStream } from "../store/app-store";
 import { useUI } from "../store/ui-store";
 import { workspaceGit, type GitChange } from "../store/workspace-git";
@@ -75,6 +76,30 @@ it("restores a session and returns to the overview without changing the user's s
   expect(useUI.getState().mainView).toBe("draft");
   await click("전체 프로젝트로 이동");
   expect(document.title).toBe("ez-code");
+});
+
+it("keeps the tools in the project when a session goes with its worktree, and on a screen without a session", async () => {
+  const made = { id: "t", directory: "/trees/pay", branch: "task/1" };
+  const pay = { ...project, id: "pay", name: "결제", directory: "/pay", workspaces: [{ id: "m", directory: "/pay", branch: "main" }, made] } as typeof project;
+  const here = { ...session, project: "pay", workspace: made.id };
+  const place = () => get("[data-tools-place]");
+  useAppStore.setState({ projects: [project, pay], ...sessionState([here]) });
+  useUI.setState({ rightSidebarOpen: true, rightTab: "git" });
+  useUI.getState().openSession(here.key);
+  await render(<AppShell />);
+  await settle();
+  expect(place().querySelector("select")?.value).toBe(made.id);
+  await click("전체 프로젝트로 이동");
+  expect(place().textContent).toContain("결제");
+  expect(place().querySelector("select")?.value).toBe(made.id);
+  act(() => useUI.getState().openSession(here.key));
+  // The session is told of first, then the worktree.
+  act(() => useAppStore.getState().removeSessionLocal(here.key));
+  expect(useUI.getState().mainView).toBe("overview");
+  expect(place().querySelector("select")?.value).toBe(made.id);
+  act(() => useAppStore.setState({ projects: [project, { ...pay, workspaces: [pay.workspaces[0]] }] }));
+  await settle();
+  expect(place().textContent).toBe("결제main · pay");
 });
 
 it("keeps shell shortcuts away from a focused terminal and discards an obsolete tools scope", async () => {

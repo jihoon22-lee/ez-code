@@ -293,7 +293,13 @@ export function AppShell() {
   useEffect(() => {
     if (rawToolsScope && !scopeValid) clearToolsScope();
   }, [rawToolsScope, scopeValid, clearToolsScope]);
-  const focusedWorkspaceId = useToolsWorkspace().workspace?.id ?? "";
+  const { project: toolsProject, workspace: toolsWorkspace } = useToolsWorkspace();
+  const focusedWorkspaceId = toolsWorkspace?.id ?? "";
+  const toolsProjectId = toolsProject?.id ?? "";
+  const toolsWere = useUI((s) => s.toolsWere);
+  useEffect(() => {
+    if (toolsProjectId && focusedWorkspaceId) toolsWere(toolsProjectId, focusedWorkspaceId);
+  }, [toolsProjectId, focusedWorkspaceId, toolsWere]);
   const quoteSessionKey = useAppStore((s) => (s.sessionsByKey[focusedKey]?.workspace === focusedWorkspaceId ? focusedKey : undefined));
 
   // Preserve mobile RightSidebar state once opened instead of unmounting terminals/files on close

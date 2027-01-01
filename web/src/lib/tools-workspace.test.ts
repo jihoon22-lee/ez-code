@@ -45,6 +45,19 @@ describe("resolveToolsWorkspace", () => {
     expect(shown({ session: onA, workspaceByProject: { p1: "b" } })).toEqual(["p1", "a"]);
   });
 
+  it("without a focused session stays where the tools were, and in that project when the worktree is gone", () => {
+    const last = { projectId: "p2", workspaceId: "c" };
+    expect(shown({ last })).toEqual(["p2", "c"]);
+    expect(shown({ last: { projectId: "p1", workspaceId: "b" } })).toEqual(["p1", "b"]);
+    // The worktree was put away, and the session that worked in it went with it.
+    expect(shown({ last: { projectId: "p2", workspaceId: "gone" }, workspaceByProject: { p2: "gone" } })).toEqual(["p2", "c"]);
+    // So was the project: nothing but the first one is left to show.
+    expect(shown({ last: { projectId: "gone", workspaceId: "c" } })).toEqual(["p1", "a"]);
+    // A session and a menu say where; what was before them does not matter.
+    expect(shown({ session: onA, last })).toEqual(["p1", "a"]);
+    expect(shown({ last, toolsScope: { projectId: "p1", workspaceId: "b", forKey: "" } })).toEqual(["p1", "b"]);
+  });
+
   it("goes where a sidebar menu pointed the tools, while the same session stays focused", () => {
     const toolsScope = { projectId: "p2", workspaceId: "c", forKey: onA.key };
     expect(shown({ session: onA, toolsScope })).toEqual(["p2", "c"]);
