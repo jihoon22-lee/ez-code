@@ -147,15 +147,14 @@ func (s *State) readSavedGrants(ctx context.Context, p *Provider) error {
 		if scoped.configUntrusted() {
 			continue // not asked about until the user accepts its config
 		}
-		raw, err := scoped.call(ctx, http.MethodGet, "/api/permission/saved?location%5Bdirectory%5D="+url.QueryEscape(at.ws.Directory), nil)
+		saved, err := savedPermissions(ctx, scoped, at.ws.Directory)
 		if err != nil {
 			s.savedGrants.mu.Lock()
 			delete(s.savedGrants.read, p.ID)
 			s.savedGrants.mu.Unlock()
 			return err
 		}
-		for _, item := range rows(scoped.unwrap(raw)) {
-			g := object(item)
+		for _, g := range saved {
 			id, action, resource := str(g["id"]), str(g["action"]), str(g["resource"])
 			if id == "" || action != "external_directory" {
 				continue

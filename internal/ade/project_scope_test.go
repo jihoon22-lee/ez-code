@@ -58,10 +58,12 @@ type scopeNative struct {
 	// forkMetadata makes a fork copy the source's metadata too, its marker
 	// with it, as the pinned versions do (scripts/project-scope-test.py).
 	forkMetadata bool
-	// saved are OpenCode's saved grants, listed at every location; deleted
-	// the IDs removed.
-	saved   []obj
-	deleted []string
+	// saved are OpenCode's saved grants, listed at every location, or only at
+	// the folder "at"; deleted the IDs removed, and deletedAt the folders they
+	// were removed at.
+	saved     []obj
+	deleted   []string
+	deletedAt []string
 }
 
 func (n *scopeNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -117,13 +119,15 @@ func (n *scopeNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/api/permission/saved" && r.Method == http.MethodGet {
 		listed := []any{}
 		for _, grant := range n.saved {
-			listed = append(listed, copyOf(grant))
+			if at := grant["at"]; at == nil || at == r.URL.Query().Get("location[directory]") {
+				listed = append(listed, copyOf(grant))
+			}
 		}
 		reply(listed)
 		return
 	}
 	if id, ok := strings.CutPrefix(r.URL.Path, "/api/permission/saved/"); ok && r.Method == http.MethodDelete {
-		n.deleted = append(n.deleted, id)
+		n.deleted, n.deletedAt = append(n.deleted, id), append(n.deletedAt, r.URL.Query().Get("location[directory]"))
 		n.saved = slices.DeleteFunc(n.saved, func(grant obj) bool { return grant["id"] == id })
 		w.WriteHeader(http.StatusNoContent)
 		return

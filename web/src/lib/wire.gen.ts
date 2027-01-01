@@ -571,6 +571,46 @@ export interface ProjectAuto {
   }[];
 }
 
+/** savedGrant is one saved grant that opens the boundary. */
+export interface SavedGrant {
+  id: string;
+  provider: string;
+  /**
+   * Project and Workspace are where it was found: the sessions there are
+   * the ones it opens the boundary for. Opens names the other Projects.
+   */
+  project: string;
+  workspace: string;
+  action: string;
+  resource: string;
+  opens: string[];
+  found: number;
+  removed?: number;
+}
+
+/** savedAnswer is one answer "always" as the Provider keeps it. */
+export interface SavedAnswer {
+  id: string;
+  provider: string;
+  /**
+   * Action is what it allows, as its tool is called, and Resource the
+   * pattern of the commands, files or addresses.
+   */
+  action: string;
+  resource: string;
+  /** Opens names the other Projects whose folders it reaches although they are not allowed. */
+  opens: string[];
+}
+
+/** savedAnswers is what the user answered "always" to in a Project. */
+export interface SavedAnswers {
+  saved: SavedAnswer[];
+  /** Removed are the ones the Daemon took away by itself since it started. */
+  removed: SavedGrant[];
+  /** Unread are the Providers that were not asked or did not answer. */
+  unread: string[];
+}
+
 /** attentionCall is the use of a tool that a request is about. */
 export interface AttentionCall {
   tool: string;
