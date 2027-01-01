@@ -12,7 +12,8 @@ export async function showPart(page: Page, name: string) {
   const shown = settings(page);
   await expect(shown).toBeVisible({ timeout: 30_000 });
   const names = shown.getByRole("navigation", { name: / 목록$/ });
-  if (!(await names.isVisible())) await shown.getByRole("button", { name: / 목록$/ }).click();
+  // The button that leads back to the names stands first.
+  if (!(await names.isVisible())) await shown.getByRole("button", { name: / 목록$/ }).first().click();
   const part = names.getByRole("button", { name: new RegExp(`^${name}`) });
   const id = await part.getAttribute("data-part");
   await part.click();

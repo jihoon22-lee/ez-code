@@ -17,9 +17,9 @@ export type SettingsDraft = { changes: Values; expected: Values };
 export const emptySettings: SettingsDraft = { changes: {}, expected: {} };
 const defaults: Key[] = ["defaultProvider", "defaultModel", "defaultAgent"];
 
+/** What their fields are called. */
 export const settingLabels: Record<Key, string> = {
-  name: "표시 이름", favorite: "즐겨찾기", defaultProvider: "기본 Provider",
-  defaultModel: "기본 모델", defaultAgent: "기본 모드",
+  name: "이름", favorite: "즐겨찾기", defaultProvider: "Provider", defaultModel: "모델", defaultAgent: "모드",
 };
 
 export function settingsDisplay(value: string | boolean) {

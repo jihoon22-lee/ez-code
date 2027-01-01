@@ -171,6 +171,7 @@ for (const phone of [false, true]) {
       phone, ready: "허용하고 기억",
       reply: (request, { pathname }) => {
         if (pathname === "/api/projects/pay/access") return list;
+        if (pathname === "/api/projects/pay/saved-answers") return { saved: [], removed: [], unread: [] };
         if (request.method() === "GET") return undefined;
         sent.push({ method: request.method(), path: decodeURIComponent(pathname), body: request.postDataJSON() });
         return {};
@@ -185,10 +186,10 @@ for (const phone of [false, true]) {
     expect(sent[0]).toMatchObject({ method: "POST", path: expect.stringMatching(/\/attention\/permission\/per_1$/), body: { action: "access" } });
 
     await press(page.getByRole("button", { name: "프로젝트 설정", exact: true }).last(), phone);
-    const section = page.getByRole("region", { name: "승인과 접근" });
+    const section = page.locator('[data-settings="access"]');
     await expect(section.locator("[data-access]")).toHaveCount(4);
     // The settings open where the permission is taken back.
-    await expect(section).toBeFocused();
+    await expect(section.getByRole("heading", { level: 1 })).toBeFocused();
     await expect(section.getByRole("switch", { name: "묻지 않고 진행" })).toBeInViewport();
     await expect(section.locator("[data-access]").first()).toBeInViewport();
     await fits(page, section);

@@ -170,7 +170,7 @@ it("keeps the draft during a live conflict and saves only after the user saw the
   await told({ name: "Theirs" });
   expect(name().value).toBe("Mine");
   const question = get("[role=alert]");
-  expect(question.textContent).toContain("같은 설정이 다른 창에서 바뀌었습니다.표시 이름현재 저장값 · Theirs내 수정값 · Mine");
+  expect(question.textContent).toContain("같은 설정이 다른 창에서 바뀌었습니다.이름현재 저장값 · Theirs내 수정값 · Mine");
   await leave(name());
   expect(writes()).toHaveLength(0);
   await click("내 수정값으로 계속");

@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { openPrivateBrowser } from "./private-browser";
 import { openSessionMenu } from "./session-page";
+import { openSettings } from "./settings-page";
 
 // From a task to its merged pull request with the screens alone, on a desktop
 // (1440×900) and on a phone (390×844): the browser half of
@@ -91,14 +92,12 @@ for (const [size, viewport] of [
     const { dialog, press, close, card, row, status, look, write } = screens(page, size);
 
     if (repository.startsWith("git.corp.example/")) {
-      await press("설정");
-      await press(/^GitHub 서버/);
+      await openSettings(page, "GitHub");
       await expect(page.getByRole("button", { name: "github.com 연결 확인", exact: true })).toBeVisible();
       await press("git.corp.example 연결 확인");
       await expect(page.getByText("gh 로그인 확인 완료", { exact: true })).toBeVisible();
       await look("0-github-server");
-      await page.keyboard.press("Escape");
-      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await press("전체 프로젝트로 이동");
     }
 
     // ez-code asks GitHub every two minutes; the user need not wait for that.

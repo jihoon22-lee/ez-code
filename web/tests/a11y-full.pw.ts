@@ -1,6 +1,7 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { openSettings, showPart } from "./settings-page";
 
 // Full-surface WCAG 2.1 AA accessibility audit & v0.14.0 batch visual review harness.
 // Runs against the built static bundle with mocked Daemon responses — exercises
@@ -32,6 +33,7 @@ const FEATURES = [
   "a2ui-rich-v2",
   "tasks-v1",
   "flow-v1",
+  "github-hosts-v1",
 ];
 
 const SESSION_KEY = "oc~ses_review";
@@ -133,6 +135,25 @@ async function serveApp(page: Page, initialUI?: Record<string, unknown>) {
     if (path === "/api/work/overview") return route.fulfill({ json: { projects: [], total: 0 } });
     if (path === "/api/tasks" || path === "/api/schedules") return route.fulfill({ json: { items: [], revision: 1 } });
     if (path === "/api/presets") return route.fulfill({ json: [] });
+    if (path === "/api/ui-guide") return route.fulfill({ json: { enabled: true, sessions: {} } });
+    if (path === "/api/push") return route.fulfill({ json: { publicKey: "", contact: "", devices: [] } });
+    if (path === "/api/github/hosts") return route.fulfill({ json: { hosts: ["github.com"] } });
+    if (path === "/api/projects/p-ez/access") {
+      return route.fulfill({
+        json: {
+          access: [{ target: "p-docs", name: "docs", kind: "use", created: now - 86_400_000 }],
+          unknown: 0,
+          earlier: { sessions: [], projects: [] },
+          checks: [{ provider: "oc", active: 1, basic: 1, pending: 0, locations: { "w-main": "active", "w-wt": "basic" } }],
+        },
+      });
+    }
+    if (path === "/api/projects/p-ez/saved-answers") {
+      return route.fulfill({ json: { saved: [{ id: "psv_1", provider: "oc", action: "bash", resource: "go test *", opens: [] }], removed: [], unread: [] } });
+    }
+    if (path === "/api/projects/p-ez/commands") {
+      return route.fulfill({ json: { version: "1", commands: [{ id: "c1", kind: "check", name: "시험", script: "make test", minutes: 10 }] } });
+    }
     if (path === "/api/snippets") {
       return route.fulfill({
         json: {
@@ -508,8 +529,32 @@ async function snap(page: Page, name: string) {
   await page.screenshot({ path: join(SHOTS_DIR, `${name}.png`), fullPage: false });
 }
 
+/** Every part of the settings that are open, the app's or a Project's, in the language they are shown in. */
+async function auditParts(page: Page, expectedMinContrast: number, name: string) {
+  const shown = page.locator("[data-settings]");
+  const names = shown.locator("[data-part]");
+  // On a phone the names are a screen of their own, and a part has a button that leads back to them.
+  const toNames = async () => {
+    if (!(await names.first().isVisible())) await shown.getByRole("button", { name: /( 목록|: list)$/ }).first().click();
+    await expect(names.first()).toBeVisible();
+  };
+  await toNames();
+  const parts = await names.evaluateAll((all) => all.map((el) => (el as HTMLElement).dataset.part!));
+  expect(parts).toHaveLength(6);
+  for (const part of parts) {
+    await toNames();
+    await shown.locator(`[data-part="${part}"]`).click();
+    await expect(page.locator(`[data-settings="${part}"]`).getByRole("heading", { level: 1 })).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    await auditWCAG(page, expectedMinContrast);
+    await snap(page, `${name}-${part}`);
+  }
+  await toNames();
+}
+
 test("WCAG 2.1 AA full-surface audit across KO, EN, High-Contrast on Desktop and Mobile", async ({ page }) => {
   test.skip(process.env.EZ_CODE_A11Y_FULL !== "1", "Set EZ_CODE_A11Y_FULL=1 to run full-surface a11y audit");
+  test.setTimeout(180_000);
 
   const pageErrors: string[] = [];
   page.on("pageerror", (err) => pageErrors.push(err.message));
@@ -537,33 +582,39 @@ test("WCAG 2.1 AA full-surface audit across KO, EN, High-Contrast on Desktop and
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog", { name: "키보드 단축키" })).toBeHidden();
 
-  // Open Settings Modal, generate local SVG QR code, switch to English + High-Contrast
-  await page.getByRole("button", { name: "설정", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "설정" })).toBeVisible();
+  // Open the settings, generate local SVG QR code, switch to English + High-Contrast
+  await openSettings(page, "연결된 브라우저");
   await page.getByRole("button", { name: "연결 코드 발급" }).click();
   const qr = page.getByRole("img", { name: "브라우저 페어링 QR 코드" });
   await expect(qr).toBeVisible();
-  await page.getByRole("button", { name: "이 PC", exact: true }).click();
+  await page.getByRole("radio", { name: "이 PC", exact: true }).click();
   await expect(qr).toHaveCount(0);
   await expect(page.getByText(/스마트폰에서는 연결할 수 없습니다/)).toBeVisible();
-  await page.getByRole("button", { name: "Tailscale", exact: true }).click();
+  await page.getByRole("radio", { name: "Tailscale", exact: true }).click();
   await expect(qr).toBeVisible();
-  await expect(page.getByRole("switch", { name: "신규 작업 수락 일시 중지" })).not.toBeChecked();
   await auditWCAG(page, 4.5);
-  await snap(page, "03-desktop-settings-qr-updater-ko");
+  await snap(page, "03-desktop-settings-qr-ko");
+  await showPart(page, "앱");
+  await expect(page.getByRole("switch", { name: "새 실행 받지 않기" })).not.toBeChecked();
+  await auditParts(page, 4.5, "03-desktop-settings-ko");
 
   // Switch to English & High Contrast live
-  await page.getByRole("button", { name: "English", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
-  await page.getByRole("button", { name: "High Contrast", exact: true }).click();
+  await showPart(page, "화면");
+  await page.getByRole("radio", { name: "English", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
+  await page.getByRole("radio", { name: "High Contrast", exact: true }).click();
   const hcReport = await auditWCAG(page, 10.0);
   expect(hcReport.lang).toBe("en");
   expect(hcReport.theme).toBe("high-contrast");
   await snap(page, "04-desktop-settings-en-high-contrast");
+  await auditParts(page, 10.0, "04-desktop-settings-en-high-contrast");
 
-  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Back", exact: true }).click();
   await expect(page.getByRole("heading", { name: "All Projects" })).toBeVisible();
   await snap(page, "05-desktop-overview-en-high-contrast");
+  await page.locator('[role="main"]').getByTitle("프로젝트 설정").first().click();
+  await expect(page.getByRole("heading", { level: 1, name: "ez-code" })).toBeVisible();
+  await auditParts(page, 10.0, "05b-desktop-project-settings-en-high-contrast");
 
   // 2. Desktop — Usage screen with Personal Spend Budget & Local Pricing (KO Dark)
   await serveApp(page, {
@@ -645,14 +696,21 @@ test("WCAG 2.1 AA full-surface audit across KO, EN, High-Contrast on Desktop and
   await page.getByRole("button", { name: "전체 프로젝트로 이동" }).click();
   await expect(page.getByRole("heading", { name: "전체 프로젝트" })).toBeVisible();
 
-  await page.getByRole("button", { name: "설정", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "설정" })).toBeVisible();
-  await page.getByRole("button", { name: "English", exact: true }).click();
-  await page.getByRole("button", { name: "High Contrast", exact: true }).click();
+  await page.locator('[role="main"]').getByTitle("프로젝트 설정").first().click();
+  await expect(page.getByRole("heading", { level: 1, name: "ez-code" })).toBeVisible();
+  await auditWCAG(page, 4.5);
+  await snap(page, "09c-mobile-project-settings-ko");
+  await auditParts(page, 4.5, "09c-mobile-project-settings-ko");
+  await page.getByRole("button", { name: "돌아가기" }).click();
+
+  await openSettings(page, "화면");
+  await page.getByRole("radio", { name: "English", exact: true }).click();
+  await page.getByRole("radio", { name: "High Contrast", exact: true }).click();
   await auditWCAG(page, 10.0);
   await snap(page, "10-mobile-settings-en-high-contrast");
+  await auditParts(page, 10.0, "10-mobile-settings-en-high-contrast");
 
-  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Back", exact: true }).click();
   await expect(page.getByRole("heading", { name: "All Projects" })).toBeVisible();
   await auditWCAG(page, 10.0);
   await snap(page, "11-mobile-overview-en-high-contrast");

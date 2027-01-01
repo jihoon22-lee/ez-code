@@ -2,8 +2,9 @@ import { expect, test } from "@playwright/test";
 import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { openPrivateBrowser } from "./private-browser";
+import { openSettings } from "./settings-page";
 
-test("수동 일시 중지는 다른 브라우저에도 보이고 해제한 뒤 새 세션을 받는다", async ({ page, browser }) => {
+test("새 실행을 받지 않게 한 것은 다른 브라우저에도 보이고, 끄면 새 세션을 받는다", async ({ page, browser }) => {
   test.skip(process.env.EZ_CODE_TEST_SHELL !== "1", "Run scripts/test-stack shell");
   test.setTimeout(120_000);
   const { base, root, post } = await openPrivateBrowser(page);
@@ -17,8 +18,8 @@ test("수동 일시 중지는 다른 브라우저에도 보이고 해제한 뒤 
       project: project.id, workspace: project.workspaces[0].id,
       provider: providers[0].id, model: "demo/demo", agent: "build", title: "일시 중지 해제 후",
     };
-    await page.getByRole("button", { name: "설정", exact: true }).click();
-    const toggle = (view: typeof page) => view.getByRole("switch", { name: "신규 작업 수락 일시 중지" });
+    await openSettings(page, "앱");
+    const toggle = (view: typeof page) => view.getByRole("switch", { name: "새 실행 받지 않기" });
     await toggle(page).click();
     await expect(toggle(page)).toHaveAttribute("aria-checked", "true");
     await expect(phone.locator("[data-update-mode=paused]")).toContainText("자동으로 업데이트되지 않습니다");
