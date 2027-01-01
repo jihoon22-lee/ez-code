@@ -5,6 +5,7 @@
 // still finds its own untouched state.
 
 import { layoutFromV4, sanitizeLayout, type PaneLayout } from "./pane-layout";
+import { isToolId, type ToolId } from "./tools";
 import type { ExternalEditorPreset } from "./external-editor";
 import type { LocalePreference } from "./i18n";
 
@@ -15,8 +16,6 @@ export const MAX_FLAG_ENTRIES = 200;
 const MAX_ID_LENGTH = 200;
 
 export type PersistedTheme = "system" | "dark" | "light" | "high-contrast";
-// A web before v0.9.1 does not know "surfaces": it drops the saved value and opens "files".
-export type PersistedRightTab = "files" | "git" | "github" | "usage" | "extensions" | "terminal" | "surfaces" | "media";
 
 export interface PersistedUI {
   theme: PersistedTheme;
@@ -28,7 +27,9 @@ export interface PersistedUI {
   externalEditorTemplate?: string;
   leftSidebarOpen: boolean;
   rightSidebarOpen: boolean;
-  rightTab: PersistedRightTab;
+  rightTab: ToolId;
+  /** The tools seen before it. A web before v0.15.0 neither reads nor stores them. */
+  toolsBefore: ToolId[];
   terminalDockedBottom: boolean;
   mainView: "overview" | "session" | "draft";
   /** The Project (and workspace) of the new-session screen; only with `mainView: "draft"`. */
@@ -41,8 +42,6 @@ export interface PersistedUI {
   workspaceByProject: Record<string, string>;
   runningSendMode: "queue" | "steer";
 }
-
-const RIGHT_TABS: PersistedRightTab[] = ["files", "git", "github", "usage", "extensions", "terminal", "surfaces", "media"];
 
 function flags(v: unknown): Record<string, boolean> {
   const out: Record<string, boolean> = {};
@@ -82,8 +81,9 @@ export function sanitizePersistedUI(raw: unknown, layout?: PaneLayout): Partial<
   }
   if (typeof s.leftSidebarOpen === "boolean") out.leftSidebarOpen = s.leftSidebarOpen;
   if (typeof s.rightSidebarOpen === "boolean") out.rightSidebarOpen = s.rightSidebarOpen;
-  if (typeof s.rightTab === "string" && RIGHT_TABS.includes(s.rightTab as PersistedRightTab)) {
-    out.rightTab = s.rightTab as PersistedRightTab;
+  if (isToolId(s.rightTab)) out.rightTab = s.rightTab;
+  if (Array.isArray(s.toolsBefore)) {
+    out.toolsBefore = [...new Set(s.toolsBefore.filter(isToolId))].filter((t) => t !== out.rightTab);
   }
   if (typeof s.terminalDockedBottom === "boolean") out.terminalDockedBottom = s.terminalDockedBottom;
   if (s.runningSendMode === "queue" || s.runningSendMode === "steer") out.runningSendMode = s.runningSendMode;

@@ -5,6 +5,8 @@ import { componentFixture, input, key, pending, project, session, type Call } fr
 import { sessionState } from "../../../tests/session-state";
 import { useAppStore } from "../../store/app-store";
 import { PANE_TERMS } from "../../lib/pane-terms";
+import { SCOPED_SURFACES_FEATURE } from "../../lib/scoped-surfaces";
+import { TOOLS } from "../../lib/tools";
 import { useUI } from "../../store/ui-store";
 import { useWorkStore } from "../../store/work";
 import { CommandPalette } from "./CommandPalette";
@@ -51,14 +53,29 @@ it.each([
   expect(writes()).toEqual([]);
 });
 
-it.each([
-  ["파일 탐색기", "files"], ["Git 변경", "git"], ["GitHub 이슈", "github"], ["터미널", "terminal"],
-  ["토큰 사용량", "usage"], ["확장", "extensions"],
-])("opens %s in the phone overlay and keeps the selected conversation", async (label, rightTab) => {
+const toolRows = () => Array.from(document.querySelectorAll("[cmdk-item]")).map((n) => n.textContent ?? "").filter((t) => t.startsWith("도구: "));
+
+it("opens every tool there is by the name of its row, in the phone overlay, and keeps the conversation", async () => {
   device.desktop = false;
+  useAppStore.setState({ features: [SCOPED_SURFACES_FEATURE, "opencode-media-v2"] });
   await render(<CommandPalette />);
-  await choose("도구: " + label);
-  expect(useUI.getState()).toMatchObject({ rightTab, mobileToolsOpen: true, mainView: "session" });
+  for (const t of TOOLS) {
+    act(() => useUI.setState({ commandPaletteOpen: true, mobileToolsOpen: false }));
+    await choose(`도구: ${t.label} 열기`);
+    expect(useUI.getState()).toMatchObject({ rightTab: t.id, mobileToolsOpen: true, mainView: "session" });
+  }
+  act(() => useAppStore.setState({ features: [] }));
+  act(() => useUI.setState({ commandPaletteOpen: true }));
+  expect(toolRows().join()).not.toMatch(/Surface|미디어/);
+});
+
+it.each([
+  ["파일 탐색기", "파일"], ["Git 변경", "변경"], ["Diff", "변경"], ["GitHub 이슈", "GitHub"], ["토큰 사용량", "사용량"],
+  ["부하", "사용량"], ["Skill", "확장"], ["MCP", "확장"],
+])("finds a tool by %s too", async (words, label) => {
+  await render(<CommandPalette />);
+  await input(query(), words);
+  expect(toolRows()[0]).toContain(`도구: ${label} 열기`);
 });
 
 it("keeps the split, theme and CPU preferences when the palette is reopened", async () => {

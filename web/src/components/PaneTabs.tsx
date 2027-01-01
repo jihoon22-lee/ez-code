@@ -11,7 +11,7 @@ import { useProgressStore } from "../store/progress";
 import { ActionMenu, ContextMenuArea, type MenuSource } from "../ui/action-menu";
 import { AsksBadge, StateDot, TabDot } from "./SessionProgress";
 import { SessionFacts, UNTITLED } from "./SessionRow";
-import { useScrollEdges } from "../lib/use-scroll-edges";
+import { rovingKey, useScrollEdges } from "../lib/use-scroll-edges";
 import { PANE_TERMS } from "../lib/pane-terms";
 import { shortcutLabel } from "../lib/shortcuts";
 
@@ -23,24 +23,6 @@ export interface TabEntry {
 
 /** Tabs and chips are small, and so is their dot. */
 const DOT_SIZE = "h-1.5 w-1.5";
-
-function rovingKey(e: KeyboardEvent<HTMLElement>): boolean {
-  const list = e.currentTarget.closest('[role="tablist"]');
-  if (!list) return false;
-  const tabs = Array.from(list.querySelectorAll<HTMLElement>('[role="tab"]'));
-  const i = tabs.indexOf(e.currentTarget);
-  const n = tabs.length;
-  let next = -1;
-  if (e.key === "ArrowRight") next = (i + 1) % n;
-  else if (e.key === "ArrowLeft") next = (i - 1 + n) % n;
-  else if (e.key === "Home") next = 0;
-  else if (e.key === "End") next = n - 1;
-  if (next < 0 || i < 0) return false;
-  e.preventDefault();
-  tabs[next].focus();
-  tabs[next].click();
-  return true;
-}
 
 const focusRing = "focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-accent";
 

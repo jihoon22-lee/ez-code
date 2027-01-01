@@ -106,6 +106,7 @@ export const useUI = create<UIState>()(
         leftSidebarOpen: s.leftSidebarOpen,
         rightSidebarOpen: s.rightSidebarOpen,
         rightTab: s.rightTab,
+        toolsBefore: s.toolsBefore,
         terminalDockedBottom: s.terminalDockedBottom,
         // What a reload comes back to: the last session, or the new-session
         // screen of a Project. Every other screen starts on 전체 프로젝트, so

@@ -12,8 +12,6 @@ import {
   FileCode2,
   Folder,
   FolderPlus,
-  GitBranch,
-  GitPullRequest,
   LayoutGrid,
   ListTodo,
   MessageSquare,
@@ -23,7 +21,6 @@ import {
   PanelRight,
   PanelRightClose,
   Plus,
-  Puzzle,
   Search,
   Server,
   Settings,
@@ -42,7 +39,7 @@ import { getSessionForest } from "../../lib/session-forest";
 import type { Session } from "../../lib/types";
 import { useAppStore } from "../../store/app-store";
 import { useUI } from "../../store/ui-store";
-import { useToolsWorkspace } from "../../store/use-tools-workspace";
+import { useOfferedTools, useToolsWorkspace } from "../../store/use-tools-workspace";
 import { reloadWork, useWork } from "../../store/work";
 import { keepOpenForToast } from "../../ui/dialog";
 import { useIsDesktop } from "../../ui/use-is-desktop";
@@ -51,6 +48,7 @@ import { usePaletteRead } from "./use-palette-read";
 import { shortcutLabel } from "../../lib/shortcuts";
 import { StateDot } from "../SessionProgress";
 import { UNTITLED } from "../SessionRow";
+import { ToolIcon } from "../ToolIcon";
 import { StatusMark } from "../work/parts";
 
 const NO_SESSIONS: Session[] = [];
@@ -111,6 +109,7 @@ export function CommandPalette() {
   const owners = useAppStore((s) => s.providers.map((p) => [p.id, p.epoch, p.storageScope].join("/")).join("|"));
   const remembered = useUI((s) => s.workspaceByProject);
   const tools = useToolsWorkspace();
+  const offeredTools = useOfferedTools();
   const fileProject = filterProject ? projects.find((p) => p.id === filterProject) : tools.project;
   const paths = fileProject?.workspaces ?? [];
   const workspace = paths.find((w) => w.id === chosenWorkspace) ??
@@ -405,7 +404,7 @@ export function CommandPalette() {
               )}
 
               {fileHits.length > 0 && workspaceId && (
-                <Command.Group heading="워크스페이스 파일 열기" className={GROUP_HEADING_CLS}>
+                <Command.Group heading="작업 경로 파일 열기" className={GROUP_HEADING_CLS}>
                   {fileHits.map((f) => (
                     <CmdItem
                       key={`file:${f.path}`}
@@ -493,7 +492,7 @@ export function CommandPalette() {
                       label={p.name}
                       searchValue={p.id}
                       match={matchedProjects.has(p.id) ? [q, 0.9] : undefined}
-                      meta={`${p.workspaces.length}개 워크스페이스`}
+                      meta={`작업 경로 ${p.workspaces.length}개`}
                       onSelect={() => run(() => openDraftSession(p.id))}
                     />
                   ))}
@@ -521,12 +520,16 @@ export function CommandPalette() {
                   <CmdItem icon={<PanelBottom size={14} />} label={dockTerm(terminalDockedBottom)} shortcut={shortcutLabel("`")} onSelect={() => run(toggleTerminalDockedBottom)} />
                 )}
                 {/* On a narrow screen the tools open in the sheet, not in the (absent) right sidebar. */}
-                <CmdItem icon={<FileCode2 size={14} />} label="도구: 파일 탐색기 열기" onSelect={() => run(() => openTool("files", isDesktop))} />
-                <CmdItem icon={<GitBranch size={14} />} label="도구: Git 변경 / Diff 열기" onSelect={() => run(() => openTool("git", isDesktop))} />
-                <CmdItem icon={<GitPullRequest size={14} />} label="도구: GitHub 이슈 / PR 열기" onSelect={() => run(() => openTool("github", isDesktop))} />
-                <CmdItem icon={<Terminal size={14} />} label="도구: 터미널 열기" onSelect={() => run(() => openTool("terminal", isDesktop))} />
-                <CmdItem icon={<BarChart3 size={14} />} label="도구: 토큰 사용량 / 부하 열기" onSelect={() => run(() => openTool("usage", isDesktop))} />
-                <CmdItem icon={<Puzzle size={14} />} label="도구: 확장 (MCP · Skill · Plugin) 열기" onSelect={() => run(() => openTool("extensions", isDesktop))} />
+                {offeredTools.map((t) => (
+                  <CmdItem
+                    key={t.id}
+                    icon={<ToolIcon tool={t.id} />}
+                    label={`도구: ${t.label} 열기`}
+                    meta={t.about}
+                    searchValue={t.words}
+                    onSelect={() => run(() => openTool(t.id, isDesktop))}
+                  />
+                ))}
                 <CmdItem
                   icon={theme === "light" ? <Moon size={14} /> : <Sun size={14} />}
                   label={theme === "light" ? "다크 테마로 전환" : "라이트 테마로 전환"}

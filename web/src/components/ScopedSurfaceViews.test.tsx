@@ -1,15 +1,8 @@
-// Static renders of where scoped surfaces show outside the tools tab: a chip
-// on the message that wrote a panel, the scope of a panel form waiting in
-// the writer's timeline, and the tools tab itself, which a Daemon without the
-// feature token does not get.
+// Static renders of where scoped surfaces show outside the tools: a chip on
+// the message that wrote a panel, and the scope of a panel form waiting in the
+// writer's timeline.
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-// The sidebar marks unsaved editors through a store a static render cannot read.
-vi.mock("../store/editor-buffers", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../store/editor-buffers")>()),
-  useDirtyEditors: () => [],
-}));
+import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../store/app-store", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../store/app-store")>();
@@ -18,15 +11,11 @@ vi.mock("../store/app-store", async (importOriginal) => {
   return { ...actual, useAppStore };
 });
 
-import { SCOPED_SURFACES_FEATURE } from "../lib/scoped-surfaces";
 import { panel } from "../lib/scoped-surfaces-fixture";
 import { groupMessagesIntoTurns } from "../lib/turn-grouping";
-import type { GeneratedSurfaceEntry, Message, Project } from "../lib/types";
-import { useAppStore } from "../store/app-store";
-import { useUI } from "../store/ui-store";
+import type { GeneratedSurfaceEntry, Message } from "../lib/types";
 import { MessageTurn } from "./MessageTurn";
 import { RichCard } from "./RichCard";
-import { RightSidebar } from "./RightSidebar";
 
 const answer: Message[] = [
   {
@@ -103,33 +92,5 @@ describe("a panel form waiting in the writer's timeline", () => {
     expect(renderToStaticMarkup(<RichCard entry={form} workspaceId="w1" answerRoute="panel" />)).not.toContain("data-surface-scope");
     const own = { ...form, scope: undefined, slot: undefined };
     expect(renderToStaticMarkup(<RichCard entry={own} workspaceId="w1" />)).not.toContain("data-surface-scope");
-  });
-});
-
-describe("the tools tab", () => {
-  const project: Project = { id: "p1", name: "app", directory: "/w/app", workspaces: [{ id: "w1", host: "h", directory: "/w/app" }], order: 0, favorite: false };
-  let initial: ReturnType<typeof useAppStore.getState>;
-  beforeEach(() => {
-    initial = useAppStore.getState();
-    useUI.setState({ toolsScope: { projectId: "p1", workspaceId: "w1", forKey: "" } as never });
-  });
-  afterEach(() => {
-    useAppStore.setState(initial, true);
-  });
-
-  it("offers Surface when the Daemon announces it, on desktop and in the mobile sheet", () => {
-    useAppStore.setState({ features: [SCOPED_SURFACES_FEATURE], projects: [project] });
-    for (const mobile of [false, true]) {
-      const html = renderToStaticMarkup(<RightSidebar mobile={mobile} />);
-      expect(html).toContain('aria-label="Surface"');
-    }
-    expect(renderToStaticMarkup(<RightSidebar mobile />)).toContain("grid-cols-4");
-  });
-
-  it("does not offer it to a Daemon without the token", () => {
-    useAppStore.setState({ features: [], projects: [project] });
-    const html = renderToStaticMarkup(<RightSidebar mobile />);
-    expect(html).not.toContain('aria-label="Surface"');
-    expect(html).toContain("grid-cols-3");
   });
 });
