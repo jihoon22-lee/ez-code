@@ -230,6 +230,7 @@ export const koMessages = {
   // Budget & Pricing
   "budget.title": "개인 지출 예산 · 로컬 비용 추정",
   "budget.edit": "예산 설정",
+  "budget.show": "예산 보기",
   "budget.pricingTable": "로컬 단가표 ({count})",
   "budget.daily": "오늘 지출",
   "budget.monthly": "이번 달 지출",

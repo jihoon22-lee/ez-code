@@ -1,34 +1,42 @@
 import { describe, expect, it, vi } from "vitest";
-import { listenForSessionMessages, OPEN_SESSION_MESSAGE, sessionOfMessage } from "./session-link";
+import { listenForLinks, OPEN_SESSION_MESSAGE, routeOfMessage } from "./session-link";
+
+const message = (over: object) => ({ type: OPEN_SESSION_MESSAGE, session: "", url: "/", ...over });
 
 describe("messages from the service worker", () => {
-  it("name the session of an ez-open-session message only", () => {
-    expect(sessionOfMessage({ type: OPEN_SESSION_MESSAGE, session: "provider-v2~ses_abc" })).toBe("provider-v2~ses_abc");
-    expect(sessionOfMessage({ type: OPEN_SESSION_MESSAGE, session: "" })).toBe("");
-    expect(sessionOfMessage({ type: OPEN_SESSION_MESSAGE })).toBe("");
-    expect(sessionOfMessage({ type: OPEN_SESSION_MESSAGE, session: 5 })).toBe("");
-    expect(sessionOfMessage({ type: "other", session: "x" })).toBe("");
-    expect(sessionOfMessage("ez-open-session")).toBe("");
-    expect(sessionOfMessage(null)).toBe("");
+  it("lead to the screen of their address", () => {
+    expect(routeOfMessage(message({ session: "oc~a", url: "/?session=oc~a" }))).toEqual({ view: "session", session: "oc~a" });
+    expect(routeOfMessage(message({ url: "/?view=providers&provider=oc" }))).toEqual({ view: "providers", provider: "oc" });
   });
 
-  it("open their session while listening, and nothing after", () => {
+  it("lead to their session where the address says nothing: a worker from before v0.15.0 sends none", () => {
+    expect(routeOfMessage({ type: OPEN_SESSION_MESSAGE, session: " oc~a " })).toEqual({ view: "session", session: "oc~a" });
+    expect(routeOfMessage(message({ session: "oc~a", url: "/?view=later" }))).toEqual({ view: "session", session: "oc~a" });
+  });
+
+  it("lead nowhere when they name nothing, as a test push, or are not about this", () => {
+    for (const data of [message({}), message({ session: 5, url: 5 }), { type: OPEN_SESSION_MESSAGE }, { type: "other", session: "x", url: "/?session=x" }, OPEN_SESSION_MESSAGE, null]) {
+      expect(routeOfMessage(data)).toBeNull();
+    }
+  });
+
+  it("are heard while listening, and not after", () => {
     const container = new EventTarget();
     const open = vi.fn();
-    const stop = listenForSessionMessages(container, open);
-    container.dispatchEvent(new MessageEvent("message", { data: { type: OPEN_SESSION_MESSAGE, session: "provider-v2~ses_abc" } }));
-    // A test push has no session: the window is only brought forward.
-    container.dispatchEvent(new MessageEvent("message", { data: { type: OPEN_SESSION_MESSAGE, session: "" } }));
-    container.dispatchEvent(new MessageEvent("message", { data: { type: "something-else", session: "x" } }));
-    expect(open.mock.calls).toEqual([["provider-v2~ses_abc"]]);
+    const post = (data: unknown) => container.dispatchEvent(new MessageEvent("message", { data }));
+    const stop = listenForLinks(container, open);
+    post(message({ url: "/?session=oc~a" }));
+    // A test push: the window is only brought forward.
+    post(message({}));
+    expect(open.mock.calls).toEqual([[{ view: "session", session: "oc~a" }]]);
     stop();
-    container.dispatchEvent(new MessageEvent("message", { data: { type: OPEN_SESSION_MESSAGE, session: "provider-v2~ses_def" } }));
+    post(message({ url: "/?session=oc~b" }));
     expect(open).toHaveBeenCalledTimes(1);
   });
 
   it("are not listened for where there is no service worker API (an insecure page)", () => {
     const open = vi.fn();
-    expect(() => listenForSessionMessages(undefined, open)()).not.toThrow();
-    expect(() => listenForSessionMessages(null, open)()).not.toThrow();
+    expect(() => listenForLinks(undefined, open)()).not.toThrow();
+    expect(() => listenForLinks(null, open)()).not.toThrow();
   });
 });

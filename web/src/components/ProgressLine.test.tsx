@@ -177,7 +177,7 @@ it("says why there is no plan when the Provider has no to-do tool, and leads to 
   await render(line({ open: true }));
   expect(get("[data-progress-line]").textContent).toContain("할 일 도구가 꺼져 있어 진행 단계가 보이지 않습니다.");
   await click("Provider 관리에서 켜기");
-  expect(openProviders).toHaveBeenCalledOnce();
+  expect(openProviders.mock.calls).toEqual([[provider.id]]);
   // Not before the Daemon knows what the running process has.
   await act(async () => useAppStore.setState({ providers: [{ ...provider, protocol: "v2", capabilities: { ...capabilities, reasons: {} } }] }));
   expect(get("[data-progress-line]").textContent).not.toContain("할 일 도구");

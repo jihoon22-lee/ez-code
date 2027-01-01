@@ -6,17 +6,20 @@
 // An address holds IDs and nothing else. It goes into the browser's history,
 // which may be shared between devices: no title, folder or search text.
 import { focusedView } from "../lib/pane-layout";
+import type { UsageScope } from "./ui/screen";
 import type { UIState } from "./ui/state";
 import type { WorkItem, WorkTab } from "./ui/work";
 
 export type Route =
-  | { view: "overview" | "running" | "attention" | "review" | "schedules" | "usage" | "diagnostics" | "providers" }
+  | { view: "overview" | "running" | "attention" | "review" | "schedules" | "diagnostics" }
   | { view: "session"; session: string }
   | { view: "new"; project?: string; workspace?: string }
-  | { view: "work"; tab: WorkTab; item?: WorkItem };
+  | { view: "work"; tab: WorkTab; item?: WorkItem }
+  | ({ view: "usage" } & UsageScope)
+  | { view: "providers"; provider?: string };
 
 /** What of the UI state says which screen it is. */
-export type Screen = Pick<UIState, "mainView" | "collection" | "layout" | "draftProjectId" | "draftWorkspaceId" | "workTab" | "workItem">;
+export type Screen = Pick<UIState, "mainView" | "collection" | "layout" | "draftProjectId" | "draftWorkspaceId" | "workTab" | "workItem" | "usageOf" | "providerShown">;
 
 /** A note that is being written has no ID yet. */
 const NEW_NOTE = "new";
@@ -36,6 +39,10 @@ export function routeOf(ui: Screen): Route | null {
       return { view: ui.collection };
     case "work":
       return { view: "work", tab: ui.workTab, item: ui.workItem ?? undefined };
+    case "usage":
+      return { view: "usage", ...ui.usageOf };
+    case "providers":
+      return { view: "providers", provider: ui.providerShown.id || undefined };
     default:
       return { view: ui.mainView };
   }
@@ -58,6 +65,15 @@ export function addressOf(route: Route): string {
       add("tab", route.tab === "list" ? "" : route.tab);
       add("project", route.item?.project);
       if (route.item) add(route.item.kind, route.item.id || NEW_NOTE);
+      break;
+    case "usage":
+      // Not "session", which an older version would open.
+      add("of", route.session);
+      if (!route.session) route.projects.forEach((project) => add("project", project));
+      if (route.budget) add("budget", "1");
+      break;
+    case "providers":
+      add("provider", route.provider);
   }
   return `/?${parts.join("&")}`;
 }
@@ -70,10 +86,8 @@ export function parseRoute(href: string): Route | null {
   } catch {
     return null;
   }
-  const id = (name: string) => {
-    const value = query.get(name)?.trim();
-    return value && value.length <= LONGEST ? value : undefined;
-  };
+  const ids = (name: string) => query.getAll(name).map((value) => value.trim()).filter((value) => value && value.length <= LONGEST);
+  const id = (name: string): string | undefined => ids(name)[0];
   const view = query.get("view");
   const session = id("session");
   if (!view) return session ? { view: "session", session } : null;
@@ -83,14 +97,18 @@ export function parseRoute(href: string): Route | null {
     case "attention":
     case "review":
     case "schedules":
-    case "usage":
     case "diagnostics":
-    case "providers":
       return { view };
     case "new":
       return { view, project: id("project"), workspace: id("workspace") };
     case "work":
       return { view, tab: TABS.find((tab) => tab === query.get("tab")) ?? "list", item: workItem(id("project"), id("task"), id("note")) };
+    case "usage": {
+      const of = id("of");
+      return { view, session: of, projects: of ? [] : ids("project"), budget: query.get("budget") === "1" || undefined };
+    }
+    case "providers":
+      return { view, provider: id("provider") };
     default:
       return null;
   }

@@ -4,6 +4,7 @@
 // compared while they look at the same work.
 import type { AttentionItem, Message, Project, ProgressSummary, Provider, Session, StateSnapshot } from "../src/lib/types";
 import type { ProjectWork, TaskRow } from "../src/lib/wire.gen";
+import { usageReply } from "./usage-fixture";
 
 export interface ScreenWorld {
   snapshot: Required<Omit<StateSnapshot, "generation">>;
@@ -189,6 +190,7 @@ export function screenReply(world: ScreenWorld, url: URL): unknown {
   if (path === "/api/github/hosts") return { hosts: [] };
   if (path === "/api/integrations/bench/status") return { state: "disabled", enabled: false, port: 0 };
   if (path === "/api/boundary/saved") return { providers: [], grants: [] };
+  if (path === "/api/usage/summary" || path === "/api/usage/sessions") return usageReply(world, url);
   if (path === "/api/usage/budget/status") return { scope: url.searchParams.get("scope") || "global", state: "ok", autoPaused: false };
   if (path === "/api/surfaces/status") return { document: { kind: "panel", layout: "column", title: "전체 상태", blocks: [], fallback: "" }, targets: {}, revision: 1, projects: {} };
   if (about("messages")) return { epoch: EPOCH, revision: 1, messages: world.messages };

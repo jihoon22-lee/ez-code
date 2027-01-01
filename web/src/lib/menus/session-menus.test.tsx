@@ -47,7 +47,7 @@ const provider = (over: Partial<Provider> & { manage?: boolean; review?: boolean
 
 const noop = () => {};
 const actions = (): SessionMenuActions => ({
-  togglePin: noop, rename: noop, fork: noop, collaborate: noop, toggleChildren: noop, reveal: noop, copyId: noop, setArchived: noop, remove: noop,
+  togglePin: noop, rename: noop, fork: noop, collaborate: noop, toggleChildren: noop, reveal: noop, usage: noop, copyId: noop, setArchived: noop, remove: noop,
 });
 const opening = { open: noop, openBeside: noop, moveToOtherPane: noop, openParent: noop };
 
@@ -99,7 +99,7 @@ describe("the one menu of a session", () => {
     "pin", "rename", "fork", "collab-review", "collab-compare", "collab-handoff", "task-new", "hand-off", "schedule",
     "new-session", "terminal", "files", "copy-path", "copy-branch",
   ];
-  const end = ["conversation-copy", "conversation-copy-tools", "conversation-save-markdown", "conversation-save-json", "compact", "copy-id", "archive", "delete"];
+  const end = ["conversation-copy", "conversation-copy-tools", "conversation-save-markdown", "conversation-save-json", "compact", "usage", "copy-id", "archive", "delete"];
 
   it("is the same in the sidebar, at a tab and on the overview, but for what stands on top", () => {
     const list = listMenu(full(), all());
@@ -128,7 +128,7 @@ describe("buildSessionMenu (sidebar root)", () => {
     expect(ids(menu)).toEqual([
       "open", "open-beside", "pin", "rename", "fork",
       "collab-review", "collab-compare", "collab-handoff",
-      "copy-id", "archive", "delete",
+      "usage", "copy-id", "archive", "delete",
     ]);
     expect(flattenEntries(menu).every((e) => !e.disabled)).toBe(true);
   });
@@ -224,7 +224,7 @@ describe("buildSessionMenu (sidebar root)", () => {
       expect(entry(unknown, id).disabled).toBe(true);
       expect(entry(unknown, id).reason).toMatch(/확인할 수 없습니다/);
     }
-    for (const id of ["open", "rename", "copy-id"]) for (const menu of [pending, unknown]) expect(entry(menu, id).disabled).toBeFalsy();
+    for (const id of ["open", "rename", "usage", "copy-id"]) for (const menu of [pending, unknown]) expect(entry(menu, id).disabled).toBeFalsy();
   });
 
   it("blocks the three while an input form of the session waits, and says why", () => {
@@ -305,7 +305,7 @@ describe("buildSessionMenu (sub-agent row)", () => {
 
   it("has no pin or archive, and goes to the parent", () => {
     const menu = listMenu(state({ session: child, isChild: true, parent }), actions());
-    expect(ids(menu)).toEqual(["open", "open-beside", "open-parent", "rename", "fork", "collab-review", "collab-compare", "collab-handoff", "copy-id", "delete"]);
+    expect(ids(menu)).toEqual(["open", "open-beside", "open-parent", "rename", "fork", "collab-review", "collab-compare", "collab-handoff", "usage", "copy-id", "delete"]);
   });
 
   it("opens beside only while its root is not open", () => {

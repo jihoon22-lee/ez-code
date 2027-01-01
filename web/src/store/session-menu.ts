@@ -93,6 +93,7 @@ export function sessionMenuActions(key: string, place: MenuPlace): SessionMenuAc
     collaborate: (action) => ui.setCollaborateSessionKey(key, action),
     toggleChildren: () => ui.toggleSessionExpanded(key),
     reveal: () => ui.revealInSidebar(key),
+    usage: () => ui.openUsage({ session: key }),
     copyId: () => void copyText(session.native, "세션 ID를"),
     setArchived: (archived) => void setSessionArchived(session, archived),
     conversation: conversationExportActions(key, session.storageScope ?? ""),

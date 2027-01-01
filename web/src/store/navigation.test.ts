@@ -4,7 +4,7 @@ import { sessionState } from "../../tests/session-state";
 import type { Project, Provider, Session } from "../lib/types";
 import { openCovers, type Cover } from "../ui/covers";
 import { useAppStore } from "./app-store";
-import { replacing, startNavigation } from "./navigation";
+import { goBack, replacing, startNavigation } from "./navigation";
 import { useToasts } from "./toast-store";
 import { useUI } from "./ui-store";
 
@@ -231,6 +231,20 @@ describe("what changes within a screen takes its entry over", () => {
     expect(ui()).toMatchObject({ mainView: "draft", draftProjectId: "p", draftWorkspaceId: "w2" });
   });
 
+  it("which Projects are counted, and the Provider that is pointed out", async () => {
+    const b = await begin();
+    await press(() => ui().openUsage({ budget: true }));
+    await press(() => ui().openUsage({ projects: ["p"], budget: true }));
+    expect(b.list()).toBe("/?view=overview [/?view=usage&project=p&budget=1]");
+    await press(() => ui().openProviders());
+    await press(() => ui().openProviders("oc"));
+    expect(b.list()).toBe("/?view=overview /?view=usage&project=p&budget=1 [/?view=providers&provider=oc]");
+    await b.back();
+    expect(ui().usageOf).toEqual({ projects: ["p"], budget: true });
+    await b.forward();
+    expect(ui().providerShown).toEqual({ id: "oc" });
+  });
+
   it("a note that was being written and is saved", async () => {
     const b = await begin();
     await press(() => ui().openWork("notes"));
@@ -325,6 +339,73 @@ describe("what was closed has no entry any more", () => {
     await press(() => ui().openWork(undefined, { kind: "task", project: "p", id: "3" }));
     await press(() => ui().showWorkItem(null));
     expect(b.list()).toBe("/?view=overview /?view=work&tab=board /?session=oc~a [/?view=work&tab=board]");
+  });
+});
+
+describe("the usage of one session", () => {
+  it("is a screen of its own, closed by looking at all of it again", async () => {
+    const b = await begin();
+    await press(() => ui().openUsage());
+    await press(() => ui().openUsage({ session: "oc~a" }));
+    expect(b.list()).toBe("/?view=overview /?view=usage [/?view=usage&of=oc~a]");
+    await press(() => ui().openUsage({ session: "oc~b" }));
+    expect(b.list()).toBe("/?view=overview /?view=usage /?view=usage&of=oc~a [/?view=usage&of=oc~b]");
+    await b.back();
+    expect(ui().usageOf.session).toBe("oc~a");
+    await press(() => ui().openUsage());
+    expect(b.list()).toBe("/?view=overview [/?view=usage] /?view=usage&of=oc~a /?view=usage&of=oc~b");
+  });
+
+  it("opened from elsewhere: all of it takes its entry", async () => {
+    const b = await begin();
+    await press(() => ui().openSession("oc~a"));
+    await press(() => ui().openUsage({ session: "oc~a" }));
+    await press(() => ui().openUsage());
+    expect(b.list()).toBe("/?view=overview /?session=oc~a [/?view=usage]");
+  });
+
+  it("is shown also when the session is gone", async () => {
+    const b = await begin();
+    await press(() => ui().openUsage({ session: "oc~a" }));
+    await press(() => ui().openOverview());
+    useAppStore.setState(sessionState([session("b")]));
+    await b.back();
+    expect(ui().usageOf.session).toBe("oc~a");
+    expect(useToasts.getState().items).toEqual([]);
+  });
+});
+
+describe("a button that goes back", () => {
+  it("leads to where its screen was opened from", async () => {
+    const b = await begin();
+    await press(() => ui().openSession("oc~a"));
+    await press(() => ui().openProviders("oc"));
+    await press(goBack);
+    expect(ui().mainView).toBe("session");
+    expect(b.list()).toBe("/?view=overview [/?session=oc~a] /?view=providers&provider=oc");
+  });
+
+  it("leads to 전체 프로젝트 when the page was opened there", async () => {
+    ui().openProviders();
+    const b = await begin("/?view=providers");
+    await press(goBack);
+    expect(b.list()).toBe("/?view=providers [/?view=overview]");
+  });
+
+  it("leads to 전체 프로젝트 while the browser cannot say", async () => {
+    const b = await begin();
+    await press(() => ui().openSession("oc~a"));
+    await press(() => ui().openSession("oc~b"));
+    b.stuck = true;
+    // Its tab was closed: the browser is asked to go back.
+    await press(() => ui().closeTab("oc~b"));
+    goBack();
+    expect(ui().mainView).toBe("overview");
+    stop();
+    ui().openProviders();
+    goBack();
+    expect(ui().mainView).toBe("overview");
+    expect(b.moves).toBe(1);
   });
 });
 
@@ -600,6 +681,30 @@ describe("an address whose thing is gone", () => {
     await b.back();
     expect(ui().mainView).toBe("overview");
     expect(title()).toEqual(["프로젝트를 찾을 수 없습니다"]);
+  });
+
+  it("the usage of Projects: that of those which are left", async () => {
+    const b = await begin();
+    await press(() => ui().openUsage({ projects: ["p", "q"] }));
+    await press(() => ui().openOverview());
+    await b.back();
+    expect(ui().usageOf.projects).toEqual(["p"]);
+    expect(title()).toEqual([]);
+    await b.forward();
+    useAppStore.setState({ projects: [] });
+    await b.back();
+    expect(ui().mainView).toBe("overview");
+    expect(title()).toEqual(["프로젝트를 찾을 수 없습니다"]);
+  });
+
+  it("a Provider: the others", async () => {
+    const b = await begin();
+    await press(() => ui().openProviders("oc"));
+    await press(() => ui().openOverview());
+    useAppStore.setState({ providers: [] });
+    await b.back();
+    expect(ui()).toMatchObject({ mainView: "providers", providerShown: { id: "" } });
+    expect(title()).toEqual(["Provider를 찾을 수 없습니다"]);
   });
 
   it("a folder of a new session that is gone: the screen without it", async () => {

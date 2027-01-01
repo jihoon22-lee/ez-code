@@ -70,6 +70,14 @@ export function replacing(run: () => void) {
   taking = route ? addressOf(route) : "";
 }
 
+/** Goes to the screen before this one, if it knows of any. */
+let previous = () => false;
+
+/** What a button "돌아가기" does: back to where its screen was opened from; to 전체 프로젝트 when that is not known. */
+export function goBack() {
+  if (!previous()) useUI.getState().openOverview();
+}
+
 /** How the screen `now` came out of `was`. */
 function change(was: Seen, now: Seen): "opened" | "within" | "closed" {
   const a = was.route;
@@ -87,6 +95,8 @@ function change(was: Seen, now: Seen): "opened" | "within" | "closed" {
     // The note that was new has been saved.
     return a.item?.kind === "note" && !a.item.id && b.item?.kind === "note" ? "within" : "opened";
   }
+  // A session's usage is opened from somewhere. Which Projects are counted is a filter.
+  if (a.view === "usage" && b.view === "usage" && a.session !== b.session) return b.session ? "opened" : "closed";
   return a.view === b.view ? "within" : "opened";
 }
 
@@ -242,8 +252,14 @@ export function startNavigation(env: NavigationEnv = browser()): () => void {
     return over() <= depth;
   }
 
+  previous = () => {
+    if (going !== null || entry.depth > 0 || !entry.from) return false;
+    // As the browser's own button does.
+    env.history.go(-1);
+    return true;
+  };
   read(0);
-  const stops = [env.listen(arrived), useUI.subscribe(soon), watchCovers(soon)];
+  const stops = [env.listen(arrived), useUI.subscribe(soon), watchCovers(soon), () => (previous = () => false)];
   // The first screen gets the entry that the page was opened with.
   settle();
   return () => {
@@ -297,12 +313,21 @@ export function showRoute(route: Route) {
       return ui.openCollection(route.view);
     case "schedules":
       return ui.openSchedules();
-    case "usage":
-      return ui.openUsage();
+    case "usage": {
+      // A session that was deleted still has its usage.
+      const { session, budget } = route;
+      const registered = route.projects.filter((id) => projects.some((p) => p.id === id));
+      if (route.projects.length > 0 && registered.length === 0) return noProject();
+      return ui.openUsage({ session, projects: registered, budget });
+    }
     case "diagnostics":
       return ui.openDiagnostics();
-    case "providers":
-      return ui.openProviders();
+    case "providers": {
+      const known = !route.provider || providers.some((p) => p.id === route.provider);
+      ui.openProviders(known ? route.provider : "");
+      if (!known) toast("Provider를 찾을 수 없습니다", "error", "등록을 해제한 Provider일 수 있습니다.");
+      return;
+    }
     default:
       return ui.openOverview();
   }

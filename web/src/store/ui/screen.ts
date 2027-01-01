@@ -39,6 +39,16 @@ export type MainView = "overview" | "session" | "draft" | "providers" | "collect
 /** "running": at work or waiting; "review": ended, to be looked at. */
 export type CollectionFilter = "running" | "attention" | "review";
 
+/** What the usage screen counts. */
+export interface UsageScope {
+  /** One session, with its sub-agents. */
+  session?: string;
+  /** Otherwise these Projects; all when there is none. */
+  projects: string[];
+  /** It was opened about the budget, which then stands on top. */
+  budget?: boolean;
+}
+
 /**
  * What this tab shows: the screen, and the session tabs of its panes (see
  * lib/pane-layout.ts). A change of the screen closes the phone's drawers
@@ -66,13 +76,18 @@ export interface ScreenSlice {
   draftRound: number;
   /** The last time that screen was asked for: its field takes the focus, with the caret there. */
   draftAsked: { caret?: number };
-  openProviders: () => void;
+  /** The Provider screen; with an ID, at that Provider. */
+  openProviders: (id?: string) => void;
+  /** The one that screen was last opened for ("" none). */
+  providerShown: { id: string };
   /** Opens the Provider screen with the edit dialog of Provider `id`. */
   editProvider: (id: string) => void;
   /** Provider whose edit dialog that screen opens next ("" none). */
   providerEdit: string;
   clearProviderEdit: () => void;
-  openUsage: () => void;
+  /** The usage screen, of everything unless told otherwise. */
+  openUsage: (of?: Partial<UsageScope>) => void;
+  usageOf: UsageScope;
   /** The diagnostics screen. */
   openDiagnostics: () => void;
   /**
@@ -151,11 +166,13 @@ export const createScreenSlice: UISlice<ScreenSlice> = (set, get) => ({
         ...COVERS_CLOSED,
       };
     }),
-  openProviders: () => set({ mainView: "providers", ...SETTINGS_CLOSED, ...COVERS_CLOSED }),
+  providerShown: { id: "" },
+  openProviders: (id = "") => set({ mainView: "providers", providerShown: { id }, ...SETTINGS_CLOSED, ...COVERS_CLOSED }),
   providerEdit: "",
-  editProvider: (id) => set({ mainView: "providers", providerEdit: id, ...SETTINGS_CLOSED, ...COVERS_CLOSED }),
+  editProvider: (id) => set({ mainView: "providers", providerShown: { id: "" }, providerEdit: id, ...SETTINGS_CLOSED, ...COVERS_CLOSED }),
   clearProviderEdit: () => set({ providerEdit: "" }),
-  openUsage: () => set({ mainView: "usage", ...COVERS_CLOSED }),
+  usageOf: { projects: [] },
+  openUsage: (of) => set({ mainView: "usage", usageOf: { projects: [], ...of }, ...COVERS_CLOSED }),
   openDiagnostics: () => set({ mainView: "diagnostics", ...COVERS_CLOSED }),
   scheduleFor: "",
   openSchedules: (sessionKey) =>

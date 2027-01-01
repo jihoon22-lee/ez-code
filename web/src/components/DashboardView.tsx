@@ -69,7 +69,7 @@ function Overview() {
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-[12.5px] text-dim tabular-nums">
             <span>{t("overview.projectsCount", { count: projects.length })}</span>
             <span>{t("overview.sessionsCount", { count: roots.length })}</span>
-            <button type="button" onClick={openProviders} className="inline-flex items-center gap-1.5 hover:text-text cursor-pointer">
+            <button type="button" onClick={() => openProviders()} className="inline-flex items-center gap-1.5 hover:text-text cursor-pointer">
               <span className={cn("h-2 w-2 rounded-full", online > 0 ? "bg-success" : "bg-danger")} />
               <span>
                 {t("overview.providersRunning", { online, registered })}
@@ -105,7 +105,7 @@ function Overview() {
             <Server size={15} />
             <span>{t("overview.noProviders")}</span>
           </div>
-          <Button size="xs" variant="secondary" onClick={openProviders}>
+          <Button size="xs" variant="secondary" onClick={() => openProviders()}>
             {t("overview.manageProviders")}
           </Button>
         </div>

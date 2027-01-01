@@ -124,12 +124,12 @@ describe("actionable Ez-Error localization", () => {
     toastApiError(new ApiError(409, "budget", undefined, "budget-auto-paused"));
     const usageToast = useToasts.getState().items.at(-1);
     usageToast?.action?.run();
-    expect(useUI.getState().mainView).toBe("usage");
+    expect(useUI.getState()).toMatchObject({ mainView: "usage", usageOf: { projects: [], budget: true } });
 
     toastApiError(new ApiError(409, "offline", undefined, "provider-offline", undefined, { provider: "codex" }));
     const provToast = useToasts.getState().items.at(-1);
     provToast?.action?.run();
-    expect(useUI.getState().mainView).toBe("providers");
+    expect(useUI.getState()).toMatchObject({ mainView: "providers", providerShown: { id: "codex" } });
   });
 });
 

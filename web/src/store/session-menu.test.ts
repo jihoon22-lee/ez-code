@@ -27,6 +27,11 @@ const { writes } = componentFixture(({ url, method }) => {
   if (method === "POST") return { ...shared[2], links: given, revision: 2 };
 });
 
+it("shows what the session used", () => {
+  sessionMenuActions(session.key, "tab").usage();
+  expect(useUI.getState()).toMatchObject({ mainView: "usage", usageOf: { session: session.key, projects: [] } });
+});
+
 it("offers the session's open tasks, and those of its Project it could work on", async () => {
   useAppStore.setState({ authState: "authenticated", projects: [twin, project] });
   await act(async () => reloadWork());

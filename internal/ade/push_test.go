@@ -459,14 +459,14 @@ func TestPushSendsEncryptedSignedMessagesToTheBrowsersThatWantThem(t *testing.T)
 	if _, ok := byKind["provider"]; ok || len(byKind) != 3 {
 		t.Fatalf("the browser that did not choose provider got %v", byKind)
 	}
-	// A Provider that gave up: its name and the limit, opening the app.
+	// A Provider that gave up: its name and the limit, opening its card.
 	gaveUp := h.mock.received("provider-only")
 	if len(gaveUp) != 1 {
 		t.Fatalf("provider-only got %d", len(gaveUp))
 	}
 	if got := gaveUp[0]; got.payload["kind"] != "provider" || got.payload["title"] != "ez-code Provider 중단" ||
 		got.payload["body"] != "OpenCode 2.4.3 · 10분 안에 자동 재시작을 5회 시도해 더 이상 다시 시작하지 않습니다. 로그를 확인한 뒤 시작하세요." ||
-		got.payload["tag"] != "ez-provider-provider-v2" || got.payload["session"] != "" || got.payload["url"] != "/" ||
+		got.payload["tag"] != "ez-provider-provider-v2" || got.payload["session"] != "" || got.payload["url"] != "/?view=providers&provider=provider-v2" ||
 		got.header.Get("Urgency") != "high" || got.header.Get("TTL") != "86400" {
 		t.Fatalf("provider push %v %v", got.payload, got.header)
 	}
@@ -796,16 +796,20 @@ func TestAFormThatWaitsIsPushed(t *testing.T) {
 }
 
 func TestProviderPushNamesTheProviderAndNothingElse(t *testing.T) {
-	msg := providerPush(Config{ID: "native", Name: "  "}, providerRestartLimit)
-	if msg.Kind != "provider" || msg.Tag != "ez-provider-native" || msg.Session != "" || msg.Marker != "" || msg.Device != "" ||
-		msg.Body != "native · 10분 안에 자동 재시작을 5회 시도해 더 이상 다시 시작하지 않습니다. 로그를 확인한 뒤 시작하세요." {
+	msg := providerPush(Config{ID: "my native&x=1", Name: "  "}, providerRestartLimit)
+	if msg.Kind != "provider" || msg.Tag != "ez-provider-my native&x=1" || msg.Session != "" || msg.Marker != "" || msg.Device != "" ||
+		msg.Body != "my native&x=1 · 10분 안에 자동 재시작을 5회 시도해 더 이상 다시 시작하지 않습니다. 로그를 확인한 뒤 시작하세요." {
 		t.Fatalf("unnamed Provider: %+v", msg)
 	}
 	if ttl, urgency := msg.headers(); ttl != 86400 || urgency != "high" {
 		t.Fatalf("headers %d %s", ttl, urgency)
 	}
-	if link := msg.payload()["url"]; link != "/" {
+	// It opens that Provider's card.
+	if link := msg.payload()["url"]; link != "/?view=providers&provider=my+native%26x%3D1" {
 		t.Fatalf("url %v", link)
+	}
+	if link := (pushMessage{Kind: "test"}).payload()["url"]; link != "/" {
+		t.Fatalf("url of a message about nothing %v", link)
 	}
 	long := providerPush(Config{ID: "x", Name: strings.Repeat("가", 100)}, 5)
 	name, _, _ := strings.Cut(long.Body, " · ")

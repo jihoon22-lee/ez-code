@@ -20,10 +20,12 @@ import { autoRestartNotice, autoRestartWaiting } from "../../lib/provider-restar
 import type { Provider } from "../../lib/types";
 import { cn, formatRelativeTime } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
+import { goBack } from "../../store/navigation";
 import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Modal } from "../../ui/dialog";
+import { pointOut } from "../../ui/point-out";
 import { Badge, Button, Switch } from "../../ui/primitives";
 import { ProjectScopeLine, SavedGrantRows } from "../ProjectBoundary";
 import { ProviderConfigEditor, readProviderConfig, type ConfigSelection } from "./ProviderConfigEditor";
@@ -34,7 +36,6 @@ const ProviderCompatibilityModal = lazy(() => import("./ProviderCompatibilityMod
 
 export function ProviderManagerView() {
   const providers = useAppStore((s) => s.providers);
-  const openOverview = useUI((s) => s.openOverview);
 
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set());
   function setBusy(id: string, busy: boolean) {
@@ -66,6 +67,13 @@ export function ProviderManagerView() {
     setForm({ open: true, target });
     clearProviderEdit();
   }, [providerEdit, providers, clearProviderEdit]);
+  // What is said about one Provider leads to its card.
+  const shown = useUI((s) => s.providerShown);
+  const cards = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const card = Array.from(cards.current?.children ?? []).find((el) => el.getAttribute("data-provider") === shown.id);
+    if (card) pointOut(card as HTMLElement);
+  }, [shown]);
   const [compatTarget, setCompatTarget] = useState<Provider | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Provider | null>(null);
   const removeImpact = useRemovalImpact(deleteTarget ? { provider: deleteTarget.id } : null);
@@ -173,7 +181,7 @@ export function ProviderManagerView() {
       <div className="max-w-4xl mx-auto space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <Button size="sm" variant="ghost" onClick={openOverview}>
+            <Button size="sm" variant="ghost" onClick={goBack}>
               <ArrowLeft size={14} /> 돌아가기
             </Button>
             <div>
@@ -188,7 +196,7 @@ export function ProviderManagerView() {
           </Button>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+        <div ref={cards} className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
           {providers.map((p) => {
             const running = p.lifecycle === "running";
             // Waiting out an automatic restart's back-off is not a transition
@@ -207,7 +215,7 @@ export function ProviderManagerView() {
                     : "text-dim bg-panel2 border-border";
 
             return (
-              <div key={p.id} className="rounded-xl bg-panel border border-border p-4 flex flex-col gap-3">
+              <div key={p.id} data-provider={p.id} tabIndex={-1} className="rounded-xl bg-panel border border-border p-4 flex flex-col gap-3 data-found:ring-2 data-found:ring-accent">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">

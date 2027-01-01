@@ -10,6 +10,8 @@ const screen = (over: Partial<Screen> = {}): Screen => ({
   draftWorkspaceId: "",
   workTab: "list",
   workItem: null,
+  usageOf: { projects: [] },
+  providerShown: { id: "" },
   ...over,
 });
 const open = (key: string) => openTab(EMPTY_LAYOUT, key);
@@ -28,8 +30,11 @@ const SCREENS: [string, Partial<Screen>, string][] = [
   ["a note that is being written", { mainView: "work", workTab: "notes", workItem: { kind: "note", project: "p", id: "" } }, "/?view=work&tab=notes&project=p&note=new"],
   ["the schedules", { mainView: "schedules" }, "/?view=schedules"],
   ["the usage", { mainView: "usage" }, "/?view=usage"],
+  ["the usage of a session", { mainView: "usage", usageOf: { session: "oc~a", projects: [] } }, "/?view=usage&of=oc~a"],
+  ["the usage of two Projects, about the budget", { mainView: "usage", usageOf: { projects: ["p", "q"], budget: true } }, "/?view=usage&project=p&project=q&budget=1"],
   ["the diagnostics", { mainView: "diagnostics" }, "/?view=diagnostics"],
   ["the Providers", { mainView: "providers" }, "/?view=providers"],
+  ["a Provider", { mainView: "providers", providerShown: { id: "oc 2" } }, "/?view=providers&provider=oc%202"],
 ];
 
 describe("the address of a screen", () => {
@@ -69,6 +74,9 @@ describe("an address from elsewhere", () => {
     ["?view=work&task=3", { view: "work", tab: "list", item: undefined }],
     ["?view=work&project=p", { view: "work", tab: "list", item: undefined }],
     ["?view=new&workspace=w", { view: "new", project: undefined, workspace: "w" }],
+    // A session is counted whatever its Project is.
+    ["?view=usage&project=p&of=oc~a", { view: "usage", session: "oc~a", projects: [] }],
+    ["?view=usage&project=&project=%20p&budget=yes", { view: "usage", projects: ["p"] }],
   ])("%s", (query, route) => {
     expect(parse(query)).toEqual(route);
   });

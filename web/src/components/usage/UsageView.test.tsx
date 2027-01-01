@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { componentFixture, input, key, pending, project, provider, session } from "../../../tests/component-fixture";
+import { choose, componentFixture, input, key, pending, project, provider, session } from "../../../tests/component-fixture";
 import type { UsageDimension, UsageSessionRow, UsageSummary } from "../../lib/usage-api";
 import { useAppStore } from "../../store/app-store";
 import { useUI } from "../../store/ui-store";
@@ -45,12 +45,16 @@ function summary(url: string): UsageSummary {
     coverage: { sessionsTotal: 3, sessionsIngested: 1, sessionsOffline: 1, sessionsUnreadable: 1, oldestIngested: 900, inProgress: false },
   };
 }
+const spent = { limitUsd: 5, reportedUsd: 1, estimatedUsd: 0, totalUsd: 1, ratio: 0.2, state: "ok", estimate: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, partial: false } };
+const budget = { scope: "global", budget: { scope: "global", dailyUsd: 5, monthlyUsd: 20, warnPct: 80, pauseAutoOnCap: true, updated: 1 }, daily: spent, monthly: spent, state: "ok", autoPaused: false };
 let summaryResponse: (url: string) => unknown;
 let rows: UsageSessionRow[];
 let next: string;
 const { calls, render, get, click, button } = componentFixture(({ url }) => {
   if (url.includes("/usage/summary?")) return summaryResponse(url);
   if (url.includes("/usage/sessions?")) return { rows, next };
+  if (url.includes("/budget/status")) return budget;
+  if (url.endsWith("/pricing")) return { items: [] };
   if (url.endsWith("/quota")) return { supported: true, reports: [{ label: "로컬 한도", usedPercent: 42 }] };
 });
 const screen = () => document.body.textContent;
@@ -202,6 +206,71 @@ it("shows mobile rollups and quota without turning deleted and unavailable rows 
   expect(button("오름차순 (눌러서 내림차순)")).toBeTruthy();
   await key(section("첫 대화 열기"), "Enter");
   expect(useUI.getState().layout.left.active).toBe(item.key);
+});
+
+const asked = (endpoint: string) => new URL(calls.filter((c) => c.url.includes("/usage/" + endpoint + "?")).at(-1)!.url, "http://localhost").searchParams;
+
+it("counts one session with its sub-agents, and all again from there", async () => {
+  rows = [
+    { ...item, descendants: 1, rollup: { ...usage, total: 1200 } },
+    { ...item, depth: 1, key: "fixture~child", parent: item.key, title: "맡긴 일" },
+  ];
+  useUI.getState().openUsage({ session: item.key, budget: true });
+  await render(<UsageView />);
+  for (const endpoint of ["summary", "sessions"]) expect(asked(endpoint).get("session")).toBe(item.key);
+  // There is one Project: nothing to tell apart by it.
+  expect(asked("summary").get("by")).toBe("model");
+  expect(section("분류 기준").textContent).not.toContain("프로젝트");
+  expect(screen()).not.toContain("프로젝트 비중");
+  expect(screen()).toContain("맡긴 일");
+  await click("첫 대화의 서브에이전트 1개 접기");
+  expect(screen()).not.toContain("맡긴 일");
+  await input(tableSearch(), "없음");
+  await click(`${session.title}의 사용량만 표시 중. 모든 사용량 보기`);
+  expect(useUI.getState().usageOf).toEqual({ projects: [], budget: true });
+  expect(asked("summary").get("session")).toBeNull();
+  expect(asked("summary").get("by")).toBe("project");
+  // What was looked for among its sub-agents is not looked for among all.
+  expect(tableSearch().value).toBe("");
+  expect(screen()).not.toContain("맡긴 일");
+});
+
+it("names a session that is not listed any more by its record", async () => {
+  rows = [{ ...item, key: "fixture~old", title: "지난 대화", state: "deleted" }];
+  const held = pending<UsageSummary>();
+  summaryResponse = () => held.promise;
+  useUI.getState().openUsage({ session: "fixture~old" });
+  await render(<UsageView />);
+  expect(screen()).toContain("목록에 없는 세션");
+  await act(async () => held.resolve(summary(latest().url)));
+  expect(button("지난 대화의 사용량만 표시 중. 모든 사용량 보기")).toBeTruthy();
+});
+
+it("counts the Projects it was opened for, and keeps what is chosen with the screen", async () => {
+  const other = { ...project, id: "p2", name: "비교" };
+  useAppStore.setState({ projects: [project, other] });
+  useUI.getState().openUsage({ projects: ["p", "gone"] });
+  await render(<UsageView />);
+  expect(asked("summary").get("project")).toBe("p");
+  await choose(section("프로젝트 필터: 팀 노트"), "비교");
+  expect(useUI.getState().usageOf.projects).toEqual(["p", "p2"]);
+  expect(asked("summary").get("project")).toBe("p,p2");
+});
+
+it("has the budget on top when it is about that, and keeps what is typed there when it moves", async () => {
+  useAppStore.setState({ features: ["usage-ledger", "budget-v1"] });
+  useUI.getState().openUsage({ budget: true });
+  await render(<UsageView />);
+  const budget = () => section("개인 지출 예산 및 추정 단가");
+  const filter = section("사용량 필터");
+  expect(budget().compareDocumentPosition(filter) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  await click("예산 설정");
+  const typed = budget().querySelector("input")!;
+  await input(typed, "7");
+  await act(async () => useUI.getState().openUsage());
+  expect(budget().compareDocumentPosition(filter) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+  expect(budget().querySelector("input")).toBe(typed);
+  expect(typed.value).toBe("7");
 });
 
 it("offers pair filters only on supporting daemons and sends both exact IDs to both reads", async () => {

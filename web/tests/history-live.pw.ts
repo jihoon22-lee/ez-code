@@ -91,7 +91,8 @@ test("알림 링크와 새로고침은 선택한 세션으로 바로 연결한�
     await expect.poll(() => streams.length).toBeGreaterThan(before);
     expect(streams[before]).toEqual([key]);
     expect(status).toEqual([]);
-    expect(new URL(linked.url()).searchParams.has("session")).toBe(false);
+    // The address stays that of the session, and the reload opens it from there.
+    expect(new URL(linked.url()).searchParams.get("session")).toBe(key);
   }
   await linked.getByRole("button", { name: "전체 프로젝트로 이동" }).click();
   await expect(linked.getByRole("heading", { name: "전체 프로젝트", exact: true })).toBeVisible();

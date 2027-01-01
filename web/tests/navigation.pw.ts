@@ -6,6 +6,7 @@ import type { Session } from "../src/lib/types";
 import { screenReply, screenWorld, type ScreenWorld } from "./screen-fixture";
 import { openScreen, ORIGIN } from "./screen-page";
 import { daemonFeatures } from "./session-list-fixture";
+import { sessionMenu } from "./session-page";
 import { lowerViews, mainViews } from "./sidebar-page";
 
 test.describe.configure({ mode: "parallel" });
@@ -198,6 +199,57 @@ test("새 세션을 시작하면 그 세션이 새 세션 화면의 자리를 �
   await page.goBack();
   await expect(heading(page, "전체 프로젝트")).toBeVisible();
 });
+
+for (const phone of [false, true])
+  test(`${phone ? "휴대폰: " : ""}세션에서 연 사용량과 Provider 화면에서 그 세션으로 돌아간다`, async ({ browser }) => {
+    const w = world();
+    const session = w.snapshot.sessions.find((s) => s.key === w.focus)!;
+    const asked = new Set<string | null>();
+    let stopped = false;
+    const { page } = await open(browser, w, {
+      phone,
+      reply: (_, url) => {
+        if (url.pathname === "/api/usage/summary") asked.add(url.searchParams.get("session"));
+        return stopped && url.pathname.endsWith("/messages") ? { epoch: w.snapshot.providers[0].epoch, revision: 1, messages: [], offline: true } : undefined;
+      },
+    });
+    const pane = conversation(page, w.focus);
+
+    await sessionMenu(pane, "사용량");
+    const only = page.getByRole("button", { name: `${session.title}의 사용량만 표시 중. 모든 사용량 보기` });
+    const ranking = page.getByRole("heading", { name: "프로젝트 비중" });
+    await expect(only).toBeVisible();
+    await expect(heading(page, "사용량")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "모델 구성" })).toBeVisible();
+    await expect(ranking).toHaveCount(0);
+    await expectAt(page, `/?view=usage&of=${encodeURIComponent(w.focus)}`);
+    expect([...asked]).toEqual([w.focus]);
+    await page.reload();
+    await expect(only).toBeVisible();
+    // To see all of it is no step of its own.
+    await only.click();
+    await expect(only).toHaveCount(0);
+    await expect(ranking).toBeVisible();
+    await expectAt(page, "/?view=usage");
+    await page.goBack();
+    await expect(pane).toBeVisible();
+    await expectAt(page, sessionAt(w.focus));
+
+    stopped = true;
+    Object.assign(w.snapshot.providers[0], { lifecycle: "stopped", health: { process: false, api: false, stream: false } });
+    await page.reload();
+    const notice = pane.locator("[data-history-error]");
+    await notice.getByRole("button", { name: "Provider 관리" }).click();
+    const card = page.locator(`[data-provider="${session.provider}"]`);
+    await expect(card).toBeInViewport();
+    await expect(card).toBeFocused();
+    await expectAt(page, `/?view=providers&provider=${session.provider}`);
+    await page.getByRole("button", { name: "돌아가기" }).click();
+    await expect(notice).toBeVisible();
+    await expectAt(page, sessionAt(w.focus));
+    await page.goForward();
+    await expect(card).toBeVisible();
+  });
 
 test("없어진 것의 주소는 전체 프로젝트를 열고 이유를 말한다", async ({ browser }) => {
   for (const [at, title] of [["/?session=oc~ses_none", "세션을 찾을 수 없습니다"], ["/?view=work&project=none&task=1", "프로젝트를 찾을 수 없습니다"]]) {

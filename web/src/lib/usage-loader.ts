@@ -44,6 +44,9 @@ export const emptySnapshot: UsageSnapshot = {
   unsupported: false,
 };
 
+/** Of whom the rows are: their totals may be equal, and a title says little. */
+const subject = (q: UsageQuery | undefined) => JSON.stringify([q?.session, q?.pair?.providerId, q?.pair?.modelId]);
+
 function message(err: unknown): string {
   return err instanceof Error && err.message ? err.message : "사용량을 불러오지 못했습니다.";
 }
@@ -85,9 +88,8 @@ export class UsageLoader {
   setSpec(spec: UsageSpec) {
     const key = JSON.stringify(spec);
     if (key === this.specKey) return;
-    // Never show or export another pair's rows while loading or after an error.
-    if (this.spec?.query.pair?.providerId !== spec.query.pair?.providerId ||
-        this.spec?.query.pair?.modelId !== spec.query.pair?.modelId) {
+    // Never show or export another session's or pair's rows while loading or after an error.
+    if (subject(this.spec?.query) !== subject(spec.query)) {
       this.snapshot = emptySnapshot;
       this.sessionsKey = "";
     }

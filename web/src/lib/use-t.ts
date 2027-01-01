@@ -1,3 +1,4 @@
+import { ApiError } from "./api";
 import { describeApiError, type ErrorActionKind } from "./i18n/error-codes";
 import { resolveLocale, useTranslator } from "./i18n";
 import { toast } from "../store/toast-store";
@@ -20,13 +21,13 @@ export function toastApiError(
   const runAction = (kind: ErrorActionKind) => {
     switch (kind) {
       case "providers":
-        ui.openProviders();
+        ui.openProviders(err instanceof ApiError ? err.params?.provider : undefined);
         break;
       case "settings":
         ui.setSettingsOpen(true);
         break;
       case "usage":
-        ui.openUsage();
+        ui.openUsage({ budget: true });
         break;
       case "refresh":
         if (typeof window !== "undefined") window.location.reload();

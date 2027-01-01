@@ -232,6 +232,7 @@ export const enMessages: MessageCatalog = {
   // Budget & Pricing
   "budget.title": "Personal Spend Budget · Local Cost Estimates",
   "budget.edit": "Budget Settings",
+  "budget.show": "Show Budget",
   "budget.pricingTable": "Local Pricing ({count})",
   "budget.daily": "Today's Spend",
   "budget.monthly": "This Month's Spend",

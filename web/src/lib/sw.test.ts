@@ -212,7 +212,7 @@ describe("sw.js", () => {
     }
   });
 
-  it("on a click, closes the notification, focuses an open ez-code window, then tells it the session", async () => {
+  it("on a click, closes the notification, focuses an open ez-code window, then tells it what the notification is about", async () => {
     const log: string[] = [];
     const open = windowClient(log, `${ORIGIN}/`);
     const sw = load([open]);
@@ -222,16 +222,24 @@ describe("sw.js", () => {
     expect(sw.log).toEqual([`matchAll ${JSON.stringify({ type: "window", includeUncontrolled: true })}`]);
     expect(log).toEqual([
       `focus ${ORIGIN}/`,
-      `message ${ORIGIN}/ ${JSON.stringify({ type: OPEN_SESSION_MESSAGE, session: "provider-v2~ses_abc" })}`,
+      `message ${ORIGIN}/ ${JSON.stringify({ type: OPEN_SESSION_MESSAGE, session: "provider-v2~ses_abc", url: "/?session=provider-v2~ses_abc" })}`,
     ]);
     expect(sw.scope.clients.openWindow).not.toHaveBeenCalled();
+  });
+
+  it("hands over the address of a notification about something else than a session, and none of another site", async () => {
+    for (const [url, told] of [["/?view=providers&provider=oc", "/?view=providers&provider=oc"], ["https://elsewhere.example/?session=k", "/"]]) {
+      const log: string[] = [];
+      await load([windowClient(log, `${ORIGIN}/`)]).fire("notificationclick", click({ url, session: "" }));
+      expect(log[1]).toBe(`message ${ORIGIN}/ ${JSON.stringify({ type: OPEN_SESSION_MESSAGE, session: "", url: told })}`);
+    }
   });
 
   it("prefers the focused window, and still tells a window that refused focus", async () => {
     const log: string[] = [];
     const sw = load([windowClient(log, `${ORIGIN}/a`), windowClient(log, `${ORIGIN}/b`, true, true)]);
     await sw.fire("notificationclick", click({ url: "/?session=k", session: "k" }));
-    expect(log).toEqual([`focus ${ORIGIN}/b`, `message ${ORIGIN}/b ${JSON.stringify({ type: OPEN_SESSION_MESSAGE, session: "k" })}`]);
+    expect(log).toEqual([`focus ${ORIGIN}/b`, `message ${ORIGIN}/b ${JSON.stringify({ type: OPEN_SESSION_MESSAGE, session: "k", url: "/?session=k" })}`]);
   });
 
   it("handles a click on a notification the page showed itself, which has no data", async () => {
@@ -241,7 +249,7 @@ describe("sw.js", () => {
     const event = click(undefined);
     await sw.fire("notificationclick", event);
     expect(event.notification.close).toHaveBeenCalledTimes(1);
-    expect(log).toEqual([`focus ${ORIGIN}/`, `message ${ORIGIN}/ ${JSON.stringify({ type: OPEN_SESSION_MESSAGE, session: "" })}`]);
+    expect(log).toEqual([`focus ${ORIGIN}/`, `message ${ORIGIN}/ ${JSON.stringify({ type: OPEN_SESSION_MESSAGE, session: "", url: "/" })}`]);
     const none = load([]);
     await none.fire("notificationclick", click(null));
     expect(none.scope.clients.openWindow).toHaveBeenCalledWith("/");

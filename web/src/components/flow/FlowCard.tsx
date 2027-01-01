@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 import { useWorkspaceFlow, usePull, workspaceFlow } from "../../store/flow";
 import { useUI } from "../../store/ui-store";
 import { refusalText } from "../../store/work-actions";
+import { pointOut } from "../../ui/point-out";
 import { Trouble } from "../work/detail-parts";
 import { ChangeRow } from "./ChangeRow";
 import { CheckRow } from "./CheckRow";
@@ -66,13 +67,4 @@ export function FlowCard({ workspace, session, task: id }: { workspace: string; 
       </div>
     </CardOf>
   );
-}
-
-/** Brings a row in sight, has it stand out for a moment and gives it the focus: its buttons come next. */
-function pointOut(row: HTMLElement) {
-  row.scrollIntoView({ block: "nearest" });
-  row.dataset.found = "";
-  setTimeout(() => delete row.dataset.found, 1800);
-  // After the sheet of a phone has taken it, or a dialog that closes has given it back.
-  requestAnimationFrame(() => setTimeout(() => row.focus({ preventScroll: true })));
 }

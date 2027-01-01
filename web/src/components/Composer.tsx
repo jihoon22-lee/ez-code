@@ -281,7 +281,7 @@ export function Composer({
     void sendDirectRef.current(action.text);
   }, [pendingInlineAction, session.key, clearInlineAction, setDraft, offline, provider]);
 
-  const noAnswer = offline ? "Provider가 오프라인입니다. 설정에서 Provider를 시작하세요." : undefined;
+  const noAnswer = offline ? "Provider가 오프라인입니다. Provider 관리에서 시작하세요." : undefined;
   const placeholder = noAnswer ?? (busy ? SEND_MODES[runningSendMode].field : "메시지 입력… (@ 참조, / 명령)");
   useFieldHeight(textareaRef, draft, placeholder);
 
@@ -960,14 +960,19 @@ export function Composer({
               </p>
             ))}
           </div>
-          <button
-            type="button"
-            onClick={() => setDismissedBudget(budgetKey)}
-            aria-label="예산 안내 닫기"
-            className="touch-hit size-24px -my-0.5 inline-flex shrink-0 items-center justify-center rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer"
-          >
-            <X size={13} />
-          </button>
+          <div className="-my-0.5 flex shrink-0 items-center gap-3">
+            <Button size="24" className="touch-hit" onClick={() => useUI.getState().openUsage({ projects: alerts.some((item) => item.scope !== "global") ? [session.project] : [], budget: true })}>
+              {t("budget.show")}
+            </Button>
+            <button
+              type="button"
+              onClick={() => setDismissedBudget(budgetKey)}
+              aria-label="예산 안내 닫기"
+              className="touch-hit size-24px inline-flex items-center justify-center rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer"
+            >
+              <X size={13} />
+            </button>
+          </div>
         </div>
       )}
       {untrusted && <ProjectTrustNotice {...untrusted} className="mb-2" />}

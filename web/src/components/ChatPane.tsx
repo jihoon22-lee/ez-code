@@ -1563,6 +1563,9 @@ export function ChatPane({
             >
               <CloudOff size={12} className="shrink-0" />
               <span>Provider 오프라인 — 마지막으로 불러온 대화</span>
+              <Button size="24" variant="ghost" className="touch-hit" onClick={() => useUI.getState().openProviders(session.provider)}>
+                Provider 관리
+              </Button>
             </div>
           )}
 
@@ -1592,9 +1595,16 @@ export function ChatPane({
                 {offlineHistory ? "Provider 오프라인 — 대화를 불러올 수 없습니다" : "대화를 불러오지 못했습니다"}
               </div>
               {!offlineHistory && <p className="text-13 text-dim max-w-sm [overflow-wrap:anywhere]">{historyError}</p>}
-              <Button size="32" variant="secondary" className="touch-hit" onClick={requestHistory}>
-                <RotateCcw size={12} /> 다시 시도
-              </Button>
+              <div className="flex flex-wrap justify-center gap-2">
+                {offlineHistory && (
+                  <Button size="32" className="touch-hit" onClick={() => useUI.getState().openProviders(session.provider)}>
+                    Provider 관리
+                  </Button>
+                )}
+                <Button size="32" variant={offlineHistory ? "ghost" : "secondary"} className="touch-hit" onClick={requestHistory}>
+                  <RotateCcw size={12} /> 다시 시도
+                </Button>
+              </div>
             </div>
           ) : displayMessages.length === 0 ? (
             // Not while the first message waits in the queue, for a Worktree that is being prepared.

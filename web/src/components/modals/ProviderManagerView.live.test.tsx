@@ -4,6 +4,7 @@ import { beforeEach, expect, it } from "vitest";
 import { componentFixture, input, pending, provider, type Call } from "../../../tests/component-fixture";
 import { useAppStore } from "../../store/app-store";
 import { useToasts } from "../../store/toast-store";
+import { useUI } from "../../store/ui-store";
 import { ProviderManagerView } from "./ProviderManagerView";
 
 // All changes are intercepted by the fixture. No CLI or profile is involved.
@@ -37,6 +38,27 @@ it("keeps an explicitly cancelled restart pending until a new confirmation", asy
     { epoch: "ep", confirmation: "" }, { epoch: "ep", confirmation: "" }, { epoch: "ep", confirmation: "confirm-fixture" },
   ]);
   expect(last()?.kind).toBe("success");
+});
+
+it("points out the Provider it was opened for, also while it is shown", async () => {
+  useAppStore.setState({ providers: [provider, second] });
+  const pointed = () => Array.from(document.querySelectorAll("[data-found]")).map((el) => el.getAttribute("data-provider"));
+  useUI.getState().openProviders("second");
+  await show();
+  await act(() => new Promise((done) => setTimeout(done, 30)));
+  expect(pointed()).toEqual(["second"]);
+  expect(document.activeElement).toBe(get('[data-provider="second"]'));
+  await act(async () => useUI.getState().openProviders(provider.id));
+  expect(pointed()).toContain(provider.id);
+  // Nowhere to go back to: this page was opened here.
+  await click("돌아가기");
+  expect(useUI.getState().mainView).toBe("overview");
+});
+
+it("points out none when it was opened for all", async () => {
+  useUI.getState().openProviders();
+  await show();
+  expect(document.querySelector("[data-found]")).toBeNull();
 });
 
 it("does not unlock a pending provider when work on a second provider finishes", async () => {
