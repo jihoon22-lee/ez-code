@@ -193,15 +193,16 @@ test("다른 탭의 저장 알림을 아직 받지 못한 탭이 저장해도 �
     document.addEventListener("visibilitychange", hold, true);
   });
   await late.goto(base);
-  // The specs before this one leave a long, virtualized sidebar: each tab
-  // narrows its own (the filter is not shared) to the two Projects.
-  const narrow = (on: Page) => on.getByPlaceholder("프로젝트·세션 필터").fill("tabs-");
+  // The specs before this one leave a long list, which draws only the rows in
+  // sight: these two, registered last, stand at its end.
+  const toEnd = (on: Page) =>
+    on.locator("#left-sidebar [data-index]").first().evaluate((row) => { row.parentElement!.parentElement!.scrollTop = 1e6; });
   const header = (on: Page, project: Project) =>
     on.getByRole("button", { name: project.name, exact: true }).and(on.locator("[aria-expanded]"));
-  await narrow(late);
+  await toEnd(late);
   await expect(header(late, two)).toHaveAttribute("aria-expanded", "true");
   await page.reload();
-  await narrow(page);
+  await toEnd(page);
   await expect(header(page, one)).toHaveAttribute("aria-expanded", "true");
 
   await header(page, one).click();
