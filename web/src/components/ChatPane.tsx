@@ -1402,7 +1402,7 @@ export function ChatPane({
   }), [openSearch, endSelection, handleStartSelect]);
 
   return (
-    <div data-session-key={session.key} className="flex flex-col h-full min-w-0 bg-bg relative">
+    <div data-session-key={session.key} className="group/session flex flex-col h-full min-w-0 bg-bg relative">
       <SessionTitleBar session={session} planOpen={progressOpen} left={openTodos} selecting={selecting} conversation={conversation} menuButton={menuButtonRef} />
       {(agents || session.readOnlyReview) && (
         <div className="h-[32px] max-md:h-[44px] pointer-coarse:h-[44px] pl-4 pr-2 flex items-center gap-2 shrink-0">
@@ -1596,7 +1596,8 @@ export function ChatPane({
               </Button>
             </div>
           ) : displayMessages.length === 0 ? (
-            <div className="py-16 flex flex-col items-center text-center gap-3 text-dim">
+            // Not while the first message waits in the queue, for a Worktree that is being prepared.
+            <div className="py-16 flex flex-col items-center text-center gap-3 text-dim group-has-[[data-queue-phase]]/session:hidden">
               <div className="space-y-1">
                 <div className="text-16 font-semibold text-text">대화를 시작하세요</div>
                 <p className="text-13 text-dim max-w-sm [overflow-wrap:anywhere]">

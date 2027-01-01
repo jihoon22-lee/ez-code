@@ -99,6 +99,9 @@ test("새 Worktree에서 시작한 세션은 다른 화면을 보는 동안에�
   // The Daemon has the first message: it waits in the queue, and is not sent from here too.
   await expect(page.getByRole("group", { name: "대기 중인 후속 요청" })).toContainText(TEXT);
   await expect(page.locator("[data-pending]")).toHaveCount(0);
+  // And the conversation does not ask for a first message meanwhile.
+  await expect(page.getByText("대화를 시작하세요")).toHaveCount(1);
+  await expect(page.getByText("대화를 시작하세요")).toBeHidden();
 
   await start(page);
   await expect(field(page)).toHaveValue("");
