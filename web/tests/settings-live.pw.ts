@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { openPrivateBrowser } from "./private-browser";
-import { settings } from "./settings-page";
+import { settings, showPart } from "./settings-page";
 
 test("두 브라우저에서 바꾼 서로 다른 설정은 합쳐지고, 같은 설정은 검토할 때까지 쓰던 값을 지킨다", async ({ page, browser }) => {
   test.skip(process.env.EZ_CODE_TEST_SHELL !== "1", "Run scripts/test-stack shell");
@@ -48,7 +48,9 @@ test("두 브라우저에서 바꾼 서로 다른 설정은 합쳐지고, 같은
     if (shots) {
       await other.screenshot({ path: join(shots, "desktop-conflict.png") });
       await other.setViewportSize({ width: 390, height: 844 });
+      await showPart(other, "기본");
       await expect(conflict).toBeVisible();
+      await expect(theirs).toHaveValue("편집 중인 이름");
       await other.screenshot({ path: join(shots, "mobile-conflict.png") });
       await other.setViewportSize({ width: 1440, height: 900 });
     }
