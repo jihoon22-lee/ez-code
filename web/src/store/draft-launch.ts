@@ -1,11 +1,16 @@
 import { ApiError, assertSessionStore, type api } from "../lib/api";
+import { textUsage } from "../lib/prompt-limits";
 import type { Session } from "../lib/types";
 import type { beginPrompt, submitPrompt } from "./pending-prompts";
 
-/** What the draft pane asks for: a session, optionally a variant and a first prompt. */
+/** What the new-session screen asks for: a session, and usually a first prompt for it. */
 export interface DraftLaunch {
+  /** Asked again under the same ID, the Daemon goes on with what the first try made. */
+  requestId: string;
   project: string;
   workspace: string;
+  /** Makes a Worktree of the Workspace for the session. Without a name its branch gets the usual one. */
+  worktree?: { branch?: string };
   provider: { id: string; epoch: string; storageScope?: string };
   model: string;
   agent: string;
@@ -46,14 +51,26 @@ function reason(err: unknown): string {
   return err instanceof ApiError ? err.message : "";
 }
 
+/** Checking out a Worktree and opening a session in it has 2 minutes on the Daemon. */
+const WORKTREE_LIMIT_MS = 150_000;
+
+/** What the Daemon answers. */
+interface Created {
+  key: string;
+  /** Where the session works: in the new Worktree, if it was to get one. */
+  workspace?: string;
+  /** The Daemon has the first prompt and sends it once the Workspace is prepared. */
+  queued?: boolean;
+  readOnlyReview?: boolean;
+}
+
 /**
- * The session's row after the create call answered. The call returns only the
- * key: the row itself comes from the Daemon, over the stream or a state read.
- * The page writes one only when neither has it yet, and then only what the
- * Daemon accepted in the request. A run and a variant are the Daemon's to
- * report, so the row is idle and carries no variant.
+ * The session's row after the create call answered. The row itself comes from
+ * the Daemon, over the stream or a state read. The page writes one only when
+ * neither has it yet, and then only what the Daemon accepted in the request.
+ * A run is the Daemon's to report, so the row is idle.
  */
-async function createdRow(deps: DraftLaunchDeps, key: string, readOnlyReview: boolean | undefined, draft: DraftLaunch): Promise<Session> {
+async function createdRow(deps: DraftLaunchDeps, { key, workspace, readOnlyReview }: Created, draft: DraftLaunch): Promise<Session> {
   const scope = draft.provider.storageScope ?? "";
   assertSessionStore(key, scope);
   let row = deps.session(key);
@@ -69,11 +86,12 @@ async function createdRow(deps: DraftLaunchDeps, key: string, readOnlyReview: bo
     native: key.slice(key.indexOf("~") + 1),
     provider: draft.provider.id,
     project: draft.project,
-    workspace: draft.workspace,
+    workspace: workspace ?? draft.workspace,
     title: draft.prompt ? draft.prompt.slice(0, 60) : "새 세션",
     status: "idle",
     model: draft.model,
     agent: draft.agent,
+    ...(draft.variant ? { variant: draft.variant } : {}),
     updated: Date.now(),
     attention: { known: true, permissions: 0, questions: 0 },
   };
@@ -83,65 +101,47 @@ async function createdRow(deps: DraftLaunchDeps, key: string, readOnlyReview: bo
 
 /**
  * Creates the session of a draft and opens it. Resolves with its key; throws
- * when the session could not be created. Everything after that is reported
- * here, because the session exists and is opened either way:
+ * when the session could not be created, with everything that was chosen for
+ * it. A first prompt that failed afterwards is reported here, because the
+ * session exists and is opened either way: it shows as a failed bubble in the
+ * session and waits in its composer, which survives a reload (the bubble does
+ * not).
  *
- * - a variant the Daemon did not take is reported and the first prompt is
- *   left in the composer, not sent with a setting the user did not choose;
- * - a first prompt that failed shows as a failed bubble in the session and
- *   waits in its composer, which survives a reload (the bubble does not).
- *
- * The text on the new-session screen is cleared only after one of these; a
- * create call that failed leaves it there for another try.
+ * The text on the new-session screen is cleared only once the session has it;
+ * a create call that failed leaves it there for another try.
  */
 export async function launchDraft(deps: DraftLaunchDeps, draft: DraftLaunch): Promise<string> {
-  const { prompt, variant, model } = draft;
+  const { prompt } = draft;
   const scope = draft.provider.storageScope ?? "";
-  const created = await deps.request<{ key: string; readOnlyReview?: boolean }>("/api/sessions", {
+  const created = await deps.request<Created>("/api/sessions", {
     method: "POST",
     sessionStore: scope,
+    timeoutMs: draft.worktree ? WORKTREE_LIMIT_MS : undefined,
     body: {
+      requestId: draft.requestId,
       project: draft.project,
       workspace: draft.workspace,
       provider: draft.provider.id,
-      model,
+      model: draft.model,
       agent: draft.agent,
+      ...(draft.variant ? { variant: draft.variant } : {}),
       ...(draft.preset ? { preset: draft.preset } : {}),
+      ...(draft.worktree ? { worktree: draft.worktree } : {}),
+      // For the queue, in case the Workspace is still being prepared. Another prompt is sent from here.
+      ...(prompt && !textUsage(prompt, true).over ? { text: prompt } : {}),
       title: prompt ? prompt.slice(0, 60) : "",
     },
   });
   const key = created.key;
-  const session = await createdRow(deps, key, created.readOnlyReview, draft);
+  const session = await createdRow(deps, created, draft);
   assertSessionStore(key, scope);
   if ((session.storageScope ?? "") !== scope) throw new ApiError(409, "세션 저장소가 변경되었습니다.");
   const generation = deps.generation();
   const epoch = draft.provider.epoch;
 
-  if (variant && model) {
-    try {
-      await deps.request(`/api/sessions/${encodeURIComponent(key)}/composer`, {
-        method: "PATCH",
-        sessionStore: scope,
-        body: { project: session.project, workspace: session.workspace, epoch, generation, field: "model", value: model, variant },
-      });
-    } catch (err) {
-      assertSessionStore(key, scope);
-      const kept = prompt
-        ? `"${variant}" 설정이 적용되지 않아 첫 프롬프트를 보내지 않았습니다. 입력창에 남겨 두었으니 설정을 확인한 뒤 보내세요.`
-        : `"${variant}" 설정이 적용되지 않았습니다. 세션에서 다시 선택하세요.`;
-      deps.notify("추론 강도 적용 실패", "error", [reason(err), kept].filter(Boolean).join(" "));
-      if (prompt) {
-        deps.holdPrompt(key, prompt);
-        deps.releaseDraft();
-      }
-      deps.openSession(key);
-      return key;
-    }
-    assertSessionStore(key, scope);
-  }
-
-  if (!prompt) {
+  if (!prompt || created.queued) {
     deps.openSession(key);
+    if (created.queued) deps.releaseDraft();
     return key;
   }
   // Register the instant bubble before the session opens so its pane

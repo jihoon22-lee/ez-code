@@ -8,8 +8,10 @@ import {
 import { formatLatencyMs, formatTokPerSec } from "../lib/performance";
 import type { StreamView } from "../lib/stream-supervisor";
 import type { Provider } from "../lib/types";
+import { cn } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
 import { Modal } from "../ui/dialog";
+import { BARE_BUTTON } from "./composer/bare-button";
 
 const endpoint = "/api/integrations/bench/";
 // The Gateway reads this setting once at start. A reconnect replaces the
@@ -179,7 +181,7 @@ export const BenchSummary = memo(function BenchSummary({ provider, model, thinki
   const trigger = (
     <button type="button" data-bench-summary={state} aria-label="벤치마크 요약" aria-description={summary}
       title={`벤치마크 · ${summary}`}
-      className="inline-flex h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-md border border-accent/25 bg-accent/10 px-2 text-[12px] font-medium text-accent hover:bg-accent/15">
+      className={cn(BARE_BUTTON, "max-w-full gap-1.5 px-2")}>
       <ChartColumn size={13} /> 벤치 · {summary}
     </button>
   );

@@ -252,7 +252,7 @@ test("입력은 IME 조합, 붙여넣기, 실패한 시작과 새로고침에도
         ? route.fulfill({ status: 503, contentType: "text/plain", body: "세션을 만들 수 없습니다." })
         : route.continue());
     await draft.press("Enter");
-    await expect(page.getByText("세션 시작 실패")).toBeVisible();
+    await expect(page.getByText("세션을 만들 수 없습니다.")).toBeVisible();
     await expect(draft).toHaveValue("새로고침 뒤에도 남는 요청");
     await page.unroute(createPath);
     await page.reload();

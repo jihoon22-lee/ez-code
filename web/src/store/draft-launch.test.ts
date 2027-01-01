@@ -24,6 +24,7 @@ function serverRow(extra: Partial<Session> = {}): Session {
 }
 
 const draft: DraftLaunch = {
+  requestId: "a".repeat(32),
   project: "p1",
   workspace: "w1",
   provider: { id: "oc", epoch: "e1" },
@@ -38,7 +39,8 @@ interface Control {
   streamed?: Session;
   /** The row a state read brings, when the stream has not delivered one. */
   inState?: Session;
-  patch?: () => Promise<void>;
+  /** What the Daemon answers beside the key. */
+  created?: { workspace?: string; queued?: boolean };
   submit?: () => Promise<void>;
   /** The bubble was already replaced by its message in the conversation. */
   delivered?: boolean;
@@ -52,21 +54,14 @@ function harness(control: Control = {}) {
   const held: Record<string, string> = {};
   const heldFor: Record<string, string | undefined> = {};
   const released = { count: 0 };
-  const patches: unknown[] = [];
+  const asked: Record<string, unknown>[] = [];
   const deps: DraftLaunchDeps = {
-    request: (async (url: string, opts?: { method?: string; body?: unknown }) => {
-      if (url === "/api/sessions") {
-        log.push("create");
-        if (control.streamed) store.set(KEY, control.streamed);
-        return { key: KEY, readOnlyReview: false };
-      }
-      if (url.endsWith("/composer")) {
-        log.push("variant");
-        patches.push(opts?.body);
-        await control.patch?.();
-        return undefined;
-      }
-      throw new Error("unexpected " + url);
+    request: (async (url: string, opts: { body: Record<string, unknown> }) => {
+      if (url !== "/api/sessions") throw new Error("unexpected " + url);
+      log.push("create");
+      asked.push(opts.body);
+      if (control.streamed) store.set(KEY, control.streamed);
+      return { key: KEY, readOnlyReview: false, ...control.created };
     }) as DraftLaunchDeps["request"],
     session: (key) => store.get(key),
     generation: () => "g1",
@@ -92,7 +87,7 @@ function harness(control: Control = {}) {
     releaseDraft: () => { released.count++; },
     notify: (title, kind, detail) => { toasts.push({ title, kind, detail }); },
   };
-  return { deps, store, log, upserts, toasts, held, heldFor, released, patches };
+  return { deps, store, log, upserts, toasts, held, heldFor, released, asked };
 }
 
 describe("launchDraft", () => {
@@ -113,16 +108,22 @@ describe("launchDraft", () => {
     expect(h.store.get(KEY)?.title).toBe("서버가 붙인 이름");
   });
 
-  test("a row that cannot be read yet shows only what the Daemon accepted: idle, no variant", async () => {
+  test("a row that cannot be read yet shows only what the Daemon accepted, and is idle", async () => {
     const h = harness();
     await launchDraft(h.deps, { ...draft, variant: "high" });
     expect(h.upserts).toHaveLength(1);
     const row = h.upserts[0];
-    expect(row).toMatchObject({ key: KEY, native: "ses_1", provider: "oc", project: "p1", workspace: "w1", model: "demo/demo", agent: "build" });
-    // The run and the variant are the Daemon's to report.
+    expect(row).toMatchObject({ key: KEY, native: "ses_1", provider: "oc", project: "p1", workspace: "w1", model: "demo/demo", agent: "build", variant: "high" });
+    // The run is the Daemon's to report.
     expect(row.status).toBe("idle");
-    expect(row.variant).toBeUndefined();
     expect(h.store.get(KEY)?.status).toBe("idle");
+  });
+
+  test("such a row stands in the Worktree that was made for the session", async () => {
+    const h = harness({ created: { workspace: "w-new" } });
+    await launchDraft(h.deps, { ...draft, worktree: { branch: "feat/x" } });
+    expect(h.upserts[0].workspace).toBe("w-new");
+    expect(h.log.at(-1)).toBe("submit:p1/w-new:e1:g1");
   });
 
   test("a first prompt the Daemon refused leaves the session idle", async () => {
@@ -134,40 +135,37 @@ describe("launchDraft", () => {
     expect(h.log).toContain("open:" + KEY);
   });
 
-  test("the variant is asked of the Daemon before the prompt goes", async () => {
+  test("everything that was chosen goes along with the one request that makes the session", async () => {
     const h = harness({ streamed: serverRow() });
-    await launchDraft(h.deps, { ...draft, variant: "high" });
-    expect(h.log).toEqual(["create", "variant", "bubble:첫 요청", "open:" + KEY, "submit:p1/w1:e1:g1"]);
-    expect(h.patches).toEqual([
-      { project: "p1", workspace: "w1", epoch: "e1", generation: "g1", field: "model", value: "demo/demo", variant: "high" },
+    await launchDraft(h.deps, { ...draft, variant: "high", preset: "r1", worktree: { branch: "feat/x" } });
+    expect(h.asked).toEqual([
+      {
+        requestId: "a".repeat(32), project: "p1", workspace: "w1", provider: "oc", model: "demo/demo", agent: "build",
+        variant: "high", preset: "r1", worktree: { branch: "feat/x" }, text: "첫 요청", title: "첫 요청",
+      },
     ]);
-    expect(h.toasts).toEqual([]);
+    // What was not chosen is not in it: an empty field means something else.
+    const plain = harness({ streamed: serverRow() });
+    await launchDraft(plain.deps, { ...draft, prompt: "" });
+    expect(plain.asked).toEqual([
+      { requestId: "a".repeat(32), project: "p1", workspace: "w1", provider: "oc", model: "demo/demo", agent: "build", title: "" },
+    ]);
   });
 
-  test("a variant the Daemon did not take is reported, and the prompt waits in the composer", async () => {
-    const h = harness({
-      streamed: serverRow(),
-      patch: async () => { throw new ApiError(400, "사용 가능한 모델과 Agent 모드를 다시 선택하세요."); },
-    });
-    expect(await launchDraft(h.deps, { ...draft, variant: "high" })).toBe(KEY);
-    expect(h.log).toEqual(["create", "variant", "open:" + KEY]);
-    expect(h.held).toEqual({ [KEY]: "첫 요청" });
-    expect(h.toasts).toHaveLength(1);
-    expect(h.toasts[0]).toMatchObject({ title: "추론 강도 적용 실패", kind: "error" });
-    expect(h.toasts[0].detail).toContain("사용 가능한 모델과 Agent 모드를 다시 선택하세요.");
-    expect(h.toasts[0].detail).toContain("high");
-    expect(h.toasts[0].detail).toContain("보내지 않았습니다");
-    // The row does not claim the variant either.
-    expect(h.store.get(KEY)?.variant).toBeUndefined();
+  test("a first prompt that waits for the preparation is the Daemon's to send", async () => {
+    const h = harness({ streamed: serverRow(), created: { queued: true } });
+    await launchDraft(h.deps, draft);
+    // Neither sent a second time nor shown as if it were on its way.
+    expect(h.log).toEqual(["create", "open:" + KEY]);
+    expect([h.released.count, h.held]).toEqual([1, {}]);
   });
 
-  test("a failed variant without a prompt still opens the session and says so", async () => {
-    const h = harness({ streamed: serverRow(), patch: async () => { throw new ApiError(0, "네트워크 오류"); } });
-    await launchDraft(h.deps, { ...draft, variant: "high", prompt: "" });
-    expect(h.log).toEqual(["create", "variant", "open:" + KEY]);
-    expect(h.held).toEqual({});
-    expect(h.toasts[0].title).toBe("추론 강도 적용 실패");
-    expect(h.toasts[0].detail).not.toContain("보내지 않았습니다");
+  test("a first prompt that is too long for the queue is only sent from here", async () => {
+    const h = harness({ streamed: serverRow() });
+    const long = "a".repeat(48_001);
+    await launchDraft(h.deps, { ...draft, prompt: long });
+    expect("text" in h.asked[0]).toBe(false);
+    expect(h.log).toEqual(["create", "bubble:" + long, "open:" + KEY, "submit:p1/w1:e1:g1"]);
   });
 
   test("a session that could not be created throws for the caller to report", async () => {
@@ -204,11 +202,6 @@ describe("launchDraft", () => {
     expect(sent.held).toEqual({});
     expect(sent.released.count).toBe(1);
 
-    const waiting = harness({ streamed: serverRow(), patch: async () => { throw new ApiError(400, "거부"); } });
-    await launchDraft(waiting.deps, { ...draft, variant: "high" });
-    expect(waiting.held).toEqual({ [KEY]: "첫 요청" });
-    expect(waiting.released.count).toBe(1);
-
     // "빈 세션 열기" sends nothing: what was typed stays where it was.
     const empty = harness({ streamed: serverRow() });
     await launchDraft(empty.deps, { ...draft, prompt: "" });
@@ -220,7 +213,7 @@ describe("draft launch store", () => {
   const scope = "c".repeat(64);
   const select = (storageScope: string) => selectSessionStores([{ id: "oc", storageScope }]);
 
-  test("names the target store during creation and variant selection, including a fallback session", async () => {
+  test("names the target store when it creates the session, and in a fallback row", async () => {
     const h = harness();
     const request = h.deps.request;
     const owners: (string | undefined)[] = [];
@@ -231,20 +224,15 @@ describe("draft launch store", () => {
     select(scope);
     try {
       await launchDraft(h.deps, { ...draft, provider: { ...draft.provider, storageScope: scope }, variant: "high" });
-      expect(owners).toEqual([scope, scope]);
+      expect(owners).toEqual([scope]);
       expect(h.upserts[0].storageScope).toBe(scope);
     } finally {
       select("");
     }
   });
 
-  test.each(["create", "refresh", "variant", "rejection"])("does not send the first prompt after a store change during %s", async (point) => {
-    const h = harness({
-      patch: async () => {
-        if (point === "rejection" || point === "variant") select(scope);
-        if (point === "rejection") throw new ApiError(409, "거부");
-      },
-    });
+  test.each(["create", "refresh"])("does not send the first prompt after a store change during %s", async (point) => {
+    const h = harness();
     const request = h.deps.request;
     if (point === "create") h.deps.request = (url, opts) => {
       select(scope);
@@ -256,7 +244,7 @@ describe("draft launch store", () => {
       expect(h.released.count).toBe(0);
       expect(h.held).toEqual({});
       expect(h.log.some((entry) => /^(open|submit|bubble):/.test(entry))).toBe(false);
-      if (point === "create" || point === "refresh") expect(h.upserts).toHaveLength(0);
+      expect(h.upserts).toHaveLength(0);
     } finally {
       select("");
     }
