@@ -39,12 +39,12 @@ export function OutputDialog({ run: id, session, onClose }: { run: string; sessi
         {answer ? (
           <>
             <RunState run={answer.run} />
-            {runDetail(answer.run) && <p className="text-[12.5px] text-text break-words">{runDetail(answer.run)}</p>}
+            {runDetail(answer.run) && <p className="text-13 text-text break-words">{runDetail(answer.run)}</p>}
             <Printed answer={answer} />
             <Actions answer={answer} here={Boolean(workspace)} session={session} read={read} />
           </>
         ) : (
-          !error && <p className="py-6 text-center text-[12.5px] text-dim">출력을 읽는 중…</p>
+          !error && <p className="py-6 text-center text-13 text-dim">출력을 읽는 중…</p>
         )}
       </div>
     </Modal>
@@ -61,10 +61,10 @@ function Printed({ answer: { run, output, cut } }: { answer: CommandOutput }) {
   useLayoutEffect(() => {
     if (box.current && atEnd.current) box.current.scrollTop = box.current.scrollHeight;
   }, [output]);
-  if (!output) return <p className="rounded-md border border-border bg-bg px-3 py-6 text-center text-[12.5px] text-dim">{isActive(run) ? "아직 출력이 없습니다." : "출력이 없습니다."}</p>;
+  if (!output) return <p className="rounded-md border border-border bg-bg px-3 py-6 text-center text-13 text-dim">{isActive(run) ? "아직 출력이 없습니다." : "출력이 없습니다."}</p>;
   return (
     <div>
-      {cut && <p className="mb-1 text-[12px] text-dim">앞부분은 생략했습니다.</p>}
+      {cut && <p className="mb-1 text-12 text-dim">앞부분은 생략했습니다.</p>}
       <pre
         ref={box}
         tabIndex={0}
@@ -74,7 +74,7 @@ function Printed({ answer: { run, output, cut } }: { answer: CommandOutput }) {
           const { scrollHeight, scrollTop, clientHeight } = e.currentTarget;
           atEnd.current = scrollHeight - scrollTop - clientHeight <= END_GAP;
         }}
-        className="max-h-[52dvh] overflow-y-auto rounded-md border border-border bg-bg px-3 py-2.5 font-mono text-[12px] leading-relaxed text-text whitespace-pre-wrap wrap-anywhere"
+        className="max-h-[52dvh] overflow-y-auto rounded-md border border-border bg-bg px-3 py-2.5 font-mono text-12 leading-relaxed text-text whitespace-pre-wrap wrap-anywhere"
       >
         {output}
       </pre>
@@ -130,7 +130,7 @@ function Actions({ answer: { run, output }, here, session, read }: { answer: Com
             </Button>
           )
         )}
-        {last && <FixButton primary size="md" workspace={run.workspace} session={session} failed={{ run }} retry={last.retry} />}
+        {last && <FixButton primary size="32" workspace={run.workspace} session={session} failed={{ run }} retry={last.retry} />}
       </DialogActions>
     </>
   );

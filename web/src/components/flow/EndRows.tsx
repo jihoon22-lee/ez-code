@@ -33,7 +33,7 @@ export function useLeftovers(workspace: string, flow: WorkspaceFlow | undefined,
 
 /** `dialog`: at the end of one, where the main button comes last. */
 export function LeftoverSteps({ workspace, left: { unfinished, worktree, gone }, dialog }: { workspace: string; left: ReturnType<typeof useLeftovers>; dialog?: boolean }) {
-  const size = dialog ? "md" : undefined;
+  const size = dialog ? "32" : undefined;
   const finish = unfinished && (
     <StepButton key="finish" primary size={size} onClick={() => void finishTask(unfinished)}>
       작업 완료

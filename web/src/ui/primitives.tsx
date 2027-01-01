@@ -2,12 +2,12 @@ import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAt
 import { cn } from "../lib/utils";
 
 type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
-/** The three heights of the design scale in px (theme.css). The other names are of before it. */
-type ButtonSize = "24" | "32" | "36" | "xs" | "sm" | "md";
+/** The three heights of the design scale in px (theme.css). */
+type ButtonSize = "24" | "32" | "36";
 
 export function Button({
   variant = "secondary",
-  size = "sm",
+  size = "32",
   className,
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & {
@@ -25,9 +25,6 @@ export function Button({
         size === "24" && "h-24px px-2 text-12",
         size === "32" && "h-32px px-3 text-13",
         size === "36" && "h-36px px-4 text-14",
-        size === "xs" && "h-6 px-2 text-[12px]",
-        size === "sm" && "h-8 px-2.5 text-[12.5px]",
-        size === "md" && "h-9 px-3.5 text-[13px]",
         variant === "primary" && "bg-accent text-accent-fg hover:opacity-90 border border-transparent",
         variant === "secondary" && "bg-panel2 text-text hover:bg-panel3 border border-border",
         variant === "ghost" && "bg-transparent text-dim hover:text-text hover:bg-panel2 border border-transparent",
@@ -58,27 +55,25 @@ export function IconButton({
   );
 }
 
-/** `size` "32" is the height of the design scale, as a Button has it; the other one is of before it. */
-export function Input({ size, className, ...props }: Omit<InputHTMLAttributes<HTMLInputElement>, "size"> & { size?: "32" }) {
+/** As high as a Button is when nothing is said. */
+export function Input({ className, ...props }: Omit<InputHTMLAttributes<HTMLInputElement>, "size">) {
   return (
     <input
       {...props}
       className={cn(
-        "w-full px-2.5 rounded-md bg-bg border border-border text-text placeholder:text-faint focus:border-accent outline-none transition-colors",
-        size ? "h-32px text-13" : "h-8 text-[13px]",
+        "h-32px w-full px-2.5 rounded-md bg-bg border border-border text-13 text-text placeholder:text-faint focus:border-accent outline-none transition-colors",
         className,
       )}
     />
   );
 }
 
-export function Select({ size, className, ...props }: Omit<SelectHTMLAttributes<HTMLSelectElement>, "size"> & { size?: "32" }) {
+export function Select({ className, ...props }: Omit<SelectHTMLAttributes<HTMLSelectElement>, "size">) {
   return (
     <select
       {...props}
       className={cn(
-        "px-2 rounded-md bg-bg border border-border text-text focus:border-accent outline-none cursor-pointer",
-        size ? "h-32px text-13" : "h-8 text-[12.5px]",
+        "h-32px px-2 rounded-md bg-bg border border-border text-13 text-text focus:border-accent outline-none cursor-pointer",
         className,
       )}
     />
@@ -98,7 +93,7 @@ export function Badge({
     <span
       title={title}
       className={cn(
-        "inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[12px] font-medium border border-border bg-panel2 text-dim leading-none whitespace-nowrap shrink-0",
+        "inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-12 font-medium border border-border bg-panel2 text-dim leading-none whitespace-nowrap shrink-0",
         className,
       )}
     >
@@ -130,7 +125,7 @@ export function CountBadge({
     <span
       title={title}
       className={cn(
-        "inline-flex items-center justify-center min-w-[18px] h-[17px] px-1.5 rounded-full text-[12px] font-mono font-medium tabular-nums leading-none shrink-0",
+        "inline-flex items-center justify-center min-w-[18px] h-[17px] px-1.5 rounded-full text-12 font-mono font-medium tabular-nums leading-none shrink-0",
         COUNT_TONES[tone],
         className,
       )}
@@ -156,8 +151,8 @@ export function Switch({
   return (
     <label className={cn("flex items-start justify-between gap-3 select-none", !disabled && "cursor-pointer")}>
       <span className="flex flex-col">
-        <span className="text-[13px] font-medium text-text">{label}</span>
-        {description && <span className="text-[12px] text-dim mt-0.5 break-keep [overflow-wrap:anywhere]">{description}</span>}
+        <span className="text-13 font-medium text-text">{label}</span>
+        {description && <span className="text-12 text-dim mt-0.5 break-keep [overflow-wrap:anywhere]">{description}</span>}
       </span>
       <button
         type="button"
@@ -184,7 +179,7 @@ export function Switch({
 
 export function Kbd({ children }: { children: ReactNode }) {
   return (
-    <kbd className="inline-flex items-center px-1.5 py-0.5 rounded border border-border bg-panel2 text-[12px] font-mono text-dim">
+    <kbd className="inline-flex items-center px-1.5 py-0.5 rounded border border-border bg-panel2 text-12 font-mono text-dim">
       {children}
     </kbd>
   );
@@ -206,8 +201,8 @@ export function EmptyState({
       <div className="w-10 h-10 rounded-lg bg-panel2 border border-border flex items-center justify-center text-faint">
         {icon}
       </div>
-      <div className="text-[14px] font-semibold text-text">{title}</div>
-      {description && <p className="text-[12.5px] text-dim max-w-sm">{description}</p>}
+      <div className="text-14 font-semibold text-text">{title}</div>
+      {description && <p className="text-13 text-dim max-w-sm">{description}</p>}
       {action && <div className="mt-2">{action}</div>}
     </div>
   );

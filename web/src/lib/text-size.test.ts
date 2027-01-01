@@ -19,6 +19,7 @@ function sizes(): [string, number, string][] {
   const found: [string, number, string][] = [];
   const patterns = [
     /\btext-\[(\d+(?:\.\d+)?)(px|rem)\]/g, // Tailwind arbitrary size, with or without a variant
+    /(?<![\w-])text-(\d+)(?![\w-])()/g, // a size of the design scale by its name, which is its height in px
     /\bfont-size:\s*(\d+(?:\.\d+)?)(px|rem)\b/g, // a stylesheet
     /--text-[a-z0-9-]+:\s*(\d+(?:\.\d+)?)(px|rem)\b/g, // a size of the design scale
     /\bfont:\s*(\d+(?:\.\d+)?)(px|rem)\b/g, // the font shorthand of an inline style
@@ -49,13 +50,10 @@ describe("text size", () => {
   });
 });
 
-// v0.15.0 brings every screen to five text sizes and three control heights
-// (docs/roadmap/v0.15.0-design.md). Until the last screen is done, the number
-// of sizes in use only goes down.
+// Every screen has five text sizes and three control heights
+// (docs/roadmap/v0.15.0-design.md).
 const TEXT_PX = [12, 13, 14, 16, 20];
 const CONTROL_PX = [24, 32, 36];
-/** Lower it with every screen that gives a size up; 5 when all of them have. */
-const KINDS = 12;
 
 describe("the design scale", () => {
   const theme = FILES.find(([path]) => path.endsWith("/theme.css"))![1];
@@ -65,14 +63,12 @@ describe("the design scale", () => {
     for (const px of CONTROL_PX) expect(theme).toContain(`--spacing-${px}px: ${px}px;`);
   });
 
-  it("does not gain a text size in a component", () => {
-    const used = new Set<number>();
-    for (const [file, source] of FILES) {
-      if (!file.endsWith(".tsx")) continue;
-      for (const [, px] of source.matchAll(/\btext-\[(\d+(?:\.\d+)?)px\]/g)) used.add(Number(px));
-      for (const [, px] of source.matchAll(/\btext-(12|13|14|16|20)\b/g)) used.add(Number(px));
-    }
-    expect([...used].sort((a, b) => a - b)).toHaveLength(KINDS);
+  it("is what every component takes its text sizes from", () => {
+    const own = FILES.flatMap(([file, source]) => [...source.matchAll(/\btext-\[\d+(?:\.\d+)?(?:px|rem|em)\]/g)].map(([text]) => `${file}: ${text}`));
+    expect(own).toEqual([]);
+    // A number the scale does not have would name no class at all, and the text would keep the size around it.
+    const used = new Set(FILES.flatMap(([, source]) => [...source.matchAll(/(?<![\w-])text-(\d+)(?![\w-])/g)].map(([, px]) => Number(px))));
+    expect([...used].sort((a, b) => a - b)).toEqual(TEXT_PX);
   });
 
   it("is not mixed with the sizes Tailwind brings", () => {
