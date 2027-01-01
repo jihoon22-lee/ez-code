@@ -51,6 +51,7 @@ function OverflowList({
       trigger={
         <button
           type="button"
+          data-overflow-list
           aria-label={`${label} (${count})${current ? ` · 현재: ${current}` : ""}`}
           title={label}
           className={cn(
