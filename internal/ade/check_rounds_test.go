@@ -306,7 +306,7 @@ func TestWhatBecomesOfAFailedCheck(t *testing.T) {
 		}
 	}
 	// begun has the session end a run and its checks begin, of which the quick
-	// one fails at once.
+	// one fails at once. The slow one waits for its end and runs then.
 	begun := func() {
 		t.Helper()
 		_ = os.Remove(gate)
@@ -314,7 +314,7 @@ func TestWhatBecomesOfAFailedCheck(t *testing.T) {
 		f.s.tasks.follow(t.Context())
 		f.until(t, "end of the quick check", func() bool {
 			active, err := f.s.commands.runs.Active(t.Context(), "", "")
-			return err == nil && len(active) == 1 && active[0].Command == slow.ID
+			return err == nil && len(active) == 1 && active[0].Command == slow.ID && active[0].State == commands.Running
 		})
 	}
 	open := func() {
