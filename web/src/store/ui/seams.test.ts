@@ -153,6 +153,7 @@ const CASES: Record<ActionName, { args: unknown[]; changes: string[]; updates: n
   setDiffReviewOpen: { args: [true], changes: ["diffReviewOpen"], updates: 1, stores: false },
   setAddProjectOpen: { args: [true], changes: ["addProjectOpen"], updates: 1, stores: false },
   askAuto: { args: ["p1"], changes: ["autoProjectId"], updates: 1, stores: false },
+  askHooks: { args: [{ project: "p1" }], changes: ["hooksQuestion"], updates: 1, stores: false },
   setPresetsDialog: { args: [{}], changes: ["presetsDialog"], updates: 1, stores: false },
   setSnippetsOpen: { args: [true], changes: ["snippetsOpen"], updates: 1, stores: false },
   setShortcutsOpen: { args: [true], changes: ["shortcutsOpen"], updates: 1, stores: false },

@@ -13,7 +13,6 @@ import type {
   ProjectCommands,
   ProjectWorktree,
   PullCheck,
-  PullDraft,
   PullMerge,
   PullUpdate,
   WorkspaceFlow,
@@ -99,8 +98,6 @@ export const fetchPull = (workspace: string, fresh = false, signal?: AbortSignal
   return api<PullUpdate>(inWorkspace(workspace, `pull${target}${refresh}`), { signal });
 };
 
-/** Commits (when `commit` has a message), pushes, and makes the pull request; an open one of the branch is the answer instead of a second. */
-export const createPull = (workspace: string, draft: PullDraft, repository?: string) => api<PullUpdate>(inWorkspace(workspace, "pull" + pullTarget(repository)), { method: "POST", body: draft });
 export const readyPull = (workspace: string, number: number, repository?: string) => api<PullUpdate>(inWorkspace(workspace, "pull/ready" + pullTarget(repository)), { method: "POST", body: { number } });
 export const mergePull = (workspace: string, merge: PullMerge, repository?: string) => api<PullUpdate>(inWorkspace(workspace, "pull/merge" + pullTarget(repository)), { method: "POST", body: merge });
 

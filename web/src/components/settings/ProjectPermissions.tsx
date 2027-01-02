@@ -7,6 +7,7 @@ import type { BoundaryCheck, Project, Provider } from "../../lib/types";
 import { useAppStore } from "../../store/app-store";
 import { ProjectAutoSwitch } from "../ProjectAuto";
 import { CheckedPaths } from "../ProjectBoundary";
+import { ProjectHooksSwitch } from "../ProjectHooks";
 import { ProjectTrustNotice } from "../ProjectTrust";
 import { useProjectAccess } from "../use-project-access";
 import { ProjectAccess } from "./ProjectAccess";
@@ -26,6 +27,9 @@ export function ProjectPermissions({ project, questions }: { project: Project; q
       <Group>
         <div className="px-3.5 py-3">
           <ProjectAutoSwitch project={project} unknown={read.data && read.data.unknown > 0} />
+        </div>
+        <div className="px-3.5 py-3">
+          <ProjectHooksSwitch project={project} />
         </div>
       </Group>
       <ProjectAccess project={project} read={read} />

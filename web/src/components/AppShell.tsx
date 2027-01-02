@@ -95,6 +95,7 @@ const ShortcutsModal = lazy(() =>
 );
 const SessionDialogs = lazy(() => import("./SessionDialogs").then((m) => ({ default: m.SessionDialogs })));
 const ProjectAutoDialog = lazy(() => import("./ProjectAuto").then((m) => ({ default: m.ProjectAutoDialog })));
+const ProjectHooksDialog = lazy(() => import("./ProjectHooks").then((m) => ({ default: m.ProjectHooksDialog })));
 const FlowDialogs = lazy(() => import("./flow/FlowDialogs").then((m) => ({ default: m.FlowDialogs })));
 const WorkDialogs = lazy(() => import("./work/WorkDialogs").then((m) => ({ default: m.WorkDialogs })));
 
@@ -153,6 +154,7 @@ export function AppShell() {
   const attentionOpen = useUI((s) => s.attentionOpen);
   const addProjectOpen = useUI((s) => s.addProjectOpen);
   const askingAuto = useUI((s) => s.autoProjectId !== null);
+  const askingHooks = useUI((s) => s.hooksQuestion !== null);
   const sessionDialog = useUI((s) => s.sessionDialog);
   const collaborateSessionKey = useUI((s) => s.collaborateSessionKey);
   const workDialogOpen = useUI((s) => s.workDialog !== null);
@@ -744,6 +746,11 @@ export function AppShell() {
         {askingAuto && (
           <ErrorBoundary scope="묻지 않고 진행" onClose={() => useUI.getState().askAuto(null)}>
             <ProjectAutoDialog />
+          </ErrorBoundary>
+        )}
+        {askingHooks && (
+          <ErrorBoundary scope="Git Hook" onClose={() => useUI.getState().askHooks(null)}>
+            <ProjectHooksDialog />
           </ErrorBoundary>
         )}
         {snippetsOpen && (

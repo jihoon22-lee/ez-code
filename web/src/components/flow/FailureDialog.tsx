@@ -33,7 +33,7 @@ export function FailureDialog({ workspace, failed: now, session = "", onClose }:
     setBusy(true);
     setError("");
     try {
-      await send(to, text, "실패한 검사를 세션에 보냈습니다");
+      await send(to, text, words.sent);
       failureSent(failed);
       typed.forget();
       onClose();
@@ -44,10 +44,10 @@ export function FailureDialog({ workspace, failed: now, session = "", onClose }:
   }
 
   return (
-    <Modal open onOpenChange={() => !busy && onClose()} title="실패한 검사 고치게 하기" description={words.name} className="sm:max-w-2xl">
+    <Modal open onOpenChange={() => !busy && onClose()} title={words.title} description={words.name} className="sm:max-w-2xl">
       {text === undefined ? (
         unread ? (
-          <Trouble text={`검사 내용을 읽지 못했습니다. ${unread}`} action="다시 시도" onAction={again} />
+          <Trouble text={`${words.unread} ${unread}`} action="다시 시도" onAction={again} />
         ) : (
           <Reading>{words.reading}</Reading>
         )

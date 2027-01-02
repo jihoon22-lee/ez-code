@@ -13,6 +13,13 @@ export interface SessionDialog {
   from: MenuPlace;
 }
 
+/** Whether the Git hooks of a Project's repository are to run (ProjectHooks.tsx). */
+export interface HooksQuestion {
+  project: string;
+  /** A push from that Workspace waits for the answer: with the hooks, this once without them, or not at all. Only the first answer counts. */
+  push?: { workspace: string; go: (answer: "on" | "skip" | "") => void };
+}
+
 /** The dialogs over the whole app. Nothing of them is stored. */
 export interface PaletteQuery {
   query: string;
@@ -30,6 +37,7 @@ export interface DialogsSlice {
   addProjectOpen: boolean;
   /** The Project whose agents are to go on without asking, if the user says so (ProjectAuto.tsx). */
   autoProjectId: string | null;
+  hooksQuestion: HooksQuestion | null;
   /** The role presets; with a draft, the form of a new one that begins with it. */
   presetsDialog: { draft?: Partial<PresetDraft> } | null;
   snippetsOpen: boolean;
@@ -43,6 +51,7 @@ export interface DialogsSlice {
   setDiffReviewOpen: (open: boolean) => void;
   setAddProjectOpen: (open: boolean) => void;
   askAuto: (projectId: string | null) => void;
+  askHooks: (question: HooksQuestion | null) => void;
   setPresetsDialog: (dialog: { draft?: Partial<PresetDraft> } | null) => void;
   setSnippetsOpen: (open: boolean) => void;
   setShortcutsOpen: (open: boolean) => void;
@@ -50,13 +59,14 @@ export interface DialogsSlice {
   setCollaborateSessionKey: (sessionKey: string | null, action?: CollabAction) => void;
 }
 
-export const createDialogsSlice: UISlice<DialogsSlice> = (set) => ({
+export const createDialogsSlice: UISlice<DialogsSlice> = (set, get) => ({
   commandPaletteOpen: false,
   paletteQuery: undefined,
   attentionOpen: false,
   diffReviewOpen: false,
   addProjectOpen: false,
   autoProjectId: null,
+  hooksQuestion: null,
   presetsDialog: null,
   snippetsOpen: false,
   shortcutsOpen: false,
@@ -68,6 +78,11 @@ export const createDialogsSlice: UISlice<DialogsSlice> = (set) => ({
   setDiffReviewOpen: (diffReviewOpen) => set({ diffReviewOpen }),
   setAddProjectOpen: (addProjectOpen) => set({ addProjectOpen }),
   askAuto: (autoProjectId) => set({ autoProjectId }),
+  askHooks: (hooksQuestion) => {
+    // Nobody can answer the one before any more.
+    get().hooksQuestion?.push?.go("");
+    set({ hooksQuestion });
+  },
   setPresetsDialog: (presetsDialog) => set({ presetsDialog }),
   setSnippetsOpen: (snippetsOpen) => set({ snippetsOpen }),
   setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),

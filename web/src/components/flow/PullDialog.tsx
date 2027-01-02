@@ -1,12 +1,14 @@
 // Making a pull request of a Workspace's branch. What is not committed goes
 // with it if the user wants, and the Daemon pushes the branch.
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { GitPullRequest } from "lucide-react";
-import { githubHost } from "../../lib/github-host";
-import { createPull, type PullRequest } from "../../lib/flow";
+import { githubHost, pullTarget } from "../../lib/github-host";
+import type { PullDraft, PullRequest, PullUpdate } from "../../lib/flow";
 import { shortcutLabel } from "../../lib/shortcuts";
 import { fetchTask } from "../../lib/work";
 import { pullsArrived, usePull, useWorkspaceFlow, workspaceFlow } from "../../store/flow";
+import { useHookRun } from "../../store/hook-runs";
+import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
 import { refusalText } from "../../store/work-actions";
 import { useWorkspaceGit } from "../../store/workspace-git";
@@ -16,8 +18,11 @@ import { Button, Input, Select } from "../../ui/primitives";
 import { Trouble } from "../work/detail-parts";
 import { checkWarnings, filesText } from "./flow-words";
 import { Done, Reading, sentBy, useTyped, Warnings } from "./form-parts";
+import { endedWithHooks, reportGitFailure } from "./git-failure";
+import { HookRunBox, SkippedHooks } from "./HookRunBox";
 import { basesOf, bodyOfTask, noPull, stepsText } from "./pull-draft";
 import { PullLink } from "./PullRow";
+import { overPushHooks } from "./push";
 import { flowRow } from "./next-focus";
 import { pullNow } from "./use-step";
 import { useTaskOf } from "./workspace-of";
@@ -38,6 +43,16 @@ export function PullDialog({ workspace, task: id, card, onClose }: { workspace: 
   const [error, setError] = useState("");
   /** GitHub may not have it on its list yet. */
   const [made, setMade] = useState<{ pull?: PullRequest }>();
+  // Hooks can take minutes, and nobody has to wait for them here.
+  const hooks = useHookRun(workspace);
+  const hooked = hooks?.state === "running";
+  const here = useRef(false);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
 
   const open = flow?.open.files ? flow.open : undefined;
   const bases = flow ? basesOf(flow, git?.branches) : [];
@@ -51,35 +66,41 @@ export function PullDialog({ workspace, task: id, card, onClose }: { workspace: 
   const early = body.busy && typed.fields.body === undefined;
 
   async function make() {
-    if (busy || early || !flow || no) return;
+    if (busy || hooked || early || !flow || no) return;
     if (!title.trim()) return setError("제목을 입력하세요.");
     if (commit !== undefined && !commit.trim()) return setError("커밋 메시지를 입력하세요.");
     if (commit === undefined && !flow.ahead) return setError("커밋이 없으면 PR을 만들 수 없습니다. 커밋하지 않은 파일을 함께 커밋하세요.");
     setBusy(true);
     setError("");
     try {
-      const update = await createPull(workspace, { title: title.trim(), body: text, base, draft: draft || undefined, commit: commit?.trim() }, flow.repository);
-      pullsArrived(update);
-      done(update.pulls[0]?.pull);
+      const wanted: PullDraft = { title: title.trim(), body: text, base, draft: draft || undefined, commit: commit?.trim() };
+      const update = await overPushHooks<PullUpdate>(workspace, "pull" + pullTarget(flow.repository), wanted);
+      if (update) {
+        pullsArrived(update);
+        done(update.pulls[0]?.pull);
+      }
     } catch (err) {
       // It may be there all the same: the answer got lost, or came before GitHub's list had it.
-      const pull = await pullNow(workspace, flow.repository);
+      const pull = endedWithHooks(err) ? undefined : await pullNow(workspace, flow.repository);
       if (pull?.state === "open") done(pull);
-      else setError(refusalText(err, LOST));
+      else if (here.current && !endedWithHooks(err)) setError(refusalText(err, LOST));
+      else reportGitFailure(workspace, "PR을 만들지 못했습니다", err);
     }
     setBusy(false);
     void workspaceFlow.reload(workspace);
   }
 
+  const showCi = () => useUI.getState().showFlowRow(workspace, "CI", card);
   function done(pull: PullRequest | undefined) {
     typed.forget();
     setMade({ pull });
+    if (!here.current) toast("PR을 만들었습니다", "success", pull && `#${pull.number} ${pull.title}`, { label: "CI 보기", run: showCi });
   }
 
   const shell = (children: ReactNode) => (
     <Modal
       open
-      onOpenChange={() => !busy && onClose()}
+      onOpenChange={() => (!busy || hooked) && onClose()}
       title="PR 만들기"
       description={flow?.repository}
       className="max-w-xl"
@@ -98,7 +119,7 @@ export function PullDialog({ workspace, task: id, card, onClose }: { workspace: 
             variant="primary"
             onClick={() => {
               onClose();
-              useUI.getState().showFlowRow(workspace, "CI", card);
+              showCi();
             }}
           >
             CI 보기
@@ -124,6 +145,7 @@ export function PullDialog({ workspace, task: id, card, onClose }: { workspace: 
 
   return shell(
     <form className="space-y-3.5" {...sentBy(() => void make())}>
+      <HookRunBox workspace={workspace} reveal />
       {typed.note}
       <Field label="제목">
         <Input autoFocus value={title} maxLength={256} disabled={busy} onChange={(e) => typed.type({ title: e.target.value })} />
@@ -156,6 +178,11 @@ export function PullDialog({ workspace, task: id, card, onClose }: { workspace: 
           ) : (
             <p className="pl-5.5 text-12 text-dim">커밋하지 않은 내용은 여기에 남고 PR에 들어가지 않습니다.</p>
           )}
+          {withOpen && (
+            <div className="pl-5.5">
+              <SkippedHooks workspace={workspace} />
+            </div>
+          )}
         </div>
       )}
       <Warnings>{checkWarnings(flow.checks)}</Warnings>
@@ -166,11 +193,11 @@ export function PullDialog({ workspace, task: id, card, onClose }: { workspace: 
       <FormError>{error}</FormError>
       <DialogActions>
         <span className="mr-auto text-12 text-faint pointer-coarse:hidden">{shortcutLabel("Enter")}로 만들기</span>
-        <Button variant="ghost" disabled={busy} onClick={onClose}>
-          취소
+        <Button variant="ghost" disabled={busy && !hooked} onClick={onClose}>
+          {hooked ? "닫기" : "취소"}
         </Button>
-        <Button variant="primary" disabled={busy || early} onClick={() => void make()}>
-          <GitPullRequest size={13} aria-hidden /> {busy ? "만드는 중…" : "PR 만들기"}
+        <Button variant="primary" disabled={busy || hooked || early} onClick={() => void make()}>
+          <GitPullRequest size={13} aria-hidden /> {busy || (hooked && hooks.kind === "pull") ? "만드는 중…" : "PR 만들기"}
         </Button>
       </DialogActions>
     </form>,

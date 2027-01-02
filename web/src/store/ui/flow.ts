@@ -1,9 +1,12 @@
 import type { CommandRun, ProjectWorktree, PullCheck, PullRequest } from "../../lib/flow";
-import type { ProjectRemoval } from "../../lib/wire.gen";
+import type { HookRun, ProjectRemoval } from "../../lib/wire.gen";
 import type { UISlice } from "./state";
 
-/** A run of a check the user registered, or what GitHub checked on a pull request. */
-export type FailedCheck = { run: Pick<CommandRun, "id" | "name"> } | { pull: Pick<PullRequest, "repository" | "number" | "head">; check: PullCheck };
+/** A run of a check the user registered, what GitHub checked on a pull request, or a commit or a push that Git or a hook ended. */
+export type FailedCheck =
+  | { run: Pick<CommandRun, "id" | "name"> }
+  | { pull: Pick<PullRequest, "repository" | "number" | "head">; check: PullCheck }
+  | { hook: Pick<HookRun, "id" | "step"> };
 
 /** The dialogs on the way of a change. Any screen opens them, one at a time. */
 export type FlowDialog =

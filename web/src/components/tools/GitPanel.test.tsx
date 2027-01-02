@@ -3,7 +3,9 @@ import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { componentFixture, input, pending, type Call } from "../../../tests/component-fixture";
 import { answer, flowOf, forgetFlows, pullOf } from "../../../tests/flow-fixture";
+import { hookRunOf, hooksOf, kept } from "../../../tests/hooks-fixture";
 import { pullsArrived } from "../../store/flow";
+import { gitHooks } from "../../store/hook-runs";
 import { useToasts } from "../../store/toast-store";
 import { workspaceGit, type GitStatus } from "../../store/workspace-git";
 import { GitPanel } from "./GitPanel";
@@ -21,6 +23,7 @@ const { button, calls, get, render, click, writes } = componentFixture(req => {
   if (next !== undefined) return next;
   if (req.url.endsWith("/git")) return status;
   if (req.url.endsWith("/flow")) return flowOf({ login: false });
+  if (req.url.endsWith("/git/hooks")) return hooksOf();
   if (req.url.includes("/diff?")) return diff(new URL(req.url, "http://localhost").searchParams.get("path")!);
   if (req.url.endsWith("/git/stash")) return { items: [{ ref: "stash@{0}", oid: "a".repeat(40), message: "임시", date: "2026-01-01" }] };
   if (req.url.endsWith(commit.hash)) return { ...diff("committed"), hash: commit.hash };
@@ -29,6 +32,7 @@ const { button, calls, get, render, click, writes } = componentFixture(req => {
 beforeEach(() => {
   forgetFlows();
   workspaceGit.invalidate("w");
+  gitHooks.invalidate("w");
   commitDrafts.set("w", "");
   override = () => undefined;
 });
@@ -80,7 +84,44 @@ it("respects user edits during message generation and during commit", async () =
   await input(field(), "다음 커밋");
   await act(async () => { submitted.resolve({}); });
   expect(field().value).toBe("다음 커밋");
-  expect(writes().filter(r => r.url.endsWith("/commit")).map(r => r.body)).toEqual([{ message: "확인 후 저장" }]);
+  expect(writes().filter(r => r.url.endsWith("/commit")).map(r => r.body)).toEqual([{ message: "확인 후 저장", follow: true }]);
+});
+
+it("shows the hooks of a commit while they run and why they refused it, and keeps its message", async () => {
+  const end = pending<unknown>();
+  const run = hookRunOf("running", { id: "panel-1", output: "lint…\n" });
+  override = ({ url }) =>
+    url.endsWith("/git/commit") ? Response.json({ hookRun: run }, { status: 202 })
+    : url.includes("/git/hook-runs/") ? end.promise
+    : url.endsWith("/git/hooks") ? hooksOf({ enabled: true, commit: ["pre-commit"] })
+    : undefined;
+  await show();
+  await input(field(), "fix: 만료");
+  await click("커밋");
+  await vi.waitFor(() => expect(get("[data-hook-run=running]").textContent).toContain("커밋하면서 Hook을 실행하는 중"));
+  expect(get("[data-hook-run] pre").textContent).toBe("lint…\n");
+  // Nothing else begins in the working tree meanwhile.
+  for (const label of ["커밋", "원격으로 푸시", "원격 변경 받기 (pull --ff-only)"]) expect(button(label).disabled, label).toBe(true);
+  const failed = hookRunOf("failed", { id: "panel-1", output: "1 problem\n", message: "커밋하지 못했습니다. 출력을 확인하세요." });
+  await act(async () => end.resolve({ hookRun: failed, ...kept(409, { message: failed.message, hookRun: failed }, "hook-failed") }));
+  await vi.waitFor(() => expect(get("[data-hook-run=failed]").textContent).toContain("커밋하지 못했습니다. 출력을 확인하세요."));
+  // It is said once.
+  expect(useToasts.getState().items).toEqual([]);
+  expect(field().value).toBe("fix: 만료");
+  expect(button("커밋").disabled).toBe(false);
+  button("커밋 Hook 고치게 하기");
+});
+
+it("says before a commit which hooks will not run", async () => {
+  override = ({ url }) => url.endsWith("/git/hooks") ? hooksOf({ commit: ["pre-commit"] }) : undefined;
+  await show();
+  await vi.waitFor(() => expect(document.body.textContent).toContain("커밋 Hook(pre-commit)은 실행하지 않습니다."));
+  await render(null);
+  // There is no commit to make.
+  override = ({ url }) => url.endsWith("/git/hooks") ? hooksOf({ commit: ["pre-commit"] }) : url.endsWith("/git") ? { ...status, staged: [] } : undefined;
+  workspaceGit.invalidate("w");
+  await show();
+  expect(document.body.textContent).not.toContain("커밋 Hook");
 });
 
 it("refreshes status after stage, unstage or checkout and asks before discarding a file", async () => {

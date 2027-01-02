@@ -26,6 +26,7 @@ import { buildGitChangeMenu } from "../../lib/menus/git-menus";
 import { cn } from "../../lib/utils";
 import { streamBus, useAppStore } from "../../store/app-store";
 import { workspaceFlow } from "../../store/flow";
+import { overHooks, useHookRun } from "../../store/hook-runs";
 import { toast } from "../../store/toast-store";
 import { CHANGE_WORDS, useWorkspaceGit, workspaceGit, type GitChange } from "../../store/workspace-git";
 import { useUI } from "../../store/ui-store";
@@ -33,6 +34,8 @@ import { ActionMenu, ContextMenuArea, type MenuSource } from "../../ui/action-me
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Badge, Button, IconButton, Input, Select } from "../../ui/primitives";
 import { FlowFold } from "../flow/FlowFold";
+import { reportGitFailure } from "../flow/git-failure";
+import { HookRunBox, SkippedHooks } from "../flow/HookRunBox";
 import { focusNext } from "../flow/next-focus";
 import { pushCommits } from "../flow/push";
 import { HUNK_DONE, HUNK_LABEL, hunkLoss, hunkRefusal, type HunkAction } from "../flow/review/hunk-actions";
@@ -90,8 +93,10 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
   const commitMsg = useSyncExternalStore(commitDrafts.subscribe, () => commitDrafts.get(workspaceId));
   const setCommitMsg = useCallback((message: string) => commitDrafts.set(workspaceId, message), [workspaceId]);
   const running = useSyncExternalStore(gitOperations.subscribe, () => gitOperations.get(workspaceId));
-  const committing = running.commit;
-  const remoteBusy = running.remote;
+  // Hooks that run have the working tree, whichever page began that.
+  const hooked = useHookRun(status?.available ? workspaceId : "")?.state === "running";
+  const committing = running.commit || hooked;
+  const remoteBusy = running.remote !== "" || hooked;
   const [stashItems, setStashItems] = useState<StashEntry[]>([]);
   const [stashOpen, setStashOpen] = useState(false);
   const [stashState, setStashState] = useState<{ loading?: boolean; checked?: number; error?: string; truncated?: boolean }>({});
@@ -319,17 +324,14 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
     let flow: Promise<void> | undefined;
     await gitOperations.run(workspace, "commit", async () => {
       try {
-        const { commit: hash } = await api<{ commit?: string }>(`/api/workspaces/${encodeURIComponent(workspace)}/git/commit`, {
-          method: "POST",
-          body: { message },
-        });
+        const { commit: hash } = await overHooks<{ commit?: string }>(workspace, "git/commit", { message });
         // A message typed while the commit ran is the next one: it stays.
         if (commitDrafts.get(workspace).trim() === message) commitDrafts.set(workspace, "");
         flow = workspaceFlow.reload(workspace);
         await workspaceGit.reload(workspace);
         toast(committedText(hash), "success");
       } catch (err) {
-        reportFailure("커밋 실패", err);
+        reportGitFailure(workspace, "커밋 실패", err);
       }
     });
     if (!flow) return;
@@ -564,10 +566,10 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
                 <Plus size={13} />
               </IconButton>
             )}
-            <IconButton size="bar" title="원격 변경 받기 (pull --ff-only)" disabled={remoteBusy !== ""} onClick={() => void pull()}>
+            <IconButton size="bar" title="원격 변경 받기 (pull --ff-only)" disabled={remoteBusy} onClick={() => void pull()}>
               <Download size={13} />
             </IconButton>
-            <IconButton size="bar" title="원격으로 푸시" disabled={remoteBusy !== ""} onClick={() => void pushCommits(workspaceId)}>
+            <IconButton size="bar" title="원격으로 푸시" disabled={remoteBusy} onClick={() => void pushCommits(workspaceId)}>
               <Upload size={13} />
             </IconButton>
             <IconButton
@@ -696,21 +698,25 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
       {!showMobileDiff && (
         <div ref={lists} className={cn("overflow-y-auto p-2.5 space-y-3", selected && !mobile ? "h-[42%] border-b border-border" : "flex-1")}>
           <FlowFold workspace={workspaceId} session={quoteSessionKey} />
+          {status?.available && <HookRunBox workspace={workspaceId} session={quoteSessionKey} />}
           {stagedList.length > 0 && (
-            <form onSubmit={commit} className="flex gap-2">
-              <Input
-                aria-label="커밋 메시지"
-                value={commitMsg}
-                onChange={(e) => setCommitMsg(e.target.value)}
-                placeholder="커밋 메시지 입력…"
-              />
-              <IconButton title="커밋 메시지 자동 생성" onClick={() => void generateCommitMsg()}>
-                <Sparkles size={13} />
-              </IconButton>
-              <Button type="submit" variant="primary" disabled={committing || !commitMsg.trim()}>
-                <GitCommitHorizontal size={13} /> 커밋
-              </Button>
-            </form>
+            <div className="space-y-1.5">
+              <form onSubmit={commit} className="flex gap-2">
+                <Input
+                  aria-label="커밋 메시지"
+                  value={commitMsg}
+                  onChange={(e) => setCommitMsg(e.target.value)}
+                  placeholder="커밋 메시지 입력…"
+                />
+                <IconButton title="커밋 메시지 자동 생성" onClick={() => void generateCommitMsg()}>
+                  <Sparkles size={13} />
+                </IconButton>
+                <Button type="submit" variant="primary" disabled={committing || !commitMsg.trim()}>
+                  <GitCommitHorizontal size={13} /> 커밋
+                </Button>
+              </form>
+              <SkippedHooks workspace={workspaceId} />
+            </div>
           )}
 
           {/* Staged */}

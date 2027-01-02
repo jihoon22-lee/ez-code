@@ -72,6 +72,22 @@ const CATALOG: Record<ResolvedLocale, Partial<Record<ApiErrorCode, ErrorCopy>>> 
       title: "커밋되지 않은 변경 사항이 있습니다",
       detail: "변경 사항을 커밋하거나 정리한 뒤 다시 시도하세요.",
     },
+    "push-hook": {
+      title: "푸시하지 않았습니다",
+      detail: "저장소에 푸시할 때 실행하는 Hook(pre-push)이 있습니다. 프로젝트 설정에서 ‘Git Hook 실행’을 켜거나 Hook을 건너뛰고 푸시하세요.",
+    },
+    "hook-failed": {
+      title: "끝까지 실행하지 못했습니다",
+      detail: "Git이나 Git Hook이 실패했습니다. 변경 도구에서 출력을 확인하세요.",
+    },
+    "hook-stopped": {
+      title: "중지했습니다",
+      detail: "커밋이나 푸시를 중지했습니다.",
+    },
+    "git-busy": {
+      title: "커밋이나 푸시가 Git Hook을 실행하고 있습니다",
+      detail: "끝난 뒤 다시 시도하거나 먼저 중지하세요.",
+    },
     "project-delete-active": {
       title: "실행 중인 세션이 있어 등록을 해제할 수 없습니다",
       detail: "실행 중인 세션이나 응답 대기 요청을 먼저 마무리하세요.",
@@ -153,6 +169,22 @@ const CATALOG: Record<ResolvedLocale, Partial<Record<ApiErrorCode, ErrorCopy>>> 
     "git-dirty": {
       title: "Uncommitted changes present",
       detail: "Commit or clean up working tree changes before retrying.",
+    },
+    "push-hook": {
+      title: "Not pushed",
+      detail: "The repository has a hook that runs at a push (pre-push). Turn on “Run Git hooks” in the project’s settings, or push without the hook.",
+    },
+    "hook-failed": {
+      title: "Did not go through",
+      detail: "Git or a Git hook failed. Its output is in the change tool.",
+    },
+    "hook-stopped": {
+      title: "Stopped",
+      detail: "The commit or the push was stopped.",
+    },
+    "git-busy": {
+      title: "A commit or a push is running Git hooks",
+      detail: "Try again when it is through, or stop it first.",
     },
     "project-delete-active": {
       title: "Cannot unregister while sessions are running",

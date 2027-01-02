@@ -58,7 +58,8 @@ export function TextArea({ className, ...props }: React.TextareaHTMLAttributes<H
   );
 }
 
-const intoView = (node: HTMLElement | null) => node?.scrollIntoView({ block: "nearest" });
+/** A ref for what appears where the user may not be looking. */
+export const intoView = (node: HTMLElement | null) => node?.scrollIntoView({ block: "nearest" });
 
 /** Why something cannot be done, in the form it was asked for. It comes into view: the end of a long form is behind its buttons (DialogActions). */
 export function FormError({ children }: { children: ReactNode }) {

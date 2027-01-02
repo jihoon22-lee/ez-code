@@ -5,6 +5,7 @@ import { componentFixture, input, session, type Call } from "../../../tests/comp
 import { ciOf, pullOf } from "../../../tests/flow-fixture";
 import { sessionState } from "../../../tests/session-state";
 import { useAppStore } from "../../store/app-store";
+import { useToasts } from "../../store/toast-store";
 import type { FailedCheck } from "../../store/ui/flow";
 import { FailureDialog } from "./FailureDialog";
 
@@ -38,6 +39,17 @@ it("says why the check could not be read, with the way to try again", async () =
   await click(button("다시 시도"));
   await vi.waitFor(() => expect(get<HTMLTextAreaElement>("textarea").value).toBe("검사가 실패했습니다."));
   expect(document.body.textContent).toContain("이 검사의 로그는 GitHub에서 읽을 수 없어");
+});
+
+it("does the same for a commit that a hook refused", async () => {
+  answers = ({ url }) => (url.endsWith("/git/hook-runs/h1/failure") ? { text: "작업 경로에서 커밋하지 못했습니다.\nlint", log: true } : url.endsWith("/queue") ? {} : undefined);
+  await show({ hook: { id: "h1", step: "commit" } }, session.key);
+  await vi.waitFor(() => expect(get<HTMLTextAreaElement>("textarea").value).toContain("lint"));
+  expect(get("[role=dialog]").textContent).toContain("실패한 Hook 고치게 하기커밋 Hook");
+  expect(document.body.textContent).toContain("아직 보내지 않았습니다. 출력은 Git과 Hook이 남긴 글입니다.");
+  await click("보내기");
+  expect(writes()).toMatchObject([{ url: queueOf(session.key), body: { action: "add", text: "작업 경로에서 커밋하지 못했습니다.\nlint" } }]);
+  expect(useToasts.getState().items.at(-1)).toMatchObject({ kind: "success", title: "실패한 Hook의 출력을 세션에 보냈습니다" });
 });
 
 it("does the same for a check of the app, with the session that the user chooses, and loses nothing when it does not get there", async () => {

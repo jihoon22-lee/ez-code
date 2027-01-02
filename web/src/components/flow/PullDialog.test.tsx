@@ -3,8 +3,10 @@ import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { componentFixture, input, key, pending, type Call } from "../../../tests/component-fixture";
 import { answer, checkOf, flowOf, forgetFlows, pullOf, runOf } from "../../../tests/flow-fixture";
+import { hookRunOf, hooksOf, kept } from "../../../tests/hooks-fixture";
 import type { PullUpdate, WorkspaceFlow } from "../../lib/flow";
 import { workspaceFlow } from "../../store/flow";
+import { useToasts } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
 import { useWorkStore, type ListedTask } from "../../store/work";
 import { keepWorkDraft } from "../../store/work-drafts";
@@ -15,10 +17,14 @@ let create: (call: Call) => unknown;
 let there: PullUpdate;
 let flow: WorkspaceFlow;
 let before: () => Promise<void> | undefined;
+/** What came of the hooks. */
+let end: () => unknown;
 const { render, get, button, click, writes } = componentFixture(async (call) => {
   if (call.method === "POST") return create(call);
   if (call.url === "/api/pulls") return [];
   if (call.url.endsWith("/flow")) return flow;
+  if (call.url.endsWith("/git/hooks")) return hooksOf({ commit: ["pre-commit"], push: ["pre-push"] });
+  if (call.url.includes("/git/hook-runs/")) return end();
   if (call.url.includes("/pull")) return there;
   if (call.url !== "/api/projects/p/tasks/t1") return;
   await before();
@@ -136,6 +142,62 @@ it("is sent by Ctrl+Enter, but not by the Enter that ends a composition", async 
   expect(writes()).toEqual([]);
   await key(field("제목"), "Enter", { ctrlKey: true });
   expect(writes()).toHaveLength(1);
+});
+
+it("says which hooks it goes without, and asks about one of the push", async () => {
+  create = ({ body }) => (body.skipHooks ? answer(pullOf()) : Response.json({ error: "pre-push Hook이 있습니다." }, { status: 409, headers: { "Ez-Error": "push-hook" } }));
+  await show();
+  await vi.waitFor(() => expect(get("form").textContent).toContain("커밋 Hook(pre-commit)은 실행하지 않습니다."));
+  await act(async () => document.querySelectorAll<HTMLInputElement>("input[type=checkbox]")[1].click());
+  expect(get("form").textContent).not.toContain("커밋 Hook");
+  await click("PR 만들기");
+  await vi.waitFor(() => expect(useUI.getState().hooksQuestion?.push?.workspace).toBe("w"));
+  // Not now: the form is as it was.
+  await act(async () => useUI.getState().askHooks(null));
+  await vi.waitFor(() => expect(button("PR 만들기").disabled).toBe(false));
+  expect(document.querySelector("[role=alert]")).toBeNull();
+  await click("PR 만들기");
+  await vi.waitFor(() => expect(useUI.getState().hooksQuestion?.push).toBeTruthy());
+  await act(async () => useUI.getState().hooksQuestion!.push!.go("skip"));
+  await vi.waitFor(() => expect(made().textContent).toContain("PR을 만들었습니다."));
+  expect(writes().map((c) => c.body.skipHooks)).toEqual([undefined, undefined, true]);
+});
+
+it("can be closed while hooks run, and then says elsewhere what came of it", async () => {
+  const going = pending<unknown>();
+  end = () => going.promise;
+  create = () => Response.json({ hookRun: hookRunOf("running", { id: "pull-1", kind: "pull" }) }, { status: 202 });
+  await show();
+  await click("PR 만들기");
+  await vi.waitFor(() => expect(get("[data-hook-run=running]").textContent).toContain("커밋하면서 Hook을 실행하는 중"));
+  expect(button("만드는 중…").disabled).toBe(true);
+  await click(Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "닫기")!);
+  expect(onClose).toHaveBeenCalledOnce();
+  await render(null);
+  const done = hookRunOf("done", { id: "pull-1", kind: "pull", step: "github" });
+  await act(async () => going.resolve({ hookRun: done, ...kept(200, answer(pullOf())) }));
+  const said = await vi.waitFor(() => {
+    expect(useToasts.getState().items).toHaveLength(1);
+    return useToasts.getState().items[0];
+  });
+  expect(said).toMatchObject({ kind: "success", title: "PR을 만들었습니다", detail: "#12 만료 처리", action: { label: "CI 보기" } });
+  said.action!.run();
+  expect(useUI.getState().flowTarget).toMatchObject({ workspace: "w", row: "CI", card: "t1" });
+});
+
+it("leaves it to their box why hooks refused it, and keeps the form", async () => {
+  const failed = hookRunOf("failed", { id: "pull-2", kind: "pull", output: "1 problem\n", message: "커밋하지 못했습니다. 출력을 확인하세요." });
+  create = () => Response.json({ message: failed.message, hookRun: failed }, { status: 409, headers: { "Ez-Error": "hook-failed" } });
+  await show();
+  await click("PR 만들기");
+  await vi.waitFor(() => expect(get("[data-hook-run=failed]").textContent).toContain("커밋하지 못했습니다. 출력을 확인하세요."));
+  expect(document.querySelector("[role=alert]")).toBeNull();
+  expect(useToasts.getState().items).toEqual([]);
+  expect(button("PR 만들기").disabled).toBe(false);
+  // Closed meanwhile, it says so where the user is.
+  create = () => Response.json({ message: "커밋을 중지했습니다. 커밋은 만들어지지 않았습니다.", hookRun: { ...failed, id: "pull-3", state: "stopped" } }, { status: 409, headers: { "Ez-Error": "hook-stopped" } });
+  await click("PR 만들기");
+  await vi.waitFor(() => expect(useToasts.getState().items).toMatchObject([{ kind: "info", title: "커밋을 중지했습니다. 커밋은 만들어지지 않았습니다." }]));
 });
 
 it("offers no form where there can be no pull request", async () => {

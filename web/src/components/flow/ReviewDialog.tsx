@@ -11,6 +11,7 @@ import { DialogRoot, keepOpenForToast } from "../../ui/dialog";
 import { Badge, IconButton } from "../../ui/primitives";
 import { useIsDesktop } from "../../ui/use-is-desktop";
 import { Segmented } from "../usage/controls";
+import { HookRunBox } from "./HookRunBox";
 import { CardOf } from "./NextStep";
 import { CommentList } from "./review/CommentList";
 import { CommitBar } from "./review/CommitBar";
@@ -232,6 +233,7 @@ export function ReviewDialog({ workspace, session, since, card, onClose }: { wor
           </SendBar>
           {view === "open" && git?.available && (
             <CardOf value={card}>
+              <HookRunBox workspace={workspace} session={session} className="shrink-0 border-t border-border bg-panel px-3 py-2 md:px-4" />
               <CommitBar workspace={workspace} staged={git.staged?.length ?? 0} unstaged={git.unstaged?.length ?? 0} />
             </CardOf>
           )}

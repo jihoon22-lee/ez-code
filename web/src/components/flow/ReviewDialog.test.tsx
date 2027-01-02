@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { componentFixture, input, key, session, type Call } from "../../../tests/component-fixture";
+import { componentFixture, input, key, pending, session, type Call } from "../../../tests/component-fixture";
 import { answer, flowOf, forgetFlows } from "../../../tests/flow-fixture";
+import { hookRunOf, hooksOf, kept } from "../../../tests/hooks-fixture";
 import { pullsArrived, workspaceFlow } from "../../store/flow";
+import { gitHooks } from "../../store/hook-runs";
 import { closeComment, dropComments, keepComment, reviewComments } from "../../store/review-comments";
 import { useToasts } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
@@ -26,6 +28,8 @@ const { render, click, button, get, calls, writes } = componentFixture((call) =>
       return { base: "abc", files: [{ path: "src/a.ts", status: "modified", added: 2, deleted: 1 }, { path: "src/new.ts", status: "added", added: 1 }] };
     case "git":
       return { available: true, branch: "task/a", staged: [], unstaged: [{ path: "src/a.ts", status: "modified" }, { path: "src/b.ts", status: "untracked" }] };
+    case "git/hooks":
+      return hooksOf();
     case "diff":
       return call.method === "GET" ? { path: url.searchParams.get("path"), side: url.searchParams.get("side"), diff } : {};
     default:
@@ -258,12 +262,59 @@ it("says in the place of the message what came of the commit, and goes on to the
   await input(message()!, "fix: 만료 처리");
   await click("커밋");
   await vi.waitFor(() => expect(message()).toBeNull());
-  expect(writes().map((c) => [c.url, c.body])).toEqual([["/api/workspaces/w/git/commit", { message: "fix: 만료 처리" }]]);
+  expect(writes().map((c) => [c.url, c.body])).toEqual([["/api/workspaces/w/git/commit", { message: "fix: 만료 처리", follow: true }]]);
   await vi.waitFor(() => expect(bar()!.textContent).toBe("커밋했습니다 (abcdef1) PR 만들기"));
   expect(document.activeElement).toBe(bar());
   expect(useToasts.getState().items).toEqual([]);
   await click("PR 만들기");
   expect(useUI.getState().flowDialog).toMatchObject({ kind: "pull", workspace: "w", card: "t1" });
+});
+
+/** What hooks the repository has, what the commit answers, and its run when it is asked for. */
+const withHooks = async (hooks: object, commit: () => unknown, run?: () => unknown) => {
+  await committing(CHANGED, CLEAN);
+  const rest = refuse!;
+  refuse = (call) => {
+    if (call.url.endsWith("/git/hooks")) return hooks;
+    if (call.url.includes("/git/hook-runs/")) return run?.();
+    return call.url.endsWith("/git/commit") ? commit() : rest(call);
+  };
+  await act(async () => gitHooks.reload("w"));
+};
+
+it("shows the hooks of a commit at work, and keeps what is typed meanwhile", async () => {
+  const end = pending<unknown>();
+  await withHooks(hooksOf({ enabled: true, commit: ["pre-commit"] }), () => Response.json({ hookRun: hookRunOf("running", { id: "r1", output: "lint\n" }) }, { status: 202 }), () => end.promise);
+  await input(message()!, "fix: 만료 처리");
+  await click("커밋");
+  await vi.waitFor(() => expect(get("[data-hook-run=running]").textContent).toContain("커밋하면서 Hook을 실행하는 중"));
+  expect(button("커밋 중…").disabled).toBe(true);
+  await input(message()!, "다음 커밋");
+  end.resolve({ hookRun: hookRunOf("done", { id: "r1" }), ...kept(200, { ok: true, commit: "abcdef1" }) });
+  await vi.waitFor(() => expect(useToasts.getState().items.at(-1)?.title).toBe("커밋했습니다 (abcdef1)"), 3000);
+  expect(message()!.value).toBe("다음 커밋");
+  expect(document.querySelector("[data-hook-run]")).toBeNull();
+  expect(button("커밋").disabled).toBe(false);
+});
+
+it("says once why a hook refused the commit, and keeps the message", async () => {
+  const why = "커밋하지 못했습니다. 출력을 확인하세요.";
+  await withHooks(hooksOf({ enabled: true, commit: ["pre-commit"] }), () =>
+    Response.json({ message: why, hookRun: hookRunOf("failed", { id: "r2", message: why, output: "src/a.ts: no-unused\n" }) }, { status: 409, headers: { "Ez-Error": "hook-failed" } }));
+  await input(message()!, "fix: 만료 처리");
+  await click("커밋");
+  await vi.waitFor(() => expect(get("[data-hook-run=failed]").textContent).toContain("src/a.ts: no-unused"));
+  expect(get("[data-hook-run]").textContent).toContain(why);
+  expect(message()!.value).toBe("fix: 만료 처리");
+  expect(button("커밋").disabled).toBe(false);
+  expect(useToasts.getState().items).toEqual([]);
+});
+
+it("says before a commit that hooks will not run, and asks about them", async () => {
+  await withHooks(hooksOf({ commit: ["pre-commit", "commit-msg"] }), () => ({ commit: "abcdef1" }));
+  expect(get("[role=dialog]").textContent).toContain("커밋 Hook(pre-commit, commit-msg)은 실행하지 않습니다.");
+  await click("Hook 켜기");
+  expect(useUI.getState().hooksQuestion).toEqual({ project: "p" });
 });
 
 it("keeps the field for the files a commit left", async () => {
