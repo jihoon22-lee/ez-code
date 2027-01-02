@@ -834,10 +834,10 @@ def main():
         assert active_execution(v2_path, "job", "running")["id"] == job["id"]
         assert shell_stat.read_text().rsplit(")", 1)[1].split()[19] == shell_identity
         send("echo terminal-survived > release-pty-proof; exit\n")
-        wait_until(lambda: (workspace_path / "release-pty-proof").exists())
-        assert (
-            workspace_path / "release-pty-proof"
-        ).read_text().strip() == "terminal-survived"
+        # The shell makes the file before it writes to it.
+        proof = workspace_path / "release-pty-proof"
+        wait_until(lambda: proof.exists() and proof.read_text().strip())
+        assert proof.read_text().strip() == "terminal-survived", proof.read_text()
         assert any(
             row["id"] == term["id"]
             for row in gateway_json(f"/api/workspaces/{workspace}/terminals")["items"]
