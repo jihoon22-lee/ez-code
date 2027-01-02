@@ -165,6 +165,18 @@ describe("a turn on a touch screen", () => {
     expect(entries.some((name) => name?.startsWith("다시 시도"))).toBe(true);
   });
 
+  it("says how fast the answer comes while it is written", async () => {
+    const now = Date.now();
+    const written = { ...answer, created: now - 5200, performance: undefined, liveTiming: { startedAt: now - 5200, firstTokenAt: now - 4000, chars: 800 } } as GroupedTurn;
+    await show(written, { streaming: true });
+    await openMenu(button("응답 메뉴"));
+    expect(get("[role=menu] [data-live-perf]").textContent).toMatch(/^TTFT 1\.2\ds · ~[\d.]+ tok\/s · 5s$/);
+    // Once it is written no clock runs on.
+    await show(written);
+    expect(get("[role=menu]").textContent).toContain("claude-sonnet-4-5");
+    expect(document.querySelector("[data-live-perf]")).toBeNull();
+  });
+
   it("offers the same for an own message", async () => {
     await show(question, { checkpointId: "cp1" });
     const entries = await openMenu(button("내 메시지 메뉴"));

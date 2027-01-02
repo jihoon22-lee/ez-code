@@ -3,7 +3,7 @@ import type { MessageCatalog } from "./ko";
 export const enMessages: MessageCatalog = {
   // Navigation & Header
   "nav.overview": "All Projects",
-  "nav.overview.aria": "Go to All Projects",
+  "nav.overview.aria": "ez-code, go to All Projects",
   "nav.leftSidebar.aria": "Toggle left sidebar",
   "nav.leftSidebar.title": "Left sidebar ({shortcut})",
   "nav.searchPlaceholder": "Search sessions, projects, files, commands…",
@@ -254,6 +254,7 @@ export const enMessages: MessageCatalog = {
   "transfer.changed": "The contents changed. If you send it again, you are asked about the new ones.",
   "transfer.expired": "This request has expired. If you send it again, you are asked once more.",
   "transfer.unread": "Could not check what goes along.",
+  "transfer.list.unread": "Could not check whether a message is waiting to be sent.",
   "transfer.elsewhere": "If allowed, it can be sent from the device it was written on.",
   "transfer.allowed": "Allowed. Send it from the device it was written on.",
 

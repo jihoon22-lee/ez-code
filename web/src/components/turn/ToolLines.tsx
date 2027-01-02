@@ -120,8 +120,8 @@ function Counts({ lines }: { lines?: LineCounts }) {
   );
 }
 
-/** `beside`: what the line says when there is room. */
-function Words({ words, lines, beside }: { words: LineWords; lines?: LineCounts; beside?: string }) {
+/** `beside`: what the line says when there is room. `time`: how long it took, which an open line says. */
+function Words({ words, lines, beside, time }: { words: LineWords; lines?: LineCounts; beside?: string; time?: string }) {
   return (
     <span className="flex items-baseline gap-1.5 min-w-0">
       <Target doing={words} className="text-12 text-text" />
@@ -129,6 +129,7 @@ function Words({ words, lines, beside }: { words: LineWords; lines?: LineCounts;
       <Counts lines={lines} />
       {words.note && <span className="shrink-0">· {words.note}</span>}
       {words.reason && <span className="min-w-0 truncate text-danger">· {words.reason}</span>}
+      {time && <span className="shrink-0 tabular-nums">· {time}</span>}
       {beside && <span className="shrink-[20] min-w-0 truncate max-sm:hidden">· {beside}</span>}
     </span>
   );
@@ -217,6 +218,7 @@ function ToolLine({ step, place, inGroup }: { step: StepItem; place: StepPlace; 
           words={shown ? { ...words, reason: undefined } : words}
           lines={state === "done" ? linesOf([part]) : undefined}
           beside={shown ? undefined : part.intent || (part.kind === "retry" ? firstLine(part.detail ?? "") : undefined)}
+          time={shown ? time : undefined}
         />
       </Line>
 
@@ -369,7 +371,7 @@ export function StepGroup({ id, steps, place }: { id: string; steps: StepItem[];
   return (
     <div data-tool-cluster data-tool-cluster-count={steps.length} data-line className="min-w-0">
       <Line state="done" open={open} onToggle={() => choose(!open)} title={`${steps.length}단계${time && ` · ${time}`}`}>
-        <Words words={{ target: "", verb: sentence }} lines={linesOf(parts)} />
+        <Words words={{ target: "", verb: sentence }} lines={linesOf(parts)} time={open ? time : undefined} />
       </Line>
       {open && (
         <Opened data-tool-cluster-items>

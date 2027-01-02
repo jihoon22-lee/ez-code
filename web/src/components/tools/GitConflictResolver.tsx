@@ -195,7 +195,7 @@ export function GitConflictResolver({
         }}
       />
       {/* Header */}
-      <div className="px-2.5 py-2 border-b border-border bg-panel flex items-center justify-between gap-2 shrink-0">
+      <div className="px-2.5 py-2 border-b border-border bg-panel flex flex-wrap items-center justify-between gap-2 touch:gap-y-[12px] shrink-0">
         <div className="flex items-center gap-1.5 min-w-0">
           <Button size="24" variant="ghost" disabled={saving} onClick={onClose}>
             <ArrowLeft size={13} /> 목록
@@ -269,7 +269,7 @@ export function GitConflictResolver({
               {manualMode ? "블록 선택 보기" : "전체 직접 편집"}
             </Button>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5 touch:gap-y-[12px]">
             {!manualMode && conflictRegions.length > 0 && (
               <Badge tone={unresolvedCount > 0 ? "warn" : "ok"}>
                 {unresolvedCount > 0 ? `미해결 ${unresolvedCount}개` : "모두 선택됨"}

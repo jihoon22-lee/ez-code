@@ -92,7 +92,7 @@ export function WorkSearch({ query, project }: { query: string; project: string 
     );
   }
   return (
-    <div data-work-results onKeyDown={walk} aria-busy={found.query !== query} className="px-4 @2xl/work:px-6 py-4 space-y-5">
+    <div data-work-results onKeyDown={walk} aria-busy={found.query !== query} className="px-4 @2xl/lists:px-6 py-4 space-y-5">
       <p role="status" className={hits.length < LIMIT ? "sr-only" : "text-13 text-dim"}>
         {hits.length < LIMIT ? `${hits.length}개를 찾았습니다` : `먼저 찾은 ${LIMIT}개만 보여 줍니다. 낱말을 더하면 줄어듭니다.`}
       </p>

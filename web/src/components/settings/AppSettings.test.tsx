@@ -104,6 +104,8 @@ describe("the notifications of this browser", () => {
 
 it("leads from one place to all that belongs to the agents", async () => {
   await open("agents");
+  // For whom it holds, of the presets and snippets as of the switch below them.
+  expect(text()!.split("연결한 모든 기기")).toHaveLength(3);
   await click(row("역할 프리셋"));
   expect(ui()).toMatchObject({ mainView: "settings", presetsDialog: {} });
   await click(row("프롬프트 스니펫"));

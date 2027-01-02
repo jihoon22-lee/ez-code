@@ -71,14 +71,41 @@ it("opens during a run, says that the choices have to wait, and still shows the 
   await show({ running: true });
   expect(trigger().disabled).toBe(false);
   const entries = await openMenu(trigger());
-  expect(get("[role=menu]").textContent).toContain("모델과 설정은 실행이 끝나면 바꿀 수 있습니다");
+  // As the name of the menu, which is read out even where nothing in it can be chosen.
+  expect(get("[role=menu]").getAttribute("aria-label")).toBe("모델과 설정은 실행이 끝나면 바꿀 수 있습니다");
   expect(entries.map((el) => [el.textContent, el.hasAttribute("data-disabled")])).toEqual([
     ["추론: 기본", true], ["벤치마크: 결과 없음", false], ["mock/one", true], ["mock/two기본 모델", true],
   ]);
   await act(async () => { entry("bench").click(); });
   expect(get("[role=dialog]").textContent).toContain("벤치마크 결과");
+});
+
+it("opens for the benchmarks alone while the Provider is off", async () => {
   await show({ offline: true });
   expect(trigger().disabled).toBe(true);
+  useAppStore.setState({ features: ["provider-catalog-v1"] });
+  await show({ offline: true });
+  expect(trigger().disabled).toBe(false);
+  const entries = await openMenu(trigger());
+  expect(get("[role=menu]").getAttribute("aria-label")).toBe("모델과 설정은 Provider를 켜야 바꿀 수 있습니다");
+  expect(entries.map((el) => [el.textContent, el.hasAttribute("data-disabled")])).toEqual([
+    ["추론: 기본", true], ["벤치마크: 결과 없음", false], ["mock/one", true], ["mock/two기본 모델", true],
+  ]);
+});
+
+it("offers how hard an agent thinks that has no choice of models", async () => {
+  const fixed = { ...real, capabilities: { ...real.capabilities, modelSelection: false }, models: ["gemini/default"], variants: { "gemini/default": ["low", "high"] } };
+  await show({ provider: fixed, session: { ...session, model: "gemini/default", variant: "high" } });
+  expect(trigger().textContent).toBe("Local· high");
+  expect(trigger().getAttribute("aria-label")).toBe("추론: Local · high");
+  expect(trigger().title).toBe("Local · high");
+  const entries = await openMenu(trigger());
+  expect(entries.map((el) => el.textContent)).toEqual(["추론: high"]);
+  expect(get("[role=menu]").textContent).toContain("Local의 설정");
+  await closeMenu();
+  const low = (await unfold("effort")).querySelectorAll<HTMLElement>("[role=menuitem]")[1]!;
+  await act(async () => { low.click(); });
+  expect(writes().at(-1)!.body).toMatchObject({ field: "model", value: "gemini/default", variant: "low" });
 });
 
 it("asks for the benchmarks of the effort that is really set, and again when they are old", async () => {

@@ -1,4 +1,6 @@
 import { Folder, GitBranch } from "lucide-react";
+import { useMemo } from "react";
+import { sameNameHints } from "../../lib/project-names";
 import type { Project, Workspace } from "../../lib/types";
 import { workspaceLabel } from "../../lib/utils";
 import { BARE_SELECT } from "../composer/bare-button";
@@ -18,13 +20,14 @@ export function StartPlace({ projects, project, workspace, worktree, branch, dis
   onWorktree: (on: boolean) => void;
   onBranch: (name: string) => void;
 }) {
+  const hints = useMemo(() => sameNameHints(projects), [projects]);
   return (
     <div data-start-place className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 text-13 text-dim">
       <span className="inline-flex min-w-0 max-w-full items-center" title={project.directory}>
         <Folder size={14} aria-hidden className="shrink-0 text-folder" />
         <select aria-label="프로젝트 선택" value={project.id} disabled={disabled} onChange={(e) => onProject(e.target.value)} className={BARE_SELECT}>
           {projects.map((p) => (
-            <option key={p.id} value={p.id}>{p.name}</option>
+            <option key={p.id} value={p.id}>{[p.name, hints.get(p.id)].filter(Boolean).join(" · ")}</option>
           ))}
         </select>
       </span>

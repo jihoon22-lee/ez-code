@@ -30,7 +30,7 @@ export function TaskList({ project }: { project: string }) {
 
   return (
     <div ref={list} className="@container/list" onKeyDown={goToRow}>
-      <div className="sticky top-0 z-[5] bg-bg px-4 @2xl/work:px-6 py-3">
+      <div className="sticky top-0 z-[5] bg-bg px-4 @2xl/lists:px-6 py-3">
         <QuickAdd
           project={project}
           onAdded={(id) => {
@@ -39,7 +39,7 @@ export function TaskList({ project }: { project: string }) {
           }}
         />
       </div>
-      <TaskMenuArea find={(id) => tasks.find((t) => t.id === id) ?? done.tasks.find((t) => t.id === id)} className="px-4 @2xl/work:px-6 pb-8 space-y-4 touch:-mt-2 touch:space-y-0">
+      <TaskMenuArea find={(id) => tasks.find((t) => t.id === id) ?? done.tasks.find((t) => t.id === id)} className="px-4 @2xl/lists:px-6 pb-8 space-y-4 touch:-mt-2 touch:space-y-0">
         {tasks.length === 0 && (
           <EmptyState
             icon={<ListTodo size={18} />}
