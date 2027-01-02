@@ -1,57 +1,25 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Command } from "cmdk";
-import {
-  Activity,
-  ArrowLeftRight,
-  BarChart3,
-  Bell,
-  CalendarClock,
-  CircleCheck,
-  Columns2,
-  Cpu,
-  FileCode2,
-  Folder,
-  FolderPlus,
-  LayoutGrid,
-  ListTodo,
-  MessageSquare,
-  Moon,
-  PanelBottom,
-  PanelLeft,
-  PanelRight,
-  PanelRightClose,
-  Plus,
-  Search,
-  Server,
-  Settings,
-  Sparkles,
-  Stethoscope,
-  StickyNote,
-  Sun,
-  Terminal,
-} from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { FileCode2, Folder, MessageSquare, Search, StickyNote, Terminal, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { paletteFilter, paletteResults, paletteWork, type PaletteSearch } from "../../lib/palette-results";
+import { paletteResults, paletteWork, rankPalette, type PaletteGroup, type PaletteSearch } from "../../lib/palette-results";
 import { api } from "../../lib/api";
-import { focusedTab } from "../../lib/pane-layout";
 import { getSessionForest } from "../../lib/session-forest";
 import type { Session } from "../../lib/types";
 import { useAppStore } from "../../store/app-store";
-import { startHere } from "../../store/start-from";
 import { useUI } from "../../store/ui-store";
-import { useOfferedTools, useToolsWorkspace } from "../../store/use-tools-workspace";
+import { useToolsWorkspace } from "../../store/use-tools-workspace";
 import { reloadWork, useWork } from "../../store/work";
 import { DialogRoot, keepOpenForToast } from "../../ui/dialog";
-import { useIsDesktop } from "../../ui/use-is-desktop";
-import { dockTerm, PANE_TERMS } from "../../lib/pane-terms";
+import { cn } from "../../lib/utils";
+import { usePaletteCommands, type PaletteRow } from "./palette-commands";
 import { usePaletteRead } from "./use-palette-read";
-import { shortcutLabel } from "../../lib/shortcuts";
 import { StateDot } from "../SessionProgress";
 import { UNTITLED } from "../SessionRow";
-import { ToolIcon } from "../ToolIcon";
 import { StatusMark } from "../work/parts";
-import { Select } from "../../ui/primitives";
+import { Button, Kbd, Select } from "../../ui/primitives";
+import { LINK } from "../../ui/link";
 
 const NO_SESSIONS: Session[] = [];
 
@@ -67,39 +35,11 @@ export function CommandPalette() {
   const providers = useAppStore((s) => s.providers);
   const sessions = useAppStore((s) => (open ? s.sessions : NO_SESSIONS));
 
-  const openOverview = useUI((s) => s.openOverview);
   const openSession = useUI((s) => s.openSession);
-  const openCollection = useUI((s) => s.openCollection);
   const openDraftSession = useUI((s) => s.openDraftSession);
-  const openProviders = useUI((s) => s.openProviders);
-  const openUsage = useUI((s) => s.openUsage);
-  const openDiagnostics = useUI((s) => s.openDiagnostics);
-  const openSchedules = useUI((s) => s.openSchedules);
   const openWork = useUI((s) => s.openWork);
-  const setWorkDialog = useUI((s) => s.setWorkDialog);
-  const setAddProjectOpen = useUI((s) => s.setAddProjectOpen);
-  const openSettings = useUI((s) => s.openSettings);
-  const setSnippetsOpen = useUI((s) => s.setSnippetsOpen);
-  const setAttentionOpen = useUI((s) => s.setAttentionOpen);
-  const toggleLeftSidebar = useUI((s) => s.toggleLeftSidebar);
-  const toggleTools = useUI((s) => s.toggleTools);
-  const toggleSplitMode = useUI((s) => s.toggleSplitMode);
-  const layout = useUI((s) => s.layout);
-  const mainView = useUI((s) => s.mainView);
-  const isDesktop = useIsDesktop();
-  // Pane commands only where they do something: the session view on desktop.
-  const paneCommands = isDesktop && mainView === "session";
-  const moveTabToOtherPane = useUI((s) => s.moveTabToOtherPane);
-  const closePane = useUI((s) => s.closePane);
-  const toggleTerminalDockedBottom = useUI((s) => s.toggleTerminalDockedBottom);
-  const terminalDockedBottom = useUI((s) => s.terminalDockedBottom);
-  const openTool = useUI((s) => s.openTool);
   const jumpToFile = useUI((s) => s.jumpToFile);
   const jumpToMessage = useUI((s) => s.jumpToMessage);
-  const theme = useUI((s) => s.theme);
-  const setTheme = useUI((s) => s.setTheme);
-  const reducedMotion = useUI((s) => s.reducedMotion);
-  const setReducedMotion = useUI((s) => s.setReducedMotion);
 
   const seed = useUI((s) => s.paletteQuery);
   const [query, setQuery] = useState(seed?.query ?? "");
@@ -108,11 +48,13 @@ export function CommandPalette() {
   const [filterPeriod, setFilterPeriod] = useState<"" | "1d" | "7d" | "30d">(seed?.period ?? "");
   const [chosenWorkspace, chooseWorkspace] = useState(seed?.workspace ?? "");
   const [composing, setComposing] = useState(false);
+  /** The user has chosen a row since the query was typed. */
+  const userChose = useRef(false);
   const owners = useAppStore((s) => s.providers.map((p) => [p.id, p.epoch, p.storageScope].join("/")).join("|"));
   const remembered = useUI((s) => s.workspaceByProject);
   const tools = useToolsWorkspace();
-  const offeredTools = useOfferedTools();
   const fileProject = filterProject ? projects.find((p) => p.id === filterProject) : tools.project;
+  const commands = usePaletteCommands(fileProject);
   const paths = fileProject?.workspaces ?? [];
   const workspace = paths.find((w) => w.id === chosenWorkspace) ??
     paths.find((w) => w.id === tools.workspace?.id) ??
@@ -149,6 +91,7 @@ export function CommandPalette() {
       setFilterPeriod("");
       chooseWorkspace("");
       setComposing(false);
+      userChose.current = false;
     }
   }, [open]);
 
@@ -256,19 +199,117 @@ export function CommandPalette() {
       window.removeEventListener("pointerdown", track, true);
     };
   }, [open]);
-  const openFromPalette = (key: string, messageId?: string) =>
-    run(() => {
-      openSession(key, modifierRef.current ? "other" : undefined);
-      if (messageId) jumpToMessage(key, messageId, q, {
-        query: q, project: filterProject, provider: filterProvider, period: filterPeriod, workspace: workspaceId,
-      });
+  const openFound = (key: string, messageId?: string) => {
+    openSession(key, modifierRef.current ? "other" : undefined);
+    if (messageId) jumpToMessage(key, messageId, q, {
+      query: q, project: filterProject, provider: filterProvider, period: filterPeriod, workspace: workspaceId,
     });
+  };
   const { parentOf } = getSessionForest(useAppStore((s) => s.listed));
   const sessionContext = (key: string, project: string) => {
     const parent = parentOf.get(key);
     if (parent === undefined) return projectMap.get(project);
     return `${useAppStore.getState().sessionsByKey[parent]?.title || UNTITLED} › 서브에이전트`;
   };
+
+  const sessionRows: PaletteGroup<PaletteRow> = {
+    id: "sessions",
+    heading: "세션",
+    others: "그 밖의 세션",
+    rows: hits.sessions.map(({ session: s, label, score }) => ({
+      id: `session:${s.key}`,
+      label,
+      place: sessionContext(s.key, s.project),
+      score,
+      icon: <StateDot sessionKey={s.key} />,
+      onSelect: () => openFound(s.key),
+    })),
+  };
+  const projectRows: PaletteGroup<PaletteRow> = {
+    id: "projects",
+    heading: "프로젝트에서 새 세션",
+    rows: visibleProjects.map((p) => ({
+      id: `new-session:${p.id}`,
+      label: p.name,
+      place: `작업 경로 ${p.workspaces.length}개`,
+      words: p.id,
+      // The server found it by something the row does not say.
+      score: matchedProjects.has(p.id) && !p.name.toLowerCase().includes(q.toLowerCase()) ? 0.9 : undefined,
+      icon: <Folder size={14} className="text-folder" />,
+      onSelect: () => openDraftSession(p.id),
+    })),
+  };
+  // In the order of groups that fit equally well. Before something is typed, all
+  // sessions stand at the end and the parts of the settings are left out.
+  const groups = q
+    ? rankPalette([
+        commands.start,
+        commands.screens,
+        sessionRows,
+        {
+          id: "work",
+          heading: "작업과 메모",
+          rows: works.map(({ kind, item, score }) => ({
+            id: `${kind}:${item.id}`,
+            label: kind === "task" ? `#${item.number} ${item.title}` : item.title,
+            place: projectMap.get(item.project),
+            score,
+            icon: kind === "task" ? <StatusMark status={item.status} /> : <StickyNote size={14} />,
+            onSelect: () => openWork(undefined, { kind, project: item.project, id: item.id }),
+          })),
+        },
+        projectRows,
+        commands.arrangement,
+        ...commands.settings,
+        {
+          id: "runs",
+          heading: "실행 내역",
+          rows: hits.tasks.map(({ session: s, label, score }) => ({
+            id: `run:${s.key}`,
+            label,
+            place: s.title || projectMap.get(s.project) || s.key,
+            score,
+            icon: <Terminal size={14} />,
+            onSelect: () => openFound(s.key),
+          })),
+        },
+        {
+          id: "messages",
+          heading: "대화 내용",
+          rows: hits.messages.map(({ session: s, label, score, messageId }) => ({
+            id: `message:${s.key}:${messageId ?? ""}`,
+            label,
+            place: s.title || projectMap.get(s.project) || s.key,
+            score,
+            icon: <MessageSquare size={14} />,
+            onSelect: () => openFound(s.key, messageId),
+          })),
+        },
+        {
+          id: "files",
+          heading: "파일",
+          rows: workspaceId
+            ? fileHits.map(({ path }) => ({
+                id: `file:${path}`,
+                label: path.slice(path.lastIndexOf("/") + 1),
+                about: path.slice(0, Math.max(0, path.lastIndexOf("/"))),
+                score: 0.89,
+                icon: <FileCode2 size={14} />,
+                onSelect: () => jumpToFile(workspaceId, path),
+              }))
+            : [],
+        },
+      ], q)
+    : rankPalette([commands.start, commands.screens, projectRows, commands.arrangement, sessionRows], "");
+
+  // Until the user chooses another row, Enter opens the one on top, also when it
+  // got there later. cmdk stays with the row that was on top when the query was
+  // typed; the key that chooses the first row also tells it to screen readers.
+  const root = useRef<HTMLDivElement>(null);
+  const first = groups[0]?.rows[0]?.id;
+  useLayoutEffect(() => {
+    if (open && !userChose.current) root.current?.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+  }, [open, first]);
 
   return (
     <DialogRoot open={open} onOpenChange={setOpen}>
@@ -281,12 +322,22 @@ export function CommandPalette() {
           className="ez-modal-content fixed left-1/2 top-[12vh] z-50 -translate-x-1/2 w-[calc(100vw-24px)] max-w-lg max-h-[82dvh] rounded-xl bg-panel border border-border2 shadow-2xl overflow-hidden text-text outline-none"
         >
           <DialogPrimitive.Title className="sr-only">명령 팔레트</DialogPrimitive.Title>
-          <Command filter={paletteFilter} label="명령 팔레트" className="w-full flex flex-col max-h-[82dvh]">
-            <div className="flex items-center gap-2 px-3 border-b border-border">
+          {/* What is shown, and in which order, is decided here and not by cmdk, which
+              orders the rows of a group but not the groups. */}
+          <Command
+            ref={root}
+            shouldFilter={false}
+            label="명령 팔레트"
+            onKeyDown={(e) => {
+              if (/^(Arrow(Up|Down)|End)$/.test(e.key) || (e.ctrlKey && /^[njpk]$/.test(e.key))) userChose.current = true;
+            }}
+            className="w-full flex flex-col max-h-[82dvh]"
+          >
+            <div className="flex items-center gap-2 touch:gap-3 px-3 border-b border-border">
               <Search size={15} className="text-faint shrink-0" />
               <Command.Input
                 value={query}
-                onValueChange={setQuery}
+                onValueChange={(text) => { userChose.current = false; setQuery(text); }}
                 onCompositionStart={() => setComposing(true)}
                 onCompositionEnd={(e) => { setComposing(false); setQuery(e.currentTarget.value); }}
                 autoFocus
@@ -295,10 +346,12 @@ export function CommandPalette() {
               />
               <button
                 type="button"
+                aria-label="닫기 (ESC)"
                 onClick={() => setOpen(false)}
-                className="text-12 font-mono px-1.5 py-0.5 rounded bg-panel2 border border-border text-dim cursor-pointer"
+                className="touch-hit inline-flex h-24px shrink-0 items-center rounded border border-border bg-panel2 px-1.5 font-mono text-12 text-dim hover:text-text cursor-pointer"
               >
-                ESC
+                <span className="touch:hidden">ESC</span>
+                <X size={13} aria-hidden className="hidden touch:block" />
               </button>
             </div>
 
@@ -349,18 +402,18 @@ export function CommandPalette() {
                   <option value="30d">최근 30일</option>
                 </Select>
                 {(filterProject || filterProvider || filterPeriod) && (
-                  <button
-                    type="button"
+                  <Button
+                    size="24"
+                    variant="ghost"
                     onClick={() => {
                       setFilterProject("");
                       chooseWorkspace("");
                       setFilterProvider("");
                       setFilterPeriod("");
                     }}
-                    className="text-12 text-accent hover:underline cursor-pointer px-1"
                   >
                     필터 초기화
-                  </button>
+                  </Button>
                 )}
               </div>
             )}
@@ -374,10 +427,10 @@ export function CommandPalette() {
                   <div className="flex min-w-0 items-center gap-2">
                     <span className="shrink-0">파일 범위</span>
                     {paths.length > 1 ? (
-                      <select aria-label="검색할 작업 경로" className="min-w-0 flex-1 rounded border border-border bg-panel p-1"
+                      <Select size="bar" aria-label="검색할 작업 경로" className="min-w-0 flex-1"
                         value={workspace.id} onChange={(e) => chooseWorkspace(e.target.value)}>
                         {paths.map((w) => <option key={w.id} value={w.id}>{fileProject?.name} · {w.directory}</option>)}
-                      </select>
+                      </Select>
                     ) : <span className="truncate" title={fileLabel}>{fileLabel}</span>}
                   </div>
                 )}
@@ -400,6 +453,8 @@ export function CommandPalette() {
               onPointerDown={(e) => {
                 if (e.button === 0) pressing.current = true;
               }}
+              onPointerMove={() => (userChose.current = true)}
+              onWheel={() => (userChose.current = true)}
             >
               {!reading && !composing && !failed && (
                 <Command.Empty className="py-8 text-center text-13 text-faint">
@@ -408,160 +463,13 @@ export function CommandPalette() {
                 </Command.Empty>
               )}
 
-              {fileHits.length > 0 && workspaceId && (
-                <Command.Group heading="작업 경로 파일 열기" className={GROUP_HEADING_CLS}>
-                  {fileHits.map((f) => (
-                    <CmdItem
-                      key={`file:${f.path}`}
-                      icon={<FileCode2 size={14} />}
-                      label={f.path}
-                      meta={fileLabel}
-                      match={[q, 0.89]}
-                      onSelect={() => run(() => jumpToFile(workspaceId, f.path))}
-                    />
+              {groups.map((group) => (
+                <Command.Group key={group.id} heading={group.heading} className={GROUP_HEADING_CLS}>
+                  {group.rows.map((row) => (
+                    <Row key={row.id} row={row} onChoose={() => run(row.onSelect)} />
                   ))}
                 </Command.Group>
-              )}
-
-              {works.length > 0 && (
-                <Command.Group heading="작업과 메모" className={GROUP_HEADING_CLS}>
-                  {works.map(({ kind, item, score }) => (
-                    <CmdItem
-                      key={item.id}
-                      icon={kind === "task" ? <StatusMark status={item.status} /> : <StickyNote size={14} />}
-                      label={kind === "task" ? `#${item.number} ${item.title}` : item.title}
-                      meta={projectMap.get(item.project)}
-                      searchValue={item.id}
-                      match={[q, score]}
-                      onSelect={() => run(() => openWork(undefined, { kind, project: item.project, id: item.id }))}
-                    />
-                  ))}
-                </Command.Group>
-              )}
-
-              {hits.messages.length > 0 && (
-                <Command.Group heading="대화 내용 일치" className={GROUP_HEADING_CLS}>
-                  {hits.messages.map(({ session: s, label, score, messageId }) => (
-                    <CmdItem
-                      key={`${s.key}:${messageId ?? "msg"}`}
-                      icon={<MessageSquare size={14} />}
-                      label={label}
-                      meta={s.title || projectMap.get(s.project) || s.key}
-                      searchValue={s.key}
-                      match={[q, score]}
-                      onSelect={() => openFromPalette(s.key, messageId)}
-                    />
-                  ))}
-                </Command.Group>
-              )}
-
-              {hits.tasks.length > 0 && (
-                <Command.Group heading="실행 내역 일치" className={GROUP_HEADING_CLS}>
-                  {hits.tasks.map(({ session: s, label, score }) => (
-                    <CmdItem
-                      key={s.key}
-                      icon={<Terminal size={14} />}
-                      label={label}
-                      meta={s.title || projectMap.get(s.project) || s.key}
-                      searchValue={s.key}
-                      match={[q, score]}
-                      onSelect={() => openFromPalette(s.key)}
-                    />
-                  ))}
-                </Command.Group>
-              )}
-
-              <Command.Group heading="빠른 작업" className={GROUP_HEADING_CLS}>
-                <CmdItem icon={<Plus size={14} />} label="새 에이전트 세션 즉시 시작" onSelect={() => run(startHere)} />
-                <CmdItem icon={<FolderPlus size={14} />} label="프로젝트 등록" onSelect={() => run(() => setAddProjectOpen(true))} />
-                <CmdItem icon={<LayoutGrid size={14} />} label="전체 프로젝트" onSelect={() => run(openOverview)} />
-                <CmdItem icon={<Plus size={14} />} label="작업 추가" onSelect={() => run(() => setWorkDialog({ kind: "new" }))} />
-                <CmdItem icon={<ListTodo size={14} />} label="작업과 메모 열기" onSelect={() => run(() => openWork())} />
-                <CmdItem icon={<Bell size={14} />} label="응답 필요 열기" onSelect={() => run(() => setAttentionOpen(true))} />
-                <CmdItem icon={<Activity size={14} />} label="실행 중인 세션 보기" onSelect={() => run(() => openCollection("running"))} />
-                <CmdItem icon={<CircleCheck size={14} />} label="확인할 결과 보기" onSelect={() => run(() => openCollection("review"))} />
-                <CmdItem icon={<Server size={14} />} label="Provider 관리" onSelect={() => run(openProviders)} />
-                <CmdItem icon={<BarChart3 size={14} />} label="사용량 보기 (토큰 차트 · 세션별 표)" onSelect={() => run(openUsage)} />
-                <CmdItem icon={<CalendarClock size={14} />} label="예약 열기" onSelect={() => run(() => openSchedules())} />
-                <CmdItem icon={<Sparkles size={14} />} label="프롬프트 스니펫 관리" onSelect={() => run(() => setSnippetsOpen(true))} />
-                <CmdItem icon={<Stethoscope size={14} />} label="진단 열기" onSelect={() => run(openDiagnostics)} />
-                <CmdItem icon={<Settings size={14} />} label="설정 열기" onSelect={() => run(() => openSettings())} />
-              </Command.Group>
-
-              {visibleProjects.length > 0 && (
-                <Command.Group heading="프로젝트에서 새 세션" className={GROUP_HEADING_CLS}>
-                  {visibleProjects.map((p) => (
-                    <CmdItem
-                      key={`proj:${p.id}`}
-                      icon={<Folder size={14} className="text-folder" />}
-                      label={p.name}
-                      searchValue={p.id}
-                      match={matchedProjects.has(p.id) ? [q, 0.9] : undefined}
-                      meta={`작업 경로 ${p.workspaces.length}개`}
-                      onSelect={() => run(() => openDraftSession(p.id))}
-                    />
-                  ))}
-                </Command.Group>
-              )}
-
-              <Command.Group heading="레이아웃 · 도구 · 테마" className={GROUP_HEADING_CLS}>
-                <CmdItem icon={<PanelLeft size={14} />} label={PANE_TERMS.toggleLeftSidebar} shortcut={shortcutLabel("B")} onSelect={() => run(toggleLeftSidebar)} />
-                <CmdItem icon={<PanelRight size={14} />} label={PANE_TERMS.toggleRightTools} shortcut={shortcutLabel("J")} onSelect={() => run(() => toggleTools(isDesktop))} />
-                {paneCommands && (
-                  <CmdItem icon={<Columns2 size={14} />} label={PANE_TERMS.toggleSplit} shortcut={shortcutLabel("\\")} onSelect={() => run(toggleSplitMode)} />
-                )}
-                {paneCommands && (layout.right || layout.left.tabs.length > 1) && (
-                  <CmdItem
-                    icon={<ArrowLeftRight size={14} />}
-                    label={PANE_TERMS.moveToOtherPane}
-                    onSelect={() => run(() => moveTabToOtherPane(focusedTab(layout)))}
-                  />
-                )}
-                {paneCommands && layout.right && (
-                  <CmdItem icon={<PanelRightClose size={14} />} label={PANE_TERMS.closeSplit} onSelect={() => run(() => closePane(layout.focused))} />
-                )}
-                {/* The bottom dock exists only on wide screens. */}
-                {isDesktop && (
-                  <CmdItem icon={<PanelBottom size={14} />} label={dockTerm(terminalDockedBottom)} shortcut={shortcutLabel("`")} onSelect={() => run(toggleTerminalDockedBottom)} />
-                )}
-                {/* On a narrow screen the tools open in the sheet, not in the (absent) right sidebar. */}
-                {offeredTools.map((t) => (
-                  <CmdItem
-                    key={t.id}
-                    icon={<ToolIcon tool={t.id} />}
-                    label={`도구: ${t.label} 열기`}
-                    meta={t.about}
-                    searchValue={t.words}
-                    onSelect={() => run(() => openTool(t.id, isDesktop))}
-                  />
-                ))}
-                <CmdItem
-                  icon={theme === "light" ? <Moon size={14} /> : <Sun size={14} />}
-                  label={theme === "light" ? "다크 테마로 전환" : "라이트 테마로 전환"}
-                  onSelect={() => run(() => setTheme(theme === "light" ? "dark" : "light"))}
-                />
-                <CmdItem
-                  icon={<Cpu size={14} />}
-                  label={reducedMotion ? "CPU 절약 모드 끄기 (애니메이션 켜기)" : "CPU 절약 모드 켜기 (애니메이션·블러 끄기)"}
-                  onSelect={() => run(() => setReducedMotion(!reducedMotion))}
-                />
-              </Command.Group>
-
-              {hits.sessions.length > 0 && (
-                <Command.Group heading="세션으로 이동" className={GROUP_HEADING_CLS}>
-                  {hits.sessions.map(({ session: s, label, score }) => (
-                    <CmdItem
-                      key={s.key}
-                      icon={<span className="w-3.5 flex justify-center"><StateDot sessionKey={s.key} /></span>}
-                      label={label}
-                      match={q ? [q, score] : undefined}
-                      meta={sessionContext(s.key, s.project)}
-                      searchValue={s.key}
-                      onSelect={() => openFromPalette(s.key)}
-                    />
-                  ))}
-                </Command.Group>
-              )}
+              ))}
             </Command.List>
           </Command>
         </DialogPrimitive.Content>
@@ -577,39 +485,23 @@ function SearchFailure({ label, error, retry }: { label: string; error: string; 
   return (
     <div role="alert" className="flex items-center justify-between gap-2 text-warning">
       <span className="min-w-0 truncate" title={error}>{label} 검색 실패 · {error}</span>
-      <button type="button" className="shrink-0 text-accent underline" onClick={retry}>{label} 다시 검색</button>
+      <button type="button" className={LINK} onClick={retry}>{label} 다시 검색</button>
     </div>
   );
 }
 
-function CmdItem({
-  icon,
-  label,
-  meta,
-  shortcut,
-  searchValue,
-  match,
-  onSelect,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  meta?: string;
-  shortcut?: string;
-  searchValue?: string;
-  match?: [query: string, score: number];
-  onSelect: () => void;
-}) {
+function Row({ row: { id, label, about, place, shortcut, icon }, onChoose }: { row: PaletteRow; onChoose: () => void }) {
   return (
     <Command.Item
-      value={`${label} ${meta ?? ""} ${searchValue ?? ""} ${match?.join(" ") ?? ""}`}
-      keywords={match?.map(String)}
-      onSelect={onSelect}
-      className="flex items-center gap-2.5 px-2.5 py-2 rounded-md text-13 text-text cursor-pointer select-none data-[selected=true]:bg-panel2"
+      value={id}
+      onSelect={onChoose}
+      className="flex items-center gap-2.5 px-2.5 py-2 touch:min-h-[44px] rounded-md text-13 text-text cursor-pointer select-none data-[selected=true]:bg-panel2"
     >
-      <span className="flex text-dim shrink-0">{icon}</span>
-      <span className="flex-1 truncate">{label}</span>
-      {meta && <span title={meta} className="text-12 text-faint truncate max-w-[140px]">{meta}</span>}
-      {shortcut && <kbd className="text-12 font-mono text-faint px-1 py-0.5 rounded bg-panel2 border border-border">{shortcut}</kbd>}
+      <span className="flex w-3.5 shrink-0 justify-center text-dim">{icon}</span>
+      <span title={label} className={cn("truncate", about ? "max-w-[70%] shrink-0" : "min-w-0 flex-1")}>{label}</span>
+      {about && <span title={about} className="min-w-0 flex-1 truncate text-12 text-dim">{about}</span>}
+      {place && <span title={place} className="max-w-[140px] shrink-0 truncate text-12 text-dim">{place}</span>}
+      {shortcut && <span className="shrink-0 touch:hidden"><Kbd>{shortcut}</Kbd></span>}
     </Command.Item>
   );
 }

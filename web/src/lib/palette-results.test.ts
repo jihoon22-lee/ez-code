@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Session } from "./types";
 import { baseTask } from "./wire-fixtures";
-import { paletteFilter, paletteResults, paletteWork, type PaletteSearch } from "./palette-results";
+import { BEST_ROWS, paletteResults, paletteWork, rankPalette, type PaletteSearch, type PaletteText } from "./palette-results";
 
 const projects = new Map([["p", "공용 도구"]]);
 const sessions: Session[] = Array.from({ length: 220 }, (_, index) => ({
@@ -41,9 +41,6 @@ describe("command palette destinations", () => {
     expect(results.sessions.map((r) => r.label)).toEqual([a.title]);
     expect(results.tasks.map((r) => r.label)).toEqual(["테스트 도구"]);
     expect(results.messages.map((r) => r.session)).toEqual([c]);
-    expect(paletteFilter("다른 문구", " 맞춤 검색 ", ["맞춤 검색", "0.9"])).toBe(0.9);
-    expect(paletteFilter("일반 명령", "일반")).toBeGreaterThan(0);
-    expect(paletteFilter("다른 문구", "새 검색", ["이전", "1"])).toBe(0);
   });
 
   it("does not surface search rows from inaccessible, moved or archived sessions", () => {
@@ -83,5 +80,39 @@ describe("tasks and notes in the command palette", () => {
 
   it("lists only the first ones of many", () => {
     expect(paletteWork(Array.from({ length: 30 }, (_, i) => task(i, "반복")), [], "반복")).toHaveLength(8);
+  });
+});
+
+describe("the order of the command palette", () => {
+  const row = (label: string, over: Partial<PaletteText> = {}): PaletteText => ({ id: label, label, ...over });
+  const group = (id: string, ...rows: PaletteText[]) => ({ id, heading: id, rows });
+  const order = (groups: Parameters<typeof rankPalette>[0], query: string) => rankPalette(groups, query).map((g) => [g.id, ...g.rows.map((r) => r.label)]);
+
+  it("has the group with the best row first, and in it the best row", () => {
+    const groups = [
+      group("files", row("settings.ts", { score: 0.89 })),
+      group("screens", row("예약"), row("설정", { about: "화면, 알림" })),
+      group("sessions", row("설정 화면 정리"), row("다른 이야기")),
+    ];
+    expect(order(groups, " 설정 ")).toEqual([["screens", "설정"], ["sessions", "설정 화면 정리"], ["files", "settings.ts"]]);
+    expect(order(groups, "")).toEqual([["files", "settings.ts"], ["screens", "예약", "설정"], ["sessions", "설정 화면 정리", "다른 이야기"]]);
+  });
+
+  it("finds a row by what is said about it and by words it does not show, after those that are called so", () => {
+    const groups = [group("a", row("알림", { about: "푸시 알림" }), row("사용 내역", { words: "토큰" }), row("푸시 켜기")), group("b", row("결제", { place: "푸시 서버" }))];
+    expect(order(groups, "푸시")).toEqual([["a", "푸시 켜기", "알림"]]);
+    expect(order(groups, "토큰")).toEqual([["a", "사용 내역"]]);
+  });
+
+  it("keeps the order given among rows and groups that fit equally well", () => {
+    const groups = [group("one", row("결제 둘"), row("결제 하나")), group("two", row("결제 셋"))];
+    expect(order(groups, "결제")).toEqual([["one", "결제 둘", "결제 하나"], ["two", "결제 셋"]]);
+  });
+
+  it("puts what a long list has beside its best rows behind everything else", () => {
+    const many = { ...group("sessions", ...Array.from({ length: BEST_ROWS + 2 }, (_, i) => row(`결제 ${i}`))), others: "그 밖의 세션" };
+    const ranked = rankPalette([many, group("files", row("결제.md", { score: 0.89 }))], "결제");
+    expect(ranked.map((g) => [g.heading, g.rows.length])).toEqual([["sessions", BEST_ROWS], ["files", 1], ["그 밖의 세션", 2]]);
+    expect(rankPalette([many], "").map((g) => g.rows.length)).toEqual([BEST_ROWS + 2]);
   });
 });

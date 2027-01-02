@@ -98,6 +98,7 @@ export const koMessages = {
   "settings.diagnostics.detail": "Daemon과 Provider의 상태, 최근 이벤트, 저장소",
 
   // The settings of a Project
+  "project.settings": "프로젝트 설정",
   "project.holds": "연결한 모든 기기에 적용됩니다.",
   "project.gone": "등록된 프로젝트가 아닙니다",
   "project.gone.detail": "그사이 등록이 해제됐습니다. 파일과 대화 이력은 그대로 있습니다.",

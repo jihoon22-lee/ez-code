@@ -28,10 +28,13 @@ test("프로젝트를 바꿔 같은 이름의 파일을 열고 오래된 검색 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.route("**/api/search?*", (route) => route.fulfill({ status: 503, body: "색인 응답 지연" }));
   await (await open()).fill("weekly");
-  await expect(page.locator("[cmdk-item]").filter({ hasText: "weekly.md" })).toContainText(a.name);
-  await page.getByLabel("프로젝트 필터").selectOption(b.id);
   const hit = page.locator("[cmdk-item]").filter({ hasText: "weekly.md" });
-  await expect(hit).toContainText(b.name);
+  const searched = (project: { name: string; workspaces: { directory: string }[] }) =>
+    page.getByRole("dialog").getByText(`${project.name} · ${project.workspaces[0].directory}`, { exact: true });
+  await expect(searched(a)).toBeVisible();
+  await expect(hit).toHaveCount(1);
+  await page.getByLabel("프로젝트 필터").selectOption(b.id);
+  await expect(searched(b)).toBeVisible();
   await expect(page.getByRole("button", { name: "세션·대화 다시 검색" })).toBeVisible();
   if (shots) await page.screenshot({ path: join(shots, "desktop-search.png") });
   await hit.click();

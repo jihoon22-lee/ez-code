@@ -151,6 +151,59 @@ test("창을 좁히고 넓혀도 설정이 남고, 고르지 않은 구역은 �
   await expect(page.locator(`[data-session-key="${world.focus}"]`)).toBeVisible();
 });
 
+for (const phone of [false, true])
+  test(`${phone ? "휴대폰: " : ""}명령 팔레트가 설정의 구역을 찾고, 늦게 온 결과는 이름이 같은 명령을 밀어내지 않는다`, async ({ browser }) => {
+    const { page, shot } = await open(browser, { phone, at: "/?view=overview" });
+    let found = () => {};
+    let files: string[] = [];
+    await page.route("**/api/search?*", (route) => route.fulfill({ json: { items: [], messages: [] } }));
+    await page.route("**/api/workspaces/*/search?*", async (route) => {
+      await new Promise<void>((go) => (found = go));
+      await route.fulfill({ json: { matches: files.map((path) => ({ path })) } });
+    });
+    const row = page.locator("[cmdk-item]");
+    const chosen = page.locator('[cmdk-item][aria-selected="true"]');
+    const search = async (query: string, ...answer: string[]) => {
+      files = answer;
+      if ((await page.locator("[cmdk-input]").count()) === 0) await page.keyboard.press("Control+k");
+      const asked = page.waitForRequest("**/api/workspaces/*/search?*");
+      await page.locator("[cmdk-input]").fill(query);
+      await asked;
+    };
+    const arrive = async (name: string) => {
+      await expect(row.filter({ hasText: name })).toHaveCount(0);
+      // The route may still be on its way to its own wait.
+      await expect.poll(async () => { found(); return row.filter({ hasText: name }).count(); }).toBe(1);
+    };
+
+    await search("프로젝트 등록", "docs/프로젝트 등록.md");
+    await expect(chosen).toContainText("로컬 폴더, 새 폴더");
+    await arrive("프로젝트 등록.md");
+    await expect(row.first()).toContainText("로컬 폴더, 새 폴더");
+    await expect(chosen).toContainText("로컬 폴더, 새 폴더");
+    expect(await crampedButtons(page, '[role="dialog"]')).toEqual([]);
+    if (phone) expect(await hitOverlaps(page, '[role="dialog"]')).toEqual([]);
+    await shot("palette-command");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("dialog", { name: "프로젝트 등록" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+
+    // What fits better comes to stand on top, and is what Enter opens.
+    await search("dcs", "src/dcs.ts");
+    await expect(chosen).toContainText("문서 포털");
+    await arrive("dcs.ts");
+    await expect(row.first()).toContainText("dcs.ts");
+    await expect(chosen).toContainText("dcs.ts");
+
+    for (const [query, name, id] of [["푸시", "설정: 알림", "notify"], ["묻지 않고", "프로젝트 설정: 승인과 접근", "access"]]) {
+      await search(query);
+      await expect(row.first()).toContainText(name);
+      await row.first().click();
+      await expect(page.locator(`[data-settings="${id}"]`)).toBeVisible();
+    }
+  });
+
 test("프로젝트 설정은 고르는 즉시 저장하고, 저장하지 못한 것은 고른 그대로 두고 다시 묻는다", async ({ browser }) => {
   let refuse = false;
   const { page, server, world, tell } = await open(browser, {

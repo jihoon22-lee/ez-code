@@ -100,6 +100,7 @@ export const enMessages: MessageCatalog = {
   "settings.diagnostics.detail": "State of the Daemon and the Providers, recent events, storage",
 
   // The settings of a Project
+  "project.settings": "Project settings",
   "project.holds": "These hold for all connected devices.",
   "project.gone": "This project is not registered",
   "project.gone.detail": "It was unregistered in the meantime. Its files and the conversations are still there.",
