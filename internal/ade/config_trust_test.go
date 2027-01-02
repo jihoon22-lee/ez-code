@@ -824,6 +824,65 @@ func TestRegistrationCarriesTheAnswerAboutTheRepositoryConfig(t *testing.T) {
 	}
 }
 
+// What Claude Code takes from a repository is asked about in the same dialog,
+// and recorded only for a client that did ask: one from before says trust and
+// means what OpenCode reads.
+func TestARegistrationRecordsTheAnswersItCarries(t *testing.T) {
+	f := newTrustFixture(t)
+	root := t.TempDir()
+	answers := func(p Project) [2]bool { return [2]bool{p.ConfigTrusted, p.ConfigTrustClaude} }
+	folder := func(name string) string { return lifecycleDirectory(t, filepath.Join(root, name)) }
+	for name, want := range map[string][2]bool{
+		`{}`: {}, `{"trust":true}`: {true, false}, `{"trustClaude":true}`: {false, true}, `{"trust":true,"trustClaude":true}`: {true, true},
+	} {
+		body := obj{}
+		if err := json.Unmarshal([]byte(name), &body); err != nil {
+			t.Fatal(err)
+		}
+		body["directory"] = folder("here " + name)
+		if got := answers(f.register(t, jsonText(body))); got != want {
+			t.Errorf("a folder registered with %s: %v", name, got)
+		}
+		body["directory"] = filepath.Join(root, "made "+name)
+		var made Project
+		if rec := f.do("POST", "/api/projects/new", jsonText(body)); rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &made) != nil || answers(made) != want {
+			t.Errorf("a new folder with %s: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+
+	// One repository has one answer, whichever of its worktrees it was given for.
+	repo := overlapRepo(t, filepath.Join(root, "repo"))
+	project := f.register(t, jsonText(obj{"directory": repo}))
+	linked := filepath.Join(root, "linked")
+	lifecycleGit(t, "-C", repo, "worktree", "add", "-q", "-b", "side", linked)
+	again := f.register(t, jsonText(obj{"directory": linked, "trust": true, "trustClaude": true}))
+	if again.ID != project.ID || answers(again) != [2]bool{true, true} {
+		t.Fatalf("both answers for a worktree: %+v", again)
+	}
+	// Registered once more without them, it keeps what was said.
+	if again = f.register(t, jsonText(obj{"directory": repo})); again.ID != project.ID || answers(again) != [2]bool{true, true} {
+		t.Fatalf("registered again without an answer: %+v", again)
+	}
+
+	// A registration that fails leaves no answer behind either.
+	said := func() (n int) {
+		if err := f.s.registry.db.QueryRow("SELECT count(*) FROM config_trust_claude").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := said()
+	if _, err := f.s.registry.db.Exec("CREATE TRIGGER full BEFORE INSERT ON workspaces BEGIN SELECT RAISE(ABORT,'full'); END"); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.do("POST", "/api/projects", jsonText(obj{"directory": folder("late"), "trust": true, "trustClaude": true})); rec.Code == 200 {
+		t.Fatal("registered without a workspace")
+	}
+	if now := said(); before == 0 || now != before {
+		t.Fatalf("%d answers after a registration that failed, %d before it", now, before)
+	}
+}
+
 // The Projects that were there before the question are not asked about
 // again; a row a Daemon that does not know the column adds to a registry
 // that has it is. A registry put back without the column is one from before
@@ -1202,6 +1261,18 @@ func TestTheImportRouteTakesTheAnswerAndTheConfirmation(t *testing.T) {
 	if rec := apply(obj{"trust": true}, dir); rec.Header().Get("Ez-Error") == codeProjectUntrusted || len(f.native.about("ses_one")) == 0 {
 		t.Fatalf("an import with the answer: %d %s, asked %v", rec.Code, rec.Body, f.native.about("ses_one"))
 	}
+
+	// The answer that counts is the one about what this Provider reads.
+	f.reads.Protocol = protocolClaude
+	f.native.forget()
+	refusedWith(t, apply(obj{"trust": true}, dir), http.StatusConflict, f.reads.worded(errConfigUntrusted).Error(), codeProjectUntrusted)
+	if sent := f.native.about("ses_one"); len(sent) != 0 {
+		t.Fatalf("asked about a session without Claude Code's answer:\n%s", strings.Join(sent, "\n"))
+	}
+	if rec := apply(obj{"trustClaude": true}, dir); rec.Header().Get("Ez-Error") == codeProjectUntrusted || len(f.native.about("ses_one")) == 0 {
+		t.Fatalf("an import with Claude Code's answer: %d %s, asked %v", rec.Code, rec.Body, f.native.about("ses_one"))
+	}
+	f.reads.Protocol = protocolOpenCodeV2
 
 	// The pair is the caller's. A session the Daemon knows to be in a
 	// Project without the answer is not asked for by its ID under the name

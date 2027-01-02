@@ -170,9 +170,10 @@ type importApply struct {
 	Provider string            `json:"provider"`
 	Epoch    string            `json:"epoch"`
 	Items    []importSelection `json:"items"`
-	// Trust and ConfirmWide are the answers of a registration (see
-	// registration): an import registers the folders it brings in.
+	// The answers of a registration (see registration): an import registers
+	// the folders it brings in.
 	Trust       bool `json:"trust,omitempty"`
+	TrustClaude bool `json:"trustClaude,omitempty"`
 	ConfirmWide bool `json:"confirmWide,omitempty"`
 }
 
@@ -323,8 +324,9 @@ func (s *State) importSelected(w http.ResponseWriter, r *http.Request) {
 	// Only the verification reads may use the answer in this request.
 	// applyImport queues refreshes after registration, when unanswered
 	// ancestors must still be checked against the updated registry.
+	accepted := trusts{choice.Trust, choice.TrustClaude}
 	reader := p
-	if choice.Trust {
+	if accepted.about(p) {
 		reader = p.trusting()
 	}
 	if choice.Epoch != p.epoch {
@@ -344,7 +346,7 @@ func (s *State) importSelected(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
 	registered := false
-	if choice.Trust {
+	if accepted.about(p) {
 		// Native is asked with an answer that is recorded only when the
 		// folders are registered: an import that does not register them
 		// leaves nothing of them at the Provider, as with folders that left.
@@ -363,7 +365,7 @@ func (s *State) importSelected(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "선택한 세션 또는 폴더가 변경되었습니다. 목록을 다시 확인하세요.", http.StatusConflict)
 		return
 	}
-	result, err := s.applyImport(p, selected, choice.Trust)
+	result, err := s.applyImport(p, selected, accepted)
 	if errors.Is(err, errImportPath) {
 		http.Error(w, "선택한 작업 경로가 변경되었습니다. 목록을 다시 확인하세요.", http.StatusConflict)
 		return
@@ -433,7 +435,7 @@ func (p *Provider) verifyImport(ctx context.Context, items []importSelection) (i
 
 var errImportPath = errors.New("native import directory changed")
 
-func (s *State) applyImport(p *Provider, selected importSelections, trustConfig bool) (obj, error) {
+func (s *State) applyImport(p *Provider, selected importSelections, accepted trusts) (obj, error) {
 	// Validate directories (which spawns git rev-parse) and execute the SQLite
 	// transaction outside State.mu; serialize concurrent imports via imports.mu.
 	s.imports.mu.Lock()
@@ -464,7 +466,7 @@ func (s *State) applyImport(p *Provider, selected importSelections, trustConfig 
 	projectsSeen := map[string]bool{}
 	for _, dir := range selected.dirs {
 		path := selected.paths[dir]
-		workspace, project, created, err := s.registry.registerWorkspaceTx(tx, token()[:24], dir, "", path.common, trustConfig)
+		workspace, project, created, err := s.registry.registerWorkspaceTx(tx, token()[:24], dir, "", path.common, accepted)
 		if err != nil {
 			return nil, err
 		}

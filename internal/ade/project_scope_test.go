@@ -1021,7 +1021,7 @@ func TestAnImportedSessionIsCheckedForTheBoundaryRules(t *testing.T) {
 		paths:    map[string]importLocalPath{path: {info: importPathInfo(path)}},
 		sessions: map[string][]obj{path: {{"id": "ses_selected", "title": "selected"}}},
 	}
-	if _, err := s.applyImport(p, selection, false); err != nil {
+	if _, err := s.applyImport(p, selection, trusts{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, queued := s.projectScope.take(10)["v2~ses_selected"]; !queued {

@@ -118,7 +118,7 @@ func TestRegistryKeepsNestedDirectoriesIndependent(t *testing.T) {
 				if !parentFirst {
 					first, second = child, parent
 				}
-				one, err := reg.register("one", first, "", registration{trustConfig: true})
+				one, err := reg.register("one", first, "", registration{trust: trusts{config: true}})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -224,7 +224,7 @@ func TestNestedRegistrationRoutesAndImport(t *testing.T) {
 	}
 	docs := lifecycleDirectory(t, filepath.Join(repo, "docs"))
 	selection := importSelections{dirs: []string{docs}, paths: map[string]importLocalPath{docs: {info: importPathInfo(docs)}}}
-	result, err := state.applyImport(&Provider{Config: Config{ID: "v2", Protocol: "v2"}}, selection, false)
+	result, err := state.applyImport(&Provider{Config: Config{ID: "v2", Protocol: "v2"}}, selection, trusts{})
 	if err != nil {
 		t.Fatal(err)
 	}
