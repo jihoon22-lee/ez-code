@@ -43,6 +43,9 @@ web uses:
            managed Provider; on an external one projectScope reads "open",
            beta's read does not ask, and revoking it restores the ask and
            "applied"
+  lasting  an "always" to a command stands in the settings of its Project,
+           holds in the Worktree and in no other Project, and the command asks
+           again once it is taken back there
   consents what the user allows on a card, for two Projects of each Provider,
            with each of the three agents, side by side and with the folder
            around them registered as well: asked once, then in no session,
@@ -1009,6 +1012,42 @@ def saved(model, p, version, at):
                   "a request; revoked from ez-code, beta asks and projectScope reads applied")
 
 
+def lasting(model, p, version, at):
+    """What the user answered "always" to stands in the Project's settings, and is asked about again once it is taken back there."""
+    a, b = at["a"]["id"], at["b"]["id"]
+
+    def listed(project):
+        view = api(f"/api/projects/{project}/saved-answers")
+        assert p["id"] not in view["unread"], view
+        return [row for row in view["saved"] if row["provider"] == p["id"]]
+
+    def take_back(project, row):
+        path = f"/api/projects/{project}/saved-answers/{quote(p['id'], safe='')}/{quote(row['id'], safe='')}"
+        return request(path, method="DELETE")[0]
+
+    assert listed(a) == [], listed(a)
+    key = new_session(p, a, at["main"], f"Scope lasting {version}", ASKS_COMMANDS)
+    nonce = prompt(model, key, "shell", "touch lasting.txt")
+    status, _, data = answer(asked(key), "always")
+    assert status == 204, (status, data[:200])
+    finished(model, key, nonce)
+    kept = listed(a)
+    assert len(kept) == 1 and kept[0]["action"] == "shell" and kept[0]["resource"].startswith("touch") and kept[0]["opens"] == [], kept
+    # It holds in the Project's other folder too, and is nothing of another Project.
+    beside = new_session(p, a, at["w2"], f"Scope lasting beside {version}", ASKS_COMMANDS)
+    quietly(model, beside, prompt(model, beside, "shell", "touch lasting.txt"))
+    assert (at["w2dir"] / "lasting.txt").exists()
+    assert listed(b) == [] and take_back(b, kept[0]) == 404 and len(listed(a)) == 1
+    assert take_back(a, kept[0]) == 204
+    assert listed(a) == [] and Native(p["id"]).saved(at["alpha"]) == []
+    assert take_back(a, kept[0]) == 404
+    for each in (key, beside):
+        prompt(model, each, "shell", "touch lasting.txt")
+        refuse(each, asked(each))
+    note(version, f"lasting: \"always\" to a command was listed once ({kept[0]['resource']!r}), held in the Worktree and not in "
+                  "beta; taken back in the Project's settings, both folders ask again")
+
+
 def latency(model, version, p, keys, timings):
     native = Native(p["id"])
     sid = session_row(keys[0])["native"]
@@ -1653,6 +1692,7 @@ def main():
             closed(model, p, version, at, quiet_key)
             transfer(model, p, version, at)
             saved(model, p, version, at)
+            lasting(model, p, version, at)
             latency(model, version, p, [key, quiet_key], timings)
         with ThreadPoolExecutor(len(providers)) as pool:
             beside = list(pool.map(lambda p: consents(model, p, label(p)), providers))
