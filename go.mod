@@ -10,7 +10,7 @@ require (
 	github.com/tailscale/hujson v0.0.0-20260727124030-b80ff77dac4f
 	golang.org/x/sys v0.51.0
 	mvdan.cc/sh/v3 v3.15.0
-	tailscale.com v1.106.7
+	tailscale.com v1.106.8
 )
 
 require (
