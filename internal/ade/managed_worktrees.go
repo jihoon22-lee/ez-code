@@ -825,7 +825,7 @@ func (t *worktreeService) change(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "검토한 변경 버전이 필요합니다.", 400)
 		return
 	}
-	pr, source, release, ok := t.state.lockGit(w, r)
+	pr, source, release, ok := t.state.lockWorkspace(w, r, true)
 	if !ok {
 		return
 	}
@@ -883,9 +883,19 @@ func (t *worktreeService) change(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := managedTimeout(r.Context())
 	defer cancel()
-	for _, ws := range []Workspace{source, child} {
+	// Putting the folder away leaves the source as it is: what goes on there is
+	// not in the way, and neither is what it looks like by now.
+	where, touched := "원본과 Worktree", []Workspace{source, child}
+	same := func(reviewed, now string) bool { return reviewed == now }
+	if action == "reclaim" {
+		where, touched, same = "이 Worktree", []Workspace{child}, sameFolder
+	}
+	for _, ws := range touched {
+		if t.state.hooks.refused(w, r, pr.ID, ws) {
+			return
+		}
 		if t.workspaceBusy(pr.ID, ws.ID) {
-			http.Error(w, "실행 중인 세션, 응답 대기, 터미널, 명령을 모두 끝낸 뒤 다시 시도하세요.", http.StatusConflict)
+			http.Error(w, where+"에서 실행 중인 세션, 응답 대기, 터미널, 명령을 모두 끝낸 뒤 다시 시도하세요.", http.StatusConflict)
 			return
 		}
 	}
@@ -911,7 +921,7 @@ func (t *worktreeService) change(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	info, err := reviewManaged(ctx, source.Directory, item)
-	if err != nil || info.Revision != in.Revision {
+	if err != nil || !same(in.Revision, info.Revision) {
 		http.Error(w, errManagedConflict.Error(), http.StatusConflict)
 		return
 	}

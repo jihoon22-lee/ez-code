@@ -101,7 +101,9 @@ func TestManagedWritesWaitForWorkAndAnExplicitReview(t *testing.T) {
 			row.Workspace = workspace
 			f.state.sessions["fixture~pending"] = row
 			f.call(t, "POST", path+"/apply", review, 409, nil)
-			f.call(t, "POST", path+"/reclaim", review, 409, nil)
+			if workspace == item.Workspace {
+				f.call(t, "POST", path+"/reclaim", review, 409, nil)
+			}
 		}
 	}
 	delete(f.state.sessions, "fixture~pending")
@@ -115,5 +117,58 @@ func TestManagedWritesWaitForWorkAndAnExplicitReview(t *testing.T) {
 	f.call(t, "POST", path+"/reclaim", review, 409, nil)
 	if _, err := os.Stat(item.Directory); err != nil {
 		t.Fatal("unregistered child removed", err)
+	}
+}
+
+// Putting a Worktree away takes its own folder only. Whatever goes on in the
+// source, and however the source has changed since, is not in the way of it.
+func TestManagedReclaimLeavesTheSourceToItsWork(t *testing.T) {
+	f := newManagedFixture(t)
+	item, path, review := f.forReview(t)
+	s := f.state
+	processes := make(chan *fakeTerminalProcess, terminalActiveLimit)
+	s.terminals = newTerminalRegistry("daemon-epoch", fakeTerminalSpawn(processes))
+	if _, err := s.terminals.start(item.Project, f.ws, "", "", 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	s.sessions["fixture~works"] = Session{Key: "fixture~works", Project: item.Project, Workspace: f.ws.ID, Status: "running", Attention: Attention{Known: true, Questions: 1}}
+	tree, err := gitWorkTree(t.Context(), f.ws.Directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit := &hookRun{s: s, id: "run", kind: "commit", project: item.Project, workspace: f.ws.ID, workTree: tree, left: make(chan struct{}), done: make(chan struct{})}
+	s.hooks.runs = append(s.hooks.runs, commit)
+	makeGitFile(t, f.repo, "code.txt", "the session goes on\n")
+	f.call(t, "POST", path+"/apply", review, 409, nil)
+
+	// The folder is still compared with what was looked at, and has to be free.
+	makeGitFile(t, item.Directory, "late.txt", "nobody has seen it\n")
+	f.call(t, "POST", path+"/reclaim", review, 409, nil)
+	var seen managedReview
+	f.call(t, "GET", path+"/review", nil, 200, &seen)
+	s.sessions["fixture~there"] = Session{Key: "fixture~there", Project: item.Project, Workspace: item.Workspace, Status: "running", Attention: Attention{Known: true}}
+	f.call(t, "POST", path+"/reclaim", obj{"revision": seen.Revision}, 409, nil)
+	delete(s.sessions, "fixture~there")
+	if commit.workTree, err = gitWorkTree(t.Context(), item.Directory); err != nil {
+		t.Fatal(err)
+	}
+	f.call(t, "POST", path+"/reclaim", obj{"revision": seen.Revision}, 409, nil)
+	commit.workTree = tree
+	if f.rows(t)[item.ID] != "ready" {
+		t.Fatal("a refused request began to put it away")
+	}
+
+	lifecycleGit(t, "-C", f.repo, "commit", "-qam", "the session goes on")
+	makeGitFile(t, f.repo, "more.txt", "and on\n")
+	var got managedWorkspace
+	f.call(t, "POST", path+"/reclaim", obj{"revision": seen.Revision}, 200, &got)
+	if got.Status != "archived" || readFixture(t, filepath.Join(got.Directory, "code.txt")) != "proposed\n" || readFixture(t, filepath.Join(got.Directory, "late.txt")) != "nobody has seen it\n" {
+		t.Errorf("%+v", got)
+	}
+	if readFixture(t, filepath.Join(f.repo, "code.txt")) != "the session goes on\n" || readFixture(t, filepath.Join(f.repo, "more.txt")) != "and on\n" {
+		t.Error("the files of the source changed")
+	}
+	if _, kept := s.sessions["fixture~works"]; !kept || len(s.terminals.active(f.ws.ID)) != 1 {
+		t.Error("something of the source ended with it")
 	}
 }

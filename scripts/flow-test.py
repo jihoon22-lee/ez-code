@@ -25,7 +25,7 @@ GitHub. Over the API of the Daemon:
      set apart as outside text; the next push makes it pass
   e. the pull request is merged as the user looked at it, not as it became
      since; the task stays open until the user completes it, and the Worktree
-     is put away with nothing lost
+     is put away with nothing lost, whatever goes on in the source
   f. a check that runs while the Daemon ends is told as cut off, not as failed,
      and runs again
   g. once the pull request is merged GitHub is left alone
@@ -304,7 +304,13 @@ def step_merged(ctx, task, ws, directory, tree, old, pull):
     assert kinds.count("check") >= 3, kinds
     managed = workspace_path(tree["source"], f"managed-worktrees/{tree['id']}")
     review = api(f"{managed}/review")
+    terminals = workspace_path(tree["source"], "terminals")
+    terminal = api(terminals, {"cols": 80, "rows": 24})
     assert api(f"{managed}/reclaim", {"revision": review["revision"]})["status"] == "archived"
+    (still,) = api(terminals)["items"]
+    assert still["id"] == terminal["id"] and still["status"] == terminal["status"], still
+    code, data = daemon_request(f"{terminals}/{terminal['id']}?epoch={terminal['epoch']}", method="DELETE")
+    assert code == 204, data
     (row,) = (t for t in api(project_path(project, "worktrees")) if t["id"] == tree["id"])
     assert row["status"] == "archived" and not row.get("workspace"), row
     assert ws not in [w["id"] for p in api("/api/state")["projects"] for w in p["workspaces"]]
