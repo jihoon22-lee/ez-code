@@ -639,7 +639,9 @@ def main():
             # read project config, and each holds the repositories that ran.
             # One more repository stays trusted: it shows what a reload runs.
             stays = {"version": "stays", "workspace": repository("stays")}
-            stays["project"] = api("/api/projects", {"directory": str(stays["workspace"]), "trust": True})
+            # As the web registers it: one answer for both kinds of settings.
+            stays["project"] = api("/api/projects", {"directory": str(stays["workspace"]), "trust": True, "trustClaude": True})
+            assert stays["project"]["configTrusted"] and stays["project"]["configTrustClaude"], stays["project"]
             wait_until(lambda: ran(stays) == sorted(MECHANISMS), timeout=REFRESH_CYCLE + 30,
                        message=f"the repository that stays trusted ran only {ran(stays)}")
             for case in cases:
@@ -654,6 +656,7 @@ def main():
             trust_path = f"/api/projects/{stays['project']['id']}"
             withdrawn = api(trust_path + "/config-trust/repository", method="DELETE")
             assert not withdrawn["configTrusted"] and not project_row(stays)["configTrusted"]
+            assert withdrawn["configTrustClaude"], "the answer about Claude Code went with the other one"
             assert withdrawn["workspaces"][0]["id"] == stays["project"]["workspaces"][0]["id"]
             for ident in managed:
                 assert str(stays["workspace"]) not in loaded(ident), f"{ident} retained a withdrawn location"

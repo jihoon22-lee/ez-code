@@ -18,7 +18,6 @@ import type { Project, Provider } from "../lib/types";
 import { useAppStore } from "../store/app-store";
 import { trustProjectConfig } from "../store/project-actions";
 import { DraftSessionPane } from "./DraftSessionPane";
-import { TrustAnswerField } from "./ProjectTrust";
 import { baseProvider } from "../lib/wire-fixtures";
 
 function project(patch: Partial<Project> = {}): Project {
@@ -129,13 +128,5 @@ describe("new-session trust notice", () => {
     vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ message: "거부" }), { status: 409, headers: { "content-type": "application/json" } }));
     expect(await trustProjectConfig(project())).toBe(false);
     expect(renderToStaticMarkup(<DraftSessionPane />)).toContain(NOTICE);
-  });
-});
-
-describe("registration answer", () => {
-  it("is one unchecked checkbox with its name for the browser tests", () => {
-    const html = renderToStaticMarkup(<TrustAnswerField checked={false} onChange={() => {}} />);
-    expect(html).toContain('data-project-trust="answer"');
-    expect(html).not.toContain("checked");
   });
 });

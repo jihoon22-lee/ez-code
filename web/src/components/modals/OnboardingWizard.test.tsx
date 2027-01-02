@@ -1,12 +1,12 @@
 // @vitest-environment happy-dom
 import { beforeEach, expect, it, vi } from "vitest";
 import { componentFixture, input, project, provider } from "../../../tests/component-fixture";
-import { blockingTrust, PROJECT_TRUST_FEATURE, REGISTRATION_CONTROLS } from "../../lib/project-trust";
+import { blockingTrust, PROJECT_TRUST_FEATURE, REGISTRATION_CONTROLS, REGISTRATION_TRUST } from "../../lib/project-trust";
 import { useAppStore } from "../../store/app-store";
 import { ProjectTrustNotice } from "../ProjectTrust";
 import { OnboardingWizard } from "./OnboardingWizard";
 
-const features = [PROJECT_TRUST_FEATURE, REGISTRATION_CONTROLS];
+const features = [PROJECT_TRUST_FEATURE, REGISTRATION_CONTROLS, REGISTRATION_TRUST];
 const { render, get, click, writes } = componentFixture(({ url, body }) => {
   if (url === "/api/onboarding/detect") return { suggestedProject: { directory: "/work/notes", name: "팀 노트" }, detectedCLIs: [] };
   if (body.directory === "/work" && !body.confirmWide) {
@@ -20,25 +20,31 @@ const show = async () => {
   await click("2. 프로젝트 등록");
 };
 
-it("registers the wizard's suggested directory without automatic trust", async () => {
+it("registers the wizard's suggested directory with the answer that is pressed, and Enter gives no trust", async () => {
   await show();
-  expect(get<HTMLInputElement>('[data-project-trust="answer"]').checked).toBe(false);
-  await click("프로젝트 등록");
-  expect(writes().map((c) => c.body)).toEqual([{ directory: "/work/notes", trust: false }]);
+  expect(get('[data-project-trust="asked"]').textContent).toContain("이 저장소의 에이전트 설정을 신뢰하나요?");
+  expect(get("form").querySelector('[type="submit"]')!.textContent).toBe("신뢰하지 않고 등록");
+  await click("신뢰하고 등록");
+  expect(writes().map((c) => c.body)).toEqual([{ directory: "/work/notes", trust: true, trustClaude: true }]);
+  expect(document.body.textContent).toContain("준비되었습니다");
 });
 
-it("discards the trust choice with the previous path and confirms wide paths separately", async () => {
+it("says in both answers that a wide path is taken as it is, until another one is written", async () => {
   await show();
-  const box = get<HTMLInputElement>('[data-project-trust="answer"]');
-  await click(box);
-  expect(box.checked).toBe(true);
-  await input(get<HTMLInputElement>("#onboarding-project-dir"), "/work");
-  expect(box.checked).toBe(false);
-  await click("프로젝트 등록");
+  const field = get<HTMLInputElement>("#onboarding-project-dir");
+  await input(field, "/work");
+  await click("신뢰하지 않고 등록");
   expect(document.body.textContent).toContain("상위 폴더입니다");
-  await click(box);
-  await click("그대로 등록");
-  expect(writes().map((c) => c.body)).toEqual([{ directory: "/work", trust: false }, { directory: "/work", trust: true, confirmWide: true }]);
+  await input(field, "/work/app");
+  expect(document.querySelector("[data-project-wide]")).toBeNull();
+  await input(field, "/work");
+  await click("신뢰하지 않고 등록");
+  await click("신뢰하고 그대로 등록");
+  expect(writes().map((c) => c.body)).toEqual([
+    { directory: "/work", trust: false, trustClaude: false },
+    { directory: "/work", trust: false, trustClaude: false },
+    { directory: "/work", trust: true, trustClaude: true, confirmWide: true },
+  ]);
 });
 
 it("asks about the nearest unresolved parent where it is missed, and takes the answer there", async () => {

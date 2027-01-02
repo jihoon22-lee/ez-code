@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { MoreHorizontal } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
-import { WIDE_CONFIRM_ADD_LABEL, wideRefusal, withTrustAnswer } from "../../lib/project-trust";
+import { wideRefusal, withTrustAnswer } from "../../lib/project-trust";
 import type { Project } from "../../lib/types";
 import { workspaceLabel } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
@@ -14,7 +14,7 @@ import { useUI } from "../../store/ui-store";
 import { ActionMenu } from "../../ui/action-menu";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Button, IconButton, Input } from "../../ui/primitives";
-import { TrustAnswerField, WideNotice } from "../ProjectTrust";
+import { RegisterButtons, TrustAsked, WideNotice } from "../ProjectTrust";
 import { Group, Row } from "./SettingsFrame";
 
 export function ProjectPaths({ project }: { project: Project }) {
@@ -110,7 +110,6 @@ function AddPath({ project }: { project: Project }) {
   const [wide, setWide] = useState("");
   /** It is not a Worktree of this repository: it can only be a Project of its own. */
   const [separate, setSeparate] = useState(false);
-  const [trust, setTrust] = useState(false);
   const [busy, setBusy] = useState(false);
   const path = directory.trim();
 
@@ -118,16 +117,15 @@ function AddPath({ project }: { project: Project }) {
     setDirectory(next);
     setWide("");
     setSeparate(false);
-    setTrust(false);
   }
 
-  async function add() {
+  /** `trust`: the answer of a Project of its own. A Worktree follows the one it belongs to. */
+  async function add(trust?: boolean) {
     if (busy || !path) return;
     setBusy(true);
     const { features, projects } = useAppStore.getState();
     try {
-      // A Worktree follows the Project it belongs to. Only one registered apart has an answer of its own about the repository's settings.
-      const body = withTrustAnswer(features, { directory: path }, { confirmWide: Boolean(wide), ...(separate && { trust }) });
+      const body = withTrustAnswer(features, { directory: path }, { trust, confirmWide: Boolean(wide) });
       const to = separate ? "/api/projects" : `/api/projects/${encodeURIComponent(project.id)}/workspaces`;
       const saved = await api<Project>(to, { method: "POST", body });
       if (!saved?.id || !saved.workspaces?.length) throw new Error("등록 결과 확인 필요");
@@ -159,8 +157,8 @@ function AddPath({ project }: { project: Project }) {
           className="min-w-0 flex-1 font-mono"
         />
         {!separate && (
-          <Button type="submit" disabled={busy || !path} data-project-wide={wide ? "confirm" : undefined}>
-            {wide ? WIDE_CONFIRM_ADD_LABEL : "추가"}
+          <Button type="submit" disabled={busy || !path}>
+            {wide ? "그대로 추가" : "추가"}
           </Button>
         )}
       </form>
@@ -170,11 +168,11 @@ function AddPath({ project }: { project: Project }) {
           <p className="text-13 text-text [overflow-wrap:anywhere]">
             {path}는 {project.name}과 같은 Git 저장소의 Worktree가 아닙니다. 별도 프로젝트로 등록할 수 있습니다. 이미 등록한 저장소라면 해당 프로젝트에 추가됩니다.
           </p>
+          <TrustAsked />
           {wide && <WideNotice sentence={wide} />}
-          <TrustAnswerField checked={trust} onChange={setTrust} disabled={busy} />
-          <div className="flex flex-wrap gap-2 touch:gap-y-[12px]">
-            <Button disabled={busy} onClick={() => void add()} data-project-wide={wide ? "confirm" : undefined}>별도 프로젝트로 등록</Button>
+          <div className="flex flex-wrap justify-end gap-2 touch:gap-y-[12px]">
             <Button variant="ghost" disabled={busy} onClick={() => start(directory)}>취소</Button>
+            <RegisterButtons busy={busy} wide={Boolean(wide)} onAnswer={(trust) => void add(trust)} />
           </div>
         </div>
       )}

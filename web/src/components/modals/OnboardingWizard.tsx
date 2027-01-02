@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ArrowRight, CheckCircle2, FolderGit2, RefreshCw, Rocket, Server } from "lucide-react";
-import { hasProjectTrust, registrationRequest, wideRefusal, WIDE_CONFIRM_LABEL } from "../../lib/project-trust";
-import { TrustAnswerField, WideNotice } from "../ProjectTrust";
+import { registrationRequest, wideRefusal } from "../../lib/project-trust";
+import { RegisterButtons, TrustAsked, WideNotice } from "../ProjectTrust";
 import { api, ApiError } from "../../lib/api";
 import { cn } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
@@ -45,11 +45,9 @@ export function OnboardingWizard({
   const [projectDir, setProjectDir] = useState("");
   const [registeringProject, setRegisteringProject] = useState(false);
   const features = useAppStore((s) => s.features);
-  const [trust, setTrust] = useState(false);
   const [wide, setWide] = useState("");
   function chooseDirectory(path: string) {
     setProjectDir(path);
-    setTrust(false);
     setWide("");
   }
 
@@ -74,7 +72,6 @@ export function OnboardingWizard({
   useEffect(() => {
     if (open) {
       setStep(1);
-      setTrust(false);
       setWide("");
       void detect();
     }
@@ -105,8 +102,7 @@ export function OnboardingWizard({
     }
   }
 
-  async function registerProject(e: React.FormEvent) {
-    e.preventDefault();
+  async function registerProject(trust: boolean) {
     const dir = projectDir.trim();
     if (!dir || registeringProject) return;
     setRegisteringProject(true);
@@ -114,7 +110,6 @@ export function OnboardingWizard({
       const { endpoint, body } = registrationRequest("local", { directory: dir, repository: "", useGitHubLogin: false },
         { trust, confirmWide: Boolean(wide) }, features);
       await api(endpoint, { method: "POST", body });
-      setTrust(false);
       setWide("");
       await bootstrap();
       await detect();
@@ -230,7 +225,7 @@ export function OnboardingWizard({
         )}
 
         {step === 2 && (
-          <form onSubmit={registerProject} className="space-y-3">
+          <form onSubmit={(e) => e.preventDefault()} className="space-y-3">
             <p className="text-13 text-dim">
               작업을 진행할 로컬 Git 저장소나 폴더 경로를 등록하세요.
             </p>
@@ -267,7 +262,7 @@ export function OnboardingWizard({
                 className="font-mono"
               />
             </div>
-            {hasProjectTrust(features) && <TrustAnswerField checked={trust} onChange={setTrust} disabled={registeringProject} />}
+            <TrustAsked />
             {wide && <WideNotice sentence={wide} />}
             <DialogActions>
               <Button type="button" variant="ghost" className="mr-auto" onClick={() => setStep(1)}>
@@ -276,9 +271,12 @@ export function OnboardingWizard({
               <Button type="button" variant="ghost" onClick={() => setStep(3)}>
                 건너뛰기
               </Button>
-              <Button type="submit" variant="primary" disabled={registeringProject || !projectDir.trim()}>
-                {registeringProject ? "등록 중…" : wide ? WIDE_CONFIRM_LABEL : "프로젝트 등록"}
-              </Button>
+              <RegisterButtons
+                busy={registeringProject}
+                disabled={!projectDir.trim()}
+                wide={Boolean(wide)}
+                onAnswer={(trust) => void registerProject(trust)}
+              />
             </DialogActions>
           </form>
         )}

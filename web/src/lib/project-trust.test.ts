@@ -6,6 +6,7 @@ import {
   pendingTrust,
   PROJECT_TRUST_CARRY_FEATURE,
   PROJECT_TRUST_FEATURE,
+  REGISTRATION_TRUST,
   registrationRequest,
   wideConfirmable,
   wideRefusal,
@@ -65,7 +66,19 @@ describe("registrationRequest", () => {
     });
   });
 
-  it("sends the checkbox as trust with the token, checked or not", () => {
+  it("sends the answer for both kinds of settings to a Daemon that takes both", () => {
+    const both = [...ON, REGISTRATION_TRUST];
+    for (const trust of [true, false]) {
+      for (const tab of ["local", "new", "github"] as const) {
+        expect(registrationRequest(tab, fields, { trust }, both).body).toMatchObject({ trust, trustClaude: trust });
+      }
+    }
+    // A Worktree has no answer of its own.
+    expect(withTrustAnswer(both, { directory: "/w" }, { confirmWide: true })).toEqual({ directory: "/w", confirmWide: true });
+    expect(registrationRequest("local", fields, { trust: true }, [REGISTRATION_TRUST]).body).toEqual({ directory: "/home/u/app" });
+  });
+
+  it("sends the answer as trust with the token, whichever it is", () => {
     expect(registrationRequest("local", fields, { trust: false }, ON).body).toEqual({ directory: "/home/u/app", trust: false });
     expect(registrationRequest("local", fields, { trust: true }, ON).body).toEqual({ directory: "/home/u/app", trust: true });
     expect(registrationRequest("new", fields, { trust: true }, ON).body).toEqual({ directory: "/home/u/app", trust: true });

@@ -1,6 +1,7 @@
 package ade
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -159,4 +160,21 @@ func TestImportRejectsReplacedDirectoryAndPreservesExistingWorkspacePolicy(t *te
 	if !s.importAllows(workspace, "v2", "ses_other") || !s.importAllows(workspace, "v1", "ses_other") {
 		t.Fatal("import narrowed an existing unrestricted workspace's policy")
 	}
+}
+
+// Only OpenCode tells of its sessions across folders, so the web offers it
+// alone for an import (AddProjectModal.tsx). The others are asked about one
+// folder at a time: their conversations are listed once it is registered.
+func TestOtherAgentsTellNothingAcrossFolders(t *testing.T) {
+	plain := newAntigravity(t)
+	plain.launch()
+	claude := newScriptedClaude(t)
+	claude.start()
+	for _, p := range []*Provider{plain.p, claude.state.providers["claude"]} {
+		if items, _, err := p.importPage(t.Context(), "", ""); err == nil {
+			t.Errorf("%s tells of %d sessions without a folder: the web can offer it for an import", p.Protocol, len(items))
+		}
+	}
+	codex := newCodexPeer(t, func(string, obj) (any, *codexError) { return obj{}, nil })
+	codex.call("GET", "session?limit=50", nil, http.StatusBadRequest)
 }

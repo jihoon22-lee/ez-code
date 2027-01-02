@@ -249,7 +249,8 @@ it("binds a wide-folder confirmation to the submitted path", async () => {
   expect(button("추가").disabled).toBe(true);
   expect(folder().readOnly).toBe(true);
   await act(async () => { wait.resolve(new Response("확인 필요", { status: 409, headers: { "Ez-Error": "project-path-wide" } })); });
-  expect(get('[data-project-wide="confirm"]')).toBeTruthy();
+  expect(get("[data-project-wide]").textContent).toContain("확인 필요");
+  expect(button("그대로 추가")).toBeTruthy();
   await input(folder(), "/work/topic");
   answer = () => ({ ...own, workspaces: [...own.workspaces, { id: "t", host: "h", directory: "/work/topic" }] });
   await click("추가");
@@ -273,13 +274,30 @@ it("attaches a real Worktree to this project only and asks before registering a 
   await click("추가");
   expect(writes()).toHaveLength(2);
   expect(folder().value).toBe("/clone");
-  expect(text()).toContain("별도 프로젝트로 등록");
+  expect(text()).toContain("별도 프로젝트로 등록할 수 있습니다");
+  expect(text()).toContain("이 저장소의 에이전트 설정을 신뢰하나요?");
   await click("취소");
   expect(writes()).toHaveLength(2);
   await click("추가");
-  await click("별도 프로젝트로 등록");
-  expect(writes().at(-1)).toMatchObject({ url: "/api/projects", body: { directory: "/clone", trust: false } });
+  await click("신뢰하고 등록");
+  expect(writes().at(-1)).toMatchObject({ url: "/api/projects", body: { directory: "/clone", trust: true } });
   expect(said()).toMatchObject({ title: "‘도구’에 별도 등록했습니다", detail: "/clone" });
+});
+
+it("says in both answers that a wide folder is registered as it is", async () => {
+  answer = ({ url, body }) => {
+    if (url === "/api/projects/p/workspaces") return new Response("별도 저장소", { status: 400, headers: { "Ez-Error": "workspace-separate-project" } });
+    return body.confirmWide ? { ...another, workspaces: [{ id: "q1", host: "h", directory: "/home/dev" }] }
+      : new Response("홈 폴더 전체입니다", { status: 409, headers: { "Ez-Error": "project-path-wide" } });
+  };
+  await open("paths");
+  await input(folder(), "/home/dev");
+  await click("추가");
+  await click("신뢰하지 않고 등록");
+  expect(get("[data-project-wide]").textContent).toContain("홈 폴더 전체입니다");
+  await click("신뢰하지 않고 그대로 등록");
+  expect(writes().slice(1).map((c) => c.body)).toEqual([{ directory: "/home/dev", trust: false }, { directory: "/home/dev", trust: false, confirmWide: true }]);
+  expect(said()).toMatchObject({ title: "‘도구’에 별도 등록했습니다" });
 });
 
 it("asks before consents go with a folder, and not where nothing is lost", async () => {
