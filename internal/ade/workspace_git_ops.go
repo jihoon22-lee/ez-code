@@ -1204,7 +1204,8 @@ func (s *State) gitRemote(w http.ResponseWriter, r *http.Request) {
 		args = []string{"fetch", "--prune"}
 	case "pull":
 	case "push":
-		args = []string{"push"}
+		// A branch that the remote does not have yet is followed there from now on.
+		args = []string{"-c", "push.autoSetupRemote=true", "push"}
 	default:
 		http.Error(w, "action은 fetch, pull, push 중 하나여야 합니다.", http.StatusBadRequest)
 		return

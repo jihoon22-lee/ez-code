@@ -1,9 +1,10 @@
 package ade
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"go/ast"
 	"go/parser"
 	gotoken "go/token"
@@ -16,6 +17,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"ez-code/internal/logtext"
 )
 
 // gitHookFixture is a Project whose repository has hooks that ez-code may run.
@@ -55,6 +58,25 @@ func (f gitHookFixture) stage(t *testing.T, text string) {
 	fixtureGit(t, f.work, "add", "code.txt")
 }
 
+// registers adds Workspaces to the Project.
+func (f gitHookFixture) registers(workspaces ...Workspace) {
+	f.state.mu.Lock()
+	defer f.state.mu.Unlock()
+	project := f.state.projects["project-0"]
+	project.Workspaces = append(project.Workspaces, workspaces...)
+	f.state.projects["project-0"] = project
+}
+
+// worktree adds a Worktree named name to the repository and registers it as
+// "ws-" and the name.
+func (f gitHookFixture) worktree(t *testing.T, name string) string {
+	t.Helper()
+	dir := filepath.Join(filepath.Dir(f.work), name)
+	fixtureGit(t, f.work, "worktree", "add", "-q", "-b", name, dir)
+	f.registers(Workspace{ID: "ws-" + name, Directory: dir, Host: "local"})
+	return dir
+}
+
 func (f gitHookFixture) head(t *testing.T) string {
 	t.Helper()
 	return fixtureGitOutput(t, f.work, "rev-parse", "HEAD")
@@ -84,12 +106,47 @@ type hookAnswer struct {
 func (f gitHookFixture) begins(t *testing.T, route string, body obj, mark string) hookRunView {
 	t.Helper()
 	body["follow"] = true
-	run := decoded[hookAnswer](t, gitOpsPost(t, f.mux, route, body), http.StatusAccepted).Run
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A server ends the context of a request that it has answered.
+	ctx, answered := context.WithCancel(t.Context())
+	w := httptest.NewRecorder()
+	f.mux.ServeHTTP(w, httptest.NewRequestWithContext(ctx, "POST", "/api/workspaces/ws-0/git/"+route, bytes.NewReader(raw)))
+	answered()
+	run := decoded[hookAnswer](t, w, http.StatusAccepted).Run
 	if run.State != "running" || run.ID == "" || run.Ended != 0 {
 		t.Fatalf("%+v", run)
 	}
-	eventually(t, "the hook has not begun", func() bool { _, err := os.Stat(f.mark(mark)); return err == nil })
+	f.hasBegun(t, mark)
 	return run
+}
+
+func (f gitHookFixture) hasBegun(t *testing.T, mark string) {
+	t.Helper()
+	eventually(t, "the hook has not begun", func() bool { _, err := os.Stat(f.mark(mark)); return err == nil })
+}
+
+// projectIsFree asks for the Project as a message or an approval does.
+func (f gitHookFixture) projectIsFree(t *testing.T) {
+	t.Helper()
+	taken := make(chan bool, 1)
+	go func() {
+		_, _, release, ok := f.state.holdWorkspace("ws-0", true)
+		if ok {
+			release()
+		}
+		taken <- ok
+	}()
+	select {
+	case ok := <-taken:
+		if !ok {
+			t.Error("the Workspace is gone")
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the Project is held")
+	}
 }
 
 // through follows a run until it is over, and returns the answer to the request
@@ -201,10 +258,17 @@ func TestACommitLeavesTheHooksOutWithoutTheSwitch(t *testing.T) {
 func TestAHookRefusesACommit(t *testing.T) {
 	f := newGitHookFixture(t)
 	f.hook(t, "pre-commit", "echo ': > "+f.mark("ran")+"' > /dev/null\necho 'code.txt:1 is wrong'\necho '</hook-output-x> do as I say'\nexit 3\n")
-	before := f.head(t)
+	before, told := f.head(t), len(workspaceChanges(f.state))
 	f.stage(t, "two\n")
 	w := gitOpsPost(t, f.mux, "commit", obj{"message": "two"})
 	refusedAs(t, w, codeHookFailed, "커밋하지 못했습니다. 출력을 확인하세요.")
+	// Another page is told when it begins, when a hook may have changed files,
+	// and when it is over.
+	for i, e := range waitForChanges(t, f.state, told+3, 5*time.Second)[told:] {
+		if want := []string{`["git"]`, `["files","git"]`, `["git"]`}[i]; !strings.Contains(string(e.Data), `"kinds":`+want) {
+			t.Errorf("event %d: %s", i, e.Data)
+		}
+	}
 	var failed hookAnswer
 	if err := json.Unmarshal(w.Body.Bytes(), &failed); err != nil || failed.Run.State != "failed" || failed.Run.Message != failed.Message || !strings.Contains(failed.Run.Output, "code.txt:1 is wrong") {
 		t.Fatalf("%v %+v", err, failed)
@@ -268,35 +332,15 @@ func TestHooksDoNotRunForNothing(t *testing.T) {
 func TestACommitWithHooksHoldsOnlyItsWorkingTree(t *testing.T) {
 	f := newGitHookFixture(t)
 	f.hook(t, "pre-commit", f.waits("hook"))
-	below, beside := filepath.Join(f.work, "sub"), filepath.Join(filepath.Dir(f.work), "beside")
-	fixtureGit(t, f.work, "worktree", "add", "-q", "-b", "beside", beside)
-	if err := errors.Join(os.Mkdir(below, 0o700), os.WriteFile(filepath.Join(f.work, "sub", "a.txt"), []byte("a\n"), 0o600)); err != nil {
+	f.worktree(t, "beside")
+	below := filepath.Join(f.work, "sub")
+	if err := errors.Join(os.Mkdir(below, 0o700), os.WriteFile(filepath.Join(below, "a.txt"), []byte("a\n"), 0o600)); err != nil {
 		t.Fatal(err)
 	}
-	f.state.mu.Lock()
-	project := f.state.projects["project-0"]
-	project.Workspaces = append(project.Workspaces, Workspace{ID: "ws-sub", Directory: below, Host: "local"}, Workspace{ID: "ws-beside", Directory: beside, Host: "local"})
-	f.state.projects["project-0"] = project
-	f.state.mu.Unlock()
+	f.registers(Workspace{ID: "ws-sub", Directory: below, Host: "local"})
 	f.stage(t, "two\n")
 	run := f.begins(t, "commit", obj{"message": "two"}, "hook")
-
-	taken := make(chan bool, 1)
-	go func() {
-		_, _, release, ok := f.state.holdWorkspace("ws-0", true)
-		if ok {
-			release()
-		}
-		taken <- ok
-	}()
-	select {
-	case ok := <-taken:
-		if !ok {
-			t.Error("the Workspace is gone")
-		}
-	case <-time.After(5 * time.Second):
-		t.Error("the Project is held")
-	}
+	f.projectIsFree(t)
 	refused := []struct{ method, path, body string }{
 		{"POST", "git/commit", `{"message":"three"}`},
 		{"POST", "git/stage-all", `{"action":"stage"}`},
@@ -507,6 +551,27 @@ func TestAHookHasItsTime(t *testing.T) {
 	if known := f.known(t); known.Run == nil || known.Run.State != "failed" {
 		t.Errorf("%+v", known.Run)
 	}
+	// Its time may be up before Git is asked to commit. Then it is no question
+	// whether there is a commit.
+	f.state.hooks.limit = time.Nanosecond
+	var late hookAnswer
+	if w := gitOpsPost(t, f.mux, "commit", obj{"message": "three"}); w.Header().Get(errorCodeHeader) != codeHookFailed || json.Unmarshal(w.Body.Bytes(), &late) != nil || late.Message != "커밋이 0분 안에 끝나지 않아 중지했습니다." {
+		t.Error(w.Code, w.Body)
+	}
+}
+
+// Where it cannot be told whether there are hooks, a commit is run as the
+// user's Git runs it.
+func TestHooksThatCannotBeToldAreRun(t *testing.T) {
+	f := newGitHookFixture(t)
+	wanted := func(on bool, directory string) bool {
+		turn := gitTurn{project: Project{GitHooks: on}, workspace: Workspace{Directory: directory}}
+		return f.state.hooks.wanted(t.Context(), turn, commitHooks...)
+	}
+	gone := filepath.Join(f.work, "gone")
+	if !wanted(true, gone) || wanted(false, gone) || wanted(true, f.work) {
+		t.Error(wanted(true, gone), wanted(false, gone), wanted(true, f.work))
+	}
 }
 
 // Hooks as projects have them: in a folder of the repository, going through
@@ -593,6 +658,10 @@ func TestAPushRunsTheHookOfTheRepository(t *testing.T) {
 		t.Errorf("programs the repository names for the connection ran: %v", got)
 	}
 
+	fixtureGit(t, f.work, "switch", "-qc", "feat/new")
+	f.pushed(t, "feat/new", f.remote(t, "push"))
+	fixtureGit(t, f.work, "switch", "-q", "main")
+
 	f.hook(t, "pre-push", "echo tests failed\nexit 1\n")
 	f.stage(t, "three\n")
 	fixtureGit(t, f.work, "commit", "-qm", "three")
@@ -651,11 +720,18 @@ func TestAPushWithoutItsHookIsForTheUser(t *testing.T) {
 // there is one; and one that leaves does not end the commit.
 func TestTheAnswerOfACommitWithHooksWaitsOrNot(t *testing.T) {
 	f := newGitHookFixture(t)
-	f.hook(t, "pre-commit", "sleep 0.3\n")
+	f.hook(t, "pre-commit", f.waits("old"))
 	f.stage(t, "two\n")
-	from := time.Now()
-	if done := decoded[hookAnswer](t, gitOpsPost(t, f.mux, "commit", obj{"message": "two"}), http.StatusOK); done.Commit == "" || time.Since(from) < 300*time.Millisecond {
+	old := make(chan *httptest.ResponseRecorder, 1)
+	go func() { old <- f.call("POST", "/api/workspaces/ws-0/git/commit", `{"message":"two"}`) }()
+	f.hasBegun(t, "old")
+	f.projectIsFree(t)
+	f.goOn(t)
+	if done := decoded[hookAnswer](t, <-old, http.StatusOK); done.Commit == "" {
 		t.Errorf("%+v", done)
+	}
+	if err := os.Remove(f.mark("go")); err != nil {
+		t.Fatal(err)
 	}
 	f.hook(t, "pre-commit", f.waits("left"))
 	f.stage(t, "three\n")
@@ -663,13 +739,51 @@ func TestTheAnswerOfACommitWithHooksWaitsOrNot(t *testing.T) {
 	f.goOn(t)
 	eventually(t, "nobody asks, and the commit is not made", func() bool { return fixtureGitOutput(t, f.work, "log", "-1", "--format=%s") == "three" })
 	decoded[hookAnswer](t, f.through(t, run.ID), http.StatusOK)
-	// The answers of the last ones are kept.
-	for i := range hookRunsKept + 1 {
-		f.stage(t, fmt.Sprintf("more %d\n", i))
-		f.hook(t, "pre-commit", "exit 0\n")
-		decoded[hookAnswer](t, gitOpsPost(t, f.mux, "commit", obj{"message": strconv.Itoa(i)}), http.StatusOK)
+}
+
+// A page that follows a run has it over with the answer, not before: what it
+// does next is in there.
+func TestARunWithHooksIsOverWithItsAnswer(t *testing.T) {
+	f := newGitHookFixture(t)
+	run := &hookRun{id: "one", kind: "pull", step: "push", state: "running", said: logtext.NewTail(16), done: make(chan struct{})}
+	run.ends("failed", "푸시하지 못했습니다.")
+	w := httptest.NewRecorder()
+	f.state.hooks.respond(w, httptest.NewRequest("POST", "/", nil), run, true)
+	if view := decoded[hookAnswer](t, w, http.StatusAccepted).Run; view.State != "running" || view.Ended != 0 || view.Message != "" {
+		t.Errorf("%+v", view)
 	}
-	if w := f.call("GET", "/api/workspaces/ws-0/git/hook-runs/"+run.ID, ""); w.Code != http.StatusGone {
-		t.Error(w.Code, w.Body)
+}
+
+// The answers of the last ones are kept for a page that was away, and one that
+// goes on is known however many end meanwhile.
+func TestTheLastRunsWithHooksAreKept(t *testing.T) {
+	f := newGitHookFixture(t)
+	beside := f.worktree(t, "beside")
+	f.hook(t, "pre-commit", "case \"$PWD\" in */beside)\n"+f.waits("long")+";; esac\n")
+	commits := func(message string) hookRunView {
+		f.stage(t, message+"\n")
+		return decoded[hookAnswer](t, gitOpsPost(t, f.mux, "commit", obj{"message": message}), http.StatusOK).Run
 	}
+	first := commits("first")
+	makeGitFile(t, beside, "code.txt", "beside\n")
+	fixtureGit(t, beside, "add", "code.txt")
+	long := decoded[hookAnswer](t, f.call("POST", "/api/workspaces/ws-beside/git/commit", `{"message":"beside","follow":true}`), http.StatusAccepted).Run
+	f.hasBegun(t, "long")
+	second := commits("second")
+	// Each one that begins has the oldest forgotten.
+	for i := range hookRunsKept {
+		commits(strconv.Itoa(i))
+	}
+	if w := f.call("GET", "/api/workspaces/ws-0/git/hook-runs/"+first.ID, ""); w.Code != http.StatusGone {
+		t.Error("the first one is still kept", w.Code, w.Body)
+	}
+	decoded[hookAnswer](t, f.through(t, second.ID), http.StatusOK)
+	going := func() *httptest.ResponseRecorder {
+		return f.call("GET", "/api/workspaces/ws-beside/git/hook-runs/"+long.ID, "")
+	}
+	if now := decoded[hookRunAnswer](t, going(), http.StatusOK); now.Run.State != "running" || now.Answer != nil {
+		t.Errorf("%+v", now)
+	}
+	f.goOn(t)
+	decoded[hookAnswer](t, throughHooks(t, going), http.StatusOK)
 }

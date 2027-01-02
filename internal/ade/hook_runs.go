@@ -58,7 +58,7 @@ var (
 // message or a branch, comes in a variable and is never read as a command.
 const (
 	hookedCommit = `v=$EZ_GIT_VALUE; unset EZ_GIT_VALUE; printf '%s\n' "$v" | /usr/bin/git commit --quiet --file=-`
-	hookedPush   = `unset EZ_GIT_VALUE; /usr/bin/git push`
+	hookedPush   = `unset EZ_GIT_VALUE; /usr/bin/git -c push.autoSetupRemote=true push`
 	// hookedPushTo sends one branch and remembers where it went.
 	hookedPushTo = `v=$EZ_GIT_VALUE; unset EZ_GIT_VALUE; /usr/bin/git push --no-follow-tags --set-upstream origin "$v:$v"`
 )
@@ -381,8 +381,9 @@ func (h *hookRuns) respond(w http.ResponseWriter, r *http.Request, run *hookRun,
 		w.WriteHeader(run.answer.Code)
 		_, _ = w.Write(run.answer.Body.Bytes())
 	case <-patience:
+		// It goes on until there is an answer, whatever is known of its end.
 		view := run.view()
-		view.State = "running" // until there is an answer, whatever it will be
+		view.State, view.Ended, view.Message = "running", 0, ""
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusAccepted)
 		writeJSON(w, hookRunAnswer{Run: *view})

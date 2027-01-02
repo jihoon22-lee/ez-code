@@ -219,6 +219,9 @@ func TestAnUpdateAndAPullRequestWithHooks(t *testing.T) {
 	if w := f.call(t, "GET", h.at+"/git/hooks", nil); decoded[gitHookView](t, w, 200).Run.Step != "github" {
 		t.Error(w.Body)
 	}
+	if blockers := readinessBlockers(t, f.s); !slices.Contains(blockers, "명령 실행 중 · PR을 만드는 커밋과 푸시의 Git Hook") {
+		t.Errorf("an update may begin before the pull request is written down: %q", blockers)
+	}
 	if w := f.call(t, "POST", h.at+"/git/stage-all", obj{"action": "stage"}); w.Code != http.StatusNoContent {
 		t.Error("the working tree is held although Git is through", w.Code, w.Body)
 	}
