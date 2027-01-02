@@ -104,7 +104,7 @@ function NewSession() {
   // Asked of the chosen Project and Provider: a Provider that reads no
   // project config starts sessions in an untrusted Project as before, and the
   // choices stay usable so the user can switch.
-  const untrusted = blockingTrust(features, projects, project, choice?.workspace, provider);
+  const untrusted = blockingTrust(features, projects, project, choice?.workspace, provider, providers);
   const closed = busy || Boolean(untrusted);
   // The queue takes the message of a Worktree that is prepared first.
   const usage = textUsage(text.trim(), own);

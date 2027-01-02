@@ -2,16 +2,20 @@ import { describe, expect, it } from "vitest";
 import { ApiError } from "./api";
 import { buildImportApplyBody } from "./contracts";
 import {
+  blockingTrust,
   hasProjectTrust,
   pendingTrust,
   PROJECT_TRUST_CARRY_FEATURE,
   PROJECT_TRUST_FEATURE,
+  REGISTRATION_CONTROLS,
   REGISTRATION_TRUST,
   registrationRequest,
   wideConfirmable,
   wideRefusal,
   withTrustAnswer,
 } from "./project-trust";
+import type { Project, Provider } from "./types";
+import { baseProvider } from "./wire-fixtures";
 
 const ON = [PROJECT_TRUST_FEATURE];
 const OFF: string[] = [];
@@ -50,8 +54,54 @@ describe("pendingTrust", () => {
     const claude = { protocol: "claude-code" };
     expect(pendingTrust(ON, { configTrusted: true }, [claude])).toEqual(["claude"]);
     expect(pendingTrust(ON, { configTrusted: false, configTrustClaude: true }, [claude])).toEqual([]);
-    expect(pendingTrust(ON, { configTrusted: false }, [claude, { protocol: "v2" }])).toEqual(["repository", "claude"]);
     expect(pendingTrust(ON, { configTrusted: false }, [{ protocol: "acp" }])).toEqual(["repository"]);
+  });
+
+  it("asks once where neither has an answer, but about a trust that came over in its own words", () => {
+    const CARRY = [PROJECT_TRUST_FEATURE, PROJECT_TRUST_CARRY_FEATURE];
+    const all = [{ protocol: "claude-code" }, { protocol: "v2" }];
+    expect(pendingTrust(ON, { configTrusted: false }, all)).toEqual(["both"]);
+    expect(pendingTrust(ON, { configTrusted: false }, [{ protocol: "claude-code" }, { protocol: "v2", enableProjectConfig: false }])).toEqual(["claude"]);
+    expect(pendingTrust(CARRY, { configTrusted: true, configTrustCarried: true }, all)).toEqual(["repository", "claude"]);
+    expect(pendingTrust(ON, { configTrusted: true, configTrustClaude: true }, all)).toEqual([]);
+  });
+});
+
+describe("blockingTrust", () => {
+  const features = [...ON, PROJECT_TRUST_CARRY_FEATURE, REGISTRATION_CONTROLS];
+  const at = (id: string, directory: string, trust: Partial<Project> = {}): Project =>
+    ({ id, name: id, directory, order: 0, favorite: false, configTrusted: false, workspaces: [{ id: `${id}-w`, host: "h", directory }], ...trust });
+  const named = (id: string, name: string, protocol: string): Provider => ({
+    ...baseProvider, id, name, protocol, lifecycle: "running", epoch: "e", version: "1", models: [], agents: [], health: { process: true, api: true, stream: true },
+  });
+  const open = named("oc", "OpenCode", "v2");
+  const claude = named("cc", "Claude", "claude-code");
+  const all = [open, claude];
+  const asks = (project: Project, provider: Provider, providers = all, projects = [project]) =>
+    blockingTrust(features, projects, project, `${project.id}-w`, provider, providers)?.question;
+
+  it("asks along what the next Provider would ask, and nothing that has an answer", () => {
+    const app = at("app", "/work/app");
+    expect([asks(app, open), asks(app, claude)]).toEqual(["both", "both"]);
+    // Nobody is there who would ask the other question.
+    expect([asks(app, open, [open]), asks(app, claude, [claude])]).toEqual(["repository", "claude"]);
+    expect([asks({ ...app, configTrustClaude: true }, open), asks({ ...app, configTrustClaude: true }, claude)]).toEqual(["repository", undefined]);
+    expect([asks({ ...app, configTrusted: true }, open), asks({ ...app, configTrusted: true }, claude)]).toEqual([undefined, "claude"]);
+    // The chosen one needs no answer, so nothing holds it back.
+    expect(asks(app, { ...open, enableProjectConfig: false })).toBeUndefined();
+    // Each is asked about its own files where one answer came over from before.
+    const carried = { ...app, configTrusted: true, configTrustCarried: true };
+    expect([asks(carried, open), asks(carried, claude)]).toEqual(["repository", "claude"]);
+  });
+
+  it("asks a folder above once as well, and no folder above for a session that has none yet", () => {
+    const above = at("team", "/work");
+    const app = at("app", "/work/app", { configTrusted: true, configTrustClaude: true });
+    expect(blockingTrust(features, [above, app], app, "app-w", open, all)).toMatchObject({
+      project: above, question: "both", above: { path: "/work", provider: "OpenCode", alternative: true },
+    });
+    expect(blockingTrust(features, [above, app], app, undefined, open, all)).toBeUndefined();
+    expect(blockingTrust(features, [above], above, undefined, open, all)?.question).toBe("both");
   });
 });
 

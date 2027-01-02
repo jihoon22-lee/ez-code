@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { componentFixture, input, pending, provider, session, type Call } from "../../../tests/component-fixture";
+import { componentFixture, input, pending, project, provider, session, type Call } from "../../../tests/component-fixture";
+import { PROJECT_TRUST_FEATURE, REGISTRATION_CONTROLS } from "../../lib/project-trust";
 import { useAppStore } from "../../store/app-store";
 import { selectSessionStores } from "../../store/session-storage";
 import { useToasts } from "../../store/toast-store";
@@ -154,6 +155,34 @@ it("stops follow-up requests when the target store changes while creating a sess
   expect(writes()).toHaveLength(1);
   expect(calls.some((r) => r.url === prompt)).toBe(false);
   expect(openSession).not.toHaveBeenCalled();
+});
+
+it("takes the trust the other agent needs before it opens a session there", async () => {
+  useAppStore.setState({
+    features: ["session-store-requests-v1", PROJECT_TRUST_FEATURE, REGISTRATION_CONTROLS],
+    providers: [provider, { ...peer, protocol: "claude-code" }],
+    projects: [
+      { ...project, directory: "/work/app", workspaces: [{ ...project.workspaces[0], directory: "/work/app" }] },
+      { ...project, id: "above", name: "상위", directory: "/work", configTrusted: true, workspaces: [{ id: "a", host: "h", directory: "/work" }] },
+    ],
+  });
+  reply = ({ method, url }) => (method === "PATCH" ? { ...useAppStore.getState().projects.find((p) => url.endsWith(p.id)), configTrustClaude: true } : undefined);
+  await show("handoff");
+  expect(get("[data-project-trust=notice]").dataset.trustQuestion).toBe("claude");
+  expect(button("지금 전송").disabled).toBe(true);
+  await click("저장소 설정 신뢰");
+  // The folder above is read as well. A Worktree made for the work does not lie in it.
+  expect(get("[data-project-trust=parent]").textContent).toContain("상위");
+  await click(Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.startsWith("Worktree 병렬 작업"))!);
+  expect(document.querySelector("[data-project-trust=parent]")).toBeNull();
+  expect(button("지금 전송").disabled).toBe(false);
+  await click(Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.startsWith("세션 이어가기"))!);
+  await click("저장소 설정 신뢰");
+  expect(writes().map((c) => [c.method, c.url, c.body])).toEqual([
+    ["PATCH", "/api/projects/p", { configTrustClaude: true }], ["PATCH", "/api/projects/above", { configTrustClaude: true }],
+  ]);
+  await launch();
+  expect(writes().map((c) => c.url)).toContain(prompt);
 });
 
 it("cannot submit a review if the only able provider has no confirmed models or modes", async () => {

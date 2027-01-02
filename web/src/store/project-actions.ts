@@ -6,6 +6,12 @@ import type { Project } from "../lib/types";
 import { useAppStore } from "./app-store";
 import { toast } from "./toast-store";
 
+const ANSWERS: Record<TrustQuestion, { configTrusted?: true; configTrustClaude?: true }> = {
+  repository: { configTrusted: true },
+  claude: { configTrustClaude: true },
+  both: { configTrusted: true, configTrustClaude: true },
+};
+
 /**
  * Records that the user accepts the repository's own agent config. Only
  * `true` is sent here. Withdrawal has a separate idle check.
@@ -16,7 +22,7 @@ export async function trustProjectConfig(project: Pick<Project, "id" | "name">, 
   try {
     const updated = await api<Project>(`/api/projects/${encodeURIComponent(project.id)}`, {
       method: "PATCH",
-      body: question === "claude" ? { configTrustClaude: true } : { configTrusted: true },
+      body: ANSWERS[question],
     });
     if (updated && typeof updated === "object" && updated.id === project.id) {
       useAppStore.setState((s) => ({ projects: s.projects.map((p) => (p.id === updated.id ? updated : p)) }));

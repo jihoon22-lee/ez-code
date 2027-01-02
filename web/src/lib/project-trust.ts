@@ -37,6 +37,7 @@ export const TRUST_NOTICE_BODY =
 export const TRUST_CLAUDE_TITLE = "이 저장소의 Claude Code 설정을 아직 신뢰하지 않았습니다";
 export const TRUST_CLAUDE_BODY =
   "신뢰하면 Claude Code가 이 폴더와 상위 폴더의 .claude/settings.json, .claude/settings.local.json, .mcp.json을 따릅니다. 여기에 적힌 Hook과 MCP 서버는 첫 메시지를 보내기 전부터 이 계정 권한으로 실행됩니다. 권한 모드, 허용 규칙, 저장소의 에이전트와 스킬에 따라 승인 요청 없이 진행되는 작업이 생길 수 있습니다. 신뢰하기 전에는 이 저장소에서 Claude Code 세션을 시작할 수 없습니다.";
+export const TRUST_BOTH_BODY = `${TRUST_MEANS} 신뢰하기 전에는 저장소 설정을 읽는 에이전트의 세션을 시작할 수 없습니다.`;
 export const TRUST_CARRIED_TITLE = "이 Provider로는 이 저장소의 에이전트 설정을 아직 확인하지 않았습니다";
 export const TRUST_CARRIED_BODY =
   "이전 버전에서 신뢰한 저장소지만, 이 Provider는 그 설정을 아직 읽은 적이 없습니다. 신뢰를 확인하면 저장소에 든 플러그인과 MCP 명령(.opencode 등)이 이 계정 권한으로 실행되고, 저장소의 권한 규칙이 적용됩니다.";
@@ -47,10 +48,12 @@ export function hasProjectTrust(features: readonly string[]): boolean {
 }
 
 /**
- * What the user is asked about. Claude Code runs hooks and servers the usual
+ * What the user trusts. Claude Code runs hooks and servers the usual
  * question does not name, so it has an answer of its own.
  */
-export type TrustQuestion = "repository" | "claude";
+export type TrustKind = "repository" | "claude";
+/** What a notice asks about: one of them, or both at once where neither has an answer yet. */
+export type TrustQuestion = TrustKind | "both";
 
 type AsksFor = Pick<Provider, "enableProjectConfig" | "configTrustCarrier"> & Partial<Pick<Provider, "protocol">>;
 
@@ -65,10 +68,11 @@ export function pendingTrust(
   project: Pick<Project, "configTrusted" | "configTrustCarried" | "configTrustClaude"> | undefined,
   providers: readonly AsksFor[],
 ): TrustQuestion[] {
-  const due: TrustQuestion[] = [];
+  const due: TrustKind[] = [];
   if (repositoryTrustDue(features, project, providers)) due.push("repository");
   if (project && project.configTrustClaude !== true && providers.some((p) => p.protocol === CLAUDE_CODE)) due.push("claude");
-  return due;
+  // A trust that came over from before is asked about in words of its own.
+  return due.length > 1 && project?.configTrusted === false ? ["both"] : due;
 }
 
 /**
@@ -163,20 +167,27 @@ export function wideRefusal(features: readonly string[], err: unknown): string {
 }
 
 /** The daemon checks the selected workspace and every registered parent
- * folder. Match path components, never a sibling with the same prefix. */
+ * folder. Match path components, never a sibling with the same prefix.
+ * `providers`: all there are. What another one of them would ask about the
+ * same Project next is asked along. Without a `workspace` the folders above
+ * are left out: the session is to get one that does not exist yet. */
 export function blockingTrust(
   features: readonly string[], projects: readonly Project[], project: Project | undefined,
-  workspace: string | undefined, provider: Provider | undefined,
+  workspace: string | undefined, provider: Provider | undefined, providers: readonly Provider[],
 ) {
   if (!project || !provider) return;
-  const own = pendingTrust(features, project, [provider])[0];
+  const asked = (of: Project): TrustQuestion | undefined => {
+    const [due] = pendingTrust(features, of, [provider]);
+    return due && pendingTrust(features, of, [provider, ...providers]).includes("both") ? "both" : due;
+  };
+  const own = asked(project);
   if (own) return { project, question: own };
   const directory = project.workspaces.find((w) => w.id === workspace)?.directory;
   if (!directory?.startsWith("/") || !features.includes(REGISTRATION_CONTROLS)) return;
   let parent: { project: Project; question: TrustQuestion; above: { path: string; provider: string; alternative: boolean } } | undefined;
   for (const candidate of projects) {
     if (candidate.id === project.id) continue;
-    const question = pendingTrust(features, candidate, [provider])[0];
+    const question = asked(candidate);
     if (!question) continue;
     for (const w of candidate.workspaces) {
       const path = w.directory.replace(/\/+$/, "") || "/";

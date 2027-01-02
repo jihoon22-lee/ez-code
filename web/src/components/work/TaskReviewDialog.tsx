@@ -30,7 +30,7 @@ export function TaskReviewDialog({ task, onClose }: { task: ListedTask; onClose:
 
   const choice = project && settleChoice(project, able, picked);
   const provider = able.find((p) => p.id === choice?.provider);
-  const untrusted = blockingTrust(features, useAppStore((s) => s.projects), project, choice?.workspace, provider);
+  const untrusted = blockingTrust(features, useAppStore((s) => s.projects), project, choice?.workspace, provider, providers);
   const ready = Boolean(provider && choice?.model && !untrusted);
 
   async function ask() {

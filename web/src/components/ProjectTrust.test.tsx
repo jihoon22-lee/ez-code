@@ -114,6 +114,23 @@ describe("new-session trust notice", () => {
     expect(renderToStaticMarkup(<DraftSessionPane />)).not.toContain(NOTICE);
   });
 
+  it("asks once about both kinds of files where neither has an answer, and sends both", async () => {
+    const providers = [provider({ protocol: "v2" }), provider({ id: "cc", name: "Claude Code", protocol: "claude-code" })];
+    const html = render({ projects: [project({ configTrusted: false })], providers });
+    expect(html).toContain('data-trust-question="both"');
+    expect(html.match(/data-project-trust="notice"/g)).toHaveLength(1);
+    for (const name of [".opencode", ".claude", ".mcp.json", "Hook", "MCP 서버", "플러그인"]) expect(html).toContain(name);
+
+    const sent: unknown[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+      sent.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify(project({ configTrusted: true, configTrustClaude: true })), { status: 200, headers: { "content-type": "application/json" } });
+    });
+    expect(await trustProjectConfig(project(), "both")).toBe(true);
+    expect(sent).toEqual([{ configTrusted: true, configTrustClaude: true }]);
+    expect(renderToStaticMarkup(<DraftSessionPane />)).not.toContain(NOTICE);
+  });
+
   it("names the modes as the CLI does", () => {
     const html = render({
       projects: [project({ configTrusted: true, configTrustClaude: true })],

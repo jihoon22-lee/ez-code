@@ -6,6 +6,7 @@ import { ShieldCheck } from "lucide-react";
 import {
   TRUST_ACCEPT_LABEL,
   TRUST_ASKED,
+  TRUST_BOTH_BODY,
   TRUST_CARRIED_BODY,
   TRUST_CARRIED_TITLE,
   TRUST_CLAUDE_BODY,
@@ -101,9 +102,11 @@ export function ProjectTrustNotice({
   const [title, body] =
     question === "claude"
       ? [TRUST_CLAUDE_TITLE, TRUST_CLAUDE_BODY]
-      : project.configTrusted === true && project.configTrustCarried === true
-        ? [TRUST_CARRIED_TITLE, TRUST_CARRIED_BODY]
-        : [TRUST_NOTICE_TITLE, TRUST_NOTICE_BODY];
+      : question === "both"
+        ? [TRUST_NOTICE_TITLE, TRUST_BOTH_BODY]
+        : project.configTrusted === true && project.configTrustCarried === true
+          ? [TRUST_CARRIED_TITLE, TRUST_CARRIED_BODY]
+          : [TRUST_NOTICE_TITLE, TRUST_NOTICE_BODY];
   return (
     <div
       data-project-trust={above ? "parent" : "notice"}

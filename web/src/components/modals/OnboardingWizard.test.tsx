@@ -55,7 +55,7 @@ it("asks about the nearest unresolved parent where it is missed, and takes the a
   const root = at("work", "/work");
   const sibling = at("other", "/work/te");
   const all = [root, child, sibling, parent];
-  const held = blockingTrust(features, all, child, "w", provider);
+  const held = blockingTrust(features, all, child, "w", provider, [provider]);
   expect(held?.project.id).toBe("team");
   await render(<ProjectTrustNotice {...held!} />);
   expect(document.body.textContent).toContain(provider.name);
@@ -65,9 +65,9 @@ it("asks about the nearest unresolved parent where it is missed, and takes the a
   await click(get("button[data-project-trust=accept]"));
   expect(writes()).toMatchObject([{ method: "PATCH", url: "/api/projects/team", body: { configTrusted: true } }]);
   parent.configTrusted = true;
-  expect(blockingTrust(features, all, child, "w", provider)?.project).toBe(root);
-  expect(blockingTrust(features, all, child, "w", { ...provider, enableProjectConfig: false })).toBeUndefined();
-  expect(blockingTrust(features, [parent, child, sibling], child, "w", provider)).toBeUndefined();
+  expect(blockingTrust(features, all, child, "w", provider, [provider])?.project).toBe(root);
+  expect(blockingTrust(features, all, child, "w", { ...provider, enableProjectConfig: false }, [])).toBeUndefined();
+  expect(blockingTrust(features, [parent, child, sibling], child, "w", provider, [provider])).toBeUndefined();
   const claude = { ...provider, protocol: "claude-code" };
-  expect(blockingTrust(features, all, { ...child, configTrustClaude: true }, "w", claude)?.question).toBe("claude");
+  expect(blockingTrust(features, all, { ...child, configTrustClaude: true }, "w", claude, [claude])?.question).toBe("claude");
 });

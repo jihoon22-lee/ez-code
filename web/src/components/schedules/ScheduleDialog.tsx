@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ApiError } from "../../lib/api";
 import { createSchedule, formBody, formProblem, updateSchedule, type ScheduleForm, type ZoneSpec } from "../../lib/schedules";
+import { blockingTrust } from "../../lib/project-trust";
 import type { ScheduleNotice } from "../../lib/schedule-notices";
 import { choosesMode, choosesModel, modeName } from "../../lib/provider-protocols";
 import type { Project, Provider, Session } from "../../lib/types";
 import { workspaceLabel } from "../../lib/utils";
 import { isOpen, STATUS_LABEL } from "../../lib/work";
+import { useAppStore } from "../../store/app-store";
 import { useWork, type ListedTask } from "../../store/work";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { DialogActions, Modal } from "../../ui/dialog";
@@ -13,6 +15,7 @@ import { Choice, ChoiceRow, Field, FormError, TextArea, Tick } from "../../ui/fo
 import { Button, Input, Select } from "../../ui/primitives";
 import { PresetField } from "../presets/PresetMenu";
 import { ScheduledApprovals } from "../ProjectAuto";
+import { ProjectTrustNotice } from "../ProjectTrust";
 import { RepeatFields } from "./RepeatFields";
 import { ALL_AVAILABLE, GONE, schedulableSessions, settleEdit, unavailableNotes, unavailableProviderLabel, type Unavailable } from "./schedule-choices";
 
@@ -107,6 +110,12 @@ export function ScheduleDialog({
     provider: registered.find((p) => p.id === (target?.provider ?? shown.provider)),
     mode: target?.agent ?? shown.agent,
   };
+  // Every run would fail. It can be saved all the same: the trust may come before the time does, and what was
+  // scheduled before a trust was withdrawn can still be changed or switched off.
+  const untrusted = blockingTrust(
+    useAppStore((s) => s.features), projects, projects.find((p) => p.id === approvals.project),
+    target?.workspace ?? shown.workspace, approvals.provider, registered,
+  );
 
   async function save() {
     if (problem || busy) {
@@ -197,6 +206,7 @@ export function ScheduleDialog({
               {form.repeat === "once" ? "새 세션" : "실행할 때마다 새 세션"}
             </Choice>
           </ChoiceRow>
+          {untrusted && <ProjectTrustNotice {...untrusted} />}
           {form.target === "session" ? (
             <Select aria-label="세션 선택" className="w-full" value={form.session} onChange={(e) => set({ session: e.target.value })} disabled={busy}>
               <option value="">세션을 고르세요</option>
