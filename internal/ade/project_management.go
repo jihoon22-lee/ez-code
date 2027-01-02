@@ -397,7 +397,9 @@ func (r *projectRegistry) attachWorkspace(id, path string, confirmWide bool) (Pr
 	return project, err
 }
 
-func (r *projectRegistry) detachWorkspace(id, workspaceID string) (Project, error) {
+// detachWorkspace takes one Workspace out of a Project, and with it what also
+// deletes of it.
+func (r *projectRegistry) detachWorkspace(id, workspaceID string, also ...func(tx *sql.Tx, project, workspace string) error) (Project, error) {
 	tx, err := r.db.Begin()
 	if err != nil {
 		return Project{}, err
@@ -441,6 +443,11 @@ func (r *projectRegistry) detachWorkspace(id, workspaceID string) (Project, erro
 	}
 	if _, err = tx.Exec("DELETE FROM project_boundary_grants WHERE target=? AND workspace=?", id, workspaceID); err != nil {
 		return Project{}, err
+	}
+	for _, drop := range also {
+		if err = drop(tx, id, workspaceID); err != nil {
+			return Project{}, err
+		}
 	}
 	if _, err = tx.Exec("DELETE FROM workspaces WHERE project=? AND id=?", id, workspaceID); err != nil {
 		return Project{}, err

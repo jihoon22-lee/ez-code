@@ -533,6 +533,33 @@ func TestTheEndIsToldAfterTheChecks(t *testing.T) {
 
 // What a failed run leaves is not checked, and a round goes on after the
 // Daemon was started again.
+// Whoever unregisters a Project ends the commands in it first. A round that comes
+// due meanwhile waits, and then has no session to check.
+func TestNoCheckBeginsInAProjectThatLeaves(t *testing.T) {
+	f := newRoundsFixture(t)
+	f.works(t, "succeeded")
+	lock := f.s.projectLock("home")
+	lock.Lock()
+	followed := make(chan struct{})
+	go func() { defer close(followed); f.s.tasks.follow(t.Context()) }()
+	select {
+	case <-followed:
+		t.Error("the round did not wait")
+	case <-time.After(200 * time.Millisecond):
+	}
+	f.s.mu.Lock()
+	f.s.removeSession(f.chat.Key)
+	delete(f.s.projects, "home")
+	delete(f.s.projectLife, "home")
+	f.s.mu.Unlock()
+	lock.Unlock()
+	<-followed
+	var began int
+	if err := f.db.QueryRow("SELECT count(*) FROM command_runs").Scan(&began); err != nil || began != 0 {
+		t.Errorf("%d checks began, %v", began, err)
+	}
+}
+
 func TestRoundsAfterAFailureAndARestart(t *testing.T) {
 	f := newRoundsFixture(t)
 	f.works(t, "failed")

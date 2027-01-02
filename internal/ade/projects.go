@@ -679,6 +679,10 @@ func (r *projectRegistry) unlink(id string, checked ...Workspace) error {
 			}
 		}
 	}
+	// Nothing is left to run what waits, a prompt or a schedule.
+	if err = dropWaiting(tx, id, ""); err != nil {
+		return err
+	}
 	// An A2A token never outlives its Project, and does not hold it back.
 	if _, err = tx.Exec("DELETE FROM a2a_tokens WHERE project=?", id); err != nil {
 		return err

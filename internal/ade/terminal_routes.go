@@ -1,6 +1,7 @@
 package ade
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -124,29 +125,29 @@ func (s *State) terminalTarget(w http.ResponseWriter, r *http.Request, epoch str
 }
 
 func terminalActionError(w http.ResponseWriter, err error) {
-	if errors.Is(err, errTerminalUnconfirmable) {
-		http.Error(w, "남은 프로세스를 확인할 수 없어 닫을 수 없습니다. Daemon을 다시 시작하면 정리됩니다.", http.StatusConflict)
-		return
-	}
-	if errors.Is(err, errTerminalCleanup) {
+	sentence, status := terminalSentence(err)
+	http.Error(w, sentence, status)
+}
+
+// terminalSentence says what came of a terminal action that failed.
+func terminalSentence(err error) (string, int) {
+	switch {
+	case errors.Is(err, errTerminalUnconfirmable):
+		return "남은 프로세스를 확인할 수 없어 닫을 수 없습니다. Daemon을 다시 시작하면 정리됩니다.", http.StatusConflict
+	case errors.Is(err, errTerminalCleanup):
 		detail := strings.TrimPrefix(err.Error(), errTerminalCleanup.Error())
-		detail = strings.TrimPrefix(detail, ": ")
-		message := "터미널 정리를 확인하지 못했습니다."
-		if detail != "" {
-			message += " " + detail + ". 잠시 후 다시 시도하세요."
+		if detail = strings.TrimPrefix(detail, ": "); detail != "" {
+			detail = " " + detail + ". 잠시 후 다시 시도하세요."
 		}
-		http.Error(w, message, http.StatusConflict)
-		return
+		return "터미널 정리를 확인하지 못했습니다." + detail, http.StatusConflict
+	case errors.Is(err, errTerminalClosed):
+		return "터미널이 종료되었거나 닫히는 중입니다.", http.StatusConflict
+	case errors.Is(err, errTerminalInputStalled):
+		return "터미널이 입력을 받지 않습니다. 실행 중인 프로그램이 입력을 읽는지 확인하세요. 입력 일부만 전달되었을 수 있습니다.", http.StatusServiceUnavailable
+	case errors.Is(err, context.DeadlineExceeded):
+		return "터미널이 시간 안에 끝나지 않았습니다.", http.StatusConflict
 	}
-	if errors.Is(err, errTerminalClosed) {
-		http.Error(w, "터미널이 종료되었거나 닫히는 중입니다.", http.StatusConflict)
-		return
-	}
-	if errors.Is(err, errTerminalInputStalled) {
-		http.Error(w, "터미널이 입력을 받지 않습니다. 실행 중인 프로그램이 입력을 읽는지 확인하세요. 입력 일부만 전달되었을 수 있습니다.", http.StatusServiceUnavailable)
-		return
-	}
-	http.Error(w, "터미널 요청을 완료하지 못했습니다.", http.StatusBadGateway)
+	return "터미널 요청을 완료하지 못했습니다.", http.StatusBadGateway
 }
 
 func (s *State) inputTerminal(w http.ResponseWriter, r *http.Request) {

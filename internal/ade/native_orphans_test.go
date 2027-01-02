@@ -7,11 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io/fs"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -33,7 +36,11 @@ type leftGroup struct {
 func startLeftGroup(t *testing.T, marked bool) leftGroup {
 	t.Helper()
 	dir := t.TempDir()
-	profile := filepath.Join(dir, "profile")
+	return startLeftGroupIn(t, dir, filepath.Join(dir, "profile"), marked)
+}
+
+func startLeftGroupIn(t *testing.T, dir, profile string, marked bool) leftGroup {
+	t.Helper()
 	cmd := exec.Command("/bin/sh", "-c", `/bin/sh -c 'trap "" TERM; echo $$ > worker.tmp; mv worker.tmp worker.pid; exec sleep 60' & exec sleep 60`)
 	cmd.Dir = dir
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
@@ -236,6 +243,106 @@ func TestOnlyProvenProcessesAreEnded(t *testing.T) {
 			t.Fatalf("the record after an unreadable one: %s (%v)", raw, err)
 		}
 	})
+}
+
+// A Daemon that cannot use the record ends nothing, and says so until the next
+// boot, whoever writes the record by then.
+func TestALostRecordIsNotForgotten(t *testing.T) {
+	boot := bootIDPath
+	t.Cleanup(func() { bootIDPath = boot })
+	bootIDPath = filepath.Join(t.TempDir(), "boot_id")
+	booted := func(id string) {
+		t.Helper()
+		if err := os.WriteFile(bootIDPath, []byte(id+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root := t.TempDir()
+	opens := func(what string, lost bool) {
+		t.Helper()
+		if got := openNativeRecords(root).lost(); got != lost {
+			t.Errorf("%s: a process may be left: %v", what, got)
+		}
+	}
+	gone := nativeProcess{Provider: "fixture", Profile: root, PID: 1 << 30, Start: "1"}
+	booted("one")
+	opens("no record", false)
+	writeNativeRecord(t, root, "one", gone)
+	opens("a record of this boot", false)
+	if err := os.WriteFile(filepath.Join(root, nativeRecordName), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opens("a broken record", true)
+	opens("the record after it", true)
+	booted("two")
+	opens("after a boot", false)
+	writeNativeRecord(t, root, "two", gone)
+	booted("")
+	opens("when the boot cannot be told", true)
+	booted("two")
+	opens("when it can again, after that", true)
+	booted("three")
+	writeNativeRecord(t, root, "three")
+	booted("")
+	opens("when nothing was running", false)
+}
+
+// A Provider that has ended cannot say what its agents left running. The Daemon
+// sees it: every process of a Provider inherits its profile.
+func TestARemovalFindsWhatAnEndedProviderLeftRunning(t *testing.T) {
+	f := newRemovalFixture(t)
+	profile := t.TempDir()
+	f.s.providers["second"] = &Provider{Config: Config{ID: "second", Name: "둘째", Protocol: "v2", Profile: profile}, epoch: "other"}
+	f.s.controls["second"] = &providerControl{lifecycle: "stopped"}
+	starts := func(parent, name, profile string, marked bool) leftGroup {
+		t.Helper()
+		dir := filepath.Join(parent, name)
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return startLeftGroupIn(t, dir, profile, marked)
+	}
+	whole := starts(f.repo, "whole", profile, true)
+	headless := starts(f.repo, "headless", profile, true)
+	_ = headless.leader.Process.Kill()
+	_ = headless.leader.Wait()
+	starts(f.repo, "the user's own", profile, false)
+	starts(f.repo, "of another Provider", t.TempDir(), true)
+	starts(t.TempDir(), "elsewhere", profile, true)
+
+	row := func(pid int) removalBlock {
+		return removalBlock{Kind: "command", Title: "sleep 60", Reason: fmt.Sprintf("에이전트가 끝난 뒤에도 실행 중입니다 (PID %d).", pid), Provider: "second"}
+	}
+	pids := []int{whole.leader.Process.Pid, headless.worker}
+	slices.Sort(pids)
+	both := []removalBlock{row(pids[0]), row(pids[1])}
+	expect := func(what, workspace string, want []removalBlock) {
+		t.Helper()
+		if got := f.look(t, workspace); !slices.Equal(got.Blocks, want) {
+			t.Errorf("%s: %s, want %s", what, jsonText(got.Blocks), jsonText(want))
+		}
+	}
+	expect("the Project", "", both)
+	expect("the other path", f.linked.ID, []removalBlock{})
+	if w := f.confirm(t, "", projectRemoval{}); w.Code != http.StatusConflict || !alive(pids[0]) || !alive(pids[1]) {
+		t.Errorf("confirming beside them: %d %s", w.Code, w.Body)
+	}
+
+	// Another registration of the same agent has the same profile. It is there and
+	// speaks for itself.
+	f.s.providers["third"] = &Provider{Config: Config{ID: "third", Name: "셋째", Protocol: "v2", Profile: profile}, epoch: "other"}
+	f.s.controls["third"] = &providerControl{lifecycle: "starting"}
+	expect("beside its twin", "", []removalBlock{{Kind: "provider", Title: "셋째", Reason: errActivityUnknown.Error(), Provider: "third"}})
+	delete(f.s.providers, "third")
+	delete(f.s.controls, "third")
+
+	// Whether one of them is the Provider itself, left by an earlier Daemon, is
+	// not known without the record. Then it may work in any folder.
+	f.s.lifetime = withNativeRecords(f.s.lifetime, &nativeRecords{unread: true})
+	lost := []removalBlock{{Kind: "provider", Title: "둘째", Reason: "이전에 실행한 프로세스가 끝났는지 확인하지 못했습니다.", Provider: "second"}}
+	expect("without the record", f.linked.ID, lost)
+	f.s.providers["second"].Profile = t.TempDir()
+	expect("without the record, and with no process either", "", []removalBlock{})
 }
 
 func TestNativeProcessIsRecordedUntilItIsReaped(t *testing.T) {

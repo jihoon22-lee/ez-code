@@ -808,6 +808,9 @@ func (p *Provider) list(ctx context.Context) ([]any, error) {
 			if !nativeID(object(item)["id"]) {
 				return nil, errors.New("native session list is missing an ID")
 			}
+			if p.sessionDirectory(object(item)) == "" {
+				return nil, errors.New("native session list is missing a workspace")
+			}
 		}
 		all = append(all, items...)
 		cursor := object(v)["cursor"]

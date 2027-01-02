@@ -177,7 +177,7 @@ func TestGlobalRequestIsShownAndAnswered(t *testing.T) {
 	scope := p.inWorkspace(project.ID, ws)
 	refresh := func() {
 		t.Helper()
-		if err := s.refreshScope(t.Context(), scope, false); err != nil {
+		if err := s.refreshScope(t.Context(), scope); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -256,8 +256,7 @@ func TestUnplacedGlobalRequestBlocksUnregistering(t *testing.T) {
 	}))
 	defer native.Close()
 	p := &Provider{Config: Config{ID: "p", Protocol: "v2"}, address: native.URL, client: native.Client()}
-	err := s.refreshScope(t.Context(), p.inWorkspace("one", Workspace{ID: "w", Directory: t.TempDir()}), true)
-	if err == nil || err.Error() != "어느 세션의 것인지 알 수 없는 입력 요청이 남아 있습니다." {
-		t.Fatalf("err = %v", err)
+	if work, err := s.sessionsAtWork(t.Context(), p.inWorkspace("one", Workspace{ID: "w", Directory: t.TempDir()})); err != errUnplacedRequest {
+		t.Fatalf("%+v, %v", work, err)
 	}
 }

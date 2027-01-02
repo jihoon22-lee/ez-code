@@ -61,7 +61,7 @@ func TestWorkspaceRefreshKeepsNewerNativeEvents(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			done := make(chan error, 1)
-			go func() { done <- s.reconcileProject(ctx, p) }()
+			go func() { done <- s.refreshScope(ctx, p) }()
 			waitForRefresh(t, started)
 			if remove {
 				s.nativeEvent(ctx, p, obj{"type": "session.deleted", "data": obj{"info": session}})
@@ -108,17 +108,15 @@ func TestAListThatStillNamesAnEndedRun(t *testing.T) {
 	for _, test := range []struct {
 		what   string
 		before func()
-		strict bool
 		want   string
 	}{
-		{"just after the end", func() {}, false, "succeeded"},
-		{"before a Project is unregistered, where only the list counts", func() {}, true, "running"},
-		{"long after the end", func() { s.progress["v2~ses_one"].over -= progressListLag }, false, "running"},
-		{"after a gap in the stream", func() { s.streamConnected(p) }, false, "running"},
-		{"when it was not listed for a while", func() { s.removeSession("v2~ses_one") }, false, "running"},
+		{"just after the end", func() {}, "succeeded"},
+		{"long after the end", func() { s.progress["v2~ses_one"].over -= progressListLag }, "running"},
+		{"after a gap in the stream", func() { s.streamConnected(p) }, "running"},
+		{"when it was not listed for a while", func() { s.removeSession("v2~ses_one") }, "running"},
 		{"in the next run", func() {
 			s.nativeEvent(t.Context(), bound, obj{"type": "session.execution.started", "data": obj{"sessionID": "ses_one"}})
-		}, false, "running"},
+		}, "running"},
 	} {
 		for _, typ := range []string{"started", "succeeded"} {
 			s.nativeEvent(t.Context(), bound, obj{"type": "session.execution." + typ, "data": obj{"sessionID": "ses_one"}})
@@ -127,7 +125,7 @@ func TestAListThatStillNamesAnEndedRun(t *testing.T) {
 			t.Fatalf("%s: the run did not end: %s", test.what, status())
 		}
 		test.before()
-		if err := s.refreshScope(t.Context(), bound, test.strict); err != nil {
+		if err := s.refreshScope(t.Context(), bound); err != nil {
 			t.Fatalf("%s: %v", test.what, err)
 		}
 		if status() != test.want {
@@ -189,7 +187,7 @@ func TestAnAgentThatEndsWhileItIsListedFirst(t *testing.T) {
 				}
 			}
 			for more, scope := 1, bound; more >= 0; more-- {
-				if err := s.refreshScope(t.Context(), scope, false); err != nil {
+				if err := s.refreshScope(t.Context(), scope); err != nil {
 					t.Fatal(err)
 				}
 				row := s.sessions["v2~ses_child"]
@@ -209,7 +207,7 @@ func TestAnAgentThatEndsWhileItIsListedFirst(t *testing.T) {
 			// more than what the one above knows.
 			s.nativeEvent(t.Context(), bound, obj{"type": "session.execution.started", "data": obj{"sessionID": "ses_child"}})
 			job("completed")
-			if err := s.refreshScope(t.Context(), bound, false); err != nil {
+			if err := s.refreshScope(t.Context(), bound); err != nil {
 				t.Fatal(err)
 			}
 			if row := s.sessions["v2~ses_child"]; row.Status != "running" {
@@ -264,7 +262,7 @@ func TestASessionThatChangesWhileItIsListedFirst(t *testing.T) {
 					}
 				}
 			}
-			if err := s.refreshScope(t.Context(), bound, false); err != nil {
+			if err := s.refreshScope(t.Context(), bound); err != nil {
 				t.Fatal(err)
 			}
 			row, listed := s.sessions["v2~ses_new"]
@@ -279,7 +277,7 @@ func TestASessionThatChangesWhileItIsListedFirst(t *testing.T) {
 			}
 
 			while, asks = func() {}, []obj{{"id": "per_one", "sessionID": "ses_new", "action": "bash", "resources": []string{"ls"}}}
-			if err := s.refreshScope(t.Context(), bound, false); err != nil {
+			if err := s.refreshScope(t.Context(), bound); err != nil {
 				t.Fatal(err)
 			}
 			if row = s.sessions["v2~ses_new"]; !row.Attention.Known || row.Attention.Permissions != 1 || len(s.inbox) != 1 {
@@ -531,7 +529,7 @@ func TestBackgroundRefreshPreservesSessionsOfUnavailableWorkspace(t *testing.T) 
 				}
 			}
 			for _, scope := range s.pollScopes(p, nil, 0) {
-				if err := s.reconcileProject(context.Background(), scope); err != nil {
+				if err := s.refreshScope(context.Background(), scope); err != nil {
 					t.Fatal(err)
 				}
 			}

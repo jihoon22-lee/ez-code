@@ -536,7 +536,7 @@ def check_background(provider, key, stream, project):
     still = readiness()
     assert not still["ready"] and any("명령 1개 실행 중" in b for b in still["blockers"]), still
     code, body = daemon_request(f"/api/projects/{project['id']}", method="DELETE")
-    assert code == 409 and "(명령 실행 중)" in body.decode(), (code, body.decode())
+    assert code == 409 and "명령 1개 실행 중" in body.decode(), (code, body.decode())
     # When it ends, Native runs the session again with its result.
     known = run_ids(key)
     wait_run_end(key, known, 60)

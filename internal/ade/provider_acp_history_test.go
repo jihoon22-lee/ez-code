@@ -129,7 +129,7 @@ func TestACPOldConversationsAreNotLoadedForRecovery(t *testing.T) {
 	}
 	a.launch()
 	p := a.agentProject()
-	if err := a.s.refreshScope(t.Context(), p, false); err != nil {
+	if err := a.s.refreshScope(t.Context(), p); err != nil {
 		t.Fatal(err)
 	}
 	a.loads()
@@ -442,7 +442,7 @@ func TestACPUsageIsCountedOnce(t *testing.T) {
 	stored := func(sid string) (c count) {
 		t.Helper()
 		p := a.agentProject()
-		if err := a.s.refreshScope(t.Context(), p, false); err != nil {
+		if err := a.s.refreshScope(t.Context(), p); err != nil {
 			t.Fatal(err)
 		}
 		a.s.mu.Lock()

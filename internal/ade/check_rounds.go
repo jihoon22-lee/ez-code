@@ -203,10 +203,26 @@ func (t *taskService) round(ctx context.Context, r checkRound, now int64) (check
 // check starts the checks for a session that is through with its run. r is the
 // round until now, next the one that begins.
 func (t *taskService) check(ctx context.Context, r, next checkRound, now int64) (checkRound, error) {
-	t.s.mu.Lock()
-	key, _ := t.s.activeKey(r.Session)
-	row := t.s.sessions[key]
-	t.s.mu.Unlock()
+	session := func() (Session, bool) {
+		t.s.mu.Lock()
+		defer t.s.mu.Unlock()
+		key, active := t.s.activeKey(r.Session)
+		row, listed := t.s.sessions[key]
+		return row, active && listed
+	}
+	row, _ := session()
+	lock := t.s.projectLock(row.Project)
+	if lock == nil {
+		return r, nil
+	}
+	// The Project, or the path of the session, may be on its way out of the
+	// registry: no check begins where the others were just ended.
+	lock.RLock()
+	defer lock.RUnlock()
+	row, listed := session()
+	if !listed {
+		return r, nil
+	}
 	runs := t.s.commands.runs
 	list, err := runs.Commands(ctx, row.Project)
 	if err != nil {

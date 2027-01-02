@@ -195,14 +195,6 @@ func (sc schedule) dueColumns(at int64) (next, due int64) {
 	return 0, at
 }
 
-// scheduleCount counts the schedules of a project, or of one of its
-// workspaces; unregistering either waits until they are deleted.
-func scheduleCount(ctx context.Context, db *sql.DB, project, workspace string) (int, error) {
-	var n int
-	err := db.QueryRowContext(ctx, "SELECT count(*) FROM prompt_schedules WHERE project=? AND (?='' OR workspace=?)", project, workspace, workspace).Scan(&n)
-	return n, err
-}
-
 type scheduler struct {
 	s  *State
 	db *sql.DB
@@ -1774,6 +1766,17 @@ func (c *scheduler) remove(w http.ResponseWriter, r *http.Request) {
 	c.poke()
 	c.scheduleChanged(id, true)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// gone is told of the schedules that left the store with their Project.
+func (c *scheduler) gone(ids []string) {
+	if c == nil {
+		return
+	}
+	for _, id := range ids {
+		c.scheduleChanged(id, true)
+	}
+	c.poke()
 }
 
 // runNow queues one run of a schedule now, on or off, without changing its

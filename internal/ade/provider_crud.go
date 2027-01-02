@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -703,11 +704,8 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 		delete(s.providers, id)
 		delete(s.health, id)
 		s.detachProviderStore(id)
-		for scopeKey := range s.scopeLocks {
-			if strings.HasPrefix(scopeKey, id+"~") {
-				delete(s.scopeLocks, scopeKey)
-			}
-		}
+		maps.DeleteFunc(s.scopeLocks, func(scope string, _ *scopeRefresh) bool { return strings.HasPrefix(scope, id+"~") })
+		maps.DeleteFunc(s.scopeNews, func(scope string, _ int) bool { return strings.HasPrefix(scope, id+"~") })
 		s.emit("", "providers", s.providerViews())
 		s.mu.Unlock()
 		s.eventCounts.forget(id)

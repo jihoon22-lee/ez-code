@@ -35,6 +35,7 @@ var routesBesideTheSweep = map[string]string{
 	"DELETE /api/providers/{id}":                            "removes the Provider the sweep sends through",
 	"DELETE /api/projects/{project}":                        "leaves the Project the sweep is about; see TestNativeIsToldToDropAFolderTheDaemonWouldNotAskAbout",
 	"DELETE /api/projects/{project}/workspaces/{workspace}": "leaves the workspace the sweep is about",
+	"POST /api/projects/{project}/removal":                  "leaves the Project or the workspace the sweep is about",
 }
 
 // daemonRoutes lists the route patterns the Daemon's source registers.
@@ -106,6 +107,7 @@ func TestEveryRouteReachesNativeOnlyThroughTheGate(t *testing.T) {
 	s.providerCRUDRoutes(mux, ctx, "", "")
 	s.contextInspectorRoutes(mux)
 	s.projectRoutes(mux, ctx)
+	s.removalRoutes(mux)
 	s.importRoutes(mux)
 	s.executionRoutes(mux)
 	s.progressRoutes(mux)
@@ -296,6 +298,7 @@ func TestEveryRouteReachesNativeOnlyThroughTheGate(t *testing.T) {
 		"GET /api/sessions/{key}/messages", "GET /api/sessions/{key}/extensions", "GET /api/sessions/{key}/context-usage",
 		"GET /api/sessions/{key}/export", "POST /api/sessions/{key}/prompt", "POST /api/sessions/{key}/interrupt",
 		"POST /api/sessions", "POST /api/import", "POST /api/projects/{project}/tasks/{task}/assign", "GET /api/workspaces/{workspace}/extensions", "GET /api/providers/{id}/skills/{name}",
+		"GET /api/projects/{project}/removal",
 	} {
 		if !slices.Contains(reachedForMine, route) {
 			t.Errorf("%s did not reach Native for a Project with the answer, so the sweep says nothing of it", route)

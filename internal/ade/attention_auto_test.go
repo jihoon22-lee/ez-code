@@ -13,7 +13,7 @@ import (
 // refresh reads the first Workspace the way the Daemon does on its own.
 func (f *scopeFixture) refresh() {
 	f.t.Helper()
-	if err := f.s.refreshScope(f.t.Context(), f.p.inWorkspace("a", Workspace{ID: "w1", Directory: f.w1}), false); err != nil {
+	if err := f.s.refreshScope(f.t.Context(), f.p.inWorkspace("a", Workspace{ID: "w1", Directory: f.w1})); err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -354,7 +354,7 @@ func TestTheDaemonKnowsWhoAsksWithoutAList(t *testing.T) {
 			below := obj{"id": "ses_below", "parentID": "ses_1", "title": "맡긴 일", "agent": "general", "location": obj{"directory": dir}, "permissions": []any{}}
 			f.native.put("ses_below", below)
 			f.uses(obj{"id": "per_1", "sessionID": "ses_below", "action": "shell", "resources": []string{"make"}}, "general", "shell", obj{"command": "make"})
-			if err := f.s.refreshScope(t.Context(), f.listing(&tt.fail), false); (err != nil) != (tt.fail != "") {
+			if err := f.s.refreshScope(t.Context(), f.listing(&tt.fail)); (err != nil) != (tt.fail != "") {
 				t.Fatal(err)
 			}
 			if got := f.replies(); slices.Equal(got, []string{"per_1 once"}) != tt.here || !tt.here && len(got) > 0 {
@@ -565,8 +565,8 @@ func TestTheDaemonAnswersOnlyWhenItMay(t *testing.T) {
 	if shown := f.shown("per_1"); shown == nil || len(f.replies()) != 0 {
 		t.Fatalf("the Project is being unregistered: %+v, %q", shown, f.replies())
 	}
-	if err := f.s.refreshScope(t.Context(), f.p.inWorkspace("a", Workspace{ID: "w1", Directory: f.w1}), true); err != nil || len(f.replies()) != 0 {
-		t.Fatal("the last look before that answered it", err)
+	if work, err := f.s.sessionsAtWork(t.Context(), f.p.inWorkspace("a", Workspace{ID: "w1", Directory: f.w1})); err != nil || work["ses_1"].waits.Permissions != 1 || len(f.replies()) != 0 {
+		t.Fatalf("the last look before that: %+v, %v, %q", work, err, f.replies())
 	}
 	lock.Unlock()
 	f.told("attention")

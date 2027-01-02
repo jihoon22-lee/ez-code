@@ -231,11 +231,12 @@ func TestAProviderThatReadsProjectConfigIsNotScopedToAnUntrustedProject(t *testi
 	if err := f.s.reconcile(ctx, f.reads, nil); err != nil {
 		t.Fatalf("reconcile: %v", err)
 	}
-	if err := f.s.refreshScope(ctx, f.reads.inWorkspace(project.ID, ws), true); err != nil {
-		t.Fatalf("a strict refresh of an untrusted workspace: %v", err)
+	look := providerActivity{provider: f.reads}
+	if look.ask(ctx, f.s, project.ID, project.Workspaces); len(look.blocks) != 0 || len(look.work) != 0 {
+		t.Fatalf("an untrusted Project cannot be unregistered: %+v", look)
 	}
 	for _, scope := range f.s.pollScopes(f.reads, nil, 0) {
-		_ = f.s.refreshScope(ctx, scope, false)
+		_ = f.s.refreshScope(ctx, scope)
 	}
 	if impacts := f.s.impact(ctx, f.reads); len(impacts) != 0 {
 		t.Fatalf("an untrusted Project holds the Provider back: %+v", impacts)
