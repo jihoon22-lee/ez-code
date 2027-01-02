@@ -829,7 +829,7 @@
           "category": "session",
           "sinceVersion": "2.1.357",
           "detection": "rpc_probe",
-          "description": "작업 경로별 슬래시 명령·스킬 조회 및 실행 전 내용 확인"
+          "description": "작업 경로별 슬래시 명령·스킬 조회. 에이전트가 실행하려는 것은 내용 확인"
         },
         {
           "id": "steering",

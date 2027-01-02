@@ -299,6 +299,7 @@ async function serveApp(page: Page, initialUI?: Record<string, unknown>) {
         },
       });
     }
+    if (path.endsWith("/git/hooks")) return route.fulfill({ json: { enabled: false, commit: ["pre-commit"], push: [] } });
     if (path.endsWith("/git/stash")) return route.fulfill({ json: { items: [] } });
     if (path.endsWith("/git/branches")) {
       return route.fulfill({

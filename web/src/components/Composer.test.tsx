@@ -88,12 +88,74 @@ it("keeps the cursor, quotes and composition safe and submits a confirmed comman
   expect(sent).toHaveBeenCalledOnce();
   expect(writes()).toMatchObject([{ body: {
     text: "check\n  nested", project: "p", workspace: "w", epoch: "ep", generation: "gen",
-    native: { references: [{ kind: "command", value: "lint", workspace: "w" }] },
+    native: { references: [{ kind: "command", value: "lint", workspace: "w" }], typed: true },
   } }]);
   expect(getPendingPrompts(session.key).pending).toMatchObject([{
     baselineUserIds: ["msg_prior"], command: true, state: "accepted",
   }]);
   expect(field().value).toBe("");
+});
+
+it("says which command the user wrote, and not so of one that an agent's card brings", async () => {
+  const references = [{ kind: "command", value: "lint", workspace: "w" }];
+  const last = () => writes().at(-1)!.body;
+  const card = (mode: "send" | "prefill", text: string) => act(async () => useUI.getState().triggerInlineAction(session.key, mode, text));
+  await show();
+  // Written and refused: it comes back into the input, where another argument is written.
+  respond = ({ url }) => url.endsWith("/prompt") ? new Response("다시 시도하세요.", { status: 400 }) : undefined;
+  await type("/lint src");
+  await send();
+  expect(last()).toMatchObject({ text: "src", native: { references, typed: true } });
+  expect(field().value).toBe("/lint src");
+  respond = () => undefined;
+  await type("/lint tests");
+  await send();
+  expect(last()).toMatchObject({ text: "tests", native: { references, typed: true } });
+
+  // A card's button sends by itself, whatever the user wrote before.
+  await card("send", "/lint once");
+  expect(last().text).toBe("once");
+  expect(last().native).toEqual({ references });
+  // Another one fills the input, and the user presses send.
+  await card("prefill", "/lint all");
+  expect(field().value).toBe("/lint all");
+  await type("/lint all of it");
+  await send();
+  expect(last().text).toBe("all of it");
+  expect(last().native).toEqual({ references });
+  // One that is added to what the user wrote does not change whose the command is.
+  await type("/lint");
+  await card("prefill", "/lint more");
+  await send();
+  expect(last()).toMatchObject({ text: "/lint more", native: { references, typed: true } });
+
+  // Picked from the list, or brought by a text the user keeps.
+  await type("/");
+  await press("Enter");
+  await send();
+  expect(last()).toMatchObject({ text: "/lint", native: { references, typed: true } });
+  respond = ({ url }) => url === "/api/snippets" ? [{ id: "s", shortcut: "전체", title: "모두 검사", body: "/lint everything", revision: 1, updated: 1 }] : undefined;
+  await type("/전");
+  await press("Enter");
+  expect(field().value).toBe("/lint everything");
+  await send();
+  expect(last()).toMatchObject({ text: "everything", native: { references, typed: true } });
+  // No command of this folder: a text like any other.
+  const files = [{ kind: "file" as const, value: "src/main.ts" }];
+  await act(async () => writeMemory(session.key, { references: files }));
+  await type("/other thing");
+  await send();
+  expect(last().native).toEqual({ references: [{ ...files[0], workspace: "w" }] });
+  // Without an agent to take it, the card's message waits in the input.
+  await render(<Composer session={session} provider={{ ...provider, lifecycle: "stopped" }} />);
+  await type("/lint mine");
+  await card("send", "/lint theirs");
+  expect(field().value).toBe("/lint theirs");
+  await show();
+  await send();
+  expect(last().text).toBe("theirs");
+  expect(last().native).toEqual({ references });
+  expect(writes().filter((call) => call.url.endsWith("/prompt"))).toHaveLength(9);
 });
 
 it("uses extension fallback and the workspace result, deduplicates references and discards old file suggestions", async () => {

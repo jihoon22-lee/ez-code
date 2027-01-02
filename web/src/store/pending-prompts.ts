@@ -39,6 +39,8 @@ export interface PromptPayload {
    */
   references: { kind: "file" | "agent" | "skill" | "command" | "session"; value: string; workspace?: string; label?: string }[];
   delivery?: "steer";
+  /** The user wrote the command among the references in the input (store/typed-command.ts). */
+  typed?: boolean;
 }
 
 export interface PendingEntry extends PendingPrompt {
@@ -419,6 +421,7 @@ export function createPendingStore(deps: PendingDeps) {
         attachments: entry.payload.attachments,
         references: entry.payload.references,
         delivery: entry.payload.delivery,
+        typed: entry.payload.typed,
       }));
     const posts = (entry.posts ?? 0) + 1;
     update(sessionKey, key, { sentBody: body, posts });

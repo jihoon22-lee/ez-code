@@ -4,8 +4,11 @@
 import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { componentFixture, input, key, pending, project, session } from "../../../tests/component-fixture";
+import { flowOf } from "../../../tests/flow-fixture";
+import { hookRunOf, hooksOf } from "../../../tests/hooks-fixture";
 import type { Task, TaskChange } from "../../lib/work";
 import { useAppStore } from "../../store/app-store";
+import { workspaceFlow } from "../../store/flow";
 import { useUI } from "../../store/ui-store";
 import { reloadWork } from "../../store/work";
 import { keepWorkDraft } from "../../store/work-drafts";
@@ -18,10 +21,14 @@ let ids = 100;
 let held: Promise<unknown> | undefined;
 /** It fails with the next change. */
 let refuse = false;
+/** Of the Workspace the task is worked on in. */
+let flow: unknown;
 
 const { render, get, button, click, writes } = componentFixture(async ({ url, method, body }) => {
   if (url.startsWith("/api/schedules")) return { timezone: "Asia/Seoul", offset: 540, now: Date.now(), schedules: [] };
-  if (url.startsWith("/api/workspaces/")) return { git: false, changed: {}, open: {}, checks: [] };
+  if (url.includes("/git/hook-runs/")) return new Promise(() => {});
+  if (url.endsWith("/git/hooks")) return hooksOf({ enabled: true, run: hookRunOf("running") });
+  if (url.startsWith("/api/workspaces/")) return flow;
   if (url.startsWith("/api/work")) return { projects: [{ project: "p", tasks: task ? [task] : [], notes: [], closed: 0 }] };
   if (!url.startsWith("/api/projects/p/tasks/t")) return undefined;
   if (!task) return new Response("찾을 수 없습니다.", { status: 404 });
@@ -67,6 +74,7 @@ beforeEach(async () => {
     ],
     history: [{ id: 1, at: 1, actor: "user", kind: "created" }],
   };
+  flow = { git: false, changed: {}, open: {}, checks: [] };
   useAppStore.setState({ authState: "authenticated" });
   await act(async () => reloadWork());
 });
@@ -233,6 +241,16 @@ it("takes the next step and says when somebody was faster", async () => {
   await settled();
   expect(task!.status).toBe("held");
   expect(text()).toContain("그사이 다른 곳에서 ‘보류’ 상태가 되었습니다.");
+});
+
+it("shows the hooks that run on the work, once it is known to have a Git", async () => {
+  await show();
+  expect(text()).toContain("변경과 PR");
+  expect(document.querySelector("[data-hook-run]")).toBeNull();
+  flow = flowOf();
+  await act(async () => void (await workspaceFlow.reload("w")));
+  await settled();
+  expect(get("[data-hook-run=running]").textContent).toContain("커밋하면서 Hook을 실행하는 중");
 });
 
 it("leads to the session that has the task, and says so when the page does not know it", async () => {

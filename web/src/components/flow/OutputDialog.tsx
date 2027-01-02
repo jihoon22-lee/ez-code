@@ -1,5 +1,5 @@
 // What a run of a command printed, live while it runs.
-import { useLayoutEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Copy, RotateCw, Square } from "lucide-react";
 import { copyText } from "../../lib/clipboard";
 import { isActive, isFailure, prepareWorkspace, runCheck, stopRun, type CommandOutput, type CommandRun } from "../../lib/flow";
@@ -12,6 +12,7 @@ import { DialogActions, Modal } from "../../ui/dialog";
 import { FormError } from "../../ui/form";
 import { Button } from "../../ui/primitives";
 import { FailureNote, FixButton } from "./FixButton";
+import { Printed } from "./Printed";
 import { RunState } from "./RunState";
 import { runDetail } from "./run-words";
 import { isGone, useRunOutput } from "./use-run-output";
@@ -40,7 +41,11 @@ export function OutputDialog({ run: id, session, onClose }: { run: string; sessi
           <>
             <RunState run={answer.run} />
             {runDetail(answer.run) && <p className="text-13 text-text break-words">{runDetail(answer.run)}</p>}
-            <Printed answer={answer} />
+            {answer.output ? (
+              <Printed output={answer.output} cut={answer.cut} className="max-h-[52dvh]" />
+            ) : (
+              <p className="rounded-md border border-border bg-bg px-3 py-6 text-center text-13 text-dim">{isActive(answer.run) ? "아직 출력이 없습니다." : "출력이 없습니다."}</p>
+            )}
             <Actions answer={answer} here={Boolean(workspace)} session={session} read={read} />
           </>
         ) : (
@@ -48,37 +53,6 @@ export function OutputDialog({ run: id, session, onClose }: { run: string; sessi
         )}
       </div>
     </Modal>
-  );
-}
-
-/** Closer to the end than this is at the end: a zoomed page scrolls by parts of a pixel. */
-const END_GAP = 4;
-
-/** Outside text, shown as it is. The view stays at the end while more comes, unless the user has scrolled up. */
-function Printed({ answer: { run, output, cut } }: { answer: CommandOutput }) {
-  const box = useRef<HTMLPreElement>(null);
-  const atEnd = useRef(true);
-  useLayoutEffect(() => {
-    if (box.current && atEnd.current) box.current.scrollTop = box.current.scrollHeight;
-  }, [output]);
-  if (!output) return <p className="rounded-md border border-border bg-bg px-3 py-6 text-center text-13 text-dim">{isActive(run) ? "아직 출력이 없습니다." : "출력이 없습니다."}</p>;
-  return (
-    <div>
-      {cut && <p className="mb-1 text-12 text-dim">앞부분은 생략했습니다.</p>}
-      <pre
-        ref={box}
-        tabIndex={0}
-        role="region"
-        aria-label="출력"
-        onScroll={(e) => {
-          const { scrollHeight, scrollTop, clientHeight } = e.currentTarget;
-          atEnd.current = scrollHeight - scrollTop - clientHeight <= END_GAP;
-        }}
-        className="max-h-[52dvh] overflow-y-auto rounded-md border border-border bg-bg px-3 py-2.5 font-mono text-12 leading-relaxed text-text whitespace-pre-wrap wrap-anywhere"
-      >
-        {output}
-      </pre>
-    </div>
   );
 }
 

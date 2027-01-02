@@ -97,6 +97,17 @@ describe("M1 backend strict JSON contracts (DisallowUnknownFields)", () => {
     });
   });
 
+  it("says that the user wrote the command, and nothing when they did not", () => {
+    const body = (typed?: boolean) => buildNativePromptBody({
+      text: "all", requestId: "a", session: { project: "p", workspace: "w" }, epoch: "e", generation: "g",
+      references: [{ kind: "command", value: "review" }], typed,
+    }).native;
+    const references = [{ kind: "command", value: "review", workspace: "w" }];
+    expect(body(true)).toEqual({ references, typed: true });
+    expect(body()).toEqual({ references });
+    expect(body(false)).toEqual({ references });
+  });
+
   it("names another Workspace on its references and the approvals they need", () => {
     const body = buildNativePromptBody({
       text: "비교해 줘",

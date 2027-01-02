@@ -227,7 +227,7 @@ func (s *State) endWork(ctx context.Context, workspaces []Workspace) error {
 		}
 	}
 	for _, ws := range workspaces {
-		if err := s.commands.quit(ctx, ws.ID); err != nil {
+		if err := s.quitRuns(ctx, ws.ID); err != nil {
 			return errors.New("실행 중인 명령을 멈추지 못해 등록을 해제하지 않았습니다. 다시 시도하세요.")
 		}
 	}

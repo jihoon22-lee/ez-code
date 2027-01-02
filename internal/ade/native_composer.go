@@ -24,6 +24,11 @@ type nativePromptOptions struct {
 	// message: sendOnce or sendRemember. Only the prompt route reads it, which
 	// has the user's own messages.
 	Consent string `json:"consent,omitempty"`
+	// Typed says that the user wrote the command of this message in the input
+	// or picked it there. Without it Claude Code's adapter asks before it runs
+	// the command: the button of a card that an agent drew can send one, and
+	// the page of an earlier release does not say.
+	Typed bool `json:"typed,omitempty"`
 }
 
 type nativeChoice struct {
@@ -131,6 +136,9 @@ func (p *Provider) nativeInput(ctx context.Context, opt nativePromptOptions) (ob
 				return nil, "", errNativeInput
 			}
 			command = ref.Value
+			if opt.Typed && p.Protocol == protocolClaude {
+				body["typed"] = true // no other agent is asked about
+			}
 		case "skill":
 			body["skills"] = append(rows(body["skills"]), obj{"id": ref.Value})
 		case "agent":

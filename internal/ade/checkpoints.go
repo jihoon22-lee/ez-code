@@ -986,6 +986,9 @@ func (s *State) checkpointRoutes(mux *http.ServeMux) {
 		if abs, err := filepath.Abs(dir); dir != "" && err == nil {
 			dir = abs
 		}
+		if s.hooks.refused(w, r, row.Project, Workspace{ID: row.Workspace, Directory: dir}) {
+			return
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
 		// A checkpoint of an earlier registration of this path is re-bound

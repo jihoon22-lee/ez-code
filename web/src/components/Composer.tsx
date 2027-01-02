@@ -67,6 +67,7 @@ import { rehydrateHeldRequest } from "../store/held-requests";
 import { toast } from "../store/toast-store";
 import { chooseForSession } from "../store/session-actions";
 import { sessionScope } from "../store/session-storage";
+import { cardWrote, typedCommand, userWrote } from "../store/typed-command";
 import { restoreInactiveDraft } from "../store/ui/drafts";
 import { useUI } from "../store/ui-store";
 import { workspaceGit } from "../store/workspace-git";
@@ -268,18 +269,20 @@ export function Composer({
     clearInlineAction();
     if (action.mode === "prefill") {
       const current = useUI.getState().drafts[session.key] ?? "";
+      if (!current.trim()) cardWrote(session.key, scope);
       setDraft(session.key, current ? `${current}\n${action.text}` : action.text);
       textareaRef.current?.focus();
       return;
     }
     if (offline || !provider) {
+      cardWrote(session.key, scope);
       setDraft(session.key, action.text);
       textareaRef.current?.focus();
       toast("Provider가 오프라인이라 입력창에 내용을 담았습니다", "info");
       return;
     }
     void sendDirectRef.current(action.text);
-  }, [pendingInlineAction, session.key, clearInlineAction, setDraft, offline, provider]);
+  }, [pendingInlineAction, session.key, scope, clearInlineAction, setDraft, offline, provider]);
 
   const noAnswer = offline ? "Provider가 오프라인입니다. Provider 관리에서 시작하세요." : undefined;
   const placeholder = noAnswer ?? (busy ? SEND_MODES[runningSendMode].field : "메시지 입력… (@ 참조, / 명령)");
@@ -519,19 +522,25 @@ export function Composer({
     window.requestAnimationFrame(() => textareaRef.current?.setSelectionRange(offered.at, offered.at));
   }
 
+  /** What the user types or picks. */
+  function write(next: string) {
+    userWrote(session.key, draft, next, scope);
+    setDraft(session.key, next);
+  }
+
   async function applyAutocomplete(item: (typeof acItems)[number]) {
     if (!acQuery || !item) return;
     const before = draft.slice(0, acQuery.start);
     const after = draft.slice(acQuery.start + acQuery.term.length + 1);
     if (item.kind === "snippet") {
       const rest = after.trimStart();
-      setDraft(session.key, `${before}${item.body}${rest ? ` ${rest}` : ""}`);
+      write(`${before}${item.body}${rest ? ` ${rest}` : ""}`);
       setAcQuery(null);
       textareaRef.current?.focus();
       return;
     }
     if (item.kind === "command") {
-      setDraft(session.key, `${before}/${item.value} ${after.trimStart()}`);
+      write(`${before}/${item.value} ${after.trimStart()}`);
     } else if (item.kind === "context") {
       if (item.value === "git-diff") {
         setAcQuery(null);
@@ -845,6 +854,7 @@ export function Composer({
         attachments: pendingAttachments.map((a) => ({ name: a.name, mime: a.mime, data: a.data })),
         references: refsToSend,
         delivery: isRunning && runningSendMode === "steer" ? "steer" : undefined,
+        typed: (!direct && !!outgoing.command && typedCommand(session.key, text, scope)) || undefined,
       };
       const key = beginPrompt(session.key, {
         text,
@@ -1121,7 +1131,7 @@ export function Composer({
             const nextText = e.target.value;
             const remaining = keepReferences(references, nextText);
             if (remaining !== references) setReferences(remaining);
-            setDraft(session.key, nextText);
+            write(nextText);
             updateAutocomplete(e.target.value, e.target.selectionStart ?? e.target.value.length);
           }}
           onPaste={(e) => {

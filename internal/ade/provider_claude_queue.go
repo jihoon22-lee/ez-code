@@ -24,6 +24,7 @@ type claudeQueued struct {
 	content       []obj  // for Claude Code
 	command       bool
 	button        bool // ez-code's own command for a summary; an ID of a client's could look like its
+	typed         bool // a command that the user wrote in the input (nativePromptOptions.Typed)
 	link          *agentMessageLink
 
 	stopped  bool       // the user does not want it sent any more
@@ -167,7 +168,7 @@ func (a *claudeAdapter) hand(c *claudeChat, q *claudeQueued) error {
 		c.halt = nil
 		a.mu.Unlock()
 	}()
-	if q.command && !q.button {
+	if q.command && !q.button && !q.typed {
 		if err := a.permitted(ctx, c, q); err != nil {
 			return err
 		}
@@ -297,7 +298,7 @@ func (a *claudeAdapter) prompt(w http.ResponseWriter, r *http.Request, command b
 		rejectAgentSelection(w)
 		return
 	}
-	q := &claudeQueued{uuid: uuid, text: text, written: str(body["text"]), command: command}
+	q := &claudeQueued{uuid: uuid, text: text, written: str(body["text"]), command: command, typed: command && body["typed"] == true}
 	if text != "" {
 		q.content = append(q.content, obj{"type": "text", "text": text})
 	}
@@ -324,8 +325,9 @@ func claudeNamed(text string) string {
 	return ""
 }
 
-// permitted asks the user before a command goes out. Claude Code asks about none
-// that the user picks. Its own, which have no file, let nothing run unasked.
+// permitted asks the user before a command goes out that they did not write
+// themselves. Claude Code asks about none that is sent to it. Its own, which have
+// no file, let nothing run unasked.
 func (a *claudeAdapter) permitted(ctx context.Context, c *claudeChat, q *claudeQueued) error {
 	name, dir := claudeNamed(q.text), a.where(c)
 	list, over := context.WithTimeout(ctx, time.Minute)

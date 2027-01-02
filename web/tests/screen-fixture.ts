@@ -6,7 +6,7 @@ import type { ContextUsage } from "../src/lib/context-usage";
 import type { TelemetrySettings } from "../src/lib/diagnostics";
 import type { PromptSnippet } from "../src/lib/snippets";
 import type { AttentionItem, Message, Project, ProgressSummary, Provider, Session, StateSnapshot } from "../src/lib/types";
-import type { ProjectWork, TaskRow } from "../src/lib/wire.gen";
+import type { GitHooks, ProjectWork, TaskRow } from "../src/lib/wire.gen";
 import { usageReply } from "./usage-fixture";
 
 export interface ScreenWorld {
@@ -221,6 +221,7 @@ export function screenReply(world: ScreenWorld, url: URL): unknown {
   if (path.endsWith("/native-choices")) return { command: [], skill: [], agent: [] };
   if (path.endsWith("/commands")) return { version: "1", commands: [{ id: "c", name: "시험", kind: "check", command: "make test" }] };
   if (path.endsWith("/github/connection")) return { remote: "origin", host: "github.com", repository: "acme/pay", status: "ready" };
+  if (path.endsWith("/git/hooks")) return { enabled: false, commit: [], push: [] } satisfies GitHooks;
   if (path.endsWith("/git/branches")) return { current: "feat/retry-policy", branches: [{ name: "main" }, { name: "feat/retry-policy", current: true }] };
   if (path.endsWith("/git")) return {
     available: true, branch: "feat/retry-policy", ahead: 1, behind: 0, commits: [],

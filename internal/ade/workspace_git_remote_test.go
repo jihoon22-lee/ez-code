@@ -135,6 +135,30 @@ func (f remoteFixture) remote(t *testing.T, action string) *httptest.ResponseRec
 	return gitOpsPost(t, f.mux, "remote", obj{"action": action})
 }
 
+// A branch that the remote does not have yet goes there, and is followed from
+// then on: nobody has to name it in a terminal first.
+func TestPushTakesANewBranchToTheRemote(t *testing.T) {
+	f := newRemoteFixture(t)
+	fixtureGit(t, f.work, "switch", "-qc", "feat/new")
+	makeGitFile(t, f.work, "code.txt", "two\n")
+	fixtureGit(t, f.work, "commit", "-qam", "two")
+	f.pushed(t, "feat/new", f.remote(t, "push"))
+}
+
+// pushed checks that a push brought a branch to the remote, which it follows.
+func (f remoteFixture) pushed(t *testing.T, branch string, w *httptest.ResponseRecorder) {
+	t.Helper()
+	if w.Code != http.StatusOK {
+		t.Fatalf("push = %d %s", w.Code, w.Body)
+	}
+	if there, here := fixtureGitOutput(t, f.bare, "rev-parse", branch), fixtureGitOutput(t, f.work, "rev-parse", "HEAD"); there != here {
+		t.Errorf("%s is at %s on the remote, want %s", branch, there, here)
+	}
+	if got := fixtureGitOutput(t, f.work, "rev-parse", "--abbrev-ref", "@{upstream}"); got != "origin/"+branch {
+		t.Errorf("%s follows %s", branch, got)
+	}
+}
+
 // The repository's own core.sshCommand must not be the program that connects
 // to the remote: the user's is, and the fetch still works through it.
 func TestRemoteCommandsIgnoreTheRepositorySSHCommand(t *testing.T) {

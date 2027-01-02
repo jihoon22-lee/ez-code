@@ -104,12 +104,12 @@ func (s *State) collectUpdateBlockers(ctx context.Context, allowDetachedTerminal
 	if s.surfaces.hasPending("", "") {
 		blockers = append(blockers, "화면 입력 대기 중")
 	}
-	runs, err := s.commands.active(ctx, "", "")
+	runs, err := s.activeRuns(ctx, "", "")
 	if err != nil {
 		blockers = append(blockers, "실행 중인 명령 확인 필요")
 	}
 	for _, run := range runs {
-		blockers = append(blockers, "명령 실행 중 · "+run.Name)
+		blockers = append(blockers, "명령 실행 중 · "+run.name)
 	}
 	slices.Sort(blockers)
 	slices.Sort(activeSessions)

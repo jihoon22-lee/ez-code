@@ -39,7 +39,8 @@ function open(): FakeEventSource {
 }
 
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
-const settle = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
+/** Until what was answered has been taken in, however many steps that has. */
+const settle = () => new Promise((resolve) => setTimeout(resolve));
 const row = (key: string) => ({ key, provider: "pv", native: key.slice(3), project: "p1", workspace: "ws1", title: key, status: "idle", updated: 1 });
 
 let errors: ReturnType<typeof vi.spyOn>;

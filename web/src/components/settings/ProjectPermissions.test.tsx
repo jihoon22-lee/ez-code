@@ -6,6 +6,7 @@ import { projectAccessPath, savedAnswersPath } from "../../lib/project-boundary"
 import type { ProjectAccess, Provider, SavedAnswers } from "../../lib/types";
 import { connectEventStream, disconnectEventStream, useAppStore } from "../../store/app-store";
 import { useToasts } from "../../store/toast-store";
+import { useUI } from "../../store/ui-store";
 import { ProjectPermissions } from "./ProjectPermissions";
 
 const path = projectAccessPath("p");
@@ -49,6 +50,16 @@ const rows = () => Array.from(document.querySelectorAll<HTMLElement>("[data-acce
 const reads = (url: string) => calls.filter((c) => c.method === "GET" && c.url === url).length;
 const said = () => useToasts.getState().items.at(-1);
 const show = () => render(<ProjectPermissions project={useAppStore.getState().projects[0]!} questions={[]} />);
+
+it("begins with what runs without a question, and asks before either is turned on", async () => {
+  await show();
+  const [auto, hooks, ...more] = document.querySelectorAll<HTMLElement>("[role=switch]");
+  expect(more).toHaveLength(0);
+  await click(auto!);
+  await click(hooks!);
+  expect(useUI.getState()).toMatchObject({ autoProjectId: "p", hooksQuestion: { project: "p" } });
+  expect(writes()).toEqual([]);
+});
 
 it("lists what was allowed, what for and since when, and the earlier grants with their own scope", async () => {
   await show();

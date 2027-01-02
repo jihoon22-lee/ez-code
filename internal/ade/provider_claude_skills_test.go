@@ -2,6 +2,9 @@ package ade
 
 import (
 	"cmp"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -219,5 +222,64 @@ func TestClaudeCommandShowsItsFile(t *testing.T) {
 	args := stage.of(sid).args
 	if at := slices.Index(args, "--settings"); at < 0 || args[at+1] != `{"crossSessionInbound":"refuse"}` || !slices.Contains(args, "--disallowedTools=CronCreate,CronDelete,CronList,ScheduleWakeup") {
 		t.Errorf("started with %q", args)
+	}
+}
+
+// What the user writes in the input goes out at once, as in Claude Code. That is
+// for the one message: the agent's own use of the skill is asked about, and so is
+// a command of which the page does not say that the user wrote it.
+func TestClaudeRunsACommandTheUserWrote(t *testing.T) {
+	c, stage := startStagedClaude(t)
+	claudeFileIn(t, filepath.Join(c.work, ".claude/skills/review"), "SKILL.md", "Look at it.\n")
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/sessions/{key}/prompt", c.state.promptRoute(t.Context(), c.state.sessionLookup))
+	send := func(native obj) string {
+		t.Helper()
+		sid := c.create(claudeManual, "anthropic/haiku")
+		native["references"] = []obj{{"kind": "command", "value": "review", "workspace": "w1"}}
+		body, err := json.Marshal(obj{"text": "all of it", "requestId": token()[:32], "project": "p1", "workspace": "w1",
+			"epoch": c.p.epoch, "generation": c.state.generation, "native": native})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("POST", "/api/sessions/"+c.row(sid).Key+"/prompt", strings.NewReader(string(body))))
+		if w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), `"accepted"`) {
+			t.Fatalf("%v: %d %s", native, w.Code, w.Body)
+		}
+		return sid
+	}
+
+	sid := send(obj{"typed": true})
+	p := stage.of(sid)
+	if p == nil {
+		t.Fatal("a command that the user wrote waits for them")
+	}
+	p.begins(t)
+	p.asks("ask-1", obj{"tool_name": "Skill", "input": obj{"skill": "review"}, "decision_reason_type": "rule", "decision_reason_rule_source": "flagSettings"})
+	request := c.asked("permission.asked")
+	if !slices.Equal(request.Resources, []string{"review"}) || !strings.Contains(request.Prompt, "Look at it.") {
+		t.Errorf("the agent's own use of it: %+v", request)
+	}
+	c.reply(request, AttentionReply{Action: "reject"})
+	p.hears(t, "control_response")
+	p.ends()
+	if how := c.ends(sid); how != "succeeded" || len(eventsOf(c.events, "permission.asked")) != 1 {
+		t.Errorf("the run %s, with %d questions", how, len(eventsOf(c.events, "permission.asked")))
+	}
+
+	sid = send(obj{})
+	request = c.asked("permission.asked")
+	if !slices.Equal(request.Resources, []string{"/review all␣of␣it"}) && !slices.Equal(request.Resources, []string{"/review all of it"}) || stage.of(sid) != nil {
+		t.Errorf("a command of which nobody said who wrote it: %+v", request)
+	}
+	c.reply(request, AttentionReply{Action: "reject"})
+	if how := c.ends(sid); how != "interrupted" || stage.of(sid) != nil {
+		t.Errorf("a command that was refused %s", how)
+	}
+
+	// What is not for a session of ez-code stays so, whoever wrote it.
+	if _, err := c.call("POST", c.p.sessionPath(sid)+"/command", obj{"name": "loop", "text": "5m go", "typed": true}); err == nil || !strings.Contains(err.Error(), "ez-code의 예약") {
+		t.Errorf("a loop: %v", err)
 	}
 }

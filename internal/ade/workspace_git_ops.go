@@ -306,7 +306,7 @@ func (s *State) gitStageAll(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "action은 stage 또는 unstage여야 합니다.", http.StatusBadRequest)
 		return
 	}
-	_, workspace, release, ok := s.lockWorkspace(w, r, true)
+	_, workspace, release, ok := s.lockGit(w, r)
 	if !ok {
 		return
 	}
@@ -347,46 +347,47 @@ func (s *State) gitStageAll(w http.ResponseWriter, r *http.Request) {
 func (s *State) gitCommit(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Message string `json:"message"`
+		Follow  bool   `json:"follow"` // the page asks again while hooks run
 	}
 	if !input(w, r, &in) {
 		return
 	}
 	msg := strings.TrimSpace(in.Message)
-	if msg == "" || len(msg) > 8192 {
+	if !validCommitMessage(msg) {
 		http.Error(w, "커밋 메시지를 입력하세요.", http.StatusBadRequest)
 		return
 	}
-	_, workspace, release, ok := s.lockWorkspace(w, r, true)
+	turn, ok := s.takeTurn(w, r)
 	if !ok {
 		return
 	}
-	defer release()
-	root, err := openWorkspaceRoot(workspace.Directory)
-	if err != nil {
-		gitUnavailable(w, err)
-		return
+	hooked := ""
+	if s.hooks.wanted(r.Context(), turn, commitHooks...) {
+		hooked = "commit"
 	}
-	defer root.Close()
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
-	defer cancel()
-	g, available, err := discoverGit(ctx, root)
-	if err != nil || !available {
-		gitUnavailable(w, err)
-		return
-	}
-	if reason, err := g.commitStaged(ctx, workspace.Directory, msg); gitRefused(w, reason, err) {
-		return
-	}
-	hash, _ := g.git(ctx, 128, "rev-parse", "--short", "HEAD")
-	s.emitWorkspaceChanged(workspace.ID, "git")
-	writeJSON(w, obj{"ok": true, "commit": strings.TrimSpace(string(hash))})
+	s.hooks.do(w, r, turn, hooked, in.Follow, func(ctx context.Context, w http.ResponseWriter, turn gitTurn) {
+		ctx, cancel := turn.limit(ctx, 15*time.Second)
+		defer cancel()
+		if reason, err := turn.commitStaged(ctx, msg); gitRefused(w, reason, err) {
+			return
+		}
+		hash, _ := turn.g.git(ctx, 128, "rev-parse", "--short", "HEAD")
+		s.emitWorkspaceChanged(turn.workspace.ID, "git")
+		turn.answer(w, obj{"ok": true, "commit": strings.TrimSpace(string(hash))})
+	})
+}
+
+// validCommitMessage reports whether text, trimmed, can be a commit's message.
+func validCommitMessage(text string) bool {
+	return text != "" && len(text) <= 8192 && !strings.Contains(text, "\x00")
 }
 
 // commitStaged commits what is staged below the Workspace's folder. A reason
 // says why it was not done.
-func (g gitWorkspace) commitStaged(ctx context.Context, directory, message string) (reason string, err error) {
-	// Every command here pins commit.gpgSign off. A commit the repository or
-	// the user wants signed is refused, not made without its signature.
+func (t gitTurn) commitStaged(ctx context.Context, message string) (reason string, err error) {
+	g := t.g
+	// A commit the repository or the user wants signed is refused, not made
+	// without its signature: no command here runs the program for that.
 	drivers, err := readGitDrivers(ctx, workspaceFDPath(g.root))
 	if err != nil {
 		return "", err
@@ -399,15 +400,18 @@ func (g gitWorkspace) commitStaged(ctx context.Context, directory, message strin
 	} else if outside {
 		return "작업 경로 밖에 스테이징된 변경이 있어 커밋하지 않았습니다. 저장소 루트에서 확인하세요.", nil
 	}
-	name, email := gitAuthorIdentity(ctx, directory)
+	name, email := gitAuthorIdentity(ctx, t.workspace.Directory)
 	identity := []string{"GIT_AUTHOR_NAME=" + name, "GIT_AUTHOR_EMAIL=" + email, "GIT_COMMITTER_NAME=" + name, "GIT_COMMITTER_EMAIL=" + email}
+	if t.run != nil {
+		return t.run.commit(ctx, g, message, identity)
+	}
 	if _, err = gitCommand(ctx, workspaceFDPath(g.root), 16<<10, identity, "commit", "-m", message); err != nil {
-		return "커밋을 완료하지 못했습니다. 스테이징된 변경이 있는지 확인하세요.", nil
+		return nothingStagedReason, nil
 	}
 	return "", nil
 }
 
-const prePushHookReason = "이 저장소에는 pre-push 훅이 있습니다. ez-code의 Push는 저장소 훅을 실행하지 않으므로, 훅이 필요한 Push(Git LFS, 푸시 전 검사 등)는 터미널에서 git push로 실행하세요."
+const prePushHookReason = "이 저장소에는 푸시 전에 도는 Git Hook(pre-push)이 있습니다. 건너뛰고 푸시할지, 프로젝트 설정의 ‘승인과 접근’에서 Git Hook 실행을 켜고 푸시할지 고르세요."
 
 func (s *State) gitCheckout(w http.ResponseWriter, r *http.Request) {
 	var in struct {
@@ -422,7 +426,7 @@ func (s *State) gitCheckout(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "올바른 브랜치 이름을 입력하세요.", http.StatusBadRequest)
 		return
 	}
-	_, workspace, release, ok := s.lockWorkspace(w, r, true)
+	_, workspace, release, ok := s.lockGit(w, r)
 	if !ok {
 		return
 	}
@@ -501,7 +505,7 @@ func (s *State) gitDiscard(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "올바른 파일 경로를 입력하세요.", http.StatusBadRequest)
 		return
 	}
-	_, workspace, release, ok := s.lockWorkspace(w, r, true)
+	_, workspace, release, ok := s.lockGit(w, r)
 	if !ok {
 		return
 	}
@@ -626,7 +630,7 @@ func (s *State) gitHunk(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "적용할 블록의 패치를 보내세요.", http.StatusBadRequest)
 		return
 	}
-	_, workspace, release, ok := s.lockWorkspace(w, r, true)
+	_, workspace, release, ok := s.lockGit(w, r)
 	if !ok {
 		return
 	}
@@ -1074,7 +1078,7 @@ func remoteGitEnv(ctx context.Context, dir string) ([]string, error) {
 		"GIT_TERMINAL_PROMPT=0",
 		"GIT_ALLOW_PROTOCOL=https:ssh",
 	}
-	for _, key := range []string{"HOME", "USER", "SSH_AUTH_SOCK", "XDG_CONFIG_HOME", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"} {
+	for _, key := range append([]string{"HOME", "USER", "XDG_CONFIG_HOME"}, gitRemoteUserEnv...) {
 		if v := os.Getenv(key); v != "" {
 			env = append(env, key+"="+v)
 		}
@@ -1084,29 +1088,6 @@ func remoteGitEnv(ctx context.Context, dir string) ([]string, error) {
 		return nil, err
 	}
 	return append(env, overrides...), nil
-}
-
-// hasPrePushHook reports whether Git, left to the repository's and the
-// user's configuration, would run a pre-push hook in dir: the one in the
-// hooks directory, or one the configuration names (Git 2.54 and later).
-// Only the path is resolved and the configuration listed; nothing either
-// names is run.
-func hasPrePushHook(ctx context.Context, dir string, env []string) bool {
-	plain := slices.DeleteFunc(slices.Clone(env), func(entry string) bool { return strings.HasPrefix(entry, "GIT_CONFIG_") })
-	if entries, err := readGitConfigScopes(ctx, "/usr/bin/git", dir, plain); err != nil || gitConfiguredHook(entries, "pre-push") {
-		// remoteGitEnv listed the same configuration a moment ago: a
-		// listing that fails now is no ground to push without the hook.
-		return true
-	}
-	cmd := exec.CommandContext(ctx, "/usr/bin/git", "rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-push")
-	cmd.Dir = dir
-	cmd.Env = plain
-	raw, err := cmd.Output()
-	if err != nil {
-		return false
-	}
-	info, err := os.Stat(strings.TrimSuffix(string(raw), "\n"))
-	return err == nil && info.Mode().IsRegular() && info.Mode()&0111 != 0
 }
 
 // remoteGit runs a Git command in dir in env, an environment of remoteGitEnv,
@@ -1199,13 +1180,20 @@ func gitPull(ctx context.Context, w http.ResponseWriter, g gitWorkspace, workdir
 	return append(out, merged...), true
 }
 
+// gitRemoteUserEnv are the user's own settings a remote command needs beside the
+// configuration.
+var gitRemoteUserEnv = []string{"SSH_AUTH_SOCK", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"}
+
 // gitRemote runs fetch / pull (--ff-only) / push with host credentials,
 // restricted https/ssh protocols and the repository's own hooks, program
 // settings and credential helpers overridden (see remoteGitEnv), or refuses
-// it where the repository's own settings change the connection.
+// it where the repository's own settings change the connection. A push runs the
+// repository's hook where the user has switched hooks on (hookRun.push).
 func (s *State) gitRemote(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Action string `json:"action"`
+		Action    string `json:"action"`
+		Follow    bool   `json:"follow"`    // the page asks again while a hook runs
+		SkipHooks bool   `json:"skipHooks"` // the user was told of the hook
 	}
 	if !input(w, r, &in) {
 		return
@@ -1216,62 +1204,69 @@ func (s *State) gitRemote(w http.ResponseWriter, r *http.Request) {
 		args = []string{"fetch", "--prune"}
 	case "pull":
 	case "push":
-		args = []string{"push"}
+		// A branch that the remote does not have yet is followed there from now on.
+		args = []string{"-c", "push.autoSetupRemote=true", "push"}
 	default:
 		http.Error(w, "action은 fetch, pull, push 중 하나여야 합니다.", http.StatusBadRequest)
 		return
 	}
-	_, workspace, release, ok := s.lockWorkspace(w, r, true)
+	turn, ok := s.takeTurn(w, r)
 	if !ok {
 		return
 	}
-	defer release()
-	root, err := openWorkspaceRoot(workspace.Directory)
-	if err != nil {
-		gitUnavailable(w, err)
-		return
+	hooked := ""
+	if in.Action == "push" && !in.SkipHooks && s.hooks.wanted(r.Context(), turn, pushHooks...) {
+		hooked = "push"
 	}
-	defer root.Close()
-	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
-	defer cancel()
-	g, available, err := discoverGit(ctx, root)
-	if err != nil || !available {
-		gitUnavailable(w, err)
-		return
-	}
-	if in.Action == "pull" {
-		if reason, err := gitBlocked(ctx, workspaceFDPath(root), gitGuard{remote: true, whole: true}); gitRefused(w, reason, err) {
+	s.hooks.do(w, r, turn, hooked, in.Follow, func(ctx context.Context, w http.ResponseWriter, turn gitTurn) {
+		ctx, cancel := turn.limit(ctx, 45*time.Second)
+		defer cancel()
+		directory := turn.workspace.Directory
+		changed := func(out []byte) {
+			invalidateBranchCache(directory)
+			s.emitWorkspaceChanged(turn.workspace.ID, "files", "git")
+			turn.answer(w, obj{"ok": true, "action": in.Action, "output": strings.TrimSpace(string(out))})
+		}
+		if turn.run != nil {
+			if err := turn.run.push(ctx, turn, hookedPush, ""); !gitRefused(w, "", err) {
+				changed(nil)
+			}
 			return
 		}
-	}
-	env, err := remoteGitEnv(ctx, workspace.Directory)
-	if refusal := gitRemoteRefusal(""); errors.As(err, &refusal) {
-		http.Error(w, string(refusal), http.StatusConflict)
-		return
-	}
-	if err != nil {
-		http.Error(w, "Git 설정을 확인할 수 없어 원격 명령을 실행하지 않았습니다.", http.StatusBadGateway)
-		return
-	}
-	if in.Action == "push" && hasPrePushHook(ctx, workspace.Directory, env) {
-		// Hooks are off for remote commands. A push that skipped this one
-		// without a word would leave Git LFS objects behind or go around a
-		// check the user installed.
-		http.Error(w, prePushHookReason, http.StatusConflict)
-		return
-	}
-	var out []byte
-	if in.Action == "pull" {
-		if out, ok = gitPull(ctx, w, g, workspace.Directory, env); !ok {
+		if in.Action == "pull" {
+			if reason, err := turn.g.blocked(ctx, gitGuard{remote: true, whole: true}); gitRefused(w, reason, err) {
+				return
+			}
+		}
+		env, err := remoteGitEnv(ctx, directory)
+		if refusal := gitRemoteRefusal(""); errors.As(err, &refusal) {
+			http.Error(w, string(refusal), http.StatusConflict)
 			return
 		}
-	} else if out, err = remoteGit(ctx, workspace.Directory, env, args...); err != nil {
-		gitRemoteFailed(w, out)
-		return
-	}
-	invalidateBranchCache(workspace.Directory)
-	s.emitWorkspaceChanged(workspace.ID, "files", "git")
-	writeJSON(w, obj{"ok": true, "action": in.Action, "output": strings.TrimSpace(string(out))})
+		if err != nil {
+			http.Error(w, "Git 설정을 확인할 수 없어 원격 명령을 실행하지 않았습니다.", http.StatusBadGateway)
+			return
+		}
+		if in.Action == "push" && !in.SkipHooks && hasPrePushHook(ctx, directory) {
+			// Hooks are off for remote commands. A push that skipped this one
+			// without a word would leave Git LFS objects behind or go around a
+			// check the user installed.
+			refuseWithCode(w, codePushHook, prePushHookReason, http.StatusConflict)
+			return
+		}
+		if in.Action == "pull" {
+			if out, ok := gitPull(ctx, w, turn.g, directory, env); ok {
+				changed(out)
+			}
+			return
+		}
+		out, err := remoteGit(ctx, directory, env, args...)
+		if err != nil {
+			gitRemoteFailed(w, out)
+			return
+		}
+		changed(out)
+	})
 }
 
 // gitStash manages Git stash entries (list, push, pop, apply, drop).
@@ -1309,7 +1304,11 @@ func (s *State) gitStash(w http.ResponseWriter, r *http.Request) {
 	if !input(w, r, &in) {
 		return
 	}
-	_, workspace, release, ok := s.lockWorkspace(w, r, true)
+	lock := s.lockGit
+	if in.Action == "list" {
+		lock = s.acquireWorkspace
+	}
+	_, workspace, release, ok := lock(w, r)
 	if !ok {
 		return
 	}

@@ -183,6 +183,8 @@ type State struct {
 	tasks *taskService
 	// commands runs what the user registered for the Projects.
 	commands *commandService
+	// hooks are the commits and pushes that run the Git hooks of a repository.
+	hooks *hookRuns
 	// pulls watches the pull requests of the branches that are worked on.
 	pulls       *pullService
 	flowNumbers flowCache
@@ -243,6 +245,7 @@ func newState() *State {
 	s.surfaces = newSurfaceBroker(s)
 	s.managedTrees = &worktreeService{state: s}
 	s.terminals = newTerminalRegistry(s.generation, startWorkspacePTY)
+	s.hooks = newHookRuns(s)
 	s.a2a = newA2AService()
 	s.a2aMarks, s.a2aDirty = map[string]a2aMark{}, map[string]bool{}
 	return s

@@ -37,7 +37,9 @@ session, the failed check sent back to it, a review against the criteria and
 a note for the session after it. And once more without a task: a new session
 starts in a Worktree of its own, its first message waits until that is
 prepared, and one line above the conversation says what comes next up to the
-end of the Worktree.
+end of the Worktree. Then a repository with Git hooks: a commit goes without
+them and says so, the user has them run with the push, what they refuse goes to
+the session, and the next commit and the pull request go through them.
 """
 
 import importlib.util
@@ -72,6 +74,14 @@ WRONG, RIGHT = "not ok 1 - ten are allowed", "ok 1 - ten are allowed"
 MEND = fixture.prompt("fix", "second")
 CHECK = f"test -f {READY} || {{ echo 'not prepared'; exit 3; }}; if grep -q 'count <= 10' {fixture.FIX_FILE}; then echo '{RIGHT}'; else echo '{WRONG}'; echo '{MEND}'; exit 1; fi"
 LONG_CHECK = "echo started; sleep 60; echo ended"
+# What the hooks of a repository say. Before a push they look for what CI would
+# not take, and a commit waits for them long enough to load the page again.
+HOOK_LOOKS, HOOK_SAYS = "looking at the staged files", f"{fixture.FIX_FILE}:2: a debugger statement"
+HOOKS = {
+    "pre-commit": f"echo pre-commit >> .git/hook-log\necho '{HOOK_LOOKS}'\nsleep 8\n",
+    "pre-push": f"echo pre-push >> .git/hook-log\nif git grep -q debugger HEAD -- src; then echo '{HOOK_SAYS}'; echo '{fixture.prompt('fix', 'third')}'; exit 1; fi\n",
+}
+HOOK_BRANCH = "feat/hooks"
 # "CI" does not take a debugger statement, which the check here says nothing of.
 CI_SAYS = "Unexpected 'debugger' statement"
 CI = [{"name": "lint", "workflow": "CI", "queue": 0.5, "seconds": 2, "path": fixture.FIX_FILE, "fails": "debugger", "failure": [f"{fixture.FIX_FILE}:2:3", f"  error  {CI_SAYS}  no-debugger", "1 problem"]},
@@ -113,6 +123,19 @@ def hosted(hub, name, seconds=3):
         {"id": "", "kind": "prepare", "name": "", "script": PREPARE.format(seconds=seconds), "minutes": 5},
         {"id": "", "kind": "check", "name": "시험", "script": CHECK, "minutes": 5}]}, method="PUT")
     return project, saved
+
+
+def hooked(hub, name):
+    """A Project of that kind with Git hooks, on a branch of its own."""
+    project, _ = hosted(hub, name, seconds=0)
+    directory = Path(project["workspaces"][0]["directory"])
+    for hook, body in HOOKS.items():
+        path = directory / ".git" / "hooks" / hook
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(f"#!/bin/sh\n{body}")
+        path.chmod(0o755)
+    hub.git(directory, "switch", "-q", "-c", HOOK_BRANCH)
+    return directory
 
 
 def task_of(project, number):
@@ -317,7 +340,12 @@ def step_sparing(hub):
     print(f"GitHub: asked {before} times on the way, and not once more in 10 s after the merge", flush=True)
 
 
-def in_browser(hub, projects, lines):
+def for_browser(hooks):
+    """What the browser half is told of the Projects with hooks."""
+    return {"projects": {size: directory.name for size, directory in hooks.items()}, "looks": HOOK_LOOKS, "says": HOOK_SAYS}
+
+
+def in_browser(hub, projects, lines, hooks):
     # The external registration here has no opt-in. Every pinned binary must
     # offer read-only review; an unpinned binary must keep it disabled.
     provider = journey.provider_row(PROVIDER)
@@ -328,11 +356,23 @@ def in_browser(hub, projects, lines):
         "provider": PROVIDER, "model": MODEL, "file": fixture.FIX_FILE, "wrong": WRONG, "right": RIGHT, "says": CI_SAYS,
         "projects": {size: {"id": p["id"], "name": name, "repository": repository_key(name)} for size, (name, p) in projects.items()},
         "lines": lines,
+        "hooks": for_browser(hooks),
     }
     subprocess.run(["pnpm", "-C", "web", "exec", "playwright", "test", "tests/flow-live.pw.ts", "--output", str(ROOT / "playwright")],
                    cwd=REPO, env=dict(os.environ, EZ_CODE_TEST_FLOW="1", EZ_FLOW_LIVE=json.dumps(live)), check=True)
     for name in [*(name for name, _ in projects.values()), *lines.values()]:
         assert [pull["title"] for pull in hub.pulls(name) if pull.get("merged")], (name, hub.pulls(name))
+    hooks_ran(hub, hooks)
+
+
+def hooks_ran(hub, hooks):
+    for directory in hooks.values():
+        ran = (directory / ".git" / "hook-log").read_text().split()
+        assert ran == ["pre-push", "pre-commit", "pre-push"], (directory.name, ran)
+        pushed = hub.git(hub.bare(directory.name), "show", f"{HOOK_BRANCH}:{fixture.FIX_FILE}")
+        assert pushed.strip() == fixture.FIXES["third"].strip(), (directory.name, pushed)
+        assert [pull["title"] for pull in hub.pulls(directory.name)] == ["feat: 열 개까지 허용"], hub.pulls(directory.name)
+    print("hooks: left out of the first commit, asked about by the push, and run by everything after that", flush=True)
 
 
 def main():
@@ -370,7 +410,8 @@ def main():
             lines = {size: f"line-{size}" for size in sizes}
             for name in lines.values():
                 hosted(hub, name, seconds=8)  # the screen has to show that the message waits
-            in_browser(hub, {size: (f"flow-{size}", hosted(hub, f"flow-{size}")[0]) for size in sizes}, lines)
+            hooks = {size: hooked(hub, f"hooks-{size}") for size in sizes}
+            in_browser(hub, {size: (f"flow-{size}", hosted(hub, f"flow-{size}")[0]) for size in sizes}, lines, hooks)
             passed = True
         finally:
             if not passed:

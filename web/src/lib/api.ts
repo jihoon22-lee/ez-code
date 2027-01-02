@@ -33,6 +33,10 @@ export type ApiErrorCode =
   | "git-dirty"
   | "project-delete-active"
   | "removal-changed"
+  | "push-hook"
+  | "hook-failed"
+  | "hook-stopped"
+  | "git-busy"
   | "invalid-open-token"
   | "invalid-pair-code";
 
@@ -204,6 +208,11 @@ async function exchange<T>(url: string, init: RequestInit): Promise<T> {
     }
     throw new ApiError(0, "서버와 연결할 수 없습니다. 네트워크 또는 Daemon 상태를 확인하세요.");
   }
+  return answerOf<T>(res);
+}
+
+/** What an answer says; thrown when that is a refusal or a failure. Also for one the Daemon kept (store/hook-runs.ts). */
+export async function answerOf<T>(res: Response): Promise<T> {
   if (res.status === 204) {
     return undefined as T;
   }

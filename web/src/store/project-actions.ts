@@ -12,21 +12,24 @@ const ANSWERS: Record<TrustQuestion, { configTrusted?: true; configTrustClaude?:
   both: { configTrusted: true, configTrustClaude: true },
 };
 
+/** The returned Project goes into the store at once: what shows it need not wait for the `projects` event. */
+async function change(id: string, body: object) {
+  const updated = await api<Project>(`/api/projects/${encodeURIComponent(id)}`, { method: "PATCH", body });
+  if (updated && typeof updated === "object" && updated.id === id) {
+    useAppStore.setState((s) => ({ projects: s.projects.map((p) => (p.id === id ? updated : p)) }));
+  }
+}
+
+/** Whether commits and pushes from ez-code run the hooks of the repository. Turning that on is asked about first (ProjectHooks.tsx). */
+export const setGitHooks = (project: string, gitHooks: boolean) => change(project, { gitHooks });
+
 /**
  * Records that the user accepts the repository's own agent config. Only
  * `true` is sent here. Withdrawal has a separate idle check.
- * The returned Project goes into the store at once, so the notices close
- * without waiting for the `projects` event.
  */
 export async function trustProjectConfig(project: Pick<Project, "id" | "name">, question: TrustQuestion = "repository"): Promise<boolean> {
   try {
-    const updated = await api<Project>(`/api/projects/${encodeURIComponent(project.id)}`, {
-      method: "PATCH",
-      body: ANSWERS[question],
-    });
-    if (updated && typeof updated === "object" && updated.id === project.id) {
-      useAppStore.setState((s) => ({ projects: s.projects.map((p) => (p.id === updated.id ? updated : p)) }));
-    }
+    await change(project.id, ANSWERS[question]);
     toast(`"${project.name}" 저장소의 ${question === "claude" ? "Claude Code 설정" : "에이전트 설정"}을 신뢰했습니다`, "success");
     return true;
   } catch (err) {
