@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { openPrivateBrowser } from "./private-browser";
+import { showPart } from "./settings-page";
 import { searchList } from "./sidebar-page";
 
 // The browser half of scripts/config-trust-test.py: the question about a
@@ -135,7 +136,7 @@ test("a repository's own config waits for the user's answer, and the answer is g
   await searchList(page, later.name);
   await page.getByRole("button", { name: `${later.name} 메뉴`, exact: true }).click();
   await page.getByRole("menu").getByRole("menuitem", { name: "프로젝트 설정" }).click();
-  const settings = page.getByRole("dialog");
+  const settings = await showPart(page, "승인과 접근");
   await expect(settings.locator('[data-project-trust="trusted"]')).toBeVisible();
   await expect(settings.locator('[data-project-trust="notice"]')).toHaveCount(0);
   await shot(page, "desktop-settings.png");
@@ -169,7 +170,7 @@ test("on a phone the answer is given at registration, and an unanswered Project 
   // Its settings ask the same question; it is left unanswered here.
   await toOverview(page);
   await overviewCard(page, waiting.name).getByTitle("프로젝트 설정").click();
-  const settings = page.getByRole("dialog");
+  const settings = await showPart(page, "승인과 접근");
   await expect(settings.locator('[data-project-trust="notice"]')).toBeVisible();
   await expect(settings.locator('[data-project-trust="trusted"]')).toHaveCount(0);
   await shot(page, "mobile-settings.png");

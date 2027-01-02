@@ -59,9 +59,9 @@ describe("buildProjectMenu", () => {
   });
 
   it("keeps the unregistration block and its reason, and marks it dangerous", () => {
-    const menu = buildProjectMenu(state({ unregisterBlock: "실행 중인 작업이 1개 있습니다" }), actions);
+    const menu = buildProjectMenu(state({ unregisterBlock: "실행 중인 세션이 1개 있습니다" }), actions);
     expect(entry(menu, "unregister").disabled).toBe(true);
-    expect(entry(menu, "unregister").reason).toBe("실행 중인 작업이 1개 있습니다");
+    expect(entry(menu, "unregister").reason).toBe("실행 중인 세션이 1개 있습니다");
     expect(entry(menu, "unregister").danger).toBe(true);
     expect(entry(buildProjectMenu(state(), actions), "unregister").disabled).toBe(false);
   });

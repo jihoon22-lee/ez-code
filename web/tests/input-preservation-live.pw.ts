@@ -120,8 +120,8 @@ test("입력은 IME 조합, 붙여넣기, 실패한 시작과 새로고침에도
 
   await test.step("검색 결과가 도착하는 순간 누른 명령 팔레트 항목도 한 번에 열린다", async () => {
     // The conversation search answers between the press and the release: a
-    // match of another session and the index coverage, both drawn above the
-    // pressed row. A press and a release on different rows is a lost click
+    // match of another session and the index coverage, which is drawn above
+    // the rows. A press and a release on different rows is a lost click
     // (seen on WebKit before), and a row that moved under the pointer opens
     // the wrong session.
     const wanted = await createSession("팔레트 누르는 중 검색 결과");

@@ -57,7 +57,7 @@ export function TaskScheduleDialog({ task, onClose }: { task: ListedTask; onClos
             </Button>
           </div>
         ) : (
-          <p role="status" className="py-6 text-center text-[12.5px] text-faint">
+          <p role="status" className="py-6 text-center text-13 text-faint">
             불러오는 중…
           </p>
         )}
@@ -81,10 +81,10 @@ export function TaskScheduleDialog({ task, onClose }: { task: ListedTask; onClos
       sessions={sessions}
       note={
         same.length > 0 && (
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-border bg-panel2 px-2.5 py-2 text-[12px] text-dim">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-border bg-panel2 px-2.5 py-2 text-12 text-dim">
             <span className="min-w-0 flex-1">이 작업은 이미 예약되어 있습니다: {same.map((sc) => repeatText(sc, daemon, read.now)).join(", ")}</span>
             <Button
-              size="xs"
+              size="24"
               variant="ghost"
               onClick={() => {
                 onClose();

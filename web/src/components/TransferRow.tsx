@@ -18,7 +18,7 @@ export function TransferRow({ item }: { item: TransferApproval }) {
     <div className="flex items-start gap-3 rounded-lg border border-status-input/45 px-4 py-3.5" data-transfer-request={item.id}>
       <div className="min-w-0 flex-1 space-y-0.5">
         <div className="truncate text-12 text-dim">{[project, title].filter(Boolean).join(" · ")}</div>
-        <div className="text-14 font-semibold text-text break-keep [overflow-wrap:anywhere]">{t(key, values)}</div>
+        <div className="text-14 font-semibold text-text [overflow-wrap:anywhere]">{t(key, values)}</div>
         {item.preview && <p className="line-clamp-2 text-13 text-dim [overflow-wrap:anywhere]">{item.preview}</p>}
       </div>
       <Button size="24" variant="ghost" data-open-session={item.session} onClick={() => useUI.getState().openSession(item.session)}>

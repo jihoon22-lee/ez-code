@@ -135,7 +135,7 @@ it("shows the plan, the agents, the commands and the files when opened, and lead
   // One call is what the line says already.
   expect(text).not.toContain("지금 하는 일");
   expect(text).toContain("백그라운드 명령 1npm run dev");
-  expect(text).toContain("이번 작업이 고친 파일 1internal/auth/token.go");
+  expect(text).toContain("이번 실행에서 고친 파일 1internal/auth/token.go");
   const failed = get('[data-progress-agent="call_2"]');
   expect(failed.tagName).toBe("DIV");
   expect(failed.textContent).toBe("검토실패 8초모델 응답 없음");

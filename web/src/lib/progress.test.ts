@@ -139,7 +139,7 @@ describe("what came of it", () => {
     expect(resultText({ state: "done", started: 1000, ended: 361_000, files: 5 })).toBe("파일 5개 변경, 6분 걸림");
     expect(resultText({ state: "done", ended: 5 })).toBe("답변을 마쳤습니다");
     expect(resultText({ state: "done", ended: 5, outcome: "unknown" })).toBe("실행 종료 · 결과 미확인");
-    expect(failureText({ state: "failed", outcome: "cut", note: { level: "error", text: "EOF", at: 1 } })).toBe("Provider가 꺼져 작업이 중단되었습니다");
+    expect(failureText({ state: "failed", outcome: "cut", note: { level: "error", text: "EOF", at: 1 } })).toBe("Provider가 꺼져 실행이 중단되었습니다");
     expect(failureText({ state: "failed", outcome: "failed", note: { level: "error", text: "한도를 넘었습니다", at: 1 } })).toBe("한도를 넘었습니다");
     expect(failureText({ state: "failed", outcome: "failed" })).toBe("실행이 실패했습니다");
   });

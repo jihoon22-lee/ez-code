@@ -299,7 +299,7 @@ if not (workspace / ".git").exists():
         ["git", "-c", "init.templateDir=", "init", "-qb", "main", workspace], check=True
     )
     if not (workspace / "hello.txt").exists():
-        (workspace / "hello.txt").write_text("ez-code 데모 워크스페이스\n")
+        (workspace / "hello.txt").write_text("ez-code 데모 작업 경로\n")
 git_env = {
     "HOME": str(root / "profiles/git-home"),
     "PATH": "/usr/bin:/bin",

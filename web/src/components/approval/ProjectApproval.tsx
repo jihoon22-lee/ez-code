@@ -14,7 +14,7 @@ export function ProjectApproval(props: ApprovalProps) {
   const { t } = useT();
   const project = useAppStore((s) => s.projects.find((p) => p.id === item.project));
   const source = project?.name ?? item.project;
-  const openSettings = useUI((s) => s.setProjectSettingsId);
+  const openSettings = useUI((s) => s.openProjectSettings);
   const targets = (item.boundaryTargets ?? []).map((p) => p.name);
   const quoted = targets.map((name) => t("approval.quoted", { name })).join(", ");
   const remembers = item.decisions.includes("access");

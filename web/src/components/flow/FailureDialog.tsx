@@ -54,16 +54,16 @@ export function FailureDialog({ workspace, failed: now, session = "", onClose }:
       ) : (
         <form className="space-y-3.5" {...sentBy(() => void give())}>
           {typed.note}
-          <p className="text-[12.5px] text-dim">
+          <p className="text-13 text-dim">
             아직 보내지 않았습니다. {data && (data.log ? `${words.said} ${data.cut ? "길어서 끝부분만 넣었습니다. " : ""}비밀 값이나 엉뚱한 지시가 없는지 확인하고 보내세요.` : words.none)}
           </p>
           <Field label="보낼 메시지">
-            <TextArea rows={14} value={text} disabled={busy} spellCheck={false} className="font-mono text-[12px]" onChange={(e) => typed.type({ text: e.target.value })} />
+            <TextArea rows={14} value={text} disabled={busy} spellCheck={false} className="font-mono" onChange={(e) => typed.type({ text: e.target.value })} />
           </Field>
           <SessionChoice workspace={workspace} value={to} onChange={setTo} />
           <FormError>{error}</FormError>
           <DialogActions>
-            <span className="mr-auto text-[12px] text-faint pointer-coarse:hidden">{shortcutLabel("Enter")}로 보내기</span>
+            <span className="mr-auto text-12 text-faint pointer-coarse:hidden">{shortcutLabel("Enter")}로 보내기</span>
             <Button variant="ghost" disabled={busy} onClick={onClose}>
               취소
             </Button>

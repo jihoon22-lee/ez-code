@@ -4,7 +4,7 @@ import { memo, useEffect, useRef, type ReactNode } from "react";
 import { MessageSquare, Minus, Plus } from "lucide-react";
 import type { DiffSide } from "../../../lib/review-comments";
 import { cn } from "../../../lib/utils";
-import { IconButton } from "../../../ui/primitives";
+import { Button, IconButton } from "../../../ui/primitives";
 import type { Staging } from "./use-staging";
 
 export interface ReviewFile {
@@ -31,7 +31,7 @@ export function FileList({ files, current, counts, onSelect, staging }: FileList
     if (!list.length) return null;
     return (
       <section aria-label={title}>
-        <div className="flex min-h-7 items-center justify-between gap-2 px-2 text-[12px] font-semibold text-dim">
+        <div className="flex min-h-24px items-center justify-between gap-2 px-2 text-12 font-semibold text-dim touch:min-h-[44px]">
           <h3>
             {title} <span className="tabular-nums">{list.length}</span>
           </h3>
@@ -54,15 +54,15 @@ export function FileList({ files, current, counts, onSelect, staging }: FileList
     );
   };
   const all = (action: "stage" | "unstage", label: string) => (
-    <button type="button" disabled={staging.busy} onClick={() => staging.stageAll(action)} className="touch-hit cursor-pointer font-medium text-accent hover:underline disabled:cursor-not-allowed disabled:opacity-45">
+    <Button variant="ghost" size="24" className="-mr-1" disabled={staging.busy} onClick={() => staging.stageAll(action)}>
       {label}
-    </button>
+    </Button>
   );
   return (
     <div className="space-y-3">
       {group("base", "바뀐 파일")}
-      {group("staged", "스테이지됨", all("unstage", "모두 해제"))}
-      {group("unstaged", "변경된 파일", all("stage", "모두 스테이지"))}
+      {group("staged", "스테이징됨", all("unstage", "모두 해제"))}
+      {group("unstaged", "변경됨", all("stage", "모두 스테이징"))}
     </div>
   );
 }
@@ -85,13 +85,13 @@ const FileRow = memo(function FileRow({ file, active, comments, onSelect, onStag
     if (active) row.current?.scrollIntoView({ block: "nearest" });
   }, [active]);
   return (
-    <li ref={row} className={cn("flex items-center rounded-md pr-1 text-[12px] [contain-intrinsic-size:auto_28px] [content-visibility:auto]", active ? "bg-accent/15" : "hover:bg-panel2")}>
+    <li ref={row} className={cn("flex items-center rounded-md pr-1 text-12 [contain-intrinsic-size:auto_28px] [content-visibility:auto] touch:[contain-intrinsic-size:auto_44px]", active ? "bg-accent/15" : "hover:bg-panel2")}>
       <button
         type="button"
         title={path}
         aria-current={active || undefined}
         onClick={() => onSelect(file)}
-        className="flex min-h-7 min-w-0 flex-1 cursor-pointer items-center gap-1.5 px-2 text-left pointer-coarse:min-h-11 -outline-offset-2"
+        className="flex min-h-[28px] min-w-0 flex-1 cursor-pointer items-center gap-1.5 px-2 text-left touch:min-h-[44px] -outline-offset-2"
       >
         <span className={cn("max-w-full truncate font-mono", active ? "text-text" : "text-dim")}>{path.slice(cut)}</span>
         <span className="min-w-0 flex-1 truncate font-mono text-faint">{path.slice(0, Math.max(0, cut - 1))}</span>
@@ -112,10 +112,11 @@ const FileRow = memo(function FileRow({ file, active, comments, onSelect, onStag
       {onStage && (
         <IconButton
           disabled={busy}
-          aria-label={`${path} ${side === "staged" ? "스테이징 해제" : "스테이지"}`}
-          title={side === "staged" ? "스테이징 해제" : "파일 스테이지"}
+          aria-label={`${path} ${side === "staged" ? "스테이징 해제" : "스테이징"}`}
+          title={side === "staged" ? "스테이징 해제" : "스테이징"}
           onClick={() => onStage(path, side === "staged" ? "unstage" : "stage")}
-          className="h-6 w-6"
+          size="24"
+          className="touch:w-[44px]"
         >
           {side === "staged" ? <Minus size={12} /> : <Plus size={12} />}
         </IconButton>

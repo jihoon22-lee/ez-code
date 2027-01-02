@@ -978,7 +978,7 @@ func (s *State) checkpointRoutes(mux *http.ServeMux) {
 			return
 		}
 		if busy {
-			http.Error(w, "이 작업 경로에서 실행 중인 작업을 중단한 뒤 복원하세요.", http.StatusConflict)
+			http.Error(w, "이 작업 경로에서 실행 중인 세션을 중단한 뒤 복원하세요.", http.StatusConflict)
 			return
 		}
 
@@ -1003,7 +1003,7 @@ func (s *State) checkpointRoutes(mux *http.ServeMux) {
 			return
 		}
 		if dir == "" {
-			http.Error(w, "워크스페이스 경로를 찾을 수 없습니다.", http.StatusConflict)
+			http.Error(w, "작업 경로를 찾을 수 없습니다.", http.StatusConflict)
 			return
 		}
 		for _, item := range known {

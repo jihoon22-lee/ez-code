@@ -80,7 +80,7 @@ function Editor({ project, id, onClose }: { project: string; id: string; onClose
   let main: ReactNode;
   if (!readable) {
     main = !problem ? (
-      <p role="status" className="py-16 text-center text-[12.5px] text-faint">
+      <p role="status" className="py-16 text-center text-13 text-faint">
         메모를 불러오는 중…
       </p>
     ) : gone ? (
@@ -113,7 +113,7 @@ function Editor({ project, id, onClose }: { project: string; id: string; onClose
               e.preventDefault();
               if (writing) bodyRef.current?.focus();
             }}
-            className="block w-full resize-none field-sizing-content bg-transparent text-[17px] leading-[1.4] font-semibold text-text placeholder:text-faint placeholder:font-normal outline-none rounded-md -mx-2 px-2 py-1 box-content hover:bg-panel2/60 focus:bg-panel2/60"
+            className="block w-full resize-none field-sizing-content bg-transparent text-16 leading-[1.4] font-semibold text-text placeholder:text-faint placeholder:font-normal outline-none rounded-md -mx-2 px-2 py-1 box-content hover:bg-panel2/60 focus:bg-panel2/60"
           />
           {note && <Writers note={note} />}
         </div>
@@ -121,7 +121,7 @@ function Editor({ project, id, onClose }: { project: string; id: string; onClose
         {problem && !gone && (
           <Notice
             action={
-              <Button size="xs" onClick={editor.retry}>
+              <Button size="24" onClick={editor.retry}>
                 다시 시도
               </Button>
             }
@@ -158,11 +158,11 @@ function Editor({ project, id, onClose }: { project: string; id: string; onClose
               placeholder="내용 (Markdown)"
               value={body}
               onChange={(e) => editor.type("body", e.target.value)}
-              className="mt-1.5 block w-full min-h-[45vh] resize-y field-sizing-content rounded-lg border border-border bg-bg px-3 py-2.5 text-[13.5px] leading-[1.65] text-text placeholder:text-faint outline-none focus:border-accent transition-colors"
+              className="mt-1.5 block w-full min-h-[45vh] resize-y field-sizing-content rounded-lg border border-border bg-bg px-3 py-2.5 text-14 leading-[1.65] text-text placeholder:text-faint outline-none focus:border-accent transition-colors"
             />
           ) : (
             <div className="mt-1.5 min-h-24 min-w-0 break-words">
-              {body.trim() ? <MarkdownChunk text={body} workspaceId={at?.workspaces[0]?.id ?? ""} /> : <p className="py-2 text-[12.5px] text-faint">내용이 없습니다.</p>}
+              {body.trim() ? <MarkdownChunk text={body} workspaceId={at?.workspaces[0]?.id ?? ""} /> : <p className="py-2 text-13 text-faint">내용이 없습니다.</p>}
             </div>
           )}
         </div>
@@ -183,7 +183,7 @@ function Editor({ project, id, onClose }: { project: string; id: string; onClose
             ))}
           </Select>
         ) : (
-          <span title={at?.name} className="min-w-0 truncate text-[12.5px] text-dim">
+          <span title={at?.name} className="min-w-0 truncate text-13 text-dim">
             {at?.name}
           </span>
         )}
@@ -193,7 +193,7 @@ function Editor({ project, id, onClose }: { project: string; id: string; onClose
             <Button
               variant="ghost"
               size="24"
-              className={cn("touch-hit", APART)}
+              className={APART}
               aria-label="이 메모로 세션 시작"
               title="이 메모로 세션 시작"
               onClick={() => startFrom(project, "", promptOfNote(title, body, Boolean(note.pinned) && !draft))}
@@ -226,7 +226,7 @@ function Writers({ note }: { note: NonNullable<ReturnType<typeof useNoteEditor>[
   const last = lastWriting(note);
   const who = (actor: string) => (actor === "user" ? "나" : "에이전트");
   return (
-    <p className="text-[12px] text-dim">
+    <p className="text-12 text-dim">
       <span className="whitespace-nowrap">
         {who(note.author)} <Ago at={note.created} /> 작성
       </span>
@@ -250,7 +250,7 @@ function Mode({ on, onClick, children }: { on: boolean; onClick: () => void; chi
       type="button"
       aria-pressed={on}
       onClick={onClick}
-      className={cn("touch-hit h-7 px-2.5 rounded-md text-[12.5px] cursor-pointer transition-colors", on ? "bg-panel3 text-text font-medium" : "text-dim hover:text-text hover:bg-panel2")}
+      className={cn("touch-hit h-24px px-2.5 rounded-md text-13 cursor-pointer transition-colors", on ? "bg-panel3 text-text font-medium" : "text-dim hover:text-text hover:bg-panel2")}
     >
       {children}
     </button>
@@ -261,9 +261,9 @@ function Mode({ on, onClick, children }: { on: boolean; onClick: () => void; chi
 function Unsaved({ editor, cameBack }: { editor: ReturnType<typeof useNoteEditor>; cameBack: boolean }) {
   if (!editor.draft && !editor.thrown) return null;
   return (
-    <p role="status" className="ml-auto flex items-center gap-1 min-w-0 text-[12px] text-dim">
+    <p role="status" className="ml-auto flex items-center gap-1 min-w-0 text-12 text-dim">
       <span className="truncate">{editor.draft ? (cameBack ? "지난번에 저장하지 않은 글입니다" : "저장하지 않음") : "글을 버렸습니다"}</span>
-      <Button variant="ghost" size="xs" className="touch-hit shrink-0" onClick={editor.draft ? editor.throwAway : editor.takeBack}>
+      <Button variant="ghost" size="24" className="shrink-0" onClick={editor.draft ? editor.throwAway : editor.takeBack}>
         {editor.draft ? "버리기" : "되돌리기"}
       </Button>
     </p>
@@ -272,7 +272,7 @@ function Unsaved({ editor, cameBack }: { editor: ReturnType<typeof useNoteEditor
 
 function Notice({ tone = "warning", action, children }: { tone?: "warning" | "danger"; action?: ReactNode; children: ReactNode }) {
   return (
-    <div role="alert" className={cn("flex items-center gap-3 rounded-lg border px-3 py-2 text-[12.5px] break-words", tone === "danger" ? "border-danger/40 bg-danger/8 text-danger" : "border-warning/40 bg-warning/8 text-text")}>
+    <div role="alert" className={cn("flex items-center gap-3 rounded-lg border px-3 py-2 text-13 break-words", tone === "danger" ? "border-danger/40 bg-danger/8 text-danger" : "border-warning/40 bg-warning/8 text-text")}>
       <span className="flex-1 min-w-0">{children}</span>
       {action}
     </div>

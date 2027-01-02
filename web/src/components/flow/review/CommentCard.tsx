@@ -25,16 +25,16 @@ export function CommentCard({ comment, lost }: { comment: ReviewComment; lost?: 
     toast("코멘트를 지웠습니다", "info", undefined, { label: "되돌리기", run: () => keepComment(workspace, comment) });
   }
   return (
-    <article ref={card} tabIndex={-1} data-comment={id} aria-label={`${label} 코멘트`} className="rounded-md border border-border2 bg-panel px-3 py-2 font-sans text-[13px]">
-      <div className="flex items-center gap-1">
-        <span className="min-w-0 flex-1 text-[12px] text-dim">
+    <article ref={card} tabIndex={-1} data-comment={id} aria-label={`${label} 코멘트`} className="rounded-md border border-border2 bg-panel px-3 py-2 font-sans text-13">
+      <div className="flex items-center gap-1 touch:gap-6">
+        <span className="min-w-0 flex-1 text-12 text-dim">
           {label}
           {lost && <span className="text-warning"> {lost}</span>}
         </span>
-        <IconButton aria-label="코멘트 편집" title="편집" className="h-6 w-6" onClick={() => openComment(workspace, { id, path, from, at }, text)}>
+        <IconButton aria-label="코멘트 편집" title="편집" size="24" onClick={() => openComment(workspace, { id, path, from, at }, text)}>
           <Pencil size={13} />
         </IconButton>
-        <IconButton aria-label="코멘트 삭제" title="삭제" className="h-6 w-6" onClick={remove}>
+        <IconButton aria-label="코멘트 삭제" title="삭제" size="24" danger onClick={remove}>
           <Trash2 size={13} />
         </IconButton>
       </div>
@@ -49,7 +49,7 @@ const SHOWN = 4;
 /** What the lines of a comment were. */
 export function LostLines({ lines }: { lines: readonly string[] }) {
   return (
-    <pre className="my-1 overflow-x-auto rounded bg-bg px-2 py-1 text-[12px] text-dim [tab-size:4]">
+    <pre className="my-1 overflow-x-auto rounded bg-bg px-2 py-1 text-12 text-dim [tab-size:4]">
       {lines.slice(0, SHOWN).join("\n")}
       {lines.length > SHOWN && `\n… ${lines.length - SHOWN}줄 더`}
     </pre>

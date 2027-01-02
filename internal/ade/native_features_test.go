@@ -1103,7 +1103,7 @@ func TestAnUnreadableShellListIsUnknownWork(t *testing.T) {
 	defer native.Close()
 	h := newFeatureHarness(t, "2.4.3", "ses_1", native.URL, native.Client())
 	impacts := h.s.impact(context.Background(), h.p)
-	if len(impacts) != 1 || impacts[0].Reason != "작업 상태 확인 불가" {
+	if len(impacts) != 1 || impacts[0].Reason != "실행 상태 확인 불가" {
 		t.Fatalf("impact = %+v", impacts)
 	}
 	if held := attentionImpact(impacts); len(held) != 1 {
@@ -1123,7 +1123,7 @@ func TestUnregisterWaitsForRunningCommands(t *testing.T) {
 		{"command without a session in a subdirectory", "running", "", "src/app", http.StatusConflict, "명령 실행 중: sleep 45; echo bg-done"},
 		{"command of another folder", "running", "", "/elsewhere", http.StatusNoContent, ""},
 		{"command of a session not listed here, elsewhere", "running", "ses_other", "/elsewhere", http.StatusNoContent, ""},
-		{"shell list unavailable", "unavailable", "native-id", "", http.StatusConflict, "작업 상태를 확인한 후 다시 시도하세요."},
+		{"shell list unavailable", "unavailable", "native-id", "", http.StatusConflict, "실행 상태를 확인한 후 다시 시도하세요."},
 		{"finished command", "exited", "native-id", "", http.StatusNoContent, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

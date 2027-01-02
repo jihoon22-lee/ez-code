@@ -2,12 +2,13 @@
 import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { componentFixture, input, pending, project, provider, session, type Call } from "../../tests/component-fixture";
-import { BOUNDARY_TERMS as text, grantsPath, PROJECT_GRANTS_FEATURE, projectAccessPath, PROJECT_SCOPE_FEATURE, SAVED_GRANTS_PATH, transfersPath } from "../lib/project-boundary";
+import { BOUNDARY_TERMS as text, grantsPath, PROJECT_GRANTS_FEATURE, projectAccessPath, PROJECT_SCOPE_FEATURE, SAVED_GRANTS_PATH, savedAnswersPath, transfersPath } from "../lib/project-boundary";
 import { connectEventStream, disconnectEventStream, useAppStore } from "../store/app-store";
 import { useUI } from "../store/ui-store";
 import { AttentionModal } from "./modals/AttentionModal";
 import { useToasts } from "../store/toast-store";
-import { ProjectBoundarySection, ProjectScopeLine, ProviderPathChecks, ReferencePicker, SavedGrantRows, useSessionGrants } from "./ProjectBoundary";
+import { ProjectScopeLine, ProviderPathChecks, ReferencePicker, SavedGrantRows, useSessionGrants } from "./ProjectBoundary";
+import { ProjectPermissions } from "./settings/ProjectPermissions";
 import { SessionTransfers } from "./TransferPrompt";
 
 const other = {
@@ -33,27 +34,6 @@ function Grants({ of }: { of: string }) {
 beforeEach(() => {
   useAppStore.setState({ projects: [project, other], features: [PROJECT_SCOPE_FEATURE], sessions: [session, second, { ...second, key: "review", readOnlyReview: true }] });
   response = () => ({});
-});
-
-it("distinguishes a disabled hook from a fallback and a workspace awaiting its first turn", async () => {
-  const external = { ...provider, id: "operator", name: "External", pluginPolicy: "disabled" };
-  useAppStore.setState({
-    providers: [external, { ...provider, capabilities: { ...provider.capabilities, projectScope: "applied" } }],
-  });
-  response = ({ url }) => url === projectAccessPath(project.id) ? { ...access, checks: [
-    { provider: provider.id, active: 1, basic: 0, pending: 1 },
-    { provider: external.id, active: 0, basic: 2, pending: 0 },
-    { provider: "removed", active: 4, basic: 0, pending: 0 },
-  ] } : {};
-  await render(<ProjectBoundarySection project={project} />);
-  const panel = get('[data-boundary="checks"]');
-  expect(panel.textContent).toContain("Local · 정밀 검사 1곳 · 첫 실행 때 확인 1곳");
-  expect(panel.textContent).toContain("External · 기본 검사 2곳");
-  expect(panel.textContent).not.toContain("4곳");
-  expect(panel.textContent).toContain("프로젝트 경계 검사만 켜기");
-  act(() => useAppStore.setState({ providers: [{ ...external, boundaryPlugin: true }, provider] }));
-  expect(panel.textContent).toContain("명령에 적힌 글자로만");
-  expect(panel.textContent).not.toContain("프로젝트 경계 검사만 켜기");
 });
 
 it("never restores a previous session's grants when they are read late", async () => {
@@ -86,15 +66,16 @@ it("lists the grants of this session and its agents, and says when none is left"
   expect(button("허용 0")).toBeTruthy();
 });
 
-it("filters saved entries by both project and provider and leaves failed revocations visible", async () => {
+it("lists the saved entries of its Provider with their project, and leaves failed revocations visible", async () => {
   const saved = { id: "item", provider: provider.id, project: project.id, action: "read", resource: "notes", opens: [other.name], found: Date.now() };
   response = ({ method }) => method === "DELETE" ? new Response("다시", { status: 503 }) : {
-    open: [saved, { ...saved, id: "wrong", provider: "missing" }, { ...saved, id: "other", project: "else" }],
-    removed: [{ ...saved, id: "old", removed: Date.now() }],
+    open: [saved, { ...saved, id: "wrong", provider: "missing" }],
+    removed: [{ ...saved, id: "old", resource: "taken away", removed: Date.now() }],
   };
-  await render(<SavedGrantRows project={project.id} provider={provider.id} />);
+  await render(<SavedGrantRows provider={provider.id} />);
   expect(document.querySelectorAll('[data-boundary="saved-revoke"]')).toHaveLength(1);
-  expect(document.body.textContent).toContain(text.savedRemovedTitle);
+  expect(document.body.textContent).toContain(`notes묻지 않고 여는 다른 프로젝트: ‘${other.name}’${project.name}`);
+  expect(document.body.textContent).not.toContain("taken away");
   await click(get('[data-boundary="saved-revoke"]'));
   expect(writes()[0]).toMatchObject({ method: "DELETE", url: SAVED_GRANTS_PATH + "/" + provider.id + "/item" });
   expect(useToasts.getState().items.at(-1)?.title).toBe(text.savedRevokeFailed);
@@ -148,14 +129,17 @@ it("refreshes only affected ledgers on a session, root-session, project or provi
     constructor() { super(); stream = this; }
     close() { this.readyState = 2; }
   });
-  response = ({ url }) => url === grantsPath(session.key) ? { session: "parent", grants: [grant] } : url === projectAccessPath(project.id) ? access : {};
+  const saved = savedAnswersPath(project.id);
+  response = ({ url }) => url === grantsPath(session.key) ? { session: "parent", grants: [grant] }
+    : url === projectAccessPath(project.id) ? access
+    : url === saved ? { saved: [], removed: [], unread: [] } : {};
   useAppStore.setState({ features: [PROJECT_SCOPE_FEATURE, PROJECT_GRANTS_FEATURE] });
   connectEventStream([session.key]);
   try {
     await render(<>
       <Grants of={session.key} />
       <SessionTransfers session={session} onCancel={vi.fn()} />
-      <ProjectBoundarySection project={project} />
+      <ProjectPermissions project={project} questions={[]} />
     </>);
     const publish = async (info: object) => {
       const before = calls.length;
@@ -169,7 +153,7 @@ it("refreshes only affected ledgers on a session, root-session, project or provi
       .toEqual([projectAccessPath(project.id), transfersPath(session.key), grantsPath(session.key)]);
     expect(await publish({ project: other.id })).toEqual([]);
     expect(await publish({ project: project.id })).toEqual([projectAccessPath(project.id)]);
-    expect(await publish({ provider: provider.id })).toEqual([SAVED_GRANTS_PATH]);
+    expect(await publish({ provider: provider.id })).toEqual([saved]);
   } finally {
     disconnectEventStream();
   }
@@ -177,7 +161,7 @@ it("refreshes only affected ledgers on a session, root-session, project or provi
 
 it("distinguishes a saved grant read error from an empty list", async () => {
   response = () => new Response("확인 실패", { status: 503 });
-  await render(<SavedGrantRows project={project.id} />);
+  await render(<SavedGrantRows provider={provider.id} />);
   expect(document.body.textContent).toContain(text.savedReadFailed);
   expect(writes()).toEqual([]);
 });
@@ -258,15 +242,15 @@ it("separates an unpinned distribution from its active plugin and does not infer
   expect(document.body.textContent).toContain("대상 외");
   await click("작업 경로별 경계 검사");
   expect(document.body.textContent).toContain("정밀 검사/fixture");
-  await render(<ProjectBoundarySection project={project} />);
-  expect(document.body.textContent).toContain("배포 파일 자동 검증 대상 외");
-  expect(document.body.textContent).toContain("정밀 검사 1곳");
   await act(async () => useAppStore.setState({ projects: [{ ...project, workspaces: [...project.workspaces, ...other.workspaces] }] }));
   expect(document.body.textContent).toContain("상태 확인 필요/old");
   await render(<ProjectScopeLine provider={provider} />);
   expect(document.querySelector("[data-scope]")).toBeNull();
   expect(writes()).toEqual([]);
 });
+
+/** One of what was picked so far; pressed, it is let go. */
+const chosen = (name: string) => Array.from(document.querySelectorAll<HTMLElement>('button[title="선택에서 빼기"]')).find((b) => b.textContent?.trim().endsWith(name))!;
 
 it("retains a multi-selection across search tabs and allows individual removals", async () => {
   vi.useFakeTimers();
@@ -280,7 +264,7 @@ it("retains a multi-selection across search tabs and allows individual removals"
   await click(text.pickerSessions);
   await click(Array.from(document.querySelectorAll("button")).find((e) => e.textContent?.includes(second.title))!);
   expect(document.body.textContent).toContain("선택한 2개 추가");
-  await click(Array.from(document.querySelectorAll("button")).find((e) => e.textContent?.endsWith("one.ts ×"))!);
+  await click(chosen("one.ts"));
   await click("선택한 1개 추가");
   expect(pick).toHaveBeenCalledTimes(1);
   expect(pick).toHaveBeenCalledWith(expect.objectContaining({ kind: "session", value: second.key }));
@@ -343,7 +327,7 @@ it("counts a slash command with mixed files and sessions, releasing a slot immed
   await click(text.pickerSessions);
   const result = () => Array.from(document.querySelectorAll("button")).find((e) => e.textContent?.includes(second.title))!;
   expect(result().disabled).toBe(true);
-  await click(Array.from(document.querySelectorAll("button")).find((e) => e.textContent?.endsWith("one.ts ×"))!);
+  await click(chosen("one.ts"));
   expect(result().disabled).toBe(false);
   await click(result());
   await click("선택한 1개 추가");

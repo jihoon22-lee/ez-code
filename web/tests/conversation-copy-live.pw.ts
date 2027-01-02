@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { touchArea } from "./hit-overlaps";
 import { openPrivateBrowser, registeredProviders } from "./private-browser";
 import { focusEntry, menuEntry, openSessionMenu, sessionMenu } from "./session-page";
 
@@ -342,12 +343,12 @@ for (const colorScheme of ["dark", "light"] as const) {
       expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
 
       const big = async (target: Locator) => {
-        const box = (await target.boundingBox())!;
-        expect(box, await target.evaluate((el) => el.outerHTML.slice(0, 120))).toBeTruthy();
-        expect(box.height).toBeGreaterThanOrEqual(36);
-        expect(box.width).toBeGreaterThanOrEqual(36);
-        expect(box.x).toBeGreaterThanOrEqual(0);
-        expect(box.x + box.width).toBeLessThanOrEqual(390);
+        const area = await touchArea(target);
+        const what = await target.evaluate((el) => el.outerHTML.slice(0, 120));
+        expect(area.height, what).toBeGreaterThanOrEqual(43.5);
+        expect(area.width, what).toBeGreaterThanOrEqual(43.5);
+        expect(area.left, what).toBeGreaterThanOrEqual(0);
+        expect(area.right, what).toBeLessThanOrEqual(390);
       };
       // Every rendered turn has one button, and its menu says and does the rest.
       const menus = pane.locator("article[data-turn-key] [data-turn-menu]");

@@ -26,7 +26,7 @@ it("registers a CLI that speaks ACP with its arguments, one a line, and keeps th
   await click("Provider 추가");
   await pick("acp");
   // It runs as the user's own CLI: there is no profile, no config file and no to-do switch to choose.
-  expect(dialog().textContent).not.toMatch(/프로필 방식|opencode\.json|할 일 도구|프로젝트 설정/);
+  expect(dialog().textContent).not.toMatch(/프로필 방식|opencode\.json|할 일 도구|저장소의 설정/);
   await input(field("Provider ID"), "gemini");
   await input(field("실행 파일"), "/usr/local/bin/gemini");
   await input(field("실행 인자"), "--acp\n\n  two words \n");

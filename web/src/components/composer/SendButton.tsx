@@ -58,7 +58,7 @@ export function SendButton({ busy, mode, noSteering, disabled, onMode, onSend }:
     };
   });
   return (
-    <div className="flex shrink-0 min-w-[76px] max-md:min-w-[90px] pointer-coarse:min-w-[90px]">
+    <div className="flex shrink-0 min-w-[76px] touch:min-w-[90px]">
       <button
         type="button"
         disabled={disabled}
@@ -85,7 +85,7 @@ export function SendButton({ busy, mode, noSteering, disabled, onMode, onSend }:
               aria-label={`보내는 방식: ${label}`}
               title="보내는 방식"
               className={cn(
-                "touch-hit h-32px w-8 max-md:w-[44px] pointer-coarse:w-[44px] shrink-0 inline-flex items-center justify-center rounded-r-md border border-l-0 cursor-pointer",
+                "touch-hit h-32px w-8 touch:w-[44px] shrink-0 inline-flex items-center justify-center rounded-r-md border border-l-0 cursor-pointer",
                 look,
                 disabled ? "hover:text-text hover:bg-panel2 data-[state=open]:bg-panel2" : "hover:opacity-90",
               )}

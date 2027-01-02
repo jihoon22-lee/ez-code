@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Trash2 } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import { CLAUDE_CODE, CODEX } from "../../lib/provider-protocols";
-import { Button, Input, Select } from "../../ui/primitives";
+import { Button, IconButton, Input, Select } from "../../ui/primitives";
 
 const xdg = ["XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"];
 const agent = "PI_CODING_AGENT_DIR";
@@ -54,8 +54,8 @@ export function ProviderPaths({ input, onChange }: {
   }
 
   return (
-    <details className="rounded-lg border border-border bg-panel2/40 text-[12px]">
-      <summary className="cursor-pointer px-3 py-2.5 font-medium text-text">
+    <details className="rounded-lg border border-border bg-panel2/40 text-12">
+      <summary className="cursor-pointer px-3 py-2.5 touch:py-[13px] font-medium text-text">
         실행 환경 변수 {Object.keys(env).length > 0 && <span className="text-accent">· {Object.keys(env).length}개</span>}
       </summary>
       <div className="px-3 pb-3 space-y-2.5">
@@ -74,11 +74,11 @@ export function ProviderPaths({ input, onChange }: {
               <Input id={name} className="min-w-0 font-mono" value={value} required
                 placeholder={name === "OPENCODE_DB" ? "/data/$USER/opencode.db" : "/data/$USER/work"}
                 onChange={(e) => onChange({ ...env, [name]: e.target.value })} />
-              <Button variant="ghost" aria-label={name + " 삭제"} onClick={() => {
+              <IconButton danger aria-label={name + " 삭제"} onClick={() => {
                 const next = { ...env };
                 delete next[name];
                 onChange(next);
-              }}><Trash2 size={14} /></Button>
+              }}><Trash2 size={14} /></IconButton>
             </div>
           </div>
         ))}
@@ -95,11 +95,11 @@ export function ProviderPaths({ input, onChange }: {
         <div aria-live="polite">
           {current?.error && <p role="alert" className="text-danger">{current.error}</p>}
           {current?.value && (
-            <div className="rounded-md bg-panel border border-border p-2 space-y-1">
+            <div className="space-y-1">
               <div className="text-dim">{current.value.exists ? "기존 저장소" : "새 저장소"}</div>
               <div className="font-mono text-text break-all">{current.value.sessionPath}</div>
               {protocol === "v2" && input.management === "external" && current.value.exists && !env.OPENCODE_DB &&
-                <Button size="xs" onClick={() => onChange({ ...env, OPENCODE_DB: current.value!.sessionPath })}>이 DB 사용</Button>}
+                <Button size="24" onClick={() => onChange({ ...env, OPENCODE_DB: current.value!.sessionPath })}>이 DB 사용</Button>}
             </div>
           )}
         </div>

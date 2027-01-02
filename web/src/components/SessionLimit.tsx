@@ -30,7 +30,7 @@ export function LimitLine({ sessionKey, summary }: { sessionKey: string; summary
   const planned = summary.wait?.kind === "limit" ? summary.wait.until : undefined;
   const over = useTimeText((now) => (summary.limit <= now ? "over" : "")) !== "";
   return (
-    <div data-session-limit className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-1.5 py-1.5">
+    <div data-session-limit className="flex flex-wrap items-center gap-x-3 gap-y-1.5 touch:gap-y-[12px] px-1.5 py-1.5">
       <span className="flex min-w-0 flex-1 basis-56 items-center gap-2 text-text">
         <CalendarClock size={13} aria-hidden className="shrink-0 text-dim" />
         <span className="min-w-0 break-words">
@@ -40,11 +40,11 @@ export function LimitLine({ sessionKey, summary }: { sessionKey: string; summary
       <span className="flex items-center gap-3">
         <AutoResume sessionKey={sessionKey} />
         {planned ? (
-          <Button size="xs" className="touch-hit" disabled={busy || !data?.schedule} onClick={() => run("예약을 취소하지 못했습니다", () => cancelResume(sessionKey, data!.schedule!))}>
+          <Button size="24" disabled={busy || !data?.schedule} onClick={() => run("예약을 취소하지 못했습니다", () => cancelResume(sessionKey, data!.schedule!))}>
             취소
           </Button>
         ) : (
-          <Button size="xs" className="touch-hit" disabled={busy} onClick={() => run("이어가기를 예약하지 못했습니다", () => resumeAfterLimit(sessionKey))}>
+          <Button size="24" disabled={busy} onClick={() => run("이어가기를 예약하지 못했습니다", () => resumeAfterLimit(sessionKey))}>
             {over ? "이어가기" : "풀리면 이어가기"}
           </Button>
         )}
@@ -58,7 +58,7 @@ function AutoResume({ sessionKey }: { sessionKey: string }) {
   const [busy, run] = useStep();
   if (!data) return null;
   return (
-    <label className="flex cursor-pointer items-center gap-1.5 text-dim">
+    <label className="flex touch:min-h-[44px] cursor-pointer items-center gap-1.5 text-dim">
       <input
         type="checkbox"
         checked={data.auto}

@@ -1,7 +1,8 @@
 import type { Provider, ProviderCompatibility, ProviderFeatureStatus } from "./types";
 
 export interface DistributionNotice {
-  tone: "ok" | "info" | "warn";
+  /** The tone of the badge that says it. */
+  tone: "ok" | "neutral" | "warn";
   /** One short status badge label for the Provider's card. */
   label: string;
   /** Compact feature count summary (e.g. "기능 9/10 · 1개 제한") when compatibility report is present. */
@@ -169,12 +170,12 @@ export function formatSupportRange(
 }
 
 /** Human-readable explanation of the Provider's security boundary trust state. */
-export function securityTrustSummary(c: ProviderCompatibility): { tone: "ok" | "info" | "warn"; text: string } {
+export function securityTrustSummary(c: ProviderCompatibility): { tone: "ok" | "neutral" | "warn"; text: string } {
   if (c.securityTrustMode === "official_hash") {
     return { tone: "ok", text: "공식 배포 파일로 보안 경계가 자동 신뢰됩니다." };
   }
   if (c.securityTrustMode === "user_trust") {
-    return { tone: "info", text: "사용자 옵트인으로 신뢰 중입니다. 같은 지원 메이저 내 업데이트에서 유지됩니다." };
+    return { tone: "neutral", text: "사용자 옵트인으로 신뢰 중입니다. 같은 지원 메이저 내 업데이트에서 유지됩니다." };
   }
   if (c.trustRevoked) {
     return {
@@ -183,7 +184,7 @@ export function securityTrustSummary(c: ProviderCompatibility): { tone: "ok" | "
     };
   }
   return {
-    tone: "info",
+    tone: "neutral",
     text: "배포 파일의 공식 해시가 확인되지 않아 읽기 전용 리뷰는 꺼져 있습니다. 경계 플러그인 동작은 작업 경로별로 확인할 수 있습니다.",
   };
 }
@@ -237,17 +238,17 @@ function compatibilityNotice(c: ProviderCompatibility): DistributionNotice {
   if (c.tier === "compatible_newer") {
     const latest = c.latestVerified ? `최신 검증 버전(${c.latestVerified})보다 높은 ` : "";
     const detail = `${latest}같은 메이저 버전이며 확인된 기능을 자동으로 켰습니다.${c.trustRevoked ? ` ${c.trustRevokedReason ?? ""}` : ""}`.trim();
-    return { tone: "info", label: "호환 확인 · 최신", summary, detail };
+    return { tone: "neutral", label: "호환 확인 · 최신", summary, detail };
   }
 
   if (c.tier === "verified_range") {
     const rangeNote = rangeText ? `지원 구간(${rangeText}) 안의 버전이며 ` : "";
     const detail = `${rangeNote}실제 계약·프로브로 확인된 기능을 자동으로 켰습니다.${c.trustRevoked ? ` ${c.trustRevokedReason ?? ""}` : ""}`.trim();
-    return { tone: "info", label: "지원됨 · 검증 구간", summary, detail };
+    return { tone: "neutral", label: "지원됨 · 검증 구간", summary, detail };
   }
 
   return {
-    tone: "info",
+    tone: "neutral",
     label: compatTierLabel(c.tier),
     summary,
     detail: "실행 시점에 CLI가 광고한 기능을 기준으로 동작합니다.",
@@ -274,14 +275,14 @@ export function distributionNotice(
   const running = p.lifecycle === "running";
   if (d.treatAs && running && d.applied === d.treatAs) {
     return {
-      tone: "info",
+      tone: "neutral",
       label: `${versionWith(d.applied)} 같게 취급`,
       detail: `공식 배포 파일이 아니지만 API가 ${d.applied}에서 쓰는 것을 모두 갖추고 있어 대화 압축과 백그라운드 전환을 켰습니다. 읽기 전용 리뷰는 공식 파일에서만 켜집니다.`,
     };
   }
   if (d.treatAs && (!running || d.compared !== d.treatAs)) {
     return {
-      tone: "info",
+      tone: "neutral",
       label: `${versionWith(d.treatAs)} 같게 취급 예정`,
       detail: "Provider를 다시 시작하면 API를 비교해 적용합니다.",
     };
@@ -299,7 +300,7 @@ export function distributionNotice(
   }
   const what = d.pinned ? "공식 배포 파일이 아닙니다" : `확인하지 않은 버전입니다(확인한 버전: ${pins})`;
   if (!d.compared) {
-    return { tone: "info", label: d.pinned ? "공식 파일 아님" : "확인하지 않은 버전", detail: `${what}. 대화 압축, 백그라운드 전환, 읽기 전용 리뷰는 꺼 둡니다.` };
+    return { tone: "neutral", label: d.pinned ? "공식 파일 아님" : "확인하지 않은 버전", detail: `${what}. 대화 압축, 백그라운드 전환, 읽기 전용 리뷰는 꺼 둡니다.` };
   }
   if (missing.length > 0) {
     return {
@@ -309,7 +310,7 @@ export function distributionNotice(
     };
   }
   return {
-    tone: "info",
+    tone: "neutral",
     label: d.pinned ? "공식 파일 아님" : "확인하지 않은 버전",
     detail: `${what}. API는 ${d.compared}에서 쓰는 것을 모두 갖추고 있습니다. 설정에서 '${versionWith(d.compared)} 같게 취급'을 고르면 대화 압축과 백그라운드 전환을 켤 수 있습니다.`,
   };
@@ -324,11 +325,4 @@ export function needsSecurityTrustOptIn(
   if (target?.compatibility?.securityTrustMode === "official_hash") return false;
   if (target?.distribution?.verified) return false;
   return true;
-}
-
-/** Tone CSS classes for compatibility badges shared across Provider cards, Diagnostics, and Modal. */
-export function noticeToneClass(tone: DistributionNotice["tone"]): string {
-  if (tone === "ok") return "text-success bg-success/12 border-success/35";
-  if (tone === "warn") return "text-warning bg-warning/12 border-warning/35";
-  return "text-accent bg-accent/10 border-accent/30";
 }

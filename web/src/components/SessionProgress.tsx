@@ -42,7 +42,7 @@ export function stateLabel(s: ProgressSummary): string {
 }
 
 /** The state as a dot. Its name is read out, so the colour is never the only sign. */
-export function ProgressDot({ summary, label = stateLabel(summary), className }: { summary: ProgressSummary; label?: string; className?: string }) {
+export function ProgressDot({ summary, label = stateLabel(summary), className }: { summary: ProgressSummary; label?: string; /** Where it stands. */ className?: string }) {
   return (
     <span
       role="img"
@@ -70,13 +70,13 @@ export function useStateText(sessionKey: string): string {
 }
 
 /** The dot of a session, by its key. */
-export function StateDot({ sessionKey, className }: { sessionKey: string; className?: string }) {
-  return <ProgressDot summary={useProgress(sessionKey)} className={className} />;
+export function StateDot({ sessionKey }: { sessionKey: string }) {
+  return <ProgressDot summary={useProgress(sessionKey)} />;
 }
 
 /** The same at its tab, which tells on hover how the last run ended as well. */
-export function TabDot({ sessionKey, className }: { sessionKey: string; className?: string }) {
-  return <ProgressDot summary={useProgress(sessionKey)} label={useStateText(sessionKey)} className={className} />;
+export function TabDot({ sessionKey }: { sessionKey: string }) {
+  return <ProgressDot summary={useProgress(sessionKey)} label={useStateText(sessionKey)} />;
 }
 
 /** How many answers a session and its agents wait for, when there are at least `from`. */

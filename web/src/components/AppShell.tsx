@@ -84,10 +84,8 @@ const AddProjectModal = lazy(() => import("./modals/AddProjectModal").then((m) =
 const AttentionModal = lazy(() => import("./modals/AttentionModal").then((m) => ({ default: m.AttentionModal })));
 const CollaborateModal = lazy(() => import("./modals/CollaborateModal").then((m) => ({ default: m.CollaborateModal })));
 const CommandPalette = lazy(() => import("./modals/CommandPalette").then((m) => ({ default: m.CommandPalette })));
-const ProjectSettingsModal = lazy(() =>
-  import("./modals/ProjectSettingsModal").then((m) => ({ default: m.ProjectSettingsModal })),
-);
-const SettingsModal = lazy(() => import("./modals/SettingsModal").then((m) => ({ default: m.SettingsModal })));
+const AppSettings = lazy(() => import("./settings/AppSettings").then((m) => ({ default: m.AppSettings })));
+const ProjectSettings = lazy(() => import("./settings/ProjectSettings").then((m) => ({ default: m.ProjectSettings })));
 const PresetsDialog = lazy(() => import("./presets/PresetsDialog").then((m) => ({ default: m.PresetsDialog })));
 const SnippetManagerModal = lazy(() =>
   import("./modals/SnippetManagerModal").then((m) => ({ default: m.SnippetManagerModal })),
@@ -101,7 +99,7 @@ const FlowDialogs = lazy(() => import("./flow/FlowDialogs").then((m) => ({ defau
 const WorkDialogs = lazy(() => import("./work/WorkDialogs").then((m) => ({ default: m.WorkDialogs })));
 
 function LazyFallback({ label = "불러오는 중…" }: { label?: string }) {
-  return <div className="h-full w-full flex items-center justify-center text-[12px] text-faint">{label}</div>;
+  return <div className="h-full w-full flex items-center justify-center text-12 text-faint">{label}</div>;
 }
 
 export function AppShell() {
@@ -140,10 +138,8 @@ export function AppShell() {
   const showConversation = useUI((s) => s.showConversation);
   const pruneSessions = useUI((s) => s.pruneSessions);
   const setCommandPaletteOpen = useUI((s) => s.setCommandPaletteOpen);
-  const setSettingsOpen = useUI((s) => s.setSettingsOpen);
   const setAttentionOpen = useUI((s) => s.setAttentionOpen);
   const setAddProjectOpen = useUI((s) => s.setAddProjectOpen);
-  const setProjectSettingsId = useUI((s) => s.setProjectSettingsId);
   const setCollaborateSessionKey = useUI((s) => s.setCollaborateSessionKey);
   const setPresetsDialog = useUI((s) => s.setPresetsDialog);
   const presetsDialogOpen = useUI((s) => s.presetsDialog !== null);
@@ -154,10 +150,8 @@ export function AppShell() {
   const setWorkDialog = useUI((s) => s.setWorkDialog);
   const setFlowDialog = useUI((s) => s.setFlowDialog);
   const commandPaletteOpen = useUI((s) => s.commandPaletteOpen);
-  const settingsOpen = useUI((s) => s.settingsOpen);
   const attentionOpen = useUI((s) => s.attentionOpen);
   const addProjectOpen = useUI((s) => s.addProjectOpen);
-  const projectSettingsId = useUI((s) => s.projectSettingsId);
   const askingAuto = useUI((s) => s.autoProjectId !== null);
   const sessionDialog = useUI((s) => s.sessionDialog);
   const collaborateSessionKey = useUI((s) => s.collaborateSessionKey);
@@ -321,16 +315,17 @@ export function AppShell() {
   useCover(!isDesktop && mobileNavOpen, () => setMobileNavOpen(false));
   useCover(!isDesktop && mobileToolsOpen, () => setMobileToolsOpen(false));
 
-  const showRightSidebarAvailable = mainView !== "providers" && projects.length > 0;
+  // These two are about the app itself, not about a Project.
+  const showRightSidebarAvailable = mainView !== "providers" && mainView !== "settings" && projects.length > 0;
   const showDesktopRightSidebar = rightSidebarOpen && showRightSidebarAvailable;
 
   if (authState === "checking") {
     return (
-      <div className="h-dvh flex flex-col items-center justify-center gap-3 bg-bg text-dim text-[13px] px-4 text-center">
+      <div className="h-dvh flex flex-col items-center justify-center gap-3 bg-bg text-dim text-13 px-4 text-center">
         {bootstrapError ? (
           <>
             <p className="text-danger">{bootstrapError}</p>
-            <Button size="sm" variant="primary" onClick={() => void bootstrap()}>
+            <Button variant="primary" onClick={() => void bootstrap()}>
               다시 연결
             </Button>
           </>
@@ -379,6 +374,18 @@ export function AppShell() {
           <WorkView />
         </Suspense>
       </ErrorBoundary>
+    ) : mainView === "settings" ? (
+      <ErrorBoundary key="settings" scope="설정 화면" compact>
+        <Suspense fallback={<LazyFallback />}>
+          <AppSettings />
+        </Suspense>
+      </ErrorBoundary>
+    ) : mainView === "project" ? (
+      <ErrorBoundary key="project" scope="프로젝트 설정 화면" compact>
+        <Suspense fallback={<LazyFallback />}>
+          <ProjectSettings />
+        </Suspense>
+      </ErrorBoundary>
     ) : mainView === "draft" ? (
       <ErrorBoundary key="draft" scope="새 세션 화면" compact>
         <DraftSessionPane />
@@ -399,10 +406,11 @@ export function AppShell() {
     <div className="flex flex-col h-dvh w-screen overflow-hidden bg-bg text-text">
       {/* Slim Paseo Top Header (40px). On a phone it is 44px: the 44px touch areas of its icon buttons fill it
           and do not reach into the tab row below. */}
-      <header className="h-10 max-md:h-[44px] pointer-coarse:h-[44px] px-2.5 border-b border-border bg-panel flex items-center justify-between gap-2 shrink-0">
+      <header className="h-10 touch:h-[44px] px-2.5 border-b border-border bg-panel flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-1.5 min-w-0">
           {isDesktop && (
             <IconButton
+              size="bar"
               aria-label={t("nav.leftSidebar.aria")}
               aria-pressed={leftSidebarOpen}
               title={t("nav.leftSidebar.title", { shortcut: shortcutLabel("B") })}
@@ -419,10 +427,10 @@ export function AppShell() {
             onClick={openOverview}
             aria-label={t("nav.overview.aria")}
             title={t("nav.overview")}
-            className="inline-flex items-center gap-2 px-1.5 h-7.5 rounded-md hover:bg-panel2 transition-colors cursor-pointer shrink-0"
+            className="inline-flex items-center gap-2 touch-hit px-1.5 h-24px touch:h-32px rounded-md hover:bg-panel2 transition-colors cursor-pointer shrink-0"
           >
             <EzMark size={20} />
-            <span className="font-mono font-bold text-[13.5px] tracking-tight text-text">ez-code</span>
+            <span className="font-mono font-bold text-14 tracking-tight text-text">ez-code</span>
           </button>
 
           {/* Subtle Daemon live indicator dot */}
@@ -431,7 +439,7 @@ export function AppShell() {
           {reducedMotion && (
             <span
               title={t("nav.cpuSaver.title")}
-              className="hidden lg:inline-flex items-center gap-1 px-2 h-6 rounded-full bg-panel2 border border-border text-[12px] text-accent"
+              className="hidden lg:inline-flex items-center gap-1 px-2 h-6 rounded-full bg-panel2 border border-border text-12 text-accent"
             >
               <Cpu size={11} /> {t("nav.cpuSaver")}
             </span>
@@ -442,7 +450,7 @@ export function AppShell() {
         <button
           type="button"
           onClick={() => setCommandPaletteOpen(true)}
-          className="hidden md:flex items-center gap-2 h-7 w-64 lg:w-80 px-2.5 rounded-md bg-bg border border-border hover:border-border2 text-[12px] text-faint cursor-pointer transition-colors"
+          className="touch-hit hidden md:flex items-center gap-2 h-24px pointer-coarse:h-32px w-64 lg:w-80 px-2.5 rounded-md bg-bg border border-border hover:border-border2 text-12 text-faint cursor-pointer transition-colors"
         >
           <Search size={12} />
           <span className="flex-1 text-left truncate">{t("nav.searchPlaceholder")}</span>
@@ -450,11 +458,11 @@ export function AppShell() {
         </button>
 
         {/* Right Controls: far enough apart on a phone that the 44px touch areas of the icon buttons do not overlap */}
-        <div className="flex items-center gap-1 max-md:gap-3 pointer-coarse:gap-3 shrink-0">
+        <div className="flex items-center gap-1 touch:gap-4 shrink-0">
           {!isDesktop && (
             <IconButton
+              size="bar"
               aria-label={t("nav.search")}
-              className="touch-target"
               onClick={() => setCommandPaletteOpen(true)}
             >
               <Search size={15} />
@@ -462,9 +470,9 @@ export function AppShell() {
           )}
 
           <Button
-            size="xs"
+            size="24"
             variant="primary"
-            className="h-7 px-2.5"
+            className="max-sm:w-32px"
             onClick={startHere}
             aria-label={t("nav.newSession")}
           >
@@ -479,7 +487,7 @@ export function AppShell() {
             aria-label={t("nav.attention.aria", { count: waiting })}
             title={t("nav.attention.title")}
             className={cn(
-              "inline-flex items-center gap-1.5 h-7 px-2 rounded-md border text-[12px] font-medium cursor-pointer transition-colors",
+              "touch-hit inline-flex items-center gap-1.5 h-24px pointer-coarse:h-32px px-2 rounded-md border text-12 font-medium cursor-pointer transition-colors",
               waiting > 0
                 ? "border-status-input/45 text-text hover:bg-panel2"
                 : "border-transparent text-dim hover:text-text hover:bg-panel2",
@@ -493,6 +501,7 @@ export function AppShell() {
 
           {isDesktop && showRightSidebarAvailable && (
             <IconButton
+              size="bar"
               aria-label={t("nav.rightTools")}
               aria-pressed={rightSidebarOpen}
               title={`${PANE_TERMS.toggleRightTools} (${shortcutLabel("J")})`}
@@ -504,10 +513,12 @@ export function AppShell() {
           )}
 
           <IconButton
+            size="bar"
             aria-label={t("nav.settings")}
             title={t("nav.settings")}
-            className="touch-target"
-            onClick={() => setSettingsOpen(true)}
+            aria-current={mainView === "settings" ? "page" : undefined}
+            active={mainView === "settings"}
+            onClick={() => useUI.getState().openSettings()}
           >
             <Settings size={15} />
           </IconButton>
@@ -642,7 +653,7 @@ export function AppShell() {
                 className="relative z-10 w-[84vw] max-w-[320px] h-full bg-panel border-r border-border2 shadow-2xl flex flex-col outline-none"
               >
                 <div className="h-10 px-3 border-b border-border flex items-center justify-between shrink-0">
-                  <span id="mobile-drawer-title" className="font-semibold text-[13.5px] text-text">프로젝트와 세션</span>
+                  <span id="mobile-drawer-title" className="font-semibold text-14 text-text">프로젝트와 세션</span>
                   <IconButton aria-label="사이드바 닫기" onClick={() => setMobileNavOpen(false)}>
                     <X size={16} />
                   </IconButton>
@@ -674,7 +685,7 @@ export function AppShell() {
                   keepTabInside(e, e.currentTarget);
                 }
               }}
-              className={cn("fixed inset-0 z-40 bg-panel flex flex-col outline-none", !mobileToolsOpen && "hidden")}
+              className={cn("fixed inset-0 z-40 bg-panel flex-col outline-none", mobileToolsOpen ? "flex" : "hidden")}
             >
               <ErrorBoundary resetKey={focusedWorkspaceId} scope="도구" compact>
                 <Suspense fallback={<LazyFallback />}>
@@ -694,11 +705,6 @@ export function AppShell() {
             <CommandPalette />
           </ErrorBoundary>
         )}
-        {settingsOpen && (
-          <ErrorBoundary scope="설정" onClose={() => setSettingsOpen(false)}>
-            <SettingsModal />
-          </ErrorBoundary>
-        )}
         {attentionOpen && (
           <ErrorBoundary scope="응답 필요" onClose={() => setAttentionOpen(false)}>
             <AttentionModal />
@@ -707,11 +713,6 @@ export function AppShell() {
         {addProjectOpen && (
           <ErrorBoundary scope="프로젝트 추가" onClose={() => setAddProjectOpen(false)}>
             <AddProjectModal />
-          </ErrorBoundary>
-        )}
-        {projectSettingsId !== null && (
-          <ErrorBoundary scope="프로젝트 설정" onClose={() => setProjectSettingsId(null)}>
-            <ProjectSettingsModal />
           </ErrorBoundary>
         )}
         {collaborateSessionKey !== null && (
@@ -803,19 +804,19 @@ function MobileNavTab({
         onClick();
       }}
       className={cn(
-        "relative flex flex-col items-center justify-center gap-0.5 flex-1 h-11 rounded-lg transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed",
+        "relative flex flex-col items-center justify-center gap-0.5 flex-1 h-[44px] rounded-lg transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed",
         active ? "text-accent" : "text-dim hover:text-text",
       )}
     >
       <span className="relative">
         {icon}
         {badge !== undefined && badge > 0 && (
-          <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-status-input text-accent-fg text-[12px] font-mono tabular-nums font-bold inline-flex items-center justify-center">
+          <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-status-input text-accent-fg text-12 font-mono tabular-nums font-bold inline-flex items-center justify-center">
             {badge}
           </span>
         )}
       </span>
-      <span className="text-[12px] font-medium leading-none whitespace-nowrap">
+      <span className="text-12 font-medium leading-none whitespace-nowrap">
         {label}
         {count && <span aria-hidden className="tabular-nums"> {count}</span>}
       </span>

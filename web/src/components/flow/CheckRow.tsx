@@ -43,7 +43,7 @@ export function CheckRow({ workspace, session, project, checks }: { workspace: s
         )
       }
       list={
-        <ul className="space-y-2">
+        <ul className="space-y-2 touch:space-y-[12px]">
           {checks.map((c) => (
             <CheckLine key={c.id} workspace={workspace} session={session} check={c} disabled={Boolean(busy)} onRun={() => void run(c.id, [c])} />
           ))}
@@ -67,11 +67,11 @@ function CheckLine({ workspace, session, check: { name, run, stale, retry }, dis
   const { mark, text } = runState(run);
   const active = run && isActive(run);
   return (
-    <li className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-1.5 touch:gap-y-[12px]">
       <div className="min-w-0 flex-1 basis-40">
         <span className="flex items-baseline gap-1.5">
           <MarkIcon mark={mark} size={12} className="translate-y-0.5" />
-          <span className="min-w-0 break-words break-keep">
+          <span className="min-w-0 break-words">
             <span className="text-text">{name}</span> {text}
             {run?.state === "running" && run.started ? (
               <>
@@ -87,7 +87,7 @@ function CheckLine({ workspace, session, check: { name, run, stale, retry }, dis
             )}
           </span>
         </span>
-        {stale && run && !active && <p className="pl-4.5 text-[12px] text-warning">그 뒤로 파일이 바뀌었습니다.</p>}
+        {stale && run && !active && <p className="pl-4.5 text-12 text-warning">그 뒤로 파일이 바뀌었습니다.</p>}
       </div>
       <span className="flex gap-1.5">
         {run && (

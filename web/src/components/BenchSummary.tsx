@@ -11,6 +11,7 @@ import type { Provider } from "../lib/types";
 import { cn } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
 import { Modal } from "../ui/dialog";
+import { LINK } from "../ui/link";
 import { BARE_BUTTON } from "./composer/bare-button";
 
 const endpoint = "/api/integrations/bench/";
@@ -24,7 +25,6 @@ const warnings: Record<string, string> = {
 };
 const versions = { match: "버전 일치", mismatch: "버전 불일치", unknown: "버전 미확인" };
 const policies = { task_default: "과제 기본", multiplier: "배수", hard_cap: "상한" };
-const linkClass = "inline-flex min-h-9 items-center gap-1 rounded-md px-2 text-[12px] font-medium text-accent hover:bg-accent/10";
 const timeLabel = (value: number | string) => new Date(value).toLocaleString("ko-KR");
 const percent = (rate: number | null) => rate == null ? "—" : `${+(100 * rate).toFixed(1)}%`;
 const score = (row: BenchResult) => row.evaluated_trials > 0 && row.pass_rate != null ? percent(row.pass_rate) : "점수 없음";
@@ -34,20 +34,20 @@ function BenchCard({ row, origin }: { row: BenchResult; origin: string | null })
   const total = evaluated + row.infra_error_trials;
   const flags = row.warnings.filter((code) => Object.hasOwn(warnings, code));
   return (
-    <article className="rounded-xl border border-border bg-bg p-3 text-[12px] leading-relaxed text-dim">
+    <article className="rounded-xl border border-border bg-bg p-3 text-12 leading-relaxed text-dim">
       <header className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <h3 className="text-[14px] font-semibold text-text">{row.benchmark_id} · {row.dataset_version ?? "데이터셋 미상"}</h3>
+          <h3 className="text-14 font-semibold text-text">{row.benchmark_id} · {row.dataset_version ?? "데이터셋 미상"}</h3>
           <time dateTime={row.finished_at}>측정 {timeLabel(row.finished_at)}</time>
         </div>
         {origin && (
-          <a data-bench-run={row.run_id} href={`${origin}/#/runs/${row.run_id}`} target="_blank" rel="noopener noreferrer" className={linkClass}>
+          <a data-bench-run={row.run_id} href={`${origin}/#/runs/${row.run_id}`} target="_blank" rel="noopener noreferrer" className={LINK}>
             결과 상세 <ExternalLink size={12} />
           </a>
         )}
       </header>
       <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 tabular-nums">
-        <strong className="text-[19px] text-text">{score(row)}</strong>
+        <strong className="text-20 text-text">{score(row)}</strong>
         <span>통과 {row.passed_trials} / 평가 {evaluated}건</span>
         <span>인프라 오류 {row.infra_error_trials}건 제외</span>
       </div>
@@ -146,16 +146,16 @@ export function BenchDialog({ bench, provider, model, thinking, trigger, open, o
   const { state, rows, origin, data, again } = bench;
   return (
     <Modal trigger={trigger} open={open} onOpenChange={onOpenChange} title="벤치마크 결과" className="max-w-xl">
-      <div className="space-y-3 wrap-anywhere text-[12px] text-dim">
+      <div className="space-y-3 wrap-anywhere text-12 text-dim">
         <div>
-          <p className="text-[14px] font-semibold text-text">{provider.name || provider.id} · {model}</p>
+          <p className="text-14 font-semibold text-text">{provider.name || provider.id} · {model}</p>
           <p>{provider.id} · 현재 등록 {provider.version || "미상"} · {thinking || "기본 강도"} · stock</p>
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-x-2">
-          {origin && <a data-bench-new href={newBenchLink(origin, provider.id, model, thinking)} target="_blank" rel="noopener noreferrer" className={linkClass}>
+        <div className="flex flex-wrap items-center justify-between gap-x-3 touch:gap-y-[12px]">
+          {origin && <a data-bench-new href={newBenchLink(origin, provider.id, model, thinking)} target="_blank" rel="noopener noreferrer" className={LINK}>
             이 설정으로 벤치마크 <ExternalLink size={12} />
           </a>}
-          <button type="button" className={linkClass + " cursor-pointer"} onClick={again}>
+          <button type="button" className={LINK} onClick={again}>
             <RefreshCw size={12} /> 다시 조회
           </button>
         </div>

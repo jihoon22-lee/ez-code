@@ -75,7 +75,7 @@ it("puts each session in the group of what it is at, and says what that is", asy
 
   expect(texts("[data-progress-group] h2")).toEqual(["실패·중단1", "실행 중2", "확인할 결과1"]);
   const text = (id: string) => get(`[data-progress-row="fixture~${id}"]`).textContent!;
-  expect(text("fail")).toContain("Provider가 꺼져 작업이 중단되었습니다");
+  expect(text("fail")).toContain("Provider가 꺼져 실행이 중단되었습니다");
   expect(text("work")).toContain("3/7만료 검사 테스트 추가");
   expect(text("work")).toContain("명령go test ./internal/auth1분 12초");
   expect(text("agents")).toContain("서브에이전트 2개 실행, 1개 대기");

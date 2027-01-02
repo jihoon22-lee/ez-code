@@ -3,7 +3,6 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { componentFixture, input, project, provider } from "../../../tests/component-fixture";
 import { blockingTrust, PROJECT_TRUST_FEATURE, REGISTRATION_CONTROLS } from "../../lib/project-trust";
 import { useAppStore } from "../../store/app-store";
-import { useUI } from "../../store/ui-store";
 import { ProjectTrustNotice } from "../ProjectTrust";
 import { OnboardingWizard } from "./OnboardingWizard";
 
@@ -42,7 +41,7 @@ it("discards the trust choice with the previous path and confirms wide paths sep
   expect(writes().map((c) => c.body)).toEqual([{ directory: "/work", trust: false }, { directory: "/work", trust: true, confirmWide: true }]);
 });
 
-it("routes the nearest unresolved parent to its own settings without granting trust", async () => {
+it("asks about the nearest unresolved parent where it is missed, and takes the answer there", async () => {
   const at = (id: string, directory: string, trusted = false) => ({ ...project, id, directory, name: id, configTrusted: trusted,
     workspaces: [{ ...project.workspaces[0], directory }] });
   const child = at("app", "/work/team/app", true);
@@ -55,10 +54,10 @@ it("routes the nearest unresolved parent to its own settings without granting tr
   await render(<ProjectTrustNotice {...held!} />);
   expect(document.body.textContent).toContain(provider.name);
   expect(document.body.textContent).toContain("/work/team");
-  expect(document.querySelector("[data-project-trust=accept]")).toBeNull();
-  await click("상위 프로젝트 설정 열기");
-  expect(useUI.getState().projectSettingsId).toBe("team");
+  expect(get("[data-project-trust=parent]").textContent).toContain("상위 프로젝트 ‘team’의 설정 신뢰가 필요합니다");
   expect(writes()).toHaveLength(0);
+  await click(get("button[data-project-trust=accept]"));
+  expect(writes()).toMatchObject([{ method: "PATCH", url: "/api/projects/team", body: { configTrusted: true } }]);
   parent.configTrusted = true;
   expect(blockingTrust(features, all, child, "w", provider)?.project).toBe(root);
   expect(blockingTrust(features, all, child, "w", { ...provider, enableProjectConfig: false })).toBeUndefined();

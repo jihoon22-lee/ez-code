@@ -305,7 +305,7 @@ func TestExportWalksEveryPageInOrder(t *testing.T) {
 	if got := strings.Count(body, "\n## 사용자"); got != 125 {
 		t.Fatalf("user headings = %d", got)
 	}
-	if !strings.HasPrefix(body, "# 설치: 정리/요약\n\n- 프로젝트: 데모 · 워크스페이스: main · Provider: OpenCode · 모델: demo/demo\n") {
+	if !strings.HasPrefix(body, "# 설치: 정리/요약\n\n- 프로젝트: 데모 · 작업 경로: main · Provider: OpenCode · 모델: demo/demo\n") {
 		t.Fatalf("header = %q", body[:min(len(body), 200)])
 	}
 	if first, last := strings.Index(body, "질문 1\n"), strings.Index(body, "답변 250\n"); first < 0 || last < first {

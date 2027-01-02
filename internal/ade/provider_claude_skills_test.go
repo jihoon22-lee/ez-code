@@ -129,7 +129,7 @@ func TestClaudeAsksBeforeOtherChatsAndSkills(t *testing.T) {
 		{name: "to nobody", tool: "SendMessage", input: obj{"to": obj{}, "recipient": obj{}, "message": "", "content": ""}, card: "받는 대화: (없음)\n주의: 이 세션에서 지금 실행한 보조 에이전트의 ID가 아닙니다. 이 세션 밖의 다른 Claude Code 대화로 갈 수 있고, 받은 대화는 자기 폴더와 권한으로 작업을 시작할 수 있습니다.\ncontent: \"\"\nmessage: \"\"\nrecipient: {}\nto: {}", decisions: each},
 		{name: "to another chat", tool: "SendMessage", input: obj{"to": "other-c8 [6b403a]", "recipient": "other-c8 [6b403a]", "message": "Go\non", "content": "Go on", "summary": "More"},
 			card: "작업을 시작할 수 있습니다.\n메시지:\n    Go\n    on\ncontent: Go on\nsummary: More", decisions: each},
-		{name: "the other chats", tool: "ListAgents", input: obj{}, card: "다른 Project의 대화도 포함됩니다.", decisions: each},
+		{name: "the other chats", tool: "ListAgents", input: obj{}, card: "다른 프로젝트의 대화도 포함됩니다.", decisions: each},
 	} {
 		action := cmp.Or(test.action, "reject")
 		if test.action == "always" && !slices.Contains(test.decisions, "always") {

@@ -504,7 +504,7 @@ export function turnsPlainText(turns: GroupedTurn[], opts: FormatOptions = {}): 
 export function documentHeader(meta: DocumentMeta, opts: FormatOptions = {}): string[] {
   const place = [
     meta.project && `프로젝트: ${meta.project}`,
-    meta.workspace && `워크스페이스: ${meta.workspace}`,
+    meta.workspace && `작업 경로: ${meta.workspace}`,
     meta.provider && `Provider: ${meta.provider}`,
     meta.model && `모델: ${meta.model}`,
   ].filter(Boolean);

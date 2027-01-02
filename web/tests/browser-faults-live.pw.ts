@@ -134,7 +134,7 @@ test("사라진 코드 조각: 요청한 영역만 안내하고, 한 번만 자�
   await page.emulateMedia({ colorScheme: "dark" });
   const s = await setup(page);
   const loaded = loads(page);
-  for (const chunk of ["UsageView", "SchedulesView", "DiagnosticsView", "ProviderManagerView", "GitPanel"]) await removeChunk(page, chunk);
+  for (const chunk of ["UsageView", "SchedulesView", "DiagnosticsView", "AppSettings", "ProviderManagerView", "GitPanel"]) await removeChunk(page, chunk);
 
   // The first missing chunk reloads the page once, by itself.
   const before = loaded.count;
@@ -154,10 +154,8 @@ test("사라진 코드 조각: 요청한 영역만 안내하고, 한 번만 자�
   const areas: [string, () => Promise<void>][] = [
     ["예약", () => mainViews(page).getByRole("button", { name: "예약", exact: true }).click()],
     ["진단", () => lowerViews(page).getByRole("button", { name: "진단", exact: true }).click()],
-    ["Provider 관리", async () => {
-      await page.locator("header").getByRole("button", { name: "설정", exact: true }).click();
-      await page.getByRole("button", { name: /Provider 관리/ }).click();
-    }],
+    ["설정", () => page.locator("header").getByRole("button", { name: "설정", exact: true }).click()],
+    ["Provider 관리", () => page.getByRole("button", { name: /^Provider \d+\/\d+ 실행 중/ }).click()],
   ];
   for (const [label, open] of areas) {
     await headerStillWorks(page);
@@ -281,7 +279,7 @@ test("렌더 중 오류: 세션 화면과 도구 패널은 그 자리에만 오�
   await page.unroute(gitOf0, brokenGit);
   await s.openSession(s.b);
   await expect(gitCrash).toHaveCount(0);
-  await expect(page.getByText("최근 커밋", { exact: true })).toBeVisible({ timeout: 15000 });
+  await expect(page.getByText("최근 커밋 (1)", { exact: true })).toBeVisible({ timeout: 15000 });
 });
 
 test("체크포인트 복원 실패: 파일이 두 시점으로 섞이면 안내가 대화 위에 남고, 새로고침 뒤에도 보이며, 복원 취소로 사라진다", async ({ page }) => {

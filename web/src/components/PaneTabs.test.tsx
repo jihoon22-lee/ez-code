@@ -76,7 +76,7 @@ it("keeps the touch action and overflow buttons outside the tablist and chooses 
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(240);
   await show();
   expect(document.querySelector("[role=tablist] button[aria-haspopup]")).toBeNull();
-  expect(button("다음 작업 탭 작업")).toBeTruthy();
+  expect(button("다음 작업 탭 메뉴")).toBeTruthy();
   const scroller = get(".ez-tab-scroller");
   await act(async () => {
     scroller.scrollLeft = 450;

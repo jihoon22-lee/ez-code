@@ -54,7 +54,7 @@ for (const [size, viewport] of [
     await shot(page, `${size}-1-register.png`);
     await form.getByRole("button", { name: "등록 및 시작" }).click();
     await expect(form).toBeHidden({ timeout: 30_000 });
-    const card = page.locator("div.rounded-xl").filter({ hasText: id }).last();
+    const card = page.locator(`[data-provider="${id}"]`);
     await expect(card.getByText("실행 중", { exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(card).toContainText("0.4.2");
     expect(await fits(page)).toBe(true);

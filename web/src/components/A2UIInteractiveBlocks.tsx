@@ -4,7 +4,7 @@ import { interpolateA2UIText, type A2UIState } from "../lib/a2ui-expr";
 import type { SurfaceBlock, SurfaceCardAction } from "../lib/types";
 import { cn } from "../lib/utils";
 import { Button, Input } from "../ui/primitives";
-import { OPTION, OPTION_OFF, OPTION_ON, TILE, TILE_SHAPE, TILE_TITLE } from "./a2ui-tile";
+import { OPEN_PART, OPTION, OPTION_OFF, OPTION_ON, TILE, TILE_SHAPE, TILE_TITLE } from "./a2ui-tile";
 
 export interface InlineCardActionEvent {
   mode: "send" | "prefill";
@@ -31,7 +31,7 @@ export function SliderBlockView({
     <div data-a2ui-block="slider" className={cn(TILE, "space-y-1.5")}>
       <div className="flex items-baseline justify-between gap-2">
         <span className={TILE_TITLE}>{block.label}</span>
-        <span className="text-accent tabular-nums">
+        <span className="text-text tabular-nums">
           {current}
           {block.unit ? ` ${block.unit}` : ""}
         </span>
@@ -125,7 +125,7 @@ export function ToggleBlockView({
         type="checkbox"
         checked={checked}
         onChange={(e) => setStateKey(bind, e.target.checked)}
-        className="accent-accent h-4 w-4 shrink-0 cursor-pointer"
+        className="accent-accent size-[14px] shrink-0 cursor-pointer"
       />
     </label>
   );
@@ -169,10 +169,10 @@ export function EditableTableBlockView({
   }
 
   return (
-    <div data-a2ui-block="editable_table" className="col-span-full min-w-0 space-y-1.5">
+    <div data-a2ui-block="editable_table" className={cn(OPEN_PART, "space-y-1.5")}>
       <div className="flex items-center justify-between gap-2">
         <span className={TILE_TITLE}>{block.label}</span>
-        <Button size="24" variant="ghost" className="touch-hit" onClick={addRow}>
+        <Button size="24" variant="ghost" onClick={addRow}>
           <Plus size={12} /> 행 추가
         </Button>
       </div>
@@ -259,7 +259,7 @@ export function PlanBlockView({
   }
 
   return (
-    <div data-a2ui-block="plan" className="col-span-full min-w-0 space-y-2">
+    <div data-a2ui-block="plan" className={cn(OPEN_PART, "space-y-2")}>
       <div className="flex items-baseline justify-between gap-2">
         <span className={TILE_TITLE}>{block.label}</span>
         <span className="text-12 text-dim tabular-nums">{steps.length}단계</span>
@@ -289,13 +289,13 @@ export function PlanBlockView({
             </div>
             {step.detail && <p className="pl-[23px] text-dim whitespace-pre-wrap">{step.detail}</p>}
             {step.files && step.files.length > 0 && (
-              <div className="flex flex-wrap gap-x-3 gap-y-0.5 pl-[23px]">
+              <div className="flex flex-wrap gap-x-3 pl-[23px]">
                 {step.files.map((file) => (
                   <button
                     key={file}
                     type="button"
                     onClick={() => onJump(workspaceId, file)}
-                    className="touch-hit text-left font-mono text-12 text-accent hover:underline [overflow-wrap:anywhere] cursor-pointer"
+                    className="min-h-24px touch:min-h-[44px] text-left font-mono text-12 text-accent hover:underline [overflow-wrap:anywhere] cursor-pointer"
                   >
                     {file}
                   </button>
@@ -305,7 +305,6 @@ export function PlanBlockView({
             {openComment === idx && (
               <div className="pl-[23px] pt-1">
                 <Input
-                  size="32"
                   value={comments[idx] ?? ""}
                   onChange={(e) => setComments((prev) => ({ ...prev, [idx]: e.target.value }))}
                   placeholder="이 단계에 대한 의견을 입력하세요…"
@@ -317,13 +316,13 @@ export function PlanBlockView({
       </ol>
       {onAction && (
         <div className="space-y-2.5 pt-0.5">
-          <Input size="32" value={note} onChange={(e) => setNote(e.target.value)} placeholder="전체 추가 의견 (선택)…" />
-          <div className="flex flex-wrap gap-2">
-            <Button size="32" variant="primary" className="touch-hit" disabled={submitted} onClick={() => submit(true)}>
+          <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="전체 추가 의견 (선택)…" />
+          <div className="flex flex-wrap gap-2 touch:gap-y-[12px]">
+            <Button variant="primary" disabled={submitted} onClick={() => submit(true)}>
               {submitted && <Check size={12} />}
               <span>{submitted ? "승인 전송됨" : block.submitLabel || "계획 승인 후 진행"}</span>
             </Button>
-            <Button size="32" variant="secondary" className="touch-hit" onClick={() => submit(false)}>
+            <Button variant="secondary" onClick={() => submit(false)}>
               입력창에서 수정 요청
             </Button>
           </div>
@@ -368,11 +367,11 @@ export function DecisionBlockView({
   }
 
   return (
-    <div data-a2ui-block="decision" className="col-span-full min-w-0 space-y-2.5">
+    <div data-a2ui-block="decision" className={cn(OPEN_PART, "space-y-2.5")}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
         <span className={TILE_TITLE}>{block.label}</span>
         {winner && (
-          <span className="inline-flex items-center gap-1 text-12 font-medium text-success">
+          <span className="inline-flex items-center gap-1 text-12 text-dim">
             <Trophy size={12} /> 1위: {winner}
           </span>
         )}
@@ -383,7 +382,7 @@ export function DecisionBlockView({
         <div className="text-12 text-dim">기준별 가중치 조절 (1~5)</div>
         <div className="grid grid-cols-1 @[420px]:grid-cols-2 gap-x-6 gap-y-1.5">
           {criteria.map((c, idx) => (
-            <label key={c} className="flex items-center gap-2 pointer-coarse:min-h-[44px]">
+            <label key={c} className="flex items-center gap-2 touch:min-h-[44px]">
               <span className="text-text truncate min-w-[72px]">{c}</span>
               <input
                 type="range"
@@ -397,7 +396,7 @@ export function DecisionBlockView({
                 }
                 className="flex-1 accent-accent cursor-pointer"
               />
-              <span className="w-4 text-right text-accent tabular-nums">{weights[idx] ?? 3}</span>
+              <span className="w-4 text-right text-text tabular-nums">{weights[idx] ?? 3}</span>
             </label>
           ))}
         </div>
@@ -415,7 +414,7 @@ export function DecisionBlockView({
             >
               <div className="flex items-baseline justify-between gap-2">
                 <span className={TILE_TITLE}>{opt.name}</span>
-                <span className="shrink-0 font-medium text-accent tabular-nums">{weighted.toFixed(2)} / 5</span>
+                <span className="shrink-0 font-medium text-text tabular-nums">{weighted.toFixed(2)} / 5</span>
               </div>
               <div className="flex flex-wrap gap-x-2.5 text-12 text-dim tabular-nums">
                 {criteria.map((c, ci) => (
@@ -442,10 +441,9 @@ export function DecisionBlockView({
                 // At the foot of the tile, so the buttons of two that differ in length stand in a line.
                 <div className="mt-auto pt-1">
                   <Button
-                    size="32"
                     variant={isTop ? "primary" : "secondary"}
                     onClick={() => choose(opt.name)}
-                    className="touch-hit w-full"
+                    className="w-full"
                   >
                     {picked === opt.name && <Check size={12} />}
                     <span className="truncate">{picked === opt.name ? "선택됨" : `${opt.name} 선택`}</span>
@@ -487,8 +485,6 @@ export function ActionBarView({
           return (
             <Button
               key={act.id}
-              size="32"
-              className="touch-hit"
               variant={act.variant === "primary" ? "primary" : act.variant === "destructive" ? "danger" : "secondary"}
               data-a2ui-action={act.id}
               data-a2ui-action-mode={mode}

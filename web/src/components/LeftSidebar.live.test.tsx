@@ -195,7 +195,7 @@ it("keeps tool and session actions scoped to the project or the selected worktre
   await click(await menu(team.name, "Worktree 목록"));
   expect(ui().flowDialog).toMatchObject({ kind: "worktrees", project: "p" });
   await click(await menu(notes.name, "프로젝트 설정"));
-  expect(ui().projectSettingsId).toBe("n");
+  expect(ui()).toMatchObject({ mainView: "project", projectShown: { id: "n", part: "" } });
   expect(writes()).toHaveLength(0);
 });
 
@@ -216,7 +216,7 @@ it("shows why an active project cannot be removed", async () => {
   await show();
   const remove = await menu(team.name, "등록 해제");
   expect(remove.getAttribute("aria-disabled")).toBe("true");
-  expect(remove.textContent).toContain("실행 중인 작업");
+  expect(remove.textContent).toContain("실행 중인 세션");
   expect(writes()).toHaveLength(0);
 });
 

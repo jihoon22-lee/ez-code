@@ -31,7 +31,7 @@ export function TaskFields(props: FieldsProps) {
         )}
       </Labelled>
       <Day {...props} field="starts" label="시작일" />
-      <Day {...props} field="due" label="마감일" extra={<DueLabel task={props.task} className="text-[12px]" />} />
+      <Day {...props} field="due" label="마감일" extra={<DueLabel task={props.task} className="text-12" />} />
     </div>
   );
 }
@@ -56,7 +56,7 @@ function Labelled({ label, extra, className, children }: { label: string; extra?
   const id = useId();
   return (
     <div className={cn("flex flex-col items-start gap-1", className)}>
-      <span className="flex items-baseline gap-1.5 text-[12px] text-dim">
+      <span className="flex items-baseline gap-1.5 text-12 text-dim">
         <label htmlFor={id}>{label}</label>
         {extra}
       </span>
@@ -77,14 +77,14 @@ function Day({ field, label, extra, ...props }: FieldsProps & { field: "starts" 
     void choose(value);
   };
   return (
-    <Labelled label={label} extra={extra}>
+    <Labelled label={label} extra={extra} className="max-md:flex-1 max-md:min-w-[165px]">
       {(id) => (
-        <span className="flex items-center">
+        <span className="flex w-[168px] items-center max-md:w-full md:pointer-coarse:w-[188px]">
           <Input
             id={id}
             type="date"
             max="9999-12-31"
-            className="w-[136px] tabular-nums"
+            className="tabular-nums"
             value={typed}
             onChange={(e) => {
               setTyped(e.target.value);
@@ -106,7 +106,7 @@ function Day({ field, label, extra, ...props }: FieldsProps & { field: "starts" 
             }}
           />
           {day && (
-            <button type="button" aria-label={`${label} 지우기`} onClick={() => commit("")} className="touch-hit shrink-0 inline-flex items-center justify-center h-8 w-7 text-faint hover:text-text cursor-pointer">
+            <button type="button" aria-label={`${label} 지우기`} onClick={() => commit("")} className="touch-hit shrink-0 inline-flex items-center justify-center h-32px w-24px touch:w-[44px] text-faint hover:text-text cursor-pointer">
               <X size={13} />
             </button>
           )}

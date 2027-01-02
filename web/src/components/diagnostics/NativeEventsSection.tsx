@@ -9,7 +9,7 @@ import {
   type NativeEventProviderCounts,
   type NativeEventTypeCount,
 } from "../../lib/diagnostics";
-import { Badge } from "../../ui/primitives";
+import { Badge, type BadgeTone } from "../../ui/primitives";
 import { useElementWidth } from "../../ui/charts/use-width";
 import { Segmented } from "../usage/controls";
 import { Section, When } from "./parts";
@@ -22,10 +22,7 @@ const FILTERS: { id: EventTypeFilter; label: string }[] = [
   { id: "unknown", label: "모르는 종류" },
 ];
 
-const HANDLING_TONE: Record<string, string> = {
-  handled: "text-success bg-success/12 border-success/35",
-  unknown: "text-warning bg-warning/12 border-warning/35",
-};
+const HANDLING_TONE: Record<string, BadgeTone> = { handled: "ok", unknown: "warn" };
 
 function count(n: number | undefined): string {
   return (n ?? 0).toLocaleString("ko-KR");
@@ -34,7 +31,7 @@ function count(n: number | undefined): string {
 function Handling({ handling }: { handling: string }) {
   return (
     <span title={eventHandlingDetail(handling) || undefined}>
-      <Badge className={HANDLING_TONE[handling]}>{eventHandlingLabel(handling)}</Badge>
+      <Badge tone={HANDLING_TONE[handling]}>{eventHandlingLabel(handling)}</Badge>
     </span>
   );
 }
@@ -42,9 +39,9 @@ function Handling({ handling }: { handling: string }) {
 function TypeTable({ types, now }: { types: NativeEventTypeCount[]; now: number }) {
   return (
     <div className="mt-2 overflow-x-auto">
-      <table className="w-full min-w-[560px] border-collapse text-[12.5px]">
+      <table className="w-full min-w-[560px] border-collapse text-13">
         <thead>
-          <tr className="border-b border-border text-left text-[12px] text-faint">
+          <tr className="border-b border-border text-left text-12 text-faint">
             <th scope="col" className="py-1.5 pr-3 font-medium">종류</th>
             <th scope="col" className="py-1.5 pr-3 font-medium">처리</th>
             <th scope="col" className="py-1.5 pr-3 text-right font-medium">개수</th>
@@ -82,10 +79,10 @@ function TypeList({ types, now }: { types: NativeEventTypeCount[]; now: number }
       {types.map((t) => (
         <li key={t.type} className="py-1.5">
           <div className="flex items-start justify-between gap-2">
-            <span className="min-w-0 font-mono text-[12px] text-text break-all">{t.type}</span>
+            <span className="min-w-0 font-mono text-12 text-text break-all">{t.type}</span>
             <Handling handling={t.handling} />
           </div>
-          <div className="mt-0.5 text-[12px] text-faint tabular-nums">
+          <div className="mt-0.5 text-12 text-faint tabular-nums">
             {count(t.count)}건 · 처음 <When at={t.first} now={now} /> · 마지막 <When at={t.last} now={now} />
           </div>
         </li>
@@ -98,27 +95,27 @@ function ProviderEvents({ counts, filter, now, wide }: { counts: NativeEventProv
   const unknown = unknownEventTypes(counts);
   const shown = eventTypes(counts, filter);
   let body;
-  if (counts.total === 0) body = <p className="mt-1 text-[12.5px] text-faint">Daemon이 시작된 뒤 받은 이벤트가 없습니다.</p>;
-  else if (shown.length === 0) body = <p className="mt-1 text-[12.5px] text-faint">모르는 종류의 이벤트가 없습니다.</p>;
+  if (counts.total === 0) body = <p className="mt-1 text-13 text-faint">Daemon이 시작된 뒤 받은 이벤트가 없습니다.</p>;
+  else if (shown.length === 0) body = <p className="mt-1 text-13 text-faint">모르는 종류의 이벤트가 없습니다.</p>;
   else if (wide) body = <TypeTable types={shown} now={now} />;
   else body = <TypeList types={shown} now={now} />;
   return (
     <li className="py-3 first:pt-0 last:pb-0" aria-label={`${counts.provider}의 이벤트`}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span className="font-mono text-[13px] font-medium text-text break-all">{counts.provider}</span>
-        <span className="text-[12px] text-dim tabular-nums">
+        <span className="font-mono text-13 font-medium text-text break-all">{counts.provider}</span>
+        <span className="text-12 text-dim tabular-nums">
           {count(counts.total)}건 · 종류 {count((counts.types ?? []).length)}개
         </span>
-        {unknown > 0 && <Badge className={HANDLING_TONE.unknown}>모르는 종류 {count(unknown)}개</Badge>}
+        {unknown > 0 && <Badge tone={HANDLING_TONE.unknown}>모르는 종류 {count(unknown)}개</Badge>}
       </div>
       {counts.untyped > 0 && (
-        <p className="mt-1 text-[12px] text-warning">종류가 없거나 형식이 맞지 않는 이벤트 {count(counts.untyped)}건은 종류 이름 없이 셌습니다.</p>
+        <p className="mt-1 text-12 text-warning">종류가 없거나 형식이 맞지 않는 이벤트 {count(counts.untyped)}건은 종류 이름 없이 셌습니다.</p>
       )}
       {counts.overflow > 0 && (
-        <p className="mt-1 text-[12px] text-warning">종류가 너무 많아 새 종류의 이벤트 {count(counts.overflow)}건은 종류 이름 없이 셌습니다.</p>
+        <p className="mt-1 text-12 text-warning">종류가 너무 많아 새 종류의 이벤트 {count(counts.overflow)}건은 종류 이름 없이 셌습니다.</p>
       )}
       {(counts.unparsable ?? 0) > 0 && (
-        <p className="mt-1 text-[12px] text-warning">읽을 수 없는 이벤트 {count(counts.unparsable)}건은 종류 이름 없이 셌습니다.</p>
+        <p className="mt-1 text-12 text-warning">읽을 수 없는 이벤트 {count(counts.unparsable)}건은 종류 이름 없이 셌습니다.</p>
       )}
       {body}
     </li>
@@ -160,7 +157,7 @@ export function NativeEventsSectionView({
     >
       <div ref={listRef}>
         {providers.length === 0 ? (
-          <p className="text-[12.5px] text-faint">등록된 Provider가 없습니다.</p>
+          <p className="text-13 text-faint">등록된 Provider가 없습니다.</p>
         ) : (
           <ul className="divide-y divide-border">
             {providers.map((p) => (

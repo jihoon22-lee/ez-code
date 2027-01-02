@@ -1,4 +1,19 @@
-// The toast shown after a Provider was started, restarted or stopped.
+// What is said about a Provider's process: its badge, and the toast shown after it was started, restarted or stopped.
+
+/** The tone of the badge that says whether a Provider runs. */
+export function lifecycleTone(lifecycle?: string): "ok" | "danger" | "running" | "neutral" {
+  switch (lifecycle) {
+    case "running":
+      return "ok";
+    case "failed":
+      return "danger";
+    case "starting":
+    case "restarting":
+      return "running";
+    default:
+      return "neutral";
+  }
+}
 
 export type LifecycleAction = "start" | "restart" | "stop";
 

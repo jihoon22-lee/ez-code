@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import type { Project, StateSnapshot } from "../src/lib/types";
 import { registeredProviders } from "./private-browser";
 import { sessionMenu } from "./session-page";
+import { openSettings } from "./settings-page";
 import { endSearch, searchList } from "./sidebar-page";
 
 test("v0.4.0 3-pane cockpit handles multi-project dual-V2 sessions, files, Git, and mobile views", async ({ page }) => {
@@ -111,7 +112,7 @@ test("v0.4.0 3-pane cockpit handles multi-project dual-V2 sessions, files, Git, 
   const source = page.locator(`[data-session-key="${s1.key}"]`);
   await sessionMenu(source, "협업", "세션 이어가기");
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: /워크트리 병렬 작업/ }).click();
+  await dialog.getByRole("button", { name: /Worktree 병렬 작업/ }).click();
   await dialog.getByPlaceholder("feat/my-experiment").fill("feat/review-scope");
   const childResponse = page.waitForResponse(r => new URL(r.url()).pathname === "/api/sessions" && r.request().method() === "POST");
   await dialog.getByRole("button", { name: "초안 열기" }).click();
@@ -256,12 +257,14 @@ test("v0.4.0 3-pane cockpit handles multi-project dual-V2 sessions, files, Git, 
   await expect(pane2.locator("textarea")).toBeVisible();
 
   // A Modal's close button takes a touch in 44x44 as well.
-  await page.getByRole("button", { name: "설정", exact: true }).click();
-  const settingsDialog = page.getByRole("dialog", { name: "설정" });
-  await expect(settingsDialog).toBeVisible();
-  await expectTouchArea(settingsDialog.getByRole("button", { name: "닫기", exact: true }), "닫기");
+  await (await openSettings(page, "에이전트")).getByRole("button", { name: /^프롬프트 스니펫/ }).click();
+  const snippets = page.getByRole("dialog");
+  await expect(snippets).toBeVisible();
+  await expectTouchArea(snippets.getByRole("button", { name: "닫기", exact: true }), "닫기");
   await page.keyboard.press("Escape");
-  await expect(settingsDialog).toHaveCount(0);
+  await expect(snippets).toHaveCount(0);
+  await nav.getByRole("button", { name: "대화" }).click();
+  await expect(pane2.locator("textarea")).toBeVisible();
 
   // A failed send's toast clears the bottom tab bar and the composer on a phone.
   const refuse = (route: Route) =>

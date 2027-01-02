@@ -45,7 +45,7 @@ beforeEach(async () => {
 it("goes from the review to the pull request and to its CI, in the card it began in", async () => {
   await render(<><FlowCard workspace="w" task="t1" /><Dialogs /></>);
   await press("검토");
-  await vi.waitFor(() => expect(title()).toBe("변경 사항 리뷰"));
+  await vi.waitFor(() => expect(title()).toBe("변경 검토"));
   await act(async () => get("[role=radiogroup][aria-label=비교] [aria-checked=false]").click());
   await press("PR 만들기");
   expect(title()).toBe("PR 만들기");
@@ -87,7 +87,7 @@ it("waits for the CI of a pull request that was just made, which comes with the 
 it("gives the focus back to what opened the first, or to the row whose button is gone", async () => {
   await render(<><FlowCard workspace="w" /><Dialogs /></>);
   await press("검토");
-  await vi.waitFor(() => expect(title()).toBe("변경 사항 리뷰"));
+  await vi.waitFor(() => expect(title()).toBe("변경 검토"));
   const review = button("검토");
   await act(async () => get("[role=radiogroup][aria-label=비교] [aria-checked=false]").click());
   await press("PR 만들기");

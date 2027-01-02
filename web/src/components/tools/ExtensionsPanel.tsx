@@ -9,7 +9,8 @@ import { cn } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
-import { Badge, Button, EmptyState, Select } from "../../ui/primitives";
+import { Badge, Button, EmptyState, IconButton, Input, Select } from "../../ui/primitives";
+import { segment } from "../../ui/segment";
 import { McpDeleteDialog } from "./extensions/McpDeleteDialog";
 import { useImpactDialog } from "./extensions/ImpactDialog";
 import { McpServerCard } from "./extensions/McpServerCard";
@@ -52,7 +53,7 @@ export function ExtensionsPanel({
   }, [selectedId]);
 
   if (!sessionKey && !workspaceId) {
-    return <div className="p-4 text-[12.5px] text-faint">세션이나 프로젝트를 선택하면 MCP 서버와 스킬을 관리할 수 있습니다.</div>;
+    return <div className="p-4 text-13 text-faint">세션이나 프로젝트를 선택하면 MCP 서버와 스킬을 관리할 수 있습니다.</div>;
   }
 
   // Retain the user's filter, not pending actions, dialogs or provider
@@ -244,7 +245,7 @@ function ProviderExtensions({
       off: [`${name} 서버를 끌까요?`, "끄기"],
       edit: [`${name} 서버 설정을 바꿀까요?`, "바꾸기"],
     }[action];
-    return impact.ask(title, "아래 세션이 이 서버의 도구를 쓰고 있을 수 있습니다. 진행하면 실행 중인 작업의 도구 호출이 실패할 수 있습니다.", label);
+    return impact.ask(title, "아래 세션이 이 서버의 도구를 쓰고 있을 수 있습니다. 진행하면 실행 중인 도구 호출이 실패할 수 있습니다.", label);
   };
 
   async function toggle(name: string, enabled: boolean) {
@@ -268,7 +269,7 @@ function ProviderExtensions({
       const res = await postWithConfirmation<{ apply?: ApplyResult }>(
         providerPath(providerId, "extensions", "apply"),
         { epoch: provider.epoch },
-        impact.ask("지금 적용할까요?", "다시 불러오면 아래 세션이 기다리는 승인·질문 요청이 취소됩니다. 실행 중인 작업은 계속됩니다.", "승인 요청을 취소하고 적용"),
+        impact.ask("지금 적용할까요?", "다시 불러오면 아래 세션이 기다리는 승인·질문 요청이 취소됩니다. 실행은 계속됩니다.", "승인 요청을 취소하고 적용"),
       );
       if (res) afterSave(providerId, "변경 사항을", res.apply);
     } catch (err) {
@@ -285,7 +286,7 @@ function ProviderExtensions({
       const res = await postWithConfirmation(
         providerPath(selectedId, "restart"),
         { epoch: provider.epoch },
-        impact.ask(`${provider.name}을(를) 다시 시작할까요?`, "아래 작업이 중단되거나 응답을 기다리던 요청이 사라질 수 있습니다.", "다시 시작"),
+        impact.ask(`${provider.name}을(를) 다시 시작할까요?`, "아래 실행이 중단되거나 응답을 기다리던 요청이 사라질 수 있습니다.", "다시 시작"),
       );
       if (res !== null) {
         toast(`${provider.name}을(를) 다시 시작했습니다`, "success");
@@ -301,11 +302,11 @@ function ProviderExtensions({
 
   const addAction =
     editable && section === "mcp" ? (
-      <Button size="sm" variant="primary" onClick={() => setServerDialog({ open: true })}>
+      <Button variant="primary" onClick={() => setServerDialog({ open: true })}>
         <Plus size={13} /> 서버 추가
       </Button>
     ) : editable && section === "skills" ? (
-      <Button size="sm" variant="primary" onClick={() => setSkillDialog({ open: true })}>
+      <Button variant="primary" onClick={() => setSkillDialog({ open: true })}>
         <Plus size={13} /> 스킬 추가
       </Button>
     ) : null;
@@ -319,7 +320,7 @@ function ProviderExtensions({
         <div className="flex items-center gap-2">
           <div className="min-w-0 flex-1">
             {providers.length > 1 ? (
-              <Select aria-label="Provider 선택" value={selectedId} onChange={(e) => setChosen(e.target.value)} className="h-8 w-full max-w-full font-medium">
+              <Select aria-label="Provider 선택" value={selectedId} onChange={(e) => setChosen(e.target.value)} className="w-full max-w-full font-medium">
                 {providers.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
@@ -328,19 +329,19 @@ function ProviderExtensions({
                 ))}
               </Select>
             ) : (
-              <div className="truncate text-[13px] font-semibold text-text">{provider?.name ?? "Provider 없음"}</div>
+              <div className="truncate text-13 font-semibold text-text">{provider?.name ?? "Provider 없음"}</div>
             )}
           </div>
-          <Button size="sm" variant="ghost" onClick={() => void load()} disabled={loading} aria-label="확장 목록 새로고침" className="w-8 px-0">
+          <IconButton onClick={() => void load()} disabled={loading} aria-label="확장 목록 새로고침">
             <RefreshCw size={13} className={loading ? "animate-spin" : ""} />
-          </Button>
+          </IconButton>
         </div>
-        <p className="text-[12px] leading-snug text-dim">
+        <p className="text-12 leading-snug text-dim">
           {data && !editable ? "이 확장은 " : "여기서 바꾼 확장은 Provider 프로필에 저장되어 "}
           <span className="text-text">이 Provider를 쓰는 모든 프로젝트</span>에 적용됩니다.
         </p>
         {data && !editable && (
-          <div className="flex items-start gap-2 rounded-md border border-border2 bg-panel2 px-2.5 py-2 text-[12px] text-dim" data-testid="extensions-readonly">
+          <div className="flex items-start gap-2 rounded-md border border-border2 bg-panel2 px-2.5 py-2 text-12 text-dim" data-testid="extensions-readonly">
             <Lock size={13} className="mt-px shrink-0 text-faint" aria-hidden />
             <span>
               <span className="font-medium text-text">읽기 전용</span> · {data.management?.reason || "ez-code가 관리하지 않는 Provider입니다."}
@@ -348,7 +349,7 @@ function ProviderExtensions({
           </div>
         )}
         {data && !online && (
-          <div className="flex items-start gap-2 rounded-md border border-warning/30 bg-warning/10 px-2.5 py-2 text-[12px] text-warning">
+          <div className="flex items-start gap-2 rounded-md border border-warning/30 bg-warning/10 px-2.5 py-2 text-12 text-warning">
             <AlertTriangle size={13} className="mt-px shrink-0" aria-hidden />
             <span>Provider가 꺼져 있습니다. {editable ? "변경 사항은 저장되고 시작할 때 적용됩니다." : "시작하면 목록을 볼 수 있습니다."}</span>
           </div>
@@ -356,7 +357,7 @@ function ProviderExtensions({
         {editable && online && pending && (
           <div
             className={cn(
-              "space-y-2 rounded-md border px-2.5 py-2 text-[12px] text-text",
+              "space-y-2 rounded-md border px-2.5 py-2 text-12 text-text",
               lastApply?.state === "failed" ? "border-danger/35 bg-danger/10" : "border-accent/35 bg-accent/10",
             )}
             role="status"
@@ -366,13 +367,13 @@ function ProviderExtensions({
               <span className="font-medium">{lastApply?.state === "failed" ? "적용하지 못함" : "적용 대기"}</span> —{" "}
               {lastApply?.message || "저장한 변경 사항이 아직 OpenCode에 적용되지 않았습니다."}
             </p>
-            <div className="flex flex-wrap justify-end gap-1.5">
+            <div className="flex flex-wrap justify-end gap-1.5 touch:gap-y-[12px]">
               {lastApply?.state === "failed" && (
-                <Button size="xs" variant="ghost" onClick={() => void restartProvider()} disabled={applying}>
+                <Button size="24" variant="ghost" onClick={() => void restartProvider()} disabled={applying}>
                   <RotateCw size={11} /> Provider 다시 시작
                 </Button>
               )}
-              <Button size="xs" variant="primary" onClick={() => void applyNow()} disabled={applying}>
+              <Button size="24" variant="primary" onClick={() => void applyNow()} disabled={applying}>
                 {applying ? "적용 중…" : "지금 적용"}
               </Button>
             </div>
@@ -383,7 +384,7 @@ function ProviderExtensions({
       <nav
         role="tablist"
         aria-label="확장 종류"
-        className="flex flex-wrap gap-1 border-b border-border px-2 py-1.5"
+        className="flex flex-wrap gap-1 touch:gap-y-[12px] border-b border-border px-2 py-1.5"
         onKeyDown={(e) => {
           const index = SECTIONS.findIndex((s) => s.id === section);
           const next =
@@ -404,13 +405,10 @@ function ProviderExtensions({
             aria-controls="extensions-tabpanel"
             tabIndex={section === s.id ? 0 : -1}
             onClick={() => setSection(s.id)}
-            className={cn(
-              "inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-[12px] transition-colors cursor-pointer",
-              section === s.id ? "bg-panel2 font-medium text-text ring-1 ring-border2" : "text-dim hover:bg-panel2/60 hover:text-text",
-            )}
+            className={segment(section === s.id)}
           >
             {s.label}
-            <span className={cn("font-mono text-[12px]", section === s.id ? "text-dim" : "text-faint")}>{data ? counts[s.id] : "–"}</span>
+            <span className={cn("font-mono text-12", section === s.id ? "text-dim" : "text-faint")}>{data ? counts[s.id] : "–"}</span>
           </button>
         ))}
       </nav>
@@ -418,13 +416,13 @@ function ProviderExtensions({
       <div className="flex items-center gap-2 px-3 pb-2 pt-2.5">
         <label className="relative min-w-0 flex-1">
           <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" aria-hidden />
-          <input
+          <Input
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={`${SECTIONS.find((s) => s.id === section)?.label} 검색`}
             aria-label="확장 검색"
-            className="h-8 w-full rounded-md border border-border bg-bg pl-8 pr-2.5 text-[12.5px] text-text placeholder:text-faint outline-none transition-colors focus:border-accent"
+            className="pl-7.5"
           />
         </label>
         {addAction}
@@ -432,9 +430,9 @@ function ProviderExtensions({
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4" role="tabpanel" id="extensions-tabpanel" aria-labelledby={`extensions-tab-${section}`}>
         {data && loadError && (
-          <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-danger/30 bg-danger/10 px-2.5 py-1.5 text-[12px] text-danger" role="alert">
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-danger/30 bg-danger/10 px-2.5 py-1.5 text-12 text-danger" role="alert">
             <span>새로고침하지 못했습니다. 아래 목록은 이전 상태입니다. {loadError}</span>
-            <Button size="xs" variant="ghost" onClick={() => void load()}>
+            <Button size="24" variant="ghost" onClick={() => void load()}>
               다시 시도
             </Button>
           </div>
@@ -446,16 +444,16 @@ function ProviderExtensions({
             title="확장 정보를 불러오지 못했습니다"
             description={loadError}
             action={
-              <Button size="sm" onClick={() => void load()}>
+              <Button onClick={() => void load()}>
                 <RefreshCw size={12} /> 다시 시도
               </Button>
             }
           />
         )}
         {data?.incomplete && (
-          <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-border bg-panel2 px-2.5 py-1.5 text-[12px] text-dim">
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-border bg-panel2 px-2.5 py-1.5 text-12 text-dim">
             <span>OpenCode가 아직 이 작업 경로를 불러오는 중입니다.</span>
-            <Button size="xs" variant="ghost" onClick={() => void load()}>
+            <Button size="24" variant="ghost" onClick={() => void load()}>
               다시 불러오기
             </Button>
           </div>
@@ -493,10 +491,10 @@ function ProviderExtensions({
                   className="group w-full rounded-md border border-border bg-panel2/40 px-3 py-2 text-left transition-colors hover:border-border2 hover:bg-panel2 cursor-pointer disabled:cursor-wait disabled:opacity-60"
                 >
                   <span className="flex items-center justify-between gap-2">
-                    <span className="truncate text-[12.5px] font-medium text-text">{item.name}</span>
-                    <Badge className={cn("text-[12px]", item.origin === "managed" && "text-accent border-accent/30 bg-accent/10")}>{skillOriginLabel(item.origin)}</Badge>
+                    <span className="truncate text-13 font-medium text-text">{item.name}</span>
+                    <Badge>{skillOriginLabel(item.origin)}</Badge>
                   </span>
-                  {item.description && <span className="mt-0.5 block text-[12px] leading-snug text-dim line-clamp-2">{item.description}</span>}
+                  {item.description && <span className="mt-0.5 block text-12 leading-snug text-dim line-clamp-2">{item.description}</span>}
                 </button>
               </li>
             ))}
@@ -507,7 +505,7 @@ function ProviderExtensions({
           <>
             {section === "plugins" && isOmpProvider && ompExts.length > 0 && (
               <div className="mb-3 space-y-1.5" data-omp-extensions>
-                <div className="text-[12px] font-medium text-dim">OMP 에이전트 확장</div>
+                <div className="text-12 font-medium text-dim">OMP 에이전트 확장</div>
                 <ul className="divide-y divide-border overflow-hidden rounded-md border border-border">
                   {ompExts
                     .filter((ext) => !query || `${ext.name} ${ext.description ?? ""} ${ext.providerId}`.toLowerCase().includes(query.toLowerCase()))
@@ -515,13 +513,13 @@ function ProviderExtensions({
                       <li key={ext.id} className="bg-panel2/30 px-3 py-2 flex items-center justify-between gap-2">
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
-                            <span className="truncate font-mono text-[12px] text-text">{ext.name}</span>
-                            {ext.source && <Badge className="text-[12px]">{ext.source}</Badge>}
+                            <span className="truncate font-mono text-12 text-text">{ext.name}</span>
+                            {ext.source && <Badge>{ext.source}</Badge>}
                           </div>
-                          {ext.description && <p className="mt-0.5 text-[12px] text-dim line-clamp-2">{ext.description}</p>}
+                          {ext.description && <p className="mt-0.5 text-12 text-dim line-clamp-2">{ext.description}</p>}
                         </div>
                         <Button
-                          size="xs"
+                          size="24"
                           variant={ext.enabled ? "secondary" : "ghost"}
                           disabled={ompToggling === ext.providerId}
                           onClick={async () => {
@@ -559,7 +557,7 @@ function ProviderExtensions({
           <button
             type="button"
             onClick={() => setShowBuiltinPlugins((v) => !v)}
-            className="mt-2 w-full rounded-md px-2 py-1.5 text-center text-[12px] text-dim hover:bg-panel2 hover:text-text cursor-pointer"
+            className="mt-2 w-full touch:min-h-[44px] rounded-md px-2 py-1.5 text-center text-12 text-dim hover:bg-panel2 hover:text-text cursor-pointer"
             aria-expanded={showBuiltinPlugins}
           >
             {showBuiltinPlugins ? "기본 제공 플러그인 숨기기" : `기본 제공 플러그인 ${builtinPlugins.length}개 보기`}
@@ -576,7 +574,7 @@ function ProviderExtensions({
         onSaved={(providerId, name, apply) => afterSave(providerId, `${name} 서버를`, apply)}
       />
       {removeServer !== null && (
-        <McpDeleteDialog key={removeServer} provider={selectedId} name={removeServer}
+        <McpDeleteDialog key={removeServer} provider={selectedId} providerName={provider?.name ?? selectedId} name={removeServer}
           close={() => setRemoveServer(null)}
           saved={(apply) => afterSave(selectedId, `${removeServer} 서버를 삭제하고`, apply)} />
       )}
@@ -631,18 +629,18 @@ function ReadOnlyRow({ item, section }: { item: ExtensionItem; section: Section 
   return (
     <li className="bg-panel2/30 px-3 py-2">
       <div className="flex items-center justify-between gap-2">
-        <span className={cn("truncate text-[12.5px] text-text", section !== "agents" && "font-mono text-[12px]")}>
+        <span className={cn("truncate text-text", section === "agents" ? "text-13" : "font-mono text-12")}>
           {section === "commands" ? `/${item.name}` : item.name}
         </span>
-        {failed ? <Badge className="text-[12px] text-danger border-danger/30 bg-danger/10">실패</Badge> : tag && <Badge className="text-[12px]">{tag}</Badge>}
+        {failed ? <Badge tone="danger">실패</Badge> : tag && <Badge>{tag}</Badge>}
       </div>
-      {(item.description || item.error) && <p className={cn("mt-0.5 text-[12px] leading-snug line-clamp-2", item.error ? "text-danger" : "text-dim")}>{item.error || item.description}</p>}
+      {(item.description || item.error) && <p className={cn("mt-0.5 text-12 leading-snug line-clamp-2", item.error ? "text-danger" : "text-dim")}>{item.error || item.description}</p>}
     </li>
   );
 }
 
 function SectionEmpty({ section, query, editable, online }: { section: Section; query: string; editable: boolean; online: boolean }) {
-  if (query) return <p className="px-1 py-6 text-center text-[12px] text-faint">“{query}”와 일치하는 항목이 없습니다.</p>;
+  if (query) return <p className="px-1 py-6 text-center text-12 text-faint">“{query}”와 일치하는 항목이 없습니다.</p>;
   if (!online && !editable) {
     return <EmptyState icon={SECTIONS.find((s) => s.id === section)?.icon} title="목록을 볼 수 없습니다" description="Provider를 시작하면 이 Provider의 확장 목록이 표시됩니다." />;
   }

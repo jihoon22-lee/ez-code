@@ -60,7 +60,7 @@ export function TaskReviewDialog({ task, onClose }: { task: ListedTask; onClose:
           void ask();
         }}
       >
-        <p className="text-[12.5px] leading-relaxed text-dim">
+        <p className="text-13 leading-relaxed text-dim">
           새 읽기 전용 세션이 작업을 시작한 뒤의 변경 전체를 완료 조건 {task.total}개에 맞춰 봅니다. 답은 작업에 댓글로 남습니다. 의견일 뿐이라 작업의 상태나 조건 표시는 바뀌지 않습니다.
         </p>
         {untrusted && <ProjectTrustNotice {...untrusted} />}

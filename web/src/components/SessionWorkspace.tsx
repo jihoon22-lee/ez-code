@@ -30,7 +30,7 @@ export function SessionWorkspace() {
   if (!hasTabs) {
     return (
       <div className="h-full flex flex-col items-center justify-center gap-3 text-dim p-6">
-        <p className="text-[13.5px]">열려 있는 세션이 없습니다.</p>
+        <p className="text-14">열려 있는 세션이 없습니다.</p>
         <Button variant="primary" onClick={startHere}>
           <Plus size={14} /> 새 세션
         </Button>
@@ -240,8 +240,8 @@ function MissingSessionPane({
     >
       {strip}
       <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-3 p-6 text-center text-dim">
-        <p className="text-[13px]">이 탭의 세션을 불러오는 중이거나 더 이상 없습니다.</p>
-        <Button size="sm" variant="secondary" onClick={onClose}>
+        <p className="text-13">이 탭의 세션을 불러오는 중이거나 더 이상 없습니다.</p>
+        <Button variant="secondary" onClick={onClose}>
           탭 닫기
         </Button>
       </div>

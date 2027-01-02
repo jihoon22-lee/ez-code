@@ -78,16 +78,35 @@ beforeEach(() => {
   customResponder = undefined;
 });
 
-it("stages and discards an individual hunk via /git/hunk", async () => {
+const blocks = (label: string) => Array.from(document.querySelectorAll("button")).filter((b) => b.textContent === label);
+
+it("stages one block of a file", async () => {
   await render(<GitPanel workspaceId="w" quoteSessionKey={session.key} />);
   await click("app.ts");
-  const stageBtns = Array.from(document.querySelectorAll("button")).filter((b) => b.textContent === "이 블록 스테이징");
+  const stageBtns = blocks("블록 스테이징");
   expect(stageBtns).toHaveLength(2);
   await click(stageBtns[1]);
   const hunkWrite = writes().find((w) => w.url.endsWith("/git/hunk"));
   expect(hunkWrite?.body).toMatchObject({ action: "stage" });
   expect(String(hunkWrite?.body.patch)).toContain("@@ -20,2 +20,2 @@");
   expect(String(hunkWrite?.body.patch)).not.toContain("@@ -1,2 +1,2 @@");
+});
+
+it("throws a block away only after a question, and only as it was shown", async () => {
+  await render(<GitPanel workspaceId="w" quoteSessionKey={session.key} />);
+  await click("app.ts");
+  await click(blocks("블록 되돌리기")[1]);
+  const asked = () => document.querySelector("[role=dialog]");
+  expect(asked()?.textContent).toContain("app.ts의 @@ -20,2 +20,2 @@ 구간에서 스테이징하지 않은 변경(+1 −1)을 버립니다.");
+  expect(writes()).toEqual([]);
+  await click("취소");
+  expect(writes()).toEqual([]);
+
+  await click(blocks("블록 되돌리기")[1]);
+  await click("되돌리기");
+  const [write] = writes();
+  expect(write).toMatchObject({ url: "/api/workspaces/w/git/hunk", body: { action: "discard" } });
+  expect(String(write.body.patch)).toContain("@@ -20,2 +20,2 @@");
 });
 
 it("opens 3-way conflict resolver, delegates to agent, and saves resolution", async () => {

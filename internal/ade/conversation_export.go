@@ -676,7 +676,7 @@ func (e *markdownExport) header(meta exportMeta, omitted int) error {
 		title = "제목 없는 세션"
 	}
 	var place []string
-	for _, item := range [][2]string{{"프로젝트", meta.Project}, {"워크스페이스", meta.Workspace}, {"Provider", meta.Provider}, {"모델", meta.Model}} {
+	for _, item := range [][2]string{{"프로젝트", meta.Project}, {"작업 경로", meta.Workspace}, {"Provider", meta.Provider}, {"모델", meta.Model}} {
 		if item[1] != "" {
 			place = append(place, item[0]+": "+item[1])
 		}

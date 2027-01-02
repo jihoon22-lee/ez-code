@@ -465,6 +465,7 @@ export const catalogLabel = (state?: string) => label(CATALOG, state);
 
 const LEVEL: Record<string, string> = { info: "정보", warn: "경고", error: "오류" };
 export const levelLabel = (level?: string) => label(LEVEL, level);
+export const levelTone = (level: string) => (level === "error" ? "danger" : level === "warn" ? "warn" : "neutral");
 
 const CRASH_KIND: Record<string, string> = {
   "handler-panic": "요청 처리 중 오류",

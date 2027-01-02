@@ -9,7 +9,7 @@ import type { Session } from "../lib/types";
 import { cn } from "../lib/utils";
 import { getCachedSessionDetail, setCachedSessionDetail, streamBus } from "../store/app-store";
 import { toast } from "../store/toast-store";
-import { Button, Input } from "../ui/primitives";
+import { Button, IconButton, Input } from "../ui/primitives";
 
 interface Checklist {
   revision: number;
@@ -33,15 +33,15 @@ export function useChecklist(session: Session) {
   }, [key, scope]);
   useEffect(() => {
     const again = () => void read.run();
-    again();
     const stops = [
+      read.start(),
       streamBus.onSurface((ev) => ev.session === key && again()),
       streamBus.onTrustAnswered((answered) => answered === project && again()),
       streamBus.onResync(again),
     ];
+    again();
     return () => {
       for (const stop of stops) stop();
-      read.stop();
     };
   }, [read, key, project]);
 
@@ -63,25 +63,24 @@ export function SessionChecklist({ items, save }: ReturnType<typeof useChecklist
     <section className="space-y-1.5">
       <h3 className="font-semibold text-text">세션 작업 계획 ({done}/{items.length})</h3>
       {items.map((item, idx) => (
-        <div key={idx} className="flex items-center gap-2">
-          <button
-            type="button"
+        <div key={idx} className="flex items-center gap-1 touch:min-h-[44px]">
+          <IconButton
+            size="bar"
             aria-pressed={item.done}
             aria-label={`${item.text} 완료`}
             onClick={() => void save(items.map((it, i) => (i === idx ? { ...it, done: !it.done } : it)))}
-            className="text-dim hover:text-accent cursor-pointer shrink-0"
           >
             {item.done ? <CheckSquare size={14} className="text-success" /> : <Square size={14} />}
-          </button>
+          </IconButton>
           <span className={cn("flex-1 min-w-0 break-words", item.done ? "line-through text-dim" : "text-text")}>{item.text}</span>
-          <button
-            type="button"
+          <IconButton
+            size="bar"
+            danger
             aria-label={`${item.text} 삭제`}
             onClick={() => void save(items.filter((_, i) => i !== idx))}
-            className="text-faint hover:text-danger cursor-pointer shrink-0"
           >
             <Trash2 size={12} />
-          </button>
+          </IconButton>
         </div>
       ))}
       <form
@@ -99,9 +98,8 @@ export function SessionChecklist({ items, save }: ReturnType<typeof useChecklist
           // The Enter that commits an IME syllable must not add half an item.
           onKeyDown={(e) => { if (e.key === "Enter" && isImeEnter(e)) e.preventDefault(); }}
           placeholder="할 일 항목 추가…"
-          size="32"
         />
-        <Button type="submit" size="32" disabled={!text.trim()}>
+        <Button type="submit" disabled={!text.trim()}>
           <Plus size={12} /> 추가
         </Button>
       </form>

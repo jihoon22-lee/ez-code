@@ -247,7 +247,7 @@ func handoffText(row Session, provider, directory string, flow workspaceFlow, ch
 		if len(changes.Files) == 0 {
 			say("없습니다.")
 		}
-		words := map[string]string{"added": "추가", "deleted": "삭제", "type-changed": "종류 변경"}
+		words := map[string]string{"added": "추가", "deleted": "삭제", "type-changed": "종류 바뀜"}
 		for i, f := range changes.Files {
 			if i == handoffFiles {
 				break

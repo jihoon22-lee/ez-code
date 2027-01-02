@@ -23,29 +23,36 @@ beforeEach(() => {
   response = () => undefined;
 });
 const query = () => get<HTMLInputElement>("[cmdk-input]");
+const items = () => Array.from(document.querySelectorAll<HTMLElement>("[cmdk-item]"));
+const rows = () => items().map((n) => n.textContent ?? "");
+const found = (words: string) => items().filter((n) => n.textContent?.includes(words));
 const choose = async (label: string) => {
-  const row = Array.from(document.querySelectorAll<HTMLElement>("[cmdk-item]")).find(n => n.textContent?.startsWith(label));
+  const row = items().find(n => n.textContent?.startsWith(label));
   expect(row, label).toBeTruthy();
   await click(row!);
   expect(useUI.getState().commandPaletteOpen).toBe(false);
 };
 
+// Each with the Daemon's features left out: those the Gateway requires are not asked for here.
 it.each([
-  ["새 에이전트 세션", { mainView: "draft" }],
+  ["새 세션", { mainView: "draft" }],
   ["프로젝트 등록", { addProjectOpen: true }],
-  ["전체 프로젝트", { mainView: "overview" }],
   ["작업 추가", { workDialog: { kind: "new" } }],
-  ["작업과 메모 열기", { mainView: "work" }],
-  ["응답 필요 열기", { attentionOpen: true }],
-  ["실행 중인 세션 보기", { mainView: "collection", collection: "running" }],
-  ["확인할 결과 보기", { mainView: "collection", collection: "review" }],
+  ["스니펫 관리", { snippetsOpen: true }],
+  ["전체 프로젝트", { mainView: "overview" }],
+  ["응답 필요", { attentionOpen: true }],
+  ["실행 중", { mainView: "collection", collection: "running" }],
+  ["확인할 결과", { mainView: "collection", collection: "review" }],
+  ["작업과 메모", { mainView: "work" }],
+  ["예약", { mainView: "schedules" }],
+  ["사용량", { mainView: "usage", usageOf: { projects: [] } }],
+  ["진단", { mainView: "diagnostics" }],
   ["Provider 관리", { mainView: "providers" }],
-  ["사용량 보기", { mainView: "usage" }],
-  ["예약 열기", { mainView: "schedules" }],
-  ["진단 열기", { mainView: "diagnostics" }],
-  ["설정 열기", { settingsOpen: true }],
+  ["설정", { mainView: "settings", settingsPart: "" }],
+  ["프로젝트 설정", { mainView: "project", projectShown: { id: project.id, part: "" } }],
   [project.name, { mainView: "draft", draftProjectId: project.id }],
 ] as const)("opens %s without writing or changing the sidebar search", async (label, expected) => {
+  useAppStore.setState({ features: [] });
   useUI.setState({ sidebarQuery: "일정" });
   await render(<CommandPalette />);
   await choose(label);
@@ -53,7 +60,83 @@ it.each([
   expect(writes()).toEqual([]);
 });
 
-const toolRows = () => Array.from(document.querySelectorAll("[cmdk-item]")).map((n) => n.textContent ?? "").filter((t) => t.startsWith("도구: "));
+it.each([
+  ["테마", "설정: 화면", { mainView: "settings", settingsPart: "display" }],
+  ["푸시", "설정: 알림", { mainView: "settings", settingsPart: "notify" }],
+  ["프리셋", "설정: 에이전트", { mainView: "settings", settingsPart: "agents" }],
+  ["Enterprise", "설정: GitHub", { mainView: "settings", settingsPart: "github" }],
+  ["로그아웃", "설정: 연결된 브라우저", { mainView: "settings", settingsPart: "browsers" }],
+  ["업데이트", "설정: 앱", { mainView: "settings", settingsPart: "app" }],
+  ["즐겨찾기", "프로젝트 설정: 기본", { mainView: "project", projectShown: { id: project.id, part: "basic" } }],
+  ["경로 추가", "프로젝트 설정: 작업 경로", { mainView: "project", projectShown: { id: project.id, part: "paths" } }],
+  ["묻지 않고", "프로젝트 설정: 승인과 접근", { mainView: "project", projectShown: { id: project.id, part: "access" } }],
+  ["준비 명령", "프로젝트 설정: 준비 명령과 검사", { mainView: "project", projectShown: { id: project.id, part: "commands" } }],
+  ["자동 조회", "프로젝트 설정: GitHub", { mainView: "project", projectShown: { id: project.id, part: "github" } }],
+  ["등록 해제", "프로젝트 설정: 등록 해제", { mainView: "project", projectShown: { id: project.id, part: "remove" } }],
+] as const)("finds by %s the part of the settings that has it", async (words, label, expected) => {
+  await render(<CommandPalette />);
+  expect(rows().some((text) => text.startsWith("설정: ") || text.startsWith("프로젝트 설정: "))).toBe(false);
+  await input(query(), words);
+  await choose(label);
+  expect(useUI.getState()).toMatchObject(expected);
+});
+
+it("finds the settings of the project the search is limited to", async () => {
+  const other = { ...project, id: "second", name: "비교 자료" };
+  useAppStore.setState({ projects: [project, other] });
+  await render(<CommandPalette />);
+  await input(query(), "프로젝트 설정");
+  await act(async () => {
+    const filter = get<HTMLSelectElement>('[aria-label="프로젝트 필터"]');
+    filter.value = "second";
+    filter.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(document.body.textContent).toContain("프로젝트 설정 · 비교 자료");
+  await choose("프로젝트 설정: 기본");
+  expect(useUI.getState().projectShown).toEqual({ id: "second", part: "basic" });
+});
+
+it("keeps a command that is called like the query on top and chosen when files and sessions arrive", async () => {
+  vi.useFakeTimers();
+  response = ({ url }) => url.includes("mode=name") ? { matches: [{ path: "docs/프로젝트 등록.md" }] } : url.startsWith("/api/search?")
+    ? { items: [], messages: [{ session: session.key, project: project.id, snippet: "프로젝트 등록은 여기서" }] } : undefined;
+  await render(<CommandPalette />);
+  await input(query(), "프로젝트 등록");
+  await act(async () => { await vi.advanceTimersByTimeAsync(220); });
+  expect(rows().some((text) => text.startsWith("프로젝트 등록.md"))).toBe(true);
+  expect(rows()[0]).toMatch(/^프로젝트 등록로컬 폴더/);
+  expect(get('[cmdk-item][aria-selected="true"]').textContent).toMatch(/^프로젝트 등록로컬 폴더/);
+  await key(query(), "Enter");
+  expect(useUI.getState()).toMatchObject({ commandPaletteOpen: false, addProjectOpen: true });
+});
+
+const toolRows = () => rows().filter((t) => t.startsWith("도구: "));
+
+it("chooses what stands on top, until the user chooses another row", async () => {
+  vi.useFakeTimers();
+  // Its letters are all there, one here and one there.
+  useAppStore.setState(sessionState([{ ...session, title: "Refactor the payment entry" }]));
+  response = ({ url }) => url.includes("mode=name") ? { matches: [{ path: "src/retry.ts" }] } : url.startsWith("/api/search?") ? { items: [], messages: [] } : undefined;
+  await render(<CommandPalette />);
+  const chosen = () => get('[cmdk-item][aria-selected="true"]');
+  const answers = () => act(async () => { await vi.advanceTimersByTimeAsync(220); });
+
+  await input(query(), "retry");
+  expect(chosen().textContent).toContain("Refactor the payment entry");
+  await answers();
+  expect(rows().map((text) => text.slice(0, 8))).toEqual(["retry.ts", "Refactor"]);
+  expect(chosen().textContent).toBe("retry.tssrc");
+  expect(query().getAttribute("aria-activedescendant")).toBe(chosen().id);
+
+  await input(query(), "retr");
+  await key(query(), "ArrowDown");
+  await answers();
+  expect(rows()[0]).toBe("retry.tssrc");
+  expect(chosen().textContent).toContain("Refactor the payment entry");
+  await key(query(), "Enter");
+  expect(useUI.getState()).toMatchObject({ commandPaletteOpen: false, mainView: "session" });
+  expect(useUI.getState().fileTarget).toBeFalsy();
+});
 
 it("opens every tool there is by the name of its row, in the phone overlay, and keeps the conversation", async () => {
   device.desktop = false;
@@ -110,12 +193,13 @@ it("holds network hits during pointer selection, then resolves the file in the f
   act(() => { list.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true })); });
   await act(async () => { await vi.advanceTimersByTimeAsync(200); });
   await act(async () => { delayed.resolve({ matches: [{ path: "src/지연.ts" }] }); });
-  expect(document.body.textContent).not.toContain("src/지연.ts");
+  expect(found("지연.ts")).toHaveLength(0);
   act(() => { list.dispatchEvent(new PointerEvent("pointerup", { bubbles: true })); });
   await act(async () => { await vi.advanceTimersByTimeAsync(10); });
   expect(document.body.textContent).toContain("대화 색인 1/2");
   expect(document.body.textContent).toContain("지연 기록");
-  await choose("src/지연.ts");
+  expect(found("지연.ts")[0].textContent).toBe("지연.tssrc");
+  await choose("지연.ts");
   expect(useUI.getState().fileTarget).toMatchObject({ path: "src/지연.ts", workspaceId: session.workspace });
   expect(calls.filter(c => c.url.includes("/search?"))).toHaveLength(2);
 });
@@ -170,18 +254,19 @@ it("switches files, notes and the path actually opened together, dropping a late
       node.value = id;
       node.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    expect(get('[cmdk-item][data-value*="점검.md"]').textContent).toContain(project.directory);
+    expect(found("점검.md")).toHaveLength(1);
+    expect(document.body.textContent).toContain(`${project.name} · ${project.directory}`);
     await select("프로젝트 필터", "second");
-    expect(document.body.textContent).not.toContain("점검.md");
+    expect(found("점검.md")).toHaveLength(0);
     await tick();
     expect(calls.at(-1)?.url).toContain("project=second");
     await select("검색할 작업 경로", "docs");
     await tick();
     await act(async () => { late.resolve(new Response("stale", { status: 503 })); });
     expect(document.body.textContent).not.toContain("stale");
-    expect(get('[cmdk-item][data-value*="점검.md"]').textContent).toContain("/compare/docs");
-    expect(document.querySelectorAll('[cmdk-item][data-value*="점검 노트"]')).toHaveLength(1);
-    expect(get('[cmdk-item][data-value*="점검 노트"]').textContent).toContain("비교 자료");
+    expect(get<HTMLSelectElement>('[aria-label="검색할 작업 경로"]').value).toBe("docs");
+    expect(found("점검 노트")).toHaveLength(1);
+    expect(found("점검 노트")[0].textContent).toContain("비교 자료");
     await choose("점검.md");
     expect(useUI.getState().fileTarget).toMatchObject({ workspaceId: "docs", path: "점검.md" });
     expect(useUI.getState().toolsScope?.projectId).toBe("second");
@@ -232,7 +317,7 @@ it("shows loading and failed sources, preserves successful hits and retries one 
   await click("세션·대화 다시 검색");
   await tick();
   expect(calls.filter((c) => c.url.includes("mode=name"))).toHaveLength(2);
-  expect(document.querySelectorAll('[cmdk-item][data-value*="needle.txt"]')).toHaveLength(1);
+  expect(found("needle.txt")).toHaveLength(1);
   await choose("needle.txt");
 });
 

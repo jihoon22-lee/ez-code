@@ -23,14 +23,13 @@ vi.mock("../../store/editor-buffers", async (importOriginal) => {
 });
 
 // The fetch wrapper answers GET /api/diagnostics with what the test sets.
-const answers = vi.hoisted(() => ({ diagnostics: undefined as unknown, settings: undefined as unknown, failure: null as Error | null, urls: [] as string[] }));
+const answers = vi.hoisted(() => ({ diagnostics: undefined as unknown, failure: null as Error | null, urls: [] as string[] }));
 vi.mock("../../lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../lib/api")>();
   return {
     ...actual,
     api: async (url: string) => {
       answers.urls.push(url);
-      if (url === "/api/telemetry") return answers.settings;
       if (url !== "/api/diagnostics") throw new actual.ApiError(404, "없음");
       if (answers.failure) throw answers.failure;
       return answers.diagnostics;
@@ -39,21 +38,18 @@ vi.mock("../../lib/api", async (importOriginal) => {
 });
 
 import { ApiError } from "../../lib/api";
-import type { Diagnostics, TelemetrySettings } from "../../lib/diagnostics";
+import type { Diagnostics } from "../../lib/diagnostics";
 import diagnosticsSource from "../../lib/diagnostics-fixture/diagnostics.json?raw";
 import { useAppStore } from "../../store/app-store";
 import { LeftSidebar } from "../LeftSidebar";
 import { DiagnosticsView } from "./DiagnosticsView";
-import telemetrySource from "../../lib/diagnostics-fixture/telemetry.json?raw";
-import { EXPORT_DESCRIPTION } from "./TelemetrySection";
 import { STORE_DAMAGED_ADVICE, STORE_REFUSED_ADVICE, StoreSectionView } from "./StoreSection";
 import type { StoreStatus } from "../../lib/diagnostics";
 import type { EventTypeFilter, NativeEventCounts } from "../../lib/diagnostics";
 import { NativeEventsSectionView } from "./NativeEventsSection";
-import { diagnosticsLoader, telemetrySettingsLoader } from "./use-diagnostics";
+import { diagnosticsLoader } from "./use-diagnostics";
 
 const sample = JSON.parse(diagnosticsSource) as Diagnostics;
-const settings = JSON.parse(telemetrySource) as TelemetrySettings;
 // The Gateway requires diagnostics-v1 and telemetry-otlp-v1/v2 of its Daemon:
 // the screen shows them without the tokens.
 const BOTH = ["usage-ledger"];
@@ -63,11 +59,6 @@ async function load(data: unknown = sample) {
   answers.diagnostics = data;
   answers.failure = null;
   await diagnosticsLoader.reload();
-}
-
-/** Gives the form its settings, as GET /api/telemetry does when the section opens. */
-async function loadSettings(data: TelemetrySettings = settings) {
-  telemetrySettingsLoader.replace(data);
 }
 
 function render(features: string[]) {
@@ -87,13 +78,6 @@ function region(html: string, name: string): string {
     .replace(/\s+/g, " ");
 }
 
-/** One `<input>` by its accessible name, attribute names in lower case as a browser reads them. */
-function input(html: string, label: string): string {
-  const tag = html.match(new RegExp(`<input[^>]*aria-label="${label}"[^>]*>`))?.[0] ?? "";
-  expect(tag, label).not.toBe("");
-  return tag.replace(/\s([a-zA-Z-]+)=/g, (_, name: string) => ` ${name.toLowerCase()}=`);
-}
-
 beforeEach(() => {
   // The sample's own clock: every relative time below is from when it was generated.
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -102,7 +86,6 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
-  telemetrySettingsLoader.clear();
   useAppStore.setState({ features: [] });
 });
 
@@ -170,72 +153,6 @@ describe("DiagnosticsView with the recorded sample", () => {
     expect(summary).toContain("대기 중: another command is running");
   });
 
-  it("shows the export's status and its form with header values write-only", async () => {
-    await load();
-    await loadSettings();
-    const html = render(BOTH);
-    const exported = region(html, "사용량 내보내기 (실험)");
-    expect(exported).toContain("실험");
-    expect(exported).toContain(EXPORT_DESCRIPTION);
-    expect(exported).toContain("상태 켜짐 1시간 전 켬");
-    expect(exported).toContain("보낸 span 42");
-    expect(exported).toContain("마지막 전송 30초 전");
-    expect(exported).toContain("마지막 오류 수신기에 연결하지 못했습니다. 5초 전");
-    expect(exported).toContain("다음 재시도 10초 후");
-    // The stored address and the stored header's name come from the settings; the value is never there.
-    expect(html).toContain(`value="${settings.endpoint}"`);
-    const nameInput = input(html, "1번째 헤더 이름");
-    expect(nameInput).toContain('value="Authorization"');
-    expect(nameInput).toContain('readonly=""');
-    const valueInput = input(html, "1번째 헤더 값");
-    expect(valueInput).toContain('type="password"');
-    expect(valueInput).toContain('autocomplete="off"');
-    expect(valueInput).toContain('placeholder="저장된 값 유지"');
-    expect(valueInput).toContain('value=""');
-    expect(html).toMatch(/role="switch" aria-checked="true"/);
-    // Nothing changed yet: nothing to save.
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>저장<\/button>/);
-  });
-
-  it("words the export for turn, response and tool call spans", async () => {
-    await load();
-    const html = render(BOTH);
-    const exported = region(html, "사용량 내보내기 (실험)");
-    expect(exported).toContain(EXPORT_DESCRIPTION);
-    expect(html).toContain('title="수신기가 받은 span 수 (턴, 응답, 도구 호출마다 1개)"');
-  });
-
-  it("titles the pending counter by span", async () => {
-    await load({ ...sample, telemetry: { ...sample.telemetry!, pending: 3 } });
-    expect(render(BOTH)).toContain("켠 뒤 끝나서 아직 보내지 않은 span 수 (턴은 마지막 응답 30초 뒤에 보냄)");
-  });
-
-  it("shows the export's status without any address or header name when only the diagnostics are given", async () => {
-    await load();
-    const html = render(BOTH);
-    expect(sample.telemetry).toMatchObject({ configured: true, headerCount: 1 });
-    expect(JSON.stringify(sample.telemetry)).not.toMatch(/endpoint|127\.0\.0\.1|Authorization|"headers"/);
-    const exported = region(html, "사용량 내보내기 (실험)");
-    expect(exported).toContain("상태 켜짐 1시간 전 켬");
-    expect(exported).toContain("보낸 span 42");
-    expect(exported).toContain("마지막 오류 수신기에 연결하지 못했습니다.");
-    // No settings read yet: the form waits for them, and nothing names a collector or a header.
-    expect(exported).toContain("내보내기 설정을 불러오는 중…");
-    expect(exported).not.toContain("보낼 주소");
-    expect(html).not.toContain('value="http');
-    expect(html).not.toContain("Authorization");
-    expect(html).not.toContain("/v1/traces");
-  });
-
-  it("takes the form's address from the settings, not from the diagnostics", async () => {
-    await load();
-    await loadSettings({ ...settings, endpoint: "http://collector.invalid:9/v1/traces", headers: ["X-Team"] });
-    const html = render(BOTH);
-    expect(html).toContain('value="http://collector.invalid:9/v1/traces"');
-    expect(input(html, "1번째 헤더 이름")).toContain('value="X-Team"');
-    expect(html).not.toContain('value="http://127.0.0.1:4318/v1/traces"');
-  });
-
   it("keeps the last data on screen when a refresh fails, with a retry", async () => {
     await load();
     answers.failure = new ApiError(0, "서버와 연결할 수 없습니다. 네트워크 또는 Daemon 상태를 확인하세요.");
@@ -253,7 +170,6 @@ describe("DiagnosticsView with the recorded sample", () => {
     expect(region(html, "충돌 기록")).toContain("충돌 기록이 없습니다.");
     expect(region(html, "Provider")).toContain("등록된 Provider가 없습니다.");
     expect(region(html, "상태 요약")).toContain("알 수 없음");
-    expect(region(html, "사용량 내보내기 (실험)")).toContain("내보내기 상태를 읽지 못했습니다.");
     expect(html).not.toContain("감독자");
   });
 

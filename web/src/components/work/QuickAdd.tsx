@@ -69,7 +69,7 @@ export function QuickAdd({ project, onAdded }: { project: string; onAdded: (id: 
           aria-describedby={problem ? "quick-add-problem" : undefined}
           placeholder="할 일을 적고 Enter를 누르세요"
           enterKeyHint="done"
-          className="flex-1 min-w-0 pointer-coarse:h-10"
+          className="flex-1 min-w-0"
           value={title}
           onChange={(e) => {
             keep(e.target.value);
@@ -81,7 +81,7 @@ export function QuickAdd({ project, onAdded }: { project: string; onAdded: (id: 
           }}
         />
         {!project && projects.length > 1 && (
-          <Select aria-label="작업을 추가할 프로젝트" className="min-w-0 max-w-[38%] @2xl/list:max-w-[180px] pointer-coarse:h-10" value={target} onChange={(e) => setTarget(e.target.value)}>
+          <Select aria-label="작업을 추가할 프로젝트" className="min-w-0 max-w-[38%] @2xl/list:max-w-[180px]" value={target} onChange={(e) => setTarget(e.target.value)}>
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
@@ -91,7 +91,7 @@ export function QuickAdd({ project, onAdded }: { project: string; onAdded: (id: 
         )}
         <IconButton
           aria-label="작업 추가"
-          className="border border-border pointer-coarse:h-10 pointer-coarse:w-10"
+          className="border border-border"
           disabled={!title.trim()}
           // The line keeps the focus, and a phone its keyboard.
           onMouseDown={(e) => e.preventDefault()}
@@ -102,7 +102,7 @@ export function QuickAdd({ project, onAdded }: { project: string; onAdded: (id: 
       </div>
       {!title && <TaskDraftImport base={BASE} target={target} />}
       {problem && (
-        <p id="quick-add-problem" role="alert" className="text-[12px] text-danger break-words">
+        <p id="quick-add-problem" role="alert" className="text-12 text-danger break-words">
           추가하지 못했습니다. {problem}
         </p>
       )}
@@ -112,12 +112,12 @@ export function QuickAdd({ project, onAdded }: { project: string; onAdded: (id: 
         const { fields: { title, project: to, why }, creation } = item;
         if (target !== to || !projects.some((p) => p.id === to)) return null;
         return (
-          <div key={key} role="alert" className="flex items-center gap-1 text-[12px]">
+          <div key={key} role="alert" className="flex items-center gap-1 text-12">
             <p className="flex-1 min-w-0 text-danger break-words">
               ‘{title}’ {why ? `작업을 추가하지 못했습니다. ${why}` : "작업의 저장 결과를 확인하지 못했습니다."}
             </p>
-            <Button size="xs" onClick={() => send(title, to, creation)}>다시 시도</Button>
-            <Button size="xs" variant="ghost" onClick={() => keepWorkDraft(key, null)}>버리기</Button>
+            <Button size="24" onClick={() => send(title, to, creation)}>다시 시도</Button>
+            <Button size="24" variant="ghost" onClick={() => keepWorkDraft(key, null)}>버리기</Button>
           </div>
         );
       })}

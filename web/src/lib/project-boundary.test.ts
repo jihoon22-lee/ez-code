@@ -8,6 +8,7 @@ import {
   PROJECT_SCOPE_FEATURE,
   projectScopeView,
   savedGrantLine,
+  savedAnswersPath,
   savedGrantPath,
   transferApprovalOf,
   transferTitle,
@@ -89,8 +90,11 @@ describe("transfer approvals", () => {
 
 describe("grants and saved grants", () => {
   it("says which Projects a saved grant opens and where it is revoked", () => {
-    expect(savedGrantLine({ opens: ["B", "C"] })).toBe("다른 Project ‘B’, ‘C’을(를) 묻지 않고 엽니다.");
+    expect(savedGrantLine({ opens: ["B", "C"] })).toBe("묻지 않고 여는 다른 프로젝트: ‘B’, ‘C’");
     expect(savedGrantLine({ opens: [] })).toBe("");
     expect(savedGrantPath({ provider: "one", id: "psv_1" })).toBe("/api/boundary/saved/one/psv_1");
+    // The list of a Project and one of its answers, with names that need escaping.
+    expect(savedAnswersPath("p/1")).toBe("/api/projects/p%2F1/saved-answers");
+    expect(savedAnswersPath("p", { provider: "one 2", id: "psv/1" })).toBe("/api/projects/p/saved-answers/one%202/psv%2F1");
   });
 });

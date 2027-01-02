@@ -6,9 +6,9 @@ import { Button } from "../../ui/primitives";
 export function Section({ title, extra, children }: { title: string; extra?: ReactNode; children: ReactNode }) {
   const id = useId();
   return (
-    <section aria-labelledby={id} className="space-y-2">
-      <div className="flex items-center gap-2 min-h-6">
-        <h3 id={id} className="text-[12.5px] font-semibold text-dim">
+    <section aria-labelledby={id} className="space-y-2 touch:space-y-[10px]">
+      <div className="flex items-center gap-2 min-h-24px">
+        <h3 id={id} className="text-13 font-semibold text-dim">
           {title}
         </h3>
         {extra}
@@ -37,12 +37,12 @@ export function Trouble({
 }) {
   const button = (label: string | undefined, run: (() => void) | undefined) =>
     label && (
-      <Button size="xs" className="touch-hit" onMouseDown={(e) => e.preventDefault()} onClick={run}>
+      <Button size="24" onMouseDown={(e) => e.preventDefault()} onClick={run}>
         {label}
       </Button>
     );
   return (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[12.5px]">
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-13">
       <span role={quiet ? undefined : "alert"} className={cn("min-w-0 break-words", quiet ? "text-dim" : "text-danger")}>
         {text}
       </span>

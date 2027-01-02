@@ -37,14 +37,13 @@ it("lists those in use, and folds those that were put away", async () => {
   expect(useUI.getState().flowDialog).toEqual({ kind: "reclaim", worktree: trees[0] });
 });
 
-it("opens the conversation of a Worktree, and leaves what the list was opened over", async () => {
+it("opens the conversation of a Worktree from the Project's settings", async () => {
   answers = () => [tree()];
-  useUI.getState().setProjectSettingsId("p");
+  useUI.getState().openProjectSettings("p", "paths");
   await render(<WorktreesDialog project="p" onClose={onClose} />);
   await vi.waitFor(() => button("task/x 열기"));
   await click("task/x 열기");
   expect(getFocusedSessionKey(useUI.getState())).toBe(session.key);
-  expect(useUI.getState().projectSettingsId).toBeNull();
 });
 
 it("says why the list could not be read", async () => {

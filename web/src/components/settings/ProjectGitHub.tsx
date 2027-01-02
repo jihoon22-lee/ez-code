@@ -5,9 +5,9 @@ import { PUBLIC_GITHUB } from "../../lib/github-host";
 import type { Project } from "../../lib/types";
 import { connections, registerGitHubHost, useGitHubConnection } from "../../store/github-hosts";
 import { workspaceFlow } from "../../store/flow";
+import { FormError } from "../../ui/form";
 import { Button } from "../../ui/primitives";
-import { GithubIcon } from "../GithubIcon";
-import { Trouble } from "../work/detail-parts";
+import { Group, Row, SwitchRow, UnreadRow } from "./SettingsFrame";
 
 export function RegisterOrigin({ host }: { host: string }) {
   const [error, setError] = useState("");
@@ -24,9 +24,9 @@ export function RegisterOrigin({ host }: { host: string }) {
     }
   }
   return (
-    <div className="text-[12px] space-y-2 text-dim">
-      <p className="break-words">origin의 <strong className="text-text font-mono">{host}</strong>이 GitHub Enterprise 서버라면 ez-code에 등록하세요. 이 서버의 다른 저장소에서도 사용할 수 있습니다.</p>
-      <Button disabled={busy} className="touch-hit" onClick={() => void register()}>
+    <div className="space-y-2 text-12 text-dim">
+      <p className="[overflow-wrap:anywhere]">origin의 <strong className="text-text font-mono">{host}</strong>이 GitHub Enterprise 서버라면 ez-code에 등록하세요. 이 서버의 다른 저장소에서도 사용할 수 있습니다.</p>
+      <Button disabled={busy} onClick={() => void register()}>
         <Plus size={13} aria-hidden /> {busy ? "등록 중…" : "GitHub 서버 등록"}
       </Button>
       {error && <p role="alert" className="text-danger">{error}</p>}
@@ -37,12 +37,12 @@ export function RegisterOrigin({ host }: { host: string }) {
 /** Manual reads in the GitHub panel do not opt a project into the watch. */
 export function ProjectGitHub({ project }: { project: Project }) {
   const workspace = project.workspaces.find((w) => w.directory === project.directory)?.id ?? project.workspaces[0]?.id ?? "";
-  const { data, error } = useGitHubConnection(workspace);
+  const { data, error, loading = false } = useGitHubConnection(workspace);
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
-  const enabled = project.githubLogin;
+  const enabled = Boolean(project.githubLogin);
   const bound = project.githubLoginHost || PUBLIC_GITHUB;
-  if (!workspace || (data?.error && !enabled)) return null;
+  const ready = data?.host && data.registered ? data.host : "";
 
   async function setLogin(host?: string) {
     setBusy(true);
@@ -63,29 +63,35 @@ export function ProjectGitHub({ project }: { project: Project }) {
     }
   }
 
+  const again = <Button size="24" className="ml-auto" disabled={loading} onClick={() => void connections.reload(workspace)}>다시 확인</Button>;
   return (
-    <section className="pt-3 space-y-2 border-t border-border text-[12px] text-dim">
-      <h3 className="flex gap-1.5 items-center font-semibold"><GithubIcon size={14} /> GitHub PR·CI 자동 조회</h3>
+    <Group title="PR·CI 자동 조회">
       {error ? (
-        <Trouble text="origin을 확인하지 못했습니다." action="다시 시도" onAction={() => void connections.reload(workspace)} />
-      ) : data?.host && !data.registered ? (
-        <RegisterOrigin key={data.host} host={data.host} />
-      ) : data?.host && (
-        <>
-          <p className="font-mono break-all text-text">{data.host === PUBLIC_GITHUB ? PUBLIC_GITHUB + "/" : ""}{data.repository}</p>
-          <p>켜면 대화 화면을 닫아도 이 프로젝트의 PR과 CI 상태를 해당 서버의 gh 로그인으로 확인합니다.</p>
-          {(!enabled || bound !== data.host) && (
-            <Button disabled={busy} className="touch-hit" onClick={() => void setLogin(data.host)}>{enabled ? "현재 서버로 전환" : "자동 조회 켜기"}</Button>
-          )}
-        </>
+        <UnreadRow text="origin을 확인하지 못했습니다." busy={loading} onRetry={() => void connections.reload(workspace)} />
+      ) : !data ? (
+        <Row detail={workspace ? "origin을 확인하는 중…" : "등록한 작업 경로가 없습니다."} />
+      ) : data.host && !data.registered ? (
+        <Row><RegisterOrigin key={data.host} host={data.host} /></Row>
+      ) : ready ? (
+        <Row title="저장소" detail={<span className="font-mono">{ready === PUBLIC_GITHUB ? `${PUBLIC_GITHUB}/` : ""}{data.repository}</span>} />
+      ) : (
+        <Row title="연결할 저장소가 없습니다" detail={data.error}>{again}</Row>
       )}
-      {enabled && (
-        <div className="flex items-center gap-2">
-          <span className="min-w-0 flex-1 break-words">{bound} {bound === data?.host ? "자동 조회 켜짐" : "연결 대기 중 · origin이 다릅니다"}</span>
-          <Button className="touch-hit" disabled={busy} onClick={() => void setLogin()}>자동 조회 끄기</Button>
-        </div>
+      {(enabled || ready) && (
+        <SwitchRow
+          checked={enabled}
+          disabled={busy || (!enabled && !ready)}
+          onChange={(on) => void setLogin(on ? ready : undefined)}
+          label="PR과 CI 상태를 자동으로 확인"
+          description="대화를 닫아도 이 프로젝트의 PR과 CI 상태를 이 서버의 gh 로그인으로 확인합니다."
+        />
       )}
-      {problem && <p role="alert" className="text-danger">{problem}</p>}
-    </section>
+      {enabled && ready && bound !== ready && (
+        <Row detail={`지금은 ${bound}에 연결되어 있어, origin이 있는 ${ready}의 상태를 확인하지 않습니다.`}>
+          <Button size="24" className="ml-auto" disabled={busy} onClick={() => void setLogin(ready)}>{ready}로 바꾸기</Button>
+        </Row>
+      )}
+      {problem && <Row><FormError>{problem}</FormError></Row>}
+    </Group>
   );
 }

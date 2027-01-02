@@ -10,7 +10,6 @@ import {
   distributionNotice,
   formatFeatureSummary,
   formatSupportRange,
-  noticeToneClass,
   securityTrustSummary,
   type CompatibilityManifest,
   type CompatibilityProviderSpec,
@@ -20,7 +19,8 @@ import type { Provider, ProviderCompatibility, ProviderFeatureStatus } from "../
 import { cn } from "../../lib/utils";
 import { Modal } from "../../ui/dialog";
 import { ProviderPathChecks } from "../ProjectBoundary";
-import { Badge, Button } from "../../ui/primitives";
+import { Badge, Button, type BadgeTone } from "../../ui/primitives";
+import { segment, SEGMENTS } from "../../ui/segment";
 
 export type CompatibilitySubject = Pick<Provider, "id" | "name" | "protocol" | "version" | "lifecycle"> & {
   distribution?: Provider["distribution"];
@@ -44,18 +44,7 @@ export function resetCompatibilityManifestCache() {
   cachedManifest = null;
 }
 
-function featureStateClass(state: string): string {
-  switch (state) {
-    case "enabled":
-      return "text-success bg-success/12 border-success/35";
-    case "opt_in_required":
-      return "text-warning bg-warning/12 border-warning/35";
-    case "probe_failed":
-      return "text-danger bg-danger/12 border-danger/35";
-    default:
-      return "text-dim bg-panel2 border-border";
-  }
-}
+const FEATURE_TONE: Record<string, BadgeTone> = { enabled: "ok", opt_in_required: "warn", probe_failed: "danger" };
 
 function versionRelation(currentVersion: string | undefined, changeVersion: string): "current" | "included" | "upgrade" | null {
   const cmp = compareSemver(currentVersion, changeVersion);
@@ -69,33 +58,33 @@ function FeatureRow({ feature }: { feature: ProviderFeatureStatus }) {
     <li className="rounded-lg border border-border bg-panel2/40 p-3 space-y-1.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-          <span className="text-[13px] font-medium text-text break-words">{feature.label}</span>
-          <Badge className="text-[12px]">{compatCategoryLabel(feature.category)}</Badge>
+          <span className="text-13 font-medium text-text break-words">{feature.label}</span>
+          <Badge>{compatCategoryLabel(feature.category)}</Badge>
           {feature.sinceVersion && (
-            <Badge className="text-[12px] font-mono">{feature.sinceVersion}+</Badge>
+            <Badge className="font-mono">{feature.sinceVersion}+</Badge>
           )}
           {feature.required && (
-            <Badge className="text-[12px] text-accent border-accent/30 bg-accent/8">필수</Badge>
+            <Badge>필수</Badge>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-          <Badge className="text-[12px]">{compatSourceLabel(feature.source)}</Badge>
-          <Badge className={cn("text-[12px]", featureStateClass(feature.state))}>
+          <Badge>{compatSourceLabel(feature.source)}</Badge>
+          <Badge tone={FEATURE_TONE[feature.state]}>
             {compatStateLabel(feature.state)}
           </Badge>
         </div>
       </div>
       {feature.reason && (
-        <p className="text-[12px] text-dim leading-relaxed break-words">{feature.reason}</p>
+        <p className="text-12 text-dim leading-relaxed break-words">{feature.reason}</p>
       )}
       {feature.missing && feature.missing.length > 0 && (
         <div className="pt-0.5 space-y-1">
-          <div className="text-[12px] text-faint">누락된 계약 항목 ({feature.missing.length}개)</div>
+          <div className="text-12 text-faint">누락된 계약 항목 ({feature.missing.length}개)</div>
           <div className="flex flex-wrap gap-1">
             {feature.missing.map((item) => (
               <code
                 key={item}
-                className="rounded border border-border bg-code-bg px-1.5 py-0.5 font-mono text-[12px] text-warning break-all"
+                className="rounded border border-border bg-code-bg px-1.5 py-0.5 font-mono text-12 text-warning break-all"
               >
                 {item}
               </code>
@@ -122,7 +111,7 @@ function TimelinePanel({
 }) {
   if (loading) {
     return (
-      <div className="py-10 text-center text-[12.5px] text-faint" role="status">
+      <div className="py-10 text-center text-13 text-faint" role="status">
         버전별 변경 이력을 불러오는 중…
       </div>
     );
@@ -130,11 +119,11 @@ function TimelinePanel({
   if (error) {
     return (
       <div className="rounded-lg border border-warning/35 bg-warning/10 p-3 space-y-2" role="alert">
-        <div className="flex items-start gap-2 text-[12.5px] text-warning">
+        <div className="flex items-start gap-2 text-13 text-warning">
           <AlertTriangle size={15} className="shrink-0 mt-0.5" />
           <span className="break-words">{error}</span>
         </div>
-        <Button size="xs" variant="secondary" onClick={onRetry}>
+        <Button size="24" variant="secondary" onClick={onRetry}>
           <RefreshCw size={12} /> 다시 시도
         </Button>
       </div>
@@ -142,7 +131,7 @@ function TimelinePanel({
   }
   if (!spec) {
     return (
-      <p className="py-8 text-center text-[12.5px] text-faint">
+      <p className="py-8 text-center text-13 text-faint">
         이 Provider 프로토콜의 버전 타임라인 정보가 없습니다.
       </p>
     );
@@ -156,7 +145,7 @@ function TimelinePanel({
   return (
     <div className="space-y-3.5">
       <div className="rounded-lg border border-border bg-panel2/40 p-3 space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-12">
           <span className="text-faint">연속 지원 범위</span>
           <span className="font-mono text-text">
             {rangeText || "동적 광고 기반"}
@@ -165,17 +154,13 @@ function TimelinePanel({
         </div>
         {spec.anchors.length > 0 && (
           <div className="space-y-1">
-            <div className="text-[12px] text-faint">CI 검증 기준 버전</div>
+            <div className="text-12 text-faint">CI 검증 기준 버전</div>
             <div className="flex flex-wrap gap-1.5">
               {spec.anchors.map((a) => (
                 <Badge
                   key={a.version}
-                  className={cn(
-                    "font-mono text-[12px]",
-                    compareSemver(currentVersion, a.version) === 0
-                      ? "text-success border-success/40 bg-success/12"
-                      : undefined,
-                  )}
+                  tone={compareSemver(currentVersion, a.version) === 0 ? "ok" : "neutral"}
+                  className="font-mono"
                   title={a.note}
                 >
                   {a.version} · {anchorRoleLabel(a.role)}
@@ -185,14 +170,14 @@ function TimelinePanel({
           </div>
         )}
         {spec.securityBoundaryPolicy && (
-          <p className="text-[12px] text-dim leading-relaxed break-words">
+          <p className="text-12 text-dim leading-relaxed break-words">
             {spec.securityBoundaryPolicy}
           </p>
         )}
       </div>
 
       {items.length === 0 ? (
-        <p className="py-6 text-center text-[12.5px] text-faint">기록된 버전 분기가 없습니다.</p>
+        <p className="py-6 text-center text-13 text-faint">기록된 버전 분기가 없습니다.</p>
       ) : (
         <ol className="space-y-2.5">
           {items.map((entry) => {
@@ -211,40 +196,40 @@ function TimelinePanel({
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                    <Badge className="font-mono text-[12px] font-semibold">{entry.version}</Badge>
-                    <span className="text-[13px] font-medium text-text break-words">{entry.summary}</span>
+                    <Badge className="font-mono">{entry.version}</Badge>
+                    <span className="text-13 font-medium text-text break-words">{entry.summary}</span>
                   </div>
                   {rel === "current" && (
-                    <Badge className="text-[12px] text-success border-success/35 bg-success/12">현재 버전</Badge>
+                    <Badge tone="ok">현재 버전</Badge>
                   )}
                   {rel === "included" && (
-                    <Badge className="text-[12px] text-dim">현재 버전에 포함</Badge>
+                    <Badge>현재 버전에 포함</Badge>
                   )}
                   {rel === "upgrade" && (
-                    <Badge className="text-[12px] text-accent border-accent/35 bg-accent/10">업그레이드 시 추가</Badge>
+                    <Badge>업그레이드 시 추가</Badge>
                   )}
                 </div>
 
                 {entry.added && entry.added.length > 0 && (
                   <div className="space-y-1">
-                    <div className="text-[12px] font-medium text-success">추가됨</div>
-                    <ul className="list-disc pl-4 space-y-0.5 text-[12px] text-text break-words">
+                    <div className="text-12 font-medium text-success">추가됨</div>
+                    <ul className="list-disc pl-4 space-y-0.5 text-12 text-text break-words">
                       {entry.added.map((line, i) => <li key={i}>{formatAdded(line)}</li>)}
                     </ul>
                   </div>
                 )}
                 {entry.changed && entry.changed.length > 0 && (
                   <div className="space-y-1">
-                    <div className="text-[12px] font-medium text-accent">변경됨</div>
-                    <ul className="list-disc pl-4 space-y-0.5 text-[12px] text-dim break-words">
+                    <div className="text-12 font-medium text-accent">변경됨</div>
+                    <ul className="list-disc pl-4 space-y-0.5 text-12 text-dim break-words">
                       {entry.changed.map((line, i) => <li key={i}>{line}</li>)}
                     </ul>
                   </div>
                 )}
                 {entry.limits && entry.limits.length > 0 && (
                   <div className="space-y-1">
-                    <div className="text-[12px] font-medium text-warning">제한 · 유의</div>
-                    <ul className="list-disc pl-4 space-y-0.5 text-[12px] text-dim break-words">
+                    <div className="text-12 font-medium text-warning">제한 · 유의</div>
+                    <ul className="list-disc pl-4 space-y-0.5 text-12 text-dim break-words">
                       {entry.limits.map((line, i) => <li key={i}>{line}</li>)}
                     </ul>
                   </div>
@@ -321,23 +306,23 @@ export function ProviderCompatibilityModal({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2 min-w-0">
                 {notice && (
-                  <Badge className={noticeToneClass(notice.tone)}>{notice.label}</Badge>
+                  <Badge tone={notice.tone}>{notice.label}</Badge>
                 )}
                 {summaryText && (
-                  <span className="text-[12.5px] font-medium tabular-nums text-text">{summaryText}</span>
+                  <span className="text-13 font-medium tabular-nums text-text">{summaryText}</span>
                 )}
               </div>
               {rangeText && (
-                <span className="text-[12px] font-mono text-dim">
+                <span className="text-12 font-mono text-dim">
                   지원 범위 {rangeText}
                 </span>
               )}
             </div>
             {notice?.detail && (
-              <p className="text-[12px] text-dim leading-relaxed break-words">{notice.detail}</p>
+              <p className="text-12 text-dim leading-relaxed break-words">{notice.detail}</p>
             )}
             {compat?.latestVerified && (
-              <div className="text-[12px] text-faint">
+              <div className="text-12 text-faint">
                 최신 검증 기준 버전: <span className="font-mono text-dim">{compat.latestVerified}</span>
               </div>
             )}
@@ -346,7 +331,7 @@ export function ProviderCompatibilityModal({
           {compat?.trustRevoked && compat.trustRevokedReason && (
             <div
               role="alert"
-              className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2.5 text-[12px] text-warning"
+              className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2.5 text-12 text-warning"
             >
               <AlertTriangle size={15} className="shrink-0 mt-0.5" />
               <span className="break-words">{compat.trustRevokedReason}</span>
@@ -356,7 +341,7 @@ export function ProviderCompatibilityModal({
           {compat?.schemaProblem && (
             <div
               role="alert"
-              className="flex items-start gap-2 rounded-lg border border-danger/35 bg-danger/10 px-3 py-2.5 text-[12px] text-danger"
+              className="flex items-start gap-2 rounded-lg border border-danger/35 bg-danger/10 px-3 py-2.5 text-12 text-danger"
             >
               <AlertTriangle size={15} className="shrink-0 mt-0.5" />
               <span className="break-words">{compat.schemaProblem}</span>
@@ -364,22 +349,22 @@ export function ProviderCompatibilityModal({
           )}
 
           {showSecurityTrust && trust && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-panel2/30 px-3 py-2.5">
-              <div className="flex items-start gap-2 min-w-0 flex-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 touch:gap-y-[12px] rounded-lg border border-border bg-panel2/30 px-3 py-2.5">
+              <div className="flex items-start gap-2 min-w-0 flex-1 basis-[260px]">
                 {compat?.securityTrusted ? (
                   <ShieldCheck size={15} className="text-success shrink-0 mt-0.5" />
                 ) : (
                   <ShieldOff size={15} className="text-warning shrink-0 mt-0.5" />
                 )}
                 <div className="min-w-0">
-                  <div className="text-[12px] font-medium text-text">배포 파일 검증과 보안 경계 신뢰</div>
-                  <p className="text-[12px] text-dim leading-relaxed break-words">{trust.text}</p>
+                  <div className="text-12 font-medium text-text">배포 파일 검증과 보안 경계 신뢰</div>
+                  <p className="text-12 text-dim leading-relaxed break-words">{trust.text}</p>
                   {provider?.lifecycle === "running" && <ProviderPathChecks provider={provider.id} />}
                 </div>
               </div>
               {onEdit && compat?.securityTrustMode !== "official_hash" && (
                 <Button
-                  size="xs"
+                  size="24"
                   variant="secondary"
                   onClick={() => {
                     onClose();
@@ -395,19 +380,14 @@ export function ProviderCompatibilityModal({
           <div
             role="tablist"
             aria-label="호환성 보기 전환"
-            className="flex items-center gap-1 rounded-lg border border-border bg-panel2/50 p-1"
+            className={cn(SEGMENTS, "w-full")}
           >
             <button
               type="button"
               role="tab"
               aria-selected={tab === "features"}
               onClick={() => setTab("features")}
-              className={cn(
-                "flex-1 inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-[12.5px] font-medium transition cursor-pointer",
-                tab === "features"
-                  ? "bg-panel text-text shadow-sm border border-border"
-                  : "text-dim hover:text-text border border-transparent",
-              )}
+              className={cn(segment(tab === "features"), "flex-1")}
             >
               <CheckCircle2 size={13} /> 현재 기능 상태
             </button>
@@ -416,12 +396,7 @@ export function ProviderCompatibilityModal({
               role="tab"
               aria-selected={tab === "timeline"}
               onClick={() => setTab("timeline")}
-              className={cn(
-                "flex-1 inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-[12.5px] font-medium transition cursor-pointer",
-                tab === "timeline"
-                  ? "bg-panel text-text shadow-sm border border-border"
-                  : "text-dim hover:text-text border border-transparent",
-              )}
+              className={cn(segment(tab === "timeline"), "flex-1")}
             >
               <Clock size={13} /> 버전별 변경 이력
             </button>
@@ -436,7 +411,7 @@ export function ProviderCompatibilityModal({
                   ))}
                 </ul>
               ) : (
-                <p className="py-8 text-center text-[12.5px] text-faint">
+                <p className="py-8 text-center text-13 text-faint">
                   이 Provider에서 보고된 기능별 호환성 정보가 없습니다.
                 </p>
               )

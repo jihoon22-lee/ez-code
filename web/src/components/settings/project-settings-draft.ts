@@ -10,16 +10,16 @@ export function projectSettings(project: Project) {
   };
 }
 
-type Settings = ReturnType<typeof projectSettings>;
+export type Settings = ReturnType<typeof projectSettings>;
 type Key = keyof Settings;
 type Values = Partial<Settings>;
 export type SettingsDraft = { changes: Values; expected: Values };
 export const emptySettings: SettingsDraft = { changes: {}, expected: {} };
 const defaults: Key[] = ["defaultProvider", "defaultModel", "defaultAgent"];
 
+/** What their fields are called. */
 export const settingLabels: Record<Key, string> = {
-  name: "표시 이름", favorite: "즐겨찾기", defaultProvider: "기본 Provider",
-  defaultModel: "기본 모델", defaultAgent: "기본 모드",
+  name: "이름", favorite: "즐겨찾기", defaultProvider: "Provider", defaultModel: "모델", defaultAgent: "모드",
 };
 
 export function settingsDisplay(value: string | boolean) {
@@ -29,8 +29,11 @@ export function settingsDisplay(value: string | boolean) {
 export function settingsForm(draft: SettingsDraft, current: Settings) {
   const { changes, expected } = draft;
   // Hold a model or mode under the provider it was selected for, even if
-  // another browser changes the provider before this edit is submitted.
-  const values = { ...current, defaultProvider: expected.defaultProvider ?? current.defaultProvider, ...changes };
+  // another browser changes the provider before this edit is submitted. What
+  // that browser set for its provider says nothing about this one.
+  const provider = expected.defaultProvider ?? current.defaultProvider;
+  const own = provider === current.defaultProvider ? current : { ...current, defaultProvider: provider, defaultModel: "", defaultAgent: "" };
+  const values = { ...own, ...changes };
   const compared = { ...expected };
   const conflicts = (Object.keys(expected) as Key[]).filter((key) => {
     // Both windows may have chosen exactly the same setting.
@@ -63,7 +66,15 @@ export function changeSettings(draft: SettingsDraft, current: Settings, change: 
   return { changes, expected };
 }
 
-// Review never writes. Only a subsequent Save can use the reviewed values.
+/** What was not kept and what was changed since, as one draft over the settings as they are. */
+export function joinSettings(before: SettingsDraft, since: SettingsDraft, current: Settings): SettingsDraft {
+  return changeSettings({
+    changes: { ...before.changes, ...since.changes },
+    expected: { ...since.expected, ...before.expected },
+  }, current, {});
+}
+
+/** The user saw both values, and keeps the own one or the other window's. */
 export function reviewSettings(draft: SettingsDraft, current: Settings, keep: boolean): SettingsDraft {
   const { conflicts, values } = settingsForm(draft, current);
   const changes = { ...draft.changes };

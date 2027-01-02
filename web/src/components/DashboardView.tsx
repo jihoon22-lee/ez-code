@@ -16,7 +16,7 @@ import { startHere } from "../store/start-from";
 import { useUI } from "../store/ui-store";
 import type { CollectionFilter } from "../store/ui/screen";
 import { Ago } from "../ui/elapsed";
-import { Badge, Button, EmptyState } from "../ui/primitives";
+import { Badge, Button, EmptyState, IconButton } from "../ui/primitives";
 import { AttentionCard } from "./AttentionCard";
 import { Heading, MoreRows } from "./overview-parts";
 import { GroupCount } from "./SessionProgress";
@@ -64,13 +64,13 @@ function Overview() {
 
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 touch:gap-y-[18px]">
         <div>
-          <h1 className="text-[22px] font-bold text-text tracking-tight">{t("overview.title")}</h1>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-[12.5px] text-dim tabular-nums">
+          <h1 className="text-20 font-bold text-text tracking-tight">{t("overview.title")}</h1>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-13 text-dim tabular-nums">
             <span>{t("overview.projectsCount", { count: projects.length })}</span>
             <span>{t("overview.sessionsCount", { count: roots.length })}</span>
-            <button type="button" onClick={() => openProviders()} className="inline-flex items-center gap-1.5 hover:text-text cursor-pointer">
+            <button type="button" onClick={() => openProviders()} className="touch-hit inline-flex items-center gap-1.5 hover:text-text cursor-pointer">
               <span className={cn("h-2 w-2 rounded-full", online > 0 ? "bg-success" : "bg-danger")} />
               <span>
                 {t("overview.providersRunning", { online, registered })}
@@ -83,13 +83,13 @@ function Overview() {
         </Button>
       </div>
 
-      {(projects.length === 0 || online === 0) && (
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-lg bg-accent/10 border border-accent/30 text-[12.5px]">
+      {(projects.length === 0 || registered === 0) && (
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-lg bg-panel border border-border text-13">
           <div className="flex items-center gap-2 text-text">
-            <Sparkles size={15} className="text-accent shrink-0" />
+            <Sparkles size={15} className="text-dim shrink-0" />
             <span>{t("overview.onboardingBanner")}</span>
           </div>
-          <Button size="xs" variant="primary" onClick={() => setOnboardingOpen(true)}>
+          <Button size="24" variant="primary" onClick={() => setOnboardingOpen(true)}>
             {t("overview.onboardingStart")}
           </Button>
         </div>
@@ -100,13 +100,13 @@ function Overview() {
         </Suspense>
       )}
 
-      {online === 0 && (
-        <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-lg bg-warning/10 border border-warning/35 text-[12.5px]">
+      {registered > 0 && online === 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-lg bg-warning/10 border border-warning/35 text-13">
           <div className="flex items-center gap-2 text-warning">
-            <Server size={15} />
+            <Server size={15} className="shrink-0" />
             <span>{t("overview.noProviders")}</span>
           </div>
-          <Button size="xs" variant="secondary" onClick={() => openProviders()}>
+          <Button size="24" variant="secondary" onClick={() => openProviders()}>
             {t("overview.manageProviders")}
           </Button>
         </div>
@@ -192,7 +192,7 @@ function SessionGroup({
         count={sessions.length}
         action={
           unseen && (
-            <Button size="xs" variant="ghost" onClick={() => seeEnds(sessions.map((s) => s.key))}>
+            <Button size="24" variant="ghost" onClick={() => seeEnds(sessions.map((s) => s.key))}>
               모두 확인
             </Button>
           )
@@ -228,7 +228,7 @@ function RequestGroup({ placeOf }: { placeOf: (s: ListedSession) => string }) {
         label={GROUP_LABEL.reply}
         count={count}
         action={
-          <Button size="xs" variant="ghost" onClick={() => openCollection("attention")}>
+          <Button size="24" variant="ghost" onClick={() => openCollection("attention")}>
             모두 보기
           </Button>
         }
@@ -243,13 +243,9 @@ function RequestGroup({ placeOf }: { placeOf: (s: ListedSession) => string }) {
         <ScheduleNoticeCard key={item.id} item={item} projects={projects} onEdit={() => editSchedule(item.id)} />
       ))}
       {rest > 0 && (
-        <button
-          type="button"
-          onClick={() => openCollection("attention")}
-          className="w-full py-2 rounded-lg border border-border bg-panel/60 hover:bg-panel2 text-[12.5px] text-dim hover:text-text cursor-pointer transition-colors"
-        >
+        <Button className="w-full" onClick={() => openCollection("attention")}>
           {rest}건 더 보기
-        </button>
+        </Button>
       )}
       <FormRows keys={forms} placeOf={placeOf} />
     </section>
@@ -276,7 +272,7 @@ function Unconfirmed() {
   if (!any || !late) return null;
   const count = keys.split("\n").length;
   return (
-    <p data-unconfirmed-sessions={count} className="text-[12.5px] text-dim">
+    <p data-unconfirmed-sessions={count} className="text-13 text-dim">
       <span className="text-text">세션 {count}개의 요청 상태를 확인하지 못했습니다.</span> 승인이나 질문이 있어도 보이지 않을 수 있습니다: {names}
       {count > 3 && ` 외 ${count - 3}개`}
     </p>
@@ -311,8 +307,8 @@ function Collection({ kind }: { kind: CollectionFilter }) {
 function CollectionTitle({ title, detail }: { title: string; detail: string }) {
   return (
     <div>
-      <h1 className="text-[20px] font-bold text-text">{title}</h1>
-      <p className="text-[12.5px] text-dim mt-0.5 tabular-nums">{detail}</p>
+      <h1 className="text-20 font-bold text-text">{title}</h1>
+      <p className="text-13 text-dim mt-0.5 tabular-nums">{detail}</p>
     </div>
   );
 }
@@ -420,7 +416,7 @@ const ProjectCard = memo(function ProjectCard({
   counts: string;
 }) {
   const scopedSurfaces = useAppStore((s) => hasScopedSurfaces(s.features));
-  const setProjectSettingsId = useUI((s) => s.setProjectSettingsId);
+  const openProjectSettings = useUI((s) => s.openProjectSettings);
   const openDraftSession = useUI((s) => s.openDraftSession);
   const toolsWorkspace = primaryWorkspace(p);
   const perGroup = counts.split(",").map(Number);
@@ -430,22 +426,22 @@ const ProjectCard = memo(function ProjectCard({
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <Folder size={15} className="text-folder shrink-0" />
-            <span className="font-semibold text-[14px] text-text truncate">{p.name}</span>
+            <span className="font-semibold text-14 text-text truncate">{p.name}</span>
             {hint !== undefined && (
-              <span data-name-hint className="text-[12px] font-mono text-dim truncate shrink-[2]" title={p.directory}>
+              <span data-name-hint className="text-12 font-mono text-dim truncate shrink-[2]" title={p.directory}>
                 {hint}
               </span>
             )}
           </div>
-          <div className="text-[12px] font-mono text-faint mt-1 truncate" title={p.directory}>
+          <div className="text-12 font-mono text-faint mt-1 truncate" title={p.directory}>
             {shortPath(p.directory)}
           </div>
         </div>
-        <div className="flex items-center gap-1 shrink-0">
-          <Button size="xs" variant="ghost" title="프로젝트 설정" onClick={() => setProjectSettingsId(p.id)}>
+        <div className="flex items-center gap-1 touch:gap-2 shrink-0">
+          <IconButton size="bar" title="프로젝트 설정" onClick={() => openProjectSettings(p.id)}>
             <Settings2 size={13} />
-          </Button>
-          <Button size="xs" variant="secondary" onClick={() => openDraftSession(p.id)} disabled={!canStart}>
+          </IconButton>
+          <Button size="24" onClick={() => openDraftSession(p.id)} disabled={!canStart}>
             <Plus size={12} /> 세션
           </Button>
         </div>
@@ -454,16 +450,16 @@ const ProjectCard = memo(function ProjectCard({
       <div className="flex flex-wrap items-center gap-1.5">
         {p.workspaces.map((ws) => (
           // A long branch name shortens inside the card; the whole name is the tooltip.
-          <Badge key={ws.id} className="font-mono text-[12px] min-w-0 max-w-full shrink" title={workspaceLabel(ws)}>
+          <Badge key={ws.id} long className="font-mono" title={workspaceLabel(ws)}>
             <GitBranch size={10} className="shrink-0" />
             <span data-workspace-label className="truncate">{workspaceLabel(ws)}</span>
           </Badge>
         ))}
         {scopedSurfaces && <ProjectPanelStatus project={p.id} workspace={toolsWorkspace?.id} />}
       </div>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-dim tabular-nums">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-13 text-dim tabular-nums">
         {COUNTED.map((group, i) => perGroup[i] > 0 && <GroupCount key={group} group={group} count={perGroup[i]} />)}
-        <span className="ml-auto text-[12px] text-faint">
+        <span className="ml-auto text-12 text-faint">
           세션 {sessions}
           {updated > 0 && <>, <Ago at={updated} /></>}
         </span>
@@ -485,7 +481,7 @@ function ProjectPanelStatus({ project, workspace }: { project: string; workspace
           data-project-surfaces={panels.surfaces}
           onClick={() => openToolFor(project, workspace, "surfaces")}
           title="프로젝트·작업 경로 Surface 보기"
-          className="cursor-pointer"
+          className="touch-hit inline-flex cursor-pointer"
         >
           <Badge className="hover:border-border2">
             <LayoutPanelTop size={10} /> Surface {panels.surfaces}
@@ -494,7 +490,7 @@ function ProjectPanelStatus({ project, workspace }: { project: string; workspace
       )}
       {panels.pending > 0 && (
         <span data-project-forms={panels.pending}>
-          <Badge className="text-status-input bg-status-input/12 border-status-input/30">입력 대기 {panels.pending}</Badge>
+          <Badge tone="warn">입력 대기 {panels.pending}</Badge>
         </span>
       )}
     </>

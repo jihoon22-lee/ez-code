@@ -106,11 +106,11 @@ export function CommandsDialog({ project, onClose }: { project: string; onClose:
             submit();
           }}
         >
-          <p className="text-[12.5px] leading-relaxed text-dim">
+          <p className="text-13 leading-relaxed text-dim">
             명령은 이 호스트에서 ez-code를 실행한 계정의 권한으로 실행합니다. 이 화면에서만 바꿀 수 있습니다. 에이전트나 저장소에 있는 파일이 명령을 바꿀 수는 없습니다.
           </p>
           <Part title="준비 명령" when="ez-code가 새 Worktree를 만들 때마다 세션의 첫 메시지를 보내기 전에 한 번 실행합니다. 비워 두면 준비하지 않고 시작합니다.">
-            <p className="text-[12.5px] leading-relaxed text-dim">
+            <p className="text-13 leading-relaxed text-dim">
               여러 줄을 쓸 수 있고, 실패한 줄에서 멈춥니다. <code className="font-mono text-text">$EZ_SOURCE_PATH</code>는 Worktree를 만든 원래 폴더입니다.
             </p>
             <Script
@@ -135,12 +135,12 @@ export function CommandsDialog({ project, onClose }: { project: string; onClose:
               <Button disabled={busy || form.checks.length >= MAX_CHECKS} onClick={() => put({ ...form, checks: [...form.checks, newRow()] })}>
                 <Plus size={13} /> 검사 추가
               </Button>
-              {form.checks.length >= MAX_CHECKS && <span className="text-[12px] text-dim">검사는 {MAX_CHECKS}개까지 등록할 수 있습니다.</span>}
+              {form.checks.length >= MAX_CHECKS && <span className="text-12 text-dim">검사는 {MAX_CHECKS}개까지 등록할 수 있습니다.</span>}
             </div>
           </Part>
           <FormError>{problem}</FormError>
           <DialogActions>
-            <span className="mr-auto text-[12px] text-faint pointer-coarse:hidden">{shortcutLabel("Enter")}로 저장</span>
+            <span className="mr-auto text-12 text-faint pointer-coarse:hidden">{shortcutLabel("Enter")}로 저장</span>
             <Button variant="primary" disabled={busy || !changed} onClick={submit}>
               {busy ? "저장하는 중…" : "저장"}
             </Button>
@@ -152,7 +152,7 @@ export function CommandsDialog({ project, onClose }: { project: string; onClose:
           <Button onClick={() => void projectCommands.reload(project)}>다시 시도</Button>
         </div>
       ) : (
-        <p className="py-6 text-center text-[12.5px] text-dim">명령을 읽는 중…</p>
+        <p className="py-6 text-center text-13 text-dim">명령을 읽는 중…</p>
       )}
       <ConfirmDialog
         open={asking}
@@ -171,8 +171,8 @@ export function CommandsDialog({ project, onClose }: { project: string; onClose:
 function Part({ title, when, children }: { title: string; when: string; children: React.ReactNode }) {
   return (
     <section aria-label={title} className="space-y-2">
-      <h3 className="text-[13px] font-semibold text-text">{title}</h3>
-      <p className="text-[12.5px] leading-relaxed text-dim">{when}</p>
+      <h3 className="text-13 font-semibold text-text">{title}</h3>
+      <p className="text-13 leading-relaxed text-dim">{when}</p>
       {children}
     </section>
   );
@@ -212,10 +212,10 @@ function Script({ label, row, disabled, placeholder, onChange }: RowProps & { la
         spellCheck={false}
         autoCapitalize="off"
         autoCorrect="off"
-        className="font-mono text-[12.5px]"
+        className="font-mono text-13"
         onChange={(e) => onChange({ ...row, script: e.target.value })}
       />
-      <label className="flex items-center gap-2 text-[12px] font-medium text-dim">
+      <label className="flex items-center gap-2 text-12 font-medium text-dim">
         제한 시간
         <span className="w-16">
           <Input type="number" inputMode="numeric" min={1} max={60} value={row.minutes} disabled={disabled} className="tabular-nums" onChange={(e) => onChange({ ...row, minutes: e.target.value })} />

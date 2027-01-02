@@ -17,7 +17,7 @@ export function OrdinaryApproval(props: ApprovalProps) {
   const { item } = props;
   const { t } = useT();
   const provider = useAppStore((s) => s.providers.find((p) => p.id === item.provider));
-  const openSettings = useUI((s) => s.setProjectSettingsId);
+  const openSettings = useUI((s) => s.openProjectSettings);
   const askAuto = useUI((s) => s.askAuto);
   // A review only reads, and what it asks is asked in any case.
   const review = useAppStore((s) => s.sessionsByKey[item.session]?.readOnlyReview);

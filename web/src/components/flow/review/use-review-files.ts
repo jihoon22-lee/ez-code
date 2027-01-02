@@ -3,17 +3,17 @@
 import { useEffect, useMemo, useState } from "react";
 import { fetchChanges } from "../../../lib/flow";
 import { useWorkspaceFlow, workspaceFlow } from "../../../store/flow";
-import { useWorkspaceGit, workspaceGit, type GitChange } from "../../../store/workspace-git";
+import { CHANGE_WORDS, useWorkspaceGit, workspaceGit, type GitChange } from "../../../store/workspace-git";
 import type { ReviewFile } from "./FileList";
 import { useRead } from "../../../lib/use-read";
 
 export type ReviewView = "base" | "open";
 
 /** A changed text is what a file here usually is, so nothing is said of it. */
-const STATUS: Readonly<Record<string, string>> = { added: "추가", untracked: "새 파일", deleted: "삭제", "type-changed": "종류 바뀜", conflicted: "충돌" };
+const said = (status: string) => (status === "modified" ? undefined : CHANGE_WORDS[status]);
 
 const NO_FILES: ReviewFile[] = [];
-const open = (list: readonly GitChange[] | undefined, side: "staged" | "unstaged") => (list ?? []).map(({ path, status }): ReviewFile => ({ path, side, status: STATUS[status] }));
+const open = (list: readonly GitChange[] | undefined, side: "staged" | "unstaged") => (list ?? []).map(({ path, status }): ReviewFile => ({ path, side, status: said(status) }));
 
 export function useReviewFiles(workspace: string, view: ReviewView | undefined) {
   const flow = useWorkspaceFlow(workspace);
@@ -32,7 +32,7 @@ export function useReviewFiles(workspace: string, view: ReviewView | undefined) 
   }, [workspace]);
 
   const files = useMemo((): ReviewFile[] => {
-    if (view === "base") return changes.data?.files.map(({ path, status, added, deleted }) => ({ path, side: "base", status: STATUS[status], added, deleted })) ?? NO_FILES;
+    if (view === "base") return changes.data?.files.map(({ path, status, added, deleted }) => ({ path, side: "base", status: said(status), added, deleted })) ?? NO_FILES;
     return [...open(git.data?.staged, "staged"), ...open(git.data?.unstaged, "unstaged")];
   }, [view, changes.data, git.data]);
 

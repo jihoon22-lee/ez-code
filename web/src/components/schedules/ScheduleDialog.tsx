@@ -9,7 +9,7 @@ import { isOpen, STATUS_LABEL } from "../../lib/work";
 import { useWork, type ListedTask } from "../../store/work";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { DialogActions, Modal } from "../../ui/dialog";
-import { Choice, Field, FormError, TextArea } from "../../ui/form";
+import { Choice, ChoiceRow, Field, FormError, TextArea, Tick } from "../../ui/form";
 import { Button, Input, Select } from "../../ui/primitives";
 import { PresetField } from "../presets/PresetMenu";
 import { ScheduledApprovals } from "../ProjectAuto";
@@ -150,20 +150,20 @@ export function ScheduleDialog({
         {notice && (
           <p
             data-schedule-notice-dialog
-            className="rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-[12px] text-warning break-words"
+            className="rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-12 text-warning break-words"
           >
             {notice.message} 다른 대상을 고르거나 예약을 삭제하세요.
           </p>
         )}
         {note}
-        <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="예약할 일">
+        <ChoiceRow label="예약할 일">
           <Choice checked={!forTask} onClick={() => set({ kind: "message" })} disabled={busy}>
             메시지 보내기
           </Choice>
           <Choice checked={forTask} onClick={() => set({ kind: "task" })} disabled={busy}>
             작업 맡기기
           </Choice>
-        </div>
+        </ChoiceRow>
         {forTask ? (
           <>
             <TaskField tasks={tasks} projects={projects} value={form.task} disabled={busy} onChange={(task) => set(taskPatch(form, task))} />
@@ -188,15 +188,15 @@ export function ScheduleDialog({
         </Field>
 
         <fieldset className="space-y-2">
-          <legend className="mb-1 text-[12px] font-medium text-dim">대상</legend>
-          <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="대상">
+          <legend className="mb-1 text-12 font-medium text-dim">대상</legend>
+          <ChoiceRow label="대상">
             <Choice checked={form.target === "session"} onClick={() => set({ target: "session" })} disabled={busy}>
               기존 세션
             </Choice>
             <Choice checked={form.target === "new"} onClick={() => set({ target: "new" })} disabled={busy}>
               {form.repeat === "once" ? "새 세션" : "실행할 때마다 새 세션"}
             </Choice>
-          </div>
+          </ChoiceRow>
           {form.target === "session" ? (
             <Select aria-label="세션 선택" className="w-full" value={form.session} onChange={(e) => set({ session: e.target.value })} disabled={busy}>
               <option value="">세션을 고르세요</option>
@@ -224,10 +224,7 @@ export function ScheduleDialog({
 
         <RepeatFields form={form} set={set} daemon={daemon} zoneDiffers={zoneDiffers} now={now} disabled={busy} />
 
-        <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-text">
-          <input type="checkbox" checked={form.enabled} onChange={(e) => set({ enabled: e.target.checked })} disabled={busy} className="accent-accent" />
-          켜기
-        </label>
+        <Tick checked={form.enabled} disabled={busy} onChange={(enabled) => set({ enabled })}>켜기</Tick>
 
         <FormError>{error}</FormError>
         <DialogActions>
@@ -319,7 +316,7 @@ function NewSessionFields({
 }) {
   if (providers.length === 0 && !gone.provider) {
     return (
-      <p className="rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-[12px] text-warning">
+      <p className="rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-12 text-warning">
         실행 중인 Provider가 없어 모델과 Agent 모드를 고를 수 없습니다. Provider를 시작한 뒤 다시 여세요.
       </p>
     );
@@ -368,13 +365,12 @@ function NewSessionFields({
           select("추론 강도", shown.variant, (variant) => ({ variant }), [{ id: "", label: "기본 강도" }, ...kept(gone.variant, shown.variant), ...named(variants)])}
       </div>
       {project?.workspaces.find((w) => w.id === shown.workspace)?.branch && (
-        <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-text">
-          <input type="checkbox" checked={shown.worktree} disabled={disabled} onChange={(e) => set({ worktree: e.target.checked })} className="accent-accent" />
+        <Tick checked={shown.worktree} disabled={disabled} onChange={(worktree) => set({ worktree })}>
           {form.repeat === "once" ? "새 Worktree를 만들어 실행" : "실행할 때마다 새 Worktree 만들기"}
-        </label>
+        </Tick>
       )}
       {notes.length > 0 && (
-        <div role="note" className="space-y-1 rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-[12px] text-warning break-words">
+        <div role="note" className="space-y-1 rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-12 text-warning break-words">
           {notes.map((n) => (
             <p key={n}>{n}</p>
           ))}

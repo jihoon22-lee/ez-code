@@ -58,7 +58,7 @@ export function ModeMenu({ session, provider, running, disabled, onChoose }: {
           type="button"
           disabled={disabled}
           aria-label={`모드: ${[name, unasked].filter(Boolean).join(" · ")}`}
-          className={cn(BARE_BUTTON, "shrink-0 max-w-[112px] @lg/pane:max-w-[200px] max-md:min-w-[44px] pointer-coarse:min-w-[44px] gap-1 px-2")}
+          className={cn(BARE_BUTTON, "shrink-0 max-w-[112px] @lg/pane:max-w-[200px] touch:min-w-[44px] gap-1 px-2")}
         >
           {/* Where there is room for one of them, that nothing is asked counts more than the name of the mode. */}
           {name && <span className={cn("min-w-0 truncate", unasked && "hidden @lg/pane:inline")}>{name}</span>}

@@ -79,18 +79,18 @@ export function SessionTreeBody({
               >
                 <div className="min-w-0 flex-1 space-y-0.5">
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    <Badge className={cn("font-mono", node.role === "user" ? "text-accent border-accent/35" : "text-dim border-border")}>
+                    <Badge>
                       {roleLabel}
                     </Badge>
-                    {isLeaf && <Badge className="text-success border-success/35 bg-success/10">현재 끝점</Badge>}
-                    {!node.onBranch && <Badge className="text-faint border-border">이전 분기</Badge>}
+                    {isLeaf && <Badge tone="ok">현재 끝점</Badge>}
+                    {!node.onBranch && <Badge>이전 분기</Badge>}
                     {node.model && <span className="font-mono text-faint truncate max-w-[180px]">{node.model}</span>}
                     {node.timestamp ? <span className="text-faint tabular-nums">{formatClockTime(node.timestamp)}</span> : null}
                   </div>
                   <div className="text-text truncate">{node.preview || "(내용 없음)"}</div>
                 </div>
                 {onBranch && <Button
-                  size="xs"
+                  size="24"
                   variant="secondary"
                   disabled={Boolean(branchingId)}
                   onClick={() => onBranch(node)}

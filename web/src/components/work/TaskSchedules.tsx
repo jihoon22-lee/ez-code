@@ -28,7 +28,7 @@ export function TaskSchedules({ task }: { task: string }) {
                 type="button"
                 title="예약 편집"
                 onClick={() => useUI.getState().editSchedule(s.id)}
-                className="w-full flex items-center gap-2 rounded-md px-2 py-1.5 pointer-coarse:min-h-11 text-left text-[12.5px] hover:bg-panel2 cursor-pointer"
+                className="w-full flex items-center gap-2 rounded-md px-2 py-1.5 pointer-coarse:min-h-[44px] text-left text-13 hover:bg-panel2 cursor-pointer"
               >
                 <CalendarClock size={14} className="shrink-0 text-faint" aria-hidden />
                 <span className={s.attention ? "text-warning" : "text-text"}>{when}</span>
@@ -65,11 +65,10 @@ function useSchedules() {
   );
   useEffect(() => {
     if (dialog) return;
+    const stops = [reader.start(), streamBus.onSchedules(() => void reader.run())];
     void reader.run();
-    const stop = streamBus.onSchedules(() => void reader.run());
     return () => {
-      stop();
-      reader.stop();
+      for (const stop of stops) stop();
     };
   }, [reader, dialog]);
   return { list, error, reload: () => void reader.run() };

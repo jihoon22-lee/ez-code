@@ -2,6 +2,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { useId, useState } from "react";
 import {
   canonicalHeaderKey,
+  daemonNow,
   headersToReenter,
   MAX_TELEMETRY_HEADERS,
   saveTelemetry,
@@ -13,11 +14,11 @@ import {
   type TelemetrySettings,
   type TelemetryStatus,
 } from "../../lib/diagnostics";
-import { cn } from "../../lib/utils";
+import type { TelemetrySettingsSnapshot } from "../../lib/diagnostics-loader";
 import { toast } from "../../store/toast-store";
-import { Badge, Button, IconButton, Input } from "../../ui/primitives";
-import { Field, Section, Until, When } from "./parts";
-import { telemetrySettingsLoader, useTelemetrySettings } from "./use-diagnostics";
+import { Badge, Button, IconButton, Input, Switch } from "../../ui/primitives";
+import { Field, Section, Until, When } from "../diagnostics/parts";
+import { diagnosticsLoader, telemetrySettingsLoader, useDiagnostics, useNow, useTelemetrySettings } from "../diagnostics/use-diagnostics";
 
 // Every attribute of the spans (see turnSpan, usageSpan and toolSpan in
 // telemetry.go): token counts, Provider, model, agent and tool names, Native
@@ -36,53 +37,76 @@ function count(n: number | undefined): string {
 }
 
 /**
- * The experimental usage export: what it did (refreshed with every snapshot)
- * and its settings form. The status comes from the diagnostics snapshot; the
- * address and header names come only from GET /api/telemetry, read once when
- * the section opens. The form follows those settings until the user edits it;
- * from then on it keeps the edits until they are saved or dropped.
+ * The experimental export of the usage, at the end of the usage screen. It
+ * holds for everything used, whatever the screen shows. Whether it is on is
+ * read with the screen; what it did, only while the section is unfolded.
  */
-export function TelemetrySection({
-  status,
-  now,
-  onSaved,
-}: {
-  status: TelemetryStatus | undefined;
-  /** The Daemon's clock (see daemonNow). */
-  now: number;
-  onSaved: () => void;
-}) {
+export function UsageExport() {
+  const [open, setOpen] = useState(false);
+  const stored = useTelemetrySettings();
+  const { settings } = stored;
+  const unfold = () => {
+    // The settings may have been changed elsewhere since the screen opened.
+    if (!open) void telemetrySettingsLoader.load();
+    setOpen(!open);
+  };
   return (
     <Section
       title="사용량 내보내기"
       label="사용량 내보내기 (실험)"
-      badge={<Badge className="text-violet border-violet/35 bg-violet/10">실험</Badge>}
-    >
-      <p className="-mt-1 mb-3 max-w-3xl text-[12px] leading-relaxed text-dim">{EXPORT_DESCRIPTION}</p>
-      {/* Status beside the form only where the card itself is wide. */}
-      <div className="@container">
-        <div className="grid gap-4 @min-[760px]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-          <ExportStatus status={status} now={now} />
-          <ExportForm onSaved={onSaved} />
+      badge={<Badge>실험</Badge>}
+      sub="위에서 고른 기간, 프로젝트, 세션과 관계없이 모든 사용량에 적용됩니다."
+      actions={
+        <div className="flex items-center gap-3 text-12 text-dim">
+          {!open && settings && <span>{settings.enabled ? "켜짐" : "꺼짐"}</span>}
+          <Button size="24" aria-expanded={open} onClick={unfold}>
+            내보내기 설정
+          </Button>
         </div>
-      </div>
+      }
+    >
+      {open && <ExportDetails stored={stored} />}
     </Section>
   );
 }
 
-function ExportStatus({ status, now }: { status: TelemetryStatus | undefined; now: number }) {
+/**
+ * What the export did and its settings form. The status comes from the
+ * diagnostics snapshot; the address and header names come only from GET
+ * /api/telemetry. The form follows those settings until the user edits it;
+ * from then on it keeps the edits until they are saved or dropped.
+ */
+function ExportDetails({ stored }: { stored: TelemetrySettingsSnapshot }) {
+  const { data, receivedAt, error } = useDiagnostics();
+  const now = daemonNow(Math.max(useNow(), receivedAt), data?.generatedAt, receivedAt);
+  return (
+    <>
+      <p className="mb-3 max-w-3xl text-12 leading-relaxed text-dim">{EXPORT_DESCRIPTION}</p>
+      {/* Status beside the form only where the card itself is wide. */}
+      <div className="@container">
+        <div className="grid gap-4 @min-[760px]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+          <ExportStatus status={data?.telemetry} asked={data !== null || error !== ""} now={now} />
+          <ExportForm {...stored} onSaved={() => void diagnosticsLoader.reload()} />
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** `asked`: an answer has come, or could not. `now` is the Daemon's clock (see daemonNow). */
+function ExportStatus({ status, asked, now }: { status: TelemetryStatus | undefined; asked: boolean; now: number }) {
   if (!status) {
-    return <p className="text-[12.5px] text-faint">내보내기 상태를 읽지 못했습니다.</p>;
+    return <p className="text-13 text-faint">{asked ? "내보내기 상태를 읽지 못했습니다." : "내보내기 상태를 확인하는 중…"}</p>;
   }
   return (
-    <div className="min-w-0 self-start rounded-lg border border-border bg-panel2/40 px-3 py-1.5">
-      <dl className="divide-y divide-border text-[12.5px]">
+    <div className="min-w-0 self-start">
+      <dl className="divide-y divide-border text-13">
         <Field label="상태">
           {status.enabled ? (
             <span className="inline-flex flex-wrap items-center justify-end gap-x-1.5">
-              <Badge className="text-success bg-success/12 border-success/35">켜짐</Badge>
+              <Badge tone="ok">켜짐</Badge>
               {(status.since ?? 0) > 0 && (
-                <span className="text-[12px] text-faint">
+                <span className="text-12 text-faint">
                   <When at={status.since ?? 0} now={now} /> 켬
                 </span>
               )}
@@ -109,7 +133,7 @@ function ExportStatus({ status, now }: { status: TelemetryStatus | undefined; no
           <Field label="마지막 오류">
             <span className="text-danger">{status.lastError}</span>
             {status.lastErrorAt ? (
-              <span className="ml-1.5 text-[12px] text-faint">
+              <span className="ml-1.5 text-12 text-faint">
                 <When at={status.lastErrorAt} now={now} />
               </span>
             ) : null}
@@ -121,20 +145,19 @@ function ExportStatus({ status, now }: { status: TelemetryStatus | undefined; no
           </Field>
         ) : null}
       </dl>
-      <p className="py-1.5 text-[12px] text-faint">보낸 수와 거절된 수는 Daemon이 시작된 뒤부터 셉니다.</p>
+      <p className="py-1.5 text-12 text-faint">보낸 수와 거절된 수는 Daemon이 시작된 뒤부터 셉니다.</p>
     </div>
   );
 }
 
-function ExportForm({ onSaved }: { onSaved: () => void }) {
-  const { settings, loading, error: loadError } = useTelemetrySettings();
+function ExportForm({ settings, loading, error, onSaved }: TelemetrySettingsSnapshot & { onSaved: () => void }) {
   if (!settings) {
     return (
-      <div className="min-w-0 text-[12.5px]">
-        {loadError ? (
-          <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-danger/30 bg-danger/10 px-2.5 py-2 text-danger">
-            <span className="min-w-0 break-words">내보내기 설정을 읽지 못했습니다. {loadError}</span>
-            <Button size="xs" variant="secondary" onClick={() => void telemetrySettingsLoader.load()} disabled={loading}>
+      <div className="min-w-0 text-13">
+        {error ? (
+          <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-danger">
+            <span className="min-w-0 [overflow-wrap:anywhere]">내보내기 설정을 읽지 못했습니다. {error}</span>
+            <Button size="24" variant="secondary" onClick={() => void telemetrySettingsLoader.load()} disabled={loading}>
               다시 시도
             </Button>
           </div>
@@ -153,7 +176,6 @@ function ExportFormFields({ stored, onSaved }: { stored: TelemetrySettings; onSa
   const [draft, setDraft] = useState<TelemetryForm | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const switchLabel = useId();
   const endpointId = useId();
 
   const baseline = telemetryForm(stored);
@@ -194,33 +216,10 @@ function ExportFormFields({ stored, onSaved }: { stored: TelemetrySettings; onSa
 
   return (
     <div className="min-w-0 space-y-3">
-      <div className="flex items-center justify-between gap-3">
-        <span id={switchLabel} className="text-[13px] font-medium text-text">
-          내보내기 사용
-        </span>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={form.enabled}
-          aria-labelledby={switchLabel}
-          disabled={saving}
-          onClick={() => edit((f) => ({ ...f, enabled: !f.enabled }))}
-          className={cn(
-            "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-            form.enabled ? "border-accent bg-accent" : "border-border2 bg-panel3",
-          )}
-        >
-          <span
-            className={cn(
-              "inline-block h-3.5 w-3.5 rounded-full shadow transition-transform",
-              form.enabled ? "translate-x-4 bg-accent-fg" : "translate-x-0.5 bg-dim",
-            )}
-          />
-        </button>
-      </div>
+      <Switch label="내보내기 사용" checked={form.enabled} disabled={saving} onChange={(enabled) => edit((f) => ({ ...f, enabled }))} />
 
       <div className="space-y-1">
-        <label htmlFor={endpointId} className="text-[12px] font-medium text-dim">
+        <label htmlFor={endpointId} className="text-12 font-medium text-dim">
           보낼 주소
         </label>
         <Input
@@ -234,13 +233,13 @@ function ExportFormFields({ stored, onSaved }: { stored: TelemetrySettings; onSa
           disabled={saving}
           className="font-mono"
         />
-        <p className="text-[12px] text-faint">경로를 비우면 /v1/traces로 보냅니다. 인증 값은 주소에 넣지 말고 헤더로 지정하세요.</p>
+        <p className="text-12 text-faint">경로를 비우면 /v1/traces로 보냅니다. 인증 값은 주소에 넣지 말고 헤더로 지정하세요.</p>
       </div>
 
       <div className="space-y-1.5">
         <div className="flex items-baseline justify-between gap-2">
-          <span className="text-[12px] font-medium text-dim">헤더</span>
-          <span className="text-[12px] text-faint">
+          <span className="text-12 font-medium text-dim">헤더</span>
+          <span className="text-12 text-faint">
             {form.headers.length}/{MAX_TELEMETRY_HEADERS}
           </span>
         </div>
@@ -260,7 +259,7 @@ function ExportFormFields({ stored, onSaved }: { stored: TelemetrySettings; onSa
                     autoComplete="off"
                     spellCheck={false}
                     disabled={saving}
-                    className={cn("font-mono", row.stored && "bg-panel2 text-dim")}
+                    className="font-mono read-only:bg-panel2 read-only:text-dim"
                   />
                   <Input
                     type="password"
@@ -272,7 +271,7 @@ function ExportFormFields({ stored, onSaved }: { stored: TelemetrySettings; onSa
                     spellCheck={false}
                     disabled={saving}
                     aria-invalid={again || undefined}
-                    className={cn("font-mono", again && "border-warning")}
+                    className="font-mono aria-invalid:border-warning"
                   />
                   <IconButton
                     aria-label={`${n}번째 헤더 삭제`}
@@ -289,32 +288,32 @@ function ExportFormFields({ stored, onSaved }: { stored: TelemetrySettings; onSa
         )}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <Button
-            size="xs"
+            size="24"
             variant="ghost"
             disabled={full || saving}
             onClick={() => edit((f) => ({ ...f, headers: [...f.headers, { id: `new:${++rowSeq}`, name: "", value: "", stored: false }] }))}
           >
             <Plus size={12} /> 헤더 추가
           </Button>
-          <span className="text-[12px] text-faint">
+          <span className="text-12 text-faint">
             {full ? `헤더는 ${MAX_TELEMETRY_HEADERS}개까지 지정할 수 있습니다.` : "저장한 값은 다시 보여 주지 않습니다. 비워 두면 저장된 값을 그대로 씁니다."}
           </span>
         </div>
       </div>
 
       {reenter.length > 0 && (
-        <p role="status" className="rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-[12px] text-warning break-words">
+        <p role="status" className="text-12 text-warning [overflow-wrap:anywhere]">
           보낼 주소가 바뀌어 저장된 헤더 값을 다시 입력해야 합니다: {reenter.join(", ")}
         </p>
       )}
       {error && (
-        <p role="alert" className="rounded-md border border-danger/30 bg-danger/10 px-2.5 py-2 text-[12px] text-danger break-words">
+        <p role="alert" className="text-12 text-danger [overflow-wrap:anywhere]">
           {error}
         </p>
       )}
 
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        {changed && <span className="mr-auto text-[12px] text-faint">저장하지 않은 변경이 있습니다.</span>}
+      <div className="flex flex-wrap items-center justify-end gap-2 touch:gap-y-[12px]">
+        {changed && <span className="mr-auto text-12 text-faint">저장하지 않은 변경이 있습니다.</span>}
         {draft && (
           <Button variant="ghost" onClick={cancel} disabled={saving}>
             변경 취소

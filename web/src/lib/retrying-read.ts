@@ -23,11 +23,13 @@ export interface RetryingRead {
   /** Reads now. A failure plans the next try; it is not thrown. */
   run(): Promise<void>;
   /**
-   * Nothing planned runs, and a read that is out plans nothing. Not final:
-   * `run` reads again (an effect's cleanup may be followed by the same
-   * effect, as React's strict mode does on mount).
+   * For the effect of what shows the answer: a failure is tried again until
+   * the returned function is called. From then on nothing planned runs and no
+   * failure plans anything, also not that of a read which something ending
+   * late begins (the answer to what was sent before the screen was left). The
+   * same effect may start it again, as React's strict mode does on mount.
    */
-  stop(): void;
+  start(): () => void;
 }
 
 export function retryingRead(
@@ -42,6 +44,7 @@ export function retryingRead(
   let latest = 0;
   let failures = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let ended = false;
 
   function unplan() {
     if (timer !== null) clearTimeout(timer);
@@ -55,8 +58,8 @@ export function retryingRead(
       await read();
       if (mine === latest) failures = 0;
     } catch (err) {
-      // A later read is out: that one decides.
-      if (mine !== latest) return;
+      // A later read is out: that one decides. Or nobody shows the answer any more.
+      if (mine !== latest || ended) return;
       if (options.again && !options.again(err)) return;
       const wait = waits[failures];
       if (wait === undefined) return;
@@ -71,10 +74,14 @@ export function retryingRead(
 
   return {
     run,
-    stop() {
-      latest += 1;
-      failures = 0;
-      unplan();
+    start() {
+      ended = false;
+      return () => {
+        ended = true;
+        latest += 1;
+        failures = 0;
+        unplan();
+      };
     },
   };
 }

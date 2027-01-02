@@ -19,7 +19,9 @@ import { cn, formatRelativeTime } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
-import { Modal } from "../../ui/dialog";
+import { DialogActions, Modal } from "../../ui/dialog";
+import { FormError, Tick } from "../../ui/form";
+import { segment, SEGMENTS } from "../../ui/segment";
 import { Badge, Button, Input, Select } from "../../ui/primitives";
 import { TrustAnswerField, WideNotice } from "../ProjectTrust";
 
@@ -27,6 +29,39 @@ type Tab = "local" | "new" | "github" | "import";
 
 function candidateKey(item: ImportCandidate): string {
   return `${item.directory}\0${item.native ?? ""}`;
+}
+
+/** One session or folder a Provider knows, to take over or not. */
+function CandidateRow({
+  item,
+  name,
+  checked,
+  busy,
+  onToggle,
+}: {
+  item: ImportCandidate;
+  name: string;
+  checked: boolean;
+  busy: boolean;
+  onToggle: (item: ImportCandidate) => void;
+}) {
+  const out = !item.available || item.registered;
+  return (
+    <li>
+      <label className={cn("flex items-start gap-2 px-2.5 py-2", out ? "opacity-60 cursor-not-allowed" : "cursor-pointer hover:bg-panel2/60")}>
+        <input type="checkbox" disabled={busy || out} checked={checked} onChange={() => onToggle(item)} className="mt-0.5 accent-accent" />
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-1.5">
+            <span className="min-w-0 truncate font-medium text-text">{name}</span>
+            {item.registered && <Badge>이미 등록됨</Badge>}
+            {!item.available && <Badge tone="warn">경로 없음</Badge>}
+          </span>
+          <span className="block truncate font-mono text-faint">{item.directory}</span>
+          {item.updated ? <span className="block text-faint">{formatRelativeTime(item.updated)}</span> : null}
+        </span>
+      </label>
+    </li>
+  );
 }
 
 export function AddProjectModal() {
@@ -210,17 +245,16 @@ export function AddProjectModal() {
   return (
     <Modal open={open} onOpenChange={setOpen} title="프로젝트 등록" className="max-w-lg">
       <div className="space-y-4">
-        <div className="flex flex-wrap gap-1 p-1 rounded-lg bg-panel2 border border-border">
+        <div role="tablist" aria-label="등록하는 방법" className={cn(SEGMENTS, "flex-wrap w-full touch:gap-y-[12px]")}>
           {tabs.map((t) => (
             <button
               key={t.id}
               disabled={busy}
               type="button"
+              role="tab"
+              aria-selected={tab === t.id}
               onClick={() => { setTab(t.id); setError(""); setTrust(false); setWide(""); }}
-              className={cn(
-                "flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 h-7.5 rounded-md text-[12px] font-medium cursor-pointer transition-colors whitespace-nowrap",
-                tab === t.id ? "bg-panel text-text border border-border2 shadow-xs" : "text-dim hover:text-text",
-              )}
+              className={cn(segment(tab === t.id), "flex-1 max-md:basis-[40%]")}
             >
               {t.icon}
               <span>{t.label}</span>
@@ -249,7 +283,7 @@ export function AddProjectModal() {
             ) : tab === "github" ? (
               <>
                 <div className="space-y-1">
-                  <label className="text-[12px] font-medium text-dim">저장소 (owner/repo 또는 HTTPS URL)</label>
+                  <label className="text-12 font-medium text-dim">저장소 (owner/repo 또는 HTTPS URL)</label>
                   <Input
                     value={repository}
                     disabled={busy}
@@ -260,20 +294,11 @@ export function AddProjectModal() {
                     required
                   />
                 </div>
-                <label className="flex items-center gap-2 text-[12.5px] text-dim cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={useGitHubLogin}
-                    disabled={busy}
-                    onChange={(e) => setUseGitHubLogin(e.target.checked)}
-                    className="accent-accent"
-                  />
-                  <span>비공개 저장소 복제 시 호스트 GitHub CLI 로그인 사용</span>
-                </label>
+                <Tick checked={useGitHubLogin} disabled={busy} onChange={setUseGitHubLogin}>비공개 저장소 복제 시 호스트 GitHub CLI 로그인 사용</Tick>
               </>
             ) : (
               <div className="space-y-1">
-                <label className="text-[12px] font-medium text-dim">
+                <label className="text-12 font-medium text-dim">
                   {tab === "new" ? "새로 만들 폴더 절대 경로" : "프로젝트 폴더 절대 경로"}
                 </label>
                 <Input
@@ -285,7 +310,7 @@ export function AddProjectModal() {
                   autoFocus
                   required
                 />
-                <p className="text-[12px] text-faint">
+                <p className="text-12 text-faint">
                   같은 Git 저장소의 Worktree를 등록하면 자동으로 하나의 프로젝트로 묶입니다.
                 </p>
               </div>
@@ -293,22 +318,18 @@ export function AddProjectModal() {
 
             {trustAsked && <TrustAnswerField checked={trust} onChange={setTrust} disabled={busy} />}
             {wide && <WideNotice sentence={wide} />}
-            {error && (
-              <div role="alert" className="text-[12px] text-danger bg-danger/10 border border-danger/30 rounded-md px-2.5 py-2">
-                {error}
-              </div>
-            )}
-            <div className="flex justify-end gap-2 pt-1">
+            <FormError>{error}</FormError>
+            <DialogActions>
               <Button variant="ghost" onClick={() => setOpen(false)}>취소</Button>
               <Button type="submit" variant="primary" disabled={busy} {...(wide ? { "data-project-wide": "confirm" } : {})}>
                 {busy ? "처리 중…" : wide ? WIDE_CONFIRM_LABEL : tab === "github" ? "복제 및 등록" : tab === "new" ? "폴더 생성 및 등록" : "등록하기"}
               </Button>
-            </div>
+            </DialogActions>
           </form>
         ) : (
           <div className="space-y-3">
             <div className="space-y-1">
-              <label className="text-[12px] font-medium text-dim">가져올 OpenCode Provider</label>
+              <label className="text-12 font-medium text-dim">가져올 OpenCode Provider</label>
               <Select
                 value={importProvider}
                 disabled={busy}
@@ -335,64 +356,42 @@ export function AddProjectModal() {
                   disabled={busy}
                   onChange={(e) => setImportQuery(e.target.value)}
                   placeholder="세션 제목 검색…"
-                  className="h-8 text-[12px]"
                 />
-                <Button type="submit" size="sm" variant="secondary" disabled={busy || loadingImport}>
+                <Button type="submit" variant="secondary" disabled={busy || loadingImport}>
                   <Search size={13} /> 조회
                 </Button>
               </form>
             )}
 
             {loadingImport && importSessions.length === 0 && (
-              <div className="text-[12.5px] text-dim py-4 text-center">기존 세션을 조회하는 중…</div>
+              <div className="text-13 text-dim py-4 text-center">기존 세션을 조회하는 중…</div>
             )}
 
             {!loadingImport && importProvider && importSessions.length === 0 && importProjects.length === 0 && (
-              <div className="text-[12px] text-faint py-4 text-center">가져올 수 있는 세션이나 프로젝트가 없습니다.</div>
+              <div className="text-12 text-faint py-4 text-center">가져올 수 있는 세션이나 프로젝트가 없습니다.</div>
             )}
 
             {(importSessions.length > 0 || importProjects.length > 0) && (
-              <div className="max-h-64 overflow-y-auto space-y-2 border border-border rounded-lg p-2 bg-bg">
+              <div className="max-h-64 overflow-y-auto divide-y divide-border rounded-lg border border-border bg-bg text-12">
                 {importSessions.length > 0 && (
-                  <div className="space-y-1">
-                    <div className="text-[12px] font-semibold text-dim px-1">기존 세션 ({importSessions.length})</div>
-                    {importSessions.map((item) => {
-                      const key = candidateKey(item);
-                      const checked = Boolean(selectedKeys[key]);
-                      const disabled = !item.available || item.registered;
-                      return (
-                        <label
-                          key={key}
-                          className={cn(
-                            "flex items-start gap-2 rounded-md bg-panel border border-border px-2.5 py-2 text-[12px]",
-                            disabled ? "opacity-60 cursor-not-allowed" : "cursor-pointer hover:border-border2",
-                          )}
-                        >
-                          <input
-                            type="checkbox"
-                            disabled={busy || disabled}
-                            checked={checked}
-                            onChange={() => toggleCandidate(item)}
-                            className="mt-0.5 accent-accent"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-medium text-text truncate">{item.title || item.native}</span>
-                              {item.registered && <Badge className="text-[12px]">이미 등록됨</Badge>}
-                              {!item.available && <Badge className="text-[12px] text-warning">경로 없음</Badge>}
-                            </div>
-                            <div className="text-[12px] font-mono text-faint truncate">{item.directory}</div>
-                            {item.updated ? (
-                              <div className="text-[12px] text-faint">{formatRelativeTime(item.updated)}</div>
-                            ) : null}
-                          </div>
-                        </label>
-                      );
-                    })}
+                  <div>
+                    <div className="px-2.5 pt-2 pb-1 font-semibold text-dim">기존 세션 ({importSessions.length})</div>
+                    <ul className="divide-y divide-border">
+                      {importSessions.map((item) => (
+                        <CandidateRow
+                          key={candidateKey(item)}
+                          item={item}
+                          name={item.title || item.native || item.directory}
+                          checked={Boolean(selectedKeys[candidateKey(item)])}
+                          busy={busy}
+                          onToggle={toggleCandidate}
+                        />
+                      ))}
+                    </ul>
                     {importNextCursor && (
-                      <div className="flex justify-center pt-1">
+                      <div className="flex justify-center border-t border-border py-2">
                         <Button
-                          size="xs"
+                          size="24"
                           variant="secondary"
                           disabled={busy || loadingImport}
                           onClick={() => void loadImportPreview(importProvider, { cursor: importNextCursor, append: true })}
@@ -405,38 +404,20 @@ export function AddProjectModal() {
                 )}
 
                 {importProjects.length > 0 && (
-                  <div className="space-y-1 pt-1">
-                    <div className="text-[12px] font-semibold text-dim px-1">프로젝트 폴더 ({importProjects.length})</div>
-                    {importProjects.map((item) => {
-                      const key = candidateKey(item);
-                      const checked = Boolean(selectedKeys[key]);
-                      const disabled = !item.available || item.registered;
-                      return (
-                        <label
-                          key={key}
-                          className={cn(
-                            "flex items-start gap-2 rounded-md bg-panel border border-border px-2.5 py-2 text-[12px]",
-                            disabled ? "opacity-60 cursor-not-allowed" : "cursor-pointer hover:border-border2",
-                          )}
-                        >
-                          <input
-                            type="checkbox"
-                            disabled={busy || disabled}
-                            checked={checked}
-                            onChange={() => toggleCandidate(item)}
-                            className="mt-0.5 accent-accent"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-medium text-text truncate">{item.projectName || item.title || item.directory}</span>
-                              {item.registered && <Badge className="text-[12px]">이미 등록됨</Badge>}
-                              {!item.available && <Badge className="text-[12px] text-warning">경로 없음</Badge>}
-                            </div>
-                            <div className="text-[12px] font-mono text-faint truncate">{item.directory}</div>
-                          </div>
-                        </label>
-                      );
-                    })}
+                  <div>
+                    <div className="px-2.5 pt-2 pb-1 font-semibold text-dim">프로젝트 폴더 ({importProjects.length})</div>
+                    <ul className="divide-y divide-border">
+                      {importProjects.map((item) => (
+                        <CandidateRow
+                          key={candidateKey(item)}
+                          item={item}
+                          name={item.projectName || item.title || item.directory}
+                          checked={Boolean(selectedKeys[candidateKey(item)])}
+                          busy={busy}
+                          onToggle={toggleCandidate}
+                        />
+                      ))}
+                    </ul>
                   </div>
                 )}
               </div>
@@ -444,12 +425,8 @@ export function AddProjectModal() {
 
             {trustAsked && <TrustAnswerField checked={trust} onChange={setTrust} disabled={busy} importing />}
             {wide && <WideNotice sentence={wide} />}
-            {error && (
-              <div role="alert" className="text-[12px] text-danger bg-danger/10 border border-danger/30 rounded-md px-2.5 py-2">
-                {error}
-              </div>
-            )}
-            <div className="flex justify-end gap-2">
+            <FormError>{error}</FormError>
+            <DialogActions>
               <Button variant="ghost" onClick={() => setOpen(false)}>취소</Button>
               <Button
                 variant="primary"
@@ -459,7 +436,7 @@ export function AddProjectModal() {
               >
                 {busy ? "가져오는 중…" : wide ? WIDE_CONFIRM_IMPORT_LABEL : `선택 항목 가져오기 (${selectedCount})`}
               </Button>
-            </div>
+            </DialogActions>
           </div>
         )}
       </div>

@@ -79,7 +79,7 @@ const projectScopeVersion = 1
 
 // errProjectScopeUnverified refuses a turn for a session whose boundary
 // rules could not be written or read back.
-var errProjectScopeUnverified = errors.New("이 세션에 Project 경계 규칙을 적용했는지 확인하지 못해 보내지 않았습니다. Provider 상태를 확인한 뒤 다시 시도하세요.")
+var errProjectScopeUnverified = errors.New("이 세션에 프로젝트 경계 규칙을 적용했는지 확인하지 못해 보내지 않았습니다. Provider 상태를 확인한 뒤 다시 시도하세요.")
 
 // projectScopeEnforced reports whether the Daemon keeps the boundary rules
 // in row: every session of a Provider the Daemon runs, except a read-only
@@ -740,13 +740,13 @@ func (s *State) projectScopeStatus(p *Provider) (string, string) {
 	case !p.boundary:
 		return "unverified", "Provider가 실행 중일 때 확인합니다."
 	case plainACP(p.Protocol):
-		return "unverified", "이 CLI에는 Project 경계 규칙을 전달할 방법이 없습니다. CLI의 실행 모드와 권한 요청으로 확인하세요."
+		return "unverified", "이 CLI에는 프로젝트 경계 규칙을 전달할 방법이 없습니다. CLI의 실행 모드와 권한 요청으로 확인하세요."
 	case !p.upstream && p.Protocol == protocolClaude:
 		return "unverified", "Claude Code " + claudeVerified + "에서만 적용을 확인했습니다."
 	case p.Protocol == protocolCodex:
-		return "unverified", "Codex에는 Project 경계 규칙을 적용할 수 없습니다. 선택한 모드의 샌드박스와 승인이 접근 범위를 정합니다."
+		return "unverified", "Codex에는 프로젝트 경계 규칙을 적용할 수 없습니다. 선택한 모드의 샌드박스와 승인이 접근 범위를 정합니다."
 	case !p.securityBoundaryTrusted() && keepsSessionFiles(p.Protocol):
-		return "unverified", "지원 범위 밖의 버전에서는 Project 경계 규칙 적용을 확인하지 못했습니다."
+		return "unverified", "지원 범위 밖의 버전에서는 프로젝트 경계 규칙 적용을 확인하지 못했습니다."
 	case !p.securityBoundaryTrusted():
 		if p.trustRevokedReason != "" {
 			return "unverified", p.trustRevokedReason
@@ -756,11 +756,11 @@ func (s *State) projectScopeStatus(p *Provider) (string, string) {
 		}
 		return "unverified", "공식 배포 파일로 확인한 OpenCode에서만 자동 확인됩니다. 비고정 바이너리는 Provider 설정에서 보안 경계 적용 신뢰를 켜면 활성화됩니다."
 	case s.savedGrants.status(p.ID) == "open":
-		return "open", "저장된 ‘계속 허용’이 다른 Project의 경로를 열어 두었습니다. Project 설정에서 취소할 수 있습니다."
+		return "open", "저장된 ‘계속 허용’이 다른 프로젝트의 경로를 열어 두었습니다. 프로젝트 설정에서 취소할 수 있습니다."
 	case s.savedGrants.status(p.ID) == "unknown":
 		return "unverified", "저장된 ‘계속 허용’을 아직 확인하지 못했습니다."
 	case s.projectScope.failing(p.ID):
-		return "unverified", "일부 세션에 Project 경계 규칙을 적용하지 못했습니다. 그 세션에는 프롬프트를 보내지 않습니다."
+		return "unverified", "일부 세션에 프로젝트 경계 규칙을 적용하지 못했습니다. 그 세션에는 프롬프트를 보내지 않습니다."
 	}
 	return "applied", ""
 }

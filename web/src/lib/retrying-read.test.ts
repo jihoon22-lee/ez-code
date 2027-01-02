@@ -86,25 +86,34 @@ describe("a read that is tried again by itself", () => {
     expect(other).toHaveBeenCalledTimes(1);
   });
 
-  it("stops: nothing planned runs and a read that is out plans nothing, until it is run again", async () => {
+  it("ends: nothing planned runs, a read that is out plans nothing, nor does one that begins later", async () => {
     const read = vi.fn(async () => { throw new Error("down"); });
     const r = retryingRead(read);
+    const end = r.start();
     await r.run();
-    r.stop();
+    end();
     await vi.advanceTimersByTimeAsync(total + 60_000);
     expect(read).toHaveBeenCalledTimes(1);
+    // The answer to what was sent before the screen was left reads once more.
+    await r.run();
+    await vi.advanceTimersByTimeAsync(total + 60_000);
+    expect(read).toHaveBeenCalledTimes(2);
+    // The effect runs again: so do the tries.
+    r.start();
+    await r.run();
+    await vi.advanceTimersByTimeAsync(total + 60_000);
+    expect(read).toHaveBeenCalledTimes(3 + READ_RETRY_MS.length);
 
     let reject: (e: unknown) => void = () => undefined;
     const slow = vi.fn(() => new Promise<void>((_, no) => { reject = no; }));
     const s = retryingRead(slow);
+    const over = s.start();
     const out = s.run();
-    s.stop();
+    over();
     reject(new Error("down"));
     await out;
     await vi.advanceTimersByTimeAsync(total + 60_000);
     expect(slow).toHaveBeenCalledTimes(1);
-    void s.run();
-    expect(slow).toHaveBeenCalledTimes(2);
   });
 });
 

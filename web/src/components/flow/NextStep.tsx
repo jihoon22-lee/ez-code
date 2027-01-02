@@ -30,7 +30,7 @@ interface Props {
   next?: boolean;
   /** It takes the whole work on, if not as the next thing. */
   primary?: boolean;
-  size?: "md";
+  size?: "32";
 }
 
 export function ActButton({ act, workspace, task, worktree, next = false, primary = next, size }: Props) {

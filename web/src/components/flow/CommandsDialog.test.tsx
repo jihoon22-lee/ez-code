@@ -7,7 +7,7 @@ import { projectCommands } from "../../store/flow";
 import { useToasts } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
 import { FlowDialogs } from "./FlowDialogs";
-import { ProjectCommandsSection } from "./ProjectCommandsSection";
+import { ProjectCommands as RegisteredCommands } from "../settings/ProjectCommands";
 
 const prepare: ProjectCommand = { id: "a", kind: "prepare", name: "준비", script: "make deps", minutes: 5 };
 const check: ProjectCommand = { id: "b", kind: "check", name: "단위 시험", script: "go test ./...", minutes: 10 };
@@ -46,8 +46,8 @@ it("saves what was typed on the list it was typed on, and shows it in the settin
     commands: [{ ...prepare, script: "make deps\nmake env" }, check, { id: "", kind: "check", name: "린트", script: "make lint", minutes: 10 }],
   });
   expect(dialog()).toBeNull();
-  await render(<ProjectCommandsSection project="p" />);
-  expect(get("dl").textContent).toBe("준비 명령make deps검사단위 시험, 린트");
+  await render(<RegisteredCommands project="p" />);
+  expect(get("section").textContent).toContain("준비 명령make deps검사단위 시험, 린트");
 });
 
 it("does without a preparation when its script is removed, and stays with the text when it is refused", async () => {

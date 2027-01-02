@@ -94,21 +94,26 @@ function exportForm(page: Page) {
   };
 }
 
+async function openExport(page: Page) {
+  await lowerViews(page).getByRole("button", { name: "사용량", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "사용량", exact: true })).toBeVisible();
+  const form = exportForm(page);
+  await form.region.getByRole("button", { name: "내보내기 설정", exact: true }).click();
+  await expect(form.toggle).toBeVisible();
+  return form;
+}
+
 async function setSwitch(toggle: Locator, on: boolean) {
   if ((await toggle.getAttribute("aria-checked")) !== String(on)) await toggle.click();
   await expect(toggle).toHaveAttribute("aria-checked", String(on));
 }
 
-test("진단: 최근 문제에 주입한 장애가 이유와 함께 보이고, 내보내기 헤더 값은 다시 보이지 않는다 (데스크톱)", async ({ page }) => {
+test("진단: 최근 문제에 주입한 장애가 이유와 함께 보인다 (데스크톱)", async ({ page }) => {
   test.skip(process.env.EZ_CODE_TEST_DIAGNOSTICS !== "1", "Run scripts/test-stack faults");
-  test.setTimeout(150_000);
+  test.setTimeout(90_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ colorScheme: "dark" });
-  // A header value must never reach a URL or the console.
-  const leaks: string[] = [];
-  page.on("request", (r) => void (r.url().includes(SECRET) && leaks.push(`request ${r.method()}`)));
-  page.on("console", (m) => void (m.text().includes(SECRET) && leaks.push(`console ${m.type()}`)));
-  const { root, base, headers } = await openPrivateBrowser(page);
+  const { root } = await openPrivateBrowser(page);
   const expected = harness(root);
   expect(expected.events.length).toBeGreaterThan(0);
 
@@ -126,9 +131,20 @@ test("진단: 최근 문제에 주입한 장애가 이유와 함께 보이고, �
   await native.getByRole("radio", { name: "전체", exact: true }).click();
   await showFromTop(native);
   await shot(page, "diagnostics-native-events-desktop");
+});
 
-  const form = exportForm(page);
-  await expect(form.region).toBeVisible();
+test("사용량: 내보내기 헤더 값은 저장한 뒤 다시 보이지 않고, 보내지 못한 까닭이 보인다 (데스크톱)", async ({ page }) => {
+  test.skip(process.env.EZ_CODE_TEST_DIAGNOSTICS !== "1", "Run scripts/test-stack faults");
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  // A header value must never reach a URL or the console.
+  const leaks: string[] = [];
+  page.on("request", (r) => void (r.url().includes(SECRET) && leaks.push(`request ${r.method()}`)));
+  page.on("console", (m) => void (m.text().includes(SECRET) && leaks.push(`console ${m.type()}`)));
+  const { base, headers } = await openPrivateBrowser(page);
+
+  const form = await openExport(page);
   let restored = false;
   try {
     // Start from no headers, whatever an earlier run stored.
@@ -152,6 +168,7 @@ test("진단: 최근 문제에 주입한 장애가 이유와 함께 보이고, �
 
     // Nothing listens on port 9: the status shows why the export fails.
     await expect(form.region.getByText("마지막 오류", { exact: true })).toBeVisible({ timeout: 20_000 });
+    await shot(page, "usage-export-desktop");
 
     // Another collector: the stored value stays with the old one, so it must be typed again.
     await form.endpoint.fill("http://localhost:9");

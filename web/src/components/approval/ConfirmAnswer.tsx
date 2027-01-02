@@ -39,24 +39,23 @@ export function ConfirmAnswer({ text, scope, answer, card, disabled, ready, hotk
   }, []);
   return (
     <div role="group" aria-label={t("approval.confirm", { answer })} className="space-y-2.5">
-      <div id={says} className="space-y-1 text-13 leading-relaxed text-text break-keep [overflow-wrap:anywhere]">
+      <div id={says} className="space-y-1 text-13 leading-relaxed text-text [overflow-wrap:anywhere]">
         <p>{text}</p>
         {scope.map((line) => <code key={line} className="block font-mono whitespace-pre-wrap">{line}</code>)}
       </div>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2 touch:gap-y-[12px]">
         <Button
-          size="32"
           variant="primary"
           autoFocus
           disabled={disabled}
           aria-describedby={says}
           aria-disabled={!ready || undefined}
-          className="touch-hit aria-disabled:opacity-60"
+          className="aria-disabled:opacity-60"
           onClick={onConfirm}
         >
           {answer}
         </Button>
-        <Button size="32" variant="ghost" disabled={disabled} className="touch-hit" onClick={onCancel}>
+        <Button variant="ghost" disabled={disabled} onClick={onCancel}>
           {t("common.cancel")}
           {hotkeys && <kbd aria-hidden className="ml-1 hidden sm:inline font-mono text-12 opacity-70">Esc</kbd>}
         </Button>

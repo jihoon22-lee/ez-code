@@ -3,7 +3,6 @@
 import { useEffect, useRef } from "react";
 import { linesLabel } from "../../../lib/review-comments";
 import { isImeEnter, shortcutLabel } from "../../../lib/shortcuts";
-import { cn } from "../../../lib/utils";
 import { closeComment, saveOpenComment, typeComment, useOpenText, type OpenComment } from "../../../store/review-comments";
 import { Button } from "../../../ui/primitives";
 import { GrowingText, sends } from "../../work/GrowingText";
@@ -46,7 +45,7 @@ export function CommentBox({ open, lost, picking = false, onPicking, onDone }: C
     <div
       ref={box}
       data-comment-box
-      className="space-y-2 rounded-md border border-accent/60 bg-panel px-3 py-2 font-sans text-[13px]"
+      className="space-y-2 rounded-md border border-accent/60 bg-panel px-3 py-2 font-sans text-13"
       onKeyDown={(e) => {
         if (e.key !== "Escape" || isImeEnter(e)) return;
         // What was typed stays: only an empty box goes.
@@ -55,7 +54,7 @@ export function CommentBox({ open, lost, picking = false, onPicking, onDone }: C
         else cancel();
       }}
     >
-      <p className="text-[12px] text-dim">
+      <p className="text-12 text-dim">
         {label}
         {lost && <span className="text-warning"> {lost}</span>}
       </p>
@@ -74,21 +73,21 @@ export function CommentBox({ open, lost, picking = false, onPicking, onDone }: C
         }}
         className="min-h-14 border-border bg-bg px-2.5 py-1.5 leading-relaxed focus:border-accent"
       />
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2 touch:gap-y-[12px]">
         {onPicking && (
-          <Button size="xs" aria-pressed={picking} title="여러 줄에 걸친 코멘트" className={cn("touch-hit", picking && "border-accent text-accent")} onClick={() => onPicking(!picking)}>
+          <Button size="24" aria-pressed={picking} title="여러 줄에 걸친 코멘트" className="aria-pressed:border-accent aria-pressed:text-accent" onClick={() => onPicking(!picking)}>
             범위
           </Button>
         )}
         {picking && (
-          <span role="status" className="text-[12px] text-accent">
+          <span role="status" className="text-12 text-accent">
             끝 줄의 번호를 누르세요
           </span>
         )}
-        <Button size="xs" variant="ghost" className="touch-hit ml-auto" onClick={cancel}>
+        <Button size="24" variant="ghost" className="ml-auto" onClick={cancel}>
           취소
         </Button>
-        <Button size="xs" variant="primary" className="touch-hit" disabled={!text.trim()} title={shortcutLabel("Enter")} onClick={save}>
+        <Button size="24" variant="primary" disabled={!text.trim()} title={shortcutLabel("Enter")} onClick={save}>
           코멘트 저장
         </Button>
       </div>

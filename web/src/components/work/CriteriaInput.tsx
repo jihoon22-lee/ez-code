@@ -63,13 +63,13 @@ export function CriteriaInput({ lines, onChange, disabled }: { lines: readonly s
                 make(edit);
               }}
             />
-            <IconButton aria-label={`완료 조건 ${i + 1} 지우기`} className="h-7 w-7" disabled={disabled} onClick={() => make(dropLine(lines, i))}>
+            <IconButton aria-label={`완료 조건 ${i + 1} 지우기`} disabled={disabled} onClick={() => make(dropLine(lines, i))}>
               <X size={13} />
             </IconButton>
           </li>
         ))}
       </ul>
-      <Button size="xs" variant="ghost" className={lines.length ? "mt-1.5" : "-ml-2"} disabled={disabled} onClick={() => make({ lines: [...lines, ""], line: lines.length, at: 0 })}>
+      <Button size="24" variant="ghost" className={lines.length ? "mt-1.5" : "-ml-2"} disabled={disabled} onClick={() => make({ lines: [...lines, ""], line: lines.length, at: 0 })}>
         <Plus size={13} /> 조건 추가
       </Button>
     </div>

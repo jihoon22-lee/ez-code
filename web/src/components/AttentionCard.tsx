@@ -238,7 +238,7 @@ function QuestionCard({ item, inline, onOpenSession }: ApprovalProps) {
                   <AlertTriangle size={14} className="mt-[3px] shrink-0 text-warning" />
                   <div className="min-w-0 space-y-0.5">
                     <FieldHead field={field} />
-                    <p className="text-12 text-dim break-keep">다른 사이트에서 마쳐야 하는 요청이라 여기서는 답할 수 없습니다. 에이전트의 CLI에서 답하거나 거절하세요.</p>
+                    <p className="text-12 text-dim">다른 사이트에서 마쳐야 하는 요청이라 여기서는 답할 수 없습니다. 에이전트의 CLI에서 답하거나 거절하세요.</p>
                   </div>
                 </div>
               );
@@ -298,7 +298,6 @@ function QuestionCard({ item, inline, onOpenSession }: ApprovalProps) {
                   </div>
                   {field.custom && (
                     <Input
-                      size="32"
                       aria-label={`${field.title} 직접 입력`}
                       value={customInput[field.key] ?? ""}
                       onChange={(e) => editCustom((prev) => ({ ...prev, [field.key]: e.target.value }))}
@@ -313,7 +312,6 @@ function QuestionCard({ item, inline, onOpenSession }: ApprovalProps) {
               <div key={field.key} className="space-y-1.5">
                 {field !== titled?.field && <FieldHead field={field} question={item.question} />}
                 <Input
-                  size="32"
                   aria-label={field.title}
                   type={field.format === "password" ? "password" : field.type === "number" || field.type === "integer" ? "number" : "text"}
                   autoComplete={field.format === "password" ? "off" : undefined}
@@ -328,13 +326,13 @@ function QuestionCard({ item, inline, onOpenSession }: ApprovalProps) {
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2 touch:gap-y-[12px]">
         {!hasExternalField && (
-          <Button size="32" variant="primary" className="touch-hit" disabled={busy || !waits} onClick={submitFormAnswers}>
+          <Button variant="primary" disabled={busy || !waits} onClick={submitFormAnswers}>
             답변 보내기
           </Button>
         )}
-        <Button size="32" variant="ghost" className="touch-hit" disabled={busy || !waits} onClick={() => submitReply(buildFormReply(item, "reject"))}>
+        <Button variant="ghost" disabled={busy || !waits} onClick={() => submitReply(buildFormReply(item, "reject"))}>
           {t("approval.reject")}
         </Button>
       </div>

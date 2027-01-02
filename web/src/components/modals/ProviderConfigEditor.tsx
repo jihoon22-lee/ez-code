@@ -3,7 +3,7 @@ import { api, ApiError } from "../../lib/api";
 import type { Provider } from "../../lib/types";
 import { toast } from "../../store/toast-store";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
-import { Modal } from "../../ui/dialog";
+import { DialogActions, Modal } from "../../ui/dialog";
 import { Button } from "../../ui/primitives";
 
 interface ConfigSnapshot {
@@ -155,7 +155,7 @@ export function ProviderConfigEditor({ selection, busy, onClose, onSave }: {
         description={base.path}
         className="max-w-2xl [overflow-wrap:anywhere]"
       >
-        <div className="space-y-3 text-[12px]">
+        <div className="space-y-3 text-12">
           {!base.version && <p role="alert">파일 버전을 확인할 수 없어 읽기 전용입니다. Daemon을 업데이트한 뒤 다시 여세요.</p>}
           {format === "jsonc" && <p className="text-dim">JSONC · 주석과 항목 순서를 유지합니다. 저장할 때 문법을 확인합니다.</p>}
           {latest && <p className="font-medium">내 편집본</p>}
@@ -178,37 +178,30 @@ export function ProviderConfigEditor({ selection, busy, onClose, onSave }: {
                   <p className="font-medium">{latest.exists === false ? "현재 파일이 없습니다. 새 파일의 기본 내용입니다." : "현재 저장된 설정"}</p>
                   <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-all rounded bg-code-bg p-2">{latest.content}</pre>
                   <p className="text-dim">내 편집본으로 계속하면 다음 저장 때 위 설정을 교체합니다.</p>
-                  <div className="flex flex-wrap gap-2">
-                    <Button size="xs" onClick={() => resolve(true)}>내 편집본으로 계속</Button>
-                    <Button size="xs" onClick={() => resolve(false)}>편집본 버리고 최신 설정 열기</Button>
+                  <div className="flex flex-wrap gap-2 touch:gap-y-[12px]">
+                    <Button size="24" onClick={() => resolve(true)}>내 편집본으로 계속</Button>
+                    <Button size="24" onClick={() => resolve(false)}>편집본 버리고 최신 설정 열기</Button>
                   </div>
                 </>
-              ) : <Button size="xs" disabled={pending} onClick={() => void compare()}>최신 설정과 비교</Button>}
+              ) : <Button size="24" disabled={pending} onClick={() => void compare()}>최신 설정과 비교</Button>}
             </section>
           )}
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <DialogActions>
             {format === "json" && (
-              <Button size="xs" variant="ghost" disabled={locked} onClick={() => validateJSON(true)}>JSON 포맷 정리</Button>
+              <Button variant="ghost" className="mr-auto" disabled={locked} onClick={() => validateJSON(true)}>JSON 포맷 정리</Button>
             )}
-            {format === "yaml" && (
-              <div className="flex items-center gap-2">
-                <span className="text-faint font-mono">YAML</span>
-                {provider.protocol === "omp-acp" && file === "models.yml" && (
-                  <Button size="xs" variant="ghost" disabled={locked} onClick={() => {
-                    update((text.endsWith("\n") || !text ? text : text + "\n") + ompSample);
-                    toast("OMP compat 캐시 헤더 예시 스니펫을 추가했습니다", "info");
-                  }}>사내 캐시 헤더 스니펫 삽입</Button>
-                )}
-              </div>
+            {format === "yaml" && provider.protocol === "omp-acp" && file === "models.yml" && (
+              <Button variant="ghost" className="mr-auto" disabled={locked} onClick={() => {
+                update((text.endsWith("\n") || !text ? text : text + "\n") + ompSample);
+                toast("OMP compat 캐시 헤더 예시 스니펫을 추가했습니다", "info");
+              }}>사내 캐시 헤더 스니펫 삽입</Button>
             )}
-            <div className="flex flex-wrap items-center gap-2 ml-auto">
-              <Button variant="ghost" disabled={pending} onClick={close}>취소</Button>
-              <Button variant="secondary" disabled={cannotSave} onClick={() => void save(false)}>저장</Button>
-              {provider.lifecycle === "running" && (
-                <Button variant="primary" disabled={cannotSave || busy} onClick={() => void save(true)}>저장 후 재시작</Button>
-              )}
-            </div>
-          </div>
+            <Button variant="ghost" disabled={pending} onClick={close}>취소</Button>
+            <Button variant="secondary" disabled={cannotSave} onClick={() => void save(false)}>저장</Button>
+            {provider.lifecycle === "running" && (
+              <Button variant="primary" disabled={cannotSave || busy} onClick={() => void save(true)}>저장 후 재시작</Button>
+            )}
+          </DialogActions>
         </div>
       </Modal>
       <ConfirmDialog open={discard} onOpenChange={setDiscard} title="설정 편집본을 버릴까요?"

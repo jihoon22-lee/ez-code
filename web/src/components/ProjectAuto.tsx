@@ -64,7 +64,7 @@ function Question({ project }: { project: Project }) {
 
   return (
     <Modal open onOpenChange={(open) => { if (!open && !busy) close(); }} title={t("auto.ask", { name: project.name })}>
-      <div data-project-auto className="space-y-3 text-13 leading-relaxed text-text break-keep [overflow-wrap:anywhere]">
+      <div data-project-auto className="space-y-3 text-13 leading-relaxed text-text [overflow-wrap:anywhere]">
         <p>{t("auto.scope")}</p>
         {data && data.allowed.length > 0 && (
           <p>{t("auto.allowed", { names: data.allowed.map((p) => t("approval.quoted", { name: p.name })).join(", ") })}</p>
@@ -90,13 +90,13 @@ function Question({ project }: { project: Project }) {
         {!data && error ? (
           <div role="alert" className="flex flex-wrap items-center gap-2 text-danger">
             {t("auto.unread")}
-            <Button size="24" className="touch-hit" onClick={again}>{t("common.retry")}</Button>
+            <Button size="24" onClick={again}>{t("common.retry")}</Button>
           </div>
         ) : null}
         <FormError>{failed}</FormError>
         <DialogActions>
-          <Button size="32" variant="ghost" className="touch-hit" disabled={busy} onClick={close}>{t("common.cancel")}</Button>
-          <Button size="32" variant="primary" className="touch-hit" disabled={busy || !data} onClick={() => void turnOn()}>{t("auto.on")}</Button>
+          <Button variant="ghost" disabled={busy} onClick={close}>{t("common.cancel")}</Button>
+          <Button variant="primary" disabled={busy || !data} onClick={() => void turnOn()}>{t("auto.on")}</Button>
         </DialogActions>
       </div>
     </Modal>
@@ -132,12 +132,12 @@ export function ScheduledApprovals({ project, provider, mode }: { project: strin
   const runs = mode || provider?.agents[0] || "";
   if (!known) return null;
   return (
-    <div data-scheduled-approvals className="flex flex-wrap items-center gap-x-2 gap-y-1 text-12 text-dim break-keep">
+    <div data-scheduled-approvals className="flex flex-wrap items-center gap-x-2 gap-y-1 text-12 text-dim">
       <span className="min-w-0 flex-1 basis-60">
         {t(!known.auto ? "auto.schedule.asks" : asksInMode(provider, runs) ? "auto.schedule.mode" : "auto.schedule.goes", { mode: modeName(provider, runs) })}
       </span>
       {!known.auto && (
-        <Button size="24" variant="ghost" className="touch-hit" onClick={() => useUI.getState().askAuto(known.id)}>{t("auto.title")}…</Button>
+        <Button size="24" variant="ghost" onClick={() => useUI.getState().askAuto(known.id)}>{t("auto.title")}…</Button>
       )}
     </div>
   );

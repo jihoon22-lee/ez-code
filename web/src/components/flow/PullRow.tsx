@@ -48,7 +48,7 @@ export function PullRow({ workspace, project, task, flow, repository, view, aski
         }
       >
         <p>GitHub 연결이 꺼져 있습니다.</p>
-        <p className="text-[12px]">켜거나 PR을 만들면 ez-code가 {githubHost(flow.repository)}의 gh 로그인으로 PR과 CI를 자동 조회합니다.</p>
+        <p className="text-12">켜거나 PR을 만들면 ez-code가 {githubHost(flow.repository)}의 gh 로그인으로 PR과 CI를 자동 조회합니다.</p>
       </FlowRow>
     );
   }
@@ -56,33 +56,41 @@ export function PullRow({ workspace, project, task, flow, repository, view, aski
   const problem = asking.trouble || (repository ? problemText(repository) : "");
   const pull = view?.pull;
   const read = view?.read || repository?.read;
-  const footer = (
-    <p className="-my-1 flex flex-wrap items-center gap-x-1 text-[12px]">
-      {read ? (
-        <span>
-          GitHub 확인 <Ago at={read} />
-        </span>
-      ) : null}
-      <IconButton
-        aria-label="GitHub에서 새로고침"
-        title="GitHub에서 새로고침"
-        className="h-6 w-6"
-        disabled={asking.busy || Boolean(busy)}
-        onClick={asking.refresh}
-      >
-        <RefreshCw size={12} aria-hidden className={asking.busy ? "animate-spin motion-reduce:animate-none" : undefined} />
-      </IconButton>
+  const footer = read ? (
+    <p className="text-12">
+      GitHub 확인 <Ago at={read} />
     </p>
+  ) : null;
+  const refresh = (
+    <IconButton
+      key="refresh"
+      aria-label="GitHub에서 새로고침"
+      title="GitHub에서 새로고침"
+      size="bar"
+      disabled={asking.busy || Boolean(busy)}
+      onClick={asking.refresh}
+    >
+      <RefreshCw size={13} aria-hidden className={asking.busy ? "animate-spin motion-reduce:animate-none" : undefined} />
+    </IconButton>
   );
   const said = problem && <p className="text-warning">{problem}</p>;
 
   if (!pull) {
     const known = Boolean(view?.read);
     return (
-      <FlowRow name="PR" mark={problem ? "look" : "none"} actions={known && work && make(true)}>
+      <FlowRow
+        name="PR"
+        mark={problem ? "look" : "none"}
+        actions={
+          <>
+            {(known || problem) && refresh}
+            {known && work && make(true)}
+          </>
+        }
+      >
         {known ? <p>아직 PR이 없습니다.</p> : !problem && <p role="status">GitHub에서 확인하는 중…</p>}
         {said}
-        {(known || problem) && footer}
+        {footer}
       </FlowRow>
     );
   }
@@ -96,6 +104,7 @@ export function PullRow({ workspace, project, task, flow, repository, view, aski
       mark={problem ? "look" : pull.state === "merged" ? "ok" : pull.state === "closed" || unpushed ? "look" : pull.draft ? "none" : "ok"}
       actions={
         <>
+          {refresh}
           {unpushed > 0 && <ActButton key="push" act="push" workspace={workspace} next={next === "push"} />}
           {open && pull.draft && (
             <StepButton

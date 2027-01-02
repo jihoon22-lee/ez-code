@@ -64,14 +64,14 @@ export function CommitBar({ workspace, staged, unstaged }: { workspace: string; 
         value={message}
         onChange={(e) => setMessage(e.target.value)}
         onKeyDown={(e) => e.key === "Enter" && isImeEnter(e) && e.preventDefault()}
-        placeholder={staged > 0 ? `스테이지된 ${staged}개 파일의 커밋 메시지` : "커밋 메시지 (스테이지한 파일이 없으면 전체를 커밋)"}
+        placeholder={staged > 0 ? `스테이징한 ${staged}개 파일의 커밋 메시지` : "커밋 메시지 (스테이징한 파일이 없으면 전체를 커밋)"}
         className="min-w-0 flex-1"
       />
-      <Button aria-label="메시지 생성" title="변경 사항으로 커밋 메시지 만들기" disabled={busy !== ""} onClick={() => void suggest()} className="touch-hit">
+      <Button aria-label="메시지 생성" title="변경 사항으로 커밋 메시지 만들기" disabled={busy !== ""} onClick={() => void suggest()}>
         {busy === "message" ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
         <span className="hidden md:inline">메시지 생성</span>
       </Button>
-      <Button type="submit" variant="primary" disabled={busy !== "" || !message.trim()} className="touch-hit">
+      <Button type="submit" variant="primary" disabled={busy !== "" || !message.trim()}>
         <GitCommitHorizontal size={14} /> {busy === "commit" ? "커밋 중…" : "커밋"}
       </Button>
     </form>

@@ -309,7 +309,7 @@ func (st *projectScopeState) grantProblemLocked(g scopeGrant, project, target st
 	}
 	owner, found := st.ownerOfLocked(directory)
 	if !found || owner.id == project || target != "" && owner.id != target {
-		return "허용한 경로가 더 이상 그 Project의 Workspace가 아닙니다."
+		return "허용한 경로가 더 이상 그 프로젝트의 작업 경로가 아닙니다."
 	}
 	if g.action == hookShell || g.action == hookFiles {
 		// The hook checks the deepest owner on every use. A nested third
@@ -318,7 +318,7 @@ func (st *projectScopeState) grantProblemLocked(g scopeGrant, project, target st
 	}
 	for _, form := range slices.Sorted(maps.Keys(st.owners)) {
 		if other := st.owners[form]; below(form, directory) && other.id != owner.id && other.id != project {
-			return "허용한 경로 안에 다른 Project ‘" + other.name + "’의 Workspace가 등록되었습니다."
+			return "허용한 경로 안에 다른 프로젝트 ‘" + other.name + "’의 작업 경로가 등록되었습니다."
 		}
 	}
 	return ""

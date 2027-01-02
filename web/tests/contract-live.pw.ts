@@ -11,7 +11,7 @@ const enabled = () => process.env.EZ_CODE_TEST_CONTRACT === "1";
 const shots = process.env.EZ_CONTRACT_SCREENSHOTS;
 
 function card(page: Page, id: string) {
-  return page.locator("div.rounded-xl.bg-panel").filter({ has: page.getByText(id, { exact: true }) });
+  return page.locator(`[data-provider="${id}"]`);
 }
 
 async function shot(page: Page, name: string) {

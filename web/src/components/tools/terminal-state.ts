@@ -161,7 +161,7 @@ export function closeNeedsConfirm(terminal: TerminalRecord | undefined): boolean
 
 /** What the confirmation says before one running terminal is closed (`position` is 1-based, as in its tab). */
 export function closeTerminalDescription(position: number, cwd?: string): string {
-  return `터미널 ${position}${cwd ? ` (${cwd})` : ""}에서 실행 중인 작업(서버, 빌드 등)이 끝납니다.`;
+  return `터미널 ${position}${cwd ? ` (${cwd})` : ""}에서 실행 중인 명령(서버, 빌드 등)이 끝납니다.`;
 }
 
 /** What "다른 터미널 닫기" tells the user before it closes `others` (positions come from `all`). */
@@ -170,7 +170,7 @@ export function closeOthersDescription(all: TerminalRecord[], others: TerminalRe
   const ended = others.length - running.length;
   if (running.length === 0) return `종료된 터미널 ${others.length}개를 닫습니다.`;
   const names = running.map((t) => all.indexOf(t) + 1).join(", ");
-  const base = `터미널 ${names}에서 실행 중인 작업(서버, 빌드 등)이 끝납니다.`;
+  const base = `터미널 ${names}에서 실행 중인 명령(서버, 빌드 등)이 끝납니다.`;
   return ended > 0 ? `${base} 종료된 터미널 ${ended}개도 함께 닫습니다.` : base;
 }
 

@@ -35,7 +35,7 @@ export function projectMenu(project: Project, unregister: (project: Project) => 
       collapseAll: () => ui.setProjectsCollapsed(ids, true),
       expandAll: () => ui.setProjectsCollapsed(ids, false),
       copyPath: () => void copyText(project.directory, "경로를"),
-      settings: () => ui.setProjectSettingsId(project.id),
+      settings: () => ui.openProjectSettings(project.id),
       unregister: () => unregister(project),
     },
   );
@@ -53,11 +53,11 @@ export function workspaceMenuActions(project: string, workspace: Workspace): Wor
   };
 }
 
-/** The menu of a folder in a dialog, which `leave` closes for what is shown behind it. */
-export function workspaceMenu(project: string, workspace: Workspace, leave: () => void): MenuNode[] {
+/** The menu of a folder. In a dialog, `leave` closes that for what is shown behind it. */
+export function workspaceMenu(project: string, workspace: Workspace, leave?: () => void): MenuNode[] {
   const actions = workspaceMenuActions(project, workspace);
   const away = (go: () => void) => () => {
-    leave();
+    leave?.();
     go();
   };
   return buildWorkspaceMenu(

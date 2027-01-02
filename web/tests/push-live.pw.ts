@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { openPrivateBrowser } from "./private-browser";
+import { openSettings } from "./settings-page";
 
 // Run by the push suite of scripts/test-stack on an isolated instance with
 // the test model control on (the Daemon then accepts http://127.0.0.1
@@ -16,7 +17,6 @@ import { openPrivateBrowser } from "./private-browser";
 // the mock server minted, so the browser's own subscribe() never runs.
 
 const shots = process.env.EZ_PUSH_SCREENSHOTS;
-const SECTION = "푸시 알림 (이 기기)";
 const SWITCH = "이 기기로 푸시 알림 받기";
 /** Where the stand-in keeps its subscription, so a reload finds it as a browser would. */
 const STUB_STATE = "ez-push-live-subscription";
@@ -226,12 +226,10 @@ async function row(page: Page, base: string, id: string): Promise<PushDevice | u
   return (await pushState(page, base)).devices.find((d) => d.id === id);
 }
 
+/** The part of the settings with this browser's switch, the list of devices and the contact. */
 async function openPushSettings(page: Page): Promise<Locator> {
-  const dialog = page.getByRole("dialog", { name: "설정" });
-  if (!(await dialog.isVisible())) await page.getByRole("banner").getByRole("button", { name: "설정", exact: true }).click();
-  const section = dialog.getByRole("region", { name: SECTION });
-  await expect(section).toBeVisible();
-  await section.scrollIntoViewIfNeeded();
+  const section = await openSettings(page, "알림");
+  await expect(section.getByRole("region", { name: "푸시 알림", exact: true })).toBeVisible();
   return section;
 }
 
@@ -435,9 +433,9 @@ test.describe("푸시 알림", () => {
     await expect(section.getByRole("listitem").first()).toHaveAttribute("aria-current", "true");
     await expect(section.getByRole("listitem", { name: "Firefox · Linux" })).toBeVisible();
 
-    // One column: nothing wider than the screen, neither the page nor the dialog's own scroller.
+    // One column: nothing wider than the screen, neither the page nor what scrolls in it.
     const overflow = await section.evaluate((node) => {
-      const pane = node.closest(".overflow-y-auto") as HTMLElement;
+      const pane = node.closest("[data-settings]") as HTMLElement;
       return { page: document.documentElement.scrollWidth - window.innerWidth, pane: pane.scrollWidth - pane.clientWidth };
     });
     expect(overflow.page).toBeLessThanOrEqual(0);
@@ -456,7 +454,7 @@ test.describe("푸시 알림", () => {
     const tab = await iphone.newPage();
     await tab.emulateMedia({ colorScheme: "dark" });
     await openPrivateBrowser(tab);
-    const told = await openPushSettings(tab);
+    const told = (await openPushSettings(tab)).getByRole("region", { name: "푸시 알림", exact: true });
     await expect(told).toContainText("홈 화면에 추가");
     await expect(told.getByRole("switch")).toHaveCount(0);
     expect(await registrations(tab)).toEqual([]);

@@ -63,7 +63,7 @@ export function BackgroundButton({ pending, onClick }: { pending: boolean; onCli
       disabled={pending}
       aria-busy={pending || undefined}
       onClick={onClick}
-      className="inline-flex shrink-0 items-center gap-1.5 min-h-24px max-md:min-h-[44px] pointer-coarse:min-h-[44px] text-12 text-accent enabled:hover:underline enabled:cursor-pointer whitespace-nowrap disabled:text-dim"
+      className="inline-flex shrink-0 items-center gap-1.5 min-h-24px touch:min-h-[44px] text-12 text-accent enabled:hover:underline enabled:cursor-pointer whitespace-nowrap disabled:text-dim"
     >
       <SendToBack size={12} className="shrink-0" />
       {pending ? SESSION_CONTROL_TERMS.backgroundPending : SESSION_CONTROL_TERMS.background}

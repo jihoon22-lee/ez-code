@@ -134,12 +134,12 @@ describe("restoreWithUndo", () => {
   });
 
   test("a failed restore says why", async () => {
-    const h = harness({ cp1: async () => { throw new ApiError(409, "이 작업 경로에서 실행 중인 작업을 중단한 뒤 복원하세요."); } });
+    const h = harness({ cp1: async () => { throw new ApiError(409, "이 작업 경로에서 실행 중인 세션을 중단한 뒤 복원하세요."); } });
     expect(await restoreWithUndo(h.deps, "cp1", "restore:s")).toBe(false);
     expect(h.last().item).toMatchObject({
       kind: "error",
       title: RESTORE_TEXT.failed,
-      detail: "이 작업 경로에서 실행 중인 작업을 중단한 뒤 복원하세요.",
+      detail: "이 작업 경로에서 실행 중인 세션을 중단한 뒤 복원하세요.",
     });
     expect(h.last().item.action).toBeUndefined();
     // Toasts of one key replace each other: this one must not take the place
@@ -152,7 +152,7 @@ describe("restoreWithUndo", () => {
     const h = harness({
       cp1: async () => ({ ok: true, undo: "pre1" }),
       pre1: async () => {
-        if (busy) throw new ApiError(409, "이 작업 경로에서 실행 중인 작업을 중단한 뒤 복원하세요.");
+        if (busy) throw new ApiError(409, "이 작업 경로에서 실행 중인 세션을 중단한 뒤 복원하세요.");
         return { ok: true };
       },
     });
@@ -160,7 +160,7 @@ describe("restoreWithUndo", () => {
     h.last().item.action!.run();
     await vi.waitFor(() => expect(h.notes).toHaveLength(2));
     expect(h.last().item).toMatchObject({ kind: "error", title: RESTORE_TEXT.undoFailed, key: "restore:s" });
-    expect(h.last().item.detail).toContain("실행 중인 작업을 중단한 뒤");
+    expect(h.last().item.detail).toContain("실행 중인 세션을 중단한 뒤");
     expect(h.last().sticky).toBe(true);
 
     busy = false;
@@ -193,7 +193,7 @@ describe("a restore that left the working tree mixed", () => {
   test("restoreFailureOf reads the Daemon's 409 body, and only that", () => {
     expect(restoreFailureOf(new ApiError(409, MIXED.message, MIXED))).toEqual({ message: MIXED.message, mixed: true, undo: "pre1" });
     // A plain-text 409 (a run is active) carries no payload: an ordinary failure.
-    expect(restoreFailureOf(new ApiError(409, "이 작업 경로에서 실행 중인 작업을 중단한 뒤 복원하세요."))).toBeNull();
+    expect(restoreFailureOf(new ApiError(409, "이 작업 경로에서 실행 중인 세션을 중단한 뒤 복원하세요."))).toBeNull();
     expect(restoreFailureOf(new ApiError(500, "x", MIXED))).toBeNull();
     expect(restoreFailureOf(new Error("x"))).toBeNull();
     expect(restoreFailureOf(new ApiError(409, "x", { message: 3, mixed: "yes" }))).toBeNull();
@@ -220,7 +220,7 @@ describe("a restore that left the working tree mixed", () => {
   test("the failure stays when 복원 취소 itself fails", async () => {
     const h = harness({
       cp1: async () => { throw new ApiError(409, MIXED.message, MIXED); },
-      pre1: async () => { throw new ApiError(409, "실행 중인 작업을 중단한 뒤 복원하세요."); },
+      pre1: async () => { throw new ApiError(409, "실행 중인 세션을 중단한 뒤 복원하세요."); },
     });
     await restoreWithUndo(h.deps, "cp1", "restore:s");
     h.last().item.action!.run();
@@ -241,7 +241,7 @@ describe("a restore that left the working tree mixed", () => {
   });
 
   test("a failure that left nothing mixed shows no banner", async () => {
-    const h = harness({ cp1: async () => { throw new ApiError(409, "실행 중인 작업을 중단한 뒤 복원하세요."); } });
+    const h = harness({ cp1: async () => { throw new ApiError(409, "실행 중인 세션을 중단한 뒤 복원하세요."); } });
     await restoreWithUndo(h.deps, "cp1", "restore:s");
     expect(failureOf("s")).toBeUndefined();
     expect(h.last().sticky).toBe(false);

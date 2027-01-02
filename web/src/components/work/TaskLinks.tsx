@@ -28,7 +28,7 @@ export function TaskLinks({ task, editor, project }: { task: Task; editor: TaskE
       title="연결"
       extra={
         !adding && (
-          <Button size="xs" variant="ghost" className="touch-hit" onClick={() => setAdding(true)}>
+          <Button size="24" variant="ghost" onClick={() => setAdding(true)}>
             <Plus size={12} aria-hidden /> 연결 추가
           </Button>
         )
@@ -41,7 +41,7 @@ export function TaskLinks({ task, editor, project }: { task: Task; editor: TaskE
           ))}
         </ul>
       )}
-      {links.length === 0 && !adding && <p className="text-[12.5px] text-faint">작업을 맡길 때 함께 볼 메모, 이슈, PR을 연결하세요.</p>}
+      {links.length === 0 && !adding && <p className="text-13 text-faint">작업을 맡길 때 함께 볼 메모, 이슈, PR을 연결하세요.</p>}
       {problem && <Trouble text={problem} />}
       {adding && <AddLink project={project} links={links} editor={editor} onClose={() => setAdding(false)} />}
     </Section>
@@ -51,7 +51,7 @@ export function TaskLinks({ task, editor, project }: { task: Task; editor: TaskE
 function LinkRow({ link, project, onRemove }: { link: ShownLink; project: string; onRemove: () => void }) {
   const Icon = ICON[link.kind];
   const { name, open } = useLinkTarget(link, project);
-  const look = "flex-1 min-w-0 flex items-center gap-2 rounded-md px-2 py-1.5 pointer-coarse:min-h-11 text-left";
+  const look = "flex-1 min-w-0 flex items-center gap-2 rounded-md px-2 py-1.5 touch:min-h-[44px] text-left";
   const inner: ReactNode = (
     <>
       <Icon size={14} className="shrink-0 text-faint" aria-hidden />
@@ -62,7 +62,7 @@ function LinkRow({ link, project, onRemove }: { link: ShownLink; project: string
     </>
   );
   return (
-    <li className="flex items-center text-[12.5px]">
+    <li className="flex items-center text-13 touch:gap-[10px]">
       {typeof open === "function" ? (
         <button type="button" onClick={open} className={`${look} hover:bg-panel2 cursor-pointer`}>
           {inner}
@@ -78,7 +78,7 @@ function LinkRow({ link, project, onRemove }: { link: ShownLink; project: string
           <span className="shrink-0 text-faint">{link.kind === "note" ? "삭제됨" : link.kind === "workspace" ? "등록되지 않음" : "서버 확인 필요"}</span>
         </span>
       )}
-      <button type="button" aria-label={`${LINK_KIND[link.kind]} ${name} 연결 끊기`} title="연결 끊기" onClick={onRemove} className="touch-hit h-7 w-7 shrink-0 inline-flex items-center justify-center text-faint hover:text-danger cursor-pointer">
+      <button type="button" aria-label={`${LINK_KIND[link.kind]} ${name} 연결 끊기`} title="연결 끊기" onClick={onRemove} className="touch-hit size-24px shrink-0 inline-flex items-center justify-center text-faint hover:text-danger cursor-pointer">
         <X size={13} />
       </button>
     </li>
@@ -163,7 +163,7 @@ function AddLink({ project, links, editor, onClose }: { project: string; links: 
               ))}
             </Select>
           ) : (
-            <p className="leading-8 text-[12.5px] text-dim">이 프로젝트에 연결할 메모가 없습니다.</p>
+            <p className="leading-8 text-13 text-dim">이 프로젝트에 연결할 메모가 없습니다.</p>
           )}
         </div>
         <Button type="submit" variant="primary" disabled={busy || (kind === "note" ? !chosen : !text.trim())}>

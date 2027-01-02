@@ -81,10 +81,10 @@ function TaskForm({ draftKey: key, base, target, fixed, draft, onClose, remember
         }}
       >
         {found && (
-          <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-panel2 pl-2.5 pr-1 py-1 text-[12px] text-dim">
+          <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-panel2 pl-2.5 pr-1 py-1 text-12 text-dim">
             <span>지난번에 쓰던 내용입니다.</span>
             <Button
-              size="xs"
+              size="24"
               variant="ghost"
               onClick={() => {
                 setFound(undefined);
@@ -131,7 +131,7 @@ function TaskForm({ draftKey: key, base, target, fixed, draft, onClose, remember
           />
         </Field>
         <fieldset>
-          <legend className="mb-1 text-[12px] font-medium text-dim">완료 조건</legend>
+          <legend className="mb-1 text-12 font-medium text-dim">완료 조건</legend>
           <CriteriaInput lines={form.criteria} disabled={busy} onChange={(criteria) => set({ criteria })} />
         </fieldset>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -153,7 +153,7 @@ function TaskForm({ draftKey: key, base, target, fixed, draft, onClose, remember
         </div>
         <FormError>{problem}</FormError>
         <DialogActions>
-          <span className="mr-auto text-[12px] text-faint pointer-coarse:hidden">{shortcutLabel("Enter")}로 추가</span>
+          <span className="mr-auto text-12 text-faint pointer-coarse:hidden">{shortcutLabel("Enter")}로 추가</span>
           <Button disabled={busy} onClick={() => void add(true)}>
             추가하고 맡기기
           </Button>

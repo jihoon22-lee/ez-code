@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { openPrivateBrowser } from "./private-browser";
 import { menuEntry, openSessionMenu } from "./session-page";
+import { settings as shownSettings, showPart } from "./settings-page";
 
 // The browser half of scripts/project-scope-test.py (./scripts/test-stack
 // scope): other Projects as the user meets them. The harness leaves a session
@@ -86,6 +87,7 @@ async function openSession(page: Page, title: string, key: string) {
   return pane;
 }
 
+/** What the sessions of a Project may do without asking, in its settings. */
 async function projectSettings(page: Page, name: string) {
   await toOverview(page);
   await page
@@ -95,9 +97,7 @@ async function projectSettings(page: Page, name: string) {
     .last()
     .getByTitle("프로젝트 설정")
     .click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog.locator('[data-boundary="settings"]')).toBeVisible({ timeout: 30_000 });
-  return dialog;
+  return showPart(page, "승인과 접근");
 }
 
 test("what the user allows for another Project, a transfer and the settings", async ({ page, browser }) => {
@@ -131,7 +131,7 @@ test("what the user allows for another Project, a transfer and the settings", as
   // click or navigation in it may be needed.
   const observer = await browser.newPage({ viewport: DESKTOP });
   await openPrivateBrowser(observer);
-  const mirror = (await projectSettings(observer, project.name)).locator("[data-project-access]");
+  const mirror = await projectSettings(observer, project.name);
   await expect(mirror).toContainText("허락한 프로젝트가 없습니다.");
   await expect(mirror).toContainText("이전 버전에서 허용한 범위");
   await expect(mirror).toContainText(`${earlier.title} 세션에만`);
@@ -142,12 +142,12 @@ test("what the user allows for another Project, a transfer and the settings", as
   const toast = page.locator("[data-toast-host]");
   await expect(toast).toContainText(`‘${beta}’ 프로젝트를 쓰도록 허용했습니다`);
   await toast.getByRole("button", { name: "프로젝트 설정" }).click();
-  const access = page.locator("[data-project-access]");
+  const access = page.locator('[data-project-access=""]');
   const allowed = (list: Locator) => list.locator(`[data-access="${beta}"]`).filter({ hasText: "파일 읽기·쓰기, 명령, 내용 첨부" });
-  await expect(page.locator('[data-boundary="settings"]')).toBeFocused({ timeout: 30_000 });
+  // The settings open at the part where it is taken back.
+  await expect(shownSettings(page).getByRole("heading", { level: 1 })).toBeFocused({ timeout: 30_000 });
   await expect(allowed(access)).toBeVisible({ timeout: 30_000 });
   await expect(allowed(mirror)).toBeVisible({ timeout: 30_000 });
-  await page.keyboard.press("Escape");
 
   // What an earlier version allowed one session stands in its menu, and can be
   // taken back there. (A change of size lays the session out again, which
@@ -180,22 +180,19 @@ test("what the user allows for another Project, a transfer and the settings", as
   // The Project settings show what is allowed and where the boundary holds. A
   // saved "always" of the last Provider opens nothing that is not allowed.
   const settings = async () => {
-    const dialog = await projectSettings(page, project.name);
-    await expect(dialog.locator('[data-scope="applied"]').first()).toBeVisible();
-    return dialog;
+    const shown = await projectSettings(page, project.name);
+    await expect(shown.locator('[data-boundary="checks"]')).toContainText(/(정밀|기본) 검사 \d+곳/);
+    return shown;
   };
   await frames(page, "settings", async () => {
-    await page.keyboard.press("Escape");
     await settings();
     await expect(allowed(access)).toBeVisible();
     await access.evaluate((element) => element.scrollIntoView({ block: "center" }));
   });
-  await page.keyboard.press("Escape");
   await expect((await settings()).locator('[data-scope="open"]')).toHaveCount(0);
   await allowed(access).getByRole("button", { name: `${beta} 허락 취소` }).click();
   await expect(access).toContainText("허락한 프로젝트가 없습니다.");
   await expect(mirror).toContainText("허락한 프로젝트가 없습니다.");
-  await page.keyboard.press("Escape");
 
   // What a message takes along, now that nothing is allowed. This one was
   // written elsewhere: here it can be allowed, and not sent.
@@ -261,7 +258,7 @@ test("what the user allows for another Project, a transfer and the settings", as
   await expect(toast).toContainText(`앞으로 ${beta}의 내용은 묻지 않고 보냅니다`);
   await toast.getByRole("button", { name: "프로젝트 설정" }).click();
   for (const list of [access, mirror]) await expect(list.locator(`[data-access="${beta}"]`)).toContainText("내용 보내기에만", { timeout: 30_000 });
-  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "돌아가기" }).click();
   await write(third);
   await expect(draft).toHaveValue("");
   await expect(pane.locator("[data-message-id]").filter({ hasText: third }).first()).toBeVisible({ timeout: 30_000 });
@@ -269,7 +266,6 @@ test("what the user allows for another Project, a transfer and the settings", as
   await settings();
   await access.getByRole("button", { name: `${beta} 허락 취소` }).click();
   await expect(mirror).toContainText("허락한 프로젝트가 없습니다.", { timeout: 30_000 });
-  await page.keyboard.press("Escape");
 
   // From a card that waits, the Project goes on without asking: that command with
   // it, and not the read of the other Project. The other browser turns it off.
@@ -297,10 +293,9 @@ test("what the user allows for another Project, a transfer and the settings", as
   // Project. Its revoke is one step away.
   if (open) {
     await frames(page, "settings-open", async () => {
-      await page.keyboard.press("Escape");
-      const dialog = await settings();
-      await expect(dialog.locator('[data-scope="open"]')).toBeVisible({ timeout: 30_000 });
-      const revoke = dialog.locator('[data-boundary="saved-revoke"]').first();
+      const shown = await settings();
+      await expect(shown.locator('[data-scope="open"]')).toBeVisible({ timeout: 30_000 });
+      const revoke = shown.locator("[data-saved]").filter({ hasText: "묻지 않고 여는 다른 프로젝트" }).getByRole("button", { name: /허락 취소$/ }).first();
       await expect(revoke).toBeVisible();
       // On a phone the list is below the fold; the frame shows it.
       await revoke.scrollIntoViewIfNeeded();

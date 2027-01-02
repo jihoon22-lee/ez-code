@@ -1,22 +1,10 @@
 // Static render tests of the Project boundary's pieces. The web suite has no
 // DOM (see ProjectTrust.test.tsx): what is shown is read from the markup.
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
-// A static render reads a zustand store's initial state; read the current one instead.
-vi.mock("../store/app-store", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../store/app-store")>();
-  type State = ReturnType<typeof actual.useAppStore.getState>;
-  const useAppStore = Object.assign(<T,>(selector: (s: State) => T) => selector(actual.useAppStore.getState()), actual.useAppStore);
-  return { ...actual, useAppStore };
-});
-
-import { PROJECT_SCOPE_FEATURE } from "../lib/project-boundary";
-import type { AttentionItem, Provider } from "../lib/types";
-import { useAppStore } from "../store/app-store";
+import type { AttentionItem } from "../lib/types";
 import { AttentionCard } from "./AttentionCard";
-import { ProjectBoundarySection } from "./ProjectBoundary";
-import { baseCapabilities, baseProvider } from "../lib/wire-fixtures";
 
 function request(patch: Partial<AttentionItem> = {}): AttentionItem {
   return {
@@ -40,30 +28,6 @@ function request(patch: Partial<AttentionItem> = {}): AttentionItem {
   };
 }
 
-function provider(patch: Partial<Provider> = {}): Provider {
-  return {
-    ...baseProvider,
-    id: "pv",
-    name: "OpenCode",
-    version: "2.4.3",
-    protocol: "v2",
-    lifecycle: "running",
-    epoch: "e1",
-    models: [],
-    agents: [],
-    health: { process: true, api: true, stream: false },
-    ...patch,
-  };
-}
-
-let initial: ReturnType<typeof useAppStore.getState>;
-beforeEach(() => {
-  initial = useAppStore.getState();
-});
-afterEach(() => {
-  useAppStore.setState(initial, true);
-});
-
 describe("a request that names another Project", () => {
   const boundary = request({ title: "shell", boundary: "project", boundaryReason: "명령에 ‘B’ 프로젝트의 폴더 이름이 들어 있어 확인합니다.",
     decisions: ["once", "session", "reject"] });
@@ -84,35 +48,5 @@ describe("a request that names another Project", () => {
     expect(html).not.toContain("data-boundary");
     expect(html).not.toContain("이 세션에서 허용");
     expect(html).toContain("계속 허용");
-  });
-});
-
-describe("the Project settings' boundary section", () => {
-  it("shows each running Provider's state with its reason when it is not applied", () => {
-    useAppStore.setState({
-      features: [PROJECT_SCOPE_FEATURE],
-      providers: [
-        provider({ id: "one", name: "관리형", capabilities: { ...baseCapabilities, projectScope: "applied" } }),
-        provider({
-          id: "two",
-          name: "외부",
-          capabilities: { ...baseCapabilities, projectScope: "open", reasons: { projectScope: "저장된 ‘계속 허용’이 다른 Project의 경로를 열어 두었습니다." } },
-        }),
-        provider({ id: "off", name: "정지", lifecycle: "stopped", capabilities: { ...baseCapabilities, projectScope: "unverified" } }),
-      ],
-    });
-    const html = renderToStaticMarkup(<ProjectBoundarySection project={{ id: "a" }} />);
-    expect(html).toContain('data-boundary="settings"');
-    expect(html).toContain('data-scope="applied"');
-    expect(html).toContain("적용");
-    expect(html).toContain('data-scope="open"');
-    expect(html).toContain("저장된 허용으로 열림");
-    expect(html).toContain("저장된 ‘계속 허용’이 다른 Project의 경로를 열어 두었습니다.");
-    expect(html).not.toContain("정지");
-  });
-
-  it("is absent from a Daemon without the token", () => {
-    useAppStore.setState({ features: [], providers: [provider({ capabilities: { ...baseCapabilities, projectScope: "applied" } })] });
-    expect(renderToStaticMarkup(<ProjectBoundarySection project={{ id: "a" }} />)).toBe("");
   });
 });

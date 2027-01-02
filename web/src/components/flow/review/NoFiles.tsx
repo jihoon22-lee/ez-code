@@ -7,7 +7,7 @@ export function NoFiles({ view, review }: { view?: ReviewView; review: ReturnTyp
   const { loaded, error, flow, git, base, reload } = review;
   if (error !== undefined && !loaded) {
     return (
-      <div role="alert" className="flex flex-col items-center gap-3 px-4 py-12 text-center text-[12.5px] text-danger">
+      <div role="alert" className="flex flex-col items-center gap-3 px-4 py-12 text-center text-13 text-danger">
         변경 목록을 읽지 못했습니다. {refusalText(error)}
         <Button onClick={reload}>다시 시도</Button>
       </div>
@@ -24,7 +24,7 @@ export function NoFiles({ view, review }: { view?: ReviewView; review: ReturnTyp
             ? "기준에서 바뀐 파일이 없습니다."
             : "커밋하지 않은 변경이 없습니다.";
   return (
-    <p role="status" className="px-4 py-12 text-center text-[12.5px] text-dim">
+    <p role="status" className="px-4 py-12 text-center text-13 text-dim">
       {said}
     </p>
   );

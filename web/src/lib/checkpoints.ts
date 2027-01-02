@@ -63,7 +63,7 @@ export function matchCheckpoints(turns: CheckpointTurn[], checkpoints: SessionCh
 }
 
 export const RESTORE_TEXT = {
-  restored: "체크포인트 시점으로 워크스페이스를 복원했습니다",
+  restored: "체크포인트 시점으로 파일을 복원했습니다",
   restoredUndoable: "복원 전 상태를 저장해 두었습니다. 되돌리려면 복원 취소를 누르세요.",
   failed: "체크포인트 복원 실패",
   undo: "복원 취소",
@@ -82,7 +82,7 @@ export const RESTORE_TEXT = {
  */
 export function restoreConfirmText(label: string): string {
   return (
-    `"${label || "선택한 턴"}" 직전에 저장된 파일 상태로 작업 디렉터리를 되돌립니다. ` +
+    `"${label || "선택한 턴"}" 직전에 저장된 파일 상태로 작업 경로를 되돌립니다. ` +
     "현재 커밋되지 않은 변경과 이후 생성된 파일이 해당 시점으로 복원됩니다. " +
     `${RESTORE_TEXT.undo}를 쓸 수 있으면 현재 상태를 먼저 저장해 두며, 복원 직후 알림의 "${RESTORE_TEXT.undo}"로 다시 가져올 수 있습니다.`
   );

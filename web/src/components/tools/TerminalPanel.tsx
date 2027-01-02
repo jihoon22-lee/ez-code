@@ -701,12 +701,12 @@ function TerminalInstance({
       {older !== "none" && (
         <div className="absolute inset-x-0 top-0 z-10 flex justify-center px-2 pt-1 pointer-events-none">
           {older === "ceiling" ? (
-            <span role="status" className="pointer-events-auto rounded border border-border bg-panel px-2 py-1 text-[12px] text-dim shadow-sm">
+            <span role="status" className="pointer-events-auto rounded border border-border bg-panel px-2 py-1 text-12 text-dim shadow-sm">
               터미널에 표시할 수 있는 {TERMINAL_SCROLLBACK_CEILING.toLocaleString("ko-KR")}줄을 넘어 더 이전 출력은 볼 수 없습니다.
             </span>
           ) : (
             <Button
-              size="xs"
+              size="24"
               variant="secondary"
               className="pointer-events-auto shadow-sm"
               disabled={older === "loading"}
@@ -721,12 +721,12 @@ function TerminalInstance({
         <div
           role={stream === "lost" ? "alert" : undefined}
           data-terminal-stream={stream}
-          className="absolute inset-x-0 bottom-0 z-10 flex items-center justify-between gap-2 px-2.5 py-1.5 border-t border-border bg-panel text-[12px]"
+          className="absolute inset-x-0 bottom-0 z-10 flex items-center justify-between gap-2 px-2.5 py-1.5 border-t border-border bg-panel text-12"
         >
           {stream === "lost" ? (
             <>
               <span className="min-w-0 text-danger">연결 끊김 · 터미널 출력을 받지 못하고 있습니다.</span>
-              <Button size="xs" variant="secondary" className="shrink-0" onClick={() => reconnectRef.current?.()}>
+              <Button size="24" variant="secondary" className="shrink-0" onClick={() => reconnectRef.current?.()}>
                 <RefreshCw size={12} /> 다시 연결
               </Button>
             </>
@@ -1201,14 +1201,14 @@ function WorkspaceTerminals({ workspaceId, dockedBottom, quoteSessionKey }: Term
   return (
     <div ref={rootRef} className="@container/term flex flex-col h-full min-h-0 bg-term">
       {/* Persistent Terminal Tab Strip */}
-      <div className="h-9 px-2 bg-panel border-b border-border flex items-center justify-between gap-2 shrink-0">
+      <div className="h-36px touch:h-[44px] px-2 bg-panel border-b border-border flex items-center justify-between gap-2 shrink-0">
         {/* Only the tabs scroll: "새 터미널" stays pinned at the end of the strip. */}
-        <div className="flex items-center gap-1 min-w-0 flex-1">
+        <div className="flex h-full items-center gap-1 min-w-0 flex-1">
         <div
           ref={stripRef}
           data-fade-start={edges.start ? "true" : undefined}
           data-fade-end={edges.end ? "true" : undefined}
-          className="ez-tab-scroller flex items-center gap-1 overflow-x-auto min-w-0"
+          className="ez-tab-scroller flex h-full items-center gap-1 overflow-x-auto overflow-y-hidden min-w-0"
         >
           {terminals.map((t, idx) => {
             const phase = terminalPhase(t);
@@ -1225,7 +1225,7 @@ function WorkspaceTerminals({ workspaceId, dockedBottom, quoteSessionKey }: Term
                   if (e.button === 1) requestClose(t.id);
                 }}
                 className={cn(
-                  "inline-flex items-center gap-1.5 h-6.5 pl-2 pr-1 rounded border text-[12px] shrink-0",
+                  "inline-flex items-center gap-1.5 touch:gap-[12px] h-24px touch:h-36px pl-2 pr-1 rounded border text-12 shrink-0",
                   activeId === t.id
                     ? "bg-panel2 border-accent/45 text-text font-medium"
                     : "bg-transparent border-transparent text-dim hover:bg-panel2/60",
@@ -1233,16 +1233,16 @@ function WorkspaceTerminals({ workspaceId, dockedBottom, quoteSessionKey }: Term
                 )}
               >
                 <span className={cn("h-1.5 w-1.5 rounded-full shrink-0", terminalDotClass(t))} title={terminalStatusLabel(t)} />
-                <button type="button" onClick={() => setActiveId(t.id)} className="cursor-pointer tabular-nums">
+                <button type="button" onClick={() => setActiveId(t.id)} className="touch-hit h-full cursor-pointer tabular-nums">
                   터미널 {idx + 1}
-                  {t.cwd && <span className="ml-1.5 font-mono text-[12px] text-faint font-normal max-w-[96px] truncate inline-block align-bottom">{t.cwd.split("/").pop()}</span>}
+                  {t.cwd && <span className="ml-1.5 font-mono text-12 text-faint font-normal max-w-[96px] truncate inline-block align-bottom">{t.cwd.split("/").pop()}</span>}
                   {phase === "closing" && <span className="ml-1 text-faint font-normal">닫는 중</span>}
                 </button>
                 <button
                   type="button"
                   aria-label={`터미널 ${idx + 1} 닫기`}
                   onClick={() => requestClose(t.id)}
-                  className="h-5 w-5 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0"
+                  className="touch-hit size-[18px] touch:size-32px inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0"
                 >
                   <X size={11} />
                 </button>
@@ -1251,7 +1251,7 @@ function WorkspaceTerminals({ workspaceId, dockedBottom, quoteSessionKey }: Term
                     items={terminalMenu(t)}
                     header={terminalHeader(t, idx)}
                     trigger={
-                      <button type="button" aria-label={`터미널 ${idx + 1} 메뉴`} className="h-8 w-7 inline-flex items-center justify-center rounded text-faint hover:text-text cursor-pointer">
+                      <button type="button" aria-label={`터미널 ${idx + 1} 메뉴`} className="touch-hit size-32px inline-flex items-center justify-center rounded text-faint hover:text-text cursor-pointer">
                         <MoreHorizontal size={12} />
                       </button>
                     }
@@ -1262,7 +1262,7 @@ function WorkspaceTerminals({ workspaceId, dockedBottom, quoteSessionKey }: Term
             );
           })}
         </div>
-          <Button size="xs" variant="ghost" className="shrink-0 whitespace-nowrap" onClick={() => void createTerminal()} disabled={creating || !workspaceId}>
+          <Button size="24" variant="ghost" className="shrink-0 whitespace-nowrap" onClick={() => void createTerminal()} disabled={creating || !workspaceId}>
             <Plus size={12} /> 새 터미널
           </Button>
         </div>
@@ -1270,18 +1270,18 @@ function WorkspaceTerminals({ workspaceId, dockedBottom, quoteSessionKey }: Term
         <div className="flex items-center gap-1 shrink-0">
           {quoteSessionKey && activeId && (
             <Button
-              size="xs"
+              size="24"
               variant="ghost"
               onClick={() => quoteOutputToChat()}
               aria-label="출력 인용"
               title={`최근 터미널 출력 최대 ${TERMINAL_QUOTE_LINES}줄을 대화 입력창에 인용`}
             >
               <MessageSquareQuote size={12} />
-              <span className="hidden @md/term:inline">출력 인용</span>
+              <span className="hidden @2xl/term:inline">출력 인용</span>
             </Button>
           )}
           <Button
-            size="xs"
+            size="24"
             variant="ghost"
             className="hidden md:inline-flex shrink-0"
             aria-label={dockTerm(Boolean(dockedBottom))}
@@ -1289,7 +1289,7 @@ function WorkspaceTerminals({ workspaceId, dockedBottom, quoteSessionKey }: Term
             title={`${dockTerm(Boolean(dockedBottom))} (${shortcutLabel("`")})`}
           >
             {dockedBottom ? <PanelRight size={13} /> : <PanelBottom size={13} />}
-            <span className="hidden @md/term:inline">{dockTerm(Boolean(dockedBottom))}</span>
+            <span className="hidden @2xl/term:inline">{dockTerm(Boolean(dockedBottom))}</span>
           </Button>
         </div>
       </div>
@@ -1297,8 +1297,8 @@ function WorkspaceTerminals({ workspaceId, dockedBottom, quoteSessionKey }: Term
       {/* Persistent Terminal Viewports (all tabs stay mounted via CSS hidden so scrollback & WS survive tab switches!) */}
       {terminals.length === 0 ? (
         <div className="flex-1 flex flex-col items-center justify-center gap-2.5 text-dim bg-bg p-4">
-          <p className="text-[12.5px]">열려 있는 터미널이 없습니다.</p>
-          <Button variant="primary" size="sm" onClick={() => void createTerminal()} disabled={creating || !workspaceId}>
+          <p className="text-13">열려 있는 터미널이 없습니다.</p>
+          <Button variant="primary" onClick={() => void createTerminal()} disabled={creating || !workspaceId}>
             <Plus size={13} /> 새 터미널 열기
           </Button>
         </div>
@@ -1333,16 +1333,16 @@ function WorkspaceTerminals({ workspaceId, dockedBottom, quoteSessionKey }: Term
                 role="status"
                 className="px-2 py-1.5 bg-panel border-t border-border flex items-center justify-between gap-2 shrink-0"
               >
-                <span className="text-[12px] min-w-0 text-danger" title={closeErrors[t.id]}>
+                <span className="text-12 min-w-0 text-danger" title={closeErrors[t.id]}>
                   {failed ? (closeErrors[t.id] ?? "터미널 정리를 확인하지 못했습니다. 닫기를 눌러 다시 시도하세요.") : terminalStatusLabel(t)}
                 </span>
                 <span className="flex items-center gap-1 shrink-0">
                   {!failed && (
-                    <Button size="xs" variant="ghost" onClick={() => void restartTerminal(t.id)} disabled={creating}>
+                    <Button size="24" variant="ghost" onClick={() => void restartTerminal(t.id)} disabled={creating}>
                       <RotateCcw size={12} /> 다시 시작
                     </Button>
                   )}
-                  <Button size="xs" variant="ghost" onClick={() => void dismissTerminal(t.id)}>
+                  <Button size="24" variant="ghost" onClick={() => void dismissTerminal(t.id)}>
                     닫기
                   </Button>
                 </span>
@@ -1369,7 +1369,7 @@ function WorkspaceTerminals({ workspaceId, dockedBottom, quoteSessionKey }: Term
                   h?.sendInput(k.seq);
                   h?.focus();
                 }}
-                className="px-2.5 h-8 rounded bg-panel2 border border-border text-[12px] font-mono text-text active:bg-accent/20 shrink-0 cursor-pointer"
+                className="touch-hit min-w-[44px] px-2.5 h-36px rounded bg-panel2 border border-border text-12 font-mono text-text active:bg-accent/20 shrink-0 cursor-pointer"
               >
                 {k.label}
               </button>

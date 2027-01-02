@@ -182,7 +182,8 @@
   --chart-axis: rgba(255, 255, 255, 0.65);
 }
 
-:root[data-theme="high-contrast"] :focus-visible {
+/* A title that takes the focus when a screen opens is nothing to press. */
+:root[data-theme="high-contrast"] :focus-visible:not(h1) {
   outline: 2px solid #ffffff !important;
   outline-offset: 2px !important;
 }
@@ -193,6 +194,13 @@
 :root[data-theme="high-contrast"] .ez-tile {
   outline: 1px solid var(--border2);
   outline-offset: -1px;
+}
+
+/* For a finger: on a touch screen, and wherever the window is no wider than a phone's. */
+@custom-variant touch {
+  @media (pointer: coarse), (max-width: 767.98px) {
+    @slot;
+  }
 }
 
 @theme inline {
@@ -355,6 +363,9 @@
     overflow: hidden;
     background: var(--color-bg);
     color: var(--color-text);
+    /* A Korean word is not cut at the end of a line; what is longer than the line still is. */
+    word-break: keep-all;
+    overflow-wrap: break-word;
   }
   code, pre, kbd {
     font-family: var(--font-mono);
@@ -425,7 +436,6 @@
 /* Conversation Markdown typography & GFM table polish */
 .prose-ez {
   line-height: 1.68;
-  word-break: break-word;
   overflow-wrap: anywhere;
   color: var(--color-text);
 }
@@ -439,9 +449,9 @@
   color: var(--color-text);
   letter-spacing: -0.015em;
 }
-.prose-ez h1 { font-size: 1.25rem; }
-.prose-ez h2 { font-size: 1.12rem; border-bottom: 1px solid var(--color-border); padding-bottom: 0.25rem; }
-.prose-ez h3 { font-size: 1.02rem; }
+.prose-ez h1 { font-size: 20px; }
+.prose-ez h2 { font-size: 16px; border-bottom: 1px solid var(--color-border); padding-bottom: 0.25rem; }
+.prose-ez h3 { font-size: 14px; }
 .prose-ez ul, .prose-ez ol {
   margin: 0.45rem 0;
   padding-left: 1.35rem;
@@ -474,7 +484,8 @@
   background: var(--color-panel2);
   border-radius: 5px;
   padding: 0.12rem 0.38rem;
-  font-size: 0.86em;
+  /* A little smaller than the text around it, and never below 12px. */
+  font-size: max(12px, 0.86em);
   color: var(--color-text);
 }
 .prose-ez .ez-file-ref {
@@ -486,7 +497,7 @@
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   color: var(--color-accent);
   font-family: var(--font-mono);
-  font-size: 0.85em;
+  font-size: max(12px, 0.86em);
   cursor: pointer;
   border: none;
   vertical-align: baseline;
@@ -499,7 +510,7 @@
   width: 100%;
   border-collapse: collapse;
   margin: 0.75rem 0;
-  font-size: 0.92em;
+  font-size: 13px;
   display: block;
   overflow-x: auto;
 }
@@ -508,6 +519,11 @@
   padding: 0.45rem 0.7rem;
   text-align: left;
   vertical-align: top;
+  /* A column is at least as wide as its longest word, and the table scrolls. */
+  overflow-wrap: break-word;
+}
+.prose-ez td :is(code, a) {
+  overflow-wrap: anywhere;
 }
 .prose-ez th {
   background: var(--color-panel2);
@@ -571,7 +587,8 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 8px;
+  height: 24px;
+  padding: 0 8px;
   border-radius: 5px;
   border: 1px solid var(--color-border);
   background: var(--color-panel);
@@ -579,6 +596,15 @@
   font-size: 12px;
   cursor: pointer;
   transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
+}
+@media (pointer: coarse), (max-width: 767.98px) {
+  .prose-ez .ez-code-actions {
+    gap: 12px;
+  }
+  .prose-ez .ez-code-copy,
+  .prose-ez .ez-code-run {
+    height: 32px;
+  }
 }
 .prose-ez .ez-code-copy:hover,
 .prose-ez .ez-code-run:hover {
@@ -595,14 +621,6 @@
   overflow-x: auto;
   font-size: 12px;
   line-height: 1.55;
-}
-
-/* Mobile coarse-pointer touch targets */
-@media (pointer: coarse) {
-  .touch-target {
-    min-height: 44px;
-    min-width: 44px;
-  }
 }
 
 /*

@@ -142,7 +142,7 @@ describe("skills", () => {
 describe("display helpers", () => {
   it("maps nested MCP statuses", () => {
     expect(mcpStatusMeta("connected", true).label).toBe("연결됨");
-    expect(mcpStatusMeta("needs_auth", true).tone).toBe("warning");
+    expect(mcpStatusMeta("needs_auth", true).tone).toBe("warn");
     expect(mcpStatusMeta("", true).label).toBe("적용 전");
     expect(mcpStatusMeta(undefined, false).label).toBe("Provider 꺼짐");
   });

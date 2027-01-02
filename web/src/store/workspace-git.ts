@@ -38,6 +38,11 @@ export const workspaceGit = createKeyedQuery<GitStatus>((workspace, signal) =>
 streamBus.onWorkspaceChanged((event) => workspaceGit.invalidate(event.workspace));
 streamBus.onResync(() => workspaceGit.invalidateAll());
 
+/** What is said of a changed file, by the state the Daemon tells. */
+export const CHANGE_WORDS: Readonly<Record<string, string>> = {
+  added: "추가", untracked: "새 파일", modified: "수정", deleted: "삭제", "type-changed": "종류 바뀜", conflicted: "충돌",
+};
+
 /** The status of a workspace for a component; an empty id reads nothing. */
 export function useWorkspaceGit(workspace: string): QueryState<GitStatus> {
   const subscribe = useCallback((listener: () => void) => workspaceGit.subscribe(workspace, listener), [workspace]);

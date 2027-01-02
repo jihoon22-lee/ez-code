@@ -11,11 +11,11 @@ import { useUI } from "../../store/ui-store";
 import { refusalText } from "../../store/work-actions";
 import { useWorkspaceGit } from "../../store/workspace-git";
 import { DialogActions, Modal } from "../../ui/dialog";
-import { Field, FormError, TextArea } from "../../ui/form";
+import { Field, FormError, TextArea, Tick } from "../../ui/form";
 import { Button, Input, Select } from "../../ui/primitives";
 import { Trouble } from "../work/detail-parts";
 import { checkWarnings, filesText } from "./flow-words";
-import { Check, Done, Reading, sentBy, useTyped, Warnings } from "./form-parts";
+import { Done, Reading, sentBy, useTyped, Warnings } from "./form-parts";
 import { basesOf, bodyOfTask, noPull, stepsText } from "./pull-draft";
 import { PullLink } from "./PullRow";
 import { flowRow } from "./next-focus";
@@ -119,8 +119,8 @@ export function PullDialog({ workspace, task: id, card, onClose }: { workspace: 
       ),
     );
   }
-  if (no) return shell(<p className="text-[13px] text-dim">{no}</p>);
-  if (there && !busy) return shell(<p className="text-[13px] text-dim">이 브랜치에 열린 PR이 이미 있습니다: #{there.number} {there.title}. 커밋을 푸시하면 그 PR에 들어갑니다.</p>);
+  if (no) return shell(<p className="text-13 text-dim">{no}</p>);
+  if (there && !busy) return shell(<p className="text-13 text-dim">이 브랜치에 열린 PR이 이미 있습니다: #{there.number} {there.title}. 커밋을 푸시하면 그 PR에 들어갑니다.</p>);
 
   return shell(
     <form className="space-y-3.5" {...sentBy(() => void make())}>
@@ -140,32 +140,32 @@ export function PullDialog({ workspace, task: id, card, onClose }: { workspace: 
             ))}
           </Select>
         </Field>
-        <Check checked={draft} disabled={busy} onChange={setDraft}>
+        <Tick checked={draft} disabled={busy} onChange={setDraft}>
           초안으로 만들기
-        </Check>
+        </Tick>
       </div>
       {open && (
         <div className="space-y-1.5">
-          <Check checked={withOpen} disabled={busy} onChange={setWithOpen}>
+          <Tick checked={withOpen} disabled={busy} onChange={setWithOpen}>
             커밋하지 않은 {filesText(open)} 모두 커밋하기
-          </Check>
+          </Tick>
           {withOpen ? (
             <Field label="커밋 메시지" className="pl-5.5">
               <TextArea rows={2} value={commit} disabled={busy} onChange={(e) => typed.type({ commit: e.target.value })} />
             </Field>
           ) : (
-            <p className="pl-5.5 text-[12px] text-dim">커밋하지 않은 내용은 여기에 남고 PR에 들어가지 않습니다.</p>
+            <p className="pl-5.5 text-12 text-dim">커밋하지 않은 내용은 여기에 남고 PR에 들어가지 않습니다.</p>
           )}
         </div>
       )}
       <Warnings>{checkWarnings(flow.checks)}</Warnings>
-      <div className="space-y-1 text-[12.5px] text-dim">
+      <div className="space-y-1 text-13 text-dim">
         <p>{stepsText(flow, { commit: commit !== undefined, draft })}</p>
         {!flow.login && <p>이 프로젝트의 {githubHost(flow.repository)} 연결도 켜집니다. ez-code가 해당 서버의 gh 로그인으로 PR과 CI를 자동 조회합니다.</p>}
       </div>
       <FormError>{error}</FormError>
       <DialogActions>
-        <span className="mr-auto text-[12px] text-faint pointer-coarse:hidden">{shortcutLabel("Enter")}로 만들기</span>
+        <span className="mr-auto text-12 text-faint pointer-coarse:hidden">{shortcutLabel("Enter")}로 만들기</span>
         <Button variant="ghost" disabled={busy} onClick={onClose}>
           취소
         </Button>

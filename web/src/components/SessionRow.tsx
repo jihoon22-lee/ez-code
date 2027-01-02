@@ -16,7 +16,9 @@ import { useLacksTodoTool } from "../store/session-lists";
 import { sessionMenu } from "../store/session-menu";
 import { useUI } from "../store/ui-store";
 import { ActionMenu, ContextMenuArea } from "../ui/action-menu";
+import { IconButton } from "../ui/primitives";
 import { useIsDesktop } from "../ui/use-is-desktop";
+import { CardMenu } from "./approval/card-menu";
 import { ProgressDot, ProgressLines, StateTime, useStateText } from "./SessionProgress";
 
 export const UNTITLED = "제목 없는 세션";
@@ -79,7 +81,7 @@ function MenuButton({ sessionKey, ...props }: { sessionKey: string } & Component
       {...props}
       type="button"
       aria-label={`${title} 메뉴`}
-      className="mt-1.5 mr-1.5 h-7 w-7 pointer-coarse:mt-0.5 pointer-coarse:h-9 pointer-coarse:w-9 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0 pointer-fine:opacity-0 pointer-fine:group-hover/row:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
+      className="mt-2 mr-1.5 size-24px pointer-coarse:m-0 pointer-coarse:size-[44px] inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0 pointer-fine:opacity-0 pointer-fine:group-hover/row:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
     >
       <MoreHorizontal size={14} />
     </button>
@@ -93,10 +95,10 @@ function SessionBody({ sessionKey, place }: { sessionKey: string; place: string 
   return (
     <>
       <ProgressDot summary={summary} className="mt-[6px]" />
-      <span className="flex-1 min-w-0 flex flex-col gap-1 text-[12.5px] leading-[1.45]">
+      <span className="flex-1 min-w-0 flex flex-col gap-1 text-13 leading-[1.45]">
         <span className="flex items-baseline gap-3">
           <span className="flex-1 min-w-0 line-clamp-2 break-words">
-            <span className="text-[13.5px] font-semibold text-text">{title}</span>{" "}
+            <span className="text-14 font-semibold text-text">{title}</span>{" "}
             <span className="ml-1 text-dim">
               {place}
               {atWork(summary) && !summary.plan && <NoTodoTool sessionKey={sessionKey} />}
@@ -156,28 +158,28 @@ export const SessionRow = memo(function SessionRow({
 /**
  * A request's card with the menu of the session it belongs to. The wrapper is
  * always there: swapping it in later would mount the card again and drop an
- * answer being typed. Touch gets a visible "…" beside the card.
+ * answer being typed. Touch gets a visible "…" in the card's first line.
  */
 export function RequestRow({ sessionKey, children }: { sessionKey: string; children: ReactNode }) {
   const known = useAppStore((s) => Boolean(s.sessionsByKey[sessionKey]));
   const title = useSessionTitle(sessionKey);
   const menu = { items: useMenu(sessionKey), header: title, detail: <SessionFacts sessionKey={sessionKey} /> };
+  const button = known && (
+    <span className="pointer-fine:hidden shrink-0">
+      <ActionMenu
+        {...menu}
+        trigger={
+          <IconButton size="24" aria-label={`${title} 메뉴`}>
+            <MoreHorizontal size={14} />
+          </IconButton>
+        }
+      />
+    </span>
+  );
   return (
     <ContextMenuArea {...menu} disabled={!known}>
-      <div className="flex items-start gap-1 rounded-lg data-[state=open]:ring-1 data-[state=open]:ring-accent/55">
-        <div className="flex-1 min-w-0">{children}</div>
-        {known && (
-          <span className="pointer-fine:hidden shrink-0 pt-1">
-            <ActionMenu
-              {...menu}
-              trigger={
-                <button type="button" aria-label={`${title} 메뉴`} className="h-9 w-9 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer">
-                  <MoreHorizontal size={14} />
-                </button>
-              }
-            />
-          </span>
-        )}
+      <div className="rounded-lg data-[state=open]:ring-1 data-[state=open]:ring-accent/55">
+        <CardMenu value={button}>{children}</CardMenu>
       </div>
     </ContextMenuArea>
   );

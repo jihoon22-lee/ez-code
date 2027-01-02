@@ -27,14 +27,15 @@ import { cn } from "../../lib/utils";
 import { streamBus, useAppStore } from "../../store/app-store";
 import { workspaceFlow } from "../../store/flow";
 import { toast } from "../../store/toast-store";
-import { useWorkspaceGit, workspaceGit, type GitChange } from "../../store/workspace-git";
+import { CHANGE_WORDS, useWorkspaceGit, workspaceGit, type GitChange } from "../../store/workspace-git";
 import { useUI } from "../../store/ui-store";
 import { ActionMenu, ContextMenuArea, type MenuSource } from "../../ui/action-menu";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
-import { Badge, Button, Input, Select } from "../../ui/primitives";
+import { Badge, Button, IconButton, Input, Select } from "../../ui/primitives";
 import { FlowFold } from "../flow/FlowFold";
 import { focusNext } from "../flow/next-focus";
 import { pushCommits } from "../flow/push";
+import { HUNK_DONE, HUNK_LABEL, hunkLoss, hunkRefusal, type HunkAction } from "../flow/review/hunk-actions";
 import { buildSplitDiffRows, parseUnifiedDiff, parseUnifiedDiffHunks, type GitDiffHunk } from "./git-diff";
 import { GitConflictResolver } from "./GitConflictResolver";
 import { commitDrafts, committedText, gitOperations } from "./git-panel-state";
@@ -144,10 +145,10 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
           method: "POST",
           body: { action: "pull" },
         });
-        toast("최신 변경을 받았습니다 (pull)", "success");
+        toast("원격 변경을 받았습니다", "success");
         await workspaceGit.reload(workspace);
       } catch (err) {
-        reportFailure("Git pull 실패", err);
+        reportFailure("원격 변경을 받지 못했습니다", err);
       }
     });
   }
@@ -421,7 +422,17 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
     }
   }
 
-  async function applyHunk(action: "stage" | "unstage" | "discard", hunk: GitDiffHunk) {
+  /** A block is thrown away only after a question, and only as it was shown. */
+  const [discardHunk, setDiscardHunk] = useState<GitDiffHunk | null>(null);
+  const askHunk = (action: HunkAction, hunk: GitDiffHunk) => (action === "discard" ? setDiscardHunk(hunk) : void applyHunk(action, hunk));
+  async function confirmDiscardHunk() {
+    if (!discardHunk) return;
+    const refusal = hunkRefusal("discard", discardHunk.patch, selected?.staged ? "staged" : "unstaged", diffHunks);
+    if (refusal) toast("블록을 그대로 두었습니다", "error", refusal);
+    else await applyHunk("discard", discardHunk);
+  }
+
+  async function applyHunk(action: HunkAction, hunk: GitDiffHunk) {
     if (!selected || selected.commitHash || hunkBusy !== null) return;
     const view = diffAbortRef.current;
     const targetPath = selected.path;
@@ -436,16 +447,9 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
       if (aliveRef.current && view === diffAbortRef.current && selected.path === targetPath) {
         await openDiff(targetPath, targetStaged);
       }
-      toast(
-        action === "stage"
-          ? "선택한 블록을 스테이징했습니다"
-          : action === "unstage"
-            ? "선택한 블록의 스테이징을 해제했습니다"
-            : "선택한 블록의 변경을 되돌렸습니다",
-        action === "discard" ? "info" : "success",
-      );
+      toast(HUNK_DONE[action], action === "discard" ? "info" : "success");
     } catch (err) {
-      reportFailure("블록 작업 실패", err);
+      reportFailure("블록 적용 실패", err);
     } finally {
       if (aliveRef.current) setHunkBusy(null);
     }
@@ -527,77 +531,73 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
     <div className="flex flex-col h-full min-h-0">
       {/* Branch + Remote Ops Bar */}
       {!showMobileDiff && (
-        <div className="px-2.5 py-2 border-b border-border flex items-center justify-between gap-1.5 shrink-0">
-          <div className="flex items-center gap-1.5 min-w-0">
+        <div className="px-2.5 py-2 border-b border-border flex flex-wrap items-center justify-end gap-x-1.5 gap-y-2 touch:gap-y-[12px] shrink-0">
+          <div className="flex flex-1 basis-[120px] items-center gap-1.5 min-w-0">
             <GitBranch size={13} className="text-accent shrink-0" />
             {status?.branches && status.branches.length > 1 ? (
               <Select
+                size="bar"
                 aria-label="Git 브랜치"
                 value={status.branch ?? ""}
                 onChange={(e) => void switchBranch(e.target.value)}
-                className="h-7 text-[12px] font-mono max-w-[140px]"
+                className="font-mono flex-1 min-w-0 max-w-[140px]"
               >
                 {status.branches.map((b) => (
                   <option key={b} value={b}>{b}</option>
                 ))}
               </Select>
             ) : (
-              <span className="text-[12px] font-mono font-medium text-text truncate">
+              <span className="text-12 font-mono font-medium text-text truncate">
                 {status?.branch || "Git 저장소 없음"}
               </span>
             )}
             {(status?.ahead || status?.behind) ? (
-              <span className="inline-flex items-center gap-1 text-[12px] font-mono tabular-nums text-dim shrink-0">
+              <span className="inline-flex items-center gap-1 text-12 font-mono tabular-nums text-dim shrink-0">
                 {status.ahead ? <span className="inline-flex items-center text-success"><ArrowUp size={10} />{status.ahead}</span> : null}
                 {status.behind ? <span className="inline-flex items-center text-warning"><ArrowDown size={10} />{status.behind}</span> : null}
               </span>
             ) : null}
           </div>
-          <div className="flex items-center gap-0.5 shrink-0">
+          <div className="flex items-center gap-0.5 touch:gap-[12px] shrink-0">
             {status?.available && (
-              <Button
-                size="xs"
-                variant={branchPanelOpen ? "secondary" : "ghost"}
-                title="브랜치 관리"
-                aria-label="브랜치 관리"
-                onClick={() => setBranchPanelOpen((v) => !v)}
-              >
-                <Plus size={12} />
-              </Button>
+              <IconButton size="bar" active={branchPanelOpen} aria-expanded={branchPanelOpen} title="브랜치 관리" onClick={() => setBranchPanelOpen((v) => !v)}>
+                <Plus size={13} />
+              </IconButton>
             )}
-            <Button size="xs" variant="ghost" title="Pull (--ff-only)" disabled={remoteBusy !== ""} onClick={() => void pull()}>
-              <Download size={12} />
-            </Button>
-            <Button size="xs" variant="ghost" title="Push" disabled={remoteBusy !== ""} onClick={() => void pushCommits(workspaceId)}>
-              <Upload size={12} />
-            </Button>
-            <Button
-              size="xs"
-              variant={stashOpen ? "secondary" : "ghost"}
-              title="Stash 관리"
+            <IconButton size="bar" title="원격 변경 받기 (pull --ff-only)" disabled={remoteBusy !== ""} onClick={() => void pull()}>
+              <Download size={13} />
+            </IconButton>
+            <IconButton size="bar" title="원격으로 푸시" disabled={remoteBusy !== ""} onClick={() => void pushCommits(workspaceId)}>
+              <Upload size={13} />
+            </IconButton>
+            <IconButton
+              size="bar"
+              active={stashOpen}
+              aria-expanded={stashOpen}
+              title="스태시 관리"
               onClick={() => {
                 const next = !stashOpen;
                 setStashOpen(next);
                 if (next) void loadStash();
               }}
             >
-              <Archive size={12} />
-            </Button>
-            <Button size="xs" variant="ghost" title="새로고침" onClick={() => { void loadStatus(); if (stashOpen) void loadStash(); }} disabled={loading}>
-              <RefreshCw size={12} className={loading ? "animate-spin" : ""} />
-            </Button>
+              <Archive size={13} />
+            </IconButton>
+            <IconButton size="bar" title="새로고침" onClick={() => { void loadStatus(); if (stashOpen) void loadStash(); }} disabled={loading}>
+              <RefreshCw size={13} className={loading ? "animate-spin" : ""} />
+            </IconButton>
           </div>
         </div>
       )}
 
       {!showMobileDiff && git.error !== undefined && (
-        <div role="status" className="px-2.5 py-1.5 border-b border-border bg-warning/10 text-[12px] text-warning shrink-0">
+        <div role="status" className="px-2.5 py-1.5 border-b border-border bg-warning/10 text-12 text-warning shrink-0">
           {status ? "Git 상태를 새로 읽지 못했습니다. 아래 내용은 이전 상태일 수 있습니다." : "Git 상태를 읽지 못했습니다."}
         </div>
       )}
 
       {!showMobileDiff && status?.truncated && (
-        <div role="status" className="px-2.5 py-1.5 border-b border-border text-[12px] text-warning shrink-0">
+        <div role="status" className="px-2.5 py-1.5 border-b border-border text-12 text-warning shrink-0">
           변경 목록의 일부만 표시됩니다.
         </div>
       )}
@@ -610,39 +610,33 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
               value={newBranchName}
               onChange={(e) => setNewBranchName(e.target.value)}
               placeholder="새 브랜치 이름 (예: feat/login)…"
-              className="h-7 text-[12px] font-mono flex-1"
+              className="font-mono flex-1 min-w-0"
             />
-            <Button type="submit" size="xs" variant="primary" disabled={branchBusy || !newBranchName.trim()}>
+            <Button type="submit" variant="primary" disabled={branchBusy || !newBranchName.trim()}>
               생성
             </Button>
           </form>
           {status?.branches && status.branches.length > 0 && (
-            <div className="space-y-1 max-h-28 overflow-y-auto">
+            <div className="max-h-28 touch:max-h-[176px] overflow-y-auto">
               {status.branches.map((b) => {
                 const isCurrent = b === status.branch;
                 return (
-                  <div key={b} className="flex items-center justify-between gap-1.5 text-[12px]">
+                  <div key={b} className="flex h-24px touch:h-[44px] touch:pr-[10px] items-center gap-2 text-12">
                     <button
                       type="button"
                       disabled={isCurrent}
                       onClick={() => void switchBranch(b)}
                       className={cn(
-                        "flex-1 min-w-0 text-left font-mono truncate",
+                        "flex-1 min-w-0 h-full text-left font-mono truncate",
                         isCurrent ? "text-accent font-semibold" : "text-text hover:underline cursor-pointer",
                       )}
                     >
                       {b}{isCurrent ? " (현재)" : ""}
                     </button>
                     {!isCurrent && (
-                      <button
-                        type="button"
-                        aria-label={`${b} 브랜치 삭제`}
-                        title="브랜치 삭제"
-                        onClick={() => setDeleteBranchTarget({ name: b, force: false })}
-                        className="p-0.5 rounded text-faint hover:text-danger cursor-pointer shrink-0"
-                      >
-                        <Trash2 size={11} />
-                      </button>
+                      <IconButton size="24" danger aria-label={`${b} 브랜치 삭제`} title="브랜치 삭제" onClick={() => setDeleteBranchTarget({ name: b, force: false })}>
+                        <Trash2 size={12} />
+                      </IconButton>
                     )}
                   </div>
                 );
@@ -654,11 +648,11 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
 
       {!showMobileDiff && conflicts.length > 0 && (
         <div role="status" className="px-2.5 py-2 border-b border-border bg-warning/12 flex items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-1.5 text-[12px] text-warning font-medium min-w-0">
+          <div className="flex items-center gap-1.5 text-12 text-warning font-medium min-w-0">
             <AlertTriangle size={13} className="shrink-0" />
             <span className="truncate">병합 충돌 파일 {conflicts.length}개</span>
           </div>
-          <Button size="xs" variant="primary" onClick={() => setConflictsOpen(true)}>
+          <Button size="24" variant="primary" onClick={() => setConflictsOpen(true)}>
             충돌 해결기 열기
           </Button>
         </div>
@@ -666,31 +660,31 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
 
       {!showMobileDiff && stashOpen && (
         <div className="px-2.5 py-2 border-b border-border bg-panel2/40 space-y-1.5 shrink-0">
-          <div className="flex items-center justify-between text-[12px] font-semibold text-dim">
+          <div className="flex items-center justify-between text-12 font-semibold text-dim">
             <span>스태시{stashState.checked && ` (${stashItems.length}${stashState.truncated ? "+" : ""})`}</span>
-            <Button size="xs" variant="secondary" disabled={stashDisabled || (stagedList.length === 0 && unstagedList.length === 0)} onClick={() => void runStash("push")}>
+            <Button size="24" variant="secondary" disabled={stashDisabled || (stagedList.length === 0 && unstagedList.length === 0)} onClick={() => void runStash("push")}>
               현재 변경 저장
             </Button>
           </div>
           {stashState.error && (
-            <div role="alert" className="text-[12px] text-danger space-y-1">
+            <div role="alert" className="text-12 text-danger space-y-1">
               <p>스태시 목록을 불러오지 못했습니다. {stashState.error}</p>
               {stashState.checked && <p className="text-dim">마지막 확인 {new Date(stashState.checked).toLocaleTimeString()}</p>}
-              <Button size="xs" disabled={stashState.loading} onClick={() => void loadStash()}>다시 시도</Button>
+              <Button size="24" disabled={stashState.loading} onClick={() => void loadStash()}>다시 시도</Button>
             </div>
           )}
-          {stashState.loading && <div className="text-[12px] text-dim">스태시 목록 확인 중…</div>}
-          {stashState.truncated && <p className="text-[12px] text-dim">최근 항목만 표시합니다.</p>}
+          {stashState.loading && <div className="text-12 text-dim">스태시 목록 확인 중…</div>}
+          {stashState.truncated && <p className="text-12 text-dim">최근 항목만 표시합니다.</p>}
           {stashItems.length === 0 ? (
-            !stashState.error && !stashState.loading && stashState.checked && <div className="text-[12px] text-faint">저장된 스태시가 없습니다.</div>
+            !stashState.error && !stashState.loading && stashState.checked && <div className="text-12 text-faint">저장된 스태시가 없습니다.</div>
           ) : (
-            <div className="space-y-1 max-h-28 overflow-y-auto">
+            <div className="max-h-28 touch:max-h-[176px] overflow-y-auto">
               {stashItems.map((st) => (
-                <div key={st.oid + st.ref} className="flex items-center gap-1.5 text-[12px]">
+                <div key={st.oid + st.ref} className="flex h-[28px] touch:h-[44px] items-center gap-2 text-12">
                   <span className="font-mono text-accent shrink-0">{st.ref}</span>
                   <span className="truncate flex-1 text-text">{st.message}</span>
-                  <button type="button" disabled={stashDisabled} onClick={() => void runStash("pop", st)} className="text-accent hover:underline cursor-pointer shrink-0">복원</button>
-                  <button type="button" disabled={stashDisabled} onClick={() => { setDropTarget(st); setDropOpen(true); }} className="text-faint hover:text-danger cursor-pointer shrink-0">삭제</button>
+                  <Button size="24" disabled={stashDisabled} onClick={() => void runStash("pop", st)}>복원</Button>
+                  <Button size="24" variant="ghost-danger" disabled={stashDisabled} onClick={() => { setDropTarget(st); setDropOpen(true); }}>삭제</Button>
                 </div>
               ))}
             </div>
@@ -703,31 +697,30 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
         <div ref={lists} className={cn("overflow-y-auto p-2.5 space-y-3", selected && !mobile ? "h-[42%] border-b border-border" : "flex-1")}>
           <FlowFold workspace={workspaceId} session={quoteSessionKey} />
           {stagedList.length > 0 && (
-            <form onSubmit={commit} className="flex gap-1">
+            <form onSubmit={commit} className="flex gap-2">
               <Input
                 aria-label="커밋 메시지"
                 value={commitMsg}
                 onChange={(e) => setCommitMsg(e.target.value)}
                 placeholder="커밋 메시지 입력…"
-                className="h-7.5 text-[12px]"
               />
-              <Button type="button" size="xs" variant="ghost" title="커밋 메시지 자동 생성" onClick={() => void generateCommitMsg()}>
-                <Sparkles size={12} />
-              </Button>
-              <Button type="submit" size="xs" variant="primary" disabled={committing || !commitMsg.trim()}>
-                <GitCommitHorizontal size={12} /> 커밋
+              <IconButton title="커밋 메시지 자동 생성" onClick={() => void generateCommitMsg()}>
+                <Sparkles size={13} />
+              </IconButton>
+              <Button type="submit" variant="primary" disabled={committing || !commitMsg.trim()}>
+                <GitCommitHorizontal size={13} /> 커밋
               </Button>
             </form>
           )}
 
           {/* Staged */}
           <div className="space-y-1">
-            <div className="flex items-center justify-between text-[12px] font-semibold uppercase tracking-wider text-faint">
+            <div className={LIST_HEAD}>
               <span>스테이징됨 ({stagedList.length})</span>
               {stagedList.length > 0 && (
-                <button type="button" onClick={() => void stageAll(false)} className="text-dim hover:text-text cursor-pointer">
+                <Button size="24" variant="ghost" className="-mr-2" onClick={() => void stageAll(false)}>
                   모두 해제
-                </button>
+                </Button>
               )}
             </div>
             {stagedList.map((c) => (
@@ -744,12 +737,12 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
 
           {/* Unstaged */}
           <div className="space-y-1">
-            <div ref={unstagedHead} tabIndex={-1} className="flex items-center justify-between text-[12px] font-semibold uppercase tracking-wider text-faint">
+            <div ref={unstagedHead} tabIndex={-1} className={LIST_HEAD}>
               <span>변경됨 ({unstagedList.length})</span>
               {unstagedList.length > 0 && (
-                <button type="button" onClick={() => void stageAll(true)} className="text-accent hover:underline cursor-pointer">
+                <Button size="24" variant="ghost" className="-mr-2" onClick={() => void stageAll(true)}>
                   모두 스테이징
-                </button>
+                </Button>
               )}
             </div>
             {unstagedList.map((c) => (
@@ -764,27 +757,21 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
               />
             ))}
             {stagedList.length === 0 && unstagedList.length === 0 && (
-              <div className="text-[12px] text-faint py-3 text-center">변경된 파일이 없습니다.</div>
+              <div className="text-12 text-faint py-3 text-center">변경된 파일이 없습니다.</div>
             )}
           </div>
 
           {/* Recent Commits (clickable to view commit diff!) */}
           {commitsToShow.length > 0 && (
             <div className="space-y-1 pt-2 border-t border-border">
-              <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1 text-[12px] font-semibold uppercase tracking-wider text-faint">
-                  <span>최근 커밋</span>
-                  <span className="tabular-nums">({commitsToShow.length}{logHasMore ? "+" : ""})</span>
+              <div className={LIST_HEAD}>
+                <span>
+                  최근 커밋 <span className="tabular-nums">({commitsToShow.length}{logHasMore ? "+" : ""})</span>
                 </span>
                 {(logCommits.length === 0 || logHasMore) && (
-                  <button
-                    type="button"
-                    disabled={logLoading}
-                    onClick={() => void loadMoreCommits()}
-                    className="text-[12px] text-accent hover:underline cursor-pointer disabled:opacity-50"
-                  >
+                  <Button size="24" variant="ghost" className="-mr-2" disabled={logLoading} onClick={() => void loadMoreCommits()}>
                     {logLoading ? "불러오는 중…" : logCommits.length === 0 ? "더 보기 (60)" : "이전 커밋 더 보기"}
-                  </button>
+                  </Button>
                 )}
               </div>
               {commitsToShow.map((cm) => (
@@ -793,7 +780,7 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
                   type="button"
                   onClick={() => void openCommitDiff(cm.hash, cm.subject)}
                   className={cn(
-                    "w-full flex items-baseline gap-2 text-[12px] px-1.5 py-1 rounded text-left cursor-pointer transition-colors",
+                    "w-full h-24px touch:h-[44px] flex items-center gap-2 text-12 px-2 rounded-md text-left cursor-pointer transition-colors",
                     selected?.commitHash === cm.hash ? "bg-accent/15 text-text" : "hover:bg-panel2",
                   )}
                 >
@@ -812,25 +799,21 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
           <div className="px-2.5 py-1.5 bg-panel border-b border-border flex items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-1.5 min-w-0">
               {mobile && (
-                <Button size="xs" variant="ghost" onClick={closeDiff}>
+                <Button size="24" variant="ghost" onClick={closeDiff}>
                   <ArrowLeft size={13} /> 목록
                 </Button>
               )}
-              <span className="text-[12px] font-mono text-text truncate">{selected.path}</span>
-              <Badge className="text-[12px]">
+              <span className="text-12 font-mono text-text truncate">{selected.path}</span>
+              <Badge>
                 {selected.commitHash ? "커밋" : selected.staged ? "스테이징됨" : "작업 트리"}
               </Badge>
             </div>
             <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                onClick={() => setDiffStyle((s) => (s === "unified" ? "split" : "unified"))}
-                className="hidden sm:inline-flex px-2 h-6 items-center rounded border border-border bg-panel2 text-[12px] text-dim hover:text-text cursor-pointer"
-              >
+              <Button size="24" className="hidden sm:inline-flex" onClick={() => setDiffStyle((s) => (s === "unified" ? "split" : "unified"))}>
                 {diffStyle === "unified" ? "Unified" : "Split"}
-              </button>
+              </Button>
               {!selected.commitHash && (
-                <Button size="xs" variant="secondary" onClick={() => void toggleStage(selected.path, !selected.staged)}>
+                <Button size="24" variant="secondary" onClick={() => void toggleStage(selected.path, !selected.staged)}>
                   {selected.staged ? <Minus size={12} /> : <Check size={12} />}
                   {selected.staged ? "해제" : "스테이징"}
                 </Button>
@@ -838,7 +821,7 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
             </div>
           </div>
 
-          <div className="flex-1 overflow-auto bg-code-bg font-mono text-[12px] leading-relaxed">
+          <div className="flex-1 overflow-auto bg-code-bg font-mono text-12 leading-relaxed">
             {diff?.truncated && <div role="status" className="p-2 text-warning">차이의 일부만 표시됩니다.</div>}
             {diff === undefined ? (
               <div role="status" className="p-4 text-dim">불러오는 중…</div>
@@ -858,37 +841,7 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
                           {row.hunk !== undefined && splitHunkByRow.has(idx) && !selected.commitHash ? (
                             <div className="flex items-center justify-between gap-2">
                               <span className="truncate">{row.hunk}</span>
-                              <span className="inline-flex items-center gap-1 font-sans shrink-0">
-                                {selected.staged ? (
-                                  <button
-                                    type="button"
-                                    disabled={hunkBusy !== null}
-                                    onClick={() => void applyHunk("unstage", splitHunkByRow.get(idx)!)}
-                                    className="px-1.5 py-0.5 rounded bg-panel border border-border text-[12px] text-text hover:border-accent cursor-pointer disabled:opacity-50"
-                                  >
-                                    이 블록 해제
-                                  </button>
-                                ) : (
-                                  <>
-                                    <button
-                                      type="button"
-                                      disabled={hunkBusy !== null}
-                                      onClick={() => void applyHunk("stage", splitHunkByRow.get(idx)!)}
-                                      className="px-1.5 py-0.5 rounded bg-panel border border-border text-[12px] text-accent hover:border-accent cursor-pointer disabled:opacity-50"
-                                    >
-                                      이 블록 스테이징
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={hunkBusy !== null}
-                                      onClick={() => void applyHunk("discard", splitHunkByRow.get(idx)!)}
-                                      className="px-1.5 py-0.5 rounded bg-panel border border-border text-[12px] text-danger hover:border-danger cursor-pointer disabled:opacity-50"
-                                    >
-                                      이 블록 되돌리기
-                                    </button>
-                                  </>
-                                )}
-                              </span>
+                              <HunkActions staged={selected.staged} busy={hunkBusy !== null} onApply={(action) => askHunk(action, splitHunkByRow.get(idx)!)} />
                             </div>
                           ) : (
                             row.hunk ?? row.meta
@@ -953,37 +906,7 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
                         {row.type === "hunk" && hunkByRow.has(idx) && !selected.commitHash ? (
                           <div className="flex items-center justify-between gap-2">
                             <span className="truncate">{row.text}</span>
-                            <span className="inline-flex items-center gap-1 font-sans shrink-0">
-                              {selected.staged ? (
-                                <button
-                                  type="button"
-                                  disabled={hunkBusy !== null}
-                                  onClick={() => void applyHunk("unstage", hunkByRow.get(idx)!)}
-                                  className="px-1.5 py-0.5 rounded bg-panel border border-border text-[12px] text-text hover:border-accent cursor-pointer disabled:opacity-50"
-                                >
-                                  이 블록 해제
-                                </button>
-                              ) : (
-                                <>
-                                  <button
-                                    type="button"
-                                    disabled={hunkBusy !== null}
-                                    onClick={() => void applyHunk("stage", hunkByRow.get(idx)!)}
-                                    className="px-1.5 py-0.5 rounded bg-panel border border-border text-[12px] text-accent hover:border-accent cursor-pointer disabled:opacity-50"
-                                  >
-                                    이 블록 스테이징
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={hunkBusy !== null}
-                                    onClick={() => void applyHunk("discard", hunkByRow.get(idx)!)}
-                                    className="px-1.5 py-0.5 rounded bg-panel border border-border text-[12px] text-danger hover:border-danger cursor-pointer disabled:opacity-50"
-                                  >
-                                    이 블록 되돌리기
-                                  </button>
-                                </>
-                              )}
-                            </span>
+                            <HunkActions staged={selected.staged} busy={hunkBusy !== null} onApply={(action) => askHunk(action, hunkByRow.get(idx)!)} />
                           </div>
                         ) : (
                           row.text
@@ -1002,10 +925,20 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
         open={Boolean(discardTarget)}
         onOpenChange={(o) => { if (!o) setDiscardTarget(null); }}
         title="변경 사항 되돌리기"
-        description={`"${discardTarget ?? ""}" 파일의 스테이징되지 않은 변경을 모두 되돌립니다. 이 작업은 취소할 수 없습니다.`}
+        description={`"${discardTarget ?? ""}" 파일의 스테이징하지 않은 변경을 모두 되돌립니다. 이 작업은 취소할 수 없습니다.`}
         confirmLabel="되돌리기"
         danger
         onConfirm={confirmDiscard}
+      />
+
+      <ConfirmDialog
+        open={Boolean(discardHunk)}
+        onOpenChange={(o) => { if (!o) setDiscardHunk(null); }}
+        title={HUNK_LABEL.discard}
+        description={discardHunk ? hunkLoss(selected?.path ?? "", discardHunk) : ""}
+        confirmLabel="되돌리기"
+        danger
+        onConfirm={confirmDiscardHunk}
       />
 
       <ConfirmDialog
@@ -1040,8 +973,33 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
   );
 }
 
+/** The heading of a list, with what it does to all of its rows at the end. */
+const LIST_HEAD = "flex min-h-24px touch:min-h-[44px] items-center justify-between gap-2 text-12 font-semibold text-faint";
+
 const CHANGE_ACTION =
   "h-24px w-24px inline-flex items-center justify-center rounded text-dim cursor-pointer opacity-0 group-hover/change:opacity-100 group-has-[[data-change-action]:focus-visible]/change:opacity-100";
+
+/** What can be done with one block of a file's changes; stands at the end of the block's own line. */
+function HunkActions({ staged, busy, onApply }: { staged: boolean; busy: boolean; onApply: (action: HunkAction) => void }) {
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1 font-sans">
+      {staged ? (
+        <Button size="24" disabled={busy} onClick={() => onApply("unstage")}>
+          {HUNK_LABEL.unstage}
+        </Button>
+      ) : (
+        <>
+          <Button size="24" disabled={busy} onClick={() => onApply("stage")}>
+            {HUNK_LABEL.stage}
+          </Button>
+          <Button size="24" variant="ghost-danger" disabled={busy} onClick={() => onApply("discard")}>
+            {HUNK_LABEL.discard}
+          </Button>
+        </>
+      )}
+    </span>
+  );
+}
 
 function ChangeRow({
   change,
@@ -1071,7 +1029,7 @@ function ChangeRow({
         {change.path}
       </button>
       <span className="relative shrink-0 pl-1.5 h-full flex items-center">
-        <span className="font-mono text-faint pointer-fine:group-hover/change:invisible group-has-[[data-change-action]:focus-visible]/change:invisible">{change.status}</span>
+        <span className="text-faint pointer-fine:group-hover/change:invisible group-has-[[data-change-action]:focus-visible]/change:invisible">{CHANGE_WORDS[change.status] ?? change.status}</span>
         {/* In the place of that word while the row is pointed at or one of them has the focus. */}
         <span className="pointer-coarse:hidden absolute right-0 inset-y-0 flex items-center">
           {onDiscard && (

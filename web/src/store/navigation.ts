@@ -5,6 +5,8 @@
 // - Another screen gets an entry, so that going back leads to the one before.
 // - What changes within a screen takes its entry over: which of two panes is
 //   looked at, the place on the new-session screen.
+// - The parts of the settings stand beside each other on a desktop, and have
+//   one entry. On a phone each is opened from the list of them.
 // - What was closed has no entry any more: the browser goes back to the screen
 //   it was opened from, if that is what shows then, or else what shows takes
 //   the entry over.
@@ -54,6 +56,7 @@ interface Seen {
   tab: string;
   tabs: string[];
   visible: string[];
+  phone: boolean;
 }
 
 /** How often is looked after a go() that was not heard of, and how many times before it is given up. */
@@ -113,6 +116,9 @@ function change(was: Seen, now: Seen): "opened" | "within" | "closed" {
   }
   // A session's usage is opened from somewhere. Which Projects are counted is a filter.
   if (a.view === "usage" && b.view === "usage" && a.session !== b.session) return b.session ? "opened" : "closed";
+  if (a.view === "project" && b.view === "project" && a.project !== b.project) return "opened";
+  // On a phone the settings have a list of their parts, where each is opened from.
+  if (now.phone && (a.view === "settings" || a.view === "project") && a.view === b.view && !a.part !== !b.part) return b.part ? "opened" : "closed";
   return a.view === b.view ? "within" : "opened";
 }
 
@@ -156,7 +162,8 @@ export function startNavigation(env: NavigationEnv = browser()): () => void {
     const route = routeOf(ui);
     if (!route) return null;
     const { layout } = ui;
-    return { route, address: addressOf(route), tab: focusedTab(layout), tabs: allTabs(layout), visible: env.phone() ? [focusedView(layout)] : visibleKeys(layout) };
+    const phone = env.phone();
+    return { route, address: addressOf(route), tab: focusedTab(layout), tabs: allTabs(layout), visible: phone ? [focusedView(layout)] : visibleKeys(layout), phone };
   }
   const counted = () => (env.phone() ? openCovers().filter((cover) => !questions.has(cover)).length : 0);
 
@@ -352,6 +359,11 @@ export function showRoute(route: Route) {
       if (!known) toast("Provider를 찾을 수 없습니다", "error", "등록을 해제한 Provider일 수 있습니다.");
       return;
     }
+    case "settings":
+      return ui.openSettings(route.part);
+    case "project":
+      if (!projects.some((p) => p.id === route.project)) return noProject();
+      return ui.openProjectSettings(route.project, route.part);
     default:
       return ui.openOverview();
   }

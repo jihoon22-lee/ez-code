@@ -51,7 +51,7 @@ export function ShortcutsModal() {
   return (
     <Modal open={open} onOpenChange={setOpen} title={t("shortcuts.title")} className="max-w-lg">
       <div className="space-y-4">
-        <p className="flex items-center gap-2 text-[12.5px] text-dim">
+        <p className="flex items-center gap-2 text-13 text-dim">
           <Keyboard size={14} className="text-accent shrink-0" />
           <span>{t("shortcuts.hint")}</span>
         </p>
@@ -59,10 +59,10 @@ export function ShortcutsModal() {
         <div className="space-y-3">
           {groups.map((group) => (
             <section key={group.titleEn} className="space-y-1.5">
-              <h3 className="text-[12px] font-semibold text-dim uppercase tracking-wide">
+              <h3 className="text-12 font-semibold text-dim">
                 {locale === "en" ? group.titleEn : group.titleKo}
               </h3>
-              <div className="rounded-lg bg-panel2/60 border border-border divide-y divide-border text-[12.5px]">
+              <div className="rounded-lg bg-panel2/60 border border-border divide-y divide-border text-13">
                 {group.items.map((item) => (
                   <div key={item.en} className="flex items-center justify-between gap-3 px-3 py-2">
                     <span className="text-text">{locale === "en" ? item.en : item.ko}</span>

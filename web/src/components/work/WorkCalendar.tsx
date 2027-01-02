@@ -40,8 +40,8 @@ export function WorkCalendar({ project }: { project: string }) {
   return (
     <div className="@container/calendar">
       <div className="px-4 @2xl/calendar:px-6 py-4 space-y-3">
-        <div className="flex items-center gap-1">
-          <h2 id="calendar-month" aria-live="polite" className="mr-auto text-[15px] font-semibold text-text tabular-nums">
+        <div className="flex items-center gap-1 touch:gap-2">
+          <h2 id="calendar-month" aria-live="polite" className="mr-auto text-14 font-semibold text-text tabular-nums">
             {Number(month.slice(0, 4))}년 {Number(month.slice(5))}월
           </h2>
           <IconButton aria-label="이전 달" onClick={() => setDay(addMonths(day, -1))}>
@@ -53,15 +53,15 @@ export function WorkCalendar({ project }: { project: string }) {
           </IconButton>
         </div>
         {error && (
-          <div role="alert" className="flex items-center gap-3 rounded-lg border border-warning/40 bg-warning/8 px-3 py-2 text-[12.5px] text-text">
+          <div role="alert" className="flex items-center gap-3 rounded-lg border border-warning/40 bg-warning/8 px-3 py-2 text-13 text-text">
             <span className="flex-1 min-w-0 break-words">예약을 불러오지 못했습니다. {error}</span>
-            <Button size="xs" onClick={retry}>
+            <Button size="24" onClick={retry}>
               다시 시도
             </Button>
           </div>
         )}
         <CalendarGrid label="calendar-month" weeks={weeks} month={month} day={day} today={today} items={items} zone={zone} onDay={setDay} onOpen={openItem} />
-        {otherZone && <p className="text-[12px] text-dim">예약의 날짜와 시각은 ez-code가 실행되는 컴퓨터의 시간대({otherZone})를 따릅니다.</p>}
+        {otherZone && <p className="text-12 text-dim">예약의 날짜와 시각은 ez-code가 실행되는 컴퓨터의 시간대({otherZone})를 따릅니다.</p>}
         <CalendarDayList
           key={JSON.stringify([day, project])}
           day={day}

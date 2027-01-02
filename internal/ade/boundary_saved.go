@@ -147,15 +147,14 @@ func (s *State) readSavedGrants(ctx context.Context, p *Provider) error {
 		if scoped.configUntrusted() {
 			continue // not asked about until the user accepts its config
 		}
-		raw, err := scoped.call(ctx, http.MethodGet, "/api/permission/saved?location%5Bdirectory%5D="+url.QueryEscape(at.ws.Directory), nil)
+		saved, err := savedPermissions(ctx, scoped, at.ws.Directory)
 		if err != nil {
 			s.savedGrants.mu.Lock()
 			delete(s.savedGrants.read, p.ID)
 			s.savedGrants.mu.Unlock()
 			return err
 		}
-		for _, item := range rows(scoped.unwrap(raw)) {
-			g := object(item)
+		for _, g := range saved {
 			id, action, resource := str(g["id"]), str(g["action"]), str(g["resource"])
 			if id == "" || action != "external_directory" {
 				continue
@@ -201,7 +200,7 @@ func (s *State) readSavedGrants(ctx context.Context, p *Provider) error {
 			// The event names identifiers only; the path and the Project
 			// names stay in the list Project settings shows.
 			s.note("warn", "boundary.saved.removed", diagEvent{Provider: p.ID,
-				Message: "Project " + g.Project + "에 저장된 ‘계속 허용’(" + g.ID + ")이 다른 Project의 경로를 열어 두어 지웠습니다."})
+				Message: "프로젝트 " + g.Project + "에 저장된 ‘계속 허용’(" + g.ID + ")이 다른 프로젝트의 경로를 열어 두어 지웠습니다."})
 		}
 		open = kept
 	}

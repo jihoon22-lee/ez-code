@@ -72,7 +72,7 @@ test("터미널 탭은 exit와 닫기 버튼으로 사라지고 비정상 종료
 
   // The close button of a running tab asks first and names the terminal; cancelling keeps the shell.
   await tabs().first().click();
-  await expect(closeConfirm).toContainText("터미널 1에서 실행 중인 작업(서버, 빌드 등)이 끝납니다.");
+  await expect(closeConfirm).toContainText("터미널 1에서 실행 중인 명령(서버, 빌드 등)이 끝납니다.");
   await shot(page, "desktop-close-confirm");
   await closeConfirm.getByRole("button", { name: "취소" }).click();
   await expect(tabs()).toHaveCount(1);

@@ -455,6 +455,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.boundaryRoutes(mux)
 	s.transferRoutes(mux)
 	s.savedGrantRoutes(mux)
+	s.savedAnswerRoutes(mux)
 	mux.HandleFunc("DELETE /api/projects/{project}", s.unregister)
 	mux.HandleFunc("GET /ipc/health", s.ipcHealth)
 	mux.HandleFunc("GET /ipc/liveness", s.ipcLiveness)

@@ -61,7 +61,7 @@ func (s *State) sessionIdleForChange(ctx context.Context, row Session, p *Provid
 	}
 	active, err := p.activity(ctx)
 	if err != nil || busy || executing(active[row.Native]) {
-		return errors.New("실행 상태를 확인하고 작업이 끝난 뒤 다시 시도하세요.")
+		return errors.New("실행 상태를 확인하고, 실행이 끝난 뒤 다시 시도하세요.")
 	}
 	pending, known := p.pending(ctx)
 	if !known || pending[row.Native].Questions+pending[row.Native].Permissions > 0 {

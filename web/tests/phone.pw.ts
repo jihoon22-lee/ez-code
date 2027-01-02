@@ -220,7 +220,7 @@ test("입력창은 120px을 넘지 않고, 글자판이 올라와도 승인 카�
 test("넓은 화면에서는 줄마다 할 일이 마우스나 초점이 있을 때 나온다", async ({ browser }) => {
   const { page } = await open(browser, world(), { phone: false });
   const stage = page.getByTitle("스테이징", { exact: true }).first();
-  const word = page.getByText("modified", { exact: true });
+  const word = page.getByTitle("오른쪽 클릭으로 메뉴", { exact: true }).getByText("수정", { exact: true });
   const shows = (of: Locator) => of.evaluate((el) => getComputedStyle(el).opacity === "1" && getComputedStyle(el).visibility === "visible");
   await expect.poll(() => shows(stage)).toBe(false);
   expect(await shows(word)).toBe(true);

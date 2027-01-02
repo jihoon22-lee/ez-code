@@ -46,7 +46,7 @@ export function SurfacesPanel({
       {query.error !== undefined && (
         <div className="flex items-center justify-between gap-2 rounded-md border border-warning/35 bg-warning/10 px-3 py-2 text-12 text-warning">
           <span>{query.data ? "Surface를 새로 읽지 못했습니다. 표시된 내용이 오래되었을 수 있습니다." : "Surface를 불러오지 못했습니다."}</span>
-          <Button size="xs" variant="secondary" onClick={() => invalidateProjectPanels(projectId)}>
+          <Button size="24" variant="secondary" onClick={() => invalidateProjectPanels(projectId)}>
             <RefreshCw size={12} /> 다시 읽기
           </Button>
         </div>
@@ -142,7 +142,7 @@ function PanelItem({
       data-surface-revision={panel.revision}
       className="pb-1"
     >
-      <div className="flex flex-wrap items-center gap-1.5 text-12 text-dim">
+      <div className="flex flex-wrap items-center gap-1.5 touch:gap-y-[12px] text-12 text-dim">
         <span className="font-mono text-text truncate max-w-[10rem]" title={panel.slot}>{panel.slot}</span>
         <span className="tabular-nums">r{panel.revision}</span>
         <span aria-hidden>·</span>
@@ -153,7 +153,7 @@ function PanelItem({
             type="button"
             data-surface-writer
             onClick={() => openSession(panel.session)}
-            className="truncate max-w-[12rem] hover:text-text underline-offset-2 hover:underline cursor-pointer"
+            className="touch:min-h-32px truncate max-w-[12rem] hover:text-text underline-offset-2 hover:underline cursor-pointer"
             title={`${writer} 세션 열기`}
           >
             {writer}
@@ -181,7 +181,6 @@ function PanelItem({
           {panel.actions.map((action) => (
             <Button
               key={action.id}
-              size="32"
               variant="secondary"
               data-surface-action={action.id}
               disabled={panel.sessionGone || pressing !== ""}
@@ -191,7 +190,7 @@ function PanelItem({
                   : `${writer} 세션의 대기열에 프롬프트를 넣습니다`
               }
               onClick={() => void press(action)}
-              className="touch-hit max-w-full"
+              className="max-w-full"
             >
               <Play size={11} className={cn(pressing === action.id && "animate-pulse")} />
               <span className="truncate">{action.label}</span>

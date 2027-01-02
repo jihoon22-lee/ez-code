@@ -21,9 +21,6 @@ export interface TabEntry {
   session: Session;
 }
 
-/** Tabs and chips are small, and so is their dot. */
-const DOT_SIZE = "h-1.5 w-1.5";
-
 const focusRing = "focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-accent";
 
 /** "n개" list of every item of an overflowing strip. */
@@ -55,7 +52,7 @@ function OverflowList({
           aria-label={`${label} (${count})${current ? ` · 현재: ${current}` : ""}`}
           title={label}
           className={cn(
-            "h-7 pointer-coarse:h-10 px-1.5 pointer-coarse:px-2.5 inline-flex items-center gap-1 rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer text-[12px] font-mono tabular-nums shrink-0",
+            "touch-hit h-24px pointer-coarse:h-36px px-1.5 pointer-coarse:px-2.5 inline-flex items-center gap-1 rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer text-12 font-mono tabular-nums shrink-0",
             className,
           )}
         >
@@ -153,10 +150,10 @@ export function PaneTabStrip({
                   role="presentation"
                   data-tab-key={entry.key}
                   className={cn(
-                    "group/tab relative data-[state=open]:bg-panel2 data-[state=open]:text-text data-[state=open]:ring-1 data-[state=open]:ring-inset data-[state=open]:ring-accent/55 flex items-center min-w-[96px] max-w-[220px] shrink-0 border-r border-border text-[12px] select-none transition-colors",
+                    "group/tab relative data-[state=open]:bg-panel2 data-[state=open]:text-text data-[state=open]:ring-1 data-[state=open]:ring-inset data-[state=open]:ring-accent/55 flex items-center min-w-[96px] max-w-[220px] shrink-0 border-r border-border text-12 select-none transition-colors",
                     isActive
                       ? cn("-mb-px border-b border-b-bg", split && !focused ? "bg-panel2/40 text-faint" : "bg-bg text-text")
-                      : cn("text-dim hover:text-text hover:bg-panel2/60 pointer-coarse:pr-7", split && !focused && "text-faint"),
+                      : cn("hover:text-text hover:bg-panel2/60 pointer-coarse:pr-7", split && !focused ? "text-faint" : "text-dim"),
                   )}
                   onAuxClick={(e) => {
                     if (e.button === 1) {
@@ -190,11 +187,11 @@ export function PaneTabStrip({
                       focusRing,
                     )}
                   >
-                    <TabDot sessionKey={entry.key} className={DOT_SIZE} />
+                    <TabDot sessionKey={entry.key} />
                     <span className={cn("truncate", isActive && "font-medium")}>{title}</span>
                     {/* The line below the active tab already names its project. */}
                     {multiProject && !isActive && (
-                      <span className="hidden @md/pane:inline text-[12px] text-faint truncate max-w-[84px] shrink-[2]">{projectName}</span>
+                      <span className="hidden @md/pane:inline text-12 text-faint truncate max-w-[84px] shrink-[2]">{projectName}</span>
                     )}
                     <AsksBadge sessionKey={entry.key} />
                   </button>
@@ -205,7 +202,7 @@ export function PaneTabStrip({
                     title="탭 닫기"
                     onClick={() => onClose(entry.key)}
                     className={cn(
-                      "mr-1 h-5 w-5 pointer-coarse:h-8 pointer-coarse:w-8 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0",
+                      "mr-1 size-[18px] pointer-coarse:size-32px inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0",
                       !isActive && "opacity-0 group-hover/tab:opacity-100",
                       // Touch: a tab that is not active has its "…" menu (탭 닫기 is in it); two buttons would squeeze its name.
                       !isActive && "pointer-coarse:hidden",
@@ -233,8 +230,8 @@ export function PaneTabStrip({
               trigger={
                 <button
                   type="button"
-                  aria-label={`${entry.session.title || UNTITLED} 탭 작업`}
-                  className="h-9 w-7 inline-flex items-center justify-center rounded text-faint hover:text-text cursor-pointer"
+                  aria-label={`${entry.session.title || UNTITLED} 탭 메뉴`}
+                  className="h-32px w-24px inline-flex items-center justify-center rounded text-faint hover:text-text cursor-pointer"
                 >
                   <MoreHorizontal size={13} />
                 </button>
@@ -252,7 +249,7 @@ export function PaneTabStrip({
               count={entries.length}
               items={entries.map((e) => ({
                 label: e.session.title || UNTITLED,
-                icon: <StateDot sessionKey={e.key} className={DOT_SIZE} />,
+                icon: <StateDot sessionKey={e.key} />,
                 shortcut: e.key === activeKey ? "보는 중" : undefined,
                 current: e.key === activeKey,
                 onSelect: () => onActivate(e),
@@ -266,7 +263,7 @@ export function PaneTabStrip({
               title={canSplit ? `${splitHint || PANE_TERMS.splitBeside} (${shortcutLabel("\\")})` : "옆에 열 다른 세션이 없습니다"}
               disabled={!canSplit}
               onClick={onSplit}
-              className="h-7 px-1.5 inline-flex items-center gap-1 rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer text-[12px] disabled:opacity-35 disabled:cursor-not-allowed"
+              className="touch-hit h-24px pointer-coarse:h-32px px-1.5 inline-flex items-center gap-1 rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer text-12 disabled:opacity-35 disabled:cursor-not-allowed"
             >
               <SquareSplitHorizontal size={14} />
               <span className="hidden @lg/pane:inline">{PANE_TERMS.splitBeside}</span>
@@ -303,7 +300,7 @@ function useSubAgents(forest: SessionForest, root: string): { session: ListedSes
 
 const chipClass = (isSelected: boolean) =>
   cn(
-    "data-[state=open]:border-accent/60 data-[state=open]:bg-panel2 inline-flex items-center gap-1.5 h-6 pointer-coarse:h-8 pl-2 pr-2.5 rounded-full border text-[12px] shrink-0 max-w-[200px] cursor-pointer transition-colors",
+    "data-[state=open]:border-accent/60 data-[state=open]:bg-panel2 touch-hit inline-flex items-center gap-1.5 h-24px pointer-coarse:h-32px pl-2 pr-2.5 rounded-full border text-12 shrink-0 max-w-[200px] cursor-pointer transition-colors",
     focusRing,
     "focus-visible:outline-offset-1",
     isSelected
@@ -341,7 +338,7 @@ function SubAgentChip({
         className={chipClass(selected)}
       >
         {depth > 1 && <CornerDownRight size={11} className="text-faint shrink-0 -mr-0.5" style={{ marginLeft: (depth - 2) * 6 }} />}
-        <TabDot sessionKey={sessionKey} className={DOT_SIZE} />
+        <TabDot sessionKey={sessionKey} />
         <span className="truncate">{title}</span>
         <AsksBadge sessionKey={sessionKey} />
       </button>
@@ -407,12 +404,12 @@ export function SubAgentStrip({
     const { summaries } = useProgressStore.getState();
     const shown = (key: string) => ({ shortcut: selected === key ? "보는 중" : undefined, current: selected === key });
     return [
-      { label: "메인", icon: <StateDot sessionKey={root} className={DOT_SIZE} />, ...shown(""), onSelect: () => onSelect(null) },
+      { label: "메인", icon: <StateDot sessionKey={root} />, ...shown(""), onSelect: () => onSelect(null) },
       ...items.map(({ session: { key }, depth }) => {
         const asks = asksOf(summaries[key] ?? IDLE);
         return {
           label: `${depth > 1 ? "↳ " : ""}${chipTitle(sessionsByKey[key]?.title)}${asks ? ` · 응답 필요 ${asks}` : ""}`,
-          icon: <StateDot sessionKey={key} className={DOT_SIZE} />,
+          icon: <StateDot sessionKey={key} />,
           ...shown(key),
           onSelect: () => onSelect(key),
         };
@@ -422,7 +419,7 @@ export function SubAgentStrip({
   return (
     <div className="flex items-center gap-1.5 flex-1 min-w-0">
       {/* In a narrow pane the list button carries the count. */}
-      <span className="hidden @md/pane:inline-flex items-center gap-1 text-[12px] text-faint shrink-0" title={summary}>
+      <span className="hidden @md/pane:inline-flex items-center gap-1 text-12 text-faint shrink-0" title={summary}>
         <Workflow size={12} aria-hidden />
         <span className="sr-only @3xl/pane:not-sr-only">서브에이전트</span>
         <span className="tabular-nums">{items.length}</span>
@@ -446,7 +443,7 @@ export function SubAgentStrip({
             onKeyDown={onChipKey}
             className={chipClass(!selected)}
           >
-            <TabDot sessionKey={root} className={DOT_SIZE} />
+            <TabDot sessionKey={root} />
             메인
           </button>
         </ContextMenuArea>
@@ -469,14 +466,14 @@ export function SubAgentStrip({
           items={chipMenu(selected)}
           header={selectedName}
           trigger={
-            <button type="button" aria-label={`${selectedName} 대화 메뉴`} className="h-8 w-8 inline-flex items-center justify-center rounded-full text-faint hover:text-text hover:bg-panel2 cursor-pointer">
+            <button type="button" aria-label={`${selectedName} 대화 메뉴`} className="touch-hit size-32px inline-flex items-center justify-center rounded-full text-faint hover:text-text hover:bg-panel2 cursor-pointer">
               <MoreHorizontal size={13} />
             </button>
           }
         />
       </span>
       {/* A narrow pane names the shown conversation and lists the rest. */}
-      <span className="@md/pane:hidden flex-1 min-w-0 truncate text-[12px] text-text" aria-hidden>
+      <span className="@md/pane:hidden flex-1 min-w-0 truncate text-12 text-text" aria-hidden>
         {selectedName}
       </span>
       <OverflowList

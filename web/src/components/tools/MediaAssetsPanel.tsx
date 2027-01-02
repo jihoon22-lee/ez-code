@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Download, Film, FileText, Image as ImageIcon, Music, RefreshCw, X } from "lucide-react";
+import { Download, Film, FileText, Image as ImageIcon, Music, RefreshCw } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import type { SessionAssetItem } from "../../lib/types";
 import { cn } from "../../lib/utils";
 import { streamBus } from "../../store/app-store";
-import { useCover } from "../../ui/covers";
-import { Badge, Button, EmptyState } from "../../ui/primitives";
+import { DialogActions, Modal } from "../../ui/dialog";
+import { FormError } from "../../ui/form";
+import { Badge, Button, EmptyState, IconButton } from "../../ui/primitives";
+import { segment } from "../../ui/segment";
 
 type FilterKind = "all" | "image" | "video" | "audio" | "document";
 
@@ -31,7 +33,6 @@ export function MediaAssetsPanel({ sessionKey, storageScope = "" }: { sessionKey
   const [error, setError] = useState("");
   const [filter, setFilter] = useState<FilterKind>("all");
   const [preview, setPreview] = useState<SessionAssetItem | null>(null);
-  useCover(Boolean(preview?.contentUrl), () => setPreview(null));
 
   const pending = useRef<AbortController | null>(null);
   const [next, setNext] = useState("");
@@ -89,18 +90,6 @@ export function MediaAssetsPanel({ sessionKey, storageScope = "" }: { sessionKey
     });
   }, [sessionKey, load]);
 
-  useEffect(() => {
-    if (!preview) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setPreview(null);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [preview]);
-
   const filtered = useMemo(() => {
     if (filter === "all") return assets;
     return assets.filter((a) => a.type === filter);
@@ -121,7 +110,7 @@ export function MediaAssetsPanel({ sessionKey, storageScope = "" }: { sessionKey
   return (
     <div className="flex h-full flex-col">
       <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
-        <div className="flex flex-wrap gap-1" role="tablist" aria-label="미디어 분류">
+        <div className="flex flex-wrap gap-1 touch:gap-y-[12px]" role="tablist" aria-label="미디어 분류">
           {FILTERS.map((f) => (
             <button
               key={f.id}
@@ -129,24 +118,21 @@ export function MediaAssetsPanel({ sessionKey, storageScope = "" }: { sessionKey
               role="tab"
               aria-selected={filter === f.id}
               onClick={() => setFilter(f.id)}
-              className={cn(
-                "rounded-md px-2 py-1 text-[12px] font-medium transition-colors cursor-pointer",
-                filter === f.id ? "bg-panel text-text border border-border2" : "text-dim hover:text-text hover:bg-panel2",
-              )}
+              className={segment(filter === f.id)}
             >
               {f.label}
             </button>
           ))}
         </div>
-        <Button size="xs" variant="ghost" onClick={() => void load()} disabled={loading} aria-label="미디어 새로고침">
+        <IconButton size="bar" onClick={() => void load()} disabled={loading} aria-label="미디어 새로고침">
           <RefreshCw size={12} className={cn(loading && "animate-spin")} />
-        </Button>
+        </IconButton>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
         {error && (
-          <div className="mb-2 rounded-md border border-danger/30 bg-danger/10 px-2.5 py-2 text-[12px] text-danger" role="alert">
-            {error}
+          <div className="mb-2">
+            <FormError>{error}</FormError>
           </div>
         )}
         {!supported && !loading && !error && (
@@ -197,20 +183,20 @@ export function MediaAssetsPanel({ sessionKey, storageScope = "" }: { sessionKey
                         <div className="h-1.5 w-full overflow-hidden rounded-full bg-panel3">
                           <div className="h-full bg-accent transition-all" style={{ width: `${Math.min(100, Math.max(0, asset.progress))}%` }} />
                         </div>
-                        <span className="mt-0.5 block text-[12px] text-dim">{Math.round(asset.progress)}%</span>
+                        <span className="mt-0.5 block text-12 text-dim">{Math.round(asset.progress)}%</span>
                       </div>
                     )}
                   </button>
-                  <div className="p-2 flex flex-col gap-1">
+                  <div className="p-2 touch:pt-[10px] flex flex-col gap-1">
                     <div className="flex items-center justify-between gap-1">
-                      <span className="truncate text-[12px] font-medium text-text" title={title}>
+                      <span className="truncate text-12 font-medium text-text" title={title}>
                         {title}
                       </span>
                       {asset.contentUrl && (
                         <a
                           href={asset.contentUrl}
                           download={title}
-                          className="text-dim hover:text-text shrink-0"
+                          className="touch-hit inline-flex size-24px shrink-0 items-center justify-center rounded text-dim hover:bg-panel2 hover:text-text"
                           aria-label={`${title} 다운로드`}
                         >
                           <Download size={12} />
@@ -218,10 +204,10 @@ export function MediaAssetsPanel({ sessionKey, storageScope = "" }: { sessionKey
                       )}
                     </div>
                     {asset.unavailableReason && (
-                      <p className="break-words text-[12px] text-dim">{asset.unavailableReason}</p>
+                      <p className="break-words text-12 text-dim">{asset.unavailableReason}</p>
                     )}
-                    <div className="flex flex-wrap items-center gap-1 text-[12px] text-faint">
-                      <Badge className="text-[12px]">{asset.type}</Badge>
+                    <div className="flex flex-wrap items-center gap-1 text-12 text-faint">
+                      <Badge>{FILTERS.find((f) => f.id === asset.type)?.label ?? asset.type}</Badge>
                       {dims && <span>{dims}</span>}
                       {size && <span>{size}</span>}
                     </div>
@@ -238,47 +224,40 @@ export function MediaAssetsPanel({ sessionKey, storageScope = "" }: { sessionKey
         )}
       </div>
 
-      {preview && preview.contentUrl && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="미디어 미리보기"
-          onClick={() => setPreview(null)}
+      {preview?.contentUrl && (
+        <Modal
+          open
+          onOpenChange={(open) => { if (!open) setPreview(null); }}
+          title={preview.name || preview.id}
+          className={preview.type === "audio" ? undefined : "max-w-[960px]"}
         >
-          <div className="relative max-h-[90vh] max-w-[90vw] rounded-xl border border-border bg-panel p-3 shadow-xl" onClick={(e) => e.stopPropagation()}>
-            <div className="mb-2 flex items-center justify-between gap-3">
-              <span className="truncate text-[13px] font-medium text-text">{preview.name || preview.id}</span>
-              <div className="flex items-center gap-2">
-                <a
-                  href={preview.contentUrl}
-                  download={preview.name || preview.id}
-                  className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-[12px] text-dim hover:text-text"
-                >
-                  <Download size={12} /> 다운로드
-                </a>
-                <button type="button" onClick={() => setPreview(null)} className="text-dim hover:text-text cursor-pointer" aria-label="미리보기 닫기">
-                  <X size={16} />
-                </button>
-              </div>
-            </div>
+          <div className="mb-4 flex justify-center">
             {preview.type === "image" ? (
-              <img src={preview.contentUrl} onError={() => unavailable(preview.id)} alt={preview.name || preview.id} className="max-h-[75vh] max-w-[82vw] rounded object-contain" />
+              <img src={preview.contentUrl} onError={() => unavailable(preview.id)} alt={preview.name || preview.id} className="max-h-[65dvh] max-w-full rounded object-contain" />
             ) : preview.type === "video" ? (
-              <video src={preview.contentUrl} onError={() => unavailable(preview.id)} controls className="max-h-[75vh] max-w-[82vw] rounded" />
+              <video src={preview.contentUrl} onError={() => unavailable(preview.id)} controls className="max-h-[65dvh] max-w-full rounded" />
             ) : preview.type === "audio" ? (
-              <audio src={preview.contentUrl} onError={() => unavailable(preview.id)} controls className="w-80 max-w-[80vw]" />
+              <audio src={preview.contentUrl} onError={() => unavailable(preview.id)} controls className="w-full" />
             ) : (
               <iframe
                 src={preview.contentUrl}
                 sandbox=""
                 referrerPolicy="no-referrer"
                 title={preview.name || preview.id}
-                className="h-[70vh] w-[75vw] rounded border border-border bg-white"
+                className="h-[65dvh] w-full rounded border border-border bg-white"
               />
             )}
           </div>
-        </div>
+          <DialogActions>
+            <a
+              href={preview.contentUrl}
+              download={preview.name || preview.id}
+              className="touch-hit inline-flex h-32px items-center gap-1.5 rounded-md border border-border bg-panel2 px-3 text-13 font-medium text-text hover:bg-panel3"
+            >
+              <Download size={14} aria-hidden /> 다운로드
+            </a>
+          </DialogActions>
+        </Modal>
       )}
     </div>
   );

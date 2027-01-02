@@ -13,19 +13,19 @@ function Face({ task, place }: { task: ListedTask; place: string }) {
   const session = isOpen(task) ? assignedSession(task)?.target : undefined;
   return (
     <>
-      <span className="flex items-center gap-2 pr-6 h-5 text-[12px]">
+      <span className="flex items-center gap-2 pr-6 h-5 text-12">
         <span className="text-faint tabular-nums">#{task.number}</span>
         <PriorityMark priority={task.priority} />
         <DueLabel task={task} className="ml-auto" />
       </span>
-      <span title={task.title} className={cn("text-[13px] leading-[1.45] line-clamp-3 break-words", isOpen(task) ? "text-text font-medium" : "text-dim")}>
+      <span title={task.title} className={cn("text-13 leading-[1.45] line-clamp-3 break-words", isOpen(task) ? "text-text font-medium" : "text-dim")}>
         {task.title}
       </span>
-      <span className="flex items-center gap-2.5 min-w-0 text-[12px] text-dim empty:hidden">
+      <span className="flex items-center gap-2.5 min-w-0 text-12 text-dim empty:hidden">
         <CriteriaCount task={task} />
         {place && <span className="truncate">{place}</span>}
       </span>
-      {session && <SessionLine sessionKey={session} className="text-[12px]" />}
+      {session && <SessionLine sessionKey={session} className="text-12" />}
     </>
   );
 }
@@ -60,7 +60,7 @@ export const BoardCard = memo(
           <TaskMenuButton task={task} />
         </span>
         {task.status === "proposed" && (
-          <div className="flex gap-1 px-2 pb-2">
+          <div className="flex gap-1 px-2 pb-2 touch:pt-[6px]">
             <ProposalAnswer task={task} />
           </div>
         )}

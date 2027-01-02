@@ -1,6 +1,8 @@
 import { forwardRef, type MouseEvent, type ReactNode } from "react";
 import { Check, ClipboardCopy, FileDown, ListChecks, Type } from "lucide-react";
 import { cn } from "../lib/utils";
+import { LINK } from "../ui/link";
+import { Button } from "../ui/primitives";
 
 /**
  * A transcript row. It is always rendered so entering or leaving selection
@@ -57,10 +59,10 @@ export function SelectableTurn({
           disabled={!selectable}
           onClick={(e) => onToggle(turnKey, e.shiftKey)}
           className={cn(
-            "group/check mt-[28px] shrink-0 inline-flex items-center justify-center rounded-md select-none cursor-pointer",
-            "pointer-coarse:mt-[3px] pointer-coarse:-mx-[11px] pointer-coarse:p-[11px]",
+            "group/check mt-[28px] shrink-0 inline-flex items-center justify-center rounded-md select-none",
+            "touch:mt-0 touch:-mx-[14px] touch:p-[14px]",
             "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent",
-            !selectable && "opacity-35 cursor-not-allowed",
+            selectable ? "cursor-pointer" : "opacity-35 cursor-not-allowed",
           )}
         >
           <span
@@ -77,9 +79,6 @@ export function SelectableTurn({
     </div>
   );
 }
-
-const barButton =
-  "inline-flex items-center justify-center gap-1.5 h-7 pointer-coarse:h-[38px] px-2.5 rounded-md text-12 font-medium whitespace-nowrap cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed";
 
 /**
  * Bar of selection mode ("메시지 선택"): the count, what to do with the
@@ -108,65 +107,43 @@ export const SelectionBar = forwardRef<HTMLDivElement, {
         aria-label="메시지 선택"
         data-selection-bar
         tabIndex={-1}
-        className="flex flex-col gap-1 pointer-coarse:gap-2 px-1.5 py-1 rounded-xl bg-panel border border-border2 shadow-lg select-none outline-none"
+        className="flex flex-col gap-1 touch:gap-[12px] px-1.5 py-1 touch:pt-1.5 touch:pb-[8px] rounded-xl bg-panel border border-border2 shadow-lg select-none outline-none"
       >
-        <div className="flex flex-wrap items-center gap-1 pointer-coarse:gap-2">
-          <div className="flex items-center gap-1 pointer-coarse:gap-2 min-w-0 mr-auto">
+        <div className="flex flex-wrap items-center gap-1 touch:gap-y-[12px]">
+          <div className="flex items-center gap-1 min-w-0 mr-auto">
             <span className="pl-1.5 text-12 text-text tabular-nums whitespace-nowrap min-w-[6.5em]" data-selection-count>
               {none ? "메시지를 선택하세요" : <><span className="font-semibold">{count}</span>개 선택</>}
             </span>
-            <button
-              type="button"
-              onClick={onSelectAll}
-              disabled={all || total === 0}
-              aria-label="불러온 메시지 모두 선택"
-              className={cn(barButton, "px-2 text-dim hover:text-text hover:bg-panel2")}
-            >
+            <Button size="24" variant="ghost" onClick={onSelectAll} disabled={all || total === 0} aria-label="불러온 메시지 모두 선택">
               <ListChecks size={14} />
               <span className="@md/pane:hidden">모두 선택</span>
               <span className="hidden @md/pane:inline">불러온 메시지 모두 선택</span>
-            </button>
+            </Button>
           </div>
-          <div className="flex items-center gap-1 pointer-coarse:gap-2 w-full @lg/pane:w-auto">
-            <button
-              type="button"
-              onClick={onCopy}
-              disabled={none}
-              title="Markdown으로 복사"
-              className={cn(barButton, "flex-1 @lg/pane:flex-none bg-accent text-accent-fg hover:bg-accent/90")}
-            >
+          <div className="flex items-center gap-1 w-full @lg/pane:w-auto">
+            <Button size="24" variant="primary" onClick={onCopy} disabled={none} title="Markdown으로 복사" className="flex-1 @lg/pane:flex-none">
               <ClipboardCopy size={13} />
               복사
-            </button>
-            <button type="button" onClick={onCopyText} disabled={none} title="서식 없이 텍스트로 복사" className={cn(barButton, "flex-1 @lg/pane:flex-none text-text hover:bg-panel2")}>
+            </Button>
+            <Button size="24" variant="ghost" onClick={onCopyText} disabled={none} title="서식 없이 텍스트로 복사" className="flex-1 @lg/pane:flex-none">
               <Type size={13} />
               텍스트로 복사
-            </button>
-            <button type="button" onClick={onExport} disabled={none} title="Markdown 파일로 저장" className={cn(barButton, "flex-1 @lg/pane:flex-none text-text hover:bg-panel2")}>
+            </Button>
+            <Button size="24" variant="ghost" onClick={onExport} disabled={none} title="Markdown 파일로 저장" className="flex-1 @lg/pane:flex-none">
               <FileDown size={13} />
               파일로 저장
-            </button>
+            </Button>
             <span className="w-px h-4 bg-border mx-0.5" aria-hidden />
-            <button
-              type="button"
-              onClick={onDone}
-              title="메시지 선택 끝내기 (Esc)"
-              data-selection-done
-              className={cn(barButton, "text-dim hover:text-text hover:bg-panel2")}
-            >
+            <Button size="24" variant="ghost" onClick={onDone} title="메시지 선택 끝내기 (Esc)" data-selection-done>
               완료
-            </button>
+            </Button>
           </div>
         </div>
         {partial && (
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1.5 pb-0.5 text-12 text-dim" data-selection-partial>
             <span>이전 메시지는 불러온 만큼만 포함됩니다.</span>
             {onCopyWhole && (
-              <button
-                type="button"
-                onClick={onCopyWhole}
-                className="inline-flex items-center h-6 pointer-coarse:h-[38px] px-1.5 -mx-1.5 rounded text-accent hover:underline cursor-pointer"
-              >
+              <button type="button" onClick={onCopyWhole} className={LINK}>
                 대화 전체 복사
               </button>
             )}

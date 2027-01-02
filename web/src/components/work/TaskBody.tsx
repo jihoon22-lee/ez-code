@@ -35,14 +35,14 @@ export function TaskBody({ task, editor, project }: { task: Task; editor: TaskEd
       title="내용"
       extra={
         task.body && (
-          <Button size="xs" variant="ghost" className="touch-hit" onClick={() => setFrom(task.body)}>
+          <Button size="24" variant="ghost" onClick={() => setFrom(task.body)}>
             <Pencil size={12} aria-hidden /> 편집
           </Button>
         )
       }
     >
       {task.body ? (
-        <MarkdownChunk text={task.body} workspaceId={workspace} className="text-[13px] break-words" />
+        <MarkdownChunk text={task.body} workspaceId={workspace} className="text-13 break-words" />
       ) : (
         <Button onClick={() => setFrom("")}>내용 쓰기</Button>
       )}
@@ -95,18 +95,18 @@ function Writing({ task, editor, draft: key, from, onClose }: { task: Task; edit
               e.preventDefault();
               void save(from);
             }}
-            className="min-h-36 border-border focus:border-accent bg-bg px-2.5 py-2 text-[13px] leading-relaxed"
+            className="min-h-36 border-border focus:border-accent bg-bg px-2.5 py-2 text-13 leading-relaxed"
           />
-          {task.body !== from && !busy && <p className="text-[12.5px] text-warning">쓰는 동안 다른 곳에서 내용이 바뀌었습니다. 저장을 누르면 두 글을 보고 고를 수 있습니다.</p>}
+          {task.body !== from && !busy && <p className="text-13 text-warning">쓰는 동안 다른 곳에서 내용이 바뀌었습니다. 저장을 누르면 두 글을 보고 고를 수 있습니다.</p>}
           {failed?.problem && <Trouble text={failed.problem} />}
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 touch:gap-y-[12px]">
             <Button variant="primary" disabled={busy} onClick={() => void save(from)}>
               {busy ? "저장하는 중…" : "저장"}
             </Button>
             <Button variant="ghost" disabled={busy} onClick={() => (changed ? setAsking(true) : giveUp())}>
               취소
             </Button>
-            {changed && !busy && <span className="text-[12px] text-faint">저장하지 않은 글은 이 탭에 보관합니다.</span>}
+            {changed && !busy && <span className="text-12 text-faint">저장하지 않은 글은 이 탭에 보관합니다.</span>}
           </div>
         </>
       )}

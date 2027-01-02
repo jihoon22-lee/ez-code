@@ -1,12 +1,20 @@
-import { BellRing, Check, Pencil, Send, Trash2, X } from "lucide-react";
-import { useEffect, useId, useState, useSyncExternalStore } from "react";
+// Settings › 알림 › Web Push (`push-v1`, which the Gateway requires of its
+// Daemon): this browser's own switch, and what the Daemon keeps for all of
+// them. Opening it only reads; nothing is registered until the switch is on.
+import { Check, Pencil, Send, Trash2, X } from "lucide-react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { MAX_DEVICE_LABEL, PUSH_EVENTS, pushServiceHost, type PushDevice, type PushEventKind } from "../../lib/push";
-import { pushController, type PushBusy, type PushController, type PushSnapshot } from "../../lib/push-controller";
+import { pushController, type PushBusy, type PushController } from "../../lib/push-controller";
+import { useT } from "../../lib/use-t";
 import { cn } from "../../lib/utils";
 import { Badge, Button, IconButton, Input } from "../../ui/primitives";
 import { When } from "../diagnostics/parts";
+import { SavedText } from "./SavedText";
+import { Group, Row, SwitchRow, UnreadRow } from "./SettingsFrame";
 
-export const PUSH_SECTION_TITLE = "푸시 알림 (이 기기)";
+export const PUSH_TITLE = "푸시 알림";
+export const DEVICES_TITLE = "등록된 기기";
+export const CONTACT_TITLE = "푸시 서비스에 알릴 연락처";
 export const PUSH_SWITCH_LABEL = "이 기기로 푸시 알림 받기";
 export const PUSH_DESCRIPTION =
   "ez-code 창을 닫아 두어도 응답 필요·실행 완료·실행 실패·Provider 중단을 이 기기의 알림으로 받습니다. 알림은 암호화된 채로 브라우저 회사의 푸시 서비스를 거쳐 옵니다.";
@@ -23,45 +31,26 @@ const PROGRESS: Record<Exclude<PushBusy, "">, string> = {
   contact: "저장하는 중…",
 };
 
-/**
- * Settings › 푸시 알림 (Web Push, `push-v1`, which the Gateway requires of its
- * Daemon). Opening it only reads; nothing is registered until the switch is
- * turned on.
- */
 export function PushSection({ controller = pushController }: { controller?: PushController }) {
+  const { t } = useT();
   // The server snapshot is the current one too: a static render (the tests) shows what the controller holds.
   const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   useEffect(() => {
     void controller.load();
   }, [controller]);
-  return (
-    <section aria-label={PUSH_SECTION_TITLE} className="space-y-2">
-      <h3 className="flex items-center gap-1.5 text-[12px] font-semibold text-dim">
-        <BellRing size={13} /> {PUSH_SECTION_TITLE}
-      </h3>
-      <div className="p-3 rounded-lg bg-panel2/70 border border-border space-y-3">
-        <PushBody snap={snap} controller={controller} />
-      </div>
-    </section>
-  );
-}
 
-function PushBody({ snap, controller }: { snap: PushSnapshot; controller: PushController }) {
-  const switchLabel = useId();
-  if (snap.unavailable) {
-    return <p className="text-[12px] leading-relaxed text-dim">{snap.unavailable.message}</p>;
-  }
-  if (!snap.loaded) {
-    return <p className="text-[12px] text-faint">푸시 알림 설정을 불러오는 중…</p>;
-  }
-  if (snap.loadError) {
+  const browser = t("settings.holds.browser");
+  if (snap.unavailable || !snap.loaded || snap.loadError) {
     return (
-      <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-danger/30 bg-danger/10 px-2.5 py-2 text-[12px] text-danger">
-        <span className="min-w-0 break-words">푸시 알림 설정을 읽지 못했습니다. {snap.loadError}</span>
-        <Button size="xs" variant="secondary" onClick={() => void controller.load()}>
-          다시 시도
-        </Button>
-      </div>
+      <Group title={PUSH_TITLE} holds={browser}>
+        {snap.unavailable ? (
+          <Row detail={snap.unavailable.message} />
+        ) : !snap.loaded ? (
+          <Row detail="푸시 알림 설정을 불러오는 중…" />
+        ) : (
+          <UnreadRow text={`푸시 알림 설정을 읽지 못했습니다. ${snap.loadError}`} onRetry={() => void controller.load()} />
+        )}
+      </Group>
     );
   }
 
@@ -72,66 +61,52 @@ function PushBody({ snap, controller }: { snap: PushSnapshot; controller: PushCo
   const devices = [...snap.devices].sort((a, b) => Number(b.id === snap.current) - Number(a.id === snap.current));
   return (
     <>
-      <div className="flex items-start justify-between gap-3">
-        <span className="flex flex-col">
-          <span id={switchLabel} className="text-[13px] font-medium text-text">
-            {PUSH_SWITCH_LABEL}
-          </span>
-          <span className="text-[12px] text-dim mt-0.5">{PUSH_DESCRIPTION}</span>
-        </span>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={on}
-          aria-labelledby={switchLabel}
+      <Group title={PUSH_TITLE} holds={browser}>
+        <SwitchRow
+          checked={on}
           disabled={busy}
-          onClick={() => void (on ? controller.disable() : controller.enable())}
-          className={cn(
-            "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer mt-0.5 disabled:cursor-not-allowed disabled:opacity-50",
-            on ? "bg-accent border-accent" : "bg-panel3 border-border2",
-          )}
-        >
-          <span className={cn("inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform", on ? "translate-x-4" : "translate-x-0.5")} />
-        </button>
-      </div>
+          onChange={() => void (on ? controller.disable() : controller.enable())}
+          label={PUSH_SWITCH_LABEL}
+          description={PUSH_DESCRIPTION}
+        />
+        {on && snap.staleKey && (
+          <p className="px-3.5 py-2.5 text-12 text-warning">
+            Daemon의 푸시 키가 바뀌어 이 기기로는 알림이 가지 않습니다. 껐다가 다시 켜세요.
+          </p>
+        )}
+        {(busy || snap.notice) && (
+          <p role="status" className={cn("px-3.5 py-2.5 text-12", busy ? "text-dim" : "text-success")}>
+            {busy ? PROGRESS[snap.busy as Exclude<PushBusy, "">] : snap.notice}
+          </p>
+        )}
+        {snap.error && <p role="alert" className="px-3.5 py-2.5 text-12 text-danger [overflow-wrap:anywhere]">{snap.error}</p>}
+      </Group>
 
-      {on && snap.staleKey && (
-        <p className="rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-[12px] text-warning break-words">
-          Daemon의 푸시 키가 바뀌어 이 기기로는 알림이 가지 않습니다. 껐다가 다시 켜세요.
-        </p>
-      )}
-      {busy ? (
-        <p role="status" className="text-[12px] text-dim">
-          {PROGRESS[snap.busy as Exclude<PushBusy, "">]}
-        </p>
-      ) : snap.notice ? (
-        <p role="status" className="text-[12px] text-success break-words">
-          {snap.notice}
-        </p>
-      ) : null}
-      {snap.error && (
-        <p role="alert" className="rounded-md border border-danger/30 bg-danger/10 px-2.5 py-2 text-[12px] text-danger break-words">
-          {snap.error}
-        </p>
-      )}
-
-      <div className="space-y-1.5 pt-2 border-t border-border/70">
-        <div className="flex items-baseline justify-between gap-2">
-          <span className="text-[12px] font-medium text-dim">등록된 기기</span>
-          <span className="text-[12px] text-faint tabular-nums">{devices.length}대</span>
-        </div>
-        {devices.length === 0 ? (
-          <p className="text-[12px] text-faint">푸시 알림을 켠 기기가 없습니다.</p>
-        ) : (
-          <ul aria-label="등록된 기기" className="rounded-lg border border-border divide-y divide-border bg-panel">
+      {devices.length > 0 && (
+        <Group title={DEVICES_TITLE} holds={t("settings.holds.all")} action={<span className="text-12 text-dim tabular-nums">{devices.length}대</span>}>
+          <ul aria-label={DEVICES_TITLE} className="divide-y divide-border">
             {devices.map((device) => (
               <DeviceRow key={device.id} device={device} current={device.id === snap.current} busy={busy} now={now} controller={controller} />
             ))}
           </ul>
-        )}
-      </div>
+        </Group>
+      )}
 
-      {snap.publicKey !== "" && <ContactField contact={snap.contact} busy={busy} controller={controller} />}
+      {snap.publicKey !== "" && (
+        <Group title={CONTACT_TITLE} holds={t("settings.holds.all")} note={CONTACT_HELP}>
+          <div className="px-3.5 py-3">
+            <SavedText
+              aria-label={CONTACT_TITLE}
+              value={snap.contact}
+              save={(text) => controller.saveContact(text)}
+              busy={busy}
+              placeholder="mailto:you@example.com"
+              inputMode="url"
+              className="font-mono"
+            />
+          </div>
+        </Group>
+      )}
     </>
   );
 }
@@ -164,12 +139,12 @@ function DeviceRow({
   }
 
   return (
-    <li aria-label={name} aria-current={current ? "true" : undefined} className="px-3 py-2 space-y-1.5 text-[12px]">
+    <li aria-label={name} aria-current={current ? "true" : undefined} className="space-y-2 px-3.5 py-3 text-12">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           {editing !== null ? (
             <form
-              className="flex items-center gap-1"
+              className="flex items-center gap-3"
               onSubmit={(e) => {
                 e.preventDefault();
                 void saveName();
@@ -182,30 +157,29 @@ function DeviceRow({
                 autoFocus
                 autoComplete="off"
                 spellCheck={false}
-                disabled={busy}
+                readOnly={busy}
                 onChange={(e) => setEditing(e.target.value)}
-                className="h-7 text-[12.5px]"
               />
-              <IconButton type="submit" aria-label="이름 저장" title="이름 저장" disabled={busy} className="h-7 w-7">
+              <IconButton type="submit" aria-label="이름 저장" title="이름 저장" disabled={busy}>
                 <Check size={14} />
               </IconButton>
-              <IconButton aria-label="이름 바꾸기 취소" title="취소" onClick={() => setEditing(null)} className="h-7 w-7">
+              <IconButton aria-label="이름 바꾸기 취소" title="취소" onClick={() => setEditing(null)}>
                 <X size={14} />
               </IconButton>
             </form>
           ) : (
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="font-medium text-text truncate">{name}</span>
-              {current && <Badge className="text-accent border-accent/40 bg-accent/10">이 기기</Badge>}
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate text-13 font-medium text-text">{name}</span>
+              {current && <Badge>이 기기</Badge>}
             </div>
           )}
-          <div className="mt-0.5 text-[12px] text-faint truncate" title={device.origin}>
+          <div className="mt-0.5 truncate text-dim" title={device.origin}>
             {pushServiceHost(device.origin)}
           </div>
         </div>
         {editing === null && (
-          <div className="flex items-center shrink-0 -mr-1">
-            <IconButton aria-label="이름 바꾸기" title="이름 바꾸기" disabled={busy} onClick={() => setEditing(device.label)} className="h-7 w-7">
+          <div className="-mr-1 flex shrink-0 items-center gap-3">
+            <IconButton aria-label="이름 바꾸기" title="이름 바꾸기" disabled={busy} onClick={() => setEditing(device.label)}>
               <Pencil size={13} />
             </IconButton>
             <IconButton
@@ -213,7 +187,7 @@ function DeviceRow({
               title={current ? "이 기기의 푸시 알림 끄기" : "목록에서 삭제"}
               disabled={busy}
               onClick={() => void controller.remove(device.id)}
-              className="h-7 w-7 hover:text-danger hover:bg-danger/10"
+              danger
             >
               <Trash2 size={13} />
             </IconButton>
@@ -221,79 +195,41 @@ function DeviceRow({
         )}
       </div>
 
-      <div role="group" aria-label="알릴 일" className="flex flex-wrap gap-x-3.5 gap-y-1.5">
+      <div role="group" aria-label="알릴 일" className="flex flex-wrap gap-x-4 gap-y-1">
         {PUSH_EVENTS.map(({ kind, label }) => (
-          <label key={kind} className={cn("inline-flex items-center gap-1.5", busy ? "cursor-not-allowed opacity-60" : "cursor-pointer")}>
+          <label key={kind} className={cn("inline-flex min-h-24px touch:min-h-[44px] items-center gap-1.5", busy ? "cursor-not-allowed opacity-60" : "cursor-pointer")}>
             <input
               type="checkbox"
               checked={device.events.includes(kind)}
               disabled={busy}
               onChange={(e) => void controller.setEvents(device.id, toggled(device.events, kind, e.target.checked))}
-              className="h-3.5 w-3.5 accent-accent cursor-pointer disabled:cursor-not-allowed"
+              className="size-[14px] cursor-pointer accent-accent disabled:cursor-not-allowed"
             />
             <span className="text-text">{label}</span>
           </label>
         ))}
       </div>
 
-      <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-1">
-        <dl className="min-w-0 space-y-0.5 text-[12px]">
+      <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-2">
+        <dl className="min-w-0 space-y-0.5">
           <div className="flex gap-1.5">
-            <dt className="shrink-0 text-faint">마지막 성공</dt>
+            <dt className="shrink-0 text-dim">마지막 성공</dt>
             <dd className="text-dim">{device.lastSuccess > 0 ? <When at={device.lastSuccess} now={now} /> : "없음"}</dd>
           </div>
           {device.lastFailure > 0 && (
             <div className="flex gap-1.5">
-              <dt className="shrink-0 text-faint">마지막 실패</dt>
-              <dd className={cn("min-w-0 break-words", failing ? "text-danger" : "text-dim")}>
+              <dt className="shrink-0 text-dim">마지막 실패</dt>
+              <dd className={cn("min-w-0 [overflow-wrap:anywhere]", failing ? "text-danger" : "text-dim")}>
                 <When at={device.lastFailure} now={now} />
                 {device.failure && <span> · {device.failure}</span>}
               </dd>
             </div>
           )}
         </dl>
-        <Button size="xs" variant="secondary" disabled={busy} onClick={() => void controller.test(device.id)}>
+        <Button size="24" disabled={busy} onClick={() => void controller.test(device.id)}>
           <Send size={12} /> 시험 알림 보내기
         </Button>
       </div>
     </li>
-  );
-}
-
-function ContactField({ contact, busy, controller }: { contact: string; busy: boolean; controller: PushController }) {
-  const id = useId();
-  // What is being typed; null while the field shows the stored contact.
-  const [draft, setDraft] = useState<string | null>(null);
-  const value = draft ?? contact;
-  const changed = draft !== null && draft.trim() !== contact;
-  return (
-    <div className="space-y-1 pt-2 border-t border-border/70">
-      <label htmlFor={id} className="text-[12px] font-medium text-dim">
-        연락처 (선택)
-      </label>
-      <form
-        className="flex items-center gap-1.5"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void controller.saveContact(value).then((saved) => saved && setDraft(null));
-        }}
-      >
-        <Input
-          id={id}
-          value={value}
-          onChange={(e) => setDraft(e.target.value)}
-          placeholder="mailto:you@example.com"
-          inputMode="url"
-          autoComplete="off"
-          spellCheck={false}
-          disabled={busy}
-          className="font-mono text-[12.5px]"
-        />
-        <Button type="submit" disabled={!changed || busy}>
-          저장
-        </Button>
-      </form>
-      <p className="text-[12px] leading-relaxed text-faint">{CONTACT_HELP}</p>
-    </div>
   );
 }

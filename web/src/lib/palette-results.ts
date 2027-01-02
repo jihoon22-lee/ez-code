@@ -114,7 +114,56 @@ export function paletteWork<T extends Listed<TaskRow>, N extends Listed<NoteRow>
     .slice(0, 8);
 }
 
-export function paletteFilter(value: string, search: string, keywords?: string[]) {
-  if (keywords?.length === 2 && keywords[0] === search.trim()) return Number(keywords[1]);
-  return defaultFilter(value, search);
+/** A row of the palette, as far as it matters for finding it. */
+export interface PaletteText {
+  /** No other row has it. */
+  id: string;
+  label: string;
+  /** What is behind it, in a few words. */
+  about?: string;
+  /** Where it belongs. It is shown, but not searched. */
+  place?: string;
+  /** Other words people look for it by. */
+  words?: string;
+  /** How well it fits, where that was found out already. */
+  score?: number;
+}
+
+export interface PaletteGroup<Row extends PaletteText = PaletteText> {
+  id: string;
+  heading: string;
+  rows: Row[];
+  /** A long list shows its best rows first; the others stand behind everything else, under this heading. */
+  others?: string;
+}
+
+/** So many rows of a long list stand before the other groups. */
+export const BEST_ROWS = 8;
+
+function fits({ label, about, words, score }: PaletteText, q: string): number {
+  if (score !== undefined) return score;
+  if (label.toLowerCase() === q) return 1;
+  // What a row is called counts a little more than what is said about it.
+  return Math.max(defaultFilter(label, q), 0.95 * defaultFilter([label, about, words].filter(Boolean).join(" "), q));
+}
+
+/**
+ * The rows that fit the query, the best first, and the groups by their best
+ * row: what is called just like the query stands on top, whatever arrives
+ * later. Groups and rows that fit equally well stay in the order given.
+ */
+export function rankPalette<Row extends PaletteText>(groups: readonly PaletteGroup<Row>[], query: string): PaletteGroup<Row>[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return groups.filter((g) => g.rows.length > 0);
+  const ranked = groups
+    .map((g) => {
+      const hits = g.rows.map((row) => ({ row, score: fits(row, q) })).filter((h) => h.score > 0).sort((a, b) => b.score - a.score);
+      return { group: g, best: hits[0]?.score ?? 0, rows: hits.map((h) => h.row) };
+    })
+    .filter((g) => g.rows.length > 0)
+    .sort((a, b) => b.best - a.best);
+  return [
+    ...ranked.map(({ group, rows }) => ({ ...group, rows: group.others ? rows.slice(0, BEST_ROWS) : rows })),
+    ...ranked.filter(({ group, rows }) => group.others && rows.length > BEST_ROWS).map(({ group, rows }) => ({ id: `${group.id}-others`, heading: group.others!, rows: rows.slice(BEST_ROWS) })),
+  ];
 }

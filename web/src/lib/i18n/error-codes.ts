@@ -24,8 +24,8 @@ const CATALOG: Record<ResolvedLocale, Partial<Record<ApiErrorCode, ErrorCopy>>> 
       action: { kind: "providers", label: "Provider 관리" },
     },
     "update-draining": {
-      title: "새 작업 일시 중지",
-      detail: "설정에서 일시 중지를 해제한 뒤 다시 시도하세요. 버전 교체를 시작한 경우에는 교체가 끝날 때까지 기다리세요.",
+      title: "지금은 새 실행을 받지 않습니다",
+      detail: "설정에서 ‘새 실행 받지 않기’를 끈 뒤 다시 시도하세요. 버전 교체를 시작한 경우에는 교체가 끝날 때까지 기다리세요.",
       action: { kind: "settings", label: "설정 열기" },
     },
     "update-held": {
@@ -49,11 +49,11 @@ const CATALOG: Record<ResolvedLocale, Partial<Record<ApiErrorCode, ErrorCopy>>> 
     },
     "terminal-directory-missing": {
       title: "터미널 폴더를 찾을 수 없습니다",
-      detail: "선택한 경로가 워크스페이스에서 삭제되었거나 이동했습니다.",
+      detail: "선택한 폴더가 작업 경로에서 삭제되었거나 이동했습니다.",
     },
     "terminal-directory-invalid": {
       title: "허용되지 않은 터미널 경로입니다",
-      detail: "등록된 워크스페이스 안의 폴더만 열 수 있습니다.",
+      detail: "등록한 작업 경로 안의 폴더만 열 수 있습니다.",
     },
     "project-untrusted": {
       title: "프로젝트 설정 확인이 필요합니다",
@@ -73,7 +73,7 @@ const CATALOG: Record<ResolvedLocale, Partial<Record<ApiErrorCode, ErrorCopy>>> 
       detail: "변경 사항을 커밋하거나 정리한 뒤 다시 시도하세요.",
     },
     "project-delete-active": {
-      title: "실행 중인 작업이 있어 등록을 해제할 수 없습니다",
+      title: "실행 중인 세션이 있어 등록을 해제할 수 없습니다",
       detail: "실행 중인 세션이나 응답 대기 요청을 먼저 마무리하세요.",
     },
     "invalid-open-token": {
@@ -102,8 +102,8 @@ const CATALOG: Record<ResolvedLocale, Partial<Record<ApiErrorCode, ErrorCopy>>> 
       action: { kind: "providers", label: "Manage Providers" },
     },
     "update-draining": {
-      title: "New work is paused",
-      detail: "Resume work in Settings. If a release switch has started, wait for it to finish.",
+      title: "New runs are not accepted now",
+      detail: "Accept new runs again in Settings. If a release switch has started, wait for it to finish.",
       action: { kind: "settings", label: "Open Settings" },
     },
     "update-held": {
@@ -151,7 +151,7 @@ const CATALOG: Record<ResolvedLocale, Partial<Record<ApiErrorCode, ErrorCopy>>> 
       detail: "Commit or clean up working tree changes before retrying.",
     },
     "project-delete-active": {
-      title: "Cannot unregister while work is active",
+      title: "Cannot unregister while sessions are running",
       detail: "Finish running sessions or pending approval requests before unregistering this project.",
     },
     "invalid-open-token": {

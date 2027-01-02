@@ -450,7 +450,7 @@ func (c *claudeChat) approval(card *claudeCard, r, payload obj, home string, pat
 		for _, path := range paths {
 			where := ""
 			if c.foreign(path) != "" {
-				where = "다른 Project의 경로"
+				where = "다른 프로젝트의 경로"
 			} else if !claudeWithin(c.dir, path) {
 				where = "세션 폴더 밖의 경로"
 			}
@@ -488,7 +488,7 @@ func (c *claudeChat) approval(card *claudeCard, r, payload obj, home string, pat
 		payload["action"] = "다른 대화 목록 보기"
 		card.on = []any{name}
 		card.add("도구", name)
-		card.add("주의", "이 컴퓨터에서 실행 중인 다른 Claude Code 대화의 이름과 상태를 에이전트에 보여 줍니다. 다른 Project의 대화도 포함됩니다.")
+		card.add("주의", "이 컴퓨터에서 실행 중인 다른 Claude Code 대화의 이름과 상태를 에이전트에 보여 줍니다. 다른 프로젝트의 대화도 포함됩니다.")
 		card.rest(input)
 	case foreign != "" || reads && outside:
 		payload["action"] = "external_directory"

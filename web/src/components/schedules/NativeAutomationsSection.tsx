@@ -5,7 +5,7 @@ import type { Project, Provider, Session } from "../../lib/types";
 import { workspaceLabel } from "../../lib/utils";
 import { toast } from "../../store/toast-store";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
-import { Modal } from "../../ui/dialog";
+import { DialogActions, Modal } from "../../ui/dialog";
 import { Badge, Button, EmptyState, IconButton, Input, Select } from "../../ui/primitives";
 
 export interface NativeAutomationAction {
@@ -124,7 +124,7 @@ export function NativeAutomationsSection({
             aria-label="Provider 선택"
             value={providerId}
             onChange={(e) => setProviderId(e.target.value)}
-            className="h-8 text-[12px] w-auto min-w-[140px] max-w-full"
+            className="w-auto min-w-[140px] max-w-full"
           >
             {providers.map((p) => (
               <option key={p.id} value={p.id}>
@@ -136,7 +136,7 @@ export function NativeAutomationsSection({
             aria-label="프로젝트 선택"
             value={selectedProject?.id ?? ""}
             onChange={(e) => setProjectId(e.target.value)}
-            className="h-8 text-[12px] w-auto min-w-[140px] max-w-full"
+            className="w-auto min-w-[140px] max-w-full"
           >
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
@@ -146,10 +146,10 @@ export function NativeAutomationsSection({
           </Select>
           {workspaces.length > 1 && (
             <Select
-              aria-label="워크스페이스 선택"
+              aria-label="작업 경로 선택"
               value={workspaceId}
               onChange={(e) => setWorkspaceId(e.target.value)}
-              className="h-8 text-[12px] w-auto min-w-[140px] max-w-full"
+              className="w-auto min-w-[140px] max-w-full"
             >
               {workspaces.map((w) => (
                 <option key={w.id} value={w.id}>
@@ -295,14 +295,13 @@ function WorkspaceAutomations({
 
   return (
     <div className="space-y-3" data-native-automations>
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-panel px-3 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 touch:gap-y-[12px] rounded-xl border border-border bg-panel px-3 py-2.5">
         {selectors}
         <div className="flex items-center gap-1.5 shrink-0">
           <IconButton aria-label="자동화 새로고침" title="새로고침" onClick={() => void reload()}>
             <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
           </IconButton>
           <Button
-            size="sm"
             variant="primary"
             disabled={!supported || loading || !!error || !owners.length}
             onClick={() =>
@@ -323,14 +322,14 @@ function WorkspaceAutomations({
       </div>
 
       {error && (
-        <div role="alert" className="rounded-lg border border-warning/35 bg-warning/10 px-3 py-2 text-[12px] text-warning flex items-center gap-2">
+        <div role="alert" className="rounded-lg border border-warning/35 bg-warning/10 px-3 py-2 text-12 text-warning flex items-center gap-2">
           <AlertTriangle size={14} className="shrink-0" />
           <span className="break-words">{error}</span>
         </div>
       )}
 
       {supported && !error && !loading && !owners.length && (
-        <p className="px-1 text-[12px] text-dim">이 작업 경로에 일반 세션을 만들면 자동화를 추가할 수 있습니다.</p>
+        <p className="px-1 text-12 text-dim">이 작업 경로에 일반 세션을 만들면 자동화를 추가할 수 있습니다.</p>
       )}
       {error ? null : !supported ? (
         <div className="rounded-xl border border-border bg-panel">
@@ -361,28 +360,28 @@ function WorkspaceAutomations({
                 data-automation-id={item.id}
                 className="rounded-xl border border-border bg-panel p-3.5 flex flex-col gap-2"
               >
-                <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="flex flex-wrap items-start justify-between gap-2 touch:gap-y-[12px]">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-[14px] text-text truncate">
+                      <span className="font-semibold text-14 text-text truncate">
                         {item.name || item.title || item.id}
                       </span>
-                      <Badge className={paused ? "text-dim bg-panel2 border-border" : "text-success bg-success/12 border-success/35"}>
+                      <Badge tone={paused ? "neutral" : "ok"}>
                         {item.status === "done" ? "완료" : paused ? "일시 중지" : "활성"}
                       </Badge>
-                      <Badge className="font-mono text-dim bg-panel2 border-border">{act.kind}</Badge>
-                      <span className="text-[12px] font-mono text-faint">{[triggerText, item.trigger?.tz ?? item.tz].filter(Boolean).join(" · ")}</span>
+                      <Badge className="font-mono">{act.kind}</Badge>
+                      <span className="text-12 font-mono text-faint">{[triggerText, item.trigger?.tz ?? item.tz].filter(Boolean).join(" · ")}</span>
                       {item.timeout ? (
-                        <span className="text-[12px] font-mono text-faint">제한 {item.timeout}</span>
+                        <span className="text-12 font-mono text-faint">제한 {item.timeout}</span>
                       ) : null}
                     </div>
                     {act.body && (
-                      <p className="mt-1 text-[12px] font-mono text-dim line-clamp-2 break-all">{act.body}</p>
+                      <p className="mt-1 text-12 font-mono text-dim line-clamp-2 break-all">{act.body}</p>
                     )}
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
                     <Button
-                      size="xs"
+                      size="24"
                       variant="secondary"
                       disabled={busy}
                       onClick={() => void runAction(item, "run")}
@@ -390,7 +389,7 @@ function WorkspaceAutomations({
                       <Zap size={11} /> 실행
                     </Button>
                     <Button
-                      size="xs"
+                      size="24"
                       variant="ghost"
                       disabled={busy}
                       onClick={() => void runAction(item, paused ? "resume" : "pause")}
@@ -399,7 +398,7 @@ function WorkspaceAutomations({
                       {paused ? "재개" : "중지"}
                     </Button>
                     <Button
-                      size="xs"
+                      size="24"
                       variant="ghost"
                       disabled={busy || !!item.action?.to?.subagent || item.trigger?.type === "event"}
                       title={item.action?.to?.subagent || item.trigger?.type === "event" ? "이 작업의 편집은 생성한 세션에서 지원됩니다." : undefined}
@@ -419,9 +418,8 @@ function WorkspaceAutomations({
                       <Pencil size={11} /> 편집
                     </Button>
                     <Button
-                      size="xs"
-                      variant="ghost"
-                      className="hover:text-danger"
+                      size="24"
+                      variant="ghost-danger"
                       disabled={busy}
                       onClick={() => setDeleting(item)}
                     >
@@ -438,13 +436,13 @@ function WorkspaceAutomations({
       <Modal
         open={Boolean(editor)}
         onOpenChange={(open) => { if (!open) setEditor(null); }}
-        title={editor?.mode === "edit" ? "OpenCode 자동화 인라인 편집" : "새 OpenCode 자동화"}
+        title={editor?.mode === "edit" ? "OpenCode 자동화 편집" : "새 OpenCode 자동화"}
         description="선택한 작업 경로와 소유 세션의 권한으로 실행됩니다. 프롬프트를 실행하면 모델 사용료가 발생할 수 있습니다."
       >
         {editor && (
           <form onSubmit={(e) => void saveEditor(e)} className="space-y-3">
             <div>
-              <label className="block text-[12px] font-medium text-dim mb-1" htmlFor="auto-session">소유 세션</label>
+              <label className="block text-12 font-medium text-dim mb-1" htmlFor="auto-session">소유 세션</label>
               <Select id="auto-session" required value={editor.sessionID} disabled={editor.mode === "edit"}
                 onChange={(e) => setEditor({ ...editor, sessionID: e.target.value })}>
                 <option value="">{editor.mode === "edit" ? "소유 세션 없음" : "세션 선택"}</option>
@@ -452,7 +450,7 @@ function WorkspaceAutomations({
               </Select>
             </div>
             <div>
-              <label className="block text-[12px] font-medium text-dim mb-1" htmlFor="auto-name">이름</label>
+              <label className="block text-12 font-medium text-dim mb-1" htmlFor="auto-name">이름</label>
               <Input
                 id="auto-name"
                 value={editor.name}
@@ -464,7 +462,7 @@ function WorkspaceAutomations({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {(editor.mode === "create" || editor.original?.trigger?.type === "cron") && (
                 <div>
-                  <label className="block text-[12px] font-medium text-dim mb-1" htmlFor="auto-cron">Cron 식</label>
+                  <label className="block text-12 font-medium text-dim mb-1" htmlFor="auto-cron">Cron 식</label>
                   <Input
                     id="auto-cron"
                     value={editor.cron}
@@ -475,7 +473,7 @@ function WorkspaceAutomations({
                 </div>
               )}
               {editor.actionType !== "prompt" && <div>
-                <label className="block text-[12px] font-medium text-dim mb-1" htmlFor="auto-timeout">시간 제한 (선택)</label>
+                <label className="block text-12 font-medium text-dim mb-1" htmlFor="auto-timeout">시간 제한 (선택)</label>
                 <Input
                   id="auto-timeout"
                   value={editor.timeout}
@@ -485,7 +483,7 @@ function WorkspaceAutomations({
                 />
               </div>}
               <div>
-                <label className="block text-[12px] font-medium text-dim mb-1" htmlFor="auto-kind">실행 종류</label>
+                <label className="block text-12 font-medium text-dim mb-1" htmlFor="auto-kind">실행 종류</label>
                 <Select
                   id="auto-kind"
                   value={editor.actionType}
@@ -502,7 +500,7 @@ function WorkspaceAutomations({
               </div>
             </div>
             <div>
-              <label className="block text-[12px] font-medium text-dim mb-1" htmlFor="auto-body">실행 내용</label>
+              <label className="block text-12 font-medium text-dim mb-1" htmlFor="auto-body">실행 내용</label>
               <textarea
                 id="auto-body"
                 rows={5}
@@ -515,16 +513,16 @@ function WorkspaceAutomations({
                       ? "// 실행할 코드"
                       : "변경된 테스트를 실행하고 실패 원인을 요약해 주세요."
                 }
-                className="w-full rounded-lg bg-code-bg border border-border px-3 py-2 text-[12px] font-mono text-text outline-none focus:border-accent"
+                className="w-full rounded-lg bg-code-bg border border-border px-3 py-2 text-12 font-mono text-text outline-none focus:border-accent"
                 required
               />
             </div>
-            <div className="flex justify-end gap-2 pt-1">
+            <DialogActions>
               <Button type="button" variant="ghost" onClick={() => setEditor(null)}>취소</Button>
               <Button type="submit" variant="primary" disabled={saving || loading || !supported || !!error || (editor.mode === "create" && !editor.sessionID)}>
                 {saving ? "저장 중…" : editor.mode === "edit" ? "수정 저장" : "만들기"}
               </Button>
-            </div>
+            </DialogActions>
           </form>
         )}
       </Modal>

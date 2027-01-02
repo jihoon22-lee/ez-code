@@ -112,13 +112,12 @@ export function ApprovalCard({ item, inline, hotkeyEnabled = false, onOpenSessio
           onCancel={cancel}
         />
       ) : (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 touch:gap-y-[12px]">
           {answers.map((decision, i) => {
             const asks = needsConfirming(decision);
             return (
               <Button
                 key={decision}
-                size="32"
                 variant={decision === "reject" ? "ghost" : i === 0 ? "primary" : "secondary"}
                 disabled={busy || !waits}
                 // It shows that it does not take a click yet.
@@ -126,7 +125,7 @@ export function ApprovalCard({ item, inline, hotkeyEnabled = false, onOpenSessio
                 aria-keyshortcuts={hotkeyEnabled ? DECISION_KEYS[decision] : undefined}
                 data-always-arm={asks || undefined}
                 title={decision === "always" ? reach : undefined}
-                className="touch-hit aria-disabled:opacity-60"
+                className="aria-disabled:opacity-60"
                 onClick={() => (asks ? setArmed(item.version) : give(decision))}
               >
                 {asks ? `${label(decision)}…` : label(decision)}
@@ -138,7 +137,7 @@ export function ApprovalCard({ item, inline, hotkeyEnabled = false, onOpenSessio
             <ActionMenu
               items={more}
               trigger={
-                <Button size="32" variant="ghost" className="touch-hit ml-auto" aria-label={t("approval.more")}>
+                <Button variant="ghost" className="ml-auto" aria-label={t("approval.more")}>
                   <MoreHorizontal size={16} />
                 </Button>
               }
@@ -152,7 +151,7 @@ export function ApprovalCard({ item, inline, hotkeyEnabled = false, onOpenSessio
 
 /** A line of a card that explains it. */
 export function ApprovalNote({ children }: { children: ReactNode }) {
-  return <p className="text-13 leading-relaxed text-dim break-keep [overflow-wrap:anywhere]">{children}</p>;
+  return <p className="text-13 leading-relaxed text-dim [overflow-wrap:anywhere]">{children}</p>;
 }
 
 /** Why an answer that one would look for is not there. */

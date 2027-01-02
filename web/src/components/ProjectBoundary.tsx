@@ -1,13 +1,13 @@
 // The Project boundary's pieces (lib/project-boundary.ts): the composer's
 // picker of other Workspaces' files and session results, what older versions
-// allowed for one session, and the saved grants in the Project settings and the
-// Provider manager. These use `project-scope-v1`. Project grants also require v2.
+// allowed for one session, and what the Provider manager shows of it. These use
+// `project-scope-v1`. Project grants also require v2. What a Project's settings
+// show is in settings/ProjectPermissions.tsx.
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { FileText, MessageSquare } from "lucide-react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { FileText, MessageSquare, X } from "lucide-react";
 import { MAX_REFERENCES, referenceUsage } from "../lib/prompt-limits";
 import { useRead } from "../lib/use-read";
-import { useT } from "../lib/use-t";
 import { api, ApiError } from "../lib/api";
 import {
   BOUNDARY_TERMS,
@@ -19,21 +19,20 @@ import {
   savedGrantLine,
   savedGrantPath,
   type BoundaryGrants,
-  type SavedGrant,
   type SavedGrants,
 } from "../lib/project-boundary";
-import type { BoundaryCheck, BoundaryGrant, Project, Provider, Session } from "../lib/types";
+import type { BoundaryCheck, BoundaryGrant, Project, Provider, SavedGrant, Session } from "../lib/types";
 import { cn, formatRelativeTime, workspaceLabel } from "../lib/utils";
 import { streamBus, useAppStore } from "../store/app-store";
 import type { ComposerReference } from "../store/composer-memory";
 import { useUI } from "../store/ui-store";
 import { getFocusedSessionKey } from "../store/ui/focused-session";
 import { toast } from "../store/toast-store";
-import { Modal } from "../ui/dialog";
+import { DialogActions, Modal } from "../ui/dialog";
 import { Badge, Button, Input, Select } from "../ui/primitives";
+import { SEGMENTS, segment } from "../ui/segment";
 
-import { ProjectAccess, useProjectAccess } from "./ProjectAccess";
-import { ProjectAutoSwitch } from "./ProjectAuto";
+import { useProjectAccess } from "./use-project-access";
 
 const failure = (err: unknown) => (err instanceof ApiError ? err.message : undefined);
 
@@ -150,7 +149,7 @@ function ReferencePickerModal({
   return (
     <Modal open={open} onOpenChange={onOpenChange} title={BOUNDARY_TERMS.pickerTitle} description={BOUNDARY_TERMS.pickerCrossing}>
       <div className="space-y-3" data-boundary="picker">
-        <div className="flex gap-1" role="tablist">
+        <div className={SEGMENTS} role="tablist">
           {(["files", "sessions"] as const).map((t) => (
             <button
               key={t}
@@ -158,10 +157,7 @@ function ReferencePickerModal({
               role="tab"
               aria-selected={tab === t}
               onClick={() => setTab(t)}
-              className={cn(
-                "inline-flex items-center gap-1 px-2.5 h-7 rounded-md border text-[12px] cursor-pointer",
-                tab === t ? "bg-accent/15 border-accent/45 text-accent font-medium" : "bg-panel2 border-border text-dim hover:text-text",
-              )}
+              className={segment(tab === t)}
             >
               {t === "files" ? <FileText size={12} /> : <MessageSquare size={12} />}
               {t === "files" ? BOUNDARY_TERMS.pickerFiles : BOUNDARY_TERMS.pickerSessions}
@@ -171,11 +167,11 @@ function ReferencePickerModal({
 
         {tab === "files" ? (
           places.length === 0 || !place ? (
-            <div className="text-[12px] text-dim">{BOUNDARY_TERMS.pickerNoWorkspaces}</div>
+            <div className="text-12 text-dim">{BOUNDARY_TERMS.pickerNoWorkspaces}</div>
           ) : (
             <div className="space-y-2">
               <label className="block space-y-1">
-                <span className="text-[12px] font-medium text-dim">{BOUNDARY_TERMS.pickerWorkspace}</span>
+                <span className="text-12 font-medium text-dim">{BOUNDARY_TERMS.pickerWorkspace}</span>
                 <Select value={place.workspace.id} onChange={(e) => setWorkspaceId(e.target.value)} className="w-full">
                   {places.map((x) => (
                     <option key={x.workspace.id} value={x.workspace.id}>
@@ -185,16 +181,16 @@ function ReferencePickerModal({
                   ))}
                 </Select>
               </label>
-              <p className="text-[12px] text-dim">UTF-8 텍스트 파일마다 최대 256 KiB입니다. 다른 프로젝트의 파일 내용은 승인 후 전송할 때 확인합니다.</p>
+              <p className="text-12 text-dim">UTF-8 텍스트 파일마다 최대 256 KiB입니다. 다른 프로젝트의 파일 내용은 승인 후 전송할 때 확인합니다.</p>
               <Input value={term} onChange={(e) => setTerm(e.target.value)} placeholder={BOUNDARY_TERMS.pickerSearch} aria-label={BOUNDARY_TERMS.pickerSearch} />
-              <div className="max-h-64 overflow-y-auto space-y-0.5">
-                {loading ? <p role="status" className="text-[12px] text-dim">파일 목록을 확인하고 있습니다.</p>
-                  : error ? <div role="alert" className="space-y-1 text-[12px] text-danger">
+              <div className="max-h-64 touch:pb-[6px] overflow-y-auto space-y-0.5">
+                {loading ? <p role="status" className="text-12 text-dim">파일 목록을 확인하고 있습니다.</p>
+                  : error ? <div role="alert" className="space-y-1 text-12 text-danger">
                     <p>파일 목록을 불러오지 못했습니다. {failure(error)}</p>
-                    <Button size="xs" onClick={again}>다시 시도</Button>
+                    <Button size="24" onClick={again}>다시 시도</Button>
                   </div>
                   : files.length === 0 && !list?.partial ? (
-                    <div className="text-[12px] text-faint px-1 py-2">{BOUNDARY_TERMS.pickerNoFiles}</div>
+                    <div className="text-12 text-faint px-1 py-2">{BOUNDARY_TERMS.pickerNoFiles}</div>
                   ) : (
                     files.map(({ path, size }) => {
                       const large = size !== undefined && size > 256 * 1024;
@@ -206,7 +202,7 @@ function ReferencePickerModal({
                           {...props}
                           disabled={props.disabled || large}
                           title={path}
-                          className="w-full flex items-center gap-2 text-left px-2 py-1.5 rounded-md text-[12px] aria-pressed:bg-accent/15 aria-pressed:text-accent disabled:opacity-60 disabled:cursor-not-allowed font-mono text-text hover:bg-panel2 cursor-pointer"
+                          className="w-full touch:min-h-[44px] flex items-center gap-2 text-left px-2 py-1.5 rounded-md text-12 aria-pressed:bg-accent/15 aria-pressed:text-accent disabled:opacity-60 disabled:cursor-not-allowed font-mono text-text hover:bg-panel2 cursor-pointer"
                         >
                           <span className="flex-1 truncate">{path}</span>
                           {large && <span className="shrink-0 font-sans text-warning">256 KiB 초과</span>}
@@ -214,27 +210,27 @@ function ReferencePickerModal({
                       );
                     })
                   )}
-                {!loading && !error && list?.partial && <p className="text-[12px] text-warning">목록 일부만 확인했습니다. 파일 이름으로 더 좁혀 보세요.</p>}
+                {!loading && !error && list?.partial && <p className="text-12 text-warning">목록 일부만 확인했습니다. 파일 이름으로 더 좁혀 보세요.</p>}
               </div>
             </div>
           )
         ) : (
           <div className="space-y-2">
-            <p className="text-[12px] text-dim">마지막 답변만 전달합니다. 256 KiB를 초과하면 앞부분과 생략 표시를 보냅니다.</p>
+            <p className="text-12 text-dim">마지막 답변만 전달합니다. 256 KiB를 초과하면 앞부분과 생략 표시를 보냅니다.</p>
             <Input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={BOUNDARY_TERMS.pickerSessionSearch} aria-label={BOUNDARY_TERMS.pickerSessionSearch} />
             <div className="max-h-64 overflow-y-auto space-y-0.5">
               {results.length === 0 ? (
-                <div className="text-[12px] text-faint px-1 py-2">{BOUNDARY_TERMS.pickerNoSessions}</div>
+                <div className="text-12 text-faint px-1 py-2">{BOUNDARY_TERMS.pickerNoSessions}</div>
               ) : (
                 results.map((s) => (
                   <button
                     key={s.key}
                     type="button"
                     {...choice({ kind: "session", value: s.key, workspace: s.workspace, label: `${BOUNDARY_TERMS.sessionResult} · ${s.title || "제목 없는 세션"}` })}
-                    className="w-full flex items-center justify-between gap-2 text-left aria-pressed:bg-accent/15 disabled:opacity-50 px-2 py-1.5 rounded-md text-[12px] hover:bg-panel2 cursor-pointer"
+                    className="w-full touch:min-h-[44px] flex items-center justify-between gap-2 text-left aria-pressed:bg-accent/15 disabled:opacity-50 px-2 py-1.5 rounded-md text-12 hover:bg-panel2 cursor-pointer"
                   >
                     <span className="truncate text-text">{s.title || "제목 없는 세션"}</span>
-                    <span className={cn("shrink-0 text-[12px]", crossing(s.project) ? "text-warning" : "text-faint")}>
+                    <span className={cn("shrink-0 text-12", crossing(s.project) ? "text-warning" : "text-faint")}>
                       {projectName(s.project)}
                     </span>
                   </button>
@@ -243,16 +239,22 @@ function ReferencePickerModal({
             </div>
           </div>
         )}
-        <div className="flex flex-wrap items-center gap-2">
-          {selected.map((r, i) => <button type="button" key={i} className="max-w-full truncate rounded bg-panel2 p-1 text-[12px]" onClick={() => setSelected((prev) => prev.filter((x) => x !== r))}>{r.label ?? r.value} ×</button>)}
-        </div>
-        <div className="flex items-center justify-between gap-2">
-          <span role="status" className="text-[12px] text-dim">{referenceUsage(count, command)}</span>
-          <Button variant="primary" className="shrink-0" disabled={!selected.length || count > MAX_REFERENCES} onClick={() => {
+        {selected.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 touch:gap-y-[12px]">
+            {selected.map((r, i) => (
+              <Button key={i} size="24" className="max-w-full" title="선택에서 빼기" onClick={() => setSelected((prev) => prev.filter((x) => x !== r))}>
+                <span className="truncate">{r.label ?? r.value}</span> <X size={12} aria-hidden className="shrink-0" />
+              </Button>
+            ))}
+          </div>
+        )}
+        <DialogActions>
+          <span role="status" className="mr-auto text-12 text-dim">{referenceUsage(count, command)}</span>
+          <Button variant="primary" disabled={!selected.length || count > MAX_REFERENCES} onClick={() => {
             selected.forEach((ref) => onPick(ref));
             onOpenChange(false);
           }}>선택한 {selected.length}개 추가</Button>
-        </div>
+        </DialogActions>
       </div>
     </Modal>
   );
@@ -295,23 +297,23 @@ export function useSessionGrants(sessionKey: string): { count: number; show: () 
     show: () => setOpen(true),
     dialog: (
       <Modal open={open} onOpenChange={setOpen} title={BOUNDARY_TERMS.grantsTitle} description={BOUNDARY_TERMS.grantsHelp}>
-        <div className="space-y-2" data-boundary="grant-list">
+        <div className="divide-y divide-border" data-boundary="grant-list">
           {grants.length === 0 && <p className="text-12 text-dim">{BOUNDARY_TERMS.noGrants}</p>}
           {grants.map((g) => (
-            <div key={g.id} className="flex items-start justify-between gap-2 rounded-md bg-panel2 border border-border px-2.5 py-2">
-              <div className="min-w-0 space-y-0.5 text-[12px]">
+            <div key={g.id} className="flex items-start justify-between gap-2 py-2.5 first:pt-0 last:pb-0">
+              <div className="min-w-0 space-y-0.5 text-12">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="font-medium text-text">‘{g.targetName || g.target}’</span>
-                  {g.invalid && <Badge className="text-[12px] text-danger bg-danger/12 border-danger/35">{BOUNDARY_TERMS.invalid}</Badge>}
+                  {g.invalid && <Badge tone="danger">{BOUNDARY_TERMS.invalid}</Badge>}
                 </div>
-                <div className="font-mono text-[12px] text-dim break-all">{g.pattern}</div>
-                <div className="text-[12px] text-faint">
+                <div className="font-mono text-12 text-dim break-all">{g.pattern}</div>
+                <div className="text-12 text-faint">
                   {formatRelativeTime(g.created)}
                   {g.origin !== g.session ? ` · ${BOUNDARY_TERMS.subagent} · ${g.originTitle || g.origin}` : ""}
                 </div>
-                {g.invalid && <div className="text-[12px] text-danger">{g.invalid}</div>}
+                {g.invalid && <div className="text-12 text-danger">{g.invalid}</div>}
               </div>
-              <Button size="xs" variant="ghost" disabled={Boolean(busy)} onClick={() => void revoke(g)}>
+              <Button size="24" variant="ghost" disabled={Boolean(busy)} onClick={() => void revoke(g)}>
                 {BOUNDARY_TERMS.revoke}
               </Button>
             </div>
@@ -322,13 +324,8 @@ export function useSessionGrants(sessionKey: string): { count: number; show: () 
   };
 }
 
-/**
- * The saved grants that open another Project, for one Project or one
- * Provider, each with 취소; the Project's list also shows what the Daemon
- * removed on its own.
- */
-export function SavedGrantRows({ project, provider }: { project?: string; provider?: string }) {
-  const providers = useAppStore((s) => s.providers);
+/** The saved grants of a Provider that open another Project, each with 취소. */
+export function SavedGrantRows({ provider }: { provider: string }) {
   const projects = useAppStore((s) => s.projects);
   const [busy, setBusy] = useState("");
   const { data, error: failed, again: load } = useRead(SAVED_GRANTS_PATH, 0, (signal) =>
@@ -349,56 +346,35 @@ export function SavedGrantRows({ project, provider }: { project?: string; provid
     }
   }
 
-  const mine = (g: SavedGrant) => (!project || g.project === project) && (!provider || g.provider === provider);
-  const open = (data?.open ?? []).filter(mine);
-  const removed = project ? (data?.removed ?? []).filter(mine) : [];
-  const providerName = (id: string) => providers.find((p) => p.id === id)?.name ?? id;
+  const open = (data?.open ?? []).filter((g) => g.provider === provider);
   const projectName = (id: string) => projects.find((p) => p.id === id)?.name ?? id;
-  if (failed) return <div className="text-[12px] text-warning">{BOUNDARY_TERMS.savedReadFailed}</div>;
-  if (open.length === 0 && removed.length === 0) return null;
+  if (failed) return <div className="text-12 text-warning">{BOUNDARY_TERMS.savedReadFailed}</div>;
+  if (open.length === 0) return null;
   return (
-    <div className="space-y-2" data-boundary="saved">
-      {open.length > 0 && (
-        <div className="space-y-1.5">
-          <div className="text-[12px] font-medium text-warning">{BOUNDARY_TERMS.savedTitle}</div>
-          <div className="text-[12px] text-faint">{BOUNDARY_TERMS.savedHelp}</div>
-          {open.map((g) => (
-            <div key={`${g.provider}:${g.id}`} className="flex items-start justify-between gap-2 rounded-md bg-panel2 border border-warning/35 px-2.5 py-2">
-              <div className="min-w-0 space-y-0.5 text-[12px]">
-                <div className="font-mono text-[12px] text-text break-all">{g.resource}</div>
-                <div className="text-[12px] text-dim">{savedGrantLine(g)}</div>
-                <div className="text-[12px] text-faint">{provider ? projectName(g.project) : providerName(g.provider)}</div>
-              </div>
-              <Button size="xs" variant="ghost" disabled={Boolean(busy)} onClick={() => void revoke(g)} data-boundary="saved-revoke">
-                {BOUNDARY_TERMS.revoke}
-              </Button>
-            </div>
-          ))}
+    <div className="border-t border-border pt-3 text-12" data-boundary="saved">
+      <div className="font-medium text-warning">{BOUNDARY_TERMS.savedTitle}</div>
+      <div className="mt-0.5 text-dim">{BOUNDARY_TERMS.savedHelp}</div>
+      {open.map((g) => (
+        <div key={g.id} className="flex items-start justify-between gap-2 pt-2">
+          <div className="min-w-0 space-y-0.5 text-12">
+            <div className="font-mono text-12 text-text break-all">{g.resource}</div>
+            <div className="text-12 text-dim">{savedGrantLine(g)}</div>
+            <div className="text-12 text-faint">{projectName(g.project)}</div>
+          </div>
+          <Button size="24" variant="ghost" disabled={Boolean(busy)} onClick={() => void revoke(g)} data-boundary="saved-revoke">
+            {BOUNDARY_TERMS.revoke}
+          </Button>
         </div>
-      )}
-      {removed.length > 0 && (
-        <div className="space-y-1.5">
-          <div className="text-[12px] font-medium text-dim">{BOUNDARY_TERMS.savedRemovedTitle}</div>
-          <div className="text-[12px] text-faint">{BOUNDARY_TERMS.savedRemovedHelp}</div>
-          {removed.map((g) => (
-            <div key={`${g.provider}:${g.id}`} className="rounded-md bg-panel2 border border-border px-2.5 py-2 text-[12px] space-y-0.5">
-              <div className="font-mono text-[12px] text-dim break-all">{g.resource}</div>
-              <div className="text-[12px] text-faint">
-                {savedGrantLine(g)} {providerName(g.provider)} · {formatRelativeTime(g.removed)}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
+      ))}
     </div>
   );
 }
 
-function CheckedPaths({ check, project }: { check: BoundaryCheck; project?: Project }) {
+export function CheckedPaths({ check, project }: { check: BoundaryCheck; project?: Project }) {
   const labels = { active: "정밀 검사", basic: "기본 검사", pending: "첫 실행 때 확인" };
   if (!check.locations) return null;
   return (
-    <ul className="space-y-1 mt-1 text-[12px] text-dim">
+    <ul className="space-y-1 mt-1 text-12 text-dim">
       {project?.workspaces.map((ws) => {
         const state = check.locations?.[ws.id];
         return (
@@ -426,15 +402,15 @@ export function ProviderPathChecks({ provider }: { provider: string }) {
   const check = data?.checks?.find((c) => c.provider === provider);
   if (!enabled || !project) return null;
   return (
-    <div className="mt-1 text-[12px]">
-      <Button size="xs" variant="ghost" aria-expanded={open} onClick={() => setOpen(!open)}>작업 경로별 경계 검사</Button>
+    <div className="mt-1 text-12">
+      <Button size="24" variant="ghost" className="-ml-2" aria-expanded={open} onClick={() => setOpen(!open)}>작업 경로별 경계 검사</Button>
       {open && (
         <div className="space-y-1 mt-1" data-boundary="path-checks">
           <Select className="w-full" value={project.id} aria-label="검사할 프로젝트" onChange={(e) => choose(e.target.value)}>
             {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </Select>
           {loading ? <p>상태 확인 중…</p> : error || !check?.locations ?
-            <p role="alert">검사 상태를 확인하지 못했습니다. <Button size="xs" onClick={again}>다시 시도</Button></p> :
+            <p role="alert">검사 상태를 확인하지 못했습니다. <Button size="24" onClick={again}>다시 시도</Button></p> :
             <CheckedPaths check={check} project={project} />}
         </div>
       )}
@@ -443,7 +419,7 @@ export function ProviderPathChecks({ provider }: { provider: string }) {
 }
 
 /** One line of a Provider's `projectScope`, with its reason when it is not applied. */
-export function ProjectScopeLine({ provider, withName }: { provider: Provider; withName?: boolean }) {
+export function ProjectScopeLine({ provider }: { provider: Provider }) {
   const view = projectScopeView(provider);
   if (!view) return null;
   const distribution = provider.protocol === "v2" && view.state === "unverified" &&
@@ -451,87 +427,11 @@ export function ProjectScopeLine({ provider, withName }: { provider: Provider; w
   return (
     <div className="space-y-0.5" data-boundary="scope" data-scope={view.state}>
       <div className="flex items-center justify-between gap-2">
-        <span className="text-faint shrink-0">{withName ? provider.name : distribution ? "배포 파일 자동 검증" : "Provider 권한 규칙"}</span>
-        <span className={cn("truncate", view.state === "applied" ? "text-success" : "text-warning")}>{distribution ? (withName ? "배포 파일 자동 검증 대상 외" : "대상 외") : view.label}</span>
+        <span className="text-faint shrink-0">{distribution ? "배포 파일 자동 검증" : "Provider 권한 규칙"}</span>
+        <span className={cn("truncate", view.state === "applied" ? "text-success" : "text-warning")}>{distribution ? "대상 외" : view.label}</span>
       </div>
-      {view.state !== "applied" && view.reason && <div className="text-[12px] text-dim">{view.reason}</div>}
-      {!withName && provider.protocol === "v2" && <ProviderPathChecks provider={provider.id} />}
+      {view.state !== "applied" && view.reason && <div className="text-12 text-dim">{view.reason}</div>}
+      {provider.protocol === "v2" && <ProviderPathChecks provider={provider.id} />}
     </div>
-  );
-}
-
-/** How the folders of a request are told in each Workspace, and what one can do where that goes by the text alone. */
-function BoundaryChecks({ project, checks }: { project: string; checks: BoundaryCheck[] }) {
-  const providers = useAppStore((s) => s.providers);
-  const registered = useAppStore((s) => s.projects.find((p) => p.id === project));
-  const known = checks.flatMap((check) => {
-    const provider = providers.find((p) => p.id === check.provider);
-    return provider ? [{ check, provider }] : [];
-  });
-  if (known.length === 0) return null;
-  return (
-    <div data-boundary="checks" className="space-y-2 text-12">
-      <h5 className="font-medium text-dim">작업 경로별 검사 방식</h5>
-      {known.map(({ check, provider }) => {
-        const statuses = [
-          check.active > 0 && `정밀 검사 ${check.active}곳`,
-          check.basic > 0 && `기본 검사 ${check.basic}곳`,
-          check.pending > 0 && `첫 실행 때 확인 ${check.pending}곳`,
-        ].filter(Boolean);
-        return (
-          <div key={check.provider} className="text-dim">
-            <span className="font-medium text-text">{provider.name}</span> · {statuses.join(" · ")}
-            <CheckedPaths check={check} project={registered} />
-            {check.basic > 0 && (
-              <div className="mt-0.5 break-keep">
-                기본 검사는 명령에 적힌 글자로만 다른 프로젝트인지 구분해서, 이 프로젝트의 폴더만 쓰는 명령도 물을 수 있습니다.
-                {provider.pluginPolicy === "disabled" && !provider.boundaryPlugin &&
-                  " Provider 편집에서 ‘프로젝트 경계 검사만 켜기’를 선택하고 재시작하면 실제로 쓰는 폴더로 구분합니다."}
-              </div>
-            )}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-/**
- * The Project settings' section: whether its agents ask at all, which other
- * Projects they may use, what OpenCode itself saved, and how it is checked.
- */
-export function ProjectBoundarySection({ project }: { project: Pick<Project, "id"> }) {
-  const { t } = useT();
-  const features = useAppStore((s) => s.features);
-  const providers = useAppStore((s) => s.providers);
-  const scoped = hasProjectScope(features);
-  const read = useProjectAccess(scoped ? project.id : "");
-  const section = useRef<HTMLElement>(null);
-  const wanted = useUI((s) => s.projectSettingsPart === "access" && s.projectSettingsId === project.id);
-  const ready = Boolean(read.data || read.error);
-  useEffect(() => {
-    // Opened from a card: the settings are long, and this part stands low in them.
-    if (!wanted || !ready) return;
-    section.current?.scrollIntoView({ block: "start" });
-    section.current?.focus({ preventScroll: true });
-  }, [wanted, ready]);
-  if (!scoped) return null;
-  const running = providers.filter((p) => p.lifecycle === "running" && projectScopeView(p));
-  return (
-    <section ref={section} tabIndex={-1} aria-label={t("access.section")} data-boundary="settings" className="space-y-4 pt-3 border-t border-border outline-none">
-      <h3 className="text-14 font-semibold text-text">{t("access.section")}</h3>
-      <ProjectAutoSwitch project={project} unknown={read.data && read.data.unknown > 0} />
-      <ProjectAccess project={project} read={read} />
-      <SavedGrantRows project={project.id} />
-      <BoundaryChecks project={project.id} checks={read.data?.checks ?? []} />
-      {running.length > 0 && (
-        <div className="space-y-1 text-12">
-          <h5 className="font-medium text-dim">Provider 권한 규칙</h5>
-          {running.map((p) => (
-            <ProjectScopeLine key={p.id} provider={p} withName />
-          ))}
-        </div>
-      )}
-    </section>
   );
 }

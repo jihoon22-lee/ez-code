@@ -12,6 +12,7 @@ import { useUI } from "../../store/ui-store";
 import { reloadWork, useListedTasks, useWork } from "../../store/work";
 import { ActionMenu, type MenuNode } from "../../ui/action-menu";
 import { Button, EmptyState, IconButton, Input, Select } from "../../ui/primitives";
+import { useElementWidth } from "../../ui/charts/use-width";
 import { useKeptScroll } from "../use-kept-scroll";
 import { NoteDetail } from "./NoteDetail";
 import { NoteList } from "./NoteList";
@@ -40,6 +41,7 @@ export function WorkView() {
   const error = useWork((s) => s.error);
   const [query, setQuery] = useState("");
   const close = useCallback(() => showWorkItem(null), [showWorkItem]);
+  const [view, width] = useElementWidth<HTMLDivElement>();
 
   // A note is written for the Project of the filter, or for the first.
   const home = project || projects[0]?.id || "";
@@ -68,7 +70,7 @@ export function WorkView() {
         }
       />
     ) : (
-      <p role="status" className="py-16 text-center text-[12.5px] text-faint">
+      <p role="status" className="py-16 text-center text-13 text-faint">
         작업과 메모를 불러오는 중…
       </p>
     );
@@ -85,12 +87,12 @@ export function WorkView() {
   }
 
   return (
-    <div className="@container/work relative h-full flex min-h-0" data-work-view={tab}>
-      <div className="flex-1 min-w-0 flex flex-col">
+    <div ref={view} className="@container/work relative h-full flex min-h-0" data-work-view={tab}>
+      <div className="flex-1 min-w-0 flex flex-col" inert={Boolean(item) && width > 0 && width < BESIDE}>
         <div className="shrink-0 px-4 @2xl/work:px-6 pt-4 space-y-3 border-b border-border">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <h1 className="text-[20px] font-bold tracking-tight text-text">작업과 메모</h1>
+              <h1 className="text-20 font-bold tracking-tight text-text">작업과 메모</h1>
               <Counts project={project} />
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
@@ -103,7 +105,7 @@ export function WorkView() {
               </Button>
             </div>
           </div>
-          <div className="flex flex-col-reverse gap-x-4 gap-y-1 @3xl/work:flex-row @3xl/work:items-center">
+          <div className="flex flex-col-reverse gap-x-4 gap-y-1 touch:gap-y-2 @3xl/work:flex-row @3xl/work:items-center">
             <div role="tablist" aria-label="보는 방법" className="flex @3xl/work:gap-1 -mb-px">
               {TABS.map((t) => (
                 <button
@@ -116,7 +118,7 @@ export function WorkView() {
                     setWorkTab(t.id);
                   }}
                   className={cn(
-                    "flex-1 @3xl/work:flex-none inline-flex items-center justify-center gap-1.5 h-9 px-2.5 border-b-2 text-[13px] font-medium cursor-pointer transition-colors -outline-offset-2 whitespace-nowrap",
+                    "flex-1 @3xl/work:flex-none inline-flex items-center justify-center gap-1.5 h-36px pointer-coarse:h-[44px] px-2.5 border-b-2 text-13 font-medium cursor-pointer transition-colors -outline-offset-2 whitespace-nowrap",
                     tab === t.id ? "border-accent text-text" : "border-transparent text-dim hover:text-text",
                   )}
                 >
@@ -150,7 +152,7 @@ export function WorkView() {
                   }}
                 />
                 {query && (
-                  <button type="button" aria-label="검색어 지우기" onClick={() => setQuery("")} className="touch-hit absolute right-1.5 top-1/2 -translate-y-1/2 h-6 w-6 inline-flex items-center justify-center text-faint hover:text-text cursor-pointer">
+                  <button type="button" aria-label="검색어 지우기" onClick={() => setQuery("")} className="touch-hit absolute right-1.5 top-1/2 -translate-y-1/2 size-24px inline-flex items-center justify-center text-faint hover:text-text cursor-pointer">
                     <X size={13} />
                   </button>
                 )}
@@ -168,7 +170,7 @@ export function WorkView() {
           </div>
         </div>
         {loaded && error && (
-          <p role="alert" className="shrink-0 px-4 @2xl/work:px-6 py-2 text-[12px] text-warning bg-warning/10 border-b border-warning/35 break-words">
+          <p role="alert" className="shrink-0 px-4 @2xl/work:px-6 py-2 text-12 text-warning bg-warning/10 border-b border-warning/35 break-words">
             새로 읽지 못해 이전에 받은 내용을 보여 줍니다. {error}
           </p>
         )}
@@ -194,6 +196,9 @@ function download(url: string) {
   link.click();
 }
 
+/** From this width on what is open stands beside the lists (`@4xl/work`), below it on top of them. */
+const BESIDE = 784;
+
 /** "확인 필요 2, 진행 중 1": what there is to do, in the order to look at it. */
 function Counts({ project }: { project: string }) {
   const own = useListedTasks(project);
@@ -201,7 +206,7 @@ function Counts({ project }: { project: string }) {
     .filter(([, count]) => count > 0)
     .map(([label, count]) => `${label} ${count}`)
     .join(", ");
-  return <p className="mt-0.5 text-[12.5px] text-dim tabular-nums">{text || "열린 작업이 없습니다"}</p>;
+  return <p className="mt-0.5 text-13 text-dim tabular-nums">{text || "열린 작업이 없습니다"}</p>;
 }
 
 /**

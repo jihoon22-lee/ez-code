@@ -272,6 +272,8 @@ it("presents the affected sessions in one removal dialog and asks again only for
   await click("삭제");
   const dialog = get('[role=dialog]');
   expect(dialog.textContent).toContain("이전 세션");
+  // The name the user gave it, not the ID it is stored under.
+  expect(dialog.textContent).toContain("Local Provider를 쓰는 모든 프로젝트");
   expect(writes()).toHaveLength(0);
   await click(button("삭제", dialog));
   expect(document.querySelectorAll('[role=dialog]')).toHaveLength(1);
@@ -292,7 +294,7 @@ it("never deletes after a failed impact check or cancellation", async () => {
   expect(dialog.textContent).toContain("다시 조회");
   handle = ({ url }) => url.endsWith("/delete-impact") ? { affected: [], confirmation: "ready" } : undefined;
   await click("다시 확인");
-  expect(dialog.textContent).toContain("영향을 받는 작업이 없습니다");
+  expect(dialog.textContent).toContain("영향을 받는 세션이 없습니다");
   await click(button("취소", dialog));
   expect(writes()).toHaveLength(0);
 });

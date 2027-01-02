@@ -141,7 +141,7 @@ func (s *State) withdrawConfigTrust(w http.ResponseWriter, r *http.Request) {
 	defer resume()
 	for _, p := range readers {
 		if err := s.dropCheckedLocations(ctx, p, project, loaded[p.ID]); err != nil {
-			refuse(p.ID + "에서 저장소 설정 해제를 확인하지 못했습니다. 진행 중인 작업을 확인하거나 Provider를 중지한 뒤 다시 시도하세요.")
+			refuse(p.ID + "에서 저장소 설정 해제를 확인하지 못했습니다. 실행 중인 세션을 확인하거나 Provider를 중지한 뒤 다시 시도하세요.")
 			return
 		}
 	}
@@ -208,7 +208,7 @@ func (s *State) holdTrustReaders(choice trustWithdrawal, release *[]func()) ([]*
 			continue
 		}
 		if p.keepsFolders() || (p.Protocol != protocolOpenCodeV2 && p.Protocol != protocolClaude) {
-			return nil, nil, errors.New(pid + "의 설정 해제를 확인하려면 작업이 끝난 뒤 해당 Provider를 중지하세요.")
+			return nil, nil, errors.New(pid + "의 설정 해제를 확인하려면 실행이 끝난 뒤 해당 Provider를 중지하세요.")
 		}
 		readers = append(readers, p)
 	}
@@ -249,7 +249,7 @@ func (s *State) idleConfigWorkspaces(ctx context.Context, project Project, proje
 			continue
 		}
 		if s.submitting[key] || s.dispatchOpen(key) || executing(row.Status) || row.Attention.Permissions+row.Attention.Questions > 0 {
-			return nil, nil, errors.New(row.Title + " 세션의 작업과 응답을 마친 뒤 다시 시도하세요.")
+			return nil, nil, errors.New(row.Title + " 세션의 실행이 끝나고 요청에 답한 뒤 다시 시도하세요.")
 		}
 		if rec := s.executions[key]; rec != nil {
 			for _, e := range rec.tracker.rows {

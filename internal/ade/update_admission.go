@@ -87,9 +87,9 @@ func (a *releaseAdmission) wrap(next http.Handler) http.Handler {
 			return
 		}
 		if a.draining && isDrainBlockedRequest(next, r) {
-			message := "새 작업이 일시 중지됐습니다. 자동으로 업데이트되지 않습니다. 설정에서 일시 중지를 해제하세요."
+			message := "지금은 새 실행을 받지 않습니다. 자동으로 업데이트되지 않습니다. 설정에서 ‘새 실행 받지 않기’를 끄세요."
 			if a.drainToken != "" {
-				message = "버전 교체를 위해 진행 중인 작업을 기다리고 있습니다. 교체 절차가 끝난 뒤 다시 시도하세요."
+				message = "버전을 교체하려고 실행 중인 세션이 끝나기를 기다리고 있습니다. 교체가 끝난 뒤 다시 시도하세요."
 			}
 			refuseWithCode(w, codeUpdateDraining, message, http.StatusServiceUnavailable)
 			return

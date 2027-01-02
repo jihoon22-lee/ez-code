@@ -52,6 +52,11 @@ test("화면마다 주소가 있고, 뒤로 가기는 바로 전 화면으로, �
     [() => mainViews(page).getByRole("button", { name: "예약", exact: true }).click(), "/?view=schedules", heading(page, "예약")],
     [() => lowerViews(page).getByRole("button", { name: "사용량" }).click(), "/?view=usage", heading(page, "사용량")],
     [() => lowerViews(page).getByRole("button", { name: "진단" }).click(), "/?view=diagnostics", heading(page, "진단")],
+    [() => page.getByRole("banner").getByRole("button", { name: "설정", exact: true }).click(), "/?view=settings", heading(page, "설정")],
+    [async () => {
+      await page.locator("#left-sidebar").getByRole("button", { name: "결제 서비스 메뉴" }).click();
+      await page.getByRole("menuitem", { name: "프로젝트 설정" }).click();
+    }, "/?view=project&project=pay", heading(page, "결제 서비스")],
     [() => page.getByRole("button", { name: "새 세션", exact: true }).click(), "/?view=new", draft],
   ];
   await expectAt(page, sessionAt(w.focus));
@@ -100,7 +105,7 @@ test("닫은 탭은 뒤로 가기로 다시 열리지 않고, 창이 열려 있�
   await expectAt(page, sessionAt(next!));
   expect([focus, other]).toContain(next);
 
-  await page.getByRole("button", { name: "설정", exact: true }).click();
+  await page.keyboard.press("Control+k");
   await expect(page.getByRole("dialog")).toBeVisible();
   const before = page.url();
   await page.goBack();
@@ -136,7 +141,7 @@ test("휴대폰: 서랍과 도구를 먼저 닫고, 거기서 연 세션에서�
   await nav("변경").tap();
   await expect(sheet).toBeVisible();
   await sheet.getByRole("button", { name: "검토" }).first().tap();
-  const review = page.getByRole("dialog", { name: "변경 사항 리뷰" });
+  const review = page.getByRole("dialog", { name: "변경 검토" });
   await expect(review).toBeVisible();
   await expectAt(page, sessionAt(other), 2);
   await page.goBack();

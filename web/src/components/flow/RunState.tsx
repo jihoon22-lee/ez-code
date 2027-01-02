@@ -19,7 +19,7 @@ export function RunMark({ run, className }: { run: CommandRun; className?: strin
 export function RunState({ run }: { run: CommandRun }) {
   const took = run.started && run.ended ? run.ended - run.started : undefined;
   return (
-    <span data-run-state={run.state} className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12.5px] text-dim tabular-nums">
+    <span data-run-state={run.state} className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-1 text-13 text-dim tabular-nums">
       <span className="inline-flex items-center gap-1.5">
         <RunMark run={run} />
         <span role="status" className="font-semibold text-text">

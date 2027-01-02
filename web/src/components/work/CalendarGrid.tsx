@@ -68,7 +68,7 @@ export function CalendarGrid({
     >
       <div role="row" className="grid grid-cols-7 gap-px">
         {WEEK_ORDER.map((weekday) => (
-          <div key={weekday} role="columnheader" className={cn("bg-panel py-1.5 text-center text-[12px]", weekday === 0 ? "text-danger" : "text-dim")}>
+          <div key={weekday} role="columnheader" className={cn("bg-panel py-1.5 text-center text-12", weekday === 0 ? "text-danger" : "text-dim")}>
             {dayName(weekday)}
           </div>
         ))}
@@ -132,7 +132,7 @@ const Day = memo(function Day({
     >
       <span
         className={cn(
-          "inline-flex items-center justify-center min-w-[1.375rem] h-[1.375rem] px-1 rounded-full text-[12px] tabular-nums @2xl/calendar:self-start",
+          "inline-flex items-center justify-center min-w-[1.375rem] h-[1.375rem] px-1 rounded-full text-12 tabular-nums @2xl/calendar:self-start",
           isToday ? "bg-accent text-accent-fg font-semibold" : outside ? "text-faint" : "text-text",
         )}
       >
@@ -140,12 +140,12 @@ const Day = memo(function Day({
       </span>
       {items.length > 0 && (
         <>
-          <span className="@2xl/calendar:hidden min-w-[1.125rem] px-1 rounded bg-panel3 text-center text-[12px] leading-[1.125rem] tabular-nums text-dim">{items.length}</span>
+          <span className="@2xl/calendar:hidden min-w-[1.125rem] px-1 rounded bg-panel3 text-center text-12 leading-[1.125rem] tabular-nums text-dim">{items.length}</span>
           <span className="hidden @2xl/calendar:flex flex-col gap-0.5 min-w-0">
             {items.slice(0, SHOWN).map((item) => (
               <Line key={item.id} item={item} today={today} zone={zone} onOpen={onOpen} />
             ))}
-            {more > 0 && <span className="px-1 text-[12px] leading-[1.25rem] text-dim tabular-nums">+{more}</span>}
+            {more > 0 && <span className="px-1 text-12 leading-[1.25rem] text-dim tabular-nums">+{more}</span>}
           </span>
         </>
       )}
@@ -163,7 +163,7 @@ function Line({ item, today, zone, onOpen }: { item: CalendarItem<ListedTask>; t
     <span
       title={run ? [zone && runTime(run, zone), title, run.count > 1 && `${run.count}회`].filter(Boolean).join(" ") : title}
       onClick={() => onOpen(item)}
-      className={cn("flex items-center gap-1 min-w-0 px-1 rounded text-[12px] leading-[1.25rem] hover:bg-panel3", task?.status === "done" ? "text-faint" : late ? "text-danger" : "text-text")}
+      className={cn("flex items-center gap-1 min-w-0 px-1 rounded text-12 leading-[1.25rem] hover:bg-panel3", task?.status === "done" ? "text-faint" : late ? "text-danger" : "text-text")}
     >
       {item.kind === "due" && <StatusMark status={item.task.status} size={12} />}
       {item.kind === "start" && <span className="shrink-0 text-dim">시작</span>}

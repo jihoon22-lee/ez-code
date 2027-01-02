@@ -29,8 +29,8 @@ export function TaskHead({ task, editor, onTrouble, onClose }: { task: ListedTas
     statusChoices(task.status).map((status) => ({ id: status, label: STATUS_LABEL[status], icon: <StatusMark status={status} />, onSelect: () => void setStatus(status) }));
 
   return (
-    <header className="sticky top-0 z-10 flex flex-wrap items-center gap-x-1.5 gap-y-2 border-b border-border bg-bg @4xl/work:bg-panel px-4 @2xl/work:px-5 py-2">
-      <span className="text-[12.5px] font-mono text-dim tabular-nums">#{task.number}</span>
+    <header className="sticky top-0 z-10 flex flex-wrap items-center gap-x-1.5 gap-y-2 touch:gap-y-[12px] border-b border-border bg-bg @4xl/work:bg-panel px-4 @2xl/work:px-5 py-2">
+      <span className="text-13 font-mono text-dim tabular-nums">#{task.number}</span>
       <ActionMenu
         align="start"
         header="상태 바꾸기"
@@ -39,21 +39,21 @@ export function TaskHead({ task, editor, onTrouble, onClose }: { task: ListedTas
           <button
             type="button"
             aria-label={`상태 ${STATUS_LABEL[task.status]}, 바꾸기`}
-            className="touch-hit inline-flex items-center gap-1 h-8 px-2 rounded-md text-[12.5px] font-medium text-text hover:bg-panel2 cursor-pointer"
+            className="touch-hit inline-flex items-center gap-1 h-32px px-2 rounded-md text-13 font-medium text-text hover:bg-panel2 cursor-pointer"
           >
             <StatusMark status={task.status} label />
             <ChevronDown size={12} className="text-faint" aria-hidden />
           </button>
         }
       />
-      <span className="flex-1 min-w-0 truncate text-[12.5px] text-dim" title={project}>
+      <span className="flex-1 min-w-0 truncate text-13 text-dim" title={project}>
         {project}
       </span>
       {/* Two steps get a row of their own where the panel is narrow. */}
       <div className={cn("flex gap-1.5", (task.status === "review" || task.status === "proposed") && "order-last w-full *:flex-1 @md/task:order-none @md/task:w-auto @md/task:*:flex-none")}>
         <NextStep task={task} setStatus={setStatus} />
       </div>
-      <div className="flex items-center">
+      <div className="flex items-center touch:gap-[12px]">
         <ActionMenu
           header={`#${task.number} ${task.title}`}
           items={menu}

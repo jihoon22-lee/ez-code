@@ -9,7 +9,7 @@ import { deleteSession, renameSession } from "../store/session-actions";
 import type { MenuPlace, SessionDialog } from "../store/ui/dialogs";
 import { useUI } from "../store/ui-store";
 import { ConfirmDialog } from "../ui/confirm-dialog";
-import { Modal } from "../ui/dialog";
+import { DialogActions, Modal } from "../ui/dialog";
 import { Button, Input } from "../ui/primitives";
 
 /** The Enter that commits an IME syllable must not submit half a name. */
@@ -110,10 +110,10 @@ function Rename({ session, onClose, returnFocus }: { session: Session; onClose: 
           placeholder="새 세션 이름"
           autoFocus
         />
-        <div className="flex justify-end gap-2">
-          <Button variant="ghost" size="32" disabled={busy} onClick={onClose}>취소</Button>
-          <Button type="submit" variant="primary" size="32" disabled={busy || !text.trim()}>저장</Button>
-        </div>
+        <DialogActions>
+          <Button variant="ghost" disabled={busy} onClick={onClose}>취소</Button>
+          <Button type="submit" variant="primary" disabled={busy || !text.trim()}>저장</Button>
+        </DialogActions>
       </form>
     </Modal>
   );

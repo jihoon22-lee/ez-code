@@ -41,7 +41,7 @@ export function SessionChoice({ workspace, value, onChange }: { workspace: strin
   const busy = atWork(useProgress(chosen?.key ?? ""));
   const provider = (id: string) => providers.find((p) => p.id === id)?.name ?? id;
   const online = onlineProviders(providers).some((p) => p.id === chosen?.provider);
-  if (!sessions.length) return <p className="text-[12.5px] text-dim">이 작업 경로에 세션이 없습니다. 세션을 연 뒤 다시 시도하세요.</p>;
+  if (!sessions.length) return <p className="text-13 text-dim">이 작업 경로에 세션이 없습니다. 세션을 연 뒤 다시 시도하세요.</p>;
   return (
     <div className="space-y-1.5">
       <Field label="보낼 세션">
@@ -56,11 +56,11 @@ export function SessionChoice({ workspace, value, onChange }: { workspace: strin
           })}
         </Select>
       </Field>
-      {chosen && <SessionLine sessionKey={chosen.key} className="px-0.5 text-[12px]" />}
+      {chosen && <SessionLine sessionKey={chosen.key} className="px-0.5 text-12" />}
       {chosen && !online ? (
-        <p className="px-0.5 text-[12px] text-warning">{provider(chosen.provider)} Provider가 실행 중이 아니어서 지금은 보낼 수 없습니다.</p>
+        <p className="px-0.5 text-12 text-warning">{provider(chosen.provider)} Provider가 실행 중이 아니어서 지금은 보낼 수 없습니다.</p>
       ) : (
-        busy && <p className="px-0.5 text-[12px] text-dim">지금 하는 일이 끝나면 이어서 전합니다.</p>
+        busy && <p className="px-0.5 text-12 text-dim">지금 하는 일이 끝나면 이어서 전합니다.</p>
       )}
     </div>
   );

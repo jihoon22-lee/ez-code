@@ -39,7 +39,7 @@ export function CiRow({ workspace, session, pull }: { workspace: string; session
               ))}
             </ul>
             {rest > 0 && (
-              <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="touch-hit inline-flex cursor-pointer items-center gap-1 text-[12px] hover:text-text">
+              <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="touch-hit inline-flex cursor-pointer items-center gap-1 text-12 hover:text-text">
                 <ChevronRight size={12} aria-hidden className={cn("transition-transform motion-reduce:transition-none", open && "rotate-90")} /> {open ? "통과한 검사 접기" : `통과한 검사 ${rest}개`}
               </button>
             )}
@@ -60,14 +60,14 @@ function CiLine({ workspace, session, pull, check }: { workspace: string; sessio
     <li className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
       <span className="flex min-w-0 flex-1 basis-40 items-baseline gap-1.5">
         <MarkIcon mark={mark} size={12} className="translate-y-0.5" />
-        <span className="min-w-0 break-words break-keep">
+        <span className="min-w-0 break-words">
           <span className="text-text">{name}</span> {text}
           {check.state === "running" && check.started ? (
             <>
               , <Elapsed since={check.started} className="tabular-nums" />
             </>
           ) : null}
-          {failed && check.note && <span className="block text-[12px]">{check.note}</span>}
+          {failed && check.note && <span className="block text-12">{check.note}</span>}
           {failed && <FailureNote failed={failed} className="text-12" />}
         </span>
       </span>

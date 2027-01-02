@@ -193,7 +193,7 @@ async function gitReview(page: Page, pane: Locator, s: JourneySession, size: Siz
   await expect(panel.getByText("journey.txt", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
   await shot(page, `${size}-${s.version}-git.png`);
   await panel.getByRole("button", { name: "검토", exact: true }).click();
-  const review = page.getByRole("dialog", { name: "변경 사항 리뷰" });
+  const review = page.getByRole("dialog", { name: "변경 검토" });
   await expect(review).toBeVisible();
   // On a phone the files are in a drawer, and the bar that opens it names the current one.
   if (size === "mobile") await review.getByRole("button", { expanded: false }).click();

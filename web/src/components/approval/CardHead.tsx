@@ -1,3 +1,4 @@
+import { use } from "react";
 import { Elapsed } from "../../ui/elapsed";
 import type { MessageKey } from "../../lib/i18n";
 import type { AttentionItem } from "../../lib/types";
@@ -5,6 +6,7 @@ import { useT } from "../../lib/use-t";
 import { useAppStore } from "../../store/app-store";
 import { Button } from "../../ui/primitives";
 import { useSessionTitle } from "../SessionRow";
+import { CardMenu } from "./card-menu";
 
 /** The edge of a card that waits for an answer. */
 export const WAITING_EDGE = "border-status-input/45";
@@ -38,13 +40,14 @@ export function CardHead({ item, inline, titleId, title, does, onOpenSession }: 
   onOpenSession?: () => void;
 }) {
   const { t } = useT();
+  const menu = use(CardMenu);
   const waits = isWaiting(item);
   return (
     <div className="flex items-start gap-3">
       <div className="min-w-0 flex-1 space-y-0.5">
         {!inline && <Place project={item.project} session={item.session} />}
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-          <div id={titleId} className="min-w-0 text-14 font-semibold text-text break-keep [overflow-wrap:anywhere]">{title}</div>
+          <div id={titleId} className="min-w-0 text-14 font-semibold text-text [overflow-wrap:anywhere]">{title}</div>
           <div className="min-w-0 text-12 text-dim tabular-nums [overflow-wrap:anywhere]">
             {does}
             {does && (!waits || item.since > 0) && " · "}
@@ -57,6 +60,7 @@ export function CardHead({ item, inline, titleId, title, does, onOpenSession }: 
           {t("approval.openSession")}
         </Button>
       )}
+      {menu}
     </div>
   );
 }

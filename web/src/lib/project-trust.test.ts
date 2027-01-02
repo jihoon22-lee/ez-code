@@ -7,7 +7,6 @@ import {
   PROJECT_TRUST_CARRY_FEATURE,
   PROJECT_TRUST_FEATURE,
   registrationRequest,
-  trustedLine,
   wideConfirmable,
   wideRefusal,
   withTrustAnswer,
@@ -52,15 +51,6 @@ describe("pendingTrust", () => {
     expect(pendingTrust(ON, { configTrusted: false, configTrustClaude: true }, [claude])).toEqual([]);
     expect(pendingTrust(ON, { configTrusted: false }, [claude, { protocol: "v2" }])).toEqual(["repository", "claude"]);
     expect(pendingTrust(ON, { configTrusted: false }, [{ protocol: "acp" }])).toEqual(["repository"]);
-  });
-
-  it("names what is trusted only when the Daemon says so", () => {
-    expect(trustedLine(ON, { configTrusted: true })).toMatch(/^이 저장소의 에이전트 설정을 신뢰합니다/);
-    expect(trustedLine(ON, { configTrusted: true, configTrustClaude: true })).toMatch(/^이 저장소의 에이전트 설정과 Claude Code 설정을 신뢰합니다/);
-    expect(trustedLine(ON, { configTrusted: false, configTrustClaude: true })).toMatch(/^이 저장소의 Claude Code 설정을 신뢰합니다/);
-    expect(trustedLine(OFF, { configTrusted: true })).toBe("");
-    expect(trustedLine(ON, { configTrusted: false })).toBe("");
-    expect(trustedLine(ON, {})).toBe("");
   });
 });
 

@@ -39,7 +39,7 @@ On an empty instance, click **Quick Setup** (**초기 설정 시작**) at the to
 
 ## 5. Safe Zero-Downtime Upgrades
 
-Before switching to a new release, pause new work using Drain mode (in **Settings → App Version · Updates** or via `--drain`):
+Before switching to a new release, pause new work using Drain mode (in **Settings → App** or via `--drain`):
 
 ```sh
 ./scripts/dev release switch <version> --drain

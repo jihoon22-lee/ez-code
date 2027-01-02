@@ -6,6 +6,7 @@
 // An address holds IDs and nothing else. It goes into the browser's history,
 // which may be shared between devices: no title, folder or search text.
 import { focusedView } from "../lib/pane-layout";
+import { PROJECT_PARTS, SETTINGS_PARTS, type ProjectPart, type SettingsPart } from "../lib/settings-parts";
 import type { UsageScope } from "./ui/screen";
 import type { UIState } from "./ui/state";
 import type { WorkItem, WorkTab } from "./ui/work";
@@ -16,10 +17,12 @@ export type Route =
   | { view: "new"; project?: string; workspace?: string }
   | { view: "work"; tab: WorkTab; item?: WorkItem }
   | ({ view: "usage" } & UsageScope)
-  | { view: "providers"; provider?: string };
+  | { view: "providers"; provider?: string }
+  | { view: "settings"; part?: SettingsPart }
+  | { view: "project"; project: string; part?: ProjectPart };
 
 /** What of the UI state says which screen it is. */
-export type Screen = Pick<UIState, "mainView" | "collection" | "layout" | "draftProjectId" | "draftWorkspaceId" | "workTab" | "workItem" | "usageOf" | "providerShown">;
+export type Screen = Pick<UIState, "mainView" | "collection" | "layout" | "draftProjectId" | "draftWorkspaceId" | "workTab" | "workItem" | "usageOf" | "providerShown" | "settingsPart" | "projectShown">;
 
 /** A note that is being written has no ID yet. */
 const NEW_NOTE = "new";
@@ -43,6 +46,10 @@ export function routeOf(ui: Screen): Route | null {
       return { view: "usage", ...ui.usageOf };
     case "providers":
       return { view: "providers", provider: ui.providerShown.id || undefined };
+    case "settings":
+      return { view: "settings", part: ui.settingsPart || undefined };
+    case "project":
+      return { view: "project", project: ui.projectShown.id, part: ui.projectShown.part || undefined };
     default:
       return { view: ui.mainView };
   }
@@ -74,6 +81,13 @@ export function addressOf(route: Route): string {
       break;
     case "providers":
       add("provider", route.provider);
+      break;
+    case "settings":
+      add("part", route.part);
+      break;
+    case "project":
+      add("project", route.project);
+      add("part", route.part);
   }
   return `/?${parts.join("&")}`;
 }
@@ -109,6 +123,12 @@ export function parseRoute(href: string): Route | null {
     }
     case "providers":
       return { view, provider: id("provider") };
+    case "settings":
+      return { view, part: SETTINGS_PARTS.find((part) => part === query.get("part")) };
+    case "project": {
+      const project = id("project");
+      return project ? { view, project, part: PROJECT_PARTS.find((part) => part === query.get("part")) } : null;
+    }
     default:
       return null;
   }

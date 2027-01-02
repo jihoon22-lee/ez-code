@@ -42,56 +42,56 @@ export function GitHubItemView({ workspaceId, projectId, kind, repository, item:
 
   return (
     <div className="p-3 space-y-3">
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Button size="xs" variant="ghost" className="touch-hit mr-auto" onClick={onBack}>
+      <div className="flex flex-wrap items-center gap-1.5 touch:gap-y-[12px]">
+        <Button size="24" variant="ghost" className="mr-auto" onClick={onBack}>
           <ArrowLeft size={12} aria-hidden /> 목록
         </Button>
         {kind === "pulls" && (
-          <Button size="xs" className="touch-hit" disabled={busy} onClick={() => void checkout()}>
+          <Button size="24" disabled={busy} onClick={() => void checkout()}>
             <GitBranch size={12} aria-hidden /> 체크아웃
           </Button>
         )}
-        <Button size="xs" className="touch-hit" disabled={!read} onClick={() => read && startFrom(projectId, workspaceId, promptOfItem(kind, read))}>
+        <Button size="24" disabled={!read} onClick={() => read && startFrom(projectId, workspaceId, promptOfItem(kind, read))}>
           <MessageSquarePlus size={12} aria-hidden /> 세션 시작
         </Button>
         {!task && (
-          <Button size="xs" variant="primary" className="touch-hit" disabled={!read} onClick={() => read && useUI.getState().setWorkDialog({ kind: "new", project: projectId, draft: taskOfItem(kind, read) })}>
+          <Button size="24" variant="primary" disabled={!read} onClick={() => read && useUI.getState().setWorkDialog({ kind: "new", project: projectId, draft: taskOfItem(kind, read) })}>
             <ListPlus size={12} aria-hidden /> 작업으로 만들기
           </Button>
         )}
       </div>
 
       {task && (
-        <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-panel2 py-1.5 pl-2.5 pr-1.5 text-[12.5px]">
+        <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-panel2 py-1.5 pl-2.5 pr-1.5 text-13">
           <span className="min-w-0 break-words text-dim">
             이미 작업으로 만들었습니다: <span className="text-text">#{task.number} {task.title}</span>
           </span>
-          <Button size="xs" className="touch-hit" onClick={() => useUI.getState().openWork(undefined, { kind: "task", project: task.project, id: task.id })}>
+          <Button size="24" onClick={() => useUI.getState().openWork(undefined, { kind: "task", project: task.project, id: task.id })}>
             <ArrowUpRight size={12} aria-hidden /> 작업 열기
           </Button>
         </div>
       )}
 
       <div>
-        <div className="text-[12px] font-mono text-faint">
+        <div className="text-12 font-mono text-faint">
           {repository && <span className="break-all">{repository} </span>}#{item.number} · {item.author}
         </div>
-        <h3 className="mt-0.5 break-words text-[14px] font-semibold text-text">{item.title}</h3>
+        <h3 className="mt-0.5 break-words text-14 font-semibold text-text">{item.title}</h3>
         {item.url && (
-          <a href={item.url} target="_blank" rel="noopener noreferrer" data-native-menu="" className="touch-hit mt-1 inline-flex items-center gap-1 text-[12px] text-accent hover:underline">
+          <a href={item.url} target="_blank" rel="noopener noreferrer" data-native-menu="" className="touch-hit mt-1 inline-flex items-center gap-1 text-12 text-accent hover:underline">
             GitHub에서 보기 <ExternalLink size={11} aria-hidden />
           </a>
         )}
       </div>
 
       {item.checksUnavailable && <Trouble text="CI 검사를 읽지 못했습니다." action="다시 시도" onAction={again} />}
-      {item.moreChecks && <p className="text-[12px] text-dim">CI 검사 일부만 표시합니다. 전체 검사는 GitHub에서 확인하세요.</p>}
+      {item.moreChecks && <p className="text-12 text-dim">CI 검사 일부만 표시합니다. 전체 검사는 GitHub에서 확인하세요.</p>}
       {item.checks && item.checks.length > 0 && (
         <div className="space-y-1">
-          <div className="text-[12px] font-semibold text-faint">CI 검사</div>
+          <div className="text-12 font-semibold text-faint">CI 검사</div>
           <div className="flex flex-wrap gap-1">
             {item.checks.map((ck, i) => (
-              <Badge key={i} className={ck.conclusion === "success" ? "text-success border-success/35" : ck.conclusion === "failure" ? "text-danger border-danger/35" : ""}>
+              <Badge key={i} tone={ck.conclusion === "success" ? "ok" : ck.conclusion === "failure" ? "danger" : "neutral"}>
                 {ck.conclusion === "success" ? <CheckCircle2 size={10} aria-label="통과" /> : ck.conclusion === "failure" ? <XCircle size={10} aria-label="실패" /> : null}
                 {ck.name}
               </Badge>
@@ -105,23 +105,23 @@ export function GitHubItemView({ workspaceId, projectId, kind, repository, item:
       ) : (
         <div className="rounded-lg border border-border bg-panel2/50 p-3">
           {!read ? (
-            <p role="status" className="text-[12.5px] text-dim">본문과 코멘트를 불러오는 중…</p>
+            <p role="status" className="text-13 text-dim">본문과 코멘트를 불러오는 중…</p>
           ) : read.body?.trim() ? (
             <Outside text={read.body} workspaceId={workspaceId} />
           ) : (
-            <p className="text-[12.5px] text-dim">본문이 없습니다.</p>
+            <p className="text-13 text-dim">본문이 없습니다.</p>
           )}
         </div>
       )}
 
       {item.commentsUnavailable && <Trouble text="코멘트를 읽지 못했습니다." action="다시 시도" onAction={again} />}
-      {item.moreComments && <p className="text-[12px] text-dim">코멘트는 처음 20개만 표시합니다. 전체 코멘트는 GitHub에서 확인하세요.</p>}
+      {item.moreComments && <p className="text-12 text-dim">코멘트는 처음 20개만 표시합니다. 전체 코멘트는 GitHub에서 확인하세요.</p>}
       {item.comments && item.comments.length > 0 && (
-        <div className="space-y-2 pt-2 border-t border-border">
-          <div className="text-[12px] font-semibold text-faint">코멘트 ({item.comments.length})</div>
+        <div className="divide-y divide-border border-t border-border">
+          <div className="py-2 text-12 font-semibold text-faint">코멘트 ({item.comments.length})</div>
           {item.comments.map((cm, i) => (
-            <div key={i} className="rounded-md bg-panel2/40 border border-border p-2.5 space-y-1">
-              <div className="font-mono text-[12px] text-accent">{cm.author}</div>
+            <div key={i} className="space-y-1 py-2.5">
+              <div className="font-mono text-12 text-accent">{cm.author}</div>
               <Outside text={cm.body} workspaceId={workspaceId} />
             </div>
           ))}
@@ -137,7 +137,7 @@ export function GitHubItemView({ workspaceId, projectId, kind, repository, item:
  * rule in theme.css is outside of the layers and would win.
  */
 function Outside({ text, workspaceId }: { text: string; workspaceId: string }) {
-  return <MarkdownChunk text={text} workspaceId={workspaceId} className="break-words text-[12.5px] [&_[data-run-code]]:hidden!" />;
+  return <MarkdownChunk text={text} workspaceId={workspaceId} className="break-words text-13 [&_[data-run-code]]:hidden!" />;
 }
 
 function useItem(workspaceId: string, kind: GitHubKind, number: number, useGitHubLogin: boolean, repository?: string) {

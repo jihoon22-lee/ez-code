@@ -1,6 +1,6 @@
 # 설치 절차 정리
 
-- 프로젝트: demo · 워크스페이스: demo · Provider: OpenCode 2.4.3 · 모델: demo/demo
+- 프로젝트: demo · 작업 경로: demo · Provider: OpenCode 2.4.3 · 모델: demo/demo
 - 내보낸 시각: 2025-12-09 06:02 · 시각은 모두 UTC+00:00 기준
 
 ---

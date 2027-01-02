@@ -9,7 +9,7 @@ import { ToolIcon } from "./ToolIcon";
 
 // Each is as wide as what a finger needs, so that the area of one does not reach into the next.
 const BUTTON =
-  "touch-hit h-24px max-md:h-32px pointer-coarse:h-32px max-md:min-w-[44px] pointer-coarse:min-w-[44px] px-2 inline-flex items-center justify-center gap-1 rounded-md text-12 max-md:text-13 pointer-coarse:text-13 font-medium whitespace-nowrap cursor-pointer shrink-0 -outline-offset-2";
+  "touch-hit h-24px touch:h-32px touch:min-w-[44px] px-2 inline-flex items-center justify-center gap-1 rounded-md text-12 touch:text-13 font-medium whitespace-nowrap cursor-pointer shrink-0 -outline-offset-2";
 
 /** What a tool's name says besides the name: drawn after it, and told as its description. */
 export interface ToolMark {
@@ -46,14 +46,14 @@ export function ToolTabs({ named, more, shown, marks, onClose }: {
   }, [shown, named.length]);
 
   return (
-    <div className="h-[38px] max-md:h-[44px] pointer-coarse:h-[44px] px-2 flex items-center gap-1 border-b border-border shrink-0">
+    <div className="h-[38px] touch:h-[44px] px-2 flex items-center gap-1 border-b border-border shrink-0">
       <div
         ref={scroller}
         data-fade-start={edges.start ? "true" : undefined}
         data-fade-end={edges.end ? "true" : undefined}
         className="ez-tab-scroller h-full flex-1 min-w-0 flex items-center overflow-x-auto overflow-y-hidden"
       >
-        <div role="tablist" aria-label="도구" className="flex items-center gap-1 max-md:gap-0 pointer-coarse:gap-0 shrink-0">
+        <div role="tablist" aria-label="도구" className="flex items-center gap-1 touch:gap-0 shrink-0">
           {named.map((tool) => {
             const selected = tool.id === shown;
             const mark = marks[tool.id];
@@ -99,7 +99,7 @@ export function ToolTabs({ named, more, shown, marks, onClose }: {
                     // The focus stays where it is, rather than go with the name.
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => close(tool.id)}
-                    className="h-24px w-20px max-md:h-36px max-md:w-32px pointer-coarse:h-36px pointer-coarse:w-32px inline-flex items-center justify-center rounded-md text-faint hover:text-text cursor-pointer shrink-0"
+                    className="h-24px w-[20px] touch:h-36px touch:w-32px inline-flex items-center justify-center rounded-md text-faint hover:text-text cursor-pointer shrink-0"
                   >
                     <X size={12} />
                   </button>

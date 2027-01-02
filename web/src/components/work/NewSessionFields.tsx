@@ -10,10 +10,10 @@ import { Button, Select } from "../../ui/primitives";
 
 export function NoProvider({ children = "실행 중인 Provider가 없어 새 세션을 열 수 없습니다." }: { children?: string }) {
   return (
-    <div className="flex flex-wrap items-center gap-2 rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-[12px] text-warning">
+    <div className="flex flex-wrap items-center gap-2 rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-12 text-warning">
       <span className="min-w-0 flex-1">{children}</span>
       <Button
-        size="xs"
+        size="24"
         onClick={() => {
           useUI.getState().setWorkDialog(null);
           useUI.getState().openProviders();

@@ -4,7 +4,7 @@ import type { QueueItemView } from "../../lib/queue-state";
 import type { QueueItem } from "../../lib/types";
 import { cn } from "../../lib/utils";
 import { ActionMenu } from "../../ui/action-menu";
-import { Button } from "../../ui/primitives";
+import { Button, IconButton } from "../../ui/primitives";
 import { useCoarsePointer } from "../../ui/use-coarse-pointer";
 
 export type QueueAction = "remove" | "up" | "down" | "resume";
@@ -59,9 +59,9 @@ export function QueueList({ items, views, unsettled, onAct, onEdit, onSettle, on
         <div key={add.id} data-queue-phase="unsettled" className="py-1">
           <Line label="확인 중" tone="text-warning" text={add.text} />
           <p className="text-12 text-dim">대기열에 들어갔는지 아직 확인하지 못했습니다. 다시 보내지 말고 확인을 기다리세요.</p>
-          <div className="mt-1 flex flex-wrap items-center gap-1.5">
-            <Button size="24" className="max-md:h-32px" onClick={onSettle}><RotateCw size={12} /> 다시 확인</Button>
-            <Button size="24" variant="ghost" className="max-md:h-32px" title="목록에서만 지웁니다. 이미 대기열에 들어갔다면 그대로 보냅니다." onClick={() => onForget(add.id)}>
+          <div className="mt-1 flex flex-wrap items-center gap-1.5 touch:gap-y-[12px]">
+            <Button size="24" onClick={onSettle}><RotateCw size={12} /> 다시 확인</Button>
+            <Button size="24" variant="ghost" title="목록에서만 지웁니다. 이미 대기열에 들어갔다면 그대로 보냅니다." onClick={() => onForget(add.id)}>
               <X size={12} /> 지우기
             </Button>
           </div>
@@ -86,24 +86,17 @@ export function QueueList({ items, views, unsettled, onAct, onEdit, onSettle, on
                   />
                 )
                 : actions.map(({ id, name, label, icon, danger, run }) => (
-                  <button
-                    key={id}
-                    type="button"
-                    aria-label={name}
-                    title={label}
-                    onClick={run}
-                    className={cn("size-24px inline-flex shrink-0 items-center justify-center rounded-md text-faint hover:bg-panel2 cursor-pointer", danger ? "hover:text-danger" : "hover:text-text")}
-                  >
+                  <IconButton key={id} size="24" danger={danger} aria-label={name} title={label} onClick={run}>
                     {icon}
-                  </button>
+                  </IconButton>
                 )))}
             </Line>
             {view.reason && <p className="text-12 text-dim">{view.reason}</p>}
             {view.phase === "stopped" && (
-              <div className="my-1 flex flex-wrap items-center gap-1.5">
-                {view.canResume && <Button size="24" className="max-md:h-32px" onClick={() => onAct(item, "resume")}><RotateCw size={12} /> 다시 보내기</Button>}
-                {view.canEdit && <Button size="24" variant="ghost" className="max-md:h-32px" onClick={() => onEdit(item)}><Pencil size={12} /> 편집</Button>}
-                {view.canRemove && <Button size="24" variant="ghost" className="max-md:h-32px" onClick={() => onAct(item, "remove")}><X size={12} /> 삭제</Button>}
+              <div className="my-1 flex flex-wrap items-center gap-1.5 touch:gap-y-[12px]">
+                {view.canResume && <Button size="24" onClick={() => onAct(item, "resume")}><RotateCw size={12} /> 다시 보내기</Button>}
+                {view.canEdit && <Button size="24" variant="ghost" onClick={() => onEdit(item)}><Pencil size={12} /> 편집</Button>}
+                {view.canRemove && <Button size="24" variant="ghost" onClick={() => onAct(item, "remove")}><X size={12} /> 삭제</Button>}
               </div>
             )}
           </div>
