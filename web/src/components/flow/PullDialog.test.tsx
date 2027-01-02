@@ -5,7 +5,9 @@ import { componentFixture, input, key, pending, type Call } from "../../../tests
 import { answer, checkOf, flowOf, forgetFlows, pullOf, runOf } from "../../../tests/flow-fixture";
 import { hookRunOf, hooksOf, kept } from "../../../tests/hooks-fixture";
 import type { PullUpdate, WorkspaceFlow } from "../../lib/flow";
+import type { GitHooks } from "../../lib/wire.gen";
 import { workspaceFlow } from "../../store/flow";
+import { gitHooks } from "../../store/hook-runs";
 import { useToasts } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
 import { useWorkStore, type ListedTask } from "../../store/work";
@@ -16,6 +18,7 @@ let create: (call: Call) => unknown;
 /** What GitHub has for the branch when it is asked. */
 let there: PullUpdate;
 let flow: WorkspaceFlow;
+let hooks: GitHooks;
 let before: () => Promise<void> | undefined;
 /** What came of the hooks. */
 let end: () => unknown;
@@ -23,7 +26,7 @@ const { render, get, button, click, writes } = componentFixture(async (call) => 
   if (call.method === "POST") return create(call);
   if (call.url === "/api/pulls") return [];
   if (call.url.endsWith("/flow")) return flow;
-  if (call.url.endsWith("/git/hooks")) return hooksOf({ commit: ["pre-commit"], push: ["pre-push"] });
+  if (call.url.endsWith("/git/hooks")) return hooks;
   if (call.url.includes("/git/hook-runs/")) return end();
   if (call.url.includes("/pull")) return there;
   if (call.url !== "/api/projects/p/tasks/t1") return;
@@ -38,7 +41,7 @@ const field = (label: string) => {
 };
 const onClose = vi.fn();
 const show = async () => {
-  await workspaceFlow.reload("w"); // or it would begin with what the test before has read
+  await Promise.all([workspaceFlow.reload("w"), gitHooks.reload("w")]); // or it would begin with what the test before has read
   await render(<PullDialog workspace="w" task="t1" card="t1" onClose={onClose} />);
 };
 const made = () => get("[role=dialog] [role=status]");
@@ -49,6 +52,7 @@ beforeEach(() => {
   keepWorkDraft("pull:w", null);
   useWorkStore.setState({ tasks: [task] });
   flow = flowOf({ ahead: 1, unpushed: 1, open: { files: 2 }, commits: [{ hash: "a1", subject: "feat: 시작" }] });
+  hooks = hooksOf({ commit: ["pre-commit"], push: ["pre-push"] });
   there = answer();
   create = () => answer(pullOf());
   before = () => undefined;
@@ -73,6 +77,7 @@ it("says in the same place what came of it, and leads to the CI of the card it w
   await key(field("제목"), "Enter", { ctrlKey: true });
   expect(onClose).not.toHaveBeenCalled();
   expect(made().textContent).toBe("PR을 만들었습니다.#12만료 처리");
+  expect(useToasts.getState().items).toEqual([]);
   expect(get<HTMLAnchorElement>("[role=dialog] a").href).toBe("https://github.com/o/r/pull/12");
   // The field it was sent from is gone.
   expect(document.activeElement).toBe(made());
@@ -163,6 +168,19 @@ it("says which hooks it goes without, and asks about one of the push", async () 
   expect(writes().map((c) => c.body.skipHooks)).toEqual([undefined, undefined, true]);
 });
 
+it("makes none while hooks run there for something else", async () => {
+  const going = pending<unknown>();
+  end = () => going.promise;
+  hooks = hooksOf({ enabled: true, run: hookRunOf("running", { id: "commit-1" }) });
+  await show();
+  expect(get("[data-hook-run=running]").textContent).toContain("커밋하면서 Hook을 실행하는 중");
+  expect(button("PR 만들기").disabled).toBe(true);
+  await key(field("제목"), "Enter", { ctrlKey: true });
+  expect(writes()).toEqual([]);
+  await act(async () => going.resolve({ hookRun: hookRunOf("done", { id: "commit-1" }), ...kept(200, { ok: true, commit: "a1b2c3d" }) }));
+  await vi.waitFor(() => expect(button("PR 만들기").disabled).toBe(false));
+});
+
 it("can be closed while hooks run, and then says elsewhere what came of it", async () => {
   const going = pending<unknown>();
   end = () => going.promise;
@@ -171,8 +189,10 @@ it("can be closed while hooks run, and then says elsewhere what came of it", asy
   await click("PR 만들기");
   await vi.waitFor(() => expect(get("[data-hook-run=running]").textContent).toContain("커밋하면서 Hook을 실행하는 중"));
   expect(button("만드는 중…").disabled).toBe(true);
+  await click("닫기"); // the cross
+  expect(onClose).toHaveBeenCalledTimes(1);
   await click(Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "닫기")!);
-  expect(onClose).toHaveBeenCalledOnce();
+  expect(onClose).toHaveBeenCalledTimes(2);
   await render(null);
   const done = hookRunOf("done", { id: "pull-1", kind: "pull", step: "github" });
   await act(async () => going.resolve({ hookRun: done, ...kept(200, answer(pullOf())) }));
@@ -185,9 +205,37 @@ it("can be closed while hooks run, and then says elsewhere what came of it", asy
   expect(useUI.getState().flowTarget).toMatchObject({ workspace: "w", row: "CI", card: "t1" });
 });
 
+it("says where the user is then that GitHub did not take it after the hooks", async () => {
+  const going = pending<unknown>();
+  end = () => going.promise;
+  create = () => Response.json({ hookRun: hookRunOf("running", { id: "pull-4", kind: "pull" }) }, { status: 202 });
+  await show();
+  await click("PR 만들기");
+  await vi.waitFor(() => get("[data-hook-run=running]"));
+  await render(null);
+  await act(async () => going.resolve({ hookRun: hookRunOf("done", { id: "pull-4", kind: "pull", step: "github" }), ...kept(502, { error: "GitHub가 응답하지 않습니다." }) }));
+  await vi.waitFor(() => expect(useToasts.getState().items).toMatchObject([{ kind: "error", title: "PR을 만들지 못했습니다", detail: "GitHub가 응답하지 않습니다." }]));
+});
+
+it("cannot be closed while it is being sent", async () => {
+  const sent = pending<unknown>();
+  create = () => sent.promise;
+  await show();
+  await click("PR 만들기");
+  await click("닫기");
+  expect(onClose).not.toHaveBeenCalled();
+  await act(async () => sent.resolve(answer(pullOf())));
+  expect(made().textContent).toContain("PR을 만들었습니다.");
+  await click("닫기");
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
 it("leaves it to their box why hooks refused it, and keeps the form", async () => {
   const failed = hookRunOf("failed", { id: "pull-2", kind: "pull", output: "1 problem\n", message: "커밋하지 못했습니다. 출력을 확인하세요." });
-  create = () => Response.json({ message: failed.message, hookRun: failed }, { status: 409, headers: { "Ez-Error": "hook-failed" } });
+  create = () => {
+    there = answer(pullOf()); // Made by somebody else meanwhile, and not by this.
+    return Response.json({ message: failed.message, hookRun: failed }, { status: 409, headers: { "Ez-Error": "hook-failed" } });
+  };
   await show();
   await click("PR 만들기");
   await vi.waitFor(() => expect(get("[data-hook-run=failed]").textContent).toContain("커밋하지 못했습니다. 출력을 확인하세요."));

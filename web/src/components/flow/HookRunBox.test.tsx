@@ -5,7 +5,7 @@ import { componentFixture, pending, project, session, type Call } from "../../..
 import { hookRunOf, hooksOf } from "../../../tests/hooks-fixture";
 import type { GitHooks, HookRun } from "../../lib/wire.gen";
 import { useAppStore } from "../../store/app-store";
-import { closeHookRun, gitHooks } from "../../store/hook-runs";
+import { closeHookRun, gitHooks, overHooks } from "../../store/hook-runs";
 import { useToasts } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
 import { HookRunBox, SkippedHooks } from "./HookRunBox";
@@ -15,6 +15,7 @@ let stop: (call: Call) => unknown;
 const { render, get, button, click, writes } = componentFixture((call) => {
   if (call.url.endsWith("/git/hooks")) return hooks instanceof Response ? hooks.clone() : hooks;
   if (call.url.endsWith("/stop")) return stop(call);
+  if (call.url.endsWith("/git/commit")) return { ok: true, hookRun: runOf("done", { output: "3 files left unchanged\n" }) };
   // Nobody here waits for the end.
   return call.url.includes("/git/hook-runs/") ? new Promise(() => {}) : undefined;
 });
@@ -73,6 +74,17 @@ it("says why it failed, with the output, and has a session mend it", async () =>
   expect(box()!.textContent).toContain("앞부분은 생략했습니다.");
   await click("푸시 Hook 고치게 하기");
   expect(useUI.getState().flowDialog).toMatchObject({ kind: "failure", workspace: "w", session: session.key, failed: { hook: { id: id(), step: "push" } } });
+  await click("Hook 출력 닫기");
+  expect(box()).toBeNull();
+});
+
+it("keeps what was printed by one that went through for whoever wants to see it", async () => {
+  await show(hooksOf({ enabled: true }));
+  await act(async () => void (await overHooks("w", "git/commit", { message: "fix" })));
+  expect(button("Hook 출력").getAttribute("aria-expanded")).toBe("false");
+  expect(box()!.textContent).not.toContain("unchanged");
+  await click("Hook 출력");
+  expect(get("[role=region][aria-label=출력]").textContent).toBe("3 files left unchanged\n");
   await click("Hook 출력 닫기");
   expect(box()).toBeNull();
 });

@@ -297,6 +297,16 @@ it("shows the hooks of a commit at work, and keeps what is typed meanwhile", asy
   expect(button("커밋").disabled).toBe(false);
 });
 
+it("commits nothing while hooks run there, whoever began them", async () => {
+  const end = pending<unknown>();
+  const run = hookRunOf("running", { id: "r3", started: 2_000_000 });
+  await withHooks(hooksOf({ enabled: true, commit: ["pre-commit"], run }), () => ({ commit: "abcdef1" }), () => end.promise);
+  await input(message()!, "fix: 만료 처리");
+  expect(button("커밋").disabled).toBe(true);
+  await act(async () => end.resolve({ hookRun: { ...run, state: "done" }, ...kept(200, { ok: true, commit: "abcdef1" }) }));
+  await vi.waitFor(() => expect(button("커밋").disabled).toBe(false));
+});
+
 it("says once why a hook refused the commit, and keeps the message", async () => {
   const why = "커밋하지 못했습니다. 출력을 확인하세요.";
   await withHooks(hooksOf({ enabled: true, commit: ["pre-commit"] }), () =>

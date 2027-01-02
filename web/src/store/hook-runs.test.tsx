@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act } from "react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { componentFixture, pending, type Call } from "../../tests/component-fixture";
 import { hookRunOf, hooksOf, kept } from "../../tests/hooks-fixture";
 import { ApiError } from "../lib/api";
@@ -32,6 +32,23 @@ let run = 0;
 const id = () => `run-${run}`;
 const at = () => run * 1_000_000;
 const runOf = (state: HookRun["state"], over: Partial<HookRun> = {}) => hookRunOf(state, { id: id(), started: at(), ...over });
+/** For what the Daemon tells by itself. */
+const listening = () => {
+  let stream!: EventTarget;
+  vi.stubGlobal("EventSource", class extends EventTarget {
+    readyState = 1;
+    constructor() {
+      super();
+      stream = this;
+    }
+    close() {}
+  });
+  connectEventStream([]);
+  return async (type: string, data: unknown) => {
+    await act(async () => void stream.dispatchEvent(new MessageEvent(type, { data: JSON.stringify(data) })));
+    await later(200);
+  };
+};
 
 beforeEach(async () => {
   run += 1;
@@ -41,6 +58,7 @@ beforeEach(async () => {
   await gitHooks.reload("w");
   calls.length = 0;
 });
+afterEach(disconnectEventStream);
 
 it("hands on the answer of a commit that ran no hooks, or was through at once", async () => {
   answer = ({ url }) => (url.endsWith("/git/commit") ? { ok: true, commit: "a1b2c3d" } : undefined);
@@ -156,20 +174,8 @@ it("follows one that another page began, or this one before it was loaded anew, 
 });
 
 it("shows one that failed until it is put away or a later one went through", async () => {
-  let stream!: EventTarget;
-  vi.stubGlobal("EventSource", class extends EventTarget {
-    readyState = 1;
-    constructor() {
-      super();
-      stream = this;
-    }
-    close() {}
-  });
-  connectEventStream([]);
-  const changed = async () => {
-    await act(async () => void stream.dispatchEvent(new MessageEvent("workspace-changed", { data: JSON.stringify({ workspace: "w", kinds: ["git"] }) })));
-    await later(200);
-  };
+  const tell = listening();
+  const changed = () => tell("workspace-changed", { workspace: "w", kinds: ["git"] });
   const failed = runOf("failed", { output: "lint failed\n" });
   hooks = hooksOf({ enabled: true, run: failed });
   await gitHooks.reload("w");
@@ -185,5 +191,19 @@ it("shows one that failed until it is put away or a later one went through", asy
   hooks = hooksOf({ enabled: true });
   await changed();
   expect(shown()).toBe("");
-  disconnectEventStream();
+});
+
+it("keeps one that failed here as long as it is the last there was, and asks again after a break in the connection", async () => {
+  const tell = listening();
+  const failed = runOf("failed", { output: "lint failed\n", message: "커밋하지 못했습니다." });
+  answer = ({ url }) => (url.endsWith("/git/commit") ? Response.json({ message: failed.message, hookRun: failed }, { status: 409, headers: { "Ez-Error": "hook-failed" } }) : undefined);
+  hooks = hooksOf({ enabled: true, run: failed });
+  await render(<Shown />);
+  await act(async () => void (await commit().catch(() => {})));
+  await tell("workspace-changed", { workspace: "w", kinds: ["git"] });
+  expect(shown()).toBe(`${id()} failed lint failed\n`);
+  // What went through on another device meanwhile was told while nobody here listened.
+  hooks = hooksOf({ enabled: true });
+  await tell("resync", null);
+  expect(shown()).toBe("");
 });

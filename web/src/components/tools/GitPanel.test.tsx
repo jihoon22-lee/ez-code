@@ -112,6 +112,34 @@ it("shows the hooks of a commit while they run and why they refused it, and keep
   button("커밋 Hook 고치게 하기");
 });
 
+it("changes nothing while hooks run there, whoever began them", async () => {
+  await act(async () => pullsArrived(answer(pullOf())));
+  const end = pending<unknown>();
+  const run = hookRunOf("running", { id: "panel-2", started: 2_000_000 });
+  override = ({ url }) =>
+    url.includes("/git/hook-runs/") ? end.promise
+    : url.endsWith("/git/hooks") ? hooksOf({ enabled: true, run })
+    : url.endsWith("/flow") ? flowOf({ ahead: 2, unpushed: 2 })
+    : url.includes("/pull") ? answer(pullOf())
+    : undefined;
+  await show();
+  await input(field(), "fix: 만료");
+  await vi.waitFor(() => get("[data-hook-run=running]"));
+  await vi.waitFor(() => button("푸시"));
+  for (const label of ["커밋", "푸시", "원격으로 푸시"]) expect(button(label).disabled, label).toBe(true);
+  await act(async () => end.resolve({ hookRun: { ...run, state: "done" }, ...kept(200, { ok: true, commit: "a1b2c3d" }) }));
+  await vi.waitFor(() => expect(button("커밋").disabled).toBe(false));
+  expect(button("푸시").disabled).toBe(false);
+});
+
+it("asks about no hooks where there is no Git", async () => {
+  override = ({ url }) => url.endsWith("/git") ? { available: false } : undefined;
+  await workspaceGit.reload("w"); // or it would begin with what the test before has read
+  await show();
+  await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+  expect(calls.filter(({ url }) => url.endsWith("/git/hooks"))).toEqual([]);
+});
+
 it("says before a commit which hooks will not run", async () => {
   override = ({ url }) => url.endsWith("/git/hooks") ? hooksOf({ commit: ["pre-commit"] }) : undefined;
   await show();
