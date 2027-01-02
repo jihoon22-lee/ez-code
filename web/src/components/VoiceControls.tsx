@@ -136,7 +136,7 @@ export function VoiceControls({ audio, session, onText, settings, onSettings }: 
           aria-label={recording ? "녹음 중지" : "음성 입력"}
           disabled={!recording && state !== "idle"}
           onClick={() => recording ? active.current?.stop() : void start()}
-          className={cn(BARE_ICON, recording && "bg-danger/20 text-danger")}>
+          className={cn(BARE_ICON, recording && "bg-danger/15 text-danger")}>
           {recording ? <Square size={12} className="fill-current" /> : <Mic size={15} />}
         </button>
       )}

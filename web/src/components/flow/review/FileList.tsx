@@ -80,6 +80,8 @@ interface FileRowProps {
 const FileRow = memo(function FileRow({ file, active, comments, onSelect, onStage, busy }: FileRowProps) {
   const { path, side, status, added = 0, deleted = 0 } = file;
   const cut = path.lastIndexOf("/") + 1;
+  // The faint tone is too dark on the ground of the chosen row.
+  const beside = active ? "text-dim" : "text-faint";
   const row = useRef<HTMLLIElement>(null);
   useEffect(() => {
     if (active) row.current?.scrollIntoView({ block: "nearest" });
@@ -94,7 +96,7 @@ const FileRow = memo(function FileRow({ file, active, comments, onSelect, onStag
         className="flex min-h-[28px] min-w-0 flex-1 cursor-pointer items-center gap-1.5 px-2 text-left touch:min-h-[44px] -outline-offset-2"
       >
         <span className={cn("max-w-full truncate font-mono", active ? "text-text" : "text-dim")}>{path.slice(cut)}</span>
-        <span className="min-w-0 flex-1 truncate font-mono text-faint">{path.slice(0, Math.max(0, cut - 1))}</span>
+        <span className={cn("min-w-0 flex-1 truncate font-mono", beside)}>{path.slice(0, Math.max(0, cut - 1))}</span>
         {comments > 0 && (
           <span className="inline-flex shrink-0 items-center gap-0.5 tabular-nums text-accent">
             <MessageSquare size={11} aria-hidden />
@@ -102,7 +104,7 @@ const FileRow = memo(function FileRow({ file, active, comments, onSelect, onStag
             {comments}
           </span>
         )}
-        {status && <span className="shrink-0 text-faint">{status}</span>}
+        {status && <span className={cn("shrink-0", beside)}>{status}</span>}
         {added + deleted > 0 && (
           <span className="shrink-0 font-mono tabular-nums">
             <span className="text-success">+{added}</span> <span className="text-danger">−{deleted}</span>

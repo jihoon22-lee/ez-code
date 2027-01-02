@@ -254,6 +254,31 @@ export function extractFencedLangs(source: string): Set<string> {
   return langs;
 }
 
+/**
+ * Colours of the two themes that are hard to read on the ground of a code
+ * block (below 4.5:1), and what stands in for them: in the dark theme the same
+ * hue, lighter; in the light one the colour GitHub uses for it today.
+ */
+export const LEGIBLE = {
+  dark: {
+    "#51597d": "#7c85ad",
+    "#4e5579": "#7c85ad",
+    "#747ca1": "#7c85ad",
+    "#5a638c": "#858eb8",
+    "#646e9c": "#8f98c2",
+    "#914c54": "#bd7680",
+    "#ba3c97": "#cc5cac",
+  },
+  light: {
+    "#d73a49": "#cf222e",
+    "#fafbfc": "#cf222e",
+    "#e36209": "#953800",
+    "#22863a": "#116329",
+    "#6a737d": "#59636e",
+    "#f6f8fa": "#59636e",
+  },
+};
+
 export async function createShikiCore(): Promise<ShikiHighlighter | null> {
   try {
     const [core, engine, darkTheme, lightTheme] = await Promise.all([
@@ -263,7 +288,10 @@ export async function createShikiCore(): Promise<ShikiHighlighter | null> {
       import("shiki/themes/github-light.mjs"),
     ]);
     const h = await core.createHighlighterCore({
-      themes: [darkTheme.default, lightTheme.default],
+      themes: [
+        { ...darkTheme.default, colorReplacements: LEGIBLE.dark },
+        { ...lightTheme.default, colorReplacements: LEGIBLE.light },
+      ],
       langs: [],
       engine: engine.createJavaScriptRegexEngine(),
     });
