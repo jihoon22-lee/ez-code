@@ -141,6 +141,37 @@ func TestAPullRequestRunsTheHooksOfTheRepository(t *testing.T) {
 	if ran := h.count(t); !slices.Equal(ran, []string{"commit", "push", "commit", "push"}) {
 		t.Errorf("ran %q", ran)
 	}
+
+	// The commit has its hooks also where the push has none.
+	if err := os.Remove(filepath.Join(f.repo, ".git", "hooks", "pre-push")); err != nil {
+		t.Fatal(err)
+	}
+	h.change(t, "three")
+	decoded[pullUpdate](t, h.through(t, f.call(t, "POST", h.at+"/pull", draft)), 200)
+	if ran := h.count(t); len(ran) != 5 || ran[4] != "commit" {
+		t.Errorf("ran %q", ran)
+	}
+}
+
+// Hooks are programs: when they are through, the branch and the way to GitHub
+// may be others than the user saw.
+func TestAPullRequestLooksAgainAfterTheHooks(t *testing.T) {
+	f := newPullsFixture(t)
+	change := fixtureGitHub(t, f, "github.com")
+	h := newRepositoryHooks(t, f)
+	h.allow(t, true)
+	lifecycleGit(t, "-C", f.repo, "checkout", "-qb", "work")
+	for _, test := range []struct{ does, says string }{
+		{"git checkout -qb other", "체크아웃한 브랜치가 바뀌어 푸시하지 않았습니다."},
+		{"git config url.ssh://elsewhere.invalid/.insteadOf git@github.com:", "원격 연결을 바꾸는 항목"},
+	} {
+		h.hook(t, "post-commit", test.does+"\n")
+		h.change(t, test.does)
+		w := h.through(t, f.call(t, "POST", h.at+"/pull", pullDraft{Title: "코드 고치기", Base: "main", Commit: "fix: 코드", Follow: true}))
+		refusedSaying(t, w, http.StatusConflict, test.says)
+		change(`assert not g.oid("app", "refs/heads/work") and not g.oid("app", "refs/heads/other"), "it was pushed"`)
+		lifecycleGit(t, "-C", f.repo, "checkout", "-q", "work")
+	}
 }
 
 // What is on GitHub already needs no push, and so no answer about its hook.
