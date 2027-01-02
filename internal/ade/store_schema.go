@@ -558,6 +558,9 @@ var registrySteps = []storeStep{
 	// session was last used before that (own_writes.go). Releases before v0.15.0
 	// show the time of the write.
 	{stmt: `CREATE TABLE IF NOT EXISTS session_own_writes(session TEXT PRIMARY KEY, since INTEGER NOT NULL, until INTEGER NOT NULL, shown INTEGER NOT NULL)`},
+	// v0.15.0: whether a commit and a push from ez-code run the Git hooks of the
+	// repository (hook_runs.go). Releases before v0.15.0 run none.
+	{table: "projects", column: "git_hooks", stmt: "ALTER TABLE projects ADD COLUMN git_hooks INTEGER NOT NULL DEFAULT 0"},
 	// v0.9.1: applyProjectConfigCarry follows these steps (applyStoreSchema).
 	// It reads the Provider configs, which no step here does.
 }

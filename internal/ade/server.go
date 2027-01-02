@@ -329,6 +329,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.pulls = newPullService(s, admission)
 	// Beside the Providers, which end first: a command may take a moment too.
 	defer s.commands.loop.Wait()
+	defer s.hooks.loop.Wait()
 	for _, project := range projects {
 		s.projects[project.ID] = project
 	}

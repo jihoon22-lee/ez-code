@@ -484,7 +484,7 @@ func (t *worktreeService) drop(ctx context.Context, id string) {
 		return
 	}
 	// Its preparation is for the session that did not come about.
-	if err := t.state.commands.quit(ctx, item.Workspace); err != nil || t.workspaceBusy(item.Project, item.Workspace) {
+	if err := t.state.quitRuns(ctx, item.Workspace); err != nil || t.workspaceBusy(item.Project, item.Workspace) {
 		return
 	}
 	if checkManagedRepo(ctx, item.Directory, item.Common) != nil || !sameGitCommon(commonGitDirectory(source.Directory), item.Common) {
@@ -825,7 +825,7 @@ func (t *worktreeService) change(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "검토한 변경 버전이 필요합니다.", 400)
 		return
 	}
-	pr, source, release, ok := t.state.lockWorkspace(w, r, true)
+	pr, source, release, ok := t.state.lockGit(w, r)
 	if !ok {
 		return
 	}
@@ -1073,7 +1073,7 @@ func (t *worktreeService) workspaceBusy(projectID, workspaceID string) bool {
 	if s.surfaces.hasPending(projectID, workspaceID) || len(s.terminals.active(workspaceID)) != 0 {
 		return true
 	}
-	if runs, err := s.commands.active(context.Background(), projectID, workspaceID); err != nil || len(runs) != 0 {
+	if runs, err := s.activeRuns(context.Background(), projectID, workspaceID); err != nil || len(runs) != 0 {
 		return true
 	}
 	s.mu.Lock()

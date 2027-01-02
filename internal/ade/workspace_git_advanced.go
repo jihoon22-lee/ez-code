@@ -247,7 +247,7 @@ func (s *State) gitConflictResolve(w http.ResponseWriter, r *http.Request) {
 	if in.Stage != nil {
 		stage = *in.Stage
 	}
-	_, workspace, release, ok := s.lockWorkspace(w, r, true)
+	_, workspace, release, ok := s.lockGit(w, r)
 	if !ok {
 		return
 	}
@@ -420,7 +420,7 @@ func (s *State) gitBranchCreate(w http.ResponseWriter, r *http.Request) {
 		checkout = *in.Checkout
 	}
 
-	_, workspace, release, ok := s.lockWorkspace(w, r, true)
+	_, workspace, release, ok := s.lockGit(w, r)
 	if !ok {
 		return
 	}
@@ -499,7 +499,7 @@ func (s *State) gitBranchDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	force := r.URL.Query().Get("force") == "1" || r.URL.Query().Get("force") == "true"
 
-	_, workspace, release, ok := s.lockWorkspace(w, r, true)
+	_, workspace, release, ok := s.lockGit(w, r)
 	if !ok {
 		return
 	}

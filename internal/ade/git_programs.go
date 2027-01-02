@@ -196,15 +196,7 @@ func gitProgramPairs(entries []gitConfigEntry, local bool) [][2]string {
 	if local {
 		pairs = append(pairs, gitLocalPins...)
 	}
-	for _, program := range gitPrograms {
-		value := program.fallback
-		for _, entry := range entries {
-			if entry.own() && (strings.EqualFold(entry.key, program.key) || slices.ContainsFunc(program.synonyms, func(name string) bool { return strings.EqualFold(entry.key, name) })) {
-				value = entry.value
-			}
-		}
-		pairs = append(pairs, [2]string{program.key, value})
-	}
+	pairs = append(pairs, gitProgramValues(entries)...)
 	// A driver the repository's file defines gets the user's program, or
 	// none. An empty filter passes content through; an empty diff or merge
 	// program makes the one command that would have used it fail.
@@ -235,10 +227,31 @@ func gitProgramPairs(entries []gitConfigEntry, local bool) [][2]string {
 		seen["hook."+name] = true
 		pairs = append(pairs, [2]string{"hook." + name + ".enabled", "false"}, [2]string{"hook." + name + ".event", ""})
 	}
-	// An empty helper clears the list built so far, including helpers the
-	// repository scoped to a URL. The user's helpers follow in their order,
-	// with their own resets and URL scopes.
-	pairs = append(pairs, [2]string{"credential.helper", ""})
+	return append(pairs, gitCredentialHelpers(entries)...)
+}
+
+// gitProgramValues gives every setting that names one program (gitPrograms) the
+// user's value, or Git's own where the user has none.
+func gitProgramValues(entries []gitConfigEntry) [][2]string {
+	var pairs [][2]string
+	for _, program := range gitPrograms {
+		value := program.fallback
+		for _, entry := range entries {
+			if entry.own() && (strings.EqualFold(entry.key, program.key) || slices.ContainsFunc(program.synonyms, func(name string) bool { return strings.EqualFold(entry.key, name) })) {
+				value = entry.value
+			}
+		}
+		pairs = append(pairs, [2]string{program.key, value})
+	}
+	return pairs
+}
+
+// gitCredentialHelpers has Git ask the user's credential helpers and no others.
+// An empty helper clears the list built so far, including helpers the
+// repository scoped to a URL. The user's follow in their order, with their own
+// resets and URL scopes.
+func gitCredentialHelpers(entries []gitConfigEntry) [][2]string {
+	pairs := [][2]string{{"credential.helper", ""}}
 	for _, entry := range entries {
 		section, name, ok := cutLast(entry.key, ".")
 		if ok && entry.own() && strings.EqualFold(name, "helper") && (strings.EqualFold(section, "credential") || len(section) > len("credential.") && strings.EqualFold(section[:len("credential.")], "credential.")) {
@@ -891,7 +904,12 @@ const gitSigningReason = "저장소 또는 사용자 설정이 커밋 서명(com
 // gitRefused answers a request whose operation is not run, with the reason,
 // and reports whether it did.
 func gitRefused(w http.ResponseWriter, reason string, err error) bool {
+	var failed *hookFailure
 	switch {
+	case errors.As(err, &failed):
+		failed.write(w)
+	case errors.As(err, new(gitRemoteRefusal)):
+		http.Error(w, err.Error(), http.StatusConflict)
 	case err != nil:
 		http.Error(w, "Git 설정이나 속성을 확인할 수 없어 실행하지 않았습니다.", http.StatusBadGateway)
 	case reason != "":

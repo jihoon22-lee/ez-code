@@ -638,6 +638,7 @@ func (s *State) gitRoutes(mux *http.ServeMux) {
 		}
 		writeJSON(w, status)
 	})
+	s.hooks.routes(mux)
 	mux.HandleFunc("GET /api/workspaces/{workspace}/diff", s.workspaceDiff)
 	mux.HandleFunc("POST /api/workspaces/{workspace}/diff", s.workspaceDiff)
 	mux.HandleFunc("POST /api/workspaces/{workspace}/git/stage-all", s.gitStageAll)
@@ -658,7 +659,11 @@ func (s *State) gitRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/workspaces/{workspace}/git/log", s.gitLog)
 }
 func (s *State) workspaceDiff(w http.ResponseWriter, r *http.Request) {
-	_, workspace, release, ok := s.lockWorkspace(w, r, r.Method == http.MethodPost)
+	lock := s.acquireWorkspace
+	if r.Method == http.MethodPost {
+		lock = s.lockGit
+	}
+	_, workspace, release, ok := lock(w, r)
 	if !ok {
 		return
 	}

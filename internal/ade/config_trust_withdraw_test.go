@@ -95,6 +95,14 @@ func TestWithdrawTrustRefusesBusyOrUnverifiedProviders(t *testing.T) {
 	f.reads.Management = "external"
 	check(409)
 	control.lifecycle = "stopped"
+	// The hooks of a commit are part of the repository too.
+	hooks := &hookRun{kind: "commit", project: project.ID, workspace: project.Workspaces[0].ID, done: make(chan struct{})}
+	f.s.hooks.runs = append(f.s.hooks.runs, hooks)
+	if w := f.do("DELETE", route, ""); w.Code != 409 || !strings.Contains(w.Body.String(), "명령 실행 상태를 확인하세요") {
+		t.Fatal(w.Code, w.Body)
+	}
+	check(409)
+	close(hooks.done)
 	check(200)
 	check(200)
 }

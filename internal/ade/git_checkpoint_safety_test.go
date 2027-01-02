@@ -291,7 +291,7 @@ func TestGitIsStartedOnlyWhereItsProgramsAreTakenAway(t *testing.T) {
 		"gitOverridesApply":         "reads one setting outside any repository",
 		"populatedSubmodules":       "lists the index under the overrides",
 		"repositoryConfigOverrides": "reads back one setting under the overrides",
-		"hasPrePushHook":            "resolves a path",
+		"gitHooks":                  "lists configuration and resolves paths, which runs nothing",
 		"remoteGit":                 "runs under remoteGitEnv's overrides",
 		"gitAuthorIdentity":         "reads the user's name and e-mail",
 		"pushesTo":                  "lists configuration, which runs nothing",

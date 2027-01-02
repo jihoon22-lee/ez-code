@@ -73,6 +73,16 @@ const (
 	codeGitConflict = "git-conflict"
 	// A Git action was refused because uncommitted or unmerged changes exist (409).
 	codeGitDirty = "git-dirty"
+	// A change of a working tree where a commit or a push runs the Git hooks
+	// of its repository (409).
+	codeGitBusy = "git-busy"
+	// A push that has a hook ez-code may not run, and that the user has not
+	// decided to go without (409).
+	codePushHook = "push-hook"
+	// A commit or a push with hooks that Git or a hook ended, or that the user
+	// stopped (409); how it went comes with it.
+	codeHookFailed  = "hook-failed"
+	codeHookStopped = "hook-stopped"
 	// A single-use browser open token was missing, expired, or invalid (401).
 	codeInvalidOpenToken = "invalid-open-token"
 	// A browser pairing code was expired or invalid (401).

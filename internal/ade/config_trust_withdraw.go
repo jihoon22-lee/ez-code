@@ -232,7 +232,7 @@ func (s *State) idleConfigWorkspaces(ctx context.Context, project Project, proje
 			if waiting, err := s.queueBlockers(ctx, pr.ID, ws.ID); err != nil || len(waiting) > 0 {
 				return nil, nil, errors.New(pr.Name + "의 메시지 대기열을 확인하세요.")
 			}
-			if running, err := s.commands.active(ctx, pr.ID, ws.ID); err != nil || len(running) > 0 {
+			if running, err := s.activeRuns(ctx, pr.ID, ws.ID); err != nil || len(running) > 0 {
 				return nil, nil, errors.New(pr.Name + "의 명령 실행 상태를 확인하세요.")
 			}
 		}

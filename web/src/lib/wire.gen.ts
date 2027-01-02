@@ -49,6 +49,12 @@ export interface Project {
    * "project-auto-v1".
    */
   auto?: boolean;
+  /**
+   * GitHooks says that a commit and a push from ez-code run the Git hooks of
+   * the repository (hook_runs.go). Absent from a Daemon without
+   * "git-hooks-v1".
+   */
+  gitHooks?: boolean;
 }
 
 export interface ProviderHealth {
@@ -642,6 +648,49 @@ export interface ProjectRemoval {
   clears: RemovalClear[];
   /** Grants counts the consents to use other Projects that end with it. */
   grants: number;
+}
+
+/**
+ * gitHookView says which hooks a commit and a push in a Workspace have,
+ * whether ez-code runs them, and the run that goes on there or went wrong last.
+ */
+export interface GitHooks {
+  enabled: boolean;
+  commit: string[];
+  push: string[];
+  run?: HookRun;
+}
+
+/**
+ * hookRunView is a commit or a push with hooks as a page shows it. It has
+ * failed when Git or a hook ended it, whatever else its answer says.
+ */
+export interface HookRun {
+  id: string;
+  kind: "commit" | "push" | "pull";
+  step: "commit" | "push" | "github";
+  state: "running" | "done" | "failed" | "stopped";
+  started: number;
+  ended?: number;
+  /** Message says for the user what became of one that failed or was stopped. */
+  message?: string;
+  output: string;
+  /** there was more before that */
+  cut?: boolean;
+}
+
+/**
+ * hookRunAnswer is how a run stands, for a page that follows it. Once nothing of
+ * it goes on, the answer to the request that began it is there, as that would
+ * have been sent.
+ */
+export interface HookRunAnswer {
+  hookRun: HookRun;
+  answer?: {
+    status: number;
+    headers: Record<string, string>;
+    body: string;
+  };
 }
 
 /** attentionCall is the use of a tool that a request is about. */
@@ -1481,6 +1530,12 @@ export interface PullDraft {
    * one that stays here.
    */
   commit?: string;
+  /**
+   * Follow says that the page asks again while hooks run, and SkipHooks that
+   * the user was told of one and goes without.
+   */
+  follow?: boolean;
+  skipHooks?: boolean;
 }
 
 export interface PullMerge {

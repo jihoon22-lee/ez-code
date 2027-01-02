@@ -147,6 +147,10 @@ type pullDraft struct {
 	// Commit is the message to commit with what is not committed yet. Without
 	// one that stays here.
 	Commit string `json:"commit,omitempty"`
+	// Follow says that the page asks again while hooks run, and SkipHooks that
+	// the user was told of one and goes without.
+	Follow    bool `json:"follow,omitempty"`
+	SkipHooks bool `json:"skipHooks,omitempty"`
 }
 
 const maxPullBody = 60_000
@@ -167,15 +171,32 @@ func (p *pullService) create(w http.ResponseWriter, r *http.Request) {
 	case len(in.Body) > maxPullBody:
 		http.Error(w, "PR 설명이 너무 깁니다.", http.StatusBadRequest)
 		return
-	case len(in.Commit) > 8192:
+	case in.Commit != "" && !validCommitMessage(in.Commit):
 		http.Error(w, "커밋 메시지가 너무 깁니다.", http.StatusBadRequest)
 		return
 	}
-	repository, branch, ok := p.bring(w, r, in)
+	turn, ok := p.s.takeTurn(w, r)
 	if !ok {
 		return
 	}
-	ctx := r.Context()
+	names := pushHooks
+	if in.Commit != "" {
+		names = slices.Concat(commitHooks, pushHooks)
+	}
+	hooked := ""
+	if !in.SkipHooks && p.s.hooks.wanted(r.Context(), turn, names...) {
+		hooked = "pull"
+	}
+	p.s.hooks.do(w, r, turn, hooked, in.Follow, func(ctx context.Context, w http.ResponseWriter, turn gitTurn) {
+		if repository, branch, ok := p.bring(w, r.WithContext(ctx), turn, in); ok {
+			p.open(ctx, w, turn, repository, branch, in)
+		}
+	})
+}
+
+// open makes the pull request of a branch that is on GitHub.
+func (p *pullService) open(ctx context.Context, w http.ResponseWriter, turn gitTurn, repository, branch string, in pullDraft) {
+	admitted := func() (func(), error) { return turn.let(ctx) }
 	repo := p.repository(repository)
 	repo.reading.Lock()
 	defer repo.reading.Unlock()
@@ -212,19 +233,19 @@ func (p *pullService) create(w http.ResponseWriter, r *http.Request) {
 	p.answer(w, repository, branch)
 }
 
-// bring commits, when that is wanted, and pushes the branch to origin.
-func (p *pullService) bring(w http.ResponseWriter, r *http.Request, in pullDraft) (repository, branch string, ok bool) {
+// bring commits, when that is wanted, and pushes the branch to origin. Then it
+// has let go of the folder and the Project.
+func (p *pullService) bring(w http.ResponseWriter, r *http.Request, turn gitTurn, in pullDraft) (repository, branch string, ok bool) {
 	refuse := func(text string) (string, string, bool) {
 		http.Error(w, text, http.StatusConflict)
 		return "", "", false
 	}
-	project, ws, release, ok := p.s.lockWorkspace(w, r, true)
-	if !ok {
-		return "", "", false
-	}
-	defer release()
-	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
+	ws, g := turn.workspace, turn.g
+	ctx, cancel := turn.limit(r.Context(), time.Minute)
 	defer cancel()
+	if turn.run != nil && in.Commit == "" {
+		turn.run.at("push")
+	}
 	repository, err := workspaceRepository(ctx, ws)
 	if err != nil {
 		return refuse(err.Error())
@@ -232,15 +253,8 @@ func (p *pullService) bring(w http.ResponseWriter, r *http.Request, in pullDraft
 	if !p.s.checkGitHubRepository(w, r, repository, r.URL.Query().Get("repository")) {
 		return "", "", false
 	}
-	root, err := openWorkspaceRoot(ws.Directory)
-	if err != nil {
-		gitUnavailable(w, err)
-		return "", "", false
-	}
-	defer root.Close()
-	g, available, err := discoverGit(ctx, root)
-	if err != nil || !available || g.head == "" {
-		gitUnavailable(w, err)
+	if g.head == "" {
+		gitUnavailable(w, nil)
 		return "", "", false
 	}
 	var flow workspaceFlow
@@ -257,25 +271,46 @@ func (p *pullService) bring(w http.ResponseWriter, r *http.Request, in pullDraft
 	case in.Base == "":
 		return refuse("PR을 병합할 기준 브랜치를 고르세요.")
 	}
-	env, err := remoteGitEnv(ctx, ws.Directory)
-	if refusal := gitRemoteRefusal(""); errors.As(err, &refusal) {
-		return refuse(string(refusal))
+	var env []string
+	// ready reads how a push would connect, and refuses one that may not.
+	ready := func() bool {
+		env, err = remoteGitEnv(ctx, ws.Directory)
+		switch {
+		case errors.As(err, new(gitRemoteRefusal)):
+			refuse(err.Error())
+		case err != nil:
+			http.Error(w, "Git 설정을 확인할 수 없어 원격 명령을 실행하지 않았습니다.", http.StatusBadGateway)
+		case !pushesTo(ctx, ws.Directory, env, repository):
+			refuse("이 저장소의 origin은 다른 주소로도 Push하도록 설정되어 있습니다. remote.origin.url과 remote.origin.pushurl을 확인하세요.")
+		default:
+			return true
+		}
+		return false
 	}
-	if err != nil {
-		http.Error(w, "Git 설정을 확인할 수 없어 원격 명령을 실행하지 않았습니다.", http.StatusBadGateway)
+	if !ready() {
 		return "", "", false
 	}
-	if hasPrePushHook(ctx, ws.Directory, env) {
-		return refuse(prePushHookReason)
-	}
-	if !pushesTo(ctx, ws.Directory, env, repository) {
-		return refuse("이 저장소의 origin은 다른 주소로도 Push하도록 설정되어 있습니다. remote.origin.url과 remote.origin.pushurl을 확인하세요.")
+	ref := localBranch + branch
+	hook := !in.SkipHooks && hasPrePushHook(ctx, ws.Directory)
+	if hook && turn.run == nil && (in.Commit != "" || !onOrigin(ctx, g, ws.Directory, env, ref)) {
+		refuseWithCode(w, codePushHook, prePushHookReason, http.StatusConflict)
+		return "", "", false
 	}
 	if in.Commit != "" {
-		if reason, err := g.commitAll(ctx, ws.Directory, in.Commit); gitRefused(w, reason, err) {
+		if reason, err := turn.commitAll(ctx, in.Commit); gitRefused(w, reason, err) {
 			return "", "", false
 		}
 		defer p.s.emitWorkspaceChanged(ws.ID, "git")
+	}
+	if turn.run != nil {
+		turn.run.at("push")
+		// Hooks are programs, and what they ran for may have been minutes.
+		if now, err := g.checkedOut(ctx); err != nil || now != branch {
+			return refuse("Git Hook이 도는 동안 체크아웃한 브랜치가 바뀌어 푸시하지 않았습니다. 브랜치를 확인한 뒤 다시 시도하세요.")
+		}
+		if !ready() {
+			return "", "", false
+		}
 	}
 	if out, err := g.git(ctx, 64, "rev-list", "--count", "HEAD", "^"+flow.Base); err != nil {
 		gitUnavailable(w, err)
@@ -283,24 +318,74 @@ func (p *pullService) bring(w http.ResponseWriter, r *http.Request, in pullDraft
 	} else if strings.TrimSpace(string(out)) == "0" {
 		return refuse("기준 브랜치에 없는 커밋이 없습니다. 변경을 커밋한 뒤 PR을 만드세요.")
 	}
-	ref := localBranch + branch
-	if out, err := remoteGit(ctx, ws.Directory, env, "push", "--no-follow-tags", "--set-upstream", "origin", ref+":"+ref); err != nil {
+	if hook && turn.run != nil && !onOrigin(ctx, g, ws.Directory, env, ref) {
+		if err := turn.run.push(ctx, turn, hookedPushTo, ref); gitRefused(w, "", err) {
+			return "", "", false
+		}
+	} else if out, err := remoteGit(ctx, ws.Directory, env, "push", "--no-follow-tags", "--set-upstream", "origin", ref+":"+ref); err != nil {
 		gitRemoteFailed(w, out)
 		return "", "", false
 	}
-	if !project.githubConnected(repository) {
-		host, _ := githubhost.Split(repository)
-		patch := projectPatch{GitHubLogin: projectEdit[bool]{value: true, set: true}, GitHubHost: projectEdit[string]{value: host, set: true}}
-		if _, err = p.s.registry.updateProject(project.ID, patch, nil); err == nil {
-			_, err = p.s.updatedProject(project.ID)
+	p.s.emitWorkspaceChanged(ws.ID, "git")
+	if !p.connect(r.Context(), w, turn, repository) {
+		return "", "", false
+	}
+	turn.leave()
+	return repository, branch, true
+}
+
+// onOrigin reports whether origin has the commit of a branch already. Then a
+// push only notes where the branch went, and has nothing its hook could look
+// at: Git would run that all the same.
+func onOrigin(ctx context.Context, g gitWorkspace, dir string, env []string, ref string) bool {
+	head, err := g.git(ctx, 128, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+	if err != nil {
+		return false
+	}
+	// What ssh says comes with it.
+	out, err := remoteGit(ctx, dir, env, "ls-remote", "origin", ref)
+	return err == nil && slices.Contains(strings.Split(string(out), "\n"), strings.TrimSpace(string(head))+"\t"+ref)
+}
+
+// connect turns on GitHub for a Project that has pushed a branch there. One
+// that ran hooks has let go of the Project meanwhile, and the update gate too.
+func (p *pullService) connect(ctx context.Context, w http.ResponseWriter, turn gitTurn, repository string) bool {
+	project := turn.project
+	if turn.run != nil {
+		turn.run.at("github")
+		turn.leave()
+		let, err := turn.let(ctx)
+		if errors.Is(err, errUpdateHeld) {
+			refuseWithCode(w, codeUpdateHeld, "푸시했습니다. 앱을 업데이트하고 있어 PR은 만들지 못했습니다. 업데이트가 끝난 뒤 다시 시도하세요.", http.StatusServiceUnavailable)
+			return false
 		}
 		if err != nil {
-			http.Error(w, "GitHub 연결 설정을 저장하지 못했습니다.", http.StatusInternalServerError)
-			return "", "", false
+			refuseWithCode(w, codeStoreUnavailable, "푸시했습니다. 앱이 기록을 저장하지 못해 PR은 만들지 못했습니다. 잠시 뒤 다시 시도하세요.", http.StatusServiceUnavailable)
+			return false
 		}
+		defer let()
+		now, _, release, ok := p.s.holdWorkspace(turn.workspace.ID, true)
+		if !ok {
+			http.Error(w, "푸시했습니다. 그사이 이 작업 경로의 등록이 해제되어 PR은 만들지 않았습니다.", http.StatusConflict)
+			return false
+		}
+		defer release()
+		project = now
 	}
-	p.s.emitWorkspaceChanged(ws.ID, "git")
-	return repository, branch, true
+	if project.githubConnected(repository) {
+		return true
+	}
+	host, _ := githubhost.Split(repository)
+	patch := projectPatch{GitHubLogin: projectEdit[bool]{value: true, set: true}, GitHubHost: projectEdit[string]{value: host, set: true}}
+	_, err := p.s.registry.updateProject(project.ID, patch, nil)
+	if err == nil {
+		_, err = p.s.updatedProject(project.ID)
+	}
+	if err != nil {
+		http.Error(w, "GitHub 연결 설정을 저장하지 못했습니다.", http.StatusInternalServerError)
+		return false
+	}
+	return true
 }
 
 // pushesTo reports whether a push to origin goes to a repository on GitHub and
@@ -349,7 +434,8 @@ func userExcludes(ctx context.Context) (string, error) {
 }
 
 // commitAll commits all changes below the Workspace's folder, if there are any.
-func (g gitWorkspace) commitAll(ctx context.Context, directory, message string) (reason string, err error) {
+func (t gitTurn) commitAll(ctx context.Context, message string) (reason string, err error) {
+	g := t.g
 	if reason, err = g.blocked(ctx, gitGuard{}); err != nil || reason != "" {
 		return reason, err
 	}
@@ -365,7 +451,7 @@ func (g gitWorkspace) commitAll(ctx context.Context, directory, message string) 
 	} else if !gitExit(err, 1) {
 		return "", err
 	}
-	return g.commitStaged(ctx, directory, message)
+	return t.commitStaged(ctx, message)
 }
 
 // current is the open pull request of a request's Workspace, as last read.

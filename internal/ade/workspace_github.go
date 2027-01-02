@@ -359,7 +359,7 @@ func (s *State) githubRoutes(mux *http.ServeMux, viewer githubViewer) {
 			http.Error(w, "유효한 PR 번호를 지정하세요.", http.StatusBadRequest)
 			return
 		}
-		_, ws, release, ok := s.lockWorkspace(w, r, true)
+		_, ws, release, ok := s.lockGit(w, r)
 		if !ok {
 			return
 		}

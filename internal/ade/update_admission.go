@@ -269,6 +269,9 @@ func (a *releaseAdmission) drainChange(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// isDrainBlockedRequest names what begins a run an update would have to wait
+// for. A commit or a push is not among them: one that runs Git hooks holds the
+// update up too, but for hookRunLimit at the most.
 func isDrainBlockedRequest(next http.Handler, r *http.Request) bool {
 	switch routePattern(next, r) {
 	case "POST /api/sessions",
@@ -365,6 +368,7 @@ func stopRequest(next http.Handler, r *http.Request) bool {
 		"POST /api/sessions/{key}/jobs/{job}/cancel",
 		"POST /api/sessions/{key}/attention/{kind}/{id}",
 		"POST /api/command-runs/{run}/stop",
+		"POST /api/workspaces/{workspace}/git/hook-runs/{run}/stop",
 		"DELETE /api/workspaces/{workspace}/terminals/{terminal}":
 		return true
 	case "POST /api/providers/{id}/{action}":

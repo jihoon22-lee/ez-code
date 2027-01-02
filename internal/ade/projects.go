@@ -58,6 +58,10 @@ type Project struct {
 	// it to the user (project_auto.go). Absent from a Daemon without
 	// "project-auto-v1".
 	Auto bool `json:"auto,omitempty"`
+	// GitHooks says that a commit and a push from ez-code run the Git hooks of
+	// the repository (hook_runs.go). Absent from a Daemon without
+	// "git-hooks-v1".
+	GitHooks bool `json:"gitHooks,omitempty"`
 }
 
 func (p Project) workspace(id string) (Workspace, bool) {
@@ -80,7 +84,7 @@ type projectReader interface {
 }
 
 func listProjects(db projectReader, id string) ([]Project, error) {
-	rows, err := db.Query(`SELECT p.id,p.name,p.directory,p.repository,p.favorite,p.sort_order,p.default_provider,p.default_model,p.default_agent,p.config_trusted,p.github_login,p.github_login_host,p.auto,
+	rows, err := db.Query(`SELECT p.id,p.name,p.directory,p.repository,p.favorite,p.sort_order,p.default_provider,p.default_model,p.default_agent,p.config_trusted,p.github_login,p.github_login_host,p.auto,p.git_hooks,
 EXISTS(SELECT 1 FROM config_trust_carried c WHERE c.project=p.id),
 EXISTS(SELECT 1 FROM config_trust_claude c WHERE c.project=p.id),
 w.id,w.directory,w.previous_project,(SELECT id FROM registry_host LIMIT 1)
@@ -94,7 +98,7 @@ WHERE (?='' OR p.id=?) ORDER BY p.favorite DESC,p.sort_order,p.name,p.directory,
 	for rows.Next() {
 		var p Project
 		var w Workspace
-		if err := rows.Scan(&p.ID, &p.Name, &p.Directory, &p.Repository, &p.Favorite, &p.Order, &p.DefaultProvider, &p.DefaultModel, &p.DefaultAgent, &p.ConfigTrusted, &p.GitHubLogin, &p.GitHubLoginHost, &p.Auto, &p.ConfigTrustCarried, &p.ConfigTrustClaude, &w.ID, &w.Directory, &w.PreviousProject, &w.Host); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Directory, &p.Repository, &p.Favorite, &p.Order, &p.DefaultProvider, &p.DefaultModel, &p.DefaultAgent, &p.ConfigTrusted, &p.GitHubLogin, &p.GitHubLoginHost, &p.Auto, &p.GitHooks, &p.ConfigTrustCarried, &p.ConfigTrustClaude, &w.ID, &w.Directory, &w.PreviousProject, &w.Host); err != nil {
 			return nil, err
 		}
 		// Only a public login sets the legacy bit. On rollback, an older

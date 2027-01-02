@@ -352,12 +352,12 @@ func (l *removalLook) waiting(ctx context.Context) {
 			l.clears = append(l.clears, removalClear{ID: "terminal:" + view.ID, Kind: "terminal", Title: view.Cwd, Workspace: ws.ID})
 		}
 	}
-	runs, err := l.s.commands.active(ctx, l.project.ID, l.target)
+	runs, err := l.s.activeRuns(ctx, l.project.ID, l.target)
 	if err != nil {
 		l.unread("실행 중인 명령")
 	}
 	for _, run := range runs {
-		l.clears = append(l.clears, removalClear{ID: "run:" + run.ID, Kind: "run", Title: run.Name, Workspace: run.Workspace})
+		l.clears = append(l.clears, removalClear{ID: "run:" + run.id, Kind: "run", Title: run.name, Workspace: run.workspace})
 	}
 	if l.grants, err = l.s.grantsAbout(ctx, l.project.ID, l.target); err != nil {
 		l.unread("허락")
