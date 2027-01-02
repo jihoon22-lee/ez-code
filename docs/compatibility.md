@@ -202,7 +202,7 @@
 | Claude Code 세션 · 제어 요청 · 승인 (`core`) | `2.1.357+` | RPC 프로브 | 지원 | stream-json initialize·필수 제어 요청(apply_flag_settings, interrupt, stop_task)·승인 카드 |
 | 모델 · 추론 강도 · 권한 모드 선택 (`modelSelection`) | `2.1.357+` | RPC 프로브 | 지원 | set_model·set_permission_mode 프로브로 모델과 허용 권한 모드 확인 |
 | 컨텍스트 창 사용량 조회 (`contextUsage`) | `2.1.357+` | RPC 프로브 | 지원 | get_context_usage 프로브로 모델별 컨텍스트 창 크기·사용량 조회 |
-| 슬래시 명령 · 스킬 목록 (`commands`) | `2.1.357+` | RPC 프로브 | 지원 | 작업 경로별 슬래시 명령·스킬 조회 및 실행 전 내용 확인 |
+| 슬래시 명령 · 스킬 목록 (`commands`) | `2.1.357+` | RPC 프로브 | 지원 | 작업 경로별 슬래시 명령·스킬 조회. 에이전트가 실행하려는 것은 내용 확인 |
 | 실행 중 추가 지시(스티어링) (`steering`) | `2.1.357+` | 버전 기준 | 지원 | 실행 중인 턴에 추가 프롬프트 전달 |
 | 대화 압축 (`compaction`) | `2.1.357+` | 버전 기준 | 지원 | 대화 문맥 압축 요청 |
 | 세션 분기 (`sessionFork`) | `2.1.357+` | 버전 기준 | 지원 | 트랜스크립트 기반 세션 분기 |

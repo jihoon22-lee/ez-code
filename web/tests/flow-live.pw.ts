@@ -26,6 +26,8 @@ interface Live {
   projects: Record<"desktop" | "mobile", { id: string; name: string; repository: string }>;
   /** Names of the Projects whose session starts on the new-session screen. */
   lines: Record<"desktop" | "mobile", string>;
+  /** Names of the Projects with Git hooks, and what these print before a commit and of a push they refuse. */
+  hooks: { projects: Record<"desktop" | "mobile", string>; looks: string; says: string };
 }
 
 const shots = process.env.EZ_FLOW_SCREENSHOTS;
@@ -400,5 +402,80 @@ for (const [size, viewport] of [
     // The session went with its Worktree. The tools stay with the project and show what it was made from.
     await expect(page.locator("[data-tools-place]")).toContainText(`main · line-${size}`);
     await look("22-away");
+  });
+
+  test(`${size}: Hook이 막은 푸시를 세션이 고치고, 켠 뒤의 커밋과 푸시는 Hook을 거친다`, async ({ page }) => {
+    test.skip(process.env.EZ_CODE_TEST_FLOW !== "1", "Run scripts/test-stack flow");
+    test.setTimeout(300_000);
+    page.setDefaultTimeout(20_000);
+    await page.setViewportSize(viewport);
+    const { hooks, model } = JSON.parse(process.env.EZ_FLOW_LIVE!) as Live;
+    await openPrivateBrowser(page);
+    const { dialog, press, look } = screens(page, size);
+    const chip = page.locator("[data-change-chip]");
+    const hook = page.locator("[data-hook-run]");
+    const state = (to: string) => expect(hook).toHaveAttribute("data-hook-run", to, slow);
+    /** The change tool, which goes with the page on a phone. */
+    const changes = () => (size === "desktop" ? chip : page.getByRole("navigation", { name: "모바일 하단 탐색" }).getByRole("button", { name: /^변경/ })).click(slow);
+    const stage = async (message: string) => {
+      await page.getByRole("button", { name: "모두 스테이징" }).click(slow);
+      await page.getByLabel("커밋 메시지").fill(message);
+    };
+
+    await press("새 세션");
+    await page.getByRole("combobox", { name: "프로젝트 선택" }).selectOption({ label: hooks.projects[size] });
+    await page.getByRole("combobox", { name: "모델 선택" }).selectOption(model);
+    await page.getByRole("textbox", { name: "새 세션 첫 프롬프트" }).fill("한도를 열 개로 올려 줘.\n\nez-journey fix second");
+    await press("세션 시작 및 전송");
+    await changes();
+
+    // Nobody has allowed the hooks yet: the commit goes without them, and says which.
+    await stage("feat: 열 개까지 허용");
+    await expect(page.getByText("커밋 Hook(pre-commit)은 실행하지 않습니다.")).toBeVisible(slow);
+    await look("23-skipped");
+    await press("커밋");
+    await expect(page.getByText(/^커밋했습니다 \([0-9a-f]{7,}\)$/)).toBeVisible(slow);
+    await expect(hook).toHaveCount(0);
+
+    // The push asks, and does what the hook says.
+    await press("원격으로 푸시");
+    const ask = dialog("푸시할 때 Hook을 실행할까요?");
+    await expect(ask).toContainText("Hook 파일은 에이전트도 바꿀 수 있습니다.");
+    await look("24-ask");
+    // A press in the first moment may be meant for what was there before, and does nothing.
+    await expect(async () => {
+      await press("Hook을 켜고 푸시", ask);
+      await expect(ask).toHaveCount(0, { timeout: 1_000 });
+    }).toPass(slow);
+    await state("failed");
+    await expect(hook).toContainText(hooks.says);
+    await look("25-refused");
+    await press("푸시 Hook 고치게 하기", hook);
+    const mend = dialog("실패한 Hook 고치게 하기");
+    await expect(mend.getByLabel("보낼 메시지")).toHaveValue(new RegExp(hooks.says), slow);
+    await look("26-mend");
+    await press("보내기", mend);
+    await expect(mend).toHaveCount(0, slow);
+
+    // The commit of what the session mended goes on without the page, which shows it again.
+    await stage("fix: debugger 문 제거");
+    await expect(page.getByText(/커밋 Hook.*실행하지 않습니다/)).toHaveCount(0);
+    await press("커밋");
+    await state("running");
+    await expect(hook).toContainText(hooks.looks, slow);
+    await look("27-runs");
+    await page.reload();
+    await changes();
+    await state("running");
+    await state("done");
+    await expect(page.getByText("fix: debugger 문 제거").first()).toBeVisible(slow);
+
+    // The pull request pushes that commit, past the hook, and asks nothing more.
+    await press("PR 만들기", page.locator('[data-flow-row="PR"]'));
+    const pull = dialog("PR 만들기");
+    await pull.getByLabel("제목", { exact: true }).fill("feat: 열 개까지 허용");
+    await press("PR 만들기", pull);
+    await expect(pull).toContainText("PR을 만들었습니다.", slow);
+    await look("28-pull");
   });
 }
