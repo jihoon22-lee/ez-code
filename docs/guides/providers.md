@@ -13,7 +13,7 @@ ez-code runs your installed official agent CLIs directly. It never creates a log
 ## Provider Notes
 
 - **OpenCode V2 (`v2`)**: Supports continuous range `>= 2.2.5 < 3.0.0`. Can be managed by a preset (`latest` installs `2.6.7`) or registered as `--external`.
-- **Claude Code (`claude-code`)**: Point to `~/.local/bin/claude`. Log in first with `claude` in a terminal. Repository `.claude/` and `.mcp.json` trust is asked explicitly per Project.
+- **Claude Code (`claude-code`)**: Point to `~/.local/bin/claude`. Log in first with `claude` in a terminal. It starts in a Project only after you trust the repository’s settings (`.claude/`, `.mcp.json`).
 - **Codex (`codex-app-server`)**: Point to `~/.local/bin/codex`. Log in first with `codex login`. Set `CODEX_HOME` in allowed env vars if you use an alternate profile.
 - **Pi (`pi-rpc`) & OMP (`omp-acp`)**: Idle workers automatically reap after 10 minutes of inactivity to save RAM.
 - **Antigravity (`antigravity-acp`) & Other ACP CLIs (`acp`)**: For generic ACP CLIs such as Gemini CLI, Copilot CLI, or Qwen Code, pass `--acp` in the CLI arguments field.

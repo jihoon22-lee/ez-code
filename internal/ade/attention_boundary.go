@@ -508,6 +508,8 @@ func (st *projectScopeState) namedOnly(req AttentionRequest, project, root strin
 
 // earlierAnswers are the ones that pages before v0.15.0 offer besides, on the
 // conditions they had. Those of the precise check need one certain target.
+// The present page offers "session" too, where the basic check knows no more
+// of a command than that a folder of another Project is named in it.
 func (st *projectScopeState) earlierAnswers(p *Provider, req *AttentionRequest, project string, targets []scopeOwner) (answers []string) {
 	if req.scopeMessage == "" {
 		if p.hasScopeHook() || req.Title != "shell" && req.Title != "external_directory" {

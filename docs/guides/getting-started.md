@@ -34,12 +34,12 @@ export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code"
 On an empty instance, click **Quick Setup** (**초기 설정 시작**) at the top of the overview screen:
 
 1. **Detect CLIs**: ez-code scans `PATH` and standard local bin directories (`~/.local/bin`, `~/bin`) and runs `--version` with a 2-second timeout. Click **Register** on the CLIs you want to manage.
-2. **Register Project**: If you launched from a Git repo, ez-code suggests it automatically — or enter any local repository/folder path. Worktrees sharing the same Git common directory are grouped automatically under one Project.
+2. **Register Project**: If you launched from a Git repo, ez-code suggests it automatically — or enter any local repository/folder path. Worktrees sharing the same Git common directory are grouped automatically under one Project. Two buttons register it: **신뢰하고 등록** (trust) lets the agents use the plugins, MCP servers, hooks and permission rules that the repository brings along, **신뢰하지 않고 등록** (do not trust) registers it without them. You can answer later, too, on the new-session screen or in the project’s settings.
 3. **Start Your First Session**: Jump straight into a conversation, open workspace files/Git/terminal tools, or press `Ctrl/Cmd+K` to search across everything.
 
 ## 5. Safe Zero-Downtime Upgrades
 
-Before switching to a new release, pause new work using Drain mode (in **Settings → App** or via `--drain`):
+Before switching to a new release, pause new work using Drain mode (**새 실행 받지 않기** in **Settings → App**, or `--drain`):
 
 ```sh
 ./scripts/dev release switch <version> --drain

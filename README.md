@@ -2,15 +2,20 @@
 
 ez-code는 PC와 모바일에서 여러 프로젝트의 OpenCode V2, Pi, OMP, Codex, Claude Code, Antigravity와 그 밖의 ACP 지원 CLI 세션을 한 화면에서 관리합니다. Daemon이 각 Provider와 세션, 터미널, Worktree의 실행 상태를 관리합니다.
 
-[English README](README.en.md) · [5분 빠른 시작](docs/guides/getting-started.md) · [v0.14.2 설치 및 운영](#v0142-설치-및-운영) · [Provider 버전 호환성](docs/compatibility.md) · [문제 해결](docs/guides/troubleshooting.md) · [릴리스 노트](release-notes/v0.14.2.md) · [변경과 검증 결과](ROADMAP.md)
+[English README](README.en.md) · [5분 빠른 시작](docs/guides/getting-started.md) · [v0.15.0 설치 및 운영](#v0150-설치-및-운영) · [Provider 버전 호환성](docs/compatibility.md) · [문제 해결](docs/guides/troubleshooting.md) · [릴리스 노트](release-notes/v0.15.0.md) · [변경과 검증 결과](ROADMAP.md)
 
-## v0.14.2 · 프로젝트 경계 승인과 사내 GitHub 연결
+## v0.15.0 · 덜 묻고, 세션에서 병합까지 이어지는 화면
 
-- **Project 경계** · 상위와 하위 프로젝트를 함께 등록해도 내 경로를 구별합니다. 다른 프로젝트는 필요한 경로와 작업을 선택해 다음 세션에서도 허용할 수 있습니다. [다른 프로젝트 쓰기](#다른-프로젝트-쓰기)
-- **GitHub Enterprise** · 설정에서 회사 GitHub 도메인을 추가하고 서버별로 저장소와 이슈, PR, CI를 연결합니다. [사내 GitHub 서버 연결](#사내-github-서버-연결)
-- **작업 중인 내용 보존** · 편집기, Git, 설정, 메시지와 예약에서 작성 중인 내용의 유실과 덮어쓰기를 줄였습니다. 검색, 사용량과 예산, 터미널 등 [사용성 조사 64건](docs/roadmap/ux-queue.md)의 변경을 담았습니다.
+- **승인** · 에이전트가 다른 프로젝트를 쓰려고 하면 처음 한 번만 묻고 기억합니다. 프로젝트마다 **묻지 않고 진행**을 켜면 명령과 파일 변경도 기다리지 않습니다. [다른 프로젝트 쓰기](#다른-프로젝트-쓰기) · [묻지 않고 진행](#묻지-않고-진행)
+- **세션에서 병합까지** · 새 Worktree에서 세션을 시작하고, 대화 위의 한 줄을 따라 커밋, PR, CI, 병합, 정리까지 갑니다. 저장소의 Git Hook도 켤 수 있습니다. [작업에서 PR까지](#작업에서-pr까지) · [Git Hook](#git-hook)
+- **화면** · 목록과 대화를 단순하게 바꾸고 설정을 화면으로 옮겼습니다. 모든 화면에 주소가 있어 뒤로 가기와 새로고침이 보던 곳을 엽니다. [화면 주소와 뒤로 가기](#화면-주소와-뒤로-가기)
+- **등록과 해제** · 등록할 때 저장소 설정을 신뢰할지 고르고, 해제할 때는 막는 것과 없어지는 것을 한 창에서 봅니다. [프로젝트와 작업 경로](#프로젝트와-작업-경로)
 
 ## 이전 버전
+
+### v0.14.2 · 프로젝트 경계 승인과 사내 GitHub 연결
+
+상위와 하위 프로젝트를 함께 등록해도 내 경로를 구별하고, 회사 GitHub 도메인의 저장소와 이슈, PR, CI를 연결합니다. 편집기, Git, 설정, 메시지와 예약에서 작성 중인 내용의 유실과 덮어쓰기를 줄였습니다. [릴리스 노트](release-notes/v0.14.2.md) · [사내 GitHub 서버 연결](#사내-github-서버-연결) · [사용성 조사 64건](docs/roadmap/ux-queue.md)
 
 ### v0.14.1 · 상위 폴더와 하위 폴더를 각각 프로젝트로 등록
 
@@ -31,14 +36,14 @@ ez-code는 PC와 모바일에서 여러 프로젝트의 OpenCode V2, Pi, OMP, Co
 - **v0.10.5** · 프로젝트 경계, 응답 시간 집계, CPU 절약 모드와 저장소 성능을 개선했습니다. [릴리스 노트](release-notes/v0.10.5.md)
 - **v0.10.4 이하** · 버전마다 바뀐 점은 [이전 버전의 주요 변화](docs/roadmap/changes.md)에 모았습니다.
 
-## v0.14.2 설치 및 운영
+## v0.15.0 설치 및 운영
 
 배포 대상은 x86_64 Linux이며 Ubuntu WSL2에서 검증합니다. 배포 바이너리에는 Daemon, Gateway와 로컬 정적 웹 앱(CDN 의존성 0)이 들어 있습니다. 설치에는 Python 3.12 이상, Git, curl, tar 및 sha256sum이 필요합니다. Tailscale은 모바일 HTTPS 접속을 사용할 때 추가합니다.
 
 ```sh
 # 같은 릴리스의 SHA256SUMS와 압축 파일을 같은 폴더에 두고 실행합니다.
-sha256sum -c SHA256SUMS && tar -xzf ez-code-v0.14.2-linux-amd64.tar.gz
-cd ez-code-v0.14.2-linux-amd64
+sha256sum -c SHA256SUMS && tar -xzf ez-code-v0.15.0-linux-amd64.tar.gz
+cd ez-code-v0.15.0-linux-amd64
 ```
 
 **처음 설치할 때**는 인스턴스 경로를 지정하고 프리셋을 선택합니다. 신규 설치에는 최신 검증 버전을 설치하는 `latest` 또는 직접 관리하는 CLI만 등록하는 `external`을 권장합니다(기존 설치와의 호환을 위해 기본값 `dual-v2`와 다중 버전 프리셋을 유지합니다). 별도 벤치마크 서비스나 `bench.json`은 필요하지 않습니다. Pi, OMP, Codex, Claude Code, Antigravity 등 다른 CLI는 설치 후 Provider 관리 화면에서 별도로 등록합니다. Provider별 지원 Semver 범위와 버전별 기능 변화는 [Provider 버전 호환성 매트릭스](docs/compatibility.md)에서 확인하세요.
@@ -65,7 +70,7 @@ export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
 ./scripts/dev pair
 ```
 
-**기존 인스턴스를 업데이트할 때**는 [v0.14.2 릴리스 노트](release-notes/v0.14.2.md)와 [업데이트·롤백 절차](#로컬-릴리스-설치와-업데이트)를 확인하세요. 새 압축 파일을 푼 폴더에서 기존 인스턴스를 지정하고 실행 중인 세션이 없는지 확인한 뒤 Daemon, Gateway 순서로 교체합니다. 저장소 변경은 해당 Provider를 정지한 뒤 진행하며 기존 세션 파일은 자동으로 옮겨지지 않습니다.
+**기존 인스턴스를 업데이트할 때**는 [v0.15.0 릴리스 노트](release-notes/v0.15.0.md)와 [업데이트·롤백 절차](#로컬-릴리스-설치와-업데이트)를 확인하세요. 새 압축 파일을 푼 폴더에서 기존 인스턴스를 지정하고 실행 중인 세션이 없는지 확인한 뒤 Daemon, Gateway 순서로 교체합니다. 저장소 변경은 해당 Provider를 정지한 뒤 진행하며 기존 세션 파일은 자동으로 옮겨지지 않습니다.
 
 v0.7.1 이하에서 직접 업데이트하는 경로는 지원하지 않습니다. [v0.9.0의 안내](release-notes/v0.9.0.md)에 따라 먼저 v0.9.0으로 올리세요.
 
@@ -665,7 +670,7 @@ make start
 
 - `make setup`은 기본 프리셋인 `dual-v2`로 OpenCode 2.2.5와 2.4.3을 준비합니다.
 - `make setup PROVIDERS=penta-v2`는 고정한 다섯 버전을 모두 준비합니다. `quad-v2`는 2.6.3까지 네 버전, `triple-v2`는 2.5.1까지 세 버전을 사용합니다.
-- 한 버전만 준비할 때는 `make setup PROVIDERS=v2-263`처럼 [프리셋 표](#v0142-설치-및-운영)의 단독 프리셋을 선택하세요.
+- 한 버전만 준비할 때는 `make setup PROVIDERS=v2-263`처럼 [프리셋 표](#v0150-설치-및-운영)의 단독 프리셋을 선택하세요.
 
 기존 인스턴스에서 `make setup`을 다시 실행하면 등록된 Provider 구성을 유지합니다.
 
@@ -771,18 +776,18 @@ make start
 
 **새 실행 받지 않기**를 켜면 새 세션과 메시지 등을 막습니다. 켜는 것만으로 업데이트를 시작하지는 않습니다. 화면 위 안내에서 **업데이트 설정**을 열어 해제할 수 있습니다. 브라우저를 새로고침해도 켠 상태는 유지됩니다. Daemon을 다시 시작하면 꺼집니다. `release activate daemon … --drain`으로 교체를 시작하면 해당 명령이 대기와 교체를 관리하므로 설정에서 끌 수 없습니다. 명령이 강제 종료되어 교체 기록이 남았다면 같은 인스턴스에서 `./scripts/dev release recover`를 실행하세요.
 
-**이전 버전에서 업데이트할 때**는 새 압축 파일을 푼 디렉터리에서 현재 운영 중인 인스턴스를 지정합니다. Daemon을 교체하기 전에 실행 중인 세션이 끝났는지 확인합니다. 기본 경로의 인스턴스를 v0.14.2로 업데이트하는 예입니다.
+**이전 버전에서 업데이트할 때**는 새 압축 파일을 푼 디렉터리에서 현재 운영 중인 인스턴스를 지정합니다. Daemon을 교체하기 전에 실행 중인 세션이 끝났는지 확인합니다. 기본 경로의 인스턴스를 v0.15.0으로 업데이트하는 예입니다.
 
 ```sh
 export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
 ./scripts/dev release stage ./app
 ./scripts/dev check-idle
-./scripts/dev release activate daemon v0.14.2
-./scripts/dev release activate gateway v0.14.2
+./scripts/dev release activate daemon v0.15.0
+./scripts/dev release activate gateway v0.15.0
 ./scripts/dev release status
 ```
 
-v0.14.1 Gateway는 새 Daemon과 함께 동작합니다. v0.14.2 Gateway는 편집기·설정 충돌 감지, 자료 전달 검토, 예산과 업데이트 상태 등 새 IPC 기능을 요구합니다. 기존 앱 DB에 테이블과 열을 추가합니다. 두 역할을 교체한 뒤 열어 둔 탭을 새로고침하세요.
+v0.14.2 Gateway는 새 Daemon과 함께 동작합니다. v0.15.0 Gateway는 프로젝트 사이의 허락, 묻지 않고 진행, Git Hook, 등록 해제 등 새 IPC 기능을 요구합니다. 기존 앱 DB에는 테이블과 열을 추가하기만 하고, 이전에 준 허용의 범위는 넓히지 않습니다. 두 역할을 교체한 뒤 열어 둔 탭을 새로고침하세요.
 
 Gateway만 교체할 때는 활성 터미널이나 Agent 작업이 계속 진행됩니다. 실행 중인 Daemon에 새 Gateway가 쓰는 기능이 없으면 이유를 보이고 교체를 거절하며, 쓰던 Gateway는 그대로 둡니다. Daemon 교체는 접수를 잠그고 Native 실행·백그라운드 Job·대기 요청·PTY·워크플로를 확인한 뒤 SQLite를 백업합니다. 이전 버전으로 두 역할을 되돌릴 때는 Gateway를 먼저 롤백합니다.
 
