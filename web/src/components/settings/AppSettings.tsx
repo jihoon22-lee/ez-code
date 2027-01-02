@@ -204,7 +204,7 @@ function Agents() {
   const ui = useUI.getState;
   return (
     <>
-      <Group>
+      <Group note={t("settings.holds.all")}>
         <LinkRow title={t("settings.providers.title")} detail={t("settings.providers.detail")} onOpen={() => ui().openProviders()} />
         <LinkRow title={t("settings.presets.title")} detail={t("settings.presets.detail")} onOpen={() => ui().setPresetsDialog({})} />
         <LinkRow title={t("settings.snippets.title")} detail={t("settings.snippets.detail")} onOpen={() => ui().setSnippetsOpen(true)} />

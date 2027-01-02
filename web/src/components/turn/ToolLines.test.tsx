@@ -88,12 +88,17 @@ describe("steps that are over", () => {
     expect(head(group)!.title).toBe("3단계 · 1.2s");
 
     click(head(group));
+    // In sight without a mouse, too, once it is opened.
+    expect(head(group)!.textContent).toBe("파일 1개를 확인하고 1개를 고쳤습니다+2 −1· 1.2s");
     const inside = one("[data-tool-cluster-items]")!;
     expect(all("[data-line]", inside)).toHaveLength(3);
-    expect(line("t2").textContent).toContain("src/main.go수정+2 −1");
+    // A closed line tells its time only to who points at it.
+    expect(head(line("t2"))!.textContent).toBe("src/main.go수정+2 −1");
+    expect(head(line("t2"))!.title).toContain("1.2s");
     expect(inside.textContent).not.toContain("package main");
 
     click(head(line("t2")));
+    expect(head(line("t2"))!.textContent).toBe("src/main.go수정+2 −1· 1.2s");
     expect(line("t2").textContent).toContain("+more");
     // One file: the line above says which, and the diff does not say it again.
     expect(line("t2").textContent).not.toContain("+++");

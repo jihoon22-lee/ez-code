@@ -532,7 +532,7 @@ export const MessageTurn = memo(function MessageTurn({
   const menu = {
     items: turnMenu(turn, tools),
     header: turnMenuHeader(turn),
-    detail: touch ? turnMenuDetail(turn, assistantLabel) : undefined,
+    detail: touch ? turnMenuDetail(turn, assistantLabel, streaming) : undefined,
   };
   // On touch a long-press on text is the platform's text selection: the
   // turn's menu then opens from its "…", not from the text.
@@ -646,7 +646,7 @@ export const MessageTurn = memo(function MessageTurn({
   }
 
   const empty = !turn.text && timeline.length === 0 && turn.parts.length === 0;
-  const button = touch && !empty && <TurnHeadTouch turn={turn} provider={assistantLabel} tools={tools} />;
+  const button = touch && !empty && <TurnHeadTouch turn={turn} provider={assistantLabel} streaming={streaming} tools={tools} />;
   const beside = goesAround(timeline[0]);
   // The line of a step is as high as the button. Beside text, and alone, the button needs less air above it.
   const raised = !beside || timeline[0].kind === "prose";

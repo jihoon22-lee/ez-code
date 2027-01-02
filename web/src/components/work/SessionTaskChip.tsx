@@ -30,8 +30,9 @@ export function SessionTaskChip({ sessionKey }: { sessionKey: string }) {
   const [task, ...others] = useSessionTasks(sessionKey);
   if (!task) return null;
   return (
-    <div data-session-task={task.number} className="flex items-center justify-end gap-1 touch:gap-[12px] min-w-0 max-w-[60%]">
-      <button type="button" title={`#${task.number} ${task.title}\n작업 열기`} onClick={() => openTask(task)} className={`${TITLE_CHIP} min-w-0 gap-1.5 px-2`}>
+    // Only the title can give way, and a narrow pane does not show it.
+    <div data-session-task={task.number} className="flex items-center justify-end gap-1 touch:gap-[12px] min-w-0 max-w-[60%] shrink-0 @lg/pane:shrink">
+      <button type="button" title={`#${task.number} ${task.title}\n작업 열기`} onClick={() => openTask(task)} className={`${TITLE_CHIP} min-w-0 shrink-0 @lg/pane:shrink gap-1.5 px-2`}>
         <StatusMark status={task.status} size={13} />
         <span className="shrink-0 tabular-nums">#{task.number}</span>
         {/* A narrow pane has room for the number only. */}

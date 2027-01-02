@@ -48,7 +48,7 @@ export function ExtensionsPanel({
   const panel = useRef<HTMLDivElement>(null);
   const focusPicker = useRef(false);
   useLayoutEffect(() => {
-    if (focusPicker.current) panel.current?.querySelector<HTMLSelectElement>("header select")?.focus();
+    if (focusPicker.current) panel.current?.querySelector<HTMLSelectElement>('[aria-label="Provider 선택"]')?.focus();
     focusPicker.current = false;
   }, [selectedId]);
 
@@ -316,7 +316,7 @@ function ProviderExtensions({
 
   return (
     <div ref={panel} className="flex h-full flex-col" data-testid="extensions-panel">
-      <header className="space-y-2.5 border-b border-border px-3 pb-3 pt-3">
+      <div className="space-y-2.5 border-b border-border px-3 pb-3 pt-3">
         <div className="flex items-center gap-2">
           <div className="min-w-0 flex-1">
             {providers.length > 1 ? (
@@ -379,7 +379,7 @@ function ProviderExtensions({
             </div>
           </div>
         )}
-      </header>
+      </div>
 
       <nav
         role="tablist"

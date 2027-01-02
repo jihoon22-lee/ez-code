@@ -42,7 +42,7 @@ class Source extends EventTarget {
 }
 const disposed = () => ({ dispose: vi.fn() });
 class Screen {
-  options: { theme: { background: string }; cursorBlink: boolean };
+  options: { theme: { background: string }; cursorBlink: boolean; minimumContrastRatio: number };
   constructor(options: Screen["options"]) { this.options = options; screens.push(this); }
   rows = 30;
   cols = 80;
@@ -170,6 +170,7 @@ it("falls back to events, routes input and resize over HTTP and rechecks the lis
 it("keeps both screens mounted while switching tabs and quotes only the active output", async () => {
   items.push({ ...first, id: "t2", cwd: "client/src" });
   await mount();
+  expect(screens.map((s) => s.options.minimumContrastRatio)).toEqual([4.5, 4.5]);
   await click("출력 인용");
   expect(useToasts.getState().items.at(-1)?.title).toContain("출력이 없습니다");
   act(() => {
@@ -182,6 +183,10 @@ it("keeps both screens mounted while switching tabs and quotes only the active o
   expect(useUI.getState().pendingQuote).toMatchObject({ sessionKey: session.key, text: "```text\nline1\n```\n" });
   expect(screens[1].options.cursorBlink).toBe(false);
   expect(screens[1].options.theme.background).toBe("#f8f7f4");
+  // What a program writes in a colour for the other ground is still read.
+  expect(screens.map((s) => s.options.minimumContrastRatio)).toEqual([4.5, 4.5]);
+  act(() => useUI.setState({ theme: "high-contrast" }));
+  expect(screens.map((s) => s.options.minimumContrastRatio)).toEqual([7, 7]);
   act(() => {
     screens[1].data?.("print");
     screens[1].resize?.({ rows: 35, cols: 120 });

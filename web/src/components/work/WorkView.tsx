@@ -42,6 +42,7 @@ export function WorkView() {
   const [query, setQuery] = useState("");
   const close = useCallback(() => showWorkItem(null), [showWorkItem]);
   const [view, width] = useElementWidth<HTMLDivElement>();
+  const covered = Boolean(item) && width > 0 && width < BESIDE;
 
   // A note is written for the Project of the filter, or for the first.
   const home = project || projects[0]?.id || "";
@@ -88,8 +89,8 @@ export function WorkView() {
 
   return (
     <div ref={view} className="@container/work relative h-full flex min-h-0" data-work-view={tab}>
-      <div className="flex-1 min-w-0 flex flex-col" inert={Boolean(item) && width > 0 && width < BESIDE}>
-        <div className="shrink-0 px-4 @2xl/work:px-6 pt-4 space-y-3 border-b border-border">
+      <div className="@container/lists flex-1 min-w-0 flex flex-col" inert={covered}>
+        <div className="shrink-0 px-4 @2xl/lists:px-6 pt-4 space-y-3 border-b border-border">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <h1 className="text-20 font-bold tracking-tight text-text">작업과 메모</h1>
@@ -97,16 +98,16 @@ export function WorkView() {
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
               <Button variant="secondary" disabled={!home} onClick={() => openWork("notes", { kind: "note", project: home, id: "" })}>
-                <NotebookPen size={14} /> <span className="hidden @md/work:inline">메모 쓰기</span>
-                <span className="sr-only @md/work:hidden">메모 쓰기</span>
+                <NotebookPen size={14} /> <span className="hidden @md/lists:inline">메모 쓰기</span>
+                <span className="sr-only @md/lists:hidden">메모 쓰기</span>
               </Button>
               <Button variant="primary" disabled={!home} onClick={() => setWorkDialog({ kind: "new", project })}>
                 <Plus size={14} /> 작업 추가
               </Button>
             </div>
           </div>
-          <div className="flex flex-col-reverse gap-x-4 gap-y-1 touch:gap-y-2 @3xl/work:flex-row @3xl/work:items-center">
-            <div role="tablist" aria-label="보는 방법" className="flex @3xl/work:gap-1 -mb-px">
+          <div className="flex flex-col-reverse gap-x-4 gap-y-1 touch:gap-y-2 @3xl/lists:flex-row @3xl/lists:items-center">
+            <div role="tablist" aria-label="보는 방법" className="flex @3xl/lists:gap-1 -mb-px">
               {TABS.map((t) => (
                 <button
                   key={t.id}
@@ -118,7 +119,7 @@ export function WorkView() {
                     setWorkTab(t.id);
                   }}
                   className={cn(
-                    "flex-1 @3xl/work:flex-none inline-flex items-center justify-center gap-1.5 h-36px pointer-coarse:h-[44px] px-2.5 border-b-2 text-13 font-medium cursor-pointer transition-colors -outline-offset-2 whitespace-nowrap",
+                    "flex-1 @3xl/lists:flex-none inline-flex items-center justify-center gap-1.5 h-36px pointer-coarse:h-[44px] px-2.5 border-b-2 text-13 font-medium cursor-pointer transition-colors -outline-offset-2 whitespace-nowrap",
                     tab === t.id ? "border-accent text-text" : "border-transparent text-dim hover:text-text",
                   )}
                 >
@@ -127,9 +128,9 @@ export function WorkView() {
                 </button>
               ))}
             </div>
-            <div className="flex items-center gap-1.5 min-w-0 @3xl/work:ml-auto @3xl/work:pb-2">
+            <div className="flex items-center gap-1.5 min-w-0 @3xl/lists:ml-auto @3xl/lists:pb-2">
               {projects.length > 1 && (
-                <Select aria-label="프로젝트" className="min-w-0 flex-1 @3xl/work:flex-none @3xl/work:max-w-[180px]" value={project} onChange={(e) => setWorkProject(e.target.value)}>
+                <Select aria-label="프로젝트" className="min-w-0 flex-1 @3xl/lists:flex-initial @3xl/lists:max-w-[180px]" value={project} onChange={(e) => setWorkProject(e.target.value)}>
                   <option value="">모든 프로젝트</option>
                   {projects.map((p) => (
                     <option key={p.id} value={p.id}>
@@ -138,7 +139,7 @@ export function WorkView() {
                   ))}
                 </Select>
               )}
-              <div className="relative min-w-0 flex-1 @3xl/work:flex-none @3xl/work:w-52">
+              <div className="relative min-w-0 flex-1 @3xl/lists:flex-initial @3xl/lists:w-52">
                 <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-faint pointer-events-none" aria-hidden />
                 <Input
                   aria-label="작업과 메모 검색"
@@ -170,12 +171,14 @@ export function WorkView() {
           </div>
         </div>
         {loaded && error && (
-          <p role="alert" className="shrink-0 px-4 @2xl/work:px-6 py-2 text-12 text-warning bg-warning/10 border-b border-warning/35 break-words">
+          <p role="alert" className="shrink-0 px-4 @2xl/lists:px-6 py-2 text-12 text-warning bg-warning/10 border-b border-warning/35 break-words">
             새로 읽지 못해 이전에 받은 내용을 보여 줍니다. {error}
           </p>
         )}
         <div data-work-scroll ref={useKeptScroll(`work-${tab}`)} className="flex-1 min-h-0 overflow-y-auto">{body}</div>
       </div>
+      {/* The title that is seen is out of reach with the lists. */}
+      {covered && <h1 className="sr-only">작업과 메모</h1>}
       {item && (
         <Beside label={item.kind === "task" ? "작업 상세" : "메모"} onClose={close}>
           {item.kind === "task" ? (

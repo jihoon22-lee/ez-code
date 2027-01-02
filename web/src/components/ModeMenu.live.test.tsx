@@ -41,7 +41,7 @@ it("shows that nothing is asked, and asks again with one press, also while the a
   expect(trigger()!.textContent).toBe("build·묻지 않음");
   expect(trigger()!.disabled).toBe(false);
   const items = await open();
-  expect(document.body.textContent).toContain("모드는 실행이 끝나면 바꿀 수 있습니다");
+  expect(get("[role=menu]").getAttribute("aria-label")).toBe("모드는 실행이 끝나면 바꿀 수 있습니다");
   expect(items.map((n) => n.hasAttribute("data-disabled"))).toEqual([true, true, false]);
   expect(items[2].getAttribute("aria-checked")).toBe("true");
   // The heading stays when the run ends, or the modes would move under the pointer.

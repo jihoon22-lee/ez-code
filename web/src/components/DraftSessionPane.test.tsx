@@ -95,6 +95,14 @@ it("starts in a Worktree of its own where the folder has a branch", async () => 
   expect(asked().map((body) => [body.project, body.workspace, body.worktree])).toEqual([["p", "w", { branch: "feat/x" }], ["q", "x", undefined], ["p", "w", {}]]);
 });
 
+it("tells Projects of one name apart by their folders", async () => {
+  const other = { ...project, id: "q", directory: "/srv/clone/notes", workspaces: [{ id: "x", host: "h", directory: "/srv/clone/notes" }] };
+  useAppStore.setState({ projects: [project, { ...project, id: "r", name: "메모" }, other] });
+  await render(<DraftSessionPane />);
+  const options = get<HTMLSelectElement>("[aria-label='프로젝트 선택']").options;
+  expect([...options].map((option) => option.textContent)).toEqual(["팀 노트 · /fixture", "메모", "팀 노트 · …/notes"]);
+});
+
 it("says who works in the folder already, until it is to be a Worktree", async () => {
   await render(<DraftSessionPane />);
   expect(document.body.textContent).not.toContain("실행 중입니다");

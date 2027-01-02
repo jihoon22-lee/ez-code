@@ -81,7 +81,7 @@ export function ChoiceBlockView({
   return (
     <div data-a2ui-block="choice" className={cn(TILE, "space-y-2")}>
       <div className={TILE_TITLE}>{block.label}</div>
-      <div className="flex flex-wrap gap-1.5">
+      <div role="group" aria-label={block.label} className="flex flex-wrap gap-1.5">
         {options.map((opt) => {
           const active = multi ? selectedList.includes(opt) : String(current ?? "") === opt;
           return (

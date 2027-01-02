@@ -1,5 +1,6 @@
 import { expect, test, type Browser } from "@playwright/test";
 import { readFileSync, writeFileSync } from "node:fs";
+import { cutWithRoom } from "./cramped";
 import { screenWorld } from "./screen-fixture";
 import { DESKTOP, openScreen } from "./screen-page";
 import { daemonFeatures } from "./session-list-fixture";
@@ -99,6 +100,32 @@ test("what stands there only for want of room goes again when there is room", as
   await expect(list).toBeVisible();
   await page.setViewportSize(wide);
   await expect(list).toHaveCount(0);
+  await context.close();
+});
+
+test("no name is cut short where there is room for it", async ({ browser }) => {
+  const world = screenWorld(Date.now(), daemonFeatures());
+  // Beside a short model even the short name of its agent once lost its end.
+  Object.assign(world.snapshot.sessions.find((s) => s.key === world.focus)!, { model: "openai/gpt-5" });
+  const { page, context } = await openScreen(browser, world, {
+    ready: "이번만 허용",
+    reply: (_, { pathname }) => pathname === "/api/snippets"
+      ? [{ id: "s1", shortcut: "정산", title: "정산 명세서의 파트너별 수수료를 점검하고 지난달과 다른 까닭을 설명", body: "점검", revision: 1, updated: 1 }]
+      : undefined,
+  });
+  await expect(page.locator("button[data-model]")).toContainText("OpenCode");
+  await page.getByPlaceholder("이어서 지시하세요").fill("/");
+  await expect(page.getByRole("option").first()).toContainText("/정산");
+  expect(await cutWithRoom(page)).toEqual([]);
+
+  // A tablet held upright, with the list, the conversation and the tools.
+  await page.setViewportSize({ width: 768, height: 1024 });
+  const views = page.getByRole("navigation", { name: "핵심 보기" });
+  await expect(views).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "도구" })).toBeVisible();
+  const cut = () => views.locator("*").evaluateAll((all) => all.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent));
+  await expect.poll(cut).toEqual([]);
+  expect(await cutWithRoom(page)).toEqual([]);
   await context.close();
 });
 

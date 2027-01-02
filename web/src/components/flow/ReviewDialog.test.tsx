@@ -53,7 +53,8 @@ const open = async (since?: "base" | "open") => {
   await vi.waitFor(() => expect(document.querySelector("[data-line]")).toBeTruthy());
 };
 const chosen = () => get("[role=radiogroup][aria-label=비교] [aria-checked=true]").textContent;
-const shownFile = () => get("main h3").textContent;
+const SHOWN = 'section[aria-label="고른 파일의 변경"]';
+const shownFile = () => get(`${SHOWN} h3`).textContent;
 const box = () => get<HTMLTextAreaElement>("[data-comment-box] textarea");
 /** By what it says, for one whose title says more. */
 const named = (text: string) => [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === text)!;
@@ -149,17 +150,17 @@ it("leads from the list to a comment in the other comparison", async () => {
 
 it("walks files and comments with the keyboard, also with a Korean layout, but not while a text is typed", async () => {
   await open();
-  await key(get("main"), "ㅓ", { code: "KeyJ" });
+  await key(get(SHOWN), "ㅓ", { code: "KeyJ" });
   expect(shownFile()).toBe("src/new.ts");
-  await key(get("main"), "k", { code: "KeyK" });
+  await key(get(SHOWN), "k", { code: "KeyK" });
   expect(shownFile()).toBe("src/a.ts");
   await key(button("2행에 코멘트"), "c", { code: "KeyC" });
   await key(box(), "j", { code: "KeyJ" });
   expect(shownFile()).toBe("src/a.ts");
   await input(box(), "여기");
   await key(box(), "Enter", { ctrlKey: true });
-  await key(get("main"), "j", { code: "KeyJ" });
-  await key(get("main"), "n", { code: "KeyN" });
+  await key(get(SHOWN), "j", { code: "KeyJ" });
+  await key(get(SHOWN), "n", { code: "KeyN" });
   await vi.waitFor(() => expect(document.activeElement?.getAttribute("aria-label")).toBe("2행 코멘트"));
 });
 
@@ -210,7 +211,7 @@ it("says why nothing could be read, and reads again", async () => {
   refuse = () => Response.json({ message: "작업 경로를 찾지 못했습니다." }, { status: 500 });
   // A Workspace nothing was read of yet, so that nothing older stands there.
   await render(<ReviewDialog workspace="other" onClose={onClose} />);
-  await vi.waitFor(() => expect(get("main").textContent).toContain("작업 경로를 찾지 못했습니다."));
+  await vi.waitFor(() => expect(get(SHOWN).textContent).toContain("작업 경로를 찾지 못했습니다."));
   refuse = undefined;
   await click("다시 시도");
   await vi.waitFor(() => expect(shownFile()).toBe("src/a.ts"));

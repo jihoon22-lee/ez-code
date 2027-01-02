@@ -23,7 +23,7 @@ export function PhoneTab({ sessionKey, items, onOpenChange }: { sessionKey: stri
   const title = useAppStore((s) => s.sessionsByKey[sessionKey]?.title) || UNTITLED;
   return (
     <ContextMenuArea items={items} header={title} detail={<SessionFacts sessionKey={sessionKey} />} onOpenChange={onOpenChange}>
-      <div data-tab-key={sessionKey} className="flex-1 min-w-0 h-full flex rounded data-[state=open]:bg-panel2">
+      <h1 data-tab-key={sessionKey} className="flex-1 min-w-0 h-full flex rounded data-[state=open]:bg-panel2">
         <button
           type="button"
           data-open-session={sessionKey}
@@ -34,7 +34,7 @@ export function PhoneTab({ sessionKey, items, onOpenChange }: { sessionKey: stri
           <TabDot sessionKey={sessionKey} />
           <span className="truncate text-14 font-semibold">{title}</span>
         </button>
-      </div>
+      </h1>
     </ContextMenuArea>
   );
 }

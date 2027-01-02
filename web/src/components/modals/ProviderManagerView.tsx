@@ -187,12 +187,12 @@ export function ProviderManagerView() {
             <ArrowLeft size={14} aria-hidden /> 돌아가기
           </Button>
           <div className="flex flex-wrap items-end justify-between gap-3">
-            <header className="min-w-0 space-y-0.5">
+            <div className="min-w-0 space-y-0.5">
               <h1 className="text-20 font-bold text-text">Provider 관리</h1>
               <p className="text-12 text-dim">
                 설치한 코딩 에이전트 CLI를 등록하고 실행합니다. 프로필과 설정은 Provider마다 따로 관리합니다.
               </p>
-            </header>
+            </div>
             <Button variant="primary" onClick={() => setForm({ open: true, target: null })}>
               <Plus size={14} /> Provider 추가
             </Button>

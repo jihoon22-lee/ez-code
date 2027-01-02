@@ -23,6 +23,8 @@ const becomes = (next: number) =>
     told();
   });
 const lists = () => get("[data-work-scroll]").parentElement!;
+/** The title of the screen, for whom it is read out to. */
+const titles = () => [...document.querySelectorAll("h1")].filter((h) => !h.closest("[inert]")).map((h) => h.textContent);
 
 beforeEach(async () => {
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => width);
@@ -50,9 +52,11 @@ it("keeps the lists out of reach only while an open task covers them", async () 
   row.focus();
   await click(row);
   expect(lists().hasAttribute("inert")).toBe(true);
+  expect(titles()).toEqual(["작업과 메모"]);
   expect(get("aside").contains(document.activeElement)).toBe(true);
   await becomes(1200);
   expect(lists().hasAttribute("inert")).toBe(false);
+  expect(titles()).toEqual(["작업과 메모"]);
   await becomes(783);
   expect(lists().hasAttribute("inert")).toBe(true);
   // Closed, the keyboard is back on the row that opened it.

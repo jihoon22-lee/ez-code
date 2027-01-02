@@ -38,7 +38,7 @@ export function NoteList({ project }: { project: string }) {
     );
   }
   return (
-    <ul aria-label="메모" className="grid gap-2.5 grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] px-4 @2xl/work:px-6 py-4">
+    <ul aria-label="메모" className="grid gap-2.5 grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] px-4 @2xl/lists:px-6 py-4">
       {notes.slice(0, shown).map((note) => (
         <NoteCard key={note.id} note={note} place={project ? undefined : names.get(note.project)} open={note.id === open} />
       ))}

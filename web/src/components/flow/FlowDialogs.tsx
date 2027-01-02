@@ -1,8 +1,6 @@
 // The dialogs on the way of a change, over whatever screen opened them.
-import { useState } from "react";
 import type { FlowDialog } from "../../store/ui/flow";
 import { useUI } from "../../store/ui-store";
-import { BeforeDialogs, focused } from "../../ui/dialog";
 import { CommandsDialog } from "./CommandsDialog";
 import { FailureDialog } from "./FailureDialog";
 import { MergeDialog } from "./MergeDialog";
@@ -13,16 +11,6 @@ import { ReviewDialog } from "./ReviewDialog";
 import { ReclaimDialog, WorktreesDialog } from "./WorktreesDialog";
 
 export function FlowDialogs() {
-  // One leads to the next, such as from the review to the pull request.
-  const [before] = useState(focused);
-  return (
-    <BeforeDialogs value={before}>
-      <Dialog />
-    </BeforeDialogs>
-  );
-}
-
-function Dialog() {
   const dialog = useUI((s) => s.flowDialog);
   const close = (then?: FlowDialog) => useUI.getState().setFlowDialog(then ?? null);
   switch (dialog?.kind) {

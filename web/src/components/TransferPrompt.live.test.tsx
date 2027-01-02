@@ -238,6 +238,17 @@ it("lets another device allow a message or refuse it, but not send it", async ()
   expect(messages()).toEqual([]);
 });
 
+it("says that it does not know what waits, and looks again", async () => {
+  kept.set("bt_7", question("bt_7", { preview: "휴대폰에서 쓴 글" }));
+  other = () => new Response("", { status: 503 });
+  await show();
+  expect(get("[role=alert]").textContent).toBe("보내기를 기다리는 메시지가 있는지 확인하지 못했습니다.다시 확인");
+  other = () => undefined;
+  await click("다시 확인");
+  expect(get('[data-boundary="transfer"]').textContent).toContain("휴대폰에서 쓴 글");
+  expect(document.querySelectorAll("[role=alert]")).toHaveLength(1);
+});
+
 it("shows a question of this page once, also when an older list still has it", async () => {
   await show();
   await write();

@@ -1,7 +1,7 @@
 export const koMessages = {
   // Navigation & Header
   "nav.overview": "전체 프로젝트",
-  "nav.overview.aria": "전체 프로젝트로 이동",
+  "nav.overview.aria": "ez-code, 전체 프로젝트로 이동",
   "nav.leftSidebar.aria": "좌측 사이드바 전환",
   "nav.leftSidebar.title": "좌측 사이드바 ({shortcut})",
   "nav.searchPlaceholder": "세션·프로젝트·파일·명령 검색…",
@@ -252,6 +252,7 @@ export const koMessages = {
   "transfer.changed": "자료가 바뀌었습니다. 다시 보내면 바뀐 자료로 묻습니다.",
   "transfer.expired": "시간이 지나 요청이 끝났습니다. 다시 보내면 한 번 더 묻습니다.",
   "transfer.unread": "보낼 자료를 확인하지 못했습니다.",
+  "transfer.list.unread": "보내기를 기다리는 메시지가 있는지 확인하지 못했습니다.",
   "transfer.elsewhere": "허용하면 메시지를 쓴 기기에서 보낼 수 있습니다.",
   "transfer.allowed": "허용했습니다. 메시지를 쓴 기기에서 보내세요.",
 

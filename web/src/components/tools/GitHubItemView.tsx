@@ -76,7 +76,7 @@ export function GitHubItemView({ workspaceId, projectId, kind, repository, item:
         <div className="text-12 font-mono text-faint">
           {repository && <span className="break-all">{repository} </span>}#{item.number} · {item.author}
         </div>
-        <h3 className="mt-0.5 break-words text-14 font-semibold text-text">{item.title}</h3>
+        <h2 className="mt-0.5 break-words text-14 font-semibold text-text">{item.title}</h2>
         {item.url && (
           <a href={item.url} target="_blank" rel="noopener noreferrer" data-native-menu="" className="touch-hit mt-1 inline-flex items-center gap-1 text-12 text-accent hover:underline">
             GitHub에서 보기 <ExternalLink size={11} aria-hidden />

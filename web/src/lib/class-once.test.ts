@@ -248,4 +248,13 @@ describe("the classes of an element", () => {
   it("say each thing once", () => {
     expect(twice()).toEqual([]);
   });
+
+  it("do not take the outline away that is to show the focus", () => {
+    // `outline-none` holds for every state, and a width alone does not bring the line back.
+    const lost = FILES.flatMap(([path, source]) => [...source.matchAll(/["'`]([^"'`\n]*)["'`]/g)]
+      .map((m) => m[1]!)
+      .filter((classes) => /(?<!\S)outline-none(?!\S)/.test(classes) && /focus-visible:outline-\d/.test(classes) && !classes.includes("focus-visible:outline-solid"))
+      .map((classes) => `${path.replace("../", "")}: ${classes}`));
+    expect(lost).toEqual([]);
+  });
 });

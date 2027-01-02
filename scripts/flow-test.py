@@ -34,12 +34,14 @@ Last, the browser half (web/tests/flow-live.pw.ts): the same way with the
 screens alone, on a desktop and on a phone. Then a second task there, which
 ez-code carries on by itself as far as the user let it: a role for the
 session, the failed check sent back to it, a review against the criteria and
-a note for the session after it. And once more without a task: a new session
-starts in a Worktree of its own, its first message waits until that is
-prepared, and one line above the conversation says what comes next up to the
-end of the Worktree. Then a repository with Git hooks: a commit goes without
-them and says so, the user has them run with the push, what they refuse goes to
-the session, and the next commit and the pull request go through them.
+a note for the session after it. And once more without a task, from the first
+screen of a new browser to the end: a new session starts in a Worktree of its
+own, its first message waits until that is prepared, another Project is allowed
+once and used from then on, commands stop asking once the user says so, and one
+line above the conversation says what comes next up to the end of the Worktree.
+Then a repository with Git hooks: a commit goes without them and says so, the
+user has them run with the push, what they refuse goes to the session, and the
+next commit and the pull request go through them.
 """
 
 import importlib.util
@@ -67,7 +69,11 @@ spec.loader.exec_module(journey)
 PROVIDER, MODEL = "flow", "fixture/local"
 HOST = "git.corp.example" if os.getenv("EZ_CODE_TEST_GITHUB_ENTERPRISE") == "1" else "github.com"
 READY = ".cache/ready"
-PREPARE = f"echo 'getting ready'; sleep {{seconds}}; mkdir -p .cache; date > {READY}; echo 'ready'"
+PREPARE = f"echo 'getting ready'; {{until}}; mkdir -p .cache; date > {READY}; echo 'ready'"
+# What a preparation waits for that has to go on until the test has looked. A
+# length of time can be over before that on a slow machine.
+GO = ".cache/go"
+TOLD = f"until [ -e {GO} ]; do sleep 0.1; done"
 # What the check says of the first go, and of the others. A session that is
 # sent the first one by ez-code does the second.
 WRONG, RIGHT = "not ok 1 - ten are allowed", "ok 1 - ten are allowed"
@@ -106,10 +112,10 @@ def workspace_path(ws, rest):
     return f"/api/workspaces/{quote(ws, safe='')}/{rest}"
 
 
-def hosted(hub, name, seconds=3):
+def hosted(hub, name, until="sleep 3"):
     """A Project whose origin is a repository of the stand-in, with its commands registered by the user.
 
-    A Worktree of it is prepared for that many seconds."""
+    The command that prepares a Worktree of it goes on until that one is over."""
     hub.repository(name, {fixture.FIX_FILE: fixture.FIX_START, "README.md": f"# {name}\n", ".gitignore": ".cache/\n"}, ci=CI)
     directory = ROOT / "workspaces" / name
     directory.parent.mkdir(parents=True, exist_ok=True)
@@ -120,14 +126,14 @@ def hosted(hub, name, seconds=3):
     now = api(project_path(project, "commands"))
     assert now["commands"] == [], now
     saved = api(project_path(project, "commands"), {"version": now["version"], "commands": [
-        {"id": "", "kind": "prepare", "name": "", "script": PREPARE.format(seconds=seconds), "minutes": 5},
+        {"id": "", "kind": "prepare", "name": "", "script": PREPARE.format(until=until), "minutes": 5},
         {"id": "", "kind": "check", "name": "시험", "script": CHECK, "minutes": 5}]}, method="PUT")
     return project, saved
 
 
 def hooked(hub, name):
     """A Project of that kind with Git hooks, on a branch of its own."""
-    project, _ = hosted(hub, name, seconds=0)
+    project, _ = hosted(hub, name, until="true")
     directory = Path(project["workspaces"][0]["directory"])
     for hook, body in HOOKS.items():
         path = directory / ".git" / "hooks" / hook
@@ -200,6 +206,8 @@ def step_given(ctx, title, first="first"):
     assert code == 409, (code, data)
     progress = api("/api/state")["progress"][key]
     assert progress["state"] == "waiting", progress
+    (directory / GO).parent.mkdir()
+    (directory / GO).touch()
     run = journey.wait_run_end(key, set(), timeout=120)
     assert run["status"] == "succeeded", run
     assert (directory / READY).exists() and flow_of(ws)["prepare"]["state"] == "passed"
@@ -345,7 +353,7 @@ def for_browser(hooks):
     return {"projects": {size: directory.name for size, directory in hooks.items()}, "looks": HOOK_LOOKS, "says": HOOK_SAYS}
 
 
-def in_browser(hub, projects, lines, hooks):
+def in_browser(hub, projects, lines, hooks, other):
     # The external registration here has no opt-in. Every pinned binary must
     # offer read-only review; an unpinned binary must keep it disabled.
     provider = journey.provider_row(PROVIDER)
@@ -356,13 +364,25 @@ def in_browser(hub, projects, lines, hooks):
         "provider": PROVIDER, "model": MODEL, "file": fixture.FIX_FILE, "wrong": WRONG, "right": RIGHT, "says": CI_SAYS,
         "projects": {size: {"id": p["id"], "name": name, "repository": repository_key(name)} for size, (name, p) in projects.items()},
         "lines": lines,
+        "other": {"name": other["name"], "file": str(Path(other["workspaces"][0]["directory"]) / "README.md")},
         "hooks": for_browser(hooks),
     }
     subprocess.run(["pnpm", "-C", "web", "exec", "playwright", "test", "tests/flow-live.pw.ts", "--output", str(ROOT / "playwright")],
                    cwd=REPO, env=dict(os.environ, EZ_CODE_TEST_FLOW="1", EZ_FLOW_LIVE=json.dumps(live)), check=True)
     for name in [*(name for name, _ in projects.values()), *lines.values()]:
         assert [pull["title"] for pull in hub.pulls(name) if pull.get("merged")], (name, hub.pulls(name))
+    for name in lines.values():
+        allowed(name, other)
     hooks_ran(hub, hooks)
+
+
+def allowed(name, other):
+    """What the user said on the way holds for that Project, one way, and for nothing else."""
+    rows = {p["name"]: p for p in api("/api/state")["projects"]}
+    given = {p: api(project_path(rows[p], "access")) for p in (name, other["name"])}
+    assert [(a["target"], a["kind"]) for a in given[name]["access"]] == [(other["id"], "use")], given[name]
+    assert rows[name].get("auto") and given[name]["unknown"], (rows[name], given[name])
+    assert not rows[other["name"]].get("auto") and not given[other["name"]]["access"] and not given[other["name"]]["unknown"], given[other["name"]]
 
 
 def hooks_ran(hub, hooks):
@@ -397,7 +417,7 @@ def main():
             if HOST != "github.com":
                 assert api("/api/github/hosts", {"host": HOST})["host"] == HOST
                 assert api(f"/api/github/hosts/{HOST}/check", {})["ok"]
-            project, _ = hosted(hub, "flow-api")
+            project, _ = hosted(hub, "flow-api", until=TOLD)
             ctx = {"hub": hub, "name": "flow-api", "project": project}
             task, key, ws, directory, tree = step_given(ctx, "열 개까지 허용")
             step_checked(key, ws, directory)
@@ -409,9 +429,9 @@ def main():
             sizes = ("desktop", "mobile")
             lines = {size: f"line-{size}" for size in sizes}
             for name in lines.values():
-                hosted(hub, name, seconds=8)  # the screen has to show that the message waits
+                hosted(hub, name, until="sleep 8")  # the screen has to show that the message waits
             hooks = {size: hooked(hub, f"hooks-{size}") for size in sizes}
-            in_browser(hub, {size: (f"flow-{size}", hosted(hub, f"flow-{size}")[0]) for size in sizes}, lines, hooks)
+            in_browser(hub, {size: (f"flow-{size}", hosted(hub, f"flow-{size}")[0]) for size in sizes}, lines, hooks, project)
             passed = True
         finally:
             if not passed:

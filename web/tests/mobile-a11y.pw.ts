@@ -157,7 +157,7 @@ test("휴대폰에서 터치 영역을 넓힌 버튼의 영역은 옆 버튼의 
     const sheet = page.getByRole("dialog", { name: "작업 경로 도구" });
     await expect(sheet).toBeVisible();
     // With what the panel says once its reads have failed, not before.
-    if (tool === "변경") await expect(sheet.getByRole("region", { name: "변경과 PR" }).getByRole("button", { name: "다시 시도" })).toBeVisible();
+    if (tool === "변경") await expect(sheet.getByRole("group", { name: "변경과 PR" }).getByRole("button", { name: "다시 시도" })).toBeVisible();
     seen[`도구 시트(${tool})`] = await hitOverlaps(page, '[role="dialog"][aria-label="작업 경로 도구"]');
     await page.keyboard.press("Escape");
     await expect(sheet).toBeHidden();

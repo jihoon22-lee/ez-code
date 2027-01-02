@@ -8,6 +8,7 @@ import { onlineProviders } from "../../lib/session-choice";
 import type { Project, SavedAnswer, SavedAnswers, SavedGrant } from "../../lib/types";
 import { useRead } from "../../lib/use-read";
 import { useT } from "../../lib/use-t";
+import { formatRelativeTime } from "../../lib/utils";
 import { streamBus, useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
 import { Button } from "../../ui/primitives";
@@ -70,7 +71,11 @@ export function SavedCommands({ project }: { project: Pick<Project, "id" | "conf
       </Group>
       {removed.length > 0 && (
         <Group title={t("saved.removed")} note={t("saved.removed.note")} data-boundary="saved-removed">
-          {removed.map((g) => <Row key={g.provider + g.id} title={what(g.resource)} detail={line(g)} />)}
+          {removed.map((g) => (
+            <Row key={g.provider + g.id} title={what(g.resource)} detail={line(g)}>
+              <span className="ml-auto text-12 text-dim">{formatRelativeTime(g.removed)}</span>
+            </Row>
+          ))}
         </Group>
       )}
     </>

@@ -109,12 +109,12 @@
   --dim: #4c5568;
   --faint: #596377;
 
-  --accent: #2c5be0;
+  --accent: #2050d8;
   --accent-fg: #ffffff;
   --violet: #6e42c1;
-  --green: #1d7a42;
-  --red: #bf2843;
-  --yellow: #996100;
+  --green: #196b3a;
+  --red: #a7233b;
+  --yellow: #875600;
   --cyan: #0b7285;
   --folder: #5a6782;
 
@@ -405,6 +405,11 @@
   color: var(--shiki-light);
   background-color: transparent !important;
 }
+/* The darkest of them, a comment's, would fall short of what this theme promises. */
+:root[data-theme="high-contrast"] .shiki,
+:root[data-theme="high-contrast"] .shiki span {
+  color: color-mix(in srgb, var(--shiki-dark) 70%, white);
+}
 
 /* CodeMirror unified Dark (Tokyo-Night) & Light (GitHub-Light) classHighlighter palette */
 .tok-keyword, .tok-modifier { color: #bb9af7; }
@@ -413,8 +418,10 @@
 .tok-variableName, .tok-definition { color: #7aa2f7; }
 .tok-typeName, .tok-className, .tok-namespace { color: #2ac3de; }
 .tok-propertyName { color: #73daca; }
-.tok-comment { color: #677099; font-style: italic; }
+.tok-comment { color: #7c85ad; font-style: italic; }
 .tok-operator, .tok-punctuation { color: #89ddff; }
+
+:root[data-theme="high-contrast"] .tok-comment { color: #a3aac6; }
 
 :root[data-theme="light"] .tok-keyword,
 :root[data-theme="light"] .tok-modifier { color: #cf222e; }
@@ -427,9 +434,9 @@
 :root[data-theme="light"] .tok-definition { color: #953800; }
 :root[data-theme="light"] .tok-typeName,
 :root[data-theme="light"] .tok-className,
-:root[data-theme="light"] .tok-namespace { color: #8250df; }
+:root[data-theme="light"] .tok-namespace { color: #6f42c1; }
 :root[data-theme="light"] .tok-propertyName { color: #0550ae; }
-:root[data-theme="light"] .tok-comment { color: #6e7781; font-style: italic; }
+:root[data-theme="light"] .tok-comment { color: #59636e; font-style: italic; }
 :root[data-theme="light"] .tok-operator,
 :root[data-theme="light"] .tok-punctuation { color: #24292f; }
 
@@ -644,6 +651,16 @@
       right: min(0px, calc((100% - 44px) / 2));
     }
   }
+}
+
+/* A file that cannot be edited takes the focus, so that the keys scroll it, and has no caret to show that. */
+.ez-file-view:has(.cm-content[tabindex]:focus-visible)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  pointer-events: none;
 }
 
 /* Pane tab strips & sub-agent strips: horizontally scrollable without a bar */

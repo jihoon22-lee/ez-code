@@ -20,7 +20,8 @@ type Speed = keyof typeof SPEEDS;
  * The model that answers, and what belongs to it: how hard it thinks, how
  * fast it is asked to answer, and its benchmarks. What is not the default
  * stands behind its name. It opens during a run as well, and says that the
- * choices have to wait.
+ * choices have to wait. An agent without a choice of models can have one of
+ * how hard it thinks.
  */
 export const ModelMenu = memo(function ModelMenu({ session, provider, running, offline }: {
   session: Session;
@@ -42,9 +43,10 @@ export const ModelMenu = memo(function ModelMenu({ session, provider, running, o
   const takesSpeed = provider.protocol === "omp-acp" && features.includes("provider-multimodal-v101") && !session.readOnlyReview;
   const name = provider.name || provider.id;
 
-  if (!chooses) {
+  if (!chooses && efforts.length === 0) {
     return <span data-model className="min-w-0 truncate px-2 text-13 text-dim">{name}</span>;
   }
+  const waits = running || offline;
 
   async function chooseSpeed(next: Speed) {
     setSetting(true);
@@ -59,14 +61,14 @@ export const ModelMenu = memo(function ModelMenu({ session, provider, running, o
     }
   }
 
+  const what = chooses ? "모델과 설정" : "설정";
   const items = (): MenuNode[] => {
-    // A heading in any case: one that came or went with a run would move the models under the pointer.
-    const nodes: MenuNode[] = [{ groupLabel: running ? "모델과 설정은 실행이 끝나면 바꿀 수 있습니다" : `${name}의 모델과 설정` }];
+    const nodes: MenuNode[] = [];
     if (efforts.length > 0) {
       nodes.push({
         id: "effort",
         label: `추론: ${effort || "기본"}`,
-        disabled: running,
+        disabled: waits,
         items: ["", ...efforts].map((id) => ({
           label: id || "기본",
           current: id === effort,
@@ -78,7 +80,7 @@ export const ModelMenu = memo(function ModelMenu({ session, provider, running, o
       nodes.push({
         id: "speed",
         label: speed ? `속도: ${SPEEDS[speed]}` : "속도",
-        disabled: running || setting,
+        disabled: waits || setting,
         items: (Object.keys(SPEEDS) as Speed[]).map((id) => ({ label: SPEEDS[id], current: id === speed, onSelect: () => void chooseSpeed(id) })),
       });
     }
@@ -92,15 +94,15 @@ export const ModelMenu = memo(function ModelMenu({ session, provider, running, o
         },
       });
     }
-    nodes.push("separator", ...provider.models.map((id) => ({
+    if (!chooses) return nodes;
+    return [...nodes, "separator", ...provider.models.map((id) => ({
       label: id,
       detail: id === provider.defaultModel ? "기본 모델" : undefined,
       current: id === model,
-      disabled: running,
+      disabled: waits,
       // Chosen again it would lose how hard it thinks.
       onSelect: () => { if (id !== session.model) void chooseForSession(session, "model", id); },
-    })));
-    return nodes;
+    }))];
   };
 
   const extras = [efforts.length > 0 && effort, speed && speed !== "standard" && SPEEDS[speed]].filter((x): x is string => Boolean(x));
@@ -109,19 +111,22 @@ export const ModelMenu = memo(function ModelMenu({ session, provider, running, o
     <>
       <ActionMenu
         align="start"
+        // In any case: a heading that came or went with a run would move the models under the pointer.
+        header={offline ? `${what}은 Provider를 켜야 바꿀 수 있습니다` : running ? `${what}은 실행이 끝나면 바꿀 수 있습니다` : `${name}의 ${what}`}
         items={items}
         trigger={
           <button
             type="button"
             data-model={model}
-            disabled={offline}
-            title={[name, model, ...extras].filter(Boolean).join(" · ")}
-            aria-label={`모델: ${[name, label, ...extras].join(" · ")}`}
+            disabled={offline && !bench}
+            title={[name, chooses && model, ...extras].filter(Boolean).join(" · ")}
+            aria-label={`${chooses ? "모델" : "추론"}: ${[name, chooses && label, ...extras].filter(Boolean).join(" · ")}`}
             className={cn(BARE_BUTTON, "min-w-0 gap-1 px-2")}
           >
-            <span className="hidden max-w-[40%] shrink-0 truncate @lg/pane:inline">{name}</span>
-            <span aria-hidden className="hidden shrink-0 text-faint @lg/pane:inline">·</span>
-            <span className="min-w-0 truncate">{label}</span>
+            {/* Where not all of it fits, the model is what the user looks for. */}
+            {chooses && <span className="hidden min-w-0 shrink-9 truncate @lg/pane:inline">{name}</span>}
+            {chooses && <span aria-hidden className="hidden shrink-0 text-faint @lg/pane:inline">·</span>}
+            <span className="min-w-0 truncate">{chooses ? label : name}</span>
             {extras.map((extra) => <span key={extra} className="shrink-0">· {extra}</span>)}
             <ChevronDown size={13} className="shrink-0 text-faint" />
           </button>

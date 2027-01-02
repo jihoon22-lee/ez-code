@@ -94,10 +94,19 @@ export function turnMenuHeader(turn: GroupedTurn): string {
 }
 
 /** What the head says on a desktop, for the menu of a touch screen. */
-export function turnMenuDetail(turn: GroupedTurn, provider: string): string {
+export function turnMenuDetail(turn: GroupedTurn, provider: string, streaming?: boolean): ReactNode {
   if (turn.kind === "user") return "";
   const words = turn.performance ? performanceWords(turn.performance) : "";
-  return [turn.model && modelLabel(turn.model), provider, tokensOf(turn), words].filter(Boolean).join(" · ");
+  const known = [turn.model && modelLabel(turn.model), provider, tokensOf(turn), words].filter(Boolean).join(" · ");
+  if (!streaming) return known;
+  return (
+    <>
+      {known}
+      <span className="block tabular-nums">
+        <LivePerformance liveTiming={turn.liveTiming} created={turn.created} />
+      </span>
+    </>
+  );
 }
 
 const tokensOf = (turn: GroupedTurn) => (turn.kind === "assistant" && turn.totalTokens > 0 ? `${formatTokens(turn.totalTokens)} tok` : "");
@@ -191,7 +200,7 @@ export function TurnHead({ turn, provider, modelChanged, streaming, tools }: Hea
   );
 }
 
-function TurnMenuButton({ turn, tools, detail, className, children }: { turn: GroupedTurn; tools: TurnTools; detail?: string; className: string; children?: ReactNode }) {
+function TurnMenuButton({ turn, tools, detail, className, children }: { turn: GroupedTurn; tools: TurnTools; detail?: ReactNode; className: string; children?: ReactNode }) {
   return (
     <ActionMenu
       align="end"
@@ -217,7 +226,7 @@ function TurnMenuButton({ turn, tools, detail, className, children }: { turn: Gr
 }
 
 /** The same on a touch screen: a button as large as a finger, and one to stop what is read aloud. */
-export function TurnHeadTouch({ turn, provider, tools }: Pick<HeadProps, "turn" | "provider" | "tools">) {
+export function TurnHeadTouch({ turn, provider, streaming, tools }: Pick<HeadProps, "turn" | "provider" | "streaming" | "tools">) {
   const { copied, speech } = tools;
   return (
     <>
@@ -226,7 +235,7 @@ export function TurnHeadTouch({ turn, provider, tools }: Pick<HeadProps, "turn" 
           <Square size={14} className="fill-current" />
         </button>
       )}
-      <TurnMenuButton turn={turn} tools={tools} detail={turnMenuDetail(turn, provider)} className="size-[44px] rounded-lg">
+      <TurnMenuButton turn={turn} tools={tools} detail={turnMenuDetail(turn, provider, streaming)} className="size-[44px] rounded-lg">
         {copied ? <Check size={16} className="text-success" /> : <MoreHorizontal size={16} />}
       </TurnMenuButton>
     </>

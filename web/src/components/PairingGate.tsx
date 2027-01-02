@@ -55,7 +55,7 @@ export function PairingGate() {
   }
 
   return (
-    <div className="min-h-dvh flex items-center justify-center bg-bg p-4">
+    <main className="min-h-dvh flex items-center justify-center bg-bg p-4">
       <div className="w-full max-w-sm rounded-xl bg-panel border border-border2 shadow-2xl p-6 space-y-5">
         <div className="flex items-center gap-2.5">
           <EzMark size={30} />
@@ -110,6 +110,6 @@ export function PairingGate() {
           </Button>
         </form>
       </div>
-    </div>
+    </main>
   );
 }

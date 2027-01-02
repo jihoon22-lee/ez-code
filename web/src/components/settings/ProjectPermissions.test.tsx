@@ -207,10 +207,10 @@ it("tells a list that could not be read from an empty one, and asks again on req
 });
 
 it("shows apart what ez-code took away by itself", async () => {
-  saved = { ...none, removed: [{ id: "r", provider: provider.id, project: "p", action: "external_directory", resource: "/work/*", opens: ["문서 포털"], workspace: "w", found: day, removed: day }] };
+  saved = { ...none, removed: [{ id: "r", provider: provider.id, project: "p", action: "external_directory", resource: "/work/*", opens: ["문서 포털"], workspace: "w", found: day, removed: Date.now() - 3 * 60_000 }] };
   await show();
   const removed = get("[data-boundary=saved-removed]");
-  expect(removed.textContent).toContain("ez-code가 지운 ‘계속 허용’/work/*폴더 · Local에 저장됨 · 묻지 않고 여는 다른 프로젝트: ‘문서 포털’");
+  expect(removed.textContent).toContain("ez-code가 지운 ‘계속 허용’/work/*폴더 · Local에 저장됨 · 묻지 않고 여는 다른 프로젝트: ‘문서 포털’3분 전");
   expect(removed.querySelector("button")).toBeNull();
 });
 

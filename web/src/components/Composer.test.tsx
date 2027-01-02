@@ -815,3 +815,101 @@ it.each(["select", "paste", "drop"] as const)("checks decoded totals for %s and 
   expect(readMemory(session.key).attachments.map((a) => a.name)).toEqual(["large.txt", "b.txt", "c.txt"]);
   expect(limits()).toContain("0바이트 남음");
 });
+
+it("tells a screen reader which offered row is chosen, and keeps that row in sight", async () => {
+  const many = Array.from({ length: 12 }, (_, i) => ({ id: `run-${i}`, name: `명령 ${i}` }));
+  respond = ({ url }) => url.endsWith("/native-choices") ? { command: many, skill: [], agent: [] } : undefined;
+  const list = () => document.querySelector<HTMLElement>("[role=listbox]");
+  const chosen = () => document.getElementById(field().getAttribute("aria-activedescendant") ?? "");
+  await show();
+  expect(field().getAttribute("aria-autocomplete")).toBe("list");
+  expect(field().hasAttribute("aria-controls")).toBe(false);
+  expect(chosen()).toBeNull();
+  await type("/");
+  expect(field().getAttribute("aria-controls")).toBe(list()!.id);
+  expect(list()!.getAttribute("aria-label")).toBe("스니펫과 명령");
+  // Rows and nothing else, none of them a stop of the Tab key: the field keeps the focus.
+  expect([...list()!.children].map((row) => row.getAttribute("role"))).toEqual(many.map(() => "option"));
+  expect(list()!.querySelector("button, [tabindex]")).toBeNull();
+  expect(chosen()!.textContent).toContain("/run-0");
+  expect(chosen()!.getAttribute("aria-selected")).toBe("true");
+
+  // Rows of 30 in a list that shows 100.
+  Object.defineProperty(list()!, "clientHeight", { value: 100 });
+  for (const [i, row] of [...list()!.children].entries()) Object.defineProperties(row, { offsetTop: { value: i * 30 }, offsetHeight: { value: 30 } });
+  for (let i = 0; i < 4; i++) await press("ArrowDown");
+  expect(chosen()!.textContent).toContain("/run-4");
+  expect(list()!.scrollTop).toBe(50);
+  await press("ArrowUp");
+  expect(list()!.scrollTop).toBe(50);
+  for (let i = 0; i < 3; i++) await press("ArrowUp");
+  expect(list()!.scrollTop).toBe(0);
+  await press("ArrowUp");
+  expect(chosen()!.textContent).toContain("/run-11");
+  expect(list()!.scrollTop).toBe(260);
+
+  // Nor does a press of the mouse take the focus out of the field.
+  const pressed = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+  act(() => void list()!.children[2].dispatchEvent(pressed));
+  expect(pressed.defaultPrevented).toBe(true);
+  // A press by a screen reader is a click without a mouse.
+  await click(list()!.children[2] as HTMLElement);
+  expect(field().value).toBe("/run-2 ");
+  expect(list()).toBeNull();
+  expect(field().hasAttribute("aria-activedescendant")).toBe(false);
+});
+
+it("chooses the last row that is left when a snippet is deleted on another device meanwhile", async () => {
+  let snippets = ["하나", "둘", "셋"].map((shortcut) => ({ id: shortcut, shortcut, title: shortcut, body: `${shortcut}을 봐 줘`, revision: 1, updated: 1 }));
+  respond = ({ url }) => url === "/api/snippets" ? snippets : url.endsWith("/native-choices") ? { command: [], skill: [], agent: [] } : undefined;
+  const changed = vi.spyOn(streamBus, "onSnippets");
+  await show();
+  await type("/");
+  await press("ArrowUp");
+  const chosen = () => document.getElementById(field().getAttribute("aria-activedescendant") ?? "")?.textContent;
+  expect(chosen()).toContain("/셋");
+  snippets = snippets.slice(0, 2);
+  await act(async () => changed.mock.lastCall![0]());
+  expect(chosen()).toContain("/둘");
+  await press("Enter");
+  expect(field().value).toBe("둘을 봐 줘");
+});
+
+it("lets Shift+Tab go back to the snippets, and puts the list away when the focus leaves it", async () => {
+  const list = () => document.querySelector("[role=listbox]");
+  const manage = () => [...document.querySelectorAll("button")].find((b) => b.textContent!.startsWith("프롬프트 스니펫 관리"));
+  const focus = (el: HTMLElement) => act(async () => el.focus());
+  useUI.setState({ snippetsOpen: false });
+  await show();
+  await focus(field());
+  await type("/");
+  expect((await press("Tab", { shiftKey: true })).defaultPrevented).toBe(false);
+  expect(field().value).toBe("/");
+  await focus(manage()!);
+  expect(list()).not.toBeNull();
+  await key(manage()!, "Escape");
+  expect(list()).toBeNull();
+  expect(manage()).toBeUndefined();
+  expect(document.activeElement).toBe(field());
+
+  await type("/l");
+  await focus(add());
+  expect(list()).toBeNull();
+  await focus(field());
+  await type("/li");
+  await focus(manage()!);
+  await focus(add());
+  expect(list()).toBeNull();
+
+  // Without a row that fits, the button is still there, and the dialog finds the field to go back to.
+  await focus(field());
+  await type("/없는명령");
+  expect(list()).toBeNull();
+  expect(field().hasAttribute("aria-controls")).toBe(false);
+  await focus(manage()!);
+  await click(manage()!);
+  expect(useUI.getState().snippetsOpen).toBe(true);
+  expect(document.activeElement).toBe(field());
+  expect(manage()).toBeUndefined();
+  useUI.setState({ snippetsOpen: false });
+});

@@ -1,6 +1,6 @@
 import { useBudget } from "../store/budget";
 import { useUIGuide } from "../store/ui-guide";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent } from "react";
 import { FileText, Volume2, X } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import { attachmentMime, attachmentOptions } from "../lib/prompt-files";
@@ -75,6 +75,7 @@ import { Button, IconButton } from "../ui/primitives";
 import { AddMenu, NO_FILES_IN_REVIEW } from "./composer/AddMenu";
 import { BARE_BUTTON } from "./composer/bare-button";
 import { ModelMenu } from "./composer/ModelMenu";
+import { OfferList, offerRow, type Offer } from "./composer/OfferList";
 import { QueueList, type QueueAction } from "./composer/QueueList";
 import { SEND_MODES, SendButton } from "./composer/SendButton";
 import { useFieldHeight } from "./composer/use-field-height";
@@ -183,6 +184,8 @@ export function Composer({
   const [acIndex, setAcIndex] = useState(0);
   // The draft before and after the "＋" menu put a "/" in it, which Escape takes out again.
   const offeredSlash = useRef<{ before: string; after: string; at: number } | null>(null);
+  const offersId = useId();
+  const offersRef = useRef<HTMLDivElement>(null);
   const [snippets, setSnippets] = useState<PromptSnippet[]>([]);
   const [dismissedBudget, setDismissedBudget] = useState("");
   const { t } = useT();
@@ -455,7 +458,7 @@ export function Composer({
   }, [session.key, clearDraft, restoredRef, setAttachments, setReferences]);
 
   // Compute autocomplete suggestions (with smart server file hits + @git-diff / @terminal context chips + "/" prompt snippets)
-  const acItems = useMemo(() => {
+  const acItems = useMemo((): Offer[] => {
     if (!acQuery) return [];
     const term = acQuery.term.toLowerCase();
     if (acQuery.trigger === "/") {
@@ -482,6 +485,8 @@ export function Composer({
     const files = searchedFiles.map((f) => ({ kind: "file" as const, value: f, label: f, desc: "파일" }));
     return [...quickCtx, ...agents, ...files].slice(0, 12);
   }, [acQuery, catalog, searchedFiles, snippets]);
+  // The rows may become fewer meanwhile: a snippet can be deleted on another device.
+  const chosenOffer = Math.min(acIndex, acItems.length - 1);
 
   function updateAutocomplete(value: string, cursor: number) {
     if (session.readOnlyReview) return;
@@ -522,14 +527,20 @@ export function Composer({
     window.requestAnimationFrame(() => textareaRef.current?.setSelectionRange(offered.at, offered.at));
   }
 
+  /** The list goes with the focus, unless that only went between the field and the list's own button. */
+  function leaveOffers(e: FocusEvent) {
+    const to = e.relatedTarget;
+    if (to && to !== textareaRef.current && !offersRef.current?.contains(to as Node)) setAcQuery(null);
+  }
+
   /** What the user types or picks. */
   function write(next: string) {
     userWrote(session.key, draft, next, scope);
     setDraft(session.key, next);
   }
 
-  async function applyAutocomplete(item: (typeof acItems)[number]) {
-    if (!acQuery || !item) return;
+  async function applyAutocomplete(item: Offer) {
+    if (!acQuery) return;
     const before = draft.slice(0, acQuery.start);
     const after = draft.slice(acQuery.start + acQuery.term.length + 1);
     if (item.kind === "snippet") {
@@ -1027,45 +1038,23 @@ export function Composer({
             {session.readOnlyReview ? NO_FILES_IN_REVIEW : noAnswer ?? (fileOptions.accept ? "여기에 놓으면 첨부합니다" : fileOptions.hint)}
           </div>
         )}
-        {/* Keyboard-navigable @ / Autocomplete Popover */}
         {acQuery && (acItems.length > 0 || acQuery.trigger === "/") && (
-          <div
-            role="listbox"
-            className="absolute left-2 right-2 bottom-full mb-1.5 z-30 rounded-lg bg-panel border border-border2 shadow-2xl p-1 max-h-56 overflow-y-auto"
-          >
-            {acItems.map((item, idx) => (
-              <button
-                key={`${item.kind}:${item.value}`}
-                type="button"
-                role="option"
-                aria-selected={idx === acIndex}
-                onMouseDown={(e) => { e.preventDefault(); void applyAutocomplete(item); }}
-                className={cn(
-                  "w-full flex items-center justify-between gap-2 px-2.5 py-1.5 touch:min-h-[44px] rounded-md text-13 text-left cursor-pointer",
-                  idx === acIndex ? "bg-accent/18 text-text" : "text-dim hover:bg-panel2",
-                )}
-              >
-                <span className="font-mono text-text truncate">
-                  {item.kind === "command" || item.kind === "snippet" ? `/${item.value}` : `@${item.value}`}
-                </span>
-                <span className="text-12 text-faint truncate max-w-[180px]">{item.desc}</span>
-              </button>
-            ))}
-            {acQuery.trigger === "/" && (
-              <button
-                type="button"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  setAcQuery(null);
-                  useUI.getState().setSnippetsOpen(true);
-                }}
-                className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 touch:min-h-[44px] mt-0.5 border-t border-border/70 text-13 text-text hover:bg-panel2 rounded-b-md text-left cursor-pointer"
-              >
-                <span>프롬프트 스니펫 관리…</span>
-                <span className="text-12 text-faint">추가·편집</span>
-              </button>
-            )}
-          </div>
+          <OfferList
+            id={offersId}
+            ref={offersRef}
+            label={acQuery.trigger === "/" ? "스니펫과 명령" : "파일과 에이전트"}
+            items={acItems}
+            chosen={chosenOffer}
+            onPick={(item) => void applyAutocomplete(item)}
+            onManage={acQuery.trigger !== "/" ? undefined : () => {
+              // The dialog gives the focus back to where it was, and the button is gone by then.
+              textareaRef.current?.focus();
+              setAcQuery(null);
+              useUI.getState().setSnippetsOpen(true);
+            }}
+            onBlur={leaveOffers}
+            onEscape={() => { closeOffer(); textareaRef.current?.focus(); }}
+          />
         )}
 
         {missingParts && (
@@ -1126,6 +1115,9 @@ export function Composer({
           rows={1}
           disabled={offline}
           value={draft}
+          aria-autocomplete="list"
+          aria-controls={chosenOffer < 0 ? undefined : offersId}
+          aria-activedescendant={chosenOffer < 0 ? undefined : offerRow(offersId, chosenOffer)}
           onChange={(e) => {
             noteUserTyping();
             const nextText = e.target.value;
@@ -1147,6 +1139,7 @@ export function Composer({
             if (paste.preventDefault) e.preventDefault();
             if (paste.attach) void addFiles(files);
           }}
+          onBlur={leaveOffers}
           onKeyDown={(e) => {
             if (isImeEnter(e)) return;
             if (acQuery && e.key === "Escape") {
@@ -1154,20 +1147,21 @@ export function Composer({
               closeOffer();
               return;
             }
-            if (acQuery && acItems.length > 0) {
+            if (chosenOffer >= 0) {
               if (e.key === "ArrowDown") {
                 e.preventDefault();
-                setAcIndex((i) => (i + 1) % acItems.length);
+                setAcIndex((chosenOffer + 1) % acItems.length);
                 return;
               }
               if (e.key === "ArrowUp") {
                 e.preventDefault();
-                setAcIndex((i) => (i - 1 + acItems.length) % acItems.length);
+                setAcIndex((chosenOffer - 1 + acItems.length) % acItems.length);
                 return;
               }
-              if (e.key === "Enter" || e.key === "Tab") {
+              // Shift+Tab goes back, as it does everywhere: to the button below the rows.
+              if (e.key === "Enter" || (e.key === "Tab" && !e.shiftKey)) {
                 e.preventDefault();
-                void applyAutocomplete(acItems[acIndex]);
+                void applyAutocomplete(acItems[chosenOffer]);
                 return;
               }
             }

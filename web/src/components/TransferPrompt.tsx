@@ -48,7 +48,8 @@ function useTransferChanges(session: string, again: () => void) {
 export function SessionTransfers({ session, onSend, onCancel }: Writer) {
   const { pending, waiting = NONE } = usePendingPrompts(session.key);
   const path = transfersPath(session.key);
-  const { data, again } = useRead(path, "", (signal) => api<{ transfers?: TransferApproval[] }>(path, { signal }));
+  const { data, error, loading, again } = useRead(path, "", (signal) => api<{ transfers?: TransferApproval[] }>(path, { signal }));
+  const { t } = useT();
   useTransferChanges(session.key, again);
   // The list can be from before the answer to one of this page's own messages.
   const [own, setOwn] = useState<readonly string[]>([]);
@@ -57,9 +58,15 @@ export function SessionTransfers({ session, onSend, onCancel }: Writer) {
   // While a message is on its way, a question that is new in the list can be its own.
   const sending = pending.some((p) => p.state === "sending");
   const others = sending ? [] : (data?.transfers ?? []).filter((item) => !own.includes(item.id));
-  if (waiting.length + others.length === 0) return null;
+  if (waiting.length + others.length === 0 && error == null) return null;
   return (
     <div className="mb-2 max-h-[55dvh] space-y-2 overflow-y-auto">
+      {error != null && (
+        <div role="alert" className="flex flex-wrap items-center gap-x-4 gap-y-2 px-1 text-12 text-danger touch:gap-y-[12px]">
+          <span className="min-w-0 flex-1 basis-40">{t("transfer.list.unread")}</span>
+          <Button size="24" disabled={loading} onClick={again}>{t("transfer.reread")}</Button>
+        </div>
+      )}
       {waiting.map((held) => <TransferPrompt key={held.id} session={session} held={held} onSend={onSend} onCancel={onCancel} />)}
       {others.map((item) => <TransferElsewhere key={item.id} item={item} again={again} />)}
     </div>
@@ -190,7 +197,7 @@ function TransferCard({ parts, text, children, ...rest }: {
           </div>
           <TransferContents parts={parts} />
         </div>
-        {text && <p className="line-clamp-2 whitespace-pre-line text-13 text-dim [overflow-wrap:anywhere]">{text}</p>}
+        {text && <p className="max-h-20 overflow-y-auto whitespace-pre-line text-13 text-dim [overflow-wrap:anywhere]">{text}</p>}
       </div>
       {children}
     </div>

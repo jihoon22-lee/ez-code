@@ -97,6 +97,9 @@ function makeXtermTheme(light: boolean): Record<string, string> {
       };
 }
 
+/** Programs choose colours for a dark ground or for a light one; the terminal moves those that could not be read on this one. */
+const leastContrast = (theme: string) => (theme === "high-contrast" ? 7 : 4.5);
+
 function TerminalInstance({
   workspaceId,
   terminalId,
@@ -129,7 +132,7 @@ function TerminalInstance({
   const frameRef = useRef<HTMLDivElement>(null);
   const reconnectRef = useRef<(() => void) | null>(null);
   const termRef = useRef<{
-    options: { cursorBlink?: boolean; theme?: Record<string, string> };
+    options: { cursorBlink?: boolean; theme?: Record<string, string>; minimumContrastRatio?: number };
     focus?: () => void;
     buffer?: { active: { length: number; getLine: (i: number) => { translateToString: (trim?: boolean) => string } | undefined } };
   } | null>(null);
@@ -197,6 +200,7 @@ function TerminalInstance({
         scrollback: reducedMotionRef.current ? 1500 : TERMINAL_SCROLLBACK,
         cursorBlink: !reducedMotionRef.current,
         theme: makeXtermTheme(resolveLight(themeRef.current)),
+        minimumContrastRatio: leastContrast(themeRef.current),
       });
       termRef.current = term as unknown as typeof termRef.current;
       const fit = new FitAddon();
@@ -693,6 +697,7 @@ function TerminalInstance({
       (theme === "system" && window.matchMedia?.("(prefers-color-scheme: light)")?.matches);
     term.options.cursorBlink = !reducedMotion;
     term.options.theme = makeXtermTheme(isLight);
+    term.options.minimumContrastRatio = leastContrast(theme);
   }, [theme, reducedMotion]);
 
   return (

@@ -4,26 +4,30 @@
 
 [한국어 README](README.md) · [5-Minute Quickstart](docs/guides/getting-started.md) · [Provider Guide](docs/guides/providers.md) · [Mobile & Tailscale](docs/guides/mobile-tailscale.md) · [Troubleshooting](docs/guides/troubleshooting.md) · [Compatibility Matrix](docs/compatibility.en.md)
 
-## New in v0.14.2
+## New in v0.15.0
 
-OpenCode can distinguish nested projects and registered Git worktrees when its permission hook is active. For access to another project, review the provider, direction and path, then choose which operations to remember. Revoke a grant in the source project's settings. OpenCode policies and separate consent for sharing content remain in effect.
+- **Allow once** · The first time an agent needs another project, you are asked. **Allow and remember** holds for every session, subagent, scheduled run and provider of that project, and only in that direction.
+- **Go on without asking** · A switch per project, off by default. While it is on, commands and file changes run without a question and are marked as allowed automatically. Questions, plans and the first use of another project are still asked about.
+- **From a session to a merge** · Start a session in a new worktree, and follow one line above the conversation through commit, pull request, CI, merge and cleanup.
+- **Git hooks** · Turn them on per project to run them with the commits and pushes of the app. While they are off, the app says what it skips.
+- **Simpler screens** · Lists start at the top, finished tool calls are folded into one line, settings are screens, and every screen has an address, so the browser’s back button works.
 
-For OpenCode 2.3.2, check the provider’s compatibility report and the boundary status of the workspace. We tested this version separately. It is outside the five releases with pinned checksums. Enabling the boundary plugin alone leaves trust unchanged. Check the binary’s source and your organization’s policy before opting in.
+Everything you allowed is listed under **Project settings → Permissions and access**, where you can revoke it. This guards against accidents; it is not a sandbox. Much of the interface is in Korean only.
 
-The release also helps protect unsaved edits, shows message and attachment limits, and improves search, budgets, scheduling and terminal history. See the [release notes](release-notes/v0.14.2.md) and [verification record](docs/roadmap/v0.14.2.md). Upgrade the Daemon first, then the Gateway, and refresh open browser tabs.
+See the [release notes](release-notes/v0.15.0.md) and the [verification record](ROADMAP.md). Upgrade the Daemon first, then the Gateway, and refresh open browser tabs.
 
 ## GitHub Enterprise
 
-Add the GitHub web domain under **Settings → GitHub servers**. The default remains `github.com`. For private repositories, use the host PC’s [GitHub CLI login](https://cli.github.com/manual/gh_auth_login) for that domain, for example `gh auth login --hostname git.corp.example`. Check the connection in Settings, then choose the server when cloning over HTTPS or open an existing project with an HTTPS or SSH `origin`.
+Add the GitHub web domain under **Settings → GitHub**. The default remains `github.com`. For private repositories, use the host PC’s [GitHub CLI login](https://cli.github.com/manual/gh_auth_login) for that domain, for example `gh auth login --hostname git.corp.example`. Check the connection there, then choose the server when cloning over HTTPS or open an existing project with an HTTPS or SSH `origin`.
 
-Automatic PR and CI reads are a separate project setting. Creating a PR also turns them on for the selected server. Removing the server disables those reads, preserves local files and task links, and leaves the CLI login untouched. The server list is shared by browsers paired to the same Daemon. See the [Korean setup guide](README.md#사내-github-서버-연결) for details.
+Watching pull requests and CI is a separate switch in the project’s settings. Creating a PR also turns them on for the selected server. Removing the server disables those reads, preserves local files and task links, and leaves the CLI login untouched. The server list is shared by browsers paired to the same Daemon. See the [Korean setup guide](README.md#사내-github-서버-연결) for details.
 
 ## Why ez-code?
 
 - **One place for all coding CLIs**: Monitor running runs, pending permission approvals, Git worktrees, files, terminals, and token spend across projects and CLIs from a single Daemon.
 - **Uses your own official CLIs**: ez-code never asks for API keys, never reads or copies CLI auth files, and never replaces your CLI login.
 - **Zero-downtime local workflow**: Detached PTY terminals (`pty-host`) survive Daemon upgrades, Drain mode pauses new runs cleanly, and verified daily SQLite backups protect your workspace history.
-- **Built for desktop and phone**: Keyboard-first Command Palette (`Ctrl/Cmd+K`), 12-tab file editor with in-file search, Git hunk staging & 3-way conflict resolver, local SVG QR pairing, and auto-detected English/Korean UI.
+- **Built for desktop and phone**: Keyboard-first Command Palette (`Ctrl/Cmd+K`), 12-tab file editor with in-file search, Git hunk staging & 3-way conflict resolver, local SVG QR pairing, and a partly translated English UI that follows the browser’s language.
 
 ## 5-Minute Quickstart (Linux x86_64 / WSL2)
 
@@ -43,8 +47,8 @@ export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code"
 
 In the browser:
 1. Click **Quick Setup** on the overview banner to auto-detect already-installed official CLIs (`opencode`, `claude`, `codex`, `pi`, `omp`, `agy`, `gemini`) and register your current Git repository.
-2. Open **Settings → Mobile QR Pairing** to pair your phone in one scan (or run `./scripts/dev pair` in your terminal).
-3. Switch between **Auto (Browser)**, **English**, and **한국어** anytime in **Settings → Display Language**.
+2. Open **Settings → Connected browsers** to pair your phone in one scan (or run `./scripts/dev pair` in your terminal).
+3. Switch between **Auto (Browser)**, **English**, and **한국어** anytime in **Settings → Display**.
 
 ## Guides & Reference
 

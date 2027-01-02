@@ -59,7 +59,7 @@ it("keeps multiple open tabs with independent unsaved buffers and supports in-fi
   expect(editorBuffers.dirty()).toEqual([{ workspace: "w", path: "script.sh" }]);
 
   // Switch back to script.sh tab: unsaved edit is restored intact!
-  await click(get('[role="tab"][title="script.sh"]'));
+  await click(get('[role="tab"][title^="script.sh"]'));
   const restored = await waitEditor();
   expect(restored.state.doc.toString()).toContain("echo edited");
 

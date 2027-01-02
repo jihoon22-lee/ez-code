@@ -98,7 +98,7 @@ function Board({ project, tasks }: { project: string; tasks: readonly ListedTask
           ref={board}
           {...handlers}
           className={cn(
-            "h-full flex gap-2.5 overflow-x-auto overscroll-x-contain px-4 @2xl/work:px-6 py-3 scroll-px-4 @2xl/work:scroll-px-6",
+            "h-full flex gap-2.5 overflow-x-auto overscroll-x-contain px-4 @2xl/lists:px-6 py-3 scroll-px-4 @2xl/lists:scroll-px-6",
             !carry && "snap-x snap-mandatory @3xl/board:snap-none",
           )}
         >
@@ -172,7 +172,7 @@ function ColumnJumps({
     };
   }, [board]);
   return (
-    <nav aria-label="열로 가기" className="@3xl/board:hidden shrink-0 flex gap-1 overflow-x-auto ez-tab-scroller px-4 @2xl/work:px-6 pt-2.5 touch:pb-[6px]">
+    <nav aria-label="열로 가기" className="@3xl/board:hidden shrink-0 flex gap-1 overflow-x-auto ez-tab-scroller px-4 @2xl/lists:px-6 pt-2.5 touch:pb-[6px]">
       {columns.map((status) => (
         <button
           key={status}

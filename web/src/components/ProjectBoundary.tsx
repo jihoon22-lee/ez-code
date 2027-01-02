@@ -202,7 +202,7 @@ function ReferencePickerModal({
                           {...props}
                           disabled={props.disabled || large}
                           title={path}
-                          className="w-full touch:min-h-[44px] flex items-center gap-2 text-left px-2 py-1.5 rounded-md text-12 aria-pressed:bg-accent/15 aria-pressed:text-accent disabled:opacity-60 disabled:cursor-not-allowed font-mono text-text hover:bg-panel2 cursor-pointer"
+                          className="w-full touch:min-h-[44px] flex items-center gap-2 text-left px-2 py-1.5 rounded-md text-12 aria-pressed:bg-accent/15 disabled:opacity-60 disabled:cursor-not-allowed font-mono text-text hover:bg-panel2 cursor-pointer"
                         >
                           <span className="flex-1 truncate">{path}</span>
                           {large && <span className="shrink-0 font-sans text-warning">256 KiB 초과</span>}

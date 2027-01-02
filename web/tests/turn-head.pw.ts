@@ -84,7 +84,7 @@ test("턴의 머리줄: 가리키면 보이고, 그래도 아무것도 움직이
   for (let i = 0; i < 3; i++) await page.keyboard.press("Tab");
   await expect(head("m3b").getByRole("button", { name: "응답 메뉴" })).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("menu", { name: "응답 메뉴" })).toBeVisible();
+  await expect(page.getByRole("menu", { name: /^응답/ })).toBeVisible();
   expect(await seen(head("m3b"))).toHaveLength(4);
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
@@ -102,7 +102,7 @@ test("턴의 버튼: 휴대폰에서는 턴마다 하나이고, 글을 가리지
   const { page, turn, upTo } = await conversation(browser, true);
   await upTo("m2b");
   await turn("m2b").getByRole("button", { name: "응답 메뉴" }).tap();
-  const menu = page.getByRole("menu", { name: "응답 메뉴" });
+  const menu = page.getByRole("menu", { name: /^응답/ });
   await expect(menu).toContainText(/gpt-5-codex · OpenCode · 1\.3k tok · TTFT 1\.20s · 44\.4 tok\/s · 20\.0s/);
   await menu.getByText("응답 성능 상세").tap();
   await expect(turn("m2b").locator("[data-turn-perf-detail]")).toContainText("도구 실행 2.0s");

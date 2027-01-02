@@ -61,7 +61,7 @@ export function SessionChecklist({ items, save }: ReturnType<typeof useChecklist
   const done = items.filter((i) => i.done).length;
   return (
     <section className="space-y-1.5">
-      <h3 className="font-semibold text-text">세션 작업 계획 ({done}/{items.length})</h3>
+      <h2 className="font-semibold text-text">세션 작업 계획 ({done}/{items.length})</h2>
       {items.map((item, idx) => (
         <div key={idx} className="flex items-center gap-1 touch:min-h-[44px]">
           <IconButton

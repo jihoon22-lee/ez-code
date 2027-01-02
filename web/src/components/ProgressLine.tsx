@@ -216,7 +216,7 @@ function Panel({ session, summary, children }: { session: Session; summary: Prog
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="space-y-1">
-      <h3 className="font-semibold text-text tabular-nums">{title}</h3>
+      <h2 className="font-semibold text-text tabular-nums">{title}</h2>
       {children}
     </section>
   );

@@ -146,6 +146,7 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
   const [editorFailure, setEditorFailure] = useState<unknown>(null);
   const [editorAttempt, setEditorAttempt] = useState(0);
 
+  const panel = useRef<HTMLDivElement>(null);
   const treeScrollRef = useRef<HTMLDivElement>(null);
   const cmHostRef = useRef<HTMLDivElement>(null);
   const suppressDirtyRef = useRef(false);
@@ -410,6 +411,17 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
     [workspaceId, selectedPath, saveCurrentViewState, syncOpenTabs, openFile],
   );
 
+  /** The focus goes with what had it: then to the file shown next, or to where the closed one stands in the list. */
+  function closeByKey(path: string) {
+    closeTab(path);
+    requestAnimationFrame(() => {
+      if (document.activeElement !== document.body) return;
+      const next = panel.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+        ?? panel.current?.querySelector<HTMLElement>(`[data-tree-path="${CSS.escape(path)}"] button`);
+      next?.focus();
+    });
+  }
+
   // A save from an earlier mount may make the buffer clean or move the
   // baseline past a manual undo. Follow changes in either direction.
   useEffect(() => editorBuffers.subscribe(() => {
@@ -583,7 +595,8 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
           lineNumbers(),
           highlightActiveLine(),
           EditorView.lineWrapping,
-          EditorView.contentAttributes.of({ "aria-label": `${path} 파일 내용` }),
+          // Text that cannot be edited is no stop of the Tab key by itself, and the keys could not scroll it.
+          EditorView.contentAttributes.of({ "aria-label": `${path} 파일 내용`, ...(!canEdit && { tabindex: "0" }) }),
           themeComp.of(makeThemeExts(initialLight) as never),
           searchHighlightField,
           ...(langExt as never[]),
@@ -1014,7 +1027,7 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
   const readOnlyReason = file && !file.binary ? fileEditBlock(file) : undefined;
 
   return (
-    <div className="flex flex-col h-full min-h-0">
+    <div ref={panel} className="flex flex-col h-full min-h-0">
       {/* Search Bar + Create Actions */}
       {!showMobileViewer && (
         <div className="p-2 border-b border-border space-y-1.5 shrink-0">
@@ -1292,7 +1305,7 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
                 window.setTimeout(() => findInputRef.current?.focus(), 0);
               } else if (e.altKey && e.key.toLowerCase() === "w" && selectedPath) {
                 e.preventDefault();
-                closeTab(selectedPath);
+                closeByKey(selectedPath);
               }
             }}
           >
@@ -1312,7 +1325,7 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
                 tabs={openTabs}
                 activePath={selectedPath}
                 onSelect={(p) => void openFile(p)}
-                onClose={(p) => closeTab(p)}
+                onClose={(p, byKey) => (byKey ? closeByKey(p) : closeTab(p))}
               />
             )}
             <div className="flex flex-wrap items-center justify-between gap-1.5 touch:gap-y-[12px] px-2.5 py-1.5 bg-panel border-b border-border shrink-0">
@@ -1466,7 +1479,7 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
                   onClick={() => setFindCaseSensitive((v) => !v)}
                   className={cn(
                     "touch-hit min-w-32px px-2 h-32px rounded-md border text-12 font-mono cursor-pointer",
-                    findCaseSensitive ? "bg-accent/15 text-accent border-accent/45" : "bg-bg text-dim border-border hover:text-text",
+                    findCaseSensitive ? "bg-accent/10 text-accent border-accent/45" : "bg-bg text-dim border-border hover:text-text",
                   )}
                 >
                   Aa
@@ -1492,7 +1505,7 @@ export function FilesPanel({ workspaceId, mobile, active = true, quoteSessionKey
                 {readOnlyReason}
               </div>
             )}
-            <div className="flex-1 min-h-0 relative overflow-hidden">
+            <div className="ez-file-view flex-1 min-h-0 relative overflow-hidden">
               {loadingFile ? (
                 <div className="p-4 text-12 text-faint">파일 불러오는 중…</div>
               ) : file?.binary ? (

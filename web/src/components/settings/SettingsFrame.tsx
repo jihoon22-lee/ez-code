@@ -53,11 +53,11 @@ export function SettingsFrame<Id extends string>({ name, title, holds, parts, sh
     </Button>
   );
   const head = (text: string, below?: string) => (
-    <header className="space-y-0.5">
+    <div className="space-y-0.5">
       <h1 ref={heading} tabIndex={-1} className="text-20 font-bold text-text outline-none [overflow-wrap:anywhere]">{text}</h1>
       {below && <p className="text-13 text-dim">{below}</p>}
       {holds && <p className="text-12 text-dim">{holds}</p>}
-    </header>
+    </div>
   );
 
   return (

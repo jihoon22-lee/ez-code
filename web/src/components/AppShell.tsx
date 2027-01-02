@@ -21,6 +21,7 @@ import { useReplyCount } from "../store/session-lists";
 import { shownKey, visibleKeys } from "../lib/pane-layout";
 import { listenForLinks } from "../lib/session-link";
 import { showRoute } from "../store/navigation";
+import { titleWaiting } from "../store/page-title";
 import { startHere } from "../store/start-from";
 import { applyDocumentPreferences, getFocusedSessionKey, useUI } from "../store/ui-store";
 import { EzMark } from "../ui/brand";
@@ -170,10 +171,8 @@ export function AppShell() {
     return () => mq?.removeEventListener?.("change", listener);
   }, [theme, reducedMotion, locale]);
 
-  // Document <title> badge for pending attention items
-  useEffect(() => {
-    document.title = waiting > 0 ? `(${waiting}) ez-code` : "ez-code";
-  }, [waiting]);
+  // The title of the page has the number too. Again with t: a language arrives after the first screen.
+  useEffect(() => titleWaiting(waiting, locale), [waiting, locale, t]);
 
   // Drop tabs, sub-agent views, pins and expansion of sessions that are gone,
   // and fold tabs of sessions that turned out to be sub-agents into their root.
@@ -537,7 +536,8 @@ export function AppShell() {
         <Group orientation="horizontal" className="h-full w-full">
           {isDesktop && leftSidebarOpen && (
             <>
-              <Panel id="left-sidebar" role="complementary" aria-label="프로젝트와 세션" defaultSize="20%" minSize="15%" maxSize="32%" className="min-w-0 h-full">
+              {/* A mere share of a tablet's width would leave only the beginnings of names. */}
+              <Panel id="left-sidebar" role="complementary" aria-label="프로젝트와 세션" defaultSize="20%" minSize="216px" maxSize="32%" className="min-w-0 h-full">
                 <ErrorBoundary scope="사이드바" compact>
                   <LeftSidebar />
                 </ErrorBoundary>

@@ -85,7 +85,7 @@ export function ContextUsageSection({
 
   return (
     <section aria-label={T.title} data-context-usage className="space-y-2">
-      <h3 className="text-12 font-semibold text-text">{T.title}</h3>
+      <h2 className="text-12 font-semibold text-text">{T.title}</h2>
       <div className="space-y-2.5 rounded-lg border border-border p-3">
         {current?.usage ? (
           <UsageBody usage={current.usage} />

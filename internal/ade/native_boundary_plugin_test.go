@@ -16,7 +16,7 @@ import (
 
 // boundaryPluginHost stands in for OpenCode: it loads the plugin the way the
 // pinned versions do, calls the two hooks with the events they were seen to
-// send (docs/roadmap/v0.15.0-plan.md) and prints what became of each question.
+// send and prints what became of each question.
 const boundaryPluginHost = `
 const plugin = (await import(process.argv[1])).default;
 const steps = JSON.parse(process.argv[2]);
