@@ -349,6 +349,25 @@ func TestARemovalFindsWhatAnEndedProviderLeftRunning(t *testing.T) {
 	expect("without the record, and with no process either", "", []removalBlock{})
 }
 
+func TestARemovalFindsACommandInADeletedFolder(t *testing.T) {
+	f := newRemovalFixture(t)
+	profile := t.TempDir()
+	f.s.providers["second"] = &Provider{Config: Config{ID: "second", Name: "둘째", Protocol: "v2", Profile: profile}, epoch: "other"}
+	f.s.controls["second"] = &providerControl{lifecycle: "stopped"}
+	group := startLeftGroupIn(t, f.linked.Directory, profile, true)
+	if err := os.RemoveAll(f.linked.Directory); err != nil {
+		t.Fatal(err)
+	}
+	want := []removalBlock{{Kind: "command", Title: "sleep 60", Provider: "second",
+		Reason: fmt.Sprintf("에이전트가 끝난 뒤에도 실행 중입니다 (PID %d).", group.leader.Process.Pid)}}
+	if got := f.look(t, f.linked.ID); !slices.Equal(got.Blocks, want) {
+		t.Errorf("blocks %s, want %s", jsonText(got.Blocks), jsonText(want))
+	}
+	if got := f.look(t, f.main.ID); len(got.Blocks) != 0 {
+		t.Errorf("the other path is held back: %s", jsonText(got.Blocks))
+	}
+}
+
 func TestNativeProcessIsRecordedUntilItIsReaped(t *testing.T) {
 	workspace := t.TempDir()
 	if err := os.Mkdir(filepath.Join(workspace, "config"), 0700); err != nil {

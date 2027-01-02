@@ -677,7 +677,17 @@ func (s *State) reconcile(ctx context.Context, p *Provider, step *workStep) erro
 	return firstError
 }
 
-// refreshScope brings the rows of the sessions of one Workspace up to date.
+// folderAt returns the folder at a path, or nil when there is none.
+func folderAt(path string) os.FileInfo {
+	info, err := os.Stat(path)
+	if err != nil || !info.IsDir() {
+		return nil
+	}
+	return info
+}
+
+// refreshScope brings the rows of the sessions of one Workspace up to date,
+// also when its folder is not there: a run in it goes on, asks and ends.
 func (s *State) refreshScope(ctx context.Context, p *Provider) error {
 	// Nothing of an untrusted Project is at this Provider, and nothing is
 	// asked of it there (see configTrust).
@@ -700,10 +710,7 @@ func (s *State) refreshScope(ctx context.Context, p *Provider) error {
 	s.mu.Unlock()
 	lock.Lock()
 	defer lock.Unlock()
-	directory, err := os.Stat(p.workspace)
-	if err != nil || !directory.IsDir() {
-		return nil
-	}
+	folder := folderAt(p.workspace)
 	s.mu.Lock()
 	if s.scopeLocks[scope] != lock {
 		s.mu.Unlock()
@@ -751,9 +758,9 @@ func (s *State) refreshScope(ctx context.Context, p *Provider) error {
 		}
 	}
 	lock.odd = requestsErr != nil
-	// An empty Native list for a path that moved while the request was in
-	// flight does not describe the registered workspace.
-	if current, err := os.Stat(p.workspace); err != nil || !os.SameFile(directory, current) {
+	// A Native list for a path that moved while the request was in flight does
+	// not describe the registered workspace.
+	if now := folderAt(p.workspace); (now == nil) != (folder == nil) || now != nil && !os.SameFile(now, folder) {
 		return nil
 	}
 	s.mu.Lock()
@@ -810,7 +817,8 @@ func (s *State) refreshScope(ctx context.Context, p *Provider) error {
 		s.saveSession(p, key, m, status, &a)
 	}
 	for key, row := range s.sessions {
-		if row.Provider == p.ID && row.Workspace == p.workspaceID && !seen[key] && !lock.changed[row.Native] {
+		// What a list leaves out is no news while the folder is not there.
+		if folder != nil && row.Provider == p.ID && row.Workspace == p.workspaceID && !seen[key] && !lock.changed[row.Native] {
 			s.removeSession(key)
 		}
 	}

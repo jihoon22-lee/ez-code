@@ -177,6 +177,9 @@ func (p *Provider) attentionRequests(ctx context.Context) ([]AttentionRequest, e
 	var odd error
 	for i, path := range paths {
 		raw, err := p.call(ctx, http.MethodGet, path, nil)
+		if locationGone(err) {
+			continue // Nothing there can ask.
+		}
 		if err != nil {
 			return nil, err
 		}

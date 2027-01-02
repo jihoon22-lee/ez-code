@@ -189,8 +189,10 @@ func commandsAmong(pids []int, workspaces []Workspace) []leftCommand {
 	first := map[int]int{} // by process group
 	for _, pid := range pids {
 		directory, err := os.Readlink(filepath.Join(procRoot, strconv.Itoa(pid), "cwd"))
+		// The kernel adds this to the name of a folder that was deleted since.
+		before := strings.TrimSuffix(directory, " (deleted)")
 		group, _, runs := procStat(pid)
-		if err != nil || !runs || !insideWorkspaces(directory, workspaces) {
+		if err != nil || !runs || !insideWorkspaces(directory, workspaces) && !insideWorkspaces(before, workspaces) {
 			continue
 		}
 		if _, known := first[group]; !known || pid == group {

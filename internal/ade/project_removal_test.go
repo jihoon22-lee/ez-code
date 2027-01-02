@@ -34,11 +34,16 @@ type removalFixture struct {
 // goes on unless the test said so.
 type saidNative struct {
 	mu      sync.Mutex
-	answers map[string]any // by path
+	answers map[string]any // by path, a saidRefusal too
 	writes  []string       // requests that change something
 	asked   chan struct{}  // told of each question, when it is set
 	hold    chan struct{}  // no answer before it is closed, when it is set
 	before  func(path string)
+}
+
+type saidRefusal struct {
+	status int
+	body   obj
 }
 
 func (n *saidNative) say(path string, value any) {
@@ -84,6 +89,11 @@ func (n *saidNative) answer(w http.ResponseWriter, r *http.Request) bool {
 		case <-r.Context().Done():
 			return true
 		}
+	}
+	if no, refused := value.(saidRefusal); refused {
+		w.WriteHeader(no.status)
+		writeJSON(w, no.body)
+		return true
 	}
 	writeJSON(w, obj{"data": value})
 	return true
@@ -477,6 +487,54 @@ func TestARemovalDoesNotWaitLongForASilentProvider(t *testing.T) {
 	got := f.look(t, "")
 	if want := []removalBlock{{Kind: "provider", Title: "Native", Reason: "실행 상태를 확인하지 못했습니다.", Provider: "native"}}; !slices.Equal(got.Blocks, want) || len(got.Clears) != 1 {
 		t.Errorf("beside a Provider that is silent: %s", jsonText(got))
+	}
+}
+
+// An OpenCode that was started after a folder was deleted refuses every question
+// about it. Nothing can go on there then, and neither the Project nor an update
+// is held back for good.
+func TestADeletedFolderHoldsNothingBack(t *testing.T) {
+	gone := saidRefusal{http.StatusNotFound, obj{"_tag": "LocationNotFoundError", "message": "Location not found: /gone", "location": obj{"directory": "/gone"}}}
+	unknown := saidRefusal{http.StatusNotFound, obj{"_tag": "RouteNotFoundError", "message": "Not found"}}
+	silent := removalBlock{Kind: "provider", Title: "Native", Reason: errActivityUnknown.Error(), Provider: "native"}
+	for _, tc := range []struct {
+		name    string
+		refused saidRefusal
+		at      string // the question that is refused, all of them when empty
+		active  obj
+		want    []removalBlock
+		update  []impact
+	}{
+		{"nothing runs", gone, "", obj{}, nil, nil},
+		{"a session goes on", gone, "", obj{"ses_home": obj{"type": "running"}},
+			[]removalBlock{{Kind: "session", Title: "대화", Reason: "실행 중", Session: "native~ses_home"}},
+			[]impact{{Project: "repo", Title: "대화", Key: "native~ses_home", Reason: "실행 중"}}},
+		{"another refusal of the requests", unknown, "/api/permission/request", obj{}, []removalBlock{silent}, []impact{{Title: "Native", Reason: "실행 상태 확인 불가", held: true}}},
+		{"another refusal of the commands", unknown, "/api/shell", obj{}, []removalBlock{silent}, []impact{{Title: "Native", Reason: "실행 상태 확인 불가", held: true}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRemovalFixture(t)
+			f.listed(t)
+			for _, path := range []string{"/api/permission/request", "/api/form", "/api/shell"} {
+				if tc.at == "" || tc.at == path {
+					f.said.say(path, tc.refused)
+				}
+			}
+			f.said.say("/api/session/active", tc.active)
+			if got := f.look(t, ""); !slices.Equal(got.Blocks, tc.want) {
+				t.Errorf("blocks %s, want %s", jsonText(got.Blocks), jsonText(tc.want))
+			}
+			if got := f.s.impact(t.Context(), f.p); !slices.Equal(got, tc.update) {
+				t.Errorf("an update waits for %+v, want %+v", got, tc.update)
+			}
+			code := http.StatusNoContent
+			if len(tc.want) > 0 {
+				code = http.StatusConflict
+			}
+			if w := f.confirm(t, "", projectRemoval{}); w.Code != code {
+				t.Errorf("confirming: %d %s, want %d", w.Code, w.Body, code)
+			}
+		})
 	}
 }
 

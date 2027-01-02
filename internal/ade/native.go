@@ -34,6 +34,7 @@ type nativeHTTPError struct {
 	method, path string
 	status       int
 	detail       string
+	tag          string // OpenCode's name for the refusal, if it gave one
 }
 
 // nativeTransportError is a Native request that got no answer. It names the
@@ -66,6 +67,15 @@ func nativeStatus(err error) int {
 		return response.status
 	}
 	return 0
+}
+
+// locationGone reports that an OpenCode has nothing of the folder it was asked
+// about: the folder is not there, and was not read since the process started.
+// A folder that was read before it was deleted is answered for as ever, with
+// what goes on there.
+func locationGone(err error) bool {
+	var response *nativeHTTPError
+	return errors.As(err, &response) && response.tag == "LocationNotFoundError"
 }
 
 type obj = map[string]any
@@ -241,7 +251,11 @@ func (p *Provider) request(ctx context.Context, method, path string, body io.Rea
 		raw, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
 		r.Body.Close()
 		flight.land()
-		return nil, &nativeHTTPError{p.ID, method, endpoint, r.StatusCode, extractNativeErrorDetail(raw)}
+		var named struct {
+			Tag string `json:"_tag"`
+		}
+		_ = json.Unmarshal(raw, &named)
+		return nil, &nativeHTTPError{p.ID, method, endpoint, r.StatusCode, extractNativeErrorDetail(raw), named.Tag}
 	}
 	r.Body = flight.landWith(ctx, r.Body)
 	return r, nil

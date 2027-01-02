@@ -520,6 +520,9 @@ func (p *Provider) shellOutput(ctx context.Context, directory, id string, cursor
 // moved to the background keeps running after its session's run ended.
 func (p *Provider) runningShells(ctx context.Context) ([]obj, error) {
 	v, err := p.call(ctx, "GET", "/api/shell"+shellQuery(p.workspace, nil), nil)
+	if locationGone(err) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}

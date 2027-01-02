@@ -499,9 +499,7 @@ func TestBackgroundRefreshPreservesSessionsOfUnavailableWorkspace(t *testing.T) 
 			s.projects["project"] = Project{ID: "project", Directory: dir, Workspaces: []Workspace{ws}}
 			p := (&Provider{Config: Config{ID: "v2", Protocol: "v2"}}).inWorkspace("project", ws)
 			s.save(p, obj{"id": "ses_one", "title": "Cached", "location": obj{"directory": dir}}, "idle", nil)
-			var calls atomic.Int32
 			native := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				calls.Add(1)
 				switch r.URL.Path {
 				case "/api/session":
 					if mode == "replaced-during-list" {
@@ -533,12 +531,47 @@ func TestBackgroundRefreshPreservesSessionsOfUnavailableWorkspace(t *testing.T) 
 					t.Fatal(err)
 				}
 			}
-			_, cached := s.sessions["v2~ses_one"]
-			if cached != (mode != "present") || mode == "missing" && calls.Load() != 0 {
-				t.Fatalf("cached session present=%t Native GETs=%d", cached, calls.Load())
+			if _, cached := s.sessions["v2~ses_one"]; cached != (mode != "present") {
+				t.Fatalf("cached session present=%t", cached)
 			}
 		})
 	}
+}
+
+// The user can delete the folder an agent works in, and so can the agent. Its
+// session goes on, asks and ends like any other.
+func TestASessionOutlivesItsFolder(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "project")
+	s := newState()
+	ws := Workspace{ID: "ws", Directory: dir}
+	s.projects["project"] = Project{ID: "project", Directory: dir, Workspaces: []Workspace{ws}}
+	said := &saidNative{answers: map[string]any{}}
+	native := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { said.answer(w, r) }))
+	defer native.Close()
+	p := (&Provider{Config: Config{ID: "v2", Protocol: "v2"}, address: native.URL, client: native.Client()}).inWorkspace("project", ws)
+	session := saidSession("ses_one", "폴더 정리", dir)
+	s.save(p, session, "running", nil)
+	expect := func(when, status string, attention Attention) {
+		t.Helper()
+		if err := s.refreshScope(t.Context(), p); err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
+		if got := s.sessions["v2~ses_one"]; got.Status != status || got.Attention != attention {
+			t.Errorf("%s: %q %+v, want %q %+v", when, got.Status, got.Attention, status, attention)
+		}
+	}
+
+	said.sessions(session)
+	said.say("/api/session/active", obj{"ses_one": obj{"type": "running"}})
+	said.say("/api/permission/request", []obj{{"id": "per_0000000000000000000000001", "sessionID": "ses_one", "action": "shell", "resources": []string{"git status"}}})
+	expect("while it waits for the user", "running", Attention{Permissions: 1, Known: true})
+
+	// The Provider was started again: it does not know the folder any more.
+	gone := saidRefusal{http.StatusNotFound, obj{"_tag": "LocationNotFoundError", "message": "Location not found: " + dir}}
+	said.say("/api/permission/request", gone)
+	said.say("/api/form", gone)
+	said.say("/api/session/active", obj{})
+	expect("after a restart", "idle", Attention{Known: true})
 }
 
 // Browsers take "resync" to mean the state is canonical again and stop
